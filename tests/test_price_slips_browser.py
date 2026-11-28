@@ -30,6 +30,17 @@ def test_market_generate_pair_single_and_changed_price(browser,env,monkeypatch,s
         if os.environ.get('PRICE_SLIP_SHOTS'):
             p.screenshot(path=str(Path(os.environ['PRICE_SLIP_SHOTS'])/f'arb-{size["width"]}.png'))
         assert p.locator('#hub-price-draft').evaluate('(d)=>d.scrollWidth<=d.clientWidth+1')
+        # Clipboard refusal is not a generation failure; retain verified legs and
+        # provide selectable text, including on phones and the classic layout.
+        p.evaluate("Object.defineProperty(navigator, 'clipboard', {configurable:true,value:{writeText:async()=>{throw new Error('blocked')}}})")
+        p.locator('[data-hub="copy-price-draft"]').click()
+        fallback=p.get_by_role('textbox',name='Slip text',exact=True)
+        fallback.wait_for()
+        assert 'Bet 1:' in fallback.input_value() and 'Bet 2:' in fallback.input_value()
+        assert p.locator('#hub-price-draft li').count()==2
+        assert 'browser blocked copying' in p.locator('#hub-price-draft').inner_text()
+        assert fallback.evaluate('(e)=>e.readOnly && document.activeElement===e')
+        no_h_scroll(p)
         # The copy action rechecks the server, not just the cached modal contents.
         doc['sports']['nba']['arbitrage'][0]['legs'][0]['odds']=2.07
         p.locator('[data-hub="copy-price-draft"]').click()
