@@ -370,6 +370,13 @@ def pp_link(h):
     a = box.locator("a").first
     out = (a.get_attribute("href"), a.inner_text(), a.get_attribute("target"), a.get_attribute("rel"), flat(box.inner_text()))
     h.tall(a)
+    p.evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('blocked')}}})")
+    box.get_by_role('button',name='Copy link: Open in PrizePicks',exact=True).click()
+    field=box.get_by_role('textbox',name='Book link',exact=True)
+    field.wait_for()
+    assert field.input_value()==out[0]
+    assert field.evaluate('(e)=>e.readOnly && document.activeElement===e')
+    assert a.get_attribute('href')==out[0]
     b = box.bounding_box()
     assert b["x"] >= 0 and b["x"] + b["width"] <= h.size["width"] + 0.5
     h.tall(box.locator(".u-x")).click()
@@ -466,7 +473,7 @@ def test_card_opens_on_scouts_side_when_the_app_offers_only_the_other(browser, o
         assert dec.locator(".h-dec-add").count() == 0                                      # no main Add for a side the app does not offer
         note = flat(dec.locator(".h-dec-unoffered .h-dec-note").inner_text())
         # CS2 follows the NBA / NFL "Not offered" rule (owner 2026-11-12): no letter, no stake, no add for the other side
-        assert "not offered: prizepicks does not offer under 42.5, scout's side." in note, note
+        assert "not offered: prizepicks does not offer under 42.5, grader's side." in note, note
         assert dec.locator("[data-hub=detail-add-other]").count() == 0 and dec.locator(".h-grade").count() == 0
         assert "add over" not in flat(dec.inner_text())
         fix_shot(p, f"over-only-card-{size['width']}")

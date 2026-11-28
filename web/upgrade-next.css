@@ -725,7 +725,7 @@ html[data-ui=next] .u-book-dialog::backdrop{background:var(--n-scrim)}
  html[data-ui=next] :is(#u-hub,.u-dialog,.u-book-dialog,.h-save) :is(input:not([type=checkbox]):not([type=radio]),select,textarea){font-size:16px!important}
  html[data-ui=next] :is(.u-dialog,.u-book-dialog,.h-save) :is(button,input:not([type=checkbox]):not([type=radio]),select,a){min-height:44px}
 }
-html[data-ui=next] .u-book-dialog a:is(.u-btn,.u-gold){background:var(--n-acc)!important;border-color:var(--n-acc)!important;color:var(--n-acc-on)!important}
+html[data-ui=next] .u-book-dialog :is(a,button):is(.u-btn,.u-gold){background:var(--n-acc)!important;border-color:var(--n-acc)!important;color:var(--n-acc-on)!important}
 /* ---------- UI sweep 2026-11-12 batch D (board / card / tools hunts) ---------- */
 /* H7: the Lines button's meta ("2 apps · 34.5–42.5") ran past its border at 1280 (card open) and 1440: it wraps inside the button */
 html[data-ui=next] #u-hub .h-lines-btn{min-width:0;max-width:100%;box-sizing:border-box;overflow:hidden}

@@ -44,6 +44,16 @@ def test_goblin_under_and_duplicate_projection_refused():
     assert api._open_link(srv,'prizepicks',legs,rows) is None
 
 
+def test_expansion_prizepicks_links_keep_source_ids_and_exact_sides():
+    srv=SimpleNamespace(PP_OPEN_LINK=True,pplink=pplink)
+    legs=[{'id':s,'sport':s,'side':side} for s,side in [('soccer','over'),('tennis','under')]]
+    rows={s:{'_x':{'offer':{'platform':'prizepicks','offer_id':str(i),'line':2.5,'variant':'standard'}}}
+          for s,i in [('soccer',501),('tennis',502)]}
+    assert api._open_link(srv,'prizepicks',legs,rows)['url'].endswith('501-o-2.5,502-u-2.5')
+    rows['tennis']['_x']['offer']['offer_id']=None
+    assert api._open_link(srv,'prizepicks',legs,rows) is None
+
+
 def test_underdog_preserves_per_leg_links_not_fabricated_prefill():
     link=pplink.ud_link('cc625c31-9790-4a65-b814-766222f427d2')
     srv=SimpleNamespace(PP_OPEN_LINK=True,pplink=pplink,ud_row_link=lambda rid:link)

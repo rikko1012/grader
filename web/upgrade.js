@@ -509,6 +509,29 @@
     return url==='https://app.underdogsports.com/pick-em/higher-lower/all/home'||
       /^https:\/\/underdogfantasy\.onelink\.me\/vgwg\?af_force_deeplink=true&af_dp=underdogfantasy%3A%2F%2Fmarket-details%2F[0-9a-f-]{36}(?:&af_web_dp=https%3A%2F%2Fapp\.underdogsports\.com%2Fpick-em%2Fhigher-lower%2Fall%2Ffeatured%3Fmatch_id%3D\d{1,12}%26match_type%3DGame)?$/.test(url);
   }
+  function copyableBookLinks(dialog,book){
+    // Only expose links already validated for this checked entry. A homepage is
+    // not a prefilled slip; retain the anchor's original destination and label.
+    for(const anchor of dialog.querySelectorAll('a[href]')){
+      const url=anchor.getAttribute('href');
+      if(!safeBookLink(url,book))continue;
+      const button=document.createElement('button');
+      button.type='button';button.className='u-btn';button.textContent='Copy link';
+      button.setAttribute('aria-label','Copy link: '+anchor.textContent);
+      const status=document.createElement('span');status.setAttribute('role','status');
+      anchor.after(button,status);
+      button.addEventListener('click',async()=>{
+        button.disabled=true;
+        try{await navigator.clipboard.writeText(url);status.textContent='Link copied';}
+        catch(error){
+          status.textContent='Select the link to copy manually.';
+          let field=status.querySelector('input');
+          if(!field){field=document.createElement('input');field.readOnly=true;field.setAttribute('aria-label','Book link');field.style.cssText='display:block;box-sizing:border-box;width:100%;min-width:0;margin-top:8px';status.append(field);}
+          field.value=url;field.focus();field.select();
+        }finally{button.disabled=false;}
+      });
+    }
+  }
   function openLine(rec,side){
     if(rec&&rec.offer.platform==='underdog')return openBookLeg(makeLeg(rec,side));
   }
@@ -518,7 +541,7 @@
       const d=await api('book-line',{legs:[wireLeg(l)]});
       if(!safeBookLink(d.url,'underdog'))throw Error('invalid link');
       let box=$('u-book-line');if(!box){box=document.createElement('dialog');box.id='u-book-line';box.className='u-book-dialog';box.setAttribute('aria-label','Open book line');document.body.appendChild(box);}
-      box.innerHTML=`<form method="dialog"><button class="u-x" aria-label="Close book link">×</button></form><h2>${esc(l.player)}</h2><p>${cap(l.side)} ${esc(l.line)} ${esc(l.stat_label)} · ${esc(l.period_label)}</p><p>Choose the side in Underdog.</p><a class="u-btn u-gold" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open in Underdog</a>`;box.showModal();
+      box.innerHTML=`<form method="dialog"><button class="u-x" aria-label="Close book link">×</button></form><h2>${esc(l.player)}</h2><p>${cap(l.side)} ${esc(l.line)} ${esc(l.stat_label)} · ${esc(l.period_label)}</p><p>Choose the side in Underdog.</p><a class="u-btn u-gold" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open in Underdog</a>`;copyableBookLinks(box,"underdog");box.showModal();
     }catch(e){say(e.message||'The current line could not be opened. Refresh and try again.');}
   }
   async function checkGenerated(slip){
@@ -538,6 +561,7 @@
       let dialog=$('u-book-open');
       if(!dialog){dialog=document.createElement('dialog');dialog.id='u-book-open';dialog.className='u-book-dialog';dialog.setAttribute('aria-label','Open checked slip');document.body.appendChild(dialog);}
       dialog.innerHTML=`<form method="dialog"><button class="u-x" aria-label="Close book links">×</button></form><h2>${esc(e.open.label)}</h2><p>${slip.platform==='prizepicks'?'Your checked selections open in PrizePicks. Confirm its current lines before submitting.':'Underdog opens each market separately. Select Higher or Lower in the app; this does not prefill or place an entry.'}</p><a class="u-btn u-gold" href="${esc(e.open.url)}" target="_blank" rel="noopener noreferrer">${esc(e.open.label)}</a>${(e.open.legs||[]).map((url,i)=>safeBookLink(url,slip.platform)?`<p><a class="u-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(slip.legs[i]?.player||'Pick '+(i+1))} · ${esc(cap(slip.legs[i]?.side||''))} ${esc(slip.legs[i]?.line)}</a></p>`:'').join('')}`;
+      copyableBookLinks(dialog,slip.platform);
       dialog.showModal();
     }catch(e){say('The line check failed. No book was opened. Try again.');}
     finally{T.openBusy=false;}
