@@ -290,18 +290,6 @@ def dnp_decision(platform, scope, player_maps, scraped_maps):
     return None                                            # no platform: unchanged handling (missing map -> not settled)
 
 
-def bo2_map3_void(platform):
-    """audit 2026-11-28: may a Maps 1-3 line on a best-of-2 (map 3 is never played) void at once by the format?
-    True only where the platform's 'must play each map of the selection' rule is verified as a void (Underdog) or the
-    line has no platform (the standing rule). PrizePicks' player_missed_map_in_scope is unverified -> False: the caller
-    keeps its previous handling (wait, then the 3-day clock) - never an early void on a guessed rule."""
-    p = platform_of(platform)
-    if p is None:
-        return str(platform or "").strip() == ""           # an unknown book name is not 'no platform'
-    r = rule(p, "player_missed_map_in_scope")
-    return bool(r.get("verified")) and r.get("action") == "void"
-
-
 # ---------------------------------------------------------------------------------------------------------------- entries
 
 def _norm(s):

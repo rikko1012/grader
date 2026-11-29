@@ -1941,7 +1941,7 @@ def scope_result(r, same_day_only=False):
     maps = [{"number": x["number"], "kills": x["kills"], "headshots": x["headshots"], "won": x["won"]} for x in ms]
     total, used = scope_total(maps, sc, r["prop"], best_of=best_of)
     if (bo2_void and total is None and sc == "123" and best_of == 2 and {x["number"] for x in ms} == {1, 2}
-            and _bo2_backed(bo2_state) and platform_rules.bo2_map3_void(_col(r, "book"))):
+            and _bo2_backed(bo2_state) and _bo2_map3_void(_col(r, "book"))):
         used = MAP3_NOT_IN_FORMAT                      # audit 2026-11-28: a best-of-2 never has a map 3 (1-1 or 2-0)
     # MAP3_NOT_PLAYED (a BO3 over 2-0) is platform-blind: it voids for every book, PrizePicks included, although PrizePicks'
     # player_missed_map_in_scope rule is unverified (0 PrizePicks cases so far). Owner follow-up - left unchanged here.
@@ -1966,6 +1966,18 @@ def scope_result(r, same_day_only=False):
 # audit 2026-11-28: a best-of-2 never plays map 3 - the same "must play each map" void as a BO3 that ends 2-0, by the format,
 # not the 3-day clock (it used to wait as "map 3 missing"). Kept here, not in scope.py, so the model tag's files are unchanged.
 MAP3_NOT_IN_FORMAT = "map 3 not played (best-of-2 series) - Maps 1-3 picks void"
+
+
+def _bo2_map3_void(platform):
+    """audit 2026-11-28: may a Maps 1-3 line on a best-of-2 (map 3 is never played) void at once by the format?
+    True only where the platform's 'must play each map of the selection' rule is verified as a void (Underdog) or the
+    line has no platform (the standing rule). PrizePicks' player_missed_map_in_scope is unverified -> False: the caller
+    keeps its previous handling (wait, then the 3-day clock) - never an early void on a guessed rule."""
+    p = platform_rules.platform_of(platform)
+    if p is None:
+        return str(platform or "").strip() == ""           # an unknown book name is not 'no platform'
+    r = platform_rules.rule(p, "player_missed_map_in_scope")
+    return bool(r.get("verified")) and r.get("action") == "void"
 
 
 def _bo2_backed(state):
