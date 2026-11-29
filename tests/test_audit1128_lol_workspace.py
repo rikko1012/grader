@@ -40,8 +40,16 @@ def _with_pm_block(env):
     fresh()
 
 
-def test_member_record_counts_one_result_per_player_market(env):
+def test_member_record_per_player_market_is_off_by_default(env, monkeypatch):
     _with_pm_block(env)
+    monkeypatch.delenv("LOL_RECORD_PER_PROP", raising=False)
+    t = get(env, "results?sport=lol")[1]
+    assert t["totals"]["picks"] == 120 and t["rule"].startswith("One result per platform, market and line")
+
+
+def test_member_record_counts_one_result_per_player_market(env, monkeypatch):
+    _with_pm_block(env)
+    monkeypatch.setenv("LOL_RECORD_PER_PROP", "1")
     t = get(env, "results?sport=lol")[1]
     assert t["totals"]["picks"] == 40 and t["totals"]["wins"] == 21 and t["totals"]["pushes"] == 2 and t["totals"]["void"] == 1
     assert t["totals"]["ci"] == [0.4, 0.65]

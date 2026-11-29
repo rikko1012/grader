@@ -84,6 +84,56 @@ def test_settle_all_on_time_series_is_unchanged(con, tmp_path, monkeypatch):
     assert con.execute("SELECT COUNT(*) FROM lol_settlements").fetchone()[0] == 1
 
 
+# ---- review 2026-11-28: the posted start is the one on the latest Underdog event at or before the forecast, not the first
+def _ud_events(con, starts):
+    """Rewrite the fixture's Underdog event history: [(hours from the forecast, start hours from the first game), ...]."""
+    f = con.execute("SELECT forecast_at, sid FROM lol_forecasts LIMIT 1").fetchone()
+    first = settle._ts(con.execute("SELECT first_game_utc FROM c_series WHERE sid = ?", (f["sid"],)).fetchone()[0]).timestamp()
+    at = settle._ts(f["forecast_at"]).timestamp()
+    e = dict(con.execute("SELECT * FROM market_events WHERE platform = 'underdog' ORDER BY id LIMIT 1").fetchone())
+    con.execute("DELETE FROM market_events WHERE platform = 'underdog'")
+    cols = [k for k in e if k != "id"]
+    for obs_h, start_h in starts:
+        st = store.now_iso(first + start_h * 3600)
+        g = dict(e, observed_at=store.now_iso(at + obs_h * 3600), start_time=st, data=json.dumps(dict(json.loads(e["data"]), start_time=st)))
+        con.execute(f"INSERT INTO market_events ({','.join(cols)}) VALUES ({','.join('?' for _ in cols)})", [g[k] for k in cols])
+    con.execute("DELETE FROM meta WHERE k = 'settle_pass'")
+    con.commit()
+
+
+def test_a_provisional_start_corrected_before_the_forecast_is_not_a_reschedule(con, tmp_path, monkeypatch):
+    settle_fixture(con, tmp_path, monkeypatch)
+    con.execute("DELETE FROM lol_settlements")
+    # first posted 3 days early (a placeholder), corrected to the real start an hour before the forecast was made
+    _ud_events(con, [(-2, -72), (-1, 0)])
+    assert forecast.settle_all(con) == {"graded": 1}
+
+
+def test_a_reschedule_after_the_forecast_is_void(con, tmp_path, monkeypatch):
+    settle_fixture(con, tmp_path, monkeypatch)
+    con.execute("DELETE FROM lol_settlements")
+    # the pick was made against a start 3 days before the real one; Underdog moved it after the forecast
+    _ud_events(con, [(-2, 0), (-1, -72), (1, 0)])
+    assert forecast.settle_all(con) == {"void": 1}
+    assert "rescheduled" in json.loads(con.execute("SELECT detail FROM lol_settlements").fetchone()[0])["reasons"][0]
+
+
+def test_no_underdog_event_before_the_forecast_uses_its_series_start(con, tmp_path, monkeypatch):
+    settle_fixture(con, tmp_path, monkeypatch)
+    f = con.execute("SELECT * FROM lol_forecasts LIMIT 1").fetchone()
+    _ud_events(con, [(1, -72)])                       # only an event after the forecast: ignored
+    assert forecast.posted_start(con, f) == f["series_start"]
+
+
+def test_a_change_of_posted_start_input_runs_a_full_settlement_pass(con, tmp_path, monkeypatch):
+    settle_fixture(con, tmp_path, monkeypatch)
+    from lol.center import rules
+    old_key = store.sha([store.get_meta(con, "built_at"), rules.RULES, forecast._settle_code()])
+    store.set_meta(con, "settle_pass", old_key)       # the key a pass on the first-event input recorded
+    con.commit()
+    assert "unchanged" not in forecast.settle_all(con)
+
+
 # ---- a market poll is not lost while another connection holds the write lock (the build's long transaction)
 def test_market_poll_waits_out_a_locked_database(con, monkeypatch):
     monkeypatch.setattr(markets, "WRITE_RETRY_S", 0.3)

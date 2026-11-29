@@ -635,8 +635,9 @@ RECORD_RULE_PM = ("One result per player, stat and maps in each series: the last
 
 def record_per_prop():
     """pm-1 (audit 2026-11-28): the member LoL record counts one result per player-market, not one per book line.
-    Rollback LOL_RECORD_PER_PROP=0 (read on every request)."""
-    return os.environ.get("LOL_RECORD_PER_PROP", "1") != "0"
+    OFF by default (review 2026-11-28: member record totals drop a lot, so the owner signs off first); LOL_RECORD_PER_PROP=1
+    turns it on (read on every request)."""
+    return os.environ.get("LOL_RECORD_PER_PROP", "0") == "1"
 
 
 def results(srv):

@@ -1051,13 +1051,17 @@ def archive_news(saved):
         return {"news_error": f"{type(e).__name__}: {str(e)[:120]}"}
 
 
+# the settlement input for the Underdog reschedule rule (posted_start); part of the full-pass key so a change re-settles
+POSTED_START_RULE = "ud-posted-start: latest event at or before the forecast (review 2026-11-28)"
+
+
 def settle_all(con):
     """Settle every pre-match forecast whose series is complete (the latest forecast made before the series start, per
     platform / market / line). Versioned: an upstream correction becomes a new settlement version."""
     out = {}
     # audit 13: a settlement changes only when the canonical tables (a build) or the settlement rules / code change, so
     # the full pass runs once per such change; in between only units without a recorded settlement are tried
-    key = store.sha([store.get_meta(con, "built_at"), rules.RULES, _settle_code()])
+    key = store.sha([store.get_meta(con, "built_at"), rules.RULES, _settle_code(), POSTED_START_RULE])
     full = store.get_meta(con, "settle_pass") != key
     # latest status per settled unit; the team check (link_mismatch) applies to new units and to units already
     # link_mismatch (so the owner-approved clean-up of the old DNPs is never undone by a later full pass)
@@ -1068,10 +1072,6 @@ def settle_all(con):
     rows = con.execute("SELECT f.* FROM lol_forecasts f JOIN (SELECT platform, market_key, line, MAX(id) AS id FROM lol_forecasts "
                        "WHERE forecast_at < series_start GROUP BY platform, market_key, line) z ON z.id = f.id "
                        "JOIN c_series s ON s.sid = f.sid WHERE s.status = 'complete'").fetchall()
-    # the Underdog reschedule rule: each line's ORIGINAL posted start = the start time on its first archived event
-    posted = {k: st for k, st in con.execute(
-        "SELECT market_key, json_extract(data, '$.start_time') FROM market_events WHERE id IN "
-        "(SELECT MIN(id) FROM market_events WHERE platform = 'underdog' GROUP BY market_key)")}
     for f in rows:
         unit = f"{f['platform']}|{f['market_key']}|{f['line']}"
         if unit in done:
@@ -1081,12 +1081,23 @@ def settle_all(con):
         # keeps its rule (the 17 old DNP rows change only through the owner-approved clean-up, fix_dnp_links)
         res = settle.record(con, unit, f["platform"], f["stat"], "maps_" + "_".join(f["scope"]), store.canonical_id(con, f["pid"]),
                             f["sid"], f["line"], tid=f["tid"] if latest.get(unit, "link_mismatch") == "link_mismatch" else None,
-                            original_start=posted.get(f["market_key"]) if f["platform"] == "underdog" else None)
+                            original_start=posted_start(con, f) if f["platform"] == "underdog" else None)
         out[res["status"]] = out.get(res["status"], 0) + 1
     if full:
         store.set_meta(con, "settle_pass", key)
         con.commit()
     return out
+
+
+def posted_start(con, f):
+    """The Underdog reschedule rule's posted start for a forecast (audit 2026-11-28 review): the start time on the LATEST
+    archived Underdog event of that market at or before the forecast (the start the pick was made against), never the
+    line's first event - a provisional start Underdog corrected before the forecast is not a reschedule. No such event:
+    the forecast's own series_start."""
+    r = con.execute("SELECT COALESCE(json_extract(data, '$.start_time'), start_time) FROM market_events WHERE platform = 'underdog' "
+                    "AND market_key = ? AND observed_at <= ? AND COALESCE(json_extract(data, '$.start_time'), start_time) IS NOT NULL "
+                    "ORDER BY observed_at DESC, id DESC LIMIT 1", (f["market_key"], f["forecast_at"])).fetchone()
+    return r[0] if r and r[0] else f["series_start"]
 
 
 def _settle_code():
