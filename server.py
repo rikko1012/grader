@@ -4009,14 +4009,8 @@ def preload_forever():
                         queue += [(p["nickname"], p["slug"]) for p in roster]
             finally:
                 b.close()
-            try:
-                sb = BO3(background=True)
-                try:
-                    PRELOAD_STATUS["settled_last_pass"] = picklog.settle(sb, cs2_scout.map_rows)
-                finally:
-                    sb.close()
-            except Exception:
-                traceback.print_exc()
+            # settlement runs in its own thread (settle_forever, audit 2026-11-28): a slow or failing slate no longer
+            # delays or skips it
             for nick, slug in queue:
                 if time.time() - warmed.get(slug, 0) < REFRESH_AFTER:
                     continue
@@ -4034,6 +4028,41 @@ def preload_forever():
             traceback.print_exc()
             PRELOAD_STATUS["errors"] += 1
         time.sleep(PRELOAD_EVERY)
+
+
+SETTLE_EVERY = 15 * 60       # seconds between settlement passes (its own thread since audit 2026-11-28)
+_SETTLE_LOCK = threading.Lock()
+
+
+def settle_pass():
+    """One settlement pass (picklog.settle), at most one at a time - the loop and /admin/settle_now share this lock.
+    Returns the number settled, or None when another pass is already running."""
+    if not _SETTLE_LOCK.acquire(blocking=False):
+        return None
+    try:
+        sb = BO3(background=True)
+        try:
+            n = picklog.settle(sb, cs2_scout.map_rows)
+        finally:
+            sb.close()
+        PRELOAD_STATUS["settled_last_pass"] = n
+        PRELOAD_STATUS["settle_last_pass"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        return n
+    finally:
+        _SETTLE_LOCK.release()
+
+
+def settle_forever():
+    """Settlement on its own cadence (audit 2026-11-28): it used to run once per preload pass, after the slate fetch, so its
+    interval was the time to regrade every rostered player plus 30 minutes, and a slate / team read that raised skipped it
+    for the whole pass. Results are unchanged - only when they are looked for."""
+    while True:
+        try:
+            settle_pass()
+        except Exception:
+            traceback.print_exc()
+            PRELOAD_STATUS["settle_errors"] = PRELOAD_STATUS.get("settle_errors", 0) + 1
+        time.sleep(SETTLE_EVERY)
 
 
 def faceit_key():
@@ -5949,12 +5978,8 @@ class Handler(BaseHTTPRequestHandler):
                 picklog.reopen(ids)
                 return self.send(200, {"reopened": len(ids)})
             if u.path == "/admin/settle_now" and self.authed(q.get("token")):
-                sb = BO3(background=True)
-                try:
-                    n = picklog.settle(sb, cs2_scout.map_rows)
-                finally:
-                    sb.close()
-                return self.send(200, {"settled": n})
+                n = settle_pass()
+                return self.send(200, {"settled": n or 0, **({"busy": "a settlement pass is already running"} if n is None else {})})
             if u.path == "/admin/timings" and self.authed(q.get("token")):
                 return self.send(200, {"member_grades_now": MEMBER_GRADES[0], "board_size": len(BOARD),
                                        "threads": [t.name for t in threading.enumerate()],
@@ -6886,6 +6911,7 @@ if __name__ == "__main__":
     threading.Thread(target=_pack_cache, daemon=True, name="pack-cache").start()
     if PRELOAD:
         threading.Thread(target=preload_forever, daemon=True, name="preload").start()   # cleans up first
+        threading.Thread(target=settle_forever, daemon=True, name="settle").start()     # own cadence (audit 2026-11-28)
     else:
         threading.Thread(target=cleanup, daemon=True, name="cleanup").start()
     # research tools last (matchid tables, then the moneyline refreshers): their own thread, failures isolated
