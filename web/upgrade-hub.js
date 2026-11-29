@@ -1955,7 +1955,21 @@ export function mount(C) {
       priceDraftRequest=id;
       const text=d.slips.map((l,i)=>`Bet ${i+1}: ${l.book_label} | ${l.player} | ${l.side} ${l.line} ${l.stat_label} (${l.period_label}) | ${l.event} | Odds ${l.american} | Stake $${l.stake.toFixed(2)}`).join('\n');
       dlg.innerHTML=`<form method="dialog"><button aria-label="Close generated slips">Close</button></form><h2>${d.mode==='arb'?'Two separate matched slips':'Your sportsbook slip'}</h2><p>${esc(d.note)}</p><ol>${d.slips.map(l=>`<li><h3>${esc(l.book_label)}</h3><b>${esc(l.player)} - ${esc(mtSide(l.side))} ${esc(l.line)} ${esc(l.stat_label)}</b><p>${esc(l.period_label)} · ${esc(l.event)}</p><p>Odds ${esc(l.american)} · Stake <strong>${mtMoney(l.stake)}</strong></p></li>`).join('')}</ol>${num(d.profit_if_either_wins)?`<p>If either side wins at these prices: ${mtMoney(d.minimum_return)} returned on ${mtMoney(d.total_stake)} total (${mtMoney(d.profit_if_either_wins)} difference). A push or void is not a winning outcome.</p>`:''}<button data-hub="copy-price-draft">Recheck & copy slips</button><p role="status">${copy?'Rechecked. ':''}No bets have been placed.</p>`;
-      if(copy){await navigator.clipboard.writeText(text+'\n'+d.note);dlg.querySelector('[role="status"]').textContent='Rechecked and copied. No bets have been placed.';}
+      if(copy){
+        try{
+          await navigator.clipboard.writeText(text+'\n'+d.note);
+          dlg.querySelector('[role="status"]').textContent='Rechecked and copied. No bets have been placed.';
+        }catch(copyError){
+          dlg.querySelector('[role="status"]').textContent='Prices rechecked. Your browser blocked copying. Select the text below to copy manually. No bets have been placed.';
+          const label=document.createElement('label');
+          label.textContent='Slip text';
+          const field=document.createElement('textarea');
+          field.readOnly=true;field.rows=6;field.setAttribute('aria-label','Slip text');
+          field.style.cssText='display:block;box-sizing:border-box;width:100%;max-width:100%;margin-top:8px;padding:12px;background:#111820;color:#f3f6fc;border:1px solid #42536b;border-radius:8px;font:inherit;resize:vertical';
+          field.value=text+'\n'+d.note;label.append(field);dlg.append(label);
+          field.focus();field.select();
+        }
+      }
     }catch(e){dlg.innerHTML='<form method="dialog"><button>Close</button></form><h2>Slip not generated</h2><p role="alert">'+esc(e.doc?.error||e.message||'Could not verify prices. Refresh and try again.')+'</p>';}
     finally{priceDraftBusy=false;}
   }
