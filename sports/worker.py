@@ -92,6 +92,7 @@ SETTLE_LOOKBACK_DAYS = 4                 # box scores re-read for corrections th
 SETTLE_FLOOR = os.environ.get("SPORTS_SETTLE_FLOOR", "2026-10-20T00:00:00Z")   # catch-up reaches back to here
 SETTLE_CATCHUP_MAX = int(os.environ.get("SPORTS_SETTLE_CATCHUP_MAX", "40"))  # older unsettled games per run
 CLOSINGS_BUDGET_S, CLOSINGS_SHARE = 120.0, 0.2   # lu-1 closings index slice of each settle-post run (line_vs_usual.py)
+CLOSINGS_MANUAL_S = 30.0                 # lu-1 slice when no job budget is given (a manual `settle` without --no-post)
 WINDOW_DAYS = {"nba": 2, "wnba": 2, "cbb": 2, "nfl": 7, "cfb": 7}
 SOURCES = ("espn", "pp", "ud", "kalshi", "injuries", "oddsapi", "polymarket", "books", "games")
 # cmd_ingest runs leagues on parallel threads; the books job and the game tick share per-process leases and
@@ -846,13 +847,15 @@ def _line_closings(leagues, con, out, budget_s):
     """lu-1 closings index (sports/line_vs_usual.py, SCOUT_LINE_USUAL on unless "0"; weight 0): the closing standard pick'em
     line of the offers of games that started 3 h+ ago, resumable. It takes a slice from the FRONT of the job's budget
     (CLOSINGS_SHARE of it, at most CLOSINGS_BUDGET_S; the scorecards keep the job's own deadline and resume per event), so
-    the job still ends near its budget. -> seconds spent, or None when off. Never breaks settlement."""
+    the job still ends near its budget. With no budget (a manual `python -m sports.worker settle` without --no-post) the
+    slice is CLOSINGS_MANUAL_S in total. -> seconds spent, or None when off. Never breaks settlement."""
     try:
         from . import line_vs_usual
         if not line_vs_usual.enabled():
             return None
         t = time.time()
-        per = min(CLOSINGS_BUDGET_S, CLOSINGS_SHARE * budget_s if budget_s else CLOSINGS_BUDGET_S) / max(1, len(leagues))
+        total = min(CLOSINGS_BUDGET_S, CLOSINGS_SHARE * budget_s) if budget_s else CLOSINGS_MANUAL_S
+        per = total / max(1, len([lg for lg in leagues if lg in ("nba", "nfl")]))
         out["line_closings"] = {lg: line_vs_usual.fill(lg, budget_s=per, scon=con) for lg in leagues if lg in ("nba", "nfl")}
         return round(time.time() - t, 2)
     except Exception as e:                              # noqa: BLE001

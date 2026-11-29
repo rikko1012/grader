@@ -1180,6 +1180,8 @@ def line_doc(srv, lg, book, rid):
             doc["grade_inputs"] = gin
     except Exception:
         pass
+    if "line_vs_usual" in doc:                      # the card contract: the member-safe item (registered codes, no hedge,
+        card_grade_inputs.attach_line_vs_usual(doc)  # direction re-checked), also copied into grade_inputs; never raises
     return 200, doc
 
 

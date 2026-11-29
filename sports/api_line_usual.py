@@ -2,8 +2,14 @@
 
 Bounded read of <SPORTS_DATA_DIR>/line_usual.db (read-only, the worker writes it): per sport over the last `days` (default 30,
 max 120) the side-store rows, moved lines, explained / unexplained and the unexplained rate, the reason-code counts, the latest
-unexplained moved lines (limit default 50, max 200) and the closings index size per league. Cached 60 s (single flight).
-Never on a member page.
+unexplained moved lines (limit default 50, max 200) and the closings index size per league. All counts use the LATEST
+side row per (sport, key, event, line) (the shared lu-1 side-store rule). Cached 60 s (single flight). Never on a member page.
+
+Render layout (deploy/render.sports-api.yaml): ONE service, scout-sports-api, `python -m sports.service`, with ONE disk
+mounted at /sports-data and SPORTS_DATA_DIR=/sports-data. The worker jobs that write line_usual.db (settle-post ->
+line_vs_usual.fill, ui-snapshots -> snapshots.build -> BoardPass.finish) are CHILD processes of that same service
+(sports/service.py: "this process runs the SCHEDULE ... as CHILD processes"; sports/scheduler.py _py = sys.executable), so
+the web handler and the writers resolve the same config.DATA_DIR / line_usual.db on the same disk.
 """
 from __future__ import annotations
 
