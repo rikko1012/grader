@@ -5,7 +5,10 @@ checks only what the card does with it:
   date), outside that list's cap so no existing fact is pushed out; "Behind the grade" lists the headline and each definite reason
   with its source, every one at Weight 0; a hedged reason never shows;
 - a block for another line, or none at all, prints nothing (the card is today's);
-- both designs, 1440 and a 375px phone, no horizontal scroll, no page error."""
+- both designs, 1440 and a 375px phone, no horizontal scroll, no page error;
+- lc-3 item 6: the block and its Why line say "Context only\u2014not used in your grade" (the Why line's marker too, in place of the
+  generic "Not used in the grade"); "Weight 0" and the chronological-test note sit only inside the block's closed details element,
+  which opens on a tap; item 5: the headline is dated "as of" the latest prior game (2026-11-15 here)."""
 import json
 import os
 import re
@@ -19,6 +22,7 @@ from tests.test_upgrade_browser import browser, env, context, open_page, no_h_sc
 import server
 
 DESK, PHONE = {"width": 1440, "height": 900}, {"width": 375, "height": 812}
+LABEL = "Context only\u2014not used in your grade"
 SHOTS = Path(os.environ.get("AUDIT_SHOTS") or "")
 LONG = ("Teammate Jonathan Q. Extraordinarilylongname-Smithington is ruled out for this match (left ankle sprain); "
         "the teammate played in 6 of the 6 games behind the usual line")
@@ -64,10 +68,25 @@ def open_nba_card(c, env, size):
 
 def card(p):
     return p.evaluate("""() => { const d = document.querySelector('#hub-detail');
-      const items = q => [...d.querySelectorAll(q)].map(li => ({text: li.querySelector(':scope > span:last-child').innerText.trim(), sr: li.querySelector('.u-sr')?.textContent || '', cls: li.className}));
+      const items = q => [...d.querySelectorAll(q)].map(li => ({text: li.querySelector(':scope > span:last-child').innerText.trim(), sr: li.querySelector('.u-sr')?.textContent || '', cls: li.className, dot: li.querySelector('.h-why-dot')?.title || ''}));
       const also = items('.h-why-also > li'), own = items('.h-why-lvu > li');
-      const lvu = d.querySelector('.h-gi-lvu');
-      return {also, own, lvu: lvu ? lvu.innerText : '', rows: lvu ? lvu.querySelectorAll('li').length : 0, all: d.innerText}; }""")
+      const lvu = d.querySelector('.h-gi-lvu'), det = lvu?.querySelector('details.h-gi-lvu-more');
+      return {also, own, lvu: lvu ? lvu.innerText : '', rows: lvu ? lvu.querySelectorAll('li').length : 0, all: d.innerText,
+              ctx: lvu?.querySelector('.h-gi-lvu-ctx')?.innerText || '', what: lvu?.querySelector('.h-gi-lvu-what')?.innerText || '',
+              det: det ? det.textContent : '', open: det ? det.open : null}; }""")
+
+
+def ctx_ok(p, got):
+    """item 6 on the rendered card: the label on the block, the plain sentence, Weight 0 only inside the closed details, which opens."""
+    assert got["ctx"] == LABEL and got["lvu"].count(LABEL) == 1, got["lvu"]
+    assert got["what"] == "This line compared with the average closing line of the player\u2019s last 6 games."
+    assert "Weight 0" not in got["lvu"] and "chronological" not in got["lvu"] and got["open"] is False      # closed: not shown
+    assert got["det"].count("Weight 0") == 1 and "chronological test" in got["det"]
+    assert "as of 2026-11-15" in got["lvu"]
+    p.locator("#hub-detail details.h-gi-lvu-more > summary").click()
+    shown = p.locator("#hub-detail details.h-gi-lvu-more").inner_text()
+    assert "Weight 0" in shown and "chronological test" in shown
+    no_h_scroll(p)
 
 
 @pytest.fixture(autouse=True)
@@ -96,11 +115,12 @@ def test_card_shows_line_vs_usual_with_definite_reasons_at_weight_0(browser, env
         assert "(NBA injury report, 2026-11-29)" in first["text"] and "(Box scores, 2026-11-28)" in first["text"]   # source + date, as Behind the grade
         assert not [a for a in got["also"] if a["text"].startswith("Line ")]                        # not inside the capped list
         assert "is-for" not in first["cls"] and "is-against" not in first["cls"]                    # neutral: weight 0
-        if first["sr"]:
-            assert first["sr"].startswith("Not used in the grade")
+        assert first["text"].count(LABEL) == 1 and "as of 2026-11-15" in first["text"]               # item 6 + 5 on the Why line
+        assert "Not used in the grade" not in first["sr"] and first["dot"] in ("", LABEL)
         assert len(got["also"]) <= 4
         assert "LINE VS USUAL" in got["lvu"].upper() and got["rows"] == 3, got["lvu"]               # headline + 2 definite reasons
-        assert got["lvu"].count("Weight 0") == 4 and "NBA injury report" in got["lvu"] and "Box scores" in got["lvu"] and "2026-11-29" in got["lvu"]
+        assert "NBA injury report" in got["lvu"] and "Box scores" in got["lvu"] and "2026-11-29" in got["lvu"]
+        ctx_ok(p, got)
         assert "may start" not in got["all"]
         if SHOTS.parts:
             SHOTS.mkdir(parents=True, exist_ok=True)
@@ -143,7 +163,8 @@ def test_without_grade_inputs_the_card_shows_line_vs_usual_on_its_own(browser, e
         sec = p.locator("#hub-detail .h-gi-lvu-only")
         assert sec.count() == 1 and p.locator("#hub-detail .h-gi").count() == 1
         assert sec.inner_text().upper().count("LINE VS USUAL") == 1 and got["rows"] == 3
-        assert got["own"] and got["own"][0]["text"].startswith("Line ")
+        assert got["own"] and got["own"][0]["text"].startswith("Line ") and LABEL in got["own"][0]["text"]
+        ctx_ok(p, got)
         if SHOTS.parts:
             SHOTS.mkdir(parents=True, exist_ok=True)
             sec.scroll_into_view_if_needed()

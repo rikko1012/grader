@@ -1420,8 +1420,10 @@ export function mount(C) {
     }
     /* 7. lu-1 line vs usual: weight 0, neutral, on its OWN line above "Also good to know" (outside that list's cap, so it never
        pushes the fourth fact out); each reason names its source and date, as "Behind the grade" does */
+    /* item 6 (owner 2026-11-29): the line says it is context ("Context only—not used in your grade") in place of the generic
+       "Not used in the grade" marker; item 5: it is the usual-line comparison only, dated as of the latest prior game */
     const lv=PX().lvu?.(r,doc);
-    if(lv)out.lvu.push(fact(`${esc(lv.headline)}${lv.reasons.length?` <small>${lv.reasons.map(x=>`${esc(x.text)}${x.source||x.as_of?` (${[x.source,x.as_of].filter(Boolean).map(esc).join(', ')})`:''}`).join(' · ')}</small>`:''}`,false,0));
+    if(lv)out.lvu.push(Object.assign(fact(`${esc(lv.headline)}${lv.asOf?` <small class="h-why-lvu-asof">as of ${esc(lv.asOf)}</small>`:''}${lv.reasons.length?` <small>${lv.reasons.map(x=>`${esc(x.text)}${x.source||x.as_of?` (${[x.source,x.as_of].filter(Boolean).map(esc).join(', ')})`:''}`).join(' · ')}</small>`:''} <small class="h-why-lvu-ctx">${esc(lv.label)}</small>`,false,0),{ctx:lv.label}));
     return {lean,side,graded,...out};
   }
   function keyStatsHtml(r) {
@@ -1441,7 +1443,7 @@ export function mount(C) {
   function whyHtml(r) {
     const f=whyFacts(r), {lean,side,graded}=f, Side=sideWord(side);
     if(!f.scout.length&&!f.for.length&&!f.risk.length&&!f.also.length&&!f.lvu.length)return `<section class="h-why"><span class="h-eyebrow">Key insights</span>${keyStatsHtml(r)}</section>`;
-    const dot=x=>!graded?'':x.used?'<i class="h-why-dot is-used" title="Used in the grade"></i><span class="u-sr">Used in the grade: </span>':'<i class="h-why-dot" title="Not used in the grade"></i><span class="u-sr">Not used in the grade: </span>';
+    const dot=x=>!graded?'':x.used?'<i class="h-why-dot is-used" title="Used in the grade"></i><span class="u-sr">Used in the grade: </span>':x.ctx?`<i class="h-why-dot" title="${esc(x.ctx)}" aria-hidden="true"></i>`:'<i class="h-why-dot" title="Not used in the grade"></i><span class="u-sr">Not used in the grade: </span>';
     const li=x=>`<li class="${x.dir>0?'is-for':x.dir<0?'is-against':''}${graded?'':' no-dot'}">${dot(x)}<span>${x.html}</span></li>`;
     const list=(cls,xs)=>`<ul class="h-why-list ${cls}">${xs.map(li).join('')}</ul>`;
     const title=lean?`Why Grader leans ${sideWord(lean)} ${esc(r.offer.line)}`:`The numbers for ${Side} ${esc(r.offer.line)}`;

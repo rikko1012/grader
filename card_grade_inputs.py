@@ -23,8 +23,10 @@ Shape (every key optional except v / sport):
   matchup      [{"id", "label", "value"}]
   hold         {"reasons": [...], "rule": version tag of the hold}
   line_vs_usual lu-1 (line_usual.py): the offered line against the player's usual line and the dated pre-game facts that point
-                the way it moved - {"version", "headline", "line", "usual", "n", "gap", "dir", "basis", "weight": 0,
-                "reasons": [{"code", "text", "points", "source", "as_of"}] (absent when none)}; only for a moved line; weight 0.
+                the way it moved - {"version", "comparison": "usual_line", "headline", "line", "usual", "n", "gap", "dir",
+                "basis", "usual_as_of" (latest prior game's date, when known), "weight": 0, "reasons": [{"code", "text", "points",
+                "source", "as_of"}] (absent when none)}; only for a moved line; weight 0 (the card: "Context only—not used in
+                your grade"). It is the usual-line comparison only, never the closing comparison (admin only).
                 CARD CONTRACT (every producer - CS2, LoL, NBA / NFL, soccer / tennis): set doc["line_vs_usual"] = line_usual.block()
                 + its "headline", then call attach_line_vs_usual(doc) on that doc before it is served or cached. attach keeps ONE
                 member-safe copy (doc["grade_inputs"]["line_vs_usual"] when the doc has grade_inputs, else doc["line_vs_usual"]),
@@ -133,6 +135,33 @@ def _basis_label(basis):
 
 
 LVU_WORDS = re.compile(r"\b(tonight|he|she|his|her|hers|him)\b", re.I)   # lu-1 member wording: no 'tonight' (rows can be days ahead), no gendered generic text
+LVU_COMPARISON = "usual_line"     # the item's record kind: current line vs PRIOR games' closing lines (never the closing comparison)
+LVU_LABEL = "Context only—not used in your grade"   # the card's label on the block and on its Why line (weight 0)
+
+
+def lvu_usual_as_of(b, line_history=None, start=None):
+    """The usual line's "as of" date (YYYY-MM-DD): the start date of the LATEST prior game in its mean - the item's own
+    "usual_as_of" (a second attach), else the block's "last" (line_usual.usual), else, for a closing-basis usual that IS the card's
+    "Avg closing line" tile, the newest dated game among that tile's own closing marks (doc.history.line_history.closing_marks,
+    newest first; the first closing_n_l10 of them make the mean). Never a build / pass time. None when there is no valid date or
+    the date is after the event's start date."""
+    day = LVU_DATE.match(str(start or ""))
+    got = None
+    for k in ("usual_as_of", "last"):
+        m = LVU_DATE.match(str(b.get(k) or ""))
+        if m:
+            got = m.group(0)
+            break
+    if got is None and isinstance(line_history, dict) and _num(line_history.get("avg_closing_l10")) \
+            and lvu_closing_basis(b.get("basis"), b.get("headline")) and not lvu_tile_clash(b, line_history):
+        n = line_history.get("closing_n_l10")
+        marks = line_history.get("closing_marks") if isinstance(line_history.get("closing_marks"), list) else []
+        marks = marks[:int(n)] if _num(n) else marks
+        ds = [m.group(0) for m in (LVU_DATE.match(str(x.get("date") or "")) for x in marks if isinstance(x, dict)) if m]
+        got = max(ds) if ds else None
+    if got and day and got > day.group(0):
+        return None
+    return got
 
 
 def line_vs_usual(b, line_history=None, start=None):
@@ -143,7 +172,11 @@ def line_vs_usual(b, line_history=None, start=None):
     an EITHER code by its own "points") and, with start (the event start, ISO), an as_of date not after the start date; its source /
     date are dropped alone when hedged / undated. Internal keys ("explained", "used") never reach the item. Every reason is weight 0
     (owner grading-factor rule: none has passed its walk-forward test). The gap alone (no reasons) is a valid item: an unexplained
-    move is never given a made-up reason or a "no reason" line."""
+    move is never given a made-up reason or a "no reason" line.
+    This item is the USUAL-LINE comparison only ("comparison": "usual_line"): the current line versus the closing lines of the
+    player's prior games, dated "usual_as_of" (lvu_usual_as_of). The closing comparison (this pick's original line versus this
+    event's own closing line: admin only, with its own rows, label and timestamps) never reaches it - only the keys named here
+    are copied."""
     import line_usual
     if not isinstance(b, dict) or b.get("dir") not in ("above", "below"):
         return None
@@ -185,8 +218,11 @@ def line_vs_usual(b, line_history=None, start=None):
             item["as_of"] = m.group(0)
         seen.add(code)
         reasons.append(item)
-    out = {"version": str(b.get("version") or line_usual.VERSION), "headline": head.strip(), "line": b["line"], "usual": b["usual"],
-           "n": int(b["n"]), "gap": b["gap"], "dir": b["dir"], "weight": 0}
+    out = {"version": str(b.get("version") or line_usual.VERSION), "comparison": LVU_COMPARISON, "headline": head.strip(),
+           "line": b["line"], "usual": b["usual"], "n": int(b["n"]), "gap": b["gap"], "dir": b["dir"], "weight": 0}
+    as_of = lvu_usual_as_of(dict(b, headline=head), line_history, start)
+    if as_of:
+        out["usual_as_of"] = as_of               # the latest prior game in the usual line (never when the card was built)
     _put(out, "reasons", reasons[:4])          # no reason on file: no "reasons" key (the same shape _finish leaves on the block)
     label = _basis_label(b.get("basis"))
     if label:

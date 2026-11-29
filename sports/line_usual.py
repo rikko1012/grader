@@ -19,6 +19,16 @@ Definitions (one definition everywhere - card, side store, registration):
   web/upgrade-cards.js lvuOf) shows no "Line vs usual" item when a closing-basis usual differs from the tile - never two numbers
   under one label;
 - moved: |line - usual| >= ABS_MIN and >= REL_MIN of the usual line (the lx-1 thresholds).
+
+Two different comparisons, two different records (owner 2026-11-29: keep their records, labels and timestamps distinct):
+- the USUAL-LINE BLOCK (this module's block(); member card "Line vs usual"): the CURRENT line versus the closing lines of the
+  player's PRIOR games (other events). Its date is "as of" the latest prior game in the mean (block "last", from usual() "last";
+  "first" = the oldest). It is context only - weight 0, not used in the grade - and is the only one of the two a member card shows;
+- the CLOSING COMPARISON (admin only: cs2_line_usual.closing_report, lol/center/line_usual_store.closing_compare, the sports
+  worker's closing compare): THIS pick's original line (the side-store row written at grade time) versus THIS event's own verified
+  pre-lock closing line, i.e. "line movement after the grade, relative to the original side". It has its own rows, label and
+  timestamps (graded / observed / lock), is never on a member card, and is not evidence of profit or accuracy.
+Neither is a grading factor: the line-vs-usual gap has no demonstrated predictive benefit.
 """
 from __future__ import annotations
 
@@ -131,7 +141,8 @@ def _ok_fact(f, direction):
 
 
 def block(line, u, facts=(), peer_rel_gaps=(), basis="", hedge=None):
-    """The card / side-store block, or None when there is no usual line. facts: adapter Fact dicts
+    """The usual-line block (card / side store; never the closing comparison), or None when there is no usual line. It carries
+    u's "first" / "last" (prior games' start range) when u has them. facts: adapter Fact dicts
     {"code", "text", "points"?, "source", "as_of"?, "used": bool}. Only facts pointing the way the line moved are kept, ordered
     by CODES priority, max 4; each kept reason carries "points" (the way it points = the way the line moved), so the card can check
     an EITHER-code reason's direction again. hedge: optional compiled regex - a fact whose text matches it is dropped (member pages never show
@@ -142,6 +153,9 @@ def block(line, u, facts=(), peer_rel_gaps=(), basis="", hedge=None):
     gap = round(float(line) - u["usual"], 2)
     out = {"version": VERSION, "line": float(line), "usual": u["usual"], "n": u["n"], "gap": gap, "dir": direction,
            "basis": basis, "reasons": [], "explained": None}
+    for k in ("first", "last"):                 # the prior games' start range (usual()); "last" = the usual line's "as of" date
+        if isinstance(u.get(k), str) and u[k]:
+            out[k] = u[k]
     if direction is None:
         return out
     keep = [f for f in facts or () if _ok_fact(f, direction) and not (hedge and hedge.search(f["text"]))]
