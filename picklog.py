@@ -702,9 +702,14 @@ def settlement_lag(now=None, hours=8):
                                 "AND match_start IS NOT NULL AND substr(match_start, 1, 19) < ?", (cut,)).fetchone()
         m = con.execute("SELECT COUNT(DISTINCT match_slug) FROM picks WHERE status = 'open' AND test IN (0, 2) "
                         "AND match_start IS NOT NULL AND substr(match_start, 1, 19) < ?", (cut,)).fetchone()[0]
+        # audit 2026-11-28: the open picks past UNRESOLVED_AFTER_D (counted, reported, never voided or scored)
+        ucut = (now - timedelta(days=UNRESOLVED_AFTER_D)).strftime("%Y-%m-%dT%H:%M:%S")
+        un, um = con.execute("SELECT COUNT(*), COUNT(DISTINCT match_slug) FROM picks WHERE status = 'open' AND test IN (0, 2) "
+                             "AND match_start IS NOT NULL AND substr(match_start, 1, 19) < ?", (ucut,)).fetchone()
     finally:
         con.close()
-    return {"open_after_8h": n, "matches": m, "oldest_start": oldest, "hours": hours}
+    return {"open_after_8h": n, "matches": m, "oldest_start": oldest, "hours": hours,
+            "unresolved": un, "unresolved_matches": um, "unresolved_after_days": UNRESOLVED_AFTER_D}
 
 def _utc_time(s):
     """An ISO time as an aware UTC datetime (no offset = UTC, as recap / learning read it); None when unreadable."""
@@ -1039,6 +1044,9 @@ def settle(b, map_rows):
     done = 0
     for r in rows:
         try:                                          # 2026-10-13 audit B4: one failing pick (a BO3.gg error, a missing
+            r, skip = _unresolved_gate(r, now)        # audit 2026-11-28: open past UNRESOLVED_AFTER_D -> 'unresolved'
+            if skip:
+                continue
             done += _settle_one(b, map_rows, r, now)  # stat) used to stop the whole pass - every pass, every later pick
         except Exception:
             import traceback
@@ -1056,6 +1064,81 @@ def settle(b, map_rows):
     except Exception:
         pass
     return done
+
+
+# audit 2026-11-28: a pick still OPEN this many days after its listed start is 'unresolved' - a pending platform rule, an
+# unconfirmed rename or reschedule, or no result found. It stays open (never a void, never a miss: no hit / actual is
+# written), so it is outside every hit rate as before, but it is now COUNTED and REPORTED (/health settlement_lag.unresolved,
+# /admin/unresolved.json): marked once in its result (result.unresolved) and appended once to settlement_unresolved.jsonl
+# (the audit trail; nothing is overwritten). It is still re-checked, once every UNRESOLVED_RECHECK_H instead of every
+# pass, so a rule published later or a late HLTV scrape still settles it normally.
+UNRESOLVED_AFTER_D = 14
+UNRESOLVED_RECHECK_H = 24
+_UNRES_CHECKED = {}          # pick id -> last re-check (this process; a restart re-checks each once)
+
+
+def unresolved_log_path():
+    return DB.parent / "settlement_unresolved.jsonl"
+
+
+def _unresolved_gate(r, now):
+    """(row, skip): marks an open pick unresolved once it is UNRESOLVED_AFTER_D days past its start; skip = re-checked
+    less than UNRESOLVED_RECHECK_H ago. Never settles, voids or scores anything."""
+    st = _utc_time(_col(r, "match_start"))
+    if st is None or now < st + timedelta(days=UNRESOLVED_AFTER_D):
+        return r, False
+    try:
+        cur = json.loads(_col(r, "result") or "{}")
+    except (TypeError, ValueError):
+        cur = {}
+    cur = cur if isinstance(cur, dict) else {}
+    if not isinstance(cur.get("unresolved"), dict):
+        rp = cur.get("rule_pending") if isinstance(cur.get("rule_pending"), dict) else {}
+        mark = {"since": now.isoformat(timespec="seconds"), "after_days": UNRESOLVED_AFTER_D,
+                "reason": rp.get("reason") or "no settlement found", "rule": rp.get("rule")}
+        entry = {"pick_id": _col(r, "id"), "marked_at": mark["since"], "kind": "unresolved", **{k: _col(r, k) for k in (
+            "player", "team", "opponent", "match_slug", "match_start", "book", "prop", "scope", "line", "pick", "test")},
+            "reason": mark["reason"], "rule": mark["rule"], "after_days": UNRESOLVED_AFTER_D}
+        try:
+            with _LOCK:
+                with open(unresolved_log_path(), "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(entry, sort_keys=True, default=str) + "\n")
+        except OSError:
+            return r, False                            # no audit line, no mark: try again next pass
+        cur = dict(cur, unresolved=mark)
+        _save_result(_col(r, "id"), cur)
+        r = dict(r)
+        r["result"] = json.dumps(cur, default=str)
+    last = _UNRES_CHECKED.get(_col(r, "id"))
+    if last is not None and now - last < timedelta(hours=UNRESOLVED_RECHECK_H):
+        return r, True
+    _UNRES_CHECKED[_col(r, "id")] = now
+    return r, False
+
+
+def unresolved_page(after_id=0, limit=None):
+    """The open picks marked unresolved (bounded keyset page, settlement fields only, lock-free WAL read). Read-only."""
+    limit = max(1, min(int(limit or RULE_PENDING_MAX), RULE_PENDING_MAX))
+    after_id = max(0, int(after_id or 0))
+    con = _read_db()
+    try:
+        rows = [dict(x) for x in con.execute(
+            "SELECT id, logged_at, player, team, opponent, match_slug, match_start, prop, scope, line, pick, book, test, "
+            "status, result FROM picks WHERE status = 'open' AND result LIKE '%\"unresolved\"%' AND id > ? "
+            "ORDER BY id LIMIT ?", (after_id, limit))]
+    finally:
+        con.close()
+    out = []
+    for x in rows:
+        try:
+            res = json.loads(x.pop("result") or "{}") or {}
+        except (TypeError, ValueError):
+            res = {}
+        if isinstance(res, dict) and isinstance(res.get("unresolved"), dict):
+            out.append(dict(x, unresolved=res["unresolved"], rule_pending=res.get("rule_pending")))
+    return {"rows": out, "next_after": rows[-1]["id"] if rows else after_id, "done": len(rows) < limit, "limit": limit,
+            "after_days": UNRESOLVED_AFTER_D, "recheck_hours": UNRESOLVED_RECHECK_H,
+            "rule": "open this many days after the listed start: counted and reported, never voided or scored"}
 
 
 def _settle_one(b, map_rows, r, now):

@@ -5464,6 +5464,10 @@ class Handler(BaseHTTPRequestHandler):
                 # 2026-10-23 closeout: open picks held pending by an unpublished platform rule (bounded page, read-only)
                 num = lambda k: int(q[k]) if (q.get(k) or "").isdigit() else None
                 return self.send(200, picklog.rule_pending_page(after_id=num("after") or 0, limit=num("limit")))
+            if u.path == "/admin/unresolved.json" and self.authed(q.get("token")):
+                # audit 2026-11-28: open picks past picklog.UNRESOLVED_AFTER_D (bounded page, read-only)
+                num = lambda k: int(q[k]) if (q.get(k) or "").isdigit() else None
+                return self.send(200, picklog.unresolved_page(after_id=num("after") or 0, limit=num("limit")))
             if u.path == "/admin/ev_log.json" and self.authed(q.get("token")):
                 # owner 2026-11-12: the record of what Best prices / Price check / the both-sides list showed (workspace_ev_log).
                 # No day = the file index, counters and the book family / settlement tables; tool + day = one bounded page.
