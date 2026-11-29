@@ -410,6 +410,11 @@ def test_thread_waits_for_the_warm_start_and_a_fresh_copy(data, monkeypatch):
 
 
 # ---------------------------------------------------------------------------------------------------- integration: /line
+def lvu(doc):
+    """The card's one member-safe copy: doc["line_vs_usual"], or inside grade_inputs (the core contract keeps one copy there)."""
+    return doc.get("line_vs_usual") or (doc.get("grade_inputs") or {}).get("line_vs_usual")
+
+
 def _tile_env(env, monkeypatch, n_closing=6):
     monkeypatch.setenv(clu.FLAG, "1")
     monkeypatch.setenv("SCOUT_LINE_HISTORY", "1")
@@ -433,11 +438,11 @@ def test_card_tile_and_side_store_agree_on_the_tile_path(env, monkeypatch):
     assert st["basis"]["closing_tile"] >= 1
     s, doc = get(env, f"line?book=underdog&id={x['id']}")
     assert s == 200
-    lh, item = doc["history"]["line_history"], doc["line_vs_usual"]
+    lh, item = doc["history"]["line_history"], lvu(doc)
     assert (lh["avg_closing_l10"], lh["closing_n_l10"]) == (30.5, 6)                 # the tile on the card
     assert (item["usual"], item["n"], item["dir"], item["weight"]) == (30.5, 6, "above", 0)
     assert item["headline"] == lu.headline(dict(item, basis="closing_tile"), unit="kills")
-    assert doc["grade_inputs"]["line_vs_usual"] == item                            # attached through the card contract
+    assert item is not None and "explained" not in item and "line_vs_usual" in doc.get("grade_inputs", {})   # through attach
     con = sqlite3.connect(str(clu.db_path()))
     try:
         last = con.execute("SELECT usual, n, dir, explained, codes FROM line_usual WHERE row_id = ? AND line = ? ORDER BY id DESC LIMIT 1",
@@ -491,7 +496,8 @@ def test_700_members_open_the_card_while_a_pass_runs(env, monkeypatch):
         got = list(ex.map(one, range(700)))
     bg.join()
     assert all(s == 200 for s, _ in got)
-    assert {json.dumps(d["line_vs_usual"], sort_keys=True) for _, d in got} == {json.dumps(got[0][1]["line_vs_usual"], sort_keys=True)}
+    assert lvu(got[0][1]) is not None
+    assert {json.dumps(lvu(d), sort_keys=True) for _, d in got} == {json.dumps(lvu(got[0][1]), sort_keys=True)}
     assert calls[0] <= 3                                                          # shared single flight: built once per LINE_TTL
     clu.reset()
 

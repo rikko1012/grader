@@ -1167,7 +1167,10 @@ def _line_body(srv, book, rid):
             doc["line_vs_usual"] = luv          # lu-1 (cs2_line_usual.py): line vs usual + the pre-game change, weight 0
             try:
                 import card_grade_inputs        # the card contract: the member-safe item only (or none)
-                card_grade_inputs.attach_line_vs_usual(doc)
+                try:
+                    card_grade_inputs.attach_line_vs_usual(doc, start=x.get("start") or x.get("match_start"))
+                except TypeError:               # the contract before it took the event start
+                    card_grade_inputs.attach_line_vs_usual(doc)
             except Exception:
                 doc.pop("line_vs_usual", None)
     return 200, doc
