@@ -45,6 +45,8 @@ def private_sports_data(monkeypatch, tmp_path):
     monkeypatch.setattr(chance_cal, "DEFAULT_PATH", tmp_path / "no_chance_cal.json")
     monkeypatch.delenv("SPORTS_CHANCE_CAL", raising=False)
     chance_cal.reset_cache()
+    for k in ("SPORTS_SETTLE_ENTERED_PP", "SPORTS_SETTLE_CURRENT_REVISION"):
+        monkeypatch.delenv(k, raising=False)              # settlement platform-rule switches default off (= main)
     for k in ("SPORTS_CONTAIN_NBA", "SPORTS_CONTAIN_NFL", "SPORTS_CAL_AUTOFIT", "SPORTS_GRADECHECK_DAILY",
               "SPORTS_DAILY_AFTER_UTC_H"):
         monkeypatch.delenv(k, raising=False)

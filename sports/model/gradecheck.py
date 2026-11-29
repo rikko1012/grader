@@ -572,7 +572,19 @@ def league_report(rows, league, cal_info):
     per_stat_ab = {st: stat_of([r for r in shown if r["stat"] == st and r.get("letter") in ("A", "B")], full=True)
                    for st in sorted({r["stat"] for r in shown})}
     rep["verdict"] = verdict(rep["letter"]["AB"], s_all, per_stat_ab, len(days))
+    # audit 2026-11-28 (report only, the A9 5 verdict and its n are unchanged): the A8 3 row key (event, platform,
+    # offer, stat, line) keeps every platform and every line a prop moved through, so n counts correlated rows of one
+    # player-stat. Printed beside n so the owner sees how many distinct props stand behind it.
+    ab_rows = [r for r in shown if r.get("letter") in ("A", "B") and r.get("hit") is not None]
+    rep["verdict"]["distinct_props"] = distinct_props(ab_rows)
+    rep["verdict"]["distinct_props_note"] = ("distinct (game, player, stat) behind n; n itself follows A9 5 / A8 3 "
+                                             "(one row per platform, offer and line)")
     return rep
+
+
+def distinct_props(rows):
+    """Distinct (game, player, stat) among rows (player from the saved inputs; a row without one counts alone)."""
+    return len({(r.get("event"), r.get("player_id") or r.get("fid"), r.get("stat")) for r in rows})
 
 
 def _containment(league):
