@@ -3454,12 +3454,18 @@ def line_usual_rows(now=None):
     is left out: the pass keeps its last answer for it), or None when no copy is fresh (the pass waits). Never builds a board
     (no graded_board call, no _GB_LOCKS)."""
     now = time.time() if now is None else now
-    out = {}
+    out, seen = {}, {}
     for bk_ in ("underdog", "prizepicks"):
         hit = _GB.get(bk_)
         if hit is not None and now - hit[0] <= BOARD_TTL:
             out[bk_] = list((hit[1] or {}).get("rows") or ())
+            seen[bk_] = hit[0]
+    LINE_USUAL_SEEN.clear()
+    LINE_USUAL_SEEN.update(seen)                  # the build time of each copy returned: the offers' observed time (lu-1 side rows)
     return out or None
+
+
+LINE_USUAL_SEEN = {}
 
 
 _CL_MOVED = {}                                                # book -> graded rows whose feed line moved (latest board build)
@@ -3788,7 +3794,7 @@ def board_forever():
     try:                                              # lu-1 (SCOUT_LINE_USUAL): line vs usual + reason, its own thread every
         import cs2_line_usual                         # few minutes; weight 0, display + side store only
         cs2_line_usual.start(line_usual_rows, hist_fn=lambda x_: __import__("workspace_api").line_usual_inputs(sys.modules[__name__], x_),
-                             ready_fn=lambda: WARM_START["finished"])
+                             ready_fn=lambda: WARM_START["finished"], seen_fn=lambda: dict(LINE_USUAL_SEEN))
     except Exception:
         traceback.print_exc()
     while True:
@@ -5404,8 +5410,8 @@ class Handler(BaseHTTPRequestHandler):
                                        "cs2_roles": cs2_roles.status(),
                                        "recommended": slips.read(slips.RECOMMENDED), "loaded": slips.read(slips.LOADED)})
             if u.path == "/admin/line_usual.json" and self.authed(q.get("token")) and os.environ.get("SCOUT_LINE_USUAL") == "1":
-                import cs2_line_usual                     # lu-1 side store: counts, unexplained rate, latest 200 unexplained (read-only)
-                return self.send(200, cs2_line_usual.admin_doc(), headers={"Cache-Control": "no-store"})
+                import cs2_line_usual                     # lu-1 side store summary (cached ADMIN_TTL), coverage per pass and the
+                return self.send(200, cs2_line_usual.admin_cached(), headers={"Cache-Control": "no-store"})   # background closing comparison
             if u.path == "/admin/slip_batches.json" and self.authed(q.get("token")):
                 return self.send(200, {"version": slip_batches.VERSION, "batches": slip_batches.read()})
             if u.path == "/admin/slip_audit.json" and self.authed(q.get("token")):
