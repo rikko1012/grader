@@ -1,0 +1,120 @@
+{
+ "note": "lx-1 CS2 rerun after the look (disclosed): per-event prior line = LATEST pre-start revision (registered rule; first run took file\norder), prior set = line units in ANY outcome state (registered; first run used scored units only). NBA/NFL withdrawn: line variant\nunknown -> alternates pooled. W48 was already read by F1, so nothing here is holdout evidence.",
+ "with_usual": 12797,
+ "raised": 485,
+ "lowered": 785,
+ "X1_dev": {
+  "n": 23174,
+  "delta": -0.00133770604988349,
+  "ci95": [
+   -0.0041571038842939416,
+   0.0011923519141506622
+  ],
+  "p": 0.8425,
+  "flipped": 341,
+  "flip_hit": 0.45454545454545453
+ },
+ "X1_W48_already_read": {
+  "n": 2388,
+  "delta": -0.0020938023450586263,
+  "ci95": [
+   -0.0061162079510703364,
+   0.0017014036580178648
+  ],
+  "p": 0.8825,
+  "flipped": 23,
+  "flip_hit": 0.391304347826087
+ },
+ "X2_dev": {
+  "n": 23174,
+  "delta": -0.0024165012514024337,
+  "ci95": [
+   -0.00703617370284037,
+   0.001853404527602489
+  ],
+  "p": 0.8655,
+  "flipped": 522,
+  "flip_hit": 0.446360153256705
+ },
+ "X2_W48_already_read": {
+  "n": 2388,
+  "delta": 0.0004187604690117253,
+  "ci95": [
+   -0.007456503728251864,
+   0.008924949290060852
+  ],
+  "p": 0.5,
+  "flipped": 55,
+  "flip_hit": 0.509090909090909
+ },
+ "X3_dev": {
+  "n": 23174,
+  "delta": -0.003754207301285924,
+  "ci95": [
+   -0.00909970107262177,
+   0.0013253527148353998
+  ],
+  "p": 0.918,
+  "flipped": 863,
+  "flip_hit": 0.4495944380069525
+ },
+ "X3_W48_already_read": {
+  "n": 2388,
+  "delta": -0.0016750418760469012,
+  "ci95": [
+   -0.009280742459396751,
+   0.005825242718446602
+  ],
+  "p": 0.704,
+  "flipped": 78,
+  "flip_hit": 0.47435897435897434
+ },
+ "F1_dev": {
+  "n": 23174,
+  "delta": 0.0003883662725468197,
+  "ci95": [
+   -0.0008503039836741636,
+   0.0016188309415470774
+  ],
+  "p": 0.269,
+  "flipped": 139,
+  "flip_hit": 0.5323741007194245
+ },
+ "F1_W48_already_read": {
+  "n": 2388,
+  "delta": 0.001256281407035176,
+  "ci95": [
+   -0.00218435998252512,
+   0.004952538175815105
+  ],
+  "p": 0.286,
+  "flipped": 13,
+  "flip_hit": 0.6153846153846154
+ },
+ "baseline_by_dev_side": {
+  "lowered|over": {
+   "n": 623,
+   "hit": 0.5553772070626003
+  },
+  "lowered|under": {
+   "n": 80,
+   "hit": 0.3875
+  },
+  "none|over": {
+   "n": 4659,
+   "hit": 0.5168491092509122
+  },
+  "none|under": {
+   "n": 5927,
+   "hit": 0.5311287329171588
+  },
+  "raised|over": {
+   "n": 76,
+   "hit": 0.5526315789473685
+  },
+  "raised|under": {
+   "n": 379,
+   "hit": 0.5356200527704486
+  }
+ }
+}

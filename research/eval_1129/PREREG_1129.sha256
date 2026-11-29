@@ -12,3 +12,18 @@ e8a622490d035d9f87e18062b1707d14488a61533a9e39720f348170ca34102a *score.py
 score.py post-look bugfix (disclosed): cside returned the offered side on one-sided lines instead of the registered baseline side; identity arm added as a diagnostic. Gates unchanged:
 0d1a359ede58d52b5bbd9bdf36e56c7929f68ab9f0526ad536e560c7907145ab *score.py
 2026-11-29T11:40:23Z
+8b4c162500c52c9cb234dd2377d506e13452e92668f23f5dc140974aadd22a4e *PREREG_LX1.md
+2026-11-29T12:50:07Z
+score_lx1.py before first run:
+729e3582391e18e546903527ab39d20dcfdeb5a4d27e4bda476a013a1d0b451c *score_lx1.py
+2026-11-29T12:50:42Z
+6ffe3fff8bf3e4e444f5fafa700d64df7fb23a8b9b9d1e0d9a87112c63a17a9c *PREREG_LX1_F1.md
+2026-11-29T12:51:11Z
+score_lx1_f1.py before first run:
+b83afb6dc25e9ff346e25be62ded3d1941b971e81fdd485219fb47bfdfb94a58 *score_lx1_f1.py
+2026-11-29T12:51:21Z
+score_lx1_cs2fix.py (post-look rerun, disclosed):
+07a78364247ef32039223b3045ab011ff7221a6ba5ac029c7810944e68649b52 *score_lx1_cs2fix.py
+2026-11-29T13:05:33Z
+2c6c875f3542d8a3f7622944aa9e0d98cf6db0fed1a3c03bea9e39eeb067daeb *PREREG_LX2.md
+2026-11-29T13:13:06Z
