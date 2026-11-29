@@ -180,10 +180,40 @@ def test_research_line_usual_never_reaches_forecast_inputs():
     assert 'line_usual' not in src and "research.saved(sport).get('players',{})" in src
 
 
-def test_soccer_extra_time_stage_is_a_format_reason_only_where_the_platform_counts_it():
+def test_soccer_extra_time_is_never_stated_as_a_reason():
+    """expansion_scope.rule's 'possible' also covers stages it has not seen: not a definite fact, so no soccer format reason."""
     rows = [{'ctx': {'et': 'none'}, 'start': '2026-11-0%dT12:00:00Z' % i} for i in (1, 2, 3)]
     o = {'scope': 'full_game', 'stat': 'shots', 'platform': 'prizepicks', 'start': '2026-11-25T12:00:00Z'}
-    f = X.facts('soccer', o, {}, {'et': 'possible'}, rows, {'usual': 2.5}, 'above')
-    assert [x['code'] for x in f] == ['format_longer'] and not X.HEDGE.search(f[0]['text'])
-    assert X.facts('soccer', dict(o, platform='underdog'), {}, {'et': 'possible'}, rows, {'usual': 2.5}, 'above') == []
-    assert X.facts('soccer', dict(o, scope='first_half'), {}, {'et': 'possible'}, rows, {'usual': 2.5}, 'above') == []
+    assert X.facts('soccer', o, {}, {'et': 'possible'}, rows, {'usual': 2.5}, 'above') == []
+    assert 'et' not in X.grade_ctx('soccer', o, {'identity': {'event_id': 'e'}, 'scope_rule': {'extra_time': 'possible'}}, {})
+
+
+def test_admin_counts_the_latest_row_of_a_line_and_never_deletes_side_rows(tmp_path):
+    history(tmp_path)
+    o = offer('now', '2026-11-25T12:00:00Z', 9.5)
+    run(tmp_path, [o], {rkey(o): entry('atp:now', [], context={'best_of': 3})}, '2026-11-24T09:00:00Z')       # unexplained
+    run(tmp_path, [o], {rkey(o): entry('atp:now', GAMES, context={'best_of': 3})}, '2026-11-24T09:10:00Z')    # then form_up
+    s = X.summary(tmp_path, 'tennis')
+    assert s['moved'] == 1 and s['unexplained'] == 0 and s['latest_unexplained'] == []
+    import sqlite3
+    con = sqlite3.connect(tmp_path / X.DB_NAME)
+    con.execute("DELETE FROM meta")
+    con.commit()
+    con.close()
+    X._prune(X.connect(tmp_path), '2027-12-01T00:00:00Z')
+    con = sqlite3.connect(tmp_path / X.DB_NAME)
+    assert con.execute("SELECT COUNT(*) FROM side").fetchone()[0] == 2
+    con.close()
+
+
+def test_side_rows_are_append_only(tmp_path):
+    import sqlite3
+    history(tmp_path)
+    o = offer('now', '2026-11-25T12:00:00Z', 9.5)
+    run(tmp_path, [o], {rkey(o): entry('atp:now', [], context={'best_of': 3})}, '2026-11-24T09:00:00Z')
+    con = X.connect(tmp_path)
+    with pytest.raises(sqlite3.DatabaseError):
+        con.execute("DELETE FROM side")
+    with pytest.raises(sqlite3.DatabaseError):
+        con.execute("UPDATE side SET explained = 1")
+    con.close()

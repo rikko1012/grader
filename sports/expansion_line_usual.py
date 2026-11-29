@@ -7,12 +7,12 @@ or moves a side, chance, letter, stake, forecast id or model tag (every reason i
 
 - closings: one row per change of a STANDARD line (PrizePicks standard, Underdog balanced; demons / goblins never) per
   platform x canonical player x stat x scope x canonical event, observed while the offer is on the board (always before its
-  listed start). Each row keeps the grade-time facts of that event (ctx: best_of, extra time, opponent rank, last match date),
+  listed start). Each row keeps the grade-time facts of that event (ctx: best_of, opponent rank, last match date),
   so a later "vs those matches" comparison reads what was known then, never a later file. The usual line of an event is
   its latest row (line_usual.usual: latest seen per event).
 - side: the append-only research / admin record (line_usual.side_row columns), one row per sport+key+event+line+dir+codes.
 - One SQLite file per sport (<expansion>/<sport>/line-usual.db), apart from quotes.db (its 250 MB cap pauses or skips
-  revisions; standard closings must never pause with it). Bounded: indexed, small rows, closings older than KEEP_DAYS pruned.
+  revisions; standard closings must never pause with it). Bounded: indexed, small rows, closings older than KEEP_DAYS pruned; side rows are never deleted.
 
 SCOUT_LINE_USUAL=0 switches it off: nothing is read or written and research.json / the board bytes are as before.
 """
@@ -32,7 +32,6 @@ FLAG = "SCOUT_LINE_USUAL"
 DB_NAME = "line-usual.db"
 BUDGET_S = 3.0              # the post-pass's own cap inside research publish (one bulk read + the writes)
 KEEP_DAYS = 120             # closings older than this are pruned (the usual line needs the last 10 events only)
-SIDE_KEEP_DAYS = 400
 PARAMS = 400                # SQLite parameters per IN (...) chunk
 BLOCK_BYTES = 250_000       # research.json budget of the line_usual map (inside saved()'s 4,000,000-byte read limit)
 LATEST_UNEXPLAINED = 60
@@ -57,6 +56,8 @@ CREATE TABLE IF NOT EXISTS side (id INTEGER PRIMARY KEY, version TEXT, sport TEX
     line REAL, usual REAL, n INTEGER, gap REAL, dir TEXT, explained INTEGER, codes TEXT, at TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS side_once ON side (sport, key, event, line, IFNULL(dir, ''), IFNULL(codes, ''));
 CREATE INDEX IF NOT EXISTS side_at ON side (sport, at);
+CREATE TRIGGER IF NOT EXISTS side_no_update BEFORE UPDATE ON side BEGIN SELECT RAISE(ABORT, 'side is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS side_no_delete BEFORE DELETE ON side BEGIN SELECT RAISE(ABORT, 'side is append-only'); END;
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 """
 
@@ -112,12 +113,6 @@ def grade_ctx(sport, offer, entry, contexts):
             bo = (entry.get("context") or {}).get("best_of") or (entry.get("format_rule") or {}).get("best_of")
             if bo in (3, 5):
                 out["bo"] = bo
-        elif sport == "soccer":
-            rule = entry.get("scope_rule")
-            if isinstance(rule, dict) and rule.get("extra_time") in ("none", "possible"):
-                out["et"] = rule["extra_time"]
-            elif entry.get("identity"):
-                out["et"] = "none"          # a REGULATION_LEAGUES fixture (no scope rule): never extra time
     if sport == "tennis":
         ident = entry.get("identity") or {}
         players = ((contexts or {}).get(ident.get("event_id")) or {}).get("players") or {}
@@ -153,17 +148,8 @@ def facts(sport, offer, entry, ctx_now, used_rows, u, direction):
             elif ctx_now["bo"] < base:
                 out.append({"code": "format_shorter", "source": "match format",
                             "text": f"Best of {ctx_now['bo']} sets tonight; the last {n} lines behind the usual were set on best-of-{int(base)} matches"})
-    if full and sport == "soccer" and ctx_now.get("et") in ("none", "possible"):
-        from . import expansion_scope
-        counts = expansion_scope.settlement(offer.get("platform"), "possible") == "regulation_plus_extra_time"
-        known = [c.get("et") for c in priors if c.get("et") in ("none", "possible")]
-        if counts and known and len(known) * 2 >= n:
-            if ctx_now["et"] == "possible" and all(k == "none" for k in known):
-                out.append({"code": "format_longer", "source": "competition stage",
-                            "text": f"Knockout fixture: extra time can be played tonight; none of the last {n} games behind the usual could go to extra time"})
-            elif ctx_now["et"] == "none" and all(k == "possible" for k in known):
-                out.append({"code": "format_shorter", "source": "competition stage",
-                            "text": f"No extra time tonight; the last {n} games behind the usual could all go to extra time"})
+    # soccer extra time: not a reason (expansion_scope.rule's "possible" also covers stages it has not seen, so "extra time can
+    # be played tonight" would not be a definite fact) - left out until a definite knockout-stage source exists
     if sport == "tennis" and offer.get("stat") in OPPONENT_UP and isinstance(ctx_now.get("opp_rank"), int):
         ranks = [c["opp_rank"] for c in priors if isinstance(c.get("opp_rank"), int)]
         if len(ranks) >= lu.MIN_EVENTS:
@@ -348,15 +334,13 @@ def annotate(sport, offers, players, research_key, directory, contexts=None, now
 
 
 def _prune(con, now):
-    """At most daily: drop closings older than KEEP_DAYS and side rows older than SIDE_KEEP_DAYS (bounded store)."""
+    """At most daily: drop closings older than KEEP_DAYS (bounded store). Side rows are the forward evidence: never deleted."""
     last = con.execute("SELECT v FROM meta WHERE k = 'pruned_at'").fetchone()
     if last and (_days(now, last[0]) or 0) < 1:
         return
     lo = z((datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)).isoformat())
-    lo_side = z((datetime.now(timezone.utc) - timedelta(days=SIDE_KEEP_DAYS)).isoformat())
     with con:
         con.execute("DELETE FROM closings WHERE start < ?", (lo,))
-        con.execute("DELETE FROM side WHERE at < ?", (lo_side,))
         con.execute("INSERT INTO meta (k, v) VALUES ('pruned_at', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", (now,))
 
 
@@ -381,15 +365,16 @@ def summary(directory, sport, limit=LATEST_UNEXPLAINED):
         return {"sport": sport, "rows": 0, "note": "not written yet"}
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)
     try:
+        last = "id IN (SELECT MAX(id) FROM side WHERE sport = ? GROUP BY key, event, line)"   # a line later explained counts once, explained
         n, moved, unexplained = con.execute(
-            "SELECT COUNT(*), SUM(dir IS NOT NULL), SUM(dir IS NOT NULL AND explained = 0) FROM side WHERE sport = ?", (sport,)).fetchone()
+            f"SELECT COUNT(*), SUM(dir IS NOT NULL), SUM(dir IS NOT NULL AND explained = 0) FROM side WHERE {last}", (sport,)).fetchone()
         closings = con.execute("SELECT COUNT(*), MIN(start), MAX(start) FROM closings").fetchone()
         codes = {}
-        for (c,) in con.execute("SELECT codes FROM side WHERE sport = ? AND dir IS NOT NULL AND codes != '' ORDER BY id DESC LIMIT 5000", (sport,)):
+        for (c,) in con.execute(f"SELECT codes FROM side WHERE {last} AND dir IS NOT NULL AND codes != '' ORDER BY id DESC LIMIT 5000", (sport,)):
             for x in c.split(","):
                 codes[x] = codes.get(x, 0) + 1
         latest = [dict(zip(("key", "event", "line", "usual", "n", "gap", "dir", "at"), r)) for r in con.execute(
-            "SELECT key, event, line, usual, n, gap, dir, at FROM side WHERE sport = ? AND dir IS NOT NULL AND explained = 0 "
+            f"SELECT key, event, line, usual, n, gap, dir, at FROM side WHERE {last} AND dir IS NOT NULL AND explained = 0 "
             "ORDER BY id DESC LIMIT ?", (sport, int(limit)))]
     finally:
         con.close()

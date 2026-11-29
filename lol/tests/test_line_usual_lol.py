@@ -136,7 +136,7 @@ def test_a_relinked_market_counts_once_under_its_final_series(db, tmp_path):
 def test_alternates_promos_and_the_current_series_never_count(db, tmp_path):
     world(db)
     ul = L.connect(tmp_path / "lu.db")
-    L.collect(db, ul)
+    assert L.collect(db, ul)[0] > 0
     types = {r[0] for r in ul.execute("SELECT DISTINCT odds_type FROM closings")}
     assert types == {"standard"}
     ul.close()
@@ -180,3 +180,14 @@ def test_the_hedge_list_is_card_grade_inputs_word_for_word():
     src = (Path(__file__).resolve().parents[2] / "card_grade_inputs.py").read_text(encoding="utf-8")
     pat = re.search(r'^HEDGE = re\.compile\(r"(.*)", re\.I\)$', src, re.M).group(1)
     assert L.HEDGE.pattern == pat and L.HEDGE.flags & re.I
+
+
+def test_no_block_while_the_archive_is_still_being_read_back(db, tmp_path):
+    world(db)
+    st = L.cycle(db, path=tmp_path / "lu.db", chunk=5)                # a full chunk: still back-filling
+    assert st.get("backfilling") and L.LAST["blocks"] == {}
+    for _ in range(20):
+        st = L.cycle(db, path=tmp_path / "lu.db", chunk=5)
+        if not st.get("backfilling"):
+            break
+    assert L.LAST["blocks"]["prizepicks|pp:7|Kills|standard|g9"]["usual"] == 20.5

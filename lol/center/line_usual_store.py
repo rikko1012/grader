@@ -60,6 +60,8 @@ CREATE TABLE IF NOT EXISTS side (id INTEGER PRIMARY KEY, version TEXT, sport TEX
     line REAL, usual REAL, n INTEGER, gap REAL, dir TEXT, explained INTEGER, codes TEXT, at TEXT NOT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS side_once ON side (sport, key, event, line, IFNULL(dir, ''), IFNULL(codes, ''));
 CREATE INDEX IF NOT EXISTS side_at ON side (sport, at);
+CREATE TRIGGER IF NOT EXISTS side_no_update BEFORE UPDATE ON side BEGIN SELECT RAISE(ABORT, 'side is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS side_no_delete BEFORE DELETE ON side BEGIN SELECT RAISE(ABORT, 'side is append-only'); END;
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 """
 
@@ -113,13 +115,13 @@ def _set_meta(con, k, v):
 
 def collect(con, ul, chunk=CHUNK):
     """Read market_events after the cursor (one bounded chunk) into closings: standard single markets of a modelled stat,
-    a numeric line, not removed; insert only when the market's line changed. -> rows written."""
+    a numeric line, not removed; insert only when the market's line changed. -> (rows written, archive rows read)."""
     cursor = int(_meta(ul, "cursor", 0) or 0)
     rows = con.execute("SELECT id, platform, market_key, event, observed_at, stat, scope, market_type, odds_type, line, "
                        "json_extract(data, '$.extra.is_promo'), json_extract(data, '$.extra.flash_sale_line_score') "
                        "FROM market_events WHERE id > ? ORDER BY id LIMIT ?", (cursor, chunk)).fetchall()
     if not rows:
-        return 0
+        return 0, 0
     keep = [r for r in rows if r[3] != "removed" and r[7] == "single" and r[5] in STATS and SCOPE.get(r[6] or "")
             and _num(r[9]) and standard(r[8], r[10], r[11])]
     last = {}
@@ -140,7 +142,7 @@ def collect(con, ul, chunk=CHUNK):
             last[(r[1], r[2])] = float(r[9])
             n += 1
         _set_meta(ul, "cursor", rows[-1][0])
-    return n
+    return n, len(rows)
 
 
 # ------------------------------------------------------------------------------------------------ the cycle
@@ -255,7 +257,12 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
     stats = {"version": lu.VERSION, "open_standard": 0, "with_usual": 0, "moved": 0, "explained": 0, "side_written": 0}
     ul = connect(path)
     try:
-        stats["closings_written"] = collect(con, ul, chunk)
+        stats["closings_written"], read = collect(con, ul, chunk)
+        if read >= chunk:
+            # still reading the archive back (a full chunk): no usual line from a half-read archive - no block, no side row
+            stats["backfilling"] = True
+            LAST.update(blocks={}, at=now_s)
+            return stats
         cache = {}
         cur = []
         for r in con.execute(OPEN_Q).fetchall():
@@ -369,14 +376,15 @@ def summary(path=None, limit=LATEST_UNEXPLAINED):
         return {"sport": SPORT, "rows": 0, "note": "not written yet"}
     con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=10)
     try:
-        n, moved, unexplained = con.execute("SELECT COUNT(*), SUM(dir IS NOT NULL), SUM(dir IS NOT NULL AND explained = 0) FROM side").fetchone()
+        last = "id IN (SELECT MAX(id) FROM side GROUP BY key, event, line)"     # a line later explained counts once, explained
+        n, moved, unexplained = con.execute(f"SELECT COUNT(*), SUM(dir IS NOT NULL), SUM(dir IS NOT NULL AND explained = 0) FROM side WHERE {last}").fetchone()
         closings = con.execute("SELECT COUNT(*), MIN(seen), MAX(seen) FROM closings").fetchone()
         codes = {}
-        for (c,) in con.execute("SELECT codes FROM side WHERE dir IS NOT NULL AND codes != '' ORDER BY id DESC LIMIT 5000"):
+        for (c,) in con.execute(f"SELECT codes FROM side WHERE {last} AND dir IS NOT NULL AND codes != '' ORDER BY id DESC LIMIT 5000"):
             for x in c.split(","):
                 codes[x] = codes.get(x, 0) + 1
         latest = [dict(zip(("key", "event", "line", "usual", "n", "gap", "dir", "at"), r)) for r in con.execute(
-            "SELECT key, event, line, usual, n, gap, dir, at FROM side WHERE dir IS NOT NULL AND explained = 0 ORDER BY id DESC LIMIT ?",
+            f"SELECT key, event, line, usual, n, gap, dir, at FROM side WHERE {last} AND dir IS NOT NULL AND explained = 0 ORDER BY id DESC LIMIT ?",
             (int(limit),))]
     finally:
         con.close()

@@ -5,6 +5,7 @@ read a bounded file; no request fans out to providers or scans game history.
 The source sport, competition, player, stat and period stay attached throughout.
 """
 import hashlib
+import os
 import json
 import time
 from functools import lru_cache
@@ -510,7 +511,7 @@ def attach(sport, data):
     from .expansion_forecasts import attach as attach_forecasts
     out = {**data, 'research': research, 'research_at': doc.get('at'), 'results_at': doc.get('results_at')}
     blocks = doc.get('line_usual') or {}
-    if blocks:                                        # lu-1: absent when empty (flag off): the research=1 bytes stay as before
+    if blocks and os.environ.get('SCOUT_LINE_USUAL', '1') != '0':                                        # lu-1: absent when empty (flag off): the research=1 bytes stay as before
         out['research_line_usual'] = {k: v for k, v in blocks.items() if k in relevant}
     events = doc.get('events') or {}
     if events:                                        # absent when empty: the research=1 bytes stay as before
