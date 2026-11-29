@@ -13,6 +13,7 @@ small request per part and no parse. A live pick check is shared per exact leg f
 each record as bytes: at most MAX_RECORDS records per league are held."""
 import board_parity
 import card_grade_inputs
+import line_usual
 import gzip
 import hashlib
 import workspace_h2h
@@ -1066,7 +1067,8 @@ def trim(doc, league=None):
                                      "volume": (k.get("liquidity") or {}).get("volume"), "oi": (k.get("liquidity") or {}).get("open_interest"), "seen_at": k.get("last_seen_at")}
                                     for k in m.get("kalshi") or []][:30]} for m in doc.get("markets") or []],
             "forecasts": {k: _fc(v) for k, v in fcs.items() if isinstance(v, dict)},
-            "details": {k: _det(v) for k, v in dets.items() if isinstance(v, dict)}}
+            "details": {k: _det(v) for k, v in dets.items() if isinstance(v, dict)},
+            **({"line_vs_usual": doc["line_vs_usual"][:LU_MAX]} if isinstance(doc.get("line_vs_usual"), list) and doc["line_vs_usual"] else {})}
 
 
 def series_of(hist, stat):
@@ -1169,6 +1171,9 @@ def line_doc(srv, lg, book, rid):
                  "h2h": card_h2h(hist, x["st"], rec["player"]["opponent"], x.get("oid"), x["l"]) if series else None,
                  "context": context_of(x, player, lg), "sports_card": sports_card(x, hist, player, lg),
                  "market": {"available": True, "p_over": mk["p_over"], "p_under": mk["p_under"], "source": f"{mk['sources']} market sources at this line"} if mk else {"available": False, "reason": "No market price at this exact line."}}
+    lvu = line_vs_usual(x, player)                  # lu-1 (weight 0): absent when Sports sent no usual line for this exact line
+    if lvu:
+        doc["line_vs_usual"] = lvu
     try:                                            # "Behind the grade": the record's numbers + this forecast's saved inputs (display only)
         gin = card_grade_inputs.sports(x, rec, player, lg)
         if gin:
@@ -1176,6 +1181,37 @@ def line_doc(srv, lg, book, rid):
     except Exception:
         pass
     return 200, doc
+
+
+LU_MAX = 120          # lu-1 entries kept per cached player file (one per offered standard line; a player has a few dozen)
+
+
+def lu_on():
+    """SCOUT_LINE_USUAL: on unless set to "0" (the sports service reads the same switch)."""
+    return os.environ.get("SCOUT_LINE_USUAL", "1").strip() != "0"
+
+
+def line_vs_usual(x, player):
+    """The card's lu-1 block for THIS line, copied from the player file Sports built (sports/line_vs_usual.py) - same platform,
+    game, stat, scope and line, standard lines only - plus the member headline (line_usual.headline). No new upstream read: the
+    player file is the one the card already fetched through the shared _player read. Reasons are re-checked against the card's
+    hedge words (card_grade_inputs.HEDGE); a block whose reasons all drop is shown as the gap alone."""
+    if not lu_on() or not player or x.get("line_type") != "standard":
+        return None
+    for ent in player.get("line_vs_usual") or ():
+        b = ent.get("b") if isinstance(ent, dict) else None
+        if not isinstance(b, dict) or ent.get("p") != x.get("p") or ent.get("e") != x.get("e"):
+            continue
+        if ent.get("stat") != x.get("st") or (ent.get("scope") or "full_game") != x.get("scope"):
+            continue
+        if not isinstance(x.get("l"), (int, float)) or b.get("line") != float(x["l"]):
+            continue
+        out = dict(b, reasons=[r for r in b.get("reasons") or [] if not card_grade_inputs.HEDGE.search(str(r.get("text") or ""))])
+        if out["dir"]:
+            out["explained"] = bool(out["reasons"])
+        out["headline"] = line_usual.headline(out)
+        return out
+    return None
 
 
 def _part_of(lg, stat):

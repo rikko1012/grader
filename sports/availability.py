@@ -110,6 +110,13 @@ def hold(rec, desig, start_utc, inactive=None):
     inactive = his newest game-day lineup flags for this game or None."""
     if not on():
         return None
+    return ruling(rec, desig, start_utc, inactive)
+
+
+def ruling(rec, desig, start_utc, inactive=None):
+    """The av-1 rule itself, without the SPORTS_AVAIL_HOLD switch: the hold code when ESPN has definitely ruled this player
+    out of this game, else None. hold() = this while the hold is on; lu-1 (sports/line_vs_usual.py) reads it to name a
+    teammate who is definitely out (the same definite bar as the hold, never questionable / doubtful)."""
     if isinstance(inactive, dict) and (inactive.get("active") is False or inactive.get("did_not_play") is True):
         return "av_inactive"
     if rec is None or getattr(rec, "present", None) != "yes" or rec.status not in HOLD_STATUSES:
