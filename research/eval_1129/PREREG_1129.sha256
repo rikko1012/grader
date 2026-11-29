@@ -12,3 +12,5 @@ e8a622490d035d9f87e18062b1707d14488a61533a9e39720f348170ca34102a *score.py
 score.py post-look bugfix (disclosed): cside returned the offered side on one-sided lines instead of the registered baseline side; identity arm added as a diagnostic. Gates unchanged:
 0d1a359ede58d52b5bbd9bdf36e56c7929f68ab9f0526ad536e560c7907145ab *score.py
 2026-11-29T11:40:23Z
+8b4c162500c52c9cb234dd2377d506e13452e92668f23f5dc140974aadd22a4e *PREREG_LX1.md
+2026-11-29T12:50:07Z
