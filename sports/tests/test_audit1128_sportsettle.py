@@ -72,3 +72,64 @@ def test_current_revision_check_reads_archived_offers(monkeypatch):
         one, two = _settled(con, "pp:1"), _settled(con, "pp:2")
     assert {s.event_id for s in one} == {"nba:espn:B"}
     assert {(s.side, s.status) for s in two} == {("over", "win"), ("under", "loss")}
+
+
+# ---------------------------------------------------------------- #3 NBA zero-minute appearance voided as DNP
+KEYS = ["minutes", "points", "fieldGoalsMade-fieldGoalsAttempted", "rebounds", "assists", "plusMinus"]
+
+
+def _nba_body(rows):
+    return {"header": {"competitions": [{"status": {"type": {"completed": True}}, "date": "2026-10-23T23:00Z"}]},
+            "boxscore": {"players": [{"team": {"abbreviation": "OKC"}, "statistics": [{"keys": KEYS, "athletes": [
+                {"athlete": {"id": aid, "displayName": nm}, "stats": st, **kw} for aid, nm, st, kw in rows]}]}]}}
+
+
+def _settle_body(body, oid_lines):
+    from sports import config, espn, identity
+    lg = config.league("nba")
+    summ = espn.parse_summary(body, "basketball")
+    stored = adapters.espn_box(summ, lg, "nba:espn:1", "2026-10-24T06:00:00Z")
+    settle = adapters.espn_box(summ, lg, "nba:espn:1", "2026-10-24T06:00:00Z", settle=True)
+    ev = h.event(eid="nba:espn:1", status="final")
+    out = {}
+    for aid, stat, line in oid_lines:
+        pid = identity.player_id("nba", aid)
+        obs = {r.stat: r for r in settle.records if r.participant_id == pid}
+        o = h.offer(oid=f"pp:{aid}:{stat}", player_id=pid, stat=stat, line=line)
+        out[(aid, stat)] = {s.side: s.status for s in settlement.settle_offer(o, obs, ev, "2026-10-24T06:00:00Z")}
+    return summ, stored, out
+
+
+def test_zero_minute_appearance_settles_and_never_entered_still_voids():
+    """Real ESPN shapes (2026-11 NBA boxes, checked against the play-by-play): Isaiah Joe MIN "0" with enter / exit
+    plays (appeared: both apps grade him), Dillon Jones MIN "--" with no plays (never entered: void)."""
+    zeros = ["0", "0-0", "1", "0", "0"]
+    body = _nba_body([("111", "Isaiah Joe", ["0"] + zeros, {}), ("222", "Dillon Jones", ["--"] + zeros[:1] +
+                      ["0-0", "0", "0", "0"], {}), ("333", "Benched Guy", [], {"didNotPlay": True, "reason": "DNP"})])
+    summ, stored, out = _settle_body(body, [("111", "rebounds", 0.5), ("111", "points", 1.5), ("222", "points", 1.5),
+                                            ("333", "points", 1.5)])
+    assert out[("111", "rebounds")] == {"over": "win", "under": "loss"}       # one rebound in 0 printed minutes
+    assert out[("111", "points")] == {"over": "loss", "under": "win"}
+    assert out[("222", "points")] == {"over": "void", "under": "void"}
+    assert out[("333", "points")] == {"over": "void", "under": "void"}
+    # the stored observations (history / board readers) are unchanged: the cameo is still typed did_not_play there
+    joe = {r.participation for r in stored.records if r.participant_id.endswith(":111")}
+    assert joe == {"did_not_play"}
+    assert all(r["played"] is False for r in summ["players"]["isaiah joe"])
+
+
+def test_settle_league_grades_a_zero_minute_appearance(monkeypatch):
+    from sports import espn, identity
+    zeros = ["0", "0-0", "1", "0", "0"]
+    summ = espn.parse_summary(_nba_body([("111", "Isaiah Joe", ["0"] + zeros, {})]), "basketball")
+    monkeypatch.setattr(espn, "summary_and_raw", lambda lg, eid, refresh=False: (summ, None))
+    pid = identity.player_id("nba", "111")
+    with store.opened() as con:
+        store.put(con, h.event(eid="nba:espn:1", start="2026-10-23T23:00:00Z"))
+        store.put(con, h.offer(oid="pp:joe", player_id=pid, stat="rebounds", line=0.5))
+        worker.settle_league(con, "nba", now="2026-10-24T06:00:00Z")
+        sts = _settled(con, "pp:joe")
+        stored = {r.participation for _, r in store.stats(con, event_id="nba:espn:1")} \
+            if hasattr(store, "stats") else None
+    assert {(s.side, s.status) for s in sts} == {("over", "win"), ("under", "loss")}
+    assert stored in (None, {"did_not_play"})

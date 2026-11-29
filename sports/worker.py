@@ -632,6 +632,8 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
             out["observations"][k] = out["observations"].get(k, 0) + res[k]
         if e.status == "final":
             obs = {}
+            if any(r.get("entered") for rows in (summ.get("players") or {}).values() for r in rows):
+                b = adapters.espn_box(summ, lg, e.event_id, observed_at, settle=True)   # a 0-minute appearance played
             for r in b.records:
                 if r.KIND == "stat":
                     obs.setdefault(r.participant_id, {})[r.stat] = r

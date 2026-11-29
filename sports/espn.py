@@ -174,6 +174,11 @@ def parse_summary(body, family):
                 if family == "basketball":
                     dnp = a.get("didNotPlay") or not a.get("stats")
                     row["played"] = False if dnp else (parts.get("min", 0) > 0)
+                    # audit 2026-11-28: ESPN prints MIN "0" for a player who checked in for under a minute (his enter /
+                    # exit plays are in the play-by-play) and "--" for one who never entered (no plays). played stays
+                    # False here (history / stored observations unchanged); settlement alone reads `entered` - both
+                    # pick'em apps grade any appearance (adapters.espn_box(settle=True)).
+                    row["entered"] = bool(not dnp and parts.get("min") == 0)
                 elif a.get("stats"):
                     row["played"] = True
     for rows in players.values():
