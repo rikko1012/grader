@@ -264,8 +264,10 @@ def test_end_to_end_nba_board_real_ev_build_and_slip_builder(monkeypatch):
         if i == 4:
             rows = [book("fanduel", 24.5, 1.45, 2.90, 5000), book("betrivers", 24.5, 1.47, 2.80, 5000)]    # stale
         items.append((r, rows))
-    index = {(r["offer"]["platform"], r["offer"]["offer_id"]): {"books": (rows, []), "st": r["market"]["stat"], "rec": json.dumps(r)} for r, rows in items}
-    snap = {"body": json.dumps({"records": [r for r, _ in items]}).encode(), "index": index, "feeds": {"prizepicks": {"state": "ok"}}}
+    # a real workspace_sports index entry carries its saved forecast id (fid), gradable flag (g) and the snapshot its build time (at)
+    index = {(r["offer"]["platform"], r["offer"]["offer_id"]): {"books": (rows, []), "st": r["market"]["stat"], "rec": json.dumps(r),
+                                                                "fid": f"fc-{r['offer']['offer_id']}", "g": True} for r, rows in items}
+    snap = {"body": json.dumps({"records": [r for r, _ in items]}).encode(), "index": index, "feeds": {"prizepicks": {"state": "ok"}}, "at": time.time()}
     monkeypatch.setattr(wb, "records", lambda srv, sport: ([r for r, _ in items], snap) if sport == "nba" else (None, None))
     monkeypatch.setattr(wapi, "_sport_snap", lambda srv, sport: snap if sport == "nba" else None)
     logged = []

@@ -51,10 +51,12 @@ def _nba_board(monkeypatch, n_ev=8, per=6, stale_share=0):
                 age = 5000 if stale_share and k % stale_share == 0 else 60
                 o, u = (1.45, 2.90) if k % 2 else (1.95, 1.90)
                 items.append((r, [book("fanduel", 20.5, o, u, age), book("betrivers", 20.5, o + 0.02, u - 0.1, age)]))
-    index = {(r["offer"]["platform"], r["offer"]["offer_id"]): {"books": (rows, []), "st": r["market"]["stat"], "rec": json.dumps(r)}
+    # a real workspace_sports index entry carries its saved forecast id (fid) and gradable flag (g); the snapshot its build time (at)
+    index = {(r["offer"]["platform"], r["offer"]["offer_id"]): {"books": (rows, []), "st": r["market"]["stat"], "rec": json.dumps(r),
+                                                                "fid": f"fc-{r['offer']['offer_id']}", "g": True}
              for r, rows in items}
     snap = {"body": json.dumps({"records": [r for r, _ in items]}).encode(), "index": index,
-            "feeds": {"prizepicks": {"state": "ok"}, "underdog": {"state": "ok"}}}
+            "feeds": {"prizepicks": {"state": "ok"}, "underdog": {"state": "ok"}}, "at": time.time()}
     monkeypatch.setattr(wb, "records", lambda srv, sport: ([r for r, _ in items], snap) if sport == "nba" else (None, None))
     monkeypatch.setattr(wapi, "_sport_snap", lambda srv, sport: snap if sport == "nba" else None)
     monkeypatch.setattr(wapi, "_log_generated", lambda *a, **k: None)
