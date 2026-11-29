@@ -323,3 +323,50 @@ def test_background_thread_builds_the_comparison_after_a_pass(data, monkeypatch)
     while got["close"] == 0 and time.time() < deadline:
         time.sleep(0.01)
     assert got == {"seen": {"underdog": 123.0}, "close": 1}
+
+
+def test_an_id_that_only_became_unreadable_appends_no_row(data):
+    fcs = [(1, "first", iso(NOW - 500), 38.5, "More", MV)]
+    rev_run(data, [graded()], picks=[tonight_pick()], forecasts=fcs)
+    run(data, [graded()], closing=_closing4())                                    # no pick log columns / forecasts this pass
+    rows = side_dicts(data)
+    assert len(rows) == 1 and rows[0]["forecast_id"] == 1
+
+
+def test_a_promo_pick_row_is_the_standard_line_of_its_revision(data):
+    p = dict(tonight_pick(book="prizepicks"), line_type="promo")
+    rev_run(data, [], picks=[p], forecasts=[(1, "first", iso(NOW - 500), 38.5, "More", MV)])
+    con = rev_picks_db(data, [p], [(1, "first", iso(NOW - 500), 38.5, "More", MV)])
+    closing_db(data, _closing4())
+    try:
+        clu.refresh({"prizepicks": [graded(rid="pp1", book="prizepicks", odds_type="promo")]}, now=NOW, picks_con=con,
+                    closing_path=data / "closing_lines.db", hist_fn=lambda x: series(games(4), [dict(c, book="prizepicks") for c in _closing4()],
+                                                                                  book="prizepicks"))
+    finally:
+        con.close()
+    r = side_dicts(data)[-1]
+    assert (r["revision_src"], r["forecast_id"], r["variant"]) == ("forecast", 1, "promo")
+
+
+def test_the_fallback_never_reads_another_sport(data):
+    other = "lol|underdog|x|vargo|kills|12|standard"
+    doc = report(data, [unit(cl_ident="cs2|underdog|bo3:55|vargo|kills|12|standard")],
+                 [closing_row(40.0, ident=other, sport="lol")])
+    assert doc["sample"][0]["reason"] == "no_closing"
+
+
+def test_report_is_streamed_and_keeps_only_the_newest_samples(data):
+    import tracemalloc
+    units = [unit(key=f"{i}|kills|12|underdog|standard", cl_ident=IDENT.replace("vargo", f"p{i}"), player_key=f"p{i}") for i in range(3000)]
+    closings = [closing_row(39.5 + (i % 3), ident=IDENT.replace("vargo", f"p{i}"), player_key=f"p{i}") for i in range(0, 3000, 2)]
+    closing_db(data, closings)
+    clu._write(units)
+    tracemalloc.start()
+    doc = clu.closing_report(now=LOCK + 3600, closing_path=data / "closing_lines.db")
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    sp = doc["by_sport"]["cs2"]
+    assert doc["units"] == sp["units"] == 3000 and sp["available"] == 1500 and sp["unavailable"]["no_closing"] == 1500
+    assert sp["available"] + sp["unavailable_total"] == sp["units"]
+    assert len(doc["sample"]) == clu.CLOSE_SAMPLE and doc["sample"][0]["side_row_id"] == 3000
+    assert doc["fallback_reads"] == 1500 and peak < 8 * 1024 * 1024, peak

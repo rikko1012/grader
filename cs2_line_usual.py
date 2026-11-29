@@ -56,6 +56,7 @@ ONE definition, computed ONCE (card, side store and admin list always agree)
 
 Flag: SCOUT_LINE_USUAL == "1" (server.DEFAULT_ON sets it; "0" on Render turns it off). Off: no thread, no database, no field.
 """
+import heapq
 import os
 import re
 import sqlite3
@@ -126,6 +127,8 @@ CLOSE_LABEL = "line movement after the grade, relative to the original side"
 CLOSE_NOTE = ("Line points only. toward_side > 0 = the closing line moved toward the side the forecast revision chose at grade time. "
               "This describes the market's later line; it is not a result, a return or a measure of the model's accuracy.")
 CLOSE_SAMPLE = 50
+UNIT_CHUNK = 500               # side rows (and their closing idents) read per step of the report
+FALLBACK_MAX = 2000            # indexed fallback reads per report (an ident with no closing row)
 
 
 def enabled():
@@ -297,7 +300,7 @@ class _Store:
             if pid is None or not slug or st is None or lg is None or (self.pids is not None and pid not in self.pids):
                 continue
             if rid is not None and _num(line) is not None and lg <= now:
-                rk = (pid, slug, prop, str(scope), book, lt, float(line))
+                rk = (pid, slug, prop, str(scope), book, lt if lt in ("goblin", "demon") else "standard", float(line))
                 if rk not in self.rev or rid > self.rev[rk][0]:    # one pick row per line value; the newest if ever two
                     self.rev[rk] = (rid, side, mv)
             if not facts_ok:
@@ -671,7 +674,8 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
              "basis": {s: sum(1 for b in blocks if b["basis"] == s) for s in ("closing_tile", "pick_log")},
              "series_not_cached": unknown, "carried": len(carried), "side_written": written,
              "read_s": round(t_read, 3), "pass_s": round(time.perf_counter() - t0, 3), "cpu_s": round(time.process_time() - c0, 3),
-             "coverage": coverage}
+             "coverage": coverage,
+             "revision_src": {k: sum(1 for r in side if r.get("revision_src") == k) for k in ("forecast", "board")}}
     with _LOCK:
         _IDX.update(at=now, rows=out, stats=stats)
         _COV.append(coverage)
@@ -807,6 +811,9 @@ def _write(rows):
                 cur["codes"] = cur["codes"] or ""
                 old = dict(zip(CHANGE_COLS, last))
                 old["codes"] = old["codes"] or ""
+                for c in ("pick_id", "forecast_id"):  # an id unreadable at this pass (read failed / not logged yet) is no change
+                    if cur[c] is None and old[c] is not None and _same(cur["side"], old["side"]) and                             _same(cur["model_version"], old["model_version"]):
+                        cur[c] = old[c]
                 if all(_same(cur[c], old[c]) for c in CHANGE_COLS):
                     continue
             new.append(tuple(r.get(c) if c != "codes" else (r.get("codes") or "") for c in SIDE_COLS))
@@ -859,11 +866,12 @@ def admin_doc():
 
 # ------------------------------------------------------------------------------------------------ closing comparison (admin only)
 
-CLOSE_DETAIL = ("identity_unresolved", "fallback_ambiguous", "stale_closing", "closing_before_grade", "no_seen_time")
+CLOSE_DETAIL = ("identity_unresolved", "fallback_ambiguous", "fallback_capped", "stale_closing", "closing_before_grade", "no_seen_time")
 VS_CLV = ("Same sign convention as closing_lines.clv_report (closing - line for More, line - closing for Less). Differences: the unit "
           "here is the lu-1 side-store row (the board grade's side and forecast revision at the last pass before lock), not every "
           "pick-log line; the join is the closing row of the exact identity saved at grade time (closing_lines.ident), with "
-          "clv_report's slug / start-minute rule only as a fallback that must find exactly one row (clv_report takes the first); a "
+          "clv_report's slug / start-minute rule only as a fallback that must find exactly one row (clv_report takes the first); no "
+          "30-day / 50,000-row window (the closing row is read by its identity for every unit in the scanned side rows); a "
           "stale closing (last pre-lock sighting > 30 min before lock) is unavailable here (clv_report counts it in and flags it); "
           "missing closings are counted as unavailable, never dropped or scored 0; member research lines are not included.")
 _SIDE_READ = ("id", "sport", "key", "event", "line", "dir", "explained", "codes", "side", "model_version", "pick_id", "forecast_id",
@@ -918,130 +926,154 @@ def compare(u, c, now):
     return out
 
 
-def _read_units(doc):
-    p = db_path()
-    if not p.exists():
+def _unit_ids(con, doc):
+    """Phase 1 (minimal columns, streamed): {hash of (sport, key, event, line): id of its latest pre-lock row with a stored side}.
+    Small ints only - the report never holds the side rows themselves."""
+    top = con.execute("SELECT COALESCE(MAX(id), 0) FROM line_usual").fetchone()[0]
+    latest = {}
+    for rid, sport, key, event, line, side, at, lock_at, start in con.execute(
+            "SELECT id, sport, key, event, line, side, at, lock_at, start FROM line_usual WHERE id > ? ORDER BY id", (top - ADMIN_SCAN,)):
+        if not side:
+            doc["excluded"]["rows_without_side"] += 1
+            continue
+        lock, t = _ts(lock_at or start), _ts(at)
+        if lock is None or t is None:
+            doc["excluded"]["rows_without_lock_time"] += 1
+            continue
+        if t >= lock:
+            doc["excluded"]["rows_written_at_or_after_lock"] += 1
+            continue
+        latest[hash((sport, key, event, line))] = rid            # ascending id: the latest pre-lock row wins
+    doc["side_rows_scanned_from_id"] = max(top - ADMIN_SCAN, 0)
+    return sorted(latest.values())
+
+
+_CL_COLS = ("ident", "offer_id", "book", "event_id", "match_slug", "settle_slug", "player_key", "prop", "scope", "line_type", "line",
+            "open_line", "lock_utc", "start_utc", "first_seen_at", "last_seen_at", "captured_at")
+
+
+def _closing_by_ident(ccon, idents):
+    if ccon is None or not idents:
         return {}
-    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
-    units = {}
-    try:
-        top = con.execute("SELECT COALESCE(MAX(id), 0) FROM line_usual").fetchone()[0]
-        for r in con.execute(f"SELECT {', '.join(_SIDE_READ)} FROM line_usual WHERE id > ? ORDER BY id", (top - ADMIN_SCAN,)):
-            u = dict(zip(_SIDE_READ, r))
-            if not u["side"]:
-                doc["excluded"]["rows_without_side"] += 1
-                continue
-            lock, at = _ts(u["lock_at"] or u["start"]), _ts(u["at"])
-            if lock is None or at is None:
-                doc["excluded"]["rows_without_lock_time"] += 1
-                continue
-            if at >= lock:
-                doc["excluded"]["rows_written_at_or_after_lock"] += 1
-                continue
-            units[(u["sport"], u["key"], u["event"], u["line"])] = u     # ascending id: the latest pre-lock row wins
-    except sqlite3.Error as e:
-        doc["error"] = type(e).__name__                   # e.g. a side store from before the revision columns
-        return {}
-    finally:
-        con.close()
-    return units
+    q = f"SELECT {', '.join(_CL_COLS)} FROM closing_lines WHERE ident IN ({','.join('?' * len(idents))})"
+    return {r["ident"]: dict(r) for r in ccon.execute(q, list(idents))}
 
 
-def _read_closings(units, closing_path, doc):
-    import closing_lines as cl
-    locks = [_ts(u["lock_at"] or u["start"]) for u in units.values()]
-    by_ident, by_base = {}, {}
-    cp = Path(closing_path) if closing_path else cl.db_path()
-    if not locks or not cp.exists():
-        return by_ident, by_base
-    con = sqlite3.connect(f"file:{cp}?mode=ro", uri=True, timeout=5)
-    con.row_factory = sqlite3.Row
-    try:
-        for c in con.execute(
-                "SELECT ident, offer_id, book, event_id, match_slug, settle_slug, player_key, prop, scope, line_type, line, open_line, "
-                "first_line, lock_utc, start_utc, first_seen_at, last_seen_at, captured_at, observations FROM closing_lines "
-                "WHERE lock_utc >= ? AND lock_utc <= ? ORDER BY lock_utc DESC LIMIT ?",
-                (cl._iso(min(locks) - 86400), cl._iso(max(locks) + 86400), cl.REPORT_CLOSING_MAX)):
-            c = dict(c)
-            by_ident[c["ident"]] = c
-            base = (c["book"], c["player_key"], c["prop"], str(c["scope"]), c["line_type"])
-            for m in {c.get("match_slug"), c.get("settle_slug")} - {None, ""}:
-                by_base.setdefault(base + ("slug", m), []).append(c)
-            st = _ts(c.get("start_utc"))
-            if st is not None:
-                by_base.setdefault(base + ("start", int(st // 60)), []).append(c)
-    except sqlite3.Error as e:
-        doc["closing_error"] = type(e).__name__
-    finally:
-        con.close()
-    return by_ident, by_base
-
-
-def _closing_for(u, by_ident, by_base):
-    """The closing row of the unit's exact identity; else clv_report's slug / start-minute rule, only when exactly one row matches."""
-    if not u["cl_ident"]:
-        return None
-    c = by_ident.get(u["cl_ident"])
-    if c is not None:
-        return c
-    base = (u["book"], u["player_key"], u["prop"], str(u["scope"]), u["line_type"])
-    cands = {}
-    for s in {u.get("match_slug"), u.get("settle_slug")} - {None, ""}:
-        cands.update((x["ident"], x) for x in by_base.get(base + ("slug", s), ()))
+def _closing_fallback(ccon, u):
+    """clv_report's rule (same book / player / stat / maps / line type, exact slug, else the same start minute) as one indexed
+    (ix_cl_player), bounded read; a row only when exactly one matches."""
+    lock = _ts(u["lock_at"] or u["start"])
+    rows = [dict(r) for r in ccon.execute(
+        f"SELECT {', '.join(_CL_COLS)} FROM closing_lines WHERE player_key = ? AND prop = ? AND scope = ? AND book = ? AND line_type = ? "
+        "AND lock_utc >= ? AND lock_utc <= ? AND COALESCE(sport, 'cs2') = ? LIMIT 20",
+        (u["player_key"], u["prop"], str(u["scope"]), u["book"], u["line_type"], _iso_cl(lock - 86400), _iso_cl(lock + 86400),
+         u["sport"]))]
+    slugs = {u.get("match_slug"), u.get("settle_slug")} - {None, ""}
+    same = [r for r in rows if slugs & {r.get("match_slug"), r.get("settle_slug")}]
     st = _ts(u["start"])
-    if not cands and st is not None:
-        cands.update((x["ident"], x) for x in by_base.get(base + ("start", int(st // 60)), ()))
-    if len(cands) == 1:
-        return next(iter(cands.values()))
-    if cands:
+    if not same and st is not None:
+        same = [r for r in rows if _ts(r.get("start_utc")) is not None and int(_ts(r["start_utc"]) // 60) == int(st // 60)]
+    if len(same) == 1:
+        return same[0]
+    if same:
         u["_miss"] = "fallback_ambiguous"
     return None
 
 
+def _iso_cl(t):
+    import closing_lines as cl
+    return cl._iso(t)
+
+
 def closing_report(now=None, closing_path=None):
     """The closing comparison: every side-store unit (latest row per (sport, key, event, line) written before its lock, with a stored
-    original side) against the verified closing line of the same identity. Bounded: the newest ADMIN_SCAN side rows (streamed, the
-    latest per key kept) and one LIMITed closing_lines read over the units' lock window. Admin only; computed by close_refresh()."""
+    original side) against the verified closing line of the same identity. Bounded and streamed: phase 1 keeps one int per unit; phase 2
+    reads the unit rows UNIT_CHUNK at a time with their closing rows by the UNIQUE ident (indexed IN) and, for an ident with no row, at
+    most FALLBACK_MAX indexed fallback reads. Holds aggregates and the newest CLOSE_SAMPLE entries only. Admin only (close_refresh)."""
+    import closing_lines as cl
     now = time.time() if now is None else now
     doc = {"version": VERSION, "label": CLOSE_LABEL, "note": CLOSE_NOTE, "generated": _iso(now), "reason_codes": list(CLOSE_REASONS),
-           "detail_codes": list(CLOSE_DETAIL), "vs_clv_report": VS_CLV, "by_sport": {},
+           "detail_codes": list(CLOSE_DETAIL), "vs_clv_report": VS_CLV, "by_sport": {}, "units": 0,
            "excluded": {"rows_without_side": 0, "rows_written_at_or_after_lock": 0, "rows_without_lock_time": 0, "unknown_side": 0},
            "sample": []}
-    units = _read_units(doc)
-    by_ident, by_base = _read_closings(units, closing_path, doc)
-    samples = []
-    for u in units.values():
-        if u["side"] not in ("More", "Less"):
-            doc["excluded"]["unknown_side"] += 1
-            continue
-        c = _closing_for(u, by_ident, by_base)
-        e = compare(u, c, now)
-        sp = doc["by_sport"].setdefault(u["sport"], {"units": 0, "available": 0, "unavailable": {k: 0 for k in CLOSE_REASONS},
-                                                     "unavailable_detail": {k: 0 for k in CLOSE_DETAIL}, "_vals": [], "_cells": {}})
-        sp["units"] += 1
-        cell = f"{u['dir'] or 'not_moved'}|{('explained' if u['explained'] else 'unexplained') if u['dir'] else 'n/a'}"
-        if e["status"] == "available":
-            sp["available"] += 1
-            sp["_vals"].append(e["toward_side"])
-            sp["_cells"].setdefault(cell, []).append(e["toward_side"])
-        else:
-            sp["unavailable"][e["reason"]] += 1
-            if e.get("detail"):
-                sp["unavailable_detail"][e["detail"]] += 1
-        c = c or {}
-        samples.append(dict(e, sport=u["sport"], key=u["key"], event=u["event"], side=u["side"], dir=u["dir"], explained=u["explained"],
-                            codes=u["codes"], revision=u["revision"], revision_src=u["revision_src"], forecast_id=u["forecast_id"],
-                            pick_id=u["pick_id"], model_version=u["model_version"], graded_at=u["graded_at"],
-                            offer_seen_at=u["offer_seen_at"], side_row_at=u["at"], side_row_id=u["id"], lock_at=u["lock_at"],
-                            offer_id=u["offer_id"], closing_ident=c.get("ident"), closing_offer_id=c.get("offer_id"),
-                            closing_first_seen_at=c.get("first_seen_at"), closing_last_seen_at=c.get("last_seen_at"),
-                            closing_lock_utc=c.get("lock_utc"), closing_captured_at=c.get("captured_at")))
-    for sp in doc["by_sport"].values():
+    p = db_path()
+    if not p.exists():
+        return doc
+    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+    cp = Path(closing_path) if closing_path else cl.db_path()
+    ccon = None
+    if cp.exists():
+        ccon = sqlite3.connect(f"file:{cp}?mode=ro", uri=True, timeout=5)
+        ccon.row_factory = sqlite3.Row
+    vals, cells, sample, fallbacks = {}, {}, [], 0
+    try:
+        ids = _unit_ids(con, doc)
+        doc["units"] = len(ids)
+        for i in range(0, len(ids), UNIT_CHUNK):
+            part = ids[i:i + UNIT_CHUNK]
+            units = [dict(zip(_SIDE_READ, r)) for r in con.execute(
+                f"SELECT {', '.join(_SIDE_READ)} FROM line_usual WHERE id IN ({','.join('?' * len(part))})", part)]
+            try:
+                found = _closing_by_ident(ccon, {u["cl_ident"] for u in units if u["cl_ident"]})
+            except sqlite3.Error as e:
+                doc["closing_error"], found = type(e).__name__, {}
+            for u in units:
+                if u["side"] not in ("More", "Less"):
+                    doc["excluded"]["unknown_side"] += 1
+                    continue
+                c = found.get(u["cl_ident"]) if u["cl_ident"] else None
+                if c is None and u["cl_ident"] and ccon is not None:
+                    if fallbacks < FALLBACK_MAX:
+                        fallbacks += 1
+                        try:
+                            c = _closing_fallback(ccon, u)
+                        except sqlite3.Error:
+                            c = None
+                    else:
+                        u["_miss"] = "fallback_capped"
+                e = compare(u, c, now)
+                sp = doc["by_sport"].setdefault(u["sport"], {"units": 0, "available": 0,
+                                                             "unavailable": {k: 0 for k in CLOSE_REASONS},
+                                                             "unavailable_detail": {k: 0 for k in CLOSE_DETAIL}})
+                sp["units"] += 1
+                if e["status"] == "available":
+                    sp["available"] += 1
+                    cell = f"{u['dir'] or 'not_moved'}|{('explained' if u['explained'] else 'unexplained') if u['dir'] else 'n/a'}"
+                    vals.setdefault(u["sport"], []).append(e["toward_side"])
+                    cells.setdefault(u["sport"], {}).setdefault(cell, []).append(e["toward_side"])
+                else:
+                    sp["unavailable"][e["reason"]] += 1
+                    if e.get("detail"):
+                        sp["unavailable_detail"][e["detail"]] += 1
+                item = (u["id"], u, c, e)
+                if len(sample) < CLOSE_SAMPLE:
+                    heapq.heappush(sample, item[:1] + (id(u),) + item[1:])
+                elif u["id"] > sample[0][0]:
+                    heapq.heapreplace(sample, item[:1] + (id(u),) + item[1:])
+    except sqlite3.Error as e:
+        doc["error"] = type(e).__name__                   # e.g. a side store from before the revision columns
+        return doc
+    finally:
+        con.close()
+        if ccon is not None:
+            ccon.close()
+    doc["fallback_reads"] = fallbacks
+    for s, sp in doc["by_sport"].items():
         sp["unavailable_total"] = sum(sp["unavailable"].values())
-        sp["toward_side"] = _stat(sp.pop("_vals"))
-        sp["by_dir_explained"] = {k: _stat(v) for k, v in sorted(sp.pop("_cells").items())}
-    doc["sample"] = sorted(samples, key=lambda s: s["side_row_id"], reverse=True)[:CLOSE_SAMPLE]
+        sp["toward_side"] = _stat(vals.get(s, []))
+        sp["by_dir_explained"] = {k: _stat(v) for k, v in sorted(cells.get(s, {}).items())}
+    doc["sample"] = [_sample(u, c, e) for _, _, u, c, e in sorted(sample, key=lambda t: t[0], reverse=True)]
     return doc
+
+
+def _sample(u, c, e):
+    c = c or {}
+    return dict(e, sport=u["sport"], key=u["key"], event=u["event"], side=u["side"], dir=u["dir"], explained=u["explained"],
+                codes=u["codes"], revision=u["revision"], revision_src=u["revision_src"], forecast_id=u["forecast_id"],
+                pick_id=u["pick_id"], model_version=u["model_version"], graded_at=u["graded_at"], offer_seen_at=u["offer_seen_at"],
+                side_row_at=u["at"], side_row_id=u["id"], lock_at=u["lock_at"], offer_id=u["offer_id"],
+                closing_ident=c.get("ident"), closing_offer_id=c.get("offer_id"), closing_first_seen_at=c.get("first_seen_at"),
+                closing_last_seen_at=c.get("last_seen_at"), closing_lock_utc=c.get("lock_utc"), closing_captured_at=c.get("captured_at"))
 
 
 def close_refresh(now=None):
