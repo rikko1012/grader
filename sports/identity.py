@@ -19,6 +19,7 @@ Rules
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -86,6 +87,8 @@ class Teams:
         ent = _alias_table(self.league).get(a)
         if not ent:
             return None
+        if ent.get("switch") and os.environ.get(ent["switch"], "").strip().lower() not in ("1", "true", "yes", "on"):
+            return None                       # an alias added behind its own switch (default off) until released
         if on_date and ent.get("valid_to") and on_date > ent["valid_to"]:
             return None                       # alias closed (relocation / rename); valid_from = first corroboration only
         return self.by_abbr.get(ent["espn"].upper())

@@ -441,12 +441,52 @@ def nfl_prefetch(con, season):
     return out
 
 
+def snaps_keep_on():
+    """sk-1 (SPORTS_NFL_SNAPS_KEEP, default OFF - grade-moving): when an optional nflverse file (snap counts /
+    play-by-play) cannot be fetched, a season rebuild reads the last saved copy of that file (any age) instead of
+    reloading the season without it; with no saved copy at all the season's rows are left as they were. Off = exactly
+    the previous behaviour (the season reloads without snap shares / zero-participation rows / red-zone columns)."""
+    import os
+    return os.environ.get("SPORTS_NFL_SNAPS_KEEP", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _saved_copy(con, name, gz=False):
+    """The last downloaded copy of a release file, whatever its age (sk-1), or None (its files row stays as it was)."""
+    local = db_path().parent / "files" / name
+    if not local.exists():
+        return None
+    return io.TextIOWrapper(gzip.open(local, "rb") if gz else local.open("rb"), encoding="utf-8", errors="replace",
+                            newline="")
+
+
 def nfl_build(con, seasons=NFL_SEASONS, files=None, log=None):
-    """Download + load the NFL tables. `files` (name -> text) replaces downloads in tests. Idempotent per season."""
+    """Download + load the NFL tables. `files` (name -> text) replaces downloads in tests. Idempotent per season.
+    Each season is replaced in ONE transaction (audit 2026-11-28): every file is opened before the season's DELETE
+    (_download commits its files row), so a kill mid-season leaves the previous rows, never a season without its snap
+    shares / zero rows / red-zone columns."""
     files = files or {}
+    keep = snaps_keep_on()
 
     def get(name, url, gz=False):
         return files[name] if name in files else _download(con, name, url, gz)
+
+    def get_optional(name, url, gz=False):
+        """-> (text or None, unavailable note or None)."""
+        try:
+            return get(name, url, gz), None
+        except net.HttpError as e:
+            if not keep:
+                return None, f"unavailable: {e}"
+            err = e
+        except OSError as e:                            # sk-1 only: a network error; off = raised as before
+            if not keep:
+                raise
+            err = e
+        saved = _saved_copy(con, name, gz)
+        if saved is not None:
+            out[f"saved_copy_{name}"] = f"read the saved copy: {err}"
+            return saved, None
+        return None, f"unavailable: {err}"
     out = {}
     games_txt = get("games.csv", f"{NFLVERSE}/schedules/games.csv")
     observed_at = now_utc()
@@ -489,6 +529,17 @@ def nfl_build(con, seasons=NFL_SEASONS, files=None, log=None):
     for season in seasons:
         n = 0
         stxt = get(f"stats_player_week_{season}.csv", f"{NFLVERSE}/stats_player/stats_player_week_{season}.csv")
+        # every file of the season BEFORE the DELETE (same download order as before: stats, snaps, play-by-play)
+        sntxt, sn_note = get_optional(f"snap_counts_{season}.csv", f"{NFLVERSE}/snap_counts/snap_counts_{season}.csv")
+        ptxt2, pbp_note = get_optional(f"play_by_play_{season}.csv.gz", f"{NFLVERSE}/pbp/play_by_play_{season}.csv.gz",
+                                       gz=True)
+        if keep and (sntxt is None or ptxt2 is None):   # sk-1: no copy of a file at all -> keep the season as it is
+            out[f"season_{season}"] = "kept previous rows: " + "; ".join(x for x in (sn_note, pbp_note) if x)
+            out["kept_previous"] = True
+            for t in (stxt, sntxt, ptxt2):
+                if hasattr(t, "close"):
+                    t.close()
+            continue
         con.execute("DELETE FROM nfl_pg WHERE season = ?", (season,))
         batch = []
         for r in _rows(stxt):
@@ -515,15 +566,11 @@ def nfl_build(con, seasons=NFL_SEASONS, files=None, log=None):
                         "targets, rec, rec_yds, rec_td, rec_air_yds, rec_epa, target_share, air_yards_share, wopr) "
                         "VALUES (" + ",".join("?" * 34) + ")", batch)
         con.execute("UPDATE files SET rows=? WHERE name=?", (n, f"stats_player_week_{season}.csv"))
-        con.commit()
         out[f"stats_{season}"] = n
         del stxt, batch
         # snap counts (PFR ids -> gsis through players.csv)
-        try:
-            sntxt = get(f"snap_counts_{season}.csv", f"{NFLVERSE}/snap_counts/snap_counts_{season}.csv")
-        except net.HttpError as e:
-            out[f"snaps_{season}"] = f"unavailable: {e}"
-            sntxt = None
+        if sn_note:
+            out[f"snaps_{season}"] = sn_note
         if sntxt:
             sb = []
             for r in _rows(sntxt):
@@ -554,17 +601,15 @@ def nfl_build(con, seasons=NFL_SEASONS, files=None, log=None):
                             "pass_att, pass_cmp, pass_yds, pass_td, pass_int, sacks, carries, rush_yds, rush_td, "
                             "targets, rec, rec_yds, rec_td) VALUES (" + ",".join("?" * 15) + ",0,0,0,0,0,0,0,0,0,0,0,0,0)",
                             zero)
-            con.commit()
             out[f"snaps_{season}"] = len(sb)
             out[f"zero_rows_{season}"] = len(zero)
             del sntxt, sb
         # play-by-play: red-zone opportunities per player, team plays and neutral pass rate
-        try:
-            ptxt2 = get(f"play_by_play_{season}.csv.gz", f"{NFLVERSE}/pbp/play_by_play_{season}.csv.gz", gz=True)
-        except net.HttpError as e:
-            out[f"pbp_{season}"] = f"unavailable: {e}"
+        if ptxt2 is None:
+            con.commit()                                # the season without play-by-play, as before
+            out[f"pbp_{season}"] = pbp_note
             continue
-        out[f"pbp_{season}"] = _load_pbp(con, ptxt2, gmap)
+        out[f"pbp_{season}"] = _load_pbp(con, ptxt2, gmap)     # commits the whole season
         del ptxt2
         if log:
             log({"season": season, **{k: v for k, v in out.items() if k.endswith(str(season))}})

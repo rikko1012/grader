@@ -167,8 +167,32 @@ def _pick_forecast(fs, policy):
     cand = list(fs)
     if policy == "member" and any(not f.research_only for f in cand):
         cand = [f for f in cand if not f.research_only]
+    if policy == "member" and board_model_on():
+        f = _board_choice(cand)
+        return (f, None) if f is not None else (None, "no Grader forecast for this exact line")
     cand.sort(key=lambda f: (f.forecast_at, f.model_version, f.forecast_id), reverse=True)
     return cand[0], None
+
+
+def board_model_on():
+    """bm-1 (SPORTS_POOL_BOARD_MODEL, default OFF - grade-moving; audit 2026-11-28): the member pool takes the forecast
+    the BOARD shows (snapshots._choose: newest per model, then the board's model preference sm-1 > mi-1 > sharp-2 >
+    others). Off = the newest forecast of any model: every sports forecast is research_only, and an unchanged sm-1 keeps
+    its first forecast_at (store input-key dedup) while market-only forecasts (mkt-<book> / mc-1) are rewritten on every
+    quote move, so the leg carried a market forecast's side and chance that the board never showed. A line with only
+    market-only forecasts shows no Grader letter on the board (snapshots.scout_view), so under bm-1 it is no leg."""
+    import os
+    return os.environ.get("SPORTS_POOL_BOARD_MODEL", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _board_choice(cand):
+    from .. import snapshots
+    from ..forecast_detail import kind
+    newest = {}
+    for f in sorted(cand, key=lambda f: (f.forecast_at, f.forecast_id), reverse=True):
+        newest.setdefault(f.model_version, f)
+    f = snapshots._choose([(f, None, None) for f in newest.values()])[0][0]
+    return None if kind(f.model_version) == "market" else f
 
 
 def market_by_record(boards):
@@ -250,6 +274,10 @@ def build(con, league, platform, now=None, policy="member", market_at=None, cal_
     if buf:
         chunk()
     fby = _forecasts_by_offer(con, league, now, live, want={rid for _, rid, _, _ in keep})
+    if policy == "member":
+        from ..model.fwd import league_stale
+        if league_stale(league, now_s):                 # sh-1 (default off): the board shows no letter -> no leg
+            fby = {}
     held = _sanity_held(league) if policy == "member" else set()
     for i, rid, o, rev in keep:
         reason, leg = _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at, held, cal_at)

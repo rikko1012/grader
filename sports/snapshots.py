@@ -78,6 +78,14 @@ NOT_HELD = {          # fallback only; the player file lists player_context.NOT_
 }
 
 
+def attach_identity_on():
+    """ai-1 (SPORTS_ATTACH_IDENTITY, default OFF - grade-moving; audit 2026-11-28): a forecast made for an OLDER revision
+    of an offer is attached to the current revision only when the game and player are also the same (a book that
+    re-links a projection to another player / game, or a corrected player mapping, otherwise kept showing the first
+    player's forecast and letter). Off = the previous rule (line, stat, scope and offered sides only)."""
+    return os.environ.get("SPORTS_ATTACH_IDENTITY", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def models_pref():
     env = os.environ.get("SPORTS_UI_MODELS", "").strip()
     return tuple(x.strip() for x in env.split(",") if x.strip()) or DEFAULT_MODELS
@@ -787,6 +795,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
     # (offer, model) - the only ones _choose can pick - so memory follows offers x models, not every forecast ever
     # made on the slate (model-forward re-forecasts every 30 min)
     best = {}
+    same_who = attach_identity_on()                         # ai-1 (default off): older revision = same game + player
     opens = grade_rules.OpenLines()                         # mvlean-1: first sm-1 line per (game, player, stat, platform)
     for fc in _all_forecasts(con, league, now, ev_ids):
         opens.add(fc)
@@ -804,6 +813,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
                 if not (co.line == fc.line and co.stat == fc.stat and co.scope == fc.scope
                         and tuple(sorted(co.offered_sides())) == tuple(sorted(fc.sides_available))):
                     continue
+                if same_who and (co.event_id != fc.event_id or co.player_id != fc.player_id):
+                    continue                                # re-linked offer: the old forecast is another player's
                 hit = (fc, crid, r[2])
             k = (hit[1], fc.model_version)
             if k not in best or fc.forecast_at > best[k][0].forecast_at:
@@ -813,6 +824,10 @@ def build(con, league, now=None, base=None, history=True, results=True):
         attached[crid].append(hit)
     fc_objs = {hit[0].forecast_id: hit[0] for hit in best.values()}     # the decoded forecasts the files need
     del best, revs
+    from .model.fwd import league_stale
+    stale_hold = league_stale(league, now)                  # sh-1 (default off): forward forecasts hours old
+    if stale_hold:                                          # -> no forecast attached: no chance, side or letter
+        attached, fc_objs = defaultdict(list), {}
     stage("offers + forecasts read")
     # players
     pids = sorted({o.player_id for _, o, _ in offers if o.player_id})
@@ -922,6 +937,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
                                      with_pmf_for={k for k, f in forecasts.items() if f.get("kind") != "market"})
     stage("forecast detail")
     run = forward_run(league)
+    if stale_hold:
+        run = dict(run, hold=stale_hold)                    # sh-1: the shown reason states the fact
     board_rows = []
     dnp = market_view.dnp_share(league)
     mv_stats = {"rows": 0, "with_consensus": 0, "books_listed": 0, "books_in_consensus": 0}
@@ -1079,6 +1096,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
                 "freshness": {"age_from": "last_seen_at", "rule": FRESHNESS_RULE,
                               "source_time_unknown": {k: v["source_time_unknown"] for k, v in platform_seen.items()
                                                       if v["source_time_unknown"]}},
+                **({"forecast_hold": stale_hold} if stale_hold else {}),     # sh-1: absent when not holding
                 "counts": {"events": len(slate), "markets": len(board_rows), "offers": len(offers),
                            "forecasts": len(forecasts), "unmatched_offers": unmatched, "players": len(pids)}}
     base_meta = {"version": SNAP_VERSION, "league": league, "built_at": manifest["built_at"], "as_of": now}
@@ -1588,6 +1606,8 @@ def no_forecast_reason(row, q, run):
     if not q.get("gradable"):
         why = q.get("not_gradable_because") or []
         return "Line not modelled: " + (why[0] if why else "not an ordinary line")
+    if run.get("hold"):                                # sh-1: no finished forward forecast within the limit
+        return f"No Grader forecast in the last {run['hold']['limit_h']:g} h"
     wn = run.get("why_none") or {}
     w = wn.get(f"{row['event_id']}|{row['player_id']}|{row['stat']}") or wn.get(f"{row['event_id']}|{row['player_id']}")
     if w:

@@ -95,6 +95,7 @@ def test_the_forecast_job_refreshes_nfl_only_when_it_forecasts_nfl(monkeypatch):
     monkeypatch.setattr(fwd, "open_history", lambda: (_ for _ in ()).throw(RuntimeError("stop after refresh")))
     for leagues, want in ((["nfl"], ["nfl"]), (["nba"], ["nba"]), (["nba", "nfl"], ["nba", "nfl"])):
         calls.clear()
+        fwd.league_stamps_path().unlink(missing_ok=True)   # fo-1: a failed run would rotate the next run's order
         with pytest.raises(RuntimeError, match="stop after refresh"):
             fwd.run(leagues)
         assert calls == want

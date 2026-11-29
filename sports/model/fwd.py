@@ -280,10 +280,12 @@ def refresh_nfl(now_iso, path=None, every_h=None, files=None):
             pre = datasets.nfl_prefetch(con, season) if files is None else "test files"
             res = datasets.nfl_build(con, seasons=(season,), files=files)
             res["files"] = pre
-            con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('nfl_refresh_at', ?)", (now_iso,))
+            if not res.get("kept_previous"):            # sk-1 kept the season (a file missing): retried next run
+                con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('nfl_refresh_at', ?)", (now_iso,))
             con.commit()
             last = con.execute("SELECT MAX(start_utc) FROM games WHERE league='nfl' AND status = 'final'").fetchone()
-            return dict(res, state="ok", season=season, last_nfl_game=last[0] if last else None)
+            return dict(res, state="partial" if res.get("kept_previous") else "ok", season=season,
+                        last_nfl_game=last[0] if last else None)
         finally:
             con.close()
     except Exception as e:                              # noqa: BLE001 - never blocks the forecast
@@ -339,6 +341,99 @@ def last_run():
         return None
 
 
+# fo-1 (audit 2026-11-28): one model-forward child forecasts every league in turn under one 900 s kill. With a fixed
+# NBA-first order a slow NBA night timed the child out before NFL every run (Nov 9: 4 starts, 4 timeouts) and NFL never
+# got new forecasts. Each league that finishes is now stamped here at once (atomic), and the next run starts with the
+# league whose last finished forecast is OLDEST (never-finished first; ties keep the requested order, so a healthy run
+# stays NBA then NFL). Scheduling only: what each league's forecast computes is unchanged.
+def league_stamps_path():
+    return config.DATA_DIR / "model" / "api" / "forward_leagues.json"
+
+
+def league_stamps():
+    """{league: {"ok_at", "forecast_at", "attempted_at", "error"?, "refresh"?}} - {} when absent or unreadable."""
+    try:
+        d = json.loads(league_stamps_path().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _stamp_league(lg, result, refresh, now_iso):
+    """Record one finished league (never raises: a failed stamp must not fail the forecast)."""
+    try:
+        from .pipeline import _atomic_write
+        d = league_stamps()
+        cur = dict(d.get(lg) or {})
+        cur["attempted_at"] = now_iso
+        cur["refresh"] = (refresh or {}).get("state")
+        if (result or {}).get("error"):
+            cur["error"] = str(result["error"])[:200]
+        else:
+            cur.pop("error", None)
+            cur["ok_at"] = now_iso
+            cur["forecast_at"] = (result or {}).get("forecast_at")
+        d[lg] = cur
+        league_stamps_path().parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(league_stamps_path(), d)
+    except Exception:                                   # noqa: BLE001
+        pass
+
+
+STALE_HOLD_H = 2.0          # sh-1 default limit: 4 forward cadences (30 min) = one killed run + one queued run, twice
+
+
+def league_stale(league, now_iso, env=None):
+    """sh-1 (SPORTS_FORECAST_STALE_HOLD=1, default OFF - grade-moving; audit 2026-11-28): the owner's transient rule
+    keeps the last grade through a blip, but not indefinitely. -> {"league", "ok_at", "age_h", "limit_h"} when this
+    league's last FINISHED forward forecast (fo-1 stamp) is older than SPORTS_FORECAST_STALE_H hours (default
+    STALE_HOLD_H), else None. A forecast's own forecast_at is NOT the measure: an unchanged sm-1 keeps its first
+    forecast_at for days while every run re-confirms it. Never holds on a missing / unreadable stamp or a bad clock."""
+    env = os.environ if env is None else env
+    if str(env.get("SPORTS_FORECAST_STALE_HOLD", "")).strip().lower() not in _ON:
+        return None
+    try:
+        lim = float(env.get("SPORTS_FORECAST_STALE_H") or STALE_HOLD_H)
+        from datetime import datetime
+        ok = (league_stamps().get(league) or {}).get("ok_at")
+        if not ok or lim <= 0:
+            return None
+        age_h = (datetime.fromisoformat(str(now_iso).replace("Z", "+00:00")) -
+                 datetime.fromisoformat(ok.replace("Z", "+00:00"))).total_seconds() / 3600
+    except Exception:                                   # noqa: BLE001 - a failed read never hides a letter
+        return None
+    if age_h <= lim:
+        return None
+    return {"rule": "sh-1", "league": league, "ok_at": ok, "age_h": round(age_h, 2), "limit_h": lim}
+
+
+def _stamp_run(order, started, complete):
+    """fo-1: this run's league order + whether it got to the end ("_run"; never raises)."""
+    try:
+        from .pipeline import _atomic_write
+        d = league_stamps()
+        d["_run"] = {"order": list(order), "started_at": started, "complete": bool(complete)}
+        league_stamps_path().parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(league_stamps_path(), d)
+    except Exception:                                   # noqa: BLE001
+        pass
+
+
+def league_order(leagues, stamps=None):
+    """The requested leagues, oldest finished forecast first (never finished = first); stable otherwise. After a run
+    that never completed (killed at the 900 s timeout or over its memory cap), the league that went FIRST in it goes
+    last: either it finished and used the time the next one was killed in, or it died itself - so a league that alone
+    outlasts the kill cannot starve the others run after run (it is still tried at the end)."""
+    stamps = league_stamps() if stamps is None else stamps
+    pos = {lg: i for i, lg in enumerate(leagues)}
+    order = sorted(leagues, key=lambda lg: ((stamps.get(lg) or {}).get("ok_at") or "", pos[lg]))
+    prev = stamps.get("_run") if isinstance(stamps.get("_run"), dict) else {}
+    first = (prev.get("order") or [None])[0] if prev and not prev.get("complete") else None
+    if first in pos and len(order) > 1:
+        order = [lg for lg in order if lg != first] + [first]
+    return order
+
+
 def _peak_rss_mb():
     try:
         import resource
@@ -362,7 +457,8 @@ def run(leagues=None, forecast_at=None, log=print):
     from . import forward, pipeline
     t0 = time.time()
     started = now_utc()
-    leagues = list(leagues or ["nba", "nfl"])
+    leagues = league_order(list(leagues or ["nba", "nfl"]))     # fo-1: the starved league first
+    _stamp_run(leagues, started, False)
     ver = verify_artifacts()
     hist = install_history()
     try:                                                # sm-2 shadow inputs (REGISTER A5); never blocks sm-1
@@ -371,12 +467,13 @@ def run(leagues=None, forecast_at=None, log=print):
             hist["sm2_extras"] = shadow.install_extras(history_path())
     except Exception as e:                              # noqa: BLE001
         hist["sm2_extras"] = {"state": f"failed: {type(e).__name__}"}
-    if "nba" in leagues:
-        hist["nba_refresh"] = refresh_nba(forecast_at or started)
-        _trim()
-    if "nfl" in leagues:
-        hist["nfl_refresh"] = refresh_nfl(forecast_at or started)
-        _trim()
+    for lg in leagues:                                  # same order as the forecasts below (fo-1)
+        if lg == "nba":
+            hist["nba_refresh"] = refresh_nba(forecast_at or started)
+            _trim()
+        elif lg == "nfl":
+            hist["nfl_refresh"] = refresh_nfl(forecast_at or started)
+            _trim()
     hcon = open_history()
     out = {"started_at": started, "forecast_at": forecast_at, "flag": FLAG, "artifacts": ver, "history": hist,
            "leagues": {}, "training": "not run (inference only: no fit, no learn, no retrain)"}
@@ -386,6 +483,7 @@ def run(leagues=None, forecast_at=None, log=print):
             for lg in leagues:
                 r = forward.forecast_league(scon, hcon, lg, forecast_at=forecast_at, log=log)
                 out["leagues"][lg] = r
+                _stamp_league(lg, r, hist.get(f"{lg}_refresh"), now_utc())     # fo-1: survives a later kill
                 _trim()
             after = scon.execute("SELECT COUNT(*) FROM forecast_keys").fetchone()[0]
         try:                                            # sm-2 locked test L2 (REGISTER A5 8): count, score once
@@ -415,6 +513,7 @@ def run(leagues=None, forecast_at=None, log=print):
     out["peak_rss_mb"] = _peak_rss_mb()
     pipeline._atomic_write(run_record_path(), _summary(out))
     pipeline.publish_run(_summary(out))
+    _stamp_run(leagues, started, True)                  # fo-1: this run got to the end
     return out
 
 
