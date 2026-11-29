@@ -13,7 +13,12 @@ ONE definition, computed ONCE (card, side store and admin list always agree)
   workspace_linehist.closing_marks(his HLTV series, its match ids, closing_lines.rows_for(...), stale=closing_lines.is_stale)
   -> avg_l10 / n_l10. The series is the /line card's cached year (workspace_api._history peek: no HLTV read from this thread)
   and the closing rows go through the same shared cache key as the card. basis "closing_tile", stated with >= 3 games.
-  * series not cached at this pass = unknown: the row keeps its previous entry (same line only) and nothing is written;
+  * series not cached at this pass (lc-3): the persisted tile baseline of the same like-for-like key (platform, line type,
+    player, stat, maps, current event) is used when this pass's closing rows and pick log re-validate it (_base_check: max age
+    BASELINE_MAX_S, identity, tile closing rows, newer prior event, prior-event settlement); otherwise unknown - no block and
+    nothing written. Only a failed read keeps the previous same-line entry;
+  * eligibility (lc-3): a prior event settled void or re-listed (settlement_code) never counts; the pick-log basis counts scored
+    events only. Leaving a tile game out makes the usual line differ from the card's tile, so the card shows no block;
   * tile with 1-2 games (the card shows that tile): no block - never a second number beside it;
   * tile with 0 games (the card shows no tile): basis "pick_log" = the last board line the pick log saw for each prior event,
     logged before that event's start (>= 3 events). The pick log keeps one row per distinct line value, logged when that value
@@ -94,6 +99,8 @@ _CLOSE = {"at": 0.0, "doc": None}
 _ADMIN = {"at": 0.0, "doc": None, "lock": threading.Lock()}
 _THREAD = [None]
 _SCHEMA_OK = [None]
+_BASE = {"loaded": None, "rows": {}, "stats": {}}   # lc-3: bkey -> the last valid tile baseline (persisted, reloaded on start)
+_COV_LOADED = [None]           # the db path the persisted coverage was reloaded from
 _HLTV_RE = re.compile(r"hltv[-:](\d+)")
 
 SCHEMA = """
@@ -103,12 +110,33 @@ CREATE TABLE IF NOT EXISTS line_usual (
 CREATE INDEX IF NOT EXISTS ix_lu_line ON line_usual(sport, key, event, line, id);
 CREATE TRIGGER IF NOT EXISTS lu_no_update BEFORE UPDATE ON line_usual BEGIN SELECT RAISE(ABORT, 'line_usual is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS lu_no_delete BEFORE DELETE ON line_usual BEGIN SELECT RAISE(ABORT, 'line_usual is append-only'); END;
+CREATE TABLE IF NOT EXISTS line_usual_baseline (
+  id INTEGER PRIMARY KEY, version TEXT, bkey TEXT, status TEXT, reason TEXT, computed_at TEXT, at TEXT, body TEXT);
+CREATE INDEX IF NOT EXISTS ix_lub_key ON line_usual_baseline(bkey, id);
+CREATE TRIGGER IF NOT EXISTS lub_no_update BEFORE UPDATE ON line_usual_baseline BEGIN SELECT RAISE(ABORT, 'line_usual_baseline is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS lub_no_delete BEFORE DELETE ON line_usual_baseline BEGIN SELECT RAISE(ABORT, 'line_usual_baseline is append-only'); END;
+CREATE TABLE IF NOT EXISTS line_usual_coverage (id INTEGER PRIMARY KEY, version TEXT, at TEXT, body TEXT);
+CREATE TRIGGER IF NOT EXISTS luc_no_update BEFORE UPDATE ON line_usual_coverage BEGIN SELECT RAISE(ABORT, 'line_usual_coverage is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS luc_no_delete BEFORE DELETE ON line_usual_coverage BEGIN SELECT RAISE(ABORT, 'line_usual_coverage is append-only'); END;
+CREATE TABLE IF NOT EXISTS line_usual_compare (
+  id INTEGER PRIMARY KEY, version TEXT, record TEXT, side_row_id INTEGER, sport TEXT, key TEXT, event TEXT, line REAL, side TEXT,
+  status TEXT, reason TEXT, detail TEXT, closing REAL, line_at_grade REAL, movement REAL, toward_side REAL, cl_ident TEXT,
+  closing_ident TEXT, grade_seen_at TEXT, side_row_at TEXT, lock_at TEXT, closing_last_seen_at TEXT, closing_lock_utc TEXT,
+  compared_at TEXT);
+CREATE INDEX IF NOT EXISTS ix_lucmp_unit ON line_usual_compare(side_row_id, id);
+CREATE TRIGGER IF NOT EXISTS lucmp_no_update BEFORE UPDATE ON line_usual_compare BEGIN SELECT RAISE(ABORT, 'line_usual_compare is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS lucmp_no_delete BEFORE DELETE ON line_usual_compare BEGIN SELECT RAISE(ABORT, 'line_usual_compare is append-only'); END;
 """
 # lx-2 amendment 1: the forecast revision + offer identity of each row (ADD COLUMN only; rows written before stay as they were)
 REV_COLS = (("side", "TEXT"), ("model_version", "TEXT"), ("pick_id", "INTEGER"), ("forecast_id", "INTEGER"), ("revision", "TEXT"),
             ("revision_src", "TEXT"), ("offer_id", "TEXT"), ("offer_seen_at", "TEXT"), ("lock_at", "TEXT"), ("cl_ident", "TEXT"),
             ("player_key", "TEXT"), ("prop", "TEXT"), ("scope", "TEXT"), ("line_type", "TEXT"), ("variant", "TEXT"),
-            ("match_slug", "TEXT"), ("settle_slug", "TEXT"), ("reasons_used", "INTEGER"))
+            ("match_slug", "TEXT"), ("settle_slug", "TEXT"), ("reasons_used", "INTEGER"),
+            # lc-3 (owner 2026-11-29 items 2, 3, 5): this row is a usual-line record ("usual_line"); when its tile inputs were read
+            # from the live HLTV series (baseline_at) and whether this pass used them live ("series") or the persisted baseline
+            # ("baseline"); the prior events the usual line counts and the ones left out as ineligible (event:reason)
+            ("record", "TEXT"), ("baseline_at", "TEXT"), ("baseline_src", "TEXT"), ("usual_events", "TEXT"),
+            ("excluded_events", "TEXT"))
 SIDE_COLS = ("version", "sport", "key", "event", "line", "usual", "n", "gap", "dir", "explained", "codes", "basis", "book",
              "row_id", "graded_at", "start", "at") + tuple(c for c, _ in REV_COLS)
 CHANGE_COLS = ("dir", "codes", "usual", "n", "gap", "explained",   # a new row when the latest row differs in any of these
@@ -123,10 +151,19 @@ COVERAGE_KEEP = 48             # passes kept in memory for the admin page
 CLOSE_S = 600                  # the closing comparison is rebuilt at most this often, on the background thread only
 ADMIN_TTL = 300                # the admin route serves a cached document at least this long
 CLOSE_REASONS = ("no_closing", "post_lock_only", "alternate_only", "variant_unknown", "event_not_started")   # shared codes
-CLOSE_LABEL = "line movement after the grade, relative to the original side"
+USUAL_LABEL = "current line versus prior games' closing lines (the usual line)"
+USUAL_NOTE = ("One record per change of a board line's usual-line block (table line_usual, record = 'usual_line'). at = the pass "
+              "that computed it; baseline_at = when its tile inputs (HLTV series + closing rows) were read; start = this event's "
+              "start. The prior games are other, completed events; this event's own closing line is never part of it.")
+CLOSE_LABEL = ("this pick's original line versus this event's closing line (line movement after the grade, relative to the "
+               "original side)")
 CLOSE_NOTE = ("Line points only. toward_side > 0 = the closing line moved toward the side the forecast revision chose at grade time. "
               "This describes the market's later line; it is not a result, a return or a measure of the model's accuracy.")
 CLOSE_SAMPLE = 50
+BASELINE_MAX_S = 12 * 3600     # lc-3: a persisted tile baseline is never served older than this (from its computed_at)
+BASE_SCAN = 50000              # baseline rows read back on start (newest first, bounded)
+BASE_REASONS = ("expired", "identity_changed", "tile_rows_changed", "newer_event", "settlement_changed", "scope_changed")
+INELIGIBLE = ("void", "rescheduled")   # a prior event with one of these pick-log settlements never counts in the usual line
 UNIT_CHUNK = 500               # side rows (and their closing idents) read per step of the report
 FALLBACK_MAX = 2000            # indexed fallback reads per report (an ident with no closing row)
 
@@ -144,6 +181,9 @@ def reset():
     _CLOSE.update(at=0.0, doc=None)
     _ADMIN.update(at=0.0, doc=None)
     _SCHEMA_OK[0] = None
+    _BASE.update(loaded=None, rows={}, stats={})
+    _COV_LOADED[0] = None
+    _COV_LAST[0] = None
 
 
 def db_path():
@@ -259,10 +299,14 @@ def _read_picks(now, con=None):
             "COALESCE(line_type, 'standard'), line, logged_at, actual, json_extract(result, '$.source'), "
             "json_extract(factors, '$.p_team_market'), id{} FROM picks ORDER BY id DESC LIMIT ?")
     try:   # streamed (a cursor, not fetchall): the pass holds the folded facts, never the raw rows
-        try:   # the forecast revision columns (pick side, model version, board provenance); an older pick log lacks some
-            cur = con.execute(base.format(", pick, model_version, COALESCE(on_board, 0)"), (PICKS_MAX,))
-        except sqlite3.OperationalError:
-            cur = con.execute(base.format(", NULL, NULL, 0"), (PICKS_MAX,))
+        have = {c[1] for c in con.execute("PRAGMA table_info(picks)")}
+        # the forecast revision columns (pick side, model version, board provenance) and (lc-3) the settlement: status plus the
+        # reschedule evidence picklog stores with it (result.schedule: decision, re-listed starts); an older pick log lacks some
+        extra = (", pick, model_version, COALESCE(on_board, 0)" if {"pick", "model_version", "on_board"} <= have else ", NULL, NULL, 0")
+        extra += (", status" if "status" in have else ", NULL")
+        extra += (", json_extract(result, '$.schedule.decision'), json_array_length(json_extract(result, '$.schedule.relisted'))"
+                  if "result" in have else ", NULL, NULL")
+        cur = con.execute(base.format(extra), (PICKS_MAX,))
         for r in cur:
             lg = _ts(r[11])
             old = old + 1 if lg is not None and lg < stop else 0
@@ -274,7 +318,7 @@ def _read_picks(now, con=None):
             st = _ts(r[5])
             if st is None or st < cut:
                 continue
-            yield r[1:15] + (r[15], r[16], r[17], facts_ok)
+            yield r[1:15] + (r[15], r[16], r[17], facts_ok, r[19], r[20], r[21])
     except sqlite3.Error:
         return
     finally:
@@ -293,12 +337,22 @@ class _Store:
         self.outcome = {}       # (pid, prop, scope) -> {slug: (start_t, actual)}  HLTV-settled only
         self.pick_lines = {}    # (pid, prop, scope, book, lt) -> {slug: (logged_t, start_t, line)}
         self.rev = {}           # (pid, slug, prop, scope, book, lt, line) -> (pick row id, pick side, model_version)
+        self.status = {}        # lc-3: (pid, slug, prop, scope, book) -> settlement of that event ("void" / "rescheduled" / "played" / "open")
+        self.starts = {}        # lc-3: pid -> {slug: start} of every event of his read (a newer event voids a persisted baseline)
         for row in pick_rows:
             (pid, nick, team, slug, ms, prop, scope, book, lt, line, logged, actual, src, p_team) = row[:14]
             rid, side, mv, facts_ok = row[14:18] if len(row) >= 18 else (None, None, None, True)
+            pstat, sdec, reln = row[18:21] if len(row) >= 21 else (None, None, None)
             pid, st, lg = _pid(pid), _ts(ms), _ts(logged)
             if pid is None or not slug or st is None or lg is None or (self.pids is not None and pid not in self.pids):
                 continue
+            sk = (pid, slug, prop, str(scope), book)
+            code = settlement_code(pstat, sdec, reln)
+            if _RANK[code] > _RANK[self.status.get(sk, "open")]:
+                self.status[sk] = code
+            else:
+                self.status.setdefault(sk, code)
+            self.starts.setdefault(pid, {})[slug] = st
             if rid is not None and _num(line) is not None and lg <= now:
                 rk = (pid, slug, prop, str(scope), book, lt if lt in ("goblin", "demon") else "standard", float(line))
                 if rk not in self.rev or rid > self.rev[rk][0]:    # one pick row per line value; the newest if ever two
@@ -322,6 +376,27 @@ class _Store:
             k = _ekey(eid)
             if k:
                 self.slugs.setdefault(k, set()).update(s for s in (mslug, sslug) if s)
+
+
+_RANK = {"open": 0, "played": 1, "rescheduled": 2, "void": 3}
+
+
+def settlement_code(status, schedule_decision=None, relisted_n=None):
+    """lc-3 (item 2): one pick-log row's settlement as an eligibility code. The exact rules:
+    - "void"        status 'void' (picklog: forfeit / no maps / BO1 for Maps 1-2 / sat out / never found in VOID_AFTER_D days), or
+                    result.schedule.decision 'void' (played outside the platform's reschedule window);
+    - "rescheduled" result.schedule.relisted is not empty (the platform re-listed the line at another start: the closing line
+                    saved for that event can be the pre-reschedule one);
+    - "played"      status 'settled' or 'push' (a result was found and scored);
+    - "open"        anything else (not settled yet, or no status column).
+    Across the rows of one (player, event, stat, maps, platform) the worst code wins: void > rescheduled > played > open."""
+    if status == "void" or schedule_decision == "void":
+        return "void"
+    if isinstance(relisted_n, (int, float)) and relisted_n > 0:
+        return "rescheduled"
+    if status in ("settled", "push"):
+        return "played"
+    return "open"
 
 
 def _fold(now, picks_con=None, closing_path=None, pids=None):
@@ -424,49 +499,293 @@ def _player_key(x):
 
 def tile(inp):
     """The card's "Avg closing line" tile from its own inputs ({"ser", "mids", "closing"}), with the tile's own code:
-    {"avg", "n", "events": [hltv keys of the n games]}."""
+    {"avg", "n", "events": [hltv keys of the n games], "lines": [the closing line of each, same order]}."""
     import closing_lines as cl
     import workspace_linehist as wl
     ser, mids, rows = inp.get("ser") or [], inp.get("mids") or [], inp.get("closing") or []
     m = wl.closing_marks(ser, mids, rows, stale=cl.is_stale)
-    have = set()
-    for c in rows:
+    first = {}
+    for c in rows:                                    # closing_marks' own rule: the first usable row of each match
         k = wl._hltv_key(c.get("event_id"))
-        if k and k not in have and _num(c.get("line")) is not None and not cl.is_stale(c):
-            have.add(k)
-    events = [wl._hltv_key(mid) for i, (_, mid) in enumerate(list(zip(ser, mids))[:wl.MARKS_MAX]) if i < 10 and wl._hltv_key(mid) in have]
+        if k and k not in first and _num(c.get("line")) is not None and not cl.is_stale(c):
+            first[k] = _num(c["line"])
+    events = [wl._hltv_key(mid) for i, (_, mid) in enumerate(list(zip(ser, mids))[:wl.MARKS_MAX]) if i < 10 and wl._hltv_key(mid) in first]
     if len(events) != m["n_l10"]:                     # never a block whose games are not exactly the tile's
-        return {"avg": None, "n": None, "events": []}
-    return {"avg": m["avg_l10"], "n": m["n_l10"], "events": events}
+        return {"avg": None, "n": None, "events": [], "lines": []}
+    return {"avg": m["avg_l10"], "n": m["n_l10"], "events": events, "lines": [first[k] for k in events]}
 
 
-def _prior_for(store, x, inp, now):
-    """(u, basis, prior slug sets) for one board row, (None, None, None) = no block, or "unknown" (series not cached)."""
-    if not lu.is_standard(_line_type(x)):
-        return None, None, None
-    if inp is None:
-        return "unknown", None, None
-    t = tile(inp)
-    if t["n"] is None:
-        return None, None, None
+# ------------------------------------------------------------------------------------------------ lc-3: eligibility (item 2)
+
+def _tile_slugs(store, k):
+    """Every name a tile game (an HLTV key) goes by in the pick log."""
+    return store.slugs.get(k, set()) | {k.replace("hltv:", "hltv-")}
+
+
+def _event_status(store, pid, slugs, x):
+    """The worst settlement code of this player's pick-log rows for one prior event (this stat, maps and platform), or None
+    (no pick-log row)."""
+    if pid is None:
+        return None
+    best = None
+    for sl in slugs:
+        c = store.status.get((pid, sl, x.get("prop"), str(x.get("scope") or "12"), _book(x)))
+        if c is not None and (best is None or _RANK[c] > _RANK[best]):
+            best = c
+    return best
+
+
+def _eligible_tile(store, x, t):
+    """The usual line from the tile's games that are eligible. A tile game is an HLTV-played match (the series holds played maps
+    only), so it counts unless the pick log settled this player's line on it "void" or "rescheduled" (settlement_code). Nothing
+    left out -> exactly the tile's avg / n (the card's number). Something left out -> the mean of the rest (rounded as the tile),
+    stated with >= MIN_EVENTS; that number is not the card's tile, so the card guard (card_block) serves no block for it.
+    -> (usual dict or None, events used, [(event, code) left out])."""
+    pid = _pid(x.get("player_id"))
+    events, lines = list(t.get("events") or ()), t.get("lines")
+    keep, excluded = [], []
+    for i, k in enumerate(events):
+        code = _event_status(store, pid, _tile_slugs(store, k), x)
+        if code in INELIGIBLE:
+            excluded.append((k, code))
+        else:
+            keep.append(i)
+    if not excluded:
+        return {"usual": t["avg"], "n": t["n"]}, events, []
+    used = [events[i] for i in keep]
+    if not isinstance(lines, (list, tuple)) or len(lines) != len(events) or len(keep) < lu.MIN_EVENTS:
+        return None, used, excluded
+    kl = [float(lines[i]) for i in keep]
+    return {"usual": round(sum(kl) / len(kl), 2), "n": len(kl)}, used, excluded
+
+
+def _prior_for(store, x, t, now):
+    """(u, basis, prior slug sets, info) for one board row from its tile t (tile() or a validated baseline). u None = no block.
+    info = {"events": the prior events counted, "excluded": [(event, code)] left out as ineligible}."""
+    info = {"events": [], "excluded": []}
+    if not lu.is_standard(_line_type(x)) or t is None or t["n"] is None:
+        return None, None, None, info
     if t["n"] >= lu.MIN_EVENTS:
-        prior = [store.slugs.get(k, set()) | {k.replace("hltv:", "hltv-")} for k in t["events"]]
-        return {"usual": t["avg"], "n": t["n"]}, "closing_tile", prior
+        u, used, excl = _eligible_tile(store, x, t)
+        info.update(events=used, excluded=excl)
+        if u is None:
+            return None, None, None, info
+        return u, "closing_tile", [_tile_slugs(store, k) for k in used], info
     if t["n"] > 0:
-        return None, None, None                       # the card shows a 1-2 game tile: never a second number beside it
+        return None, None, None, info                 # the card shows a 1-2 game tile: never a second number beside it
     pid = _pid(x.get("player_id"))
     if pid is None:
-        return None, None, None
+        return None, None, None, info
     al = _aliases(x)
     slugs_now = {s for s in (x.get("settle_slug"), x.get("match_slug")) if s}
     pl = store.pick_lines.get((pid, x.get("prop"), str(x.get("scope") or "12"), _book(x), _line_type(x))) or {}
-    rows = [{"event": s, "start": _iso(st), "line": line, "seen": _iso(lg), "line_type": "standard"}
-            for s, (lg, st, line) in pl.items() if s not in slugs_now and _ekey(s) not in al]
+    rows = []
+    for s, (lg, st, line) in pl.items():
+        if s in slugs_now or _ekey(s) in al:
+            continue
+        code = _event_status(store, pid, {s}, x)
+        if code != "played":                          # the pick-log basis has no HLTV proof of play: a scored result is it
+            if st < now:
+                info["excluded"].append((s, code or "open"))
+            continue
+        rows.append({"event": s, "start": _iso(st), "line": line, "seen": _iso(lg), "line_type": "standard"})
     u = lu.usual(rows, now=_iso(now))
     if not u:
-        return None, None, None
+        return None, None, None, info
     used = sorted((r for r in rows if r["start"] < _iso(now)), key=lambda r: r["start"])[-lu.MAX_EVENTS:]
-    return u, "pick_log", [{r["event"]} for r in used]
+    info["events"] = [r["event"] for r in used]
+    return u, "pick_log", [{r["event"]} for r in used], info
+
+
+# ------------------------------------------------------------------------------------------------ lc-3: persisted baselines (item 3)
+#
+# Why coverage fell (prod 2026-11-29: with_usual 175 -> 67 between the 19:02Z and 19:06Z passes, and again 176 -> 85 between
+# 21:19Z and 21:23Z, both in one process - the second pass carried 104 / 91 rows from the first): the pass reads the card's HLTV
+# year with peek=True (never an HLTV read from this thread) and that cache entry (ws_hist) lives HISTORY_TTL = 600 s. The board's
+# hits fill reads the year once per new or moved row and keeps rows whose line did not move, so after a (re)start every row is
+# warm for ~10 minutes, then only rows whose card a member opened (or whose line moved) are warm again. Every other row was
+# "series not cached": its last same-line answer was carried with no age limit (series_not_cached_carried) or it had none.
+# The fix keeps the tile's inputs per like-for-like key, persisted, re-validated each pass without the series.
+
+def _bkey(x):
+    """The like-for-like key of a tile baseline: platform, line type, player, stat, maps and the current event (the tile's prior
+    games are the ones before this event)."""
+    who = _pid(x.get("player_id"))
+    return "|".join(str(v) for v in ("cs2", _book(x), _line_type(x), who if who is not None else _norm(x.get("nick") or x.get("player")),
+                                     x.get("prop"), str(x.get("scope") or "12"), _event(x)))
+
+
+def _who(x):
+    return _norm(x.get("nick") or x.get("player")), _norm(x.get("team_name") or x.get("team"))
+
+
+def _mids10(inp):
+    import workspace_linehist as wl
+    return [wl._hltv_key(m) for m in (inp.get("mids") or [])[:10] if wl._hltv_key(m)]
+
+
+def _closing_fp(rows, mids):
+    """The tile's closing rows (every row of the tile's last 10 games, in read order) as a short fingerprint."""
+    import hashlib
+    import workspace_linehist as wl
+    want = set(mids)
+    sel = [(wl._hltv_key(c.get("event_id")), c.get("line"), c.get("last_seen_at"), c.get("lock_utc")) for c in rows or ()
+           if wl._hltv_key(c.get("event_id")) in want]
+    return hashlib.sha1(repr(sel).encode()).hexdigest()[:20]
+
+
+def _newest_day(rec):
+    d = str(rec.get("newest") or "")[:10]
+    return _ts(d) if len(d) == 10 else None
+
+
+def _base_new(store, x, inp, t, now):
+    import workspace_linehist as wl
+    ser = inp.get("ser") or []
+    nick, team = _who(x)
+    mids = _mids10(inp)
+    return {"bkey": _bkey(x), "event": _event(x), "player_id": _pid(x.get("player_id")), "nick": nick, "team": team,
+            "book": _book(x), "line_type": _line_type(x), "prop": x.get("prop"), "scope": str(x.get("scope") or "12"),
+            "avg": t["avg"], "n": t["n"], "events": list(t["events"]), "lines": list(t.get("lines") or ()),
+            "mids": mids, "newest": (ser[0] or {}).get("date") if ser else None,
+            "closing_fp": _closing_fp(inp.get("closing"), mids),
+            "closing_max_lock": max((c.get("lock_utc") or "" for c in inp.get("closing") or ()), default="") or None,
+            "elig": {k: _event_status(store, _pid(x.get("player_id")), _tile_slugs(store, k), x) for k in t["events"]},
+            "computed_at": _iso(now), "confirmed_at": _iso(now), "source": "hltv_year_cache + closing_lines.rows_for"}
+
+
+_BASE_SAME = ("avg", "n", "events", "lines", "mids", "newest", "closing_fp", "closing_max_lock", "elig", "nick", "team", "player_id")
+
+
+def _base_put(store, x, inp, t, now, pending):
+    """A live tile (series cached): keep it as this key's baseline. A new or changed baseline is appended; an unchanged one is
+    re-confirmed in memory, and appended again only when its stored confirmation is half of BASELINE_MAX_S old (bounded writes)."""
+    rec = _base_new(store, x, inp, t, now)
+    old = _BASE["rows"].get(rec["bkey"])
+    if old is not None and all(old.get(f) == rec.get(f) for f in _BASE_SAME):
+        rec["computed_at"] = old.get("computed_at") or rec["computed_at"]
+        rec["_stored_confirmed"] = old.get("_stored_confirmed")
+        _BASE["rows"][rec["bkey"]] = rec
+        if now - (_ts(old.get("_stored_confirmed")) or 0) < BASELINE_MAX_S / 2:
+            return rec
+    rec["_stored_confirmed"] = rec["confirmed_at"]
+    _BASE["rows"][rec["bkey"]] = rec
+    pending.append(("valid", None, rec))
+    return rec
+
+
+def _base_check(store, rec, x, rows, now):
+    """None = this baseline still describes the tile the card would show; else the invalidation reason (BASE_REASONS):
+    expired             its last live confirmation is older than BASELINE_MAX_S;
+    identity_changed    the board row's player id, name, team, platform, line type, stat or maps differ from the baseline's;
+    tile_rows_changed   the closing rows of its 10 games differ (a new, relinked or corrected closing row);
+    newer_event         a prior event of this player started after the baseline's newest game (a closing row of a match not
+                        among its games, locked on or after that game's day, or a pick-log event starting after that day);
+    settlement_changed  the pick-log settlement of one of its games changed (e.g. settled void or re-listed since)."""
+    if now - (_ts(rec.get("confirmed_at")) or 0) > BASELINE_MAX_S:
+        return "expired"
+    nick, team = _who(x)
+    if (rec.get("player_id") != _pid(x.get("player_id")) or rec.get("nick") != nick or rec.get("team") != team
+            or rec.get("book") != _book(x) or rec.get("line_type") != _line_type(x) or rec.get("prop") != x.get("prop")
+            or rec.get("scope") != str(x.get("scope") or "12")):
+        return "identity_changed"
+    if _closing_fp(rows, rec.get("mids") or []) != rec.get("closing_fp"):
+        return "tile_rows_changed"
+    import workspace_linehist as wl
+    day, mids, al = _newest_day(rec), set(rec.get("mids") or ()), _aliases(x)
+    known = _ts(rec.get("closing_max_lock"))
+    for c in rows or ():
+        k, lk = wl._hltv_key(c.get("event_id")), _ts(c.get("lock_utc"))
+        if not k or k in mids or k in al or lk is None or lk >= now:
+            continue
+        if known is None or lk > known or day is None or lk >= day:   # a closing row written since, or one after its newest game
+            return "newer_event"
+    pid = _pid(x.get("player_id"))
+    slugs_now = {s for s in (x.get("settle_slug"), x.get("match_slug")) if s}
+    mapped = set().union(*(_tile_slugs(store, k) for k in mids)) if mids else set()
+    for sl, st in ((store.starts.get(pid) or {}).items() if pid is not None else ()):
+        if sl in slugs_now or _ekey(sl) in al or sl in mapped or st >= now:
+            continue
+        if day is None or st >= day + 86400:
+            return "newer_event"
+    for k, code in (rec.get("elig") or {}).items():
+        if _event_status(store, pid, _tile_slugs(store, k), x) != code:
+            return "settlement_changed"
+    return None
+
+
+def _base_load():
+    """Background thread, once per process (and per database): the latest baseline row of each key among the newest BASE_SCAN
+    rows; an invalidated one is not loaded."""
+    p = db_path()
+    if _BASE["loaded"] == str(p):
+        return
+    _BASE["loaded"] = str(p)
+    if not p.exists():
+        return
+    import json
+    n = 0
+    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+    try:
+        top = con.execute("SELECT COALESCE(MAX(id), 0) FROM line_usual_baseline").fetchone()[0]
+        for status, body in con.execute(
+                "SELECT status, body FROM line_usual_baseline WHERE id IN (SELECT MAX(id) FROM line_usual_baseline WHERE id > ? "
+                "GROUP BY bkey)", (top - BASE_SCAN,)):
+            if status != "valid":
+                continue
+            rec = json.loads(body)                    # its age is checked by each pass (_base_check: expired)
+            rec["_stored_confirmed"] = rec.get("confirmed_at")
+            _BASE["rows"].setdefault(rec["bkey"], rec)
+            n += 1
+    except (sqlite3.Error, ValueError, KeyError):
+        pass                                          # a store from before lc-3 (no table yet): nothing to reload
+    finally:
+        con.close()
+    _BASE["stats"]["loaded"] = n
+
+
+def _base_write(pending, now):
+    """Append the pass's new / re-confirmed / invalidated baselines (one transaction)."""
+    if not pending:
+        return 0
+    import json
+    con = _connect()
+    try:
+        con.executemany("INSERT INTO line_usual_baseline (version, bkey, status, reason, computed_at, at, body) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        [(VERSION, r["bkey"], st, why, r.get("computed_at"), _iso(now),
+                          json.dumps({k: v for k, v in r.items() if not k.startswith("_")}, sort_keys=True, separators=(",", ":")))
+                         for st, why, r in pending])
+        con.commit()
+        return len(pending)
+    finally:
+        con.close()
+
+
+def _tile_for(store, x, inp, now, pending):
+    """(tile, src, detail): src "series" (the card's cached year, live), "baseline" (the persisted tile, re-validated against this
+    pass's closing rows and pick log), "unknown" (no usable answer: detail says why) or "n/a" (not a standard line).
+    inp: hist_fn's answer - {"ser", "mids", "closing"} live, {"cold": True, "closing": rows} when the year is not cached, None
+    when nothing could be read."""
+    if not lu.is_standard(_line_type(x)):
+        return None, "n/a", None
+    if inp is not None and not inp.get("cold"):
+        t = tile(inp)
+        if t["n"] is not None:
+            _base_put(store, x, inp, t, now, pending)
+        return t, "series", None
+    rec = _BASE["rows"].get(_bkey(x))
+    if rec is None:
+        return None, "unknown", "series_not_cached"
+    if inp is None or not isinstance(inp.get("closing"), list):
+        return None, "unknown", "series_not_cached"   # nothing to re-validate against: not served, not invalidated
+    why = _base_check(store, rec, x, inp["closing"], now)
+    if why:
+        _BASE["rows"].pop(rec["bkey"], None)
+        pending.append(("invalidated", why, rec))
+        _BASE["stats"][why] = _BASE["stats"].get(why, 0) + 1
+        return None, "unknown", "baseline_" + why
+    return {"avg": rec["avg"], "n": rec["n"], "events": list(rec["events"]), "lines": list(rec.get("lines") or ()),
+            "baseline_at": rec.get("confirmed_at")}, "baseline", None
 
 
 def _ctx(store, x, prior, now):
@@ -532,30 +851,38 @@ def headline(b, unit=""):
 
 # ------------------------------------------------------------------------------------------------ the pass
 
-def _no_usual_reason(store, x, inp):
-    """Why a board row has no usual line at this pass: one of COVERAGE_REASONS (the coverage buckets, admin only)."""
+def _no_usual_reason(store, x, t, info=None):
+    """Why a board row has no usual line at this pass: (one of COVERAGE_REASONS, detail or None) (the coverage buckets, admin only)."""
     if not lu.is_standard(_line_type(x)) or _variant(x) not in STANDARD_VARIANTS:
-        return "alternate_line"
+        return "alternate_line", None
     if str(x.get("scope") or "12") not in SUPPORTED_SCOPES:
-        return "unsupported_period"
+        return "unsupported_period", None
     if _cl_ident(x) is None:
-        return "identity_unresolved"
-    if inp is None:
-        return "no_history_source"
-    t = tile(inp)
-    if t["n"] is None:
-        return "no_history_source"                    # the tile's games and its closing rows did not line up exactly
+        return "identity_unresolved", None
+    if t is None or t["n"] is None:
+        return "no_history_source", None              # the tile's games and its closing rows did not line up exactly
+    excl = bool((info or {}).get("excluded"))
     if 0 < t["n"] < lu.MIN_EVENTS:
-        return "fewer_than_3_events"
+        return "fewer_than_3_events", None
+    if t["n"] >= lu.MIN_EVENTS:
+        return "fewer_than_3_events", ("after_ineligible_excluded" if excl else None)
     if _pid(x.get("player_id")) is None:
-        return "identity_unresolved"                  # the pick-log basis needs the player id
-    return "fewer_than_3_events"
+        return "identity_unresolved", None            # the pick-log basis needs the player id
+    return "fewer_than_3_events", ("after_ineligible_excluded" if excl else None)
+
+
+COV_DETAIL = ("series_not_cached", "series_not_cached_carried", "read_failed", "after_ineligible_excluded") + tuple(
+    "baseline_" + r for r in BASE_REASONS)
 
 
 def _cov_new():
     return {"lines_seen": 0, "standard_seen": 0, "with_usual": 0, "moved_above": 0, "moved_below": 0, "explained": 0,
             "unexplained": 0, "without_usual": {r: 0 for r in COVERAGE_REASONS},
-            "detail": {"series_not_cached": 0, "series_not_cached_carried": 0, "read_failed": 0}}
+            "detail": {d: 0 for d in COV_DETAIL},
+            # lc-3: where each usual line's tile came from (with_usual = series + baseline; never a manufactured row)
+            "with_usual_by_source": {"series": 0, "baseline": 0, "pick_log": 0},
+            "ineligible_events_excluded": {c: 0 for c in INELIGIBLE + ("open",)},
+            "usual_differs_from_tile": 0}
 
 
 def _cov_total(cov):
@@ -572,23 +899,30 @@ def _cov_total(cov):
 
 def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=True, hist_fn=None, seen=None):
     """One pass over the current board rows ({book: [row, ...]}). hist_fn(x) -> the card's tile inputs {"ser", "mids", "closing"}
-    with no HLTV read, or None when the series is not cached (workspace_api.line_usual_inputs). seen: {book: build time of the shared
-    board copy read} (the offer's observed time). Writes the side store FIRST and publishes the index only when that succeeded (card
-    and store never part). Returns the pass stats (with this pass's coverage). Never a grade input."""
+    with no HLTV read, {"cold": True, "closing": rows} when the series is not cached (workspace_api.line_usual_inputs), or None.
+    seen: {book: build time of the shared board copy read} (the offer's observed time). Writes the side store FIRST and publishes
+    the index only when that succeeded (card and store never part). Returns the pass stats (with this pass's coverage). Never a
+    grade input."""
     now = time.time() if now is None else now
     t0, c0 = time.perf_counter(), time.process_time()
+    if write:
+        try:
+            _base_load()                              # lc-3: the persisted baselines and coverage, once per process
+            _cov_load()
+        except Exception:
+            traceback.print_exc()
     pids = {_pid(x.get("player_id")) for rows in (rows_by_book or {}).values() for x in rows or () if isinstance(x, dict)}
     store = _fold(now, picks_con, closing_path, pids - {None})
     t_read = time.perf_counter() - t0
     with _LOCK:
         prev = _IDX["rows"]
-    pre, carried, gone, unknown = [], {}, [], 0
+    pre, carried, gone, unknown, pending = [], {}, [], 0, []
     cov = {bk: _cov_new() for bk in (rows_by_book or {})}
 
     def bump(c, reason, detail=None):
         c["without_usual"][reason] += 1
         if detail:
-            c["detail"][detail] += 1
+            c["detail"][detail] = c["detail"].get(detail, 0) + 1
     for bk, rows in (rows_by_book or {}).items():
         c = cov[bk]
         for x in rows or ():
@@ -601,37 +935,46 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
             if _num(x.get("line")) is None or x.get("id") is None:
                 bump(c, "stale_or_missing_price" if std else "alternate_line")
                 continue
-            inp, failed = None, False
+            t, src, why, failed, info = None, None, None, False, {"events": [], "excluded": []}
             try:
                 if store.pids is not None and _pid(x.get("player_id")) not in store.pids and x.get("player_id") is not None:
                     raise LookupError("player not in this build of the bulk reads")
                 inp = hist_fn(x) if hist_fn else None
-                u, basis, prior = _prior_for(store, x, inp, now)
+                t, src, why = _tile_for(store, x, inp, now, pending)
+                if src == "unknown":
+                    u = "unknown"
+                else:
+                    u, basis, prior, info = _prior_for(store, x, t, now)
             except Exception:
-                u, basis, prior, failed = "unknown", None, None, True   # a failed read is not an answer: the last one stands
+                u, failed = "unknown", True           # a failed read is not an answer: the last one stands (same line)
             k = (_book(x), str(x["id"]))
-            if u == "unknown":                        # series not cached: the last answer for this line stands, nothing new
+            for _, code in info["excluded"]:
+                c["ineligible_events_excluded"][code] = c["ineligible_events_excluded"].get(code, 0) + 1
+            if u == "unknown":                        # no live series and no valid baseline: nothing new, nothing written
                 unknown += 1
-                e = prev.get(k)
+                e = prev.get(k) if failed else None
                 if e and e["line"] == float(x["line"]):
                     carried[k] = e
-                bump(c, "no_history_source", "read_failed" if failed else
-                     "series_not_cached_carried" if k in carried else "series_not_cached")
+                bump(c, "no_history_source", "read_failed" if failed else (why or "series_not_cached"))
                 continue
             if u:
-                pre.append((x, u, basis, prior))
+                meta = {"src": "pick_log" if basis == "pick_log" else src,
+                        "baseline_at": (t or {}).get("baseline_at") if src == "baseline" else _iso(now),
+                        "baseline_src": src, "events": info["events"], "excluded": info["excluded"]}
+                pre.append((x, u, basis, prior, meta))
                 continue
             if lu.is_standard(_line_type(x)):
                 gone.append(x)                        # no usual line now: a row only if this line had one before
             try:
-                bump(c, _no_usual_reason(store, x, inp))
+                reason, det = _no_usual_reason(store, x, t, info)
+                bump(c, reason, det)
             except Exception:
                 bump(c, "no_history_source", "read_failed")
     for k, e in prev.items():                         # a book with no fresh board copy at this pass: its entries stand
         if k[0] not in (rows_by_book or {}):
             carried[k] = e
     slate = {}
-    for x, u, _, _ in pre:
+    for x, u, _, _, _ in pre:
         slate.setdefault((_event(x), _book(x)), {})[str(x["id"])] = (float(x["line"]) - u["usual"]) / max(abs(u["usual"]), 1.0)
     fc, picks_of = None, {}
     if write:                                         # the forecast revision of each line written (side store only)
@@ -641,7 +984,7 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
         except Exception:
             fc = None
     out, side, stamp, seen = dict(carried), [], _iso(now), seen or {}
-    for x, u, basis, prior in pre:
+    for x, u, basis, prior, meta in pre:
         ek = (_event(x), _book(x))
         peers = [g for rid, g in slate.get(ek, {}).items() if rid != str(x["id"])]
         b = lu.block(float(x["line"]), u, facts(_ctx(store, x, prior, now), u), peers, basis=basis, hedge=_hedge())
@@ -650,12 +993,15 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
             c["without_usual"]["no_history_source"] += 1
             continue
         c["with_usual"] += 1
+        c["with_usual_by_source"][meta["src"]] = c["with_usual_by_source"].get(meta["src"], 0) + 1
+        if basis == "closing_tile" and meta["excluded"]:
+            c["usual_differs_from_tile"] += 1         # the card's tile still counts the left-out game: the card shows no block
         if b.get("dir"):
             c["moved_" + b["dir"]] += 1
             c["explained" if b.get("explained") else "unexplained"] += 1
-        out[(_book(x), str(x["id"]))] = {"line": float(x["line"]), "block": b}
+        out[(_book(x), str(x["id"]))] = {"line": float(x["line"]), "block": b, "src": meta["src"], "baseline_at": meta["baseline_at"]}
         if write:
-            side.append(_side_row(x, b, stamp, revision(x, picks_of.get(id(x)), fc), seen.get(_book(x))))
+            side.append(_side_row(x, b, stamp, revision(x, picks_of.get(id(x)), fc), seen.get(_book(x)), meta))
     if write:
         for x in gone:
             side.append(dict(_side_row(x, None, stamp, revision(x, picks_of.get(id(x)), fc), seen.get(_book(x))),
@@ -667,12 +1013,24 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
         except Exception:
             traceback.print_exc()
             return {"version": VERSION, "at": stamp, "error": "side store write failed: index kept"}
+    for bk_, r_ in list(_BASE["rows"].items()):       # memory stays bounded: a baseline past its max age is dropped
+        if now - (_ts(r_.get("confirmed_at")) or 0) > BASELINE_MAX_S:
+            _BASE["rows"].pop(bk_, None)
+    base_written = 0
+    if write:
+        try:
+            base_written = _base_write(pending, now)
+        except Exception:
+            traceback.print_exc()
     blocks = [v["block"] for v in out.values()]
     coverage = dict(_cov_total(cov), sport="cs2", at=stamp, by_book=cov, forecasts_read=fc is not None)
     stats = {"version": VERSION, "at": stamp, "rows": len(out), "moved": sum(1 for b in blocks if b.get("dir")),
              "explained": sum(1 for b in blocks if b.get("explained")),
              "basis": {s: sum(1 for b in blocks if b["basis"] == s) for s in ("closing_tile", "pick_log")},
              "series_not_cached": unknown, "carried": len(carried), "side_written": written,
+             "baselines": {"held": len(_BASE["rows"]), "written": base_written, "loaded_on_start": _BASE["stats"].get("loaded", 0),
+                           "invalidated_since_start": {r: _BASE["stats"].get(r, 0) for r in BASE_REASONS},
+                           "max_age_s": BASELINE_MAX_S},
              "read_s": round(t_read, 3), "pass_s": round(time.perf_counter() - t0, 3), "cpu_s": round(time.process_time() - c0, 3),
              "coverage": coverage,
              "revision_src": {k: sum(1 for r in side if r.get("revision_src") == k) for k in ("forecast", "board")}}
@@ -680,15 +1038,70 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
         _IDX.update(at=now, rows=out, stats=stats)
         _COV.append(coverage)
         del _COV[:-COVERAGE_KEEP]
+    if write:
+        try:
+            _cov_write(coverage)
+        except Exception:
+            traceback.print_exc()
     return stats
 
 
-def _side_row(x, b, stamp, rev=None, seen_t=None):
+_COV_LAST = [None]             # the last coverage body stored (a pass equal to it is not stored again)
+
+
+def _cov_body(c):
+    import json
+    return json.dumps({k: v for k, v in c.items() if k != "at"}, sort_keys=True, separators=(",", ":"))
+
+
+def _cov_load():
+    """Background thread, once per process: the last COVERAGE_KEEP stored coverage passes (each marked restored) before this one."""
+    p = db_path()
+    if _COV_LOADED[0] == str(p):
+        return
+    _COV_LOADED[0] = str(p)
+    if not p.exists():
+        return
+    import json
+    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+    try:
+        got = [json.loads(b) for (b,) in con.execute("SELECT body FROM line_usual_coverage ORDER BY id DESC LIMIT ?", (COVERAGE_KEEP,))]
+        ats = [a for (a,) in con.execute("SELECT at FROM line_usual_coverage ORDER BY id DESC LIMIT ?", (COVERAGE_KEEP,))]
+    except (sqlite3.Error, ValueError):
+        return
+    finally:
+        con.close()
+    old = [dict(b, at=a, restored=True) for b, a in zip(reversed(got), reversed(ats))]
+    if old:
+        _COV_LAST[0] = _cov_body(old[-1])
+    with _LOCK:
+        _COV[:0] = old
+        del _COV[:-COVERAGE_KEEP]
+
+
+def _cov_write(cov):
+    """Append this pass's coverage when it differs from the last one stored (bounded: equal passes add nothing)."""
+    body = _cov_body(cov)
+    if body == _COV_LAST[0]:
+        return 0
+    con = _connect()
+    try:
+        con.execute("INSERT INTO line_usual_coverage (version, at, body) VALUES (?, ?, ?)", (VERSION, cov.get("at"), body))
+        con.commit()
+    finally:
+        con.close()
+    _COV_LAST[0] = body
+    return 1
+
+
+def _side_row(x, b, stamp, rev=None, seen_t=None, meta=None):
     """One side-store row for this board row's line: b = its block, None = no usual line now (all block values NULL). rev = its
-    forecast revision (revision()), seen_t = when the board copy holding this offer was built."""
+    forecast revision (revision()), seen_t = when the board copy holding this offer was built, meta = where its tile came from
+    (lc-3: baseline_at / baseline_src, the prior events counted and the ones left out)."""
     b = b or {}
     d = b.get("dir")
     rev = rev or revision(x, None, None)
+    meta = meta or {}
     return {"version": VERSION, "sport": "cs2", "key": _side_key(x), "event": str(_event(x)), "line": float(x["line"]),
             "usual": b.get("usual"), "n": b.get("n"), "gap": b.get("gap"), "dir": d,
             "explained": int(bool(b.get("explained"))) if d else None,
@@ -701,7 +1114,11 @@ def _side_row(x, b, stamp, rev=None, seen_t=None):
             "lock_at": x.get("lock_at") or _iso(_ts(x.get("start") or x.get("match_start"))), "cl_ident": _cl_ident(x),
             "player_key": _player_key(x), "prop": x.get("prop"), "scope": str(x.get("scope") or "12"), "line_type": _line_type(x),
             "variant": _variant(x), "match_slug": x.get("match_slug"), "settle_slug": x.get("settle_slug"),
-            "reasons_used": sum(1 for r in b.get("reasons") or () if r.get("used"))}
+            "reasons_used": sum(1 for r in b.get("reasons") or () if r.get("used")),
+            "record": "usual_line", "baseline_at": meta.get("baseline_at") if b else None,
+            "baseline_src": meta.get("baseline_src") if b else None,
+            "usual_events": ",".join(str(e) for e in meta.get("events") or ()) or None,
+            "excluded_events": ",".join(f"{e}:{c}" for e, c in meta.get("excluded") or ()) or None}
 
 
 # ------------------------------------------------------------------------------------------------ background thread
@@ -985,14 +1402,66 @@ def _iso_cl(t):
     return cl._iso(t)
 
 
-def closing_report(now=None, closing_path=None):
+_CMP_COLS = ("version", "record", "side_row_id", "sport", "key", "event", "line", "side", "status", "reason", "detail", "closing",
+             "line_at_grade", "movement", "toward_side", "cl_ident", "closing_ident", "grade_seen_at", "side_row_at", "lock_at",
+             "closing_last_seen_at", "closing_lock_utc", "compared_at")
+_CMP_SAME = ("status", "reason", "detail", "closing", "closing_ident")
+
+
+def _cmp_row(u, c, e, now):
+    """One closing-comparison record (table line_usual_compare, record = 'closing_comparison'): this unit's original line and side
+    against this event's closing line. Its own timestamps: grade_seen_at (the offer the grade saw), side_row_at (the usual-line
+    record it comes from), lock_at, closing_last_seen_at / closing_lock_utc (the closing row), compared_at (this report)."""
+    c = c or {}
+    return {"version": VERSION, "record": "closing_comparison", "side_row_id": u["id"], "sport": u["sport"], "key": u["key"],
+            "event": u["event"], "line": u["line"], "side": u["side"], "status": e["status"], "reason": e.get("reason"),
+            "detail": e.get("detail"), "closing": e.get("closing"), "line_at_grade": e.get("line_at_grade"),
+            "movement": e.get("movement"), "toward_side": e.get("toward_side"), "cl_ident": u.get("cl_ident"),
+            "closing_ident": c.get("ident"), "grade_seen_at": u.get("offer_seen_at"), "side_row_at": u.get("at"),
+            "lock_at": u.get("lock_at"), "closing_last_seen_at": c.get("last_seen_at"), "closing_lock_utc": c.get("lock_utc"),
+            "compared_at": _iso(now)}
+
+
+def _cmp_write(rows):
+    """Append the comparison records whose result changed since the latest record of the same unit (side_row_id). A unit whose
+    event has not started is not recorded (nothing to compare yet)."""
+    rows = [r for r in rows if r["reason"] != "event_not_started"]
+    if not rows:
+        return 0
+    con = _connect()
+    try:
+        ids = sorted({r["side_row_id"] for r in rows})
+        last = {}
+        for i in range(0, len(ids), UNIT_CHUNK):
+            part = ids[i:i + UNIT_CHUNK]
+            for r in con.execute(f"SELECT side_row_id, {', '.join(_CMP_SAME)} FROM line_usual_compare WHERE id IN (SELECT MAX(id) FROM "
+                                 f"line_usual_compare WHERE side_row_id IN ({','.join('?' * len(part))}) GROUP BY side_row_id)", part):
+                last[r[0]] = r[1:]
+        new = [r for r in rows if r["side_row_id"] not in last
+               or not all(_same(a, r[c]) for a, c in zip(last[r["side_row_id"]], _CMP_SAME))]
+        if new:
+            con.executemany(f"INSERT INTO line_usual_compare ({', '.join(_CMP_COLS)}) VALUES ({', '.join('?' * len(_CMP_COLS))})",
+                            [tuple(r[c] for c in _CMP_COLS) for r in new])
+        con.commit()
+        return len(new)
+    finally:
+        con.close()
+
+
+def closing_report(now=None, closing_path=None, write=False):
     """The closing comparison: every side-store unit (latest row per (sport, key, event, line) written before its lock, with a stored
     original side) against the verified closing line of the same identity. Bounded and streamed: phase 1 keeps one int per unit; phase 2
     reads the unit rows UNIT_CHUNK at a time with their closing rows by the UNIQUE ident (indexed IN) and, for an ident with no row, at
     most FALLBACK_MAX indexed fallback reads. Holds aggregates and the newest CLOSE_SAMPLE entries only. Admin only (close_refresh)."""
     import closing_lines as cl
     now = time.time() if now is None else now
-    doc = {"version": VERSION, "label": CLOSE_LABEL, "note": CLOSE_NOTE, "generated": _iso(now), "reason_codes": list(CLOSE_REASONS),
+    doc = {"version": VERSION, "label": CLOSE_LABEL, "note": CLOSE_NOTE, "generated": _iso(now), "record": "closing_comparison",
+           "records": "table line_usual_compare (append-only; one row per unit whose result changed, once its event started)",
+           "timestamps": {"grade_seen_at": "when the board copy holding the graded offer was built",
+                          "side_row_at": "the usual-line pass whose stored side this unit uses",
+                          "lock_at": "the event's lock", "closing_last_seen_at": "the closing line's last pre-lock sighting",
+                          "compared_at": "this report"},
+           "reason_codes": list(CLOSE_REASONS),
            "detail_codes": list(CLOSE_DETAIL), "vs_clv_report": VS_CLV, "by_sport": {}, "units": 0,
            "excluded": {"rows_without_side": 0, "rows_written_at_or_after_lock": 0, "rows_without_lock_time": 0, "unknown_side": 0},
            "sample": []}
@@ -1005,7 +1474,7 @@ def closing_report(now=None, closing_path=None):
     if cp.exists():
         ccon = sqlite3.connect(f"file:{cp}?mode=ro", uri=True, timeout=5)
         ccon.row_factory = sqlite3.Row
-    vals, cells, sample, fallbacks = {}, {}, [], 0
+    vals, cells, sample, fallbacks, recorded = {}, {}, [], 0, 0
     try:
         ids = _unit_ids(con, doc)
         doc["units"] = len(ids)
@@ -1017,6 +1486,7 @@ def closing_report(now=None, closing_path=None):
                 found = _closing_by_ident(ccon, {u["cl_ident"] for u in units if u["cl_ident"]})
             except sqlite3.Error as e:
                 doc["closing_error"], found = type(e).__name__, {}
+            out_rows = []
             for u in units:
                 if u["side"] not in ("More", "Less"):
                     doc["excluded"]["unknown_side"] += 1
@@ -1032,6 +1502,8 @@ def closing_report(now=None, closing_path=None):
                     else:
                         u["_miss"] = "fallback_capped"
                 e = compare(u, c, now)
+                if write:
+                    out_rows.append(_cmp_row(u, c, e, now))
                 sp = doc["by_sport"].setdefault(u["sport"], {"units": 0, "available": 0,
                                                              "unavailable": {k: 0 for k in CLOSE_REASONS},
                                                              "unavailable_detail": {k: 0 for k in CLOSE_DETAIL}})
@@ -1050,6 +1522,11 @@ def closing_report(now=None, closing_path=None):
                     heapq.heappush(sample, item[:1] + (id(u),) + item[1:])
                 elif u["id"] > sample[0][0]:
                     heapq.heapreplace(sample, item[:1] + (id(u),) + item[1:])
+            if write and out_rows:
+                try:
+                    recorded += _cmp_write(out_rows)
+                except sqlite3.Error as e:
+                    doc["record_error"] = type(e).__name__
     except sqlite3.Error as e:
         doc["error"] = type(e).__name__                   # e.g. a side store from before the revision columns
         return doc
@@ -1058,6 +1535,7 @@ def closing_report(now=None, closing_path=None):
         if ccon is not None:
             ccon.close()
     doc["fallback_reads"] = fallbacks
+    doc["records_appended"] = recorded
     for s, sp in doc["by_sport"].items():
         sp["unavailable_total"] = sum(sp["unavailable"].values())
         sp["toward_side"] = _stat(vals.get(s, []))
@@ -1080,7 +1558,7 @@ def close_refresh(now=None):
     """Background thread only: rebuild the cached closing comparison (a failure is reported, never raised)."""
     now = time.time() if now is None else now
     try:
-        doc = closing_report(now)
+        doc = closing_report(now, write=True)
     except Exception as e:      # noqa: BLE001 - diagnostics say so, never stop the pass
         doc = {"version": VERSION, "label": CLOSE_LABEL, "error": f"closing comparison failed: {type(e).__name__}"}
     _CLOSE.update(at=time.time(), doc=doc)
@@ -1100,8 +1578,24 @@ def admin_cached(ttl=ADMIN_TTL):
         doc = dict(_ADMIN["doc"], cached_at=_iso(_ADMIN["at"]))
     with _LOCK:
         doc["coverage"] = {"latest": _COV[-1] if _COV else None, "passes": list(_COV),
-                           "note": "Per pass, in memory since the last restart. Every board line is in exactly one place: with a "
-                                   "usual line, or in one without_usual reason."}
+                           "note": "Per pass: the last COVERAGE_KEEP passes, stored (line_usual_coverage; a pass equal to the "
+                                   "previous one is not stored again) and reloaded on restart (restored = true). Every board line "
+                                   "is in exactly one place: with a usual line, or in one without_usual reason. with_usual_by_source: "
+                                   "series = the card's cached HLTV year at this pass, baseline = the persisted tile re-validated "
+                                   "this pass (never older than baseline max_age_s), pick_log = the pick-log basis."}
+        held, bstats = len(_BASE["rows"]), dict(_BASE["stats"])
+    doc["usual_line"] = {"label": USUAL_LABEL, "record": "usual_line", "records": "table line_usual", "note": USUAL_NOTE,
+                         "last_pass_at": (doc.get("last_pass") or {}).get("at"),
+                         "eligibility": ("A prior event counts only when completed: a tile game is HLTV-played and is left out when "
+                                         "the pick log settled this player's line on it void or it was re-listed (rescheduled); the "
+                                         "pick-log basis counts only events with a scored result (settled / push). A usual line that "
+                                         "leaves a tile game out is not the card's tile number, so the card shows no block for it."),
+                         "baselines": {"held": held, "loaded_on_start": bstats.get("loaded", 0), "max_age_s": BASELINE_MAX_S,
+                                       "invalidated_since_start": {r: bstats.get(r, 0) for r in BASE_REASONS},
+                                       "records": "table line_usual_baseline (append-only)"}}
+    doc["comparisons"] = ("Two different comparisons: usual_line = the current line versus prior games' closing lines; "
+                          "closing_comparison = this pick's original line versus this event's closing line. Separate records, "
+                          "labels and timestamps; neither is a grade input, a result or a measure of accuracy.")
     doc["reasons_role"] = ("Every reason is context (weight 0, used = false): no model contribution is recorded for any forecast "
                            "revision, so no reason is described as having influenced a projection.")
     doc["closing_comparison"] = _CLOSE["doc"] if _CLOSE["doc"] is not None else {"label": CLOSE_LABEL, "status": "not computed yet (background pass)"}

@@ -1188,16 +1188,18 @@ def _line_usual(x, lh):
 
 def line_usual_inputs(srv, x):
     """lu-1 background pass (cs2_line_usual.refresh, never a member request): the "Avg closing line" tile's own inputs for this
-    board row - the card's cached HLTV year (peek: no HLTV read) and the closing rows under the card's shared key - or None when
-    the year is not cached (the pass then keeps its last answer)."""
+    board row - the card's cached HLTV year (peek: no HLTV read) and the closing rows under the card's shared key. When the year
+    is not cached: {"cold": True, "closing": rows} (lc-3: the pass re-validates its persisted tile against those rows; the
+    closing rows are a local indexed read under the card's shared key, never an HLTV read)."""
+    import closing_lines as cl
+    args = (cl.norm(_nick(x)), x.get("prop"), str(x.get("scope") or "12"), _book(x), line_type_of(x))
+
+    def closing():
+        return srv.shared(("ws_closing",) + args, lambda: (200, cl.rows_for(*args)), ttl=cl.CACHE_TTL)[1] or []
     full = _history(srv, x, full=True, peek=True)
     if not isinstance(full, dict):
-        return None
-    rows = []
-    if full.get("ser") and full.get("mids"):
-        import closing_lines as cl
-        args = (cl.norm(_nick(x)), x.get("prop"), str(x.get("scope") or "12"), _book(x), line_type_of(x))
-        rows = srv.shared(("ws_closing",) + args, lambda: (200, cl.rows_for(*args)), ttl=cl.CACHE_TTL)[1] or []
+        return {"cold": True, "closing": closing()}
+    rows = closing() if full.get("ser") and full.get("mids") else []
     return {"ser": full.get("ser") or [], "mids": full.get("mids") or [], "closing": rows}
 
 
