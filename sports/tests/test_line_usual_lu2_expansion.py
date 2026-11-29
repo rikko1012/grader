@@ -8,7 +8,7 @@ import sqlite3
 
 from sports import expansion_line_usual as X
 from sports.expansion_forecasts import offer_key
-from sports.tests.test_line_usual_expansion import GAMES, PID, entry, history, offer, rkey
+from sports.tests.test_line_usual_expansion import GAMES, PID, entry, history, offer, rkey, statuses_final  # noqa: F401
 
 START = '2026-11-25T12:00:00Z'
 

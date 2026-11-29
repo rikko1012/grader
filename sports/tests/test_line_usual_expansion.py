@@ -16,6 +16,13 @@ from sports.tests.test_expansion_learning import setup, NOW  # noqa: F401
 PID = 'atp:player:espn:1'
 
 
+@pytest.fixture(autouse=True)
+def statuses_final(monkeypatch):
+    """lc-3: these fixtures' events are definite finals at their stored start (see lc3_status_fixture)."""
+    from sports.tests.lc3_status_fixture import all_final
+    monkeypatch.setattr(X, 'read_status', all_final)
+
+
 def entry(event, games=(), **kw):
     return {'identity': {'competition': 'atp', 'event_id': event, 'player_id': PID}, 'games': list(games), **kw}
 
