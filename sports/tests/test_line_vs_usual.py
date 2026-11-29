@@ -54,6 +54,24 @@ def test_no_closing_when_a_different_line_shows_after_the_start_or_the_first_cam
     assert lvu.closing_of(_rows((20.5, _t(st, 1), 0)), st) is None
 
 
+def _discovered(con, now=NOW):
+    """lc-3: run discovery to the end (head, then the back cursor) outside any fill budget, so a test of the read / stall
+    rules starts with its games already discovered (as every pass after the first one does in production)."""
+    import time as _time
+    lc = lvu.connect()
+    lvu.discover(con, lc, "nba", now, _time.time() + 60, "head")
+    while not lvu.discover(con, lc, "nba", now, _time.time() + 60, "back")["done"]:
+        pass
+    lc.close()
+
+
+def _elig_ok(lc, events):
+    """el-1 eligible event rows for closings a test writes directly (fill writes them from the canonical event record)."""
+    lc.executemany("INSERT INTO closings_elig (rule, league, event_id, platform, offer_id, eligible, reason, event_status, "
+                   "real_start, checked_at) VALUES (?, 'nba', ?, '', '', 1, NULL, 'final', ?, ?)",
+                   [(lvu.ELIG_RULE, e, st, NOW) for e, st in events])
+
+
 def _seed_prior(con, n=4, lines=(20.5, 21.5, 20.5, 21.0), platform="prizepicks", variant="standard", pid=KAT, oid_pre="pp",
                 stat="points"):
     """n past games (final), each with an offer whose revisions end before the start."""
@@ -98,8 +116,13 @@ def test_fill_skips_games_that_have_not_settled_and_stops_at_its_budget():
     _seed_prior(con)
     store.put(con, h.event(eid="nba:espn:recent", start=_t(NOW, -1), status="in_progress"))
     con.commit()
-    r = lvu.fill("nba", now=NOW, scon=con, budget_s=-1)
-    assert r["events"] == 0 and r["stopped"] and r["pending"] == 4     # the 1-h-old game is not pending
+    r = lvu.fill("nba", now=NOW, scon=con, budget_s=-1)               # lc-3: discovery is inside the budget too
+    assert r["events"] == 0 and r["stopped"]                            # nothing fits: the next pass resumes
+    r = lvu.fill("nba", now=NOW, scon=con)
+    assert r["events"] == 4 and r["pending"] == 0 and not r["stopped"]  # the 1-h-old game is not pending
+    lcon = lvu.connect()
+    assert not lcon.execute("SELECT 1 FROM closings_done WHERE event_id = 'nba:espn:recent'").fetchone()
+    lcon.close()
     con.close()
 
 
@@ -147,6 +170,7 @@ def test_fill_skips_an_event_that_stalls_every_pass_after_max_tries(monkeypatch)
     monkeypatch.setattr(lvu, "MIN_TRY_S", 0.05)
     con = store.connect()
     evs = _seed_prior(con)
+    _discovered(con)
     slow = max(evs, key=lambda x: x[1])[0]                       # newest first in the fill order
     _slow(monkeypatch, slow, 0.12)
     for i in range(lvu.MAX_TRIES - 1):
@@ -162,7 +186,7 @@ def test_fill_skips_an_event_that_stalls_every_pass_after_max_tries(monkeypatch)
     with pytest.raises(Exception):
         lcon.execute("DELETE FROM closings_tries")
     lcon.close()
-    assert lvu.admin_summary(days=36500)["closings"]["nba"]["events_skipped"] == 1
+    assert lvu.admin_summary(days=36500)["usual_line"]["closings"]["nba"]["events_skipped"] == 1
     con.close()
 
 
@@ -187,6 +211,7 @@ def test_fill_a_later_event_cut_by_the_deadline_is_not_an_attempt(monkeypatch):
     monkeypatch.setattr(lvu, "MIN_TRY_S", 0.0)
     con = store.connect()
     evs = _seed_prior(con)
+    _discovered(con)
     order = sorted(evs, key=lambda x: x[1], reverse=True)
     _slow(monkeypatch, order[1][0], 0.12)
     r = lvu.fill("nba", now=NOW, scon=con, budget_s=0.2)
@@ -236,7 +261,9 @@ def test_lf2_a_slow_event_resumes_where_it_stopped_and_is_never_skipped_while_it
         if r["events"] == 1:
             total = r["closings"]
             break
-        assert r["stopped"] and r["stopped_event"]["event_id"] == evs[0][0] and r["stopped_event"]["progress"] >= 1
+        assert r["stopped"]                              # lc-3: a pass may end in discovery before it reaches the event
+        if "stopped_event" in r:
+            assert r["stopped_event"]["event_id"] == evs[0][0] and r["stopped_event"]["progress"] >= 1
     assert total == 12 and passes > 1                    # finished over several passes
     assert len(calls) == len(set(calls)) == 12           # every identity read exactly once across the passes
     lcon = lvu.connect()
@@ -253,6 +280,7 @@ def test_lf2_a_pass_that_reads_nothing_still_counts_an_attempt(monkeypatch):
     monkeypatch.setattr(lvu, "MIN_TRY_S", 0.05)
     con = store.connect()
     evs = _seed_prior(con)
+    _discovered(con)
     slow = max(evs, key=lambda x: x[1])[0]
     import time as _time
 
@@ -535,9 +563,9 @@ def test_side_store_inserts_on_change_only():
         lcon.execute("UPDATE side SET dir = NULL")
     lcon.close()
     s = lvu.admin_summary(days=36500)                                  # latest row per (sport, key, event, line): 26.5 is explained now
-    assert s["sports"]["nba"]["lines"] == 2 and s["sports"]["nba"]["moved"] == 1 and s["sports"]["nba"]["rows"] == 3
-    assert s["sports"]["nba"]["unexplained_rate"] == 0.0 and s["latest_unexplained"] == []
-    assert s["sports"]["nba"]["codes"] == {"form_up": 1}
+    assert s["usual_line"]["sports"]["nba"]["lines"] == 2 and s["usual_line"]["sports"]["nba"]["moved"] == 1 and s["usual_line"]["sports"]["nba"]["rows"] == 3
+    assert s["usual_line"]["sports"]["nba"]["unexplained_rate"] == 0.0 and s["usual_line"]["latest_unexplained"] == []
+    assert s["usual_line"]["sports"]["nba"]["codes"] == {"form_up": 1}
 
 
 EV1 = {"nba:espn:tonight": ("rid", h.event(eid="nba:espn:tonight", start=TONIGHT), {})}
@@ -564,8 +592,8 @@ def test_side_store_a_b_a_writes_three_rows_and_the_latest_equals_the_card():
     assert [(r["codes"], r["explained"]) for r in rows] == [("form_up", 1), ("", 0), ("form_up", 1)]
     assert rows[-1]["at"] == _t(NOW, 2) and rows[-1]["start"] == TONIGHT
     s = lvu.admin_summary(days=36500)
-    assert s["sports"]["nba"]["explained"] == 1 and s["sports"]["nba"]["unexplained"] == 0
-    assert s["sports"]["nba"]["unexplained_rate"] == 0.0
+    assert s["usual_line"]["sports"]["nba"]["explained"] == 1 and s["usual_line"]["sports"]["nba"]["unexplained"] == 0
+    assert s["usual_line"]["sports"]["nba"]["unexplained_rate"] == 0.0
 
 
 def test_side_store_moved_then_unmoved_gets_a_dir_null_row():
@@ -577,7 +605,7 @@ def test_side_store_moved_then_unmoved_gets_a_dir_null_row():
     rows = _side_rows()
     assert rows[-1]["dir"] is None and rows[-1]["explained"] is None and rows[-1]["usual"] == 26.0
     s = lvu.admin_summary(days=36500)
-    assert s["sports"]["nba"]["moved"] == 0 and s["latest_unexplained"] == []
+    assert s["usual_line"]["sports"]["nba"]["moved"] == 0 and s["usual_line"]["latest_unexplained"] == []
 
 
 def test_side_store_usual_n_or_gap_change_with_the_same_dir_and_codes_is_a_row():
@@ -695,7 +723,7 @@ def test_settle_post_runs_the_bounded_closings_step(monkeypatch):
     from sports import worker
     from sports.model import learning
     monkeypatch.setattr(learning, "on_settled", lambda con, deadline=None: {})
-    monkeypatch.setattr(lvu, "_events_to_fill", lambda con, lg, now, done, _f=lvu._events_to_fill: _f(con, lg, NOW, done))
+    monkeypatch.setattr(lvu, "fill", lambda lg, _f=lvu.fill, **k: _f(lg, now=NOW, **k))
     con = store.connect()
     _seed_prior(con)
     out = worker._post_settle(["nba"], con, [], time.time(), "settle_post_stages.json", budget_s=600, ledger=False)
@@ -790,7 +818,7 @@ def test_every_reason_is_context_with_no_recorded_contribution():
     for e in p.player(KAT, games):
         assert all(r["used"] is False for r in e["b"]["reasons"])
     lvu.connect().close()
-    assert "weight 0" in lvu.admin_summary(days=36500)["reasons_role"]
+    assert "weight 0" in lvu.admin_summary(days=36500)["usual_line"]["reasons_role"]
 
 
 # ------------------------------------------------------------------------------------------------- closing comparison
@@ -1007,6 +1035,7 @@ def test_coverage_per_pass_splits_lines_without_a_usual_line_by_reason(world):
             lc.execute("INSERT INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, line, "
                        "known_at, revision, filled_at) VALUES ('nba','prizepicks',?,?,'points','full_game','standard',?,?,24.5,?,1,?)",
                        (f"b{i}", BRUNSON, f"nba:espn:b{i}", _t(NOW, -100 - i), _t(NOW, -101 - i), NOW))
+        _elig_ok(lc, [(f"nba:espn:b{i}", _t(NOW, -100 - i)) for i in range(2)])
     lc.close()
 
     def run():
@@ -1017,11 +1046,13 @@ def test_coverage_per_pass_splits_lines_without_a_usual_line_by_reason(world):
         return p.finish()["coverage"]
     cov = run()
     assert cov["standard_lines"] == 7 and cov["with_usual"] == 1 and cov["above"] == 1 and cov["unexplained"] == 1
-    assert cov["without_usual"] == {"fewer_than_3_events": 1, "alternate_line": 3, "unsupported_period": 1,
-                                    "no_history_source": 1, "identity_unresolved": 1, "stale_or_missing_price": 2}
+    # lc-3: the q1 line is a period line with no closings yet (no_history_source), never "unsupported"
+    assert cov["without_usual"] == {"fewer_than_3_events": 1, "alternate_line": 3, "unsupported_period": 0,
+                                    "no_history_source": 2, "identity_unresolved": 1, "stale_or_missing_price": 2}
+    assert cov["period_lines"] == {"standard": 1, "with_usual": 0, "without_usual": 1}
     assert cov["lines_seen"] == 10
     assert run() == cov
-    s = lvu.admin_summary(days=36500)["coverage"]["nba"]
+    s = lvu.admin_summary(days=36500)["usual_line"]["coverage"]["nba"]
     assert s["latest"]["standard_lines"] == 7 and s["history"] == []           # same counts: one row, not two
 
 
@@ -1088,7 +1119,7 @@ def test_a_store_made_before_the_new_columns_reads_and_migrates_without_touching
     before = con.execute("SELECT * FROM side").fetchall()
     con.close()
     s = lvu.admin_summary(days=36500)
-    assert s["sports"]["nba"]["moved"] == 1 and s["latest_unexplained"][0]["offer_id"] is None
+    assert s["usual_line"]["sports"]["nba"]["moved"] == 1 and s["usual_line"]["latest_unexplained"][0]["offer_id"] is None
     assert s["closing_comparison"]["sports"] == {}                      # no comparison table yet: nothing claimed
     lc = lvu.connect()
     cols = {r[1] for r in lc.execute("PRAGMA table_info(side)")}
