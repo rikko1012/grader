@@ -131,3 +131,55 @@ def test_nba_pool_hides_lines_of_a_snapshot_that_check_leg_would_refuse(monkeypa
     monkeypatch.setenv("AUTOBUILD_POOL_AGE", "0")               # rollback
     snap["at"] = time.time() - 600
     assert len(workspace_api._slip_pool(_Srv(), "nba", None)[0]) == 2
+
+
+# ------------------------------------------------------------------------------------------------ Results outage keeps the bands
+
+class _SharedSrv:
+    """srv.shared with the real server's keep rule (a third tuple element shortens the reuse time)."""
+    def __init__(self):
+        self.cache, self.t = {}, 1000.0
+
+    def shared(self, key, compute, ttl=60):
+        hit = self.cache.get(key)
+        if hit and self.t - hit[0] < hit[1]:
+            return hit[2]
+        out = compute()
+        self.cache[key] = (self.t, out[2] if len(out) > 2 and out[2] else ttl, out[:2])
+        return out[:2]
+
+    def _p1_export(self):
+        return {}
+
+
+def test_results_outage_keeps_last_good_bands_and_retries_soon(monkeypatch):
+    import workspace_api
+    monkeypatch.delenv("AUTOBUILD_BANDS_KEEP", raising=False)
+    workspace_api.reset()
+    doc = {"groups": {"chance": [{"name": "65%+", "wins": 587, "losses": 413, "printed": 0.72}]}}
+    state = {"down": False}
+
+    class Mod:
+        @staticmethod
+        def results(srv, lg):
+            if state["down"]:
+                raise RuntimeError("results down")
+            return doc
+
+        record = results
+    monkeypatch.setattr(workspace_api, "_adapter", lambda lg: Mod)
+    monkeypatch.setattr(workspace_api, "_lol_settled", lambda srv: [])
+    srv = _SharedSrv()
+    good = workspace_api._slip_table(srv)
+    assert good["sport_bands"]["nba"][0]["n"] == 1000
+    srv.t += workspace_api.CAL_TTL + 1                         # the 15-minute table expires during an outage
+    state["down"] = True
+    out = workspace_api._slip_table(srv)
+    assert out["sport_bands"].get("nba") == good["sport_bands"]["nba"]     # last good bands, never the pre-sb-1 order
+    q_out = sq.ranked_chance("nba", "points", "under", 0.85, 0, True, out)[0]
+    q_good = sq.ranked_chance("nba", "points", "under", 0.85, 0, True, good)[0]
+    assert q_out == q_good and q_out < 0.6
+    state["down"] = False
+    srv.t += workspace_api.BANDS_RETRY_S + 1                   # a failed read is retried within a minute, not 15
+    assert workspace_api._slip_table(srv) is not out
+    workspace_api.reset()

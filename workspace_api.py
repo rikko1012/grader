@@ -174,6 +174,7 @@ def reset():
     _HITS_DOC.update(body=None, at=0.0, ttl=HITS_TTL, key=None, cursor=0, rows={}, sigs={}, open=None, built_for=None)
     _hits_reset()
     _SLIP_POOL.clear()
+    _LAST_BANDS.clear()
     _BOOK_LINES_GOOD.clear()
     _LINE_TYPE_CACHE.clear()
     for d in _HITS.values():
@@ -2161,6 +2162,16 @@ def _lol_settled(srv):
     return rows
 
 
+BANDS_RETRY_S = 60
+_LAST_BANDS = {}                        # {sport: the last good sport_bands read}: at most one small list per research sport
+
+
+def bands_keep_on():
+    """Rollback AUTOBUILD_BANDS_KEEP=0 (read per table build): a failed Results read ranks that league at the research weight for
+    CAL_TTL, as before."""
+    return os.environ.get("AUTOBUILD_BANDS_KEEP", "1") != "0"
+
+
 def _slip_table(srv):
     """The sq-1 band table, or None when nothing settled can be read (legs then rank at their published chance)."""
     def compute():
@@ -2170,17 +2181,22 @@ def _slip_table(srv):
         except Exception:                       # no LoL record on this host: LoL legs rank at their published chance
             pass
         table = sq.calibration_table(units)
-        bands = {}
+        bands, missed = {}, False
         for lg in sq.RESEARCH_SPORTS:          # sb-1: NBA / NFL (and soccer / tennis) legs rank by their sport's settled chance band
             try:
                 mod = _adapter(lg)
                 got = sq.sport_bands_from_results(mod.record(srv, lg) if lg in sq.EXPANSION_SPORTS else mod.results(srv, lg))
+                if got and bands_keep_on():
+                    _LAST_BANDS[lg] = got
             except Exception:                   # the sports Results file is down: that league ranks at the research weight
-                got = []
+                # audit 2026-11-28 (transient-failure rule): a failed read keeps the league's last good bands, and the table is
+                # read again after BANDS_RETRY_S instead of caching the fallback for CAL_TTL (15 min of pre-sb-1 ordering)
+                got = (_LAST_BANDS.get(lg) or []) if bands_keep_on() else []
+                missed = True
             if got:
                 bands[lg] = got
         table["sport_bands"] = bands
-        return 200, table
+        return (200, table, BANDS_RETRY_S) if missed and bands_keep_on() else (200, table)
     try:
         return srv.shared(("ws_slip_cal",), compute, ttl=CAL_TTL)[1]
     except Exception:
