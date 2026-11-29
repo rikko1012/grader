@@ -167,8 +167,28 @@ def _pick_forecast(fs, policy):
     cand = list(fs)
     if policy == "member" and any(not f.research_only for f in cand):
         cand = [f for f in cand if not f.research_only]
+    if policy == "member" and board_model_on():
+        return _board_choice(cand), None
     cand.sort(key=lambda f: (f.forecast_at, f.model_version, f.forecast_id), reverse=True)
     return cand[0], None
+
+
+def board_model_on():
+    """bm-1 (SPORTS_POOL_BOARD_MODEL, default OFF - grade-moving; audit 2026-11-28): the member pool takes the forecast
+    the BOARD shows (snapshots._choose: newest per model, then the board's model preference sm-1 > mi-1 > sharp-2 >
+    others). Off = the newest forecast of any model: every sports forecast is research_only, and an unchanged sm-1 keeps
+    its first forecast_at (store input-key dedup) while market-only forecasts (mkt-<book> / mc-1) are rewritten on every
+    quote move, so the leg carried a market forecast's side and chance that the board never showed."""
+    import os
+    return os.environ.get("SPORTS_POOL_BOARD_MODEL", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _board_choice(cand):
+    from .. import snapshots
+    newest = {}
+    for f in sorted(cand, key=lambda f: (f.forecast_at, f.forecast_id), reverse=True):
+        newest.setdefault(f.model_version, f)
+    return snapshots._choose([(f, None, None) for f in newest.values()])[0][0]
 
 
 def market_by_record(boards):
