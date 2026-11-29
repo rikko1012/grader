@@ -610,6 +610,7 @@ def _stats(xs):
 
 
 def aggregate(results, without_side, sample=REPORT_SAMPLE):
+    """Counts by status / reason, toward_side stats with n (overall, by dir x explained, by original side), samples."""
     avail = [r for r in results if r["status"] == "available"]
     reasons = dict.fromkeys(UNAVAILABLE, 0)
     details = {}
@@ -618,10 +619,12 @@ def aggregate(results, without_side, sample=REPORT_SAMPLE):
             reasons[r["reason"]] = reasons.get(r["reason"], 0) + 1
             if r.get("detail"):
                 details[f"{r['reason']}:{r['detail']}"] = details.get(f"{r['reason']}:{r['detail']}", 0) + 1
-    by, sides = {}, {}
+    by = {}
     for r in avail:
         k = f"{r['dir'] or 'unmoved'}|{'explained' if r['explained'] else ('unexplained' if r['dir'] else 'n/a')}"
         by.setdefault(k, []).append(r["toward_side"])
+    sides = {}
+    for r in avail:
         sides.setdefault(r["side"], []).append(r["toward_side"])
     return {"label": LABEL, "definition": MOVEMENT_DEF, "lines": len(results) + without_side,
             "without_original_side": without_side, "compared": len(results), "available": len(avail),

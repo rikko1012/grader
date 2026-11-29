@@ -2,6 +2,7 @@
 side, the closing comparison (same book / series / player / stat / scope / odds type, never after the series start,
 "unavailable" with a reason - never zero movement - without a verified closing), coverage buckets, and the cached summary.
 Owner 2026-11-29 (research/eval_1129/PREREG_LX2_AMEND1.md). Every name / number is a TEST FIXTURE."""
+import re
 import sqlite3
 from datetime import timedelta
 
@@ -188,8 +189,25 @@ def test_flag_off_creates_nothing(db, tmp_path, monkeypatch):
 
 
 def test_the_two_closing_classifiers_give_one_answer():
-    """sports/expansion_line_usual.classify and lol/center/line_usual_store.classify: the same spec in every service."""
-    from sports import expansion_line_usual as X
+    """sports/expansion_line_usual.classify and lol/center/line_usual_store.classify: the same spec in every service. LoL never
+    imports sports (test_sports_isolation): the sports function is compared by its parsed code (docstring aside), and
+    sports/tests/test_line_usual_lu2_expansion.py runs the same cases against its own copy."""
+    import ast
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[2] / "sports" / "expansion_line_usual.py").read_text(encoding="utf-8")
+
+    def body(text, name):
+        fn = next(n for n in ast.parse(text).body if isinstance(n, ast.FunctionDef) and n.name == name)
+        stmts = fn.body[1:] if isinstance(fn.body[0], ast.Expr) and isinstance(fn.body[0].value, ast.Constant) else fn.body
+        return [ast.dump(x) for x in stmts], ast.dump(fn.args)
+    mine = Path(L.__file__).read_text(encoding="utf-8")
+    for name in ("classify", "_stats", "aggregate", "_minutes"):
+        assert body(src, name) == body(mine, name), name
+    def consts(text):
+        names = ("UNAVAILABLE", "LABEL", "MOVEMENT_DEF", "VERIFY_MIN")
+        return {n.targets[0].id: ast.literal_eval(n.value) for n in ast.parse(text).body
+                if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name) and n.targets[0].id in names}
+    assert consts(src) == consts(mine) and len(consts(mine)) == 4
     row = {"key": "k", "event": "e", "line": 9.5, "start": "2026-11-25T12:00:00Z", "side": "over", "variant": "standard",
            "dir": "above", "explained": False, "at": "2026-11-25T07:00:00Z"}
     near = {"standard": {"line": 10.5, "last_seen": "2026-11-25T11:30:00Z"}}
@@ -203,12 +221,10 @@ def test_the_two_closing_classifiers_give_one_answer():
              (row, [], {"demon": {"line": 12.5, "last_seen": "2026-11-25T11:50:00Z"}}, "2026-11-25T13:00:00Z"),
              (row, [], {}, "2026-11-25T13:00:00Z"),
              (dict(row, variant=None), pre, near, "2026-11-25T13:00:00Z")]
-    got = [X.classify(*c) for c in cases]
-    assert got == [L.classify(*c) for c in cases]
+    got = [L.classify(*c) for c in cases]
     assert [g.get("reason") or g["toward_side"] for g in got] == [
         1.0, -1.0, "event_not_started", "no_closing", "post_lock_only", "variant_unknown", "alternate_only", "no_closing",
         "variant_unknown"]
-    assert X.UNAVAILABLE == L.UNAVAILABLE and X.LABEL == L.LABEL and X.MOVEMENT_DEF == L.MOVEMENT_DEF
 
 
 def test_a_hold_after_the_grade_withdraws_the_side_from_the_comparison(db, tmp_path, monkeypatch):

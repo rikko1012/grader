@@ -329,3 +329,24 @@ def test_the_unit_is_the_latest_row_a_withdrawn_side_is_never_compared(tmp_path)
     con = X.connect(tmp_path)
     assert X.closing_compare(con, 'tennis', '2026-11-25T13:00:00Z', limit=1)['truncated'] is True
     con.close()
+
+
+def test_classify_cases_match_the_lol_copy():
+    """The same cases as lol/tests/test_line_usual_lu2_lol.py (which also pins the two functions' code equal)."""
+    row = {"key": "k", "event": "e", "line": 9.5, "start": "2026-11-25T12:00:00Z", "side": "over", "variant": "standard",
+           "dir": "above", "explained": False, "at": "2026-11-25T07:00:00Z"}
+    near = {"standard": {"line": 10.5, "last_seen": "2026-11-25T11:30:00Z"}}
+    pre = [{"variant": "standard", "line": 10.5, "seen": "2026-11-25T11:00:00Z", "revision": "r2", "id": 2}]
+    cases = [(row, pre, near, "2026-11-25T13:00:00Z"),
+             (dict(row, side="under"), pre, near, "2026-11-25T13:00:00Z"),
+             (row, pre, near, "2026-11-25T11:00:00Z"),
+             (row, pre, {"standard": {"line": 10.5, "last_seen": "2026-11-25T02:00:00Z"}}, "2026-11-25T13:00:00Z"),
+             (row, [dict(pre[0], seen="2026-11-25T12:30:00Z")], {}, "2026-11-25T13:00:00Z"),
+             (row, [dict(pre[0], variant=None)], {}, "2026-11-25T13:00:00Z"),
+             (row, [], {"demon": {"line": 12.5, "last_seen": "2026-11-25T11:50:00Z"}}, "2026-11-25T13:00:00Z"),
+             (row, [], {}, "2026-11-25T13:00:00Z"),
+             (dict(row, variant=None), pre, near, "2026-11-25T13:00:00Z")]
+    got = [X.classify(*c) for c in cases]
+    assert [g.get("reason") or g["toward_side"] for g in got] == [
+        1.0, -1.0, "event_not_started", "no_closing", "post_lock_only", "variant_unknown", "alternate_only", "no_closing",
+        "variant_unknown"]
