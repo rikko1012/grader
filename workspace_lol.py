@@ -13,6 +13,7 @@ import hashlib
 import letter_containment
 import workspace_h2h
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -340,9 +341,11 @@ def forecast_row(srv, fid):
             con = _open(srv)
             try:
                 r = con.execute("SELECT id, platform, market_key, sid, pid, stat, scope, line, market_type, forecast_at, series_start, model_version FROM lol_forecasts WHERE id = ?", (fid,)).fetchone()
+                # the saved pid is the canonical id at save time; an identity merged since then follows its chain
+                canon = _canonical(con, r["pid"]) if r and r["pid"] else None
             finally:
                 con.close()
-            return (200, {"state": "ok", **dict(r)}) if r else (200, {"state": "none"}, 5)
+            return (200, {"state": "ok", **dict(r), "pid_canonical": canon}) if r else (200, {"state": "none"}, 5)
         except (Down, sqlite3.Error):
             return 200, {"state": "busy"}, 1
         finally:
@@ -361,7 +364,7 @@ def forecast_problem(srv, x, leg, pr, gap):
     if fc.get("state") != "ok":
         return bad("no_forecast", "No saved forecast for this line, so it cannot be tracked.")
     logged, start = _ts(fc.get("forecast_at")), _ts(fc.get("series_start"))
-    same = (fc.get("platform") == x["platform"] and fc.get("market_key") == x["market_key"] and fc.get("sid") == x["sid"] and fc.get("pid") == x["raw_pid"] and fc.get("stat") == x["stat"]
+    same = (fc.get("platform") == x["platform"] and fc.get("market_key") == x["market_key"] and fc.get("sid") == x["sid"] and fc.get("pid") is not None and (fc.get("pid") in (x["pid"], x["raw_pid"]) or fc.get("pid_canonical") == x["pid"]) and fc.get("stat") == x["stat"]
             and str(fc.get("scope")) == x["scope_digits"] and float(fc.get("line")) == float(x["line"]) and logged is not None and start is not None and logged < start)
     if not same:
         return bad("forecast_mismatch", "The saved forecast does not match this line.")
@@ -625,6 +628,17 @@ def _group(name, m):
             "printed": m.get("mean_displayed_p_side"), "observed": m.get("side_hit_rate"), "matches": m.get("series")}
 
 
+RECORD_RULE_LINES = "One result per platform, market and line. Hit rate is results for Grader's side over graded results. Pushes stay apart, voids and lines with no settled rule stay out."
+RECORD_RULE_PM = ("One result per player, stat and maps in each series: the last saved pre-match forecast, on whichever book or line it was. "
+                  "Hit rate is results for Grader's side over graded results. Pushes stay apart, voids and lines with no settled rule stay out.")
+
+
+def record_per_prop():
+    """pm-1 (audit 2026-11-28): the member LoL record counts one result per player-market, not one per book line.
+    Rollback LOL_RECORD_PER_PROP=0 (read on every request)."""
+    return os.environ.get("LOL_RECORD_PER_PROP", "1") != "0"
+
+
 def results(srv):
     """The LoL worker's learning.json: its saved pre-match forecasts at offered lines. Not written yet raises Down: the page says so."""
     path = Path(srv.LOL_CENTER) / "learning.json"
@@ -632,20 +646,30 @@ def results(srv):
         doc = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raise Down("learning.json") from None
-    cohort = doc.get("offered_side") or {}
-    metrics = cohort.get("metrics") or {}
-    # Older snapshots have no offered-only breakdowns/status counts. Never substitute the all-lines population.
-    main = metrics.get("all") or (doc.get("metrics") or {}).get("side offered") or {}
-    st = cohort.get("settled_by_status") or {}
-    ci = ((doc.get("series_grouped_95ci") or {}).get("offered_side_only") or {}).get("side_hit") or {}
+    pm = doc.get("player_market_record") if record_per_prop() else None
+    if pm and isinstance(pm.get("metrics"), dict):
+        # pm-1: one result per series / player / stat / maps (lol/center/learning.PM_RULE), never one per book line
+        cohort, metrics = pm, pm["metrics"]
+        main = metrics.get("all") or {}
+        st = pm.get("settled_by_status") or {}
+        ci = (pm.get("side_hit_95ci") or {}).get("side_hit") or {}
+        calendar, rule = pm.get("calendar"), RECORD_RULE_PM
+    else:
+        cohort = doc.get("offered_side") or {}
+        metrics = cohort.get("metrics") or {}
+        # Older snapshots have no offered-only breakdowns/status counts. Never substitute the all-lines population.
+        main = metrics.get("all") or (doc.get("metrics") or {}).get("side offered") or {}
+        st = cohort.get("settled_by_status") or {}
+        ci = ((doc.get("series_grouped_95ci") or {}).get("offered_side_only") or {}).get("side_hit") or {}
+        calendar, rule = doc.get("calendar"), RECORD_RULE_LINES
     stat = [_group(k[5:].replace("_", " ").title(), v) for k, v in sorted(metrics.items()) if k.startswith("stat ")]
     # tiers in letter order (A+, A, A-, B+, B, B-, then Lean Over / Lean Under), never as text ("A" before "A+"); unknown names last
     grade = [_group(k[6:], v) for k, v in sorted(((k, v) for k, v in metrics.items() if k.startswith("grade ")),
                                                  key=lambda kv: (GRADE_ORDER.index(kv[0][6:]) if kv[0][6:] in GRADE_ORDER else len(GRADE_ORDER), kv[0]))]
     role = [_group(k[5:], v) for k, v in sorted(metrics.items()) if k.startswith("role ") and k[5:] not in ("None", "")]
-    return {"sport": "lol", "label": "LoL forecast record", "as_of": doc.get("at"), 'calendar':doc.get('calendar'),
+    return {"sport": "lol", "label": "LoL forecast record", "as_of": doc.get("at"), 'calendar':calendar,
             "population": "Saved pre-match LoL forecasts on lines that offered both sides, each scored on official game stats. Over only and Under only lines are not graded and are not counted. Letters carry 0 units.",
-            "rule": "One result per platform, market and line. Hit rate is results for Grader's side over graded results. Pushes stay apart, voids and lines with no settled rule stay out.",
+            "rule": rule,
             "totals": {"picks": main.get("n") or 0, "wins": main.get("side_wins"), "losses": None if main.get("side_wins") is None else (main.get("n") or 0) - main["side_wins"], "pushes": st.get("push", 0) if cohort else None, "observed": main.get("side_hit_rate"),
                        "ci": [ci["lo95"], ci["hi95"]] if ci.get("lo95") is not None else None, "printed": main.get("mean_displayed_p_side"), "matches": main.get("series"), "void": (st.get("void") or 0) + (st.get("dnp") or 0) if cohort else None, "match_word": "series"},
             "groups": {"chance": grade, "stat": stat, "role": role}, "gate": None, "market": None}
