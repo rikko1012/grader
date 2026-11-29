@@ -799,6 +799,56 @@ def sweep_orphan_temps(directory, older_than_s=ORPHAN_TEMP_AGE_S, now=None):
     return removed
 
 
+# th-depth-1 (audit_1128): matches.json keeps 100 days, so a past ATP / WTA match older than that lost ESPN's Grand Slam
+# flag and with it the best-of the full-match forecast needs (expansion_formats.tour_rule) - that game was dropped from
+# the player's history. formats.json keeps only the flag (+ start and name for the Next Gen check) for FORMAT_DAYS.
+# Written always (data only); read by research only with TENNIS_HISTORY_DEPTH=1.
+FORMAT_COMPETITIONS = frozenset({'atp', 'wta'})
+FORMAT_DAYS = 400
+FORMAT_FILE = 'formats.json'
+FORMAT_READ_LIMIT = 5_000_000
+
+
+HISTORY_DEPTH_VERSION = 'th-depth-1'
+HISTORY_DEPTH = 60          # games read per player/stat before the full-match format filter (research only)
+HISTORY_EXTRA = 20          # at most this many format-matched games beyond the displayed 20 reach the forecast
+
+
+def tennis_history_depth_on():
+    """th-depth-1 (audit_1128): ATP / WTA full-match tennis forecasts read the newest 20 games and THEN dropped every
+    game of another / unknown best-of, so a recent Grand Slam or a match older than the catalog's 100 days cut the
+    sample (export Nov 26: ATP full-match samples 20 on 6 of 49 rows vs 134 of 196 set-1 rows of the same players).
+    With TENNIS_HISTORY_DEPTH=1 research reads 60, looks the best-of up in formats.json when the catalog no longer has
+    the match, and hands the forecast up to 20 more format-matched games. Default OFF (grade-moving); rollback =0."""
+    return os.environ.get('TENNIS_HISTORY_DEPTH', '0') == '1'
+
+
+def load_formats(folder):
+    """{event_id: {'start', 'major', 'name'}} from formats.json, {} when absent / unreadable / over the read limit."""
+    path = Path(folder) / FORMAT_FILE
+    try:
+        if path.stat().st_size > FORMAT_READ_LIMIT:
+            return {}
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def remember_formats(folder, matches, today):
+    """Merge the catalog's Grand Slam flags into formats.json (newest wins), keep FORMAT_DAYS. Pure data, no grading."""
+    cutoff = (today - timedelta(days=FORMAT_DAYS)).isoformat()
+    before = load_formats(folder)
+    known = dict(before)
+    for eid, m in matches.items():
+        if isinstance(m.get('major'), bool) and m.get('start'):
+            known[eid] = {'start': m['start'], 'major': m['major'], 'name': m.get('name')}
+    kept = {k: v for k, v in known.items() if isinstance(v, dict) and (v.get('start') or '') >= cutoff}
+    if kept != before:
+        atomic_json(Path(folder) / FORMAT_FILE, kept)
+    return kept
+
+
 def collect(sport, max_requests=16, max_seconds=150):
     """One resumable small batch; live dates first, one older date per run.
 
@@ -903,7 +953,13 @@ def collect(sport, max_requests=16, max_seconds=150):
             matches = catalogs.get(competition)
             if matches is None:
                 continue
-            atomic_json(isolated_database(directory.parent, competition).parent / 'matches.json',
+            folder = isolated_database(directory.parent, competition).parent
+            if competition in FORMAT_COMPETITIONS:
+                try:
+                    remember_formats(folder, matches, today)   # before the 100-day prune drops the Grand Slam flag
+                except (OSError, ValueError, TypeError):
+                    pass                                       # data only: never blocks the catalog write below
+            atomic_json(folder / 'matches.json',
                         {key: match for key, match in matches.items() if (match.get('start') or '') >= cutoff})
         dirty.clear()
         earliest = (datetime.now(timezone.utc)-timedelta(hours=2)).isoformat().replace('+00:00','Z')
@@ -1370,16 +1426,17 @@ def zero_fill(games, minutes, limit=20):
     return sorted(games + extra, key=lambda r: r['date'], reverse=True)[:limit]
 
 
-def history_games(path, signature, player, stat, scope, before):
+def history_games(path, signature, player, stat, scope, before, limit=20):
     """_history, with FotMob-omitted zeros filled in for FM_ZERO_STATS when SOCCER_FM_ZERO_FILL=1."""
-    games = _history(path, signature, player, stat, scope, before)
+    deep = () if limit == 20 else (limit,)            # the default call keeps its exact lru_cache key
+    games = _history(path, signature, player, stat, scope, before, *deep)
     if stat in FM_ZERO_STATS and scope == 'regulation' and fm_zero_fill_on():
-        games = zero_fill(games, _history(path, signature, player, 'minutes', scope, before))
+        games = zero_fill(games, _history(path, signature, player, 'minutes', scope, before, *deep), limit)
     return games
 
 
 @lru_cache(maxsize=64)
-def _history(path, signature, player, stat, scope, before):
+def _history(path, signature, player, stat, scope, before, limit=20):
     con, owned = _history_reader(path, signature)
     try:
         # Bound the read by this player's stat, never all forecasts / all sports.
@@ -1402,7 +1459,7 @@ def _history(path, signature, player, stat, scope, before):
             obs, event = sorted(observations, key=lambda item: item[0].source)[0]
             result.append({'event_id': obs.event_id, 'date': event.start_utc, 'value': obs.value,
                            'source': obs.source, 'known_at': obs.known_at})
-        return sorted(result, key=lambda r:r['date'], reverse=True)[:20]
+        return sorted(result, key=lambda r:r['date'], reverse=True)[:limit]
     finally:
         if owned:
             con.close()

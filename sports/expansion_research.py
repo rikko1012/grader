@@ -223,6 +223,7 @@ def _publish(sport, budget_s=20, results_at=None):
         return {'state': 'quotes_unavailable'}
     previous = saved(sport).get('players', {})
     players, unique, fact_cache, catalogs = {}, {}, {}, {}
+    formats = {}
     stages = None
     for offer in board['offers']:
         unique.setdefault(key(offer), offer)
@@ -262,6 +263,8 @@ def _publish(sport, budget_s=20, results_at=None):
                                            for f in files)
                 if sport == 'soccer' and history.fm_zero_fill_on():
                     sig_cache[name] += '|fmz1'          # fm-zero-1: flipping the flag re-reads carried entries at once
+                if sport == 'tennis' and history.tennis_history_depth_on():
+                    sig_cache[name] += '|thd1'          # th-depth-1: same
             except (OSError, KeyError, ValueError):
                 sig_cache[name] = None
         return sig_cache[name]
@@ -340,6 +343,8 @@ def _publish(sport, budget_s=20, results_at=None):
         component = model_of(offer)
         if component:
             scope = history_scope(offer)
+        deep = (sport == 'tennis' and offer['scope'] == 'full_game' and not component
+                and history.tennis_history_depth_on())
         entry = {'identity': identity, 'scope': scope, 'games': [], 'checked_at': now_utc()}
         if identity:
             path = isolated_database(boards.root(sport).parent, identity['competition'])
@@ -358,13 +363,19 @@ def _publish(sport, budget_s=20, results_at=None):
                     entry['component_model'] = component
                 else:
                     entry['games'] = history.history_games(str(path), history._file_signature(path),
-                        identity['player_id'], offer['stat'], scope, before)
+                        identity['player_id'], offer['stat'], scope, before,
+                        *((history.HISTORY_DEPTH,) if deep else ()))
                 if comp not in catalogs:
                     catalog = path.parent / 'matches.json'
                     catalogs[comp] = json.loads(catalog.read_text(encoding='utf-8')) if catalog.stat().st_size <= 5_000_000 else {}
+                if deep and comp in history.FORMAT_COMPETITIONS and comp not in formats:
+                    formats[comp] = history.load_formats(path.parent)
                 enriched = []
                 for game in entry['games']:
                     past = catalogs[comp].get(game['event_id'], {})
+                    indexed = deep and not past and game['event_id'] in formats.get(comp, {})
+                    if indexed:
+                        past = formats[comp][game['event_id']]      # th-depth-1: the Grand Slam flag outlives the catalog
                     team = next((p.get('team_id') for p in past.get('players', []) if p['id'] == identity['player_id']), None)
                     others = [p['name'] for p in past.get('participants', []) if p['id'] != (team or identity['player_id'])]
                     best_of = match_context(comp, past).get('best_of')
@@ -373,7 +384,11 @@ def _publish(sport, budget_s=20, results_at=None):
                     enriched.append({**game, 'opponent': others[0] if len(others) == 1 else '',
                                      'best_of': best_of, 'surface': past.get('surface'),
                                      'match': ' vs '.join(p['name'] for p in past.get('participants', []))})
+                    if indexed and best_of is not None:
+                        enriched[-1]['format_index'] = True
                 entry['games'] = enriched
+                if deep:
+                    entry['games'], extra = enriched[:20], enriched[20:]    # the member-visible list stays the newest 20
                 match = next((m for m in matches if m['event_id'] == identity['event_id']), {})
                 entry['event'] = {k:match.get(k) for k in ('event_id','start','status')}
                 entry['context'] = match_context(comp, match)
@@ -388,6 +403,22 @@ def _publish(sport, budget_s=20, results_at=None):
                     rule = tour_rule(comp, match)
                     if rule:
                         entry['format_rule'] = rule
+                if deep:
+                    want = entry['context'].get('best_of') or (entry.get('format_rule') or {}).get('best_of')
+                    keep = ('event_id', 'date', 'value', 'source', 'known_at', 'best_of', 'surface')
+                    if want in (3, 5):
+                        # count what fit() will keep (same filters: source/stat inputs, value, best-of, surface)
+                        from .expansion_forecasts import history_input_kept, tennis_full_support
+                        ctx = {**entry['context'], 'best_of': want}
+                        support = tennis_full_support(offer['stat'], want)
+                        kept = lambda g: history_input_kept(g, identity, sport, offer['stat'], 'full_game', ctx, support)
+                        room = history.HISTORY_EXTRA - sum(map(kept, entry['games']))
+                        extra = [{**{k: g[k] for k in keep if k in g}, 'deep': True} for g in extra
+                                 if kept(g)][:max(0, room)]
+                    else:
+                        extra = []
+                    if extra:
+                        entry['history_extra'] = extra             # forecast input; member pages read 'games' only
                 from contextlib import closing
                 with closing(history.store.connect(path, read_only=True)) as con:
                     contexts = history.store._latest_rows(con, 'context', 'event_id=?', [identity['event_id']], before, 64)
