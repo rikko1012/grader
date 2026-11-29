@@ -2357,7 +2357,7 @@ def product_scorecard(con, rows=None):
                 continue
             s = con.execute("SELECT * FROM shadow WHERE challenger_id = ? AND forecast_id = ?", (ch["id"], u["forecast_id"])).fetchone()
             if s is not None and s["p_over_ch"] is not None:
-                pr.append(dict(u, p_ch=s["p_over_ch"], p_base=s["p_over_base"], p_logged=s["p_over_logged"], changed=s["changed"]))
+                pr.append(dict(u, p_ch=s["p_over_ch"], p_logged=s["p_over_logged"], changed=s["changed"], **_paired_base(con, s)))
         row = dict(paired_stats(pr, slope=False), id=ch["id"], label="P1 board lines, forward (interim - decisions only at the registered windows)")
         if ch["family"] == PROP_LINE["family"]:
             row.update(_prop_line_extras(con, ch["id"], pr))
@@ -2874,6 +2874,27 @@ def shadow_step(con, now, limit=4000, picks=None):
     return n
 
 
+def _paired_base(con, s):
+    """The baseline a challenger's shadow row is judged against: the REGISTERED stored p_over_base, exactly as on main (the
+    pre-registered review rule is unchanged - audit 2026-11-28 review). For a pre-match-record challenger (fh-1, cm-1, cm-2,
+    hs-1, lc-1: note.record_id) the chance the same record says was PUBLISHED (rec.published.p_more: perf-cm2 or perf-2,
+    whichever graded the line) is read beside it from the saved record as INFORMATION ONLY (p_published) - it never
+    enters gain / replay_gap / review_checks. No stored row changes."""
+    out = {"p_base": s["p_over_base"], "baseline": "p_over_base", "p_published": None}
+    try:
+        note = json.loads(s["note"] or "{}")
+    except (TypeError, ValueError):
+        return out
+    rid = note.get("record_id") if isinstance(note, dict) else None
+    if rid is None:
+        return out
+    row = con.execute("SELECT json_extract(rec, '$.published.p_more') AS p, json_extract(rec, '$.published.proj_version') AS v "
+                      "FROM fh1_copy WHERE id = ?", (rid,)).fetchone()
+    if row is None or row["p"] is None:
+        return out
+    return dict(out, p_published=float(row["p"]), published_version=row["v"])
+
+
 def forward_units(con, ch):
     out = []
     for r in latest_rows(con):
@@ -2884,7 +2905,7 @@ def forward_units(con, ch):
         if s is None or s["p_over_ch"] is None:
             continue
         u = _unit(r)
-        u.update(p_ch=s["p_over_ch"], p_base=s["p_over_base"], p_logged=s["p_over_logged"], changed=s["changed"])
+        u.update(p_ch=s["p_over_ch"], p_logged=s["p_over_logged"], changed=s["changed"], **_paired_base(con, s))
         out.append(u)
     out.sort(key=lambda u: (u["start"], u["match"]))
     return out
@@ -2904,6 +2925,14 @@ def paired_stats(units, level=0.95, B=BOOT_B, slope=True):
     out["gain"] = _r(sum(gl(u) for u in units) / len(units), 5)
     out["gain_ci"] = _ci_ratio(_groups(units, gl), B=B, level=level)
     out["gain_vs_logged"] = _r(sum(_ll(u["p_logged"], u["over"]) - _ll(u["p_ch"], u["over"]) for u in units) / len(units), 5)
+    # audit 2026-11-28: the decision figures above (gain, gain_ci, replay_gap -> review_checks) use the registered stored
+    # p_over_base, as pre-registered. The published-chance comparison is reported BESIDE them, information only.
+    out["baseline"] = "p_over_base"
+    pub = [u for u in units if u.get("p_published") is not None]
+    if pub:
+        out["published_units"] = len(pub)
+        out["gain_vs_published"] = _r(sum(_ll(u["p_published"], u["over"]) - _ll(u["p_ch"], u["over"]) for u in pub) / len(pub), 5)
+        out["replay_gap_published"] = _r(sum(abs(u["p_published"] - u["p_logged"]) for u in pub) / len(pub))
     if slope:
         out["slope"], out["slope_ci"] = slope_ci([dict(u, p=u["p_ch"]) for u in units])
     sl = collections.defaultdict(list)

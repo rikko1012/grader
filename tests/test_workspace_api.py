@@ -1684,10 +1684,19 @@ def test_owner_wording_rules_cover_server_text(bad):
 def test_model_hash_files_are_untouched():
     import subprocess
     files = ["sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "scope.py", "hltv_store.py", "market_odds.py", "thunderpick.py", "pick_verdict.py",
-             "bo3.py", "roles.py", "polymarket.py", "oddspapi.py", "cm1.py", "cm2.py", "cm2_model.json", "platform_rules.py", "learning.py"]
+             "bo3.py", "roles.py", "polymarket.py", "oddspapi.py", "cm1.py", "cm2.py", "cm2_model.json", "platform_rules.py"]
     if subprocess.run(["git", "cat-file", "-e", "4877218"], cwd=ROOT, capture_output=True).returncode != 0:
         pytest.skip("base commit not in this clone (shallow checkout)")
     assert subprocess.run(["git", "diff", "--exit-code", "--quiet", "4877218", "--", *files], cwd=ROOT).returncode == 0
+    # audit 2026-11-28 (settlement / measurement fixes, no grading change): exactly these text edits on picklog.py and
+    # learning.py (tests/audit1128_frozen_edits.json) - each applies once; with them learning.py equals the baseline
+    audit1128 = json.loads((ROOT / "tests" / "audit1128_frozen_edits.json").read_text(encoding="utf-8"))
+    learning_base = subprocess.run(["git", "show", "4877218:learning.py"], cwd=ROOT, capture_output=True, text=True,
+                                   encoding="utf-8", check=True).stdout
+    for old_, new_ in audit1128["learning.py"]:
+        assert learning_base.count(old_) == 1
+        learning_base = learning_base.replace(old_, new_)
+    assert learning_base == (ROOT / "learning.py").read_text(encoding="utf-8")
     # grader.py: frozen too, except the owner-approved awp-hs-1 stake rule (2026-11-12, MODEL_VERSIONS.md) - every changed
     # line of the diff against the baseline belongs to that block (the switch + Gate A's branch)
     import difflib
@@ -1717,6 +1726,9 @@ def test_model_hash_files_are_untouched():
         ('    if not _SCHEMA_OK[0]:', '    key = _schema_key(DB)\n    if key is None or _SCHEMA_OK[0] != key:'),
     )
     for old, new in schema_edits:
+        assert baseline_picklog.count(old) == 1
+        baseline_picklog = baseline_picklog.replace(old, new)
+    for old, new in audit1128["picklog.py"]:
         assert baseline_picklog.count(old) == 1
         baseline_picklog = baseline_picklog.replace(old, new)
     vm2_pick_row = ('try:\n    import vm2\n    row["_vm2"] = vm2.inputs_of(res, g, gi, match_id=(row.get("_vm1") or {}).get("match_id"))\n'

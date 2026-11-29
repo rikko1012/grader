@@ -530,7 +530,26 @@ def perf_transient(g):
     deployment a missing database ('HLTV database not configured') counts too - it silently regraded the board on the old
     pipeline and logged it as live."""
     ps = str((g or {}).get("projection_source") or "")
+    return "HLTV database unreachable" in ps or ("HLTV database not configured" in ps and hltv_required()) or model_hold(g)
+
+
+def _hltv_unreachable(g):
+    ps = str((g or {}).get("projection_source") or "")
     return "HLTV database unreachable" in ps or ("HLTV database not configured" in ps and hltv_required())
+
+
+def model_hold(g):
+    """A grade HELD because the live projection is unavailable for a non-network reason (never an HLTV blip - that is
+    perf_transient's own case), behind switches that default off (cs2_holds.py, audit 2026-11-28): a perf-cm2 grade while
+    the cm-2 tables are past CM2_MAX_AGE_H, or (CS2_NO_LEGACY=1) an old-pipeline grade made because the performance model
+    failed non-transiently. Both off: always False, every path unchanged."""
+    import cs2_holds
+    ps = str((g or {}).get("projection_source") or "")
+    if _hltv_unreachable(g):
+        return False
+    if ps.startswith("legacy"):
+        return cs2_holds.no_legacy()
+    return cs2_holds.cm2_stale(g)
 
 
 def odds_transient(g):
@@ -546,6 +565,8 @@ def grade_transient(g):
 
 
 def _transient_causes(g):
+    if model_hold(g):                     # audit 2026-11-28 switches (default off): its own cause, never 'HLTV unreachable'
+        return ["model"] + (["odds"] if odds_transient(g) else [])
     return [c for c, on in (("hltv", perf_transient(g)), ("odds", odds_transient(g))) if on]
 
 
@@ -563,6 +584,7 @@ def outage_placeholder(old, r, now=None, g=None):
     odds = g is not None and odds_transient(g) and not perf_transient(g)
     why = ("Thunderpick lists this match but has no current quote" + (f" ({_member_text(g.get('odds_transient_reason'))})"
                                                                       if g.get("odds_transient_reason") else "") if odds
+           else "Live projection unavailable" if g is not None and model_hold(g)       # audit 2026-11-28 switches (off)
            else "HLTV database unreachable")
     return {"at": now - BOARD_EVERY + HLTV_RETRY if n <= HLTV_MAX_RETRIES else now, "state": "RETRY", "reason": why + " - graded again shortly",
             "graded_line": r.get("line"), "hltv_retries": n, "hltv_retry": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -1228,6 +1250,16 @@ def ops_checks(now=None):
         out["settlement_lag"]["state"] = "warn" if out["settlement_lag"].get("open_after_8h") else "ok"
     except Exception as e:
         out["settlement_lag"] = _check("warn", error=type(e).__name__)
+    try:                                   # audit 2026-11-28: age of the live cm-2 tables (Maps 1-2 kills / HS projections)
+        import cs2_holds
+        fr = cs2_holds.freshness(now)
+        if fr["age_h"] is None:
+            st_ = "warn" if hltv_required() else "ok"         # no tables where the HLTV database is required
+        else:
+            st_ = "warn" if fr["age_h"] > fr["warn_h"] or (fr["max_age_h"] and fr["age_h"] > fr["max_age_h"]) else "ok"
+        out["cm2_tables"] = _check(st_, **fr)
+    except Exception as e:
+        out["cm2_tables"] = _check("warn", error=type(e).__name__)
     rank = {"ok": 0, "warn": 1, "fail": 2}
     res = {"state": max((c.get("state", "warn") for c in out.values()), key=lambda x: rank.get(x, 1)), "at": now.isoformat(timespec="seconds"),
            "checks": out}
@@ -1627,6 +1659,26 @@ def side_unavailable(r):
     return SIDE_GONE if r.get("hltv_retry") else SIDE_NOT_OFFERED   # a grade from before graded_sides was recorded
 
 
+def _cap_team_key(rows):
+    """CS2_CAP_UNMAPPED_TEAM=1 (audit 2026-11-28, default off): Underdog gives team '' when an appearance's team id matches
+    neither side of the game, and the cap grouped every such row together - across BOTH teams of a match - and never with
+    its real teammates. An empty feed team is resolved through the graded team (team_name): the feed team of a mapped row of
+    the same match with that graded team, else the graded team itself, else the row alone (never pooled with strangers)."""
+    feed = {}
+    for r in rows:
+        if r.get("team") and r.get("team_name"):
+            feed.setdefault((r.get("matchup"), r.get("start"), r["team_name"]), r["team"])
+
+    def key(r):
+        if r.get("team"):
+            return r["team"]
+        tn = r.get("team_name")
+        if tn:
+            return feed.get((r.get("matchup"), r.get("start"), tn)) or ("graded team", tn)
+        return ("unmapped row", r.get("id") or id(r))
+    return key
+
+
 def _cap_same_result(rows):
     """Bets on several players of one team, same side, in one match are one bet on that match's result
     (an upset or an overtime sinks them all). Their units together are capped at SAME_RESULT_CAP.
@@ -1636,9 +1688,10 @@ def _cap_same_result(rows):
     until the group fits; stakes never go under 0.5U, so when even 0.5U each is too much only the highest-chance
     picks keep 0.5U and the rest become 0-unit Leans ('same-match cap')."""
     groups = {}
+    team_of = _cap_team_key(rows) if os.environ.get("CS2_CAP_UNMAPPED_TEAM", "0").strip() == "1" else (lambda r: r.get("team"))
     for r in rows:
         if (r.get("units") or 0) > 0 and not r.get("unavailable"):   # a side no longer offered is no current bet
-            groups.setdefault((r.get("matchup"), r.get("start"), r.get("team"), r.get("side")), []).append(r)
+            groups.setdefault((r.get("matchup"), r.get("start"), team_of(r), r.get("side")), []).append(r)
     q = 0.25
     for lst in groups.values():
         tot = sum(r["units"] for r in lst)
@@ -2245,6 +2298,8 @@ def kept_board_row(res, prop, scope, line, book=None, line_type="standard", why=
 
 def _outage_cause(g):
     cs_ = _transient_causes(g or {})
+    if "model" in cs_:                    # audit 2026-11-28 switches only (default off)
+        return "Live projection unavailable right now"
     return ("HLTV database unreachable right now" if "hltv" in cs_ or not cs_ else
             "Thunderpick lists this match but has no current quote")
 
@@ -4009,14 +4064,8 @@ def preload_forever():
                         queue += [(p["nickname"], p["slug"]) for p in roster]
             finally:
                 b.close()
-            try:
-                sb = BO3(background=True)
-                try:
-                    PRELOAD_STATUS["settled_last_pass"] = picklog.settle(sb, cs2_scout.map_rows)
-                finally:
-                    sb.close()
-            except Exception:
-                traceback.print_exc()
+            # settlement runs in its own thread (settle_forever, audit 2026-11-28): a slow or failing slate no longer
+            # delays or skips it
             for nick, slug in queue:
                 if time.time() - warmed.get(slug, 0) < REFRESH_AFTER:
                     continue
@@ -4034,6 +4083,41 @@ def preload_forever():
             traceback.print_exc()
             PRELOAD_STATUS["errors"] += 1
         time.sleep(PRELOAD_EVERY)
+
+
+SETTLE_EVERY = 15 * 60       # seconds between settlement passes (its own thread since audit 2026-11-28)
+_SETTLE_LOCK = threading.Lock()
+
+
+def settle_pass():
+    """One settlement pass (picklog.settle), at most one at a time - the loop and /admin/settle_now share this lock.
+    Returns the number settled, or None when another pass is already running."""
+    if not _SETTLE_LOCK.acquire(blocking=False):
+        return None
+    try:
+        sb = BO3(background=True)
+        try:
+            n = picklog.settle(sb, cs2_scout.map_rows)
+        finally:
+            sb.close()
+        PRELOAD_STATUS["settled_last_pass"] = n
+        PRELOAD_STATUS["settle_last_pass"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        return n
+    finally:
+        _SETTLE_LOCK.release()
+
+
+def settle_forever():
+    """Settlement on its own cadence (audit 2026-11-28): it used to run once per preload pass, after the slate fetch, so its
+    interval was the time to regrade every rostered player plus 30 minutes, and a slate / team read that raised skipped it
+    for the whole pass. Results are unchanged - only when they are looked for."""
+    while True:
+        try:
+            settle_pass()
+        except Exception:
+            traceback.print_exc()
+            PRELOAD_STATUS["settle_errors"] = PRELOAD_STATUS.get("settle_errors", 0) + 1
+        time.sleep(SETTLE_EVERY)
 
 
 def faceit_key():
@@ -5436,6 +5520,10 @@ class Handler(BaseHTTPRequestHandler):
                 # 2026-10-23 closeout: open picks held pending by an unpublished platform rule (bounded page, read-only)
                 num = lambda k: int(q[k]) if (q.get(k) or "").isdigit() else None
                 return self.send(200, picklog.rule_pending_page(after_id=num("after") or 0, limit=num("limit")))
+            if u.path == "/admin/unresolved.json" and self.authed(q.get("token")):
+                # audit 2026-11-28: open picks past picklog.UNRESOLVED_AFTER_D (bounded page, read-only)
+                num = lambda k: int(q[k]) if (q.get(k) or "").isdigit() else None
+                return self.send(200, picklog.unresolved_page(after_id=num("after") or 0, limit=num("limit")))
             if u.path == "/admin/ev_log.json" and self.authed(q.get("token")):
                 # owner 2026-11-12: the record of what Best prices / Price check / the both-sides list showed (workspace_ev_log).
                 # No day = the file index, counters and the book family / settlement tables; tool + day = one bounded page.
@@ -5950,12 +6038,8 @@ class Handler(BaseHTTPRequestHandler):
                 picklog.reopen(ids)
                 return self.send(200, {"reopened": len(ids)})
             if u.path == "/admin/settle_now" and self.authed(q.get("token")):
-                sb = BO3(background=True)
-                try:
-                    n = picklog.settle(sb, cs2_scout.map_rows)
-                finally:
-                    sb.close()
-                return self.send(200, {"settled": n})
+                n = settle_pass()
+                return self.send(200, {"settled": n or 0, **({"busy": "a settlement pass is already running"} if n is None else {})})
             if u.path == "/admin/timings" and self.authed(q.get("token")):
                 return self.send(200, {"member_grades_now": MEMBER_GRADES[0], "board_size": len(BOARD),
                                        "threads": [t.name for t in threading.enumerate()],
@@ -6885,8 +6969,12 @@ if __name__ == "__main__":
         except Exception:
             traceback.print_exc()
     threading.Thread(target=_pack_cache, daemon=True, name="pack-cache").start()
+    import cs2_holds
+    if cs2_holds.namesake_refuse():                   # audit 2026-11-28 CS2_NAMESAKE_REFUSE=1 (default off)
+        cs2_holds.install_namesake_refusal()
     if PRELOAD:
         threading.Thread(target=preload_forever, daemon=True, name="preload").start()   # cleans up first
+        threading.Thread(target=settle_forever, daemon=True, name="settle").start()     # own cadence (audit 2026-11-28)
     else:
         threading.Thread(target=cleanup, daemon=True, name="cleanup").start()
     # research tools last (matchid tables, then the moneyline refreshers): their own thread, failures isolated

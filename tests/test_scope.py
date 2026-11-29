@@ -228,3 +228,16 @@ def test_stale_settlement_detail_is_refreshed_and_logged(monkeypatch, tmp_path):
     log = [json.loads(x) for x in (tmp_path / "c.jsonl").read_text(encoding="utf-8").splitlines()]
     assert log[0]["old_detail"] == stale and "stale settlement detail" in log[0]["reason"]                  # old kept
     assert picklog.fix_scope_settlements(apply=False, scopes=("123",))["stale_details"] == []
+
+
+def test_audit1128_bo2_maps123_voids_by_format(monkeypatch):
+    """audit 2026-11-28: a best-of-2 never plays map 3 - Maps 1-3 voids at once (1-1 or 2-0), it no longer waits as
+    'map 3 missing' for the 3-day clock. An unknown format still waits (a BO5 can be 2-0 and still playing)."""
+    import picklog
+    from picklog import MAP3_NOT_IN_FORMAT
+    _fake_hltv(monkeypatch, [_row(1, 11, 6, True), _row(2, 9, 6, False)], best_of="bo2")
+    monkeypatch.setattr(picklog, "_map_state", lambda cur, mid, team=None: ({1, 2}, {1, 2}, 2))   # stored maps back it
+    res = picklog.scope_result(_pick("123", 30.5, "More"))
+    assert res["status"] == "void" and res["reason"] == MAP3_NOT_IN_FORMAT
+    _fake_hltv(monkeypatch, [_row(1, 11, 6, True), _row(2, 9, 6, True)], best_of=None)
+    assert picklog.scope_result(_pick("123", 30.5, "More"))["status"] == "wait"

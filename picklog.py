@@ -40,7 +40,7 @@ closing_line REAL, clv REAL, settled_at TEXT"""
 _SCHEMA_OK = [False]
 
 
-def _model_version():
+def _model_version(env=None):
     """Short hash of everything that can move a grade (grader, simulation, the inputs pipeline):
     every pick says exactly which version made it."""
     import hashlib
@@ -59,7 +59,22 @@ def _model_version():
             h.update((Path(__file__).resolve().parent / f).read_bytes())
         except OSError:
             pass
+    # audit 2026-11-28: a grade-moving env switch flipped on Render used to keep the same tag, so forward cohorts "per exact
+    # tag" and slip eligibility (graded_model == MODEL_VERSION) could not tell the two configurations apart. A switch at
+    # its code default adds nothing (the tag is the file hash, exactly as before); a non-default value is hashed in.
+    for name, default in GRADE_ENV_SWITCHES:
+        v = (env or os.environ).get(name)
+        if v is not None and v.strip() != default:
+            h.update(f"\nenv:{name}={v.strip()}".encode())
     return h.hexdigest()[:10]
+
+
+# every env switch that can move a projection, chance, side, letter or stake on the CS2 path, with its code default
+GRADE_ENV_SWITCHES = (("CM2_LIVE", "1"), ("CM2_HS_LIVE", "1"), ("SR_BO3_1", "1"), ("CS2_AWP_HS_LIFT", "1"),
+                      ("BO3_PROJ_SHADOW", "1"),
+                      # audit 2026-11-28 switches (default off)
+                      ("CM2_MAX_AGE_H", ""), ("CS2_NAMESAKE_REFUSE", "0"), ("CS2_NO_LEGACY", "0"),
+                      ("CS2_CAP_UNMAPPED_TEAM", "0"))
 
 
 MODEL_VERSION = _model_version()
@@ -702,9 +717,14 @@ def settlement_lag(now=None, hours=8):
                                 "AND match_start IS NOT NULL AND substr(match_start, 1, 19) < ?", (cut,)).fetchone()
         m = con.execute("SELECT COUNT(DISTINCT match_slug) FROM picks WHERE status = 'open' AND test IN (0, 2) "
                         "AND match_start IS NOT NULL AND substr(match_start, 1, 19) < ?", (cut,)).fetchone()[0]
+        # audit 2026-11-28: the open picks past UNRESOLVED_AFTER_D (counted, reported, never voided or scored)
+        ucut = (now - timedelta(days=UNRESOLVED_AFTER_D)).strftime("%Y-%m-%dT%H:%M:%S")
+        un, um = con.execute("SELECT COUNT(*), COUNT(DISTINCT match_slug) FROM picks WHERE status = 'open' AND test IN (0, 2) "
+                             "AND match_start IS NOT NULL AND substr(match_start, 1, 19) < ?", (ucut,)).fetchone()
     finally:
         con.close()
-    return {"open_after_8h": n, "matches": m, "oldest_start": oldest, "hours": hours}
+    return {"open_after_8h": n, "matches": m, "oldest_start": oldest, "hours": hours,
+            "unresolved": un, "unresolved_matches": um, "unresolved_after_days": UNRESOLVED_AFTER_D}
 
 def _utc_time(s):
     """An ISO time as an aware UTC datetime (no offset = UTC, as recap / learning read it); None when unreadable."""
@@ -1039,6 +1059,9 @@ def settle(b, map_rows):
     done = 0
     for r in rows:
         try:                                          # 2026-10-13 audit B4: one failing pick (a BO3.gg error, a missing
+            r, skip = _unresolved_gate(r, now)        # audit 2026-11-28: open past UNRESOLVED_AFTER_D -> 'unresolved'
+            if skip:
+                continue
             done += _settle_one(b, map_rows, r, now)  # stat) used to stop the whole pass - every pass, every later pick
         except Exception:
             import traceback
@@ -1056,6 +1079,102 @@ def settle(b, map_rows):
     except Exception:
         pass
     return done
+
+
+# audit 2026-11-28: a pick still OPEN this many days after its listed start is 'unresolved' - a pending platform rule, an
+# unconfirmed rename or reschedule, or no result found. It stays open (never a void, never a miss: no hit / actual is
+# written), so it is outside every hit rate as before, but it is now COUNTED and REPORTED (/health settlement_lag.unresolved,
+# /admin/unresolved.json): marked once in its result (result.unresolved) and appended once to settlement_unresolved.jsonl
+# (the audit trail; nothing is overwritten). It is still re-checked, once every UNRESOLVED_RECHECK_H instead of every
+# pass, so a rule published later or a late HLTV scrape still settles it normally.
+UNRESOLVED_AFTER_D = 14
+UNRESOLVED_RECHECK_H = 24
+_UNRES_CHECKED = {}          # pick id -> last re-check (this process; a restart re-checks each once)
+
+
+def unresolved_log_path():
+    return DB.parent / "settlement_unresolved.jsonl"
+
+
+def _unresolved_logged():
+    """{pick id: first marked_at} already in settlement_unresolved.jsonl (read only when a mark is about to be written)."""
+    out = {}
+    try:
+        with open(unresolved_log_path(), encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and e.get("pick_id") is not None:
+                    out.setdefault(e["pick_id"], e.get("marked_at"))
+    except FileNotFoundError:
+        pass
+    return out
+
+
+def _unresolved_gate(r, now):
+    """(row, skip): marks an open pick unresolved once it is UNRESOLVED_AFTER_D days past its start; skip = re-checked
+    less than UNRESOLVED_RECHECK_H ago. Never settles, voids or scores anything."""
+    st = _utc_time(_col(r, "match_start"))
+    if st is None or now < st + timedelta(days=UNRESOLVED_AFTER_D):
+        return r, False
+    try:
+        cur = json.loads(_col(r, "result") or "{}")
+    except (TypeError, ValueError):
+        cur = {}
+    cur = cur if isinstance(cur, dict) else {}
+    if not isinstance(cur.get("unresolved"), dict):
+        rp = cur.get("rule_pending") if isinstance(cur.get("rule_pending"), dict) else {}
+        mark = {"since": now.isoformat(timespec="seconds"), "after_days": UNRESOLVED_AFTER_D,
+                "reason": rp.get("reason") or "no settlement found", "rule": rp.get("rule")}
+        entry = {"pick_id": _col(r, "id"), "marked_at": mark["since"], "kind": "unresolved", **{k: _col(r, k) for k in (
+            "player", "team", "opponent", "match_slug", "match_start", "book", "prop", "scope", "line", "pick", "test")},
+            "reason": mark["reason"], "rule": mark["rule"], "after_days": UNRESOLVED_AFTER_D}
+        try:
+            with _LOCK:
+                logged = _unresolved_logged()          # audit review: one audit line per pick id, ever (a lost mark or
+                if entry["pick_id"] in logged:         # a restart re-marks it with its first time, never a new line)
+                    mark["since"] = logged[entry["pick_id"]] or mark["since"]
+                else:
+                    with open(unresolved_log_path(), "a", encoding="utf-8") as fh:
+                        fh.write(json.dumps(entry, sort_keys=True, default=str) + "\n")
+        except OSError:
+            return r, False                            # no audit line, no mark: try again next pass
+        cur = dict(cur, unresolved=mark)
+        _save_result(_col(r, "id"), cur)
+        r = dict(r)
+        r["result"] = json.dumps(cur, default=str)
+    last = _UNRES_CHECKED.get(_col(r, "id"))
+    if last is not None and now - last < timedelta(hours=UNRESOLVED_RECHECK_H):
+        return r, True
+    _UNRES_CHECKED[_col(r, "id")] = now
+    return r, False
+
+
+def unresolved_page(after_id=0, limit=None):
+    """The open picks marked unresolved (bounded keyset page, settlement fields only, lock-free WAL read). Read-only."""
+    limit = max(1, min(int(limit or RULE_PENDING_MAX), RULE_PENDING_MAX))
+    after_id = max(0, int(after_id or 0))
+    con = _read_db()
+    try:
+        rows = [dict(x) for x in con.execute(
+            "SELECT id, logged_at, player, team, opponent, match_slug, match_start, prop, scope, line, pick, book, test, "
+            "status, result FROM picks WHERE status = 'open' AND result LIKE '%\"unresolved\"%' AND id > ? "
+            "ORDER BY id LIMIT ?", (after_id, limit))]
+    finally:
+        con.close()
+    out = []
+    for x in rows:
+        try:
+            res = json.loads(x.pop("result") or "{}") or {}
+        except (TypeError, ValueError):
+            res = {}
+        if isinstance(res, dict) and isinstance(res.get("unresolved"), dict):
+            out.append(dict(x, unresolved=res["unresolved"], rule_pending=res.get("rule_pending")))
+    return {"rows": out, "next_after": rows[-1]["id"] if rows else after_id, "done": len(rows) < limit, "limit": limit,
+            "after_days": UNRESOLVED_AFTER_D, "recheck_hours": UNRESOLVED_RECHECK_H,
+            "rule": "open this many days after the listed start: counted and reported, never voided or scored"}
 
 
 def _settle_one(b, map_rows, r, now):
@@ -1530,7 +1649,7 @@ def _note_pending(r, res, base=None):
     note = {"rule_pending": {"reason": res.get("reason"), "rule": res.get("rule"), "platform": res.get("platform"),
                              "forfeited_maps": res.get("forfeited_maps")}}
     if base is not None:
-        _save_result(r["id"], dict(base, **note))
+        _save_result(r["id"], _keep_unresolved(r, dict(base, **note)))
         return
     try:
         cur = json.loads(_col(r, "result") or "{}")
@@ -1538,6 +1657,20 @@ def _note_pending(r, res, base=None):
         cur = {}
     if not isinstance(cur, dict) or cur.get("rule_pending") != note["rule_pending"]:
         _save_result(r["id"], dict(cur if isinstance(cur, dict) else {}, **note))
+
+
+def _keep_unresolved(r, result):
+    """audit 2026-11-28 review: a result dict rebuilt this pass (the match's result read again: _timed, _note_pending
+    base=) replaced the stored one and dropped result.unresolved - the pick was re-marked and re-appended every pass and
+    vanished from /admin/unresolved.json. The stored mark is carried over (a mark already in the new dict wins)."""
+    if isinstance(result, dict) and not isinstance(result.get("unresolved"), dict):
+        try:
+            cur = json.loads(_col(r, "result") or "{}")
+        except (TypeError, ValueError):
+            cur = {}
+        if isinstance(cur, dict) and isinstance(cur.get("unresolved"), dict):
+            result = dict(result, unresolved=cur["unresolved"])
+    return result
 
 
 def _timed(r, upd, result, lo, hi, source):
@@ -1553,7 +1686,7 @@ def _timed(r, upd, result, lo, hi, source):
             result = {}
         result = result if isinstance(result, dict) else {}
         result.pop("rule_pending", None)
-    result = dict(result, schedule=ev)
+    result = _keep_unresolved(r, dict(result, schedule=ev))
     if d["action"] == "pending":
         if (_col(r, "status") or "open") != "open":   # an admin recheck of a settled pick: evidence only, no pending note
             _save_result(r["id"], result)
@@ -1723,6 +1856,8 @@ def scope_result(r, same_day_only=False):
     if link is None and why:
         return {"status": "none", "reason": f"no canonical HLTV match for this pick ({why}) - not settled from HLTV"}
     best_of = None
+    bo2_void = os.environ.get("CS2_BO2_MAP3_VOID", "1").strip() != "0"   # audit 2026-11-28; '0' = main's rule exactly
+    bo2_state = None
     con = hltv._connect()
     try:
         with con.cursor() as cur:
@@ -1765,8 +1900,11 @@ def scope_result(r, same_day_only=False):
                 cur.execute("SELECT format FROM scrape_queue WHERE matchid = %s", (next(iter(mids)),))
                 fmt = cur.fetchone()
                 import re
-                match = re.fullmatch(r"(?:bo|best\s*of\s*)([135])", str(fmt[0] if fmt else "").strip(), re.I)
+                pat = r"(?:bo|best\s*of\s*)([1235])" if bo2_void else r"(?:bo|best\s*of\s*)([135])"
+                match = re.fullmatch(pat, str(fmt[0] if fmt else "").strip(), re.I)
                 best_of = int(match.group(1)) if match else None
+                if best_of == 2:                     # CS2_BO2_MAP3_VOID: the label must be backed by the stored maps
+                    bo2_state = mstate if mstate is not None else _map_state(cur, next(iter(mids)), on[0].get("team"))
     finally:
         con.close()
     if not on and rows and link is not None:
@@ -1802,7 +1940,12 @@ def scope_result(r, same_day_only=False):
         return {"status": "wait", "reason": "HLTV map scoreboard incomplete (captured before the map finished)"}
     maps = [{"number": x["number"], "kills": x["kills"], "headshots": x["headshots"], "won": x["won"]} for x in ms]
     total, used = scope_total(maps, sc, r["prop"], best_of=best_of)
-    if total is None and used == MAP3_NOT_PLAYED:
+    if (bo2_void and total is None and sc == "123" and best_of == 2 and {x["number"] for x in ms} == {1, 2}
+            and _bo2_backed(bo2_state) and _bo2_map3_void(_col(r, "book"))):
+        used = MAP3_NOT_IN_FORMAT                      # audit 2026-11-28: a best-of-2 never has a map 3 (1-1 or 2-0)
+    # MAP3_NOT_PLAYED (a BO3 over 2-0) is platform-blind: it voids for every book, PrizePicks included, although PrizePicks'
+    # player_missed_map_in_scope rule is unverified (0 PrizePicks cases so far). Owner follow-up - left unchanged here.
+    if total is None and (used == MAP3_NOT_PLAYED or (bo2_void and used == MAP3_NOT_IN_FORMAT)):
         return {"status": "void", "reason": used}      # Underdog voids Maps 1-3 when map 3 isn't played
     if total is None:
         if sc == "123" and not any(x["number"] == 3 for x in ms):
@@ -1818,6 +1961,33 @@ def scope_result(r, same_day_only=False):
             # which identity the match was read under (stored with the settlement - evaluation keys on verified ones)
             "identity": "hltv id" if own is not None else (how or "canonical match") if link is not None else "date window (matchid not loaded)",
             "date": ms[0].get("date")}             # HLTV's UTC match date (start evidence for the reschedule rule)
+
+
+# audit 2026-11-28: a best-of-2 never plays map 3 - the same "must play each map" void as a BO3 that ends 2-0, by the format,
+# not the 3-day clock (it used to wait as "map 3 missing"). Kept here, not in scope.py, so the model tag's files are unchanged.
+MAP3_NOT_IN_FORMAT = "map 3 not played (best-of-2 series) - Maps 1-3 picks void"
+
+
+def _bo2_map3_void(platform):
+    """audit 2026-11-28: may a Maps 1-3 line on a best-of-2 (map 3 is never played) void at once by the format?
+    True only where the platform's 'must play each map of the selection' rule is verified as a void (Underdog) or the
+    line has no platform (the standing rule). PrizePicks' player_missed_map_in_scope is unverified -> False: the caller
+    keeps its previous handling (wait, then the 3-day clock) - never an early void on a guessed rule."""
+    p = platform_rules.platform_of(platform)
+    if p is None:
+        return str(platform or "").strip() == ""           # an unknown book name is not 'no platform'
+    r = platform_rules.rule(p, "player_missed_map_in_scope")
+    return bool(r.get("verified")) and r.get("action") == "void"
+
+
+def _bo2_backed(state):
+    """A 'bo2' format label is only trusted when the match's stored maps agree with a 2-map series: maps 1 and 2 played
+    and nothing beyond, and a stored series score (when present) that adds up to 2 maps (2-0 or 1-1). Unreadable,
+    empty or contradictory -> False (no early void; the previous wait / 3-day clock applies)."""
+    if not state:
+        return False
+    played, _scraped, n_series = state
+    return set(played or ()) == {1, 2} and n_series in (None, 2)
 
 
 def _ident(res):
