@@ -5,7 +5,11 @@ grade"): the member-facing "Line vs usual" item (card_grade_inputs.line_vs_usual
 - a reason with a hedge word, an unregistered code or the wrong direction is dropped; its hedged source alone is dropped;
 - no reason on file: the gap alone (never a made-up reason, never a "no reason" line);
 - the panel prints it inside "Behind the grade", or on its own (soccer / tennis docs carry no grade_inputs; extra-book rows), only at
-  the row's own line, escaped, with every class styled by the redesign's grade sheet."""
+  the row's own line, escaped, with every class styled by the redesign's grade sheet;
+- lc-3 item 6: the block reads as context - "Context only—not used in your grade" on the block (and its Why line, browser test),
+  one plain sentence saying what the comparison is; the technical "Weight 0" wording sits only inside its details element;
+- lc-3 item 5: the item is the usual-line comparison only ("comparison": "usual_line"), dated "as of" the latest prior game in the
+  mean (never a build time); the closing comparison (this pick's original line vs this event's closing line) never reaches it."""
 import copy
 import json
 import re
@@ -20,6 +24,31 @@ import line_usual as lu
 
 ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN = re.compile(r"\b(unconfirmed|may|likely|pending|unknown|questionable|doubtful|probable|day[-_ ]to[-_ ]day|uncertain|not validated|no bet|not available|yet)\b", re.I)
+
+
+LABEL = "Context only\u2014not used in your grade"
+WHAT = "This line compared with the average closing line of the player\u2019s last {n} games."
+
+
+def lvu_part(html):
+    """the usual-line block's own markup (div.h-gi-lvu ... its details), split at the details element."""
+    i = html.index('<div class="h-gi-lvu"')
+    j = html.index("</details></div>", i)
+    k = html.index('<details class="h-gi-lvu-more">', i)
+    return html[i:k], html[k:j + len("</details>")]
+
+
+def lvu_ok(html, n=6, as_of="2026-11-15"):
+    """item 6 + 5 on one rendered block: the label once, the plain sentence, the as-of date on the headline, "Weight 0" only inside
+    the details element (with the chronological-test note), nothing about the closing comparison."""
+    head, details = lvu_part(html)
+    assert html.count(LABEL) == 1 and head.count(LABEL) == 1, html
+    assert WHAT.format(n=n) in head and "Weight 0" not in head and "weight 0" not in head.lower()
+    assert details.startswith('<details class="h-gi-lvu-more"><summary>Details</summary>') and details.count("Weight 0") == 1
+    assert "chronological test" in details and "chronological" not in head
+    assert (f"as of {as_of}" in head) if as_of else ("as of" not in head)
+    assert not re.search(r"original side|movement after|profit|\bedge\b|closing comparison", html, re.I)
+    return True
 
 
 def strings(o):
@@ -252,7 +281,7 @@ def test_panel_prints_line_vs_usual_at_the_rows_own_line(tmp_path):
     head = "Line 21.5 is 3 points above usual 18.5 (avg closing line, last 6)"
     for html in (inside, own, exp, extra):
         assert head in html and html.count("Line vs usual") == 1 and FACTS[0]["text"] in html and "Minutes last 3" in html
-        assert html.count("Weight 0</span>") == 3 and "NBA injury report" in html and "2026-11-29" in html
+        assert lvu_ok(html) and "NBA injury report" in html and "2026-11-29" in html
         assert "may" not in re.sub(r"<[^>]+>", " ", html).lower().split() and not FORBIDDEN.search(re.sub(r"<[^>]+>", " ", html))
     assert inside.startswith('<section class="h-gi"') and inside.index("The numbers behind this grade") < inside.index("Line vs usual") < inside.index("</section>")
     assert exp.startswith('<section class="h-gi h-gi-lvu-only"') and extra.startswith('<section class="h-gi h-gi-lvu-only"') and "Behind the grade" not in exp
@@ -261,7 +290,8 @@ def test_panel_prints_line_vs_usual_at_the_rows_own_line(tmp_path):
         assert "Line vs usual" not in html and lv is None
     assert absent.startswith('<section class="h-gi"')                                             # the block without lu-1 is the panel of today
     assert "<img" not in xss and "&lt;img src=x" in xss
-    assert lv9["reasons"] == [] and gap.count("Line vs usual") == 1 and gap.count("Weight 0</span>") == 1 and head in gap
+    assert lv9["reasons"] == [] and gap.count("Line vs usual") == 1 and lvu_ok(gap) and head in gap
+    assert lv0["label"] == lv9["label"] == LABEL and lv0["comparison"] == "usual_line" and lv0["asOf"] == "2026-11-15"
     css = (ROOT / "web" / "upgrade-next-grade.css").read_text(encoding="utf-8")
     plus = (ROOT / "web" / "upgrade-hub-plus.css").read_text(encoding="utf-8")
     for cls in set(c for html in (inside, exp) for k in re.findall(r'class="([^"]+)"', html) for c in k.split()):
@@ -319,8 +349,61 @@ def test_panel_on_cs2_tennis_and_lol_doc_shapes(tmp_path):
     for html, lv in ((k_html, k_lv), (r_html, r_lv)):                                                       # never two numbers under one label
         assert "Line vs usual" not in html and lv is None
     assert t_html.startswith('<section class="h-gi h-gi-lvu-only"') and "above the usual 18.5" in t_html and "prizepicks standard closing lines" in t_html
-    assert l_html.startswith('<section class="h-gi"') and "Line 21.5 is 3 kills above usual 18.5" in l_html and l_html.count("Weight 0</span>") == 3
+    assert l_html.startswith('<section class="h-gi"') and "Line 21.5 is 3 kills above usual 18.5" in l_html and lvu_ok(l_html)
+    assert lvu_ok(c_html) and lvu_ok(t_html) and c_lv["asOf"] == t_lv["asOf"] == l_lv["asOf"] == "2026-11-15"
     assert x_lv is None and "Line vs usual" not in x_html
     for html in (c_html, t_html, l_html):
         txt = re.sub(r"<[^>]+>", " ", html)
         assert not FORBIDDEN.search(txt) and not re.search(r"\b(his|her)\b", txt.replace(FACTS[0]["text"], ""))
+
+
+# ---------------------------------------------------------------------------------------------------------------- lc-3 items 5 + 6
+
+def test_item_is_the_usual_line_comparison_dated_as_of_the_latest_prior_game():
+    it = gi.line_vs_usual(blk(), start="2026-11-29T20:00:00Z")
+    assert it["comparison"] == gi.LVU_COMPARISON == "usual_line" and it["usual_as_of"] == "2026-11-15"   # prior() = Nov 10..15
+    assert gi.line_vs_usual(it, start="2026-11-29T20:00:00Z") == it                                    # a second attach keeps the date
+    assert "usual_as_of" not in gi.line_vs_usual(blk(), start="2026-11-14T20:00:00Z")                 # dated after the start: no date
+    b = blk()
+    b.pop("first"), b.pop("last")                                                                     # a block without the range (CS2 tile u)
+    assert "usual_as_of" not in gi.line_vs_usual(b)                                                    # no date known: none invented
+    lh = {"avg_closing_l10": 18.5, "closing_n_l10": 6, "as_of": "2026-11-29T19:00:00Z",                # the tile's build time is never used
+          "closing_marks": [{"date": f"2026-11-{d:02d}", "closing": 18.5} for d in (21, 19, 18, 17, 16, 12, 2)]}
+    tile = dict(b, basis="closing_tile")
+    assert gi.line_vs_usual(tile, line_history=lh)["usual_as_of"] == "2026-11-21"                   # the newest of the tile's own 6 marks
+    assert gi.lvu_usual_as_of(tile, dict(lh, closing_marks=lh["closing_marks"][1:])) == "2026-11-19"
+    assert gi.lvu_usual_as_of(tile, dict(lh, closing_marks=[{"date": "soon"}])) is None
+    assert gi.line_vs_usual(tile, line_history=dict(lh, avg_closing_l10=19.0)) is None                 # a clash: no item (and no date)
+    assert gi.lvu_usual_as_of(dict(b, basis="pick_log", headline="Line 21.5 is 3 above usual 18.5"), lh) is None   # not a closing basis
+
+
+def test_closing_comparison_never_reaches_the_item_or_the_card(tmp_path):
+    """the closing comparison (this pick's original line vs this event's closing line, admin only) is a different record: a block
+    or doc that carries its fields shows only the usual-line comparison."""
+    import cs2_line_usual as clu
+    close = {"label": clu.CLOSE_LABEL, "status": "available", "original_line": 20.5, "closing_line": 23.5, "moved_with_side": True,
+             "graded_at": "2026-11-29T10:00:00Z", "lock_at": "2026-11-29T19:55:00Z"}
+    b = dict(blk(), closing_comparison=close, close_line=23.5, original_line=20.5, graded_at="2026-11-29T10:00:00Z", at="2026-11-29T19:00:00Z")
+    it = gi.line_vs_usual(b)
+    assert set(it) == {"version", "comparison", "headline", "line", "usual", "n", "gap", "dir", "weight", "usual_as_of", "basis", "reasons"}
+    assert clu.CLOSE_LABEL not in json.dumps(it) and "23.5" not in json.dumps(it) and it["usual_as_of"] == "2026-11-15"
+    if NODE:
+        rec = {"sport": "nba", "scout": {"side": "over"}, "offer": {"line": 21.5, "platform": "prizepicks"}}
+        (html, lv), (html2, _) = render(tmp_path, [[rec, {"line_vs_usual": b, "closing_comparison": close}],
+                                                   [rec, {"grade_inputs": {"line_vs_usual": it}, "closing_comparison": close}]])
+        for h in (html, html2):
+            assert lvu_ok(h) and clu.CLOSE_LABEL not in h and "23.5" not in h and "20.5" not in h
+        assert lv["comparison"] == "usual_line" and lv["asOf"] == "2026-11-15"
+
+
+def test_card_wording_matches_and_is_member_safe():
+    js = (ROOT / "web" / "upgrade-cards.js").read_text(encoding="utf-8")
+    hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
+    assert gi.LVU_LABEL == LABEL and f"const LVU_LABEL = '{LABEL}';" in js                            # exact text, U+2014, no spaces
+    assert "ctx:lv.label" in hub and "h-why-lvu-ctx" in hub                                              # the Why line carries the same label
+    new_copy = [LABEL, WHAT.format(n=6), "Details", "as of 2026-11-15",
+                "Weight 0: this comparison and its reasons do not move this grade. A factor moves grades only after a chronological test."]
+    for t in new_copy:
+        assert t in js or t in (WHAT.format(n=6), "as of 2026-11-15")                                    # these two are built per card
+        assert not FORBIDDEN.search(t) and not gi.LVU_WORDS.search(t) and not gi.HEDGE.search(t)
+        assert not re.search(r"\b(edge|profit|accura|predict|beat)", t, re.I)

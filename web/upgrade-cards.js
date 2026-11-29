@@ -379,7 +379,12 @@ export function panels(X) {
    * its own doc block, never the board line's grade_inputs); registered codes only, each pointing the way the line moved (an EITHER
    * code by its own "points"); a hedge word drops the headline (no item) or that reason; a closing-basis usual that differs from
    * the card's own "Avg closing line" tile shows nothing (never two numbers under one label); internal keys never reach the page.
-   * Every reason is weight 0. No reason on file = the gap alone, never a made-up reason. */
+   * Every reason is weight 0. No reason on file = the gap alone, never a made-up reason.
+   * Item 5 (owner 2026-11-29): this is the USUAL-LINE block only (current line vs the closing lines of the player's PRIOR games,
+   * dated "as of" the latest of those games: usual_as_of / last / the tile's newest closing mark, never a build time); the closing
+   * comparison (this pick's original line vs this event's closing line) is admin only and never read here.
+   * Item 6: the card calls it context ("Context only—not used in your grade"); the technical weight-0 wording sits in details. */
+  const LVU_LABEL = 'Context only—not used in your grade';
   const LVU_HEDGE = /\b(unconfirmed|may|likely|pending|unknown|questionable|doubtful|probable|day[-_ ]to[-_ ]day|uncertain|not validated|no bet|not available|yet)\b/i;
   const LVU_CODES = ['teammate_out', 'player_returning', 'role_up', 'minutes_up', 'usage_up', 'format_longer', 'format_shorter', 'favourite_more', 'underdog_more', 'opponent_weaker', 'opponent_stronger', 'opponent_standin', 'team_changed', 'form_up', 'form_down', 'pace_up', 'pace_down', 'rest_change', 'slate_repriced'];
   const LVU_UP = ['teammate_out', 'player_returning', 'role_up', 'minutes_up', 'usage_up', 'format_longer', 'favourite_more', 'opponent_weaker', 'opponent_standin', 'form_up', 'pace_up'];
@@ -388,6 +393,16 @@ export function panels(X) {
   const LVU_WORDS = /\b(tonight|he|she|his|her|hers|him)\b/i;    /* lu-1: no 'tonight' (rows can be days ahead), no gendered generic text */
   const okStr = s => typeof s === 'string' && s.trim() !== '' && !LVU_HEDGE.test(s) && !LVU_WORDS.test(s);
   const lvuClosing = (basis, head) => (typeof basis === 'string' && /closing/i.test(basis)) || /closing line/i.test(head || '');
+  const lvuDay = v => { const m = /^\d{4}-\d\d-\d\d/.exec(String(v || '')); return m ? m[0] : ''; };
+  function lvuAsOf(b, lh, head, start) {      /* card_grade_inputs.lvu_usual_as_of again: the latest prior game's date in the mean */
+    let d = lvuDay(b.usual_as_of) || lvuDay(b.last);
+    if (!d && lh && num(lh.avg_closing_l10) && lvuClosing(b.basis, head) && Array.isArray(lh.closing_marks)) {
+      const ms = num(lh.closing_n_l10) ? lh.closing_marks.slice(0, lh.closing_n_l10) : lh.closing_marks;
+      d = ms.map(x => lvuDay(x && x.date)).filter(Boolean).sort().pop() || '';
+    }
+    const day = lvuDay(start);
+    return d && day && d > day ? '' : d;
+  }
   function lvuOf(r, doc) {
     const b = r?.extra ? doc?.line_vs_usual : (doc?.grade_inputs?.line_vs_usual || doc?.line_vs_usual), line = Number(r?.offer?.line);
     if (!b || typeof b !== 'object' || (b.dir !== 'above' && b.dir !== 'below')) return null;
@@ -412,13 +427,16 @@ export function panels(X) {
       if (reasons.length === 4) break;
     }
     const bs = typeof b.basis === 'string' ? b.basis.trim() : '';
-    return {headline: head, dir: b.dir, basis: okStr(bs) ? (LVU_BASIS[bs] || (bs.includes(' ') ? bs : '')) : '', reasons};
+    return {comparison: 'usual_line', label: LVU_LABEL, headline: head, dir: b.dir, n: +b.n, asOf: lvuAsOf(b, lh, head, r?.event?.start_utc),
+      basis: okStr(bs) ? (LVU_BASIS[bs] || (bs.includes(' ') ? bs : '')) : '', reasons};
   }
   function lvuTable(v, own) {     /* own: the panel's own heading names it (no second title) */
-    const w0 = '<span class="h-gi-used">Weight 0</span>';
-    const li = (text, src, when) => `<li><span>${esc(text)}</span><small>${src ? esc(src) + ' · ' : ''}${when ? esc(when) + ' · ' : ''}${w0}</small></li>`;
-    return `<div class="h-gi-lvu" role="group" aria-labelledby="${own ? 'h-gi-lvu-h' : 'h-gi-lvu-cap'}">${own ? '' : '<p class="h-gi-lvu-cap" id="h-gi-lvu-cap">Line vs usual</p>'}<ul class="h-gi-lvu-list">${li(v.headline, v.basis || 'Closing lines', '')}${v.reasons.map(x => li(x.text, x.source, x.as_of)).join('')}</ul>`
-      + '<p class="h-gi-note">Weight 0: these do not move this grade. A factor moves grades only after a chronological test.</p></div>';
+    const li = (text, src, when) => `<li><span>${esc(text)}</span>${src || when ? `<small>${[src ? esc(src) : '', when ? esc(when) : ''].filter(Boolean).join(' · ')}</small>` : ''}</li>`;
+    return `<div class="h-gi-lvu" role="group" aria-labelledby="${own ? 'h-gi-lvu-h' : 'h-gi-lvu-cap'}">${own ? '' : '<p class="h-gi-lvu-cap" id="h-gi-lvu-cap">Line vs usual</p>'}`
+      + `<p class="h-gi-lvu-ctx">${esc(v.label)}</p>`
+      + `<p class="h-gi-lvu-what">This line compared with the average closing line of the player’s last ${esc(v.n)} games.</p>`
+      + `<ul class="h-gi-lvu-list">${li(v.headline, v.basis || 'Closing lines', v.asOf ? 'as of ' + v.asOf : '')}${v.reasons.map(x => li(x.text, x.source, x.as_of)).join('')}</ul>`
+      + '<details class="h-gi-lvu-more"><summary>Details</summary><p class="h-gi-note">Weight 0: this comparison and its reasons do not move this grade. A factor moves grades only after a chronological test.</p></details></div>';
   }
   function gradeHtml(r, doc, cx) {
     const g = doc?.grade_inputs, sc = r?.scout || {}, nf = !!cx?.notOffered;     /* bug 3: Grader's side not offered on this app */

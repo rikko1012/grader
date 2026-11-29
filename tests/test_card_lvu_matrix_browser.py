@@ -16,7 +16,10 @@ forged n=2 block (a producer bug past line_usual.usual's MIN_EVENTS), which the 
 
 Cases: a moved + reason, b moved without a reason (gap only), c fewer than 3 events, d stale (the producer saw an older line),
 e alternate line, f unsupported period / scope, g CS2 "Avg closing line" tile clash, h hedge text in a reason.
-Every case at 1280 and 375, both designs. LVU_MATRIX_SHOTS=<folder> keeps a screenshot of every shown block."""
+Every case at 1280 and 375, both designs. LVU_MATRIX_SHOTS=<folder> keeps a screenshot of every shown block.
+lc-3 (owner 2026-11-29, items 5 + 6): every shown block and its Why line say "Context only\u2014not used in your grade"; the block
+says in one plain sentence what the comparison is; "Weight 0" and the chronological-test note are only inside its closed details;
+the headline is dated "as of" the latest prior game in the usual line (a date, never a build time)."""
 import copy
 import json
 import os
@@ -51,6 +54,9 @@ GENDERED = re.compile(r"\b(he|she|his|her|hers|him)\b", re.I)
 MONEY = re.compile(r"\b(profit|profitable|profitability|beats? the close|closing line value|clv|roi)\b", re.I)
 EDGE = re.compile(r"\bedge\b", re.I)
 HEADLINE = re.compile(r"Line [\d.]+ is [\d.]+(?: \w+)? (above|below) usual [\d.]+")
+LABEL = "Context only\u2014not used in your grade"
+WHAT = re.compile(r"^This line compared with the average closing line of the player\u2019s last \d+ games\.$")
+AS_OF = re.compile(r"\bas of (\d{4}-\d\d-\d\d)\b")
 
 
 def today():
@@ -277,9 +283,29 @@ def read_card(p):
     return p.evaluate("""() => { const d = document.querySelector('#hub-detail');
       const items = q => [...d.querySelectorAll(q)].map(li => ({text: (li.querySelector(':scope > span:last-child') || li).innerText.trim(),
         sr: li.querySelector('.u-sr')?.textContent || '', cls: li.className}));
-      const lvu = d.querySelector('.h-gi-lvu');
+      const lvu = d.querySelector('.h-gi-lvu'), det = lvu?.querySelector('details.h-gi-lvu-more');
       return {why: items('.h-why-lvu > li'), lvu: lvu ? lvu.innerText : '', rows: lvu ? lvu.querySelectorAll('li').length : 0,
-              only: d.querySelectorAll('.h-gi-lvu-only').length, all: d.innerText, title: document.querySelector('#hub-card-title')?.innerText || ''}; }""")
+              only: d.querySelectorAll('.h-gi-lvu-only').length, all: d.innerText, title: document.querySelector('#hub-card-title')?.innerText || '',
+              ctx: lvu?.querySelector('.h-gi-lvu-ctx')?.innerText || '', what: lvu?.querySelector('.h-gi-lvu-what')?.innerText || '',
+              det: det ? det.textContent : '', open: det ? det.open : null}; }""")
+
+
+def context_only(got, sport):
+    """lc-3 item 6 + 5 on one shown block: the label (block + Why line), the plain sentence, Weight 0 only in the closed details,
+    the as-of date on the headline and the Why line (the same date). CS2: the pass's tile block carries no date of its own and this
+    fixture's card has no "Avg closing line" tile (the tile is patched into the pass), so no date is known - and none is shown
+    (the tile-derived date is tested in tests/test_card_line_vs_usual.py)."""
+    assert got["ctx"] == LABEL and got["lvu"].count(LABEL) == 1 and got["why"][0]["text"].count(LABEL) == 1, got
+    assert WHAT.match(got["what"]), got["what"]
+    assert "Weight 0" not in got["lvu"] and "chronological" not in got["lvu"] and got["open"] is False, got["lvu"]
+    assert got["det"].count("Weight 0") == 1 and "do not move this grade" in got["det"] and "chronological test" in got["det"]
+    assert "Not used in the grade" not in got["why"][0]["sr"]
+    d = AS_OF.findall(got["lvu"])
+    if sport == "cs2":
+        assert not d and "as of" not in got["why"][0]["text"], (got["lvu"], got["why"])
+        return True
+    assert len(d) == 1 and AS_OF.findall(got["why"][0]["text"]) == d, (got["lvu"], got["why"])
+    return d[0]
 
 
 RESULTS = {}
@@ -322,10 +348,7 @@ def test_line_vs_usual_card_matrix(browser, env, expansion, monkeypatch, sport, 
             assert got["rows"] >= 1 and HEADLINE.search(got["lvu"]), got["lvu"]
             assert len(got["why"]) == 1 and HEADLINE.match(got["why"][0]["text"]), got["why"]      # Also good to know: one item
             assert "is-for" not in got["why"][0]["cls"] and "is-against" not in got["why"][0]["cls"]   # neutral, weight 0
-            if got["why"][0]["sr"]:
-                assert got["why"][0]["sr"].startswith("Not used in the grade")
-            assert got["lvu"].count("Weight 0") == got["rows"] + 1, got["lvu"]                     # every line at weight 0 + the note
-            assert "do not move this grade" in got["lvu"]
+            assert context_only(got, sport)                                                              # item 6 + 5
             definite = reason(sport)["text"] if sport != "cs2" else "win chance for this match 68%"
             if case == "b_gap_only":
                 assert got["rows"] == 1, got["lvu"]                                                 # the gap alone
@@ -497,7 +520,7 @@ def test_v3_player_card_keeps_the_same_rule(browser, env, expansion, monkeypatch
         got = read_card(p)
         text = got["lvu"] + " " + " ".join(x["text"] for x in got["why"])
         if case == "a_reason":
-            assert got["rows"] == 2 and got["lvu"].count("Weight 0") == 3, got
+            assert got["rows"] == 2 and context_only(got, sport), got
         else:
             assert not got["lvu"] and not got["why"] and "Line vs usual" not in got["all"]
         assert not card_grade_inputs.HEDGE.search(text) and not GENDERED.search(text) and "tonight" not in text.lower()
