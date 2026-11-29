@@ -10,7 +10,10 @@ or moves a side, chance, letter, stake, forecast id or model tag (every reason i
   listed start). Each row keeps the grade-time facts of that event (ctx: best_of, opponent rank, last match date),
   so a later "vs those matches" comparison reads what was known then, never a later file. The usual line of an event is
   its latest row (line_usual.usual: latest seen per event).
-- side: the append-only research / admin record (line_usual.side_row columns), one row per sport+key+event+line+dir+codes.
+- side: the append-only research / admin record (line_usual.side_row columns + the event start). A row is inserted when no row
+  exists yet for (sport, key, event, line) or when the LATEST row of that (sport, key, event, line) differs in any of dir, codes,
+  usual, n, gap, explained (A -> B -> A writes three rows; a line that stops being moved gets a row with dir NULL), so the latest
+  row always equals what the card shows now. Never updated or deleted; summaries read the latest row per (sport, key, event, line).
 - One SQLite file per sport (<expansion>/<sport>/line-usual.db), apart from quotes.db (its 250 MB cap pauses or skips
   revisions; standard closings must never pause with it). Bounded: indexed, small rows, closings older than KEEP_DAYS pruned; side rows are never deleted.
 
@@ -44,7 +47,7 @@ HEDGE = re.compile(r"\b(unconfirmed|may|likely|pending|unknown|questionable|doub
 # sets_played, tie_breakers_played) and errors (double_faults) are left out: the direction is not one-way.
 OPPONENT_UP = {"aces", "games_won", "breakpoints_won", "sets_won", "fantasy_tennis"}
 FORM_ABS, FORM_REL = 0.5, 0.10      # form_up / form_down: last-5 average vs the usual line, at least this far
-REST_MIN_DAYS = 3                   # rest_change: tonight's days since the last stored match vs the usual-line games' median
+REST_MIN_DAYS = 3                   # rest_change: this match's days since the last stored match vs the usual-line games' median
 RANK_RATIO, RANK_MIN = 2.0, 20      # opponent_weaker / stronger: rank at least 2x (and 20 places) away from those opponents' median
 
 SCHEMA = """
@@ -53,8 +56,8 @@ CREATE TABLE IF NOT EXISTS closings (id INTEGER PRIMARY KEY, platform TEXT NOT N
 CREATE INDEX IF NOT EXISTS closings_key ON closings (player, stat, scope, platform, start);
 CREATE INDEX IF NOT EXISTS closings_event ON closings (event);
 CREATE TABLE IF NOT EXISTS side (id INTEGER PRIMARY KEY, version TEXT, sport TEXT NOT NULL, key TEXT NOT NULL, event TEXT NOT NULL,
-    line REAL, usual REAL, n INTEGER, gap REAL, dir TEXT, explained INTEGER, codes TEXT, at TEXT NOT NULL);
-CREATE UNIQUE INDEX IF NOT EXISTS side_once ON side (sport, key, event, line, IFNULL(dir, ''), IFNULL(codes, ''));
+    line REAL, usual REAL, n INTEGER, gap REAL, dir TEXT, explained INTEGER, codes TEXT, at TEXT NOT NULL, start TEXT);
+DROP INDEX IF EXISTS side_once;
 CREATE INDEX IF NOT EXISTS side_at ON side (sport, at);
 CREATE TRIGGER IF NOT EXISTS side_no_update BEFORE UPDATE ON side BEGIN SELECT RAISE(ABORT, 'side is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS side_no_delete BEFORE DELETE ON side BEGIN SELECT RAISE(ABORT, 'side is append-only'); END;
@@ -91,7 +94,65 @@ def connect(directory):
     con = sqlite3.connect(str(p / DB_NAME), timeout=10)
     con.execute("PRAGMA journal_mode=WAL")
     con.executescript(SCHEMA)
+    side_migrate(con)
     return con
+
+
+SIDE_CMP = ("dir", "codes", "usual", "n", "gap", "explained")
+
+
+def side_migrate(con):
+    """An older side table (first lu-1 build): add the start column (old rows keep NULL - no UPDATE) and the lookup index."""
+    if "start" not in {r[1] for r in con.execute("PRAGMA table_info(side)")}:
+        con.execute("ALTER TABLE side ADD COLUMN start TEXT")
+    con.execute("CREATE INDEX IF NOT EXISTS side_key ON side (sport, key, event, line, id)")
+    con.execute("CREATE INDEX IF NOT EXISTS side_event ON side (sport, event)")      # side_write's latest-row lookup
+    con.commit()
+
+
+def _state(vals):
+    """(dir, codes, usual, n, gap, explained) in one normal form ('' / NULL codes alike, explained 0 / 1 / None)."""
+    d, codes, usual, n, gap, x = vals
+    return (d or None, codes or "", None if usual is None else float(usual), None if n is None else int(n),
+            None if gap is None else float(gap), None if x is None else int(bool(x)))
+
+
+def side_write(con, rows):
+    """The shared side-store rule (insert-on-change vs the LATEST row). rows: line_usual.side_row dicts + "start". -> rows
+    inserted. One bulk read of the latest row per (sport, key, event, line) of this pass's events; the in-memory latest is
+    updated after each insert (two offers on one canonical key + line in the same pass write once)."""
+    latest, groups = {}, {}
+    for r in rows:
+        groups.setdefault(r["sport"], set()).add(r["event"])
+    for sport, events in groups.items():
+        evs = sorted(events)
+        for i in range(0, len(evs), PARAMS):
+            part = evs[i:i + PARAMS]
+            for row in con.execute(
+                    "SELECT key, event, line, dir, codes, usual, n, gap, explained FROM side WHERE id IN (SELECT MAX(id) FROM side "
+                    f"WHERE sport = ? AND event IN ({','.join('?' * len(part))}) GROUP BY key, event, line)", [sport] + part):
+                latest[(sport, row[0], row[1], row[2])] = _state(row[3:])
+    n = 0
+    with con:
+        for r in rows:
+            k, st = (r["sport"], r["key"], r["event"], r["line"]), _state([r[c] for c in SIDE_CMP])
+            if latest.get(k) == st:
+                continue
+            con.execute("INSERT INTO side (version, sport, key, event, start, line, usual, n, gap, dir, explained, codes, at) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (r["version"], r["sport"], r["key"], r["event"], r.get("start"), r["line"], r["usual"], r["n"], r["gap"],
+                         st[0], st[5], st[1], r["at"]))
+            latest[k] = st
+            n += 1
+    return n
+
+
+def headline(b):
+    """Member sentence for a moved line, numbers only, gender-neutral (the shared core wording)."""
+    if not b or not b.get("dir"):
+        return None
+    word = "above" if b["dir"] == "above" else "below"
+    return f"Line {b['line']:g} is {abs(b['gap']):g} {word} usual {b['usual']:g} (avg closing line, last {b['n']})"
 
 
 def is_standard(offer):
@@ -138,18 +199,16 @@ def facts(sport, offer, entry, ctx_now, used_rows, u, direction):
     n = len(used_rows)
     full = offer.get("scope") == "full_game"
     priors = [r["ctx"] for r in used_rows]
-    if full and sport == "tennis" and ctx_now.get("bo") in (3, 5):
-        known = [c.get("bo") for c in priors if c.get("bo") in (3, 5)]
-        if len(known) * 2 >= n and known:
-            base = _median(known)
-            if ctx_now["bo"] > base:
-                out.append({"code": "format_longer", "source": "match format",
-                            "text": f"Best of {ctx_now['bo']} sets tonight; the last {n} lines behind the usual were set on best-of-{int(base)} matches"})
-            elif ctx_now["bo"] < base:
-                out.append({"code": "format_shorter", "source": "match format",
-                            "text": f"Best of {ctx_now['bo']} sets tonight; the last {n} lines behind the usual were set on best-of-{int(base)} matches"})
+    # format: only when EVERY usual-line match has a known format and all share one value different from this match's (no
+    # median / mode: the text states the exact count)
+    known = {c.get("bo") for c in priors}
+    if full and sport == "tennis" and ctx_now.get("bo") in (3, 5) and n and n == u.get("n") and len(known) == 1 \
+            and known <= {3, 5} and ctx_now["bo"] not in known:
+        base = next(iter(known))
+        out.append({"code": "format_longer" if ctx_now["bo"] > base else "format_shorter", "source": "match format",
+                    "text": f"Best of {ctx_now['bo']} sets for this match; the last {n} usual-line matches were best of {base}"})
     # soccer extra time: not a reason (expansion_scope.rule's "possible" also covers stages it has not seen, so "extra time can
-    # be played tonight" would not be a definite fact) - left out until a definite knockout-stage source exists
+    # be played in this match" would not be a definite fact) - left out until a definite knockout-stage source exists
     if sport == "tennis" and offer.get("stat") in OPPONENT_UP and isinstance(ctx_now.get("opp_rank"), int):
         ranks = [c["opp_rank"] for c in priors if isinstance(c.get("opp_rank"), int)]
         if len(ranks) >= lu.MIN_EVENTS:
@@ -306,7 +365,7 @@ def annotate(sport, offers, players, research_key, directory, contexts=None, now
             b = lu.block(o["line"], u, fs, peers, basis=f"{o['platform']} standard closing lines", hedge=HEDGE)
             if b is None:
                 continue
-            b["headline"] = lu.headline(b, who="the")
+            b["headline"] = headline(b)
             b["first"], b["last"] = u["first"][:10], u["last"][:10]
             blocks[k] = b
             stats["with_usual"] += 1
@@ -315,14 +374,9 @@ def annotate(sport, offers, players, research_key, directory, contexts=None, now
                 stats["explained"] += bool(b["explained"])
             row = lu.side_row(sport, "|".join(ckey[:4]), ckey[4], b, now)
             if row:
+                row["start"] = z(o["start"])
                 side_rows.append(row)
-        with con:
-            for r in side_rows:
-                c = con.execute("INSERT OR IGNORE INTO side (version, sport, key, event, line, usual, n, gap, dir, explained, codes, at) "
-                                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                                (r["version"], r["sport"], r["key"], r["event"], r["line"], r["usual"], r["n"], r["gap"], r["dir"],
-                                 None if r["explained"] is None else int(r["explained"]), r["codes"], r["at"]))
-                stats["side_written"] += c.rowcount
+        stats["side_written"] = side_write(con, side_rows)
         _prune(con, now)
     except (sqlite3.Error, ValueError, KeyError, TypeError) as e:
         stats["error"] = f"{type(e).__name__}: {str(e)[:120]}"
@@ -345,9 +399,10 @@ def _prune(con, now):
 
 
 def fit_blocks(blocks, limit=BLOCK_BYTES):
-    """Bound the research.json line_usual map: moved lines first, then the rest, until the byte budget is used."""
+    """Bound the research.json line_usual map: MOVED lines only (an unmoved line shows nothing on the card), until the byte
+    budget is used."""
     out, used = {}, 0
-    for k in sorted(blocks, key=lambda k: (blocks[k].get("dir") is None, k)):
+    for k in sorted(k for k in blocks if blocks[k].get("dir")):
         size = len(json.dumps(k)) + 2 + len(json.dumps(blocks[k], separators=(",", ":")))
         if used + size > limit:
             continue
@@ -365,7 +420,7 @@ def summary(directory, sport, limit=LATEST_UNEXPLAINED):
         return {"sport": sport, "rows": 0, "note": "not written yet"}
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)
     try:
-        last = "id IN (SELECT MAX(id) FROM side WHERE sport = ? GROUP BY key, event, line)"   # a line later explained counts once, explained
+        last = "id IN (SELECT MAX(id) FROM side WHERE sport = ? GROUP BY key, event, line)"   # the latest row per line = what the card shows
         n, moved, unexplained = con.execute(
             f"SELECT COUNT(*), SUM(dir IS NOT NULL), SUM(dir IS NOT NULL AND explained = 0) FROM side WHERE {last}", (sport,)).fetchone()
         closings = con.execute("SELECT COUNT(*), MIN(start), MAX(start) FROM closings").fetchone()

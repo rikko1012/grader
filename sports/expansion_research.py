@@ -512,7 +512,14 @@ def attach(sport, data):
     out = {**data, 'research': research, 'research_at': doc.get('at'), 'results_at': doc.get('results_at')}
     blocks = doc.get('line_usual') or {}
     if blocks and os.environ.get('SCOUT_LINE_USUAL', '1') != '0':                                        # lu-1: absent when empty (flag off): the research=1 bytes stay as before
-        out['research_line_usual'] = {k: v for k, v in blocks.items() if k in relevant}
+        from .expansion_line_usual import is_standard
+        lines = {}                                    # the CURRENT standard line of each key (key() has no variant: demons share it)
+        for o in data['offers']:
+            if is_standard(o) and isinstance(o.get('line'), (int, float)):
+                lines.setdefault(key(o), set()).add(float(o['line']))
+        served = {k: v for k, v in blocks.items() if v.get('dir') and v.get('line') in lines.get(k, ())}
+        if served:                                    # moved lines only, each at the line on the board now
+            out['research_line_usual'] = served
     events = doc.get('events') or {}
     if events:                                        # absent when empty: the research=1 bytes stay as before
         ids = {(v.get('identity') or {}).get('event_id') for v in research.values()}
