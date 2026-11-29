@@ -11,6 +11,17 @@ from .expansion import COMPETITIONS, Feed, _number
 STATS = {'totalShots':'shots', 'shotsOnTarget':'shots_on_target', 'totalGoals':'goals',
          'goalAssists':'assists', 'saves':'saves', 'foulsCommitted':'fouls',
          'foulsSuffered':'fouls_suffered', 'yellowCards':'yellow_cards', 'redCards':'red_cards'}
+APPEARANCE_STAT = 'appearance'      # did-not-play marker rows only (value 0, participation did_not_play); see parse_summary
+
+
+def dnp_void_on():
+    """audit_1128 expsettle (DNP): kill switch SOCCER_DNP_VOID, default on ('0' = origin/main exactly: parse_summary writes
+    no APPEARANCE_STAT marker rows and expansion_forecasts.settle writes no did-not-play void). Platform-rule check
+    2026-11-28: PrizePicks voids a player who 'does not participate in a single second', and certain sports like soccer
+    require players to start - an unused substitute is void on both readings. Void reviews written while it was on stay
+    the latest review of their forecast after a rollback, until a stored row says the player played (settle supersedes)."""
+    import os
+    return os.environ.get('SOCCER_DNP_VOID', '1') != '0'
 
 
 def parse_context(body, match, observed_at):
@@ -89,16 +100,32 @@ def parse_summary(body, competition, source_event_id, observed_at):
         return out
     eid=f"soccer:espn:{competition}:{source_event_id}:{match.get('id')}"
     seen=set()
+    dnp=dnp_void_on()
     for roster in body.get('rosters') or []:
         if str((roster.get('team') or {}).get('id')) not in teams:
             out.rejected.append('roster team is not in match')
             continue
-        for row in roster.get('roster') or []:
+        rows=roster.get('roster') or []
+        # audit_1128 expsettle (DNP): a match-day squad with its real lineup (exactly 11 explicit starters) lists its unused
+        # substitutes as appearances 0, starter False, subbedIn False (verified on ESPN eng.1 401879234: 11 starters /
+        # 5 used subs / 4 unused per team). Only that explicit record is a did-not-play fact; a player missing from the
+        # squad is never one. Stored under its own stat key (APPEARANCE_STAT), never on a real stat, so no history or
+        # projection reader sees it; settlement uses it to void the pick the apps void (kill switch: dnp_void_on).
+        # A substitute who came on (subbedIn True, appearances 1) is NOT voided here: the platform rule says certain sports
+        # like soccer require players to START, so a used sub may also be void on the apps - owner decision, not implemented.
+        lineup=sum(1 for r in rows if r.get('starter') is True)==11
+        for row in rows:
             athlete=row.get('athlete') or {}
             pid=athlete.get('id')
             if not pid or pid in seen:
                 continue
             values={s.get('name'):_number(s.get('value')) for s in row.get('stats') or []}
+            if (lineup and dnp and values.get('appearances')==0 and row.get('starter') is False and row.get('subbedIn') is False
+                    and 'appearances' in values):
+                seen.add(pid)
+                out.records.append(StatObservation(eid,'soccer',f'soccer:player:espn:{pid}','player',scope,overtime,
+                    APPEARANCE_STAT,'count',0.0,'did_not_play','espn',str(source_event_id),True,observed_at,observed_at))
+                continue
             if values.get('appearances')!=1:
                 continue
             seen.add(pid)

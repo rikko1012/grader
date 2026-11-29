@@ -46,6 +46,21 @@ def _eligible(offer, sport, now):
         return False
 
 
+# sports/expansion_stats.UNSETTLED (this process never imports sports modules; a test pins the two equal): component models
+# with no stored result to settle from - Goalie Fantasy Score, Tennis Fantasy Score, first-half goals, and 2nd Set Total
+# Games unless TENNIS_SET2_SETTLE=1 (default off: PrizePicks publishes no tennis rule - owner decision). The variable is
+# read here AND by the sports service (expansion_stats.set2_settle_on): set it on both together.
+UNSETTLED_COMPONENTS = frozenset({'fantasy_goalie', 'fantasy_tennis', 'first_half_goals', 'set2_games'})
+
+
+def _unsettled_components():
+    import os
+    if os.environ.get('TENNIS_SET2_SETTLE', '0') == '1':
+        return UNSETTLED_COMPONENTS - {'set2_games'}
+    return UNSETTLED_COMPONENTS
+# No soccer collector stores first-half / second-half box scores, so a count line settled at that period has no review.
+UNSETTLED_SOCCER_SCOPES = frozenset({'first_half', 'second_half'})
+
 PUBLICATION_FRESH_S = 86400      # a forecasts.json publication older than this is not read (the publisher stopped)
 
 
@@ -155,7 +170,11 @@ def _record(o, research, forecast=None):
         # owner 2026-11-26: a line with a saved forecast can go on a slip (recheck, track and settle: check_leg / settle below);
         # research_only stays for the history notes the card shows. Not a line whose book total may include extra time: its review
         # can fall back to the 90-minute value (expansion_forecasts settle_scopes), which is not what the app settles.
-        record['slip_ok'] = f.get('settlement_scope') != 'regulation_plus_extra_time'
+        # audit_1128 expsettle: nor a stat whose review can never be written (sports/expansion_stats.UNSETTLED): its leg
+        # would pend for ever and hold the whole slip open.
+        record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
+                             f.get('component_model') not in _unsettled_components() and
+                             not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))
     return record
 
 
@@ -333,7 +352,10 @@ def check_leg(srv, leg, sport, now):
     if not f or sc.get('read_rev') in (None, 'history-only') or now_p is None:
         problems.append(_pr(2, 'no_forecast', 'No saved forecast for this line, so it cannot be tracked.'))
     elif not r.get('slip_ok'):
-        problems.append(_pr(1, 'not_gradable', 'Extra time may count on this line, so Grader cannot settle it like the app.'))
+        problems.append(_pr(1, 'not_gradable', 'Grader does not settle this stat on slips.'
+                            if (f.get('component_model') in _unsettled_components() or
+                                (r['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES)) else
+                            'Extra time may count on this line, so Grader cannot settle it like the app.'))
     else:
         shown_p = leg.get('shown_p')
         if leg.get('read_rev') != sc['read_rev'] or shown_p is None or abs(shown_p - now_p) > DISPLAY_MAX_GAP:

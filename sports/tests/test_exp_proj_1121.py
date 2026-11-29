@@ -17,7 +17,7 @@ from sports.tests.test_expansion_stats_1120 import facts_with
 
 @pytest.fixture(autouse=True)
 def _flags(monkeypatch):
-    for k in ('SOCCER_FM_ZERO_FILL', 'SOCCER_SA_INPUTS', 'TENNIS_THIN_LEAN_CAP', 'TENNIS_POP_SHRINK', 'SOCCER_GA_PRIOR',
+    for k in ('SOCCER_FM_ZERO_FILL', 'SOCCER_FM_ZERO_SETTLE', 'SOCCER_SA_INPUTS', 'TENNIS_THIN_LEAN_CAP', 'TENNIS_POP_SHRINK', 'SOCCER_GA_PRIOR',
               'TENNIS_UD_CHANCE_LETTER'):
         monkeypatch.delenv(k, raising=False)
 
@@ -85,7 +85,7 @@ def test_zero_filled_games_feed_the_count_model_as_fotmob_inputs():
 
 
 def test_settle_end_to_end_zero_review(tmp_path, monkeypatch):
-    """settle() writes a 0 review for an omitted crosses field only with the flag (forecasts.db + a stored FotMob
+    """settle() writes a 0 review for an omitted crosses field only with a flag (forecasts.db + a stored FotMob
     minutes row of the event)."""
     from sports import expansion_board as boards
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
@@ -102,11 +102,12 @@ def test_settle_end_to_end_zero_review(tmp_path, monkeypatch):
         c.execute('INSERT INTO forecasts VALUES (?,?,?,?,?,?)', ('f1', 'k', 'eng.1', eid, '2026-11-18T15:00:00Z',
                                                                 json.dumps(f)))
         c.commit()
+    monkeypatch.setenv('SOCCER_FM_ZERO_SETTLE', '0')      # audit_1128: settlement zero-fill is on by default (own switch)
     assert model.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 0
     with closing(model.connect('soccer')) as c:
         c.execute('DELETE FROM checked')
         c.commit()
-    monkeypatch.setenv('SOCCER_FM_ZERO_FILL', '1')
+    monkeypatch.setenv('SOCCER_FM_ZERO_FILL', '1')        # the history flag still turns it on too
     assert model.settle('soccer', now='2026-11-19T00:00:01Z')['added'] == 1
     with closing(model.connect('soccer')) as c:
         r = json.loads(c.execute('SELECT payload FROM reviews').fetchone()[0])

@@ -612,8 +612,36 @@ def summary_due(match, recent, now):
         if checked and match.get('status') == 'final' and (
                 not match.get('start') or (now - parse_utc(match['start'])).total_seconds() > 48 * 3600):
             return False
+    if checked and match.get('status') == 'final' and _read_before_final(match, now) and summary_final_reread_on():
+        return True
     return (not checked or (now - parse_utc(checked)).total_seconds() >=
             (86400 if match.get('status') == 'final' else 21600))
+
+
+# audit_1128 expsettle (late results): every catalog fixture is summary-due, so a match is often read before or during play
+# (no stats yet: parse_summary rejects it) and its final then waited for the 6 h / 24 h re-read interval - results reached
+# history and settlement ~22 h after kickoff (p50 of 6,336 reviews). A final whose stored summary was read while the match
+# was not final is due again at once and goes to the front of its queue (the 30-minute attempt guard still applies).
+# DEFAULT OFF (SOCCER_SUMMARY_FINAL_REREAD=1 turns it on): results reach player history sooner, so a forecast first issued
+# inside that window could read one more game - by the audit rule that can move a projection, so it waits for the owner.
+EARLY_READ_S = 3 * 3600          # legacy catalog rows (no summary_status): read less than this after kickoff = before final
+EARLY_LEGACY_DAYS = 3            # ... and only fixtures of the last 3 days (no re-read burst of old finals on deploy)
+
+
+def summary_final_reread_on():
+    return os.environ.get('SOCCER_SUMMARY_FINAL_REREAD', '0') == '1'
+
+
+def _read_before_final(match, now):
+    status = match.get('summary_status')
+    if status is not None:
+        return status != 'final'
+    try:
+        start, checked = parse_utc(match['start']), parse_utc(match['summary_checked_at'])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return ((checked - start).total_seconds() < EARLY_READ_S and
+            (now - start).total_seconds() < EARLY_LEGACY_DAYS * 86400)
 
 
 def summary_queue(pending, offered_teams, base_slots=6, new_slots=2, deficit_slots=0):
@@ -621,8 +649,13 @@ def summary_queue(pending, offered_teams, base_slots=6, new_slots=2, deficit_slo
     more for the newer competitions, so they never take a slot from a graded league.
     deficit_slots (sg-scope): up to that many MORE newer-competition summaries, only never-read finals of a team with
     an offered fixture (the history an offered line still lacks); each is read once (summary_due's 48 h rule)."""
+    reread = summary_final_reread_on()
+
     def key(m):
-        return (bool(m.get('summary_checked_at')), not any(p['id'] in offered_teams for p in m['participants']),
+        checked = bool(m.get('summary_checked_at'))
+        if reread and checked and m.get('status') == 'final' and _read_before_final(m, datetime.now(timezone.utc)):
+            checked = False                     # a final first read before it ended: as urgent as a never-read one
+        return (checked, not any(p['id'] in offered_teams for p in m['participants']),
                 m.get('status') != 'final', m.get('summary_checked_at') or '',
                 -parse_utc(m['start']).timestamp() if m.get('start') else 0, m['event_id'])
     base = sorted((m for m in pending if m['competition'] in BASE_COMPETITIONS), key=key)
@@ -981,6 +1014,7 @@ def collect(sport, max_requests=16, max_seconds=150):
                         records.records.extend(parse_context(summary,match,now_utc()).records)
                         if persist(records, actual):    # declined at the budget: still unchecked, read again later
                             match['summary_checked_at'] = now_utc()
+                            match['summary_status'] = match.get('status')   # read before final -> re-read at final
                     except (net.HttpError, ValueError, OSError) as e:
                         match['summary_attempt_at'] = now_utc()
                         counts['errors'].append(type(e).__name__)
@@ -1311,6 +1345,17 @@ FM_ZERO_STATS = frozenset({'crosses', 'attempted_dribbles'})
 
 def fm_zero_fill_on():
     return os.environ.get('SOCCER_FM_ZERO_FILL', '0') == '1'
+
+
+def fm_zero_settle_on():
+    """audit_1128 expsettle: settlement (expansion_forecasts.settle) may read an omitted FotMob crosses / dribbles field as a
+    0, independently of the history fill above (which moves projections and stays behind SOCCER_FM_ZERO_FILL).
+    DEFAULT OFF (SOCCER_FM_ZERO_SETTLE=1 enables; unset / anything else = the origin/main rule, which is fm_zero_fill_on()).
+    Platform-rule check 2026-11-28: no published PrizePicks / Underdog rule settles a stat FotMob omits at 0, and this
+    path does not check starter status (a FotMob minutes row is all it reads) - by the owner rules a missing stat is not
+    automatically zero. Settlement only - no projection, chance, side, letter or stake reads it. When enabled, the new 0
+    reviews DO feed expansion_settle.record bands and therefore soccer Auto-build ranked_chance (slip ranking moves)."""
+    return fm_zero_fill_on() or os.environ.get('SOCCER_FM_ZERO_SETTLE', '0') == '1'
 
 
 def zero_fill(games, minutes, limit=20):

@@ -13,6 +13,7 @@ each read is a keyed lookup or one scan joined here (review 2026-11-27: a groupe
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import threading
@@ -26,6 +27,22 @@ _ID = re.compile(r"^[A-Za-z0-9:_-]{1,128}$")
 BANDS = ((0.50, 0.55, "50-55%"), (0.55, 0.60, "55-60%"), (0.60, 0.65, "60-65%"), (0.65, 1.0001, "65%+"))   # slip_quality.SPORT_BANDS
 NO_LETTER = (None, "Lean")
 RECORD_TTL = 600
+# audit_1128 expsettle (record): publish() letters every board row, but members only see PrizePicks standard / Underdog
+# balanced lines (workspace_expansion._eligible). A PrizePicks demon / goblin forecast (its payout is not published:
+# letter_basis 'chance_payout_unknown') is never a member leg, yet as the newest forecast of a prop it displaced the
+# standard line's forecast in these bands (export 1127: 35 of 635 lettered reviewed rows; every one of the 5,956
+# chance_payout_unknown rows in that export is PrizePicks, and the filter is limited to PrizePicks). Underdog alternates carry a
+# published multiplier and no variant in the forecast, so they cannot be told apart here (see the audit notes).
+# Default OFF (owner preview first): these bands feed the member expansion record and Auto-build ranked_chance, so the
+# filter changes slip ranking. SOCCER_TENNIS_RECORD_VISIBLE=1 enables it; unset / anything else = the old population.
+# Before/after on the 1127 export: scripts/replay_record_visible_1128.py.
+MEMBER_HIDDEN_BASIS = frozenset({"chance_payout_unknown"})
+
+
+def record_visible_only_on():
+    return os.environ.get("SOCCER_TENNIS_RECORD_VISIBLE", "0") == "1"
+
+
 _RECORD = {}
 _RECORD_BUSY = set()
 _RECORD_LOCK = threading.Lock()
@@ -94,8 +111,11 @@ def record(sport):
         for f in c.execute("SELECT id, json_extract(payload, '$.grade') AS grade, json_extract(payload, '$.p_side') AS p, "
                            "json_extract(payload, '$.side') AS side, json_extract(payload, '$.made_at') AS made, "
                            "json_extract(payload, '$.identity.event_id') AS ev, json_extract(payload, '$.identity.player_id') AS pl, "
-                           "json_extract(payload, '$.stat') AS stat, json_extract(payload, '$.scope') AS scope FROM forecasts"):
-            if f["id"] not in outcome:
+                           "json_extract(payload, '$.stat') AS stat, json_extract(payload, '$.scope') AS scope, "
+                           "json_extract(payload, '$.letter_basis') AS basis, json_extract(payload, '$.platform') AS platform "
+                           "FROM forecasts"):
+            if f["id"] not in outcome or (f["basis"] in MEMBER_HIDDEN_BASIS and f["platform"] == "prizepicks"
+                                          and record_visible_only_on()):
                 continue
             k = (f["ev"], f["pl"], f["stat"], f["scope"])
             if k not in last or (f["made"] or "") >= (last[k]["made"] or ""):
