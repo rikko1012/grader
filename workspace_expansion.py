@@ -192,7 +192,7 @@ def _record(o, research, forecast=None):
     return record
 
 
-def _line_usual(o, blocks):
+def _line_usual(o, blocks, forecast=None):
     """lu-1: the sports worker's "line vs usual" block for this exact standard line (sports/expansion_line_usual.py), or None.
     Only for the line it was computed at (a line that moved since the research run gets none) and while SCOUT_LINE_USUAL is
     not "0". Display only: nothing on the record, the side, the chance or the stake reads it."""
@@ -201,6 +201,8 @@ def _line_usual(o, blocks):
     b = blocks.get(_key(o))
     if not isinstance(b, dict) or b.get('version') != 'lu-1' or b.get('line') != o.get('line'):
         return None
+    if 'forecast_id' in b and b['forecast_id'] != (forecast or {}).get('id'):
+        return None             # lu-2: reasons stay beside the exact forecast revision they were logged with (else none)
     return b
 
 
@@ -228,7 +230,7 @@ def _build(srv, sport):
         k = (o['platform'], r['offer']['offer_id'])
         index[k] = {'rec': r, 'research': research, 'offer': o, 'forecast': forecast,
                     'events': (doc.get('research_events') or {}).get(research['identity'].get('event_id')) or []}
-        lu = _line_usual(o, doc.get('research_line_usual'))
+        lu = _line_usual(o, doc.get('research_line_usual'), forecast)
         if lu:
             index[k]['lu'] = lu
         pk = (r['event']['id'], r['player']['key'], r['market']['stat'], r['market']['period'])

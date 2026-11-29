@@ -254,11 +254,13 @@ def _scope_order(rec):
     return {"maps13": 0, "maps12": 1, "map1": 2}.get(((rec or {}).get("market") or {}).get("period"), 3)
 
 
-def _line_usual(b, member_row):
+def _line_usual(b, member_row, fid=None):
     """lu-1: the LoL worker's "line vs usual" block (lol/center/line_usual_store.py, on its board.json row) for this exact line,
     or None. SCOUT_LINE_USUAL=0, another version, or a line that moved since the worker's cycle: None. Display only."""
     if not isinstance(b, dict) or os.environ.get("SCOUT_LINE_USUAL", "1") == "0" or b.get("version") != "lu-1":
         return None
+    if "forecast_id" in b and b["forecast_id"] != fid:
+        return None             # lu-2: reasons stay beside the exact forecast revision they were logged with (else none)
     try:
         return b if float(member_row.get("line")) == float(b.get("line")) else None
     except (TypeError, ValueError):
@@ -314,7 +316,7 @@ def _build(srv):
               "nb": r.get("nb"), "lam": x.get("projection"),     # the saved NB (server side only): another book's line is read from it
               # "Behind the grade" (card_grade_inputs.py, server side only - never in the board body): the saved forecast's own inputs
               "gi": r.get("gi") or {}, "lean": str(x.get("grade") or "").startswith("Lean")}
-        lu = _line_usual(r.get("lu"), x)
+        lu = _line_usual(r.get("lu"), x, r.get("fid"))
         if lu:
             ix["lu"] = lu                      # lu-1 card block, server side only (never in the board body)
         if rec["scout"].get("hold"):

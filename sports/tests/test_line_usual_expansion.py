@@ -166,8 +166,11 @@ def test_admin_route_is_admin_only_and_bounded(tmp_path, monkeypatch):
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
     history(tmp_path / 'tennis')
     code, body = X.http_admin(type('R', (), {'query': {'sport': 'tennis'}})())
-    assert code == 200 and body['sports']['tennis']['closings']['rows'] == 4
+    assert code == 200 and body['sports']['tennis']['summary']['closings']['rows'] == 4
     assert X.http_admin(type('R', (), {'query': {'sport': 'nba'}})())[0] == 404
+    # lu-2: the route serves the report the worker pass saved - it never opens the store on a request
+    monkeypatch.setattr(X.sqlite3, 'connect', lambda *a, **k: (_ for _ in ()).throw(AssertionError('store opened on a request')))
+    assert X.http_admin(type('R', (), {'query': {'sport': 'tennis'}})())[1] == body
 
 
 def test_the_hedge_list_is_card_grade_inputs_word_for_word():

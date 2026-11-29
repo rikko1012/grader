@@ -491,7 +491,7 @@ def _line_usual(sport, offers, players, doc):
         if sport == 'tennis':
             from .expansion_tennis import load_contexts
             contexts = load_contexts(boards.root(sport))
-        blocks, stats = xlu.annotate(sport, offers, players, key, boards.root(sport), contexts)
+        blocks, stats = xlu.annotate(sport, offers, players, key, boards.root(sport), contexts, forecasts=_published(sport))
         if blocks:
             room = READ_LIMIT - 1000 - len(json.dumps(doc, separators=(',', ':'))) - len('"line_usual":{},')
             fitted = xlu.fit_blocks(blocks, min(xlu.BLOCK_BYTES, room))     # never pushes players or events out
@@ -501,6 +501,19 @@ def _line_usual(sport, offers, players, doc):
         return stats
     except Exception as e:            # noqa: BLE001 - lu-1 never blocks the research file
         return {'error': f'{type(e).__name__}: {str(e)[:120]}'}
+
+
+def _published(sport):
+    """lu-2: the published forecasts.json map (offer key -> the forecast revision on the board), read once per research pass
+    with expansion_forecasts.attach's own size rule; {} when absent or unreadable (the side rows then name no forecast)."""
+    path = boards.root(sport) / 'forecasts.json'
+    try:
+        if path.stat().st_size > 4_000_000:
+            return {}
+        doc = json.loads(path.read_text(encoding='utf-8'))
+        return doc['forecasts'] if doc.get('sport') == sport and isinstance(doc.get('forecasts'), dict) else {}
+    except (OSError, ValueError, KeyError, AttributeError):
+        return {}
 
 
 def attach(sport, data):
