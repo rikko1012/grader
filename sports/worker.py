@@ -631,12 +631,15 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
         for k in ("inserted", "duplicate", "revision"):
             out["observations"][k] = out["observations"].get(k, 0) + res[k]
         if e.status == "final":
-            obs = {}
-            if any(r.get("entered") for rows in (summ.get("players") or {}).values() for r in rows):
-                b = adapters.espn_box(summ, lg, e.event_id, observed_at, settle=True)   # a 0-minute appearance played
+            obs, obs_entered = {}, None
             for r in b.records:
                 if r.KIND == "stat":
                     obs.setdefault(r.participant_id, {})[r.stat] = r
+            if any(r.get("entered") for rows in (summ.get("players") or {}).values() for r in rows):
+                obs_entered = {}                        # a 0-minute appearance played (settlement.ENTERED_PLAYS)
+                for r in adapters.espn_box(summ, lg, e.event_id, observed_at, settle=True).records:
+                    if r.KIND == "stat":
+                        obs_entered.setdefault(r.participant_id, {})[r.stat] = r
             if not obs:                                 # completed but no box score yet / a partial ESPN answer: a
                 out["empty_box"] += 1                   # transient gap - settle on a later read, never 'unresolved'
                 out["events"] += 1                      # for every player (and the game is not marked done)
@@ -652,7 +655,8 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
                 if c is not None and c[0] != rid and c[1] is not None and c[1] != e.event_id:
                     out["moved"] = out.get("moved", 0) + 1     # its current revision is another game's offer: that
                     continue                                    # game settles it (its old revision never does)
-                sts += settlement.settle_offer(o, obs.get(o.player_id, {}), e, observed_at)
+                ob = obs_entered if (obs_entered is not None and o.platform in settlement.ENTERED_PLAYS) else obs
+                sts += settlement.settle_offer(o, ob.get(o.player_id, {}), e, observed_at)
             c = settlement.record(con, sts)
             for k, v in c.items():
                 out["settlements"][k] = out["settlements"].get(k, 0) + v

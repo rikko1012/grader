@@ -127,12 +127,13 @@ def test_settle_league_grades_a_zero_minute_appearance(monkeypatch):
     with store.opened() as con:
         store.put(con, h.event(eid="nba:espn:1", start="2026-10-23T23:00:00Z"))
         store.put(con, h.offer(oid="pp:joe", player_id=pid, stat="rebounds", line=0.5))
+        store.put(con, h.offer(oid="ud:joe", platform="underdog", player_id=pid, stat="rebounds", line=0.5))
         worker.settle_league(con, "nba", now="2026-10-24T06:00:00Z")
-        sts = _settled(con, "pp:joe")
-        stored = {r.participation for _, r in store.stats(con, event_id="nba:espn:1")} \
-            if hasattr(store, "stats") else None
-    assert {(s.side, s.status) for s in sts} == {("over", "win"), ("under", "loss")}
-    assert stored in (None, {"did_not_play"})
+        sts, ud = _settled(con, "pp:joe"), _settled(con, "ud:joe")
+        stored = {store._rec(r).participation for r in con.execute("SELECT * FROM records WHERE kind='stat'")}
+    assert {(s.side, s.status) for s in sts} == {("over", "win"), ("under", "loss")}   # PrizePicks: any second counts
+    assert {(s.side, s.status) for s in ud} == {("over", "void"), ("under", "void")}   # Underdog wording not on file
+    assert stored == {"did_not_play"}                   # what the store keeps for history / board readers: unchanged
 
 
 # ---------------------------------------------------------------- gradecheck: distinct props behind the A9 n

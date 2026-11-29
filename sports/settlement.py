@@ -25,6 +25,12 @@ from .contracts import Settlement
 SETTLE_RULES = {"prizepicks": "pp-dnp-void/tie-void (help 2026-10-19)",
                 "underdog": "ud-dnp-void/tie-void (help 10982402)",
                 "kalshi": "kalshi-dnp-fair-price; postponed >48h fair price"}
+# audit 2026-11-28: platforms whose PUBLISHED rule makes any appearance count, so a basketball player who entered with 0
+# printed ESPN minutes (espn.parse_summary 'entered') is graded, not voided. PrizePicks dnps-reboots-and-ties (read
+# 2026-10-23, research/cs2_accuracy_2y/PLATFORM_RULES.md P2): "If a player in your lineup does not participate in a
+# single second/snap for any reason, they will be DNPd". Kalshi: an inactive player or one who NEVER ENTERS settles to a
+# fair price (above). Underdog's NBA participation wording is not on file -> its 0-minute rows keep today's void.
+ENTERED_PLAYS = ("prizepicks", "kalshi")
 FAMILY = {"nba": "basketball", "wnba": "basketball", "cbb": "basketball", "nfl": "football", "cfb": "football"}
 
 
