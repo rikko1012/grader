@@ -64,6 +64,19 @@
   120 / disappears 54.
 - **Owner decides** whether either flag goes on.
 
+## Sports model-input fixes held behind default-OFF flags (audit 2026-11-28, branch claude/audit1128-sportsmodel; NOT switched on; artifacts unchanged)
+
+- **SPORTS_FIX_POS_ORDER=1:** the upcoming row's position = the player's most recent listing (games.start_utc, game_id)
+  in both leagues (forward.upcoming_positions). Off = the query without ORDER BY (rowid order; nfl_build re-inserts the
+  season's zero-participation snap rows after its stat rows). Packaged history: NBA 0 / 863 players change, NFL 3 / 3,555
+  raw changes, 0 after the FB -> RB mapping, so no forecast moves on it; the live history needs
+  `python scripts/replay_audit1128_sportsmodel.py --history <SPORTS_DATA_DIR>/model/fwd/history.db` (read-only).
+- **SPORTS_FIX_CRAWL_RETRY=1:** an NBA crawl item that used up its 4 attempts is retried once every 24 h instead of never
+  (datasets.nba_crawl), so an ESPN outage across a few forward runs cannot drop a game / day from the model history for
+  good. Off = unchanged. Today: 4 exhausted items, all ESPN 404s from the 2026-10-23 package build (prod run record
+  pending = 4, none newer), so nothing moves until a transient failure happens.
+- **Owner decides** whether either flag goes on.
+
 ## sn-1 — NFL snap-trend challenger, shadow only (branch claude/nfl-two-way-position, 2026-11-05; NOT deployed; sm-1 NFL artifact unchanged: `cc56aeb8b88c31d8`; no grade change)
 
 - **What:** sm-1's frozen rec / rec_yds configuration plus `nfl.snap_trend` (L3 snap share - EW snap share). It is refit

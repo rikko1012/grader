@@ -140,6 +140,33 @@ def _current_team(con, league):
     return out
 
 
+def fix_pos_order_on():
+    """SPORTS_FIX_POS_ORDER=1 (audit 2026-11-28, default OFF - it can change an upcoming row's position, so it moves
+    inputs; owner decides): the upcoming row's position is the player's MOST RECENT listing (games.start_utc, then
+    game_id) in both leagues. Off: the original query without ORDER BY - SQLite returns nfl_pg / nba_pg in rowid order,
+    and nfl_build re-inserts the season's zero-participation snap rows AFTER its stat rows, so an older listing can be
+    the last one returned."""
+    return os.environ.get("SPORTS_FIX_POS_ORDER", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def upcoming_positions(hcon, league):
+    """{ds-1 player id: raw position} for the upcoming rows (last row returned wins)."""
+    pos = {}
+    tbl = "nba_pg" if league == "nba" else "nfl_pg"
+    # SCOUT_NFL_TWO_WAY on (sanity 2026-11-05): most recent listing wins - the old query has no ORDER BY, so a player
+    # listed under two positions (FB/TE, RB/FB, ...) gets whichever row SQLite returns last; nfl_frame then replaces it
+    # with the most frequent mapped position over the player's last NFL_RECENT_POS rows. Off: unchanged.
+    # SPORTS_FIX_POS_ORDER on: the same most-recent ordering for both leagues, without the two-way position rule.
+    sql = f"SELECT player_id, position FROM {tbl} WHERE position IS NOT NULL AND position != ''"
+    if (league == "nfl" and featurize.nfl_two_way_on()) or fix_pos_order_on():
+        sql = (f"SELECT p.player_id, p.position FROM {tbl} p LEFT JOIN games g ON g.league = '{league}' AND "
+               "g.game_id = p.game_id WHERE p.position IS NOT NULL AND p.position != '' "
+               "ORDER BY COALESCE(g.start_utc, ''), p.game_id")
+    for r in hcon.execute(sql):
+        pos[r["player_id"]] = r["position"]
+    return pos
+
+
 def upcoming_rows(scon, hcon, league, now):
     """(event, player) pairs of gradable target offers whose event has not started -> ds-1-shaped upcoming rows.
     -> (rows, {(event_id, player_id): ds1 player id}, skipped reasons)."""
@@ -153,18 +180,7 @@ def upcoming_rows(scon, hcon, league, now):
             nfl_games[f"nfl:espn:{r['espn_id']}"] = dict(r)
         for r in hcon.execute("SELECT gsis_id, espn_id FROM nfl_ids WHERE espn_id IS NOT NULL AND espn_id != ''"):
             gsis.setdefault(str(r["espn_id"]), []).append(r["gsis_id"])
-    pos = {}
-    tbl = "nba_pg" if league == "nba" else "nfl_pg"
-    # SCOUT_NFL_TWO_WAY on (sanity 2026-11-05): most recent listing wins - the old query has no ORDER BY, so a player
-    # listed under two positions (FB/TE, RB/FB, ...) gets whichever row SQLite returns last; nfl_frame then replaces it
-    # with the most frequent mapped position over the player's last NFL_RECENT_POS rows. Off: unchanged.
-    sql = f"SELECT player_id, position FROM {tbl} WHERE position IS NOT NULL AND position != ''"
-    if league == "nfl" and featurize.nfl_two_way_on():
-        sql = (f"SELECT p.player_id, p.position FROM {tbl} p LEFT JOIN games g ON g.league = 'nfl' AND "
-               "g.game_id = p.game_id WHERE p.position IS NOT NULL AND p.position != '' "
-               "ORDER BY COALESCE(g.start_utc, ''), p.game_id")
-    for r in hcon.execute(sql):
-        pos[r["player_id"]] = r["position"]
+    pos = upcoming_positions(hcon, league)
     rows, idmap, skipped = {}, {}, {}
     # Historical offers cannot create an upcoming player row. Read the current
     # revision for upcoming events, without a history-size-dependent row cap.
