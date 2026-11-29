@@ -122,7 +122,7 @@ def fit_n3(train, is_b2b):
     return lambda u: sig(logit(base(u)) + (par.get(u['stat'], 0.0) if u['b2b'] else 0.0))
 
 def cside(u, p):
-    if u['only']: return u['only']
+    if u['only']: return u['bside']          # registered rule: one-sided line -> candidate side = baseline side
     if p == 0.5: return u['bside']
     return 'over' if p > 0.5 else 'under'
 
@@ -242,6 +242,7 @@ def main():
             prim = [u for u in U if not u['rhm']] if s == 'nba' else U
             dev = [w for w in weeks[1:] if w < HOLDOUT]
             cands = {'L1': fit_l1, 'L2': fit_l2}
+            ident = compare(walk(prim, lambda tr: (lambda u: u['pc']), dev))
             if s == 'nba':
                 isb = nba_b2b_flags()
                 for u in U: u['b2b'] = isb(u['r'].get('team'), u['start'])
@@ -261,17 +262,17 @@ def main():
                         hm = compare(walk(prim, cands[n], [HOLDOUT]))
                     hm['holdout_gate'] = 'pass' if hm.get('n') and hm['delta'] >= 0.005 and hm['p_one_sided'] < 0.10 else 'fail'
                     M[n]['holdout'] = hm
-            R['dev'] = M; R['dev_weeks'] = dev
+            R['dev'] = M; R['dev_weeks'] = dev; R['identity_dev'] = ident
             if s == 'nba':
                 sec = [u for u in U if u['rhm']]
                 R['revision_history_missing_rows'] = {n: compare(walk(sec, fn, dev)) for n, fn in {'L1': fit_l1, 'L2': fit_l2}.items()}
                 R['b2b_units'] = sum(1 for u in prim if u['b2b'] and u['out'] in ('over', 'under'))
         elif s in ('soccer', 'tennis'):
-            R['descriptive_W47_to_W48'] = {n: compare(walk(U, fn, [HOLDOUT])) for n, fn in {'L1': fit_l1, 'L2': fit_l2}.items()}
+            R['descriptive_W47_to_W48'] = {n: compare(walk(U, fn, [HOLDOUT])) for n, fn in {'L1': fit_l1, 'L2': fit_l2, 'identity': lambda tr: (lambda u: u['pc'])}.items()}
         elif s == 'lol':
             f1 = [u for u in U if u['r'].get('model_version') == 'lol-1f']
             dev = [w for w in sorted({u['week'] for u in f1})][1:]
-            R['descriptive_lol1f'] = {n: compare(walk(f1, fn, dev)) for n, fn in {'L1': fit_l1, 'L2': fit_l2}.items()}
+            R['descriptive_lol1f'] = {n: compare(walk(f1, fn, dev)) for n, fn in {'L1': fit_l1, 'L2': fit_l2, 'identity': lambda tr: (lambda u: u['pc'])}.items()}
             R['lpf1_units'] = sum(1 for u in U if u['r'].get('model_version') == 'lpf-1')
         if s in ('cs2', 'lol'): R['decomposition'] = decomp(U, s)
         # baseline description by stat (scored units)

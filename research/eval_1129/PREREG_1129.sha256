@@ -9,3 +9,6 @@ ea576b2fcbd935960e70a05b73a7028df5692b5ec3a4644c7245f1904d0d673c *gates.py
 score.py bugfix (numeric overflow only: clamp sigmoid input to +-30 and Newton steps to +-1; method unchanged):
 e8a622490d035d9f87e18062b1707d14488a61533a9e39720f348170ca34102a *score.py
 2026-11-29T11:32:54Z
+score.py post-look bugfix (disclosed): cside returned the offered side on one-sided lines instead of the registered baseline side; identity arm added as a diagnostic. Gates unchanged:
+0d1a359ede58d52b5bbd9bdf36e56c7929f68ab9f0526ad536e560c7907145ab *score.py
+2026-11-29T11:40:23Z
