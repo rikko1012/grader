@@ -406,9 +406,17 @@ def _publish(sport, budget_s=20, results_at=None):
                 if deep:
                     want = entry['context'].get('best_of') or (entry.get('format_rule') or {}).get('best_of')
                     keep = ('event_id', 'date', 'value', 'source', 'known_at', 'best_of', 'surface')
-                    room = history.HISTORY_EXTRA - sum(g.get('best_of') == want for g in entry['games'])
-                    extra = [{**{k: g[k] for k in keep if k in g}, 'deep': True} for g in extra
-                             if want in (3, 5) and g.get('best_of') == want][:max(0, room)]
+                    if want in (3, 5):
+                        # count what fit() will keep (same filters: source/stat inputs, value, best-of, surface)
+                        from .expansion_forecasts import history_input_kept, tennis_full_support
+                        ctx = {**entry['context'], 'best_of': want}
+                        support = tennis_full_support(offer['stat'], want)
+                        kept = lambda g: history_input_kept(g, identity, sport, offer['stat'], 'full_game', ctx, support)
+                        room = history.HISTORY_EXTRA - sum(map(kept, entry['games']))
+                        extra = [{**{k: g[k] for k in keep if k in g}, 'deep': True} for g in extra
+                                 if kept(g)][:max(0, room)]
+                    else:
+                        extra = []
                     if extra:
                         entry['history_extra'] = extra             # forecast input; member pages read 'games' only
                 from contextlib import closing

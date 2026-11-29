@@ -71,8 +71,13 @@ def facts_for(f, deep, catalogs, formats):
         facts['format_rule'] = f['format_rule']
     if deep:
         want = context.get('best_of') or (f.get('format_rule') or {}).get('best_of')
-        room = history.HISTORY_EXTRA - sum(g.get('best_of') == want for g in enriched[:20])
-        extra = [{**g, 'deep': True} for g in enriched[20:] if want in (3, 5) and g.get('best_of') == want][:max(0, room)]
+        extra = []
+        if want in (3, 5):                            # same room rule as expansion_research (fit()'s filters)
+            ctx = {**context, 'best_of': want}
+            support = model.tennis_full_support(f['stat'], want)
+            kept = lambda g: model.history_input_kept(g, ident, 'tennis', f['stat'], 'full_game', ctx, support)
+            room = history.HISTORY_EXTRA - sum(map(kept, enriched[:20]))
+            extra = [{**g, 'deep': True} for g in enriched[20:] if kept(g)][:max(0, room)]
         if extra:
             facts['history_extra'] = extra
     return facts

@@ -225,6 +225,30 @@ def offer_key(o):
     return digest([o[k] for k in ('sport', 'platform', 'offer_id', 'revision')])
 
 
+def tennis_full_support(stat, best_of):
+    """Finite full-match tennis support for a best-of-3/5 line (None: an open count such as aces)."""
+    sets = best_of
+    to_win = (sets+1)//2
+    return {'games_won':list(range(7*to_win+6*(to_win-1)+1)), 'games_played':list(range(6*to_win,13*sets+1)),
+            'sets_won':list(range(to_win+1)), 'sets_played':list(range(to_win,sets+1)),
+            'tie_breakers_played':list(range(sets+1))}.get(stat)
+
+
+def history_input_kept(g, ident, sport, stat, scope, context, support):
+    """fit()'s clock-free input filters (research counts th-depth-1 room with the same rule)."""
+    value = g.get('value')
+    if (ident.get('competition'), g.get('source'), stat) not in FORECAST_INPUTS:
+        return False   # weight 0: research-only source / competition / stat (grade leak guard)
+    if (g['event_id'] == ident['event_id'] or isinstance(value, bool) or
+            not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 or int(value) != value):
+        return False
+    if sport == 'tennis' and scope == 'full_game' and g.get('best_of') != context.get('best_of'):
+        return False
+    if sport == 'tennis' and context.get('surface') and g.get('surface') != context['surface']:
+        return False
+    return support is None or value in support
+
+
 def fit(offer, facts, now):
     """Return a pre-match predictive distribution or an explicit missing input.
 
@@ -289,11 +313,7 @@ def fit(offer, facts, now):
                 context, tennis_rule = {**context, 'best_of': rule['best_of']}, rule
             if context.get('best_of') not in (3, 5):
                 return None, 'match_format_missing'
-            sets = context['best_of']
-            to_win = (sets+1)//2
-            support = {'games_won':list(range(7*to_win+6*(to_win-1)+1)), 'games_played':list(range(6*to_win,13*sets+1)),
-                       'sets_won':list(range(to_win+1)), 'sets_played':list(range(to_win,sets+1)),
-                       'tie_breakers_played':list(range(sets+1))}.get(stat)
+            support = tennis_full_support(stat, context['best_of'])
         else:
             return None, 'stat_or_period_not_modelled'
     else:
@@ -304,26 +324,17 @@ def fit(offer, facts, now):
     seen = set()
     pool = facts.get('games') or []
     depth = sport == 'tennis' and scope == 'full_game' and tennis_history_depth_on()
-    if depth and facts.get('history_extra'):
-        pool = [*pool, *facts['history_extra']]       # th-depth-1: format-matched games past the newest 20
+    if depth:
+        # th-depth-1: format-matched games past the newest 20 (none is fine: the format_index best-ofs still count)
+        pool = [*pool, *(facts.get('history_extra') or [])]
     elif any(g.get('format_index') for g in pool):
         # rollback: research built with the flag on (carried until it is re-read) - such a game's best-of came from
         # formats.json, which the off path never reads: as on main, its format is unknown
         pool = [{**g, 'best_of': None} if g.get('format_index') else g for g in pool]
     for g in sorted(pool, key=lambda x: x['date'], reverse=True):
-        value = g.get('value')
-        if (ident.get('competition'), g.get('source'), stat) not in FORECAST_INPUTS:
-            continue   # weight 0: research-only source / competition / stat (grade leak guard)
-        if (g['event_id'] == ident['event_id'] or g['event_id'] in seen or
-                not g.get('known_at') or parse_utc(g['known_at']) > parse_utc(now) or
-                parse_utc(g['date']) >= parse_utc(now) or isinstance(value, bool) or
-                not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 or int(value) != value):
-            continue
-        if sport == 'tennis' and scope == 'full_game' and g.get('best_of') != context.get('best_of'):
-            continue
-        if sport == 'tennis' and context.get('surface') and g.get('surface') != context['surface']:
-            continue
-        if support is not None and value not in support:
+        if (g['event_id'] in seen or not g.get('known_at') or parse_utc(g['known_at']) > parse_utc(now) or
+                parse_utc(g['date']) >= parse_utc(now) or
+                not history_input_kept(g, ident, sport, stat, scope, context, support)):
             continue
         seen.add(g['event_id'])
         games.append(g)

@@ -107,11 +107,13 @@ def test_depth_never_applies_to_set_lines_or_soccer(monkeypatch):
 
 # ---------------------------------------------------------------- th-depth-1: history reads
 
-def _past(tmp_path, monkeypatch, n=30, catalog_bo3=(5, 15), index=(15, 30)):   # n <= 30
+def _past(tmp_path, monkeypatch, n=30, catalog_bo3=(5, 15), index=(15, 30), surface=None):   # n <= 30
     """n past ATP full-match games_played results (newest = i 0). Catalog: i < 5 a Grand Slam (no best-of rule), 5..14
-    non-major; 15+ pruned from the catalog but kept in formats.json (non-major)."""
+    non-major; 15+ pruned from the catalog but kept in formats.json (non-major). surface: (current, i -> surface)."""
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
     m = {**tennis_match(), 'major': False, 'status': 'scheduled'}
+    if surface:
+        m['surface'] = surface[0]
     pid = m['participants'][0]['id']
     root = tmp_path / 'tennis'
     root.mkdir()
@@ -129,7 +131,8 @@ def _past(tmp_path, monkeypatch, n=30, catalog_bo3=(5, 15), index=(15, 30)):   #
         if i < catalog_bo3[0]:
             catalog[eid] = {'event_id': eid, 'start': start, 'major': True, 'name': 'Slam'}
         elif i < catalog_bo3[1]:
-            catalog[eid] = {'event_id': eid, 'start': start, 'major': False, 'name': 'Tour 500'}
+            catalog[eid] = {'event_id': eid, 'start': start, 'major': False, 'name': 'Tour 500',
+                            **({'surface': surface[1](i)} if surface else {})}
         elif index[0] <= i < index[1]:
             formats[eid] = {'start': start, 'major': False, 'name': 'Tour 250'}
     rows.append(Event(m['event_id'], 'atp', 2026, 'unknown', None, None, m['start'], 'espn', status='scheduled',
@@ -169,6 +172,68 @@ def test_research_end_to_end_sample_before_and_after(tmp_path, monkeypatch):
     on, _ = model.make_forecast(offer, facts, NOW)
     assert on['sample'] == 20 and on['history_depth'] == 'th-depth-1'
     assert all(g['best_of'] == 3 for g in on['inputs'])
+
+
+def test_depth_on_keeps_format_index_best_of_without_history_extra(tmp_path, monkeypatch):
+    # review fix: n=20 -> nothing past the newest 20, so no history_extra; 5 pruned games (i 15..19) carry their
+    # best-of from formats.json. Before: the rollback null-out ran with the flag ON and dropped them (sample 10).
+    path, offer = _past(tmp_path, monkeypatch, n=20, index=(15, 20))
+    research.publish('tennis')
+    main, _ = model.make_forecast(offer, research.saved('tennis')['players'][research.key(offer)], NOW)
+    assert main['sample'] == 10 and 'history_depth' not in main
+    monkeypatch.setenv('TENNIS_HISTORY_DEPTH', '1')
+    research.publish('tennis')
+    built_on = research.saved('tennis')['players'][research.key(offer)]
+    assert 'history_extra' not in built_on and sum(bool(g.get('format_index')) for g in built_on['games']) == 5
+    on, _ = model.make_forecast(offer, built_on, NOW)
+    assert on['sample'] == 15 and on['history_depth'] == 'th-depth-1'
+    assert sum(bool(g.get('format_index')) for g in on['inputs']) == 5
+    monkeypatch.delenv('TENNIS_HISTORY_DEPTH')           # flag off: byte-identical to main
+    off, _ = model.make_forecast(offer, built_on, NOW)
+    assert off == main and json.dumps(off, sort_keys=True) == json.dumps(main, sort_keys=True)
+
+
+def test_depth_room_counts_only_games_fit_keeps(tmp_path, monkeypatch):
+    # review fix: 15 best-of-3 games in the newest 20, but 5 are on another surface (fit drops them). The old room
+    # (20 - 15 = 5) left the sample at 15; counting with fit's filters gives room 10 -> sample 20.
+    clay = lambda i: 'clay' if i < 10 else 'hard'
+    path, offer = _past(tmp_path, monkeypatch, n=30, catalog_bo3=(5, 30), index=(30, 30), surface=('hard', clay))
+    monkeypatch.setenv('TENNIS_HISTORY_DEPTH', '1')
+    research.publish('tennis')
+    facts = research.saved('tennis')['players'][research.key(offer)]
+    assert len(facts['history_extra']) == 10 and all(g['surface'] == 'hard' for g in facts['history_extra'])
+    on, _ = model.make_forecast(offer, facts, NOW)
+    assert on['sample'] == 20 and all(g['surface'] == 'hard' for g in on['inputs'])
+
+
+def test_replay_script_room_matches_research(tmp_path, monkeypatch):
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location(
+        'replay_th_depth_1', Path(__file__).resolve().parents[2] / 'scripts' / 'replay_th_depth_1.py')
+    replay = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(replay)
+    clay = lambda i: 'clay' if i < 10 else 'hard'
+    path, offer = _past(tmp_path, monkeypatch, n=30, catalog_bo3=(5, 30), index=(30, 30), surface=('hard', clay))
+    monkeypatch.setenv('TENNIS_HISTORY_DEPTH', '1')
+    research.publish('tennis')
+    facts = research.saved('tennis')['players'][research.key(offer)]
+    f = {'identity': facts['identity'], 'made_at': NOW, 'start': offer['start'], 'stat': 'games_played',
+         'history_scope': 'full_game', 'context_used': {'best_of': 3, 'surface': 'hard'}}
+    rebuilt = replay.facts_for(f, True, {}, {})
+    assert [g['event_id'] for g in rebuilt['history_extra']] == [g['event_id'] for g in facts['history_extra']]
+
+
+def test_history_input_kept_is_fits_filter():
+    ident = {'competition': 'atp', 'event_id': 'atp:espn:atp:tour:10'}
+    ctx = {'best_of': 3, 'surface': 'hard'}
+    sup = model.tennis_full_support('games_played', 3)
+    g = {'event_id': 'e1', 'value': 20, 'source': 'espn', 'best_of': 3, 'surface': 'hard'}
+    kept = lambda x: model.history_input_kept(x, ident, 'tennis', 'games_played', 'full_game', ctx, sup)
+    assert kept(g)
+    for bad in ({'best_of': 5}, {'surface': 'clay'}, {'value': 99}, {'value': True}, {'value': 20.5},
+                {'event_id': ident['event_id']}, {'source': 'nowhere'}):
+        assert not kept({**g, **bad}), bad
 
 
 # ---------------------------------------------------------------- formats.json
