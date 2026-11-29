@@ -864,7 +864,8 @@ def _line_closings(leagues, con, out, budget_s):
 
 
 LC_KEYS = ("events", "offers", "closings", "idents_read", "pending", "skipped", "stopped", "stopped_event", "compared",
-           "compare_s", "listing_s", "seconds", "compare_error", "error")
+           "compare_s", "listing_s", "seconds", "compare_error", "error",
+           "discovery", "eligibility", "elig_rows", "elig_s")     # lc-3: discovery pages / cursor, el-1 checks
 
 
 def _closings_counters(lc):
