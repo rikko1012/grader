@@ -280,10 +280,12 @@ def refresh_nfl(now_iso, path=None, every_h=None, files=None):
             pre = datasets.nfl_prefetch(con, season) if files is None else "test files"
             res = datasets.nfl_build(con, seasons=(season,), files=files)
             res["files"] = pre
-            con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('nfl_refresh_at', ?)", (now_iso,))
+            if not res.get("kept_previous"):            # sk-1 kept the season (a file missing): retried next run
+                con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('nfl_refresh_at', ?)", (now_iso,))
             con.commit()
             last = con.execute("SELECT MAX(start_utc) FROM games WHERE league='nfl' AND status = 'final'").fetchone()
-            return dict(res, state="ok", season=season, last_nfl_game=last[0] if last else None)
+            return dict(res, state="partial" if res.get("kept_previous") else "ok", season=season,
+                        last_nfl_game=last[0] if last else None)
         finally:
             con.close()
     except Exception as e:                              # noqa: BLE001 - never blocks the forecast
