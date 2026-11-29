@@ -18,7 +18,11 @@ from datetime import date, datetime, timedelta, timezone
 from . import store
 
 REQUIRED = {"player_markets": 300, "series": 60}
-CONTAIN_ROWS_MAX = 2000             # newest settled offered-side legs kept for the server's letter containment check
+CONTAIN_ROWS_MAX = 2000
+PM_VERSION = "pm-1"
+PM_MAIN_LINES = ("standard", "balanced")        # PrizePicks standard / Underdog balanced; goblin and demon are alternates
+PM_RULE = ("One result per series, player, stat and maps: the last pre-match forecast on a line that offered both sides "
+           "(a graded or pushed line before a void one; a book's main line before a goblin or demon line)")             # newest settled offered-side legs kept for the server's letter containment check
 REFIT_EVERY_S = 7 * 86400
 
 
@@ -39,10 +43,12 @@ def dashboard(con):
     units = []
     calendar_rows=[]
     contain_rows = []
+    pm_rows = {}                    # pm-1: one record unit per series / player / stat / maps (see PM_RULE)
     from .forecast import shown, side_offered
     for r in rows:
         r = dict(r)
         sh = shown(r)
+        pm = None
         status[r["st"]] += 1
         # os-1 (owner 2026-11-06): a line that offered one side only is never graded, so it is never in the record. Every
         # record computed from here on leaves it out, the rows settled before included; the saved forecast and its
@@ -52,10 +58,17 @@ def dashboard(con):
             one_sided_status[r["st"]] += 1
         if in_record:
             offered_status[r["st"]] += 1
+            pm = {"st": r["st"], "u": None, "keys": (), "cal": None,
+                  "rank": (r["st"] in ("graded", "push"), (r.get("odds_type") or "standard") in PM_MAIN_LINES,
+                           str(r.get("forecast_at") or ""), r.get("id") or 0)}
+            k = (r.get("sid"), store.canonical_id(con, r.get("pid")) if r.get("pid") else r.get("pid"), r.get("stat"), r.get("scope"))
+            if k not in pm_rows or pm["rank"] > pm_rows[k]["rank"]:
+                pm_rows[k] = pm
         if sh["side_offered"] == 1 and r['st'] in ('graded','push'):
             res = 'push' if r['st']=='push' else 'win' if bool(r['over_hit']) == (sh['side']=='over') else 'loss'
             if in_record:
                 calendar_rows.append({'at':r.get('series_start'),'status':res})
+                pm["cal"] = {'at': r.get('series_start'), 'status': res}
             # the server's letter containment check (letter_containment.py lc-1, gradecore ct-3): one leg per saved
             # pre-match forecast on a line that offered Scout's side, at the chance members were shown for that side.
             # Unchanged by os-1: the evidence behind holding letters is not the member record (an owner decision apart).
@@ -76,14 +89,21 @@ def dashboard(con):
                     "printed": po if side == "over" else pu, "sid": r["sid"], "offered": offered}
         u = unit(sh["p_over"], sh["p_under"], sh["side"], in_record)
         units.append(u)
-        for key in ("all", f"stat {r['stat']}", f"scope {r['scope']}", f"platform {r['platform']}", f"role {r['role']}",
-                    f"grade {sh['grade_label']}", f"model {r['model_version']}",
-                    f"fit {r['model_version']} {r['fit_sha']}",
-                    "side offered" if u["offered"] else ("one-sided line (not graded)" if sh["one_sided"] else "side not offered"),
-                    f"chance shown {sh['cal'] or 'raw'}"):
+        gkeys = ("all", f"stat {r['stat']}", f"scope {r['scope']}", f"platform {r['platform']}", f"role {r['role']}",
+                 f"grade {sh['grade_label']}", f"model {r['model_version']}",
+                 f"fit {r['model_version']} {r['fit_sha']}",
+                 "side offered" if u["offered"] else ("one-sided line (not graded)" if sh["one_sided"] else "side not offered"),
+                 f"chance shown {sh['cal'] or 'raw'}")
+        for key in gkeys:
             groups[key].append(u)
             if u["offered"]:
                 groups["offered cohort " + key].append(u)
+        # line type (PrizePicks standard / goblin / demon, Underdog balanced) x side: measured apart, never pooled silently
+        groups[f"line type {r.get('odds_type') or 'none'} {sh['side']}"].append(u)
+        if u["offered"]:
+            groups[f"offered cohort line type {r.get('odds_type') or 'none'} {sh['side']}"].append(u)
+        if pm is not None:
+            pm["u"], pm["keys"] = u, gkeys + (f"line type {r.get('odds_type') or 'none'} {sh['side']}",)
         # the raw model chance on the same props (before lc-1), kept apart so both can be read side by side
         rw = sh["raw"]
         roff = side_offered(r["platform"], json.loads(r["sides"] or "{}"), rw["side"]) is True
@@ -93,22 +113,19 @@ def dashboard(con):
         if u["offered"] and printed >= 0.60:
             groups["offered picks printed 60%+"].append(u)
             groups[f"model {r['model_version']} offered picks printed 60%+"].append(u)
-    out = {}
-    for k, us in groups.items():
-        n = len(us)
-        bins = defaultdict(lambda: [0, 0.0, 0.0])
-        for u in us:
-            b = min(int(u["p"] * 10), 9)
-            bins[b][0] += 1
-            bins[b][1] += u["p"]
-            bins[b][2] += u["hit"]
-        out[k] = {"n": n, "series": len({u["sid"] for u in us}), "mae": round(sum(abs(u["err"]) for u in us) / n, 3), "bias": round(sum(u["err"] for u in us) / n, 3),
-                  "brier": round(sum(u["brier"] for u in us) / n, 4), "logloss": round(sum(u["ll"] for u in us) / n, 4),
-                  "side_hit_rate": round(sum(u["side_hit"] for u in us) / n, 3), "side_wins": sum(1 for u in us if u["side_hit"]),
-                  "mean_p_side": round(sum(u["p_side"] for u in us) / n, 3),
-                  "mean_displayed_p_side": round(sum(u["printed"] for u in us) / n, 3),
-                  "calibration": [{"bin": f"{b / 10:.1f}", "n": v[0], "predicted": round(v[1] / v[0], 3), "actual": round(v[2] / v[0], 3)}
-                                  for b, v in sorted(bins.items())]}
+    out = _metrics(groups)
+    # pm-1 (audit 2026-11-28): the member record counts each series / player / stat / maps ONCE - the last pre-match forecast
+    # on a line that offered both sides (a graded or pushed line before a void one, a main line before a goblin / demon).
+    # Every line move and every book line of one player-market used to be its own pick (2121 lines = 849 player-markets).
+    pm_groups, pm_status, pm_cal = defaultdict(list), defaultdict(int), []
+    for x in pm_rows.values():
+        pm_status[x["st"]] += 1
+        if x["cal"]:
+            pm_cal.append(x["cal"])
+        if x["u"] is not None and x["st"] == "graded":
+            for key in x["keys"]:
+                pm_groups[key].append(x["u"])
+    pm_units = pm_groups.get("all", [])
     graded = len(groups.get("all", []))
     counts = {"forecast_rows_saved": con.execute("SELECT COUNT(*) FROM lol_forecasts").fetchone()[0],
               "forecast_rows_pre_match": con.execute("SELECT COUNT(*) FROM lol_forecasts WHERE forecast_at < series_start").fetchone()[0],
@@ -125,6 +142,9 @@ def dashboard(con):
             "offered_side": {"version": 2, "rule": "os-1: both sides offered", "settled_by_status": dict(offered_status),
                              "metrics": {k.removeprefix("offered cohort "): v for k, v in out.items() if k.startswith("offered cohort ")}},
             "series_grouped_95ci": {"all": _grouped_ci(units), "offered_side_only": _grouped_ci([u for u in units if u["offered"]])},
+            "player_market_record": {"version": PM_VERSION, "rule": PM_RULE, "settled_by_status": dict(pm_status),
+                                     "metrics": _metrics(pm_groups), "side_hit_95ci": _grouped_ci(pm_units),
+                                     "calendar": daily_record(pm_cal, store.now_iso(), 'Series start date · US Central', 'America/Chicago')},
             "containment_rows": [{k: v for k, v in x.items() if k != "id"} for x in
                                  sorted(contain_rows, key=lambda x: (str(x["at"] or ""), x["id"] or 0))[-CONTAIN_ROWS_MAX:]],
             "evidence": {"graded_player_markets": len(player_props), "series": len(series), "required": REQUIRED,
@@ -135,6 +155,27 @@ def dashboard(con):
             "note": "forward record of saved pre-match forecasts at offered lines; all mixes versions and alternate lines; "
                     "mean_p_side and probability scores condition on no push; inspect model/fit and offered-side groups; "
                     "no promotion happens automatically"}
+
+
+def _metrics(groups):
+    """Per group: projection error, Brier / log-loss of P(over | no push), side hit rate, chances, calibration bins."""
+    out = {}
+    for k, us in groups.items():
+        n = len(us)
+        bins = defaultdict(lambda: [0, 0.0, 0.0])
+        for u in us:
+            b = min(int(u["p"] * 10), 9)
+            bins[b][0] += 1
+            bins[b][1] += u["p"]
+            bins[b][2] += u["hit"]
+        out[k] = {"n": n, "series": len({u["sid"] for u in us}), "mae": round(sum(abs(u["err"]) for u in us) / n, 3), "bias": round(sum(u["err"] for u in us) / n, 3),
+                  "brier": round(sum(u["brier"] for u in us) / n, 4), "logloss": round(sum(u["ll"] for u in us) / n, 4),
+                  "side_hit_rate": round(sum(u["side_hit"] for u in us) / n, 3), "side_wins": sum(1 for u in us if u["side_hit"]),
+                  "mean_p_side": round(sum(u["p_side"] for u in us) / n, 3),
+                  "mean_displayed_p_side": round(sum(u["printed"] for u in us) / n, 3),
+                  "calibration": [{"bin": f"{b / 10:.1f}", "n": v[0], "predicted": round(v[1] / v[0], 3), "actual": round(v[2] / v[0], 3)}
+                                  for b, v in sorted(bins.items())]}
+    return out
 
 
 def _lc1_view():

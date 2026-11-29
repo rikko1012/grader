@@ -18,6 +18,7 @@ only the cache used to detect changes. The raw response is kept (compressed) for
 import json
 import os
 import re
+import sqlite3
 import time
 import urllib.error
 import urllib.request
@@ -267,9 +268,34 @@ def fetch(platform, timeout=30):
         return r.status, r.read()
 
 
+WRITE_TRIES = 3          # a poll's writes wait out a long build transaction on the same file (busy timeout 60 s per try)
+WRITE_RETRY_S = 5
+
+
+def _locked(e):
+    return isinstance(e, sqlite3.OperationalError) and ("locked" in str(e) or "busy" in str(e))
+
+
 def poll(con, platform, fetcher=None):
-    """One poll of one platform: fetch, parse, append events. Failures are recorded and change nothing else."""
+    """One poll of one platform: fetch, parse, append events. Failures are recorded and change nothing else. The fetch runs
+    once; when the database is locked (the build's long write on the same file, audit 2026-11-28: 4 lost Underdog polls in
+    25 h) the same response is written again after a rollback, up to WRITE_TRIES times - never a second request."""
     t0 = time.time()
+    fetched = _fetch_parse(platform, fetcher)
+    for attempt in range(WRITE_TRIES):
+        try:
+            return _write(con, platform, t0, *fetched)
+        except sqlite3.OperationalError as e:
+            if not _locked(e) or attempt == WRITE_TRIES - 1:
+                raise
+            try:
+                con.rollback()
+            except sqlite3.Error:
+                pass
+            time.sleep(WRITE_RETRY_S)
+
+
+def _fetch_parse(platform, fetcher):
     at = store.now_iso()
     http, raw, err = None, None, None
     try:
@@ -282,6 +308,10 @@ def poll(con, platform, fetcher=None):
         http, err = e.code, f"HTTP {e.code}"
     except Exception as e:
         err = f"{type(e).__name__}: {str(e)[:200]}"
+    return at, http, raw, err, (offers if not err else None)
+
+
+def _write(con, platform, t0, at, http, raw, err, offers):
     body_sha = store.sha(raw.decode("utf-8", "replace")) if raw else None
     if err:
         last_raw = store.get_meta(con, f"raw_err_at:{platform}")

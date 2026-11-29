@@ -6,6 +6,7 @@ Settlement of one LoL player market from the canonical tables, by the platform's
 - a forfeit inside the scope: Underdog voids (verified); PrizePicks provisional void (unverified)
 - the player must have played every game in scope (Underdog, verified); missing from all of them = DNP (both)
 - stat = line: push (a void-like tie on both platforms)
+- Underdog: the first game more than 36 h after the line's original posted start = void (verified reschedule rule)
 - kills / assists / deaths summed over the games; fantasy points = 3K + 2A - D + 0.02 CS (Underdog, verified)
 
 Results are versioned (lol_settlements): a later different result - an upstream stat correction becomes a new
@@ -39,11 +40,44 @@ def _value(stat, rows):
 LINK_MISMATCH = "forecast team not in the linked series (superseded or wrong series link)"
 
 
-def settle(con, platform, stat, scope, pid, sid, line, tid=None):
+def _ts(v):
+    from datetime import datetime, timezone
+    if not v:
+        return None
+    try:
+        d = datetime.fromisoformat(str(v).strip().replace("Z", "+00:00").replace(" ", "T"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+def reschedule_void(platform, original_start, actual_start):
+    """Underdog's verified reschedule rule (rules.UNDERDOG['reschedule'], as CS2's platform_rules.reschedule_decision): the
+    series' first game started more than RESCHEDULE_VOID_H after the line's ORIGINAL posted start -> the reason (void),
+    else None. Unknown starts, other platforms (PrizePicks' LoL rule is in-app only) and an unverified rule: None (the
+    settlement is unchanged)."""
+    r = rules.rule(platform, "reschedule")
+    if platform != "underdog" or not r.get("verified"):
+        return None
+    o, a = _ts(original_start), _ts(actual_start)
+    if o is None or a is None:
+        return None
+    late_h = (a - o).total_seconds() / 3600
+    if late_h > RESCHEDULE_VOID_H:
+        return (f"rescheduled: first game started {late_h:.1f} h after the original posted start {o.strftime('%Y-%m-%dT%H:%M:%SZ')} "
+                f"(more than {RESCHEDULE_VOID_H} h: void)")
+    return None
+
+
+RESCHEDULE_VOID_H = 36
+
+
+def settle(con, platform, stat, scope, pid, sid, line, tid=None, original_start=None):
     """-> {status: pending | graded | push | void | dnp | link_mismatch | rule_unverified | unsupported, actual, over_hit,
     games, reasons}. tid (the forecast's team, canonical): a series his team is not in is a wrong / superseded link
     (link_mismatch), never a DNP - 2026-11-09 audit: all 17 recorded DNPs were lines settled on an outdated series link.
-    link_mismatch, like dnp and void, is never a hit or a miss."""
+    link_mismatch, like dnp and void, is never a hit or a miss. original_start: the line's first posted start (the
+    platform's own start time on its first archived event) for the reschedule rule; None = not checked."""
     want = scope_games(scope)
     if want is None or stat not in ("kills", "assists", "deaths", "fantasy_points"):
         return {"status": "unsupported", "reasons": [f"scope {scope} / stat {stat} not mapped"]}
@@ -54,6 +88,9 @@ def settle(con, platform, stat, scope, pid, sid, line, tid=None):
         return {"status": "pending", "reasons": ["series not complete"]}
     if tid and not _team_in(con, tid, s):
         return {"status": "link_mismatch", "reasons": [LINK_MISMATCH], "games": []}
+    late = reschedule_void(platform, original_start, s["first_game_utc"])
+    if late:
+        return {"status": "void", "reasons": [late], "rule": "reschedule"}
     games = [dict(g) for g in con.execute("SELECT * FROM c_games WHERE sid = ? ORDER BY game_n", (sid,))]
     played = {g["game_n"]: g for g in games if not g["remake"] and g["game_n"] in want}
     reasons, unverified = [], []
@@ -111,9 +148,9 @@ def _team_in(con, tid, s):
     return canon(tid) in {canon(s["team1"]), canon(s["team2"])}
 
 
-def record(con, unit_key, platform, stat, scope, pid, sid, line, at=None, tid=None):
+def record(con, unit_key, platform, stat, scope, pid, sid, line, at=None, tid=None, original_start=None):
     """Store the settlement; a different result than the latest version becomes a new version (never an edit)."""
-    res = settle(con, platform, stat, scope, pid, sid, line, tid=tid)
+    res = settle(con, platform, stat, scope, pid, sid, line, tid=tid, original_start=original_start)
     if res["status"] == "pending":
         return res
     fp = store.sha({k: res.get(k) for k in ("status", "actual", "over_hit", "push", "games", "alternatives")})
