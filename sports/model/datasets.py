@@ -30,6 +30,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import sqlite3
 import time
 import zlib
@@ -303,14 +304,35 @@ def store_nba_parse(con, gid, players, team_rows, absent, odds):
                     (odds["spread_home"], odds["total_line"], odds["odds_source"], gid))
 
 
+CRAWL_RETRY_AFTER_H = 24     # SPORTS_FIX_CRAWL_RETRY: an item that used up max_attempts is tried again once a day
+
+
+def fix_crawl_retry_on():
+    """SPORTS_FIX_CRAWL_RETRY=1 (audit 2026-11-28, default OFF - a recovered game enters the model history, so it can
+    move later forecasts; owner decides): a crawl item that failed max_attempts times is retried once every
+    CRAWL_RETRY_AFTER_H instead of never, so an ESPN outage spanning a few forward runs does not drop the game (or the
+    whole day) from the history for good. Off: retried only while attempts < max_attempts (unchanged)."""
+    return os.environ.get("SPORTS_FIX_CRAWL_RETRY", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def nba_crawl(con, budget_s=270, max_attempts=4, log=None):
     """Process pending crawl items (days first, then events) until the time budget. -> counts. Resumable."""
     t0 = time.monotonic()
     out = {"days": 0, "events": 0, "failed": 0, "new_events": 0}
+    retry = fix_crawl_retry_on()
+    if retry:
+        cut = (datetime.now(timezone.utc) - timedelta(hours=CRAWL_RETRY_AFTER_H)).strftime("%Y-%m-%dT%H:%M:%SZ")
     while time.monotonic() - t0 < budget_s:
-        row = con.execute("SELECT item FROM crawl WHERE league='nba' AND (state='pending' OR (state='failed' AND "
-                          "attempts < ?)) ORDER BY CASE WHEN item LIKE 'day:%' THEN 0 ELSE 1 END, item LIMIT 1",
-                          (max_attempts,)).fetchone()
+        if retry:
+            # an exhausted item counts again once its last attempt is CRAWL_RETRY_AFTER_H old; a failure refreshes
+            # updated_at, so the same item is never re-tried inside one run
+            row = con.execute("SELECT item FROM crawl WHERE league='nba' AND (state='pending' OR (state='failed' AND "
+                              "(attempts < ? OR COALESCE(updated_at, '') < ?))) ORDER BY CASE WHEN item LIKE 'day:%' "
+                              "THEN 0 ELSE 1 END, item LIMIT 1", (max_attempts, cut)).fetchone()
+        else:
+            row = con.execute("SELECT item FROM crawl WHERE league='nba' AND (state='pending' OR (state='failed' AND "
+                              "attempts < ?)) ORDER BY CASE WHEN item LIKE 'day:%' THEN 0 ELSE 1 END, item LIMIT 1",
+                              (max_attempts,)).fetchone()
         if not row:
             break
         item = row["item"]
