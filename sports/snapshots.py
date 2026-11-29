@@ -1130,7 +1130,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
                                                              if e.start_utc > now]) if inj_cur else ({}, {})
     av_held = {}
     lu = _line_usual_pass(league, now, events, teams, cur_team, team_players, inj_cur, av_desig, av_lineup,
-                          all_inj_players, players, markets_rows)
+                          all_inj_players, players, markets_rows, forecasts)
     view_out = board_view.StreamWriter(root / "board_view.json",       # bv-1 hit rates, streamed per player
                                        {**base_meta, "part": "view", "rule": board_view.VERSION})
     for pid in pids:
@@ -1258,9 +1258,10 @@ def build(con, league, now=None, base=None, history=True, results=True):
 
 
 def _line_usual_pass(league, now, events, teams, cur_team, team_players, inj_cur, av_desig, av_lineup, inj_players, players,
-                     markets_rows):
+                     markets_rows, forecasts=None):
     """lu-1 board pass (sports/line_vs_usual.py), or None when SCOUT_LINE_USUAL=0 / it failed. Weight 0: reads its own closings
-    index and the game store, writes only the player files' `line_vs_usual` key and its own side store."""
+    index and the game store, writes only the player files' `line_vs_usual` key and its own side store; `forecasts` (the
+    build's forecast views) is only read for the side rows' forecast_id / model_side."""
     from . import line_vs_usual
     if not line_vs_usual.enabled():
         return None
@@ -1270,7 +1271,7 @@ def _line_usual_pass(league, now, events, teams, cur_team, team_players, inj_cur
         return p_.name if p_ else pid_
     try:
         return line_vs_usual.BoardPass(league, now, events, teams, cur_team, team_players, inj_cur, av_desig, av_lineup,
-                                       name).load(markets_rows)
+                                       name).load(markets_rows, forecasts)
     except Exception as ex:                                     # noqa: BLE001 - never breaks a build
         sys.stderr.write(f"  line_vs_usual: {type(ex).__name__}: {str(ex)[:200]}\n")
         return None

@@ -14,11 +14,20 @@ Three parts, all in the WORKER (members only read the prebuilt player file):
    game's REAL start (canonical event record, a delayed game carries its new start), by the settled-pick note's rule
    (sports/line_moves.of_rows: nothing when the first revision came after the start, when more revisions exist than were
    read, or when a different line shows after the start). Only pick'em boards (PrizePicks / Underdog), only standard lines
-   (stored variant standard / balanced - never goblin / demon / alternate / one-sided / Kalshi rungs / promotional). An event
-   is read once it started SETTLE_H ago (its post-start revisions are in) and marked done in `closings_done`; a pass stops at
-   its time budget and the next one resumes (rows are INSERT OR IGNORE). The same pass walks back LOOKBACK_D days, newest
-   first, so the first passes are the bounded one-time backfill (archived offers read through records_all and the archive's
-   bounded LRU, exactly as line_moves reads them).
+   (stored variant standard / balanced - never goblin / demon / alternate / one-sided / Kalshi rungs / promotional; PrizePicks
+   one-sided lines read one_sided through capabilities.variant_of). Underdog rows stored before the S1/S2 fix of 2026-11-06
+   read 'balanced' even when one side was listed, so an Underdog closing counts only when its closing revision, or an earlier
+   pre-start non-late revision at the same line, offered both the Over and the Under (a side suspended at the lock keeps
+   the closing; a line one-sided at every revision at that line is never a usual line). An event is read once it started
+   SETTLE_H ago (its post-start revisions are in) and marked done in `closings_done`; a pass stops at its time budget and
+   the next one resumes (rows are INSERT OR IGNORE). An event that the deadline stops while it was the FIRST event of its
+   pass AND had spent at least TRY_SHARE of a slice of at least MIN_TRY_S seconds on its own reads (a pass cut short by
+   the event listing or a tiny manual --budget never counts) records an attempt in `closings_tries`; after MAX_TRIES such
+   attempts it is marked done
+   with skipped = 1 (counted as "skipped" in the pass summary and the admin route), so one slow event never stalls the
+   older ones behind it. The same pass walks back LOOKBACK_D days, newest first, so the first passes are the bounded
+   one-time backfill (archived offers read through records_all and the archive's bounded LRU, exactly as line_moves
+   reads them).
 
 2. Board pass (BoardPass, inside snapshots.build): per offered standard pick'em line on the board (game not started), the
    usual line = line_usual.usual() over that key's closings (same player id / stat / scope / platform, current event
@@ -26,24 +35,41 @@ Three parts, all in the WORKER (members only read the prebuilt player file):
    line, from data known before the game as of this build:
      teammate_out      a current teammate ESPN has definitely ruled out of tonight's game (the av-1 ruling: status out / IR /
                        suspended with ESPN's own designation and a return date after the game, or the NFL inactive list),
-                       first listed before the start, who played in at least half of those games (game store box scores)
-     player_returning  he missed his last RETURN_MISSED+ games (box-score did-not-play) after those games
-     role_up           started each of his last 3 games vs started at most a third of those games (game store starter flag)
-     minutes_up        NBA minutes over his last 3 games vs those games
-     usage_up          NBA FGA + 0.44 FTA + TOV per game / NFL targets, carries or pass attempts over his last 3 vs those games
-     form_up/form_down his average over the last FORM_N games vs the usual line
+                       whose CURRENT injury record (the one the ruling is read from) was observed before both the build and
+                       the start - not the first-ever listing: earlier revisions are not read - and who played in at least
+                       half of those games (game store box scores)
+     player_returning  the player missed the last RETURN_MISSED+ games (box-score did-not-play) after those games
+     role_up           started each of the last 3 completed games vs started at most a third of those games (game store starter flag)
+     minutes_up        NBA minutes over the last 3 games vs those games
+     usage_up          NBA FGA + 0.44 FTA + TOV per game / NFL targets, carries or pass attempts over the last 3 vs those games
+     form_up/form_down the average over the last FORM_N games vs the usual line
      rest_change       NBA second night of a back-to-back tonight vs rested in those games (or the reverse)
      pace_up/pace_down game total tonight vs the median total of those games (ESPN pickcenter as of each start)
-     favourite_more /  his team's moneyline win chance tonight vs the median in those games (same rows)
+     favourite_more /  the team's moneyline win chance tonight vs the median in those games (same rows)
      underdog_more
-     team_changed      tonight's team differs from his team in at least half of those games
+     team_changed      NOT emitted (no data-derived direction: copying the move's direction would explain every trade)
      slate_repriced    the platform moved most other lines on this game the same way (line_usual.slate_shift)
-   The block (line_usual.block) goes into the player file as `line_vs_usual` (a list of {"p", "e", "stat", "scope", "b"}); the
-   board rows and quotes are never touched. Member text = fixed templates of numbers and dates, filtered by HEDGE.
+   Box-score facts (form / minutes / usage / returning / rest / team) read only snapshots.player_games rows - final stat
+   observations known at or before the build (obs.final, known_at <= now) of games that started before the build - and
+   _facts re-checks start and observed_at against the build time; the game-store fact (role_up) reads only completed games
+   (completed = 1) that started before the build.
+   The block (line_usual.block) goes into the player file as `line_vs_usual` (a list of {"p", "e", "stat", "scope", "b"}) for
+   MOVED lines only (dir set: an unmoved line has nothing to show, so it stays out of the member /api/sports/player payload;
+   the side store still logs it); the board rows and quotes are never touched. Member text = fixed templates of numbers and
+   dates, gender-neutral, filtered by HEDGE. Every reason has used = False: no lu-1 fact is proven to be an input of the
+   model version live on the board row (owner grading-factor rule: weight 0 until a walk-forward test passes).
 
-3. Side store (BoardPass.finish): table `side` in the same file, append-only, a row when a moved line's (dir, codes) for
-   (league, key, event, line) differs from its last row (and one row when a line stops being moved) - grade-time values for
-   research/eval_1129/PREREG_LX2.md. Read by the admin route /api/sports/admin/line_usual (sports/api_line_usual.py).
+3. Side store (BoardPass.finish): table `side` in the same file, append-only (triggers abort UPDATE / DELETE). The shared
+   lu-1 rule: a row is INSERTED when no row exists yet for (sport, key, event, line) or when the LATEST row for it differs in
+   any of dir, codes, usual, n, gap, explained - so A -> B -> A writes three rows and the latest row always equals what the
+   card shows now; a line that stops being moved gets a row too (dir NULL). key = platform|player|stat|scope. Rows carry the
+   event start (ISO, `start`) and the pass time (`at`), plus - for the research/eval_1129/PREREG_LX2.md join - the forecast
+   attached to that quote at that pass (`forecast_id`, `model_version`) and that forecast's board lean (`model_side`,
+   results_public.lean_side: over / under / NULL, the rule the record scores). Those three are NOT part of the change test
+   (the shared rule), so the latest row's forecast_id is the one attached when that state was first recorded: the
+   registration takes the model's live side from the line's settled record (sport record by platform, event, player, stat,
+   scope, line) and uses the row's forecast_id only as a cross-check. Summaries (admin route /api/sports/admin/line_usual,
+   sports/api_line_usual.py) read the latest row per (sport, key, event, line).
 
 SCOUT_LINE_USUAL: on unless set to "0". Off = no closings pass, no player-file key, no side row, no manifest key.
 """
@@ -73,6 +99,8 @@ LOOKBACK_D = float(os.environ.get("SCOUT_LINE_USUAL_LOOKBACK_D", "45"))
 PASS_BUDGET_S = 150.0
 EVENTS_PER_PASS = 60
 PROGRESS_OPS = 20000                            # SQLite VM steps between deadline checks
+MAX_TRIES = 3                                   # passes an event may stop as its pass's first event before it is skipped
+MIN_TRY_S, TRY_SHARE = 10.0, 0.5                # an attempt = the event alone used >= half of a slice of >= 10 s
 PRIOR_READ = 40                                 # closings read per key (newest first) - usual() keeps the last 10
 SIDE_MAX_ROWS = 2_000_000                       # the side store stops growing here (admin shows it)
 # member pages never show unsure wording: the esports card_grade_inputs.HEDGE word for word (parity test)
@@ -95,9 +123,6 @@ RETURN_MISSED = 2
 PACE_ABS = {"nba": 6.0, "nfl": 3.0}
 WIN_DIFF = 0.10
 MIN_GAMES = 3                                   # those-games side of a comparison needs at least this many games
-# a fact the live model reads as an input for that stat (sm1_nba.json / sm1_nfl.json features) - shown as "used"
-USED = {("nba", "points"): {"teammate_out", "usage_up", "role_up"}, ("nba", "assists"): {"role_up"},
-        ("nba", "rebounds"): {"role_up"}}
 NFL_OPP = (("rec", "targets", "Targets"), ("rush", "rush_att", "Carries"), ("pass", "pass_att", "Pass attempts"))
 
 SCHEMA = (
@@ -109,16 +134,24 @@ SCHEMA = (
     "CREATE INDEX IF NOT EXISTS closings_key ON closings (player_id, stat, scope, platform, start)",
     """CREATE TABLE IF NOT EXISTS closings_done (
          league TEXT NOT NULL, event_id TEXT NOT NULL, start TEXT NOT NULL, offers INTEGER NOT NULL,
-         closings INTEGER NOT NULL, done_at TEXT NOT NULL, PRIMARY KEY (league, event_id))""",
+         closings INTEGER NOT NULL, done_at TEXT NOT NULL, skipped INTEGER NOT NULL DEFAULT 0,
+         PRIMARY KEY (league, event_id))""",
+    """CREATE TABLE IF NOT EXISTS closings_tries (
+         id INTEGER PRIMARY KEY, league TEXT NOT NULL, event_id TEXT NOT NULL, at TEXT NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS closings_tries_ev ON closings_tries (league, event_id)",
     """CREATE TABLE IF NOT EXISTS side (
          id INTEGER PRIMARY KEY, version TEXT NOT NULL, sport TEXT NOT NULL, key TEXT NOT NULL, event TEXT NOT NULL,
          start TEXT, platform TEXT, player_id TEXT, stat TEXT, scope TEXT, line REAL NOT NULL, usual REAL, n INTEGER,
-         gap REAL, dir TEXT, explained INTEGER, codes TEXT NOT NULL DEFAULT '', at TEXT NOT NULL)""",
+         gap REAL, dir TEXT, explained INTEGER, codes TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, forecast_id TEXT,
+         model_version TEXT, model_side TEXT)""",
     "CREATE INDEX IF NOT EXISTS side_key ON side (sport, event, key, line, id)",
     "CREATE INDEX IF NOT EXISTS side_at ON side (sport, at)",
-    "CREATE INDEX IF NOT EXISTS side_unexplained ON side (explained, id) WHERE dir IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS side_start ON side (sport, start)",
 ) + tuple(f"CREATE TRIGGER IF NOT EXISTS {t}_no_{op} BEFORE {op.upper()} ON {t} BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END"
-          for t in ("closings", "closings_done", "side") for op in ("update", "delete"))
+          for t in ("closings", "closings_done", "closings_tries", "side") for op in ("update", "delete"))
+# columns added after the first lu-1 build: a store made before them gains them (ADD COLUMN is not an UPDATE)
+ADDED = (("closings_done", "skipped", "INTEGER NOT NULL DEFAULT 0"), ("side", "forecast_id", "TEXT"),
+         ("side", "model_version", "TEXT"), ("side", "model_side", "TEXT"))
 
 
 def enabled():
@@ -143,6 +176,10 @@ def connect(read_only=False):
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA busy_timeout=30000")
+    for t, c, decl in ADDED:
+        if con.execute(f"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '{t}'").fetchone() and \
+                c not in {r[1] for r in con.execute(f"PRAGMA table_info({t})")}:
+            con.execute(f"ALTER TABLE {t} ADD COLUMN {c} {decl}")
     for s in SCHEMA:
         con.execute(s)
     con.commit()
@@ -200,6 +237,33 @@ def closing_of(rows, start):
     return pre[-1] if pre else None
 
 
+def two_sided(d):
+    """True when the stored offer payload offers BOTH the Over and the Under (its 'sides' list)."""
+    on = {s.get("side") for s in (d.get("sides") or ()) if isinstance(s, dict) and s.get("offered")}
+    return {"over", "under"} <= on
+
+
+def _two_sided_before(scon, rows, c, start):
+    """An Underdog closing whose own revision does not offer both sides (a side suspended at the lock, or a one-sided line
+    stored 'balanced' before the S1/S2 fix) still counts when an earlier pre-start, non-late revision AT THE SAME LINE
+    offered both. Bounded: at most the revisions already read for this identity (line_moves.REVS_MAX)."""
+    st = line_moves._ts(start)
+    for r in reversed(rows):
+        if r["rid"] == c["rid"] or r["late"] or r["line"] != c["line"]:
+            continue
+        t = line_moves._ts(r["known_at"])
+        if t is None or t > st:
+            continue
+        pr = scon.execute("SELECT payload FROM records_all WHERE rid = ?", (r["rid"],)).fetchone()
+        try:
+            d = store._unpack(pr[0]) if pr else None
+        except (ValueError, TypeError, OSError):
+            d = None
+        if isinstance(d, dict) and two_sided(d):
+            return True
+    return False
+
+
 def _fill_event(scon, lcon, league, eid, start, now, deadline):
     """-> (identities, closings written) or None when the deadline stopped it (not marked done: resumed next pass)."""
     idents = scon.execute(
@@ -226,6 +290,8 @@ def _fill_event(scon, lcon, league, eid, start, now, deadline):
             continue
         if capabilities.variant_of(d) not in STD_VARIANTS or d.get("event_id") != eid:
             continue                                    # goblin / demon / alternate / one-sided: never a usual line
+        if src == "underdog" and not two_sided(d) and not _two_sided_before(scon, rows, c, start):
+            continue                                    # one side offered at the close (an old 'balanced' one-sided row)
         cur = lcon.execute(
             "INSERT OR IGNORE INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, line, "
             "known_at, revision, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -246,14 +312,15 @@ def fill(league, now=None, budget_s=PASS_BUDGET_S, max_events=EVENTS_PER_PASS, s
     own_s, own_l = scon is None, lcon is None
     scon = scon or store.connect(read_only=True)
     lcon = lcon or connect()
-    out = {"league": league, "on": True, "events": 0, "offers": 0, "closings": 0, "stopped": False}
+    out = {"league": league, "on": True, "events": 0, "offers": 0, "closings": 0, "stopped": False, "skipped": 0}
     # a hard stop inside any one statement too (an archived offer's revisions decode files): SQLite interrupts it at the deadline
     scon.set_progress_handler(lambda: 1 if time.time() > deadline else 0, PROGRESS_OPS)
     try:
         done = {r[0] for r in lcon.execute("SELECT event_id FROM closings_done WHERE league = ?", (league,))}
         todo = _events_to_fill(scon, league, now, done)
         out["pending"] = len(todo)
-        for eid, start in todo[:max_events]:
+        for i, (eid, start) in enumerate(todo[:max_events]):
+            t_ev = time.time()
             try:
                 res = _fill_event(scon, lcon, league, eid, start, now, deadline)
             except sqlite3.OperationalError as ex:
@@ -262,6 +329,15 @@ def fill(league, now=None, budget_s=PASS_BUDGET_S, max_events=EVENTS_PER_PASS, s
                 res = None                              # stopped at the deadline: this event resumes next pass
             if res is None:
                 out["stopped"] = True
+                # one attempt only when this event itself used a real share of a real slice and still did not finish
+                if i == 0 and budget_s >= MIN_TRY_S and time.time() - t_ev >= TRY_SHARE * budget_s:
+                    lcon.execute("INSERT INTO closings_tries (league, event_id, at) VALUES (?,?,?)", (league, eid, now))
+                    tries = lcon.execute("SELECT COUNT(*) FROM closings_tries WHERE league = ? AND event_id = ?",
+                                         (league, eid)).fetchone()[0]
+                    if tries >= MAX_TRIES:              # bounded: skip it so the older events behind it get read
+                        lcon.execute("INSERT OR IGNORE INTO closings_done (league, event_id, start, offers, closings, "
+                                     "done_at, skipped) VALUES (?,?,?,?,?,?,1)", (league, eid, start, 0, 0, now))
+                        out["skipped"] += 1
                 lcon.commit()
                 break
             lcon.execute("INSERT OR IGNORE INTO closings_done (league, event_id, start, offers, closings, done_at) "
@@ -346,7 +422,8 @@ class GameStore:
             pass
 
     def player_rows(self, pid, before, limit=40):
-        """[{event, start, starter, played, team}] newest first, games that started before `before`."""
+        """[{event, start, starter, played, team}] newest first, COMPLETED games (completed = 1) that started before
+        `before` (a game in progress never feeds a fact)."""
         if self.db is None:
             return []
         try:
@@ -354,7 +431,8 @@ class GameStore:
                      "team": r["team_id"]}
                     for r in self.db.all("SELECT p.event_id, p.starter, p.played, p.team_id, g.start FROM sports_game_players p "
                                          "JOIN sports_game_games g ON g.league = p.league AND g.event_id = p.event_id "
-                                         "WHERE p.league = ? AND p.athlete_id = ? AND g.start < ? ORDER BY g.start DESC LIMIT ?",
+                                         "WHERE p.league = ? AND p.athlete_id = ? AND g.start < ? AND g.completed = 1 "
+                                         "ORDER BY g.start DESC LIMIT ?",
                                          (self.league, _espn(pid), before, limit))]
         except Exception:                               # noqa: BLE001
             return []
@@ -439,6 +517,7 @@ class BoardPass:
         self.inj_cur, self.av_desig, self.av_lineup, self.names = inj_cur, av_desig or {}, av_lineup or {}, names
         self.t0 = time.time()
         self.keys = {}               # (pid, stat, scope, platform, eid, line) -> (prior usual dict, usual events)
+        self.fc = {}                 # same key -> (forecast_id, model_version, lean side) of that quote at this pass
         self.peers = defaultdict(lambda: defaultdict(list))   # (eid, platform) -> pid -> [rel gap of each of his lines]
         self.side = []
         self.stats = {"lines": 0, "with_usual": 0, "moved": 0, "explained": 0, "codes": defaultdict(int)}
@@ -449,14 +528,15 @@ class BoardPass:
         self.spent = 0.0                                # seconds inside this pass's own calls (load + player + finish)
 
     # -- pre-pass: every usual line on the board (the slate re-pricing check needs the peers' gaps first)
-    def load(self, markets_rows):
+    def load(self, markets_rows, forecasts=None):
+        """forecasts: the build's forecast views by id (only read for the side rows' forecast_id / model_side)."""
         t0 = time.time()
         try:
-            return self._load(markets_rows)
+            return self._load(markets_rows, forecasts or {})
         finally:
             self.spent += time.time() - t0
 
-    def _load(self, markets_rows):
+    def _load(self, markets_rows, forecasts):
         lcon = connect(read_only=True)
         if lcon is None:
             self.state = "no closings yet"
@@ -476,6 +556,7 @@ class BoardPass:
                          float(q["line"]))
                     if k in self.keys:
                         continue
+                    self.fc[k] = forecast_of(q, forecasts)
                     prior = prior_rows(lcon, k[0], k[1], k[2], k[3], self.now)
                     u = line_usual.usual(prior, current_event=k[4], now=self.now)
                     if not u:
@@ -554,6 +635,9 @@ class BoardPass:
             b = line_usual.block(k[5], u, facts, peers, basis=f"{k[3]} closing lines", hedge=HEDGE)
             if not b:
                 continue
+            self.side.append((k, b))                    # every line with a usual line, moved or not
+            if not b["dir"]:
+                continue                                # nothing to show: kept out of the member player file
             out.append({"p": k[3], "e": k[4], "stat": k[1], "scope": k[2], "b": b})
             if b["dir"]:
                 self.stats["moved"] += 1
@@ -561,7 +645,6 @@ class BoardPass:
                     self.stats["explained"] += 1
                 for r in b["reasons"]:
                     self.stats["codes"][r["code"]] += 1
-            self.side.append((k, b))
         return out
 
     def _facts(self, k, u, evs, starts, games, gs_rows, direction):
@@ -570,16 +653,19 @@ class BoardPass:
         start = self.events[eid][1].start_utc
         evset = set(evs)
         n = len(evs)
-        used = USED.get((lg, stat), set())
         facts = []
 
         def add(code, text, source, as_of=None, points=None):
-            f = {"code": code, "text": text, "source": source, "as_of": as_of, "used": code in used}
+            # used = False: no lu-1 fact is proven to be an input of the model version live on the board row
+            f = {"code": code, "text": text, "source": source, "as_of": as_of, "used": False}
             if points:
                 f["points"] = points
             facts.append(f)
 
-        before = [g for g in games if g["start_utc"] < start]                 # his box scores before tonight, newest first
+        # box scores before tonight, newest first: only games that started before THIS BUILD and whose final stats were
+        # observed by it (player_games keeps final observations known at or before the build; re-checked here)
+        before = [g for g in games if g["start_utc"] < start and g["start_utc"] < self.now
+                  and (not g.get("observed_at") or g["observed_at"] <= self.now)]
         played = [g for g in before if g["participation"] == "played"]
         those = [g for g in played if g["event_id"] in evset]
 
@@ -595,7 +681,7 @@ class BoardPass:
             fl = [self.played_idx.get((_espn(mate), _espn(e))) for e in evs]
             k_played = sum(1 for x in fl if x == 1)
             if k_played >= max(MATE_MIN, math.ceil(MATE_SHARE * n)):
-                add("teammate_out", f"{self.names(mate)}: {availability.TEXT[code[3:]]}, listed {listed}; he played in "
+                add("teammate_out", f"{self.names(mate)}: {availability.TEXT[code[3:]]}, listed {listed}; played in "
                                     f"{k_played} of the {n} games behind the usual line",
                     "ESPN game-day list" if code == "av_inactive" else "ESPN injury report", seen)
 
@@ -607,7 +693,7 @@ class BoardPass:
             else:
                 break
         if miss >= RETURN_MISSED and evs and all(starts.get(e, "") < before[miss - 1]["start_utc"] for e in evs):
-            add("player_returning", f"Missed his last {miss} games ({before[miss - 1]['start_utc'][:10]} to "
+            add("player_returning", f"Missed the last {miss} games ({before[miss - 1]['start_utc'][:10]} to "
                                     f"{before[0]['start_utc'][:10]})", "box scores", before[0]["start_utc"])
 
         # role_up (game store starter flags)
@@ -617,7 +703,7 @@ class BoardPass:
         if len(last) == RECENT_N and all(r["starter"] == 1 for r in last) and len(th) >= MIN_GAMES:
             s = sum(1 for r in th if r["starter"] == 1)
             if s <= ROLE_MAX_SHARE * len(th):
-                add("role_up", f"Started his last {RECENT_N} games; started {s} of the {len(th)} games behind the usual line",
+                add("role_up", f"Started the last {RECENT_N} games; started {s} of the {len(th)} games behind the usual line",
                     "box scores", last[0]["start"])
 
         recent = played[:RECENT_N]
@@ -626,7 +712,7 @@ class BoardPass:
             if lg == "nba":
                 a, b = _mean([g["parts"].get("min") for g in recent]), _mean([g["parts"].get("min") for g in those])
                 if a is not None and b is not None and a - b >= MIN_ABS and a >= b * (1 + MIN_REL):
-                    add("minutes_up", f"{_g(a)} minutes a game over his last {RECENT_N} vs {_g(b)} in the games behind the "
+                    add("minutes_up", f"{_g(a)} minutes a game over the last {RECENT_N} vs {_g(b)} in the games behind the "
                                       f"usual line", "box scores", recent[0]["start_utc"])
             # usage_up
             part, _ = _usage(lg, stat, {})
@@ -635,7 +721,7 @@ class BoardPass:
                 rb = _mean([_usage(lg, stat, g["parts"])[1] for g in those])
                 if ra is not None and rb is not None and ra - rb >= USAGE_ABS[part] and ra >= rb * (1 + USAGE_REL):
                     label = "FGA + 0.44 FTA + turnovers" if part == "usg" else next(x[2] for x in NFL_OPP if x[1] == part)
-                    add("usage_up", f"{label}: {_g(ra)} a game over his last {RECENT_N} vs {_g(rb)} in the games behind the "
+                    add("usage_up", f"{label}: {_g(ra)} a game over the last {RECENT_N} vs {_g(rb)} in the games behind the "
                                     f"usual line", "box scores", recent[0]["start_utc"])
 
         # form_up / form_down
@@ -645,10 +731,10 @@ class BoardPass:
             m = sum(vals) / FORM_N
             d = max(FORM_ABS, FORM_REL * abs(u["usual"]))
             if m >= u["usual"] + d:
-                add("form_up", f"Averaged {_g(m)} over his last {FORM_N} games vs the usual line {_g(u['usual'])}",
+                add("form_up", f"Averaged {_g(m)} over the last {FORM_N} games vs the usual line {_g(u['usual'])}",
                     "box scores", played[0]["start_utc"])
             elif m <= u["usual"] - d:
-                add("form_down", f"Averaged {_g(m)} over his last {FORM_N} games vs the usual line {_g(u['usual'])}",
+                add("form_down", f"Averaged {_g(m)} over the last {FORM_N} games vs the usual line {_g(u['usual'])}",
                     "box scores", played[0]["start_utc"])
 
         # rest_change (NBA back-to-back)
@@ -670,15 +756,9 @@ class BoardPass:
                                        f"were the second night of a back-to-back", "schedule", played[0]["start_utc"],
                         points="up")
 
-        # team_changed
-        if tid:
-            ts = [g["team"]["team_id"] for g in played if g["event_id"] in evset and g.get("team")]
-            other = [t for t in ts if t != tid]
-            if len(ts) >= MIN_GAMES and len(other) >= TEAM_SHARE * len(ts):
-                old = max(set(other), key=other.count)
-                ab = lambda t: (self.teams.get(t).abbr if self.teams.get(t) else _espn(t))     # noqa: E731
-                add("team_changed", f"Plays for {ab(tid)} now; {len(other)} of the {len(ts)} games behind the usual line "
-                                    f"were for {ab(old)}", "rosters", None, points="up" if direction == "above" else "down")
+        # team_changed: NOT emitted. A team change has no direction of its own in the data here; giving it the direction the
+        # line moved would make it explain every move of a traded player (an invented reason, the LoL review's blocking
+        # finding). It comes back only with a data-derived direction and its own dated as_of.
 
         # pace / favourite (ESPN pickcenter as of each start)
         if self.gs is not None and tid:
@@ -732,7 +812,7 @@ class BoardPass:
         wrote, err = 0, None
         try:
             if self.side:
-                wrote = write_side(self.league, self.side, self.events, self.now)
+                wrote = write_side(self.league, self.side, self.events, self.now, self.fc)
         except Exception as ex:                        # noqa: BLE001 - the side store never breaks a build
             err = f"{type(ex).__name__}: {str(ex)[:120]}"
         self.spent += time.time() - t0
@@ -745,10 +825,39 @@ def _key(k):
     return f"{k[3]}|{k[0]}|{k[1]}|{k[2]}"
 
 
-def write_side(league, items, events, now):
-    """items: [(key tuple, block)]. A row when a line's (dir, codes) for (league, key, event, line) differs from its last row
-    (every line with a usual line gets its first row, moved or not: PREREG_LX2 scores all seen lines). Bounded: one read of the
-    last rows of the board's events, one transaction, nothing once SIDE_MAX_ROWS rows exist."""
+def forecast_of(q, forecasts):
+    """(forecast_id, model_version, model_side) of the forecast attached to this board quote, or (None, None, None).
+    model_side = the board lean of that forecast (results_public.lean_side, the rule the record scores): over / under / None."""
+    fid = q.get("forecast_id")
+    f = forecasts.get(fid) if fid else None
+    if not isinstance(f, dict):
+        return (fid, None, None)
+    try:
+        from .results_public import lean_side
+        side = lean_side({"p_over": f.get("p_over"), "p_under": f.get("p_under"), "mean": f.get("projection_mean"),
+                          "line": f.get("line"), "model": f.get("model_version")})
+    except Exception:                                   # noqa: BLE001 - a side row never breaks a build
+        side = None
+    return (fid, f.get("model_version"), side)
+
+
+def _f(x):
+    return None if x is None else float(x)
+
+
+def _state(dir_, codes, usual, n, gap, explained):
+    """The six fields the shared side-store rule compares (latest row vs this pass), normalised the same way on both sides."""
+    return (dir_ or None, codes or "", _f(usual), None if n is None else int(n), _f(gap),
+            None if explained is None else int(bool(explained)))
+
+
+def write_side(league, items, events, now, fcs=None):
+    """items: [(key tuple, block)]; fcs: key tuple -> (forecast_id, model_version, model_side). The shared lu-1 side-store
+    rule: a row is INSERTED when (league, key, event, line) has no row yet or when its LATEST row differs in any of dir,
+    codes, usual, n, gap, explained (A -> B -> A = three rows; a line that stops being moved gets a dir NULL row). Every
+    line with a usual line is logged, moved or not (PREREG_LX2 scores all seen lines). Never UPDATE / DELETE. Bounded: one
+    read of the rows of the board's events (the newest per line wins), one transaction, nothing once SIDE_MAX_ROWS exist."""
+    fcs = fcs or {}
     lcon = connect()
     try:
         if (lcon.execute("SELECT MAX(id) FROM side").fetchone()[0] or 0) >= SIDE_MAX_ROWS:
@@ -757,62 +866,79 @@ def write_side(league, items, events, now):
         last = {}
         for i in range(0, len(evs), 400):
             part = evs[i:i + 400]
-            for r in lcon.execute(f"SELECT key, event, line, dir, codes FROM side WHERE sport = ? AND event IN "
-                                  f"({','.join('?' * len(part))}) ORDER BY id", (league, *part)):
-                last[(r["key"], r["event"], r["line"])] = (r["dir"], r["codes"])
+            for r in lcon.execute(f"SELECT key, event, line, dir, codes, usual, n, gap, explained FROM side WHERE sport = ? "
+                                  f"AND event IN ({','.join('?' * len(part))}) ORDER BY id", (league, *part)):
+                last[(r["key"], r["event"], float(r["line"]))] = _state(r["dir"], r["codes"], r["usual"], r["n"], r["gap"],
+                                                                         r["explained"])
         rows = []
         for k, b in items:
             row = line_usual.side_row(league, _key(k), k[4], b, now)
-            ident = (row["key"], row["event"], row["line"])
-            prev = last.get(ident)
-            if prev == (row["dir"], row["codes"]):
-                continue
-            last[ident] = (row["dir"], row["codes"])
+            ident = (row["key"], row["event"], float(row["line"]))
+            st = _state(row["dir"], row["codes"], row["usual"], row["n"], row["gap"], row["explained"])
+            if last.get(ident) == st:
+                continue                                # the latest row already says this
+            last[ident] = st
+            fid, mv, side = fcs.get(k) or (None, None, None)
             rows.append((row["version"], league, row["key"], row["event"], events[k[4]][1].start_utc, k[3], k[0], k[1], k[2],
-                         row["line"], row["usual"], row["n"], row["gap"], row["dir"],
-                         None if row["explained"] is None else int(bool(row["explained"])), row["codes"], now))
+                         row["line"], row["usual"], row["n"], row["gap"], row["dir"], st[5], row["codes"], now, fid, mv,
+                         side))
         if rows:
             with lcon:
                 lcon.executemany("INSERT INTO side (version, sport, key, event, start, platform, player_id, stat, scope, line, "
-                                 "usual, n, gap, dir, explained, codes, at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                                 "usual, n, gap, dir, explained, codes, at, forecast_id, model_version, model_side) "
+                                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
         return len(rows)
     finally:
         lcon.close()
 
 
 # ------------------------------------------------------------------------------------------------------------- admin
+LATEST_SQL = ("WITH latest AS (SELECT MAX(id) AS id FROM side WHERE sport IN ('nba', 'nfl') AND "
+              "start >= ? GROUP BY sport, key, event, line) SELECT s.* FROM side s JOIN latest ON latest.id = s.id")
+
+
 def admin_summary(limit=50, days=30):
-    """Bounded read for /api/sports/admin/line_usual: counts per sport over the last `days`, unexplained rate, code counts,
-    the latest unexplained moved lines (at most `limit`), and the closings index size per league."""
+    """Bounded read for /api/sports/admin/line_usual over the lines of games that started in the last `days` (or later):
+    per sport the LATEST side row per (sport, key, event, line) - lines, moved, explained / unexplained, the unexplained rate,
+    the reason-code counts - plus the rows appended, the latest unexplained moved lines (at most `limit`) and the closings
+    index size per league (events done / skipped after MAX_TRIES)."""
     lcon = connect(read_only=True)
     if lcon is None:
         return {"version": VERSION, "on": enabled(), "db": False}
     try:
         since = _iso(datetime.now(timezone.utc) - timedelta(days=days))
-        out = {"version": VERSION, "on": enabled(), "db": True, "since": since, "sports": {}, "closings": {}}
-        for r in lcon.execute("SELECT sport, COUNT(*) n, SUM(dir IS NOT NULL) moved, SUM(dir IS NOT NULL AND explained = 1) ex, "
-                              "SUM(dir IS NOT NULL AND explained = 0) unex, MIN(at) first, MAX(at) last FROM side "
-                              "INDEXED BY side_at WHERE sport IN ('nba', 'nfl') AND at >= ? GROUP BY sport", (since,)):
-            moved = r["moved"] or 0
-            out["sports"][r["sport"]] = {"rows": r["n"], "moved_rows": moved, "explained": r["ex"] or 0,
-                                         "unexplained": r["unex"] or 0,
-                                         "unexplained_rate": round((r["unex"] or 0) / moved, 4) if moved else None,
-                                         "first": r["first"], "last": r["last"]}
+        out = {"version": VERSION, "on": enabled(), "db": True, "since": since, "rule": "latest row per (sport, key, event, line)",
+               "sports": {}, "closings": {}}
         codes = defaultdict(lambda: defaultdict(int))
-        for r in lcon.execute("SELECT sport, codes, COUNT(*) n FROM side INDEXED BY side_at WHERE sport IN ('nba', 'nfl') AND "
-                              "at >= ? AND codes != '' GROUP BY sport, codes", (since,)):
-            for c in r["codes"].split(","):
-                codes[r["sport"]][c] += r["n"]
-        for sp, d in codes.items():
-            out["sports"].setdefault(sp, {})["codes"] = dict(d)
-        out["latest_unexplained"] = [dict(r) for r in lcon.execute(
-            "SELECT sport, key, event, start, platform, player_id, stat, scope, line, usual, n, gap, dir, at FROM side "
-            "INDEXED BY side_unexplained WHERE explained = 0 AND dir IS NOT NULL AND sport IN ('nba', 'nfl') "
-            "ORDER BY id DESC LIMIT ?", (int(limit),))]
+        unex = []
+        for r in lcon.execute(LATEST_SQL, (since,)):
+            d = out["sports"].setdefault(r["sport"], {"lines": 0, "moved": 0, "explained": 0, "unexplained": 0})
+            d["lines"] += 1
+            if r["dir"] is None:
+                continue
+            d["moved"] += 1
+            if r["explained"] == 1:
+                d["explained"] += 1
+            else:
+                d["unexplained"] += 1
+                unex.append(r)
+            for c in (r["codes"] or "").split(","):
+                if c:
+                    codes[r["sport"]][c] += 1
+        for sp, d in out["sports"].items():
+            d["unexplained_rate"] = round(d["unexplained"] / d["moved"], 4) if d["moved"] else None
+            d["codes"] = dict(codes.get(sp) or {})
+        for r in lcon.execute("SELECT sport, COUNT(*) n, MIN(at) first, MAX(at) last FROM side WHERE "
+                              "sport IN ('nba', 'nfl') AND start >= ? GROUP BY sport", (since,)):
+            out["sports"].setdefault(r["sport"], {}).update(rows=r["n"], first=r["first"], last=r["last"])
+        unex.sort(key=lambda r: r["id"], reverse=True)
+        keep = ("sport", "key", "event", "start", "platform", "player_id", "stat", "scope", "line", "usual", "n", "gap", "dir",
+                "at", "forecast_id", "model_version", "model_side")
+        out["latest_unexplained"] = [{k: r[k] for k in keep} for r in unex[:int(limit)]]
         for r in lcon.execute("SELECT league, COUNT(*) n, MIN(start) first, MAX(start) last FROM closings GROUP BY league"):
             out["closings"][r["league"]] = {"rows": r["n"], "first_start": r["first"], "last_start": r["last"]}
-        for r in lcon.execute("SELECT league, COUNT(*) n FROM closings_done GROUP BY league"):
-            out["closings"].setdefault(r["league"], {})["events_done"] = r["n"]
+        for r in lcon.execute("SELECT league, COUNT(*) n, SUM(skipped) sk FROM closings_done GROUP BY league"):
+            out["closings"].setdefault(r["league"], {}).update(events_done=r["n"], events_skipped=r["sk"] or 0)
         return out
     finally:
         lcon.close()
