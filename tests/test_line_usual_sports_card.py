@@ -121,3 +121,15 @@ def test_line_doc_runs_the_card_guard_on_unregistered_or_wrong_way_reasons(monke
 def test_line_doc_unmoved_block_is_not_on_the_card(monkeypatch):
     card = _card_with(monkeypatch, dict(BLOCK, usual=20.5, gap=0.0, dir=None, reasons=[], explained=None))
     assert "line_vs_usual" not in card and "line_vs_usual" not in (card.get("grade_inputs") or {})
+
+
+def test_card_shows_the_block_only_beside_the_forecast_it_was_built_with():
+    blk = dict(BLOCK)
+    ent = {"p": "prizepicks", "e": "nba:espn:7", "stat": "points", "scope": "full_game", "f": "fc-1", "b": blk}
+    x = {"p": "prizepicks", "e": "nba:espn:7", "st": "points", "scope": "full_game", "l": 26.5, "line_type": "standard",
+         "fid": "fc-1"}
+    assert ws.line_vs_usual(x, {"line_vs_usual": [ent]})["usual"] == BLOCK["usual"]
+    assert ws.line_vs_usual(dict(x, fid="fc-2"), {"line_vs_usual": [ent]}) is None      # a newer forecast revision
+    assert ws.line_vs_usual(dict(x, fid=None), {"line_vs_usual": [ent]}) is None
+    legacy = {k: v for k, v in ent.items() if k != "f"}                                  # a player file built before "f"
+    assert ws.line_vs_usual(dict(x, fid="fc-2"), {"line_vs_usual": [legacy]})["usual"] == BLOCK["usual"]

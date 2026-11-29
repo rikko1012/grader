@@ -3,7 +3,10 @@
 Bounded read of <SPORTS_DATA_DIR>/line_usual.db (read-only, the worker writes it): per sport over the last `days` (default 30,
 max 120) the side-store rows, moved lines, explained / unexplained and the unexplained rate, the reason-code counts, the latest
 unexplained moved lines (limit default 50, max 200) and the closings index size per league. All counts use the LATEST
-side row per (sport, key, event, line) (the shared lu-1 side-store rule). Cached 60 s (single flight). Never on a member page.
+side row per (sport, key, event, line) (the shared lu-1 side-store rule). Also the closing comparison ("line movement after
+the grade, relative to the original side": computed by the worker's fill pass and frozen in closing_cmp; this route only
+aggregates it, with unavailable lines counted apart, never as 0) and the board coverage per pass (written by the board
+build). Cached 300 s (single flight): a request never recomputes a comparison or reads the offer store. Never on a member page.
 
 Render layout (deploy/render.sports-api.yaml): ONE service, scout-sports-api, `python -m sports.service`, with ONE disk
 mounted at /sports-data and SPORTS_DATA_DIR=/sports-data. The worker jobs that write line_usual.db (settle-post ->
@@ -14,6 +17,8 @@ the web handler and the writers resolve the same config.DATA_DIR / line_usual.db
 from __future__ import annotations
 
 from . import line_vs_usual
+
+CACHE_S = 300                       # >= 5 min (owner 2026-11-29: bounded reads, cached reports)
 
 
 def admin(req):
@@ -26,4 +31,4 @@ def admin(req):
     except ValueError:
         days = 30
     from .web import cached
-    return 200, cached(("admin_line_usual", limit, days), lambda: line_vs_usual.admin_summary(limit=limit, days=days), ttl=60)
+    return 200, cached(("admin_line_usual", limit, days), lambda: line_vs_usual.admin_summary(limit=limit, days=days), ttl=CACHE_S)

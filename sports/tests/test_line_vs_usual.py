@@ -655,3 +655,289 @@ def test_board_pass_side_rows_carry_the_quote_forecast_and_its_lean(world):
            for r in lc.execute("SELECT platform, forecast_id, model_version, model_side, dir FROM side")}
     lc.close()
     assert got == {"prizepicks": ("fc-pp", "sm-1", "under", "above"), "underdog": (None, None, None, None)}
+
+
+
+# --------------------------------------------------------------------------- forecast revision + offer identity (2026-11-29)
+def test_board_pass_side_rows_store_the_graded_offer_id_revision_and_observed_time(world):
+    """The unit of record (PREREG_LX2_AMEND1 #3): the side row keeps the graded quote's own offer id, revision, observed
+    time and variant next to the forecast id / original side; the player file entry names the forecast it was built beside."""
+    ev = h.event(eid="nba:espn:tonight", start=TONIGHT)
+    rows = {"k": {"event_id": "nba:espn:tonight", "player_id": KAT, "stat": "points", "scope": "full_game", "quotes": [
+        {"platform": "prizepicks", "variant": "standard", "line": 26.5, "forecast_id": "fc-pp", "offer_id": "pp:t",
+         "revision": 3, "observed_at": _t(NOW, -1)}]}}
+    fcs = {"fc-pp": {"p_over": 0.41, "p_under": 0.59, "projection_mean": 24.0, "line": 26.5, "model_version": "sm-1",
+                     "forecast_at": _t(NOW, -2), "for_revision": 3}}
+    p = lvu.BoardPass("nba", NOW, {"nba:espn:tonight": ("rid", ev, {})}, {}, {KAT: h.NY}, {h.NY: {KAT}}, {}, {}, {},
+                      lambda x: x).load(rows, fcs)
+    ent = p.player(KAT, [])[0]
+    assert ent["f"] == "fc-pp"
+    p.finish()
+    lc = lvu.connect()
+    r = dict(lc.execute("SELECT * FROM side").fetchone())
+    f = dict(lc.execute("SELECT * FROM side_fc").fetchone())
+    lc.close()
+    assert (r["forecast_id"], r["model_side"], r["offer_id"], r["offer_revision"], r["offer_observed_at"], r["variant"]) == \
+        ("fc-pp", "under", "pp:t", 3, _t(NOW, -1), "standard")
+    assert (f["forecast_id"], f["model_side"], f["forecast_at"], f["for_revision"], f["offer_revision"]) == \
+        ("fc-pp", "under", _t(NOW, -2), 3, 3)
+
+
+def test_a_later_forecast_revision_is_appended_and_never_rewrites_the_original_side():
+    """The six-field side rule ignores forecast fields (shared rule, unchanged): a new forecast revision that flips the side on
+    an unchanged state appends a side_fc row; the earlier side row keeps the side its own revision chose."""
+    b = line_usual.block(26.5, {"usual": 21.0, "n": 4}, [])
+    off1 = {"offer_id": "pp:t", "offer_revision": 1, "offer_observed_at": _t(NOW, -3), "variant": "standard"}
+    off2 = dict(off1, offer_revision=2, offer_observed_at=_t(NOW, -1))
+    assert lvu.write_side("nba", [(K1, b)], EV1, NOW, {K1: ("fc-1", "sm-1", "over")}, {K1: off1}) == 1
+    assert lvu.write_side("nba", [(K1, b)], EV1, _t(NOW, 1), {K1: ("fc-1", "sm-1", "over")}, {K1: off1}) == 0
+    assert lvu.write_side("nba", [(K1, b)], EV1, _t(NOW, 2), {K1: ("fc-2", "sm-1", "under")}, {K1: off2}) == 0
+    lc = lvu.connect()
+    side = [dict(r) for r in lc.execute("SELECT forecast_id, model_side, offer_revision FROM side ORDER BY id")]
+    fc = [dict(r) for r in lc.execute("SELECT forecast_id, model_side, offer_revision, at FROM side_fc ORDER BY id")]
+    with pytest.raises(Exception):
+        lc.execute("UPDATE side_fc SET model_side = 'over'")
+    lc.close()
+    assert side == [{"forecast_id": "fc-1", "model_side": "over", "offer_revision": 1}]
+    assert [(x["forecast_id"], x["model_side"], x["offer_revision"]) for x in fc] == [("fc-1", "over", 1), ("fc-2", "under", 2)]
+
+
+def test_every_reason_is_context_with_no_recorded_contribution():
+    p = _pass()
+    games = _games([36] * 3 + [28] * 5, [30] * 8)
+    for e in p.player(KAT, games):
+        assert all(r["used"] is False for r in e["b"]["reasons"])
+    lvu.connect().close()
+    assert "weight 0" in lvu.admin_summary(days=36500)["reasons_role"]
+
+
+# ------------------------------------------------------------------------------------------------- closing comparison
+CMP_EV = "nba:espn:cmp"
+CMP_START = "2026-11-20T23:00:00Z"
+
+
+def _cmp_world(closings=(), misses=(), side=(), start=CMP_START, skipped=0):
+    """closings: (offer_id, line, known_at[, variant]); misses: (offer_id, reason[, variant]); side: (line, at, model_side,
+    offer_id)."""
+    lc = lvu.connect()
+    with lc:
+        for c in closings:
+            oid, line, kt = c[:3]
+            lc.execute("INSERT INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, line, "
+                       "known_at, revision, filled_at) VALUES ('nba','prizepicks',?,?,'points','full_game',?,?,?,?,?,4,?)",
+                       (oid, KAT, c[3] if len(c) > 3 else "standard", CMP_EV, start, line, kt, NOW))
+        for m in misses:
+            lc.execute("INSERT INTO closings_miss (league, platform, offer_id, event_id, player_id, stat, scope, variant, reason, "
+                       "filled_at) VALUES ('nba','prizepicks',?,?,?,'points','full_game',?,?,?)",
+                       (m[0], CMP_EV, KAT, m[2] if len(m) > 2 else "standard", m[1], NOW))
+        lc.execute("INSERT INTO closings_done (league, event_id, start, offers, closings, done_at, skipped) VALUES "
+                   "('nba',?,?,1,1,?,?)", (CMP_EV, start, NOW, skipped))
+    lc.close()
+    ev = {CMP_EV: ("rid", h.event(eid=CMP_EV, start=CMP_START), {})}
+    for line, at, ms, oid in side:
+        k = (KAT, "points", "full_game", "prizepicks", CMP_EV, line)
+        b = line_usual.block(line, {"usual": line - 5, "n": 4}, [])
+        lvu.write_side("nba", [(k, b)], ev, at, {k: ("fc-" + str(line), "sm-1", ms)},
+                       {k: {"offer_id": oid, "offer_revision": 2, "offer_observed_at": at, "variant": "standard"}})
+
+
+def _cmp():
+    lc = lvu.connect()
+    try:
+        assert lvu.compare_done(lc, "nba", "2026-11-21T06:00:00Z") == 1
+        return {r["line"]: dict(r) for r in lc.execute("SELECT * FROM closing_cmp")}
+    finally:
+        lc.close()
+
+
+def test_toward_side_is_movement_for_over_and_minus_movement_for_under():
+    assert lvu.toward("over", 1.0) == 1.0 and lvu.toward("over", -1.0) == -1.0
+    assert lvu.toward("under", 1.0) == -1.0 and lvu.toward("under", -1.0) == 1.0
+    assert lvu.toward("over", 0.0) == 0.0 and lvu.toward(None, 1.0) is None
+
+
+def test_closing_of_the_same_offer_gives_movement_relative_to_the_original_side():
+    _cmp_world(closings=[("pp:a", 27.5, "2026-11-20T22:30:00Z"), ("pp:b", 24.5, "2026-11-20T22:30:00Z"),
+                         ("pp:c", 30.5, "2026-11-20T22:30:00Z")],
+               side=[(26.5, NOW, "over", "pp:a"), (25.5, NOW, "under", "pp:b"), (30.5, NOW, "under", "pp:c")])
+    got = _cmp()
+    a, b, c = got[26.5], got[25.5], got[30.5]
+    assert (a["status"], a["closing"], a["movement"], a["toward_side"], a["model_side"]) == ("available", 27.5, 1.0, 1.0, "over")
+    assert (b["status"], b["movement"], b["toward_side"]) == ("available", -1.0, 1.0)      # Under, line fell: toward Under
+    assert (c["status"], c["movement"], c["toward_side"]) == ("available", 0.0, 0.0)       # a real 0, not unavailable
+    assert a["graded_at"] == NOW and a["offer_revision"] == 2 and a["closing_known_at"] == "2026-11-20T22:30:00Z"
+    assert a["forecast_id"] == "fc-26.5" and a["rule"] == lvu.CMP_RULE
+
+
+def test_missing_closing_is_unavailable_never_zero_and_carries_its_reason():
+    _cmp_world(closings=[("pp:other", 26.5, "2026-11-20T22:30:00Z")],
+               misses=[("pp:alt", "alternate", "goblin"), ("pp:late", "post_lock_only"), ("pp:vu", "variant_unknown", None)],
+               side=[(20.5, NOW, "over", "pp:alt"), (21.5, NOW, "over", "pp:late"), (22.5, NOW, "over", "pp:vu"),
+                     (23.5, NOW, "over", "pp:none"), (26.5, NOW, "over", "pp:x")])
+    got = _cmp()
+    assert {ln: (r["status"], r["reason"]) for ln, r in got.items()} == {
+        20.5: ("unavailable", "alternate_only"), 21.5: ("unavailable", "post_lock_only"),
+        22.5: ("unavailable", "variant_unknown"), 23.5: ("unavailable", "no_closing"), 26.5: ("unavailable", "no_closing")}
+    assert got[26.5]["detail"] == "other_offer_only"           # another offer id on the same key is never borrowed
+    assert all(r["movement"] is None and r["toward_side"] is None for r in got.values())
+
+
+def test_a_closing_seen_after_the_start_is_never_used():
+    _cmp_world(closings=[("pp:a", 28.5, "2026-11-20T23:05:00Z")], side=[(26.5, NOW, "over", "pp:a")])
+    r = _cmp()[26.5]
+    assert (r["status"], r["reason"], r["closing"]) == ("unavailable", "post_lock_only", None)
+
+
+def test_delayed_start_uses_the_real_start_and_post_lock_grades_are_not_the_unit():
+    """closings_done carries the real (delayed) start: a grade written after the listed start but before the real start
+    counts; a line graded only after the real start is unavailable (graded_after_lock)."""
+    real = "2026-11-21T01:00:00Z"
+    _cmp_world(closings=[("pp:a", 27.5, "2026-11-21T00:30:00Z")], start=real,
+               side=[(26.5, "2026-11-20T23:30:00Z", "over", "pp:a"), (29.5, "2026-11-21T01:10:00Z", "over", "pp:z")])
+    got = _cmp()
+    assert (got[26.5]["status"], got[26.5]["movement"], got[26.5]["start"]) == ("available", 1.0, real)
+    assert (got[29.5]["status"], got[29.5]["reason"]) == ("unavailable", "graded_after_lock")
+
+
+def test_the_latest_pre_start_row_of_a_line_is_the_unit_and_its_side_is_never_switched():
+    _cmp_world(closings=[("pp:a", 27.5, "2026-11-20T22:30:00Z")])
+    k = (KAT, "points", "full_game", "prizepicks", CMP_EV, 26.5)
+    ev = {CMP_EV: ("rid", h.event(eid=CMP_EV, start=CMP_START), {})}
+    off = {"offer_id": "pp:a", "offer_revision": 1, "offer_observed_at": NOW, "variant": "standard"}
+    lvu.write_side("nba", [(k, line_usual.block(26.5, {"usual": 21.0, "n": 4}, []))], ev, NOW, {k: ("f1", "sm-1", "over")},
+                   {k: off})
+    # a later state change (a new prior closing) at 21:00, beside a forecast revision whose side flipped
+    lvu.write_side("nba", [(k, line_usual.block(26.5, {"usual": 21.5, "n": 5}, []))], ev, "2026-11-20T21:00:00Z",
+                   {k: ("f2", "sm-1", "under")}, {k: off})
+    r = _cmp()[26.5]
+    assert (r["forecast_id"], r["model_side"], r["toward_side"], r["graded_at"]) == ("f2", "under", -1.0, "2026-11-20T21:00:00Z")
+    assert (r["fc_revisions"], r["fc_sides"]) == (2, "over,under")
+    lc = lvu.connect()
+    first = dict(lc.execute("SELECT model_side FROM side ORDER BY id LIMIT 1").fetchone())
+    lc.close()
+    assert first == {"model_side": "over"}                    # the earlier row keeps the side its own revision chose
+
+
+def test_no_original_side_is_excluded_and_counted_apart_and_rows_are_frozen():
+    _cmp_world(closings=[("pp:a", 27.5, "2026-11-20T22:30:00Z")], side=[(26.5, NOW, None, "pp:a")])
+    r = _cmp()[26.5]
+    assert (r["status"], r["reason"], r["movement"]) == ("excluded", "no_original_side", None)
+    lc = lvu.connect()
+    assert lvu.compare_done(lc, "nba", "2026-11-21T07:00:00Z") == 0            # written once: frozen
+    with pytest.raises(Exception):
+        lc.execute("UPDATE closing_cmp SET status = 'available'")
+    with pytest.raises(Exception):
+        lc.execute("DELETE FROM closing_cmp")
+    lc.close()
+    d = lvu.admin_summary(days=36500)["closing_comparison"]["sports"]["nba"]
+    assert d["excluded_no_original_side"] == 1 and d["available"] == 0 and d["toward_side"]["n"] == 0
+
+
+def test_skipped_event_is_no_closing():
+    _cmp_world(side=[(26.5, NOW, "over", "pp:a")], skipped=1)
+    r = _cmp()[26.5]
+    assert (r["status"], r["reason"], r["detail"]) == ("unavailable", "no_closing", "event_skipped")
+
+
+def test_admin_comparison_counts_unavailable_apart_with_the_exact_label():
+    _cmp_world(closings=[("pp:a", 27.5, "2026-11-20T22:30:00Z")],
+               side=[(26.5, NOW, "over", "pp:a"), (23.5, NOW, "over", "pp:none")])
+    _cmp()
+    # a logged line of a game not started yet and one of a started game whose closings are not read yet
+    more = {"nba:espn:fut": ("rid", h.event(eid="nba:espn:fut", start="2099-01-01T00:00:00Z"), {}),
+            "nba:espn:pend": ("rid", h.event(eid="nba:espn:pend", start="2026-11-21T00:00:00Z"), {})}
+    for e in more:
+        k = (KAT, "points", "full_game", "prizepicks", e, 26.5)
+        lvu.write_side("nba", [(k, line_usual.block(26.5, {"usual": 21.0, "n": 4}, []))], more, NOW, {k: ("f", "sm-1", "over")})
+    s = lvu.admin_summary(days=36500)["closing_comparison"]
+    assert s["label"] == "line movement after the grade, relative to the original side"
+    d = s["sports"]["nba"]
+    assert d["available"] == 1 and d["unavailable"]["no_closing"] == 1
+    assert d["event_not_started"] == 1 and d["pending_fill"] == 1
+    assert d["toward_side"] == {"n": 1, "mean": 1.0, "median": 1.0, "toward": 1, "zero": 0, "away": 0}
+    assert d["by_dir_explained"] == {"above|unexplained": d["toward_side"]}
+    assert d["by_original_side"] == {"over": d["toward_side"]}
+
+
+def test_no_returns_or_accuracy_wording_in_the_admin_report():
+    _cmp_world(closings=[("pp:a", 27.5, "2026-11-20T22:30:00Z")], side=[(26.5, NOW, "over", "pp:a")])
+    _cmp()
+    body = json.dumps(lvu.admin_summary(days=36500)).lower()
+    for w in ("profit", "roi", "edge", "beat", "clv", "accuracy", "value", "winning", "+ev"):
+        assert w not in body, w
+
+
+def test_admin_report_is_cached_at_least_five_minutes():
+    from sports import api_line_usual
+    assert api_line_usual.CACHE_S >= 300
+
+
+def test_fill_records_why_an_offer_has_no_closing_and_compares_its_read_events():
+    """fill: a goblin identity -> 'alternate', an offer first stored after the start -> 'post_lock_only'; the standard
+    closings are written exactly as before; then the same pass compares the read event's logged lines."""
+    con = store.connect()
+    evs = _seed_prior(con, n=3)
+    eid, st = evs[-1]
+    store.put(con, h.offer(oid="gob:x", variant="goblin", line=15.5, event_id=eid, observed_at=_t(st, -5),
+                           sides=(SideQuote("over", True), SideQuote("under", False))))
+    store.put(con, h.offer(oid="late:x", line=30.5, event_id=eid, stat="rebounds", observed_at=_t(st, 1)))
+    con.commit()
+    ev = {eid: ("rid", h.event(eid=eid, start=st), {})}
+    k = (KAT, "points", "full_game", "prizepicks", eid, 20.0)
+    lvu.write_side("nba", [(k, line_usual.block(20.0, {"usual": 15.0, "n": 4}, []))], ev, _t(st, -6), {k: ("f", "sm-1", "under")},
+                   {k: {"offer_id": f"pp:{len(evs) - 1}", "offer_revision": 1, "offer_observed_at": _t(st, -10),
+                        "variant": "standard"}})
+    r = lvu.fill("nba", now=NOW, scon=con)
+    con.close()
+    assert r["closings"] == 3 and r["compared"] == 1
+    lc = lvu.connect()
+    miss = {m["offer_id"]: m["reason"] for m in lc.execute("SELECT offer_id, reason FROM closings_miss")}
+    cmp_ = dict(lc.execute("SELECT status, closing, movement, toward_side FROM closing_cmp").fetchone())
+    lc.close()
+    assert miss == {"gob:x": "alternate", "late:x": "post_lock_only"}
+    assert cmp_ == {"status": "available", "closing": 20.5, "movement": 0.5, "toward_side": -0.5}
+
+
+# --------------------------------------------------------------------------------------------------------------- coverage
+def test_coverage_per_pass_splits_lines_without_a_usual_line_by_reason(world):
+    ev = {"nba:espn:tonight": ("rid", h.event(eid="nba:espn:tonight", start=TONIGHT), {})}
+    both = [{"side": "over", "offered": True}, {"side": "under", "offered": True}]
+    none_ = [{"side": "over", "offered": False}, {"side": "under", "offered": False}]
+
+    def q(line, **kw):
+        return dict({"platform": "prizepicks", "variant": "standard", "line": line, "forecast_id": None, "sides": both}, **kw)
+    kalshi = {"platform": "kalshi", "variant": "ladder_rung", "line": 20.5}
+    rows = {
+        "pts": {"event_id": "nba:espn:tonight", "player_id": KAT, "stat": "points", "scope": "full_game",
+                "quotes": [q(26.5), q(26.5), q(None), q(22.5, variant="one_sided"), kalshi],
+                "alternates": [q(18.5, variant="goblin")], "promotional": [q(10.5, promotional=True)]},
+        "q1": {"event_id": "nba:espn:tonight", "player_id": KAT, "stat": "points", "scope": "q1", "quotes": [q(6.5)]},
+        "reb": {"event_id": "nba:espn:tonight", "player_id": KAT, "stat": "rebounds", "scope": "full_game", "quotes": [q(9.5)]},
+        "few": {"event_id": "nba:espn:tonight", "player_id": BRUNSON, "stat": "points", "scope": "full_game",
+                "quotes": [q(25.5)]},
+        "nos": {"event_id": "nba:espn:tonight", "player_id": BRUNSON, "stat": "assists", "scope": "full_game",
+                "quotes": [q(6.5, sides=none_)]},
+        "unk": {"event_id": "nba:espn:gone", "player_id": KAT, "stat": "points", "scope": "full_game", "quotes": [q(26.5)]},
+    }
+    lc = lvu.connect()
+    with lc:                                                         # Brunson: 2 prior closings only
+        for i in range(2):
+            lc.execute("INSERT INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, line, "
+                       "known_at, revision, filled_at) VALUES ('nba','prizepicks',?,?,'points','full_game','standard',?,?,24.5,?,1,?)",
+                       (f"b{i}", BRUNSON, f"nba:espn:b{i}", _t(NOW, -100 - i), _t(NOW, -101 - i), NOW))
+    lc.close()
+
+    def run():
+        p = lvu.BoardPass("nba", NOW, ev, {}, {KAT: h.NY, BRUNSON: h.NY}, {h.NY: {KAT, BRUNSON}}, {}, {}, {},
+                          lambda x: x).load(rows)
+        p.player(KAT, [])
+        p.player(BRUNSON, [])
+        return p.finish()["coverage"]
+    cov = run()
+    assert cov["standard_lines"] == 7 and cov["with_usual"] == 1 and cov["above"] == 1 and cov["unexplained"] == 1
+    assert cov["without_usual"] == {"fewer_than_3_events": 1, "alternate_line": 3, "unsupported_period": 1,
+                                    "no_history_source": 1, "identity_unresolved": 1, "stale_or_missing_price": 2}
+    assert cov["lines_seen"] == 10
+    assert run() == cov
+    s = lvu.admin_summary(days=36500)["coverage"]["nba"]
+    assert s["latest"]["standard_lines"] == 7 and s["history"] == []           # same counts: one row, not two
