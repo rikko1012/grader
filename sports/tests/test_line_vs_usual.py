@@ -197,6 +197,88 @@ def test_fill_a_later_event_cut_by_the_deadline_is_not_an_attempt(monkeypatch):
     con.close()
 
 
+def _many_offers(con, n_events=2, per_event=12):
+    """n_events past games, each with per_event standard PrizePicks offers (distinct players)."""
+    evs = []
+    for i in range(n_events):
+        st = _t("2026-11-01T23:00:00Z", 48 * i)
+        eid = f"nba:espn:7{i}"
+        store.put(con, h.event(eid=eid, start=st, status="final", observed_at=_t(st, -30), known_at=_t(st, -30)))
+        for j in range(per_event):
+            store.put(con, h.offer(oid=f"m{i}:{j}", line=10.5 + j, event_id=eid, player_id=f"nba:p{j}", observed_at=_t(st, -3)))
+        evs.append((eid, st))
+    con.commit()
+    return evs
+
+
+def test_lf2_a_slow_event_resumes_where_it_stopped_and_is_never_skipped_while_it_progresses(monkeypatch):
+    """lf-2 (prod 2026-11-29: the first pass spent its whole slice inside one event and wrote nothing): each pass reads a
+    few identities of the event, keeps them (closings_seen, committed every SEEN_COMMIT), and the next pass resumes after
+    them - so an event bigger than one slice completes over passes and is never counted as a stalled attempt."""
+    import time as _time
+    monkeypatch.setattr(lvu, "MIN_TRY_S", 0.0)
+    monkeypatch.setattr(lvu, "SEEN_COMMIT", 2)
+    real = lvu._fill_identity
+    calls = []
+
+    def slow_identity(*a, **k):                          # each identity read takes 30 ms
+        calls.append(a[7])
+        _time.sleep(0.03)
+        return real(*a, **k)
+    monkeypatch.setattr(lvu, "_fill_identity", slow_identity)
+    con = store.connect()
+    evs = _many_offers(con, n_events=1, per_event=12)
+    passes, total = 0, None
+    while passes < 20:
+        passes += 1
+        r = lvu.fill("nba", now=NOW, scon=con, budget_s=0.12)
+        assert r["skipped"] == 0
+        if r["events"] == 1:
+            total = r["closings"]
+            break
+        assert r["stopped"] and r["stopped_event"]["event_id"] == evs[0][0] and r["stopped_event"]["progress"] >= 1
+    assert total == 12 and passes > 1                    # finished over several passes
+    assert len(calls) == len(set(calls)) == 12           # every identity read exactly once across the passes
+    lcon = lvu.connect()
+    assert lcon.execute("SELECT COUNT(*) FROM closings_tries").fetchone()[0] == 0
+    assert lcon.execute("SELECT COUNT(*) FROM closings_seen").fetchone()[0] == 12
+    with pytest.raises(Exception):
+        lcon.execute("DELETE FROM closings_seen")        # append-only
+    lcon.close()
+    con.close()
+
+
+def test_lf2_a_pass_that_reads_nothing_still_counts_an_attempt(monkeypatch):
+    """The stall rule stays for a truly stuck event: no identity read in a pass that used its slice -> an attempt."""
+    monkeypatch.setattr(lvu, "MIN_TRY_S", 0.05)
+    con = store.connect()
+    evs = _seed_prior(con)
+    slow = max(evs, key=lambda x: x[1])[0]
+    import time as _time
+
+    def stuck(scon, lcon, league, eid, start, now, deadline):
+        if eid == slow:
+            _time.sleep(0.12)
+            return {"stopped": True, "progress": 0}
+        return None
+    monkeypatch.setattr(lvu, "_fill_event", stuck)
+    r = lvu.fill("nba", now=NOW, scon=con, budget_s=0.2)
+    assert r["stopped"] and r["stopped_event"] == {"event_id": slow, "progress": 0}
+    lcon = lvu.connect()
+    assert lcon.execute("SELECT COUNT(*) FROM closings_tries").fetchone()[0] == 1
+    lcon.close()
+    con.close()
+
+
+def test_lf2_fill_summary_reaches_the_settle_post_stages():
+    from sports import worker
+    c = worker._closings_counters({"nba": {"events": 0, "closings": 0, "idents_read": 7, "stopped": True, "listing_s": 1.2,
+                                           "stopped_event": {"event_id": "e", "progress": 7}, "junk": "x" * 9999}})
+    assert c == {"nba": {"events": 0, "closings": 0, "idents_read": 7, "stopped": True, "listing_s": 1.2,
+                         "stopped_event": {"event_id": "e", "progress": 7}}}
+    assert worker._closings_counters({"error": "boom"}) == {"error": "boom"} and worker._closings_counters(None) is None
+
+
 def test_flag_off_fill_does_nothing(monkeypatch):
     monkeypatch.setenv("SCOUT_LINE_USUAL", "0")
     assert lvu.fill("nba", now=NOW) == {"league": "nba", "on": False}

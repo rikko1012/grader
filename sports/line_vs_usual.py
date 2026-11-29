@@ -128,6 +128,7 @@ EVENTS_PER_PASS = 60
 PROGRESS_OPS = 20000                            # SQLite VM steps between deadline checks
 MAX_TRIES = 3                                   # passes an event may stop as its pass's first event before it is skipped
 MIN_TRY_S, TRY_SHARE = 10.0, 0.5                # an attempt = the event alone used >= half of a slice of >= 10 s
+SEEN_COMMIT = 25                                # lf-2: identities read between commits of an event's progress
 PRIOR_READ = 40                                 # closings read per key (newest first) - usual() keeps the last 10
 SIDE_MAX_ROWS = 2_000_000                       # the side store stops growing here (admin shows it)
 MISS_MAX_ROWS = 3_000_000                       # closings_miss / side_fc / closing_cmp / coverage stop growing here
@@ -175,6 +176,11 @@ SCHEMA = (
     """CREATE TABLE IF NOT EXISTS closings_tries (
          id INTEGER PRIMARY KEY, league TEXT NOT NULL, event_id TEXT NOT NULL, at TEXT NOT NULL)""",
     "CREATE INDEX IF NOT EXISTS closings_tries_ev ON closings_tries (league, event_id)",
+    # lf-2: identities of an event already read (closing written, or no closing / alternate / other game) - a pass that the
+    # deadline stops mid-event keeps its progress and the next pass resumes after them (an event is never re-read from 0)
+    """CREATE TABLE IF NOT EXISTS closings_seen (
+         league TEXT NOT NULL, event_id TEXT NOT NULL, source TEXT NOT NULL, source_key TEXT NOT NULL, at TEXT NOT NULL,
+         PRIMARY KEY (league, event_id, source, source_key))""",
     """CREATE TABLE IF NOT EXISTS side (
          id INTEGER PRIMARY KEY, version TEXT NOT NULL, sport TEXT NOT NULL, key TEXT NOT NULL, event TEXT NOT NULL,
          start TEXT, platform TEXT, player_id TEXT, stat TEXT, scope TEXT, line REAL NOT NULL, usual REAL, n INTEGER,
@@ -213,7 +219,7 @@ SCHEMA = (
          id INTEGER PRIMARY KEY, sport TEXT NOT NULL, at TEXT NOT NULL, counts TEXT NOT NULL)""",
     "CREATE INDEX IF NOT EXISTS coverage_sport ON coverage (sport, id)",
 ) + tuple(f"CREATE TRIGGER IF NOT EXISTS {t}_no_{op} BEFORE {op.upper()} ON {t} BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END"
-          for t in ("closings", "closings_done", "closings_tries", "side", "side_fc", "closings_miss", "closing_cmp", "coverage")
+          for t in ("closings", "closings_done", "closings_tries", "closings_seen", "side", "side_fc", "closings_miss", "closing_cmp", "coverage")
           for op in ("update", "delete"))
 # columns added after the first lu-1 build: a store made before them gains them (ADD COLUMN is not an UPDATE)
 ADDED = (("closings_done", "skipped", "INTEGER NOT NULL DEFAULT 0"), ("side", "forecast_id", "TEXT"),
@@ -350,55 +356,86 @@ def _payload(scon, rid):
 
 
 def _fill_event(scon, lcon, league, eid, start, now, deadline):
-    """-> (identities, closings written) or None when the deadline stopped it (not marked done: resumed next pass).
+    """-> (identities, closings of this event) when every identity of the event has been read, or {"stopped": True,
+    "progress": n} when the deadline stopped it (lf-2: the n identities read this pass are kept in closings_seen, committed
+    every SEEN_COMMIT, and the next pass resumes after them - an event is never read again from its first identity).
     An identity with a known player / stat and no closing gets one closings_miss row (alternate / variant_unknown /
     post_lock_only / uncertain) from the payloads this pass reads anyway - the closing comparison's reason codes. The
     closings written are exactly as before."""
     idents = scon.execute(
         "SELECT source, source_key FROM records_meta_all WHERE kind = 'offer' AND event_id = ? AND platform IN "
         f"({','.join('?' * len(PICKEM))}) GROUP BY source, source_key", (eid, *PICKEM)).fetchall()
-    wrote = 0
-    misses = []
+    seen = {(r[0], r[1]) for r in lcon.execute("SELECT source, source_key FROM closings_seen WHERE league = ? AND event_id = ?",
+                                               (league, eid))}
+    misses, marks, progress = [], [], 0
+
+    def flush():
+        if misses and (lcon.execute("SELECT MAX(id) FROM closings_miss").fetchone()[0] or 0) < MISS_MAX_ROWS:
+            lcon.executemany("INSERT OR IGNORE INTO closings_miss (league, platform, offer_id, event_id, player_id, stat, "
+                             "scope, variant, reason, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                             [(league, src, key, eid, d["player_id"], d["stat"], d.get("scope") or "full_game", v, why, now)
+                              for src, key, d, v, why in misses])
+        if marks:
+            lcon.executemany("INSERT OR IGNORE INTO closings_seen (league, event_id, source, source_key, at) VALUES (?,?,?,?,?)",
+                             [(league, eid, src, key, now) for src, key in marks])
+        lcon.commit()
+        misses.clear()
+        marks.clear()
+
     for src, key in idents:
+        if (src, key) in seen:
+            continue
         if time.time() > deadline:
-            return None
-        rows = [dict(r) for r in scon.execute(
-            "SELECT rid, revision, line, late, known_at, event_id FROM records_all WHERE kind = 'offer' AND source = ? AND "
-            "source_key = ? ORDER BY revision LIMIT ?", (src, key, line_moves.REVS_MAX))]
-        if not rows or next((r["event_id"] for r in reversed(rows) if r.get("event_id")), None) != eid:
-            continue                                    # the identity's newest revision belongs to another game
-        c = closing_of(rows, start)
-        if c is None:
-            d = _payload(scon, rows[-1]["rid"])         # one read of the newest revision: why there is no closing
-            if isinstance(d, dict) and d.get("player_id") and d.get("stat") and d.get("event_id") == eid:
-                v = capabilities.variant_of(d)
-                why = ("alternate" if d.get("promotional") or (v is not None and v not in STD_VARIANTS)
-                       else "variant_unknown" if v is None else no_close_reason(rows, start))
-                misses.append((src, key, d, v, why))
-            continue
-        d = _payload(scon, c["rid"])
-        if not isinstance(d, dict) or not d.get("player_id") or not d.get("stat"):
-            continue
-        v = capabilities.variant_of(d)
-        if d.get("promotional") or v not in STD_VARIANTS or d.get("event_id") != eid:
-            if d.get("event_id") == eid:                # goblin / demon / alternate / one-sided / promo: never a usual line
-                misses.append((src, key, d, v, "variant_unknown" if v is None and not d.get("promotional") else "alternate"))
-            continue
-        if src == "underdog" and not two_sided(d) and not _two_sided_before(scon, rows, c, start):
-            misses.append((src, key, d, v, "alternate"))
-            continue                                    # one side offered at the close (an old 'balanced' one-sided row)
-        cur = lcon.execute(
-            "INSERT OR IGNORE INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, line, "
-            "known_at, revision, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (league, src, key, d["player_id"], d["stat"], d.get("scope") or "full_game", d.get("variant"), eid, start,
-             float(c["line"]), c["known_at"], int(c["revision"]), now))
-        wrote += cur.rowcount
-    if misses and (lcon.execute("SELECT MAX(id) FROM closings_miss").fetchone()[0] or 0) < MISS_MAX_ROWS:
-        lcon.executemany("INSERT OR IGNORE INTO closings_miss (league, platform, offer_id, event_id, player_id, stat, scope, "
-                         "variant, reason, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
-                         [(league, src, key, eid, d["player_id"], d["stat"], d.get("scope") or "full_game", v, why, now)
-                          for src, key, d, v, why in misses])
-    return len(idents), wrote
+            flush()
+            return {"stopped": True, "progress": progress}
+        try:
+            _fill_identity(scon, lcon, league, eid, start, now, src, key, misses)
+        except sqlite3.OperationalError as ex:          # the SQLite deadline interrupt inside this identity's reads
+            if "interrupt" not in str(ex).lower():
+                raise
+            flush()
+            return {"stopped": True, "progress": progress}
+        marks.append((src, key))
+        progress += 1
+        if len(marks) >= SEEN_COMMIT:
+            flush()
+    flush()
+    n = lcon.execute("SELECT COUNT(*) FROM closings WHERE league = ? AND event_id = ?", (league, eid)).fetchone()[0]
+    return len(idents), n
+
+
+def _fill_identity(scon, lcon, league, eid, start, now, src, key, misses):
+    """Read one offer identity of the event: its closing row (written) or its reason for having none (appended to misses)."""
+    rows = [dict(r) for r in scon.execute(
+        "SELECT rid, revision, line, late, known_at, event_id FROM records_all WHERE kind = 'offer' AND source = ? AND "
+        "source_key = ? ORDER BY revision LIMIT ?", (src, key, line_moves.REVS_MAX))]
+    if not rows or next((r["event_id"] for r in reversed(rows) if r.get("event_id")), None) != eid:
+        return                                          # the identity's newest revision belongs to another game
+    c = closing_of(rows, start)
+    if c is None:
+        d = _payload(scon, rows[-1]["rid"])             # one read of the newest revision: why there is no closing
+        if isinstance(d, dict) and d.get("player_id") and d.get("stat") and d.get("event_id") == eid:
+            v = capabilities.variant_of(d)
+            why = ("alternate" if d.get("promotional") or (v is not None and v not in STD_VARIANTS)
+                   else "variant_unknown" if v is None else no_close_reason(rows, start))
+            misses.append((src, key, d, v, why))
+        return
+    d = _payload(scon, c["rid"])
+    if not isinstance(d, dict) or not d.get("player_id") or not d.get("stat"):
+        return
+    v = capabilities.variant_of(d)
+    if d.get("promotional") or v not in STD_VARIANTS or d.get("event_id") != eid:
+        if d.get("event_id") == eid:                    # goblin / demon / alternate / one-sided / promo: never a usual line
+            misses.append((src, key, d, v, "variant_unknown" if v is None and not d.get("promotional") else "alternate"))
+        return
+    if src == "underdog" and not two_sided(d) and not _two_sided_before(scon, rows, c, start):
+        misses.append((src, key, d, v, "alternate"))
+        return                                          # one side offered at the close (an old 'balanced' one-sided row)
+    lcon.execute(
+        "INSERT OR IGNORE INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, line, "
+        "known_at, revision, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (league, src, key, d["player_id"], d["stat"], d.get("scope") or "full_game", d.get("variant"), eid, start,
+         float(c["line"]), c["known_at"], int(c["revision"]), now))
 
 
 def fill(league, now=None, budget_s=PASS_BUDGET_S, max_events=EVENTS_PER_PASS, scon=None, lcon=None):
@@ -412,16 +449,20 @@ def fill(league, now=None, budget_s=PASS_BUDGET_S, max_events=EVENTS_PER_PASS, s
     own_s, own_l = scon is None, lcon is None
     scon = scon or store.connect(read_only=True)
     lcon = lcon or connect()
-    out = {"league": league, "on": True, "events": 0, "offers": 0, "closings": 0, "stopped": False, "skipped": 0}
+    out = {"league": league, "on": True, "events": 0, "offers": 0, "closings": 0, "stopped": False, "skipped": 0,
+           "idents_read": 0}
     try:                                                # reserved slice first: events read by earlier passes are compared
         out["compared"] = compare_done(lcon, league, now, t0 + CMP_SHARE * budget_s)   # even when the reads use the rest
     except Exception as ex:                             # noqa: BLE001 - own store only; never breaks the closings pass
         out["compared"], out["compare_error"] = 0, f"{type(ex).__name__}: {str(ex)[:120]}"
+    out["compare_s"] = round(time.time() - t0, 2)
     # a hard stop inside any one statement too (an archived offer's revisions decode files): SQLite interrupts it at the deadline
     scon.set_progress_handler(lambda: 1 if time.time() > deadline else 0, PROGRESS_OPS)
     try:
         done = {r[0] for r in lcon.execute("SELECT event_id FROM closings_done WHERE league = ?", (league,))}
+        t_l = time.time()
         todo = _events_to_fill(scon, league, now, done)
+        out["listing_s"] = round(time.time() - t_l, 2)
         out["pending"] = len(todo)
         for i, (eid, start) in enumerate(todo[:max_events]):
             t_ev = time.time()
@@ -431,10 +472,14 @@ def fill(league, now=None, budget_s=PASS_BUDGET_S, max_events=EVENTS_PER_PASS, s
                 if "interrupt" not in str(ex).lower():
                     raise
                 res = None                              # stopped at the deadline: this event resumes next pass
-            if res is None:
+            if res is None or isinstance(res, dict):
                 out["stopped"] = True
-                # one attempt only when this event itself used a real share of a real slice and still did not finish
-                if i == 0 and budget_s >= MIN_TRY_S and time.time() - t_ev >= TRY_SHARE * budget_s:
+                prog = (res or {}).get("progress") or 0
+                out["idents_read"] += prog
+                out["stopped_event"] = {"event_id": eid, "progress": prog}
+                # one attempt only when this event itself used a real share of a real slice, did not finish AND read no
+                # identity this pass (lf-2: an event that is still making progress is resumed, never skipped)
+                if i == 0 and prog == 0 and budget_s >= MIN_TRY_S and time.time() - t_ev >= TRY_SHARE * budget_s:
                     lcon.execute("INSERT INTO closings_tries (league, event_id, at) VALUES (?,?,?)", (league, eid, now))
                     tries = lcon.execute("SELECT COUNT(*) FROM closings_tries WHERE league = ? AND event_id = ?",
                                          (league, eid)).fetchone()[0]
@@ -450,6 +495,7 @@ def fill(league, now=None, budget_s=PASS_BUDGET_S, max_events=EVENTS_PER_PASS, s
             out["events"] += 1
             out["offers"] += res[0]
             out["closings"] += res[1]
+            out["idents_read"] += res[0]
     except sqlite3.OperationalError as ex:              # the event listing itself ran past the deadline
         if "interrupt" not in str(ex).lower():
             raise

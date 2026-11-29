@@ -863,6 +863,20 @@ def _line_closings(leagues, con, out, budget_s):
         return None
 
 
+LC_KEYS = ("events", "offers", "closings", "idents_read", "pending", "skipped", "stopped", "stopped_event", "compared",
+           "compare_s", "listing_s", "seconds", "compare_error", "error")
+
+
+def _closings_counters(lc):
+    """lf-2: the compact per-league summary of this run's closings pass for the stages file (admin ops), so a pass that
+    writes nothing says why (listing time, the event it stopped in and how far it got). Bounded: fixed keys only."""
+    if not isinstance(lc, dict):
+        return None
+    if "error" in lc and not isinstance(lc.get("error"), dict):
+        return {"error": lc["error"]}
+    return {lg: {k: r.get(k) for k in LC_KEYS if k in r} for lg, r in lc.items() if isinstance(r, dict)}
+
+
 def _post_settle(leagues, con, stage_s, t0, stages_name, budget_s=None, ledger=True, stages_extra=None):
     """The bookkeeping after settling: the model + shadow scorecards, then (ledger=True) the results ledger per league.
     Never breaks settlement. The stages file is written after each stage, so a killed run still says how far it got.
@@ -882,7 +896,8 @@ def _post_settle(leagues, con, stage_s, t0, stages_name, budget_s=None, ledger=T
         out["model_learning"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
     stage_s.append(["model_learning", round(time.time() - t0, 1)])
     counters = {"model_learning": _learning_counters(out["model_learning"]), **(stages_extra or {}),
-                **({"line_closings_s": lu_s} if lu_s is not None else {})}
+                **({"line_closings_s": lu_s} if lu_s is not None else {}),
+                **({"line_closings": _closings_counters(out.get("line_closings"))} if lu_s is not None else {})}
     if not ledger:
         _write_stages(stages_name, stage_s, extra=counters)
         return out
