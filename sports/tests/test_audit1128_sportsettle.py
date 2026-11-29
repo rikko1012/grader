@@ -133,3 +133,13 @@ def test_settle_league_grades_a_zero_minute_appearance(monkeypatch):
             if hasattr(store, "stats") else None
     assert {(s.side, s.status) for s in sts} == {("over", "win"), ("under", "loss")}
     assert stored in (None, {"did_not_play"})
+
+
+# ---------------------------------------------------------------- gradecheck: distinct props behind the A9 n
+def test_gradecheck_prints_distinct_props_beside_the_a9_n():
+    """Two platforms and two lines of one player-stat are 3 A9 rows but one prop; the verdict n is unchanged."""
+    from sports.model import gradecheck
+    rows = [{"event": "nba:espn:1", "player_id": "p1", "stat": "points", "fid": f"f{i}"} for i in range(3)] + \
+        [{"event": "nba:espn:1", "player_id": "p2", "stat": "points", "fid": "f9"},
+         {"event": "nba:espn:1", "player_id": None, "stat": "points", "fid": "f10"}]
+    assert gradecheck.distinct_props(rows) == 3
