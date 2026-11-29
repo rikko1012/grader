@@ -176,8 +176,11 @@ def parse_summary(body, family):
                     row["played"] = False if dnp else (parts.get("min", 0) > 0)
                     # audit 2026-11-28: ESPN prints MIN "0" for a player who checked in for under a minute (his enter /
                     # exit plays are in the play-by-play) and "--" for one who never entered (no plays). played stays
-                    # False here (history / stored observations unchanged); settlement alone reads `entered` - both
-                    # pick'em apps grade any appearance (adapters.espn_box(settle=True)).
+                    # False here (history / stored observations unchanged); settlement alone reads `entered`
+                    # (adapters.espn_box(settle=True)), per platform rule (settlement.ENTERED_RULE): Kalshi grades it
+                    # (NBAPTS contract settles on the stats of anyone who played); PrizePicks only with
+                    # SPORTS_SETTLE_ENTERED_PP=1 (its dnps-reboots-and-ties page defers to the league scoring chart,
+                    # not verified); Underdog keeps the void.
                     row["entered"] = bool(not dnp and parts.get("min") == 0)
                 elif a.get("stats"):
                     row["played"] = True

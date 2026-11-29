@@ -433,7 +433,8 @@ def espn_box(summary, lg, event_id, observed_at, settle=False) -> Batch:
     """espn.parse_summary() output for one event -> StatObservation per player per box-score part (FINAL games only:
     an in-progress box score is not an observation of the result). Players with played None (football: in no box
     group) are typed participation unknown, never 0. settle=True (settlement's own read, never stored): a basketball
-    player who ENTERED with 0 printed minutes (espn.parse_summary 'entered') played, at his box-score values."""
+    player who ENTERED with 0 printed minutes (espn.parse_summary 'entered') played, at his box-score values - used only
+    for the platforms settlement.entered_plays() names."""
     league = lg["key"]
     b = Batch()
     if not summary.get("completed"):

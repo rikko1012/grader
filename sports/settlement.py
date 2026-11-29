@@ -25,12 +25,31 @@ from .contracts import Settlement
 SETTLE_RULES = {"prizepicks": "pp-dnp-void/tie-void (help 2026-10-19)",
                 "underdog": "ud-dnp-void/tie-void (help 10982402)",
                 "kalshi": "kalshi-dnp-fair-price; postponed >48h fair price"}
-# audit 2026-11-28: platforms whose PUBLISHED rule makes any appearance count, so a basketball player who entered with 0
-# printed ESPN minutes (espn.parse_summary 'entered') is graded, not voided. PrizePicks dnps-reboots-and-ties (read
-# 2026-10-23, research/cs2_accuracy_2y/PLATFORM_RULES.md P2): "If a player in your lineup does not participate in a
-# single second/snap for any reason, they will be DNPd". Kalshi: an inactive player or one who NEVER ENTERS settles to a
-# fair price (above). Underdog's NBA participation wording is not on file -> its 0-minute rows keep today's void.
-ENTERED_PLAYS = ("prizepicks", "kalshi")
+# audit 2026-11-28 (sportsettle #3, platform-rule check): a basketball player who ENTERED with 0 printed ESPN minutes
+# (espn.parse_summary 'entered': MIN "0" with enter / exit plays) is graded at his box-score values, per platform:
+#   kalshi      ON. The NBA player-points contract (NBAPTS) settles on the official stats of anyone who played; the fair
+#               price applies only to a player who does not play (withdraws before tip-off), not to a cameo.
+#   prizepicks  OFF unless SPORTS_SETTLE_ENTERED_PP=1. The dnps-reboots-and-ties help page says the league's scoring
+#               chart decides participation; that chart is in-app only and not verified here -> today's void stays.
+#   underdog    void (its NBA participation wording is not on file).
+# A graded cameo's settlement carries ENTERED_RULE[platform] appended to its rule_version, so the revision it adds over
+# an earlier void says why it changed. Every other settlement keeps its exact SETTLE_RULES string.
+ENTERED_RULE = {"kalshi": " +entered-0min-graded (kalshi NBAPTS: stats of anyone who played)",
+                "prizepicks": " +entered-0min-graded (pp league chart, SPORTS_SETTLE_ENTERED_PP=1)"}
+
+
+def entered_plays(platform, env=None):
+    """True when this platform grades a 0-printed-minute appearance (see ENTERED_RULE). Read at call time."""
+    import os
+    env = os.environ if env is None else env
+    base = (platform or "").split(":")[0]
+    if base == "kalshi":
+        return True
+    if base == "prizepicks":
+        return env.get("SPORTS_SETTLE_ENTERED_PP", "0").strip().lower() in ("1", "true", "yes", "on")
+    return False
+
+
 FAMILY = {"nba": "basketball", "wnba": "basketball", "cbb": "basketball", "nfl": "football", "cfb": "football"}
 
 
@@ -40,12 +59,15 @@ def _sid(platform, offer_id, side, outcome, value, rule):
     return "st-" + hashlib.sha256(raw.encode()).hexdigest()[:20]
 
 
-def settle_offer(offer, obs_by_stat, event, settled_at, forecast_ids=()):
-    """obs_by_stat: {part: StatObservation} for this player in this event (latest revisions)."""
+def settle_offer(offer, obs_by_stat, event, settled_at, forecast_ids=(), rule_suffix=None):
+    """obs_by_stat: {part: StatObservation} for this player in this event (latest revisions). rule_suffix (the worker
+    passes ENTERED_RULE[...] only for a 0-minute appearance read as played): appended to the rule_version."""
     if event is None or event.status != "final" or event.event_id != offer.event_id or event.league != offer.league:
         return []
     fam = FAMILY.get(offer.league)
     rule = SETTLE_RULES.get(offer.platform.split(":")[0], "book house rules (unverified)")
+    if rule_suffix:
+        rule += rule_suffix
     spec = markets.market(fam, offer.stat) if offer.stat else None
     out = []
     for side in offer.offered_sides():

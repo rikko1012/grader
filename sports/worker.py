@@ -590,6 +590,44 @@ def _current_offer_revisions(con, idents):
     return out
 
 
+MOVED_EXAMPLES_MAX = 20
+
+
+def current_revision_on(env=None):
+    """SPORTS_SETTLE_CURRENT_REVISION (default '0' = origin/main): '1' settles each offer only under its CURRENT
+    revision's game. Off, the moved offers are still counted (settle_league 'moved' / admin ops settle_stages).
+    Owner decision pending: PrizePicks says picks may be DNPd when a game is postponed to a new day, so a reschedule
+    may be a void rather than a regrade under the new game - the count shows the size before choosing."""
+    env = os.environ if env is None else env
+    return env.get("SPORTS_SETTLE_CURRENT_REVISION", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _moved_offers(con, e, cand, out, raise_errors=False):
+    """Record ids among cand (offers read under event e) whose identity's CURRENT revision is another record naming
+    another game. Counts them into out['moved'] with up to MOVED_EXAMPLES_MAX {platform, offer_id, old_event,
+    new_event} examples. A failed check is a diagnostic gap (out['moved_error']), never a settlement failure -
+    unless raise_errors (the skip is on and depends on it)."""
+    t1 = time.time()
+    moved = set()
+    try:
+        cur = _current_offer_revisions(con, [o.identity() for _, o in cand])
+        for rid, o in cand:
+            c = cur.get(o.identity())
+            if c is not None and c[0] != rid and c[1] is not None and c[1] != e.event_id:
+                moved.add(rid)
+                out["moved"] += 1
+                if len(out["moved_examples"]) < MOVED_EXAMPLES_MAX:
+                    out["moved_examples"].append({"platform": o.platform, "offer_id": o.offer_id,
+                                                  "old_event": e.event_id, "new_event": c[1]})
+    except Exception as ex:                             # noqa: BLE001
+        if raise_errors:
+            raise
+        out["moved_error"] = f"{type(ex).__name__}: {str(ex)[:200]}"
+        moved = set()
+    out["moved_check_s"] += time.time() - t1
+    return moved
+
+
 def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None):
     """Settle the stored offers of this league's started games. Every game started in the last SETTLE_LOOKBACK_DAYS is
     re-read (ESPN corrects box scores). CATCH-UP (fresh 2026-10-24): an older game since SETTLE_FLOOR (or `since`)
@@ -612,7 +650,7 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
         old = sorted((e for e in old if e.event_id in with_offers), key=lambda x: x.start_utc)
         evs += old[:max_catchup if max_catchup is not None else SETTLE_CATCHUP_MAX]
     out = {"events": 0, "observations": {}, "settlements": {"inserted": 0, "unchanged": 0, "revision": 0, "kept": 0},
-           "empty_box": 0}
+           "empty_box": 0, "moved": 0, "moved_skipped": 0, "moved_examples": [], "moved_check_s": 0.0}
     for e in sorted(evs, key=lambda x: x.start_utc):
         espn_id = e.event_id.split(":")[-1]
         try:                                    # re-read within the lookback: ESPN corrects final box scores
@@ -636,7 +674,7 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
                 if r.KIND == "stat":
                     obs.setdefault(r.participant_id, {})[r.stat] = r
             if any(r.get("entered") for rows in (summ.get("players") or {}).values() for r in rows):
-                obs_entered = {}                        # a 0-minute appearance played (settlement.ENTERED_PLAYS)
+                obs_entered = {}                        # a 0-minute appearance read as played (settlement.ENTERED_RULE)
                 for r in adapters.espn_box(summ, lg, e.event_id, observed_at, settle=True).records:
                     if r.KIND == "stat":
                         obs_entered.setdefault(r.participant_id, {})[r.stat] = r
@@ -644,19 +682,26 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
                 out["empty_box"] += 1                   # transient gap - settle on a later read, never 'unresolved'
                 out["events"] += 1                      # for every player (and the game is not marked done)
                 continue
+            # players whose read changes only through the entered rule (did_not_play in the stored read, played here)
+            entered = {pid for pid, d in (obs_entered or {}).items()
+                       if any(r.participation == "played" for r in d.values())
+                       and not any(r.participation == "played" for r in obs.get(pid, {}).values())}
             sts = []
             cand = [(rid, o) for rid, o in store.offers(con, event_id=e.event_id, limit=100000)
                     if not (o.player_id is None or o.platform.startswith(("oddsapi", "oddspapi")) or
                             o.platform in ("fanduel", "betrivers", "unibet_au", "pointsbet_au"))]
             # book prices (above) are market references, never settled offers
-            cur = _current_offer_revisions(con, [o.identity() for _, o in cand])
+            skip_moved = current_revision_on()
+            moved = _moved_offers(con, e, cand, out, raise_errors=skip_moved)
             for rid, o in cand:
-                c = cur.get(o.identity())
-                if c is not None and c[0] != rid and c[1] is not None and c[1] != e.event_id:
-                    out["moved"] = out.get("moved", 0) + 1     # its current revision is another game's offer: that
-                    continue                                    # game settles it (its old revision never does)
-                ob = obs_entered if (obs_entered is not None and o.platform in settlement.ENTERED_PLAYS) else obs
-                sts += settlement.settle_offer(o, ob.get(o.player_id, {}), e, observed_at)
+                if skip_moved and rid in moved:         # its current revision is another game's offer: that game
+                    out["moved_skipped"] += 1           # settles it (its old revision never does)
+                    continue
+                if o.player_id in entered and settlement.entered_plays(o.platform):
+                    sts += settlement.settle_offer(o, obs_entered.get(o.player_id, {}), e, observed_at,
+                                                   rule_suffix=settlement.ENTERED_RULE[o.platform.split(":")[0]])
+                else:
+                    sts += settlement.settle_offer(o, obs.get(o.player_id, {}), e, observed_at)
             c = settlement.record(con, sts)
             for k, v in c.items():
                 out["settlements"][k] = out["settlements"].get(k, 0) + v
@@ -664,6 +709,11 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
             if ctx:
                 ctx.checkpoint({"done": sorted(done)})
         out["events"] += 1
+    out["moved_check_s"] = round(out["moved_check_s"], 2)
+    if out["moved"]:
+        print(f"[settle] {league}: {out['moved']} offer(s) read under a game whose CURRENT revision names another game"
+              f" ({'skipped' if current_revision_on() else 'still settled here'}, SPORTS_SETTLE_CURRENT_REVISION="
+              f"{'1' if current_revision_on() else '0'}); first: {json.dumps(out['moved_examples'][:5])}", flush=True)
     return out
 
 
@@ -733,17 +783,35 @@ def cmd_settle(a, con):
             _print(out)
             return out
     stage_s.append(["settle", round(time.time() - t0, 1)])
+    moved = {"moved_offers": _moved_summary(out, leagues)}   # admin ops settle_stages (SPORTS_SETTLE_CURRENT_REVISION)
     if getattr(a, "no_post", False):
         # 2026-11-08: the results ledger + model scorecard (~1,000 s and growing) ran in this process after settling,
         # so the job hit its 1,500 s kill every run (5 timeouts, 4 h backoff, settlement every ~4.5 h). They run as
         # the scheduler's "settle-post" job now (started right after this one); settlement itself is unchanged.
-        _write_stages("settle_stages.json", stage_s)
+        _write_stages("settle_stages.json", stage_s, extra=moved)
         _print(out)
         return out
-    post = _post_settle(leagues, con, stage_s, t0, "settle_stages.json")
+    post = _post_settle(leagues, con, stage_s, t0, "settle_stages.json", stages_extra=moved)
     out.update(post)
     _print(out)
     return out
+
+
+def _moved_summary(out, leagues):
+    """{league: {moved, moved_skipped, skip_on, examples, check_s[, error]}} from each league's settle job result (a
+    'skipped' job repeats its earlier result; a failed one has none -> None)."""
+    res = {}
+    for lg in leagues:
+        r = (out.get(lg) or {}).get("result") if isinstance(out.get(lg), dict) else None
+        if not isinstance(r, dict) or "moved" not in r:
+            res[lg] = None
+            continue
+        res[lg] = {"moved": r.get("moved", 0), "moved_skipped": r.get("moved_skipped", 0),
+                   "skip_on": current_revision_on(), "examples": (r.get("moved_examples") or [])[:MOVED_EXAMPLES_MAX],
+                   "check_s": r.get("moved_check_s")}
+        if r.get("moved_error"):
+            res[lg]["error"] = r["moved_error"]
+    return res
 
 
 def _write_stages(name, stage_s, finished=True, extra=None):
@@ -773,7 +841,7 @@ def _learning_counters(res):
     return out
 
 
-def _post_settle(leagues, con, stage_s, t0, stages_name, budget_s=None, ledger=True):
+def _post_settle(leagues, con, stage_s, t0, stages_name, budget_s=None, ledger=True, stages_extra=None):
     """The bookkeeping after settling: the model + shadow scorecards, then (ledger=True) the results ledger per league.
     Never breaks settlement. The stages file is written after each stage, so a killed run still says how far it got.
     Scorecards FIRST (2026-11-08 review): they resume per event (learning.on_settled / shadow.settle marks), while the
@@ -790,7 +858,7 @@ def _post_settle(leagues, con, stage_s, t0, stages_name, budget_s=None, ledger=T
     except Exception as e:                              # noqa: BLE001
         out["model_learning"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
     stage_s.append(["model_learning", round(time.time() - t0, 1)])
-    counters = {"model_learning": _learning_counters(out["model_learning"])}
+    counters = {"model_learning": _learning_counters(out["model_learning"]), **(stages_extra or {})}
     if not ledger:
         _write_stages(stages_name, stage_s, extra=counters)
         return out
