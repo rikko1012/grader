@@ -341,7 +341,7 @@ def build_loop():
     """When any source changed: the canonical build, the coverage report and the export to the one LoL history (at
     most every BUILD_EVERY_S, the first after 5 min). Every LINK_EVERY_S: offer -> series / player links, the pre-match
     forecasts, settlement of finished series, and the admin board."""
-    from . import build, coverage, export, forecast, handoff, learning, match, slips
+    from . import build, coverage, export, forecast, handoff, learning, line_usual_store, match, slips
     con = store.connect()
     t_build, t_link = time.time() - BUILD_EVERY_S + 300, 0.0
     mark_rebuild_on_code_change(con)
@@ -386,8 +386,17 @@ def build_loop():
                     lc1 = _step(con, "lc1_autofit", lambda: lc1_autofit(con))
                     if lc1 is not None:
                         STATE["lc1_autofit"] = lc1
+                    # lu-1 (line_usual_store.py): closings + "line vs usual" blocks, own stage after the forecasts (never inside
+                    # forecast_one), own file; SCOUT_LINE_USUAL=0 = off. A failure leaves the board as it was without the blocks.
+                    lu1 = _step(con, "line_usual", lambda: line_usual_store.cycle(con))
+                    if lu1 is not None:
+                        STATE["line_usual"] = {"at": store.now_iso(), "counts": lu1}
+                        if line_usual_store.on():
+                            _step(con, "line_usual_summary", lambda: _write(line_usual_store.SUMMARY_FILE, line_usual_store.summary()))
                 b = _step(con, "board", lambda: forecast.board(con))
                 if b is not None:
+                    if line_usual_store.on():
+                        _step(con, "line_usual_board", lambda: line_usual_store.attach_board(b))
                     try:
                         with stage("slips_member"):
                             b["slips_member"] = slips.member_summary(con)    # recommended slips for members, or why none

@@ -254,6 +254,17 @@ def _scope_order(rec):
     return {"maps13": 0, "maps12": 1, "map1": 2}.get(((rec or {}).get("market") or {}).get("period"), 3)
 
 
+def _line_usual(b, member_row):
+    """lu-1: the LoL worker's "line vs usual" block (lol/center/line_usual_store.py, on its board.json row) for this exact line,
+    or None. SCOUT_LINE_USUAL=0, another version, or a line that moved since the worker's cycle: None. Display only."""
+    if not isinstance(b, dict) or os.environ.get("SCOUT_LINE_USUAL", "1") == "0" or b.get("version") != "lu-1":
+        return None
+    try:
+        return b if float(member_row.get("line")) == float(b.get("line")) else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _build(srv):
     path = Path(srv.LOL_CENTER) / "board.json"
     try:
@@ -274,7 +285,8 @@ def _build(srv):
             raw[srv._lol_key(r.get("platform"), r["market_key"])] = {"market_key": r["market_key"], "link": r.get("link") or {}, "fid": (r.get("forecast") or {}).get("id"), "line_id": r.get("line_id"),
                                                                      "fc_line": (r.get("forecast") or {}).get("line"), "market_type": r.get("market_type"), "stat": r.get("stat"), "ud_link": None,
                                                                      "nb": (r.get("forecast") or {}).get("nb_size"),
-                                                                     "gi": card_grade_inputs.lol_inputs(r.get("forecast"))}
+                                                                     "gi": card_grade_inputs.lol_inputs(r.get("forecast")),
+                                                                     "lu": r.get("line_vs_usual")}
     pids, series, canon = sorted({r["link"]["pid"] for r in raw.values() if r["link"].get("pid")}), {}, {}
     try:
         con = _open(srv)
@@ -302,6 +314,9 @@ def _build(srv):
               "nb": r.get("nb"), "lam": x.get("projection"),     # the saved NB (server side only): another book's line is read from it
               # "Behind the grade" (card_grade_inputs.py, server side only - never in the board body): the saved forecast's own inputs
               "gi": r.get("gi") or {}, "lean": str(x.get("grade") or "").startswith("Lean")}
+        lu = _line_usual(r.get("lu"), x)
+        if lu:
+            ix["lu"] = lu                      # lu-1 card block, server side only (never in the board body)
         if rec["scout"].get("hold"):
             ix.update(fid=None, po=None, pu=None, one_sided=rec["scout"]["hold"]["label"])
         index[(x.get("platform"), x.get("key"))] = ix
@@ -600,6 +615,8 @@ def line_doc(srv, book, rid):
            "h2h": workspace_h2h.h2h(values, rec["player"]["opponent"], x["line"]),
            "context": context_of(x["member"]), "market": {"available": False, "reason": "LoL lines carry no market price."},
            "lol_card": lol_card(x["member"])}
+    if x.get("lu"):
+        doc["line_vs_usual"] = x["lu"]                 # lu-1 card block (block + headline), absent when there is none
     try:                                            # "Behind the grade": the record's numbers + the saved forecast's inputs (display only)
         gin = card_grade_inputs.lol(x, rec)
         if gin:

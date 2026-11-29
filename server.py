@@ -2804,7 +2804,7 @@ def lol_center_admin(path, q):
                                                          "started_at": LOL_SUP["started_at"], "last_exit": LOL_SUP["last_exit"],
                                                          "disabled": LOL_SUP["disabled"]}, "status": read("status.json")}
     if path in ("/admin/lol/coverage.json", "/admin/lol/quarantine.json", "/admin/lol/links.json", "/admin/lol/board.json",
-                "/admin/lol/learning.json", "/admin/lol/slips.json"):
+                "/admin/lol/learning.json", "/admin/lol/slips.json", "/admin/lol/line_usual.json"):
         return read(path.rsplit("/", 1)[1]) or {"note": "not written yet"}
     if path == "/admin/lol/query.json":
         return lol_admin_query(q.get("db") or "center", q.get("sql") or "")

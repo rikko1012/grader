@@ -191,6 +191,18 @@ def _record(o, research, forecast=None):
     return record
 
 
+def _line_usual(o, blocks):
+    """lu-1: the sports worker's "line vs usual" block for this exact standard line (sports/expansion_line_usual.py), or None.
+    Only for the line it was computed at (a line that moved since the research run gets none) and while SCOUT_LINE_USUAL is
+    not "0". Display only: nothing on the record, the side, the chance or the stake reads it."""
+    if not isinstance(blocks, dict) or os.environ.get('SCOUT_LINE_USUAL', '1') == '0' or line_type_of(o) != 'standard':
+        return None
+    b = blocks.get(_key(o))
+    if not isinstance(b, dict) or b.get('version') != 'lu-1' or b.get('line') != o.get('line'):
+        return None
+    return b
+
+
 def _build(srv, sport):
     doc, _ = remote.call(srv, '/api/sports/expansion/board', {'sport': sport, 'research': '1'})
     if doc.get('sport') != sport:
@@ -215,6 +227,9 @@ def _build(srv, sport):
         k = (o['platform'], r['offer']['offer_id'])
         index[k] = {'rec': r, 'research': research, 'offer': o, 'forecast': forecast,
                     'events': (doc.get('research_events') or {}).get(research['identity'].get('event_id')) or []}
+        lu = _line_usual(o, doc.get('research_line_usual'))
+        if lu:
+            index[k]['lu'] = lu
         pk = (r['event']['id'], r['player']['key'], r['market']['stat'], r['market']['period'])
         props.setdefault(pk, []).append(k)
     feeds = {k: {'state': 'ok' if v.get('ok') else 'failed', 'at': v.get('checked_at'),
@@ -302,10 +317,13 @@ def line_doc(srv, sport, book, rid):
         context.extend({'label':'Surface' if k=='surface' else 'Match format',
                         'value':v if k=='surface' else f'Best of {v} sets','group':'Used in forecast'}
                        for k,v in f.get('context_used',{}).items())
-    return 200, {'record': r, 'forecast': x.get('forecast'), 'history': {'series': games, 'tally': r['history']['l10'],
+    doc = {'record': r, 'forecast': x.get('forecast'), 'history': {'series': games, 'tally': r['history']['l10'],
         'avg': r['history']['avg'], 'scope': research['scope']}, 'context': {'rows': context}, 'books': books,
         'market_books': {'same': [], 'other': []}, 'h2h': None,
         'market': {'available': False, 'reason': 'No verified price for this exact player market.'}}
+    if x.get('lu'):
+        doc['line_vs_usual'] = x['lu']                # lu-1 card block (block + headline), absent when there is none
+    return 200, doc
 
 
 # ---------------------------------------------------------------------------------------------------------------- slips
