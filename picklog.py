@@ -1096,6 +1096,23 @@ def unresolved_log_path():
     return DB.parent / "settlement_unresolved.jsonl"
 
 
+def _unresolved_logged():
+    """{pick id: first marked_at} already in settlement_unresolved.jsonl (read only when a mark is about to be written)."""
+    out = {}
+    try:
+        with open(unresolved_log_path(), encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict) and e.get("pick_id") is not None:
+                    out.setdefault(e["pick_id"], e.get("marked_at"))
+    except FileNotFoundError:
+        pass
+    return out
+
+
 def _unresolved_gate(r, now):
     """(row, skip): marks an open pick unresolved once it is UNRESOLVED_AFTER_D days past its start; skip = re-checked
     less than UNRESOLVED_RECHECK_H ago. Never settles, voids or scores anything."""
@@ -1116,8 +1133,12 @@ def _unresolved_gate(r, now):
             "reason": mark["reason"], "rule": mark["rule"], "after_days": UNRESOLVED_AFTER_D}
         try:
             with _LOCK:
-                with open(unresolved_log_path(), "a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(entry, sort_keys=True, default=str) + "\n")
+                logged = _unresolved_logged()          # audit review: one audit line per pick id, ever (a lost mark or
+                if entry["pick_id"] in logged:         # a restart re-marks it with its first time, never a new line)
+                    mark["since"] = logged[entry["pick_id"]] or mark["since"]
+                else:
+                    with open(unresolved_log_path(), "a", encoding="utf-8") as fh:
+                        fh.write(json.dumps(entry, sort_keys=True, default=str) + "\n")
         except OSError:
             return r, False                            # no audit line, no mark: try again next pass
         cur = dict(cur, unresolved=mark)
@@ -1628,7 +1649,7 @@ def _note_pending(r, res, base=None):
     note = {"rule_pending": {"reason": res.get("reason"), "rule": res.get("rule"), "platform": res.get("platform"),
                              "forfeited_maps": res.get("forfeited_maps")}}
     if base is not None:
-        _save_result(r["id"], dict(base, **note))
+        _save_result(r["id"], _keep_unresolved(r, dict(base, **note)))
         return
     try:
         cur = json.loads(_col(r, "result") or "{}")
@@ -1636,6 +1657,20 @@ def _note_pending(r, res, base=None):
         cur = {}
     if not isinstance(cur, dict) or cur.get("rule_pending") != note["rule_pending"]:
         _save_result(r["id"], dict(cur if isinstance(cur, dict) else {}, **note))
+
+
+def _keep_unresolved(r, result):
+    """audit 2026-11-28 review: a result dict rebuilt this pass (the match's result read again: _timed, _note_pending
+    base=) replaced the stored one and dropped result.unresolved - the pick was re-marked and re-appended every pass and
+    vanished from /admin/unresolved.json. The stored mark is carried over (a mark already in the new dict wins)."""
+    if isinstance(result, dict) and not isinstance(result.get("unresolved"), dict):
+        try:
+            cur = json.loads(_col(r, "result") or "{}")
+        except (TypeError, ValueError):
+            cur = {}
+        if isinstance(cur, dict) and isinstance(cur.get("unresolved"), dict):
+            result = dict(result, unresolved=cur["unresolved"])
+    return result
 
 
 def _timed(r, upd, result, lo, hi, source):
@@ -1651,7 +1686,7 @@ def _timed(r, upd, result, lo, hi, source):
             result = {}
         result = result if isinstance(result, dict) else {}
         result.pop("rule_pending", None)
-    result = dict(result, schedule=ev)
+    result = _keep_unresolved(r, dict(result, schedule=ev))
     if d["action"] == "pending":
         if (_col(r, "status") or "open") != "open":   # an admin recheck of a settled pick: evidence only, no pending note
             _save_result(r["id"], result)

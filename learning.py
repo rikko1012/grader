@@ -2875,14 +2875,12 @@ def shadow_step(con, now, limit=4000, picks=None):
 
 
 def _paired_base(con, s):
-    """The baseline a challenger's shadow row is judged against (audit 2026-11-28). A pre-match-record challenger (fh-1, cm-1,
-    cm-2, hs-1, lc-1: note.record_id) stored the record's LIVE ARM as p_over_base - the perf-2 replay on N0. Since cm-2 went
-    live for kills (2026-10-20) and HS (2026-10-21) on Maps 1-2, that is not the chance members were shown, so every such
-    review measured its gain against perf-2 and failed the replay check structurally. The baseline is now the chance the
-    same record says was PUBLISHED (rec.published.p_more: perf-cm2 or perf-2, whichever graded the line), read from the
-    saved record - no stored row changes. The live-arm value is kept beside it (p_live_arm) and reported."""
-    pb = s["p_over_base"]
-    out = {"p_base": pb, "p_live_arm": pb, "baseline": "stored"}
+    """The baseline a challenger's shadow row is judged against: the REGISTERED stored p_over_base, exactly as on main (the
+    pre-registered review rule is unchanged - audit 2026-11-28 review). For a pre-match-record challenger (fh-1, cm-1, cm-2,
+    hs-1, lc-1: note.record_id) the chance the same record says was PUBLISHED (rec.published.p_more: perf-cm2 or perf-2,
+    whichever graded the line) is read beside it from the saved record as INFORMATION ONLY (p_published) - it never
+    enters gain / replay_gap / review_checks. No stored row changes."""
+    out = {"p_base": s["p_over_base"], "baseline": "p_over_base", "p_published": None}
     try:
         note = json.loads(s["note"] or "{}")
     except (TypeError, ValueError):
@@ -2893,8 +2891,8 @@ def _paired_base(con, s):
     row = con.execute("SELECT json_extract(rec, '$.published.p_more') AS p, json_extract(rec, '$.published.proj_version') AS v "
                       "FROM fh1_copy WHERE id = ?", (rid,)).fetchone()
     if row is None or row["p"] is None:
-        return dict(out, baseline="record live arm (no published chance in the record)")
-    return {"p_base": float(row["p"]), "p_live_arm": pb, "baseline": "published", "published_version": row["v"]}
+        return out
+    return dict(out, p_published=float(row["p"]), published_version=row["v"])
 
 
 def forward_units(con, ch):
@@ -2927,14 +2925,14 @@ def paired_stats(units, level=0.95, B=BOOT_B, slope=True):
     out["gain"] = _r(sum(gl(u) for u in units) / len(units), 5)
     out["gain_ci"] = _ci_ratio(_groups(units, gl), B=B, level=level)
     out["gain_vs_logged"] = _r(sum(_ll(u["p_logged"], u["over"]) - _ll(u["p_ch"], u["over"]) for u in units) / len(units), 5)
-    # audit 2026-11-28: which baseline each unit was judged against (published chance vs the record's live arm), and the
-    # gain against the live arm too, so the old figure stays visible
-    bl = collections.Counter(u.get("baseline") or "stored" for u in units)
-    out["baseline"] = dict(sorted(bl.items()))
-    arm = [u for u in units if u.get("p_live_arm") is not None]
-    if arm and any(u.get("baseline") == "published" for u in units):
-        out["gain_vs_live_arm"] = _r(sum(_ll(u["p_live_arm"], u["over"]) - _ll(u["p_ch"], u["over"]) for u in arm) / len(arm), 5)
-        out["replay_gap_live_arm"] = _r(sum(abs(u["p_live_arm"] - u["p_logged"]) for u in arm) / len(arm))
+    # audit 2026-11-28: the decision figures above (gain, gain_ci, replay_gap -> review_checks) use the registered stored
+    # p_over_base, as pre-registered. The published-chance comparison is reported BESIDE them, information only.
+    out["baseline"] = "p_over_base"
+    pub = [u for u in units if u.get("p_published") is not None]
+    if pub:
+        out["published_units"] = len(pub)
+        out["gain_vs_published"] = _r(sum(_ll(u["p_published"], u["over"]) - _ll(u["p_ch"], u["over"]) for u in pub) / len(pub), 5)
+        out["replay_gap_published"] = _r(sum(abs(u["p_published"] - u["p_logged"]) for u in pub) / len(pub))
     if slope:
         out["slope"], out["slope_ci"] = slope_ci([dict(u, p=u["p_ch"]) for u in units])
     sl = collections.defaultdict(list)

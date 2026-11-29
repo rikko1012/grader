@@ -115,10 +115,9 @@ def test_pending_settlement_becomes_unresolved_counted_never_voided(pdb, monkeyp
     assert len(lines) == 1 and json.loads(lines[0])["pick_id"] == 1      # marked once, appended once
 
 
-def test_record_challengers_are_judged_against_the_published_chance(tmp_path, monkeypatch):
-    """Reviews compared fh-1 / cm-1 / cm-2 / hs-1 / lc-1 with the record's perf-2 live arm, not the cm-2 chance members saw
-    (cm-2 live on Maps 1-2 since 2026-10-20): the gain was against the wrong baseline and the replay check failed whatever
-    the gain. The baseline is now the record's published chance; the live-arm figures are kept beside it."""
+def _cm2_record_review(tmp_path, monkeypatch):
+    """One cm-2 kills shadow row from a saved pre-match record: stored p_over_base = the record's perf-2 live arm (0.55),
+    published chance 0.61 (perf-cm2), challenger 0.64, logged 0.61, result Over."""
     import learning as L
     con = L.connect(tmp_path / "l.db")
     st = datetime(2026, 11, 20, 15, 0, tzinfo=timezone.utc)
@@ -141,11 +140,114 @@ def test_record_challengers_are_judged_against_the_published_chance(tmp_path, mo
                                                        "forecast_id": 1}])
     monkeypatch.setattr(L, "_unit", lambda r: {"match": "m1", "start": r["match_start"], "logged": r["forecast_logged_at"],
                                                "over": 1, "prop": "kills", "scope": "12", "dims": {}})
+    return L, con, ch, st
+
+
+def _main_decision(units):
+    """main's paired_stats decision figures, computed independently: baseline = the stored p_over_base."""
+    import math
+    ll = lambda p, y: -math.log(min(max(p if y else 1 - p, 1e-6), 1))
+    n = len(units)
+    return {"replay_gap": round(sum(abs(u["p_over_base"] - u["p_logged"]) for u in units) / n, 4),
+            "gain": sum(ll(u["p_over_base"], u["over"]) - ll(u["p_ch"], u["over"]) for u in units) / n}
+
+
+def test_review_decision_uses_the_registered_stored_baseline(tmp_path, monkeypatch):
+    """Review (2026-11-28): the branch had switched review gain / replay_gap / review_checks to the record's published
+    chance - a change to the pre-registered rule. The decision is back on the stored p_over_base (as main); the published
+    comparison is reported beside it as information only, and every review records which baseline it used."""
+    L, con, ch, st = _cm2_record_review(tmp_path, monkeypatch)
     (u,) = L.forward_units(con, ch)
-    assert u["p_base"] == 0.61 and u["p_logged"] == 0.61          # what members were shown, not perf-2's 0.55
+    s = con.execute("SELECT * FROM shadow WHERE challenger_id = ?", (ch["id"],)).fetchone()
+    assert u["p_base"] == s["p_over_base"] == 0.55                # the registered stored baseline, not 0.61
     st_ = L.paired_stats([u], B=50, slope=False)
-    assert st_["replay_gap"] == 0 and st_["baseline"] == {"published": 1}
-    assert st_["gain_vs_live_arm"] is not None and st_["replay_gap_live_arm"] > 0.05
+    want = _main_decision([dict(u, p_over_base=s["p_over_base"])])
+    assert st_["replay_gap"] == pytest.approx(want["replay_gap"]) and st_["gain"] == pytest.approx(want["gain"], abs=1e-5)
+    assert st_["baseline"] == "p_over_base"
+    assert st_["published_units"] == 1 and st_["replay_gap_published"] == 0          # information only, beside it
+    assert st_["gain_vs_published"] is not None and st_["gain_vs_published"] != st_["gain"]
+    checks, _ = L.review_checks(st_)
+    assert checks["live replay reproduces the logged chances"] is (want["replay_gap"] <= L.REVIEW_RULE["replay_gap_max"])
+    # a stored review window: main's decision numbers, and the record names the baseline
+    monkeypatch.setitem(L.REVIEW_RULE, "windows", (1,))
+    out = L.review_step(con, st + timedelta(days=1))
+    assert [o["challenger"] for o in out] == [ch["id"]]
+    rv = json.loads(con.execute("SELECT result FROM reviews WHERE challenger_id = ?", (ch["id"],)).fetchone()["result"])
+    assert rv["baseline"] == "p_over_base" and rv["replay_gap"] == pytest.approx(want["replay_gap"])
+    assert rv["gain"] == pytest.approx(want["gain"], abs=1e-5)
+    assert "gain_vs_published" in rv and "replay_gap_published" in rv
+
+
+def test_reschedule_pending_unresolved_mark_is_durable(pdb, monkeypatch):
+    """Review (2026-11-28): _timed / _note_pending(base=result) rebuilt the result and dropped 'unresolved' - the pick was
+    re-marked and re-appended every pass and was missing from /admin/unresolved.json. The mark is carried over and the
+    audit line is written once per pick, across passes and a restart (_UNRES_CHECKED cleared)."""
+    import picklog
+    clock = {"now": datetime(2026, 11, 28, 12, tzinfo=timezone.utc)}
+    old = (clock["now"] - timedelta(days=20)).isoformat(timespec="seconds")
+    _open_pick(picklog, 1, old)
+    monkeypatch.setattr(picklog, "settlement_timing",
+                        lambda r, lo, hi, src, obs=None: ({"action": "pending", "reason": "played outside the window"},
+                                                          {"original_start": old}))
+
+    def one(b, mr, r, n):                               # the HLTV / BO3.gg path: result found, reschedule rule pending
+        assert picklog._timed(r, ("settled", "[]", 41, 1), {"source": "hltv", "per_map": [[20, 9], [21, 10]]},
+                              None, None, "hltv") is None
+        return 0
+    monkeypatch.setattr(picklog, "_settle_one", one)
+    for f in ("backfill_obs", "revert_full_scoreboard_corrections", "recheck_bo3_quick", "recheck_bo3_with_hltv"):
+        monkeypatch.setattr(picklog, f, lambda *a, **k: None)
+
+    class FrozenDT(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock["now"]
+    monkeypatch.setattr(picklog, "datetime", FrozenDT)
+
+    def listed():
+        page = picklog.unresolved_page()
+        lines = (pdb / "settlement_unresolved.jsonl").read_text(encoding="utf-8").splitlines()
+        return [r["id"] for r in page["rows"]], [json.loads(x)["pick_id"] for x in lines], page
+    picklog.settle(None, None)
+    ids, logged, page = listed()
+    assert ids == [1] and logged == [1]
+    since = page["rows"][0]["unresolved"]["since"]
+    assert page["rows"][0]["rule_pending"]["rule"] == "reschedule"
+    clock["now"] += timedelta(hours=25)                 # second pass, past the daily re-check
+    picklog.settle(None, None)
+    assert listed()[:2] == ([1], [1])
+    picklog._UNRES_CHECKED.clear()                      # simulated restart
+    clock["now"] += timedelta(hours=1)
+    picklog.settle(None, None)
+    ids, logged, page = listed()
+    assert ids == [1] and logged == [1] and page["rows"][0]["unresolved"]["since"] == since
+    con = picklog._db()
+    st_, hit, actual = con.execute("SELECT status, hit, actual FROM picks WHERE id = 1").fetchone()
+    con.close()
+    assert (st_, hit, actual) == ("open", None, None)
+
+
+def test_unresolved_audit_line_once_per_pick_even_if_the_mark_is_lost(pdb, monkeypatch):
+    """A mark lost from the stored result (rows written before the fix) is re-made with its first time, no second line."""
+    import picklog
+    now = datetime(2026, 11, 28, 12, tzinfo=timezone.utc)
+    _open_pick(picklog, 7, (now - timedelta(days=20)).isoformat(timespec="seconds"))
+
+    def row():
+        con = picklog._db()
+        try:
+            return dict(zip(("id", "match_start", "result"),
+                            con.execute("SELECT id, match_start, result FROM picks WHERE id = 7").fetchone()))
+        finally:
+            con.close()
+    picklog._unresolved_gate(row(), now)
+    first = json.loads(row()["result"])["unresolved"]["since"]
+    picklog._save_result(7, {"source": "hltv"})         # the mark dropped, as the old _timed did
+    picklog._UNRES_CHECKED.clear()
+    picklog._unresolved_gate(row(), now + timedelta(days=2))
+    lines = (pdb / "settlement_unresolved.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(x)["pick_id"] for x in lines] == [7]
+    assert json.loads(row()["result"])["unresolved"]["since"] == first
 
 
 def test_grade_moving_env_switches_change_the_model_tag():
