@@ -1196,7 +1196,7 @@ def line_vs_usual(x, player):
     game, stat, scope and line, standard lines only - plus the member headline (line_usual.headline). No new upstream read: the
     player file is the one the card already fetched through the shared _player read. Reasons are re-checked against the card's
     hedge words (card_grade_inputs.HEDGE); a block whose reasons all drop is shown as the gap alone."""
-    if not lu_on() or not player or x.get("line_type") != "standard" or x.get("variant") not in ("standard", "balanced"):
+    if not lu_on() or not player or x.get("line_type") != "standard":
         return None
     for ent in player.get("line_vs_usual") or ():
         b = ent.get("b") if isinstance(ent, dict) else None

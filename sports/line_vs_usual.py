@@ -72,6 +72,7 @@ SETTLE_H = 3.0                                  # an event's closings are read t
 LOOKBACK_D = float(os.environ.get("SCOUT_LINE_USUAL_LOOKBACK_D", "45"))
 PASS_BUDGET_S = 150.0
 EVENTS_PER_PASS = 60
+PROGRESS_OPS = 20000                            # SQLite VM steps between deadline checks
 PRIOR_READ = 40                                 # closings read per key (newest first) - usual() keeps the last 10
 SIDE_MAX_ROWS = 2_000_000                       # the side store stops growing here (admin shows it)
 # member pages never show unsure wording: the esports card_grade_inputs.HEDGE word for word (parity test)
@@ -246,12 +247,19 @@ def fill(league, now=None, budget_s=PASS_BUDGET_S, max_events=EVENTS_PER_PASS, s
     scon = scon or store.connect(read_only=True)
     lcon = lcon or connect()
     out = {"league": league, "on": True, "events": 0, "offers": 0, "closings": 0, "stopped": False}
+    # a hard stop inside any one statement too (an archived offer's revisions decode files): SQLite interrupts it at the deadline
+    scon.set_progress_handler(lambda: 1 if time.time() > deadline else 0, PROGRESS_OPS)
     try:
         done = {r[0] for r in lcon.execute("SELECT event_id FROM closings_done WHERE league = ?", (league,))}
         todo = _events_to_fill(scon, league, now, done)
         out["pending"] = len(todo)
         for eid, start in todo[:max_events]:
-            res = _fill_event(scon, lcon, league, eid, start, now, deadline)
+            try:
+                res = _fill_event(scon, lcon, league, eid, start, now, deadline)
+            except sqlite3.OperationalError as ex:
+                if "interrupt" not in str(ex).lower():
+                    raise
+                res = None                              # stopped at the deadline: this event resumes next pass
             if res is None:
                 out["stopped"] = True
                 lcon.commit()
@@ -262,7 +270,12 @@ def fill(league, now=None, budget_s=PASS_BUDGET_S, max_events=EVENTS_PER_PASS, s
             out["events"] += 1
             out["offers"] += res[0]
             out["closings"] += res[1]
+    except sqlite3.OperationalError as ex:              # the event listing itself ran past the deadline
+        if "interrupt" not in str(ex).lower():
+            raise
+        out["stopped"] = True
     finally:
+        scon.set_progress_handler(None, 0)
         if own_s:
             scon.close()
         if own_l:
@@ -323,7 +336,7 @@ class GameStore:
                 self.db = game_store.connect()
         except Exception:                               # noqa: BLE001
             self.db = None
-        self._pc = {}
+        self._pc, self._games = {}, {}
 
     def close(self):
         try:
@@ -364,13 +377,17 @@ class GameStore:
         return out
 
     def game(self, espn_event):
-        if self.db is None:
-            return None
-        try:
-            return self.db.one("SELECT home_id, away_id, start FROM sports_game_games WHERE league = ? AND event_id = ?",
-                               (self.league, espn_event))
-        except Exception:                               # noqa: BLE001
-            return None
+        if espn_event in self._games:
+            return self._games[espn_event]
+        g = None
+        if self.db is not None:
+            try:
+                g = self.db.one("SELECT home_id, away_id, start FROM sports_game_games WHERE league = ? AND event_id = ?",
+                                (self.league, espn_event))
+            except Exception:                           # noqa: BLE001
+                g = None
+        self._games[espn_event] = g
+        return g
 
     def pickcenter(self, espn_event, cut):
         """The newest priced pickcenter row observed at or before `cut` (never after the game's start), or None."""
@@ -422,16 +439,24 @@ class BoardPass:
         self.inj_cur, self.av_desig, self.av_lineup, self.names = inj_cur, av_desig or {}, av_lineup or {}, names
         self.t0 = time.time()
         self.keys = {}               # (pid, stat, scope, platform, eid, line) -> (prior usual dict, usual events)
-        self.peers = defaultdict(list)                 # (eid, platform) -> [(pid, rel gap)]
+        self.peers = defaultdict(lambda: defaultdict(list))   # (eid, platform) -> pid -> [rel gap of each of his lines]
         self.side = []
         self.stats = {"lines": 0, "with_usual": 0, "moved": 0, "explained": 0, "codes": defaultdict(int)}
         self.gs = None
         self.played_idx = {}
         self.state = "ok"
         self._by_pid = None
+        self.spent = 0.0                                # seconds inside this pass's own calls (load + player + finish)
 
     # -- pre-pass: every usual line on the board (the slate re-pricing check needs the peers' gaps first)
     def load(self, markets_rows):
+        t0 = time.time()
+        try:
+            return self._load(markets_rows)
+        finally:
+            self.spent += time.time() - t0
+
+    def _load(self, markets_rows):
         lcon = connect(read_only=True)
         if lcon is None:
             self.state = "no closings yet"
@@ -458,7 +483,7 @@ class BoardPass:
                     evs = usual_events(prior, k[4], self.now)
                     self.keys[k] = (u, evs, {p["event"]: p["start"] for p in prior})
                     self.stats["with_usual"] += 1
-                    self.peers[(k[4], k[3])].append((k[0], (k[5] - u["usual"]) / max(abs(u["usual"]), 1.0)))
+                    self.peers[(k[4], k[3])][k[0]].append((k[5] - u["usual"]) / max(abs(u["usual"]), 1.0))
         finally:
             lcon.close()
         if self.keys:
@@ -501,6 +526,13 @@ class BoardPass:
     def player(self, pid, games):
         if not self.keys:
             return []
+        t0 = time.time()
+        try:
+            return self._player(pid, games)
+        finally:
+            self.spent += time.time() - t0
+
+    def _player(self, pid, games):
         if self._by_pid is None:
             self._by_pid = defaultdict(list)
             for k in self.keys:
@@ -510,11 +542,15 @@ class BoardPass:
             return []
         gs_rows = self.gs.player_rows(pid, self.now) if self.gs is not None else []
         out = []
+        # facts only for his NEXT game: "his last 3 games" / rest / the injury report describe the game before any other on
+        # the slate (NFL looks 8 days ahead); a later game shows its gap and the slate check only
+        nxt = min((self.events[k[4]][1].start_utc, k[4]) for k in mine)[1]
         for k in sorted(mine, key=lambda k: (k[4], k[1], k[2], k[3], k[5])):
             u, evs, starts = self.keys[k]
             direction = line_usual.moved(k[5], u)
-            facts = self._facts(k, u, evs, starts, games, gs_rows, direction) if direction else []
-            peers = [g for p, g in self.peers.get((k[4], k[3]), ()) if p != pid]
+            facts = self._facts(k, u, evs, starts, games, gs_rows, direction) if direction and k[4] == nxt else []
+            # one gap per OTHER player (the median of his lines), so "N other players" counts players, not lines
+            peers = [median(gs) for p, gs in (self.peers.get((k[4], k[3])) or {}).items() if p != pid and gs]
             b = line_usual.block(k[5], u, facts, peers, basis=f"{k[3]} closing lines", hedge=HEDGE)
             if not b:
                 continue
@@ -647,6 +683,7 @@ class BoardPass:
         # pace / favourite (ESPN pickcenter as of each start)
         if self.gs is not None and tid:
             e = self.events[eid][1]
+            day = availability._local_date(start) or start[:10]
             tonight = self.gs.pickcenter(_espn(eid), self.now)
             home = tid == e.home_team_id
             if tonight and tid in (e.home_team_id, e.away_team_id):
@@ -667,21 +704,21 @@ class BoardPass:
                 if _num(tonight.get("total")) and len(tot) >= MIN_GAMES:
                     m = median(tot)
                     if tonight["total"] - m >= PACE_ABS[lg]:
-                        add("pace_up", f"Game total {_g(tonight['total'])} tonight ({prov}) vs {_g(m)} median in the "
+                        add("pace_up", f"Game total {_g(tonight['total'])} on {day} ({prov}) vs {_g(m)} median in the "
                                        f"{len(tot)} games behind the usual line", "ESPN pickcenter", tonight["observed_at"])
                     elif m - tonight["total"] >= PACE_ABS[lg]:
-                        add("pace_down", f"Game total {_g(tonight['total'])} tonight ({prov}) vs {_g(m)} median in the "
+                        add("pace_down", f"Game total {_g(tonight['total'])} on {day} ({prov}) vs {_g(m)} median in the "
                                          f"{len(tot)} games behind the usual line", "ESPN pickcenter", tonight["observed_at"])
                 wp = _win_prob(tonight, home)
                 pw = [w for w in (_win_prob(pc, h) for pc, h in past) if w is not None]
                 if wp is not None and len(pw) >= MIN_GAMES:
                     m = median(pw)
                     if wp - m >= WIN_DIFF:
-                        add("favourite_more", f"Team win chance {wp * 100:.0f}% tonight (moneyline, {prov}) vs {m * 100:.0f}% "
+                        add("favourite_more", f"Team win chance {wp * 100:.0f}% on {day} (moneyline, {prov}) vs {m * 100:.0f}% "
                                               f"median in the {len(pw)} games behind the usual line", "ESPN pickcenter",
                             tonight["observed_at"])
                     elif m - wp >= WIN_DIFF:
-                        add("underdog_more", f"Team win chance {wp * 100:.0f}% tonight (moneyline, {prov}) vs {m * 100:.0f}% "
+                        add("underdog_more", f"Team win chance {wp * 100:.0f}% on {day} (moneyline, {prov}) vs {m * 100:.0f}% "
                                              f"median in the {len(pw)} games behind the usual line", "ESPN pickcenter",
                             tonight["observed_at"])
         return facts
@@ -689,6 +726,7 @@ class BoardPass:
     # -- 3. side store
     def finish(self):
         """Append the side rows (insert-on-change) in one transaction. Never raises. -> manifest summary."""
+        t0 = time.time()
         if self.gs is not None:
             self.gs.close()
         wrote, err = 0, None
@@ -697,9 +735,10 @@ class BoardPass:
                 wrote = write_side(self.league, self.side, self.events, self.now)
         except Exception as ex:                        # noqa: BLE001 - the side store never breaks a build
             err = f"{type(ex).__name__}: {str(ex)[:120]}"
+        self.spent += time.time() - t0
         st = dict(self.stats, codes=dict(self.stats["codes"]))
         return {"version": VERSION, "state": self.state, **st, "side_rows": wrote,
-                **({"side_error": err} if err else {}), "seconds": round(time.time() - self.t0, 2)}
+                **({"side_error": err} if err else {}), "seconds": round(self.spent, 3)}
 
 
 def _key(k):
@@ -707,9 +746,9 @@ def _key(k):
 
 
 def write_side(league, items, events, now):
-    """items: [(key tuple, block)]. A row when a moved line's (dir, codes) for (league, key, event, line) differs from the last
-    row of that line, or when a line that was moved last time is not moved now. Bounded: one read of the last rows of the
-    board's events, one transaction, nothing once SIDE_MAX_ROWS rows exist."""
+    """items: [(key tuple, block)]. A row when a line's (dir, codes) for (league, key, event, line) differs from its last row
+    (every line with a usual line gets its first row, moved or not: PREREG_LX2 scores all seen lines). Bounded: one read of the
+    last rows of the board's events, one transaction, nothing once SIDE_MAX_ROWS rows exist."""
     lcon = connect()
     try:
         if (lcon.execute("SELECT MAX(id) FROM side").fetchone()[0] or 0) >= SIDE_MAX_ROWS:
@@ -726,8 +765,6 @@ def write_side(league, items, events, now):
             row = line_usual.side_row(league, _key(k), k[4], b, now)
             ident = (row["key"], row["event"], row["line"])
             prev = last.get(ident)
-            if b["dir"] is None and (prev is None or prev[0] is None):
-                continue                                # never moved: nothing to log
             if prev == (row["dir"], row["codes"]):
                 continue
             last[ident] = (row["dir"], row["codes"])

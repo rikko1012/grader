@@ -1,5 +1,7 @@
 """lu-1 pass-through on the esports side (workspace_sports): the NBA / NFL card copies the block Sports built into
 doc["line_vs_usual"] from the player file it already reads - exact line only, hedge words re-checked, flag off = absent."""
+import json
+
 import line_usual
 import workspace_sports as ws
 
@@ -30,7 +32,7 @@ def test_card_block_is_the_exact_line_plus_headline():
 def test_other_lines_platforms_and_alternates_get_nothing():
     p = _player([ENT])
     for change in ({"l": 25.5}, {"p": "underdog"}, {"e": "nba:espn:8"}, {"st": "rebounds"}, {"line_type": "goblin", "variant": "goblin"},
-                   {"scope": "q1"}):
+                   {"scope": "q1"}, {"line_type": "over only", "variant": "one_sided"}):
         assert ws.line_vs_usual(dict(X, **change), p) is None
 
 
@@ -43,3 +45,33 @@ def test_hedge_reason_is_dropped_and_the_gap_stays(monkeypatch):
 def test_flag_off_no_block(monkeypatch):
     monkeypatch.setenv("SCOUT_LINE_USUAL", "0")
     assert ws.line_vs_usual(X, _player([ENT])) is None
+
+
+def test_line_doc_end_to_end_on_a_real_board_row(monkeypatch):
+    """The card's own record (record_of on a compact board row as Sports serves it) finds the block through the same two shared
+    player-file reads as before, and the rest of the doc is unchanged."""
+    from tests.workspace_other_fixture import nba_board
+    doc, _ = nba_board()
+    m = doc["markets"][0]
+    rec, x = ws.record_of("nba", doc, m, m["q"][0], {})
+    x["rec"] = json.dumps(rec, default=str, separators=(",", ":")).encode()      # as _build stores it
+    ent = dict(ENT, p=x["p"], e=x["e"], stat=x["st"], b=dict(BLOCK, line=float(x["l"]), gap=round(float(x["l"]) - 15.5, 2), usual=15.5))
+    monkeypatch.setitem(ws._SNAP, "nba", {"index": {(x["p"], "r1"): x}, "props": {}})
+    calls = []
+
+    def files(with_lu):
+        def read(srv, lg, pid, path):
+            calls.append(path)
+            if path.endswith("history"):
+                return {"games": []}
+            return _player([ent]) if with_lu else _player([])
+        return read
+    monkeypatch.setattr(ws, "_player", files(True))
+    st, card = ws.line_doc(object(), "nba", x["p"], "r1")
+    assert st == 200 and card["line_vs_usual"]["headline"] == "Line 20.5 is 5 above his usual 15.5 (avg closing line, last 4)"
+    assert calls == ["/api/sports/history", "/api/sports/player"]
+    monkeypatch.setattr(ws, "_player", files(False))
+    st, plain = ws.line_doc(object(), "nba", x["p"], "r1")
+    assert "line_vs_usual" not in plain
+    card.pop("line_vs_usual")
+    assert card == plain

@@ -237,8 +237,8 @@ def test_pace_and_favourite_from_pickcenter_as_of_each_start():
     p = _pass(gs=FakeGames(rows=rows, games=games, pc=pc))
     b = p.player(KAT, [])[0]["b"]
     codes = {r["code"]: r["text"] for r in b["reasons"]}
-    assert codes["pace_up"] == "Game total 234.5 tonight (DraftKings) vs 220 median in the 4 games behind the usual line"
-    assert codes["favourite_more"].startswith("Team win chance 68% tonight (moneyline, DraftKings) vs 46% median in the 4 games behind")
+    assert codes["pace_up"] == "Game total 234.5 on 2026-11-20 (DraftKings) vs 220 median in the 4 games behind the usual line"
+    assert codes["favourite_more"].startswith("Team win chance 68% on 2026-11-20 (moneyline, DraftKings) vs 46% median in the 4 games behind")
 
 
 def test_a_pickcenter_row_seen_after_a_past_start_is_never_used():
@@ -253,9 +253,29 @@ def test_a_pickcenter_row_seen_after_a_past_start_is_never_used():
 
 def test_slate_repriced_from_peers():
     p = _pass()
-    p.peers[("nba:espn:tonight", "prizepicks")] = [(f"x{i}", 0.12) for i in range(5)] + [(KAT, 0.26)]
+    p.peers[("nba:espn:tonight", "prizepicks")] = {**{f"x{i}": [0.12] for i in range(5)}, KAT: [0.26]}
     b = p.player(KAT, [])[0]["b"]
     assert [r["code"] for r in b["reasons"]] == ["slate_repriced"] and "5 other players" in b["reasons"][0]["text"]
+
+
+def test_slate_peers_count_players_not_lines():
+    """One teammate with four moved lines is one peer: below SLATE_MIN_PEERS, no slate reason."""
+    p = _pass()
+    p.peers[("nba:espn:tonight", "prizepicks")] = {"x1": [0.2, 0.3, 0.25, 0.4], "x2": [0.2], KAT: [0.26]}
+    assert p.player(KAT, [])[0]["b"]["reasons"] == []
+
+
+def test_facts_only_for_his_next_game():
+    """A later game on the slate (NFL looks 8 days ahead) shows its gap with no recency / injury facts."""
+    p = _pass({BRUNSON: _inj("2026-11-19T16:00:00Z")}, {BRUNSON: DESIG}, FakeGames(played=_mate_played()))
+    p.played_idx = p.gs.played(None, None)
+    later = h.event(eid="nba:espn:later", start="2026-11-22T23:00:00Z")
+    p.events["nba:espn:later"] = ("rid", later, {})
+    u, evs, starts = p.keys[(KAT, "points", "full_game", "prizepicks", "nba:espn:tonight", 26.5)]
+    p.keys[(KAT, "points", "full_game", "prizepicks", "nba:espn:later", 26.5)] = (u, evs, starts)
+    got = {e["e"]: e["b"] for e in p.player(KAT, [])}
+    assert [r["code"] for r in got["nba:espn:tonight"]["reasons"]] == ["teammate_out"]
+    assert got["nba:espn:later"]["dir"] == "above" and got["nba:espn:later"]["reasons"] == []
 
 
 # --------------------------------------------------------------------------------------------------------- side store
@@ -267,14 +287,15 @@ def test_side_store_inserts_on_change_only():
     b2 = line_usual.block(26.5, u, [{"code": "form_up", "text": "Averaged 30 over his last 5", "source": "box"}])
     still = line_usual.block(21.5, u, [])
     k2 = k[:5] + (21.5,)
-    assert lvu.write_side("nba", [(k, b1), (k2, still)], ev, NOW) == 1        # a line never moved is not logged
-    assert lvu.write_side("nba", [(k, b1)], ev, NOW) == 0
+    assert lvu.write_side("nba", [(k, b1), (k2, still)], ev, NOW) == 2        # every line with a usual line, moved or not
+    assert lvu.write_side("nba", [(k, b1), (k2, still)], ev, NOW) == 0
     assert lvu.write_side("nba", [(k, b2)], ev, NOW) == 1
     lcon = lvu.connect()
     rows = [dict(r) for r in lcon.execute("SELECT key, dir, explained, codes, start, at FROM side ORDER BY id")]
     assert rows[0] == {"key": f"prizepicks|{KAT}|points|full_game", "dir": "above", "explained": 0, "codes": "",
                        "start": TONIGHT, "at": NOW}
-    assert rows[1]["codes"] == "form_up" and rows[1]["explained"] == 1
+    assert rows[1]["dir"] is None and rows[1]["explained"] is None
+    assert rows[2]["codes"] == "form_up" and rows[2]["explained"] == 1
     with pytest.raises(Exception):
         lcon.execute("DELETE FROM side")
     lcon.close()
@@ -330,9 +351,9 @@ def test_build_puts_the_block_in_the_player_file_and_changes_nothing_else(world,
     assert pp["usual"] == 20.88 and pp["n"] == 4 and pp["dir"] == "above"
     assert ents[("underdog", 20.5)]["b"]["dir"] is None and ents[("underdog", 20.5)]["b"]["usual"] == 20.5
     man = json.loads(on["manifest.json"])["line_usual"]
-    assert man["with_usual"] == 2 and man["moved"] == 1 and man["side_rows"] == 1
+    assert man["with_usual"] == 2 and man["moved"] == 1 and man["side_rows"] == 2
     side = lvu.connect().execute("SELECT COUNT(*) FROM side").fetchone()[0]
-    assert side == 1
+    assert side == 2
     monkeypatch.setenv("SCOUT_LINE_USUAL", "0")
     for p in root.rglob("*.json"):
         p.unlink()
@@ -353,7 +374,7 @@ def test_build_puts_the_block_in_the_player_file_and_changes_nothing_else(world,
             assert a == b
         else:
             assert on[name] == off[name], name
-    assert lvu.connect().execute("SELECT COUNT(*) FROM side").fetchone()[0] == 1   # off: no side row
+    assert lvu.connect().execute("SELECT COUNT(*) FROM side").fetchone()[0] == 2   # off: no side row
 
 
 def test_flag_off_player_file_is_byte_identical_to_a_build_without_closings(world, monkeypatch):
