@@ -228,7 +228,6 @@ def setup_sports(env, monkeypatch, case, lg):
 def setup_expansion(env, monkeypatch, case, sport, docs):
     """The sports worker's research_line_usual map (sports/expansion_line_usual.py shape) -> workspace_expansion._line_usual."""
     import workspace_expansion as adapter
-    from sports import expansion_line_usual as elu
     d = docs[sport]
     full, half = d["offers"][0], d["offers"][2]
     if case == "e_alternate":                                       # same research key (the key has no variant), same line value
@@ -238,7 +237,7 @@ def setup_expansion(env, monkeypatch, case, sport, docs):
         half.update(scope="set2")
         d["research"][adapter._key(half)] = dict(d["research"][adapter._key(dict(half, scope="set1"))], scope="set2")
     seen = 3.5 if case == "d_line_changed" else 1.5 if case in ("e_alternate", "f_scope") else full["line"]
-    d["research_line_usual"] = {adapter._key(full): block_for(sport, seen, case, elu.headline)}
+    d["research_line_usual"] = {adapter._key(full): block_for(sport, seen, case, lu.headline)}   # lu.headline == sports/expansion_line_usual.headline (same neutral sentence; root tests may not import sports)
     workspace_api.reset()
     adapter._SNAP.clear()
     if case == "e_alternate":                                       # alternates never reach the soccer / tennis board (_eligible):
