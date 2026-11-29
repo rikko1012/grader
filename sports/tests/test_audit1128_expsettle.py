@@ -138,24 +138,12 @@ def test_set2_with_one_player_or_a_disagreement_has_no_answer():
     assert got[0] is None and got[1]
 
 
-def test_unsettleable_components_are_pinned_and_kept_off_slips():
-    import workspace_expansion as wx
-    assert wx.UNSETTLED_COMPONENTS == stats.UNSETTLED == {'fantasy_goalie', 'fantasy_tennis', 'first_half_goals'}
+def test_unsettled_components_are_pinned():
+    # the same literal is pinned against workspace_expansion.UNSETTLED_COMPONENTS in tests/test_audit1128_expsettle_slips.py
+    assert stats.UNSETTLED == {'fantasy_goalie', 'fantasy_tennis', 'first_half_goals'}
     for model_name in stats.UNSETTLED:
         assert stats.actual({'component_model': model_name, 'history_scope': 'regulation',
                              'identity': {'player_id': 'p'}}, {}) == (None, [])
-    o = {'sport': 'soccer', 'match': 'A v B', 'player': 'P', 'scope': 'full_game', 'stat': 'fantasy_goalie', 'label': 'Goalie FS',
-         'platform': 'prizepicks', 'revision': 'r', 'line': 7.5, 'observed_at': NOW, 'start': NOW, 'offer_id': '1',
-         'sides': {'over': {'multiplier': None}, 'under': {'multiplier': None}}}
-    research = {'identity': {'event_id': 'e', 'player_id': 'p', 'competition': 'eng.1'}, 'games': [], 'scope': 'regulation'}
-    f = {'id': 'x', 'side': 'over', 'p_side': .6, 'p_over': .6, 'p_under': .4, 'p_push': 0.0, 'projection': 8.0,
-         'range80': [1, 2], 'grade': 'B', 'model_version': 'm', 'made_at': NOW, 'sample': 9, 'units': 0.0}
-    assert wx._record(o, research, {**f, 'component_model': 'goals_assists'})['slip_ok'] is True
-    assert wx._record(o, research, {**f, 'component_model': 'fantasy_goalie'})['slip_ok'] is False
-    assert wx._record(o, research, f)['slip_ok'] is True
-    # a plain count line at a half: no stored half box score -> never settles -> off slips
-    assert wx._record(o, research, {**f, 'history_scope': 'first_half'})['slip_ok'] is False
-    assert wx._record(o, research, {**f, 'history_scope': 'regulation'})['slip_ok'] is True
 
 
 # ---------------------------------------------------------------- settle rotation
