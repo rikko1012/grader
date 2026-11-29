@@ -1300,7 +1300,7 @@ export function mount(C) {
   function whyFacts(r) {
     const doc=H.detailDoc, s=r.scout, line=Number(r.offer.line), lean=s.side||null, side=lean||H.histSide, Side=sideWord(side);
     const graded=!!s.grade&&!s.hold;     /* a grade exists: only then does a fact say whether it is used in it */
-    const out={scout:[],for:[],risk:[],also:[]};
+    const out={scout:[],for:[],risk:[],also:[],lvu:[]};
     const fact=(html,used,dir)=>({html,used:!!used&&graded,dir});
     const add=(html,dir=0,first=false)=>{const l=dir>0?out.for:dir<0?out.risk:out.also;l[first?'unshift':'push'](fact(html,false,dir));};
     const toward=v=>side==='over'?v>line:v<line, away=v=>side==='over'?v<line:v>line;
@@ -1418,9 +1418,10 @@ export function mount(C) {
       const same=(doc?.market_books?.same||[]).filter(x=>num(x.chance)), b=same.find(x=>x.kind==='devig')||same.find(x=>x.kind==='mid');
       if(b&&Number(b.line)===line)priceFact(side==='over'?b.chance:1-b.chance,`${esc(b.platform_label)}${b.kind==='devig'?', with the bookmaker’s cut taken out':', midpoint price'}`);
     }
-    /* 7. lu-1 line vs usual: weight 0, neutral, and FIRST in "Also good to know" so the list's cap never drops it */
+    /* 7. lu-1 line vs usual: weight 0, neutral, on its OWN line above "Also good to know" (outside that list's cap, so it never
+       pushes the fourth fact out); each reason names its source and date, as "Behind the grade" does */
     const lv=PX().lvu?.(r,doc);
-    if(lv)add(`${esc(lv.headline)}${lv.reasons.length?` <small>${lv.reasons.map(x=>esc(x.text)).join(' · ')}</small>`:''}`,0,true);
+    if(lv)out.lvu.push(fact(`${esc(lv.headline)}${lv.reasons.length?` <small>${lv.reasons.map(x=>`${esc(x.text)}${x.source||x.as_of?` (${[x.source,x.as_of].filter(Boolean).map(esc).join(', ')})`:''}`).join(' · ')}</small>`:''}`,false,0));
     return {lean,side,graded,...out};
   }
   function keyStatsHtml(r) {
@@ -1439,7 +1440,7 @@ export function mount(C) {
   }
   function whyHtml(r) {
     const f=whyFacts(r), {lean,side,graded}=f, Side=sideWord(side);
-    if(!f.scout.length&&!f.for.length&&!f.risk.length&&!f.also.length)return `<section class="h-why"><span class="h-eyebrow">Key insights</span>${keyStatsHtml(r)}</section>`;
+    if(!f.scout.length&&!f.for.length&&!f.risk.length&&!f.also.length&&!f.lvu.length)return `<section class="h-why"><span class="h-eyebrow">Key insights</span>${keyStatsHtml(r)}</section>`;
     const dot=x=>!graded?'':x.used?'<i class="h-why-dot is-used" title="Used in the grade"></i><span class="u-sr">Used in the grade: </span>':'<i class="h-why-dot" title="Not used in the grade"></i><span class="u-sr">Not used in the grade: </span>';
     const li=x=>`<li class="${x.dir>0?'is-for':x.dir<0?'is-against':''}${graded?'':' no-dot'}">${dot(x)}<span>${x.html}</span></li>`;
     const list=(cls,xs)=>`<ul class="h-why-list ${cls}">${xs.map(li).join('')}</ul>`;
@@ -1448,7 +1449,7 @@ export function mount(C) {
       ${f.scout.length?list('h-why-scout',f.scout.slice(0,4)):''}${keyStatsHtml(r)}
       ${f.for.length?`<h5 class="h-why-sub h-why-for-head">${f.scout.length?'Other numbers that point':'What points'} to ${Side}</h5>${list('h-why-for',f.for.slice(0,5))}`:''}
       ${f.risk.length?`<h5 class="h-why-risk-head">What could go wrong</h5>${list('h-why-risk',f.risk.slice(0,4))}`:''}
-      ${f.also.length?`<h5 class="h-why-sub">Also good to know</h5>${list('h-why-also',f.also.slice(0,4))}`:''}
+      ${f.also.length||f.lvu.length?`<h5 class="h-why-sub">Also good to know</h5>${f.lvu.length?list('h-why-lvu',f.lvu):''}${f.also.length?list('h-why-also',f.also.slice(0,4)):''}`:''}
       ${H.detailState==='loading'?'<p class="h-history-note">Loading the rest of this player’s research…</p>':''}
       ${graded?'<p class="h-why-key"><span><i class="h-why-dot is-used"></i>Used in the grade</span><span><i class="h-why-dot"></i>Not used in the grade</span></p>':''}</section>`;
   }

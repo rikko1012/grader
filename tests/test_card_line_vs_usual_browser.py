@@ -1,8 +1,9 @@
 """lu-1 card in a real browser (real Handler, fixture data, no network). The sport services set doc["line_vs_usual"]; here the card's
 /line response gets that block injected on its way to the page (the server code that sets it lives on the sport branches), so this
 checks only what the card does with it:
-- "Also good to know" opens with the headline (neutral, Not used in the grade) and "Behind the grade" lists the headline and each
-  definite reason with its source, every one at Weight 0; a hedged reason never shows;
+- "Also good to know" opens with the headline on its OWN line (neutral, Not used in the grade, each reason with its source and
+  date), outside that list's cap so no existing fact is pushed out; "Behind the grade" lists the headline and each definite reason
+  with its source, every one at Weight 0; a hedged reason never shows;
 - a block for another line, or none at all, prints nothing (the card is today's);
 - both designs, 1440 and a 375px phone, no horizontal scroll, no page error."""
 import json
@@ -63,9 +64,10 @@ def open_nba_card(c, env, size):
 
 def card(p):
     return p.evaluate("""() => { const d = document.querySelector('#hub-detail');
-      const also = [...d.querySelectorAll('.h-why-also > li')].map(li => ({text: li.querySelector(':scope > span:last-child').innerText.trim(), sr: li.querySelector('.u-sr')?.textContent || '', cls: li.className}));
+      const items = q => [...d.querySelectorAll(q)].map(li => ({text: li.querySelector(':scope > span:last-child').innerText.trim(), sr: li.querySelector('.u-sr')?.textContent || '', cls: li.className}));
+      const also = items('.h-why-also > li'), own = items('.h-why-lvu > li');
       const lvu = d.querySelector('.h-gi-lvu');
-      return {also, lvu: lvu ? lvu.innerText : '', rows: lvu ? lvu.querySelectorAll('li').length : 0, all: d.innerText}; }""")
+      return {also, own, lvu: lvu ? lvu.innerText : '', rows: lvu ? lvu.querySelectorAll('li').length : 0, all: d.innerText}; }""")
 
 
 @pytest.fixture(autouse=True)
@@ -87,10 +89,12 @@ def test_card_shows_line_vs_usual_with_definite_reasons_at_weight_0(browser, env
         p = open_nba_card(c, env, size)
         assert (p.locator("html").get_attribute("data-ui") == "next") == (design == "next")
         got = card(p)
-        assert got["also"], got
-        first = got["also"][0]
-        assert re.match(r"Line [\d.]+ is 3 above his usual [\d.]+ \(avg closing line, last 6\)", first["text"]), got["also"]
+        assert len(got["own"]) == 1, got
+        first = got["own"][0]
+        assert re.match(r"Line [\d.]+ is 3 above usual [\d.]+ \(avg closing line, last 6\)", first["text"]), got["own"]
         assert "Extraordinarilylongname" in first["text"] and "may" not in first["text"].lower().split()
+        assert "(NBA injury report, 2026-11-29)" in first["text"] and "(Box scores, 2026-11-28)" in first["text"]   # source + date, as Behind the grade
+        assert not [a for a in got["also"] if a["text"].startswith("Line ")]                        # not inside the capped list
         assert "is-for" not in first["cls"] and "is-against" not in first["cls"]                    # neutral: weight 0
         if first["sr"]:
             assert first["sr"].startswith("Not used in the grade")
@@ -117,7 +121,7 @@ def test_no_block_or_another_lines_block_prints_nothing(browser, env, monkeypatc
     try:
         p = open_nba_card(c, env, PHONE)
         got = card(p)
-        assert not got["lvu"] and "usual" not in got["all"].lower() and "Line vs usual" not in got["all"]
+        assert not got["lvu"] and not got["own"] and "usual" not in got["all"].lower() and "Line vs usual" not in got["all"]
         no_h_scroll(p)
         assert not p.errors, p.errors
     finally:
@@ -139,7 +143,7 @@ def test_without_grade_inputs_the_card_shows_line_vs_usual_on_its_own(browser, e
         sec = p.locator("#hub-detail .h-gi-lvu-only")
         assert sec.count() == 1 and p.locator("#hub-detail .h-gi").count() == 1
         assert sec.inner_text().upper().count("LINE VS USUAL") == 1 and got["rows"] == 3
-        assert got["also"] and got["also"][0]["text"].startswith("Line ")
+        assert got["own"] and got["own"][0]["text"].startswith("Line ")
         if SHOTS.parts:
             SHOTS.mkdir(parents=True, exist_ok=True)
             sec.scroll_into_view_if_needed()

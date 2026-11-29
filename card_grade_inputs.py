@@ -24,7 +24,12 @@ Shape (every key optional except v / sport):
   hold         {"reasons": [...], "rule": version tag of the hold}
   line_vs_usual lu-1 (line_usual.py): the offered line against the player's usual line and the dated pre-game facts that point
                 the way it moved - {"version", "headline", "line", "usual", "n", "gap", "dir", "basis", "weight": 0,
-                "reasons": [{"code", "text", "source", "as_of"}] (absent when none)}; only for a moved line; weight 0
+                "reasons": [{"code", "text", "points", "source", "as_of"}] (absent when none)}; only for a moved line; weight 0.
+                CARD CONTRACT (every producer - CS2, LoL, NBA / NFL, soccer / tennis): set doc["line_vs_usual"] = line_usual.block()
+                + its "headline", then call attach_line_vs_usual(doc) on that doc before it is served or cached. attach keeps ONE
+                member-safe copy (doc["grade_inputs"]["line_vs_usual"] when the doc has grade_inputs, else doc["line_vs_usual"]),
+                strips the internal keys ("explained", "used", an empty "reasons") and unmoved blocks, and drops the item when a
+                closing-basis usual differs from the card's own "Avg closing line" tile (never two numbers under one label).
 
 The one piece of arithmetic: a perf-cm2 term's effect is the model's own addend for that term (cm2.FIT: coef x (feature - mean) /
 std on the log scale, shown as a percentage) from the features SAVED with the forecast - the same line of cm2.projection, never a
@@ -95,65 +100,119 @@ def _scrub(o):
 # ---------------------------------------------------------------------------------------------------------------- line vs usual (lu-1)
 
 LVU_DATE = re.compile(r"\d{4}-\d\d-\d\d")
+LVU_KEYS = ("line", "usual", "gap", "n")
 
 
-def line_vs_usual(b):
+def lvu_closing_basis(basis, headline=""):
+    """True when the usual line is stated as an average CLOSING line: a closing basis ("closing", "closing_tile", "<platform>
+    standard closing lines") or a headline that says "avg closing line" (the pick log's own sentence does not)."""
+    return "closing" in (basis.lower() if isinstance(basis, str) else "") or "closing line" in str(headline or "").lower()
+
+
+def lvu_tile_clash(b, lh):
+    """The card's "Avg closing line" tile (doc.history.line_history: avg_closing_l10 over closing_n_l10 games) and a closing-basis
+    usual line that is a different number (or a different count): the card must not show both under one label."""
+    if not isinstance(lh, dict) or not _num(lh.get("avg_closing_l10")) or not isinstance(b, dict):
+        return False
+    if not lvu_closing_basis(b.get("basis"), b.get("headline")):
+        return False
+    n = lh.get("closing_n_l10")
+    return not (_num(b.get("usual")) and abs(float(b["usual"]) - float(lh["avg_closing_l10"])) < 0.005
+                and (not _num(n) or int(n) == int(b.get("n") or 0)))
+
+
+BASIS_LABEL = {"closing": "Closing lines", "closing_tile": "Closing lines", "pick_log": "Board lines before start"}
+
+
+def _basis_label(basis):
+    """Member text for the block's basis: the producers' tokens get words; a phrase ("PrizePicks standard closing lines") is kept."""
+    if not isinstance(basis, str) or not basis.strip() or HEDGE.search(basis):
+        return None
+    t = basis.strip()
+    return BASIS_LABEL.get(t, t if " " in t else None)
+
+
+def line_vs_usual(b, line_history=None, start=None):
     """The member-safe "Line vs usual" item from a line_usual.block() (plus its "headline"), or None: no block, an unmoved line
-    (dir None), a number that is not finite or a headline carrying a hedge word -> no item at all. A reason is kept only with a
-    registered code, a definite text (no HEDGE word) and, for a one-way code, the direction the line moved; its source / date are
-    dropped alone when hedged. Every reason is weight 0 (owner grading-factor rule: none has passed its walk-forward test). The gap
-    alone (no reasons) is a valid item: an unexplained move is never given a made-up reason or a "no reason" line."""
+    (dir None), a number that is not finite, a headline carrying a hedge word, or a closing-basis usual that differs from the
+    card's own "Avg closing line" tile (line_history = doc["history"]["line_history"]) -> no item at all. A reason is kept only with
+    a registered code, a definite text (no HEDGE word), the direction the line moved (a one-way code by its registered direction;
+    an EITHER code by its own "points") and, with start (the event start, ISO), an as_of date not after the start date; its source /
+    date are dropped alone when hedged / undated. Internal keys ("explained", "used") never reach the item. Every reason is weight 0
+    (owner grading-factor rule: none has passed its walk-forward test). The gap alone (no reasons) is a valid item: an unexplained
+    move is never given a made-up reason or a "no reason" line."""
     import line_usual
     if not isinstance(b, dict) or b.get("dir") not in ("above", "below"):
         return None
-    if not all(_num(b.get(k)) for k in ("line", "usual", "gap", "n")) or b["n"] < line_usual.MIN_EVENTS:
+    if not all(_num(b.get(k)) for k in LVU_KEYS) or b["n"] < line_usual.MIN_EVENTS:
         return None
     head = b.get("headline") if isinstance(b.get("headline"), str) and b["headline"].strip() else line_usual.headline(b)
     if not head or HEDGE.search(head):
         return None
-    wrong = line_usual.DOWN if b["dir"] == "above" else line_usual.UP
+    if lvu_tile_clash(dict(b, headline=head), line_history):
+        return None
+    want = "up" if b["dir"] == "above" else "down"
+    day = LVU_DATE.match(str(start or ""))
     reasons, seen = [], set()
     for r in b.get("reasons") or []:
-        if not isinstance(r, dict) or r.get("code") not in line_usual.CODES or r["code"] in seen or r["code"] in wrong:
+        if not isinstance(r, dict) or r.get("code") not in line_usual.CODES or r["code"] in seen:
             continue
+        code = r["code"]
+        pts = "up" if code in line_usual.UP else "down" if code in line_usual.DOWN else None
+        if r.get("points") is not None and pts is not None and r["points"] != pts:
+            continue                             # a one-way code claiming the other way
+        pts = pts or r.get("points")
+        if pts != want:
+            continue                             # points the other way, or an EITHER code with no direction of its own
         text = r.get("text")
         if not isinstance(text, str) or not text.strip() or HEDGE.search(text):
             continue
-        item = {"code": r["code"], "text": text.strip()}
+        m = LVU_DATE.match(str(r.get("as_of") or ""))
+        if m and day and m.group(0) > day.group(0):
+            continue                             # dated after the event started: not a pre-game fact
+        item = {"code": code, "text": text.strip(), "points": pts}
         src = r.get("source")
         if isinstance(src, str) and src.strip() and not HEDGE.search(src):
             item["source"] = src.strip()
-        m = LVU_DATE.match(str(r.get("as_of") or ""))
         if m:
             item["as_of"] = m.group(0)
-        seen.add(r["code"])
+        seen.add(code)
         reasons.append(item)
     out = {"version": str(b.get("version") or line_usual.VERSION), "headline": head.strip(), "line": b["line"], "usual": b["usual"],
            "n": int(b["n"]), "gap": b["gap"], "dir": b["dir"], "weight": 0}
     _put(out, "reasons", reasons[:4])          # no reason on file: no "reasons" key (the same shape _finish leaves on the block)
-    basis = b.get("basis")
-    if isinstance(basis, str) and basis.strip() and not HEDGE.search(basis):
-        out["basis"] = basis.strip()
+    label = _basis_label(b.get("basis"))
+    if label:
+        out["basis"] = label
     return out
 
 
-def attach_line_vs_usual(doc):
-    """For the service that set doc["line_vs_usual"] (the card contract): replace it with its member-safe item (or drop it), and copy
-    the item into doc["grade_inputs"] when the doc has that block. Idempotent, no read of its own, never raises."""
-    if not isinstance(doc, dict) or "line_vs_usual" not in doc:
+def attach_line_vs_usual(doc, start=None):
+    """The card contract's last step, for the service that set doc["line_vs_usual"]: ONE member-safe copy - in doc["grade_inputs"]
+    when the doc has that block (doc["line_vs_usual"] then goes), else doc["line_vs_usual"] - or none (unmoved, hedged, a clash
+    with the card's Avg closing line tile). A doc without the key is returned untouched (flag off = the same bytes); a second call
+    re-checks the copy already in grade_inputs (idempotent). start: the event start (ISO), when the service has it. No read of its
+    own, never raises."""
+    if not isinstance(doc, dict):
+        return doc
+    gi = doc.get("grade_inputs") if isinstance(doc.get("grade_inputs"), dict) else None
+    if "line_vs_usual" in doc:
+        src = doc.pop("line_vs_usual")
+    elif gi is not None and "line_vs_usual" in gi:
+        src = gi["line_vs_usual"]
+    else:
         return doc
     try:
-        item = line_vs_usual(doc.get("line_vs_usual"))
+        hist = doc.get("history") if isinstance(doc.get("history"), dict) else {}
+        item = line_vs_usual(src, line_history=hist.get("line_history"), start=start)
     except Exception:
         item = None
-    if item is None:
-        doc.pop("line_vs_usual", None)
-        if isinstance(doc.get("grade_inputs"), dict):
-            doc["grade_inputs"].pop("line_vs_usual", None)
-        return doc
-    doc["line_vs_usual"] = item
-    if isinstance(doc.get("grade_inputs"), dict):
-        doc["grade_inputs"]["line_vs_usual"] = item
+    if gi is not None:
+        gi.pop("line_vs_usual", None)
+        if item is not None:
+            gi["line_vs_usual"] = item
+    elif item is not None:
+        doc["line_vs_usual"] = item
     return doc
 
 

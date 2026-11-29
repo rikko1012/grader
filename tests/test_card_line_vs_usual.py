@@ -55,12 +55,12 @@ def blk(line=21.5, facts=FACTS, unit="points"):
 def test_a_moved_line_becomes_one_weight_0_item_with_its_definite_reasons():
     it = gi.line_vs_usual(blk())
     assert it["dir"] == "above" and it["line"] == 21.5 and it["usual"] == 18.5 and it["n"] == 6 and it["gap"] == 3.0 and it["weight"] == 0
-    assert it["headline"] == "Line 21.5 is 3 points above his usual 18.5 (avg closing line, last 6)"
+    assert it["headline"] == "Line 21.5 is 3 points above usual 18.5 (avg closing line, last 6)"
     assert [r["code"] for r in it["reasons"]] == ["teammate_out", "minutes_up"]                   # CODES order; the hedged one and the wrong-way one are gone
-    assert it["reasons"][0] == {"code": "teammate_out", "text": FACTS[0]["text"], "source": "NBA injury report", "as_of": "2026-11-29"}
+    assert it["reasons"][0] == {"code": "teammate_out", "text": FACTS[0]["text"], "points": "up", "source": "NBA injury report", "as_of": "2026-11-29"}
     assert it["basis"] == "PrizePicks standard, full game"
     assert not [s for s in strings(it) if FORBIDDEN.search(s)]
-    assert "used" not in json.dumps(it["reasons"])                                                # nothing claims to be used in the grade
+    assert "used" not in json.dumps(it["reasons"]) and "explained" not in it                      # nothing claims to be used in the grade; no internal key
 
 
 def test_absent_unmoved_or_hedged_headline_means_no_item():
@@ -80,7 +80,7 @@ def test_no_reason_found_shows_the_gap_alone():
     it = gi.line_vs_usual(blk(facts=()))
     assert "reasons" not in it and it["headline"].startswith("Line 21.5 is 3 points above")
     below = gi.line_vs_usual(blk(line=15.5, facts=[{"code": "form_down", "text": "Points last 5: 14.0 vs 19.0 in those games", "source": "Box scores"}]))
-    assert below["dir"] == "below" and [r["code"] for r in below["reasons"]] == ["form_down"] and "below his usual 18.5" in below["headline"]
+    assert below["dir"] == "below" and [r["code"] for r in below["reasons"]] == ["form_down"] and "below usual 18.5" in below["headline"]
 
 
 def test_a_hand_built_block_is_checked_again():
@@ -91,10 +91,43 @@ def test_a_hand_built_block_is_checked_again():
                     {"code": "usage_up", "text": "Usage is pending review", "source": "x"},
                     {"code": "favourite_more", "text": "Team win chance 71% vs 52% median in those games", "source": "Odds not available"},
                     {"code": "favourite_more", "text": "duplicate code", "source": "x"},
-                    {"code": "slate_repriced", "text": "Most lines on this match moved the same way (6 other players, median +12% vs their usual)", "source": "board lines", "as_of": "soon"}]
+                    {"code": "slate_repriced", "text": "Most lines on this match moved the same way (6 other players, median +12% vs their usual)", "source": "board lines", "as_of": "soon", "points": "up"},
+                    {"code": "team_changed", "text": "Plays for a new team", "source": "x"},                       # EITHER code with no direction: dropped
+                    {"code": "rest_change", "text": "Rested 4 days vs 1 day in those games", "source": "x", "points": "down"},   # EITHER pointing the other way
+                    {"code": "form_up", "text": "Points last 5: 24.0 vs 18.5 in those games", "source": "Box scores", "points": "down"}]   # one-way code claiming the other way
     it = gi.line_vs_usual(b)
     assert [r["code"] for r in it["reasons"]] == ["favourite_more", "slate_repriced"]
     assert "source" not in it["reasons"][0] and "as_of" not in it["reasons"][1]                   # hedged source / undated as_of: dropped alone
+    assert [r["points"] for r in it["reasons"]] == ["up", "up"]
+
+
+def test_a_reason_dated_after_the_event_start_is_not_a_pre_game_fact():
+    b = blk()
+    it = gi.line_vs_usual(b, start="2026-11-28T23:00:00Z")                                        # teammate_out is dated 2026-11-29
+    assert [r["code"] for r in it["reasons"]] == ["minutes_up"]
+    assert [r["code"] for r in gi.line_vs_usual(b, start="2026-11-29T23:00:00Z")["reasons"]] == ["teammate_out", "minutes_up"]
+
+
+def test_a_closing_basis_usual_that_differs_from_the_avg_closing_line_tile_shows_nothing():
+    """UI review blocking #1: the CS2 card's "Avg closing line" tile and the lu-1 headline never print two numbers under one label."""
+    lh_same = {"avg_closing_l10": 18.5, "closing_n_l10": 6, "closing_marks": []}
+    lh_other = {"avg_closing_l10": 19.25, "closing_n_l10": 6}
+    lh_count = {"avg_closing_l10": 18.5, "closing_n_l10": 8}
+    for basis in ("closing", "closing_tile", "PrizePicks standard closing lines", ""):
+        b = blk()
+        b["basis"] = basis
+        assert gi.line_vs_usual(b, line_history=lh_same) is not None, basis
+        assert gi.line_vs_usual(b, line_history=lh_other) is None, basis
+        assert gi.line_vs_usual(b, line_history=lh_count) is None, basis
+        assert gi.line_vs_usual(b, line_history={"avg_closing_l10": None}) is not None, basis    # no tile on the card
+    pl = blk()
+    pl["basis"], pl["headline"] = "pick_log", "Line 21.5 is 3 points above usual 18.5 (avg of the last 6 lines before start)"
+    it = gi.line_vs_usual(pl, line_history=lh_other)                                              # not a closing average: no clash
+    assert it is not None and it["basis"] == "Board lines before start"
+    doc = {"record": {}, "grade_inputs": {"v": 1}, "history": {"line_history": lh_other}, "line_vs_usual": blk()}
+    gi.attach_line_vs_usual(doc)
+    assert "line_vs_usual" not in doc and "line_vs_usual" not in doc["grade_inputs"]
+    assert gi.line_vs_usual(dict(blk(), basis="closing"))["basis"] == "Closing lines"             # producer tokens become words
 
 
 def test_builders_are_unchanged_without_a_block_and_carry_it_with_one():
@@ -118,24 +151,47 @@ def test_builders_are_unchanged_without_a_block_and_carry_it_with_one():
     assert "line_vs_usual" not in cbase and {k: v for k, v in cgot.items() if k != "line_vs_usual"} == cbase and cgot["line_vs_usual"]["dir"] == "above"
 
 
-def test_attach_scrubs_the_doc_block_and_copies_it_into_grade_inputs():
+def test_attach_keeps_one_scrubbed_copy():
+    """one copy: in grade_inputs when the doc has it, else on the doc; internal keys and unmoved blocks never stay on the doc."""
     doc = {"record": {}, "grade_inputs": {"v": 1, "sport": "nba", "chance": 0.6}, "line_vs_usual": blk()}
     gi.attach_line_vs_usual(doc)
-    assert doc["line_vs_usual"] == gi.line_vs_usual(blk()) and doc["grade_inputs"]["line_vs_usual"] == doc["line_vs_usual"]
-    assert gi.attach_line_vs_usual(copy.deepcopy(doc)) == doc                                     # idempotent
+    assert "line_vs_usual" not in doc and doc["grade_inputs"]["line_vs_usual"] == gi.line_vs_usual(blk())
+    assert gi.attach_line_vs_usual(copy.deepcopy(doc)) == doc                                     # idempotent (re-checks the kept copy)
+    txt = json.dumps(doc)
+    assert '"explained"' not in txt and '"used"' not in txt
     flat = {"record": {}, "grade_inputs": {"v": 1}, "line_vs_usual": blk(line=19.0)}
     gi.attach_line_vs_usual(flat)
     assert "line_vs_usual" not in flat and "line_vs_usual" not in flat["grade_inputs"]
     exp = {"record": {}, "line_vs_usual": blk()}                                                  # soccer / tennis: no grade_inputs
     gi.attach_line_vs_usual(exp)
-    assert "grade_inputs" not in exp and exp["line_vs_usual"]["weight"] == 0
+    assert "grade_inputs" not in exp and exp["line_vs_usual"]["weight"] == 0 and "explained" not in exp["line_vs_usual"]
+    assert gi.attach_line_vs_usual(copy.deepcopy(exp)) == exp
     bare = {"record": {}, "grade_inputs": {"v": 1}, "line_vs_usual": blk(facts=())}               # the gap alone: one shape on both paths
     gi.attach_line_vs_usual(bare)
-    assert "reasons" not in bare["line_vs_usual"]
+    assert "reasons" not in bare["grade_inputs"]["line_vs_usual"] and "line_vs_usual" not in bare
     rec = {"scout": {"side": "over", "p_side": 0.6, "projection": 22.0}, "offer": {"line": 21.5}, "player": {}, "event": {}, "market": {}}
-    assert gi.sports({}, rec, {}, "nba", lvu=blk(facts=()))["line_vs_usual"] == bare["line_vs_usual"]
-    untouched = {"record": {}}
-    assert gi.attach_line_vs_usual(untouched) == {"record": {}}
+    assert gi.sports({}, rec, {}, "nba", lvu=blk(facts=()))["line_vs_usual"] == bare["grade_inputs"]["line_vs_usual"]
+    built = {"record": {}, "grade_inputs": gi.sports({}, copy.deepcopy(rec), {}, "nba", lvu=blk())}   # builder copy, no raw key
+    before = copy.deepcopy(built)
+    assert gi.attach_line_vs_usual(built) == before
+    untouched = {"record": {}, "grade_inputs": {"v": 1}}
+    assert gi.attach_line_vs_usual(copy.deepcopy(untouched)) == untouched                         # flag off: the same doc
+    assert gi.attach_line_vs_usual({"record": {}}) == {"record": {}}
+
+
+def test_the_js_guard_lists_are_line_usual_codes():
+    """lvuOf (web/upgrade-cards.js) mirrors the Python guard: the same registered codes, in order, and the same one-way sets."""
+    js = (ROOT / "web" / "upgrade-cards.js").read_text(encoding="utf-8")
+
+    def arr(name):
+        m = re.search(r"const %s = \[([^\]]*)\];" % name, js)
+        assert m, name
+        return re.findall(r"'([a-z_]+)'", m.group(1))
+    assert tuple(arr("LVU_CODES")) == lu.CODES
+    assert set(arr("LVU_UP")) == lu.UP and set(arr("LVU_DOWN")) == lu.DOWN
+    assert re.search(r"const LVU_HEDGE = /(.*)/i;", js).group(1) == gi.HEDGE.pattern
+    body = js[js.index("const LVU_HEDGE"):js.index("function gradeHtml")]
+    assert not re.search(r"\b(his|her|he|she|him)\b", re.sub(r"/\*.*?\*/", "", body, flags=re.S)), "gendered member text"
 
 
 def test_extra_book_doc_never_borrows_the_board_lines_usual():
@@ -190,7 +246,7 @@ def test_panel_prints_line_vs_usual_at_the_rows_own_line(tmp_path):
              [rec, {"line_vs_usual": blk(facts=())}]]                                              # 9 the gap alone
     out = render(tmp_path, pairs)
     (inside, lv0), (own, lv1), (exp, _), (extra, _), (other, lv4), (flat, lv5), (absent, lv6), (xss, _), (plat, lv8), (gap, lv9) = out
-    head = "Line 21.5 is 3 points above his usual 18.5 (avg closing line, last 6)"
+    head = "Line 21.5 is 3 points above usual 18.5 (avg closing line, last 6)"
     for html in (inside, own, exp, extra):
         assert head in html and html.count("Line vs usual") == 1 and FACTS[0]["text"] in html and "Minutes last 3" in html
         assert html.count("Weight 0</span>") == 3 and "NBA injury report" in html and "2026-11-29" in html
@@ -207,3 +263,61 @@ def test_panel_prints_line_vs_usual_at_the_rows_own_line(tmp_path):
     plus = (ROOT / "web" / "upgrade-hub-plus.css").read_text(encoding="utf-8")
     for cls in set(c for html in (inside, exp) for k in re.findall(r'class="([^"]+)"', html) for c in k.split()):
         assert cls in css and cls in plus, cls
+
+
+def _sport_blk(basis, unit, line=21.5, who=""):
+    """a producer's block as its service sets it: line_usual.block + headline (+ the extra first / last keys LoL / expansion add)."""
+    u = lu.usual(prior(), current_event="tonight", now="2026-11-29T00:00:00Z")
+    b = lu.block(line, u, FACTS[:2], basis=basis)
+    b.update(headline=lu.headline(b, unit=unit, who=who), first=u["first"], last=u["last"])
+    return b
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_panel_on_cs2_tennis_and_lol_doc_shapes(tmp_path):
+    """the three doc shapes the services serve, each through attach_line_vs_usual (the card contract):
+    CS2 (grade_inputs + the "Avg closing line" tile in history.line_history), tennis /line (workspace_expansion: no grade_inputs),
+    LoL (grade_inputs from card_grade_inputs.lol). Plus: the tile with another number = no block anywhere on the card; an extra
+    book's row never reads an inherited grade_inputs copy."""
+    crec = {"scout": {"side": "over", "p_side": 0.6, "projection": 22.0, "grade": "B", "units": 0.5}, "offer": {"line": 21.5},
+            "player": {"opponent": "FaZe"}, "event": {"best_of": 3}, "market": {"stat": "kills", "period_label": "Maps 1-2"}, "state": {"kind": "ok"}}
+    tile = {"apps": [], "closing_marks": [{"date": "2026-11-15", "closing": 18.5}] * 6, "avg_closing_l10": 18.5, "closing_n_l10": 6, "closing_platform": "PrizePicks"}
+
+    def cs2_doc(lh):
+        d = {"record": crec, "history": {"series": [], "line_history": lh}, "grade_inputs": gi.cs2({}, copy.deepcopy(crec)),
+             "line_vs_usual": _sport_blk("closing_tile", "kills")}
+        return gi.attach_line_vs_usual(d)
+    cs2 = cs2_doc(tile)
+    clash = cs2_doc(dict(tile, avg_closing_l10=19.0))
+    assert "line_vs_usual" not in cs2 and cs2["grade_inputs"]["line_vs_usual"]["basis"] == "Closing lines"
+    assert "line_vs_usual" not in clash and "line_vs_usual" not in clash["grade_inputs"]
+    raw_clash = {"record": crec, "history": {"line_history": dict(tile, avg_closing_l10=19.0)}, "grade_inputs": gi.cs2({}, copy.deepcopy(crec)),
+                 "line_vs_usual": _sport_blk("closing_tile", "kills")}                                     # a producer that skipped attach
+    tennis = gi.attach_line_vs_usual({"record": {}, "forecast": None, "history": {"series": [], "tally": None, "avg": None, "scope": "match"},
+                                      "context": {"rows": []}, "books": [], "market_books": {"same": [], "other": []}, "h2h": None,
+                                      "market": {"available": False}, "line_vs_usual": _sport_blk("prizepicks standard closing lines", "aces", who="the")})
+    assert "grade_inputs" not in tennis and tennis["line_vs_usual"]["headline"] == "Line 21.5 is 3 aces above the usual 18.5 (avg closing line, last 6)"
+    lrec = {"scout": {"side": "over", "p_side": 0.58, "projection": 22.6, "model_version": "lol-1f"}, "offer": {"line": 21.5}, "player": {}, "event": {}}
+    lol = gi.attach_line_vs_usual({"record": lrec, "history": {"series": None}, "lol_card": {}, "grade_inputs": gi.lol({"member": {}, "gi": {"player_rate": 2.1}}, copy.deepcopy(lrec)),
+                                   "line_vs_usual": _sport_blk("prizepicks standard closing lines, Maps 1-2", "kills")})
+    assert "line_vs_usual" not in lol and lol["grade_inputs"]["line_vs_usual"]["dir"] == "above"
+    for d in (cs2, tennis, lol):
+        assert '"explained"' not in json.dumps(d) and '"used"' not in json.dumps(d) and '"first"' not in json.dumps(d.get("grade_inputs", d)["line_vs_usual"])
+    row = lambda sport, g, extra=False: dict({"sport": sport, "scout": {"side": "over", "p_side": g["chance"], "projection": g["projection"], "grade": "B", "units": 0.5},
+                                              "offer": {"line": 21.5, "platform": "prizepicks"}}, **({"extra": {"base": {}}} if extra else {}))
+    trow = {"sport": "tennis", "scout": {"side": None}, "offer": {"line": 21.5, "platform": "prizepicks"}}
+    inherited = copy.deepcopy(cs2)                                                                          # extra row + a doc still carrying grade_inputs
+    out = render(tmp_path, [[row("cs2", cs2["grade_inputs"]), cs2], [row("cs2", clash["grade_inputs"]), clash], [row("cs2", raw_clash["grade_inputs"]), raw_clash],
+                            [trow, tennis], [row("lol", lol["grade_inputs"]), lol], [row("cs2", cs2["grade_inputs"], extra=True), inherited]])
+    (c_html, c_lv), (k_html, k_lv), (r_html, r_lv), (t_html, t_lv), (l_html, l_lv), (x_html, x_lv) = out
+    assert c_html.startswith('<section class="h-gi"') and "Behind the grade" in c_html and c_html.count("Line vs usual") == 1
+    assert "Line 21.5 is 3 kills above usual 18.5 (avg closing line, last 6)" in c_html and "Closing lines" in c_html and "closing_tile" not in c_html
+    assert c_lv["reasons"] == [{"text": FACTS[0]["text"], "source": "NBA injury report", "as_of": "2026-11-29"}, {"text": FACTS[1]["text"], "source": "Box scores", "as_of": "2026-11-28"}]
+    for html, lv in ((k_html, k_lv), (r_html, r_lv)):                                                       # never two numbers under one label
+        assert "Line vs usual" not in html and lv is None
+    assert t_html.startswith('<section class="h-gi h-gi-lvu-only"') and "above the usual 18.5" in t_html and "prizepicks standard closing lines" in t_html
+    assert l_html.startswith('<section class="h-gi"') and "Line 21.5 is 3 kills above usual 18.5" in l_html and l_html.count("Weight 0</span>") == 3
+    assert x_lv is None and "Line vs usual" not in x_html
+    for html in (c_html, t_html, l_html):
+        txt = re.sub(r"<[^>]+>", " ", html)
+        assert not FORBIDDEN.search(txt) and not re.search(r"\b(his|her)\b", txt.replace(FACTS[0]["text"], ""))

@@ -34,6 +34,7 @@ def test_block_keeps_only_reasons_pointing_the_way_it_moved_and_drops_hedges():
     b = lu.block(21.5, u, facts, hedge=re.compile(r"\bmay\b"))
     assert b["dir"] == "above" and b["gap"] == 3.0 and b["explained"] is True
     assert [r["code"] for r in b["reasons"]] == ["favourite_more"] and b["reasons"][0]["used"] is False
+    assert b["reasons"][0]["points"] == "up"                       # the kept reason says which way it points (the card re-checks it)
 
 def test_unexplained_and_unmoved():
     u = {"usual": 18.5, "n": 6}
@@ -53,7 +54,12 @@ def test_slate_repricing_needs_four_peers_moving_the_same_way():
 def test_headline_and_side_row_are_definite_numbers():
     b = lu.block(21.5, {"usual": 18.5, "n": 6}, [])
     h = lu.headline(b)
-    assert h == "Line 21.5 is 3 above his usual 18.5 (avg closing line, last 6)"
+    assert h == "Line 21.5 is 3 above usual 18.5 (avg closing line, last 6)"
+    assert lu.headline(lu.block(15.5, {"usual": 18.5, "n": 6}, []), unit="kills") == "Line 15.5 is 3 kills below usual 18.5 (avg closing line, last 6)"
+    for who in ("his", "Her", " he "):                              # gendered words never reach the sentence
+        assert lu.headline(b, who=who) == h
+    assert lu.headline(b, who="the") == "Line 21.5 is 3 above the usual 18.5 (avg closing line, last 6)"
+    assert not re.search(r"\b(his|her|he|she|him)\b", h, re.I)
     from card_grade_inputs import HEDGE
     assert not HEDGE.search(h)
     row = lu.side_row("cs2", "p|kills|12|pp", "hltv:1", b, "2026-11-29T00:00Z")
@@ -61,3 +67,12 @@ def test_headline_and_side_row_are_definite_numbers():
 
 def test_codes_partition():
     assert set(lu.CODES) == lu.UP | lu.DOWN | lu.EITHER and not (lu.UP & lu.DOWN)
+
+
+def test_the_three_copies_are_word_for_word_identical():
+    """sports/ and lol/ import no root module, so each keeps a copy of line_usual.py: one definition everywhere."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    core = (root / "line_usual.py").read_bytes()
+    assert (root / "sports" / "line_usual.py").read_bytes() == core
+    assert (root / "lol" / "line_usual.py").read_bytes() == core

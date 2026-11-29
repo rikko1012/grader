@@ -373,25 +373,43 @@ export function panels(X) {
     return `<span class="${up ? 'h-gi-up' : 'h-gi-dn'}"><span aria-hidden="true">${up ? '▲' : '▼'}</span> ${up ? '+' : '−'}${f.effect_unit === 'stat' ? a.toFixed(2) : a.toFixed(1) + '%'} <span class="h-gi-word">${up ? 'up' : 'down'}</span></span>`;
   }
   /* lu-1 "Line vs usual" (owner 2026-11-29: "if a line is higher than usual there must be a reason"): the server's member-safe item
-   * (card_grade_inputs.line_vs_usual) on grade_inputs, else the doc's own block (line_usual.block + headline). Shown only for a moved
-   * line whose numbers are THIS row's line (an extra book's doc never borrows the board line's usual); every reason is weight 0;
-   * a hedge word drops the headline (no item) or that reason. No reason on file = the gap alone, never a made-up reason. */
+   * (card_grade_inputs.line_vs_usual, kept ONCE by attach_line_vs_usual: grade_inputs when present, else the doc) or a raw
+   * line_usual.block + headline. This guard is the Python one again (tests/test_card_line_vs_usual.py pins the code lists to
+   * line_usual.CODES / UP / DOWN): shown only for a moved line whose numbers are THIS row's line (an extra book's row reads only
+   * its own doc block, never the board line's grade_inputs); registered codes only, each pointing the way the line moved (an EITHER
+   * code by its own "points"); a hedge word drops the headline (no item) or that reason; a closing-basis usual that differs from
+   * the card's own "Avg closing line" tile shows nothing (never two numbers under one label); internal keys never reach the page.
+   * Every reason is weight 0. No reason on file = the gap alone, never a made-up reason. */
   const LVU_HEDGE = /\b(unconfirmed|may|likely|pending|unknown|questionable|doubtful|probable|day[-_ ]to[-_ ]day|uncertain|not validated|no bet|not available|yet)\b/i;
-  const LVU_DOWN = ['format_shorter', 'underdog_more', 'opponent_stronger', 'form_down', 'pace_down'];
+  const LVU_CODES = ['teammate_out', 'player_returning', 'role_up', 'minutes_up', 'usage_up', 'format_longer', 'format_shorter', 'favourite_more', 'underdog_more', 'opponent_weaker', 'opponent_stronger', 'opponent_standin', 'team_changed', 'form_up', 'form_down', 'pace_up', 'pace_down', 'rest_change', 'slate_repriced'];
   const LVU_UP = ['teammate_out', 'player_returning', 'role_up', 'minutes_up', 'usage_up', 'format_longer', 'favourite_more', 'opponent_weaker', 'opponent_standin', 'form_up', 'pace_up'];
+  const LVU_DOWN = ['format_shorter', 'underdog_more', 'opponent_stronger', 'form_down', 'pace_down'];
+  const LVU_BASIS = {closing: 'Closing lines', closing_tile: 'Closing lines', pick_log: 'Board lines before start'};
   const okStr = s => typeof s === 'string' && s.trim() !== '' && !LVU_HEDGE.test(s);
+  const lvuClosing = (basis, head) => (typeof basis === 'string' && /closing/i.test(basis)) || /closing line/i.test(head || '');
   function lvuOf(r, doc) {
-    const b = doc?.grade_inputs?.line_vs_usual || doc?.line_vs_usual, line = Number(r?.offer?.line);
+    const b = r?.extra ? doc?.line_vs_usual : (doc?.grade_inputs?.line_vs_usual || doc?.line_vs_usual), line = Number(r?.offer?.line);
     if (!b || typeof b !== 'object' || (b.dir !== 'above' && b.dir !== 'below')) return null;
     if (!num(b.line) || !num(b.usual) || !num(b.gap) || !num(b.n) || b.n < 3 || !Number.isFinite(line) || Math.abs(b.line - line) > 1e-9) return null;
     if (b.platform && r.offer?.platform && b.platform !== r.offer.platform) return null;
     const head = typeof b.headline === 'string' && b.headline.trim() ? b.headline.trim()
-      : `Line ${+b.line} is ${Math.abs(b.gap)} ${b.dir} his usual ${+b.usual} (avg closing line, last ${b.n})`;
+      : `Line ${+b.line} is ${Math.abs(b.gap)} ${b.dir} usual ${+b.usual} (avg closing line, last ${b.n})`;
     if (!okStr(head)) return null;
-    const wrong = b.dir === 'above' ? LVU_DOWN : LVU_UP, seen = new Set();
-    const reasons = (Array.isArray(b.reasons) ? b.reasons : []).filter(x => x && okStr(x.text) && x.code && !wrong.includes(x.code) && !seen.has(x.code) && seen.add(x.code)).slice(0, 4)
-      .map(x => ({text: x.text.trim(), source: okStr(x.source) ? x.source.trim() : '', as_of: /^\d{4}-\d\d-\d\d/.test(String(x.as_of || '')) ? String(x.as_of).slice(0, 10) : ''}));
-    return {headline: head, dir: b.dir, basis: okStr(b.basis) ? b.basis.trim() : '', reasons};
+    const lh = doc?.history?.line_history;
+    if (lh && num(lh.avg_closing_l10) && lvuClosing(b.basis, head)
+      && (Math.abs(b.usual - lh.avg_closing_l10) >= 0.005 || (num(lh.closing_n_l10) && lh.closing_n_l10 !== b.n))) return null;
+    const want = b.dir === 'above' ? 'up' : 'down', seen = new Set(), reasons = [];
+    for (const x of Array.isArray(b.reasons) ? b.reasons : []) {
+      if (!x || typeof x !== 'object' || !LVU_CODES.includes(x.code) || seen.has(x.code)) continue;
+      const own = LVU_UP.includes(x.code) ? 'up' : LVU_DOWN.includes(x.code) ? 'down' : null;
+      if (own && x.points != null && x.points !== own) continue;
+      if ((own || x.points) !== want || !okStr(x.text)) continue;
+      seen.add(x.code);
+      reasons.push({text: x.text.trim(), source: okStr(x.source) ? x.source.trim() : '', as_of: /^\d{4}-\d\d-\d\d/.test(String(x.as_of || '')) ? String(x.as_of).slice(0, 10) : ''});
+      if (reasons.length === 4) break;
+    }
+    const bs = typeof b.basis === 'string' ? b.basis.trim() : '';
+    return {headline: head, dir: b.dir, basis: okStr(bs) ? (LVU_BASIS[bs] || (bs.includes(' ') ? bs : '')) : '', reasons};
   }
   function lvuTable(v, own) {     /* own: the panel's own heading names it (no second title) */
     const w0 = '<span class="h-gi-used">Weight 0</span>';

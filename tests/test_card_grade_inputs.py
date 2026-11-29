@@ -132,7 +132,7 @@ def test_cs2_kills_every_perf_cm2_term_is_on_the_card(env):
     assert g["sample"] == {"n": 71, "unit": "maps", "last": date.fromordinal(740000).isoformat(), "window_days": cm2.ARTIFACT["feature_constants"]["window_days"]}
     # the note says where each effect comes from, as a plain fact (coef x (input - mean) / spread, the model's own numbers)
     assert g["effect_note"].startswith("Each effect is from the model's coefficients:") and not FORBIDDEN.search(g["effect_note"])
-    assert not re.search(r"(may|might|likely|approximately|approx|estimated|roughly|about)", g["effect_note"], re.I)
+    assert not re.search(r"\b(may|might|likely|approximately|approx|estimated|roughly|about)\b", g["effect_note"], re.I)
     m = {x["id"]: x["value"] for x in g["matchup"]}
     assert m["opponent"] == "Norrland (VRS #21)" and m["setting"].startswith("LAN") and m["format"] == "Best of 3" and "rank_band" in m
 

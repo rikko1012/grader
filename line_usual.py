@@ -13,8 +13,11 @@ Definitions (one definition everywhere - card, side store, registration):
   alternate / promo lines are priced off the standard by design and never count as a move);
 - prior lines: the CLOSING line (last line seen before lock) of each earlier event of that key, one per event, current event
   excluded, only events that started before now;
-- usual line: the MEAN of the last MAX_EVENTS prior closing lines (the CS2 card's existing "Avg closing line" tile uses the same
-  rule, so the card never shows two different numbers), stated only with at least MIN_EVENTS events;
+- usual line: the MEAN of the last MAX_EVENTS prior closing lines, stated only with at least MIN_EVENTS events. The CS2 card's
+  "Avg closing line" tile (workspace_linehist) has its own row rule (board book, last 10 games played, stale closings left out), so
+  the CS2 producer builds the block from the tile's own rows when the tile shows, and the card (card_grade_inputs.line_vs_usual /
+  web/upgrade-cards.js lvuOf) shows no "Line vs usual" item when a closing-basis usual differs from the tile - never two numbers
+  under one label;
 - moved: |line - usual| >= ABS_MIN and >= REL_MIN of the usual line (the lx-1 thresholds).
 """
 from __future__ import annotations
@@ -130,7 +133,8 @@ def _ok_fact(f, direction):
 def block(line, u, facts=(), peer_rel_gaps=(), basis="", hedge=None):
     """The card / side-store block, or None when there is no usual line. facts: adapter Fact dicts
     {"code", "text", "points"?, "source", "as_of"?, "used": bool}. Only facts pointing the way the line moved are kept, ordered
-    by CODES priority, max 4. hedge: optional compiled regex - a fact whose text matches it is dropped (member pages never show
+    by CODES priority, max 4; each kept reason carries "points" (the way it points = the way the line moved), so the card can check
+    an EITHER-code reason's direction again. hedge: optional compiled regex - a fact whose text matches it is dropped (member pages never show
     unsure wording)."""
     if not u:
         return None
@@ -145,24 +149,33 @@ def block(line, u, facts=(), peer_rel_gaps=(), basis="", hedge=None):
     if s:
         keep.append(s)
     seen, reasons = set(), []
+    want = "up" if direction == "above" else "down"
     for f in sorted(keep, key=lambda f: CODES.index(f["code"])):
         if f["code"] in seen:
             continue
         seen.add(f["code"])
         reasons.append({"code": f["code"], "text": f["text"].strip(), "source": f.get("source") or "",
-                        "as_of": f.get("as_of"), "used": bool(f.get("used"))})
+                        "as_of": f.get("as_of"), "points": want, "used": bool(f.get("used"))})
     out["reasons"] = reasons[:4]
     out["explained"] = bool(reasons)
     return out
 
 
-def headline(b, unit="", who="his"):
-    """Member sentence for a moved line, numbers only (definite)."""
+GENDERED = {"his", "her", "hers", "him", "he", "she"}
+
+
+def headline(b, unit="", who=""):
+    """Member sentence for a moved line, numbers only (definite), gender-neutral:
+    "Line 21.5 is 3 above usual 18.5 (avg closing line, last 6)". who: an optional neutral determiner ("the"); a gendered word is
+    ignored (the card serves men's and women's leagues alike)."""
     if not b or not b.get("dir"):
         return None
     word = "above" if b["dir"] == "above" else "below"
+    w = who.strip() if isinstance(who, str) else ""
+    w = "" if w.lower() in GENDERED else w
     u = f"{b['usual']:g}"
-    return f"Line {b['line']:g} is {abs(b['gap']):g}{(' ' + unit) if unit else ''} {word} {who} usual {u} (avg closing line, last {b['n']})"
+    return (f"Line {b['line']:g} is {abs(b['gap']):g}{(' ' + unit) if unit else ''} {word} {(w + ' ') if w else ''}usual {u} "
+            f"(avg closing line, last {b['n']})")
 
 
 def side_row(sport, key, event, b, now):
