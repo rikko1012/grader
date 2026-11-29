@@ -5,7 +5,7 @@
 - 2nd-set total games settle from both players' stored set-2 games; components with no stored result stay off slips.
 - settle() rotation: an event checked at kickoff is rechecked first once results can exist; reviewed old events retire.
 - A soccer summary read before the final is re-read at the final, not 24 h later.
-- The record leaves out member-hidden demon / goblin forecasts.
+- The record can leave out member-hidden demon / goblin forecasts (SOCCER_TENNIS_RECORD_VISIBLE=1; default OFF).
 """
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -225,11 +225,23 @@ def test_record_leaves_out_a_newer_demon_goblin_forecast_of_the_same_prop(monkey
     _seed('tennis', [('s1', 'k1', _f('s1', .58, 'over', 'B+', prop=('e', 'p'), made='2026-11-20T01:00:00Z'), [_rv(5)]),
                      ('g1', 'k2', {**_f('g1', .80, 'over', 'A+', line=1.5, prop=('e', 'p'), made='2026-11-20T02:00:00Z'),
                                    'letter_basis': 'chance_payout_unknown', 'platform': 'prizepicks'}, [_rv(5, 1.5)])])
-    by = {b['name']: b for b in es.record('tennis')['bands']}
-    assert (by['55-60%']['wins'], by['65%+']['wins']) == (1, 0)
-    monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', '0')
-    by = {b['name']: b for b in es.record('tennis')['bands']}
-    assert (by['55-60%']['wins'], by['65%+']['wins']) == (0, 1)
+    def bands():
+        by = {b['name']: b for b in es.record('tennis')['bands']}
+        return by['55-60%']['wins'], by['65%+']['wins']
+    # default OFF: the filter moves Auto-build ranked_chance, so the owner previews it first (old population)
+    assert not es.record_visible_only_on()
+    assert bands() == (0, 1)
+    for off in ('0', 'true', 'yes', ''):
+        monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', off)
+        assert bands() == (0, 1)
+    monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', '1')                       # only '1' enables
+    assert bands() == (1, 0)
+
+
+def test_fm_zero_settle_doc_names_its_record_and_ranking_effect():
+    doc = history.fm_zero_settle_on.__doc__
+    assert 'expansion_settle.record' in doc and 'ranked_chance' in doc
+    assert 'no projection, chance, side, letter or stake' in doc     # still true; the record effect is stated beside it
 
 
 def test_did_not_play_markers_never_reach_history(tmp_path, monkeypatch):

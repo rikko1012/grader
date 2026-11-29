@@ -2,6 +2,7 @@
 demon / goblin forecasts (letter_basis 'chance_payout_unknown') are left out. Reads a saved admin export
 (/api/sports/admin/expansion/results pages saved as {"rows": [...]}). The export has no player_id, so a prop is keyed
 (event, stat, scope, actual) as hitrates_1127/perprop.py does - an approximation of record()'s (event, player, stat, scope).
+The live filter is default OFF (SOCCER_TENNIS_RECORD_VISIBLE=1 enables it); "after" is the population with it on.
 usage: python scripts/replay_record_visible_1128.py <export.json> [...]"""
 import json
 import sys
@@ -29,7 +30,8 @@ def bands(rows, visible_only):
 
 
 for path in sys.argv[1:]:
-    doc = json.load(open(path, encoding="utf-8"))
+    with open(path, encoding="utf-8") as fh:
+        doc = json.load(fh)
     rows = doc["rows"] if isinstance(doc, dict) else doc
     before, after = bands(rows, False), bands(rows, True)
     print(path)

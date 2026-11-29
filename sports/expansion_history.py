@@ -1351,7 +1351,9 @@ def fm_zero_settle_on():
     """audit_1128 expsettle: settlement (expansion_forecasts.settle) reads an omitted FotMob crosses / dribbles field as the 0
     the platform settles, independently of the history fill above (which moves projections and stays behind
     SOCCER_FM_ZERO_FILL). Without it only non-zero results were reviewed: an Under that won at 0 never reached the record or
-    a slip. Settlement only - no projection, chance, side, letter or stake reads it. Rollback: SOCCER_FM_ZERO_SETTLE=0."""
+    a slip. Settlement only - no projection, chance, side, letter or stake reads it. The new 0 reviews DO feed
+    expansion_settle.record bands and therefore soccer Auto-build ranked_chance (slip ranking moves). It stays default on
+    as a settlement correctness fix: the 0 happened and the platform settles it. Rollback: SOCCER_FM_ZERO_SETTLE=0."""
     return fm_zero_fill_on() or os.environ.get('SOCCER_FM_ZERO_SETTLE', '1') != '0'
 
 

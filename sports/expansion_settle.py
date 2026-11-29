@@ -33,12 +33,14 @@ RECORD_TTL = 600
 # standard line's forecast in these bands (export 1127: 35 of 635 lettered reviewed rows; every one of the 5,956
 # chance_payout_unknown rows in that export is PrizePicks, and the filter is limited to PrizePicks). Underdog alternates carry a
 # published multiplier and no variant in the forecast, so they cannot be told apart here (see the audit notes).
-# Kill switch: SOCCER_TENNIS_RECORD_VISIBLE=0 (the old population).
+# Default OFF (owner preview first): these bands feed the member expansion record and Auto-build ranked_chance, so the
+# filter changes slip ranking. SOCCER_TENNIS_RECORD_VISIBLE=1 enables it; unset / anything else = the old population.
+# Before/after on the 1127 export: scripts/replay_record_visible_1128.py.
 MEMBER_HIDDEN_BASIS = frozenset({"chance_payout_unknown"})
 
 
 def record_visible_only_on():
-    return os.environ.get("SOCCER_TENNIS_RECORD_VISIBLE", "1") != "0"
+    return os.environ.get("SOCCER_TENNIS_RECORD_VISIBLE", "0") == "1"
 
 
 _RECORD = {}
