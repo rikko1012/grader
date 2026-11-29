@@ -393,16 +393,16 @@ export function panels(X) {
       .map(x => ({text: x.text.trim(), source: okStr(x.source) ? x.source.trim() : '', as_of: /^\d{4}-\d\d-\d\d/.test(String(x.as_of || '')) ? String(x.as_of).slice(0, 10) : ''}));
     return {headline: head, dir: b.dir, basis: okStr(b.basis) ? b.basis.trim() : '', reasons};
   }
-  function lvuTable(v) {
+  function lvuTable(v, own) {     /* own: the panel's own heading names it (no second title) */
     const w0 = '<span class="h-gi-used">Weight 0</span>';
     const li = (text, src, when) => `<li><span>${esc(text)}</span><small>${src ? esc(src) + ' · ' : ''}${when ? esc(when) + ' · ' : ''}${w0}</small></li>`;
-    return `<div class="h-gi-lvu" role="group" aria-labelledby="h-gi-lvu-cap"><p class="h-gi-lvu-cap" id="h-gi-lvu-cap">Line vs usual</p><ul class="h-gi-lvu-list">${li(v.headline, v.basis || 'Closing lines', '')}${v.reasons.map(x => li(x.text, x.source, x.as_of)).join('')}</ul>`
+    return `<div class="h-gi-lvu" role="group" aria-labelledby="${own ? 'h-gi-lvu-h' : 'h-gi-lvu-cap'}">${own ? '' : '<p class="h-gi-lvu-cap" id="h-gi-lvu-cap">Line vs usual</p>'}<ul class="h-gi-lvu-list">${li(v.headline, v.basis || 'Closing lines', '')}${v.reasons.map(x => li(x.text, x.source, x.as_of)).join('')}</ul>`
       + '<p class="h-gi-note">Weight 0: these do not move this grade. A factor moves grades only after a chronological test.</p></div>';
   }
   function gradeHtml(r, doc, cx) {
     const g = doc?.grade_inputs, sc = r?.scout || {}, nf = !!cx?.notOffered;     /* bug 3: Grader's side not offered on this app */
     const lv = lvuOf(r, doc);
-    if (!g || r.extra) return lv ? `<section class="h-gi h-gi-lvu-only" aria-labelledby="h-gi-lvu-h"><div class="h-gi-head"><h4 id="h-gi-lvu-h">Line vs usual</h4></div>${lvuTable(lv)}</section>` : '';
+    if (!g || r.extra) return lv ? `<section class="h-gi h-gi-lvu-only" aria-labelledby="h-gi-lvu-h"><div class="h-gi-head"><h4 id="h-gi-lvu-h">Line vs usual</h4></div>${lvuTable(lv, true)}</section>` : '';
     const near = (a, b) => (a == null && b == null) || (num(a) && num(b) && Math.abs(a - b) < 1e-9);
     const side = sc.side === 'over' || sc.side === 'under' ? sc.side : null;
     /* the doc belongs to this grade only when its numbers are the record's */

@@ -34,7 +34,8 @@ def block_for(line, shift=3.0, reasons=True):
 
 
 def inject(c, mode):
-    """mode: 'own' = a block at the card's own line; 'other' = a block for another line; None = untouched."""
+    """mode: 'own' = a block at the card's own line; 'alone' = the same without grade_inputs; 'other' = a block for another line;
+    None = untouched."""
     def handle(route):
         resp = route.fetch()
         try:
@@ -43,7 +44,9 @@ def inject(c, mode):
             return route.fulfill(response=resp)
         line = ((doc.get("record") or {}).get("offer") or {}).get("line")
         if mode and isinstance(line, (int, float)):
-            doc["line_vs_usual"] = block_for(line if mode == "own" else line + 2)
+            doc["line_vs_usual"] = block_for(line if mode in ("own", "alone") else line + 2)
+        if mode == "alone":                                       # a soccer / tennis doc: no grade_inputs
+            doc.pop("grade_inputs", None)
         route.fulfill(response=resp, body=json.dumps(doc), headers={**resp.headers, "content-type": "application/json"})
     c.route(re.compile(r"/line\?"), handle)
 
@@ -115,6 +118,32 @@ def test_no_block_or_another_lines_block_prints_nothing(browser, env, monkeypatc
         p = open_nba_card(c, env, PHONE)
         got = card(p)
         assert not got["lvu"] and "usual" not in got["all"].lower() and "Line vs usual" not in got["all"]
+        no_h_scroll(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("design", ["previous", "next"])
+def test_without_grade_inputs_the_card_shows_line_vs_usual_on_its_own(browser, env, monkeypatch, design):
+    """soccer / tennis docs carry no grade_inputs: the block is its own small panel with one title, at a 375px phone."""
+    monkeypatch.delenv("UI_NEXT", raising=False)
+    workspace_api.reset()
+    c = context(browser, env, PHONE)
+    if design == "next":
+        c.add_cookies([{"name": server.UI_NEXT_COOKIE, "value": "next", "url": env.url}])
+    inject(c, "alone")
+    try:
+        p = open_nba_card(c, env, PHONE)
+        got = card(p)
+        sec = p.locator("#hub-detail .h-gi-lvu-only")
+        assert sec.count() == 1 and p.locator("#hub-detail .h-gi").count() == 1
+        assert sec.inner_text().upper().count("LINE VS USUAL") == 1 and got["rows"] == 3
+        assert got["also"] and got["also"][0]["text"].startswith("Line ")
+        if SHOTS.parts:
+            SHOTS.mkdir(parents=True, exist_ok=True)
+            sec.scroll_into_view_if_needed()
+            p.screenshot(path=str(SHOTS / f"lvu-alone-{design}-375.png"))
         no_h_scroll(p)
         assert not p.errors, p.errors
     finally:

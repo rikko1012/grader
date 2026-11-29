@@ -78,7 +78,7 @@ def test_absent_unmoved_or_hedged_headline_means_no_item():
 
 def test_no_reason_found_shows_the_gap_alone():
     it = gi.line_vs_usual(blk(facts=()))
-    assert it["reasons"] == [] and it["headline"].startswith("Line 21.5 is 3 points above")
+    assert "reasons" not in it and it["headline"].startswith("Line 21.5 is 3 points above")
     below = gi.line_vs_usual(blk(line=15.5, facts=[{"code": "form_down", "text": "Points last 5: 14.0 vs 19.0 in those games", "source": "Box scores"}]))
     assert below["dir"] == "below" and [r["code"] for r in below["reasons"]] == ["form_down"] and "below his usual 18.5" in below["headline"]
 
@@ -129,6 +129,11 @@ def test_attach_scrubs_the_doc_block_and_copies_it_into_grade_inputs():
     exp = {"record": {}, "line_vs_usual": blk()}                                                  # soccer / tennis: no grade_inputs
     gi.attach_line_vs_usual(exp)
     assert "grade_inputs" not in exp and exp["line_vs_usual"]["weight"] == 0
+    bare = {"record": {}, "grade_inputs": {"v": 1}, "line_vs_usual": blk(facts=())}               # the gap alone: one shape on both paths
+    gi.attach_line_vs_usual(bare)
+    assert "reasons" not in bare["line_vs_usual"]
+    rec = {"scout": {"side": "over", "p_side": 0.6, "projection": 22.0}, "offer": {"line": 21.5}, "player": {}, "event": {}, "market": {}}
+    assert gi.sports({}, rec, {}, "nba", lvu=blk(facts=()))["line_vs_usual"] == bare["line_vs_usual"]
     untouched = {"record": {}}
     assert gi.attach_line_vs_usual(untouched) == {"record": {}}
 
@@ -187,7 +192,7 @@ def test_panel_prints_line_vs_usual_at_the_rows_own_line(tmp_path):
     (inside, lv0), (own, lv1), (exp, _), (extra, _), (other, lv4), (flat, lv5), (absent, lv6), (xss, _), (plat, lv8), (gap, lv9) = out
     head = "Line 21.5 is 3 points above his usual 18.5 (avg closing line, last 6)"
     for html in (inside, own, exp, extra):
-        assert head in html and ">Line vs usual</p>" in html and FACTS[0]["text"] in html and "Minutes last 3" in html
+        assert head in html and html.count("Line vs usual") == 1 and FACTS[0]["text"] in html and "Minutes last 3" in html
         assert html.count("Weight 0</span>") == 3 and "NBA injury report" in html and "2026-11-29" in html
         assert "may" not in re.sub(r"<[^>]+>", " ", html).lower().split() and not FORBIDDEN.search(re.sub(r"<[^>]+>", " ", html))
     assert inside.startswith('<section class="h-gi"') and inside.index("The numbers behind this grade") < inside.index("Line vs usual") < inside.index("</section>")
@@ -197,7 +202,7 @@ def test_panel_prints_line_vs_usual_at_the_rows_own_line(tmp_path):
         assert "Line vs usual" not in html and lv is None
     assert absent.startswith('<section class="h-gi"')                                             # the block without lu-1 is the panel of today
     assert "<img" not in xss and "&lt;img src=x" in xss
-    assert lv9["reasons"] == [] and gap.count("Weight 0</span>") == 1 and head in gap
+    assert lv9["reasons"] == [] and gap.count("Line vs usual") == 1 and gap.count("Weight 0</span>") == 1 and head in gap
     css = (ROOT / "web" / "upgrade-next-grade.css").read_text(encoding="utf-8")
     plus = (ROOT / "web" / "upgrade-hub-plus.css").read_text(encoding="utf-8")
     for cls in set(c for html in (inside, exp) for k in re.findall(r'class="([^"]+)"', html) for c in k.split()):

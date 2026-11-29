@@ -24,7 +24,7 @@ Shape (every key optional except v / sport):
   hold         {"reasons": [...], "rule": version tag of the hold}
   line_vs_usual lu-1 (line_usual.py): the offered line against the player's usual line and the dated pre-game facts that point
                 the way it moved - {"version", "headline", "line", "usual", "n", "gap", "dir", "basis", "weight": 0,
-                "reasons": [{"code", "text", "source", "as_of"}]}; only for a moved line; weight 0 (never a grade input)
+                "reasons": [{"code", "text", "source", "as_of"}] (absent when none)}; only for a moved line; weight 0
 
 The one piece of arithmetic: a perf-cm2 term's effect is the model's own addend for that term (cm2.FIT: coef x (feature - mean) /
 std on the log scale, shown as a percentage) from the features SAVED with the forecast - the same line of cm2.projection, never a
@@ -129,7 +129,8 @@ def line_vs_usual(b):
         seen.add(r["code"])
         reasons.append(item)
     out = {"version": str(b.get("version") or line_usual.VERSION), "headline": head.strip(), "line": b["line"], "usual": b["usual"],
-           "n": int(b["n"]), "gap": b["gap"], "dir": b["dir"], "weight": 0, "reasons": reasons[:4]}
+           "n": int(b["n"]), "gap": b["gap"], "dir": b["dir"], "weight": 0}
+    _put(out, "reasons", reasons[:4])          # no reason on file: no "reasons" key (the same shape _finish leaves on the block)
     basis = b.get("basis")
     if isinstance(basis, str) and basis.strip() and not HEDGE.search(basis):
         out["basis"] = basis.strip()
