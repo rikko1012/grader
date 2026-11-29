@@ -1164,18 +1164,38 @@ def _line_body(srv, book, rid):
     if os.environ.get("SCOUT_LINE_USUAL") == "1":
         luv = _line_usual(x, hist.get("line_history"))
         if luv:
-            doc["line_vs_usual"] = luv          # lu-1 (cs2_line_usual.py): line vs his usual + the pre-game change, weight 0
+            doc["line_vs_usual"] = luv          # lu-1 (cs2_line_usual.py): line vs usual + the pre-game change, weight 0
+            try:
+                import card_grade_inputs        # the card contract: the member-safe item only (or none)
+                card_grade_inputs.attach_line_vs_usual(doc)
+            except Exception:
+                doc.pop("line_vs_usual", None)
     return 200, doc
 
 
 def _line_usual(x, lh):
-    """lu-1: the background pass's block for this row and line (a dict lookup), its usual taken from the card's own "Avg closing
-    line" tile when the card shows one. No read of its own; None = no block (and never a failed /line)."""
+    """lu-1: the background pass's block for this row and line (a dict lookup), served only when it is the card's own "Avg
+    closing line" tile number (the pass computes it with the tile's code). No read of its own; None = no block."""
     try:
         import cs2_line_usual
         return cs2_line_usual.card_block(x, lh)
     except Exception:
         return None
+
+
+def line_usual_inputs(srv, x):
+    """lu-1 background pass (cs2_line_usual.refresh, never a member request): the "Avg closing line" tile's own inputs for this
+    board row - the card's cached HLTV year (peek: no HLTV read) and the closing rows under the card's shared key - or None when
+    the year is not cached (the pass then keeps its last answer)."""
+    full = _history(srv, x, full=True, peek=True)
+    if not isinstance(full, dict):
+        return None
+    rows = []
+    if full.get("ser") and full.get("mids"):
+        import closing_lines as cl
+        args = (cl.norm(_nick(x)), x.get("prop"), str(x.get("scope") or "12"), _book(x), line_type_of(x))
+        rows = srv.shared(("ws_closing",) + args, lambda: (200, cl.rows_for(*args)), ttl=cl.CACHE_TTL)[1] or []
+    return {"ser": full.get("ser") or [], "mids": full.get("mids") or [], "closing": rows}
 
 
 def _grade_inputs(x, rec, saved, card):
