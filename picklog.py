@@ -1715,7 +1715,7 @@ def scope_result(r, same_day_only=False):
     a BO3.gg-slug pick's canonical match (_canonical_hltv, the identity grading uses). Never a date window: an earlier
     meeting of the same teams (yesterday's upper-bracket final, this morning's opener) used to settle the pick."""
     import hltv
-    from scope import scope_total, MAP3_NOT_PLAYED
+    from scope import scope_total, MAP3_NOT_PLAYED, MAP3_NOT_IN_FORMAT
     day = (r["match_start"] or "")[:10]
     slug = str(_col(r, "match_slug") or "")
     own = int(slug[5:]) if slug.startswith("hltv-") and slug[5:].isdigit() else None
@@ -1765,7 +1765,7 @@ def scope_result(r, same_day_only=False):
                 cur.execute("SELECT format FROM scrape_queue WHERE matchid = %s", (next(iter(mids)),))
                 fmt = cur.fetchone()
                 import re
-                match = re.fullmatch(r"(?:bo|best\s*of\s*)([135])", str(fmt[0] if fmt else "").strip(), re.I)
+                match = re.fullmatch(r"(?:bo|best\s*of\s*)([1235])", str(fmt[0] if fmt else "").strip(), re.I)
                 best_of = int(match.group(1)) if match else None
     finally:
         con.close()
@@ -1802,7 +1802,7 @@ def scope_result(r, same_day_only=False):
         return {"status": "wait", "reason": "HLTV map scoreboard incomplete (captured before the map finished)"}
     maps = [{"number": x["number"], "kills": x["kills"], "headshots": x["headshots"], "won": x["won"]} for x in ms]
     total, used = scope_total(maps, sc, r["prop"], best_of=best_of)
-    if total is None and used == MAP3_NOT_PLAYED:
+    if total is None and used in (MAP3_NOT_PLAYED, MAP3_NOT_IN_FORMAT):
         return {"status": "void", "reason": used}      # Underdog voids Maps 1-3 when map 3 isn't played
     if total is None:
         if sc == "123" and not any(x["number"] == 3 for x in ms):
