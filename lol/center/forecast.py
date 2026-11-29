@@ -1068,6 +1068,10 @@ def settle_all(con):
     rows = con.execute("SELECT f.* FROM lol_forecasts f JOIN (SELECT platform, market_key, line, MAX(id) AS id FROM lol_forecasts "
                        "WHERE forecast_at < series_start GROUP BY platform, market_key, line) z ON z.id = f.id "
                        "JOIN c_series s ON s.sid = f.sid WHERE s.status = 'complete'").fetchall()
+    # the Underdog reschedule rule: each line's ORIGINAL posted start = the start time on its first archived event
+    posted = {k: st for k, st in con.execute(
+        "SELECT market_key, json_extract(data, '$.start_time') FROM market_events WHERE id IN "
+        "(SELECT MIN(id) FROM market_events WHERE platform = 'underdog' GROUP BY market_key)")}
     for f in rows:
         unit = f"{f['platform']}|{f['market_key']}|{f['line']}"
         if unit in done:
@@ -1076,7 +1080,8 @@ def settle_all(con):
         # the team check (link_mismatch, 2026-11-09): units settled from now on; a unit that already has another status
         # keeps its rule (the 17 old DNP rows change only through the owner-approved clean-up, fix_dnp_links)
         res = settle.record(con, unit, f["platform"], f["stat"], "maps_" + "_".join(f["scope"]), store.canonical_id(con, f["pid"]),
-                            f["sid"], f["line"], tid=f["tid"] if latest.get(unit, "link_mismatch") == "link_mismatch" else None)
+                            f["sid"], f["line"], tid=f["tid"] if latest.get(unit, "link_mismatch") == "link_mismatch" else None,
+                            original_start=posted.get(f["market_key"]) if f["platform"] == "underdog" else None)
         out[res["status"]] = out.get(res["status"], 0) + 1
     if full:
         store.set_meta(con, "settle_pass", key)
