@@ -5,9 +5,10 @@ The rules (moved = >= 1.0 and >= 10%, reason codes, member text) are the shared 
 CS2 inputs from stores Grader already writes. Weight 0: nothing here is read by a side, chance, letter, stake or settlement.
 
 ONE definition, computed ONCE (card, side store and admin list always agree)
-- refresh() runs on ONE background thread (start(), launched by server.board_forever). It never rebuilds a board: it reads the
-  shared graded-board copies only when they are fresh (rows_fn returns None otherwise and the pass waits), and its first pass
-  waits for the warm start to finish. A member request never runs it.
+- refresh() runs on ONE background thread (start(), launched by server.board_forever). It never rebuilds a board: it reads each
+  book's shared graded-board copy only while it is fresh (server.line_usual_rows; a book without a fresh copy keeps its last
+  entries, no fresh copy at all = the pass waits, polling every POLL_S), and its first pass waits for the warm start. A member
+  request never runs it.
 - usual line = the card's own "Avg closing line" tile, computed with the tile's own code on the tile's own inputs:
   workspace_linehist.closing_marks(his HLTV series, its match ids, closing_lines.rows_for(...), stale=closing_lines.is_stale)
   -> avg_l10 / n_l10. The series is the /line card's cached year (workspace_api._history peek: no HLTV read from this thread)
@@ -53,12 +54,13 @@ import line_usual as lu
 FLAG = "SCOUT_LINE_USUAL"
 VERSION = "lu-1-cs2"
 REFRESH_S = 180                # one pass at most this often (the card's line / tile converge within one pass)
-POLL_S = 3                     # waiting for a fresh shared board copy / the warm start
+POLL_S = 1                     # waiting for a fresh shared board copy / the warm start (a copy is fresh for BOARD_TTL = 5 s)
 FOLD_S = 600                   # the two bulk reads are refreshed at most this often
 WINDOW_D = 90                  # prior events read back this far
 CLOSING_MAX = 120000           # bounded bulk reads
 PICKS_MAX = 250000
-PICKS_BACK_D = 14              # the id-ordered read stops this long before the window (rows are logged before their match)
+PICKS_BACK_D = 14              # the id-ordered read stops after OLD_RUN rows in a row logged this long before the window
+OLD_RUN = 2000
 FORM_N = 5                     # last HLTV-settled matches compared with the usual line
 P_TEAM_DIFF = 0.10
 ADMIN_LATEST = 200
@@ -206,7 +208,7 @@ def _read_picks(now, con=None):
             return
         con = picklog._read_db()
     cut = now - WINDOW_D * 86400
-    stop = cut - PICKS_BACK_D * 86400
+    stop, old = cut - PICKS_BACK_D * 86400, 0
     try:   # streamed (a cursor, not fetchall): the pass holds the folded facts, never the raw rows
         cur = con.execute(
             "SELECT test, player_id, player, team, match_slug, match_start, prop, COALESCE(scope, '12'), COALESCE(book, 'underdog'), "
@@ -214,7 +216,8 @@ def _read_picks(now, con=None):
             "json_extract(factors, '$.p_team_market') FROM picks ORDER BY id DESC LIMIT ?", (PICKS_MAX,))
         for r in cur:
             lg = _ts(r[11])
-            if lg is not None and lg < stop:
+            old = old + 1 if lg is not None and lg < stop else 0
+            if old >= OLD_RUN:                        # a long run of old rows (one out-of-order row never cuts the read)
                 break
             if r[0] != 2:
                 continue
@@ -230,16 +233,18 @@ def _read_picks(now, con=None):
 
 
 class _Store:
-    """The two reads folded into what the board's rows need (kept for FOLD_S; a few small tuples per pick row)."""
+    """The two reads folded into what the board's rows need, for the players on the board when it was built (kept for FOLD_S:
+    a few small tuples per pick row of those players only)."""
 
-    def __init__(self, closing_rows, pick_rows, now):
+    def __init__(self, closing_rows, pick_rows, now, pids=None):
         self.now = now
+        self.pids = None if pids is None else frozenset(pids)
         self.ev = {}            # (pid, slug) -> (logged_t, p_team, team, logged ISO) of the newest row logged before start / so far
         self.outcome = {}       # (pid, prop, scope) -> {slug: (start_t, actual)}  HLTV-settled only
         self.pick_lines = {}    # (pid, prop, scope, book, lt) -> {slug: (logged_t, start_t, line)}
         for (pid, nick, team, slug, ms, prop, scope, book, lt, line, logged, actual, src, p_team) in pick_rows:
             pid, st, lg = _pid(pid), _ts(ms), _ts(logged)
-            if pid is None or not slug or st is None or lg is None:
+            if pid is None or not slug or st is None or lg is None or (self.pids is not None and pid not in self.pids):
                 continue
             pre = lg < st
             if (pre or st > now) and lg <= now:      # a fact counts only when logged before the match (tonight: logged so far)
@@ -260,11 +265,12 @@ class _Store:
                 self.slugs.setdefault(k, set()).update(s for s in (mslug, sslug) if s)
 
 
-def _fold(now, picks_con=None, closing_path=None):
-    """The folded bulk reads: rebuilt at most every FOLD_S (tests passing their own databases always rebuild)."""
+def _fold(now, picks_con=None, closing_path=None, pids=None):
+    """The folded bulk reads: rebuilt at most every FOLD_S, for the players on the board (tests passing their own databases always
+    rebuild). A player who joined the board since waits for the next build (no block without the facts)."""
     if picks_con is None and closing_path is None and _FOLD["store"] is not None and now - _FOLD["at"] < FOLD_S:
         return _FOLD["store"]
-    st = _Store(_read_closing(now, closing_path), _read_picks(now, picks_con), now)
+    st = _Store(_read_closing(now, closing_path), _read_picks(now, picks_con), now, pids)
     if picks_con is None and closing_path is None:
         _FOLD.update(at=now, store=st)
     return st
@@ -388,7 +394,8 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
     publishes the index only when that succeeded (card and store never part). Returns the pass stats. Never a grade input."""
     now = time.time() if now is None else now
     t0, c0 = time.perf_counter(), time.process_time()
-    store = _fold(now, picks_con, closing_path)
+    pids = {_pid(x.get("player_id")) for rows in (rows_by_book or {}).values() for x in rows or () if isinstance(x, dict)}
+    store = _fold(now, picks_con, closing_path, pids - {None})
     t_read = time.perf_counter() - t0
     with _LOCK:
         prev = _IDX["rows"]
@@ -399,10 +406,12 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
                 continue
             x = x if x.get("book") else dict(x, book=bk)
             try:
+                if store.pids is not None and _pid(x.get("player_id")) not in store.pids and x.get("player_id") is not None:
+                    raise LookupError("player not in this build of the bulk reads")
                 inp = hist_fn(x) if hist_fn else None
                 u, basis, prior = _prior_for(store, x, inp, now)
             except Exception:
-                continue
+                u, basis, prior = "unknown", None, None   # a failed read is not an answer: the last one stands
             k = (_book(x), str(x["id"]))
             if u == "unknown":                        # series not cached: the last answer for this line stands, nothing new
                 unknown += 1
@@ -414,6 +423,9 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
                 pre.append((x, u, basis, prior))
             elif lu.is_standard(_line_type(x)):
                 gone.append(x)                        # no usual line now: a row only if this line had one before
+    for k, e in prev.items():                         # a book with no fresh board copy at this pass: its entries stand
+        if k[0] not in (rows_by_book or {}):
+            carried[k] = e
     slate = {}
     for x, u, _, _ in pre:
         slate.setdefault((_event(x), _book(x)), {})[str(x["id"])] = (float(x["line"]) - u["usual"]) / max(abs(u["usual"]), 1.0)

@@ -3450,17 +3450,15 @@ def graded_board(book, max_age=5.0):
 
 
 def line_usual_rows(now=None):
-    """lu-1 (cs2_line_usual.start): the shared graded-board copies as they stand, or None when a copy is older than BOARD_TTL
-    (the pass then waits for the next one). Never builds a board (no graded_board call, no _GB_LOCKS)."""
+    """lu-1 (cs2_line_usual.start): each book's shared graded-board copy that is at most BOARD_TTL old (a book with an older copy
+    is left out: the pass keeps its last answer for it), or None when no copy is fresh (the pass waits). Never builds a board
+    (no graded_board call, no _GB_LOCKS)."""
     now = time.time() if now is None else now
     out = {}
     for bk_ in ("underdog", "prizepicks"):
         hit = _GB.get(bk_)
-        if hit is None:
-            continue
-        if now - hit[0] > BOARD_TTL:
-            return None
-        out[bk_] = list((hit[1] or {}).get("rows") or ())
+        if hit is not None and now - hit[0] <= BOARD_TTL:
+            out[bk_] = list((hit[1] or {}).get("rows") or ())
     return out or None
 
 

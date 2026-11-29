@@ -273,7 +273,7 @@ def test_pick_log_headline_is_neutral_and_names_its_sample(data):
     assert b["basis"] == "pick_log"
     assert b["headline"] == "Line 38.5 is 8 kills above usual 30.5 (avg of the last 3 lines before start)"
     assert not GENDERED.search(b["headline"]) and "closing" not in b["headline"]
-    assert card_grade_inputs.line_vs_usual(b)["basis"] == "pick_log"
+    assert card_grade_inputs.line_vs_usual(b)["basis"] in ("pick_log", "Board lines before start")   # core label once merged
     run(data, [board_row()], picks=[pick(f"p{i}", NOW - (i + 1) * DAY, 30.5) for i in range(3)], hist={"vargo": series(games(4))})
     assert side_rows(data)[-1][7] == "pick_log"                                   # stored with its basis
 
@@ -367,10 +367,24 @@ def test_board_rows_come_from_the_fresh_shared_copy_only(monkeypatch):
     t = time.time()
     server._GB["underdog"] = (t - server.BOARD_TTL - 1, {"rows": [{"id": 1}]})
     assert server.line_usual_rows(now=t) is None                                  # older than the board TTL: the pass waits
+    server._GB["prizepicks"] = (t - 1, {"rows": [{"id": 2}]})                       # copies stamped seconds apart: each judged alone
+    assert server.line_usual_rows(now=t) == {"prizepicks": [{"id": 2}]}
     server._GB["underdog"] = (t, {"rows": [{"id": 1}]})
-    server._GB["prizepicks"] = (t, {"rows": [{"id": 2}]})
     assert server.line_usual_rows(now=t) == {"underdog": [{"id": 1}], "prizepicks": [{"id": 2}]}
     assert calls[0] == 0                                                          # never a board rebuild
+
+
+def test_a_book_without_a_fresh_copy_or_a_failed_read_keeps_its_entries(data):
+    pp = board_row(rid="p1", book="prizepicks")
+    run(data, [board_row(), pp], closing=_closing4())
+    before_u, before_p = block(board_row()), block(pp)
+    con = picks_db(data, [])
+    try:
+        st = clu.refresh({"underdog": [board_row()]}, now=NOW, picks_con=con, closing_path=data / "closing_lines.db",
+                         hist_fn=lambda x: (_ for _ in ()).throw(RuntimeError("cache")))
+    finally:
+        con.close()
+    assert block(pp) == before_p and block(board_row()) == before_u and st["side_written"] == 0
 
 
 def test_thread_waits_for_the_warm_start_and_a_fresh_copy(data, monkeypatch):
