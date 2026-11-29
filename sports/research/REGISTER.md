@@ -932,3 +932,18 @@ such as "South 13 mph"; test folds kept postseason games); both fixed before the
 - Correction to the A14 preamble: the sm-2 L2 local score had 0 of 97 outdoor pass_yds rows with a real wind value
   (all on the missing indicator; nflverse schedule wind is absent for played 2026 games), so that L2 fail says nothing
   about wind either way.
+
+## A11 3 procedural amendment (2026-11-29, lr-1): the forward job runs the one-time score itself
+A11 3 said each sn-1 score "runs once, through the CLI, when its threshold is reached". Nothing ran it, so the book parts stayed unscored. At 2026-11-29 the forward job showed rec at 998 props / 47 games and rec_yds at 2,847 / 47, both past the 150 / 30 threshold, while the box part was at 47 of 48 games.
+
+From this amendment:
+- After a run is stamped and published, the forward job calls the same `sn1.heldout()` when a part is due (`fwd.sn1_autoscore`).
+- It runs at most once per 20 h and never raises. `SPORTS_SN1_AUTO_HELDOUT=0` restores counts only.
+
+Unchanged:
+- the scoring functions;
+- the thresholds;
+- the rule that each part is scored once and never re-scored;
+- the decision rule (A11 6, owner decides any switch).
+
+The book parts are scored late, so they use every recorded prop up to the run that scores them rather than the first 150. This is disclosed here, before any score exists.

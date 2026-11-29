@@ -499,7 +499,7 @@ def run(leagues=None, forecast_at=None, log=print):
                 out["nflv2_h2"] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
             try:                                        # sn-1 held-out (REGISTER A11 3): counts only, no interim look
                 from . import sn1
-                out["sn1_heldout"] = sn1_status(hcon)
+                out["sn1_heldout"] = sn1.progress(hcon) if sn1.load() is not None else {"state": "no sn-1 artifact"}
             except Exception as e:                      # noqa: BLE001 - never blocks sm-1
                 out["sn1_heldout"] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
     finally:
@@ -514,21 +514,46 @@ def run(leagues=None, forecast_at=None, log=print):
     pipeline._atomic_write(run_record_path(), _summary(out))
     pipeline.publish_run(_summary(out))
     _stamp_run(leagues, started, True)                  # fo-1: this run got to the end
+    if "nfl" in leagues:                                # lr-1: after the run is published; bounded, never raises
+        out["sn1_auto"] = sn1_autoscore(out.get("sn1_heldout"))
     return out
 
 
-def sn1_status(hcon):
-    """sn-1 held-out counts; lr-1: when a registered one-time part is due, score it here (was a manual CLI only).
-    Shadow only: writes heldout_sn1.json and its decision; no switch, grade or stake changes. SPORTS_SN1_AUTO_HELDOUT=0
-    returns to counts only."""
+SN1_ATTEMPT_EVERY_S = 20 * 3600
+
+
+def sn1_attempt_path():
+    return config.DATA_DIR / "model" / "sn1_auto_attempt.json"
+
+
+def sn1_autoscore(prog, now=None, opener=None):
+    """lr-1 (REGISTER A11 3 amendment 2026-11-29): run the registered one-time sn-1 score from the forward job once a
+    part is due (was a manual CLI only). Runs after this run is stamped and published, at most once per 20 h, never
+    raises. Shadow only: writes heldout_sn1.json and its decision; no switch, grade or stake changes.
+    SPORTS_SN1_AUTO_HELDOUT=0 turns it off (counts only, as before)."""
     from . import sn1
-    if sn1.load() is None:
-        return {"state": "no sn-1 artifact"}
-    prog = sn1.progress(hcon)
-    if os.environ.get("SPORTS_SN1_AUTO_HELDOUT", "1") == "1" and sn1.heldout_due(prog):
-        res = sn1.heldout(hcon)
-        prog["auto_scored"] = {"decision": res.get("decision"), "parts": sorted(k for k in res if k != "decision")}
-    return prog
+    if os.environ.get("SPORTS_SN1_AUTO_HELDOUT", "1") != "1":
+        return {"state": "off"}
+    try:
+        if sn1.load() is None or not sn1.heldout_due(prog):
+            return {"state": "not due"}
+        ap = sn1_attempt_path()
+        last = json.loads(ap.read_text(encoding="utf-8")) if ap.exists() else {}
+        t = time.time() if now is None else now
+        if t - float(last.get("at_epoch", 0)) < SN1_ATTEMPT_EVERY_S:
+            return {"state": "waiting (attempted within 20 h)", "last": last}
+        ap.parent.mkdir(parents=True, exist_ok=True)
+        ap.write_text(json.dumps({"at_epoch": t}), encoding="utf-8")          # recorded BEFORE scoring: a kill waits 20 h
+        hcon = (opener or open_history)()
+        try:
+            res = sn1.heldout(hcon)
+        finally:
+            hcon.close()
+        rec = {"at_epoch": t, "decision": res.get("decision"), "parts": sorted(k for k in res if k != "decision")}
+        ap.write_text(json.dumps(rec), encoding="utf-8")
+        return {"state": "scored", **rec}
+    except Exception as e:                              # noqa: BLE001 - never blocks the forward job
+        return {"state": "error", "error": f"{type(e).__name__}: {str(e)[:160]}"}
 
 
 def _summary(out):

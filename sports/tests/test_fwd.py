@@ -300,17 +300,25 @@ def test_refresh_failure_never_blocks_the_forecast(fworld, monkeypatch):
     assert fwd.refresh_nba(AT) == {"state": "off"}
 
 
-def test_sn1_heldout_runs_itself_once_due_and_switch_returns_counts_only(monkeypatch):
-    """lr-1: the registered one-time sn-1 score runs from the forward job when due (no manual CLI needed)."""
+def test_sn1_autoscore_runs_once_due_rate_limited_and_never_raises(monkeypatch, tmp_path):
+    """lr-1: the registered one-time sn-1 score runs from the forward job when due (no manual CLI), at most once per
+    20 h (recorded before scoring, so a killed attempt cannot repeat every run), and never raises."""
     from sports.model import sn1
-    calls = []
+    monkeypatch.setattr(fwd, "sn1_attempt_path", lambda: tmp_path / "a.json")
+    calls, closed = [], []
+    class H:
+        def close(self): closed.append(1)
     monkeypatch.setattr(sn1, "load", lambda *a, **k: {"ok": 1})
-    monkeypatch.setattr(sn1, "progress", lambda h: {"first_recorded": "x", "games": 48, "box_due": True, "book": {}})
+    monkeypatch.setattr(sn1, "heldout_due", lambda prog: bool(prog.get("box_due")))
     monkeypatch.setattr(sn1, "heldout", lambda h: calls.append(1) or {"decision": {"rec": "waiting"}, "box": {}})
-    out = fwd.sn1_status(None)
-    assert calls == [1] and out["auto_scored"]["decision"] == {"rec": "waiting"}
+    due = {"box_due": True}
+    assert fwd.sn1_autoscore({"box_due": False}, now=0, opener=H)["state"] == "not due" and calls == []
+    out = fwd.sn1_autoscore(due, now=1e6, opener=H)
+    assert out["state"] == "scored" and calls == [1] and closed == [1] and out["decision"] == {"rec": "waiting"}
+    assert fwd.sn1_autoscore(due, now=1e6 + 3600, opener=H)["state"].startswith("waiting") and calls == [1]
+    assert fwd.sn1_autoscore(due, now=1e6 + 21 * 3600, opener=H)["state"] == "scored" and calls == [1, 1]
+    monkeypatch.setattr(sn1, "heldout", lambda h: (_ for _ in ()).throw(MemoryError("x")))
+    assert fwd.sn1_autoscore(due, now=1e6 + 50 * 3600, opener=H)["state"] == "error" and len(closed) == 3
+    assert fwd.sn1_autoscore(due, now=1e6 + 51 * 3600, opener=H)["state"].startswith("waiting")   # no retry storm
     monkeypatch.setenv("SPORTS_SN1_AUTO_HELDOUT", "0")
-    out = fwd.sn1_status(None)
-    assert calls == [1] and "auto_scored" not in out
-    monkeypatch.setattr(sn1, "load", lambda *a, **k: None)
-    assert fwd.sn1_status(None) == {"state": "no sn-1 artifact"}
+    assert fwd.sn1_autoscore(due, now=1e9, opener=H) == {"state": "off"}
