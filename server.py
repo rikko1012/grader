@@ -2804,7 +2804,7 @@ def lol_center_admin(path, q):
                                                          "started_at": LOL_SUP["started_at"], "last_exit": LOL_SUP["last_exit"],
                                                          "disabled": LOL_SUP["disabled"]}, "status": read("status.json")}
     if path in ("/admin/lol/coverage.json", "/admin/lol/quarantine.json", "/admin/lol/links.json", "/admin/lol/board.json",
-                "/admin/lol/learning.json", "/admin/lol/slips.json"):
+                "/admin/lol/learning.json", "/admin/lol/slips.json", "/admin/lol/line_usual.json"):
         return read(path.rsplit("/", 1)[1]) or {"note": "not written yet"}
     if path == "/admin/lol/query.json":
         return lol_admin_query(q.get("db") or "center", q.get("sql") or "")
@@ -6926,7 +6926,9 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               "SCOUT_MARKET_EDGE",
               # owner 2026-11-07 ("it should clearly state line movement and closing line"): settled rows say when the line was
               # bumped - opening -> closing and the result at each (wording only; needs SCOUT_CLOSING_LINES)
-              "SCOUT_LINE_MOVE_NOTES")
+              "SCOUT_LINE_MOVE_NOTES",
+              # lu-1 owner 2026-11-29 ("if a line is higher than usual there must be a reason"): line vs usual, display only
+              "SCOUT_LINE_USUAL")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is

@@ -465,14 +465,41 @@ def _publish(sport, budget_s=20, results_at=None):
     doc = document(sport, players, {k: unique.get(k, {}).get('start') or member_starts.get(k, '') for k in players}, events,
                    results_at or history.results_at(sport), priority=member_keys)
     players = doc['players']
+    lu_stats = _line_usual(sport, board['offers'], players, doc)
     history.atomic_json(boards.root(sport) / 'research.json', doc)
     history.atomic_json(carry_path, {k: v for k, v in new_sigs.items() if k in players})
     out = {'offers': len(board['offers']), 'markets': len(players),
            'with_history': sum(bool(x['games']) for x in players.values()), 'at': doc['at']}
+    if lu_stats is not None:
+        out['line_usual'] = lu_stats
     if researched > len(players):
         # sg-fair: entries left out to keep research.json under its read limit (component entries go first) - ops sees it
         out['dropped_by_size'] = researched - len(players)
     return out
+
+
+def _line_usual(sport, offers, players, doc):
+    """lu-1 (sports/expansion_line_usual.py): closing lines + the "line vs usual" block of every standard offer, in its own
+    capped post-pass (carried entries included: the block is rebuilt every run, never carried). doc['line_usual'] only when
+    there are blocks and the file stays under saved()'s read limit. SCOUT_LINE_USUAL=0: nothing read or written (None)."""
+    from . import expansion_line_usual as xlu
+    if not xlu.on():
+        return None
+    try:
+        contexts = {}
+        if sport == 'tennis':
+            from .expansion_tennis import load_contexts
+            contexts = load_contexts(boards.root(sport))
+        blocks, stats = xlu.annotate(sport, offers, players, key, boards.root(sport), contexts)
+        if blocks:
+            room = READ_LIMIT - 1000 - len(json.dumps(doc, separators=(',', ':'))) - len('"line_usual":{},')
+            fitted = xlu.fit_blocks(blocks, min(xlu.BLOCK_BYTES, room))     # never pushes players or events out
+            if fitted:
+                doc['line_usual'] = fitted
+            stats['published'] = len(fitted)
+        return stats
+    except Exception as e:            # noqa: BLE001 - lu-1 never blocks the research file
+        return {'error': f'{type(e).__name__}: {str(e)[:120]}'}
 
 
 def attach(sport, data):
@@ -482,6 +509,9 @@ def attach(sport, data):
     research = {k: v for k, v in players.items() if k in relevant}
     from .expansion_forecasts import attach as attach_forecasts
     out = {**data, 'research': research, 'research_at': doc.get('at'), 'results_at': doc.get('results_at')}
+    blocks = doc.get('line_usual') or {}
+    if blocks:                                        # lu-1: absent when empty (flag off): the research=1 bytes stay as before
+        out['research_line_usual'] = {k: v for k, v in blocks.items() if k in relevant}
     events = doc.get('events') or {}
     if events:                                        # absent when empty: the research=1 bytes stay as before
         ids = {(v.get('identity') or {}).get('event_id') for v in research.values()}
