@@ -70,23 +70,30 @@ def test_line_doc_end_to_end_on_a_real_board_row(monkeypatch):
         return read
     monkeypatch.setattr(ws, "_player", files(True))
     st, card = ws.line_doc(object(), "nba", x["p"], "r1")
-    item = card["line_vs_usual"]
+    item = _lvu(card)
     assert st == 200 and item["headline"].startswith("Line 20.5 is 5 above")
     assert "usual 15.5 (avg closing line, last 4)" in item["headline"]
     # the card contract: card_grade_inputs.attach_line_vs_usual ran - the member-safe item (weight 0, no internal fields)
     import card_grade_inputs
     assert item == card_grade_inputs.line_vs_usual(ws.line_vs_usual(x, _player([ent])))
     assert item["weight"] == 0 and "explained" not in item and all("used" not in r for r in item["reasons"])
-    if isinstance(card.get("grade_inputs"), dict):
-        assert card["grade_inputs"]["line_vs_usual"] == item
     assert calls == ["/api/sports/history", "/api/sports/player"]
     monkeypatch.setattr(ws, "_player", files(False))
     st, plain = ws.line_doc(object(), "nba", x["p"], "r1")
     assert "line_vs_usual" not in plain and "line_vs_usual" not in (plain.get("grade_inputs") or {})
-    card.pop("line_vs_usual")
+    card.pop("line_vs_usual", None)
     if isinstance(card.get("grade_inputs"), dict):
         card["grade_inputs"].pop("line_vs_usual", None)
     assert card == plain
+
+
+def _lvu(card):
+    """The card contract keeps ONE member-safe copy: in grade_inputs when the doc has that block, else at the top level."""
+    gi = card.get("grade_inputs") if isinstance(card.get("grade_inputs"), dict) else None
+    if gi is not None:
+        assert "line_vs_usual" not in card
+        return gi["line_vs_usual"]
+    return card["line_vs_usual"]
 
 
 def _card_with(monkeypatch, b):
@@ -107,7 +114,7 @@ def test_line_doc_runs_the_card_guard_on_unregistered_or_wrong_way_reasons(monke
     bad = dict(BLOCK, usual=15.5, gap=5.0, reasons=[
         {"code": "made_up", "text": "Something", "source": "x"},
         {"code": "form_down", "text": "Averaged 10 over the last 5 games", "source": "box scores"}])
-    item = _card_with(monkeypatch, bad)["line_vs_usual"]
+    item = _lvu(_card_with(monkeypatch, bad))
     assert item["dir"] == "above" and "reasons" not in item and item["weight"] == 0
 
 

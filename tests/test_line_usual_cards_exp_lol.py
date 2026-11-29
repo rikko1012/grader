@@ -22,6 +22,15 @@ def test_vendored_cores_are_byte_identical():
     assert (ROOT / "lol" / "line_usual.py").read_bytes() == core
 
 
+def _lvu(doc):
+    """The card contract keeps ONE member-safe copy: grade_inputs when the doc has that block, else the doc; None when absent."""
+    gi = doc.get("grade_inputs") if isinstance(doc.get("grade_inputs"), dict) else None
+    if gi is not None:
+        assert "line_vs_usual" not in doc
+        return gi.get("line_vs_usual")
+    return doc.get("line_vs_usual")
+
+
 def _card(env):
     import server
     server._LOL_MEMBER.update(mtime=None, body=None)
@@ -37,22 +46,23 @@ def _card(env):
 
 def test_lol_card_carries_the_block_and_the_board_body_does_not(env, monkeypatch):
     base_board, base_doc = _card(env)
-    assert "line_vs_usual" not in base_doc
+    assert _lvu(base_doc) is None
     env.lol.rows[3]["line_vs_usual"] = BLOCK
     env.lol.write()
     board, doc = _card(env)
-    assert doc["line_vs_usual"] == BLOCK
+    import card_grade_inputs
+    assert _lvu(doc) == card_grade_inputs.line_vs_usual(BLOCK) is not None
     strip = lambda b: [{k: v for k, v in r.items()} for r in b["records"]]
     assert "line_vs_usual" not in json.dumps(board) and strip(board) == strip(base_board)
     # a line that moved since the worker's cycle gets no block
     env.lol.rows[3]["line_vs_usual"] = dict(BLOCK, line=11.5)
     env.lol.write()
-    assert "line_vs_usual" not in _card(env)[1]
+    assert _lvu(_card(env)[1]) is None
     # flag off: the card is as before
     env.lol.rows[3]["line_vs_usual"] = BLOCK
     env.lol.write()
     monkeypatch.setenv("SCOUT_LINE_USUAL", "0")
-    assert "line_vs_usual" not in _card(env)[1]
+    assert _lvu(_card(env)[1]) is None
 
 
 def test_expansion_card_carries_the_block_for_the_same_standard_line(monkeypatch):
@@ -76,7 +86,8 @@ def test_expansion_card_carries_the_block_for_the_same_standard_line(monkeypatch
     assert "line_vs_usual" not in card0
     doc["research_line_usual"] = {k: blk}
     body1, card1 = card()
-    assert card1["line_vs_usual"] == blk and body1 == body0
+    import card_grade_inputs
+    assert card1["line_vs_usual"] == card_grade_inputs.line_vs_usual(blk) and body1 == body0
     doc["research_line_usual"] = {k: dict(blk, line=o["line"] + 1)}          # computed at another line: none
     assert "line_vs_usual" not in card()[1]
     doc["research_line_usual"] = {k: blk}
