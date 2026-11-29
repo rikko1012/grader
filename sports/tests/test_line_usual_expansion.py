@@ -64,7 +64,9 @@ def test_usual_line_reasons_side_store_and_insert_on_change(tmp_path):
     texts = [r['text'] for r in b['reasons']] + [b['headline']]
     assert 'Opponent ranked 180 (2026-11-24) vs a median rank of 50 for the opponents behind the usual' in texts
     assert 'Last 5 matches average 8.2 (2026-11-16 to 2026-11-20) vs the usual line 5.83' in texts
-    assert b['headline'] == 'Line 9.5 is 3.67 above the usual 5.83 (avg closing line, last 3)'
+    assert b['headline'] == 'Line 9.5 is 3.67 above usual 5.83 (avg closing line, last 3)'
+    assert 'Best of 5 sets for this match; the last 3 usual-line matches were best of 3' in texts
+    assert not any(re.search(r'(his|her|tonight)', t) for t in texts)
     assert not any(X.HEDGE.search(t) for t in texts)
     assert st['moved'] == 1 and st['explained'] == 1 and st['side_written'] == 1
     # the same pass again: no new closing, no duplicate side row
@@ -217,3 +219,134 @@ def test_side_rows_are_append_only(tmp_path):
     with pytest.raises(sqlite3.DatabaseError):
         con.execute("UPDATE side SET explained = 1")
     con.close()
+
+
+# ------------------------------------------------------------------------------------------------ lu-1 review fixes (lufix)
+
+def _prior_rows(bos):
+    return [{'event': f'e{i}', 'start': f'2026-11-0{i + 1}T12:00:00Z', 'line': 5.5, 'seen': f'2026-11-0{i + 1}T10:00:00Z',
+             'ctx': ({'bo': b} if b else {})} for i, b in enumerate(bos)]
+
+
+def _format_codes(bos, now_bo=5):
+    rows = _prior_rows(bos)
+    o = {'scope': 'full_game', 'stat': 'aces', 'start': '2026-11-25T12:00:00Z'}
+    fs = X.facts('tennis', o, {}, {'bo': now_bo}, rows, {'usual': 5.5, 'n': len(rows)}, 'above')
+    return [f for f in fs if f['code'].startswith('format')]
+
+
+def test_tennis_format_reason_only_when_every_usual_line_match_shares_one_known_format():
+    assert _format_codes((3, 3, 5)) == []                          # mixed: no median / mode, no reason
+    assert _format_codes((3, 3, 5, 5)) == []                       # (the old median printed "best-of-4")
+    assert _format_codes((3, 3, 3, None)) == []                    # one unknown format: no reason
+    assert _format_codes((5, 5, 5)) == []                          # same format as this match
+    f = _format_codes((3, 3, 3, 3))
+    assert [x['code'] for x in f] == ['format_longer']
+    assert f[0]['text'] == 'Best of 5 sets for this match; the last 4 usual-line matches were best of 3'
+    f = _format_codes((5, 5, 5), now_bo=3)
+    assert f[0]['code'] == 'format_shorter' and f[0]['text'] == 'Best of 3 sets for this match; the last 3 usual-line matches were best of 5'
+
+
+def _side(tmp_path):
+    import sqlite3
+    con = sqlite3.connect(tmp_path / X.DB_NAME)
+    rows = con.execute("SELECT dir, explained, codes, start, line FROM side ORDER BY id").fetchall()
+    con.close()
+    return rows
+
+
+def test_side_store_a_b_a_writes_three_rows_and_the_latest_is_what_the_card_shows(tmp_path):
+    history(tmp_path)
+    o = offer('now', '2026-11-25T12:00:00Z', 9.5)
+    bare = {rkey(o): entry('atp:now', [], context={'best_of': 3})}
+    form = {rkey(o): entry('atp:now', GAMES, context={'best_of': 3})}
+    run(tmp_path, [o], bare, '2026-11-24T09:00:00Z')                 # A: unexplained
+    run(tmp_path, [o], form, '2026-11-24T09:10:00Z')                 # B: form_up
+    blocks, st = run(tmp_path, [o], bare, '2026-11-24T09:20:00Z')    # A again: a third row (INSERT OR IGNORE dropped it)
+    assert st['side_written'] == 1 and blocks[rkey(o)]['explained'] is False
+    rows = _side(tmp_path)
+    assert [(d, x, c) for d, x, c, _, _ in rows] == [('above', 0, ''), ('above', 1, 'form_up,rest_change'), ('above', 0, '')]
+    assert all(r[3] == '2026-11-25T12:00:00Z' for r in rows)           # every row carries the event start
+    s = X.summary(tmp_path, 'tennis')
+    assert s['moved'] == 1 and s['unexplained'] == 1 and s['latest_unexplained'][0]['event'] == 'atp:now'
+    _, st = run(tmp_path, [o], bare, '2026-11-24T09:30:00Z')         # unchanged: no row
+    assert st['side_written'] == 0 and len(_side(tmp_path)) == 3
+
+
+def test_side_store_a_line_that_stops_being_moved_gets_a_row(tmp_path):
+    history(tmp_path)
+    o = offer('now', '2026-11-25T12:00:00Z', 9.5)
+    p = {rkey(o): entry('atp:now', [], context={'best_of': 3})}
+    run(tmp_path, [o], p, '2026-11-24T09:00:00Z')                    # moved (usual 5.83)
+    con = X.connect(tmp_path)                                        # seven more earlier events closed at 10.5: usual 9.1, not moved
+    for i in range(11, 18):
+        con.execute("INSERT INTO closings (platform, player, stat, scope, event, start, line, seen, ctx) VALUES (?,?,?,?,?,?,?,?,?)",
+                    ('prizepicks', PID, 'aces', 'full_game', f'atp:x{i}', f'2026-11-{i}T12:00:00Z', 10.5, f'2026-11-{i}T10:00:00Z', '{}'))
+    con.commit()
+    con.close()
+    blocks, st = run(tmp_path, [o], p, '2026-11-24T09:10:00Z')
+    assert blocks[rkey(o)]['dir'] is None and st['side_written'] == 1
+    assert [r[0] for r in _side(tmp_path)] == ['above', None]
+    s = X.summary(tmp_path, 'tennis')
+    assert s['moved'] == 0 and s['unexplained'] == 0
+
+
+def test_old_side_table_with_the_unique_index_is_migrated(tmp_path):
+    import sqlite3
+    con = sqlite3.connect(tmp_path / X.DB_NAME)
+    con.execute("CREATE TABLE side (id INTEGER PRIMARY KEY, version TEXT, sport TEXT NOT NULL, key TEXT NOT NULL, event TEXT NOT NULL, "
+                "line REAL, usual REAL, n INTEGER, gap REAL, dir TEXT, explained INTEGER, codes TEXT, at TEXT NOT NULL)")
+    con.execute("CREATE UNIQUE INDEX side_once ON side (sport, key, event, line, IFNULL(dir, ''), IFNULL(codes, ''))")
+    con.commit()
+    con.close()
+    con = X.connect(tmp_path)
+    assert 'start' in {r[1] for r in con.execute("PRAGMA table_info(side)")}
+    assert 'side_once' not in {r[1] for r in con.execute("PRAGMA index_list(side)")}
+    con.close()
+
+
+def test_no_tonight_and_no_gendered_words_in_any_member_text():
+    src = (Path(__file__).resolve().parents[1] / 'expansion_line_usual.py').read_text(encoding='utf-8')
+    texts = re.findall(r'"text": f?"([^"]*)"', src) + re.findall(r'text = \(?f"([^"]*)"', src) + re.findall(r'return f"(Line [^"]*)"', src)
+    assert len(texts) >= 4 and not any(re.search(r'\b(tonight|his|her)\b', t) for t in texts)
+
+
+SOCCER_PID = 'epl:player:fotmob:1'
+
+
+def soccer_offer(event, start, line, observed, variant='standard', player='soccer:pp:3'):
+    return {'sport': 'soccer', 'platform': 'prizepicks', 'event_id': f'soccer:pp:{event}', 'player_id': player,
+            'stat': 'shots', 'scope': 'full_game', 'line': line, 'variant': variant, 'start': start, 'observed_at': observed}
+
+
+def soccer_entry(event, games=(), pid=SOCCER_PID):
+    return {'identity': {'competition': 'epl', 'event_id': event, 'player_id': pid}, 'games': list(games)}
+
+
+def test_soccer_block_publish_and_attach_serve_moved_current_lines_only(tmp_path, monkeypatch):
+    for who, pid, lines in (('soccer:pp:3', SOCCER_PID, (2.5, 2.5, 3.5)), ('soccer:pp:4', 'epl:player:fotmob:2', (2.5, 2.5, 2.5))):
+        for i, ln in enumerate(lines, 1):                              # three earlier closings each
+            o = soccer_offer(f'm{i}', f'2026-11-0{2 * i}T15:00:00Z', ln, f'2026-11-0{2 * i}T10:00:00Z', player=who)
+            X.annotate('soccer', [o], {research.key(o): soccer_entry(f'epl:m{i}', pid=pid)}, research.key, tmp_path,
+                       now=f'2026-11-0{2 * i}T11:00:00Z')
+    games = [{'event_id': f'g{i}', 'date': f'2026-11-{20 - i:02d}T15:00:00Z', 'value': v} for i, v in enumerate((5, 4, 5, 4, 5))]
+    moved = soccer_offer('now', '2026-11-25T15:00:00Z', 4.5, '2026-11-24T08:00:00Z')
+    demon = soccer_offer('now', '2026-11-25T15:00:00Z', 6.5, '2026-11-24T08:00:00Z', variant='demon')
+    flat = soccer_offer('now2', '2026-11-25T18:00:00Z', 2.5, '2026-11-24T08:00:00Z', player='soccer:pp:4')
+    players = {research.key(moved): soccer_entry('epl:now', games),
+               research.key(flat): soccer_entry('epl:now2', pid='epl:player:fotmob:2')}
+    monkeypatch.setattr(boards, 'root', lambda sport: tmp_path)
+    monkeypatch.setattr(X, 'annotate', functools.partial(X.annotate, now='2026-11-24T09:00:00Z'))
+    doc = {'players': players}
+    st = research._line_usual('soccer', [moved, demon, flat], players, doc)
+    b = doc['line_usual'][research.key(moved)]
+    assert st['moved'] == 1 and st['published'] == 1 and st['with_usual'] == 2
+    assert research.key(flat) not in doc['line_usual']                  # unmoved: never published
+    assert b['usual'] == 2.83 and b['dir'] == 'above' and [r['code'] for r in b['reasons']] == ['form_up']
+    assert b['headline'] == 'Line 4.5 is 1.67 above usual 2.83 (avg closing line, last 3)'
+    assert b['reasons'][0]['text'] == 'Last 5 games average 4.6 (2026-11-16 to 2026-11-20) vs the usual line 2.83'
+    monkeypatch.setattr(research, 'saved', lambda sport: {'players': players, 'line_usual': doc['line_usual']})
+    served = research.attach('soccer', {'offers': [moved, demon, flat]})
+    assert served['research_line_usual'] == {research.key(moved): b}
+    # the board line moved since the pass (the demon shares the key): nothing is served for the old line
+    assert 'research_line_usual' not in research.attach('soccer', {'offers': [dict(moved, line=5.5), demon]})

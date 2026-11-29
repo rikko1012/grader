@@ -11,10 +11,15 @@ calls twice). Nothing here moves a side, chance, letter, stake, units, settlemen
   promo / flash lines never) read from the append-only market_events archive by an id cursor (bounded chunk per cycle, the
   archive since 2026-10-17 included). Identity is resolved when read: the market's final matched link (market_links, the
   canonical pid), the event is that link's series (sid), and the closing is the market's last line seen before the
-  series start. A relinked market therefore counts once, under the series it was finally linked to (lnk-1).
+  series start (the EARLIER of scheduled_utc and first_game_utc). A relinked market therefore counts once, under the series it
+  was finally linked to (lnk-1). Nullified / forfeited series (c_series.nullified / ff) never count toward the usual line.
 - facts of a past series come only from that series' own pre-start saved forecast record (best_of, role, team, opponent
-  factor, team_win); tonight's from the line's latest saved forecast - never recomputed with today's data.
-- side: append-only research / admin rows (line_usual.side_row columns), one per sport+key+event+line+dir+codes.
+  factor, team_win); this match's from the line's latest saved forecast - never recomputed with today's data.
+- side: append-only research / admin rows (line_usual.side_row columns + the series start). A row is inserted when no row exists
+  yet for (sport, key, event, line) or when the LATEST row of that (sport, key, event, line) differs in any of dir, codes, usual,
+  n, gap, explained (A -> B -> A writes three rows; a line that stops being moved gets a row with dir NULL), so the latest row
+  always equals what the card shows now. Never updated or deleted; summaries read the latest row per (sport, key, event, line).
+  Only lines whose series has not started get a block or a row.
 
 SCOUT_LINE_USUAL=0 switches it off (read every cycle): nothing is read or written and board.json is byte-identical.
 """
@@ -47,6 +52,8 @@ OPP_REL = 0.10              # opponent factor at least 10% from those series' me
 # kills by role (more kills higher): a move toward a carry role is a role_up for kills; assists: support / jungle highest
 ROLE_RANK = {"kills": {"bot": 4, "mid": 4, "top": 3, "jungle": 3, "support": 1},
              "assists": {"support": 4, "jungle": 3, "mid": 2, "top": 1, "bot": 2}}
+# team_changed is NOT emitted: a team change carries no direction of its own in the saved records, and copying the line's
+# direction would mark every move of a moved player as explained (an invented reason).
 HEDGE = re.compile(r"\b(unconfirmed|may|likely|pending|unknown|questionable|doubtful|probable|day[-_ ]to[-_ ]day|uncertain|"
                    r"not validated|no bet|not available|yet)\b", re.I)     # card_grade_inputs.HEDGE (a test pins the two equal)
 LAST = {"blocks": {}, "at": None}   # this worker's last cycle: {"platform|market_key": block} for board.json rows
@@ -57,8 +64,8 @@ CREATE TABLE IF NOT EXISTS closings (id INTEGER PRIMARY KEY, platform TEXT NOT N
 CREATE INDEX IF NOT EXISTS closings_market ON closings (platform, market_key, id);
 CREATE INDEX IF NOT EXISTS closings_seen ON closings (seen);
 CREATE TABLE IF NOT EXISTS side (id INTEGER PRIMARY KEY, version TEXT, sport TEXT NOT NULL, key TEXT NOT NULL, event TEXT NOT NULL,
-    line REAL, usual REAL, n INTEGER, gap REAL, dir TEXT, explained INTEGER, codes TEXT, at TEXT NOT NULL);
-CREATE UNIQUE INDEX IF NOT EXISTS side_once ON side (sport, key, event, line, IFNULL(dir, ''), IFNULL(codes, ''));
+    line REAL, usual REAL, n INTEGER, gap REAL, dir TEXT, explained INTEGER, codes TEXT, at TEXT NOT NULL, start TEXT);
+DROP INDEX IF EXISTS side_once;
 CREATE INDEX IF NOT EXISTS side_at ON side (sport, at);
 CREATE TRIGGER IF NOT EXISTS side_no_update BEFORE UPDATE ON side BEGIN SELECT RAISE(ABORT, 'side is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS side_no_delete BEFORE DELETE ON side BEGIN SELECT RAISE(ABORT, 'side is append-only'); END;
@@ -80,7 +87,64 @@ def connect(path=None):
     con = sqlite3.connect(str(p), timeout=30)
     con.execute("PRAGMA journal_mode=WAL")
     con.executescript(SCHEMA)
+    side_migrate(con)
     return con
+
+
+SIDE_CMP = ("dir", "codes", "usual", "n", "gap", "explained")
+
+
+def side_migrate(con):
+    """An older side table (first lu-1 build): add the start column (old rows keep NULL - no UPDATE) and the lookup index."""
+    if "start" not in {r[1] for r in con.execute("PRAGMA table_info(side)")}:
+        con.execute("ALTER TABLE side ADD COLUMN start TEXT")
+    con.execute("CREATE INDEX IF NOT EXISTS side_key ON side (sport, key, event, line, id)")
+    con.commit()
+
+
+def _state(vals):
+    """(dir, codes, usual, n, gap, explained) in one normal form ('' / NULL codes alike, explained 0 / 1 / None)."""
+    d, codes, usual, n, gap, x = vals
+    return (d or None, codes or "", None if usual is None else float(usual), None if n is None else int(n),
+            None if gap is None else float(gap), None if x is None else int(bool(x)))
+
+
+def side_write(con, rows):
+    """The shared side-store rule (insert-on-change vs the LATEST row). rows: line_usual.side_row dicts + "start". -> rows
+    inserted. One bulk read of the latest row per (sport, key, event, line) of this pass's events; the in-memory latest is
+    updated after each insert (two markets on one canonical key + line in the same pass write once)."""
+    latest, groups = {}, {}
+    for r in rows:
+        groups.setdefault(r["sport"], set()).add(r["event"])
+    for sport, events in groups.items():
+        evs = sorted(events)
+        for i in range(0, len(evs), PARAMS):
+            part = evs[i:i + PARAMS]
+            for row in con.execute(
+                    "SELECT key, event, line, dir, codes, usual, n, gap, explained FROM side WHERE id IN (SELECT MAX(id) FROM side "
+                    f"WHERE sport = ? AND event IN ({','.join('?' * len(part))}) GROUP BY key, event, line)", [sport] + part):
+                latest[(sport, row[0], row[1], row[2])] = _state(row[3:])
+    n = 0
+    with con:
+        for r in rows:
+            k, st = (r["sport"], r["key"], r["event"], r["line"]), _state([r[c] for c in SIDE_CMP])
+            if latest.get(k) == st:
+                continue
+            con.execute("INSERT INTO side (version, sport, key, event, start, line, usual, n, gap, dir, explained, codes, at) "
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (r["version"], r["sport"], r["key"], r["event"], r.get("start"), r["line"], r["usual"], r["n"], r["gap"],
+                         st[0], st[5], st[1], r["at"]))
+            latest[k] = st
+            n += 1
+    return n
+
+
+def headline(b):
+    """Member sentence for a moved line, numbers only, gender-neutral (the shared core wording)."""
+    if not b or not b.get("dir"):
+        return None
+    word = "above" if b["dir"] == "above" else "below"
+    return f"Line {b['line']:g} is {abs(b['gap']):g} {word} usual {b['usual']:g} (avg closing line, last {b['n']})"
 
 
 def z(s):
@@ -178,28 +242,30 @@ def _median(xs):
     return median(xs) if xs else None
 
 
-def _mode(xs):
-    xs = [x for x in xs if x not in (None, "")]
-    return max(set(xs), key=xs.count) if xs else None
+def _all_one(prior_ctx, n, k):
+    """The one value of k shared by EVERY usual-line series (each with a saved pre-start record), else None."""
+    pc = list(prior_ctx or ())
+    if not n or len(pc) != n or not all(c for c in pc):
+        return None
+    vals = {c.get(k) for c in pc}
+    return next(iter(vals)) if len(vals) == 1 and next(iter(vals)) not in (None, "") else None
 
 
-def facts(stat, scope, now_ctx, prior_ctx, n, direction, labels=None):
-    """Definite pre-game facts that changed vs the series behind the usual line. now_ctx / prior_ctx: _forecast_ctx dicts."""
+def facts(stat, scope, now_ctx, prior_ctx, n, direction):
+    """Definite pre-game facts that changed vs the series behind the usual line. now_ctx / prior_ctx: _forecast_ctx dicts
+    (prior_ctx: one per usual-line series, None when that series has no saved pre-start record); n = usual-line series."""
     out = []
     pc = [c for c in prior_ctx if c]
     if not now_ctx or not pc:
         return out
-    up_word = "up" if direction == "above" else "down"
-    # format: only Maps 1-3 changes with the series length (3 maps always on a BO5, 2 or 3 on a BO3)
-    bos = [c["bo"] for c in pc if c.get("bo")]
-    if scope == "123" and now_ctx.get("bo") and len(bos) * 2 >= n and bos:
-        base = _mode(bos)
-        if now_ctx["bo"] > base:
-            out.append({"code": "format_longer", "source": "series format",
-                        "text": f"Best of {now_ctx['bo']} tonight (all 3 maps played); the last {n} lines behind the usual were set on best-of-{base} series"})
-        elif now_ctx["bo"] < base:
-            out.append({"code": "format_shorter", "source": "series format",
-                        "text": f"Best of {now_ctx['bo']} tonight (Map 3 only if needed); the last {n} lines behind the usual were set on best-of-{base} series"})
+    # format: only Maps 1-3 changes with the series length (3 maps always on a BO5, 2 or 3 on a BO3). Only when EVERY usual-line
+    # series has a known format and all share one value different from this match's (the text states the exact count)
+    base = _all_one(prior_ctx, n, "bo")
+    if scope == "123" and now_ctx.get("bo") and isinstance(base, int) and now_ctx["bo"] != base:
+        more = now_ctx["bo"] > base
+        out.append({"code": "format_longer" if more else "format_shorter", "source": "series format",
+                    "text": f"Best of {now_ctx['bo']} for this match ({'all 3 maps played' if more else 'Map 3 only if needed'}); "
+                            f"the last {n} usual-line matches were best of {base}"})
     # win chance: market vs market when both exist, else Grader (Elo) vs Grader
     for k, label in (("mkt", "market"), ("elo", "Grader")):
         prior = [c[k] for c in pc if _num(c.get(k))]
@@ -213,28 +279,22 @@ def facts(stat, scope, now_ctx, prior_ctx, n, direction, labels=None):
                             "as_of": now_ctx.get("at"),
                             "text": f"Team win chance {now_ctx[k] * 100:.0f}% ({label}) vs a median of {m * 100:.0f}% in those {len(prior)} series"})
             break
-    # role change vs the role in those series
+    # role change: only vs ONE role shared by every usual-line series
     ranks = ROLE_RANK.get(stat)
-    role0 = _mode([c.get("role") for c in pc])
+    role0 = _all_one(prior_ctx, n, "role")
     if ranks and now_ctx.get("role") and role0 and now_ctx["role"] != role0 and ranks.get(now_ctx["role"], 0) > ranks.get(role0, 0):
-        out.append({"code": "role_up", "source": "lineup", "text": f"Plays {now_ctx['role']} tonight; {role0} in the series behind the usual"})
+        out.append({"code": "role_up", "source": "lineup",
+                    "text": f"Plays {now_ctx['role']} for this match; {role0} in each of the last {n} usual-line matches"})
     # opponent factor (Grader history: kills the opponent concedes per game for kills / assists, kills it scores for deaths)
     opp = [c["opp_factor"] for c in pc if _num(c.get("opp_factor"))]
     if _num(now_ctx.get("opp_factor")) and len(opp) >= lu.MIN_EVENTS:
         m = _median(opp)
         if m > 0 and abs(now_ctx["opp_factor"] / m - 1) >= OPP_REL:
             higher = now_ctx["opp_factor"] > m
-            what = "scores" if stat == "deaths" else "concedes"
             code = ("opponent_stronger" if higher else "opponent_weaker") if stat == "deaths" else ("opponent_weaker" if higher else "opponent_stronger")
-            out.append({"code": code, "points": "up" if higher else "down", "source": "Grader history",
-                        "text": f"Opponent {what} {now_ctx['opp_factor']:.2f}x the league-average kills per game vs a median of {m:.2f}x for the opponents in those series"})
-    # team change: definite (a different team id than in every series behind the usual); points the way the line moved
-    tids = {c.get("tid") for c in pc if c.get("tid")}
-    if now_ctx.get("tid") and tids and now_ctx["tid"] not in tids:
-        name = (labels or {}).get(now_ctx["tid"])
-        out.append({"code": "team_changed", "points": up_word, "source": "lineup",
-                    "text": f"Plays for {name} tonight; a different team in the series behind the usual" if name
-                    else "Plays for a different team than in the series behind the usual"})
+            # the saved opp_factor is the Grader's own (shrunk) opponent estimate, not a raw rate: labelled as such
+            out.append({"code": code, "points": "up" if higher else "down", "source": "Grader opponent factor", "as_of": now_ctx.get("at"),
+                        "text": f"Grader opponent factor {now_ctx['opp_factor']:.2f} for this match vs a median of {m:.2f} in those {len(opp)} usual-line matches"})
     for f in out:
         f.setdefault("used", False)
     return out
@@ -281,11 +341,17 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
             if cp in pids:
                 links[(p, k)] = (sid, cp)
         sids = sorted({v[0] for v in links.values()} | {c["sid"] for c in cur})
-        starts = {}
+        starts, void = {}, set()
         for i in range(0, len(sids), PARAMS):
             part = sids[i:i + PARAMS]
-            for sid, a, b in con.execute(f"SELECT sid, scheduled_utc, first_game_utc FROM c_series WHERE sid IN ({','.join('?' * len(part))})", part):
-                starts[sid] = z(a or b)
+            for sid, a, b, nul, ff in con.execute("SELECT sid, scheduled_utc, first_game_utc, nullified, ff FROM c_series WHERE sid IN "
+                                                  f"({','.join('?' * len(part))})", part):
+                known = [t for t in (z(a), z(b)) if t]
+                starts[sid] = min(known) if known else None      # the earlier one: a series that began early never lends an in-play line
+                if nul or ff:
+                    void.add(sid)
+        cur = [c for c in cur if starts.get(c["sid"]) and starts[c["sid"]] > now_s]   # started (or no start): no block, no row
+        stats["open_prestart"] = len(cur)
         lo = z((datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)).isoformat())
         prior = {}
         keys = sorted(links)
@@ -297,11 +363,10 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
                     [lo] + [x for pk in part for x in pk]):
                 sid, cp = links[(p, k)]
                 st = starts.get(sid)
-                if not st or seen >= st:
-                    continue            # seen at or after the series start: not a closing line
+                if not st or seen >= st or sid in void:
+                    continue            # seen at or after the series start: not a closing line; nullified / forfeited: not counted
                 prior.setdefault((cp, stat, scope, p), []).append(
                     {"event": sid, "start": st, "line": line, "seen": seen, "line_type": "standard", "market": k})
-        labels = {r[0]: r[1] for r in con.execute("SELECT eid, label FROM entities WHERE kind = 'team'")} if cur else {}
         found = {}
         for c in cur:
             u = lu.usual(prior.get((c["pid"], c["stat"], c["scope"], c["platform"])) or [], current_event=c["sid"], now=now_s)
@@ -312,9 +377,12 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
             rel.setdefault((c["sid"], c["platform"]), []).append((k, (c["line"] - u["usual"]) / max(abs(u["usual"]), 1.0)))
         blocks, side_rows = {}, []
         for k, (c, u) in found.items():
+            if time.monotonic() - t0 >= budget_s:
+                stats["budget_hit"] = True          # out of time: no block and no side row for the rest (never a false "unexplained")
+                break
             direction = lu.moved(c["line"], u)
             fs = []
-            if direction and time.monotonic() - t0 < budget_s:
+            if direction:
                 rows = prior[(c["pid"], c["stat"], c["scope"], c["platform"])]
                 used = {}
                 for r in rows:
@@ -323,14 +391,12 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
                             used[r["event"]] = r
                 pctx = [_forecast_ctx(con, c["platform"], r["market"], r["event"], before=r["start"]) for r in used.values()]
                 fs = facts(c["stat"], c["scope"], _forecast_ctx(con, c["platform"], c["market_key"], c["sid"]), pctx, len(used),
-                           direction, labels)
-            elif direction:
-                stats["budget_hit"] = True
+                           direction)
             peers = [g for kk, g in rel.get((c["sid"], c["platform"]), []) if kk != k]
             b = lu.block(c["line"], u, fs, peers, basis=f"{c['platform']} standard closing lines, {SCOPE_LABEL[c['scope']]}", hedge=HEDGE)
             if not b:
                 continue
-            b["headline"] = lu.headline(b)
+            b["headline"] = headline(b)
             b["first"], b["last"] = u["first"][:10], u["last"][:10]
             blocks[k] = b
             stats["with_usual"] += 1
@@ -339,14 +405,9 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
                 stats["explained"] += bool(b["explained"])
             row = lu.side_row(SPORT, f"{c['pid']}|{c['stat']}|{c['scope']}|{c['platform']}", c["sid"], b, now_s)
             if row:
+                row["start"] = starts.get(c["sid"])
                 side_rows.append(row)
-        with ul:
-            for r in side_rows:
-                x = ul.execute("INSERT OR IGNORE INTO side (version, sport, key, event, line, usual, n, gap, dir, explained, codes, at) "
-                               "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                               (r["version"], r["sport"], r["key"], r["event"], r["line"], r["usual"], r["n"], r["gap"], r["dir"],
-                                None if r["explained"] is None else int(r["explained"]), r["codes"], r["at"]))
-                stats["side_written"] += x.rowcount
+        stats["side_written"] = side_write(ul, side_rows)
         LAST.update(blocks=blocks, at=now_s)
         stats["seconds"] = round(time.monotonic() - t0, 3)
         return stats
@@ -376,7 +437,7 @@ def summary(path=None, limit=LATEST_UNEXPLAINED):
         return {"sport": SPORT, "rows": 0, "note": "not written yet"}
     con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=10)
     try:
-        last = "id IN (SELECT MAX(id) FROM side GROUP BY key, event, line)"     # a line later explained counts once, explained
+        last = "id IN (SELECT MAX(id) FROM side GROUP BY sport, key, event, line)"   # the latest row per line = what the card shows
         n, moved, unexplained = con.execute(f"SELECT COUNT(*), SUM(dir IS NOT NULL), SUM(dir IS NOT NULL AND explained = 0) FROM side WHERE {last}").fetchone()
         closings = con.execute("SELECT COUNT(*), MIN(seen), MAX(seen) FROM closings").fetchone()
         codes = {}

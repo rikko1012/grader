@@ -10,6 +10,7 @@ import os
 import time
 from datetime import datetime, timezone
 
+import card_grade_inputs
 import expansion_leagues
 import workspace_sports as remote
 
@@ -323,6 +324,7 @@ def line_doc(srv, sport, book, rid):
         'market': {'available': False, 'reason': 'No verified price for this exact player market.'}}
     if x.get('lu'):
         doc['line_vs_usual'] = x['lu']                # lu-1 card block (block + headline), absent when there is none
+        card_grade_inputs.attach_line_vs_usual(doc)   # the card contract: member-safe item (or none), pure - no read of its own
     return 200, doc
 
 

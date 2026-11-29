@@ -623,6 +623,8 @@ def line_doc(srv, book, rid):
             doc["grade_inputs"] = gin
     except Exception:
         pass
+    if "line_vs_usual" in doc:                      # lu-1 card contract, after grade_inputs so the item is copied there too (pure)
+        card_grade_inputs.attach_line_vs_usual(doc)
     return 200, doc
 
 
