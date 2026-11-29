@@ -790,8 +790,11 @@ def attach(sport, data):
 def _did_not_play(f, by_key):
     """audit_1128 expsettle (DNP): the event's did-not-play marker rows for this forecast's player (expansion_soccer
     APPEARANCE_STAT: an unused substitute of a confirmed match-day squad), only when every one is final and says did not
-    play and NO stored row of the event says the player played (any stat, any source). [] = no fact: the leg stays pending."""
-    from .expansion_soccer import APPEARANCE_STAT
+    play and NO stored row of the event says the player played (any stat, any source). [] = no fact: the leg stays pending.
+    SOCCER_DNP_VOID=0 (expansion_soccer.dnp_void_on): always [] - no void, the origin/main rule."""
+    from .expansion_soccer import APPEARANCE_STAT, dnp_void_on
+    if not dnp_void_on():
+        return []
     pid = f['identity']['player_id']
     marks, played = [], False
     for (player, stat, _scope), rows in by_key.items():
@@ -804,6 +807,40 @@ def _did_not_play(f, by_key):
     if played or not marks or not all(o.final and o.participation == 'did_not_play' for _, o in marks):
         return []
     return marks
+
+
+def _played_rows(f, by_key):
+    """Every stored row of the event that says this forecast's player played (any real stat, any source) - the same
+    'played' test _did_not_play uses."""
+    from .expansion_soccer import APPEARANCE_STAT
+    pid = f['identity']['player_id']
+    return [(r, o) for (player, stat, _scope), rows in by_key.items() if player == pid and stat != APPEARANCE_STAT
+            for r, o in rows if o.participation != 'did_not_play']
+
+
+def _supersede_void(c, f, by_key, now):
+    """audit_1128 expsettle (sticky void): a forecast with no result and no did-not-play fact used to be skipped, so a void
+    written from the ESPN marker stayed its latest review even after another source (e.g. a FotMob minutes row) said the
+    player played - the leg stayed void for ever. When the latest review (max rowid, as expansion_settle reads it) is a
+    did-not-play void and a stored row now says the player played, append a NEW review (actual / outcome None,
+    participation ['played_unsettled']) so the void is no longer the latest and the leg is pending again. The old review
+    is never deleted or changed. Not gated by SOCCER_DNP_VOID: no origin/main source writes a did-not-play row, so it is
+    inert on main's data, and it is what releases a void written before a rollback. Returns rows added (0 / 1)."""
+    played = _played_rows(f, by_key)
+    if not played:
+        return 0
+    last = c.execute('SELECT payload FROM reviews WHERE forecast_id=? ORDER BY rowid DESC LIMIT 1', (f['id'],)).fetchone()
+    if last is None:
+        return 0
+    rv = json.loads(last[0])
+    if not (rv.get('actual') is None and rv.get('participation') == ['did_not_play']):
+        return 0
+    result_ids = sorted(r['record_id'] for r, _ in played)
+    report = {'forecast_id': f['id'], 'actual': None, 'outcome': None, 'won': None, 'projection_error': None,
+              'result_ids': result_ids, 'known_at': max(o.known_at for _, o in played),
+              'kind': 'model_evaluation', 'book_settlement': False, 'participation': ['played_unsettled']}
+    return c.execute('INSERT OR IGNORE INTO reviews VALUES (?,?,?,?)',
+                     (digest([f['id'], 'played_unsettled', result_ids]), f['id'], now, encode(report))).rowcount
 
 
 # audit_1128 expsettle (rotation): settle() used to take the 50 least-recently-checked started events with no end state, so
@@ -902,6 +939,7 @@ def settle(sport, now=None, budget_s=3):
                     if not candidates:
                         candidates = _did_not_play(f, by_key)
                         if not candidates:
+                            added += _supersede_void(c, f, by_key, now)
                             continue
                 else:
                     candidates = []
@@ -912,14 +950,16 @@ def settle(sport, now=None, budget_s=3):
                     zero = False
                     if (not candidates and f['stat'] in FM_ZERO_STATS and f['history_scope'] == 'regulation'
                             and fm_zero_settle_on()):
-                        # fm-zero-1: FotMob reported the player's match (minutes row) and omitted the stat = 0, as the
-                        # platform settles it. No FotMob minutes row yet -> no review (wait, never a guessed 0).
+                        # fm-zero-1: FotMob reported the player's match (minutes row) and omitted the stat = 0. Off by default
+                        # (no published platform rule settles an omitted stat at 0; starter status is not checked - see
+                        # fm_zero_settle_on). No FotMob minutes row yet -> no review (wait, never a guessed 0).
                         candidates = [(r, o) for r, o in by_key.get((f['identity']['player_id'], 'minutes', 'regulation'), [])
                                       if o.source == 'fotmob']
                         zero = bool(candidates)
                     if not candidates:
                         candidates = _did_not_play(f, by_key)
                         if not candidates:
+                            added += _supersede_void(c, f, by_key, now)
                             continue
                         actual = None
                     elif zero:

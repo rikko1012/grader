@@ -1,8 +1,12 @@
 """audit_1128 expsettle: soccer / tennis settlement and record defects (each test fails on origin/main ef3b2cd2).
 
 - DNP: an ESPN unused substitute of a confirmed match-day squad is a did-not-play fact -> the leg voids.
-- FotMob omitted crosses / dribbles settle at 0 by default (settlement only; the history fill keeps its own switch).
-- 2nd-set total games settle from both players' stored set-2 games; components with no stored result stay off slips.
+- DNP kill switch SOCCER_DNP_VOID=0: no marker rows and no void (origin/main). A void is superseded (never deleted) once a
+  stored row says the player played.
+- FotMob omitted crosses / dribbles settle at 0 only with SOCCER_FM_ZERO_SETTLE=1 (default OFF since the 2026-11-28
+  platform-rule check: no published rule settles an omitted stat at 0; starter status is not checked).
+- 2nd-set total games settle from both players' stored set-2 games only with TENNIS_SET2_SETTLE=1 (default OFF: no
+  published PrizePicks tennis rule); components with no stored result stay off slips.
 - settle() rotation: an event checked at kickoff is rechecked first once results can exist; reviewed old events retire.
 - A soccer summary read before the final is re-read at the final, not 24 h later.
 - The record can leave out member-hidden demon / goblin forecasts (SOCCER_TENNIS_RECORD_VISIBLE=1; default OFF).
@@ -28,7 +32,7 @@ KNOWN = '2026-11-18T20:00:00Z'
 @pytest.fixture(autouse=True)
 def _flags(monkeypatch):
     for k in ('SOCCER_FM_ZERO_FILL', 'SOCCER_FM_ZERO_SETTLE', 'SOCCER_TENNIS_SETTLE_ROTATION',
-              'SOCCER_SUMMARY_FINAL_REREAD', 'SOCCER_TENNIS_RECORD_VISIBLE'):
+              'SOCCER_SUMMARY_FINAL_REREAD', 'SOCCER_TENNIS_RECORD_VISIBLE', 'SOCCER_DNP_VOID', 'TENNIS_SET2_SETTLE'):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -101,15 +105,51 @@ def test_did_not_play_marker_voids_the_leg_end_to_end(tmp_path, monkeypatch):
     assert sorted(got) == ['f1', 'f3'] and all(got[k]['void'] and got[k]['actual'] is None for k in got)
 
 
+def test_dnp_kill_switch_off_is_the_main_rule(tmp_path, monkeypatch):
+    monkeypatch.setenv('SOCCER_DNP_VOID', '0')
+    assert not [r for r in parse_summary(_squad(), 'eng.1', '1', NOW).records
+                if isinstance(r, StatObservation) and r.stat == APPEARANCE_STAT]      # no marker rows written
+    eid = _event_store(tmp_path, monkeypatch, [
+        _obs('soccer:espn:eng.1:9:9', 'soccer:player:espn:u1', APPEARANCE_STAT, 0.0, 'did_not_play')])
+    _forecast('f1', eid)
+    _forecast('f3', eid, component_model='goals_assists', stat='goals_assists')
+    assert model.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 0          # ... and no void from stored ones
+    assert es.results('soccer', ['f1', 'f3']) == {}
+    monkeypatch.setenv('SOCCER_DNP_VOID', '1')
+    assert model.settle('soccer', now='2026-11-19T00:00:01Z')['added'] == 2
+
+
+def test_a_void_is_superseded_when_fotmob_later_says_the_player_played(tmp_path, monkeypatch):
+    eid = _event_store(tmp_path, monkeypatch, [
+        _obs('soccer:espn:eng.1:9:9', 'soccer:player:espn:u1', APPEARANCE_STAT, 0.0, 'did_not_play')])
+    _forecast('f1', eid)                                                               # shots: no FotMob zero path
+    _forecast('f3', eid, component_model='goals_assists', stat='goals_assists')
+    assert model.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 2
+    got = es.results('soccer', ['f1', 'f3'])
+    assert sorted(got) == ['f1', 'f3'] and all(v['void'] for v in got.values())
+    with closing(store.connect(isolated_database(tmp_path, 'eng.1'))) as c:            # the FotMob row lands after the marker
+        store.put_many(c, [_obs(eid, 'soccer:player:espn:u1', 'minutes', 23.0, source='fotmob')])
+    assert model.settle('soccer', now='2026-11-19T01:00:00Z')['added'] == 2
+    assert es.results('soccer', ['f1', 'f3']) == {}                                    # pending again, not void
+    with closing(model.connect('soccer')) as c:
+        rows = [json.loads(r[0]) for r in c.execute("SELECT payload FROM reviews WHERE forecast_id='f1' ORDER BY rowid")]
+    assert [r['participation'] for r in rows] == [['did_not_play'], ['played_unsettled']]   # the void row is kept
+    assert rows[1]['actual'] is None and rows[1]['outcome'] is None
+    assert model.settle('soccer', now='2026-11-19T02:00:00Z')['added'] == 0          # once only
+
+
 # ---------------------------------------------------------------- FotMob zeros
 
-def test_fotmob_omitted_crosses_settle_at_zero_by_default(tmp_path, monkeypatch):
+def test_fotmob_omitted_crosses_settle_at_zero_only_when_enabled(tmp_path, monkeypatch):
     eid = _event_store(tmp_path, monkeypatch, [_obs('soccer:espn:eng.1:9:9', 'soccer:player:espn:u1', 'minutes', 88.0,
                                                     source='fotmob')])
     _forecast('f1', eid, stat='crosses', side='under')
-    monkeypatch.setenv('SOCCER_FM_ZERO_SETTLE', '0')
-    assert model.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 0          # rollback: the old rule
-    monkeypatch.delenv('SOCCER_FM_ZERO_SETTLE')
+    assert not history.fm_zero_settle_on()                                           # default OFF: the origin/main rule
+    assert model.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 0
+    for off in ('0', 'true', ''):
+        monkeypatch.setenv('SOCCER_FM_ZERO_SETTLE', off)
+        assert model.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 0
+    monkeypatch.setenv('SOCCER_FM_ZERO_SETTLE', '1')                                 # only '1' enables
     assert model.settle('soccer', now='2026-11-19T00:00:01Z')['added'] == 1
     assert es.results('soccer', ['f1'])['f1']['actual'] == 0.0
     assert not history.fm_zero_fill_on()                                             # history fill untouched
@@ -125,11 +165,16 @@ def test_second_set_total_games_settle_from_both_players_set2_games(tmp_path, mo
     _event_store(tmp_path, monkeypatch, rows, comp='atp', eid=eid)
     _forecast('t1', eid, comp='atp', stat='games_played', scope='set2', history_scope='set2', line=9.5,
               component_model='set2_games', identity={'player_id': 'p1', 'competition': 'atp', 'event_id': eid})
+    assert model.settle('tennis', now='2026-11-19T00:00:00Z')['added'] == 0          # default OFF: stays unsettled
+    assert es.results('tennis', ['t1']) == {}
+    monkeypatch.setenv('TENNIS_SET2_SETTLE', '1')
     assert model.settle('tennis', now='2026-11-19T00:00:00Z')['added'] == 1
     assert es.results('tennis', ['t1'])['t1']['actual'] == 10.0
 
 
-def test_set2_with_one_player_or_a_disagreement_has_no_answer():
+def test_set2_with_one_player_or_a_disagreement_has_no_answer(monkeypatch):
+    monkeypatch.setenv('TENNIS_SET2_SETTLE', '1')
+
     def o(v, src='espn'):
         return (({'record_id': src}), type('O', (), {'value': v, 'final': True, 'participation': 'played', 'source': src})())
     f = {'component_model': 'set2_games', 'history_scope': 'set2', 'identity': {'player_id': 'p1'}}
@@ -138,12 +183,20 @@ def test_set2_with_one_player_or_a_disagreement_has_no_answer():
     assert got[0] is None and got[1]
 
 
-def test_unsettled_components_are_pinned():
-    # the same literal is pinned against workspace_expansion.UNSETTLED_COMPONENTS in tests/test_audit1128_expsettle_slips.py
-    assert stats.UNSETTLED == {'fantasy_goalie', 'fantasy_tennis', 'first_half_goals'}
-    for model_name in stats.UNSETTLED:
-        assert stats.actual({'component_model': model_name, 'history_scope': 'regulation',
-                             'identity': {'player_id': 'p'}}, {}) == (None, [])
+def test_unsettled_components_are_pinned(monkeypatch):
+    # the same literals are pinned against workspace_expansion in tests/test_audit1128_expsettle_slips.py
+    assert stats.UNSETTLED == {'fantasy_goalie', 'fantasy_tennis', 'first_half_goals', 'set2_games'}
+    assert stats.unsettled() == stats.UNSETTLED                                      # TENNIS_SET2_SETTLE default off
+
+    def o(v, rid):
+        return ({'record_id': rid}, type('O', (), {'value': v, 'final': True, 'participation': 'played'})())
+    two = {('p', 'games_won', 'set2'): [o(6.0, 'a')], ('q', 'games_won', 'set2'): [o(4.0, 'b')]}
+    for model_name in stats.unsettled():
+        scope = 'set2' if model_name == 'set2_games' else 'regulation'
+        assert stats.actual({'component_model': model_name, 'history_scope': scope,
+                             'identity': {'player_id': 'p'}}, two) == (None, [])
+    monkeypatch.setenv('TENNIS_SET2_SETTLE', '1')
+    assert stats.unsettled() == {'fantasy_goalie', 'fantasy_tennis', 'first_half_goals'}
 
 
 # ---------------------------------------------------------------- settle rotation
@@ -242,6 +295,7 @@ def test_fm_zero_settle_doc_names_its_record_and_ranking_effect():
     doc = history.fm_zero_settle_on.__doc__
     assert 'expansion_settle.record' in doc and 'ranked_chance' in doc
     assert 'no projection, chance, side, letter or stake' in doc     # still true; the record effect is stated beside it
+    assert 'DEFAULT OFF' in doc and 'starter status' in doc and 'no published' in doc
 
 
 def test_did_not_play_markers_never_reach_history(tmp_path, monkeypatch):

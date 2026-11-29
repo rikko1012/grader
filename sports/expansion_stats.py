@@ -664,8 +664,23 @@ def actual(forecast, by_key):
 # goals conceded while on the pitch and the clean-sheet rule (fantasy_goalie); the tennis score's PrizePicks formula is
 # not read from PrizePicks itself (fantasy_tennis). Their forecasts never get a review, so workspace_expansion keeps
 # them off slips (UNSETTLED_COMPONENTS there must equal UNSETTLED here - pinned by a test).
-SETTLED = frozenset({'goals_assists', 'cards', 'shots_assisted', 'fantasy_outfield', 'set2_games'})
-UNSETTLED = frozenset(set(MODELS) | set(SCOPED.values())) - SETTLED
+# 2nd Set Total Games (set2_games) settles from both players' set-2 games only with TENNIS_SET2_SETTLE=1: PrizePicks
+# publishes no tennis settlement rule (does a set-2 tiebreak count as 13 games? a retirement mid-set?) - owner decision.
+# DEFAULT OFF: no review (the origin/main rule) and the line stays off slips; unsettled() is the call-time set.
+SET2_MODEL = 'set2_games'
+SETTLED = frozenset({'goals_assists', 'cards', 'shots_assisted', 'fantasy_outfield'})
+UNSETTLED = frozenset(set(MODELS) | set(SCOPED.values())) - SETTLED      # with set2_games (TENNIS_SET2_SETTLE off)
+
+
+def set2_settle_on():
+    """TENNIS_SET2_SETTLE=1 enables 2nd-set total games settlement; unset / anything else = off. workspace_expansion
+    reads the same variable (it never imports this module): set it on both services together."""
+    import os
+    return os.environ.get('TENNIS_SET2_SETTLE', '0') == '1'
+
+
+def unsettled():
+    return UNSETTLED - {SET2_MODEL} if set2_settle_on() else UNSETTLED
 
 
 def _set2_actual(forecast, by_key):
@@ -690,8 +705,8 @@ def _set2_actual(forecast, by_key):
 
 def _actual_at(forecast, by_key, scope):
     model = forecast.get('component_model')
-    if model == 'set2_games':
-        return _set2_actual(forecast, by_key)
+    if model == SET2_MODEL:
+        return _set2_actual(forecast, by_key) if set2_settle_on() else (None, [])
     if model not in SETTLED:
         return None, []
     _, _, parts = MODELS[model]
