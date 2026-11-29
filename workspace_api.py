@@ -2223,6 +2223,31 @@ def _slip_pool(srv, sport, table):
     snap = _sport_snap(srv, sport)
     if snap is None:
         return None
+    got = _slip_pool_of(snap, sport, table)
+    return _aged_out(snap, sport, *got) if sport in AGED_SPORTS and aged_out_on() else got
+
+
+AGED_SPORTS = ("nba", "nfl")
+POOL_MAX_AGE_S = 120                    # workspace_sports.check_leg: a snapshot older than this is "board_failed" for every leg
+
+
+def aged_out_on():
+    """Audit 2026-11-28: while the sports API is down, workspace_sports.snapshot keeps serving the last good NBA / NFL build, whose
+    feed state was written 'ok' when it was built, so the pool kept offering pre-outage lines that check_leg then refuses
+    (board_failed: snapshot older than 120 s). The pool now applies check_leg's own age rule at request time: such legs are left
+    out and counted as 'feed' (hide the line, never a guess). Rollback AUTOBUILD_POOL_AGE=0 (read per request)."""
+    return os.environ.get("AUTOBUILD_POOL_AGE", "1") != "0"
+
+
+def _aged_out(snap, sport, legs, why):
+    if not legs or time.time() - (snap.get("at") or 0) <= POOL_MAX_AGE_S:
+        return legs, why
+    why = dict(why)
+    why["feed"] = why.get("feed", 0) + len(legs)
+    return [], why
+
+
+def _slip_pool_of(snap, sport, table):
     body = snap["body"]
     with _SLIP_LOCKS[sport]:
         hit = _SLIP_POOL.get(sport)

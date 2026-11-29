@@ -3,6 +3,7 @@ No network and no production data: records are built in memory, the sports servi
 import itertools
 import json
 import random
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -77,12 +78,12 @@ class _Srv:
     pass
 
 
-def _nba_snap(entries):
-    """entries: [(record, fid, g)] -> a workspace_sports-shaped snapshot."""
+def _nba_snap(entries, age=0.0):
+    """entries: [(record, fid, g)] -> a workspace_sports-shaped snapshot built `age` seconds ago."""
     index = {}
     for r, fid, g in entries:
         index[(r["offer"]["platform"], r["offer"]["offer_id"])] = {"rec": json.dumps(r).encode(), "fid": fid, "g": g}
-    return {"body": object(), "index": index, "feeds": {"prizepicks": {"state": "ok"}, "underdog": {"state": "ok"}}, "at": 0}
+    return {"body": object(), "index": index, "feeds": {"prizepicks": {"state": "ok"}, "underdog": {"state": "ok"}}, "at": time.time() - age}
 
 
 def test_nba_line_read_and_ungradable_quotes_are_not_pool_legs(monkeypatch):
@@ -109,3 +110,24 @@ def test_untrackable_rollback_keeps_old_pool(monkeypatch):
     workspace_api._SLIP_POOL.clear()
     legs, why = workspace_api._slip_pool(_Srv(), "nba", None)
     assert [l["row_id"] for l in legs] == ["lr"]
+
+
+# ------------------------------------------------------------------------------------------------ frozen NBA / NFL feed
+
+def test_nba_pool_hides_lines_of_a_snapshot_that_check_leg_would_refuse(monkeypatch):
+    """Sports API down: workspace_sports.snapshot keeps the last good build (feeds frozen 'ok'). The pool must apply check_leg's
+    own age rule (older than 120 s = board_failed), so no pre-outage line is offered for a new slip."""
+    import workspace_api
+    monkeypatch.delenv("AUTOBUILD_POOL_AGE", raising=False)
+    now = datetime.now(timezone.utc)
+    snap = _nba_snap([(rec("nba", rid="a", now=now), "f1", True), (rec("nba", rid="b", event="e2", player="q", now=now), "f2", True)], age=600)
+    monkeypatch.setattr(workspace_api, "_sport_snap", lambda srv, sport: snap)
+    workspace_api._SLIP_POOL.clear()
+    legs, why = workspace_api._slip_pool(_Srv(), "nba", None)
+    assert legs == [] and why.get("feed") == 2
+    snap["at"] = time.time()                                    # the API answers again: the same cached pool is served
+    legs, why = workspace_api._slip_pool(_Srv(), "nba", None)
+    assert sorted(l["row_id"] for l in legs) == ["a", "b"] and not why.get("feed")
+    monkeypatch.setenv("AUTOBUILD_POOL_AGE", "0")               # rollback
+    snap["at"] = time.time() - 600
+    assert len(workspace_api._slip_pool(_Srv(), "nba", None)[0]) == 2
