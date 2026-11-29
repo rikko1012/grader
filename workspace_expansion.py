@@ -6,6 +6,7 @@ provider calls or history database reads occur in the main web process.
 import hashlib
 import json
 import math
+import os
 import time
 from datetime import datetime, timezone
 
@@ -46,7 +47,18 @@ def _eligible(offer, sport, now):
         return False
 
 
-PUBLICATION_FRESH_S = 86400      # a forecasts.json publication older than this is not read (the publisher stopped)
+def line_type_of(o):
+    """The member line type of one offer. Underdog's ordinary two-way line is its 'balanced' variant (the only Underdog variant
+    _eligible admits); it is a standard line, as workspace_sports.line_type_of maps it for NBA / NFL. Audit 2026-11-28: the raw
+    variant was copied, so the member rule 'No goblins or demons' (and the EV slips, which force it) dropped every Underdog soccer /
+    tennis leg and the line tag read 'balanced'. Rollback EXPANSION_UD_BALANCED_STANDARD=0 (read per board build)."""
+    v = o.get('variant') or 'standard'
+    if v == 'balanced' and o.get('platform') == 'underdog' and os.environ.get('EXPANSION_UD_BALANCED_STANDARD', '1') != '0':
+        return 'standard'
+    return v
+
+
+PUBLICATION_FRESH_S = 86400     # a forecasts.json publication older than this is not read (the publisher stopped)
 
 
 def _forecast(o, research, forecasts, published_at=None):
@@ -121,7 +133,7 @@ def _record(o, research, forecast=None):
         'player': {'id': identity['player_id'], 'key': identity['player_id'], 'name': o['player'],
                    'team': o.get('team') or '', 'opponent': o.get('opponent') or '', 'role': research.get('role') or o.get('role') or ''},
         'market': {'stat': o['stat'], 'stat_label': o['label'], 'period': period,
-                   'period_label': PERIODS.get(period, period), 'line_type': o.get('variant') or 'standard'},
+                   'period_label': PERIODS.get(period, period), 'line_type': line_type_of(o)},
         'offer': {'platform': o['platform'], 'platform_label': remote.LABEL.get(o['platform'], o['platform']),
                   'offer_id': rid, 'revision': o['revision'], 'revision_kind': 'exact', 'line': o['line'],
                   'seen_at': o['observed_at'], 'over': side('over'), 'under': side('under'),
