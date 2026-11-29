@@ -1,0 +1,432 @@
+{
+ "cs2": {
+  "units": 27927,
+  "outcomes": {
+   "over": 12636,
+   "under": 13150,
+   "void": 1444,
+   "push": 214,
+   "pending": 420,
+   "unresolved": 63
+  },
+  "weeks": {
+   "2026-W41": 231,
+   "2026-W42": 4065,
+   "2026-W43": 4813,
+   "2026-W44": 4923,
+   "2026-W45": 3214,
+   "2026-W46": 3820,
+   "2026-W47": 3827,
+   "2026-W48": 3034
+  },
+  "stats": {
+   "kills": 15527,
+   "hs": 12400
+  },
+  "p_convention": {
+   "sum_over_under~1": 27927
+  },
+  "flags": {},
+  "missing_by_model": {
+   "fa0ff604d2": {
+    "n": 3
+   },
+   "a64083e3c2": {
+    "n": 191
+   },
+   "fe063dc2e9": {
+    "n": 5
+   },
+   "694348fd49": {
+    "n": 3
+   },
+   "313626ab10": {
+    "n": 134
+   },
+   "0d6b117256": {
+    "n": 43
+   },
+   "c80ac64bc8": {
+    "n": 162
+   },
+   "1088faf157": {
+    "n": 359
+   },
+   "822a6b4505": {
+    "n": 1
+   },
+   "17e5e85837": {
+    "n": 60
+   },
+   "6f6e2d39d7": {
+    "n": 826
+   },
+   "23bea2fe37": {
+    "n": 18
+   },
+   "6b6a43f2a6": {
+    "n": 37
+   },
+   "a310d76b55": {
+    "n": 696
+   },
+   "77d2cdf508": {
+    "n": 9
+   },
+   "9cfcbd217a": {
+    "n": 1494
+   },
+   "5bacea40b7": {
+    "n": 17
+   },
+   "65e60ea725": {
+    "n": 262
+   },
+   "807a289529": {
+    "n": 7
+   },
+   "c36104d079": {
+    "n": 686
+   },
+   "8404c86d3c": {
+    "n": 18
+   },
+   "794a775f51": {
+    "n": 1617
+   },
+   "f663af8917": {
+    "n": 621
+   },
+   "aa6696d5d6": {
+    "n": 1880
+   },
+   "2085aa791c": {
+    "n": 2227
+   },
+   "3007c59b74": {
+    "n": 7013
+   },
+   "042a5339de": {
+    "n": 9538
+   }
+  },
+  "open_by_stat_side": {
+   "kills|under|pending": 117,
+   "hs|under|pending": 113,
+   "kills|over|pending": 101,
+   "hs|over|pending": 89,
+   "kills|over|unresolved": 21,
+   "hs|under|unresolved": 16,
+   "hs|over|unresolved": 14,
+   "kills|under|unresolved": 12
+  }
+ },
+ "lol": {
+  "units": 2171,
+  "outcomes": {
+   "over": 908,
+   "under": 1213,
+   "void": 17,
+   "push": 33
+  },
+  "weeks": {
+   "2026-W42": 101,
+   "2026-W43": 949,
+   "2026-W44": 661,
+   "2026-W45": 396,
+   "2026-W46": 64
+  },
+  "stats": {
+   "kills": 1669,
+   "assists": 502
+  },
+  "p_convention": {
+   "sum_over_under~1": 1923,
+   "sum+push~1": 248
+  },
+  "flags": {},
+  "missing_by_model": {
+   "lol-1": {
+    "n": 106
+   },
+   "lol-1f": {
+    "n": 2001
+   },
+   "lpf-1": {
+    "n": 64
+   }
+  },
+  "open_by_stat_side": {}
+ },
+ "nba": {
+  "units": 29358,
+  "outcomes": {
+   "over": 13515,
+   "under": 14461,
+   "push": 304,
+   "unresolved": 859,
+   "void": 219
+  },
+  "weeks": {
+   "2026-W43": 1350,
+   "2026-W44": 5405,
+   "2026-W45": 5663,
+   "2026-W46": 6255,
+   "2026-W47": 5909,
+   "2026-W48": 4776
+  },
+  "stats": {
+   "points": 11833,
+   "rebounds": 7851,
+   "assists": 5058,
+   "threes": 4616
+  },
+  "p_convention": {
+   "sum_over_under~1": 29358
+  },
+  "flags": {
+   "revision_history_missing": 8779
+  },
+  "missing_by_model": {
+   "sm-1": {
+    "n": 29358,
+    "projection_mean": 28798,
+    "dist_params": 29358,
+    "inputs": 29358
+   }
+  },
+  "open_by_stat_side": {
+   "points|under|unresolved": 230,
+   "rebounds|under|unresolved": 141,
+   "points|over|unresolved": 98,
+   "rebounds|over|unresolved": 93,
+   "assists|under|unresolved": 90,
+   "threes|under|unresolved": 85,
+   "assists|over|unresolved": 71,
+   "threes|over|unresolved": 51
+  }
+ },
+ "nfl": {
+  "units": 16905,
+  "outcomes": {
+   "over": 6247,
+   "under": 7135,
+   "push": 57,
+   "unresolved": 719,
+   "pending": 2747
+  },
+  "weeks": {
+   "2026-W43": 1113,
+   "2026-W44": 2370,
+   "2026-W45": 2599,
+   "2026-W46": 2816,
+   "2026-W47": 3363,
+   "2026-W48": 4159,
+   "2026-W49": 485
+  },
+  "stats": {
+   "rec_yds": 7783,
+   "rush_yds": 3312,
+   "rec": 2518,
+   "rush_att": 1754,
+   "pass_yds": 1538
+  },
+  "p_convention": {
+   "sum_over_under~1": 16905
+  },
+  "flags": {},
+  "missing_by_model": {
+   "sm-1": {
+    "n": 16905,
+    "projection_mean": 16905,
+    "dist_params": 16905
+   }
+  },
+  "open_by_stat_side": {
+   "rec_yds|under|pending": 723,
+   "rec_yds|over|pending": 577,
+   "rush_yds|under|pending": 332,
+   "rec|under|pending": 258,
+   "pass_yds|under|pending": 244,
+   "rec_yds|over|unresolved": 225,
+   "rec_yds|under|unresolved": 177,
+   "rush_yds|over|pending": 175,
+   "rush_att|under|pending": 170,
+   "rec|over|pending": 108,
+   "pass_yds|over|pending": 100,
+   "rush_yds|under|unresolved": 66,
+   "rec|over|unresolved": 64,
+   "rec|under|unresolved": 64,
+   "rush_att|over|pending": 60,
+   "rush_yds|over|unresolved": 46,
+   "rush_att|under|unresolved": 29,
+   "pass_yds|under|unresolved": 28,
+   "rush_att|over|unresolved": 11,
+   "pass_yds|over|unresolved": 9
+  }
+ },
+ "soccer": {
+  "units": 2749,
+  "outcomes": {
+   "over": 670,
+   "under": 836,
+   "unresolved": 355,
+   "push": 53,
+   "pending": 835
+  },
+  "weeks": {
+   "2026-W47": 897,
+   "2026-W48": 1852
+  },
+  "stats": {
+   "passes_attempted": 972,
+   "shots": 360,
+   "fantasy_outfield": 337,
+   "saves": 264,
+   "fantasy_goalie": 226,
+   "clearances": 189,
+   "attempted_dribbles": 144,
+   "crosses": 80,
+   "shots_on_target": 68,
+   "shots_assisted": 66,
+   "tackles": 40,
+   "goals": 2,
+   "goals_assists": 1
+  },
+  "p_convention": {
+   "sum_over_under~1": 2272,
+   "sum+push~1": 477
+  },
+  "flags": {},
+  "missing_by_model": {
+   "expansion-count-predictive-v1.1": {
+    "n": 2119,
+    "projection_mean": 2119,
+    "dist_params": 2119,
+    "inputs_ref": 2119
+   },
+   "expansion-components-v1": {
+    "n": 630,
+    "projection_mean": 630,
+    "dist_params": 630,
+    "inputs_ref": 630
+   }
+  },
+  "open_by_stat_side": {
+   "passes_attempted|under|pending": 146,
+   "shots|under|pending": 119,
+   "passes_attempted|under|unresolved": 101,
+   "passes_attempted|over|pending": 73,
+   "fantasy_goalie|over|pending": 64,
+   "fantasy_goalie|under|pending": 57,
+   "fantasy_outfield|under|pending": 56,
+   "saves|under|pending": 55,
+   "fantasy_goalie|over|unresolved": 53,
+   "fantasy_goalie|under|unresolved": 52,
+   "fantasy_outfield|under|unresolved": 48,
+   "saves|over|pending": 43,
+   "clearances|under|pending": 31,
+   "fantasy_outfield|over|pending": 29,
+   "shots_assisted|under|pending": 23,
+   "shots|over|pending": 23,
+   "attempted_dribbles|over|pending": 22,
+   "clearances|under|unresolved": 20,
+   "shots_on_target|under|pending": 20,
+   "attempted_dribbles|under|pending": 19,
+   "passes_attempted|over|unresolved": 16,
+   "clearances|over|pending": 13,
+   "crosses|under|pending": 13,
+   "attempted_dribbles|under|unresolved": 12,
+   "saves|under|unresolved": 11,
+   "tackles|under|pending": 9,
+   "shots_on_target|over|pending": 9,
+   "shots|under|unresolved": 8,
+   "crosses|over|pending": 8,
+   "shots_assisted|under|unresolved": 7,
+   "attempted_dribbles|over|unresolved": 6,
+   "crosses|under|unresolved": 5,
+   "clearances|over|unresolved": 4,
+   "fantasy_outfield|over|unresolved": 4,
+   "saves|over|unresolved": 4,
+   "shots_on_target|under|unresolved": 2,
+   "tackles|over|pending": 2,
+   "tackles|under|unresolved": 1,
+   "shots|over|unresolved": 1,
+   "goals|over|pending": 1
+  }
+ },
+ "tennis": {
+  "units": 6481,
+  "outcomes": {
+   "over": 2884,
+   "under": 3004,
+   "unresolved": 490,
+   "push": 1,
+   "pending": 102
+  },
+  "weeks": {
+   "2026-W47": 2203,
+   "2026-W48": 4278
+  },
+  "stats": {
+   "games_won": 1996,
+   "games_played": 1804,
+   "sets_won": 981,
+   "tie_breakers_played": 790,
+   "sets_played": 747,
+   "fantasy_tennis": 78,
+   "breakpoints_won": 69,
+   "aces": 16
+  },
+  "p_convention": {
+   "sum_over_under~1": 6445,
+   "sum+push~1": 36
+  },
+  "flags": {
+   "settled_before_start": 4
+  },
+  "missing_by_model": {
+   "expansion-count-predictive-v1": {
+    "n": 41,
+    "projection": 41
+   },
+   "expansion-count-predictive-v1.1": {
+    "n": 6359,
+    "projection": 5905
+   },
+   "expansion-components-v1": {
+    "n": 79,
+    "projection": 66
+   },
+   "doubles-1": {
+    "n": 2,
+    "projection": 1
+   }
+  },
+  "open_by_stat_side": {
+   "games_won|over|unresolved": 80,
+   "fantasy_tennis|under|unresolved": 62,
+   "games_played|over|unresolved": 60,
+   "games_played|under|unresolved": 59,
+   "tie_breakers_played|under|unresolved": 53,
+   "sets_won|over|unresolved": 50,
+   "games_won|under|unresolved": 32,
+   "sets_played|under|unresolved": 29,
+   "breakpoints_won|under|unresolved": 28,
+   "sets_won|over|pending": 21,
+   "games_won|over|pending": 17,
+   "fantasy_tennis|over|unresolved": 16,
+   "games_played|over|pending": 16,
+   "games_won|under|pending": 11,
+   "games_played|under|pending": 10,
+   "breakpoints_won|under|pending": 9,
+   "tie_breakers_played|under|pending": 9,
+   "sets_played|under|pending": 7,
+   "sets_won|under|unresolved": 6,
+   "tie_breakers_played|over|unresolved": 6,
+   "sets_played|over|unresolved": 6,
+   "breakpoints_won|over|unresolved": 3,
+   "sets_played|over|pending": 2
+  }
+ }
+}
