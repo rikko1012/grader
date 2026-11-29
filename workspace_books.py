@@ -706,6 +706,7 @@ def line_doc(srv, sport, pid, oid):
     doc["market"] = {"available": False, "reason": f"{o['platform_label']} prices are not used for a market chance."}
     doc["record"] = rec
     doc.pop("grade_inputs", None)                  # "Behind the grade" is the board line's own block: this line has no letter or stake
+    doc.pop("line_vs_usual", None)                 # lu-1: the board line's usual line is its own platform's; this book's line is not compared with it
     return 200, doc
 
 

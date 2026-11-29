@@ -1418,6 +1418,9 @@ export function mount(C) {
       const same=(doc?.market_books?.same||[]).filter(x=>num(x.chance)), b=same.find(x=>x.kind==='devig')||same.find(x=>x.kind==='mid');
       if(b&&Number(b.line)===line)priceFact(side==='over'?b.chance:1-b.chance,`${esc(b.platform_label)}${b.kind==='devig'?', with the bookmaker’s cut taken out':', midpoint price'}`);
     }
+    /* 7. lu-1 line vs usual: weight 0, neutral, and FIRST in "Also good to know" so the list's cap never drops it */
+    const lv=PX().lvu?.(r,doc);
+    if(lv)add(`${esc(lv.headline)}${lv.reasons.length?` <small>${lv.reasons.map(x=>esc(x.text)).join(' · ')}</small>`:''}`,0,true);
     return {lean,side,graded,...out};
   }
   function keyStatsHtml(r) {
