@@ -191,7 +191,7 @@ def test_classic_book_link_rechecks_without_tracking(ctx, env, monkeypatch):
         assert box.locator('a').first.bounding_box()['height'] < 100
         no_h_scroll(p)
     assert p.evaluate("fetch('/api/upgrade/mine').then(r=>r.json())")['receipts'] == []
-    box.locator('button').click()
+    box.locator('button.u-x').click()
     # A click must contact the server again, not reuse the earlier checked URL.
     p.route('**/api/upgrade/recheck', lambda r: r.fulfill(status=503, content_type='application/json', body='{"error":"offline"}'))
     p.locator('[data-u=open-entry]').first.click()
