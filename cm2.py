@@ -406,45 +406,6 @@ def replay(rec):
 
 STATS = {"computed": 0, "ineligible": 0, "error": 0}
 
-# audit 2026-11-28: the live tables had no freshness limit - a refused / failed rebuild (learning child skipped on memory,
-# np.save on a full disk) left live cm-2 projecting from the last tables indefinitely, with no flag. /health reports their
-# age (warn past HEALTH_WARN_H); CM2_MAX_AGE_H (env, default unset = no limit, as before) makes a line whose tables are
-# older than the limit a HELD grade (the board keeps its last grade or hides the line - the transient rule), never a quiet
-# projection from old tables and never a fallback to another model.
-HEALTH_WARN_H = 12.0
-STALE_MARK = "cm-2 tables older than the limit"
-
-
-def max_age_h(env=None):
-    v = (env or os.environ).get("CM2_MAX_AGE_H")
-    try:
-        return float(v) if v not in (None, "") and float(v) > 0 else None
-    except ValueError:
-        return None
-
-
-def tables_age_h(meta, now=None):
-    """Hours since the tables were built (meta.built_at), None when unknown."""
-    try:
-        b = datetime.fromisoformat(str((meta or {}).get("built_at")).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        return None
-    b = b if b.tzinfo else b.replace(tzinfo=timezone.utc)
-    return ((now or datetime.now(timezone.utc)) - b).total_seconds() / 3600.0
-
-
-def freshness(now=None):
-    """/health: the live tables' build time and age, and the switch limit. Read-only (pointer file / loaded meta)."""
-    m = _T.get("meta")
-    if m is None and POINTER.exists():
-        try:
-            m = json.loads(POINTER.read_text())
-        except (OSError, ValueError):
-            m = None
-    age = tables_age_h(m, now) if m else None
-    return {"built_at": (m or {}).get("built_at"), "age_h": None if age is None else round(age, 2),
-            "tables_sha": (m or {}).get("tables_sha"), "warn_h": HEALTH_WARN_H, "max_age_h": max_age_h()}
-
 
 def status():
     m = _T.get("meta")

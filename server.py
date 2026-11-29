@@ -538,22 +538,18 @@ def _hltv_unreachable(g):
     return "HLTV database unreachable" in ps or ("HLTV database not configured" in ps and hltv_required())
 
 
-def no_legacy():
-    """CS2_NO_LEGACY=1 (audit 2026-11-28, default off): a grade on the old pipeline because the performance model failed
-    for a non-transient reason (a code error, 'not found in HLTV' with no BO3.gg rows) is HELD like an HLTV blip - the
-    board keeps the line's last grade or hides it, the card shows no temporary numbers, the pick log records nothing -
-    instead of a legacy grade with letters and stakes (owner rule: never fall back to legacy)."""
-    return os.environ.get("CS2_NO_LEGACY", "0").strip() == "1"
-
-
 def model_hold(g):
-    """A grade held because the live projection is unavailable for a non-network reason (never an HLTV blip - that is
-    perf_transient's own case): cm-2 tables past CM2_MAX_AGE_H, or (CS2_NO_LEGACY) any other old-pipeline grade. Both
-    switches default off, so this is False and every path is unchanged."""
+    """A grade HELD because the live projection is unavailable for a non-network reason (never an HLTV blip - that is
+    perf_transient's own case), behind switches that default off (cs2_holds.py, audit 2026-11-28): a perf-cm2 grade while
+    the cm-2 tables are past CM2_MAX_AGE_H, or (CS2_NO_LEGACY=1) an old-pipeline grade made because the performance model
+    failed non-transiently. Both off: always False, every path unchanged."""
+    import cs2_holds
     ps = str((g or {}).get("projection_source") or "")
-    if not ps.startswith("legacy") or _hltv_unreachable(g):
+    if _hltv_unreachable(g):
         return False
-    return __import__("cm2").STALE_MARK in ps or no_legacy()
+    if ps.startswith("legacy"):
+        return cs2_holds.no_legacy()
+    return cs2_holds.cm2_stale(g)
 
 
 def odds_transient(g):
@@ -1255,8 +1251,8 @@ def ops_checks(now=None):
     except Exception as e:
         out["settlement_lag"] = _check("warn", error=type(e).__name__)
     try:                                   # audit 2026-11-28: age of the live cm-2 tables (Maps 1-2 kills / HS projections)
-        import cm2
-        fr = cm2.freshness(now)
+        import cs2_holds
+        fr = cs2_holds.freshness(now)
         if fr["age_h"] is None:
             st_ = "warn" if hltv_required() else "ok"         # no tables where the HLTV database is required
         else:
@@ -6972,6 +6968,9 @@ if __name__ == "__main__":
         except Exception:
             traceback.print_exc()
     threading.Thread(target=_pack_cache, daemon=True, name="pack-cache").start()
+    import cs2_holds
+    if cs2_holds.namesake_refuse():                   # audit 2026-11-28 CS2_NAMESAKE_REFUSE=1 (default off)
+        cs2_holds.install_namesake_refusal()
     if PRELOAD:
         threading.Thread(target=preload_forever, daemon=True, name="preload").start()   # cleans up first
         threading.Thread(target=settle_forever, daemon=True, name="settle").start()     # own cadence (audit 2026-11-28)

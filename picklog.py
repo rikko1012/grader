@@ -1813,7 +1813,7 @@ def scope_result(r, same_day_only=False):
     a BO3.gg-slug pick's canonical match (_canonical_hltv, the identity grading uses). Never a date window: an earlier
     meeting of the same teams (yesterday's upper-bracket final, this morning's opener) used to settle the pick."""
     import hltv
-    from scope import scope_total, MAP3_NOT_PLAYED, MAP3_NOT_IN_FORMAT
+    from scope import scope_total, MAP3_NOT_PLAYED
     day = (r["match_start"] or "")[:10]
     slug = str(_col(r, "match_slug") or "")
     own = int(slug[5:]) if slug.startswith("hltv-") and slug[5:].isdigit() else None
@@ -1900,6 +1900,9 @@ def scope_result(r, same_day_only=False):
         return {"status": "wait", "reason": "HLTV map scoreboard incomplete (captured before the map finished)"}
     maps = [{"number": x["number"], "kills": x["kills"], "headshots": x["headshots"], "won": x["won"]} for x in ms]
     total, used = scope_total(maps, sc, r["prop"], best_of=best_of)
+    if (total is None and sc == "123" and best_of == 2 and {1, 2} <= {x["number"] for x in ms}
+            and not any(x["number"] == 3 for x in ms)):
+        used = MAP3_NOT_IN_FORMAT                      # audit 2026-11-28: a best-of-2 never has a map 3 (1-1 or 2-0)
     if total is None and used in (MAP3_NOT_PLAYED, MAP3_NOT_IN_FORMAT):
         return {"status": "void", "reason": used}      # Underdog voids Maps 1-3 when map 3 isn't played
     if total is None:
@@ -1916,6 +1919,11 @@ def scope_result(r, same_day_only=False):
             # which identity the match was read under (stored with the settlement - evaluation keys on verified ones)
             "identity": "hltv id" if own is not None else (how or "canonical match") if link is not None else "date window (matchid not loaded)",
             "date": ms[0].get("date")}             # HLTV's UTC match date (start evidence for the reschedule rule)
+
+
+# audit 2026-11-28: a best-of-2 never plays map 3 - the same "must play each map" void as a BO3 that ends 2-0, by the format,
+# not the 3-day clock (it used to wait as "map 3 missing"). Kept here, not in scope.py, so the model tag's files are unchanged.
+MAP3_NOT_IN_FORMAT = "map 3 not played (best-of-2 series) - Maps 1-3 picks void"
 
 
 def _ident(res):
