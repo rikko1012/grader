@@ -40,7 +40,7 @@ closing_line REAL, clv REAL, settled_at TEXT"""
 _SCHEMA_OK = [False]
 
 
-def _model_version():
+def _model_version(env=None):
     """Short hash of everything that can move a grade (grader, simulation, the inputs pipeline):
     every pick says exactly which version made it."""
     import hashlib
@@ -59,7 +59,22 @@ def _model_version():
             h.update((Path(__file__).resolve().parent / f).read_bytes())
         except OSError:
             pass
+    # audit 2026-11-28: a grade-moving env switch flipped on Render used to keep the same tag, so forward cohorts "per exact
+    # tag" and slip eligibility (graded_model == MODEL_VERSION) could not tell the two configurations apart. A switch at
+    # its code default adds nothing (the tag is the file hash, exactly as before); a non-default value is hashed in.
+    for name, default in GRADE_ENV_SWITCHES:
+        v = (env or os.environ).get(name)
+        if v is not None and v.strip() != default:
+            h.update(f"\nenv:{name}={v.strip()}".encode())
     return h.hexdigest()[:10]
+
+
+# every env switch that can move a projection, chance, side, letter or stake on the CS2 path, with its code default
+GRADE_ENV_SWITCHES = (("CM2_LIVE", "1"), ("CM2_HS_LIVE", "1"), ("SR_BO3_1", "1"), ("CS2_AWP_HS_LIFT", "1"),
+                      ("BO3_PROJ_SHADOW", "1"),
+                      # audit 2026-11-28 switches (default off)
+                      ("CM2_MAX_AGE_H", ""), ("CS2_NAMESAKE_REFUSE", "0"), ("CS2_NO_LEGACY", "0"),
+                      ("CS2_CAP_UNMAPPED_TEAM", "0"))
 
 
 MODEL_VERSION = _model_version()

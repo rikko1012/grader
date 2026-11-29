@@ -146,3 +146,14 @@ def test_record_challengers_are_judged_against_the_published_chance(tmp_path, mo
     st_ = L.paired_stats([u], B=50, slope=False)
     assert st_["replay_gap"] == 0 and st_["baseline"] == {"published": 1}
     assert st_["gain_vs_live_arm"] is not None and st_["replay_gap_live_arm"] > 0.05
+
+
+def test_grade_moving_env_switches_change_the_model_tag():
+    """Flipping CM2_LIVE / CM2_HS_LIVE / a stake switch on Render kept MODEL_VERSION unchanged. A non-default value is now
+    hashed in; every switch at its default gives exactly the file-only tag."""
+    import picklog
+    base = picklog._model_version(env={})
+    assert picklog._model_version(env={"CM2_LIVE": "1", "SR_BO3_1": "1"}) == base       # defaults: same tag
+    assert picklog._model_version(env={"CM2_LIVE": "0"}) != base
+    assert picklog._model_version(env={"CS2_AWP_HS_LIFT": "0"}) != base
+    assert picklog._model_version(env={"CM2_LIVE": "0"}) != picklog._model_version(env={"CM2_HS_LIVE": "0"})
