@@ -573,6 +573,23 @@ def _events_with_offers(con, league, event_ids):
     return out
 
 
+def _current_offer_revisions(con, idents):
+    """{(source, source_key): (record_id, event_id)} - each identity's CURRENT revision (store.CURRENT_SQL, the highest
+    non-late revision) over hot + archive (records_meta_all: metadata only, no archive file is decoded).
+
+    audit 2026-11-28 (sportsettle #1): store.offers(event_id=X) filters to event X BEFORE taking MAX(revision), so an
+    identity whose newest revision moved to another game (reschedule, resolver correction, re-linked PP / UD id) still
+    settled its old revision under X. The caller settles an offer under X only when this current revision is the one
+    it read AND still names X."""
+    out = {}
+    for source, key in sorted(set(idents)):
+        row = con.execute(f"SELECT record_id, event_id, MAX(revision) FROM records_meta_all WHERE kind = 'offer' AND "
+                          f"source = ? AND source_key = ? AND {store.CURRENT_SQL}", (source, key)).fetchone()
+        if row is not None and row[0] is not None:
+            out[(source, key)] = (row[0], row[1])
+    return out
+
+
 def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None):
     """Settle the stored offers of this league's started games. Every game started in the last SETTLE_LOOKBACK_DAYS is
     re-read (ESPN corrects box scores). CATCH-UP (fresh 2026-10-24): an older game since SETTLE_FLOOR (or `since`)
@@ -623,10 +640,16 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
                 out["events"] += 1                      # for every player (and the game is not marked done)
                 continue
             sts = []
-            for _, o in store.offers(con, event_id=e.event_id, limit=100000):
-                if o.player_id is None or o.platform.startswith(("oddsapi", "oddspapi")) or \
-                        o.platform in ("fanduel", "betrivers", "unibet_au", "pointsbet_au"):
-                    continue                            # book prices are market references, never settled offers
+            cand = [(rid, o) for rid, o in store.offers(con, event_id=e.event_id, limit=100000)
+                    if not (o.player_id is None or o.platform.startswith(("oddsapi", "oddspapi")) or
+                            o.platform in ("fanduel", "betrivers", "unibet_au", "pointsbet_au"))]
+            # book prices (above) are market references, never settled offers
+            cur = _current_offer_revisions(con, [o.identity() for _, o in cand])
+            for rid, o in cand:
+                c = cur.get(o.identity())
+                if c is not None and c[0] != rid and c[1] is not None and c[1] != e.event_id:
+                    out["moved"] = out.get("moved", 0) + 1     # its current revision is another game's offer: that
+                    continue                                    # game settles it (its old revision never does)
                 sts += settlement.settle_offer(o, obs.get(o.player_id, {}), e, observed_at)
             c = settlement.record(con, sts)
             for k, v in c.items():
