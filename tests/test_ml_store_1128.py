@@ -1,8 +1,8 @@
 """storage-1128: the moneyline archive pass must not stall when the keep-set scan alone outlasts the time budget.
 
 Production 2026-11-28 23:40Z: last_pass = {days: [], pending_days: 2, error: null, kept_old_rows: 327,085, took_s: 889}.
-The 600 s budget clock started before the keep-set scan, so every pass stopped before its first day and ml_quotes grew from
-300,743 rows (Nov 23) to 685,809 rows (Nov 29) towards the 1,500 MB cap. These tests drive the pass with a fake clock that
+The 600 s budget clock started before the keep-set scan, so from Nov 28 every pass stopped before its first day (backlog Nov 24-25; ml_quotes
+300,743 rows on Nov 23, 685,809 on Nov 29, mostly the 3-day raw window refilling after the Nov 23 resume) towards the 1,500 MB cap. These tests drive the pass with a fake clock that
 makes the scan (and each day) "slow", and check: at least one day is archived per pass, the budget still bounds a pass, the
 archive stays verified and complete (archived + live == before, every column, original rowids), the evaluation answers are
 identical, crashes leave every row live and the next pass finishes, repeated passes are a no-op, and the stall alert."""
