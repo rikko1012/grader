@@ -91,6 +91,7 @@ def store_cap_mb(env_cap=None, base=None):
 SETTLE_LOOKBACK_DAYS = 4                 # box scores re-read for corrections this long after a game
 SETTLE_FLOOR = os.environ.get("SPORTS_SETTLE_FLOOR", "2026-10-20T00:00:00Z")   # catch-up reaches back to here
 SETTLE_CATCHUP_MAX = int(os.environ.get("SPORTS_SETTLE_CATCHUP_MAX", "40"))  # older unsettled games per run
+CLOSINGS_BUDGET_S, CLOSINGS_MIN_S = 120.0, 30.0   # lu-1 closings index per settle-post run (sports/line_vs_usual.py)
 WINDOW_DAYS = {"nba": 2, "wnba": 2, "cbb": 2, "nfl": 7, "cfb": 7}
 SOURCES = ("espn", "pp", "ud", "kalshi", "injuries", "oddsapi", "polymarket", "books", "games")
 # cmd_ingest runs leagues on parallel threads; the books job and the game tick share per-process leases and
@@ -858,6 +859,19 @@ def _post_settle(leagues, con, stage_s, t0, stages_name, budget_s=None, ledger=T
     except Exception as e:                              # noqa: BLE001
         out["model_learning"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
     stage_s.append(["model_learning", round(time.time() - t0, 1)])
+    # lu-1 closings index (sports/line_vs_usual.py, SCOUT_LINE_USUAL on unless "0"; weight 0): the closing standard pick'em
+    # line of the offers of games that started 3 h+ ago, resumable, CLOSINGS_BUDGET_S at most per run (at least
+    # CLOSINGS_MIN_S even when the scorecards spent the job's budget, so neither starves the other)
+    try:
+        from . import line_vs_usual
+        if line_vs_usual.enabled():
+            left = (deadline - time.time()) if deadline else CLOSINGS_BUDGET_S
+            per = max(CLOSINGS_MIN_S, min(CLOSINGS_BUDGET_S, left)) / max(1, len(leagues))
+            out["line_closings"] = {lg: line_vs_usual.fill(lg, budget_s=per, scon=con) for lg in leagues
+                                    if lg in ("nba", "nfl")}
+            stage_s.append(["line_closings", round(time.time() - t0, 1)])
+    except Exception as e:                              # noqa: BLE001 - never breaks settlement
+        out["line_closings"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
     counters = {"model_learning": _learning_counters(out["model_learning"]), **(stages_extra or {})}
     if not ledger:
         _write_stages(stages_name, stage_s, extra=counters)

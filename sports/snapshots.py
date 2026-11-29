@@ -1129,6 +1129,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
     av_desig, av_lineup = availability.designations(league, [eid for eid, (_, e, _) in events.items()
                                                              if e.start_utc > now]) if inj_cur else ({}, {})
     av_held = {}
+    lu = _line_usual_pass(league, now, events, teams, cur_team, team_players, inj_cur, av_desig, av_lineup,
+                          all_inj_players, players, markets_rows)
     view_out = board_view.StreamWriter(root / "board_view.json",       # bv-1 hit rates, streamed per player
                                        {**base_meta, "part": "view", "rule": board_view.VERSION})
     for pid in pids:
@@ -1199,6 +1201,13 @@ def build(con, league, now=None, base=None, history=True, results=True):
             pblk = context_reconcile.Checker.player_block(_cc_event(next_ev["event_id"]), pid, tid)
             if pblk:
                 pfile["context_check"] = pblk
+        if lu is not None:                               # lu-1 (weight 0): absent with SCOUT_LINE_USUAL=0 or no usual line
+            try:
+                lvu = lu.player(pid, games)
+            except Exception:                            # noqa: BLE001 - never breaks a build
+                lvu = None
+            if lvu:
+                pfile["line_vs_usual"] = lvu
         _write(pl_dir / f"{safe_name(pid)}.json", pfile)
         _write(hi_dir / f"{safe_name(pid)}.json", {**base_meta, "player_id": pid, "family": fam, "games": games})
         n_players += 1
@@ -1225,6 +1234,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
     manifest["availability"] = {"rule": availability.VERSION, "on": availability.on(), "report_read_at": inj_read_at,
                                 "listed": len(injuries), "designations": len(av_desig), "lineup_flags": len(av_lineup),
                                 "held_rows": av_held}
+    if lu is not None:
+        manifest["line_usual"] = lu.finish()
     manifest["sanity"] = write_sanity(root, sanity_log, base_meta, board_rows)
     manifest["cal_mi"] = write_cal_index(root, base_meta, board_rows)
     if results:
@@ -1244,6 +1255,25 @@ def build(con, league, now=None, base=None, history=True, results=True):
     _write(root / "manifest.json", manifest)
     return {"league": league, **manifest["counts"], "player_files": n_players, "sizes": sizes,
             "build_s": manifest["build_s"]}
+
+
+def _line_usual_pass(league, now, events, teams, cur_team, team_players, inj_cur, av_desig, av_lineup, inj_players, players,
+                     markets_rows):
+    """lu-1 board pass (sports/line_vs_usual.py), or None when SCOUT_LINE_USUAL=0 / it failed. Weight 0: reads its own closings
+    index and the game store, writes only the player files' `line_vs_usual` key and its own side store."""
+    from . import line_vs_usual
+    if not line_vs_usual.enabled():
+        return None
+
+    def name(pid_):
+        p_ = inj_players.get(pid_) or players.get(pid_)
+        return p_.name if p_ else pid_
+    try:
+        return line_vs_usual.BoardPass(league, now, events, teams, cur_team, team_players, inj_cur, av_desig, av_lineup,
+                                       name).load(markets_rows)
+    except Exception as ex:                                     # noqa: BLE001 - never breaks a build
+        sys.stderr.write(f"  line_vs_usual: {type(ex).__name__}: {str(ex)[:200]}\n")
+        return None
 
 
 def compact_quote(q):
