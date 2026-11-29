@@ -407,11 +407,31 @@ def league_stale(league, now_iso, env=None):
     return {"rule": "sh-1", "league": league, "ok_at": ok, "age_h": round(age_h, 2), "limit_h": lim}
 
 
+def _stamp_run(order, started, complete):
+    """fo-1: this run's league order + whether it got to the end ("_run"; never raises)."""
+    try:
+        from .pipeline import _atomic_write
+        d = league_stamps()
+        d["_run"] = {"order": list(order), "started_at": started, "complete": bool(complete)}
+        league_stamps_path().parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(league_stamps_path(), d)
+    except Exception:                                   # noqa: BLE001
+        pass
+
+
 def league_order(leagues, stamps=None):
-    """The requested leagues, oldest finished forecast first (never finished = first); stable otherwise."""
+    """The requested leagues, oldest finished forecast first (never finished = first); stable otherwise. After a run
+    that never completed (killed at the 900 s timeout or over its memory cap), the league that went FIRST in it goes
+    last: either it finished and used the time the next one was killed in, or it died itself - so a league that alone
+    outlasts the kill cannot starve the others run after run (it is still tried at the end)."""
     stamps = league_stamps() if stamps is None else stamps
     pos = {lg: i for i, lg in enumerate(leagues)}
-    return sorted(leagues, key=lambda lg: ((stamps.get(lg) or {}).get("ok_at") or "", pos[lg]))
+    order = sorted(leagues, key=lambda lg: ((stamps.get(lg) or {}).get("ok_at") or "", pos[lg]))
+    prev = stamps.get("_run") if isinstance(stamps.get("_run"), dict) else {}
+    first = (prev.get("order") or [None])[0] if prev and not prev.get("complete") else None
+    if first in pos and len(order) > 1:
+        order = [lg for lg in order if lg != first] + [first]
+    return order
 
 
 def _peak_rss_mb():
@@ -438,6 +458,7 @@ def run(leagues=None, forecast_at=None, log=print):
     t0 = time.time()
     started = now_utc()
     leagues = league_order(list(leagues or ["nba", "nfl"]))     # fo-1: the starved league first
+    _stamp_run(leagues, started, False)
     ver = verify_artifacts()
     hist = install_history()
     try:                                                # sm-2 shadow inputs (REGISTER A5); never blocks sm-1
@@ -492,6 +513,7 @@ def run(leagues=None, forecast_at=None, log=print):
     out["peak_rss_mb"] = _peak_rss_mb()
     pipeline._atomic_write(run_record_path(), _summary(out))
     pipeline.publish_run(_summary(out))
+    _stamp_run(leagues, started, True)                  # fo-1: this run got to the end
     return out
 
 

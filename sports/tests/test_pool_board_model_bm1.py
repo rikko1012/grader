@@ -32,7 +32,7 @@ def test_on_takes_the_board_model(monkeypatch):
                             research_only=True, forecast_at="2026-10-23T19:00:00Z")
     assert pool._pick_forecast([sm1, mkt, newer_sm1], "member")[0] is newer_sm1    # newest within the model
     assert pool._pick_forecast([mkt, old_mi], "member")[0] is old_mi              # mi-1 before a market-only model
-    assert pool._pick_forecast([mkt], "member")[0] is mkt                         # nothing else: as before
+    assert pool._pick_forecast([mkt], "member") == (None, "no Grader forecast for this exact line")   # no board letter
     assert pool._pick_forecast([sm1, mkt], "research")[0] is mkt                  # admin research policy unchanged
 
 

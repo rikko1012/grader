@@ -937,6 +937,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
                                      with_pmf_for={k for k, f in forecasts.items() if f.get("kind") != "market"})
     stage("forecast detail")
     run = forward_run(league)
+    if stale_hold:
+        run = dict(run, hold=stale_hold)                    # sh-1: the shown reason states the fact
     board_rows = []
     dnp = market_view.dnp_share(league)
     mv_stats = {"rows": 0, "with_consensus": 0, "books_listed": 0, "books_in_consensus": 0}
@@ -1604,6 +1606,8 @@ def no_forecast_reason(row, q, run):
     if not q.get("gradable"):
         why = q.get("not_gradable_because") or []
         return "Line not modelled: " + (why[0] if why else "not an ordinary line")
+    if run.get("hold"):                                # sh-1: no finished forward forecast within the limit
+        return f"No Grader forecast in the last {run['hold']['limit_h']:g} h"
     wn = run.get("why_none") or {}
     w = wn.get(f"{row['event_id']}|{row['player_id']}|{row['stat']}") or wn.get(f"{row['event_id']}|{row['player_id']}")
     if w:

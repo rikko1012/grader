@@ -168,7 +168,8 @@ def _pick_forecast(fs, policy):
     if policy == "member" and any(not f.research_only for f in cand):
         cand = [f for f in cand if not f.research_only]
     if policy == "member" and board_model_on():
-        return _board_choice(cand), None
+        f = _board_choice(cand)
+        return (f, None) if f is not None else (None, "no Grader forecast for this exact line")
     cand.sort(key=lambda f: (f.forecast_at, f.model_version, f.forecast_id), reverse=True)
     return cand[0], None
 
@@ -178,17 +179,20 @@ def board_model_on():
     the BOARD shows (snapshots._choose: newest per model, then the board's model preference sm-1 > mi-1 > sharp-2 >
     others). Off = the newest forecast of any model: every sports forecast is research_only, and an unchanged sm-1 keeps
     its first forecast_at (store input-key dedup) while market-only forecasts (mkt-<book> / mc-1) are rewritten on every
-    quote move, so the leg carried a market forecast's side and chance that the board never showed."""
+    quote move, so the leg carried a market forecast's side and chance that the board never showed. A line with only
+    market-only forecasts shows no Grader letter on the board (snapshots.scout_view), so under bm-1 it is no leg."""
     import os
     return os.environ.get("SPORTS_POOL_BOARD_MODEL", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _board_choice(cand):
     from .. import snapshots
+    from ..forecast_detail import kind
     newest = {}
     for f in sorted(cand, key=lambda f: (f.forecast_at, f.forecast_id), reverse=True):
         newest.setdefault(f.model_version, f)
-    return snapshots._choose([(f, None, None) for f in newest.values()])[0][0]
+    f = snapshots._choose([(f, None, None) for f in newest.values()])[0][0]
+    return None if kind(f.model_version) == "market" else f
 
 
 def market_by_record(boards):

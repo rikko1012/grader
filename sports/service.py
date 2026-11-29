@@ -447,7 +447,7 @@ def forward_alerts(o, jobs, now=None):
     now = time.time() if now is None else now
     lim = FORWARD_STALE_RUNS * float(mf.get("every_s") or 1800)
     from .contracts import parse_utc
-    for lg in sorted(st):
+    for lg in sorted(k for k in st if not str(k).startswith("_")):      # "_run" = the last run's order
         s = st.get(lg) or {}
         try:
             age = now - parse_utc(s["ok_at"]).timestamp() if s.get("ok_at") else None

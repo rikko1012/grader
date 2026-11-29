@@ -61,6 +61,32 @@ def test_a_kill_during_nfl_puts_nfl_first_on_the_next_run(harness):
     assert st["nfl"]["refresh"] == "failed" and st["nfl"]["ok_at"] and st["nba"]["ok_at"]
 
 
+def test_a_league_that_dies_first_goes_last_so_the_other_still_runs(harness):
+    calls, state = harness
+    state["kill"] = "nba"                                # NBA alone outlasts the kill (or its memory cap)
+    with pytest.raises(Killed):
+        fwd.run(["nba", "nfl"], log=lambda *x: None)
+    assert fwd.league_stamps()["_run"]["complete"] is False
+    calls.clear()
+    with pytest.raises(Killed):
+        fwd.run(["nba", "nfl"], log=lambda *x: None)
+    assert calls == ["refresh nfl", "refresh nba", "forecast nfl", "forecast nba"]
+    assert fwd.league_stamps()["nfl"]["ok_at"]                         # NFL forecast despite NBA dying again
+    for _ in range(4):                                   # while NBA keeps dying, NFL still forecasts every other run
+        calls.clear()
+        with pytest.raises(Killed):
+            fwd.run(["nba", "nfl"], log=lambda *x: None)
+        nfl_ran = "forecast nfl" in calls
+        calls.clear()
+        with pytest.raises(Killed):
+            fwd.run(["nba", "nfl"], log=lambda *x: None)
+        assert nfl_ran or "forecast nfl" in calls
+    calls.clear()
+    state["kill"] = None
+    fwd.run(["nba", "nfl"], log=lambda *x: None)
+    assert fwd.league_stamps()["_run"]["complete"] is True and fwd.league_stamps()["nba"]["ok_at"]
+
+
 def test_healthy_runs_keep_the_requested_order():
     assert fwd.league_order(["nba", "nfl"], {}) == ["nba", "nfl"]
     same = {"nba": {"ok_at": "2026-11-28T00:00:00Z"}, "nfl": {"ok_at": "2026-11-28T00:00:00Z"}}
@@ -68,6 +94,8 @@ def test_healthy_runs_keep_the_requested_order():
     nba_older = {"nba": {"ok_at": "2026-11-28T00:00:01Z"}, "nfl": {"ok_at": "2026-11-28T00:05:00Z"}}
     assert fwd.league_order(["nba", "nfl"], nba_older) == ["nba", "nfl"]
     assert fwd.league_order(["nfl"], nba_older) == ["nfl"]
+    done = dict(nba_older, _run={"order": ["nba", "nfl"], "started_at": "2026-11-28T00:00:00Z", "complete": True})
+    assert fwd.league_order(["nba", "nfl"], done) == ["nba", "nfl"]
 
 
 def test_a_failed_league_stays_first_and_ops_warns(harness):

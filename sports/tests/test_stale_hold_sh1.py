@@ -93,3 +93,54 @@ def test_on_no_stamp_or_a_bad_stamp_never_hides(world, tmp_path, monkeypatch):
     monkeypatch.setenv("SPORTS_FORECAST_STALE_H", "4")
     _stamp("2026-10-23T17:30:00Z")
     assert fwd.league_stale("nba", NOW) is None                      # the limit is configurable
+
+
+def test_on_a_real_sm1_forecast_and_its_line_read_are_both_held(tmp_path, monkeypatch):
+    """With a real sm-1 forecast (saved PMF) a second line of the same market gets a line read; the hold must take
+    both: no forecast, no line read, no letter, and the shown reason states the fact."""
+    from dataclasses import replace
+    from sports.tests.test_line_correctness_model import _fit, _hist, _store_world
+    from sports.model import datasets, forward
+    for k in ("SPORTS_FORECAST_STALE_HOLD", "SPORTS_FORECAST_STALE_H"):
+        monkeypatch.delenv(k, raising=False)
+    hcon = _hist(tmp_path)
+    monkeypatch.setattr(datasets, "db_path", lambda: tmp_path / "history.db")
+    art = tmp_path / "artifacts"
+    art.mkdir()
+    monkeypatch.setattr(forward, "ART_DIR", art)
+    _fit(hcon, art)
+    con = store.connect()
+    rid1 = _store_world(con)
+    forward.forecast_league(con, hcon, "nba", "2026-01-31T21:00:00Z", log=lambda *x: None)
+    a = store.get(con, rid1)
+    rid2 = store.put(con, replace(a, platform="underdog", offer_id="ud:x", line=19.5,
+                                  sides=tuple(replace(s, price_format="payout_multiplier", multiplier=1.0)
+                                              for s in a.sides),
+                                  variant="balanced", observed_at="2026-01-31T21:10:00Z",
+                                  known_at="2026-01-31T21:10:00Z"))["record_id"]
+    now = "2026-01-31T21:30:00Z"
+
+    def quotes(base):
+        snapshots.build(con, "nba", now=now, base=base, history=False)
+        qs = {}
+        for n in ("board.json", "board_more.json"):
+            p = base / "nba" / n
+            if p.exists():
+                for row in json.loads(p.read_text(encoding="utf-8"))["markets"]:
+                    for q in row["q"]:
+                        qs[q["r"]] = q
+        return qs
+    _stamp("2026-01-31T21:00:00Z")
+    off = quotes(tmp_path / "off")
+    assert off[rid1].get("f") and off[rid2].get("lr") and off[rid1].get("x") and off[rid2].get("x")
+    monkeypatch.setenv("SPORTS_FORECAST_STALE_HOLD", "1")
+    _stamp("2026-01-31T19:00:00Z")                                    # 2.5 h before the build
+    on = quotes(tmp_path / "on")
+    for rid in (rid1, rid2):
+        assert not on[rid].get("f") and not on[rid].get("lr") and not on[rid].get("x"), on[rid]
+    card = json.loads((tmp_path / "on" / "nba" / "players" / f"{snapshots.safe_name(a.player_id)}.json").read_text(
+        encoding="utf-8"))
+    reasons = {q["record_id"]: q.get("no_fc") for r in card["markets"] for q in r["quotes"]}
+    assert reasons[rid1] == "No Grader forecast in the last 2 h"
+    con.close()
+    hcon.close()
