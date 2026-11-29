@@ -941,3 +941,78 @@ def test_coverage_per_pass_splits_lines_without_a_usual_line_by_reason(world):
     assert run() == cov
     s = lvu.admin_summary(days=36500)["coverage"]["nba"]
     assert s["latest"]["standard_lines"] == 7 and s["history"] == []           # same counts: one row, not two
+
+
+def test_real_path_build_then_fill_joins_the_graded_quote_to_its_own_closing(world, monkeypatch):
+    """Through the real path: the board build logs the line with the quote's own offer id (offer_view), fill reads the game
+    after it started and the comparison joins that row to the closing of the SAME offer (records_meta source / source_key)."""
+    monkeypatch.setattr(lvu, "forecast_of", lambda q, f: ("fc-real", "sm-1", "under"))
+    snapshots.build(world, "nba", now=NOW, results=False)
+    lc = lvu.connect()
+    side = {r["platform"]: dict(r) for r in lc.execute("SELECT platform, offer_id, offer_revision, offer_observed_at FROM side")}
+    lc.close()
+    assert side["prizepicks"]["offer_id"] == "pp:t" and side["prizepicks"]["offer_revision"] == 1
+    assert side["underdog"]["offer_id"] == "ud:t"
+    store.put(world, h.event(eid="nba:espn:tonight", start=TONIGHT, status="final", observed_at=_t(TONIGHT, 3),
+                             known_at=_t(TONIGHT, 3)))
+    world.commit()
+    r = lvu.fill("nba", now=_t(TONIGHT, 4), scon=world)
+    assert r["compared"] == 1
+    lc = lvu.connect()
+    got = {x["platform"]: dict(x) for x in lc.execute("SELECT * FROM closing_cmp")}
+    lc.close()
+    pp = got["prizepicks"]
+    assert (pp["status"], pp["closing_offer_id"], pp["closing"], pp["movement"], pp["toward_side"], pp["model_side"]) == \
+        ("available", "pp:t", 26.5, 0.0, 0.0, "under")
+    assert got["underdog"]["status"] == "available" and got["underdog"]["closing_offer_id"] == "ud:t"
+
+
+def test_comparison_has_a_reserved_slice_when_the_reads_use_the_whole_budget(monkeypatch):
+    """A pass whose event reads stop at the deadline still compares the events read by earlier passes (reserved slice first)."""
+    _cmp_world(closings=[("pp:a", 27.5, "2026-11-20T22:30:00Z")], side=[(26.5, NOW, "over", "pp:a")])
+    con = store.connect()
+    _seed_prior(con)
+    monkeypatch.setattr(lvu, "_fill_event", lambda *a, **k: None)          # every read is cut by the deadline
+    r = lvu.fill("nba", now="2026-11-21T06:00:00Z", scon=con, budget_s=30)
+    con.close()
+    assert r["stopped"] and r["events"] == 0 and r["compared"] == 1
+
+
+def test_a_store_made_before_the_new_columns_reads_and_migrates_without_touching_rows(tmp_path, monkeypatch):
+    """fe2c9988 schema (side without offer_id / offer_revision / offer_observed_at / variant, no side_fc / closing_cmp /
+    closings_miss / coverage): the read-only admin read works, connect() adds the columns by ADD COLUMN and the old row
+    is byte-for-byte the same."""
+    import sqlite3
+    db = tmp_path / "old_line_usual.db"
+    monkeypatch.setenv("SCOUT_LINE_USUAL_DB", str(db))
+    con = sqlite3.connect(db)
+    con.executescript("""
+        CREATE TABLE closings (id INTEGER PRIMARY KEY, league TEXT NOT NULL, platform TEXT NOT NULL, offer_id TEXT NOT NULL,
+          player_id TEXT NOT NULL, stat TEXT NOT NULL, scope TEXT NOT NULL, variant TEXT, event_id TEXT NOT NULL,
+          start TEXT NOT NULL, line REAL NOT NULL, known_at TEXT NOT NULL, revision INTEGER NOT NULL, filled_at TEXT NOT NULL,
+          UNIQUE (platform, offer_id, event_id));
+        CREATE TABLE closings_done (league TEXT NOT NULL, event_id TEXT NOT NULL, start TEXT NOT NULL, offers INTEGER NOT NULL,
+          closings INTEGER NOT NULL, done_at TEXT NOT NULL, skipped INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (league, event_id));
+        CREATE TABLE side (id INTEGER PRIMARY KEY, version TEXT NOT NULL, sport TEXT NOT NULL, key TEXT NOT NULL,
+          event TEXT NOT NULL, start TEXT, platform TEXT, player_id TEXT, stat TEXT, scope TEXT, line REAL NOT NULL, usual REAL,
+          n INTEGER, gap REAL, dir TEXT, explained INTEGER, codes TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, forecast_id TEXT,
+          model_version TEXT, model_side TEXT);
+        INSERT INTO side (version, sport, key, event, start, platform, player_id, stat, scope, line, usual, n, gap, dir,
+          explained, codes, at, forecast_id, model_version, model_side) VALUES ('lu-1', 'nba', 'k', 'nba:espn:1',
+          '2099-01-01T00:00:00Z', 'prizepicks', 'p', 'points', 'full_game', 26.5, 21.0, 4, 5.5, 'above', 0, '',
+          '2026-11-29T00:00:00Z', 'f1', 'sm-1', 'over');
+    """)
+    con.commit()
+    before = con.execute("SELECT * FROM side").fetchall()
+    con.close()
+    s = lvu.admin_summary(days=36500)
+    assert s["sports"]["nba"]["moved"] == 1 and s["latest_unexplained"][0]["offer_id"] is None
+    assert s["closing_comparison"]["sports"] == {}                      # no comparison table yet: nothing claimed
+    lc = lvu.connect()
+    cols = {r[1] for r in lc.execute("PRAGMA table_info(side)")}
+    after = lc.execute("SELECT id, version, sport, key, event, start, platform, player_id, stat, scope, line, usual, n, gap, "
+                       "dir, explained, codes, at, forecast_id, model_version, model_side FROM side").fetchall()
+    new = lc.execute("SELECT offer_id, offer_revision, offer_observed_at, variant FROM side").fetchone()
+    lc.close()
+    assert {"offer_id", "offer_revision", "offer_observed_at", "variant"} <= cols
+    assert [tuple(r) for r in after] == [tuple(r) for r in before] and tuple(new) == (None, None, None, None)

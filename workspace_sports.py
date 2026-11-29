@@ -1198,16 +1198,17 @@ def line_vs_usual(x, player):
     game, stat, scope and line, standard lines only - plus the member headline (line_usual.headline). No new upstream read: the
     player file is the one the card already fetched through the shared _player read. Reasons are re-checked against the card's
     hedge words (card_grade_inputs.HEDGE); a block whose reasons all drop is shown as the gap alone. Tied to the forecast
-    revision: an entry built beside a forecast ("f", the forecast attached to that quote at that build) shows only on the
-    card of that same forecast (x["fid"]) - a card on a newer forecast gets no block until Sports rebuilds the player file.
-    Every reason is context (weight 0): no forecast revision records a contribution from it."""
+    revision: an entry built beside a forecast ("f", the forecast attached to that quote at that build) is not shown on a card
+    whose own forecast (x["fid"]) is a DIFFERENT one - a card on a newer forecast gets no block until Sports rebuilds the
+    player file. A card with no forecast id of its own (a line read, a market-only view) shows it as before. Every reason is
+    context (weight 0): no forecast revision records a contribution from it."""
     if not lu_on() or not player or x.get("line_type") != "standard":
         return None
     for ent in player.get("line_vs_usual") or ():
         b = ent.get("b") if isinstance(ent, dict) else None
         if not isinstance(b, dict) or ent.get("p") != x.get("p") or ent.get("e") != x.get("e"):
             continue
-        if "f" in ent and ent.get("f") != x.get("fid"):
+        if "f" in ent and x.get("fid") is not None and ent.get("f") != x["fid"]:
             continue                                    # built beside another forecast revision of this line
         if ent.get("stat") != x.get("st") or (ent.get("scope") or "full_game") != x.get("scope"):
             continue

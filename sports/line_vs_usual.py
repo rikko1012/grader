@@ -134,6 +134,7 @@ MISS_MAX_ROWS = 3_000_000                       # closings_miss / side_fc / clos
 CMP_RULE = "lc-1"                               # closing comparison rule tag (a corrected rule appends under a new tag)
 CMP_EVENTS_PER_PASS = 200                       # read events compared per fill pass (the rest next pass)
 CMP_ROWS_MAX = 20000                            # side rows read per event (bounded)
+CMP_SHARE = 0.1                                 # share of a fill pass reserved (first) for the comparison of read events
 CMP_LABEL = "line movement after the grade, relative to the original side"
 CMP_REASONS = ("no_closing", "post_lock_only", "alternate_only", "variant_unknown", "ambiguous", "graded_after_lock")
 COVERAGE_REASONS = ("fewer_than_3_events", "alternate_line", "unsupported_period", "no_history_source", "identity_unresolved",
@@ -412,6 +413,10 @@ def fill(league, now=None, budget_s=PASS_BUDGET_S, max_events=EVENTS_PER_PASS, s
     scon = scon or store.connect(read_only=True)
     lcon = lcon or connect()
     out = {"league": league, "on": True, "events": 0, "offers": 0, "closings": 0, "stopped": False, "skipped": 0}
+    try:                                                # reserved slice first: events read by earlier passes are compared
+        out["compared"] = compare_done(lcon, league, now, t0 + CMP_SHARE * budget_s)   # even when the reads use the rest
+    except Exception as ex:                             # noqa: BLE001 - own store only; never breaks the closings pass
+        out["compared"], out["compare_error"] = 0, f"{type(ex).__name__}: {str(ex)[:120]}"
     # a hard stop inside any one statement too (an archived offer's revisions decode files): SQLite interrupts it at the deadline
     scon.set_progress_handler(lambda: 1 if time.time() > deadline else 0, PROGRESS_OPS)
     try:
@@ -451,8 +456,8 @@ def fill(league, now=None, budget_s=PASS_BUDGET_S, max_events=EVENTS_PER_PASS, s
         out["stopped"] = True
     finally:
         scon.set_progress_handler(None, 0)
-        try:                                            # own store only (line_usual.db); never breaks the closings pass
-            out["compared"] = compare_done(lcon, league, now, deadline)
+        try:                                            # then this pass's newly read events, in the time left
+            out["compared"] += compare_done(lcon, league, now, deadline)
         except Exception as ex:                         # noqa: BLE001
             out["compare_error"] = f"{type(ex).__name__}: {str(ex)[:120]}"
         if own_s:
@@ -1110,9 +1115,9 @@ def toward(side, movement):
     Over: a closing line ABOVE the graded line means the market moved toward Over -> +movement. Under: a closing line BELOW
     the graded line means the market moved toward Under -> -movement. 0 = the line did not move (a real, available 0)."""
     if side == "over":
-        return movement
+        return movement + 0.0
     if side == "under":
-        return -movement
+        return -movement + 0.0                          # + 0.0: an unmoved Under line is 0.0, never -0.0
     return None
 
 
@@ -1246,11 +1251,19 @@ def closing_summary(lcon, since, now, latest_rows, done):
 
     def sp(s):
         return per.setdefault(s, {"available": 0, "unavailable": {r: 0 for r in CMP_REASONS}, "excluded_no_original_side": 0,
-                                  "event_not_started": 0, "pending_fill": 0, "_all": [], "_cell": defaultdict(list),
+                                  "event_not_started": 0, "pending_fill": 0, "unavailable_detail": {}, "by_platform": {},
+                                  "_all": [], "_cell": defaultdict(list),
                                   "_side": defaultdict(list)})
-    for r in lcon.execute("SELECT sport, status, reason, dir, explained, model_side, toward_side FROM closing_cmp WHERE "
+    for r in lcon.execute("SELECT sport, platform, status, reason, detail, dir, explained, model_side, toward_side FROM closing_cmp WHERE "
                           "rule = ? AND start >= ? LIMIT 500000", (CMP_RULE, since)):
         d = sp(r["sport"])
+        pl = d["by_platform"].setdefault(r["platform"] or "", {"available": 0, "unavailable": 0, "excluded": 0,
+                                                                "_t": []})
+        pl[r["status"] if r["status"] in ("available", "excluded") else "unavailable"] += 1
+        if r["status"] == "available":
+            pl["_t"].append(r["toward_side"])
+        elif r["status"] == "unavailable" and r["detail"]:
+            d["unavailable_detail"][r["detail"]] = d["unavailable_detail"].get(r["detail"], 0) + 1
         if r["status"] == "available":
             d["available"] += 1
             d["_all"].append(r["toward_side"])
@@ -1271,6 +1284,8 @@ def closing_summary(lcon, since, now, latest_rows, done):
         out["sports"][s]["toward_side"] = _stats(d["_all"])
         out["sports"][s]["by_dir_explained"] = {c: _stats(v) for c, v in sorted(d["_cell"].items())}
         out["sports"][s]["by_original_side"] = {c: _stats(v) for c, v in sorted(d["_side"].items())}
+        out["sports"][s]["by_platform"] = {p_: dict({k: v for k, v in x.items() if k != "_t"}, toward_side=_stats(x["_t"]))
+                                           for p_, x in sorted(d["by_platform"].items())}
     return out
 
 

@@ -130,6 +130,20 @@ def test_card_shows_the_block_only_beside_the_forecast_it_was_built_with():
          "fid": "fc-1"}
     assert ws.line_vs_usual(x, {"line_vs_usual": [ent]})["usual"] == BLOCK["usual"]
     assert ws.line_vs_usual(dict(x, fid="fc-2"), {"line_vs_usual": [ent]}) is None      # a newer forecast revision
-    assert ws.line_vs_usual(dict(x, fid=None), {"line_vs_usual": [ent]}) is None
+    assert ws.line_vs_usual(dict(x, fid="fc-2"), {"line_vs_usual": [dict(ent, f=None)]}) is None   # built with no forecast
+    assert ws.line_vs_usual(dict(x, fid=None), {"line_vs_usual": [ent]})["usual"] == BLOCK["usual"]  # card has no forecast id
     legacy = {k: v for k, v in ent.items() if k != "f"}                                  # a player file built before "f"
     assert ws.line_vs_usual(dict(x, fid="fc-2"), {"line_vs_usual": [legacy]})["usual"] == BLOCK["usual"]
+
+
+def test_card_tie_on_a_real_board_row_uses_the_quote_forecast_id(monkeypatch):
+    """record_of on a compact board row: x["fid"] is the quote's own forecast id ("f", the same id the player file's quote
+    carries), so an entry built beside that forecast shows and one built beside another does not."""
+    from tests.workspace_other_fixture import nba_board
+    doc, _ = nba_board()
+    m, qq = next((m, q) for m in doc["markets"] for q in m["q"] if q.get("f") and (doc.get("fc") or {}).get(q["f"]))
+    rec, x = ws.record_of("nba", doc, m, qq, {})
+    assert x["fid"] == qq["f"]
+    ent = dict(ENT, p=x["p"], e=x["e"], stat=x["st"], scope=x["scope"], f=qq["f"], b=dict(BLOCK, line=float(x["l"])))
+    assert ws.line_vs_usual(x, _player([ent])) is not None
+    assert ws.line_vs_usual(x, _player([dict(ent, f="another-forecast")])) is None
