@@ -19,7 +19,7 @@ What is computed where
   event, logged before that event's start. The pick log keeps one row per distinct line value, logged when that value was
   FIRST seen, so a line that went 18.5 -> 19.5 -> 18.5 reads as 19.5 there; the basis says so and the card labels it.
 - reasons (weight 0, never a grade input; each a CHANGE vs the matches behind the usual line, facts known before the match):
-  favourite_more / underdog_more  his team's market win chance (factors.p_team_market of tonight's latest forecast) vs the
+  favourite_more / underdog_more  his team's market win chance (factors.p_team_market of this match's latest pick row) vs the
                                   median of the same value in those matches (last forecast before each start), >= 0.10;
   opponent_standin                tonight's opponent fields a player whose forecast says stand-in (BO3.gg lineup check,
                                   benched players are never stand-ins) and at most a minority of those matches had one;
@@ -176,7 +176,7 @@ def _read_closing(now, path=None):
     try:
         return con.execute(
             "SELECT event_id, match_slug, settle_slug, player_key, prop, scope, book, line_type, line, lock_utc, start_utc, last_seen_at "
-            "FROM closing_lines WHERE lock_utc >= ? AND COALESCE(sport, 'cs2') = 'cs2' ORDER BY lock_utc LIMIT ?",
+            "FROM closing_lines WHERE lock_utc >= ? AND COALESCE(sport, 'cs2') = 'cs2' ORDER BY lock_utc DESC LIMIT ?",   # a cut keeps the newest
             (_iso(now - WINDOW_D * 86400).replace("Z", ""), CLOSING_MAX)).fetchall()
     except sqlite3.Error:
         return []
@@ -197,7 +197,7 @@ def _read_picks(now, con=None):
             "SELECT player_id, player, team, opponent, match_slug, match_start, prop, COALESCE(scope, '12'), COALESCE(book, 'underdog'), "
             "COALESCE(line_type, 'standard'), line, logged_at, actual, json_extract(result, '$.source'), "
             "json_extract(factors, '$.p_team_market'), json_extract(factors, '$.standin_for'), json_extract(factors, '$.sniping') "
-            "FROM picks WHERE test = 2 AND match_start >= ? LIMIT ?",
+            "FROM picks WHERE test = 2 AND match_start >= ? ORDER BY id DESC LIMIT ?",   # a cut keeps the newest rows
             (_iso(now - WINDOW_D * 86400)[:10], PICKS_MAX))
     except sqlite3.Error:
         return
@@ -233,7 +233,7 @@ class _Store:
                     if cur is None or lg >= cur["lg"]:
                         self.ev[(pid, slug)] = {"lg": lg, "start": st, "team": team, "team_n": _norm(team), "opp": opp,
                                                 "opp_n": _norm(opp), "p_team": _num(p_team), "snip": _num(snip),
-                                                "nick": nick}
+                                                "nick": nick, "logged": logged}
                     if standin:
                         self.standins.setdefault((slug, _norm(team)), set()).add(nick)
             if pre and lg <= now and st <= now and _num(line) is not None:
@@ -318,7 +318,7 @@ def _ctx(store, x, used, now):
     outs = sorted(((st, v) for s, (st, v) in (store.outcome.get((pid, prop, scope)) or {}).items()
                    if s not in slugs_now and _ekey(s) not in al and st < now), reverse=True)[:FORM_N]
     return {"prop": prop, "team": tonight.get("team") or x.get("team_name") or x.get("team"), "opp": tonight.get("opp"),
-            "p_team": tonight.get("p_team"), "snip": tonight.get("snip"), "opp_standins": opp_si, "prior": prior,
+            "p_team": tonight.get("p_team"), "p_team_at": tonight.get("logged"), "snip": tonight.get("snip"), "opp_standins": opp_si, "prior": prior,
             "form": [v for _, v in outs], "form_from": outs[-1][0] if outs else None, "form_to": outs[0][0] if outs else None}
 
 
@@ -333,12 +333,12 @@ def facts(ctx, u):
         if abs(t - m) >= P_TEAM_DIFF:
             team = ctx.get("team") or "His team"
             out.append({"code": "favourite_more" if t > m else "underdog_more",
-                        "text": f"{team} win chance tonight {t * 100:.0f}% vs a median of {m * 100:.0f}% in the {len(pts)} matches behind his usual line (market price)",
-                        "source": "market price at grade time", "used": False})
+                        "text": f"{team} win chance for this match {t * 100:.0f}% vs a median of {m * 100:.0f}% in his last {len(pts)} matches with a saved line (market price)",
+                        "source": "market price", "as_of": ctx.get("p_team_at"), "used": False})
     si = ctx.get("opp_standins") or []
     if si and k and sum(1 for p in prior if p.get("opp_standin")) * 2 < k:
         out.append({"code": "opponent_standin",
-                    "text": f"{ctx.get('opp') or 'The opponent'} field {', '.join(si[:2])} as a stand-in tonight (BO3.gg lineup)",
+                    "text": f"{ctx.get('opp') or 'The opponent'} field {', '.join(si[:2])} as a stand-in for this match (BO3.gg lineup)",
                     "source": "BO3.gg lineup", "used": False})
     form = ctx.get("form") or []
     if len(form) >= lu.MIN_EVENTS and u:
@@ -351,7 +351,7 @@ def facts(ctx, u):
                         "source": "HLTV results", "as_of": _iso(ctx["form_to"]), "used": False})
     sn = [p["snip"] for p in prior if p.get("snip") in (0.0, 100.0)]
     if ctx.get("prop") == "hs" and ctx.get("snip") == 0.0 and len(sn) >= lu.MIN_EVENTS and statistics.median(sn) == 100.0:
-        out.append({"code": "role_up", "text": "Rifler tonight; AWPer in the matches behind his usual line (role data)",
+        out.append({"code": "role_up", "text": "Rifler for this match; AWPer in his last matches with a saved line (role data)",
                     "source": "role data", "used": False})
     return out
 
@@ -518,7 +518,8 @@ def _write(rows):
 
 
 def admin_doc():
-    """GET /admin/line_usual.json: counts by sport / direction / explained, unexplained rate per sport, the latest 200
+    """GET /admin/line_usual.json: counts by sport / direction / explained (one per moved line: its latest row), unexplained rate
+    per sport, the latest 200
     unexplained moved lines, and the last pass's stats. Read-only, bounded."""
     with _LOCK:
         stats = dict(_IDX["stats"])
@@ -529,8 +530,11 @@ def admin_doc():
     con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
     con.row_factory = sqlite3.Row
     try:
+        # one count per moved LINE (sport, key, event, line): its latest row (a reason that comes and goes is one line, not two)
         doc["counts"] = [dict(r) for r in con.execute(
-            "SELECT sport, dir, explained, COUNT(*) AS n FROM line_usual GROUP BY sport, dir, explained ORDER BY sport, dir, explained")]
+            "SELECT sport, dir, explained, COUNT(*) AS n FROM line_usual WHERE id IN (SELECT MAX(id) FROM line_usual "
+            "GROUP BY sport, key, event, line) GROUP BY sport, dir, explained ORDER BY sport, dir, explained")]
+        doc["rows_total"] = con.execute("SELECT COUNT(*) FROM line_usual").fetchone()[0]
         tot = {}
         for r in doc["counts"]:
             t = tot.setdefault(r["sport"], [0, 0])

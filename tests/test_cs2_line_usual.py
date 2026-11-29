@@ -172,7 +172,7 @@ def test_role_up_for_headshots_and_opponent_standin(data):
     run(data, [x], picks=picks, closing=[crow(i, 10.5, prop="hs") for i in range(4)])
     codes = [r["code"] for r in entry(x)["block"]["reasons"]]
     assert codes == ["role_up", "opponent_standin"]
-    assert "subby as a stand-in tonight" in entry(x)["block"]["reasons"][1]["text"]
+    assert "subby as a stand-in for this match" in entry(x)["block"]["reasons"][1]["text"]
 
 
 def test_slate_repriced_from_the_same_pass(data):
@@ -207,6 +207,20 @@ def test_card_block_only_for_the_same_line_and_matches_the_tile(data):
                                         "closing_marks": [{"closing": 30.0}, {"closing": 30.0}]}) is None   # tile under 3 games: none
     same = {"avg_closing_l10": 30.5, "closing_n_l10": 4, "closing_marks": [{"closing": 30.5}] * 4}
     assert clu.card_block(board_row(), same)["basis"] == "closing"
+
+
+def test_tile_path_rebuilds_reasons_against_the_tile_usual(data):
+    picks = _prior_picks(p_team=0.45, actual=40.0) + [pick("tonight", NOW + 3 * 3600, 38.5, p_team=0.70, logged=NOW - 600)]
+    run(data, [board_row()], picks=picks, closing=[crow(i, 30.5) for i in range(4)])
+    tile = {"avg_closing_l10": 37.0, "closing_n_l10": 3, "closing_marks": [{"closing": 37.0}] * 3}
+    b = clu.card_block(board_row(), tile)
+    assert b["basis"] == "closing_tile" and b["dir"] is None and b["reasons"] == [] and b["headline"] is None   # 38.5 vs 37: not moved
+    tile = {"avg_closing_l10": 34.0, "closing_n_l10": 3, "closing_marks": [{"closing": 34.0}] * 3}
+    b = clu.card_block(board_row(), tile)
+    codes = {r["code"]: r["text"] for r in b["reasons"]}
+    assert b["dir"] == "above" and set(codes) == {"favourite_more", "form_up"}
+    assert "vs his usual line 34" in codes["form_up"] and "his last 4 matches with a saved line" in codes["favourite_more"]
+    assert next(r for r in b["reasons"] if r["code"] == "favourite_more")["as_of"] == iso(NOW - 600)
 
 
 def test_pick_log_headline_does_not_claim_closing_lines(data):
