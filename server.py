@@ -3449,6 +3449,19 @@ def graded_board(book, max_age=5.0):
     return hit[1]
 
 
+def line_usual_rows(now=None):
+    """lu-1 (cs2_line_usual.start): each book's shared graded-board copy that is at most BOARD_TTL old (a book with an older copy
+    is left out: the pass keeps its last answer for it), or None when no copy is fresh (the pass waits). Never builds a board
+    (no graded_board call, no _GB_LOCKS)."""
+    now = time.time() if now is None else now
+    out = {}
+    for bk_ in ("underdog", "prizepicks"):
+        hit = _GB.get(bk_)
+        if hit is not None and now - hit[0] <= BOARD_TTL:
+            out[bk_] = list((hit[1] or {}).get("rows") or ())
+    return out or None
+
+
 _CL_MOVED = {}                                                # book -> graded rows whose feed line moved (latest board build)
 _CL_ID_KEYS = ("nick", "team_name", "opp_name", "match_slug", "settle_slug", "match_start")
 
@@ -3773,9 +3786,9 @@ def board_forever():
     _board_load()                                     # last grades show right away after a restart
     time.sleep(20)
     try:                                              # lu-1 (SCOUT_LINE_USUAL): line vs usual + reason, its own thread every
-        import cs2_line_usual                         # few minutes, from the shared board copies (outside the graded_board
-        cs2_line_usual.start(lambda: {bk_: list((graded_board(bk_) or {}).get("rows") or ())   # lock); weight 0, display +
-                                      for bk_ in ("underdog", "prizepicks")})                  # side store only
+        import cs2_line_usual                         # few minutes; weight 0, display + side store only
+        cs2_line_usual.start(line_usual_rows, hist_fn=lambda x_: __import__("workspace_api").line_usual_inputs(sys.modules[__name__], x_),
+                             ready_fn=lambda: WARM_START["finished"])
     except Exception:
         traceback.print_exc()
     while True:
