@@ -367,8 +367,16 @@ def archive_pass(now=None, max_days=MAX_DAYS_PER_PASS, time_budget_s=600):
             del keep
             days = [d for d, _n in eligible_days(con, now.timestamp())]
             out["pending_days"] = len(days)
-            for day in days[:max_days]:
-                if time.time() - t0 > time_budget_s:
+            # storage-1128: the budget covers the day archives only, and a pass always archives at least one pending day.
+            # Before, the clock started before the keep-set scan; on production (1.4 GB store, cold page cache) that scan
+            # alone took ~890 s > 600 s, so every pass stopped before its first day (days [], pending 2, no error) and the
+            # live store grew past its archive window towards the cap. The day archive itself is unchanged (verified file,
+            # rowid-listed delete in one transaction), so one extra day per pass adds no risk.
+            out["keep_s"] = round(time.time() - t0, 2)
+            t_days = time.time()
+            for i, day in enumerate(days[:max_days]):
+                if i and time.time() - t_days > time_budget_s:
+                    out["budget_stop"] = True
                     break
                 n = _archive_day(con, day, now)
                 out["days"].append(day)
@@ -859,6 +867,10 @@ def compute_alerts(st, sources, now_ts=None, boot_ts=None, verify=None):
                                       "live_mb": st["live_mb"], "cap_mb": th["cap_mb"], "pending_days": lp.get("pending_days"),
                                       "kept_old_rows": lp.get("kept_old_rows"), "at": lp.get("at")}
     flags["archive_error"] = {"on": bool(err and err != "another pass is running"), "error": err, "at": lp.get("at")}
+    # storage-1128: a pass that had pending days, no error, and archived nothing (the Nov 24-28 silent stall)
+    flags["archive_stalled"] = {"on": bool(lp.get("pending_days") and not lp.get("days") and not err),
+                                "pending_days": lp.get("pending_days"), "keep_s": lp.get("keep_s"),
+                                "took_s": lp.get("took_s"), "at": lp.get("at")}
     if verify:
         flags["archive_integrity"] = {"on": bool(verify.get("problems")), "problems": verify.get("problems"),
                                       "files": verify.get("files"), "at": verify.get("at")}
