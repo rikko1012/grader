@@ -2192,7 +2192,8 @@ def _slip_table(srv):
                 # audit 2026-11-28 (transient-failure rule): a failed read keeps the league's last good bands, and the table is
                 # read again after BANDS_RETRY_S instead of caching the fallback for CAL_TTL (15 min of pre-sb-1 ordering)
                 got = (_LAST_BANDS.get(lg) or []) if bands_keep_on() else []
-                missed = True
+                missed = missed or bool(got)        # retry soon only after a blip of a league that had bands; a league that
+                                                    # never answered (no record yet) keeps the CAL_TTL rhythm
             if got:
                 bands[lg] = got
         table["sport_bands"] = bands

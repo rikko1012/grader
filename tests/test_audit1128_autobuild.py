@@ -433,3 +433,21 @@ def test_nba_push_chance_is_taken_off_only_behind_its_switch(monkeypatch):
     assert sq.all_hit([on]) < sq.all_hit([off])
     monkeypatch.setenv("SLIP_RESEARCH_PUSH", "0")
     assert sq.make_leg(r, None) == off
+
+
+def test_a_league_that_never_answered_keeps_the_15_minute_table(monkeypatch):
+    import workspace_api
+    workspace_api.reset()
+
+    class Mod:
+        @staticmethod
+        def results(srv, lg):
+            raise RuntimeError("no league yet")
+        record = results
+    monkeypatch.setattr(workspace_api, "_adapter", lambda lg: Mod)
+    monkeypatch.setattr(workspace_api, "_lol_settled", lambda srv: [])
+    srv = _SharedSrv()
+    first = workspace_api._slip_table(srv)
+    srv.t += workspace_api.BANDS_RETRY_S + 1
+    assert workspace_api._slip_table(srv) is first             # no rebuild every minute for a record that does not exist
+    workspace_api.reset()
