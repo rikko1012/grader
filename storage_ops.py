@@ -179,6 +179,9 @@ def resolve(name):
     name = str(name or "")
     if name == LIVE_NAME:
         return live_path()
+    if name in ("role_snapshots.jsonl", "role_archive/manifest.jsonl"):   # storage-1128b (cold_archive.py)
+        import cold_archive
+        return cold_archive.live_path() if name == cold_archive.NAME else cold_archive.manifest_path()
     sub, sep, base = name.partition("/")
     if not sep or not base or "/" in base or "\\" in base or base in (".", "..") or "\x00" in base:
         return None
@@ -927,8 +930,10 @@ def ml_tables(q):
 # ---------------------------------------------------------------- HTTP glue (server.py calls these after the admin check)
 
 GET_ROUTES = {"/admin/storage/file_digest", "/admin/storage/file_range", "/admin/storage/ml_tables", "/admin/storage/ml_rows",
-              "/admin/storage/ml_digest", "/admin/storage/disk_detail", "/admin/storage/status"}
+              "/admin/storage/ml_digest", "/admin/storage/disk_detail", "/admin/storage/status",
+              "/admin/storage/role_status"}
 POST_TRIM = "/admin/storage/comparison_trim"
+POST_ROLE_TRIM = "/admin/storage/role_trim"       # storage-1128b: cold_archive.trim (dry run unless dry_run is false)
 
 
 def handle_get(h, path, q):
@@ -953,4 +958,7 @@ def handle_get(h, path, q):
         return h.send(200, disk_detail())
     if path == "/admin/storage/status":
         return h.send(200, status())
+    if path == "/admin/storage/role_status":
+        import cold_archive
+        return h.send(200, cold_archive.status())
     return h.send(404, {"error": "unknown storage route"})

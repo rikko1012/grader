@@ -5927,9 +5927,18 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     lines = []
                 days = [json.loads(x)["day"] for x in lines if x.strip()]
+                try:                                     # storage-1128b: days moved off the box (two verified copies)
+                    import cold_archive
+                    archived = cold_archive.archived_days()
+                except Exception:
+                    archived = []
                 if q.get("day"):
-                    return self.send(200, next((json.loads(x) for x in lines if x.strip() and json.loads(x)["day"] == q["day"]), {}))
-                return self.send(200, {"days": days})
+                    hit = next((json.loads(x) for x in lines if x.strip() and json.loads(x)["day"] == q["day"]), None)
+                    if hit is None:
+                        cut = next((a for a in archived if (a.get("first_day") or "") <= q["day"] <= (a.get("last_day") or "")), None)
+                        return self.send(200, {"day": q["day"], "archived": cut} if cut else {})
+                    return self.send(200, hit)
+                return self.send(200, {"days": days, "archived": archived})
             if u.path == "/admin/hltv_ranks" and self.authed(q.get("token")):
                 import hltv
                 con = hltv._connect()
@@ -6662,6 +6671,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(413, {"error": "request too large"})
             form = {k: v[0] for k, v in parse_qs(self.rfile.read(n).decode("utf-8", "replace")).items()}
             return self.send(*unsubscribe_page(form.get("m"), form.get("t"), confirm=True))
+        if u.path == "/admin/storage/role_trim":         # storage-1128b: same rules as comparison_trim (header token, small body)
+            import cold_archive
+            if not self.authed(None):
+                self.close_connection = True
+                return self.send(403, {"error": "forbidden"})
+            if n > 4096:
+                self.close_connection = True
+                return self.send(413, {"error": "request too large"})
+            try:
+                body = json.loads(self.rfile.read(n) or b"null")
+            except ValueError:
+                return self.send(400, {"error": "JSON body required"})
+            return self.send(*cold_archive.trim(body))
         if u.path == "/admin/storage/comparison_trim":   # storage-1123 E3: X-Admin-Token header only, checked before the body
             import storage_ops                           # is read; dry run unless the JSON body says "dry_run": false
             if not self.authed(None):
