@@ -1663,6 +1663,26 @@ def side_unavailable(r):
     return SIDE_GONE if r.get("hltv_retry") else SIDE_NOT_OFFERED   # a grade from before graded_sides was recorded
 
 
+def _cap_team_key(rows):
+    """CS2_CAP_UNMAPPED_TEAM=1 (audit 2026-11-28, default off): Underdog gives team '' when an appearance's team id matches
+    neither side of the game, and the cap grouped every such row together - across BOTH teams of a match - and never with
+    its real teammates. An empty feed team is resolved through the graded team (team_name): the feed team of a mapped row of
+    the same match with that graded team, else the graded team itself, else the row alone (never pooled with strangers)."""
+    feed = {}
+    for r in rows:
+        if r.get("team") and r.get("team_name"):
+            feed.setdefault((r.get("matchup"), r.get("start"), r["team_name"]), r["team"])
+
+    def key(r):
+        if r.get("team"):
+            return r["team"]
+        tn = r.get("team_name")
+        if tn:
+            return feed.get((r.get("matchup"), r.get("start"), tn)) or ("graded team", tn)
+        return ("unmapped row", r.get("id") or id(r))
+    return key
+
+
 def _cap_same_result(rows):
     """Bets on several players of one team, same side, in one match are one bet on that match's result
     (an upset or an overtime sinks them all). Their units together are capped at SAME_RESULT_CAP.
@@ -1672,9 +1692,10 @@ def _cap_same_result(rows):
     until the group fits; stakes never go under 0.5U, so when even 0.5U each is too much only the highest-chance
     picks keep 0.5U and the rest become 0-unit Leans ('same-match cap')."""
     groups = {}
+    team_of = _cap_team_key(rows) if os.environ.get("CS2_CAP_UNMAPPED_TEAM", "0").strip() == "1" else (lambda r: r.get("team"))
     for r in rows:
         if (r.get("units") or 0) > 0 and not r.get("unavailable"):   # a side no longer offered is no current bet
-            groups.setdefault((r.get("matchup"), r.get("start"), r.get("team"), r.get("side")), []).append(r)
+            groups.setdefault((r.get("matchup"), r.get("start"), team_of(r), r.get("side")), []).append(r)
     q = 0.25
     for lst in groups.values():
         tot = sum(r["units"] for r in lst)

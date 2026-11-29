@@ -157,3 +157,24 @@ def test_grade_moving_env_switches_change_the_model_tag():
     assert picklog._model_version(env={"CM2_LIVE": "0"}) != base
     assert picklog._model_version(env={"CS2_AWP_HS_LIFT": "0"}) != base
     assert picklog._model_version(env={"CM2_LIVE": "0"}) != picklog._model_version(env={"CM2_HS_LIVE": "0"})
+
+
+def _cap_row(i, team, team_name, units=2.0, p=0.6):
+    return {"id": i, "matchup": "A vs B", "start": "2026-11-28T15:00:00Z", "team": team, "team_name": team_name,
+            "side": "Over", "units": units, "p": p, "grade": "A"}
+
+
+def test_same_match_cap_unmapped_underdog_team(monkeypatch):
+    """Underdog team '' (appearance team id matches neither side) grouped rows of BOTH teams under one cap key, and never
+    with their real teammates. CS2_CAP_UNMAPPED_TEAM=1 resolves '' through the graded team; off it is unchanged."""
+    import server
+    rows = lambda: [_cap_row(1, "", "Alpha"), _cap_row(2, "", "Bravo"), _cap_row(3, "Team Alpha", "Alpha")]
+    monkeypatch.delenv("CS2_CAP_UNMAPPED_TEAM", raising=False)
+    off = rows()
+    server._cap_same_result(off)
+    assert sum(r["units"] for r in off[:2]) <= server.SAME_RESULT_CAP + 1e-9      # old rule: Alpha + Bravo capped together
+    monkeypatch.setenv("CS2_CAP_UNMAPPED_TEAM", "1")
+    on = rows()
+    server._cap_same_result(on)
+    assert on[1]["units"] == 2.0                                    # Bravo's player is not in Alpha's group
+    assert on[0]["units"] + on[2]["units"] <= server.SAME_RESULT_CAP + 1e-9     # the unmapped Alpha row joins its teammate
