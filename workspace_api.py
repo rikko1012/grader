@@ -1161,7 +1161,21 @@ def _line_body(srv, book, rid):
     gin = _grade_inputs(x, rec, saved, card)
     if gin:
         doc["grade_inputs"] = gin               # "Behind the grade" (card_grade_inputs.py): the record's numbers + the saved forecast's inputs
+    if os.environ.get("SCOUT_LINE_USUAL") == "1":
+        luv = _line_usual(x, hist.get("line_history"))
+        if luv:
+            doc["line_vs_usual"] = luv          # lu-1 (cs2_line_usual.py): line vs his usual + the pre-game change, weight 0
     return 200, doc
+
+
+def _line_usual(x, lh):
+    """lu-1: the background pass's block for this row and line (a dict lookup), its usual taken from the card's own "Avg closing
+    line" tile when the card shows one. No read of its own; None = no block (and never a failed /line)."""
+    try:
+        import cs2_line_usual
+        return cs2_line_usual.card_block(x, lh)
+    except Exception:
+        return None
 
 
 def _grade_inputs(x, rec, saved, card):

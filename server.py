@@ -3772,6 +3772,12 @@ def board_forever():
     grader can be measured on a large, unbiased set of real lines."""
     _board_load()                                     # last grades show right away after a restart
     time.sleep(20)
+    try:                                              # lu-1 (SCOUT_LINE_USUAL): line vs usual + reason, its own thread every
+        import cs2_line_usual                         # few minutes, from the shared board copies (outside the graded_board
+        cs2_line_usual.start(lambda: {bk_: list((graded_board(bk_) or {}).get("rows") or ())   # lock); weight 0, display +
+                                      for bk_ in ("underdog", "prizepicks")})                  # side store only
+    except Exception:
+        traceback.print_exc()
     while True:
         try:
             # both platforms' lines, each graded at its own line and market type with the same pipeline (same
@@ -5384,6 +5390,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"builder": slips.BUILDER_VERSION, "data_dir": str(DATA_DIR), "hltv_roles": roles.hltv_status(),
                                        "cs2_roles": cs2_roles.status(),
                                        "recommended": slips.read(slips.RECOMMENDED), "loaded": slips.read(slips.LOADED)})
+            if u.path == "/admin/line_usual.json" and self.authed(q.get("token")) and os.environ.get("SCOUT_LINE_USUAL") == "1":
+                import cs2_line_usual                     # lu-1 side store: counts, unexplained rate, latest 200 unexplained (read-only)
+                return self.send(200, cs2_line_usual.admin_doc(), headers={"Cache-Control": "no-store"})
             if u.path == "/admin/slip_batches.json" and self.authed(q.get("token")):
                 return self.send(200, {"version": slip_batches.VERSION, "batches": slip_batches.read()})
             if u.path == "/admin/slip_audit.json" and self.authed(q.get("token")):
@@ -6926,7 +6935,10 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               "SCOUT_MARKET_EDGE",
               # owner 2026-11-07 ("it should clearly state line movement and closing line"): settled rows say when the line was
               # bumped - opening -> closing and the result at each (wording only; needs SCOUT_CLOSING_LINES)
-              "SCOUT_LINE_MOVE_NOTES")
+              "SCOUT_LINE_MOVE_NOTES",
+              # owner 2026-11-29 lu-1 ("if a line is higher than usual there must be a reason"): line vs usual + its pre-game
+              # reason on the card, weight 0 (cs2_line_usual.py)
+              "SCOUT_LINE_USUAL")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is
