@@ -113,3 +113,36 @@ def test_pending_settlement_becomes_unresolved_counted_never_voided(pdb, monkeyp
     assert (st, hit, actual) == ("open", None, None)    # never a void, never a miss
     lines = (pdb / "settlement_unresolved.jsonl").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1 and json.loads(lines[0])["pick_id"] == 1      # marked once, appended once
+
+
+def test_record_challengers_are_judged_against_the_published_chance(tmp_path, monkeypatch):
+    """Reviews compared fh-1 / cm-1 / cm-2 / hs-1 / lc-1 with the record's perf-2 live arm, not the cm-2 chance members saw
+    (cm-2 live on Maps 1-2 since 2026-10-20): the gain was against the wrong baseline and the replay check failed whatever
+    the gain. The baseline is now the record's published chance; the live-arm figures are kept beside it."""
+    import learning as L
+    con = L.connect(tmp_path / "l.db")
+    st = datetime(2026, 11, 20, 15, 0, tzinfo=timezone.utc)
+    reg = st - timedelta(hours=10)
+    L._ensure_cm1(con, reg - timedelta(days=2))
+    L._ensure_cm2(con, reg)
+    ch = next(c for c in con.execute("SELECT * FROM challengers") if c["family"] == "complete-model-2-kills")
+    fl = reg + timedelta(hours=1)
+    con.execute("INSERT INTO forecast_copy (forecast_id, pick_id, logged_at, match_start, line, side, p_more, lambda, source, book, "
+                "line_type, prop, scope) VALUES (1, 11, ?, ?, 21.5, 'More', 0.61, 23.0, 'board', 'underdog', 'standard', 'kills', '12')",
+                (L._iso(fl), L._iso(st)))
+    rec = {"challenger": "fh-1", "live": {"p_more": 0.55, "lambda": 22.0}, "fh1": {"p_more": 0.56, "lambda": 22.2},
+           "published": {"p_more": 0.61, "lambda": 23.0, "proj_version": "perf-cm2"},
+           "cm2": {"version": "cm-2", "p_more": 0.64, "lambda": 24.1}, "n0_check": {"exact": True}, "group": "established"}
+    L._copy_fh1(con, [{"id": 1, "pick_id": 11, "forecast_id": 1, "logged_at": L._iso(fl), "match_start": L._iso(st), "line": 21.5,
+                       "prop": "kills", "scope": "12", "live_p_more": 0.55, "ch_p_more": 0.56, "live_lambda": 22.0, "ch_lambda": 22.2,
+                       "n0_exact": 1, "identical": 0, "grp": "established", "inputs_sha": "a", "gi_sha": "b", "rec": json.dumps(rec)}], reg)
+    assert L._fh1_shadow(con, ch, st - timedelta(minutes=15), arm="cm2") == 1
+    monkeypatch.setattr(L, "latest_rows", lambda c: [{"bucket": "scored", "forecast_logged_at": L._iso(fl), "match_start": L._iso(st),
+                                                       "forecast_id": 1}])
+    monkeypatch.setattr(L, "_unit", lambda r: {"match": "m1", "start": r["match_start"], "logged": r["forecast_logged_at"],
+                                               "over": 1, "prop": "kills", "scope": "12", "dims": {}})
+    (u,) = L.forward_units(con, ch)
+    assert u["p_base"] == 0.61 and u["p_logged"] == 0.61          # what members were shown, not perf-2's 0.55
+    st_ = L.paired_stats([u], B=50, slope=False)
+    assert st_["replay_gap"] == 0 and st_["baseline"] == {"published": 1}
+    assert st_["gain_vs_live_arm"] is not None and st_["replay_gap_live_arm"] > 0.05
