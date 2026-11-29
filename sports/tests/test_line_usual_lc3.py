@@ -378,3 +378,52 @@ def test_admin_keeps_the_usual_line_and_the_closing_comparison_apart():
     cmp_only = {"line_at_grade", "graded_at", "original_side", "closing_line", "closing_known_at", "movement", "toward_side"}
     assert not usual_only & set(cr) and not cmp_only & set(row)
     con.close()
+
+
+def test_an_interrupted_eligibility_check_leaves_the_game_unread_and_the_next_pass_finishes_it(monkeypatch):
+    """check_event runs BEFORE the done mark: a deadline inside it leaves the game not done, so its void / did-not-play
+    line rows are never skipped for a backfilled game outside the re-check window."""
+    import sqlite3
+    con = store.connect()
+    evs = _seed_prior(con, n=1)
+    eid, st = evs[0]
+    store.put(con, h.stat(pid=KAT, part="pts", value=None, participation="did_not_play", observed_at=_t(st, 3), eid=eid))
+    con.commit()
+    real = lvu.check_event
+    calls = []
+
+    def flaky(*a, **k):
+        calls.append(1)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("interrupted")
+        return real(*a, **k)
+    monkeypatch.setattr(lvu, "check_event", flaky)
+    lc = lvu.connect()
+    r = lvu.fill("nba", now=NOW, scon=con, lcon=lc)
+    assert r["events"] == 0 and r["stopped"] and r["stopped_event"]["at"] == "eligibility"
+    assert not lc.execute("SELECT 1 FROM closings_done WHERE event_id = ?", (eid,)).fetchone()
+    r = lvu.fill("nba", now=NOW, scon=con, lcon=lc)
+    assert r["events"] == 1 and r["closings"] == 1
+    got = lc.execute("SELECT reason FROM closings_elig WHERE event_id = ? AND offer_id != ''", (eid,)).fetchall()
+    assert [g[0] for g in got] == ["player_did_not_play"]
+    assert lc.execute("SELECT COUNT(*) FROM closings").fetchone()[0] == 1           # read once, kept
+    lc.close()
+    con.close()
+
+
+def test_a_period_line_gets_its_usual_line_from_closings_of_that_period_only():
+    """Periods are matched scope-exact (the coverage relabel of lc-3 is a label correction, not a looser match)."""
+    con = store.connect()
+    _seed_prior(con, oid_pre="q1", lines=(5.5, 6.5, 5.5, 6.0))
+    for i in range(4):                                               # the same games' first-quarter lines, other offers
+        st = _t("2026-11-01T23:00:00Z", 48 * i)
+        store.put(con, h.offer(oid=f"pq:{i}", line=7.5, scope="q1", event_id=f"nba:espn:9{i}", observed_at=_t(st, -3)))
+    con.commit()
+    lvu.fill("nba", now=NOW, scon=con)
+    lc = lvu.connect(read_only=True)
+    flt = lvu.eligible_filter(lvu._latest_elig(lc, "nba"))
+    q1 = line_usual.usual(lvu.prior_rows(lc, KAT, "points", "q1", "prizepicks", NOW, flt), current_event="x", now=NOW)
+    fg = line_usual.usual(lvu.prior_rows(lc, KAT, "points", "full_game", "prizepicks", NOW, flt), current_event="x", now=NOW)
+    lc.close()
+    assert q1["usual"] == 7.5 and q1["n"] == 4 and fg["usual"] == round((5.5 + 6.5 + 5.5 + 6.0) / 4, 2)
+    con.close()

@@ -28,12 +28,14 @@ The parts, all in the WORKER (members only read the prebuilt player file):
    older ones behind it. The same pass walks back LOOKBACK_D days, newest first, so the first passes are the bounded
    one-time backfill (archived offers read through records_all and the archive's bounded LRU, exactly as line_moves
    reads them).
-   lc-3 (2026-11-29, prod: two settle-post passes spent the whole 120 s slice and wrote 0 closings). Cause, reproduced on
-   a production-scale local fixture (the prod lf-2 stage summary had not been written yet when this was measured): the
+   lc-3 (2026-11-29, prod: two settle-post passes spent the whole 120 s slice and wrote 0 closings). Mechanism measured
+   on a production-scale local fixture; the prod cause is unconfirmed (no settle-post had run on lf-2, so its stage
+   summary did not exist yet when this was written - check settle_post_stages.line_closings after deploy): the
    per-event identity listing ("platform IN (...)") was served from records_feed_seen (kind, platform) - every hot
    PrizePicks / Underdog revision of every league, row by row, for EACH event (local fixture, 2.05 M hot pick'em rows:
-   12.4 M SQLite VM steps and 3.3 s warm / 34 s cold per event; prod holds up to 5.25 M hot rows on a slower disk), so the
-   first event's listing outlasted the 60 s per-league slice and the deadline interrupted it before one identity was read.
+   12.4 M SQLite VM steps and 3.3 s warm / 34 s cold per event; prod holds up to 5.25 M hot rows on a slower disk). A
+   listing longer than the 60 s per-league slice is interrupted by the deadline before one identity is read (on the
+   fixture at a 3 s slice the old code wrote 0 closings in 3 passes; at 60 s it read 16 events per pass).
    Now +platform (IDENTS_SQL: the event index, ~0.1 M steps, ~5 ms). Discovery is inside the budget too and never lists
    every event: `fill_events` (append-only) holds the event revisions read from the canonical store in DISC_PAGE pages
    (index records_league) through two persisted cursors in `fill_cursor` (append-only history, latest row per league /
@@ -551,12 +553,12 @@ def _fill_event(scon, lcon, league, eid, start, now, deadline):
     An identity with a known player / stat and no closing gets one closings_miss row (alternate / variant_unknown /
     post_lock_only / uncertain) from the payloads this pass reads anyway - the closing comparison's reason codes. The
     closings written are exactly as before.
-    lc-3 root cause of the 0-row passes (2026-11-29): with "platform IN (...)" SQLite (no ANALYZE stats) served the hot arm
-    of this read from records_feed_seen (kind, platform) - every stored PrizePicks + Underdog revision of every league in
-    the 72 h hot window, table row by row - so the first event's identity listing alone outlasted the slice and the
-    progress handler interrupted it before one identity was read. Unary + keeps platform out of the index choice (the
-    books-slow 2026-11-11 rule, store.iter_offers): the event index (records_event / archive_rows_event /
-    arch_segs_event) serves it; the rows returned are the same."""
+    lc-3 (the 0-row passes of 2026-11-29): with "platform IN (...)" SQLite (no ANALYZE stats) served the hot arm of this
+    read from records_feed_seen (kind, platform) - every stored PrizePicks + Underdog revision of every league in the 72 h
+    hot window, table row by row - so a listing longer than the slice is interrupted by the progress handler before one
+    identity is read (measured locally; the prod stage summary was not written yet). Unary + keeps platform out of the
+    index choice (the books-slow 2026-11-11 rule, store.iter_offers): the event index (records_event /
+    archive_rows_event / arch_segs_event) serves it; the rows returned are the same."""
     idents = scon.execute(IDENTS_SQL, (eid, *PICKEM)).fetchall()
     seen = {(r[0], r[1]) for r in lcon.execute("SELECT source, source_key FROM closings_seen WHERE league = ? AND event_id = ?",
                                                (league, eid))}
@@ -657,6 +659,15 @@ def _read_event(scon, lcon, league, eid, start, now, deadline, first, budget_s, 
                 out["skipped"] += 1
         lcon.commit()
         return False
+    try:                                                # el-1 line rows BEFORE the done mark: a void / did-not-play
+        n_el = check_event(scon, lcon, league, eid, now, closings_start=start)   # line of a backfilled game is never
+    except sqlite3.OperationalError as ex:              # left unchecked (the re-check window only covers recent games)
+        if "interrupt" not in str(ex).lower():
+            raise
+        out["stopped"] = True                           # not done: next pass finds every identity seen and re-checks
+        out["stopped_event"] = {"event_id": eid, "progress": res[0], "at": "eligibility"}
+        return False
+    out["elig_rows"] += n_el
     lcon.execute("INSERT OR IGNORE INTO closings_done (league, event_id, start, offers, closings, done_at) "
                  "VALUES (?,?,?,?,?,?)", (league, eid, start, res[0], res[1], now))
     lcon.commit()
@@ -664,11 +675,6 @@ def _read_event(scon, lcon, league, eid, start, now, deadline, first, budget_s, 
     out["offers"] += res[0]
     out["closings"] += res[1]
     out["idents_read"] += res[0]
-    try:                                                # el-1 rows right away: a read event counts from this pass
-        out["elig_rows"] += check_event(scon, lcon, league, eid, now, closings_start=start)
-    except sqlite3.OperationalError as ex:
-        if "interrupt" not in str(ex).lower():
-            raise
     return True
 
 
