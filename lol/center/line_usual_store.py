@@ -99,6 +99,7 @@ def side_migrate(con):
     if "start" not in {r[1] for r in con.execute("PRAGMA table_info(side)")}:
         con.execute("ALTER TABLE side ADD COLUMN start TEXT")
     con.execute("CREATE INDEX IF NOT EXISTS side_key ON side (sport, key, event, line, id)")
+    con.execute("CREATE INDEX IF NOT EXISTS side_event ON side (sport, event)")      # side_write's latest-row lookup
     con.commit()
 
 
@@ -295,6 +296,10 @@ def facts(stat, scope, now_ctx, prior_ctx, n, direction):
             # the saved opp_factor is the Grader's own (shrunk) opponent estimate, not a raw rate: labelled as such
             out.append({"code": code, "points": "up" if higher else "down", "source": "Grader opponent factor", "as_of": now_ctx.get("at"),
                         "text": f"Grader opponent factor {now_ctx['opp_factor']:.2f} for this match vs a median of {m:.2f} in those {len(opp)} usual-line matches"})
+    # a fact whose own direction contradicts its code's registered direction (deaths: a bigger favourite / a stronger opponent)
+    # is not emitted: the card (card_grade_inputs.line_vs_usual) drops such a code by its registered set, so keeping it here
+    # would log "explained" for a card that shows the gap alone
+    out = [f for f in out if not (f.get("points") == "down" and f["code"] in lu.UP) and not (f.get("points") == "up" and f["code"] in lu.DOWN)]
     for f in out:
         f.setdefault("used", False)
     return out

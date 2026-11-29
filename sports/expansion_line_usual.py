@@ -106,6 +106,7 @@ def side_migrate(con):
     if "start" not in {r[1] for r in con.execute("PRAGMA table_info(side)")}:
         con.execute("ALTER TABLE side ADD COLUMN start TEXT")
     con.execute("CREATE INDEX IF NOT EXISTS side_key ON side (sport, key, event, line, id)")
+    con.execute("CREATE INDEX IF NOT EXISTS side_event ON side (sport, event)")      # side_write's latest-row lookup
     con.commit()
 
 

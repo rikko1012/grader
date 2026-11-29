@@ -115,9 +115,22 @@ def test_deaths_favourite_points_down_and_unexplained_is_logged(db, tmp_path):
     assert b["dir"] == "above" and b["reasons"] == [] and b["explained"] is False
     s = L.summary(tmp_path / "lu.db")
     assert s["unexplained"] == 1 and s["latest_unexplained"][0]["event"] == "lol:series:000009"
-    f = L.facts("deaths", "12", {"elo": 0.8, "at": "x"}, [{"elo": 0.5}] * 3, 3, "below")
-    assert f[0]["code"] == "favourite_more" and f[0]["points"] == "down"
-    assert lu.block(10, {"usual": 13.0, "n": 3}, f)["reasons"][0]["code"] == "favourite_more"
+    # deaths: a bigger favourite / a stronger opponent points against the code's registered direction; the card
+    # (card_grade_inputs.line_vs_usual) drops a code in the opposite registered set, so the store never emits it - the side row
+    # and the card agree (the gap alone). (lol tests import no hub module: the rule is checked against line_usual's sets.)
+    for now, prior, d in (({"elo": 0.8, "at": "x"}, [{"elo": 0.5}] * 3, "below"), ({"opp_factor": 1.3}, [{"opp_factor": 1.0}] * 3, "above"),
+                          ({"opp_factor": 0.7}, [{"opp_factor": 1.0}] * 3, "below")):
+        f = L.facts("deaths", "12", now, prior, 3, d)
+        assert f == [] and lu.block(10 if d == "below" else 16, {"usual": 13.0, "n": 3}, f)["explained"] is False
+    for stat in ("kills", "assists", "deaths"):
+        for d in ("above", "below"):
+            wrong = lu.DOWN if d == "above" else lu.UP
+            for now in ({"elo": 0.8, "mkt": 0.8}, {"elo": 0.2, "mkt": 0.2}, {"opp_factor": 1.3}, {"opp_factor": 0.7}):
+                prior = [{"elo": 0.5, "mkt": 0.5, "opp_factor": 1.0}] * 3
+                kept = lu.block(16 if d == "above" else 10, {"usual": 13.0, "n": 3}, L.facts(stat, "12", now, prior, 3, d))["reasons"]
+                assert not [x for x in kept if x["code"] in wrong]      # what the side store logs, the card keeps
+    f = L.facts("kills", "12", {"elo": 0.8, "at": "x"}, [{"elo": 0.5}] * 3, 3, "above")
+    assert [r["code"] for r in lu.block(16, {"usual": 13.0, "n": 3}, f)["reasons"]] == ["favourite_more"]
 
 
 def test_a_relinked_market_counts_once_under_its_final_series(db, tmp_path):
