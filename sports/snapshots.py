@@ -1235,7 +1235,11 @@ def build(con, league, now=None, base=None, history=True, results=True):
                                 "listed": len(injuries), "designations": len(av_desig), "lineup_flags": len(av_lineup),
                                 "held_rows": av_held}
     if lu is not None:
-        manifest["line_usual"] = lu.finish()
+        lu_doc = lu.finish()
+        lu_s = lu_doc.pop("seconds", None)          # timing goes with the build's other timings (build_stage_s), so the manifest
+        if lu_s is not None:                        # body stays byte-identical between equal builds
+            stage_s.append(["line_usual_pass_s", lu_s])
+        manifest["line_usual"] = lu_doc
     manifest["sanity"] = write_sanity(root, sanity_log, base_meta, board_rows)
     manifest["cal_mi"] = write_cal_index(root, base_meta, board_rows)
     if results:
