@@ -270,6 +270,10 @@ def build(con, league, platform, now=None, policy="member", market_at=None, cal_
     if buf:
         chunk()
     fby = _forecasts_by_offer(con, league, now, live, want={rid for _, rid, _, _ in keep})
+    if policy == "member":
+        from ..model.fwd import league_stale
+        if league_stale(league, now_s):                 # sh-1 (default off): the board shows no letter -> no leg
+            fby = {}
     held = _sanity_held(league) if policy == "member" else set()
     for i, rid, o, rev in keep:
         reason, leg = _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at, held, cal_at)

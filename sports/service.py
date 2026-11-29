@@ -457,9 +457,9 @@ def forward_alerts(o, jobs, now=None):
             out.append({"level": "warn", "code": "forward_league_stale",
                         "detail": {"league": lg, "ok_at": s.get("ok_at"), "attempted_at": s.get("attempted_at"),
                                    "error": s.get("error"), "limit_s": lim}})
-        if s.get("refresh") == "failed":
+        if s.get("refresh") in ("failed", "partial"):    # partial = sk-1 kept the season (a source file missing)
             out.append({"level": "warn", "code": "forward_history_refresh_failed",
-                        "detail": {"league": lg, "attempted_at": s.get("attempted_at")}})
+                        "detail": {"league": lg, "state": s.get("refresh"), "attempted_at": s.get("attempted_at")}})
     return out
 
 

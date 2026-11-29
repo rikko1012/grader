@@ -380,6 +380,33 @@ def _stamp_league(lg, result, refresh, now_iso):
         pass
 
 
+STALE_HOLD_H = 2.0          # sh-1 default limit: 4 forward cadences (30 min) = one killed run + one queued run, twice
+
+
+def league_stale(league, now_iso, env=None):
+    """sh-1 (SPORTS_FORECAST_STALE_HOLD=1, default OFF - grade-moving; audit 2026-11-28): the owner's transient rule
+    keeps the last grade through a blip, but not indefinitely. -> {"league", "ok_at", "age_h", "limit_h"} when this
+    league's last FINISHED forward forecast (fo-1 stamp) is older than SPORTS_FORECAST_STALE_H hours (default
+    STALE_HOLD_H), else None. A forecast's own forecast_at is NOT the measure: an unchanged sm-1 keeps its first
+    forecast_at for days while every run re-confirms it. Never holds on a missing / unreadable stamp or a bad clock."""
+    env = os.environ if env is None else env
+    if str(env.get("SPORTS_FORECAST_STALE_HOLD", "")).strip().lower() not in _ON:
+        return None
+    try:
+        lim = float(env.get("SPORTS_FORECAST_STALE_H") or STALE_HOLD_H)
+        from datetime import datetime
+        ok = (league_stamps().get(league) or {}).get("ok_at")
+        if not ok or lim <= 0:
+            return None
+        age_h = (datetime.fromisoformat(str(now_iso).replace("Z", "+00:00")) -
+                 datetime.fromisoformat(ok.replace("Z", "+00:00"))).total_seconds() / 3600
+    except Exception:                                   # noqa: BLE001 - a failed read never hides a letter
+        return None
+    if age_h <= lim:
+        return None
+    return {"rule": "sh-1", "league": league, "ok_at": ok, "age_h": round(age_h, 2), "limit_h": lim}
+
+
 def league_order(leagues, stamps=None):
     """The requested leagues, oldest finished forecast first (never finished = first); stable otherwise."""
     stamps = league_stamps() if stamps is None else stamps

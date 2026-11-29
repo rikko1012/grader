@@ -824,6 +824,10 @@ def build(con, league, now=None, base=None, history=True, results=True):
         attached[crid].append(hit)
     fc_objs = {hit[0].forecast_id: hit[0] for hit in best.values()}     # the decoded forecasts the files need
     del best, revs
+    from .model.fwd import league_stale
+    stale_hold = league_stale(league, now)                  # sh-1 (default off): forward forecasts hours old
+    if stale_hold:                                          # -> no forecast attached: no chance, side or letter
+        attached, fc_objs = defaultdict(list), {}
     stage("offers + forecasts read")
     # players
     pids = sorted({o.player_id for _, o, _ in offers if o.player_id})
@@ -1090,6 +1094,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
                 "freshness": {"age_from": "last_seen_at", "rule": FRESHNESS_RULE,
                               "source_time_unknown": {k: v["source_time_unknown"] for k, v in platform_seen.items()
                                                       if v["source_time_unknown"]}},
+                **({"forecast_hold": stale_hold} if stale_hold else {}),     # sh-1: absent when not holding
                 "counts": {"events": len(slate), "markets": len(board_rows), "offers": len(offers),
                            "forecasts": len(forecasts), "unmatched_offers": unmatched, "players": len(pids)}}
     base_meta = {"version": SNAP_VERSION, "league": league, "built_at": manifest["built_at"], "as_of": now}
