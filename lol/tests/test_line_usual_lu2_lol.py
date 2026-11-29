@@ -209,3 +209,29 @@ def test_the_two_closing_classifiers_give_one_answer():
         1.0, -1.0, "event_not_started", "no_closing", "post_lock_only", "variant_unknown", "alternate_only", "no_closing",
         "variant_unknown"]
     assert X.UNAVAILABLE == L.UNAVAILABLE and X.LABEL == L.LABEL and X.MOVEMENT_DEF == L.MOVEMENT_DEF
+
+
+def test_a_hold_after_the_grade_withdraws_the_side_from_the_comparison(db, tmp_path, monkeypatch):
+    from lol.center import forecast as fc
+    p = graded(db, tmp_path)
+    monkeypatch.setattr(fc, "avail_holds", lambda con: {f"prizepicks|{KEY}": {"his_last_game": None, "team_last_game": None}})
+    L.cycle(db, path=p)
+    ul, st = close(db, p)
+    out = L.closing_compare(db, ul, iso(st + timedelta(hours=1)))
+    ul.close()
+    assert out["without_original_side"] == 1 and out["compared"] == 0 and out["available"] == 0
+
+
+def test_a_comparison_past_its_budget_keeps_the_previous_one(db, tmp_path):
+    p = graded(db, tmp_path)
+    L.REPORT.update(mono=None, doc=None)
+    first = L.summary(p, con=db)["closing_comparison"]
+    L.REPORT["mono"] -= L.REPORT_EVERY_S + 1
+    real = L.BUDGET_S
+    try:
+        L.closing_compare.__defaults__ = L.closing_compare.__defaults__[:-1] + (-1.0,)
+        again = L.summary(p, con=db)["closing_comparison"]
+    finally:
+        L.closing_compare.__defaults__ = L.closing_compare.__defaults__[:-1] + (real,)
+        L.REPORT.update(mono=None, doc=None)
+    assert again["stale"] is True and again["available"] == first["available"]

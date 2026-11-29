@@ -676,9 +676,12 @@ def closing_compare(con, sport, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verif
     lo = z((datetime.fromisoformat(now.replace("Z", "+00:00")) - timedelta(days=days)).isoformat())
     rows = [dict(zip(SIDE_COLS, r)) for r in con.execute(
         f"SELECT {', '.join(SIDE_COLS)} FROM side WHERE id IN (SELECT MAX(id) FROM side WHERE sport = ? AND start >= ? AND "
-        "at < start AND side IN ('over', 'under') GROUP BY key, event, line) ORDER BY id DESC LIMIT ?", (sport, lo, int(limit)))]
-    total = con.execute("SELECT COUNT(*) FROM (SELECT 1 FROM side WHERE sport = ? AND start >= ? AND at < start "
-                        "GROUP BY key, event, line LIMIT ?)", (sport, lo, int(limit) * 2)).fetchone()[0]
+        "at < start GROUP BY key, event, line) ORDER BY id DESC LIMIT ?", (sport, lo, int(limit)))]
+    truncated = len(rows) >= int(limit)
+    # the unit is the LATEST pre-start row of each line: when it names no side (no forecast for that revision, a display
+    # hold) the line is counted apart, never compared on an earlier row's side the board had withdrawn
+    without = sum(1 for r in rows if r["side"] not in ("over", "under"))
+    rows = [r for r in rows if r["side"] in ("over", "under")]
     closings, sights = {}, {}
     events = sorted({r["event"] for r in rows})
     for i in range(0, len(events), PARAMS):
@@ -698,8 +701,8 @@ def closing_compare(con, sport, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verif
             continue
         r["explained"] = None if r["explained"] is None else bool(r["explained"])
         results.append(classify(r, closings.get(k + (r["event"],), []), sights.get(k + (r["event"],), {}), now, verify_min))
-    out = aggregate(results, max(0, total - len(rows)))
-    out.update(sport=sport, at=now, window_days=days, verify_min=verify_min, limit=limit)
+    out = aggregate(results, without)
+    out.update(sport=sport, at=now, window_days=days, verify_min=verify_min, limit=limit, truncated=truncated)
     return out
 
 

@@ -648,7 +648,11 @@ def _pairs(con, sql_head, keys, extra=()):
     return out
 
 
-def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_min=VERIFY_MIN):
+class Budget(Exception):
+    """closing_compare ran past its deadline: the caller keeps the previous comparison."""
+
+
+def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_min=VERIFY_MIN, budget_s=BUDGET_S):
     """LoL closing comparison (bounded: series starting in the last `days` or later, at most `limit` lines). Unit: the latest
     pre-start side row per (sport, key, event, line) that names an original side - its stored side / line / revision only.
     The closing: the last standard line of the same platform, canonical player, stat, scope and odds type for that series
@@ -657,16 +661,28 @@ def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_m
     lo = z((datetime.fromisoformat(now.replace("Z", "+00:00")) - timedelta(days=days)).isoformat())
     rows = [dict(zip(SIDE_COLS, r)) for r in ul.execute(
         f"SELECT {', '.join(SIDE_COLS)} FROM side WHERE id IN (SELECT MAX(id) FROM side WHERE sport = ? AND start >= ? AND "
-        "at < start AND side IN ('over', 'under') GROUP BY key, event, line) ORDER BY id DESC LIMIT ?", (SPORT, lo, int(limit)))]
-    total = ul.execute("SELECT COUNT(*) FROM (SELECT 1 FROM side WHERE sport = ? AND start >= ? AND at < start "
-                       "GROUP BY key, event, line LIMIT ?)", (SPORT, lo, int(limit) * 2)).fetchone()[0]
+        "at < start GROUP BY key, event, line) ORDER BY id DESC LIMIT ?", (SPORT, lo, int(limit)))]
+    truncated = len(rows) >= int(limit)
+    # the unit is the LATEST pre-start row of each line: when it names no side (no forecast for that revision, a display
+    # hold) the line is counted apart, never compared on an earlier row's side the board had withdrawn
+    without = sum(1 for r in rows if r["side"] not in ("over", "under"))
+    rows = [r for r in rows if r["side"] in ("over", "under")]
+    t0 = time.monotonic()
+
+    def check():
+        if time.monotonic() - t0 > budget_s:
+            raise Budget()
     sids = sorted({r["event"] for r in rows})
+    want = {"|".join(str(r["key"]).split("|")[:-3]) for r in rows}          # only the logged players' markets are read
     links, cache = {}, {}
     for i in range(0, len(sids), PARAMS):
         part = sids[i:i + PARAMS]
         for p, k, sid, pid in con.execute(f"SELECT platform, market_key, sid, pid FROM market_links WHERE status = 'matched' AND sid IN "
                                           f"({','.join('?' * len(part))})", part):
-            links[(p, k)] = (sid, _canon(con, cache, pid))
+            cp = _canon(con, cache, pid)
+            if cp in want:
+                links[(p, k)] = (sid, cp)
+        check()
     keys = sorted(links)
     closings, by_market = {}, {}
     for p, k, stat, scope, odds, line, seen, ev in _pairs(ul, "SELECT platform, market_key, stat, scope, odds_type, line, seen, ev_id "
@@ -674,9 +690,12 @@ def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_m
         sid, pid = links[(p, k)]
         c = {"variant": odds, "line": line, "seen": seen, "revision": ev, "id": ev, "market": (p, k)}
         closings.setdefault((pid, stat, scope, p, sid), []).append(c)
+    check()
     state = {(p, k): last for p, k, last in _pairs(con, "SELECT platform, market_key, last_seen FROM market_state WHERE", keys)}
-    removed = {(p, k): t for p, k, t in _pairs(con, "SELECT platform, market_key, MIN(observed_at) FROM market_events WHERE "
-                                                    "event = 'removed' AND", keys, (" GROUP BY platform, market_key",))}
+    removed = {}
+    for p, k, t in _pairs(con, "SELECT platform, market_key, observed_at FROM market_events WHERE event = 'removed' AND", keys):
+        removed.setdefault((p, k), []).append(z(t))
+    check()
     alts = {}
     for p, k, odds, stat, scope, last in _pairs(ul, "SELECT platform, market_key, odds_type, stat, scope, last_seen FROM alt_seen WHERE", keys):
         sid, pid = links[(p, k)]
@@ -694,15 +713,16 @@ def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_m
         pre = [c for c in cl if c["variant"] == r["variant"] and c["seen"] and start and c["seen"] <= start]
         if pre:
             c = max(pre, key=lambda c: (c["seen"], c["id"] or 0))
-            ends = [t for t in (z(state.get(c["market"])), z(removed.get(c["market"]))) if t]
-            last = min(ends + [start]) if ends else None      # the last moment the closing market was seen on the board, capped at the start
-            if last and removed.get(c["market"]) and z(removed[c["market"]]) < c["seen"]:
-                last = None                                     # removed before this closing was seen: inconsistent, not verified
+            # the last moment the closing market was on the board, capped at the start: its last poll, or its first
+            # removal after this closing was seen (a market relisted later keeps its earlier removals out of it)
+            gone = [t for t in removed.get(c["market"], ()) if t and t >= c["seen"]]
+            ends = [t for t in [z(state.get(c["market"]))] + ([min(gone)] if gone else []) if t]
+            last = min(ends + [start]) if ends else None
             sights[r["variant"]] = {"line": c["line"], "last_seen": last}
         r["explained"] = None if r["explained"] is None else bool(r["explained"])
         results.append(classify(r, [{k: v for k, v in c.items() if k != "market"} for c in cl], sights, now, verify_min))
-    out = aggregate(results, max(0, total - len(rows)))
-    out.update(sport=SPORT, at=now, window_days=days, verify_min=verify_min, limit=limit)
+    out = aggregate(results, without)
+    out.update(sport=SPORT, at=now, window_days=days, verify_min=verify_min, limit=limit, truncated=truncated)
     return out
 
 
@@ -727,8 +747,12 @@ def summary(path=None, limit=LATEST_UNEXPLAINED, con=None, now=None, every_s=REP
         passes = _meta(ul, "coverage_passes", []) or []
         cmp_doc = REPORT.get("doc")
         if con is not None and (cmp_doc is None or REPORT.get("mono") is None or time.monotonic() - REPORT["mono"] >= every_s):
-            cmp_doc = closing_compare(con, ul, z(now) if now else z(datetime.now(timezone.utc).isoformat()))
-            REPORT.update(mono=time.monotonic(), doc=cmp_doc)
+            try:
+                cmp_doc = closing_compare(con, ul, z(now) if now else z(datetime.now(timezone.utc).isoformat()))
+                REPORT.update(mono=time.monotonic(), doc=cmp_doc)
+            except Budget:          # past its deadline: the previous comparison stays (marked), retried next cycle
+                REPORT["mono"] = time.monotonic()
+                cmp_doc = dict(cmp_doc or {}, stale=True, note="last rebuild ran past its time budget")
     finally:
         ul.close()
     moved, unexplained = moved or 0, unexplained or 0

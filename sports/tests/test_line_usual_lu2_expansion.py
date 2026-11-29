@@ -316,3 +316,16 @@ def test_no_profit_or_accuracy_claims_in_the_comparison_wording():
     # the definition names profit / accuracy only to say the movement is NOT evidence of either
     assert [m.group(0).lower() for m in words.finditer(X.MOVEMENT_DEF)] == ['profit', 'accuracy']
     assert 'Not evidence of profit or accuracy.' in X.MOVEMENT_DEF
+
+
+def test_the_unit_is_the_latest_row_a_withdrawn_side_is_never_compared(tmp_path):
+    history(tmp_path)
+    e = entry('atp:now', GAMES, context={'best_of': 3})
+    o = rev_offer(9.5, 'r1', '2026-11-25T07:00:00Z')
+    run(tmp_path, o, '2026-11-25T07:00:00Z', fc(o, 'f1', 'over', e))                  # graded with a side ...
+    run(tmp_path, dict(o, observed_at='2026-11-25T11:40:00Z'), '2026-11-25T11:40:00Z')  # ... then no forecast on the board
+    out = compare(tmp_path, '2026-11-25T13:00:00Z')
+    assert out['without_original_side'] == 1 and out['compared'] == 0 and out['truncated'] is False
+    con = X.connect(tmp_path)
+    assert X.closing_compare(con, 'tennis', '2026-11-25T13:00:00Z', limit=1)['truncated'] is True
+    con.close()
