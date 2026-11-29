@@ -924,10 +924,65 @@ def ml_tables(q):
         _IO_LOCK.release()
 
 
+# ---------------------------------------------------------------- audit 2026-11-28: what grows inside the big databases
+DB_TABLES_NAMES = ("picks.db", ".cache/learning.db", ".cache/thunderpick.db", ".cache/cache.db", ".cache/hltv_store.db",
+                   ".cache/slip_studio.db")
+DB_TABLES_TTL_S = 1800
+DB_TABLES_TIME_S = 90.0
+_DBT = {}
+
+
+def db_tables(q):
+    """Read-only size report of one whitelisted SQLite file (picks.db, learning.db, ...): page size / count, the freelist
+    (pages SQLite reuses before the file grows), the WAL, and bytes per table + index from dbstat. One read at a time
+    (_IO_LOCK), stopped after DB_TABLES_TIME_S, cached DB_TABLES_TTL_S. Never writes, never returns row contents - the
+    input for a retention / archive decision on what actually grows."""
+    name = q.get("name") or "picks.db"
+    if name not in DB_TABLES_NAMES:
+        return 400, {"error": "unknown database", "allowed": list(DB_TABLES_NAMES)}
+    hit = _DBT.get(name)
+    if hit and time.time() - hit["at"] < DB_TABLES_TTL_S and q.get("refresh") != "1":
+        return 200, dict(hit["body"], cached=True)
+    path = live_path().parent / name
+    if not path.exists():
+        return 404, {"error": f"{name} missing"}
+    if not _IO_LOCK.acquire(blocking=False):
+        return _busy()
+    t0 = time.time()
+    try:
+        con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=5)
+        con.set_progress_handler(lambda: 1 if time.time() - t0 > DB_TABLES_TIME_S else 0, 100000)
+        try:
+            ps = con.execute("PRAGMA page_size").fetchone()[0]
+            out = {"name": name, "db_bytes": path.stat().st_size, "page_size": ps,
+                   "page_count": con.execute("PRAGMA page_count").fetchone()[0],
+                   "freelist_pages": con.execute("PRAGMA freelist_count").fetchone()[0]}
+            out["freelist_bytes"] = out["freelist_pages"] * ps
+            wal = path.with_name(path.name + "-wal")
+            out["wal_bytes"] = wal.stat().st_size if wal.exists() else 0
+            try:
+                out["dbstat"] = [dict(zip(("name", "pages", "payload", "unused", "bytes"), r)) for r in con.execute(
+                    "SELECT name, count(*), sum(payload), sum(unused), sum(pgsize) FROM dbstat GROUP BY name ORDER BY sum(pgsize) DESC")]
+            except sqlite3.Error as e:
+                out["dbstat"] = None
+                out["dbstat_error"] = str(e)[:120]
+        finally:
+            con.close()
+        out["took_s"] = round(time.time() - t0, 2)
+        out["checked_at"] = _now_iso()
+        _DBT[name] = {"at": time.time(), "body": out}
+        return 200, out
+    except sqlite3.Error as e:
+        return 500, {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+    finally:
+        _IO_LOCK.release()
+
+
 # ---------------------------------------------------------------- HTTP glue (server.py calls these after the admin check)
 
 GET_ROUTES = {"/admin/storage/file_digest", "/admin/storage/file_range", "/admin/storage/ml_tables", "/admin/storage/ml_rows",
-              "/admin/storage/ml_digest", "/admin/storage/disk_detail", "/admin/storage/status"}
+              "/admin/storage/ml_digest", "/admin/storage/disk_detail", "/admin/storage/status",
+              "/admin/storage/db_tables"}
 POST_TRIM = "/admin/storage/comparison_trim"
 
 
@@ -953,4 +1008,6 @@ def handle_get(h, path, q):
         return h.send(200, disk_detail())
     if path == "/admin/storage/status":
         return h.send(200, status())
+    if path == "/admin/storage/db_tables":
+        return h.send(*db_tables(q))
     return h.send(404, {"error": "unknown storage route"})

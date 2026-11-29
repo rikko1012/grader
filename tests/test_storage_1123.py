@@ -640,3 +640,24 @@ def test_a_manifest_problem_raises_the_rotation_alert(data, monkeypatch):
         f.write(b"{torn\n")
     assert so.rotate_once()["skip"] == "manifest"
     assert "rotation_error" in so.status()["alerts"] and "manifest_unreadable_lines" in so.status()["alerts"]
+
+
+def test_audit1128_db_tables_reports_sizes_read_only(data, monkeypatch):
+    """audit 2026-11-28 (esports /data 94.5% full): a read-only per-table size + freelist report for the big databases,
+    whitelisted names only, nothing written."""
+    import sqlite3
+    monkeypatch.setattr(so, "_DBT", {})
+    db = data / "picks.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE forecasts (id INTEGER PRIMARY KEY, inputs BLOB)")
+    con.executemany("INSERT INTO forecasts (inputs) VALUES (?)", [(b"x" * 3000,) for _ in range(50)])
+    con.commit()
+    con.close()
+    before = db.read_bytes()
+    code, out = so.db_tables({"name": "picks.db"})
+    assert code == 200 and out["page_count"] > 0 and out["freelist_pages"] == 0
+    if out["dbstat"] is not None:
+        assert any(r["name"] == "forecasts" for r in out["dbstat"])
+    assert db.read_bytes() == before
+    assert so.db_tables({"name": "../etc/passwd"})[0] == 400
+    assert so.db_tables({"name": "picks.db"})[1].get("cached") is True
