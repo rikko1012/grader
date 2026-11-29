@@ -165,7 +165,6 @@ LOL_ALT_OWN_KEY = False      # True = a block under the goblin's own key (the wo
 
 def setup_lol(env, monkeypatch, case):
     """This cycle's blocks (LAST) -> the worker's attach_board -> board.json -> workspace_lol."""
-    from lol.center import line_usual_store as store
     import workspace_lol
     harky = [r for r in env.lol.rows if r["player"] == "Harky"]
     if case == "e_alternate":
@@ -178,9 +177,13 @@ def setup_lol(env, monkeypatch, case):
         env.lol.rows.append(m1)                                     # Map 1 at the same line value; history is Maps 1-3 only
     seen = 9.5 if case == "d_line_changed" else 10.5
     keyed = harky + ([env.lol.rows[-1]] if case == "e_alternate" and LOL_ALT_OWN_KEY else [])
-    blocks = {f"{r['platform']}|{r['market_key']}": block_for("lol", seen, case, store.headline) for r in keyed}
-    monkeypatch.setitem(store.LAST, "blocks", blocks)
-    store.attach_board({"rows": env.lol.rows})
+    blocks = {f"{r['platform']}|{r['market_key']}": block_for("lol", seen, case, lu.headline) for r in keyed}
+    # = lol.center.line_usual_store.attach_board (root tests may not import lol; that function is tested in lol/tests): this
+    # cycle's block goes on each board.json row of the same market AND the same line
+    for r in env.lol.rows:
+        x = blocks.get(f"{r.get('platform')}|{r.get('market_key')}")
+        if x and isinstance(r.get("line"), (int, float)) and float(r["line"]) == x["line"]:
+            r["line_vs_usual"] = x
     env.lol.write()
     server._LOL_MEMBER.update(mtime=None, body=None)
     workspace_lol.reset()
