@@ -194,6 +194,20 @@ def ud_chance_letter_on():
     return os.environ.get('TENNIS_UD_CHANCE_LETTER', '0') == '1'
 
 
+HALF_GUARD_VERSION = 'half-thin-guard-1'
+
+
+def half_thin_guard_on():
+    """half-thin-guard-1 (audit_1128): the thin-1 / thin-2 population priors were fitted on FULL-MATCH (regulation) boxes.
+    A first-half / second-half count line with under 5 exact half games (no collector writes half history today, so
+    every such line) used to take that full-match prior as if it were the half's - e.g. PP shots 0.5 1H for a forward
+    printed the full-match projection 1.58 and p_over 0.71. With SOCCER_HALF_THIN_GUARD=1 such a line gets no forecast
+    (more_exact_history_needed) instead. Latent today (0 half rows in the export). Default OFF: whether a half line
+    should then carry a 0U Lean letter instead of none is an owner call (every-prop-gets-a-letter mandate)."""
+    import os
+    return os.environ.get('SOCCER_HALF_THIN_GUARD', '0') == '1'
+
+
 def forecast_inputs():
     """FORECAST_INPUTS plus the rows a walk-forward-gated flag switches on (read per call: flags flip without a restart)."""
     return FORECAST_INPUTS | SA_INPUT_ROWS if sa_inputs_on() else FORECAST_INPUTS
@@ -318,6 +332,8 @@ def fit(offer, facts, now):
                        'prior': 'tour population (ESPN ATP/WTA, tune window thin player-matches)'}
         tennis_pop = tp[0]
     elif len(games) < MIN_GAMES:
+        if sport == 'soccer' and expected_scope != 'regulation' and half_thin_guard_on():
+            return None, 'more_exact_history_needed'   # half-thin-guard-1: full-match priors never price a half
         # a competition whose ESPN rows are not a tested input (e.g. aus.1 saves): weight 0 - the prior alone (n = 0)
         group = position_group(facts.get('role') or offer.get('role'))
         if sport == 'soccer' and stat in THIN_PRIOR and all(g.get('source') == 'espn' for g in games):
