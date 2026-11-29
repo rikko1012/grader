@@ -174,6 +174,7 @@ def reset():
     _HITS_DOC.update(body=None, at=0.0, ttl=HITS_TTL, key=None, cursor=0, rows={}, sigs={}, open=None, built_for=None)
     _hits_reset()
     _SLIP_POOL.clear()
+    _LAST_BANDS.clear()
     _BOOK_LINES_GOOD.clear()
     _LINE_TYPE_CACHE.clear()
     for d in _HITS.values():
@@ -2161,6 +2162,16 @@ def _lol_settled(srv):
     return rows
 
 
+BANDS_RETRY_S = 60
+_LAST_BANDS = {}                        # {sport: the last good sport_bands read}: at most one small list per research sport
+
+
+def bands_keep_on():
+    """Rollback AUTOBUILD_BANDS_KEEP=0 (read per table build): a failed Results read ranks that league at the research weight for
+    CAL_TTL, as before."""
+    return os.environ.get("AUTOBUILD_BANDS_KEEP", "1") != "0"
+
+
 def _slip_table(srv):
     """The sq-1 band table, or None when nothing settled can be read (legs then rank at their published chance)."""
     def compute():
@@ -2170,17 +2181,23 @@ def _slip_table(srv):
         except Exception:                       # no LoL record on this host: LoL legs rank at their published chance
             pass
         table = sq.calibration_table(units)
-        bands = {}
+        bands, missed = {}, False
         for lg in sq.RESEARCH_SPORTS:          # sb-1: NBA / NFL (and soccer / tennis) legs rank by their sport's settled chance band
             try:
                 mod = _adapter(lg)
                 got = sq.sport_bands_from_results(mod.record(srv, lg) if lg in sq.EXPANSION_SPORTS else mod.results(srv, lg))
+                if got and bands_keep_on():
+                    _LAST_BANDS[lg] = got
             except Exception:                   # the sports Results file is down: that league ranks at the research weight
-                got = []
+                # audit 2026-11-28 (transient-failure rule): a failed read keeps the league's last good bands, and the table is
+                # read again after BANDS_RETRY_S instead of caching the fallback for CAL_TTL (15 min of pre-sb-1 ordering)
+                got = (_LAST_BANDS.get(lg) or []) if bands_keep_on() else []
+                missed = missed or bool(got)        # retry soon only after a blip of a league that had bands; a league that
+                                                    # never answered (no record yet) keeps the CAL_TTL rhythm
             if got:
                 bands[lg] = got
         table["sport_bands"] = bands
-        return 200, table
+        return (200, table, BANDS_RETRY_S) if missed and bands_keep_on() else (200, table)
     try:
         return srv.shared(("ws_slip_cal",), compute, ttl=CAL_TTL)[1]
     except Exception:
@@ -2193,11 +2210,61 @@ def _sport_snap(srv, sport):
     return _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
 
 
+UNTRACKABLE_SPORTS = ("nba", "nfl", "lol")
+
+
+def untrackable_out():
+    """Audit 2026-11-28: an NBA / NFL line read (a quote with no saved forecast of its own, graded from another line's forecast)
+    or a line Sports cannot settle (index g false) was a pool leg, yet check_leg refuses it every time (no_forecast /
+    not_gradable), so the page excluded it, re-asked and burned its rechecks while valid slips existed. Same for a LoL row with
+    no saved forecast. Such a leg is now left out of the pool and counted (no_forecast / settle). Grades are untouched.
+    Rollback AUTOBUILD_UNTRACKABLE_OUT=0 (read per pool build)."""
+    return os.environ.get("AUTOBUILD_UNTRACKABLE_OUT", "1") != "0"
+
+
+def _drop_untrackable(legs, why, index):
+    why = dict(why)
+    kept = []
+    for l in legs:
+        x = index.get((l["book"], l["row_id"])) or {}
+        code = "no_forecast" if not x.get("fid") else "settle" if l["sport"] in ("nba", "nfl") and not x.get("g") else None
+        if code:
+            why[code] = why.get(code, 0) + 1
+        else:
+            kept.append(l)
+    return kept, why
+
+
 def _slip_pool(srv, sport, table):
     """(every pool leg of one sport, research legs included and flagged; exclusion counts), or None with no snapshot."""
     snap = _sport_snap(srv, sport)
     if snap is None:
         return None
+    got = _slip_pool_of(snap, sport, table)
+    return _aged_out(snap, sport, *got) if sport in AGED_SPORTS and aged_out_on() else got
+
+
+AGED_SPORTS = ("nba", "nfl")
+POOL_MAX_AGE_S = 120                    # workspace_sports.check_leg: a snapshot older than this is "board_failed" for every leg
+
+
+def aged_out_on():
+    """Audit 2026-11-28: while the sports API is down, workspace_sports.snapshot keeps serving the last good NBA / NFL build, whose
+    feed state was written 'ok' when it was built, so the pool kept offering pre-outage lines that check_leg then refuses
+    (board_failed: snapshot older than 120 s). The pool now applies check_leg's own age rule at request time: such legs are left
+    out and counted as 'feed' (hide the line, never a guess). Rollback AUTOBUILD_POOL_AGE=0 (read per request)."""
+    return os.environ.get("AUTOBUILD_POOL_AGE", "1") != "0"
+
+
+def _aged_out(snap, sport, legs, why):
+    if not legs or time.time() - (snap.get("at") or 0) <= POOL_MAX_AGE_S:
+        return legs, why
+    why = dict(why)
+    why["feed"] = why.get("feed", 0) + len(legs)
+    return [], why
+
+
+def _slip_pool_of(snap, sport, table):
     body = snap["body"]
     with _SLIP_LOCKS[sport]:
         hit = _SLIP_POOL.get(sport)
@@ -2212,6 +2279,8 @@ def _slip_pool(srv, sport, table):
             except (KeyError, TypeError, ValueError):
                 continue
         legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table)
+        if sport in UNTRACKABLE_SPORTS and untrackable_out():
+            legs, why = _drop_untrackable(legs, why, snap.get("index") or {})
         _SLIP_POOL[sport] = (body, table, legs, why)
         return legs, why
 
@@ -2302,6 +2371,38 @@ def _ranked(legs):
     return out
 
 
+def _settle_of(l):
+    """{"key", "ref", "start"} of a non-CS2 generated leg: the settle_key / settle_ref its sport's receipt_fields would give a tracked
+    receipt of this leg (workspace_sports / workspace_expansion / workspace_lol), read from that sport's current snapshot, so
+    slip_audit can settle it from the same reader the tracked-slip settler uses. None when the row is not in the snapshot."""
+    sport, side, key = l.get("sport"), l.get("side"), (l.get("book"), str(l.get("row_id")))
+    if sport in ("nba", "nfl"):
+        import workspace_sports as ws
+        x = ((ws._SNAP.get(sport) or {}).get("index") or {}).get(key)
+        if not x or not x.get("fid"):
+            return None
+        oid, mult = ws.offer_id(x["r"], x["p"]), (x["m"] or [None, None])[0 if side == "over" else 1]
+        return {"key": f"{sport}|{x['p']}|{oid}|{side}|{x['l']}", "start": x["start"],
+                "ref": {"league": sport, "platform": x["p"], "offer_id": oid, "side": side, "line": x["l"], "team": x["team"], "multiplier": mult}}
+    if sport in ("soccer", "tennis"):
+        import workspace_expansion as wexp
+        x = ((wexp._SNAP.get(sport) or {}).get("index") or {}).get(key)
+        if not x or not x.get("forecast"):
+            return None
+        r, f = x["rec"], x["forecast"]
+        o = r["offer"]
+        return {"key": f"{sport}|{f['id']}|{side}|{o['line']}", "start": r["event"].get("lock_utc") or r["event"].get("start_utc"),
+                "ref": {"sport": sport, "forecast_id": f["id"], "platform": o["platform"], "offer_id": x["offer"]["offer_id"], "side": side, "line": o["line"]}}
+    if sport == "lol":
+        import workspace_lol as wl
+        x = ((wl._SNAP or {}).get("index") or {}).get(key)
+        if not x or not x.get("fid"):
+            return None
+        unit = f"{x['platform']}|{x['market_key']}|{x['line']}"
+        return {"key": f"lol|{unit}|{side}", "start": x["start"], "ref": {"unit": unit, "side": side}}
+    return None
+
+
 def _log_generated(srv, o, slips, now, source):
     """Every distinct generated slip, appended once per shared build (autobuild_log.py: no member id, admin read only). The CS2
     legs carry the pick log's match slug so each can be settled later. Never raises: the log is for review, not for the member."""
@@ -2317,7 +2418,7 @@ def _log_generated(srv, o, slips, now, source):
         opts = {k: (list(o[k]) if isinstance(o.get(k), tuple) else o.get(k)) for k in ("platform", "entry_type", "count", "size", "sports", "mix", "same_match",
                                                                                      "no_repeat", "lines", "side", "awp_hs")}
         opts["excluded"] = len(o.get("exclude") or ())
-        autobuild_log.record(data_dir() / autobuild_log.NAME, now.isoformat(timespec="seconds"), opts, slips, slug_of, source)
+        autobuild_log.record(data_dir() / autobuild_log.NAME, now.isoformat(timespec="seconds"), opts, slips, slug_of, source, settle_of=_settle_of)
     except Exception:
         import traceback
         traceback.print_exc()
@@ -2326,7 +2427,7 @@ def _log_generated(srv, o, slips, now, source):
 def _generate(srv, o, ev_doc=None, log=True):
     now = datetime.now(timezone.utc)
     table = _slip_table(srv)
-    legs, why, missing = [], {}, []
+    legs, why, missing, filtered = [], {}, [], {}
     for sport in o["sports"]:
         got = _slip_pool(srv, sport, table)
         if got is None:
@@ -2340,10 +2441,13 @@ def _generate(srv, o, ev_doc=None, log=True):
                 why["research"] = why.get("research", 0) + 1
             elif o.get("side", "any") != "any" and l["side"] != o["side"]:
                 why["side"] = why.get("side", 0) + 1
+                filtered["side"] = filtered.get("side", 0) + (l["book"] == o["platform"])
             elif l["key"] in o["exclude"]:
                 why["excluded"] = why.get("excluded", 0) + 1
+                filtered["excluded"] = filtered.get("excluded", 0) + (l["book"] == o["platform"])
             elif o.get("awp_hs", AWP_HS_DEFAULT) == "out" and l.get("awper_hs"):
                 why["awp_hs"] = why.get("awp_hs", 0) + 1
+                filtered["awp_hs"] = filtered.get("awp_hs", 0) + (l["book"] == o["platform"])
             else:
                 legs.append(l)
         for k, v in got[1].items():
@@ -2352,7 +2456,7 @@ def _generate(srv, o, ev_doc=None, log=True):
         from workspace_price_slips import positive_pool
         legs = positive_pool(legs, ev_doc, horizon=GEN_TTL)
     legs = _ranked(legs)
-    b = sq.build(legs, o)
+    b = sq.build(legs, dict(o, filtered=filtered))
     mine = [l for l in legs if l["book"] == o["platform"]]
     markets = {}
     for leg in mine:

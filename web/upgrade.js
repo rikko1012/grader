@@ -385,8 +385,12 @@
     if (platform === "underdog" && mix === "mixed") throw new Error("Underdog does not publish mixed-sport entries. Choose PrizePicks or one sport.");
     if (platform === "prizepicks" && games === "stacks") throw new Error("PrizePicks keeps its same-match limits in its app. Same-match legs are built on Underdog only.");
     if (!PLATFORMS[platform].types.some((t) => t[0] === entryType)) throw new Error("Choose a supported entry type.");
-    const exclude = new Set(), passed = new Set();
-    let checks = 0, last = null, picked = [], note = "";
+    /* audit 2026-11-28: a leg the page could not map (its board copy is older than the server pool) or one that failed only because the
+       page's copy was out of date (moved / display_mismatch: the swap codes) is re-asked once after the board reloads instead of being
+       left out for the whole batch; it is left out only if it fails again on the reloaded board. */
+    const exclude = new Set(), passed = new Set(), stale = new Set();
+    const staleOnly = (chk) => (chk?.problems || []).length > 0 && chk.problems.every((p) => p.swap && (p.code === "moved" || p.code === "display_mismatch"));
+    let checks = 0, last = null, picked = [], note = "", reloaded = false;
     for (let round = 0; round < GEN_ROUNDS; round++) {
       const q = new URLSearchParams({ platform, type: entryType, slips: String(count), picks: String(size), sports: opts.sports.join(","), mix, games,
         repeats: opts.noRepeatProps ? "none" : "allow", lines: opts.lines || "no_goblins", research: opts.research ? "1" : "0", side: opts.side || "any", awp_hs: opts.awpHs === "allow" ? "allow" : "out" });
@@ -402,7 +406,7 @@
       for (const s of doc.slips || []) {
         const recs = s.legs.map((l) => (R.boards[l.sport].recs || new Map()).get(offerKey(l.book, l.row_id)));
         if (recs.some((r) => !r)) {                       /* the page's board copy is older than the server's: reload, then ask again */
-          s.legs.forEach((l, i) => { if (!recs[i]) exclude.add([l.book, l.row_id, l.side].join("|")); });
+          s.legs.forEach((l, i) => { if (!recs[i]) { const k = [l.book, l.row_id, l.side].join("|"); if (reloaded && stale.has(k)) exclude.add(k); else stale.add(k); } });
           failed = true; continue;
         }
         const legs = recs.map((r, i) => makeLeg(r, s.legs[i].side)), signature = legs.map((l) => l.id).sort().join("\n");
@@ -415,7 +419,10 @@
           catch (e) { if (!picked.length) throw e; note = e.status === 429 ? "Grader checks a limited number of slips a minute. Generate again in a minute for the rest." : "The server could not finish checking more combinations."; break; }
           const bad = s.legs.filter((l, i) => !c.legs?.[legs[i].id]?.ok);
           if (bad.length || !c.entries?.[platform]?.ok) {
-            (bad.length ? bad : s.legs).forEach((l) => exclude.add([l.book, l.row_id, l.side].join("|")));
+            (bad.length ? bad : s.legs).forEach((l) => {
+              const k = [l.book, l.row_id, l.side].join("|"), chk = c.legs?.[legs[s.legs.indexOf(l)].id];
+              if (bad.length && staleOnly(chk) && !(reloaded && stale.has(k))) stale.add(k); else exclude.add(k);
+            });
             note = (bad.length ? c.legs?.[legs[s.legs.indexOf(bad[0])].id]?.problems?.[0]?.text : c.entries?.[platform]?.problems?.[0]?.text) || "Some current offers failed recheck.";
             failed = true; continue;
           }
@@ -428,6 +435,7 @@
       }
       if (!failed || note === "The server could not finish checking more combinations.") break;
       await Promise.allSettled(opts.sports.map((sp) => loadBoard(sp, true)));
+      reloaded = true;
     }
     const short = picked.length < count ? (note || (last && last.shortage) || "Fewer valid slips than asked with these settings.") : "";
     return { version: 1, generator: last ? last.version : null, created_at: new Date().toISOString(), options: opts, slips: picked, note: short,
