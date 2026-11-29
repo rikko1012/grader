@@ -43,7 +43,7 @@ def test_restart_with_a_cold_series_keeps_coverage_from_the_persisted_baseline(d
     st = run(data, [board_row()], closing=CLOSING, hist={"vargo": cold(CLOSING)})
     b = block(board_row())
     assert (b["usual"], b["n"], b["dir"], b["basis"]) == (live["usual"], live["n"], live["dir"], live["basis"])
-    assert st["coverage"]["with_usual"] == 1 and st["coverage"]["with_usual_by_source"] == {"series": 0, "baseline": 1, "pick_log": 0}
+    assert st["coverage"]["with_usual"] == 1 and st["coverage"]["with_usual_by_source"] == {"series": 0, "baseline": 1}
     assert st["baselines"]["loaded_on_start"] == 1 and st["side_written"] == 0           # same block: no new usual-line record
     assert clu.get(board_row())["src"] == "baseline" and clu.get(board_row())["baseline_at"] == iso(NOW).replace("+00:00", "Z")
 
@@ -298,3 +298,45 @@ def test_card_keeps_its_block_after_the_hltv_year_cache_expires(env, monkeypatch
     s, doc = get(env, f"line?book=underdog&id={x['id']}")                                # the card re-reads its year
     assert s == 200 and lvu(doc) and (lvu(doc)["usual"], lvu(doc)["n"]) == (30.5, 6)
     clu.reset()
+
+
+# ---------------------------------------------------------------------------------------------------- review follow-ups
+def test_a_pick_log_baseline_restores_on_a_cold_pass_with_real_dates(data):
+    picks = [pick(f"p{i}", NOW - (i + 1) * DAY, 30.5, status="settled") for i in range(3)]
+    empty = {"ser": [], "mids": [], "closing": []}                                       # no tile games: the pick-log basis
+    run(data, [board_row()], picks=picks, hist={"vargo": empty})
+    assert block(board_row())["basis"] == "pick_log"
+    clu.reset()
+    st = run(data, [board_row()], picks=picks, hist={"vargo": cold([])})
+    b = block(board_row())
+    assert (b["basis"], b["usual"], b["n"]) == ("pick_log", 30.5, 3)
+    assert st["coverage"]["with_usual_by_source"]["baseline"] == 1 and st["coverage"]["with_usual_by_basis"]["pick_log"] == 1
+    st = run(data, [board_row()], picks=picks + [pick("p9", NOW + 600, 30.5)], hist={"vargo": cold([])}, now=NOW + 3600)
+    assert st["coverage"]["detail"]["baseline_newer_event"] == 1                         # a match he started since
+
+
+def test_a_tile_game_settling_open_to_played_does_not_invalidate(data):
+    run(data, [board_row()], closing=CLOSING, picks=[pick("m1", NOW - 2 * DAY, 30.5, status="open")])
+    st = _cold_after(data, picks=[pick("m1", NOW - 2 * DAY, 30.5, status="settled")])
+    assert block(board_row())["usual"] == 31.0 and st["coverage"]["with_usual_by_source"]["baseline"] == 1
+
+
+def test_a_pass_runs_on_a_side_store_from_before_lc3(data):
+    con = _db(data)
+    con.executescript("""CREATE TABLE line_usual (id INTEGER PRIMARY KEY, version TEXT, sport TEXT, key TEXT, event TEXT, line REAL,
+        usual REAL, n INTEGER, gap REAL, dir TEXT, explained INTEGER, codes TEXT, basis TEXT, book TEXT, row_id TEXT, graded_at TEXT,
+        start TEXT, at TEXT);
+        INSERT INTO line_usual (version, sport, key, event, line, usual, n) VALUES ('lu-1-cs2', 'cs2', 'old', 'hltv:1', 20.5, 22.0, 4);""")
+    con.commit()
+    con.close()
+    clu.reset()
+    st = _live(data)
+    assert st["side_written"] == 1 and st["coverage"]["with_usual"] == 1
+    con = _db(data)
+    try:
+        assert con.execute("SELECT key, record FROM line_usual ORDER BY id").fetchall() == [("old", None), (clu._side_key(board_row()), "usual_line")]
+        assert con.execute("SELECT COUNT(*) FROM line_usual_baseline").fetchone()[0] == 1
+    finally:
+        con.close()
+    a = clu.admin_cached(ttl=0)
+    assert a["usual_line"]["baselines"]["held"] == 1 and "error" not in a

@@ -650,11 +650,13 @@ def _base_new(store, x, inp, t, now):
             "mids": mids, "newest": (ser[0] or {}).get("date") if ser else None,
             "closing_fp": _closing_fp(inp.get("closing"), mids),
             "closing_max_lock": max((c.get("lock_utc") or "" for c in inp.get("closing") or ()), default="") or None,
+            "pick_max_start": _iso(max((st for st in (store.starts.get(_pid(x.get("player_id"))) or {}).values() if st < now),
+                                       default=None)),
             "elig": {k: _event_status(store, _pid(x.get("player_id")), _tile_slugs(store, k), x) for k in t["events"]},
             "computed_at": _iso(now), "confirmed_at": _iso(now), "source": "hltv_year_cache + closing_lines.rows_for"}
 
 
-_BASE_SAME = ("avg", "n", "events", "lines", "mids", "newest", "closing_fp", "closing_max_lock", "elig", "nick", "team", "player_id")
+_BASE_SAME = ("avg", "n", "events", "lines", "mids", "newest", "closing_fp", "closing_max_lock", "pick_max_start", "elig", "nick", "team", "player_id")
 
 
 def _base_put(store, x, inp, t, now, pending):
@@ -679,9 +681,11 @@ def _base_check(store, rec, x, rows, now):
     expired             its last live confirmation is older than BASELINE_MAX_S;
     identity_changed    the board row's player id, name, team, platform, line type, stat or maps differ from the baseline's;
     tile_rows_changed   the closing rows of its 10 games differ (a new, relinked or corrected closing row);
-    newer_event         a prior event of this player started after the baseline's newest game (a closing row of a match not
-                        among its games, locked on or after that game's day, or a pick-log event starting after that day);
-    settlement_changed  the pick-log settlement of one of its games changed (e.g. settled void or re-listed since)."""
+    newer_event         a prior event of this player not among its games: a closing row locked after the newest one it saw or
+                        on / after its newest game's day, or a pick-log event that started after the newest one it saw or from
+                        the day after its newest game;
+    settlement_changed  one of its games moved in or out of eligibility (settled void or re-listed since; open -> played is not
+                        a change)."""
     if now - (_ts(rec.get("confirmed_at")) or 0) > BASELINE_MAX_S:
         return "expired"
     nick, team = _who(x)
@@ -698,18 +702,19 @@ def _base_check(store, rec, x, rows, now):
         k, lk = wl._hltv_key(c.get("event_id")), _ts(c.get("lock_utc"))
         if not k or k in mids or k in al or lk is None or lk >= now:
             continue
-        if known is None or lk > known or day is None or lk >= day:   # a closing row written since, or one after its newest game
+        if known is None or lk > known or (day is not None and lk >= day):   # written since, or after its newest game
             return "newer_event"
     pid = _pid(x.get("player_id"))
     slugs_now = {s for s in (x.get("settle_slug"), x.get("match_slug")) if s}
     mapped = set().union(*(_tile_slugs(store, k) for k in mids)) if mids else set()
+    known_pick = _ts(rec.get("pick_max_start"))
     for sl, st in ((store.starts.get(pid) or {}).items() if pid is not None else ()):
         if sl in slugs_now or _ekey(sl) in al or sl in mapped or st >= now:
             continue
-        if day is None or st >= day + 86400:
-            return "newer_event"
-    for k, code in (rec.get("elig") or {}).items():
-        if _event_status(store, pid, _tile_slugs(store, k), x) != code:
+        if known_pick is None or st > known_pick or (day is not None and st >= day + 86400):
+            return "newer_event"                      # started since it was computed, or the day after its newest game
+    for k, code in (rec.get("elig") or {}).items():   # in / out of the usual line, not the raw code (open -> played is no change)
+        if (_event_status(store, pid, _tile_slugs(store, k), x) in INELIGIBLE) != (code in INELIGIBLE):
             return "settlement_changed"
     return None
 
@@ -880,7 +885,8 @@ def _cov_new():
             "unexplained": 0, "without_usual": {r: 0 for r in COVERAGE_REASONS},
             "detail": {d: 0 for d in COV_DETAIL},
             # lc-3: where each usual line's tile came from (with_usual = series + baseline; never a manufactured row)
-            "with_usual_by_source": {"series": 0, "baseline": 0, "pick_log": 0},
+            "with_usual_by_source": {"series": 0, "baseline": 0},
+            "with_usual_by_basis": {"closing_tile": 0, "pick_log": 0},
             "ineligible_events_excluded": {c: 0 for c in INELIGIBLE + ("open",)},
             "usual_differs_from_tile": 0}
 
@@ -958,7 +964,7 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
                 bump(c, "no_history_source", "read_failed" if failed else (why or "series_not_cached"))
                 continue
             if u:
-                meta = {"src": "pick_log" if basis == "pick_log" else src,
+                meta = {"src": src,
                         "baseline_at": (t or {}).get("baseline_at") if src == "baseline" else _iso(now),
                         "baseline_src": src, "events": info["events"], "excluded": info["excluded"]}
                 pre.append((x, u, basis, prior, meta))
@@ -994,6 +1000,7 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
             continue
         c["with_usual"] += 1
         c["with_usual_by_source"][meta["src"]] = c["with_usual_by_source"].get(meta["src"], 0) + 1
+        c["with_usual_by_basis"][basis] = c["with_usual_by_basis"].get(basis, 0) + 1
         if basis == "closing_tile" and meta["excluded"]:
             c["usual_differs_from_tile"] += 1         # the card's tile still counts the left-out game: the card shows no block
         if b.get("dir"):
@@ -1582,7 +1589,7 @@ def admin_cached(ttl=ADMIN_TTL):
                                    "previous one is not stored again) and reloaded on restart (restored = true). Every board line "
                                    "is in exactly one place: with a usual line, or in one without_usual reason. with_usual_by_source: "
                                    "series = the card's cached HLTV year at this pass, baseline = the persisted tile re-validated "
-                                   "this pass (never older than baseline max_age_s), pick_log = the pick-log basis."}
+                                   "this pass (never older than baseline max_age_s); with_usual_by_basis: closing_tile / pick_log."}
         held, bstats = len(_BASE["rows"]), dict(_BASE["stats"])
     doc["usual_line"] = {"label": USUAL_LABEL, "record": "usual_line", "records": "table line_usual", "note": USUAL_NOTE,
                          "last_pass_at": (doc.get("last_pass") or {}).get("at"),

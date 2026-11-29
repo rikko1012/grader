@@ -183,7 +183,7 @@ def test_series_not_cached_serves_the_validated_baseline_and_writes_nothing(data
     before = block(board_row())
     st = run(data, [board_row()], closing=closing, hist={"vargo": cold(closing)})
     assert block(board_row()) == before and st["series_not_cached"] == 0 and st["side_written"] == 0
-    assert st["coverage"]["with_usual_by_source"] == {"series": 0, "baseline": 1, "pick_log": 0}
+    assert st["coverage"]["with_usual_by_source"] == {"series": 0, "baseline": 1}
     st = run(data, [board_row(line=39.5)], closing=closing, hist={"vargo": cold(closing)})
     assert block(board_row(line=39.5))["usual"] == 30.5                              # the baseline is the tile, not one line
     st = run(data, [board_row()], closing=closing, hist={"vargo": None})              # nothing to re-validate it against
