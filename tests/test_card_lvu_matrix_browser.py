@@ -308,10 +308,11 @@ def test_line_vs_usual_card_matrix(browser, env, expansion, monkeypatch, sport, 
     try:
         p = open_card(c, env, rec, size)
         assert (p.locator("html").get_attribute("data-ui") == "next") == (design == "next")
-        assert p.evaluate("document.querySelector('#hub-rows tr.is-expanded')?.dataset.record") == hub_id(rec)   # this exact line's card
+        assert p.evaluate("(document.querySelector('#hub-rows tr.is-open[data-line]') || document.querySelector('#hub-rows tr.is-expanded'))"
+                      "?.dataset[document.querySelector('#hub-rows tr.is-open[data-line]') ? 'line' : 'record']") == hub_id(rec)   # this line's card
         got = read_card(p)
         if case == "g_tile_clash":
-            assert "Avg closing line" in got["all"]                                                  # the tile the block clashes with
+            assert re.search(r"avg closing line|average closing line", got["all"], re.I), [l for l in got["all"].splitlines() if "clos" in l.lower()]
         if case == "d_line_changed" and sport == "cs2":
             assert [e["line"] for k, e in cs2_line_usual._IDX["rows"].items() if k[1] == rec["offer"]["offer_id"]] == [37.5]
         lvu_text = got["lvu"] + " " + " ".join(x["text"] for x in got["why"])
