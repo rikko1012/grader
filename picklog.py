@@ -1856,6 +1856,8 @@ def scope_result(r, same_day_only=False):
     if link is None and why:
         return {"status": "none", "reason": f"no canonical HLTV match for this pick ({why}) - not settled from HLTV"}
     best_of = None
+    bo2_void = os.environ.get("CS2_BO2_MAP3_VOID", "1").strip() != "0"   # audit 2026-11-28; '0' = main's rule exactly
+    bo2_state = None
     con = hltv._connect()
     try:
         with con.cursor() as cur:
@@ -1898,8 +1900,11 @@ def scope_result(r, same_day_only=False):
                 cur.execute("SELECT format FROM scrape_queue WHERE matchid = %s", (next(iter(mids)),))
                 fmt = cur.fetchone()
                 import re
-                match = re.fullmatch(r"(?:bo|best\s*of\s*)([1235])", str(fmt[0] if fmt else "").strip(), re.I)
+                pat = r"(?:bo|best\s*of\s*)([1235])" if bo2_void else r"(?:bo|best\s*of\s*)([135])"
+                match = re.fullmatch(pat, str(fmt[0] if fmt else "").strip(), re.I)
                 best_of = int(match.group(1)) if match else None
+                if best_of == 2:                     # CS2_BO2_MAP3_VOID: the label must be backed by the stored maps
+                    bo2_state = mstate if mstate is not None else _map_state(cur, next(iter(mids)), on[0].get("team"))
     finally:
         con.close()
     if not on and rows and link is not None:
@@ -1935,10 +1940,12 @@ def scope_result(r, same_day_only=False):
         return {"status": "wait", "reason": "HLTV map scoreboard incomplete (captured before the map finished)"}
     maps = [{"number": x["number"], "kills": x["kills"], "headshots": x["headshots"], "won": x["won"]} for x in ms]
     total, used = scope_total(maps, sc, r["prop"], best_of=best_of)
-    if (total is None and sc == "123" and best_of == 2 and {1, 2} <= {x["number"] for x in ms}
-            and not any(x["number"] == 3 for x in ms)):
+    if (bo2_void and total is None and sc == "123" and best_of == 2 and {x["number"] for x in ms} == {1, 2}
+            and _bo2_backed(bo2_state) and platform_rules.bo2_map3_void(_col(r, "book"))):
         used = MAP3_NOT_IN_FORMAT                      # audit 2026-11-28: a best-of-2 never has a map 3 (1-1 or 2-0)
-    if total is None and used in (MAP3_NOT_PLAYED, MAP3_NOT_IN_FORMAT):
+    # MAP3_NOT_PLAYED (a BO3 over 2-0) is platform-blind: it voids for every book, PrizePicks included, although PrizePicks'
+    # player_missed_map_in_scope rule is unverified (0 PrizePicks cases so far). Owner follow-up - left unchanged here.
+    if total is None and (used == MAP3_NOT_PLAYED or (bo2_void and used == MAP3_NOT_IN_FORMAT)):
         return {"status": "void", "reason": used}      # Underdog voids Maps 1-3 when map 3 isn't played
     if total is None:
         if sc == "123" and not any(x["number"] == 3 for x in ms):
@@ -1959,6 +1966,16 @@ def scope_result(r, same_day_only=False):
 # audit 2026-11-28: a best-of-2 never plays map 3 - the same "must play each map" void as a BO3 that ends 2-0, by the format,
 # not the 3-day clock (it used to wait as "map 3 missing"). Kept here, not in scope.py, so the model tag's files are unchanged.
 MAP3_NOT_IN_FORMAT = "map 3 not played (best-of-2 series) - Maps 1-3 picks void"
+
+
+def _bo2_backed(state):
+    """A 'bo2' format label is only trusted when the match's stored maps agree with a 2-map series: maps 1 and 2 played
+    and nothing beyond, and a stored series score (when present) that adds up to 2 maps (2-0 or 1-1). Unreadable,
+    empty or contradictory -> False (no early void; the previous wait / 3-day clock applies)."""
+    if not state:
+        return False
+    played, _scraped, n_series = state
+    return set(played or ()) == {1, 2} and n_series in (None, 2)
 
 
 def _ident(res):

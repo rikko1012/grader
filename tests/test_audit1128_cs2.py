@@ -306,3 +306,102 @@ def test_prizepicks_direct_read_never_truncates_silently(monkeypatch):
         prizepicks._direct_read(same)
     small = lambda url, params=None, **k: _Resp({"data": [{"id": 9}], "included": []})
     assert prizepicks._direct_read(small)["data"] == [{"id": 9}]                          # one short page: as before
+
+
+# ---- audit 2026-11-28 platform-rule verification: the best-of-2 Maps 1-3 void is platform-gated and evidence-backed ----
+
+def _fake_bo2(monkeypatch, series, fmt="bo2", map_state=((1, 10), (2, 10)), score=(1, 1)):
+    """TEST FIXTURE HLTV: the player's rows, scrape_queue format + score, match_maps x player_stats counts, no forfeit."""
+    import hltv, picklog
+
+    class Cur:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def execute(self, q, args=None): self.q = q
+        def fetchone(self):
+            if "SELECT format" in self.q:
+                return (fmt,)
+            if "score1" in self.q:
+                return score
+            return (0,)
+        def fetchall(self):
+            return list(map_state) if "match_maps" in self.q else []
+
+    class Con:
+        def cursor(self): return Cur()
+        def close(self): pass
+    monkeypatch.setattr(hltv, "_connect", lambda: Con())
+    monkeypatch.setattr(hltv, "_player_ids", lambda cur, n, t: [1])
+    monkeypatch.setattr(picklog, "_team_confirmed", lambda cur, ids, team: True)
+    monkeypatch.setattr(hltv, "_series_rows", lambda *a, **k: series)
+
+
+def _bo2_row(n, k, won):
+    return {"match_id": "hltv-7", "hltv_match": 7, "date": "2026-10-06", "number": n, "map": f"de_m{n}", "kills": k,
+            "headshots": 5, "rounds": 24, "won": won, "opponent": "1win", "team": "Spirit", "source": "hltv"}
+
+
+def _bo2_pick(book):
+    return {"id": 1, "player": "tN1R", "team": "Spirit", "opponent": "1win", "match_start": "2026-10-06T12:00:00Z",
+            "prop": "kills", "scope": "123", "line": 30.5, "pick": "More", "book": book,
+            "match_slug": "spirit-vs-1win-06-10-2026", "result": None}
+
+
+BO2_11 = [_bo2_row(1, 18, True), _bo2_row(2, 15, False)]
+
+
+def test_bo2_map3_void_underdog_and_no_book_only(monkeypatch):
+    import picklog
+    monkeypatch.delenv("CS2_BO2_MAP3_VOID", raising=False)
+    _fake_bo2(monkeypatch, BO2_11)
+    for book in ("underdog", None, ""):
+        res = picklog.scope_result(_bo2_pick(book))
+        assert res == {"status": "void", "reason": picklog.MAP3_NOT_IN_FORMAT}, book
+    for book in ("prizepicks", "thunderpick"):        # PP's player_missed_map_in_scope is unverified; unknown book != none
+        assert picklog.scope_result(_bo2_pick(book))["status"] == "wait", book
+
+
+def test_bo2_map3_prizepicks_keeps_main_clock(monkeypatch):
+    """PrizePicks keeps main's handling: open (wait) before the 3-day clock, the clock's void after - never the early
+    format void (before this fix: void at once)."""
+    import picklog
+    monkeypatch.delenv("CS2_BO2_MAP3_VOID", raising=False)
+    monkeypatch.setattr(picklog, "_reschedule_hold", lambda r: None)
+    _fake_bo2(monkeypatch, BO2_11)
+    start = datetime(2026, 10, 6, 12, tzinfo=timezone.utc)
+    p = _bo2_pick("prizepicks")
+    assert picklog._settle_scope(p, start + timedelta(hours=40), start) is None
+    assert picklog._settle_scope(p, start + timedelta(days=picklog.VOID_AFTER_D + 1), start) == ("void", None, None, None)
+
+
+def test_bo2_map3_void_needs_stored_maps_consistent_with_two_maps(monkeypatch):
+    import picklog
+    monkeypatch.delenv("CS2_BO2_MAP3_VOID", raising=False)
+    for kw in (dict(map_state=((1, 10), (2, 10), (3, 0))),      # a map 3 is stored: 'bo2' contradicts the maps
+               dict(score=(2, 1)),                               # a 3-map series score
+               dict(map_state=()),                              # no stored maps backing the label
+               dict(map_state=((1, 10),)),
+               dict(fmt=""), dict(fmt=None)):                   # empty format
+        _fake_bo2(monkeypatch, BO2_11, **kw)
+        for book in ("underdog", None):
+            assert picklog.scope_result(_bo2_pick(book))["status"] == "wait", (kw, book)
+    _fake_bo2(monkeypatch, BO2_11, score=None)                  # no stored score: the maps alone back it
+    assert picklog.scope_result(_bo2_pick("underdog"))["status"] == "void"
+
+
+def test_bo2_map3_void_switch_off_is_main(monkeypatch):
+    """CS2_BO2_MAP3_VOID=0: main's rule exactly - 'bo2' is not parsed, Maps 1-3 waits ('map 3 missing'), no map-state
+    read for it; a BO3 over 2-0 (MAP3_NOT_PLAYED) still voids as on main."""
+    import picklog
+    from scope import MAP3_NOT_PLAYED
+    monkeypatch.setenv("CS2_BO2_MAP3_VOID", "0")
+    calls = []
+    real = picklog._map_state
+    monkeypatch.setattr(picklog, "_map_state", lambda *a, **k: calls.append(a) or real(*a, **k))
+    _fake_bo2(monkeypatch, BO2_11)
+    for book in ("underdog", None):
+        res = picklog.scope_result(_bo2_pick(book))
+        assert res["status"] == "wait" and "map 3" in res["reason"], book
+    assert len(calls) == 1                                       # only the underdog pick's platform read (as on main)
+    _fake_bo2(monkeypatch, [_bo2_row(1, 18, True), _bo2_row(2, 15, True)], fmt="bo3", score=(2, 0))
+    assert picklog.scope_result(_bo2_pick("prizepicks")) == {"status": "void", "reason": MAP3_NOT_PLAYED}

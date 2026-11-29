@@ -236,6 +236,7 @@ def test_audit1128_bo2_maps123_voids_by_format(monkeypatch):
     import picklog
     from picklog import MAP3_NOT_IN_FORMAT
     _fake_hltv(monkeypatch, [_row(1, 11, 6, True), _row(2, 9, 6, False)], best_of="bo2")
+    monkeypatch.setattr(picklog, "_map_state", lambda cur, mid, team=None: ({1, 2}, {1, 2}, 2))   # stored maps back it
     res = picklog.scope_result(_pick("123", 30.5, "More"))
     assert res["status"] == "void" and res["reason"] == MAP3_NOT_IN_FORMAT
     _fake_hltv(monkeypatch, [_row(1, 11, 6, True), _row(2, 9, 6, True)], best_of=None)
