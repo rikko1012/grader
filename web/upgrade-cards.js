@@ -385,15 +385,18 @@ export function panels(X) {
   const LVU_UP = ['teammate_out', 'player_returning', 'role_up', 'minutes_up', 'usage_up', 'format_longer', 'favourite_more', 'opponent_weaker', 'opponent_standin', 'form_up', 'pace_up'];
   const LVU_DOWN = ['format_shorter', 'underdog_more', 'opponent_stronger', 'form_down', 'pace_down'];
   const LVU_BASIS = {closing: 'Closing lines', closing_tile: 'Closing lines', pick_log: 'Board lines before start'};
-  const okStr = s => typeof s === 'string' && s.trim() !== '' && !LVU_HEDGE.test(s);
+  const LVU_WORDS = /\b(tonight|he|she|his|her|hers|him)\b/i;    /* lu-1: no 'tonight' (rows can be days ahead), no gendered generic text */
+  const okStr = s => typeof s === 'string' && s.trim() !== '' && !LVU_HEDGE.test(s) && !LVU_WORDS.test(s);
   const lvuClosing = (basis, head) => (typeof basis === 'string' && /closing/i.test(basis)) || /closing line/i.test(head || '');
   function lvuOf(r, doc) {
     const b = r?.extra ? doc?.line_vs_usual : (doc?.grade_inputs?.line_vs_usual || doc?.line_vs_usual), line = Number(r?.offer?.line);
     if (!b || typeof b !== 'object' || (b.dir !== 'above' && b.dir !== 'below')) return null;
     if (!num(b.line) || !num(b.usual) || !num(b.gap) || !num(b.n) || b.n < 3 || !Number.isFinite(line) || Math.abs(b.line - line) > 1e-9) return null;
     if (b.platform && r.offer?.platform && b.platform !== r.offer.platform) return null;
-    const head = typeof b.headline === 'string' && b.headline.trim() ? b.headline.trim()
-      : `Line ${+b.line} is ${Math.abs(b.gap)} ${b.dir} usual ${+b.usual} (avg closing line, last ${b.n})`;
+    const neutral = `Line ${+b.line} is ${Math.abs(b.gap)} ${b.dir} usual ${+b.usual} (avg closing line, last ${b.n})`;
+    const given = typeof b.headline === 'string' && b.headline.trim() ? b.headline.trim() : '';
+    if (given && LVU_HEDGE.test(given)) return null;     /* a hedged producer headline: nothing (never re-worded into a definite one) */
+    const head = given && !LVU_WORDS.test(given) ? given : neutral;
     if (!okStr(head)) return null;
     const lh = doc?.history?.line_history;
     if (lh && num(lh.avg_closing_l10) && lvuClosing(b.basis, head)

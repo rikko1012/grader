@@ -355,10 +355,6 @@ def test_line_vs_usual_card_matrix(browser, env, expansion, monkeypatch, sport, 
 
 # ---------------------------------------------------------------------------------------------------------------- latent gap
 
-@pytest.mark.xfail(strict=True, reason="card layer screens only HEDGE words: a producer reason or headline carrying 'tonight' or a "
-                   "gendered generic word ('his usual', 'he played') reaches the member card unchanged (card_grade_inputs.line_vs_usual "
-                   "and web/upgrade-cards.js lvuOf). No current producer emits such text (cs2_line_usual / lol line_usual_store / "
-                   "sports line_vs_usual / expansion_line_usual wording checked 2026-11-29), so this is a missing defence, not a live leak.")
 def test_card_layer_drops_tonight_and_gendered_text():
     b = lu.block(26.5, lu.usual(prior(20.5)), [{"code": "teammate_out", "text": "His teammate is ruled out tonight", "source": "ESPN injury report"}])
     b["headline"] = "Line 26.5 is 6 above his usual 20.5 (avg closing line, last 6)"
@@ -477,11 +473,6 @@ def test_stale_price_handling_is_unchanged_by_the_block(browser, env, expansion,
 
 # ---------------------------------------------------------------------------------------------------------------- latent gap (LoL)
 
-@pytest.mark.xfail(strict=True, reason="workspace_lol._line_usual checks only version + line value, not the line type "
-                   "(workspace_sports.line_vs_usual and workspace_expansion._line_usual both require a standard line; "
-                   "card_grade_inputs.line_vs_usual and lvuOf do not check it either): a block on a LoL goblin's own board.json row "
-                   "reaches the member card. The worker builds blocks for standard markets only (lol/center/line_usual_store.standard), "
-                   "so this is a missing defence in the doc builder, not a live leak.")
 def test_lol_card_refuses_a_block_on_an_alternate_line(browser, env, expansion, monkeypatch):  # noqa: F811
     monkeypatch.setattr(sys.modules[__name__], "LOL_ALT_OWN_KEY", True)
     test_line_vs_usual_card_matrix(browser, env, expansion, monkeypatch, "lol", "e_alternate", PHONE, "next")

@@ -132,6 +132,9 @@ def _basis_label(basis):
     return BASIS_LABEL.get(t, t if " " in t else None)
 
 
+LVU_WORDS = re.compile(r"\b(tonight|he|she|his|her|hers|him)\b", re.I)   # lu-1 member wording: no 'tonight' (rows can be days ahead), no gendered generic text
+
+
 def line_vs_usual(b, line_history=None, start=None):
     """The member-safe "Line vs usual" item from a line_usual.block() (plus its "headline"), or None: no block, an unmoved line
     (dir None), a number that is not finite, a headline carrying a hedge word, or a closing-basis usual that differs from the
@@ -148,6 +151,10 @@ def line_vs_usual(b, line_history=None, start=None):
         return None
     head = b.get("headline") if isinstance(b.get("headline"), str) and b["headline"].strip() else line_usual.headline(b)
     if not head or HEDGE.search(head):
+        return None                                # a hedged producer headline: no item at all (never re-worded into a definite one)
+    if LVU_WORDS.search(head):
+        head = line_usual.headline(b)              # a producer's gendered / 'tonight' headline -> the core's neutral sentence
+    if not head or HEDGE.search(head) or LVU_WORDS.search(head):
         return None
     if lvu_tile_clash(dict(b, headline=head), line_history):
         return None
@@ -165,14 +172,14 @@ def line_vs_usual(b, line_history=None, start=None):
         if pts != want:
             continue                             # points the other way, or an EITHER code with no direction of its own
         text = r.get("text")
-        if not isinstance(text, str) or not text.strip() or HEDGE.search(text):
+        if not isinstance(text, str) or not text.strip() or HEDGE.search(text) or LVU_WORDS.search(text):
             continue
         m = LVU_DATE.match(str(r.get("as_of") or ""))
         if m and day and m.group(0) > day.group(0):
             continue                             # dated after the event started: not a pre-game fact
         item = {"code": code, "text": text.strip(), "points": pts}
         src = r.get("source")
-        if isinstance(src, str) and src.strip() and not HEDGE.search(src):
+        if isinstance(src, str) and src.strip() and not HEDGE.search(src) and not LVU_WORDS.search(src):
             item["source"] = src.strip()
         if m:
             item["as_of"] = m.group(0)

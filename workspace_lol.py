@@ -259,6 +259,8 @@ def _line_usual(b, member_row, fid=None):
     or None. SCOUT_LINE_USUAL=0, another version, or a line that moved since the worker's cycle: None. Display only."""
     if not isinstance(b, dict) or os.environ.get("SCOUT_LINE_USUAL", "1") == "0" or b.get("version") != "lu-1":
         return None
+    if {"Goblin": "goblin", "Demon": "demon"}.get(member_row.get("line_type"), "standard") != "standard":
+        return None             # the usual line is a STANDARD-line rule: an alternate line never carries the block
     if "forecast_id" in b and b["forecast_id"] != fid:
         return None             # lu-2: reasons stay beside the exact forecast revision they were logged with (else none)
     try:

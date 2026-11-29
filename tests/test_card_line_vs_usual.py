@@ -38,7 +38,7 @@ def prior(line=18.5, n=6):
 
 
 FACTS = [
-    {"code": "teammate_out", "text": "Teammate J. Doe is ruled out tonight; he played in 6 of those 6 games", "source": "NBA injury report", "as_of": "2026-11-29T17:00:00Z"},
+    {"code": "teammate_out", "text": "Teammate J. Doe is ruled out for this match; the teammate played in 6 of those 6 games", "source": "NBA injury report", "as_of": "2026-11-29T17:00:00Z"},
     {"code": "minutes_up", "text": "Minutes last 3: 36.0 vs 30.5 in those games", "source": "Box scores", "as_of": "2026-11-28"},
     {"code": "role_up", "text": "He may start tonight", "source": "Team notes"},                     # hedge: dropped
     {"code": "form_down", "text": "Points last 5: 14.0", "source": "Box scores"},                    # points the other way: dropped by block()
@@ -191,7 +191,10 @@ def test_the_js_guard_lists_are_line_usual_codes():
     assert set(arr("LVU_UP")) == lu.UP and set(arr("LVU_DOWN")) == lu.DOWN
     assert re.search(r"const LVU_HEDGE = /(.*)/i;", js).group(1) == gi.HEDGE.pattern
     body = js[js.index("const LVU_HEDGE"):js.index("function gradeHtml")]
-    assert not re.search(r"\b(his|her|he|she|him)\b", re.sub(r"/\*.*?\*/", "", body, flags=re.S)), "gendered member text"
+    member = "\n".join(ln for ln in re.sub(r"/\*.*?\*/", "", body, flags=re.S).splitlines() if "const LVU_WORDS = " not in ln)
+    assert not re.search(r"\b(his|her|he|she|him)\b", member), "gendered member text"   # the screen's own word list is excluded
+    assert re.search(r"const LVU_WORDS = /\\b\(tonight\|he\|she\|his\|her\|hers\|him\)\\b/i;", js)   # the JS screen = gi.LVU_WORDS
+    assert gi.LVU_WORDS.pattern == r"\b(tonight|he|she|his|her|hers|him)\b"
 
 
 def test_extra_book_doc_never_borrows_the_board_lines_usual():

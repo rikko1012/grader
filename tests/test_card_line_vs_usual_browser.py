@@ -20,8 +20,8 @@ import server
 
 DESK, PHONE = {"width": 1440, "height": 900}, {"width": 375, "height": 812}
 SHOTS = Path(os.environ.get("AUDIT_SHOTS") or "")
-LONG = ("Teammate Jonathan Q. Extraordinarilylongname-Smithington is ruled out tonight (left ankle sprain); "
-        "he played in 6 of the 6 games behind the usual line")
+LONG = ("Teammate Jonathan Q. Extraordinarilylongname-Smithington is ruled out for this match (left ankle sprain); "
+        "the teammate played in 6 of the 6 games behind the usual line")
 
 
 def block_for(line, shift=3.0, reasons=True):
