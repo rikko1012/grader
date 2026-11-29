@@ -153,6 +153,9 @@ def test_unsettleable_components_are_pinned_and_kept_off_slips():
     assert wx._record(o, research, {**f, 'component_model': 'goals_assists'})['slip_ok'] is True
     assert wx._record(o, research, {**f, 'component_model': 'fantasy_goalie'})['slip_ok'] is False
     assert wx._record(o, research, f)['slip_ok'] is True
+    # a plain count line at a half: no stored half box score -> never settles -> off slips
+    assert wx._record(o, research, {**f, 'history_scope': 'first_half'})['slip_ok'] is False
+    assert wx._record(o, research, {**f, 'history_scope': 'regulation'})['slip_ok'] is True
 
 
 # ---------------------------------------------------------------- settle rotation
@@ -190,7 +193,12 @@ def _iso(t):
 
 
 def test_a_summary_read_before_the_final_is_due_again_at_the_final(monkeypatch):
+    """Default OFF (results reach history sooner: can move a projection); on with SOCCER_SUMMARY_FINAL_REREAD=1."""
     now = datetime(2026, 11, 23, 18, tzinfo=timezone.utc)
+    early = {'competition': 'eng.1', 'status': 'final', 'start': _iso(now - timedelta(hours=3)),
+             'summary_checked_at': _iso(now - timedelta(hours=2, minutes=40)), 'summary_status': 'in_progress'}
+    assert not history.summary_due(early, {}, now)                 # off: the old 24 h wait
+    monkeypatch.setenv('SOCCER_SUMMARY_FINAL_REREAD', '1')
     kickoff = now - timedelta(hours=3)
     m = {'competition': 'eng.1', 'status': 'final', 'start': _iso(kickoff),
          'summary_checked_at': _iso(kickoff + timedelta(minutes=20)), 'summary_status': 'in_progress'}
@@ -207,6 +215,20 @@ def test_a_summary_read_before_the_final_is_due_again_at_the_final(monkeypatch):
     assert not history.summary_due(m, {}, now)
 
 
+def test_an_early_read_final_goes_to_the_front_of_the_summary_queue(monkeypatch):
+    t = datetime.now(timezone.utc)
+    part = [{'id': 'soccer:team:espn:a'}, {'id': 'soccer:team:espn:b'}]
+    fresh = {'event_id': 'e:early', 'competition': 'eng.1', 'status': 'final', 'participants': part,
+             'start': _iso(t - timedelta(hours=3)), 'summary_checked_at': _iso(t - timedelta(hours=2, minutes=50)),
+             'summary_status': 'in_progress'}
+    others = [{'event_id': f'e:{i}', 'competition': 'eng.1', 'status': 'scheduled', 'participants': part,
+               'start': _iso(t + timedelta(days=i + 1))} for i in range(8)]          # never-read future fixtures
+    monkeypatch.setenv('SOCCER_SUMMARY_FINAL_REREAD', '1')
+    assert history.summary_queue(others + [fresh], set())[0]['event_id'] == 'e:early'
+    monkeypatch.setenv('SOCCER_SUMMARY_FINAL_REREAD', '0')
+    assert 'e:early' not in [m['event_id'] for m in history.summary_queue(others + [fresh], set())]
+
+
 # ---------------------------------------------------------------- record
 
 def test_record_leaves_out_a_newer_demon_goblin_forecast_of_the_same_prop(monkeypatch, tmp_path):
@@ -214,7 +236,7 @@ def test_record_leaves_out_a_newer_demon_goblin_forecast_of_the_same_prop(monkey
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
     _seed('tennis', [('s1', 'k1', _f('s1', .58, 'over', 'B+', prop=('e', 'p'), made='2026-11-20T01:00:00Z'), [_rv(5)]),
                      ('g1', 'k2', {**_f('g1', .80, 'over', 'A+', line=1.5, prop=('e', 'p'), made='2026-11-20T02:00:00Z'),
-                                   'letter_basis': 'chance_payout_unknown'}, [_rv(5, 1.5)])])
+                                   'letter_basis': 'chance_payout_unknown', 'platform': 'prizepicks'}, [_rv(5, 1.5)])])
     by = {b['name']: b for b in es.record('tennis')['bands']}
     assert (by['55-60%']['wins'], by['65%+']['wins']) == (1, 0)
     monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', '0')

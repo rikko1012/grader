@@ -49,6 +49,8 @@ def _eligible(offer, sport, now):
 # sports/expansion_stats.UNSETTLED (this process never imports sports modules; a test pins the two equal): component models
 # with no stored result to settle from - Goalie Fantasy Score, Tennis Fantasy Score, first-half goals.
 UNSETTLED_COMPONENTS = frozenset({'fantasy_goalie', 'fantasy_tennis', 'first_half_goals'})
+# No soccer collector stores first-half / second-half box scores, so a count line settled at that period has no review.
+UNSETTLED_SOCCER_SCOPES = frozenset({'first_half', 'second_half'})
 
 PUBLICATION_FRESH_S = 86400      # a forecasts.json publication older than this is not read (the publisher stopped)
 
@@ -162,7 +164,8 @@ def _record(o, research, forecast=None):
         # audit_1128 expsettle: nor a stat whose review can never be written (sports/expansion_stats.UNSETTLED): its leg
         # would pend for ever and hold the whole slip open.
         record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
-                             f.get('component_model') not in UNSETTLED_COMPONENTS)
+                             f.get('component_model') not in UNSETTLED_COMPONENTS and
+                             not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))
     return record
 
 
@@ -341,7 +344,8 @@ def check_leg(srv, leg, sport, now):
         problems.append(_pr(2, 'no_forecast', 'No saved forecast for this line, so it cannot be tracked.'))
     elif not r.get('slip_ok'):
         problems.append(_pr(1, 'not_gradable', 'Grader does not settle this stat on slips.'
-                            if f.get('component_model') in UNSETTLED_COMPONENTS else
+                            if (f.get('component_model') in UNSETTLED_COMPONENTS or
+                                (r['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES)) else
                             'Extra time may count on this line, so Grader cannot settle it like the app.'))
     else:
         shown_p = leg.get('shown_p')

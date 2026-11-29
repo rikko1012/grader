@@ -621,13 +621,15 @@ def summary_due(match, recent, now):
 # audit_1128 expsettle (late results): every catalog fixture is summary-due, so a match is often read before or during play
 # (no stats yet: parse_summary rejects it) and its final then waited for the 6 h / 24 h re-read interval - results reached
 # history and settlement ~22 h after kickoff (p50 of 6,336 reviews). A final whose stored summary was read while the match
-# was not final is due again at once (the 30-minute attempt guard still applies). Kill switch: SOCCER_SUMMARY_FINAL_REREAD=0.
+# was not final is due again at once and goes to the front of its queue (the 30-minute attempt guard still applies).
+# DEFAULT OFF (SOCCER_SUMMARY_FINAL_REREAD=1 turns it on): results reach player history sooner, so a forecast first issued
+# inside that window could read one more game - by the audit rule that can move a projection, so it waits for the owner.
 EARLY_READ_S = 3 * 3600          # legacy catalog rows (no summary_status): read less than this after kickoff = before final
 EARLY_LEGACY_DAYS = 3            # ... and only fixtures of the last 3 days (no re-read burst of old finals on deploy)
 
 
 def summary_final_reread_on():
-    return os.environ.get('SOCCER_SUMMARY_FINAL_REREAD', '1') != '0'
+    return os.environ.get('SOCCER_SUMMARY_FINAL_REREAD', '0') == '1'
 
 
 def _read_before_final(match, now):
@@ -647,8 +649,13 @@ def summary_queue(pending, offered_teams, base_slots=6, new_slots=2, deficit_slo
     more for the newer competitions, so they never take a slot from a graded league.
     deficit_slots (sg-scope): up to that many MORE newer-competition summaries, only never-read finals of a team with
     an offered fixture (the history an offered line still lacks); each is read once (summary_due's 48 h rule)."""
+    reread = summary_final_reread_on()
+
     def key(m):
-        return (bool(m.get('summary_checked_at')), not any(p['id'] in offered_teams for p in m['participants']),
+        checked = bool(m.get('summary_checked_at'))
+        if reread and checked and m.get('status') == 'final' and _read_before_final(m, datetime.now(timezone.utc)):
+            checked = False                     # a final first read before it ended: as urgent as a never-read one
+        return (checked, not any(p['id'] in offered_teams for p in m['participants']),
                 m.get('status') != 'final', m.get('summary_checked_at') or '',
                 -parse_utc(m['start']).timestamp() if m.get('start') else 0, m['event_id'])
     base = sorted((m for m in pending if m['competition'] in BASE_COMPETITIONS), key=key)
