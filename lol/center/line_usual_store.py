@@ -35,6 +35,10 @@ is touched):
 - coverage: every open board line of a cycle in exactly one bucket (with a usual line, or why it has none), kept in meta.
 The admin summary (worker: line_usual.json) carries both; the closing comparison is rebuilt at most every REPORT_EVERY_S.
 
+lc-3 (owner 2026-11-29, items 2 and 5), new tables only: eligibility (a prior series counts only when c_series has it
+complete and neither nullified nor forfeited; each status change appended) and closing_compare (the closing comparison's own
+append-on-change record, written in the worker when the comparison is rebuilt); the summary labels both (COMPARISONS).
+
 SCOUT_LINE_USUAL=0 switches it off (read every cycle): nothing is read or written and board.json is byte-identical.
 """
 import json
@@ -80,6 +84,63 @@ UNAVAILABLE = ("no_closing", "post_lock_only", "alternate_only", "variant_unknow
 COVERAGE = ("with_usual", "fewer_than_3_events", "alternate_line", "unsupported_period", "unsupported_market", "no_history_source",
             "identity_unresolved", "stale_or_missing_price", "budget_not_reached")
 LABEL = "line movement after the grade, relative to the original side"
+# lc-3 (owner item 5): the two comparisons are kept apart - their own records, labels and timestamps
+USUAL_LABEL = "current line versus prior games' closing lines"
+CLOSE_LABEL = "this pick's original line versus this event's closing line"
+COMPARISONS = {
+    "usual_line": {"label": USUAL_LABEL, "record": "side (append-only; one row per change of a line's usual-line block)",
+                   "inputs": "closings of PRIOR series (this series excluded) that pass the eligibility rule",
+                   "timestamps": {"at": "the cycle that computed the usual line (before the series start)",
+                                  "first / last": "starts of the earliest / latest prior series behind the usual",
+                                  "start": "this series' start"},
+                   "report_keys": ["rows", "moved", "unexplained", "coverage", "eligibility"]},
+    "closing_comparison": {"label": CLOSE_LABEL,
+                           "record": "closing_compare (append-only; one row per change of a line's comparison)",
+                           "inputs": "the side row's original line and side at grade vs THIS series' verified closing",
+                           "timestamps": {"graded_at": "when the original line was graded (the side row's at)",
+                                          "closing_seen": "when the closing line was observed (at or before the start)",
+                                          "last_seen": "the last pre-start sighting that verifies the closing",
+                                          "compared_at": "when this comparison was computed"},
+                           "report_keys": ["closing_comparison"]}}
+# lc-3 (owner item 2): a prior series counts toward the usual line only when c_series says it was played to completion:
+# status 'complete' and neither nullified nor forfeited (c_series.ff; build.py marks a forfeit 'complete', so ff is checked
+# on its own). A series missing from c_series, scheduled / in progress after its start (postponed, not played), nullified or
+# forfeited never counts. Closings rows are never changed; each series' status is its own append-only record (eligibility).
+INELIGIBLE = ("no_status_source", "nullified", "forfeit", "not_completed")
+ELIG_LABEL = ("a prior series counts only when c_series has it complete and neither nullified nor forfeited; closings rows "
+              "are kept unchanged")
+
+
+def series_status(status, nullified, ff):
+    """(status, detail) of one c_series row: 'complete' counts; 'nullified' / 'forfeit' / 'not_completed' never do."""
+    if nullified:
+        return "nullified", status
+    if ff:
+        return "forfeit", status
+    if status != "complete":
+        return "not_completed", status
+    return "complete", None
+
+
+def elig_write(ul, statuses, now):
+    """Append a row per series whose (status, detail, start) differs from its latest stored row. statuses: {sid: (status,
+    detail, start)}. -> rows inserted."""
+    latest = {}
+    sids = sorted(statuses)
+    for i in range(0, len(sids), PARAMS):
+        part = sids[i:i + PARAMS]
+        for e, st, det, start in ul.execute("SELECT event, status, detail, start FROM eligibility WHERE id IN (SELECT MAX(id) FROM "
+                                            f"eligibility WHERE event IN ({','.join('?' * len(part))}) GROUP BY event)", part):
+            latest[e] = (st, det, start)
+    n = 0
+    with ul:
+        for sid in sids:
+            if latest.get(sid) == tuple(statuses[sid]):
+                continue
+            ul.execute("INSERT INTO eligibility (event, status, detail, source, start, checked_at) VALUES (?,?,?,?,?,?)",
+                       (sid, statuses[sid][0], statuses[sid][1], "c_series", statuses[sid][2], now))
+            n += 1
+    return n
 MOVEMENT_DEF = ("movement = closing line - line at grade; toward_side = movement for an original Over, -movement for an "
                 "original Under (positive = the line moved the way the original side pointed). Not evidence of profit or accuracy.")
 REPORT = {"mono": None, "doc": None}
@@ -99,6 +160,18 @@ CREATE TRIGGER IF NOT EXISTS side_no_delete BEFORE DELETE ON side BEGIN SELECT R
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS alt_seen (platform TEXT NOT NULL, market_key TEXT NOT NULL, odds_type TEXT, stat TEXT, scope TEXT,
     line REAL, last_seen TEXT NOT NULL, PRIMARY KEY (platform, market_key));
+CREATE TABLE IF NOT EXISTS eligibility (id INTEGER PRIMARY KEY, event TEXT NOT NULL, status TEXT NOT NULL, detail TEXT,
+    source TEXT NOT NULL, start TEXT, checked_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS eligibility_key ON eligibility (event, id);
+CREATE TRIGGER IF NOT EXISTS eligibility_no_update BEFORE UPDATE ON eligibility BEGIN SELECT RAISE(ABORT, 'eligibility is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS eligibility_no_delete BEFORE DELETE ON eligibility BEGIN SELECT RAISE(ABORT, 'eligibility is append-only'); END;
+CREATE TABLE IF NOT EXISTS closing_compare (id INTEGER PRIMARY KEY, sport TEXT NOT NULL, key TEXT NOT NULL, event TEXT NOT NULL,
+    line_at_grade REAL, forecast_id TEXT, side TEXT, variant TEXT, graded_at TEXT, start TEXT, status TEXT NOT NULL, reason TEXT,
+    detail TEXT, closing REAL, closing_seen TEXT, last_seen TEXT, movement REAL, toward_side REAL, event_status TEXT,
+    compared_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS closing_compare_key ON closing_compare (sport, key, event, line_at_grade, id);
+CREATE TRIGGER IF NOT EXISTS closing_compare_no_update BEFORE UPDATE ON closing_compare BEGIN SELECT RAISE(ABORT, 'closing_compare is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS closing_compare_no_delete BEFORE DELETE ON closing_compare BEGIN SELECT RAISE(ABORT, 'closing_compare is append-only'); END;
 """
 SIDE_ADD = {"variant": "TEXT", "platform": "TEXT", "market_key": "TEXT", "offer_revision": "TEXT", "observed_at": "TEXT",
             "forecast_id": "TEXT", "model_version": "TEXT", "side": "TEXT", "quote_event_id": "TEXT"}
@@ -406,15 +479,14 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
         for p, k, sid, pid, tid in con.execute("SELECT platform, market_key, sid, pid, tid FROM market_links WHERE status = 'matched'"):
             links[(p, k)] = (sid, pid)
         sids = sorted(set(sids) | {v[0] for v in links.values() if v[0]})
-        starts, void = {}, set()
+        starts, void = {}, {}
         for i in range(0, len(sids), PARAMS):
             part = sids[i:i + PARAMS]
-            for sid, a, b, nul, ff in con.execute("SELECT sid, scheduled_utc, first_game_utc, nullified, ff FROM c_series WHERE sid IN "
-                                                  f"({','.join('?' * len(part))})", part):
+            for sid, a, b, nul, ff, sst in con.execute("SELECT sid, scheduled_utc, first_game_utc, nullified, ff, status FROM c_series "
+                                                       f"WHERE sid IN ({','.join('?' * len(part))})", part):
                 known = [t for t in (z(a), z(b)) if t]
                 starts[sid] = min(known) if known else None      # the earlier one: a series that began early never lends an in-play line
-                if nul or ff:
-                    void.add(sid)
+                void[sid] = series_status(sst, nul, ff)          # lc-3: only 'complete' counts as a prior series
         cur = []
         for r in open_rows:
             if r[11] != "matched" or not r[2] or not r[3] or not starts.get(r[2]):
@@ -449,7 +521,7 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
         links = {pk: (sid, _canon(con, cache, pid)) for pk, (sid, pid) in links.items()}
         links = {pk: v for pk, v in links.items() if v[1] in pids}
         lo = z((datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)).isoformat())
-        prior = {}
+        prior, excluded, checked = {}, {}, {}
         keys = sorted(links)
         for i in range(0, len(keys), PARAMS // 2):
             part = keys[i:i + PARAMS // 2]
@@ -459,10 +531,19 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
                     [lo] + [x for pk in part for x in pk]):
                 sid, cp = links[(p, k)]
                 st = starts.get(sid)
-                if not st or seen >= st or sid in void:
-                    continue            # seen at or after the series start: not a closing line; nullified / forfeited: not counted
+                if not st or seen >= st:
+                    if sid not in starts:
+                        excluded.setdefault("no_status_source", set()).add(sid)
+                    continue            # seen at or after the series start: not a closing line
+                if st < now_s:
+                    checked[sid] = void[sid] + (st,)
+                    if void[sid][0] != "complete":
+                        excluded.setdefault(void[sid][0], set()).add(sid)
+                        continue        # lc-3: nullified / forfeited / not completed: never counted
                 prior.setdefault((cp, stat, scope, p), []).append(
                     {"event": sid, "start": st, "line": line, "seen": seen, "line_type": "standard", "market": k})
+        cov["ineligible_events"] = {why: len(x) for why, x in sorted(excluded.items())}
+        stats["eligibility_written"] = elig_write(ul, checked, now_s)
         found = {}
         for c in cur:
             rows = prior.get((c["pid"], c["stat"], c["scope"], c["platform"])) or []
@@ -655,7 +736,8 @@ class Budget(Exception):
     """closing_compare ran past its deadline: the caller keeps the previous comparison."""
 
 
-def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_min=VERIFY_MIN, budget_s=BUDGET_S):
+def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_min=VERIFY_MIN, results_out=None,
+                    budget_s=BUDGET_S):
     """LoL closing comparison (bounded: series starting in the last `days` or later, at most `limit` lines). Unit: the latest
     pre-start side row per (sport, key, event, line) that names an original side - its stored side / line / revision only.
     The closing: the last standard line of the same platform, canonical player, stat, scope and odds type for that series
@@ -724,9 +806,73 @@ def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_m
             sights[r["variant"]] = {"line": c["line"], "last_seen": last}
         r["explained"] = None if r["explained"] is None else bool(r["explained"])
         results.append(classify(r, [{k: v for k, v in c.items() if k != "market"} for c in cl], sights, now, verify_min))
+    # lc-3: the series' c_series status rides along as a field (availability is the classifier's alone)
+    est = {}
+    for i in range(0, len(sids), PARAMS):
+        part = sids[i:i + PARAMS]
+        for sid, nul, ff, sst in con.execute(f"SELECT sid, nullified, ff, status FROM c_series WHERE sid IN ({','.join('?' * len(part))})",
+                                             part):
+            est[sid] = series_status(sst, nul, ff)[0]
+    for r in results:
+        r["event_status"] = est.get(r["event"])
+        r["compared_at"] = now
     out = aggregate(results, without)
-    out.update(sport=SPORT, at=now, window_days=days, verify_min=verify_min, limit=limit, truncated=truncated)
+    out.update(sport=SPORT, at=now, window_days=days, verify_min=verify_min, limit=limit, truncated=truncated,
+               kind="closing_comparison", compares=CLOSE_LABEL, compared_at=now,
+               by_event_status=_count(r.get("event_status") or "none" for r in results))
+    if results_out is not None:
+        results_out.extend(results)
     return out
+
+
+def _count(xs):
+    out = {}
+    for x in xs:
+        out[x] = out.get(x, 0) + 1
+    return dict(sorted(out.items()))
+
+
+CMP_COLS = ("sport", "key", "event", "line_at_grade", "forecast_id", "side", "variant", "graded_at", "start", "status", "reason",
+            "detail", "closing", "closing_seen", "last_seen", "movement", "toward_side", "event_status")
+CMP_STATE = ("forecast_id", "side", "status", "reason", "detail", "closing", "closing_seen", "last_seen", "movement",
+             "toward_side", "event_status")
+
+
+def _cmp_val(rec, c):
+    v = rec.get(c)
+    return None if v is None else str(v) if c == "forecast_id" else v
+
+
+def compare_write(ul, results, now):
+    """The closing comparison's own append-only record (closing_compare table): a row per (key, series, line at grade) when
+    none exists or the latest differs in any of CMP_STATE. Separate from the side rows (the usual-line record), with its own
+    timestamps (graded_at = the side row's grade time, closing_seen, last_seen, compared_at). -> rows inserted."""
+    latest = {}
+    evs = sorted({r["event"] for r in results})
+    for i in range(0, len(evs), PARAMS):
+        part = evs[i:i + PARAMS]
+        for row in ul.execute(
+                f"SELECT key, event, line_at_grade, {', '.join(CMP_STATE)} FROM closing_compare WHERE id IN (SELECT MAX(id) "
+                f"FROM closing_compare WHERE sport = ? AND event IN ({','.join('?' * len(part))}) GROUP BY key, event, "
+                "line_at_grade)", [SPORT] + part):
+            latest[(row[0], row[1], row[2])] = tuple(row[3:])
+    n = 0
+    with ul:
+        for r in results:
+            rec = dict(r, sport=SPORT)
+            k = (rec["key"], rec["event"], rec["line_at_grade"])
+            st = tuple(_cmp_val(rec, c) for c in CMP_STATE)
+            if latest.get(k) == st:
+                continue
+            ul.execute(f"INSERT INTO closing_compare ({', '.join(CMP_COLS)}, compared_at) VALUES "
+                       f"({','.join('?' * len(CMP_COLS))},?)", tuple(_cmp_val(rec, c) for c in CMP_COLS) + (now,))
+            latest[k] = st
+            n += 1
+    return n
+
+
+def _has(ul, table):
+    return ul.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is not None
 
 
 def summary(path=None, limit=LATEST_UNEXPLAINED, con=None, now=None, every_s=REPORT_EVERY_S):
@@ -748,10 +894,25 @@ def summary(path=None, limit=LATEST_UNEXPLAINED, con=None, now=None, every_s=REP
             f"SELECT key, event, line, usual, n, gap, dir, at, forecast_id, side FROM side WHERE {last} AND dir IS NOT NULL AND explained = 0 "
             "ORDER BY id DESC LIMIT ?", (int(limit),))]
         passes = _meta(ul, "coverage_passes", []) or []
+        erows = ul.execute("SELECT event, status, detail, start, checked_at FROM eligibility WHERE id IN (SELECT MAX(id) FROM "
+                           "eligibility GROUP BY event) ORDER BY id DESC").fetchall() if _has(ul, "eligibility") else []
+        elig = {"rule": ELIG_LABEL, "events": len(erows), "by_status": _count(r[1] for r in erows),
+                "history_rows": ul.execute("SELECT COUNT(*) FROM eligibility").fetchone()[0] if erows else 0,
+                "latest_not_counted": [dict(zip(("event", "status", "detail", "start", "checked_at"), r)) for r in erows
+                                       if r[1] != "complete"][:REPORT_SAMPLE]}
         cmp_doc = REPORT.get("doc")
         if con is not None and (cmp_doc is None or REPORT.get("mono") is None or time.monotonic() - REPORT["mono"] >= every_s):
             try:
-                cmp_doc = closing_compare(con, ul, z(now) if now else z(datetime.now(timezone.utc).isoformat()))
+                at = z(now) if now else z(datetime.now(timezone.utc).isoformat())
+                results = []
+                cmp_doc = closing_compare(con, ul, at, results_out=results)
+                # its own record (worker only: summary() reads the store read-only, the write has its own connection)
+                w = connect(p)
+                try:
+                    cmp_doc["records_written"] = compare_write(w, results, at)
+                    cmp_doc["records"] = w.execute("SELECT COUNT(*) FROM closing_compare WHERE sport = ?", (SPORT,)).fetchone()[0]
+                finally:
+                    w.close()
                 REPORT.update(mono=time.monotonic(), doc=cmp_doc)
             except Budget:          # past its deadline: the previous comparison stays (marked), retried next cycle
                 REPORT["mono"] = time.monotonic()
@@ -759,7 +920,8 @@ def summary(path=None, limit=LATEST_UNEXPLAINED, con=None, now=None, every_s=REP
     finally:
         ul.close()
     moved, unexplained = moved or 0, unexplained or 0
-    out = {"sport": SPORT, "version": lu.VERSION, "flag": on(), "at": LAST.get("at"), "rows": n, "moved": moved,
+    out = {"sport": SPORT, "version": lu.VERSION, "flag": on(), "at": LAST.get("at"), "comparisons": COMPARISONS,
+           "kind": "usual_line", "compares": USUAL_LABEL, "eligibility": elig, "rows": n, "moved": moved,
            "unexplained": unexplained, "unexplained_rate": round(unexplained / moved, 4) if moved else None, "codes": codes,
            # every reason is context (weight 0): no model contribution is recorded for any forecast revision
            "reasons_role": "context", "model_contribution_recorded": False,

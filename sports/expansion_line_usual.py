@@ -32,6 +32,14 @@ is touched):
 The report (summary + closing comparison + the last coverage passes) is built in this worker pass at most every
 REPORT_EVERY_S and saved to <dir>/line-usual-report.json; the admin route serves that file and never queries the store.
 
+lc-3 (owner 2026-11-29, items 2 and 5), new tables only:
+- eligibility: a prior closing counts toward the usual line only when its event has a definite final status at the stored
+  start and the player was not voided as did-not-play (rules + sources at ELIGIBLE_STATUS below); fail closed, closings rows
+  unchanged, each status change appended;
+- closing_compare: the closing comparison ("this pick's original line versus this event's closing line") is its own
+  append-on-change record with its own timestamps, apart from the side rows ("current line versus prior games' closing
+  lines"); the report labels both (COMPARISONS).
+
 SCOUT_LINE_USUAL=0 switches it off: nothing is read or written and research.json / the board bytes are as before.
 """
 import json
@@ -65,6 +73,24 @@ UNAVAILABLE = ("no_closing", "post_lock_only", "alternate_only", "variant_unknow
 COVERAGE = ("with_usual", "fewer_than_3_events", "alternate_line", "unsupported_period", "no_history_source",
             "identity_unresolved", "stale_or_missing_price", "folded_duplicate", "budget_not_reached")
 LABEL = "line movement after the grade, relative to the original side"
+# lc-3 (owner item 5): the two comparisons are kept apart - their own records, labels and timestamps
+USUAL_LABEL = "current line versus prior games' closing lines"
+CLOSE_LABEL = "this pick's original line versus this event's closing line"
+COMPARISONS = {
+    "usual_line": {"label": USUAL_LABEL, "record": "side (append-only; one row per change of a line's usual-line block)",
+                   "inputs": "closings of PRIOR events (this event excluded) that pass the eligibility rule",
+                   "timestamps": {"at": "the pass that computed the usual line (before the start)",
+                                  "first / last": "starts of the earliest / latest prior event behind the usual",
+                                  "start": "this event's listed start"},
+                   "report_keys": ["summary", "coverage", "eligibility"]},
+    "closing_comparison": {"label": CLOSE_LABEL,
+                           "record": "closing_compare (append-only; one row per change of a line's comparison)",
+                           "inputs": "the side row's original line and side at grade vs THIS event's verified closing",
+                           "timestamps": {"graded_at": "when the original line was graded (the side row's at)",
+                                          "closing_seen": "when the closing line was observed (at or before the start)",
+                                          "last_seen": "the last pre-start sighting that verifies the closing",
+                                          "compared_at": "when this comparison was computed"},
+                           "report_keys": ["closing_comparison"]}}
 MOVEMENT_DEF = ("movement = closing line - line at grade; toward_side = movement for an original Over, -movement for an "
                 "original Under (positive = the line moved the way the original side pointed). Not evidence of profit or accuracy.")
 
@@ -95,6 +121,18 @@ CREATE TABLE IF NOT EXISTS sightings (platform TEXT NOT NULL, player TEXT NOT NU
     event TEXT NOT NULL, variant TEXT NOT NULL, line REAL, offer_id TEXT, revision TEXT, start TEXT, last_seen TEXT NOT NULL,
     PRIMARY KEY (platform, player, stat, scope, event, variant));
 CREATE INDEX IF NOT EXISTS sightings_event ON sightings (event);
+CREATE TABLE IF NOT EXISTS eligibility (id INTEGER PRIMARY KEY, event TEXT NOT NULL, player TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL, detail TEXT, source TEXT NOT NULL, start TEXT, known_at TEXT, checked_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS eligibility_key ON eligibility (event, player, id);
+CREATE TRIGGER IF NOT EXISTS eligibility_no_update BEFORE UPDATE ON eligibility BEGIN SELECT RAISE(ABORT, 'eligibility is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS eligibility_no_delete BEFORE DELETE ON eligibility BEGIN SELECT RAISE(ABORT, 'eligibility is append-only'); END;
+CREATE TABLE IF NOT EXISTS closing_compare (id INTEGER PRIMARY KEY, sport TEXT NOT NULL, key TEXT NOT NULL, event TEXT NOT NULL,
+    line_at_grade REAL, forecast_id TEXT, side TEXT, variant TEXT, graded_at TEXT, start TEXT, status TEXT NOT NULL, reason TEXT,
+    detail TEXT, closing REAL, closing_seen TEXT, last_seen TEXT, movement REAL, toward_side REAL, event_status TEXT,
+    compared_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS closing_compare_key ON closing_compare (sport, key, event, line_at_grade, id);
+CREATE TRIGGER IF NOT EXISTS closing_compare_no_update BEFORE UPDATE ON closing_compare BEGIN SELECT RAISE(ABORT, 'closing_compare is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS closing_compare_no_delete BEFORE DELETE ON closing_compare BEGIN SELECT RAISE(ABORT, 'closing_compare is append-only'); END;
 """
 SIDE_ADD = {"variant": "TEXT", "offer_id": "TEXT", "offer_revision": "TEXT", "observed_at": "TEXT", "forecast_id": "TEXT",
             "model_version": "TEXT", "side": "TEXT"}
@@ -343,6 +381,291 @@ def _used(rows, u):
     return rows[-lu.MAX_EVENTS:]
 
 
+# ------------------------------------------------------------------------------------------------ eligibility (lc-3)
+# Owner 2026-11-29: cancelled, postponed-without-play and void records must not silently count as completed games. A prior
+# closing counts toward the usual line ONLY when a definite "played to completion" status exists for its event (fail closed:
+# no source, an unreadable source or a source not read yet = it does not count, with a reason code). The closings rows
+# themselves are never changed; the status is its own append-only record (eligibility table: one row per change of an event's
+# or a player's status, latest wins, corrections appended), so a usual line does not shift when matches.json prunes at 100
+# days (closings keep KEEP_DAYS).
+# Sources (the definite statuses the expansion collectors already write; nothing new is fetched):
+# - event: the competition store's Event record (<dir>/<competition>/canonical.db, read-only, latest revision known at now).
+#   ESPN (expansion.parse_scoreboard) marks a match "final" only when completed with STATUS_FINAL / STATUS_FULL_TIME and no
+#   retired / walkover / suspended / cancelled / postponed / abandoned / defaulted marker; every other ended state is stored
+#   as "unknown". 365Scores (expansion_challenger) stores "final" (Ended) or "scheduled" and skips retired / walkover /
+#   cancelled / abandoned / defaulted games entirely, so such a game keeps its pre-game "scheduled" record and never counts.
+#   An "unknown" ESPN event is resolved with matches.json's raw source_status (bounded reads per pass): a soccer
+#   STATUS_FINAL_AET / STATUS_FINAL_PEN match was played (extra time / penalties) and counts; POSTPONED / CANCELED /
+#   ABANDONED / SUSPENDED / RETIRED / WALKOVER / DEFAULT / FORFEIT get their own reason; anything else stays "abnormal".
+#   Tennis: every retired / walkover / defaulted match is excluded, a mid-match retirement included (the collectors' rule).
+#   Doubles fixtures: doubles-matches.json status (same ESPN rule).
+# - the stored start: a closing row whose start is more than START_TOL_S from the event's final start was priced for a date
+#   the match was not played on (postponed, then played later): it does not count (start_moved).
+# - player: the forecast store's settlement reviews (forecasts.db, read-only, latest review per forecast by rowid, the rule
+#   expansion_settle reads): a did-not-play void (actual None, participation ['did_not_play']) with no numeric actual for
+#   that player and event = player_did_not_play; a later played_unsettled / numeric review supersedes it.
+ELIGIBLE_STATUS = "final"
+INELIGIBLE = ("no_status_source", "no_record", "not_final", "postponed", "cancelled", "abandoned", "suspended", "retired",
+              "walkover", "defaulted", "forfeit", "abnormal", "start_unknown", "start_moved", "player_did_not_play")
+START_TOL_S = 7200          # the expansion pairing window (expansion_tennis._pair_event): a start further off is another date
+RECHECK_DAYS = 7            # a final is re-read while its start is this recent (expansion_forecasts.CORRECTION_DAYS)
+ELIG_BUDGET_S = 1.2         # the status reads' share of the post-pass budget
+CATALOG_READS = 2           # matches.json files read per pass (only for "unknown" ESPN events)
+ABNORMAL = (("POSTPON", "postponed"), ("CANCEL", "cancelled"), ("ABANDON", "abandoned"), ("SUSPEND", "suspended"),
+            ("RETIR", "retired"), ("WALK", "walkover"), ("DEFAULT", "defaulted"), ("FORFEIT", "forfeit"))
+PLAYED_EXTRA = {"STATUS_FINAL_AET", "STATUS_FINAL_PEN"}       # soccer: played to a result after extra time / penalties
+ELIG_LABEL = ("a prior closing counts only when its event has a definite final status (played to completion) at the "
+              "stored start and the player was not voided as did-not-play; closings rows are kept unchanged")
+
+
+def _competition(event):
+    parts = str(event).split(":")
+    return parts[2] if len(parts) >= 5 else None
+
+
+def status_of(state, source_status=None, sport=None):
+    """(status, detail) of one source record. state: the stored Event / fixture status ('final', 'scheduled', 'in_progress',
+    'unknown', 'postponed', 'cancelled', 'suspended'); source_status: the raw provider status name when known."""
+    name = str(source_status or "").upper()
+    if state == ELIGIBLE_STATUS:
+        return ELIGIBLE_STATUS, name or None
+    if state in ("scheduled", "in_progress"):
+        return "not_final", state
+    if state in ("postponed", "cancelled", "suspended"):
+        return state, name or None
+    if sport == "soccer" and state == "unknown" and name in PLAYED_EXTRA:
+        return ELIGIBLE_STATUS, name
+    for frag, code in ABNORMAL:
+        if frag in name:
+            return code, name
+    return "abnormal", name or (state or None)
+
+
+def eligible(row, ev, pl=None, tol_s=START_TOL_S):
+    """None when the prior closing row counts, else the reason code (INELIGIBLE). row: {"start"}; ev: the event's latest
+    eligibility record {"status", "start"} or None; pl: the player's latest status ("did_not_play" / "played" / None)."""
+    if not ev:
+        return "no_status_source"
+    if ev.get("status") != ELIGIBLE_STATUS:
+        return ev.get("status") if ev.get("status") in INELIGIBLE else "abnormal"
+    if not ev.get("start") or not row.get("start"):
+        return "start_unknown"
+    d = _days(z(row["start"]), z(ev["start"]))
+    if d is None:
+        return "start_unknown"
+    if abs(d) * 86400 > tol_s:
+        return "start_moved"
+    if pl == "did_not_play":
+        return "player_did_not_play"
+    return None
+
+
+def read_status(directory, sport, events, now, deadline, catalog_reads=CATALOG_READS):
+    """{event: {"status", "detail", "source", "start", "known_at"}} for the events whose source was read this pass (an event
+    missing from the result was not read: its stored record, if any, stays). Read-only, bounded (one IN query per
+    competition chunk; matches.json only for "unknown" ESPN events, at most catalog_reads files)."""
+    from .expansion import COMPETITIONS
+    from . import store
+    out, by = {}, {}
+    for e in events:
+        by.setdefault(_competition(e), []).append(e)
+    reads = 0
+    for comp in sorted(by, key=lambda c: c or ""):
+        if time.monotonic() > deadline:
+            break
+        evs = sorted(by[comp])
+        if comp and comp.endswith("_doubles"):
+            from .expansion_doubles import load
+            fx = load(directory)
+            for e in evs:
+                m = fx.get(e)
+                if m:
+                    st, det = status_of(m.get("status"), None, sport)
+                    out[e] = {"status": st, "detail": det, "source": "doubles-matches.json", "start": z(m.get("start")),
+                              "known_at": z(m.get("observed_at"))}
+                else:
+                    out[e] = {"status": "no_record", "detail": None, "source": "doubles-matches.json", "start": None,
+                              "known_at": None}
+            continue
+        if comp not in COMPETITIONS or COMPETITIONS[comp][0] != sport:
+            for e in evs:
+                out[e] = {"status": "no_record", "detail": "unknown_competition", "source": "none", "start": None,
+                          "known_at": None}
+            continue
+        path = Path(directory) / comp / "canonical.db"
+        if not path.exists():
+            for e in evs:                                   # recorded only for an event with nothing stored (refresh_eligibility)
+                out[e] = {"status": "no_record", "detail": "no_store", "source": "canonical.db", "start": None, "known_at": None}
+            continue
+        got, want = {}, set(evs)
+        try:
+            con = store.connect(path, read_only=True)
+            try:
+                for i in range(0, len(evs), PARAMS):
+                    part = evs[i:i + PARAMS]
+                    for r in store._latest_rows(con, "event", f"event_id IN ({','.join('?' * len(part))})", part, now,
+                                                4 * len(part)):
+                        rec = store._rec(r)
+                        if rec is None or getattr(rec, "event_id", None) not in want:
+                            continue
+                        prev = got.get(rec.event_id)
+                        if prev is None or (rec.known_at or "") > (prev.known_at or ""):
+                            got[rec.event_id] = rec
+            finally:
+                con.close()
+        except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+            continue                                        # unreadable this pass: nothing recorded, the stored record stays
+        catalog = None
+        for e in evs:
+            rec = got.get(e)
+            if rec is None:
+                out[e] = {"status": "no_record", "detail": None, "source": "canonical.db", "start": None, "known_at": None}
+                continue
+            raw = None
+            if rec.status == "unknown":
+                if catalog is None:
+                    if reads >= catalog_reads or time.monotonic() > deadline:
+                        continue                            # not resolved this pass: nothing recorded (never a guess)
+                    reads += 1
+                    try:
+                        p = path.parent / "matches.json"
+                        catalog = json.loads(p.read_text(encoding="utf-8")) if p.stat().st_size <= 5_000_000 else {}
+                    except (OSError, ValueError):
+                        catalog = {}
+                raw = ((catalog or {}).get(e) or {}).get("source_status")
+            st, det = status_of(rec.status, raw, sport)
+            out[e] = {"status": st, "detail": det, "source": f"canonical.db:{rec.start_source}", "start": z(rec.start_utc),
+                      "known_at": z(rec.known_at)}
+    return out
+
+
+def read_participation(directory, keys, deadline):
+    """{(event, player): "did_not_play" | "played"} from forecasts.db settlement reviews (read-only; latest review per
+    forecast by rowid). keys: (event, player) pairs. A pair with no review is left out; a read past the deadline = {}."""
+    path = Path(directory) / "forecasts.db"
+    if not keys or not path.exists():
+        return {}
+    want = set(keys)
+    by = {}
+    for e, _ in want:
+        c = _competition(e)
+        by.setdefault(str(e).split(":")[0] if c and c.endswith("_doubles") else c, set()).add(e)
+    fids, latest = {}, {}
+    try:
+        con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=2)
+        try:
+            for comp, evs in by.items():
+                evs = sorted(evs)
+                for i in range(0, len(evs), PARAMS):
+                    if time.monotonic() > deadline:
+                        return {}
+                    part = evs[i:i + PARAMS]
+                    for fid, ev, pl in con.execute(
+                            "SELECT id, event_id, json_extract(payload, '$.identity.player_id') FROM forecasts WHERE "
+                            f"competition = ? AND event_id IN ({','.join('?' * len(part))})", [comp] + part):
+                        if (ev, pl) in want:
+                            fids[fid] = (ev, pl)
+            ids = sorted(fids)
+            for i in range(0, len(ids), PARAMS):
+                if time.monotonic() > deadline:
+                    return {}
+                part = ids[i:i + PARAMS]
+                for rid, fid, payload in con.execute(
+                        f"SELECT rowid, forecast_id, payload FROM reviews WHERE forecast_id IN ({','.join('?' * len(part))})", part):
+                    if fid not in latest or rid > latest[fid][0]:
+                        latest[fid] = (rid, payload)
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+    found = {}
+    for fid, (_, payload) in latest.items():
+        try:
+            rv = json.loads(payload)
+        except (TypeError, ValueError):
+            continue
+        k = fids[fid]
+        if _num(rv.get("actual")) or rv.get("participation") == ["played_unsettled"]:
+            found[k] = "played"
+        elif rv.get("actual") is None and rv.get("participation") == ["did_not_play"] and found.get(k) != "played":
+            found[k] = "did_not_play"
+    return found
+
+
+def _elig_latest(con, events):
+    out = {}
+    evs = sorted(events)
+    for i in range(0, len(evs), PARAMS):
+        part = evs[i:i + PARAMS]
+        for event, player, status, detail, source, start, known, checked in con.execute(
+                "SELECT event, player, status, detail, source, start, known_at, checked_at FROM eligibility WHERE id IN "
+                f"(SELECT MAX(id) FROM eligibility WHERE event IN ({','.join('?' * len(part))}) GROUP BY event, player)", part):
+            out[(event, player)] = {"status": status, "detail": detail, "source": source, "start": start, "known_at": known,
+                                    "checked_at": checked}
+    return out
+
+
+def refresh_eligibility(con, directory, sport, pairs, now, budget_s=ELIG_BUDGET_S, reader=None, participation=None):
+    """pairs: {(event, player)} of the prior closings in this pass. Re-reads the events with no stored final (and finals
+    started in the last RECHECK_DAYS), appends a row per changed status, and returns ({event: record}, {(event, player):
+    status}, stats). A source not read leaves the event as stored (or absent = it does not count)."""
+    t0 = time.monotonic()
+    deadline = t0 + budget_s
+    reader = reader or read_status
+    participation = participation or read_participation
+    events = {e for e, _ in pairs}
+    stored = _elig_latest(con, events)
+    lo = z((datetime.fromisoformat(now.replace("Z", "+00:00")) - timedelta(days=RECHECK_DAYS)).isoformat())
+    due = sorted(e for e in events if (stored.get((e, "")) or {}).get("status") != ELIGIBLE_STATUS
+                 or ((stored.get((e, "")) or {}).get("start") or "") >= lo)
+    read = reader(directory, sport, due, now, deadline) if due else {}
+    finals = {e for e in events if (read.get(e) or stored.get((e, "")) or {}).get("status") == ELIGIBLE_STATUS}
+    recent = {e for e in finals if ((read.get(e) or stored.get((e, "")) or {}).get("start") or "") >= lo}
+    # player reviews: re-read while the event is inside RECHECK_DAYS (settlement lands then), and whenever a void is stored
+    # (a later review can supersede it at any time)
+    pl_due = {(e, p) for e, p in pairs if e in finals and p and (e in recent
+                                                                  or (stored.get((e, p)) or {}).get("status") == "did_not_play")}
+    plays = participation(directory, pl_due, deadline) if pl_due and time.monotonic() <= deadline else {}
+    stats = {"events": len(events), "due": len(due), "read": len(read), "written": 0}
+    with con:
+        for e, rec in sorted(read.items()):
+            old = stored.get((e, ""))
+            if old and all(old.get(k) == rec.get(k) for k in ("status", "detail", "source", "start")):
+                continue
+            if old and rec["status"] == "no_record":
+                continue                    # a source that no longer has the event (a store gone, a pruned file) never
+                #                             replaces a stored definite status: only a new status from a source does
+            con.execute("INSERT INTO eligibility (event, player, status, detail, source, start, known_at, checked_at) "
+                        "VALUES (?,?,?,?,?,?,?,?)", (e, "", rec["status"], rec.get("detail"), rec["source"], rec.get("start"),
+                                                      rec.get("known_at"), now))
+            stored[(e, "")] = dict(rec, checked_at=now)
+            stats["written"] += 1
+        for (e, p), st in sorted(plays.items()):
+            old = (stored.get((e, p)) or {}).get("status")
+            if old == st or (old is None and st != "did_not_play"):
+                continue                    # a player row is kept only once a void was seen (and for its reversal)
+            con.execute("INSERT INTO eligibility (event, player, status, detail, source, start, known_at, checked_at) "
+                        "VALUES (?,?,?,?,?,?,?,?)", (e, p, st, None, "forecasts.db:reviews", None, None, now))
+            stored[(e, p)] = {"status": st, "source": "forecasts.db:reviews", "checked_at": now}
+            stats["written"] += 1
+    stats["seconds"] = round(time.monotonic() - t0, 3)
+    evs = {e: stored[(e, "")] for e in events if (e, "") in stored}
+    pls = {(e, p): stored[(e, p)]["status"] for e, p in pairs if p and (e, p) in stored}
+    return evs, pls, stats
+
+
+def filter_eligible(prior, player, evs, pls, excluded=None):
+    """The prior closing rows that count (eligible() is None), in order; excluded: {reason: set of events} filled in place."""
+    out = []
+    for r in prior:
+        why = eligible(r, evs.get(r["event"]), pls.get((r["event"], player)))
+        if why is None:
+            out.append(r)
+        elif excluded is not None:
+            excluded.setdefault(why, set()).add(r["event"])
+    return out
+
+
 def _forecast_of(o, entry, forecasts, okey):
     """The forecast revision published for this exact offer revision at grade time (forecasts.json, the board's own entry):
     {forecast_id, model_version, side} or {}. Never recomputed; a revision / line / identity mismatch = none (the row then has
@@ -453,6 +776,13 @@ def annotate(sport, offers, players, research_key, directory, contexts=None, now
                             (o["platform"], ident["player_id"], o["stat"], o["scope"], ident["event_id"], str(o["variant"]),
                              float(o["line"]), _s(o.get("offer_id")), _s(o.get("revision")), st, z(o.get("observed_at")) or now))
         priors = _priors(con, {r[0][1] for r in rows.values()}, now)
+        # lc-3 eligibility: only closings of events with a definite final status count (fail closed); the rows stay as stored
+        pairs = {(p["event"], pk[1]) for pk, rs in priors.items() for p in rs}
+        evs, pls, est = refresh_eligibility(con, directory, sport, pairs, now, budget_s=min(ELIG_BUDGET_S, budget_s / 2))
+        stats["eligibility"] = est
+        excluded = {}
+        priors = {pk: filter_eligible(rs, pk[1], evs, pls, excluded) for pk, rs in priors.items()}
+        cov["ineligible_events"] = {why: len(x) for why, x in sorted(excluded.items())}
         found, done = {}, 0
         for k, (ckey, ctx) in rows.items():
             if time.monotonic() - t0 > budget_s:
@@ -554,7 +884,8 @@ def _summary(con, sport, limit=LATEST_UNEXPLAINED):
         f"SELECT key, event, line, usual, n, gap, dir, at, forecast_id, side FROM side WHERE {last} AND dir IS NOT NULL AND explained = 0 "
         "ORDER BY id DESC LIMIT ?", (sport, int(limit)))]
     moved, unexplained = moved or 0, unexplained or 0
-    return {"sport": sport, "version": lu.VERSION, "rows": n, "moved": moved, "unexplained": unexplained,
+    return {"sport": sport, "version": lu.VERSION, "kind": "usual_line", "compares": USUAL_LABEL, "rows": n, "moved": moved,
+            "unexplained": unexplained,
             "unexplained_rate": round(unexplained / moved, 4) if moved else None, "codes": codes,
             # every reason is context (weight 0): no model contribution is recorded for any forecast revision
             "reasons_role": "context", "model_contribution_recorded": False,
@@ -669,7 +1000,7 @@ SIDE_COLS = ("id", "key", "event", "line", "dir", "explained", "codes", "at", "s
              "observed_at", "forecast_id", "model_version", "side")
 
 
-def closing_compare(con, sport, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_min=VERIFY_MIN):
+def closing_compare(con, sport, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_min=VERIFY_MIN, results_out=None):
     """The closing comparison of one sport (bounded: events starting in the last `days` or later, at most `limit` lines).
     Unit: the latest pre-start side row per (sport, key, event, line) that names an original side - its stored side, line and
     revision, never a later forecast. Lines whose rows name no side are counted (without_original_side), not compared."""
@@ -701,9 +1032,64 @@ def closing_compare(con, sport, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verif
             continue
         r["explained"] = None if r["explained"] is None else bool(r["explained"])
         results.append(classify(r, closings.get(k + (r["event"],), []), sights.get(k + (r["event"],), {}), now, verify_min))
+    # lc-3: the event's latest eligibility status rides along as a field (availability is the classifier's alone)
+    est = {e: rec.get("status") for (e, p), rec in _elig_latest(con, {r["event"] for r in results}).items() if p == ""}
+    for r in results:
+        r["event_status"] = est.get(r["event"])
+        r["compared_at"] = now
     out = aggregate(results, without)
-    out.update(sport=sport, at=now, window_days=days, verify_min=verify_min, limit=limit, truncated=truncated)
+    out.update(sport=sport, at=now, window_days=days, verify_min=verify_min, limit=limit, truncated=truncated,
+               kind="closing_comparison", compares=CLOSE_LABEL, compared_at=now,
+               by_event_status=_count(r.get("event_status") or "none" for r in results))
+    if results_out is not None:
+        results_out.extend(results)
     return out
+
+
+def _count(xs):
+    out = {}
+    for x in xs:
+        out[x] = out.get(x, 0) + 1
+    return dict(sorted(out.items()))
+
+
+CMP_COLS = ("sport", "key", "event", "line_at_grade", "forecast_id", "side", "variant", "graded_at", "start", "status", "reason",
+            "detail", "closing", "closing_seen", "last_seen", "movement", "toward_side", "event_status")
+CMP_STATE = ("forecast_id", "side", "status", "reason", "detail", "closing", "closing_seen", "last_seen", "movement",
+             "toward_side", "event_status")
+
+
+def _cmp_val(rec, c):
+    v = rec.get(c)
+    return None if v is None else str(v) if c == "forecast_id" else v
+
+
+def compare_write(con, sport, results, now):
+    """The closing comparison's own append-only record (closing_compare table): a row per (sport, key, event, line at grade)
+    when none exists or the latest differs in any of CMP_STATE. Separate from the side rows (the usual-line record), with its
+    own timestamps (graded_at = the side row's grade time, closing_seen, last_seen, compared_at). -> rows inserted."""
+    latest = {}
+    evs = sorted({r["event"] for r in results})
+    for i in range(0, len(evs), PARAMS):
+        part = evs[i:i + PARAMS]
+        for row in con.execute(
+                f"SELECT key, event, line_at_grade, {', '.join(CMP_STATE)} FROM closing_compare WHERE id IN (SELECT MAX(id) "
+                f"FROM closing_compare WHERE sport = ? AND event IN ({','.join('?' * len(part))}) GROUP BY key, event, "
+                "line_at_grade)", [sport] + part):
+            latest[(row[0], row[1], row[2])] = tuple(row[3:])
+    n = 0
+    with con:
+        for r in results:
+            rec = dict(r, sport=sport)
+            k = (rec["key"], rec["event"], rec["line_at_grade"])
+            st = tuple(_cmp_val(rec, c) for c in CMP_STATE)
+            if latest.get(k) == st:
+                continue
+            con.execute(f"INSERT INTO closing_compare ({', '.join(CMP_COLS)}, compared_at) VALUES "
+                        f"({','.join('?' * len(CMP_COLS))},?)", tuple(_cmp_val(rec, c) for c in CMP_COLS) + (now,))
+            latest[k] = st
+            n += 1
+    return n
 
 
 def _coverage_pass(con, now, cov):
@@ -730,13 +1116,30 @@ def maybe_report(con, directory, sport, now, every_s=REPORT_EVERY_S, force=False
         passes = json.loads(row[0]) if row else []
     except ValueError:
         passes = []
-    doc = {"sport": sport, "version": lu.VERSION, "at": now, "summary": _summary(con, sport),
-           "closing_comparison": closing_compare(con, sport, now), "coverage": {"buckets": list(COVERAGE), "passes": passes}}
+    results = []
+    cmp_doc = closing_compare(con, sport, now, results_out=results)
+    cmp_doc["records_written"] = compare_write(con, sport, results, now)
+    cmp_doc["records"] = con.execute("SELECT COUNT(*) FROM closing_compare WHERE sport = ?", (sport,)).fetchone()[0]
+    doc = {"sport": sport, "version": lu.VERSION, "at": now, "comparisons": COMPARISONS, "summary": _summary(con, sport),
+           "eligibility": eligibility_summary(con), "closing_comparison": cmp_doc,
+           "coverage": {"buckets": list(COVERAGE), "passes": passes}}
     from .expansion_history import atomic_json
     atomic_json(Path(directory) / REPORT_FILE, doc)
     with con:
         con.execute("INSERT INTO meta (k, v) VALUES ('report_at', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", (now,))
     return "written"
+
+
+def eligibility_summary(con, sample=REPORT_SAMPLE):
+    """Latest eligibility status per event (and the player voids): counts by status and the latest events that do not count."""
+    rows = con.execute("SELECT event, player, status, detail, source, start, checked_at FROM eligibility WHERE id IN "
+                       "(SELECT MAX(id) FROM eligibility GROUP BY event, player) ORDER BY id DESC").fetchall()
+    ev = [r for r in rows if r[1] == ""]
+    return {"rule": ELIG_LABEL, "events": len(ev), "by_status": _count(r[2] for r in ev),
+            "player_did_not_play": sum(1 for r in rows if r[1] != "" and r[2] == "did_not_play"),
+            "history_rows": con.execute("SELECT COUNT(*) FROM eligibility").fetchone()[0],
+            "latest_not_counted": [dict(zip(("event", "status", "detail", "source", "start", "checked_at"),
+                                            (r[0],) + tuple(r[2:]))) for r in ev if r[2] != ELIGIBLE_STATUS][:sample]}
 
 
 def read_report(directory, sport):
