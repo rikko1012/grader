@@ -7,6 +7,7 @@ for s in ['cs2','nba','nfl']:
         if not m.get('n'): print(' ',n,'no units'); continue
         print(f"  {n}: n={m['n']} cl={m['clusters']} base={f(m['base_hit'])} cand={f(m['cand_hit'])} d={f(m['delta'])} ci={[round(x*100,2) for x in m['ci95']]} p={m['p_one_sided']:.3f} holm={m['holm_p']:.3f} flips={m['flips']} brier={[round(x,4) for x in m['brier']]} ll={[round(x,4) for x in m['logloss']]} tier60 b={m['tier60']['base_n']}/{f(m['tier60']['base_hit'])} c={m['tier60']['cand_n']}/{f(m['tier60']['cand_hit'])}\n     sides={ {k:(v['base_n'],f(v['base_hit']),v['cand_n'],f(v['cand_hit'])) for k,v in m['sides'].items()} }\n     gate={m['dev_gate']}")
         if 'holdout' in m: print('    HOLDOUT', {k:m['holdout'].get(k) for k in ['n','base_hit','cand_hit','delta','ci95','p_one_sided','holdout_gate','flips']})
+    i=R[s]['identity_dev']; print(f"  IDENTITY: n={i['n']} base={f(i['base_hit'])} cand={f(i['cand_hit'])} d={f(i['delta'])} flips={i['flips']}")
     if s=='nba':
         print('  b2b units',R[s]['b2b_units'])
         for n,m in R[s]['revision_history_missing_rows'].items(): print('  rhm',n,m['n'],f(m['base_hit']),f(m['cand_hit']),f(m['delta']),[round(x*100,2) for x in m['ci95']])
