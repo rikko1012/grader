@@ -57,6 +57,14 @@ CS2_GRADES = ("A+", "A", "A-", "B+", "B")          # B- left out, as the studio 
 LOL_GRADES = ("A+", "A", "A-", "B+", "B")
 EXPANSION_GRADES = ("A+", "A", "A-", "B+", "B")    # gradecore.policy letters; a "Lean" is not a quality leg
 RESEARCH_GRADES = ("A", "B", "C")                   # a research "Lean" is not a quality leg
+# Stake gate per sport, explicit (audit 2026-11-28; behaviour unchanged). A leg needs its sport's published letter (the GRADES lists
+# above) and, where the sport publishes stakes, a stake:
+#   cs2   "staked": units > 0, or a 0U whose only reason is the same-match exposure cap (the line itself is staked). A 0U from the
+#         grader's own gates (FORM FIGHT, stand-in, under 5 maps) is not a leg.
+#   lol / nba / nfl / soccer / tennis  "letter": every letter of these sports is published at 0U by the owner's decisions (LoL
+#         letters carry 0 units; ct-1b NBA / NFL "stakes remain 0"; EXPANSION_GRADES.md decision 3), so the letter is the gate.
+# Changing a sport's rule (e.g. the LoL worker's own "no slip at 0U") is an owner decision, not made here.
+STAKE_RULE = {"cs2": "staked", "lol": "letter", "nba": "letter", "nfl": "letter", "soccer": "letter", "tennis": "letter"}
 BANDS = ((0.50, 0.55), (0.55, 0.60), (0.60, 0.65), (0.65, 0.70), (0.70, 0.80), (0.80, 1.0001))
 PRIOR_K = 150                                       # settled picks of shrinkage of a band toward its stat's line
 LINE_K = 300                                        # settled picks of shrinkage of a stat's line toward "the published chance is right"
@@ -280,7 +288,7 @@ def exclusion(rec, now, feeds=None, research_ok=False):
         if (sc.get("validation") or {}).get("kind") != "live" or grade not in CS2_GRADES:
             return "grade"
         units, why = sc.get("units"), str(sc.get("stake_reason") or "")
-        if not (_num(units) and units > 0) and not why.startswith("same-match"):
+        if STAKE_RULE["cs2"] == "staked" and not (_num(units) and units > 0) and not why.startswith("same-match"):
             return "stake"
     elif sport == "lol":
         if grade not in LOL_GRADES:

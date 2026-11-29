@@ -400,3 +400,20 @@ def test_generated_nba_leg_logs_the_settle_ref_a_tracked_receipt_gets(monkeypatc
     assert got["key"] == f"nba|prizepicks|{oid}|under|22.5" and ws.settle_key_offer(got["key"]) == ("nba", "prizepicks", oid)
     assert got["ref"] == {"league": "nba", "platform": "prizepicks", "offer_id": oid, "side": "under", "line": 22.5, "team": "BOS", "multiplier": None}
     assert workspace_api._settle_of({"sport": "nba", "book": "prizepicks", "row_id": "gone", "side": "under"}) is None
+
+
+# ------------------------------------------------------------------------------------------------ stake rule per sport (pinned)
+
+def test_stake_rule_is_explicit_per_sport_and_unchanged():
+    """CS2 legs need a stake (or a 0U from the same-match cap only); every other sport publishes its letters at 0U, so the letter is
+    the gate. Pinned so a change is a visible owner decision; no sport is dropped."""
+    assert sq.STAKE_RULE == {"cs2": "staked", "lol": "letter", "nba": "letter", "nfl": "letter", "soccer": "letter", "tennis": "letter"}
+    assert set(sq.STAKE_RULE) == set(sq.SPORTS)
+    now = datetime.now(timezone.utc)
+    assert sq.exclusion(rec("cs2", units=0.0, now=now), now) == "stake"
+    capped = rec("cs2", units=0.0, now=now)
+    capped["scout"]["stake_reason"] = "same-match cap"
+    assert sq.exclusion(capped, now) is None
+    assert sq.exclusion(rec("cs2", units=1.0, now=now), now) is None
+    for sport in ("lol", "nba", "nfl", "soccer", "tennis"):
+        assert sq.exclusion(rec(sport, now=now), now, research_ok=True) is None, sport       # letter at 0U is a leg
