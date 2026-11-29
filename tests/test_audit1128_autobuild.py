@@ -417,3 +417,19 @@ def test_stake_rule_is_explicit_per_sport_and_unchanged():
     assert sq.exclusion(rec("cs2", units=1.0, now=now), now) is None
     for sport in ("lol", "nba", "nfl", "soccer", "tennis"):
         assert sq.exclusion(rec(sport, now=now), now, research_ok=True) is None, sport       # letter at 0U is a leg
+
+
+# ------------------------------------------------------------------------------------------------ sp-1 NBA / NFL push (default OFF)
+
+def test_nba_push_chance_is_taken_off_only_behind_its_switch(monkeypatch):
+    now = datetime.now(timezone.utc)
+    r = rec("nba", side="under", p=0.6, p_push=0.15, line=3.0, now=now)
+    monkeypatch.delenv("SLIP_RESEARCH_PUSH", raising=False)
+    off = sq.make_leg(r, None)
+    assert off["rank_p"] == sq.ranked_chance("nba", "points", "under", 0.6, 0.15, True, None)[0]      # today: push ignored
+    monkeypatch.setenv("SLIP_RESEARCH_PUSH", "1")
+    on = sq.make_leg(r, None)
+    assert abs(on["rank_p"] - off["rank_p"] * 0.85) < 1e-12
+    assert sq.all_hit([on]) < sq.all_hit([off])
+    monkeypatch.setenv("SLIP_RESEARCH_PUSH", "0")
+    assert sq.make_leg(r, None) == off

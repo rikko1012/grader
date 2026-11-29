@@ -306,6 +306,16 @@ def exclusion(rec, now, feeds=None, research_ok=False):
     return None
 
 
+def research_push_on():
+    """sp-1 (audit 2026-11-28, DEFAULT OFF, grade-moving: it changes rank_p and the all-hit chance a slip shows). An NBA / NFL leg's
+    ranked chance comes from its sport's chance band (pushes counted out) and never had the push chance taken off, while CS2 and
+    soccer / tennis legs do ("a push is not a win"), so on a whole-number Underdog line its all-hit chance is overstated by the push
+    share. SLIP_RESEARCH_PUSH=1 takes it off; unset or anything else = today's numbers byte for byte. Replay:
+    scripts/replay_research_push.py."""
+    import os
+    return os.environ.get("SLIP_RESEARCH_PUSH") == "1"
+
+
 def make_leg(rec, table):
     sc, offer, m = rec["scout"], rec["offer"], rec["market"]
     side = sc["side"]
@@ -317,6 +327,8 @@ def make_leg(rec, table):
     q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, sc.get("p_push"), research, table)
     if rec["sport"] in EXPANSION_SPORTS and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
         q *= 1 - sc["p_push"]                       # soccer / tennis chances are stated on a non-push result; all_hit multiplies rank_p
+    elif rec["sport"] in ("nba", "nfl") and research_push_on() and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
+        q *= 1 - sc["p_push"]                       # sp-1 (default OFF): a whole-number NBA / NFL line's push is not a win either
     start = rec["event"].get("lock_utc") or rec["event"].get("start_utc")
     return {"key": leg_key(offer["platform"], offer["offer_id"], side), "sport": rec["sport"], "book": offer["platform"], "row_id": str(offer["offer_id"]),
             "side": side, "line": offer.get("line"), "line_type": m.get("line_type") or "standard", "event": str(rec["event"]["id"]),
