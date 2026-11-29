@@ -24,7 +24,7 @@ from tests.test_workspace_api import ADMIN, env, fresh, get  # noqa: F401  (env 
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc).timestamp()
 DAY = 86400.0
 PICK_COLS = ("player_id", "player", "team", "opponent", "match_slug", "match_start", "prop", "scope", "book", "line_type", "line",
-             "logged_at", "actual", "result", "factors", "test")
+             "logged_at", "actual", "result", "factors", "test", "status")
 GENDERED = re.compile(r"\b(his|her|he|she|him)\b", re.I)
 
 
@@ -52,11 +52,12 @@ def picks_db(tmp, rows):
 
 
 def pick(slug, start, line, pid=77, nick="vargo", team="Halcyon", opp="Norrland", prop="kills", book="underdog", p_team=None,
-         actual=None, src="hltv", logged=None, test=2):
+         actual=None, src="hltv", logged=None, test=2, status=None, result=None):
     f = {"p_team_market": p_team}
     return {"player_id": pid, "player": nick, "team": team, "opponent": opp, "match_slug": slug, "match_start": iso(start), "prop": prop,
             "scope": "12", "book": book, "line_type": "standard", "line": line, "logged_at": iso(logged if logged is not None else start - 3600),
-            "actual": actual, "result": json.dumps({"source": src}) if actual is not None else None, "factors": json.dumps(f), "test": test}
+            "actual": actual, "result": json.dumps(result) if result is not None else json.dumps({"source": src}) if actual is not None else None,
+            "factors": json.dumps(f), "test": test, "status": status}
 
 
 def closing_db(tmp, rows):
@@ -161,7 +162,7 @@ def test_tile_counts_only_the_last_ten_games_played(data):
 
 def test_one_or_two_tile_games_give_no_block_and_none_gives_the_pick_log(data):
     closing = [crow(i, 30.5) for i in range(2)]
-    picks = [pick(f"p{i}", NOW - (i + 1) * DAY, 30.5) for i in range(4)]
+    picks = [pick(f"p{i}", NOW - (i + 1) * DAY, 30.5, status="settled") for i in range(4)]   # lc-3: scored results only
     run(data, [board_row()], picks=picks, closing=closing, hist={"vargo": series(games(5), closing)})
     assert block(board_row()) is None                                                 # the card shows a 2-game tile: no second number
     run(data, [board_row()], picks=picks + [pick("p9", NOW - 9 * DAY, 99.5, logged=NOW - 9 * DAY + 60)],   # logged after start
@@ -170,14 +171,24 @@ def test_one_or_two_tile_games_give_no_block_and_none_gives_the_pick_log(data):
     assert b["basis"] == "pick_log" and b["usual"] == 30.5 and b["n"] == 4
 
 
-def test_series_not_cached_keeps_the_last_answer_and_writes_nothing(data):
+def cold(closing):
+    """hist_fn's answer when the card's HLTV year is not cached (lc-3): the closing rows only."""
+    return {"cold": True, "closing": series([], closing)["closing"]}
+
+
+def test_series_not_cached_serves_the_validated_baseline_and_writes_nothing(data):
+    # lc-3 replaces the same-line carry (no age limit) with the persisted tile baseline, re-validated each pass
     closing = [crow(i, 30.5) for i in range(4)]
     run(data, [board_row()], closing=closing)
     before = block(board_row())
-    st = run(data, [board_row()], closing=closing, hist={"vargo": None})
-    assert block(board_row()) == before and st["series_not_cached"] == 1 and st["carried"] == 1 and st["side_written"] == 0
-    run(data, [board_row(line=39.5)], closing=closing, hist={"vargo": None})
-    assert clu.get(board_row(line=39.5)) is None                                      # another line: nothing carried over
+    st = run(data, [board_row()], closing=closing, hist={"vargo": cold(closing)})
+    assert block(board_row()) == before and st["series_not_cached"] == 0 and st["side_written"] == 0
+    assert st["coverage"]["with_usual_by_source"] == {"series": 0, "baseline": 1}
+    st = run(data, [board_row(line=39.5)], closing=closing, hist={"vargo": cold(closing)})
+    assert block(board_row(line=39.5))["usual"] == 30.5                              # the baseline is the tile, not one line
+    st = run(data, [board_row()], closing=closing, hist={"vargo": None})              # nothing to re-validate it against
+    assert clu.get(board_row()) is None and st["series_not_cached"] == 1 and st["carried"] == 0 and st["side_written"] == 0
+    assert st["coverage"]["detail"]["series_not_cached"] == 1
 
 
 # ---------------------------------------------------------------------------------------------------- reasons
@@ -268,13 +279,13 @@ def test_card_serves_the_pass_block_only_when_it_is_the_tile_number(data):
 
 
 def test_pick_log_headline_is_neutral_and_names_its_sample(data):
-    run(data, [board_row()], picks=[pick(f"p{i}", NOW - (i + 1) * DAY, 30.5) for i in range(3)], hist={"vargo": series(games(4))})
+    run(data, [board_row()], picks=[pick(f"p{i}", NOW - (i + 1) * DAY, 30.5, status="settled") for i in range(3)], hist={"vargo": series(games(4))})
     b = clu.card_block(board_row())
     assert b["basis"] == "pick_log"
     assert b["headline"] == "Line 38.5 is 8 kills above usual 30.5 (avg of the last 3 lines before start)"
     assert not GENDERED.search(b["headline"]) and "closing" not in b["headline"]
     assert card_grade_inputs.line_vs_usual(b)["basis"] in ("pick_log", "Board lines before start")   # core label once merged
-    run(data, [board_row()], picks=[pick(f"p{i}", NOW - (i + 1) * DAY, 30.5) for i in range(3)], hist={"vargo": series(games(4))})
+    run(data, [board_row()], picks=[pick(f"p{i}", NOW - (i + 1) * DAY, 30.5, status="settled") for i in range(3)], hist={"vargo": series(games(4))})
     assert side_rows(data)[-1][7] == "pick_log"                                   # stored with its basis
 
 
