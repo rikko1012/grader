@@ -78,6 +78,14 @@ NOT_HELD = {          # fallback only; the player file lists player_context.NOT_
 }
 
 
+def attach_identity_on():
+    """ai-1 (SPORTS_ATTACH_IDENTITY, default OFF - grade-moving; audit 2026-11-28): a forecast made for an OLDER revision
+    of an offer is attached to the current revision only when the game and player are also the same (a book that
+    re-links a projection to another player / game, or a corrected player mapping, otherwise kept showing the first
+    player's forecast and letter). Off = the previous rule (line, stat, scope and offered sides only)."""
+    return os.environ.get("SPORTS_ATTACH_IDENTITY", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def models_pref():
     env = os.environ.get("SPORTS_UI_MODELS", "").strip()
     return tuple(x.strip() for x in env.split(",") if x.strip()) or DEFAULT_MODELS
@@ -787,6 +795,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
     # (offer, model) - the only ones _choose can pick - so memory follows offers x models, not every forecast ever
     # made on the slate (model-forward re-forecasts every 30 min)
     best = {}
+    same_who = attach_identity_on()                         # ai-1 (default off): older revision = same game + player
     opens = grade_rules.OpenLines()                         # mvlean-1: first sm-1 line per (game, player, stat, platform)
     for fc in _all_forecasts(con, league, now, ev_ids):
         opens.add(fc)
@@ -804,6 +813,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
                 if not (co.line == fc.line and co.stat == fc.stat and co.scope == fc.scope
                         and tuple(sorted(co.offered_sides())) == tuple(sorted(fc.sides_available))):
                     continue
+                if same_who and (co.event_id != fc.event_id or co.player_id != fc.player_id):
+                    continue                                # re-linked offer: the old forecast is another player's
                 hit = (fc, crid, r[2])
             k = (hit[1], fc.model_version)
             if k not in best or fc.forecast_at > best[k][0].forecast_at:
