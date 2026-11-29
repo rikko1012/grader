@@ -322,3 +322,81 @@ def test_shortage_says_the_search_stopped_when_it_hit_the_node_limit(monkeypatch
     b = sq.build(legs, o)
     assert not b["search"]["exact"] and len(b["slips"]) < 12
     assert b["shortage"] == "Grader's search reached its limit before it found more slips with these settings."
+
+
+# ------------------------------------------------------------------------------------------------ autobuild_log / slip_audit
+
+def _slip(sport="nba", rows=("a", "b"), et="power"):
+    legs = [dict(_leg(i, sport, f"e{i}", f"p{i}", f"t{i}", "under", 0.6, "prizepicks", "points"), row_id=r,
+                 key=sq.leg_key("prizepicks", r, "under")) for i, r in enumerate(rows)]
+    return {"platform": "prizepicks", "entry_type": et, "legs": legs, "all_hit": 0.36}
+
+
+def test_autobuild_log_does_not_rewrite_slips_after_a_restart(tmp_path):
+    import importlib
+    import autobuild_log
+    path = tmp_path / "autobuild_log.jsonl"
+    assert autobuild_log.record(path, "t1", {}, [_slip()]) == 1
+    importlib.reload(autobuild_log)                             # a restart: the process forgets what it wrote
+    assert autobuild_log.record(path, "t2", {}, [_slip()]) == 0
+    assert autobuild_log.record(path, "t2", {}, [_slip(et="flex")]) == 1      # another entry type is another slip
+    assert len(path.read_text().splitlines()) == 2
+
+
+def _write_log(path, lines):
+    path.write_text("".join(json.dumps(x) + "\n" for x in lines))
+
+
+def _log_line(legs, at="2026-11-28T10:00:00+00:00", et="power"):
+    return {"v": "abl-1", "at": at, "platform": "prizepicks", "entry_type": et, "n": len(legs), "legs": legs}
+
+
+def test_slip_audit_counts_a_repeated_slip_once(tmp_path):
+    import slip_audit
+    legs = [{"sport": "nba", "book": "prizepicks", "row_id": r, "side": "under", "line": 10.5, "player": r, "stat": "points",
+             "period": "full_game", "event": "e" + r} for r in ("a", "b")]
+    path = tmp_path / "ab.jsonl"
+    _write_log(path, [_log_line(legs), _log_line(legs, at="2026-11-28T11:00:00+00:00"), _log_line(legs, et="flex")])
+    got = slip_audit.page("autobuild", n=2, paths={"autobuild": path})
+    assert len(got["slips"]) == 2 and {s["entry_type"] for s in got["slips"]} == {"power", "flex"}
+
+
+def test_slip_audit_settles_non_cs2_legs_from_their_sports_reader(tmp_path):
+    import slip_audit
+    ref = lambda r: {"key": f"nba|prizepicks|{r}|under|10.5", "start": "2026-11-28T01:00:00+00:00",
+                     "ref": {"league": "nba", "platform": "prizepicks", "offer_id": r, "side": "under", "line": 10.5}}
+    legs = [{"sport": "nba", "book": "prizepicks", "row_id": r, "side": "under", "line": 10.5, "player": r, "stat": "points",
+             "period": "full_game", "event": "e" + r, "settle": ref(r)} for r in ("a", "b")]
+    old = [dict(l, row_id="o" + l["row_id"]) for l in legs]
+    for l in old:
+        l.pop("settle")
+    path = tmp_path / "ab.jsonl"
+    _write_log(path, [_log_line(legs), _log_line(old)])
+    asked = []
+
+    def nba(rows):
+        asked.append(rows)
+        return {w["settle_key"]: {"result": "hit", "actual": 8} for w in rows}
+    got = slip_audit.page("autobuild", n=2, paths={"autobuild": path}, settlers={"nba": nba})
+    new, before = got["slips"]
+    assert new["result"] == "won" and [l["result"] for l in new["legs"]] == ["hit", "hit"]
+    assert all("_settle" not in l for s in got["slips"] for l in s["legs"])
+    assert before["result"] == "pending" and all(l["settle_note"] == "no settle ref logged" for l in before["legs"])
+    assert len(asked) == 1 and len(asked[0]) == 2
+
+    def down(rows):
+        raise RuntimeError("sports API down")
+    got = slip_audit.page("autobuild", n=2, paths={"autobuild": path}, settlers={"nba": down})
+    assert got["slips"][0]["result"] == "pending"                # an outage is pending, never lost
+
+
+def test_generated_nba_leg_logs_the_settle_ref_a_tracked_receipt_gets(monkeypatch):
+    import workspace_api
+    import workspace_sports as ws
+    x = {"r": "rec-77", "p": "prizepicks", "l": 22.5, "m": [None, None], "team": "BOS", "start": "2026-11-28T23:00:00Z", "fid": "f1"}
+    monkeypatch.setitem(ws._SNAP, "nba", dict(ws._SNAP.get("nba") or {}, index={("prizepicks", "s-abc"): x}))
+    got = workspace_api._settle_of({"sport": "nba", "book": "prizepicks", "row_id": "s-abc", "side": "under"})
+    oid = ws.offer_id("rec-77", "prizepicks")
+    assert got["key"] == f"nba|prizepicks|{oid}|under|22.5" and ws.settle_key_offer(got["key"]) == ("nba", "prizepicks", oid)
+    assert got["ref"] == {"league": "nba", "platform": "prizepicks", "offer_id": oid, "side": "under", "line": 22.5, "team": "BOS", "multiplier": None}
+    assert workspace_api._settle_of({"sport": "nba", "book": "prizepicks", "row_id": "gone", "side": "under"}) is None

@@ -2370,6 +2370,38 @@ def _ranked(legs):
     return out
 
 
+def _settle_of(l):
+    """{"key", "ref", "start"} of a non-CS2 generated leg: the settle_key / settle_ref its sport's receipt_fields would give a tracked
+    receipt of this leg (workspace_sports / workspace_expansion / workspace_lol), read from that sport's current snapshot, so
+    slip_audit can settle it from the same reader the tracked-slip settler uses. None when the row is not in the snapshot."""
+    sport, side, key = l.get("sport"), l.get("side"), (l.get("book"), str(l.get("row_id")))
+    if sport in ("nba", "nfl"):
+        import workspace_sports as ws
+        x = ((ws._SNAP.get(sport) or {}).get("index") or {}).get(key)
+        if not x or not x.get("fid"):
+            return None
+        oid, mult = ws.offer_id(x["r"], x["p"]), (x["m"] or [None, None])[0 if side == "over" else 1]
+        return {"key": f"{sport}|{x['p']}|{oid}|{side}|{x['l']}", "start": x["start"],
+                "ref": {"league": sport, "platform": x["p"], "offer_id": oid, "side": side, "line": x["l"], "team": x["team"], "multiplier": mult}}
+    if sport in ("soccer", "tennis"):
+        import workspace_expansion as wexp
+        x = ((wexp._SNAP.get(sport) or {}).get("index") or {}).get(key)
+        if not x or not x.get("forecast"):
+            return None
+        r, f = x["rec"], x["forecast"]
+        o = r["offer"]
+        return {"key": f"{sport}|{f['id']}|{side}|{o['line']}", "start": r["event"].get("lock_utc") or r["event"].get("start_utc"),
+                "ref": {"sport": sport, "forecast_id": f["id"], "platform": o["platform"], "offer_id": x["offer"]["offer_id"], "side": side, "line": o["line"]}}
+    if sport == "lol":
+        import workspace_lol as wl
+        x = ((wl._SNAP or {}).get("index") or {}).get(key)
+        if not x or not x.get("fid"):
+            return None
+        unit = f"{x['platform']}|{x['market_key']}|{x['line']}"
+        return {"key": f"lol|{unit}|{side}", "start": x["start"], "ref": {"unit": unit, "side": side}}
+    return None
+
+
 def _log_generated(srv, o, slips, now, source):
     """Every distinct generated slip, appended once per shared build (autobuild_log.py: no member id, admin read only). The CS2
     legs carry the pick log's match slug so each can be settled later. Never raises: the log is for review, not for the member."""
@@ -2385,7 +2417,7 @@ def _log_generated(srv, o, slips, now, source):
         opts = {k: (list(o[k]) if isinstance(o.get(k), tuple) else o.get(k)) for k in ("platform", "entry_type", "count", "size", "sports", "mix", "same_match",
                                                                                      "no_repeat", "lines", "side", "awp_hs")}
         opts["excluded"] = len(o.get("exclude") or ())
-        autobuild_log.record(data_dir() / autobuild_log.NAME, now.isoformat(timespec="seconds"), opts, slips, slug_of, source)
+        autobuild_log.record(data_dir() / autobuild_log.NAME, now.isoformat(timespec="seconds"), opts, slips, slug_of, source, settle_of=_settle_of)
     except Exception:
         import traceback
         traceback.print_exc()

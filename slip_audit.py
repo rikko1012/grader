@@ -22,6 +22,7 @@ keep the role at build time except the batches source.
 import hashlib
 import json
 import sqlite3
+from collections import OrderedDict
 from pathlib import Path
 
 import picklog
@@ -29,6 +30,7 @@ import slip_batches
 
 SOURCES = ("studio", "hub", "autobuild", "tracked", "recommended", "loaded", "batches")
 LIMIT_MAX = 200
+SEEN_MAX = 50000            # autobuild: the most recent distinct slips remembered while a page streams the log (= autobuild_log.SEEN_MAX)
 _PERIOD_SCOPE = {"map1": "1", "maps12": "12", "maps13": "123"}
 
 
@@ -53,9 +55,12 @@ def _leg(sport, nick, team, prop, scope, line, side, p=None, grade=None, match=N
     return d
 
 
-def _jsonl(path, n, offset, limit, slips_of):
-    """Stream a JSONL log; slips_of(rec) -> [(id, at, book, entry_type, member, used, legs)] of that record. Memory = one page."""
+def _jsonl(path, n, offset, limit, slips_of, dedupe=False):
+    """Stream a JSONL log; slips_of(rec) -> [(id, at, book, entry_type, member, used, legs)] of that record. Memory = one page.
+    dedupe (audit 2026-11-28, autobuild): a slip (id, platform, entry type) already streamed is skipped - a restart wrote it again.
+    The memory is bounded (SEEN_MAX most recent), the same window autobuild_log itself dedupes within, and the same on every page."""
     out, seen, more = [], 0, False
+    known = OrderedDict() if dedupe else None
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -66,6 +71,14 @@ def _jsonl(path, n, offset, limit, slips_of):
                 for s in slips_of(rec):
                     if len(s[6]) != n:
                         continue
+                    if known is not None:
+                        k = (s[0], s[2], s[3])
+                        if k in known:
+                            known.move_to_end(k)
+                            continue
+                        known[k] = 1
+                        if len(known) > SEEN_MAX:
+                            known.popitem(last=False)
                     if seen < offset:
                         seen += 1
                         continue
@@ -179,8 +192,39 @@ def _tracked(path, n, offset, limit):
         con.close()
 
 
-def _settle(slips, role):
-    """Each CS2 leg's result from the pick log (exact match slug; an hltv:<id> event id also tries hltv-<id>), and the slip's."""
+def _settle_other(slips, settlers):
+    """Audit 2026-11-28: a non-CS2 leg logged with its settle ref ({"key", "ref", "start"}, autobuild_log) is answered by that sport's
+    own reader (workspace_api._sources: the readers the tracked-slip settler uses - bounded per call). A reader that fails leaves the
+    leg pending (never lost); a leg logged before refs were kept says so (settle_note) and stays pending."""
+    by_sport = {}
+    for s in slips:
+        for l in s["legs"]:
+            if l["sport"] == "cs2" or "result" in l:
+                continue
+            ref = l.pop("_settle", None)
+            if not isinstance(ref, dict) or not ref.get("key") or not isinstance(ref.get("ref"), dict):
+                l["settle_note"] = "no settle ref logged"
+                continue
+            by_sport.setdefault(l["sport"], []).append((l, ref))
+    for sport, items in by_sport.items():
+        reader = (settlers or {}).get(sport)
+        if reader is None:
+            continue
+        rows = {ref["key"]: {"settle_key": ref["key"], "ref": ref["ref"], "start_utc": ref.get("start")} for _l, ref in items}
+        try:
+            got = reader(list(rows.values())) or {}
+        except Exception:                           # that sport's results stay pending on this page
+            continue
+        for l, ref in items:
+            a = got.get(ref["key"]) or {}
+            if a.get("result") in ("hit", "miss", "push", "void"):
+                l["result"], l["actual"] = a["result"], a.get("actual")
+
+
+def _settle(slips, role, settlers=None):
+    """Each CS2 leg's result from the pick log (exact match slug; an hltv:<id> event id also tries hltv-<id>), every other leg's from
+    its sport's reader when its settle ref was logged (_settle_other), and the slip's."""
+    _settle_other(slips, settlers)
     cs2 = [l for s in slips for l in s["legs"] if l["sport"] == "cs2" and "result" not in l]
     slugs = set()
     for l in cs2:
@@ -204,6 +248,7 @@ def _settle(slips, role):
     memo = {}
     for s in slips:
         for l in s["legs"]:
+            l.pop("_settle", None)
             l.setdefault("result", None)
             if l["sport"] == "cs2" and role:
                 k = ((l["nick"] or "").lower(), l.get("team") or "")
@@ -219,8 +264,9 @@ def _settle(slips, role):
     return slips
 
 
-def page(source, n=4, offset=0, limit=LIMIT_MAX, role=None, paths=None):
-    """One page of `source`'s n-pick slips, settled. paths: {"studio", "workspace", "recommended", "loaded", "batches", "autobuild"} (server.py)."""
+def page(source, n=4, offset=0, limit=LIMIT_MAX, role=None, paths=None, settlers=None):
+    """One page of `source`'s n-pick slips, settled. paths: {"studio", "workspace", "recommended", "loaded", "batches", "autobuild"} (server.py).
+    settlers: {sport: reader(rows) -> {settle_key: {result, actual}}} for non-CS2 legs (server.py passes workspace_api._sources())."""
     if source not in SOURCES:
         raise ValueError("source must be one of " + ", ".join(SOURCES))
     n, offset, limit = int(n), max(0, int(offset)), max(1, min(LIMIT_MAX, int(limit)))
@@ -236,7 +282,8 @@ def page(source, n=4, offset=0, limit=LIMIT_MAX, role=None, paths=None):
             [_leg(l.get("sport"), l.get("player"), l.get("team"), l.get("stat"), _PERIOD_SCOPE.get(l.get("period"), l.get("period")), l.get("line"),
                   l.get("side"), l.get("p"), l.get("grade"), l.get("match_slug") or l.get("event"),
                   {"event": l.get("event"), "start": l.get("start"), "line_type": l.get("line_type"), "rank_p": l.get("rank_p"), "row_id": l.get("row_id"),
-                   "book": l.get("book"), **({"awper_hs": True} if l.get("awper_hs") else {})}) for l in r.get("legs") or []])])
+                   "book": l.get("book"), **({"awper_hs": True} if l.get("awper_hs") else {}),
+                   **({"_settle": l["settle"]} if l.get("settle") else {})}) for l in r.get("legs") or []])], dedupe=True)
     elif source == "tracked":
         got, more = _tracked(p["workspace"], n, offset, limit)
     elif source == "recommended":
@@ -251,4 +298,4 @@ def page(source, n=4, offset=0, limit=LIMIT_MAX, role=None, paths=None):
                                                                        for i, s in enumerate(r.get("slips") or [])])
     slips = [{"source": source, "id": i, "at": at, "book": bk, "entry_type": et, "member": m, "used": used, "legs": legs}
              for i, at, bk, et, m, used, legs in got]
-    return {"source": source, "n": n, "offset": offset, "limit": limit, "slips": _settle(slips, role), "next": offset + len(slips) if more else None}
+    return {"source": source, "n": n, "offset": offset, "limit": limit, "slips": _settle(slips, role, settlers), "next": offset + len(slips) if more else None}
