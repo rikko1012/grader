@@ -103,41 +103,62 @@ def test_fill_skips_games_that_have_not_settled_and_stops_at_its_budget():
     con.close()
 
 
-def test_fill_excludes_a_closing_with_one_side_offered():
-    """An Underdog row stored 'balanced' (before the S1/S2 fix) with only the Over offered at the close is never a usual line."""
-    con = store.connect()
-    evs = _seed_prior(con, n=2, lines=(20.5, 21.5), platform="underdog", variant="balanced", oid_pre="ud")
-    eid, st = evs[1]
-    store.put(con, h.offer(oid="ud:1", platform="underdog", variant="balanced", line=21.5, event_id=eid,
-                           observed_at=_t(st, -1), sides=(SideQuote("over", True), SideQuote("under", False))))
+def _ud_event(con, i, revs):
+    """One past Underdog game whose offer ud:x<i> has these revisions: [(line, hours before start, over offered, under offered)]."""
+    st = _t("2026-11-01T23:00:00Z", 48 * i)
+    eid = f"nba:espn:8{i}"
+    store.put(con, h.event(eid=eid, start=st, status="final", observed_at=_t(st, -30), known_at=_t(st, -30)))
+    for ln, hb, ov, un in revs:
+        store.put(con, h.offer(oid=f"ud:x{i}", platform="underdog", variant="balanced", line=ln, event_id=eid,
+                               observed_at=_t(st, -hb), sides=(SideQuote("over", ov), SideQuote("under", un))))
     con.commit()
+    return eid
+
+
+def test_fill_underdog_one_sided_at_every_revision_of_the_closing_line_is_never_a_usual_line():
+    """An Underdog row stored 'balanced' (before the S1/S2 fix) that offered one side at every revision at its closing line is
+    excluded; one whose side was suspended at the lock after offering both at that line is kept."""
+    con = store.connect()
+    one = _ud_event(con, 0, [(20.5, 10, True, True), (21.5, 5, True, False), (21.5, 2, True, False)])
+    lock = _ud_event(con, 1, [(21.5, 10, True, True), (21.5, 1, False, False)])
     assert lvu.fill("nba", now=NOW, scon=con)["closings"] == 1
     lcon = lvu.connect()
-    assert [r[0] for r in lcon.execute("SELECT event_id FROM closings")] == [evs[0][0]]
+    assert [(r[0], r[1]) for r in lcon.execute("SELECT event_id, line FROM closings")] == [(lock, 21.5)]
     lcon.close()
+    assert one
     con.close()
 
 
-def test_fill_skips_an_event_that_stalls_every_pass_after_max_tries(monkeypatch):
-    """One slow event never stalls the older ones: after MAX_TRIES passes in which it was the first event and still did not
-    finish, it is marked done (skipped = 1, counted) and the next pass reads the events behind it."""
-    con = store.connect()
-    evs = _seed_prior(con)                                   # newest first in the fill order: nba:espn:93
-    slow = max(evs, key=lambda x: x[1])[0]
+def _slow(monkeypatch, slow_eid, sleep_s):
+    import time as _time
     real = lvu._fill_event
 
     def fill_event(scon, lcon, league, eid, start, now, deadline):
-        return None if eid == slow else real(scon, lcon, league, eid, start, now, deadline)
+        if eid == slow_eid:
+            _time.sleep(sleep_s)
+            return None                                          # the deadline stopped it inside its own reads
+        return real(scon, lcon, league, eid, start, now, deadline)
     monkeypatch.setattr(lvu, "_fill_event", fill_event)
+
+
+def test_fill_skips_an_event_that_stalls_every_pass_after_max_tries(monkeypatch):
+    """One slow event never stalls the older ones: after MAX_TRIES passes in which it was the first event and used most of
+    its slice without finishing, it is marked done (skipped = 1, counted) and the next pass reads the events behind it."""
+    monkeypatch.setattr(lvu, "MIN_TRY_S", 0.05)
+    con = store.connect()
+    evs = _seed_prior(con)
+    slow = max(evs, key=lambda x: x[1])[0]                       # newest first in the fill order
+    _slow(monkeypatch, slow, 0.12)
     for i in range(lvu.MAX_TRIES - 1):
-        r = lvu.fill("nba", now=NOW, scon=con)
+        r = lvu.fill("nba", now=NOW, scon=con, budget_s=0.2)
         assert r["stopped"] and r["events"] == 0 and r["skipped"] == 0
-    r = lvu.fill("nba", now=NOW, scon=con)
+    r = lvu.fill("nba", now=NOW, scon=con, budget_s=0.2)
     assert r["skipped"] == 1 and r["events"] == 0
     r = lvu.fill("nba", now=NOW, scon=con)
     assert r["events"] == 3 and r["closings"] == 3 and not r["stopped"]
     lcon = lvu.connect()
     assert lcon.execute("SELECT skipped FROM closings_done WHERE event_id = ?", (slow,)).fetchone()[0] == 1
+    assert lcon.execute("SELECT COUNT(*) FROM closings_tries").fetchone()[0] == lvu.MAX_TRIES
     with pytest.raises(Exception):
         lcon.execute("DELETE FROM closings_tries")
     lcon.close()
@@ -145,17 +166,30 @@ def test_fill_skips_an_event_that_stalls_every_pass_after_max_tries(monkeypatch)
     con.close()
 
 
+def test_fill_a_quick_stop_or_a_tiny_budget_is_never_an_attempt(monkeypatch):
+    """A first event stopped before it used TRY_SHARE of the slice (the listing or the clock took it), or any stop under a
+    slice shorter than MIN_TRY_S (a manual --budget 1), never counts: a healthy event is never skipped."""
+    con = store.connect()
+    evs = _seed_prior(con)
+    first = max(evs, key=lambda x: x[1])[0]
+    _slow(monkeypatch, first, 0.0)
+    for _ in range(lvu.MAX_TRIES + 1):
+        assert lvu.fill("nba", now=NOW, scon=con, budget_s=1)["skipped"] == 0           # under MIN_TRY_S
+        assert lvu.fill("nba", now=NOW, scon=con, budget_s=60)["skipped"] == 0          # stopped at once: not its own time
+    lcon = lvu.connect()
+    assert lcon.execute("SELECT COUNT(*) FROM closings_tries").fetchone()[0] == 0
+    lcon.close()
+    con.close()
+
+
 def test_fill_a_later_event_cut_by_the_deadline_is_not_an_attempt(monkeypatch):
     """Only the pass's FIRST event counts an attempt: an event reached after others used the slice is never skipped."""
+    monkeypatch.setattr(lvu, "MIN_TRY_S", 0.0)
     con = store.connect()
     evs = _seed_prior(con)
     order = sorted(evs, key=lambda x: x[1], reverse=True)
-    real = lvu._fill_event
-
-    def fill_event(scon, lcon, league, eid, start, now, deadline):
-        return None if eid == order[1][0] else real(scon, lcon, league, eid, start, now, deadline)
-    monkeypatch.setattr(lvu, "_fill_event", fill_event)
-    r = lvu.fill("nba", now=NOW, scon=con)
+    _slow(monkeypatch, order[1][0], 0.12)
+    r = lvu.fill("nba", now=NOW, scon=con, budget_s=0.2)
     assert r["events"] == 1 and r["stopped"]
     lcon = lvu.connect()
     assert lcon.execute("SELECT COUNT(*) FROM closings_tries").fetchone()[0] == 0
@@ -383,6 +417,16 @@ def test_facts_only_for_his_next_game():
     assert got["nba:espn:later"]["dir"] == "above" and got["nba:espn:later"]["reasons"] == []
 
 
+def test_a_team_change_alone_never_explains_a_move():
+    """team_changed is not emitted: a trade has no direction of its own here, so it never marks a move explained."""
+    p = _pass()
+    games = _games([24] * 8, [21] * 8)
+    for g in games[3:7]:
+        g["team"] = {"team_id": h.BOS}                                  # the games behind the usual line were for another team
+    b = p.player(KAT, games)[0]["b"]
+    assert b["dir"] == "above" and b["reasons"] == [] and b["explained"] is False
+
+
 # --------------------------------------------------------------------------------------------------------- side store
 def test_side_store_inserts_on_change_only():
     ev = {"nba:espn:tonight": ("rid", h.event(eid="nba:espn:tonight", start=TONIGHT), {})}
@@ -592,3 +636,22 @@ def test_closings_slice_is_bounded_with_and_without_a_job_budget(monkeypatch):
         worker._line_closings(leagues, None, {}, budget)
         assert got and all(b == want for _, b in got), (budget, leagues, got)
     assert worker.CLOSINGS_MANUAL_S <= worker.CLOSINGS_BUDGET_S
+
+
+def test_board_pass_side_rows_carry_the_quote_forecast_and_its_lean(world):
+    """load(markets_rows, forecasts) -> player() -> finish(): the stored side row of a line carries the forecast attached to
+    that quote at this pass, its model version and its board lean (results_public.lean_side); a quote with none, NULLs."""
+    ev = h.event(eid="nba:espn:tonight", start=TONIGHT)
+    rows = {"k": {"event_id": "nba:espn:tonight", "player_id": KAT, "stat": "points", "scope": "full_game", "quotes": [
+        {"platform": "prizepicks", "variant": "standard", "line": 26.5, "forecast_id": "fc-pp"},
+        {"platform": "underdog", "variant": "balanced", "line": 20.5, "forecast_id": None}]}}
+    fcs = {"fc-pp": {"p_over": 0.41, "p_under": 0.59, "projection_mean": 24.0, "line": 26.5, "model_version": "sm-1"}}
+    p = lvu.BoardPass("nba", NOW, {"nba:espn:tonight": ("rid", ev, {})}, {}, {KAT: h.NY}, {h.NY: {KAT}}, {}, {}, {},
+                      lambda x: x).load(rows, fcs)
+    assert [e["p"] for e in p.player(KAT, [])] == ["prizepicks"]              # moved lines only in the player file
+    assert p.finish()["side_rows"] == 2
+    lc = lvu.connect()
+    got = {r["platform"]: (r["forecast_id"], r["model_version"], r["model_side"], r["dir"])
+           for r in lc.execute("SELECT platform, forecast_id, model_version, model_side, dir FROM side")}
+    lc.close()
+    assert got == {"prizepicks": ("fc-pp", "sm-1", "under", "above"), "underdog": (None, None, None, None)}

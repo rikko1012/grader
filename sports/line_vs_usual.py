@@ -14,13 +14,16 @@ Three parts, all in the WORKER (members only read the prebuilt player file):
    game's REAL start (canonical event record, a delayed game carries its new start), by the settled-pick note's rule
    (sports/line_moves.of_rows: nothing when the first revision came after the start, when more revisions exist than were
    read, or when a different line shows after the start). Only pick'em boards (PrizePicks / Underdog), only standard lines
-   (stored variant standard / balanced - never goblin / demon / alternate / one-sided / Kalshi rungs / promotional - AND both
-   the Over and the Under offered on the closing revision: Underdog rows stored before the S1/S2 fix of 2026-11-06 read
-   'balanced' even when one side was listed, so a closing with one side offered is never a usual line; a side suspended at
-   the close drops that closing too - conservative, it can only remove a closing). An event is read once it started
+   (stored variant standard / balanced - never goblin / demon / alternate / one-sided / Kalshi rungs / promotional; PrizePicks
+   one-sided lines read one_sided through capabilities.variant_of). Underdog rows stored before the S1/S2 fix of 2026-11-06
+   read 'balanced' even when one side was listed, so an Underdog closing counts only when its closing revision, or an earlier
+   pre-start non-late revision at the same line, offered both the Over and the Under (a side suspended at the lock keeps
+   the closing; a line one-sided at every revision at that line is never a usual line). An event is read once it started
    SETTLE_H ago (its post-start revisions are in) and marked done in `closings_done`; a pass stops at its time budget and
    the next one resumes (rows are INSERT OR IGNORE). An event that the deadline stops while it was the FIRST event of its
-   pass (it had the whole slice) records an attempt in `closings_tries`; after MAX_TRIES such attempts it is marked done
+   pass AND had spent at least TRY_SHARE of a slice of at least MIN_TRY_S seconds on its own reads (a pass cut short by
+   the event listing or a tiny manual --budget never counts) records an attempt in `closings_tries`; after MAX_TRIES such
+   attempts it is marked done
    with skipped = 1 (counted as "skipped" in the pass summary and the admin route), so one slow event never stalls the
    older ones behind it. The same pass walks back LOOKBACK_D days, newest first, so the first passes are the bounded
    one-time backfill (archived offers read through records_all and the archive's bounded LRU, exactly as line_moves
@@ -44,7 +47,7 @@ Three parts, all in the WORKER (members only read the prebuilt player file):
      pace_up/pace_down game total tonight vs the median total of those games (ESPN pickcenter as of each start)
      favourite_more /  the team's moneyline win chance tonight vs the median in those games (same rows)
      underdog_more
-     team_changed      tonight's team differs from the team in at least half of those games
+     team_changed      NOT emitted (no data-derived direction: copying the move's direction would explain every trade)
      slate_repriced    the platform moved most other lines on this game the same way (line_usual.slate_shift)
    Box-score facts (form / minutes / usage / returning / rest / team) read only snapshots.player_games rows - final stat
    observations known at or before the build (obs.final, known_at <= now) of games that started before the build - and
@@ -97,6 +100,7 @@ PASS_BUDGET_S = 150.0
 EVENTS_PER_PASS = 60
 PROGRESS_OPS = 20000                            # SQLite VM steps between deadline checks
 MAX_TRIES = 3                                   # passes an event may stop as its pass's first event before it is skipped
+MIN_TRY_S, TRY_SHARE = 10.0, 0.5                # an attempt = the event alone used >= half of a slice of >= 10 s
 PRIOR_READ = 40                                 # closings read per key (newest first) - usual() keeps the last 10
 SIDE_MAX_ROWS = 2_000_000                       # the side store stops growing here (admin shows it)
 # member pages never show unsure wording: the esports card_grade_inputs.HEDGE word for word (parity test)
@@ -239,6 +243,27 @@ def two_sided(d):
     return {"over", "under"} <= on
 
 
+def _two_sided_before(scon, rows, c, start):
+    """An Underdog closing whose own revision does not offer both sides (a side suspended at the lock, or a one-sided line
+    stored 'balanced' before the S1/S2 fix) still counts when an earlier pre-start, non-late revision AT THE SAME LINE
+    offered both. Bounded: at most the revisions already read for this identity (line_moves.REVS_MAX)."""
+    st = line_moves._ts(start)
+    for r in reversed(rows):
+        if r["rid"] == c["rid"] or r["late"] or r["line"] != c["line"]:
+            continue
+        t = line_moves._ts(r["known_at"])
+        if t is None or t > st:
+            continue
+        pr = scon.execute("SELECT payload FROM records_all WHERE rid = ?", (r["rid"],)).fetchone()
+        try:
+            d = store._unpack(pr[0]) if pr else None
+        except (ValueError, TypeError, OSError):
+            d = None
+        if isinstance(d, dict) and two_sided(d):
+            return True
+    return False
+
+
 def _fill_event(scon, lcon, league, eid, start, now, deadline):
     """-> (identities, closings written) or None when the deadline stopped it (not marked done: resumed next pass)."""
     idents = scon.execute(
@@ -265,8 +290,8 @@ def _fill_event(scon, lcon, league, eid, start, now, deadline):
             continue
         if capabilities.variant_of(d) not in STD_VARIANTS or d.get("event_id") != eid:
             continue                                    # goblin / demon / alternate / one-sided: never a usual line
-        if not two_sided(d):
-            continue                                    # one side offered at the close (an old 'balanced' Underdog row)
+        if src == "underdog" and not two_sided(d) and not _two_sided_before(scon, rows, c, start):
+            continue                                    # one side offered at the close (an old 'balanced' one-sided row)
         cur = lcon.execute(
             "INSERT OR IGNORE INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, line, "
             "known_at, revision, filled_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -295,6 +320,7 @@ def fill(league, now=None, budget_s=PASS_BUDGET_S, max_events=EVENTS_PER_PASS, s
         todo = _events_to_fill(scon, league, now, done)
         out["pending"] = len(todo)
         for i, (eid, start) in enumerate(todo[:max_events]):
+            t_ev = time.time()
             try:
                 res = _fill_event(scon, lcon, league, eid, start, now, deadline)
             except sqlite3.OperationalError as ex:
@@ -303,7 +329,8 @@ def fill(league, now=None, budget_s=PASS_BUDGET_S, max_events=EVENTS_PER_PASS, s
                 res = None                              # stopped at the deadline: this event resumes next pass
             if res is None:
                 out["stopped"] = True
-                if i == 0 and budget_s > 0:             # it had the whole slice and still did not finish: one attempt
+                # one attempt only when this event itself used a real share of a real slice and still did not finish
+                if i == 0 and budget_s >= MIN_TRY_S and time.time() - t_ev >= TRY_SHARE * budget_s:
                     lcon.execute("INSERT INTO closings_tries (league, event_id, at) VALUES (?,?,?)", (league, eid, now))
                     tries = lcon.execute("SELECT COUNT(*) FROM closings_tries WHERE league = ? AND event_id = ?",
                                          (league, eid)).fetchone()[0]
@@ -729,15 +756,9 @@ class BoardPass:
                                        f"were the second night of a back-to-back", "schedule", played[0]["start_utc"],
                         points="up")
 
-        # team_changed
-        if tid:
-            ts = [g["team"]["team_id"] for g in played if g["event_id"] in evset and g.get("team")]
-            other = [t for t in ts if t != tid]
-            if len(ts) >= MIN_GAMES and len(other) >= TEAM_SHARE * len(ts):
-                old = max(set(other), key=other.count)
-                ab = lambda t: (self.teams.get(t).abbr if self.teams.get(t) else _espn(t))     # noqa: E731
-                add("team_changed", f"Plays for {ab(tid)} now; {len(other)} of the {len(ts)} games behind the usual line "
-                                    f"were for {ab(old)}", "rosters", None, points="up" if direction == "above" else "down")
+        # team_changed: NOT emitted. A team change has no direction of its own in the data here; giving it the direction the
+        # line moved would make it explain every move of a traded player (an invented reason, the LoL review's blocking
+        # finding). It comes back only with a data-derived direction and its own dated as_of.
 
         # pace / favourite (ESPN pickcenter as of each start)
         if self.gs is not None and tid:
