@@ -46,6 +46,10 @@ def _eligible(offer, sport, now):
         return False
 
 
+# sports/expansion_stats.UNSETTLED (this process never imports sports modules; a test pins the two equal): component models
+# with no stored result to settle from - Goalie Fantasy Score, Tennis Fantasy Score, first-half goals.
+UNSETTLED_COMPONENTS = frozenset({'fantasy_goalie', 'fantasy_tennis', 'first_half_goals'})
+
 PUBLICATION_FRESH_S = 86400      # a forecasts.json publication older than this is not read (the publisher stopped)
 
 
@@ -155,7 +159,10 @@ def _record(o, research, forecast=None):
         # owner 2026-11-26: a line with a saved forecast can go on a slip (recheck, track and settle: check_leg / settle below);
         # research_only stays for the history notes the card shows. Not a line whose book total may include extra time: its review
         # can fall back to the 90-minute value (expansion_forecasts settle_scopes), which is not what the app settles.
-        record['slip_ok'] = f.get('settlement_scope') != 'regulation_plus_extra_time'
+        # audit_1128 expsettle: nor a stat whose review can never be written (sports/expansion_stats.UNSETTLED): its leg
+        # would pend for ever and hold the whole slip open.
+        record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
+                             f.get('component_model') not in UNSETTLED_COMPONENTS)
     return record
 
 
@@ -333,7 +340,9 @@ def check_leg(srv, leg, sport, now):
     if not f or sc.get('read_rev') in (None, 'history-only') or now_p is None:
         problems.append(_pr(2, 'no_forecast', 'No saved forecast for this line, so it cannot be tracked.'))
     elif not r.get('slip_ok'):
-        problems.append(_pr(1, 'not_gradable', 'Extra time may count on this line, so Grader cannot settle it like the app.'))
+        problems.append(_pr(1, 'not_gradable', 'Grader does not settle this stat on slips.'
+                            if f.get('component_model') in UNSETTLED_COMPONENTS else
+                            'Extra time may count on this line, so Grader cannot settle it like the app.'))
     else:
         shown_p = leg.get('shown_p')
         if leg.get('read_rev') != sc['read_rev'] or shown_p is None or abs(shown_p - now_p) > DISPLAY_MAX_GAP:

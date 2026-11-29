@@ -659,9 +659,40 @@ def actual(forecast, by_key):
     return None, []
 
 
+# audit_1128 expsettle: the component models settlement can review from an event's stored rows. The rest have no stored
+# result that matches the book's rule: no first-half box score (first_half_goals); the goalie score needs the start, the
+# goals conceded while on the pitch and the clean-sheet rule (fantasy_goalie); the tennis score's PrizePicks formula is
+# not read from PrizePicks itself (fantasy_tennis). Their forecasts never get a review, so workspace_expansion keeps
+# them off slips (UNSETTLED_COMPONENTS there must equal UNSETTLED here - pinned by a test).
+SETTLED = frozenset({'goals_assists', 'cards', 'shots_assisted', 'fantasy_outfield', 'set2_games'})
+UNSETTLED = frozenset(set(MODELS) | set(SCOPED.values())) - SETTLED
+
+
+def _set2_actual(forecast, by_key):
+    """2nd-set total games: both players' stored set-2 games won in this event (one value per player, every row final,
+    played and agreeing). Not exactly two players with set-2 rows (set 2 not played, a source gap) -> no answer."""
+    players = {}
+    for (player, stat, scope), cands in by_key.items():
+        if stat == 'games_won' and scope == 'set2':
+            players[player] = cands
+    if forecast['identity']['player_id'] not in players or len(players) != 2:
+        return None, []
+    total, used = 0.0, []
+    for cands in players.values():
+        values = {o.value for _, o in cands}
+        if not (all(o.final and o.participation == 'played' and o.value is not None and math.isfinite(o.value)
+                    for _, o in cands) and len(values) == 1):
+            return None, [c for cs in players.values() for c in cs]
+        total += next(iter(values))
+        used += cands
+    return round(total, 4), used
+
+
 def _actual_at(forecast, by_key, scope):
     model = forecast.get('component_model')
-    if model not in ('goals_assists', 'cards', 'shots_assisted', 'fantasy_outfield'):
+    if model == 'set2_games':
+        return _set2_actual(forecast, by_key)
+    if model not in SETTLED:
         return None, []
     _, _, parts = MODELS[model]
     pid = forecast['identity']['player_id']

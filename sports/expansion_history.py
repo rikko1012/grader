@@ -612,8 +612,34 @@ def summary_due(match, recent, now):
         if checked and match.get('status') == 'final' and (
                 not match.get('start') or (now - parse_utc(match['start'])).total_seconds() > 48 * 3600):
             return False
+    if checked and match.get('status') == 'final' and _read_before_final(match, now) and summary_final_reread_on():
+        return True
     return (not checked or (now - parse_utc(checked)).total_seconds() >=
             (86400 if match.get('status') == 'final' else 21600))
+
+
+# audit_1128 expsettle (late results): every catalog fixture is summary-due, so a match is often read before or during play
+# (no stats yet: parse_summary rejects it) and its final then waited for the 6 h / 24 h re-read interval - results reached
+# history and settlement ~22 h after kickoff (p50 of 6,336 reviews). A final whose stored summary was read while the match
+# was not final is due again at once (the 30-minute attempt guard still applies). Kill switch: SOCCER_SUMMARY_FINAL_REREAD=0.
+EARLY_READ_S = 3 * 3600          # legacy catalog rows (no summary_status): read less than this after kickoff = before final
+EARLY_LEGACY_DAYS = 3            # ... and only fixtures of the last 3 days (no re-read burst of old finals on deploy)
+
+
+def summary_final_reread_on():
+    return os.environ.get('SOCCER_SUMMARY_FINAL_REREAD', '1') != '0'
+
+
+def _read_before_final(match, now):
+    status = match.get('summary_status')
+    if status is not None:
+        return status != 'final'
+    try:
+        start, checked = parse_utc(match['start']), parse_utc(match['summary_checked_at'])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return ((checked - start).total_seconds() < EARLY_READ_S and
+            (now - start).total_seconds() < EARLY_LEGACY_DAYS * 86400)
 
 
 def summary_queue(pending, offered_teams, base_slots=6, new_slots=2, deficit_slots=0):
@@ -981,6 +1007,7 @@ def collect(sport, max_requests=16, max_seconds=150):
                         records.records.extend(parse_context(summary,match,now_utc()).records)
                         if persist(records, actual):    # declined at the budget: still unchecked, read again later
                             match['summary_checked_at'] = now_utc()
+                            match['summary_status'] = match.get('status')   # read before final -> re-read at final
                     except (net.HttpError, ValueError, OSError) as e:
                         match['summary_attempt_at'] = now_utc()
                         counts['errors'].append(type(e).__name__)
@@ -1311,6 +1338,14 @@ FM_ZERO_STATS = frozenset({'crosses', 'attempted_dribbles'})
 
 def fm_zero_fill_on():
     return os.environ.get('SOCCER_FM_ZERO_FILL', '0') == '1'
+
+
+def fm_zero_settle_on():
+    """audit_1128 expsettle: settlement (expansion_forecasts.settle) reads an omitted FotMob crosses / dribbles field as the 0
+    the platform settles, independently of the history fill above (which moves projections and stays behind
+    SOCCER_FM_ZERO_FILL). Without it only non-zero results were reviewed: an Under that won at 0 never reached the record or
+    a slip. Settlement only - no projection, chance, side, letter or stake reads it. Rollback: SOCCER_FM_ZERO_SETTLE=0."""
+    return fm_zero_fill_on() or os.environ.get('SOCCER_FM_ZERO_SETTLE', '1') != '0'
 
 
 def zero_fill(games, minutes, limit=20):

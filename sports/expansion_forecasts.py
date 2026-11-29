@@ -18,7 +18,7 @@ from . import expansion_board as boards, expansion_research as research, expansi
 from . import expansion_thin_tennis as thin_tennis
 from .contracts import now_utc, parse_utc
 from .expansion import COMPETITIONS, isolated_database
-from .expansion_history import atomic_json, FM_ZERO_STATS, fm_zero_fill_on
+from .expansion_history import atomic_json, FM_ZERO_STATS, fm_zero_fill_on, fm_zero_settle_on
 
 VERSION = 'expansion-count-predictive-v1.1'
 MIN_GAMES = 5
@@ -787,6 +787,70 @@ def attach(sport, data):
         return data
 
 
+def _did_not_play(f, by_key):
+    """audit_1128 expsettle (DNP): the event's did-not-play marker rows for this forecast's player (expansion_soccer
+    APPEARANCE_STAT: an unused substitute of a confirmed match-day squad), only when every one is final and says did not
+    play and NO stored row of the event says the player played (any stat, any source). [] = no fact: the leg stays pending."""
+    from .expansion_soccer import APPEARANCE_STAT
+    pid = f['identity']['player_id']
+    marks, played = [], False
+    for (player, stat, _scope), rows in by_key.items():
+        if player != pid:
+            continue
+        if stat == APPEARANCE_STAT:
+            marks += rows
+        elif any(o.participation != 'did_not_play' for _, o in rows):
+            played = True
+    if played or not marks or not all(o.final and o.participation == 'did_not_play' for _, o in marks):
+        return []
+    return marks
+
+
+# audit_1128 expsettle (rotation): settle() used to take the 50 least-recently-checked started events with no end state, so
+# an event checked at kickoff (no result yet) waited a full rotation of every past event (growing ~35 events / day) for its
+# first real check. Now: an event not yet checked RESULT_LAG_S after its start goes first; an event with a review that was
+# already checked once CORRECTION_DAYS after its start is retired (provider corrections land well inside that window). An
+# event with no review at all keeps its place in the rotation (a late backfill can still settle it). Kill switch: SOCCER_TENNIS_SETTLE_ROTATION=0 (the old order, byte-identical).
+RESULT_LAG_S = 3 * 3600
+CORRECTION_DAYS = 7
+SETTLE_EVENTS = 50
+
+
+def settle_rotation_on():
+    import os
+    return os.environ.get('SOCCER_TENNIS_SETTLE_ROTATION', '1') != '0'
+
+
+def _settle_queue(c, now):
+    if not settle_rotation_on():
+        return c.execute('''SELECT f.competition,f.event_id FROM forecasts f
+            LEFT JOIN checked k ON k.event_key=f.competition||'|'||f.event_id
+            WHERE f.start<? GROUP BY f.competition,f.event_id ORDER BY COALESCE(k.at,''),f.start LIMIT 50''',(now,)).fetchall()
+    t_now = parse_utc(now)
+    reviewed = {r[0] for r in c.execute('''SELECT DISTINCT f.competition||'|'||f.event_id FROM reviews v
+            JOIN forecasts f ON f.id=v.forecast_id''')}
+    due = []
+    for r in c.execute('''SELECT f.competition,f.event_id,MIN(f.start) AS start,k.at AS at FROM forecasts f
+            LEFT JOIN checked k ON k.event_key=f.competition||'|'||f.event_id
+            WHERE f.start<? GROUP BY f.competition,f.event_id''',(now,)):
+        try:
+            start = parse_utc(r['start'])
+            at = parse_utc(r['at']) if r['at'] else None
+        except (TypeError, ValueError):
+            start, at = None, None
+        if start is None:
+            due.append((1, r['at'] or '', r['start'] or '', r))
+            continue
+        age = (t_now - start).total_seconds()
+        lag = None if at is None else (at - start).total_seconds()
+        if lag is not None and lag >= CORRECTION_DAYS * 86400 and r['competition'] + '|' + r['event_id'] in reviewed:
+            continue                     # retired: reviewed, and checked once after its correction window
+        first = lag is None or (lag < RESULT_LAG_S <= age)    # never checked / last checked before results could exist
+        due.append((0 if first else 1, r['at'] or '', r['start'], r))
+    due.sort(key=lambda x: x[:3])
+    return [x[3] for x in due[:SETTLE_EVENTS]]
+
+
 def settle(sport, now=None, budget_s=3):
     """Append model outcome reviews, including corrections; never mutate a pick.
 
@@ -798,9 +862,7 @@ def settle(sport, now=None, budget_s=3):
     added = 0
     with closing(connect(sport)) as c:
         c.execute('CREATE TABLE IF NOT EXISTS checked(event_key TEXT PRIMARY KEY, at TEXT)')
-        rows = c.execute('''SELECT f.competition,f.event_id FROM forecasts f
-            LEFT JOIN checked k ON k.event_key=f.competition||'|'||f.event_id
-            WHERE f.start<? GROUP BY f.competition,f.event_id ORDER BY COALESCE(k.at,''),f.start LIMIT 50''',(now,)).fetchall()
+        rows = _settle_queue(c, now)
         for event in rows:
             if time.monotonic() >= deadline:
                 break
@@ -838,7 +900,9 @@ def settle(sport, now=None, budget_s=3):
                 if f.get('component_model'):
                     actual, candidates = stats.actual(f, by_key)
                     if not candidates:
-                        continue
+                        candidates = _did_not_play(f, by_key)
+                        if not candidates:
+                            continue
                 else:
                     candidates = []
                     for result_scope in f.get('settle_scopes') or [f['history_scope']]:
@@ -847,15 +911,18 @@ def settle(sport, now=None, budget_s=3):
                             break
                     zero = False
                     if (not candidates and f['stat'] in FM_ZERO_STATS and f['history_scope'] == 'regulation'
-                            and fm_zero_fill_on()):
+                            and fm_zero_settle_on()):
                         # fm-zero-1: FotMob reported the player's match (minutes row) and omitted the stat = 0, as the
                         # platform settles it. No FotMob minutes row yet -> no review (wait, never a guessed 0).
                         candidates = [(r, o) for r, o in by_key.get((f['identity']['player_id'], 'minutes', 'regulation'), [])
                                       if o.source == 'fotmob']
                         zero = bool(candidates)
                     if not candidates:
-                        continue
-                    if zero:
+                        candidates = _did_not_play(f, by_key)
+                        if not candidates:
+                            continue
+                        actual = None
+                    elif zero:
                         valid = all(o.final and o.participation == 'played' and o.value is not None and 0 < o.value <= 90
                                     for _, o in candidates)
                         actual = 0.0 if valid else None

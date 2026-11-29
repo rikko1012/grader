@@ -11,6 +11,7 @@ from .expansion import COMPETITIONS, Feed, _number
 STATS = {'totalShots':'shots', 'shotsOnTarget':'shots_on_target', 'totalGoals':'goals',
          'goalAssists':'assists', 'saves':'saves', 'foulsCommitted':'fouls',
          'foulsSuffered':'fouls_suffered', 'yellowCards':'yellow_cards', 'redCards':'red_cards'}
+APPEARANCE_STAT = 'appearance'      # did-not-play marker rows only (value 0, participation did_not_play); see parse_summary
 
 
 def parse_context(body, match, observed_at):
@@ -93,12 +94,25 @@ def parse_summary(body, competition, source_event_id, observed_at):
         if str((roster.get('team') or {}).get('id')) not in teams:
             out.rejected.append('roster team is not in match')
             continue
-        for row in roster.get('roster') or []:
+        rows=roster.get('roster') or []
+        # audit_1128 expsettle (DNP): a match-day squad with its real lineup (exactly 11 explicit starters) lists its unused
+        # substitutes as appearances 0, starter False, subbedIn False (verified on ESPN eng.1 401879234: 11 starters /
+        # 5 used subs / 4 unused per team). Only that explicit record is a did-not-play fact; a player missing from the
+        # squad is never one. Stored under its own stat key (APPEARANCE_STAT), never on a real stat, so no history or
+        # projection reader sees it; settlement uses it to void the pick the apps void.
+        lineup=sum(1 for r in rows if r.get('starter') is True)==11
+        for row in rows:
             athlete=row.get('athlete') or {}
             pid=athlete.get('id')
             if not pid or pid in seen:
                 continue
             values={s.get('name'):_number(s.get('value')) for s in row.get('stats') or []}
+            if (lineup and values.get('appearances')==0 and row.get('starter') is False and row.get('subbedIn') is False
+                    and 'appearances' in values):
+                seen.add(pid)
+                out.records.append(StatObservation(eid,'soccer',f'soccer:player:espn:{pid}','player',scope,overtime,
+                    APPEARANCE_STAT,'count',0.0,'did_not_play','espn',str(source_event_id),True,observed_at,observed_at))
+                continue
             if values.get('appearances')!=1:
                 continue
             seen.add(pid)
