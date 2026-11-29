@@ -372,9 +372,37 @@ export function panels(X) {
     const up = f.direction === 'up', a = Math.abs(f.effect);
     return `<span class="${up ? 'h-gi-up' : 'h-gi-dn'}"><span aria-hidden="true">${up ? '▲' : '▼'}</span> ${up ? '+' : '−'}${f.effect_unit === 'stat' ? a.toFixed(2) : a.toFixed(1) + '%'} <span class="h-gi-word">${up ? 'up' : 'down'}</span></span>`;
   }
+  /* lu-1 "Line vs usual" (owner 2026-11-29: "if a line is higher than usual there must be a reason"): the server's member-safe item
+   * (card_grade_inputs.line_vs_usual) on grade_inputs, else the doc's own block (line_usual.block + headline). Shown only for a moved
+   * line whose numbers are THIS row's line (an extra book's doc never borrows the board line's usual); every reason is weight 0;
+   * a hedge word drops the headline (no item) or that reason. No reason on file = the gap alone, never a made-up reason. */
+  const LVU_HEDGE = /\b(unconfirmed|may|likely|pending|unknown|questionable|doubtful|probable|day[-_ ]to[-_ ]day|uncertain|not validated|no bet|not available|yet)\b/i;
+  const LVU_DOWN = ['format_shorter', 'underdog_more', 'opponent_stronger', 'form_down', 'pace_down'];
+  const LVU_UP = ['teammate_out', 'player_returning', 'role_up', 'minutes_up', 'usage_up', 'format_longer', 'favourite_more', 'opponent_weaker', 'opponent_standin', 'form_up', 'pace_up'];
+  const okStr = s => typeof s === 'string' && s.trim() !== '' && !LVU_HEDGE.test(s);
+  function lvuOf(r, doc) {
+    const b = doc?.grade_inputs?.line_vs_usual || doc?.line_vs_usual, line = Number(r?.offer?.line);
+    if (!b || typeof b !== 'object' || (b.dir !== 'above' && b.dir !== 'below')) return null;
+    if (!num(b.line) || !num(b.usual) || !num(b.gap) || !num(b.n) || b.n < 3 || !Number.isFinite(line) || Math.abs(b.line - line) > 1e-9) return null;
+    if (b.platform && r.offer?.platform && b.platform !== r.offer.platform) return null;
+    const head = typeof b.headline === 'string' && b.headline.trim() ? b.headline.trim()
+      : `Line ${+b.line} is ${Math.abs(b.gap)} ${b.dir} his usual ${+b.usual} (avg closing line, last ${b.n})`;
+    if (!okStr(head)) return null;
+    const wrong = b.dir === 'above' ? LVU_DOWN : LVU_UP, seen = new Set();
+    const reasons = (Array.isArray(b.reasons) ? b.reasons : []).filter(x => x && okStr(x.text) && x.code && !wrong.includes(x.code) && !seen.has(x.code) && seen.add(x.code)).slice(0, 4)
+      .map(x => ({text: x.text.trim(), source: okStr(x.source) ? x.source.trim() : '', as_of: /^\d{4}-\d\d-\d\d/.test(String(x.as_of || '')) ? String(x.as_of).slice(0, 10) : ''}));
+    return {headline: head, dir: b.dir, basis: okStr(b.basis) ? b.basis.trim() : '', reasons};
+  }
+  function lvuTable(v, own) {     /* own: the panel's own heading names it (no second title) */
+    const w0 = '<span class="h-gi-used">Weight 0</span>';
+    const li = (text, src, when) => `<li><span>${esc(text)}</span><small>${src ? esc(src) + ' · ' : ''}${when ? esc(when) + ' · ' : ''}${w0}</small></li>`;
+    return `<div class="h-gi-lvu" role="group" aria-labelledby="${own ? 'h-gi-lvu-h' : 'h-gi-lvu-cap'}">${own ? '' : '<p class="h-gi-lvu-cap" id="h-gi-lvu-cap">Line vs usual</p>'}<ul class="h-gi-lvu-list">${li(v.headline, v.basis || 'Closing lines', '')}${v.reasons.map(x => li(x.text, x.source, x.as_of)).join('')}</ul>`
+      + '<p class="h-gi-note">Weight 0: these do not move this grade. A factor moves grades only after a chronological test.</p></div>';
+  }
   function gradeHtml(r, doc, cx) {
     const g = doc?.grade_inputs, sc = r?.scout || {}, nf = !!cx?.notOffered;     /* bug 3: Grader's side not offered on this app */
-    if (!g || r.extra) return '';
+    const lv = lvuOf(r, doc);
+    if (!g || r.extra) return lv ? `<section class="h-gi h-gi-lvu-only" aria-labelledby="h-gi-lvu-h"><div class="h-gi-head"><h4 id="h-gi-lvu-h">Line vs usual</h4></div>${lvuTable(lv, true)}</section>` : '';
     const near = (a, b) => (a == null && b == null) || (num(a) && num(b) && Math.abs(a - b) < 1e-9);
     const side = sc.side === 'over' || sc.side === 'under' ? sc.side : null;
     /* the doc belongs to this grade only when its numbers are the record's */
@@ -403,12 +431,13 @@ export function panels(X) {
       [...g.hold.reasons.map(t => `<tr><th scope="row">Held</th><td>${esc(t)}</td></tr>`), ...(g.hold.rule ? [`<tr><th scope="row">Rule</th><td>${esc(g.hold.rule)}</td></tr>`] : [])]) : '';
     const body = (def.length ? `<table class="h-gi-table h-gi-def"><caption class="h-gi-sr">The numbers behind this grade</caption><tbody>${def.join('')}</tbody></table>` : '')
       + liveT + (liveT && g.effect_note ? `<p class="h-gi-note">${esc(g.effect_note)}</p>` : '')
-      + (ctxT ? ctxT + '<p class="h-gi-note">Weight 0: these do not move this projection. A factor moves grades only after a chronological test.</p>' : '') + mt + hold;
+      + (ctxT ? ctxT + '<p class="h-gi-note">Weight 0: these do not move this projection. A factor moves grades only after a chronological test.</p>' : '') + (lv ? lvuTable(lv) : '') + mt + hold;
     return body ? `<section class="h-gi" aria-labelledby="h-gi-h"><div class="h-gi-head"><h4 id="h-gi-h">Behind the grade</h4></div>${body}</section>` : '';
   }
 
   return {
     grade: gradeHtml,
+    lvu: lvuOf,       /* the hub's facts list reads the same checked item (Why: "Also good to know") */
     factors(r, doc) {
       const list = r.sport === 'cs2' ? cs2(r, doc) : r.sport === 'lol' ? lol(r, doc) : sports(r, doc);
       const body = list.filter(Boolean).join('');

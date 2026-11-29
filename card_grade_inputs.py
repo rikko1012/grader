@@ -22,6 +22,9 @@ Shape (every key optional except v / sport):
   sample       {"n", "unit", "first", "last", "window_days"}
   matchup      [{"id", "label", "value"}]
   hold         {"reasons": [...], "rule": version tag of the hold}
+  line_vs_usual lu-1 (line_usual.py): the offered line against the player's usual line and the dated pre-game facts that point
+                the way it moved - {"version", "headline", "line", "usual", "n", "gap", "dir", "basis", "weight": 0,
+                "reasons": [{"code", "text", "source", "as_of"}] (absent when none)}; only for a moved line; weight 0
 
 The one piece of arithmetic: a perf-cm2 term's effect is the model's own addend for that term (cm2.FIT: coef x (feature - mean) /
 std on the log scale, shown as a percentage) from the features SAVED with the forecast - the same line of cm2.projection, never a
@@ -87,6 +90,78 @@ def _scrub(o):
                 out[k] = y
         return out
     return o
+
+
+# ---------------------------------------------------------------------------------------------------------------- line vs usual (lu-1)
+
+LVU_DATE = re.compile(r"\d{4}-\d\d-\d\d")
+
+
+def line_vs_usual(b):
+    """The member-safe "Line vs usual" item from a line_usual.block() (plus its "headline"), or None: no block, an unmoved line
+    (dir None), a number that is not finite or a headline carrying a hedge word -> no item at all. A reason is kept only with a
+    registered code, a definite text (no HEDGE word) and, for a one-way code, the direction the line moved; its source / date are
+    dropped alone when hedged. Every reason is weight 0 (owner grading-factor rule: none has passed its walk-forward test). The gap
+    alone (no reasons) is a valid item: an unexplained move is never given a made-up reason or a "no reason" line."""
+    import line_usual
+    if not isinstance(b, dict) or b.get("dir") not in ("above", "below"):
+        return None
+    if not all(_num(b.get(k)) for k in ("line", "usual", "gap", "n")) or b["n"] < line_usual.MIN_EVENTS:
+        return None
+    head = b.get("headline") if isinstance(b.get("headline"), str) and b["headline"].strip() else line_usual.headline(b)
+    if not head or HEDGE.search(head):
+        return None
+    wrong = line_usual.DOWN if b["dir"] == "above" else line_usual.UP
+    reasons, seen = [], set()
+    for r in b.get("reasons") or []:
+        if not isinstance(r, dict) or r.get("code") not in line_usual.CODES or r["code"] in seen or r["code"] in wrong:
+            continue
+        text = r.get("text")
+        if not isinstance(text, str) or not text.strip() or HEDGE.search(text):
+            continue
+        item = {"code": r["code"], "text": text.strip()}
+        src = r.get("source")
+        if isinstance(src, str) and src.strip() and not HEDGE.search(src):
+            item["source"] = src.strip()
+        m = LVU_DATE.match(str(r.get("as_of") or ""))
+        if m:
+            item["as_of"] = m.group(0)
+        seen.add(r["code"])
+        reasons.append(item)
+    out = {"version": str(b.get("version") or line_usual.VERSION), "headline": head.strip(), "line": b["line"], "usual": b["usual"],
+           "n": int(b["n"]), "gap": b["gap"], "dir": b["dir"], "weight": 0}
+    _put(out, "reasons", reasons[:4])          # no reason on file: no "reasons" key (the same shape _finish leaves on the block)
+    basis = b.get("basis")
+    if isinstance(basis, str) and basis.strip() and not HEDGE.search(basis):
+        out["basis"] = basis.strip()
+    return out
+
+
+def attach_line_vs_usual(doc):
+    """For the service that set doc["line_vs_usual"] (the card contract): replace it with its member-safe item (or drop it), and copy
+    the item into doc["grade_inputs"] when the doc has that block. Idempotent, no read of its own, never raises."""
+    if not isinstance(doc, dict) or "line_vs_usual" not in doc:
+        return doc
+    try:
+        item = line_vs_usual(doc.get("line_vs_usual"))
+    except Exception:
+        item = None
+    if item is None:
+        doc.pop("line_vs_usual", None)
+        if isinstance(doc.get("grade_inputs"), dict):
+            doc["grade_inputs"].pop("line_vs_usual", None)
+        return doc
+    doc["line_vs_usual"] = item
+    if isinstance(doc.get("grade_inputs"), dict):
+        doc["grade_inputs"]["line_vs_usual"] = item
+    return doc
+
+
+def _lvu(out, lvu):
+    try:
+        _put(out, "line_vs_usual", line_vs_usual(lvu))
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------------------------------------------- grade scales
@@ -338,9 +413,10 @@ def _band_label(rb):
     return f"Vs teams ranked #{max(1, r - w)}-{r + w}" if _num(r) else "Vs teams ranked like the opponent"
 
 
-def cs2(x, rec, saved=None, card=None):
+def cs2(x, rec, saved=None, card=None, lvu=None):
     """x: the board row; rec: its display record (workspace_api.record_of); saved: the saved forecast's parts (workspace_api._saved:
-    {"gi": grader inputs, ...}); card: the cs2_card panels (cs2_card_ctx) the doc already carries. No read of its own."""
+    {"gi": grader inputs, ...}); card: the cs2_card panels (cs2_card_ctx) the doc already carries; lvu: the doc's line_usual block
+    (lu-1), when its service set one. No read of its own."""
     out = _head("cs2", rec, lean=(x.get("model_grade") or x.get("grade")) in ("LEAN", "C"))
     sc = rec.get("scout") or {}
     gi = (saved or {}).get("gi") if isinstance((saved or {}).get("gi"), dict) else {}
@@ -423,6 +499,7 @@ def cs2(x, rec, saved=None, card=None):
             _row("period", "Maps counted", (rec.get("market") or {}).get("period_label")),
             _row("event", "Event", ev.get("competition"))]
     _put(out, "matchup", [r for r in rows if r][:MAX_MATCHUP])
+    _lvu(out, lvu)
     return _finish(out)
 
 
@@ -450,8 +527,9 @@ def _mult(fid, label, v, live=True):
     return _factor(fid, label, f"x{v:.2f}", live, (v - 1) * 100, "pct") if _num(v) else None
 
 
-def lol(ix, rec):
-    """ix: the workspace_lol index entry ("member": the member board row's research keys, "gi": lol_inputs of its forecast)."""
+def lol(ix, rec, lvu=None):
+    """ix: the workspace_lol index entry ("member": the member board row's research keys, "gi": lol_inputs of its forecast);
+    lvu: the doc's line_usual block (lu-1), when its service set one."""
     m, gi = ix.get("member") or {}, ix.get("gi") or {}
     out = _head("lol", rec, lean=bool(ix.get("lean")))
     sc = rec.get("scout") or {}
@@ -521,6 +599,7 @@ def lol(ix, rec):
             _row("period", "Games counted", m.get("scope_games")), _row("role", "Role", pl.get("role")), _row("event", "Event", ev.get("competition")),
             _row("line_type", "Line type", m.get("line_type_note"))]
     _put(out, "matchup", [r for r in rows if r][:MAX_MATCHUP])
+    _lvu(out, lvu)
     return _finish(out)
 
 
@@ -539,9 +618,9 @@ def _val(v):
     return None if v in (None, "") else str(v)
 
 
-def sports(x, rec, player, lg):
+def sports(x, rec, player, lg, lvu=None):
     """x: the workspace_sports index entry; player: the trimmed player file the card already read (forecast inputs, context, the
-    matchup engine's rows). No read of its own."""
+    matchup engine's rows); lvu: the doc's line_usual block (lu-1), when its service set one. No read of its own."""
     out = _head(lg, rec, lean=(rec.get("scout") or {}).get("grade") == "Lean")
     sc = rec.get("scout") or {}
     p = player if isinstance(player, dict) else {}
@@ -595,4 +674,5 @@ def sports(x, rec, player, lg):
     _put(out, "matchup", [r for r in rows if r][:MAX_MATCHUP])
     if out.get("hold") and x.get("hv") in SPORTS_HOLD_RULE:
         out["hold"]["rule"] = SPORTS_HOLD_RULE[x["hv"]]
+    _lvu(out, lvu)
     return _finish(out)

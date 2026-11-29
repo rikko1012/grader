@@ -41,7 +41,7 @@ from tests.workspace_other_fixture import player
 ROOT = Path(__file__).resolve().parents[1]
 FORBIDDEN = re.compile(r"\b(unconfirmed|may|likely|pending|unknown|questionable|doubtful|probable|uncertain|no bet|more|less|higher|lower)\b", re.I)
 SHAPE = {"v", "sport", "model", "projection", "line", "gap", "chance", "side", "letter", "lean", "letter_rule", "chance_rule", "stake", "factors", "effect_note",
-         "sample", "matchup", "hold"}
+         "sample", "matchup", "hold", "line_vs_usual"}
 
 
 def strings(o):
