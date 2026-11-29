@@ -235,15 +235,59 @@ def parse_direct(body, seen):
     return out
 
 
+DIRECT_PER_PAGE = 1000
+DIRECT_MAX_PAGES = 5
+
+
 def _direct():
     import requests
-    r = requests.get(DIRECT_URL, params={"league_id": LEAGUE_ID, "per_page": 1000, "single_stat": "true", "game_mode": "pickem"},
-                     headers=DIRECT_HEADERS, timeout=25)
+    return _direct_read(requests.get)
+
+
+def _direct_page(get, page):
+    params = {"league_id": LEAGUE_ID, "per_page": DIRECT_PER_PAGE, "single_stat": "true", "game_mode": "pickem"}
+    if page > 1:
+        params["page"] = page
+    r = get(DIRECT_URL, params=params, headers=DIRECT_HEADERS, timeout=25)
     r.raise_for_status()
     body = r.json()
     if not isinstance(body, dict) or not isinstance(body.get("data"), list):
         raise ValueError(f"unexpected PrizePicks response: {str(body)[:120]}")
     return body
+
+
+def _more_pages(body):
+    """The page may not be the whole board: a next link, or a full page."""
+    return bool((body.get("links") or {}).get("next")) or len(body.get("data") or []) >= DIRECT_PER_PAGE
+
+
+def _direct_read(get):
+    """The direct read (audit 2026-11-28): it was ONE page of DIRECT_PER_PAGE with no truncation check, so lines past it
+    would silently disappear (then logged as removed and pruned from the board). A full page / next link reads the next
+    pages (merged by id); if the board still is not complete - or the API ignores the page and repeats itself - the read
+    FAILS (the last board is kept / the scraper copy is used, as for any failed read), never a partial board."""
+    body = _direct_page(get, 1)
+    if not _more_pages(body):
+        return body
+    data, inc = list(body["data"]), list(body.get("included") or [])
+    seen, seen_inc = {str(p.get("id")) for p in data}, {(x.get("type"), str(x.get("id"))) for x in inc}
+    last = body
+    for page in range(2, DIRECT_MAX_PAGES + 1):
+        last = _direct_page(get, page)
+        new = [p for p in last["data"] if str(p.get("id")) not in seen]
+        if not new:
+            break
+        data += new
+        seen |= {str(p.get("id")) for p in new}
+        for x in last.get("included") or []:
+            k = (x.get("type"), str(x.get("id")))
+            if k not in seen_inc:
+                seen_inc.add(k)
+                inc.append(x)
+        if not _more_pages(last):
+            return dict(body, data=data, included=inc, links=last.get("links"))
+    raise ValueError(f"PrizePicks read incomplete: {len(data)} lines over the pages read and the board does not end "
+                     f"(per_page {DIRECT_PER_PAGE}) - not using a partial board")
 
 
 def enrich(records, db_records):

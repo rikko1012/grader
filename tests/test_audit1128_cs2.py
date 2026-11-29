@@ -178,3 +178,29 @@ def test_same_match_cap_unmapped_underdog_team(monkeypatch):
     server._cap_same_result(on)
     assert on[1]["units"] == 2.0                                    # Bravo's player is not in Alpha's group
     assert on[0]["units"] + on[2]["units"] <= server.SAME_RESULT_CAP + 1e-9     # the unmapped Alpha row joins its teammate
+
+
+class _Resp:
+    def __init__(self, body):
+        self.body = body
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.body
+
+
+def test_prizepicks_direct_read_never_truncates_silently(monkeypatch):
+    """The direct read was one page of 1000 with no truncation check: a larger board silently lost lines. Full pages are
+    followed; a board that does not end (or an API that ignores the page) fails the read instead of a partial board."""
+    import prizepicks
+    monkeypatch.setattr(prizepicks, "DIRECT_PER_PAGE", 2)
+    pages = {1: [{"id": 1}, {"id": 2}], 2: [{"id": 3}]}
+    get = lambda url, params=None, **k: _Resp({"data": pages[params.get("page", 1)], "included": []})
+    assert [p["id"] for p in prizepicks._direct_read(get)["data"]] == [1, 2, 3]
+    same = lambda url, params=None, **k: _Resp({"data": pages[1], "included": []})        # page ignored: repeats page 1
+    with pytest.raises(ValueError, match="incomplete"):
+        prizepicks._direct_read(same)
+    small = lambda url, params=None, **k: _Resp({"data": [{"id": 9}], "included": []})
+    assert prizepicks._direct_read(small)["data"] == [{"id": 9}]                          # one short page: as before
