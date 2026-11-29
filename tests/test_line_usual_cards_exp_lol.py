@@ -93,3 +93,46 @@ def test_expansion_card_carries_the_block_for_the_same_standard_line(monkeypatch
     doc["research_line_usual"] = {k: blk}
     monkeypatch.setenv("SCOUT_LINE_USUAL", "0")
     assert "line_vs_usual" not in card()[1]
+
+
+# ------------------------------------------------------------------------------------------------ lu-2 (owner 2026-11-29)
+
+def test_lol_card_shows_the_block_only_beside_the_forecast_revision_it_was_logged_with(env):
+    row = env.lol.rows[3]
+    fid = (row.get("forecast") or {}).get("id")
+    assert fid is not None                          # the fixture row carries the board's forecast revision
+    row["line_vs_usual"] = dict(BLOCK, forecast_id=fid)
+    env.lol.write()
+    assert _lvu(_card(env)[1]) is not None
+    row["line_vs_usual"] = dict(BLOCK, forecast_id="another-revision")
+    env.lol.write()
+    assert _lvu(_card(env)[1]) is None
+
+
+def test_expansion_card_shows_the_block_only_beside_the_forecast_revision_it_was_logged_with(monkeypatch):
+    import workspace_expansion as ws
+    from tests.test_expansion_main_board import forecast_fixture, forecast_key, source
+    doc = source("soccer")
+    o = doc["offers"][0]
+    k = ws._key(o)
+    doc["forecasts"] = {forecast_key(o): forecast_fixture(o, doc["research"][k])}
+    doc.pop("forecasts_at", None)
+    f = ws._forecast(o, doc["research"][k], doc["forecasts"])
+    blk = dict(BLOCK, line=o["line"], basis="prizepicks standard closing lines",
+               headline=f"Line {o['line']:g} is 1.67 above the usual 8.83 (avg closing line, last 3)")
+    monkeypatch.setattr(ws.remote, "call", lambda srv, path, query=None, **kw: (doc, None))
+
+    def card():
+        ws.reset()
+        ws._build(None, "soccer")
+        rid = ws._record(o, doc["research"][k])["offer"]["offer_id"]
+        (book, r), = [x for x in ws._SNAP["soccer"]["index"] if x[1] == rid]
+        return ws.line_doc(None, "soccer", book, r)[1]
+
+    assert f and f.get("id")                        # the fixture card has a published forecast revision
+    doc["research_line_usual"] = {k: dict(blk, forecast_id=f["id"])}
+    assert "line_vs_usual" in card()
+    for other in ("another-revision", None):       # another revision, or a block logged when no forecast was on the board
+        doc["research_line_usual"] = {k: dict(blk, forecast_id=other)}
+        assert "line_vs_usual" not in card()
+

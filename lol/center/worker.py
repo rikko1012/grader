@@ -392,7 +392,7 @@ def build_loop():
                     if lu1 is not None:
                         STATE["line_usual"] = {"at": store.now_iso(), "counts": lu1}
                         if line_usual_store.on():
-                            _step(con, "line_usual_summary", lambda: _write(line_usual_store.SUMMARY_FILE, line_usual_store.summary()))
+                            _step(con, "line_usual_summary", lambda: _write(line_usual_store.SUMMARY_FILE, line_usual_store.summary(con=con)))
                 b = _step(con, "board", lambda: forecast.board(con))
                 if b is not None:
                     if line_usual_store.on():
