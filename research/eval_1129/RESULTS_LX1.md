@@ -1,5 +1,24 @@
 # lx-1 results: lines above or below the player's usual line (2026-11-29)
 
+> **CORRECTION, 2026-11-29 (after the look; disclosed). The NBA and NFL results below are WITHDRAWN as not validly tested.**
+> - **Why NBA/NFL are void:** their line variant is missing ("None" on most NBA rows, "unknown" on every NFL raised/lowered row), and many player-stat-book-events carry 2–5 lines. So goblin, demon and alternate lines were pooled and read as "moves".
+> - **CS2 scorer bugs (two departures from the registration):**
+>   - the prior line per event was the first in file order, not the latest pre-start revision;
+>   - the prior set held scored units only, not every outcome state.
+> - **CS2 rerun with the registered rules** (`score_lx1_cs2fix.py` → `results_lx1_cs2fix.json`):
+>   - 12,797 units have a usual line: 485 raised, 785 lowered.
+>   - X1, X2 and X3 are all within ±0.4 pts, with CIs spanning 0; flipped units hit 44.6–45.5%.
+>   - F1 is +0.04 pts on development and +0.13 on W48.
+>   - The baseline side on development weeks:
+>     - raised + Under 53.6% (379);
+>     - raised + Over 55.3% (76);
+>     - lowered + Over 55.5% (623);
+>     - lowered + Under 38.8% (80).
+> - **The "model fades big moves 55–64%" pattern does not survive**, except the small lowered + Under cell.
+> - **W48 has now been read** by F1 for all three sports, so it is no longer an untouched holdout. The next clean evidence is the post-Nov 28 window.
+> - **Conclusion:** the size of the gap alone carries no usable signal on CS2, and it is untested on NBA/NFL. The owner's feature (find the reason) is built at weight 0. The reason-split test is registered before any reason row is saved.
+
+
 **Registrations:**
 - PREREG_LX1.md (63d425c6), committed before scoring.
 - PREREG_LX1_F1.md (ad84e643), registered after seeing the development weeks and scored on the untouched W48 holdout only.
