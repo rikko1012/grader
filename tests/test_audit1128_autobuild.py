@@ -47,3 +47,65 @@ def test_underdog_balanced_expansion_line_is_a_standard_line(monkeypatch):
 def test_underdog_balanced_rollback_restores_raw_variant(monkeypatch):
     monkeypatch.setenv("EXPANSION_UD_BALANCED_STANDARD", "0")
     assert wexp._record(_ud_offer(), _research(), _forecast())["market"]["line_type"] == "balanced"
+
+
+# ------------------------------------------------------------------------------------------------ shared record maker
+
+def rec(sport="nba", book="prizepicks", rid="r1", event="e1", player="p1", team="T1", stat="points", side="under", p=0.62,
+        grade=None, line=20.5, line_type="standard", start_h=3, p_push=0.0, period="full_game", units=None, now=NOW):
+    """One member board record (dr-1 shape) that passes slip_quality.exclusion for its sport."""
+    grade = grade or ("A" if sport in sq.RESEARCH_SPORTS and sport not in sq.EXPANSION_SPORTS else "A-")
+    po, pu = (p, 1 - p - p_push) if side == "over" else (1 - p - p_push, p)
+    r = {"sport": sport, "key": f"{sport}.{event}.{player}.{stat}.{line}",
+         "event": {"id": event, "label": f"{event} game", "start_utc": (now + timedelta(hours=start_h)).isoformat(), "lock_utc": None, "status": "scheduled"},
+         "player": {"id": player, "key": player, "name": player.title(), "team": team},
+         "market": {"stat": stat, "stat_label": stat.title(), "period": period, "period_label": period, "line_type": line_type},
+         "offer": {"platform": book, "offer_id": rid, "revision": "rv", "line": line,
+                   "over": {"offered": True, "payout": 1.0}, "under": {"offered": True, "payout": 1.0}},
+         "scout": {"side": side, "p_over": po, "p_under": pu, "p_push": p_push, "projection": line + (2 if side == "over" else -2),
+                   "grade": grade, "units": (1.0 if units is None else units) if sport == "cs2" else 0, "stake_reason": None,
+                   "validation": {"kind": "live" if sport == "cs2" else "research"}, "model_version": "m-1"},
+         "state": {"kind": "ok"}}
+    if sport in sq.EXPANSION_SPORTS:
+        r["slip_ok"] = True
+    return r
+
+
+# ------------------------------------------------------------------------------------------------ untrackable NBA / NFL legs
+
+class _Srv:
+    pass
+
+
+def _nba_snap(entries):
+    """entries: [(record, fid, g)] -> a workspace_sports-shaped snapshot."""
+    index = {}
+    for r, fid, g in entries:
+        index[(r["offer"]["platform"], r["offer"]["offer_id"])] = {"rec": json.dumps(r).encode(), "fid": fid, "g": g}
+    return {"body": object(), "index": index, "feeds": {"prizepicks": {"state": "ok"}, "underdog": {"state": "ok"}}, "at": 0}
+
+
+def test_nba_line_read_and_ungradable_quotes_are_not_pool_legs(monkeypatch):
+    import workspace_api
+    monkeypatch.delenv("AUTOBUILD_UNTRACKABLE_OUT", raising=False)
+    now = datetime.now(timezone.utc)
+    good = rec("nba", rid="good", event="e1", player="a", now=now)
+    line_read = rec("nba", rid="lr", event="e2", player="b", now=now)          # graded from another line's forecast: no fid
+    ungradable = rec("nba", rid="ng", event="e3", player="c", now=now)         # Sports cannot settle it (g false)
+    snap = _nba_snap([(good, "fid-1", True), (line_read, None, True), (ungradable, "fid-3", False)])
+    monkeypatch.setattr(workspace_api, "_sport_snap", lambda srv, sport: snap)
+    workspace_api._SLIP_POOL.clear()
+    legs, why = workspace_api._slip_pool(_Srv(), "nba", None)
+    assert [l["row_id"] for l in legs] == ["good"]
+    assert why.get("no_forecast") == 1 and why.get("settle") == 1
+
+
+def test_untrackable_rollback_keeps_old_pool(monkeypatch):
+    import workspace_api
+    monkeypatch.setenv("AUTOBUILD_UNTRACKABLE_OUT", "0")
+    now = datetime.now(timezone.utc)
+    snap = _nba_snap([(rec("nba", rid="lr", now=now), None, True)])
+    monkeypatch.setattr(workspace_api, "_sport_snap", lambda srv, sport: snap)
+    workspace_api._SLIP_POOL.clear()
+    legs, why = workspace_api._slip_pool(_Srv(), "nba", None)
+    assert [l["row_id"] for l in legs] == ["lr"]

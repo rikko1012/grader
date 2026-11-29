@@ -2193,6 +2193,31 @@ def _sport_snap(srv, sport):
     return _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
 
 
+UNTRACKABLE_SPORTS = ("nba", "nfl", "lol")
+
+
+def untrackable_out():
+    """Audit 2026-11-28: an NBA / NFL line read (a quote with no saved forecast of its own, graded from another line's forecast)
+    or a line Sports cannot settle (index g false) was a pool leg, yet check_leg refuses it every time (no_forecast /
+    not_gradable), so the page excluded it, re-asked and burned its rechecks while valid slips existed. Same for a LoL row with
+    no saved forecast. Such a leg is now left out of the pool and counted (no_forecast / settle). Grades are untouched.
+    Rollback AUTOBUILD_UNTRACKABLE_OUT=0 (read per pool build)."""
+    return os.environ.get("AUTOBUILD_UNTRACKABLE_OUT", "1") != "0"
+
+
+def _drop_untrackable(legs, why, index):
+    why = dict(why)
+    kept = []
+    for l in legs:
+        x = index.get((l["book"], l["row_id"])) or {}
+        code = "no_forecast" if not x.get("fid") else "settle" if l["sport"] in ("nba", "nfl") and not x.get("g") else None
+        if code:
+            why[code] = why.get(code, 0) + 1
+        else:
+            kept.append(l)
+    return kept, why
+
+
 def _slip_pool(srv, sport, table):
     """(every pool leg of one sport, research legs included and flagged; exclusion counts), or None with no snapshot."""
     snap = _sport_snap(srv, sport)
@@ -2212,6 +2237,8 @@ def _slip_pool(srv, sport, table):
             except (KeyError, TypeError, ValueError):
                 continue
         legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table)
+        if sport in UNTRACKABLE_SPORTS and untrackable_out():
+            legs, why = _drop_untrackable(legs, why, snap.get("index") or {})
         _SLIP_POOL[sport] = (body, table, legs, why)
         return legs, why
 
