@@ -530,7 +530,30 @@ def perf_transient(g):
     deployment a missing database ('HLTV database not configured') counts too - it silently regraded the board on the old
     pipeline and logged it as live."""
     ps = str((g or {}).get("projection_source") or "")
+    return "HLTV database unreachable" in ps or ("HLTV database not configured" in ps and hltv_required()) or model_hold(g)
+
+
+def _hltv_unreachable(g):
+    ps = str((g or {}).get("projection_source") or "")
     return "HLTV database unreachable" in ps or ("HLTV database not configured" in ps and hltv_required())
+
+
+def no_legacy():
+    """CS2_NO_LEGACY=1 (audit 2026-11-28, default off): a grade on the old pipeline because the performance model failed
+    for a non-transient reason (a code error, 'not found in HLTV' with no BO3.gg rows) is HELD like an HLTV blip - the
+    board keeps the line's last grade or hides it, the card shows no temporary numbers, the pick log records nothing -
+    instead of a legacy grade with letters and stakes (owner rule: never fall back to legacy)."""
+    return os.environ.get("CS2_NO_LEGACY", "0").strip() == "1"
+
+
+def model_hold(g):
+    """A grade held because the live projection is unavailable for a non-network reason (never an HLTV blip - that is
+    perf_transient's own case): cm-2 tables past CM2_MAX_AGE_H, or (CS2_NO_LEGACY) any other old-pipeline grade. Both
+    switches default off, so this is False and every path is unchanged."""
+    ps = str((g or {}).get("projection_source") or "")
+    if not ps.startswith("legacy") or _hltv_unreachable(g):
+        return False
+    return __import__("cm2").STALE_MARK in ps or no_legacy()
 
 
 def odds_transient(g):
@@ -546,6 +569,8 @@ def grade_transient(g):
 
 
 def _transient_causes(g):
+    if model_hold(g):                     # audit 2026-11-28 switches (default off): its own cause, never 'HLTV unreachable'
+        return ["model"] + (["odds"] if odds_transient(g) else [])
     return [c for c, on in (("hltv", perf_transient(g)), ("odds", odds_transient(g))) if on]
 
 
@@ -563,6 +588,7 @@ def outage_placeholder(old, r, now=None, g=None):
     odds = g is not None and odds_transient(g) and not perf_transient(g)
     why = ("Thunderpick lists this match but has no current quote" + (f" ({_member_text(g.get('odds_transient_reason'))})"
                                                                       if g.get("odds_transient_reason") else "") if odds
+           else "Live projection unavailable" if g is not None and model_hold(g)       # audit 2026-11-28 switches (off)
            else "HLTV database unreachable")
     return {"at": now - BOARD_EVERY + HLTV_RETRY if n <= HLTV_MAX_RETRIES else now, "state": "RETRY", "reason": why + " - graded again shortly",
             "graded_line": r.get("line"), "hltv_retries": n, "hltv_retry": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -1228,6 +1254,16 @@ def ops_checks(now=None):
         out["settlement_lag"]["state"] = "warn" if out["settlement_lag"].get("open_after_8h") else "ok"
     except Exception as e:
         out["settlement_lag"] = _check("warn", error=type(e).__name__)
+    try:                                   # audit 2026-11-28: age of the live cm-2 tables (Maps 1-2 kills / HS projections)
+        import cm2
+        fr = cm2.freshness(now)
+        if fr["age_h"] is None:
+            st_ = "warn" if hltv_required() else "ok"         # no tables where the HLTV database is required
+        else:
+            st_ = "warn" if fr["age_h"] > fr["warn_h"] or (fr["max_age_h"] and fr["age_h"] > fr["max_age_h"]) else "ok"
+        out["cm2_tables"] = _check(st_, **fr)
+    except Exception as e:
+        out["cm2_tables"] = _check("warn", error=type(e).__name__)
     rank = {"ok": 0, "warn": 1, "fail": 2}
     res = {"state": max((c.get("state", "warn") for c in out.values()), key=lambda x: rank.get(x, 1)), "at": now.isoformat(timespec="seconds"),
            "checks": out}
@@ -2245,6 +2281,8 @@ def kept_board_row(res, prop, scope, line, book=None, line_type="standard", why=
 
 def _outage_cause(g):
     cs_ = _transient_causes(g or {})
+    if "model" in cs_:                    # audit 2026-11-28 switches only (default off)
+        return "Live projection unavailable right now"
     return ("HLTV database unreachable right now" if "hltv" in cs_ or not cs_ else
             "Thunderpick lists this match but has no current quote")
 

@@ -801,8 +801,17 @@ def _player_ids(cur, nick, team, team_id=_NO_TID):
     rows = [r[:4] for r in cur.fetchall() if len(r) < 5 or r[4] or r[1]]
     if not rows:
         return []
+    if team and len(rows) > 1 and not any(r[1] for r in rows) and namesake_refuse():
+        # audit 2026-11-28 (CS2_NAMESAKE_REFUSE=1, default off): several HLTV players with this nick and none ever played for
+        # the graded team - which one he is cannot be confirmed, so no HLTV identity (settlement refuses the same case)
+        # instead of the namesake with the most recent maps
+        return []
     best = max(rows, key=lambda r: (bool(r[1]),) + tuple(r[2:]))   # player_numbers' rule: on the team, then 12-month maps
     return [best[0]]
+
+
+def namesake_refuse():
+    return os.environ.get("CS2_NAMESAKE_REFUSE", "0").strip() == "1"
 
 
 # the same org affixes as matchid._AFFIX (2026-10-14 audit: one team identity rule - BO3.gg's 'FaZe Clan' is HLTV 'FaZe')

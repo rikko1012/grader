@@ -1375,7 +1375,12 @@ def _cm2_live(out, pb, day, tonight, opponent=None, prop="kills"):
         t = cm2.current()
         if t is None:               # no tables: nothing to look up
             return dict(out, cm2_live={"ineligible": "cm-2 tables not built yet"})
-        team = pb.get("playing_for") or pb.get("current_team")
+        lim = cm2.max_age_h()       # audit 2026-11-28 (CM2_MAX_AGE_H, default unset = no limit): tables past it -> held grade
+        age = cm2.tables_age_h(t.get("meta")) if lim is not None else None
+        if lim is not None and (age is None or age > lim):
+            return {"error": f"{cm2.STALE_MARK} ({'unknown age' if age is None else f'{age:.1f} h'} > {lim:g} h)",
+                    "hltv_player_ids": out.get("hltv_player_ids")}
+        team =pb.get("playing_for") or pb.get("current_team")
         # the opponent by the cm-2 shadow's rule (perf_shadow.build): the live read's id, else the canonical id on the full
         # database - an opponent whose maps all sit outside N0 has no live-read id but is in cm-2's full-history tables
         opp_id = out.get("hltv_opp_team") or (perf_shadow._team_id(opponent) if opponent else None)
