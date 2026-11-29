@@ -339,6 +339,52 @@ def last_run():
         return None
 
 
+# fo-1 (audit 2026-11-28): one model-forward child forecasts every league in turn under one 900 s kill. With a fixed
+# NBA-first order a slow NBA night timed the child out before NFL every run (Nov 9: 4 starts, 4 timeouts) and NFL never
+# got new forecasts. Each league that finishes is now stamped here at once (atomic), and the next run starts with the
+# league whose last finished forecast is OLDEST (never-finished first; ties keep the requested order, so a healthy run
+# stays NBA then NFL). Scheduling only: what each league's forecast computes is unchanged.
+def league_stamps_path():
+    return config.DATA_DIR / "model" / "api" / "forward_leagues.json"
+
+
+def league_stamps():
+    """{league: {"ok_at", "forecast_at", "attempted_at", "error"?, "refresh"?}} - {} when absent or unreadable."""
+    try:
+        d = json.loads(league_stamps_path().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _stamp_league(lg, result, refresh, now_iso):
+    """Record one finished league (never raises: a failed stamp must not fail the forecast)."""
+    try:
+        from .pipeline import _atomic_write
+        d = league_stamps()
+        cur = dict(d.get(lg) or {})
+        cur["attempted_at"] = now_iso
+        cur["refresh"] = (refresh or {}).get("state")
+        if (result or {}).get("error"):
+            cur["error"] = str(result["error"])[:200]
+        else:
+            cur.pop("error", None)
+            cur["ok_at"] = now_iso
+            cur["forecast_at"] = (result or {}).get("forecast_at")
+        d[lg] = cur
+        league_stamps_path().parent.mkdir(parents=True, exist_ok=True)
+        _atomic_write(league_stamps_path(), d)
+    except Exception:                                   # noqa: BLE001
+        pass
+
+
+def league_order(leagues, stamps=None):
+    """The requested leagues, oldest finished forecast first (never finished = first); stable otherwise."""
+    stamps = league_stamps() if stamps is None else stamps
+    pos = {lg: i for i, lg in enumerate(leagues)}
+    return sorted(leagues, key=lambda lg: ((stamps.get(lg) or {}).get("ok_at") or "", pos[lg]))
+
+
 def _peak_rss_mb():
     try:
         import resource
@@ -362,7 +408,7 @@ def run(leagues=None, forecast_at=None, log=print):
     from . import forward, pipeline
     t0 = time.time()
     started = now_utc()
-    leagues = list(leagues or ["nba", "nfl"])
+    leagues = league_order(list(leagues or ["nba", "nfl"]))     # fo-1: the starved league first
     ver = verify_artifacts()
     hist = install_history()
     try:                                                # sm-2 shadow inputs (REGISTER A5); never blocks sm-1
@@ -371,12 +417,13 @@ def run(leagues=None, forecast_at=None, log=print):
             hist["sm2_extras"] = shadow.install_extras(history_path())
     except Exception as e:                              # noqa: BLE001
         hist["sm2_extras"] = {"state": f"failed: {type(e).__name__}"}
-    if "nba" in leagues:
-        hist["nba_refresh"] = refresh_nba(forecast_at or started)
-        _trim()
-    if "nfl" in leagues:
-        hist["nfl_refresh"] = refresh_nfl(forecast_at or started)
-        _trim()
+    for lg in leagues:                                  # same order as the forecasts below (fo-1)
+        if lg == "nba":
+            hist["nba_refresh"] = refresh_nba(forecast_at or started)
+            _trim()
+        elif lg == "nfl":
+            hist["nfl_refresh"] = refresh_nfl(forecast_at or started)
+            _trim()
     hcon = open_history()
     out = {"started_at": started, "forecast_at": forecast_at, "flag": FLAG, "artifacts": ver, "history": hist,
            "leagues": {}, "training": "not run (inference only: no fit, no learn, no retrain)"}
@@ -386,6 +433,7 @@ def run(leagues=None, forecast_at=None, log=print):
             for lg in leagues:
                 r = forward.forecast_league(scon, hcon, lg, forecast_at=forecast_at, log=log)
                 out["leagues"][lg] = r
+                _stamp_league(lg, r, hist.get(f"{lg}_refresh"), now_utc())     # fo-1: survives a later kill
                 _trim()
             after = scon.execute("SELECT COUNT(*) FROM forecast_keys").fetchone()[0]
         try:                                            # sm-2 locked test L2 (REGISTER A5 8): count, score once

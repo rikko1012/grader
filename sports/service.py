@@ -278,6 +278,7 @@ def alerts(o):
             out.append({"level": "warn", "code": "daily_report_unpublished", "detail": {
                 "attempt_day": daily_state.get("attempt_day")}})
     out.extend(scorecard_alerts(o, jobs))
+    out.extend(forward_alerts(o, jobs))
     if o.get("scheduler_alive") is False:
         out.append({"level": "page", "code": "scheduler_down", "detail": "the job scheduler thread is not running"})
     # the collector: "ingest" (one job) or one "ingest-<league>" job per league (game-day cadence, scheduler.py)
@@ -428,6 +429,38 @@ def _age_s(iso):
         return round(time.time() - datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp())
     except (TypeError, ValueError):
         return None
+
+
+FORWARD_STALE_RUNS = 3     # fo-1: a league with no finished forecast in 3 forward cadences (90 min) -> warn
+
+
+def forward_alerts(o, jobs, now=None):
+    """fo-1 (audit 2026-11-28): forward forecast failures were silent - a league starved by the 900 s kill or a failed
+    history refresh left no trace beside the job's exit code. Admin ops only; never changes a grade."""
+    out = []
+    mf = jobs.get("model-forward") or {}
+    if not mf.get("enabled"):
+        return out
+    st = o.get("forward_leagues")
+    if not isinstance(st, dict):
+        return out
+    now = time.time() if now is None else now
+    lim = FORWARD_STALE_RUNS * float(mf.get("every_s") or 1800)
+    from .contracts import parse_utc
+    for lg in sorted(st):
+        s = st.get(lg) or {}
+        try:
+            age = now - parse_utc(s["ok_at"]).timestamp() if s.get("ok_at") else None
+        except Exception:                               # noqa: BLE001 - a bad stamp never breaks ops
+            age = None
+        if age is None or age > lim:
+            out.append({"level": "warn", "code": "forward_league_stale",
+                        "detail": {"league": lg, "ok_at": s.get("ok_at"), "attempted_at": s.get("attempted_at"),
+                                   "error": s.get("error"), "limit_s": lim}})
+        if s.get("refresh") == "failed":
+            out.append({"level": "warn", "code": "forward_history_refresh_failed",
+                        "detail": {"league": lg, "attempted_at": s.get("attempted_at")}})
+    return out
 
 
 def scorecard_alerts(o, jobs):
@@ -633,6 +666,7 @@ def ops():
             "results_ledger_stages": settle_stages("results_ledger_stages.json"),
             "sheets_stages": sheets_stages(),
             "grades_daily": settle_stages("model/daily_state.json"),
+            "forward_leagues": settle_stages("model/api/forward_leagues.json"),     # fo-1: per-league forward stamps
             "learning_state": settle_stages("model/learning_state.json"),
             "expansion_learning": expansion_learning_status(), "expansion_storage": expansion_storage(),
             "expansion_pp_soccer": expansion_pp_soccer(),
