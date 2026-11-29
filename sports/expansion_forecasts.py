@@ -18,7 +18,7 @@ from . import expansion_board as boards, expansion_research as research, expansi
 from . import expansion_thin_tennis as thin_tennis
 from .contracts import now_utc, parse_utc
 from .expansion import COMPETITIONS, isolated_database
-from .expansion_history import atomic_json, FM_ZERO_STATS, fm_zero_fill_on
+from .expansion_history import atomic_json, FM_ZERO_STATS, fm_zero_fill_on, tennis_history_depth_on, HISTORY_DEPTH_VERSION
 
 VERSION = 'expansion-count-predictive-v1.1'
 MIN_GAMES = 5
@@ -302,7 +302,10 @@ def fit(offer, facts, now):
         return None, 'history_period_mismatch'
     games = []
     seen = set()
-    for g in sorted(facts.get('games') or [], key=lambda x: x['date'], reverse=True):
+    pool = facts.get('games') or []
+    if sport == 'tennis' and scope == 'full_game' and facts.get('history_extra') and tennis_history_depth_on():
+        pool = [*pool, *facts['history_extra']]       # th-depth-1: format-matched games past the newest 20
+    for g in sorted(pool, key=lambda x: x['date'], reverse=True):
         value = g.get('value')
         if (ident.get('competition'), g.get('source'), stat) not in FORECAST_INPUTS:
             continue   # weight 0: research-only source / competition / stat (grade leak guard)
@@ -467,6 +470,8 @@ def fit(offer, facts, now):
         out['format_rule'] = {k: tennis_rule[k] for k in ('best_of', 'basis') if k in tennis_rule}
     if model.startswith('overdispersed-count-predictive') and ga is not None:
         out['ga_prior'] = ga
+    if any(g.get('deep') or g.get('format_index') for g in games) and tennis_history_depth_on():
+        out['history_depth'] = HISTORY_DEPTH_VERSION
     if model == 'finite-score-population-shrink':
         out['pop_shrink'] = {'version': thin_tennis.SHRINK_VERSION, 'k': thin_tennis.SHRINK_K}
     if thin is not None or tennis_thin is not None:
