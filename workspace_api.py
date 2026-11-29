@@ -2394,7 +2394,7 @@ def _log_generated(srv, o, slips, now, source):
 def _generate(srv, o, ev_doc=None, log=True):
     now = datetime.now(timezone.utc)
     table = _slip_table(srv)
-    legs, why, missing = [], {}, []
+    legs, why, missing, filtered = [], {}, [], {}
     for sport in o["sports"]:
         got = _slip_pool(srv, sport, table)
         if got is None:
@@ -2408,10 +2408,13 @@ def _generate(srv, o, ev_doc=None, log=True):
                 why["research"] = why.get("research", 0) + 1
             elif o.get("side", "any") != "any" and l["side"] != o["side"]:
                 why["side"] = why.get("side", 0) + 1
+                filtered["side"] = filtered.get("side", 0) + (l["book"] == o["platform"])
             elif l["key"] in o["exclude"]:
                 why["excluded"] = why.get("excluded", 0) + 1
+                filtered["excluded"] = filtered.get("excluded", 0) + (l["book"] == o["platform"])
             elif o.get("awp_hs", AWP_HS_DEFAULT) == "out" and l.get("awper_hs"):
                 why["awp_hs"] = why.get("awp_hs", 0) + 1
+                filtered["awp_hs"] = filtered.get("awp_hs", 0) + (l["book"] == o["platform"])
             else:
                 legs.append(l)
         for k, v in got[1].items():
@@ -2420,7 +2423,7 @@ def _generate(srv, o, ev_doc=None, log=True):
         from workspace_price_slips import positive_pool
         legs = positive_pool(legs, ev_doc, horizon=GEN_TTL)
     legs = _ranked(legs)
-    b = sq.build(legs, o)
+    b = sq.build(legs, dict(o, filtered=filtered))
     mine = [l for l in legs if l["book"] == o["platform"]]
     markets = {}
     for leg in mine:

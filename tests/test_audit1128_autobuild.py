@@ -183,3 +183,142 @@ def test_results_outage_keeps_last_good_bands_and_retries_soon(monkeypatch):
     srv.t += workspace_api.BANDS_RETRY_S + 1                   # a failed read is retried within a minute, not 15
     assert workspace_api._slip_table(srv) is not out
     workspace_api.reset()
+
+
+# ------------------------------------------------------------------------------------------------ fulfilment property test
+
+def _leg(i, sport, event, player, team, side, p, book, stat):
+    return {"key": sq.leg_key(book, f"r{i}", side), "sport": sport, "book": book, "row_id": f"r{i}", "side": side, "line": 10.5,
+            "line_type": "standard", "event": event, "event_label": event, "start": (NOW + timedelta(hours=3)).isoformat(),
+            "player": player, "pkey": player, "team": team, "stat": stat, "stat_label": stat, "period": "full_game",
+            "period_label": "Full game", "p": p, "p_push": 0.0, "rank_p": p, "band": None, "research": True, "grade": "A",
+            "multiplier": 1.0, "model_version": "m", "prop": (sport, event, player, stat, "full_game"), "awper_hs": False}
+
+
+def _random_case(rng):
+    platform = rng.choice(["prizepicks", "underdog"])
+    sports = rng.choice([["nba"], ["nba", "nfl"], ["cs2", "nba"]])
+    n, nev = rng.randint(3, 10), rng.randint(1, 5)
+    legs = []
+    for i in range(n):
+        sp = rng.choice(sports)
+        ev = f"{sp}-e{rng.randint(1, nev)}"
+        team = f"{ev}-t{rng.randint(1, 2)}"
+        pl = f"{team}-p{rng.randint(1, 3)}"
+        side = rng.choice(["over", "under"]) if rng.random() < 0.5 else "under"     # over / under / mixed pools
+        legs.append(_leg(i, sp, ev, pl, team, side, round(rng.uniform(0.52, 0.8), 3), platform, rng.choice(["points", "rebounds"])))
+    legs.sort(key=lambda l: (-l["rank_p"], -l["p"], l["key"]))
+    for i, l in enumerate(legs):
+        l["rank"] = i + 1
+    o = {"platform": platform, "entry_type": "power" if platform == "prizepicks" else "standard", "size": rng.randint(2, min(6, n)),
+         "count": rng.randint(1, 8), "mix": rng.choice(["any", "any", "single"] + (["mixed"] if platform == "prizepicks" else [])),
+         "same_match": platform == "underdog" and rng.random() < 0.3, "no_repeat": rng.random() < 0.4, "lines": "all"}
+    return legs, o
+
+
+def _valid(combo, o):
+    if o["mix"] == "mixed" and len({l["sport"] for l in combo}) < 2:
+        return False
+    if o["mix"] == "single" and len({l["sport"] for l in combo}) > 1:
+        return False
+    if len({sq._rule_leg(l)["team"] for l in combo}) < 2:
+        return False
+    return not sq.problems(list(combo), o["platform"], o["entry_type"], o["same_match"])
+
+
+def _oracle(legs, o):
+    """Brute force, independent of the search: (most slips a batch can hold, every valid slip)."""
+    valid = list(dict.fromkeys(frozenset(l["key"] for l in c) for c in itertools.combinations(legs, o["size"]) if _valid(c, o)))
+    if not o["no_repeat"]:
+        return min(o["count"], len(valid)), valid
+    by = {l["key"]: l for l in legs}
+    props = [frozenset(by[k]["prop"] for k in v) for v in valid]
+    best = [0]
+
+    def rec(i, used, k):
+        best[0] = max(best[0], k)
+        for j in range(i, len(valid)):
+            if best[0] >= o["count"]:
+                return
+            if not props[j] & used:
+                rec(j + 1, used | props[j], k + 1)
+    rec(0, frozenset(), 0)
+    return min(o["count"], best[0]), valid
+
+
+def test_batch_returns_every_slip_the_pool_allows_and_names_the_binding_constraint(monkeypatch):
+    for k in ("SLIP_NO_REPEAT_PACK", "SLIP_SHORTAGE_TEXT"):
+        monkeypatch.delenv(k, raising=False)
+    rng = random.Random(20261128)
+    short_cases = 0
+    for _ in range(1500):
+        legs, o = _random_case(rng)
+        want, valid = _oracle(legs, o)
+        b = sq.build(legs, o)
+        got = len(b["slips"])
+        assert got == want, (o, want, got, b["shortage"])
+        keys = [frozenset(l["key"] for l in s["legs"]) for s in b["slips"]]
+        assert len(set(keys)) == got and all(k in valid for k in keys)              # distinct, each one valid
+        if o["no_repeat"]:
+            used = [l["prop"] for s in b["slips"] for l in s["legs"]]
+            assert len(used) == len(set(used))
+        if got == o["count"]:
+            assert b["shortage"] is None
+            continue
+        short_cases += 1
+        text = b["shortage"]
+        matches = {(l["sport"], l["event"]) for l in legs}
+        per_sport = max(len({l["event"] for l in legs if l["sport"] == s}) for s in {l["sport"] for l in legs})
+        one_sport = o["platform"] == "underdog" or o["mix"] == "single"
+        if len(legs) < o["size"]:
+            assert text.startswith("Only "), text
+        elif (per_sport if one_sport else len(matches)) < o["size"] and not o["same_match"]:
+            assert "different matches" in text, text
+        elif o["mix"] == "mixed" and (len({l["sport"] for l in legs}) < 2 or not got):
+            assert "Mixed" in text or "mixed-sport" in text, text
+        elif not valid:
+            assert text.startswith("No valid"), text
+        elif o["no_repeat"]:
+            assert text.startswith("No props were repeated"), text                  # the oracle proved the packing is the most
+        else:
+            assert text.startswith("Every other valid combination"), text and len(valid) == got
+    assert short_cases > 100
+
+
+def test_a_batch_that_meets_the_count_is_unchanged_by_the_packing_search(monkeypatch):
+    rng = random.Random(7)
+    seen = 0
+    for _ in range(400):
+        legs, o = _random_case(rng)
+        o["no_repeat"] = True
+        monkeypatch.setenv("SLIP_NO_REPEAT_PACK", "0")
+        old = sq.build([dict(l) for l in legs], o)
+        monkeypatch.delenv("SLIP_NO_REPEAT_PACK")
+        new = sq.build([dict(l) for l in legs], o)
+        if len(old["slips"]) == o["count"]:
+            seen += 1
+            assert [[l["key"] for l in s["legs"]] for s in new["slips"]] == [[l["key"] for l in s["legs"]] for s in old["slips"]]
+            assert [s["why"] for s in new["slips"]] == [s["why"] for s in old["slips"]] and new["search"] == old["search"]
+    assert seen > 20
+
+
+def test_shortage_names_the_members_side_filter():
+    legs = [_leg(i, "nba", f"e{i}", f"p{i}", f"t{i}", "under", 0.6, "prizepicks", "points") for i in range(2)]
+    for i, l in enumerate(legs):
+        l["rank"] = i + 1
+    o = {"platform": "prizepicks", "entry_type": "power", "size": 3, "count": 2, "mix": "any", "side": "under",
+         "filtered": {"side": 5}, "lines": "all"}
+    assert sq.build(legs, o)["shortage"] == "Only 2 eligible legs on PrizePicks with Unders only right now."
+    o["filtered"] = {}
+    assert sq.build(legs, o)["shortage"] == "Only 2 eligible legs on PrizePicks right now."
+
+
+def test_shortage_says_the_search_stopped_when_it_hit_the_node_limit(monkeypatch):
+    legs = [_leg(i, "nba", f"e{i}", f"p{i}", f"t{i}", "under", 0.7 - i * 0.01, "prizepicks", "points") for i in range(8)]
+    for i, l in enumerate(legs):
+        l["rank"] = i + 1
+    o = {"platform": "prizepicks", "entry_type": "power", "size": 3, "count": 12, "mix": "any", "lines": "all"}
+    monkeypatch.setattr(sq, "NODE_LIMIT", 3)
+    b = sq.build(legs, o)
+    assert not b["search"]["exact"] and len(b["slips"]) < 12
+    assert b["shortage"] == "Grader's search reached its limit before it found more slips with these settings."

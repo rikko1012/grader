@@ -448,8 +448,8 @@ def _score(l, uses):
     return math.log(max(l["rank_p"], 1e-9)) - REUSE_PENALTY * uses(l)
 
 
-def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, goblin_cap=None):
-    """Exact branch-and-bound for one slip. -> (legs or None, nodes, exact)."""
+def _search_pool(cands, mix, uses):
+    """[(score, leg)] best first: the legs one slip's search looks at (the best POOL_CAP, plus each sport's MIXED_RESERVE when mixed)."""
     ranked = sorted(((_score(l, uses), l) for l in cands), key=lambda t: (-t[0], t[1]["key"]))
     scored = ranked[:POOL_CAP]
     if mix == "mixed":
@@ -467,6 +467,36 @@ def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, 
                 extra.append(t)
         if extra:
             scored = sorted(scored + extra, key=lambda t: (-t[0], t[1]["key"]))
+    return scored
+
+
+def _slip_ok(chosen, platform, entry_type, same_match, mix):
+    """The leaf rules of one complete slip (taken / score aside): mixed needs two sports, two teams, every hard rule."""
+    if mix == "mixed" and len({l["sport"] for l in chosen}) < 2:
+        return False
+    if len({_rule_leg(l)["team"] for l in chosen}) < 2:
+        return False
+    return not problems(chosen, platform, entry_type, same_match)
+
+
+def _can_add(l, chosen, players, matches, platform, mix, need, allow_same, goblins, goblin_cap):
+    pk, mk = (l["sport"], l["pkey"]), (l["sport"], l["event"])
+    if pk in players or (mk in matches and not allow_same):
+        return False
+    if platform == "underdog" and chosen and l["sport"] != chosen[0]["sport"]:
+        return False                                    # Underdog publishes no mixed-sport entry
+    if mix == "single" and chosen and l["sport"] != chosen[0]["sport"]:
+        return False
+    if mix == "mixed" and need == 1 and all(c["sport"] == l["sport"] for c in chosen):
+        return False                                    # the last leg of a mixed slip must add a second sport (leaf() rule)
+    if l.get("line_type") == "goblin" and goblin_cap is not None and goblins >= goblin_cap:
+        return False                                    # the member's goblin rule: at most goblin_cap goblins per slip
+    return True
+
+
+def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, goblin_cap=None):
+    """Exact branch-and-bound for one slip. -> (legs or None, nodes, exact)."""
+    scored = _search_pool(cands, mix, uses)
     scores = [s for s, _ in scored]
     legs = [l for _, l in scored]
     n = len(legs)
@@ -526,6 +556,92 @@ def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, 
 
     dfs(0, 0.0)
     return best["legs"], st["nodes"], not st["cut"]
+
+
+ENUM_MAX, ENUM_NODES = 500, 5000   # "No repeat props" packing: at most this many valid slips are listed, in this many nodes ...
+PACK_NODES = 5000                  # ... and the packing search uses at most this many (700-concurrent safe; only when a batch is short)
+
+
+def no_repeat_pack_on():
+    """Audit 2026-11-28 (property test over random pools): a "No repeat props" batch built greedily, even with the one-slip-banned
+    retry, could return fewer slips than the board allows (e.g. 2 of 3 asked when 3 prop-disjoint slips exist). When the batch is
+    still short, every valid slip of the search pool is listed (at most ENUM_MAX) and an exact packing of prop-disjoint slips is
+    searched (at most PACK_NODES nodes); a strictly larger batch replaces the greedy one. A batch that already meets the count is
+    never touched. Rollback SLIP_NO_REPEAT_PACK=0 (read per build)."""
+    import os
+    return os.environ.get("SLIP_NO_REPEAT_PACK", "1") != "0"
+
+
+def _enum_slips(cands, size, platform, entry_type, same_match, mix, goblin_cap):
+    """-> ([(score, legs)] every valid slip of the search pool, complete). complete False = stopped at ENUM_MAX or NODE_LIMIT."""
+    scored = _search_pool(cands, mix, lambda l: 0)
+    legs = [l for _, l in scored]
+    scores = [s for s, _ in scored]
+    n, out, st = len(legs), [], {"nodes": 0, "cut": False}
+    allow_same = same_match and same_match_allowed(platform)
+    chosen, players, matches, gob = [], set(), {}, [0]
+
+    def dfs(i, score):
+        st["nodes"] += 1
+        if st["nodes"] > ENUM_NODES or len(out) > ENUM_MAX:
+            st["cut"] = True
+            return
+        need = size - len(chosen)
+        if need == 0:
+            if _slip_ok(chosen, platform, entry_type, same_match, mix):
+                out.append((score, list(chosen)))
+            return
+        for j in range(i, n - need + 1):
+            l = legs[j]
+            if not _can_add(l, chosen, players, matches, platform, mix, need, allow_same, gob[0], goblin_cap):
+                continue
+            pk, mk, g = (l["sport"], l["pkey"]), (l["sport"], l["event"]), 1 if l.get("line_type") == "goblin" else 0
+            chosen.append(l); players.add(pk); matches[mk] = matches.get(mk, 0) + 1; gob[0] += g
+            dfs(j + 1, score + scores[j])
+            chosen.pop(); players.discard(pk); matches[mk] -= 1; gob[0] -= g
+            if not matches[mk]:
+                del matches[mk]
+            if st["cut"]:
+                return
+
+    dfs(0, 0.0)
+    return out, not st["cut"]
+
+
+def _pack(slips, count):
+    """The largest set (up to count) of slips with no prop in common, best total score among the first found at that size.
+    slips: [(score, legs)]. -> (packed [(score, legs)] best first, complete)."""
+    slips = sorted(slips, key=lambda t: (-t[0], sorted(l["key"] for l in t[1])))
+    props = [frozenset(l["prop"] for l in legs) for _, legs in slips]
+    best = {"k": 0, "score": -math.inf, "pick": []}
+    st = {"nodes": 0, "cut": False}
+    pick = []
+
+    def dfs(i, used, score):
+        st["nodes"] += 1
+        if st["nodes"] > PACK_NODES:
+            st["cut"] = True
+            return
+        k = len(pick)
+        if k > best["k"] or (k == best["k"] and score > best["score"]):
+            best.update(k=k, score=score, pick=list(pick))
+        if k >= count:
+            return
+        for j in range(i, len(slips)):
+            if best["k"] >= count:
+                return                                  # the count asked for is met: the first (best-ordered) packing stands
+            if k + (len(slips) - j) <= best["k"]:
+                return
+            if props[j] & used:
+                continue
+            pick.append(j)
+            dfs(j + 1, used | props[j], score + slips[j][0])
+            pick.pop()
+            if st["cut"]:
+                return
+
+    dfs(0, frozenset(), 0.0)
+    return [slips[j] for j in best["pick"]], not st["cut"]
 
 
 def all_hit(legs):
@@ -622,6 +738,15 @@ def build(legs, opts):
             left -= nn
             if len(alt) > len(chosen):
                 chosen, spread = alt, True
+    packed = None                                   # None: no packing search ran; True / False: it ran and finished / was cut
+    # no batch holds more prop-disjoint slips than distinct props // size: a batch at that bound is already the most there is
+    bound = len({l["prop"] for l in scope_choice(cands)[0]}) // size if no_repeat else None
+    if no_repeat and 0 < len(chosen) < count and no_repeat_pack_on() and len(chosen) < bound:
+        listed, complete = _enum_slips(scope_choice(cands)[0], size, platform, et, same_match, mix, cap)
+        best_pack, pack_done = _pack(listed, count)
+        packed = complete and pack_done
+        if len(best_pack) > len(chosen):
+            chosen, spread = [(legs_, False) for _s, legs_ in best_pack], True
     slips = []
     for k, (got, reused) in enumerate(chosen):
         got = sorted(got, key=lambda l: l["rank"])
@@ -630,29 +755,58 @@ def build(legs, opts):
                       "why": why_line(got, ranked_n, k == 0, reused, spread=spread and k == 0)})
     shortage = None
     if len(slips) < count:
-        label = rules.LABEL.get(platform, platform)
-        by_sport = {}
-        for l in cands:
-            by_sport.setdefault(l["sport"], set()).add(l["event"])
-        one_sport = platform == "underdog" or mix == "single"
-        matches = max((len(v) for v in by_sport.values()), default=0) if one_sport else sum(len(v) for v in by_sport.values())
-        if len(cands) < size:
-            dropped = any(l["book"] == platform and not line_ok(l, lines) for l in legs)    # name the rule only when it removed a leg
-            rule = {"no_goblins": " without goblins", "standard": " without goblins or demons"}.get(lines, "") if dropped else ""
-            shortage = f"Only {len(cands)} eligible legs on {label}{rule} right now."
-        elif matches < size and not same_match:
-            where = f"one sport on {label}" if one_sport else label
-            mw = "match" if matches == 1 else "matches"           # T18 (UI sweep 2026-11-12): "1 matches"
-            shortage = (f"The eligible legs for {where} come from {matches} {mw} at most; a {size}-pick slip needs {size} different matches."
-                        if one_sport else f"The eligible legs on {label} come from {matches} {mw}; a {size}-pick slip needs {size} different matches.")
-        elif mix == "mixed" and (len(by_sport) < 2 or not slips):
-            shortage = (f"Mixed sports needs legs from 2 sports; the eligible legs on {label} are all one sport right now."
-                        if len(by_sport) < 2 else f"No valid mixed-sport slip could be formed from the eligible legs on {label}.")
-        elif no_repeat:
-            shortage = "No props were repeated: Grader's search found no more valid slips among the unused eligible legs."
-        else:
-            shortage = "Every other valid combination of the eligible legs is already in this batch."
+        shortage = _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, no_repeat, exact, packed)
     return {"slips": slips, "shortage": shortage, "search": {"nodes": nodes, "exact": exact, "node_limit": NODE_LIMIT, "pool_cap": POOL_CAP}}
+
+
+FILTER_WORDS = {"side": {"over": "with Overs only", "under": "with Unders only"}, "awp_hs": "without AWPer headshot lines",
+                "excluded": "after the lines this batch left out"}
+
+
+def shortage_text_on():
+    """Audit 2026-11-28: the shortage line named only the line rule, so legs removed by the member's side, AWPer-headshot or
+    left-out filters (counted by the caller in opts["filtered"]) were reported as "Only N eligible legs ... right now"; a search
+    cut at NODE_LIMIT, or a batch with no valid slip at all, still said every other valid combination was already in the batch.
+    Rollback SLIP_SHORTAGE_TEXT=0 (read per build): the old wording."""
+    import os
+    return os.environ.get("SLIP_SHORTAGE_TEXT", "1") != "0"
+
+
+def _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, no_repeat, exact, packed):
+    new = shortage_text_on()
+    label = rules.LABEL.get(platform, platform)
+    by_sport = {}
+    for l in cands:
+        by_sport.setdefault(l["sport"], set()).add(l["event"])
+    one_sport = platform == "underdog" or mix == "single"
+    matches = max((len(v) for v in by_sport.values()), default=0) if one_sport else sum(len(v) for v in by_sport.values())
+    dropped = any(l["book"] == platform and not line_ok(l, lines) for l in legs)    # name the rule only when it removed a leg
+    rule = {"no_goblins": " without goblins", "standard": " without goblins or demons"}.get(lines, "") if dropped else ""
+    if new:                                     # the member's own filters that removed a leg of this platform, named too
+        f = opts.get("filtered") or {}
+        words = [FILTER_WORDS["side"].get(opts.get("side")) if f.get("side") else None,
+                 FILTER_WORDS["awp_hs"] if f.get("awp_hs") else None, FILTER_WORDS["excluded"] if f.get("excluded") else None]
+        rule += "".join(" " + w for w in words if w)
+    if len(cands) < size:
+        shortage = f"Only {len(cands)} eligible legs on {label}{rule} right now."
+    elif matches < size and not same_match:
+        where = f"one sport on {label}" if one_sport else label
+        mw = "match" if matches == 1 else "matches"           # T18 (UI sweep 2026-11-12): "1 matches"
+        tail = rule if new else ""
+        shortage = (f"The eligible legs for {where}{tail} come from {matches} {mw} at most; a {size}-pick slip needs {size} different matches."
+                    if one_sport else f"The eligible legs on {label}{tail} come from {matches} {mw}; a {size}-pick slip needs {size} different matches.")
+    elif mix == "mixed" and (len(by_sport) < 2 or not slips):
+        shortage = (f"Mixed sports needs legs from 2 sports; the eligible legs on {label} are all one sport right now."
+                    if len(by_sport) < 2 else f"No valid mixed-sport slip could be formed from the eligible legs on {label}.")
+    elif new and not exact and packed is not True:  # a slip search stopped at NODE_LIMIT (an unfinished packing proves nothing either way)
+        shortage = "Grader's search reached its limit before it found more slips with these settings."
+    elif new and not slips:
+        shortage = f"No valid {size}-pick slip can be formed from the eligible legs on {label}{rule} with these settings."
+    elif no_repeat:
+        shortage = "No props were repeated: Grader's search found no more valid slips among the unused eligible legs."
+    else:
+        shortage = "Every other valid combination of the eligible legs is already in this batch."
+    return shortage
 
 
 # ---------------------------------------------------------------------------------------------------------------- adder
