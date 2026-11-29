@@ -298,3 +298,19 @@ def test_refresh_failure_never_blocks_the_forecast(fworld, monkeypatch):
     assert out["history"]["nba_refresh"]["state"] == "failed" and out["forecasts_added"] == 1
     monkeypatch.setenv("SPORTS_FORECAST_REFRESH", "0")
     assert fwd.refresh_nba(AT) == {"state": "off"}
+
+
+def test_sn1_heldout_runs_itself_once_due_and_switch_returns_counts_only(monkeypatch):
+    """lr-1: the registered one-time sn-1 score runs from the forward job when due (no manual CLI needed)."""
+    from sports.model import sn1
+    calls = []
+    monkeypatch.setattr(sn1, "load", lambda *a, **k: {"ok": 1})
+    monkeypatch.setattr(sn1, "progress", lambda h: {"first_recorded": "x", "games": 48, "box_due": True, "book": {}})
+    monkeypatch.setattr(sn1, "heldout", lambda h: calls.append(1) or {"decision": {"rec": "waiting"}, "box": {}})
+    out = fwd.sn1_status(None)
+    assert calls == [1] and out["auto_scored"]["decision"] == {"rec": "waiting"}
+    monkeypatch.setenv("SPORTS_SN1_AUTO_HELDOUT", "0")
+    out = fwd.sn1_status(None)
+    assert calls == [1] and "auto_scored" not in out
+    monkeypatch.setattr(sn1, "load", lambda *a, **k: None)
+    assert fwd.sn1_status(None) == {"state": "no sn-1 artifact"}

@@ -499,7 +499,7 @@ def run(leagues=None, forecast_at=None, log=print):
                 out["nflv2_h2"] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
             try:                                        # sn-1 held-out (REGISTER A11 3): counts only, no interim look
                 from . import sn1
-                out["sn1_heldout"] = sn1.progress(hcon) if sn1.load() is not None else {"state": "no sn-1 artifact"}
+                out["sn1_heldout"] = sn1_status(hcon)
             except Exception as e:                      # noqa: BLE001 - never blocks sm-1
                 out["sn1_heldout"] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
     finally:
@@ -515,6 +515,20 @@ def run(leagues=None, forecast_at=None, log=print):
     pipeline.publish_run(_summary(out))
     _stamp_run(leagues, started, True)                  # fo-1: this run got to the end
     return out
+
+
+def sn1_status(hcon):
+    """sn-1 held-out counts; lr-1: when a registered one-time part is due, score it here (was a manual CLI only).
+    Shadow only: writes heldout_sn1.json and its decision; no switch, grade or stake changes. SPORTS_SN1_AUTO_HELDOUT=0
+    returns to counts only."""
+    from . import sn1
+    if sn1.load() is None:
+        return {"state": "no sn-1 artifact"}
+    prog = sn1.progress(hcon)
+    if os.environ.get("SPORTS_SN1_AUTO_HELDOUT", "1") == "1" and sn1.heldout_due(prog):
+        res = sn1.heldout(hcon)
+        prog["auto_scored"] = {"decision": res.get("decision"), "parts": sorted(k for k in res if k != "decision")}
+    return prog
 
 
 def _summary(out):

@@ -196,15 +196,14 @@ def _rows(hcon, shadow_path=None):
          "f.pmf_json, i.ds1_game_id, i.ds1_player_id, i.eligible, i.sm1_pmf_json, i.sm1_p_over, i.sm1_p_under, "
          "i.sm1_p_push FROM shadow_forecasts f JOIN sn1_inputs i ON i.shadow_id = f.shadow_id WHERE "
          "f.model_version = ? AND f.forecast_at < f.event_start")
-    raw = con.execute(q, (VERSION,)).fetchall()
-    con.close()
     last = {}
-    for r in raw:
+    for r in con.execute(q, (VERSION,)):          # streamed: only the latest row per key is held (bounded memory)
         if r[2] not in TARGETS or (first and (r[4] or "") <= first):          # A11 3: games after the first row
             continue
         k = (r[10], r[11], r[0], float(r[1]))
         if k not in last or r[3] > last[k][3]:
             last[k] = r
+    con.close()
     final = {g for (g,) in hcon.execute("SELECT game_id FROM games WHERE league = 'nfl' AND status = 'final'")}
     col = {"rec": "rec", "rec_yds": "rec_yds"}
     out = []
@@ -298,6 +297,20 @@ def progress(hcon, shadow_path=None):
     return {"first_recorded": first, "games": games, "box_threshold": BOX_MIN_GAMES,
             "box_due": games >= BOX_MIN_GAMES and "box" not in done, "book": per, "book_threshold": BOOK_MIN,
             "scored": sorted(k for k in done if k != "decision")}
+
+
+def heldout_due(prog):
+    """True when the count-only progress says a registered one-time part (A11 4 box / A11 5 book) is due and unscored.
+    Counts are upper bounds; heldout() re-checks the exact thresholds and never re-scores a part."""
+    if not isinstance(prog, dict) or prog.get("first_recorded") is None:
+        return False
+    if prog.get("box_due"):
+        return True
+    done = json.loads(heldout_path().read_text(encoding="utf-8")) if heldout_path().exists() else {}
+    for mk, c in (prog.get("book") or {}).items():
+        if mk not in (done.get("book") or {}) and c.get("props", 0) >= BOOK_MIN[0] and c.get("games", 0) >= BOOK_MIN[1]:
+            return True
+    return False
 
 
 def heldout(hcon, shadow_path=None, now=None):

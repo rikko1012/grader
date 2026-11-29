@@ -229,3 +229,41 @@ def test_recorder_memory_is_small(hist, tmp_path):
     rec.close()
     con.close()
     assert rec.written == len(items) and not rec.skipped and peak / 1e6 < 20, peak / 1e6
+
+
+def test_heldout_due_from_counts_only(tmp_path, monkeypatch):
+    """lr-1: the forward job runs the registered one-time score itself once a part is due (was a manual CLI)."""
+    monkeypatch.setattr(sn1, "heldout_path", lambda: tmp_path / "heldout_sn1.json")
+    base = {"first_recorded": "2026-11-05T20:28:36Z", "games": 47, "box_due": False,
+            "book": {"rec": {"props": 100, "games": 47}, "rec_yds": {"props": 140, "games": 20}}}
+    assert not sn1.heldout_due(base)                                     # no part meets its threshold
+    assert not sn1.heldout_due({"first_recorded": None, "games": 0})
+    assert sn1.heldout_due(dict(base, box_due=True))
+    due = dict(base, book={"rec": {"props": 998, "games": 47}})
+    assert sn1.heldout_due(due)                                          # book part due (150 props / 30 games)
+    (tmp_path / "heldout_sn1.json").write_text(json.dumps({"book": {"rec": {"scored_at": "x"}}}), encoding="utf-8")
+    assert not sn1.heldout_due(due)                                      # already scored -> never again
+
+
+def test_rows_streams_and_keeps_latest_per_key(tmp_path, monkeypatch):
+    import sqlite3
+    p = tmp_path / "shadow.db"
+    con = sqlite3.connect(p)
+    con.execute("CREATE TABLE shadow_forecasts (shadow_id INTEGER, model_version TEXT, stat TEXT, line REAL, platform TEXT,"
+                " forecast_at TEXT, event_start TEXT, p_over REAL, p_under REAL, p_push REAL, pmf_lo INTEGER, pmf_json TEXT)")
+    con.execute("CREATE TABLE sn1_inputs (shadow_id INTEGER, ds1_game_id TEXT, ds1_player_id TEXT, eligible INTEGER,"
+                " sm1_pmf_json TEXT, sm1_p_over REAL, sm1_p_under REAL, sm1_p_push REAL)")
+    tgt = sorted(sn1.TARGETS)[0]
+    rows = [(1, "2026-11-06T00:00:00Z", 0.40), (2, "2026-11-07T10:00:00Z", 0.55), (3, "2026-11-07T11:00:00Z", 0.61)]
+    for sid, at, po in rows:
+        con.execute("INSERT INTO shadow_forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (sid, sn1.VERSION, "rec", 4.5, tgt, at, "2026-11-08T18:00:00Z", po, 1 - po, 0.0, 0, "[0.5,0.5]"))
+        con.execute("INSERT INTO sn1_inputs VALUES (?,?,?,?,?,?,?,?)", (sid, "g1", "p1", 1, "[0.5,0.5]", 0.5, 0.5, 0.0))
+    con.commit(); con.close()
+    monkeypatch.setattr(sn1, "db", lambda path: sqlite3.connect(path))
+    h = sqlite3.connect(":memory:")
+    h.execute("CREATE TABLE games (game_id TEXT, league TEXT, status TEXT)")
+    h.execute("CREATE TABLE nfl_pg (game_id TEXT, player_id TEXT, rec REAL, rec_yds REAL)")
+    h.execute("INSERT INTO games VALUES ('g1','nfl','final')"); h.execute("INSERT INTO nfl_pg VALUES ('g1','p1',6,50)")
+    out, first = sn1._rows(h, p)
+    assert first == "2026-11-06T00:00:00Z" and len(out) == 1 and out[0]["p_over"] == 0.61   # latest pre-start row
