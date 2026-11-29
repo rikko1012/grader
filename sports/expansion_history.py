@@ -805,12 +805,13 @@ def load_formats(folder):
 def remember_formats(folder, matches, today):
     """Merge the catalog's Grand Slam flags into formats.json (newest wins), keep FORMAT_DAYS. Pure data, no grading."""
     cutoff = (today - timedelta(days=FORMAT_DAYS)).isoformat()
-    known = load_formats(folder)
+    before = load_formats(folder)
+    known = dict(before)
     for eid, m in matches.items():
         if isinstance(m.get('major'), bool) and m.get('start'):
             known[eid] = {'start': m['start'], 'major': m['major'], 'name': m.get('name')}
     kept = {k: v for k, v in known.items() if isinstance(v, dict) and (v.get('start') or '') >= cutoff}
-    if kept != load_formats(folder):
+    if kept != before:
         atomic_json(Path(folder) / FORMAT_FILE, kept)
     return kept
 
@@ -921,7 +922,10 @@ def collect(sport, max_requests=16, max_seconds=150):
                 continue
             folder = isolated_database(directory.parent, competition).parent
             if competition in FORMAT_COMPETITIONS:
-                remember_formats(folder, matches, today)   # before the 100-day prune drops the Grand Slam flag
+                try:
+                    remember_formats(folder, matches, today)   # before the 100-day prune drops the Grand Slam flag
+                except (OSError, ValueError, TypeError):
+                    pass                                       # data only: never blocks the catalog write below
             atomic_json(folder / 'matches.json',
                         {key: match for key, match in matches.items() if (match.get('start') or '') >= cutoff})
         dirty.clear()

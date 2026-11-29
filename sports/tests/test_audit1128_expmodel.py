@@ -186,3 +186,29 @@ def test_remember_formats_merges_keeps_400_days_and_only_the_flag(tmp_path):
     assert set(kept) == {'a', 'd'} and history.load_formats(folder) == kept
     (folder / history.FORMAT_FILE).write_text('not json', encoding='utf-8')
     assert history.load_formats(folder) == {}
+
+
+def test_rollback_with_research_built_on_reads_like_main(tmp_path, monkeypatch):
+    path, offer = _past(tmp_path, monkeypatch)
+    research.publish('tennis')
+    main, _ = model.make_forecast(offer, research.saved('tennis')['players'][research.key(offer)], NOW)
+    monkeypatch.setenv('TENNIS_HISTORY_DEPTH', '1')
+    research.publish('tennis')
+    built_on = research.saved('tennis')['players'][research.key(offer)]
+    assert any(g.get('format_index') for g in built_on['games'])
+    monkeypatch.delenv('TENNIS_HISTORY_DEPTH')           # flag off, entry carried before research re-reads it
+    assert model.make_forecast(offer, built_on, NOW)[0] == main
+
+
+def test_collector_checkpoint_writes_formats_json(tmp_path, monkeypatch):
+    from sports.tests.test_expansion_history import scoreboard
+    monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
+    monkeypatch.setattr('sports.expansion_collect.PHASES', {'soccer': (), 'tennis': ()})
+    board = scoreboard()
+    board['events'][0]['major'] = False
+    monkeypatch.setattr(history.net, 'get_json', lambda url, **kw: board)
+    history.collect('tennis', max_requests=2)
+    folder = isolated_database(tmp_path, 'atp').parent
+    saved = history.load_formats(folder)
+    assert saved and all(v['major'] is False and v['start'] for v in saved.values())
+    assert set(saved) <= set(json.loads((folder / 'matches.json').read_text(encoding='utf-8')))

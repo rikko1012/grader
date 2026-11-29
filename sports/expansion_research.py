@@ -410,7 +410,7 @@ def _publish(sport, budget_s=20, results_at=None):
                     extra = [{**{k: g[k] for k in keep if k in g}, 'deep': True} for g in extra
                              if want in (3, 5) and g.get('best_of') == want][:max(0, room)]
                     if extra:
-                        entry['history_extra'] = extra             # read by the forecast only (never shown)
+                        entry['history_extra'] = extra             # forecast input; member pages read 'games' only
                 from contextlib import closing
                 with closing(history.store.connect(path, read_only=True)) as con:
                     contexts = history.store._latest_rows(con, 'context', 'event_id=?', [identity['event_id']], before, 64)

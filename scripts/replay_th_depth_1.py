@@ -14,6 +14,7 @@ Caveat: today's catalog has already pruned matches older than 100 days, so the '
 differ from what was live (see 'reproduced'); formats.json only exists from the release that writes it on.
 """
 import argparse
+from contextlib import closing
 import json
 import os
 import sqlite3
@@ -96,45 +97,46 @@ def side(out):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--days', type=int, default=14)
-    ap.add_argument('--limit', type=int, default=20000)
+    ap.add_argument('--limit', type=int, default=5000)
     a = ap.parse_args()
     since = (datetime.now(timezone.utc) - timedelta(days=a.days)).isoformat().replace('+00:00', 'Z')
     db = boards.root('tennis') / 'forecasts.db'
-    with ro(db) as c:
-        rows = c.execute("SELECT id, payload FROM forecasts WHERE competition IN ('atp','wta') AND start >= ? "
-                         "ORDER BY start LIMIT ?", (since, a.limit)).fetchall()
-        reviews = {}
-        for fid, made, payload in c.execute('SELECT forecast_id, made_at, payload FROM reviews ORDER BY made_at'):
-            reviews[fid] = json.loads(payload)
     catalogs, formats = {}, {}
     rep = {'rows': 0, 'reproduced': 0, 'refused_on': 0, 'sample_up': 0, 'sample_same': 0, 'side_flip': 0,
            'chance_band_change': 0, 'formats_index_events': {k: len(history.load_formats(
                isolated_database(boards.root('tennis').parent, k).parent)) for k in ('atp', 'wta')}}
     last = {}
-    parsed = sorted(((fid, json.loads(payload)) for fid, payload in rows), key=lambda r: r[1].get('made_at') or '')
-    for fid, f in parsed:
-        if 'archived' in f or f.get('scope') != 'full_game' or f.get('distribution') not in COUNT_MODELS:
-            continue
-        try:
-            off, _ = fit(f, False, catalogs, formats)
-            on, _ = fit(f, True, catalogs, formats)
-        except (OSError, ValueError, sqlite3.Error):
-            continue
-        rep['rows'] += 1
-        if off and off['sample'] == f['sample'] and abs(off['p_over'] - f['p_over']) < 1e-12:
-            rep['reproduced'] += 1
-        if on is None:
-            rep['refused_on'] += 1
-            continue
-        if off is None:
-            continue
-        rep['sample_up' if on['sample'] > off['sample'] else 'sample_same'] += 1
-        (so, po), (sn, pn) = side(off), side(on)
-        rep['side_flip'] += so != sn
-        rep['chance_band_change'] += model.policy.letter_for(po) != model.policy.letter_for(pn)
-        r = reviews.get(fid)
-        if r and r.get('outcome') in ('over', 'under'):
-            last[(f['identity']['event_id'], f['offer_id'], f['line'])] = (f['made_at'], so, po, sn, pn, r['outcome'])
+    # Bounded memory (the service runs near its limit): the cursor is streamed in made_at order, one payload parsed at
+    # a time, and each forecast's latest review is looked up by its index (reviews_forecast) - never a full-table load.
+    with closing(ro(db)) as c, closing(ro(db)) as rc:
+        cur = c.execute("SELECT id, payload FROM forecasts WHERE competition IN ('atp','wta') AND start >= ? "
+                        "ORDER BY json_extract(payload, '$.made_at') LIMIT ?", (since, a.limit))
+        for fid, payload in cur:
+            f = json.loads(payload)
+            if 'archived' in f or f.get('scope') != 'full_game' or f.get('distribution') not in COUNT_MODELS:
+                continue
+            try:
+                off, _ = fit(f, False, catalogs, formats)
+                on, _ = fit(f, True, catalogs, formats)
+            except (OSError, ValueError, sqlite3.Error):
+                continue
+            rep['rows'] += 1
+            if off and off['sample'] == f['sample'] and abs(off['p_over'] - f['p_over']) < 1e-12:
+                rep['reproduced'] += 1
+            if on is None:
+                rep['refused_on'] += 1
+                continue
+            if off is None:
+                continue
+            rep['sample_up' if on['sample'] > off['sample'] else 'sample_same'] += 1
+            (so, po), (sn, pn) = side(off), side(on)
+            rep['side_flip'] += so != sn
+            rep['chance_band_change'] += model.policy.letter_for(po) != model.policy.letter_for(pn)
+            got = rc.execute('SELECT payload FROM reviews WHERE forecast_id=? ORDER BY made_at DESC LIMIT 1',
+                             (fid,)).fetchone()
+            outcome = json.loads(got[0]).get('outcome') if got else None
+            if outcome in ('over', 'under'):
+                last[(f['identity']['event_id'], f['offer_id'], f['line'])] = (f['made_at'], so, po, sn, pn, outcome)
     settled = list(last.values())
 
     def score(i_side, i_p, lettered):

@@ -303,8 +303,13 @@ def fit(offer, facts, now):
     games = []
     seen = set()
     pool = facts.get('games') or []
-    if sport == 'tennis' and scope == 'full_game' and facts.get('history_extra') and tennis_history_depth_on():
+    depth = sport == 'tennis' and scope == 'full_game' and tennis_history_depth_on()
+    if depth and facts.get('history_extra'):
         pool = [*pool, *facts['history_extra']]       # th-depth-1: format-matched games past the newest 20
+    elif any(g.get('format_index') for g in pool):
+        # rollback: research built with the flag on (carried until it is re-read) - such a game's best-of came from
+        # formats.json, which the off path never reads: as on main, its format is unknown
+        pool = [{**g, 'best_of': None} if g.get('format_index') else g for g in pool]
     for g in sorted(pool, key=lambda x: x['date'], reverse=True):
         value = g.get('value')
         if (ident.get('competition'), g.get('source'), stat) not in FORECAST_INPUTS:
