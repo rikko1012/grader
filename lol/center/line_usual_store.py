@@ -1028,16 +1028,25 @@ class Budget(Exception):
 
 
 def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_min=VERIFY_MIN, results_out=None,
-                    sides_con=None, budget_s=BUDGET_S):
+                    sides_con=None, sids=None, budget_s=BUDGET_S):
     """LoL closing comparison (bounded: series starting in the last `days` or later, at most `limit` lines). Unit: the latest
     pre-start side row per (sport, key, event, line) that names an original side - its stored side / line / revision only.
     The closing: the last standard line of the same platform, canonical player, stat, scope and odds type for that series
     (every market linked to it: a relisted market counts), seen at or before the series start; verified when that market was
     still observed within verify_min before the start (market_state.last_seen, a removal before then ends it)."""
-    lo = z((datetime.fromisoformat(now.replace("Z", "+00:00")) - timedelta(days=days)).isoformat())
-    rows = [dict(zip(SIDE_COLS, r)) for r in ul.execute(
-        f"SELECT {', '.join(SIDE_COLS)} FROM side WHERE id IN (SELECT MAX(id) FROM side WHERE sport = ? AND start >= ? AND "
-        "at < start GROUP BY key, event, line) ORDER BY id DESC LIMIT ?", (SPORT, lo, int(limit)))]
+    if sids is not None:            # r5 reconcile(): exactly these series, whatever their age (no window)
+        evs = sorted({str(x) for x in sids})
+        rows = []
+        for i in range(0, len(evs), PARAMS):
+            part = evs[i:i + PARAMS]
+            rows.extend(dict(zip(SIDE_COLS, r)) for r in ul.execute(
+                f"SELECT {', '.join(SIDE_COLS)} FROM side WHERE id IN (SELECT MAX(id) FROM side WHERE sport = ? AND event IN "
+                f"({','.join('?' * len(part))}) AND at < start GROUP BY key, event, line) ORDER BY id DESC", [SPORT] + part))
+    else:
+        lo = z((datetime.fromisoformat(now.replace("Z", "+00:00")) - timedelta(days=days)).isoformat())
+        rows = [dict(zip(SIDE_COLS, r)) for r in ul.execute(
+            f"SELECT {', '.join(SIDE_COLS)} FROM side WHERE id IN (SELECT MAX(id) FROM side WHERE sport = ? AND start >= ? AND "
+            "at < start GROUP BY key, event, line) ORDER BY id DESC LIMIT ?", (SPORT, lo, int(limit)))]
     truncated = len(rows) >= int(limit)
     # the unit is the LATEST pre-start row of each line: when it names no side (no forecast for that revision, a display
     # hold) the line is counted apart, never compared on an earlier row's side the board had withdrawn
@@ -1186,6 +1195,42 @@ def _graded_categories(con, rows):
     return out
 
 
+RECON_PAGE = 2000           # r5: lol_settlements rows one reconcile() reads (its cursor resumes)
+
+
+def reconcile(con, w, now, page=RECON_PAGE, days=REPORT_DAYS):
+    """r5 (owner 2026-11-30: settlement corrections older than four days through a bounded reconciliation, appended, never
+    overwritten). The usual line re-reads every prior series' latest settlement each cycle (dnp_pairs: no age limit) and the
+    closing comparison re-checks the lines of the last `days` days each rebuild; a correction to a line OLDER than that window
+    is reached here: a persisted cursor (meta recon_settlement_id) walks lol_settlements (append-only, versioned, id order) one
+    page per call; the series of the new versions whose logged lines start before the window are compared again (no window)
+    and their closing_compare records appended on change (compare_write: a duplicate or re-applied correction appends
+    nothing). The cursor moves only after the records are committed, so an interrupted call re-reads the same page and the
+    append-on-change rule keeps every record exactly once. -> counts."""
+    cur = int(_meta(w, "recon_settlement_id", 0) or 0)
+    got = con.execute("SELECT id, sid FROM lol_settlements WHERE id > ? ORDER BY id LIMIT ?", (cur, int(page))).fetchall()
+    out = {"cursor": cur, "read": len(got), "series": 0, "compared": 0, "appended": 0, "caught_up": len(got) < int(page)}
+    if not got:
+        return out
+    lo = z((datetime.fromisoformat(now.replace("Z", "+00:00")) - timedelta(days=days)).isoformat())
+    sids = sorted({sid for _, sid in got if sid})
+    old = set()
+    for i in range(0, len(sids), PARAMS):
+        part = sids[i:i + PARAMS]
+        old.update(r[0] for r in w.execute(f"SELECT DISTINCT event FROM side WHERE sport = ? AND start < ? AND event IN "
+                                           f"({','.join('?' * len(part))})", [SPORT, lo] + part))
+    out["series"] = len(old)
+    if old:
+        res = []
+        closing_compare(con, w, now, results_out=res, sides_con=w, sids=old, budget_s=max(BUDGET_S, 30.0))
+        out["compared"] = len(res)
+        out["appended"] = compare_write(w, res, now)
+    with w:
+        _set_meta(w, "recon_settlement_id", got[-1][0])
+    out["cursor"] = got[-1][0]
+    return out
+
+
 def _count(xs):
     out = {}
     for x in xs:
@@ -1303,6 +1348,7 @@ def summary(path=None, limit=LATEST_UNEXPLAINED, con=None, now=None, every_s=REP
                 try:
                     cmp_doc = closing_compare(con, ul, at, results_out=results, sides_con=w)
                     cmp_doc["records_written"] = compare_write(w, results, at)
+                    cmp_doc["reconcile"] = reconcile(con, w, at)          # r5: corrections to lines older than the window
                     cmp_doc["records"] = w.execute("SELECT COUNT(*) FROM closing_compare WHERE sport = ?", (SPORT,)).fetchone()[0]
                 finally:
                     w.close()

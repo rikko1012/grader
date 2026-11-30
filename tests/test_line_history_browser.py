@@ -45,8 +45,8 @@ def seed(fx, monkeypatch):
     c = cl._connect()
     for b in ("underdog", "prizepicks"):
         for i in range(0, 10, 2):
-            c.execute("INSERT INTO closing_lines (ident, version, sport, book, event_id, player_key, prop, scope, line_type, line, lock_utc, last_seen_at) "
-                      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (f"{b}-{i}", "cl-1", "cs2", b, f"hltv:{i}", "vargo", "kills", "12", "standard",
+            c.execute("INSERT INTO closing_lines (ident, version, sport, book, event_id, player_key, prop, scope, line_type, line, lock_utc, last_seen_at, "
+                      "over_offered, under_offered) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,1)", (f"{b}-{i}", "cl-1", "cs2", b, f"hltv:{i}", "vargo", "kills", "12", "standard",
                                                            37.5 + i / 2, f"2026-10-{28 - i:02d}T12:00:00+00:00", f"2026-10-{28 - i:02d}T11:59:00+00:00"))
     c.commit()
     c.close()

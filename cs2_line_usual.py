@@ -357,6 +357,8 @@ class _Store:
         self.pick_lines = {}    # (pid, prop, scope, book, lt) -> {slug: (logged_t, start_t, line, pick row id)}
         self.qcat = {}          # lc-6: pick row id -> side category of its stored board quote (forecasts.quote), read on demand
         self.picks_con = None   # lc-6: the pick log connection the fold read (tests); None = picklog's own reader
+        self.late_done = set()  # r5 settlement: tile games older than the fold window whose pick-log rows this fold read
+        self.late = {"games": 0, "slugs": 0, "rows": 0, "capped": 0}
         self.rev = {}           # (pid, slug, prop, scope, book, lt, line) -> (pick row id, pick side, model_version)
         self.status = {}        # lc-3: (pid, slug, prop, scope, book) -> settlement of that event ("void" / "rescheduled" / "played" / "open")
         self.starts = {}        # lc-3: pid -> {slug: start} of every event of his read (a newer event voids a persisted baseline)
@@ -661,6 +663,89 @@ def _pick_cats(store, rows):
             if own and con is not None:
                 con.close()
     return {i: store.qcat.get(i) for i in want}
+
+
+LATE_MAX = 400                 # r5: old tile games whose pick-log rows one fold reads (the newest 10 games of each board row)
+
+
+def _late_fill(store, x, closing, now):
+    """r5 (owner 2026-11-30: settlement corrections at any age): the fold reads the pick log of the last WINDOW_D days (re-read
+    in full every FOLD_S, so a correction inside it is seen within FOLD_S whatever its age). A tile game that locked BEFORE that
+    window would have no settlement and count as eligible; this reads exactly those games' slugs (closing_lines, indexed on
+    ix_cl_player) and their pick-log rows (picks_match), folded into the same store.status the tile, the block and the card's
+    lookup read. Bounded (LATE_MAX games per fold, each read once per fold; the fold is rebuilt every FOLD_S, so a later
+    correction is read again). Background pass only - the card path stays a dict lookup."""
+    import workspace_linehist as wl
+    cut = now - WINDOW_D * 86400
+    pid = _pid(x.get("player_id"))
+    old = []
+    for c in closing[:60]:
+        k, lk = wl._hltv_key(c.get("event_id")), _ts(c.get("lock_utc"))
+        if k and lk is not None and lk < cut and (pid, k, x.get("prop"), _book(x)) not in store.late_done:
+            old.append(k)
+    if not old or pid is None:
+        return
+    if len(store.late_done) >= LATE_MAX:
+        store.late["capped"] += 1
+        return
+    for k in old:
+        store.late_done.add((pid, k, x.get("prop"), _book(x)))
+    store.late["games"] += len(old)
+    slugs = set()
+    try:
+        import closing_lines as cl
+        p = cl.db_path()
+        if p.exists():
+            ccon = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+            try:
+                for eid, ms, ss in ccon.execute(
+                        "SELECT event_id, match_slug, settle_slug FROM closing_lines WHERE player_key = ? AND prop = ? AND scope = ? "
+                        "AND book = ? AND line_type = ? AND lock_utc < ? LIMIT 200",
+                        (cl.norm(x.get("nick") or x.get("player")), x.get("prop"), str(x.get("scope") or "12"), _book(x),
+                         _line_type(x), _iso(cut).replace("Z", ""))):
+                    k = _ekey(eid)
+                    if k in old:
+                        for sl in (ms, ss):
+                            if sl:
+                                store.slugs.setdefault(k, set()).add(sl)
+                                store.canon.setdefault(sl, k)
+                                slugs.add(sl)
+            finally:
+                ccon.close()
+        slugs |= {k.replace("hltv:", "hltv-") for k in old}
+        con, own = store.picks_con, False
+        if con is None:
+            import picklog
+            if not Path(picklog.DB).exists():
+                return
+            con, own = picklog._read_db(), True
+        try:
+            have = {c[1] for c in con.execute("PRAGMA table_info(picks)")}
+            cols = ("player_id, match_slug, prop, COALESCE(scope, '12'), COALESCE(book, 'underdog'), "
+                    + ("status" if "status" in have else "NULL") + ", "
+                    + ("json_extract(result, '$.schedule.decision'), json_array_length(json_extract(result, '$.schedule.relisted'))"
+                       if "result" in have else "NULL, NULL"))
+            sl = sorted(slugs)
+            store.late["slugs"] += len(sl)
+            for i in range(0, len(sl), 200):
+                part = sl[i:i + 200]
+                for rpid, slug, prop, scope, book, st, dec, reln in con.execute(
+                        f"SELECT {cols} FROM picks WHERE match_slug IN ({','.join('?' * len(part))})", part):
+                    rp = _pid(rpid)
+                    if rp != pid:
+                        continue
+                    store.late["rows"] += 1
+                    sk = (rp, slug, prop, str(scope), book)
+                    code = settlement_code(st, dec, reln)
+                    if _RANK[code] > _RANK[store.status.get(sk, "open")]:
+                        store.status[sk] = code
+                    else:
+                        store.status.setdefault(sk, code)
+        finally:
+            if own:
+                con.close()
+    except sqlite3.Error:
+        pass                                          # unreadable: those games keep no settlement this fold (as before)
 
 
 def _canon(store, s):
@@ -973,6 +1058,8 @@ def _tile_for(store, x, inp, now, pending):
     when nothing could be read."""
     if not lu.is_standard(_line_type(x)):
         return None, "n/a", None
+    if isinstance(inp, dict) and isinstance(inp.get("closing"), list):
+        _late_fill(store, x, inp["closing"], now)     # r5: a tile game older than the fold window still gets its settlement
     if inp is not None and not inp.get("cold"):
         import workspace_linehist as wl              # lc-6: settlement first, then the side category (the card's own lookup)
         t = tile(dict(inp, ineligible=wl.sided(x, inp.get("closing") or [], _inel(store, x), stale=_closing_stale)))
@@ -1351,6 +1438,11 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
     coverage["keys"]["qualifying_lines"] = coverage["with_usual"]
     coverage["keys"]["moved_lines"] = coverage["moved_above"] + coverage["moved_below"]
     coverage["recompute"] = rc
+    coverage["settlement_read"] = {"window_days": WINDOW_D, "fold_s": FOLD_S, "rows_max": PICKS_MAX, "late_games": dict(store.late),
+                                   "rule": ("the pick log of the last window_days is re-read in full every fold_s (a correction "
+                                            "at any age inside it is seen within fold_s); a tile game that locked before the "
+                                            "window has its own pick-log rows read by slug (late_games), so no age limit applies "
+                                            "to a counted game")}
     stats = {"version": VERSION, "at": stamp, "rows": len(out), "moved": sum(1 for b in blocks if b.get("dir")),
              "explained": sum(1 for b in blocks if b.get("explained")),
              "basis": {s: sum(1 for b in blocks if b["basis"] == s) for s in ("closing_tile", "pick_log")},
