@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import card_grade_inputs
 import card_sample
 import expansion_leagues
+import units_all
 import workspace_sports as remote
 
 SPORTS = ('soccer', 'tennis')
@@ -114,10 +115,18 @@ def _forecast(o, research, forecasts, published_at=None):
         return None
 
 
-def member_stake_reason(f, saved_games=None):
+def member_stake_reason(f, saved_games=None, shown=None):
     """Decision 2 (2026-11-20): the member-visible stake reason is a short, definite fact. The stored forecast keeps its
     full reason (admin / ops / logs); its bytes and id never change for this. "under 5 past games" only when the card's
-    own saved game log really holds fewer than 5 (a thin model can also run on weight-0 / other-format history)."""
+    own saved game log really holds fewer than 5 (a thin model can also run on weight-0 / other-format history).
+    shown: ua-1's stake for this line (the grade's stake, Lean 0.5U) - the same fact after it, the number is the shown stake."""
+    text = _stake_reason_0(f, saved_games)
+    if shown is not None and text.startswith('Stake 0U'):
+        return f'Stake {shown:g}U' + text[len('Stake 0U'):]
+    return text
+
+
+def _stake_reason_0(f, saved_games=None):
     if f.get('letter_basis') == 'chance_payout_unknown':
         return 'Stake 0U · payout not published'
     if f.get('thin_model') and (saved_games is None or saved_games < 5):
@@ -129,6 +138,21 @@ def member_stake_reason(f, saved_games=None):
         return f'Stake {units:g}U'
     # never the stored text (it carries test / process detail for admin and logs only)
     return 'Stake 0U · new model'
+
+
+def _ua_pick(offer, f):
+    """ua-1: True when Grader's side is a pick members can take - that side is offered, and on a one-sided line the model's
+    own chance on it is at least 50% (else the model's side is the one not offered: no pick to stake)."""
+    side = f.get('side')
+    if side not in ('over', 'under') or not (offer.get(side) or {}).get('offered'):
+        return False
+    other = 'under' if side == 'over' else 'over'
+    if not (offer.get(other) or {}).get('offered'):
+        try:
+            return float(f.get('p_side')) >= 0.5
+        except (TypeError, ValueError):
+            return False
+    return True
 
 
 def _record(o, research, forecast=None):
@@ -187,6 +211,16 @@ def _record(o, research, forecast=None):
         # can fall back to the 90-minute value (expansion_forecasts settle_scopes), which is not what the app settles.
         # audit_1128 expsettle: nor a stat whose review can never be written (sports/expansion_stats.UNSETTLED): its leg
         # would pend for ever and hold the whole slip open.
+        if f['grade'] and units_all.enabled():
+            if _ua_pick(record['offer'], f):
+                # ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): the letter's stake (A+ 3U ... B 0.5U, Lean 0.5U); the stored
+                # forecast keeps its own (None / 0), and Auto-build keeps gating on the letter
+                u_ = units_all.shown(f.get('units'), f['grade'])
+                record['scout'].update(units=u_, units_model=f.get('units') or 0.0, stake_reason=member_stake_reason(f, len(games), shown=u_))
+            else:
+                # no pick to stake (as CS2 / LoL): Grader's side is not offered, or the line offers one side only and the model's
+                # chance on it is under 50% (its side is the one not offered). No stake is drawn - never '0U' words
+                record['scout'].update(units=None, stake_reason=None)
         record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
                              f.get('component_model') not in _unsettled_components() and
                              not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))
@@ -245,7 +279,8 @@ def _build(srv, sport):
         'platforms': {k: {'label': v, 'kind': 'pickem'} for k, v in remote.LABEL.items()}}, separators=(',', ':')).encode()
     # v3 card pictures (img_index.py): the sports service's per-player PrizePicks picture map, kept beside the board (never in it)
     images = doc.get('images') if isinstance(doc.get('images'), dict) else {}
-    _SNAP[sport] = {'body': body, 'index': index, 'props': props, 'at': now, 'images': images, 'feeds': feeds}   # feeds: slip pool + recheck
+    _SNAP[sport] = {'body': body, 'index': index, 'props': props, 'at': now, 'images': images, 'feeds': feeds,   # feeds: slip pool + recheck
+                    'ua': units_all.key()}
     return 200, body
 
 
@@ -253,7 +288,10 @@ def snapshot(srv, sport):
     if sport not in SPORTS:
         return None
     try:
-        srv.shared(('ws_expansion', sport), lambda: _build(srv, sport), ttl=20)
+        srv.shared(('ws_expansion', sport, units_all.key()), lambda: _build(srv, sport), ttl=20)
+        s_ = _SNAP.get(sport)
+        if s_ is not None and s_.get('ua') != units_all.key():     # ua-1: the one snapshot slot was last built under the other stake flag (a toggle inside the TTL): one shared rebuild
+            srv.shared(('ws_expansion', sport, units_all.key(), 'again', s_.get('at')), lambda: _build(srv, sport), ttl=20)
     except Exception:
         # A failed read must not keep a once-fresh quote tradable or silently current.
         return None
@@ -436,6 +474,8 @@ def payload(x, leg, e):
             'competition': r['event'].get('competition_label') or r['event']['competition'], 'stat_label': r['market']['stat_label'],
             'period_label': r['market']['period_label'], 'platform_label': r['offer']['platform_label'], 'scout_side': sc.get('side'), 'on_side': on,
             'displayed_p': p, 'grade': grade, 'units': 0 if grade else None, 'stake_reason': sc.get('stake_reason') if grade else None,
+            # ua-1: a new receipt keeps the stake the member saw on Grader's side (the stored forecast's own stays)
+            **({'units': sc.get('units'), 'units_model': sc['units_model']} if grade and 'units_model' in sc else {}),
             'research': True, 'hold': None, 'projection': sc.get('projection'), 'forecast_p': p, 'forecast_at': sc.get('forecast_at'),
             'forecast_grade': grade, 'forecast_units': 0 if grade else None, 'l10': r['history']['l10'], 'feed_at': r['offer']['seen_at'],
             'rules_version': e.get('rules_version'), 'entry_type': e.get('entry_type')}

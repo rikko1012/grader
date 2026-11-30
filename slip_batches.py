@@ -35,6 +35,7 @@ batch-3 (2026-10-09):
   the slip pays at the smaller size; fewer than 2 live legs = refunded. Results are appended once per batch to
   DATA_DIR/slip_batch_results.jsonl (fsync), read at /admin/slip_batch_results.json.
 """
+import units_all
 import json
 import os
 import threading
@@ -117,7 +118,7 @@ def eligible(rows, now=None, model=None, controls=CONTROLS):
             out("saved grade kept during an outage (stale)"); continue
         if r.get("unavailable"):
             out("side not offered by the feed"); continue
-        if r.get("grade") not in controls["grades"] or (r.get("units") or 0) <= 0:
+        if r.get("grade") not in controls["grades"] or not units_all.staked(r):     # ua-1: the model's stake
             out("below B / no units"); continue
         if r.get("side") not in controls["sides"]:
             out("side not selected"); continue

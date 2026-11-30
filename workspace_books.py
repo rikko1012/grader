@@ -206,6 +206,7 @@ def _cap3(r, kind, over, under, market):
     if not cap_held(kind, s.get("side"), own_po(over, under), market):
         return
     s.pop("letter_held", None)
+    s.pop("units_model", None)                  # ua-1: no stake here, so no model stake either
     s.update(side=None, p_side=None, grade=None, units=None, stake_reason=None,
              hold={"label": CAP_HOLD_LABEL, "reason": CAP_TEXT},
              validation={"kind": "research", "label": CAP_HOLD_LABEL, "detail": CAP_TEXT},
@@ -244,6 +245,7 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
     if same:
         s = r["scout"]
         s["units"] = None
+        s.pop("units_model", None)              # ua-1: one stake per line - the entry's own row carries it
         s["stake_reason"] = f"Same line and saved chance as {base['offer']['platform_label']}; stakes are set for that entry only."
         if hist and sports_same:                   # NBA / NFL: the board's own counts stay; only its empty windows are filled
             bh = dict(base.get("history") or {})
@@ -261,10 +263,14 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
                       **({"line_chance": True} if chance else {})}
         r["history"] = hist or {"l5": None, "l10": None, "l20": None, "avg": None, "recent": None}
         r["market_chance"] = None
+    v_ = r["scout"].get("validation")
+    if isinstance(v_, dict) and str(v_.get("detail") or "").startswith("Grader grade. Stake from the grade"):
+        r["scout"]["validation"] = dict(v_, detail="Grader grade.")   # ua-1: this copy has no stake, so no stake table either
     if sport in ("cs2", "lol") and r["scout"].get("grade"):
         import letter_containment as lc               # lc-1: a held letter is never shown on an extra book's line either
         if lc.contained(sport, m.get("stat")):
             r["scout"].update(grade=None, letter_held=True, units=None)
+            r["scout"].pop("units_model", None)
     # cap-3: a sportsbook line priced far from even shows no side or letter (its own prices first; the board's market chance
     # only at the same line it was read at)
     _cap3(r, kind, over, under, base.get("market_chance") if same else None)
@@ -736,7 +742,8 @@ def board(srv, sport, pid):
             _note_lines(sport, pid, body, doc)
             _note_props(sport, pid, body, doc)
         return st, body
-    return srv.shared(("ws_books", sport, pid), compute, ttl=TTL)
+    import units_all
+    return srv.shared(("ws_books", sport, pid, units_all.key()), compute, ttl=TTL)     # ua-1 changes the copied records
 
 
 def open_lines(srv, sport, pid, now=None):

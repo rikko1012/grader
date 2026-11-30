@@ -101,7 +101,8 @@ NODE = shutil.which("node")
 def test_site_helpers_never_make_a_zero_unit_or_unavailable_pick_a_bet(tmp_path):
     html = (Path(__file__).resolve().parent.parent / "web" / "index.html").read_text(encoding="utf-8")
     want = {"LETTERS": r"const LETTERS = .*?;", "mGrade": r"const mGrade = .*?;", "isLeanV": r"const isLeanV = .*?;",
-            "zeroWhy": r"const zeroWhy = v =>.*?: \"\";", "sideGone": r"const sideGone = .*?;", "isBet": r"const isBet = .*?;"}
+            "zeroWhy": r"const zeroWhy = v =>.*?: \"\";", "sideGone": r"const sideGone = .*?;", "isBet": r"const isBet = .*?;",
+            "UA": r"const UA = .*?;", "mU": r"const mU = .*?;"}
     src = ["const esc = s => String(s);"] + [re.search(p, html, re.S).group(0) for p in want.values()]
     src.append("""
 const cases = [
@@ -109,7 +110,12 @@ const cases = [
   {side: "Less", grade: "LEAN", model_grade: "B", units: 0, side_unavailable: "Under not offered"},
   {side: "More", grade: "B", model_grade: "B", units: 0.5},
   {side: "More", grade: "LEAN", model_grade: "LEAN", units: 0},
-  {side: "More", grade: "LEAN", units: 0}];
+  {side: "More", grade: "LEAN", units: 0},
+  // ua-1 (owner 2026-11-30): the shown stake is floored, the model's own stays in units_model - never a bet on the floor alone
+  {side: "More", grade: "LEAN", model_grade: "B", units: 0.5, units_model: 0, stake_reason: "same-match exposure cap (8 bets on this team)"},
+  {side: "More", grade: "LEAN", model_grade: "LEAN", units: 0.5, units_model: 0},
+  {side: "More", grade: "B", model_grade: "B", units: 0.5, units_model: 0.5},
+  {side: "More", grade: "LEAN", model_grade: "B+", units: 1, units_model: 0}];
 console.log(JSON.stringify(cases.map(v => ({g: mGrade(v), lean: isLeanV(v), bet: isBet(v), why: zeroWhy(v)}))));""")
     f = tmp_path / "h.js"
     f.write_text("\n".join(src), encoding="utf-8")
@@ -117,6 +123,11 @@ console.log(JSON.stringify(cases.map(v => ({g: mGrade(v), lean: isLeanV(v), bet:
     assert out[0] == {"g": "B", "lean": False, "bet": False, "why": " — same-match exposure cap (8 bets on this team)"}
     assert out[1]["bet"] is False and out[1]["why"] == ""          # unavailable: never a bet, no 0U note
     assert out[2]["bet"] is True and out[3]["lean"] is True and out[4]["g"] == "LEAN"   # rows without gd-1 fields: as before
+    # ua-1 rows: the floor stake never makes a bet; the model's reason stays a plain note; a model-staked pick is a bet as before
+    assert out[5] == {"g": "B", "lean": False, "bet": False, "why": " — same-match exposure cap (8 bets on this team)"}
+    assert out[6]["bet"] is False and out[6]["lean"] is True and out[6]["why"] == ""
+    assert out[7]["bet"] is True and out[7]["why"] == ""
+    assert out[8]["bet"] is False and out[8]["why"] == ""          # a gated letter with no reason text: no invented note
 
 
 def test_rows_saved_before_gd1_get_the_same_display_until_regraded():

@@ -101,7 +101,7 @@ def test_one_compression_per_shared_body_for_a_crowd(srv, monkeypatch):
     assert all(st == 200 and h["content-encoding"] == "gzip" for st, h, _ in out)
     assert len({b for _, _, b in out}) == 1            # every member got the same compressed bytes
     assert calls["board"] == 1 and n["gz"] == 1        # one build, one compression (within the 5 s board window)
-    hit = server._RESULTS[("!enc", ("board", "underdog"))]
+    hit = server._RESULTS[("!enc", ("board", "underdog", server.units_all.key()))]     # ua-1's flag joins the board's key
     assert hit[2] == out[0][2]                         # the gzip copy lives in the result store (byte budget, sweep)
 
 

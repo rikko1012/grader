@@ -549,10 +549,15 @@
     var s = r && r.scout;
     return !!(s && (s.side === 'over' || s.side === 'under') && !s.grade && s.hold && s.hold.short === 'No grade yet' && !r.extra);
   }
+  /* ua-1: a sports side with no letter yet carries its Lean stake when the server sets one (else 0) */
+  function leanUnits(r) {
+    var u = r && r.scout && r.scout.units;
+    return typeof u === 'number' && isFinite(u) ? String(u) : '0';
+  }
   function pickHtml(r, doc, st) {
     if (!st || !st.side) return '';
     var side = st.side.toLowerCase(), scout = r.scout && r.scout.side === side;
-    if (scout && leanOnly(r)) st = Object.assign({}, st, {pick: '<span class="h-grade-text">Lean ' + (side === 'over' ? 'Over' : 'Under') + '</span>', stake: 'Stake 0U'});
+    if (scout && leanOnly(r)) st = Object.assign({}, st, {pick: '<span class="h-grade-text">Lean ' + (side === 'over' ? 'Over' : 'Under') + '</span>', stake: 'Stake ' + leanUnits(r) + 'U'});
     else if (scout && bareLean(r)) st = Object.assign({}, st, {pick: st.pick.replace(/>\s*Lean\s*</, '>Lean ' + (side === 'over' ? 'Over' : 'Under') + '<')});
     var pct = parseFloat(st.chance), hasChance = isFinite(pct);
     /* polish2: no Grader chance (player research only) = no side headline and no status chip: the prop itself leads */
@@ -1022,7 +1027,7 @@
       ch.classList.add('v3p-cgs');
       var b = ch.querySelector(':scope > b'), word = side === 'over' ? 'Over' : side === 'under' ? 'Under' : '';
       var hubStake = ch.querySelector(':scope > .h-dec-stake'), sv = hubStake ? (/Stake\s*(\S+)/.exec(hubStake.textContent) || [])[1] : null;
-      if (lean) sv = '0U';
+      if (lean) sv = leanUnits(r) + 'U';
       var lab = function (cls, html, ref, before) {
         var n = ch.querySelector(':scope > .' + cls);
         if (!n) { n = document.createElement('span'); n.className = cls; n.setAttribute('data-v3p-block', ''); n.setAttribute('aria-hidden', 'true'); }

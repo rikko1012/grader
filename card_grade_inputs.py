@@ -400,6 +400,9 @@ def _head(sport, rec, lean=False):
             stake["units"] = sc["units"]
         _put(stake, "rule", _sides(sc.get("stake_reason")))
         bu = out.pop("_band_units", None)
+        if _num(bu) and "units_model" in sc:            # ua-1 on: a Lean band carries the Lean stake (0.5U), as the row shows
+            import units_all
+            bu = units_all.shown(bu, "LEAN")
         if _num(bu) and sport == "cs2":
             stake["band_units"] = bu
         _put(out, "stake", stake)

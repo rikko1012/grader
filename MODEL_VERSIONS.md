@@ -1,5 +1,27 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## ua-1 — a stake on every prop with a Grader side (owner 2026-11-30 "Just add units to all props" / "Every prop, Leans 0.5U"; branch claude/units-all-1130; display / stake layer, NO model tag change)
+
+- **Layer, not a model change** (units_all.py, outside every frozen file): the grader, pick_verdict, the pick log, learning,
+  closing lines and settlement are untouched, so every model tag and every logged stake (and so the public /record, recaps,
+  P1 and cohort reports) stay the model's own. Members see `units` = the model's stake when above 0, else the letter's
+  stake: CS2 / LoL / soccer / tennis A+ 3U, A 2U, A- 1.5U, B+ 1U, B 0.5U, B- 0.5U, Lean 0.5U; NBA / NFL A 1U, B 0.5U, C 0.5U,
+  Lean 0.5U - cut by the grade's own caps (TAPE 0.5U, stand-in 1U, long break 1U, thin sample 1.5U, market 1.5U), never under
+  0.5U. `units_model` carries the model's own stake beside it.
+- **Selection unchanged:** Auto-build, Slip Studio, slip batches, recommended slips, posts, the exposure panel, parity sizing,
+  'Bets only', swaps and the My Picks forecast check read `units_model` (or the letter, for the sports whose rule is the
+  letter), so a floor stake never adds a Lean or a gated letter to any of them.
+- **Same-match cap** works on model stakes; picks it pushes to 0U show 0.5U. Floor stakes sit outside the 3U pool, so one
+  team / side / match can now show more than 3U in total.
+- **No stake** where there is no Grader side: side not offered, one-sided lines, extra-book copies, holds, BO3.gg shadow,
+  benched, outage with no saved grade, research-only rows. Review fixes (Nov 30): also no stake on a Grader side the platform
+  does not offer (NBA / NFL / soccer / tennis, as CS2 and LoL), nor on a one-sided soccer / tennis line whose offered side the
+  model puts under 50% (its side is the one not offered; saved live read: 56 of 75 soccer, 5 tennis rows). Staking those Leans
+  instead is an owner call (workspace_expansion._ua_pick). A CS2 board row saved before ua-1 (no ua_cap) shows 0.5U until its
+  regrade (within BOARD_EVERY), never more than its card.
+- **Rollback:** `SCOUT_UNITS_ALL=0` (read per call, joins every cache key it changes): the exact pre-ua-1 output
+  (tests/test_units_all_1130.py compares it with origin/main 0ea6178a's own output).
+
 ## `042a5339de` — awp-hs-1: stakes on AWPer headshot props (owner "yes", 2026-11-11; branch claude/grade-up-1111-cs2; stake rule only, no chance / letter / side / projection change)
 
 - **Change:** Gate A ("AWPer on a headshot prop" -> 0 units) is lifted in `grader.grade_leg`. An AWPer's headshot prop

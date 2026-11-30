@@ -148,7 +148,8 @@ def test_unticked_or_unseen_sports_stay_out(exp, monkeypatch):
     assert st == 400 and doc == {"error": "Choose at least one sport."}
 
 
-def test_recheck_track_and_settle_a_soccer_tennis_slip(exp):
+def test_recheck_track_and_settle_a_soccer_tennis_slip(exp, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     st, doc = gen(exp, slips=1)
     assert st == 200 and doc["slips"], doc
     slip = doc["slips"][0]
@@ -333,9 +334,10 @@ def _tracked(fx):
     return legs, boards
 
 
-def test_settler_pass_settles_soccer_tennis_receipts_in_my_picks(exp):
+def test_settler_pass_settles_soccer_tennis_receipts_in_my_picks(exp, monkeypatch):
     """The store's own settle pass (workspace_api._sources): a started soccer / tennis leg settles from its forecast's review; a leg
     with no review stays pending; My picks shows the result and the frozen 0U letter."""
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     import sqlite3
     legs, boards = _tracked(exp)
     con = sqlite3.connect(workspace_api.store().path)

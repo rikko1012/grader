@@ -249,7 +249,8 @@ def _zero_game_forecast(doc):
     return offer, f
 
 
-def test_zero_game_lettered_card_and_drawer_doc(expansion):
+def test_zero_game_lettered_card_and_drawer_doc(expansion, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     import server
     adapter.reset()
     offer, f = _zero_game_forecast(expansion['soccer'])

@@ -13,6 +13,7 @@ current grade differs from the latest saved forecast (wait for it to be logged),
 own estimate earns (grader.grade_from_p), a 0-unit / Lean line, a started match. No outside record (e.g. the Pikkit
 figures of the picks business) is ever attached to the grader.
 """
+import units_all
 import re
 import sqlite3
 from datetime import datetime, timezone
@@ -88,7 +89,7 @@ def drafts(board_rows, book, db_path, now=None, min_grade="B-"):
             if (r.get("book") or "underdog") != book or not r.get("side"):
                 continue
             label = f"{r.get('nick') or r.get('player')} {r.get('side')} {r.get('line')} {r.get('prop')}"
-            if r.get("grade") not in allowed or not (r.get("units") or 0) > 0:
+            if r.get("grade") not in allowed or not units_all.staked(r):      # ua-1: the model's stake, never the floor
                 continue                                            # Lean / 0U / below the asked grade: not a post
             st = r.get("start")
             if st and datetime.fromisoformat(str(st).replace("Z", "+00:00")) <= now:
@@ -132,7 +133,7 @@ def drafts(board_rows, book, db_path, now=None, min_grade="B-"):
             out.append({"forecast_id": f["id"], "pick_id": p["id"], "logged_at": f["logged_at"], "model_version": f["model_version"],
                         "platform": book, "line": f["line"], "side": f["pick"], "chance": fc["p_pick"], "grade": fc["grade"],
                         "chance_model": f["p_pick"], "grade_model": f["grade"],
-                        "stake_units_saved": f["units"], "stake_units_board": r.get("units"), "projection": f["lambda"],
+                        "stake_units_saved": f["units"], "stake_units_board": units_all.model_units(r), "projection": f["lambda"],
                         "match_start": p["match_start"], "last10_saved": f["rec_hit"], "text": t, "chars": x_len(t),
                         "player": p["player"], "prop": p["prop"], "scope": p["scope"] or "12", "player_id": r.get("player_id"),
                         "match_slug": r.get("match_slug"),

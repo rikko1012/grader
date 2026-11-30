@@ -31,6 +31,7 @@ def _cap_reported(r, prices):
     if max(ps) / t <= wb.CAP_MAX_SIDE_MARKET + 1e-12:
         return
     s.pop('letter_held', None)
+    s.pop('units_model', None)                  # ua-1: no stake here, so no model stake either
     s.update(side=None, p_side=None, grade=None, units=None, stake_reason=None,
              hold={'label': wb.CAP_HOLD_LABEL, 'reason': wb.CAP_TEXT},
              validation={'kind': 'research', 'label': wb.CAP_HOLD_LABEL, 'detail': wb.CAP_TEXT},
@@ -89,11 +90,13 @@ def build(srv, sport, now=None):
                 # extra book does (side, chance, letter; no stake: stakes are set for that entry only). Nothing is graded here.
                 sc = copy.deepcopy(same['scout'])
                 sc.update(units=None, stake_reason=f"Same line and saved chance as {same['offer']['platform_label']}; stakes are set for that entry only.")
+                sc.pop('units_model', None)     # ua-1: one stake per line
                 r['scout'] = sc
                 _cap_reported(r, p.get('reported_prices'))
             else:
                 # another line: Grader's projection only (no chance is read at a DraftKings-only line), as other books show it
                 r['scout'].update(grade=None, units=None, side=None, p_side=None, hold=None)
+                r['scout'].pop('units_model', None)
             r['market_chance'] = None
             r['market']['line_type'] = 'alternate' if p['kind'] == 'milestone' else 'book line'
             r['offer'].update(reported_prices=p.get('reported_prices') or [],

@@ -131,7 +131,9 @@ def letter_status(srv,sport):
         if b:
             return {'letters':'held','text':b}
         # audit 2026-11-05: a plain fact about what the board shows, never a claim about the letters (they sit beside each tier's hit rate)
-        return {'letters':'live','text':'The CS2 board shows letter grades.' if sport=='cs2' else 'The LoL board shows letter grades, at 0 units.'}
+        import units_all            # ua-1 on: LoL picks carry the grade's stake (the record itself scores sides, never stakes)
+        lol_text='The LoL board shows letter grades.' if units_all.enabled() else 'The LoL board shows letter grades, at 0 units.'
+        return {'letters':'live','text':'The CS2 board shows letter grades.' if sport=='cs2' else lol_text}
     import workspace_sports
     st,pub=workspace_sports._public(srv)
     d=((pub or {}).get('leagues') or {}).get(sport) if st==200 else None

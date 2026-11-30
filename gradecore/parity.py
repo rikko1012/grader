@@ -139,7 +139,7 @@ def of_record(rec, rated=False):
     except (TypeError, ValueError):
         whole = True
     ok = bool(rated) and rec.get("sport") == "cs2" and not held(rec) and not whole
-    units = s.get("units")
+    units = s.get("units_model", s.get("units"))      # ua-1: the model's own stake (a floor stake is never sized)
     sized = ok and isinstance(units, (int, float)) and not isinstance(units, bool) and units > 0
     return row(s.get("p_side"), side, o.get("platform"), (rec.get("market") or {}).get("line_type"), mult,
                (rec.get("history") or {}).get("l10"), p_push=s.get("p_push"), rated=ok, sized=sized)
