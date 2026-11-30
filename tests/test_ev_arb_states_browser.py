@@ -25,9 +25,17 @@ SHOTS = Path(os.environ["EV1130_SHOTS"]) if os.environ.get("EV1130_SHOTS") else 
 iso = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
+TARGETS = ('#hub-price-draft[open]', '.ev-generated', '.ev-ready', '#hub-market-results .h-pc-section, #hub-market-results .h-pc-none')
+
+
 def shot(p, name, size, theme="dark"):
     if SHOTS:
         SHOTS.mkdir(parents=True, exist_ok=True)
+        if size['width'] < 640:                       # the app scrolls inside its own shell on a phone: bring the state into view
+            for sel in TARGETS:
+                if p.locator(sel).count():
+                    p.locator(sel).first.scroll_into_view_if_needed()
+                    break
         p.screenshot(path=str(SHOTS / f"fixture_{name}_{size['width']}_{theme}.png"), full_page=True)
 
 

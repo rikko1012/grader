@@ -2219,6 +2219,7 @@ export function mount(C) {
     +'#u-hub .h-pc-alt{color:var(--u-muted)}#u-hub .h-pc-why{font-size:12px;color:var(--u-muted)}#u-hub .h-pd-moved{margin:8px 0;padding-left:18px}#u-hub .h-pd-age{color:var(--u-muted);font-size:12px;margin:2px 0 0}'
     +'#u-hub .h-pd-basis{font-size:13px;color:var(--u-muted)}#u-hub #hub-mt-alt[aria-pressed=true]{border-color:var(--u-accent,#3b82f6)}'
     +'#u-hub .h-pc-list,#u-hub .h-pc-chip,#u-hub .h-pc-age{font-variant-numeric:tabular-nums}'
+    +'#u-hub .h-mt-state .h-empty-title{display:block;margin-bottom:4px}'
     +'#u-hub .h-mt-state{padding:12px;border:1px dashed var(--u-line);border-radius:8px;color:var(--u-muted)}#u-hub .h-mt-state.h-warning{color:var(--u-text);border-color:var(--u-line2)}'
     +'#u-hub .h-mt-method ul{margin:6px 0;padding-left:18px}#u-hub .h-mt-method li{margin:4px 0}'
     +'#u-hub .h-market-tools .h-table-wrap{overflow-x:auto;margin:6px 0 14px}#u-hub .h-owner-table{width:100%;border-collapse:collapse}#u-hub .h-owner-table small{display:block}#u-hub .h-owner-table .h-num{white-space:nowrap}'
