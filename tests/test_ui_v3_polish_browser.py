@@ -16,6 +16,8 @@ from tests.test_ui_v3_browser import PHONE, DESK
 
 SOURCES = "#hub-sources"
 WHY_ONE = "Its lines stay off the board and out of Auto-build until it updates. Slip legs are rechecked before tracking."
+# a board read that failed on this page hides its lines here only (Auto-build pools from the server's own board)
+WHY_READ = "Its lines stay off this board until a refresh completes. Slip legs are rechecked before tracking."
 
 
 def ago(**kw):
@@ -48,12 +50,8 @@ def words(p, sel=SOURCES):
     return " ".join(p.locator(sel).text_content().split())
 
 
-def norm(t):
-    return " ".join(t.split())
-
-
 def src(p, sel=SOURCES):
-    return norm(p.locator(sel).inner_text())
+    return words(p, sel)
 
 
 def tab(p, sport):
@@ -162,14 +160,13 @@ def test_books_behind_at_one_shared_board_time_are_listed_together(browser, env,
         tamper(p, stale_nba)
         refresh(p)
         text = words(p)
-        labels = p.evaluate("Object.keys(window.ScoutV3.boardRecs()).filter(k=>k.startsWith('nba|')).length")
-        assert labels > 0
         m = re.match(r"^Source updates: NBA · ([A-Za-z]+(?:, [A-Za-z]+)+) · checked 42 min ago\. " + re.escape(WHY_ONE.replace("Its", "Their").replace("until it updates", "until they update")), text)
         assert m and "PrizePicks" in m.group(1) and "Underdog" in m.group(1), text
         assert text.count(" · checked ") == 1, text                                       # one time for the books that share it
         # a sportsbook row (no pick'em feed of its own) is not part of the named books and stays on the board
         left = p.evaluate("[...document.querySelectorAll('#hub-rows>tr[data-record]')].map(t=>t.dataset.record)")
         assert all(k.split("|")[1] not in ("prizepicks", "underdog") for k in left), left
+        assert p.evaluate("Object.keys(window.ScoutV3.boardRecs()).some(k=>k.startsWith('nba|'))")       # the NBA board was read
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -185,7 +182,8 @@ def test_a_failed_board_read_says_so_instead_of_no_current_lines(browser, env, m
         p.wait_for_selector("#hub-empty:not([hidden]) .h-empty-title", timeout=20000)
         assert p.locator("#hub-empty .h-empty-title").inner_text() == "The last refresh did not complete"
         assert p.locator("#hub-empty [data-hub=refresh]").inner_text() == "Try again"
-        assert words(p).startswith("Source updates: CS2 · the last refresh did not complete. " + WHY_ONE)
+        assert words(p).startswith("Source updates: CS2 · the last refresh did not complete. " + WHY_READ)
+        assert "Auto-build" not in words(p)
         p.unroute("**/api/upgrade/board*")
         p.locator("#hub-empty [data-hub=refresh]").click()
         p.wait_for_selector(f"{ROW}[data-record^='cs2|']", timeout=20000)
@@ -210,7 +208,6 @@ def test_board_numbers_are_tabular_figures(browser, env, monkeypatch, size, them
         bad = [g for g in present if "tabular-nums" not in g[1]]
         assert not bad, bad
         assert all(g[2].startswith("Outfit") for g in present), present
-        # the hit figure keeps its token whole and the source text's words are not forced to figures
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -220,6 +217,7 @@ def test_board_numbers_are_tabular_figures(browser, env, monkeypatch, size, them
 def test_desktop_number_columns_line_up(browser, env, monkeypatch, width):
     c, p = open_board(browser, env, monkeypatch, "/#all-sports", {"width": width, "height": 900}, "dark")
     try:
+        p.evaluate("document.fonts.ready.then(() => 1)")        # V3_FONTS=1 measures the real Outfit, not the fallback face
         m = p.evaluate("""() => {
           const al = s => [...document.querySelectorAll('#hub-table ' + s)].map(e => getComputedStyle(e).textAlign);
           const rows = [...document.querySelectorAll('#hub-rows>tr[data-record]')].slice(0, 10);
@@ -377,5 +375,47 @@ def test_reduced_motion_stops_the_refresh_spin_and_the_shimmer(browser, env, mon
           out.sk = getComputedStyle(k).animationName; k.remove(); return out; }""")
         assert m["anim"] == "none" and float(m["op"]) < 1, m
         assert m["sk"] == "none", m
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_a_refresh_keeps_the_page_scroll_picked_lines_open_filters_and_focus(browser, env, monkeypatch, size):
+    """Preserved state: a refresh (the minute poll runs the same load) repaints the rows in place. The member's page of the list,
+    scroll position, picked lines, open More filters and the focused control all stay where they were."""
+    c, p = open_board(browser, env, monkeypatch, "/#all-sports", size, "dark")
+    try:
+        nxt = p.locator("#hub-pagination [data-hub=page][data-id='1']")
+        paged = nxt.count() == 1 and not nxt.is_disabled()
+        if paged:
+            nxt.click()
+            p.wait_for_function("/^\D*\d+\D+\d+/.test(document.querySelector('#hub-pagination span').textContent) && !document.querySelector('#hub-pagination span').textContent.startsWith('1')")
+        page_text = p.locator("#hub-pagination span").text_content() if p.locator("#hub-pagination span").count() else ""
+        p.locator(f"{ROW} .h-add:not(.h-add-info):not(.selected)").first.click()
+        p.wait_for_selector(f"{ROW} .h-add.is-on")
+        picked = p.evaluate("[...document.querySelectorAll('#hub-rows>tr[data-record]:has(.h-add.is-on)')].map(t=>t.dataset.record)")
+        p.locator("#hub-filters-toggle").click()
+        p.wait_for_selector("#hub-filter-pop:not([hidden])")
+        more = p.locator("#hub-filter-pop .sc-more-filters")
+        if not more.evaluate("d => d.open"):
+            more.locator("summary").click()
+        p.locator("#hub-filter-pop .h-pop-foot [data-hub=filters]").click()     # close the pop-over (the details keeps its state)
+        p.evaluate("window.scrollTo(0, Math.min(600, document.documentElement.scrollHeight - innerHeight))")
+        p.wait_for_timeout(200)
+        y = p.evaluate("scrollY")
+        p.locator(f"{ROW} .h-player").nth(2).focus()
+        focused = p.evaluate("document.activeElement.closest('tr[data-record]')?.dataset.record")
+        assert focused
+        p.evaluate("document.querySelector('.h-toolbar [data-hub=refresh]').click()")
+        p.wait_for_timeout(200)
+        p.wait_for_function("document.querySelector('.h-toolbar .h-refresh').getAttribute('aria-busy') !== 'true'", timeout=20000)
+        p.wait_for_timeout(400)
+        assert abs(p.evaluate("scrollY") - y) <= 2, (y, p.evaluate("scrollY"))
+        assert p.evaluate("[...document.querySelectorAll('#hub-rows>tr[data-record]:has(.h-add.is-on)')].map(t=>t.dataset.record)") == picked
+        if page_text:
+            assert p.locator("#hub-pagination span").text_content() == page_text
+        assert p.locator("#hub-filter-pop .sc-more-filters").evaluate("d => d.open") is True
+        assert p.evaluate("document.activeElement.closest('tr[data-record]')?.dataset.record") == focused
+        assert not p.errors, p.errors
     finally:
         c.close()

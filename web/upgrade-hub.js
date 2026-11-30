@@ -762,7 +762,7 @@ export function mount(C) {
     const out=[];
     for(const s of sports) {
       const b=R.boards[s];if(!b?.at)continue;
-      if(b.error){out.push({n:1,text:`${SPORTS[s]||s} · the last refresh did not complete`});continue;}
+      if(b.error){out.push({n:1,read:true,text:`${SPORTS[s]||s} · the last refresh did not complete`});continue;}
       const feeds=Object.entries(b.feeds||{}).filter(([p,f])=>f&&C.PLATFORMS[p]?.label), late=feeds.filter(([,f])=>FEED_LATE.has(f.state));
       if(!late.length)continue;
       const since=([p,f])=>f.state==='stale'?(Date.parse(f.at)||newestSeen(b,p)):newestSeen(b,p);
@@ -771,12 +771,17 @@ export function mount(C) {
     }
     return out;
   }
-  /* the one text: what is delayed, since when, and what it means for the lines on screen (definite facts, no status word) */
+  /* the one text: what is delayed, since when, and what it means for the lines on screen (definite facts, no status word). A feed the
+     server holds back is out of Auto-build too (slip_quality.exclusion reads the same feed state); a board read that failed on this
+     page hides that sport's lines here only (Auto-build pools from the server's own board), so its sentence names the board only. */
   function sourcesText(sports) {
     const out=sourceDelays(sports);
     if(!out.length)return '';
-    const one=out.length===1&&out[0].n===1;
-    return `<b>Source updates:</b> <span class="h-src-items">${out.map(x=>esc(x.text)).join('; ')}.</span> <span class="h-src-why">${one?'Its':'Their'} lines stay off the board and out of Auto-build until ${one?'it updates':'they update'}. Slip legs are rechecked before tracking.</span>`;
+    const one=out.length===1&&out[0].n===1, reads=out.filter(x=>x.read).length;
+    const why=!reads?`${one?'Its':'Their'} lines stay off the board and out of Auto-build until ${one?'it updates':'they update'}.`
+      :reads===out.length?`${one?'Its':'Their'} lines stay off this board until a refresh completes.`
+      :'Their lines stay off this board until each source updates and a refresh completes.';
+    return `<b>Source updates:</b> <span class="h-src-items">${out.map(x=>esc(x.text)).join('; ')}.</span> <span class="h-src-why">${why} Slip legs are rechecked before tracking.</span>`;
   }
   function sourcesHtml() {
     const t=sourcesText(visibleSports());
@@ -845,7 +850,7 @@ export function mount(C) {
     $('hub-count').textContent=`${players.length.toLocaleString()} ${players.length===1?'player':'players'} · ${list.length.toLocaleString()} ${list.length===1?'line':'lines'}`;}
     $('hub-clear').hidden=!activeFilters()&&H.book==='all'&&!H.q;
     $('hub-chips').innerHTML=filterChips();
-    if(!H.loading){const src=sourcesHtml();if($('hub-sources').innerHTML!==src)$('hub-sources').innerHTML=src;}
+    if(!H.loading){const src=sourcesHtml();if($('hub-sources').innerHTML!==src)$('hub-sources').innerHTML=src;try{paintStudioSources();}catch(e){/* Slips keeps its own content */}}
     /* lc-1 (SCOUT_LETTER_CONTAINMENT, off unless the owner turns it on): one plain-fact banner per visible sport whose letters
        the server holds; those rows read Lean Over/Under with the chance, no letter, 0U */
     const heldSports=[...new Set(list.filter(r=>r.scout.letter_held).map(r=>r.sport))];
