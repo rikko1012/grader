@@ -238,8 +238,10 @@ def test_v3_moneylines_notice_lists_every_plan_for_a_signed_in_non_member(browse
         assert links.count() == 7
         assert [links.nth(i).get_attribute("href") for i in range(7)] == [plans.checkout(k) for k in plans.KEYS]
         for i, pl in enumerate(plans.PLANS):
-            assert links.nth(i).inner_text().startswith(pl.label), (i, links.nth(i).inner_text())
+            assert links.nth(i).inner_text().startswith(pl.label + ": " + plans.price_text(pl)), (i, links.nth(i).inner_text())
             assert links.nth(i).is_visible() and links.nth(i).bounding_box()["height"] >= 44
+        assert links.first.inner_text() == "Free trial: 1 day free, then $24.99 a month"          # the trial names what it costs after
+        assert links.nth(3).inner_text() == "3 months: $69.99 every 3 months. About $23.33 a month"
         assert p.evaluate(CLIPPED, "#v3-ml-section .v3x-plans") == []
         no_h_scroll(p)
         shot(p, f"gate-v3-moneylines-{size['width']}-{theme}")

@@ -418,7 +418,8 @@
     }).slice(0, 12);
     if (!ps.length) return '';
     return '<span class="v3x-plans">' + ps.map(function (p) {
-      return '<a class="v3x-link" href="' + esc(p.checkout) + '">' + esc(p.name) + ' ' + esc(p.price) + (p.per ? ' ' + esc(p.per) : '') + '</a>';
+      var terms = p.text ? ': ' + p.text + (p.note && !p.featured ? '. ' + p.note : '') : ' ' + (p.price || '') + (p.per ? ' ' + p.per : '');
+      return '<a class="v3x-link" href="' + esc(p.checkout) + '">' + esc(p.name + terms) + '</a>';
     }).join(' ') + '</span>';
   }
   function authHtml() {
