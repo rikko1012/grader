@@ -45,8 +45,19 @@ def picks_db(tmp, rows):
     con = sqlite3.connect(str(tmp / "fx_picks.db"))
     con.execute("DROP TABLE IF EXISTS picks")
     con.execute(f"CREATE TABLE picks (id INTEGER PRIMARY KEY, {', '.join(PICK_COLS)})")
+    # lc-6: each pick's forecast revision with the board quote it was graded on (forecasts.quote: the sides the feed listed);
+    # quote=None on a pick = no stored quote (its sides are not established)
+    con.execute("DROP TABLE IF EXISTS forecasts")
+    con.execute("CREATE TABLE forecasts (id INTEGER PRIMARY KEY, pick_id INTEGER, kind TEXT, logged_at TEXT, line REAL, pick TEXT, "
+                "model_version TEXT, quote TEXT)")
     for r in rows:
-        con.execute(f"INSERT INTO picks ({', '.join(PICK_COLS)}) VALUES ({', '.join('?' * len(PICK_COLS))})", tuple(r.get(c) for c in PICK_COLS))
+        cur = con.execute(f"INSERT INTO picks ({', '.join(PICK_COLS)}) VALUES ({', '.join('?' * len(PICK_COLS))})",
+                          tuple(r.get(c) for c in PICK_COLS))
+        q = r.get("quote", (True, True))
+        if q is not None:
+            con.execute("INSERT INTO forecasts (pick_id, kind, logged_at, line, quote) VALUES (?,?,?,?,?)",
+                        (cur.lastrowid, "first", r.get("logged_at"), r.get("line"),
+                         json.dumps({"over_offered": q[0], "under_offered": q[1]})))
     con.commit()
     return con
 
@@ -80,7 +91,8 @@ def closing_db(tmp, rows):
 def crow(i, line, **kw):
     """A prior closing row for match i (i + 1 days before NOW), the HLTV match hltv:<100 + i>, pick-log slug m<i>."""
     t = NOW - (i + 1) * DAY
-    r = {"event_id": f"hltv:{100 + i}", "match_slug": f"m{i}", "settle_slug": f"m{i}", "line": line, "lock_utc": iso(t)}
+    r = {"event_id": f"hltv:{100 + i}", "match_slug": f"m{i}", "settle_slug": f"m{i}", "line": line, "lock_utc": iso(t),
+         "over_offered": 1, "under_offered": 1}                         # lc-6: a two-sided standard closing (as written at lock)
     r.update(kw)
     return r
 
@@ -103,7 +115,7 @@ def games(n, value=30.0, first=100):
 def board_row(line=38.5, rid="u1", book="underdog", pid=77, nick="vargo", prop="kills", match="hltv:900", slug="tonight", **kw):
     r = {"id": rid, "book": book, "player_id": pid, "nick": nick, "player": nick, "prop": prop, "scope": "12", "line": line,
          "match_id": match, "match_slug": slug, "settle_slug": slug, "graded_at": iso(NOW - 600), "team_name": "Halcyon",
-         "start": iso(NOW + 3 * 3600)}
+         "start": iso(NOW + 3 * 3600), "over_available": True, "under_available": True}   # lc-6: a two-sided offer
     r.update(kw)
     return r
 

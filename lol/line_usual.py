@@ -13,11 +13,17 @@ Definitions (one definition everywhere - card, side store, registration):
   alternate / promo lines are priced off the standard by design and never count as a move);
 - prior lines: the CLOSING line (last line seen before lock) of each earlier event of that key, one per event, current event
   excluded, only events that started before now;
-- usual line: the MEAN of the last MAX_EVENTS prior closing lines, stated only with at least MIN_EVENTS events. The CS2 card's
-  "Avg closing line" tile (workspace_linehist) has its own row rule (board book, last 10 games played, stale closings left out), so
-  the CS2 producer builds the block from the tile's own rows when the tile shows, and the card (card_grade_inputs.line_vs_usual /
-  web/upgrade-cards.js lvuOf) shows no "Line vs usual" item when a closing-basis usual differs from the tile - never two numbers
-  under one label;
+- usual line: the MEAN of the last MAX_EVENTS prior closing lines, stated only with at least MIN_EVENTS events. CS2 (lc-4): the
+  card's "Avg closing line" tile and the CS2 usual line are ONE function (workspace_linehist.eligible_l10: the newest 10 games of
+  the player's HLTV series that have a closing line on this app, stale closings left out, ineligible games left out without
+  refilling the window from game 11) with ONE eligibility lookup, so both show the same mean over the same "last N eligible
+  games"; the card guard (card_grade_inputs.lvu_tile_clash / web/upgrade-cards.js lvuOf: no "Line vs usual" item when a
+  closing-basis usual differs from the tile) stays as a safety net - never two numbers under one label;
+- side category (lc-6, owner 2026-11-30 "one-sided lines"): every closing carries the category its OWN stored offer record
+  states (side_category: both sides listed = two_sided_standard, one = one_sided_over / one_sided_under, a record that does not
+  say = unverified_sides). A usual line is built only from prior closings of the current line's category (side_exclusion);
+  a one-sided offer is never compared with a two-sided closing as though the difference were a line move, and side
+  availability is never inferred from what an older filter allowed. Excluded closings stay stored unchanged;
 - moved: |line - usual| >= ABS_MIN and >= REL_MIN of the usual line (the lx-1 thresholds).
 
 Two different comparisons, two different records (owner 2026-11-29: keep their records, labels and timestamps distinct):
@@ -81,10 +87,53 @@ def _num(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
 
 
-def usual(prior, current_event=None, now=None):
-    """prior: iterable of {"event", "start" (ISO str), "line", "seen" (ISO, when this closing was observed), "line_type"}.
-    Returns {"usual", "n", "lines", "first", "last"} or None. Dedupes to the latest-seen line per event, drops the current event,
-    alternates and events not started before now, keeps the most recent MAX_EVENTS by start."""
+# lc-6: side-availability categories (one name everywhere: cards, side stores, admin audits)
+TWO_SIDED = "two_sided_standard"
+ONE_SIDED_OVER = "one_sided_over"
+ONE_SIDED_UNDER = "one_sided_under"
+UNVERIFIED_SIDES = "unverified_sides"
+SIDE_CATEGORIES = (TWO_SIDED, ONE_SIDED_OVER, ONE_SIDED_UNDER, UNVERIFIED_SIDES)
+OTHER_SIDE_CATEGORY = "other_side_category"     # exclusion reason: a prior closing of another established category
+SIDE_EXCLUSIONS = (UNVERIFIED_SIDES, OTHER_SIDE_CATEGORY)
+
+
+def side_category(over, under):
+    """The category one stored offer record states. over / under: True = the record lists that side, False = it does not,
+    None = the record does not say (unread, not confirmed by the feed). Any None -> unverified_sides; neither side listed ->
+    unverified_sides (no offer to compare)."""
+    if over is True and under is True:
+        return TWO_SIDED
+    if over is True and under is False:
+        return ONE_SIDED_OVER
+    if over is False and under is True:
+        return ONE_SIDED_UNDER
+    return UNVERIFIED_SIDES
+
+
+def side_exclusion(category, closing_category):
+    """None when a prior closing of closing_category may count in the usual line of a line of `category`; else the reason:
+    unverified_sides (either record does not establish its sides) or other_side_category (two established, different
+    categories)."""
+    if category not in SIDE_CATEGORIES[:3] or closing_category not in SIDE_CATEGORIES[:3]:
+        return UNVERIFIED_SIDES
+    return None if category == closing_category else OTHER_SIDE_CATEGORY
+
+
+def sides_check(graded_category, closing_category):
+    """Closing comparison: "verified" (both records establish the same category), "uncertain" (either record does not
+    establish its sides: reported apart, never in the verified headline or its denominator) or "differs" (two established,
+    different categories: not compared at all - a one-sided offer is not a line move of a two-sided one)."""
+    why = side_exclusion(graded_category, closing_category)
+    return "verified" if why is None else "uncertain" if why == UNVERIFIED_SIDES else "differs"
+
+
+def usual(prior, current_event=None, now=None, category=None):
+    """prior: iterable of {"event", "start" (ISO str), "line", "seen" (ISO, when this closing was observed), "line_type"} (with
+    category given, also "category": that closing's own side_category). Returns {"usual", "n", "lines", "first", "last"} or None.
+    Dedupes to the latest-seen line per event, drops the current event, alternates and events not started before now, keeps the
+    most recent MAX_EVENTS by start. category (lc-6, default None = exactly as before): an event whose latest-seen closing
+    fails side_exclusion(category, its category) is left out before the window is taken (as the producers' other eligibility
+    exclusions), and the answer also carries "side_excluded": [(event, reason)] (the closings themselves are not touched)."""
     per = {}
     for p in prior or ():
         ev, line, st = p.get("event"), p.get("line"), p.get("start")
@@ -97,12 +146,22 @@ def usual(prior, current_event=None, now=None):
         cur = per.get(str(ev))
         if cur is None or (p.get("seen") or "") > (cur.get("seen") or ""):
             per[str(ev)] = p
+    side_excluded = []
+    if category is not None:
+        for ev in sorted(per, key=lambda e: per[e]["start"]):
+            why = side_exclusion(category, per[ev].get("category"))
+            if why:
+                side_excluded.append((ev, why))
+                del per[ev]
     rows = sorted(per.values(), key=lambda p: p["start"])[-MAX_EVENTS:]
     if len(rows) < MIN_EVENTS:
         return None
     lines = [float(p["line"]) for p in rows]
-    return {"usual": round(sum(lines) / len(lines), 2), "n": len(lines), "lines": lines,
-            "first": rows[0]["start"], "last": rows[-1]["start"]}
+    out = {"usual": round(sum(lines) / len(lines), 2), "n": len(lines), "lines": lines,
+           "first": rows[0]["start"], "last": rows[-1]["start"]}
+    if category is not None:
+        out["side_excluded"] = side_excluded
+    return out
 
 
 def moved(line, u):

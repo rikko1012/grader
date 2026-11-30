@@ -346,6 +346,68 @@ def _ineligible_for(x):
         return None
 
 
+# ------------------------------------------------------------------------------------------------ lc-6: side categories
+
+def offer_category(x):
+    """lc-6 (owner 2026-11-30 "one-sided lines"): the side category of one board offer, read with the rule its closing row is
+    written with (closing_lines._offered: the feed's over_available / under_available as the adapter stored them). One function
+    for the background pass and the member /line path."""
+    import closing_lines as cl
+    import line_usual as lu
+    if not isinstance(x, dict):
+        return lu.UNVERIFIED_SIDES
+    return lu.side_category(cl._offered(x, "over"), cl._offered(x, "under"))
+
+
+def _flag(v):
+    if v is None or isinstance(v, bool):
+        return v
+    return bool(v) if isinstance(v, (int, float)) and v in (0, 1) else None
+
+
+def closing_category(c):
+    """The side category a saved closing row states (its own over_offered / under_offered, written at lock from the offer as
+    read; a row without them - a read that did not select them - does not say)."""
+    import line_usual as lu
+    if not isinstance(c, dict):
+        return lu.UNVERIFIED_SIDES
+    return lu.side_category(_flag(c.get("over_offered")), _flag(c.get("under_offered")))
+
+
+def side_lookup(x, closing_rows, stale=None):
+    """hltv key -> lc-6 side exclusion of that game's closing (the FIRST usable row of the match, the row the tile and L10 vs
+    closing use: newest lock first, a numeric line, not stale) against this offer's category, or None (same category, or no
+    closing row for that game)."""
+    import line_usual as lu
+    cat, by = offer_category(x), {}
+    for c in closing_rows or []:
+        k = _hltv_key(c.get("event_id"))
+        if k and k not in by and _num(c.get("line")) is not None and not (stale and stale(c)):
+            by[k] = closing_category(c)
+
+    def look(k):
+        cc = by.get(k)
+        return None if cc is None else lu.side_exclusion(cat, cc)
+    return look
+
+
+def sided(x, closing_rows, ineligible, stale=None):
+    """lc-6: the ONE eligibility lookup of the card's "Avg closing line" tile, the lu-1 usual line and L10 vs closing: the
+    settlement code first (ineligible: void / rescheduled), else the side exclusion (unverified_sides / other_side_category).
+    None when ineligible is None (SCOUT_LINE_USUAL off or no pass yet): the tile and L10 then count every game exactly as
+    before - one switch rolls both rules back."""
+    if ineligible is None:
+        return None
+    if stale is None:
+        import closing_lines as cl
+        stale = cl.is_stale
+    side = side_lookup(x, closing_rows, stale)
+
+    def look(k):
+        return ineligible(k) or side(k)
+    return look
+
+
 # ------------------------------------------------------------------------------------------------ the /line block
 
 def block(srv, x, siblings, full, closing_args=None, now=None):
@@ -370,7 +432,7 @@ def block(srv, x, siblings, full, closing_args=None, now=None):
             rows = srv.shared(("ws_closing",) + tuple(closing_args), lambda: (200, cl.rows_for(*closing_args)), ttl=cl.CACHE_TTL)[1]
             bk = _book(x)
             note = (lambda o, c, a: cl.move_note(o, c, a, bk)) if cl.move_notes_on() else None
-            inel = _ineligible_for(x)
+            inel = sided(x, rows or [], _ineligible_for(x), stale=cl.is_stale)   # lc-6: settlement, then side category
             marks = closing_marks(full["ser"], full["mids"], rows or [], stale=cl.is_stale, note=note, ineligible=inel)
         except Exception:
             pass

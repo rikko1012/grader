@@ -32,12 +32,19 @@ def db(tmp_path, monkeypatch):
 EV = [0]
 
 
-def event(con, platform, key, line, seen, odds="standard", event="open", scope="maps_1_2_3", stat="kills", promo=None):
+TWO_SIDES = {"prizepicks": {"higher": {"offered": True}, "lower": {"offered": True}, "basis": "standard line, no restriction sent"},
+             "underdog": {"higher": {"status": "active"}, "lower": {"status": "active"}}}
+
+
+def event(con, platform, key, line, seen, odds="standard", event="open", scope="maps_1_2_3", stat="kills", promo=None, sides=None):
+    """One market_events revision. sides: the stored sides field (default: both sides listed, as the feed stores a two-sided line;
+    lc-6 reads every line's side category from it)."""
     EV[0] += 1
     data = {"market_key": key, "line": line, "odds_type": odds, "extra": {"is_promo": promo}}
+    sides = TWO_SIDES.get(platform, {}) if sides is None else sides
     cur = con.execute("INSERT INTO market_events (sport, platform, market_key, event, observed_at, stat, scope, market_type, odds_type, "
-                      "line, sides, status, data) VALUES ('lol', ?, ?, ?, ?, ?, ?, 'single', ?, ?, '{}', 'pre_game', ?)",
-                      (platform, key, event, iso(seen), stat, scope, odds, line, json.dumps(data)))
+                      "line, sides, status, data) VALUES ('lol', ?, ?, ?, ?, ?, ?, 'single', ?, ?, ?, 'pre_game', ?)",
+                      (platform, key, event, iso(seen), stat, scope, odds, line, json.dumps(sides), json.dumps(data)))
     return cur.lastrowid
 
 
