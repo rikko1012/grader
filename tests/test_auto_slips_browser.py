@@ -133,13 +133,15 @@ def test_ready_ev_empty_state_says_what_was_checked(browser, env, monkeypatch, s
     c = context(browser, env, size)
     doc = {"version": "auto-1", "as_of": "2099-01-01T00:00:00Z", "arb": None,
            "ev": {"state": "ok", "entries": [{"app": "prizepicks", "entry": "power", "n": 2, "slips": [], "positive_legs": 0}],
-                  "books": ["BetRivers", "FanDuel"], "priced_legs": 37}}
+                  "books": ["BetRivers", "FanDuel"], "priced_legs": 188, "priced_legs_by_app": {"prizepicks": 37, "underdog": 188}}}
     c.route("**/api/upgrade/auto-slips", lambda r: r.fulfill(json=doc))
     try:
         p = open_page(c, env, "/#/ev", size)
-        p.wait_for_function("document.querySelector('.ev-ready')?.textContent.includes('Checked 37 priced legs')", timeout=30000)
+        # 2026-11-30 (C11 / C12): the selected app's own priced count (never the larger Underdog count), and "no leg beats an
+        # entry" is its own state (not the "too few games" one)
+        p.wait_for_function("document.querySelector('.ev-ready')?.textContent.includes('Checked 37 priced PrizePicks legs')", timeout=30000)
         t = p.locator(".ev-ready").inner_text()
-        assert "BetRivers, FanDuel" in t and "No PrizePicks slip can be built" in t
+        assert "BetRivers, FanDuel" in t and "No PrizePicks leg beats an entry right now." in t and "188" not in t
         assert p.locator(".ev-ready-card").count() == 0
         no_h_scroll(p)
         assert not p.errors

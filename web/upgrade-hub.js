@@ -1934,7 +1934,7 @@ export function mount(C) {
       +`<label>Minimum expected<select id="hub-mt-minEv">${[['0','Any amount'],['0.01','$1 or more per $100'],['0.02','$2 or more per $100'],['0.05','$5 or more per $100']].map(([v,l])=>opt(v,l,f.minEv)).join('')}</select></label>`
       +`<label>Checked within<select id="hub-mt-fresh">${opt('all','Any time',f.fresh)}${fresh.map(([s,l])=>opt(s,'The last '+l,f.fresh)).join('')}</select></label>`
       +`<label>Sort<select id="hub-mt-sort">${[['ev','Best value'],['chance','Highest fair chance'],['fresh','Newest check']].map(([v,l])=>opt(v,l,f.sort)).join('')}</select></label>`
-      +`<label class="h-mt-check"><input type="checkbox" id="hub-mt-alt"${f.alt?' checked':''}> Include alternate lines</label>`
+      +`<button type="button" id="hub-mt-alt" data-hub="market-alt" aria-pressed="${!!f.alt}">Include alternate lines</button>`
       +`<button type="button" id="hub-mt-dense" data-hub="market-density" aria-pressed="${f.dense}">Compact rows</button></div></details></div>`;
   }
   const mtMoney=x=>'$'+Number(x).toFixed(2);
@@ -1997,7 +1997,7 @@ export function mount(C) {
   }
   /* C16 (2026-11-30): a refused draft names each price that moved or went, with its old and new price (workspace_price_slips
      DraftRefused); the entered stake is kept for the next try */
-  const mtOdds=d=>num(d)&&d>1?(d>=2?'+'+Math.round((d-1)*100):'−'+Math.round(100/(d-1))):null;
+  const mtOdds=d=>num(d)&&d>1?(d>=2?'+'+Math.round((d-1)*100):'-'+Math.round(100/(d-1))):null;   /* the server's american() form */
   function mtRefusal(doc){
     const legs=(doc&&Array.isArray(doc.legs)?doc.legs:[]).filter(l=>l&&l.book);
     if(!legs.length)return '';
@@ -2204,8 +2204,8 @@ export function mount(C) {
     +'#u-hub .h-pc-stake{display:inline-flex;align-items:center;gap:6px;margin:0 0 8px;color:var(--u-muted)}#u-hub .h-pc-stake input{width:120px;min-height:40px;font-variant-numeric:tabular-nums}'
     +'#u-hub .h-pc-stake-err{margin:-4px 0 8px;color:var(--u-text);font-size:12px}#u-hub .h-pc-stake input[aria-invalid=true]{border-color:var(--u-warn,#d97706)}'
     +'#u-hub .h-pc-alt{color:var(--u-muted)}#u-hub .h-pc-why{font-size:12px;color:var(--u-muted)}#u-hub .h-pd-moved{margin:8px 0;padding-left:18px}#u-hub .h-pd-age{color:var(--u-muted);font-size:12px;margin:2px 0 0}'
-    +'#u-hub .h-pd-basis{font-size:13px;color:var(--u-muted)}#u-hub .h-mt-check{display:inline-flex!important;flex-direction:row!important;align-items:center;gap:8px;min-height:40px;font-size:13px!important;color:var(--u-text)!important}'
-    +'#u-hub .h-mt-check input{width:auto!important;min-height:0!important}#u-hub .h-pc-list,#u-hub .h-pc-chip,#u-hub .h-pc-age{font-variant-numeric:tabular-nums}'
+    +'#u-hub .h-pd-basis{font-size:13px;color:var(--u-muted)}#u-hub #hub-mt-alt[aria-pressed=true]{border-color:var(--u-accent,#3b82f6)}'
+    +'#u-hub .h-pc-list,#u-hub .h-pc-chip,#u-hub .h-pc-age{font-variant-numeric:tabular-nums}'
     +'#u-hub .h-mt-state{padding:12px;border:1px dashed var(--u-line);border-radius:8px;color:var(--u-muted)}#u-hub .h-mt-state.h-warning{color:var(--u-text);border-color:var(--u-line2)}'
     +'#u-hub .h-mt-method ul{margin:6px 0;padding-left:18px}#u-hub .h-mt-method li{margin:4px 0}'
     +'#u-hub .h-market-tools .h-table-wrap{overflow-x:auto;margin:6px 0 14px}#u-hub .h-owner-table{width:100%;border-collapse:collapse}#u-hub .h-owner-table small{display:block}#u-hub .h-owner-table .h-num{white-space:nowrap}'
@@ -2251,7 +2251,7 @@ export function mount(C) {
       if(host)host.innerHTML=`<section class="h-market-tools h-mt-own" id="hub-market-tools" data-mode="${mode}"><div class="h-section-head"><div><h2 tabindex="-1">${mode==='arb'?'Both sides at two books':'Sportsbook prices above their fair chance'}</h2><p>${mode==='arb'?'Lines where two books let you bet Over and Under and get more back than you staked either way.':'Sportsbook EV: single bets whose price pays more than the fair chance is worth, per $100 staked, best first. Pick\'em entry EV above is per pick on the selected entry.'}</p></div><button data-hub="refresh-markets">Refresh prices</button></div><div id="hub-market-filters"></div><div id="hub-market-results" aria-live="polite"></div></section>`;
       else ($('hub-tools-alerts')||$('hub-tools-body')).insertAdjacentHTML($('hub-tools-alerts')?'beforebegin':'beforeend',`<section class="h-market-tools" id="hub-market-tools" data-mode="all"><div class="h-section-head"><div><span class="h-eyebrow">PRICE RESEARCH</span><h2 tabindex="-1">Price check</h2><p>Prices that pay more than they should, and lines where two books let you bet both sides and win either way.</p></div><button data-hub="refresh-markets">Refresh prices</button></div><p class="h-pc-lede">Each row is a single bet at one book. Green is what the price pays over its fair chance, per $100.</p><div id="hub-market-filters"></div><div id="hub-market-results" aria-live="polite"></div></section>`);
       const box=$('hub-market-filters');
-      const read=e=>{const id=(e.target.id||'').replace('hub-mt-','');if(!(id in H.mt)||id==='dense')return;H.mt[id]=e.target.type==='checkbox'?e.target.checked:e.target.value;if(id in MT_KEEP)mtRemember();paintMarketResults();};
+      const read=e=>{const id=(e.target.id||'').replace('hub-mt-','');if(!(id in H.mt)||id==='dense'||id==='alt')return;H.mt[id]=e.target.value;if(id in MT_KEEP)mtRemember();paintMarketResults();};
       box.addEventListener('input',e=>{if(e.target.id==='hub-mt-q')read(e);});
       box.addEventListener('change',e=>{if(e.target.id!=='hub-mt-q')read(e);if(e.target.id==='hub-mt-league')paintMarkets();});
       box.addEventListener('toggle',e=>{if(e.target.classList?.contains('h-mt-more'))H.mt.moreOpen=e.target.open;},true);
@@ -2308,7 +2308,7 @@ export function mount(C) {
   }
   async function paintEv(){
     const box=$('hub-ev-body');if(!box||H.section!=='ev'||!EVB)return;
-    try{(await import('/upgrade/ev.js')).paint(box,{api,esc,when,SPORTS,generateEV,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');C.addLeg(r,side);refreshSlip();C.say('Added to your slip.');}});}
+    try{(await import('/upgrade/ev.js')).paint(box,{api,esc,when,SPORTS,generateEV,mtOn:MT_ON,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');C.addLeg(r,side);refreshSlip();C.say('Added to your slip.');}});}
     catch(e){box.innerHTML=`<p class="h-mt-state">EV could not be loaded. Use Refresh to try again.</p>`;}
   }
   function section(name,navigate=true) {
@@ -2467,7 +2467,8 @@ export function mount(C) {
       finally{H.marketLoading=false;paintMarkets();if(refocus)document.querySelector('#hub-market-tools [data-hub="refresh-markets"]')?.focus({preventScroll:true});}
     },
     /* QOL 2026-11-07: "No prices match these filters" clears them in one press (Sport keeps following the board's sport tab) */
-    'mt-clear'(){Object.assign(H.mt,{q:'',book:'all',side:'all',minEv:'0',fresh:'all'});mtRemember();paintMarkets();$('hub-mt-q')?.focus({preventScroll:true});},
+    'market-alt'(){H.mt.alt=!H.mt.alt;$('hub-mt-alt')?.setAttribute('aria-pressed',String(H.mt.alt));paintMarkets();},
+    'mt-clear'(){Object.assign(H.mt,{q:'',book:'all',side:'all',minEv:'0',fresh:'all',alt:false});mtRemember();paintMarkets();$('hub-mt-q')?.focus({preventScroll:true});},
     /* QOL 2026-11-07: the empty alerts list's button opens the board with the Views menu open on "Alert me on these filters" */
     'alerts-new'(){if(cardOpen())closeCard(false);H.view='list';section('board');togglePop('views');$('hub-views-pop').querySelector('[data-hub="save-alert"]')?.focus({preventScroll:true});},
     async 'toggle-delivery'(){
