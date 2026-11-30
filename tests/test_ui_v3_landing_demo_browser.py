@@ -375,3 +375,169 @@ def test_phone_tour_frames(browser, live):
         assert p.evaluate("document.documentElement.scrollWidth") <= 390
     assert not p.errs, p.errs
     c.close()
+
+
+# ------------------------------------------------------------------------------------------------ review fixes (2026-11-30, r3 fix)
+def _hand(p):
+    """the visitor takes the demo: the tour stops at step 1 (no card, empty slip)"""
+    p.wait_for_selector(".lad-row", state="attached")
+    p.click("[data-step='0']")
+
+
+@pytest.mark.parametrize("size", [(390, 844), (1440, 900)], ids=lambda s: str(s[0]))
+def test_period_click_moves_the_open_card_to_that_periods_example(browser, live, size):
+    """A hand click on Map 1 shows the Map 1 example and its explanation (it cleared the card to the placeholder); back on
+    Maps 1-2 the card returns to the Maps 1-2 example; a sport with no Map 1 rows leaves the card waiting for a pick."""
+    c, p = open_(browser, live, size)
+    _hand(p)
+    narrow = size[0] < 760
+    p.click(".lad-sports [data-sport=cs2]")
+    p.click(".lad-row[data-id=twi] .lad-pick")
+    if narrow:
+        p.click(".lad-back")
+    p.click(".lad-pers [data-per=map1]")
+    st = p.evaluate("window.__ladDemo.state")
+    assert st["sel"] == "c4t" and st["view"] == ("board" if narrow else "card"), st
+    if narrow:
+        p.click(".lad-row[data-id=c4t] .lad-pick")
+    card = p.inner_text(".lad-card")
+    assert "cool4st" in card and "first map only" in card and "Over 11.5" in card and "Open a player" not in card
+    assert "saved example · nov 23, 2026" in card.lower()                           # the tag is drawn in capitals
+    shot(p, f"landing-ad_fix_period-map1-card_{size[0]}_dark")
+    if narrow:
+        p.click(".lad-back")
+    p.click(".lad-pers [data-per=maps12]")
+    assert p.evaluate("window.__ladDemo.state.sel") == "twi"
+    if narrow:
+        p.click(".lad-row[data-id=twi] .lad-pick")
+        assert p.is_visible(".lad-phone")
+    card = p.inner_text(".lad-card")
+    assert "Twistzz" in card and "Maps 1–2" in card and "Open a player" not in card
+    if narrow:
+        p.click(".lad-back")
+    p.click(".lad-sports [data-sport=nba]")
+    p.click(".lad-pers [data-per=map1]")
+    assert p.evaluate("window.__ladDemo.state.sel") is None and "CS2 rows only" in p.inner_text(".lad-rows")
+    assert not p.errs, p.errs
+    c.close()
+
+
+@pytest.mark.parametrize("size", [(390, 844), (768, 1024), (1440, 900)], ids=lambda s: str(s[0]))
+def test_a_line_from_the_other_app_is_named_at_every_width(browser, live, size):
+    """HObbit's Map 1 line is on Underdog only: under the PrizePicks pill the row names Underdog where it can be seen (the market
+    column is hidden below 1024 px), and a slip mixing the apps names each leg's app beside 'One entry per app'."""
+    c, p = open_(browser, live, size)
+    _hand(p)
+    p.click(".lad-pers [data-per=map1]")
+    assert p.get_attribute(".lad-apps [data-app=pp]", "aria-pressed") == "true"
+    hob = p.inner_text(".lad-row[data-id=hob]")
+    assert hob.count("Underdog") == 1, hob                                         # visible once, never twice
+    assert "on Underdog" in p.get_attribute(".lad-row[data-id=hob] .lad-add", "aria-label")
+    assert "Underdog" not in p.inner_text(".lad-row[data-id=doc]")
+    p.click(".lad-row[data-id=hob] .lad-add")
+    p.click(".lad-row[data-id=doc] .lad-add")
+    t = p.inner_text(".lad-tray")
+    assert "One entry per app" in t and "Underdog" in t and "PrizePicks" in t, t
+    shot(p, f"landing-ad_fix_other-app-named_{size[0]}_dark")
+    assert p.evaluate(LAYOUT, ".lad-hero") == {"overlap": [], "clipped": [], "covered": []}
+    assert not p.errs, p.errs
+    c.close()
+
+
+def test_nba_and_nfl_rows_show_their_underdog_line(browser, live):
+    c, p = open_(browser, live, (1440, 900))
+    _hand(p)
+    p.click(".lad-sports [data-sport=all]")
+    p.click(".lad-apps [data-app=ud]")
+    for rid in ("mil", "atw"):
+        t = p.inner_text(f".lad-row[data-id={rid}]")
+        assert "PrizePicks" not in t and "Under" in t, t                            # Underdog listed it: no fallback marker
+    p.click("#jt-compare")
+    assert "NaN" not in p.inner_text("#jp-compare")
+    assert not p.errs, p.errs
+    c.close()
+
+
+@pytest.mark.parametrize("size", [(390, 844), (1440, 900)], ids=lambda s: str(s[0]))
+def test_keyboard_focus_stays_on_the_control_after_each_board_action(browser, live, size):
+    """Enter on a row's +, a row's open button or a slip leg's x redraws the board and the slip; focus stays on the same control
+    (or the nearest one left) instead of dropping to <body>."""
+    c, p = open_(browser, live, size)
+    _hand(p)
+    narrow = size[0] < 760
+    act = "document.activeElement"
+    p.focus(".lad-row[data-id=jbo] .lad-add")
+    p.keyboard.press("Enter")
+    assert p.evaluate(f"{act}.matches('.lad-row[data-id=jbo] .lad-add')"), p.evaluate(f"{act}.outerHTML.slice(0, 80)")
+    p.focus(".lad-row[data-id=jco] .lad-add")
+    p.keyboard.press("Enter")
+    assert p.evaluate("window.__ladDemo.state.slip.length") == 2
+    p.focus(".lad-tray [data-act=drop][data-id=jbo]")
+    p.keyboard.press("Enter")
+    assert p.evaluate(f"{act}.matches('.lad-tray [data-act=drop][data-id=jco]')")   # the next leg's x
+    p.keyboard.press("Enter")
+    assert p.evaluate("window.__ladDemo.state.slip.length") == 0
+    assert p.evaluate(f"{act}.matches('.lad-row[data-id=jco] .lad-add')")           # slip empty: back to that row's +
+    p.focus(".lad-row[data-id=fl1] .lad-pick")
+    p.keyboard.press("Enter")
+    assert p.evaluate("window.__ladDemo.state.sel") == "fl1"
+    want = ".lad-back" if narrow else ".lad-row[data-id=fl1] .lad-pick"
+    assert p.evaluate(f"{act}.matches('{want}')")
+    assert not p.errs, p.errs
+    c.close()
+
+
+def test_the_timed_tour_does_not_announce_and_a_step_click_does(browser, live):
+    c, p = open_(browser, live, (1280, 900), motion="no-preference")
+    p.wait_for_selector(".lad-row", state="attached")
+    p.evaluate("""window.__liveN = 0; new MutationObserver(() => window.__liveN++).observe(document.querySelector('.lad-live'),
+                  {childList: true, characterData: true, subtree: true})""")
+    s0 = p.evaluate("window.__ladDemo.state.step")
+    p.wait_for_timeout(6500)                                                       # two timed steps
+    assert p.evaluate("window.__ladDemo.state.step") >= s0 + 2 and p.evaluate("window.__liveN") == 0
+    p.click("[data-step='3']")
+    assert "Step 4 of 6" in p.text_content(".lad-live")
+    c.close()
+
+
+def test_the_history_note_matches_the_chart_order(browser, live):
+    """the chart draws the saved series oldest on the left; the note under it says so (it said 'newest first')"""
+    import json
+    c, p = open_(browser, live, (1440, 900))
+    _hand(p)
+    p.click(".lad-row[data-id=twi] .lad-pick")
+    d = json.loads((landing_v3.ROOT / "web" / "v3" / "landing-demo.json").read_text(encoding="utf-8"))
+    bars = p.evaluate("[...document.querySelectorAll('.lad-card .lad-chart i')].map(i => Number(i.title))")
+    assert bars == d["card"]["last20"][::-1]                                      # oldest left, newest right
+    note = p.inner_text(".lad-card .lad-note")
+    assert "oldest on the left" in note and "newest first" not in note
+    c.close()
+
+
+TAG_CLEAR = """(() => { const r = document.querySelector('.lad-tag').getBoundingClientRect();
+  return [[r.left + 2, r.top + 2], [r.right - 2, r.top + 2], [r.left + 2, r.bottom - 2], [r.right - 2, r.bottom - 2]]
+    .map(([x, y]) => document.elementFromPoint(x, y)).every(e => e && e.closest('.lad-tag')); })()"""
+CUT = "[...document.querySelectorAll('.lad-who b')].filter(b => b.offsetParent && b.scrollWidth > b.clientWidth).map(b => b.textContent)"
+
+
+@pytest.mark.parametrize("size", [(390, 844), (768, 1024), (1024, 900), (1280, 900), (1440, 900)], ids=lambda s: str(s[0]))
+def test_no_cut_names_no_covered_tag_and_the_phone_names_the_step(browser, live, size):
+    """The LAYOUT check skips ellipsis text and the window bar; these are checked here: every player name on every sport and period
+    fits its box, the 'Saved example' tag is not under the phone card, and at phone width the current step has a visible name."""
+    c, p = open_(browser, live, size)
+    _hand(p)
+    for per in ("maps12", "map1"):
+        p.click(f".lad-pers [data-per={per}]")
+        for sp in ("all", "cs2"):
+            p.click(f".lad-sports [data-sport={sp}]")
+            if size[0] < 760 and p.evaluate("window.__ladDemo.state.view") == "card":
+                p.click(".lad-back")
+            assert p.evaluate(CUT) == [], (per, sp, p.evaluate(CUT))
+    if size[0] >= 760:
+        assert p.evaluate(TAG_CLEAR)
+    else:
+        p.click("[data-step='0']")
+        assert p.is_visible(".lad-now") and "Pick a sport" in p.inner_text(".lad-now")
+        p.click("[data-step='4']")
+        assert "Change the period" in p.inner_text(".lad-now")
+    c.close()

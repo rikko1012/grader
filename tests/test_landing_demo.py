@@ -424,3 +424,62 @@ def test_r3_plans_hide_applies_on_the_ad_page(srv, monkeypatch):
     monkeypatch.setenv("PLANS_HIDE", "lifetime,weekly")
     s = render(srv, monkeypatch)
     assert "$500.00" not in s and "$9.99" not in s and "$24.99" in s and 'id="plans"' in s
+
+
+# ------------------------------------------------------------------------------------------------ review fixes (2026-11-30, r3 fix)
+def test_pickem_quotes_and_rows_from_the_same_capture_agree():
+    """A pick'em app the price table lists at the exact line has that line on the hero row too (Miller's Underdog 3.5 was missing,
+    so the board marked the row 'PrizePicks' under the Underdog pill while the table listed Underdog). The NBA / NFL Underdog lines
+    carry the same side, estimate and letter as PrizePicks at the same line (one forecast per line in the capture)."""
+    d = _data()
+    rows = {r["name"]: r for r in d["rows"]}
+    app = {"PrizePicks": "pp", "Underdog": "ud"}
+    seen = 0
+    for x in d["prices"]:
+        r = rows.get(x["name"])
+        if not r:
+            continue
+        for q in x["quotes"]:
+            if q["kind"] == "pickem":
+                o = r.get(app[q["book"]])
+                assert o and o["line"] == x["line"] and o["side"] == x["side"] and o["p"] == x["p"] and o["g"] == x["g"], (x["name"], q["book"])
+                seen += 1
+    assert seen >= 2
+    for rid in ("mil", "atw"):
+        r = next(x for x in d["rows"] if x["id"] == rid)
+        assert {k: r["ud"][k] for k in ("line", "side", "p", "g")} == {k: r["pp"][k] for k in ("line", "side", "p", "g")}, rid
+
+
+def test_history_notes_describe_the_chart_order():
+    """last20 is stored newest first (the L5 / L10 / L20 counts read its head); the charts draw it oldest on the left, and the
+    note printed under them says that, not 'newest first'."""
+    d = _data()
+    js = (ROOT / "web" / "v3" / "landing-demo.js").read_text(encoding="utf-8")
+    assert js.count("last20.slice().reverse()") == 2                             # both charts reverse the stored order
+    for c in (d["card"], d["period"]["card"]):
+        assert "oldest on the left" in c["last20_note"] and "newest first" not in c["last20_note"]
+
+
+def test_a_shared_prop_link_opens_the_ad_page_and_its_sign_in_links_stay_bare(srv, monkeypatch):
+    """Deep links that survive sign-in (brief line 68): a member's shared prop link /?sport=..&player=..&stat=..&period=.. opened
+    signed out gets the ad page, and every Sign in link on it is the bare /auth/login, so the server returns the member to that
+    prop through the same-host Referer (reviews.next_from_referer; the round trip is pinned in tests/test_journey_roles.py). An
+    explicit ?next= on these links would switch the Referer return off."""
+    import reviews
+    seed(srv, monkeypatch, board())
+    ad(monkeypatch)
+    share = "/?sport=cs2&player=twistzz&stat=kills&period=maps12&book=prizepicks&line=30.5"
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    httpd.daemon_threads = True
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        st, _h, body = get(httpd.server_port, share)
+        s = body.decode("utf-8")
+        assert st == 200 and '<body class="lad">' in s
+        signin = re.findall(r'href="(/auth/[^"]*)"', s)
+        assert signin and set(signin) == {"/auth/login"}, signin
+        host = f"127.0.0.1:{httpd.server_port}"
+        assert reviews.next_from_referer(f"http://{host}{share}", host) == share
+    finally:
+        httpd.shutdown()
+        wait_builder()

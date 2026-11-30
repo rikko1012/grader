@@ -389,3 +389,18 @@ body.lad{margin:0;background:var(--sc-bg);color:var(--sc-text);font:400 16px/1.5
   html{scroll-behavior:auto}
   .lad *,.lad *::before,.lad *::after{animation:none!important;transition:none!important}
 }
+/* fixes 2026-11-30: the tag clears the phone; the other app's name shows where the market column is hidden; the phone names the
+   current step under the numbered buttons; 768 px keeps a full player name */
+.lad-bar{padding-right:calc(var(--phw) - 40px + 12px)}
+.lad-alt{display:none}
+.lad-now{display:none}
+@media (max-width:1023px){
+  .lad-alt{display:inline}
+  .lad-pick{gap:8px}.lad-pick .sc-avatar{--d:30px}
+  .lad-who b{white-space:normal;line-height:1.25}
+}
+@media (max-width:759px){
+  .lad-steps{flex-wrap:wrap;row-gap:8px}
+  .lad-now{display:block;flex-basis:100%;margin:0;font-size:13px;font-weight:500;color:var(--sc-text)}
+  .lad-now:empty{display:none}
+}

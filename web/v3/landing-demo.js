@@ -53,7 +53,7 @@
   const hitsCls = (k, n) => k / n >= 0.6 ? ' is-pos' : k / n <= 0.4 ? ' is-neg' : '';
   const hits = (k, n) => `<span class="sc-hits${hitsCls(k, n)}"><b>${k}</b><em>/${n}</em></span>`;
   const PLUS = '<svg viewBox="0 0 16 16" aria-hidden="true"><path class="p" d="M8 3v10M3 8h10"/><path class="c" d="M3.5 8.5l3 3 6-7"/></svg>';
-  const appOf = (r, app) => r[app] ? app : r.pp ? 'pp' : 'ud';   // NBA / NFL rows: PrizePicks only; one Map 1 row: Underdog only
+  const appOf = (r, app) => r[app] ? app : r.pp ? 'pp' : 'ud';   // two Map 1 rows have one app only (doc PrizePicks, HObbit Underdog)
   const offer = (r, app) => r[appOf(r, app)];
   /* L-window hits for a card that has its game-by-game series: values strictly beyond the line on the Grader's side; a value on
      the line is a push and is counted apart, never as a hit or a miss */
@@ -71,7 +71,7 @@
     const steps = $$('[data-step]', demo), pauseBtn = $('[data-act="pause"]', demo), stepsBox = $('.lad-steps', demo);
     const STEP_NAMES = steps.map(b => b.textContent), LAST = steps.length - 1;
     const capEl = $('.lad-cap', demo), capTail = ' Finished games, not current picks.';
-    const live = $('.lad-live', demo);
+    const live = $('.lad-live', demo), nowEl = $('.lad-now', demo);
     const say = t => { if (live && live.textContent !== t) live.textContent = t; };
 
     $('.lad-sports', demo).innerHTML = Object.keys(SPORT).map(k => `<button type="button" class="sc-pill" data-sport="${k}" aria-pressed="false">${SPORT[k]}</button>`).join('');
@@ -87,14 +87,16 @@
     function rows() {
       const xs = list();
       $('.lad-rows', demo).innerHTML = xs.length ? xs.map(r => {
-        const a = appOf(r, S.app), o = offer(r, S.app), on = S.slip.some(l => l.id === r.id);
+        const a = appOf(r, S.app), o = offer(r, S.app), on = S.slip.some(l => l.id === r.id), alt = a !== S.app ? ` on ${APP[a]}` : '';
+        /* a row the selected app does not list shows the other app's line, named in the market column (wide) and under the name
+           (tablet / phone, where the market column is hidden), so it never reads as the selected app's line */
         return `<li class="lad-row${r.id === S.sel ? ' on' : ''}" data-id="${r.id}">
-          <button type="button" class="lad-pick" data-act="open" aria-pressed="${r.id === S.sel}" aria-label="Open ${esc(r.name)}, ${esc(r.stat)} ${esc(r.per)}">${av(r.name)}<span class="lad-who"><b>${esc(r.name)}</b><small>${esc([S.sport === 'all' ? SPORT[r.sport] : '', r.role, r.match].filter(Boolean).join(' · '))}</small></span></button>
+          <button type="button" class="lad-pick" data-act="open" aria-pressed="${r.id === S.sel}" aria-label="Open ${esc(r.name)}, ${esc(r.stat)} ${esc(r.per)}${alt}">${av(r.name)}<span class="lad-who"><b>${esc(r.name)}</b><small>${esc([S.sport === 'all' ? SPORT[r.sport] : '', r.role, r.match].filter(Boolean).join(' · '))}${alt ? `<span class="lad-alt"> · ${APP[a]} line</span>` : ''}</small></span></button>
           <span class="lad-mk">${esc(r.stat)}<small>${esc(r.per)}${a !== S.app ? ' · ' + APP[a] : ''}</small></span>
           <span class="lad-ln">${o.line}</span>
           <span class="lad-sd"><span class="lad-side ${o.side === 'Over' ? 'ov' : 'un'}">${o.side}<span class="ln2"> ${o.line}</span></span><b>${f1(o.p)}%</b></span>
           <span class="lad-gr">${grade(o)}</span>
-          <button type="button" class="lad-add" data-act="add" aria-pressed="${on}" aria-label="${on ? 'Remove' : 'Add'} ${esc(r.name)} ${o.side} ${o.line} ${on ? 'from' : 'to'} slip">${PLUS}</button></li>`;
+          <button type="button" class="lad-add" data-act="add" aria-pressed="${on}" aria-label="${on ? 'Remove' : 'Add'} ${esc(r.name)} ${o.side} ${o.line}${alt} ${on ? 'from' : 'to'} slip">${PLUS}</button></li>`;
       }).join('') : `<li class="lad-empty">${S.per === 'map1' ? 'The Map 1 example has CS2 rows only. NBA and NFL rows are full-game lines: pick Maps 1–2 to see them.' : 'No saved rows for this sport.'}</li>`;
       $$('[data-sport]', demo).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.sport === S.sport)));
       $$('[data-app]', demo).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.app === S.app)));
@@ -160,7 +162,7 @@
       else if (n === 1) pay = '<span class="lad-pay">Add one more<b>2+ picks</b></span>';
       else if ([...apps][0] === 'pp' && POWER[n]) pay = `<span class="lad-pay">PrizePicks Power · ${n} picks · break-even ${f1(be(n))}% a leg<b>${POWER[n]}× if every leg hits</b></span>`;
       else pay = `<span class="lad-pay">${APP[[...apps][0]]} · ${n} picks<b>Priced in Slip Studio</b></span>`;
-      t.innerHTML = `<span class="t">Slip · ${n}</span><ul class="lad-legs">${S.slip.map(l => { const r = byId[l.id], o = r[l.app] || offer(r, l.app); return `<li class="lad-leg${l.id === fresh && !RM ? ' new' : ''}"><b>${esc(r.name)}</b><span>${o.side} ${o.line}<small> · ${esc(r.per)}</small></span><button type="button" data-act="drop" data-id="${r.id}" aria-label="Remove ${esc(r.name)} from slip">×</button></li>`; }).join('')}</ul>${pay}`;
+      t.innerHTML = `<span class="t">Slip · ${n}</span><ul class="lad-legs">${S.slip.map(l => { const r = byId[l.id], o = r[l.app] || offer(r, l.app); return `<li class="lad-leg${l.id === fresh && !RM ? ' new' : ''}"><b>${esc(r.name)}</b><span>${o.side} ${o.line}<small> · ${esc(r.per)}${apps.size > 1 ? ' · ' + APP[l.app] : ''}</small></span><button type="button" data-act="drop" data-id="${r.id}" aria-label="Remove ${esc(r.name)} from slip">×</button></li>`; }).join('')}</ul>${pay}`;
     }
 
     function paint(opt) {
@@ -171,6 +173,7 @@
       stage.dataset.view = S.view;
       steps.forEach((b, i) => { b.classList.toggle('done', i < S.step); if (i === S.step) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current'); });
       stepsBox.dataset.now = S.step >= 0 ? `Step ${S.step + 1} of ${steps.length} · ${STEP_NAMES[S.step]}` : 'Saved example';
+      if (nowEl) nowEl.textContent = S.step >= 0 ? `${S.step + 1} · ${STEP_NAMES[S.step]}` : '';    // phone: the buttons show numbers only
     }
 
     function enter(box) { if (!RM && box) { box.classList.remove('enter'); void box.offsetWidth; box.classList.add('enter'); } }
@@ -187,21 +190,29 @@
       if (i >= 0) { S.slip.splice(i, 1); paint(); say(`${r.name} removed from the slip.`); }
       else { S.slip.push({id, app: a}); paint({fresh: id}); say(`${r.name} ${r[a].side} ${r[a].line} added. Slip: ${S.slip.length}.`); }
     }
+    /* the period: the board switches to that period's saved board and the card moves to that period's own example with its
+       explanation (each saved row belongs to one period, so the old card cannot stay). When the sport filter leaves no example on
+       the new board, the card waits for a pick. The view (board or card) stays as the visitor left it. */
     function setPer(k, animate) {
       if (!PERIOD || k === S.per) return;
       S.per = k;
-      const keep = list().some(r => r.id === S.sel);
-      if (!keep) { S.sel = null; S.view = 'board'; }
+      if (!list().some(r => r.id === S.sel)) {
+        const ex = k === 'map1' ? PTARGET : TARGET;
+        S.sel = ex && list().some(r => r.id === ex) ? ex : null;
+        if (!S.sel) S.view = 'board';
+      }
+      S.reveal = !!animate;
       paint();
-      if (animate) $$('.lad-row', demo).forEach(li => li.classList.add('flash'));
-      say(`Period: ${k === 'map1' ? 'Map 1' : 'Maps 1–2'}. ${LABEL[k]}.`);
+      if (animate) { $$('.lad-row', demo).forEach(li => li.classList.add('flash')); if (S.sel) enter($('.lad-card', demo)); }
+      const r = byId[S.sel], o = r && offer(r, S.app);
+      say(`Period: ${k === 'map1' ? 'Map 1' : 'Maps 1–2'}. ${LABEL[k]}.${r ? ` ${r.name} card: ${r.per}, ${o.side} ${o.line}, ${f1(o.p)}% model estimate.` : ''}`);
     }
 
     /* the tour: each step's whole state, so a jump to any step is exact */
     const TARGET = CARD.id && byId[CARD.id] ? CARD.id : ROWS[0].id, TSPORT = byId[TARGET].sport, TAPP = CARD.app || 'pp';
     const PTARGET = PERIOD && PERIOD.card && byId[PERIOD.card.id] ? PERIOD.card.id : null;
     const PSTEP = PTARGET ? steps.findIndex(b => b.dataset.key === 'period') : -1;
-    function setStep(k, animate) {
+    function setStep(k, animate, speak) {
       S.step = k; S.app = TAPP; S.win = 10; S.reveal = false;
       S.sport = k >= 0 ? TSPORT : 'all';
       const inPer = PSTEP >= 0 && k >= PSTEP;
@@ -217,7 +228,7 @@
       if (k === 0 && animate) hint($(`[data-sport="${TSPORT}"]`, demo));
       if ((k === 2 || k === PSTEP) && animate) enter($('.lad-card', demo));
       if (k === PSTEP && animate) hint($('[data-per="map1"]', demo));
-      say(`Step ${k + 1} of ${steps.length}: ${STEP_NAMES[k]}.`);
+      if (speak) say(`Step ${k + 1} of ${steps.length}: ${STEP_NAMES[k]}.`);   // only a visitor's step click speaks; the timed tour is silent
     }
 
     const T = {timer: null, playing: false, owner: false, visible: false, passes: 0};
@@ -246,13 +257,29 @@
     function stop(byVisitor) { T.playing = false; if (byVisitor) T.owner = true; clearTimeout(T.timer); T.timer = null; setPauseUi(); }
 
     pauseBtn.addEventListener('click', () => { if (T.playing) stop(true); else play(); });
-    steps.forEach((b, i) => b.addEventListener('click', () => { stop(true); setStep(i, true); }));
+    steps.forEach((b, i) => b.addEventListener('click', () => { stop(true); setStep(i, true, true); }));
 
+    /* the rows and the slip are redrawn on every action, which drops keyboard focus to <body>: after a row's open or +, or a
+       slip leg's x, focus goes back to the same control (or the nearest one left), never during the timed tour */
+    const narrow = () => matchMedia('(max-width: 759px)').matches;
+    function refocus(b, li) {
+      if (D.activeElement && D.activeElement !== D.body && D.activeElement.isConnected) return;
+      let ts = [];
+      if (b.dataset.act === 'open' && li) ts = [narrow() ? $('.lad-back', demo) : $(`.lad-row[data-id="${li.dataset.id}"] .lad-pick`, demo)];
+      else if (b.dataset.act === 'add' && li) ts = [$(`.lad-row[data-id="${li.dataset.id}"] .lad-add`, demo)];
+      else if (b.dataset.act === 'drop') {
+        const xs = $$('.lad-tray [data-act="drop"]', demo), i = Number(b.dataset.i || 0);
+        ts = [xs[Math.min(i, xs.length - 1)], $(`.lad-row[data-id="${b.dataset.id}"] .lad-add`, demo), $('.lad-cadd', demo)];
+      }
+      const t = ts.find(x => x && x.offsetParent !== null);
+      if (t) t.focus();
+    }
     stage.addEventListener('click', e => {
       const b = e.target.closest('button');
       if (!b || !stage.contains(b)) return;
       stop(true);
       const li = b.closest('.lad-row');
+      if (b.dataset.act === 'drop') b.dataset.i = String($$('.lad-tray [data-act="drop"]', demo).indexOf(b));
       if (b.dataset.sport) { S.sport = b.dataset.sport; if (!list().some(r => r.id === S.sel) && S.view === 'board') S.sel = null; paint({card: false}); }
       else if (b.dataset.app) { S.app = b.dataset.app; paint(); }
       else if (b.dataset.per) setPer(b.dataset.per, true);
@@ -262,6 +289,7 @@
       else if (b.dataset.act === 'drop') toggle(b.dataset.id);
       else if (b.dataset.act === 'back') { S.view = 'board'; paint({card: false}); const r = $(`.lad-row[data-id="${S.sel}"] .lad-pick`, demo); if (r) r.focus(); }
       else if (b.dataset.win) { S.win = Number(b.dataset.win); S.reveal = false; card(); const w = $(`[data-win="${S.win}"]`, demo); if (w) w.focus(); }
+      refocus(b, li);
     });
     stage.addEventListener('keydown', e => { if (e.key !== 'Tab' && e.key !== 'Shift') stop(true); });
     stage.addEventListener('pointerdown', () => stop(true), {passive: true});
@@ -455,7 +483,7 @@
        an Over); the estimate shown is the one saved at each line. (2) sportsbook prices saved at the exact same line: the best price
        for the Grader's side is marked only when two or more books price that exact line and differ; otherwise nothing is marked. */
     compare(box) {
-      const two = ROWS.filter(r => r.pp && r.ud), PR = Array.isArray(DATA.prices) ? DATA.prices : [];
+      const two = ROWS.filter(r => r.pp && r.ud && r.proj != null), PR = Array.isArray(DATA.prices) ? DATA.prices : [];
       if (!two.length && !PR.length) { box.hidden = true; return; }
       let cur = two.length ? two[0].id : null, pi = 0;
       function lines(anim) {
