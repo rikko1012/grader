@@ -525,3 +525,15 @@ def test_lol_side_not_offered_and_one_sided_rows_have_no_stake(tmp_path, monkeyp
         assert rows[k]["units"] is None and "units_model" not in rows[k], k
     import workspace_lol
     assert workspace_lol.record_of(rows["notoffered"], {}, [])["scout"]["units"] is None
+
+
+def test_mark_html_is_memoised_and_off_returns_the_page_itself(monkeypatch):
+    """The classic /sports page mark: one copy per page object (the gzip / ETag caches key on body identity, 700 members = one
+    compression), and SCOUT_UNITS_ALL=0 returns the very same bytes object."""
+    page = b'<!doctype html>\n<html lang="en"><head></head><body>x</body></html>'
+    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    a, b = units_all.mark_html(page), units_all.mark_html(page)
+    assert a is b and a.startswith(b'<!doctype html>\n<html data-ua="1" lang="en">') and a.count(b"data-ua") == 1
+    assert units_all.mark_html(b"{}") == b"{}" and units_all.mark_html("text") == "text"
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")
+    assert units_all.mark_html(page) is page

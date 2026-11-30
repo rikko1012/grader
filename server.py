@@ -6737,6 +6737,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:                          # noqa: BLE001 - sports must not break esports
             sys.stderr.write(f"  sports route failed: {type(e).__name__}: {str(e)[:200]}\n")
             return self.send(503, {"error": "sports_unavailable"})
+        if code == 200 and u.path in ("/sports", "/sports/"):
+            body = units_all.mark_html(body)            # ua-1: the classic NBA/NFL board words stakes as the hub shows them (off: as is)
         if code == 200 and u.path in ("/sports", "/sports/", "/sports/results") and self._upgrade_on(q):
             body = upgrade_page(body, "sports-results" if u.path == "/sports/results" else "sports")
         if code == 200 and u.path in ("/sports", "/sports/", "/sports/results") and isinstance(body, bytes) and self._v3_on():

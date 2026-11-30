@@ -141,3 +141,26 @@ def test_autobuild_stake_reason_names_the_model_stake(browser, env, monkeypatch,
         assert not p.errors, p.errors
     finally:
         c.close()
+
+
+@pytest.mark.parametrize("flag", ["1", "0"])
+def test_classic_sports_board_banner_states_the_hub_stakes(browser, env, monkeypatch, flag):
+    """Fixer (review 2026-11-30): the classic NBA/NFL board (/sports?view=classic, still open to members) said 'stakes 0' beside
+    letters the hub stakes. ua-1 on: the server marks the page and the banner states the stake table; SCOUT_UNITS_ALL=0: as before."""
+    from tests.test_upgrade_browser import context as _ctx, open_page
+    monkeypatch.setenv("SCOUT_UNITS_ALL", flag)
+    c = _ctx(browser, env, DESK)
+    try:
+        p = open_page(c, env, "/sports?view=classic#/board", DESK)
+        p.wait_for_selector("tr.sw-tb-row", timeout=30000)
+        assert p.evaluate("document.documentElement.getAttribute('data-ua')") == ("1" if flag == "1" else None)
+        b = p.locator("[data-grade-banner]")
+        assert b.count() == 1, "the fixture board carries a letter"
+        t = b.inner_text()
+        if flag == "1":
+            assert t.endswith("stakes A 1U · B 0.5U · C 0.5U · Lean 0.5U") and "stakes 0" not in t, t
+        else:
+            assert t.endswith("stakes 0"), t
+        assert not p.errors, p.errors
+    finally:
+        c.close()

@@ -199,3 +199,25 @@ def held_row(x):
 # ------------------------------------------------------------------------------------------------------------- copy
 CS2_TABLE_TEXT = "A+ 3U · A 2U · A− 1.5U · B+ 1U · B 0.5U · B− 0.5U · Lean 0.5U"
 SPORTS_TABLE_TEXT = "A 1U · B 0.5U · C 0.5U · Lean 0.5U"
+
+
+# ------------------------------------------------------------------------------------------------------- static pages
+_MARK_MEMO = {}
+
+
+def mark_html(body):
+    """ua-1 on: a static member page (the classic /sports shell) gets data-ua="1" on its <html>, so its scripts word stakes the way
+    the hub shows them. Memoised per page OBJECT (the shared gzip / ETag copies are cached by body identity); off: the body as is."""
+    if not enabled() or not isinstance(body, bytes):
+        return body
+    hit = _MARK_MEMO.get(id(body))
+    if hit is not None and hit[0] is body:
+        return hit[1]
+    k = body.find(b"<html")
+    if k < 0 or body[k + 5:k + 6] not in (b" ", b">"):
+        return body
+    out = body[:k] + b'<html data-ua="1"' + body[k + 5:]
+    if len(_MARK_MEMO) > 16:                       # a handful of pages; old versions drop when a file changes
+        _MARK_MEMO.clear()
+    _MARK_MEMO[id(body)] = (body, out)
+    return out
