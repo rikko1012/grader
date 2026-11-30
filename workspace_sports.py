@@ -10,7 +10,8 @@ staking recommendation. This adapter never upgrades the model's validation statu
 
 For 700 members: one snapshot per league every BOARD_TTL s, single flight, revalidated by ETag so an unchanged board costs one
 small request per part and no parse. A live pick check is shared per exact leg for CHECK_TTL s behind CHECK_SLOTS. The index keeps
-each record as bytes: at most MAX_RECORDS records per league are held."""
+each record as bytes: at most MAX_RECORDS records per league are held, every PrizePicks / Underdog line among them (_select: over
+the limit only the least useful sportsbook / exchange rows are left out, counted on the board, never in feed order)."""
 import board_parity
 import card_grade_inputs
 import line_usual
@@ -75,7 +76,10 @@ HISTORY_TTL = 600                       # bandwidth 2026-11-13: a player's game 
 INTERNAL_RETRY_S = 300                  # the private-network address refused a connection: the public URL for this long
 CALL_TIMEOUT, CHECK_TIMEOUT = 5.0, 3.0
 RESP_MAX = 16 * 1024 * 1024
-MAX_RECORDS = 6000
+MAX_RECORDS = 7000                      # boardfix-1130: was 6000 (a 6,524-quote slate lost 129 pick'em lines); measured on that slate's
+                                        # parts: snapshot held 41.7 MB vs 43.4 MB before (book rows now shared per market line), build
+                                        # peak 96.7 vs 95.6 MB, body 10.8 MB / 533 KB gzip vs 10.1 MB / 503 KB
+PICKEM_MAX = 12000                      # PrizePicks / Underdog rows are never capped below this (a slate lists ~1,100; a bound, not a setting)
 STALE_S = 30 * 60                       # the board's own build older than this: lines are shown with their time, nothing is tracked
 CHECK_SLOTS, PLAYER_SLOTS = 6, 3
 SETTLE_LEGS = 8                         # sports/slips/validate MAX_LEGS: one settle read per this many legs
@@ -706,7 +710,7 @@ def _pack(s, name, doc, at):
 # Only moves Grader itself observed (a restart starts again from the lines then on the board); display only, never a grade
 # input. Bounded: markets whose start is more than MOVES_KEEP_S past leave, and at most MOVES_MAX per league are held.
 MOVES_KEEP_S = 6 * 3600
-MOVES_MAX = 4 * 6000
+MOVES_MAX = 4 * MAX_RECORDS
 _MOVES = {}
 
 
@@ -739,6 +743,98 @@ def _prune_moves(lg, now):
             moves.pop(k, None)
 
 
+def _candidates(head, more):
+    """Every board row of the two parts in feed order: (doc for its events, market, quote) for each full-game quote with a line
+    and a start. -> (candidates, the per-platform-market count of standard lines). The count covers every candidate, kept or
+    not, so a market that lists two standard lines never reads as one moved line when the cap keeps only one of them."""
+    cands, seen = [], {}
+    for doc in (head, more or {}):
+        d = doc if doc.get("events") else head
+        events = d.get("events") or {}
+        for m in doc.get("markets") or []:
+            if not full_game_key(m.get("k")):
+                continue                                # S1/S2: quarter / half lines are not full-game board rows
+            ev = events.get(m.get("e")) or {}
+            if not ev.get("start_utc"):
+                continue
+            for q in m.get("q") or []:
+                if q.get("l") is None:
+                    continue
+                cands.append((d, m, q))
+                if line_type_of(q) == "standard":
+                    k = (q.get("p"), m.get("e"), _norm(m.get("pid")), m.get("st"), "full_game")
+                    seen[k] = seen.get(k, 0) + 1
+    return cands, seen
+
+
+def _num_or(v, default=0.0):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _select(cands):
+    """boardfix-1130 (verification 2026-11-30 19:24Z: 6,524 current NBA quotes, the first 6,000 in feed order kept, 66 PrizePicks
+    and 63 Underdog lines never reached members). -> (indexes of the candidates to build, what was left out) - (None, None)
+    when every candidate fits under MAX_RECORDS, so a board under the cap is built exactly as before.
+
+    Over the cap the choice never depends on feed order:
+      - every PrizePicks / Underdog line is kept (bounded only by PICKEM_MAX, far above any slate: then the latest starts leave);
+      - the sportsbook / exchange rows fill what is left of MAX_RECORDS, most useful first: a game not yet started; the book's
+        line at a PrizePicks / Underdog line of the same player and stat; then each book's nearest line to that line (or, for a
+        prop no pick'em app lists, to the books' main lines), one per book and prop before any second one; then further rungs
+        by distance; ties by start, event, player, stat, platform, line, quote id.
+    What is left out is counted per platform (the snapshot and the board body carry it), never silent."""
+    if len(cands) <= MAX_RECORDS:
+        return None, None
+    pick_lines, main_lines = {}, {}
+    for d, m, q in cands:
+        k = (m.get("e"), m.get("pid"), m.get("st"))
+        if q.get("p") in PICKEM:
+            pick_lines.setdefault(k, set()).add(_num_or(q["l"]))
+        elif q.get("v") in ORDINARY_V and q.get("v") != "ladder_rung":
+            main_lines.setdefault(k, set()).add(_num_or(q["l"]))
+
+    def when(d, m):
+        ev = (d.get("events") or {}).get(m.get("e")) or {}
+        return (1 if ev.get("started") or ev.get("locked") else 0), str(ev.get("start_utc") or "")
+
+    def ident(m, q):
+        return (str(m.get("e")), str(m.get("pid")), str(m.get("st")), str(q.get("p")), _num_or(q["l"]), str(q.get("r")))
+
+    picks, extras = [], []
+    for i, (d, m, q) in enumerate(cands):
+        go, start = when(d, m)
+        if q.get("p") in PICKEM:
+            picks.append(((go, start) + ident(m, q), i))
+            continue
+        k = (m.get("e"), m.get("pid"), m.get("st"))
+        ref = pick_lines.get(k) or main_lines.get(k)
+        line = _num_or(q["l"])
+        dist = min(abs(line - r) for r in ref) if ref else 0.0
+        extras.append([go, 0 if (dist == 0 and k in pick_lines) else 1, 0, dist, start, ident(m, q), (q.get("p"), k), i])
+    by_prop = {}
+    for row in extras:
+        by_prop.setdefault(row[6], []).append(row)
+    for rows in by_prop.values():                   # n-th nearest line of this book for this prop: one per book and prop first
+        rows.sort(key=lambda r: (r[3], r[5]))
+        for n, row in enumerate(rows):
+            row[2] = n
+    picks.sort()
+    extras.sort(key=lambda r: (r[0], r[1], r[2], r[3], r[4], r[5]))
+    picks_kept = picks[:PICKEM_MAX]
+    extras_kept = extras[:max(0, MAX_RECORDS - len(picks_kept))]
+    keep = {i for _, i in picks_kept} | {r[7] for r in extras_kept}
+    by_platform = {}
+    for i, (d, m, q) in enumerate(cands):
+        if i not in keep:
+            by_platform[q.get("p")] = by_platform.get(q.get("p"), 0) + 1
+    if not by_platform:
+        return None, None
+    return keep, {"records": sum(by_platform.values()), "limit": MAX_RECORDS, "by_platform": dict(sorted(by_platform.items()))}
+
+
 def _build(srv, lg):
     s = _SNAP[lg]
     aging = any(f["state"] == "ok" for f in s["feeds"].values()) and all(f["state"] != "ok" for f in _feeds(s["as_of"], list(s["feeds"])).values())
@@ -763,32 +859,29 @@ def _build(srv, lg):
     if m_at != t_read:
         m_tag = None
     view = (v_doc or {}).get("rows") or {}
-    records, index, props, platforms, counts, seen, built = [], {}, {}, {}, {}, {}, []
+    records, index, props, platforms, counts, built = [], {}, {}, {}, {}, []
     now = datetime.now(timezone.utc)
     now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    for doc in (head, more or {}):
-        for m in doc.get("markets") or []:
-            if not full_game_key(m.get("k")):
-                continue                                # S1/S2: quarter / half lines are not full-game board rows
-            for q in m.get("q") or []:
-                if len(records) >= MAX_RECORDS or q.get("l") is None:
-                    continue
-                d = doc if doc.get("events") else head
-                rec, x = record_of(lg, d, m, q, view)
-                if not rec["event"]["start_utc"]:
-                    continue
-                board_parity.attach(rec)                # 4.16 parity numbers, only while a SCOUT_PARITY_* row flag is on
-                records.append(rec)
-                built.append((rec, x))
-                counts[q["p"]] = counts.get(q["p"], 0) + 1
-                mk = _move_key(rec, x)
-                if mk is not None:
-                    seen[mk] = seen.get(mk, 0) + 1
-                x["books"] = _book_rows(m.get("mk"), q.get("l"))
-                index[(q["p"], x["rid"])] = x
-                props.setdefault((x["e"], x["pkey"], x["st"], x["scope"]), []).append((q["p"], x["rid"]))
-                platforms.setdefault(q["p"], {"label": book_label(q["p"]), "short": book_short(q["p"]), "slip": q["p"] in PICKEM, "kind": _kind(q["p"]),
-                                              **({"types": [["standard", "Standard"], ["flex", "Flex"]] if q["p"] == "underdog" else [["power", "Power"], ["flex", "Flex"]]} if q["p"] in PICKEM else {})})
+    cands, seen = _candidates(head, more)
+    keep, omitted = _select(cands)
+    shared_books = {}                               # one (same, other) per market and line: every platform's quote at that line reads it
+    for i, (d, m, q) in enumerate(cands):
+        if keep is not None and i not in keep:
+            continue
+        rec, x = record_of(lg, d, m, q, view)
+        board_parity.attach(rec)                    # 4.16 parity numbers, only while a SCOUT_PARITY_* row flag is on
+        records.append(rec)
+        built.append((rec, x))
+        counts[q["p"]] = counts.get(q["p"], 0) + 1
+        bk = (id(m), q.get("l"))
+        if bk not in shared_books:
+            shared_books[bk] = _book_rows(m.get("mk"), q.get("l"))
+        x["books"] = shared_books[bk]
+        index[(q["p"], x["rid"])] = x
+        props.setdefault((x["e"], x["pkey"], x["st"], x["scope"]), []).append((q["p"], x["rid"]))
+        platforms.setdefault(q["p"], {"label": book_label(q["p"]), "short": book_short(q["p"]), "slip": q["p"] in PICKEM, "kind": _kind(q["p"]),
+                                      **({"types": [["standard", "Standard"], ["flex", "Flex"]] if q["p"] == "underdog" else [["power", "Power"], ["flex", "Flex"]]} if q["p"] in PICKEM else {})})
+    del shared_books
     for rec, x in built:                            # site audit N7: after the whole board is read, so a doubled line is known
         _note_move(lg, rec, x, now_iso, seen)
         x["rec"] = json.dumps(rec, default=str, separators=(",", ":")).encode()
@@ -798,12 +891,16 @@ def _build(srv, lg):
         return 200, s["body"]
     as_of = head.get("as_of") or head.get("built_at")
     feeds = _feeds(as_of, [p for p in PICKEM if p in platforms])
-    body = json.dumps({"sport": lg, "version": head.get("version"), "board_at": as_of, "feeds": feeds, "platforms": platforms, "records": records}, default=str, separators=(",", ":")).encode()
+    out = {"sport": lg, "version": head.get("version"), "board_at": as_of, "feeds": feeds, "platforms": platforms, "records": records}
+    if omitted:
+        out["omitted"] = omitted                    # never silent: what the cap left out (extra-book rows only), absent when nothing was
+    body = json.dumps(out, default=str, separators=(",", ":")).encode()
+    del out
     if s["body"] == body:
         body = s["body"]
     _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
                      ua=units_all.key(),
-                     etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts,
+                     etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts, omitted=omitted,
                      parts={k: _pack(s, k, d, at) for k, d, at in (("view", v_doc, v_at), ("more", more, m_at)) if d is not None})
     return 200, body
 
