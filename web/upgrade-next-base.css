@@ -1471,6 +1471,19 @@ html[data-upgrade] .h-save.u-dialog form>div>button{flex:none;height:auto;min-he
 @media(min-width:1101px) and (max-width:1180px){
  html:not([data-ui=next]) #u-hub #hub-table .h-c-market{width:110px}
 }
+.h-batch-state,.h-slip-state{display:inline-block;padding:1px 7px;border-radius:var(--n-r);font-weight:600;color:var(--n-acc-t);background:color-mix(in srgb,var(--n-acc-hi) 14%,transparent)}
+.h-batch-state[data-state=current],.h-slip-state[data-state=current]{color:var(--n-over-t);background:color-mix(in srgb,var(--n-over-fill) 12%,transparent)}
+.h-batch-state[data-state=historical],.h-slip-state[data-state=historical],.h-batch-state[data-state=partly_started],.h-slip-state[data-state=partly_started]{color:var(--n-t2);background:color-mix(in srgb,var(--n-inv) 10%,transparent)}
+.h-batch-status{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;margin:0 0 12px;padding:10px 12px;border:1px solid var(--n-line2);border-radius:var(--n-r)}
+.h-batch-status p{margin:0;flex:1 1 260px;font-size:12.5px;line-height:1.55;color:var(--n-t2)}
+.h-batch-status[data-state=current]{border-color:color-mix(in srgb,var(--n-over-line) 35%,transparent)}
+.h-generated-card small.h-leg-state{display:inline-block;width:max-content;max-width:100%;margin-top:4px;padding:1px 6px;border-radius:var(--n-r);color:var(--n-acc-t);background:color-mix(in srgb,var(--n-acc-hi) 14%,transparent)}
+.h-generated-card small.h-leg-state[data-state=started],.h-generated-card small.h-leg-state[data-state=withdrawn],.h-generated-card small.h-leg-state[data-state=side]{color:var(--n-under-t);background:color-mix(in srgb,var(--n-under-hi) 12%,transparent)}
+.h-generated-card small.h-leg-state[data-state=unchanged]{color:var(--n-over-t);background:color-mix(in srgb,var(--n-over-fill) 10%,transparent)}
+.h-generated-card small.h-gen-at{margin:2px 0 0;text-align:right}
+.h-generated-card[data-state=historical],.h-generated-card[data-state=partly_started]{border-style:dashed}
+.h-generated-card footer button[disabled]{opacity:.55;cursor:not-allowed}
+.h-generated-card footer small.h-batch-closed{color:var(--n-t2)}
 /* "Behind the grade" (web/upgrade-cards.js panels().grade; data: card_grade_inputs.py -> /line doc grade_inputs).
  * New-design hub only. Tokens used: --n-bg --n-s1 --n-s2 --n-line --n-line2 --n-t1 --n-t2 --n-t3 --n-acc --n-over --n-under
  * --n-warn --n-font --n-mono. 2px radius, 1px borders, no shadows, no gradients. Numbers: right-aligned, mono, tabular. */

@@ -1008,3 +1008,34 @@ def test_game_books_filters_prices_retry_and_mobile(ctx,env,size,monkeypatch,tmp
     shots=SHOTS_DIR or tmp_path;shots.mkdir(parents=True,exist_ok=True)
     p.screenshot(path=str(shots / ('game-books-'+str(size['width'])+'.png')))
     assert 'nfl' in seen
+
+
+def test_board_hit_strip_reads_out_of_decided_results_like_the_card(ctx, env):
+    """ar-1130 finding D: the board strip divides by DECIDED results (pushes apart) as the card's L5/L10/L20 tiles do: 7 Over,
+    2 Under, 1 push of the last 10 reads 78% (7 of 9), the push noted; a window of pushes only has no rate."""
+    def hits(route):
+        response = route.fetch()
+        d = response.json()
+        for k, v in d['rows'].items():
+            v['l20'] = {'over': 7, 'under': 2, 'push': 1, 'n': 10}
+            v['l5'] = {'over': 0, 'under': 0, 'push': 5, 'n': 5}
+        d['complete'] = True
+        route.fulfill(response=response, json=d)
+    p = ctx.new_page()
+    p.errors = []
+    p.on('pageerror', lambda e: p.errors.append(str(e)))
+    p.set_viewport_size(DESK)
+    p.route('**/api/upgrade/hits', hits)
+    p.goto(env.url + '/#all-sports')
+    p.wait_for_selector('#hub-rows tr[data-record]', timeout=30000)
+    p.locator('#hub-sports [data-id=cs2]').click()
+    p.locator('#hub-q').fill('vargo')
+    p.wait_for_function("!document.querySelector('#hub-rows .h-hit-wait')", timeout=20000)
+    row = p.locator('#hub-rows tr[data-record]').first
+    l20 = row.locator('.h-s-l20 .h-hit')
+    title = l20.get_attribute('title')
+    assert l20.text_content() == '78%', (l20.text_content(), title)
+    assert '7 Over of the last 10 at this line (7 of 9 decided), 1 pushes' in title, title
+    l5 = row.locator('.h-s-l5 .h-hit')
+    assert l5.text_content() == '—' and 'NaN' not in (l5.get_attribute('class') + (l5.get_attribute('style') or ''))
+    assert not p.errors, p.errors

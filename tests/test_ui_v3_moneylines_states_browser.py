@@ -404,3 +404,62 @@ def test_classic_tab_lists_the_same_soccer_and_tennis_games_and_prices(browser, 
         assert not p.errors and not q.errors, (p.errors, q.errors)
     finally:
         c.close()
+
+
+# ------------------------------------------------------------------ C: readable width on wide screens
+def test_wide_screen_keeps_prices_near_their_book_names(browser, env, monkeypatch):
+    """At 1920 px a card ran 1,880 px wide with the first price ~650 px from its book name: the list keeps a 1280 px measure."""
+    soccer, _ = expansion_doc("soccer")
+    docs = payloads()
+    docs["soccer"] = soccer
+    c, p, f = open_page(browser, env, monkeypatch, {"width": 1920, "height": 1080}, docs=docs)
+    try:
+        p.locator("[data-v3x-sport=soccer]").click()
+        p.wait_for_selector(".v3x-division[aria-label=Soccer] .v3x-ml")
+        w = p.evaluate("""() => ({body: document.querySelector('#v3-ml-section .v3x-ml-body').getBoundingClientRect().width,
+            card: Math.max(...[...document.querySelectorAll('#v3-ml-section .v3x-ml')].map(a => a.getBoundingClientRect().width))})""")
+        assert w["body"] <= 1280 and w["card"] <= 1280, w
+        no_h_scroll(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+# ------------------------------------------------------------------ no Grader pick without a factor (v3 + classic)
+def test_a_pick_with_no_factor_names_no_side_on_v3_and_the_classic_tab(browser, env, monkeypatch):
+    """gradecore.winner names a side by alphabetical tie-break when no factor exists: that is not a pick. Both views say no Grader
+    pick and why, name no team, show no 'tie-break' and no Why details. A 'Level evidence' pick (factors present) stays. Display only."""
+    docs = payloads()
+    games = docs["nba"]["games"]
+    none_g, level_g = games[1], games[2]
+    none_g["pick"] = {"team": min(none_g["teams"]), "basis": "No directional evidence · alphabetical tie-break", "factors": [],
+                      "version": "winner-research-1"}
+    level_g["pick"] = {"team": min(level_g["teams"]), "basis": "Level evidence · alphabetical tie-break", "version": "winner-research-1",
+                       "factors": [{"label": "DraftKings", "team": None, "weight": 1.0}]}
+    c, p, f = open_page(browser, env, monkeypatch, DESK, docs=docs)
+    try:
+        p.locator("[data-v3x-sport=nba]").click()
+        p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-ml")
+        nba = section(p, "NBA")
+        card = nba.locator(".v3x-ml").filter(has=p.locator("h3", has_text=none_g["teams"][0]))
+        head = card.locator(".v3x-ml-pick").inner_text()
+        assert "No Grader pick" in head and "No current price or matchup factor points to either side." in head, head
+        assert min(none_g["teams"]) not in head and "tie-break" not in card.inner_text()
+        assert card.locator("details[data-k=pick]").count() == 0
+        lvl = nba.locator(".v3x-ml").filter(has=p.locator("h3", has_text=level_g["teams"][0]))
+        assert lvl.locator(".v3x-ml-pick b").inner_text() == min(level_g["teams"])
+        q = c.new_page()
+        q.errors = []
+        q.on("pageerror", lambda e: q.errors.append(str(e)))
+        q.goto(env.url + "/?view=classic#moneylines")
+        q.locator("[data-mlsport=nba]").click()
+        q.wait_for_selector(".ml-game")
+        g = q.locator(".ml-game").filter(has=q.locator("h4", has_text=none_g["teams"][0]))
+        info = g.locator(".ml-match-info").inner_text()
+        assert "No Grader pick: no current price or matchup factor points to either side." in info, info
+        assert "tie-break" not in info and g.locator("details.ml-pick").count() == 0
+        gl = q.locator(".ml-game").filter(has=q.locator("h4", has_text=level_g["teams"][0]))
+        assert min(level_g["teams"]) in gl.locator("details.ml-pick summary").inner_text()
+        assert not p.errors and not q.errors, (p.errors, q.errors)
+    finally:
+        c.close()

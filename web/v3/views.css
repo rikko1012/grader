@@ -59,6 +59,7 @@ html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml__meta{margin-top:3px;color:var(--
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml-pick{text-align:right;max-width:46vw}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml-pick small{display:block;color:var(--sc-faint);font-size:12px;line-height:1.35}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml-pick b{display:block;margin-top:2px;color:var(--sc-text);font:600 15px/1.25 var(--sc-font);overflow-wrap:anywhere}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml-pick--none span{display:block;margin-top:2px;max-width:22em;color:var(--sc-muted);font-size:12.5px;line-height:1.35}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-split{grid-column:1/-1;display:grid;gap:6px;margin-top:6px}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-split__bar{display:flex;gap:2px;height:6px;border-radius:1px;overflow:hidden;background:var(--sc-hair)}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-split__bar i{display:block;height:100%}
@@ -118,7 +119,8 @@ html[data-ui-v3] #u-hub #v3-ml-section .v3x-badge{display:inline-flex;align-item
 @media (min-width:1024px){
   html[data-ui-v3] #u-hub #v3-ml-section .v3x-lit{margin:0 -24px}
   html[data-ui-v3] #u-hub #v3-ml-section .v3x-lit__in{padding-left:24px;padding-right:24px}
-  html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml-body{padding:0}
+  /* wide screens: the list keeps a readable measure (at 1920 px a card ran 1,880 px wide, prices far from their names) */
+  html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml-body{padding:0;max-width:1280px}
   html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}
   html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml__top{align-content:start;padding:18px 20px;box-shadow:inset -1px 0 0 var(--sc-hair)}
   html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml-pick{max-width:none}

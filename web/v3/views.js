@@ -132,8 +132,12 @@
           q.values.map(function (v) { return '<td>' + (v == null ? '<span aria-label="Price unavailable">' + DASH + '</span>' : esc(v)) + '</td>'; }).join('') + '</tr>';
       }).join('') + '</tbody></table></div>';
   }
+  /* no factor at all: gradecore.winner names a side by an alphabetical tie-break, which is not a pick (2026-11-30, display only -
+     the logged decision is unchanged) */
+  function pickOk(pick) { return !!(pick && pick.team && (pick.factors || []).length); }
   function pickHead(pick, older) {
     if (!pick || !pick.team) return '';
+    if (!pickOk(pick)) return '<div class="v3x-ml-pick v3x-ml-pick--none"><small>No Grader pick</small><span>No current price or matchup factor points to either side.</span></div>';
     return '<div class="v3x-ml-pick"><small>' + (older ? 'At last quote' : 'Grader pick') + (pick.basis ? ' · ' + esc(pick.basis) : '') + '</small><b>' + esc(pick.team) + '</b></div>';
   }
   function pickWhy(pick) {
@@ -247,7 +251,7 @@
     var key = JSON.stringify(['cs2', m.match_id || [A, B, m.start, m.event]]);
     return '<article class="v3x-ml" tabindex="-1" data-ml-game="' + esc(key) + '" data-exp="' + Math.round(cs2Exp(m)) + '"><div class="v3x-ml__top"><div class="v3x-ml__id"><h3 class="v3x-ml__fix">' + esc(A) + ' vs ' + esc(B) + '</h3>' +
       '<div class="v3x-ml__meta">' + esc(m.start ? when(m.start) : 'Start not listed') + (m.event ? ' · ' + esc(m.event) : '') + (m.bo ? ' · BO' + esc(m.bo) : '') + ' · Series winner</div></div>' +
-      pickHead(pick) + (first ? split(A, B, first[0], first[1], pick && pick.team) : '') + '</div>' + table([A, B], rows) + pickWhy(pick) +
+      pickHead(pick) + (first ? split(A, B, first[0], first[1], pickOk(pick) && pick.team) : '') + '</div>' + table([A, B], rows) + pickWhy(pick) +
       '<details class="v3x-det" data-k="ctx"><summary>Context and quote details</summary><div class="v3x-ctx-grid">' + ctx + '</div></details></article>';
   }
   function division(name, small, body, sub) {

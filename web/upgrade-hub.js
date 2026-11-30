@@ -305,10 +305,13 @@ export function mount(C) {
       const text=`${t.over} Over, ${t.under} Under, ${t.push||0} pushes ${what(t.n)}${few}`;
       return `<span class="h-hit h-hit-both" title="${esc(text)}" aria-label="${label}: ${esc(text)}">${t.over}-${t.under}</span>`;
     }
-    const hit=countOf(t,side), rate=hit/t.n, text=`${hit} ${sideWord(side)} ${what(t.n)}, ${t.push||0} pushes${few}`;
+    /* ar-1130 (finding D): the rate reads out of DECIDED results (pushes apart), the card's hitFrac rule; pushes only -> '—' */
+    const hit=countOf(t,side), dec=decidedOf(t), rate=dec?hit/dec:null;
+    const text=`${hit} ${sideWord(side)} ${what(t.n)}${t.push?` (${hit} of ${dec} decided)`:''}, ${t.push||0} pushes${few}`;
+    if(rate==null) return `<span class="h-hit empty" title="${esc(text)}" aria-label="${label}: ${esc(text)}">—</span>`;
     if(P('hit_samples')) {   /* SCOUT_PARITY_HIT_SAMPLES: the sample on the cell ("6/10"), the % in its tooltip */
       const full=`${text} (${Math.round(rate*100)}%)`;
-      return `<span class="h-hit h-hit-n h-tone-${Math.min(6,Math.floor(rate*7))}${few?' h-few':''}" style="--hit:${rate.toFixed(3)}" title="${esc(full)}" aria-label="${label}: ${esc(full)}">${hit}/${t.n}</span>`;
+      return `<span class="h-hit h-hit-n h-tone-${Math.min(6,Math.floor(rate*7))}${few?' h-few':''}" style="--hit:${rate.toFixed(3)}" title="${esc(full)}" aria-label="${label}: ${esc(full)}">${hit}/${dec}</span>`;
     }
     return `<span class="h-hit h-tone-${Math.min(6,Math.floor(rate*7))}${few?' h-few':''}" style="--hit:${rate.toFixed(3)}" title="${esc(text)}" aria-label="${label}: ${esc(text)}">${Math.round(rate*100)}%</span>`;
   }
@@ -1487,7 +1490,7 @@ export function mount(C) {
        are not the same as this line's (closing_lines.l10_vs_closing via workspace_linehist.sided) */
     const l10Sd=c=>((c.excluded_by||{}).unverified_sides||0)+((c.excluded_by||{}).other_side_category||0);
     const l10Left=c=>(c.excluded-l10Sd(c)>0?` · ${c.excluded-l10Sd(c)} void or rescheduled left out`:'')+(l10Sd(c)?` · ${l10Sd(c)} without the same offered sides left out`:'');
-    const closingTile=cl?.n?tile(`${clCount}<em>/${cl.n}</em>`,`${cl.eligible?`L10 vs closing (${cl.n} eligible ${cl.n===1?'game':'games'})`:'L10 vs closing'} · ${sideWord(side)}`,`<small>${cl.n} ${cl.eligible?'eligible ':''}${cl.n===1?'game':'games'} with a closing line${cl.push?` · ${cl.push} ${cl.push===1?'push':'pushes'}`:''}${cl.eligible&&cl.excluded?l10Left(cl):''}</small>`,' is-closing'):'';
+    const closingTile=cl?.n?tile(decidedOf(cl)?`${clCount}<em>/${decidedOf(cl)}</em>`:'—',`${cl.eligible?`L10 vs closing (${cl.n} eligible ${cl.n===1?'game':'games'})`:'L10 vs closing'} · ${sideWord(side)}`,`<small>${cl.n} ${cl.eligible?'eligible ':''}${cl.n===1?'game':'games'} with a closing line${cl.push?` · ${cl.push} ${cl.push===1?'push':'pushes'}`:''}${cl.eligible&&cl.excluded?l10Left(cl):''}</small>`,' is-closing'):'';
     const closingTable=cl?.n?`<details class="h-history-table h-closing-table"><summary>L10 vs closing lines${cl.eligible?` (${cl.n} eligible ${cl.n===1?'game':'games'})`:''}${cl.platform_label?` · ${esc(cl.platform_label)}`:''}</summary><div class="h-scroll-x"><table><thead><tr><th>Date</th><th>Opponent</th><th>Result</th><th>Closing line</th><th>At closing</th></tr></thead><tbody>${(cl.games||[]).map(g=>`<tr><td>${esc(g.date)}</td><td>${esc(g.opponent)}</td><td>${esc(g.value)}</td><td>${esc(g.closing)}</td><td class="h-at-${esc(String(g.at).toLowerCase())}">${esc(g.at)}</td></tr>${movedRow(g.move,5)}`).join('')}</tbody></table></div></details>`:'';
     const chart=H.detailState==='loading'?'<p class="h-detail-loading">Loading this player’s saved results…</p>'
       :H.detailState==='error'?''

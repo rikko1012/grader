@@ -126,6 +126,14 @@ def test_ad_page_order_reviews_right_under_the_hero(srv, monkeypatch):
         assert f'id="jt-{job}"' in s and f'id="jp-{job}"' in s and f'data-demo="{job}"' in s
 
 
+def test_ad_page_shares_no_preview_image_while_the_trial_term_is_unread(srv, monkeypatch):
+    """/landing/og.png prints a trial term; the ad page prints none (not read from the Whop checkout), so it links no preview art."""
+    monkeypatch.setenv("LANDING_PUBLIC_URL", "https://propsgrader.com/")
+    s = render(srv, monkeypatch)
+    assert '<link rel="canonical" href="https://propsgrader.com/">' in s
+    assert "og.png" not in s and "og:image" not in s and "twitter:image" not in s
+
+
 def test_ad_page_has_no_record_no_price_digits_and_no_network_or_storage(srv, monkeypatch):
     s = render(srv, monkeypatch)
     assert hits(s) == [], hits(s)

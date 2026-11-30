@@ -26,6 +26,7 @@ const SCENARIO = %(scenario)s;
 const PLATFORMS = { prizepicks: { types: [["power", "Power"], ["flex", "Flex"]] } };
 const offerKey = (b, r) => b + "|" + r;
 const idem = () => "id" + Math.random();
+const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);   // web/upgrade.js file scope, outside the slice
 const page = new Map(SCENARIO.page.map((r) => [offerKey("prizepicks", r), { id: r, rev: "old" }]));
 const R = { boards: { nba: { recs: page } } };
 const makeLeg = (rec, side) => ({ id: rec.id + "|" + side, row_id: rec.id, rev: rec.rev, side });
