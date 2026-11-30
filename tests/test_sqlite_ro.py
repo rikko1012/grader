@@ -95,7 +95,8 @@ PINNED = {
     "lol/cal.py": 2, "lol/center/line_usual_store.py": 1, "lol/lpf1_live.py": 1, "lol/lpf_data.py": 1,
     "scripts/replay_audit1128_sportsmodel.py": 1, "scripts/replay_th_depth_1.py": 1,
     "sports/availability.py": 1, "sports/expansion_archive.py": 1, "sports/expansion_compact.py": 1,
-    "sports/expansion_line_usual.py": 2, "sports/expansion_settle.py": 1, "sports/expansion_store.py": 1,
+    "sports/expansion_line_usual.py": 3,        # round 5 r5-final added the archived quote read (qcon, ~line 284); sports/ cannot import sqlite_ro
+    "sports/expansion_settle.py": 1, "sports/expansion_store.py": 1,
     "sports/forecast_detail.py": 1, "sports/lab/sources.py": 1, "sports/legacy.py": 1, "sports/line_vs_usual.py": 1,
     "sports/model/cal.py": 2, "sports/model/daily.py": 3, "sports/model/datasets.py": 1, "sports/model/fwd.py": 2,
     "sports/model/gradecheck.py": 1, "sports/model/gradecore_export.py": 2, "sports/model/nrm1.py": 1,

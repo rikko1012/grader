@@ -760,7 +760,8 @@ def _late_fill(store, x, closing, now):
         import closing_lines as cl
         p = cl.db_path()
         if p.exists():
-            ccon = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+            import sqlite_ro
+            ccon = sqlite_ro.ro_connect(p, timeout=5)  # escaped file URI (a '#' or '%' in the path)
             try:
                 for eid, ms, ss in ccon.execute(
                         "SELECT event_id, match_slug, settle_slug FROM closing_lines WHERE player_key = ? AND prop = ? AND scope = ? "
