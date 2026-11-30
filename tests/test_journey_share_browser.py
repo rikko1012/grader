@@ -63,7 +63,7 @@ def page(browser, env, size, cookie=None, theme="dark", clipboard=False):
     p.errors = []
     p.on("pageerror", lambda e: p.errors.append(str(e)))
     p.api = []
-    p.on("request", lambda r: p.api.append(r.url) if "/api/" in r.url else None)
+    p.on("request", lambda r: p.api.append(r.url) if "/api/" in r.url or "/auth/me" in r.url else None)
     return c, p
 
 
@@ -246,13 +246,13 @@ def test_undo_after_an_add_removes_that_pick(browser, site, size):
         # a card add, then Undo: that pick goes, no other row is added or revealed
         p.locator(f"{ROW} .h-player").nth(1).click()
         card_open(p)
-        add = p.locator("#hub-decision [data-hub=detail-add], #hub-detail [data-hub=detail-add]").first
-        if add.count() and add.is_enabled():
-            add.click()
-            p.wait_for_function(f"+document.getElementById('hub-slip-count').textContent === {before + 1}")
-            assert p.locator("#u-toast .u-toast-undo").count() == 1
-            p.locator("#u-toast .u-toast-undo").click()
-            p.wait_for_function(f"+document.getElementById('hub-slip-count').textContent === {before}")
+        p.wait_for_selector("#hub-decision [data-hub=detail-add]:not([disabled])", timeout=20000)
+        p.locator("#hub-decision [data-hub=detail-add]").click()
+        p.wait_for_function(f"+document.getElementById('hub-slip-count').textContent === {before + 1}")
+        assert p.locator("#u-toast .u-toast-undo").count() == 1
+        p.locator("#u-toast .u-toast-undo").click()
+        p.wait_for_function(f"+document.getElementById('hub-slip-count').textContent === {before}")
+        assert p.locator("#hub-decision [data-hub=detail-add]").inner_text().startswith("Add ")        # the card shows it off the slip
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -371,5 +371,34 @@ def test_reduced_motion_stops_the_shell_transitions(browser, site):
         p.wait_for_selector("#sc-v3-more:not([hidden])")
         for sel in ("#sc-v3-more", ".sc-v3-scrim"):
             assert p.evaluate(f"(s => {{ const cs = getComputedStyle(document.querySelector(s)); return cs.animationName === 'none' && cs.transitionDuration.split(',').every(d => parseFloat(d) === 0); }})('{sel}')"), sel
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [DESK, PHONE], ids=["1280", "390"])
+def test_a_member_whose_sign_in_holds_never_asks_auth_me_again(browser, site, size):
+    """The session check runs only after a refused member-API answer: a healthy visit (board, card, refresh, another section, a card
+    for a prop the server no longer knows) adds no /auth/me request after the page's own first read - no new polling at 700 members."""
+    c, p = page(browser, site, size, "good-u13")
+    try:
+        board(p, site, "/#/board?sport=cs2")
+        me = lambda: sum(1 for u in p.api if "/auth/me" in u)
+        first = me()
+        p.locator(f"{ROW} .h-player").first.click()
+        card_open(p)
+        p.wait_for_timeout(800)
+        p.evaluate("document.querySelector('#u-hub [data-hub=card-close]')?.click()")
+        p.evaluate("document.querySelector('#u-hub [data-hub=refresh]')?.click()")
+        p.wait_for_timeout(1200)
+        p.goto(site.url + "/#/picks")
+        p.wait_for_selector("#hub-picks-section:not([hidden])", timeout=20000)
+        n = me()
+        p.wait_for_timeout(1500)
+        p.evaluate("document.querySelector('#u-hub [data-hub=refresh]')?.click()")
+        p.wait_for_timeout(1500)
+        assert me() == n, p.api                                  # nothing more after the page's own read
+        assert first <= 2 and n <= first + 2, (first, n)          # each page load reads it once or twice (shell + page), never on a timer
+        assert p.locator("#u-session").count() == 0
+        assert not p.errors, p.errors
     finally:
         c.close()
