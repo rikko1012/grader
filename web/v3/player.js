@@ -512,7 +512,9 @@
       .concat(s.matching && !every ? ['Matching: every completed ' + unitOf(r, 1) + ' of this stat and period in this card’s saved data since ' + s.matching.since + '.'] : [])
       .concat(s.model ? ['Model sample: the count the saved forecast used; it can reach further back than this list.'] : [])
       .concat(inp ? ['Forecast inputs: ' + inp.used + ' used in the forecast' + (inp.context ? ', ' + inp.context + ' shown for context only' : '') + ' (Behind the grade).'] : [])
-      .concat([SCOPE_NOTE[r.sport] || '', 'A missing result is left out, never counted as 0. Pushes are listed apart from hits and misses.',
+      .concat([SCOPE_NOTE[r.sport] || '', series(doc).some(function (g) { return g.zero_filled; })
+        ? 'A game where the source did not list this stat counts as 0 here and is marked in the results table; other missing results are left out.'
+        : 'A missing result is left out, never counted as 0.', 'Pushes are listed apart from hits and misses.',
         'Hit counts use today’s line, not past closing lines. A past hit rate is not a predicted chance.'])
       .filter(Boolean);
     return '<div class="v3p-sumwrap"><dl class="v3p-sum" aria-label="Sample">' + cells.join('') + '</dl>'
