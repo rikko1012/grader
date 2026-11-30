@@ -623,6 +623,8 @@ def pp_leagues_on():
 
 CARRY_MAX = 0.999                      # keep-alive: credit kept past one run's share is always under one request
 KEEP_SLACK_S = 15                      # keep-alive: a request's own time + the board write, inside a row's 300 s
+CARRY_SPACING_S = 46                   # carry: two coverage requests at least this / level s apart (never consecutive 45 s runs)
+RUN_GAPS_N = 20                        # keep-alive: run gaps remembered; the kept set is sized from the second longest
 
 
 def pp_keepalive_on():
@@ -1003,16 +1005,34 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
     # request in one run: allowed below stays <= burst; never more than `level` requests per 90 s over time). The live runs come
     # later than every 45 s and the cap threw that fraction away: at level 1 the requests were 97-174 s apart (2026-11-30
     # 20:26-20:41Z) instead of 90, too slow to re-read two sources inside their 300 s.
-    credit = min(float(burst) + (CARRY_MAX if pp_credit_carry_on() else 0.0), max(0.0, credit) + level * elapsed / LEVEL_UNIT_S)
-    try:            # the job's run spacing near its longest (keep_capacity): a new longer gap at once, a shorter one slowly;
-        run_gap = float(aimd.get("run_gap") or every)       # a pause (held, restarted) is not a run gap
-    except (TypeError, ValueError):
-        run_gap = every
+    # fix-1130 review (the carry banked to burst + 0.999 while nothing was read - back-off, hold, pause, both kept tabs inside
+    # their 170 s - and then sent requests in consecutive runs, right after a 429): the fraction is carried only into the run
+    # after a normal run (no 429, no hold, no back-off / cool-off) and only across a run gap (elapsed <= 4 x every, never a
+    # pause); otherwise the cap is one run's share exactly as before, so nothing banks through a back-off, hold or pause and the
+    # first runs after one are the same as without the carry. The spacing below keeps two requests more than one 45 s run apart
+    # (CARRY_SPACING_S / level), so a carried fraction never sends requests in consecutive 45 s runs.
+    carry_on = pp_credit_carry_on()
+    carry = carry_on and aimd.get("steady") is True and 0 < elapsed <= 4 * every
+    credit = min(float(burst) + (CARRY_MAX if carry else 0.0), max(0.0, credit) + level * elapsed / LEVEL_UNIT_S)
+    # the job's run spacing near its longest (keep_capacity): the second longest of the last RUN_GAPS_N gaps, so one late run
+    # never shrinks the kept set on its own (fix-1130 review: a single 110-170 s gap took EPL out of `kept` for 4-10 minutes);
+    # a pause (held, restarted) is not a run gap
+    gaps = aimd.get("run_gaps") if isinstance(aimd.get("run_gaps"), list) else []
+    gaps = [g for g in gaps if isinstance(g, (int, float)) and not isinstance(g, bool) and 0 < g <= 4 * every]
     if 0 < elapsed <= 4 * every:
-        run_gap = max(float(elapsed), round(0.9 * run_gap + 0.1 * elapsed, 1))
+        gaps.append(round(float(elapsed), 1))
+    gaps = gaps[-RUN_GAPS_N:]
+    aimd["run_gaps"] = gaps
+    run_gap = float(sorted(gaps)[-2]) if len(gaps) >= 2 else float(every)
+    run_gap = max(float(every), run_gap)
     aimd["run_gap"] = run_gap
     aimd["credit_at"] = now
     allowed = int(credit + 1e-9)
+    since_req = _age_s(aimd.get("req_at"), now)
+    spacing = CARRY_SPACING_S / level
+    spaced_out = carry_on and allowed > 0 and since_req is not None and 0 <= since_req < spacing
+    if spaced_out:
+        allowed = 0                                # the carried fraction waits for the next run (never consecutive runs)
     due_tabs = sorted((lid for lid in use if due(lid)),
                       key=lambda lid: ((per.get(str(lid)) or {}).get("attempt_at") or "", order_ix.get(lid, 99)))
     prio = state.get("priority") if isinstance(state.get("priority"), dict) else {}
@@ -1088,13 +1108,43 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
                     0 if life(lid) is not None else 1, start, order_ix.get(lid, 99))
         kept = [82] + sorted((lid for lid in use if known(lid)), key=rank)[:max(0, cap_k - 1)]
         ready = [lid for lid in kept if (due(82, soon=False) or soon82 if lid == 82 else due(lid))]
-        ready.sort(key=lambda lid: (life(lid) if life(lid) is not None else -1.0, kept.index(lid)))
+        def urgency(lid):
+            """Kept-source read order (fix-1130 review: an off source went first even ahead of tab 82 10 s from its 300 s
+            after a late run): first the rows that would leave the board before the next run (one run gap + KEEP_SLACK_S),
+            soonest first, with tab 82 or a priority tab kicking off soon that is already off the board at the head; then
+            the other kept sources already off the board, in kept order; then the rest, soonest to leave first."""
+            left = life(lid)
+            if left is None:
+                return (0, -1.0, kept.index(lid)) if lid == 82 or (lid in prio_ids and soon(lid)) else (1, 0.0, kept.index(lid))
+            return (0 if left - run_gap - KEEP_SLACK_S <= 0 else 2, left, kept.index(lid))
+        ready.sort(key=urgency)
         # spare slots: a tab whose lines are not known (never read, no standard line at its last read) or whose latest read
-        # failed (so a failure never stands for good); never a known league the level cannot keep on
-        picks = ready + [lid for lid in picks if lid not in kept and (not known(lid) or failing(lid))]
+        # failed (so a failure never stands for good); then (fix-1130 review: one late run shrank the capacity, EPL left
+        # `kept` and its rows ran out while the credit went unspent) a known league whose rows are still on the board, the
+        # soonest to leave first; a known league off the board waits for a kept slot (not flashed on), but see `nominal`
+        spare = [lid for lid in picks if lid not in kept and (not known(lid) or failing(lid))]
+        still_on = sorted((lid for lid in picks if lid not in kept and lid not in spare and life(lid) is not None),
+                          key=lambda lid: (life(lid), order_ix.get(lid, 99)))
+        # and last, a priority tab kicking off soon (EPL) that the kept set holds at 45 s runs but not at the measured spacing,
+        # even when it is off the board (late runs can take it off while the measured spacing shrinks the kept set - at level 1
+        # to tab 82 alone): it is read again with credit nothing else wants, instead of waiting for the spacing to recover. At
+        # the nominal spacing nothing changes, and other leagues the level cannot keep on are never flashed on.
+        nominal = [82] + sorted((lid for lid in use if known(lid)), key=rank)[:max(0, keep_capacity(level, every) - 1)]
+        still_on += [lid for lid in nominal if lid not in kept and lid in prio_ids and soon(lid) and lid in picks
+                     and lid not in still_on and lid not in spare]
+        # a free kept slot is filled: while the kept set is under capacity and the most urgent kept source can wait one more
+        # run (its rows stay inside their 300 s), a league tab never read yet goes first, so it can join the kept set
+        # (fix-1130 review: at level 2 the fifth slot stayed empty and two leagues were never read)
+        new = [lid for lid in spare if not (per.get(str(lid)) or {}).get("ok_at") and not failing(lid)]
+        head_life = life(ready[0]) if ready else None
+        if new and len(kept) < cap_k and (not ready or (head_life is not None and head_life - run_gap - KEEP_SLACK_S > 0)):
+            ready = new[:1] + ready
+            spare = [lid for lid in spare if lid != new[0]]
+        picks = ready + spare + still_on
     backoff_left = -(_age_s(state.get("backoff_until"), now) or 0)
 
     # 1. coverage requests
+    steady = False                                 # a normal run: no back-off / cool-off / hold / 429 (the next run may carry)
     if backoff_left > 0:
         if due(82, soon=False) and can_call():
             read(82, "coverage")
@@ -1121,12 +1171,19 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
             read(lid, "coverage")
             if stopped:
                 break
+        steady = not stopped
         if not picks:
             roles["coverage"] = "recently_read"
+        elif spaced_out:
+            roles["coverage"] = "spacing"          # the last request was under CARRY_SPACING_S / level ago: next run
         elif not allowed:
             roles["coverage"] = "credit"           # level x 45 s / 90 s < 1: this run's request comes next run
-    credit -= sum(1 for k, r in roles.items() if k != "coverage" and r == "coverage")
+    spent = sum(1 for k, r in roles.items() if k != "coverage" and r == "coverage")
+    credit -= spent
     aimd["credit"] = round(max(0.0, credit), 4)
+    aimd["steady"] = steady                        # the next run may carry (above): never after a held, back-off or 429 run
+    if spent:
+        aimd["req_at"] = now
     for k, r in roles.items():                         # read order: a priority read extends the streak, any other
         if k in ("coverage", 82) or r != "coverage":   # league tab read ends it
             continue
