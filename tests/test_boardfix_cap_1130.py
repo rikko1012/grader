@@ -190,3 +190,75 @@ def test_default_cap_over_the_limit(monkeypatch):
 
 def test_limits():
     assert ws.MAX_RECORDS == 7000 and ws.PICKEM_MAX >= ws.MAX_RECORDS and ws.MOVES_MAX == 4 * ws.MAX_RECORDS
+
+
+def _graded(q, side, grade):
+    """A quote the Grader reads: a line read (lr) and the cf-2 server signal with its side and letter (None: side only)."""
+    q["lr"] = {"po": 0.4, "pu": 0.6} if side == "under" else {"po": 0.6, "pu": 0.4}
+    q["x"] = {"v": "cf-2", "ln": side, **({"gr": grade} if grade else {})}
+    return q
+
+
+def _sided_docs():
+    """The far Bovada rungs (the first to leave over the cap) of every 5th prop carry a side; of those, letters A / B / C / Lean
+    and side-only in turn - the review's case (2026-11-30: lettered Bovada alternates left out while unsided rows stayed)."""
+    head, more = _docs()
+    marks = {}
+    cycle = ("A", "B", "C", "Lean", None)
+    for i, m in enumerate(head["markets"]):
+        if i % 5:
+            continue
+        pick = more["markets"][i]["q"][0]["l"]
+        far = sorted((q for q in m["q"] if q["p"] == "bovada"), key=lambda q: -abs(q["l"] - pick))[:3]
+        for n, q in enumerate(far):
+            _graded(q, ("under", "over")[n % 2], cycle[(i // 5 + n) % len(cycle)])
+            marks[q["r"]] = q["x"].get("gr")
+    return head, more, marks
+
+
+def test_over_the_cap_rows_the_grader_reads_stay_before_unsided_rows(monkeypatch):
+    head, more, marks = _sided_docs()
+    doc, snap = _build(monkeypatch, head, more, cap=6000)
+    kept = {(r["offer"]["platform"], r["offer"]["offer_id"]) for r in doc["records"]}
+    rid = lambda q: ("bovada", "s-" + __import__("hashlib").sha256(f"bovada|{ws.offer_id(q['r'], 'bovada')}".encode()).hexdigest()[:24])
+    sided = [q for m in head["markets"] for q in m["q"] if q["r"] in marks]
+    assert len(sided) == 240 and all(rid(q) in kept for q in sided)       # every sided row stays
+    assert doc["omitted"]["records"] > 0 and set(doc["omitted"]["by_platform"]) == {"bovada"}
+    plat = [r["offer"]["platform"] for r in doc["records"]]
+    assert plat.count("prizepicks") == 400 and plat.count("underdog") == 400
+    graded = [r for r in doc["records"] if r["scout"]["grade"]]
+    assert {r["scout"]["grade"] for r in graded} == {"A", "B", "C", "Lean"}
+
+
+def test_a_tight_cap_drops_side_only_rows_before_lean_and_lean_before_letters(monkeypatch):
+    head, more, marks = _sided_docs()
+    n_letters = sum(1 for g in marks.values() if g in ("A", "B", "C"))
+    n_lean = sum(1 for g in marks.values() if g == "Lean")
+    # room for the pick'em lines + every unstarted book row with a letter + half the Lean ones: nothing else
+    doc, _ = _build(monkeypatch, head, more, cap=800 + n_letters + n_lean // 2)
+    books = [r for r in doc["records"] if r["offer"]["platform"] not in ws.PICKEM]
+    assert sum(1 for r in books if r["scout"]["grade"] in ("A", "B", "C")) == n_letters
+    assert sum(1 for r in books if r["scout"]["grade"] == "Lean") == n_lean // 2
+    assert all(r["scout"]["grade"] for r in books)
+
+
+def test_the_cap_ranks_by_the_same_read_the_board_shows(monkeypatch):
+    head, more, _ = _sided_docs()
+    cands, _ = ws._candidates(head, more)
+    for d, m, q in cands:
+        rec, _ = ws.record_of("nba", d, m, q, {})
+        want = 0 if rec["scout"]["grade"] in ("A", "B", "C") else 1 if rec["scout"]["grade"] == "Lean" else 2 if rec["scout"]["side"] else 3
+        assert ws._sided_rank(d, m, q) == want
+
+
+def test_sided_rank_keeps_the_kept_set_independent_of_feed_order(monkeypatch):
+    head, more, _ = _sided_docs()
+    doc, _ = _build(monkeypatch, head, more, cap=5000)
+    ids = {(r["offer"]["platform"], r["offer"]["offer_id"]) for r in doc["records"]}
+    h2, m2 = json.loads(json.dumps(head)), json.loads(json.dumps(more))
+    rng = random.Random(7)
+    rng.shuffle(h2["markets"])
+    for m in h2["markets"]:
+        rng.shuffle(m["q"])
+    doc2, _ = _build(monkeypatch, h2, m2, cap=5000)
+    assert {(r["offer"]["platform"], r["offer"]["offer_id"]) for r in doc2["records"]} == ids and doc2["omitted"] == doc["omitted"]

@@ -525,6 +525,24 @@ def no_forecast(nf, stat_label):
     return "Grader has no forecast for this line.", "No forecast"
 
 
+def _read_of(doc, m, q):
+    """The Grader read of one quote, exactly as record_of shows it: (one-sided label, forecast, market, side, hold, letter).
+    Shared with _select (boardfix-1130 review), so the cap ranks rows by the side / letter members would see."""
+    fc = doc.get("fc") or {}
+    one = one_sided_label(q)
+    sc = None if one else scout_at(q, fc)       # owner 2026-11-06: a one-sided line is shown, never graded
+    mkc = market_at(m.get("mk"), q)
+    lean, held = (None, None) if one else lean_and_hold(m, q, sc, mkc)
+    # Letters are published by Sports, never reconstructed from probabilities here.
+    # ct-1b (owner 2026-11-08): NBA and NFL letters are released; only the owner's kill switch SPORTS_CONTAIN_<LG>=1
+    # holds them (sports/containment.py; the quote then carries x.b "gate"). Stakes stay 0. Sanity/market holds still win.
+    signal = q.get("x") or {}
+    grade = signal.get("gr") if held is None and lean and signal.get("v") == "cf-2" else None
+    if grade not in ("A", "B", "C", "Lean"):
+        grade = None
+    return one, sc, mkc, lean, held, grade
+
+
 def record_of(lg, doc, m, q, view):
     """One display record from one quote of one market row: the row's values only, nothing recomputed."""
     ev = (doc.get("events") or {}).get(m.get("e")) or {}
@@ -539,19 +557,9 @@ def record_of(lg, doc, m, q, view):
     tabbr = _team(ev.get("home")) if tid and tid == (ev.get("home") or {}).get("team_id") else _team(ev.get("away")) if tid and tid == (ev.get("away") or {}).get("team_id") else ""
     scope = (m.get("k") or "").rsplit("|", 1)[-1] or "full_game"
     p = q.get("p")
-    fc = doc.get("fc") or {}
-    one = one_sided_label(q)
-    sc = None if one else scout_at(q, fc)       # owner 2026-11-06: a one-sided line is shown, never graded
-    mkc = market_at(m.get("mk"), q)
-    lean, held = (None, None) if one else lean_and_hold(m, q, sc, mkc)
+    one, sc, mkc, lean, held, grade = _read_of(doc, m, q)
     held = None if held is None else held or HOLD_DETAIL.format(LG=lg.upper())
-    # Letters are published by Sports, never reconstructed from probabilities here.
-    # ct-1b (owner 2026-11-08): NBA and NFL letters are released; only the owner's kill switch SPORTS_CONTAIN_<LG>=1
-    # holds them (sports/containment.py; the quote then carries x.b "gate"). Stakes stay 0. Sanity/market holds still win.
     signal = q.get("x") or {}
-    grade = signal.get("gr") if held is None and lean and signal.get("v") == "cf-2" else None
-    if grade not in ("A", "B", "C", "Lean"):
-        grade = None
     short = None
     if one:
         reason = f"{one}: Grader grades lines that offer both sides."
@@ -775,6 +783,17 @@ def _num_or(v, default=0.0):
         return default
 
 
+def _sided_rank(doc, m, q):
+    """boardfix-1130 review: over the cap, a sportsbook / exchange row the Grader reads leaves after the ones it does not.
+    0 a letter A / B / C, 1 Lean, 2 a side without a letter, 3 no side - from _read_of, the same read record_of shows."""
+    _, _, _, lean, _, grade = _read_of(doc, m, q)
+    if grade in ("A", "B", "C"):
+        return 0
+    if grade == "Lean":
+        return 1
+    return 2 if lean else 3
+
+
 def _select(cands):
     """boardfix-1130 (verification 2026-11-30 19:24Z: 6,524 current NBA quotes, the first 6,000 in feed order kept, 66 PrizePicks
     and 63 Underdog lines never reached members). -> (indexes of the candidates to build, what was left out) - (None, None)
@@ -783,10 +802,12 @@ def _select(cands):
     Over the cap the choice never depends on feed order:
       - every PrizePicks / Underdog line is kept (bounded only by PICKEM_MAX = MAX_RECORDS, ~6x any slate: then the latest
         starts leave, counted);
-      - the sportsbook / exchange rows fill what is left of MAX_RECORDS, most useful first: a game not yet started; the book's
-        line at a PrizePicks / Underdog line of the same player and stat; then each book's nearest line to that line (or, for a
-        prop no pick'em app lists, to the books' main lines), one per book and prop before any second one; then further rungs
-        by distance; ties by start, event, player, stat, platform, line, quote id.
+      - the sportsbook / exchange rows fill what is left of MAX_RECORDS, most useful first: a game not yet started; a row
+        the Grader reads (letter A / B / C, then Lean, then a side without a letter - review 2026-11-30: lettered Bovada rows
+        were left out while unsided rows stayed); the book's line at a PrizePicks / Underdog line of the same player and
+        stat; then each book's nearest line to that line (or, for a prop no pick'em app lists, to the books' main lines),
+        one per book and prop before any second one; then further rungs by distance; ties by start, event, player, stat,
+        platform, line, quote id.
     What is left out is counted per platform (the snapshot and the board body carry it), never silent."""
     if len(cands) <= MAX_RECORDS:
         return None, None
@@ -815,19 +836,20 @@ def _select(cands):
         ref = pick_lines.get(k) or main_lines.get(k)
         line = _num_or(q["l"])
         dist = min(abs(line - r) for r in ref) if ref else 0.0
-        extras.append([go, 0 if (dist == 0 and k in pick_lines) else 1, 0, dist, start, ident(m, q), (q.get("p"), k), i])
+        extras.append([go, _sided_rank(d, m, q), 0 if (dist == 0 and k in pick_lines) else 1, 0, dist, start, ident(m, q),
+                       (q.get("p"), k), i])
     by_prop = {}
     for row in extras:
-        by_prop.setdefault(row[6], []).append(row)
+        by_prop.setdefault(row[7], []).append(row)
     for rows in by_prop.values():                   # n-th nearest line of this book for this prop: one per book and prop first
-        rows.sort(key=lambda r: (r[3], r[5]))
+        rows.sort(key=lambda r: (r[4], r[6]))
         for n, row in enumerate(rows):
-            row[2] = n
+            row[3] = n
     picks.sort()
-    extras.sort(key=lambda r: (r[0], r[1], r[2], r[3], r[4], r[5]))
+    extras.sort(key=lambda r: (r[0], r[1], r[2], r[3], r[4], r[5], r[6]))
     picks_kept = picks[:PICKEM_MAX]
     extras_kept = extras[:max(0, MAX_RECORDS - len(picks_kept))]
-    keep = {i for _, i in picks_kept} | {r[7] for r in extras_kept}
+    keep = {i for _, i in picks_kept} | {r[8] for r in extras_kept}
     by_platform = {}
     for i, (d, m, q) in enumerate(cands):
         if i not in keep:
