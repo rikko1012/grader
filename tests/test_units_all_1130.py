@@ -3,7 +3,7 @@
   - flag on (default): a Lean shows 0.5U; a letter the model holds at 0 shows its letter's stake within the grade's own caps,
     never under 0.5U; rows with no Grader side (not offered, one-sided, extra book, research only) show none.
   - SCOUT_UNITS_ALL=0: exactly the base commit's output (tests/fixtures/units_all_1130_flagoff.json was written on origin/main
-    0ea6178a from the same fixtures; regenerate it only for a deliberate change to these surfaces).
+    0ea6178a from the same fixtures, and is identical on c66ad86d; regenerate it only for a deliberate change to these surfaces).
   - selection never moves: Auto-build, Studio, batches, recommended slips, posts, exposure, parity and My Picks checks read the
     model's stake (units_model).
 Every player, team, line and number below is a LABELLED TEST FIXTURE."""

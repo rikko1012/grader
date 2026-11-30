@@ -984,7 +984,7 @@
   function secForecast(rec, side) {
     const s = rec.scout, v = verdict(rec, side), p = chanceOf(rec, side), val = s.validation || {};
     const off = s.side && side !== s.side && p == null;
-    const stake = s.hold ? "None" : `${s.units == null ? 0 : s.units}U`;
+    const stake = s.hold && !("units_model" in s) ? "None" : `${s.units == null ? 0 : s.units}U`;   /* ua-1: a side with no letter yet: its Lean stake */
     const reason = s.stake_reason ? `<p class="consensus">${esc(s.stake_reason)}</p>` : "";
     const detail = val.detail ? `<p class="consensus">${esc(val.detail)}</p>` : "";
     const label = val.label ? `<span class="tag">${esc(val.label)}</span>` : "";
