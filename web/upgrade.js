@@ -1067,7 +1067,7 @@
   }
   function forecastHtml(rec, side) {
     const s = rec.scout, p = chanceOf(rec, side), val = s.validation || {}, off = s.side && side !== s.side && p == null;
-    const stake = !s.hold && s.units > 0 ? ` · Stake ${esc(s.units)}U` : '';
+    const stake = (!s.hold || "units_model" in s) && s.units > 0 ? ` · Stake ${esc(s.units)}U` : '';   /* ua-1: a side with no letter yet shows its Lean stake */
     return `<div class="u-forecast"><div class="u-fc-num">${off ? "--" : pct(p)}</div><div><p>${off ? `Grader saved a chance for ${cap(s.side)} only` : `Forecast chance of ${cap(side)} ${esc(rec.offer.line)}`}</p><p><b>${esc(verdictText(rec, side))}</b>${stake}</p></div></div>${s.range80 ? `<p class="u-dim">80% range ${esc(s.range80[0])} to ${esc(s.range80[1])}</p>` : ""}${val.detail || s.stake_reason ? `<details class="u-det"><summary>Grade methodology</summary><p>${esc(val.detail || s.stake_reason)}</p></details>` : ""}`;
   }
   function sidesHtml(rec, side) {
