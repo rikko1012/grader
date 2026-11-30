@@ -381,4 +381,6 @@ html[data-ui-v3] #u-hub #hub-detail .v3p-tmh .sc-src{margin:0}
 html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td.h-at-over{color:var(--sc-pos);font-weight:600}
 html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td.h-at-under{color:var(--sc-neg);font-weight:600}
 html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td.h-at-push{color:var(--sc-near);font-weight:600}
+/* r5b: a Maps 1-2 row with the pair at other map positions: research context, no result ('—' + screen-reader text) */
+html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td.h-at-ctx{color:var(--sc-muted);font-weight:500}
 @media (max-width:599px){html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable thead th.sc-num{white-space:normal}}

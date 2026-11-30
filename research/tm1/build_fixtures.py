@@ -2,7 +2,10 @@
 rebuilt from the CSV tables (same joins, same columns, same order). Output:
 - tests/fixtures/tmh_hltv_rows_284.json: player 284, the last 12 months to 2026-11-05 (first 15 columns must equal the old fixture);
 - tests/fixtures/tmh_forfeits_extract.json: every BO3-shaped series (2-0 / 2-1, format bo3 or NULL) with forfeited_maps > 0, the
-  rows of one player per series (the lowest HLTV player id), any date.
+  rows of one player per series (the lowest HLTV player id), any date;
+- tests/fixtures/tmh_positions_extract.json (r5b): map-position cases - every 20th completed 2-1 BO3 (format bo3 or NULL, no
+  forfeit, match_maps 1..3) of the 12 months to 2026-11-05 by HLTV match id, the rows of one player per series (the lowest id),
+  so every pair sits at maps 1 + 2, 1 + 3 and 2 + 3 across real series.
 Run: python research/tm1/build_fixtures.py [extract dir]"""
 import collections
 import csv
@@ -53,13 +56,23 @@ def bo3_ff(m):
 
 
 ff_ids = {m for m in mo if bo3_ff(m)}
+
+
+def bo3_21(m):
+    s = [x for _, x in sc.get((m, 0), []) if x is not None]
+    r = mo.get(m)
+    return (r is not None and r["source"] == "hltv" and r["forfeited_maps"] == "0" and sorted(s) == [1, 2]
+            and fmt.get(m) in ("bo3", None) and sorted(nums[m]) == [1, 2, 3] and r["date"] >= "2025-11-05")
+
+
+pos_ids = set(sorted(m for m in mo if bo3_21(m))[::20])
 want_284, since = 284, "2025-11-05"
 ps_rows = collections.defaultdict(list)               # matchid -> player rows (mapid <> 0, sideid 0)
 for r in rd("player_stats"):
     if r["sideid"] != "0" or r["mapid"] == "0":
         continue
     m = i(r["matchid"])
-    if m in ff_ids or i(r["playerid"]) == want_284:
+    if m in ff_ids or m in pos_ids or i(r["playerid"]) == want_284:
         ps_rows[m].append(r)
 
 
@@ -103,4 +116,13 @@ for m in sorted(ff_ids):
 ff.sort(key=lambda r: (r[2] if r[2] is not None else 10 ** 6))
 ff.sort(key=lambda r: (r[1], r[0]), reverse=True)
 (OUT / "tmh_forfeits_extract.json").write_text(json.dumps({"source": "HLTV full extract 2026-11-05", "series": len(ff_ids), "rows": ff}))
+pos = []
+for m in sorted(pos_ids):
+    pids = sorted({i(r["playerid"]) for r in ps_rows[m]})
+    if pids:
+        pos.extend(sql_rows(m, pids[0]))
+pos.sort(key=lambda r: (r[2] if r[2] is not None else 10 ** 6))
+pos.sort(key=lambda r: (r[1], r[0]), reverse=True)
+(OUT / "tmh_positions_extract.json").write_text(json.dumps({"source": "HLTV full extract 2026-11-05", "series": len(pos_ids), "rows": pos}))
+print("positions: 2-1 BO3s", len(pos_ids), "rows", len(pos))
 print("284 rows", len(rows284), "old", len(old["rows"]), "| forfeited BO3s", len(ff_ids), "rows", len(ff))
