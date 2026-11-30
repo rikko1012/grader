@@ -621,6 +621,22 @@ def pp_leagues_on():
     return os.environ.get("SCOUT_SOCCER_PP_LEAGUES", "1") != "0"
 
 
+CARRY_MAX = 0.999                      # keep-alive: credit kept past one run's share is always under one request
+KEEP_SLACK_S = 15                      # keep-alive: a request's own time + the board write, inside a row's 300 s
+
+
+def pp_keepalive_on():
+    """boardfix-1130 keep-alive order (default on). SCOUT_SOCCER_PP_KEEPALIVE=0: the previous order exactly (tab 82 first
+    whenever due, then priority / streak guard / least-recently-attempted rotation)."""
+    return os.environ.get("SCOUT_SOCCER_PP_KEEPALIVE", "1") != "0"
+
+
+def keep_capacity(level, every):
+    """Sources the level can re-read before their rows pass MAX_AGE, run after run: one request per LEVEL_UNIT_S / level,
+    and a source is read at most one run (`every` s) late, with KEEP_SLACK_S for the read itself. Level 1 at 45 s runs: 2."""
+    return max(1, int((MAX_AGE - every - KEEP_SLACK_S) * max(1, level) // LEVEL_UNIT_S))
+
+
 def priority_tabs():
     """PrizePicks soccer tab ids read first after tab 82 (SCOUT_SOCCER_PP_PRIORITY, comma list; default EPL 14). Only
     mapped league tabs count; "" / "0" switches priority off."""
@@ -745,7 +761,9 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
     Rotation is fair: tab 82 whenever it is due (>= REREAD_MIN_S since its last attempt), then the due tabs with
     standard lines (or never read) least-recently-attempted first. By last ATTEMPT, so a failing tab never starves
     the others. Every source's last good rows stay on the board with their OWN observed_at until the 300 s rule hides
-    them; below full coverage leagues therefore take turns on the board. A failed read never moves or invents a line.
+    them; below full coverage leagues therefore took turns on the board (on for 300 s, off until their next turn): since
+    boardfix-1130 the level keeps keep_capacity() sources on for good and the others wait (SCOUT_SOCCER_PP_KEEPALIVE=0: the
+    turns). A failed read never moves or invents a line.
     Per-league rows are standard lines only, and tab 82 wins a projection id listed in two tabs. Every answer is read
     in bounded memory (pp_reader): tab 82 keeps its standard lines plus at most PP_ALT_MAX demon / goblin lines, soonest
     start first. A tab whose read ended the run (killed / timed out mid-read) twice in a row is retried at a growing
@@ -969,7 +987,11 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
         credit = float(aimd.get("credit") or 0)
     except (TypeError, ValueError):
         credit = 0.0
-    credit = min(float(burst), max(0.0, credit) + level * elapsed / LEVEL_UNIT_S)
+    # boardfix-1130: with keep-alive on, the fraction of a request earned past one run's share is carried (never a whole extra
+    # request in one run: allowed below stays <= burst; never more than `level` requests per 90 s over time). The live runs come
+    # later than every 45 s and the cap threw that fraction away: at level 1 the requests were 97-174 s apart (2026-11-30
+    # 20:26-20:41Z) instead of 90, too slow to re-read two sources inside their 300 s.
+    credit = min(float(burst) + (CARRY_MAX if pp_keepalive_on() else 0.0), max(0.0, credit) + level * elapsed / LEVEL_UNIT_S)
     aimd["credit_at"] = now
     allowed = int(credit + 1e-9)
     due_tabs = sorted((lid for lid in use if due(lid)),
@@ -998,6 +1020,50 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
     # than requests to spend, it would be an extra request, and tab 82 waits for its normal pace instead
     soon82 = due(82) and not due(82, soon=False) and len(due_tabs) >= int(credit + 1e-9)
     picks = ([82] if due(82, soon=False) or soon82 else []) + due_tabs
+    # boardfix-1130 keep-alive (owner 2026-11-25 "it keeps removing props off the board"; live 2026-11-30 20:39:57Z: tab 82 went
+    # first once due while the EPL rows were 10 s from their 300 s - 42 rows to 1 for a minute, no 429). The level keeps
+    # keep_capacity() sources on the board for good: tab 82, then the priority tabs kicking off soon, then the leagues already
+    # on the board, then the soonest kick-off. Each request goes to the kept source whose rows leave the board soonest; a league
+    # the level cannot keep on is not flashed on for one 300 s window and off again. The level (requests per 90 s), the per-run
+    # cap, spacing, back-off / cool-off (tab 82 only), the 170 s floor (due()) and MAX_AGE are unchanged.
+    # SCOUT_SOCCER_PP_KEEPALIVE=0: the order above and the credit cap, exactly as before.
+    ka_on, cap_k, kept = pp_keepalive_on(), keep_capacity(level, every), []
+    if ka_on:
+        now_dt = parse_utc(now)
+
+        def life(lid):
+            """Seconds before this source's last good rows leave the board (their own 300 s), None when none is on it now."""
+            e = per.get(str(lid)) or {}
+            age = _age_s(e.get("ok_at"), now)
+            if age is None or not 0 <= age <= MAX_AGE:
+                return None
+            for r in e.get("rows") or []:
+                try:
+                    if parse_utc(r["start"]) > now_dt:
+                        return MAX_AGE - age
+                except (KeyError, TypeError, ValueError):
+                    continue
+            return None
+
+        def known(lid):
+            e = per.get(str(lid)) or {}
+            return bool(e.get("ok_at")) and (e.get("kept") or 0) > 0
+
+        def failing(lid):
+            e = per.get(str(lid)) or {}
+            return (e.get("error_at") or "") > (e.get("ok_at") or "")
+
+        def rank(lid):
+            e = per.get(str(lid)) or {}
+            first = lid in prio_ids and soon(lid)
+            return (0 if first else 1, prio_ids.index(lid) if first else 0, 0 if life(lid) is not None else 1,
+                    e.get("first_start") or "~", order_ix.get(lid, 99))
+        kept = [82] + sorted((lid for lid in use if known(lid)), key=rank)[:max(0, cap_k - 1)]
+        ready = [lid for lid in kept if (due(82, soon=False) or soon82 if lid == 82 else due(lid))]
+        ready.sort(key=lambda lid: (life(lid) if life(lid) is not None else -1.0, kept.index(lid)))
+        # spare slots: a tab whose lines are not known (never read, no standard line at its last read) or whose latest read
+        # failed (so a failure never stands for good); never a known league the level cannot keep on
+        picks = ready + [lid for lid in picks if lid not in kept and (not known(lid) or failing(lid))]
     backoff_left = -(_age_s(state.get("backoff_until"), now) or 0)
 
     # 1. coverage requests
@@ -1145,6 +1211,7 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
                            "clean_since": aimd.get("clean_since"), "grow_in_s": grow_left,
                            "last_growth": aimd.get("last_growth"), "last_halving": aimd.get("last_halving"),
                            "halvings": aimd.get("halvings") or 0},
+              "keepalive": {"on": ka_on, "capacity": cap_k, "kept": kept},
               "priority": {"tabs": prio_ids, "streak": streak, "max_streak": max_streak,
                            "window_h": _env_num("SCOUT_SOCCER_PP_PRIORITY_H", PRIORITY_H),
                            "promoted_this_run": promoted},

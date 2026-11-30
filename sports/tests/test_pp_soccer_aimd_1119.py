@@ -41,7 +41,8 @@ def test_max_level_and_league_backoff_schedule(monkeypatch):
     assert [board.leagues_wait_s(n) for n in range(6)] == [0, 600, 1200, 2400, 3600, 3600]
 
 
-def test_level_one_rotation_is_fair_and_tab_82_is_read_every_180_s(env):
+def test_level_one_rotation_is_fair_and_tab_82_is_read_every_180_s(env, monkeypatch):
+    monkeypatch.setenv('SCOUT_SOCCER_PP_KEEPALIVE', '0')   # the rotation policy before boardfix-1130 (its rollback path)
     # Liga MX kicks off FIRST (today) and the other tabs in 2030: an earlier kick-off never takes another tab's turn
     env['tabs'][536] = pp_tab(536, 'Liga MX', [('536a', 'p4', 'Passes Attempted', 65.5, 'standard')],
                               start='2026-11-19T23:00:00Z')
