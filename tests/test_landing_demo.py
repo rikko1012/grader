@@ -24,14 +24,15 @@ from tests.test_landing_no_record import hits
 
 ROOT = landing_v3.ROOT
 
-# sha256[:16] of each flag-off source at the R1 commit 5dd70148 (line endings normalised): the ad page lives in its own files
+# sha256[:16] of each flag-off source at R1 (5dd70148; web/landing.html at the later R1 fix that dropped the settled-results slip picture),
+# line endings normalised: the ad page lives in its own files. A branch that edits one of these on purpose updates its hash here.
 PINNED = {
     "web/v3/landing-story.html": "df3937a908a5db7e", "web/v3/landing-story.css": "b4ce0aef929dbd3b",
     "web/v3/landing-story.js": "a9cd0de52ea7aff5", "web/v3/landing-hero.css": "c2b410e15f97ebf8",
     "web/v3/landing-hero.js": "0a5af0dc96e11888", "web/v3/landing-features.css": "f1b5f9ea81bc3a1f",
     "web/v3/landing-features.js": "fc31e71c0539c957", "web/v3/landing.html": "1c6be36d9010e923",
     "web/v3/landing-page.css": "602609ddb7980c87", "web/v3/landing-page.js": "a59a3a7ec3942ad5",
-    "web/v3/landing-fallback.json": "e0d34723c2a983e8", "web/landing.html": "cfc921a5668033bf",
+    "web/v3/landing-fallback.json": "e0d34723c2a983e8", "web/landing.html": "1ece2bef5fc4b8ef",
 }
 HEDGE = re.compile(r"\b(may|might|likely|probably|perhaps|possibly|could be|tonight)\b", re.I)
 
@@ -329,3 +330,14 @@ def test_700_http_visitors_share_one_body_and_etag(srv, monkeypatch):
         print(f"700 ad-page requests in {took:.2f}s, wire bytes {sorted(sizes)}")
     finally:
         httpd.shutdown()
+
+
+def test_the_card_series_agrees_with_the_saved_last_10_counts():
+    """The demo re-counts the card's saved series; at each app's saved line the L10 equals the saved last-10 count."""
+    d = _data()
+    r = next(x for x in d["rows"] if x["id"] == d["card"]["id"])
+    for app in ("pp", "ud"):
+        o = r[app]
+        xs = d["card"]["last20"][:10]
+        hit = sum(1 for v in xs if (v < o["line"] if o["side"] == "Under" else v > o["line"]))
+        assert hit == o["hit"], app

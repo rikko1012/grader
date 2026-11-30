@@ -487,6 +487,7 @@ input[type=range]:focus-visible::-moz-range-thumb{box-shadow:0 0 0 6px rgba(119,
 
 /* 6. slip studio */
 .ss{display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr);gap:var(--s6);align-items:start}
+.ss.ss-one{grid-template-columns:minmax(0,1fr);max-width:760px}
 .ss-img{margin:0}
 .ss-zoom{position:relative;display:block;border-radius:var(--r-frame);cursor:zoom-in;text-decoration:none}
 .ss-zoom img{width:100%;border-radius:var(--r-frame);border:1px solid var(--rule-2);transition:border-color var(--fast)}
@@ -888,10 +889,7 @@ footer.foot a:hover{color:#fff;background:#242d39}
    <div class="wrap">
     <div class="head rv"><p class="mk"><span><b>05</b> · Slip Studio</span></p><h2 id="slips-title">Slips built for you</h2>
       <p>Tell Slip Studio how many. Auto-build makes 1 to 12 PrizePicks or Underdog slips of 2 to 6 picks each from the lines open right now, and rechecks every line before you see them.</p></div>
-    <div class="ss">
-      <figure class="ss-img rv"><a class="ss-zoom" id="ss-zoom" href="/landing/realslip-scout.webp" aria-label="Open the real Grader slip full size"><img src="/landing/realslip-scout.webp" width="600" height="1067" alt="A four-pick CS2 slip built by Grader Auto-build: oontoma, glowiing, Forester and flameZ, all Over" loading="lazy">
-        <span class="zoom-hint" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M7 5v4M5 7h4"/></svg>Tap to enlarge</span></a>
-        <figcaption>A real slip from Prop Grader Auto-build</figcaption></figure>
+    <div class="ss ss-one">
       <div>
         <ul class="ticks rv">
           <li>Each slip shows the chance every pick hits and the payout</li>
@@ -920,10 +918,6 @@ footer.foot a:hover{color:#fff;background:#242d39}
     </div>
    </div>
   </section>
-  <dialog class="zoom" id="ss-dlg" aria-labelledby="ss-dlg-t">
-    <div class="zoom-bar"><p id="ss-dlg-t">A real slip from Prop Grader Auto-build</p><button type="button" class="icon-btn" id="ss-close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.8" fill="none"/></svg></button></div>
-    <img src="/landing/realslip-scout.webp" width="600" height="1067" alt="The same Grader slip at full size" loading="lazy">
-  </dialog>
 
   <!-- 7. features -->
   <section class="band scan" id="features" aria-labelledby="features-title">
@@ -1721,16 +1715,6 @@ footer.foot a:hover{color:#fff;background:#242d39}
       e.preventDefault();
     });
     update();
-  });
-
-  /* ---------- the real slip, full size (native dialog; without JS the link opens the image) ---------- */
-  safe(function () {
-    var a = $("#ss-zoom"), dlg = $("#ss-dlg");
-    if (!dlg || typeof dlg.showModal !== "function") return;
-    a.addEventListener("click", function (e) { e.preventDefault(); dlg.showModal(); $("#ss-close").focus(); });
-    $("#ss-close").addEventListener("click", function () { dlg.close(); });
-    dlg.addEventListener("click", function (e) { if (e.target === dlg) dlg.close(); });
-    dlg.addEventListener("close", function () { a.focus(); });
   });
 
   /* ---------- phone dock: shown once the hero buttons scroll away, hidden at the closing call ---------- */

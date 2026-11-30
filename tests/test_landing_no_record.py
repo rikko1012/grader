@@ -81,6 +81,7 @@ def test_the_classic_page_and_its_ui_next_copy_have_no_public_record(srv, monkey
     raw = server.web_file("landing.html")
     assert hits(raw) == [], hits(raw)
     assert b"/api/record" not in raw
+    assert b"realslip-scout" not in raw            # its picture printed settled-result counts ("won 51.0% of 96 settled")
     server._LANDING.update(raw=None)
     monkeypatch.setattr(server, "ui_next_default", lambda: False)
     assert hits(server.landing_page()) == []
