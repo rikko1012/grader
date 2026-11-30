@@ -586,12 +586,18 @@ def record_of(lg, doc, m, q, view):
            "market_chance": {"p_over": mkc["po"], "p_under": mkc["pu"], "sources": mkc.get("n")} if mkc else None,
            "state": {"kind": "ok", "reason": None}}
     if units_all.enabled() and lean and (grade or short == "No grade yet") and not one:
-        # ua-1: the letter's stake (A 1U, B 0.5U, C 0.5U, Lean 0.5U); a side with no published letter yet reads as a Lean
         s_ = rec["scout"]
-        s_.update(units=units_all.shown(0, grade or "Lean", units_all.SPORTS), units_model=0)
-        if grade:
-            s_["stake_reason"] = UA_REASON
-            s_["validation"] = dict(s_["validation"], detail="Grader grade. " + UA_REASON)
+        if rec["offer"][lean]["offered"]:
+            # ua-1: the letter's stake (A 1U, B 0.5U, C 0.5U, Lean 0.5U); a side with no published letter yet reads as a Lean
+            s_.update(units=units_all.shown(0, grade or "Lean", units_all.SPORTS), units_model=0)
+            if grade:
+                s_["stake_reason"] = UA_REASON
+                s_["validation"] = dict(s_["validation"], detail="Grader grade. " + UA_REASON)
+        elif grade:
+            # Grader's side is not offered on this platform right now: no pick to stake (as CS2 / LoL) - no stake drawn, and
+            # never 'Stakes remain 0' words beside it
+            s_.update(units=None, stake_reason=None)
+            s_["validation"] = dict(s_["validation"], detail="Grader grade.")
     if signal.get("bp") and grade in ("A", "B", "C"):
         # bp-1 (NBA_BEST_PROP, display only): Sports marked this quote the player's featured best prop. The key is absent
         # otherwise, so with the flag off the record is main's exactly.

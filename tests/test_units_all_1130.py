@@ -290,6 +290,32 @@ def test_nba_receipt_keeps_the_stake_shown(env):
     assert (x["grade"], x["units"], x["units_model"], x["forecast_units"]) == ("B", 0.5, 0, 0)
 
 
+def _nba_reed(over=1, under=1):
+    from tests.workspace_other_fixture import nba_board
+    import copy
+    import workspace_sports
+    doc, view = nba_board()
+    m = copy.deepcopy(next(x for x in doc["markets"] if x["n"] == "Reed Lean"))
+    q = m["q"][0]
+    q["o"] = [over, under]
+    return workspace_sports.record_of("nba", doc, m, q, view)[0]
+
+
+def test_nba_nfl_lettered_side_not_offered_has_no_stake(ua_on):
+    """Fixer (review 2026-11-30): a lettered B Over whose Over the platform does not offer right now (a two-sided line with one
+    side suspended, e.g. Polymarket / BetRivers) has no pick to stake - no stake drawn, no 'Stakes remain 0' words."""
+    s = _nba_reed()["scout"]
+    assert (s["grade"], s["units"], s["units_model"]) == ("B", 0.5, 0)            # offered: the grade's stake
+    r = _nba_reed(over=0)
+    s = r["scout"]
+    assert r["offer"]["over"]["offered"] is False and s["side"] == "over" and s["grade"] == "B"
+    assert s["units"] is None and "units_model" not in s and s["stake_reason"] is None
+    assert "Stakes remain 0" not in json.dumps(s) and "0U" not in json.dumps(s)
+    ua_on.setenv("SCOUT_UNITS_ALL", "0")
+    s = _nba_reed(over=0)["scout"]
+    assert (s["units"], s["stake_reason"]) == (0, "Stakes remain 0.")              # rollback: today's exact output
+
+
 def test_sports_selection_stays_on_the_letter():
     assert slip_quality.STAKE_RULE == {"cs2": "staked", "lol": "letter", "nba": "letter", "nfl": "letter", "soccer": "letter",
                                        "tennis": "letter"}
@@ -307,11 +333,14 @@ def _exp(grade, **extra):
     return wx._record(o, research, f)
 
 
+FAV = {"p_side": 0.55, "p_over": 0.55, "p_under": 0.45}       # the offered Over is the model's own side
+
+
 def test_soccer_tennis_letters_carry_their_stake(ua_on):
     for grade, want in (("A+", 3.0), ("A", 2.0), ("A-", 1.5), ("B+", 1.0), ("B", 0.5), ("Lean", 0.5)):
-        s = _exp(grade, units=None)["scout"]
+        s = _exp(grade, units=None, **FAV)["scout"]
         assert (s["units"], s["units_model"], s["stake_reason"]) == (want, 0.0, f"Stake {want:g}U · new model"), grade
-    s = _exp("Lean", units=0.0, thin_model={"version": "thin-1"})["scout"]
+    s = _exp("Lean", units=0.0, thin_model={"version": "thin-1"}, **FAV)["scout"]
     assert s["stake_reason"] == "Stake 0.5U · new model"           # 6 saved games: the thin model's own words, the stake shown
     assert wx.member_stake_reason({"units": 0.0, "thin_model": {"version": "thin-1"}}, 3, shown=1.5) == "Stake 1.5U · under 5 past games"
     s = _exp(None, units=None)["scout"]
@@ -322,8 +351,28 @@ def test_soccer_tennis_letters_carry_their_stake(ua_on):
                                              ("B+", {"component_model": "x", "units": 0.0}), (None, {"units": None}))]) == _norm(gold[:4])
 
 
+def test_one_sided_expansion_line_the_model_expects_to_lose_has_no_stake(ua_on):
+    """Fixer (review 2026-11-30): an Over-only soccer / tennis line graded on the Over while the model's own chance there is under
+    50% (its side, the Under, is not offered) has no pick to stake - as CS2 (no_less_side) and LoL (pick_offered) never stake it.
+    No stake is drawn: units None, no units_model, no '0U' words."""
+    for grade in ("Lean", "A", "B+"):
+        s = _exp(grade, units=None)["scout"]                       # p_side 0.45 on an Over-only line
+        assert s["units"] is None and "units_model" not in s and s["stake_reason"] is None, grade
+        assert s["grade"] == grade and s["side"] == "over"         # the grade and side are untouched
+    assert _exp("Lean", units=None)["offer"]["under"]["offered"] is False
+    ua_on.setenv("SCOUT_UNITS_ALL", "0")
+    s = _exp("Lean", units=None)["scout"]
+    assert s["units"] == 0.0 and s["stake_reason"] == "Stake 0U · new model"      # rollback: today's exact output
+
+
+def test_expansion_side_not_offered_has_no_stake(ua_on):
+    rec = _exp("A", units=None, side="under", p_side=0.55, p_over=0.45, p_under=0.55)     # only the Over is offered
+    s = rec["scout"]
+    assert s["units"] is None and "units_model" not in s and s["stake_reason"] is None
+
+
 def test_expansion_receipt_keeps_the_stake_shown(ua_on):
-    rec = _exp("A", units=None)
+    rec = _exp("A", units=None, **FAV)
     x = {"rec": rec}
     p = wx.payload(x, {"side": "over"}, {})
     assert (p["units"], p["units_model"], p["forecast_units"]) == (2.0, 0.0, 0)

@@ -140,6 +140,21 @@ def _stake_reason_0(f, saved_games=None):
     return 'Stake 0U · new model'
 
 
+def _ua_pick(offer, f):
+    """ua-1: True when Grader's side is a pick members can take - that side is offered, and on a one-sided line the model's
+    own chance on it is at least 50% (else the model's side is the one not offered: no pick to stake)."""
+    side = f.get('side')
+    if side not in ('over', 'under') or not (offer.get(side) or {}).get('offered'):
+        return False
+    other = 'under' if side == 'over' else 'over'
+    if not (offer.get(other) or {}).get('offered'):
+        try:
+            return float(f.get('p_side')) >= 0.5
+        except (TypeError, ValueError):
+            return False
+    return True
+
+
 def _record(o, research, forecast=None):
     identity = research['identity']
     games = research['games'][:20]
@@ -197,10 +212,15 @@ def _record(o, research, forecast=None):
         # audit_1128 expsettle: nor a stat whose review can never be written (sports/expansion_stats.UNSETTLED): its leg
         # would pend for ever and hold the whole slip open.
         if f['grade'] and units_all.enabled():
-            # ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): the letter's stake (A+ 3U ... B 0.5U, Lean 0.5U); the stored
-            # forecast keeps its own (None / 0), and Auto-build keeps gating on the letter
-            u_ = units_all.shown(f.get('units'), f['grade'])
-            record['scout'].update(units=u_, units_model=f.get('units') or 0.0, stake_reason=member_stake_reason(f, len(games), shown=u_))
+            if _ua_pick(record['offer'], f):
+                # ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): the letter's stake (A+ 3U ... B 0.5U, Lean 0.5U); the stored
+                # forecast keeps its own (None / 0), and Auto-build keeps gating on the letter
+                u_ = units_all.shown(f.get('units'), f['grade'])
+                record['scout'].update(units=u_, units_model=f.get('units') or 0.0, stake_reason=member_stake_reason(f, len(games), shown=u_))
+            else:
+                # no pick to stake (as CS2 / LoL): Grader's side is not offered, or the line offers one side only and the model's
+                # chance on it is under 50% (its side is the one not offered). No stake is drawn - never '0U' words
+                record['scout'].update(units=None, stake_reason=None)
         record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
                              f.get('component_model') not in _unsettled_components() and
                              not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))
