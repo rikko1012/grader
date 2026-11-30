@@ -1,6 +1,6 @@
 /* Prop Grader design tokens (v3 "precision instrument"). Source of truth for every page: player, board, slip, landing.
    Grader repo copy: the sport accent attribute is html[data-sc-sport] (not data-sport, which page scripts already query: web/record.js,
-   web/sports/expansion.js). Otherwise byte-identical to cs2_scout_ops/logs/design_1119/v3/system/tokens.css.
+   web/sports/expansion.js) and the OS-light sport accents (2026-11-30). Otherwise as cs2_scout_ops/logs/design_1119/v3/system/tokens.css.
    Dark is the default; light via html[data-theme="light"] (or the OS, when no data-theme is set).
    Sport accent via html[data-sc-sport="cs2|nba|nfl|soccer|tennis|lol"]. One accent per surface; value colours only on numbers. */
 
@@ -84,4 +84,11 @@
     --sc-accent:#00799A; --sc-drop:0 0 0 transparent; --sc-cta-bg:#0E1320; --sc-cta-ink:#FFFFFF;
     --sc-scrim:rgba(255,255,255,1); --sc-lit:7%; --sc-lit-fill:3%; --sc-grain-o:.025; color-scheme:light;
   }
+  /* the light sport accents on OS light too (they keyed on data-theme only, so an NBA / NFL / soccer / tennis / LoL page with no saved
+     theme took the CS2 teal; 2026-11-30). Specificity 0,3,0 beats the 0,2,0 :root:not([data-theme]) block above. */
+  :root:not([data-theme])[data-sc-sport="nba"]{--sc-accent:#B4500F}
+  :root:not([data-theme])[data-sc-sport="nfl"]{--sc-accent:#0F7A3E}
+  :root:not([data-theme])[data-sc-sport="soccer"]{--sc-accent:#047857}
+  :root:not([data-theme])[data-sc-sport="tennis"]{--sc-accent:#4D7C0F}
+  :root:not([data-theme])[data-sc-sport="lol"]{--sc-accent:#8A6516}
 }

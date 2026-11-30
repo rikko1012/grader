@@ -122,3 +122,8 @@ html[data-ui-v3][data-v3-page="record"] main>header a.v3-brand{display:inline-fl
 html[data-ui-v3][data-v3-page="record"] main>header a.v3-brand b{font-size:0!important}
 html[data-ui-v3][data-v3-page="record"] main>header a.v3-brand .v3-brand-word{font:600 19px/1 var(--sc-font);letter-spacing:-.01em;color:var(--sc-text)}
 html[data-ui-v3][data-v3-page="record"] main>header a.v3-brand .sc-brand__mark{font-size:13px}
+/* OS light with no saved theme (2026-11-30): the same light rules as data-theme="light" */
+@media (prefers-color-scheme: light){
+  html[data-ui-v3][data-v3-page="record"]:not([data-theme]) nav[aria-label="Record sport"] button[aria-pressed="true"]{background:#0E1320;color:#fff;box-shadow:none}
+  html[data-ui-v3][data-v3-page="record"]:not([data-theme]) nav.view button[aria-pressed="true"]{background:var(--sc-s2)}
+}

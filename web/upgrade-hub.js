@@ -758,31 +758,77 @@ export function mount(C) {
       +(MX?`<th class="h-c-medge" title="${esc(MX_WHY())}" aria-sort="${sortState('medge')}">${sortBtn('medge','Market edge',' <small>books vs break-even</small>')}</th>`:'')
       +`<th class="h-c-compare">${NEXT?'Lines':'Compare'}</th>`+'<th class="h-c-add"><span class="u-sr">Add to slip</span></th></tr>';
   }
-  /* audit 2026-11-04: one plain banner when a source feeding the visible sport(s) is behind: its feed is not current, or its newest
-     offer was seen more than 2 hours ago. It names the source and how long since it updated; its lines stay off the board. */
-  const SOURCE_MAX_MS=7200000;
-  function sourcesHtml() {
+  /* QoL 4 (section 7, 2026-11-30): source health from the server's own feed state in the cached board body (feeds[p].state / at),
+     never a client threshold (the 2 h offer-age rule is gone: it named a book as behind while printing its fresh feed time, and it
+     fired on 'empty'). A book counts as delayed only when the server says its lines are not current ('stale' or 'failed'); the page
+     then leaves those lines off the board and out of Auto-build (unavailableReason), and the server's recheck holds a slip leg from it.
+     'ok', 'empty' (nothing listed) and 'loading' (the first read after a restart) are not delays: no line at all. A board read that
+     failed on this page names the sport. One function, one text: the board (#hub-sources), the Slips page and an empty board all show it.
+     Since when: a 'stale' feed's at is its last good read (CS2 / LoL / PrizePicks per book; NBA / NFL one board time for every book). A 'failed' feed's at can be the failed attempt (soccer / tennis), so
+     its time is the newest line read from that book on the board, and none is printed when the board holds none. Books behind at
+     one shared time (NBA / NFL) are listed together with that one time. Never a raw feed key or
+     the feed's error text. */
+  const SEEN=new WeakMap();   /* newest offer read time per platform, once per board read (records are replaced on every read) */
+  const newestSeen=(b,p)=>{let m=SEEN.get(b.recs);if(!m){m=new Map();for(const r of b.recs.values()){const t=Date.parse(r.offer.seen_at);if(Number.isFinite(t)&&t>(m.get(r.offer.platform)||0))m.set(r.offer.platform,t);}SEEN.set(b.recs,m);}return m.get(p)||NaN;};
+  const checkedAgo=t=>{if(!Number.isFinite(t)||t<=0)return '';const m=Math.max(0,Math.floor((Date.now()-t)/60000));
+    return m<1?'checked just now':m<60?`checked ${m} min ago`:m<2880?`checked ${Math.floor(m/60)} h ago`:`checked ${Math.floor(m/1440)} days ago`;};
+  const FEED_LATE=new Set(['stale','failed']);
+  function sourceDelays(sports) {
     const out=[];
-    for(const s of visibleSports()) {
+    for(const s of sports) {
       const b=R.boards[s];if(!b?.at)continue;
-      if(b.error){out.push(`${SPORTS[s]}: the last refresh did not complete`);continue;}
-      for(const [p,f] of Object.entries(b.feeds||{})) {
-        const recs=[...b.recs.values()].filter(r=>r.offer.platform===p), newest=Math.max(0,...recs.map(r=>Date.parse(r.offer.seen_at)||0));
-        const old=newest>0&&Date.now()-newest>SOURCE_MAX_MS;
-        if((f?.state||'ok')==='ok'&&!old)continue;
-        const at=Date.parse(f?.at)||newest||0, label=C.PLATFORMS[p]?.label||p;
-        out.push(`${SPORTS[s]} · ${label} ${at?'last updated '+age(new Date(at).toISOString()).toLowerCase():'has sent no update'}`);
-      }
+      if(b.error){out.push({n:1,read:true,text:`${SPORTS[s]||s} · the last refresh did not complete`});continue;}
+      const feeds=Object.entries(b.feeds||{}).filter(([p,f])=>f&&C.PLATFORMS[p]?.label), late=feeds.filter(([,f])=>FEED_LATE.has(f.state));
+      if(!late.length)continue;
+      const since=([p,f])=>f.state==='stale'?(Date.parse(f.at)||newestSeen(b,p)):newestSeen(b,p);
+      if(late.length>1&&new Set(late.map(([,f])=>f.state+'|'+f.at)).size===1){out.push({n:late.length,text:[SPORTS[s]||s,late.map(([p])=>C.PLATFORMS[p].label).join(', '),checkedAgo(since(late[0]))].filter(Boolean).join(' · ')});continue;}
+      late.forEach(e=>out.push({n:1,text:[SPORTS[s]||s,C.PLATFORMS[e[0]].label,checkedAgo(since(e))].filter(Boolean).join(' · ')}));
     }
-    return out.length?`<p><b>Source updates:</b> ${out.map(esc).join(' · ')}. <button data-hub="refresh">Refresh</button></p>`:'';
+    return out;
   }
+  /* the one text: what is delayed, since when, and what it means for the lines on screen (definite facts, no status word). A feed the
+     server holds back is out of Auto-build too (slip_quality.exclusion reads the same feed state); a board read that failed on this
+     page hides that sport's lines here only (Auto-build pools from the server's own board), so its sentence names the board only. */
+  function sourcesText(sports) {
+    const out=sourceDelays(sports);
+    if(!out.length)return '';
+    const one=out.length===1&&out[0].n===1, reads=out.filter(x=>x.read).length;
+    const why=!reads?`${one?'Its':'Their'} lines stay off the board and out of Auto-build until ${one?'it updates':'they update'}.`
+      :reads===out.length?`${one?'Its':'Their'} lines stay off this board until a refresh completes.`
+      :'Their lines stay off this board until each source updates and a refresh completes.';
+    return `<b>Source updates:</b> <span class="h-src-items">${out.map(x=>esc(x.text)).join('; ')}.</span> <span class="h-src-why">${why} Slip legs are rechecked before tracking.</span>`;
+  }
+  function sourcesHtml() {
+    const t=sourcesText(visibleSports());
+    return t?`<p>${t} <button data-hub="refresh">Refresh</button></p>`:'';
+  }
+  /* the Slips page: the same text for every board this page has already read (no extra read), at the top of Slips */
+  function paintStudioSources() {
+    const sec=$('hub-studio-section');if(!sec||sec.hidden)return;
+    let box=$('hub-studio-sources');
+    if(!box){box=document.createElement('div');box.id='hub-studio-sources';box.className='h-sources';box.setAttribute('role','status');}
+    const tabs=sec.querySelector('.h-studio-tabs');
+    if(tabs&&box.nextElementSibling!==tabs)tabs.before(box);else if(!tabs&&!box.parentNode)sec.prepend(box);
+    const t=sourcesText(allowed().filter(s=>R.boards[s]?.at)), html=t?`<p>${t}</p>`:'';
+    if(box.innerHTML!==html)box.innerHTML=html;
+  }
+  setTimeout(()=>{   /* after the hub's markup is in: repaint when Slips opens and after each Auto-build run (it re-reads the boards) */
+    const sec=$('hub-studio-section'),st=$('hub-generation-status');if(!sec)return;
+    const run=()=>{try{paintStudioSources();}catch(e){/* the Slips page keeps its own content */}};
+    new MutationObserver(run).observe(sec,{attributes:true,attributeFilter:['hidden']});
+    if(st)new MutationObserver(run).observe(st,{childList:true,characterData:true,subtree:true});
+    run();
+  },0);
   /* an empty board says only what the member can act on: how many current lines the filters hide (with Clear filters), or that no
-     current line exists (with Refresh). Owner rule: a failed, stale or held line is left off, never labelled. */
+     current line exists (with Refresh). Owner rule: a failed, stale or held line is left off, never labelled. When the visible boards
+     did not load, it says so (not "No current lines"); when a source is delayed, the source line above names it. */
   function emptyReasons() {
     const f=boardFilter(), hidden=currentLines().filter(r=>(H.sport==='all'||r.sport===H.sport)&&!matches(r,f)).length;
     /* H17: an empty search says it is the search ("15 lines hidden by filters" with only a search typed) */
     const q=NEXT?String(H.q||'').trim():'',only=q&&!activeFilters()&&H.book==='all';
     if(hidden)return `<b class="h-empty-title">${hidden.toLocaleString()} ${hidden===1?'line':'lines'} hidden by ${only?`your search “${esc(q)}”`:q?'your search and filters':'filters'}</b><button data-hub="clear-filters">${only?'Clear search':'Clear filters'}</button>`;
+    const read=visibleSports().filter(s=>R.boards[s]?.at);
+    if(read.length&&read.every(s=>R.boards[s].error))return '<b class="h-empty-title">The last refresh did not complete</b><button data-hub="refresh">Try again</button>';
     return '<b class="h-empty-title">No current lines</b><button data-hub="refresh">Refresh</button>';
   }
   function installCols() {
@@ -819,7 +865,7 @@ export function mount(C) {
     $('hub-count').textContent=`${players.length.toLocaleString()} ${players.length===1?'player':'players'} · ${list.length.toLocaleString()} ${list.length===1?'line':'lines'}`;}
     $('hub-clear').hidden=!activeFilters()&&H.book==='all'&&!H.q;
     $('hub-chips').innerHTML=filterChips();
-    $('hub-sources').innerHTML=H.loading?$('hub-sources').innerHTML:sourcesHtml();
+    if(!H.loading){const src=sourcesHtml();if($('hub-sources').innerHTML!==src)$('hub-sources').innerHTML=src;try{paintStudioSources();}catch(e){/* Slips keeps its own content */}}
     /* lc-1 (SCOUT_LETTER_CONTAINMENT, off unless the owner turns it on): one plain-fact banner per visible sport whose letters
        the server holds; those rows read Lean Over/Under with the chance, no letter, 0U */
     const heldSports=[...new Set(list.filter(r=>r.scout.letter_held).map(r=>r.sport))];
