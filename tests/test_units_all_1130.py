@@ -185,6 +185,10 @@ def test_cs2_record_and_my_picks_check_read_the_model_stake(site):
 def test_lc1_held_letter_reads_lean_with_the_lean_stake(ua_on):
     held = letter_containment._cs2_lean({"side": "More", "grade": "B+", "model_grade": "B+", "units": 1.0, "units_model": 1.0, "p": 0.64})
     assert (held["grade"], held["units"], held["units_model"], held["letter_held"]) == ("LEAN", 0.5, 0.0, True)
+    # fixer (review 2026-11-30): a held row whose side the feed no longer offers has no pick to stake, as outside a hold
+    for gone in ({"unavailable": "The feed no longer offers the Over"}, {"side_unavailable": True}, {"available": False}):
+        held = letter_containment._cs2_lean(dict({"side": "More", "model_grade": "B", "units": 0.0, "p": 0.6}, **gone))
+        assert held["units"] == 0.0 and "units_model" not in held, gone
     ua_on.setenv("SCOUT_UNITS_ALL", "0")
     held = letter_containment._cs2_lean({"side": "More", "grade": "B+", "model_grade": "B+", "units": 1.0, "p": 0.64})
     assert held["units"] == 0.0 and "units_model" not in held

@@ -190,7 +190,7 @@ def cs2_card(res):
 
 def held_row(x):
     """lc-1: a held CS2 letter reads Lean - with this layer on it carries the Lean stake (FLOOR), the model's 0 kept."""
-    if enabled() and isinstance(x, dict) and x.get("side"):
+    if enabled() and _cs2_open(x):                 # a side the feed no longer offers: no pick to stake, held or not
         x["units_model"] = 0.0
         x["units"] = FLOOR
     return x
