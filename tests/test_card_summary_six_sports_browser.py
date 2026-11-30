@@ -198,7 +198,7 @@ def test_tennis_results_name_surface_and_format_and_soccer_names_an_unlisted_sta
             row = tbl.locator("tbody tr").first.inner_text()
             assert want in row, (sport, row)
             no_h_scroll(p)
-            shot(p, f"cards-{sport}-results-note-{size['width']}-dark")
+            shot(p, f"cards-{sport}-results-note-{size['width']}-light")
             p.locator('#hub-detail [data-hub=card-close]').first.click()
             p.wait_for_function("document.getElementById('hub-card').hidden")
         assert not p.errors, p.errors
