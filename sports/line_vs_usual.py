@@ -169,6 +169,40 @@ Reasons are context: every reason is weight 0 and no forecast revision records a
      line from those rows; a two-sided-only recompute is reported apart (display only: lc-4 counts one-sided standard
      lines by owner decision).
 
+9. lc-6 (owner 2026-11-30: "keep legitimate one-sided offers in their own category"; weight 0, display / admin only):
+   - line category (line_category): every closing and every current line is two_sided_standard, one_sided_over,
+     one_sided_under or unverified_sides, read from ONE stored record - its platform, stored variant, the sides that
+     record offered and when it was known. PrizePicks lists its own sides (no per-side suspension), so its offered sides
+     are its listing (SPORTS_PP_ONESIDED is never read here). Underdog marks a one-listed line one_sided since
+     UD_LISTING_RULE_FROM; an earlier 'balanced' record offering one side cannot be told from a suspension and is
+     unverified unless an earlier revision of the same offer at the same line offered both. A NULL recorded before lc-4
+     is unverified on EVERY platform - never inferred from the filter that admitted it.
+   - side availability backfill (sides_backfill, inside fill, SIDES_SHARE of the pass; compare_done does a game's own
+     closings first): each closing whose own columns leave it unverified is read from its OWN stored offer revision
+     (records_all by the offer identity + the closing revision; up to EVIDENCE_REVS earlier same-line revisions when that
+     one is not conclusive) and the result is APPENDED to closings_sides (category, sides, evidence rid / revision /
+     field, or the reason it stays unverified); closings rows are never changed. Persisted cursors 'sides_back' (newest
+     game first) and 'sides_new' (rows written later); a cursor never passes a row it did not handle.
+   - usual line (prior_sets): only el-1 eligible prior closings of the SAME verified category as the current line;
+     unverified priors are preserved but out of the verified usual line, the moved-line headline and its denominator.
+     The card block, the side row and the moved counts use the verified usual line only; a current line that is itself
+     unverified gets none. A line whose latest side row still carries a usual line and that has none now gets a
+     withdrawn side row (usual / dir NULL), so the latest side row always matches the card (admin counts it apart).
+   - admin coverage (coverage.<sport>.latest.lc6, per platform and per platform|period): lines by category, verified
+     comparisons (lines, moved), uncertain historical comparisons (lines whose usual would need unverified priors, and
+     how many moved under them), the lc-4 rule's moved lines split by outcome (verified_moved_same_dir /
+     depended_on_unverified_priors / depended_on_category_mixing / current_line_unverified), prior closings excluded by
+     reason. usual_line.closings.<league>.line_category: closings by category, unverified reasons, backfill cursors.
+   - closing comparison rule lc-6 (lc-2 rows stay as written, older_rules): an available unit also needs the same
+     verified category at grade (graded_category: the side row's recorded sides, else the graded quote's own stored
+     revision) and at close; a change is excluded as category_changed (never a movement), an unestablished end as
+     sides_unverified - reported apart as uncertain_historical. Each unit's result row carries settlement_check (the
+     settlement is the unit's own offer for the same player / stat / event in a decided status; compatible_other_line
+     when settled at a line other than the closing line) and a new result row is appended only when the result's
+     CONTENT changes (RESULT_CONTENT: a re-stored identical correction appends nothing).
+   - the admin route's cache key carries the correction generation (generation(): newest row ids of closings_elig /
+     cmp_excl / cmp_result / closings_sides), so a correction is in the next admin read.
+
 SCOUT_LINE_USUAL: on unless set to "0". Off = no closings pass, no player-file key, no side row, no manifest key.
 """
 from __future__ import annotations
