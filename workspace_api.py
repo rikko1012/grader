@@ -1186,17 +1186,19 @@ def _line_usual(x, lh):
         return None
 
 
-def line_usual_inputs(srv, x):
+def line_usual_inputs(srv, x, warm=False):
     """lu-1 background pass (cs2_line_usual.refresh, never a member request): the "Avg closing line" tile's own inputs for this
     board row - the card's cached HLTV year (peek: no HLTV read) and the closing rows under the card's shared key. When the year
     is not cached: {"cold": True, "closing": rows} (lc-3: the pass re-validates its persisted tile against those rows; the
-    closing rows are a local indexed read under the card's shared key, never an HLTV read)."""
+    closing rows are a local indexed read under the card's shared key, never an HLTV read). warm=True (lc-4, the pass's bounded
+    recompute only): the year is read through the card's own shared path (_history, its slots and its cache), so the card and the
+    pass share that one read."""
     import closing_lines as cl
     args = (cl.norm(_nick(x)), x.get("prop"), str(x.get("scope") or "12"), _book(x), line_type_of(x))
 
     def closing():
         return srv.shared(("ws_closing",) + args, lambda: (200, cl.rows_for(*args)), ttl=cl.CACHE_TTL)[1] or []
-    full = _history(srv, x, full=True, peek=True)
+    full = _history(srv, x, full=True, peek=not warm)
     if not isinstance(full, dict):
         return {"cold": True, "closing": closing()}
     rows = closing() if full.get("ser") and full.get("mids") else []

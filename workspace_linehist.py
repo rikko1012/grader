@@ -272,30 +272,78 @@ def _hltv_key(mid):
     return f"hltv:{m.group(1)}" if m else s or None
 
 
-def closing_marks(ser, mids, closing_rows, stale=None, note=None):
-    """Each of the newest MARKS_MAX past games with the closing line saved for THAT match on this app (stale closings left off,
-    as in L10 vs closing). {"marks": [{date, opponent, closing}], "avg_l10": mean of the last 10 games' closings}.
-    note(open_line, closing, actual) (closing_lines.move_note for this app, SCOUT_LINE_MOVE_NOTES): a mark whose line was
-    bumped from its opening line also carries `opened` and `move`, against that game's own result (wording only)."""
-    by, opened = {}, {}
+def first_closings(closing_rows, stale=None):
+    """{hltv key: (closing line, opening line)} of the FIRST usable row of each match (rows_for order: newest lock first; a stale
+    closing is left off). Several rows of one match (revisions, relinked offers) give that match ONE closing line."""
+    by = {}
     for c in closing_rows or []:
         k = _hltv_key(c.get("event_id"))
         if k and k not in by and _num(c.get("line")) is not None and not (stale and stale(c)):
-            by[k] = _num(c["line"])
-            opened[k] = _num(c.get("open_line"))
-    marks, l10 = [], []
-    for i, (s, mid) in enumerate(list(zip(ser or [], mids or []))[:MARKS_MAX]):
-        cl = by.get(_hltv_key(mid))
-        if cl is None:
+            by[k] = (_num(c["line"]), _num(c.get("open_line")))
+    return by
+
+
+def eligible_l10(ser, mids, closing_rows, stale=None, ineligible=None):
+    """lc-4 (owner 2026-11-29 item 2): THE "Avg closing line" baseline - one function for the card's tile (closing_marks) and the
+    lu-1 usual line (cs2_line_usual.tile), so both read the same games, the same mean and the same count.
+    Window: the newest 10 games of the series (the tile's L10) that have a closing line on this app. ineligible(hltv key) -> a code
+    ("void" / "rescheduled", cs2_line_usual.settlement_code) or None: such a game is left out of the mean and the count; the window
+    is NOT refilled from game 11 (it stays the last 10 games). Pure. -> {"avg", "n", "events", "lines", "dates" (each game's series
+    date, same order), "excluded": [(hltv key, code)]}."""
+    by = first_closings(closing_rows, stale)
+    events, lines, dates, excluded = [], [], [], []
+    for i, (s, mid) in enumerate(list(zip(ser or [], mids or []))[:10]):
+        k = _hltv_key(mid)
+        got = by.get(k)
+        if got is None:
             continue
+        code = ineligible(k) if ineligible else None
+        if code:
+            excluded.append((k, code))
+            continue
+        events.append(k)
+        lines.append(got[0])
+        dates.append((s or {}).get("date"))
+    return {"avg": round(sum(lines) / len(lines), 2) if lines else None, "n": len(lines), "events": events, "lines": lines,
+            "dates": dates, "excluded": excluded}
+
+
+def closing_marks(ser, mids, closing_rows, stale=None, note=None, ineligible=None):
+    """Each of the newest MARKS_MAX past games with the closing line saved for THAT match on this app (stale closings left off,
+    as in L10 vs closing). {"marks": [{date, opponent, closing}], "avg_l10": mean of the last 10 games' closings}.
+    note(open_line, closing, actual) (closing_lines.move_note for this app, SCOUT_LINE_MOVE_NOTES): a mark whose line was
+    bumped from its opening line also carries `opened` and `move`, against that game's own result (wording only).
+    avg_l10 / n_l10 = eligible_l10 (ineligible None = every game counts, the tile as before); with ineligible the doc also says
+    "eligible": True and "excluded_l10" (games of the last 10 left out). The marks (ticks on the bars) are every game's closing."""
+    by = first_closings(closing_rows, stale)
+    marks = []
+    for s, mid in list(zip(ser or [], mids or []))[:MARKS_MAX]:
+        got = by.get(_hltv_key(mid))
+        if got is None:
+            continue
+        cl, op = got
         m = {"date": s.get("date"), "opponent": s.get("opponent"), "closing": cl}
-        mv = note(opened.get(_hltv_key(mid)), cl, s.get("value")) if note else None
+        mv = note(op, cl, s.get("value")) if note else None
         if mv:
-            m.update(opened=opened.get(_hltv_key(mid)), move=mv)
+            m.update(opened=op, move=mv)
         marks.append(m)
-        if i < 10:
-            l10.append(cl)
-    return {"marks": marks, "avg_l10": round(sum(l10) / len(l10), 2) if l10 else None, "n_l10": len(l10)}
+    e = eligible_l10(ser, mids, closing_rows, stale, ineligible)
+    out = {"marks": marks, "avg_l10": e["avg"], "n_l10": e["n"]}
+    if ineligible is not None:
+        out.update(eligible=True, excluded_l10=len(e["excluded"]))
+    return out
+
+
+def _ineligible_for(x):
+    """lc-4: the lu-1 pass's published eligibility lookup for this row (cs2_line_usual.tile_ineligible: a dict lookup, no I/O), or
+    None (SCOUT_LINE_USUAL off, no pass yet): then the tile counts every game, exactly as before."""
+    if os.environ.get("SCOUT_LINE_USUAL") != "1":
+        return None
+    try:
+        import cs2_line_usual
+        return cs2_line_usual.tile_ineligible(x)
+    except Exception:
+        return None
 
 
 # ------------------------------------------------------------------------------------------------ the /line block
@@ -322,11 +370,15 @@ def block(srv, x, siblings, full, closing_args=None, now=None):
             rows = srv.shared(("ws_closing",) + tuple(closing_args), lambda: (200, cl.rows_for(*closing_args)), ttl=cl.CACHE_TTL)[1]
             bk = _book(x)
             note = (lambda o, c, a: cl.move_note(o, c, a, bk)) if cl.move_notes_on() else None
-            marks = closing_marks(full["ser"], full["mids"], rows or [], stale=cl.is_stale, note=note)
+            inel = _ineligible_for(x)
+            marks = closing_marks(full["ser"], full["mids"], rows or [], stale=cl.is_stale, note=note, ineligible=inel)
         except Exception:
             pass
     if not apps and not marks["marks"]:
         return None
     lock = _ts(x.get("lock_at") or x.get("start"))
-    return {"version": VERSION, "apps": apps, "closing_marks": marks["marks"], "avg_closing_l10": marks["avg_l10"],
-            "closing_n_l10": marks["n_l10"], "closing_platform": LABEL.get(_book(x), _book(x)), "lock_at": _iso(lock), "as_of": _iso(now)}
+    out = {"version": VERSION, "apps": apps, "closing_marks": marks["marks"], "avg_closing_l10": marks["avg_l10"],
+           "closing_n_l10": marks["n_l10"], "closing_platform": LABEL.get(_book(x), _book(x)), "lock_at": _iso(lock), "as_of": _iso(now)}
+    if marks.get("eligible"):                       # lc-4: the tile's count is of eligible games (void / rescheduled left out)
+        out.update(closing_eligible=True, closing_excluded_l10=marks.get("excluded_l10", 0))
+    return out
