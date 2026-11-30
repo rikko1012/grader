@@ -1199,9 +1199,12 @@ def _graded_categories(con, rows):
 
 
 RECON_PAGE = 2000           # r5: lol_settlements rows one reconcile() reads (its cursor resumes)
+RECON_BUDGET_S = 10.0       # r5: one reconcile() comparison's time budget (the worker's summary step)
+RECON_SKIP_AFTER = 3        # r5: a single settlement row whose comparison fails this many times at page size 1 is skipped (recorded)
+RECON_SKIPPED_KEEP = 200
 
 
-def reconcile(con, w, now, page=RECON_PAGE, days=REPORT_DAYS):
+def reconcile(con, w, now, page=RECON_PAGE, days=REPORT_DAYS, budget_s=RECON_BUDGET_S):
     """r5 (owner 2026-11-30: settlement corrections older than four days through a bounded reconciliation, appended, never
     overwritten). The usual line re-reads every prior series' latest settlement each cycle (dnp_pairs: no age limit) and the
     closing comparison re-checks the lines of the last `days` days each rebuild; a correction to a line OLDER than that window
@@ -1209,27 +1212,49 @@ def reconcile(con, w, now, page=RECON_PAGE, days=REPORT_DAYS):
     page per call; the series of the new versions whose logged lines start before the window are compared again (no window)
     and their closing_compare records appended on change (compare_write: a duplicate or re-applied correction appends
     nothing). The cursor moves only after the records are committed, so an interrupted call re-reads the same page and the
-    append-on-change rule keeps every record exactly once. -> counts."""
+    append-on-change rule keeps every record exactly once. A page whose comparison fails (time budget, database error) keeps
+    the cursor and is retried at half the size next call (meta recon_fail); a single row that still fails RECON_SKIP_AFTER
+    times is skipped and listed (meta recon_skipped: id, series, error, time) so one bad row never pins the cursor. -> counts."""
     cur = int(_meta(w, "recon_settlement_id", 0) or 0)
-    got = con.execute("SELECT id, sid FROM lol_settlements WHERE id > ? ORDER BY id LIMIT ?", (cur, int(page))).fetchall()
-    out = {"cursor": cur, "read": len(got), "series": 0, "compared": 0, "appended": 0, "caught_up": len(got) < int(page)}
+    fail = _meta(w, "recon_fail", None) or {}
+    tries = int(fail.get("n") or 0) if fail.get("cursor") == cur else 0
+    size = max(1, int(page) >> min(tries, 30))
+    got = con.execute("SELECT id, sid FROM lol_settlements WHERE id > ? ORDER BY id LIMIT ?", (cur, size)).fetchall()
+    out = {"cursor": cur, "page": size, "read": len(got), "series": 0, "compared": 0, "appended": 0,
+           "caught_up": len(got) < size, "skipped_total": len(_meta(w, "recon_skipped", []) or [])}
     if not got:
         return out
     lo = z((datetime.fromisoformat(now.replace("Z", "+00:00")) - timedelta(days=days)).isoformat())
     sids = sorted({sid for _, sid in got if sid})
-    old = set()
-    for i in range(0, len(sids), PARAMS):
-        part = sids[i:i + PARAMS]
-        old.update(r[0] for r in w.execute(f"SELECT DISTINCT event FROM side WHERE sport = ? AND start < ? AND event IN "
-                                           f"({','.join('?' * len(part))})", [SPORT, lo] + part))
-    out["series"] = len(old)
-    if old:
-        res = []
-        closing_compare(con, w, now, results_out=res, sides_con=w, sids=old, budget_s=max(BUDGET_S, 30.0))
-        out["compared"] = len(res)
-        out["appended"] = compare_write(w, res, now)
+    try:
+        old = set()
+        for i in range(0, len(sids), PARAMS):
+            part = sids[i:i + PARAMS]
+            old.update(r[0] for r in w.execute(f"SELECT DISTINCT event FROM side WHERE sport = ? AND start < ? AND event IN "
+                                               f"({','.join('?' * len(part))})", [SPORT, lo] + part))
+        out["series"] = len(old)
+        if old:
+            res = []
+            closing_compare(con, w, now, results_out=res, sides_con=w, sids=old, budget_s=budget_s)
+            out["compared"] = len(res)
+            out["appended"] = compare_write(w, res, now)
+    except (Budget, sqlite3.Error) as e:
+        out["error"] = type(e).__name__
+        if size == 1 and int(fail.get("n1") or 0) + 1 >= RECON_SKIP_AFTER and fail.get("cursor") == cur:
+            skipped = (_meta(w, "recon_skipped", []) or []) + [{"id": got[0][0], "sid": got[0][1], "error": out["error"], "at": now}]
+            with w:
+                _set_meta(w, "recon_skipped", skipped[-RECON_SKIPPED_KEEP:])
+                _set_meta(w, "recon_fail", None)
+                _set_meta(w, "recon_settlement_id", got[0][0])
+            out.update(cursor=got[0][0], skipped=got[0][0], skipped_total=len(skipped))
+            return out
+        n1 = int(fail.get("n1") or 0) + 1 if size == 1 and fail.get("cursor") == cur else 0
+        with w:
+            _set_meta(w, "recon_fail", {"cursor": cur, "n": tries + 1, "n1": n1, "error": out["error"], "at": now})
+        return out
     with w:
         _set_meta(w, "recon_settlement_id", got[-1][0])
+        _set_meta(w, "recon_fail", None)
     out["cursor"] = got[-1][0]
     return out
 
@@ -1351,7 +1376,10 @@ def summary(path=None, limit=LATEST_UNEXPLAINED, con=None, now=None, every_s=REP
                 try:
                     cmp_doc = closing_compare(con, ul, at, results_out=results, sides_con=w)
                     cmp_doc["records_written"] = compare_write(w, results, at)
-                    cmp_doc["reconcile"] = reconcile(con, w, at)          # r5: corrections to lines older than the window
+                    try:                                                  # r5: corrections to lines older than the window
+                        cmp_doc["reconcile"] = reconcile(con, w, at)      # (its own failures are handled and recorded inside)
+                    except sqlite3.Error as e:                            # e.g. lol_settlements unreadable: the window report stands
+                        cmp_doc["reconcile"] = {"error": type(e).__name__}
                     cmp_doc["records"] = w.execute("SELECT COUNT(*) FROM closing_compare WHERE sport = ?", (SPORT,)).fetchone()[0]
                 finally:
                     w.close()

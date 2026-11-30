@@ -205,3 +205,104 @@ def test_a_correction_to_a_line_older_than_the_report_window_is_appended_once(db
     assert len(_q(p, "SELECT id FROM closing_compare")) == 2
     cur = _q(p, "SELECT v FROM meta WHERE k = 'recon_settlement_id'")[0][0]
     assert int(cur) == db.execute("SELECT MAX(id) FROM lol_settlements").fetchone()[0]     # the cursor resumes from here
+
+
+# ------------------------------------------------------------------------------------------------ r5: reconcile() resilience
+
+def _old_world(db, tmp_path):
+    """A graded, closed line whose series has left the 45-day report window, with its first comparison recorded."""
+    p = graded(db, tmp_path)
+    ul, st = close(db, p)
+    ul.close()
+    L.REPORT.update(mono=None, doc=None)
+    L.summary(p, con=db, now=iso(st + timedelta(hours=1)))
+    return p, iso(st + timedelta(days=L.REPORT_DAYS + 5))
+
+
+def _recon(p, db, later, **kw):
+    w = L.connect(p)
+    try:
+        return L.reconcile(db, w, later, **kw)
+    finally:
+        w.close()
+
+
+def _cursor(p):
+    got = _q(p, "SELECT v FROM meta WHERE k = 'recon_settlement_id'")
+    return int(got[0][0]) if got else 0
+
+
+def test_an_interrupted_reconcile_keeps_its_cursor_and_the_rerun_appends_nothing(db, tmp_path, monkeypatch):
+    p, later = _old_world(db, tmp_path)
+    settle(db, f"prizepicks|{KEY}|24.5", SID, "void", version=1)
+    before = len(_q(p, "SELECT id FROM closing_compare"))
+    real = L._set_meta
+
+    def crash(con, k, v):                                         # the process dies after the records, before the cursor
+        if k == "recon_settlement_id":
+            raise sqlite3.OperationalError("disk I/O error")
+        return real(con, k, v)
+    monkeypatch.setattr(L, "_set_meta", crash)
+    with pytest.raises(sqlite3.OperationalError):
+        _recon(p, db, later)
+    assert len(_q(p, "SELECT id FROM closing_compare")) == before + 1 and _cursor(p) == 0
+    monkeypatch.setattr(L, "_set_meta", real)
+    out = _recon(p, db, later)                                    # restart: the same page again
+    assert out["appended"] == 0 and out["read"] == 1 and _cursor(p) == out["cursor"] > 0
+    assert len(_q(p, "SELECT id FROM closing_compare")) == before + 1                     # exactly once
+    assert _recon(p, db, later)["read"] == 0                                              # caught up
+
+
+def test_reconcile_resumes_page_by_page_and_records_each_correction_once(db, tmp_path):
+    """Each call compares the series' CURRENT latest settlement: a duplicate version appends nothing, a reversal appends one."""
+    p, later = _old_world(db, tmp_path)
+    before = len(_q(p, "SELECT id FROM closing_compare"))
+    for v in (1, 2):                                                                      # a correction and its duplicate
+        settle(db, f"prizepicks|{KEY}|24.5", SID, "void", version=v)
+    reads = [_recon(p, db, later, page=1) for _ in range(2)]                              # one row per call: resumes
+    settle(db, f"prizepicks|{KEY}|24.5", SID, "graded", version=3)                        # reversed a week later
+    reads += [_recon(p, db, later, page=1) for _ in range(2)]
+    assert [r["read"] for r in reads] == [1, 1, 1, 0] and [r["appended"] for r in reads[:3]] == [1, 0, 1]
+    assert reads[0]["cursor"] < reads[1]["cursor"] < reads[2]["cursor"] == reads[3]["cursor"] == _cursor(p)
+    rows = _q(p, "SELECT excluded FROM closing_compare ORDER BY id")[before - 1:]
+    assert rows == [(None,), ("void_settlement",), (None,)]                              # every revision kept, in order
+
+
+def test_a_failing_page_halves_then_a_single_bad_row_is_skipped_and_listed(db, tmp_path, monkeypatch):
+    p, later = _old_world(db, tmp_path)
+    for v in range(1, 5):
+        settle(db, f"prizepicks|{KEY}|24.5", SID, "void", version=v)
+    real = L.closing_compare
+
+    def slow(*a, **k):
+        raise L.Budget()
+    monkeypatch.setattr(L, "closing_compare", slow)
+    sizes = []
+    for _ in range(3 + L.RECON_SKIP_AFTER):
+        out = _recon(p, db, later, page=4)
+        sizes.append(out["page"])
+        if out.get("skipped"):
+            break
+    assert sizes == [4, 2, 1, 1, 1] and out["error"] == "Budget" and out["skipped_total"] == 1
+    first = db.execute("SELECT MIN(id) FROM lol_settlements WHERE sid = ? AND version = 1", (SID,)).fetchone()[0]
+    skipped = json.loads(_q(p, "SELECT v FROM meta WHERE k = 'recon_skipped'")[0][0])
+    assert [s["id"] for s in skipped] == [first] and _cursor(p) == first                 # listed, the cursor moves past it
+    monkeypatch.setattr(L, "closing_compare", real)
+    out = _recon(p, db, later, page=4)
+    assert out["page"] == 4 and out["read"] == 3 and "error" not in out                  # the fail state is cleared
+
+
+def test_the_summary_keeps_its_window_report_when_reconcile_fails_and_caches_within_every_s(db, tmp_path, monkeypatch):
+    p, later = _old_world(db, tmp_path)
+
+    def broken(*a, **k):
+        raise sqlite3.OperationalError("no such table: lol_settlements")
+    monkeypatch.setattr(L, "reconcile", broken)
+    L.REPORT.update(mono=None, doc=None)
+    doc = L.summary(p, con=db, now=later)["closing_comparison"]
+    assert doc["reconcile"] == {"error": "OperationalError"} and "records_written" in doc and not doc.get("stale")
+    calls = []
+    monkeypatch.setattr(L, "reconcile", lambda *a, **k: calls.append(1) or {"read": 0})
+    assert L.summary(p, con=db, now=later, every_s=3600)["closing_comparison"] is L.REPORT["doc"] and calls == []
+    L.summary(p, con=db, now=later, every_s=0)
+    assert calls == [1]                                                                    # rebuilt after every_s
