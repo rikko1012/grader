@@ -215,3 +215,34 @@ def test_see_every_plan_lands_below_the_sticky_nav(browser, live, size):
         assert nav <= top < size["height"] / 2, (nav, top)
     finally:
         c.close()
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_v3_moneylines_notice_lists_every_plan_for_a_signed_in_non_member(browser, env, monkeypatch, size, theme):
+    """The v3 Moneylines view: a members-only 401 for a signed-in non-member carries the plan list (server members_only body), and the
+    notice draws it under 'Join on Whop' as one checkout link per plan, in registry order."""
+    from tests.test_ui_v3_moneylines_states_browser import open_page
+    c, p, f = open_page(browser, env, monkeypatch, size, theme=theme)
+    try:
+        p.wait_for_selector(".v3x-division[aria-label=CS2] .v3x-ml", timeout=30000)
+        body = {"error": "members_only", "signed_in": True, "upgrade": "https://whop.com/example", "plans": plans.public_list()}
+        for pat in ("**/api/moneyline-games?*", "**/api/moneylines"):   # registered last, so these answer first
+            c.route(pat, lambda r: r.fulfill(status=401, json=body))
+        p.locator("[data-v3x=ml-refresh]").click()
+        p.wait_for_selector("#v3-ml-section .v3x-auth", timeout=10000)
+        note = p.locator("#v3-ml-section .v3x-auth")
+        assert "This Whop account does not include the Grader" in note.inner_text()
+        assert note.locator("a", has_text="Join on Whop").get_attribute("href") == "https://whop.com/example"
+        links = note.locator(".v3x-plans a")
+        assert links.count() == 7
+        assert [links.nth(i).get_attribute("href") for i in range(7)] == [plans.checkout(k) for k in plans.KEYS]
+        for i, pl in enumerate(plans.PLANS):
+            assert links.nth(i).inner_text().startswith(pl.label), (i, links.nth(i).inner_text())
+            assert links.nth(i).is_visible() and links.nth(i).bounding_box()["height"] >= 44
+        assert p.evaluate(CLIPPED, "#v3-ml-section .v3x-plans") == []
+        no_h_scroll(p)
+        shot(p, f"gate-v3-moneylines-{size['width']}-{theme}")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
