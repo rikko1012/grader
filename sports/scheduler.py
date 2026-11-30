@@ -249,13 +249,18 @@ def default_jobs():
         # books source back into the ingest cycles (rollback).
         **({"books": dict(argv=_py("-m", "sports.worker", "books", *lg), every_s=60, cadence=("books", tuple(lg)),
                           timeout_s=600, flag="SPORTS_INGEST", cap_mb=BOOKS_CAP_MB, cls=LIGHT, prio=2,
-                          # arbfresh-1130: a 16 MB archive file cache (default 32). A returning line whose identity was
-                          # archived is read through it (store.put); measured worst case, a whole synthetic NFL pass
-                          # re-listing archived lines: 87 MB peak at 32 MB, 79 MB at 16 - under the 108 MB cap with the
-                          # NBA part's heap beside it. A cache, not the cap (unchanged); SPORTS_JOB_BOOKS_ARCHIVE_CACHE_MB
+                          # arbfresh-1130: a 24 MB archive file cache (default 32). A returning line whose identity was
+                          # archived is read through it (store.put). Measured on Windows, one process running the whole
+                          # job (cmd_books, both passes) over a SYNTHETIC NBA (10 games) + NFL (14 games) world, 4 fake
+                          # feeds, a synthetic resolver (2,000 events + 32 x 60 roster players; ESPN build transients
+                          # NOT measured), worst case NBA 10% / NFL every line returning from the archive: peak 84 MB /
+                          # 70 s at 16 (1,338 file loads - the cache thrashes), 91 MB / 29 s at 24 (38 loads), 100 MB /
+                          # 26 s at 32 (7). None returning: 58 MB / 15 s. 24 keeps 17 MB under the 108 MB cap
+                          # (unchanged) without the thrash. Check scheduler.jobs.books.last_peak_rss_mb after deploy.
+                          # SPORTS_JOB_BOOKS_ARCHIVE_CACHE_MB overrides it
                           locks=("books",), env={"SPORTS_WORKER_CONCURRENCY": "1",
                                                  "SPORTS_ARCHIVE_CACHE_MB": os.environ.get(
-                                                     "SPORTS_JOB_BOOKS_ARCHIVE_CACHE_MB", "16")},
+                                                     "SPORTS_JOB_BOOKS_ARCHIVE_CACHE_MB", "24")},
                           # live 2026-11-06 22:19-22:25: a WAITING exclusive model-forward held every later start for
                           # 6+ min (and a running one blocks all starts for up to 15 min) - so the books job runs
                           # beside exclusive jobs; network-bound, 108 MB of the 1,200 MB budget on Standard

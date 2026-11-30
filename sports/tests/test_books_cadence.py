@@ -213,7 +213,7 @@ def test_books_command_runs_one_pass_with_the_resolver_when_due(monkeypatch):
     monkeypatch.setattr(canonical, "_check_budget", lambda: seen.append("budget"))
     monkeypatch.setattr(canonical, "build_resolver", lambda con, lg, at, out: seen.append("resolver") or "R")
 
-    def books(con, lg, resolver=None, resolver_for=None):
+    def books(con, lg, resolver=None, resolver_for=None, **kw):
         seen.append(("books", lg["key"]))
         seen.append([resolver_for("nba"), resolver_for("nba")])
         return {"ok": 1}
@@ -226,7 +226,7 @@ def test_books_command_builds_no_resolver_when_no_game_is_stored(monkeypatch):
     monkeypatch.setattr(book_worker, "pending", lambda db, leagues, now=None: True)
     monkeypatch.setattr(canonical, "_check_budget", lambda: None)
     monkeypatch.setattr(canonical, "build_resolver", lambda *a, **k: pytest.fail("nothing stored: no ESPN read"))
-    monkeypatch.setattr(canonical, "_ingest_books", lambda con, lg, resolver=None, resolver_for=None: {"busy": True})
+    monkeypatch.setattr(canonical, "_ingest_books", lambda con, lg, resolver=None, resolver_for=None, **kw: {"busy": True})
     out = canonical.books_league("CON", "nba")
     assert out["books"] == {"busy": True} and out["resolver_built"] is False
 

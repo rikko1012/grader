@@ -78,6 +78,8 @@ class _Lease:
 # Bovada / OddsPapi; the AU books last. Inside a tier the oldest attempted source still goes first (61d8ccb9: an
 # interrupted large batch cannot always lead). No ladder or request count changes: the same games are read, sooner.
 PRIORITY = {"fanduel": 0, "betrivers": 0, "bovada": 1, "oddspapi": 1, "unibet_au": 2, "pointsbet_au": 2}
+PAIR_TIER = 0                                           # sports.worker.cmd_books: this tier of every league first,
+OTHER_TIERS = tuple(sorted({*PRIORITY.values(), 1} - {PAIR_TIER}))     # then these (1 = any unlisted provider)
 
 
 def _tier(name):
@@ -98,6 +100,24 @@ def _cooldown(failures, blocked, now, not_before=None):
         until = now + timedelta(seconds=min(MAX_BACKOFF_S, 60 * 2 ** max(0, failures)))
     nb = dt(not_before) if not_before else None
     return max(until, nb) if nb else until
+
+
+def _prepare(sink, lg, prepared):
+    """arbfresh-1130 review: the sink's preflight (bridge.sink's prepare: builds the canonical resolver - ESPN events /
+    rosters) BEFORE the league's first provider read, once per league and pass (`prepared`: league -> None or the
+    error). A failure skips that league's book reads for the pass - no request is sent, as when the resolver was built
+    before the pass (main) - instead of a read whose sink then failed before the game's next due time was written (the
+    same game was re-read on every run while ESPN was down). Not a provider failure: no backoff is noted. -> ok."""
+    key = lg["key"]
+    if key not in prepared:
+        prepared[key] = None
+        prep = getattr(sink, "prepare", None) if sink is not None else None
+        if prep is not None:
+            try:
+                prep(lg)
+            except Exception as e:                      # noqa: BLE001 - reported in the summary, the league is skipped
+                prepared[key] = f"{type(e).__name__}: {str(e)[:200]}"
+    return prepared[key] is None
 
 
 def _guarded(call, *args):
@@ -142,7 +162,7 @@ def _league_batches(prov, db, lg, now):
         yield FetchResult(error=f"{type(e).__name__}: {str(e)[:200]}")
 
 
-def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True, lease=None):
+def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True, lease=None, prepared=None):
     """Providers that read a whole league per request (OddsPapi): due per league, every read through the provider's
     own quota guard; a budget refusal is not a failure (no backoff), it just waits for the next due time."""
     from datetime import timedelta as _td
@@ -152,6 +172,8 @@ def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True, lea
         nd = store.due(db, name, key, "league")
         if nd and dt(nd) > now:
             continue
+        if not _prepare(sink, lg, {} if prepared is None else prepared):
+            continue                                    # the canonical resolver failed: no read of this league
         for res in _league_batches(prov, db, lg, now):
             if lease is not None and not lease.renew():
                 return                                  # another worker holds the lease now: stop, write nothing
@@ -357,17 +379,20 @@ def _due_work(db, group, key, lg, now, failed):
     return work
 
 
-def _direct_reads(db, group, leagues, now, sink, fixed, lease):
+def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
     """Per-game providers ("direct" book feeds, metered "feed") of one priority tier: every due game read once, the
     tier's providers interleaved per game (_due_work). Same ladder, budget guard, failure / backoff and stored rows as
     the former provider-by-provider loop; only the order changes. -> {provider: failed FetchResult}."""
     failed = {}
+    prepared = {} if prepared is None else prepared
     for key in leagues:
         lg = config.league(key)
         stopped = set()                                 # a metered feed that hit its credit guard (this league)
         for _k, name, prov, ladder, info, ev, event_key in _due_work(db, group, key, lg, now, failed):
             if name in failed or name in stopped:
                 continue
+            if not _prepare(sink, lg, prepared):
+                break                                   # the canonical resolver failed: no read of this league
             if prov.kind == "feed":
                 ok, why = _budget_ok(db, prov, lg, now)
                 if not ok:
@@ -383,39 +408,43 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease):
             new, removed = store.save_offers(db, fid, name, key, ev.provider_event_id, event_key, res.offers,
                                              complete, now=seen)
             store.finish_fetch(db, fid, res, len(res.offers), new, removed, now=now)
-            if complete:
-                store.note_result(db, name, res, now=now)       # a failure is noted once, below
-                if sink is not None:
-                    sink(name, lg, event_key, res.offers, True, iso(seen))
-                _ok_at(db, name, key, seen, now)
             info["fetched"] += 1
             info["offers"] += len(res.offers)
             info["new_quotes"] += new
             info["removed"] += removed
             if not complete:
-                failed[name] = res
+                failed[name] = res                              # a failure is noted once, by the caller
                 continue
+            store.note_result(db, name, res, now=now)
             nd = schedule.next_due(ladder, ev.start, now)
             if not res.offers and prov.kind != "feed":          # props not posted yet (night before): a free
                 nd = min(nd, now + timedelta(minutes=NOT_POSTED_RECHECK_MIN))  # feed is re-checked soon, not at a long rung
+            # the next due time is written BEFORE the sink (arbfresh-1130 review): a sink that raised (canonical store
+            # locked) left it unset, so the same game was read again on every run, above its ladder
             store.set_due(db, name, key, ev.provider_event_id, nd)
+            if sink is not None:
+                sink(name, lg, event_key, res.offers, True, iso(seen))
+            _ok_at(db, name, key, seen, now)
     return failed
 
 
-def run_once(db, leagues=LEAGUES, now=None, provs=None, probe=True, sink=None):
+def run_once(db, leagues=LEAGUES, now=None, provs=None, probe=True, sink=None, tiers=None):
     """One pass. -> summary dict. Returns {"busy": holder} when another worker holds the lease. sink(provider, lg,
     event_key, offers, complete, observed_at) receives every successful game read - the canonical ingest
-    (sports.worker) passes bridge.sink so the same fetch also lands in the sc-1 store; no second request is made."""
+    (sports.worker) passes bridge.sink so the same fetch also lands in the sc-1 store; no second request is made.
+    tiers: read only these PRIORITY tiers (None = all) - the books job reads the pair tier of EVERY league before the
+    other tiers (sports.worker.cmd_books). A sink's prepare(lg) runs before a league's first read (_prepare)."""
     fixed = now is not None
     now = now or _now()
     if not store.take_lease(db, HOLDER, LEASE_TTL_S, now=now):
         return {"busy": True}
     summary = {"at": iso(now), "providers": {}}
     lease = _Lease(db, fixed, now)
+    prepared = {}
     try:
         load_holds(db, now)                             # inside the try: the lease is released whatever happens
         ordered = _collection_order(db, providers.PROVIDERS if provs is None else provs)
-        for tier in sorted({_tier(name) for name, _ in ordered}):
+        for tier in sorted(t for t in {_tier(name) for name, _ in ordered} if tiers is None or t in tiers):
             group = []
             for name, prov in ordered:
                 if _tier(name) != tier:
@@ -431,7 +460,7 @@ def run_once(db, leagues=LEAGUES, now=None, provs=None, probe=True, sink=None):
                     info["cooling_down_until"] = st["cooldown_until"]
                     continue
                 if prov.kind == "feed_league":
-                    _league_reads(db, name, prov, leagues, now, info, sink, fixed, lease)
+                    _league_reads(db, name, prov, leagues, now, info, sink, fixed, lease, prepared)
                     if lease.lost:
                         break
                     continue
@@ -442,7 +471,7 @@ def run_once(db, leagues=LEAGUES, now=None, provs=None, probe=True, sink=None):
                 info["ladder"] = ladder
                 group.append((name, prov, ladder, info))
             if group and not lease.lost:
-                for name, failed in _direct_reads(db, group, leagues, now, sink, fixed, lease).items():
+                for name, failed in _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared).items():
                     info = summary["providers"][name]
                     fails = store.provider_state(db, name)["failures"]
                     until = _cooldown(fails, failed.blocked, now, failed.not_before)
@@ -454,6 +483,9 @@ def run_once(db, leagues=LEAGUES, now=None, provs=None, probe=True, sink=None):
                 break
         if probe and not lease.lost:
             summary["probes"] = _probe_blocked(db, now)
+        errs = {k: v for k, v in prepared.items() if v}
+        if errs:
+            summary["resolver_error"] = errs            # those leagues' book reads were skipped: no request sent
     finally:
         save_holds(db, now)
         store.release_lease(db, HOLDER)

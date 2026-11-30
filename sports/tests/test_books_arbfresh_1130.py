@@ -358,4 +358,4 @@ def test_the_books_job_gets_a_smaller_archive_cache_not_a_bigger_cap(monkeypatch
     monkeypatch.setenv("SPORTS_MEMORY_MB", "2048")
     monkeypatch.setenv("SPORTS_CHILD_BUDGET_MB", "1200")
     spec = scheduler.default_jobs()["books"]
-    assert spec["env"]["SPORTS_ARCHIVE_CACHE_MB"] == "16" and spec["cap_mb"] == 108
+    assert spec["env"]["SPORTS_ARCHIVE_CACHE_MB"] == "24" and spec["cap_mb"] == 108

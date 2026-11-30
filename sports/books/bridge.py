@@ -145,4 +145,7 @@ def sink(con, resolver_for):
         for k in ("inserted", "revision", "duplicate", "removed"):
             t[k] += r[k]
     put.totals = totals
+    # preflight (books.worker._prepare): the resolver is built before the league's first provider read, so a failing
+    # build (ESPN down) sends no book request instead of failing in put() after one (arbfresh-1130 review)
+    put.prepare = lambda lg: resolver_for(lg["key"])
     return put
