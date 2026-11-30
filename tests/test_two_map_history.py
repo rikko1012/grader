@@ -650,3 +650,17 @@ def test_read_on_a_database_without_the_veto_table(monkeypatch):
 
 def test_v1_answers_are_never_served():
     assert T._key("JACKZ", "OG")[0] == "htmh2" and T.build([], TODAY, 1)["v"] == 2
+
+
+def test_review_the_veto_is_read_only_for_rows_of_a_forfeited_series():
+    """r5 review: map_vetoes has no index defined in this repo, and the veto subquery runs once per player-map row. It sits
+    inside CASE WHEN mo.forfeited_maps > 0, so it is evaluated only for the rows of a forfeited series; every other series
+    never needed the veto. The answer is the same when the read returns NULL for those rows (real 284 extract + forfeits)."""
+    sql = T._SQL
+    assert sql.count("map_vetoes") == 1 and "CASE WHEN mo.forfeited_maps > 0 THEN " + T._VETO_SQL + " END" in sql
+    assert sql.replace(T._VETO_SQL, "NULL").count("map_vetoes") == 0            # the no-veto-table fallback still applies
+    ff = json.loads((Path(__file__).parent / "fixtures" / "tmh_forfeits_extract.json").read_text())["rows"]
+    for rows in (REAL["rows"], ff):
+        guarded = [list(r[:15]) + [r[15] if (r[13] or 0) > 0 else None] for r in rows]
+        ex1, ex2 = [], []
+        assert T.series_of(rows, excluded=ex1) == T.series_of(guarded, excluded=ex2) and ex1 == ex2

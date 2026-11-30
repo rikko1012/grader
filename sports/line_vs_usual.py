@@ -2903,11 +2903,18 @@ IDENT_AUDIT_MAX = 400                           # moved lines audited per sport 
 
 
 def _one_side(r):
-    """One-sided standard line (lc-4). sides_available NULL = recorded before lc-4, when the fill refused one-sided lines
-    on both platforms (capabilities.variant_of had to be standard / balanced, and an Underdog closing had to offer both
-    sides) - so a NULL row is a two-sided line, counted apart as prior_sides_not_recorded."""
+    """One-sided standard line (lc-4): stored one_sided, or sides_available naming one side."""
     sa = r.get("sides_available")
     return r.get("variant") == "one_sided" or sa in ("over", "under")
+
+
+def _sides_unverified(r):
+    """r5 review: a closing whose sides cannot be told two-sided from the store. sides_available NULL = recorded before
+    lc-4. Then an UNDERDOG closing had to offer both sides (two_sided, or an earlier pre-start revision at the same line
+    that did) - a two-sided line. A PRIZEPICKS closing only had to read standard through capabilities.variant_of, which
+    reads a one-sided PrizePicks line as one_sided only with SPORTS_PP_ONESIDED on (default off): an Over-only PrizePicks
+    standard line stored then has NULL sides too, so a NULL PrizePicks row is unverified, never assumed two-sided."""
+    return r.get("sides_available") is None and r.get("platform") == "prizepicks" and not _one_side(r)
 
 
 def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
@@ -2919,7 +2926,8 @@ def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
     ladder never are), one-sided priors, games with more than one closing of the key, prior games with no closing row,
     and whether the usual line recomputed from those rows equals the stored one. The same player's other identities in
     those games (other stats / periods / platforms) are counted to show they exist and were kept apart. two_sided_only:
-    the same moved lines recomputed now with one-sided lines left out on both sides (display only - lc-4 counts them by
+    the same moved lines recomputed now with one-sided lines left out on both sides, and PrizePicks closings recorded
+    before lc-4 left out as unverified (_sides_unverified; checks.prior_sides_unverified) (display only - lc-4 counts them by
     owner decision; nothing here changes the board). drivers: per (platform, stat, period) the lines, moved, and for moved
     lines the median relative gap and the share whose current line is inside the prior closings' own range."""
     if "side" not in {r[0] for r in lcon.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}:
@@ -2936,9 +2944,10 @@ def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
              "checks": {k: 0 for k in ("key_mismatch", "offer_platform_mismatch", "prior_variant_not_standard",
                                        "current_variant_not_standard", "current_one_sided", "lines_with_one_sided_prior",
                                        "one_sided_priors", "prior_closings", "multi_closing_games", "missing_prior_games",
-                                       "prior_sides_not_recorded", "usual_recomputed_equal", "usual_recomputed_differs",
+                                       "prior_sides_not_recorded", "prior_sides_unverified", "usual_recomputed_equal", "usual_recomputed_differs",
                                        "other_identities_same_games")},
-             "two_sided_only": {"still_moved_same_dir": 0, "not_moved": 0, "fewer_than_3": 0, "current_one_sided": 0},
+             "two_sided_only": {"still_moved_same_dir": 0, "not_moved": 0, "fewer_than_3": 0, "current_one_sided": 0,
+                                "lines_with_unverified_prior": 0},
              "drivers": {}, "examples": [], "mismatch_examples": []}
         for r in rows:
             pl = a["by_platform"].setdefault(r["platform"] or "", {"lines": 0, "moved": 0, "two_sided_still_moved": 0})
@@ -2982,6 +2991,8 @@ def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
             n1 = sum(1 for c in used if _one_side(c))
             a["checks"]["one_sided_priors"] += n1
             a["checks"]["prior_sides_not_recorded"] += sum(1 for c in used if c.get("sides_available") is None)
+            nu = sum(1 for c in used if _sides_unverified(c))
+            a["checks"]["prior_sides_unverified"] += nu
             a["checks"]["lines_with_one_sided_prior"] += n1 > 0
             per = defaultdict(list)
             for c in used:
@@ -3004,12 +3015,14 @@ def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
             lines_ = [float(c["line"]) for c in used]
             if lines_ and min(lines_) <= r["line"] <= max(lines_):
                 dv["_inside"] += 1
-            # two-sided only (display): the key's eligible closings now, one-sided rows left out, the current line too
+            # two-sided only (display): the key's eligible closings now, one-sided rows left out, the current line too;
+            # r5 review: an unverified row (a pre-lc-4 PrizePicks NULL) is left out too - only verified two-sided lines count
+            a["two_sided_only"]["lines_with_unverified_prior"] += nu > 0
             if one_cur:
                 a["two_sided_only"]["current_one_sided"] += 1
             else:
                 two = [{"event": c["event_id"], "start": c["start"], "line": c["line"], "seen": c["known_at"],
-                        "line_type": c["variant"]} for c in raw if not _one_side(c)
+                        "line_type": c["variant"]} for c in raw if not _one_side(c) and not _sides_unverified(c)
                        and el(dict(event=c["event_id"], start=c["start"], platform=c["platform"], offer_id=c["offer_id"])) is None]
                 u2 = line_usual.usual(two, current_event=r["event"], now=r["at"])
                 if not u2:

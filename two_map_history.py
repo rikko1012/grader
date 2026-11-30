@@ -59,13 +59,16 @@ def on(env=os.environ):
 
 # one row per map the player played: (matchid, date, number, map name, k, d, hs, own map score, opp map score, opponent name,
 # own series score, opp series score, format, forfeited_maps, [match_maps numbers of the match], [veto map order: picked + leftover])
+# r5 review: the veto is read only for a row of a forfeited series (CASE evaluates the subquery only when the condition holds),
+# so the read costs nothing extra for the ~99% of series without a forfeit, whatever indexes map_vetoes has
 _VETO_SQL = """(SELECT array_agg(vm.name ORDER BY v.step) FROM map_vetoes v JOIN maps vm ON vm.mapid = v.mapid
          WHERE v.matchid = ps.matchid AND v.action IN ('picked', 'leftover'))"""
+_VETO_COL = "CASE WHEN mo.forfeited_maps > 0 THEN " + _VETO_SQL + " END"
 _SQL = """
 SELECT ps.matchid, mo.date, mm.number, mp.name, ps.k, ps.d, h.hs, own.score, opp.score, ot.name,
        sown.score, sopp.score, sq.format, mo.forfeited_maps,
        (SELECT array_agg(x.number ORDER BY x.number) FROM match_maps x WHERE x.matchid = ps.matchid),
-       """ + _VETO_SQL + """
+       """ + _VETO_COL + """
 FROM player_stats ps
 JOIN maps mp ON mp.mapid = ps.mapid
 JOIN match_overview mo ON mo.matchid = ps.matchid

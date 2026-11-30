@@ -3,6 +3,8 @@ up by a bounded, resumable reconciliation cursor and APPENDED (closings_elig / c
 closing-comparison unit's admin record carries the saved closing line, the line at grade, the original side, the actual
 result, the exclusion and every appended correction; the identity audit checks every closing behind a moved line. Weight 0
 throughout: nothing here reaches a side, chance, letter, stake, settlement, record, forecast id or model tag."""
+import pytest
+
 from sports import line_usual, line_vs_usual as lvu, settlement, store
 from sports.contracts import Settlement
 from sports.tests import helpers as h
@@ -284,15 +286,22 @@ def test_identity_audit_reports_a_mixed_prior_and_one_sided_lines_apart():
     con.close()
 
 
-def test_identity_audit_counts_pre_lc4_rows_without_recorded_sides_as_two_sided():
-    """Before lc-4 the fill refused one-sided lines on both platforms, so a closing with sides_available NULL is two-sided:
-    counted apart (prior_sides_not_recorded), never as one-sided."""
+@pytest.mark.parametrize("platform", ["underdog", "prizepicks"])
+def test_identity_audit_pre_lc4_rows_without_recorded_sides(platform):
+    """Before lc-4 an Underdog closing had to offer both sides, so its NULL-sides row is two-sided. A PrizePicks closing only
+    had to read standard through capabilities.variant_of, which reads an Over-only PrizePicks line as one_sided only with
+    SPORTS_PP_ONESIDED on (default off) - so a NULL PrizePicks row is unverified (r5 review) and left out of the two-sided-only
+    recompute. Both are counted apart (prior_sides_not_recorded), never as one-sided; the stored usual line is unchanged."""
     con = store.connect()
-    _seed_prior(con)
+    if platform == "underdog":
+        _seed_prior(con, platform="underdog", variant="balanced", oid_pre="ud")
+    else:
+        _seed_prior(con)
     assert lvu.fill("nba", now=NOW, scon=con)["closings"] == 4
     lc = lvu.connect()
     rows = [dict(r) for r in lc.execute("SELECT * FROM closings ORDER BY id")]
     lc.close()
+    assert {r["platform"] for r in rows} == {platform}
     lvu.db_path().unlink()                                             # the same closings as a pre-lc-4 store wrote them
     lc = lvu.connect()
     with lc:
@@ -305,17 +314,38 @@ def test_identity_audit_counts_pre_lc4_rows_without_recorded_sides_as_two_sided(
     lc.close()
     ev = {"nba:espn:tonight": ("rid", h.event(eid="nba:espn:tonight", start=TONIGHT), {})}
     rows_ = {"r": {"event_id": "nba:espn:tonight", "player_id": KAT, "stat": "points", "scope": "full_game",
-                   "quotes": [{"platform": "prizepicks", "variant": "standard", "line": 25.5, "forecast_id": None}]}}
+                   "quotes": [{"platform": platform, "variant": "balanced" if platform == "underdog" else "standard",
+                               "line": 25.5, "forecast_id": None}]}}
     p = lvu.BoardPass("nba", NOW, ev, {}, {KAT: h.NY}, {h.NY: {KAT}}, {}, {}, {}, lambda x: x).load(rows_)
     p.player(KAT, [])
     p.finish()
     lc = lvu.connect(read_only=True)
     a = lvu.identity_audit(lc, NOW)["nba"]
     lc.close()
-    c = a["checks"]
+    c, t = a["checks"], a["two_sided_only"]
     assert (c["prior_sides_not_recorded"], c["one_sided_priors"], c["lines_with_one_sided_prior"]) == (4, 0, 0)
-    assert a["two_sided_only"]["still_moved_same_dir"] == 1 and c["usual_recomputed_equal"] == 1
+    assert c["usual_recomputed_equal"] == 1 and a["moved"] == 1
+    if platform == "underdog":
+        assert c["prior_sides_unverified"] == 0 and t["still_moved_same_dir"] == 1 and t["lines_with_unverified_prior"] == 0
+    else:
+        assert c["prior_sides_unverified"] == 4 and t["fewer_than_3"] == 1 and t["still_moved_same_dir"] == 0
+        assert t["lines_with_unverified_prior"] == 1
     con.close()
+
+
+def test_review_pp_one_sided_line_reads_standard_with_the_flag_off(monkeypatch):
+    """The pre-lc-4 gate's premise, checked: with SPORTS_PP_ONESIDED off an Over-only PrizePicks standard line reads
+    'standard' (it passed the old closing gate), with it on 'one_sided' (it did not)."""
+    from sports import capabilities
+    d = {"platform": "prizepicks", "variant": "standard",
+         "sides": [{"side": "over", "offered": True}, {"side": "under", "offered": False}]}
+    monkeypatch.setenv("SPORTS_PP_ONESIDED", "0")
+    assert capabilities.variant_of(d) == "standard"
+    monkeypatch.setenv("SPORTS_PP_ONESIDED", "1")
+    assert capabilities.variant_of(d) == "one_sided"
+    assert lvu._sides_unverified({"platform": "prizepicks", "variant": "standard", "sides_available": None})
+    assert not lvu._sides_unverified({"platform": "underdog", "variant": "balanced", "sides_available": None})
+    assert not lvu._sides_unverified({"platform": "prizepicks", "variant": "standard", "sides_available": "over,under"})
 
 
 def test_two_sided_only_recompute_is_display_and_never_changes_the_side_rows():
