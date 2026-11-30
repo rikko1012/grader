@@ -2309,11 +2309,14 @@ def _drop_untrackable(legs, why, index):
     return kept, why
 
 
-def _slip_pool(srv, sport, table):
-    """(every pool leg of one sport, research legs included and flagged; exclusion counts), or None with no snapshot."""
+def _slip_pool(srv, sport, table, snap_at=None):
+    """(every pool leg of one sport, research legs included and flagged; exclusion counts), or None with no snapshot.
+    snap_at: a dict that receives {sport: the snapshot's build time (ISO)} - the identity a generated batch carries (R1 2026-11-30)."""
     snap = _sport_snap(srv, sport)
     if snap is None:
         return None
+    if snap_at is not None and isinstance(snap.get("at"), (int, float)):
+        snap_at[sport] = _iso(snap["at"])
     got = _slip_pool_of(snap, sport, table)
     return _aged_out(snap, sport, *got) if sport in AGED_SPORTS and aged_out_on() else got
 
@@ -2421,10 +2424,13 @@ def _ev_leg(l):
 
 
 def _wire_slip(s, srv, now):
+    # R1 2026-11-30: each leg also carries its start / lock time, event, stat and period as the server built it, so a saved batch can say
+    # which legs have started without a guess (display only: nothing here is a chance, side or stake)
     out = {"platform": s["platform"], "entry_type": s["entry_type"], "why": s["why"], "same_match": s["same_match"],
            "legs": [{"sport": l["sport"], "book": l["book"], "row_id": l["row_id"], "side": l["side"], "line": l["line"], "line_type": l["line_type"],
                      "player": l["player"], "p": l["p"], "rank": l["rank"], "rank_p": round(l["rank_p"], 4), "research": l["research"],
-                     "record": sq.band_text(l["band"], l["sport"], l["line_type"])} for l in s["legs"]]}
+                     "record": sq.band_text(l["band"], l["sport"], l["line_type"]),
+                     "start": l.get("start"), "event": l.get("event"), "stat": l.get("stat"), "period": l.get("period")} for l in s["legs"]]}
     if s["all_hit"] is not None:
         out["all_hit"] = round(s["all_hit"], 4)
     if s["payout"]:
@@ -2501,9 +2507,9 @@ def _log_generated(srv, o, slips, now, source):
 def _generate(srv, o, ev_doc=None, log=True):
     now = datetime.now(timezone.utc)
     table = _slip_table(srv)
-    legs, why, missing, filtered = [], {}, [], {}
+    legs, why, missing, filtered, snaps = [], {}, [], {}, {}
     for sport in o["sports"]:
-        got = _slip_pool(srv, sport, table)
+        got = _slip_pool(srv, sport, table, snaps)
         if got is None:
             missing.append(sport)
             continue
@@ -2541,7 +2547,7 @@ def _generate(srv, o, ev_doc=None, log=True):
                                        "label": leg["stat_label"], "legs": 0})
         row["legs"] += 1
     doc = {"version": sq.VERSION, "built_at": now.isoformat(timespec="seconds"), "options": dict(o, sports=list(o["sports"]), exclude=len(o["exclude"])),
-           "pool": {"legs": len(mine), "matches": len({(l["sport"], l["event"]) for l in mine}), "excluded": why, "unavailable": missing,
+           "pool": {"legs": len(mine), "matches": len({(l["sport"], l["event"]) for l in mine}), "excluded": why, "unavailable": missing, "snapshots": snaps,
                     "banded": bool(table and table.get("cells")),
                     "markets": sorted(markets.values(), key=lambda x: (x["sport"], -x["legs"], x["stat"]))},
            "slips": [_wire_slip(s, srv, now) for s in b["slips"]], "shortage": b["shortage"], "search": b["search"]}
@@ -2818,6 +2824,31 @@ def post_track(h, srv, q, member, scratch, name, n):
     return h.send(200, {"ok": True, "slip_id": slip_id, "receipts": out["receipts"]})
 
 
+def _iso_ok(v):
+    """None, or an ISO time string the browser and the server both read (at most 40 characters)."""
+    if v is None:
+        return True
+    if not isinstance(v, str) or len(v) > 40:
+        return False
+    try:
+        datetime.fromisoformat(v.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
+
+
+def _studio_times_ok(studio):
+    """R1 2026-11-30: a saved batch may carry the server's build time (built_at), each sport's snapshot time (snapshots) and each
+    leg's start / lock time (start_utc). Each is optional, so a batch saved before keeps loading; when present it must be a real time."""
+    if not _iso_ok(studio.get("built_at")) or not _iso_ok(studio.get("created_at")):
+        return False
+    snaps = studio.get("snapshots")
+    if snaps is not None and (not isinstance(snaps, dict) or len(snaps) > 8
+                              or any(not isinstance(k, str) or len(k) > 16 or not _iso_ok(v) for k, v in snaps.items())):
+        return False
+    return all(isinstance(l, dict) and _iso_ok(l.get("start_utc")) for s in studio["slips"] for l in s["legs"])
+
+
 def post_state(h, srv, q, member, scratch, name, n):
     if n > 128 * 1024:
         h.rfile.read(n)
@@ -2839,7 +2870,8 @@ def post_state(h, srv, q, member, scratch, name, n):
         slips = studio.get("slips")
         if (studio.get("version") != 1 or not isinstance(slips, list) or len(slips) > 12
                 or any(not isinstance(s, dict) or not isinstance(s.get("legs"), list)
-                       or not 2 <= len(s["legs"]) <= 8 for s in slips)):
+                       or not 2 <= len(s["legs"]) <= 8 for s in slips)
+                or not _studio_times_ok(studio)):
             return h.send(400, {"error": "bad studio batch"})
     if len(patch.get("watch") or ()) > WATCH_MAX:
         return h.send(400, {"error": f"a watchlist holds {WATCH_MAX} players"})

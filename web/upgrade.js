@@ -63,12 +63,21 @@
 
   /* ---- requests ---- */
   class ApiError extends Error { constructor(status, doc) { super("api " + status); this.status = status; this.doc = doc; } }
+  /* R1 2026-11-30: the server's clock, read from the Date header every API answer already carries (no extra request). A saved Auto-build
+     batch is judged against it (batchStatus), so a device whose clock is wrong never shows a passed batch as current. */
+  let SKEW = 0;
+  const serverNow = () => Date.now() + SKEW;
+  function noteServerTime(r) {
+    const t = Date.parse((r && r.headers && r.headers.get("Date")) || "");
+    if (Number.isFinite(t)) SKEW = t - Date.now();
+  }
   async function apiOnce(path, body, keepalive) {
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
     try {
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
       if (body !== undefined) Object.assign(opt, { method: "POST", body: JSON.stringify(body), keepalive: !!keepalive, headers: Object.assign({ "Content-Type": "application/json" }, headers) });
       const r = await fetch(API + path, opt);
+      noteServerTime(r);
       let doc = null;
       try { doc = await r.json(); } catch (e) { doc = null; }
       if (!r.ok) throw new ApiError(r.status, doc);
@@ -382,6 +391,7 @@
     if (!PLATFORMS[platform] || !Number.isInteger(count) || count < 1 || count > 12 || !Number.isInteger(size) || size < 2 || size > 6)
       throw new Error("Choose 1–12 slips and 2–6 picks per slip.");
     if (platform === "underdog" && entryType === "flex" && size < 3) throw new Error("Underdog Flex needs at least 3 picks.");
+    if (platform === "prizepicks" && entryType === "flex" && size < 3) throw new Error("PrizePicks Flex needs at least 3 picks.");   /* W9: the server refuses it too */
     if (platform === "underdog" && mix === "mixed") throw new Error("Underdog does not publish mixed-sport entries. Choose PrizePicks or one sport.");
     if (platform === "prizepicks" && games === "stacks") throw new Error("PrizePicks keeps its same-match limits in its app. Same-match legs are built on Underdog only.");
     if (!PLATFORMS[platform].types.some((t) => t[0] === entryType)) throw new Error("Choose a supported entry type.");
@@ -410,11 +420,11 @@
           failed = true; continue;
         }
         const legs = recs.map((r, i) => makeLeg(r, s.legs[i].side)), signature = legs.map((l) => l.id).sort().join("\n");
+        let c = null;
         if (!passed.has(signature)) {
           if (checks >= GEN_CHECKS) { note = "The server could not finish checking more combinations."; break; }
           checks++;
           progress?.(`Checking slip ${picked.length + 1} of ${count}…`);
-          let c;
           try { c = await api("recheck", { idem: idem(), legs: legs.map(wireLeg), entry_types: { [platform]: entryType } }); }
           catch (e) { if (!picked.length) throw e; note = e.status === 429 ? "Grader checks a limited number of slips a minute. Generate again in a minute for the rest." : "The server could not finish checking more combinations."; break; }
           const bad = s.legs.filter((l, i) => !c.legs?.[legs[i].id]?.ok);
@@ -429,7 +439,9 @@
           passed.add(signature);
         }
         const meta = s.legs.map((l) => ({ rank: l.rank, record: l.record, research: !!l.research, line_type: l.line_type }));
-        picked.push({ id: idem(), legs: legs.map((l, i) => Object.assign(l, { gen: meta[i] })), checked_at: new Date().toISOString(), entry_type: entryType, platform,
+        /* R1 2026-11-30: the start / lock time the server built with backs up the board copy's, so a saved leg always knows when it starts */
+        legs.forEach((l, i) => { if (!l.start_utc && typeof s.legs[i].start === "string") l.start_utc = s.legs[i].start; });
+        picked.push({ id: idem(), legs: legs.map((l, i) => Object.assign(l, { gen: meta[i] })), checked_at: (c && c.checked_at) || new Date().toISOString(), entry_type: entryType, platform,
           why: s.why, all_hit: s.all_hit == null ? null : s.all_hit, payout: s.payout ? { multiple: s.payout.multiple, entry_type: s.payout.entry_type } : null,
           ev: s.ev || null, same_match: !!s.same_match });
       }
@@ -438,19 +450,117 @@
       reloaded = true;
     }
     const short = picked.length < count ? (note || (last && last.shortage) || "Fewer valid slips than asked with these settings.") : "";
-    return { version: 1, generator: last ? last.version : null, created_at: new Date().toISOString(), options: opts, slips: picked, note: short,
-      pool: last ? { legs: last.pool.legs, matches: last.pool.matches, markets: last.pool.markets || [] } : null };
+    /* R1 2026-11-30: built_at is the SERVER's build time and snapshots the board build each sport's pool came from, both kept with the
+       saved batch so its status (batchStatus) never rests on this device's clock. created_at stays for batches saved before. */
+    const P = last && last.pool;
+    return { version: 1, generator: last ? last.version : null, created_at: new Date().toISOString(), built_at: (last && typeof last.built_at === "string") ? last.built_at : null,
+      snapshots: P && isObj(P.snapshots) ? P.snapshots : null, options: opts, slips: picked, note: short,
+      pool: P ? { legs: P.legs, matches: P.matches, markets: P.markets || [], ...(isObj(P.excluded) ? { excluded: P.excluded } : {}), ...(Array.isArray(P.unavailable) ? { unavailable: P.unavailable } : {}),
+        ...(Array.isArray(P.stages) ? { stages: P.stages } : {}) } : null };
   }
-  async function useGenerated(slip) {
+  /* R1 2026-11-30: THE answer shape of checkGenerated / openGenerated / useGenerated (web/upgrade-ev.js and the hub read it). Each returns
+     it when the slip passes; on a refusal, or when the check itself fails, each THROWS an Error whose .check is this object (a failed
+     request's .status / .doc stay on the error as before). Nothing here changes a chance, side or stake: it only names what the server found.
+       { ok:         true when every leg and the platform entry passed,
+         transport:  true when the check did not answer (network, 429, 5xx): nothing is known about the legs, so nothing is marked,
+         doc:        the server's recheck document, or null on a transport failure
+                     ({checked_at, snapshot_at, ttl_s, legs: {<leg id>: {ok, problems: [{code, text}], current}}, entries: {<platform>: {ok, problems}}}),
+         checked_at: the server's time of the check (ISO) or null,
+         entry:      doc.entries[slip.platform] or null,
+         legs:       {<leg id>: {state, code, text, from, to}}  state: "unchanged" | "started" | "withdrawn" | "moved" | "side" | "refused" | "retry"
+                     (from / to: the line at generation and the line now, on "moved" only),
+         changed:    [{id, player, state, code, text, from, to}] every leg whose state is not "unchanged", in slip order,
+         text:       the first problem in member words, or "" }                                                                          */
+  const LEG_STATE_ORDER = ["started", "withdrawn", "side", "moved", "refused", "retry"];
+  const LEG_STATE_OF = { locked: "started", gone: "withdrawn", side: "side", moved: "moved", display_mismatch: "moved", retry: "retry", board_failed: "retry", grade_held: "retry" };
+  function checkResult(slip, doc, transport) {
+    const out = { ok: false, transport: !!transport, doc: doc || null, checked_at: (doc && doc.checked_at) || null, entry: (doc && doc.entries && doc.entries[slip.platform]) || null, legs: {}, changed: [], text: "" };
+    if (!doc) return out;
+    for (const l of slip.legs || []) {
+      const c = doc.legs && doc.legs[l.id];
+      if (!c) continue;
+      let st = "unchanged", why = null;
+      for (const pr of c.problems || []) {
+        const s2 = LEG_STATE_OF[pr.code] || "refused";
+        if (st === "unchanged" || LEG_STATE_ORDER.indexOf(s2) < LEG_STATE_ORDER.indexOf(st)) { st = s2; why = pr; }
+      }
+      if (st === "unchanged" && !c.ok) st = "refused";
+      const now = c.current && isNum(c.current.line) ? c.current.line : null;
+      const row = { state: st, code: why ? why.code : null, text: why ? String(why.text || "") : "", from: st === "moved" ? l.line : null, to: st === "moved" ? now : null };
+      out.legs[l.id] = row;
+      if (st !== "unchanged") out.changed.push(Object.assign({ id: l.id, player: l.player }, row));
+    }
+    const legsOk = (slip.legs || []).every((l) => doc.legs && doc.legs[l.id] && doc.legs[l.id].ok);
+    out.ok = legsOk && !!(out.entry && out.entry.ok);
+    out.text = out.changed.length ? out.changed[0].text : out.entry && !out.entry.ok ? String(((out.entry.problems || [])[0] || {}).text || "") : "";
+    return out;
+  }
+  async function recheckSlip(slip, legs, types) {
+    let doc;
+    try { doc = await api("recheck", { idem: idem(), legs: legs.map(wireLeg), entry_types: types }); }
+    catch (e) { e.check = checkResult(slip, null, true); throw e; }
+    return checkResult(slip, doc, false);
+  }
+  const refusal = (res, fallback) => { const e = new Error(res.text || fallback); e.check = res; return e; };
+  /* R1 2026-11-30: a saved Auto-build batch's status, from what this page already holds (the boards it has loaded, the server's
+     clock, the saved start times and any recheck answer of this visit) - never a new request, never a guess.
+     -> { state, legs: {<leg id>: {state, text, from, to}}, slips: [{state, started, legs}], started, total, built_at, recheck_in }
+     Leg state: "started" (its start / lock time has passed by the server's clock, or the board / recheck says so), "withdrawn"
+     (the server's recheck said the line is gone; a row missing from this page's board alone is never called withdrawn: it can be a
+     feed outage), "side" (the side is no longer offered), "moved" (from -> to), "refused" (another recheck refusal, its own words),
+     "unchanged" (a loaded row or a recheck says so), "unknown" (nothing on hand says either way: shown as nothing).
+     Batch / slip state: "historical" every leg started; "partly_started" some started; "current" no leg started, every leg has a
+     start time, the server built the batch at most CURRENT_MS ago and nothing changed; otherwise "needs_recheck" (a batch saved
+     before batches carried the server's build time counts here, never as historical by inference). */
+  const CURRENT_MS = 10 * 60000;
+  function batchStatus(b, now, checks) {
+    now = Number.isFinite(now) ? now : serverNow();
+    const built = Date.parse((b && b.built_at) || ""), legsOut = {}, slips = [];
+    let nStarted = 0, total = 0, changed = 0, untimed = 0, next = Infinity;
+    for (const [i, s] of ((b && b.slips) || []).entries()) {
+      const chk = checks && checks[i], sl = { state: null, started: 0, legs: {} };
+      for (const l of s.legs || []) {
+        total++;
+        const t = Date.parse(l.start_utc || ""), r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id));
+        const row = r && r.event.id === l.event_id ? r : null, got = chk && !chk.transport && chk.legs && chk.legs[l.id];
+        let st = "unknown", from = null, to = null;
+        const rowAt = row ? Date.parse(row.event.lock_utc || row.event.start_utc || "") : NaN;      /* the row's start by the SERVER's clock too */
+        if ((Number.isFinite(t) && t <= now) || (row && (row.event.status === "started" || (Number.isFinite(rowAt) && rowAt <= now))) || (got && got.state === "started")) st = "started";
+        else if (got && got.state !== "retry") { st = got.state; from = got.from; to = got.to; }
+        else if (row) {
+          if (row.offer.line !== l.line) { st = "moved"; from = l.line; to = row.offer.line; }
+          else if (row.offer.revision !== l.rev) st = "moved";
+          else if (!(row.offer[l.side] && row.offer[l.side].offered)) st = "side";
+          else st = "unchanged";
+        }
+        if (!Number.isFinite(t)) untimed++; else if (t > now) next = Math.min(next, t);
+        const text = st === "started" ? "Started" : st === "withdrawn" ? "No longer on the board" : st === "side" ? `${cap(l.side)} no longer offered`
+          : st === "moved" ? (from != null && to != null ? `Line moved ${from} → ${to}` : "Offer changed since generation")
+          : st === "refused" ? ((got && got.text) || "Did not pass recheck") : st === "unchanged" ? "Unchanged since generation" : "";
+        legsOut[l.id] = sl.legs[l.id] = { state: st, text, from, to };
+        if (st === "started") { nStarted++; sl.started++; } else if (st !== "unchanged" && st !== "unknown") changed++;
+      }
+      const n = (s.legs || []).length, changedHere = Object.values(sl.legs).some((x) => !["started", "unchanged", "unknown"].includes(x.state));
+      sl.state = sl.started && sl.started === n ? "historical" : sl.started ? "partly_started" : changedHere ? "needs_recheck" : null;
+      slips.push(sl);
+    }
+    const fresh = Number.isFinite(built) && now - built >= -60000 && now - built <= CURRENT_MS;
+    const state = total && nStarted === total ? "historical" : nStarted ? "partly_started" : (!fresh || changed || untimed) ? "needs_recheck" : "current";
+    for (const sl of slips) if (!sl.state) sl.state = state === "current" ? "current" : "needs_recheck";
+    /* when to look again by itself: the next start, or the end of the current window (a client timer only, never a request) */
+    const until = Math.min(next, state === "current" ? built + CURRENT_MS + 1000 : Infinity);
+    return { state, legs: legsOut, slips, started: nStarted, total, built_at: Number.isFinite(built) ? b.built_at : null, recheck_in: Number.isFinite(until) ? Math.max(1000, until - now) : null };
+  }
+  async function useGenerated(slip) {      /* -> the recheck answer (see checkResult); throws with .check on a refusal or a failed check */
     if(!slip||!Array.isArray(slip.legs)||slip.legs.some(l=>!cleanLeg(l)))throw new Error('This saved lineup is invalid. Generate again.');
     const before=sig(), proposed=[...T.legs.filter(l=>l.book!==slip.platform),...slip.legs];
     if(proposed.length>MAX_LEGS)throw new Error('Your other platform entry leaves too little room. Remove picks there first.');
     const types={...T.types,[slip.platform]:slip.entry_type};
-    const doc=await api('recheck',{idem:idem(),legs:proposed.map(wireLeg),entry_types:types});
-    if(sig()!==before)throw new Error('Your working draft changed. Review it and try again.');
-    const bad=slip.legs.find(l=>!doc.legs?.[l.id]?.ok);
-    if(bad||!doc.entries?.[slip.platform]?.ok)throw new Error(bad?doc.legs[bad.id]?.problems?.[0]?.text||'A line changed. Generate again.':doc.entries[slip.platform]?.problems?.[0]?.text||'This entry no longer passes recheck.');
+    const res=await recheckSlip(slip,proposed,types), doc=res.doc;
+    if(sig()!==before)throw refusal(Object.assign({},res,{ok:false,text:'Your working draft changed. Review it and try again.'}),'');
+    if(!res.ok)throw refusal(res,res.changed.length?'A line changed. Generate again.':'This entry no longer passes recheck.');
     T.legs=proposed;T.types=types;slipChanged();T.check=doc;T.checkSig=sig();T.checkErr=null;paintTray();
+    return res;
   }
   function removeLeg(id) { T.legs = T.legs.filter((l) => l.id !== id); slipChanged(); }
   /* sq-1 adder: each leg's band record and the best replacement that fits the rest of its entry (slip_quality.advise). Read only:
@@ -552,26 +662,28 @@
       box.innerHTML=`<form method="dialog"><button class="u-x" aria-label="Close book link">×</button></form><h2>${esc(l.player)}</h2><p>${cap(l.side)} ${esc(l.line)} ${esc(l.stat_label)} · ${esc(l.period_label)}</p><p>Choose the side in Underdog.</p><a class="u-btn u-gold" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open in Underdog</a>`;copyableBookLinks(box,"underdog");box.showModal();
     }catch(e){say(e.message||'The current line could not be opened. Refresh and try again.');}
   }
-  async function checkGenerated(slip){
+  async function checkGenerated(slip){     /* -> the recheck answer (see checkResult); throws with .check on a refusal or a failed check */
     if(!slip||!Array.isArray(slip.legs)||!slip.legs.length)throw new Error('Generate a new slip first.');
-    const doc=await api('recheck',{idem:idem(),legs:slip.legs.map(wireLeg),entry_types:{[slip.platform]:slip.entry_type}});
-    if(!doc.entries?.[slip.platform]?.ok||slip.legs.some(l=>!doc.legs?.[l.id]?.ok))
-      throw new Error('A line changed or is no longer available. Generate again.');
-    return doc;
+    const res=await recheckSlip(slip,slip.legs,{[slip.platform]:slip.entry_type});
+    if(!res.ok)throw refusal(res,'A line changed or is no longer available. Generate again.');
+    return res;
   }
-  async function openGenerated(slip){
-    if(!slip||T.openBusy)return;
+  async function openGenerated(slip){      /* -> the recheck answer once the book dialog is open; throws with .check (after saying why) otherwise */
+    if(!slip||T.openBusy)return null;
     T.openBusy=true;
     try{
-      const doc=await api('recheck',{idem:idem(),legs:slip.legs.map(wireLeg),entry_types:{[slip.platform]:slip.entry_type}});
-      const e=doc.entries?.[slip.platform];
-      if(!e?.ok||!e.open||!safeBookLink(e.open.url,slip.platform))return say('These picks could not be opened. Recheck the current lines; no picks were sent.');
+      let res;
+      try{res=await recheckSlip(slip,slip.legs,{[slip.platform]:slip.entry_type});}
+      catch(err){say('The line check failed. No book was opened. Try again.');throw err;}
+      const e=res.entry;
+      if(!res.ok||!e?.open||!safeBookLink(e.open.url,slip.platform)){const msg=res.text?`Not opened: ${res.text} No picks were sent.`:'These picks could not be opened. Recheck the current lines; no picks were sent.';say(msg);throw refusal(res,msg);}
       let dialog=$('u-book-open');
       if(!dialog){dialog=document.createElement('dialog');dialog.id='u-book-open';dialog.className='u-book-dialog';dialog.setAttribute('aria-label','Open checked slip');document.body.appendChild(dialog);}
       dialog.innerHTML=`<form method="dialog"><button class="u-x" aria-label="Close book links">×</button></form><h2>${esc(e.open.label)}</h2><p>${slip.platform==='prizepicks'?'Your checked selections open in PrizePicks. Confirm its current lines before submitting.':'Underdog opens each market separately. Select Higher or Lower in the app; this does not prefill or place an entry.'}</p><a class="u-btn u-gold" href="${esc(e.open.url)}" target="_blank" rel="noopener noreferrer">${esc(e.open.label)}</a>${(e.open.legs||[]).map((url,i)=>safeBookLink(url,slip.platform)?`<p><a class="u-btn" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(slip.legs[i]?.player||'Pick '+(i+1))} · ${esc(cap(slip.legs[i]?.side||''))} ${esc(slip.legs[i]?.line)}</a></p>`:'').join('')}`;
       copyableBookLinks(dialog,slip.platform);
       dialog.showModal();
-    }catch(e){say('The line check failed. No book was opened. Try again.');}
+      return res;
+    }
     finally{T.openBusy=false;}
   }
   function entryText(e) {
@@ -1198,7 +1310,7 @@
     'open-line':()=>openLine(P.rec,P.side),
     "genie-ask": (q) => genieAsk(q),
     'open-leg':id=>openBookLeg(T.legs.find(l=>l.id===id)),
-    'open-entry':key=>{const e=entries().find(x=>x.key===key);if(e)openGenerated({platform:e.platform,entry_type:typeOf(e),legs:e.legs});},
+    'open-entry':key=>{const e=entries().find(x=>x.key===key);if(e)openGenerated({platform:e.platform,entry_type:typeOf(e),legs:e.legs}).catch(()=>{});},   /* the reason is already said */
     pick(id) { T.openPick = T.openPick === id ? null : id; paintTray(); },
     ptab(id) { if (P.only && !P.only.includes(id)) { $("u-drawer").close(); return; } P.tab = id; paintDrawer(); $("u-drawer-body").scrollTop = 0; },
     pside(sd) { P.side = sd; paintDrawer(); },
@@ -1544,7 +1656,7 @@
       await window.scoutStylesReady;
       const hub = await import("/upgrade/hub.js");
       HUB = hub.mount({ api, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, chartSvg, addLeg, makeLeg, generateBatch, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        research, researchDoc, chartSvg, addLeg, makeLeg, generateBatch, batchStatus, serverNow, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     await loadState();

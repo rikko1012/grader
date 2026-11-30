@@ -422,3 +422,17 @@ html[data-ui-v3] #u-hub .sb-rail .sb-stat{display:none}
 }
 /* qa 11-20: a fresh batch scrolled into view (slips.js): the hub scroller already starts under the 56px bar, 12px of air */
 html[data-ui-v3] #u-hub #hub-generated :is(.h-batch-head,.h-generated-card){scroll-margin-top:12px}
+/* R1 2026-11-30: saved-batch status, what changed per leg, values at generation (v3 tokens; blue stays the primary action) */
+html[data-ui-v3] #u-hub #hub-studio-section :is(.h-batch-state,.h-slip-state){display:inline-block;padding:1px 7px;border-radius:var(--sc-r-sm);font:600 12.5px/1.5 var(--sc-font);color:var(--sc-text);background:var(--sc-near-tint);box-shadow:var(--sc-ring)}
+html[data-ui-v3] #u-hub #hub-studio-section :is(.h-batch-state,.h-slip-state)[data-state=current]{color:var(--sc-good);background:var(--sc-good-tint)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-status{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;margin:0 0 12px;padding:12px 14px;border-radius:var(--sc-r-lg);background:var(--sc-s1);box-shadow:var(--sc-ring)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-status p{margin:0;flex:1 1 260px;color:var(--sc-muted);font:400 13.5px/1.5 var(--sc-font)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-status p b{color:var(--sc-text)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-fresh{min-height:40px;padding:0 14px;border:0;border-radius:var(--sc-r-md);background:var(--sc-cta-bg);color:var(--sc-cta-ink);font:600 14px/1 var(--sc-font);cursor:pointer}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card li small.h-leg-state{display:inline-block;width:max-content;max-width:100%;margin:4px 0 0;padding:1px 7px;border-radius:var(--sc-r-sm);color:var(--sc-text);background:var(--sc-near-tint);box-shadow:var(--sc-ring);font:500 12.5px/1.5 var(--sc-font)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card li small.h-leg-state:is([data-state=started],[data-state=withdrawn],[data-state=side]){color:var(--sc-poor);background:var(--sc-poor-tint)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card li small.h-leg-state[data-state=unchanged]{color:var(--sc-good);background:var(--sc-good-tint)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card li>small.h-gen-at{grid-column:3;grid-row:2;margin:2px 0 0;text-align:right;color:var(--sc-faint);font:400 11.5px/1.3 var(--sc-font);white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card:is([data-state=historical],[data-state=partly_started]){opacity:.9}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card>footer button[disabled]{opacity:.5;cursor:not-allowed}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card>footer :is(small.h-batch-closed,.h-fresh){grid-column:1/-1}

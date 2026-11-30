@@ -1591,3 +1591,17 @@ html[data-upgrade] .h-save.u-dialog form>div>button{flex:none;height:auto;min-he
 @media(min-width:1101px) and (max-width:1180px){
  html:not([data-ui=next]) #u-hub #hub-table .h-c-market{width:110px}
 }
+/* R1 2026-11-30: saved-batch status (Current / Needs recheck / Partly started / Historical), what changed per leg, values at generation */
+.h-batch-state,.h-slip-state{display:inline-block;padding:1px 7px;border-radius:6px;font-weight:600;color:#dfe8f5;background:rgba(122,162,255,.14)}
+.h-batch-state[data-state=current],.h-slip-state[data-state=current]{color:#9fe0bf;background:rgba(80,190,140,.12)}
+.h-batch-state[data-state=historical],.h-slip-state[data-state=historical],.h-batch-state[data-state=partly_started],.h-slip-state[data-state=partly_started]{color:#c9d4e3;background:rgba(201,212,227,.1)}
+.h-batch-status{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;margin:0 0 12px;padding:10px 12px;border:1px solid #344255;border-radius:8px}
+.h-batch-status p{margin:0;flex:1 1 260px;font-size:12.5px;line-height:1.55;color:#c9d6e8}
+.h-batch-status[data-state=current]{border-color:rgba(80,190,140,.35)}
+.h-generated-card small.h-leg-state{display:inline-block;width:max-content;max-width:100%;margin-top:4px;padding:1px 6px;border-radius:5px;color:#dfe8f5;background:rgba(122,162,255,.14)}
+.h-generated-card small.h-leg-state[data-state=started],.h-generated-card small.h-leg-state[data-state=withdrawn],.h-generated-card small.h-leg-state[data-state=side]{color:#f1c3c9;background:rgba(240,120,122,.12)}
+.h-generated-card small.h-leg-state[data-state=unchanged]{color:#9fe0bf;background:rgba(80,190,140,.1)}
+.h-generated-card small.h-gen-at{margin:2px 0 0;text-align:right}
+.h-generated-card[data-state=historical],.h-generated-card[data-state=partly_started]{border-style:dashed}
+.h-generated-card footer button[disabled]{opacity:.55;cursor:not-allowed}
+.h-generated-card footer small.h-batch-closed{color:#c9d4e3}
