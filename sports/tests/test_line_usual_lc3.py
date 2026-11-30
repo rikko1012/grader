@@ -10,7 +10,7 @@ import pytest
 from sports import line_usual, line_vs_usual as lvu, store
 from sports.contracts import Reschedule, Settlement
 from sports.tests import helpers as h
-from sports.tests.test_line_vs_usual import KAT, NOW, TONIGHT, _seed_prior, _t
+from sports.tests.test_line_vs_usual import KAT, NOW, TONIGHT, _elig_ok, _seed_prior, _t
 
 
 def _games(con, n, per=5, gap_h=30.0, newest_h=10.0, status="final"):
@@ -125,7 +125,7 @@ def test_a_new_final_game_is_read_before_the_older_backfill(monkeypatch):
 
 def test_a_final_revision_stored_late_with_an_earlier_known_time_is_still_found():
     """The head cursor pages on known_at: a revision stored after the cursor passed its known time is re-read by the
-    pass's HEAD_OVERLAP_H re-read or by refresh_open (discovered, not final, recent games), never lost."""
+    pass's HEAD_OVERLAP_H re-read or by the lc-4 revisit queue (discovered, not final games), never lost."""
     con = store.connect()
     st = _t(NOW, -20)
     eid = "nba:espn:late"
@@ -141,8 +141,8 @@ def test_a_final_revision_stored_late_with_an_earlier_known_time_is_still_found(
     # the final revision arrives now, known 10 h BEFORE the head cursor (outside the 6 h overlap)
     store.put(con, h.event(eid=eid, start=st, status="final", observed_at=_t(NOW, -10.5), known_at=_t(NOW, -10.5)))
     con.commit()
-    r = lvu.fill("nba", now=NOW, scon=con, lcon=lc)
-    assert r["events"] == 1 and r["closings"] == 1
+    r = lvu.fill("nba", now=_t(NOW, 1), scon=con, lcon=lc)          # lc-4: the revisit queue's next check is due
+    assert r["events"] == 1 and r["closings"] == 1 and r["revisit"]["found"] == 1
     lc.close()
     con.close()
 
@@ -359,6 +359,7 @@ def test_admin_keeps_the_usual_line_and_the_closing_comparison_apart():
                "'nba:espn:cmp','2026-11-20T23:00:00Z',27.5,'2026-11-20T22:50:00Z',3,?)", (KAT, NOW))
     lc.execute("INSERT INTO closings_done (league, event_id, start, offers, closings, done_at) VALUES "
                "('nba','nba:espn:cmp','2026-11-20T23:00:00Z',1,1,?)", (NOW,))
+    _elig_ok(lc, [("nba:espn:cmp", "2026-11-20T23:00:00Z")])
     lc.commit()
     lvu.compare_done(lc, "nba", NOW)
     lc.close()

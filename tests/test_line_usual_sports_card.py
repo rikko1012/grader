@@ -34,8 +34,19 @@ def test_card_block_is_the_exact_line_plus_headline():
 def test_other_lines_platforms_and_alternates_get_nothing():
     p = _player([ENT])
     for change in ({"l": 25.5}, {"p": "underdog"}, {"e": "nba:espn:8"}, {"st": "rebounds"}, {"line_type": "goblin", "variant": "goblin"},
-                   {"scope": "q1"}, {"line_type": "over only", "variant": "one_sided"}):
+                   {"scope": "q1"}, {"line_type": "alternate", "variant": "alternate"}, {"line_type": "demon", "variant": "demon"}):
         assert ws.line_vs_usual(dict(X, **change), p) is None
+
+
+def test_one_sided_standard_line_gets_its_block_and_no_side_is_named():
+    """lc-4 (owner 2026-11-29 item 1): a standard line with one side offered is a standard line for the usual line; the
+    block compares the line with the usual line only - no side, chance or pick field - so an unavailable side is never shown."""
+    p = _player([ENT])
+    for lt in ("over only", "under only"):
+        got = ws.line_vs_usual(dict(X, line_type=lt, variant="one_sided"), p)
+        assert got is not None and got["headline"] == line_usual.headline(BLOCK)
+        assert not {"side", "pick", "over", "under", "p_over", "p_under", "chance", "lean"} & set(got)
+        assert not any(w in got["headline"].lower() for w in ("over", "under", "more", "less", "higher", "lower"))
 
 
 def test_hedge_reason_is_dropped_and_the_gap_stays(monkeypatch):

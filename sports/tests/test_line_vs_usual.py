@@ -138,18 +138,53 @@ def _ud_event(con, i, revs):
     return eid
 
 
-def test_fill_underdog_one_sided_at_every_revision_of_the_closing_line_is_never_a_usual_line():
-    """An Underdog row stored 'balanced' (before the S1/S2 fix) that offered one side at every revision at its closing line is
-    excluded; one whose side was suspended at the lock after offering both at that line is kept."""
+def test_fill_underdog_one_sided_standard_closing_counts_and_records_its_sides():
+    """lc-4 (owner 2026-11-29 item 1): a verified standard Underdog closing counts whichever sides it offered - an old
+    'balanced' row offered one side at the close, a two-sided line whose sides were suspended at the lock, and a row the
+    adapter stored one_sided (a balanced line, one side listed). The sides offered at the closing revision are recorded;
+    alternates stay out."""
     con = store.connect()
     one = _ud_event(con, 0, [(20.5, 10, True, True), (21.5, 5, True, False), (21.5, 2, True, False)])
     lock = _ud_event(con, 1, [(21.5, 10, True, True), (21.5, 1, False, False)])
-    assert lvu.fill("nba", now=NOW, scon=con)["closings"] == 1
+    st = _t("2026-11-01T23:00:00Z", 96)
+    eid = "nba:espn:82"
+    store.put(con, h.event(eid=eid, start=st, status="final", observed_at=_t(st, -30), known_at=_t(st, -30)))
+    store.put(con, h.offer(oid="ud:x2", platform="underdog", variant="one_sided", line=22.5, event_id=eid,
+                           observed_at=_t(st, -3), sides=(SideQuote("over", True), SideQuote("under", False)),
+                           extras=(("line_type", "balanced"),)))
+    store.put(con, h.offer(oid="ud:alt", platform="underdog", variant="alternate", line=25.5, event_id=eid,
+                           observed_at=_t(st, -3), sides=(SideQuote("over", True), SideQuote("under", False))))
+    con.commit()
+    assert lvu.fill("nba", now=NOW, scon=con)["closings"] == 3
     lcon = lvu.connect()
-    assert [(r[0], r[1]) for r in lcon.execute("SELECT event_id, line FROM closings")] == [(lock, 21.5)]
+    got = {r[0]: (r[1], r[2], r[3]) for r in lcon.execute("SELECT event_id, line, variant, sides_available FROM closings")}
+    miss = {r[0]: r[1] for r in lcon.execute("SELECT offer_id, reason FROM closings_miss")}
     lcon.close()
-    assert one
+    assert got == {one: (21.5, "balanced", "over"), lock: (21.5, "balanced", ""), eid: (22.5, "one_sided", "over")}
+    assert miss == {"ud:alt": "alternate"}
     con.close()
+
+
+def test_one_sided_closings_feed_usual_through_the_shared_core_and_one_game_counts_once():
+    """The frozen core counts only standard line types: a one_sided closing is passed as its platform's standard family;
+    when one game has both a two-sided and a one-sided closing of the key, the two-sided one is the game's line."""
+    lc = lvu.connect()
+    rows = [("u0", "nba:espn:a0", -100, 20.5, "balanced", "over,under"), ("u1", "nba:espn:a1", -80, 21.5, "one_sided", "over"),
+            ("u2", "nba:espn:a2", -60, 22.5, "balanced", "under"), ("u2b", "nba:espn:a2", -60, 30.5, "one_sided", "over"),
+            ("u2c", "nba:espn:a2", -60, 22.0, "balanced", "over,under")]
+    with lc:
+        for oid, e, hb, ln, v, sa in rows:
+            lc.execute("INSERT INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, "
+                       "line, known_at, revision, filled_at, sides_available) VALUES ('nba','underdog',?,?,'points',"
+                       "'full_game',?,?,?,?,?,1,?,?)", (oid, KAT, v, e, _t(NOW, hb), ln, _t(NOW, hb - 1), NOW, sa))
+        _elig_ok(lc, [(e, _t(NOW, hb)) for _, e, hb, *_ in rows])
+    flt = lvu.eligible_filter(lvu._latest_elig(lc, "nba"))
+    ex = {}
+    prior = lvu.prior_rows(lc, KAT, "points", "full_game", "underdog", NOW, flt, ex)
+    lc.close()
+    u = line_usual.usual(prior, current_event="nba:espn:tonight", now=NOW)
+    assert u["n"] == 3 and lvu.prior_event_count(prior, "nba:espn:tonight", NOW) == 3
+    assert 30.5 not in u["lines"] and 21.5 in u["lines"] and ex == {"one_sided_same_game": 2}
 
 
 def _slow(monkeypatch, slow_eid, sleep_s):
@@ -826,7 +861,7 @@ CMP_EV = "nba:espn:cmp"
 CMP_START = "2026-11-20T23:00:00Z"
 
 
-def _cmp_world(closings=(), misses=(), side=(), start=CMP_START, skipped=0):
+def _cmp_world(closings=(), misses=(), side=(), start=CMP_START, skipped=0, elig=True):
     """closings: (offer_id, line, known_at[, variant]); misses: (offer_id, reason[, variant]); side: (line, at, model_side,
     offer_id)."""
     lc = lvu.connect()
@@ -842,6 +877,8 @@ def _cmp_world(closings=(), misses=(), side=(), start=CMP_START, skipped=0):
                        (m[0], CMP_EV, KAT, m[2] if len(m) > 2 else "standard", m[1], NOW))
         lc.execute("INSERT INTO closings_done (league, event_id, start, offers, closings, done_at, skipped) VALUES "
                    "('nba',?,?,1,1,?,?)", (CMP_EV, start, NOW, skipped))
+        if elig:                                     # lc-4: the game's el-1 row (final, real start = the read start)
+            _elig_ok(lc, [(CMP_EV, start)])
     lc.close()
     ev = {CMP_EV: ("rid", h.event(eid=CMP_EV, start=CMP_START), {})}
     for line, at, ms, oid in side:
@@ -1045,15 +1082,21 @@ def test_coverage_per_pass_splits_lines_without_a_usual_line_by_reason(world):
         p.player(BRUNSON, [])
         return p.finish()["coverage"]
     cov = run()
-    assert cov["standard_lines"] == 7 and cov["with_usual"] == 1 and cov["above"] == 1 and cov["unexplained"] == 1
+    # lc-4 (owner item 1): the one_sided PrizePicks standard line (22.5) is a standard line with its usual line (20.88,
+    # not moved), no longer "alternate"
+    assert cov["standard_lines"] == 8 and cov["with_usual"] == 2 and cov["above"] == 1 and cov["unexplained"] == 1
     # lc-3: the q1 line is a period line with no closings yet (no_history_source), never "unsupported"
-    assert cov["without_usual"] == {"fewer_than_3_events": 1, "alternate_line": 3, "unsupported_period": 0,
+    assert cov["without_usual"] == {"fewer_than_3_events": 1, "alternate_line": 2, "unsupported_period": 0,
                                     "no_history_source": 2, "identity_unresolved": 1, "stale_or_missing_price": 2}
+    # lc-4 (owner item 7): unique players / keys, DISTINCT eligible prior games per key, qualifying and moved lines
+    assert cov["by_platform"] == {"prizepicks": {"players": 2, "keys": 5, "prior_games": {"0": 3, "1": 0, "2": 1, "3+": 1},
+                                                 "lines": 6, "qualifying_lines": 2, "moved_lines": 1}}
     assert cov["period_lines"] == {"standard": 1, "with_usual": 0, "without_usual": 1}
     assert cov["lines_seen"] == 10
     assert run() == cov
     s = lvu.admin_summary(days=36500)["usual_line"]["coverage"]["nba"]
-    assert s["latest"]["standard_lines"] == 7 and s["history"] == []           # same counts: one row, not two
+    assert s["latest"]["standard_lines"] == 8 and s["history"] == []           # same counts: one row, not two
+    assert s["status"].startswith("2 standard lines with a usual line")
 
 
 def test_real_path_build_then_fill_joins_the_graded_quote_to_its_own_closing(world, monkeypatch):

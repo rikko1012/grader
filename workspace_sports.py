@@ -1186,6 +1186,7 @@ def line_doc(srv, lg, book, rid):
 
 
 LU_MAX = 120          # lu-1 entries kept per cached player file (one per offered standard line; a player has a few dozen)
+LU_LINE_TYPES = ("standard", "over only", "under only")     # lc-4: standard lines, two-sided or one-sided
 
 
 def lu_on():
@@ -1201,8 +1202,10 @@ def line_vs_usual(x, player):
     revision: an entry built beside a forecast ("f", the forecast attached to that quote at that build) is not shown on a card
     whose own forecast (x["fid"]) is a DIFFERENT one - a card on a newer forecast gets no block until Sports rebuilds the
     player file. A card with no forecast id of its own (a line read, a market-only view) shows it as before. Every reason is
-    context (weight 0): no forecast revision records a contribution from it."""
-    if not lu_on() or not player or x.get("line_type") != "standard":
+    context (weight 0): no forecast revision records a contribution from it.
+    lc-4 (owner 2026-11-29 item 1): a standard line with only one side offered ('over only' / 'under only', line_type_of) gets
+    its block too - the block compares the line with the usual line and names no side, so an unavailable side is never shown."""
+    if not lu_on() or not player or x.get("line_type") not in LU_LINE_TYPES:
         return None
     for ent in player.get("line_vs_usual") or ():
         b = ent.get("b") if isinstance(ent, dict) else None
