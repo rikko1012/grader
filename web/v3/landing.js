@@ -4,7 +4,7 @@
    error here would stop the whole bundle (tests/test_ui_v3_gate.py parses every bundle file). Use the page's existing data and
    controls only (no mock data, no new API).
 
-   The page's own script still paints everything (real board rows, the record count, member reviews, the demos). This file only
+   The page's own script still paints everything (real board rows, member reviews, the demos). This file only
    adds what the v3 shape needs and CSS cannot draw:
    - the header wordmark reads "Grader" beside the 1T tile (the link keeps its "Prop Grader" name);
    - the example pick card gets the v3 chance meter, filled from the chance the page itself prints (#hc-pct), and the approved

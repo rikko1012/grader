@@ -6,8 +6,8 @@
 
    How: the page's own tokens (--bg, --accent, --rule ...) are pointed at the v3 tokens, so every section takes the navy system in
    dark and light at once; then the hero, header, buttons, cards and the example pick card get the approved v3 shapes
-   (design_1119/v3/D, owner shots 01 / 02 / 13). The landing script keeps doing all of the work: real board rows, the record
-   count, member reviews, the demos. Nothing here hides a field the page shows today. */
+   (design_1119/v3/D, owner shots 01 / 02 / 13). The landing script keeps doing all of the work: real board rows,
+   member reviews, the demos. Nothing here hides a field the page shows today. */
 
 /* ------------------------------------------------------------------ tokens: the page's own names -> v3 */
 html[data-ui-v3]{
@@ -190,7 +190,7 @@ html[data-ui-v3] .head h2,html[data-ui-v3] .final h2{font-weight:600;letter-spac
 html[data-ui-v3] .head p{color:var(--sc-muted)}
 html[data-ui-v3] .tag{border:0;background:none;border-radius:var(--sc-r-sm);color:var(--sc-accent);font:600 12px/1 var(--sc-font);letter-spacing:.01em;
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-accent-fill) 45%,transparent)}
-html[data-ui-v3] .demo,html[data-ui-v3] .stat,html[data-ui-v3] .fcard,html[data-ui-v3] .vrow,html[data-ui-v3] .pcard,html[data-ui-v3] .record,html[data-ui-v3] .final,
+html[data-ui-v3] .demo,html[data-ui-v3] .stat,html[data-ui-v3] .fcard,html[data-ui-v3] .vrow,html[data-ui-v3] .pcard,html[data-ui-v3] .howend,html[data-ui-v3] .final,
 html[data-ui-v3] .prow,html[data-ui-v3] .lrow,html[data-ui-v3] .leg,html[data-ui-v3] .sb-out>div,html[data-ui-v3] .lt-live,html[data-ui-v3] .lt-more{
   border:0;background:var(--sc-s1);box-shadow:var(--sc-ring)}
 html[data-ui-v3] .demo,html[data-ui-v3] .stat,html[data-ui-v3] .pcard,html[data-ui-v3] .final{border-radius:var(--sc-r-xl);box-shadow:var(--sc-ring),var(--sc-drop)}
@@ -325,7 +325,7 @@ html[data-ui-v3] .sb-all{border:0;border-radius:var(--sc-r-lg);background:color-
 
 /* ------------------------------------------------------------------ 7. features, how it works, closing call, footer, phone dock */
 html[data-ui-v3] .fcard{border-radius:var(--sc-r-xl)}
-html[data-ui-v3] .fcard p,html[data-ui-v3] .steps p,html[data-ui-v3] .record p,html[data-ui-v3] .final p{color:var(--sc-muted)}
+html[data-ui-v3] .fcard p,html[data-ui-v3] .steps p,html[data-ui-v3] .howend p,html[data-ui-v3] .final p{color:var(--sc-muted)}
 html[data-ui-v3] .fx-trk::before{height:3px;background:var(--sc-hair)}
 html[data-ui-v3] .fx-trk i{background:var(--sc-s2);border-color:var(--sc-edge)}
 html[data-ui-v3] .fx-trk i.on{background:var(--sc-accent-fill);border-color:var(--sc-s1)}
@@ -336,7 +336,7 @@ html[data-ui-v3] .steps::before{background:var(--sc-hair)}
 html[data-ui-v3] .steps::after{background:var(--sc-accent-fill)}
 html[data-ui-v3] .steps .n{border:0;background:var(--sc-s1);color:var(--sc-accent);font:600 15px var(--sc-font);box-shadow:var(--sc-ring)}
 html[data-ui-v3] .steps h3{font-weight:600}
-html[data-ui-v3] .record{border-radius:var(--sc-r-xl);box-shadow:var(--sc-ring),inset 3px 0 0 var(--sc-accent-fill)}
+html[data-ui-v3] .howend{border-radius:var(--sc-r-xl);box-shadow:var(--sc-ring),inset 3px 0 0 var(--sc-accent-fill)}
 html[data-ui-v3] .final{isolation:isolate}
 html[data-ui-v3] .final::before{background:
   radial-gradient(70% 90% at 50% -20%,color-mix(in srgb,var(--sc-accent-fill) var(--sc-lit),transparent),transparent 72%),

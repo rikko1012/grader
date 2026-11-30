@@ -114,9 +114,9 @@ def test_the_record_route_and_member_nav_stay(srv, monkeypatch):
         httpd.shutdown()
         wait_builder()
     assert callable(landing_v3.record_key) and callable(landing_v3._record_compute)     # /admin/post_drafts.json reads through them
-    shell = (server.ROOT / "web" / "v3" / "shell.js").read_text(encoding="utf-8") if hasattr(server, "ROOT") else ""
+    shell = (server.WEB / "v3" / "shell.js").read_text(encoding="utf-8")
     hub = server.web_file("upgrade-hub.js").decode("utf-8")
-    assert "Record" in hub and (not shell or "Record" in shell)
+    assert "Record" in hub and "['record', 'Record', 'record', '#/record']" in shell
 
 
 def test_a_landing_v3_failure_serves_the_last_good_v3_page(srv, monkeypatch):
@@ -129,3 +129,14 @@ def test_a_landing_v3_failure_serves_the_last_good_v3_page(srv, monkeypatch):
     assert b'class="hx-page"' in good and hits(good) == []
     monkeypatch.setattr(landing_v3, "page", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     assert server.landing_v3_page() is good
+
+
+def test_the_fallback_overlay_files_carry_no_record_and_style_the_new_box():
+    """The classic page's v3 overlay (/v3/landing.css + /v3/landing.js, served beside web/landing.html) names no record and styles
+    the box that replaced the record box (.howend), so the fallback keeps its v3 shape. shell.js (shared with member pages, where
+    the member nav keeps Record) builds no nav on the landing (MEMBER pages only) and is not checked here."""
+    css = (server.WEB / "v3" / "landing.css").read_text(encoding="utf-8")
+    js = (server.WEB / "v3" / "landing.js").read_text(encoding="utf-8")
+    assert hits(css) == [] and hits(js) == []
+    assert "html[data-ui-v3] .howend{" in css and "html[data-ui-v3] .howend p," in css
+    assert "if (!MEMBER[PAGE]) return;" in (server.WEB / "v3" / "shell.js").read_text(encoding="utf-8")
