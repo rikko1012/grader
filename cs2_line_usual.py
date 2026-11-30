@@ -574,7 +574,8 @@ def _inel(store, x):
 
 def tile_ineligible(x):
     """workspace_linehist.block (the card's tile, member path): the lookup of the LAST PUBLISHED pass's folded pick log for this row
-    - a dict lookup, no I/O. None (flag off, no pass yet) = the tile counts every game as before."""
+    - a dict lookup, no I/O. None (flag off, no pass yet) = no settlement code for this row (workspace_linehist.sided still
+    applies the lc-6 side rule while the flag is on)."""
     if not enabled() or not isinstance(x, dict):
         return None
     with _LOCK:

@@ -336,7 +336,8 @@ def closing_marks(ser, mids, closing_rows, stale=None, note=None, ineligible=Non
 
 def _ineligible_for(x):
     """lc-4: the lu-1 pass's published eligibility lookup for this row (cs2_line_usual.tile_ineligible: a dict lookup, no I/O), or
-    None (SCOUT_LINE_USUAL off, no pass yet): then the tile counts every game, exactly as before."""
+    None (SCOUT_LINE_USUAL off, no pass yet): then no settlement code applies (void / rescheduled games count); with the flag
+    on, sided() still applies the lc-6 side rule (r5-final)."""
     if os.environ.get("SCOUT_LINE_USUAL") != "1":
         return None
     try:
