@@ -116,8 +116,11 @@ ROWS = [{"event_id": "hltv:1", "line": 16.5, "open_line": 15.5, "lock_utc": iso(
 
 def test_rows_for_returns_the_opening_line(data):
     put("a", 16.5, 15.5)
+    # lc-6: the read also returns the row's own stored sides (None here: this fixture row does not state them); they feed only
+    # the side-category lookup (workspace_linehist.sided), never a member payload (l10_vs_closing builds its games field by field)
     assert cl.rows_for("vargo", "kills", "12", "underdog", "standard") == [
-        {"event_id": "hltv:900", "line": 16.5, "open_line": 15.5, "lock_utc": iso(T0), "last_seen_at": iso(T0 - 60)}]
+        {"event_id": "hltv:900", "line": 16.5, "open_line": 15.5, "lock_utc": iso(T0), "last_seen_at": iso(T0 - 60),
+         "over_offered": None, "under_offered": None}]
 
 
 def test_l10_games_carry_a_move_only_under_the_rule_and_the_counts_never_change():

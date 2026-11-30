@@ -12,8 +12,8 @@ import cs2_line_usual as clu
 import line_usual as lu
 import workspace_api
 import workspace_linehist as wl
-from tests.test_cs2_line_usual import (DAY, NOW, board_row, block, closing_db, cold, crow, data, iso, pick, picks_db, run,  # noqa: F401
-                                       series)
+from tests.test_cs2_line_usual import (DAY, NOW, board_row, block, closing_db, cold, crow, data, iso, pick, picks_db, quote_doc,  # noqa: F401
+                                       run, series)
 from tests.test_cs2_line_usual_closing import IDENT, LOCK, closing_row, report, unit
 
 OVER_ONLY = {"over_offered": 1, "under_offered": 0}
@@ -63,6 +63,24 @@ def test_offer_and_closing_categories_read_their_own_records():
     assert wl.closing_category(dict(OVER_ONLY)) == lu.ONE_SIDED_OVER
     assert wl.closing_category({"line": 30.5}) == lu.UNVERIFIED_SIDES                    # a read that did not select the flags
     assert wl.closing_category(dict(UNSTATED)) == lu.UNVERIFIED_SIDES
+
+
+def test_a_forecast_quote_is_read_in_the_shape_server_py_stores_it():
+    """forecasts.quote (server.py: res["book"]["quote"]) carries the adapter's over_available / under_available at the top level
+    and the pl-2 anchor record (anchors.target over_offered / under_offered) inside; both adapters set the flags as booleans
+    (prizepicks.py / underdog.py)."""
+    assert clu.quote_category(quote_doc(True, True)) == lu.TWO_SIDED
+    assert clu.quote_category(json.dumps(quote_doc(True, False))) == lu.ONE_SIDED_OVER           # stored JSON text
+    assert clu.quote_category(quote_doc(False, True)) == lu.ONE_SIDED_UNDER
+    real = dict(quote_doc(True, True), anchors={"target": {"book": "underdog", "over_offered": True, "under_offered": None}})
+    assert clu.quote_category(real) == lu.TWO_SIDED                     # the top-level flags are the graded row's own
+    old = {"price_over": None, "payout_over": 1.0, "payout_under": 1.0, "feed_odds_type": "standard"}
+    assert clu.quote_category(old) == lu.UNVERIFIED_SIDES              # no flags: never inferred from the payouts
+    assert clu.quote_category(dict(old, anchors={"target": {"over_offered": True, "under_offered": True}})) == lu.TWO_SIDED
+    assert clu.quote_category(dict(old, anchors={"target": {"over_offered": True, "under_offered": None}})) == lu.UNVERIFIED_SIDES
+    assert clu.quote_category(dict(quote_doc(None, None), over_available=1, under_available=1)) == lu.UNVERIFIED_SIDES
+    for bad in (None, "", "not json", "[]", {"over_offered": True, "under_offered": True}):    # top-level over_offered: not a quote field
+        assert clu.quote_category(bad) == lu.UNVERIFIED_SIDES
 
 
 def test_rows_for_returns_the_stored_sides(data, monkeypatch):
@@ -188,7 +206,7 @@ def test_comparison_same_category_verified_different_excluded_unstated_uncertain
 def test_an_older_row_takes_its_sides_from_the_forecast_quote(data):
     con = picks_db(data, [])
     con.execute("INSERT INTO forecasts (id, pick_id, logged_at, line, quote) VALUES (7, 1, ?, 38.5, ?)",
-                (iso(NOW - 700), json.dumps({"over_offered": True, "under_offered": True})))
+                (iso(NOW - 700), json.dumps(quote_doc(True, True))))
     con.commit()
     closing_db(data, [closing_row(40.0)])
     clu._write([unit(side_category=None, forecast_id=7)])

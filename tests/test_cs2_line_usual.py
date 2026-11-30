@@ -41,6 +41,13 @@ def data(monkeypatch, tmp_path):
     clu.reset()
 
 
+def quote_doc(over, under):
+    """A forecasts.quote as server.py stores it (top-level over_available / under_available = the adapter's listed-sides flags;
+    a None flag = a quote that does not state that side)."""
+    return {"price_over": None, "price_under": None, "payout_over": 1.0 if over else None, "payout_under": 1.0 if under else None,
+            "feed_odds_type": "standard", "over_available": over, "under_available": under, "updated_at": None, "board_at": None}
+
+
 def picks_db(tmp, rows):
     con = sqlite3.connect(str(tmp / "fx_picks.db"))
     con.execute("DROP TABLE IF EXISTS picks")
@@ -57,7 +64,7 @@ def picks_db(tmp, rows):
         if q is not None:
             con.execute("INSERT INTO forecasts (pick_id, kind, logged_at, line, quote) VALUES (?,?,?,?,?)",
                         (cur.lastrowid, "first", r.get("logged_at"), r.get("line"),
-                         json.dumps({"over_offered": q[0], "under_offered": q[1]})))
+                         json.dumps(quote_doc(*q))))
     con.commit()
     return con
 

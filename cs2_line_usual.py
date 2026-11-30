@@ -620,6 +620,33 @@ def _eligible_tile(store, x, t):
 PICK_QUOTE_MAX = 400           # lc-6: pick rows whose stored quote one pass reads (pick-log basis rows only; cached per fold)
 
 
+def quote_category(q):
+    """lc-6: the side category one stored forecast quote states (forecasts.quote, written by server.py with each forecast
+    revision): its "over_available" / "under_available" - the adapter's own listed-sides flags on the graded board row
+    (prizepicks.py / underdog.py), the flags closing_lines._offered writes a closing row's over_offered / under_offered from.
+    A flag the quote does not carry as a boolean falls back to the pl-2 anchor record of the same offer (anchors.target
+    over_offered / under_offered, when it is a boolean); otherwise that side is not established (None). Tri-state: never
+    inferred from a payout or from what an older filter allowed. q: the parsed quote dict or its JSON text."""
+    if isinstance(q, str):
+        try:
+            import json
+            q = json.loads(q)
+        except ValueError:
+            q = None
+    if not isinstance(q, dict):
+        return lu.UNVERIFIED_SIDES
+    tgt = ((q.get("anchors") or {}).get("target") if isinstance(q.get("anchors"), dict) else None) or {}
+    tgt = tgt if isinstance(tgt, dict) else {}
+
+    def flag(avail, offered):
+        v = q.get(avail)
+        if isinstance(v, bool):
+            return v
+        v = tgt.get(offered)
+        return v if isinstance(v, bool) else None
+    return lu.side_category(flag("over_available", "over_offered"), flag("under_available", "under_offered"))
+
+
 def _pick_cats(store, rows):
     """lc-6: {pick row id: side category} for the pick-log basis lines `rows` ({"_rid", "line", "_st"}): the newest forecast of that
     pick logged before the event's start at the same line that has a stored board quote (forecasts.quote), read by pick_id
@@ -627,7 +654,6 @@ def _pick_cats(store, rows):
     want = {r["_rid"]: r for r in rows if isinstance(r.get("_rid"), int)}
     todo = [i for i in want if i not in store.qcat][:PICK_QUOTE_MAX]
     if todo:
-        import json
         con, own = store.picks_con, False
         try:
             if con is None:
@@ -647,14 +673,7 @@ def _pick_cats(store, rows):
                             continue
                         best[pk] = q                    # ascending id: the newest qualifying quote wins
                 for pk in todo:
-                    cat = None
-                    try:
-                        d = json.loads(best[pk]) if pk in best else None
-                    except ValueError:
-                        d = None
-                    if isinstance(d, dict):
-                        cat = lu.side_category(d.get("over_offered"), d.get("under_offered"))
-                    store.qcat[pk] = cat
+                    store.qcat[pk] = quote_category(best[pk]) if pk in best else None
             else:
                 store.qcat.update({pk: None for pk in todo})
         except (sqlite3.Error, LookupError):
@@ -797,8 +816,9 @@ def _prior_for(store, x, t, now):
         rows.append({"event": ev, "start": _iso(st), "line": line, "seen": _iso(lg), "line_type": "standard", "_slugs": g["slugs"],
                      "_rid": rid, "_st": st})
     # lc-6: a usual line only from prior lines of this offer's side category. A pick-log line's sides come from its OWN stored
-    # record: the board quote saved with that pick's forecast revision (forecasts.quote over_offered / under_offered, logged
-    # before the event's start at the same line). A line with no such quote is unverified_sides and never counts (kept as stored).
+    # record: the board quote saved with that pick's forecast revision (quote_category: forecasts.quote over_available /
+    # under_available, logged before the event's start at the same line). A line with no such quote is unverified_sides and never
+    # counts (kept as stored).
     cats = _pick_cats(store, rows)
     for r in rows:
         r["category"] = cats.get(r["_rid"])
@@ -1714,7 +1734,9 @@ def admin_doc():
 
 SIDE_RULE = ("lc-6 (owner 2026-11-30): a usual line counts only prior closings of the offer's own side category, each closing's "
              "category read from its own stored record (closing_lines over_offered / under_offered, written at lock from the feed's "
-             "listed sides); the pick log stores no sides, so a pick-log prior line never counts. A moved line is VERIFIED when its "
+             "listed sides); a pick-log prior line counts only with the board quote saved with that pick's forecast revision "
+             "(forecasts.quote over_available / under_available, logged before the start at the same line) of the same category - "
+             "without one it is unverified_sides and left out. A moved line is VERIFIED when its "
              "latest record was computed under this rule (side_category stored); a record written before it is kept unchanged and "
              "left out of the verified headline and its denominator (reason computed_before_side_rule).")
 
@@ -1772,33 +1794,29 @@ _SIDE_READ = ("id", "sport", "key", "event", "line", "dir", "explained", "codes"
 UNCERTAIN_REASONS = ("graded_sides_not_recorded", "closing_sides_not_recorded", "neither_recorded")
 SIDES_RULE = ("lc-6: a unit is compared only with a closing of the SAME side category (two_sided_standard / one_sided_over / "
               "one_sided_under), each read from its own stored record: the graded offer's from its side row (side_category, stored "
-              "from lc-6 on) or, for an earlier row, the board quote saved with its forecast revision (forecasts.quote over_offered / "
-              "under_offered; a side the quote does not state is not established); the closing's from its closing_lines row "
+              "from lc-6 on) or, for an earlier row, the board quote saved with its forecast revision (quote_category: forecasts.quote "
+              "over_available / under_available; a side the quote does not state is not established); the closing's from its closing_lines row "
               "(over_offered / under_offered). Different categories: excluded (reason side_category_differs - a one-sided offer is "
               "never a line move of a two-sided one). Either record not establishing its sides: uncertain - kept with its values, "
               "counted apart (uncertain), never in the verified available count, toward_side or their denominator.")
 
 
 def _quote_sides(pcon, fids):
-    """{forecast id: side category} from the board quote saved with each forecast revision (forecasts.quote: over_offered /
-    under_offered as the feed was read). Indexed by primary key, chunked. A quote that does not state a side -> unverified."""
+    """{forecast id: side category} from the board quote saved with each forecast revision (quote_category: the adapter's
+    over_available / under_available as graded). Indexed by primary key, chunked. A quote that does not state a side ->
+    unverified."""
     out = {}
     ids = sorted({int(f) for f in fids if isinstance(f, int)})
     if pcon is None or not ids:
         return out
-    import json
     try:
         if "quote" not in {c[1] for c in pcon.execute("PRAGMA table_info(forecasts)")}:
             return out
         for i in range(0, len(ids), UNIT_CHUNK):
             part = ids[i:i + UNIT_CHUNK]
             for fid, q in pcon.execute(f"SELECT id, quote FROM forecasts WHERE id IN ({','.join('?' * len(part))})", part):
-                try:
-                    d = json.loads(q) if q else None
-                except ValueError:
-                    d = None
-                if isinstance(d, dict):
-                    out[fid] = lu.side_category(d.get("over_offered"), d.get("under_offered"))
+                if q:
+                    out[fid] = quote_category(q)
     except sqlite3.Error:
         return out
     return out
