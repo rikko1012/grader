@@ -202,9 +202,8 @@ def compare(p, doc):
         if p.trial_days:
             got["trial_days"] = doc.get("trial_period_days")
             want["trial_days"] = p.trial_days
-        if doc.get("initial_price") is not None:        # a first-payment / setup fee: the trial's is 0, others 0 or the renewal price
-            got["initial_price_cents"] = cents(doc.get("initial_price"))
-            want["initial_price_cents"] = 0 if p.trial_days else p.price_cents
+        got["initial_price_cents"] = cents(doc.get("initial_price"))   # a first-payment / setup fee: trial 0, others 0 or the renewal price
+        want["initial_price_cents"] = 0 if p.trial_days else p.price_cents
     else:
         got["price_cents"] = cents(doc.get("initial_price"))
         want["price_cents"] = p.price_cents
