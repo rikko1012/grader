@@ -76,7 +76,7 @@ def test_pre_lc4_priors_are_unverified_until_their_own_quote_revision_establishe
 def test_a_revision_missing_from_the_quote_history_stays_unverified_with_its_reason(tmp_path):
     _pre_lc4(tmp_path, quotes=('r-e1', 'r-e2'))
     _, st = run(tmp_path, side_offer(9.5, ['over', 'under']), NOW_PASS)
-    assert st['sides'] == {'read': 4, 'verified': 3, 'unverified': 1, 'reasons': {'revision_not_found': 1}}
+    assert st['sides'] == {'read': 4, 'verified': 3, 'unverified': 1, 'reasons': {'not_in_hot_quote_history': 1}}
     blocks, st = run(tmp_path, side_offer(9.5, ['over', 'under'], observed='2026-11-25T07:30:00Z'), '2026-11-25T07:30:00Z')
     assert not blocks and st['coverage']['lc6']['prizepicks']['prior_excluded'] == {'unverified_sides': 1}
     assert st['sides']['read'] == 0                                  # an unverified result is recorded once, not retried
@@ -166,5 +166,5 @@ def test_the_saved_admin_report_carries_the_line_categories_and_the_latest_lc6_c
     doc = X.read_report(tmp_path, 'tennis')
     lc = doc['line_category']
     assert lc['by_platform'] == {'prizepicks': {X.TWO_SIDED: 4, X.UNVERIFIED: 1}}        # 3 established + tonight's line
-    assert lc['unverified_reasons'] == {'prizepicks': {'revision_not_found': 1}}
+    assert lc['unverified_reasons'] == {'prizepicks': {'not_in_hot_quote_history': 1}}
     assert doc['coverage']['lc6']['prizepicks']['prior_excluded'] == {'unverified_sides': 3}

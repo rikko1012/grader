@@ -267,7 +267,8 @@ def establish_sides(con, directory, now, limit=SIDES_PER_PASS, deadline=None):
     quote revision in <directory>/quotes.db (read-only; the revision the closing row names), appended to closings_sides
     once per closing (newest start first, at most `limit` per pass) with the quotes.db row it was read from (evidence_rid =
     revisions.id, evidence_field = 'payload.sides'); a revision no longer in the hot quote history (moved to the verified
-    archive / never stored) is recorded as unverified with its reason. A TRANSIENT failure (quotes.db missing, locked or
+    archive after expansion_board.QUOTE_COLD_H, or never stored) is recorded as unverified, reason not_in_hot_quote_history
+    (the archive has no bounded by-revision read; a later archive reader can select exactly these rows by that reason). A TRANSIENT failure (quotes.db missing, locked or
     unreadable at this pass) appends nothing, so the closing is read again on a later pass; the deadline stops between
     closings and the batch is appended in one transaction (an exception appends nothing). -> counts."""
     out = {"read": 0, "verified": 0, "unverified": 0, "reasons": {}}
@@ -302,7 +303,7 @@ def establish_sides(con, directory, now, limit=SIDES_PER_PASS, deadline=None):
                     out["transient"] = out.get("transient", 0) + 1
                     continue
                 if r is None:
-                    why = "revision_not_found"
+                    why = "not_in_hot_quote_history"     # archived after QUOTE_COLD_H (no bounded by-revision archive read) or never stored
                 else:
                     erid = r[0]
                     try:
