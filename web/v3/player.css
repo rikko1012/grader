@@ -375,3 +375,10 @@ html[data-ui-v3] #u-hub #hub-detail .v3p-tmh-stats small{display:block;font-size
 html[data-ui-v3] #u-hub #hub-detail .v3p-tmh .sc-src{margin:0}
 @media (max-width:420px){html[data-ui-v3] #u-hub #hub-detail .v3p-tmh-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container v3card (min-width:900px){html[data-ui-v3] #u-hub #hub-detail>.v3p-tmh{padding-left:0;padding-right:0}}
+/* r5 (owner 2026-11-30): the Over / Under / Push cells take the card's own colour tokens (the classic hub's .h-at-* colours never
+   reached the v3 card, so they read as plain near-white); every pair is AA (4.5:1+) on the card surface in dark and light:
+   dark #5BD69A / #F0787A / #A9B2C4, light #0F7A4A / #B42318 / #5D6880 (tokens.css). "Selected-map total" wraps on a phone. */
+html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td.h-at-over{color:var(--sc-pos);font-weight:600}
+html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td.h-at-under{color:var(--sc-neg);font-weight:600}
+html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td.h-at-push{color:var(--sc-near);font-weight:600}
+@media (max-width:599px){html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable thead th.sc-num{white-space:normal}}

@@ -31,8 +31,10 @@
      player, /api/upgrade/player-series (two_map_history.py), made only when the player-maps answer carries tmh (the flag is on), kept
      per player: the card filters the pair and compares the line itself, so a new pick or line needs no request and an older answer can
      never stand for a newer pick (the block is always drawn from the picks and the record on screen at paint time). A Maps 1-2 line
-     counts only series where the pair was maps 1 and 2; a Map 1 / Maps 1-3 line gets the totals with no Over / Under. tmQualify
-     mirrors two_map_history.qualify. Separate from the hub's L10. Display only: never a grade, chance or stake input. */
+     counts only series where the pair was maps 1 and 2; a Map 1 / Maps 1-3 line gets the totals with no Over / Under. r5 (owner
+     2026-11-30): a forfeited map that is not selected never leaves a series out (the server names it from the veto: "ff"); a forfeited
+     or stat-less selected map does, and the card lists the left-out series by reason (left_out). The column reads "Selected-map
+     total". tmQualify mirrors two_map_history.qualify. Separate from the hub's L10. Display only: never a grade, chance or stake input. */
 (function () {
   'use strict';
   if (!window.ScoutV3) return;
@@ -692,23 +694,45 @@
   }
   var isInt = function (v) { return typeof v === 'number' && isFinite(v) && Math.floor(v) === v; };
   /* two_map_history.qualify, the same rule: both maps played with a verified value for the exact market (missing is never 0), each
-     series once, newest first, at most 10; a Maps 1-2 line needs the pair as maps 1 and 2; only a Maps 1-2 line is compared */
-  function tmQualify(series, a, b, stat, scope, line, cap) {
-    var field = stat === 'hs' ? 'hs' : 'kills', ln = lineNum(line), comparable = scope === '12' && ln != null, rows = [], seen = {};
+     series once, newest first, at most 10; a Maps 1-2 line needs the pair as maps 1 and 2 (a forfeited map 1 or 2 means no Maps 1-2
+     pair); a forfeited map that is not selected never leaves a series out; only a Maps 1-2 line is compared. left_out: over every
+     series of the answer, a series that held both selected maps and does not count, by reason (TM_REASONS, the server's order) */
+  var TM_REASONS = ['selected_map_forfeited', 'selected_map_missing_stats', 'not_bo3', 'cancelled', 'incomplete', 'forfeit_ambiguous'];
+  var own = function (o, k) { return Object.prototype.hasOwnProperty.call(o, k); };
+  function tmQualify(series, a, b, stat, scope, line, cap, excluded) {
+    var field = stat === 'hs' ? 'hs' : 'kills', ln = lineNum(line), comparable = scope === '12' && ln != null, rows = [], seen = {}, left = {};
     cap = cap || 10;
+    var why = function (k) { left[k] = (left[k] || 0) + 1; };
     var list = (series || []).slice().sort(function (x, y) { var dx = String(x.date || ''), dy = String(y.date || ''); return dx < dy ? 1 : dx > dy ? -1 : (y.id || 0) - (x.id || 0); });
-    for (var i = 0; i < list.length && rows.length < cap; i++) {
+    for (var i = 0; i < list.length; i++) {
       var g = list[i];
       if (!g || seen[g.id] || a === b) continue;
-      var ma = (g.maps || []).filter(function (m) { return m && m.key === a; })[0], mb = (g.maps || []).filter(function (m) { return m && m.key === b; })[0];
-      if (!ma || !mb || !isInt(ma[field]) || !isInt(mb[field])) continue;
-      if (scope === '12' && !((ma.n === 1 && mb.n === 2) || (ma.n === 2 && mb.n === 1))) continue;
+      var pos = {};
+      (g.ff || []).forEach(function (f) { if (f && f.key && !own(pos, f.key)) pos[f.key] = {n: f.n, m: null}; });
+      (g.maps || []).forEach(function (m) { if (m && m.key && !own(pos, m.key)) pos[m.key] = {n: m.n, m: m}; });
+      if (!own(pos, a) || !own(pos, b)) continue;
+      if (scope === '12' && !((pos[a].n === 1 && pos[b].n === 2) || (pos[a].n === 2 && pos[b].n === 1))) continue;
       seen[g.id] = 1;
+      var ma = pos[a].m, mb = pos[b].m;
+      if (!ma || !mb) { why('selected_map_forfeited'); continue; }
+      if (!isInt(ma[field]) || !isInt(mb[field])) { why('selected_map_missing_stats'); continue; }
+      if (rows.length >= cap) continue;
       var total = ma[field] + mb[field];
       rows.push({id: g.id, date: g.date, opp: g.opp, result: g.result, won: g.won, lost: g.lost, a: ma[field], an: ma.n, b: mb[field], bn: mb.n, total: total,
         at: comparable ? (total > ln ? 'Over' : total < ln ? 'Under' : 'Push') : null});
     }
-    var n = rows.length, out = {n: n, rows: rows, comparable: comparable, avg: null, median: null, over: null, under: null, push: null, hit_rate: null};
+    (excluded || []).forEach(function (x) {
+      if (!x || a === b || seen[x.id]) return;
+      var p = {};
+      (x.maps || []).forEach(function (m) { if (m && m.key && !own(p, m.key)) p[m.key] = m.n; });
+      if (!own(p, a) || !own(p, b)) return;
+      if (scope === '12' && !((p[a] === 1 && p[b] === 2) || (p[a] === 2 && p[b] === 1))) return;
+      seen[x.id] = 1;
+      why(x.why || 'incomplete');
+    });
+    var lo = {};
+    TM_REASONS.forEach(function (k) { if (left[k]) lo[k] = left[k]; });
+    var n = rows.length, out = {n: n, rows: rows, comparable: comparable, avg: null, median: null, over: null, under: null, push: null, hit_rate: null, left_out: lo};
     if (n) {
       var tot = rows.map(function (x) { return x.total; }).sort(function (x, y) { return x - y; }), sum = tot.reduce(function (x, y) { return x + y; }, 0);
       out.avg = fracText(sum, n, 1).text;
@@ -720,6 +744,19 @@
     }
     return out;
   }
+  /* the left-out reasons in member words (definite: each one is a fact of HLTV's record) */
+  var TM_WHY = {
+    selected_map_forfeited: function () { return 'a selected map was forfeited'; },
+    selected_map_missing_stats: function (w) { return 'a selected map has no verified HLTV ' + w; },
+    not_bo3: function () { return 'not a BO3'; },
+    cancelled: function () { return 'the series was not completed'; },
+    incomplete: function () { return 'a played map is missing from HLTV’s map list'; },
+    forfeit_ambiguous: function () { return 'HLTV’s veto does not name the forfeited map'; }
+  };
+  function tmLeftOut(lo, w) {
+    var parts = TM_REASONS.filter(function (k) { return lo && lo[k]; }).map(function (k) { return lo[k] + ' series — ' + TM_WHY[k](w); });
+    return parts.length ? 'Left out of the last 12 months: ' + parts.join(' · ') + '.' : '';
+  }
   function tmState(e, title) {
     var head = '<div class="v3p-maps-head"><h4>' + esc(title) + '</h4></div>';
     if (!e || e.state === 'loading') return head + '<div class="sc-skel v3p-hm-state" role="status" aria-busy="true" data-v3p-tm="loading"><span class="sc-sr">Loading</span>'
@@ -728,9 +765,9 @@
       + '<button type="button" class="sc-btn" data-v3p="tm-retry">Try again</button></div>';
   }
   var TM_SCOPE = {
-    '12': function (a, b) { return 'Maps 1-2 line: a series counts when ' + a + ' and ' + b + ' were maps 1 and 2 (either order).'; },
-    '1': function () { return 'Map 1 line: a two-map total is not compared with a one-map line, so no Over / Under is shown.'; },
-    '123': function () { return 'Maps 1-3 line: a two-map total is not compared with a three-map line, so no Over / Under is shown.'; }
+    '12': function (a, b) { return 'Maps 1-2 line: a series counts when ' + a + ' and ' + b + ' were maps 1 and 2 (either order). A forfeited map 3 never leaves a series out; a forfeited map 1 or 2 always does.'; },
+    '1': function () { return 'Map 1 line: the selected-map total is never compared with a one-map line, so no Over / Under and no hit rate.'; },
+    '123': function () { return 'Maps 1-3 line: the selected-map total is never compared with a three-map line, so no Over / Under and no hit rate.'; }
   };
   function tmhHtml(r, doc, k) {
     if (!r || r.sport !== 'cs2' || !doc) return '';
@@ -744,7 +781,7 @@
     var u = tmUrl(r), e = u ? tmStart(u, tmKey(r)) : null;
     if (!e || (e.state !== 'ok' && e.state !== 'none')) return '<div class="sc-surface v3p-tmh-in" data-v3p-tm-pair="' + esc(sel[0] + '+' + sel[1]) + '">' + tmState(e, 'BO3s containing ' + pair) + '</div>';
     var isHs = isHsProp(r), stat = isHs ? 'hs' : 'kills', word = isHs ? 'Headshots' : 'Kills', scope = scopeOf(r), line = lineNum(r.offer.line);
-    var q = tmQualify(e.state === 'ok' ? e.doc.series : [], sel[0], sel[1], stat, scope, line, 10);
+    var q = tmQualify(e.state === 'ok' ? e.doc.series : [], sel[0], sel[1], stat, scope, line, 10, e.state === 'ok' ? e.doc.excluded : []);
     var n = q.n;
     var title = n ? 'Last ' + n + (n === 1 ? ' BO3 containing ' : ' BO3s containing ') + pair : 'BO3s containing ' + pair;
     var sub = word + (r.market.period_label ? ' · ' + r.market.period_label + ' line ' : ' · line ') + (line != null ? line : '—');
@@ -753,11 +790,13 @@
     else if (n < 10) notes.push('Only ' + n + ' qualifying series in the last 12 months.');
     var sc = TM_SCOPE[scope];
     notes.push(line == null ? 'No line to compare with.' : sc ? sc(A, B) : 'No line to compare with.');
+    var lo = tmLeftOut(q.left_out, word.toLowerCase());
+    if (lo) notes.push(lo);
     var html = '<div class="v3p-maps-head"><h4 data-v3p-tm-title>' + esc(title) + '</h4><span class="sc-muted">' + esc(sub) + '</span></div>'
-      + notes.map(function (t) { return '<p class="v3p-tmh-note">' + esc(t) + '</p>'; }).join('');
+      + notes.map(function (t) { return '<p class="v3p-tmh-note"' + (t === lo ? ' data-v3p-tm-left' : '') + '>' + esc(t) + '</p>'; }).join('');
     if (n) {
       var cmp = q.comparable;
-      var th = ['Series', A, B, 'Total'].concat(cmp ? ['At ' + line] : []).map(function (h, i) { return '<th scope="col"' + (i ? ' class="sc-num"' : '') + '>' + esc(h) + '</th>'; }).join('');
+      var th = ['Series', A, B, 'Selected-map total'].concat(cmp ? ['At ' + line] : []).map(function (h, i) { return '<th scope="col"' + (i ? ' class="sc-num"' : '') + '>' + esc(h) + '</th>'; }).join('');
       var rows = q.rows.map(function (x) {
         var res = (x.result === 'W' ? 'W ' : x.result === 'L' ? 'L ' : '') + (isInt(x.won) && isInt(x.lost) ? x.won + '–' + x.lost : '');
         var cell = function (v, mn) { return '<td class="sc-num">' + esc(v) + '<small>Map ' + esc(mn) + '</small></td>'; };
@@ -767,7 +806,7 @@
       }).join('');
       html += '<div class="v3p-tablewrap"><table class="v3p-h2htable v3p-tmhtable"><thead><tr>' + th + '</tr></thead><tbody>' + rows + '</tbody></table></div>';
       var cellS = function (label, v, small) { return '<div><span>' + esc(label) + '</span><b class="sc-num">' + esc(v) + '</b>' + (small ? '<small>' + esc(small) + '</small>' : '') + '</div>'; };
-      var stats = [cellS('Average', q.avg, n + ' series'), cellS('Median', q.median, '')];
+      var stats = [cellS('Average', q.avg, 'Selected-map total · ' + n + ' series'), cellS('Median', q.median, 'Selected-map total')];
       if (cmp) {
         stats.push(cellS('Hit rate', q.hit_rate != null ? q.hit_rate + '%' : '—', 'Over ' + q.over + ' of ' + (q.over + q.under)));
         stats.push(cellS('Pushes', String(q.push), q.push ? 'counted apart' : ''));
@@ -775,7 +814,7 @@
       html += '<div class="v3p-pooled-stats v3p-tmh-stats" data-v3p-tm-stats data-n="' + stats.length + '">' + stats.join('') + '</div>';
     }
     html += '<p class="sc-src">' + esc('HLTV, completed BO3s of the last 12 months, newest first, each series once. ' + word + ' on ' + A + ' and ' + B
-      + ' only, never the third map; a series counts when both maps have verified HLTV ' + word.toLowerCase() + ' (a missing value is never read as 0).' + (q.comparable ? ' Hit rate: Overs out of Overs and Unders.' : '')) + '</p>'
+      + ' only, never the third map; the selected-map total is ' + A + ' plus ' + B + '. A series counts when both maps were played with verified HLTV ' + word.toLowerCase() + ' (a missing value is never read as 0); a forfeited map that is not selected never leaves a series out.' + (q.comparable ? ' Hit rate: Overs out of Overs and Unders.' : '')) + '</p>'
       + '<p class="sc-src" data-v3p-tm-why>' + esc('Selected-map history against today’s line — not closing-line performance and not a forecast. Informational only — not used in the grade.') + '</p>';
     return '<div class="sc-surface v3p-tmh-in" aria-live="polite" data-v3p-tm-pair="' + esc(sel[0] + '+' + sel[1]) + '">' + html + '</div>';
   }
@@ -1155,5 +1194,5 @@
   V.player = {fracText: fracText, pooled: function (sel) {
     var cur = current(); if (!cur || !cur.doc) return null;
     var pool = mapPool(cur.doc.record, cur.doc); return pool.state === 'ok' ? pooled(cur.doc.record, pool, sel) : null;
-  }, sumTotals: sumTotals, rates: R, mapKey: mapKey, tmQualify: tmQualify};
+  }, sumTotals: sumTotals, rates: R, mapKey: mapKey, tmQualify: tmQualify, tmLeftOut: tmLeftOut};
 })();

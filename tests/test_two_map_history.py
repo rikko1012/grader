@@ -39,9 +39,10 @@ def fresh(monkeypatch):
     monkeypatch.setattr(T, "LOADER", None)
 
 
-def row(mid, day, n, name, k, hs=None, d=15, own=13, opp=8, opp_name="Opp", won=2, lost=1, fmt="bo3", ff=0, nums=(1, 2, 3)):
-    """One SQL row: (matchid, date, number, map, k, d, hs, own, opp, opponent, won, lost, format, forfeited_maps, numbers)."""
-    return (mid, day, n, name, k, d, hs, own, opp, opp_name, won, lost, fmt, ff, list(nums) if nums is not None else None)
+def row(mid, day, n, name, k, hs=None, d=15, own=13, opp=8, opp_name="Opp", won=2, lost=1, fmt="bo3", ff=0, nums=(1, 2, 3), veto=None):
+    """One SQL row: (matchid, date, number, map, k, d, hs, own, opp, opponent, won, lost, format, forfeited_maps, numbers, veto)."""
+    return (mid, day, n, name, k, d, hs, own, opp, opp_name, won, lost, fmt, ff, list(nums) if nums is not None else None,
+            list(veto) if veto is not None else None)
 
 
 def bo3(mid, days_ago, maps, **kw):
@@ -131,15 +132,17 @@ def test_headshots_need_a_real_headshot_row_on_both_maps():
 @pytest.mark.parametrize("kw,ok,why", [
     ({"fmt": "bo3"}, True, None),
     ({"fmt": None}, True, None),                                   # the backfill's NULL format: a 2-1 with maps 1..3 is a BO3
-    ({"fmt": "nuke", "won": 13, "lost": 7, "nums": (1,)}, False, "format"),   # BO1 (a map code)
-    ({"fmt": "bo5", "won": 3, "lost": 0}, False, "format"),
-    ({"fmt": "bo2", "won": 1, "lost": 1, "nums": (1, 2)}, False, "format"),
-    ({"fmt": None, "won": 3, "lost": 1, "nums": (1, 2, 3, 4)}, False, "incomplete"),   # a NULL-format BO5 result
-    ({"fmt": None, "won": 1, "lost": 1, "nums": (1, 2)}, False, "incomplete"),
-    ({"won": 0, "lost": 0, "nums": ()}, False, "incomplete"),       # cancelled
-    ({"won": None, "lost": None}, False, "incomplete"),
-    ({"ff": 1, "nums": (1, 2)}, False, "forfeit"),                 # a default map
-    ({"ff": None}, False, "forfeit"),                              # forfeit count unknown
+    ({"fmt": "nuke", "won": 13, "lost": 7, "nums": (1,)}, False, "not_bo3"),   # BO1 (a map code)
+    ({"fmt": "bo5", "won": 3, "lost": 0}, False, "not_bo3"),
+    ({"fmt": "bo2", "won": 1, "lost": 1, "nums": (1, 2)}, False, "not_bo3"),
+    ({"fmt": None, "won": 3, "lost": 1, "nums": (1, 2, 3, 4)}, False, "cancelled"),   # a NULL-format BO5 result
+    ({"fmt": None, "won": 1, "lost": 1, "nums": (1, 2)}, False, "cancelled"),
+    ({"won": 0, "lost": 0, "nums": ()}, False, "cancelled"),        # cancelled
+    ({"won": None, "lost": None}, False, "cancelled"),
+    ({"ff": 1, "nums": (1, 2)}, False, "forfeit_ambiguous"),       # a default map with no veto to name it
+    ({"ff": 1, "nums": (1, 2), "veto": ("Mirage", "Nuke", "Inferno")}, False, "forfeit_ambiguous"),   # the player has a row on "map 3"
+    ({"ff": 2, "nums": (1, 2)}, False, "forfeit_ambiguous"),       # the gap holds 1 number, HLTV counts 2 forfeits
+    ({"ff": None}, False, "incomplete"),                           # forfeit count unknown
     ({"nums": (1, 3)}, False, "incomplete"),                       # a gap in the map numbers
     ({"nums": (1, 2)}, False, "incomplete"),                       # 2-1 with two maps stored
 ])
@@ -228,24 +231,45 @@ def test_build_keeps_12_months_only():
 
 
 # ---------------------------------------------------------------- a real HLTV extract
+def _key(name):
+    return "".join(c for c in str(name or "").lower() if c.isalnum())
+
+
 def _independent(rows, a, b, scope, line):
-    """The rule re-counted straight from the raw rows (no module code): completed BO3 (format bo3 or NULL, 2-0 / 2-1, no forfeit,
-    maps exactly 1..n), both maps played with kills, deaths and both round scores; Maps 1-2: the pair is maps 1 and 2."""
+    """The rule re-counted straight from the raw rows (no module code): completed BO3 (format bo3 or NULL, 2-0 / 2-1); the
+    forfeited numbers = 1..(won + lost) minus the match_maps numbers, exactly forfeited_maps of them, and with a forfeit the veto
+    (picked + leftover, 3 distinct maps) must hold every played map at its own number; a player row with no number must be a
+    forfeited map; both selected maps played with kills, deaths and both round scores; Maps 1-2: the pair is maps 1 and 2."""
     by = {}
     for r in rows:
         by.setdefault(r[0], []).append(r)
     out = []
     for mid, rs in by.items():
         f = rs[0]
-        if f[12] not in (None, "bo3") or f[10] is None or f[11] is None or max(f[10], f[11]) != 2 or min(f[10], f[11]) > 1 or f[13] != 0:
+        if f[12] not in (None, "bo3") or f[10] is None or f[11] is None or max(f[10], f[11]) != 2 or min(f[10], f[11]) > 1 or f[13] is None:
             continue
-        if sorted(f[14] or []) != list(range(1, f[10] + f[11] + 1)):
+        total = f[10] + f[11]
+        nums = list(f[14] or [])
+        if len(set(nums)) != len(nums) or any(n < 1 or n > total for n in nums):
+            continue
+        gap = sorted(set(range(1, total + 1)) - set(nums))
+        if len(gap) != f[13]:
+            continue
+        played = {(r[2], _key(r[3])) for r in rs if r[2] is not None}
+        if len({n for n, _ in played}) != len(played) or len({k for _, k in played}) != len(played) or any(n not in nums for n, _ in played):
+            continue
+        ffk = set()
+        if gap:
+            v = [_key(x) for x in (f[15] if len(f) > 15 and f[15] else [])]
+            if len(v) != 3 or len(set(v)) != 3 or any(n > 3 or v[n - 1] != k for n, k in played):
+                continue
+            ffk = {v[n - 1] for n in gap}
+        if any(r[2] is None and _key(r[3]) not in ffk for r in rs):
             continue
         got = {}
         for r in rs:
-            key = "".join(c for c in r[3].lower() if c.isalnum())
             if r[2] is not None and r[4] is not None and r[5] is not None and r[7] is not None and r[8] is not None:
-                got[key] = (r[2], r[4])
+                got[_key(r[3])] = (r[2], r[4])
         if a in got and b in got and (scope != "12" or {got[a][0], got[b][0]} == {1, 2}):
             out.append((f[1], mid, got[a][1] + got[b][1]))
     out.sort(reverse=True)
@@ -272,7 +296,10 @@ def test_real_extract_matches_an_independent_count(a, b, scope):
 def test_real_extract_left_out_counts():
     rows = [tuple(r) for r in REAL["rows"]]
     doc = T.build(rows, date.fromisoformat(REAL["today"]), REAL["hltv_id"])
-    assert len(doc["series"]) == 79 and doc["left_out"] == {"forfeit": 1, "format": 1}
+    assert len(doc["series"]) == 80 and doc["left_out"] == {"not_bo3": 1}        # r5: the 2026-04-09 series (map 1 forfeited) counts
+    ff = [s for s in doc["series"] if s.get("ff")]
+    assert [(s["id"], s["ff"], [(m["n"], m["key"]) for m in s["maps"]], s["won"], s["lost"]) for s in ff] ==         [(2393147, [{"n": 1, "key": "overpass"}], [(2, "ancient")], 2, 0)]
+    assert [(e["id"], e["why"]) for e in doc["excluded"]] == [(2387558, "not_bo3")]
     assert len({s["id"] for s in doc["series"]}) == len(doc["series"])
     assert all([m["n"] for m in s["maps"]] == sorted(m["n"] for m in s["maps"]) for s in doc["series"])
 
@@ -293,6 +320,8 @@ class Cur:
         self.params.append(params)
         if self.fail_source and "mo.source" in sql:
             raise RuntimeError('column mo.source does not exist')
+        if getattr(self, "fail_veto", False) and "map_vetoes" in sql:
+            raise RuntimeError('relation "map_vetoes" does not exist')
 
     def fetchall(self):
         return self.rows
@@ -323,7 +352,7 @@ def test_read_uses_the_exact_hltv_id_hltv_rows_only_and_is_bounded(monkeypatch):
     assert cur.params[0] == {"ids": [284], "since": "2025-11-30", "lim": T.MAX_ROWS}
     sql = cur.sql[0]
     for part in ("mo.source = 'hltv'", "LIMIT %(lim)s", "ps.sideid = 0", "ps.playerid = ANY(%(ids)s)", "sq.format", "mo.forfeited_maps",
-                 "mm.number", "map_headshots", "mapid = 0"):
+                 "mm.number", "map_headshots", "mapid = 0", "map_vetoes v", "v.action IN ('picked', 'leftover')", "ORDER BY v.step"):
         assert part in sql, part
     assert "lower(" not in sql and "LIKE" not in sql.upper()
 
@@ -360,7 +389,7 @@ def test_700_concurrent_callers_make_one_read():
         threading.Timer(0.5, gate.set).start()
         out = [f.result(timeout=60) for f in futs]
     assert len(calls) == 1, len(calls)
-    assert all(o["state"] == "ok" and len(o["series"]) == 79 for o in out)
+    assert all(o["state"] == "ok" and len(o["series"]) == 80 for o in out)
 
 
 def test_own_cache_key_separate_from_the_map_totals():
@@ -422,3 +451,202 @@ def test_never_a_grade_input():
         if p.exists():
             assert "two_map_history" not in p.read_text(encoding="utf-8", errors="ignore"), f
     assert not re.search(r"two_map_history", (root / "picklog.py").read_text(encoding="utf-8", errors="ignore"))
+
+
+# ---------------------------------------------------------------- r5 (owner 2026-11-30): forfeits, per-pair reasons
+FF = Path(__file__).parent / "fixtures" / "tmh_forfeits_extract.json"
+V3 = ("Mirage", "Nuke", "Inferno")                                     # veto order: pick 1 = map 1, pick 2 = map 2, leftover = map 3
+
+
+def ff_series(mid, days_ago, played, ff_n, veto=V3, won=2, lost=1, **kw):
+    """A BO3 with forfeited map numbers ff_n: played = [(number, name, kills, hs)], numbers = the played ones."""
+    day = (TODAY - timedelta(days=days_ago)).isoformat()
+    nums = tuple(n for n, *_ in played)
+    return [row(mid, day, n, m, k, hs, won=won, lost=lost, ff=len(ff_n), nums=nums, veto=veto, **kw) for n, m, k, hs in played]
+
+
+def test_map_3_forfeited_maps_1_and_2_count_for_a_maps_1_2_line():
+    rows = ff_series(1, 3, [(1, "Mirage", 20, 9), (2, "Nuke", 18, 8)], [3])
+    s = series(rows)
+    assert s[0]["ff"] == [{"n": 3, "key": "inferno"}] and [m["n"] for m in s[0]["maps"]] == [1, 2]
+    assert (s[0]["won"], s[0]["lost"], s[0]["result"]) == (2, 1, "W")              # the result stays the series score
+    q = T.qualify(s, "mirage", "nuke", "kills", "12", 37.5)
+    assert q["n"] == 1 and q["rows"][0]["total"] == 38 and q["rows"][0]["at"] == "Over" and q["left_out"] == {}
+    # the forfeited map selected: left out with the reason, never a value (Maps 1-2: maps 1 + 3 are not maps 1 and 2)
+    for scope in ("12", "123", "1"):
+        x = T.qualify(s, "mirage", "inferno", "kills", scope, 30.5)
+        assert x["n"] == 0 and x["left_out"] == ({} if scope == "12" else {"selected_map_forfeited": 1}), scope
+    x = T.qualify(s, "nuke", "inferno", "kills", "123", 30.5)
+    assert x["n"] == 0 and x["left_out"] == {"selected_map_forfeited": 1}
+
+
+def test_a_forfeited_map_1_means_no_maps_1_2_pair():
+    """rule: for a Maps 1-2 line the pair must be maps 1 and 2; a forfeited map 1 (or 2) was not played, so the series has no
+    Maps 1-2 pair: the forfeited map selected -> 'selected_map_forfeited'; maps 2 + 3 -> not maps 1 and 2 (no reason)"""
+    rows = ff_series(1, 3, [(2, "Nuke", 18, 8), (3, "Inferno", 21, 9)], [1])
+    s = series(rows)
+    assert s[0]["ff"] == [{"n": 1, "key": "mirage"}]
+    q = T.qualify(s, "mirage", "nuke", "kills", "12", 37.5)
+    assert q["n"] == 0 and q["left_out"] == {"selected_map_forfeited": 1}
+    q = T.qualify(s, "nuke", "inferno", "kills", "12", 37.5)
+    assert q["n"] == 0 and q["left_out"] == {}
+    q = T.qualify(s, "nuke", "inferno", "kills", "123", 37.5)                       # no-Over/Under scopes: maps 2 + 3 count
+    assert q["n"] == 1 and q["rows"][0]["total"] == 39 and q["rows"][0]["at"] is None and not q["comparable"]
+
+
+def test_map_2_forfeited_maps_1_and_3_count_only_without_over_under():
+    s = series(ff_series(1, 3, [(1, "Mirage", 20, 9), (3, "Inferno", 15, 5)], [2]))
+    assert T.qualify(s, "mirage", "inferno", "kills", "12", 30.5)["n"] == 0
+    assert T.qualify(s, "mirage", "nuke", "kills", "12", 30.5)["left_out"] == {"selected_map_forfeited": 1}
+    for scope in ("1", "123"):
+        q = T.qualify(s, "mirage", "inferno", "kills", scope, 30.5)
+        assert q["n"] == 1 and q["rows"][0]["total"] == 35 and q["over"] is None and q["hit_rate"] is None
+
+
+def test_two_forfeits_never_yield_a_pair():
+    s = series(ff_series(1, 3, [(1, "Mirage", 20, 9)], [2, 3]))
+    assert s[0]["ff"] == [{"n": 2, "key": "nuke"}, {"n": 3, "key": "inferno"}]
+    for a, b in (("mirage", "nuke"), ("nuke", "inferno"), ("mirage", "inferno")):
+        for scope in ("1", "12", "123"):
+            assert T.qualify(s, a, b, "kills", scope, 30.5)["n"] == 0, (a, b, scope)
+    assert T.qualify(s, "nuke", "inferno", "kills", "123", 30.5)["left_out"] == {"selected_map_forfeited": 1}
+
+
+def test_a_2_0_with_map_1_forfeited_keeps_the_series_score():
+    s = series(ff_series(1, 3, [(2, "Nuke", 18, 8)], [1], won=2, lost=0))
+    assert (s[0]["won"], s[0]["lost"], s[0]["result"], s[0]["ff"]) == (2, 0, "W", [{"n": 1, "key": "mirage"}])
+
+
+def test_a_player_row_on_the_forfeited_map_is_never_a_played_map():
+    """HLTV lists player stats for a map it records as forfeited (extract match 2389824): no match_maps row, the veto names it"""
+    rows = ff_series(1, 3, [(1, "Mirage", 20, 9), (2, "Nuke", 18, 8)], [3])
+    rows.append(row(1, rows[0][1], None, "Inferno", 16, 6, ff=1, nums=(1, 2), veto=V3, own=None, opp=None))
+    s = series(rows)
+    assert [m["key"] for m in s[0]["maps"]] == ["mirage", "nuke"] and s[0]["ff"] == [{"n": 3, "key": "inferno"}]
+    assert T.qualify(s, "mirage", "nuke", "kills", "12", 37.5)["n"] == 1
+    # a row with no number on a map the veto does NOT name as forfeited: the order is not known -> forfeit_ambiguous
+    bad = ff_series(2, 3, [(1, "Mirage", 20, 9), (2, "Nuke", 18, 8)], [3])
+    bad.append(row(2, bad[0][1], None, "Ancient", 16, 6, ff=1, nums=(1, 2), veto=V3))
+    got, skipped = T.series_of(bad)
+    assert not got and skipped == {"forfeit_ambiguous": 1}
+
+
+@pytest.mark.parametrize("veto", [None, ("Mirage", "Nuke"), ("Nuke", "Mirage", "Inferno"), ("Mirage", "Mirage", "Inferno"),
+                                  ("Mirage", "Nuke", "Inferno", "Ancient")])
+def test_a_forfeit_the_veto_cannot_name_is_ambiguous(veto):
+    rows = ff_series(1, 3, [(1, "Mirage", 20, 9), (2, "Nuke", 18, 8)], [3], veto=veto)
+    ex = []
+    got, skipped = T.series_of(rows, excluded=ex)
+    assert not got and skipped == {"forfeit_ambiguous": 1}
+    assert ex == [{"id": 1, "date": rows[0][1], "why": "forfeit_ambiguous", "maps": [{"n": 1, "key": "mirage"}, {"n": 2, "key": "nuke"}]}]
+    # both selected maps were played in it: the pair lists it as left out; a pair not in it does not
+    assert T.qualify(got, "mirage", "nuke", "kills", "12", 37.5, excluded=ex)["left_out"] == {"forfeit_ambiguous": 1}
+    assert T.qualify(got, "mirage", "ancient", "kills", "123", 37.5, excluded=ex)["left_out"] == {}
+
+
+def test_missing_stats_on_a_selected_map_is_its_own_reason():
+    rows = bo3(1, 3, [("Mirage", None, None), ("Nuke", 18, 8)]) + bo3(2, 4, [("Mirage", 20, 9), ("Nuke", 18, 8)])
+    q = T.qualify(series(rows), "mirage", "nuke", "kills", "12", 37.5)
+    assert q["n"] == 1 and q["left_out"] == {"selected_map_missing_stats": 1}
+    hs = T.qualify(series(bo3(3, 3, [("Mirage", 14, 0), ("Nuke", 18, 8)])), "mirage", "nuke", "hs", "12", 10.5)
+    assert hs["n"] == 0 and hs["left_out"] == {"selected_map_missing_stats": 1}
+
+
+def test_left_out_counts_every_series_not_only_the_newest_ten():
+    rows = [r for i in range(12) for r in bo3(100 + i, 10 + i, [("Mirage", 20, 9), ("Nuke", 18, 8)])]
+    rows += bo3(1, 300, [("Mirage", None, None), ("Nuke", 18, 8)])
+    rows += bo3(2, 301, [("Mirage", 20, 9), ("Nuke", 18, 8)], fmt="bo5", won=3, lost=0)
+    doc = T.build(rows, TODAY, 7)
+    q = T.qualify(doc["series"], "mirage", "nuke", "kills", "12", 37.5, excluded=doc["excluded"])
+    assert q["n"] == 10 and q["left_out"] == {"selected_map_missing_stats": 1, "not_bo3": 1}
+    assert list(q["left_out"]) == [r for r in T.REASONS if r in q["left_out"]]   # fixed order (the card's order)
+
+
+def test_series_level_reasons_count_for_a_pair_only_when_both_maps_were_played():
+    rows = bo3(1, 3, [("Mirage", 20, 9), ("Nuke", 18, 8), ("Inferno", 15, 5)], won=1, lost=1)      # not finished
+    rows += bo3(2, 4, [("Mirage", 20, 9)], fmt="mrg", won=13, lost=7, nums=(1,))                     # a BO1
+    doc = T.build(rows, TODAY, 7)
+    assert doc["left_out"] == {"cancelled": 1, "not_bo3": 1} and not doc["series"]
+    ex = doc["excluded"]
+    assert T.qualify([], "mirage", "nuke", "kills", "12", 37.5, excluded=ex)["left_out"] == {"cancelled": 1}
+    assert T.qualify([], "mirage", "inferno", "kills", "12", 37.5, excluded=ex)["left_out"] == {}   # maps 1 + 3: not maps 1-2
+    assert T.qualify([], "mirage", "inferno", "kills", "123", 37.5, excluded=ex)["left_out"] == {"cancelled": 1}
+    assert T.qualify([], "mirage", "ancient", "kills", "123", 37.5, excluded=ex)["left_out"] == {}
+
+
+@pytest.mark.parametrize("scope", ["1", "123", "map1", "maps13", None, "", "maps45"])
+def test_only_a_maps_1_2_line_is_ever_compared(scope):
+    """period matching: a selected-map total never gets Over / Under / Push or a hit rate against a Map 1, Maps 1-3 or unknown line"""
+    rows = ff_series(1, 3, [(1, "Mirage", 20, 9), (2, "Nuke", 18, 8)], [3]) + bo3(2, 4, [("Mirage", 25, 9), ("Nuke", 22, 8), ("Inferno", 9, 2)])
+    for line in (37.5, 38, 0.5, 100):
+        q = T.qualify(series(rows), "mirage", "nuke", "kills", scope, line)
+        assert q["n"] == 2 and not q["comparable"]
+        assert all(r["at"] is None for r in q["rows"])
+        assert (q["over"], q["under"], q["push"], q["hit_rate"]) == (None, None, None, None)
+
+
+def _independent_all(rows, a, b, scope):
+    """_independent per series (no cap): every qualifying (date, id, total), newest first"""
+    by, keep = {}, []
+    for r in rows:
+        by.setdefault(r[0], []).append(r)
+    for rs in by.values():
+        keep += _independent(rs, a, b, scope, None)
+    return sorted(keep, reverse=True)
+
+
+def test_the_extract_forfeits_are_identified_unambiguously():
+    """every BO3-shaped forfeited series of the 2026-11-05 HLTV extract (282; one player's rows each): the gap holds exactly
+    forfeited_maps numbers in all 282; the veto names the forfeited maps in 280; the 2 left are 'forfeit_ambiguous' (7-step
+    all-picked vetoes); match 2389824 (player stats on the forfeited map 3) is kept with maps 1 and 2"""
+    import collections
+    d = json.loads(FF.read_text())
+    rows = [tuple(r) for r in d["rows"]]
+    by = collections.defaultdict(list)
+    for r in rows:
+        by[r[0]].append(r)
+    assert len(by) == d["series"] == 282
+    for mid, rs in by.items():
+        f = rs[0]
+        gap = set(range(1, f[10] + f[11] + 1)) - set(f[14] or [])
+        assert len(gap) == f[13], mid                                          # the gap rule: unambiguous numbers in all 282
+    ex = []
+    got, skipped = T.series_of(rows, excluded=ex)
+    assert len(got) == 280 and skipped == {"forfeit_ambiguous": 2}
+    assert sorted(e["id"] for e in ex) == [2389173, 2390481]
+    assert collections.Counter(tuple(f["n"] for f in s["ff"]) for s in got) == {(1,): 137, (2,): 84, (3,): 50, (2, 3): 5, (1, 2): 3, (1, 3): 1}
+    for s in got:
+        assert not {m["n"] for m in s["maps"]} & {f["n"] for f in s["ff"]}
+        assert not {m["key"] for m in s["maps"]} & {f["key"] for f in s["ff"]}
+    m = [s for s in got if s["id"] == 2389824][0]
+    assert [(x["n"], x["key"]) for x in m["maps"]] == [(1, "mirage"), (2, "inferno")] and m["ff"] == [{"n": 3, "key": "dust2"}]
+    keys = sorted({x["key"] for s in got for x in s["maps"]})
+    n_pairs = 0
+    for a in keys:
+        for b in keys:
+            if a == b:
+                continue
+            for scope in ("12", "123"):
+                q = T.qualify(got, a, b, "kills", scope, 30.5, cap=1000)
+                want = _independent_all(rows, a, b, scope)
+                assert [(r["date"], r["id"], r["total"]) for r in q["rows"]] == want, (a, b, scope)
+                n_pairs += bool(want)
+    assert n_pairs > 20
+
+
+def test_read_on_a_database_without_the_veto_table(monkeypatch):
+    cur = Cur(REAL["rows"])
+    cur.fail_veto = True
+    monkeypatch.setattr(hltv, "_connect", lambda: Con(cur))
+    monkeypatch.setattr(hltv, "_player_ids", lambda c, nick, team: [7])
+    pid, rows = T._load("x", "y", "2025-11-30")
+    assert pid == 7 and rows and "map_vetoes" not in cur.sql[-1] and "mo.source = 'hltv'" in cur.sql[-1] and len(cur.sql) == 2
+    cur2 = Cur(REAL["rows"], fail_source=True)
+    cur2.fail_veto = True
+    monkeypatch.setattr(hltv, "_connect", lambda: Con(cur2))
+    T._load("x", "y", "2025-11-30")
+    assert "map_vetoes" not in cur2.sql[-1] and "mo.source" not in cur2.sql[-1]
+
+
+def test_v1_answers_are_never_served():
+    assert T._key("JACKZ", "OG")[0] == "htmh2" and T.build([], TODAY, 1)["v"] == 2

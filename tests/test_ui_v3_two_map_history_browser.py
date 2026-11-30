@@ -9,6 +9,7 @@ fixture data only (no network, no production data). SCOUT_UI_V3=1 + SCOUT_TWO_MA
 - a Map 1 line shows totals with no Over / Under; a whole line shows pushes; small samples say the count; 0 says 0;
 - the copy is exact, has no hedge word (card_grade_inputs.HEDGE) and no gendered word; no sideways scroll at 375 px;
 - flag off: no block and no player-series request."""
+import json
 import os
 import re
 from datetime import date, timedelta
@@ -32,7 +33,8 @@ GENDER = re.compile(r"\b(he|his|him|she|her|hers)\b", re.I)
 
 def series_rows(nick, today=None):
     """HLTV-shaped rows (two_map_history._SQL) for one player: 60 BO3s rotating the pool, 2-0 every third series, plus the cases that
-    must not count (missing kills, a duplicate row, a BO5, a forfeit, a BO1)."""
+    must not count (missing kills, a duplicate row, a BO5, a BO1) and a BO3 with map 2 forfeited (maps 1 + 3 count without a
+    Maps 1-2 line; a pair with the forfeited map is left out by reason)."""
     today = today or date.today()
     tag = "O" if nick == "orlo" else "T"
     out = []
@@ -50,12 +52,15 @@ def series_rows(nick, today=None):
             won, lost, maps = 13, 9, maps[:1]
         ff = 1 if i == 11 else 0
         nums = list(range(1, len(maps) + 1)) if i != 11 else [1, 3]
+        veto = list(maps) if i == 11 else None                         # r5: map 2 forfeited, the veto names it
         for n, m in enumerate(maps, 1):
-            k = 12 + (i * 7 + n * 5) % 14 if not (i == 4 and n == 1) else None
+            if i == 11 and n == 2:
+                continue
+            k = 12 + (i * 5 + n * 3) % 14 if not (i == 4 and n == 1) else None
             if nick == "mika7":
                 k = 18 if k is not None else None                     # every total 36 = a push at the whole line 36.0
             hs = None if k is None else (k * 4) // 10
-            r = (900000 + i, day, nums[n - 1] if n - 1 < len(nums) else n, m, k, 15, hs, 13, 9, f"{tag}eam {i}", won, lost, fmt, ff, nums)
+            r = (900000 + i, day, n, m, k, 15, hs, 13, 9, f"{tag}eam {i}", won, lost, fmt, ff, nums, veto)
             out.append(r)
             if i == 7:
                 out.append(r)                                          # a duplicate database row
@@ -68,7 +73,17 @@ def loader(nick, team, since):
 
 def want(nick, a, b, stat="kills", scope="12", line=38.5):
     doc = T.build(series_rows(nick), date.today(), 4242)
-    return T.qualify(doc["series"], a, b, stat, scope, line)
+    return T.qualify(doc["series"], a, b, stat, scope, line, excluded=doc["excluded"])
+
+
+WHY_TEXT = {"selected_map_forfeited": "a selected map was forfeited", "not_bo3": "not a BO3", "cancelled": "the series was not completed",
+            "incomplete": "a played map is missing from HLTV’s map list", "forfeit_ambiguous": "HLTV’s veto does not name the forfeited map"}
+
+
+def left_text(lo, word):
+    parts = [f"{lo[k]} series — " + (f"a selected map has no verified HLTV {word}" if k == "selected_map_missing_stats" else WHY_TEXT[k])
+             for k in T.REASONS if lo.get(k)]
+    return ("Left out of the last 12 months: " + " · ".join(parts) + ".") if parts else None
 
 
 @pytest.fixture
@@ -116,20 +131,23 @@ def check_block(p, nick, a, b, line, period="Maps 1-2", stat="kills", scope="12"
         notes.append("0 qualifying series in the last 12 months.")
     elif n < 10:
         notes.append(f"Only {n} qualifying series in the last 12 months.")
-    notes.append({"12": f"Maps 1-2 line: a series counts when {A} and {B} were maps 1 and 2 (either order).",
-                  "1": "Map 1 line: a two-map total is not compared with a one-map line, so no Over / Under is shown.",
-                  "123": "Maps 1-3 line: a two-map total is not compared with a three-map line, so no Over / Under is shown."}[scope])
+    notes.append({"12": f"Maps 1-2 line: a series counts when {A} and {B} were maps 1 and 2 (either order). A forfeited map 3 never leaves a series out; a forfeited map 1 or 2 always does.",
+                  "1": "Map 1 line: the selected-map total is never compared with a one-map line, so no Over / Under and no hit rate.",
+                  "123": "Maps 1-3 line: the selected-map total is never compared with a three-map line, so no Over / Under and no hit rate."}[scope])
+    lt = left_text(w["left_out"], "headshots" if stat == "hs" else "kills")
+    if lt:
+        notes.append(lt)
     assert got["notes"] == notes, got["notes"]
     assert got["why"] == WHY
     if n:
-        assert got["head"] == ["Series", A, B, "Total"] + ([f"At {float(line):g}"] if w["comparable"] else [])
+        assert got["head"] == ["Series", A, B, "Selected-map total"] + ([f"At {float(line):g}"] if w["comparable"] else [])
         rows = []
         for r in w["rows"]:
             res = f"{r['result']} {r['won']}–{r['lost']}"
             cells = [f"{r['opp']}{day_text(r['date'])} · {res}", f"{r['a']}Map {r['an']}", f"{r['b']}Map {r['bn']}", str(r["total"])]
             rows.append(cells + ([r["at"]] if w["comparable"] else []))
         assert got["rows"] == rows
-        stats = [["Average", w["avg"], f"{n} series"], ["Median", w["median"], ""]]
+        stats = [["Average", w["avg"], f"Selected-map total · {n} series"], ["Median", w["median"], "Selected-map total"]]
         if w["comparable"]:
             stats.append(["Hit rate", (w["hit_rate"] + "%") if w["hit_rate"] is not None else "—", f"Over {w['over']} of {w['over'] + w['under']}"])
             stats.append(["Pushes", str(w["push"]), "counted apart" if w["push"] else ""])
@@ -332,13 +350,18 @@ def test_page_rule_equals_the_server_rule_on_real_and_edge_series(browser, on):
     stats, all three scopes, .5 and whole lines"""
     import itertools
     import json as _json
-    from tests.test_two_map_history import REAL, bo3
+    from tests.test_two_map_history import REAL, TODAY, bo3
     env = on
     real = T.build([tuple(r) for r in REAL["rows"]], date.fromisoformat(REAL["today"]), REAL["hltv_id"])["series"]
     edge = T.series_of(bo3(1, 1, [("Mirage", 20, None), ("Nuke", 18, 8)]) + bo3(2, 2, [("Mirage", 14, 0), ("Nuke", 18, 8), ("Dust 2", 9, 3)])
                        + bo3(3, 3, [("Nuke", 9, 0), ("Mirage", 18, 7)]) + bo3(4, 4, [("Mirage", None, None), ("Nuke", 18, 8)])
                        + bo3(5, 5, [("Mirage", 17, 6), ("Inferno", 9, 2), ("Nuke", 16, 7)]) + bo3(6, 6, [("Nuke", 16, 6), ("Mirage", 17, 7)]))[0]
-    series = real + edge + edge                                     # the edge series twice: counted once
+    ffx = json.loads((Path(__file__).parent / "fixtures" / "tmh_forfeits_extract.json").read_text())
+    ex = []
+    forfeits = T.series_of([tuple(r) for r in ffx["rows"]], excluded=ex)[0]          # r5: 280 forfeited series + 2 ambiguous
+    real_doc = T.build([tuple(r) for r in REAL["rows"]], date.fromisoformat(REAL["today"]), REAL["hltv_id"])
+    excluded = real_doc["excluded"] + ex + T.build(bo3(7, 7, [("Mirage", 20, 9), ("Nuke", 18, 8)], fmt="bo5", won=3, lost=0), TODAY, 1)["excluded"]
+    series = real + edge + edge + forfeits                          # the edge series twice: counted once
     keys = sorted({m["key"] for s in series for m in s["maps"]})
     cases = [(a, b, st, sc, ln) for a, b in itertools.permutations(keys, 2) for st in ("kills", "hs") for sc in ("1", "12", "123")
              for ln in ((33.5, 33, 12.5, 13) if sc == "12" else (33.5,))]
@@ -346,16 +369,77 @@ def test_page_rule_equals_the_server_rule_on_real_and_edge_series(browser, on):
     try:
         open_card(p, "cs2", "vargo")
         p.wait_for_function("window.ScoutV3 && ScoutV3.player && ScoutV3.player.tmQualify")
-        got = p.evaluate("""([series, cases]) => cases.map(([a, b, st, sc, ln]) => ScoutV3.player.tmQualify(series, a, b, st, sc, ln, 10))""",
-                         [series, cases])
+        got = p.evaluate("""([series, cases, ex]) => cases.map(([a, b, st, sc, ln]) => ScoutV3.player.tmQualify(series, a, b, st, sc, ln, 10, ex))""",
+                         [series, cases, excluded])
         assert len(got) == len(cases) > 500
-        n_push = n_hs = n_sc = 0
+        n_push = n_hs = n_sc = n_lo = 0
         for case, g in zip(cases, got):
-            w = T.qualify(series, *case)
+            w = T.qualify(series, *case, excluded=excluded)
             assert _json.loads(_json.dumps(w)) == g, (case, w, g)
             n_push += bool(w["push"])
             n_hs += case[2] == "hs" and w["n"] > 0
             n_sc += case[3] != "12" and w["n"] > 0
-        assert n_push and n_hs and n_sc
+            n_lo += bool(w["left_out"])
+        assert n_push and n_hs and n_sc and n_lo
+        assert any(set(g["left_out"]) & {"selected_map_forfeited"} for g in got) and any("forfeit_ambiguous" in g["left_out"] for g in got)
+    finally:
+        c.close()
+
+
+# ---------------------------------------------------------------- r5: contrast (WCAG AA 4.5:1) of every text in the block
+CONTRAST_JS = """() => {
+  const parse = c => { const m = /rgba?\\(([^)]+)\\)/.exec(c || ''); if (!m) return null; const v = m[1].split(/[ ,\\/]+/).filter(Boolean).map(Number);
+    return [v[0], v[1], v[2], v.length > 3 ? v[3] : 1]; };
+  const over = (top, bot) => { const a = top[3] + bot[3] * (1 - top[3]); if (!a) return [0, 0, 0, 0];
+    return [0, 1, 2].map(i => (top[i] * top[3] + bot[i] * bot[3] * (1 - top[3])) / a).concat([a]); };
+  const bgOf = el => { let layers = []; for (let e = el; e; e = e.parentElement) { const b = parse(getComputedStyle(e).backgroundColor); if (b && b[3] > 0) { layers.push(b); if (b[3] >= 1) break; } }
+    let c = [255, 255, 255, 1]; for (let i = layers.length - 1; i >= 0; i--) c = over(layers[i], c); return c; };
+  const lum = c => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+  const out = [];
+  const root = document.querySelector('#hub-detail > .v3p-tmh');
+  for (const el of root.querySelectorAll('*')) {
+    const own = [...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim());
+    if (!own) continue;
+    const cs = getComputedStyle(el); if (cs.visibility === 'hidden' || cs.display === 'none' || el.closest('.sc-sr')) continue;
+    const bg = bgOf(el), fg = over(parse(cs.color), bg);
+    const L1 = lum(fg), L2 = lum(bg), r = (Math.max(L1, L2) + 0.05) / (Math.min(L1, L2) + 0.05);
+    out.push({tag: el.tagName, cls: el.className, text: [...el.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim().slice(0, 30),
+      ratio: Math.round(r * 100) / 100, fg: cs.color, bg: 'rgb(' + bg.slice(0, 3).map(Math.round).join(',') + ')'});
+  }
+  return out;
+}"""
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["375", "1280"])
+def test_every_text_in_the_block_meets_aa_contrast(browser, on, size, theme):
+    """WCAG AA: every text node of the block (title, notes, header, cells, the Over / Under / Push cells, the stats, the 11 px
+    small text, the source lines) is at least 4.5:1 against its composited background, dark and light, 1280 and 375 px"""
+    env = on
+    c, p = page(browser, env, size, theme)
+    try:
+        open_card(p, "cs2", "vargo")
+        p.wait_for_selector("#hub-detail > .v3p-tmh [data-v3p-tm-why]", timeout=20000)
+        seen = set()
+        keys = ["anubis", "dust2", "mirage", "inferno", "ancient"]
+        low_by, fg_by = {}, {}
+        for a, b in [(x, y) for i, x in enumerate(keys) for y in keys[i + 1:]]:            # every pair: Over, Under, Push, notes
+            picks(p, a, b)
+            wait_pair(p, a, b)
+            got = p.evaluate(CONTRAST_JS)
+            assert got
+            low = [g for g in got if g["ratio"] < 4.5]
+            dark_bg = all(sum(int(x) for x in g["bg"][4:-1].split(",")) < 3 * 128 for g in got)
+            assert dark_bg is (theme == "dark"), (theme, got[0])               # the theme under test is the one drawn
+            assert not low, (theme, size["width"], low)
+            seen |= {g["cls"] for g in got}
+            for g in got:
+                low_by[g["cls"]] = min(low_by.get(g["cls"], 99), g["ratio"])
+                fg_by.setdefault(g["cls"], set()).add(g["fg"])
+        assert {"sc-num h-at-over", "sc-num h-at-under"} <= seen, seen
+        # the defect (RELEASES_1130): Over / Under read as the plain near-white text; each now has its own colour
+        over, under, plain = fg_by["sc-num h-at-over"], fg_by["sc-num h-at-under"], fg_by["sc-num"]
+        assert len(over) == len(under) == 1 and over != under and not (over | under) & plain, (over, under, plain)
+        print(theme, size["width"], "lowest ratio by class", sorted(low_by.items(), key=lambda t: t[1]))
     finally:
         c.close()
