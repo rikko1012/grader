@@ -443,7 +443,8 @@ def payload(x, leg, res, e):
     on = leg["side"] == x["side"]
     return {"player": rec["player"]["name"], "team": rec["player"]["team"], "opponent": rec["player"]["opponent"], "matchup": rec["event"]["label"], "competition": rec["event"]["competition"],
             "stat_label": rec["market"]["stat_label"], "period_label": rec["market"]["period_label"], "platform_label": rec["offer"]["platform_label"], "scout_side": x["side"], "on_side": on,
-            "displayed_p": x["po"] if leg["side"] == "over" else x["pu"], "grade": rec["scout"]["grade"], "units": rec["scout"].get("units") if "units_model" in rec["scout"] else 0.0, "stake_reason": rec["scout"]["stake_reason"], "projection": rec["scout"]["projection"],
+            "displayed_p": x["po"] if leg["side"] == "over" else x["pu"], "grade": rec["scout"]["grade"], "units": rec["scout"].get("units") if "units_model" in rec["scout"] else 0.0, "stake_reason": rec["scout"]["stake_reason"],
+            **({"units_model": rec["scout"]["units_model"]} if "units_model" in rec["scout"] else {}),      # ua-1: shown + model stake "projection": rec["scout"]["projection"],
             "forecast_p": rec["scout"]["p_side"], "forecast_at": x["at"], "forecast_grade": rec["scout"]["grade"], "forecast_units": 0.0, "l10": rec["history"]["l10"], "feed_at": rec["offer"]["seen_at"],
             "rules_version": e.get("rules_version"), "entry_type": e.get("entry_type")}
 
