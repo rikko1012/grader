@@ -533,3 +533,45 @@ def test_every_consumer_counts_a_corrected_unit_once_and_keeps_its_earlier_revis
     d = lvu.admin_summary(days=36500)["closing_comparison"]["sports"]["nba"]
     assert d["available"] + sum(d["excluded"].values()) + sum(d["unavailable"].values()) == 3   # each unit once
     assert d["available"] == 2 and d["excluded"]["void_settlement"] == 1
+
+
+def test_an_existing_lc2_store_is_recompared_under_lc6_once_bounded_and_its_lc2_rows_stay(monkeypatch, tmp_path):
+    """Upgrade path (a store the deployed lc-2 build wrote): its lc-2 closing_cmp / cmp_result / cmp_excl rows of the same
+    side ids stay exactly as written and are reported apart (older_rules); lc-6 compares every read game again under its
+    own tag, at most max_events games per pass (newest first), each unit once; every consumer (closing_summary, the results
+    counts, cmp_units) counts each unit ONCE, by its lc-6 rows only."""
+    d = tmp_path / "upgrade"
+    d.mkdir()
+    monkeypatch.setattr(config, "DATA_DIR", d)
+    con = store.connect()
+    games = _units_world(con)
+    lc = lvu.connect()
+    monkeypatch.setattr(lvu, "CMP_RULE", "lc-2")
+    monkeypatch.setattr(lvu, "CMP_OLD_RULES", ("lc-1",))
+    assert lvu.fill("nba", now=NOW, scon=con, lcon=lc)["compared"] == 3
+    _correct(con, games)
+    lvu.reconcile(con, lc, "nba", _t(NOW, 25))
+    q = lambda t: sorted(tuple(r) for r in lc.execute(f"SELECT * FROM {t} WHERE rule = 'lc-2'"))   # noqa: E731
+    old = {t: q(t) for t in ("closing_cmp", "cmp_result", "cmp_excl")}
+    assert len(old["closing_cmp"]) == 3 and len(old["cmp_result"]) == 5 and len(old["cmp_excl"]) == 1
+    monkeypatch.setattr(lvu, "CMP_RULE", "lc-6")
+    monkeypatch.setattr(lvu, "CMP_OLD_RULES", ("lc-1", "lc-2"))
+    now = _t(NOW, 26)
+    got = [lvu.compare_done(lc, "nba", now, max_events=1, scon=con) for _ in range(4)]
+    assert got == [1, 1, 1, 0]                                       # bounded per pass, then nothing left
+    order = [r[0] for r in lc.execute("SELECT event FROM closing_cmp WHERE rule = 'lc-6' ORDER BY id")]
+    assert order == ["nba:espn:u2", "nba:espn:u1", "nba:espn:u0"]    # newest game first
+    assert {t: q(t) for t in old} == old                             # lc-2 rows untouched
+    per = dict(lc.execute("SELECT c.event, COUNT(*) FROM cmp_result r JOIN closing_cmp c ON c.side_id = r.side_id AND "
+                          "c.rule = r.rule WHERE r.rule = 'lc-6' GROUP BY c.event").fetchall())
+    assert per == {"nba:espn:u0": 1, "nba:espn:u1": 1, "nba:espn:u2": 1}   # the corrected result, read once
+    lvu.reconcile(con, lc, "nba", _t(NOW, 27))
+    assert lc.execute("SELECT COUNT(*) FROM cmp_result WHERE rule = 'lc-6'").fetchone()[0] == 3     # nothing twice
+    units = {u["event"]: u for u in lvu.cmp_units(lc, "2026-01-01T00:00:00Z", limit=100)}
+    lc.close()
+    con.close()
+    assert len(units) == 3 and units["nba:espn:u0"]["effective_reason"] == "void_settlement"
+    adm = lvu.admin_summary(days=36500)["closing_comparison"]
+    d6 = adm["sports"]["nba"]
+    assert d6["available"] + sum(d6["excluded"].values()) + sum(d6["unavailable"].values()) == 3     # each unit once
+    assert adm["older_rules"] == {"lc-1": 0, "lc-2": 3} and adm["results"]["nba"]["with_settlement"] == 3
