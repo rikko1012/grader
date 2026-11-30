@@ -324,3 +324,21 @@ def test_compare_never_calls_a_missing_field_a_mismatch():
     y = plans.get("yearly")
     assert plans.compare(y, whop_doc(y, billing_period=366))[0] == "match"
     assert plans.compare(y, whop_doc(y, billing_period=30))[0] == "mismatch"
+
+
+def test_compare_reads_the_first_payment_of_renewal_plans():
+    """A first-payment or setup fee on a renewal plan (or the free trial starting to charge) is a mismatch, not a 'match'. A renewal
+    plan's first payment may be 0 or the renewal price; the trial's must be 0. A missing initial_price is not compared."""
+    t = plans.get("trial")
+    assert plans.compare(t, whop_doc(t)) == ("match", {})
+    assert plans.compare(t, whop_doc(t, initial_price=24.99)) == ("mismatch", {"initial_price_cents": {"whop": 2499, "site": 0}})
+    assert plans.compare(t, whop_doc(t, initial_price=5)) == ("mismatch", {"initial_price_cents": {"whop": 500, "site": 0}})
+    for p in (x for x in plans.PLANS if x.renews and not x.trial_days):
+        assert plans.compare(p, whop_doc(p, initial_price=p.price_cents / 100)) == ("match", {}), p.key
+        assert plans.compare(p, whop_doc(p, initial_price=0)) == ("match", {}), p.key
+        st, d = plans.compare(p, whop_doc(p, initial_price=p.price_cents / 100 + 10))
+        assert st == "mismatch" and d["initial_price_cents"]["whop"] == p.price_cents + 1000, (p.key, d)
+        doc = whop_doc(p)
+        del doc["initial_price"]
+        assert plans.compare(p, doc) == ("match", {}), p.key
+    assert plans.compare(t, whop_doc(t, initial_price="n/a"))[0] == "unreadable"

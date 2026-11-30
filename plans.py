@@ -202,6 +202,9 @@ def compare(p, doc):
         if p.trial_days:
             got["trial_days"] = doc.get("trial_period_days")
             want["trial_days"] = p.trial_days
+        if doc.get("initial_price") is not None:        # a first-payment / setup fee: the trial's is 0, others 0 or the renewal price
+            got["initial_price_cents"] = cents(doc.get("initial_price"))
+            want["initial_price_cents"] = 0 if p.trial_days else p.price_cents
     else:
         got["price_cents"] = cents(doc.get("initial_price"))
         want["price_cents"] = p.price_cents
@@ -220,6 +223,8 @@ def compare(p, doc):
         if k == "billing_period_days":                  # Whop counts a month as 28-31 days: a period within its range matches
             lo, hi = PERIOD_DAYS.get(p.period, (p.days, p.days))
             return isinstance(got[k], (int, float)) and lo <= got[k] <= hi
+        if k == "initial_price_cents" and not p.trial_days:
+            return got[k] in (0, p.price_cents)
         return got[k] == want[k]
     diff = {k: {"whop": got[k], "site": want[k]} for k in got if not same(k)}
     return ("mismatch", diff) if diff else ("match", {})
