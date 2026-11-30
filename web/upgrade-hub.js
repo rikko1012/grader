@@ -1830,7 +1830,7 @@ export function mount(C) {
     readable:{invalid:'that could not be read from the feed'},
     eligible:{held:'with the grade held',contained:'with the letter held',feed:'on a delayed book feed',started:'starting within 2 minutes',side:'where the book does not offer Grader’s side',
       settle:'that cannot be settled',chance:'with no published chance',degenerate:'with a projection far from the line',team:'with no team on the feed',grade:'graded below the slip cut',
-      stake:'with no CS2 stake',research:'from a sport not ticked',invalid:'that could not be read',platform:'not on a pick’em book',sport:'from an unsupported sport'},
+      stake:'the CS2 model holds at 0 units',research:'from a sport not ticked',invalid:'that could not be read',platform:'not on a pick’em book',sport:'from an unsupported sport'},
     trackable:{no_forecast:'with no saved forecast to track',settle:'that cannot be settled'},
     fresh:{feed:'from a source not refreshed in the last 2 minutes',stale:'from a source past its refresh limit'},
     filters:{started:'starting within 2 minutes',research:'from a sport not ticked',side:'outside your Over / Under choice',market:'outside your markets',
