@@ -631,10 +631,22 @@ def pp_keepalive_on():
     return os.environ.get("SCOUT_SOCCER_PP_KEEPALIVE", "1") != "0"
 
 
-def keep_capacity(level, every):
-    """Sources the level can re-read before their rows pass MAX_AGE, run after run: one request per LEVEL_UNIT_S / level,
-    and a source is read at most one run (`every` s) late, with KEEP_SLACK_S for the read itself. Level 1 at 45 s runs: 2."""
-    return max(1, int((MAX_AGE - every - KEEP_SLACK_S) * max(1, level) // LEVEL_UNIT_S))
+def keep_capacity(level, every, run_gap=None):
+    """Sources the level can re-read before their rows pass MAX_AGE, run after run. A request comes at best every
+    LEVEL_UNIT_S / level s, and no faster than a run's own cap allows (burst requests per run, runs up to `run_gap` s apart -
+    the job's measured spacing near its longest, at least `every`); a source is read at most one run late, with KEEP_SLACK_S
+    for the read itself. Level 1 at 45 s runs: 2; level 1 with runs up to 90 s apart: 2; level 2 with runs up to 90 s: 2."""
+    level = max(1, level)
+    run = max(float(every), float(run_gap or every))
+    burst = max(1, math.ceil(level * every / LEVEL_UNIT_S))
+    interval = max(LEVEL_UNIT_S / level, run / burst)
+    return max(1, int((MAX_AGE - run - KEEP_SLACK_S) // interval))
+
+
+def pp_credit_carry_on():
+    """boardfix-1130 credit carry (default on, and only with the keep-alive order): SCOUT_SOCCER_PP_CREDIT_CARRY=0 keeps the
+    keep-alive order with the previous per-run credit cap (the fraction earned past one run's share is dropped)."""
+    return pp_keepalive_on() and os.environ.get("SCOUT_SOCCER_PP_CREDIT_CARRY", "1") != "0"
 
 
 def priority_tabs():
@@ -991,7 +1003,14 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
     # request in one run: allowed below stays <= burst; never more than `level` requests per 90 s over time). The live runs come
     # later than every 45 s and the cap threw that fraction away: at level 1 the requests were 97-174 s apart (2026-11-30
     # 20:26-20:41Z) instead of 90, too slow to re-read two sources inside their 300 s.
-    credit = min(float(burst) + (CARRY_MAX if pp_keepalive_on() else 0.0), max(0.0, credit) + level * elapsed / LEVEL_UNIT_S)
+    credit = min(float(burst) + (CARRY_MAX if pp_credit_carry_on() else 0.0), max(0.0, credit) + level * elapsed / LEVEL_UNIT_S)
+    try:            # the job's run spacing near its longest (keep_capacity): a new longer gap at once, a shorter one slowly;
+        run_gap = float(aimd.get("run_gap") or every)       # a pause (held, restarted) is not a run gap
+    except (TypeError, ValueError):
+        run_gap = every
+    if 0 < elapsed <= 4 * every:
+        run_gap = max(float(elapsed), round(0.9 * run_gap + 0.1 * elapsed, 1))
+    aimd["run_gap"] = run_gap
     aimd["credit_at"] = now
     allowed = int(credit + 1e-9)
     due_tabs = sorted((lid for lid in use if due(lid)),
@@ -1027,7 +1046,7 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
     # the level cannot keep on is not flashed on for one 300 s window and off again. The level (requests per 90 s), the per-run
     # cap, spacing, back-off / cool-off (tab 82 only), the 170 s floor (due()) and MAX_AGE are unchanged.
     # SCOUT_SOCCER_PP_KEEPALIVE=0: the order above and the credit cap, exactly as before.
-    ka_on, cap_k, kept = pp_keepalive_on(), keep_capacity(level, every), []
+    ka_on, cap_k, kept = pp_keepalive_on(), keep_capacity(level, every, run_gap), []
     if ka_on:
         now_dt = parse_utc(now)
 
@@ -1054,10 +1073,19 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
             return (e.get("error_at") or "") > (e.get("ok_at") or "")
 
         def rank(lid):
+            """Kept-slot order: a tab whose last two reads or more failed goes last (it never holds a slot from the others),
+            then the priority tabs kicking off soon, the leagues on the board, the soonest kick-off still ahead."""
             e = per.get(str(lid)) or {}
             first = lid in prio_ids and soon(lid)
-            return (0 if first else 1, prio_ids.index(lid) if first else 0, 0 if life(lid) is not None else 1,
-                    e.get("first_start") or "~", order_ix.get(lid, 99))
+            try:
+                broken = int(e.get("fails") or 0) >= 2 or int(e.get("died") or 0) >= 2
+            except (TypeError, ValueError):
+                broken = True
+            start = e.get("first_start") or "~"
+            if start != "~" and (_age_s(now, start) or -1) < 0:
+                start = "~"                            # its first kick-off has passed: not a reason to go first
+            return (1 if broken else 0, 0 if first else 1, prio_ids.index(lid) if first else 0,
+                    0 if life(lid) is not None else 1, start, order_ix.get(lid, 99))
         kept = [82] + sorted((lid for lid in use if known(lid)), key=rank)[:max(0, cap_k - 1)]
         ready = [lid for lid in kept if (due(82, soon=False) or soon82 if lid == 82 else due(lid))]
         ready.sort(key=lambda lid: (life(lid) if life(lid) is not None else -1.0, kept.index(lid)))
@@ -1211,7 +1239,8 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
                            "clean_since": aimd.get("clean_since"), "grow_in_s": grow_left,
                            "last_growth": aimd.get("last_growth"), "last_halving": aimd.get("last_halving"),
                            "halvings": aimd.get("halvings") or 0},
-              "keepalive": {"on": ka_on, "capacity": cap_k, "kept": kept},
+              "keepalive": {"on": ka_on, "capacity": cap_k, "kept": kept, "run_gap_s": run_gap,
+                            "credit_carry": pp_credit_carry_on()},
               "priority": {"tabs": prio_ids, "streak": streak, "max_streak": max_streak,
                            "window_h": _env_num("SCOUT_SOCCER_PP_PRIORITY_H", PRIORITY_H),
                            "promoted_this_run": promoted},

@@ -125,20 +125,93 @@ def test_without_epl_lines_the_next_league_takes_the_slot_and_stays(env, monkeyp
 
 
 def test_a_failed_read_never_keeps_a_line_past_its_own_300_s(env, monkeypatch):
+    """EPL reads failing (429) from some point: at every snapshot no row is older than 300 s at its own built_at, the EPL rows
+    leave once their 300 s are over, and tab 82 stays on."""
     monkeypatch.setenv('SCOUT_SOCCER_PP_MAX_LEVEL', '1')
     monkeypatch.setenv('SCOUT_SOCCER_PP_START_LEVEL', '1')
     env['listed'] = dict(ONLY_82_EPL)
     epl(env)
     watch(env, [45] * 10)
     env['fail'] = {14: 429}
-    for calls, _ in watch(env, [45] * 12):
-        pass
-    snap = json.loads((env['dir'] / 'board.json').read_text(encoding='utf-8'))
-    now = env['clock'].t
-    for r in snap['offers']:
-        age = (now - datetime.fromisoformat(r['observed_at'].replace('Z', '+00:00'))).total_seconds()
-        assert age <= board.MAX_AGE + 60                             # written at most one run ago, inside its own 300 s then
+    t_fail = env['clock'].t
+    for _ in range(16):
+        snap = board.collect('soccer')
+        built = datetime.fromisoformat(snap['built_at'].replace('Z', '+00:00'))
+        ages = [(built - datetime.fromisoformat(r['observed_at'].replace('Z', '+00:00'))).total_seconds() for r in snap['offers']]
+        assert ages and max(ages) <= board.MAX_AGE
+        if (built - t_fail).total_seconds() > board.MAX_AGE + 5:
+            assert not [r for r in snap['offers'] if r.get('pp_league') == 'EPL']
+        assert [r for r in snap['offers'] if not r.get('pp_league')]                    # tab 82's own line stays
+        env['clock'].t += timedelta(seconds=45)
     assert board.MAX_AGE == 300
+
+
+def _six(env, monkeypatch, level):
+    monkeypatch.setenv('SCOUT_SOCCER_PP_MAX_LEVEL', str(level))
+    monkeypatch.setenv('SCOUT_SOCCER_PP_START_LEVEL', str(level))
+    live_like(env)
+
+
+@pytest.mark.parametrize('level', [1, 2, 3])
+def test_late_runs_at_every_level_never_drop_tab_82_or_epl(env, monkeypatch, level):
+    """Review: the kept set is sized from what the runs can really spend (one run's cap, the measured run spacing), so late
+    runs at level 2 / 3 never over-fill it and fail every kept source in turn."""
+    _six(env, monkeypatch, level)
+    runs = watch(env, LIVE_STEPS)
+    after = runs[12:]
+    assert all(seen['SOCCER'] for _, seen in after) and all(seen['EPL'] for _, seen in after)
+    ka = status(env)['keepalive']
+    assert 2 <= ka['capacity'] <= 6 and ka['kept'][:2] == [82, 14] and ka['run_gap_s'] > 45
+    on = {name: [bool(seen[name]) for _, seen in after] for name in ('MLS', 'Liga MX', 'Serie A', 'La Liga')}
+    for name, v in on.items():                                   # a kept league stays; the others are not flashed on and off
+        assert sum(1 for a, b in zip(v, v[1:]) if a and not b) <= 1, name
+
+
+@pytest.mark.parametrize('broken', ['empty', 'bad_body'])
+def test_a_failing_league_never_holds_a_kept_slot(env, monkeypatch, broken):
+    """Review: EPL without standard lines, level 1; the league holding the second kept slot then fails every read (an empty
+    answer from a listed tab, or a broken body - not a 429): after two failures the slot moves to the next league."""
+    monkeypatch.setenv('SCOUT_SOCCER_PP_MAX_LEVEL', '1')
+    monkeypatch.setenv('SCOUT_SOCCER_PP_START_LEVEL', '1')
+    live_like(env)
+    env['tabs'][14] = pp_tab(14, 'EPL', [('14a', 'p2', 'Shots', 1.5, 'demon')], start=SOON)
+    watch(env, [45] * 60)
+    first = status(env)['keepalive']['kept'][1]
+    if broken == 'empty':
+        env['fail'] = {first: 'empty'}
+    else:
+        env['tabs'][first] = 'not json'
+    watch(env, [45] * 40)
+    kept = status(env)['keepalive']['kept']
+    assert kept[0] == 82 and kept[1] not in (first, 14)
+    st = json.loads((env['dir'] / board.PP_STATE).read_text(encoding='utf-8'))
+    assert int(st['per'][str(first)]['fails']) >= 2
+
+
+def test_cool_off_and_back_off_still_read_tab_82_only_and_say_how_long_epl_is_off(env, monkeypatch):
+    """Not fixed here (rate-limit policy): another consumer's 429 before a run (cool-off) or two own 429s in 15 min (back-off,
+    600 s) read tab 82 only, so the EPL rows can lapse while that lasts. Pinned with numbers so a change is seen."""
+    import time as _t
+    import types
+    from sports import expansion_sources as sources
+    shim = types.SimpleNamespace(**{k: getattr(_t, k) for k in dir(_t) if not k.startswith('__')})
+    shim.time = env['clock'].mono
+    monkeypatch.setattr(board, 'time', shim)
+    monkeypatch.setattr(sources, 'time', shim)
+    monkeypatch.setenv('SCOUT_SOCCER_PP_MAX_LEVEL', '1')
+    monkeypatch.setenv('SCOUT_SOCCER_PP_START_LEVEL', '1')
+    env['listed'] = dict(ONLY_82_EPL)
+    epl(env)
+    watch(env, [45] * 10)
+    off = []
+    for _ in range(12):                                         # 9 min: another consumer's 429 before every run
+        sources.record_429('nba_nfl')
+        (calls, seen), = watch(env, [45])
+        assert all(c == 82 for c in calls if c != 'leagues')
+        off.append(not seen['EPL'])
+    assert any(off)                                             # the EPL rows lapse under a sustained cool-off (known gap)
+    runs = watch(env, [45] * 10)                                # cool-off over: back on within the level's pace
+    assert all(seen['EPL'] for _, seen in runs[5:])
 
 
 def test_kill_switch_restores_the_previous_order(env, monkeypatch):
@@ -152,6 +225,17 @@ def test_kill_switch_restores_the_previous_order(env, monkeypatch):
     assert status(env)['keepalive']['on'] is False
 
 
-@pytest.mark.parametrize('level,every,want', [(1, 45, 2), (2, 45, 5), (3, 45, 8), (1, 180, 1), (5, 45, 13)])
-def test_capacity(level, every, want):
-    assert board.keep_capacity(level, every) == want
+@pytest.mark.parametrize('level,every,gap,want', [(1, 45, None, 2), (2, 45, None, 5), (3, 45, None, 8), (1, 180, None, 1),
+                                                   (5, 45, None, 13), (2, 45, 70, 3), (1, 45, 70, 2), (1, 45, 120, 1),
+                                                   (3, 45, 70, 6), (2, 45, 90, 2), (3, 45, 90, 4)])
+def test_capacity(level, every, gap, want):
+    assert board.keep_capacity(level, every, gap) == want
+
+
+def test_credit_carry_has_its_own_switch(env, monkeypatch):
+    monkeypatch.setenv('SCOUT_SOCCER_PP_CREDIT_CARRY', '0')
+    assert board.pp_keepalive_on() and not board.pp_credit_carry_on()
+    monkeypatch.delenv('SCOUT_SOCCER_PP_CREDIT_CARRY')
+    assert board.pp_credit_carry_on()
+    monkeypatch.setenv('SCOUT_SOCCER_PP_KEEPALIVE', '0')
+    assert not board.pp_credit_carry_on()                       # the order's kill switch turns the carry off too
