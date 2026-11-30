@@ -81,6 +81,8 @@ def test_market_filter_combines_with_side_and_is_sent(browser, env, monkeypatch)
             if v != "cs2:kills":
                 p.locator(f'#hub-generation-markets-list input[value="{v}"]').uncheck()
         _set(p, 'hub-generation-side', 'under')
+        p.locator('#hub-generation-markets').scroll_into_view_if_needed()
+        shot(p, "after-markets-list")
         assert re.search(r"\d+ markets? left out$", p.locator('#hub-generation-summary').text_content()) or len(values) == 1
         assert p.locator('#hub-generation-filter-count').text_content() == ("2 active" if len(values) > 1 else "1 active")
         asked = []
@@ -117,6 +119,8 @@ def test_flex_and_power_wording_separates_frequency_from_return(browser, env, mo
         assert "Standard pays only when every pick hits" in p.locator('#hub-generation-type-help').text_content()
         for bad in ("may ", "likely", "probably", "guarantee"):
             assert bad not in help_.lower()
+        p.locator('#hub-generation-type-help').scroll_into_view_if_needed()
+        shot(p, "after-flex-power-help")
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -148,6 +152,35 @@ def test_phone_generator_keyboard_order_and_error_copy(browser, env, monkeypatch
         assert p.locator('#hub-generation-status').text_content() == "Choose at least one market under More filters."
         no_h_scroll(p)
         shot(p, "after-generator-error-copy")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_fresh_batch_keeps_the_saved_market_filter(browser, env, monkeypatch):
+    """Generate a fresh batch reruns with the saved batch's markets too (they live on the batch, not in this page's memory)."""
+    from datetime import datetime, timedelta, timezone
+    from tests.test_autobuild_saved_status_browser import head_state, iso, reopen, save_studio
+    c, p = v3_page(browser, env, monkeypatch, "slips", PHONE, "dark")
+    try:
+        studio = generate(p, env)
+        past = iso(datetime.now(timezone.utc) - timedelta(hours=2))
+        for s in studio["slips"]:
+            for l in s["legs"]:
+                l["start_utc"] = past
+        studio["options"]["stats"] = ["cs2:kills"]
+        studio["options"]["sports"] = ["cs2"]
+        save_studio(p, studio)
+        reopen(p, env)
+        assert head_state(p) == "Historical"
+        assert "Markets: Kills" in p.locator('#hub-generated .h-batch-head p').inner_text()
+        asked = []
+        p.on("request", lambda r: asked.append(r.url) if "/api/upgrade/generate?" in r.url else None)
+        p.locator('#hub-generated .h-batch-status [data-hub=fresh-batch]').click()
+        p.wait_for_function("!document.querySelector('#hub-generate').disabled && document.querySelector('#hub-generation-status').textContent.length>0",
+                            timeout=30000)
+        q = parse_qs(urlparse(asked[0]).query)
+        assert q.get("stats") == ["cs2:kills"] and q["sports"] == ["cs2"], asked[0]
         assert not p.errors, p.errors
     finally:
         c.close()

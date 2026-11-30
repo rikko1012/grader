@@ -2665,8 +2665,8 @@ def _log_generated(srv, o, slips, now, source, table=None):
         opts["excluded"] = len(o.get("exclude") or ())
         if o.get("stats"):
             opts["stats"] = list(o["stats"])
-        import slip_rank_c1
-        if slip_rank_c1.log_on():               # c1 shadow (default off): its rank beside the live rank_p, never used to rank
+        if os.environ.get("AUTOBUILD_RANK_C1_LOG") == "1":   # c1 shadow (default off): its rank beside the live rank_p, never used to rank
+            import slip_rank_c1                                  # imported only when on, so the log never depends on it
             slips = [dict(s, legs=[dict(l, rank_p_c1=slip_rank_c1.rank_leg(l, table)) for l in s["legs"]]) for s in slips]
         autobuild_log.record(data_dir() / autobuild_log.NAME, now.isoformat(timespec="seconds"), opts, slips, slug_of, source, settle_of=_settle_of)
     except Exception:

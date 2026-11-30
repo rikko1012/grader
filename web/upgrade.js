@@ -529,7 +529,8 @@
         let st = "unknown", from = null, to = null;
         const rowAt = row ? Date.parse(row.event.lock_utc || row.event.start_utc || "") : NaN;      /* the row's start by the SERVER's clock too */
         if ((Number.isFinite(t) && t <= now) || (row && (row.event.status === "started" || (Number.isFinite(rowAt) && rowAt <= now))) || (got && got.state === "started")) st = "started";
-        else if (got && got.state !== "retry") { st = got.state; from = got.from; to = got.to; }
+        else if (got && got.state === "retry") st = "unknown";      /* the server could not check this leg: nothing is claimed either way */
+        else if (got) { st = got.state; from = got.from; to = got.to; }
         else if (row) {
           if (row.offer.line !== l.line) { st = "moved"; from = l.line; to = row.offer.line; }
           else if (row.offer.revision !== l.rev) st = "moved";

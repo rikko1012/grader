@@ -1773,6 +1773,13 @@ export function mount(C) {
     const head=e?`${esc(e.legs)} eligible ${e.legs===1?'leg':'legs'} · ${esc(e.props)} ${e.props===1?'prop':'props'} · ${esc(e.matches)} ${e.matches===1?'match':'matches'}`:'Eligible legs';
     return `<details class="h-elig"${short?' open':''}><summary>${head}</summary>${line?`<p class="h-elig-short">${line}</p>`:''}<ol class="h-elig-stages">${rows}</ol><p class="h-elig-note">Counts are for ${esc(C.PLATFORMS[o.platform]?.label||'')} across the ticked sports. Widening a filter adds legs; no leg is added just to fill a slip.</p></details>`;
   }
+  /* the batch's own market filter, by the labels its legs and the loaded boards carry */
+  function statsText(b){
+    const st=Array.isArray(b.options?.stats)?b.options.stats:[];if(!st.length)return '';
+    const lab=new Map(marketList(b.options.sports||[]).map(m=>[m.k,m.label]));
+    (b.slips||[]).forEach(s=>s.legs.forEach(l=>lab.set(`${l.sport}:${l.stat}`,l.stat_label)));
+    return ' · Markets: '+esc(st.map(k=>lab.get(k)||k.split(':')[1]).join(', '));
+  }
   /* repeated-player exposure and the spread of the all-hit chances at generation: similar quality is a goal, not a promise */
   function exposureHtml(b){
     const slips=b.slips||[];if(slips.length<2)return '';
@@ -1820,7 +1827,7 @@ export function mount(C) {
     const legState=(l,i)=>{const x=st.slips[i]?.legs[l.id]||st.legs[l.id];if(!x||x.state==='unknown')return '';if(x.state==='unchanged'&&!(H.batchCheck[i]&&!H.batchCheck[i].transport))return '';
       return `<small class="h-leg-state" data-state="${esc(x.state)}">${esc(x.text)}</small>`;};
     const fresh='<button class="h-fresh" data-hub="fresh-batch">Generate a fresh batch</button>';
-    box.innerHTML=`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate slips</h2><p><span class="h-batch-state" data-state="${st.state}">${BATCH_STATE[st.state]}</span> · generated ${genAt} · ${H.batchSaved?'Saved to your account':'Not yet saved across devices'}${b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header>`
+    box.innerHTML=`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate slips</h2><p><span class="h-batch-state" data-state="${st.state}">${BATCH_STATE[st.state]}</span> · generated ${genAt} · ${H.batchSaved?'Saved to your account':'Not yet saved across devices'}${b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}${statsText(b)}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header>`
       +`<div class="h-batch-status" data-state="${st.state}" role="status"><p>${H.genFailed?'<b>The latest Generate did not finish.</b> These are your earlier slips. ':''}${esc(batchWhy(st,b))}${old?` Chances, payouts and expected returns below are the values at generation (${genAt}), not current values.`:''}${b.unreadable?` ${b.unreadable} earlier ${b.unreadable===1?'slip':'slips'} could not be read.`:''}</p>${old?fresh:''}</div>`
       +exposureHtml(b)+eligibilityHtml(b,b.options||{},slips.length<(b.options?.count||0))
       +`<p class="h-batch-note">${b.options?.source==='ev'?'Built from positive-EV book-priced legs using the selected entry rules. The chance beside each leg remains Grader’s published chance, not the book estimate. Every slip is rechecked when opened.':'Ranked by what each chance band has won on settled results. The chance beside a leg is the model’s published chance; all-hit chance multiplies the ranked leg chances across different matches, and a push counts as not winning. Repeated players across slips share risk. Every slip is rechecked when opened.'}</p>${b.pool?.markets?.length?`<details class="h-batch-note"><summary>Available markets used for ranking</summary><p>${b.pool.markets.map(m=>`${esc(SPORTS[m.sport]||m.sport)} · ${esc(m.label)}: ${esc(m.legs)} eligible props`).join(" · ")}</p><p>The highest-ranked eligible combination is selected under your entry rules. A market is not added just to balance the mix.</p></details>`:""}<div class="h-batch-grid">${slips.map((s,i)=>{
@@ -1873,7 +1880,16 @@ export function mount(C) {
       pick('hub-generation-lines',o.lines);pick('hub-generation-side',o.side||'any');pick('hub-generation-awphs',o.awpHs);
     }
     $('hub-generate')?.focus({preventScroll:true});
-    return generate();
+    return restoreMarkets(o).then(generate);
+  }
+  /* the saved batch's market filter comes back with it: every market of its sports on the loaded boards that it did not choose is left out */
+  async function restoreMarkets(o){
+    H.genMarketsOff=new Set();
+    const want=Array.isArray(o?.stats)?o.stats:[];
+    if(want.length){const sports=Array.isArray(o.sports)?o.sports:[];
+      await Promise.allSettled(sports.map(s=>C.loadBoard(s)));
+      for(const m of marketList(sports))if(!want.includes(m.k))H.genMarketsOff.add(m.k);}
+    paintGenMarkets();generationSummary();
   }
   function generatorHtml() {
     return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks.</p><fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${allowed().map(s=>`<label><input type="checkbox" value="${s}"${['soccer','tennis'].includes(s)?'':' checked'}><span>${SPORTS[s]}</span></label>`).join('')}</fieldset><div class="h-generator-controls">
