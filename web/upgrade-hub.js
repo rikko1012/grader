@@ -2303,10 +2303,9 @@ export function mount(C) {
       const wasSport=H.sport;
       H.sport=modern?routeSport(modern):scout?routeSport(scout):location.hash==='#all-sports'?'all':location.pathname==='/lol'?'lol':location.pathname==='/sports'?(/[?&](?:lg|sport)=nfl(?:&|$)/.test(location.hash)?'nfl':'nba'):'cs2';
       if(!allowed().includes(H.sport))H.sport='all';
-      /* journey 2026-11-30: open=<sport|platform|offer_id> opens that card for every member (a client lookup in the board already
-         read, no request); it needed SCOUT_BACKGROUND_ALERTS before. A shared prop link (the card's Copy link) carries the prop in
-         the query, so it survives Whop sign-in through the server's ?next / Referer return: /?sport=..&player=..&stat=..&period=..&book=..&line=.. */
-      const deep=new URLSearchParams((modern?modern[2]:scout?scout[2]:'')||'').get('open');
+      /* journey 2026-11-30: a shared prop link (the card's Copy link) carries the prop in the query, so it survives Whop sign-in through
+         the server's ?next / Referer return: /?sport=..&player=..&stat=..&period=..&book=..&line=.. (open= stays the alerts link) */
+      const deep=R.me.features?.background_alerts?new URLSearchParams((modern?modern[2]:scout?scout[2]:'')||'').get('open'):null;
       if(deep&&deep.length<=300)H.pendingOpen=deep;
       const sq=new URLSearchParams(location.search),share=['sport','player','stat','period','book','line'].map(k=>String(sq.get(k)||'').slice(0,120));
       if(!modern&&!scout&&location.pathname==='/'&&SPORTS[share[0]]&&share[1]&&share[2]&&share[3]){
