@@ -140,6 +140,11 @@ body.sw button,body.sw select,body.sw input{font:inherit;color:inherit}
 .sw .sw-foot{margin-top:30px;color:var(--faint);font-size:12px;border-top:1px solid var(--line);padding-top:12px}
 .sw .sw-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .sw .sw-gate{max-width:520px;margin:40px auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px;text-align:center}
+.sw .sw-plans{margin-top:16px;text-align:left}.sw .sw-plans>p{margin:0 0 8px;color:var(--muted);font-size:13px}
+.sw .sw-plans-l{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.sw .sw-plan{display:flex;flex-direction:column;gap:2px;min-height:44px;padding:10px 12px;background:var(--panel-2);border:1px solid var(--line);border-radius:10px;color:var(--text);text-decoration:none}
+.sw .sw-plan:hover,.sw .sw-plan.ft{border-color:var(--accent)}.sw .sw-plan b{font-size:14px}.sw .sw-plan span{font-size:14px;font-weight:600}
+.sw .sw-plan i{font-style:normal;font-weight:400;color:var(--muted)}.sw .sw-plan small{font-size:12px;line-height:1.35;color:var(--muted)}
 @media(max-width:640px){
   .sw .sw-top{padding:0 12px;gap:8px;min-height:56px}.sw .sw-word{font-size:15px}.sw .sw-who{display:none}
   .sw .sw-products a{padding:0 9px}

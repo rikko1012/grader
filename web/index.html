@@ -57,6 +57,16 @@ body.locked #slipbtn, body.locked #slip{display:none !important}
 .perk{background:var(--panel-2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 .perk b{display:block;font-family:var(--display);font-size:15px;margin-bottom:4px;color:var(--text)}
 .perk span{font-size:13px;line-height:1.45;color:var(--muted)}
+.plan-opts{margin:16px 0 4px;text-align:left}
+.plan-opts-h{margin-bottom:8px}
+.plan-opts-l{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+#gate a.plan-o{display:flex;flex-direction:column;gap:2px;min-height:44px;padding:10px 12px;background:var(--panel-2);border:1px solid var(--line);border-radius:10px;color:var(--text);text-decoration:none}
+#gate a.plan-o:hover{border-color:var(--accent)}
+#gate a.plan-o.ft{border-color:var(--accent)}
+.plan-o b{font-size:14px}
+.plan-o span{font-size:14px;font-weight:600}
+.plan-o i{font-style:normal;font-weight:400;color:var(--muted)}
+.plan-o small{font-size:12px;color:var(--muted);line-height:1.35}
 .row2 .field{flex:0 0 150px}
 .go{margin-left:auto;background:linear-gradient(135deg,var(--accent),var(--accent-2));color:#170b00;border:0;border-radius:11px;
   padding:12px 30px;font:700 15px var(--display);letter-spacing:1px;text-transform:uppercase;cursor:pointer;
@@ -1137,6 +1147,14 @@ const pushTag = (line, mo) => line != null && +line % 1 === 0 && mo && +mo.push 
 // host is retried automatically (1 s, 2 s, 4 s) - members never see it.
 // ---------- members only (Sign in with Whop - paid product). Off until the server enables it.
 let gatePoll = null;
+// owner 2026-11-30: a signed-in visitor without access also sees every plan (the server's plans.py list in /auth/me and the 401
+// answers: name, price, checkout link). Plain links to Whop checkout; nothing here is read from Whop by the page.
+function planOpts(list) {
+  const ps = (Array.isArray(list) ? list : []).filter(p => p && typeof p.checkout === "string" && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(p.checkout)).slice(0, 12);
+  if (!ps.length) return "";
+  return `<div class="plan-opts"><div class="small muted plan-opts-h">Or choose a plan on Whop</div><div class="plan-opts-l">${ps.map(p =>
+    `<a class="plan-o${p.featured ? " ft" : ""}" href="${esc(p.checkout)}"><b>${esc(p.name)}</b><span>${esc(p.price)}${p.per ? ` <i>${esc(p.per)}</i>` : ""}</span>${p.note ? `<small>${esc(p.note)}</small>` : ""}</a>`).join("")}</div></div>`;
+}
 function showGate(state) {
   if (state.signed_in && !gatePoll) gatePoll = setInterval(async () => {     // paying right now: let them in as soon as Whop says so
     try { const s = await fetch("/auth/me").then(r => r.json()); if (s.member) location.reload(); } catch {}
@@ -1155,7 +1173,7 @@ function showGate(state) {
   g.innerHTML = state.signed_in
     ? `<h3 style="margin:0 0 8px">Your Whop account doesn't have access yet</h3>
        <div class="small muted" style="margin-bottom:14px">The grader is for paid members only.</div>
-       ${up ? `<a class="go" style="display:inline-block;text-decoration:none;padding:10px 18px" href="${esc(up)}">Upgrade on Whop</a>` : ""}
+       ${up ? `<a class="go" style="display:inline-block;text-decoration:none;padding:10px 18px" href="${esc(up)}">Upgrade on Whop</a>` : ""}${planOpts(state.plans)}
        <div class="small" style="margin-top:14px"><a href="/auth/logout">Sign out</a> · <a href="/auth/login">Signed up just now? Check again</a></div>
        <div class="small muted" style="margin-top:8px">Just joined? This page lets you in automatically within a minute.</div>${perks}`
     : `<h3 style="margin:0 0 8px">Members only</h3>

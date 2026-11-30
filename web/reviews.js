@@ -125,9 +125,24 @@
     if (!me.member) {
       body.appendChild(el("p", { text: "Reviews are written by paying Prop Grader members." }));
       body.appendChild(el("a", { class: "btn", href: me.join, text: "Join on Whop" }));
+      planOpts(body, me.plans);
       return;
     }
     body.appendChild(form(me));
+  }
+
+  // owner 2026-11-30: a signed-in visitor without access also sees every plan (the server's plans.py list: name, price, checkout)
+  function planOpts(box, list) {
+    var ps = (Array.isArray(list) ? list : []).filter(function (p) {
+      return p && typeof p.checkout === "string" && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(p.checkout);
+    }).slice(0, 12);
+    if (!ps.length) return;
+    box.appendChild(el("p", { class: "rv-plans-h", text: "Or choose a plan on Whop" }));
+    box.appendChild(el("div", { class: "rv-plans" }, ps.map(function (p) {
+      return el("a", { class: "rv-plan" + (p.featured ? " ft" : ""), href: p.checkout }, [
+        el("b", { text: p.name }), el("span", { text: p.price + (p.per ? " " + p.per : "") }),
+        p.note ? el("small", { text: p.note }) : null]);
+    })));
   }
 
   function form(me) {
