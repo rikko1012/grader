@@ -106,8 +106,14 @@ def test_moneylines_v3_view_reads_the_real_answers(browser, env, monkeypatch, si
         p.wait_for_function("document.querySelectorAll('#v3-ml-section .v3x-division').length >= 4")
         assert p.evaluate("document.documentElement.dataset.uiV3") == "1"
         assert p.locator("#hub-tools-section").is_hidden() and p.locator("#v3-ml-title").inner_text() == "Moneylines"
+        # the count line covers every sport listed under All (2026-11-30: it used to count CS2 only), each part = its header
         count = p.locator(".v3x-ml-count").inner_text()
-        assert re.search(r"CS2 · \d+ match(es)? with prices", count) and "Thunderpick odds checked" in count, count
+        m = re.match(r"(\d+) upcoming with prices · (.*)", count)
+        assert m and "Thunderpick odds checked" in count, count
+        parts = dict(re.findall(r"(CS2|NBA|NFL|LoL|Soccer|Tennis) (\d+)", m.group(2)))
+        assert sum(map(int, parts.values())) == int(m.group(1)) and set(parts) >= {"CS2", "NBA"}, count
+        for sp, n in parts.items():
+            assert re.search(rf"· {n}$", p.locator(f".v3x-division[aria-label={sp}] h2 small").inner_text()), (sp, n)
         heads = p.locator(".v3x-division h2").all_inner_texts()
         assert [h.split("\n")[0].split("Full")[0].split("Series")[0].strip() for h in heads] == ["NBA", "NFL", "LoL", "CS2"], heads
         # soccer / tennis answer 404 here: their pills are hidden, as the classic tab hides them
@@ -214,7 +220,9 @@ def test_moneylines_errors_and_hidden_leagues(browser, env, monkeypatch):
         p.wait_for_function("document.querySelector('.v3x-division[aria-label=CS2]')?.textContent.includes('could not be refreshed')")
         assert "Prices could not be refreshed" in p.locator(".v3x-division[aria-label=NFL]").inner_text()
         assert p.locator(".v3x-division[aria-label=NBA] .v3x-ml").count() >= 1
-        assert p.locator(".v3x-ml-count").is_hidden()
+        # CS2 down no longer empties the count line: the sports that answered are still counted (2026-11-30)
+        count = p.locator(".v3x-ml-count").inner_text()
+        assert re.match(r"\d+ upcoming with prices · NBA \d+", count) and "CS2" not in count, count
         no_h_scroll(p)
         shot(p, "moneylines-390-light-errors")
         assert not p.errors, p.errors

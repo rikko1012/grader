@@ -297,7 +297,8 @@ def preview(root,state_for,rows,access=lambda d:True,now=None,limit=100,base=Non
          'subscribers':0,'payloads':[],'example':None}
     path=Path(root)/'workspace_alerts.db'
     if path.exists():
-        db=sqlite3.connect(f'file:{path.as_posix()}?mode=ro',uri=True,timeout=3)
+        import sqlite_ro                 # escaped read-only file URI (finding E)
+        db=sqlite_ro.ro_connect(path,timeout=3)
         db.row_factory=sqlite3.Row
         try:
             subs=db.execute('SELECT * FROM subscriptions WHERE expires_at>? ORDER BY member LIMIT ?',(now,limit)).fetchall()

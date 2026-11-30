@@ -3153,16 +3153,26 @@ async function loadMoneylines(force) {
   repaint();
   try {
     await Promise.all([
-      fetchMoneylines().catch(() => { ML.err = "CS2 prices could not be refreshed."; }).finally(repaint),
+      // a deadline (2026-11-30): a CS2 read that never answers no longer holds the tab's loading state; the read itself may still land
+      Promise.race([fetchMoneylines(), new Promise((_, no) => setTimeout(() => no(new Error("timeout")), 30000))])
+        .catch(() => { ML.err = "CS2 prices could not be refreshed."; }).finally(repaint),
       ...Object.keys(winnerNames).map(async league => {
         try {
-          const r = await fetchRetry("/api/moneyline-games?league=" + league, 1);
+          // a deadline on every league read (2026-11-30): one feed that never answers no longer holds the tab's loading state
+          const ctl = typeof AbortController === "function" ? new AbortController() : null;
+          const timer = setTimeout(() => { try { ctl && ctl.abort(); } catch {} }, 12000);
+          let r, doc;
+          try { r = await fetch("/api/moneyline-games?league=" + league, ctl ? {signal: ctl.signal} : {}); doc = r.ok ? await r.json() : null; }
+          finally { clearTimeout(timer); }
           if (r.status === 404) { winnerFeeds[league] = {hidden: true}; return; }
-          if (!r.ok) throw new Error();
-          const doc = await r.json();
-          if (doc.league !== league || !Array.isArray(doc.games)) throw new Error();
+          if (!r.ok || !doc || doc.league !== league || !Array.isArray(doc.games)) throw new Error();
+          let served = NaN; try { served = Date.parse(r.headers.get("X-Served-At") || r.headers.get("Date") || ""); } catch {}
+          doc._at = Date.now(); doc._served = isNaN(served) ? null : served;
           winnerFeeds[league] = doc;
-        } catch { winnerFeeds[league] = {error: true}; }
+        } catch {   // the last good prices stay, each until its own limit (winnerSection), with the failure said once
+          const prev = winnerFeeds[league];
+          winnerFeeds[league] = prev && prev.games && !prev.hidden ? {...prev, error: true} : {error: true};
+        }
         finally { repaint(); }
       })
     ]);
@@ -3220,6 +3230,21 @@ const tpLive = (t, m) => { if (!t || !(t.eligible ?? t.usable) || t.started || m
   const a = tpAge(t); return a != null && a <= (t.max_age_s || 180); };
 // the "Usable price only" filter and its count: Thunderpick's usable price OR an exchange's usable quote
 const mlUsable = m => mlExUsable(m) || tpLive(m.thunderpick, m);
+// an exchange source's age now (2026-11-30, the v3 view's rule): its age when the shared copy was built + the time since on the
+// server's clock. Past moneyline.STALE_AFTER (180 s) its blocks are no longer usable on this page, nor its baseline, so a page left
+// open (or a refresh that failed) never keeps an expired exchange price as current
+const ML_EX_MAX_AGE_S = 180;
+const mlExAge = p => { const d = ML.data || {}, s = (d.sources || {})[p], at = Date.parse(d.at);
+  return s && Number.isFinite(s.age_s) && !isNaN(at) ? s.age_s + Math.max(0, (mlNow() - at) / 1000) : null; };
+const mlLive = m => { const P = m.platforms || {}; let out = null;
+  for (const p of ["polymarket", "kalshi"]) {
+    const a = P[p] && P[p].usable ? mlExAge(p) : null;
+    if (a == null || a <= ML_EX_MAX_AGE_S) continue;
+    out = out || {...m, platforms: {...P}};
+    out.platforms[p] = {...P[p], usable: false};
+    if (m.baseline && m.baseline.platform === p) out.baseline = {};
+  }
+  return out || m; };
 const agoSec = s => s == null ? "–" : s < 90 ? `${Math.round(s)} s ago` : s < 5400 ? `${Math.round(s / 60)} min ago` : `${Math.round(s / 3600)} h ago`;
 const clockTime = s => { const d = new Date(s); return isNaN(d) ? "–" : d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"}); };
 // Thunderpick's own labels give times in UTC ("retrieved 16:39 UTC"): its block and status use UTC too, never a local
@@ -3364,7 +3389,8 @@ function mlStatusText(d) {
   // owner 2026-10-16: only sources with current prices, as plain update times - never a source's outage state
   const t = d.thunderpick || {}, qc = t.quotes_confirmed_at, qa = qc ? Math.max(0, (mlNow() - Date.parse(qc)) / 1000) : null;
   const tp = qa != null && qa <= (t.max_age_s || 4500) ? [`Thunderpick odds retrieved ${agoSec(qa)}`] : [];
-  const src = Object.entries(d.sources || {}).filter(([k, v]) => v.ok && v.age_s != null).map(([k, v]) => `${PLAT[k] || k}: prices from ${agoSec(v.age_s)}`);
+  const src = Object.entries(d.sources || {}).map(([k, v]) => [k, v, mlExAge(k)]).filter(([k, v, a]) => v.ok && a != null && a <= ML_EX_MAX_AGE_S)
+    .map(([k, v, a]) => `${PLAT[k] || k}: prices from ${agoSec(a)}`);
   return [...tp, ...src].join(" · ");
 }
 /* ML_RENDER_END */
@@ -3403,13 +3429,13 @@ function drawMoneylines() {
   // Thunderpick first (owner 2026-10-13) - its own honest state, then the exchanges
   $("#bstatus").textContent = mlStatusText(d);
   const q = fold(($("#bsearch").value || "").trim());
-  const list = d.matches.filter(m => !q || [m.teams.a, m.teams.b, m.event].some(x => fold(x).includes(q)));
+  const list = d.matches.map(mlLive).filter(m => !q || [m.teams.a, m.teams.b, m.event].some(x => fold(x).includes(q)));
   // one decision per match (server): any platform live, or the earliest stated start passed
   const up0 = list.filter(m => !mlStarted(m)), done = list.filter(mlStarted);
   const onlyU = true, up = OTView.sortMatches(up0.filter(mlUsable));      // owner 2026-10-16: matches without a current price are not listed
   // the search box is shared with the Prop Board: a leftover player search says so here (2026-10-13 audit: it emptied
   // the list and the tab read "No CS2 series-winner prices ... right now" and "0 of 0 matches" while 94 were listed)
-  const all0 = d.matches.filter(m => !mlStarted(m));
+  const all0 = d.matches.map(mlLive).filter(m => !mlStarted(m));
   $("#bcount").textContent = (q ? `search: ${up0.length} of ${all0.length} upcoming · ` : "") + "CS2 · " + mlCountText(up0);
   const clearQ = `<button type="button" class="chipbtn" data-mlclear="1">Clear search</button>`;
   const model = d.model || {}, rec = d.recommendation || "Shadow - not a staking recommendation";
@@ -3426,25 +3452,33 @@ function drawMoneylines() {
         <p>Expand the Grader pick to see which factors favour each team. The pick carries no stake or recommendation to wager.</p></details>`);
 }
 
+// the v3 view's rules (its leagueSection, 2026-11-30): each quote ages on the server's clock (X-Served-At) and leaves at
+// its own limit; a failed refresh keeps the last prices until then; soccer / tennis scope stated; search also reads the fixture name
+const WINNER_LIMIT_S = {soccer: 300, tennis: 300, lol: 600, nba: 1800, nfl: 1800};
 function winnerSection(league, term) {
   const doc = winnerFeeds[league], exchange = league === "lol";
   const expansion = ['soccer','tennis'].includes(league);
-  const limit = expansion ? 300000 : exchange ? 600000 : 1800000, now = Date.now();
+  const limit = WINNER_LIMIT_S[league] * 1000, now = doc && Number.isFinite(doc._served) ? doc._served + (Date.now() - doc._at) : Date.now();
   const fresh = t => { const age = now - Date.parse(t); return age >= -60000 && age <= limit; };
   const upcoming = (doc?.games || []).filter(g => Date.parse(g.start) > now);
-  const current = g => fresh(doc.observed_at) && fresh(g.seen_at);
+  const qSeen = (g, q) => q.seen_at || g.seen_at;
+  const current = g => fresh(doc.observed_at) && g.quotes.some(q => fresh(qSeen(g, q)));
   const showOlder = !expansion && !exchange && $("#mlolder").checked;
   const games = upcoming.filter(g => current(g) || (showOlder && now >= Date.parse(g.seen_at) && now - Date.parse(g.seen_at) <= 86400000));
-  const shown = games.filter(g => !term || [...g.teams, ...g.quotes.map(x => x.source)].some(s => fold(s).includes(term)));
-  const empty = !doc ? "Loading prices…" : doc.error ? "Prices could not be refreshed. Try Refresh."
+  const shown = games.filter(g => !term || [g.label, g.competition, ...g.teams, ...g.quotes.map(x => x.source)].some(s => s && fold(s).includes(term)));
+  const empty = !doc ? "Loading prices…" : doc.error && !games.length ? "Prices could not be refreshed: the price source is not answering. The tab tries again every minute."
     : doc.pending ? "Waiting for the first prices." : term && games.length ? "No matching games."
     : upcoming.length && !games.length ? "The last prices have expired. Waiting for fresh quotes."
     : "No current pre-game prices.";
-  return `<section class="ml-division"><h3>${winnerNames[league]} <small>${exchange ? "Series winner" : "Full game"}${shown.length ? " · " + shown.length : ""}</small></h3>`
+  const scope = exchange ? "Series winner" : league === "soccer" ? "Match result" : league === "tennis" ? "Match winner" : "Full game";
+  const kept = doc && doc.error && shown.length ? `<p class="small muted">${winnerNames[league]} could not refresh – showing the prices read ${ago(doc.observed_at)}.</p>` : "";
+  const note = league === "soccer" && shown.length ? `<p class="small muted">Match result over 90 minutes plus stoppage time: home win, draw or away win. Extra time and penalties are not included.</p>` : "";
+  return `<section class="ml-division"><h3>${winnerNames[league]} <small>${scope}${shown.length ? " · " + shown.length : ""}</small></h3>` + kept + note
     + (shown.map(g => {
-      const rows = g.quotes.map(q => ({
+      const c = current(g);
+      const rows = g.quotes.filter(q => !c || fresh(qSeen(g, q))).map(q => ({
         source: q.source, type: q.description || (q.kind === "midpoint" ? "Exchange midpoint" : "American odds via ESPN"),
-        age: (current(g) ? "Read " : "Older quote · read ") + ago(g.seen_at),
+        age: (c ? "Read " : "Older quote · read ") + ago(qSeen(g, q)),
         values: q.prices.map(v => !Number.isFinite(v) ? null : q.kind === "midpoint" ? (100 * v).toFixed(1) + "%" : (v > 0 ? "+" : "") + v)
       }));
       const key = JSON.stringify([league, g.id || [g.teams,g.start]]);

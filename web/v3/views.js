@@ -6,7 +6,7 @@
    1. Moneylines (#/tools?v3=moneylines): a v3 section inside the hub, so the member never leaves for the classic page. It reads the
       same two GETs the classic Moneylines tab reads (/api/moneylines: CS2 series winners, Thunderpick first, Polymarket / Kalshi as
       attributed comparisons; /api/moneyline-games?league=lol|nba|nfl|soccer|tennis), only while the view is open: 30 s throttle,
-      re-read every 60 s while visible. The rules are the classic tab's (web/index.html ML_RENDER block), ported as they are:
+      re-read every 60 s while visible (not after a 401), each feed on its own with a deadline (see loadOne). The rules are the classic tab's (web/index.html ML_RENDER block), ported as they are:
       the server-clock anchor (X-Served-At) for Thunderpick quote ages, a Thunderpick price only while current and before the start,
       exchange prices oriented to the card's first team (Kalshi's other YES contract kept apart), only usable, not-started matches,
       a league whose feed answers 404 is hidden, older NBA / NFL odds only on request. Open details and focus survive each repaint.
@@ -36,15 +36,24 @@
   var LEAGUES = ['nba', 'nfl', 'lol', 'soccer', 'tennis'];
   var NAMES = {cs2: 'CS2', lol: 'LoL', nba: 'NBA', nfl: 'NFL', soccer: 'Soccer', tennis: 'Tennis'};
   var PLAT = {polymarket: 'Polymarket', kalshi: 'Kalshi'};
-  var ML = {data: null, at: 0, served: null, err: null}, FEEDS = {}, ST = {sport: 'all', older: false, q: '', more: {}, loading: false, checked: 0};
+  /* Loading (2026-11-30, finding B): every feed loads on its own - one hung or failed sport never holds the others. Each request
+     has a deadline (DEADLINE_MS, aborted) and at most one retry after a short wait with jitter (401 / 404 never retried),
+     and always settles, so the loading state always clears. Refresh restarts a feed still waiting. A 401 shows the sign-in once
+     and stops the minute re-read until the next successful answer. A failed refresh keeps the last good prices with their real
+     age; each quote still leaves at its own freshness limit (EX_MAX_AGE_S = moneyline.STALE_AFTER for the exchanges, LIMIT_S for
+     the leagues), measured on the server's clock (X-Served-At), never in a calculation once expired. */
+  var DEADLINE_MS = 12000, RETRY_WAIT_MS = 800, EX_MAX_AGE_S = 180;
+  var LIMIT_S = {soccer: 300, tennis: 300, lol: 600, nba: 1800, nfl: 1800};
+  var ML = {data: null, at: 0, served: null, err: null, failedAt: 0}, FEEDS = {}, AUTH = null, INFLIGHT = {};
+  var ST = {sport: 'all', older: false, q: '', more: {}, loading: false, checked: 0};
   var sec = null, list = null, mlOn = false, opening = false;
 
   /* -- the classic tab's rules (web/index.html ML_RENDER block), unchanged */
-  function ago(t) {
-    var v = Date.parse(t); if (isNaN(v)) return '';
-    var s = Math.max(0, Math.round((Date.now() - v) / 1000));
+  function agoMs(ms) {
+    var s = Math.max(0, Math.round(ms / 1000));
     return s < 90 ? s + ' s ago' : s < 5400 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago';
   }
+  function ago(t, now) { var v = Date.parse(t); return isNaN(v) ? '' : agoMs((now == null ? mlNow() : now) - v); }
   function cents(x) { return x == null ? EN : (x * 100).toFixed(1) + '¢'; }
   function qty(x) { return x == null ? EN : Math.round(x).toLocaleString(); }
   function mlNow() {
@@ -52,6 +61,7 @@
     var b = ML.data && ML.data.at ? Date.parse(ML.data.at) : NaN, anchor = Math.max(ML.served || -Infinity, isNaN(b) ? -Infinity : b);
     return isFinite(anchor) ? anchor + (Date.now() - ML.at) : Date.now();
   }
+  function feedNow(doc) { return doc && num(doc._served) ? doc._served + (Date.now() - doc._at) : Date.now(); }
   function tpAge(t) {
     var v = Math.max(Date.parse(t && t.retrieved_at) || 0, Date.parse(t && t.event_last_observed) || 0);
     return v ? Math.max(0, (mlNow() - v) / 1000) : null;
@@ -60,6 +70,23 @@
   function tpLive(t, m) {
     if (!t || !(t.eligible != null ? t.eligible : t.usable) || t.started || mlStarted(m)) return false;
     var a = tpAge(t); return a != null && a <= (t.max_age_s || 180);
+  }
+  /* an exchange source's age now: its age when the shared copy was built + the time since (server clock) */
+  function exAge(p) {
+    var d = ML.data || {}, s = (d.sources || {})[p], at = Date.parse(d.at);
+    return s && num(s.age_s) && !isNaN(at) ? s.age_s + Math.max(0, (mlNow() - at) / 1000) : null;
+  }
+  /* the match as it stands now: an exchange block whose source passed EX_MAX_AGE_S is no longer usable (nor its baseline) */
+  function liveM(m) {
+    var P = m.platforms || {}, out = null;
+    ['polymarket', 'kalshi'].forEach(function (p) {
+      var a = P[p] && P[p].usable ? exAge(p) : null;
+      if (a == null || a <= EX_MAX_AGE_S) return;
+      out = out || Object.assign({}, m, {platforms: Object.assign({}, P)});
+      out.platforms[p] = Object.assign({}, P[p], {usable: false});
+      if (m.baseline && m.baseline.platform === p) out.baseline = {};
+    });
+    return out || m;
   }
   function exUsable(m) { var P = m.platforms || {}; return !!((P.polymarket || {}).usable || (P.kalshi || {}).usable); }
   function mlUsable(m) { return exUsable(m) || tpLive(m.thunderpick, m); }
@@ -75,18 +102,31 @@
   function statusLine(d) {
     var t = d.thunderpick || {}, qc = t.quotes_confirmed_at, qa = qc ? Math.max(0, (mlNow() - Date.parse(qc)) / 1000) : null;
     var out = qa != null && qa <= (t.max_age_s || 4500) ? ['Thunderpick odds checked ' + agoSec(qa)] : [];
-    Object.keys(d.sources || {}).forEach(function (k) { var v = d.sources[k]; if (v && v.ok && v.age_s != null) out.push((PLAT[k] || k) + ': prices from ' + agoSec(v.age_s)); });
+    Object.keys(d.sources || {}).forEach(function (k) {
+      var v = d.sources[k], a = exAge(k);
+      if (v && v.ok && a != null && a <= EX_MAX_AGE_S) out.push((PLAT[k] || k) + ': prices from ' + agoSec(a));
+    });
     return out.join(' · ');
   }
 
   /* -- markup */
-  function shortTeam(t) {                 /* table heads: a long name's last word, the full name in the title and for screen readers */
-    var s = String(t || ''), w = s.split(/\s+/);
-    return s.length > 12 && w.length > 1 ? '<abbr title="' + esc(s) + '">' + esc(w[w.length - 1]) + '</abbr><span class="sc-sr"> (' + esc(s) + ')</span>' : esc(s);
+  /* table heads: the full name, wrapped (never cut to one word: 'NorthEast United FC' read 'FC'), the full name
+     also in the title; the role (Home / Away) under it when the feed names it */
+  function head(full, role) {
+    var s = String(full || '');
+    return '<th scope="col" title="' + esc(s) + '"><span class="v3x-nm" lang="en">' + esc(s) + '</span>' + (role ? '<small>' + esc(role) + '</small>' : '') + '</th>';
   }
-  function table(teams, rows) {
-    return '<div class="v3x-mlt-wrap"><table class="v3x-mlt" aria-label="Moneyline prices"><thead><tr><th scope="col">Source</th>' +
-      teams.map(function (t) { return '<th scope="col">' + shortTeam(t) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+  function roles(g, teams) {
+    return teams.map(function (t, i) {
+      if (g.home && g.away) return t === g.home ? 'Home' : t === g.away ? 'Away' : '';
+      return '';
+    });
+  }
+  function table(teams, rows, rl) {
+    var r = rl || [];
+    return '<div class="v3x-mlt-wrap"><table class="v3x-mlt v3x-mlt--' + teams.length + '" aria-label="Moneyline prices"><colgroup><col class="c-src">' +
+      teams.map(function () { return '<col class="c-px">'; }).join('') + '</colgroup><thead><tr><th scope="col">Source</th>' +
+      teams.map(function (t, i) { return head(t, r[i]); }).join('') + '</tr></thead><tbody>' +
       rows.map(function (q) {
         return '<tr><th scope="row">' + esc(q.source) + '<small>' + esc(q.type) + (q.age ? ' · ' + esc(q.age) : '') + '</small></th>' +
           q.values.map(function (v) { return '<td>' + (v == null ? '<span aria-label="Price unavailable">' + DASH + '</span>' : esc(v)) + '</td>'; }).join('') + '</tr>';
@@ -116,16 +156,23 @@
   function ctxThunder(m, A, B) {
     var t = m.thunderpick;
     if (!t || !tpLive(t, m)) return '';                       /* a Thunderpick price that is not current is not shown at all */
-    var o = function (x) { return x == null ? EN : (+x).toFixed(2); }, lim = t.max_age_s || 180, age = tpAge(t);
-    var st = m && m.start ? Date.parse(m.start) : NaN, left = Math.min((lim - age) * 1000 + 1000, isNaN(st) ? Infinity : st - mlNow());
+    var o = function (x) { return x == null ? EN : (+x).toFixed(2); }, age = tpAge(t);
     var link = t.url && !t.started && !mlStarted(m) ? '<p><a class="v3x-link" href="' + esc(t.url) + '" target="_blank" rel="noopener noreferrer">Open match on Thunderpick ↗</a></p>' : '';
-    return '<div class="v3x-ctx" data-tpexp="' + Math.round(Date.now() + Math.max(0, left)) + '"><h4>Thunderpick · Primary source · bookmaker odds</h4>' +
+    return '<div class="v3x-ctx" data-tpexp="' + Math.round(cs2Exp(m)) + '"><h4>Thunderpick · Primary source · bookmaker odds</h4>' +
       '<p class="big">' + esc(A) + ' ' + pct(t.p_a) + ' · ' + esc(B) + ' ' + pct(t.p_b) + '</p>' +
       '<p>Market-implied probability (margin removed, proportional)</p>' +
       '<p>Decimal odds: ' + esc(A) + ' ' + o(t.odds_a) + ' · ' + esc(B) + ' ' + o(t.odds_b) + '</p>' +
       '<p>Raw implied (incl. margin): ' + esc(A) + ' ' + pct(t.implied_a_raw) + ' · ' + esc(B) + ' ' + pct(t.implied_b_raw) + ' · Bookmaker margin ' + pct(t.margin) + '</p>' +
       '<p class="f">Scope: series winner (' + esc(t.market || 'Match Winner') + ' market)</p>' +
       (t.retrieved_at ? '<p class="f">Retrieved by us ' + utcTime(t.retrieved_at) + ' (' + agoSec(age) + ') ' + EN + ' the feed publishes no quote time</p>' : '') + link + '</div>';
+  }
+  /* when this card next changes on its own (page clock, ms): a Thunderpick quote reaching its limit, an exchange source passing
+     EX_MAX_AGE_S, or the start */
+  function cs2Exp(m) {
+    var t = m.thunderpick, st = m && m.start ? Date.parse(m.start) : NaN, left = isNaN(st) ? Infinity : st - mlNow();
+    if (tpLive(t, m)) left = Math.min(left, ((t.max_age_s || 180) - tpAge(t)) * 1000 + 1000);
+    ['polymarket', 'kalshi'].forEach(function (p) { var a = (m.platforms || {})[p] && m.platforms[p].usable ? exAge(p) : null; if (a != null) left = Math.min(left, (EX_MAX_AGE_S - a) * 1000 + 1000); });
+    return Date.now() + Math.max(0, Math.min(left, 864e5));
   }
   function ctxSide(m, tu, quote) {
     var sd = m.side;
@@ -198,69 +245,122 @@
     });
     var pick = !tu && m.pick_without_book ? m.pick_without_book : m.research_pick;
     var key = JSON.stringify(['cs2', m.match_id || [A, B, m.start, m.event]]);
-    return '<article class="v3x-ml" data-ml-game="' + esc(key) + '"><div class="v3x-ml__top"><div class="v3x-ml__id"><h3 class="v3x-ml__fix">' + esc(A) + ' vs ' + esc(B) + '</h3>' +
+    return '<article class="v3x-ml" tabindex="-1" data-ml-game="' + esc(key) + '" data-exp="' + Math.round(cs2Exp(m)) + '"><div class="v3x-ml__top"><div class="v3x-ml__id"><h3 class="v3x-ml__fix">' + esc(A) + ' vs ' + esc(B) + '</h3>' +
       '<div class="v3x-ml__meta">' + esc(m.start ? when(m.start) : 'Start not listed') + (m.event ? ' · ' + esc(m.event) : '') + (m.bo ? ' · BO' + esc(m.bo) : '') + ' · Series winner</div></div>' +
       pickHead(pick) + (first ? split(A, B, first[0], first[1], pick && pick.team) : '') + '</div>' + table([A, B], rows) + pickWhy(pick) +
       '<details class="v3x-det" data-k="ctx"><summary>Context and quote details</summary><div class="v3x-ctx-grid">' + ctx + '</div></details></article>';
   }
+  function division(name, small, body, sub) {
+    return '<section class="v3x-division" aria-label="' + name + '"><div class="v3x-division__h"><h2>' + name + '<small>' + small + '</small></h2></div>' +
+      (sub || '') + body + '</section>';
+  }
+  function emptyP(t) { return '<p class="v3x-empty">' + esc(t) + '</p>'; }
+  var OUTAGE = 'Prices could not be refreshed: the price source is not answering. The page tries again every minute.';
+  function keptNote(name, readAt, now) {
+    return '<p class="v3x-kept" role="note">' + esc(name) + ' could not refresh ' + EN + ' showing the prices read ' + esc(ago(readAt, now) || 'earlier') + '.</p>';
+  }
+  /* a failed refresh whose kept prices have all passed their limit: nothing is shown as a price */
+  function expiredOutage(readAt, now) {
+    var a = ago(readAt, now);
+    return 'Prices could not be refreshed, and the last prices' + (a ? ' (read ' + a + ')' : '') + ' have expired. The page tries again every minute.';
+  }
+  var SOCCER_NOTE = 'Match result over 90 minutes plus stoppage time: home win, draw or away win. Extra time and penalties are not included.';
+  /* -> {html, n (current games shown, before "Show more"), all (current games, no search)} */
   function leagueSection(league, term) {
     var doc = FEEDS[league], exchange = league === 'lol', expansion = league === 'soccer' || league === 'tennis';
-    var limit = expansion ? 300000 : exchange ? 600000 : 1800000, now = Date.now();
-    var fresh = function (t) { var a = now - Date.parse(t); return a >= -60000 && a <= limit; };
+    var limit = LIMIT_S[league] * 1000, now = feedNow(doc);
+    var age = function (t) { return now - Date.parse(t); };
+    var fresh = function (t) { var a = age(t); return a >= -60000 && a <= limit; };
     var upcoming = ((doc && doc.games) || []).filter(function (g) { return Date.parse(g.start) > now; });
-    var current = function (g) { return fresh(doc.observed_at) && fresh(g.seen_at); };
+    var qSeen = function (g, q) { return q.seen_at || g.seen_at; };
+    /* current = the feed and at least one of the game's quotes within the limit; only those quotes are listed */
+    var current = function (g) { return fresh(doc.observed_at) && (g.quotes || []).some(function (q) { return fresh(qSeen(g, q)); }); };
     var showOlder = !expansion && !exchange && ST.older;
-    var games = upcoming.filter(function (g) { return current(g) || (showOlder && now >= Date.parse(g.seen_at) && now - Date.parse(g.seen_at) <= 86400000); });
-    var shown = games.filter(function (g) { return !term || (g.teams || []).concat((g.quotes || []).map(function (x) { return x.source; })).some(function (s) { return fold(s).indexOf(term) >= 0; }); });
-    var empty = !doc ? 'Loading prices…' : doc.error ? 'Prices could not be refreshed. Try Refresh.'
+    var older = function (g) { var a = age(g.seen_at); return showOlder && a >= 0 && a <= 86400000; };
+    var games = upcoming.filter(function (g) { return current(g) || older(g); });
+    var nCur = games.filter(current).length;
+    var hay = function (g) { return [g.label, g.competition].concat(g.teams || [], (g.quotes || []).map(function (x) { return x.source; })); };
+    var shown = games.filter(function (g) { return !term || hay(g).some(function (s) { return s && fold(s).indexOf(term) >= 0; }); });
+    var shownCur = shown.filter(current).length;
+    var empty = !doc ? 'Loading prices…' : doc.error && !doc.games ? OUTAGE : doc.error && !games.length ? expiredOutage(doc.observed_at, now)
       : doc.pending ? 'Waiting for the first prices.' : term && games.length ? 'No matching games.'
       : upcoming.length && !games.length ? 'The last prices have expired. Waiting for fresh quotes.' : 'No current pre-game prices.';
     var cap = ST.sport === 'all' && !ST.more[league] ? 3 : Infinity;
     var cards = shown.slice(0, cap).map(function (g) {
-      var c = current(g), teams = g.teams || [];
-      var rows = (g.quotes || []).map(function (q) {
+      var c = current(g), teams = g.teams || [], exp = Infinity;
+      var rows = (g.quotes || []).filter(function (q) { return !c || fresh(qSeen(g, q)); }).map(function (q) {
+        if (c) exp = Math.min(exp, limit - age(qSeen(g, q)) + 1000);
         return {source: q.source, type: q.description || (q.kind === 'midpoint' ? 'Exchange midpoint' : 'American odds via ESPN'),
-          age: (c ? 'Read ' : 'Older quote · read ') + ago(g.seen_at),
+          age: (c ? 'Read ' : 'Older quote · read ') + ago(qSeen(g, q), now),
           values: (q.prices || []).map(function (v) { return !num(v) ? null : q.kind === 'midpoint' ? (100 * v).toFixed(1) + '%' : (v > 0 ? '+' : '') + v; })};
       });
+      exp = Math.min(exp, Date.parse(g.start) - now);
       var key = JSON.stringify([league, g.id || [teams, g.start]]);
-      return '<article class="v3x-ml' + (c ? '' : ' is-older') + '" data-ml-game="' + esc(key) + '"><div class="v3x-ml__top"><div class="v3x-ml__id"><h3 class="v3x-ml__fix">' +
-        (g.label ? esc(g.label) : teams.map(esc).join(exchange ? ' vs ' : ' at ')) + '</h3><div class="v3x-ml__meta"><time datetime="' + esc(g.start) + '">' + esc(when(g.start)) + '</time></div></div>' +
-        pickHead(g.pick, !c) + '</div>' + table(teams, rows) + pickWhy(g.pick) + '</article>';
+      return '<article class="v3x-ml' + (c ? '' : ' is-older') + '" tabindex="-1" data-ml-game="' + esc(key) + '" data-exp="' + Math.round(Date.now() + Math.max(0, Math.min(exp, 864e5))) + '"><div class="v3x-ml__top"><div class="v3x-ml__id"><h3 class="v3x-ml__fix">' +
+        (g.label ? esc(g.label) : teams.map(esc).join(exchange ? ' vs ' : ' at ')) + '</h3><div class="v3x-ml__meta"><time datetime="' + esc(g.start) + '">' + esc(when(g.start)) + '</time>' +
+        (g.competition ? ' · ' + esc(g.competition) : '') + '</div></div>' +
+        pickHead(g.pick, !c) + '</div>' + table(teams, rows, roles(g, teams)) + pickWhy(g.pick) + '</article>';
     }).join('');
     var more = shown.length > cap ? '<button type="button" class="sc-btn v3x-more" data-v3x-more="' + league + '">Show ' + (shown.length - cap) + ' more ' + (shown.length - cap === 1 ? 'game' : 'games') + '</button>' : '';
-    return '<section class="v3x-division" aria-label="' + NAMES[league] + '"><div class="v3x-division__h"><h2>' + NAMES[league] + '<small>' + (exchange ? 'Series winner' : 'Full game') +
-      (shown.length ? ' · ' + shown.length : '') + '</small></h2></div>' + (cards ? cards + more : '<p class="v3x-empty">' + esc(empty) + '</p>') + '</section>';
+    var kept = doc && doc.error && doc.games && cards ? keptNote(NAMES[league], doc.observed_at, now) : '';
+    /* the header counts what the count line counts (current games); older odds, when asked for, are counted apart */
+    var nOld = shown.length - shownCur;
+    var small = (exchange ? 'Series winner' : league === 'soccer' ? 'Match result' : league === 'tennis' ? 'Match winner' : 'Full game') +
+      (shownCur ? ' · ' + shownCur : '') + (nOld ? ' · ' + nOld + ' older' : '');
+    return {n: shownCur, all: nCur, html: division(NAMES[league], small, kept + (cards ? cards + more : emptyP(empty)),
+      league === 'soccer' && cards ? '<p class="v3x-sub">' + SOCCER_NOTE + '</p>' : '')};
   }
   function cs2Section(term) {
     var d = ML.data;
-    if (!d || ML.err) return '<section class="v3x-division" aria-label="CS2"><div class="v3x-division__h"><h2>CS2<small>Series winner</small></h2></div><p class="v3x-empty">' +
-      (ML.err ? 'Prices could not be refreshed. Try Refresh.' : 'Loading series prices…') + '</p></section>';
-    var matches = d.matches || [];
+    if (!d) return {n: 0, all: 0, html: division('CS2', 'Series winner', emptyP(ML.err ? OUTAGE : 'Loading series prices…'))};
+    var matches = (d.matches || []).map(liveM);
     var found = matches.filter(function (m) { var t = m.teams || {}; return !term || [t.a, t.b, m.event].some(function (x) { return fold(x).indexOf(term) >= 0; }); });
-    var up0 = found.filter(function (m) { return !mlStarted(m); });
-    var up = up0.filter(mlUsable).sort(function (a, b) {
+    var byStart = function (a, b) {
       var ta = Number.isFinite(Date.parse(a.start)) ? Date.parse(a.start) : Infinity, tb = Number.isFinite(Date.parse(b.start)) ? Date.parse(b.start) : Infinity;
       return ta - tb;
-    });
-    var cards = up.map(cs2Card).filter(Boolean), cap = ST.sport === 'all' && !ST.more.cs2 ? 6 : Infinity;
+    };
+    var up0 = found.filter(function (m) { return !mlStarted(m); });
+    var cards = up0.filter(mlUsable).sort(byStart).map(cs2Card).filter(Boolean), cap = ST.sport === 'all' && !ST.more.cs2 ? 6 : Infinity;
+    var all = term ? matches.filter(function (m) { return !mlStarted(m) && mlUsable(m); }).map(cs2Card).filter(Boolean).length : cards.length;
     var more = cards.length > cap ? '<button type="button" class="sc-btn v3x-more" data-v3x-more="cs2">Show ' + (cards.length - cap) + ' more ' + (cards.length - cap === 1 ? 'match' : 'matches') + '</button>' : '';
     var empty = up0.length || !matches.length ? 'No CS2 series-winner prices right now.'
       : term && !found.length ? 'No match for “' + term + '” among the ' + matches.length + ' listed.'
       : term ? 'No upcoming match for “' + term + '” ' + EN + ' only started ones.' : 'No upcoming matches right now ' + EN + ' every listed match has started.';
-    return '<section class="v3x-division" aria-label="CS2"><div class="v3x-division__h"><h2>CS2<small>Series winner' + (cards.length ? ' · ' + cards.length : '') + '</small></h2></div>' +
-      (cards.length ? cards.slice(0, cap).join('') + more : '<p class="v3x-empty">' + esc(empty) + '</p>') +
+    var kept = ML.err && cards.length ? keptNote('CS2', d.at, mlNow()) : '';
+    if (ML.err && !cards.length) empty = expiredOutage(d.at, mlNow());
+    return {n: cards.length, all: all, html: division('CS2', 'Series winner' + (cards.length ? ' · ' + cards.length : ''), kept +
+      (cards.length ? cards.slice(0, cap).join('') + more : emptyP(empty)) +
       '<details class="v3x-det v3x-which" data-k="which"><summary>Which price is shown</summary><div><p><b>Thunderpick first.</b> Bookmaker odds with the margin removed, shown while they are current (retrieved within the last 75 minutes, before the match starts).</p>' +
       '<p><b>Exchanges.</b> Polymarket and Kalshi: each platform’s bid/ask midpoint for the first team, shown to 0.1%, when the quote is open, current and tight. A last trade is never used as a price.</p>' +
-      '<p>Expand the Grader pick to see which factors favour each team. The pick carries no stake or recommendation to wager.</p></div></details></section>';
+      '<p>Expand the Grader pick to see which factors favour each team. The pick carries no stake or recommendation to wager.</p></div></details>')};
   }
-  function countLine(term) {
-    var d = ML.data;
-    if (!d || ML.err || !(ST.sport === 'all' || ST.sport === 'cs2')) return '';
-    var matches = d.matches || [], all0 = matches.filter(function (m) { return !mlStarted(m); });
-    var up0 = matches.filter(function (m) { var t = m.teams || {}; return !mlStarted(m) && (!term || [t.a, t.b, m.event].some(function (x) { return fold(x).indexOf(term) >= 0; })); });
-    var n = up0.filter(mlUsable).length, st = statusLine(d);
-    return '<b>' + (term ? 'search: ' + up0.length + ' of ' + all0.length + ' upcoming · ' : '') + 'CS2 · ' + n + ' match' + (n === 1 ? '' : 'es') + ' with prices</b>' + (st ? ' · ' + esc(st) : '');
+  /* the count line: what the sections below list - the selected sport, the search, current prices only */
+  function countLine(term, counts) {
+    var keys = Object.keys(counts);
+    if (!keys.length) return '';
+    var n = 0, all = 0;
+    keys.forEach(function (k) { n += counts[k].n; all += counts[k].all; });
+    var st = (ST.sport === 'all' || ST.sport === 'cs2') && ML.data && !ML.err ? statusLine(ML.data) : '';
+    var srch = term ? 'search: ' + n + ' of ' + all + ' upcoming · ' : '';
+    if (ST.sport !== 'all') {
+      var c = counts[ST.sport] || {n: 0}, unit = ST.sport === 'cs2' ? 'match' : 'game', pl = unit === 'match' ? 'matches' : 'games';
+      return '<b>' + srch + NAMES[ST.sport] + ' · ' + c.n + ' ' + (c.n === 1 ? unit : pl) + ' with prices</b>' + (st ? ' · ' + esc(st) : '');
+    }
+    var parts = ['cs2'].concat(LEAGUES).filter(function (k) { return counts[k] && counts[k].n; }).map(function (k) { return NAMES[k] + ' ' + counts[k].n; });
+    return '<b>' + srch + n + ' upcoming with prices</b>' + (parts.length ? ' · ' + esc(parts.join(' · ')) : '') + (st ? ' · ' + esc(st) : '');
+  }
+  function authHtml() {
+    var up = AUTH && /^https:\/\/[^\s"<>]+$/.test(AUTH.upgrade || '') ? AUTH.upgrade : '';
+    return '<p class="v3x-empty v3x-auth" role="alert">' + (AUTH.signed_in
+      ? 'This Whop account does not include the Grader, so prices are not loaded.' + (up ? ' <a class="v3x-link" href="' + esc(up) + '">Join on Whop</a>' : '')
+      : 'Your session has ended. Sign in again to load prices. <a class="v3x-link" href="/auth/login">Sign in with Whop</a>') + '</p>';
+  }
+  function scroller(el) {
+    for (var p = el && el.parentElement; p && p !== document.body; p = p.parentElement) {
+      var o = getComputedStyle(p).overflowY;
+      if ((o === 'auto' || o === 'scroll') && p.scrollHeight > p.clientHeight) return p;
+    }
+    return document.scrollingElement || document.documentElement;
   }
   function paintML() {
     if (!sec || !mlOn) return;
@@ -272,61 +372,135 @@
     });
     var older = sec.querySelector('.v3x-older');
     older.hidden = !(ST.sport === 'all' || ST.sport === 'nba' || ST.sport === 'nfl') || !!(FEEDS.nba && FEEDS.nba.hidden && FEEDS.nfl && FEEDS.nfl.hidden);
-    var term = fold(ST.q.trim());
-    sec.querySelector('.v3x-ml-count').innerHTML = countLine(term);
-    var html = LEAGUES.filter(function (k) { return (ST.sport === 'all' || ST.sport === k) && !(FEEDS[k] && FEEDS[k].hidden); }).map(function (k) { return leagueSection(k, term); }).join('');
-    if (ST.sport === 'all' || ST.sport === 'cs2') html = (ST.sport === 'cs2' ? '' : html) + cs2Section(term);
-    if (!ML.at && ST.loading && !Object.keys(FEEDS).length) { V.state(list, 'loading', {rows: 4, label: 'Loading prices'}); return; }
-    /* keep open details and a focused summary across the repaint */
+    var term = fold(ST.q.trim()), counts = {}, html = '';
+    if (AUTH) html = authHtml();
+    else {
+      LEAGUES.filter(function (k) { return (ST.sport === 'all' || ST.sport === k) && !(FEEDS[k] && FEEDS[k].hidden); }).forEach(function (k) {
+        var s = leagueSection(k, term); counts[k] = s; if (ST.sport !== 'cs2') html += s.html;
+      });
+      if (ST.sport === 'all' || ST.sport === 'cs2') { var c = cs2Section(term); counts.cs2 = c; html += c.html; }
+    }
+    var cl = AUTH ? '' : countLine(term, counts), cEl = sec.querySelector('.v3x-ml-count');
+    if (cEl.innerHTML !== cl) cEl.innerHTML = cl;
+    if (!ML.at && ST.loading && !Object.keys(FEEDS).length && !AUTH) { V.state(list, 'loading', {rows: 4, label: 'Loading prices'}); list._mlHtml = null; return; }
+    if (list._mlHtml === html) return;                    /* nothing changed: leave the page as it is */
+    /* keep open details, focus (a summary, a link, Show more) and the reader's place across the repaint */
     var keyOf = function (el) { var g = el.closest('[data-ml-game]'); return JSON.stringify([g ? g.getAttribute('data-ml-game') : '', el.getAttribute('data-k') || '']); };
-    var open = {}, focused = null, fe = document.activeElement;
+    var open = {}, focused = null, link = null, moreKey = null, fe = document.activeElement;
     list.querySelectorAll('details[open]').forEach(function (d) { open[keyOf(d)] = 1; });
-    if (fe && fe.tagName === 'SUMMARY' && list.contains(fe)) focused = keyOf(fe.parentElement);
+    if (fe && list.contains(fe)) {
+      if (fe.tagName === 'SUMMARY') focused = keyOf(fe.parentElement);
+      else if (fe.tagName === 'A') link = [keyOf(fe), fe.getAttribute('href')];
+      else if (fe.hasAttribute('data-v3x-more')) moreKey = fe.getAttribute('data-v3x-more');
+    }
+    var anchor = null, sp = scroller(list);
+    var spTop = sp === document.scrollingElement || sp === document.documentElement ? 0 : sp.getBoundingClientRect().top;
+    var cards = list.querySelectorAll('[data-ml-game]');
+    for (var i = 0; i < cards.length; i++) { var r = cards[i].getBoundingClientRect(); if (r.bottom > spTop + 1) { anchor = [cards[i].getAttribute('data-ml-game'), r.top]; break; } }
     list.innerHTML = html;
+    list._mlHtml = html;
     list.querySelectorAll('details').forEach(function (d) {
       var k = keyOf(d);
       if (open[k]) d.open = true;
       if (focused === k) { var s = d.querySelector(':scope > summary'); if (s) s.focus({preventScroll: true}); }
     });
+    var byKey = function (k) { return [].filter.call(list.querySelectorAll('[data-ml-game]'), function (e) { return e.getAttribute('data-ml-game') === k; })[0]; };
+    if (anchor) {
+      var now = byKey(anchor[0]);
+      if (now) { var dy = now.getBoundingClientRect().top - anchor[1]; if (Math.abs(dy) >= 1) sp.scrollTop += dy; }
+    }
+    if (link) [].some.call(list.querySelectorAll('a[href]'), function (a) { if (a.getAttribute('href') === link[1] && keyOf(a) === link[0]) { a.focus({preventScroll: true}); return true; } return false; });
+    if (moreKey) { var mb = list.querySelector('[data-v3x-more="' + moreKey + '"]'); if (mb) mb.focus({preventScroll: true}); }
   }
-  function fetchJSON(url) {
-    var go = function () { return fetch(url, {credentials: 'same-origin', headers: {Accept: 'application/json'}}); };
-    return go().catch(function () { return new Promise(function (r) { setTimeout(r, 800); }).then(go); });
-  }
-  function loadCS2() {
-    return fetchJSON('/api/moneylines').then(function (r) {
-      return r.json().catch(function () { return null; }).then(function (d) {
-        if (!r.ok || !d || !Array.isArray(d.matches)) { ML.err = (d && (d.label || d.error)) || 'Market probability unavailable'; return; }
-        var served = NaN;
-        try { served = Date.parse(r.headers.get('X-Served-At') || r.headers.get('Date') || ''); } catch (e) { /* no header */ }
-        ML = {data: d, at: Date.now(), served: isNaN(served) ? null : served, err: null};
+  /* -- loading: one request per feed, a deadline on each, limited retries, always settles */
+  function attempt(url, f) {
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null, timer = null;
+    f.ctl = ctl;
+    var dead = new Promise(function (ok, no) { timer = setTimeout(function () { if (ctl) { try { ctl.abort(); } catch (e) { /* done */ } } no(new Error('timeout')); }, DEADLINE_MS); });
+    var go = fetch(url, {credentials: 'same-origin', headers: {Accept: 'application/json'}, signal: ctl ? ctl.signal : undefined}).then(function (r) {
+      return r.text().then(function (txt) {
+        var doc = null, s = NaN;
+        try { doc = JSON.parse(txt); } catch (e) { /* not JSON: an outage */ }
+        try { s = Date.parse(r.headers.get('X-Served-At') || r.headers.get('Date') || ''); } catch (e) { /* no header */ }
+        return {status: r.status, doc: doc, served: isNaN(s) ? null : s};
       });
-    }).catch(function () { ML.err = 'CS2 prices could not be refreshed.'; });
-  }
-  function loadLeague(league) {
-    return fetchJSON('/api/moneyline-games?league=' + league).then(function (r) {
-      if (r.status === 404) { FEEDS[league] = {hidden: true}; return; }
-      if (!r.ok) throw new Error('status ' + r.status);
-      return r.json().then(function (doc) {
-        if (!doc || doc.league !== league || !Array.isArray(doc.games)) throw new Error('shape');
-        FEEDS[league] = doc;
-      });
-    }).catch(function () { if (!(FEEDS[league] && FEEDS[league].hidden)) FEEDS[league] = {error: true}; });
-  }
-  function loadML(force) {
-    if (ST.loading || (!force && Date.now() - ST.checked < 30000)) { paintML(); return; }
-    ST.loading = true; paintML();
-    var busy = sec && sec.querySelector('[data-v3x="ml-refresh"]');
-    if (busy) busy.setAttribute('aria-busy', 'true');
-    Promise.all([loadCS2().then(paintML)].concat(LEAGUES.map(function (k) { return loadLeague(k).then(paintML); }))).then(function () {
-      ST.checked = Date.now(); ST.loading = false; paintML();
-      if (busy) busy.removeAttribute('aria-busy');
     });
+    return Promise.race([go, dead]).then(function (x) { clearTimeout(timer); return x; }, function (e) { clearTimeout(timer); throw e; });
   }
-  setInterval(function () { if (mlOn && document.visibilityState === 'visible') loadML(true); }, 60000);
-  setInterval(function () {                   /* a Thunderpick price that reaches its quote limit or the start re-draws the view */
-    if (mlOn && list && document.visibilityState === 'visible' && [].some.call(list.querySelectorAll('[data-tpexp]'), function (e) { return +e.getAttribute('data-tpexp') <= Date.now(); })) paintML();
+  /* one retry at most (a network error, a timeout or 502 / 503 / 504), after RETRY_WAIT_MS plus up to 700 ms of jitter, so tabs
+     do not retry in step; 401 / 404 / other answers are final. A source outage costs each tab two requests per feed per minute. */
+  function fetchFeed(url, f) {
+    var n = 0;
+    function again() {
+      n++;
+      var wait = RETRY_WAIT_MS + Math.floor(Math.random() * 700);
+      return new Promise(function (ok) { setTimeout(ok, wait); }).then(function () { if (f.cancelled) throw new Error('cancelled'); return run(); });
+    }
+    function run() {
+      return attempt(url, f).then(function (x) {
+        return (x.status === 502 || x.status === 503 || x.status === 504) && n < 1 && !f.cancelled ? again() : x;
+      }, function (e) {
+        if (f.cancelled || n >= 1) throw e;
+        return again();
+      });
+    }
+    return run();
+  }
+  function failed(key, kind) {
+    if (key === 'cs2') { ML.err = kind; ML.failedAt = Date.now(); return; }
+    var prev = FEEDS[key];
+    FEEDS[key] = prev && prev.games && !prev.hidden ? Object.assign({}, prev, {error: kind, failedAt: Date.now()}) : {error: kind, failedAt: Date.now()};
+  }
+  function loadOne(key) {
+    var old = INFLIGHT[key];
+    if (old) { old.cancelled = true; if (old.ctl) { try { old.ctl.abort(); } catch (e) { /* done */ } } }
+    var f = INFLIGHT[key] = {t0: Date.now(), cancelled: false, ctl: null};
+    var url = key === 'cs2' ? '/api/moneylines' : '/api/moneyline-games?league=' + key;
+    fetchFeed(url, f).then(function (x) {
+      if (f.cancelled) return;
+      if (x.status === 401) { AUTH = {signed_in: !!(x.doc && x.doc.signed_in), upgrade: x.doc && x.doc.upgrade}; failed(key, 'auth'); return; }
+      if (x.status === 404 && key !== 'cs2') { FEEDS[key] = {hidden: true}; return; }
+      var ok = x.status === 200 && x.doc && (key === 'cs2' ? Array.isArray(x.doc.matches) : x.doc.league === key && Array.isArray(x.doc.games));
+      if (!ok) { failed(key, 'outage'); return; }
+      AUTH = null;
+      if (key === 'cs2') ML = {data: x.doc, at: Date.now(), served: x.served, err: null, failedAt: 0};
+      else { x.doc._at = Date.now(); x.doc._served = x.served; FEEDS[key] = x.doc; }
+    }, function () { if (!f.cancelled) failed(key, 'outage'); }).then(function () {
+      if (INFLIGHT[key] === f) delete INFLIGHT[key];
+      if (!f.cancelled) settle();
+    }, function () { if (INFLIGHT[key] === f) delete INFLIGHT[key]; settle(); });
+  }
+  function busyMark() {
+    var b = sec && sec.querySelector('[data-v3x="ml-refresh"]');
+    if (!b) return;
+    if (ST.loading) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
+  }
+  function settle() {
+    ST.loading = Object.keys(INFLIGHT).length > 0;
+    if (!ST.loading) ST.checked = Date.now();
+    busyMark();
+    try { paintML(); } catch (e) { setTimeout(function () { throw e; }); }   /* a paint error never leaves the view loading */
+  }
+  /* mode: 'force' = Refresh (restarts a feed still waiting), 'open' = the view opens (30 s throttle), 'poll' = the minute re-read */
+  function loadML(mode) {
+    if (mode === 'open' && Date.now() - ST.checked < 30000) { paintML(); return; }
+    ['cs2'].concat(LEAGUES).forEach(function (k) {
+      var f = INFLIGHT[k];
+      if (f && (mode !== 'force' || Date.now() - f.t0 < 1500)) return;
+      loadOne(k);
+    });
+    ST.loading = Object.keys(INFLIGHT).length > 0;
+    busyMark(); paintML();
+  }
+  setInterval(function () { if (mlOn && document.visibilityState === 'visible' && !AUTH) loadML('poll'); }, 60000);
+  setInterval(function () {                   /* a quote that reaches its limit, or a start, re-draws the view */
+    if (mlOn && list && document.visibilityState === 'visible' && [].some.call(list.querySelectorAll('[data-exp],[data-tpexp]'), function (e) { return +(e.getAttribute('data-exp') || e.getAttribute('data-tpexp')) <= Date.now(); })) paintML();
   }, 5000);
+  document.addEventListener('visibilitychange', function () {            /* back to the tab: expired quotes leave at once */
+    if (!mlOn || document.visibilityState !== 'visible') return;
+    paintML();
+    if (!AUTH && Date.now() - ST.checked > 60000) loadML('poll');
+  });
 
   function buildML(h) {
     var center = h.querySelector('#hub-center');
@@ -341,15 +515,23 @@
       '<div class="v3x-ml-body"><div class="v3x-pills" role="group" aria-label="Moneyline sport">' + pills + '</div>' +
       '<div class="v3x-bar"><label class="v3x-search"><span class="sc-sr">Search moneylines</span><input type="search" placeholder="Search moneylines by team or event" aria-label="Search moneylines by team or event"></label>' +
       '<label class="v3x-older"><input type="checkbox"> Include older game odds</label></div>' +
-      '<p class="v3x-ml-count" role="status"></p><div class="v3x-ml-list" aria-live="polite"></div></div>';
+      '<p class="v3x-ml-count" role="status"></p><div class="v3x-ml-list"></div></div>';
     center.appendChild(sec);
     list = sec.querySelector('.v3x-ml-list');
     sec.addEventListener('click', function (e) {
       var b = e.target.closest('[data-v3x-sport]');
       if (b) { ST.sport = b.getAttribute('data-v3x-sport'); paintML(); return; }
       var m = e.target.closest('[data-v3x-more]');
-      if (m) { ST.more[m.getAttribute('data-v3x-more')] = 1; paintML(); return; }
-      if (e.target.closest('[data-v3x="ml-refresh"]')) loadML(true);
+      if (m) {                                /* Show more: focus moves to the first card it revealed */
+        var k = m.getAttribute('data-v3x-more'), dv = m.closest('.v3x-division'), lbl = dv && dv.getAttribute('aria-label');
+        var before = dv ? [].map.call(dv.querySelectorAll('[data-ml-game]'), function (a) { return a.getAttribute('data-ml-game'); }) : [];
+        ST.more[k] = 1; paintML();
+        var nd = lbl && list.querySelector('.v3x-division[aria-label="' + lbl + '"]');
+        var first = nd && [].filter.call(nd.querySelectorAll('[data-ml-game]'), function (a) { return before.indexOf(a.getAttribute('data-ml-game')) < 0; })[0];
+        if (first) first.focus({preventScroll: true});
+        return;
+      }
+      if (e.target.closest('[data-v3x="ml-refresh"]')) loadML('force');
     });
     var input = sec.querySelector('input[type=search]'), t = null;
     input.addEventListener('input', function () { clearTimeout(t); t = setTimeout(function () { ST.q = input.value; paintML(); }, 120); });
@@ -364,7 +546,7 @@
     h.classList.toggle('v3x-ml-on', on);
     if (sec.hidden === on) sec.hidden = !on;
     if (on) {
-      loadML(false);
+      loadML('open');
       if (focus) { var t = $('v3-ml-title'); if (t) t.focus({preventScroll: true}); var c = $('hub-center'); if (c) c.scrollTop = 0; window.scrollTo(0, 0); }
     }
   }

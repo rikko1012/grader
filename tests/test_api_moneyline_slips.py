@@ -160,6 +160,31 @@ def test_winner_feed_checks_league_before_reading(env, monkeypatch):
     assert reads == ["lol"]
 
 
+def test_winner_feed_sends_the_server_clock_on_200_and_304(env, monkeypatch):
+    """/api/moneyline-games carries X-Served-At (the page ages each league quote on the server's clock, 2026-11-30) on the shared
+    200 and on the 304 a re-read with the same ETag gets; the body stays the one shared copy."""
+    import workspace_api
+    import workspace_game_books
+    monkeypatch.setattr(workspace_api, "access", lambda *args: {"soccer": True})
+    body = b'{"league":"soccer","observed_at":"2026-11-30T00:00:00Z","games":[]}'
+    monkeypatch.setattr(workspace_game_books, "moneylines", lambda srv, league: (200, body))
+
+    def get(extra=None):
+        c = http.client.HTTPConnection("127.0.0.1", env["port"], timeout=30)
+        c.request("GET", "/api/moneyline-games?league=soccer", headers=dict({"Cookie": f"{whop_auth.COOKIE}=good-alice"}, **(extra or {})))
+        r = c.getresponse()
+        out = (r.status, dict(r.getheaders()), r.read())
+        c.close()
+        return out
+    st, h, got = get()
+    assert st == 200 and got == body
+    served = datetime.fromisoformat(h["X-Served-At"].replace("Z", "+00:00"))       # the server's clock (recorded here)
+    assert served.tzinfo is not None
+    st2, h2, got2 = get({"If-None-Match": h["ETag"]})
+    assert st2 == 304 and got2 == b"" and "X-Served-At" in h2
+    assert datetime.fromisoformat(h2["X-Served-At"].replace("Z", "+00:00")) >= served
+
+
 def test_moneylines_shape_shadow_labels_and_no_raw_payloads(env):
     st, d = call(env, "GET", "/api/moneylines", member="alice")
     assert st == 200
