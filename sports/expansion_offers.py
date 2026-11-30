@@ -77,6 +77,16 @@ def timestamp(v):
         return None
 
 
+YEAR_PREFIX = re.compile(r"^(?:19|20)\d{2} (?=\S)")
+
+
+def tour_label(group):
+    """Underdog's competition label without a leading season year: '2025 ATP Challenger Bogota (Los Lagartos)' ->
+    'ATP Challenger Bogota (Los Lagartos)' (lc-4, owner 2026-11-29 item 5: 6 live lines whose tour / level read None only
+    because of the year). Exactly one leading 4-digit year and a space; every other label is returned unchanged."""
+    return YEAR_PREFIX.sub("", str(group or ""), count=1)
+
+
 def finish(row):
     # Immutable quote revision: collection time never changes price identity.
     content = {k:v for k,v in row.items() if k not in ("observed_at", "source_updated_at")}
@@ -166,6 +176,10 @@ def prizepicks(body, sport, observed_at, league=None):
             by_text = a.get("description") if a.get("description") and a.get("description") != me else None
             if by_text and duration and by_game and by_text == f"{by_game} {duration}":
                 by_text = by_game        # soccer-grades-1120: set lines read "<opponent> 1st Set" - the exact period suffix
+            elif by_text and not by_game and scope in ("set1", "set2") and by_text.endswith(f" {duration}")                     and by_text[:-len(duration) - 1].strip():
+                # lc-4 (owner 2026-11-29, item 5): the same exact period suffix on a set line whose game carries no team
+                # names ("Jenny Lim 1st Set", live 2026-11-29): only that exact " <duration>" ending is removed, nothing else
+                by_text = by_text[:-len(duration) - 1].strip()
             opponent = by_game or by_text
             if (by_game and by_text and by_game != by_text) or not opponent or "/" in opponent or "/" in str(me):
                 opponent = None
@@ -239,7 +253,7 @@ def underdog(body, observed_at):
             # the game still names both sides, with an optional seed prefix ("(2) Kyrian Jacquet"). Empty: unlinked.
             side = 'home' if game.get('home_player_id') == other else 'away'
             rival = re.sub(r'^\(\d+\)\s*', '', str(game.get(f'{side}_player_name') or '').strip())
-        group = str(game.get('sport_group_name') or '')
+        group = tour_label(game.get('sport_group_name'))
         tour = 'wta' if group.startswith('WTA ') else 'atp' if group.startswith('ATP ') else None
         rows.append(finish({"sport": "tennis", "platform": "underdog", "offer_id": str(line["id"]),
             "event_id": f"tennis:underdog:{game['id']}", "player_id": f"tennis:underdog:{p['id']}",

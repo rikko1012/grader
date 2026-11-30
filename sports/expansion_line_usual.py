@@ -40,6 +40,21 @@ lc-3 (owner 2026-11-29, items 2 and 5), new tables only:
   append-on-change record with its own timestamps, apart from the side rows ("current line versus prior games' closing
   lines"); the report labels both (COMPARISONS).
 
+lc-4 (owner 2026-11-29 round 4, items 1, 3 and 7), ADD COLUMN only:
+- available sides: closings and sightings carry `sides` and side rows `offered_sides` (the sides the book lists on that exact
+  line: "over", "under" or "over,under"). A one-sided standard line is kept (its line value is the book's standard line, the
+  closing-line history uses it); a NULL stored before lc-4 is never a change (no rewrite burst). A side row never names an
+  original side the line does not offer (the expansion grader grades offered sides only; this is a second guard), so no
+  unavailable side reaches the closing comparison or an export. Nothing in lu-1 computes a no-vig chance or needs both prices.
+- closing comparison exclusions: a compared line whose event is not eligible under the usual-line rule (eligible(): not a
+  definite final at its stored start, cancelled / postponed / walkover / retired ..., or the player voided as did-not-play), or
+  whose original side is not offered, keeps its classifier result unchanged and gets `excluded` = that reason code; excluded
+  lines stay out of the movement stats and are counted by reason (pending = no definite status yet, apart from definite
+  ineligible outcomes). The report refreshes the comparison events' statuses itself (bounded, the same readers).
+- actual coverage (stats["coverage"]["actual"], kept with each pass): per platform, unique players with a pre-start line,
+  unique resolved standard keys (player, stat, period, platform), each key's number of DISTINCT eligible prior events (events,
+  never rows / revisions / books / markets; 0 / 1 / 2 / 3+), lines with a usual line (>= MIN_EVENTS such events) and moved lines.
+
 SCOUT_LINE_USUAL=0 switches it off: nothing is read or written and research.json / the board bytes are as before.
 """
 import json
@@ -135,8 +150,12 @@ CREATE TRIGGER IF NOT EXISTS closing_compare_no_update BEFORE UPDATE ON closing_
 CREATE TRIGGER IF NOT EXISTS closing_compare_no_delete BEFORE DELETE ON closing_compare BEGIN SELECT RAISE(ABORT, 'closing_compare is append-only'); END;
 """
 SIDE_ADD = {"variant": "TEXT", "offer_id": "TEXT", "offer_revision": "TEXT", "observed_at": "TEXT", "forecast_id": "TEXT",
-            "model_version": "TEXT", "side": "TEXT"}
-CLOSINGS_ADD = {"variant": "TEXT", "offer_id": "TEXT", "revision": "TEXT"}
+            "model_version": "TEXT", "side": "TEXT", "offered_sides": "TEXT"}
+CLOSINGS_ADD = {"variant": "TEXT", "offer_id": "TEXT", "revision": "TEXT", "sides": "TEXT"}
+SIGHTINGS_ADD = {"sides": "TEXT"}
+COMPARE_ADD = {"excluded": "TEXT"}
+# lc-4: closing-comparison exclusions with no definite status yet (re-read every report) vs definite ineligible outcomes
+PENDING = ("no_status_source", "no_record", "not_final", "start_unknown")
 
 
 def on():
@@ -173,7 +192,13 @@ def connect(directory):
 
 
 SIDE_CMP = ("dir", "codes", "usual", "n", "gap", "explained", "forecast_id", "side", "offer_revision")
-SIDE_EXTRA = ("variant", "offer_id", "offer_revision", "observed_at", "forecast_id", "model_version", "side")
+SIDE_EXTRA = ("variant", "offer_id", "offer_revision", "observed_at", "forecast_id", "model_version", "side", "offered_sides")
+
+
+def sides_of(offer):
+    """lc-4: the sides this exact line lists ('over', 'under' or 'over,under'), or None when the offer names none."""
+    got = sorted(k for k in (offer.get("sides") or {}) if k in ("over", "under"))
+    return ",".join(got) or None
 
 
 def side_migrate(con):
@@ -182,10 +207,11 @@ def side_migrate(con):
     for col, typ in (("start", "TEXT"),) + tuple(SIDE_ADD.items()):
         if col not in have:
             con.execute(f"ALTER TABLE side ADD COLUMN {col} {typ}")
-    have = {r[1] for r in con.execute("PRAGMA table_info(closings)")}
-    for col, typ in CLOSINGS_ADD.items():
-        if col not in have:
-            con.execute(f"ALTER TABLE closings ADD COLUMN {col} {typ}")
+    for table, add in (("closings", CLOSINGS_ADD), ("sightings", SIGHTINGS_ADD), ("closing_compare", COMPARE_ADD)):
+        have = {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
+        for col, typ in add.items():
+            if col not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
     con.execute("CREATE INDEX IF NOT EXISTS side_key ON side (sport, key, event, line, id)")
     con.execute("CREATE INDEX IF NOT EXISTS side_event ON side (sport, event)")      # side_write's latest-row lookup
     con.execute("CREATE INDEX IF NOT EXISTS side_start ON side (sport, start)")      # closing_compare's bounded window
@@ -212,21 +238,23 @@ def side_write(con, rows):
         for i in range(0, len(evs), PARAMS):
             part = evs[i:i + PARAMS]
             for row in con.execute(
-                    "SELECT key, event, line, dir, codes, usual, n, gap, explained, forecast_id, side, offer_revision FROM side "
-                    "WHERE id IN (SELECT MAX(id) FROM side "
+                    "SELECT key, event, line, dir, codes, usual, n, gap, explained, forecast_id, side, offer_revision, offered_sides "
+                    "FROM side WHERE id IN (SELECT MAX(id) FROM side "
                     f"WHERE sport = ? AND event IN ({','.join('?' * len(part))}) GROUP BY key, event, line)", [sport] + part):
-                latest[(sport, row[0], row[1], row[2])] = _state(row[3:])
+                latest[(sport, row[0], row[1], row[2])] = (_state(row[3:12]), row[12])
     n = 0
     with con:
         for r in rows:
             k, st = (r["sport"], r["key"], r["event"], r["line"]), _state([r.get(c) for c in SIDE_CMP])
-            if latest.get(k) == st:
+            old = latest.get(k)
+            # lc-4: a change of the listed sides is a change; a row stored before lc-4 (NULL) is not compared on it
+            if old is not None and old[0] == st and (old[1] is None or old[1] == r.get("offered_sides")):
                 continue
             con.execute("INSERT INTO side (version, sport, key, event, start, line, usual, n, gap, dir, explained, codes, at, "
                         f"{', '.join(SIDE_EXTRA)}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?{',?' * len(SIDE_EXTRA)})",
                         (r["version"], r["sport"], r["key"], r["event"], r.get("start"), r["line"], r["usual"], r["n"], r["gap"],
                          st[0], st[5], st[1], r["at"]) + tuple(r.get(c) for c in SIDE_EXTRA))
-            latest[k] = st
+            latest[k] = (st, r.get("offered_sides"))
             n += 1
     return n
 
@@ -339,15 +367,15 @@ def facts(sport, offer, entry, ctx_now, used_rows, u, direction):
 # ------------------------------------------------------------------------------------------------ the pass
 
 def _latest(con, keys):
-    """{(platform, player, stat, scope, event): (line, ctx json)} - the latest closing of each current event."""
+    """{(platform, player, stat, scope, event): (line, ctx json, sides)} - the latest closing of each current event."""
     out = {}
     events = sorted({k[4] for k in keys})
     for i in range(0, len(events), PARAMS):
         part = events[i:i + PARAMS]
-        for platform, player, stat, scope, event, line, ctx in con.execute(
-                f"SELECT platform, player, stat, scope, event, line, ctx FROM closings WHERE event IN ({','.join('?' * len(part))}) "
-                "ORDER BY id", part):
-            out[(platform, player, stat, scope, event)] = (line, ctx)
+        for platform, player, stat, scope, event, line, ctx, sides in con.execute(
+                "SELECT platform, player, stat, scope, event, line, ctx, sides FROM closings WHERE event IN "
+                f"({','.join('?' * len(part))}) ORDER BY id", part):
+            out[(platform, player, stat, scope, event)] = (line, ctx, sides)
     return out
 
 
@@ -679,7 +707,10 @@ def _forecast_of(o, entry, forecasts, okey):
     if (not isinstance(f, dict) or f.get("offer_revision") != o.get("revision") or f.get("line") != o.get("line")
             or f.get("side") not in ("over", "under") or f.get("identity") != entry.get("identity") or not f.get("id")):
         return {}
-    return {"forecast_id": f["id"], "model_version": f.get("model_version"), "side": f["side"]}
+    out = {"forecast_id": f["id"], "model_version": f.get("model_version"), "side": f["side"]}
+    if o.get("sides") and f["side"] not in o["sides"]:
+        out["side"] = None          # lc-4: never an original side the line does not offer (the block keeps its revision id)
+    return out
 
 
 def _offer_key():
@@ -702,6 +733,7 @@ def annotate(sport, offers, players, research_key, directory, contexts=None, now
     cov.update(seen=0, started=0, above=0, below=0, unmoved=0, explained=0, unexplained=0, with_forecast_side=0)
     stats["coverage"] = cov
     cur, alts, candidates = {}, [], 0
+    book_players = {}                           # lc-4 actual coverage: platform -> book player ids with a pre-start line
     for o in offers:
         if o.get("sport") != sport:
             continue
@@ -710,6 +742,7 @@ def annotate(sport, offers, players, research_key, directory, contexts=None, now
             cov["started"] += 1                     # on the board but started: not a pre-game line (not counted as seen)
             continue
         cov["seen"] += 1
+        book_players.setdefault(str(o.get("platform")), set()).add(o.get("player_id"))
         k = research_key(o)
         entry = players.get(k) or {}
         ident = entry.get("identity") or {}
@@ -735,6 +768,7 @@ def annotate(sport, offers, players, research_key, directory, contexts=None, now
             cur[k] = (o, entry)
     cov["folded_duplicate"] = candidates - len(cur)
     stats["resolved"] = len(cur)
+    cov["actual"] = {p: _actual_row(len(ids)) for p, ids in sorted(book_players.items())}
     if not cur and not alts:
         return {}, stats
     try:
@@ -755,26 +789,33 @@ def annotate(sport, offers, players, research_key, directory, contexts=None, now
                 o = cur[k][0]
                 seen = z(o.get("observed_at")) or now
                 # sightings: the last pre-start observation of this exact key + variant (a closing is verified against it)
+                sides = sides_of(o)
                 con.execute("INSERT INTO sightings (platform, player, stat, scope, event, variant, line, offer_id, revision, start, "
-                            "last_seen) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (platform, player, stat, scope, event, variant) "
-                            "DO UPDATE SET line = excluded.line, offer_id = excluded.offer_id, revision = excluded.revision, "
-                            "start = excluded.start, last_seen = excluded.last_seen WHERE excluded.last_seen >= sightings.last_seen",
+                            "last_seen, sides) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (platform, player, stat, scope, event, "
+                            "variant) DO UPDATE SET line = excluded.line, offer_id = excluded.offer_id, revision = excluded.revision, "
+                            "start = excluded.start, last_seen = excluded.last_seen, sides = excluded.sides "
+                            "WHERE excluded.last_seen >= sightings.last_seen",
                             ckey[:5] + (o.get("variant"), float(o["line"]), _s(o.get("offer_id")), _s(o.get("revision")),
-                                        z(o["start"]), seen))
+                                        z(o["start"]), seen, sides))
                 c = json.dumps(ctx, sort_keys=True, separators=(",", ":"))
-                if latest.get(ckey) == (float(o["line"]), c):
+                prev = latest.get(ckey)
+                # lc-4: a one-sided standard line is a closing like any other (its line is the book's standard line); a
+                # change of the listed sides is a new row, a row stored before lc-4 (sides NULL) is compared on line + ctx only
+                if prev is not None and prev[:2] == (float(o["line"]), c) and (prev[2] is None or prev[2] == sides):
                     continue
                 con.execute("INSERT INTO closings (platform, player, stat, scope, event, start, line, seen, ctx, variant, offer_id, "
-                            "revision) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                            "revision, sides) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                             ckey[:5] + (z(o["start"]), float(o["line"]), seen, c, o.get("variant"), _s(o.get("offer_id")),
-                                        _s(o.get("revision"))))
+                                        _s(o.get("revision")), sides))
                 stats["closings_written"] += 1
             for o, ident, st in alts:               # an alternate (demon / goblin) sighting: never a closing, only evidence
                 con.execute("INSERT INTO sightings (platform, player, stat, scope, event, variant, line, offer_id, revision, start, "
-                            "last_seen) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (platform, player, stat, scope, event, variant) "
-                            "DO UPDATE SET line = excluded.line, last_seen = excluded.last_seen WHERE excluded.last_seen >= sightings.last_seen",
+                            "last_seen, sides) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (platform, player, stat, scope, event, "
+                            "variant) DO UPDATE SET line = excluded.line, last_seen = excluded.last_seen, sides = excluded.sides "
+                            "WHERE excluded.last_seen >= sightings.last_seen",
                             (o["platform"], ident["player_id"], o["stat"], o["scope"], ident["event_id"], str(o["variant"]),
-                             float(o["line"]), _s(o.get("offer_id")), _s(o.get("revision")), st, z(o.get("observed_at")) or now))
+                             float(o["line"]), _s(o.get("offer_id")), _s(o.get("revision")), st, z(o.get("observed_at")) or now,
+                             sides_of(o)))
         priors = _priors(con, {r[0][1] for r in rows.values()}, now)
         # lc-3 eligibility: only closings of events with a definite final status count (fail closed); the rows stay as stored
         pairs = {(p["event"], pk[1]) for pk, rs in priors.items() for p in rs}
@@ -783,6 +824,11 @@ def annotate(sport, offers, players, research_key, directory, contexts=None, now
         excluded = {}
         priors = {pk: filter_eligible(rs, pk[1], evs, pls, excluded) for pk, rs in priors.items()}
         cov["ineligible_events"] = {why: len(x) for why, x in sorted(excluded.items())}
+        # lc-4 actual coverage: DISTINCT eligible prior events per key (every line, budget or not; rows / revisions / books /
+        # markets of one event count once - the same count usual() needs MIN_EVENTS of)
+        prior_events = {}
+        for k, (ckey, ctx) in rows.items():
+            prior_events[k] = len({p["event"] for p in priors.get(ckey[:4]) or () if p["event"] != ckey[4] and p["start"] < now})
         found, done = {}, 0
         for k, (ckey, ctx) in rows.items():
             if time.monotonic() - t0 > budget_s:
@@ -821,13 +867,15 @@ def annotate(sport, offers, players, research_key, directory, contexts=None, now
                 stats["moved"] += 1
                 stats["explained"] += bool(b["explained"])
                 cov["explained" if b["explained"] else "unexplained"] += 1
-            cov["with_forecast_side"] += bool(fc)
+            cov["with_forecast_side"] += bool(fc.get("side"))   # lc-4: an unoffered side is not one
             row = lu.side_row(sport, "|".join(ckey[:4]), ckey[4], b, now)
             if row:
                 row.update(start=z(o["start"]), variant=o.get("variant"), offer_id=_s(o.get("offer_id")),
-                           offer_revision=_s(o.get("revision")), observed_at=z(o.get("observed_at")), **fc)
+                           offer_revision=_s(o.get("revision")), observed_at=z(o.get("observed_at")), offered_sides=sides_of(o),
+                           **fc)
                 side_rows.append(row)
         stats["side_written"] = side_write(con, side_rows)
+        _actual_fill(cov["actual"], rows, prior_events, blocks)
         _prune(con, now)
         _coverage_pass(con, now, cov)
         if time.monotonic() - t0 < budget_s:
@@ -843,6 +891,32 @@ def annotate(sport, offers, players, research_key, directory, contexts=None, now
 
 def _s(x):
     return None if x is None else str(x)
+
+
+def _actual_row(players=0):
+    return {"players_with_line": players, "resolved_players": 0, "keys": 0, "lines": 0,
+            "prior_events": {"0": 0, "1": 0, "2": 0, "3+": 0}, "qualifying_lines": 0, "moved_lines": 0}
+
+
+def _actual_fill(actual, rows, prior_events, blocks):
+    """lc-4 item 7: per platform - resolved players, unique keys, each key's distinct eligible prior events (0 / 1 / 2 / 3+, the
+    most any line of that key has), lines with a usual line (>= MIN_EVENTS such events; usual() is the one rule) and moved."""
+    per = {}
+    for k, (ckey, _) in rows.items():
+        p = str(ckey[0])
+        a = actual.setdefault(p, _actual_row())
+        a["lines"] += 1
+        d = per.setdefault(p, {"players": set(), "keys": {}})
+        d["players"].add(ckey[1])
+        d["keys"][ckey[:4]] = max(d["keys"].get(ckey[:4], 0), prior_events.get(k, 0))
+        if k in blocks:
+            a["qualifying_lines"] += 1
+            a["moved_lines"] += bool(blocks[k].get("dir"))
+    for p, d in per.items():
+        a = actual[p]
+        a["resolved_players"], a["keys"] = len(d["players"]), len(d["keys"])
+        for n in d["keys"].values():
+            a["prior_events"]["3+" if n >= lu.MIN_EVENTS else str(n)] += 1
 
 
 def _prune(con, now):
@@ -969,8 +1043,11 @@ def _stats(xs):
 
 
 def aggregate(results, without_side, sample=REPORT_SAMPLE):
-    """Counts by status / reason, toward_side stats with n (overall, by dir x explained, by original side), samples."""
-    avail = [r for r in results if r["status"] == "available"]
+    """Counts by status / reason, toward_side stats with n (overall, by dir x explained, by original side), samples. lc-4: an
+    excluded line (r["excluded"]) keeps its status in the counts and samples but is left out of every toward_side stat;
+    excluded counts are listed by reason (pending = no definite status yet)."""
+    excl = [r for r in results if r.get("excluded")]
+    avail = [r for r in results if r["status"] == "available" and not r.get("excluded")]
     reasons = dict.fromkeys(UNAVAILABLE, 0)
     details = {}
     for r in results:
@@ -985,22 +1062,46 @@ def aggregate(results, without_side, sample=REPORT_SAMPLE):
     sides = {}
     for r in avail:
         sides.setdefault(r["side"], []).append(r["toward_side"])
+    by_ex = _count(r["excluded"] for r in excl)
     return {"label": LABEL, "definition": MOVEMENT_DEF, "lines": len(results) + without_side,
-            "without_original_side": without_side, "compared": len(results), "available": len(avail),
+            "without_original_side": without_side, "compared": len(results),
+            "available": sum(1 for r in results if r["status"] == "available"),
             "unavailable": sum(reasons.values()), "unavailable_by_reason": reasons, "unavailable_detail": details,
+            "excluded": len(excl), "excluded_by_reason": by_ex,
+            "excluded_pending": sum(v for k, v in by_ex.items() if k in PENDING),
+            "excluded_ineligible": sum(v for k, v in by_ex.items() if k not in PENDING),
+            "counted": len(avail), "excluded_rule": EXCLUDED_RULE,
             "toward_side": _stats([r["toward_side"] for r in avail]),
             "toward_side_by_dir_explained": {k: _stats(v) for k, v in sorted(by.items())},
             "toward_side_by_original_side": {k: _stats(v) for k, v in sorted(sides.items())},
             "latest_available": sorted(avail, key=lambda r: r["start"], reverse=True)[:sample],
+            "latest_excluded": sorted(excl, key=lambda r: r["start"] or "", reverse=True)[:sample],
             "latest_unavailable": sorted((r for r in results if r["status"] == "unavailable"), key=lambda r: r["start"] or "",
                                          reverse=True)[:sample]}
 
 
+EXCLUDED_RULE = ("the usual-line eligibility rule on the line's own event (definite final at the stored start, player not voided "
+                 "as did-not-play) and an offered original side; an excluded line keeps its status and values here and is left "
+                 "out of every toward_side stat (counted = available and not excluded)")
+
+
 SIDE_COLS = ("id", "key", "event", "line", "dir", "explained", "codes", "at", "start", "variant", "offer_id", "offer_revision",
-             "observed_at", "forecast_id", "model_version", "side")
+             "observed_at", "forecast_id", "model_version", "side", "offered_sides")
 
 
-def closing_compare(con, sport, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_min=VERIFY_MIN, results_out=None):
+def exclusion(r, ev, pl):
+    """lc-4 (owner item 3): why a compared line stays out of the movement stats, or None. The usual-line eligibility rule
+    (eligible(): definite final at the stored start, player not voided as did-not-play) on the line's own event, and the
+    original side must be one the line offered. The classifier's result on the row is kept as it is."""
+    if r.get("offered_sides") and r.get("side") not in str(r["offered_sides"]).split(","):
+        return "side_not_offered"
+    if r.get("reason") == "event_not_started":
+        return None
+    return eligible({"start": r.get("start")}, ev, pl)
+
+
+def closing_compare(con, sport, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_min=VERIFY_MIN, results_out=None,
+                    directory=None, budget_s=ELIG_BUDGET_S):
     """The closing comparison of one sport (bounded: events starting in the last `days` or later, at most `limit` lines).
     Unit: the latest pre-start side row per (sport, key, event, line) that names an original side - its stored side, line and
     revision, never a later forecast. Lines whose rows name no side are counted (without_original_side), not compared."""
@@ -1031,12 +1132,21 @@ def closing_compare(con, sport, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verif
         if k is None:
             continue
         r["explained"] = None if r["explained"] is None else bool(r["explained"])
-        results.append(classify(r, closings.get(k + (r["event"],), []), sights.get(k + (r["event"],), {}), now, verify_min))
+        results.append(dict(classify(r, closings.get(k + (r["event"],), []), sights.get(k + (r["event"],), {}), now, verify_min),
+                            offered_sides=r.get("offered_sides")))
     # lc-3: the event's latest eligibility status rides along as a field (availability is the classifier's alone)
-    est = {e: rec.get("status") for (e, p), rec in _elig_latest(con, {r["event"] for r in results}).items() if p == ""}
+    pairs = {(r["event"], _split_key(r["key"])[1]) for r in results if r["start"] and r["start"] <= now}
+    if directory is not None and pairs:
+        # lc-4: the comparison's own events are refreshed with the usual-line readers (bounded; a source not read stays)
+        evs, pls, _ = refresh_eligibility(con, directory, sport, pairs, now, budget_s=budget_s)
+    else:
+        stored = _elig_latest(con, {e for e, _ in pairs} | {r["event"] for r in results})
+        evs = {e: rec for (e, p), rec in stored.items() if p == ""}
+        pls = {(e, p): rec["status"] for (e, p), rec in stored.items() if p}
     for r in results:
-        r["event_status"] = est.get(r["event"])
+        r["event_status"] = (evs.get(r["event"]) or {}).get("status")
         r["compared_at"] = now
+        r["excluded"] = exclusion(r, evs.get(r["event"]), pls.get((r["event"], _split_key(r["key"])[1])))
     out = aggregate(results, without)
     out.update(sport=sport, at=now, window_days=days, verify_min=verify_min, limit=limit, truncated=truncated,
                kind="closing_comparison", compares=CLOSE_LABEL, compared_at=now,
@@ -1054,9 +1164,9 @@ def _count(xs):
 
 
 CMP_COLS = ("sport", "key", "event", "line_at_grade", "forecast_id", "side", "variant", "graded_at", "start", "status", "reason",
-            "detail", "closing", "closing_seen", "last_seen", "movement", "toward_side", "event_status")
+            "detail", "closing", "closing_seen", "last_seen", "movement", "toward_side", "event_status", "excluded")
 CMP_STATE = ("forecast_id", "side", "status", "reason", "detail", "closing", "closing_seen", "last_seen", "movement",
-             "toward_side", "event_status")
+             "toward_side", "event_status", "excluded")
 
 
 def _cmp_val(rec, c):
@@ -1117,17 +1227,23 @@ def maybe_report(con, directory, sport, now, every_s=REPORT_EVERY_S, force=False
     except ValueError:
         passes = []
     results = []
-    cmp_doc = closing_compare(con, sport, now, results_out=results)
+    cmp_doc = closing_compare(con, sport, now, results_out=results, directory=directory)
     cmp_doc["records_written"] = compare_write(con, sport, results, now)
     cmp_doc["records"] = con.execute("SELECT COUNT(*) FROM closing_compare WHERE sport = ?", (sport,)).fetchone()[0]
     doc = {"sport": sport, "version": lu.VERSION, "at": now, "comparisons": COMPARISONS, "summary": _summary(con, sport),
            "eligibility": eligibility_summary(con), "closing_comparison": cmp_doc,
-           "coverage": {"buckets": list(COVERAGE), "passes": passes}}
+           "coverage": {"buckets": list(COVERAGE), "passes": passes,
+                        "actual": (passes[-1].get("actual") if passes else None), "actual_rule": ACTUAL_RULE}}
     from .expansion_history import atomic_json
     atomic_json(Path(directory) / REPORT_FILE, doc)
     with con:
         con.execute("INSERT INTO meta (k, v) VALUES ('report_at', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", (now,))
     return "written"
+
+
+ACTUAL_RULE = ("per platform: players with a pre-start line (book ids), resolved players and standard keys (player, stat, "
+               "period, platform); prior_events = each key's DISTINCT eligible prior events (rows, revisions, books and "
+               "markets of one event count once); qualifying_lines = lines with a usual line (at least 3 such events)")
 
 
 def eligibility_summary(con, sample=REPORT_SAMPLE):

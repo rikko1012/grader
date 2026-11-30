@@ -39,7 +39,8 @@ def side_rows(tmp_path):
 def compare(tmp_path, now):
     con = X.connect(tmp_path)
     try:
-        return X.closing_compare(con, 'tennis', now)
+        # lc-4: the comparison's own event status is read (the autouse statuses_final reader: a definite final)
+        return X.closing_compare(con, 'tennis', now, directory=tmp_path)
     finally:
         con.close()
 

@@ -43,6 +43,8 @@ def close(db, p, line=25.5, before_min=30, last_seen_min=10, post=30.5):
     if post is not None:
         event(db, "prizepicks", KEY, post, st + timedelta(minutes=30))                  # after the start: never the closing
     db.execute("UPDATE market_state SET last_seen = ? WHERE market_key = ?", (iso(st + timedelta(minutes=last_seen_min)), KEY))
+    # lc-4: the series was played to completion (an incomplete series is excluded from the comparison's movement stats)
+    db.execute("UPDATE c_series SET status = 'complete' WHERE sid = 'lol:series:000009'")
     db.commit()
     ul = L.connect(p)
     L.collect(db, ul)
