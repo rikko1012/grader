@@ -46,7 +46,10 @@ def test_market_generate_pair_single_and_changed_price(browser,env,monkeypatch,s
         p.locator('[data-hub="copy-price-draft"]').click()
         p.wait_for_selector('#hub-price-draft [role="alert"]')
         assert 'price changed' in p.locator('#hub-price-draft').inner_text()
-        assert p.locator('#hub-price-draft li').count()==0
+        assert p.locator('#hub-price-draft ol li').count()==0                     # no slip is shown for a moved price
+        # C16 (2026-11-30): the leg that moved is named with its old and new price, and the entered total is kept
+        assert 'Alpha Over moved +108 → +107' in p.locator('#hub-price-draft .h-pd-moved').inner_text()
+        assert 'Your total stake stays $100.00' in p.locator('#hub-price-draft').inner_text()
         p.locator('#hub-price-draft form button').click()
         assert p.url.endswith('/#/arb')
         p.goto(env.url+'/#/ev')
@@ -162,7 +165,9 @@ def test_reference_books_visible_without_opportunities(browser,env,monkeypatch,s
         section=p.get_by_role('region',name='Current book comparisons',exact=True)
         assert section.is_visible()
         assert 'Over -110' in section.inner_text() and 'Under -105' in section.inner_text()
-        assert 'Settlement rules unverified' in section.inner_text()
+        # C4 (2026-11-30, no unsure labels): the server never sends a member a book whose settlement rules were not read; a row
+        # that reaches the page anyway carries no hedge label for a member (the owner view names it)
+        assert 'Settlement rules' not in section.inner_text()
         assert p.get_by_role('region',name='Closest matched prices').is_visible()
         assert p.get_by_role('button',name='Generate best paired slips',exact=True).is_disabled()
         assert section.locator('[data-hub="price-draft"]').count()==0

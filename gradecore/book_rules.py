@@ -221,6 +221,23 @@ def same_bet(a, b, sport):
     return ra["dnp"] == rb["dnp"] and ra.get("overtime") == rb.get("overtime") and ra.get("overtime") is not None
 
 
+def same_bet_at_line(a, b, sport, line):
+    """same_bet, plus the whole-number guard for a both-sides pair: on a whole-number line the total can land exactly on it,
+    so the pair is the same bet only when BOTH books' push rule was read and hands the stake back ("refund"). A push rule
+    that was not read (FanDuel NBA) or that differs is not a pair. Used for both-sides pairs only; same_bet itself (and so
+    every fair-chance source that uses it) is unchanged."""
+    if not same_bet(a, b, sport):
+        return False
+    try:
+        whole = float(line).is_integer()
+    except (TypeError, ValueError):
+        return False
+    if not whole:
+        return True
+    ra, rb = rule(a, sport) or {}, rule(b, sport) or {}
+    return ra.get("push") == "refund" and rb.get("push") == "refund"
+
+
 def table():
     """Both tables as plain rows (admin view / reports)."""
     books = sorted({b for b, _ in SETTLEMENT} | set(FAMILY))

@@ -160,8 +160,8 @@ def market_doc(age_built=0, owner=False, empty=False):
                 'stake_per_100': round(share * 100, 2), 'american': am(odds), 'age_s': age, 'seen_at': iso(now - age), 'source': 'sports service · ' + label,
                 'flags': list(flags)}
     arb = {'sport': 'nba', 'event': 'Away at Home', 'start_utc': iso(now + 7200), 'player': 'Nba Center', 'team': 'T', 'stat': 'points', 'stat_label': 'Points',
-           'period_label': 'Full game', 'line': 24.5, 'margin_pct': 1.244, 'total_implied': .98771, 'return_per_100': 1.24, 'oldest_leg_s': 20,
-           'legs': [leg('alpha', 'Alpha', 'over', 2.08, .4867), leg('beta', 'Beta', 'under', 2.05, .5133)]}
+           'period_label': 'Full game', 'line': 24.5, 'margin_pct': 3.245, 'total_implied': .96857, 'return_per_100': 3.24, 'oldest_leg_s': 20,
+           'legs': [leg('alpha', 'Alpha', 'over', 2.08, .49637), leg('beta', 'Beta', 'under', 2.05, .50363)]}   # 2026-11-30: shares match the odds
     flagged = dict(arb, player='Nba Stale', margin_pct=3.1, flags=['Stale leg'],
                    legs=[leg('alpha', 'Alpha', 'over', 2.2, .48, age=900, flags=['Stale leg']), leg('kalshi', 'Kalshi', 'under', 2.0, .52)])
     nba = {'state': 'ready', 'as_of': iso(now), 'newest_quote_at': iso(now - 20), 'quotes_checked': 9, 'markets_checked': 3,
@@ -241,23 +241,24 @@ def test_market_tools_ev_and_arbitrage_sheet(browser, env, monkeypatch, size):
         assert '+$6.40' in text and '+$5.00' in text and '+$1.40' in text            # expected per $100, best first
         assert 'Alpha +110' in text and '(2.10)' not in text                          # American price only: no unexplained decimal
         assert '50.0%' in text and '47.6%' in text                                    # fair chance vs the chance the price needs
-        assert '$48.67' in text and '$51.33' in text and '$101.24 back' in text and '(+$1.24)' in text
+        # 2026-11-30 (C3): the draft's own cent split (workspace_price_slips.split_stakes) for 2.08 / 2.05 at $100
+        assert '$49.64' in text and '$50.36' in text and '$103.23 back' in text and '(+$3.23)' in text
         assert 'big cut' not in text and 'not a sure win' not in text and 'Prices move fast' not in text   # no hedge lines
         assert ('Gamma pays -111 on Over 24.5, which needs a 52.6% chance to break even. The fair chance is 56.0%, so over many bets '
                 'like this you would average about +$6.40 per $100.') in text                  # the worked example uses the best row
         assert 'Beta Under 24.5 +105' in text and '(2.05)' not in text
-        assert ('Put $48.67 on Over at Alpha +108 and $51.33 on Under at Beta +105: either result pays about $101.24 for $100.00 staked.') in text
+        assert ('Put $49.64 on Over at Alpha +108 and $50.36 on Under at Beta +105: either result pays at least $103.23 for $100.00 staked.') in text
         for word in JARGON:
             assert word not in text, word
         assert p.locator('#hub-market-results .h-flag, details.h-mt-flagged, details.h-mt-owner').count() == 0
         assert 'guaranteed' not in text.lower() and 'not bet placement' not in text.lower()
         # the stake box only scales the server's numbers
         p.locator('#hub-mt-stake').fill('250')
-        p.wait_for_function("document.querySelector('#hub-market-results').innerText.includes('$253.10 back')")
+        p.wait_for_function("document.querySelector('#hub-market-results').innerText.includes('$258.10 back')")
         t250 = p.locator('#hub-market-results').inner_text()
-        assert '$121.6' in t250 and p.evaluate("document.activeElement.id") == 'hub-mt-stake'
-        assert 'for $250.00 staked' in t250 and 'pays about $253.10' in t250 and 'for $100.00 staked' not in t250   # the example follows the box
-        assert t250.count('$121.67') == 2 and t250.count('$128.32') == 2
+        assert '$124.09' in t250 and p.evaluate("document.activeElement.id") == 'hub-mt-stake'
+        assert 'for $250.00 staked' in t250 and 'pays at least $258.10' in t250 and 'for $100.00 staked' not in t250   # the example follows the box
+        assert t250.count('$124.09') == 2 and t250.count('$125.91') == 2
         # filters: Search, Sport and Book on the bar; the rest under More filters
         p.locator('#hub-mt-book').select_option('gamma')
         assert 'Nfl Back' in p.locator('#hub-market-results').inner_text() and 'Nba Guard' not in p.locator('#hub-market-results').inner_text()

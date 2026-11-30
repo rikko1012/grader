@@ -104,6 +104,7 @@ def test_auto_reads_never_use_the_generate_limit(env, monkeypatch):
 
 def test_arbitrage_pairs_carry_exact_cent_stakes(env, monkeypatch):
     monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    monkeypatch.setenv("SCOUT_AUTO_ARB", "1")             # the ready $100 arb part is opt-in (2026-11-30, C13)
     monkeypatch.delenv("SCOUT_PICKEM_EV", raising=False)
     monkeypatch.setattr("workspace_sports.on", lambda h, q, owner: True)
     d, r = _fresh_market()
@@ -121,6 +122,7 @@ def test_arbitrage_pairs_carry_exact_cent_stakes(env, monkeypatch):
 
 def test_stale_started_or_unprofitable_pairs_are_dropped_and_sports_are_cut(env, monkeypatch):
     monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    monkeypatch.setenv("SCOUT_AUTO_ARB", "1")             # the ready $100 arb part is opt-in (2026-11-30, C13)
     for change in ("stale", "started", "negative"):
         wa_auto.reset()
         d, r = _fresh_market()
@@ -140,6 +142,7 @@ def test_stale_started_or_unprofitable_pairs_are_dropped_and_sports_are_cut(env,
 
 def test_a_failed_build_keeps_the_last_good_answer(monkeypatch):
     monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    monkeypatch.setenv("SCOUT_AUTO_ARB", "1")             # the ready $100 arb part is opt-in (2026-11-30, C13)
     monkeypatch.delenv("SCOUT_PICKEM_EV", raising=False)
     import server
     monkeypatch.setattr(server, "_RESULTS", {})
@@ -160,6 +163,7 @@ def test_a_failed_build_keeps_the_last_good_answer(monkeypatch):
 
 def test_one_background_thread_rebuilds_what_members_asked_for(monkeypatch):
     monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    monkeypatch.setenv("SCOUT_AUTO_ARB", "1")             # the ready $100 arb part is opt-in (2026-11-30, C13)
     monkeypatch.delenv("SCOUT_PICKEM_EV", raising=False)
     import server
     monkeypatch.setattr(server, "_RESULTS", {})
@@ -211,6 +215,7 @@ def test_700_members_at_once_one_build(big_queue, env, monkeypatch):
     import whop_auth
     monkeypatch.setenv("SCOUT_PICKEM_EV", "1")
     monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    monkeypatch.setenv("SCOUT_AUTO_ARB", "1")             # the ready $100 arb part is opt-in (2026-11-30, C13)
     monkeypatch.setattr("workspace_sports.on", lambda h, q, owner: True)
     _ev_fixture(env, monkeypatch)
     d, r = _fresh_market()

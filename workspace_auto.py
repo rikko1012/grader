@@ -65,8 +65,15 @@ def arb_on():
     return os.environ.get("SCOUT_MARKET_TOOLS", "").strip() == "1"
 
 
+def auto_arb_on():
+    """The ready-made $100 arbitrage part (owner call 2026-11-30, C13): no page ever read it, and every pair it held is already
+    listed on #/arb from the same shared sheet with the same checks, at the member's own budget and with a recheck before
+    each draft. So it is not built unless SCOUT_AUTO_ARB=1 (default off); the code stays for a later decision to show it."""
+    return arb_on() and os.environ.get("SCOUT_AUTO_ARB", "").strip() == "1"
+
+
 def enabled():
-    return ev_on() or arb_on()
+    return ev_on() or auto_arb_on()
 
 
 def seen_of(allowed):
@@ -133,7 +140,10 @@ def _entry_slips(srv, e, allowed, sports, known, now=None):
     head = {"app": e["app"], "app_label": we.APP_LABEL[e["app"]], "entry": e["entry"], "entry_label": we.ENTRY_WORD.get(e["entry"], e["entry"]),
             "n": e["n"], "break_even": d.get("break_even"), "american": d.get("american"), "positive_legs": len(pos),
             "priced_legs": d.get("rows_total", 0), "payout": (d.get("payout") or {}).get("text"), "slips": []}
-    if len({(r.get("sport"), r.get("event")) for r in pos}) < e["n"]:
+    games = len({(r.get("sport"), r.get("event")) for r in pos})
+    head["games"] = games                                # distinct games with a leg that beats this entry
+    head["needed"] = max(0, e["n"] - games)              # C11: how many more such games this entry still needs (0 = enough)
+    if games < e["n"]:
         return head, d                                   # fewer matches with a leg that beats the entry than picks: no slip
     o, _why = wa._gen_opts({"platform": e["app"], "type": e["entry"], "slips": str(SLIPS_PER_ENTRY), "picks": str(e["n"]),
                             "sports": ",".join(sports), "games": "spread", "lines": "standard", "repeats": "none"}, allowed)
@@ -173,7 +183,7 @@ def ev_part(srv, allowed, pace=None):
     from gradecore import book_rules  # noqa: F401  (loaded by workspace_ev.build; imported here so a missing module fails this part only)
     now = time.time()
     sports = [s for s in we.MARKET_SPORTS if allowed.get(s)]
-    out = {"state": "ok", "entries": [], "sports": sports, "books": [], "priced_legs": 0}
+    out = {"state": "ok", "entries": [], "sports": sports, "books": [], "priced_legs": 0, "priced_legs_by_app": {}}
     if not sports:
         out["state"] = "no_sports"
         return out
@@ -184,6 +194,8 @@ def ev_part(srv, allowed, pace=None):
         head, d = _entry_slips(srv, e, mine, sports, known, now)
         out["entries"].append(head)
         out["priced_legs"] = max(out["priced_legs"], head["priced_legs"])
+        # C12: each app's own count (the page prints the selected app's, never the larger app's)
+        out["priced_legs_by_app"][e["app"]] = max(out["priced_legs_by_app"].get(e["app"], 0), head["priced_legs"])
         for b in (d.get("options") or {}).get("books") or ():
             labels[b["id"]] = b["label"]
         out.setdefault("freshness_s", (d.get("options") or {}).get("freshness_s"))
@@ -244,7 +256,7 @@ def part_keys(seen):
     out = []
     if ev_on():
         out.append(("ev", tuple(s for s in we.MARKET_SPORTS if s in seen)))
-    if arb_on():
+    if auto_arb_on():
         out.append(("arb", tuple(s for s in ARB_SPORTS if s in seen)))
     return out
 

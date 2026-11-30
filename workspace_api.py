@@ -1517,7 +1517,12 @@ def get_market_tools(h, srv, q, member, scratch, name):
     st, body = workspace_markets.shared(srv)
     if st != 200:
         return h.send(503, {"error": "market_tools_unavailable"})
-    return h.send(200, workspace_markets.for_member(body, access(h, srv, q), owner=bool(scratch) or bool(h._sports_owner())))
+    # S1 (2026-11-30): the member cut is made once per shared build and sport set (workspace_markets.member_bytes), and sent
+    # with its once-made ETag / gzip copy, so 700 members reading one build share one parse instead of one each
+    allowed, owner = access(h, srv, q), bool(scratch) or bool(h._sports_owner())
+    out = workspace_markets.member_bytes(body, allowed, owner=owner)
+    seen = tuple(sorted(k for k, v in allowed.items() if v))
+    return h.send_shared(("ws_market_cut", seen, owner), 200, out, keep=60)
 
 
 def get_pickem_ev(h, srv, q, member, scratch, name):
@@ -2744,6 +2749,10 @@ def _generate(srv, o, ev_doc=None, log=True):
             slip.pop('ev', None)
             slip.pop('all_hit', None)
             slip['why'] = "Positive-EV legs priced by the selected books; standard lines, different players and matches in each entry. Model chances remain separate."
+            # C10 (2026-11-30): when the oldest book price behind this slip passes the age rule it was picked under
+            from workspace_price_slips import ev_expiry
+            exp = ev_expiry(slip['legs'], ev_doc)
+            slip['expires_at'] = datetime.fromtimestamp(exp, timezone.utc).isoformat(timespec="seconds") if exp is not None else None
             for leg in slip['legs']:
                 leg['record'] = 'Ranked by book consensus at this exact line'
     return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
@@ -2797,7 +2806,7 @@ def get_market_slips(h, srv, q, member, scratch, name):
     if _limited(h, srv, 'generate', member, GEN_PER_MIN):
         return None
     import workspace_markets as wm
-    from workspace_price_slips import draft
+    from workspace_price_slips import draft, DraftRefused, log_draft
     try:
         st, body = wm.shared(srv)
     except Exception:
@@ -2809,9 +2818,13 @@ def get_market_slips(h, srv, q, member, scratch, name):
         if not isinstance(expected, list) or not expected:
             raise ValueError('Refresh prices before generating slips.')
         doc = wm.for_member(body, access(h,srv,q), owner=False)
-        return h.send(200, draft(doc,q.get('mode'),q.get('leg'),q.get('books'),q.get('stake','100'), expected=expected))
+        out = draft(doc,q.get('mode'),q.get('leg'),q.get('books'),q.get('stake','100'), expected=expected)
+    except DraftRefused as e:                    # 2026-11-30: why, and which price moved (was / now), for the dialog
+        return h.send(409, e.doc())
     except ValueError as e:
         return h.send(409, {'error': str(e)})
+    log_draft(out)                               # the existing record (workspace_ev_log), off the request path
+    return h.send(200, out)
 
 def get_generate(h, srv, q, member, scratch, name):
     o, why = _gen_opts(q, access(h, srv, q))
