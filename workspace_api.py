@@ -481,7 +481,7 @@ def _build(srv):
                        "letter_hold": lc.hold_info("cs2")}, default=str, separators=(",", ":")).encode()
     if _SNAP["body"] == body:
         body = _SNAP["body"]                    # identical bytes: the same object, so nothing is compressed again
-    _SNAP.update(at=time.time(), body=body, index=index, props=props, feeds=feeds, gen=_SNAP["gen"] + 1)
+    _SNAP.update(at=time.time(), body=body, index=index, props=props, feeds=feeds, gen=_SNAP["gen"] + 1, ua=units_all.key())
     if _HITS_FILL["srv"] is not None:              # site audit N3: once /hits is read here, each new board is filled in the background
         _hits_kick(srv, _SNAP)
     return 200, body
@@ -491,6 +491,8 @@ def snapshot(srv):
     """The shared snapshot, or None when no board has ever been read. A failed rebuild keeps the last good copy."""
     try:
         srv.shared(("ws_board", units_all.key()), lambda: _build(srv), ttl=srv.BOARD_TTL)
+        if _SNAP["body"] is not None and _SNAP.get("ua") != units_all.key():     # ua-1: the one snapshot slot was last built under the other stake flag (a toggle inside the TTL): one shared rebuild
+            srv.shared(("ws_board", units_all.key(), "again", _SNAP["gen"]), lambda: _build(srv), ttl=srv.BOARD_TTL)
     except Exception:
         pass
     return _SNAP if _SNAP["body"] is not None else None

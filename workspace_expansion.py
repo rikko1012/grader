@@ -259,7 +259,8 @@ def _build(srv, sport):
         'platforms': {k: {'label': v, 'kind': 'pickem'} for k, v in remote.LABEL.items()}}, separators=(',', ':')).encode()
     # v3 card pictures (img_index.py): the sports service's per-player PrizePicks picture map, kept beside the board (never in it)
     images = doc.get('images') if isinstance(doc.get('images'), dict) else {}
-    _SNAP[sport] = {'body': body, 'index': index, 'props': props, 'at': now, 'images': images, 'feeds': feeds}   # feeds: slip pool + recheck
+    _SNAP[sport] = {'body': body, 'index': index, 'props': props, 'at': now, 'images': images, 'feeds': feeds,   # feeds: slip pool + recheck
+                    'ua': units_all.key()}
     return 200, body
 
 
@@ -268,6 +269,9 @@ def snapshot(srv, sport):
         return None
     try:
         srv.shared(('ws_expansion', sport, units_all.key()), lambda: _build(srv, sport), ttl=20)
+        s_ = _SNAP.get(sport)
+        if s_ is not None and s_.get('ua') != units_all.key():     # ua-1: the one snapshot slot was last built under the other stake flag (a toggle inside the TTL): one shared rebuild
+            srv.shared(('ws_expansion', sport, units_all.key(), 'again', s_.get('at')), lambda: _build(srv, sport), ttl=20)
     except Exception:
         # A failed read must not keep a once-fresh quote tradable or silently current.
         return None

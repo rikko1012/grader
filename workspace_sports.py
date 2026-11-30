@@ -806,6 +806,8 @@ def snapshot(srv, lg):
     """The shared snapshot of one league, or None when no board has ever been read. A failed read keeps the last good copy."""
     try:
         srv.shared(("ws_sports", lg, units_all.key()), lambda: _build(srv, lg), ttl=BOARD_TTL)
+        if _SNAP[lg]["body"] is not None and _SNAP[lg].get("ua") != units_all.key():     # ua-1: the one snapshot slot was last built under the other stake flag (a toggle inside the TTL): one shared rebuild
+            srv.shared(("ws_sports", lg, units_all.key(), "again", _SNAP[lg]["gen"]), lambda: _build(srv, lg), ttl=BOARD_TTL)
     except Exception:
         pass
     return _SNAP[lg] if _SNAP[lg]["body"] is not None else None

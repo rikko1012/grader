@@ -1795,11 +1795,12 @@ def _bs_rows():
     """Both boards' rows at most 5 s old (no board rebuild per member grade). Single-flight: one request rebuilds, the rest
     keep the previous rows (a 700-member rush must not rebuild the board 700 times at once); only the very first build
     makes others wait."""
-    if time.time() - _BS_CACHE[0] > 5:
+    ua = units_all.enabled()                       # ua-1: the copy carries the stake flag it was built under (a toggle rebuilds)
+    if time.time() - _BS_CACHE[0] > 5 or _BS_CACHE[2:3] not in ([], [ua]):
         if _BS_LOCK.acquire(blocking=not _BS_CACHE[0]):
             try:
-                if time.time() - _BS_CACHE[0] > 5:
-                    _BS_CACHE[:] = [time.time(), _both_boards()]
+                if time.time() - _BS_CACHE[0] > 5 or _BS_CACHE[2:3] not in ([], [ua]):
+                    _BS_CACHE[:] = [time.time(), _both_boards(), ua]
             finally:
                 _BS_LOCK.release()
     return _BS_CACHE[1]
@@ -2621,8 +2622,8 @@ def _lol_member_rebuild(path, mt):
                      "forecast_at": f.get("at"), "drivers": inp.get("drivers") or [], "not_modelled": inp.get("unknowns") or [],
                      "model_version": str(f.get("model") or "").split(" ")[0] or None, "factors": inp.get("factors"), "team_win": inp.get("team_win")})
         if units_all.enabled():         # ua-1: the stake follows the grade (Lean 0.5U); a side not offered has no pick to stake
-            rows[-1].update(units=units_all.shown(f.get("units_policy"), f.get("grade")) if pick_offered else None,
-                            units_model=0.0, stake_reason=LOL_UNITS_NOTE)
+            rows[-1].update(stake_reason=LOL_UNITS_NOTE, **({"units": units_all.shown(f.get("units_policy"), f.get("grade")), "units_model": 0.0}
+                                                            if pick_offered else {"units": None}))
         if one:         # os-1: the line and its price only - no chance, projection, pick, letter or stake
             side_one = "Over" if one == LOL_ONE_SIDED["over"] else "Under"
             rows[-1].pop("units_model", None)

@@ -242,7 +242,7 @@ def record_of(x, raw, values):
                        "projection": None, "range80": None, "grade": None, "units": None, "stake_reason": None, "hold": {"label": one, "reason": one_sided_reason(one)},
                        "model_version": None, "forecast_at": None, "validation": {"kind": "live", "label": one, "detail": one_sided_reason(one)}} if one else
                       {"side": side, "read_rev": read_rev(x), "p_side": p_side, "p_over": x.get("p_over"), "p_under": x.get("p_under"), "p_push": x.get("p_push"), "projection": x.get("projection"), "range80": x.get("range80"),
-                       "grade": grade, "units": x.get("units") if "units_model" in x else 0.0,
+                       "grade": grade, "units": x.get("units") if ("units_model" in x or x.get("units") is None) else 0.0,
                        **({"units_model": x["units_model"]} if "units_model" in x else {}),
                        "stake_reason": x.get("stake_reason"), "hold": None, "model_version": x.get("model_version"), "forecast_at": x.get("forecast_at"), "validation": {"kind": "live"},
                        **({"letter_held": True} if x.get("letter_held") else {})}),
@@ -276,7 +276,7 @@ def _line_usual(b, member_row, fid=None):
 def _build(srv):
     path = Path(srv.LOL_CENTER) / "board.json"
     try:
-        mt = (path.stat().st_mtime, letter_containment.key("lol"))     # lc-1: a containment change rebuilds once
+        mt = (path.stat().st_mtime, letter_containment.key("lol"), _ua_key())   # lc-1 / ua-1: a containment or stake-flag change rebuilds once
     except OSError:
         raise Down("board.json") from None
     aged = any(f["state"] == "ok" and _ts(f["at"]) is not None and (datetime.now(timezone.utc) - _ts(f["at"])).total_seconds() > QUOTE_MAX_AGE_S for f in _SNAP["feeds"].values())
@@ -340,14 +340,16 @@ def _build(srv):
     out = json.dumps({"sport": "lol", "version": None, "board_at": at, "feeds": feeds, "records": records}, default=str, separators=(",", ":")).encode()
     if _SNAP["body"] == out:
         out = _SNAP["body"]
-    _SNAP.update(at=time.time(), mtime=mt, body=out, index=index, props=props, feeds=feeds, series=series, gen=_SNAP["gen"] + 1)
+    _SNAP.update(at=time.time(), mtime=mt, body=out, index=index, props=props, feeds=feeds, series=series, gen=_SNAP["gen"] + 1, ua=_ua_key())
     return 200, out
 
 
 def snapshot(srv):
     """The shared LoL snapshot, or None when no board has been read. A failed read keeps the last good copy."""
     try:
-        srv.shared(("ws_lol",), lambda: _build(srv), ttl=BOARD_TTL)
+        srv.shared(("ws_lol", _ua_key()), lambda: _build(srv), ttl=BOARD_TTL)
+        if _SNAP["body"] is not None and _SNAP.get("ua") != _ua_key():     # ua-1: the one snapshot slot was last built under the other stake flag (a toggle inside the TTL): one shared rebuild
+            srv.shared(("ws_lol", _ua_key(), "again", _SNAP["gen"]), lambda: _build(srv), ttl=BOARD_TTL)
     except Exception:
         pass
     return _SNAP if _SNAP["body"] is not None else None
@@ -671,6 +673,11 @@ def record_per_prop():
     OFF by default (review 2026-11-28: member record totals drop a lot, so the owner signs off first); LOL_RECORD_PER_PROP=1
     turns it on (read on every request)."""
     return os.environ.get("LOL_RECORD_PER_PROP", "0") == "1"
+
+
+def _ua_key():
+    import units_all
+    return units_all.key()
 
 
 def _ua_on():

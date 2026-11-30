@@ -343,3 +343,29 @@ def test_classic_board_texts_show_the_stake_and_never_0u(tmp_path):
     assert d["why"] == "Lean – the chance is under 55%, so 0 units" and "0U" in d["stake"]     # no units_model (flag off): as before
     for x in (a, b, c):
         assert "0U" not in x["stake"].replace("1.0U", "") and "0 units" not in x["why"] and "0 units" not in x["ltl"]
+
+
+def test_lol_side_not_offered_and_one_sided_rows_have_no_stake(tmp_path, monkeypatch):
+    """A LoL line whose model side the book does not list (Underdog: the Under option missing / suspended) or a one-sided line:
+    no pick to stake - units None and no units_model; a two-sided Lean: 0.5U."""
+    import threading
+    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setattr(server, "_LOL_MEMBER", {"mtime": None, "body": None, "lock": threading.Lock()})
+
+    def row(key, sides, side, grade, policy):
+        return {"platform": "underdog", "market_key": key, "market_type": "single", "player": key, "team": "T1", "opponent": "T2",
+                "series_start": "2099-01-02T18:00:00Z", "stat": "kills", "scope": "Maps 1-2", "line": 7.5, "sides": sides,
+                "link": {"sid": "s1"}, "forecast": {"current": True, "model_side": side, "grade": grade, "units_policy": policy,
+                                                     "p_over": 0.4, "p_under": 0.6, "inputs": {}}}
+    both = {"higher": {"status": "active"}, "lower": {"status": "active"}}
+    doc = {"rows": [row("lean", both, "under", "Lean", 0.0),
+                    row("notoffered", {"higher": {"status": "active"}, "lower": {"status": "suspended"}}, "under", "B", 0.5),
+                    row("onesided", {"higher": {"status": "active"}}, "under", "B", 0.5)]}
+    path = tmp_path / "board.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    rows = {r["player"]: r for r in json.loads(server._lol_member_rebuild(path, ("t",)))["rows"]}
+    assert (rows["lean"]["units"], rows["lean"]["units_model"]) == (0.5, 0.0)
+    for k in ("notoffered", "onesided"):
+        assert rows[k]["units"] is None and "units_model" not in rows[k], k
+    import workspace_lol
+    assert workspace_lol.record_of(rows["notoffered"], {}, [])["scout"]["units"] is None
