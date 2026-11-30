@@ -5,10 +5,11 @@
      differs from the page's shows one small notice: "The Grader was updated. Refresh to get the latest version." + Refresh.
      No new request and no timer: the page's own reads carry the header. A missing header (another origin, a proxy error) says nothing.
    - Never reloads by itself, never moves focus, never opens a dialog. Dismissed once per build (localStorage, per browser).
-   - Refresh first writes a one-shot draft copy to sessionStorage: changed form fields (search boxes, filters, studio / stake inputs,
-     My Picks forms) plus whatever the pages hand in through scoutBuild.onBeforeRefresh(save => save(key, value)). The reload keeps
-     the address and its #route; after it the fields are put back once they render (only into fields still at their default) and
-     the pages read their own part with scoutBuild.takeDraft(key). Slips the pages already keep in localStorage are left alone.
+   - Refresh first writes a one-shot draft copy to sessionStorage: the form fields on the page (search boxes, filters, Auto-build /
+     stake inputs, My Picks forms; never passwords) plus whatever the pages hand in through scoutBuild.onBeforeRefresh(save =>
+     save(key, value)). The reload keeps the address and its #route; after it each field is put back once it renders (only where
+     the value differs and the member has not typed there since) and the pages read their own part with scoutBuild.takeDraft(key).
+     Slips the pages already keep in localStorage are left alone.
    - A same-origin script or stylesheet that fails to load triggers one small check (/scout-ui.css); a new build there shows the
      same notice instead of leaving a broken screen unexplained. */
 (function () {
@@ -49,25 +50,22 @@
       var sel = tag + '[' + attrs[i] + '="' + v.replace(/["\\]/g, '\\$&') + '"]';
       try { if (document.querySelectorAll(sel).length === 1) return sel; } catch (e) { /* unusual attribute text */ }
     }
+    var val = el.getAttribute('value'), box = el.parentElement && el.parentElement.closest('[id]');
+    if ((el.type === 'checkbox' || el.type === 'radio') && val && box) {   /* a box in a named group: the group's id + its value */
+      var q = '#' + (window.CSS && CSS.escape ? CSS.escape(box.id) : box.id) + ' input[value="' + val.replace(/["\\]/g, '\\$&') + '"]';
+      try { if (document.querySelectorAll(q).length === 1) return q; } catch (e) { /* unusual attribute text */ }
+    }
     return '';
   }
-  function isDefault(el) {
-    if (el.type === 'checkbox' || el.type === 'radio') return el.checked === el.defaultChecked;
-    if (el.tagName === 'SELECT') {
-      var o = el.options, def = el.multiple ? -1 : 0, i;
-      for (i = 0; i < o.length; i++) if (o[i].defaultSelected) { def = i; if (!el.multiple) break; }
-      if (!el.multiple) return el.selectedIndex === def;
-      for (i = 0; i < o.length; i++) if (o[i].selected !== o[i].defaultSelected) return false;
-      return true;
-    }
-    return el.value === el.defaultValue;
-  }
+  /* every keyed field as it stands: many pages draw their controls from their own state (the drawn value is the default), so
+     "changed from the default" would miss them; the restore below only touches a field whose value differs */
   function collect() {
     var out = [], list = document.querySelectorAll('input,textarea,select');
-    for (var i = 0; i < list.length && out.length < 200; i++) {
+    for (var i = 0; i < list.length && out.length < 300; i++) {
       var el = list[i];
-      if (SKIP.test(el.type || '') || el.multiple || el.disabled || el.readOnly || el.closest('[data-no-draft]') || isDefault(el)) continue;
+      if (SKIP.test(el.type || '') || el.multiple || el.disabled || el.readOnly || el.closest('[data-no-draft]')) continue;
       if (/one-time-code|cc-/.test(el.getAttribute('autocomplete') || '')) continue;
+      if (el.type === 'radio' && !el.checked) continue;               /* the chosen radio carries the group */
       var k = fieldKey(el);
       if (!k) continue;
       var check = el.type === 'checkbox' || el.type === 'radio';
@@ -93,30 +91,48 @@
     location.reload();
   }
 
-  /* ---- put the changed fields back as they render (at most 20 s; each field once, only while it is still at its default) */
+  /* ---- put the fields back as they render (at most 20 s; each field once; never one the member is in or has typed in since the
+     reload; a select only once the saved option exists, so a list still loading is never blanked) */
+  var touched = [];
+  function mark(e) { if (e.isTrusted && e.target && touched.indexOf(e.target) < 0) touched.push(e.target); }
   function restoreFields() {
     if (!snap || !snap.fields || !snap.fields.length) return;
+    document.addEventListener('input', mark, true);
+    document.addEventListener('change', mark, true);
     var pending = snap.fields.slice(), until = Date.now() + 20000, mo = null, t = 0;
+    function done() {
+      if (mo) { mo.disconnect(); mo = null; }
+      document.removeEventListener('input', mark, true);
+      document.removeEventListener('change', mark, true);
+      touched = [];
+    }
     function apply() {
       t = 0;
       pending = pending.filter(function (f) {
-        var el = null;
+        var el = null, v = f[1];
         try { el = document.querySelector(f[0]); } catch (e) { return false; }
         if (!el) return true;
-        if (el === document.activeElement || !isDefault(el)) return false;   /* the member (or the page) already set it */
-        if (typeof f[1] === 'boolean') el.checked = f[1]; else el.value = f[1];
+        if (el === document.activeElement || touched.indexOf(el) >= 0) return false;
+        if (typeof v === 'boolean') {
+          if (el.checked === v) return false;
+          el.checked = v;
+        } else {
+          if (el.value === v) return false;
+          if (el.tagName === 'SELECT' && ![].some.call(el.options, function (o) { return o.value === v; })) return true;
+          el.value = v;
+        }
         el.dispatchEvent(new Event('input', {bubbles: true}));
         el.dispatchEvent(new Event('change', {bubbles: true}));
         return false;
       });
-      if ((!pending.length || Date.now() > until) && mo) { mo.disconnect(); mo = null; }
+      if (!pending.length || Date.now() > until) done();
     }
     apply();
     if (pending.length && window.MutationObserver) {
       mo = new MutationObserver(function () { if (!t) t = setTimeout(apply, 120); });
       mo.observe(document.documentElement, {childList: true, subtree: true});
-      setTimeout(function () { if (mo) { mo.disconnect(); mo = null; } }, 20500);
-    }
+      setTimeout(done, 20500);
+    } else done();
   }
   if (snap && snap.hash && location.hash !== snap.hash) {
     try { history.replaceState(history.state, '', snap.hash); } catch (e) { /* the address stays as loaded */ }
@@ -138,35 +154,52 @@
 
   /* the space fixed / sticky bars take at the bottom (phone nav, slip bar): the notice sits above them; a tall sheet or a page-wide
      overlay is not a bar - with a tall sheet open the notice moves under the top bars instead */
+  function layerOf(el, vh, fixedOnly) {                              /* the fixed (or sticky) layer el sits in, if not whole-screen */
+    for (var n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      if (n === box) return null;
+      var p = getComputedStyle(n).position;
+      if (p !== 'fixed' && (fixedOnly || p !== 'sticky')) continue;
+      return n.getBoundingClientRect().height >= vh * 0.9 ? null : n;
+    }
+    return null;
+  }
   function bars() {
-    var vh = window.innerHeight, vw = window.innerWidth, bottom = 0, top = 0, seen = [];
+    var vh = window.innerHeight, vw = window.innerWidth, bottom = 0, top = 0;
     function scan(y, edge) {
       [8, vw / 2, vw - 8].forEach(function (x) {
-        var hit = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [];
-        hit.forEach(function (el) {
-          for (var n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
-            if (n === box || seen.indexOf(n) >= 0) return;
-            var p = getComputedStyle(n).position;
-            if (p !== 'fixed' && p !== 'sticky') continue;
-            seen.push(n);
-            var r = n.getBoundingClientRect();
-            if (r.height >= vh * 0.9) return;                              /* a whole-screen layer, not a bar */
-            if (edge === 'b' && r.bottom >= vh - 3) bottom = Math.max(bottom, vh - r.top);
-            if (edge === 't' && r.top <= 3) top = Math.max(top, r.bottom);
-            return;
-          }
+        (document.elementsFromPoint ? document.elementsFromPoint(x, y) : []).forEach(function (el) {
+          var n = layerOf(el, vh, false), r = n && n.getBoundingClientRect();
+          if (!r) return;
+          if (edge === 'b' && r.bottom >= vh - 3) bottom = Math.max(bottom, vh - r.top);
+          if (edge === 't' && r.top <= 3) top = Math.max(top, r.bottom);
         });
       });
     }
     scan(vh - 3, 'b');
     if (bottom > vh * 0.45) { scan(3, 't'); return {top: Math.ceil(top) + 8}; }
-    return {bottom: Math.ceil(bottom) + (bottom ? 8 : 16)};
+    return {bottom: bottom ? Math.ceil(bottom) + 8 : 0};
   }
   function place() {
     if (!box || box.hidden) return;
-    var b = bars();
-    box.style.top = b.top != null ? b.top + 'px' : 'auto';
-    box.style.bottom = b.bottom != null ? 'calc(' + b.bottom + 'px + env(safe-area-inset-bottom, 0px))' : 'auto';
+    var b = bars(), vh = window.innerHeight, bottom = b.bottom;
+    if (b.top != null) { box.style.top = b.top + 'px'; box.style.bottom = 'auto'; return; }
+    box.style.top = 'auto';
+    for (var k = 0; k < 4; k++) {                    /* then clear any other fixed layer's controls it would cover (a toast's Undo) */
+      box.style.bottom = bottom ? bottom + 'px' : 'calc(16px + env(safe-area-inset-bottom, 0px))';
+      var r = box.getBoundingClientRect(), lift = 0, xs = [];
+      for (var x0 = r.left + 4; x0 < r.right; x0 += 16) xs.push(x0);    /* every 16 px: a control anywhere under it is found */
+      xs.forEach(function (x) {
+        [r.top + 4, r.top + r.height / 2, r.bottom - 4].forEach(function (y) {
+          (document.elementsFromPoint ? document.elementsFromPoint(x, y) : []).forEach(function (el) {
+            var n = box.contains(el) ? null : layerOf(el, vh, true);
+            if (n) lift = Math.max(lift, r.bottom - n.getBoundingClientRect().top);
+          });
+        });
+      });
+      if (!lift) break;
+      bottom = Math.ceil(vh - r.bottom + lift + 8);
+      if (bottom > vh * 0.6) break;
+    }
   }
   function build() {
     if (box) return box;

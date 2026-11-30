@@ -146,6 +146,8 @@ def test_phone_390_reduced_motion_and_the_304_path(browser, env, monkeypatch):
         deploy(monkeypatch, "aaa111")
         p = hub(c, env)
         assert p.evaluate("document.documentElement.dataset.uiV3") == "1"          # the live design (v3 over the upgraded hub)
+        add_first(p)                                                    # a leg on the slip: the phone's slip bar shows too
+        p.wait_for_function("document.querySelector('#hub-slip-count').textContent === '1'")
         tag = p.evaluate("fetch('/scout-ui.css').then(r => r.headers.get('ETag'))")
         before = server.STATS.get("not_modified", 0)
         deploy(monkeypatch, "bbb222")
@@ -220,4 +222,77 @@ def test_an_open_dialog_keeps_focus_and_the_notice_waits_behind_it(ctx, env, mon
     assert p.evaluate("document.querySelector('#probe-dlg').open")     # nothing closed it, nothing asked
     p.evaluate("document.querySelector('#probe-dlg').close()")
     assert p.locator("#scout-bn").is_visible()
+    assert not p.errors
+
+
+def refresh_to(p, monkeypatch, build="bbb222"):
+    """The next build answers one of the page's reads; Refresh on the notice; the reloaded page is that build."""
+    deploy(monkeypatch, build)
+    p.evaluate("fetch('/auth/me')")
+    p.wait_for_selector(NOTE)
+    route = p.evaluate("location.hash")
+    with p.expect_navigation():
+        p.locator("#scout-bn .bn-go").click()
+    assert p.evaluate("location.hash") == route
+    return route
+
+
+def test_refresh_keeps_price_check_search_and_stake(ctx, env, monkeypatch):
+    from tests.test_hub_shell_browser import market_doc, mt_page
+    monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    deploy(monkeypatch, "aaa111")
+    p = mt_page(ctx, env, market_doc(), path="/#/arb")
+    p.wait_for_selector("#hub-mt-stake")
+    p.locator("#hub-mt-stake").fill("250")
+    p.locator("#hub-mt-q").fill("zz")
+    p.locator(".h-mt-more > summary").click()
+    p.locator("#hub-mt-alt").click()                                    # a switch drawn from page state (aria-pressed, no field)
+    assert p.locator("#hub-mt-alt").get_attribute("aria-pressed") == "true"
+    refresh_to(p, monkeypatch)
+    p.wait_for_selector("#hub-market-filters .h-market-filters")
+    p.wait_for_function("document.querySelector('#hub-mt-q') && document.querySelector('#hub-mt-q').value === 'zz'", timeout=15000)
+    p.locator("#hub-mt-q").fill("")
+    p.wait_for_selector("#hub-mt-stake")
+    assert p.locator("#hub-mt-stake").input_value() == "250"
+    assert p.locator("#hub-mt-alt").get_attribute("aria-pressed") == "true"
+    assert not p.errors
+
+
+def test_refresh_keeps_ev_filters_without_writing_the_saved_view(ctx, env, monkeypatch):
+    monkeypatch.setenv("SCOUT_PICKEM_EV", "1")
+    deploy(monkeypatch, "aaa111")
+    p = open_page(ctx, env, "/#scout/ev")
+    p.wait_for_selector("#hub-ev-body #ev-entry", timeout=30000)
+    p.evaluate("()=>{const s=document.getElementById('ev-min_books');s.value='1';s.dispatchEvent(new Event('change',{bubbles:true}))}")
+    p.wait_for_selector("#hub-ev-body #ev-q")
+    p.locator("#ev-q").fill("Coverage")
+    refresh_to(p, monkeypatch)
+    p.wait_for_selector("#hub-ev-body #ev-entry", timeout=30000)
+    p.wait_for_function("document.querySelector('#ev-q') && document.querySelector('#ev-q').value === 'Coverage'", timeout=15000)
+    assert p.evaluate("document.querySelector('#ev-min_books').value") == "1"
+    assert p.evaluate("localStorage.getItem('scout-ev-view')") is None    # the member's saved view is never written by Refresh
+    assert not p.errors
+
+
+def test_refresh_keeps_auto_build_settings_and_my_picks_filters(ctx, env, monkeypatch):
+    deploy(monkeypatch, "aaa111")
+    p = open_page(ctx, env, "/#/slips?tab=build")
+    p.wait_for_selector("[role=tab][data-hub=studio-tab][data-id=build][aria-selected=true]", timeout=30000)
+    p.wait_for_selector("#hub-generation-slips", state="attached")                # v3 draws a segmented control over it
+    set_ = "([id,v])=>{const s=document.getElementById(id);s.value=v;s.dispatchEvent(new Event('change',{bubbles:true}))}"
+    p.evaluate(set_, ["hub-generation-slips", "12"])
+    p.evaluate(set_, ["hub-generation-repeats", "none"])
+    p.evaluate("()=>{const c=document.querySelector('#hub-generation-sports input[value=lol]');c.checked=false;c.dispatchEvent(new Event('change',{bubbles:true}))}")
+    refresh_to(p, monkeypatch)
+    p.wait_for_selector("[role=tab][data-hub=studio-tab][data-id=build][aria-selected=true]", timeout=30000)
+    p.wait_for_function("""() => { const g = id => document.getElementById(id);
+      return g('hub-generation-slips') && g('hub-generation-slips').value === '12' && g('hub-generation-repeats').value === 'none'
+        && !document.querySelector('#hub-generation-sports input[value=lol]').checked; }""", timeout=15000)
+    p.goto(env.url + "/#/picks")                                        # My Picks: its filters
+    p.wait_for_selector("#hub-pick-status", state="attached")                    # v3 draws its own chips over it
+    pick = p.evaluate("[...document.querySelector('#hub-pick-status').options].map(o => o.value).find(v => v !== 'all')")
+    p.evaluate(set_, ["hub-pick-status", pick])
+    refresh_to(p, monkeypatch, "ccc333")
+    p.wait_for_function("v => document.querySelector('#hub-pick-status') && document.querySelector('#hub-pick-status').value === v",
+                        arg=pick, timeout=15000)
     assert not p.errors
