@@ -14,7 +14,11 @@
 - **Same-match cap** works on model stakes; picks it pushes to 0U show 0.5U. Floor stakes sit outside the 3U pool, so one
   team / side / match can now show more than 3U in total.
 - **No stake** where there is no Grader side: side not offered, one-sided lines, extra-book copies, holds, BO3.gg shadow,
-  benched, outage with no saved grade, research-only rows.
+  benched, outage with no saved grade, research-only rows. Review fixes (Nov 30): also no stake on a Grader side the platform
+  does not offer (NBA / NFL / soccer / tennis, as CS2 and LoL), nor on a one-sided soccer / tennis line whose offered side the
+  model puts under 50% (its side is the one not offered; saved live read: 56 of 75 soccer, 5 tennis rows). Staking those Leans
+  instead is an owner call (workspace_expansion._ua_pick). A CS2 board row saved before ua-1 (no ua_cap) shows 0.5U until its
+  regrade (within BOARD_EVERY), never more than its card.
 - **Rollback:** `SCOUT_UNITS_ALL=0` (read per call, joins every cache key it changes): the exact pre-ua-1 output
   (tests/test_units_all_1130.py compares it with origin/main 0ea6178a's own output).
 
