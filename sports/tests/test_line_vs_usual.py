@@ -19,6 +19,9 @@ NOW = "2026-11-20T18:00:00Z"
 TONIGHT = "2026-11-20T23:00:00Z"
 
 
+S2 = [{"side": "over", "offered": True}, {"side": "under", "offered": True}]   # lc-6: a board quote lists its sides
+
+
 def _t(base, hours):
     return (datetime.fromisoformat(base.replace("Z", "+00:00")) + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -166,13 +169,17 @@ def test_fill_underdog_one_sided_standard_closing_counts_and_records_its_sides()
     con.close()
 
 
-def test_one_sided_closings_feed_usual_through_the_shared_core_and_one_game_counts_once():
-    """The frozen core counts only standard line types: a one_sided closing is passed as its platform's standard family;
-    when one game has both a two-sided and a one-sided closing of the key, the two-sided one is the game's line."""
+def test_one_sided_closings_feed_usual_only_for_their_own_category_and_one_game_counts_once():
+    """lc-6 (owner 2026-11-30; replaces the lc-4 assertion that a one-sided closing counted toward a two-sided line's
+    usual line): a two-sided current line reads only two-sided prior closings, an Over-only line only Over-only ones; the
+    frozen core still counts a one_sided row (passed as its platform's standard family). One game with two two-sided
+    closings counts once. A balanced Underdog row known after UD_LISTING_RULE_FROM with one side offered is two-sided (a
+    suspension: the adapter marks a one-listed line one_sided)."""
     lc = lvu.connect()
     rows = [("u0", "nba:espn:a0", -100, 20.5, "balanced", "over,under"), ("u1", "nba:espn:a1", -80, 21.5, "one_sided", "over"),
             ("u2", "nba:espn:a2", -60, 22.5, "balanced", "under"), ("u2b", "nba:espn:a2", -60, 30.5, "one_sided", "over"),
-            ("u2c", "nba:espn:a2", -60, 22.0, "balanced", "over,under")]
+            ("u2c", "nba:espn:a2", -60, 22.0, "balanced", "over,under"), ("u3", "nba:espn:a3", -40, 21.0, "balanced", "over,under"),
+            ("u4", "nba:espn:a4", -30, 29.5, "one_sided", "over")]
     with lc:
         for oid, e, hb, ln, v, sa in rows:
             lc.execute("INSERT INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, "
@@ -181,11 +188,17 @@ def test_one_sided_closings_feed_usual_through_the_shared_core_and_one_game_coun
         _elig_ok(lc, [(e, _t(NOW, hb)) for _, e, hb, *_ in rows])
     flt = lvu.eligible_filter(lvu._latest_elig(lc, "nba"))
     ex = {}
-    prior = lvu.prior_rows(lc, KAT, "points", "full_game", "underdog", NOW, flt, ex)
-    lc.close()
+    prior = lvu.prior_rows(lc, KAT, "points", "full_game", "underdog", NOW, flt, ex, category=lvu.TWO_SIDED)
     u = line_usual.usual(prior, current_event="nba:espn:tonight", now=NOW)
     assert u["n"] == 3 and lvu.prior_event_count(prior, "nba:espn:tonight", NOW) == 3
-    assert 30.5 not in u["lines"] and 21.5 in u["lines"] and ex == {"one_sided_same_game": 2}
+    assert 30.5 not in u["lines"] and 21.5 not in u["lines"] and 29.5 not in u["lines"]
+    assert ex == {"category_mismatch": 3}
+    ex1 = {}
+    one = lvu.prior_rows(lc, KAT, "points", "full_game", "underdog", NOW, flt, ex1, category=lvu.ONE_OVER)
+    assert sorted(p["line"] for p in one) == [21.5, 29.5, 30.5] and ex1 == {"category_mismatch": 4}
+    assert line_usual.usual(one, current_event="nba:espn:tonight", now=NOW)["lines"] == [21.5, 30.5, 29.5]
+    assert lvu.prior_rows(lc, KAT, "points", "full_game", "underdog", NOW, flt, category=lvu.ONE_UNDER) == []
+    lc.close()
 
 
 def _slow(monkeypatch, slow_eid, sleep_s):
@@ -810,8 +823,8 @@ def test_board_pass_side_rows_carry_the_quote_forecast_and_its_lean(world):
     that quote at this pass, its model version and its board lean (results_public.lean_side); a quote with none, NULLs."""
     ev = h.event(eid="nba:espn:tonight", start=TONIGHT)
     rows = {"k": {"event_id": "nba:espn:tonight", "player_id": KAT, "stat": "points", "scope": "full_game", "quotes": [
-        {"platform": "prizepicks", "variant": "standard", "line": 26.5, "forecast_id": "fc-pp"},
-        {"platform": "underdog", "variant": "balanced", "line": 20.5, "forecast_id": None}]}}
+        {"platform": "prizepicks", "variant": "standard", "sides": S2, "line": 26.5, "forecast_id": "fc-pp"},
+        {"platform": "underdog", "variant": "balanced", "sides": S2, "line": 20.5, "forecast_id": None}]}}
     fcs = {"fc-pp": {"p_over": 0.41, "p_under": 0.59, "projection_mean": 24.0, "line": 26.5, "model_version": "sm-1"}}
     p = lvu.BoardPass("nba", NOW, {"nba:espn:tonight": ("rid", ev, {})}, {}, {KAT: h.NY}, {h.NY: {KAT}}, {}, {}, {},
                       lambda x: x).load(rows, fcs)
@@ -831,7 +844,7 @@ def test_board_pass_side_rows_store_the_graded_offer_id_revision_and_observed_ti
     time and variant next to the forecast id / original side; the player file entry names the forecast it was built beside."""
     ev = h.event(eid="nba:espn:tonight", start=TONIGHT)
     rows = {"k": {"event_id": "nba:espn:tonight", "player_id": KAT, "stat": "points", "scope": "full_game", "quotes": [
-        {"platform": "prizepicks", "variant": "standard", "line": 26.5, "forecast_id": "fc-pp", "offer_id": "pp:t",
+        {"platform": "prizepicks", "variant": "standard", "sides": S2, "line": 26.5, "forecast_id": "fc-pp", "offer_id": "pp:t",
          "revision": 3, "observed_at": _t(NOW, -1)}]}}
     fcs = {"fc-pp": {"p_over": 0.41, "p_under": 0.59, "projection_mean": 24.0, "line": 26.5, "model_version": "sm-1",
                      "forecast_at": _t(NOW, -2), "for_revision": 3}}
@@ -891,8 +904,9 @@ def _cmp_world(closings=(), misses=(), side=(), start=CMP_START, skipped=0, elig
         for c in closings:
             oid, line, kt = c[:3]
             lc.execute("INSERT INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, line, "
-                       "known_at, revision, filled_at) VALUES ('nba','prizepicks',?,?,'points','full_game',?,?,?,?,?,4,?)",
-                       (oid, KAT, c[3] if len(c) > 3 else "standard", CMP_EV, start, line, kt, NOW))
+                       "known_at, revision, filled_at, sides_available) VALUES ('nba','prizepicks',?,?,'points','full_game',"
+                       "?,?,?,?,?,4,?,?)", (oid, KAT, c[3] if len(c) > 3 else "standard", CMP_EV, start, line, kt, NOW,
+                                            c[4] if len(c) > 4 else "over,under"))     # lc-6: sides recorded (two-sided)
         for m in misses:
             lc.execute("INSERT INTO closings_miss (league, platform, offer_id, event_id, player_id, stat, scope, variant, reason, "
                        "filled_at) VALUES ('nba','prizepicks',?,?,?,'points','full_game',?,?,?)",
@@ -907,7 +921,8 @@ def _cmp_world(closings=(), misses=(), side=(), start=CMP_START, skipped=0, elig
         k = (KAT, "points", "full_game", "prizepicks", CMP_EV, line)
         b = line_usual.block(line, {"usual": line - 5, "n": 4}, [])
         lvu.write_side("nba", [(k, b)], ev, at, {k: ("fc-" + str(line), "sm-1", ms)},
-                       {k: {"offer_id": oid, "offer_revision": 2, "offer_observed_at": at, "variant": "standard"}})
+                       {k: {"offer_id": oid, "offer_revision": 2, "offer_observed_at": at, "variant": "standard",
+                            "sides_available": "over,under"}})
 
 
 def _cmp():
@@ -1092,7 +1107,8 @@ def test_coverage_per_pass_splits_lines_without_a_usual_line_by_reason(world):
     with lc:                                                         # Brunson: 2 prior closings only
         for i in range(2):
             lc.execute("INSERT INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, line, "
-                       "known_at, revision, filled_at) VALUES ('nba','prizepicks',?,?,'points','full_game','standard',?,?,24.5,?,1,?)",
+                       "known_at, revision, filled_at, sides_available) VALUES ('nba','prizepicks',?,?,'points','full_game',"
+                       "'standard',?,?,24.5,?,1,?,'over,under')",
                        (f"b{i}", BRUNSON, f"nba:espn:b{i}", _t(NOW, -100 - i), _t(NOW, -101 - i), NOW))
         _elig_ok(lc, [(f"nba:espn:b{i}", _t(NOW, -100 - i)) for i in range(2)])
     lc.close()
@@ -1109,7 +1125,8 @@ def test_coverage_per_pass_splits_lines_without_a_usual_line_by_reason(world):
     assert cov["standard_lines"] == 8 and cov["with_usual"] == 2 and cov["above"] == 1 and cov["unexplained"] == 1
     # lc-3: the q1 line is a period line with no closings yet (no_history_source), never "unsupported"
     assert cov["without_usual"] == {"fewer_than_3_events": 1, "alternate_line": 2, "unsupported_period": 0,
-                                    "no_history_source": 2, "identity_unresolved": 1, "stale_or_missing_price": 2}
+                                    "no_history_source": 2, "identity_unresolved": 1, "stale_or_missing_price": 2,
+                                    "sides_unverified": 0}
     # lc-4 (owner item 7): unique players / keys, DISTINCT eligible prior games per key, qualifying and moved lines
     assert cov["by_platform"] == {"prizepicks": {"players": 2, "keys": 5, "prior_games": {"0": 3, "1": 0, "2": 1, "3+": 1},
                                                  "lines": 6, "qualifying_lines": 2, "moved_lines": 1}}

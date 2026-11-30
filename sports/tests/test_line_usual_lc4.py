@@ -9,7 +9,7 @@ import time
 from sports import line_usual, line_vs_usual as lvu, store
 from sports.contracts import SideQuote, Settlement
 from sports.tests import helpers as h
-from sports.tests.test_line_vs_usual import BRUNSON, KAT, NOW, TONIGHT, _elig_ok, _t
+from sports.tests.test_line_vs_usual import S2, BRUNSON, KAT, NOW, TONIGHT, _elig_ok, _t
 
 FAR = 3600.0
 
@@ -147,8 +147,12 @@ def test_identities_refused_before_lc4_for_one_side_are_reread_once_and_comparis
     got = [tuple(x) for x in lc.execute("SELECT offer_id, line, sides_available FROM closings")]
     assert got == [("ud:o", 21.5, "over")]                           # the alternate and the promo stay refused
     assert r["compared"] == 1
-    c = dict(lc.execute("SELECT rule, status, closing, model_side FROM closing_cmp").fetchone())
-    assert c == {"rule": "lc-2", "status": "available", "closing": 21.5, "model_side": "over"}
+    c = dict(lc.execute("SELECT rule, status, reason, closing, model_side, close_category FROM closing_cmp").fetchone())
+    # lc-6 (owner 2026-11-30): a 'balanced' Underdog revision of 2026-11-01 (before the adapter marked one-listed lines
+    # one_sided) offering one side cannot be told from a suspension: its side availability is not established, so the
+    # unit is an uncertain historical comparison (was 'available' under lc-2), its closing line kept on the row
+    assert c == {"rule": lvu.CMP_RULE, "status": "excluded", "reason": "sides_unverified", "closing": 21.5,
+                 "model_side": "over", "close_category": lvu.UNVERIFIED}
     assert lvu.fill("nba", now=NOW, scon=con, lcon=lc)["reread"] == {"read": 0, "recovered": 0, "done": True}
     assert lc.execute("SELECT COUNT(*) FROM closings_miss").fetchone()[0] == 3        # the earlier rows stay
     lc.close()
@@ -198,7 +202,8 @@ def test_lc2_excludes_did_not_play_and_void_units_with_their_reason_and_keeps_lc
     before = [tuple(r) for r in lc.execute("SELECT * FROM closing_cmp WHERE rule = 'lc-1'")]
     r = lvu.fill("nba", now=NOW, scon=con, lcon=lc)
     assert r["compared"] == 1
-    got = {x["player_id"] + "|" + x["stat"]: dict(x) for x in lc.execute("SELECT * FROM closing_cmp WHERE rule = 'lc-2'")}
+    got = {x["player_id"] + "|" + x["stat"]: dict(x) for x in lc.execute("SELECT * FROM closing_cmp WHERE rule = ?",
+                                                                          (lvu.CMP_RULE,))}
     kat, br, void, none_ = (got[f"{KAT}|points"], got[f"{BRUNSON}|points"], got[f"{BRUNSON}|assists"], got[f"{KAT}|rebounds"])
     assert (kat["status"], kat["reason"], kat["base_status"]) == ("excluded", "did_not_play", "available")
     assert (none_["status"], none_["reason"], none_["base_status"], none_["base_reason"]) == \
@@ -209,7 +214,7 @@ def test_lc2_excludes_did_not_play_and_void_units_with_their_reason_and_keeps_lc
     lc.close()
     d = lvu.admin_summary(days=36500)["closing_comparison"]
     n = d["sports"]["nba"]
-    assert d["rule"] == "lc-2" and d["older_rules"] == {"lc-1": 1}
+    assert d["rule"] == lvu.CMP_RULE and d["older_rules"] == {"lc-1": 1, "lc-2": 0}
     assert n["available"] == 1 and n["excluded"]["did_not_play"] == 2 and n["excluded"]["void_settlement"] == 1
     assert n["toward_side"]["n"] == 1                                # excluded units never enter movement
     con.close()
@@ -252,8 +257,8 @@ def _multi_game(con, i, gap_h=48):
 def _pass(n_games):
     ev = {"nba:espn:tonight": ("rid", h.event(eid="nba:espn:tonight", start=TONIGHT), {})}
     rows = {"r": {"event_id": "nba:espn:tonight", "player_id": KAT, "stat": "points", "scope": "full_game",
-                  "quotes": [{"platform": "prizepicks", "variant": "standard", "line": 21.0, "forecast_id": None},
-                             {"platform": "prizepicks", "variant": "standard", "line": 21.5, "forecast_id": None}]}}
+                  "quotes": [{"platform": "prizepicks", "variant": "standard", "sides": S2, "line": 21.0, "forecast_id": None},
+                             {"platform": "prizepicks", "variant": "standard", "sides": S2, "line": 21.5, "forecast_id": None}]}}
     p = lvu.BoardPass("nba", NOW, ev, {}, {KAT: h.NY}, {h.NY: {KAT}}, {}, {}, {}, lambda x: x).load(rows)
     p.player(KAT, [])
     return p, p.finish()["coverage"]["by_platform"]["prizepicks"]
@@ -312,7 +317,12 @@ from sports import snapshots  # noqa: E402
 from sports.tests.test_line_vs_usual import _files, world  # noqa: E402,F401
 
 
-def test_real_build_one_sided_standard_line_gets_its_usual_line_its_sides_and_never_an_unoffered_side(world, monkeypatch):
+def test_real_build_one_sided_line_is_compared_only_with_one_sided_priors_of_its_side(world, monkeypatch):
+    """lc-6 (owner 2026-11-30; replaces the lc-4 assertion that this Over-only line got usual 20.5 / 'above' from the
+    world's four TWO-SIDED Underdog closings - a category mix the owner ruled out). The Over-only current line is its
+    own category: with only two-sided priors it has NO usual line and no card block (the lc-4 move is counted in the
+    admin coverage as depended_on_category_mixing); once three verified Over-only closings of the key exist, its usual
+    line is theirs alone. Its side row still never names the unoffered Under, and the feature stays weight 0."""
     store.put(world, h.offer(oid="ud:one", platform="underdog", variant="one_sided", line=24.5, event_id="nba:espn:tonight",
                              observed_at=_t(NOW, -1), listed_start_utc=TONIGHT, extras=(("line_type", "balanced"),),
                              sides=(SideQuote("over", True), SideQuote("under", False))))
@@ -323,28 +333,51 @@ def test_real_build_one_sided_standard_line_gets_its_usual_line_its_sides_and_ne
     on = _files(root)
     pf = json.loads(on[f"players/{snapshots.safe_name(KAT)}.json"])
     ents = {(e["p"], e["b"]["line"]): e["b"] for e in pf["line_vs_usual"]}
-    one = ents[("underdog", 24.5)]
-    assert (one["usual"], one["n"], one["dir"]) == (20.5, 4, "above")
-    assert not {"side", "pick", "over", "under", "p_over", "p_under", "lean"} & set(one)
+    assert ("underdog", 24.5) not in ents and ("prizepicks", 26.5) in ents     # no two-sided priors behind it
+    man = json.loads(on["manifest.json"])["line_usual"]["coverage"]["lc6"]["by_platform"]["underdog"]
+    assert man["by_category"] == {lvu.TWO_SIDED: 1, lvu.ONE_OVER: 1}
+    assert man["legacy_lc4"]["moved"] == 1 and man["legacy_lc4"]["moved_by_outcome"]["depended_on_category_mixing"] == 1
+    assert man["verified"] == {"lines": 1, "moved": 0}                         # the two-sided 20.5 line, unmoved
     lc = lvu.connect()
-    side = {(r["platform"], r["line"]): dict(r) for r in lc.execute("SELECT platform, line, sides_available, model_side, "
-                                                                   "variant FROM side")}
+    assert lc.execute("SELECT COUNT(*) FROM side WHERE platform = 'underdog' AND line = 24.5").fetchone()[0] == 0
+    # three earlier Over-only games of the same key (verified: one_sided, Over offered at their closing revisions)
+    evs = []
+    with lc:
+        for i, ln in enumerate((23.5, 24.5, 25.5)):
+            st = _t("2026-11-10T23:00:00Z", 24 * i)
+            lc.execute("INSERT INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, "
+                       "line, known_at, revision, filled_at, sides_available) VALUES ('nba','underdog',?,?,'points',"
+                       "'full_game','one_sided',?,?,?,?,1,?,'over')", (f"ud:o{i}", KAT, f"nba:espn:o{i}", st, ln, _t(st, -2), NOW))
+            evs.append((f"nba:espn:o{i}", st))
+        _elig_ok(lc, evs)
     lc.close()
-    assert side[("underdog", 24.5)] == {"platform": "underdog", "line": 24.5, "sides_available": "over", "model_side": None,
-                                        "variant": "one_sided"}          # the unoffered Under is never logged as its side
+    for p_ in root.rglob("*.json"):
+        p_.unlink()
+    snapshots.build(world, "nba", now=NOW, results=False)
+    pf = json.loads(_files(root)[f"players/{snapshots.safe_name(KAT)}.json"])
+    lc = lvu.connect()
+    side = {(r["platform"], r["line"]): dict(r) for r in lc.execute("SELECT platform, line, usual, n, dir, sides_available, "
+                                                                   "model_side, variant, line_category FROM side")}
+    lc.close()
+    assert side[("underdog", 24.5)] == {"platform": "underdog", "line": 24.5, "usual": 24.5, "n": 3, "dir": None,
+                                        "sides_available": "over", "model_side": None, "variant": "one_sided",
+                                        "line_category": lvu.ONE_OVER}   # the unoffered Under is never logged as its side
+    assert ("underdog", 24.5) not in {(e["p"], e["b"]["line"]) for e in pf["line_vs_usual"]}     # unmoved: no block
     assert side[("underdog", 20.5)]["sides_available"] == "over,under" and side[("underdog", 20.5)]["model_side"] == "under"
+    assert side[("underdog", 20.5)]["usual"] == 20.5 and side[("underdog", 20.5)]["line_category"] == lvu.TWO_SIDED
     assert side[("prizepicks", 26.5)]["sides_available"] == "over,under"
+    on = _files(root)
     monkeypatch.setenv("SCOUT_LINE_USUAL", "0")
-    for p in root.rglob("*.json"):
-        p.unlink()
+    for p_ in root.rglob("*.json"):
+        p_.unlink()
     snapshots.build(world, "nba", now=NOW, results=False)
     off = _files(root)
     assert set(on) == set(off)
     for name in on:                                                  # weight 0: only the player key + manifest differ
         if name.startswith("players/"):
-            a, b = json.loads(on[name]), json.loads(off[name])
-            a.pop("line_vs_usual", None)
-            assert json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+            a_, b_ = json.loads(on[name]), json.loads(off[name])
+            a_.pop("line_vs_usual", None)
+            assert json.dumps(a_, sort_keys=True) == json.dumps(b_, sort_keys=True)
         elif name != "manifest.json":
             assert on[name] == off[name], name
 

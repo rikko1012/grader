@@ -866,7 +866,8 @@ def _line_closings(leagues, con, out, budget_s):
 LC_KEYS = ("events", "offers", "closings", "idents_read", "pending", "skipped", "stopped", "stopped_event", "compared",
            "compare_s", "listing_s", "seconds", "compare_error", "error",
            "discovery", "eligibility", "elig_rows", "elig_s",     # lc-3: discovery pages / cursor, el-1 checks
-           "revisit", "reread")                                    # lc-4: revisit queue step, one-time one-sided re-read
+           "revisit", "reread",                                     # lc-4: revisit queue step, one-time one-sided re-read
+           "sides")                                                # lc-6: side-availability backfill (closings_sides)
 
 
 def _closings_counters(lc):

@@ -28,8 +28,10 @@ def entry(event, games=(), **kw):
 
 
 def offer(event, start, line, variant='standard', platform='prizepicks', stat='aces', scope='full_game', observed='2026-11-01T00:00:00Z'):
+    # lc-6: a board offer lists its sides (expansion_offers always writes them); two-sided unless a test says otherwise
     return {'sport': 'tennis', 'platform': platform, 'event_id': f'tennis:{platform}:{event}', 'player_id': 'tennis:pp:9',
-            'stat': stat, 'scope': scope, 'line': line, 'variant': variant, 'start': start, 'observed_at': observed}
+            'stat': stat, 'scope': scope, 'line': line, 'variant': variant, 'start': start, 'observed_at': observed,
+            'sides': {'over': {'multiplier': None}, 'under': {'multiplier': None}}}
 
 
 def rkey(o):
@@ -140,7 +142,7 @@ def test_publish_writes_the_map_and_attach_serves_it_flag_off_writes_nothing(set
     # three earlier closings of this player (canonical id) on Underdog, aces, full match: usual 4.5 -> 7.5 is above
     con = X.connect(root)
     for i in range(3):
-        con.execute("INSERT INTO closings (platform, player, stat, scope, event, start, line, seen, ctx) VALUES (?,?,?,?,?,?,?,?,?)",
+        con.execute("INSERT INTO closings (platform, player, stat, scope, event, start, line, seen, ctx, sides) VALUES (?,?,?,?,?,?,?,?,?,'over,under')",
                     ('underdog', PID, 'aces', 'full_game', f'atp:old{i}', f'2026-11-0{i + 1}T12:00:00Z', 4.5,
                      f'2026-11-0{i + 1}T10:00:00Z', '{}'))
     con.commit()
@@ -290,7 +292,7 @@ def test_side_store_a_line_that_stops_being_moved_gets_a_row(tmp_path):
     run(tmp_path, [o], p, '2026-11-24T09:00:00Z')                    # moved (usual 5.83)
     con = X.connect(tmp_path)                                        # seven more earlier events closed at 10.5: usual 9.1, not moved
     for i in range(11, 18):
-        con.execute("INSERT INTO closings (platform, player, stat, scope, event, start, line, seen, ctx) VALUES (?,?,?,?,?,?,?,?,?)",
+        con.execute("INSERT INTO closings (platform, player, stat, scope, event, start, line, seen, ctx, sides) VALUES (?,?,?,?,?,?,?,?,?,'over,under')",
                     ('prizepicks', PID, 'aces', 'full_game', f'atp:x{i}', f'2026-11-{i}T12:00:00Z', 10.5, f'2026-11-{i}T10:00:00Z', '{}'))
     con.commit()
     con.close()

@@ -18,6 +18,11 @@ them), closing_comparison.results (units by recorded result) and closing_compari
 status, or every unit of `event=<event id>`: saved closing line, line at grade, original side, actual result, exclusion,
 appended corrections).
 Cached 300 s (single flight): a request never recomputes a comparison or reads the offer store. Never on a member page.
+lc-6 (owner 2026-11-30, cache invalidation of corrections): the cache key also carries the store's correction generation
+(line_vs_usual.generation: the newest row id of closings_elig / cmp_excl / cmp_result / closings_sides, four indexed
+MAX(rowid) reads of the read-only store), so a settlement / box-score correction, an exclusion change or newly established
+side availability that the worker appended is in the very next admin read instead of up to 300 s later; the TTL still
+bounds everything else (side rows, coverage).
 
 Render layout (deploy/render.sports-api.yaml): ONE service, scout-sports-api, `python -m sports.service`, with ONE disk
 mounted at /sports-data and SPORTS_DATA_DIR=/sports-data. The worker jobs that write line_usual.db (settle-post ->
@@ -43,5 +48,6 @@ def admin(req):
         days = 30
     event = (req.query.get("event") or "").strip()[:80] or None     # lc-5: every comparison unit of one game
     from .web import cached
-    return 200, cached(("admin_line_usual", limit, days, event),
+    gen = line_vs_usual.generation()
+    return 200, cached(("admin_line_usual", limit, days, event, gen),
                        lambda: line_vs_usual.admin_summary(limit=limit, days=days, event=event), ttl=CACHE_S)

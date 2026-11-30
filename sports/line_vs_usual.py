@@ -203,8 +203,9 @@ SEEN_COMMIT = 25                                # lf-2: identities read between 
 PRIOR_READ = 40                                 # closings read per key (newest first) - usual() keeps the last 10
 SIDE_MAX_ROWS = 2_000_000                       # the side store stops growing here (admin shows it)
 MISS_MAX_ROWS = 3_000_000                       # closings_miss / side_fc / closing_cmp / coverage stop growing here
-CMP_RULE = "lc-2"                               # closing comparison rule tag (a corrected rule appends under a new tag)
-CMP_OLD_RULES = ("lc-1",)                       # lc-4: earlier rule tags - their rows stay as written, reported apart
+CMP_RULE = "lc-6"                               # closing comparison rule tag (a corrected rule appends under a new tag;
+                                                # lc-6 = the line-category + settlement-compatibility rule, see 9)
+CMP_OLD_RULES = ("lc-1", "lc-2")                # earlier rule tags - their rows stay as written, reported apart
 # lc-4 (owner 2026-11-29 item 3): a comparison unit whose game / line is not el-1 eligible is excluded, by this reason
 CMP_EXCL = {"player_did_not_play": "did_not_play", "void_settlement": "void_settlement", "status_not_final": "not_final",
             "start_not_before_now": "not_final", "start_changed": "start_changed", "status_postponed": "postponed",
@@ -214,6 +215,21 @@ CMP_EXCL_REASONS = tuple(dict.fromkeys(CMP_EXCL.values()))
 # lc-4 (owner item 1): a verified standard threshold with one side offered is a closing too ('one_sided' is set by the
 # Underdog adapter only on a balanced line and by capabilities.variant_of only on a PrizePicks standard line)
 CLOSING_VARIANTS = STD_VARIANTS + ("one_sided",)
+# lc-6 (owner 2026-11-30): the LINE CATEGORY of every closing and every current line (see 9). A usual line uses only prior
+# closings of the SAME verified category; a closing comparison needs the same category at grade and at close.
+TWO_SIDED, ONE_OVER, ONE_UNDER, UNVERIFIED = "two_sided_standard", "one_sided_over", "one_sided_under", "unverified_sides"
+CATEGORIES = (TWO_SIDED, ONE_OVER, ONE_UNDER, UNVERIFIED)
+VERIFIED_CATEGORIES = (TWO_SIDED, ONE_OVER, ONE_UNDER)
+# Underdog stores a line that LISTS one side as variant one_sided only since ab0c8934 (committed 2026-11-06T04:47Z); before
+# it such a line was stored 'balanced' with the unlisted side not offered - the same record as a two-sided line with one
+# side suspended. A 'balanced' revision known from this time on therefore lists both sides; an earlier one with one side
+# offered is unverified unless a revision of the same offer at the same line offered both (conservative: a day of margin).
+UD_LISTING_RULE_FROM = "2026-11-07T00:00:00Z"
+UNVERIFIED_REASONS = ("sides_not_recorded", "single_side_listing_unknown", "no_side_offered", "one_sided_side_not_offered",
+                      "inconsistent_sides", "revision_not_found", "payload_unreadable", "no_side_information",
+                      "not_a_pickem_line")
+CMP_IDENT_REASONS = ("sides_unverified", "category_changed")    # lc-6 comparison exclusions (identity, not el-1)
+EVIDENCE_REVS = 8                               # earlier revisions' payloads read per closing when its own is not conclusive
 REREAD_SHARE, REREAD_PER_PASS = 0.25, 3000      # lc-4: one-time re-read of identities refused only for one side offered
 CMP_EVENTS_PER_PASS = 200                       # read events compared per fill pass (the rest next pass)
 CMP_ROWS_MAX = 20000                            # side rows read per event (bounded)
@@ -221,7 +237,7 @@ CMP_SHARE = 0.1                                 # share of a fill pass reserved 
 CMP_LABEL = "line movement after the grade, relative to the original side"
 CMP_REASONS = ("no_closing", "post_lock_only", "alternate_only", "variant_unknown", "ambiguous", "graded_after_lock")
 COVERAGE_REASONS = ("fewer_than_3_events", "alternate_line", "unsupported_period", "no_history_source", "identity_unresolved",
-                    "stale_or_missing_price")
+                    "stale_or_missing_price", "sides_unverified")
 # member pages never show unsure wording: the esports card_grade_inputs.HEDGE word for word (parity test)
 HEDGE = re.compile(r"\b(unconfirmed|may|likely|pending|unknown|questionable|doubtful|probable|day[-_ ]to[-_ ]day|uncertain|not validated|no bet|not available|yet)\b", re.I)
 
@@ -269,7 +285,7 @@ SCHEMA = (
          start TEXT, platform TEXT, player_id TEXT, stat TEXT, scope TEXT, line REAL NOT NULL, usual REAL, n INTEGER,
          gap REAL, dir TEXT, explained INTEGER, codes TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, forecast_id TEXT,
          model_version TEXT, model_side TEXT, offer_id TEXT, offer_revision INTEGER, offer_observed_at TEXT, variant TEXT,
-         usual_events TEXT, usual_through TEXT, sides_available TEXT)""",
+         usual_events TEXT, usual_through TEXT, sides_available TEXT, line_category TEXT, category_reason TEXT)""",
     "CREATE INDEX IF NOT EXISTS side_key ON side (sport, event, key, line, id)",
     "CREATE INDEX IF NOT EXISTS side_at ON side (sport, at)",
     "CREATE INDEX IF NOT EXISTS side_start ON side (sport, start)",
@@ -296,7 +312,7 @@ SCHEMA = (
          offer_observed_at TEXT, dir TEXT, explained INTEGER, codes TEXT, status TEXT NOT NULL, reason TEXT, detail TEXT,
          closing REAL, closing_known_at TEXT, closing_revision INTEGER, closing_offer_id TEXT, movement REAL,
          toward_side REAL, fc_revisions INTEGER, fc_sides TEXT, computed_at TEXT NOT NULL, base_status TEXT, base_reason TEXT,
-         UNIQUE (side_id, rule))""",
+         grade_category TEXT, close_category TEXT, category_detail TEXT, usual REAL, UNIQUE (side_id, rule))""",
     "CREATE INDEX IF NOT EXISTS closing_cmp_ev ON closing_cmp (sport, event)",
     "CREATE INDEX IF NOT EXISTS closing_cmp_start ON closing_cmp (rule, sport, start)",
     # board coverage per pass (insert-on-change of the counts), admin only
@@ -356,13 +372,23 @@ SCHEMA = (
          id INTEGER PRIMARY KEY, rule TEXT NOT NULL, side_id INTEGER NOT NULL, sport TEXT NOT NULL, event TEXT NOT NULL,
          platform TEXT, offer_id TEXT, side TEXT, line_at_grade REAL, settlement_id TEXT, settlement_revision INTEGER,
          settlement_status TEXT, settlement_line REAL, settlement_known_at TEXT, source_value REAL, outcome_at_grade TEXT,
-         status_at_grade TEXT, participation TEXT, reason TEXT, at TEXT NOT NULL)""",
+         status_at_grade TEXT, participation TEXT, reason TEXT, at TEXT NOT NULL, settlement_check TEXT)""",
     "CREATE INDEX IF NOT EXISTS cmp_result_side ON cmp_result (rule, side_id, id)",
     "CREATE INDEX IF NOT EXISTS cmp_result_ev ON cmp_result (sport, event)",
+    # lc-6 (owner 2026-11-30): the side availability of a closing established from its OWN stored offer revision (or an
+    # earlier revision of the same offer at the same line), appended - never by changing the closings row. The latest row
+    # per closing_id is its category; evidence_rid / evidence_revision / evidence_field name the record it was read from;
+    # an unverified row carries the reason (revision_not_found, no_side_information, single_side_listing_unknown ...).
+    """CREATE TABLE IF NOT EXISTS closings_sides (
+         id INTEGER PRIMARY KEY, league TEXT NOT NULL, closing_id INTEGER NOT NULL, platform TEXT NOT NULL,
+         offer_id TEXT NOT NULL, event_id TEXT NOT NULL, revision INTEGER, sides TEXT, category TEXT NOT NULL, reason TEXT,
+         evidence_rid INTEGER, evidence_revision INTEGER, evidence_field TEXT, at TEXT NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS closings_sides_cl ON closings_sides (closing_id, id)",
+    "CREATE INDEX IF NOT EXISTS closings_lg_start ON closings (league, start, id)",
 ) + tuple(f"CREATE TRIGGER IF NOT EXISTS {t}_no_{op} BEFORE {op.upper()} ON {t} BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END"
           for t in ("closings", "closings_done", "closings_tries", "closings_seen", "side", "side_fc", "closings_miss", "closing_cmp",
                     "coverage", "fill_events", "fill_cursor", "closings_elig", "revisit", "cmp_excl",
-                    "elig_recon", "recon_pass", "cmp_result")
+                    "elig_recon", "recon_pass", "cmp_result", "closings_sides")
           for op in ("update", "delete"))
 # columns added after the first lu-1 build: a store made before them gains them (ADD COLUMN is not an UPDATE)
 ADDED = (("closings_done", "skipped", "INTEGER NOT NULL DEFAULT 0"), ("side", "forecast_id", "TEXT"),
@@ -372,7 +398,11 @@ ADDED = (("closings_done", "skipped", "INTEGER NOT NULL DEFAULT 0"), ("side", "f
          # lc-4: the sides offered at the closing revision / on the logged quote ("over,under", "over", "under", "" = none
          # offered at that revision; NULL = recorded before lc-4); the comparison's result without the el-1 exclusion
          ("closings", "sides_available", "TEXT"), ("side", "sides_available", "TEXT"),
-         ("closing_cmp", "base_status", "TEXT"), ("closing_cmp", "base_reason", "TEXT"))
+         ("closing_cmp", "base_status", "TEXT"), ("closing_cmp", "base_reason", "TEXT"),
+         # lc-6: the line category of the logged quote / of both ends of a comparison; the settlement compatibility check
+         ("side", "line_category", "TEXT"), ("side", "category_reason", "TEXT"), ("closing_cmp", "grade_category", "TEXT"),
+         ("closing_cmp", "close_category", "TEXT"), ("closing_cmp", "category_detail", "TEXT"), ("closing_cmp", "usual", "REAL"),
+         ("cmp_result", "settlement_check", "TEXT"))
 
 
 def enabled():
@@ -723,6 +753,43 @@ def two_sided(d):
     return sides_available(d) == "over,under"
 
 
+def line_category(platform, variant, offered, known_at=None):
+    """lc-6 (owner 2026-11-30): the line category of one standard pick'em line from ONE stored revision (or board quote):
+    its platform, stored variant, the sides that revision offered ("over,under" / "over" / "under" / "" / None = not
+    recorded) and when it was known. -> (category, reason): reason None for a verified category, else why its side
+    availability cannot be established from this record (UNVERIFIED_REASONS). Never reads a flag: PrizePicks lists
+    its sides itself (allowed_wager_types; no per-side suspension), so its offered sides ARE its listing whatever
+    SPORTS_PP_ONESIDED says; Underdog marks a one-listed line one_sided (adapters.ud_offers) since UD_LISTING_RULE_FROM.
+    Never used to pick, grade or hide a side - it only decides which prior closings are like for like."""
+    if offered is None:
+        return UNVERIFIED, "sides_not_recorded"
+    one = offered if offered in ("over", "under") else None
+    if platform == "prizepicks" and variant in (None, "", "standard", "one_sided"):
+        if offered == "over,under":
+            return TWO_SIDED, None
+        if one:
+            return (ONE_OVER if one == "over" else ONE_UNDER), None
+        return UNVERIFIED, "no_side_offered"
+    if platform == "underdog" and variant == "one_sided":
+        if one:
+            return (ONE_OVER if one == "over" else ONE_UNDER), None
+        return UNVERIFIED, ("inconsistent_sides" if offered == "over,under" else "one_sided_side_not_offered")
+    if platform == "underdog" and variant == "balanced":
+        if offered == "over,under":
+            return TWO_SIDED, None
+        if known_at and str(known_at) >= UD_LISTING_RULE_FROM:
+            return TWO_SIDED, None                      # listed both (the adapter rule): a side was suspended at that read
+        return UNVERIFIED, ("single_side_listing_unknown" if one else "no_side_offered")
+    return UNVERIFIED, "not_a_pickem_line"
+
+
+def quote_category(platform, q, known_at):
+    """The category of a CURRENT board quote (its stored variant + the sides it offers now)."""
+    sides = q.get("sides")
+    offered = sides_available({"sides": sides}) if isinstance(sides, (list, tuple)) else None
+    return line_category(platform, q.get("variant"), offered, known_at)
+
+
 def standard_threshold(src, d, v):
     """lc-4 (owner 2026-11-29 item 1): True when this stored pick'em offer is a verified STANDARD line - stored variant
     standard / balanced, or one_sided (the same standard threshold with only one side offered: the Underdog adapter sets it
@@ -854,6 +921,214 @@ def _fill_identity(scon, lcon, league, eid, start, now, src, key, misses):
         "known_at, revision, filled_at, sides_available) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (league, src, key, d["player_id"], d["stat"], d.get("scope") or "full_game", d.get("variant"), eid, start,
          float(c["line"]), c["known_at"], int(c["revision"]), now, sa))
+
+
+# ------------------------------------------------------------------------------------- 1c. side availability (lc-6)
+SIDES_SHARE = 0.3                               # share of a fill pass the side-availability backfill may use (before reads)
+SIDES_PAGE = 200                                # closings rows per backfill page (one indexed range read)
+SIDES_ESTABLISH = ("single_side_listing_unknown", "no_side_offered", "one_sided_side_not_offered")
+
+
+def _col(r, k):
+    try:
+        return r[k]
+    except (KeyError, IndexError):
+        return None
+
+
+def _has(lcon, table):
+    return lcon.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is not None
+
+
+def row_category(r):
+    """(category, reason) of a closings row from its own columns: variant, sides_available (recorded at fill time from
+    the closing revision itself; NULL = recorded before lc-4) and known_at."""
+    return line_category(_col(r, "platform"), _col(r, "variant"), _col(r, "sides_available"), _col(r, "known_at"))
+
+
+def sides_evidence(lcon, ids):
+    """{closing id: latest closings_sides row}; {} on a store made before lc-6 (read-only BoardPass never runs SCHEMA)."""
+    out = {}
+    ids = sorted({int(i) for i in ids if i is not None})
+    if not ids or not _has(lcon, "closings_sides"):
+        return out
+    for i in range(0, len(ids), 400):
+        part = ids[i:i + 400]
+        for r in lcon.execute(f"SELECT * FROM closings_sides WHERE closing_id IN ({','.join('?' * len(part))}) ORDER BY id",
+                              part):
+            out[r["closing_id"]] = r
+    return out
+
+
+def closing_categories(lcon, rows, ev=None):
+    """{closing id: (category, reason, source)} for closings rows. A row whose own columns give a verified category keeps
+    it (source 'row': read from its closing revision at fill time); otherwise its latest closings_sides row decides
+    (source 'evidence'); with neither it is unverified (source 'row', its reason). Fail closed: never assumed two-sided."""
+    rows = list(rows)
+    need = [_col(r, "id") for r in rows if row_category(r)[0] == UNVERIFIED]
+    ev = sides_evidence(lcon, need) if ev is None else ev
+    out = {}
+    for r in rows:
+        cat, why = row_category(r)
+        if cat == UNVERIFIED and _col(r, "id") in ev:
+            e = ev[_col(r, "id")]
+            out[_col(r, "id")] = (e["category"], e["reason"], "evidence")
+        else:
+            out[_col(r, "id")] = (cat, why, "row")
+    return out
+
+
+def _evidence_of(scon, r):
+    """Read one closing's side availability from the records store: its closing revision (the offer identity's revision
+    metadata, one indexed read of at most line_moves.REVS_MAX rows, + that revision's payload), then - only when that
+    revision is not conclusive - up to EVIDENCE_REVS earlier pre-start, non-late revisions of the same offer at the same
+    line and stored variant, newest first. -> (category, reason, sides, evidence_rid, evidence_revision, evidence_field)."""
+    revs = [dict(x) for x in scon.execute(
+        "SELECT rid, revision, line, late, known_at FROM records_all WHERE kind = 'offer' AND source = ? AND source_key = ? "
+        "ORDER BY revision LIMIT ?", (r["platform"], r["offer_id"], line_moves.REVS_MAX))]
+    c = next((x for x in revs if x["revision"] == r["revision"]), None)
+    if c is None:
+        return UNVERIFIED, "revision_not_found", None, None, None, None
+    d = _payload(scon, c["rid"])
+    if not isinstance(d, dict):
+        return UNVERIFIED, "payload_unreadable", None, c["rid"], c["revision"], None
+    if not isinstance(d.get("sides"), (list, tuple)):
+        return UNVERIFIED, "no_side_information", None, c["rid"], c["revision"], None
+    off = sides_available(d)
+    cat, why = line_category(r["platform"], d.get("variant"), off, c["known_at"])
+    if cat != UNVERIFIED or why not in SIDES_ESTABLISH:
+        return cat, why, off, c["rid"], c["revision"], "sides"
+    st, reads = line_moves._ts(r["start"]), 0
+    for e in reversed(revs):
+        t = line_moves._ts(e["known_at"])
+        if e["revision"] >= c["revision"] or e["late"] or e["line"] != c["line"] or t is None or st is None or t > st:
+            continue
+        if reads >= EVIDENCE_REVS:
+            break
+        reads += 1
+        d2 = _payload(scon, e["rid"])
+        if not isinstance(d2, dict) or d2.get("variant") != d.get("variant") or not isinstance(d2.get("sides"), (list, tuple)):
+            continue
+        c2, _ = line_category(r["platform"], d2.get("variant"), sides_available(d2), e["known_at"])
+        if c2 != UNVERIFIED:
+            return c2, None, sides_available(d2), e["rid"], e["revision"], "sides@earlier_revision_same_line"
+    return cat, why, off, c["rid"], c["revision"], "sides"
+
+
+def establish_sides(scon, lcon, league, rows, now, deadline=None, out=None):
+    """lc-6: append the side availability of each closings row whose own columns leave it unverified and that has no
+    VERIFIED closings_sides row yet (_evidence_of), insert-on-change per closing (a repeated identical result appends
+    nothing). Rows are handled in the order given; an interrupt / the deadline stops between rows (the caller's cursor
+    then stops at the last row handled). -> counts {"read", "verified", "unverified", "appended", "stopped", "last"}."""
+    out = out if out is not None else {"read": 0, "verified": 0, "unverified": 0, "appended": 0, "stopped": False,
+                                       "reasons": {}}
+    out.setdefault("last", None)
+    rows = list(rows)
+    ev = sides_evidence(lcon, [_col(r, "id") for r in rows])
+    for r in rows:
+        if deadline is not None and time.time() > deadline:
+            out["stopped"] = True
+            break
+        cat0, _ = row_category(r)
+        prev = ev.get(r["id"])
+        if cat0 != UNVERIFIED or (prev is not None and prev["category"] != UNVERIFIED):
+            out["last"] = r
+            continue
+        try:
+            cat, why, sides, erid, erev, field = _evidence_of(scon, r)
+        except sqlite3.OperationalError as ex:           # the SQLite deadline interrupt: this row is read again next pass
+            if "interrupt" not in str(ex).lower():
+                raise
+            out["stopped"] = True
+            break
+        out["read"] += 1
+        out["verified" if cat != UNVERIFIED else "unverified"] += 1
+        if why:
+            out["reasons"][why] = out["reasons"].get(why, 0) + 1
+        if prev is None or (prev["category"], prev["reason"], prev["evidence_rid"]) != (cat, why, erid):
+            if (lcon.execute("SELECT MAX(id) FROM closings_sides").fetchone()[0] or 0) < MISS_MAX_ROWS:
+                lcon.execute("INSERT INTO closings_sides (league, closing_id, platform, offer_id, event_id, revision, sides, "
+                             "category, reason, evidence_rid, evidence_revision, evidence_field, at) VALUES "
+                             "(?,?,?,?,?,?,?,?,?,?,?,?,?)", (league, r["id"], r["platform"], r["offer_id"], r["event_id"],
+                                                             r["revision"], sides, cat, why, erid, erev, field, now))
+                out["appended"] += 1
+        out["last"] = r
+    lcon.commit()
+    return out
+
+
+def sides_backfill(scon, lcon, league, now, deadline, page=SIDES_PAGE):
+    """lc-6, bounded and resumable: the side availability of the closings written before lc-6 (newest game first, so the
+    keys on the board recover first) through the persisted 'sides_back' cursor (known_at = start, rid = closing id,
+    walking (start, id) downwards over ids at or below the 'sides_new' cursor's first id), then of the closings written
+    later through 'sides_new' (ids upwards). A cursor moves only past rows handled; an unreadable / pruned revision gets
+    an unverified evidence row with its reason. -> counts + cursors + done."""
+    out = {"read": 0, "verified": 0, "unverified": 0, "appended": 0, "stopped": False, "reasons": {}, "pages": 0}
+    new = _cursor(lcon, league, "sides_new")
+    if new is None:
+        hi = lcon.execute("SELECT MAX(id) FROM closings WHERE league = ?", (league,)).fetchone()[0] or 0
+        _save_cursor(lcon, league, "sides_new", now, hi, False, 0, now)
+        _save_cursor(lcon, league, "sides_back", "9999-12-31T23:59:59Z", (1 << 62), hi == 0, 0, now)
+        lcon.commit()
+        new = (now, hi, 0)
+    hi0 = lcon.execute("SELECT rid FROM fill_cursor WHERE league = ? AND cursor = 'sides_new' ORDER BY id LIMIT 1",
+                       (league,)).fetchone()[0]
+    back = _cursor(lcon, league, "sides_back")
+    while not back[2] and time.time() < deadline:
+        rows = lcon.execute("SELECT * FROM closings WHERE league = ? AND id <= ? AND (start < ? OR (start = ? AND id < ?)) "
+                            "ORDER BY start DESC, id DESC LIMIT ?", (league, hi0, back[0], back[0], back[1], page)).fetchall()
+        out["pages"] += 1
+        res = establish_sides(scon, lcon, league, rows, now, deadline, out)
+        last = res.pop("last", None)
+        done = not res["stopped"] and len(rows) < page
+        if last is not None or done:
+            back = (last["start"] if last is not None else back[0], last["id"] if last is not None else back[1], int(done))
+            _save_cursor(lcon, league, "sides_back", back[0], back[1], done, len(rows), now)
+            lcon.commit()
+        if res["stopped"]:
+            break
+    out["back_done"] = bool(back[2])
+    while back[2] and not out["stopped"] and time.time() < deadline:
+        rows = lcon.execute("SELECT * FROM closings WHERE league = ? AND id > ? ORDER BY id LIMIT ?",
+                            (league, new[1], page)).fetchall()
+        if not rows:
+            break
+        out["pages"] += 1
+        res = establish_sides(scon, lcon, league, rows, now, deadline, out)
+        last = res.pop("last", None)
+        if last is not None:
+            new = (now, last["id"], 0)
+            _save_cursor(lcon, league, "sides_new", now, last["id"], False, len(rows), now)
+            lcon.commit()
+        if res["stopped"] or len(rows) < page:
+            break
+    out["cursor"] = {"back": {"start": back[0], "id": back[1], "done": bool(back[2])}, "new_id": new[1]}
+    return out
+
+
+def sides_summary(lcon, league):
+    """Admin: the closings of the league by line category (row columns + appended evidence) and the backfill cursors."""
+    if not _has(lcon, "closings"):
+        return None
+    have = _cols(lcon, "closings")
+    sel = ", ".join(c if c in have else f"NULL AS {c}" for c in ("id", "platform", "variant", "sides_available", "known_at"))
+    rows = lcon.execute(f"SELECT {sel} FROM closings WHERE league = ? LIMIT 2000000", (league,)).fetchall()
+    cats = closing_categories(lcon, rows)
+    by = defaultdict(lambda: defaultdict(int))
+    reasons = defaultdict(lambda: defaultdict(int))
+    src = defaultdict(int)
+    pl = {r["id"]: r["platform"] for r in rows}
+    for cid, (cat, why, s) in cats.items():
+        by[pl[cid]][cat] += 1
+        src[s] += 1
+        if why:
+            reasons[pl[cid]][why] += 1
+    out = {"rule": "lc-6", "by_platform": {p: dict(v) for p, v in sorted(by.items())},
+           "unverified_reasons": {p: dict(v) for p, v in sorted(reasons.items())}, "source": dict(src)}
+    if _has(lcon, "fill_cursor"):
+        b, n = _cursor(lcon, league, "sides_back"), _cursor(lcon, league, "sides_new")
+        out["backfill"] = {"back_done": bool(b and b[2]), "back_at_start": b[0] if b else None, "new_through_id": n[1] if n else None}
+    return out
 
 
 def _read_event(scon, lcon, league, eid, start, now, deadline, first, budget_s, out):
@@ -1028,6 +1303,8 @@ def fill(league, now=None, budget_s=PASS_BUDGET_S, max_events=EVENTS_PER_PASS, s
         out["listing_s"] = round(time.time() - t_l, 2)
         if time.time() < deadline:                      # lc-4: one-time re-read of one-sided standard identities
             out["reread"] = reread_one_sided(scon, lcon, league, now, min(deadline, time.time() + REREAD_SHARE * budget_s))
+        if time.time() < deadline:                      # lc-6: side availability of closings from their own revisions
+            out["sides"] = sides_backfill(scon, lcon, league, now, min(deadline, time.time() + SIDES_SHARE * budget_s))
         done = {r[0] for r in lcon.execute("SELECT event_id FROM closings_done WHERE league = ?", (league,))}
         first, n_ev = True, 0
         while time.time() < deadline and n_ev < max_events:
@@ -1471,10 +1748,38 @@ def reconcile(scon, lcon, league, now, deadline=None, max_events=ELIG_EVENTS_PER
 
 
 RESULT_FIELDS = ("settlement_id", "settlement_revision", "settlement_status", "settlement_line", "settlement_known_at",
-                 "source_value", "outcome_at_grade", "status_at_grade", "participation", "reason")
+                 "source_value", "outcome_at_grade", "status_at_grade", "participation", "reason", "settlement_check")
+# lc-6 (owner 2026-11-30, duplicate corrections): a unit gets a new result row only when its CONTENT changes - a new
+# settlement revision with the same status / value / line (a rule_version bump, the same correction stored twice) is the
+# same result, so it is appended once; the revision ids are provenance, not content
+RESULT_CONTENT = tuple(f for f in RESULT_FIELDS if f not in ("settlement_id", "settlement_revision", "settlement_known_at"))
+SETTLEMENT_CHECKS = ("compatible", "compatible_other_line", "player_mismatch", "stat_mismatch", "event_mismatch",
+                     "not_settled", "no_settlement")
 
 
-def unit_result(sides, side, line, participation):
+def settlement_check(s, unit):
+    """lc-6 settlement compatibility of one comparison unit: its settlement must be the unit's own offer identity (looked
+    up by platform + offer id) for the same player, stat and event, in a decided status (win / loss / push / void - void
+    and did-not-play handled as before by el-1). 'compatible_other_line': settled at a line other than the unit's closing
+    line (the outcome at grade is read from the box value at the unit's own line). Recorded, never a grade."""
+    if s is None:
+        return "no_settlement"
+    unit = unit or {}
+    if unit.get("player_id") and s.get("player_id") and s["player_id"] != unit["player_id"]:
+        return "player_mismatch"
+    if unit.get("stat") and s.get("stat") and s["stat"] != unit["stat"]:
+        return "stat_mismatch"
+    if unit.get("event") and s.get("event_id") and s["event_id"] != unit["event"]:
+        return "event_mismatch"
+    if s.get("status") not in ("win", "loss", "push", "void"):
+        return "not_settled"
+    c, ln = unit.get("closing"), s.get("line")
+    if _num(c) and _num(ln) and abs(float(c) - float(ln)) > 1e-9:
+        return "compatible_other_line"
+    return "compatible"
+
+
+def unit_result(sides, side, line, participation, unit=None):
     """lc-5 (owner item 3): the actual result of one comparison unit from its offer's current settlement revisions
     ({side: settlement dict}): the original side's settlement (another side's when it has none - the box value is the
     same), its box value (source_value), the outcome at the unit's OWN line at grade (over / under / push) and the status
@@ -1484,6 +1789,7 @@ def unit_result(sides, side, line, participation):
     s = sides.get(side) or next((sides[k] for k in sorted(sides)), None)
     out = dict.fromkeys(RESULT_FIELDS)
     out["participation"] = ",".join(sorted(x for x in participation or () if x)) or None
+    out["settlement_check"] = settlement_check(s, unit)
     if s is None:
         out["reason"] = "no_settlement"
         return out
@@ -1510,8 +1816,8 @@ def record_results(scon, lcon, league, eid, now, reads=None):
     """lc-5: append a cmp_result row for each lc-2 unit of this game whose actual result (unit_result) differs from its
     latest row (insert-on-change; earlier rows stay). Two indexed store reads (settlements, box score) plus the game's
     units. -> {"rows": appended, "changed": appended rows that follow an earlier, different result}."""
-    units = [dict(r) for r in lcon.execute("SELECT side_id, platform, offer_id, player_id, line, model_side FROM closing_cmp "
-                                           "WHERE rule = ? AND sport = ? AND event = ? LIMIT ?",
+    units = [dict(r) for r in lcon.execute("SELECT side_id, platform, offer_id, player_id, stat, event, closing, line, "
+                                           "model_side FROM closing_cmp WHERE rule = ? AND sport = ? AND event = ? LIMIT ?",
                                            (CMP_RULE, league, eid, CMP_ROWS_MAX))]
     if not units:
         return {"rows": 0, "changed": 0}
@@ -1522,9 +1828,9 @@ def record_results(scon, lcon, league, eid, now, reads=None):
         last[r["side_id"]] = r
     rows, changed = [], 0
     for u in units:
-        res = unit_result(sett.get((u["platform"], u["offer_id"])), u["model_side"], u["line"], part.get(u["player_id"]))
+        res = unit_result(sett.get((u["platform"], u["offer_id"])), u["model_side"], u["line"], part.get(u["player_id"]), u)
         prev = last.get(u["side_id"])
-        if prev is not None and all(prev[f] == res[f] for f in RESULT_FIELDS if f != "settlement_known_at"):
+        if prev is not None and all(prev[f] == res[f] for f in RESULT_CONTENT):
             continue
         changed += prev is not None
         rows.append((CMP_RULE, u["side_id"], league, eid, u["platform"], u["offer_id"], u["model_side"], u["line"],
@@ -1554,20 +1860,27 @@ def eligible_filter(elig):
 
 
 # ------------------------------------------------------------------------------------------------------- 2. board pass
-def prior_rows(lcon, pid, stat, scope, platform, before, elig=None, excluded=None):
-    """The key's closings (newest first, at most PRIOR_READ) as usual() input. elig (lc-3): a filter from eligible_filter -
-    a closing it rejects is left out (counted in `excluded` by reason); the closings rows themselves are never changed.
-    lc-4: a one-sided standard closing (stored one_sided, or sides_available naming one side) is the same standard
-    threshold: its line_type is passed as its platform's standard family ('balanced' / 'standard'), so the shared core
-    counts it. When the same game also has a closing of this key that offered both sides (or was recorded before lc-4),
-    that one is used and the one-sided one is left out (counted as one_sided_same_game) - one game is one prior game."""
-    out = []
+def prior_sets(lcon, pid, stat, scope, platform, before, category, elig=None, cats=None):
+    """lc-6 (owner 2026-11-30): the key's closings (newest first, at most PRIOR_READ) split by line category against the
+    CURRENT line's `category`, as usual() input (each p: event / start / line / seen / line_type; a one-sided row is
+    passed as its platform's standard family so the shared core counts it):
+      verified   el-1 eligible closings of the SAME verified category - the only usual-line input (card, side store);
+      uncertain  verified + the el-1 eligible closings whose side availability is not established (research context:
+                 what the usual would be if those counted; never on a card);
+      legacy     the lc-4 input (every category, a one-sided row dropped when its game has another one) - kept only to
+                 measure which moved lines depended on mixing (admin coverage), never shown.
+    excluded: {reason: n} - the el-1 reasons, 'category_mismatch' (a verified other category) and 'unverified_sides';
+    unverified_reasons: {reason: n}. A current line that is itself unverified gets no verified input at all.
+    cats: {closing id: (category, reason, source)} when the caller already has them (closing_categories)."""
+    out = {"verified": [], "uncertain": [], "legacy": [], "excluded": {}, "unverified_reasons": {}}
     rows = [dict(r) for r in lcon.execute(
         "SELECT * FROM closings WHERE player_id = ? AND stat = ? AND scope = ? AND platform = ? AND start < ? "
         "ORDER BY start DESC LIMIT ?", (pid, stat, scope, platform, before, PRIOR_READ))]
     fam = "balanced" if platform == "underdog" else "standard"
+    cats = closing_categories(lcon, rows) if cats is None else cats
+    ex = out["excluded"]
 
-    def one_side(r):                                    # "" (no side offered at any read revision) is not one-sided
+    def one_side(r):                                    # the lc-4 rule (legacy measurement only)
         sa = r.get("sides_available")
         return r.get("variant") == "one_sided" or sa in ("over", "under")
     kept = []
@@ -1577,18 +1890,34 @@ def prior_rows(lcon, pid, stat, scope, platform, before, elig=None, excluded=Non
         if elig is not None:
             why = elig(dict(p, platform=r["platform"], offer_id=r["offer_id"]))
             if why:
-                if excluded is not None:
-                    excluded[why] = excluded.get(why, 0) + 1
+                ex[why] = ex.get(why, 0) + 1
                 continue
         kept.append((r, p))
     two = {r["event_id"] for r, _ in kept if not one_side(r)}
     for r, p in kept:
-        if one_side(r) and r["event_id"] in two:
-            if excluded is not None:
-                excluded["one_sided_same_game"] = excluded.get("one_sided_same_game", 0) + 1
-            continue
-        out.append(p)
+        if not (one_side(r) and r["event_id"] in two):
+            out["legacy"].append(p)
+        cat, why, _src = cats.get(r["id"]) or (row_category(r) + ("row",))
+        if cat == UNVERIFIED:
+            ex["unverified_sides"] = ex.get("unverified_sides", 0) + 1
+            out["unverified_reasons"][why] = out["unverified_reasons"].get(why, 0) + 1
+            if category in VERIFIED_CATEGORIES:
+                out["uncertain"].append(p)
+        elif cat != category:
+            ex["category_mismatch"] = ex.get("category_mismatch", 0) + 1
+        elif category in VERIFIED_CATEGORIES:
+            out["verified"].append(p)
+            out["uncertain"].append(p)
     return out
+
+
+def prior_rows(lcon, pid, stat, scope, platform, before, elig=None, excluded=None, category=TWO_SIDED, cats=None):
+    """The VERIFIED same-category usual() input of a key (prior_sets "verified"); excluded (a dict) gets the reasons."""
+    s = prior_sets(lcon, pid, stat, scope, platform, before, category, elig, cats)
+    if excluded is not None:
+        for k, v in s["excluded"].items():
+            excluded[k] = excluded.get(k, 0) + v
+    return s["verified"]
 
 
 def prior_event_count(prior, current_event, now):
@@ -1744,6 +2073,20 @@ def _usage(league, stat, parts):
     return None, None
 
 
+def _lc6_counts():
+    return {"lines": 0, "by_category": {}, "current_unverified_reasons": {}, "verified": {"lines": 0, "moved": 0},
+            "uncertain": {"lines": 0, "moved": 0},
+            "legacy_lc4": {"lines": 0, "moved": 0, "moved_by_outcome": {"verified_moved_same_dir": 0,
+                                                                       "depended_on_unverified_priors": 0,
+                                                                       "depended_on_category_mixing": 0,
+                                                                       "current_line_unverified": 0}},
+            "prior_excluded": {}, "prior_unverified_reasons": {}}
+
+
+def _lc6_plain(c):
+    return json.loads(json.dumps(c))
+
+
 class BoardPass:
     """One board build's lu-1 work (snapshots.build). Holds one read-only closings connection and one game-store connection
     for the whole build; per player it returns the player file's `line_vs_usual` list and collects the side rows."""
@@ -1763,6 +2106,13 @@ class BoardPass:
                     "prior_excluded": {},         # lc-3: prior closings left out of usual() by el-1 reason (per read)
                     "period_lines": {"standard": 0, "with_usual": 0, "without_usual": 0}}
         self._cov_seen = set()
+        self.cat = {}                # lc-6: same key -> (line category, reason) of that quote at this pass
+        self.no_usual = set()        # lc-6: keys with no verified usual line at this pass (withdrawn rows, see write_side)
+        # lc-6 (owner 2026-11-30) per platform: lines by category, verified comparisons, uncertain historical comparisons
+        # (the usual would need prior closings whose sides are not established), and the lc-4 rule's moved lines split by
+        # what they depended on - admin only, never a card
+        self.lc6 = defaultdict(_lc6_counts)
+        self.lc6_scope = defaultdict(_lc6_counts)
         # lc-4 (owner item 7): per platform - unique players with a standard board line, unique keys (player, stat,
         # period, platform), DISTINCT eligible prior games per key (0 / 1 / 2 / 3+), lines and qualifying lines (>= 3
         # distinct eligible prior games = a usual line), moved lines
@@ -1831,17 +2181,28 @@ class BoardPass:
                     one = self.offer[k].get("sides_available")
                     if one in ("over", "under") and self.fc[k][2] not in (None, one):
                         self.fc[k] = (self.fc[k][0], self.fc[k][1], None)   # lc-4: never log a side that is not offered
-                    prior = prior_rows(lcon, k[0], k[1], k[2], k[3], self.now, elig, self.cov["prior_excluded"])
+                    # lc-6 (owner 2026-11-30): the current line's category; its usual line reads ONLY verified prior
+                    # closings of the same category (two-sided vs two-sided, Over-only vs Over-only)
+                    cat = quote_category(q["platform"], q, q.get("observed_at") or self.now)
+                    self.cat[k] = cat
+                    ps = prior_sets(lcon, k[0], k[1], k[2], k[3], self.now, cat[0], elig)
+                    for why_, n_ in ps["excluded"].items():
+                        self.cov["prior_excluded"][why_] = self.cov["prior_excluded"].get(why_, 0) + n_
+                    prior = ps["verified"]
                     u = line_usual.usual(prior, current_event=k[4], now=self.now)
+                    self._measure(k, cat, ps, u)
                     self._cov_key(k, prior_event_count(prior, k[4], self.now), bool(u))
                     if not u:
+                        self.no_usual.add(k)                # a line logged earlier with a usual line gets a withdrawn row
                         n_ev = len(usual_events(prior, k[4], self.now))
                         offered = any(s.get("offered") for s in q.get("sides") or () if isinstance(s, dict))
                         # lc-3: a period line (1h / 1q ...) is NOT unsupported - its closings are filled and matched
                         # scope-exact like a full-game line - so it gets the same history reason (unsupported_period
                         # stays 0 here; the 150 NBA / 418 NFL "unsupported" lines of 2026-11-29 were period lines with no
-                        # closings yet); period_lines counts them apart
+                        # closings yet); period_lines counts them apart. lc-6: a current line whose own side availability
+                        # is not established is sides_unverified
                         self._cov_line(("std",) + k, "stale_or_missing_price" if q.get("sides") is not None and not offered
+                                       else "sides_unverified" if cat[0] == UNVERIFIED
                                        else "no_history_source" if n_ev == 0 else "fewer_than_3_events", period=scope != "full_game")
                         continue
                     self._cov_line(("std",) + k, None, period=scope != "full_game")
@@ -1884,6 +2245,43 @@ class BoardPass:
         c["keys"][key] = max(c["keys"].get(key, 0), int(n_prior))
         c["lines"] += 1
         c["qualifying_lines"] += 1 if qualifies else 0
+
+    def _measure(self, k, cat, ps, u):
+        """lc-6 admin counts of one unique standard line k (see self.lc6): its category, whether it has a VERIFIED usual
+        line and moved under it, whether its usual would need unverified priors (uncertain) and moved under that, and -
+        for a line the lc-4 rule (every category mixed) called moved - what that move depended on."""
+        line = k[5]
+        dv = line_usual.moved(line, u) if u else None
+        ul = line_usual.usual(ps["legacy"], current_event=k[4], now=self.now)
+        dl = line_usual.moved(line, ul) if ul else None
+        uu = line_usual.usual(ps["uncertain"], current_event=k[4], now=self.now) if cat[0] in VERIFIED_CATEGORIES else None
+        needs = bool(uu) and bool(set(usual_events(ps["uncertain"], k[4], self.now)) -
+                                  set(usual_events(ps["verified"], k[4], self.now)))
+        du = line_usual.moved(line, uu) if uu else None
+        for m in (self.lc6[k[3]], self.lc6_scope[f"{k[3]}|{k[2]}"]):
+            m["lines"] += 1
+            m["by_category"][cat[0]] = m["by_category"].get(cat[0], 0) + 1
+            if cat[0] == UNVERIFIED:
+                m["current_unverified_reasons"][cat[1]] = m["current_unverified_reasons"].get(cat[1], 0) + 1
+            m["verified"]["lines"] += bool(u)
+            m["verified"]["moved"] += bool(dv)
+            m["uncertain"]["lines"] += needs
+            m["uncertain"]["moved"] += needs and bool(du)
+            m["legacy_lc4"]["lines"] += bool(ul)
+            if dl:
+                m["legacy_lc4"]["moved"] += 1
+                b = ("verified_moved_same_dir" if dv == dl else "current_line_unverified" if cat[0] == UNVERIFIED
+                     else "depended_on_unverified_priors" if needs and du == dl else "depended_on_category_mixing")
+                m["legacy_lc4"]["moved_by_outcome"][b] += 1
+            for why_, n_ in ps["excluded"].items():
+                if why_ in ("unverified_sides", "category_mismatch"):
+                    m["prior_excluded"][why_] = m["prior_excluded"].get(why_, 0) + n_
+            for why_, n_ in ps["unverified_reasons"].items():
+                m["prior_unverified_reasons"][why_] = m["prior_unverified_reasons"].get(why_, 0) + n_
+
+    def lc6_coverage(self):
+        return {"rule": "lc-6", "by_platform": {p: _lc6_plain(c) for p, c in sorted(self.lc6.items())},
+                "by_platform_scope": {p: _lc6_plain(c) for p, c in sorted(self.lc6_scope.items())}}
 
     def key_coverage(self):
         out = {}
@@ -2146,11 +2544,14 @@ class BoardPass:
             if self.side:
                 wrote = write_side(self.league, self.side, self.events, self.now, self.fc, self.offer,
                                    {k: (v[1], max((v[2].get(e) or '' for e in v[1]), default=None) or None)
-                                    for k, v in self.keys.items()})
+                                    for k, v in self.keys.items()}, cats=self.cat, withdrawn=self.no_usual)
+            elif self.no_usual and self.state == "ok":
+                wrote = write_side(self.league, [], self.events, self.now, self.fc, self.offer, {}, cats=self.cat,
+                                   withdrawn=self.no_usual)
         except Exception as ex:                        # noqa: BLE001 - the side store never breaks a build
             err = f"{type(ex).__name__}: {str(ex)[:120]}"
         cov = dict(self.cov, without_usual=dict(self.cov["without_usual"]), prior_excluded=dict(self.cov["prior_excluded"]),
-                   period_lines=dict(self.cov["period_lines"]), by_platform=self.key_coverage())
+                   period_lines=dict(self.cov["period_lines"]), by_platform=self.key_coverage(), lc6=self.lc6_coverage())
         try:
             if self.state == "ok":
                 write_coverage(self.league, cov, self.now)
@@ -2212,7 +2613,7 @@ def _cols(con, table):
     return {r[1] for r in con.execute(f"PRAGMA table_info({table})")}
 
 
-def write_side(league, items, events, now, fcs=None, offers=None, usual_evs=None):
+def write_side(league, items, events, now, fcs=None, offers=None, usual_evs=None, cats=None, withdrawn=()):
     """items: [(key tuple, block)]; fcs: key tuple -> (forecast_id, model_version, model_side); offers: key tuple ->
     offer_of(). The shared lu-1 side-store rule: a row is INSERTED when (league, key, event, line) has no row yet or when
     its LATEST row differs in any of dir, codes, usual, n, gap, explained (A -> B -> A = three rows; a line that stops being
@@ -2221,8 +2622,12 @@ def write_side(league, items, events, now, fcs=None, offers=None, usual_evs=None
     observed time. side_fc gets a row whenever the forecast revision, its side or the offer revision attached to a logged
     line differs from that line's latest side_fc row - so every forecast revision and the side it chose at its grade time
     is kept even while the six-field state does not change. Never UPDATE / DELETE. Bounded: one read of the rows of the
-    board's events (the newest per line wins), one transaction, nothing once SIDE_MAX_ROWS exist."""
-    fcs, offers, usual_evs = fcs or {}, offers or {}, usual_evs or {}
+    board's events (the newest per line wins), one transaction, nothing once SIDE_MAX_ROWS exist.
+    lc-6: each new row records the quote's line category (cats: key -> (category, reason)); withdrawn = keys with NO
+    verified usual line at this pass - a line whose latest row still carries a usual line gets a withdrawn row (usual,
+    n, gap, dir, explained NULL, codes ''), so the latest row always equals what the card shows now (no block)."""
+    fcs, offers, usual_evs, cats = fcs or {}, offers or {}, usual_evs or {}, cats or {}
+    items = list(items) + [(k, None) for k in sorted(set(withdrawn) - {k for k, _ in items}, key=str)]
     lcon = connect()
     try:
         if (lcon.execute("SELECT MAX(id) FROM side").fetchone()[0] or 0) >= SIDE_MAX_ROWS:
@@ -2242,7 +2647,14 @@ def write_side(league, items, events, now, fcs=None, offers=None, usual_evs=None
                                                                       r["offer_revision"])
         rows, fc_rows = [], []
         for k, b in items:
-            row = line_usual.side_row(league, _key(k), k[4], b, now)
+            if b is None:                               # lc-6 withdrawn: only after a row that carried a usual line
+                row = {"version": VERSION, "sport": league, "key": _key(k), "event": str(k[4]), "line": float(k[5]),
+                       "usual": None, "n": None, "gap": None, "dir": None, "explained": None, "codes": "", "at": now}
+                ident = (row["key"], row["event"], float(row["line"]))
+                if ident not in last or last[ident][2] is None:
+                    continue
+            else:
+                row = line_usual.side_row(league, _key(k), k[4], b, now)
             ident = (row["key"], row["event"], float(row["line"]))
             fid, mv, side = fcs.get(k) or (None, None, None)
             off = offers.get(k) or {}
@@ -2260,14 +2672,16 @@ def write_side(league, items, events, now, fcs=None, offers=None, usual_evs=None
                          row["line"], row["usual"], row["n"], row["gap"], row["dir"], st[5], row["codes"], now, fid, mv,
                          side, off.get("offer_id"), off.get("offer_revision"), off.get("offer_observed_at"),
                          off.get("variant"), ",".join((usual_evs.get(k) or ((), None))[0]) or None,
-                         (usual_evs.get(k) or ((), None))[1], off.get("sides_available")))
+                         (usual_evs.get(k) or ((), None))[1], off.get("sides_available"),
+                         (cats.get(k) or (None, None))[0], (cats.get(k) or (None, None))[1]))
         if rows or fc_rows:
             with lcon:
                 if rows:
                     lcon.executemany("INSERT INTO side (version, sport, key, event, start, platform, player_id, stat, scope, "
                                      "line, usual, n, gap, dir, explained, codes, at, forecast_id, model_version, model_side, "
                                      "offer_id, offer_revision, offer_observed_at, variant, usual_events, usual_through, "
-                                     "sides_available) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+                                     "sides_available, line_category, category_reason) VALUES "
+                                     "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
                 if fc_rows and (lcon.execute("SELECT MAX(id) FROM side_fc").fetchone()[0] or 0) < MISS_MAX_ROWS:
                     lcon.executemany("INSERT INTO side_fc (sport, key, event, line, forecast_id, model_version, model_side, "
                                      "forecast_at, for_revision, offer_id, offer_revision, offer_observed_at, at) "
@@ -2319,13 +2733,37 @@ def cmp_exclusion(elig, eid, start, platform, offer_id):
     return None if why is None else CMP_EXCL.get(why, why)
 
 
-def compare_event(lcon, league, eid, real_start, skipped, now, elig=None):
+def graded_category(scon, r):
+    """lc-6: (category, reason, evidence dict) of the graded quote of a side row - from the row's own sides_available
+    (recorded from the board quote at that pass), else (scon given) from the quote's OWN stored offer revision
+    (offer_id + offer_revision); never assumed."""
+    cat, why = line_category(r.get("platform"), r.get("variant"), r.get("sides_available"),
+                             r.get("offer_observed_at") or r.get("at"))
+    if cat != UNVERIFIED or scon is None or not r.get("offer_id") or r.get("offer_revision") is None:
+        return cat, why, {"source": "side_row"}
+    row = scon.execute("SELECT rid, known_at FROM records_all WHERE kind = 'offer' AND source = ? AND source_key = ? AND "
+                       "revision = ? LIMIT 1", (r.get("platform"), r["offer_id"], int(r["offer_revision"]))).fetchone()
+    if row is None:
+        return UNVERIFIED, "revision_not_found", {"source": "offer_revision"}
+    d = _payload(scon, row["rid"])
+    if not isinstance(d, dict) or not isinstance(d.get("sides"), (list, tuple)):
+        return UNVERIFIED, "no_side_information" if isinstance(d, dict) else "payload_unreadable", \
+            {"source": "offer_revision", "rid": row["rid"]}
+    cat, why = line_category(r.get("platform"), d.get("variant"), sides_available(d), row["known_at"])
+    return cat, why, {"source": "offer_revision", "rid": row["rid"], "sides": sides_available(d)}
+
+
+def compare_event(lcon, league, eid, real_start, skipped, now, elig=None, scon=None):
     """The closing comparison rows of one READ event (closings_done): for each logged line (sport, key, event, line) its
     LATEST side row graded before the event's real start (closings_done.start: a delayed game carries its new start), with
     the ORIGINAL side stored on that row, against the verified closing of the SAME offer (platform, offer id, event, player,
     stat, scope, standard variant) known at or before that start. Nothing recorded after the start is ever used. Status
     'available' (closing, movement, toward_side) or 'unavailable' with a reason (CMP_REASONS), or 'excluded' /
-    no_original_side (the forecast revision had no side: kept out of every movement number, counted apart)."""
+    no_original_side (the forecast revision had no side: kept out of every movement number, counted apart).
+    lc-6 (owner 2026-11-30): an available unit also needs the SAME verified line category at grade (graded_category)
+    and at close (closing_categories): a category that changed between them is 'excluded' / category_changed (never a
+    movement), and a side availability that cannot be established at either end is 'excluded' / sides_unverified - an
+    uncertain historical comparison, reported apart (its movement stays on the row for that report only)."""
     st = _ts(real_start)
     side = [dict(r) for r in lcon.execute("SELECT * FROM side WHERE sport = ? AND event = ? ORDER BY id LIMIT ?",
                                           (league, eid, CMP_ROWS_MAX))]
@@ -2346,6 +2784,7 @@ def compare_event(lcon, league, eid, real_start, skipped, now, elig=None):
     out = []
     for ident in sorted(set(latest) | set(post)):
         r = latest.get(ident)
+        cats_, cdet = None, None
         res = {"status": "unavailable", "reason": None, "detail": None, "closing": None, "closing_known_at": None,
                "closing_revision": None, "closing_offer_id": None, "movement": None, "toward_side": None}
         if r is None:
@@ -2370,6 +2809,17 @@ def compare_event(lcon, league, eid, real_start, skipped, now, elig=None):
                     res.update(status="available", closing=float(c["line"]), closing_known_at=c["known_at"],
                                closing_revision=c["revision"], closing_offer_id=c["offer_id"], movement=mv,
                                toward_side=toward(r["model_side"], mv))
+                    gcat = graded_category(scon, r)
+                    ccat = closing_categories(lcon, [c])[c["id"]]
+                    cats_ = (gcat[0], ccat[0])
+                    cdet = {"grade": dict(gcat[2], category=gcat[0], reason=gcat[1]),
+                            "close": {"source": ccat[2], "category": ccat[0], "reason": ccat[1], "closing_id": c["id"]}}
+                    if UNVERIFIED in cats_:
+                        res.update(status="excluded", reason="sides_unverified",
+                                   detail="grade" if gcat[0] == UNVERIFIED and ccat[0] != UNVERIFIED
+                                   else "close" if gcat[0] != UNVERIFIED else "grade_and_close")
+                    elif gcat[0] != ccat[0]:
+                        res.update(status="excluded", reason="category_changed", detail=f"{gcat[0]} -> {ccat[0]}")
             elif len(cand) > 1:
                 res.update(reason="ambiguous", detail=f"{len(cand)} standard closings for this key")
             else:
@@ -2384,6 +2834,9 @@ def compare_event(lcon, league, eid, real_start, skipped, now, elig=None):
         hist = fcs.get(ident) or []
         sides = sorted({h["model_side"] for h in hist if h["model_side"]})
         base_status, base_reason = res["status"], res["reason"]
+        if cats_ is None and r.get("model_side") in ("over", "under"):
+            g0 = line_category(r.get("platform"), r.get("variant"), r.get("sides_available"), r.get("offer_observed_at") or r.get("at"))
+            cats_, cdet = (g0[0], None), {"grade": {"source": "side_row", "category": g0[0], "reason": g0[1]}}
         if elig is not None:                            # lc-4: el-1 exclusion first (did_not_play, void_settlement, ...)
             ex = cmp_exclusion(elig, eid, real_start, r.get("platform"), r.get("offer_id"))
             if ex:
@@ -2395,14 +2848,15 @@ def compare_event(lcon, league, eid, real_start, skipped, now, elig=None):
                     r["explained"], r["codes"], res["status"], res["reason"], res["detail"], res["closing"],
                     res["closing_known_at"], res["closing_revision"], res["closing_offer_id"], res["movement"],
                     res["toward_side"], len({h["forecast_id"] for h in hist if h["forecast_id"]}), ",".join(sides), now,
-                    base_status, base_reason))
+                    base_status, base_reason, (cats_ or (None, None))[0], (cats_ or (None, None))[1],
+                    json.dumps(cdet, sort_keys=True) if cdet else None, r.get("usual")))
     return out
 
 
 CMP_COLS = ("rule, side_id, sport, key, event, platform, player_id, stat, scope, line, start, graded_at, forecast_id, "
             "model_version, model_side, offer_id, offer_revision, offer_observed_at, dir, explained, codes, status, reason, "
             "detail, closing, closing_known_at, closing_revision, closing_offer_id, movement, toward_side, fc_revisions, "
-            "fc_sides, computed_at, base_status, base_reason")
+            "fc_sides, computed_at, base_status, base_reason, grade_category, close_category, category_detail, usual")
 CMP_NCOLS = CMP_COLS.count(",") + 1
 
 
@@ -2437,8 +2891,24 @@ def compare_done(lcon, league, now, deadline=None, max_events=CMP_EVENTS_PER_PAS
                 if "interrupt" not in str(ex).lower():
                     raise
                 break
+        if scon is not None:                            # lc-6: the side availability of this game's closings first
+            try:
+                est = establish_sides(scon, lcon, league, lcon.execute(
+                    "SELECT * FROM closings WHERE league = ? AND event_id = ? ORDER BY id", (league, eid)).fetchall(),
+                    now, deadline)
+            except sqlite3.OperationalError as ex:
+                if "interrupt" not in str(ex).lower():
+                    raise
+                break
+            if est["stopped"]:
+                break                                   # compared next pass, once every closing of it was read
         elig = _latest_elig(lcon, league, [eid])
-        rows = compare_event(lcon, league, eid, start, bool(skipped), now, elig=elig)
+        try:
+            rows = compare_event(lcon, league, eid, start, bool(skipped), now, elig=elig, scon=scon)
+        except sqlite3.OperationalError as ex:          # interrupted inside a graded revision read: next pass
+            if "interrupt" not in str(ex).lower():
+                raise
+            break
         if rows:
             with lcon:
                 lcon.executemany(f"INSERT OR IGNORE INTO closing_cmp ({CMP_COLS}) VALUES ({','.join('?' * CMP_NCOLS)})", rows)
@@ -2524,22 +2994,25 @@ def closing_summary(lcon, since, now, latest_rows, done):
            "sports": {}}
     if "closing_cmp" not in {r[0] for r in lcon.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}:
         return out
-    out["exclusion"] = ("lc-2: a unit whose game or line is not el-1 eligible (the usual line's own rule: did_not_play, "
+    out["exclusion"] = ("a unit whose game or line is not el-1 eligible (the usual line's own rule: did_not_play, "
                         "void_settlement, not_final, start_changed, postponed, cancelled, suspended, not_checked ...) is "
-                        "excluded by that reason and never counted in movement; the earlier lc-1 rows are kept as written "
-                        "(older_rules)")
+                        "excluded by that reason and never counted in movement; lc-6: so is a unit whose line category "
+                        "changed between grade and close (category_changed) or whose side availability cannot be "
+                        "established at either end (sides_unverified: reported apart as uncertain_historical); the "
+                        "earlier lc-1 / lc-2 rows are kept as written (older_rules)")
     per = {}
 
     def sp(s):
         return per.setdefault(s, {"available": 0, "unavailable": {r: 0 for r in CMP_REASONS}, "excluded_no_original_side": 0,
-                                  "excluded": {r: 0 for r in CMP_EXCL_REASONS},
+                                  "excluded": {r: 0 for r in CMP_EXCL_REASONS + CMP_IDENT_REASONS},
                                   "event_not_started": 0, "pending_fill": 0, "unavailable_detail": {}, "by_platform": {},
                                   "_all": [], "_cell": defaultdict(list),
-                                  "_side": defaultdict(list)})
+                                  "_side": defaultdict(list), "_unc": [], "_unc_pl": defaultdict(list),
+                                  "category_changed_detail": {}})
     tables = {r[0] for r in lcon.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     cols = _cols(lcon, "closing_cmp")
     sel = "side_id, sport, platform, status, reason, detail, dir, explained, model_side, toward_side" + (
-        ", base_status, base_reason" if "base_status" in cols else "")
+        ", base_status, base_reason" if "base_status" in cols else "") + (", usual" if "usual" in cols else "")
     rows = [dict(r) for r in lcon.execute(f"SELECT {sel} FROM closing_cmp WHERE rule = ? AND start >= ? LIMIT 500000",
                                           (CMP_RULE, since))]
     ov = _latest_cmp_excl(lcon, [r["side_id"] for r in rows]) if "cmp_excl" in tables else {}
@@ -2563,14 +3036,20 @@ def closing_summary(lcon, since, now, latest_rows, done):
         if r["status"] == "available":
             d["available"] += 1
             d["_all"].append(r["toward_side"])
-            cell = f"{r['dir'] or 'not_moved'}|{'explained' if r['explained'] == 1 else 'unexplained' if r['dir'] else '-'}"
+            nm = "no_usual" if "usual" in r and r["usual"] is None else "not_moved"     # lc-6: a withdrawn usual line
+            cell = f"{r['dir'] or nm}|{'explained' if r['explained'] == 1 else 'unexplained' if r['dir'] else '-'}"
             d["_cell"][cell].append(r["toward_side"])
             d["_side"][r["model_side"]].append(r["toward_side"])
         elif r["status"] == "excluded":
-            if r["reason"] in CMP_EXCL_REASONS:
+            if r["reason"] in CMP_EXCL_REASONS + CMP_IDENT_REASONS:
                 d["excluded"][r["reason"]] += 1
             else:
                 d["excluded_no_original_side"] += 1
+            if r["reason"] == "sides_unverified" and _num(r["toward_side"]):     # lc-6: uncertain, reported apart
+                d["_unc"].append(r["toward_side"])
+                d["_unc_pl"][r["platform"] or ""].append(r["toward_side"])
+            elif r["reason"] == "category_changed":
+                d["category_changed_detail"][r["detail"] or ""] = d["category_changed_detail"].get(r["detail"] or "", 0) + 1
         else:
             d["unavailable"][r["reason"] if r["reason"] in CMP_REASONS else "no_closing"] += 1
     for r in latest_rows:
@@ -2585,6 +3064,12 @@ def closing_summary(lcon, since, now, latest_rows, done):
         out["sports"][s]["by_original_side"] = {c: _stats(v) for c, v in sorted(d["_side"].items())}
         out["sports"][s]["by_platform"] = {p_: dict({k: v for k, v in x.items() if k != "_t"}, toward_side=_stats(x["_t"]))
                                            for p_, x in sorted(d["by_platform"].items())}
+        # lc-6: verified comparisons (above: same verified category at grade and close) vs uncertain historical ones
+        out["sports"][s]["verified_comparisons"] = {"units": d["available"], "toward_side": out["sports"][s]["toward_side"]}
+        out["sports"][s]["uncertain_historical"] = {
+            "label": "side availability not established at grade or close (preserved, never in the headline)",
+            "units": d["excluded"]["sides_unverified"], "with_movement": len(d["_unc"]), "toward_side": _stats(d["_unc"]),
+            "by_platform": {p_: _stats(v) for p_, v in sorted(d["_unc_pl"].items())}}
     return out
 
 
@@ -2672,7 +3157,10 @@ def admin_summary(limit=50, days=30, event=None):
         unex, latest_rows = [], []
         for r in lcon.execute(LATEST_SQL, (since,)):
             latest_rows.append({"sport": r["sport"], "event": r["event"], "start": r["start"]})
-            d = u["sports"].setdefault(r["sport"], {"lines": 0, "moved": 0, "explained": 0, "unexplained": 0})
+            d = u["sports"].setdefault(r["sport"], {"lines": 0, "moved": 0, "explained": 0, "unexplained": 0, "withdrawn": 0})
+            if r["usual"] is None:                      # lc-6: the line's usual line was withdrawn (no verified input)
+                d["withdrawn"] += 1
+                continue
             d["lines"] += 1
             if r["dir"] is None:
                 continue
@@ -2717,6 +3205,9 @@ def admin_summary(limit=50, days=30, event=None):
             if "fill_cursor" in tables0:
                 rr, rr_done = _reread_cursor(lcon, lg)
                 u["closings"].setdefault(lg, {})["one_sided_reread"] = {"through_miss_id": rr, "done": rr_done}
+            sd = sides_summary(lcon, lg) if "closings" in tables0 else None    # lc-6: closings by line category
+            if sd:
+                u["closings"].setdefault(lg, {})["line_category"] = sd
             if "closings" in tables0 and "sides_available" in _cols(lcon, "closings"):
                 u["closings"].setdefault(lg, {})["closings_by_sides"] = {
                     (r[0] if r[0] is not None else "not_recorded"): r[1] for r in lcon.execute(
@@ -2743,6 +3234,28 @@ def admin_summary(limit=50, days=30, event=None):
         cmp_["results"] = result_counts(lcon, since)       # lc-5: each unit's actual result as the worker read it
         cmp_["units"] = cmp_units(lcon, since, limit, event)
         return out
+    finally:
+        lcon.close()
+
+
+GENERATION_TABLES = ("closings_elig", "cmp_excl", "cmp_result", "closings_sides")
+
+
+def generation():
+    """lc-6: the store's correction generation for the admin cache key - the newest row id of each append-only table a
+    correction lands in (MAX(rowid): an index seek per table), or None without a store. Never raises."""
+    try:
+        lcon = connect(read_only=True)
+    except sqlite3.Error:
+        return None
+    if lcon is None:
+        return None
+    try:
+        have = {r[0] for r in lcon.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        return tuple(lcon.execute(f"SELECT MAX(rowid) FROM {t}").fetchone()[0] if t in have else None
+                     for t in GENERATION_TABLES)
+    except sqlite3.Error:
+        return None
     finally:
         lcon.close()
 
@@ -2908,13 +3421,14 @@ def _one_side(r):
     return r.get("variant") == "one_sided" or sa in ("over", "under")
 
 
-def _sides_unverified(r):
-    """r5 review: a closing whose sides cannot be told two-sided from the store. sides_available NULL = recorded before
-    lc-4. Then an UNDERDOG closing had to offer both sides (two_sided, or an earlier pre-start revision at the same line
-    that did) - a two-sided line. A PRIZEPICKS closing only had to read standard through capabilities.variant_of, which
-    reads a one-sided PrizePicks line as one_sided only with SPORTS_PP_ONESIDED on (default off): an Over-only PrizePicks
-    standard line stored then has NULL sides too, so a NULL PrizePicks row is unverified, never assumed two-sided."""
-    return r.get("sides_available") is None and r.get("platform") == "prizepicks" and not _one_side(r)
+def _sides_unverified(r, cats=None):
+    """lc-6 (owner 2026-11-30): a closing whose side availability cannot be established (closing_categories: its own
+    columns, else its appended closings_sides evidence). A NULL recorded before lc-4 is unverified on EVERY platform
+    until its own stored revision establishes it - never inferred from the filter that admitted it (the earlier review
+    treated pre-lc-4 Underdog rows as two-sided because the old gate required both sides; that inference is gone)."""
+    if cats is not None and r.get("id") in cats:
+        return cats[r["id"]][0] == UNVERIFIED
+    return row_category(r)[0] == UNVERIFIED
 
 
 def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
@@ -2941,16 +3455,24 @@ def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
             continue
         a = {"rule": "latest side row per (key, event) of games not started", "lines": len(rows), "moved": 0,
              "audited": 0, "by_platform": {},
+             "withdrawn": 0,
              "checks": {k: 0 for k in ("key_mismatch", "offer_platform_mismatch", "prior_variant_not_standard",
                                        "current_variant_not_standard", "current_one_sided", "lines_with_one_sided_prior",
                                        "one_sided_priors", "prior_closings", "multi_closing_games", "missing_prior_games",
-                                       "prior_sides_not_recorded", "prior_sides_unverified", "usual_recomputed_equal", "usual_recomputed_differs",
+                                       "prior_sides_not_recorded", "prior_sides_unverified", "prior_category_mismatch",
+                                       "current_sides_unverified", "usual_recomputed_equal", "usual_recomputed_differs",
                                        "other_identities_same_games")},
-             "two_sided_only": {"still_moved_same_dir": 0, "not_moved": 0, "fewer_than_3": 0, "current_one_sided": 0,
-                                "lines_with_unverified_prior": 0},
+             # lc-6: the same moved lines recomputed now under the verified same-category rule (the board's own rule since
+             # lc-6; a row logged before it may still carry an lc-4 usual line until its line's next board pass)
+             "verified_same_category": {"still_moved_same_dir": 0, "not_moved": 0, "fewer_than_3": 0,
+                                        "current_unverified": 0, "lines_with_unverified_prior": 0,
+                                        "lines_with_category_mismatch_prior": 0},
              "drivers": {}, "examples": [], "mismatch_examples": []}
         for r in rows:
-            pl = a["by_platform"].setdefault(r["platform"] or "", {"lines": 0, "moved": 0, "two_sided_still_moved": 0})
+            if r["usual"] is None:                          # lc-6: a withdrawn usual line (no block on the card now)
+                a["withdrawn"] += 1
+                continue
+            pl = a["by_platform"].setdefault(r["platform"] or "", {"lines": 0, "moved": 0, "verified_still_moved": 0})
             pl["lines"] += 1
             dk = f"{r['platform']}|{r['stat']}|{r['scope']}"
             dv = a["drivers"].setdefault(dk, {"lines": 0, "moved": 0, "above": 0, "below": 0, "_gap": [], "_inside": 0})
@@ -2971,6 +3493,10 @@ def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
                 "SELECT * FROM closings WHERE player_id = ? AND stat = ? AND scope = ? AND platform = ? AND start < ? "
                 "ORDER BY start DESC LIMIT ?", (r["player_id"], r["stat"], r["scope"], r["platform"], r["at"], PRIOR_READ))]
             used = [c for c in raw if c["event_id"] in set(evs)]
+            cats = closing_categories(lcon, raw)
+            cur = ((r["line_category"], r["category_reason"]) if r.get("line_category") else
+                   line_category(r["platform"], r.get("variant"), r.get("sides_available"), r.get("offer_observed_at") or r["at"]))
+            a["checks"]["current_sides_unverified"] += cur[0] == UNVERIFIED
             mism = []
             for c in used:
                 if (c["platform"], c["player_id"], c["stat"], c["scope"]) != (r["platform"], r["player_id"], r["stat"], r["scope"]):
@@ -2991,8 +3517,10 @@ def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
             n1 = sum(1 for c in used if _one_side(c))
             a["checks"]["one_sided_priors"] += n1
             a["checks"]["prior_sides_not_recorded"] += sum(1 for c in used if c.get("sides_available") is None)
-            nu = sum(1 for c in used if _sides_unverified(c))
+            nu = sum(1 for c in used if _sides_unverified(c, cats))
             a["checks"]["prior_sides_unverified"] += nu
+            nm = sum(1 for c in used if cats[c["id"]][0] not in (UNVERIFIED, cur[0]))
+            a["checks"]["prior_category_mismatch"] += nm
             a["checks"]["lines_with_one_sided_prior"] += n1 > 0
             per = defaultdict(list)
             for c in used:
@@ -3002,8 +3530,8 @@ def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
             # the board's own input path (prior_rows: el-1 filter, one-sided row dropped when its game has a two-sided
             # one) restricted to the side row's usual_events, recomputed now
             el = eligible_filter(_latest_elig(lcon, sport, {c["event_id"] for c in raw}))
-            pri = [p_ for p_ in prior_rows(lcon, r["player_id"], r["stat"], r["scope"], r["platform"], r["at"], el)
-                   if p_["event"] in set(evs)]
+            ps = prior_sets(lcon, r["player_id"], r["stat"], r["scope"], r["platform"], r["at"], cur[0], el, cats)
+            pri = [p_ for p_ in ps["legacy" if not r.get("line_category") else "verified"] if p_["event"] in set(evs)]
             u0 = line_usual.usual(pri, current_event=r["event"], now=r["at"])
             eq = bool(u0) and r["usual"] is not None and abs(u0["usual"] - float(r["usual"])) < 0.011
             a["checks"]["usual_recomputed_equal" if eq else "usual_recomputed_differs"] += 1
@@ -3015,29 +3543,29 @@ def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
             lines_ = [float(c["line"]) for c in used]
             if lines_ and min(lines_) <= r["line"] <= max(lines_):
                 dv["_inside"] += 1
-            # two-sided only (display): the key's eligible closings now, one-sided rows left out, the current line too;
-            # r5 review: an unverified row (a pre-lc-4 PrizePicks NULL) is left out too - only verified two-sided lines count
-            a["two_sided_only"]["lines_with_unverified_prior"] += nu > 0
-            if one_cur:
-                a["two_sided_only"]["current_one_sided"] += 1
+            # lc-6: the verified same-category rule now (the key's eligible closings of the current line's category)
+            vs = a["verified_same_category"]
+            vs["lines_with_unverified_prior"] += nu > 0
+            vs["lines_with_category_mismatch_prior"] += nm > 0
+            if cur[0] == UNVERIFIED:
+                vs["current_unverified"] += 1
             else:
-                two = [{"event": c["event_id"], "start": c["start"], "line": c["line"], "seen": c["known_at"],
-                        "line_type": c["variant"]} for c in raw if not _one_side(c) and not _sides_unverified(c)
-                       and el(dict(event=c["event_id"], start=c["start"], platform=c["platform"], offer_id=c["offer_id"])) is None]
-                u2 = line_usual.usual(two, current_event=r["event"], now=r["at"])
+                u2 = line_usual.usual(ps["verified"], current_event=r["event"], now=r["at"])
                 if not u2:
-                    a["two_sided_only"]["fewer_than_3"] += 1
+                    vs["fewer_than_3"] += 1
                 elif line_usual.moved(r["line"], u2) == r["dir"]:
-                    a["two_sided_only"]["still_moved_same_dir"] += 1
-                    pl["two_sided_still_moved"] += 1
+                    vs["still_moved_same_dir"] += 1
+                    pl["verified_still_moved"] += 1
                 else:
-                    a["two_sided_only"]["not_moved"] += 1
+                    vs["not_moved"] += 1
             ident = {"platform": r["platform"], "player_id": r["player_id"], "stat": r["stat"], "scope": r["scope"],
                      "variant": r.get("variant"), "sides": r.get("sides_available"), "offer_id": r.get("offer_id"),
                      "line": r["line"], "usual": r["usual"], "dir": r["dir"], "event": r["event"],
+                     "category": cur[0], "category_reason": cur[1],
                      "priors": [{"event": c["event_id"], "platform": c["platform"], "player_id": c["player_id"],
                                  "stat": c["stat"], "scope": c["scope"], "variant": c["variant"],
-                                 "sides": c.get("sides_available"), "offer_id": c["offer_id"], "line": c["line"],
+                                 "sides": c.get("sides_available"), "category": cats[c["id"]][0],
+                                 "category_reason": cats[c["id"]][1], "offer_id": c["offer_id"], "line": c["line"],
                                  "start": c["start"]} for c in used]}
             if mism and len(a["mismatch_examples"]) < examples:
                 a["mismatch_examples"].append(dict(ident, mismatch=sorted({m[0] for m in mism})))

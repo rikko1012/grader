@@ -10,7 +10,7 @@ import pytest
 from sports import line_usual, line_vs_usual as lvu, store
 from sports.contracts import Reschedule, Settlement
 from sports.tests import helpers as h
-from sports.tests.test_line_vs_usual import KAT, NOW, TONIGHT, _elig_ok, _seed_prior, _t
+from sports.tests.test_line_vs_usual import S2, KAT, NOW, TONIGHT, _elig_ok, _seed_prior, _t
 
 
 def _games(con, n, per=5, gap_h=30.0, newest_h=10.0, status="final"):
@@ -336,7 +336,7 @@ def test_board_pass_on_a_store_without_the_el1_table_shows_no_usual_line(tmp_pat
     monkeypatch.setenv("SCOUT_LINE_USUAL_DB", str(db))
     ev = {"nba:espn:tonight": ("rid", h.event(eid="nba:espn:tonight", start=TONIGHT), {})}
     rows = {"r": {"event_id": "nba:espn:tonight", "player_id": KAT, "stat": "points", "scope": "full_game",
-                  "quotes": [{"platform": "prizepicks", "variant": "standard", "line": 26.5, "forecast_id": None}]}}
+                  "quotes": [{"platform": "prizepicks", "variant": "standard", "sides": S2, "line": 26.5, "forecast_id": None}]}}
     p = lvu.BoardPass("nba", NOW, ev, {}, {KAT: h.NY}, {h.NY: {KAT}}, {}, {}, {}, lambda x: x).load(rows)
     assert p.keys == {} and p.cov["with_usual"] == 0 and p.cov["prior_excluded"] == {"not_checked": 4}
 
@@ -351,12 +351,12 @@ def test_admin_keeps_the_usual_line_and_the_closing_comparison_apart():
     b = line_usual.block(26.5, {"usual": 21.0, "n": 4}, [])
     lvu.write_side("nba", [(k, b)], ev, "2026-11-20T20:00:00Z", {k: ("fc-1", "sm-1", "over")},
                    {k: {"offer_id": "pp:c", "offer_revision": 2, "offer_observed_at": "2026-11-20T19:59:00Z",
-                        "variant": "standard"}},
+                        "variant": "standard", "sides_available": "over,under"}},
                    {k: (["nba:espn:90", "nba:espn:91", "nba:espn:92", "nba:espn:93"], "2026-11-07T23:00:00Z")})
     lc = lvu.connect()
     lc.execute("INSERT INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, line, "
-               "known_at, revision, filled_at) VALUES ('nba','prizepicks','pp:c',?,'points','full_game','standard',"
-               "'nba:espn:cmp','2026-11-20T23:00:00Z',27.5,'2026-11-20T22:50:00Z',3,?)", (KAT, NOW))
+               "known_at, revision, filled_at, sides_available) VALUES ('nba','prizepicks','pp:c',?,'points','full_game',"
+               "'standard','nba:espn:cmp','2026-11-20T23:00:00Z',27.5,'2026-11-20T22:50:00Z',3,?,'over,under')", (KAT, NOW))
     lc.execute("INSERT INTO closings_done (league, event_id, start, offers, closings, done_at) VALUES "
                "('nba','nba:espn:cmp','2026-11-20T23:00:00Z',1,1,?)", (NOW,))
     _elig_ok(lc, [("nba:espn:cmp", "2026-11-20T23:00:00Z")])
