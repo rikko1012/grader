@@ -73,12 +73,13 @@ export function mount(C) {
   H.genEntry={...ENTRY_DEFAULT};
   const entryHelp=p=>{const all=p==='prizepicks'?'Power':'Standard',app=p==='prizepicks'?'PrizePicks':'Underdog';
     return `<b>Flex</b> can pay on partial hits. <b>${all}</b> requires every leg to hit. Check the payout for your exact entry in ${app}.`;};
-  H.mt={league:'all',book:'all',side:'all',q:'',minEv:'0',fresh:'all',sort:'ev',dense:false,stake:100,tab:null,moreOpen:false,alt:false,stakeError:''};
+  H.mt={league:'all',book:'all',side:'all',q:'',minEv:'0',fresh:'all',sort:'ev',dense:false,stake:100,tab:null,moreOpen:false};
   try{H.mt.dense=localStorage.getItem('scout-market-density')==='compact';}catch(e){}
   /* QOL 2026-11-07: Price check's Book / Side / Minimum / Checked within / Sort are kept on this device across reloads (Sport still
      follows the board's sport tab; a saved book with no row today falls back to All books when the sheet draws) */
   const MT_KEEP={book:v=>/^[\w:.-]{1,40}$/.test(v),side:v=>['all','over','under'].includes(v),minEv:v=>['0','0.01','0.02','0.05'].includes(v),fresh:v=>v==='all'||/^\d{1,6}$/.test(v),sort:v=>['ev','chance','fresh'].includes(v)};
   try{const v=JSON.parse(localStorage.getItem('scout-price-filters')||'null');if(v&&typeof v==='object')for(const [k,ok] of Object.entries(MT_KEEP))if(typeof v[k]==='string'&&ok(v[k]))H.mt[k]=v[k];}catch(e){/* storage blocked */}
+  Object.assign(H.mt,{alt:false,stakeError:''});   /* 2026-11-30: standard lines by default (C14); the stake box's own refusal text (C15) */
   const mtRemember=()=>{try{localStorage.setItem('scout-price-filters',JSON.stringify(Object.fromEntries(Object.keys(MT_KEEP).map(k=>[k,String(H.mt[k])]))));}catch(e){/* storage blocked */}};
   /* QOL 2026-11-07: search ignores case and accents (Jokić = jokic) and matches every word typed, in any order */
   /* one fold for the board search and the Price check search (merge 1107): case, accents and extra spaces folded */
