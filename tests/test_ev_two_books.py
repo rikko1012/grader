@@ -358,8 +358,9 @@ def test_price_check_never_lists_an_unconfirmed_book_even_with_a_released_chance
     monkeypatch.setattr(wm, "_released_p", lambda g, sport, side: (0.70, 0.0, "cal-x"))   # a released Grader chance prices every book
     s = _sheet(monkeypatch, [("p1", 20.5, [("unibet_au", 2.40, 1.60, 20), ("fanduel", 1.70, 2.10, 20)]),
                              ("p2", 21.5, [("unibet_au", 2.40, 1.70, 20), ("pointsbet_au", 1.70, 2.40, 20)])])
-    assert s["ev"] and "fanduel" in {r["book"] for r in s["ev"]} and {r["book"] for r in s["ev"]} <= {"fanduel", "unibet_au"}
-    assert not any(x["book"] == "pointsbet_au" for x in s["closest"] + s["ev"])
+    # 2026-11-30 (C8): a released Grader chance prices rows in their own list (ev_model), never as book-supported "ev"
+    assert s["ev"] == [] and s["ev_model"] and "fanduel" in {r["book"] for r in s["ev_model"]} and {r["book"] for r in s["ev_model"]} <= {"fanduel", "unibet_au"}
+    assert not any(x["book"] == "pointsbet_au" for x in s["closest"] + s["ev"] + s["ev_model"])
     assert s["excluded"][wm.NOT_CONFIRMED] == 1                                              # PointsBet AU's own row
     assert "pointsbet_au" not in json.dumps(s["arbitrage"] + s["flagged"])                   # never in a pair
 
