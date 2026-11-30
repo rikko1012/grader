@@ -344,6 +344,44 @@ def test_phone_390_notice_leaves_the_last_controls_reachable(browser, env, monke
         c.close()
 
 
+CLEAR_OF_FIXED = """() => { const n = document.querySelector('#scout-bn').getBoundingClientRect(), out = [];
+  document.querySelectorAll('a[href],button,[role=button]').forEach(e => {
+    if (e.closest('#scout-bn')) return; const r = e.getBoundingClientRect();
+    if (!r.width || !r.height || getComputedStyle(e).visibility === 'hidden' || getComputedStyle(e).position !== 'fixed') return;
+    if (r.left < n.right && r.right > n.left && r.top < n.bottom + 8 && r.bottom > n.top) out.push([e.id || e.className, r.top, n.bottom]); });
+  return out; }"""
+
+
+# CI 2026-11-30 (ubuntu, 390 px classic page): the notice was placed while Back to top was still hidden (it shows after 600 px of
+# scroll), so at the end of the board the button sat flush under the notice's bottom edge and a tap there reached it. Windows
+# passed only because its row fell 0 px clear of the hit points. Checked here for any font: the button shows after the scroll, the
+# notice is placed again and keeps the same 8 px gap it keeps from the bars - also with the button made taller than on any host.
+@pytest.mark.parametrize("taller", [0, 24])
+def test_phone_390_notice_clears_back_to_top_after_scrolling(browser, env, monkeypatch, taller):
+    c = context(browser, env, PHONE)
+    try:
+        deploy(monkeypatch, "aaa111")
+        p = open_page(c, env, "/?view=classic#board")
+        p.wait_for_selector("#boardout .brow2.crow", timeout=30000)
+        if taller:
+            p.add_style_tag(content=f"#scout-top{{padding-top:{taller}px!important}}")
+        p.wait_for_timeout(600)
+        deploy(monkeypatch, "bbb222")
+        p.evaluate("fetch('/api/upgrade/state')")
+        p.wait_for_selector(NOTE)
+        assert p.evaluate("document.querySelector('#scout-top').hidden")             # placed before Back to top shows
+        assert covered_in_flow(p) == []
+        assert p.evaluate("!document.querySelector('#scout-top').hidden")            # it shows at the end of the board
+        assert p.evaluate(CLEAR_OF_FIXED) == []
+        p.evaluate("window.scrollTo(0, 0)")                                          # back up: the button hides, the notice drops back
+        p.wait_for_function("document.querySelector('#scout-top').hidden")
+        p.wait_for_timeout(400)
+        assert p.evaluate(CLEAR_OF_FIXED) == []
+        assert not p.errors
+    finally:
+        c.close()
+
+
 def probe_says(p, build):
     """Only the notice script's one check (/scout-ui.css) answers as the next build: every other read stays on the page's build, so
     the notice can only come from the failed-module path."""

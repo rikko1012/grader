@@ -3,7 +3,8 @@
   - flag on (default): a Lean shows 0.5U; a letter the model holds at 0 shows its letter's stake within the grade's own caps,
     never under 0.5U; rows with no Grader side (not offered, one-sided, extra book, research only) show none.
   - SCOUT_UNITS_ALL=0: exactly the base commit's output (tests/fixtures/units_all_1130_flagoff.json was written on origin/main
-    0ea6178a from the same fixtures, and is identical on c66ad86d; regenerate it only for a deliberate change to these surfaces).
+    0ea6178a from the same fixtures, and is identical on c66ad86d; regenerate it only for a deliberate change to these surfaces;
+    the model tag is stored as "MODEL", since the tag depends on the checkout's line endings).
   - selection never moves: Auto-build, Studio, batches, recommended slips, posts, exposure, parity and My Picks checks read the
     model's stake (units_model).
 Every player, team, line and number below is a LABELLED TEST FIXTURE."""
@@ -143,6 +144,15 @@ def test_cs2_flag_off_is_the_base_commits_output(site):
     F.board_case(site.setattr)
     gold = json.loads(GOLDEN.read_text(encoding="utf-8"))
     assert _norm(F.board_doc()) == _norm(gold["cs2_board"])
+
+
+def test_golden_holds_no_checkout_model_tag():
+    """CI 2026-11-30 (ubuntu): picklog.MODEL_VERSION hashes the grade files' bytes as checked out, so a Windows checkout (CRLF,
+    98d84d39c4) and a Linux one (LF, 042a5339de - the tag Render logs) differ. The golden keeps the "MODEL" placeholder _norm
+    writes for the running tag, never one machine's tag; anything else in it is compared byte for byte."""
+    text = GOLDEN.read_text(encoding="utf-8")
+    assert not re.findall(r'"(?:model_version|graded_model)": "[0-9a-f]{10}"', text)
+    assert text.count('"model_version": "MODEL"') == 14 and text.count('"graded_model": "MODEL"') == 14
 
 
 def test_cs2_selection_never_moves(site):

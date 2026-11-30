@@ -14,7 +14,8 @@
      scoutBuild.assetFailed()), triggers one small check (/scout-ui.css); a new build there shows the same notice instead of
      leaving a broken screen unexplained.
    - While the notice shows, the scroller under it gets the notice's height as extra bottom room (the end of a list is never stuck
-     under it); dismissing gives the room back. */
+     under it); dismissing gives the room back. It sits 8 px clear of fixed bars and controls, and is placed again after a scroll
+     (a Back to top button shows only once the page is scrolled). */
 (function () {
   'use strict';
   if (window.scoutBuild) return;
@@ -232,6 +233,7 @@
       n.style.setProperty('padding-bottom', (o[3] + room) + 'px', 'important');   /* its own padding + the notice's room */
     });
   }
+  var GAP = 8;                                                         /* clear space kept between the notice and a fixed control */
   function place() {
     if (!box || box.hidden) return;
     var b = bars(), vh = window.innerHeight, bottom = b.bottom;
@@ -242,15 +244,17 @@
       var r = box.getBoundingClientRect(), lift = 0, xs = [];
       for (var x0 = r.left + 4; x0 < r.right; x0 += 16) xs.push(x0);    /* every 16 px: a control anywhere under it is found */
       xs.forEach(function (x) {
-        [r.top + 4, r.top + r.height / 2, r.bottom - 4].forEach(function (y) {
+        /* inside the box down to its last pixel, and the GAP just below it: a control flush with the notice's edge (the classic
+           page's Back to top at 390 px, CI 2026-11-30) is as hard to tap as one under it, so it is kept GAP clear like the bars */
+        [r.top + 4, r.top + r.height / 2, r.bottom - 1, r.bottom + GAP - 1].forEach(function (y) {
           (document.elementsFromPoint ? document.elementsFromPoint(x, y) : []).forEach(function (el) {
             var n = box.contains(el) ? null : layerOf(el, vh, true);
-            if (n) lift = Math.max(lift, r.bottom - n.getBoundingClientRect().top);
+            if (n) lift = Math.max(lift, r.bottom + GAP - n.getBoundingClientRect().top);
           });
         });
       });
-      if (!lift) break;
-      bottom = Math.ceil(vh - r.bottom + lift + 8);
+      if (lift <= 0) break;
+      bottom = Math.ceil(vh - r.bottom + lift);
       if (bottom > vh * 0.6) break;
     }
     try { makeRoom(box.getBoundingClientRect()); } catch (e) { /* the notice still shows; it can be dismissed */ }
@@ -278,6 +282,14 @@
     window.addEventListener('resize', place, {passive: true});
     window.addEventListener('hashchange', function () { setTimeout(place, 350); });    /* a new view: its own scroller */
     document.addEventListener('click', function () { setTimeout(place, 350); }, true);   /* a bar or sheet opened by a tap */
+    /* a fixed control that only shows once the page is scrolled (the classic page's Back to top, after 600 px) was never there when
+       the notice was placed (CI 2026-11-30): placed again shortly after a scroll (any scroller), at most every 150 ms, and always
+       once after the last scroll event, so the page's own scroll handlers have shown or hidden their controls first */
+    var due = 0, last = 0;
+    document.addEventListener('scroll', function () {
+      if (due || !box || box.hidden) return;
+      due = setTimeout(function () { due = 0; last = Date.now(); place(); }, Math.max(50, 150 - (Date.now() - last)));
+    }, {capture: true, passive: true});
     return box;
   }
   function show() {

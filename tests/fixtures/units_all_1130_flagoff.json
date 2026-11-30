@@ -73,7 +73,7 @@
      "forecast_at": "2099-01-01T12:00:00+00:00",
      "grade": "B+",
      "hold": null,
-     "model_version": "98d84d39c4",
+     "model_version": "MODEL",
      "p_over": 0.645,
      "p_push": null,
      "p_side": 0.645,
@@ -158,7 +158,7 @@
      "forecast_at": "2099-01-01T12:00:00+00:00",
      "grade": null,
      "hold": null,
-     "model_version": "98d84d39c4",
+     "model_version": "MODEL",
      "p_over": null,
      "p_push": null,
      "p_side": 0.531,
@@ -243,7 +243,7 @@
      "forecast_at": "2099-01-01T12:00:00+00:00",
      "grade": "A",
      "hold": null,
-     "model_version": "98d84d39c4",
+     "model_version": "MODEL",
      "p_over": 0.75,
      "p_push": null,
      "p_side": 0.75,
@@ -328,7 +328,7 @@
      "forecast_at": "2099-01-01T12:00:00+00:00",
      "grade": "B+",
      "hold": null,
-     "model_version": "98d84d39c4",
+     "model_version": "MODEL",
      "p_over": 0.64,
      "p_push": null,
      "p_side": 0.64,
@@ -413,7 +413,7 @@
      "forecast_at": "2099-01-01T12:00:00+00:00",
      "grade": "B",
      "hold": null,
-     "model_version": "98d84d39c4",
+     "model_version": "MODEL",
      "p_over": null,
      "p_push": null,
      "p_side": 0.62,
@@ -498,7 +498,7 @@
      "forecast_at": "2099-01-01T12:00:00+00:00",
      "grade": null,
      "hold": null,
-     "model_version": "98d84d39c4",
+     "model_version": "MODEL",
      "p_over": 0.6,
      "p_push": null,
      "p_side": 0.6,
@@ -583,7 +583,7 @@
      "forecast_at": "2099-01-01T12:00:00+00:00",
      "grade": "B+",
      "hold": null,
-     "model_version": "98d84d39c4",
+     "model_version": "MODEL",
      "p_over": 0.66,
      "p_push": null,
      "p_side": 0.66,
@@ -668,7 +668,7 @@
      "forecast_at": "2099-01-01T12:00:00+00:00",
      "grade": "B+",
      "hold": null,
-     "model_version": "98d84d39c4",
+     "model_version": "MODEL",
      "p_over": 0.655,
      "p_push": null,
      "p_side": 0.655,
@@ -753,7 +753,7 @@
      "forecast_at": "2099-01-01T12:00:00+00:00",
      "grade": "B+",
      "hold": null,
-     "model_version": "98d84d39c4",
+     "model_version": "MODEL",
      "p_over": 0.65,
      "p_push": null,
      "p_side": 0.65,
@@ -838,7 +838,7 @@
      "forecast_at": "2099-01-01T12:00:00+00:00",
      "grade": "B+",
      "hold": null,
-     "model_version": "98d84d39c4",
+     "model_version": "MODEL",
      "p_over": 0.645,
      "p_push": null,
      "p_side": 0.645,
@@ -923,7 +923,7 @@
      "forecast_at": "2099-01-01T12:00:00+00:00",
      "grade": "B+",
      "hold": null,
-     "model_version": "98d84d39c4",
+     "model_version": "MODEL",
      "p_over": 0.64,
      "p_push": null,
      "p_side": 0.64,
@@ -1008,7 +1008,7 @@
      "forecast_at": "2099-01-01T12:00:00+00:00",
      "grade": "B+",
      "hold": null,
-     "model_version": "98d84d39c4",
+     "model_version": "MODEL",
      "p_over": 0.635,
      "p_push": null,
      "p_side": 0.635,
@@ -1093,7 +1093,7 @@
      "forecast_at": "2099-01-01T12:00:00+00:00",
      "grade": "B+",
      "hold": null,
-     "model_version": "98d84d39c4",
+     "model_version": "MODEL",
      "p_over": 0.63,
      "p_push": null,
      "p_side": 0.63,
@@ -1178,7 +1178,7 @@
      "forecast_at": "2099-01-01T12:00:00+00:00",
      "grade": "B+",
      "hold": null,
-     "model_version": "98d84d39c4",
+     "model_version": "MODEL",
      "p_over": 0.625,
      "p_push": null,
      "p_side": 0.625,
@@ -1222,7 +1222,7 @@
     "grade": "B+",
     "graded_at": "2099-01-01T12:00:00+00:00",
     "graded_line": 28.5,
-    "graded_model": "98d84d39c4",
+    "graded_model": "MODEL",
     "graded_sides": {
      "over": true,
      "under": true
@@ -1295,7 +1295,7 @@
     "grade": "LEAN",
     "graded_at": "2099-01-01T12:00:00+00:00",
     "graded_line": 20.5,
-    "graded_model": "98d84d39c4",
+    "graded_model": "MODEL",
     "graded_sides": {
      "over": true,
      "under": true
@@ -1368,7 +1368,7 @@
     "grade": "LEAN",
     "graded_at": "2099-01-01T12:00:00+00:00",
     "graded_line": 18.5,
-    "graded_model": "98d84d39c4",
+    "graded_model": "MODEL",
     "graded_sides": {
      "over": true,
      "under": true
@@ -1441,7 +1441,7 @@
     "grade": "LEAN",
     "graded_at": "2099-01-01T12:00:00+00:00",
     "graded_line": 22.5,
-    "graded_model": "98d84d39c4",
+    "graded_model": "MODEL",
     "graded_sides": {
      "over": true,
      "under": true
@@ -1514,7 +1514,7 @@
     "grade": "LEAN",
     "graded_at": "2099-01-01T12:00:00+00:00",
     "graded_line": 16.5,
-    "graded_model": "98d84d39c4",
+    "graded_model": "MODEL",
     "graded_sides": {
      "over": true,
      "under": false
@@ -1587,7 +1587,7 @@
     "grade": "SCOUT",
     "graded_at": "2099-01-01T12:00:00+00:00",
     "graded_line": 25.5,
-    "graded_model": "98d84d39c4",
+    "graded_model": "MODEL",
     "graded_sides": {
      "over": true,
      "under": true
@@ -1661,7 +1661,7 @@
     "grade": "B+",
     "graded_at": "2099-01-01T12:00:00+00:00",
     "graded_line": 24.5,
-    "graded_model": "98d84d39c4",
+    "graded_model": "MODEL",
     "graded_sides": {
      "over": true,
      "under": true
@@ -1736,7 +1736,7 @@
     "grade": "B+",
     "graded_at": "2099-01-01T12:00:00+00:00",
     "graded_line": 24.5,
-    "graded_model": "98d84d39c4",
+    "graded_model": "MODEL",
     "graded_sides": {
      "over": true,
      "under": true
@@ -1811,7 +1811,7 @@
     "grade": "B+",
     "graded_at": "2099-01-01T12:00:00+00:00",
     "graded_line": 24.5,
-    "graded_model": "98d84d39c4",
+    "graded_model": "MODEL",
     "graded_sides": {
      "over": true,
      "under": true
@@ -1886,7 +1886,7 @@
     "grade": "B+",
     "graded_at": "2099-01-01T12:00:00+00:00",
     "graded_line": 24.5,
-    "graded_model": "98d84d39c4",
+    "graded_model": "MODEL",
     "graded_sides": {
      "over": true,
      "under": true
@@ -1961,7 +1961,7 @@
     "grade": "B+",
     "graded_at": "2099-01-01T12:00:00+00:00",
     "graded_line": 24.5,
-    "graded_model": "98d84d39c4",
+    "graded_model": "MODEL",
     "graded_sides": {
      "over": true,
      "under": true
@@ -2036,7 +2036,7 @@
     "grade": "B+",
     "graded_at": "2099-01-01T12:00:00+00:00",
     "graded_line": 24.5,
-    "graded_model": "98d84d39c4",
+    "graded_model": "MODEL",
     "graded_sides": {
      "over": true,
      "under": true
@@ -2111,7 +2111,7 @@
     "grade": "LEAN",
     "graded_at": "2099-01-01T12:00:00+00:00",
     "graded_line": 24.5,
-    "graded_model": "98d84d39c4",
+    "graded_model": "MODEL",
     "graded_sides": {
      "over": true,
      "under": true
@@ -2186,7 +2186,7 @@
     "grade": "LEAN",
     "graded_at": "2099-01-01T12:00:00+00:00",
     "graded_line": 24.5,
-    "graded_model": "98d84d39c4",
+    "graded_model": "MODEL",
     "graded_sides": {
      "over": true,
      "under": true

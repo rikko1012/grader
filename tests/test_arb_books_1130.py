@@ -12,6 +12,7 @@ import json
 import re
 import shutil
 import subprocess
+import types
 from pathlib import Path
 
 import pytest
@@ -130,6 +131,10 @@ def test_owner_slip_dialog_keeps_the_owners_book_names(monkeypatch):
     monkeypatch.setattr(workspace_api, "access", lambda h, srv, q: {"nba": True})
     monkeypatch.setattr(workspace_api, "_limited", lambda *a: False)
     monkeypatch.setattr(workspace_price_slips, "log_draft", lambda out: None)
+    # one clock for both requests (CI 2026-11-30): draft() stamps checked_at = time.time() per request, so on Linux (microsecond
+    # clock) the owner's and the member's slips differed by ~0.2 ms; on Windows both calls usually landed in one ~0.5 ms tick.
+    # Only this module's clock is pinned (to the sheet's own time); checked_at is still compared.
+    monkeypatch.setattr(workspace_price_slips, "time", types.SimpleNamespace(time=lambda: now))
 
     class H:
         def __init__(self, owner):
@@ -149,6 +154,7 @@ def test_owner_slip_dialog_keeps_the_owners_book_names(monkeypatch):
         workspace_api.get_market_slips(h, None, q, "m1", None, "n")
         assert h.sent[0] == 200, h.sent
         got[owner] = h.sent[1]
+    assert got[True]["checked_at"] == got[False]["checked_at"] == now
     assert got[True]["basis"]["chance_from"] == "Other books (BetRivers, Unibet (AU), DraftKings)"
     assert got[False]["basis"]["chance_from"] == "Other books (BetRivers, DraftKings and 1 more)"
     assert "Unibet" not in json.dumps(got[False])

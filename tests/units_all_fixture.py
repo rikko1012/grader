@@ -1,6 +1,6 @@
 """ua-1 test fixture (2026-11-30): one CS2 board that holds every stake case, built the same way on any commit so the
 SCOUT_UNITS_ALL=0 output can be compared with the base commit's own output (tests/fixtures/units_all_1130_flagoff.json was
-written by running board_doc() on origin/main 0ea6178a; identical on c66ad86d). Every player, team, line and number below is a LABELLED TEST FIXTURE.
+written by running board_doc() on origin/main 0ea6178a; identical on c66ad86d; the model tag is stored as "MODEL"). Every player, team, line and number below is a LABELLED TEST FIXTURE.
 This module never imports units_all (the base commit has none)."""
 import time
 
