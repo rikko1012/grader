@@ -1,0 +1,302 @@
+"""The ad-visitor landing (owner brief 2026-11-30, section 11) behind SCOUT_LANDING_AD (default OFF): web/v3/landing-demo.html +
+landing-demo.css / .js / .json, built by landing_v3.build_ad.
+
+- flag off: every other variant is unchanged (its source files are pinned at the R1 commit, and the flag-off page is the same
+  with the flag unset or 0 and carries nothing of the ad page);
+- flag on: one H1, one paragraph, the membership CTA + "Try the Grader", the demo on the dated saved example, the reviews carousel
+  right under the hero, the five feature jobs, membership and onboarding; no public record, no price digits that were not read
+  from the checkout, no network or storage call from the page, the site's wording rules;
+- the builder reads no board and no HLTV on the ad page, and the page is one prebuilt bytes object (700 visitors at once);
+- the saved example is sanitized and agrees with the capture the live hero shows; payouts come from payout_reference."""
+import hashlib
+import json
+import re
+import threading
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+import landing_v3
+import payout_reference
+import server
+from tests.test_landing_v3 import srv, seed, board, JOIN, get, wait_builder, review, REVIEWS  # noqa: F401
+from tests.test_landing_no_record import hits
+
+ROOT = landing_v3.ROOT
+
+# sha256[:16] of each flag-off source at the R1 commit 5dd70148 (line endings normalised): the ad page lives in its own files
+PINNED = {
+    "web/v3/landing-story.html": "df3937a908a5db7e", "web/v3/landing-story.css": "b4ce0aef929dbd3b",
+    "web/v3/landing-story.js": "a9cd0de52ea7aff5", "web/v3/landing-hero.css": "c2b410e15f97ebf8",
+    "web/v3/landing-hero.js": "0a5af0dc96e11888", "web/v3/landing-features.css": "f1b5f9ea81bc3a1f",
+    "web/v3/landing-features.js": "fc31e71c0539c957", "web/v3/landing.html": "1c6be36d9010e923",
+    "web/v3/landing-page.css": "602609ddb7980c87", "web/v3/landing-page.js": "a59a3a7ec3942ad5",
+    "web/v3/landing-fallback.json": "e0d34723c2a983e8", "web/landing.html": "cfc921a5668033bf",
+}
+HEDGE = re.compile(r"\b(may|might|likely|probably|perhaps|possibly|could be|tonight)\b", re.I)
+
+
+def ad(monkeypatch, on=True):
+    if on:
+        monkeypatch.setenv("SCOUT_LANDING_AD", "1")
+    else:
+        monkeypatch.delenv("SCOUT_LANDING_AD", raising=False)
+    landing_v3.reset()
+
+
+def render(srv, monkeypatch, rv=REVIEWS):
+    seed(srv, monkeypatch, board(), rv=rv)
+    ad(monkeypatch)
+    return landing_v3.build(srv, JOIN, fetch=False).decode("utf-8")
+
+
+def visible(s):
+    s = re.sub(r"(?s)<(script|style)\b.*?</\1>", " ", s)
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s))
+
+
+def inline_js(s):
+    return "\n".join(re.findall(r"(?s)<script>(.*?)</script>", s))
+
+
+# ------------------------------------------------------------------------------------------------------------------ flag off
+def test_flag_off_sources_are_the_r1_bytes():
+    for rel, want in PINNED.items():
+        got = hashlib.sha256((ROOT / rel).read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
+        assert got == want, rel
+
+
+@pytest.mark.parametrize("story", ["1", "0"])
+@pytest.mark.parametrize("off", [None, "0", "false", "off", ""])
+def test_flag_off_page_is_the_story_page_untouched(srv, monkeypatch, off, story):
+    seed(srv, monkeypatch, board())
+    monkeypatch.setenv("SCOUT_LANDING_STORY", story)
+    monkeypatch.delenv("SCOUT_LANDING_AD", raising=False)
+    landing_v3.reset()
+    base = landing_v3.build(srv, JOIN, fetch=False)
+    if off is not None:
+        monkeypatch.setenv("SCOUT_LANDING_AD", off)
+    landing_v3.reset()
+    s = landing_v3.build(srv, JOIN, fetch=False)
+    assert s == base and (b'class="hx-page"' in s) == (story == "1")
+    assert b"lad-" not in s and b"lad-data" not in s and b"Try the Grader" not in s
+    assert not landing_v3.ad_enabled()
+
+
+def test_the_flag_flips_the_served_page_both_ways(srv, monkeypatch):
+    seed(srv, monkeypatch, board())
+    monkeypatch.setattr(landing_v3, "_kick", lambda *a: None)
+    monkeypatch.setenv("SCOUT_LANDING_STORY", "1")
+    ad(monkeypatch, on=False)
+    off1 = landing_v3.page(srv, JOIN)
+    monkeypatch.setenv("SCOUT_LANDING_AD", "1")
+    on = landing_v3.page(srv, JOIN)
+    assert b'<body class="lad">' in on and b"hx-page" not in on
+    assert landing_v3.page(srv, JOIN) is on                        # one bytes object per build (ETag + gzip reuse)
+    monkeypatch.delenv("SCOUT_LANDING_AD")
+    off2 = landing_v3.page(srv, JOIN)
+    assert off2 == off1
+
+
+# ------------------------------------------------------------------------------------------------------------------- flag on
+def test_ad_page_hero_is_one_headline_one_paragraph_two_ctas(srv, monkeypatch):
+    s = render(srv, monkeypatch)
+    hero = s[s.index('<section class="lad-hero"'):s.index('id="demo"')]
+    assert hero.count("<h1") == 1 and s.count("<h1") == 1
+    assert hero.count('<p class="lad-lead">') == 1
+    trial = 'href="https://whop.com/checkout/plan_test/?a=1&amp;b=2"'
+    assert f'<a class="lad-btn lad-btn-lg" {trial}>Join Prop Grader</a>' in hero
+    assert '<a class="lad-btn2 lad-btn-lg" href="#demo" data-try>Try the Grader</a>' in hero
+    # one CTA wording everywhere, every one to the checkout; existing members to /auth/login
+    joins = re.findall(r'<a [^>]*href="([^"]+)"[^>]*>Join Prop Grader</a>', s)
+    assert len(joins) == 4 and set(joins) == {"https://whop.com/checkout/plan_test/?a=1&amp;b=2"}
+    assert s.count('href="/auth/login"') >= 3 and "Sign in with Whop" in s
+    assert "{{" not in s and "<!--if:" not in s
+
+
+def test_ad_page_order_reviews_right_under_the_hero(srv, monkeypatch):
+    s = render(srv, monkeypatch)
+    order = ['class="lad-hero"', 'id="demo"', 'id="reviews"', 'id="features"', 'id="membership"', 'id="faq"', 'class="lad-final"', 'class="lad-foot"']
+    idx = [s.index(k) for k in order]
+    assert idx == sorted(idx)
+    ids = set(re.findall(r'\bid="([^"]+)"', s))
+    assert all(h in ids for h in re.findall(r'href="#([^"]+)"', s))
+    for job in ("find", "understand", "build", "compare", "save"):
+        assert f'id="jt-{job}"' in s and f'id="jp-{job}"' in s and f'data-demo="{job}"' in s
+
+
+def test_ad_page_has_no_record_no_price_digits_and_no_network_or_storage(srv, monkeypatch):
+    s = render(srv, monkeypatch)
+    assert hits(s) == [], hits(s)
+    assert "$" not in visible(s) and "24.99" not in s and "9.99" not in s and "1 day free" not in s.lower()
+    assert "current price and any trial terms" in s                   # read on Whop, never printed here
+    js = inline_js(s)
+    for bad in ("fetch(", "XMLHttpRequest", "localStorage", "sessionStorage", "document.cookie", "indexedDB", "sendBeacon", "WebSocket"):
+        assert bad not in js, bad
+    assert not re.search(r'<script[^>]+src=', s)                     # everything inline; no third-party script host
+    hosts = set(re.findall(r'(?:href|src)="https://([^/"]+)', s))
+    assert hosts <= {"fonts.googleapis.com", "fonts.gstatic.com", "whop.com"}, hosts
+    assert "discord" not in s.lower()                                 # no Discord claim: not verified for this membership
+
+
+def test_ad_page_wording_rules(srv, monkeypatch):
+    s = render(srv, monkeypatch)
+    t = visible(s)
+    assert not HEDGE.search(t), HEDGE.search(t)
+    js = inline_js(s)
+    assert not HEDGE.search(re.sub(r"(?s)/\*.*?\*/", "", js)), HEDGE.search(js)
+    for bad in ("No bet", ">More<", ">Less<", "guarantee", "profit", "accuracy", "win rate", "hit rate of", "Results"):
+        assert bad not in s, bad
+    assert "Lean ${esc(o.side)}" in js and "Lean ' + " in js           # Lean Over / Lean Under, never a bare Lean
+    assert not re.search(r"\b(he|she|his|her)\b", t, re.I)
+    assert "Saved example · Nov 25, 2026 · CS2 Kills, Maps 1–2" in t and "Finished games, not current picks." in t
+
+
+def test_reviews_carousel_each_review_once_escaped_attributed(srv, monkeypatch):
+    rv = {"summary": {"count": 12, "average": 4.8}, "reviews": [
+        review(1, "longform", "The cards explain every lean and the map numbers are easy to read. <script>x</script>"),
+        review(2, "dupe", "The cards explain every lean and the map numbers are easy to read. <script>x</script>"),
+        review(1, "longform", "The cards explain every lean and the map numbers are easy to read. <script>x</script>"),
+        review(4, "maps", "Love the stats and the breakdown on every player card."),
+        review(5, "money", "Paid me big, money every day."),
+    ] + [review(10 + i, f"m{i}", f"The board design and the stats breakdown {i} are clear on my phone.") for i in range(5)]}
+    s = render(srv, monkeypatch, rv=rv)
+    sec = s[s.index('id="reviews"'):s.index('id="features"')]
+    quotes = re.findall(r"<blockquote><p>&ldquo;(.*?)&rdquo;</p></blockquote>", sec)
+    assert len(quotes) == 7 and len(quotes) == len(set(quotes))      # 1 + maps + 5; the duplicate id and duplicate text dropped
+    assert "<script>x" not in sec and "&lt;script&gt;x&lt;/script&gt;" in sec
+    assert "money" not in sec.lower() and "longform" not in sec and "dupe" not in sec
+    assert sec.count("Paying member, Nov 16, 2026") == len(quotes) and 'href="/reviews"' in sec
+    assert "Rated 4.8 out of 5 from </span>12 member reviews, all published" in sec
+    assert "They are not results." in sec
+    many = {"summary": {"count": 30}, "reviews": [review(100 + i, f"n{i}", f"The stats breakdown number {i} on the board is clear.") for i in range(30)]}
+    landing_v3.reset()
+    s2 = render(srv, monkeypatch, rv=many)
+    assert s2.count('<li class="lad-rv">') == landing_v3.AD_REVIEWS
+    assert 'aria-hidden="true"' not in sec.split('<ul class="lad-rv-track">')[1]        # no hidden clone cards
+
+
+def test_no_reviews_no_carousel(srv, monkeypatch):
+    s = render(srv, monkeypatch, rv={"summary": {"count": 0}, "reviews": []})
+    assert 'id="reviews"' not in s and "member reviews" not in s and 'class="lad-hero"' in s
+
+
+def test_ad_builder_reads_no_board_and_no_hltv(srv, monkeypatch):
+    import workspace_api
+    seed(srv, monkeypatch, None)
+    ad(monkeypatch)
+    monkeypatch.setattr(workspace_api, "snapshot", lambda *a, **k: pytest.fail("board read on the ad page"))
+    try:
+        import hltv_maps
+        monkeypatch.setattr(hltv_maps, "for_player", lambda *a, **k: pytest.fail("HLTV read on the ad page"))
+    except ImportError:
+        pass
+    calls = []
+    real = srv.shared
+    monkeypatch.setattr(srv, "shared", lambda key, *a, **k: (calls.append(key), real(key, *a, **k))[1])
+    s = landing_v3.build(srv, JOIN, fetch=True)
+    assert b'<body class="lad">' in s
+    assert all(k[0] == "reviews_page" for k in calls), calls
+
+
+def test_700_visitors_get_one_prebuilt_object(srv, monkeypatch):
+    seed(srv, monkeypatch, board())
+    ad(monkeypatch)
+    monkeypatch.setattr(landing_v3, "_kick", lambda *a: None)
+    first = landing_v3.page(srv, JOIN)
+    out, errs = [], []
+
+    def hit():
+        try:
+            out.append(landing_v3.page(srv, JOIN))
+        except Exception as e:                                       # pragma: no cover
+            errs.append(e)
+    ts = [threading.Thread(target=hit) for _ in range(700)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert not errs and len(out) == 700 and all(p is first for p in out)
+    assert len(first) < 200_000, len(first)
+
+
+def test_served_through_the_real_route(srv, monkeypatch):
+    seed(srv, monkeypatch, board())
+    ad(monkeypatch)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    httpd.daemon_threads = True
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        st, h, body = get(httpd.server_port, "/")
+        assert st == 200 and b'<body class="lad">' in body and hits(body) == []
+        st, _h, _b = get(httpd.server_port, "/record")
+        assert st == 200                                              # the record route itself is untouched
+    finally:
+        httpd.shutdown()
+        wait_builder()
+
+
+# ------------------------------------------------------------------------------------------------------------- the example
+def _data():
+    return json.loads((ROOT / "web" / "v3" / "landing-demo.json").read_text(encoding="utf-8"))
+
+
+def _keys(o, out):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            out.add(k)
+            _keys(v, out)
+    elif isinstance(o, list):
+        for v in o:
+            _keys(v, out)
+    return out
+
+
+def test_example_is_sanitized_dated_and_finished():
+    d = _data()
+    keys = _keys(d, set())
+    for bad in ("url", "offer_id", "offer", "forecast", "forecast_id", "member", "user", "user_id", "slip_id", "stake", "units", "u",
+                "token", "email", "admin", "edge"):
+        assert bad not in keys, bad
+    assert not re.search(r"https?://|whop|@", json.dumps(d["rows"]) + json.dumps(d["card"]))
+    assert d["saved_at"] == "2026-11-25T18:32:00Z" and d["date"] == "Nov 25, 2026" and d["played_by"] < "2026-11-30"
+    grades = {"A+", "A", "A-", "B+", "B", "B-", "C+", "C", None}
+    for r in d["rows"]:
+        for app in ("pp", "ud"):
+            o = r.get(app)
+            if o:
+                assert 0 < o["p"] < 100 and o["g"] in grades and o["side"] in ("Over", "Under")
+                assert round(o["p"], 1) == o["p"]
+    assert len(d["card"]["last20"]) == 20 and d["card"]["id"] in {r["id"] for r in d["rows"]}
+    assert not any(HEDGE.search(f[0]) or re.search(r"\b(he|his)\b", f[0], re.I) for f in d["card"]["factors"])
+
+
+def test_example_agrees_with_the_capture_the_live_hero_shows():
+    """Same saved board as web/v3/landing-hero.js / landing-features.js (2026-11-25 18:32 UTC): every CS2 line, side, estimate and
+    letter matches, and the card's series is the features file's LAST20."""
+    hero = (ROOT / "web" / "v3" / "landing-hero.js").read_text(encoding="utf-8")
+    feat = (ROOT / "web" / "v3" / "landing-features.js").read_text(encoding="utf-8")
+    d = _data()
+    for r in d["rows"]:
+        if r["sport"] != "cs2":
+            m = re.search(re.escape(r["name"]) + r"'.*?side: '(\w+)', line: ([\d.]+).*?p: ([\d.]+), g: '([AB][+-]?)'", feat)
+            assert m and (m.group(1), float(m.group(2)), float(m.group(3)), m.group(4)) == (
+                r["pp"]["side"], r["pp"]["line"], r["pp"]["p"], r["pp"]["g"]), r["name"]
+            continue
+        row = re.search(r"\{id: '" + r["id"] + r"', name: '([^']+)'.*?proj: ([\d.]+),\s*ud: \{(.*?)\}, pp: \{(.*?)\}\}", hero, re.S)
+        assert row and row.group(1) == r["name"] and float(row.group(2)) == r["proj"], r["id"]
+        for app, body in (("ud", row.group(3)), ("pp", row.group(4))):
+            line = float(re.search(r"line: ([\d.]+)", body).group(1))
+            p = float(re.search(r"p: ([\d.]+)", body).group(1))
+            g = re.search(r"g: (null|'[^']+')", body).group(1).strip("'")
+            assert (line, p, None if g == "null" else g) == (r[app]["line"], r[app]["p"], r[app]["g"]), (r["id"], app)
+    last20 = [int(x) for x in re.search(r"LAST20 = \[([^\]]+)\]", feat).group(1).split(",")]
+    assert last20 == d["card"]["last20"]
+
+
+def test_inline_example_carries_the_payout_tables_and_cannot_close_its_script(monkeypatch):
+    monkeypatch.setenv("SCOUT_LANDING_AD", "1")
+    d = landing_v3.demo_data()
+    assert d["power"] == {str(k): v for k, v in payout_reference.PP_POWER.items()}
+    assert d["flex"]["3"] == [payout_reference.PP_FLEX[3][0], payout_reference.PP_FLEX[3][1]]
+    monkeypatch.setattr(landing_v3, "demo_data", lambda: {"x": "</script><script>alert(1)</script>&"})
+    j = landing_v3.demo_json()
+    assert "<" not in j and ">" not in j and "&" not in j and json.loads(j)["x"].startswith("</script>")

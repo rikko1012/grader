@@ -1,0 +1,50 @@
+{
+  "about": "Sanitized saved example for the landing demo (SCOUT_LANDING_AD). Copied from the member board of 2026-11-25 18:32 UTC, the same capture the live hero and feature sections show (web/v3/landing-hero.js, landing-features.js). Every game here was played by 2026-11-26 08:30 UTC. Fields kept: player, role, team, match, market, period, each app's line (and the opening line where it moved), the Grader side, model estimate (percent), letter (null = Lean), last-10 count at the line, and one card's last 20 results and factors. Left out: offer, forecast, member, slip and user ids, URLs, stakes and admin fields. Payout multiples are added at build time from payout_reference.py, never typed here.",
+  "saved_at": "2026-11-25T18:32:00Z",
+  "date": "Nov 25, 2026",
+  "scope": "CS2 Kills, Maps 1–2 (PGL Major Singapore 2026 Stage 1), plus one NBA and one NFL row",
+  "played_by": "2026-11-26T08:30:00Z",
+  "be": {"pp": 57.7, "ud": 53.5},
+  "rows": [
+    {"id": "twi", "sport": "cs2", "name": "Twistzz", "role": "IGL · Rifler", "team": "FaZe", "match": "FaZe vs HEROIC", "stat": "Kills", "per": "Maps 1–2", "proj": 28.8,
+      "pp": {"line": 30.5, "side": "Under", "p": 58.8, "g": "B", "hit": 7},
+      "ud": {"line": 29.5, "from": 30.5, "side": "Under", "p": 53.8, "g": null, "hit": 7}},
+    {"id": "jbo", "sport": "cs2", "name": "JBOEN", "role": "AWPer", "team": "FaZe", "match": "FaZe vs HEROIC", "stat": "Kills", "per": "Maps 1–2", "proj": 28.4,
+      "pp": {"line": 30, "side": "Under", "p": 58.6, "g": "B", "hit": 5},
+      "ud": {"line": 29.5, "from": 31.5, "side": "Under", "p": 55.7, "g": "B-", "hit": 5}},
+    {"id": "jco", "sport": "cs2", "name": "jcobbb", "role": "Entry", "team": "FaZe", "match": "FaZe vs HEROIC", "stat": "Kills", "per": "Maps 1–2", "proj": 26.7,
+      "pp": {"line": 28.5, "side": "Under", "p": 59.3, "g": "B", "hit": 7},
+      "ud": {"line": 28.5, "side": "Under", "p": 59.3, "g": "B", "hit": 7}},
+    {"id": "c4l", "sport": "cs2", "name": "C4LLM3SU3", "role": "Rifler", "team": "Lynn Vision", "match": "Lynn Vision vs PARIVISION", "stat": "Kills", "per": "Maps 1–2", "proj": 25.7,
+      "pp": {"line": 25, "side": "Over", "p": 54.1, "g": null, "hit": 7},
+      "ud": {"line": 23.5, "side": "Over", "p": 61.7, "g": "B", "hit": 7}},
+    {"id": "emi", "sport": "cs2", "name": "EmiliaQAQ", "role": "Rifler", "team": "Lynn Vision", "match": "Lynn Vision vs PARIVISION", "stat": "Kills", "per": "Maps 1–2", "proj": 25.9,
+      "pp": {"line": 24.5, "side": "Over", "p": 57.6, "g": "B", "hit": 7},
+      "ud": {"line": 23.5, "side": "Over", "p": 62.7, "g": "B", "hit": 7}},
+    {"id": "fl1", "sport": "cs2", "name": "FL1T", "role": "Lurker", "team": "PARIVISION", "match": "Lynn Vision vs PARIVISION", "stat": "Kills", "per": "Maps 1–2", "proj": 27.5,
+      "pp": {"line": 30, "side": "Under", "p": 63.1, "g": "B+", "hit": 6},
+      "ud": {"line": 29.5, "from": 28.5, "side": "Under", "p": 60.0, "g": "B", "hit": 6}},
+    {"id": "mil", "sport": "nba", "name": "Brandon Miller", "match": "CHI at CHA", "stat": "Assists", "per": "Full game",
+      "pp": {"line": 3.5, "side": "Under", "p": 65.4, "g": "A"}},
+    {"id": "atw", "sport": "nfl", "name": "Tutu Atwell", "match": "GB at LAR", "stat": "Receiving yards", "per": "Full game",
+      "pp": {"line": 23.5, "side": "Under", "p": 70.7, "g": "A"}}
+  ],
+  "card": {
+    "id": "twi",
+    "app": "pp",
+    "last20": [28, 26, 20, 23, 27, 41, 47, 12, 34, 23, 23, 34, 32, 25, 38, 43, 39, 35, 39, 37],
+    "last20_note": "Maps 1–2 kill totals, newest first, the 20 series before Nov 25 (HLTV)",
+    "factors": [
+      ["Kills per round, adjusted for opponents faced", "0.703", true],
+      ["Kills per round, all maps", "0.684", true],
+      ["Kills per round, LAN maps", "0.698", true],
+      ["This opponent, kills allowed", "−6.3%", true],
+      ["Setting", "LAN", true],
+      ["Opponent Elo", "1699", true],
+      ["Rounds per map, FaZe", "22.1", true],
+      ["Rating", "1.11", false],
+      ["KAST", "74.9%", false],
+      ["Team win chance, betting markets", "46.2%", false]
+    ]
+  }
+}

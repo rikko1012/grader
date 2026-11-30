@@ -3,12 +3,20 @@ with real data. Hero = a browser frame (the member board) + a phone frame (one p
 why table, Slip Studio stage, members, pricing, FAQ, final call to action. No public-record element on any variant (owner
 2026-11-30: "get rid of the public record from the landing page"; /record itself is unchanged).
 
+Variants: the story page web/v3/landing-story.html (the default: interactive hero + feature sections), the rollback
+web/v3/landing.html (SCOUT_LANDING_STORY=0, described below) and the ad-visitor page web/v3/landing-demo.html (SCOUT_LANDING_AD=1,
+OFF until the owner approves; flag off, every other variant's bytes are unchanged).
+
 Served instead of web/landing.html + the v3 overlay when v3 is on (server.py, the two landing send sites). web/landing.html is
 untouched: flag-off visitors keep its exact bytes (tests/test_ui_v3_gate.py).
 
-The page is VIEW-ONLY (owner access rule: visitors get no usable product for free). Everything product-shaped is a static picture of
-the member app, tagged EXAMPLE: no row that opens, no app toggle, no slider, no buildable slip, no calculator. Every number on it comes
-from a body the server already keeps for its own public routes - never typed into the template:
+Demos (owner 2026-11-26 hero and 2026-11-30 brief, which supersede the earlier VIEW-ONLY rule): the product pictures are
+click-through demos on DATED SAVED EXAMPLES of finished games - rows open a card, the app toggle switches lines, a slip can be
+built - labelled "Saved example", never a current line. They make no member API call, no fetch / XHR, store nothing in the
+browser, and nothing on the page is read by the grader. The story variant prints no live-board number in its demos (they are
+the saved examples in landing-hero.js / landing-features.js); the ad variant (SCOUT_LANDING_AD, build_ad) reads no board at all
+and takes every product number from web/v3/landing-demo.json. The SCOUT_LANDING_STORY=0 rollback (web/v3/landing.html) keeps
+its static frames, filled from bodies the server already keeps for its own public routes - never typed into the template:
 - the browser frame: up to HERO_ROWS rows of the CS2 board snapshot members read (workspace_api.snapshot, the shared 5 s board),
   chosen by a stated rule (frame_pick: one lettered market per player in the neutral rule order - markets both apps list first,
   then line gaps, moved lines, the soonest - with ANY letter, so the frame shows the grader saying no as well as yes and is never a
@@ -83,6 +91,22 @@ def hero_enabled():
     return features_enabled() and os.environ.get("SCOUT_LANDING_HERO", "1").strip().lower() not in ("0", "false", "off")
 
 
+# The ad-visitor page (owner brief 2026-11-30, section 11): one headline, one paragraph, the membership CTA + "Try the Grader",
+# a click-through board + overlapping phone card + slip on a dated saved example (web/v3/landing-demo.json), the reviews carousel
+# right under the hero, the five feature jobs, membership and onboarding. Its own template and assets (web/v3/landing-demo.*), so
+# with the flag off every other variant renders byte-identical. OFF until the owner approves: SCOUT_LANDING_AD=1 turns it on.
+AD_TEMPLATE = ROOT / "web" / "v3" / "landing-demo.html"
+AD_ASSETS = {"TOKENS_CSS": ROOT / "web" / "v3" / "tokens.css", "COMPONENTS_CSS": ROOT / "web" / "v3" / "components.css",
+             "AD_CSS": ROOT / "web" / "v3" / "landing-demo.css",
+             "AD_JS": ROOT / "web" / "v3" / "landing-demo.js"}
+AD_DATA = ROOT / "web" / "v3" / "landing-demo.json"
+AD_REVIEWS = 8                     # the carousel's most cards (each review once: never a clone, never a duplicate quote)
+
+
+def ad_enabled():
+    return os.environ.get("SCOUT_LANDING_AD", "").strip().lower() in ("1", "true", "on")
+
+
 def features_enabled(now=None):
     if not story_enabled():
         return False
@@ -141,6 +165,8 @@ def _mt():
             return f.stat().st_mtime
         except OSError:
             return None
+    if ad_enabled():
+        return ("ad", m(AD_TEMPLATE)) + tuple(m(f) for f in AD_ASSETS.values()) + (m(AD_DATA),)
     story = story_enabled()
     template, assets = (STORY_TEMPLATE, STORY_ASSETS) if story else (TEMPLATE, ASSETS)
     feat, hero = features_enabled(), hero_enabled()
@@ -152,7 +178,16 @@ def _mt():
 def _template():
     """The template with the page CSS and JS inlined (one request for the whole first screen). Re-read on change."""
     mt = _mt()
-    if _TPL["mtime"] != mt:
+    if _TPL["mtime"] != mt and ad_enabled():
+        text = AD_TEMPLATE.read_text(encoding="utf-8")
+        for k, f in AD_ASSETS.items():
+            body = f.read_text(encoding="utf-8")
+            if f.suffix == ".css":
+                body = re.sub(r"(?s)/\*.*?\*/", "", body)
+            text = text.replace("{{" + k + "}}", body)
+        text = text.replace("{{AD_DATA}}", demo_json())
+        _TPL.update(mtime=mt, text=text)
+    elif _TPL["mtime"] != mt:
         template, assets = (STORY_TEMPLATE, STORY_ASSETS) if story_enabled() else (TEMPLATE, ASSETS)
         text = template.read_text(encoding="utf-8")
         if story_enabled() and features_enabled():
@@ -243,7 +278,7 @@ def _reviews_key():
     return ("reviews_page", reviews.GEN[0], str(reviews.db_path()), "new", 0)
 
 
-def _inputs(srv, fetch):
+def _inputs(srv, fetch, board=True):
     """{reviews: doc|None, board: doc|None} (the public record is never read for the landing). fetch=False: cached bodies only (a visitor's request);
     fetch=True: the background builder, which may ask srv.shared for a missing one (single flight, shared with the routes)."""
     out = {"reviews": None, "board": None}
@@ -258,6 +293,8 @@ def _inputs(srv, fetch):
             out["reviews"] = _parse(("rv",), body) or _STATE["last"].get(("rv",))
     except Exception:
         out["reviews"] = _STATE["last"].get(("rv",))
+    if not board:                                     # the ad page: a saved example, no board or HLTV read at all
+        return out
     try:
         import workspace_api
         snap = workspace_api.snapshot(srv) if fetch and BOARD_READ else (workspace_api._SNAP if workspace_api._SNAP.get("body") is not None else None)
@@ -774,6 +811,11 @@ def curly(s):
 
 
 def featured(doc):
+    """The flag-off pages' FEATURE_N cards: the first ones of _ranked (rule below)."""
+    return _ranked(doc)[:FEATURE_N]
+
+
+def _ranked(doc):
     """[(review, quote, cut, old)] by the stated rule: reviews that talk about using the product. A review with photos (slips) or
     shouting is not featured; a sentence with money / result / betting / guarantee talk is never quoted (cut = a sentence was left
     out: the quote is one run of consecutive whole sentences, and the card links the full review). Order: complete reviews first
@@ -812,7 +854,7 @@ def featured(doc):
             days.add(d)
         return sorted(first + rest, key=lambda x: x[:3]) if len(first) > 1 else xs
     whole = by_date([x for x in out if not x[0]])
-    pick = (whole + by_date([x for x in out if x[0]]))[:FEATURE_N]   # complete reviews first; an excerpt only fills the row
+    pick = whole + by_date([x for x in out if x[0]])  # complete reviews first; an excerpt only fills the row
     return [(r, q, cut, False) for cut, _h, _n, r, q in pick]
 
 
@@ -879,9 +921,86 @@ def _sport_sub(sp):
     return _list([LABEL[s] if s in ("cs2", "lol", "nba", "nfl") else LABEL[s].lower() for s in sp])
 
 
+# -------------------------------------------------------------------------------------------------------------- the ad page
+
+def demo_data():
+    """The saved example (web/v3/landing-demo.json) plus the published payout tables Slip Studio uses (payout_reference.py: never
+    typed into the file or the script). Only the fields the demo draws; see the file's 'about' for what was left out."""
+    d = json.loads(AD_DATA.read_text(encoding="utf-8"))
+    d.pop("about", None)
+    try:
+        import payout_reference as pr
+        d["power"] = {str(k): v for k, v in pr.PP_POWER.items()}
+        d["flex"] = {str(k): [v.get(0), v.get(1)] for k, v in pr.PP_FLEX.items() if v.get(0) is not None}
+    except Exception:
+        d["power"], d["flex"] = {}, {}
+    return d
+
+
+def demo_json():
+    """The example as an inline JSON script body: '<', '>' and '&' escaped, so no text in it can close the script element."""
+    s = json.dumps(demo_data(), ensure_ascii=False, separators=(",", ":"))
+    return s.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+
+
+def ad_reviews(doc):
+    """(cards html, review count, average or None) for the carousel: the same featuring rule as the flag-off pages (_ranked), up
+    to AD_REVIEWS cards, each review once (by id, and never the same quote twice). Attributed as the landing always does ('Paying
+    member, <date>', handles left off: owner brief) with a link to /reviews, where the full review is stored and shown."""
+    s = (doc or {}).get("summary") or {}
+    n = int(s.get("count") or 0)
+    if not n:
+        return "", 0, None
+    avg = s.get("average")
+    avg = float(avg) if n >= 10 and avg is not None else None
+    cards, ids, quotes = [], set(), set()
+    for r, quote, cut, _old in _ranked(doc):
+        key, q = r.get("id"), re.sub(r"\W+", " ", quote).strip().lower()
+        if (key is not None and key in ids) or q in quotes:
+            continue
+        ids.add(key)
+        quotes.add(q)
+        d = _ts(r.get("created"))
+        cards.append(f'<li class="lad-rv"><figure><blockquote><p>&ldquo;{esc(curly(quote))}&rdquo;</p></blockquote>'
+                     f'<figcaption><span>Paying member{", " + esc(_date(d)) if d else ""}</span>'
+                     f'<a href="/reviews">{"Read the full review" if cut else "On the Reviews page"}</a></figcaption></figure></li>')
+        if len(cards) >= AD_REVIEWS:
+            break
+    return "".join(cards), n, avg
+
+
+def build_ad(srv, join_url, fetch=True):
+    """The ad-visitor page (SCOUT_LANDING_AD). Reads the reviews answer only (no board, no HLTV): every product number on it is
+    the dated saved example inlined by _template. Same capacity rule as every variant: one prebuilt bytes object."""
+    inp = _inputs(srv, fetch, board=False)
+    sp = sports_on()
+    cards, nrv, avg = ad_reviews(inp["reviews"])
+    base = public_base()
+    data = demo_data()
+    fill = {
+        "TRIAL_URL": esc(join_url),
+        "BASE": esc(base),
+        "SPORT_PILL": esc(" · ".join(LABEL[s] for s in sp)),
+        "SPORT_LONG": esc(_list([LONG[s] if s in ("cs2", "lol", "nba", "nfl") else LONG[s].lower() for s in sp])),
+        "SPORT_CHIPS": "".join(f"<li>{esc(LONG[s])}</li>" for s in sp),
+        "EX_LABEL": esc(f"Saved example · {data.get('date', '')} · {data.get('scope', '')}"),
+        "EX_DATE": esc(data.get("date", "")),
+        "RV_CARDS": cards, "RV_N": str(nrv),
+        "RV_SUM": (f'<span aria-hidden="true">★&nbsp;{avg:.1f} · </span><span class="sr-only">Rated {avg:.1f} out of 5 from </span>'
+                   f'{nrv} member reviews, all published' if avg is not None else f"{nrv} member reviews, all published"),
+    }
+    out = _template()
+    for name, on in (("BASE", bool(base)), ("REVIEWS", bool(cards))):
+        out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)
+    out = re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), out)
+    return out.encode("utf-8")
+
+
 def build(srv, join_url, fetch=True):
     """The page bytes from the inputs above. Pure assembly: escaping, no computation beyond counting. join_url = the free-trial
     checkout every 'Try' button opens (server.landing_trial_url)."""
+    if ad_enabled():
+        return build_ad(srv, join_url, fetch)
     inp = _inputs(srv, fetch)
     sp = sports_on()
     live = open_only(inp["board"])                    # live rows only while their match has not started (never a stale line)
@@ -960,7 +1079,7 @@ def build(srv, join_url, fetch=True):
 def page(srv, join_url):
     """The current page bytes (one object per build). Request path: never computes; at most one background rebuild runs."""
     key = (join_url, weekly_url(srv), " ".join(sports_on()), _mt(), os.environ.get("PUBLIC_URL"),
-           os.environ.get("LANDING_PUBLIC_URL"))
+           os.environ.get("LANDING_PUBLIC_URL"), ad_enabled())
     pg = _STATE["page"]
     if pg is None or _STATE["key"] != key:
         with _LOCK:
