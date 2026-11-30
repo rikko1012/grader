@@ -163,11 +163,15 @@ def test_v3_landing_templates_type_no_price(story):
         assert "{{PLAN_GRID}}" in raw
 
 
-def test_ad_page_still_prints_no_price(srv, monkeypatch):
+def test_ad_page_prints_the_registry_plan_cards_only(srv, monkeypatch):
+    """landing-r3 (2026-11-30 brief, section 11: "actual price and trial terms" from the verified registry): the ad page now carries
+    plans.grid_html with the trial card, and every price on it is a registry price (it printed none before the registry existed)."""
     monkeypatch.setenv("SCOUT_LANDING_AD", "1")
     landing_v3.reset()
     s = landing_v3.build(server, server.landing_trial_url(), fetch=False).decode("utf-8")
-    assert 'class="pk' not in s and "24.99" not in s and "plan_8d2GVuU7671mD" not in s
+    assert 'class="pk"' in s and "plan_8d2GVuU7671mD" in s and "1&nbsp;day free" in s
+    allowed = {plans.money(p.price_cents) for p in plans.PLANS}
+    assert set(re.findall(r"\$[\d,]+\.\d\d", s)) <= allowed
     landing_v3.reset()
 
 

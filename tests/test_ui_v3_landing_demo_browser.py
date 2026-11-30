@@ -1,5 +1,5 @@
 """Browser checks for the ad-visitor landing (SCOUT_LANDING_AD, web/v3/landing-demo.*): real server.Handler, the dated saved example,
-fixture reviews. 390 / 768 / 1280: no sideways scroll, no clipped or overlapping text, the phone card never covers a board control,
+fixture reviews. 390 / 768 / 1280 / 1440: no sideways scroll, no clipped or overlapping text, the phone card never covers a board control,
 keyboard, pause, reduced motion, the reviews carousel controls, the feature tabs. LAD_SHOTS=<folder> keeps screenshots and a
 frame sequence of the hero tour (labelled 'fixture' only where fixture reviews show)."""
 import os
@@ -12,7 +12,7 @@ from tests.test_landing_v3 import srv, seed, board, wait_builder, review  # noqa
 from tests.test_upgrade_browser import browser  # noqa: F401
 
 SHOTS = Path(os.environ.get("LAD_SHOTS") or "")
-SIZES = [(390, 844), (768, 1024), (1280, 900)]
+SIZES = [(390, 844), (768, 1024), (1280, 900), (1440, 900)]
 RV = {"summary": {"count": 12, "average": 4.8}, "reviews": [
     review(1, "a", "The cards explain every lean and the map numbers are easy to read on my phone."),
     review(2, "b", "Love the stats and the breakdown on every player card."),
@@ -91,17 +91,28 @@ LAYOUT = r"""(sel) => {
 }"""
 
 
+# the generated slips as [[{who, what, match}]]: player, side + line, match
+LEGS = r"""[...document.querySelectorAll('#jp-build .lad-bslip')].map(s => [...s.querySelectorAll('.lad-sl')].map(l => ({
+  who: l.querySelector('b').textContent, what: l.children[1].textContent.split(' · ')[0],
+  match: l.querySelector('small').textContent.split(' · ')[0]})))"""
+
+
 @pytest.mark.parametrize("size", SIZES, ids=lambda s: str(s[0]))
 def test_reduced_motion_final_frame_and_layout(browser, live, size):
     c, p = open_(browser, live, size)
     p.wait_for_selector(".lad-leg", state="attached")
     assert p.evaluate("document.documentElement.scrollWidth") <= size[0]
     st = p.evaluate("window.__ladDemo.state")
-    assert st["step"] == 4 and st["sel"] == "twi" and [l["id"] for l in st["slip"]] == ["twi"]
+    # the final frame of the tour, drawn at once: the Map 1 example (its own saved board), its card and the slip
+    assert st["step"] == 5 == p.evaluate("window.__ladDemo.last") and st["per"] == "map1"
+    assert st["sel"] == "c4t" and [l["id"] for l in st["slip"]] == ["c4t"]
     assert not p.evaluate("window.__ladDemo.tour.playing")                       # reduced motion: no tour runs on its own
     assert p.get_attribute(".lad-pause", "aria-pressed") == "true"
     card = p.inner_text(".lad-card")
-    assert "Under 30.5" in card and "58.8%" in card and "7/10" in card and "Projection 28.8" in card
+    assert "Over 11.5" in card and "69.3%" in card and "9/10" in card and "Projection 14.3" in card and "Map 1" in card
+    assert "Saved example · Nov 23, 2026 · CS2 Kills, Map 1" in p.inner_text("#demo .lad-cap")
+    # reduced motion: nothing animates (no running CSS animation anywhere on the page)
+    assert p.evaluate("document.getAnimations().filter(a => a.playState === 'running').length") == 0
     for sel in (".lad-hero", "#reviews", "#features", "#membership", "#faq"):
         lay = p.evaluate(LAYOUT, sel)
         assert lay == {"overlap": [], "clipped": [], "covered": []}, (sel, lay)
@@ -124,6 +135,19 @@ def test_click_through_by_hand(browser, live, size):
     assert p.locator(".lad-row").count() == 1 and "Brandon Miller" in p.inner_text(".lad-rows")
     p.click(".lad-sports [data-sport=cs2]")
     assert p.locator(".lad-row").count() == 6
+    # the period: Map 1 switches the board to the Map 1 example (its own date), and back
+    cap0 = p.inner_text("#demo .lad-cap")
+    p.click(".lad-pers [data-per=map1]")
+    assert p.locator(".lad-row").count() == 4 and "Nov 23, 2026" in p.inner_text("#demo .lad-cap") != cap0
+    p.click(".lad-row[data-id=c4t] .lad-pick")
+    card = p.inner_text(".lad-card")
+    assert "Map 1" in card and "first map only" in card and "Over 11.5" in card and "69.3%" in card
+    p.click(".lad-card [data-win='5']")
+    assert "4/5 Over 11.5" in " ".join(p.inner_text(".lad-card .lad-hits").split())
+    if narrow:
+        p.click(".lad-back")
+    p.click(".lad-pers [data-per=maps12]")
+    assert p.locator(".lad-row").count() == 6 and p.inner_text("#demo .lad-cap") == cap0
     p.click(".lad-apps [data-app=ud]")
     assert "53.8%" in p.inner_text(".lad-row[data-id=twi] .lad-sd") and "Lean Under" in p.inner_text(".lad-row[data-id=twi] .lad-gr")
     p.click(".lad-row[data-id=twi] .lad-pick")
@@ -155,6 +179,10 @@ def test_keyboard_reaches_every_demo_control_and_tabs_use_arrows(browser, live):
     p.wait_for_selector(".lad-row", state="attached")
     p.focus("[data-step='1']"); p.keyboard.press("Enter")
     assert p.evaluate("window.__ladDemo.state.step") == 1
+    p.focus("[data-step='4']"); p.keyboard.press("Enter")
+    assert p.evaluate("window.__ladDemo.state.per") == "map1" and p.evaluate("window.__ladDemo.state.sel") == "c4t"
+    p.focus(".lad-pers [data-per=maps12]"); p.keyboard.press("Enter")
+    assert p.evaluate("window.__ladDemo.state.per") == "maps12" and p.locator(".lad-row").count() == 6
     p.focus(".lad-row[data-id=jco] .lad-pick"); p.keyboard.press("Enter")
     assert p.evaluate("window.__ladDemo.state.sel") == "jco"
     p.focus(".lad-cadd"); p.keyboard.press("Space")
@@ -175,12 +203,18 @@ def test_tour_plays_pauses_stops_on_takeover_offscreen_and_hidden(browser, live)
     c, p = open_(browser, live, (1280, 900), motion="no-preference")
     p.wait_for_selector(".lad-row", state="attached")
     assert p.evaluate("window.__ladDemo.tour.playing")
-    frames = []
-    for i in range(6):                                                             # a frame sequence of the tour for the owner
-        frames.append(p.evaluate("window.__ladDemo.state.step"))
-        shot(p, f"landing-ad_tour_1280_dark_frame{i + 1}")
-        p.wait_for_timeout(2650)
-    assert frames[0] == 0 and max(frames) == 4 and frames == sorted(frames[:5]) + frames[5:]
+    frames, seen = [], set()
+    for i in range(48):                                                            # up to 24 s: the whole first pass
+        k = p.evaluate("window.__ladDemo.state.step")
+        frames.append(k)
+        if k not in seen:
+            seen.add(k)
+            shot(p, f"landing-ad_tour_1280_dark_step{k + 1}")                      # a frame of each step for the owner
+        if k == 5:
+            break
+        p.wait_for_timeout(500)
+    seq = [k for i, k in enumerate(frames) if i == 0 or frames[i - 1] != k]
+    assert seq == [0, 1, 2, 3, 4, 5], seq                                         # every step, in order, none skipped
     p.click(".lad-pause")
     s0 = p.evaluate("window.__ladDemo.state.step")
     assert not p.evaluate("window.__ladDemo.tour.playing")
@@ -273,11 +307,27 @@ def test_feature_job_demos_work(browser, live, size):
     assert "9/20" in p.inner_text("#jp-understand .lad-hits")
     shot(p, f"landing-ad_job-understand_{size[0]}_dark")
     # Build: a slip, the shortage explanation, the recheck of a moved line
-    p.click("#jt-build"); p.click("#jp-build [data-legs='3']"); p.click("#jp-build [data-build]")
+    p.click("#jt-build")
+    assert p.is_disabled("#jp-build [data-type=flex]")                            # Flex from 3 picks
+    p.click("#jp-build [data-legs='3']"); p.click("#jp-build [data-build]")
     t = p.inner_text("#jp-build")
-    assert p.locator("#jp-build .lad-sl").count() == 3 and "Power 3-pick" in t and "6×" in t
-    p.click("#jp-build [data-bside='Overs only']"); p.click("#jp-build [data-build]")
-    assert "Only 1 of 3 legs" in p.inner_text("#jp-build")
+    assert p.locator("#jp-build .lad-bslip .lad-sl").count() == 3 and "Power 3-pick" in t and "6×" in t
+    p.click("#jp-build [data-type=flex]")
+    assert "Flex 3-pick" in p.inner_text("#jp-build")
+    # 6 legs (one per match), then a no-repeat batch of 2 x 4: every prop once across the batch
+    p.click("#jp-build [data-type=power]"); p.click("#jp-build [data-legs='6']"); p.click("#jp-build [data-build]")
+    assert p.locator("#jp-build .lad-bslip").count() == 1 and p.locator("#jp-build .lad-bslip .lad-sl").count() == 6
+    p.click("#jp-build [data-legs='4']"); p.click("#jp-build [data-slips='2']"); p.click("#jp-build [data-build]")
+    legs = p.evaluate(LEGS)
+    assert len(legs) == 2 and all(len(s) == 4 for s in legs), legs
+    props = [x["who"] + "|" + x["what"] for s in legs for x in s]
+    assert len(set(props)) == 8, props                                            # no repeat props across the batch
+    assert all(len({x["match"] for x in s}) == 4 for s in legs)                   # one leg per match inside a slip
+    # a batch the saved rows cannot fill says why instead of padding it
+    p.click("#jp-build [data-slips='1']"); p.click("#jp-build [data-legs='6']"); p.click("#jp-build [data-bside='Overs only']")
+    p.click("#jp-build [data-build]")
+    t = p.inner_text("#jp-build")
+    assert p.locator("#jp-build .lad-bslip").count() == 0 and "could not be filled" in t and "one leg per match" in t
     p.click("#jp-build [data-rc=run]")
     t = p.inner_text("#jp-build")
     assert "29.5" in t and "53.8%" in t and "Lean Under" in t
@@ -288,6 +338,11 @@ def test_feature_job_demos_work(browser, live, size):
     assert p.locator("#jp-compare .lad-q.best").count() == 1 and "PrizePicks" in p.inner_text("#jp-compare .lad-q.best")
     p.click("#jp-compare [data-p=jco]")
     assert p.locator("#jp-compare .lad-q.best").count() == 0 and "same line" in p.inner_text("#jp-compare")
+    # sportsbook prices at the exact line: the best one marked; one book alone = nothing marked, and the page says so
+    best = p.locator("#jp-compare .lad-qt tr.best")
+    assert best.count() == 1 and "FanDuel" in best.inner_text() and "−118" in best.inner_text()
+    p.click("#jp-compare [data-pi='1']")
+    assert p.locator("#jp-compare .lad-qt tr.best").count() == 0 and "nothing to compare" in p.inner_text("#jp-compare")
     shot(p, f"landing-ad_job-compare_{size[0]}_dark")
     p.click("#jt-save")
     assert "Won / Lost" in p.inner_text("#jp-save") and "Pushed" in p.inner_text("#jp-save")
@@ -304,7 +359,7 @@ def test_phone_tour_frames(browser, live):
     c, p = open_(browser, live, (390, 844), motion="no-preference")
     p.wait_for_selector(".lad-row", state="attached")
     p.evaluate("document.getElementById('demo').scrollIntoView()")
-    for i in range(5):
+    for i in range(6):
         p.evaluate(f"window.__ladDemo.setStep({i}, false)")
         shot(p, f"landing-ad_tour_390_dark_frame{i + 1}")
         assert p.evaluate("document.documentElement.scrollWidth") <= 390

@@ -979,6 +979,7 @@ def build_ad(srv, join_url, fetch=True):
     cards, nrv, avg = ad_reviews(inp["reviews"])
     base = public_base()
     data = demo_data()
+    grid = plans.grid_html(trial_url=join_url, weekly_url=weekly_url(srv), include_trial=True)
     fill = {
         "TRIAL_URL": esc(join_url),
         "BASE": esc(base),
@@ -987,12 +988,15 @@ def build_ad(srv, join_url, fetch=True):
         "SPORT_CHIPS": "".join(f"<li>{esc(LONG[s])}</li>" for s in sp),
         "EX_LABEL": esc(f"Saved example · {data.get('date', '')} · {data.get('scope', '')}"),
         "EX_DATE": esc(data.get("date", "")),
+        # the plan cards: plans.py only (the prices read from Whop's checkout pages; PLANS_HIDE applied), trial card included
+        "PLAN_GRID": grid,
+        "PLANS_DATE": esc("checked " + _date(_ts(plans.VERIFIED_ON + "T00:00:00Z"))),
         "RV_CARDS": cards, "RV_N": str(nrv),
         "RV_SUM": (f'<span aria-hidden="true">★&nbsp;{avg:.1f} · </span><span class="sr-only">Rated {avg:.1f} out of 5 from </span>'
                    f'{nrv} member reviews, all published' if avg is not None else f"{nrv} member reviews, all published"),
     }
     out = _template()
-    for name, on in (("BASE", bool(base)), ("REVIEWS", bool(cards))):
+    for name, on in (("BASE", bool(base)), ("REVIEWS", bool(cards)), ("PLANS", bool(grid))):
         out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)
     out = re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), out)
     return out.encode("utf-8")
