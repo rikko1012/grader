@@ -234,18 +234,53 @@
     });
   }
   var GAP = 8;                                                         /* clear space kept between the notice and a fixed control */
+  /* the notice's own box as laid out: while the entrance animation runs it is drawn up to 8 px low (translateY), and a box measured
+     then sat flush on the Slip tray instead of GAP clear of it (review 2026-11-30) */
+  function boxRect() {
+    var r = box.getBoundingClientRect(), dy = 0, t = getComputedStyle(box).transform, m = t && /matrix(3d)?\(([^)]*)\)/.exec(t);
+    if (m) dy = parseFloat(m[2].split(',')[m[1] ? 13 : 5]) || 0;
+    return {left: r.left, right: r.right, top: r.top - dy, bottom: r.bottom - dy, width: r.width, height: r.height};
+  }
+  var CONTROLS = 'a[href],button,input,select,textarea,[role=button],[role=tab]';
+  function shown(el, tap) {                                         /* drawn (and, for a control, tappable) */
+    var s = getComputedStyle(el);
+    return s.visibility !== 'hidden' && s.opacity !== '0' && !(tap && s.pointerEvents === 'none');
+  }
   function place() {
     if (!box || box.hidden) return;
     var b = bars(), vh = window.innerHeight, bottom = b.bottom;
     if (b.top != null) { box.style.top = b.top + 'px'; box.style.bottom = 'auto'; return; }
     box.style.top = 'auto';
-    for (var k = 0; k < 4; k++) {                    /* then clear any other fixed layer's controls it would cover (a toast's Undo) */
-      box.style.bottom = bottom ? bottom + 'px' : 'calc(16px + env(safe-area-inset-bottom, 0px))';
-      var r = box.getBoundingClientRect(), lift = 0, xs = [];
-      for (var x0 = r.left + 4; x0 < r.right; x0 += 16) xs.push(x0);    /* every 16 px: a control anywhere under it is found */
+    function put() { box.style.bottom = bottom ? bottom + 'px' : 'calc(16px + env(safe-area-inset-bottom, 0px))'; }
+    /* then clear any other fixed layer's controls it would cover (a toast's Undo, the Slip tray, Back to top): every control's box
+       against the notice's box plus the GAP under it, so a control of any size anywhere under it is found whatever the notice's
+       height (a phone's larger text makes it taller: review 2026-11-30); fixed layers themselves do not move with the notice, so
+       the controls are measured once per placement */
+    var ctl = [], list = document.querySelectorAll(CONTROLS), layerAt = [];
+    for (var i = 0; i < list.length; i++) {
+      if (box.contains(list[i])) continue;
+      var c = list[i].getBoundingClientRect();
+      if (c.width && c.height && c.bottom > 0 && c.top < vh) ctl.push([list[i], c]);
+    }
+    function layerTop(el) {                                            /* the top of the visible fixed layer el is drawn in, or null */
+      for (var j = 0; j < layerAt.length; j++) if (layerAt[j][0] === el) return layerAt[j][1];
+      var n = layerOf(el, vh, true), top = null;
+      if (n && shown(el, true) && shown(n)) top = n.getBoundingClientRect().top;
+      layerAt.push([el, top]);
+      return top;
+    }
+    for (var k = 0; k < 6; k++) {
+      put();
+      var r = boxRect(), lift = 0, xs = [];
+      ctl.forEach(function (o) {
+        var c = o[1];
+        if (c.left >= r.right || c.right <= r.left || c.top >= r.bottom + GAP || c.bottom <= r.top) return;
+        var top = layerTop(o[0]);
+        if (top != null) lift = Math.max(lift, r.bottom + GAP - top);
+      });
+      /* other fixed content that is not a control (a toast's text): point rows across the box and the GAP under it */
+      for (var x0 = r.left + 4; x0 < r.right; x0 += 16) xs.push(x0);
       xs.forEach(function (x) {
-        /* inside the box down to its last pixel, and the GAP just below it: a control flush with the notice's edge (the classic
-           page's Back to top at 390 px, CI 2026-11-30) is as hard to tap as one under it, so it is kept GAP clear like the bars */
         [r.top + 4, r.top + r.height / 2, r.bottom - 1, r.bottom + GAP - 1].forEach(function (y) {
           (document.elementsFromPoint ? document.elementsFromPoint(x, y) : []).forEach(function (el) {
             var n = box.contains(el) ? null : layerOf(el, vh, true);
@@ -254,10 +289,12 @@
         });
       });
       if (lift <= 0) break;
-      bottom = Math.ceil(vh - r.bottom + lift);
-      if (bottom > vh * 0.6) break;
+      var next = Math.ceil(vh - r.bottom + lift);
+      if (next > vh * 0.6) break;                                      /* no room above: it stays where it was (it can be dismissed) */
+      bottom = next;
     }
-    try { makeRoom(box.getBoundingClientRect()); } catch (e) { /* the notice still shows; it can be dismissed */ }
+    put();
+    try { makeRoom(boxRect()); } catch (e) { /* the notice still shows; it can be dismissed */ }
   }
   function build() {
     if (box) return box;

@@ -382,6 +382,39 @@ def test_phone_390_notice_clears_back_to_top_after_scrolling(browser, env, monke
         c.close()
 
 
+# Review 2026-11-30: a phone's larger text setting makes the notice taller (112 px at 320 x 640 with 15 px text, 148 px at 390 x 844
+# with 21 px), and the point rows place() used to probe fell either side of the 46 px Slip tray, so the notice sat over the tray as
+# soon as it showed, and over the tray and Back to top at the end of the board. Fixed controls are now found by their boxes, whatever
+# the notice's height; the default text size is checked here too, with the entrance animation running (a box measured mid-animation
+# is drawn 8 px low and sat flush on the tray).
+@pytest.mark.parametrize("size,font", [((320, 640), None), ((320, 640), 15), ((320, 640), 17), ((320, 640), 21),
+                                       ((390, 844), None), ((390, 844), 21)])
+def test_phone_taller_notice_clears_the_slip_tray_and_back_to_top(browser, env, monkeypatch, size, font):
+    c = context(browser, env, {"width": size[0], "height": size[1]})
+    try:
+        deploy(monkeypatch, "aaa111")
+        p = open_page(c, env, "/?view=classic#board")
+        p.wait_for_selector("#boardout .brow2.crow", timeout=30000)
+        if font:
+            p.add_style_tag(content=f"#scout-bn p{{font-size:{font}px;line-height:1.5}}")
+        p.wait_for_timeout(600)
+        assert p.evaluate("!document.querySelector('#u-tray-btn').hidden")        # the Slip tray floats at the bottom
+        deploy(monkeypatch, "bbb222")
+        p.evaluate("fetch('/api/upgrade/state')")
+        p.wait_for_selector(NOTE)
+        p.wait_for_timeout(400)                                                    # the entrance animation has ended
+        if font:
+            assert p.evaluate("document.querySelector('#scout-bn').getBoundingClientRect().height") > 90
+        assert overlaps(p) == [] and p.evaluate(CLEAR_OF_FIXED) == []              # as soon as it shows
+        assert covered_in_flow(p) == []
+        assert p.evaluate("!document.querySelector('#scout-top').hidden")
+        p.wait_for_timeout(400)
+        assert overlaps(p) == [] and p.evaluate(CLEAR_OF_FIXED) == []              # at the end of the board, Back to top showing
+        assert not p.errors
+    finally:
+        c.close()
+
+
 def probe_says(p, build):
     """Only the notice script's one check (/scout-ui.css) answers as the next build: every other read stays on the page's build, so
     the notice can only come from the failed-module path."""
