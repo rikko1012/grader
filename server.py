@@ -5352,7 +5352,7 @@ class Handler(BaseHTTPRequestHandler):
                 # the team names are part of the key (2026-10-13 audit: matches found on HLTV / Polymarket / PandaScore send
                 # no BO3.gg slugs, so two matches with the same start shared one answer - another match's table)
                 k_ = ("mcmp", q.get("team_slug"), q.get("opp_slug"), comparison._norm(q.get("team")), comparison._norm(q.get("opponent")),
-                      q.get("start"), q.get("maps") or "12", bk_, (q.get("match") or "")[:120])
+                      q.get("start"), q.get("maps") or "12", bk_, (q.get("match") or "")[:120], units_all.key())    # ua-1: its stakes
 
                 def _mc():
                     return 200, json.dumps(dict(match_compare(q.get("team_slug"), q.get("opp_slug"), q.get("team", ""), q.get("opponent", ""),
@@ -5409,10 +5409,11 @@ class Handler(BaseHTTPRequestHandler):
                 # each rebuilt and encoded the whole board; the local test server refused half the connections meanwhile)
                 bk_ = "prizepicks" if q.get("book") == "prizepicks" else "underdog"
                 # lc-1 (letter_containment): a held market shows Lean, 0U and the banner - display only, BOARD untouched
-                st_, body_ = shared(("board", bk_), lambda: (200, json.dumps(letter_containment.cs2_board(
+                bkey_ = ("board", bk_, units_all.key())            # ua-1 changes the stakes in this body
+                st_, body_ = shared(bkey_, lambda: (200, json.dumps(letter_containment.cs2_board(
                     with_ud_links(board_payload(bk_)) if PP_OPEN_LINK and bk_ == "underdog" else board_payload(bk_)),
                     default=str).encode()), ttl=BOARD_TTL)
-                return self.send_shared(("board", bk_), st_, body_)
+                return self.send_shared(bkey_, st_, body_)
             if u.path == "/admin":
                 return self.admin(q)
             if u.path == "/admin/thunderpick.json" and self.authed(q.get("token")):
