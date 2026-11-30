@@ -164,6 +164,15 @@ def lvu_usual_as_of(b, line_history=None, start=None):
     return got
 
 
+def lvu_source_in_text(src, text):
+    """lc-4 item 6 (owner 2026-11-29): True when the reason text already names its source (e.g. text ending "(market price)" with
+    source "market price"), compared as whole words, case- and space-insensitively; the item then drops its own "source" so the card never prints
+    "(market price) (market price, date)". The date is kept."""
+    norm = lambda v: " ".join(str(v or "").lower().split())
+    s, t = norm(src), norm(text)
+    return bool(s) and re.search(r"(?<!\w)" + re.escape(s) + r"(?!\w)", t) is not None   # whole words: "PP" is not in "opponent"
+
+
 def line_vs_usual(b, line_history=None, start=None):
     """The member-safe "Line vs usual" item from a line_usual.block() (plus its "headline"), or None: no block, an unmoved line
     (dir None), a number that is not finite, a headline carrying a hedge word, or a closing-basis usual that differs from the
@@ -212,8 +221,8 @@ def line_vs_usual(b, line_history=None, start=None):
             continue                             # dated after the event started: not a pre-game fact
         item = {"code": code, "text": text.strip(), "points": pts}
         src = r.get("source")
-        if isinstance(src, str) and src.strip() and not HEDGE.search(src) and not LVU_WORDS.search(src):
-            item["source"] = src.strip()
+        if isinstance(src, str) and src.strip() and not HEDGE.search(src) and not LVU_WORDS.search(src)                 and not lvu_source_in_text(src, text):
+            item["source"] = src.strip()         # lc-4 item 6: a source the reason text already names is printed once (the text's)
         if m:
             item["as_of"] = m.group(0)
         seen.add(code)
