@@ -197,6 +197,8 @@ def reset():
     _RC["last_try"].clear()
     _RC["since_start"].clear()
     _FOLD.update(at=0.0, store=None)
+    _LATE.clear()
+    _LATE_CAP[0] = None
     _CLOSE.update(at=0.0, doc=None)
     _ADMIN.update(at=0.0, doc=None)
     _SCHEMA_OK[0] = None
@@ -358,7 +360,7 @@ class _Store:
         self.qcat = {}          # lc-6: pick row id -> side category of its stored board quote (forecasts.quote), read on demand
         self.picks_con = None   # lc-6: the pick log connection the fold read (tests); None = picklog's own reader
         self.late_done = set()  # r5 settlement: tile games older than the fold window whose pick-log rows this fold read
-        self.late = {"games": 0, "slugs": 0, "rows": 0, "capped": 0}
+        self.late = {"games": 0, "slugs": 0, "rows": 0, "capped": 0, "kept": 0, "unread": 0}
         self.rev = {}           # (pid, slug, prop, scope, book, lt, line) -> (pick row id, pick side, model_version)
         self.status = {}        # lc-3: (pid, slug, prop, scope, book) -> settlement of that event ("void" / "rescheduled" / "played" / "open")
         self.starts = {}        # lc-3: pid -> {slug: start} of every event of his read (a newer event voids a persisted baseline)
@@ -685,6 +687,21 @@ def _pick_cats(store, rows):
 
 
 LATE_MAX = 400                 # r5: old tile games whose pick-log rows one fold reads (the newest 10 games of each board row)
+LATE_REREAD_S = 6 * 3600       # r5: past LATE_MAX known games, a game is read again once its last read is this old (rotation)
+LATE_KEEP = 20000              # r5: old games whose last read is kept between folds (the oldest read is dropped first)
+_LATE = {}                     # (pid, hltv key, prop, scope, book, line type) -> {"at", "slugs", "status": {status key: code}}
+_LATE_CAP = [None]             # when the last fold reached LATE_MAX with a game still due (rotation from then on)
+
+
+def _late_apply(store, k, hit):
+    for sl in hit["slugs"]:
+        store.slugs.setdefault(k, set()).add(sl)
+        store.canon.setdefault(sl, k)
+    for sk, code in hit["status"].items():
+        if _RANK[code] > _RANK[store.status.get(sk, "open")]:
+            store.status[sk] = code
+        else:
+            store.status.setdefault(sk, code)
 
 
 def _late_fill(store, x, closing, now):
@@ -692,25 +709,48 @@ def _late_fill(store, x, closing, now):
     in full every FOLD_S, so a correction inside it is seen within FOLD_S whatever its age). A tile game that locked BEFORE that
     window would have no settlement and count as eligible; this reads exactly those games' slugs (closing_lines, indexed on
     ix_cl_player) and their pick-log rows (picks_match), folded into the same store.status the tile, the block and the card's
-    lookup read. Bounded (LATE_MAX games per fold, each read once per fold; the fold is rebuilt every FOLD_S, so a later
-    correction is read again). Background pass only - the card path stays a dict lookup."""
+    lookup read. Bounded: at most LATE_MAX game reads per fold. Each read is kept (_LATE, at most LATE_KEEP games) and applied
+    on later folds, so the cap never turns a read game back into an unread one; while at most LATE_MAX old games are known and
+    no fold reached the cap within LATE_REREAD_S, every one is read again each fold (a correction is seen within FOLD_S); else
+    the reads rotate - a game is read when never read or once its last read is LATE_REREAD_S old - so a correction to any of
+    them is seen within LATE_REREAD_S plus the folds the rotation needs. late_games counts reads, kept reads applied, capped and unread games.
+    Background pass only - the card path stays a dict lookup."""
     import workspace_linehist as wl
     cut = now - WINDOW_D * 86400
     pid = _pid(x.get("player_id"))
+    if pid is None:
+        return
+    base = (x.get("prop"), str(x.get("scope") or "12"), _book(x), _line_type(x))
     old = []
     for c in closing[:60]:
         k, lk = wl._hltv_key(c.get("event_id")), _ts(c.get("lock_utc"))
-        if k and lk is not None and lk < cut and (pid, k, x.get("prop"), _book(x)) not in store.late_done:
+        if k and lk is not None and lk < cut and (pid, k) + base not in store.late_done and k not in old:
             old.append(k)
-    if not old or pid is None:
+    if not old:
         return
-    if len(store.late_done) >= LATE_MAX:
-        store.late["capped"] += 1
-        return
+    # few old games known and no cap reached lately: every one is read each fold; else rotation (due = never read, or old read)
+    every = len(_LATE) <= LATE_MAX and (_LATE_CAP[0] is None or now - _LATE_CAP[0] >= LATE_REREAD_S)
+    todo = []
     for k in old:
-        store.late_done.add((pid, k, x.get("prop"), _book(x)))
-    store.late["games"] += len(old)
-    slugs = set()
+        gk = (pid, k) + base
+        store.late_done.add(gk)
+        hit = _LATE.get(gk)
+        due = hit is None or every or now - hit["at"] >= LATE_REREAD_S
+        if due and store.late["games"] < LATE_MAX:
+            store.late["games"] += 1
+            todo.append(k)
+            continue
+        if due:
+            store.late["capped"] += 1
+            _LATE_CAP[0] = now
+        if hit is not None:
+            store.late["kept"] += 1
+            _late_apply(store, k, hit)
+        else:
+            store.late["unread"] += 1                 # never read yet: counts as before r5 until its read (next folds)
+    if not todo:
+        return
+    got = {k: {"at": now, "slugs": {k.replace("hltv:", "hltv-")}, "status": {}} for k in todo}
     try:
         import closing_lines as cl
         p = cl.db_path()
@@ -720,18 +760,12 @@ def _late_fill(store, x, closing, now):
                 for eid, ms, ss in ccon.execute(
                         "SELECT event_id, match_slug, settle_slug FROM closing_lines WHERE player_key = ? AND prop = ? AND scope = ? "
                         "AND book = ? AND line_type = ? AND lock_utc < ? LIMIT 200",
-                        (cl.norm(x.get("nick") or x.get("player")), x.get("prop"), str(x.get("scope") or "12"), _book(x),
-                         _line_type(x), _iso(cut).replace("Z", ""))):
+                        (cl.norm(x.get("nick") or x.get("player")), base[0], base[1], base[2], base[3], _iso(cut).replace("Z", ""))):
                     k = _ekey(eid)
-                    if k in old:
-                        for sl in (ms, ss):
-                            if sl:
-                                store.slugs.setdefault(k, set()).add(sl)
-                                store.canon.setdefault(sl, k)
-                                slugs.add(sl)
+                    if k in got:
+                        got[k]["slugs"].update(sl for sl in (ms, ss) if sl)
             finally:
                 ccon.close()
-        slugs |= {k.replace("hltv:", "hltv-") for k in old}
         con, own = store.picks_con, False
         if con is None:
             import picklog
@@ -744,27 +778,37 @@ def _late_fill(store, x, closing, now):
                     + ("status" if "status" in have else "NULL") + ", "
                     + ("json_extract(result, '$.schedule.decision'), json_array_length(json_extract(result, '$.schedule.relisted'))"
                        if "result" in have else "NULL, NULL"))
-            sl = sorted(slugs)
+            by_slug = {sl: k for k, g in got.items() for sl in g["slugs"]}
+            sl = sorted(by_slug)
             store.late["slugs"] += len(sl)
             for i in range(0, len(sl), 200):
                 part = sl[i:i + 200]
                 for rpid, slug, prop, scope, book, st, dec, reln in con.execute(
                         f"SELECT {cols} FROM picks WHERE match_slug IN ({','.join('?' * len(part))})", part):
-                    rp = _pid(rpid)
-                    if rp != pid:
+                    if _pid(rpid) != pid or slug not in by_slug:
                         continue
                     store.late["rows"] += 1
-                    sk = (rp, slug, prop, str(scope), book)
-                    code = settlement_code(st, dec, reln)
-                    if _RANK[code] > _RANK[store.status.get(sk, "open")]:
-                        store.status[sk] = code
+                    sk, code = (pid, slug, prop, str(scope), book), settlement_code(st, dec, reln)
+                    stt = got[by_slug[slug]]["status"]
+                    if _RANK[code] > _RANK[stt.get(sk, "open")]:
+                        stt[sk] = code
                     else:
-                        store.status.setdefault(sk, code)
+                        stt.setdefault(sk, code)
         finally:
             if own:
                 con.close()
     except sqlite3.Error:
-        pass                                          # unreadable: those games keep no settlement this fold (as before)
+        for k in todo:                                # unreadable: the kept read (if any) stands this fold
+            hit = _LATE.get((pid, k) + base)
+            if hit is not None:
+                _late_apply(store, k, hit)
+        return
+    for k, g in got.items():
+        _LATE[(pid, k) + base] = g
+        _late_apply(store, k, g)
+    if len(_LATE) > LATE_KEEP:
+        for gk in sorted(_LATE, key=lambda q: _LATE[q]["at"])[:len(_LATE) - LATE_KEEP]:
+            del _LATE[gk]
 
 
 def _canon(store, s):
@@ -1459,10 +1503,13 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
     coverage["keys"]["moved_lines"] = coverage["moved_above"] + coverage["moved_below"]
     coverage["recompute"] = rc
     coverage["settlement_read"] = {"window_days": WINDOW_D, "fold_s": FOLD_S, "rows_max": PICKS_MAX, "late_games": dict(store.late),
+                                   "late_max": LATE_MAX, "late_reread_s": LATE_REREAD_S, "late_known": len(_LATE),
                                    "rule": ("the pick log of the last window_days is re-read in full every fold_s (a correction "
                                             "at any age inside it is seen within fold_s); a tile game that locked before the "
-                                            "window has its own pick-log rows read by slug (late_games), so no age limit applies "
-                                            "to a counted game")}
+                                            "window has its own pick-log rows read by slug (late_games: at most late_max reads per "
+                                            "fold, every known old game each fold while late_known <= late_max, else rotating - "
+                                            "never-read games first, then reads older than late_reread_s; a kept read is applied "
+                                            "until its next read), so no age limit applies to a counted game")}
     stats = {"version": VERSION, "at": stamp, "rows": len(out), "moved": sum(1 for b in blocks if b.get("dir")),
              "explained": sum(1 for b in blocks if b.get("explained")),
              "basis": {s: sum(1 for b in blocks if b["basis"] == s) for s in ("closing_tile", "pick_log")},

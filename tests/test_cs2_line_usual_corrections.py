@@ -124,3 +124,42 @@ def test_the_closing_comparison_records_a_correction_once_and_keeps_the_first_re
     assert _report(data, voided, NOW + 5 * DAY)["records_appended"] == 1                   # corrected five days later
     assert _report(data, voided, NOW + 6 * DAY)["records_appended"] == 0                   # duplicate: nothing
     assert [(r["status"], r["detail"]) for r in _cmp_rows(data)] == [("available", None), ("excluded", "void_no_maps")]
+
+
+def test_a_correction_back_to_played_beyond_the_fold_window_restores_the_game_once(data):
+    closing, played, voided, key = _world(120)
+    run(data, [board_row()], closing=closing, picks=voided)                                # first read: void (out)
+    assert (block(board_row())["usual"], block(board_row())["n"]) == (31.0, 3)
+    run(data, [board_row()], closing=closing, picks=played, now=NOW + 300)                 # corrected: the series was played
+    assert (block(board_row())["usual"], block(board_row())["n"]) == (33.25, 4)
+    assert _card_tile(board_row(), closing) == (33.25, 4, 4)
+    run(data, [board_row()], closing=closing, picks=played, now=NOW + 600)                 # seen again: nothing appended
+    assert _rows(data) == [(3, 31.0, f"{key}:void"), (4, 33.25, None)]
+
+
+def test_the_late_read_cap_keeps_earlier_reads_and_rotates_to_unread_games(data, monkeypatch):
+    """Past LATE_MAX known old games the reads rotate: a game read on an earlier fold keeps its read (never back to unread),
+    a never-read game is read first, and a correction is seen once its game is read again (LATE_REREAD_S)."""
+    monkeypatch.setattr(clu, "LATE_MAX", 1)
+    # two players, each with one tile game older than the fold window (both void)
+    pa = dict(board_row(), id="a1")
+    pb = board_row(rid="b1", pid=78, nick="brisk")
+    closing = [crow(0, 30.0), crow(1, 31.0), crow(2, 32.0), crow(119, 40.0)]
+    closing += [crow(i, line, player_key="brisk") | {"event_id": f"hltv:{300 + i}", "match_slug": f"b{i}", "settle_slug": f"b{i}"}
+                for i, line in ((0, 20.0), (1, 21.0), (2, 22.0), (119, 30.0))]
+    voided = [pick("m119", NOW - 120 * DAY, 40.0, status="void"),
+              pick("b119", NOW - 120 * DAY, 30.0, pid=78, nick="brisk", status="void")]
+    st = run(data, [pa, pb], closing=closing, picks=voided)
+    lg = st["coverage"]["settlement_read"]["late_games"]
+    assert (lg["games"], lg["capped"], lg["unread"]) == (1, 1, 1)                         # one read, one left for a later fold
+    assert block(pa)["n"] == 3 and block(pb)["n"] == 4                                     # brisk's old game not read yet
+    st = run(data, [pa, pb], closing=closing, picks=voided, now=NOW + 300)
+    lg = st["coverage"]["settlement_read"]["late_games"]
+    assert (lg["games"], lg["kept"], lg["unread"]) == (1, 1, 0)                           # vargo's kept read, brisk's read now
+    assert block(pa)["n"] == 3 and block(pb)["n"] == 3
+    played = [pick("m119", NOW - 120 * DAY, 40.0, status="settled", actual=41, result={"source": "hltv"})] + voided[1:]
+    run(data, [pa, pb], closing=closing, picks=played, now=NOW + 600)                      # vargo corrected: read not due yet
+    assert block(pa)["n"] == 3
+    st = run(data, [pa, pb], closing=closing, picks=played, now=NOW + clu.LATE_REREAD_S + 1)
+    assert block(pa)["n"] == 4 and block(pb)["n"] == 3                                     # due again: the correction counts
+    assert st["coverage"]["settlement_read"]["late_games"]["unread"] == 0
