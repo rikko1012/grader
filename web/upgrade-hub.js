@@ -573,9 +573,10 @@ export function mount(C) {
        cells waiting until the next board load; read those sports again while the board or a card shows them, after 5, 10 then 20 s
        (three tries, then the next board load reads them as before: a lasting outage never becomes a 5 s poll from every member).
        A failed read with a copy keeps it (transient-failure rule) and waits for the usual refresh. */
-    const again=miss.filter(s=>!H.mx[s]&&(tries[s]||0)<3);
-    if(again.length){const n=Math.max(...again.map(s=>tries[s]||0));again.forEach(s=>{H.mxAt[s]=0;tries[s]=(tries[s]||0)+1;});
-      clearTimeout(H.mxRetry);H.mxRetry=setTimeout(()=>edgeIfStale(visibleSports().filter(s=>again.includes(s))),5000*2**n);}
+    const again=miss.filter(s=>!H.mx[s]&&(tries[s]||0)<3);     /* tries = timed re-reads since the last good one (a board load's read is not one) */
+    if(again.length){const n=Math.max(...again.map(s=>tries[s]||0));clearTimeout(H.mxRetry);
+      H.mxRetry=setTimeout(()=>{const v=visibleSports().filter(s=>again.includes(s)&&!H.mx[s]);if(!MX||!edgeVisible()||!v.length)return;
+        v.forEach(s=>{tries[s]=(tries[s]||0)+1;});loadMarketEdge(v);},5000*2**n);}
   }
   /* ONE Grader cell: side, chance and the letter (or Lean Over/Under) together. No published side = both chances, no side shown */
   function scoutCell(r) {

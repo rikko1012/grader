@@ -434,8 +434,8 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
 def test_a_failed_market_edge_read_is_read_again_instead_of_waiting_for_the_next_board_load(browser, live):
     """Found settling the 768px pick() timeout (2026-11-30): a market-edge read that failed (a 503 while the server's board rebuilds,
     or the 15 s abort) with no copy yet left the Market edge cells waiting until the next board load. The page now reads it again
-    after 5 s (then 10, 20). Here every NBA read answers 503 until the NBA board shows its waiting cells; then the server is back
-    and the cells fill with no click and no board load."""
+    after 5 s (then 10, 20; three timed re-reads per outage). Here every NBA read answers 503 until the NBA board shows its waiting
+    cells; then the server is back and the cells fill with no click and no board load."""
     c = nxt(browser, live, {"width": 768, "height": 900})
     down, failed, served = [1], [], []
 
@@ -459,7 +459,8 @@ def test_a_failed_market_edge_read_is_read_again_instead_of_waiting_for_the_next
         p.wait_for_function("() => new Promise(r => setTimeout(() => r(true), 1000))")      # the NBA tab's own read has failed too
         assert failed, failed
         down.clear()                                                  # the server's board is back
-        p.wait_for_function("!document.querySelector('#hub-rows .h-medge-wait')", timeout=40000)   # retries after 5, 10, 20 s
+        # the first timed re-read is 5 s after the last failed read (a tab's board-load read does not use up a retry): well inside 12 s
+        p.wait_for_function("!document.querySelector('#hub-rows .h-medge-wait')", timeout=12000)
         assert served and p.locator('#hub-rows tr[data-record] td.h-c-medge .h-medge b').count() >= 1, (failed, served)
         assert not p.errors, p.errors
     finally:
