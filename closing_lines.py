@@ -308,9 +308,14 @@ def is_stale(c):
     return lk is not None and ls is not None and lk - ls > STALE_S
 
 
-def l10_vs_closing(ser, mids, closing_rows, window=10, platform_label=None, notes=None, book=None):
+def l10_vs_closing(ser, mids, closing_rows, window=10, platform_label=None, notes=None, book=None, ineligible=None):
     """The newest `window` results, each against the closing line saved for that match. None when no game has one.
-    notes (default: move_notes_on()): a game whose line was bumped from its opening line carries `move` (move_note)."""
+    notes (default: move_notes_on()): a game whose line was bumped from its opening line carries `move` (move_note).
+    ineligible(hltv key) -> "void" / "rescheduled" or None (r5, owner 2026-11-30: the card tile's rule, cs2_line_usual.
+    settlement_code via workspace_linehist._ineligible_for): such a game is left out of the games, the Over / Under / Push counts
+    and n (the denominator); the window is not refilled from game 11 (workspace_linehist.eligible_l10's window). The closing rows
+    themselves are never touched (read only). With a lookup the answer also says "eligible": True, "excluded" (how many of the
+    last 10 were left out) and "excluded_by" ({code: count}). ineligible None = exactly the answer as before (no new key)."""
     if not ser or not mids or not closing_rows:
         return None
     notes = move_notes_on() if notes is None else notes
@@ -321,10 +326,15 @@ def l10_vs_closing(ser, mids, closing_rows, window=10, platform_label=None, note
             by[k] = c["line"]          # a closing line last seen more than STALE_S before lock is left off, never labelled
             opened[k] = c.get("open_line")
     games, over, under, push = [], 0, 0, 0
+    excluded = {}
     for s, mid in list(zip(ser, mids))[:window]:
         cl = by.get(_hltv_key(mid))
         v = _num(s.get("value"))
         if cl is None or v is None:
+            continue
+        code = ineligible(_hltv_key(mid)) if ineligible else None
+        if code:
+            excluded[code] = excluded.get(code, 0) + 1       # void / rescheduled: out of the numerator and the denominator
             continue
         if v > cl:
             over += 1
@@ -342,8 +352,11 @@ def l10_vs_closing(ser, mids, closing_rows, window=10, platform_label=None, note
         games.append(g)
     if not games:
         return None
-    return {"window": window, "n": len(games), "over": over, "under": under, "push": push, "games": games,
-            "platform_label": platform_label, "source": "Closing line saved at lock"}
+    out = {"window": window, "n": len(games), "over": over, "under": under, "push": push, "games": games,
+           "platform_label": platform_label, "source": "Closing line saved at lock"}
+    if ineligible is not None:
+        out.update(eligible=True, excluded=sum(excluded.values()), excluded_by=excluded)
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ settled rows: the line move
