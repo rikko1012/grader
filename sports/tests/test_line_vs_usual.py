@@ -173,8 +173,8 @@ def test_one_sided_closings_feed_usual_only_for_their_own_category_and_one_game_
     """lc-6 (owner 2026-11-30; replaces the lc-4 assertion that a one-sided closing counted toward a two-sided line's
     usual line): a two-sided current line reads only two-sided prior closings, an Over-only line only Over-only ones; the
     frozen core still counts a one_sided row (passed as its platform's standard family). One game with two two-sided
-    closings counts once. A balanced Underdog row known after UD_LISTING_RULE_FROM with one side offered is two-sided (a
-    suspension: the adapter marks a one-listed line one_sided)."""
+    closings counts once. A balanced Underdog row offering one side (u2: a suspension or a one-listed line, the record
+    cannot tell) is unverified - preserved, in no usual line of either category."""
     lc = lvu.connect()
     rows = [("u0", "nba:espn:a0", -100, 20.5, "balanced", "over,under"), ("u1", "nba:espn:a1", -80, 21.5, "one_sided", "over"),
             ("u2", "nba:espn:a2", -60, 22.5, "balanced", "under"), ("u2b", "nba:espn:a2", -60, 30.5, "one_sided", "over"),
@@ -192,10 +192,10 @@ def test_one_sided_closings_feed_usual_only_for_their_own_category_and_one_game_
     u = line_usual.usual(prior, current_event="nba:espn:tonight", now=NOW)
     assert u["n"] == 3 and lvu.prior_event_count(prior, "nba:espn:tonight", NOW) == 3
     assert 30.5 not in u["lines"] and 21.5 not in u["lines"] and 29.5 not in u["lines"]
-    assert ex == {"category_mismatch": 3}
+    assert 22.5 not in u["lines"] and ex == {"category_mismatch": 3, "unverified_sides": 1}
     ex1 = {}
     one = lvu.prior_rows(lc, KAT, "points", "full_game", "underdog", NOW, flt, ex1, category=lvu.ONE_OVER)
-    assert sorted(p["line"] for p in one) == [21.5, 29.5, 30.5] and ex1 == {"category_mismatch": 4}
+    assert sorted(p["line"] for p in one) == [21.5, 29.5, 30.5] and ex1 == {"category_mismatch": 3, "unverified_sides": 1}
     assert line_usual.usual(one, current_event="nba:espn:tonight", now=NOW)["lines"] == [21.5, 30.5, 29.5]
     assert lvu.prior_rows(lc, KAT, "points", "full_game", "underdog", NOW, flt, category=lvu.ONE_UNDER) == []
     lc.close()

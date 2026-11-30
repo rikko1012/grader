@@ -30,10 +30,12 @@ def test_line_category_from_one_stored_record():
     assert c("underdog", "balanced", None, NOW) == (UV, "sides_not_recorded")       # ... on either platform
     assert c("underdog", "one_sided", "over", NOW) == (O, None)
     assert c("underdog", "one_sided", "", NOW) == (UV, "one_sided_side_not_offered")
-    # before the adapter marked a one-listed Underdog line one_sided, 'balanced' + one side offered is ambiguous
+    # 'balanced' + one side offered: a suspension or a one-listed line stored before the adapter rule - ambiguous WHENEVER
+    # it was stored (the record names no adapter version; the rule's deploy time is not recorded: no time inference)
     assert c("underdog", "balanced", "over", "2026-11-01T00:00:00Z") == (UV, "single_side_listing_unknown")
-    assert c("underdog", "balanced", "over", "2026-11-08T00:00:00Z") == (T2, None)      # listed both: a suspension
-    assert c("underdog", "balanced", "", "2026-11-08T00:00:00Z") == (T2, None)
+    assert c("underdog", "balanced", "over", "2026-11-28T00:00:00Z") == (UV, "single_side_listing_unknown")
+    assert c("underdog", "balanced", "", "2026-11-28T00:00:00Z") == (UV, "no_side_offered")
+    assert c("underdog", "balanced", "over,under", "2026-11-01T00:00:00Z") == (T2, None)
     assert c("prizepicks", "goblin", "over", NOW) == (UV, "not_a_pickem_line")
     q = {"variant": "standard", "sides": [{"side": "over", "offered": True}, {"side": "under", "offered": False}]}
     assert lvu.quote_category("prizepicks", q, NOW) == (O, None)

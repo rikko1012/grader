@@ -172,11 +172,12 @@ Reasons are context: every reason is weight 0 and no forecast revision records a
 9. lc-6 (owner 2026-11-30: "keep legitimate one-sided offers in their own category"; weight 0, display / admin only):
    - line category (line_category): every closing and every current line is two_sided_standard, one_sided_over,
      one_sided_under or unverified_sides, read from ONE stored record - its platform, stored variant, the sides that
-     record offered and when it was known. PrizePicks lists its own sides (no per-side suspension), so its offered sides
-     are its listing (SPORTS_PP_ONESIDED is never read here). Underdog marks a one-listed line one_sided since
-     UD_LISTING_RULE_FROM; an earlier 'balanced' record offering one side cannot be told from a suspension and is
-     unverified unless an earlier revision of the same offer at the same line offered both. A NULL recorded before lc-4
-     is unverified on EVERY platform - never inferred from the filter that admitted it.
+     record offered. PrizePicks lists its own sides (no per-side suspension), so its offered sides are its listing
+     (SPORTS_PP_ONESIDED is never read here). Underdog marks a one-listed line one_sided (adapters.ud_offers, since
+     ab0c8934); a 'balanced' record offering one side cannot be told from a suspension (the record names no adapter
+     version, the rule's deploy time is not recorded) and is unverified unless an earlier revision of the same offer at
+     the same line offered both. A NULL recorded before lc-4 is unverified on EVERY platform - never inferred from the
+     filter that admitted it.
    - side availability backfill (sides_backfill, inside fill, SIDES_SHARE of the pass; compare_done does a game's own
      closings first): each closing whose own columns leave it unverified is read from its OWN stored offer revision
      (records_all by the offer identity + the closing revision; up to EVIDENCE_REVS earlier same-line revisions when that
@@ -254,11 +255,12 @@ CLOSING_VARIANTS = STD_VARIANTS + ("one_sided",)
 TWO_SIDED, ONE_OVER, ONE_UNDER, UNVERIFIED = "two_sided_standard", "one_sided_over", "one_sided_under", "unverified_sides"
 CATEGORIES = (TWO_SIDED, ONE_OVER, ONE_UNDER, UNVERIFIED)
 VERIFIED_CATEGORIES = (TWO_SIDED, ONE_OVER, ONE_UNDER)
-# Underdog stores a line that LISTS one side as variant one_sided only since ab0c8934 (committed 2026-11-06T04:47Z); before
-# it such a line was stored 'balanced' with the unlisted side not offered - the same record as a two-sided line with one
-# side suspended. A 'balanced' revision known from this time on therefore lists both sides; an earlier one with one side
-# offered is unverified unless a revision of the same offer at the same line offered both (conservative: a day of margin).
-UD_LISTING_RULE_FROM = "2026-11-07T00:00:00Z"
+# Underdog stores a line that LISTS one side as variant one_sided only since ab0c8934 (committed 2026-11-06T04:47Z, first
+# on origin/main 2026-11-07T15:41Z); before it such a line was stored 'balanced' with the unlisted side not offered - the
+# same record as a two-sided line with one side suspended. The record carries no adapter version and the deploy time of
+# that rule is not recorded anywhere, so a 'balanced' revision offering one side is unverified WHENEVER it was stored,
+# unless an earlier revision of the same offer at the same line and variant offered both (owner 2026-11-30: never infer
+# side availability from the code that admitted a record).
 UNVERIFIED_REASONS = ("sides_not_recorded", "single_side_listing_unknown", "no_side_offered", "one_sided_side_not_offered",
                       "inconsistent_sides", "revision_not_found", "payload_unreadable", "no_side_information",
                       "not_a_pickem_line")
@@ -790,11 +792,13 @@ def two_sided(d):
 def line_category(platform, variant, offered, known_at=None):
     """lc-6 (owner 2026-11-30): the line category of one standard pick'em line from ONE stored revision (or board quote):
     its platform, stored variant, the sides that revision offered ("over,under" / "over" / "under" / "" / None = not
-    recorded) and when it was known. -> (category, reason): reason None for a verified category, else why its side
-    availability cannot be established from this record (UNVERIFIED_REASONS). Never reads a flag: PrizePicks lists
-    its sides itself (allowed_wager_types; no per-side suspension), so its offered sides ARE its listing whatever
-    SPORTS_PP_ONESIDED says; Underdog marks a one-listed line one_sided (adapters.ud_offers) since UD_LISTING_RULE_FROM.
-    Never used to pick, grade or hide a side - it only decides which prior closings are like for like."""
+    recorded); known_at is accepted for the callers' record shape and never changes the answer (no time-based
+    inference). -> (category, reason): reason None for a verified category, else why its side availability cannot be
+    established from this record (UNVERIFIED_REASONS). Never reads a flag: PrizePicks lists its sides itself
+    (allowed_wager_types; no per-side suspension), so its offered sides ARE its listing whatever SPORTS_PP_ONESIDED
+    says; Underdog marks a one-listed line one_sided (adapters.ud_offers); a 'balanced' Underdog record offering one
+    side is a suspension OR a one-listed line stored before that rule - unverified. Never used to pick, grade or hide
+    a side - it only decides which prior closings are like for like."""
     if offered is None:
         return UNVERIFIED, "sides_not_recorded"
     one = offered if offered in ("over", "under") else None
@@ -811,8 +815,6 @@ def line_category(platform, variant, offered, known_at=None):
     if platform == "underdog" and variant == "balanced":
         if offered == "over,under":
             return TWO_SIDED, None
-        if known_at and str(known_at) >= UD_LISTING_RULE_FROM:
-            return TWO_SIDED, None                      # listed both (the adapter rule): a side was suspended at that read
         return UNVERIFIED, ("single_side_listing_unknown" if one else "no_side_offered")
     return UNVERIFIED, "not_a_pickem_line"
 
