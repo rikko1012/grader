@@ -1672,6 +1672,9 @@ def get_player_maps(h, srv, q, member, scratch, name):
     def compute():
         import hltv_maps
         doc = hltv_maps.card_doc(nick, team, mid)
+        import two_map_history
+        if two_map_history.on():
+            doc["tmh"] = 1                          # tm-1: the card may read /player-series (flag off: no field, no request)
         if doc.get("state") == "unavailable":
             return 503, json.dumps({"error": "hltv_unavailable"}).encode()
         return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
@@ -1681,6 +1684,35 @@ def get_player_maps(h, srv, q, member, scratch, name):
         return h.send(503, {"error": "hltv_unavailable"}, headers={"Retry-After": "5"})
     if st != 200:
         return h.send(st, body, headers={"Retry-After": "5"}) if st == 503 else h.send(st, body)
+    return h.send(st, body)
+
+
+def get_player_series(h, srv, q, member, scratch, name):
+    """tm-1 (owner 2026-11-30): the board row's player's completed HLTV BO3s of the last 12 months with the maps in order and the
+    verified kills / headshots per map (two_map_history.py), for the v3 card's two-map history. One answer per player, not per map
+    pair: the card filters the picked pair and compares today's line itself. Same rules as player-maps: the player is the row's
+    own, one shared single flight per player over the module's own HLTV single flight, a failed read is a 503, never data.
+    Display only: never a grade input."""
+    book, rid = q.get("book"), q.get("id")
+    if (q.get("sport") or "cs2") != "cs2" or book not in BOOKS or not isinstance(rid, str) or not _ID_RE.match(rid):
+        return h.send(404, {"error": "not found"})
+    if snapshot(srv) is None or (book, rid) not in _SNAP["index"]:
+        return h.send(404, {"error": "not found"})
+    x = _SNAP["index"][(book, rid)]
+    nick, team = _nick(x), x.get("team_name") or x.get("team")
+
+    def compute():
+        import two_map_history
+        doc = two_map_history.for_player(nick, team)
+        if doc.get("state") == "unavailable":
+            return 503, json.dumps({"error": "hltv_unavailable"}).encode()
+        return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
+    try:
+        st, body = srv.shared(("ws_pseries", _norm(nick), _norm(team)), compute, ttl=PMAPS_TTL)
+    except Exception:
+        return h.send(503, {"error": "hltv_unavailable"}, headers={"Retry-After": "5"})
+    if st == 503:
+        return h.send(st, body, headers={"Retry-After": "5"})
     return h.send(st, body)
 
 
@@ -2935,6 +2967,8 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         fn = GENIE["GET" if method == "GET" else "POST"]
     if fn is None and method == "GET" and name == "player-maps" and _v3_request(h):
         fn = get_player_maps                         # v3 only: off, "player-maps" is the unknown-route answer
+    if fn is None and method == "GET" and name == "player-series" and _v3_request(h) and os.environ.get("SCOUT_TWO_MAP_HISTORY") == "1":
+        fn = get_player_series                       # tm-1, v3 + flag only: off, "player-series" is the unknown-route answer
     if fn is None and method == "POST" and name in FLAGGED_POST and board_parity.on(FLAGGED_POST[name][0]):
         fn = FLAGGED_POST[name][1]
     if fn is None:

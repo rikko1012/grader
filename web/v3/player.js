@@ -2,7 +2,7 @@
    Scope: the hub player card (#hub-card / #hub-detail, web/upgrade-cards.js output): Lines / Stats / Ask, maps, 2-map combine.
    Runs after shell.js in the same bundle, only on a v3 page (ScoutV3 is defined). Keep everything inside this IIFE: a syntax
    error here would stop the whole bundle (tests/test_ui_v3_gate.py parses every bundle file). Use the page's existing data and
-   controls only (no mock data, no new API).
+   controls only (no mock data; the one added read is tm-1's /api/upgrade/player-series below).
 
    How it works (display only):
    - Data: the line doc the hub itself loaded. The hub's /api/upgrade/line answer is teed (the response is cloned; the hub gets the
@@ -24,7 +24,15 @@
      Kills/map, KPR, HS%, K/D from the totals, deltas vs his all-maps 12-month numbers; "All numbers by map" adds Rating, ADR, KAST,
      rounds and maps won. The combine sums the two maps' totals, then divides (HLTV maths): kills / maps, kills / rounds,
      headshots / kills (maps with a headshot row), kills / deaths, round-weighted rating. Exact on the integers, rounded half-up
-     only for display. Picking maps never changes the pick, the chance, the stake or the strip. */
+     only for display. Picking maps never changes the pick, the chance, the stake or the strip.
+   - Two-map BO3 history (tm-1, owner 2026-11-30; SCOUT_TWO_MAP_HISTORY): under the combine, the last 10 completed HLTV BO3s that
+     contain both picked maps, the stat of those two maps only (never the third map), each map's value, the total and Over / Under /
+     Push at the card's line, then average, median and hit rate (Overs / (Overs + Unders), pushes apart). Data: one more GET per
+     player, /api/upgrade/player-series (two_map_history.py), made only when the player-maps answer carries tmh (the flag is on), kept
+     per player: the card filters the pair and compares the line itself, so a new pick or line needs no request and an older answer can
+     never stand for a newer pick (the block is always drawn from the picks and the record on screen at paint time). A Maps 1-2 line
+     counts only series where the pair was maps 1 and 2; a Map 1 / Maps 1-3 line gets the totals with no Over / Under. tmQualify
+     mirrors two_map_history.qualify. Separate from the hub's L10. Display only: never a grade, chance or stake input. */
 (function () {
   'use strict';
   if (!window.ScoutV3) return;
@@ -196,6 +204,26 @@
       return res.json();
     }).then(function (d) {
       e.doc = d; e.state = d && d.state === 'ok' ? 'ok' : d && d.state === 'none' ? 'none' : 'error'; e.at = Date.now(); schedule();
+    }, function () { e.state = 'error'; e.at = Date.now(); schedule(); });
+    return e;
+  }
+  /* tm-1: the one read of player-series per player (kept by player, so a line change on the same player reads nothing new; a failed
+     read is tried again after 15 s). The answer is the player's whole BO3 list: the picks and the line are applied at paint time. */
+  var TM = {}, TM_ORDER = [];
+  function tmUrl(r) { var u = hmUrl(r); return u ? u.replace('/api/upgrade/player-maps?', '/api/upgrade/player-series?') : null; }
+  var tmKey = function (r) { return ['cs2', (r.player && (r.player.key || r.player.name)) || '', (r.player && r.player.team) || ''].join('|'); };
+  function tmStart(u, key) {
+    var e = TM[key];
+    if (e && !(e.state === 'error' && Date.now() - e.at > 15000)) return e;
+    e = TM[key] = {state: 'loading', at: Date.now(), doc: null, url: u};
+    TM_ORDER.push(key);
+    while (TM_ORDER.length > 40) delete TM[TM_ORDER.shift()];
+    var f = typeof nativeFetch === 'function' ? nativeFetch : window.fetch;
+    e.done = f.call(window, u, {credentials: 'same-origin'}).then(function (res) {
+      if (!res.ok) throw new Error(String(res.status));
+      return res.json();
+    }).then(function (d) {
+      e.doc = d; e.state = d && (d.state === 'ok' || d.state === 'none') ? d.state : 'error'; e.at = Date.now(); schedule();
     }, function () { e.state = 'error'; e.at = Date.now(); schedule(); });
     return e;
   }
@@ -649,6 +677,109 @@
       + bar + row + '<p class="sc-src">' + esc(p.names + ' · ' + p.n + ' maps, HLTV last 12 months · ' + (p.stat === 'hs' ? 'headshots' : 'kills') + ' a map') + '</p>' + clear + '</div>';
   }
 
+  /* ---------------------------------------------------------------- tm-1 two-map BO3 history (HLTV, display only) */
+  /* the HLTV match date as the H2H table prints it (YYYY-MM-DD; a month name such as "May" would read as a hedge word) */
+  function dayText(iso) {
+    var m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(iso || ''));
+    return m ? m[0] : '—';
+  }
+  function scopeOf(r) {
+    var p = String((r.market && r.market.period) || '');
+    var s = {map1: '1', maps12: '12', maps13: '123', '1': '1', '12': '12', '123': '123'}[p];
+    if (s) return s;
+    var k = periodMaps(r.market && r.market.period_label);
+    return k === 1 ? '1' : k === 2 ? '12' : k === 3 ? '123' : null;
+  }
+  var isInt = function (v) { return typeof v === 'number' && isFinite(v) && Math.floor(v) === v; };
+  /* two_map_history.qualify, the same rule: both maps played with a verified value for the exact market (missing is never 0), each
+     series once, newest first, at most 10; a Maps 1-2 line needs the pair as maps 1 and 2; only a Maps 1-2 line is compared */
+  function tmQualify(series, a, b, stat, scope, line, cap) {
+    var field = stat === 'hs' ? 'hs' : 'kills', ln = lineNum(line), comparable = scope === '12' && ln != null, rows = [], seen = {};
+    cap = cap || 10;
+    var list = (series || []).slice().sort(function (x, y) { var dx = String(x.date || ''), dy = String(y.date || ''); return dx < dy ? 1 : dx > dy ? -1 : (y.id || 0) - (x.id || 0); });
+    for (var i = 0; i < list.length && rows.length < cap; i++) {
+      var g = list[i];
+      if (!g || seen[g.id] || a === b) continue;
+      var ma = (g.maps || []).filter(function (m) { return m && m.key === a; })[0], mb = (g.maps || []).filter(function (m) { return m && m.key === b; })[0];
+      if (!ma || !mb || !isInt(ma[field]) || !isInt(mb[field])) continue;
+      if (scope === '12' && !((ma.n === 1 && mb.n === 2) || (ma.n === 2 && mb.n === 1))) continue;
+      seen[g.id] = 1;
+      var total = ma[field] + mb[field];
+      rows.push({id: g.id, date: g.date, opp: g.opp, result: g.result, won: g.won, lost: g.lost, a: ma[field], an: ma.n, b: mb[field], bn: mb.n, total: total,
+        at: comparable ? (total > ln ? 'Over' : total < ln ? 'Under' : 'Push') : null});
+    }
+    var n = rows.length, out = {n: n, rows: rows, comparable: comparable, avg: null, median: null, over: null, under: null, push: null, hit_rate: null};
+    if (n) {
+      var tot = rows.map(function (x) { return x.total; }).sort(function (x, y) { return x - y; }), sum = tot.reduce(function (x, y) { return x + y; }, 0);
+      out.avg = fracText(sum, n, 1).text;
+      out.median = n % 2 ? fracText(tot[(n - 1) / 2], 1, 1).text : fracText(tot[n / 2 - 1] + tot[n / 2], 2, 1).text;
+    }
+    if (comparable) {
+      var o = rows.filter(function (x) { return x.at === 'Over'; }).length, u = rows.filter(function (x) { return x.at === 'Under'; }).length;
+      out.over = o; out.under = u; out.push = n - o - u; out.hit_rate = o + u ? fracText(100 * o, o + u, 1).text : null;
+    }
+    return out;
+  }
+  function tmState(e, title) {
+    var head = '<div class="v3p-maps-head"><h4>' + esc(title) + '</h4></div>';
+    if (!e || e.state === 'loading') return head + '<div class="sc-skel v3p-hm-state" role="status" aria-busy="true" data-v3p-tm="loading"><span class="sc-sr">Loading</span>'
+      + '<div class="sc-skrow"><span class="sc-sk" style="width:70%"></span><span class="sc-sk"></span><span class="sc-sk"></span></div></div>';
+    return head + '<div class="sc-errbox v3p-hm-state" role="alert" data-v3p-tm="error">' + (V.ICON.alert || '') + '<p>HLTV series did not load.</p>'
+      + '<button type="button" class="sc-btn" data-v3p="tm-retry">Try again</button></div>';
+  }
+  var TM_SCOPE = {
+    '12': function (a, b) { return 'Maps 1-2 line: a series counts when ' + a + ' and ' + b + ' were maps 1 and 2 (either order).'; },
+    '1': function () { return 'Map 1 line: a two-map total is not compared with a one-map line, so no Over / Under is shown.'; },
+    '123': function () { return 'Maps 1-3 line: a two-map total is not compared with a three-map line, so no Over / Under is shown.'; }
+  };
+  function tmhHtml(r, doc, k) {
+    if (!r || r.sport !== 'cs2' || !doc) return '';
+    var hm = hltvMaps(r);
+    if (!hm || hm.state !== 'ok' || !hm.doc || hm.doc.tmh !== 1) return '';
+    var pool = mapPool(r, doc);
+    if (pool.state !== 'ok') return '';
+    var sel = (SEL[k] || []).filter(function (x) { return pool.by[x] && pool.by[x].n > 0; });
+    if (sel.length !== 2) return '';
+    var A = pool.by[sel[0]].name, B = pool.by[sel[1]].name, pair = A + ' + ' + B;
+    var u = tmUrl(r), e = u ? tmStart(u, tmKey(r)) : null;
+    if (!e || (e.state !== 'ok' && e.state !== 'none')) return '<div class="sc-surface v3p-tmh-in" data-v3p-tm-pair="' + esc(sel[0] + '+' + sel[1]) + '">' + tmState(e, 'BO3s containing ' + pair) + '</div>';
+    var isHs = isHsProp(r), stat = isHs ? 'hs' : 'kills', word = isHs ? 'Headshots' : 'Kills', scope = scopeOf(r), line = lineNum(r.offer.line);
+    var q = tmQualify(e.state === 'ok' ? e.doc.series : [], sel[0], sel[1], stat, scope, line, 10);
+    var n = q.n;
+    var title = n ? 'Last ' + n + (n === 1 ? ' BO3 containing ' : ' BO3s containing ') + pair : 'BO3s containing ' + pair;
+    var sub = word + (r.market.period_label ? ' · ' + r.market.period_label + ' line ' : ' · line ') + (line != null ? line : '—');
+    var notes = [];
+    if (!n) notes.push('0 qualifying series in the last 12 months.');
+    else if (n < 10) notes.push('Only ' + n + ' qualifying series in the last 12 months.');
+    var sc = TM_SCOPE[scope];
+    notes.push(line == null ? 'No line to compare with.' : sc ? sc(A, B) : 'No line to compare with.');
+    var html = '<div class="v3p-maps-head"><h4 data-v3p-tm-title>' + esc(title) + '</h4><span class="sc-muted">' + esc(sub) + '</span></div>'
+      + notes.map(function (t) { return '<p class="v3p-tmh-note">' + esc(t) + '</p>'; }).join('');
+    if (n) {
+      var cmp = q.comparable;
+      var th = ['Series', A, B, 'Total'].concat(cmp ? ['At ' + line] : []).map(function (h, i) { return '<th scope="col"' + (i ? ' class="sc-num"' : '') + '>' + esc(h) + '</th>'; }).join('');
+      var rows = q.rows.map(function (x) {
+        var res = (x.result === 'W' ? 'W ' : x.result === 'L' ? 'L ' : '') + (isInt(x.won) && isInt(x.lost) ? x.won + '–' + x.lost : '');
+        var cell = function (v, mn) { return '<td class="sc-num">' + esc(v) + '<small>Map ' + esc(mn) + '</small></td>'; };
+        return '<tr data-v3p-tm-row="' + esc(x.id) + '"><td><b>' + esc(x.opp || '—') + '</b><small>' + esc(dayText(x.date) + (res ? ' · ' + res.trim() : '')) + '</small></td>'
+          + cell(x.a, x.an) + cell(x.b, x.bn) + '<td class="sc-num"><b>' + esc(x.total) + '</b></td>'
+          + (cmp ? '<td class="sc-num h-at-' + x.at.toLowerCase() + '">' + x.at + '</td>' : '') + '</tr>';
+      }).join('');
+      html += '<div class="v3p-tablewrap"><table class="v3p-h2htable v3p-tmhtable"><thead><tr>' + th + '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+      var cellS = function (label, v, small) { return '<div><span>' + esc(label) + '</span><b class="sc-num">' + esc(v) + '</b>' + (small ? '<small>' + esc(small) + '</small>' : '') + '</div>'; };
+      var stats = [cellS('Average', q.avg, n + ' series'), cellS('Median', q.median, '')];
+      if (cmp) {
+        stats.push(cellS('Hit rate', q.hit_rate != null ? q.hit_rate + '%' : '—', 'Over ' + q.over + ' of ' + (q.over + q.under)));
+        stats.push(cellS('Pushes', String(q.push), q.push ? 'counted apart' : ''));
+      }
+      html += '<div class="v3p-pooled-stats v3p-tmh-stats" data-v3p-tm-stats data-n="' + stats.length + '">' + stats.join('') + '</div>';
+    }
+    html += '<p class="sc-src">' + esc('HLTV, completed BO3s of the last 12 months, newest first, each series once. ' + word + ' on ' + A + ' and ' + B
+      + ' only, never the third map; a series counts when both maps have verified HLTV ' + word.toLowerCase() + ' (a missing value is never read as 0).' + (q.comparable ? ' Hit rate: Overs out of Overs and Unders.' : '')) + '</p>'
+      + '<p class="sc-src" data-v3p-tm-why>' + esc('Selected-map history against today’s line — not closing-line performance and not a forecast. Informational only — not used in the grade.') + '</p>';
+    return '<div class="sc-surface v3p-tmh-in" aria-live="polite" data-v3p-tm-pair="' + esc(sel[0] + '+' + sel[1]) + '">' + html + '</div>';
+  }
+
   /* ---------------------------------------------------------------- the line panel (approved mocks 05 / 10), added inside the hub's
      own decision strip beside its nodes (nothing of the hub's is moved or removed; the hub rewrites the strip and paint() adds these
      again): the market and the big line figure before the line select, the book's freshness and line type after it, Projection /
@@ -905,7 +1036,7 @@
     var id = box.dataset.id, r = doc ? doc.record : null;
     /* a record missing a part (no event / player / market block) still gets the v3 blocks, with dashes, never a thrown paint */
     if (r && !(r.event && r.player && r.market && r.offer)) r = Object.assign({}, r, {event: r.event || {}, player: r.player || {}, market: r.market || {}, offer: r.offer || {}});
-    if (!r) { drop(box, 'v3p-lead'); drop(box, 'v3p-maps'); drop(box, 'v3p-dock'); return; }
+    if (!r) { drop(box, 'v3p-lead'); drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); drop(box, 'v3p-dock'); return; }
     try { V.setSport(r.sport); } catch (e) { /* accent only */ }
     /* sports with no headshot get the approved initial avatar beside the hub's own name (added beside, nothing replaced) */
     if (!head.querySelector(':scope > .u-face, :scope > .v3p-avatar')) {
@@ -934,7 +1065,9 @@
     if (r.sport === 'cs2') {
       var mh = mapsHtml(r, doc, id);
       if (mh) { anchor = put(box, 'v3p-maps', mh, lead); mountArts(anchor); } else drop(box, 'v3p-maps');
-    } else drop(box, 'v3p-maps');
+      var th = mh ? tmhHtml(r, doc, id) : '';
+      if (th) anchor = put(box, 'v3p-tmh', th, anchor); else drop(box, 'v3p-tmh');
+    } else { drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); }
     try { paintLine(box, r, doc, st); } catch (e) { /* the hub's own strip stays as it is */ }
     if (r.sport === 'cs2') { try { hideBo3(box); } catch (e) { /* the hub's panels stay as they are */ } }
     if (r.sport === 'cs2') { try { h2hCore(box, r, doc); } catch (e) { /* the hub's own H2H section stays as it is */ } }
@@ -996,6 +1129,9 @@
       var cur = current(), rr = cur && cur.doc && cur.doc.record;
       var hu = rr && hmUrl(rr);
       if (hu) { var e = HM[hu]; if (e) e.at = 0; hltvMaps(rr); paint(); }
+    } else if (t.getAttribute('data-v3p') === 'tm-retry') {
+      var cu = current(), rt = cu && cu.doc && cu.doc.record, tu = rt && tmUrl(rt);
+      if (tu) { var te = TM[tmKey(rt)]; if (te) te.at = 0; tmStart(tu, tmKey(rt)); paint(); }
     } else if (t.getAttribute('data-v3p') === 'clear') {
       SEL[id] = []; CHOSEN[id] = true; paint();
     } else if (t.getAttribute('data-v3p') === 'slip') {
@@ -1019,5 +1155,5 @@
   V.player = {fracText: fracText, pooled: function (sel) {
     var cur = current(); if (!cur || !cur.doc) return null;
     var pool = mapPool(cur.doc.record, cur.doc); return pool.state === 'ok' ? pooled(cur.doc.record, pool, sel) : null;
-  }, sumTotals: sumTotals, rates: R, mapKey: mapKey};
+  }, sumTotals: sumTotals, rates: R, mapKey: mapKey, tmQualify: tmQualify};
 })();
