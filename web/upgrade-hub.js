@@ -2115,7 +2115,9 @@ export function mount(C) {
       if(!bookSports.length)return '';
       if(!pairable)return `No line has two books with the same settlement rules pricing Over and Under right now, so no pair can form.`;
       if(!met&&fresh.length)return `A pair needs both prices checked within ${minsUp(lim)} min. On the ${pairable.toLocaleString()} lines where two compatible books price both sides, the freshest pairing was checked ${minsUp(Math.min(...fresh))} min ago${med.length?` (typical ${minsUp(Math.max(...med))} min)`:''}, so none qualifies.`;
-      return `${pairable.toLocaleString()} lines have two compatible books; none returns more than the total staked at current prices.`;
+      /* some lines meet the age rule (the rest are older): say how many, and that none of those returns more than the stake */
+      if(met<pairable)return `${met.toLocaleString()} of the ${pairable.toLocaleString()} lines where two compatible books price both sides have both prices checked within ${minsUp(lim)} min; none of those returns more than the total staked at current prices.`;
+      return `On the ${pairable.toLocaleString()} lines where two compatible books price both sides, none returns more than the total staked at current prices.`;
     };
     if(one&&!all&&!(d.sports[one]?.sections_possible?.ev||d.sports[one]?.sections_possible?.arb))
       body+=`<p class="h-mt-state h-pc-none">No sportsbook offers ${esc(SPORTS[one])} prices right now, so there is nothing to check here. ${esc(SPORTS[one])} lines are on the Board.</p>`;

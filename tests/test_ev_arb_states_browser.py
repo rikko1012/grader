@@ -21,6 +21,13 @@ from tests.test_hub_shell_browser import market_doc, mt_page
 from workspace_price_slips import split_stakes
 
 DESK = {"width": 1280, "height": 900}
+
+
+@pytest.fixture(autouse=True, params=['v3', 'classic'])
+def shell(request, monkeypatch):
+    """Members get the v3 shell (SCOUT_UI_V3 is on by default live; tests pin classic unless a test turns v3 on): both are run."""
+    monkeypatch.setenv('SCOUT_UI_V3', '1' if request.param == 'v3' else '0')
+    return request.param
 SHOTS = Path(os.environ["EV1130_SHOTS"]) if os.environ.get("EV1130_SHOTS") else None
 iso = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
@@ -28,15 +35,26 @@ iso = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime('%Y-%m-%dT%H:%M
 TARGETS = ('#hub-price-draft[open]', '.ev-generated', '.ev-ready', '#hub-market-results .h-pc-section, #hub-market-results .h-pc-none')
 
 
-def shot(p, name, size, theme="dark"):
-    if SHOTS:
-        SHOTS.mkdir(parents=True, exist_ok=True)
-        if size['width'] < 640:                       # the app scrolls inside its own shell on a phone: bring the state into view
-            for sel in TARGETS:
-                if p.locator(sel).count():
-                    p.locator(sel).first.scroll_into_view_if_needed()
-                    break
-        p.screenshot(path=str(SHOTS / f"fixture_{name}_{size['width']}_{theme}.png"), full_page=True)
+def shot(p, name, size, theme=None):
+    """v3 follows the device theme: both are kept. The classic hub has one (dark) theme; the UI_NEXT shell sets its own."""
+    if not SHOTS:
+        return
+    SHOTS.mkdir(parents=True, exist_ok=True)
+    v3 = os.environ.get('SCOUT_UI_V3') == '1'
+    if size['width'] < 640:                       # the app scrolls inside its own shell on a phone: bring the state into view
+        for sel in TARGETS:
+            if p.locator(sel).count():
+                p.locator(sel).first.scroll_into_view_if_needed()
+                break
+    tag = 'v3_' if v3 else ''
+    if theme or not v3:
+        p.screenshot(path=str(SHOTS / f"fixture_{tag}{name}_{size['width']}_{theme or 'dark'}.png"), full_page=True)
+        return
+    for scheme in ('dark', 'light'):
+        p.emulate_media(color_scheme=scheme)
+        p.wait_for_timeout(120)
+        p.screenshot(path=str(SHOTS / f"fixture_{tag}{name}_{size['width']}_{scheme}.png"), full_page=True)
+    p.emulate_media(color_scheme='light')
 
 
 def light(p):
@@ -218,6 +236,27 @@ def test_arbitrage_names_the_age_rule_with_the_real_quote_ages(browser, env, mon
 
 
 @pytest.mark.parametrize('size', [DESK, PHONE])
+def test_arbitrage_when_some_lines_meet_the_age_rule(browser, env, monkeypatch, size):
+    """The live state on 2026-11-30 08:31Z (owner read): NBA 15 of 114 same-rule lines inside 5 min, NFL 0 of 15, no pair."""
+    monkeypatch.setenv('SCOUT_MARKET_TOOLS', '1')
+    doc = _empty_books_doc()
+    doc['sports']['nba']['arb_window'] = {'lines': 114, 'met': 15, 'limit_s': 300, 'freshest_s': 40, 'median_s': 590}
+    doc['sports']['nfl']['arb_window'] = {'lines': 15, 'met': 0, 'limit_s': 300, 'freshest_s': 562, 'median_s': 600}
+    c = context(browser, env, size)
+    try:
+        p = mt_page(c, env, doc, path='/#/arb')
+        p.wait_for_function("document.querySelector('#hub-market-results')?.innerText.includes('No arbitrage right now')")
+        t = p.locator('#hub-market-results').inner_text()
+        assert ('15 of the 129 lines where two compatible books price both sides have both prices checked within 5 min; none of those '
+                'returns more than the total staked at current prices.') in t, t
+        assert 'so none qualifies' not in t
+        shot(p, 'arb-some-lines-meet-age-rule', size)
+        assert not p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize('size', [DESK, PHONE])
 def test_one_sport_unavailable_is_named(browser, env, monkeypatch, size):
     monkeypatch.setenv('SCOUT_MARKET_TOOLS', '1')
     doc = market_doc()
@@ -276,7 +315,9 @@ def test_expired_pair_is_never_listed_and_a_moved_price_names_the_leg(browser, e
 
 
 @pytest.mark.parametrize('size', [DESK, PHONE])
-def test_price_check_light_and_dark_on_the_new_design(browser, env, monkeypatch, size):
+def test_price_check_light_and_dark_on_the_new_design(browser, env, monkeypatch, size, shell):
+    if shell == 'v3':
+        pytest.skip("UI_NEXT is the classic shell's redesign; v3 themes are captured by every other test here")
     monkeypatch.setenv('SCOUT_MARKET_TOOLS', '1')
     monkeypatch.setenv('UI_NEXT', '1')
     doc = _draftable(_thin_pair(market_doc()))
@@ -313,10 +354,11 @@ def _ev_rows(board, state):
                 continue
             k = '|'.join((r['sport'], d['app'], r['offer']['offer_id']))
             ev = state['ev'].get(k, .12)
+            left = state.get('left', {}).get(k, state['left_s'])
             d['rows'].append(dict(key=k, sport='cs2', player=r['player']['name'], team=r['player']['team'], event=r['event']['label'],
                                   stat_label=r['market']['stat_label'], period_label=r['market']['period_label'], start_utc=r['event']['start_utc'],
                                   side=r['scout']['side'], line=r['offer']['line'], basis='market', ev=ev, p_market=.65, books=2, books_label='2 books',
-                                  sources=[dict(kind='sportsbook', age_s=max(0, lim - state['left_s']), label='FanDuel', line=r['offer']['line'], p=.65, weight=1)],
+                                  sources=[dict(kind='sportsbook', age_s=max(0, lim - left), label='FanDuel', line=r['offer']['line'], p=.65, weight=1)],
                                   american=-150, be=.58, p_model=r['scout']['p_side']))
         d['rows_total'] = len(d['rows'])
         return st, json.dumps(d).encode()
@@ -393,12 +435,12 @@ def test_generated_ev_slip_valid_changed_and_expired(browser, env, monkeypatch, 
         shot(p, 'ev-generated-changed', size)
         state['ev'].clear()
         # expired: prices that pass their limit a few seconds after generation -> Copy / Open off, a fresh batch offered
-        state['left_s'] = 8
-        p.locator('[data-ev="refresh"]').click()
-        p.wait_for_function("!document.querySelector('[data-ev=refresh]').disabled", timeout=30000)
+        # (generated with a long window; then a Refresh brings prices that pass their limit within seconds, so no step races a clock)
         p.locator('.ev-bar [data-ev="generate"]').click()
         p.wait_for_function("document.querySelector('.ev-generated-card')?.innerText.includes('current until')", timeout=30000)
-        p.wait_for_function("document.querySelector('.ev-generated-card')?.innerText.includes('Prices too old')", timeout=20000)
+        state['left_s'] = 3
+        p.locator('[data-ev="refresh"]').click()
+        p.wait_for_function("document.querySelector('.ev-generated-card')?.innerText.includes('Prices too old')", timeout=30000)
         card = p.locator('.ev-generated-card').first
         assert card.locator('[data-ev="copy-generated"]').is_disabled()
         assert 'Generate a fresh batch' in p.locator('.ev-generated header').inner_text()
@@ -488,5 +530,35 @@ def test_standard_lines_by_default_and_alternates_on_request(browser, env, monke
         assert p.locator('#hub-market-results .h-pc-ev .h-pc-row:not(.h-pc-head)').count() == 0
         no_h_scroll(p)
         assert not p.errors
+    finally:
+        c.close()
+
+
+
+@pytest.mark.parametrize('size', [DESK, PHONE])
+def test_rows_whose_prices_pass_their_limit_are_hidden_and_counted(browser, env, monkeypatch, size):
+    """S2: a leg whose book price passes its age limit after the board was read is no longer listed (and no '+ Slip' on it); the page
+    says how many are hidden and why. (Replay of the saved 06:56Z board: 10 of 112 priced rows pass their limit within 30 s of
+    as_of, all exchange-priced with the 240 s limit; they would be dropped by the next build too.)"""
+    monkeypatch.setenv('SCOUT_PICKEM_EV', '1')
+    wa_auto.reset()
+    c = context(browser, env, size)
+    records = c.request.get(env.url + '/api/upgrade/board?sport=cs2').json()['records']
+    board = {r['key']: r for r in records}
+    pp = [r for r in board.values() if r['offer']['platform'] == 'prizepicks' and r['scout'].get('side')]
+    short = '|'.join(('cs2', 'prizepicks', pp[0]['offer']['offer_id']))
+    state = {'ev': {}, 'left_s': 600, 'left': {short: 4}}
+    monkeypatch.setattr(we, 'shared', _ev_rows(board, state))
+    none = {'version': 'auto-1', 'as_of': iso(time.time()), 'arb': None, 'ev': {'state': 'ok', 'entries': [], 'books': [], 'priced_legs': 0}}
+    try:
+        p = _ev_page(c, env, none)
+        p.wait_for_timeout(5000)                                                        # the short price passes its limit
+        p.locator('[data-ev="evonly"]').first.click()                                   # any redraw re-applies the limits
+        p.wait_for_function("document.querySelector('#hub-ev-body')?.innerText.includes('passed their age limit')", timeout=30000)
+        t = p.locator('#hub-ev-body').inner_text()
+        assert '1 leg is hidden: its book prices passed their age limit since the last check.' in t, t
+        assert p.locator(f'[data-ev="add"][data-id="{short}"]').count() == 0
+        shot(p, 'ev-row-past-limit-hidden', size)
+        assert not p.errors, p.errors
     finally:
         c.close()
