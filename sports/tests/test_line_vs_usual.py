@@ -412,6 +412,27 @@ def test_teammate_ruled_out_who_played_in_those_games_is_a_reason():
     assert not lvu.HEDGE.search(r["text"])
 
 
+def test_tp1_nfl_teammate_out_counts_only_offensive_skill_positions_and_names_the_position():
+    """tp-1 (live 2026-11-30: a QB rushing line was 'explained' by a ruled-out safety): for NFL props, which are all offense,
+    only a ruled-out QB / RB / FB / WR / TE teammate is a reason; a defensive, special-teams or unknown-position teammate never is."""
+    for pos, want in (("S", False), ("CB", False), ("K", False), (None, False), ("", False), ("WR", True), ("te", True)):
+        p = _pass({BRUNSON: _inj("2026-11-19T16:00:00Z")}, {BRUNSON: DESIG}, FakeGames(played=_mate_played()))
+        p.league, p.position = "nfl", (lambda _pid, pos=pos: pos)
+        p.played_idx = p.gs.played(None, None)
+        rs = [r for r in p.player(KAT, [])[0]["b"]["reasons"] if r["code"] == "teammate_out"]
+        assert bool(rs) is want, pos
+        if want:
+            assert f"({pos.upper()})" in rs[0]["text"]
+
+
+def test_tp1_nba_teammate_out_keeps_any_rotation_player_and_shows_a_known_position():
+    p = _pass({BRUNSON: _inj("2026-11-19T16:00:00Z")}, {BRUNSON: DESIG}, FakeGames(played=_mate_played()))
+    p.position = lambda _pid: "PG"
+    p.played_idx = p.gs.played(None, None)
+    r = p.player(KAT, [])[0]["b"]["reasons"][0]
+    assert r["code"] == "teammate_out" and "Jalen Brunson (PG)" in r["text"]
+
+
 def test_leakage_an_injury_first_seen_after_the_start_or_the_build_is_ignored():
     for seen in (_t(TONIGHT, 1), _t(NOW, 1)):
         p = _pass({BRUNSON: _inj(seen)}, {BRUNSON: DESIG}, FakeGames(played=_mate_played()))

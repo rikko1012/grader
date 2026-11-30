@@ -1273,9 +1273,12 @@ def _line_usual_pass(league, now, events, teams, cur_team, team_players, inj_cur
     def name(pid_):
         p_ = inj_players.get(pid_) or players.get(pid_)
         return p_.name if p_ else pid_
+    def position(pid_):
+        p_ = players.get(pid_) or inj_players.get(pid_)
+        return getattr(p_, "position", None) if p_ else None
     try:
         return line_vs_usual.BoardPass(league, now, events, teams, cur_team, team_players, inj_cur, av_desig, av_lineup,
-                                       name).load(markets_rows, forecasts)
+                                       name, position=position).load(markets_rows, forecasts)
     except Exception as ex:                                     # noqa: BLE001 - never breaks a build
         sys.stderr.write(f"  line_vs_usual: {type(ex).__name__}: {str(ex)[:200]}\n")
         return None

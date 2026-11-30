@@ -220,6 +220,7 @@ REST_DAYS = 2.0
 B2B_RARE, B2B_COMMON = 0.2, 0.5
 TEAM_SHARE = 0.5
 MATE_SHARE, MATE_MIN = 0.5, 2
+NFL_OFFENSE_POS = {"QB", "RB", "FB", "WR", "TE"}   # tp-1: the only NFL teammates whose absence can explain an offensive line
 RETURN_MISSED = 2
 PACE_ABS = {"nba": 6.0, "nfl": 3.0}
 WIN_DIFF = 0.10
@@ -1454,7 +1455,8 @@ class BoardPass:
     """One board build's lu-1 work (snapshots.build). Holds one read-only closings connection and one game-store connection
     for the whole build; per player it returns the player file's `line_vs_usual` list and collects the side rows."""
 
-    def __init__(self, league, now, events, teams, cur_team, team_players, inj_cur, av_desig, av_lineup, names):
+    def __init__(self, league, now, events, teams, cur_team, team_players, inj_cur, av_desig, av_lineup, names, position=None):
+        self.position = position or (lambda _pid: None)   # tp-1: roster position of a player id (None = unknown)
         self.league, self.now = league, now
         self.events, self.teams, self.cur_team, self.team_players = events, teams, cur_team, team_players
         self.inj_cur, self.av_desig, self.av_lineup, self.names = inj_cur, av_desig or {}, av_lineup or {}, names
@@ -1711,10 +1713,14 @@ class BoardPass:
             if not got:
                 continue
             code, seen, listed = got
+            pos = (self.position(mate) or "").strip().upper()
+            if self.league == "nfl" and pos not in NFL_OFFENSE_POS:
+                continue                    # tp-1: a defensive / special-teams / unknown-position teammate never explains an
+                                            # offensive prop's line (NFL props are all offense: pass / rush / receiving)
             fl = [self.played_idx.get((_espn(mate), _espn(e))) for e in evs]
             k_played = sum(1 for x in fl if x == 1)
             if k_played >= max(MATE_MIN, math.ceil(MATE_SHARE * n)):
-                add("teammate_out", f"{self.names(mate)}: {availability.TEXT[code[3:]]}, listed {listed}; played in "
+                add("teammate_out", f"{self.names(mate)}{f' ({pos})' if pos else ''}: {availability.TEXT[code[3:]]}, listed {listed}; played in "
                                     f"{k_played} of the {n} games behind the usual line",
                     "ESPN game-day list" if code == "av_inactive" else "ESPN injury report", seen)
 
