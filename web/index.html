@@ -5218,7 +5218,20 @@ function drawResults() {
  const jumpNames=[['Match players','Matchup'],['Projection comparison','Compare'],['Match simulation','Scenarios'],['Last ','Recent form'],['Head-to-head','Head-to-head'],['Checks','Data checks']];
  function jumps(){pending=false;const bar=q('#scout-jumps');bar.replaceChildren();const headings=[...document.querySelectorAll('#out h2')];jumpNames.forEach(([match,label],i)=>{const h=headings.find(h=>h.textContent.startsWith(match));if(!h)return;h.id='scout-section-'+i;const a=document.createElement('a');a.href='#'+h.id;a.textContent=label;a.addEventListener('click',e=>{e.preventDefault();h.parentElement?.classList.remove('folded');scrollToEl(h);});bar.appendChild(a);});}
  new MutationObserver(()=>{if(!pending){pending=true;requestAnimationFrame(jumps);}}).observe(q('#out'),{childList:true,subtree:true});jumps();
- const top=q('#scout-top');window.addEventListener('scroll',()=>{top.hidden=window.scrollY<600;},{passive:true});top.addEventListener('click',()=>window.scrollTo({top:0,behavior:reduced()?'instant':'smooth'}));
+ // Back to top sits 8 px above whatever fixed layer is drawn over it (the floating Slip tray button on phones and tablets, v3's
+ // bottom section bar at 761-1023 px): under them it took no taps at all (review 2026-11-30). Measured where it is, so no copy of
+ // each bar's own bottom rules per breakpoint; a whole sheet or overlay (half the screen or more) is not stepped over.
+ const top=q('#scout-top');let topRaf=0;
+ function placeTop(){topRaf=0;top.hidden=window.scrollY<600;if(top.hidden)return;top.style.bottom='';
+  for(let k=0;k<3;k++){const b=top.getBoundingClientRect();let edge=Infinity;
+   [[b.left+3,b.top+3],[b.right-3,b.top+3],[b.left+3,b.bottom-3],[b.right-3,b.bottom-3],[(b.left+b.right)/2,(b.top+b.bottom)/2]].forEach(([x,y])=>{
+    for(const e of document.elementsFromPoint(x,y)){if(e===top||top.contains(e))break;let n=e;
+     while(n&&n!==document.body&&getComputedStyle(n).position!=='fixed')n=n.parentElement;
+     if(n&&n!==document.body){const r=n.getBoundingClientRect();if(r.height<innerHeight*.5)edge=Math.min(edge,r.top);}}});
+   if(edge===Infinity)return;top.style.bottom=Math.ceil(innerHeight-edge+8)+'px';}}
+ const queueTop=()=>{if(!topRaf)topRaf=requestAnimationFrame(placeTop);};
+ window.addEventListener('scroll',queueTop,{passive:true});window.addEventListener('resize',queueTop,{passive:true});
+ top.addEventListener('click',()=>window.scrollTo({top:0,behavior:reduced()?'instant':'smooth'}));
 })();
 </script>
 </body>

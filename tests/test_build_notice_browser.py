@@ -415,6 +415,31 @@ def test_phone_taller_notice_clears_the_slip_tray_and_back_to_top(browser, env, 
         c.close()
 
 
+# Review 2026-11-30 (also on main before this branch): on phones and tablets the floating Slip tray button (z-index 96) sat over the
+# classic page's Back to top (z-index 35) and took every tap on it. Back to top now sits above the tray wherever the tray floats.
+@pytest.mark.parametrize("v3", ["1", "0"])
+@pytest.mark.parametrize("w,h", [(320, 640), (390, 844), (700, 900), (900, 900), (1440, 900)])
+def test_back_to_top_can_be_tapped_with_the_slip_tray_showing(browser, env, monkeypatch, v3, w, h):
+    monkeypatch.setenv("SCOUT_UI_V3", v3)
+    c = context(browser, env, {"width": w, "height": h})
+    try:
+        p = open_page(c, env, "/?view=classic#board")
+        p.wait_for_selector("#boardout .brow2.crow", timeout=30000)
+        p.wait_for_timeout(600)
+        assert p.evaluate("!document.querySelector('#u-tray-btn').hidden")
+        p.evaluate("window.scrollTo(0, document.scrollingElement.scrollHeight)")
+        p.wait_for_function("!document.querySelector('#scout-top').hidden")
+        p.wait_for_timeout(200)
+        assert p.evaluate("""() => { const a = document.querySelector('#u-tray-btn').getBoundingClientRect(),
+          b = document.querySelector('#scout-top').getBoundingClientRect();
+          return !(a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top); }""")
+        p.locator("#scout-top").click(timeout=5000)                    # fails by itself if anything takes the tap
+        p.wait_for_function("window.scrollY === 0", timeout=5000)
+        assert not p.errors
+    finally:
+        c.close()
+
+
 def probe_says(p, build):
     """Only the notice script's one check (/scout-ui.css) answers as the next build: every other read stays on the page's build, so
     the notice can only come from the failed-module path."""
