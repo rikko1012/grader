@@ -14,6 +14,7 @@ each record as bytes: at most MAX_RECORDS records per league are held."""
 import board_parity
 import card_grade_inputs
 import line_usual
+import units_all
 import gzip
 import hashlib
 import workspace_h2h
@@ -63,6 +64,9 @@ def one_sided_label(q):
 def full_game_key(k):
     return ((k or "").rsplit("|", 1)[-1] or "full_game") == "full_game"
 HOLD_LABEL = "Research estimate"
+# ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): a lettered line, and a side with no letter yet, carries the grade's stake. Display
+# only: the sports forecast's own stake (in its content hash) stays 0 and Auto-build keeps gating on the letter.
+UA_REASON = "Stake from the grade: " + units_all.SPORTS_TABLE_TEXT + "."
 HOLD_DETAIL = "{LG} grades are switched off."     # only under the owner's kill switch SPORTS_CONTAIN_<LG>=1 (ct-1b)
 SERVICE_USER = "workspace-reader"       # the hook's member for reads no one member owns: shared boards, settled results
 BOARD_TTL, CHECK_TTL, PLAYER_TTL, RESULTS_TTL = 20, 5, 120, 300
@@ -581,6 +585,13 @@ def record_of(lg, doc, m, q, view):
                        **(_board_columns(v, line, opp) if workspace_h2h.board_enabled() else {})},
            "market_chance": {"p_over": mkc["po"], "p_under": mkc["pu"], "sources": mkc.get("n")} if mkc else None,
            "state": {"kind": "ok", "reason": None}}
+    if units_all.enabled() and lean and (grade or short == "No grade yet") and not one:
+        # ua-1: the letter's stake (A 1U, B 0.5U, C 0.5U, Lean 0.5U); a side with no published letter yet reads as a Lean
+        s_ = rec["scout"]
+        s_.update(units=units_all.shown(0, grade or "Lean", units_all.SPORTS), units_model=0)
+        if grade:
+            s_["stake_reason"] = UA_REASON
+            s_["validation"] = dict(s_["validation"], detail="Grader grade. " + UA_REASON)
     if signal.get("bp") and grade in ("A", "B", "C"):
         # bp-1 (NBA_BEST_PROP, display only): Sports marked this quote the player's featured best prop. The key is absent
         # otherwise, so with the flag off the record is main's exactly.
@@ -725,6 +736,7 @@ def _prune_moves(lg, now):
 def _build(srv, lg):
     s = _SNAP[lg]
     aging = any(f["state"] == "ok" for f in s["feeds"].values()) and all(f["state"] != "ok" for f in _feeds(s["as_of"], list(s["feeds"])).values())
+    aging = aging or (s["body"] is not None and s.get("ua") != units_all.key())     # ua-1 toggled: every part read again
     head, tag = call(srv, "/api/sports/board", {"league": lg, "part": "primary"}, etag=None if aging else s["etags"].get("primary"))    # an unchanged file that aged out is rebuilt to say so
     if head is _NOT_MODIFIED and s["body"] is not None:
         v_doc, v_tag = _part(srv, lg, "view", s["etags"].get("view"))
@@ -784,6 +796,7 @@ def _build(srv, lg):
     if s["body"] == body:
         body = s["body"]
     _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
+                     ua=units_all.key(),
                      etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts,
                      parts={k: _pack(s, k, d, at) for k, d, at in (("view", v_doc, v_at), ("more", more, m_at)) if d is not None})
     return 200, body
@@ -792,7 +805,7 @@ def _build(srv, lg):
 def snapshot(srv, lg):
     """The shared snapshot of one league, or None when no board has ever been read. A failed read keeps the last good copy."""
     try:
-        srv.shared(("ws_sports", lg), lambda: _build(srv, lg), ttl=BOARD_TTL)
+        srv.shared(("ws_sports", lg, units_all.key()), lambda: _build(srv, lg), ttl=BOARD_TTL)
     except Exception:
         pass
     return _SNAP[lg] if _SNAP[lg]["body"] is not None else None
@@ -888,8 +901,16 @@ def payload(x, leg, res, e):
     return {"player": rec["player"]["name"], "team": rec["player"]["team"], "opponent": rec["player"]["opponent"], "matchup": rec["event"]["label"], "competition": rec["event"]["competition"],
             "stat_label": rec["market"]["stat_label"], "period_label": rec["market"]["period_label"], "platform_label": rec["offer"]["platform_label"], "scout_side": x["lean"], "on_side": leg["side"] == x["lean"],
             "displayed_p": p_shown, "grade": grade, "units": 0 if grade else None, "stake_reason": "Stakes remain 0." if grade else None,
+            **_ua_receipt(rec["scout"], leg["side"] == x["lean"]),
             "research": True, "hold": (rec["scout"].get("hold") or {}).get("label"), "projection": x["mu"], "forecast_p": p_shown,
             "forecast_at": x["at"], "forecast_grade": grade, "forecast_units": 0 if grade else None, "l10": rec["history"]["l10"], "feed_at": rec["offer"]["seen_at"], "rules_version": e.get("rules_version"), "entry_type": e.get("entry_type")}
+
+
+def _ua_receipt(sc, on):
+    """ua-1: a new receipt keeps the stake the member saw on Grader's side (the forecast's own stake stays 0)."""
+    if not on or "units_model" not in (sc or {}):
+        return {}
+    return {"units": sc.get("units"), "units_model": sc["units_model"], "stake_reason": sc.get("stake_reason")}
 
 
 def receipt_fields(x, leg, lg, res, e):
