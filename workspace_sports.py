@@ -79,7 +79,8 @@ RESP_MAX = 16 * 1024 * 1024
 MAX_RECORDS = 7000                      # boardfix-1130: was 6000 (a 6,524-quote slate lost 129 pick'em lines); measured on that slate's
                                         # parts: snapshot held 41.7 MB vs 43.4 MB before (book rows now shared per market line), build
                                         # peak 96.7 vs 95.6 MB, body 10.8 MB / 533 KB gzip vs 10.1 MB / 503 KB
-PICKEM_MAX = 12000                      # PrizePicks / Underdog rows are never capped below this (a slate lists ~1,100; a bound, not a setting)
+PICKEM_MAX = MAX_RECORDS                 # PrizePicks / Underdog rows: all of them up to this (a slate lists ~1,100), so a board never holds
+                                        # more than MAX_RECORDS rows; past it (never seen) the latest starts leave, counted
 STALE_S = 30 * 60                       # the board's own build older than this: lines are shown with their time, nothing is tracked
 CHECK_SLOTS, PLAYER_SLOTS = 6, 3
 SETTLE_LEGS = 8                         # sports/slips/validate MAX_LEGS: one settle read per this many legs
@@ -780,7 +781,8 @@ def _select(cands):
     when every candidate fits under MAX_RECORDS, so a board under the cap is built exactly as before.
 
     Over the cap the choice never depends on feed order:
-      - every PrizePicks / Underdog line is kept (bounded only by PICKEM_MAX, far above any slate: then the latest starts leave);
+      - every PrizePicks / Underdog line is kept (bounded only by PICKEM_MAX = MAX_RECORDS, ~6x any slate: then the latest
+        starts leave, counted);
       - the sportsbook / exchange rows fill what is left of MAX_RECORDS, most useful first: a game not yet started; the book's
         line at a PrizePicks / Underdog line of the same player and stat; then each book's nearest line to that line (or, for a
         prop no pick'em app lists, to the books' main lines), one per book and prop before any second one; then further rungs
