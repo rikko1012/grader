@@ -50,8 +50,8 @@ def test_provenance_changes_no_chance_side_rank_or_payout(env, monkeypatch):
                 l.pop(k)
         return out
     monkeypatch.setattr(workspace_api, "_wire_slip", old_wire)
-    workspace_api.reset()
-    st2, doc2 = gen(env, slips=4)
+    st2, doc2 = gen(env, slips=4, exclude="no-such-line")        # another shared-build key: this build runs the patched wire
+    assert all("start" not in l for s in doc2["slips"] for l in s["legs"])
     without = [[{k: l[k] for k in keep} for l in s["legs"]] + [s.get("all_hit"), s.get("payout"), s["why"]] for s in doc2["slips"]]
     assert st == st2 == 200 and with_new == without
 
