@@ -324,3 +324,38 @@ def test_fewer_than_two_maps_shows_nothing_and_flag_off_makes_no_request(browser
         assert "BO3s containing" not in p.locator("#hub-detail").inner_text()
     finally:
         c.close()
+
+
+def test_page_rule_equals_the_server_rule_on_real_and_edge_series(browser, on):
+    """ScoutV3.player.tmQualify (what the page draws) == two_map_history.qualify, on the real HLTV extract (player 284) plus edge
+    series (no headshot row, 0 headshots with 12+ kills, a real 0, missing kills, a whole-line push), every pair of its maps, both
+    stats, all three scopes, .5 and whole lines"""
+    import itertools
+    import json as _json
+    from tests.test_two_map_history import REAL, bo3
+    env = on
+    real = T.build([tuple(r) for r in REAL["rows"]], date.fromisoformat(REAL["today"]), REAL["hltv_id"])["series"]
+    edge = T.series_of(bo3(1, 1, [("Mirage", 20, None), ("Nuke", 18, 8)]) + bo3(2, 2, [("Mirage", 14, 0), ("Nuke", 18, 8), ("Dust 2", 9, 3)])
+                       + bo3(3, 3, [("Nuke", 9, 0), ("Mirage", 18, 7)]) + bo3(4, 4, [("Mirage", None, None), ("Nuke", 18, 8)])
+                       + bo3(5, 5, [("Mirage", 17, 6), ("Inferno", 9, 2), ("Nuke", 16, 7)]) + bo3(6, 6, [("Nuke", 16, 6), ("Mirage", 17, 7)]))[0]
+    series = real + edge + edge                                     # the edge series twice: counted once
+    keys = sorted({m["key"] for s in series for m in s["maps"]})
+    cases = [(a, b, st, sc, ln) for a, b in itertools.permutations(keys, 2) for st in ("kills", "hs") for sc in ("1", "12", "123")
+             for ln in ((33.5, 33, 12.5, 13) if sc == "12" else (33.5,))]
+    c, p = page(browser, env, DESK, "dark")
+    try:
+        open_card(p, "cs2", "vargo")
+        p.wait_for_function("window.ScoutV3 && ScoutV3.player && ScoutV3.player.tmQualify")
+        got = p.evaluate("""([series, cases]) => cases.map(([a, b, st, sc, ln]) => ScoutV3.player.tmQualify(series, a, b, st, sc, ln, 10))""",
+                         [series, cases])
+        assert len(got) == len(cases) > 500
+        n_push = n_hs = n_sc = 0
+        for case, g in zip(cases, got):
+            w = T.qualify(series, *case)
+            assert _json.loads(_json.dumps(w)) == g, (case, w, g)
+            n_push += bool(w["push"])
+            n_hs += case[2] == "hs" and w["n"] > 0
+            n_sc += case[3] != "12" and w["n"] > 0
+        assert n_push and n_hs and n_sc
+    finally:
+        c.close()

@@ -22,6 +22,8 @@ import hltv
 import hltv_maps
 import two_map_history as T
 
+import hltv_store as _hs
+_STORE_SAVE, _STORE_LOAD = _hs.save, _hs.load                       # the real ones (the autouse fixture stubs them)
 TODAY = date(2026, 11, 30)
 REAL = json.loads((Path(__file__).parent / "fixtures" / "tmh_hltv_rows_284.json").read_text())
 
@@ -388,6 +390,27 @@ def test_all_read_slots_busy_is_unavailable_not_none(monkeypatch):
         for h in held:
             if h:
                 hltv_maps.SLOTS.release()
+
+
+def test_the_last_good_answer_survives_a_restart_on_the_data_disk(monkeypatch, tmp_path):
+    """the real hltv_store save / load (not the stubs), in a temp data dir: a good answer is saved; after a restart (empty
+    memory) a failed read serves it, never 'unavailable' and never 'none'"""
+    import hltv_store
+    monkeypatch.setattr(hltv_store, "save", _STORE_SAVE)
+    monkeypatch.setattr(hltv_store, "load", _STORE_LOAD)
+    monkeypatch.setattr(hltv_store, "DB_PATH", tmp_path / ".cache" / "hltv_store.db")
+    monkeypatch.setattr(hltv_store, "_local", threading.local())
+    monkeypatch.setattr(hltv_store, "_LAST", {})
+    good = T.for_player("JACKZ", "OG", _loader, date(2026, 11, 5))
+    assert good["state"] == "ok" and (tmp_path / ".cache" / "hltv_store.db").exists()
+    monkeypatch.setattr(hltv, "_CACHE", {})                        # a restart: nothing in memory
+    monkeypatch.setattr(hltv, "_META", {})
+
+    def down(*a):
+        raise TimeoutError("connection timed out")
+    again = T.for_player("JACKZ", "OG", down)
+    assert again == good
+    hltv_store._local.con.close()
 
 
 def test_never_a_grade_input():

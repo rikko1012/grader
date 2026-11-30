@@ -16,7 +16,8 @@ import hltv
 import hltv_maps
 import two_map_history as T
 from tests import hltv_maps_fixture as HF
-from tests.test_two_map_history import REAL, _loader
+from tests.test_two_map_history import REAL
+from tests.test_ui_v3_two_map_history_browser import loader as _loader   # rows dated relative to today (never ages out)
 from tests.test_v3_player_maps import _get, _cs2_row
 from tests.test_upgrade_browser import env  # noqa: F401
 
