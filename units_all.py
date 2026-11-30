@@ -125,18 +125,22 @@ def _cs2_open(x):
     return x.get("state") != "UNAVAILABLE"
 
 
+CAP_UNKNOWN = "unknown"     # a board row saved before ua-1 (no ua_cap yet): its flag caps are not known until its next regrade
+
+
 def cs2_apply(x, cap=None):
     """In place: units_model = the model's stake, units = the shown stake (see shown). A row the same-match cap pushed to 0
-    (cap_n + units_full) gets FLOOR; a held letter (lc-1) reads Lean and gets FLOOR. Returns x."""
+    (cap_n + units_full) gets FLOOR; a held letter (lc-1) reads Lean and gets FLOOR; cap CAP_UNKNOWN (a board row graded before
+    ua-1) gets FLOOR until its regrade - never more than the card, which reads the live flags. Returns x."""
     if "units_model" in x:
         return x                                   # already applied (an outage card copying a board row)
     m = float(x.get("units") or 0.0)
     x["units_model"] = x.get("units") if x.get("units") is not None else 0.0
     if m > 0:
         return x
-    cap_dropped = bool(x.get("cap_n") and x.get("units_full"))
+    cap_dropped = bool(x.get("cap_n") and x.get("units_full")) or cap == CAP_UNKNOWN
     letter = None if x.get("letter_held") else x.get("model_grade")
-    x["units"] = shown(0.0, letter, ESPORTS, cap, floor_only=cap_dropped)
+    x["units"] = shown(0.0, letter, ESPORTS, None if cap == CAP_UNKNOWN else cap, floor_only=cap_dropped)
     if "reason" in x:
         x["reason"] = reason_text(x.get("reason"))
     return x

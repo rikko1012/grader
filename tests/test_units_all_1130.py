@@ -210,6 +210,20 @@ def test_cs2_card_lean_and_gated_letter(card, site):
     assert v["units"] == 0.0 and "units_model" not in v and "0 units: only 3 recent Maps 1-2" in v["reason"]
 
 
+def test_a_row_saved_before_ua1_never_shows_more_than_the_floor_until_regraded(site):
+    """Fixer (review 2026-11-30): BOARD rows restored from .cache/board.json after the deploy have no ua_cap (the cap of their
+    grade flags) until their next regrade. A gated letter the model holds at 0 then shows the floor (0.5U), never its uncapped
+    table stake (the card reads the live flags and may cap at 1.5U - the board must never show more than that)."""
+    site.delenv("SCOUT_UNITS_ALL", raising=False)
+    F.board_case(site.setattr)
+    for rid in ("ud:gatecap", "ud:gate", "ud:lean", "ud:staked"):
+        server.BOARD[rid].pop("ua_cap", None)
+    rows = {r["id"]: r for r in server.board_payload("underdog")["rows"]}
+    assert (rows["ud:gatecap"]["units"], rows["ud:gatecap"]["units_model"]) == (0.5, 0.0)
+    assert (rows["ud:gate"]["units"], rows["ud:lean"]["units"], rows["ud:staked"]["units"]) == (0.5, 0.5, 1.0)
+    assert all("_ua_cap" not in r for r in rows.values())
+
+
 def test_board_and_card_agree_on_a_gated_letter(site):
     """The board saves the grade's smallest flag cap (ua_cap) when it grades; the card reads the same flags: one stake per line."""
     g = {"flags": ["Gate D: only 3 Maps 1-2 - variance flag, capped 1.5U"], "grade_less": "A", "zero_reason": "only 3 recent Maps 1-2"}

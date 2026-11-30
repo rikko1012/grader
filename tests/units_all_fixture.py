@@ -25,8 +25,7 @@ def _graded(nick, team, opp, line, side, p, units, model_grade, grade=None, reas
          "reason": reason, "nick": nick, "team_name": team, "opp_name": opp, "dstat": ["ok", ""], "line_type": "standard",
          "match_slug": "alpha-vs-bravo-02-01-2099", "book": "underdog", "model_grade": model_grade, "stake_reason": stake_reason,
          "available": True, "display_version": "gd-1", "graded_sides": {"under": True, "over": True}}
-    if ua_cap is not None:
-        g["ua_cap"] = ua_cap                    # what the board grading loop saves on a ua-1 commit (ignored before it)
+    g["ua_cap"] = ua_cap                        # what the board grading loop saves on a ua-1 commit, None = no cap (ignored before it)
     g.update(kw)
     return g
 

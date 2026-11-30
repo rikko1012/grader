@@ -1497,7 +1497,8 @@ def board_payload(book="underdog"):
                                                      "match_start")}))
         rows[-1]["scope"] = r.get("scope") or "12"
         if units_all.enabled():
-            rows[-1]["_ua_cap"] = g.get("ua_cap")     # ua-1 (popped by units_all.cs2_rows below)
+            # ua-1 (popped by units_all.cs2_rows below); a row saved before ua-1 has no ua_cap yet: the floor until its regrade
+            rows[-1]["_ua_cap"] = g["ua_cap"] if "ua_cap" in g else units_all.CAP_UNKNOWN
         rows[-1]["lock_at"] = lock_iso(rows[-1])      # one lock time for board, card, slip, Studio and the server recheck
         x = rows[-1]
         if x.get("model_grade") is None and x.get("side"):     # a row graded before display gd-1 (until its next regrade)
