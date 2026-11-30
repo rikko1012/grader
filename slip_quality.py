@@ -341,8 +341,10 @@ def make_leg(rec, table):
             "awper_hs": rec["sport"] == "cs2" and m["stat"] == "hs" and bool(rec["player"].get("awper"))}
 
 
-def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=()):
-    """(legs ranked best first, {reason: count}). feeds: {sport: {platform: {"state"}}} or None to skip the feed check."""
+def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(), by_book=None):
+    """(legs ranked best first, {reason: count}). feeds: {sport: {platform: {"state"}}} or None to skip the feed check.
+    by_book: an optional dict that also receives the counts per platform ({book: {reason: count}}), so Auto-build can say why legs of
+    the member's own platform were left out (2026-11-30, display only: the legs and the totals are the same with or without it)."""
     now = now or datetime.now(timezone.utc)
     skip = set(exclude or ())
     legs, why = [], {}
@@ -359,6 +361,9 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
                 legs.append(leg)
         if r is not None:
             why[r] = why.get(r, 0) + 1
+            if by_book is not None:
+                b = by_book.setdefault(str(((rec.get("offer") if isinstance(rec, dict) else None) or {}).get("platform")), {})
+                b[r] = b.get(r, 0) + 1
     legs.sort(key=lambda l: (-l["rank_p"], -l["p"], l["key"]))
     seen = {}
     for l in legs:                                          # rank on its own platform: the slip a member builds is one platform
@@ -780,7 +785,7 @@ def build(legs, opts):
 
 
 FILTER_WORDS = {"side": {"over": "with Overs only", "under": "with Unders only"}, "awp_hs": "without AWPer headshot lines",
-                "excluded": "after the lines this batch left out"}
+                "excluded": "after the lines this batch left out", "market": "in the chosen markets"}
 
 
 def shortage_text_on():
@@ -804,7 +809,7 @@ def _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, 
     rule = {"no_goblins": " without goblins", "standard": " without goblins or demons"}.get(lines, "") if dropped else ""
     if new:                                     # the member's own filters that removed a leg of this platform, named too
         f = opts.get("filtered") or {}
-        words = [FILTER_WORDS["side"].get(opts.get("side")) if f.get("side") else None,
+        words = [FILTER_WORDS["side"].get(opts.get("side")) if f.get("side") else None, FILTER_WORDS["market"] if f.get("market") else None,
                  FILTER_WORDS["awp_hs"] if f.get("awp_hs") else None, FILTER_WORDS["excluded"] if f.get("excluded") else None]
         rule += "".join(" " + w for w in words if w)
     if len(cands) < size:
