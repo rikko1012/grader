@@ -37,7 +37,7 @@
   var NAMES = {cs2: 'CS2', lol: 'LoL', nba: 'NBA', nfl: 'NFL', soccer: 'Soccer', tennis: 'Tennis'};
   var PLAT = {polymarket: 'Polymarket', kalshi: 'Kalshi'};
   /* Loading (2026-11-30, finding B): every feed loads on its own - one hung or failed sport never holds the others. Each request
-     has a deadline (DEADLINE_MS, aborted), at most two retries with backoff and jitter (a timeout is retried once; 401 / 404 never),
+     has a deadline (DEADLINE_MS, aborted) and at most one retry after a short wait with jitter (401 / 404 never retried),
      and always settles, so the loading state always clears. Refresh restarts a feed still waiting. A 401 shows the sign-in once
      and stops the minute re-read until the next successful answer. A failed refresh keeps the last good prices with their real
      age; each quote still leaves at its own freshness limit (EX_MAX_AGE_S = moneyline.STALE_AFTER for the exchanges, LIMIT_S for
@@ -110,17 +110,11 @@
   }
 
   /* -- markup */
-  /* table heads: a long name is cut to one word - its last, or its first when two heads would read the same ("United") - with the
-     full name in the title and for screen readers; the role (Home / Away) under it when the feed names it */
-  function heads(teams) {
-    var cut = function (s, first) { s = String(s || ''); var w = s.split(/\s+/); return s.length > 12 && w.length > 1 ? (first ? w[0] : w[w.length - 1]) : s; };
-    var distinct = function (c) { return c.every(function (x, j) { return c.indexOf(x) === j; }); };
-    var last = teams.map(function (t) { return cut(t, false); }), first = teams.map(function (t) { return cut(t, true); });
-    return distinct(last) ? last : distinct(first) ? first : teams.map(String);
-  }
-  function head(full, short, role) {
-    var s = String(full || ''), name = short !== s ? '<abbr title="' + esc(s) + '">' + esc(short) + '</abbr><span class="sc-sr"> (' + esc(s) + ')</span>' : esc(s);
-    return '<th scope="col">' + name + (role ? '<small>' + esc(role) + '</small>' : '') + '</th>';
+  /* table heads: the full name, wrapped (never cut to one word: 'NorthEast United FC' read 'FC'), the full name
+     also in the title; the role (Home / Away) under it when the feed names it */
+  function head(full, role) {
+    var s = String(full || '');
+    return '<th scope="col" title="' + esc(s) + '"><span class="v3x-nm" lang="en">' + esc(s) + '</span>' + (role ? '<small>' + esc(role) + '</small>' : '') + '</th>';
   }
   function roles(g, teams) {
     return teams.map(function (t, i) {
@@ -129,10 +123,10 @@
     });
   }
   function table(teams, rows, rl) {
-    var short = heads(teams), r = rl || [];
+    var r = rl || [];
     return '<div class="v3x-mlt-wrap"><table class="v3x-mlt v3x-mlt--' + teams.length + '" aria-label="Moneyline prices"><colgroup><col class="c-src">' +
       teams.map(function () { return '<col class="c-px">'; }).join('') + '</colgroup><thead><tr><th scope="col">Source</th>' +
-      teams.map(function (t, i) { return head(t, short[i], r[i]); }).join('') + '</tr></thead><tbody>' +
+      teams.map(function (t, i) { return head(t, r[i]); }).join('') + '</tr></thead><tbody>' +
       rows.map(function (q) {
         return '<tr><th scope="row">' + esc(q.source) + '<small>' + esc(q.type) + (q.age ? ' · ' + esc(q.age) : '') + '</small></th>' +
           q.values.map(function (v) { return '<td>' + (v == null ? '<span aria-label="Price unavailable">' + DASH + '</span>' : esc(v)) + '</td>'; }).join('') + '</tr>';
@@ -265,6 +259,11 @@
   function keptNote(name, readAt, now) {
     return '<p class="v3x-kept" role="note">' + esc(name) + ' could not refresh ' + EN + ' showing the prices read ' + esc(ago(readAt, now) || 'earlier') + '.</p>';
   }
+  /* a failed refresh whose kept prices have all passed their limit: nothing is shown as a price */
+  function expiredOutage(readAt, now) {
+    var a = ago(readAt, now);
+    return 'Prices could not be refreshed, and the last prices' + (a ? ' (read ' + a + ')' : '') + ' have expired. The page tries again every minute.';
+  }
   var SOCCER_NOTE = 'Match result over 90 minutes plus stoppage time: home win, draw or away win. Extra time and penalties are not included.';
   /* -> {html, n (current games shown, before "Show more"), all (current games, no search)} */
   function leagueSection(league, term) {
@@ -283,7 +282,7 @@
     var hay = function (g) { return [g.label, g.competition].concat(g.teams || [], (g.quotes || []).map(function (x) { return x.source; })); };
     var shown = games.filter(function (g) { return !term || hay(g).some(function (s) { return s && fold(s).indexOf(term) >= 0; }); });
     var shownCur = shown.filter(current).length;
-    var empty = !doc ? 'Loading prices…' : doc.error && !doc.games ? OUTAGE
+    var empty = !doc ? 'Loading prices…' : doc.error && !doc.games ? OUTAGE : doc.error && !games.length ? expiredOutage(doc.observed_at, now)
       : doc.pending ? 'Waiting for the first prices.' : term && games.length ? 'No matching games.'
       : upcoming.length && !games.length ? 'The last prices have expired. Waiting for fresh quotes.' : 'No current pre-game prices.';
     var cap = ST.sport === 'all' && !ST.more[league] ? 3 : Infinity;
@@ -303,8 +302,11 @@
         pickHead(g.pick, !c) + '</div>' + table(teams, rows, roles(g, teams)) + pickWhy(g.pick) + '</article>';
     }).join('');
     var more = shown.length > cap ? '<button type="button" class="sc-btn v3x-more" data-v3x-more="' + league + '">Show ' + (shown.length - cap) + ' more ' + (shown.length - cap === 1 ? 'game' : 'games') + '</button>' : '';
-    var kept = doc && doc.error && doc.games ? keptNote(NAMES[league], doc.observed_at, now) : '';
-    var small = (exchange ? 'Series winner' : league === 'soccer' ? 'Match result' : league === 'tennis' ? 'Match winner' : 'Full game') + (shown.length ? ' · ' + shown.length : '');
+    var kept = doc && doc.error && doc.games && cards ? keptNote(NAMES[league], doc.observed_at, now) : '';
+    /* the header counts what the count line counts (current games); older odds, when asked for, are counted apart */
+    var nOld = shown.length - shownCur;
+    var small = (exchange ? 'Series winner' : league === 'soccer' ? 'Match result' : league === 'tennis' ? 'Match winner' : 'Full game') +
+      (shownCur ? ' · ' + shownCur : '') + (nOld ? ' · ' + nOld + ' older' : '');
     return {n: shownCur, all: nCur, html: division(NAMES[league], small, kept + (cards ? cards + more : emptyP(empty)),
       league === 'soccer' && cards ? '<p class="v3x-sub">' + SOCCER_NOTE + '</p>' : '')};
   }
@@ -324,7 +326,8 @@
     var empty = up0.length || !matches.length ? 'No CS2 series-winner prices right now.'
       : term && !found.length ? 'No match for “' + term + '” among the ' + matches.length + ' listed.'
       : term ? 'No upcoming match for “' + term + '” ' + EN + ' only started ones.' : 'No upcoming matches right now ' + EN + ' every listed match has started.';
-    var kept = ML.err ? keptNote('CS2', d.at, mlNow()) : '';
+    var kept = ML.err && cards.length ? keptNote('CS2', d.at, mlNow()) : '';
+    if (ML.err && !cards.length) empty = expiredOutage(d.at, mlNow());
     return {n: cards.length, all: all, html: division('CS2', 'Series winner' + (cards.length ? ' · ' + cards.length : ''), kept +
       (cards.length ? cards.slice(0, cap).join('') + more : emptyP(empty)) +
       '<details class="v3x-det v3x-which" data-k="which"><summary>Which price is shown</summary><div><p><b>Thunderpick first.</b> Bookmaker odds with the margin removed, shown while they are current (retrieved within the last 75 minutes, before the match starts).</p>' +
@@ -424,18 +427,20 @@
     });
     return Promise.race([go, dead]).then(function (x) { clearTimeout(timer); return x; }, function (e) { clearTimeout(timer); throw e; });
   }
+  /* one retry at most (a network error, a timeout or 502 / 503 / 504), after RETRY_WAIT_MS plus up to 700 ms of jitter, so tabs
+     do not retry in step; 401 / 404 / other answers are final. A source outage costs each tab two requests per feed per minute. */
   function fetchFeed(url, f) {
     var n = 0;
     function again() {
       n++;
-      var wait = RETRY_WAIT_MS * Math.pow(2, n - 1) + Math.floor(Math.random() * 700);
+      var wait = RETRY_WAIT_MS + Math.floor(Math.random() * 700);
       return new Promise(function (ok) { setTimeout(ok, wait); }).then(function () { if (f.cancelled) throw new Error('cancelled'); return run(); });
     }
     function run() {
       return attempt(url, f).then(function (x) {
-        return (x.status === 502 || x.status === 503 || x.status === 504) && n < 2 && !f.cancelled ? again() : x;
+        return (x.status === 502 || x.status === 503 || x.status === 504) && n < 1 && !f.cancelled ? again() : x;
       }, function (e) {
-        if (f.cancelled || n >= 2 || (e && e.message === 'timeout' && f.timeouts++ >= 1)) throw e;
+        if (f.cancelled || n >= 1) throw e;
         return again();
       });
     }
@@ -449,7 +454,7 @@
   function loadOne(key) {
     var old = INFLIGHT[key];
     if (old) { old.cancelled = true; if (old.ctl) { try { old.ctl.abort(); } catch (e) { /* done */ } } }
-    var f = INFLIGHT[key] = {t0: Date.now(), timeouts: 0, cancelled: false, ctl: null};
+    var f = INFLIGHT[key] = {t0: Date.now(), cancelled: false, ctl: null};
     var url = key === 'cs2' ? '/api/moneylines' : '/api/moneyline-games?league=' + key;
     fetchFeed(url, f).then(function (x) {
       if (f.cancelled) return;

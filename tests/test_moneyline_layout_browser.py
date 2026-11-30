@@ -24,7 +24,7 @@ def test_moneyline_pick_stays_readable_through_refresh(browser, env, size, monke
             league = parse_qs(urlsplit(route.request.url).query)["league"][0]
             older = dict(game, seen_at=(now - timedelta(hours=2)).isoformat())
             rows = {"nfl": [game], "nba": [older], "lol": []}
-            route.fulfill(json={"league": league, "observed_at": now.isoformat(), "games": rows[league]})
+            route.fulfill(json={"league": league, "observed_at": now.isoformat(), "games": rows.get(league, [])})
         c.route("**/api/moneyline-games?*", games)
         match = {"match_id": "hltv:1", "teams": {"a": "Alpha", "b": "Bravo", "names_by_platform": {}},
                  "start": game["start"], "event": "Cup", "platforms": {"polymarket": {
