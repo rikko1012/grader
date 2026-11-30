@@ -175,7 +175,10 @@ def test_reference_books_visible_without_opportunities(browser,env,monkeypatch,s
         # choice; the list is the near miss's two legs and the count says what it counts
         assert 'Comparison only - not an arbitrage leg' in section.inner_text()
         assert p.locator('#hub-mt-book option').evaluate_all('os=>os.map(o=>o.value)')==['all','alpha','beta']
-        assert '/ 2 books that can be an arbitrage leg' in p.locator('#hub-market-results .h-pc-coverage').inner_text()
+        # this fixture sheet has no arb_quotes_checked (an older build): the all-books price count is kept apart from the
+        # leg-book count (review 2026-11-30, finding 3)
+        cov=p.locator('#hub-market-results .h-pc-coverage').inner_text()
+        assert 'lines from all books. 2 books can be an arbitrage leg' in cov and '/ 2 books that can be an arbitrage leg' not in cov
         p.locator('#hub-mt-book').select_option('alpha')
         assert p.get_by_role('region',name='Current book comparisons').count()==0
         assert p.get_by_role('region',name='Closest matched prices').is_visible()

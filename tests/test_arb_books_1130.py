@@ -55,8 +55,111 @@ def test_nba_unread_rules_never_an_arb_book(monkeypatch):
 def test_one_family_alone_is_no_arb_book(monkeypatch):
     """BetRivers and Unibet AU are one family (Kambi) and Unibet AU is not usable: FanDuel alone has no partner."""
     s, _ = _sheet(monkeypatch, [("p1", 20.5, [("fanduel", 1.90, 1.90, 20), ("unibet_au", 1.90, 1.90, 30)])])
-    assert s["arb_books"] == [] and all(r["arb_leg"] is False for r in s["comparisons"])
+    # review 2026-11-30 (finding 1): FanDuel has no partner quoted, so it is not an Arbitrage Book choice now, but it is still
+    # ELIGIBLE (the label reads the settlement table, not a feed gap): only Unibet AU's row is "Comparison only"
+    assert s["arb_books"] == []
+    assert {r["book"]: r["arb_leg"] for r in s["comparisons"]} == {"fanduel": True, "unibet_au": False}
     assert s["lag"]["two_family_lines"] == 0 and s["lag"]["both_under_limit"] == 0
+
+
+def test_feed_gap_never_labels_an_eligible_book(monkeypatch):
+    """Review 2026-11-30 (finding 1): with no BetRivers NFL quote in (the books worker down, or props not posted), FanDuel was
+    arb_leg False and members read "Comparison only - not an arbitrage leg" on FanDuel's rows - a temporary gap shown as a fixed
+    fact. Now: FanDuel is eligible (label off), only off the Arbitrage Book list; Bovada NFL (roster rule) stays labelled."""
+    s, now = _sheet(monkeypatch, [("p1", 20.5, [("fanduel", 1.90, 1.90, 20), ("bovada", 1.90, 1.90, 30)])], sport="nfl")
+    body = json.dumps({"as_of": iso(now), "method": {}, "sports": {"nfl": s}}).encode()
+    m = wm.for_member(body, {"nfl": True})["sports"]["nfl"]
+    assert m["arb_books"] == []
+    assert {r["book"]: r["arb_leg"] for r in m["comparisons"]} == {"fanduel": True, "bovada": False}
+    assert {b["id"]: b["arb_leg"] for x in m["priced_by"] for b in x["books"]} == {"fanduel": True, "bovada": False}
+    assert s["arbitrage"] == [] and s["closest_pairs"] == []                       # nothing is manufactured
+
+
+@pytest.mark.parametrize("sport,expect", [
+    ("nba", {"fanduel": True, "betrivers": True, "bovada": False, "unibet_au": False, "pointsbet_au": False, "draftkings": False,
+             "kalshi": False}),
+    ("nfl", {"fanduel": True, "betrivers": True, "bovada": False, "unibet_au": False, "pointsbet_au": False, "draftkings": False,
+             "polymarket": False})])
+def test_arb_eligible_reads_the_settlement_table(sport, expect):
+    """The real table: FanDuel and BetRivers void a sit-out in both sports; Bovada NBA's sit-out rule was not read and Bovada NFL
+    keeps a sit-out on the roster rule; Unibet / PointsBet AU are not usable by US members; DraftKings' rules were not read;
+    a prediction market is never a both-sides leg."""
+    assert {b: wm.arb_eligible(b, sport) for b in expect} == expect
+
+
+def test_owner_lag_needs_a_pair_at_this_exact_line(monkeypatch):
+    """Review 2026-11-30 (finding 2): a whole-number NBA line, FanDuel (push rule not read) x BetRivers, can form no pair, yet it
+    counted as a two-family line 'under the limit'. The lag counts now use the pair builder's own per-line test. NFL (both books
+    refund a push) still counts. No pair is added or removed."""
+    q = [("fanduel", 1.90, 1.90, 20), ("betrivers", 1.90, 1.90, 30)]
+    s, _ = _sheet(monkeypatch, [("p1", 20.0, q)])
+    assert s["lag"] == {"two_family_lines": 0, "both_under_limit": 0, "same_rules_lines": 0, "same_rules_under_limit": 0, "limit_s": 300}
+    s, _ = _sheet(monkeypatch, [("p1", 20.0, q)], sport="nfl")
+    assert s["lag"] == {"two_family_lines": 1, "both_under_limit": 1, "same_rules_lines": 1, "same_rules_under_limit": 1, "limit_s": 300}
+
+
+def test_arb_coverage_counts_leg_books_prices_only(monkeypatch):
+    """Review 2026-11-30 (finding 3): #/arb printed the all-books price count beside the leg-book count ("Checked 7 prices ... /
+    2 books that can be an arbitrage leg" with 3 of the 7 from Bovada NFL and Unibet AU). The sheet now counts the leg books'
+    own prices and lines; quotes_checked (all books, #/ev) is unchanged."""
+    s, now = _sheet(monkeypatch, [("p1", 20.5, [("fanduel", 2.25, 1.65, 20), ("betrivers", 1.80, 1.85, 30),
+                                                ("bovada", 1.90, 1.90, 30), ("unibet_au", 1.75, 1.90, 20)]),
+                                  ("p2", 21.5, [("fanduel", 1.90, 1.90, 40), ("betrivers", 1.90, 1.90, 50), ("bovada", 1.88, 1.92, 60)]),
+                                  ("p3", 22.5, [("bovada", 1.90, 1.90, 30)])], sport="nfl")
+    assert s["quotes_checked"] == 8 and s["markets_checked"] == 3
+    assert s["arb_quotes_checked"] == 4 and s["arb_markets_checked"] == 2
+    member = wm.for_member(json.dumps({"as_of": iso(now), "method": {}, "sports": {"nfl": s}}).encode(), {"nfl": True})["sports"]["nfl"]
+    assert member["arb_quotes_checked"] == 4 and member["arb_markets_checked"] == 2
+
+
+def test_owner_slip_dialog_keeps_the_owners_book_names(monkeypatch):
+    """Review 2026-11-30 (finding 4): get_market_slips cut the doc as a member for every caller, so the owner's slip dialog said
+    "Other books (BetRivers, DraftKings and 1 more)" while the owner's page named Unibet (AU). The owner's dialog now keeps the
+    names; a member's never does; the rows a slip may use are the member cut either way."""
+    import workspace_api
+    import workspace_price_slips
+    from tests.book_rules_fixture import like_the_app
+    like_the_app(monkeypatch, ("fanduel", "betrivers", "draftkings"))
+    s, now = _sheet(monkeypatch, [("p1", 20.5, [("fanduel", 2.40, 1.60, 20), ("betrivers", 1.90, 1.90, 30), ("unibet_au", 1.94, 1.86, 30),
+                                                ("draftkings", 1.90, 1.90, 30)])])
+    body = json.dumps({"as_of": iso(now), "method": {}, "sports": {"nba": s}}).encode()
+    row = wm.for_member(body, {"nba": True}, owner=True)["sports"]["nba"]["ev"][0]
+    assert row["chance_from"] == "Other books (BetRivers, Unibet (AU), DraftKings)"
+    monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    monkeypatch.setattr(wm, "shared", lambda *a: (200, body))
+    monkeypatch.setattr(workspace_api, "access", lambda h, srv, q: {"nba": True})
+    monkeypatch.setattr(workspace_api, "_limited", lambda *a: False)
+    monkeypatch.setattr(workspace_price_slips, "log_draft", lambda out: None)
+
+    class H:
+        def __init__(self, owner):
+            self.owner, self.sent = owner, None
+
+        def _sports_owner(self):
+            return self.owner
+
+        def send(self, code, body):
+            self.sent = (code, body)
+
+    q = {"mode": "ev", "leg": row["leg_id"], "books": row["book"] + ":" + row["side"], "stake": "100",
+         "quote": json.dumps([[row["book"], row["side"], row["odds"]]])}
+    got = {}
+    for owner in (True, False):
+        h = H(owner)
+        workspace_api.get_market_slips(h, None, q, "m1", None, "n")
+        assert h.sent[0] == 200, h.sent
+        got[owner] = h.sent[1]
+    assert got[True]["basis"]["chance_from"] == "Other books (BetRivers, Unibet (AU), DraftKings)"
+    assert got[False]["basis"]["chance_from"] == "Other books (BetRivers, DraftKings and 1 more)"
+    assert "Unibet" not in json.dumps(got[False])
+
+    def strip(d):
+        return re.sub(r'Other books \([^"]*\)"', 'X"', json.dumps(d, sort_keys=True))
+    assert strip(got[True]) == strip(got[False])                                    # the same slip: only the wording differs
+    # the cut itself: name_books keeps the member's rows and drops only the rewrite
+    a = wm.for_member(body, {"nba": True}, owner=False, name_books=True)
+    b = wm.for_member(body, {"nba": True}, owner=False)
+    assert a["owner"] is False and strip(a) == strip(b) and "Unibet (AU)" in json.dumps(a)
 
 
 def test_owner_lag_counts_only_books_that_can_be_a_leg(monkeypatch):

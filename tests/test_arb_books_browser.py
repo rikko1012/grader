@@ -89,7 +89,10 @@ def test_member_arbitrage_book_list_is_leg_books_only(browser, env, monkeypatch,
     try:
         p = _member_page(c, env, '/#/arb')
         assert _opts(p) == ['all', 'betrivers', 'fanduel']                        # never Bovada (NFL) or Unibet AU
-        assert '/ 2 books that can be an arbitrage leg' in p.locator('#hub-market-results .h-pc-coverage').inner_text()
+        # review 2026-11-30 (finding 3): the price and line counts are the two leg books' own (4 prices on 2 lines), never the
+        # 7 that include Bovada NFL and Unibet AU
+        assert p.locator('#hub-market-results .h-pc-coverage').inner_text().startswith(
+            'Checked 4 prices across 2 lines / 2 books that can be an arbitrage leg')
         assert p.locator('#hub-arb-section .h-pc-arb').count() == 1
         cmp_ = p.get_by_role('region', name='Current book comparisons', exact=True)
         rows = cmp_.locator('.h-pc-row')
@@ -136,7 +139,8 @@ def test_owner_arbitrage_book_list_and_labels(browser, env, size):
         p = mt_page(c, env, doc, path='/#/arb')
         p.locator('#hub-mt-league').select_option('nfl')
         assert _opts(p) == ['all', 'betrivers', 'fanduel']                        # not Unibet AU, Bovada or Kalshi
-        assert '/ 2 books that can be an arbitrage leg' in p.locator('#hub-market-results .h-pc-coverage').inner_text()
+        assert p.locator('#hub-market-results .h-pc-coverage').inner_text().startswith(
+            'Checked 4 prices across 2 lines / 2 books that can be an arbitrage leg')
         cmp_ = p.get_by_role('region', name='Current book comparisons', exact=True)
         unibet = cmp_.locator('.h-pc-row').filter(has_text='Unibet')
         assert unibet.count() == 1 and LABEL in unibet.text_content()                 # the owner sees it, labelled
@@ -152,6 +156,39 @@ def test_owner_arbitrage_book_list_and_labels(browser, env, size):
         assert unibet.count() == 1 and LABEL in unibet.text_content()
         no_h_scroll(p)
         _shot(p, 'owner_ev_nfl', size)
+        assert not p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize('size', [DESK, PHONE], ids=['desktop', 'phone'])
+def test_feed_gap_never_labels_an_eligible_book(browser, env, monkeypatch, size):
+    """Review 2026-11-30 (finding 1): no BetRivers NFL quote in (the books worker down, or props not posted). FanDuel cannot pair
+    just now, so it is not an Arbitrage Book choice, but it is an eligible book: its comparison rows never say "Comparison only".
+    Bovada NFL's do (a sit-out stands on its roster rule). No pair or near miss is shown."""
+    with pytest.MonkeyPatch.context() as mp:
+        s, now = _sheet(mp, [("p1", 20.5, [("fanduel", 1.90, 1.90, 20), ("bovada", 1.90, 1.90, 30)])], sport="nfl")
+    method = dict(wm.METHOD, wide_overround=mt.WIDE_OVERROUND, arb_max_age_s=mt.ARB_MAX_AGE_S, ev_stale_s=mt.EV_STALE_S)
+    doc = {"as_of": iso(now), "method": method, "sports": {"nfl": s}}
+    monkeypatch.setattr(wm, 'shared', lambda *a: (200, json.dumps(doc).encode()))
+    c = context(browser, env, size)
+    try:
+        p = _member_page(c, env, '/#/arb')
+        assert _opts(p) == ['all']
+        assert p.locator('#hub-market-results .h-pc-coverage').inner_text().startswith(
+            'Checked 0 prices across 0 lines / 0 books that can be an arbitrage leg')
+        assert p.locator('#hub-arb-section .h-pc-arb').count() == 0
+        p.goto(env.url + '/#/ev')
+        p.wait_for_selector('#hub-market-filters .h-market-filters')
+        p.locator('#hub-mt-league').select_option('nfl')
+        p.locator('#hub-mt-book').select_option('all')
+        p.wait_for_function("document.querySelector('#hub-market-results .h-pc-coverage')")
+        rows = p.get_by_role('region', name='Current book comparisons', exact=True).locator('.h-pc-row')
+        fd, bov = rows.filter(has_text='FanDuel'), rows.filter(has_text='Bovada')
+        assert fd.count() >= 1 and all(LABEL not in fd.nth(i).text_content() for i in range(fd.count()))
+        assert bov.count() >= 1 and all(LABEL in bov.nth(i).text_content() for i in range(bov.count()))
+        no_h_scroll(p)
+        _shot(p, 'member_ev_nfl_feed_gap', size)
         assert not p.errors
     finally:
         c.close()

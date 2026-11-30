@@ -2327,13 +2327,15 @@ export function mount(C) {
     /* C7 (2026-11-30): one sport that could not be read is named, never dropped silently */
     const down=sports.filter(s=>!ready.includes(s)),names=a=>a.map(s=>SPORTS[s]||s).join(', ');
     const partial=down.length?`<p class="h-mt-state h-warning" role="status">Prices for ${esc(names(down))} could not be read just now; showing ${esc(names(ready))}. Use Refresh prices to try again.</p>`:'';
-    let ev=[],arb=[],near=[],comparisons=[],pairs=[],model=[],all=0,quotes=0,lines=0,altHidden=0;
+    let ev=[],arb=[],near=[],comparisons=[],pairs=[],model=[],all=0,quotes=0,lines=0,legQ=0,legL=0,legKnown=mode==='arb',altHidden=0;
     /* the server's own age limits, applied again on every draw: a sheet left open never shows a pair or price it would no longer
        build (review 2026-11-05). The tab also reloads the sheet when it comes back into view (see visibilitychange below). */
     const m0=d.method||{},evMax=Number(m0.ev_stale_s)||1800,arbMax=Number(m0.arb_max_age_s)||300;
     const live=r=>(mtAge(r)??Infinity)<=evMax,liveArb=r=>mtLegsAge(r)<=arbMax;
     for(const s of ready){const x=d.sports[s]||{};
       quotes+=x.quotes_checked||0;lines+=x.markets_checked||0;
+      /* #/arb (2026-11-30): the prices and lines of the books that can be an arbitrage leg only (server arb_quotes_checked) */
+      if(typeof x.arb_quotes_checked==='number'){legQ+=x.arb_quotes_checked;legL+=x.arb_markets_checked||0;}else legKnown=false;
       for(const r of x.comparisons||[]){
         if(!live(r))continue;
         const prices=Object.entries(r.prices||{}).filter(([side])=>mtKeep(s,{...r,side},false));
@@ -2415,8 +2417,13 @@ export function mount(C) {
       +`<li>A price is only used if it was seen in the last ${mins(m.ev_stale_s||1800)} minutes. A both-sides pair needs both prices seen in the last ${mins(m.arb_max_age_s||300)} minutes.</li>`
       +`<li>Prediction markets and pick’em apps are never used for both-sides bets.</li></ul>`
       +(owner&&m.ev?`<details class="h-mt-formulas"><summary>Formulas (owner)</summary><p>${esc(m.ev)}.</p><p>Fair chance: ${esc(m.p_cal)}</p><p>Both sides: ${esc(m.arbitrage)}. Wide market above ${Math.round((1+(m.wide_overround||.08))*100)}%.</p></details>`:'')+`</details>`;
-    const nb=mtBooks(d).length,books=mode==='arb'?`${nb} ${nb===1?'book':'books'} that can be an arbitrage leg`:`${nb} books with listed prices`;
-    return head+`<p class="h-pc-coverage">Checked ${quotes.toLocaleString()} prices across ${lines.toLocaleString()} lines / ${books}${clock?' / '+esc(clock):''}</p>`+body+method+(owner?mtOwnerHTML(d,ageText):'');
+    /* on Arbitrage the counts are the leg books' own (owner 2026-11-30: excluded books never inflate the eligible count); an older
+       sheet without those counts keeps the all-books price count apart from the leg-book count */
+    const nb=mtBooks(d).length,legBooks=`${nb} ${nb===1?'book':'books'} that can be an arbitrage leg`;
+    const cov=mode!=='arb'?`Checked ${quotes.toLocaleString()} prices across ${lines.toLocaleString()} lines / ${nb} books with listed prices`
+      :legKnown?`Checked ${legQ.toLocaleString()} ${legQ===1?'price':'prices'} across ${legL.toLocaleString()} ${legL===1?'line':'lines'} / ${legBooks}`
+      :`Checked ${quotes.toLocaleString()} prices across ${lines.toLocaleString()} lines from all books. ${nb} ${nb===1?'book':'books'} can be an arbitrage leg`;
+    return head+`<p class="h-pc-coverage">${cov}${clock?' / '+esc(clock):''}</p>`+body+method+(owner?mtOwnerHTML(d,ageText):'');
   }
   /* owner only: what members never see (flagged pairs, pick'em rows, exclusion counts), so no original detail is lost */
   function mtOwnerHTML(d,ageText){
