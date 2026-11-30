@@ -320,8 +320,12 @@ def line_doc(srv, sport, book, rid):
         context.extend({'label':'Surface' if k=='surface' else 'Match format',
                         'value':v if k=='surface' else f'Best of {v} sets','group':'Used in forecast'}
                        for k,v in f.get('context_used',{}).items())
-    doc = {'record': r, 'forecast': x.get('forecast'), 'history': {'series': games, 'tally': r['history']['l10'],
-        'avg': r['history']['avg'], 'scope': research['scope']}, 'context': {'rows': context}, 'books': books,
+    hist = {'series': games, 'tally': r['history']['l10'], 'avg': r['history']['avg'], 'scope': research['scope']}
+    import card_sample
+    mt = card_sample.matching(games)                    # ar-1130: the research list is the whole read (newest first, 20 at most)
+    if mt:
+        hist['matching'] = mt
+    doc = {'record': r, 'forecast': x.get('forecast'), 'history': hist, 'context': {'rows': context}, 'books': books,
         'market_books': {'same': [], 'other': []}, 'h2h': None,
         'market': {'available': False, 'reason': 'No verified price for this exact player market.'}}
     if x.get('lu'):

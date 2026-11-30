@@ -190,7 +190,7 @@ def test_line_detail_off_has_no_closing_field_and_the_same_series(env, monkeypat
     monkeypatch.setattr(server.hltv, "recent_series", lambda *a, **k: _maps())
     monkeypatch.delenv(cl.FLAG, raising=False)
     st, off = get(env, f"line?book=underdog&id={x['id']}")
-    assert st == 200 and "closing" not in off["history"] and set(off["history"]) == {"tally", "avg", "series"}
+    assert st == 200 and "closing" not in off["history"] and set(off["history"]) == {"tally", "avg", "series", "matching"}
     assert all(set(g) == {"date", "opponent", "value", "maps", "values"} for g in off["history"]["series"])   # match ids never leak
     _seed_closing(monkeypatch, {0: 55.5})
     monkeypatch.delenv(cl.FLAG)

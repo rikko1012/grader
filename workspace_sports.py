@@ -1161,6 +1161,14 @@ def line_doc(srv, lg, book, rid):
     tally = rec["history"]["l10"]
     avg = round(sum(s["value"] for s in series[:10]) / len(series[:10]), 1) if series else None
     hist_out = {"tally": tally, "avg": avg, "series": series[:20] if series else None}
+    if series:
+        # ar-1130: every played game with this stat in the cached player file (newest first, the board build's window), not the
+        # 30-entry research cut - the card's "matching games since <date>" count
+        import card_sample
+        mt = card_sample.matching([{"date": str(g.get("start_utc") or "")[:10], "value": (g.get("values") or {}).get(x["st"])}
+                                   for g in (hist or {}).get("games") or [] if g.get("played")])
+        if mt:
+            hist_out["matching"] = mt
     if series is None and hist:
         # a Q1 / first-half line has no results at its own scope in the saved file: the card shows his full-game log beside it as
         # context, labelled full game and never counted against this line (card-and-chips 2026-11-06; same file, no extra read)

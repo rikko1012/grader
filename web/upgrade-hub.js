@@ -274,6 +274,13 @@ export function mount(C) {
      seen time, projection, ONE Grader cell, ONE hit strip, compare, add. The matchup and the countdown sit on the game header row. ---- */
   const sideWord = sd => sd==='over'?'Over':'Under';
   const countOf = (t,sd) => sd==='over'?t.over:t.under;
+  /* ar-1130 (finding D): on the card a hit count reads out of DECIDED results (pushes apart, never misses), the classic board's
+     rule (web/upgrade.js hitCell); a window of pushes only has no rate ('—') */
+  const decidedOf = t => Math.max(0,(t?.n||0)-(t?.push||0));
+  const hitFrac = (t,sd) => decidedOf(t)?`${countOf(t,sd)}<em>/${decidedOf(t)}</em>`:'—';
+  const pushNote = t => t?.push?`${t.push} ${t.push===1?'push':'pushes'}`:'';
+  /* the unit the card's history list counts: CS2 and LoL one total per series, tennis per match */
+  const unitWord = (r,n) => r?.sport==='cs2'||r?.sport==='lol'?'series':r?.sport==='tennis'?(n===1?'match':'matches'):(n===1?'game':'games');
   /* owner 2026-11-09: the classic cards' factor panels and every book's odds, on the hub card (web/upgrade-cards.js, display only) */
   let PXc=null;
   const PX = () => PXc||(PXc=cardPanels({esc,pct,when,sideWord}));
@@ -1137,7 +1144,7 @@ export function mount(C) {
     if(!hh||!hh.opponent)return '';
     const head=`<div class="h-sec-head"><h4>Head-to-head vs ${esc(hh.opponent)}</h4></div>`;
     if(!hh.n)return `<section class="h-h2h">${head}<p class="h-history-note">No past meetings with ${esc(hh.opponent)} in this player's saved results.</p></section>`;
-    return `<section class="h-h2h">${head}<div class="h-mini-tiles"><div><b>${countOf(hh,side)}<em>/${hh.n}</em></b><span>${sideWord(side)} ${esc(line)}${hh.push?` · ${hh.push} ${hh.push===1?'push':'pushes'}`:''}</span></div><div><b>${num(hh.avg)?hh.avg.toFixed(1):'—'}</b><span>Average in ${hh.n} ${hh.n===1?'meeting':'meetings'}</span></div></div>
+    return `<section class="h-h2h">${head}<div class="h-mini-tiles"><div><b>${hitFrac(hh,side)}</b><span>${sideWord(side)} ${esc(line)}${hh.push?` · ${pushNote(hh)}`:''}</span></div><div><b>${num(hh.avg)?hh.avg.toFixed(1):'—'}</b><span>Average in ${hh.n} ${hh.n===1?'meeting':'meetings'}</span></div></div>
       <table class="h-h2h-table"><thead><tr><th>Date</th><th>Result</th><th>At ${esc(line)}</th></tr></thead><tbody>${hh.series.map(g=>`<tr><td>${esc(g.date)}</td><td>${esc(g.value)}</td><td class="h-at-${atLine(g.value,line).toLowerCase()}">${atLine(g.value,line)}</td></tr>${movedRow(moves?.get(g.date+'|'+(g.opponent||hh.opponent)),3)}`).join('')}</tbody></table>
       <p class="h-history-note">Past meetings at today's line. Not a predicted chance.</p></section>`;
   }
@@ -1317,9 +1324,10 @@ export function mount(C) {
     const w={5:windowTally(r,all,5),10:windowTally(r,all,10),20:windowTally(r,all,20)}, se=C.tallies(r).season;
     const main=w[10]?.n?w[10]:w[5]?.n?w[5]:w[20]?.n?w[20]:null;
     if(main){
-      const k=countOf(main,side), rest=[[5,w[5]],[20,w[20]]].filter(([n,t])=>t?.n&&t!==main&&t.n!==main.n).map(([n,t])=>`L${n} ${countOf(t,side)}/${t.n}`);
-      if(se?.n)rest.push(`season ${countOf(se,side)}/${se.n}`);
-      add(`Went ${Side} in <b>${k}</b> of the last <b>${main.n}</b> at ${esc(r.offer.line)}${rest.length?` <small>(${rest.join(' · ')})</small>`:''}`,recDir(k,main.n));
+      const k=countOf(main,side), frac=t=>decidedOf(t)?`${countOf(t,side)}/${decidedOf(t)}`:'—', rest=[[5,w[5]],[20,w[20]]].filter(([n,t])=>t?.n&&t!==main&&t.n!==main.n).map(([n,t])=>`L${n} ${frac(t)}`);
+      if(se?.n)rest.push(`season ${frac(se)}`);
+      if(main.push)rest.unshift(`last ${main.n}, ${pushNote(main)}`);
+      add(`Went ${Side} in <b>${k}</b> of the last <b>${decidedOf(main)}</b>${main.push?' decided results':''} at ${esc(r.offer.line)}${rest.length?` <small>(${rest.join(' · ')})</small>`:''}`,recDir(k,decidedOf(main)));
       const l5=w[5];
       if(l5?.n>=5&&main!==l5&&k*2>main.n&&countOf(l5,side)*2<l5.n)add(`Recent form turned: ${Side} in only <b>${countOf(l5,side)}</b> of the last <b>5</b>`,-1);
       if(main.n<5)add(`Small sample: only <b>${main.n}</b> past ${main.n===1?'result':'results'} on file for this market`,-1);
@@ -1438,7 +1446,7 @@ export function mount(C) {
     const streakSide=values[0]>line?'Over':values[0]<line?'Under':'Push';let streak=0;
     for(const value of values){if((value>line?'Over':value<line?'Under':'Push')!==streakSide)break;streak++;}
     const trend=previous5.length===5?`Last 5 average <b>${f1(mean(last5))}</b> vs <b>${f1(mean(previous5))}</b> in the previous 5.`:'';
-    return `<div class="h-insight-stats" aria-label="Key stats at the current line">${tile('Over '+esc(line),over+'/'+values.length,'Last '+values.length+' results')}${tile('Under '+esc(line),under+'/'+values.length,pushes+' '+(pushes===1?'push':'pushes')+' kept separate')}${tile('Average / median',f1(avg)+' / '+f1(median),esc(r.history?.scope_label||r.market.period_label))}${tile('Recent range',f1(sorted[0])+'–'+f1(sorted[sorted.length-1]),'Observed results, not a forecast')}</div><details class="h-insight-more"><summary>More supporting stats</summary><p>${trend}</p><p>Average result was <b>${f1(Math.abs(avg-line))}</b> ${avg>=line?'above':'below'} today’s line. Latest sequence: <b>${streak} ${streakSide}${streak>1?' results':' result'}</b> at this line.</p><small>${r.research_only&&r.history?.scope!==r.market.period?'Regulation-time history for this stat; check the app’s settlement period.':'Uses the same stat and period as this prop.'} Historical counts are not a predicted chance; a streak does not make the next result due.</small></details>`;
+    return `<div class="h-insight-stats" aria-label="Key stats at the current line">${tile('Over '+esc(line),values.length-pushes?over+'/'+(values.length-pushes):'—','Last '+values.length+' results'+(pushes?', '+(values.length-pushes)+' decided':''))}${tile('Under '+esc(line),values.length-pushes?under+'/'+(values.length-pushes):'—',pushes+' '+(pushes===1?'push':'pushes')+' kept separate')}${tile('Average / median',f1(avg)+' / '+f1(median),esc(r.history?.scope_label||r.market.period_label))}${tile('Recent range',f1(sorted[0])+'–'+f1(sorted[sorted.length-1]),'Observed results, not a forecast')}</div><details class="h-insight-more"><summary>More supporting stats</summary><p>${trend}</p><p>Average result was <b>${f1(Math.abs(avg-line))}</b> ${avg>=line?'above':'below'} today’s line. Latest sequence: <b>${streak} ${streakSide}${streak>1?' results':' result'}</b> at this line.</p><small>${r.research_only&&r.history?.scope!==r.market.period?'Regulation-time history for this stat; check the app’s settlement period.':'Uses the same stat and period as this prop.'} Historical counts are not a predicted chance; a streak does not make the next result due.</small></details>`;
   }
   function whyHtml(r) {
     const f=whyFacts(r), {lean,side,graded}=f, Side=sideWord(side);
@@ -1466,10 +1474,10 @@ export function mount(C) {
     const noTiles=[5,10,20].every(n=>!windowTally(r,all,n)&&!(n!==10&&C.hitsPending(r)));
     const hitTiles=noTiles?'':[5,10,20].map(n=>{
       const t=windowTally(r,all,n), pending=!t&&n!==10&&C.hitsPending(r);
-      return tile(t?`${countOf(t,side)}<em>/${t.n}</em>`:pending?'<i class="h-hit-wait" aria-hidden="true"></i>':'—',`L${n} · ${sideWord(side)} ${esc(line)}`,t&&t.n<n?`<small>${t.n} ${t.n===1?'game':'games'}${t.push?` · ${t.push} ${t.push===1?'push':'pushes'}`:''}</small>`:t?.push?`<small>${t.push} ${t.push===1?'push':'pushes'}</small>`:'',H.histN===n?' is-window':'');
+      return tile(t?hitFrac(t,side):pending?'<i class="h-hit-wait" aria-hidden="true"></i>':'—',`L${n} · ${sideWord(side)} ${esc(line)}`,t&&t.n<n?`<small>${t.n} ${unitWord(r,t.n)}${t.push?` · ${pushNote(t)}`:''}</small>`:t?.push?`<small>${pushNote(t)}</small>`:'',H.histN===n?' is-window':'');
     }).join('');
-    const hh=doc?.h2h, h2hTile=hh?.opponent&&hh.n?tile(`${countOf(hh,side)}<em>/${hh.n}</em>`,`H2H vs ${esc(hh.opponent)} · ${sideWord(side)}`):'';
-    const se=COLS?C.tallies(r).season:null, seasonTile=se?.n?tile(`${countOf(se,side)}<em>/${se.n}</em>`,`Season · ${sideWord(side)} ${esc(line)}`):'';
+    const hh=doc?.h2h, h2hTile=hh?.opponent&&hh.n?tile(hitFrac(hh,side),`H2H vs ${esc(hh.opponent)} · ${sideWord(side)}`,hh.push?`<small>${pushNote(hh)}</small>`:''):'';
+    const se=COLS?C.tallies(r).season:null, seasonTile=se?.n?tile(hitFrac(se,side),`Season · ${sideWord(side)} ${esc(line)}`,se.push?`<small>${pushNote(se)}</small>`:''):'';
     /* L10 vs closing (SCOUT_CLOSING_LINES): only when the server sent past games with a closing line saved at lock */
     const cl=doc?.history?.closing, clCount=cl?.n?(side==='under'?cl.under:cl.over):null;
     const closingTile=cl?.n?tile(`${clCount}<em>/${cl.n}</em>`,`L10 vs closing · ${sideWord(side)}`,`<small>${cl.n} ${cl.n===1?'game':'games'} with a closing line${cl.push?` · ${cl.push} ${cl.push===1?'push':'pushes'}`:''}</small>`,' is-closing'):'';
@@ -1481,7 +1489,7 @@ export function mount(C) {
     const lh=doc?.history?.line_history, avgClose=num(lh?.avg_closing_l10)?tile(esc(lh.avg_closing_l10),'Avg closing line',`<small>last ${lh.closing_n_l10} ${lh.closing_eligible?'eligible ':''}${lh.closing_n_l10===1?'game':'games'} · ${esc(lh.closing_platform)}</small>`,' is-closing'):'';
     return `${r.research_only?`<p class="h-history-note">${esc(r.scout.validation.detail)}</p>`:''}${whyHtml(r)}${PX().grade?PX().grade(r,doc,pxCtx(r)):''}${r.extra?extraOffer(r):''}<div class="h-history-summary">${hitTiles}${h2hTile}${seasonTile}${closingTile}${avgClose}</div>
       <section class="h-history-panel"><div class="h-sec-head"><h4>Last ${series.length||H.histN} results · ${sideWord(side)} ${esc(line)}</h4><div class="h-history-controls"><div class="h-segment" role="group" aria-label="History window">${[5,10,20].map(n=>`<button data-hub="history-window" data-id="${n}" aria-pressed="${H.histN===n}">L${n}</button>`).join('')}</div></div></div>
-        ${series.length?`<p class="h-history-stats"><span>Average <b>${(series.reduce((a,g)=>a+g.value,0)/series.length).toFixed(1)}</b></span>${V2?`<span>Median <b>${median.toFixed(1)}</b></span>`:''}<span>${series.length} ${series.length===1?'game':'games'}${series.length<H.histN?' on file':''}</span></p>`:''}
+        ${series.length?`<p class="h-history-stats"><span>Average <b>${(series.reduce((a,g)=>a+g.value,0)/series.length).toFixed(1)}</b></span>${V2?`<span>Median <b>${median.toFixed(1)}</b></span>`:''}<span>${series.length} ${unitWord(r,series.length)}${series.length<H.histN?' shown':''}</span></p>`:''}
         ${chart}<p class="h-history-note">History uses today’s selected line, not the closing lines. Past hit rate is not a predicted chance.</p>${closingTable}</section>
       ${lineHistHtml(doc?.history?.line_history)}
       ${h2hHtml(hh,line,side,moves)}${P('report')&&!r.extra?'<p class="h-report-row"><button class="h-link" data-hub="report-open">Report a problem with this line</button></p>':''}`;
@@ -1554,7 +1562,7 @@ export function mount(C) {
       <div class="h-ask-out" id="hub-ask-out" role="status" aria-live="polite">${out}</div>${G.quota?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}</form>`:'';
     return `${form}<details class="h-guide"${genie?'':' open'}><summary>Grader evidence guide</summary><p class="h-history-note">Answers use this offer's saved forecast and research data only.</p>
       <h5>What supports this pick?</h5><p>${esc(r.player.name)} has a saved projection of ${num(s.projection)?esc(s.projection.toFixed(1)):'unavailable'} for ${esc(r.market.period_label)} ${esc(r.market.stat_label)}. ${chance==null?'No probability was saved for the selected side.':`The saved chance for ${sideWord(side)} ${esc(r.offer.line)} is ${pct(chance)}.`}${s.hold?' This line has no published grade.':''}</p>
-      <h5>How often did this line hit?</h5><p>${t?.n?`${countOf(t,side)} of the last ${t.n} results hit ${sideWord(side)} at today's line of ${esc(r.offer.line)}; ${t.push||0} pushed.`:'Comparable past-game results are not available for this line.'} <button class="h-link" data-hub="card-tab" data-id="overview">See each result</button></p>
+      <h5>How often did this line hit?</h5><p>${t?.n?`${countOf(t,side)} of ${decidedOf(t)} decided results in the last ${t.n} hit ${sideWord(side)} at today's line of ${esc(r.offer.line)}; ${t.push||0} pushed.`:'Comparable past-game results are not available for this line.'} <button class="h-link" data-hub="card-tab" data-id="overview">See each result</button></p>
       <h5>Is there a better line elsewhere?</h5><p>${other.length?other.slice(0,8).map(x=>`${esc(x.offer.platform_label)} lists ${esc(x.offer.line)} (${esc(x.market.line_type)}), seen ${esc(when(x.offer.seen_at))}.`).join(' '):'No other platform offer is available for this exact event, player, stat and period.'} <button class="h-link" data-hub="card-tab" data-id="lines">Compare lines</button></p>
       <h5>What should I verify before tracking?</h5><p>Confirm ${esc(r.market.period_label)}, the ${esc(r.offer.platform_label)} line and offered side, the start time, and any player context. Grader rechecks the exact revision when you track.${s.stake_reason?' '+esc(s.stake_reason):''} <button class="h-link" data-hub="card-tab" data-id="stats">See saved stats</button></p></details>`;
   }
