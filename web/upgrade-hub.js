@@ -2380,7 +2380,7 @@ export function mount(C) {
     if(arb.length){const x=arb[0],[l1,l2]=x.legs;
       body+=`<section class="h-pc-section" aria-label="Bet both sides at two books"><h3>Bet both sides at two books</h3><p class="h-pc-ask">Where can I cover Over and Under at different books and win either way?</p>`
         +(ev.length?'':mtStakeBox('Total stake'))
-        +(()=>{const sp=mtArbSplit(x);return sp?`<p class="h-pc-example">Put <b>${mtCents(sp.stakes[0])}</b> on ${esc(mtSide(l1.side))} at ${esc(l1.book_label)} ${esc(l1.american)} and <b>${mtCents(sp.stakes[1])}</b> on ${esc(mtSide(l2.side))} at ${esc(l2.book_label)} ${esc(l2.american)}: either result pays at least <b>${mtCents(sp.back)}</b> for <b>${mtCents(sp.total)}</b> staked.</p>`
+        +(()=>{const sp=mtArbSplit(x);return sp?`<p class="h-pc-example">Put <b>${mtCents(sp.stakes[0])}</b> on ${esc(mtSide(l1.side))} at ${esc(l1.book_label)} ${esc(l1.american)} and <b>${mtCents(sp.stakes[1])}</b> on ${esc(mtSide(l2.side))} at ${esc(l2.book_label)} ${esc(l2.american)}: either result pays at least <b>${mtCents(sp.back)}</b> for <b>${mtCents(sp.total)}</b> staked at these prices.</p>`
           :`<p class="h-pc-example">At ${esc(mtMoney(H.mt.stake))} the best pair leaves no margin once each stake is rounded to whole cents.</p>`;})()
         +`<ol class="h-pc-list h-pc-arbs${f.dense?' is-compact':''}">${mtHead(['Pick','Bet 1','Bet 2','Either way you get','Checked'])}${arb.map(mtArbRow).join('')}</ol></section>`;}
     if(pairs.length){

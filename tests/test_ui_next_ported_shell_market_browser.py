@@ -83,7 +83,7 @@ def test_market_tools_ev_and_arbitrage_sheet_on_tools(browser, env, monkeypatch,
         assert ('Gamma pays -111 on Over 24.5, which needs a 52.6% chance to break even. The fair chance is 56.0%, so over many bets '
                 'like this you would average about +$6.40 per $100.') in text                  # the worked example uses the best row
         assert 'Beta Under 24.5 +105' in text and '(2.05)' not in text
-        assert ('Put $49.64 on Over at Alpha +108 and $50.36 on Under at Beta +105: either result pays at least $103.23 for $100.00 staked.') in text
+        assert ('Put $49.64 on Over at Alpha +108 and $50.36 on Under at Beta +105: either result pays at least $103.23 for $100.00 staked at these prices.') in text
         for word in MT_JARGON:
             assert word.lower() not in text.lower(), word
         assert p.locator('#hub-market-results .h-flag, details.h-mt-flagged, details.h-mt-owner').count() == 0
