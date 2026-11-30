@@ -4611,7 +4611,7 @@ def page():
         with _FILE_LOCK:                                # single flight: 700 cold requests share ONE bytes object (follow-up
             if _PAGE["mtime"] != mt:                    # 2026-11-06: each racing read made its own copy, build and gzip)
                 _PAGE["data"], _PAGE["mtime"] = f.read_bytes(), mt
-    return _PAGE["data"]
+    return build_stamp(_PAGE["data"])                   # the build id in its head (no commit set = the file's bytes)
 
 
 _SPORTS_NAV_AFTER = (b'<a id="sportlol" href="/lol">LoL</a></nav>',                      # index.html header
@@ -4646,6 +4646,47 @@ def sports_nav(body):
         _SPORTS_NAV_MEMO.clear()
     _SPORTS_NAV_MEMO[id(body)] = (body, out)
     return out
+
+
+# ---- new-version notice for open tabs (owner point 6, 2026-11-30). BUILD_ID is the deployed commit (the value /health reports as
+# "commit", short form), read once: a deploy is a new process. Every response carries it as X-Scout-Build (Handler._write_response,
+# headers only, so shared bodies, ETags and 304s are untouched) and each member page carries it in its head with web/scout-build.js
+# inline (build_stamp, once per page OBJECT like sports_nav). The script compares the two on the answers the page already fetches
+# and offers a refresh; nothing polls. No commit set (local runs, tests) or SCOUT_BUILD_NOTICE=0 = no header and every page byte for
+# byte as before.
+def read_build_id(environ=os.environ):
+    """The short deployed commit, or "" when SCOUT_BUILD_NOTICE=0 (the rollback switch: no header, no notice, pages byte for byte)."""
+    if str(environ.get("SCOUT_BUILD_NOTICE", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return ""
+    return re.sub(r"[^0-9A-Za-z]", "", environ.get("RENDER_GIT_COMMIT", ""))[:12]
+
+
+BUILD_ID = read_build_id()
+_BUILD_MEMO = {}                                        # (id(page bytes), build, id(script bytes)) -> (page bytes, stamped page)
+
+
+def build_stamp(body):
+    """The member page `body` with <meta name="scout-build"> + web/scout-build.js inline before </head>. One bytes object per
+    (page, build, script version): send_shared keys its ETag + gzip on body identity. A page without </head> goes out as it is."""
+    build = BUILD_ID
+    if not build or not isinstance(body, bytes):
+        return body
+    script = web_file("scout-build.js")
+    key = (id(body), build, id(script))
+    hit = _BUILD_MEMO.get(key)
+    if hit is not None and hit[0] is body:
+        return hit[1]
+    with _FILE_LOCK:                                    # single flight (700 members on a cold page build it once)
+        hit = _BUILD_MEMO.get(key)
+        if hit is not None and hit[0] is body:
+            return hit[1]
+        i = body.rfind(b"</head>")
+        out = body if i < 0 else (body[:i] + b'<meta name="scout-build" content="' + build.encode() + b'"><script>' + script
+                                  + b"</script>" + body[i:])
+        if len(_BUILD_MEMO) > 16:                       # a handful of pages; old versions drop when a file changes
+            _BUILD_MEMO.clear()
+        _BUILD_MEMO[key] = (body, out)
+        return out
 
 
 def web_file(name):
@@ -5150,6 +5191,8 @@ class Handler(BaseHTTPRequestHandler):
         # header on purpose: Whop shows the member pages inside its app frame.
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")
+        if BUILD_ID:                                   # the running build, for open tabs' new-version notice (web/scout-build.js)
+            self.send_header("X-Scout-Build", BUILD_ID)
         for k, v in csp_headers():                     # SCOUT_CSP / SCOUT_HSTS switches: off = nothing added here
             self.send_header(k, v)
         for k, v in headers.items():
@@ -5334,11 +5377,11 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/lol" and lol_public():                       # the member LoL page (owner's release switch)
                 if self._sports_on("/sports"):
                     if self._upgrade_on(q):
-                        return self.send_shared(*self._v3(("page", "lol", "sports", "upgrade"), upgrade_page(sports_nav(web_file("lol.html")), "lol"), "lol"), "text/html; charset=utf-8", keep=600)
-                    return self.send_shared(*self._v3(("page", "lol", "sports"), sports_nav(web_file("lol.html")), "lol"), "text/html; charset=utf-8", keep=600)
+                        return self.send_shared(*self._v3(("page", "lol", "sports", "upgrade"), upgrade_page(sports_nav(build_stamp(web_file("lol.html"))), "lol"), "lol"), "text/html; charset=utf-8", keep=600)
+                    return self.send_shared(*self._v3(("page", "lol", "sports"), sports_nav(build_stamp(web_file("lol.html"))), "lol"), "text/html; charset=utf-8", keep=600)
                 if self._upgrade_on(q):
-                    return self.send_shared(*self._v3(("page", "lol", "upgrade"), upgrade_page(web_file("lol.html"), "lol"), "lol"), "text/html; charset=utf-8", keep=600)
-                return self.send_shared(*self._v3(("page", "lol"), web_file("lol.html"), "lol"), "text/html; charset=utf-8", keep=600)
+                    return self.send_shared(*self._v3(("page", "lol", "upgrade"), upgrade_page(build_stamp(web_file("lol.html")), "lol"), "lol"), "text/html; charset=utf-8", keep=600)
+                return self.send_shared(*self._v3(("page", "lol"), build_stamp(web_file("lol.html")), "lol"), "text/html; charset=utf-8", keep=600)
             if u.path == "/api/lol/board" and lol_public():
                 if not self.allowed():
                     sess = self.member()
@@ -6793,6 +6836,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(503, {"error": "sports_unavailable"})
         if code == 200 and u.path in ("/sports", "/sports/"):
             body = units_all.mark_html(body)            # ua-1: the classic NBA/NFL board words stakes as the hub shows them (off: as is)
+        if code == 200 and u.path in ("/sports", "/sports/", "/sports/results"):
+            body = build_stamp(body)                    # the build id in its head (no commit set = unchanged)
         if code == 200 and u.path in ("/sports", "/sports/", "/sports/results") and self._upgrade_on(q):
             body = upgrade_page(body, "sports-results" if u.path == "/sports/results" else "sports")
         if code == 200 and u.path in ("/sports", "/sports/", "/sports/results") and isinstance(body, bytes) and self._v3_on():
