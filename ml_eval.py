@@ -48,6 +48,8 @@ import time
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta, timezone
 
+from sqlite_ro import ro_connect      # escaped read-only file URI (a '#' or '%' in the path)
+
 UA = {"User-Agent": "cs2-scout/1.0"}
 GAMMA = "https://gamma-api.polymarket.com"
 CLOB = "https://clob.polymarket.com"
@@ -1405,7 +1407,7 @@ def _earliest_starts(con, tables=None):
 def earliest_starts(db_path):
     """_earliest_starts for a snapshot DB path ({} when it cannot be read)."""
     try:
-        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+        con = ro_connect(db_path, timeout=10)
     except sqlite3.Error:
         return {}
     try:
@@ -1433,7 +1435,7 @@ def forward_rows(db_path, excluded=None):
     if not db_path or not os.path.exists(db_path):
         return None, f"{db_path} not found (the live collector has not written snapshots here yet)"
     excl = Counter() if excluded is None else excluded
-    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+    con = ro_connect(db_path, timeout=10)
     try:
         tables = _forward_tables(con)
         if not tables:
@@ -1564,7 +1566,7 @@ def asks_at_cutoff(db_path):
     (bug sweep 2026-11-06 #21)."""
     out = {}
     try:
-        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=10)
+        con = ro_connect(db_path, timeout=10)
     except sqlite3.Error:
         return out
     # bug sweep 2026-11-06 #2: two streamed cursor passes, never .fetchall() - this runs inside the web process that

@@ -2826,7 +2826,8 @@ def lol_center_admin(path, q):
         after, limit = num("after", 0), min(num("limit", 500), 5000)
         if not db.exists():
             return {"rows": [], "note": "not written yet"}
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+        import sqlite_ro                 # escaped read-only file URI (finding E)
+        con = sqlite_ro.ro_connect(db, timeout=10)
         con.row_factory = sqlite3.Row
         try:
             plat = q.get("platform") if table != "lol_player_games" and table != "lol_games" else None
@@ -2982,7 +2983,8 @@ def lol_admin_query(which, sql):
     if not sql.lstrip().lower().startswith(("select", "with")):
         return {"error": "SELECT only"}
     ok = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, getattr(sqlite3, "SQLITE_RECURSIVE", 33)}
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+    import sqlite_ro                 # escaped read-only file URI (finding E)
+    con = sqlite_ro.ro_connect(db, timeout=10)
     con.row_factory = sqlite3.Row
     con.set_authorizer(lambda action, *a: sqlite3.SQLITE_OK if action in ok else sqlite3.SQLITE_DENY)
     t0 = time.time()
@@ -3634,7 +3636,8 @@ def _snapshot_counts():
     if not p.exists():
         out = {"exists": False}
     else:
-        con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+        import sqlite_ro                 # escaped read-only file URI (finding E)
+        con = sqlite_ro.ro_connect(p, timeout=5)
         try:
             since = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%S")
             total = con.execute("SELECT MAX(rowid) FROM ml_quotes").fetchone()[0] or 0
@@ -5790,7 +5793,8 @@ class Handler(BaseHTTPRequestHandler):
                 # bounded pages (2026-10-26 audit: ?since= with no end returned the whole table): rows in insertion order,
                 # page on with ?after=<next_after>; done = nothing more after this page
                 lim_, aft_ = qint(q, "limit", 5000, 1, 5000), qint(q, "after", 0, 0)
-                con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True, timeout=10)
+                import sqlite_ro                 # escaped read-only file URI (finding E)
+                con = sqlite_ro.ro_connect(db, timeout=10)
                 try:
                     got = con.execute("SELECT rowid, * FROM moves WHERE at >= ? AND rowid > ? ORDER BY rowid LIMIT ?",
                                       (q.get("since", ""), aft_, lim_)).fetchall()

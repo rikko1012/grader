@@ -78,7 +78,8 @@ def _open(srv, name="lol.db"):
     path = Path(srv.LOL_CENTER) / name
     if not path.exists():
         raise Down(name)
-    con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=2)
+    import sqlite_ro                 # escaped read-only file URI (finding E)
+    con = sqlite_ro.ro_connect(path, timeout=2)
     con.row_factory = sqlite3.Row
     return con
 
