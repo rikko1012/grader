@@ -575,3 +575,71 @@ def test_an_existing_lc2_store_is_recompared_under_lc6_once_bounded_and_its_lc2_
     d6 = adm["sports"]["nba"]
     assert d6["available"] + sum(d6["excluded"].values()) + sum(d6["unavailable"].values()) == 3     # each unit once
     assert adm["older_rules"] == {"lc-1": 0, "lc-2": 3} and adm["results"]["nba"]["with_settlement"] == 3
+
+
+# ------------------------------------------------------------------ NFL Underdog: verified vs unverified / mixed moves
+NFL_QB, NFL_RB, NFL_WR, NFL_TE = (f"nfl:player:espn:test{i}" for i in range(1, 5))     # TEST FIXTURE ids
+
+
+def _nfl_priors(lc, pid, stat, scope, specs, tag):
+    evs = []
+    with lc:
+        for i, (ln, var, sa) in enumerate(specs):
+            st = _t("2026-10-25T17:00:00Z", 24 * 7 * i // 4 + 24 * i)
+            eid = f"nfl:espn:{tag}{i}"
+            lc.execute("INSERT INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, "
+                       "line, known_at, revision, filled_at, sides_available) VALUES ('nfl','underdog',?,?,?,?,?,?,?,?,?,1,?,?)",
+                       (f"ud:{tag}{i}", pid, stat, scope, var, eid, st, ln, _t(st, -2), NOW, sa))
+            evs.append((eid, st))
+        lc.executemany("INSERT INTO closings_elig (rule, league, event_id, platform, offer_id, eligible, reason, event_status, "
+                       "real_start, checked_at) VALUES (?, 'nfl', ?, '', '', 1, NULL, 'final', ?, ?)",
+                       [(lvu.ELIG_RULE, e, st, NOW) for e, st in evs])
+
+
+def test_nfl_underdog_moved_lines_split_into_verified_and_unverified_or_mixed_on_a_fixture():
+    """The measurement the orchestrator asked for, on a LOCAL FIXTURE shaped like the NFL Underdog board of 2026-11-29
+    (the live numbers are the same fields on the deployed admin route: usual_line.coverage.nfl.latest.lc6.by_platform.
+    underdog.legacy_lc4.moved_by_outcome, .verified, .uncertain, .prior_excluded, .prior_unverified_reasons, and per
+    period in .by_platform_scope['underdog|<scope>']). Six lines the lc-4 rule called moved:
+      verified (2): a two-sided passing-yards line against two-sided priors; an Over-only receptions line against
+        Over-only priors;
+      unverified priors (2): a two-sided line whose priors were stored before lc-4 (sides NULL); one whose priors are
+        'balanced' records offering one side (a suspension or a one-listed line - the record cannot tell);
+      category mixing (2): an Over-only first-quarter line against two-sided first-quarter priors; a two-sided line whose
+        lc-4 usual line needed two Over-only priors.
+    Only the two verified lines keep a card block."""
+    lc = lvu.connect()
+    two, nul, bal1, one = ("balanced", "over,under"), ("balanced", None), ("balanced", "over"), ("one_sided", "over")
+    _nfl_priors(lc, NFL_QB, "pass_yds", "full_game", [(230.5,) + two] * 4, "qb")
+    _nfl_priors(lc, NFL_TE, "receptions", "full_game", [(3.5,) + one] * 3, "te")
+    _nfl_priors(lc, NFL_WR, "receptions", "full_game", [(4.5,) + nul] * 4, "wr")
+    _nfl_priors(lc, NFL_WR, "rec_yds", "full_game", [(60.5,) + bal1] * 4, "wy")
+    _nfl_priors(lc, NFL_RB, "rush_yds", "q1", [(15.5,) + two] * 4, "rq")
+    _nfl_priors(lc, NFL_RB, "rush_att", "full_game", [(14.5,) + two] * 2 + [(14.5,) + one] * 2, "ra")
+    lc.close()
+    q = lambda line, sides=S2, var="balanced": {"platform": "underdog", "variant": var, "sides": sides, "line": line,  # noqa: E731
+                                                 "forecast_id": None}
+    ev_id = "nfl:espn:sunday"
+    rows = {"qb": (NFL_QB, "pass_yds", "full_game", q(255.5)), "te": (NFL_TE, "receptions", "full_game", q(4.5, ONE_OVER_Q, "one_sided")),
+            "wr": (NFL_WR, "receptions", "full_game", q(6.5)), "wy": (NFL_WR, "rec_yds", "full_game", q(80.5)),
+            "rq": (NFL_RB, "rush_yds", "q1", q(1.5, ONE_OVER_Q, "one_sided")), "ra": (NFL_RB, "rush_att", "full_game", q(18.5))}
+    rows = {k: {"event_id": ev_id, "player_id": p, "stat": s, "scope": sc, "quotes": [qq]} for k, (p, s, sc, qq) in rows.items()}
+    ev = h.event(eid=ev_id, start=TONIGHT)
+    ev = {ev_id: ("rid", ev.__class__(**{**ev.__dict__, "league": "nfl"}), {})}
+    players = (NFL_QB, NFL_RB, NFL_WR, NFL_TE)
+    p = lvu.BoardPass("nfl", NOW, ev, {}, {x: h.NY for x in players}, {h.NY: set(players)}, {}, {}, {}, lambda x: x).load(rows)
+    out = [e for x in players for e in p.player(x, [])]
+    fin = p.finish()
+    ud = fin["coverage"]["lc6"]["by_platform"]["underdog"]
+    by = ud["legacy_lc4"]["moved_by_outcome"]
+    assert ud["legacy_lc4"]["moved"] == 6
+    assert by == {"verified_moved_same_dir": 2, "depended_on_unverified_priors": 2, "depended_on_category_mixing": 2,
+                  "current_line_unverified": 0}
+    assert ud["verified"] == {"lines": 2, "moved": 2} and ud["uncertain"] == {"lines": 2, "moved": 2}
+    assert ud["prior_excluded"] == {"unverified_sides": 8, "category_mismatch": 6}
+    assert ud["prior_unverified_reasons"] == {"sides_not_recorded": 4, "single_side_listing_unknown": 4}
+    assert fin["coverage"]["lc6"]["by_platform_scope"]["underdog|q1"]["legacy_lc4"]["moved_by_outcome"][
+        "depended_on_category_mixing"] == 1
+    assert sorted((e["stat"], e["b"]["dir"]) for e in out) == [("pass_yds", "above"), ("receptions", "above")]
+    share = by["verified_moved_same_dir"] / ud["legacy_lc4"]["moved"]
+    assert round(share, 3) == 0.333                                  # fixture share, NOT a live measurement

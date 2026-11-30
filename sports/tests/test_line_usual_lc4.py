@@ -343,7 +343,7 @@ def test_real_build_one_sided_line_is_compared_only_with_one_sided_priors_of_its
     # three earlier Over-only games of the same key (verified: one_sided, Over offered at their closing revisions)
     evs = []
     with lc:
-        for i, ln in enumerate((23.5, 24.5, 25.5)):
+        for i, ln in enumerate((20.5, 21.5, 21.0)):
             st = _t("2026-11-10T23:00:00Z", 24 * i)
             lc.execute("INSERT INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, "
                        "line, known_at, revision, filled_at, sides_available) VALUES ('nba','underdog',?,?,'points',"
@@ -359,10 +359,13 @@ def test_real_build_one_sided_line_is_compared_only_with_one_sided_priors_of_its
     side = {(r["platform"], r["line"]): dict(r) for r in lc.execute("SELECT platform, line, usual, n, dir, sides_available, "
                                                                    "model_side, variant, line_category FROM side")}
     lc.close()
-    assert side[("underdog", 24.5)] == {"platform": "underdog", "line": 24.5, "usual": 24.5, "n": 3, "dir": None,
-                                        "sides_available": "over", "model_side": None, "variant": "one_sided",
-                                        "line_category": lvu.ONE_OVER}   # the unoffered Under is never logged as its side
-    assert ("underdog", 24.5) not in {(e["p"], e["b"]["line"]) for e in pf["line_vs_usual"]}     # unmoved: no block
+    s1 = side[("underdog", 24.5)]
+    assert (s1["n"], s1["dir"], s1["sides_available"], s1["model_side"], s1["variant"], s1["line_category"]) == \
+        (3, "above", "over", None, "one_sided", lvu.ONE_OVER)        # the unoffered Under is never logged as its side
+    one = {(e["p"], e["b"]["line"]): e["b"] for e in pf["line_vs_usual"]}[("underdog", 24.5)]
+    assert (one["usual"], one["n"], one["dir"]) == (s1["usual"], 3, "above") and 20.5 <= one["usual"] <= 21.5
+    # the card block of a one-sided line compares lines only: it names no side, so the unoffered Under never appears
+    assert not {"side", "pick", "over", "under", "p_over", "p_under", "lean", "sides"} & set(one)
     assert side[("underdog", 20.5)]["sides_available"] == "over,under" and side[("underdog", 20.5)]["model_side"] == "under"
     assert side[("underdog", 20.5)]["usual"] == 20.5 and side[("underdog", 20.5)]["line_category"] == lvu.TWO_SIDED
     assert side[("prizepicks", 26.5)]["sides_available"] == "over,under"
