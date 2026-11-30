@@ -51,6 +51,10 @@ def test_polish_shots(browser, env, monkeypatch, size, theme):
         p.locator("#hub-filters-toggle").click()
         p.wait_for_selector("#hub-filter-pop:not([hidden])")
         snap(p, f"board_filters_open_{w}_{theme}")
+        more = p.locator("#hub-filter-pop .sc-more-filters")
+        if more.count() and not more.evaluate("d => d.open"):          # after: the "More filters" disclosure opened
+            more.locator("summary").click()
+            snap(p, f"board_more_filters_open_{w}_{theme}")
         p.locator("#hub-filter-pop .h-pop-foot [data-hub=filters]").click()
         p.locator("#hub-sports [data-id=nba]").click()
         p.wait_for_selector(f"{ROW}[data-record^='nba|']", timeout=20000)
