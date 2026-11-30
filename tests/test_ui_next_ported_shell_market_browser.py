@@ -431,6 +431,41 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
         p.ctx.close()
 
 
+def test_a_failed_market_edge_read_is_read_again_instead_of_waiting_for_the_next_board_load(browser, live):
+    """Found settling the 768px pick() timeout (2026-11-30): a market-edge read that failed (a 503 while the server's board rebuilds,
+    or the 15 s abort) with no copy yet left the Market edge cells waiting until the next board load. The page now reads it again
+    after 5 s (then 10, 20). Here every NBA read answers 503 until the NBA board shows its waiting cells; then the server is back
+    and the cells fill with no click and no board load."""
+    c = nxt(browser, live, {"width": 768, "height": 900})
+    down, failed, served = [1], [], []
+
+    def edge(route):
+        if down:
+            failed.append(route.request.url)
+            route.fulfill(status=503, content_type="application/json", body='{"error":"board_unavailable"}')
+        else:
+            served.append(route.request.url)
+            route.continue_()
+    c.route("**/api/upgrade/market-edge?sport=nba*", edge)
+    try:
+        p = c.new_page()
+        p.errors = []
+        p.on('pageerror', lambda e: p.errors.append(str(e)))
+        p.goto(live.url + '/#all-sports')
+        p.wait_for_selector('#hub-rows tr[data-record]', timeout=30000)
+        p.locator('#hub-sports [data-id=nba]').click()
+        p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].length && [...document.querySelectorAll('#hub-rows tr[data-record]')].every(r => r.dataset.record.startsWith('nba|'))", timeout=20000)
+        p.wait_for_function("!!document.querySelector('#hub-rows .h-medge-wait')", timeout=10000)
+        p.wait_for_function("() => new Promise(r => setTimeout(() => r(true), 1000))")      # the NBA tab's own read has failed too
+        assert failed, failed
+        down.clear()                                                  # the server's board is back
+        p.wait_for_function("!document.querySelector('#hub-rows .h-medge-wait')", timeout=40000)   # retries after 5, 10, 20 s
+        assert served and p.locator('#hub-rows tr[data-record] td.h-c-medge .h-medge b').count() >= 1, (failed, served)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
 LONG_SCOUT = """() => [...document.querySelectorAll('#hub-rows tr.h-row')].map(r => { const b = e => e.getBoundingClientRect();
   const pl = b(r.querySelector('.h-player')), sc = b(r.querySelector('td.h-c-scout')), mk = r.querySelector('td.h-c-market'), name = b(mk.querySelector('b')), row = b(r);
   const hit = (a, c) => a.left < c.right - 0.5 && a.right > c.left + 0.5 && a.top < c.bottom - 0.5 && a.bottom > c.top + 0.5;

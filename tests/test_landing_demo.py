@@ -330,6 +330,8 @@ def test_700_http_visitors_share_one_body_and_etag(srv, monkeypatch):
     monkeypatch.setattr(landing_v3, "_kick", lambda *a: None)
     first = landing_v3.page(srv, JOIN)
     monkeypatch.setattr(landing_v3, "build", lambda *a, **k: pytest.fail("rebuild on request"))
+    # the production backlog (server.py main sets 2048); the default 5 reset connections under 48 workers on Windows (2026-11-30)
+    monkeypatch.setattr(ThreadingHTTPServer, "request_queue_size", 2048)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
