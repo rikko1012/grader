@@ -21,9 +21,12 @@ HLTV schema facts this relies on (checked on the 2026-11-05 full extract, cs2_sc
 - duplicates: a series appears once (by HLTV match id) and each map number once within it, whatever rows the joins return.
 
 Caching (700 members at once): hltv single flight per player, kept 15 minutes in hltv's bounded cache and on the data disk
-(hltv_store); the read takes one of hltv_maps' 3 HLTV read slots; a failed read keeps the last good answer (transient-failure rule).
+(hltv_store); the read takes one of this module's own 2 HLTV read slots (SLOTS below - never hltv_maps' 3, so a cold burst of
+series reads cannot crowd out the live map cards' player-maps reads; review 2026-11-30); a failed read keeps the last good answer
+(transient-failure rule).
 Flag: SCOUT_TWO_MAP_HISTORY == "1" (server.DEFAULT_ON sets it; "0" on Render turns it off). Off: no route, no field, no request."""
 import os
+import threading
 from datetime import date, timedelta
 
 import hltv
@@ -36,6 +39,11 @@ MAX_SERIES = 300          # series kept in the answer (the busiest HLTV player o
 CAP = 10                  # the card shows the last 10 qualifying series
 LOADER = None             # tests / local renders: loader(nick, team, since) -> (hltv id, rows) in place of the database read
 SCOPES = ("1", "12", "123")   # Map 1, Maps 1-2, Maps 1-3 (the board's line scopes)
+# own read slots (not hltv_maps.SLOTS): with shared slots a cold burst of distinct players doubled the reads on hltv_maps' 3 slots
+# and player-maps answers went unavailable (review probe: 40 players over 5 s, 0.4 s reads: 0 -> 57 failed map-card loads).
+# 2 slots + hltv_maps' 3 = at most 5 of the pool's 16 connections; each read is bounded by the 5 s statement timeout.
+SLOTS = threading.BoundedSemaphore(2)
+SLOT_WAIT = 2.0
 
 
 def on(env=os.environ):
@@ -197,12 +205,12 @@ def for_player(nick, team=None, loader=None, today=None):
         day = today or date.today()
         since = (day - timedelta(days=DAYS)).isoformat()
         try:
-            if not hltv_maps.SLOTS.acquire(timeout=hltv_maps.SLOT_WAIT):
+            if not SLOTS.acquire(timeout=SLOT_WAIT):
                 raise TimeoutError("HLTV two-map history: all read slots busy")
             try:
                 pid, rows = (loader or _load)(nick, team, since)
             finally:
-                hltv_maps.SLOTS.release()
+                SLOTS.release()
         except Exception as e:                                   # noqa: BLE001 - the card shows its retry state, never a grade
             return hltv._remember(key, {"state": "unavailable", "transient": hltv.is_transient(e) or isinstance(e, TimeoutError)},
                                   ok=False)

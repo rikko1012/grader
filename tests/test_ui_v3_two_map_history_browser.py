@@ -359,3 +359,28 @@ def test_page_rule_equals_the_server_rule_on_real_and_edge_series(browser, on):
         assert n_push and n_hs and n_sc
     finally:
         c.close()
+
+
+def test_long_opponent_names_fit_at_375_on_a_whole_line(browser, on, monkeypatch):
+    """review 2026-11-30: real HLTV team names run long ("Rhyno Esports Academy Club", "Nemiga Gaming International"); at 375 px
+    with Dust 2 + Mirage and the whole line 36.0 the table still fits its box and the page has no sideways scroll."""
+    long_names = ["Rhyno Esports Academy Club International", "Nemiga Gaming", "SuperLongOrganisationNameWithoutAnySpaces"]
+
+    def long_loader(nick, team, since):
+        rows = [r for r in series_rows(nick) if r[1] >= since]
+        return 4242, [r[:9] + (long_names[r[0] % 3],) + r[10:] for r in rows]
+    monkeypatch.setattr(T, "LOADER", long_loader)
+    env = on
+    c, p = page(browser, env, PHONE, "light")
+    try:
+        open_card(p, "cs2", "mika7")                                               # Maps 1-2 kills 36.0
+        p.wait_for_selector("#hub-detail > .v3p-tmh [data-v3p-tm-why]", timeout=20000)
+        picks(p, "dust2", "mirage")
+        wait_pair(p, "dust2", "mirage")
+        b = read_block(p)
+        assert b["rows"] and any(r[0].startswith(long_names[2]) for r in b["rows"]), b["rows"]
+        assert b["head"][-1] == "At 36", b["head"]
+        fits(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()

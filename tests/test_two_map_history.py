@@ -382,14 +382,69 @@ def test_a_failed_read_keeps_the_last_good_answer(monkeypatch):
 
 
 def test_all_read_slots_busy_is_unavailable_not_none(monkeypatch):
-    monkeypatch.setattr(hltv_maps, "SLOT_WAIT", 0.05)
-    held = [hltv_maps.SLOTS.acquire(timeout=1) for _ in range(3)]
+    monkeypatch.setattr(T, "SLOT_WAIT", 0.05)
+    held = [T.SLOTS.acquire(timeout=1) for _ in range(2)]
     try:
         assert T.for_player("JACKZ", "OG", _loader)["state"] == "unavailable"
     finally:
         for h in held:
             if h:
+                T.SLOTS.release()
+
+
+def test_series_reads_never_take_the_map_cards_read_slots(monkeypatch):
+    """review 2026-11-30: the series read has its own slots. Every series slot busy -> player-maps still reads; every player-maps
+    slot busy -> the series read still runs. (Shared slots: a cold burst of distinct players made live map cards unavailable.)"""
+    assert T.SLOTS is not hltv_maps.SLOTS
+    monkeypatch.setattr(T, "SLOT_WAIT", 0.05)
+    monkeypatch.setattr(hltv_maps, "SLOT_WAIT", 0.05)
+    held = [T.SLOTS.acquire(timeout=1) for _ in range(2)]
+    try:
+        assert hltv_maps.for_player("JACKZ", "OG", loader=lambda n, t, s: (1, []))["state"] == "none"   # read ran (not unavailable)
+    finally:
+        for h in held:
+            if h:
+                T.SLOTS.release()
+    held = [hltv_maps.SLOTS.acquire(timeout=1) for _ in range(3)]
+    try:
+        assert T.for_player("JACKZ", "OG", _loader)["state"] == "ok"
+    finally:
+        for h in held:
+            if h:
                 hltv_maps.SLOTS.release()
+
+
+def test_a_cold_burst_of_players_fails_no_more_map_cards_with_the_history_on(monkeypatch):
+    """review 2026-11-30: 20 distinct players opened within 2 s (3 members each), 0.4 s reads: every member reads player-maps,
+    then the series. The player-maps failures with the history on stay at the off count (the series reads use their own slots;
+    with shared slots this burst failed 0 -> 18 map-card loads)."""
+    import random
+    import threading
+    import time
+
+    def burst(with_series):
+        hltv._CACHE.clear()
+        hltv._META.clear()
+        bad = []
+
+        def lm(nick, team, since):
+            time.sleep(0.4)
+            return 1, []
+
+        def member(i):
+            time.sleep(random.Random(i).random() * 2.0)
+            nick = f"cold{i % 20}"
+            if hltv_maps.for_player(nick, "t", loader=lm)["state"] == "unavailable":
+                bad.append(nick)
+            elif with_series:
+                T.for_player(nick, "t", lambda n, t, s: (time.sleep(0.4), _loader(n, t, s))[1])
+        ts = [threading.Thread(target=member, args=(i,)) for i in range(60)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        return len(bad)
+    off = burst(False)
+    on = burst(True)
+    assert on <= off + 3, (off, on)
 
 
 def test_the_last_good_answer_survives_a_restart_on_the_data_disk(monkeypatch, tmp_path):
