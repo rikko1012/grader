@@ -354,7 +354,7 @@ h3{font-size:30px;line-height:1.2;font-weight:600;letter-spacing:-.02em;text-wra
 
 /* record */
 .rec-eb{grid-column:1 / -1}
-.record .body{margin-top:24px}
+
 .more{margin-top:24px}
 .more .tl{display:inline-flex;align-items:center;gap:4px;min-height:44px;color:var(--color-text);text-decoration:underline;text-decoration-color:var(--color-border);text-underline-offset:5px;
   transition:text-decoration-color var(--dur-press) var(--ease-ui)}

@@ -3,8 +3,8 @@ DESIGN_RULES.md. No network, no production data: real-shaped board / record / re
 
 - view-only (owner access rule): every product picture (browser, phone, Inside panels, Slip stage) is aria-hidden or role="img" and
   holds no link, button, input, tabindex or toggle; the page's only buttons are the five FAQ triggers;
-- every number comes from the shared bodies (board snapshot, /api/record, /api/reviews); the only typed-in ones are the owner's
-  attributed +46U post and 6-man story; the template carries no player stat, percentage or price;
+- every number comes from the shared bodies (board snapshot, /api/reviews); nothing is typed in (the owner's units post and 6-man
+  story went with the public record, 2026-11-30); the template carries no player stat, percentage or price;
 - frame rows (critic round 2): one lettered market per player, ANY letter, in the neutral rule order with two-app markets first;
   ONE highlighted row leads, tinted - since critic round 3 simply the first row of that order (never chosen for clearing its
   break-even, and the board row prints no break-even; fewer than FRAME_MIN live rows: the dated saved board); the subtitle names
@@ -14,7 +14,7 @@ DESIGN_RULES.md. No network, no production data: real-shaped board / record / re
   (the role on the name line, no per-card chip) whose value slot is a lock (no number in the source); each flown board card stays
   in its box dimmed to 30% (brief 6b, critic round 5: no 'Added to slip' outlines, no summary line) and the slip panel ends with its
   own Try CTA;
-- record = Won / Lost / Push counts only; the decided count = the table's Won + Lost; the review score never ticks;
+- no public record on the page (owner 2026-11-30: tests/test_landing_no_record.py); the review score never ticks;
 - copy / CSS hard rules: no banned words, no arrows or middle-dot strings in page copy, curly apostrophes, one uppercase tag, green
   on one selector, no gradient / blur / shadow except the Slip flight token; every Try button (six) opens the free-trial checkout,
   the weekly link once;
@@ -388,33 +388,28 @@ def test_view_only_nothing_inside_a_frame_is_usable(srv, monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------------------ proof + record
-def test_record_table_and_decided_count_come_from_the_record_answers(srv, monkeypatch):
+def test_the_record_answers_never_reach_the_landing(srv, monkeypatch):
+    """Owner 2026-11-30: no public record on the landing. The record answers sit in the shared store; none of them prints."""
     seed(srv, monkeypatch, board())
     s = build(srv).decode("utf-8")
-    rec = block(s, 'id="record"')
-    rows = re.findall(r'<tr><th scope="row"><span>(?:<b class="lg">)?([^<]+)(?:</b><b class="sh" aria-hidden="true">LoL</b>)?</span><small>([^<]+)</small></th><td class="w">([\d,]+)</td><td class="l">([\d,]+)</td><td class="p">([\d,]+)</td></tr>', rec)
-    assert [r[0] for r in rows] == ["CS2", "League of Legends", "NBA", "NFL"] and rows[0][1:] == ("40 matches", "100", "90", "2")
-    decided = sum(int(w) + int(l) for _n, _m, w, l, _p in rows)
-    assert decided == 1010
-    proof = block(s, '<section class="proof"')
-    assert f'data-to="{decided}"' in proof and f'>{decided:,}</span><span class="sr-only">{decided:,}</span>' in proof
-    assert "%" not in text(rec.encode()) and "From the public record, Nov 22, 2026." in text(rec.encode())
-    assert "Each sport is counted" not in s                                           # one caption (brief 7: per-sport rules on /record)
+    assert 'id="record"' not in s and '<table class="rec">' not in s and 'href="/record"' not in s and 'href="#record"' not in s
+    assert "1,010" not in s and "decided picks" not in s and "data-to=" not in s and not re.search(r"record", s, re.I)
 
 
-def test_proof_strip_is_live_attributed_and_the_score_never_ticks(srv, monkeypatch):
+def test_proof_strip_is_the_review_score_only(srv, monkeypatch):
+    """The proof strip keeps only the members' review score (the +46U units post and the record count went, 2026-11-30)."""
     monkeypatch.setenv("LANDING_PUBLIC_URL", "https://propsgrader.com")
     seed(srv, monkeypatch, board())
     s = build(srv).decode("utf-8")
     proof = block(s, '<section class="proof"')
-    assert '<span class="tk" aria-hidden="true" data-to="46" data-pre="+" data-suf="U" style="min-width:4ch">+46U</span><span class="sr-only">+46U</span>' in proof
-    assert ('<p class="pl">on Grader 4 mans in the past week, and Grader has only been live 2 weeks.'
-            '<span class="sr-only"> (4 mans are 4-pick slips.)</span></p>') in proof and proof.count("46U") == 2   # brief verbatim
-    assert '<p class="cap">Trey on X, Nov 20, 2026</p>' in proof                       # attribution only (hard rule 0.6)
-    assert 'href="/record">See the record<' in proof and 'href="/reviews">Read all reviews<' in proof and '<div class="pf">' in proof
+    assert "46U" not in s and "Trey on X" not in s and "4 mans" not in s and "data-to=" not in s
+    assert 'href="/reviews">Read all reviews<' in proof and '<div class="pf pf-solo">' in proof
     assert '<span class="star" aria-hidden="true">★</span>&nbsp;4.8</span><span class="sr-only">4.8 out of 5</span>' in proof
-    assert proof.count("data-to=") == 2 and "from 12 member reviews. Every review is published, whatever its rating." in proof
+    assert "from 12 member reviews. Every review is published, whatever its rating." in proof
     assert "#5BD69A" not in proof and "good" not in proof
+    seed(srv, monkeypatch, board(), rv={"summary": {"count": 0}, "reviews": []})
+    landing_v3.reset()
+    assert '<section class="proof"' not in build(srv).decode("utf-8")      # no reviews: no proof strip at all (never a 0)
 
 
 def test_missing_inputs_drop_their_blocks_and_the_page_still_serves(srv, monkeypatch):
@@ -457,19 +452,16 @@ def test_review_cards_escape_feature_by_rule_and_leave_handles_off(srv, monkeypa
     assert len(quotes) == 3                       # complete reviews first, then ONE excerpt fills the row (critic round 4, reverses D38)
     assert quotes[0].startswith("The cards explain every lean") and quotes[1] == "Reasons behind each prop are great for me"
     assert quotes[2] == "Love the stats and reasons behind each prop."     # whole sentences, no ellipsis (critic round 7)
-    assert '<p class="st-t">A member ran his first ever 6&nbsp;man with Grader and cashed.</p>' in m   # Prop Grader's post: no quote marks
+    assert 'class="story"' not in m and "cashed" not in s and "6&nbsp;man" not in s    # 2026-11-30: no result anecdote on the landing
     caps = re.findall(r"<figcaption>(Paying member[^<]*)", m)
     assert [c.strip() for c in caps] == ["Paying member, Nov 16, 2026"] * 3 and not any(n in m for n in ("longform", "slipper", "earner"))
     assert "Hit big" not in m and "profitable" not in m and "YALL" not in m and "guaranteed" not in m and "Paying member ·" not in m
     assert m.count('<a class="tl" href="/reviews">Full review</a>') == 1 and "…" not in m and "2026.<" not in m   # the excerpt links its review
     assert ('<p class="rv-line"><a href="/reviews"><span aria-hidden="true"><span class="star">★</span>&nbsp;4.8 ·&nbsp;</span>'
             '<span class="sr-only">Rated 4.8 out of 5 from </span>12 reviews, all published</a></p>') in m
-    assert "st-r" not in m and m.count("4.8") == 2                    # one rating line beside the H2; the 6-man card is the post only
-    # brief 8 / critic round 7: Prop Grader's own post is the featured card under the H2 (its own source label first), then the reviews
-    assert m.index('class="story"') < m.index('class="rqs n3"') and '<p class="st-k">From Prop Grader on X</p>' in m
-    assert m.index('<p class="st-k">') < m.index('<p class="st-t">')
+    assert "st-r" not in m and m.count("4.8") == 2                    # one rating line beside the H2
+    assert 'class="rqs n3"' in m and "From Prop Grader on X" not in m
     assert '<h2 id="rv-title">Members, in their words.</h2>' in m
-    assert '<p class="st-by">One member, one night: a result, not a promise.</p>' in m and "Shared by" not in m   # attributed once
 def test_review_order_cut_rule_and_curly_apostrophes():
     rv = {"summary": {"count": 3}, "reviews": [
         review(1, "a", "Love the stats and the reasons. Paid me big last week, money every day."),            # cut, 6 words left: fill
@@ -508,7 +500,7 @@ def test_reviews_naming_the_old_brand_are_never_featured(srv, monkeypatch):
 
 
 # ---------------------------------------------------------------------------------------------------------- copy + structure
-SECTION_ORDER = ['class="nav"', 'class="hero"', 'class="proof"', 'id="how"', 'id="inside"', 'id="why"', 'id="slip"', 'id="record"',
+SECTION_ORDER = ['class="nav"', 'class="hero"', 'class="proof"', 'id="how"', 'id="inside"', 'id="why"', 'id="slip"',
                  'id="members"', 'id="pricing"', 'id="faq"', 'id="final"', 'class="foot"']
 
 
@@ -524,7 +516,7 @@ def test_sections_follow_the_brief_order_and_wording(srv, monkeypatch):
                  "Then $24.99/month. Cancel anytime.", "Open the board. Read the grade. Play your line.",
                  "What members see when they log in.", "When the apps disagree, you see it first.", "Built for CS2, not bolted on.",
                  "Slips, built from graded lines.",
-                 "Saved before the game. Scored after.", "See every pick on the record", "Members, in their words.",
+                 "Members, in their words.",
                  "Start with a free day.", "One plan with everything. Cancel anytime from your Whop account.",
                  "Your first day is free. Then $24.99/month until you cancel.", "Secure checkout on Whop", "Questions.",
                  "Prop Grader gives chances, not certainties. Play only what you can afford to lose."):
@@ -534,7 +526,7 @@ def test_sections_follow_the_brief_order_and_wording(srv, monkeypatch):
     assert "graded on the board right now" not in s and "already graded" not in s and 'class="hero-proof"' not in s
     assert "model likes" not in t and 'class="l2"' not in s                            # the owner's sub, verbatim at every width
     # rulebook 7.5 / 7.7 (critic round 6): Inside carries its eyebrow, Why gives its own up (the budget is 4)
-    assert re.findall(r'<p class="eb[^"]*">([^<]+)</p>', s) == ["How it works", "Inside Prop Grader", "Slip Studio", "The public record"]
+    assert re.findall(r'<p class="eb[^"]*">([^<]+)</p>', s) == ["How it works", "Inside Prop Grader", "Slip Studio"]
 
 
 def test_faq_is_a_five_item_button_accordion_with_the_live_answers(srv, monkeypatch):
@@ -542,7 +534,7 @@ def test_faq_is_a_five_item_button_accordion_with_the_live_answers(srv, monkeypa
     s = build(srv).decode("utf-8")
     faq = block(s, 'id="faq"')
     qs = re.findall(r'<h3><button type="button" id="(q\d)" aria-expanded="(true|false)" aria-controls="(a\d)">([^<]+)<i aria-hidden="true"></i></button></h3>', faq)
-    assert [q[3] for q in qs] == ["Is this a picks group?", "What happens after my free day?", "How do I know the grades are honest?",
+    assert [q[3] for q in qs] == ["Is this a picks group?", "What happens after my free day?", "How do I check a grade?",
                                   "Will I win every day?", "Can I cancel?"]
     assert [q[1] for q in qs] == ["true", "false", "false", "false", "false"]
     for _q, _e, a, _t in qs:
@@ -989,37 +981,17 @@ def test_inside_keeps_the_cs2_row_as_text_when_only_the_gap_panel_exists(srv, mo
     assert ".ipair{display:grid;row-gap:96px;margin-top:64px}" in css and ".icol+.icol>.ipanel{grid-column:1 / span 7}" in css
 
 
-def test_record_caption_ties_to_the_proof_number_and_names_the_missing_sports(srv, monkeypatch):
-    """Critic round 6: the table caption prints the proof strip's decided count; pushes are labelled not counted; the board's sports
-    that the record does not show get one plain line (never a 0 / 0 row, never a sport whose read merely failed)."""
-    seed(srv, monkeypatch, board())
-    s = build(srv).decode("utf-8")
-    rec = block(s, 'id="record"')
-    n = re.findall(r'data-to="(\d+)"', s)[1]                                 # [0] is +46U, [1] the record's decided count
-    assert f"<caption>{int(n):,} decided picks, by sport</caption>" in rec and "Every decided pick" not in rec
-    assert '<th scope="col">Push<span class="sr-only"> (not counted)</span></th>' in rec
-    # critic round 7: one caption under the table (rulebook 3); pushes and the missing sports in it
-    caps = re.findall(r'<p class="cap">([^<]+)</p>', rec)
-    assert len(caps) == 1 and caps[0].endswith(". " + landing_v3.ledger_note(landing_v3._inputs(srv, False)["record"], landing_v3.sports_on())) and "rec-gap" not in s
-    rec_sp = {k: {"totals": {"wins": 3, "losses": 2}} for k in ("cs2", "lol")}
-    assert landing_v3.ledger_gap(rec_sp, ["cs2", "lol", "soccer", "tennis"]) == "Soccer and tennis are not on the record yet."
-    assert landing_v3.ledger_gap(rec_sp, ["cs2", "tennis"]) == "Tennis is not on the record yet."
-    assert landing_v3.ledger_note(rec_sp, ["cs2", "tennis"]) == "Pushes not counted; tennis is not on the record yet."
-    assert landing_v3.ledger_note(rec_sp, ["cs2", "lol"]) == "Pushes not counted."
-    assert landing_v3.ledger_gap(rec_sp, ["cs2", "lol", "nba"]) == ""                    # nba's read failed: an outage, never named
-    rec_sp["nfl"] = {"totals": {"wins": 0, "losses": 0, "pushes": 1}}
-    assert landing_v3.ledger_gap(rec_sp, ["cs2", "nfl"]) == "NFL has no decided picks yet."
-    assert landing_v3.ledger_note(rec_sp, ["cs2", "nfl", "soccer"]) == "Pushes not counted; soccer is not on the record yet; NFL has no decided picks yet."
-    assert landing_v3.ledger_gap({}, ["soccer"]) == ""                                   # no record at all: no table, no line
-
-
-def test_a_sport_with_nothing_decided_is_left_out_never_zero(srv, monkeypatch):
-    seed(srv, monkeypatch, board(), recs=False)
-    for sp, t in (("cs2", (100, 90, 2)), ("lol", (50, 40, 1)), ("nba", (300, 280, 3)), ("nfl", (0, 0, 0))):
-        srv._store_result(landing_v3.record_key(sp), 200, json.dumps(record_doc(sp, *t)).encode(), 600, 600)
-    s = build(srv).decode("utf-8")
-    rec = block(s, 'id="record"')
-    assert "<span>NFL</span>" not in rec and ">0<" not in rec and 'data-to="860"' in s
+def test_no_record_table_caption_or_sport_gap_line_whatever_the_record_holds(srv, monkeypatch):
+    """The record table, its caption and its "not on the record yet" / "no decided picks yet" lines are gone (2026-11-30), with a
+    full record, a sport with nothing decided, or none at all; the ledger helpers went with them."""
+    for recs in ((("cs2", (100, 90, 2)), ("nfl", (0, 0, 0))), ()):
+        seed(srv, monkeypatch, board(), recs=False)
+        for sp, t in recs:
+            srv._store_result(landing_v3.record_key(sp), 200, json.dumps(record_doc(sp, *t)).encode(), 600, 600)
+        landing_v3.reset()
+        s = build(srv).decode("utf-8")
+        assert "<caption>" not in s and "not on the record yet" not in s and "no decided picks" not in s and 'data-to="' not in s
+    assert not any(hasattr(landing_v3, n) for n in ("ledger", "ledger_gap", "ledger_note", "OWNER_UNITS", "OWNER_STORY"))
 
 
 def test_phone_why_list_is_the_briefs_four_rows_never_a_stake_or_verdict():
@@ -1051,12 +1023,11 @@ def test_hero_shows_up_to_six_rows_in_rule_order():
     assert "z-index:10;margin:0;width:288px" in css                    # the phone's top = the frame's top
 
 
-def test_members_heading_says_in_their_words_only_over_member_reviews(srv, monkeypatch):
-    """Critic round 6: with no review card the band holds Prop Grader's own post alone, so the H2 never labels it a member's words."""
+def test_no_members_band_without_member_reviews(srv, monkeypatch):
+    """With no review the members band is left out (its one other card, the owner's 6-man post, went 2026-11-30): never an empty band."""
     seed(srv, monkeypatch, board(), rv={"summary": {"count": 0}, "reviews": []})
-    m = block(build(srv).decode("utf-8"), 'id="members"')
-    assert '<h2 id="rv-title">Members.</h2>' in m and "in their words" not in m and 'class="rqs' not in m
-    assert '<p class="st-k">From Prop Grader on X</p>' in m and "One member, one night: a result, not a promise." in m
+    s = build(srv).decode("utf-8")
+    assert 'id="members"' not in s and "From Prop Grader on X" not in s and "One member, one night" not in s
 
 
 def test_round7_frame_count_line_and_how_it_works_fragments(srv, monkeypatch):

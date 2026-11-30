@@ -58,7 +58,7 @@
   const av = n => `<span class="fx-av" aria-hidden="true">${esc(n[0].toUpperCase())}</span>`;
   const hitCls = r => r >= 0.6 ? 'good' : r < 0.4 ? 'poor' : 'mid';
   const ln = v => String(v);
-  const appbar = on => `<div class="fx-bar" aria-hidden="true"><span class="fx-brand"><i>1T</i>Prop Grader</span><nav>${['Board', 'Slips', 'My picks', 'Record', 'Tools'].map(n => `<span${n === on ? ' class="on"' : ''}>${n}</span>`).join('')}</nav><span class="fx-ex">Saved example</span><span class="fx-slipbtn">Slip <b class="fx-cnt">0</b></span></div>`;
+  const appbar = on => `<div class="fx-bar" aria-hidden="true"><span class="fx-brand"><i>1T</i>Prop Grader</span><nav>${['Board', 'Slips', 'EV', 'My picks', 'Tools'].map(n => `<span${n === on ? ' class="on"' : ''}>${n}</span>`).join('')}</nav><span class="fx-ex">Saved example</span><span class="fx-slipbtn">Slip <b class="fx-cnt">0</b></span></div>`;
   const PLUS = '<svg viewBox="0 0 16 16" aria-hidden="true"><path class="p" d="M8 3v10M3 8h10"/><path class="c" d="M3.5 8.5l3 3 6-7"/></svg>';
   function toaster(el) {
     let t = null;

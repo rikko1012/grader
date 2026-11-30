@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-sc-sport="cs2">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Prop Grader · Every player prop, graded at your line</title>
+<meta name="description" content="PrizePicks and Underdog lines on one board, with a projection, a model estimate and a letter grade at the exact line, and the history behind it. Membership through Whop.">
+<meta name="theme-color" content="#080B13">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Prop Grader">
+<meta property="og:title" content="Prop Grader · Every player prop, graded at your line">
+<meta property="og:description" content="PrizePicks and Underdog lines on one board, with a projection, a model estimate and a letter grade at the exact line, and the history behind it.">
+<!--if:BASE--><link rel="canonical" href="{{BASE}}/">
+<meta property="og:url" content="{{BASE}}/">
+<meta property="og:image" content="{{BASE}}/landing/og.png">
+<meta name="twitter:image" content="{{BASE}}/landing/og.png"><!--/if:BASE-->
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600&family=DM+Mono:wght@400;500&display=swap">
+<link rel="icon" href="/favicon.ico">
+<style>{{TOKENS_CSS}}</style>
+<style>{{COMPONENTS_CSS}}</style>
+<style>{{AD_CSS}}</style>
+</head>
+<body class="lad">
+<a class="lad-skip" href="#main">Skip to content</a>
+<header class="lad-nav">
+  <div class="lad-wrap lad-nav-in">
+    <a class="lad-brand" href="#main" aria-label="Prop Grader home"><span class="lad-mark" aria-hidden="true">1T</span><span translate="no">Prop Grader</span></a>
+    <nav class="lad-links" aria-label="Sections"><a href="#demo">How it works</a><a href="#features">Features</a><a href="#membership">Membership</a><a href="#faq">FAQ</a></nav>
+    <div class="lad-nav-cta"><a class="lad-tl" href="/auth/login">Sign in</a><a class="lad-btn lad-btn-sm" href="{{TRIAL_URL}}">Join Prop Grader</a></div>
+  </div>
+</header>
+
+<main id="main">
+<section class="lad-hero" aria-labelledby="lad-h1">
+  <div class="lad-wrap lad-hero-in">
+    <div class="lad-copy">
+      <div class="lad-c1"><p class="lad-pill">{{SPORT_PILL}}</p>
+      <h1 id="lad-h1">Every player prop, graded at the line your app shows.</h1></div>
+      <div class="lad-c2"><p class="lad-lead">Prop Grader puts PrizePicks and Underdog lines on one board, projects each player’s stat and gives a model estimate and a letter grade for that exact line, with the recent results behind it. You read the case and decide what to play.</p>
+      <div class="lad-actions">
+        <a class="lad-btn lad-btn-lg" href="{{TRIAL_URL}}">Join Prop Grader</a>
+        <a class="lad-btn2 lad-btn-lg" href="#demo" data-try>Try the Grader</a>
+      </div>
+      <p class="lad-member">Checkout and sign-in run on Whop. Already a member? <a href="/auth/login">Sign in with Whop</a></p>
+      <p id="signin-error" class="lad-err" role="alert" hidden></p></div>
+    </div>
+
+    <div class="lad-demo" id="demo" role="region" aria-roledescription="interactive demo" aria-label="Prop Grader demo on a saved example">
+      <div class="lad-steps" role="group" aria-label="Demo steps">
+        <ol>
+          <li><button type="button" data-step="0">Pick a sport</button></li>
+          <li><button type="button" data-step="1">Find the prop</button></li>
+          <li><button type="button" data-step="2">Open the card</button></li>
+          <li><button type="button" data-step="3">Read the case</button></li>
+          <li><button type="button" data-step="4">Add to slip</button></li>
+        </ol>
+        <button type="button" class="lad-pause" data-act="pause" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="ps" d="M5 3.5v9M11 3.5v9"/><path class="pl" d="M5 3.2l8 4.8-8 4.8z"/></svg><span>Pause tour</span></button>
+      </div>
+      <div class="lad-stage" data-view="board">
+        <div class="lad-desk">
+          <div class="lad-bar"><span class="lad-bbrand"><i aria-hidden="true">1T</i>Prop Grader</span>
+            <span class="lad-bnav" aria-hidden="true"><span class="on">Board</span><span>Slips</span><span>EV</span><span>My picks</span></span>
+            <span class="lad-tag">Saved example</span></div>
+          <div class="lad-board" aria-label="Board">
+            <div class="lad-bhead">
+              <div class="lad-sports" role="group" aria-label="Sport"></div>
+              <div class="lad-apps" role="group" aria-label="App"></div>
+            </div>
+            <div class="lad-cols" aria-hidden="true"><span>Player</span><span>Market</span><span>Line</span><span>Side · estimate</span><span>Grade</span><span></span></div>
+            <ul class="lad-rows"></ul>
+          </div>
+        </div>
+        <div class="lad-phone" aria-label="Player card"><div class="lad-card" aria-live="polite"></div></div>
+        <div class="lad-tray" aria-live="polite"></div>
+      </div>
+      <noscript><p class="lad-noscript">Turn on JavaScript to click through the saved example: the board, the player card and the slip.</p></noscript>
+      <p class="lad-cap">{{EX_LABEL}}. Finished games, not current picks.</p>
+      <script type="application/json" id="lad-data">{{AD_DATA}}</script>
+    </div>
+  </div>
+</section>
+
+<!--if:REVIEWS--><section class="lad-reviews" id="reviews" aria-labelledby="lad-rv-h" aria-roledescription="carousel">
+  <div class="lad-wrap">
+    <div class="lad-rv-head">
+      <div><h2 id="lad-rv-h">From members</h2><p class="lad-rv-sum"><a href="/reviews">{{RV_SUM}}</a></p></div>
+      <div class="lad-rv-ctl"><button type="button" data-rv="prev" aria-label="Previous review">‹</button><button type="button" data-rv="pause" aria-pressed="false">Pause</button><button type="button" data-rv="next" aria-label="Next review">›</button></div>
+    </div>
+    <div class="lad-rv-win" tabindex="0" aria-label="Member reviews. Scroll or use the buttons to browse."><ul class="lad-rv-track">{{RV_CARDS}}</ul></div>
+    <p class="lad-rv-note">Reviews are members’ opinions of the product, shown as posted on the Reviews page. They are not results.</p>
+  </div>
+</section><!--/if:REVIEWS-->
+
+<section class="lad-sec lad-jobs" id="features" aria-labelledby="lad-jobs-h">
+  <div class="lad-wrap">
+    <p class="lad-eb">What it does</p>
+    <h2 id="lad-jobs-h">Five jobs, one workspace.</h2>
+    <div class="lad-jtabs" role="tablist" aria-label="What members do">
+      <button type="button" role="tab" id="jt-find" aria-controls="jp-find" aria-selected="true">Find</button>
+      <button type="button" role="tab" id="jt-understand" aria-controls="jp-understand" aria-selected="false" tabindex="-1">Understand</button>
+      <button type="button" role="tab" id="jt-build" aria-controls="jp-build" aria-selected="false" tabindex="-1">Build</button>
+      <button type="button" role="tab" id="jt-compare" aria-controls="jp-compare" aria-selected="false" tabindex="-1">Compare</button>
+      <button type="button" role="tab" id="jt-save" aria-controls="jp-save" aria-selected="false" tabindex="-1">Save</button>
+    </div>
+
+    <div class="lad-jp" role="tabpanel" id="jp-find" aria-labelledby="jt-find">
+      <div class="lad-jtxt">
+        <h3>Find a prop</h3>
+        <p>One board for every sport and both apps. Filter to the side you want, see where the apps list different lines and open any player from the row.</p>
+        <details class="lad-acc"><summary>What is on the board</summary><ul>
+          <li>{{SPORT_LONG}} on one board, grouped by player and match</li>
+          <li>Search, app (PrizePicks, Underdog), market and minimum-grade filters</li>
+          <li>Over / Under side filter, Lines differ and Watchlist quick filters</li>
+          <li>Periods per market (CS2 Map 1, Maps 1–2, Maps 1–3; game periods for NBA and NFL)</li>
+          <li>Player roles on every row (CS2 AWPer, IGL, Entry, Lurker)</li>
+          <li>Sort by edge, Grader chance, start time, L5 / L10 / L20, line or player; a by-game view</li>
+        </ul></details>
+      </div>
+      <div class="lad-jdemo" data-demo="find"></div>
+    </div>
+
+    <div class="lad-jp" role="tabpanel" id="jp-understand" aria-labelledby="jt-understand" hidden>
+      <div class="lad-jtxt">
+        <h3>Understand the pick</h3>
+        <p>The card puts the projection beside the line, then the model estimate and grade at that line, the recent results against it and the factors behind the letter, with the ones the model used marked apart from context.</p>
+        <details class="lad-acc"><summary>What is on the card</summary><ul>
+          <li>Projection vs line, the side, the model estimate to 0.1% and the letter</li>
+          <li>L5 / L10 / L20 at the selected line, with each window’s own count</li>
+          <li>Game history chart, every app’s line for the same prop, line vs usual</li>
+          <li>Matchup context: CS2 map pool and two-map history (HLTV), roles, stand-ins</li>
+          <li>Each factor marked as used in the grade or shown as context</li>
+          <li>Ask: questions answered from that line’s own saved numbers</li>
+        </ul></details>
+      </div>
+      <div class="lad-jdemo" data-demo="understand"></div>
+    </div>
+
+    <div class="lad-jp" role="tabpanel" id="jp-build" aria-labelledby="jt-build" hidden>
+      <div class="lad-jtxt">
+        <h3>Build an entry</h3>
+        <p>Add legs yourself or let Auto-build make a batch. Every leg is rechecked against the current offer before you track it, and a moved line is shown with its new estimate.</p>
+        <details class="lad-acc"><summary>What Auto-build and Slip Studio do</summary><ul>
+          <li>Entries of 2 to 6 picks; 1, 2, 4, 8 or 12 slips per batch</li>
+          <li>PrizePicks Power / Flex and Underdog Standard / Flex (Flex from 3 picks)</li>
+          <li>No repeat props across the batch; Overs only, Unders only or either side</li>
+          <li>One sport or mixed sports; one per match or same match where the app allows it</li>
+          <li>Payouts from the apps’ published tables and the break-even per leg</li>
+          <li>Recheck before tracking: each leg’s event, line and offer are checked again</li>
+        </ul></details>
+      </div>
+      <div class="lad-jdemo" data-demo="build"></div>
+    </div>
+
+    <div class="lad-jp" role="tabpanel" id="jp-compare" aria-labelledby="jt-compare" hidden>
+      <div class="lad-jtxt">
+        <h3>Compare prices</h3>
+        <p>The same player, stat and period on each app, with the better line for the Grader’s side marked. Sportsbook odds, Moneylines, EV and Arbitrage sit on their own pages.</p>
+        <details class="lad-acc"><summary>Price tools</summary><ul>
+          <li>Every app’s line for the same prop and the gap between them</li>
+          <li>Sportsbooks: book prices beside the pick’em lines (NBA and NFL)</li>
+          <li>Moneylines: series and match winner prices across the supported sports</li>
+          <li>EV and Arbitrage list an opportunity only when current prices qualify; on many slates the list is empty</li>
+        </ul></details>
+      </div>
+      <div class="lad-jdemo" data-demo="compare"></div>
+    </div>
+
+    <div class="lad-jp" role="tabpanel" id="jp-save" aria-labelledby="jt-save" hidden>
+      <div class="lad-jtxt">
+        <h3>Save and follow</h3>
+        <p>Track a slip and it stays in My picks, where each leg settles at the line you saved. Saved views keep your filters on your account.</p>
+        <details class="lad-acc"><summary>What stays with your account</summary><ul>
+          <li>My picks: Pending, Won, Lost, Pushed or Void at the saved line; pushes counted apart</li>
+          <li>Saved views: your sport, app and filter set, synced to your account</li>
+          <li>Watchlist: the players you follow, marked on the board</li>
+          <li>Open in app: links from a row or a generated slip to PrizePicks or Underdog, plus Copy link</li>
+          <li>Reviews: write and edit your own on the Reviews page</li>
+        </ul></details>
+      </div>
+      <div class="lad-jdemo" data-demo="save"></div>
+    </div>
+    <p class="lad-cap lad-jcap">{{EX_LABEL}}. The demos use these saved rows only.</p>
+  </div>
+</section>
+
+<section class="lad-sec lad-mem" id="membership" aria-labelledby="lad-mem-h">
+  <div class="lad-wrap lad-mem-in">
+    <div>
+      <p class="lad-eb">Membership</p>
+      <h2 id="lad-mem-h">One membership, every tool.</h2>
+      <p class="lad-body">Membership opens the whole Grader: the board, player cards, Auto-build and Slip Studio, Sportsbooks, Moneylines, EV, Arbitrage and My picks, for every sport on the board.</p>
+      <ul class="lad-sports-list" aria-label="Sports">{{SPORT_CHIPS}}</ul>
+      <p class="lad-body lad-small">Apps: PrizePicks and Underdog lines, graded at each app’s own line. Markets and grades vary by sport.</p>
+    </div>
+    <div class="lad-join sc-surface">
+      <h3>How joining works</h3>
+      <ol class="lad-how">
+        <li><b>Join on Whop.</b> The checkout shows the current price and any trial terms before you pay.</li>
+        <li><b>Sign in with Whop.</b> Use the Whop account you joined with. No new password.</li>
+        <li><b>Open the board.</b> Your membership is checked on sign-in, and you can cancel from your Whop account.</li>
+      </ol>
+      <a class="lad-btn lad-btn-lg lad-wide" href="{{TRIAL_URL}}">Join Prop Grader</a>
+      <p class="lad-member">Already a member? <a href="/auth/login">Sign in with Whop</a></p>
+    </div>
+  </div>
+</section>
+
+<section class="lad-sec lad-faq" id="faq" aria-labelledby="lad-faq-h">
+  <div class="lad-wrap lad-faq-in">
+    <h2 id="lad-faq-h">Questions</h2>
+    <div class="lad-faqs">
+      <details open><summary>Is this a picks group?</summary><p>No. Prop Grader is a board you read yourself. Every graded prop shows a model estimate at the exact line, a letter grade and the reasons. You decide what to play.</p></details>
+      <details><summary>How do I check a grade?</summary><p>Open the player card. It shows the projection beside the line, the model estimate at that exact line, the last 5, 10 and 20 results against it and the factors behind the letter.</p></details>
+      <details><summary>What does Lean mean?</summary><p>The model has a side, but the estimate is too close to grade as a play, so the row says Lean Over or Lean Under with no letter. You still see the side and the reasons.</p></details>
+      <details><summary>Will I win every day?</summary><p>No. A grade is a chance, not a certainty, and some days the lines go the other way. Entries with more legs carry more risk, which is why Slip Studio prints the break-even for each leg.</p></details>
+      <details><summary>How do I sign in?</summary><p>With the Whop account you joined with: press Sign in, approve on Whop and you land on the board.</p></details>
+      <details><summary>Can I cancel?</summary><p>Yes, anytime from your Whop account.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="lad-final" aria-labelledby="lad-fin-h">
+  <div class="lad-wrap lad-final-in">
+    <h2 id="lad-fin-h">Read the case before you play the line.</h2>
+    <div class="lad-actions"><a class="lad-btn lad-btn-lg" href="{{TRIAL_URL}}">Join Prop Grader</a><a class="lad-btn2 lad-btn-lg" href="#demo" data-try>Try the Grader</a></div>
+  </div>
+</section>
+</main>
+
+<footer class="lad-foot">
+  <div class="lad-wrap lad-foot-in">
+    <a class="lad-brand" href="#main" aria-label="Prop Grader home"><span class="lad-mark" aria-hidden="true">1T</span><span><span translate="no">Prop Grader</span> by 1Time Esports</span></a>
+    <p class="lad-rg">Prop Grader gives chances, not certainties. Play only what you can afford to lose.</p>
+    <nav aria-label="Footer"><a href="/reviews">Reviews</a><a href="/auth/login">Sign in</a></nav>
+    <p class="lad-cmp">Not affiliated with PrizePicks or Underdog. 18+ only (21+ where local law requires). Gambling problem? Call <a href="tel:18004262537">1-800-GAMBLER</a>.</p>
+  </div>
+</footer>
+<script>{{AD_JS}}</script>
+</body>
+</html>

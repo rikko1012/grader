@@ -120,8 +120,9 @@ def test_a_visitor_click_takes_over_from_the_tour(browser, live):
 
 
 def test_cro_pass_structure(page, monkeypatch):
-    """The research pass (2026-11-26): proof chips with the page's own numbers, the owner's micro-copy under every primary
-    button, reviews after the record, weekly + renewal terms inside the pricing card, the objection FAQs, the final CTA."""
+    """The research pass (2026-11-26): the review chip with the page's own numbers, the owner's micro-copy under every primary
+    button, weekly + renewal terms inside the pricing card, the objection FAQs, the final CTA. The record chip, the record
+    section and its count went 2026-11-30 (owner: no public record on the landing)."""
     monkeypatch.setenv("SCOUT_LANDING_FEATURES", "1")
     monkeypatch.delenv("SCOUT_LANDING_HERO", raising=False)
     landing_v3.reset()
@@ -129,12 +130,9 @@ def test_cro_pass_structure(page, monkeypatch):
     assert 'class="hx-page"' in s
     micro = "1 day free · Then $24.99/mo · Cancel anytime"
     assert s.count(micro) >= 3                                   # hero, Slip Studio, final
-    total = re.search(r'data-to="(\d+)"', s)
-    rec = re.search(r'<a href="#record"><span><b>([\d,]+)</b> graded picks, losses included', s)
-    assert rec and s.count(rec.group(0)) == 2                    # hero + final, the record's own count
-    assert re.search(r'<caption>' + re.escape(rec.group(1)) + r' graded picks, by sport</caption>', s)
+    assert 'data-to="' not in s and 'href="#record"' not in s and "graded picks" not in s and "<caption>" not in s
     assert re.search(r'<a href="#members"><span><span class="star" aria-hidden="true">★</span> <b>\d\.\d</b> · \d+ member reviews', s)
-    assert s.index('id="record"') < s.index('id="members"') < s.index('id="pricing"') < s.index('id="faq"') < s.index('id="final"')
+    assert 'id="record"' not in s and s.index('id="members"') < s.index('id="pricing"') < s.index('id="faq"') < s.index('id="final"')
     assert s.count('id="members"') == 1 and "hero-trust" in s       # markup kept; hidden in this layout
     card = s[s.index('id="plan"'):s.index('id="faq"')]
     assert "Prefer weekly?" in card and "Renews monthly until you cancel" in card

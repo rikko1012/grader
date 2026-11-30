@@ -125,12 +125,12 @@ def htmlunescape(s):
 def test_landing_content_and_wording(srv):
     """Sign-in refresh (owner 2026-11-06, "fix the sign in page now"): the page describes the product as it is live - one board
     for four sports, the books it reads, hit rates, the "Why" card, HLTV map chances, line history, the price gap board, Slip Studio,
-    the Genie and the public record - and none of the retired claims (letter range and units, The Odds API, the Results
+    the Genie and My picks - and none of the retired claims (letter range and units, The Odds API, the Results
     ledger, the long per-sport tool lists). No numbers about accuracy, no hedge labels."""
     page = landing()
     s = page.decode("utf-8")
     assert "{{JOIN_URL}}" not in s and s.count('href="https://whop.com/joined/1time-test/?a=1&amp;b=2"') >= 3
-    assert s.count('href="/auth/login"') >= 4 and s.count('href="/record"') >= 2
+    assert s.count('href="/auth/login"') >= 4 and 'href="/record"' not in s and "/api/record" not in s    # owner 2026-11-30
     for sec in ('id="features"', 'id="how"', 'id="signin-error"'):
         assert sec in s
     text = _text(page)
@@ -139,10 +139,10 @@ def test_landing_content_and_wording(srv):
                  "PrizePicks", "Underdog", "Sleeper", "Dabble", "FanDuel", "BetRivers", "Kalshi", "Polymarket",
                  "L5, L10, L20, head-to-head and season", "Why Grader leans Over or Under", "HLTV map chances",
                  "Line history", "Price gap board", "Slip Studio", "break even", "Slips save to your account", "Ask the Genie",
-                 "The record is public", "How it works", "One membership"):
+                 "My picks", "How it works", "One membership"):
         assert need in text, need
     for gone in ("A+ to B", "units", "The Odds API", "Results ledger", "Track pick", "Maps 1", "15 props", "Thunderpick",
-                 "Slate", "Matchroom", "Sheets", "logged before the game and settled"):
+                 "Slate", "Matchroom", "Sheets", "logged before the game and settled", "The record is public", "Public record"):
         assert gone not in text, gone
     low = text.lower()
     for bad in (r"financial advice", r"betting advice", r"research tool", r"not advice", r"guarantee", r"\block",

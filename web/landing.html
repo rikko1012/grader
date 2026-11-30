@@ -283,7 +283,11 @@ html.js .rv.in{opacity:1;transform:none}
 .icon-btn:hover{color:var(--text);border-color:var(--sel-line)}
 .icon-btn svg{width:16px;height:16px}
 
-/* 1. proof band: the record as one big number, then the books */
+/* 1. proof band: member reviews, then the books */
+.howend{margin:var(--s7) 0 0;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:18px 22px;border-radius:var(--r-tile);background:var(--surf-1);border:1px solid var(--rule);border-left:3px solid var(--btn)}
+.howend p{margin:0;color:var(--muted);font-size:15px;max-width:40em}
+.howend p b{color:var(--text);font-weight:600}
+.howend>p{margin-right:auto}
 .proofs{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s3);padding-top:var(--s7)}
 html:not(.js) .proofs,.proofs.rated{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}
 html.js .proofs:not(.rated) #proof-reviews{display:none}
@@ -292,7 +296,6 @@ a.stat:hover{border-color:var(--sel-line)}
 .stat>span{font-size:14px;color:var(--muted)}
 .stat b.word{font:600 clamp(24px,2.6vw,32px)/1.15 var(--font);letter-spacing:-.025em}
 .rec{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,340px);grid-template-areas:"n s" "t s" "l s";align-content:center;gap:6px var(--s8);min-height:196px;padding:var(--s5) var(--s6)}
-.rec>#proof-record-n{grid-area:n}.rec>.rec-t{grid-area:t}.rec>.sports{grid-area:s;align-self:center}.rec>.rec-links{grid-area:l}
 .proofs.rated .rec{grid-template-columns:minmax(0,1fr);grid-template-areas:"n" "t" "s" "l"}
 .sports.bars{display:grid;gap:8px;margin:6px 0 0}
 .sports.bars li{display:grid;grid-template-columns:64px minmax(0,1fr) 64px;gap:var(--s3);align-items:center;border:0;padding:0;font-size:13px}
@@ -484,6 +487,7 @@ input[type=range]:focus-visible::-moz-range-thumb{box-shadow:0 0 0 6px rgba(119,
 
 /* 6. slip studio */
 .ss{display:grid;grid-template-columns:minmax(0,380px) minmax(0,1fr);gap:var(--s6);align-items:start}
+.ss.ss-one{grid-template-columns:minmax(0,1fr);max-width:760px}
 .ss-img{margin:0}
 .ss-zoom{position:relative;display:block;border-radius:var(--r-frame);cursor:zoom-in;text-decoration:none}
 .ss-zoom img{width:100%;border-radius:var(--r-frame);border:1px solid var(--rule-2);transition:border-color var(--fast)}
@@ -549,10 +553,6 @@ html:not(.js) .steps::after,.steps.in::after{transform:scaleX(1)}
 .steps .n{position:relative;z-index:1;display:grid;place-items:center;width:56px;height:56px;border-radius:var(--r-frame);background:var(--surf-2);border:1px solid var(--rule-2);font:500 15px var(--mono);color:var(--accent);margin:0 0 var(--s4)}
 .steps h3{margin:0 0 6px;font:600 var(--h3)/1.25 var(--font);letter-spacing:-.02em}
 .steps p{margin:0;color:var(--muted);font-size:15px;line-height:1.6}
-.record{margin:var(--s7) 0 0;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:18px 22px;border-radius:var(--r-tile);background:var(--surf-1);border:1px solid var(--rule);border-left:3px solid var(--btn)}
-.record p{margin:0;color:var(--muted);font-size:15px;max-width:40em}
-.record p b{color:var(--text);font-weight:600}
-.record>p{margin-right:auto}
 .revlink{display:inline-flex;align-items:center;min-height:44px;color:var(--link);font-size:14px;font-weight:500;text-decoration:none}
 .revlink:hover{text-decoration:underline}
 
@@ -675,8 +675,8 @@ footer.foot a:hover{color:#fff;background:#242d39}
   .steps.in::after{transform:scaleY(1)}
   .steps li{display:grid;grid-template-columns:56px minmax(0,1fr);gap:0 var(--s4);padding:0}
   .steps .n{grid-row:span 2;margin:0}
-  .record{padding:16px}
-  .record .btn{flex:1 1 100%}
+  .howend{padding:16px}
+  .howend .btn{flex:1 1 100%}
   .final{padding:var(--s7) var(--s4)}
 }
 @media(prefers-reduced-motion:reduce){
@@ -698,7 +698,7 @@ footer.foot a:hover{color:#fff;background:#242d39}
   <div class="wrap">
     <a class="brand" href="/" aria-label="Prop Grader"><span aria-hidden="true">1T</span><b>PROP <em>GRADER</em></b></a>
     <span class="grow"></span>
-    <nav class="topnav" aria-label="Page sections"><a href="#why">Why Grader</a><a href="#demo">Try it</a><a href="#features">Features</a><a href="/record">Record</a><a href="/reviews">Reviews</a></nav>
+    <nav class="topnav" aria-label="Page sections"><a href="#why">Why Grader</a><a href="#demo">Try it</a><a href="#features">Features</a><a href="/reviews">Reviews</a></nav>
     <a class="btn quiet" href="/auth/login">Sign in</a>
     <a class="btn primary" href="{{JOIN_URL}}">Join</a>
   </div>
@@ -731,7 +731,6 @@ footer.foot a:hover{color:#fff;background:#242d39}
         <p class="member">Already a member? <a href="/auth/login">Sign in with Whop</a></p>
         <p class="err" id="signin-error" role="alert" hidden></p>
         <ul class="trust" aria-label="Grader in numbers">
-          <li><a href="/record"><b class="word" id="hero-rec-n">Public</b><span id="hero-rec-t">record, losses included</span></a></li>
           <li><div><b>4</b><span>sports, one board</span></div></li>
           <li><div><b id="hero-books">10</b><span>apps and books</span></div></li>
         </ul>
@@ -774,12 +773,6 @@ footer.foot a:hover{color:#fff;background:#242d39}
  <div class="wrap">
   <!-- 1. live proof -->
   <section class="proofs" id="proofs" aria-label="Proof">
-    <div class="stat rec spot rv" id="proof-record">
-      <b class="rec-n word" id="proof-record-n">The record is public</b>
-      <span class="rec-t" id="proof-record-t">Every forecast saved before the game and scored after it, losses included</span>
-      <ul class="sports" id="proof-sports" hidden></ul>
-      <div class="rec-links"><a href="/record">See the record</a><a href="/reviews">Member reviews</a></div>
-    </div>
     <a class="stat spot rv" style="--i:1" href="/reviews" id="proof-reviews"><b class="word" id="proof-reviews-n">Member reviews</b><span id="proof-reviews-t">Every review is posted, good or bad</span></a>
     <div class="stat books rv" style="--i:2">
       <div><h2>Four sports, one board</h2><ul class="sports"><li>CS2</li><li>League</li><li>NBA</li><li>NFL</li></ul></div>
@@ -817,7 +810,6 @@ footer.foot a:hover{color:#fff;background:#242d39}
         <li class="vrow rv" style="--i:3"><h3>Check he's actually playing</h3><div class="vtxt"><p class="no">Roster posts and socials</p><p class="yes">NBA and NFL games carry the ESPN injury report. CS2 lines count active players only, and stand-ins are flagged with their confidence capped</p></div></li>
         <li class="vrow rv" style="--i:4"><h3>Catch a moved line</h3><div class="vtxt"><p class="no">Refresh and try to remember</p><p class="yes">Line history from the opening line, with every move and when it happened</p></div></li>
         <li class="vrow rv" style="--i:4"><h3>Build the slip</h3><div class="vtxt"><p class="no">Copy picks across by hand and hope nothing moved</p><p class="yes">Slip Studio builds your slips, rechecks every line first and opens them in the app</p></div></li>
-        <li class="vrow rv" style="--i:4"><h3>Proof</h3><div class="vtxt"><p class="no">Take someone's word for it</p><p class="yes">The record is public: every forecast saved before the game and scored after it, losses included</p></div></li>
       </ul>
     </div>
    </div>
@@ -897,10 +889,7 @@ footer.foot a:hover{color:#fff;background:#242d39}
    <div class="wrap">
     <div class="head rv"><p class="mk"><span><b>05</b> · Slip Studio</span></p><h2 id="slips-title">Slips built for you</h2>
       <p>Tell Slip Studio how many. Auto-build makes 1 to 12 PrizePicks or Underdog slips of 2 to 6 picks each from the lines open right now, and rechecks every line before you see them.</p></div>
-    <div class="ss">
-      <figure class="ss-img rv"><a class="ss-zoom" id="ss-zoom" href="/landing/realslip-scout.webp" aria-label="Open the real Grader slip full size"><img src="/landing/realslip-scout.webp" width="600" height="1067" alt="A four-pick CS2 slip built by Grader Auto-build: oontoma, glowiing, Forester and flameZ, all Over" loading="lazy">
-        <span class="zoom-hint" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M7 5v4M5 7h4"/></svg>Tap to enlarge</span></a>
-        <figcaption>A real slip from Prop Grader Auto-build</figcaption></figure>
+    <div class="ss ss-one">
       <div>
         <ul class="ticks rv">
           <li>Each slip shows the chance every pick hits and the payout</li>
@@ -929,10 +918,6 @@ footer.foot a:hover{color:#fff;background:#242d39}
     </div>
    </div>
   </section>
-  <dialog class="zoom" id="ss-dlg" aria-labelledby="ss-dlg-t">
-    <div class="zoom-bar"><p id="ss-dlg-t">A real slip from Prop Grader Auto-build</p><button type="button" class="icon-btn" id="ss-close" aria-label="Close"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" stroke="currentColor" stroke-width="1.8" fill="none"/></svg></button></div>
-    <img src="/landing/realslip-scout.webp" width="600" height="1067" alt="The same Grader slip at full size" loading="lazy">
-  </dialog>
 
   <!-- 7. features -->
   <section class="band scan" id="features" aria-labelledby="features-title">
@@ -952,8 +937,8 @@ footer.foot a:hover{color:#fff;background:#242d39}
         <h3>Roles and stand-ins</h3><p>AWPer, IGL, Entry or Lurker under every CS2 name. Stand-ins are flagged and their confidence is capped.</p></article>
       <article class="fcard spot rv" style="--i:1"><div class="fx" aria-hidden="true"><span class="fx-bub">Why Under? <span class="gchip a">A</span></span></div>
         <h3>Ask the Genie</h3><p>Ask about any line and get an answer from that line's own saved numbers.</p></article>
-      <article class="fcard spot rv" style="--i:2"><div class="fx" aria-hidden="true"><span class="fx-step">Saved<i></i>Game<i></i>Scored</span></div>
-        <h3>A public record</h3><p>Forecasts are saved before each game and scored after it, for all four sports.</p></article>
+      <article class="fcard spot rv" style="--i:2"><div class="fx" aria-hidden="true"><span class="fx-step">Tracked<i></i>Game<i></i>Settled</span></div>
+        <h3>My picks</h3><p>Track a slip and each leg settles at the line you saved: won, lost, pushed or void.</p></article>
       <article class="fcard spot rv" style="--i:3"><div class="fx" aria-hidden="true"><span class="fx-bub">Posted as written</span></div>
         <h3>Member reviews</h3><p>Every review is posted, good or bad.</p></article>
     </div>
@@ -969,10 +954,9 @@ footer.foot a:hover{color:#fff;background:#242d39}
       <li class="rv" style="--i:1"><span class="n">02</span><h3>Sign in with Whop</h3><p>Use the Whop account you joined with. No new password.</p></li>
       <li class="rv" style="--i:2"><span class="n">03</span><h3>Get your slips</h3><p>Generate slips in one tap, or open the board and build your own.</p></li>
     </ol>
-    <div class="record rv">
-      <p><b>The record is public.</b> Grader's forecasts are saved before each game and scored after it.</p>
-      <a class="btn second" href="/record">See the record</a>
-      <a class="revlink" id="reviews-line" href="/reviews" hidden>Member reviews</a>
+    <div class="howend rv">
+      <p><b>Questions first?</b> Read what members say before you join.</p>
+      <a class="revlink" id="reviews-line" href="/reviews">Member reviews</a>
     </div>
 
    </div>
@@ -990,7 +974,7 @@ footer.foot a:hover{color:#fff;background:#242d39}
 
     <footer class="foot">
       <span>Prop Grader</span>
-      <nav aria-label="Footer"><a href="/auth/login">Sign in</a><a href="{{JOIN_URL}}">Join on Whop</a><a href="/record">Record</a><a href="/reviews">Reviews</a></nav>
+      <nav aria-label="Footer"><a href="/auth/login">Sign in</a><a href="{{JOIN_URL}}">Join on Whop</a><a href="/reviews">Reviews</a></nav>
     </footer>
   </div>
 </main>
@@ -1087,19 +1071,7 @@ footer.foot a:hover{color:#fff;background:#242d39}
     return { set: set, opts: opts, get: function () { return opts[cur].getAttribute("data-v"); } };
   }
 
-  /* ---------- the public record: ONE round of /api/record calls, shared by the hero trust row and the proof band ---------- */
   function getJSON(u) { return fetch(u, { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }); }
-  var RECORD = !window.fetch || !window.Promise ? { then: function () {} } : (function () {
-    var sports = ["cs2", "lol", "nba", "nfl"];
-    return Promise.all(sports.map(function (sp) { return getJSON("/api/record?sport=" + sp); })).then(function (rs) {
-      var total = 0, per = [];
-      rs.forEach(function (d, i) {
-        var t = d && d.totals;
-        if (t && typeof t.wins === "number" && typeof t.losses === "number" && t.wins + t.losses > 0) { total += t.wins + t.losses; per.push([sports[i], t.wins + t.losses]); }
-      });
-      return total > 0 ? { total: total, per: per } : null;
-    }).catch(function () { return null; });
-  })();
 
   /* ---------- member reviews: ONE request (/api/reviews, newest first, cached server side) feeds the carousel under the headline,
      the proof card and the reviews line. The carousel leads with the newest 4-5 star reviews, then every other rating newest
@@ -1191,66 +1163,15 @@ footer.foot a:hover{color:#fff;background:#242d39}
     });
   });
 
-  /* ---------- hero trust row: the real record count (never a zero) and the number of books this page lists ---------- */
+  /* ---------- hero trust row: the number of books this page lists ---------- */
   safe(function () {
     var nb = $$('ul[aria-label="Books"] li').length;
     if (nb) $("#hero-books").textContent = String(nb);
-    RECORD.then(function (d) {
-      if (!d || !(d.total > 0)) return;
-      safe(function () {
-        var b = $("#hero-rec-n");
-        b.className = ""; b.textContent = nf.format(d.total);
-        $("#hero-rec-t").textContent = "picks scored in public";
-        if (!RM.matches && b.animate) b.animate([{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }], { duration: 420, easing: "cubic-bezier(.2,.7,.2,1)" });
-      });
-    });
   });
 
-  /* ---------- 1. live proof: public record + reviews (same origin only) ---------- */
+  /* ---------- 1. live proof: member reviews (same origin only) ---------- */
   safe(function () {
     if (!window.fetch) return;
-    var recEl = $("#proof-record"), seen = false, data = null;
-    function countTo(node, to) {
-      if (RM.matches) { node.textContent = nf.format(to); return; }
-      var from = Math.round(to * 0.5), t0 = 0;
-      node.textContent = nf.format(from);
-      (function step(t) {
-        if (!t0) t0 = t;
-        var k = Math.min(1, (t - t0) / 1400), e = 1 - Math.pow(1 - k, 3);
-        node.textContent = nf.format(Math.round(from + (to - from) * e));
-        if (k < 1) requestAnimationFrame(step);
-      })(performance.now());
-    }
-    function show() {
-      if (!seen || !data) return;
-      var d = data; data = null;
-      var wait = RM.matches ? 0 : Math.max(0, 700 - ((window.performance ? performance.now() : 0) - T0));   // after the hero has settled
-      setTimeout(function () { paint(d); }, wait);
-    }
-    function paint(data) {
-      var b = $("#proof-record-n"), vis = el("span", null), srs = el("span", "sr", nf.format(data.total));
-      b.className = "rec-n"; b.textContent = ""; vis.setAttribute("aria-hidden", "true"); vis.style.display = "inline-block";
-      vis.style.minWidth = (String(nf.format(data.total)).length + 0.3) + "ch";
-      b.appendChild(vis); b.appendChild(srs);
-      countTo(vis, data.total);
-      $("#proof-record-t").textContent = "picks scored in public. Saved before each game, scored after it, losses included.";
-      var ul = $("#proof-sports"), names = { cs2: "CS2", lol: "League", nba: "NBA", nfl: "NFL" };
-      var top = Math.max.apply(null, data.per.map(function (p) { return p[1]; })), fills = [];
-      ul.classList.add("bars");
-      data.per.forEach(function (p) {
-        var li = el("li"), i = el("i"), ii = el("i"); i.appendChild(ii); fills.push([ii, p[1] / top]);
-        li.appendChild(el("span", null, names[p[0]])); li.appendChild(i); li.appendChild(el("b", null, nf.format(p[1]))); ul.appendChild(li);
-      });
-      ul.hidden = !data.per.length;
-      var go = function () { fills.forEach(function (f) { f[0].style.transform = "scaleX(" + f[1] + ")"; }); };
-      if (RM.matches) go(); else requestAnimationFrame(function () { requestAnimationFrame(go); });
-    }
-    watch([recEl], function (n, vis, o) { if (vis) { seen = true; if (o) o.unobserve(n); show(); } }, { threshold: 0.4 });
-    RECORD.then(function (d) {
-      if (!d) return;                           // static wording stays: never a zero, never a guess
-      data = d;
-      show();
-    });
     REVIEWS.then(function (d) {
       var s = d && d.summary, a = $("#reviews-line");
       if (!s) return;
@@ -1260,7 +1181,7 @@ footer.foot a:hover{color:#fff;background:#242d39}
         var b = $("#proof-reviews-n");
         b.className = "rev-n"; b.textContent = "★ " + Number(s.average).toFixed(1);
         $("#proof-reviews-t").textContent = "from " + words + ". Every review is posted, good or bad.";
-        $("#proofs").classList.add("rated");      // no rating yet: the record card takes the full row
+        $("#proofs").classList.add("rated");      // no rating yet: the books card takes the full row
       }
       if (a) a.hidden = false;
     });
@@ -1794,16 +1715,6 @@ footer.foot a:hover{color:#fff;background:#242d39}
       e.preventDefault();
     });
     update();
-  });
-
-  /* ---------- the real slip, full size (native dialog; without JS the link opens the image) ---------- */
-  safe(function () {
-    var a = $("#ss-zoom"), dlg = $("#ss-dlg");
-    if (!dlg || typeof dlg.showModal !== "function") return;
-    a.addEventListener("click", function (e) { e.preventDefault(); dlg.showModal(); $("#ss-close").focus(); });
-    $("#ss-close").addEventListener("click", function () { dlg.close(); });
-    dlg.addEventListener("click", function (e) { if (e.target === dlg) dlg.close(); });
-    dlg.addEventListener("close", function () { a.focus(); });
   });
 
   /* ---------- phone dock: shown once the hero buttons scroll away, hidden at the closing call ---------- */

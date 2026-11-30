@@ -1,13 +1,22 @@
 """The v3 signed-out landing page (Prop Grader, owner brief + DESIGN_RULES.md, Nov 23 2026): web/v3/landing.html filled server-side
 with real data. Hero = a browser frame (the member board) + a phone frame (one prop card), then proof strip, how it works, Inside rows,
-why table, Slip Studio stage, public record, members, pricing, FAQ, final call to action.
+why table, Slip Studio stage, members, pricing, FAQ, final call to action. No public-record element on any variant (owner
+2026-11-30: "get rid of the public record from the landing page"; /record itself is unchanged).
+
+Variants: the story page web/v3/landing-story.html (the default: interactive hero + feature sections), the rollback
+web/v3/landing.html (SCOUT_LANDING_STORY=0, described below) and the ad-visitor page web/v3/landing-demo.html (SCOUT_LANDING_AD=1,
+OFF until the owner approves; flag off, every other variant's bytes are unchanged).
 
 Served instead of web/landing.html + the v3 overlay when v3 is on (server.py, the two landing send sites). web/landing.html is
 untouched: flag-off visitors keep its exact bytes (tests/test_ui_v3_gate.py).
 
-The page is VIEW-ONLY (owner access rule: visitors get no usable product for free). Everything product-shaped is a static picture of
-the member app, tagged EXAMPLE: no row that opens, no app toggle, no slider, no buildable slip, no calculator. Every number on it comes
-from a body the server already keeps for its own public routes - never typed into the template:
+Demos (owner 2026-11-26 hero and 2026-11-30 brief, which supersede the earlier VIEW-ONLY rule): the product pictures are
+click-through demos on DATED SAVED EXAMPLES of finished games - rows open a card, the app toggle switches lines, a slip can be
+built - labelled "Saved example", never a current line. They make no member API call, no fetch / XHR, store nothing in the
+browser, and nothing on the page is read by the grader. The story variant prints no live-board number in its demos (they are
+the saved examples in landing-hero.js / landing-features.js); the ad variant (SCOUT_LANDING_AD, build_ad) reads no board at all
+and takes every product number from web/v3/landing-demo.json. The SCOUT_LANDING_STORY=0 rollback (web/v3/landing.html) keeps
+its static frames, filled from bodies the server already keeps for its own public routes - never typed into the template:
 - the browser frame: up to HERO_ROWS rows of the CS2 board snapshot members read (workspace_api.snapshot, the shared 5 s board),
   chosen by a stated rule (frame_pick: one lettered market per player in the neutral rule order - markets both apps list first,
   then line gaps, moved lines, the soonest - with ANY letter, so the frame shows the grader saying no as well as yes and is never a
@@ -24,7 +33,6 @@ from a body the server already keeps for its own public routes - never typed int
   member player card's read and cache); no subject or any error drops the panel;
 - the Slip Studio stage's one real card: the first frame row in rule order other than the phone's (and the gap panel's when it
   can); the other sports' cards are examples whose values are a lock (no number in the source);
-- the record table and count: the same shared answer /api/record serves (key and compute identical), per sport;
 - the reviews: the same shared answer /api/reviews serves (newest first page), member text escaped here, handles left off;
 - the frame's "Showing N of M" line: letter-graded CS2 markets on the live member board, printed only from MORE_MIN (a small
   number on a quiet slate would read as an empty product; the final call to action repeats the H1 and prints no count).
@@ -83,6 +91,22 @@ def hero_enabled():
     return features_enabled() and os.environ.get("SCOUT_LANDING_HERO", "1").strip().lower() not in ("0", "false", "off")
 
 
+# The ad-visitor page (owner brief 2026-11-30, section 11): one headline, one paragraph, the membership CTA + "Try the Grader",
+# a click-through board + overlapping phone card + slip on a dated saved example (web/v3/landing-demo.json), the reviews carousel
+# right under the hero, the five feature jobs, membership and onboarding. Its own template and assets (web/v3/landing-demo.*), so
+# with the flag off every other variant renders byte-identical. OFF until the owner approves: SCOUT_LANDING_AD=1 turns it on.
+AD_TEMPLATE = ROOT / "web" / "v3" / "landing-demo.html"
+AD_ASSETS = {"TOKENS_CSS": ROOT / "web" / "v3" / "tokens.css", "COMPONENTS_CSS": ROOT / "web" / "v3" / "components.css",
+             "AD_CSS": ROOT / "web" / "v3" / "landing-demo.css",
+             "AD_JS": ROOT / "web" / "v3" / "landing-demo.js"}
+AD_DATA = ROOT / "web" / "v3" / "landing-demo.json"
+AD_REVIEWS = 8                     # the carousel's most cards (each review once: never a clone, never a duplicate quote)
+
+
+def ad_enabled():
+    return os.environ.get("SCOUT_LANDING_AD", "").strip().lower() in ("1", "true", "on")
+
+
 def features_enabled(now=None):
     if not story_enabled():
         return False
@@ -93,7 +117,7 @@ def features_enabled(now=None):
         return False
     return True                                       # owner 2026-11-25, after the timed plan: "make it live right now"
 STALE_S = 900                      # a page not rebuilt for this long (no visitors) is rebuilt from cached bodies before serving
-REBUILD_S = 120                    # the page changes at most this often (frame rows, ledger, reviews)
+REBUILD_S = 120                    # the page changes at most this often (frame rows, reviews)
 BOARD_READ = True                  # tests switch this off (no feed read from the background builder)
 SPORTS = ("cs2", "lol", "nba", "nfl")
 LABEL = {"cs2": "CS2", "lol": "LoL", "nba": "NBA", "nfl": "NFL", "soccer": "Soccer", "tennis": "Tennis"}
@@ -120,18 +144,6 @@ _OLD_BRAND = re.compile(r"\bscout\b|1time|\b1T\b", re.I)
 # prices on the page; the template itself carries no "$" (tests/test_landing_v3.py).
 PRICE_M = "$24.99"
 PRICE_W = "$9.99"
-# The only numbers on the page that do not come from the site's own data: the owner's two posts, word for word, always with their
-# attribution (owner brief Nov 23: "+46U on Grader 4 mans in the past week ..." - Trey on X, Nov 20, 2026 - and the member 6-man
-# story). Nothing else may be typed in (tests/test_landing_v3.py checks the page's other numbers come from data).
-OWNER_UNITS = 46
-# The line under the big +46U is the rest of the post's first clause, so the number is never printed twice (critic round 2); the
-# "only been live 2 weeks" clause is left off (critic round 1: it read as a contradiction beside the multi-month record). Full post:
-# "+46U on Grader 4 mans in the past week, and Grader has only been live 2 weeks."
-OWNER_POST = "on Grader 4 mans in the past week, and Grader has only been live 2 weeks."
-OWNER_POST_BY = "Trey on X, Nov 20, 2026"
-OWNER_STORY = "A member ran his first ever 6 man with Grader and cashed."
-# the card's label ("From Prop Grader on X") carries the attribution, so the caption does not repeat it (critic round 7)
-OWNER_STORY_BY = "One member, one night: a result, not a promise."
 # The Slip Studio stage's other sports: no public sample rows exist for them, so they are labelled examples (owner brief 6b said
 # "placeholder"; critic round 2: that word read as an unfinished site) and their value slot is a lock + "Members only" - never
 # digits, never a made-up name or stat.
@@ -153,6 +165,8 @@ def _mt():
             return f.stat().st_mtime
         except OSError:
             return None
+    if ad_enabled():
+        return ("ad", m(AD_TEMPLATE)) + tuple(m(f) for f in AD_ASSETS.values()) + (m(AD_DATA),)
     story = story_enabled()
     template, assets = (STORY_TEMPLATE, STORY_ASSETS) if story else (TEMPLATE, ASSETS)
     feat, hero = features_enabled(), hero_enabled()
@@ -164,7 +178,16 @@ def _mt():
 def _template():
     """The template with the page CSS and JS inlined (one request for the whole first screen). Re-read on change."""
     mt = _mt()
-    if _TPL["mtime"] != mt:
+    if _TPL["mtime"] != mt and ad_enabled():
+        text = AD_TEMPLATE.read_text(encoding="utf-8")
+        for k, f in AD_ASSETS.items():
+            body = f.read_text(encoding="utf-8")
+            if f.suffix == ".css":
+                body = re.sub(r"(?s)/\*.*?\*/", "", body)
+            text = text.replace("{{" + k + "}}", body)
+        text = text.replace("{{AD_DATA}}", demo_json())
+        _TPL.update(mtime=mt, text=text)
+    elif _TPL["mtime"] != mt:
         template, assets = (STORY_TEMPLATE, STORY_ASSETS) if story_enabled() else (TEMPLATE, ASSETS)
         text = template.read_text(encoding="utf-8")
         if story_enabled() and features_enabled():
@@ -234,7 +257,8 @@ def _peek(srv, key):
 
 
 def record_key(sport):
-    """The /api/record route's own shared key (server.py): the landing reads exactly what that route serves."""
+    """The /api/record route's own shared key (server.py). Kept for /admin/post_drafts.json (server.py), which reads the record
+    through it; the landing page itself never reads the public record (owner 2026-11-30)."""
     return ("public_record", sport, os.environ.get("SCOUT_RECORD_STATUS") == "1", os.environ.get("SCOUT_PUBLIC_RECORD_SLIPS") == "1",
             os.environ.get("SCOUT_RECORD_RELIABILITY") == "1")
 
@@ -254,25 +278,10 @@ def _reviews_key():
     return ("reviews_page", reviews.GEN[0], str(reviews.db_path()), "new", 0)
 
 
-def _inputs(srv, fetch):
-    """{record: {sport: doc}, reviews: doc|None, board: doc|None}. fetch=False: cached bodies only (a visitor's request);
+def _inputs(srv, fetch, board=True):
+    """{reviews: doc|None, board: doc|None} (the public record is never read for the landing). fetch=False: cached bodies only (a visitor's request);
     fetch=True: the background builder, which may ask srv.shared for a missing one (single flight, shared with the routes)."""
-    out = {"record": {}, "reviews": None, "board": None}
-    if os.environ.get("SCOUT_PUBLIC_RECORD") == "1":
-        for sp in SPORTS:
-            key = record_key(sp)
-            body = _peek(srv, key)
-            if body is None and fetch:
-                try:
-                    st, body = srv.shared(key, _record_compute(srv, sp), ttl=300)
-                    body = body if st == 200 else None
-                except Exception:
-                    body = None
-            doc = _parse(("rec", sp), body)
-            if doc is None:
-                doc = _STATE["last"].get(("rec", sp))       # a failed read keeps the last good ledger (its as-of time shows)
-            if doc and isinstance(doc.get("totals"), dict):
-                out["record"][sp] = doc
+    out = {"reviews": None, "board": None}
     try:
         import reviews
         if reviews.page_on():
@@ -284,6 +293,8 @@ def _inputs(srv, fetch):
             out["reviews"] = _parse(("rv",), body) or _STATE["last"].get(("rv",))
     except Exception:
         out["reviews"] = _STATE["last"].get(("rv",))
+    if not board:                                     # the ad page: a saved example, no board or HLTV read at all
+        return out
     try:
         import workspace_api
         snap = workspace_api.snapshot(srv) if fetch and BOARD_READ else (workspace_api._SNAP if workspace_api._SNAP.get("body") is not None else None)
@@ -782,69 +793,6 @@ def pool_module(board, fetch):
         return {}
 
 
-# ------------------------------------------------------------------------------------------------------------------ the ledger
-
-def ledger(record):
-    """(table rows html, decided total, as-of date). Decided = wins + losses (pushes apart, as /record counts them), so the proof
-    number always ties to the table. Won / Lost / Push only: no hit rate, no break-even, no sparkline (the record page has the rest)."""
-    if not record:
-        return "", 0, ""
-    rows, total, asof = [], 0, None
-    for sp in SPORTS:
-        d = record.get(sp)
-        if not d:
-            continue
-        t = d["totals"]
-        w, l, p = int(t.get("wins") or 0), int(t.get("losses") or 0), int(t.get("pushes") or 0)
-        if not (w + l):
-            continue                                     # nothing decided yet: the row is left out, never shown as 0 / 0
-        total += w + l
-        a = _ts(d.get("as_of"))
-        asof = a if asof is None or (a and a < asof) else asof
-        n = t.get("matches")
-        nm = LONG[sp] if LONG[sp] == LABEL[sp] else f'<b class="lg">{LONG[sp]}</b><b class="sh" aria-hidden="true">{LABEL[sp]}</b>'
-        rows.append(f'<tr><th scope="row"><span>{nm}</span>{f"<small>{int(n):,} {esc(t.get("match_word") or "matches")}</small>" if n else ""}</th>'
-                    f'<td class="w">{w:,}</td><td class="l">{l:,}</td><td class="p">{p:,}</td></tr>')
-    if not rows:
-        return "", 0, ""
-    return "".join(rows), total, _date(asof)
-
-
-def ledger_gap(record, sp):
-    """The board's sports the table does not show, as sentences (critic round 6: six sports are promised, the table proves four, and
-    the gap must not read as a hidden record). '' when nothing is missing. The page prints ledger_note (one caption, round 7)."""
-    return " ".join(c[:1].upper() + c[1:] + "." for c in _gap_clauses(record, sp))
-
-
-def ledger_note(record, sp):
-    """The record's one caption tail after "From <source>, <date>." (critic round 7: one caption per section): "Pushes not counted;
-    soccer and tennis are not on the record yet." - pushes first, then the gap clauses in mid-sentence casing."""
-    return "; ".join(["Pushes not counted"] + _gap_clauses(record, sp)) + "."
-
-
-def _gap_clauses(record, sp):
-    """Two cases, each only when it is true:
-    - a sport the public record does not cover at all (not in SPORTS: soccer, tennis) -> "... not on the record yet";
-    - a record sport whose ledger LOADED with nothing decided -> "... no decided picks yet".
-    A record sport whose read failed (no doc) is never named: that is an outage, not an empty record."""
-    if not record:
-        return []
-    off = [s for s in sp if s not in SPORTS]
-    empty = []
-    for s in sp:
-        d = (record or {}).get(s)
-        t = (d or {}).get("totals") if isinstance(d, dict) else None
-        if isinstance(t, dict) and not (int(t.get("wins") or 0) + int(t.get("losses") or 0)):
-            empty.append(s)
-    out = []
-    low = lambda xs: _list([LONG[x] if x in SPORTS else LONG[x].lower() for x in xs])      # noqa: E731 (mid-sentence: soccer, tennis)
-    if off:
-        out.append(f"{low(off)} {'are' if len(off) > 1 else 'is'} not on the record yet")
-    if empty:
-        out.append(f"{low(empty)} {'have' if len(empty) > 1 else 'has'} no decided picks yet")
-    return out
-
-
 # ----------------------------------------------------------------------------------------------------------------- the reviews
 
 def _sentences(s):
@@ -863,6 +811,11 @@ def curly(s):
 
 
 def featured(doc):
+    """The flag-off pages' FEATURE_N cards: the first ones of _ranked (rule below)."""
+    return _ranked(doc)[:FEATURE_N]
+
+
+def _ranked(doc):
     """[(review, quote, cut, old)] by the stated rule: reviews that talk about using the product. A review with photos (slips) or
     shouting is not featured; a sentence with money / result / betting / guarantee talk is never quoted (cut = a sentence was left
     out: the quote is one run of consecutive whole sentences, and the card links the full review). Order: complete reviews first
@@ -901,7 +854,7 @@ def featured(doc):
             days.add(d)
         return sorted(first + rest, key=lambda x: x[:3]) if len(first) > 1 else xs
     whole = by_date([x for x in out if not x[0]])
-    pick = (whole + by_date([x for x in out if x[0]]))[:FEATURE_N]   # complete reviews first; an excerpt only fills the row
+    pick = whole + by_date([x for x in out if x[0]])  # complete reviews first; an excerpt only fills the row
     return [(r, q, cut, False) for cut, _h, _n, r, q in pick]
 
 
@@ -968,9 +921,86 @@ def _sport_sub(sp):
     return _list([LABEL[s] if s in ("cs2", "lol", "nba", "nfl") else LABEL[s].lower() for s in sp])
 
 
+# -------------------------------------------------------------------------------------------------------------- the ad page
+
+def demo_data():
+    """The saved example (web/v3/landing-demo.json) plus the published payout tables Slip Studio uses (payout_reference.py: never
+    typed into the file or the script). Only the fields the demo draws; see the file's 'about' for what was left out."""
+    d = json.loads(AD_DATA.read_text(encoding="utf-8"))
+    d.pop("about", None)
+    try:
+        import payout_reference as pr
+        d["power"] = {str(k): v for k, v in pr.PP_POWER.items()}
+        d["flex"] = {str(k): [v.get(0), v.get(1)] for k, v in pr.PP_FLEX.items() if v.get(0) is not None}
+    except Exception:
+        d["power"], d["flex"] = {}, {}
+    return d
+
+
+def demo_json():
+    """The example as an inline JSON script body: '<', '>' and '&' escaped, so no text in it can close the script element."""
+    s = json.dumps(demo_data(), ensure_ascii=False, separators=(",", ":"))
+    return s.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+
+
+def ad_reviews(doc):
+    """(cards html, review count, average or None) for the carousel: the same featuring rule as the flag-off pages (_ranked), up
+    to AD_REVIEWS cards, each review once (by id, and never the same quote twice). Attributed as the landing always does ('Paying
+    member, <date>', handles left off: owner brief) with a link to /reviews, where the full review is stored and shown."""
+    s = (doc or {}).get("summary") or {}
+    n = int(s.get("count") or 0)
+    if not n:
+        return "", 0, None
+    avg = s.get("average")
+    avg = float(avg) if n >= 10 and avg is not None else None
+    cards, ids, quotes = [], set(), set()
+    for r, quote, cut, _old in _ranked(doc):
+        key, q = r.get("id"), re.sub(r"\W+", " ", quote).strip().lower()
+        if (key is not None and key in ids) or q in quotes:
+            continue
+        ids.add(key)
+        quotes.add(q)
+        d = _ts(r.get("created"))
+        cards.append(f'<li class="lad-rv"><figure><blockquote><p>&ldquo;{esc(curly(quote))}&rdquo;</p></blockquote>'
+                     f'<figcaption><span>Paying member{", " + esc(_date(d)) if d else ""}</span>'
+                     f'<a href="/reviews">{"Read the full review" if cut else "On the Reviews page"}</a></figcaption></figure></li>')
+        if len(cards) >= AD_REVIEWS:
+            break
+    return "".join(cards), n, avg
+
+
+def build_ad(srv, join_url, fetch=True):
+    """The ad-visitor page (SCOUT_LANDING_AD). Reads the reviews answer only (no board, no HLTV): every product number on it is
+    the dated saved example inlined by _template. Same capacity rule as every variant: one prebuilt bytes object."""
+    inp = _inputs(srv, fetch, board=False)
+    sp = sports_on()
+    cards, nrv, avg = ad_reviews(inp["reviews"])
+    base = public_base()
+    data = demo_data()
+    fill = {
+        "TRIAL_URL": esc(join_url),
+        "BASE": esc(base),
+        "SPORT_PILL": esc(" · ".join(LABEL[s] for s in sp)),
+        "SPORT_LONG": esc(_list([LONG[s] if s in ("cs2", "lol", "nba", "nfl") else LONG[s].lower() for s in sp])),
+        "SPORT_CHIPS": "".join(f"<li>{esc(LONG[s])}</li>" for s in sp),
+        "EX_LABEL": esc(f"Saved example · {data.get('date', '')} · {data.get('scope', '')}"),
+        "EX_DATE": esc(data.get("date", "")),
+        "RV_CARDS": cards, "RV_N": str(nrv),
+        "RV_SUM": (f'<span aria-hidden="true">★&nbsp;{avg:.1f} · </span><span class="sr-only">Rated {avg:.1f} out of 5 from </span>'
+                   f'{nrv} member reviews, all published' if avg is not None else f"{nrv} member reviews, all published"),
+    }
+    out = _template()
+    for name, on in (("BASE", bool(base)), ("REVIEWS", bool(cards))):
+        out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)
+    out = re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), out)
+    return out.encode("utf-8")
+
+
 def build(srv, join_url, fetch=True):
     """The page bytes from the inputs above. Pure assembly: escaping, no computation beyond counting. join_url = the free-trial
     checkout every 'Try' button opens (server.landing_trial_url)."""
+    if ad_enabled():
+        return build_ad(srv, join_url, fetch)
     inp = _inputs(srv, fetch)
     sp = sports_on()
     live = open_only(inp["board"])                    # live rows only while their match has not started (never a stale line)
@@ -982,7 +1012,6 @@ def build(srv, join_url, fetch=True):
         fpick, fhl = frame_pick(fb) if fb else ([], False)
         if len(fpick) >= FRAME_MIN or (fpick and not pick):
             board, pick, hl, saved = fb, fpick, fhl, True
-    rows, total, asof = ledger(inp["record"])
     head, cards, nrv, avg = wall(inp["reviews"])
     shown = pick                                      # frame_pick puts the highlighted (phone) row first
     gap_src = live_rows or (_rows(board, n=10 ** 6)[0] if pick else [])     # the gap panel and map bars read the live board first
@@ -993,19 +1022,12 @@ def build(srv, join_url, fetch=True):
     pm = pool_module(live, fetch) if live_rows else {}  # live board only: the saved board's line is not current
     base = public_base()
     bdate = _date(_ts((board or {}).get("board_at"))) if pick else ""
-    tot_s = f"{total:,}" if total else ""
     more_n = live_n - len(shown) if (pick and not saved and live_n >= MORE_MIN) else 0   # the saved file is not a board: no count
-    units_s = f"+{OWNER_UNITS}U"
     fsub, flh = feeds_label(shown)
-    ncols = 1 + bool(total) + bool(nrv)               # proof columns: +46U, the record count, the review score
     fill = {
         "TRIAL_URL": esc(join_url),
         "WEEKLY_URL": esc(weekly_url(srv)),
         "PRICE_M": esc(PRICE_M), "PRICE_W": esc(PRICE_W),
-        "OWNER_UNITS": str(OWNER_UNITS), "OWNER_UNITS_S": esc(units_s), "OWNER_UNITS_W": str(len(units_s)),
-        "OWNER_POST": esc(OWNER_POST), "OWNER_POST_BY": esc(OWNER_POST_BY),
-        "PF_CLS": " pf-solo" if ncols == 1 else " pf-2" if ncols == 2 else "",
-        "OWNER_STORY": esc(OWNER_STORY).replace("6 man", "6&nbsp;man"), "OWNER_STORY_BY": esc(OWNER_STORY_BY),
         "SPORT_SUB": esc(_sport_sub(sp)),
         "SPORT_PILL": esc(" · ".join(LABEL[s] for s in sp)),       # the hero pill (brief 2): "CS2 · LoL · NBA · NFL · Soccer · Tennis"
         "SPORT_LONG": esc(_list([LONG[s] if s in ("cs2", "lol", "nba", "nfl") else LONG[s].lower() for s in sp])),
@@ -1028,9 +1050,6 @@ def build(srv, join_url, fetch=True):
         **ph, **gp, **pm,
         "POOL_ROW": "" if pm else " solo",
         "SS_CARDS": cards_ss[0], "SS_SLOTS": cards_ss[1], "SS_WHO": real.get("SS_WHO", ""),
-        "LEDGER_ROWS": rows, "LEDGER_ASOF": esc(asof), "LEDGER_NOTE": esc(ledger_note(inp["record"], sp)),
-        "LEDGER_TOTAL": tot_s, "LEDGER_GAP": esc(ledger_gap(inp["record"], sp)), "LEDGER_N": str(total), "LEDGER_W": str(len(tot_s)),
-        "REC_SRC": esc(f"{re.sub(r'^https://', '', base)}/record") if base else "the public record",
         "RV_HEAD": head, "RV_CARDS": cards, "RV_N": str(nrv),
         "RV_AVG": f"{avg:.1f}" if avg is not None else "",          # proof chips: the rating, shown only with its count
         # the one rating line beside the Members H2 (brief 8); the story card carries the 6-man post only (critic round 5)
@@ -1048,7 +1067,7 @@ def build(srv, join_url, fetch=True):
     out = _template()
     # optional blocks: <!--if:NAME--> ... <!--/if:NAME--> kept only when NAME has content
     for name, on in (("FRAME", bool(pick)), ("PHONE", bool(ph)), ("GAP", bool(gp)), ("POOL", bool(pm)), ("SLIP", bool(real)),
-                     ("LEDGER", bool(rows)), ("TOTAL", bool(total)), ("REVIEWS", bool(nrv)), ("RVCARDS", bool(cards)),
+                     ("REVIEWS", bool(nrv)), ("MEMBERS", bool(nrv)), ("RVCARDS", bool(cards)),
                      ("BASE", bool(base)), ("INSIDE", bool(gp or pm)), ("FMORE", bool(more_n > 0)),
                      ("FEAT", features_enabled()), ("OLDFEAT", not features_enabled()),
                      ("HERO", hero_enabled()), ("OLDHERO", not hero_enabled()), ("RATING", avg is not None and nrv > 0)):
@@ -1059,8 +1078,8 @@ def build(srv, join_url, fetch=True):
 
 def page(srv, join_url):
     """The current page bytes (one object per build). Request path: never computes; at most one background rebuild runs."""
-    key = (join_url, weekly_url(srv), " ".join(sports_on()), _mt(), os.environ.get("SCOUT_PUBLIC_RECORD"), os.environ.get("PUBLIC_URL"),
-           os.environ.get("LANDING_PUBLIC_URL"))
+    key = (join_url, weekly_url(srv), " ".join(sports_on()), _mt(), os.environ.get("PUBLIC_URL"),
+           os.environ.get("LANDING_PUBLIC_URL"), ad_enabled())
     pg = _STATE["page"]
     if pg is None or _STATE["key"] != key:
         with _LOCK:
