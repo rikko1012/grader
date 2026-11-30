@@ -30,6 +30,19 @@ def test_source_in_text_is_detected_case_and_space_insensitively():
     assert gi.lvu_source_in_text("  Market  Price ", LIVE)
     assert not gi.lvu_source_in_text("HLTV", LIVE)
     assert not gi.lvu_source_in_text("", LIVE) and not gi.lvu_source_in_text(None, LIVE)
+    assert not gi.lvu_source_in_text("PP", "Opponent stand-in for this match")              # whole words only
+    assert gi.lvu_source_in_text("PP", "Line moved on PP before start")
+    assert gi.lvu_source_in_text("market price", "Win chance 29% (Market Price)")
+
+
+@pytest.mark.skipif(not NODE, reason="node is not installed")
+def test_js_whole_word_match_keeps_a_short_source(tmp_path):
+    rec = {"sport": "cs2", "scout": {"side": "under"}, "offer": {"line": 15.5, "platform": "prizepicks"}}
+    b = live_block(src="PP", text="Opponent stand-in for this match; 6 of those matches had none")
+    b2 = live_block(src="Market Price", text=LIVE)
+    (_, lv), (_, lv2) = render(tmp_path, [[rec, {"line_vs_usual": b}], [rec, {"line_vs_usual": b2}]])
+    src = lambda v, t: [x["source"] for x in v["reasons"] if x["text"].startswith(t)]
+    assert src(lv, "Opponent") == ["PP"] and src(lv2, "Lunacy") == [""] and src(lv, "Best of 1") == ["HLTV"]
 
 
 def test_live_example_item_keeps_the_date_and_drops_the_repeated_source():

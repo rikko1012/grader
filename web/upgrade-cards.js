@@ -395,7 +395,7 @@ export function panels(X) {
   const lvuClosing = (basis, head) => (typeof basis === 'string' && /closing/i.test(basis)) || /closing line/i.test(head || '');
   /* lc-4 item 6 (card_grade_inputs.lvu_source_in_text): a source the reason text already names is printed once (the text's) */
   const lvuNorm = v => String(v || '').toLowerCase().split(/\s+/).filter(Boolean).join(' ');
-  const lvuSrcIn = (src, text) => { const s = lvuNorm(src); return !!s && lvuNorm(text).includes(s); };
+  const lvuSrcIn = (src, text) => { const s = lvuNorm(src); return !!s && new RegExp('(?<![\\p{L}\\p{N}_])' + s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![\\p{L}\\p{N}_])', 'u').test(lvuNorm(text)); };   /* whole words */
   const lvuDay = v => { const m = /^\d{4}-\d\d-\d\d/.exec(String(v || '')); return m ? m[0] : ''; };
   function lvuAsOf(b, lh, head, start) {      /* card_grade_inputs.lvu_usual_as_of again: the latest prior game's date in the mean */
     let d = lvuDay(b.usual_as_of) || lvuDay(b.last);

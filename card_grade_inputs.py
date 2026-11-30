@@ -166,11 +166,11 @@ def lvu_usual_as_of(b, line_history=None, start=None):
 
 def lvu_source_in_text(src, text):
     """lc-4 item 6 (owner 2026-11-29): True when the reason text already names its source (e.g. text ending "(market price)" with
-    source "market price"), compared case- and space-insensitively; the item then drops its own "source" so the card never prints
+    source "market price"), compared as whole words, case- and space-insensitively; the item then drops its own "source" so the card never prints
     "(market price) (market price, date)". The date is kept."""
     norm = lambda v: " ".join(str(v or "").lower().split())
     s, t = norm(src), norm(text)
-    return bool(s) and s in t
+    return bool(s) and re.search(r"(?<!\w)" + re.escape(s) + r"(?!\w)", t) is not None   # whole words: "PP" is not in "opponent"
 
 
 def line_vs_usual(b, line_history=None, start=None):
