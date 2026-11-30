@@ -456,7 +456,7 @@ export function mount(C) {
     if(C.oneSided(r)) return `<span class="h-grade-text h-one-sided">${esc(C.oneSided(r))}</span>`;
     if(notOffered(r)) return `<span class="h-grade-text h-not-offered" title="${esc(notOfferedWhy(r))}">Not offered</span>`;
     if(s.hold) return holdChip(s);
-    if(s.letter_held&&s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span><small class="h-grade-tag">0U</small>`;   /* lc-1: held letter */
+    if(s.letter_held&&s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span><small class="h-grade-tag">${esc(num(s.units)?s.units:0)}U</small>`;   /* lc-1: held letter (ua-1: its Lean stake) */
     if(s.line_chance&&s.side) return '<span class="h-grade-text h-line-chance" title="Grader\u2019s chance at this line">Chance at this line</span>';   /* short on the row (follow-up 2026-11-06: was cut off); the card keeps the full sentence */   /* audit 2026-11-05: another book's line, same saved distribution */
     if(s.grade) return `<span class="h-grade h-grade-${/^A/.test(s.grade)?'a':/^B/.test(s.grade)?'b':'c'}">${esc(s.grade)}</span>${s.featured?'<small class="h-grade-tag h-best-prop" title="Grader’s best prop for this player in this game (highest chance among the lettered lines)">Best prop</small>':''}`;   /* bp-1 (NBA_BEST_PROP): display only */
     if(s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span>`;
@@ -821,7 +821,7 @@ export function mount(C) {
        the server holds; those rows read Lean Over/Under with the chance, no letter, 0U */
     const heldSports=[...new Set(list.filter(r=>r.scout.letter_held).map(r=>r.sport))];
     // the Sports grades note belongs to the NBA and NFL boards only
-    $('hub-health').innerHTML=(isExtra(H.book)?extraBanner():'')+heldSports.map(sp=>`<p class="h-letter-hold" role="status">${esc(SPORTS[sp]||sp.toUpperCase())} letters are held until stated chances match results.</p>`).join('')+(['nba','nfl'].includes(H.sport)&&list.some(r=>r.scout.validation?.kind==='research')?`<details><summary>About ${esc(SPORTS[H.sport])} grades</summary><p>Published letters rank the model’s current picks. Stakes are 0. See Record for stated chances and actual results.</p></details>`:'');
+    $('hub-health').innerHTML=(isExtra(H.book)?extraBanner():'')+heldSports.map(sp=>`<p class="h-letter-hold" role="status">${esc(SPORTS[sp]||sp.toUpperCase())} letters are held until stated chances match results.</p>`).join('')+(['nba','nfl'].includes(H.sport)&&list.some(r=>r.scout.validation?.kind==='research')?`<details><summary>About ${esc(SPORTS[H.sport])} grades</summary><p>Published letters rank the model’s current picks. ${list.some(r=>r.scout&&'units_model' in r.scout)?'Stakes follow the grade: A 1U · B 0.5U · C 0.5U · Lean 0.5U.':'Stakes are 0.'} See Record for stated chances and actual results.</p></details>`:'');
     /* ST-4 (sweep 2026-11-23): no soccer/tennis coverage status note on the member board (no status labels on member pages);
        the counts stay in the board data (coverage) and the admin ops diagnostics */
     const games=H.view==='games';

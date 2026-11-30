@@ -64,7 +64,7 @@
     var s = r && r.scout;
     if (!s || !s.side || r.extra) return null;
     if (tr && tr.querySelector('.h-scout-nf, .h-one-sided, .h-not-offered')) return null;
-    if (leanOnly(r)) return '0';
+    if (leanOnly(r)) return typeof s.units === 'number' && isFinite(s.units) ? String(s.units) : '0';   /* ua-1: its Lean stake */
     return typeof s.units === 'number' && isFinite(s.units) ? String(s.units) : null;
   }
   /* for the slip legs (slips.js): the same records and the same stake rule */

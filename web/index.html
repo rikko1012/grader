@@ -899,6 +899,7 @@ body.mode-matches .research-strip,body.mode-moneylines .research-strip,body.mode
   #boardout .bstar{min-width:40px;min-height:40px;margin:-9px -4px -9px -9px}
   #scout-filters{min-height:40px}
   #who a{display:inline-block;padding:13px 4px;margin:-13px -4px}}
+html[data-ua="1"] .ua-off{display:none}html:not([data-ua="1"]) .ua-on{display:none}
 </style>
 <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/scout-ui.css?v=3">
@@ -1011,10 +1012,13 @@ body.mode-matches .research-strip,body.mode-moneylines .research-strip,body.mode
       <p><b>Built from official pro matches.</b> Map 1, Maps 1–2 and Maps 1–3 lines use our performance model on every official map a player has played on HLTV: his kills per round, with recent months counting most (a map from about three months ago counts half), weighted toward his numbers in tonight's setting (LAN or online), against how many kills the opponent gives up. Headshot lines add his headshots per kill. A player with a short history is pulled toward the pro average until his own maps take over. Maps 1–2 kills lines use the complete model: the same kill rates plus opponent-adjusted kills, both teams' Elo ratings and how long their maps run, fitted together on past matches. FACEIT games never count.</p>
       <p><b>Maps 1–3 lines</b> count maps 1, 2 and 3 in full – never maps 4–5. In a best-of-5 all three are always played; in a best-of-3 that ends 2–0 there is no map 3 and Underdog voids the pick. When the performance model has no data for a player, the older model fills in (also on three full maps).</p>
       <p><b>Projection → chance → grade.</b> The projection is compared with the line (a 15.5 line needs 16 for an Over, 15 or less for an Under; on a whole line like 16, exactly 16 is a push) and turned into a chance from how much a player's totals normally swing from match to match. Kills chances are capped at 78% because big kill totals swing more than any model expects.</p>
-      <p><b>Stake rules change the units, never the chance.</b> If his last 10 matches clearly disagree at this line, the stake drops to 0 (FORM FIGHT) or 0.5U (TAPE FIGHT). Stand-ins (max 1U), small samples (max 1.5U; under 5 recent maps 0), a month or more without an official map (max 1U) and the market-quality rule (a bookmaker price such as Thunderpick's, a thin exchange book or no betting market: max 1.5U) cap the stake; a player not on the listed team gets 0 units. Several bets that need the same team to do well (or badly) in one match share a 3U cap.</p>
+      <p class="ua-off"><b>Stake rules change the units, never the chance.</b> If his last 10 matches clearly disagree at this line, the stake drops to 0 (FORM FIGHT) or 0.5U (TAPE FIGHT). Stand-ins (max 1U), small samples (max 1.5U; under 5 recent maps 0), a month or more without an official map (max 1U) and the market-quality rule (a bookmaker price such as Thunderpick's, a thin exchange book or no betting market: max 1.5U) cap the stake; a player not on the listed team gets 0 units. Several bets that need the same team to do well (or badly) in one match share a 3U cap.</p>
+      <p class="ua-on"><b>Stake rules change the units, never the chance.</b> Every pick with a side carries a stake. If his recent record at this line disagrees (TAPE FIGHT) the stake is at most 0.5U. Stand-ins (max 1U), small samples (max 1.5U), a month or more without an official map (max 1U) and the market-quality rule (a bookmaker price such as Thunderpick's, a thin exchange book or no betting market: max 1.5U) cap the stake. A pick the model holds at 0 units (FORM FIGHT, under 5 recent maps, a player not on the listed team) shows its grade's stake within those caps, never under 0.5U, with the reason next to it. Several bets that need the same team to do well (or badly) in one match share a 3U cap; past 6 such picks the rest show 0.5U.</p>
       <p><b>Tested before it counts.</b> A factor moves the projection only after it beats the current model on matches it never saw, in date order. Maps, head-to-head, Round Swing, ratings, opening and trade kills, win chance and FACEIT are on every card as context; they move the grade only if they pass that test.</p>
-      <p><b>What the grades mean</b> (the model's estimated chance the pick wins): A+ 80%+ · A 74%+ · A− 68%+ · B+ 63%+ · B 57%+ · B− 55%+ · <i>Lean</i> = under 55%. A stake rule above can hold a graded pick at 0 units - it keeps its grade and says why (e.g. "B · 59.1% · 0U — same-match exposure cap"); 0-unit picks are never in "Bets only" or built slips.<br>
+      <p class="ua-off"><b>What the grades mean</b> (the model's estimated chance the pick wins): A+ 80%+ · A 74%+ · A− 68%+ · B+ 63%+ · B 57%+ · B− 55%+ · <i>Lean</i> = under 55%. A stake rule above can hold a graded pick at 0 units - it keeps its grade and says why (e.g. "B · 59.1% · 0U — same-match exposure cap"); 0-unit picks are never in "Bets only" or built slips.<br>
       <b>Units:</b> A+ 3U · A 2U · A− 1.5U · B+ 1U · B 0.5U · B− 0.5U · Lean 0U. The chance is graded unrounded and shown to 0.1%.</p>
+      <p class="ua-on"><b>What the grades mean</b> (the model's estimated chance the pick wins): A+ 80%+ · A 74%+ · A− 68%+ · B+ 63%+ · B 57%+ · B− 55%+ · <i>Lean</i> = under 55%. A pick the model holds at 0 units keeps its grade and says why (e.g. "B · 59.1% · 0.5U — same-match exposure cap"); only picks the model itself stakes are in "Bets only" and built slips.<br>
+      <b>Units:</b> A+ 3U · A 2U · A− 1.5U · B+ 1U · B 0.5U · B− 0.5U · Lean 0.5U. The chance is graded unrounded and shown to 0.1%.</p>
       <p class="muted">Every chance on this site is the model's estimate, not a measured hit rate – it has not yet been shown to match how often picks actually win, and a 60% pick still loses 4 times in 10 even when the estimate is right. The units are the grader's stake scale: a relative size set by the grade and the stake rules above, not a tested or optimal bankroll plan.</p>
     </div>
   </details>
@@ -1472,12 +1476,19 @@ const lineWarn = (p, l, ok) => ok ? "" : p === "hs" && +l >= 24 ? `${l} headshot
 const LETTERS = ["A+", "A", "A-", "B+", "B", "B-"];
 const mGrade = v => !v ? null : (v.model_grade || v.grade);
 const isLeanV = v => !!v && (mGrade(v) === "LEAN" || v.grade === "SCOUT" || v.state === "SCOUT");
-const zeroWhy = v => v && v.side && !(+v.units > 0) && LETTERS.includes(mGrade(v)) && !sideGone(v)
-  ? ` — ${esc(v.stake_reason || "a stake rule holds it at 0 units")}` : "";
+// ua-1 (owner 2026-11-30: every prop with a Grader side carries a stake, Leans 0.5U): the server sends units_model (the model's own
+// stake) beside units (the stake shown). "Bets only", swaps, Studio and exposure keep the model's stake; without units_model
+// (SCOUT_UNITS_ALL=0) every line below reads exactly as before.
+const UA = v => !!v && typeof v === "object" && "units_model" in v;
+const mU = v => !v ? 0 : UA(v) ? v.units_model : v.units;
+const uaMark = on => { try { if (on) document.documentElement.dataset.ua = "1"; else delete document.documentElement.dataset.ua; } catch {} };
+const uaOn = () => { try { return document.documentElement.dataset.ua === "1"; } catch { return false; } };
+const zeroWhy = v => v && v.side && !(+mU(v) > 0) && LETTERS.includes(mGrade(v)) && !sideGone(v)
+  ? (UA(v) ? (v.stake_reason ? ` — ${esc(v.stake_reason)}` : "") : ` — ${esc(v.stake_reason || "a stake rule holds it at 0 units")}`) : "";
 // 2026-10-15 owner: a side the platform feed no longer offers is shown as unavailable and is never a bet, a slip leg or a
 // copied pick (the server labels it: board rows `unavailable`, card verdicts `side_unavailable`); its grade stays recorded
 const sideGone = x => (x && (x.unavailable || x.side_unavailable)) || "";
-const isBet = r => (r.units || 0) > 0 && !sideGone(r);
+const isBet = r => (mU(r) || 0) > 0 && !sideGone(r);
 // owner review 2026-10-12: a chance within 1 point of 50% is shown as what it is - essentially a coin flip
 const coinFlip = p => p != null && Math.abs(p - 0.5) < 0.01 ? ` <span class="pill" title="The model sees this line as essentially 50/50 – the side shown is barely ahead">coin flip</span>` : "";
 const sideWord = v => !v.side ? "–" : isLeanV(v) ? `Lean ${v.side === "More" ? "Over" : "Under"}` : v.side === "More" ? "Over" : "Under";
@@ -1488,8 +1499,8 @@ const perfGrade = g => String(g.projection_source || "").startsWith("perf") && [
 const capOf = (d, k, dflt) => (d && d.caps && d.caps[k] != null ? d.caps[k] : dflt);
 const noteOf = (d, x) => { const v = d?.verdict || {}, g = d?.grade || {};
   if (g.withheld) return v.side ? `graded ${clockTxt(v.graded_at) || "earlier"}` : "grading…";
-  return lineWarn(g.prop || x?.prop, g.line ?? x?.line, marketOk(d)) || ((v.units || 0) === 0 && /0 units: (.+)$/.exec(v.reason || "")?.[1])
-    || ((v.units || 0) > 0 && v.cap_reason ? `max ${v.units}U: ${v.cap_reason}` : "") || ""; };
+  return lineWarn(g.prop || x?.prop, g.line ?? x?.line, marketOk(d)) || ((mU(v) || 0) === 0 && (UA(v) ? v.stake_reason : /0 units: (.+)$/.exec(v.reason || "")?.[1]))
+    || ((mU(v) || 0) > 0 && v.cap_reason ? `max ${v.units}U: ${v.cap_reason}` : "") || ""; };
 // owner 2026-10-16: hedge wording never reaches the member page (the grade and stake are unchanged - only the label is left out)
 const UNSURE = /not confirmed|unconfirmed|unavailable|unreachable|provisional|\bstale\b|unknown|unclear|uncertain|not verified|unverified|not validated|hard to predict|not in HLTV|out of date/i;
 // the HS-stake AWP reading as a stat, without the "AWPer" / "Rifler" verdict word: the player's role is the hero tag alone
@@ -1758,7 +1769,7 @@ function slateItem(x, i) {
     <div class="small">${tag} <b>${chance(v.p, g.prop, capOf(x.d, "kills_chance", KCAP))}</b> · ${v.units ?? 0}U${nm.opponent ? " · vs " + esc(nm.opponent) : ""}</div>${note ? `<div class="small" style="color:var(--warn)">${esc(note)}</div>` : ""}</div>`;
 }
 // what the letters mean - one short line under every list that shows them
-const gradeLegend = () => `<div class="glegend">Grades from the chance the pick wins: A+ 80%+ · A 74%+ · A− 68%+ · B+ 63%+ · B 57%+ · B− 55%+ · <span class="gtag g-scout">L</span> = Lean, below 55%. Grades use the unrounded probability. An earned letter grade can have 0U when a stake rule applies; its reason is shown separately.</div>`;
+const gradeLegend = () => `<div class="glegend">Grades from the chance the pick wins: A+ 80%+ · A 74%+ · A− 68%+ · B+ 63%+ · B 57%+ · B− 55%+ · <span class="gtag g-scout">L</span> = Lean, below 55%. Grades use the unrounded probability. ${uaOn() ? "Every pick with a side carries a stake (Lean 0.5U); when a stake rule holds a pick at 0 units its reason is shown separately." : "An earned letter grade can have 0U when a stake rule applies; its reason is shown separately."}</div>`;
 function drawSlate() {
   const key = r => { const v = r.d?.verdict || {}, g = r.d?.grade || {};
     return {p: v.p ?? -1, u: v.units ?? -1, pl: (r.player || "").toLowerCase(), pr: g.lambda_final ?? -1}[slateSort.k]; };
@@ -1913,7 +1924,7 @@ const sideTxt = s => s === "More" ? "Over" : "Under";
 // grade's distribution, is shown next to them
 const pushOf = g => g && g.line != null && +g.line % 1 === 0 && g.probs_raw && g.probs_raw.push != null ? g.probs_raw.push : null;
 const sideGrade = (gr, u, v, sd) => {
-  const capped = v.side === sd && v.cap_n && v.units_full > v.units, units = capped ? v.units : (u || 0);
+  const capped = v.side === sd && v.cap_n && v.units_full > v.units, units = capped || (UA(v) && v.side === sd) ? v.units : (u || 0);
   return `${String(gr || "").startsWith("n/a") ? "not offered" : gr === "C" || gr === "LEAN" ? "lean" : "grade " + esc(gr)} · ${units}U${capped ? " (capped)" : ""}`; };
 const slipBook = s => (s.find(x => x.bk) || {}).bk || null;       // a slip belongs to one platform
 function legFrom(d, extra) {
@@ -2086,7 +2097,7 @@ function swapBest0(s) {
   const plat = slipBook(s); if (!plat || !BK[plat] || !BK[plat].loaded) return null;
   const evs = new Set(s.map(slipEvent)), ps = new Set(s.map(x => String(x.p).toLowerCase()));
   const roleOk = r => r.prop === "hs" ? r.awp === false && ["confirmed", "measured"].includes(r.awp_conf) : r.igl === false;
-  const ok = r => r.side && r.state !== "SCOUT" && SWAP_GRADES.includes(r.grade) && +r.units > 0 && r.p != null && !sideGone(r) && !r.hltv_retry
+  const ok = r => r.side && r.state !== "SCOUT" && SWAP_GRADES.includes(r.grade) && +mU(r) > 0 && r.p != null && !sideGone(r) && !r.hltv_retry
     && !(plat === "prizepicks" && r.stale) && !hasStarted(r) && mktType(r) === "standard" && r.graded_line != null && +r.graded_line === +r.line
     && (plat !== "prizepicks" || (r.side === "Less" ? r.under_available : r.over_available) !== false) && roleOk(r)
     && !evs.has(slipEvent(r)) && !ps.has(String(r.nick || r.player).toLowerCase());
@@ -2121,7 +2132,7 @@ function slipHtml(s, where) {
     + pairs.map(pr => `<div class="warn">${pairText(s[pr.i], s[pr.j], pr.mates)}${best ? ` <button type="button" class="chipbtn swapb" data-swap="${pr.j}" title="${esc(rowLabel(best))} – ${esc(mGrade(best))} · ${esc(chanceTxt(best.p, best.prop))}">Swap ${esc(s[pr.j].p)} for the best pick from another match</button>` : ""}</div>`).join("")
     + (dupPlayer ? `<div class="warn">The same player appears twice – his picks move together, so the real chance differs from the %. Check your app allows it.</div>` : "")
     + (s.some(x => x.lt && x.lt !== "standard") ? `<div class="warn">Goblin / demon picks are their own PrizePicks entry type – check the entry in the app before you enter it.</div>` : "")
-    + (leans ? `<div class="warn">${leans} pick${leans > 1 ? "s are" : " is a"} Lean${leans > 1 ? "s" : ""} (0 units) – the weakest legs on the slip.</div>` : "")
+    + (leans ? `<div class="warn">${leans} pick${leans > 1 ? "s are" : " is a"} Lean${leans > 1 ? "s" : ""}${s.some(x => isLeanV({grade: x.g}) && +x.u > 0) ? "" : " (0 units)"} – the weakest legs on the slip.</div>` : "")
     + `<div class="actions"><button type="button" class="chipbtn"${page ? "" : ` id="slipcopy"`} data-slipcopy="1">Copy slip</button>${pplButton(s, plat)}<button type="button" class="chipbtn" data-slipshare="1" title="A link to these picks – it opens against the current board">Share link</button>`
     + `<button type="button" class="chipbtn"${page ? "" : ` id="slipclear"`} data-slipclear="1">Clear</button>${page ? "" : `<button type="button" class="chipbtn" id="slipclose">Close</button>`}</div>
        <div class="small muted" style="margin-top:8px">Every line is checked on ${plat ? bookName(plat) : "the platform"} before it is copied. Chances are multiplied as if the picks were independent.</div>`
@@ -2495,6 +2506,7 @@ async function fetchBook(b) {
   if (r.status === 401 && d.error === "members_only") { showGate(d); throw new Error("members only"); }
   // lines that moved since the member last saw them (same player / stat / maps / market type / match, new line)
   const k = x => [x.nick || x.player, x.prop, x.scope || "12", mktType(x), x.start].join("|"), prev = new Map(BK[b].rows.map(x => [k(x), x.line]));
+  if ((d.rows || []).length) uaMark(d.rows.some(UA));      // ua-1: the explainer copy that matches the stakes the server sends
   BK[b] = {rows: (d.rows || []).map(x => prev.has(k(x)) && prev.get(k(x)) !== x.line ? Object.assign(x, {moved_from: prev.get(k(x))}) : x),
            at: d.updated || 0, ver: d.version || "", err: d.error || null, feed: d.feed || null, total: d.total, loaded: true,
            hold: d.letter_hold || null};      // lc-1: the server's banner while CS2 letters are held (display only)
@@ -2645,6 +2657,12 @@ const UNIT_SCALE = {"A+": 3, "A": 2, "A-": 1.5, "B+": 1, "B": 0.5, "B-": 0.5};
 function stakeWhy(r) {
   const gone = sideGone(r), g = mGrade(r), u = +(+r.units || 0).toFixed(2);
   if (gone) return `${esc(gone)} – not a bet and not on slips`;
+  if (UA(r) && !(+r.units_model > 0)) {           // ua-1: the stake shown, with the plain reason the model holds it at 0
+    if (r.state === "SCOUT") return `No match scheduled – ${u}U`;
+    if (r.letter_held) return `Lean – CS2 letters are held until stated chances match results · ${u}U, the Lean stake`;
+    if (g === "LEAN") return `Lean – the chance is under 55% · ${u}U, the Lean stake`;
+    return `${esc(g || "–")} · ${u}U${r.stake_reason ? ` — ${esc(r.stake_reason)}` : ""}`;
+  }
   if (r.state === "SCOUT") return "No match scheduled – 0 units";
   if (r.letter_held) return "Lean – CS2 letters are held until stated chances match results, so 0 units";
   if (g === "LEAN") return "Lean – the chance is under 55%, so 0 units";
@@ -2813,7 +2831,7 @@ function drawBoard() {
   const lineGap = r => lineGapHtml(r, stdIdx), bump = bumpHtml;
   const rowHtml = (r, showMatch) => {
     const nick = r.nick || r.player, gone = sideGone(r), lab = !r.side ? "…" : r.state === "SCOUT" || gone ? "–" : mGrade(r) === "LEAN" ? "L" : mGrade(r);
-    const ltl = !r.side ? "Still grading" : r.state === "SCOUT" ? "No match scheduled" : mGrade(r) === "LEAN" ? "Lean – 0 units" : `Grade ${mGrade(r)}${+r.units > 0 ? "" : " – 0 units"}`;
+    const ltl = !r.side ? "Still grading" : r.state === "SCOUT" ? "No match scheduled" : mGrade(r) === "LEAN" ? (UA(r) ? `Lean – ${r.units}U` : "Lean – 0 units") : `Grade ${mGrade(r)}${+r.units > 0 ? "" : " – 0 units"}`;
     const ds = dsOf(r), team = r.team_name || r.team, opp = r.opp_name || r.opponent;
     const bl = blKey(r), wOpen = WHY_OPEN.has(bl);
     const pick = boardPickHtml(r), stake = boardStakeHtml(r);
@@ -3863,7 +3881,7 @@ function studioRowNow(l) {
   if (+r.line !== +l.line || r.side !== l.side) return {why: "the line or side changed"};
   if (r.grade !== l.grade || r.p == null || l.p == null || Math.abs(+r.p - +l.p) >= 0.0005 || (l.graded_model && r.graded_model !== l.graded_model)) return {why: "the grade changed"};
   if (r.hltv_retry) return {why: "its grade is a saved one kept while live data is unavailable"};
-  if (!(+r.units > 0)) return {why: "0 units now"};
+  if (!(+mU(r) > 0)) return {why: "0 units now"};
   return {r};
 }
 async function studioToMySlip(id) {
@@ -4078,7 +4096,12 @@ function usesBlock(d, g) {
       ...(hs ? ["His headshots per kill (recent maps count most), with the night-to-night swing in headshot share"] : []),
       `Expected rounds for ${(g.scope || "12") === "1" ? "one map" : (g.scope || "12") === "123" ? "three maps (maps 1–3, each in full)" : "two maps"}, and how much his totals swing from match to match → the chance`]
     : ["Older model (when the performance model has no data for him): his BO3.gg Maps 1–2 rates and recent form, the maps when known, win chance, opponent rank, head-to-head and Round Swing, with a small cushion an Over must clear (1 kill / 0.6 HS); Map 1 = half of Maps 1–2, Maps 1–3 = three full maps"];
-  const stake = [`Last 10 matches at this line: a clear disagreement holds the stake at 0 (FORM FIGHT) or ${capOf(d, "tape", 0.5)}U (TAPE FIGHT)`,
+  const stake = UA(d && d.verdict) ? [`Last 10 matches at this line: a recent record that disagrees (TAPE FIGHT) caps the stake at ${capOf(d, "tape", 0.5)}U`,
+    `Roster: a stand-in is capped at ${capOf(d, "standin", 1)}U`,
+    `Sample: under 20 recent maps max ${capOf(d, "thin", 1.5)}U · a month or more since his last official map: max 1U`, `Market quality: a bookmaker price (Thunderpick, or a bookmaker other than Pinnacle / Betfair Exchange), a thin exchange book or no betting market: max ${capOf(d, "market", 1.5)}U`,
+    `Several bets on one team in one match: capped together at ${capOf(d, "same_result", 3)}U; past 6 picks the rest show 0.5U`,
+    `Every pick with a side carries a stake: a Lean 0.5U; a grade the model holds at 0 units (FORM FIGHT, under 5 recent maps, a player not on the listed team${hs && d && d.caps && d.caps.awp_hs_gate ? ", an AWPer on a headshot line" : ""}) its grade's stake within these caps, never under 0.5U`]
+    : [`Last 10 matches at this line: a clear disagreement holds the stake at 0 (FORM FIGHT) or ${capOf(d, "tape", 0.5)}U (TAPE FIGHT)`,
     `Roster: a stand-in is capped at ${capOf(d, "standin", 1)}U, a player not on the listed team gets 0 units`, ...(hs && d && d.caps && d.caps.awp_hs_gate ? ["AWPer on a headshot line: 0 units"] : []),
     `Sample: under 5 recent maps 0 units, under 20 max ${capOf(d, "thin", 1.5)}U · a month or more since his last official map: max 1U`, `Market quality: a bookmaker price (Thunderpick, or a bookmaker other than Pinnacle / Betfair Exchange), a thin exchange book or no betting market: max ${capOf(d, "market", 1.5)}U`,
     `Several bets on one team in one match: capped together at ${capOf(d, "same_result", 3)}U`];
@@ -4104,6 +4127,7 @@ function render(d) {
   try { miniSync(d); miniPlace(); } catch {}
   const how = document.querySelector("details.how"); if (how) how.open = false;
   const g = d.grade || {}, v = d.verdict || {}, pb = d.player_block || {}, o = pb.overall || {};
+  if (UA(v)) uaMark(true);                    // ua-1: a card from the stake layer shows the matching explainer copy
   const nm = d.next_match, od = d.odds, hh = d.h2h, fc = d.faceit, det = g.detail || {};
   const stat = g.prop === "hs" ? "headshots" : "kills";
   const sc = g.scope || "12", scLab = sc === "123" ? "Maps 1–3" : sc === "1" ? "Map 1" : "Maps 1–2";
@@ -4156,13 +4180,13 @@ function render(d) {
   const ask_ = (d.asked_side === "More" || d.asked_side === "Less") && v.side && d.asked_side !== v.side && "p_more" in g && !g.withheld ? d.asked_side : null;
   const ysel = ask_ ? `<div class="ysel small">Your side: ${sideTxt(ask_)} ${g.line} · ${ch(ask_ === "More" ? g.p_more : g.p_less)} · ${ask_ === "More" ? sideGrade(g.grade, g.units, v, "More") : sideGrade(g.grade_less, g.units_less, v, "Less")} <span class="muted">· Graded pick: <b>${sideTxt(v.side)} ${g.line}</b></span></div>` : "";
   h += `<section class="card herocard ${hc}"><div class="hero">
-    <div class="badge ${hc}" title="${esc(!v.side ? "No grade" : v.state === "SCOUT" ? "No match scheduled – research only" : mGrade(v) === "LEAN" ? "Lean – 0 units" : "Grade " + mGrade(v) + (+v.units > 0 ? "" : " – 0 units"))}">${esc(!v.side || v.state === "SCOUT" ? "–" : mGrade(v) === "LEAN" ? "L" : (mGrade(v) || "L").slice(0, 2))}</div>
+    <div class="badge ${hc}" title="${esc(!v.side ? "No grade" : v.state === "SCOUT" ? "No match scheduled – research only" : mGrade(v) === "LEAN" ? (UA(v) ? `Lean – ${v.units}U` : "Lean – 0 units") : "Grade " + mGrade(v) + (+v.units > 0 ? "" : " – 0 units"))}">${esc(!v.side || v.state === "SCOUT" ? "–" : mGrade(v) === "LEAN" ? "L" : (mGrade(v) || "L").slice(0, 2))}</div>
     <div><h3>${esc(head)}</h3>
       <div class="sub">${esc(pb.player?.nick || "")} · ${pb.standin_for ? `${esc(pb.current_team || "")} → <b>stand-in for ${esc(pb.standin_for)}</b>` : esc(pb.current_team || "")}${d.role_label ? ` · <span class="rtag">${esc(d.role_label)}</span>` : ""}${nm?.opponent ? ` vs ${esc(nm.opponent)}${nm.start ? ` · ${shortWhen(nm.start)}` : ""}` : ""} · ${g.line} ${stat}${mapsWord(g.scope) || " (Maps 1–2)"} · ${esc(g.line_type || "")} · <span class="muted">${esc(lineSource(d))}</span></div>${outageNote(d)}
       <div class="sub">${sub}</div>${ysel}
       ${d.letter_hold && d.letter_hold.banner ? `<div class="lhold small" role="status">${esc(d.letter_hold.banner)}</div>` : ""}
       ${gateStop ? `<span class="pill bad">${esc(g.reason || g.status)}</span>` : ""}
-      ${g.form_fight ? `<span class="pill warn">FORM FIGHT – his last 10 at this line disagree · 0 units${perfGrade(g) ? "" : " (older model: chance halved)"}</span>` : ""}
+      ${g.form_fight ? `<span class="pill warn">FORM FIGHT – his last 10 at this line disagree${UA(v) ? "" : " · 0 units"}${perfGrade(g) ? "" : " (older model: chance halved)"}</span>` : ""}
       ${pb.standin_for ? `<span class="pill warn">STAND-IN for ${esc(pb.standin_for)} · max ${capOf(d, "standin", 1)}U</span>` : ""}
       ${g.tape_fight ? `<span class="pill warn">TAPE FIGHT – recent record at this line disagrees · max ${capOf(d, "tape", 0.5)}U</span>` : ""}
       ${g.market_quality && g.market_quality !== "HARD" && v.state !== "SCOUT" ? stakePill(d, g) : ""}
@@ -4450,7 +4474,8 @@ function render(d) {
   // "Projection differs from his last-10 average" says what the difference is, in one plain sentence (form_gap)
   const fgt = formGapText(d.form_gap || g.form_gap, scLab);
   const flags = (g.flags || []).map(f => fgt && /^Projection differs from his last-10 average/.test(f) ? fgt : f).filter(f => !UNSURE.test(f));
-  if ((v.units || 0) > 0) flags.push("Units show the model's relative confidence (A+ 3U down to B- 0.5U) - not a payout-based edge or a proven profit; check the payout before betting");
+  if ((v.units || 0) > 0) flags.push(UA(v) ? "Units follow the grade (A+ 3U down to B- 0.5U, Lean 0.5U) - not a payout-based edge or a proven profit; check the payout before betting"
+    : "Units show the model's relative confidence (A+ 3U down to B- 0.5U) - not a payout-based edge or a proven profit; check the payout before betting");
   if (flags.length) h += `<section class="card full"><h2>Notes</h2><ul class="flags">${flags.map(f => `<li>${esc(f)}</li>`).join("")}</ul></section>`;
   h += `<div class="small muted foot">Data: BO3.gg${oddsFooter(d)} · FACEIT${d.hltv?.found || d.hltv_context?.found ? " · HLTV" : ""}${d.csapi?.found ? " · CS API" : ""}${d.next_match?.source === "pandascore" ? " · PandaScore" : ""}${d.next_match?.source === "hltv" ? " · schedule from HLTV" : ""}${schedFooter(d)}${d.liquipedia ? ` · team from <a href="${esc(d.liquipedia.url)}" target="_blank" rel="noopener">Liquipedia</a> (CC-BY-SA 3.0)` : ""}</div>`;
   const out = $("#out"); out.innerHTML = h;
@@ -4524,7 +4549,9 @@ function mcWhy(c) {
   // 55.0% can be a 54.96% Lean - the explanation comes from the grader's own reason, never from the rounded figure
   const p = (c.p || 0) * 100, side = c.side === "More" ? "Over" : "Under", gate = /0 units:\s*(.+)$/.exec(c.reason || "");
   let t = `${side} chance ${p.toFixed(1)}% (graded on the unrounded chance).`;
-  if (isLeanV(c)) t += c.state === "SCOUT" ? " Lean: 0 units - no match scheduled for his team." : gate ? ` Lean: 0 units - ${gate[1]}.` : p >= 55.05 ? ` Lean: 0 units - ${c.reason || "a gate held the stake at 0"}.`
+  if (UA(c) && isLeanV(c)) t += ` Lean: ${c.units}U, the Lean stake` + (c.state === "SCOUT" ? " - no match scheduled for his team." : p >= 55.05 && c.reason ? ` - ${c.reason}.` : " - below the 55% needed for a graded pick.");
+  else if (UA(c)) t += ` Grade ${mGrade(c)} from the chance: B- 55%+, B 57%+, B+ 63%+, A- 68%+, A 74%+, A+ 80%+.` + (+mU(c) > 0 || !c.stake_reason ? "" : ` Stake ${c.units}U: ${c.stake_reason}.`);
+  else if (isLeanV(c)) t += c.state === "SCOUT" ? " Lean: 0 units - no match scheduled for his team." : gate ? ` Lean: 0 units - ${gate[1]}.` : p >= 55.05 ? ` Lean: 0 units - ${c.reason || "a gate held the stake at 0"}.`
     : " Lean: below the 55% needed for a graded pick, so 0 units.";
   else t += ` Grade ${mGrade(c)} from the chance: B- 55%+, B 57%+, B+ 63%+, A- 68%+, A 74%+, A+ 80%+.` + (+c.units > 0 ? "" : ` 0 units: ${c.stake_reason || "a stake rule holds it at 0"}.`);
   if (c.units_full > c.units) t += ` Stake cut from ${c.units_full}U by the same-match cap.`;
@@ -4567,9 +4594,9 @@ Tap to open ${esc(e.nick)}'s ${pr === "hs" ? "headshots" : "kills"} card">
   }).join("");
   // shared exposure: picks in one match are not independent - same player (kills + HS) and same team / direction
   // shared exposure counts only real picks (units > 0) - a 0-unit Lean risks nothing (2026-10-12 review)
-  const bet = c => shown(c) && (+c.units || 0) > 0 && !sideGone(c);
+  const bet = c => shown(c) && (+mU(c) || 0) > 0 && !sideGone(c);
   const expo = j.teams.map(t => {
-    const gr = t.players.flatMap(e => props.filter(pr => bet(e[pr])).map(pr => ({side: e[pr].side, u: +e[pr].units || 0})));
+    const gr = t.players.flatMap(e => props.filter(pr => bet(e[pr])).map(pr => ({side: e[pr].side, u: +mU(e[pr]) || 0})));
     if (!gr.length) return "";
     const dbl = t.players.filter(e => props.length === 2 && bet(e.kills) && bet(e.hs)).map(e => `${esc(e.nick)} (kills ${e.kills.side === "More" ? "Over" : "Under"} + HS ${e.hs.side === "More" ? "Over" : "Under"})`);
     const un = gr.filter(x => x.side === "Less").length, u = gr.reduce((a, x) => a + x.u, 0);

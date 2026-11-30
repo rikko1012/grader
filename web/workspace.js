@@ -693,7 +693,7 @@
     const read = flag ? startWord(rec) : side ? `Grader ${v.text} ${pct(s.p_side)}` : s.p_over != null ? `Over ${pct(s.p_over)}, Under ${pct(s.p_under)}` : "No lean";
     const marketLabel = esc(rec.market.stat_label) + (rec.market.period === "full_game" ? "" : ` · ${esc(rec.market.period_label)}`);
     const est = s.hold ? `<span class="g-est">Research estimate</span>` : "";
-    const sub2 = [est, s.projection != null ? `Proj ${esc(tenth(s.projection))}` : "", s.units ? `${esc(s.units)}U` : "", rec.sport === "lol" && s.grade ? "0U" : ""].filter(Boolean).join('<span class="sc-rest"> · </span>');
+    const sub2 = [est, s.projection != null ? `Proj ${esc(tenth(s.projection))}` : "", s.units ? `${esc(s.units)}U` : "", rec.sport === "lol" && s.grade && !s.units ? "0U" : ""].filter(Boolean).join('<span class="sc-rest"> · </span>');
     const scout = flag ? `<span class="off-note">${startWord(rec)}</span>`
       : !side && s.p_over != null ? `<div class="sc-top sc-both"><span><span class="sr">Over </span><i aria-hidden="true">O</i> <b>${pct(s.p_over)}</b></span><span><span class="sr">Under </span><i aria-hidden="true">U</i> <b>${pct(s.p_under)}</b></span></div><span class="sc-sub">${sub2}</span>`
         : `<div class="sc-top"><b class="pct">${side ? pct(s.p_side) : "--"}</b>${v.html}</div><span class="sc-sub">${sub2}</span>`;
@@ -1140,7 +1140,7 @@
     const scoutSide = cap(r.scout_side || ""), against = r.scout_side && r.side !== r.scout_side;      /* Grader's grade and stake belong to Grader's side, never to the member's */
     const read = r.research ? `${r.hold || "Research estimate"} ${scoutSide}`.trim() : `${r.grade || "Lean"} ${scoutSide}`.trim();
     const kv = [["Sport", D.sports[r.sport] || r.sport], ["Chance you saw", r.displayed_p == null ? "None saved for this side" : pct(r.displayed_p)], ["Grader read", read],
-      ...(r.research ? [] : [["Grader stake", `${r.units == null ? 0 : r.units}U${scoutSide ? ` on ${scoutSide}` : ""}`]]), ...(against ? [["Your side", `${cap(r.side)}, against Grader`]] : []),
+      ...(r.research && !("units_model" in r) ? [] : [["Grader stake", `${r.units == null ? 0 : r.units}U${scoutSide ? ` on ${scoutSide}` : ""}`]]), ...(against ? [["Your side", `${cap(r.side)}, against Grader`]] : []),
       ["Projection", r.projection == null ? "--" : tenth(r.projection)], ["Book", r.platform_label]];
     const saved = r.forecast_p == null || r.research ? [] : [["Saved forecast", `${r.forecast_grade === "LEAN" || !r.forecast_grade ? "Lean" : r.forecast_grade} ${scoutSide} ${pct(r.forecast_p)}, ${r.forecast_units == null ? 0 : r.forecast_units}U`]];
     const ids = [...saved, ["Offer", r.offer_revision], ["Forecast", r.forecast_id], ["Model", r.model_version], ["Tracked", stamp(r.tracked_at)], ["Receipt", r.id]];
