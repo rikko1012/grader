@@ -1,0 +1,173 @@
+{
+ "source": "C:/Users/tikic/cs2_scout_ops/data/snap_1128/autobuild/rows.jsonl.gz",
+ "split_at": "2026-11-23T01:30:00+00:00",
+ "embargo_h": 12,
+ "excluded_outcomes": {
+  "unlinked": 6876,
+  "unresolved": 1212,
+  "void": 139,
+  "push": 599,
+  "pending": 1086
+ },
+ "counts": {
+  "deduped_decided": 2198,
+  "train": 731,
+  "holdout": 898,
+  "embargoed": 569
+ },
+ "train_by_sport": {
+  "nba": 673,
+  "nfl": 58,
+  "tennis": 0,
+  "soccer": 0
+ },
+ "bands_from_train": {
+  "nba": [
+   {
+    "lo": 0.5,
+    "hi": 0.55,
+    "name": "50-55%",
+    "n": 206,
+    "observed": 0.5339805825242718,
+    "printed": null
+   },
+   {
+    "lo": 0.55,
+    "hi": 0.6,
+    "name": "55-60%",
+    "n": 268,
+    "observed": 0.5970149253731343,
+    "printed": null
+   },
+   {
+    "lo": 0.6,
+    "hi": 0.65,
+    "name": "60-65%",
+    "n": 123,
+    "observed": 0.6504065040650406,
+    "printed": null
+   },
+   {
+    "lo": 0.65,
+    "hi": 1.0001,
+    "name": "65%+",
+    "n": 76,
+    "observed": 0.631578947368421,
+    "printed": null
+   }
+  ],
+  "nfl": [
+   {
+    "lo": 0.55,
+    "hi": 0.6,
+    "name": "55-60%",
+    "n": 3,
+    "observed": 1.0,
+    "printed": null
+   },
+   {
+    "lo": 0.6,
+    "hi": 0.65,
+    "name": "60-65%",
+    "n": 13,
+    "observed": 0.5384615384615384,
+    "printed": null
+   },
+   {
+    "lo": 0.65,
+    "hi": 1.0001,
+    "name": "65%+",
+    "n": 42,
+    "observed": 0.40476190476190477,
+    "printed": null
+   }
+  ],
+  "tennis": [],
+  "soccer": []
+ },
+ "groups": {
+  "primary_nba_nfl": {
+   "n": 839,
+   "matches": 41,
+   "hit_rate": 0.5399284862932062,
+   "auc_c1": 0.5241710416452207,
+   "auc_live": 0.5068026627320454,
+   "auc_diff": 0.01736837891317522,
+   "brier_c1": 0.248749718500717,
+   "brier_live": 0.2502610565985514,
+   "brier_diff": -0.0015113380978344082,
+   "top_half_c1": 0.5584725536992841,
+   "top_half_live": 0.5608591885441527,
+   "top_half_diff": -0.0023866348448686736,
+   "rank_order_changes": 839,
+   "auc_diff_ci95": [
+    -0.008120982552800693,
+    0.04664586417320732
+   ],
+   "brier_diff_ci95": [
+    -0.0036398155104778174,
+    0.00023265098692537567
+   ],
+   "top_half_diff_ci95": [
+    -0.017353579175705014,
+    0.014184397163120477
+   ]
+  },
+  "nba": {
+   "n": 584,
+   "matches": 35,
+   "hit_rate": 0.5565068493150684,
+   "auc_c1": 0.5258509058509059,
+   "auc_live": 0.5253519453519454,
+   "auc_diff": 0.0004989604989604768,
+   "brier_c1": 0.24656985079618632,
+   "brier_live": 0.24680167468239753,
+   "brier_diff": -0.00023182388621120764,
+   "top_half_c1": 0.5821917808219178,
+   "top_half_live": 0.5821917808219178,
+   "top_half_diff": 0.0,
+   "rank_order_changes": 584,
+   "auc_diff_ci95": [
+    -0.004810303914000613,
+    0.006827640020808101
+   ],
+   "brier_diff_ci95": [
+    -0.0010927741833947069,
+    0.0006451502113360708
+   ],
+   "top_half_diff_ci95": [
+    0.0,
+    0.0
+   ]
+  },
+  "nfl": {
+   "n": 255,
+   "matches": 6,
+   "hit_rate": 0.5019607843137255,
+   "auc_c1": 0.5134719488188977,
+   "auc_live": 0.48529773622047245,
+   "auc_diff": 0.02817421259842523,
+   "brier_c1": 0.2537420429691324,
+   "brier_live": 0.2581837194967234,
+   "brier_diff": -0.004441676527591032,
+   "top_half_c1": 0.5039370078740157,
+   "top_half_live": 0.5118110236220472,
+   "top_half_diff": -0.007874015748031482,
+   "rank_order_changes": 255,
+   "auc_diff_ci95": [
+    -0.05663390663390655,
+    0.09742647058823528
+   ],
+   "brier_diff_ci95": [
+    -0.010285162349708998,
+    0.0006211634197239579
+   ],
+   "top_half_diff_ci95": [
+    -0.06299212598425191,
+    0.04761904761904767
+   ]
+  }
+ },
+ "decision": "not shown better: the pre-registered rule is not met; nothing is promoted (owner decision)",
+ "selection_limit": "every leg was chosen by the live rank (generated slips), so the holdout covers the range the live rank already favoured"
+}
