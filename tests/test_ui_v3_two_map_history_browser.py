@@ -436,7 +436,21 @@ def test_every_text_in_the_block_meets_aa_contrast(browser, on, size, theme):
             for g in got:
                 low_by[g["cls"]] = min(low_by.get(g["cls"], 99), g["ratio"])
                 fg_by.setdefault(g["cls"], set()).add(g["fg"])
-        assert {"sc-num h-at-over", "sc-num h-at-under"} <= seen, seen
+        close(p)
+        open_card(p, "cs2", "mika7")                                               # Maps 1-2 kills 36.0: every total is a push
+        p.wait_for_selector("#hub-detail > .v3p-tmh [data-v3p-tm-why]", timeout=20000)
+        picks(p, "mirage", "inferno")
+        wait_pair(p, "mirage", "inferno")
+        got = p.evaluate(CONTRAST_JS)
+        low = [g for g in got if g["ratio"] < 4.5]
+        assert not low, (theme, size["width"], low)
+        for g in got:
+            seen.add(g["cls"])
+            low_by[g["cls"]] = min(low_by.get(g["cls"], 99), g["ratio"])
+            fg_by.setdefault(g["cls"], set()).add(g["fg"])
+        assert {"sc-num h-at-over", "sc-num h-at-under", "sc-num h-at-push"} <= seen, seen
+        push = fg_by["sc-num h-at-push"]
+        assert len(push) == 1 and not push & (fg_by["sc-num h-at-over"] | fg_by["sc-num h-at-under"] | fg_by["sc-num"]), push
         # the defect (RELEASES_1130): Over / Under read as the plain near-white text; each now has its own colour
         over, under, plain = fg_by["sc-num h-at-over"], fg_by["sc-num h-at-under"], fg_by["sc-num"]
         assert len(over) == len(under) == 1 and over != under and not (over | under) & plain, (over, under, plain)
