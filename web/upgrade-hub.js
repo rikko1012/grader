@@ -53,6 +53,7 @@ export function mount(C) {
   try{adoptSort(JSON.parse(localStorage.getItem(SORT_LS())||'null'));}catch(e){/* no saved sort on this device */}
   const CARD_TABS=[['overview','Overview'],['lines','Lines'],['stats','Stats'],['ask','Ask']];
   const DESKTOP=matchMedia('(min-width:1101px)');
+  const V3UI=()=>!!document.documentElement.dataset.uiV3;   /* journey 2026-11-30: the card's Copy link is styled by the v3 shell only */
   H.extraRecs=[];H.extraState=null;H.mx={};H.mxAt={};H.polledAt={};
   H.par={odds:'american',sizing:'quarter',bankroll:null};H.parKeep=null;
   /* owner 2026-11-05: a book shows in the Platform toggle only on a sport tab where it has lines right now. Extra books: the shared
@@ -974,7 +975,24 @@ export function mount(C) {
   }
   // SCOUT_BACKGROUND_ALERTS deep link (workspace_alerts.prop_path): #scout/board?sport=..&open=<sport|platform|offer_id>
   // opens that prop's card once the boards are read. A prop that is gone or not current says so; nothing is guessed.
+  /* journey 2026-11-30: a shared prop link opens that player's card on the exact market and period: the linked book and line when
+     they are still offered, else the same market and period on a current line (the note says the line changed). Never another
+     market or period: when that prop is not on the board, the note says so and the board shows the sport. */
+  function openShared() {
+    const s=H.pendingShare;
+    if(!R.boards[s.sport]?.at&&allowed().includes(s.sport))return;          /* that sport's board is not read yet: wait for it */
+    H.pendingShare=null;
+    try{history.replaceState(null,'',location.pathname+'#/board?sport='+encodeURIComponent(allowed().includes(s.sport)?s.sport:'all'));}catch(e){/* history blocked */}
+    H.routeHash=location.pathname+location.hash;
+    const same=H.records.filter(r=>r.sport===s.sport&&r.player.key===s.player&&r.market.stat===s.stat&&r.market.period===s.period&&!C.started(r)&&!unavailableReason(r));
+    if(!same.length){C.say(`This prop is no longer on the board. The ${SPORTS[s.sport]} board shows the current lines.`);return;}
+    const exact=same.find(r=>r.offer.platform===s.book&&Number(r.offer.line)===Number(s.line));
+    const pick=exact||same.find(r=>r.offer.platform===s.book)||same[0];
+    H.pendingOpen=key(pick);openPending();
+    if(!exact&&s.line)C.say(`The shared line ${s.line} is not offered now. This is ${pick.player.name} ${pick.market.stat_label} at ${pick.offer.line} on ${pick.offer.platform_label}.`);
+  }
   function openPending() {
+    if(H.pendingShare&&isOpen())return openShared();
     const id=H.pendingOpen;if(!id||!isOpen())return;
     H.pendingOpen=null;
     const clean=location.hash.replace(/([?&])open=[^&]*(&|$)/,(m,a,b)=>b?a:'').replace(/[?&]$/,'');
@@ -1102,6 +1120,7 @@ export function mount(C) {
        under a 28.7% chance while the board said Lean Under); decisionHtml then says that side is not offered here */
     H.expanded=id;H.histN=10;H.histSide=sd==='over'||sd==='under'?sd:r.offer.over.offered?'over':r.offer.under.offered?'under':'over';
     $('hub-card').hidden=false;$('u-hub').classList.add('h-card-open');
+    $('hub-card').setAttribute('aria-modal',String(!DESKTOP.matches));   /* journey 2026-11-30: on a phone the card covers the board */
     const done=selectDetail(id);
     $('hub-card-title')?.focus({preventScroll:true});
     return done;
@@ -1625,6 +1644,7 @@ export function mount(C) {
     const watched=H.watch.includes(playerKey(r));
     box.innerHTML=`<header class="h-card-head"><button class="h-back" data-hub="card-close" aria-label="Back to the board"><span aria-hidden="true">←</span> Back</button>
         ${faceOf(r,48)}<div class="h-card-id"><h3 id="hub-card-title" tabindex="-1">${esc(r.player.name)} <span>${esc(r.market.stat_label)} · ${esc(r.market.period_label)}</span></h3><p>${r.player.role?`<i class="h-role">${esc(r.player.role)}</i>`:''}${r.player.opponent&&r.player.team?`${esc(r.player.team)} vs ${esc(r.player.opponent)}`:`${esc(r.player.team)} · ${esc(r.event.label)}`}${compOf(r)?` · ${esc(compOf(r))}`:''} · ${esc(when(r.event.start_utc))} ${countdownHtml(r)}${r.offer.moved_from!=null?` · moved from ${esc(r.offer.moved_from)}`:''}</p></div>
+        ${V3UI()?`<button class="h-share" data-hub="copy-link" data-id="${esc(key(r))}" aria-label="Copy a link to ${esc(r.player.name)} ${esc(r.market.stat_label)} ${esc(r.market.period_label)}" title="Copy link"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8.5 11.5a3 3 0 004.2 0l2.6-2.6a3 3 0 00-4.2-4.2l-1 1M11.5 8.5a3 3 0 00-4.2 0l-2.6 2.6a3 3 0 004.2 4.2l1-1"/></svg></button>`:''}
         <button class="h-star" data-hub="watch" data-id="${esc(key(r))}" aria-label="Watch ${esc(r.player.name)}" aria-pressed="${watched}">${watched?'★':'☆'}</button></header>
       ${playerMarkets.length>1?`<nav class="h-player-markets" aria-label="Player markets">${playerMarkets.map(x=>`<button data-hub="player-market" data-id="${esc(key(x))}" aria-pressed="${x.market.stat===r.market.stat&&x.market.period===r.market.period&&Number(x.offer.line)===Number(r.offer.line)}">${esc(x.market.stat_label)} <b>${esc(x.offer.line)}</b><small>${esc(x.market.period_label)}</small></button>`).join('')}</nav>`:''}
       <div class="h-decision" id="hub-decision" role="group" aria-label="Your pick">${decisionHtml(r)}</div>
@@ -2545,8 +2565,15 @@ export function mount(C) {
       const wasSport=H.sport;
       H.sport=modern?routeSport(modern):scout?routeSport(scout):location.hash==='#all-sports'?'all':location.pathname==='/lol'?'lol':location.pathname==='/sports'?(/[?&](?:lg|sport)=nfl(?:&|$)/.test(location.hash)?'nfl':'nba'):'cs2';
       if(!allowed().includes(H.sport))H.sport='all';
+      /* journey 2026-11-30: a shared prop link (the card's Copy link) carries the prop in the query, so it survives Whop sign-in through
+         the server's ?next / Referer return: /?sport=..&player=..&stat=..&period=..&book=..&line=.. (open= stays the alerts link) */
       const deep=R.me.features?.background_alerts?new URLSearchParams((modern?modern[2]:scout?scout[2]:'')||'').get('open'):null;
       if(deep&&deep.length<=300)H.pendingOpen=deep;
+      const sq=new URLSearchParams(location.search),share=['sport','player','stat','period','book','line'].map(k=>String(sq.get(k)||'').slice(0,120));
+      if(!modern&&!scout&&location.pathname==='/'&&SPORTS[share[0]]&&share[1]&&share[2]&&share[3]){
+        H.pendingShare={sport:share[0],player:share[1],stat:share[2],period:share[3],book:share[4],line:share[5]};
+        H.sport=allowed().includes(share[0])?share[0]:'all';
+      }
       const routeBook=location.hash.split('/')[1];
       if(csBoard&&['all','prizepicks','underdog'].includes(routeBook))H.book=routeBook;
       const tab=new URLSearchParams((modern?modern[2]:scout?scout[2]:location.hash.split('?')[1])||'').get('tab');
@@ -2642,6 +2669,13 @@ export function mount(C) {
     research(id){const r=rec(id);if(!r)return C.say('This offer is no longer on the board. Refresh to see current lines.');if(H.section!=='board')section('board');openCard(id);},
     books(id){if(rec(id))openCard(id,'lines');},
     add(id){const r=rec(id);if(!r)return;if(r.extra)return openCard(id,'overview');if(notOffered(r))return openCard(id,'overview');if(C.oneSided(r))return openCard(id,'overview');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.scout.side||!r.offer[r.scout.side]?.offered)return openCard(id,'overview');C.addLeg(r,r.scout.side);refreshSlip();},
+    /* journey 2026-11-30: a link to this prop (player, market, period, book, line) that any member can open, through sign-in too */
+    'copy-link'(id,btn){const r=rec(id);if(!r)return;
+      const url=location.origin+'/?'+new URLSearchParams({sport:r.sport,player:r.player.key,stat:r.market.stat,period:r.market.period,book:r.offer.platform,line:String(r.offer.line)}).toString();
+      const manual=()=>{let f=$('hub-share-field');const head=btn?.closest('.h-card-head');if(!head)return;
+        if(!f){f=document.createElement('input');f.id='hub-share-field';f.className='h-share-field';f.readOnly=true;f.setAttribute('aria-label','Link to this prop');head.after(f);}
+        f.value=url;f.focus();f.select();C.say('Select the link to copy it.');};
+      try{const w=navigator.clipboard?.writeText(url);if(!w)return manual();w.then(()=>C.say('Link copied. It opens this prop for any member, after sign-in too.'),manual);}catch(e){manual();}},
     watch(id){const r=rec(id);if(!r)return;const k=playerKey(r);H.watch=H.watch.includes(k)?H.watch.filter(x=>x!==k):[...H.watch,k].slice(-100);savePreferences();paintBoard();if(cardOpen())paintDetail();},
     diff(){H.onlyDiff=!H.onlyDiff;H.page=0;paintBoard();}, watched(){H.watched=!H.watched;H.page=0;paintBoard();},
     refresh(){H.bookLinesAt=0;load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;location.assign(u.href);},
@@ -2945,6 +2979,13 @@ export function mount(C) {
       if(cardOpen()){closeCard();e.preventDefault();return;}
       /* QOL 2026-11-07: Escape in the search box clears it in every browser (only some did); a second Escape leaves the box */
       if(e.target.id==='hub-q'){e.preventDefault();if($('hub-q').value){$('hub-q').value='';H.q='';H.page=0;paintBoard();}else $('hub-q').blur();return;}
+    }
+    /* journey 2026-11-30: on a phone the card is a full-screen sheet over the board: Tab and Shift+Tab stay inside it (Back / Escape
+       close it) instead of walking the hidden board rows behind it */
+    if(e.key==='Tab'&&cardOpen()&&!DESKTOP.matches&&!document.querySelector('dialog[open], .sc-v3-more:not([hidden])')){
+      const card=$('hub-card'),f=[...card.querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea,[tabindex]:not([tabindex="-1"])')].filter(x=>x.getClientRects().length);
+      if(f.length){const a=document.activeElement,first=f[0],last=f[f.length-1];
+        if(!card.contains(a)||(e.shiftKey?a===first:a===last)){e.preventDefault();(e.shiftKey?last:first).focus();}}
     }
     // arrow keys move between the card's tabs and the Slips page tabs, as tabs do
     if((e.key==='ArrowRight'||e.key==='ArrowLeft')&&e.target.matches?.('[role="tab"][data-hub]')){

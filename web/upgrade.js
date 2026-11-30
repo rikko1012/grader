@@ -72,6 +72,7 @@
     if (Number.isFinite(t)) SKEW = t - Date.now();
   }
   async function apiOnce(path, body, keepalive) {
+    if (SESSION.ended) throw sessionError();
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
     try {
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
@@ -80,7 +81,7 @@
       noteServerTime(r);
       let doc = null;
       try { doc = await r.json(); } catch (e) { doc = null; }
-      if (!r.ok) throw new ApiError(r.status, doc);
+      if (!r.ok) throw await failed(r.status, doc);
       return doc;
     } finally { clearTimeout(t); }
   }
@@ -92,6 +93,62 @@
         await new Promise((r) => setTimeout(r, 2000 + Math.random() * 1500));
       }
     }
+  }
+
+  /* journey 2026-11-30: a sign-in that ends while the page is open (the 7-day session, a membership that ended) made the member API
+     answer 401 / 403 / 404, which the page read as "no current lines" or "no longer on the board". After such an answer the page asks
+     /auth/me once (single-flight, at most once a minute, never on a timer). When it says this browser is no longer a member, every
+     later API call stops here (no request, so no polling goes on) and one banner says what happened, with a Whop sign-in link that
+     returns to this exact page (/auth/login?next=, checked by the server). The slip stays saved (account copy + this browser). */
+  const SESSION = { ended: null, busy: null, at: 0 };
+  const sessionError = () => {                                            /* a sentence, never "api 401", wherever a caller prints e.message */
+    const e = new ApiError(401, { error: "session_ended" });
+    e.message = SESSION.ended && SESSION.ended.signedIn ? "Your Whop membership no longer includes Grader. The notice at the top has the way back."
+      : "Your sign-in has ended. The notice at the top has the way back.";
+    return e;
+  };
+  function sessionCheck() {
+    if (SESSION.ended) return Promise.resolve(SESSION.ended);
+    if (TOKEN || SESSION.busy) return SESSION.busy || Promise.resolve(null);       /* the owner's token link is not a Whop session */
+    if (Date.now() - SESSION.at < 60000) return Promise.resolve(null);
+    SESSION.at = Date.now();
+    SESSION.busy = (async () => {
+      try {
+        const r = await fetch("/auth/me", { credentials: "same-origin", cache: "no-store" });
+        const me = r.ok ? await r.json() : null;
+        if (isObj(me) && me.required && !me.member) {
+          SESSION.ended = { signedIn: !!me.signed_in, upgrade: isStr(me.upgrade) && /^https:\/\/whop\.com\//.test(me.upgrade) ? me.upgrade : "" };
+          sessionBanner();
+        }
+      } catch (e) { /* offline or busy: nothing is decided, the next failure asks again */ }
+      SESSION.busy = null;
+      return SESSION.ended;
+    })();
+    return SESSION.busy;
+  }
+  async function failed(status, doc) {                                  /* the error a failed member-API answer throws */
+    if ((status === 401 || status === 403 || status === 404) && await sessionCheck()) return sessionError();
+    return new ApiError(status, doc);
+  }
+  function signInHref() {
+    const here = location.pathname + location.search + location.hash;
+    return "/auth/login" + (here !== "/" ? "?next=" + encodeURIComponent(here) : "");
+  }
+  function sessionBanner() {
+    const s = SESSION.ended;
+    if (!s || $("u-session")) return;
+    const box = document.createElement("div");
+    box.id = "u-session"; box.className = "u-session"; box.setAttribute("role", "alert");
+    const go = esc(signInHref());
+    box.innerHTML = s.signedIn
+      ? `<p><b>Your Whop membership no longer includes Grader.</b> Renew it on Whop, then press Check again to come back to this page. Your slip is kept on this browser.</p>` +
+        `<div class="u-session-act">${s.upgrade ? `<a class="u-session-go" href="${esc(s.upgrade)}">Renew on Whop</a>` : ""}<a href="${go}">Check again</a></div>`
+      : `<p><b>Your sign-in has ended.</b> Sign in with Whop to come back to this page. Your slip is kept on this browser.</p>` +
+        `<div class="u-session-act"><a class="u-session-go" href="${go}">Sign in with Whop</a></div>`;
+    if (!document.documentElement.dataset.uiV3) box.style.cssText = "position:fixed;z-index:1000;left:12px;right:12px;top:12px;max-width:560px;margin:0 auto;padding:14px 16px;border-radius:12px;background:#141925;color:#f4f6fb;box-shadow:0 8px 30px rgba(0,0,0,.4)";
+    const hubEl = $("u-hub");
+    (hubEl && !hubEl.hidden ? hubEl : document.body).appendChild(box);   /* inside the open hub: the hub keeps its own children live */
+    try { document.dispatchEvent(new CustomEvent("scout:session-ended", { detail: { signedIn: s.signedIn } })); } catch (e) { /* old browser */ }
   }
 
   /* ---- time ---- */
@@ -118,13 +175,14 @@
      Its own path, so a 304 is never an error and the browser cache never adds a second copy. A busy server is retried as api() does. */
   async function boardRead(path, etag) {
     for (let i = 0; ; i++) {
+      if (SESSION.ended) throw sessionError();                        /* signed out mid-visit: the board poll stops asking */
       const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000), headers = Object.assign(TOKEN ? { "X-Admin-Token": TOKEN } : {}, etag ? { "If-None-Match": etag } : {});
       try {
         const r = await fetch(API + path, { signal: ctl.signal, credentials: "same-origin", headers, cache: "no-store" });
         if (r.status === 304 && etag) return { same: true };
         let doc = null;
         try { doc = await r.json(); } catch (e) { doc = null; }
-        if (!r.ok) throw new ApiError(r.status, doc);
+        if (!r.ok) throw await failed(r.status, doc);
         return { doc, etag: r.headers.get("ETag") };
       } catch (e) {
         if (i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
@@ -379,7 +437,9 @@
     T.legs.push(leg);
     slipChanged();
     const notes = legNotes(leg);
-    say(`Added ${rec.player.name} ${cap(side)} ${rec.offer.line} to your slip.${notes.length ? " " + notes[0] : ""}`);
+    /* journey 2026-11-30: the add carries its own Undo (8 s, the T10 toast) that removes exactly this pick. The v3 board's Undo pressed
+       the row's Add again, which only revealed the slip, and after a card add it could act on another row. v3 only: the page that offers it. */
+    say(`Added ${rec.player.name} ${cap(side)} ${rec.offer.line} to your slip.${notes.length ? " " + notes[0] : ""}`, document.documentElement.dataset.uiV3 ? () => removeLeg(id) : undefined);
     return true;
   }
   /* sq-1 (slip_quality.py): the server ranks legs by their settled band record and builds each slip for the best all-hit chance,
