@@ -1143,24 +1143,40 @@ def sides_backfill(scon, lcon, league, now, deadline, page=SIDES_PAGE):
 
 
 def sides_summary(lcon, league):
-    """Admin: the closings of the league by line category (row columns + appended evidence) and the backfill cursors."""
+    """Admin: the closings of the league by line category (row columns + appended evidence) and the backfill cursors.
+    Counted in SQL (GROUP BY platform / variant / sides_available, then - only for the groups whose own columns leave them
+    unverified - GROUP BY their latest closings_sides row): no closings row is pulled into the web process."""
     if not _has(lcon, "closings"):
         return None
     have = _cols(lcon, "closings")
-    sel = ", ".join(c if c in have else f"NULL AS {c}" for c in ("id", "platform", "variant", "sides_available", "known_at"))
-    rows = lcon.execute(f"SELECT {sel} FROM closings WHERE league = ? LIMIT 2000000", (league,)).fetchall()
-    cats = closing_categories(lcon, rows)
+    col = {c: (c if c in have else "NULL") for c in ("platform", "variant", "sides_available")}
     by = defaultdict(lambda: defaultdict(int))
     reasons = defaultdict(lambda: defaultdict(int))
     src = defaultdict(int)
-    pl = {r["id"]: r["platform"] for r in rows}
-    for cid, (cat, why, s) in cats.items():
-        by[pl[cid]][cat] += 1
-        src[s] += 1
-        if why:
-            reasons[pl[cid]][why] += 1
-    out = {"rule": "lc-6", "by_platform": {p: dict(v) for p, v in sorted(by.items())},
-           "unverified_reasons": {p: dict(v) for p, v in sorted(reasons.items())}, "source": dict(src)}
+    ev = _has(lcon, "closings_sides")
+    for plat, var, sa, n in lcon.execute(f"SELECT {col['platform']}, {col['variant']}, {col['sides_available']}, COUNT(*) "
+                                         f"FROM closings WHERE league = ? GROUP BY 1, 2, 3", (league,)).fetchall():
+        cat, why = line_category(plat, var, sa)
+        if cat != UNVERIFIED or not ev:
+            by[plat][cat] += n
+            src["row"] += n
+            if why:
+                reasons[plat][why] += n
+            continue
+        for ecat, ewhy, m in lcon.execute(
+                f"SELECT s.category, s.reason, COUNT(*) FROM closings c LEFT JOIN closings_sides s ON s.id = (SELECT MAX(x.id) "
+                f"FROM closings_sides x WHERE x.closing_id = c.id) WHERE c.league = ? AND c.platform IS ? AND "
+                f"{'c.variant' if 'variant' in have else 'NULL'} IS ? AND "
+                f"{'c.sides_available' if 'sides_available' in have else 'NULL'} IS ? GROUP BY 1, 2",
+                (league, plat, var, sa)).fetchall():
+            c_, w_ = (ecat, ewhy) if ecat is not None else (cat, why)
+            by[plat][c_] += m
+            src["evidence" if ecat is not None else "row"] += m
+            if w_:
+                reasons[plat][w_] += m
+    out = {"rule": "lc-6", "by_platform": {p: dict(v) for p, v in sorted(by.items(), key=lambda kv: str(kv[0]))},
+           "unverified_reasons": {p: dict(v) for p, v in sorted(reasons.items(), key=lambda kv: str(kv[0]))},
+           "source": dict(src)}
     if _has(lcon, "fill_cursor"):
         b, n = _cursor(lcon, league, "sides_back"), _cursor(lcon, league, "sides_new")
         out["backfill"] = {"back_done": bool(b and b[2]), "back_at_start": b[0] if b else None, "new_through_id": n[1] if n else None}

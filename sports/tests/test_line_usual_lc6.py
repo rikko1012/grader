@@ -477,6 +477,7 @@ def test_admin_cache_shows_a_correction_on_the_next_read_and_the_board_on_its_ne
     lvu.reconcile(con, lc, "nba", _t(NOW, 25))
     a2 = api_line_usual.admin(_Req())[1]
     assert a2 is not a1 and a2["closing_comparison"]["results"]["nba"]["result_corrected"] == 2
+    assert [k for k in web._CACHE if k[0] == "admin_line_usual"] == [("admin_line_usual", 50, 30, None, lvu.generation())]
     assert a2["closing_comparison"]["sports"]["nba"]["excluded"]["void_settlement"] == 1
     lc.close()
     con.close()

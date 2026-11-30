@@ -47,7 +47,16 @@ def admin(req):
     except ValueError:
         days = 30
     event = (req.query.get("event") or "").strip()[:80] or None     # lc-5: every comparison unit of one game
-    from .web import cached
+    from . import web
     gen = line_vs_usual.generation()
-    return 200, cached(("admin_line_usual", limit, days, event, gen),
-                       lambda: line_vs_usual.admin_summary(limit=limit, days=days, event=event), ttl=CACHE_S)
+    key = ("admin_line_usual", limit, days, event, gen)
+    _drop_superseded(web, key)
+    return 200, web.cached(key, lambda: line_vs_usual.admin_summary(limit=limit, days=days, event=event), ttl=CACHE_S)
+
+
+def _drop_superseded(web, key):
+    """lc-6: a report cached under an older correction generation is never served again - release it now instead of
+    holding it until its TTL sweep (the service sits near its memory limit)."""
+    with web._LOCK:
+        for k in [k for k in web._CACHE if isinstance(k, tuple) and len(k) == len(key) and k[:4] == key[:4] and k != key]:
+            web._CACHE.pop(k, None)
