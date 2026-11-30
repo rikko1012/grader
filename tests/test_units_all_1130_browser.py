@@ -110,3 +110,34 @@ def test_flag_toggle_reaches_the_lol_member_board(env, monkeypatch):
     off = _get(env, "/api/lol/board")
     assert on["stake_note"] != off["stake_note"] and all(r["units"] in (0.0, None) for r in off["rows"])
     assert any((r["units"] or 0) > 0 for r in on["rows"])
+
+
+@pytest.mark.parametrize("flag", ["1", "0"])
+def test_autobuild_stake_reason_names_the_model_stake(browser, env, monkeypatch, flag):
+    """Fixer (review 2026-11-30): Auto-build's 'Left out' line for legs it skips on their stake. ua-1 on, those legs show 0.5U on the
+    board, so the reason names the model's own stake; SCOUT_UNITS_ALL=0 keeps the old words exactly."""
+    import workspace_api
+    from tests.test_autobuild_saved_status_browser import generate
+    monkeypatch.setenv("SCOUT_UNITS_ALL", flag)
+    raw = workspace_api._stages
+
+    def stages(*a, **k):                                     # the fixture pool skips no leg on its stake: report two that were
+        out = raw(*a, **k)
+        for st in out:
+            if st.get("key") == "eligible":
+                st["dropped"] = dict(st.get("dropped") or {}, stake=2)
+        return out
+    monkeypatch.setattr(workspace_api, "_stages", stages)
+    c, p = v3_page(browser, env, monkeypatch, "slips", DESK, "dark")
+    try:
+        generate(p, env)
+        el = p.locator('#hub-generated .h-elig')
+        el.locator('summary').click()
+        t = el.locator('.h-elig-stages').inner_text()
+        if flag == "1":
+            assert "2 the CS2 model holds at 0 units" in t and "no CS2 stake" not in t, t
+        else:
+            assert "2 with no CS2 stake" in t and "holds at 0 units" not in t, t
+        assert not p.errors, p.errors
+    finally:
+        c.close()

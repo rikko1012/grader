@@ -1830,7 +1830,7 @@ export function mount(C) {
     readable:{invalid:'that could not be read from the feed'},
     eligible:{held:'with the grade held',contained:'with the letter held',feed:'on a delayed book feed',started:'starting within 2 minutes',side:'where the book does not offer Grader’s side',
       settle:'that cannot be settled',chance:'with no published chance',degenerate:'with a projection far from the line',team:'with no team on the feed',grade:'graded below the slip cut',
-      stake:'the CS2 model holds at 0 units',research:'from a sport not ticked',invalid:'that could not be read',platform:'not on a pick’em book',sport:'from an unsupported sport'},
+      stake:'with no CS2 stake',research:'from a sport not ticked',invalid:'that could not be read',platform:'not on a pick’em book',sport:'from an unsupported sport'},
     trackable:{no_forecast:'with no saved forecast to track',settle:'that cannot be settled'},
     fresh:{feed:'from a source not refreshed in the last 2 minutes',stale:'from a source past its refresh limit'},
     filters:{started:'starting within 2 minutes',research:'from a sport not ticked',side:'outside your Over / Under choice',market:'outside your markets',
@@ -1848,10 +1848,14 @@ export function mount(C) {
     if(e.legs<size){const m=size-e.legs;return `A ${size}-pick slip needs ${size} eligible legs; ${e.legs} ${e.legs===1?'is':'are'} eligible on ${lab}. ${m} more ${m===1?'leg is':'legs are'} needed.`;}
     return '';
   }
+  /* ua-1: with every Grader side staked on the board (records carry units_model), a leg Auto-build leaves out for its stake still
+     shows 0.5U - the reason names the model's own stake. SCOUT_UNITS_ALL=0: the old words. */
+  const UA_STAGE_WORDS={eligible:{stake:'the CS2 model holds at 0 units'}};
+  const stageWord=(key,k)=>((H.records.some(r=>r.scout&&'units_model' in r.scout)&&UA_STAGE_WORDS[key]?.[k])||(STAGE_WORDS[key]||{})[k]||k.replace(/_/g,' '));
   function eligibilityHtml(b,o,short){
     const st=b.pool?.stages;if(!Array.isArray(st)||!st.length)return '';
     const rows=st.filter(x=>x.key==='source'||Object.keys(x.dropped||{}).length).map(x=>{
-      const why=Object.entries(x.dropped||{}).filter(([,n])=>n>0).map(([k,n])=>`${esc(n)} ${esc((STAGE_WORDS[x.key]||{})[k]||k.replace(/_/g,' '))}`).join(' · ');
+      const why=Object.entries(x.dropped||{}).filter(([,n])=>n>0).map(([k,n])=>`${esc(n)} ${esc(stageWord(x.key,k))}`).join(' · ');
       return `<li><span>${esc(x.label)}</span><b class="sc-num">${esc(x.kept)}</b>${why?`<small>Left out: ${why}</small>`:''}</li>`;}).join('');
     const e=b.pool?.eligible, line=short?shortLine(b,o):'';
     const head=e?`${esc(e.legs)} eligible ${e.legs===1?'leg':'legs'} · ${esc(e.props)} ${e.props===1?'prop':'props'} · ${esc(e.matches)} ${e.matches===1?'match':'matches'}`:'Eligible legs';
