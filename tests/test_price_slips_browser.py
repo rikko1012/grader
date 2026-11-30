@@ -153,7 +153,7 @@ def test_reference_books_visible_without_opportunities(browser,env,monkeypatch,s
     doc=market_doc(empty=True)
     template=market_doc()['sports']['nba']['ev'][0]
     ref={k:v for k,v in template.items() if k not in ('p_cal','ev','side','per_100','odds','american')}
-    ref.update(book='reference',book_label='Reference Book',reference_only=True,rules_confirmed=False,
+    ref.update(book='reference',book_label='Reference Book',reference_only=True,rules_confirmed=False,arb_leg=False,
                prices={'over':{'odds':1.91,'american':'-110'},'under':{'odds':1.95,'american':'-105'}})
     doc['sports']['nba']['comparisons']=[ref]
     pair=market_doc()['sports']['nba']['arbitrage'][0]
@@ -171,9 +171,19 @@ def test_reference_books_visible_without_opportunities(browser,env,monkeypatch,s
         assert p.get_by_role('region',name='Closest matched prices').is_visible()
         assert p.get_by_role('button',name='Generate best paired slips',exact=True).is_disabled()
         assert section.locator('[data-hub="price-draft"]').count()==0
-        p.locator('#hub-mt-book').select_option('reference')
+        # owner 2026-11-30: a book that cannot be an arbitrage leg is labelled in the comparisons and is not an Arbitrage Book
+        # choice; the list is the near miss's two legs and the count says what it counts
+        assert 'Comparison only - not an arbitrage leg' in section.inner_text()
+        assert p.locator('#hub-mt-book option').evaluate_all('os=>os.map(o=>o.value)')==['all','alpha','beta']
+        # this fixture sheet has no arb_quotes_checked (an older build): the all-books price count is kept apart from the
+        # leg-book count (review 2026-11-30, finding 3)
+        cov=p.locator('#hub-market-results .h-pc-coverage').inner_text()
+        assert 'lines from all books. 2 books can be an arbitrage leg' in cov and '/ 2 books that can be an arbitrage leg' not in cov
+        p.locator('#hub-mt-book').select_option('alpha')
+        assert p.get_by_role('region',name='Current book comparisons').count()==0
+        assert p.get_by_role('region',name='Closest matched prices').is_visible()
+        p.locator('#hub-mt-book').select_option('all')
         assert section.is_visible()
-        assert p.get_by_role('region',name='Closest matched prices').count()==0
         p.locator('.h-mt-more > summary').click()
         p.locator('#hub-mt-side').select_option('over')
         assert 'Hidden by side filter' in section.inner_text()

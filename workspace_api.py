@@ -2824,7 +2824,9 @@ def get_market_slips(h, srv, q, member, scratch, name):
         expected = json.loads(q.get('quote','null'))
         if not isinstance(expected, list) or not expected:
             raise ValueError('Refresh prices before generating slips.')
-        doc = wm.for_member(body, access(h,srv,q), owner=False)
+        # the member cut for every caller (the rows a slip may use); the owner's dialog keeps the owner's book names in a fair
+        # chance's "Other books (...)", as on the owner's page (2026-11-30)
+        doc = wm.for_member(body, access(h,srv,q), owner=False, name_books=bool(scratch) or bool(h._sports_owner()))
         out = draft(doc,q.get('mode'),q.get('leg'),q.get('books'),q.get('stake','100'), expected=expected)
     except DraftRefused as e:                    # 2026-11-30: why, and which price moved (was / now), for the dialog
         return h.send(409, e.doc())
