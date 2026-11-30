@@ -4740,12 +4740,20 @@ def landing_next():
 
 
 def landing_v3_page():
-    """v3 on: the signed-out page built by landing_v3 (web/v3/landing.html, real board / record / review data from the shared
-    caches, one bytes object per build). Any failure there serves the previous v3 page (web/landing.html + the v3 overlay)."""
+    """v3 on: the signed-out page built by landing_v3 (web/v3/landing-story.html, real board / review data from the shared caches,
+    one bytes object per build). Any failure there serves the last good v3 page that landing_v3 built (the same bytes object, so
+    its ETag and gzip are reused); with none yet, the classic page (web/landing.html + the v3 overlay)."""
     try:
         import landing_v3
         return landing_v3.page(sys.modules[__name__], landing_trial_url())
     except Exception:
+        try:
+            import landing_v3
+            last = landing_v3._STATE.get("page")
+            if isinstance(last, bytes) and last:
+                return last
+        except Exception:
+            pass
         landing_page()
         return ui_v3.page(_LANDING["data"], "landing")
 

@@ -68,11 +68,9 @@ def test_story_structure_and_checkout_are_complete(story):
 
 def test_proof_counts_and_reviews_are_from_shared_answers(story):
     s=render(story)
-    assert '1,010 decided picks' in s  # wins + losses only; pushes stay separate
     assert '12 reviews, all published' in s and '4.8' in s
-    assert '13,090' not in s and '1,439' not in s
-    assert 'data-to="1010"' in s and 'data-to="13090"' not in s
-    assert '<td class="w">300</td>' in s and '<td class="p">3</td>' in s
+    # the record answers are in the shared store, but the landing prints none of them (owner 2026-11-30)
+    assert '1,010' not in s and 'decided picks' not in s and 'data-to=' not in s and '<td class="w">' not in s
 
 
 def test_saved_demo_never_reads_member_data_from_browser(story):

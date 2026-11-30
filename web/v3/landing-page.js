@@ -1,8 +1,8 @@
 /* Prop Grader landing (DESIGN_RULES.md section 6). Inlined by landing_v3.py. The page is view-only and server-rendered at its final
    values, so with no JS (or reduced motion) everything is already in its final frame. This adds only:
    - the fixed message for a failed sign-in code (/?signin_error=<code>), never text from the URL;
-   - one-time reveals on the Inside panels (+ their text, 80 ms later, and the kills bars) and the record table;
-   - count-up on two proof numbers (+46U and the decided count; the review score never ticks);
+   - one-time reveals on the Inside panels (+ their text, 80 ms later, and the kills bars) and the Slip Studio stage;
+   - no count-up (the review score never ticks);
    - the Slip Studio timeline (pill "Building…", "Building · 1 of 4" ... "Slip ready"): plays once at 35% on screen (cards fly from the board into the slip, FLIP + WAAPI, transform/opacity
      only; each flown card stays in its board box dimmed to 30% (brief 6b); the slip CTA fades in after "Slip ready"; on phones the board is a 2x2 strip of mini cards
      above the slip and the same flight runs down into the slots), holds "Slip ready", re-arms only after the stage has fully left

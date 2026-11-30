@@ -1,6 +1,7 @@
 """The v3 signed-out landing page (Prop Grader, owner brief + DESIGN_RULES.md, Nov 23 2026): web/v3/landing.html filled server-side
 with real data. Hero = a browser frame (the member board) + a phone frame (one prop card), then proof strip, how it works, Inside rows,
-why table, Slip Studio stage, public record, members, pricing, FAQ, final call to action.
+why table, Slip Studio stage, members, pricing, FAQ, final call to action. No public-record element on any variant (owner
+2026-11-30: "get rid of the public record from the landing page"; /record itself is unchanged).
 
 Served instead of web/landing.html + the v3 overlay when v3 is on (server.py, the two landing send sites). web/landing.html is
 untouched: flag-off visitors keep its exact bytes (tests/test_ui_v3_gate.py).
@@ -24,7 +25,6 @@ from a body the server already keeps for its own public routes - never typed int
   member player card's read and cache); no subject or any error drops the panel;
 - the Slip Studio stage's one real card: the first frame row in rule order other than the phone's (and the gap panel's when it
   can); the other sports' cards are examples whose values are a lock (no number in the source);
-- the record table and count: the same shared answer /api/record serves (key and compute identical), per sport;
 - the reviews: the same shared answer /api/reviews serves (newest first page), member text escaped here, handles left off;
 - the frame's "Showing N of M" line: letter-graded CS2 markets on the live member board, printed only from MORE_MIN (a small
   number on a quiet slate would read as an empty product; the final call to action repeats the H1 and prints no count).
@@ -93,7 +93,7 @@ def features_enabled(now=None):
         return False
     return True                                       # owner 2026-11-25, after the timed plan: "make it live right now"
 STALE_S = 900                      # a page not rebuilt for this long (no visitors) is rebuilt from cached bodies before serving
-REBUILD_S = 120                    # the page changes at most this often (frame rows, ledger, reviews)
+REBUILD_S = 120                    # the page changes at most this often (frame rows, reviews)
 BOARD_READ = True                  # tests switch this off (no feed read from the background builder)
 SPORTS = ("cs2", "lol", "nba", "nfl")
 LABEL = {"cs2": "CS2", "lol": "LoL", "nba": "NBA", "nfl": "NFL", "soccer": "Soccer", "tennis": "Tennis"}
@@ -120,18 +120,6 @@ _OLD_BRAND = re.compile(r"\bscout\b|1time|\b1T\b", re.I)
 # prices on the page; the template itself carries no "$" (tests/test_landing_v3.py).
 PRICE_M = "$24.99"
 PRICE_W = "$9.99"
-# The only numbers on the page that do not come from the site's own data: the owner's two posts, word for word, always with their
-# attribution (owner brief Nov 23: "+46U on Grader 4 mans in the past week ..." - Trey on X, Nov 20, 2026 - and the member 6-man
-# story). Nothing else may be typed in (tests/test_landing_v3.py checks the page's other numbers come from data).
-OWNER_UNITS = 46
-# The line under the big +46U is the rest of the post's first clause, so the number is never printed twice (critic round 2); the
-# "only been live 2 weeks" clause is left off (critic round 1: it read as a contradiction beside the multi-month record). Full post:
-# "+46U on Grader 4 mans in the past week, and Grader has only been live 2 weeks."
-OWNER_POST = "on Grader 4 mans in the past week, and Grader has only been live 2 weeks."
-OWNER_POST_BY = "Trey on X, Nov 20, 2026"
-OWNER_STORY = "A member ran his first ever 6 man with Grader and cashed."
-# the card's label ("From Prop Grader on X") carries the attribution, so the caption does not repeat it (critic round 7)
-OWNER_STORY_BY = "One member, one night: a result, not a promise."
 # The Slip Studio stage's other sports: no public sample rows exist for them, so they are labelled examples (owner brief 6b said
 # "placeholder"; critic round 2: that word read as an unfinished site) and their value slot is a lock + "Members only" - never
 # digits, never a made-up name or stat.
@@ -234,7 +222,8 @@ def _peek(srv, key):
 
 
 def record_key(sport):
-    """The /api/record route's own shared key (server.py): the landing reads exactly what that route serves."""
+    """The /api/record route's own shared key (server.py). Kept for /admin/post_drafts.json (server.py), which reads the record
+    through it; the landing page itself never reads the public record (owner 2026-11-30)."""
     return ("public_record", sport, os.environ.get("SCOUT_RECORD_STATUS") == "1", os.environ.get("SCOUT_PUBLIC_RECORD_SLIPS") == "1",
             os.environ.get("SCOUT_RECORD_RELIABILITY") == "1")
 
@@ -255,24 +244,9 @@ def _reviews_key():
 
 
 def _inputs(srv, fetch):
-    """{record: {sport: doc}, reviews: doc|None, board: doc|None}. fetch=False: cached bodies only (a visitor's request);
+    """{reviews: doc|None, board: doc|None} (the public record is never read for the landing). fetch=False: cached bodies only (a visitor's request);
     fetch=True: the background builder, which may ask srv.shared for a missing one (single flight, shared with the routes)."""
-    out = {"record": {}, "reviews": None, "board": None}
-    if os.environ.get("SCOUT_PUBLIC_RECORD") == "1":
-        for sp in SPORTS:
-            key = record_key(sp)
-            body = _peek(srv, key)
-            if body is None and fetch:
-                try:
-                    st, body = srv.shared(key, _record_compute(srv, sp), ttl=300)
-                    body = body if st == 200 else None
-                except Exception:
-                    body = None
-            doc = _parse(("rec", sp), body)
-            if doc is None:
-                doc = _STATE["last"].get(("rec", sp))       # a failed read keeps the last good ledger (its as-of time shows)
-            if doc and isinstance(doc.get("totals"), dict):
-                out["record"][sp] = doc
+    out = {"reviews": None, "board": None}
     try:
         import reviews
         if reviews.page_on():
@@ -782,69 +756,6 @@ def pool_module(board, fetch):
         return {}
 
 
-# ------------------------------------------------------------------------------------------------------------------ the ledger
-
-def ledger(record):
-    """(table rows html, decided total, as-of date). Decided = wins + losses (pushes apart, as /record counts them), so the proof
-    number always ties to the table. Won / Lost / Push only: no hit rate, no break-even, no sparkline (the record page has the rest)."""
-    if not record:
-        return "", 0, ""
-    rows, total, asof = [], 0, None
-    for sp in SPORTS:
-        d = record.get(sp)
-        if not d:
-            continue
-        t = d["totals"]
-        w, l, p = int(t.get("wins") or 0), int(t.get("losses") or 0), int(t.get("pushes") or 0)
-        if not (w + l):
-            continue                                     # nothing decided yet: the row is left out, never shown as 0 / 0
-        total += w + l
-        a = _ts(d.get("as_of"))
-        asof = a if asof is None or (a and a < asof) else asof
-        n = t.get("matches")
-        nm = LONG[sp] if LONG[sp] == LABEL[sp] else f'<b class="lg">{LONG[sp]}</b><b class="sh" aria-hidden="true">{LABEL[sp]}</b>'
-        rows.append(f'<tr><th scope="row"><span>{nm}</span>{f"<small>{int(n):,} {esc(t.get("match_word") or "matches")}</small>" if n else ""}</th>'
-                    f'<td class="w">{w:,}</td><td class="l">{l:,}</td><td class="p">{p:,}</td></tr>')
-    if not rows:
-        return "", 0, ""
-    return "".join(rows), total, _date(asof)
-
-
-def ledger_gap(record, sp):
-    """The board's sports the table does not show, as sentences (critic round 6: six sports are promised, the table proves four, and
-    the gap must not read as a hidden record). '' when nothing is missing. The page prints ledger_note (one caption, round 7)."""
-    return " ".join(c[:1].upper() + c[1:] + "." for c in _gap_clauses(record, sp))
-
-
-def ledger_note(record, sp):
-    """The record's one caption tail after "From <source>, <date>." (critic round 7: one caption per section): "Pushes not counted;
-    soccer and tennis are not on the record yet." - pushes first, then the gap clauses in mid-sentence casing."""
-    return "; ".join(["Pushes not counted"] + _gap_clauses(record, sp)) + "."
-
-
-def _gap_clauses(record, sp):
-    """Two cases, each only when it is true:
-    - a sport the public record does not cover at all (not in SPORTS: soccer, tennis) -> "... not on the record yet";
-    - a record sport whose ledger LOADED with nothing decided -> "... no decided picks yet".
-    A record sport whose read failed (no doc) is never named: that is an outage, not an empty record."""
-    if not record:
-        return []
-    off = [s for s in sp if s not in SPORTS]
-    empty = []
-    for s in sp:
-        d = (record or {}).get(s)
-        t = (d or {}).get("totals") if isinstance(d, dict) else None
-        if isinstance(t, dict) and not (int(t.get("wins") or 0) + int(t.get("losses") or 0)):
-            empty.append(s)
-    out = []
-    low = lambda xs: _list([LONG[x] if x in SPORTS else LONG[x].lower() for x in xs])      # noqa: E731 (mid-sentence: soccer, tennis)
-    if off:
-        out.append(f"{low(off)} {'are' if len(off) > 1 else 'is'} not on the record yet")
-    if empty:
-        out.append(f"{low(empty)} {'have' if len(empty) > 1 else 'has'} no decided picks yet")
-    return out
-
-
 # ----------------------------------------------------------------------------------------------------------------- the reviews
 
 def _sentences(s):
@@ -982,7 +893,6 @@ def build(srv, join_url, fetch=True):
         fpick, fhl = frame_pick(fb) if fb else ([], False)
         if len(fpick) >= FRAME_MIN or (fpick and not pick):
             board, pick, hl, saved = fb, fpick, fhl, True
-    rows, total, asof = ledger(inp["record"])
     head, cards, nrv, avg = wall(inp["reviews"])
     shown = pick                                      # frame_pick puts the highlighted (phone) row first
     gap_src = live_rows or (_rows(board, n=10 ** 6)[0] if pick else [])     # the gap panel and map bars read the live board first
@@ -993,19 +903,12 @@ def build(srv, join_url, fetch=True):
     pm = pool_module(live, fetch) if live_rows else {}  # live board only: the saved board's line is not current
     base = public_base()
     bdate = _date(_ts((board or {}).get("board_at"))) if pick else ""
-    tot_s = f"{total:,}" if total else ""
     more_n = live_n - len(shown) if (pick and not saved and live_n >= MORE_MIN) else 0   # the saved file is not a board: no count
-    units_s = f"+{OWNER_UNITS}U"
     fsub, flh = feeds_label(shown)
-    ncols = 1 + bool(total) + bool(nrv)               # proof columns: +46U, the record count, the review score
     fill = {
         "TRIAL_URL": esc(join_url),
         "WEEKLY_URL": esc(weekly_url(srv)),
         "PRICE_M": esc(PRICE_M), "PRICE_W": esc(PRICE_W),
-        "OWNER_UNITS": str(OWNER_UNITS), "OWNER_UNITS_S": esc(units_s), "OWNER_UNITS_W": str(len(units_s)),
-        "OWNER_POST": esc(OWNER_POST), "OWNER_POST_BY": esc(OWNER_POST_BY),
-        "PF_CLS": " pf-solo" if ncols == 1 else " pf-2" if ncols == 2 else "",
-        "OWNER_STORY": esc(OWNER_STORY).replace("6 man", "6&nbsp;man"), "OWNER_STORY_BY": esc(OWNER_STORY_BY),
         "SPORT_SUB": esc(_sport_sub(sp)),
         "SPORT_PILL": esc(" · ".join(LABEL[s] for s in sp)),       # the hero pill (brief 2): "CS2 · LoL · NBA · NFL · Soccer · Tennis"
         "SPORT_LONG": esc(_list([LONG[s] if s in ("cs2", "lol", "nba", "nfl") else LONG[s].lower() for s in sp])),
@@ -1028,9 +931,6 @@ def build(srv, join_url, fetch=True):
         **ph, **gp, **pm,
         "POOL_ROW": "" if pm else " solo",
         "SS_CARDS": cards_ss[0], "SS_SLOTS": cards_ss[1], "SS_WHO": real.get("SS_WHO", ""),
-        "LEDGER_ROWS": rows, "LEDGER_ASOF": esc(asof), "LEDGER_NOTE": esc(ledger_note(inp["record"], sp)),
-        "LEDGER_TOTAL": tot_s, "LEDGER_GAP": esc(ledger_gap(inp["record"], sp)), "LEDGER_N": str(total), "LEDGER_W": str(len(tot_s)),
-        "REC_SRC": esc(f"{re.sub(r'^https://', '', base)}/record") if base else "the public record",
         "RV_HEAD": head, "RV_CARDS": cards, "RV_N": str(nrv),
         "RV_AVG": f"{avg:.1f}" if avg is not None else "",          # proof chips: the rating, shown only with its count
         # the one rating line beside the Members H2 (brief 8); the story card carries the 6-man post only (critic round 5)
@@ -1048,7 +948,7 @@ def build(srv, join_url, fetch=True):
     out = _template()
     # optional blocks: <!--if:NAME--> ... <!--/if:NAME--> kept only when NAME has content
     for name, on in (("FRAME", bool(pick)), ("PHONE", bool(ph)), ("GAP", bool(gp)), ("POOL", bool(pm)), ("SLIP", bool(real)),
-                     ("LEDGER", bool(rows)), ("TOTAL", bool(total)), ("REVIEWS", bool(nrv)), ("RVCARDS", bool(cards)),
+                     ("REVIEWS", bool(nrv)), ("MEMBERS", bool(nrv)), ("RVCARDS", bool(cards)),
                      ("BASE", bool(base)), ("INSIDE", bool(gp or pm)), ("FMORE", bool(more_n > 0)),
                      ("FEAT", features_enabled()), ("OLDFEAT", not features_enabled()),
                      ("HERO", hero_enabled()), ("OLDHERO", not hero_enabled()), ("RATING", avg is not None and nrv > 0)):
@@ -1059,7 +959,7 @@ def build(srv, join_url, fetch=True):
 
 def page(srv, join_url):
     """The current page bytes (one object per build). Request path: never computes; at most one background rebuild runs."""
-    key = (join_url, weekly_url(srv), " ".join(sports_on()), _mt(), os.environ.get("SCOUT_PUBLIC_RECORD"), os.environ.get("PUBLIC_URL"),
+    key = (join_url, weekly_url(srv), " ".join(sports_on()), _mt(), os.environ.get("PUBLIC_URL"),
            os.environ.get("LANDING_PUBLIC_URL"))
     pg = _STATE["page"]
     if pg is None or _STATE["key"] != key:

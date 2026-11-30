@@ -255,7 +255,7 @@
 .hx-page .btn-nav{box-shadow:0 0 0 1px #ffffff2e inset}
 /* the sticky nav is opaque: nothing scrolls visibly under it */
 .hx-page .nav{background:#080B13;border-bottom:1px solid #ffffff14;backdrop-filter:none;-webkit-backdrop-filter:none}
-:where(.hx-page) :is(#record,#members,#pricing,#faq,#final,#inside,[id^=f-]){scroll-margin-top:72px}
+:where(.hx-page) :is(#members,#pricing,#faq,#final,#inside,[id^=f-]){scroll-margin-top:72px}
 
 /* hero: tighter so the product starts higher; the proof as two linked chips */
 .hx-hero.real-hero{padding-top:24px}
