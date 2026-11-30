@@ -136,11 +136,18 @@ def test_ad_page_shares_no_preview_image_while_the_trial_term_is_unread(srv, mon
     assert "og.png" not in s and "og:image" not in s and "twitter:image" not in s
 
 
-def test_ad_page_has_no_record_no_price_digits_and_no_network_or_storage(srv, monkeypatch):
+def test_ad_page_has_no_record_only_registry_prices_and_no_network_or_storage(srv, monkeypatch):
     s = render(srv, monkeypatch)
     assert hits(s) == [], hits(s)
-    assert "$" not in visible(s) and "24.99" not in s and "9.99" not in s and "1 day free" not in s.lower()
-    assert "current price and any trial terms" in s                   # read on Whop, never printed here
+    # 2026-11-30 (r3): the plan cards are plans.grid_html (prices read from Whop's checkout pages); no other price, no per-month figure
+    import plans
+    allowed = {plans.money(p.price_cents) for p in plans.PLANS}
+    shown = re.findall(r"\$[\d,]+(?:\.\d+)?", visible(s))
+    assert shown and set(shown) <= allowed, shown
+    assert len(re.findall(r"\$[\d,]+(?:\.\d+)?", s)) == len(shown)           # no price hidden in a script, style or attribute
+    assert plans.grid_html(trial_url=JOIN, weekly_url=landing_v3.weekly_url(srv), include_trial=True) in s
+    assert 'class="pk-m"' not in s and "per month" not in s.lower() and "a month)" not in s     # no derived per-month figure
+    assert "current price and any trial terms" in s
     js = inline_js(s)
     for bad in ("fetch(", "XMLHttpRequest", "localStorage", "sessionStorage", "document.cookie", "indexedDB", "sendBeacon", "WebSocket"):
         assert bad not in js, bad
@@ -267,7 +274,7 @@ def test_example_is_sanitized_dated_and_finished():
     for bad in ("url", "offer_id", "offer", "forecast", "forecast_id", "member", "user", "user_id", "slip_id", "stake", "units", "u",
                 "token", "email", "admin", "edge"):
         assert bad not in keys, bad
-    assert not re.search(r"https?://|whop|@", json.dumps(d["rows"]) + json.dumps(d["card"]))
+    assert not re.search(r"https?://|whop|@", json.dumps({k: v for k, v in d.items() if k != "about"}))
     assert d["saved_at"] == "2026-11-25T18:32:00Z" and d["date"] == "Nov 25, 2026" and d["played_by"] < "2026-11-30"
     grades = {"A+", "A", "A-", "B+", "B", "B-", "C+", "C", None}
     for r in d["rows"]:
@@ -351,3 +358,128 @@ def test_the_card_series_agrees_with_the_saved_last_10_counts():
         xs = d["card"]["last20"][:10]
         hit = sum(1 for v in xs if (v < o["line"] if o["side"] == "Under" else v > o["line"]))
         assert hit == o["hit"], app
+
+
+# ----------------------------------------------------------------------------------------------------- r3 (2026-11-30) additions
+def test_r3_period_example_is_dated_finished_and_recounts_its_own_series():
+    """The Map 1 example: its own saved board and date (Nov 23, games Nov 24), and each card count equals the saved series."""
+    d = _data()
+    pe = d["period"]
+    assert pe["date"] == "Nov 23, 2026" and pe["saved_at"] < "2026-11-24" and "Map 1" in pe["scope"]
+    ids = [r["id"] for r in pe["rows"]]
+    assert len(ids) == len(set(ids)) and not set(ids) & {r["id"] for r in d["rows"]}
+    assert all(r["per"] == "Map 1" and r["sport"] == "cs2" for r in pe["rows"])
+    c = pe["card"]
+    r = next(x for x in pe["rows"] if x["id"] == c["id"])
+    assert len(c["last20"]) == 20
+    for app in ("pp", "ud"):
+        o = r.get(app)
+        if o:
+            xs = c["last20"][:10]
+            assert o["hit"] == sum(1 for v in xs if (v < o["line"] if o["side"] == "Under" else v > o["line"])), app
+    assert not any(HEDGE.search(f[0]) for f in c["factors"])
+
+
+def test_r3_autobuild_pool_matches_the_member_leg_rules():
+    """Pool rows: PrizePicks, CS2 graded B or better (the member rule for CS2 legs), no hero row repeated, one id each."""
+    d = _data()
+    ids = [r["id"] for r in d["pool"]]
+    assert len(ids) == len(set(ids)) and not set(ids) & {r["id"] for r in d["rows"]}
+    keys = {(r["name"], r["stat"], r["per"]) for r in d["rows"]}
+    for r in d["pool"]:
+        assert r["sport"] == "cs2" and r["pp"]["g"] in ("A+", "A", "A-", "B+", "B") and (r["name"], r["stat"], r["per"]) not in keys
+    # enough saved matches for a 6-leg slip, one leg per match (the hero rows add NBA and NFL)
+    assert len({r["match"] for r in d["pool"] + d["rows"]}) >= 6
+
+
+def test_r3_price_example_marks_only_an_exact_line_best_price():
+    d = _data()
+    blob = json.dumps(d).lower()
+    for bad in ("bovada", "unibet", "polymarket", "+ev"):
+        assert bad not in blob, bad
+    a, b = d["prices"]
+    books = [q for q in a["quotes"] if q["kind"] == "book"]
+    assert len(books) >= 2 and max(books, key=lambda q: q["dec"])["book"] == "FanDuel" and books[0]["price"] == "−118"
+    assert len([q for q in b["quotes"] if q["kind"] == "book"]) == 1        # one priced book: the page marks nothing
+    for x in (a, b):
+        for q in x["quotes"]:
+            if q["kind"] == "book":
+                dec = q["dec"]
+                am = round((dec - 1) * 100) if dec >= 2 else -round(100 / (dec - 1))
+                assert q["price"] == ("+" if am > 0 else "−") + str(abs(am))
+            else:
+                assert q["price"] is None
+
+
+def test_r3_ad_page_banned_landing_words_absent(srv, monkeypatch):
+    s = render(srv, monkeypatch)
+    t = visible(s)
+    data = re.search(r'<script type="application/json" id="lad-data">(.*?)</script>', s, re.S).group(1)
+    for bad in ("stake", "units", "+EV", "Bovada", "record"):
+        assert bad.lower() not in t.lower(), bad
+        assert bad.lower() not in data.lower(), bad
+
+
+def test_r3_plans_hide_applies_on_the_ad_page(srv, monkeypatch):
+    monkeypatch.setenv("PLANS_HIDE", "lifetime,weekly")
+    s = render(srv, monkeypatch)
+    assert "$500.00" not in s and "$9.99" not in s and "$24.99" in s and 'id="plans"' in s
+
+
+# ------------------------------------------------------------------------------------------------ review fixes (2026-11-30, r3 fix)
+def test_pickem_quotes_and_rows_from_the_same_capture_agree():
+    """A pick'em app the price table lists at the exact line has that line on the hero row too (Miller's Underdog 3.5 was missing,
+    so the board marked the row 'PrizePicks' under the Underdog pill while the table listed Underdog). The NBA / NFL Underdog lines
+    carry the same side, estimate and letter as PrizePicks at the same line (one forecast per line in the capture)."""
+    d = _data()
+    rows = {r["name"]: r for r in d["rows"]}
+    app = {"PrizePicks": "pp", "Underdog": "ud"}
+    seen = 0
+    for x in d["prices"]:
+        r = rows.get(x["name"])
+        if not r:
+            continue
+        for q in x["quotes"]:
+            if q["kind"] == "pickem":
+                o = r.get(app[q["book"]])
+                assert o and o["line"] == x["line"] and o["side"] == x["side"] and o["p"] == x["p"] and o["g"] == x["g"], (x["name"], q["book"])
+                seen += 1
+    assert seen >= 2
+    for rid in ("mil", "atw"):
+        r = next(x for x in d["rows"] if x["id"] == rid)
+        assert {k: r["ud"][k] for k in ("line", "side", "p", "g")} == {k: r["pp"][k] for k in ("line", "side", "p", "g")}, rid
+
+
+def test_history_notes_describe_the_chart_order():
+    """last20 is stored newest first (the L5 / L10 / L20 counts read its head); the charts draw it oldest on the left, and the
+    note printed under them says that, not 'newest first'."""
+    d = _data()
+    js = (ROOT / "web" / "v3" / "landing-demo.js").read_text(encoding="utf-8")
+    assert js.count("last20.slice().reverse()") == 2                             # both charts reverse the stored order
+    for c in (d["card"], d["period"]["card"]):
+        assert "oldest on the left" in c["last20_note"] and "newest first" not in c["last20_note"]
+
+
+def test_a_shared_prop_link_opens_the_ad_page_and_its_sign_in_links_stay_bare(srv, monkeypatch):
+    """Deep links that survive sign-in (brief line 68): a member's shared prop link /?sport=..&player=..&stat=..&period=.. opened
+    signed out gets the ad page, and every Sign in link on it is the bare /auth/login, so the server returns the member to that
+    prop through the same-host Referer (reviews.next_from_referer; the round trip is pinned in tests/test_journey_roles.py). An
+    explicit ?next= on these links would switch the Referer return off."""
+    import reviews
+    seed(srv, monkeypatch, board())
+    ad(monkeypatch)
+    share = "/?sport=cs2&player=twistzz&stat=kills&period=maps12&book=prizepicks&line=30.5"
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    httpd.daemon_threads = True
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        st, _h, body = get(httpd.server_port, share)
+        s = body.decode("utf-8")
+        assert st == 200 and '<body class="lad">' in s
+        signin = re.findall(r'href="(/auth/[^"]*)"', s)
+        assert signin and set(signin) == {"/auth/login"}, signin
+        host = f"127.0.0.1:{httpd.server_port}"
+        assert reviews.next_from_referer(f"http://{host}{share}", host) == share
+    finally:
+        httpd.shutdown()
+        wait_builder()

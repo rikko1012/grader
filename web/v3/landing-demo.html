@@ -12,7 +12,7 @@
 <meta property="og:description" content="PrizePicks and Underdog lines on one board, with a projection, a model estimate and a letter grade at the exact line, and the history behind it.">
 <!--if:BASE--><link rel="canonical" href="{{BASE}}/">
 <meta property="og:url" content="{{BASE}}/"><!--/if:BASE-->
-<!-- no preview image: the shared preview art prints a trial term that could not be read from the Whop checkout today -->
+<!-- no preview image on the ad page: the shared preview art belongs to the story page and was not reviewed for this one -->
 <meta name="twitter:card" content="summary">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -54,9 +54,11 @@
           <li><button type="button" data-step="1">Find the prop</button></li>
           <li><button type="button" data-step="2">Open the card</button></li>
           <li><button type="button" data-step="3">Read the case</button></li>
-          <li><button type="button" data-step="4">Add to slip</button></li>
+          <li><button type="button" data-step="4" data-key="period">Change the period</button></li>
+          <li><button type="button" data-step="5">Add to slip</button></li>
         </ol>
-        <button type="button" class="lad-pause" data-act="pause" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="ps" d="M5 3.5v9M11 3.5v9"/><path class="pl" d="M5 3.2l8 4.8-8 4.8z"/></svg><span>Pause tour</span></button>
+        <button type="button" class="lad-pause" data-act="pause" aria-pressed="false" aria-label="Pause tour"><svg viewBox="0 0 16 16" aria-hidden="true"><path class="ps" d="M5 3.5v9M11 3.5v9"/><path class="pl" d="M5 3.2l8 4.8-8 4.8z"/></svg><span>Pause</span></button>
+        <p class="lad-now" aria-hidden="true"></p>
       </div>
       <div class="lad-stage" data-view="board">
         <div class="lad-desk">
@@ -66,14 +68,16 @@
           <div class="lad-board" aria-label="Board">
             <div class="lad-bhead">
               <div class="lad-sports" role="group" aria-label="Sport"></div>
+              <div class="lad-pers" role="group" aria-label="Period"></div>
               <div class="lad-apps" role="group" aria-label="App"></div>
             </div>
             <div class="lad-cols" aria-hidden="true"><span>Player</span><span>Market</span><span>Line</span><span>Side · estimate</span><span>Grade</span><span></span></div>
             <ul class="lad-rows"></ul>
           </div>
         </div>
-        <div class="lad-phone" aria-label="Player card"><div class="lad-card" aria-live="polite"></div></div>
-        <div class="lad-tray" aria-live="polite"></div>
+        <div class="lad-phone" role="region" aria-label="Player card"><div class="lad-card"></div></div>
+        <div class="lad-tray" role="region" aria-label="Slip"></div>
+        <p class="lad-live sr-only" aria-live="polite"></p>
       </div>
       <noscript><p class="lad-noscript">Turn on JavaScript to click through the saved example: the board, the player card and the slip.</p></noscript>
       <p class="lad-cap">{{EX_LABEL}}. Finished games, not current picks.</p>
@@ -156,10 +160,10 @@
     <div class="lad-jp" role="tabpanel" id="jp-compare" aria-labelledby="jt-compare" hidden>
       <div class="lad-jtxt">
         <h3>Compare prices</h3>
-        <p>The same player, stat and period on each app, with the better line for the Grader’s side marked. Sportsbook odds, Moneylines, EV and Arbitrage sit on their own pages.</p>
+        <p>The same player, stat and period on each app, with the better line for the Grader’s side marked, and sportsbook prices compared only at the exact same line. Moneylines, EV and Arbitrage sit on their own pages.</p>
         <details class="lad-acc"><summary>Price tools</summary><ul>
           <li>Every app’s line for the same prop and the gap between them</li>
-          <li>Sportsbooks: book prices beside the pick’em lines (NBA and NFL)</li>
+          <li>Sportsbooks: book prices beside the pick’em lines (NBA and NFL); the best price for a side is marked only among books listing the exact line</li>
           <li>Moneylines: series and match winner prices across the supported sports</li>
           <li>EV and Arbitrage list an opportunity only when current prices qualify; on many slates the list is empty</li>
         </ul></details>
@@ -204,6 +208,11 @@
       <a class="lad-btn lad-btn-lg lad-wide" href="{{TRIAL_URL}}">Join Prop Grader</a>
       <p class="lad-member">Already a member? <a href="/auth/login">Sign in with Whop</a></p>
     </div>
+    <!--if:PLANS--><div class="lad-plans" id="plans">
+      <h3>Plans</h3>
+      <p class="lad-body lad-small">Every plan opens the same Grader. Prices as listed on Whop’s checkout ({{PLANS_DATE}}); the checkout shows the final terms before you pay.</p>
+      {{PLAN_GRID}}
+    </div><!--/if:PLANS-->
   </div>
 </section>
 
