@@ -279,6 +279,42 @@ def test_identity_audit_reports_a_mixed_prior_and_one_sided_lines_apart():
     assert c["offer_platform_mismatch"] == 1 and c["multi_closing_games"] == 1 and c["one_sided_priors"] == 1
     assert c["lines_with_one_sided_prior"] == 1
     assert a["mismatch_examples"][0]["mismatch"] == ["offer_platform"]
+    # the board's input path drops the one-sided row of a game that also has a two-sided closing: recompute still equal
+    assert c["usual_recomputed_equal"] == 1 and c["usual_recomputed_differs"] == 0
+    con.close()
+
+
+def test_identity_audit_counts_pre_lc4_rows_without_recorded_sides_as_two_sided():
+    """Before lc-4 the fill refused one-sided lines on both platforms, so a closing with sides_available NULL is two-sided:
+    counted apart (prior_sides_not_recorded), never as one-sided."""
+    con = store.connect()
+    _seed_prior(con)
+    assert lvu.fill("nba", now=NOW, scon=con)["closings"] == 4
+    lc = lvu.connect()
+    rows = [dict(r) for r in lc.execute("SELECT * FROM closings ORDER BY id")]
+    lc.close()
+    lvu.db_path().unlink()                                             # the same closings as a pre-lc-4 store wrote them
+    lc = lvu.connect()
+    with lc:
+        for r in rows:
+            lc.execute("INSERT INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, "
+                       "line, known_at, revision, filled_at, sides_available) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)",
+                       tuple(r[k] for k in ("league", "platform", "offer_id", "player_id", "stat", "scope", "variant",
+                                            "event_id", "start", "line", "known_at", "revision", "filled_at")))
+        _elig_ok(lc, [(r["event_id"], r["start"]) for r in rows])
+    lc.close()
+    ev = {"nba:espn:tonight": ("rid", h.event(eid="nba:espn:tonight", start=TONIGHT), {})}
+    rows_ = {"r": {"event_id": "nba:espn:tonight", "player_id": KAT, "stat": "points", "scope": "full_game",
+                   "quotes": [{"platform": "prizepicks", "variant": "standard", "line": 25.5, "forecast_id": None}]}}
+    p = lvu.BoardPass("nba", NOW, ev, {}, {KAT: h.NY}, {h.NY: {KAT}}, {}, {}, {}, lambda x: x).load(rows_)
+    p.player(KAT, [])
+    p.finish()
+    lc = lvu.connect(read_only=True)
+    a = lvu.identity_audit(lc, NOW)["nba"]
+    lc.close()
+    c = a["checks"]
+    assert (c["prior_sides_not_recorded"], c["one_sided_priors"], c["lines_with_one_sided_prior"]) == (4, 0, 0)
+    assert a["two_sided_only"]["still_moved_same_dir"] == 1 and c["usual_recomputed_equal"] == 1
     con.close()
 
 

@@ -1333,7 +1333,8 @@ def check_eligibility(scon, lcon, league, now, deadline=None, max_events=ELIG_EV
 # there. A new store's cursors start RECON_START_D days back (corrections stored before this release are read once).
 RECON_KINDS = ("settlement", "stat")            # settlements first: void / did-not-play corrections
 RECON_PAGE = 2000                               # revisions read per page (one indexed range read: rid, known_at, event_id)
-RECON_PAGES = 5                                 # pages per kind per pass (<= 10,000 revisions per kind per pass)
+RECON_PAGES = 25                                # pages per kind per pass (<= 50,000 revisions per kind per pass; a local
+                                                # 400k-row store read 10,000 in 25 ms - the game cap / deadline bound the rest)
 RECON_LAG_M = 10.0                              # revisions known in the last minutes before the pass wait for the next one
 RECON_START_D = LOOKBACK_D
 
@@ -2902,6 +2903,9 @@ IDENT_AUDIT_MAX = 400                           # moved lines audited per sport 
 
 
 def _one_side(r):
+    """One-sided standard line (lc-4). sides_available NULL = recorded before lc-4, when the fill refused one-sided lines
+    on both platforms (capabilities.variant_of had to be standard / balanced, and an Underdog closing had to offer both
+    sides) - so a NULL row is a two-sided line, counted apart as prior_sides_not_recorded."""
     sa = r.get("sides_available")
     return r.get("variant") == "one_sided" or sa in ("over", "under")
 
@@ -2932,7 +2936,8 @@ def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
              "checks": {k: 0 for k in ("key_mismatch", "offer_platform_mismatch", "prior_variant_not_standard",
                                        "current_variant_not_standard", "current_one_sided", "lines_with_one_sided_prior",
                                        "one_sided_priors", "prior_closings", "multi_closing_games", "missing_prior_games",
-                                       "usual_recomputed_equal", "usual_recomputed_differs", "other_identities_same_games")},
+                                       "prior_sides_not_recorded", "usual_recomputed_equal", "usual_recomputed_differs",
+                                       "other_identities_same_games")},
              "two_sided_only": {"still_moved_same_dir": 0, "not_moved": 0, "fewer_than_3": 0, "current_one_sided": 0},
              "drivers": {}, "examples": [], "mismatch_examples": []}
         for r in rows:
@@ -2976,15 +2981,18 @@ def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
             a["checks"]["current_one_sided"] += one_cur
             n1 = sum(1 for c in used if _one_side(c))
             a["checks"]["one_sided_priors"] += n1
+            a["checks"]["prior_sides_not_recorded"] += sum(1 for c in used if c.get("sides_available") is None)
             a["checks"]["lines_with_one_sided_prior"] += n1 > 0
             per = defaultdict(list)
             for c in used:
                 per[c["event_id"]].append(c)
             a["checks"]["multi_closing_games"] += sum(1 for v in per.values() if len(v) > 1)
             a["checks"]["missing_prior_games"] += sum(1 for e in evs if e not in per)
-            pri = [{"event": c["event_id"], "start": c["start"], "line": c["line"], "seen": c["known_at"],
-                    "line_type": ("balanced" if c["platform"] == "underdog" else "standard") if c["variant"] == "one_sided"
-                    else c["variant"]} for c in used]
+            # the board's own input path (prior_rows: el-1 filter, one-sided row dropped when its game has a two-sided
+            # one) restricted to the side row's usual_events, recomputed now
+            el = eligible_filter(_latest_elig(lcon, sport, {c["event_id"] for c in raw}))
+            pri = [p_ for p_ in prior_rows(lcon, r["player_id"], r["stat"], r["scope"], r["platform"], r["at"], el)
+                   if p_["event"] in set(evs)]
             u0 = line_usual.usual(pri, current_event=r["event"], now=r["at"])
             eq = bool(u0) and r["usual"] is not None and abs(u0["usual"] - float(r["usual"])) < 0.011
             a["checks"]["usual_recomputed_equal" if eq else "usual_recomputed_differs"] += 1
@@ -3000,7 +3008,6 @@ def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
             if one_cur:
                 a["two_sided_only"]["current_one_sided"] += 1
             else:
-                el = eligible_filter(_latest_elig(lcon, sport, {c["event_id"] for c in raw}))
                 two = [{"event": c["event_id"], "start": c["start"], "line": c["line"], "seen": c["known_at"],
                         "line_type": c["variant"]} for c in raw if not _one_side(c)
                        and el(dict(event=c["event_id"], start=c["start"], platform=c["platform"], offer_id=c["offer_id"])) is None]
