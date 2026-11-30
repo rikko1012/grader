@@ -103,9 +103,10 @@ def per_month_cents(p):
 
 
 def per_month_text(p):
-    """'About $23.33 a month' (3 months, 6 months), 'About $20.83 a month' (yearly); '' where it adds nothing."""
-    c = per_month_cents(p)
-    return f"About {money(c)} a month" if c else ""
+    """Always '' (2026-11-30 owner: plan changes stay within the exact Whop prices already authorised). A spread-out
+    per-month figure is not a price Whop shows on its checkout pages, so no page prints one; per_month_cents stays for
+    the admin check only."""
+    return ""
 
 
 def terms(p):

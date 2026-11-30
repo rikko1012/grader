@@ -57,7 +57,7 @@ def test_story_landing_pricing_lists_every_plan(browser, live, size, theme):
         assert names == ["Weekly", "Monthly", "3 months", "6 months", "Yearly", "Lifetime"]
         for i in range(6):
             assert cards.nth(i).is_visible() and cards.nth(i).bounding_box()["height"] >= 44
-        assert "$69.99" in cards.nth(2).inner_text() and "About $23.33 a month" in cards.nth(2).inner_text()
+        assert "$69.99" in cards.nth(2).inner_text() and "About $" not in cards.nth(2).inner_text()
         assert "$500.00" in cards.nth(5).inner_text()
         # the free-trial card comes first, its button still opens the free-trial checkout
         assert p.evaluate("document.querySelector('#plan').getBoundingClientRect().top < document.querySelector('#plans').getBoundingClientRect().top")
@@ -241,7 +241,7 @@ def test_v3_moneylines_notice_lists_every_plan_for_a_signed_in_non_member(browse
             assert links.nth(i).inner_text().startswith(pl.label + ": " + plans.price_text(pl)), (i, links.nth(i).inner_text())
             assert links.nth(i).is_visible() and links.nth(i).bounding_box()["height"] >= 44
         assert links.first.inner_text() == "Free trial: 1 day free, then $24.99 a month"          # the trial names what it costs after
-        assert links.nth(3).inner_text() == "3 months: $69.99 every 3 months. About $23.33 a month"
+        assert links.nth(3).inner_text() == "3 months: $69.99 every 3 months"
         assert p.evaluate(CLIPPED, "#v3-ml-section .v3x-plans") == []
         no_h_scroll(p)
         shot(p, f"gate-v3-moneylines-{size['width']}-{theme}")

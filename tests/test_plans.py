@@ -56,8 +56,8 @@ def test_access_rule_is_unchanged():
 def test_price_words_and_per_month_are_exact_arithmetic():
     assert plans.money(999) == "$9.99" and plans.money(50000) == "$500.00" and plans.money(123456) == "$1,234.56"
     pm = {p.key: plans.per_month_text(p) for p in plans.PLANS}
-    assert pm == {"trial": "", "weekly": "", "monthly": "", "3months": "About $23.33 a month", "6months": "About $23.33 a month",
-                  "yearly": "About $20.83 a month", "lifetime": ""}
+    assert set(pm.values()) == {""}            # only prices read from Whop's checkout pages are printed (no derived per-month)
+    assert "About $" not in json.dumps(plans.public_list()) and "About $" not in plans.grid_html(include_trial=True)
     assert plans.per_month_cents(plans.get("3months")) == 2333          # 6999 / 3 = 2333.0
     assert plans.per_month_cents(plans.get("6months")) == 2333          # 13999 / 6 = 2333.17
     assert plans.per_month_cents(plans.get("yearly")) == 2083           # 24999 / 12 = 2083.25
@@ -117,7 +117,7 @@ def test_public_list_is_one_object_per_switch_state(monkeypatch):
     assert plans.public_list() is a and a[0] == {
         "key": "trial", "name": "Free trial", "price": "1 day free", "per": "", "note": "Then $24.99 a month until you cancel.",
         "text": "1 day free, then $24.99 a month", "checkout": "https://whop.com/checkout/plan_llXQ8ebwMzfRd", "featured": True}
-    assert a[3] == {"key": "3months", "name": "3 months", "price": "$69.99", "per": "/3 months", "note": "About $23.33 a month",
+    assert a[3] == {"key": "3months", "name": "3 months", "price": "$69.99", "per": "/3 months", "note": "",
                     "text": "$69.99 every 3 months", "checkout": "https://whop.com/checkout/plan_fuM25oisxzQEH", "featured": False}
     monkeypatch.setenv("PLANS_HIDE", "trial")
     assert plans.public_list() is not a and plans.public_list()[0]["key"] == "weekly"

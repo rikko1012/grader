@@ -599,7 +599,7 @@ def test_links_go_to_the_trial_and_weekly_checkouts(srv, monkeypatch):
     assert re.findall(r'<a class="pk-c" href="([^"]+)">', grid) == [week] + others          # registry order
     for want in ("<b>$9.99</b><span>/week</span>", "<b>$24.99</b><span>/month</span>", "<b>$69.99</b><span>/3 months</span>",
                  "<b>$139.99</b><span>/6 months</span>", "<b>$249.99</b><span>/year</span>", "<b>$500.00</b><span>one payment</span>",
-                 "About $23.33 a month", "About $20.83 a month", "Secure checkout on Whop"):
+                 "Secure checkout on Whop"):
         assert want in grid, want
     assert "Prefer weekly?" not in s and trial not in grid           # the free trial is the featured card above, not a grid card
     assert OLD_JOIN not in s
