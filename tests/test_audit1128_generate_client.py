@@ -40,7 +40,7 @@ async function api(path, body) {
     const ex = new Set((q.get("exclude") || "").split(",").filter(Boolean));
     asked.push([...ex]);
     const legs = SCENARIO.slip.filter((r) => !ex.has("prizepicks|" + r + "|under"));
-    const slips = legs.length === SCENARIO.slip.length ? [{ legs: legs.map((r) => ({ sport: "nba", book: "prizepicks", row_id: r, side: "under", rank: 1, record: "" })), why: "" }] : [];
+    const slips = legs.length === SCENARIO.slip.length ? [{ legs: legs.map((r) => ({ sport: "nba", book: "prizepicks", row_id: r, side: "under", rank: 1, record: "" })), why: "", expires_at: SCENARIO.expires_at }] : [];
     return { version: "sq-1", slips, shortage: slips.length ? null : "short", pool: { legs: 2, matches: 2, markets: [] } };
   }
   if (path === "recheck") {
@@ -55,7 +55,7 @@ async function api(path, body) {
 }
 %(source)s
 generateBatch([], { platform: "prizepicks", count: 1, size: 2, entryType: "power", mix: "any", games: "spread", sports: ["nba"] })
-  .then((b) => console.log(JSON.stringify({ picked: b.slips.length, asked, reloads, note: b.note })))
+  .then((b) => console.log(JSON.stringify({ picked: b.slips.length, asked, reloads, note: b.note, expires: b.slips.map((x) => x.expires_at) })))
   .catch((e) => console.log(JSON.stringify({ error: String(e) })));
 """
 
@@ -81,3 +81,13 @@ def test_a_leg_whose_page_copy_was_out_of_date_is_rechecked_after_the_reload():
 def test_a_leg_that_fails_again_on_the_reloaded_board_is_left_out():
     got = run({"page": ["a"], "later": [], "slip": ["a", "b"], "stale_rev": False})
     assert got.get("picked") == 0 and "prizepicks|b|under" in got["asked"][-1], got
+
+
+def test_a_generated_slip_keeps_the_servers_price_expiry():
+    """ar-r2 glue: the server's per-slip expires_at (ev-slips) reaches the saved batch, so upgrade-ev.js uses the server's expiry;
+    a plain generate slip (no expires_at) carries null and upgrade-ev.js falls back to its own board rule."""
+    at = "2026-11-30T12:05:00+00:00"
+    got = run({"page": ["a", "b"], "later": [], "slip": ["a", "b"], "stale_rev": False, "expires_at": at})
+    assert got.get("picked") == 1 and got["expires"] == [at], got
+    got = run({"page": ["a", "b"], "later": [], "slip": ["a", "b"], "stale_rev": False})
+    assert got.get("picked") == 1 and got["expires"] == [None], got

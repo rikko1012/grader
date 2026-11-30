@@ -82,9 +82,11 @@ def test_ev_uses_the_other_books_no_vig_consensus_never_the_priced_book(fake):
 def test_released_scout_chance_is_used_with_its_push(fake, monkeypatch):
     monkeypatch.setattr(wm, "model_released", lambda sport, stat: True)
     s = wm.sheet(None, "nba", fake)
-    r = next(x for x in s["ev"] if x["line"] == 20.5 and x["book"] == "fanduel" and x["side"] == "over")
+    # 2026-11-30 (C8): rows priced with Grader's chance are a model estimate, listed apart (ev_model), never as book-supported "ev"
+    assert s["ev"] == [] and all(x["basis"] == "model" for x in s["ev_model"])
+    r = next(x for x in s["ev_model"] if x["line"] == 20.5 and x["book"] == "fanduel" and x["side"] == "over")
     assert r["p_cal"] == 0.9 and r["ev"] == pytest.approx(0.9 * 2.10 - 1, abs=1e-4) and r["p_source"].startswith("Grader calibrated chance")
-    assert any(x["line"] == 21.0 for x in s["ev"])                         # the released chance carries p_push: whole lines priced
+    assert any(x["line"] == 21.0 for x in s["ev_model"])                   # the released chance carries p_push: whole lines priced
 
 
 def test_arbitrage_formula_and_flags(fake):
@@ -165,7 +167,7 @@ def test_needs_is_push_adjusted_on_a_whole_number_line_priced_with_scouts_chance
     'fair below needs' beside a positive result."""
     monkeypatch.setattr(wm, "_released_p", lambda g, sport, side: (0.48, 0.06, "v1") if float(g["line"]).is_integer() else None)
     s = wm.sheet(None, "nba", fake)
-    rows = [r for r in s["ev"] if float(r["line"]).is_integer()]
+    rows = [r for r in s["ev_model"] if float(r["line"]).is_integer()]    # 2026-11-30: Grader-chance rows are listed apart
     assert rows and all(r["p_push"] == 0.06 for r in rows)
     for r in rows:
         assert r["needs"] == round((1 - 0.06) / r["odds"], 4)

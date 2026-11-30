@@ -83,6 +83,8 @@ def _leg(l, slug=None, settle=None):
          "grade": l.get("grade"), "model": l.get("model_version")}
     if l.get("awper_hs"):
         d["awper_hs"] = True
+    if l.get("rank_p_c1") is not None:          # c1 shadow rank (slip_rank_c1, AUTOBUILD_RANK_C1_LOG=1 only): logged, never used to rank
+        d["rank_p_c1"] = l["rank_p_c1"]
     if slug:
         d["match_slug"] = slug
     if settle:

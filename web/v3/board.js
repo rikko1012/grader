@@ -371,11 +371,88 @@
     }
   }, true);
 
+  /* ---------------------------------------------------------------- section 7 polish (2026-11-30)
+     - Filters: Market and Side (and League where the hub shows it) stay first; Minimum grade and the quick toggles (Lines differ,
+       Watchlist, and Fresh only / Starting soon / Moved lines where the hub has them) move, as the same nodes with their ids and
+       listeners, behind one "More filters" disclosure. It opens by itself while any of them is on, and otherwise keeps the member's
+       last open / closed choice (this browser only). The shell's Edge strip still presses #hub-diff / #hub-movedOnly by id.
+     - First load: while the hub says it is loading the boards and no row is painted, six skeleton rows (no digits) stand in under its
+       own text; they go the moment the hub paints rows or its empty reason. No request is added. */
+  var MORE_KEY = 'scout-v3-more-filters';
+  function moreState() { try { return localStorage.getItem(MORE_KEY) === '1'; } catch (e) { return false; } }
+  function moreOn() {
+    var g = $('hub-minGrade'), gl = g && g.closest('label');
+    var n = (g && gl && !gl.hidden && g.value && g.value !== 'all') ? 1 : 0;
+    document.querySelectorAll('#hub-filter-pop .sc-more-filters .h-quick button[aria-pressed="true"]').forEach(function () { n++; });
+    return n;
+  }
+  function syncMore() {
+    var d = document.querySelector('#hub-filter-pop .sc-more-filters');
+    if (!d) return;
+    var n = moreOn(), c = d.querySelector('.sc-more-n');
+    if (c) c.textContent = n ? String(n) : '';
+    if (n && !d.open) d.open = true;
+  }
+  function moreFilters() {
+    var pop = $('hub-filter-pop');
+    if (!pop || pop.querySelector('.sc-more-filters')) return;
+    var g = $('hub-minGrade'), gl = g && g.closest('label'), quick = pop.querySelector('.h-quick');
+    if (!gl && !quick) return;
+    var d = document.createElement('details');
+    d.className = 'sc-more-filters';
+    d.innerHTML = '<summary>More filters <span class="sc-more-n h-count-badge"></span></summary><div class="sc-more-body"></div>';
+    var body = d.querySelector('.sc-more-body');
+    if (gl) body.appendChild(gl);
+    if (quick) body.appendChild(quick);
+    var foot = pop.querySelector('.h-pop-foot');
+    pop.insertBefore(d, foot || null);
+    d.open = moreState();
+    /* the member's own open / close (a click, or Enter / Space on the summary, which clicks it); an automatic open is not a choice
+       (toggle events coalesce, so they cannot tell the two apart). The listener runs before the browser toggles the details, so the
+       stored choice is the state it is about to take, written at once (a reload right after the click keeps it) */
+    d.querySelector('summary').addEventListener('click', function (ev) {
+      if (ev.defaultPrevented) return;
+      try { localStorage.setItem(MORE_KEY, d.open ? '0' : '1'); } catch (e) { /* private window: this visit only */ }
+    });
+    new MutationObserver(syncMore).observe(pop, {subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'hidden']});
+    if (g) g.addEventListener('change', syncMore);
+    var tog = $('hub-filters-toggle');
+    if (tog) new MutationObserver(syncMore).observe(tog, {attributes: true, attributeFilter: ['aria-expanded']});
+    syncMore();
+  }
+  function skeleton() {
+    var e = $('hub-empty');
+    if (!e) return;
+    var loading = !e.hidden && /^Loading/.test((e.textContent || '').trim()) && !document.querySelector('#hub-rows>tr[data-record]');
+    var sk = $('sc-bd-skel');
+    e.classList.toggle('sc-bd-loading', loading);
+    if (!loading) { if (sk) sk.remove(); return; }
+    if (sk) return;
+    sk = document.createElement('div');
+    sk.id = 'sc-bd-skel';
+    sk.className = 'sc-skel sc-bd-skel';
+    sk.setAttribute('aria-hidden', 'true');
+    var rows = '';
+    for (var i = 0; i < 6; i++) rows += '<div class="sc-skrow"><span class="sc-sk c"></span><span><span class="sc-sk" style="width:55%"></span><span class="sc-sk w2" style="margin-top:8px;height:10px"></span></span><span class="sc-sk"></span><span class="sc-sk"></span></div>';
+    sk.innerHTML = rows;
+    e.insertAdjacentElement('afterend', sk);
+  }
+  function wirePolish() {
+    try { moreFilters(); } catch (e) { /* the hub's own pop-over stays as it is */ }
+    var e = $('hub-empty');
+    if (e && !e.getAttribute('data-sc-sk')) {
+      e.setAttribute('data-sc-sk', '1');
+      new MutationObserver(function () { try { skeleton(); } catch (x) {} }).observe(e, {childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['hidden']});
+    }
+    try { skeleton(); } catch (x) { /* the hub's own loading text stays */ }
+  }
+
   var queued = 0;
   function run() {
     queued = 0;
     try { paintBand(); paintRows(); } catch (e) { /* keep the hub's own board */ }
     try { avatars(); wireP2(); railAuto(); cardWatch(); } catch (e) { /* the hub's own look */ }
+    try { wirePolish(); } catch (e) { /* the hub's own look */ }
   }
   function soon() { if (!queued) queued = requestAnimationFrame(run); }
 
@@ -393,6 +470,7 @@
       run();
       return true;
     };
+    try { wirePolish(); } catch (e) { /* the hub's own look */ }
     if (!hook()) {
       var tries = 0, t = setInterval(function () { if (hook() || ++tries > 100) clearInterval(t); }, 100);
     }

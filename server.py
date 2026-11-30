@@ -5027,6 +5027,31 @@ def _health_diagnostics():
                                        "storage": dict(storage_cached(), **STORAGE), "ops": ops_checks()}
 
 
+# Journey 2026-11-30: the unknown-route answer for a browser page navigation (Accept: text/html, not a fetch of data): a small fixed
+# page with one way back, instead of {"error": "not found"} printed on screen (a removed /results link, a mistyped address, a page
+# whose switch is off). Data, admin, API, auth and asset paths keep the JSON answer byte for byte.
+NOT_FOUND_PAGE = (b'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+                  b'<meta name="robots" content="noindex"><title>Page not available - Prop Grader</title><style>'
+                  b':root{color-scheme:dark light}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0e14;color:#f4f6fb;'
+                  b'font:16px/1.5 Outfit,system-ui,-apple-system,"Segoe UI",sans-serif;padding:16px;box-sizing:border-box}'
+                  b'@media (prefers-color-scheme:light){body{background:#f6f7fa;color:#0e1220}main{background:#fff!important}}'
+                  b'main{max-width:420px;width:100%;padding:28px;border-radius:16px;background:#141925}h1{margin:0 0 8px;font-size:24px;'
+                  b'letter-spacing:-.02em}p{margin:0 0 20px;opacity:.8}a{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;'
+                  b'border-radius:10px;background:#3b6cff;color:#fff;font-weight:600;text-decoration:none}a:focus-visible{outline:2px solid #9db5ff;'
+                  b'outline-offset:2px}</style></head><body><main><h1>This page is not available</h1><p>The address does not match a page '
+                  b'of Prop Grader.</p><a href="/">Go to Prop Grader</a></main></body></html>')
+_NOT_PAGE = ("/api/", "/admin", "/auth/", "/upgrade/", "/v3/", "/img/", "/preview/workspace/api/", "/reviews/p/", "/health")
+
+
+def page_navigation(path, headers):
+    """True for a browser's page navigation: it asks for text/html (and says navigate when it sends Sec-Fetch-Mode) on a path
+    that is not data, an asset, an auth step or an owner route."""
+    if "text/html" not in (headers.get("Accept") or "") or path.startswith(_NOT_PAGE):
+        return False
+    mode = headers.get("Sec-Fetch-Mode")
+    return not mode or mode == "navigate"
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"      # keep-alive: browsers/Railway's proxy reuse connections
     timeout = 30                       # idle keep-alive connections are closed after 30 s
@@ -5276,22 +5301,32 @@ class Handler(BaseHTTPRequestHandler):
                                        "upgrade": whop_auth.upgrade_url(), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
                                        **({"pp_open_link": True} if PP_OPEN_LINK else {})})
             if u.path == "/auth/login" and whop_auth.enabled():
+                # journey 2026-11-30: ?next= is a NEXT_PAGES key or one of the app's own pages (reviews.safe_next: path allow-list,
+                # strict query/fragment characters, never a host, /admin, /api or a token); a bare link returns to the same-host
+                # page it was pressed on (its Referer path + query). Anything else = no target, and a stale one is cleared.
+                target = (reviews.safe_next(q["next"]) if q.get("next") else None) or (
+                    None if q.get("next") else reviews.next_from_referer(self.headers.get("Referer"), self.headers.get("Host")))
                 canonical = whop_auth.login_origin_redirect(self.headers.get("Host"))
                 if canonical:
-                    if q.get("next") in reviews.NEXT_PAGES:
-                        canonical += "?next=" + quote(q["next"], safe="")
+                    if target:
+                        canonical += "?next=" + quote(q["next"] if q.get("next") in reviews.NEXT_PAGES else target, safe="")
                     return self.redirect(canonical)
                 url, pkce = whop_auth.start_login()
                 cookies = [f"{whop_auth.PKCE_COOKIE}={pkce}; Max-Age=900; Path=/; HttpOnly; Secure; SameSite=Lax"]
-                if q.get("next") in reviews.NEXT_PAGES:      # ?next=<key> from a FIXED allow-list - never a raw URL
-                    cookies.append(f"{reviews.NEXT_COOKIE}={q['next']}; Max-Age=900; Path=/; HttpOnly; Secure; SameSite=Lax")
+                if target:      # a NEXT_PAGES key as it is, a page target base64url-encoded - re-checked when the callback reads it
+                    cookies.append(f"{reviews.NEXT_COOKIE}={reviews.next_cookie_value(target)}; Max-Age=900; Path=/; HttpOnly; Secure; SameSite=Lax")
+                elif self.cookie(reviews.NEXT_COOKIE):
+                    cookies.append(f"{reviews.NEXT_COOKIE}=; Max-Age=0; Path=/")
                 return self.redirect(url, cookies)
             if u.path == "/auth/callback" and whop_auth.enabled():
                 value, msg = whop_auth.finish_login(q.get("code", ""), q.get("state", ""),
                                                      self.cookie(whop_auth.PKCE_COOKIE))
-                if not value:
-                    return self.redirect("/?signin_error=" + whop_auth.error_code(msg))     # a fixed code; the page has the words
-                back = reviews.NEXT_PAGES.get(self.cookie(reviews.NEXT_COOKIE) or "", "/")     # the allow-listed page, else /
+                back = reviews.next_from_cookie(self.cookie(reviews.NEXT_COOKIE)) or "/"      # validated again, else /
+                if not value:      # a fixed code; the page has the words. A page target keeps its address (and its cookie, for the retry)
+                    if back.partition("?")[0].partition("#")[0] in ("/lol", "/sports", "/sports/") or back.startswith(("/?", "/#")):
+                        path, hash_, frag = back.partition("#")
+                        return self.redirect(path + ("&" if "?" in path else "?") + "signin_error=" + whop_auth.error_code(msg) + hash_ + frag)
+                    return self.redirect("/?signin_error=" + whop_auth.error_code(msg))
                 return self.redirect(back, [f"{whop_auth.COOKIE}={value}; Max-Age={whop_auth.SESSION_DAYS * 86400}; "
                                             f"Path=/; HttpOnly; Secure; SameSite=Lax",
                                             f"{whop_auth.PKCE_COOKIE}=; Max-Age=0; Path=/",
@@ -6124,6 +6159,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/admin/oddspapi_markets" and self.authed(q.get("token")):
                 import oddspapi                           # read-only source inventory (2026-10-09)
                 return self.send(200, oddspapi.markets_inventory(qint(q, "n", 3, 1, 20)))
+            if page_navigation(u.path, self.headers):    # journey 2026-11-30: a browser opening a page that is not there gets a page,
+                return self.send(404, NOT_FOUND_PAGE, "text/html; charset=utf-8")    # not raw JSON; every other request: JSON as before
             return self.send(404, {"error": "not found"})
         except CLIENT_GONE:
             self.close_connection = True                # the client left: not a server failure, nothing more to send

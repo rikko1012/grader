@@ -37,10 +37,20 @@ the same underlying feed shouldn't count twice") - gradecore.book_rules holds bo
   - `lag` (owner view) counts how often the 5-minute rule could be met at all with the prices as they arrive;
   - every shared build's rows are queued for the record (workspace_ev_log: "price" and "arb"), off the request path.
 
-For 700 members: one build every TTL s for everyone (srv.shared); each member's answer is that build cut to the sports they see."""
+2026-11-30 (ad-readiness, brief section 5): a game that has started, or has no start time, is never priced, paired, compared
+or logged; a both-sides pair on a whole-number line needs both books' push rule read as a refund (book_rules.same_bet_at_line;
+same_bet and every fair-chance source unchanged); rows priced with a released Grader chance are their own list (ev_model,
+basis "model"), never "ev" and never drafted; every row carries the book's line_type (standard / alternate); members never see a
+book whose settlement was not read, nor a book US members cannot use (NOT_FOR_US: never a pair leg); near misses
+(closest_pairs) carry each price's age and the reason, and arb_window / priced_by say in plain numbers why no pair or fair
+chance qualifies.
+
+For 700 members: one build every TTL s for everyone (srv.shared); each member's answer is that build cut to the sports they see,
+made once per build and sport set (member_bytes)."""
 import heapq
 import json
 import math
+import threading
 import time
 
 import book_providers as bp
@@ -62,6 +72,22 @@ MIN_BOOKS = 2
 MAX_ROWS = 300
 CLOSEST_ROWS = 25        # owner audit 2026-11-06 (T6): with nothing above its fair chance, the sheet lists the closest prices
 FRESH_FILTERS = [[120, "2 min"], [600, "10 min"], [1800, "30 min"]]
+# Not a bet a US member can place: listed for the owner (EV rows, comparisons), never a member row or a both-sides leg. Their
+# prices still inform the books' fair chance through their pricing family (Unibet AU = Kambi, as BetRivers); that is unchanged.
+NOT_FOR_US = ("unibet_au", "pointsbet_au")
+STANDARD_VARIANTS = ("main", "standard", "balanced")
+ALTERNATE_VARIANTS = ("alternate", "ladder_rung")
+
+
+def line_type(variant):
+    """The book's own label for this line: 'standard' (its main / balanced line), 'alternate' (an alternate or ladder rung),
+    None when the feed does not say. Identity stays the exact line value either way; this only lets the page default to
+    standard lines and show alternates on request."""
+    return "standard" if variant in STANDARD_VARIANTS else "alternate" if variant in ALTERNATE_VARIANTS else None
+
+
+def _pair_line_type(types):
+    return "alternate" if "alternate" in types else "standard" if types and all(t == "standard" for t in types) else None
 
 
 def american(d):
@@ -127,9 +153,9 @@ def _label(p):
     return workspace_sports.book_label(p)
 
 
-def _quote(platform, over, under, seen, source, mult=False):
+def _quote(platform, over, under, seen, source, mult=False, variant=None):
     return {"book": platform, "book_label": _label(platform), "kind": kind_of(platform), "over": over, "under": under,
-            "seen": seen, "source": source, "multiplier": mult}
+            "seen": seen, "source": source, "multiplier": mult, "line_type": line_type(variant)}
 
 
 def groups(srv, sport, now):
@@ -152,11 +178,12 @@ def groups(srv, sport, now):
                 continue                                # Novig / Gemini rows a reverted release left: never a price here
             if plat in PREDICTION:
                 over, under = exchange_prices(b.get("over"))
-                q = _quote(plat, over, under, wb._ts(b.get("seen_at")), "sports service · " + _label(plat))
+                q = _quote(plat, over, under, wb._ts(b.get("seen_at")), "sports service · " + _label(plat), variant=b.get("variant"))
                 q["exchange"] = True
                 g["quotes"].append(q)
                 continue
-            g["quotes"].append(_quote(plat, _num(b.get("over")), _num(b.get("under")), wb._ts(b.get("seen_at")), "sports service · " + _label(plat)))
+            g["quotes"].append(_quote(plat, _num(b.get("over")), _num(b.get("under")), wb._ts(b.get("seen_at")), "sports service · " + _label(plat),
+                                      variant=b.get("variant")))
     subj = None
     for pid in direct_pickem():
         if not bp.enabled(pid) or bp.providers()[pid].get("price_comparable") is False:
@@ -220,6 +247,12 @@ def _row_base(g, sport):
                                                 wb._per(r["market"].get("period")), g["line"]))}
 
 
+def start_of(g):
+    """The game's lock (or start) time for this group, None when the board does not carry one."""
+    ev = (g["recs"][0].get("event") or {}) if g.get("recs") else {}
+    return wb._ts(ev.get("lock_utc") or ev.get("start_utc"))
+
+
 def _released_p(g, sport, side):
     """Grader's saved unconditional chance and push chance at this exact line, when containment's file releases it."""
     for r in g["recs"]:
@@ -235,12 +268,18 @@ def _released_p(g, sport, side):
 def _comparisons(gs, sport, now):
     """Bounded reference prices, never inputs to slip generation or an EV claim.
 
-    Keep ten markets per book so a busy feed cannot hide a smaller book. Closest
-    pairs require the same execution checks as arbitrage, but have no profit.
+    Keep ten markets per book so a busy feed cannot hide a smaller book. A game that has started (or has no start time) is
+    never listed. Closest pairs (near misses, 2026-11-30) are the best settlement-compatible Over / Under pairing of a line
+    that is NOT an arbitrage, with each price's own age and the reason: "below_cost" (the two prices return no more than the
+    stake) or "too_old" (they would return more, but a price is older than the both-sides age rule, so it is not a pair).
+    A line with a current arbitrage is never a near miss; a book US members cannot use is never a leg.
     """
     from gradecore import book_rules, market_tools as mt
     by_book, pairs = {}, []
     for g in gs.values():
+        start = start_of(g)
+        if start is None or start <= now:
+            continue
         quotes = [q for q in g["quotes"] if q["kind"] == "sportsbook"
                   and not q.get("exchange") and not q.get("multiplier")
                   and q["seen"] is not None and 0 <= now - q["seen"] <= mt.EV_STALE_S]
@@ -255,29 +294,37 @@ def _comparisons(gs, sport, now):
                        kind="sportsbook", reference_only=True, seen_at=wb._iso(q["seen"]),
                        source=q["source"], prices={side: {"odds": price, "american": american(price)}
                                                 for side, price in prices.items()},
-                       rules_confirmed=book_rules.confirmed(q["book"], sport))
+                       rules_confirmed=book_rules.confirmed(q["book"], sport), line_type=q.get("line_type"))
             bucket = by_book.setdefault(q["book"], [])
             bucket.append((q["seen"], row))
             if len(bucket) > 10:
                 bucket.remove(min(bucket, key=lambda x: x[0]))
-        best = None
+        fresh_best, old_best = None, None
         for x, xp in valid:
             for y, yp in valid:
                 if ("over" not in xp or "under" not in xp or "over" not in yp or "under" not in yp
+                    or x["book"] in NOT_FOR_US or y["book"] in NOT_FOR_US
                     or book_rules.family_of(x["book"]) == book_rules.family_of(y["book"])
-                    or not book_rules.same_bet(x["book"], y["book"], sport)
-                    or now - min(x["seen"], y["seen"]) > mt.ARB_MAX_AGE_S):
+                    or not book_rules.same_bet_at_line(x["book"], y["book"], sport, g["line"])):
                     continue
                 result = mt.arb_two_way(xp["over"], yp["under"])
-                if best is None or result["margin_pct"] > best[0]:
-                    best = (result["margin_pct"], x, y)
-        # A positive pair already belongs in arbitrage; don't present its inferior
-        # reverse pairing as the closest non-opportunity for the same market.
-        if best is not None and best[0] <= 0:
+                if now - min(x["seen"], y["seen"]) <= mt.ARB_MAX_AGE_S:
+                    if fresh_best is None or result["margin_pct"] > fresh_best[0]:
+                        fresh_best = (result["margin_pct"], x, y)
+                elif result["margin_pct"] > 0 and (old_best is None or result["margin_pct"] > old_best[0]):
+                    old_best = (result["margin_pct"], x, y)
+        # a current positive pair belongs in arbitrage, never here; otherwise an old pair that would return more is the near
+        # miss (reason: its age), else the best current pairing that returns no more than the stake
+        best = None if fresh_best is not None and fresh_best[0] > 0 else old_best or fresh_best
+        if best is not None:
             margin, x, y = best
             pairs.append(dict(_row_base(g, sport), reference_only=True, margin_pct=round(margin, 3),
+                              reason="too_old" if margin > 0 else "below_cost", limit_s=mt.ARB_MAX_AGE_S,
+                              oldest_leg_s=round(now - min(x["seen"], y["seen"]), 1),
+                              line_type=_pair_line_type([x.get("line_type"), y.get("line_type")]),
                               legs=[dict(book=q["book"], book_label=q["book_label"], side=side,
                                          odds=q[side], american=american(q[side]), seen_at=wb._iso(q["seen"]),
+                                         age_s=round(now - q["seen"], 1), line_type=q.get("line_type"),
                                          kind="sportsbook") for q, side in ((x, "over"), (y, "under"))]))
             pairs = heapq.nlargest(CLOSEST_ROWS, pairs, key=lambda x: x["margin_pct"])
     return [r for bucket in by_book.values() for _, r in sorted(bucket, key=lambda x: -x[0])], pairs
@@ -288,16 +335,28 @@ def sheet(srv, sport, now):
     gs = groups(srv, sport, now)
     if gs is None:
         return {"state": "unavailable", "error": "Board not loaded yet", "ev": [], "arbitrage": [], "flagged": [], "excluded": {}}
-    ev, arb, flagged, excluded, newest, n_quotes, near = [], [], [], {}, None, 0, []
+    ev, arb, flagged, excluded, newest, n_quotes, near, ev_model = [], [], [], {}, None, 0, [], []
     excluded_lines, possible = {}, {"ev": False, "arb": False}
     here = {}
     lag = {"two_family_lines": 0, "both_under_limit": 0, "same_rules_lines": 0, "same_rules_under_limit": 0, "limit_s": mt.ARB_MAX_AGE_S}
+    pair_ages, priced_by = [], {}
 
     def ex(why, n=1):
         excluded[why] = excluded.get(why, 0) + n
         here[why] = here.get(why, 0) + n
     for g in gs.values():
         here.clear()
+        start = start_of(g)
+        if start is None or start <= now:
+            # 2026-11-30: a game that has started (or has no start time) is never priced, paired, compared or logged
+            for q in g["quotes"]:
+                n_quotes += 1
+                if q["seen"] is not None and q["seen"] <= now and (newest is None or q["seen"] > newest):
+                    newest = q["seen"]
+            why = STARTED if start is not None else NO_START
+            ex(why, len(g["quotes"]) or 1)
+            excluded_lines[why] = excluded_lines.get(why, 0) + 1
+            continue
         quotes = []
         for quote in g["quotes"]:
             if quote["seen"] is not None and quote["seen"] > now:
@@ -308,6 +367,9 @@ def sheet(srv, sport, now):
         books = {q["book"] for q in quotes if q["kind"] == "sportsbook" and not q.get("exchange") and not q["multiplier"] and (q["over"] or q["under"])}
         two_sided = {q["book"] for q in quotes if q["kind"] == "sportsbook" and not q.get("exchange") and q["over"] and q["under"]}
         sb = [q for q in quotes if q["book"] in books]
+        for q in sb:
+            if book_rules.confirmed(q["book"], sport):
+                priced_by.setdefault(book_rules.family_of(q["book"]), set()).add((q["book"], q["book_label"]))
         fams = {}
         for q in sb:
             fams.setdefault(book_rules.family_of(q["book"]), []).append(q)
@@ -317,12 +379,17 @@ def sheet(srv, sport, now):
             young = sorted(min((now - q["seen"]) if q["seen"] is not None else float("inf") for q in v) for v in fams.values())
             if young[1] <= mt.ARB_MAX_AGE_S:
                 lag["both_under_limit"] += 1
-        same = [(a, b) for i, a in enumerate(sb) for b in sb[i + 1:]
-                if book_rules.family_of(a["book"]) != book_rules.family_of(b["book"]) and book_rules.same_bet(a["book"], b["book"], sport)]
+        usable = [q for q in sb if q["book"] not in NOT_FOR_US]      # the age window counts only books that can be a pair leg
+        same = [(a, b) for i, a in enumerate(usable) for b in usable[i + 1:]
+                if book_rules.family_of(a["book"]) != book_rules.family_of(b["book"])
+                and book_rules.same_bet_at_line(a["book"], b["book"], sport, g["line"])]
         if same:
             possible["arb"] = True                          # two families that settle alike at one line: a pair can exist
             lag["same_rules_lines"] += 1
-            if any(a["seen"] is not None and b["seen"] is not None and now - min(a["seen"], b["seen"]) <= mt.ARB_MAX_AGE_S for a, b in same):
+            ages = [now - min(a["seen"], b["seen"]) for a, b in same if a["seen"] is not None and b["seen"] is not None]
+            if ages:
+                pair_ages.append(min(ages))                 # the freshest compatible pairing of this line: its older price's age
+            if any(x <= mt.ARB_MAX_AGE_S for x in ages):
                 lag["same_rules_under_limit"] += 1
         if any(len({book_rules.family_of(o["book"]) for o in _others(quotes, b, sport, book_rules)}) >= MIN_BOOKS for b in two_sided):
             possible["ev"] = True                           # a priced book plus MIN_BOOKS other families: a fair chance can exist
@@ -351,7 +418,7 @@ def sheet(srv, sport, now):
                 if rel:
                     possible["ev"] = True
                     p, pp, mv = rel
-                    p_source, books, cwidth = f"Grader calibrated chance ({mv})", [], None
+                    p_source, books, cwidth, cfams = f"Grader calibrated chance ({mv})", [], None, None
                     chance_from = "Grader"
                 else:
                     if whole:
@@ -372,13 +439,18 @@ def sheet(srv, sport, now):
                     flags.append("Wide market")
                 if q["multiplier"]:
                     flags.append("Pick'em multiplier: needs 2+ picks")
-                (ev if value > 0 else near).append(dict(_row_base(g, sport), side=side, book=q["book"], book_label=q["book_label"], kind=q["kind"],
+                # 2026-11-30: a row priced with Grader's chance is a model estimate, not a book-supported price: its own list
+                # (ev_model), never in "ev" (what a straight-bet draft is built from) and never in the closest list
+                dest = (ev_model if value > 0 else None) if rel else (ev if value > 0 else near)
+                if dest is None:
+                    continue
+                dest.append(dict(_row_base(g, sport), side=side, book=q["book"], book_label=q["book_label"], kind=q["kind"],
                                odds=round(price, 3), p_cal=round(p, 4), p_push=round(pp, 4), p_source=p_source, ev=round(value, 4),
                                width=own, consensus_width=round(cwidth, 4) if cwidth is not None else None,
                                age_s=round(age, 1), seen_at=wb._iso(q["seen"]), source=q["source"], flags=flags,
                                needs=round(mt.implied(price) * (1 - pp), 4), american=american(price), per_100=round(value * 100, 2),
-                               chance_from=chance_from, families=None if rel else cfams,
-                               independent_books=None if rel else len(cfams), one_book=False))
+                               chance_from=chance_from, families=None if rel else cfams, basis="model" if rel else "market",
+                               line_type=q.get("line_type"), independent_books=None if rel else len(cfams), one_book=False))
         if len(ev) == n_ev and here:                        # one reason per line, so the line counts add up to markets_checked
             why = max(here.items(), key=lambda kv: kv[1])[0]
             excluded_lines[why] = excluded_lines.get(why, 0) + 1
@@ -404,14 +476,21 @@ def sheet(srv, sport, now):
                 f.append("One-sided market")
             return f
 
-        overs = [q for s2, q in legs if s2 == "over" and q["over"]]
-        unders = [q for s2, q in legs if s2 == "under" and q["under"]]
+        overs = [q for s2, q in legs if s2 == "over" and q["over"] and q["book"] not in NOT_FOR_US]
+        unders = [q for s2, q in legs if s2 == "under" and q["under"] and q["book"] not in NOT_FOR_US]
         raw = [(x, y) for x in overs for y in unders if x["book"] != y["book"] and 1 / x["over"] + 1 / y["under"] < 1.0]
-        # the two legs must come from different pricing families and settle the prop the same way; anything else is not a pair
+        # the two legs must come from different pricing families and settle the prop the same way - on a whole-number line
+        # that includes the push (both books refund it: book_rules.same_bet_at_line); anything else is not a pair
         pairs = [(x, y) for x, y in raw if book_rules.family_of(x["book"]) != book_rules.family_of(y["book"])
-                 and book_rules.same_bet(x["book"], y["book"], sport)]
+                 and book_rules.same_bet_at_line(x["book"], y["book"], sport, g["line"])]
         if raw and not pairs:
-            ex(PAIR_ONE_FEED if all(book_rules.family_of(x["book"]) == book_rules.family_of(y["book"]) for x, y in raw) else PAIR_RULES)
+            if all(book_rules.family_of(x["book"]) == book_rules.family_of(y["book"]) for x, y in raw):
+                ex(PAIR_ONE_FEED)
+            elif any(book_rules.family_of(x["book"]) != book_rules.family_of(y["book"]) and book_rules.same_bet(x["book"], y["book"], sport)
+                     for x, y in raw):
+                ex(PAIR_PUSH)
+            else:
+                ex(PAIR_RULES)
         for clean in (True, False):
             cands = [(x, y) for x, y in pairs if not clean or not (leg_flags(x, "over") or leg_flags(y, "under"))]
             if not cands:
@@ -425,16 +504,17 @@ def sheet(srv, sport, now):
             row = dict(_row_base(g, sport), margin_pct=round(r["margin_pct"], 3), total_implied=round(r["total_implied"], 5),
                        families=[book_rules.family_of(x["book"]), book_rules.family_of(y["book"])], independent_books=2, one_book=False,
                        return_per_100=round(r["margin_pct"], 2), oldest_leg_s=None if None in ages else max(ages),
+                       line_type=_pair_line_type([x.get("line_type"), y.get("line_type")]),
                        legs=[{"side": "over", "book": x["book"], "book_label": x["book_label"], "kind": x["kind"], "odds": round(x["over"], 3),
                               "implied": round(r["implied"][0], 5), "stake_share": round(r["stake_share"][0], 5),
                               "stake_per_100": round(r["stake_share"][0] * 100, 2), "american": american(x["over"]),
                               "age_s": None if x["seen"] is None else round(now - x["seen"], 1), "seen_at": wb._iso(x["seen"]), "source": x["source"],
-                              "flags": leg_flags(x, "over")},
+                              "flags": leg_flags(x, "over"), "line_type": x.get("line_type")},
                              {"side": "under", "book": y["book"], "book_label": y["book_label"], "kind": y["kind"], "odds": round(y["under"], 3),
                               "implied": round(r["implied"][1], 5), "stake_share": round(r["stake_share"][1], 5),
                               "stake_per_100": round(r["stake_share"][1] * 100, 2), "american": american(y["under"]),
                               "age_s": None if y["seen"] is None else round(now - y["seen"], 1), "seen_at": wb._iso(y["seen"]), "source": y["source"],
-                              "flags": leg_flags(y, "under")}])
+                              "flags": leg_flags(y, "under"), "line_type": y.get("line_type")}])
             if clean and not fl:
                 arb.append(row)
                 break
@@ -442,19 +522,31 @@ def sheet(srv, sport, now):
                 row["flags"] = sorted(set(fl))
                 flagged.append(row)
     ev.sort(key=lambda x: -x["ev"])
+    ev_model.sort(key=lambda x: -x["ev"])
     arb.sort(key=lambda x: -x["margin_pct"])
     flagged.sort(key=lambda x: -x["margin_pct"])
     # T6: the priced single bets that fall short of their fair chance, closest first (members: sportsbook / prediction rows only,
     # cut in for_member). Same row shape as "ev"; their ev / per_100 are 0 or below and are never counted as worth acting on.
     closest = heapq.nlargest(CLOSEST_ROWS, (x for x in near if x["kind"] in ("sportsbook", "prediction")), key=lambda x: (x["ev"], -x["age_s"]))
     comparisons, closest_pairs = _comparisons(gs, sport, now)
+    pair_ages.sort()
+    # member-safe (2026-11-30): how the both-sides age rule meets the prices as they arrive, in plain counts and seconds, so the
+    # page can say why no pair qualifies (the freshest compatible pairing and the typical one) instead of a bare "none"
+    window = {"lines": lag["same_rules_lines"], "met": lag["same_rules_under_limit"], "limit_s": mt.ARB_MAX_AGE_S,
+              "freshest_s": round(pair_ages[0]) if pair_ages else None,
+              "median_s": round(pair_ages[len(pair_ages) // 2]) if pair_ages else None}
     return {"comparisons": comparisons, "closest_pairs": closest_pairs, "state": "ready" if n_quotes else "empty", "as_of": wb._iso(now), "newest_quote_at": wb._iso(newest),
-            "quotes_checked": n_quotes, "markets_checked": len(gs), "ev": ev[:MAX_ROWS], "closest": closest, "arbitrage": arb[:MAX_ROWS],
-            "flagged": flagged[:MAX_ROWS], "excluded": excluded, "excluded_lines": excluded_lines, "sections_possible": possible,
-            "lag": lag}
+            "quotes_checked": n_quotes, "markets_checked": len(gs), "ev": ev[:MAX_ROWS], "ev_model": ev_model[:MAX_ROWS], "closest": closest,
+            "arbitrage": arb[:MAX_ROWS], "flagged": flagged[:MAX_ROWS], "excluded": excluded, "excluded_lines": excluded_lines,
+            "sections_possible": possible, "lag": lag, "arb_window": window,
+            "priced_by": [{"family": f, "books": [{"id": b, "label": l} for b, l in sorted(v)]} for f, v in sorted(priced_by.items())],
+            "min_books": MIN_BOOKS}
 
 
 NOT_CONFIRMED = "Book's settlement rules not confirmed: not priced"
+STARTED = "Game started or locked: not priced"
+NO_START = "Start time unavailable: not priced"
+PAIR_PUSH = "Whole-number line: a book's push rule is not confirmed: not a pair"
 NO_CONSENSUS = "No calibrated chance and fewer than two other independent books with the same rules at this line"
 PAIR_RULES = "Both sides under 100% but the two books settle a sit-out differently, or a rule is not confirmed: not a pair"
 PAIR_ONE_FEED = "Both sides under 100% but both prices come from one feed: not a pair"
@@ -484,7 +576,7 @@ def build(srv, now=None):
 def _books(docs, flagged=False):
     """Books that have a row in these sport docs (EV and both-sides rows; flagged pairs only for the owner's view)."""
     docs = list(docs)
-    out = {(r["book"], r["book_label"]) for d in docs for r in d.get("ev", [])}
+    out = {(r["book"], r["book_label"]) for d in docs for r in d.get("ev", []) + d.get("ev_model", [])}
     out |= {(r["book"], r["book_label"]) for d in docs for r in d.get("comparisons", [])}
     out |= {(l["book"], l["book_label"]) for d in docs for r in d.get("arbitrage", []) + (d.get("flagged", []) if flagged else []) for l in r["legs"]}
     return [{"id": b, "label": l} for b, l in sorted(out)]
@@ -497,12 +589,13 @@ def _log(doc):
         import workspace_ev_log
         price, arb, summ = [], [], {}
         for sport, d in (doc.get("sports") or {}).items():
-            for r in d.get("ev") or ():
+            for r in list(d.get("ev") or ()) + list(d.get("ev_model") or ()):
                 price.append({"id": f"{r.get('leg_id')}|{r['book']}|{r['side']}", "leg": r.get("leg_id"), "sport": sport, "app": r["book"],
                               "player": r.get("player"), "stat": r.get("stat_label"), "period": r.get("period_label"), "start_utc": r.get("start_utc"),
                               "line": r["line"], "side": r["side"], "odds": r["odds"], "needed": r.get("needs"), "fair": r.get("p_cal"),
                               "ev_pct": r.get("per_100"), "chance_from": r.get("chance_from"), "families": r.get("families"),
-                              "kind": r.get("kind"), "age_s": r.get("age_s"), "flags": r.get("flags")})
+                              "kind": r.get("kind"), "age_s": r.get("age_s"), "flags": r.get("flags"), "basis": r.get("basis"),
+                              "line_type": r.get("line_type")})
             for clean, key in ((True, "arbitrage"), (False, "flagged")):
                 for r in d.get(key) or ():
                     arb.append({"id": f"{r.get('leg_id')}|{'+'.join(l['book'] for l in r['legs'])}", "leg": r.get("leg_id"), "sport": sport,
@@ -530,6 +623,10 @@ def shared(srv):
 MEMBER_HIDDEN = ("flagged", "excluded", "excluded_lines", "lag")
 
 
+def _member_book(book):
+    return book not in NOT_FOR_US
+
+
 def for_member(body, allowed, owner=False):
     """The shared build cut to the sports this member sees (a dict), with the book list cut to those sports.
     A member who is not the owner gets sportsbook and prediction-market price rows (a pick'em multiplier is not a single bet), clean
@@ -539,13 +636,45 @@ def for_member(body, allowed, owner=False):
     doc["owner"] = bool(owner)
     if not owner:
         for d in doc["sports"].values():
-            d["ev"] = [r for r in d.get("ev", []) if r.get("kind") in ("sportsbook", "prediction")]
-            d["closest"] = [r for r in d.get("closest", []) if r.get("kind") in ("sportsbook", "prediction")]
-            for r in d["ev"] + d["closest"]:
+            bet = lambda r: r.get("kind") in ("sportsbook", "prediction") and _member_book(r.get("book"))
+            d["ev"] = [r for r in d.get("ev", []) if bet(r)]
+            d["ev_model"] = [r for r in d.get("ev_model", []) if bet(r)]
+            d["closest"] = [r for r in d.get("closest", []) if bet(r)]
+            for r in d["ev"] + d["closest"] + d["ev_model"]:
                 r.pop("p_source", None)
-            d["arbitrage"] = [r for r in d.get("arbitrage", []) if all(l.get("kind") == "sportsbook" and not l.get("flags") for l in r.get("legs", []))]
+            d["arbitrage"] = [r for r in d.get("arbitrage", []) if all(l.get("kind") == "sportsbook" and not l.get("flags")
+                                                                       and _member_book(l.get("book")) for l in r.get("legs", []))]
+            d["closest_pairs"] = [r for r in d.get("closest_pairs", []) if all(_member_book(l.get("book")) for l in r.get("legs", []))]
+            # 2026-11-30 (no unsure labels): a book whose settlement rules were not read is never listed to a member, nor one a
+            # US member cannot use; the owner keeps both, labelled
+            d["comparisons"] = [r for r in d.get("comparisons", []) if r.get("rules_confirmed") and _member_book(r.get("book"))]
+            for x in d.get("priced_by") or ():
+                x["books"] = [b for b in x.get("books") or () if _member_book(b.get("id"))]
             for k in MEMBER_HIDDEN:
                 d.pop(k, None)
         doc["method"] = {k: v for k, v in (doc.get("method") or {}).items() if k not in ("ev", "p_cal", "arbitrage")}
     doc["books"] = _books(doc["sports"].values(), flagged=owner)
     return doc
+
+
+_CUT = {}                       # (sports seen, owner) -> (the shared body it was cut from, the member body bytes)
+_CUT_LOCK = threading.Lock()
+
+
+def member_bytes(body, allowed, owner=False):
+    """for_member as response bytes, made ONCE per shared build and member sport set (S1, 2026-11-30): 700 members reading the
+    same build share one parse and one dump per sport set instead of one each. The answer is tied to the body object it was cut
+    from (srv.shared hands every caller the same object until the next build), so a new build is never served an old cut."""
+    key = (tuple(sorted(s for s, v in (allowed or {}).items() if v)), bool(owner))
+    hit = _CUT.get(key)
+    if hit is not None and hit[0] is body:
+        return hit[1]
+    with _CUT_LOCK:
+        hit = _CUT.get(key)
+        if hit is not None and hit[0] is body:
+            return hit[1]
+        out = json.dumps(for_member(body, allowed, owner), default=str, separators=(",", ":")).encode()
+        if len(_CUT) >= 64:
+            _CUT.clear()
+        _CUT[key] = (body, out)
+        return out

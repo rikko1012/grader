@@ -285,9 +285,16 @@
     var t = tabs.querySelector('[data-v3-nav="record"]');
     return key === 'board' || key === 'studio' || key === 'picks' || (key === 'record' && !!t && !t.hidden);
   }
-  function closeMore() {
+  /* journey 2026-11-30 (a11y): the sheet is a modal dialog. It remembers the button that opened it and gives focus back to it when it
+     closes in place (Escape, the scrim); Tab and Shift+Tab stay inside it; one Escape closes the sheet only (not a player card or
+     pop-over under it); the phone's More tab opens on Space as well as Enter. */
+  var moreFrom = null;
+  function closeMore(restore) {
+    var was = !!sheet && !sheet.hidden;
     if (sheet) { sheet.hidden = true; scrim.hidden = true; }
     document.querySelectorAll('.sc-v3-bar [data-v3="more"], .sc-v3-tabs [data-v3="more"]').forEach(function (b) { b.setAttribute('aria-expanded', 'false'); });
+    var from = moreFrom; moreFrom = null;
+    if (was && restore === true && from && from.isConnected && from.getClientRects().length) from.focus({preventScroll: true});
   }
   function paintMore() {
     var items = hubItems(), groups;
@@ -365,9 +372,9 @@
     if (!sheet) {
       scrim = document.createElement('div'); scrim.className = 'sc-scrim sc-v3-scrim'; scrim.hidden = true;
       sheet = document.createElement('div'); sheet.className = 'sc-sheet sc-more sc-v3-more sc-app'; sheet.hidden = true;
-      sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-label', 'More');
+      sheet.id = 'sc-v3-more'; sheet.setAttribute('role', 'dialog'); sheet.setAttribute('aria-modal', 'true'); sheet.setAttribute('aria-label', 'More');
       document.body.appendChild(scrim); document.body.appendChild(sheet); keepLive(scrim); keepLive(sheet);
-      scrim.addEventListener('click', closeMore);
+      scrim.addEventListener('click', function () { closeMore(true); });
       sheet.addEventListener('click', function (e) {
         var b = e.target.closest('[data-v3-more]');
         if (b) {
@@ -380,12 +387,24 @@
       });
     }
     var open = sheet.hidden;
-    if (open) paintMore();
-    sheet.hidden = !open; scrim.hidden = !open;
-    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open) { var a = sheet.querySelector('.sc-more__a'); if (a) a.focus(); }
+    if (!open) { closeMore(true); return; }
+    paintMore();
+    moreFrom = btn;
+    sheet.hidden = false; scrim.hidden = false;
+    btn.setAttribute('aria-expanded', 'true');
+    var a = sheet.querySelector('.sc-more__a'); if (a) a.focus();
   }
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && sheet && !sheet.hidden) closeMore(); });
+  /* window, capture phase: registered when the shell loads, before the hub mounts its own window listener, so the sheet sees Escape
+     and Tab first and stops them there while it is open */
+  window.addEventListener('keydown', function (e) {
+    if (!sheet || sheet.hidden) return;
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeMore(true); return; }
+    if (e.key !== 'Tab') return;
+    var f = [].slice.call(sheet.querySelectorAll('a[href],button:not([disabled])')).filter(function (x) { return x.getClientRects().length; });
+    if (!f.length) return;
+    var a = document.activeElement, first = f[0], last = f[f.length - 1];
+    if (!sheet.contains(a) || (e.shiftKey ? a === first : a === last)) { e.preventDefault(); e.stopImmediatePropagation(); (e.shiftKey ? last : first).focus(); }
+  }, true);
 
   function go(key, e) {
     if (key === 'edge') {                                     /* the phone Edge tab: the last edge tool used, EV first */
@@ -414,6 +433,11 @@
   }
   bar.addEventListener('click', onClick);
   tabs.addEventListener('click', onClick);
+  tabs.addEventListener('keydown', function (e) {               /* the phone More tab is a link styled as a button: Space opens it too */
+    var a = e.target.closest && e.target.closest('[data-v3="more"]');
+    if (a && (e.key === ' ' || e.key === 'Spacebar')) { e.preventDefault(); openMore(a); }
+  });
+  document.querySelectorAll('.sc-v3-bar [data-v3="more"], .sc-v3-tabs [data-v3="more"]').forEach(function (b) { b.setAttribute('aria-controls', 'sc-v3-more'); b.setAttribute('aria-haspopup', 'dialog'); });
 
   /* current section + counts mirror the hub's own (its sidebar's aria-current, slip count, alert counts) */
   function currentKey() {

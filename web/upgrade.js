@@ -72,6 +72,7 @@
     if (Number.isFinite(t)) SKEW = t - Date.now();
   }
   async function apiOnce(path, body, keepalive) {
+    if (SESSION.ended) throw sessionError();
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
     try {
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
@@ -80,7 +81,7 @@
       noteServerTime(r);
       let doc = null;
       try { doc = await r.json(); } catch (e) { doc = null; }
-      if (!r.ok) throw new ApiError(r.status, doc);
+      if (!r.ok) throw await failed(r.status, doc);
       return doc;
     } finally { clearTimeout(t); }
   }
@@ -92,6 +93,68 @@
         await new Promise((r) => setTimeout(r, 2000 + Math.random() * 1500));
       }
     }
+  }
+
+  /* journey 2026-11-30: a sign-in that ends while the page is open (the 7-day session, a membership that ended) made the member API
+     answer 401 / 403 / 404, which the page read as "no current lines" or "no longer on the board". After such an answer the page asks
+     /auth/me once (single-flight, at most once a minute, never on a timer). When it says this browser is no longer a member, every
+     later API call stops here (no request, so no polling goes on) and one banner says what happened, with a Whop sign-in link that
+     returns to this exact page (/auth/login?next=, checked by the server). The slip stays saved (account copy + this browser). */
+  const SESSION = { ended: null, busy: null, at: 0 };
+  const sessionError = () => {                                            /* a sentence, never "api 401", wherever a caller prints e.message */
+    const text = SESSION.ended && SESSION.ended.signedIn ? "Your Whop membership no longer includes Grader. The notice at the top has the way back."
+      : "Your sign-in has ended. The notice at the top has the way back.";
+    /* ar-r2 glue: the EV / Arbitrage callers (upgrade-ev.js, the hub's price-check dialog) print e.doc.error before e.message, so the
+       doc carries the same sentence; the machine code stays in doc.code */
+    const e = new ApiError(401, { error: text, code: "session_ended" });
+    e.message = text;
+    return e;
+  };
+  function sessionCheck() {
+    if (SESSION.ended) return Promise.resolve(SESSION.ended);
+    if (TOKEN || SESSION.busy) return SESSION.busy || Promise.resolve(null);       /* the owner's token link is not a Whop session */
+    if (Date.now() - SESSION.at < 60000) return Promise.resolve(null);
+    SESSION.at = Date.now();
+    SESSION.busy = (async () => {
+      /* review 2026-11-30 (JP-1): its own 8 s limit, so a slow /auth/me never holds the caller's error (or the callers waiting on it) */
+      const ac = new AbortController(), stop = setTimeout(() => ac.abort(), 8000);
+      try {
+        const r = await fetch("/auth/me", { credentials: "same-origin", cache: "no-store", signal: ac.signal });
+        const me = r.ok ? await r.json() : null;
+        if (isObj(me) && me.required && !me.member) {
+          SESSION.ended = { signedIn: !!me.signed_in, upgrade: isStr(me.upgrade) && /^https:\/\/whop\.com\//.test(me.upgrade) ? me.upgrade : "" };
+          sessionBanner();
+        }
+      } catch (e) { /* offline, busy or past 8 s: nothing is decided, the next failure asks again */ }
+      finally { clearTimeout(stop); }
+      SESSION.busy = null;
+      return SESSION.ended;
+    })();
+    return SESSION.busy;
+  }
+  async function failed(status, doc) {                                  /* the error a failed member-API answer throws */
+    if ((status === 401 || status === 403 || status === 404) && await sessionCheck()) return sessionError();
+    return new ApiError(status, doc);
+  }
+  function signInHref() {
+    const here = location.pathname + location.search + location.hash;
+    return "/auth/login" + (here !== "/" ? "?next=" + encodeURIComponent(here) : "");
+  }
+  function sessionBanner() {
+    const s = SESSION.ended;
+    if (!s || $("u-session")) return;
+    const box = document.createElement("div");
+    box.id = "u-session"; box.className = "u-session"; box.setAttribute("role", "alert");
+    const go = esc(signInHref());
+    box.innerHTML = s.signedIn
+      ? `<p><b>Your Whop membership no longer includes Grader.</b> Renew it on Whop, then press Check again to come back to this page. Your slip is kept on this browser.</p>` +
+        `<div class="u-session-act">${s.upgrade ? `<a class="u-session-go" href="${esc(s.upgrade)}">Renew on Whop</a>` : ""}<a href="${go}">Check again</a></div>`
+      : `<p><b>Your sign-in has ended.</b> Sign in with Whop to come back to this page. Your slip is kept on this browser.</p>` +
+        `<div class="u-session-act"><a class="u-session-go" href="${go}">Sign in with Whop</a></div>`;
+    if (!document.documentElement.dataset.uiV3) box.style.cssText = "position:fixed;z-index:1000;left:12px;right:12px;top:12px;max-width:560px;margin:0 auto;padding:14px 16px;border-radius:12px;background:#141925;color:#f4f6fb;box-shadow:0 8px 30px rgba(0,0,0,.4)";
+    const hubEl = $("u-hub");
+    (hubEl && !hubEl.hidden ? hubEl : document.body).appendChild(box);   /* inside the open hub: the hub keeps its own children live */
+    try { document.dispatchEvent(new CustomEvent("scout:session-ended", { detail: { signedIn: s.signedIn } })); } catch (e) { /* old browser */ }
   }
 
   /* ---- time ---- */
@@ -118,13 +181,14 @@
      Its own path, so a 304 is never an error and the browser cache never adds a second copy. A busy server is retried as api() does. */
   async function boardRead(path, etag) {
     for (let i = 0; ; i++) {
+      if (SESSION.ended) throw sessionError();                        /* signed out mid-visit: the board poll stops asking */
       const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000), headers = Object.assign(TOKEN ? { "X-Admin-Token": TOKEN } : {}, etag ? { "If-None-Match": etag } : {});
       try {
         const r = await fetch(API + path, { signal: ctl.signal, credentials: "same-origin", headers, cache: "no-store" });
         if (r.status === 304 && etag) return { same: true };
         let doc = null;
         try { doc = await r.json(); } catch (e) { doc = null; }
-        if (!r.ok) throw new ApiError(r.status, doc);
+        if (!r.ok) throw await failed(r.status, doc);
         return { doc, etag: r.headers.get("ETag") };
       } catch (e) {
         if (i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
@@ -379,7 +443,9 @@
     T.legs.push(leg);
     slipChanged();
     const notes = legNotes(leg);
-    say(`Added ${rec.player.name} ${cap(side)} ${rec.offer.line} to your slip.${notes.length ? " " + notes[0] : ""}`);
+    /* journey 2026-11-30: the add carries its own Undo (8 s, the T10 toast) that removes exactly this pick. The v3 board's Undo pressed
+       the row's Add again, which only revealed the slip, and after a card add it could act on another row. v3 only: the page that offers it. */
+    say(`Added ${rec.player.name} ${cap(side)} ${rec.offer.line} to your slip.${notes.length ? " " + notes[0] : ""}`, document.documentElement.dataset.uiV3 ? () => removeLeg(id) : undefined);
     return true;
   }
   /* sq-1 (slip_quality.py): the server ranks legs by their settled band record and builds each slip for the best all-hit chance,
@@ -405,6 +471,7 @@
       const q = new URLSearchParams({ platform, type: entryType, slips: String(count), picks: String(size), sports: opts.sports.join(","), mix, games,
         repeats: opts.noRepeatProps ? "none" : "allow", lines: opts.lines || "no_goblins", research: opts.research ? "1" : "0", side: opts.side || "any", awp_hs: opts.awpHs === "allow" ? "allow" : "out" });
       if (exclude.size) q.set("exclude", [...exclude].slice(0, 60).join(","));
+      if (Array.isArray(opts.stats) && opts.stats.length) q.set("stats", opts.stats.slice(0, 60).join(","));   /* member market filter */
       let doc;
       try { if (opts.source === 'ev') {
         for (const [k,v] of new URLSearchParams(opts.evQuery || '')) q.set(k,v);
@@ -443,7 +510,9 @@
         legs.forEach((l, i) => { if (typeof s.legs[i].start === "string" && Number.isFinite(Date.parse(s.legs[i].start))) l.start_utc = s.legs[i].start; });
         picked.push({ id: idem(), legs: legs.map((l, i) => Object.assign(l, { gen: meta[i] })), checked_at: (c && c.checked_at) || new Date().toISOString(), entry_type: entryType, platform,
           why: s.why, all_hit: s.all_hit == null ? null : s.all_hit, payout: s.payout ? { multiple: s.payout.multiple, entry_type: s.payout.entry_type } : null,
-          ev: s.ev || null, same_match: !!s.same_match });
+          ev: s.ev || null, same_match: !!s.same_match,
+          /* ar-r2 glue (2026-11-30): the server's per-slip price expiry (ev-slips only; null on plain generate) reaches upgrade-ev.js */
+          expires_at: s.expires_at || null });
       }
       if (!failed || note === "The server could not finish checking more combinations.") break;
       await Promise.allSettled(opts.sports.map((sp) => loadBoard(sp, true)));
@@ -456,7 +525,7 @@
     return { version: 1, generator: last ? last.version : null, created_at: new Date().toISOString(), built_at: (last && typeof last.built_at === "string") ? last.built_at : null,
       snapshots: P && isObj(P.snapshots) ? P.snapshots : null, options: opts, slips: picked, note: short,
       pool: P ? { legs: P.legs, matches: P.matches, markets: P.markets || [], ...(isObj(P.excluded) ? { excluded: P.excluded } : {}), ...(Array.isArray(P.unavailable) ? { unavailable: P.unavailable } : {}),
-        ...(Array.isArray(P.stages) ? { stages: P.stages } : {}) } : null };
+        ...(Array.isArray(P.stages) ? { stages: P.stages } : {}), ...(isObj(P.eligible) ? { eligible: P.eligible } : {}) } : null };
   }
   /* R1 2026-11-30: THE answer shape of checkGenerated / openGenerated / useGenerated (web/upgrade-ev.js and the hub read it). Each returns
      it when the slip passes; on a refusal, or when the check itself fails, each THROWS an Error whose .check is this object (a failed
@@ -528,7 +597,8 @@
         let st = "unknown", from = null, to = null;
         const rowAt = row ? Date.parse(row.event.lock_utc || row.event.start_utc || "") : NaN;      /* the row's start by the SERVER's clock too */
         if ((Number.isFinite(t) && t <= now) || (row && (row.event.status === "started" || (Number.isFinite(rowAt) && rowAt <= now))) || (got && got.state === "started")) st = "started";
-        else if (got && got.state !== "retry") { st = got.state; from = got.from; to = got.to; }
+        else if (got && got.state === "retry") st = "unknown";      /* the server could not check this leg: nothing is claimed either way */
+        else if (got) { st = got.state; from = got.from; to = got.to; }
         else if (row) {
           if (row.offer.line !== l.line) { st = "moved"; from = l.line; to = row.offer.line; }
           else if (row.offer.revision !== l.rev) st = "moved";

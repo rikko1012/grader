@@ -10,6 +10,9 @@ const DEF_F = () => ({q: '', sport: 'all', lo: '', hi: '', quick: '', evOnly: tr
 const S = {doc: null, loading: false, error: null, seq: 0, open: new Set(), showModel: false, restored: false, notice: '',
   p: Object.assign({app: 'prizepicks', entry: '', n: 0}, DEF_P()), f: DEF_F()};
 let C = null, box = null;
+/* review 2026-11-30 (AB-EV-3): price ages and slip expiries are judged on the server's clock (the hub's serverNow, read from the Date
+   header of every API answer), so a phone whose clock is off never hides current prices or keeps passed ones */
+const nowMs = () => (C && typeof C.serverNow === 'function' ? C.serverNow() : Date.now());
 let generatedBatch = null, draftBusy = false, draftMessage = '';
 let generating = false, generateMessage = '', slipCount = 4, noRepeats = true;
 const PAGE_SIZE = 50;
@@ -147,10 +150,29 @@ function sourcesHtml(r) {
   return `<div class="ev-src"><table><thead><tr><th>Book</th><th>Line</th><th>${esc(side(r.side))} chance</th><th>Book cut</th><th>Money on it</th><th>Age</th><th>Counts as</th></tr></thead><tbody>${rows}</tbody></table>`
     + (out ? `<p class="ev-left">Left out (greyed, never priced):</p><ul class="ev-left-list">${out}</ul>` : '') + '</div>';
 }
+const clockOf = t => new Date(t).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
 function generatedHtml() {
   if (!generatedBatch) return '';
   const b=generatedBatch, app=b.options.platform==='prizepicks'?'PrizePicks':'Underdog';
-  return `<section class="ev-generated" aria-label="Generated EV slips"><header><h3>${b.slips.length} generated EV slips</h3><p>${esc(app)} · ${esc(b.options.entryType)} · ${b.options.size} picks each · ${esc(C.when(b.created_at))}</p><p>${esc(b.note||'Each entry was rechecked against current offers.')} Generated slips stay here during this visit. Displayed chances are Grader’s model chances.</p></header><div class="ev-generated-grid">${b.slips.map((s,i)=>`<article class="ev-generated-card"><h4>Slip ${i+1}</h4><ol>${s.legs.map(l=>`<li><strong>${esc(l.player)}</strong><span>${esc(side(l.side))} ${esc(l.line)} ${esc(l.stat_label)}</span><small>${esc(C.SPORTS[l.sport]||l.sport)} · ${esc(l.period_label)} · ${esc(l.event_label)}</small><small>Grader ${pct(l.shown_p)}</small></li>`).join('')}</ol><footer><button data-ev="copy-generated" data-id="${i}"${draftBusy?' disabled':''}>Recheck & copy</button>${C.bookLinks?`<button data-ev="open-generated" data-id="${i}"${draftBusy?' disabled':''}>Open in ${esc(app)}</button>`:''}</footer></article>`).join('')}</div><p role="status">${esc(draftMessage)}</p></section>`;
+  const exp=b.slips.map(s=>slipExpiry(s,S.doc)), now=nowMs(), dead=exp.filter(t=>t!=null&&t<=now).length;
+  const card=(s,i)=>{
+    const t=exp[i], gone=t!=null&&t<=now;
+    const state=gone?`<p class="ev-gen-state is-expired" role="status"><b>Prices too old</b> The book prices behind this slip passed their age limit at ${esc(clockOf(t))}. Generate again for current prices.</p>`
+      :t!=null?`<p class="ev-gen-state">Book prices current until ${esc(clockOf(t))}. Copy and Open recheck them first.</p>`
+      :`<p class="ev-gen-state">Copy and Open recheck the book prices first.</p>`;
+    const off=draftBusy||gone?' disabled':'';
+    return `<article class="ev-generated-card${gone?' is-expired':''}"><h4>Slip ${i+1}</h4>${state}<ol>${s.legs.map(l=>`<li><strong>${esc(l.player)}</strong><span>${esc(side(l.side))} ${esc(l.line)} ${esc(l.stat_label)}</span><small>${esc(C.SPORTS[l.sport]||l.sport)} · ${esc(l.period_label)} · ${esc(l.event_label)}</small><small>Grader ${pct(l.shown_p)} at generation</small></li>`).join('')}</ol><footer><button data-ev="copy-generated" data-id="${i}"${off}>Recheck & copy</button>${C.bookLinks?`<button data-ev="open-generated" data-id="${i}"${off}>Open in ${esc(app)}</button>`:''}</footer></article>`;
+  };
+  const fresh=dead?`<p class="ev-gen-state is-expired">${dead===b.slips.length?(b.slips.length===1?'This slip has':'Every slip here has'):dead+' of '+b.slips.length+' slips here have'} book prices past their age limit. <button data-ev="generate"${generating||S.loading||!S.doc?' disabled':''}>Generate a fresh batch</button></p>`:'';
+  return `<section class="ev-generated" aria-label="Generated EV slips"><header><h3>${b.slips.length} generated EV ${b.slips.length===1?'slip':'slips'}</h3><p>${esc(app)} · ${esc(b.options.entryType)} · ${b.options.size} picks each · generated ${esc(C.when(b.created_at))}</p><p>${esc(b.note||'Each entry was rechecked against current offers.')} Generated slips stay here during this visit. Chances shown are Grader’s model chances at generation.</p>${fresh}</header><div class="ev-generated-grid">${b.slips.map(card).join('')}</div><p role="status">${esc(draftMessage)}</p></section>`;
+}
+/* one client timer (never a request): redraw when the next generated slip's prices pass their limit */
+let expiryTimer = 0;
+function armExpiry() {
+  clearTimeout(expiryTimer); expiryTimer = 0;
+  if (!generatedBatch) return;
+  const now = nowMs(), next = generatedBatch.slips.map(s => slipExpiry(s, S.doc)).filter(t => t != null && t > now);
+  if (next.length) expiryTimer = setTimeout(render, Math.min(...next) - now + 500);
 }
 function rowHtml(r, sports) {
   const id = r.key + '|' + r.side, open = S.open.has(id);
@@ -226,16 +248,56 @@ function render() {
   if (!box) return;
   const fk = focusKey(document.activeElement);
   paintBox();
+  armExpiry();
   if (fk && !box.contains(document.activeElement)) { const el = box.querySelector(fk); if (el && !el.disabled) el.focus({preventScroll: true}); }
 }
 /* review 2026-11-20: the ready slips carry their own build time (ev.as_of) and each slip the time its oldest book price passes the
    price-age rule (expires_at). A copy older than ev.max_age_s, or a slip past expires_at, is never shown - also when the minute
    re-read failed and the page still holds the last answer. */
-const past = t => !!t && Date.parse(t) <= Date.now();
+const past = t => !!t && Date.parse(t) <= nowMs();
+/* 2026-11-30 (C10 / S2): when a priced leg's oldest book price passes its kind's age limit (the limits the server priced it under,
+   options.freshness_s), counted from the board's as_of: as_of + limit - age. Null when the row names no price age. */
+function rowExpiry(r, d) {
+  const lim = (d && d.options && d.options.freshness_s) || {}, at = Date.parse(d && d.as_of);
+  if (!Number.isFinite(at)) return null;
+  const ex = (r.sources || []).filter(s => typeof s.age_s === 'number' && typeof lim[s.kind] === 'number').map(s => at + (lim[s.kind] - s.age_s) * 1000);
+  return ex.length ? Math.min(...ex) : null;
+}
+const rowLive = (r, d) => { const t = rowExpiry(r, d); return t == null || t > nowMs(); };
+/* a generated EV slip's expiry: the server's expires_at when the slip carries it, else the same rule on this page's own board
+   (each leg's row, by its exact book row and side). Unknown = null: Copy / Open then recheck the book prices first anyway. */
+const legKey = l => [l.sport, l.book, l.row_id].join('|');
+function slipExpiry(slip, d) {
+  const own = Date.parse(slip && slip.expires_at);
+  if (Number.isFinite(own)) return own;
+  if (!d || !Array.isArray(d.rows)) return null;
+  const ex = [];
+  for (const l of slip.legs || []) {
+    const r = d.rows.find(x => x.key === legKey(l) && x.side === l.side);
+    const t = r ? rowExpiry(r, d) : null;
+    if (t == null) return null;
+    ex.push(t);
+  }
+  return ex.length ? Math.min(...ex) : null;
+}
+/* the book-price recheck before a generated EV slip is copied or opened: the current shared board for the same settings (the page's
+   own minute read, so no new build), every leg still a book-priced leg that beats the entry at the same line, with current prices */
+async function recheckPrices(slip, evQuery) {
+  const d = await C.api('pickem-ev?' + (evQuery || query()));
+  for (const l of slip.legs || []) {
+    const r = (d.rows || []).find(x => x.key === legKey(l) && x.side === l.side);
+    const what = `${l.player} ${side(l.side)} ${l.line}`;
+    if (!r || r.basis !== 'market') throw new Error(`${what} no longer has a current book price. Generate again.`);
+    if (r.line !== l.line) throw new Error(`${what}: the line is now ${r.line}. Generate again.`);
+    if (!(typeof r.ev === 'number' && r.ev > 0)) throw new Error(`${what} no longer beats the entry at the books' price. Generate again.`);
+    if (!rowLive(r, d)) throw new Error(`The book prices behind ${what} are older than their limit. Generate again.`);
+  }
+  return d;
+}
 function autoPart() {
   const ev = A.doc && A.doc.ev;
   if (!ev || ev.state !== 'ok') return null;
-  if (ev.as_of && ev.max_age_s && Date.now() - Date.parse(ev.as_of) > ev.max_age_s * 1000) return null;
+  if (ev.as_of && ev.max_age_s && nowMs() - Date.parse(ev.as_of) > ev.max_age_s * 1000) return null;
   return ev;
 }
 function autoSlips(d) {
@@ -255,7 +317,7 @@ function autoSlips(d) {
 function readyLeg(l, sports) {
   return `<li><strong>${esc(l.player)}</strong><span>${esc(side(l.side))} ${esc(l.line)} ${esc(l.stat_label || '')}${l.period_label ? ' · ' + esc(l.period_label) : ''}</span>`
     + `<small>${esc(l.event || '')}${l.start_utc ? ' · ' + esc(C.when(l.start_utc)) : ''}${sports > 1 ? ' · ' + esc(C.SPORTS[l.sport] || l.sport) : ''}</small>`
-    + `<small class="ev-ready-num">Books ${pct(l.p_market)} · <b class="${evClass(l.ev).trim()}">${evText(l.ev)}</b> average return${l.books_label ? ' · ' + esc(l.books_label) : ''}</small></li>`;
+    + `<small class="ev-ready-num">Books ${pct(l.p_market)} · <b class="${evClass(l.ev).trim()}">${evText(l.ev)}</b> per pick on this entry${l.books_label ? ' · ' + esc(l.books_label) : ''}</small></li>`;
 }
 function readyHtml(d) {
   if (!C.autoOn) return '';
@@ -264,7 +326,7 @@ function readyHtml(d) {
   let body;
   if (!A.doc) body = `<p class="ev-state" role="status">${A.error ? 'Ready slips could not be read. Grader tries again in a minute.' : 'Building ready slips from current prices…'}</p>`;
   else if (!list) body = `<p class="ev-state" role="status">Ready slips could not be built just now. Grader tries again in a minute.</p>`;
-  else if (!list.length) body = `<p class="ev-state" role="status">No ${esc(app)} slip can be built right now from legs that beat each entry${S.f.sport !== 'all' ? ' in ' + esc(C.SPORTS[S.f.sport] || S.f.sport) : ''}. Checked ${ev.priced_legs || 0} priced legs${ev.books && ev.books.length ? ' at ' + esc(ev.books.join(', ')) : ''}${at ? ' · ' + esc(at) : ''}. New slips appear here as prices change.</p>`;
+  else if (!list.length) body = readyEmpty(ev, d, app, at);
   else body = `<div class="ev-ready-grid">${list.map(({e, s, id, nth}) => {
     const m = A.msg[sigOf(s)] || '', busy = !!A.busy;
     return `<article class="ev-ready-card" data-auto="${esc(id)}"><div class="ev-ready-top"><h4>${esc(e.entry_label)} ${e.n}-pick${nth ? ' · option ' + (nth + 1) : ''}</h4>`
@@ -275,6 +337,25 @@ function readyHtml(d) {
   }).join('')}</div>`;
   return `<section class="ev-ready" aria-label="Ready slips"><div class="ev-ready-head"><h3>Ready slips <small>${esc(app)} · best first${at ? ' · built ' + esc(at) : ''}</small></h3>`
     + `<p>Built for you from legs that beat each entry on at least two independent books at the app's exact line. Each slip is rechecked when you add, copy or open it. The chance beside each leg is the books' chance; Grader's own chance stays on the board.</p></div>${body}</section>`;
+}
+/* C11 / C12 (2026-11-30): an empty ready-slip list says which of three things happened: (1) the scan could not build (above),
+   (2) no leg beats any entry, (3) legs beat an entry but from too few games, with how many more eligible legs that entry needs.
+   The priced-leg count is the selected app's own (priced_legs_by_app), never another app's; an older answer without it shows none. */
+function readyEmpty(ev, d, app, at) {
+  const mine = (ev.entries || []).filter(e => e.app === d.app), byApp = ev.priced_legs_by_app || null;
+  const priced = byApp && typeof byApp[d.app] === 'number' ? byApp[d.app] : null;
+  const where = S.f.sport !== 'all' ? ' in ' + esc(C.SPORTS[S.f.sport] || S.f.sport) : '';
+  const checked = `${priced != null ? `Checked ${priced.toLocaleString()} priced ${esc(app)} legs` : 'Checked the priced legs'}${ev.books && ev.books.length ? ' at ' + esc(ev.books.join(', ')) : ''}${at ? ' · ' + esc(at) : ''}.`;
+  const short = mine.filter(e => typeof e.needed === 'number' && e.needed > 0 && e.positive_legs > 0).sort((a, b) => a.needed - b.needed || b.n - a.n);
+  if (S.f.sport === 'all' && short.length) {
+    const e = short[0], games = typeof e.games === 'number' ? e.games : null;
+    return `<div class="ev-state ev-short" role="status"><b>Not enough eligible legs for these entries</b>`
+      + `<p>Closest: ${esc(e.entry_label)} ${e.n}-pick. ${e.positive_legs} ${e.positive_legs === 1 ? 'leg beats' : 'legs beat'} it${games != null ? ` from ${games} ${games === 1 ? 'game' : 'games'}` : ''}; ${e.needed} more eligible ${e.needed === 1 ? 'leg' : 'legs'} needed, each from a different game.</p>`
+      + `<p>${checked} New slips appear here as prices change.</p></div>`;
+  }
+  if (mine.length && mine.every(e => e.positive_legs === 0))
+    return `<p class="ev-state" role="status"><b>No ${esc(app)} leg beats an entry right now.</b> ${checked} New slips appear here as prices change.</p>`;
+  return `<p class="ev-state" role="status">No ${esc(app)} slip can be built right now from legs that beat each entry${where}. ${checked} New slips appear here as prices change.</p>`;
 }
 function autoFind(id) {
   const [ei, si] = String(id).split(':').map(Number), ev = autoPart(), e = ev && ev.entries[ei];
@@ -297,13 +378,27 @@ async function autoAct(a, id) {
   } catch (e) { A.msg[k] = (e && (e.doc && e.doc.error || e.message)) || 'A line changed. A new slip is built within a minute.'; fetchAuto(); }
   finally { A.busy = ''; render(); }
 }
+/* "not enough eligible legs for this entry" (2026-11-30): book-priced legs that beat this entry, counted once per game (an entry
+   takes one leg per game), against the entry size; '' when the count is enough or the board is not loaded */
+function eligibleGames(d, sports) {
+  if (!d || !Array.isArray(d.rows)) return null;
+  const g = new Set(d.rows.filter(r => r.basis === 'market' && typeof r.ev === 'number' && r.ev > 0 && rowLive(r, d) && (!sports || sports.includes(r.sport)))
+    .map(r => r.sport + '|' + r.event));
+  return g.size;
+}
+function shortNote(d, sports) {
+  const g = eligibleGames(d, sports);
+  if (g == null || !d.n || g >= d.n) return '';
+  return `${g} ${g === 1 ? 'game has' : 'games have'} a leg that beats this ${d.n}-pick entry; ${d.n - g} more eligible ${d.n - g === 1 ? 'leg' : 'legs'} needed, each from a different game.`;
+}
 function generatorHtml() {
   return `<section class="ev-bar" aria-label="Generate EV slips"><label>Slips<select id="ev-slip-count">${[1,2,4,8,12].map(n=>`<option value="${n}"${n===slipCount?' selected':''}>${n} slips</option>`).join('')}</select></label><label><input type="checkbox" id="ev-no-repeats"${noRepeats?' checked':''}> No repeat props</label><button data-ev="generate"${generating||S.loading||S.error||!S.doc?' disabled':''}>${generating?'Checking slips…':'Generate EV slips'}</button><p>Uses this app, entry size, sport and book settings. Only positive-EV standard lines that meet the entry rules; different players and games in each slip.</p><p role="status">${esc(generateMessage)}</p></section>`;
 }
 function paintBox() {
   const d = S.doc;
   if (!d) { box.innerHTML = head() + generatorHtml() + `<p class="ev-state" role="status">${S.error ? esc(S.error) + ' Use Refresh to try again.' : 'Checking current prices…'}</p>`; return; }
-  const sports = (d.sports || []).length, rows = d.rows.filter(r => keep(r) && (!S.f.evOnly || (typeof r.ev === 'number' && r.ev > 0)));
+  const live = d.rows.filter(r => rowLive(r, d)), aged = d.rows.length - live.length;   /* S2: never a row whose prices passed their limit */
+  const sports = (d.sports || []).length, rows = live.filter(r => keep(r) && (!S.f.evOnly || (typeof r.ev === 'number' && r.ev > 0)));
   const model = d.model_only.filter(keep), entries = d.options.entries.filter(e => e.app === d.app);
   const nextKey = JSON.stringify([S.f, d.app, d.entry, d.n]);   /* not as_of: the minute re-read keeps the page a member is on */
   if (nextKey !== pageKey) { pageKey = nextKey; marketPage = modelPage = 0; }
@@ -323,8 +418,10 @@ function paintBox() {
     + (d.payout && d.payout.text ? `<p class="ev-banner">${esc(d.payout.text)}</p>` : '') + filtersHtml(d) + chipsHtml(d) + banner
     + generatedHtml()
     + `<section aria-label="Market priced legs"><div class="ev-quick"><button data-ev="evonly" aria-pressed="${S.f.evOnly}">Only picks that beat the entry</button>${S.f.evOnly ? '<span>Turn off to explore every priced line.</span>' : '<span>All priced lines, including those below break-even.</span>'}</div><h3>Market priced <small>${rows.length} of ${d.rows_total} legs${S.f.evOnly ? ' · only picks that beat the entry' : ''}</small></h3>`
+    + (aged ? `<p class="ev-banner" role="status">${aged} ${aged === 1 ? 'leg is' : 'legs are'} hidden: ${aged === 1 ? 'its' : 'their'} book prices passed their age limit since the last check. Use Refresh for current prices.</p>` : '')
+    + (rows.length && S.f.evOnly && !clientFiltered() ? (n => n ? `<p class="ev-banner ev-short-note">Not enough eligible legs for this entry: ${esc(n)}</p>` : '')(shortNote(d)) : '')
     + (rows.length ? `<ol class="ev-list"><li class="ev-head" aria-hidden="true"><span>Play</span><span>App leg</span><span>To hit · need ${pct(d.break_even)}</span><span>Average return</span><span>Grader</span><span>Market</span><span></span></li>${rows.slice(marketPage * PAGE_SIZE, (marketPage + 1) * PAGE_SIZE).map(r => rowHtml(r, sports)).join('')}</ol>${pager('market', marketPage, rows.length)}`
-      : `<p class="ev-state">${d.rows_total ? (S.f.evOnly ? 'No leg beats the entry right now with these filters.' : 'No priced leg matches these filters.') : d.params.min_books > 1 ? `No pick'em leg has ${d.params.min_books} independent books on its exact line right now.` : 'No pick\'em leg has a current book price right now.'}${S.f.evOnly && d.rows_total ? ' <button class="ev-link" data-ev="evonly">Show every priced leg</button>' : ''}</p>`)
+      : `<p class="ev-state">${d.rows_total ? (S.f.evOnly ? (clientFiltered() ? 'No leg beats the entry right now with these filters.' : 'No leg beats the entry right now.') : 'No priced leg matches these filters.') : d.params.min_books > 1 ? `No pick'em leg has ${d.params.min_books} independent books on its exact line right now.` : 'No pick\'em leg has a current book price right now.'}${S.f.evOnly && d.rows_total ? ' <button class="ev-link" data-ev="evonly">Show every priced leg</button>' : ''}</p>`)
     + `</section><section aria-label="Model only legs" class="ev-model"><h3>No book price <small>${model.length} legs · no book price to use on this exact line, ranked by Grader's chance</small></h3>`
     + (model.length ? `<button class="ev-link" data-ev="model" aria-expanded="${S.showModel}">${S.showModel ? 'Hide' : 'Show'} legs with no book price</button>${S.showModel ? `<ol class="ev-list ev-list-model"><li class="ev-head" aria-hidden="true"><span>Play</span><span>App leg</span><span>Grader</span><span>Average return on Grader's chance</span><span></span></li>${model.slice(modelPage * PAGE_SIZE, (modelPage + 1) * PAGE_SIZE).map(r => modelRowHtml(r, sports)).join('')}</ol>${pager('model', modelPage, model.length)}` : ''}` : '<p class="ev-state">None right now.</p>')
     + `</section><details class="ev-how"><summary>How this works</summary><p>To hit is the books' chance for this side at the app's exact line, with each book's cut taken out (the least favourable of three ways, so the chance is never flattered). A book counts only when it prices this exact line and settles a player who sits out the way the app does; nothing is moved over from another line. Exchange prices count only when buy and sell are within ${Math.round(d.options.max_spread * 100)}¢. Prices older than ${Math.round(d.options.freshness_s.sportsbook / 60)} minutes (exchanges ${Math.round(d.options.freshness_s.exchange / 60)}) are left out. Books that share one price feed count once, and by default a leg needs two independent books. Lower Fewest independent books to 1 to see legs that rest on a single book; they are marked 1 book.</p>`
@@ -333,11 +430,14 @@ function paintBox() {
 }
 function head() {
   const d = S.doc;
-  return `<div class="h-section-head ev-headline"><div><span class="h-eyebrow">PICK'EM PRICES</span><h2 tabindex="-1">Best prices</h2><p>Pick'em legs whose chance from the books beats what the entry needs.</p></div>`
+  return `<div class="h-section-head ev-headline"><div><span class="h-eyebrow">PICK'EM PRICES</span><h2 tabindex="-1">Best prices</h2><p>Pick'em legs whose chance from the books beats what the entry needs. Pick'em entry EV is per pick on the selected entry${C.mtOn ? '; sportsbook EV (one straight bet, per $100) is listed separately below' : ''}.</p></div>`
     + `<div class="ev-refresh"><button data-ev="refresh"${S.loading ? ' disabled' : ''}>${S.loading ? 'Checking…' : 'Refresh'}</button>${d ? `<small>Checked ${esc(C.when(d.as_of))} · updates every minute</small>` : ''}</div></div>`;
 }
 
-const CSS = '#u-hub .ev-ready{margin:0 0 16px}#u-hub .ev-ready-head p{color:var(--u-muted);font-size:13px;margin:0 0 10px}'
+const CSS = '#u-hub .ev-gen-state{margin:6px 0 4px;font-size:12px;color:var(--u-muted)}#u-hub .ev-gen-state.is-expired{color:var(--u-text)}#u-hub .ev-gen-state b{display:block}'
+  + '#u-hub .ev-gen-state button{min-height:40px;margin-top:6px}#u-hub .ev-generated-card.is-expired{border-style:dashed}#u-hub .ev-generated-card.is-expired ol{opacity:.6}'
+  + '#u-hub .ev-short p{margin:4px 0 0}#u-hub .ev-short b,#u-hub .ev-state>b{color:var(--u-text)}'
+  + '#u-hub .ev-ready{margin:0 0 16px}#u-hub .ev-ready-head p{color:var(--u-muted);font-size:13px;margin:0 0 10px}'
   + '#u-hub .ev-ready-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr));gap:12px}'
   + '#u-hub .ev-ready-card{border:1px solid var(--u-line);border-radius:10px;padding:14px;min-width:0;background:var(--u-panel)}'
   + '#u-hub .ev-ready-card h4{margin:0;font-size:15px}#u-hub .ev-ready-top small{display:block;color:var(--u-muted);font-size:12px}'
@@ -385,8 +485,11 @@ function onClick(e) {
   if (a === 'auto-add' || a === 'auto-copy' || a === 'auto-open') return autoAct(a, id);
   if (a === 'copy-generated' || a === 'open-generated') {
     const slip=generatedBatch?.slips[Number(id)];if(!slip||draftBusy)return;
-    draftBusy=true;draftMessage='Checking current offers…';render();
+    const exp=slipExpiry(slip,S.doc);
+    if(exp!=null&&exp<=nowMs()){draftMessage='The book prices behind this slip are too old. Generate again for current prices.';return render();}
+    draftBusy=true;draftMessage='Checking current book prices and offers…';render();
     Promise.resolve().then(async()=>{
+      await recheckPrices(slip,generatedBatch.options.evQuery);      /* book prices first (C10), then the app's offer and entry */
       await C.checkEV(slip);
       if(a==='open-generated'){await C.openEV(slip);draftMessage='Current offers checked. Review the app before submitting.';}
       else {
@@ -402,7 +505,7 @@ function onClick(e) {
     const sports=S.f.sport==='all'?S.doc.sports:[S.f.sport];
     Promise.resolve(C.generateEV({platform:S.doc.app,entryType:S.doc.entry,size:S.doc.n,count:slipCount,
       sports,noRepeatProps:noRepeats,evQuery:query()})).then(batch=>{generatedBatch=batch;generateMessage=batch.slips.length+' slips generated below.';})
-      .catch(e=>{generateMessage=e.message||'Could not verify current offers. Try again.';})
+      .catch(e=>{generateMessage=e.message||'Could not verify current offers. Try again.';const n=shortNote(S.doc,sports);if(n)generateMessage+=' '+n;})
       .finally(()=>{generating=false;render();});return;
   }
   if (a === 'refresh') return fetchDoc();
@@ -470,10 +573,10 @@ export function paint(el, ctx) {
     load();
   }
   if (!S.doc && !S.loading) fetchDoc(); else render();
-  if (C.autoOn && (!A.doc || Date.now() - Date.parse(A.doc.as_of) > AUTO_MS)) fetchAuto();
-  if (S.doc && !S.loading && Date.now() - Date.parse(S.doc.as_of) > AUTO_MS) fetchDoc();
+  if (C.autoOn && (!A.doc || nowMs() - Date.parse(A.doc.as_of) > AUTO_MS)) fetchAuto();
+  if (S.doc && !S.loading && nowMs() - Date.parse(S.doc.as_of) > AUTO_MS) fetchDoc();
   if (!autoTimer) {
     autoTimer = setInterval(tick, AUTO_MS);
-    document.addEventListener('visibilitychange', () => { if (onScreen() && S.doc && Date.now() - Date.parse(S.doc.as_of) > AUTO_MS) tick(); });
+    document.addEventListener('visibilitychange', () => { if (onScreen() && S.doc && nowMs() - Date.parse(S.doc.as_of) > AUTO_MS) tick(); });
   }
 }

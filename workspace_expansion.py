@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timezone
 
 import card_grade_inputs
+import card_sample
 import expansion_leagues
 import units_all
 import workspace_sports as remote
@@ -296,6 +297,17 @@ def _event_rows(rows, now):
     return out
 
 
+# ar-1130 (scout W9): the member line doc carries only these forecast fields. The published forecast also holds its admin text
+# (grade_reason, stake_reason, grade_policy, letter_basis), identity and distribution: those stay in the store and the logs, never
+# in a member's JSON. Readers: web/v3/player.js modelSample (sample, side, line), web/upgrade-hub.js / upgrade.js / workspace.js
+# (id, model_version, made_at), the hub's grade line (grade). The stored forecast and its id are unchanged.
+MEMBER_FORECAST = ('id', 'made_at', 'model_version', 'sample', 'side', 'line', 'p_side', 'projection', 'range80', 'grade')
+
+
+def member_forecast(f):
+    return {k: f[k] for k in MEMBER_FORECAST if k in f} if isinstance(f, dict) else None
+
+
 def line_doc(srv, sport, book, rid):
     snap = _SNAP.get(sport) or {}
     x = snap.get('index', {}).get((book, rid))
@@ -335,11 +347,10 @@ def line_doc(srv, sport, book, rid):
                         'value':v if k=='surface' else f'Best of {v} sets','group':'Used in forecast'}
                        for k,v in f.get('context_used',{}).items())
     hist = {'series': games, 'tally': r['history']['l10'], 'avg': r['history']['avg'], 'scope': research['scope']}
-    import card_sample
     mt = card_sample.matching(games)                    # ar-1130: the research list is the whole read (newest first, 20 at most)
     if mt:
         hist['matching'] = mt
-    doc = {'record': r, 'forecast': x.get('forecast'), 'history': hist, 'context': {'rows': context}, 'books': books,
+    doc = {'record': r, 'forecast': member_forecast(x.get('forecast')), 'history': hist, 'context': {'rows': context}, 'books': books,
         'market_books': {'same': [], 'other': []}, 'h2h': None,
         'market': {'available': False, 'reason': 'No verified price for this exact player market.'}}
     if x.get('lu'):

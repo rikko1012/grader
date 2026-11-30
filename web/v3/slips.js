@@ -209,6 +209,15 @@
     panels.forEach(function (pn) { build.appendChild(pn); });
     var status = document.getElementById('hub-generation-status');
     if (status) rail.appendChild(status);
+    /* 2026-11-30: a shortage explanation sits at the end of the form column, never in the phone's bottom bar (it would cover the form);
+       on a phone / tablet it is brought into view when it appears */
+    var whyBox = document.getElementById('hub-generation-why');
+    if (whyBox) {
+      build.appendChild(whyBox);
+      new MutationObserver(function () {
+        if (whyBox.firstElementChild && window.matchMedia && window.matchMedia('(max-width: 1023px)').matches && whyBox.scrollIntoView) whyBox.scrollIntoView({block: 'start'});
+      }).observe(whyBox, {childList: true});
+    }
     /* polish2: on the phone the generate result is the bar's own subtitle (one line), not a second panel stacked over the form; the
        hub's status node stays the live region for screen readers */
     var subLine = function () {

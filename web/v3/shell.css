@@ -118,3 +118,28 @@ html[data-ui-v3].sc-v3-has-edge #hub-tools-body>#hub-market-tools[data-mode=all]
    Alerts and Tools (titles at 12px) take the 12px difference, so every page title lines up under the 1T mark */
 @media (min-width:1024px){html[data-ui-v3] #u-hub:not(.h-studio-mode) #hub-center>:is(#hub-picks-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#hub-record-section,#hub-alerts-section,#hub-tools-section){padding-left:12px;padding-right:12px}
   html[data-ui-v3] #u-hub:not(.h-studio-mode) #hub-center:has(>#hub-board-section[hidden])>.h-top{padding-left:12px;padding-right:12px}}
+
+/* ------------------------------------------------------------------ journey 2026-11-30 (owner brief section 7 QoL 5, section 8)
+   1. the session-ended banner (upgrade.js sessionBanner): one notice under the header, inside the hub (its fixed layers start there),
+      with the Whop sign-in link that returns to this page. 2. the player card's Copy link (upgrade-hub.js 'copy-link') and the field
+      shown when the clipboard is blocked. 3. the More sheet's keyboard focus ring. 4. reduced motion for the shared toast. */
+html[data-ui-v3] .u-session{position:fixed;z-index:98;left:var(--sc-gutter,16px);right:var(--sc-gutter,16px);top:8px;max-width:620px;margin:0 auto;
+  display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;padding:14px 16px;border-radius:var(--sc-r-lg);background:var(--sc-s1);color:var(--sc-text);
+  font:400 14px/1.5 var(--sc-font);box-shadow:var(--sc-ring),var(--sc-drop,0 12px 32px rgba(0,0,0,.35))}
+html[data-ui-v3] body>.u-session{top:calc(var(--sc-top-h) + 8px)}
+html[data-ui-v3] .u-session p{flex:1 1 260px;margin:0}
+html[data-ui-v3] #u-session p,html[data-ui-v3] #u-session b{color:var(--sc-text)}     /* the hub's own p colour is the dark theme's muted grey */
+html[data-ui-v3] .u-session b{font-weight:600}
+html[data-ui-v3] .u-session-act{display:flex;flex-wrap:wrap;gap:8px}
+html[data-ui-v3] .u-session-act a{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border-radius:var(--sc-r-md);color:var(--sc-text);
+  font-weight:600;text-decoration:none;box-shadow:var(--sc-ring)}
+html[data-ui-v3] .u-session-act a.u-session-go{background:var(--sc-cta-bg);color:var(--sc-cta-ink);box-shadow:none}
+html[data-ui-v3] .u-session-act a:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px}
+html[data-ui-v3] #u-hub #hub-detail .h-card-head>.h-share{grid-column:3;grid-row:1;justify-self:end;display:grid;place-items:center;width:40px;height:40px;padding:0;
+  border:0;border-radius:var(--sc-r-md);background:transparent;color:var(--sc-muted);box-shadow:var(--sc-ring);cursor:pointer}
+html[data-ui-v3] #u-hub #hub-detail .h-card-head>.h-share:hover{color:var(--sc-text)}
+html[data-ui-v3] #u-hub #hub-detail .h-card-head>.h-share:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px}
+html[data-ui-v3] #u-hub .h-share-field{display:block;box-sizing:border-box;width:calc(100% - 2 * var(--sc-gutter,16px));margin:0 var(--sc-gutter,16px) 10px;min-height:40px;
+  padding:0 12px;border:0;border-radius:var(--sc-r-md);background:var(--sc-s2);color:var(--sc-text);font:13px/1 var(--sc-font);box-shadow:var(--sc-ring)}
+html[data-ui-v3] .sc-v3-more .sc-more__a:focus-visible{outline:2px solid var(--sc-accent);outline-offset:-2px}
+@media (prefers-reduced-motion:reduce){html[data-ui-v3] .u-toast,html[data-ui-v3] .sc-v3-more,html[data-ui-v3] .sc-v3-scrim{transition:none!important;animation:none!important}}

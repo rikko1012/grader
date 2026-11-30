@@ -389,7 +389,7 @@ def test_a_changed_chance_or_an_outage_never_reads_as_a_moved_line(browser, env,
         chip = card.locator('.h-leg-state[data-state=moved]')
         assert chip.count() == 1 and chip.inner_text() == "Grader's read changed: now Over 57.0%."
         assert "→" not in card.inner_text()
-        assert card.locator('li').nth(1).locator('.h-leg-state:not([data-state=unchanged])').count() == 0
+        assert card.locator('li').nth(1).locator('.h-leg-state').count() == 0          # not checked: no chip, not even Unchanged
         assert "Grader's read changed" in p.locator('#hub-batch-message-0').inner_text()
         assert not (state(p).get("slip") or {}).get("legs")
         assert not p.errors, p.errors

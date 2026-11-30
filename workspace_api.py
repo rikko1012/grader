@@ -1521,7 +1521,12 @@ def get_market_tools(h, srv, q, member, scratch, name):
     st, body = workspace_markets.shared(srv)
     if st != 200:
         return h.send(503, {"error": "market_tools_unavailable"})
-    return h.send(200, workspace_markets.for_member(body, access(h, srv, q), owner=bool(scratch) or bool(h._sports_owner())))
+    # S1 (2026-11-30): the member cut is made once per shared build and sport set (workspace_markets.member_bytes), and sent
+    # with its once-made ETag / gzip copy, so 700 members reading one build share one parse instead of one each
+    allowed, owner = access(h, srv, q), bool(scratch) or bool(h._sports_owner())
+    out = workspace_markets.member_bytes(body, allowed, owner=owner)
+    seen = tuple(sorted(k for k, v in allowed.items() if v))
+    return h.send_shared(("ws_market_cut", seen, owner), 200, out, keep=60)
 
 
 def get_pickem_ev(h, srv, q, member, scratch, name):
@@ -2307,7 +2312,7 @@ def untrackable_out():
     return os.environ.get("AUTOBUILD_UNTRACKABLE_OUT", "1") != "0"
 
 
-def _drop_untrackable(legs, why, index):
+def _drop_untrackable(legs, why, index, by_book=None):
     why = dict(why)
     kept = []
     for l in legs:
@@ -2315,25 +2320,44 @@ def _drop_untrackable(legs, why, index):
         code = "no_forecast" if not x.get("fid") else "settle" if l["sport"] in ("nba", "nfl") and not x.get("g") else None
         if code:
             why[code] = why.get(code, 0) + 1
+            if by_book is not None:
+                b = by_book.setdefault(l["book"], {})
+                b[code] = b.get(code, 0) + 1
         else:
             kept.append(l)
     return kept, why
 
 
-def _slip_pool(srv, sport, table, snap_at=None):
+def _slip_pool(srv, sport, table, snap_at=None, stages=None):
     """(every pool leg of one sport, research legs included and flagged; exclusion counts), or None with no snapshot.
-    snap_at: a dict that receives {sport: the snapshot's build time (ISO)} - the identity a generated batch carries (R1 2026-11-30)."""
+    snap_at: a dict that receives {sport: the snapshot's build time (ISO)} - the identity a generated batch carries (R1 2026-11-30).
+    stages: a dict that receives {sport: {"books": {book: {source, invalid, why, untrack}}, "aged": {book: {reason: n}}}}, the
+    per-platform counts Auto-build's eligibility explanation is built from (2026-11-30; counts only, the legs are the same without it)."""
     snap = _sport_snap(srv, sport)
     if snap is None:
         return None
     if snap_at is not None and isinstance(snap.get("at"), (int, float)):
         snap_at[sport] = _iso(snap["at"])
-    got = _slip_pool_of(snap, sport, table)
-    return _aged_out(snap, sport, *got) if sport in AGED_SPORTS and aged_out_on() else got
+    books, aged = {}, {}
+    got = _slip_pool_of(snap, sport, table, books)
+    if sport in AGED_SPORTS and aged_out_on():
+        got = _aged_out(snap, sport, *got, by_book=aged)
+    elif sport in AGED_MORE and pool_age_more_on():
+        got = _aged_out(snap, sport, *got, max_age=AGED_MORE[sport], code="stale", by_book=aged)
+    if sport == "lol" and pool_age_lol_on():
+        got = _stale_quotes(snap, *got, by_book=aged)
+    if stages is not None:
+        stages[sport] = {"books": books, "aged": aged}
+    return got
 
 
 AGED_SPORTS = ("nba", "nfl")
 POOL_MAX_AGE_S = 120                    # workspace_sports.check_leg: a snapshot older than this is "board_failed" for every leg
+# W11 2026-11-30: each other sport's own check_leg age rule, applied the same way and counted 'stale': soccer / tennis 120 s
+# (workspace_expansion.check_leg), CS2 SNAP_MAX_AGE_S (check_leg here). A healthy snapshot is rebuilt every few seconds, so these
+# remove nothing while sources answer (tests/test_autobuild_stages.py: the pool is identical); during an outage they stop the pool
+# offering lines that every recheck refuses. Rollback AUTOBUILD_POOL_AGE_MORE=0 (read per request).
+AGED_MORE = {"soccer": 120, "tennis": 120, "cs2": SNAP_MAX_AGE_S}
 
 
 def aged_out_on():
@@ -2344,38 +2368,123 @@ def aged_out_on():
     return os.environ.get("AUTOBUILD_POOL_AGE", "1") != "0"
 
 
-def _aged_out(snap, sport, legs, why):
-    if not legs or time.time() - (snap.get("at") or 0) <= POOL_MAX_AGE_S:
+def pool_age_more_on():
+    return os.environ.get("AUTOBUILD_POOL_AGE_MORE", "1") != "0"
+
+
+def pool_age_lol_on():
+    """W11 2026-11-30, DEFAULT OFF: LoL's check_leg refuses a quote not re-read within QUOTE_MAX_AGE_S (15 min, 'stale', retry). Unlike
+    the snapshot-age rules this is per quote, and whether a healthy LoL board holds quotes older than that was not measured, so it
+    changes which legs are offered only with AUTOBUILD_POOL_AGE_LOL=1 (owner call)."""
+    return os.environ.get("AUTOBUILD_POOL_AGE_LOL", "0") == "1"
+
+
+def _aged_out(snap, sport, legs, why, max_age=POOL_MAX_AGE_S, code="feed", by_book=None):
+    if not legs or time.time() - (snap.get("at") or 0) <= max_age:
         return legs, why
     why = dict(why)
-    why["feed"] = why.get("feed", 0) + len(legs)
+    why[code] = why.get(code, 0) + len(legs)
+    if by_book is not None:
+        for l in legs:
+            b = by_book.setdefault(l["book"], {})
+            b[code] = b.get(code, 0) + 1
     return [], why
 
 
-def _slip_pool_of(snap, sport, table):
+def _stale_quotes(snap, legs, why, by_book=None):
+    """LoL legs whose quote was not re-read within workspace_lol.QUOTE_MAX_AGE_S (its check_leg rule), counted 'stale'."""
+    import workspace_lol
+    now, index, kept, n = datetime.now(timezone.utc), snap.get("index") or {}, [], 0
+    for l in legs:
+        t = sq._ts((index.get((l["book"], l["row_id"])) or {}).get("checked"))
+        if t is None or not -60 <= (now - t).total_seconds() <= workspace_lol.QUOTE_MAX_AGE_S:
+            n += 1
+            if by_book is not None:
+                b = by_book.setdefault(l["book"], {})
+                b["stale"] = b.get("stale", 0) + 1
+        else:
+            kept.append(l)
+    if not n:
+        return legs, why
+    why = dict(why)
+    why["stale"] = why.get("stale", 0) + n
+    return kept, why
+
+
+def cs2_canon_on():
+    """W12 2026-11-30: a CS2 match that some rows name by its canonical id and others only by a derived slug counted as two matches
+    (and two props) in the pool, so one slip could hold two legs of one match and No repeat props could repeat a prop. The pool now
+    names such a row by the canonical id its slug maps to (from the other rows of the same snapshot). Rollback AUTOBUILD_CS2_CANON=0."""
+    return os.environ.get("AUTOBUILD_CS2_CANON", "1") != "0"
+
+
+def _cs2_canon(index):
+    """{derived slug: canonical id} from the rows that carry both; a slug that names two different ids is left alone."""
+    out, bad = {}, set()
+    for x in list(index.values()):
+        eid, kind = event_id(x)
+        slug = _slug_of(x)
+        if kind != "canonical" or not slug or str(slug) == eid:
+            continue
+        if out.get(str(slug), eid) != eid:
+            bad.add(str(slug))
+        out[str(slug)] = eid
+    for k in bad:
+        out.pop(k, None)
+    return out
+
+
+def _slip_pool_of(snap, sport, table, books_out=None):
+    """The cached pool of one snapshot build. books_out receives the per-platform counts of that same build."""
     body = snap["body"]
     with _SLIP_LOCKS[sport]:
         hit = _SLIP_POOL.get(sport)
         if hit and hit[0] is body and hit[1] is table:
+            if books_out is not None:
+                books_out.update(hit[4])
             return hit[2], hit[3]
-        recs = []
-        for (book, _rid), x in list((snap.get("index") or {}).items()):
+        recs, books = [], {}
+        index = snap.get("index") or {}
+        canon = _cs2_canon(index) if sport == "cs2" and cs2_canon_on() else {}
+        empty = lambda: {"source": 0, "invalid": 0, "why": {}, "untrack": {}}       # noqa: E731
+        for (book, _rid), x in list(index.items()):
             if book not in sq.PLATFORMS:
                 continue
+            b = books.setdefault(book, empty())
+            b["source"] += 1
             try:
-                recs.append(record_of(x) if sport == "cs2" else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"]))
+                rec = record_of(x) if sport == "cs2" else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
+                if canon:
+                    eid, kind = event_id(x)
+                    if kind == "derived" and canon.get(eid):
+                        rec = dict(rec, event=dict(rec["event"], id=canon[eid]))
+                recs.append(rec)
             except (KeyError, TypeError, ValueError):
+                b["invalid"] += 1                   # 2026-11-30: a row that cannot be read is counted, never dropped silently
                 continue
-        legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table)
+        per = {}
+        legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table, by_book=per)
+        bad = sum(b["invalid"] for b in books.values())
+        if bad:
+            why = dict(why, invalid=why.get("invalid", 0) + bad)
+        for bk, c in per.items():
+            books.setdefault(bk, empty())["why"] = c
         if sport in UNTRACKABLE_SPORTS and untrackable_out():
-            legs, why = _drop_untrackable(legs, why, snap.get("index") or {})
-        _SLIP_POOL[sport] = (body, table, legs, why)
+            un = {}
+            legs, why = _drop_untrackable(legs, why, index, un)
+            for bk, c in un.items():
+                books.setdefault(bk, empty())["untrack"] = c
+        _SLIP_POOL[sport] = (body, table, legs, why, books)
+        if books_out is not None:
+            books_out.update(books)
         return legs, why
 
 
 # owner 2026-11-16: "awper hs are costing alot of slips add a filter to disable them when people have cs2 enabled in slip studio".
 # out (default) = no CS2 headshot leg of an AWPer in a generated slip or a suggested swap; allow = the old pool. Grades are untouched.
 AWP_HS_RULES = ("out", "allow")
+STATS_MAX = 60
+_STAT_TOKEN_RE = re.compile(r"^[a-z0-9]{2,8}:[a-z0-9_+\-]{1,40}$")
 AWP_HS_DEFAULT = "out"
 
 
@@ -2422,11 +2531,19 @@ def _gen_opts(q, allowed):
     exclude = tuple(sorted({x for x in (q.get("exclude") or "").split(",") if x}))
     if len(exclude) > EXCLUDE_MAX or any(len(x) > 200 or not _LEG_ID_RE.match(x) for x in exclude):
         return None, "Too many lines to leave out. Generate again."
+    # 2026-11-30 member market filter: "<sport>:<stat>" tokens (none = every market). A member filter, not a ranking change: the
+    # chosen markets' legs rank and combine exactly as before; the rest are left out and counted ('market').
+    stats = tuple(sorted({x for x in (q.get("stats") or "").split(",") if x}))
+    if len(stats) > STATS_MAX or any(not _STAT_TOKEN_RE.match(x) or x.split(":", 1)[0] not in SLIP_SPORTS for x in stats):
+        return None, "Choose supported markets."
+    if stats and not any(x.split(":", 1)[0] in sports for x in stats):
+        return None, "Choose at least one market of a ticked sport."
     # owner 2026-11-12 ("sports should be able to go in slips now"): NBA / NFL letters are released (ct-1b, 2026-11-08), so a ticked
     # NBA or NFL box puts its A-C legs in the pool by default - no separate opt-in. The research param is still read for old pages.
     research = any(s in sq.RESEARCH_SPORTS for s in sports)
     return {"platform": platform, "entry_type": et, "count": count, "size": size, "sports": sports, "mix": mix, "same_match": games == "stacks",
-            "no_repeat": repeats == "none", "lines": lines, "research": research, "exclude": exclude, "side": side, "awp_hs": awp_hs}, None
+            "no_repeat": repeats == "none", "lines": lines, "research": research, "exclude": exclude, "side": side, "awp_hs": awp_hs,
+            "stats": stats}, None
 
 
 def _ev_leg(l):
@@ -2450,6 +2567,59 @@ def _wire_slip(s, srv, now):
         if ev.get("available"):                 # a verified payout AND chances that passed the settled-results gate (CS2 only today)
             out["ev"] = {"ev": ev["ev"], "hit_chance": ev["hit_chance"]}
     return out
+
+
+STAGE_LABEL = {"source": "Offered on {p}", "readable": "Readable rows", "eligible": "Graded and eligible", "trackable": "Trackable",
+               "fresh": "Fresh feed", "filters": "Your filters and start times", "ev": "Positive EV", "line_rule": "Your line rule"}
+
+
+def _stages(o, stages, _filtered_by_book, before_ev, legs, ev):
+    """2026-11-30 (QoL 2): the member's platform's legs, stage by stage, summed over the ticked sports. Each stage: {key, label, kept,
+    dropped: {reason: n}}; kept = the previous kept minus dropped, and the last kept is the legs the batch is built from. Every number
+    is a count the pool build already made (O(pool), nothing read per request)."""
+    p = o["platform"]
+    src = inv = 0
+    why, untrack, aged = {}, {}, {}
+    for st in stages.values():
+        b = (st.get("books") or {}).get(p) or {}
+        src += b.get("source", 0)
+        inv += b.get("invalid", 0)
+        for k, v in (b.get("why") or {}).items():
+            why[k] = why.get(k, 0) + v
+        for k, v in (b.get("untrack") or {}).items():
+            untrack[k] = untrack.get(k, 0) + v
+        for k, v in ((st.get("aged") or {}).get(p) or {}).items():
+            aged[k] = aged.get(k, 0) + v
+    mine = [l for l in legs if l["book"] == p]
+    kept_after_pool = src - inv - sum(why.values()) - sum(untrack.values()) - sum(aged.values())
+    filters = {k: v for k, v in (_filtered_by_book.get(p) or {}).items() if v}
+    rule = sum(1 for l in mine if not sq.line_ok(l, o.get("lines", "all")))
+    out, kept = [], src
+    rows = [("source", {}), ("readable", {"invalid": inv} if inv else {}), ("eligible", why), ("trackable", untrack), ("fresh", aged),
+            ("filters", filters)]
+    if ev:
+        rows.append(("ev", {"not_positive": before_ev - len(mine)} if before_ev - len(mine) else {}))
+    rows.append(("line_rule", {"line_rule": rule} if rule else {}))
+    for key, dropped in rows:
+        kept -= sum(dropped.values())
+        out.append({"key": key, "label": STAGE_LABEL[key].format(p=rules.LABEL.get(p, p)), "kept": kept, "dropped": dropped})
+    if kept_after_pool < 0:                  # never expected: a count that does not add up is not shown as if it did
+        return []
+    return out
+
+
+def _eligible(o, legs):
+    """What the batch is built from, and what the asked batch needs: {legs, props, matches, need: {legs, matches}}. matches counts like
+    the shortage text: one sport (Underdog, or Single sport) = the sport with the most matches; mixed PrizePicks = all matches."""
+    p, size, count = o["platform"], o["size"], o["count"]
+    cands = [l for l in legs if l["book"] == p and sq.line_ok(l, o.get("lines", "all"))]
+    by_sport = {}
+    for l in cands:
+        by_sport.setdefault(l["sport"], set()).add(l["event"])
+    one = p == "underdog" or o.get("mix") == "single"
+    matches = max((len(v) for v in by_sport.values()), default=0) if one else sum(len(v) for v in by_sport.values())
+    return {"legs": len(cands), "props": len({l["prop"] for l in cands}), "matches": matches,
+            "need": {"legs": size * count if o.get("no_repeat") else size, "matches": 1 if o.get("same_match") else size}}
 
 
 def _ranked(legs):
@@ -2494,7 +2664,7 @@ def _settle_of(l):
     return None
 
 
-def _log_generated(srv, o, slips, now, source):
+def _log_generated(srv, o, slips, now, source, table=None):
     """Every distinct generated slip, appended once per shared build (autobuild_log.py: no member id, admin read only). The CS2
     legs carry the pick log's match slug so each can be settled later. Never raises: the log is for review, not for the member."""
     try:
@@ -2509,6 +2679,11 @@ def _log_generated(srv, o, slips, now, source):
         opts = {k: (list(o[k]) if isinstance(o.get(k), tuple) else o.get(k)) for k in ("platform", "entry_type", "count", "size", "sports", "mix", "same_match",
                                                                                      "no_repeat", "lines", "side", "awp_hs")}
         opts["excluded"] = len(o.get("exclude") or ())
+        if o.get("stats"):
+            opts["stats"] = list(o["stats"])
+        if os.environ.get("AUTOBUILD_RANK_C1_LOG") == "1":   # c1 shadow (default off): its rank beside the live rank_p, never used to rank
+            import slip_rank_c1                                  # imported only when on, so the log never depends on it
+            slips = [dict(s, legs=[dict(l, rank_p_c1=slip_rank_c1.rank_leg(l, table)) for l in s["legs"]]) for s in slips]
         autobuild_log.record(data_dir() / autobuild_log.NAME, now.isoformat(timespec="seconds"), opts, slips, slug_of, source, settle_of=_settle_of)
     except Exception:
         import traceback
@@ -2518,31 +2693,39 @@ def _log_generated(srv, o, slips, now, source):
 def _generate(srv, o, ev_doc=None, log=True):
     now = datetime.now(timezone.utc)
     table = _slip_table(srv)
-    legs, why, missing, filtered, snaps = [], {}, [], {}, {}
+    legs, why, missing, filtered, snaps, stages = [], {}, [], {}, {}, {}
+    stats = set(o.get("stats") or ())
+    filtered_by_book = {}
     for sport in o["sports"]:
-        got = _slip_pool(srv, sport, table, snaps)
+        got = _slip_pool(srv, sport, table, snaps, stages)
         if got is None:
             missing.append(sport)
             continue
         for l in got[0]:
             st = sq._ts(l["start"])
             if st is None or (st - now).total_seconds() < sq.LEAD_S:
-                why["started"] = why.get("started", 0) + 1
+                r = "started"
             elif l["research"] and not o["research"]:
-                why["research"] = why.get("research", 0) + 1
+                r = "research"
             elif o.get("side", "any") != "any" and l["side"] != o["side"]:
-                why["side"] = why.get("side", 0) + 1
-                filtered["side"] = filtered.get("side", 0) + (l["book"] == o["platform"])
+                r = "side"
+            elif stats and f'{l["sport"]}:{l["stat"]}' not in stats:
+                r = "market"
             elif l["key"] in o["exclude"]:
-                why["excluded"] = why.get("excluded", 0) + 1
-                filtered["excluded"] = filtered.get("excluded", 0) + (l["book"] == o["platform"])
+                r = "excluded"
             elif o.get("awp_hs", AWP_HS_DEFAULT) == "out" and l.get("awper_hs"):
-                why["awp_hs"] = why.get("awp_hs", 0) + 1
-                filtered["awp_hs"] = filtered.get("awp_hs", 0) + (l["book"] == o["platform"])
+                r = "awp_hs"
             else:
                 legs.append(l)
+                continue
+            why[r] = why.get(r, 0) + 1
+            if r not in ("started", "research"):        # the member's own filters, named in the shortage text (as before)
+                filtered[r] = filtered.get(r, 0) + (l["book"] == o["platform"])
+            fb = filtered_by_book.setdefault(l["book"], {})
+            fb[r] = fb.get(r, 0) + 1
         for k, v in got[1].items():
             why[k] = why.get(k, 0) + v
+    before_ev = sum(1 for l in legs if l["book"] == o["platform"])
     if ev_doc is not None:
         from workspace_price_slips import positive_pool
         legs = positive_pool(legs, ev_doc, horizon=GEN_TTL)
@@ -2559,17 +2742,22 @@ def _generate(srv, o, ev_doc=None, log=True):
         row["legs"] += 1
     doc = {"version": sq.VERSION, "built_at": now.isoformat(timespec="seconds"), "options": dict(o, sports=list(o["sports"]), exclude=len(o["exclude"])),
            "pool": {"legs": len(mine), "matches": len({(l["sport"], l["event"]) for l in mine}), "excluded": why, "unavailable": missing, "snapshots": snaps,
-                    "banded": bool(table and table.get("cells")),
+                    "stages": _stages(o, stages, filtered_by_book, before_ev, legs, ev_doc is not None),
+                    "eligible": _eligible(o, legs), "banded": bool(table and table.get("cells")),
                     "markets": sorted(markets.values(), key=lambda x: (x["sport"], -x["legs"], x["stat"]))},
            "slips": [_wire_slip(s, srv, now) for s in b["slips"]], "shortage": b["shortage"], "search": b["search"]}
     if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
-        _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate")
+        _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table)
     if ev_doc is not None:
         doc['version'] = 'ev-slips-1'
         for slip in doc['slips']:
             slip.pop('ev', None)
             slip.pop('all_hit', None)
             slip['why'] = "Positive-EV legs priced by the selected books; standard lines, different players and matches in each entry. Model chances remain separate."
+            # C10 (2026-11-30): when the oldest book price behind this slip passes the age rule it was picked under
+            from workspace_price_slips import ev_expiry
+            exp = ev_expiry(slip['legs'], ev_doc)
+            slip['expires_at'] = datetime.fromtimestamp(exp, timezone.utc).isoformat(timespec="seconds") if exp is not None else None
             for leg in slip['legs']:
                 leg['record'] = 'Ranked by book consensus at this exact line'
     return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
@@ -2623,7 +2811,7 @@ def get_market_slips(h, srv, q, member, scratch, name):
     if _limited(h, srv, 'generate', member, GEN_PER_MIN):
         return None
     import workspace_markets as wm
-    from workspace_price_slips import draft
+    from workspace_price_slips import draft, DraftRefused, log_draft
     try:
         st, body = wm.shared(srv)
     except Exception:
@@ -2635,9 +2823,13 @@ def get_market_slips(h, srv, q, member, scratch, name):
         if not isinstance(expected, list) or not expected:
             raise ValueError('Refresh prices before generating slips.')
         doc = wm.for_member(body, access(h,srv,q), owner=False)
-        return h.send(200, draft(doc,q.get('mode'),q.get('leg'),q.get('books'),q.get('stake','100'), expected=expected))
+        out = draft(doc,q.get('mode'),q.get('leg'),q.get('books'),q.get('stake','100'), expected=expected)
+    except DraftRefused as e:                    # 2026-11-30: why, and which price moved (was / now), for the dialog
+        return h.send(409, e.doc())
     except ValueError as e:
         return h.send(409, {'error': str(e)})
+    log_draft(out)                               # the existing record (workspace_ev_log), off the request path
+    return h.send(200, out)
 
 def get_generate(h, srv, q, member, scratch, name):
     o, why = _gen_opts(q, access(h, srv, q))
@@ -2646,7 +2838,8 @@ def get_generate(h, srv, q, member, scratch, name):
     if _limited(h, srv, "generate", member, GEN_PER_MIN):
         return None
     key = ("ws_gen", o["platform"], o["entry_type"], o["count"], o["size"], o["sports"], o["mix"], o["same_match"], o["no_repeat"], o["lines"],
-           o["research"], o["side"], o["awp_hs"], hashlib.sha256("\n".join(o["exclude"]).encode()).hexdigest()[:16] if o["exclude"] else "")
+           o["research"], o["side"], o["awp_hs"], hashlib.sha256("\n".join(o["exclude"]).encode()).hexdigest()[:16] if o["exclude"] else "",
+           ",".join(o["stats"]))
     try:
         st_, body = srv.shared(key, lambda: _generate(srv, o), ttl=GEN_TTL)
     except Exception:
