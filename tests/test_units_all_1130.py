@@ -242,6 +242,28 @@ def test_lol_receipt_keeps_the_stake_shown(env):
     assert track(env, legs, "underdog", "standard")[0] == 200
     x = next(p for p in mine(env)["receipts"] if p["player"] == "Harky")
     assert (x["units"], x["units_model"], x["forecast_units"]) == (1.5, 0.0, 0.0)      # what was shown; the saved forecast's own
+    assert x["projection"] == r[("Harky", "underdog")]["scout"]["projection"] is not None      # fixer: a stored receipt keeps it
+
+
+@pytest.mark.parametrize("flag", ["1", "0"])
+def test_lol_and_nba_receipts_keep_every_base_field(env, monkeypatch, flag):
+    """Receipts are stored for good: whatever the flag, a new receipt carries every field the base commit's payload() wrote
+    (base 0ea6178a / c66ad86d: workspace_lol / workspace_sports payload keys), and with the flag off nothing more."""
+    monkeypatch.setenv("SCOUT_UNITS_ALL", flag)
+    base = {"player", "team", "opponent", "matchup", "competition", "stat_label", "period_label", "platform_label", "scout_side", "on_side",
+            "displayed_p", "grade", "units", "stake_reason", "projection", "forecast_p", "forecast_at", "forecast_grade", "forecast_units",
+            "l10", "feed_at", "rules_version", "entry_type"}
+    r, legs = lol_legs(env)
+    assert track(env, legs, "underdog", "standard")[0] == 200
+    n = recs(env, "nba")
+    assert track(env, [leg(n[("Reed Lean", "prizepicks")], "over"), leg(n[("Karl Anders", "prizepicks")], "under")], "prizepicks")[0] == 200
+    got = {p["player"]: p for p in mine(env)["receipts"]}
+    for who, extra in (("Harky", set()), ("Reed Lean", {"research", "hold"})):
+        x = got[who]
+        assert base | extra <= set(x), (who, sorted(base | extra - set(x)))
+        assert x["projection"] is not None, who
+        if flag == "0":
+            assert "units_model" not in x and x["units"] == 0, who
 
 
 def test_nba_nfl_rows_carry_the_grade_stake(env):
@@ -307,7 +329,7 @@ def test_expansion_receipt_keeps_the_stake_shown(ua_on):
     assert (p["units"], p["units_model"], p["forecast_units"]) == (2.0, 0.0, 0)
     ua_on.setenv("SCOUT_UNITS_ALL", "0")
     p = wx.payload({"rec": _exp("A", units=None)}, {"side": "over"}, {})
-    assert p["units"] == 0 and "units_model" not in p
+    assert p["units"] == 0 and "units_model" not in p and p["projection"] == 1.2
 
 
 # ------------------------------------------------------------------------------------------------------------- pages
