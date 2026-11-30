@@ -78,6 +78,17 @@ def test_flag_cap_reads_the_grades_own_caps():
     assert units_all.flag_cap({"flags": ["FORM FIGHT: ... - 0 units"]}, "More") is None
 
 
+def test_form_fight_card_note_drops_no_units_when_the_pick_is_staked(monkeypatch):
+    """Fixer (review 2026-11-30): the card's Notes text for a FORM FIGHT flag said '- no units' beside the staked verdict."""
+    f = "FORM FIGHT: model says Over but the last 10 matches went over 3/10"
+    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    t = server._public_flag(f)
+    assert t == "FORM FIGHT - his recent record at this line disagrees" and "units" not in t
+    assert t.startswith(server._WARN_START)                       # still a member warning (has_warning / flagged)
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")
+    assert server._public_flag(f) == "FORM FIGHT - his recent record at this line disagrees - no units"
+
+
 def test_reasons_keep_the_fact_without_the_0_units_words():
     r = units_all.reason_text
     assert r("Projection 20.1 vs line 20.5 (-0.4 kills) is small next to how much his totals swing - leans Under 53.1%, 0 units") == \

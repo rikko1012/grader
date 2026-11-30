@@ -4509,6 +4509,8 @@ def _public_flag(f, src=None, book=None):
         return f.split(" - ")[0]
     for start, text in _FLAG_RULES:
         if f.startswith(start):
+            if start == "FORM FIGHT" and units_all.enabled():
+                return text[:-len(" - no units")]   # ua-1: the pick carries its letter's stake; the fact itself stays
             return text
     return None                                     # anything not listed stays private
 
