@@ -124,7 +124,9 @@
       if (!n) { t.innerHTML = '<span class="t">Slip · empty. Press + on a row or Add on the card.</span>'; return; }
       const apps = new Set(S.slip.map(l => l.app));
       let pay;
+      const matches = new Set(S.slip.map(l => byId[l.id].match));
       if (apps.size > 1) pay = '<span class="lad-pay">Two apps<b>One entry per app</b></span>';
+      else if ([...apps][0] === 'pp' && matches.size < n) pay = '<span class="lad-pay">Two legs from one match<b>PrizePicks sets its own same-match limits</b></span>';
       else if (n === 1) pay = '<span class="lad-pay">Add one more<b>2+ picks</b></span>';
       else if ([...apps][0] === 'pp' && POWER[n]) pay = `<span class="lad-pay">PrizePicks Power · ${n} picks · break-even ${f1(be(n))}% a leg<b>${POWER[n]}× if every leg hits</b></span>`;
       else pay = `<span class="lad-pay">${APP[[...apps][0]]} · ${n} picks<b>Priced in Slip Studio</b></span>`;
@@ -210,8 +212,6 @@
       else if (b.dataset.win) { S.win = Number(b.dataset.win); S.reveal = false; card(); const w = $(`[data-win="${S.win}"]`, demo); if (w) w.focus(); }
     });
     stage.addEventListener('keydown', e => { if (e.key !== 'Tab' && e.key !== 'Shift') stop(true); });
-    stage.addEventListener('pointerdown', () => stop(true), {passive: true});
-    stage.addEventListener('wheel', () => stop(true), {passive: true});
 
     $$('[data-try]').forEach(a => a.addEventListener('click', e => {
       e.preventDefault();

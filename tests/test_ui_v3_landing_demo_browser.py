@@ -143,6 +143,9 @@ def test_click_through_by_hand(browser, live, size):
     p.click(".lad-row[data-id=twi] .lad-add")                                      # twi already in: removed
     p.click(".lad-row[data-id=jbo] .lad-add")
     assert p.locator(".lad-leg").count() == 2 and "3×" in p.inner_text(".lad-tray")
+    p.click(".lad-row[data-id=jco] .lad-add")                                      # jco + jbo: one match on PrizePicks
+    assert "same-match limits" in p.inner_text(".lad-tray") and "×" not in p.inner_text(".lad-tray .lad-pay")
+    p.click(".lad-row[data-id=jco] .lad-add")
     assert p.evaluate("document.documentElement.scrollWidth") <= size[0]
     assert p.evaluate(LAYOUT, ".lad-hero") == {"overlap": [], "clipped": [], "covered": []}
     shot(p, f"landing-ad_hero_{size[0]}_dark_clicked-through")
@@ -273,7 +276,10 @@ def test_feature_job_demos_work(browser, live, size):
     assert "9/20" in p.inner_text("#jp-understand .lad-hits")
     shot(p, f"landing-ad_job-understand_{size[0]}_dark")
     # Build: a slip, the shortage explanation, the recheck of a moved line
-    p.click("#jt-build"); p.click("#jp-build [data-legs='3']"); p.click("#jp-build [data-build]")
+    p.click("#jt-build"); p.click("#jp-build [data-build]")
+    t = p.inner_text("#jp-build")
+    assert p.locator("#jp-build .lad-sl").count() == 2 and "Power 2-pick" in t and "3×" in t
+    p.click("#jp-build [data-legs='3']"); p.click("#jp-build [data-build]")
     t = p.inner_text("#jp-build")
     assert p.locator("#jp-build .lad-sl").count() == 3 and "Power 3-pick" in t and "6×" in t
     p.click("#jp-build [data-bside='Overs only']"); p.click("#jp-build [data-build]")
@@ -309,4 +315,27 @@ def test_phone_tour_frames(browser, live):
         shot(p, f"landing-ad_tour_390_dark_frame{i + 1}")
         assert p.evaluate("document.documentElement.scrollWidth") <= 390
     assert not p.errs, p.errs
+    c.close()
+
+
+def test_reviews_carousel_swipes_on_a_touch_phone(browser, live):
+    c = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True, color_scheme="dark")
+    c.route("https://fonts.*/**", lambda r: r.abort())
+    p = c.new_page(); errs = []
+    p.on("pageerror", lambda e: errs.append(str(e)))
+    p.goto(live)
+    p.evaluate("document.getElementById('reviews').scrollIntoView()"); p.wait_for_timeout(300)
+    b = p.locator(".lad-rv-win").bounding_box()
+    cdp = c.new_cdp_session(p)
+    x0, y = int(b["x"] + b["width"] - 30), int(b["y"] + b["height"] / 2)
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x0, "y": y}]})
+    for k in range(1, 13):
+        cdp.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": x0 - 22 * k, "y": y}]})
+        p.wait_for_timeout(16)
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    p.wait_for_timeout(800)
+    assert p.evaluate("document.querySelector('.lad-rv-win').scrollLeft") > 100
+    assert not p.evaluate("window.__ladReviews.auto")                              # a touch hands the carousel to the visitor
+    assert p.evaluate("document.documentElement.scrollWidth") <= 390
+    assert not errs, errs
     c.close()
