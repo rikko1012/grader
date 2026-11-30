@@ -53,6 +53,23 @@ lc-4 (owner 2026-11-29 round 4, items 1, 3 and 7), ADD COLUMN only:
   (player, stat, period, platform), each key's DISTINCT eligible prior series (0 / 1 / 2 / 3+; relisted markets, revisions
   and rows of one series count once), lines with a usual line and moved lines.
 
+lc-6 (owner 2026-11-30 "one-sided lines"), new table / ADD COLUMN only:
+- side category: every line is two_sided_standard / one_sided_over / one_sided_under / unverified_sides (core
+  line_usual.side_category), read with ONE reader (listed_sides: the sides the market LISTS, forecast.one_sided's reading - a
+  listed Underdog side that is suspended right now is still listed; PrizePicks' own offered flags, a flag the feed does not
+  state = not established) from the stored market_events revision of that exact offer. A closing's category is the one of the
+  market's LAST stored revision before the series start, from the closing's own revision on (closing_sides, append-only, one
+  row per closing and start: before lc-4 a sides-only change wrote no closings row, so the closing row alone cannot say).
+  Never inferred from what the old collection filter allowed.
+- usual line: only prior closings of the current line's category count (line_usual.usual(category=...)); others stay stored
+  and are counted in coverage["side_excluded"]. A key whose prior closings are not all resolved yet gets no block this cycle
+  (coverage "sides_pending"), as a half-read archive gives none.
+- closing comparison: the graded offer's category (its forecast quote revision, else its offer revision, market_events) vs the
+  closing's (closing_sides): same = verified; different = excluded (side_category_differs, never a line move); either not
+  established = uncertain - kept, counted apart with its own toward_side stats, never in the verified count or denominator.
+- side rows carry side_category (the current line's category at the cycle); a moved line whose latest row has none was
+  computed before this rule and is left out of the verified moved-line headline (summary "moved_lines").
+
 SCOUT_LINE_USUAL=0 switches it off (read every cycle): nothing is read or written and board.json is byte-identical.
 """
 import json
@@ -96,7 +113,7 @@ VERIFY_MIN = 120            # a closing is verified only when that market was st
 COVERAGE_PASSES = 48
 UNAVAILABLE = ("no_closing", "post_lock_only", "alternate_only", "variant_unknown", "event_not_started")
 COVERAGE = ("with_usual", "fewer_than_3_events", "alternate_line", "unsupported_period", "unsupported_market", "no_history_source",
-            "identity_unresolved", "stale_or_missing_price", "budget_not_reached")
+            "identity_unresolved", "stale_or_missing_price", "budget_not_reached", "sides_pending")
 LABEL = "line movement after the grade, relative to the original side"
 # lc-3 (owner item 5): the two comparisons are kept apart - their own records, labels and timestamps
 USUAL_LABEL = "current line versus prior games' closing lines"
@@ -186,10 +203,20 @@ CREATE TABLE IF NOT EXISTS closing_compare (id INTEGER PRIMARY KEY, sport TEXT N
 CREATE INDEX IF NOT EXISTS closing_compare_key ON closing_compare (sport, key, event, line_at_grade, id);
 CREATE TRIGGER IF NOT EXISTS closing_compare_no_update BEFORE UPDATE ON closing_compare BEGIN SELECT RAISE(ABORT, 'closing_compare is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS closing_compare_no_delete BEFORE DELETE ON closing_compare BEGIN SELECT RAISE(ABORT, 'closing_compare is append-only'); END;
+CREATE TABLE IF NOT EXISTS closing_sides (id INTEGER PRIMARY KEY, closing_id INTEGER NOT NULL, start TEXT NOT NULL, platform TEXT,
+    market_key TEXT, closing_ev_id INTEGER, source_ev_id INTEGER, category TEXT NOT NULL, over_listed INTEGER, under_listed INTEGER,
+    basis TEXT NOT NULL, resolved_at TEXT NOT NULL, UNIQUE (closing_id, start));
+CREATE TRIGGER IF NOT EXISTS closing_sides_no_update BEFORE UPDATE ON closing_sides BEGIN SELECT RAISE(ABORT, 'closing_sides is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS closing_sides_no_delete BEFORE DELETE ON closing_sides BEGIN SELECT RAISE(ABORT, 'closing_sides is append-only'); END;
 """
 SIDE_ADD = {"variant": "TEXT", "platform": "TEXT", "market_key": "TEXT", "offer_revision": "TEXT", "observed_at": "TEXT",
-            "forecast_id": "TEXT", "model_version": "TEXT", "side": "TEXT", "quote_event_id": "TEXT", "offered_sides": "TEXT"}
-TABLE_ADD = {"closings": {"sides": "TEXT"}, "closing_compare": {"excluded": "TEXT"}}
+            "forecast_id": "TEXT", "model_version": "TEXT", "side": "TEXT", "quote_event_id": "TEXT", "offered_sides": "TEXT",
+            "side_category": "TEXT"}
+TABLE_ADD = {"closings": {"sides": "TEXT"},
+             "closing_compare": {"excluded": "TEXT", "graded_category": "TEXT", "closing_category": "TEXT", "sides_check": "TEXT"}}
+SIDES_LOOKUPS = 4000        # lc-6: closings whose category one cycle resolves from market_events (resumable: stored once)
+SIDES_BUDGET_S = 2.0
+EV_SCAN = 500               # market_events of one market read back from the closing's revision (newest first)
 VOID_UNIT = {"dnp": "player_did_not_play", "void": "void_settlement", "link_mismatch": "link_mismatch"}
 PENDING = ("no_status_source", "not_completed")     # lc-4: no definite outcome yet (re-read every rebuild)
 
@@ -254,24 +281,26 @@ def side_write(con, rows):
         for i in range(0, len(evs), PARAMS):
             part = evs[i:i + PARAMS]
             for row in con.execute(
-                    "SELECT key, event, line, dir, codes, usual, n, gap, explained, forecast_id, side, offer_revision, offered_sides "
-                    "FROM side WHERE id IN (SELECT MAX(id) FROM side "
+                    "SELECT key, event, line, dir, codes, usual, n, gap, explained, forecast_id, side, offer_revision, offered_sides, "
+                    "side_category FROM side WHERE id IN (SELECT MAX(id) FROM side "
                     f"WHERE sport = ? AND event IN ({','.join('?' * len(part))}) GROUP BY key, event, line)", [sport] + part):
-                latest[(sport, row[0], row[1], row[2])] = (_state(row[3:12]), row[12])
+                latest[(sport, row[0], row[1], row[2])] = (_state(row[3:12]), row[12], row[13])
     n = 0
     with con:
         for r in rows:
             k, st = (r["sport"], r["key"], r["event"], r["line"]), _state([r.get(c) for c in SIDE_CMP])
             old = latest.get(k)
             # lc-4: a change of the listed sides is a change; a row stored before lc-4 (NULL) is not compared on it
-            if old is not None and old[0] == st and (old[1] is None or old[1] == r.get("offered_sides")):
+            # lc-6: the line's side category is a change (a row from before lc-6 has none: its next row states it once)
+            if old is not None and old[0] == st and (old[1] is None or old[1] == r.get("offered_sides")) \
+                    and old[2] == r.get("side_category"):
                 continue
             con.execute("INSERT INTO side (version, sport, key, event, start, line, usual, n, gap, dir, explained, codes, at, "
                         f"{', '.join(SIDE_EXTRA)}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?{',?' * len(SIDE_EXTRA)})",
                         (r["version"], r["sport"], r["key"], r["event"], r.get("start"), r["line"], r["usual"], r["n"], r["gap"],
                          st[0], st[5], st[1], r["at"]) + tuple(None if r.get(c) is None else str(r[c]) if c.endswith(("_id", "revision"))
                                                               else r[c] for c in SIDE_EXTRA))
-            latest[k] = (st, r.get("offered_sides"))
+            latest[k] = (st, r.get("offered_sides"), r.get("side_category"))
             n += 1
     return n
 
@@ -316,6 +345,82 @@ def offered_sides(platform, sides):
         return None
     got = [s for s in ("over", "under") if side_offered(platform, sides, s) is True]
     return ",".join(got) or None
+
+
+def listed_sides(platform, sides):
+    """lc-6: (over, under) as one stored market_events revision LISTS them - True / False / None (not established). Underdog:
+    a listed option is listed (forecast.one_sided's reading: a suspended listed side is still listed). PrizePicks: the feed's
+    own offered flags (markets.pp_sides: allowed_wager_types, or the feed's no-restriction rule on a standard line); a flag the
+    feed does not state is None. An empty / unreadable sides field: (None, None)."""
+    if isinstance(sides, str):
+        try:
+            sides = json.loads(sides or "{}")
+        except ValueError:
+            return None, None
+    if not isinstance(sides, dict) or not sides:
+        return None, None
+    if platform == "underdog":
+        return bool(sides.get("higher")), bool(sides.get("lower"))
+    out = []
+    for k in ("higher", "lower"):
+        v = sides.get(k)
+        v = v.get("offered") if isinstance(v, dict) else None
+        out.append(v if isinstance(v, bool) else None)
+    return tuple(out)
+
+
+def side_category(platform, sides):
+    """lc-6: the core category of one stored revision (listed_sides)."""
+    return lu.side_category(*listed_sides(platform, sides))
+
+
+def closing_categories(con, ul, items, now_s, budget_s=SIDES_BUDGET_S, max_lookups=SIDES_LOOKUPS):
+    """lc-6: {(closing id, start): category} for items [(closing id, platform, market_key, closing ev_id, line, start)]. The
+    category of a closing is the one of the market's last stored revision (market_events, not removed) from the closing's own
+    revision up to (not including) the series start - the offer as it stood at the close. Stored once per (closing, start) in
+    closing_sides (append-only); unresolved items are looked up at most max_lookups / budget_s per call (the rest wait for the
+    next cycle: not in the answer). A revision whose line is not the closing's line, or none found, is unverified_sides."""
+    want = {}
+    for it in items:
+        want[(int(it[0]), it[5])] = it
+    out = {}
+    ids = sorted({k[0] for k in want}) if ul is not None else []    # ul None: nothing stored is read or written (computed only)
+    for i in range(0, len(ids), PARAMS):
+        part = ids[i:i + PARAMS]
+        for cid, st, cat in ul.execute(f"SELECT closing_id, start, category FROM closing_sides WHERE closing_id IN "
+                                       f"({','.join('?' * len(part))})", part):
+            if (cid, st) in want:
+                out[(cid, st)] = cat
+    todo = [k for k in sorted(want) if k not in out][:max(0, int(max_lookups))]
+    if not todo:
+        return out
+    t0, rows = time.monotonic(), []
+    for k in todo:
+        if time.monotonic() - t0 > budget_s:
+            break
+        cid, platform, market, ev, line, start = want[k]
+        src, over, under, basis = None, None, None, "no_revision_before_start"
+        for eid, obs, eline, sides, event in con.execute(
+                "SELECT id, observed_at, line, sides, event FROM market_events WHERE platform = ? AND market_key = ? AND id >= ? "
+                "ORDER BY id DESC LIMIT ?", (platform, market, int(ev), EV_SCAN)):
+            if event == "removed" or not z(obs) or z(obs) >= start:
+                continue
+            src = eid
+            if _num(eline) and _num(line) and float(eline) == float(line):
+                over, under = listed_sides(platform, sides)
+                basis = "last_revision_before_start"
+            else:
+                basis = "revision_line_differs"
+            break
+        cat = lu.side_category(over, under)
+        rows.append((cid, start, platform, market, int(ev), src, cat, None if over is None else int(over),
+                     None if under is None else int(under), basis, now_s))
+        out[k] = cat
+    if rows and ul is not None:
+        with ul:
+            ul.executemany("INSERT OR IGNORE INTO closing_sides (closing_id, start, platform, market_key, closing_ev_id, source_ev_id, "
+                           "category, over_listed, under_listed, basis, resolved_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
+    return out
 
 
 def _meta(con, k, default=None):
@@ -559,7 +664,7 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
                 continue
             cur.append({"platform": r[0], "market_key": r[1], "sid": r[2], "raw_pid": r[3], "pid": _canon(con, cache, r[3]),
                         "stat": r[4], "scope": SCOPE[r[5]], "line": float(r[8]), "odds_type": r[7], "rev": r[12], "observed_at": z(r[13]),
-                        "offered_sides": offered_sides(r[0], r[14])})
+                        "offered_sides": offered_sides(r[0], r[14]), "category": side_category(r[0], r[14])})
         for p, ids in book.items():
             actual.setdefault(p, _actual_row())["players_with_line"] = len(ids)
         stats["open_standard"] = len(cur)
@@ -577,9 +682,9 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
         for i in range(0, len(keys), PARAMS // 2):
             part = keys[i:i + PARAMS // 2]
             cond = " OR ".join("(platform = ? AND market_key = ?)" for _ in part)
-            for p, k, stat, scope, line, seen in ul.execute(
-                    f"SELECT platform, market_key, stat, scope, line, seen FROM closings WHERE seen >= ? AND ({cond}) ORDER BY id",
-                    [lo] + [x for pk in part for x in pk]):
+            for cid, ev_id, p, k, stat, scope, line, seen in ul.execute(
+                    f"SELECT id, ev_id, platform, market_key, stat, scope, line, seen FROM closings WHERE seen >= ? AND ({cond}) "
+                    "ORDER BY id", [lo] + [x for pk in part for x in pk]):
                 sid, cp = links[(p, k)]
                 st = starts.get(sid)
                 if not st or seen >= st:
@@ -592,7 +697,8 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
                         excluded.setdefault(void[sid][0], set()).add(sid)
                         continue        # lc-3: nullified / forfeited / not completed: never counted
                 prior.setdefault((cp, stat, scope, p), []).append(
-                    {"event": sid, "start": st, "line": line, "seen": seen, "line_type": "standard", "market": k})
+                    {"event": sid, "start": st, "line": line, "seen": seen, "line_type": "standard", "market": k, "_cid": cid,
+                     "_ev": ev_id, "_platform": p})
         # lc-4 (owner item 3): a prior series whose latest settlements of this player are all "dnp" never counts
         dnp = dnp_pairs(con, {r["event"] for rs in prior.values() for r in rs})
         for pk in list(prior):
@@ -602,6 +708,9 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
                     excluded.setdefault("player_did_not_play", set()).add(r["event"])
             prior[pk] = keep
         cov["ineligible_events"] = {why: len(x) for why, x in sorted(excluded.items())}
+        # lc-6: each prior series' closing (the latest-seen row, line_usual.usual's own pick) gets the category of its own stored
+        # revision at the close (closing_categories); a key with an unresolved one waits (no block this cycle)
+        pending_keys = _side_pass(con, ul, prior, now_s, stats)
         stats["eligibility_written"] = elig_write(ul, checked, now_s)
         found, keys_ev = {}, {}
         for c in cur:
@@ -610,7 +719,13 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
             keys_ev[kk] = max(keys_ev.get(kk, 0), len({x["event"] for x in rows if x["event"] != c["sid"] and x["start"] < now_s}))
             a = actual.setdefault(c["platform"], _actual_row())
             a["lines"] += 1
-            u = lu.usual(rows, current_event=c["sid"], now=now_s)
+            if kk in pending_keys:
+                cov["sides_pending"] += 1
+                continue
+            u = lu.usual(rows, current_event=c["sid"], now=now_s, category=c["category"])
+            for _, why in _side_excl(rows, c, now_s):
+                se = cov.setdefault("side_excluded", dict.fromkeys(lu.SIDE_EXCLUSIONS, 0))
+                se[why] += 1
             if u:
                 found[f"{c['platform']}|{c['market_key']}"] = (c, u)
             else:
@@ -661,7 +776,8 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
             row = lu.side_row(SPORT, f"{c['pid']}|{c['stat']}|{c['scope']}|{c['platform']}", c["sid"], b, now_s)
             if row:
                 row.update(start=starts.get(c["sid"]), variant=c["odds_type"], platform=c["platform"], market_key=c["market_key"],
-                           offer_revision=c["rev"], observed_at=c["observed_at"], offered_sides=c["offered_sides"], **shown)
+                           offer_revision=c["rev"], observed_at=c["observed_at"], offered_sides=c["offered_sides"],
+                           side_category=c["category"], **shown)
                 side_rows.append(row)
         cov["budget_not_reached"] = len(found) - done
         per = {}
@@ -679,6 +795,49 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
         return stats
     finally:
         ul.close()
+
+
+def _latest_per_event(rows):
+    """{event: row} - the latest-seen row of each event in `rows` order (line_usual.usual's own pick: a later row wins only when
+    seen strictly later)."""
+    per = {}
+    for r in rows:
+        cur = per.get(str(r["event"]))
+        if cur is None or (r.get("seen") or "") > (cur.get("seen") or ""):
+            per[str(r["event"])] = r
+    return per
+
+
+def _side_pass(con, ul, prior, now_s, stats):
+    """lc-6: set "category" on the closing usual() will use for each prior series of every key (its own revision's category at
+    the close). -> the keys with a closing not resolved this cycle (bounded lookups: they get no block until resolved)."""
+    picks = []
+    for rows in prior.values():   # only series that have started: their close is final (an open series is never a prior one)
+        picks.extend(r for r in _latest_per_event(rows).values() if r.get("_cid") is not None and r["start"] < now_s)
+    cats = closing_categories(con, ul, [(r["_cid"], r["_platform"], r["market"], r["_ev"], r["line"], r["start"]) for r in picks],
+                              now_s, budget_s=SIDES_BUDGET_S, max_lookups=SIDES_LOOKUPS)
+    pending = set()
+    for pk, rows in prior.items():
+        for r in _latest_per_event(rows).values():
+            if r["start"] >= now_s:
+                continue                                  # not a prior series yet (usual() leaves it out)
+            got = cats.get((int(r["_cid"]), r["start"])) if r.get("_cid") is not None else lu.UNVERIFIED_SIDES
+            if got is None:
+                pending.add(pk)
+            r["category"] = got
+    stats["sides_resolved"] = len(cats)
+    stats["sides_pending_keys"] = len(pending)
+    return pending
+
+
+def _side_excl(rows, c, now_s):
+    """lc-6: [(event, reason)] of the prior series left out of this line's usual line by the side rule (coverage only)."""
+    out = []
+    for ev, r in _latest_per_event([x for x in rows if x["event"] != c["sid"] and x["start"] < now_s]).items():
+        why = lu.side_exclusion(c["category"], r.get("category"))
+        if why:
+            out.append((ev, why))
+    return out
 
 
 def _actual_row():
@@ -871,16 +1030,25 @@ class Budget(Exception):
 
 
 def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_min=VERIFY_MIN, results_out=None,
-                    budget_s=BUDGET_S):
+                    sides_con=None, sids=None, budget_s=BUDGET_S):
     """LoL closing comparison (bounded: series starting in the last `days` or later, at most `limit` lines). Unit: the latest
     pre-start side row per (sport, key, event, line) that names an original side - its stored side / line / revision only.
     The closing: the last standard line of the same platform, canonical player, stat, scope and odds type for that series
     (every market linked to it: a relisted market counts), seen at or before the series start; verified when that market was
     still observed within verify_min before the start (market_state.last_seen, a removal before then ends it)."""
-    lo = z((datetime.fromisoformat(now.replace("Z", "+00:00")) - timedelta(days=days)).isoformat())
-    rows = [dict(zip(SIDE_COLS, r)) for r in ul.execute(
-        f"SELECT {', '.join(SIDE_COLS)} FROM side WHERE id IN (SELECT MAX(id) FROM side WHERE sport = ? AND start >= ? AND "
-        "at < start GROUP BY key, event, line) ORDER BY id DESC LIMIT ?", (SPORT, lo, int(limit)))]
+    if sids is not None:            # r5 reconcile(): exactly these series, whatever their age (no window)
+        evs = sorted({str(x) for x in sids})
+        rows = []
+        for i in range(0, len(evs), PARAMS):
+            part = evs[i:i + PARAMS]
+            rows.extend(dict(zip(SIDE_COLS, r)) for r in ul.execute(
+                f"SELECT {', '.join(SIDE_COLS)} FROM side WHERE id IN (SELECT MAX(id) FROM side WHERE sport = ? AND event IN "
+                f"({','.join('?' * len(part))}) AND at < start GROUP BY key, event, line) ORDER BY id DESC", [SPORT] + part))
+    else:
+        lo = z((datetime.fromisoformat(now.replace("Z", "+00:00")) - timedelta(days=days)).isoformat())
+        rows = [dict(zip(SIDE_COLS, r)) for r in ul.execute(
+            f"SELECT {', '.join(SIDE_COLS)} FROM side WHERE id IN (SELECT MAX(id) FROM side WHERE sport = ? AND start >= ? AND "
+            "at < start GROUP BY key, event, line) ORDER BY id DESC LIMIT ?", (SPORT, lo, int(limit)))]
     truncated = len(rows) >= int(limit)
     # the unit is the LATEST pre-start row of each line: when it names no side (no forecast for that revision, a display
     # hold) the line is counted apart, never compared on an earlier row's side the board had withdrawn
@@ -904,10 +1072,10 @@ def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_m
         check()
     keys = sorted(links)
     closings, by_market = {}, {}
-    for p, k, stat, scope, odds, line, seen, ev in _pairs(ul, "SELECT platform, market_key, stat, scope, odds_type, line, seen, ev_id "
-                                                              "FROM closings WHERE", keys):
+    for cid, p, k, stat, scope, odds, line, seen, ev in _pairs(ul, "SELECT id, platform, market_key, stat, scope, odds_type, line, "
+                                                                   "seen, ev_id FROM closings WHERE", keys):
         sid, pid = links[(p, k)]
-        c = {"variant": odds, "line": line, "seen": seen, "revision": ev, "id": ev, "market": (p, k)}
+        c = {"variant": odds, "line": line, "seen": seen, "revision": ev, "id": ev, "market": (p, k), "cid": cid}
         closings.setdefault((pid, stat, scope, p, sid), []).append(c)
     check()
     state = {(p, k): last for p, k, last in _pairs(con, "SELECT platform, market_key, last_seen FROM market_state WHERE", keys)}
@@ -919,7 +1087,7 @@ def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_m
     for p, k, odds, stat, scope, last in _pairs(ul, "SELECT platform, market_key, odds_type, stat, scope, last_seen FROM alt_seen WHERE", keys):
         sid, pid = links[(p, k)]
         alts.setdefault((pid, stat, scope, p, sid), {})[odds or "alternate"] = {"line": None, "last_seen": last}
-    results, keep_rows = [], []
+    results, keep_rows, chosen = [], [], []
     for r in rows:
         parts = str(r["key"]).split("|")
         if len(parts) < 4:
@@ -940,7 +1108,9 @@ def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_m
             last = min(ends + [start]) if ends else None
             sights[r["variant"]] = {"line": c["line"], "last_seen": last}
         r["explained"] = None if r["explained"] is None else bool(r["explained"])
-        results.append(classify(r, [{k: v for k, v in c.items() if k != "market"} for c in cl], sights, now, verify_min))
+        chosen.append(c if pre else None)          # lc-6: the closing classify compares (same pick: max (seen, id))
+        results.append(classify(r, [{k: v for k, v in c.items() if k not in ("market", "cid")} for c in cl], sights, now,
+                                verify_min))
     # lc-3: the series' c_series status rides along as a field (availability is the classifier's alone)
     est = {}
     for i in range(0, len(sids), PARAMS):
@@ -949,17 +1119,143 @@ def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_m
                                              part):
             est[sid] = series_status(sst, nul, ff)[0]
     units = _latest_units(con, sids)
-    for r, src in zip(results, keep_rows):
+    gcat = _graded_categories(con, keep_rows)
+    ccat = closing_categories(con, sides_con, [(c["cid"], c["market"][0], c["market"][1], c["revision"], c["line"], r["start"])
+                                               for r, c in zip(keep_rows, chosen) if c is not None and r["start"] and r["start"] <= now],
+                              now) if any(chosen) else {}
+    for r, src, c in zip(results, keep_rows, chosen):
         r["event_status"] = est.get(r["event"])
         r["compared_at"] = now
         r["offered_sides"] = src.get("offered_sides")
         r["excluded"] = exclusion(r, units.get(f"{src.get('platform')}|{src.get('market_key')}|{src.get('line')}"))
+        # lc-6: the graded offer's and the closing's side categories, each from its own stored revision
+        r["graded_category"] = gcat.get(src["id"], lu.UNVERIFIED_SIDES)
+        r["closing_category"] = ccat.get((int(c["cid"]), src["start"])) if c is not None else None
+        if r["status"] == "available":
+            if r["closing_category"] is None:
+                r["sides_check"], r["sides_uncertain"] = "uncertain", "closing_sides_pending"
+            else:
+                r["sides_check"] = lu.sides_check(r["graded_category"], r["closing_category"])
+                if r["sides_check"] == "uncertain":
+                    g_un = r["graded_category"] == lu.UNVERIFIED_SIDES
+                    c_un = r["closing_category"] == lu.UNVERIFIED_SIDES
+                    r["sides_uncertain"] = ("neither_recorded" if g_un and c_un else "graded_sides_not_recorded" if g_un
+                                            else "closing_sides_not_recorded")
+            if not r["excluded"] and r["sides_check"] == "differs":
+                r["excluded"] = "side_category_differs"      # a one-sided offer is never a line move of a two-sided one
+            elif not r["excluded"] and r["sides_check"] == "uncertain":
+                r["excluded"] = "unverified_sides"           # reported apart (aggregate "uncertain"), never in the verified stats
     out = aggregate(results, without)
+    # lc-6 (outside aggregate, which stays the shared spec): uncertain historical comparisons - a record that does not establish
+    # its sides - apart from the verified ones, with their own count, reasons and toward_side; and the category pairs excluded
+    unc = [r for r in results if r.get("excluded") == "unverified_sides" and r["status"] == "available"]
+    out["uncertain"] = {"n": len(unc), "by_reason": _count(r.get("sides_uncertain") or "unknown" for r in unc),
+                        "toward_side": _stats([r["toward_side"] for r in unc])}
+    out["side_category_differs"] = _count(f"{r.get('graded_category')}|{r.get('closing_category')}" for r in results
+                                          if r.get("excluded") == "side_category_differs")
     out.update(sport=SPORT, at=now, window_days=days, verify_min=verify_min, limit=limit, truncated=truncated,
-               kind="closing_comparison", compares=CLOSE_LABEL, compared_at=now,
+               kind="closing_comparison", compares=CLOSE_LABEL, compared_at=now, sides_rule=SIDES_RULE,
                by_event_status=_count(r.get("event_status") or "none" for r in results))
     if results_out is not None:
         results_out.extend(results)
+    return out
+
+
+SIDES_RULE = ("lc-6: a line is compared only with a closing of the SAME side category, each read from its own stored "
+              "market_events revision (listed_sides): the graded offer's quote revision (else its offer revision) and the closing's "
+              "last revision before the start (closing_sides). Different categories: excluded side_category_differs (never a line "
+              "move). Either not established: uncertain - excluded unverified_sides from every verified stat and counted apart "
+              "(uncertain: n, by reason, its own toward_side).")
+
+
+def _graded_categories(con, rows):
+    """lc-6: {side row id: category} of the graded offer from its own stored revision: the forecast's quote event (the
+    market_events row the forecast was made on), else the side row's offer revision (the market's revision at the cycle) - a
+    revision counts only when it is a row of that same platform and market."""
+    want = {}
+    for r in rows:
+        evs = []
+        for v in (r.get("quote_event_id"), r.get("offer_revision")):
+            try:
+                evs.append(int(v))
+            except (TypeError, ValueError):
+                continue
+        if evs:
+            want[r["id"]] = (evs, (r.get("platform"), r.get("market_key")))
+    ids = sorted({e for evs, _ in want.values() for e in evs})
+    got = {}
+    for i in range(0, len(ids), PARAMS):
+        part = ids[i:i + PARAMS]
+        for eid, platform, market, sides in con.execute(
+                f"SELECT id, platform, market_key, sides FROM market_events WHERE id IN ({','.join('?' * len(part))})", part):
+            got[eid] = ((platform, market), side_category(platform, sides))
+    out = {}
+    for rid, (evs, pm) in want.items():
+        for e in evs:
+            if e in got and got[e][0] == pm:
+                out[rid] = got[e][1]
+                break
+    return out
+
+
+RECON_PAGE = 2000           # r5: lol_settlements rows one reconcile() reads (its cursor resumes)
+RECON_BUDGET_S = 10.0       # r5: one reconcile() comparison's time budget (the worker's summary step)
+RECON_SKIP_AFTER = 3        # r5: a single settlement row whose comparison fails this many times at page size 1 is skipped (recorded)
+RECON_SKIPPED_KEEP = 200
+
+
+def reconcile(con, w, now, page=RECON_PAGE, days=REPORT_DAYS, budget_s=RECON_BUDGET_S):
+    """r5 (owner 2026-11-30: settlement corrections older than four days through a bounded reconciliation, appended, never
+    overwritten). The usual line re-reads every prior series' latest settlement each cycle (dnp_pairs: no age limit) and the
+    closing comparison re-checks the lines of the last `days` days each rebuild; a correction to a line OLDER than that window
+    is reached here: a persisted cursor (meta recon_settlement_id) walks lol_settlements (append-only, versioned, id order) one
+    page per call; the series of the new versions whose logged lines start before the window are compared again (no window)
+    and their closing_compare records appended on change (compare_write: a duplicate or re-applied correction appends
+    nothing). The cursor moves only after the records are committed, so an interrupted call re-reads the same page and the
+    append-on-change rule keeps every record exactly once. A page whose comparison fails (time budget, database error) keeps
+    the cursor and is retried at half the size next call (meta recon_fail); a single row that still fails RECON_SKIP_AFTER
+    times is skipped and listed (meta recon_skipped: id, series, error, time) so one bad row never pins the cursor. -> counts."""
+    cur = int(_meta(w, "recon_settlement_id", 0) or 0)
+    fail = _meta(w, "recon_fail", None) or {}
+    tries = int(fail.get("n") or 0) if fail.get("cursor") == cur else 0
+    size = max(1, int(page) >> min(tries, 30))
+    got = con.execute("SELECT id, sid FROM lol_settlements WHERE id > ? ORDER BY id LIMIT ?", (cur, size)).fetchall()
+    out = {"cursor": cur, "page": size, "read": len(got), "series": 0, "compared": 0, "appended": 0,
+           "caught_up": len(got) < size, "skipped_total": len(_meta(w, "recon_skipped", []) or [])}
+    if not got:
+        return out
+    lo = z((datetime.fromisoformat(now.replace("Z", "+00:00")) - timedelta(days=days)).isoformat())
+    sids = sorted({sid for _, sid in got if sid})
+    try:
+        old = set()
+        for i in range(0, len(sids), PARAMS):
+            part = sids[i:i + PARAMS]
+            old.update(r[0] for r in w.execute(f"SELECT DISTINCT event FROM side WHERE sport = ? AND start < ? AND event IN "
+                                               f"({','.join('?' * len(part))})", [SPORT, lo] + part))
+        out["series"] = len(old)
+        if old:
+            res = []
+            closing_compare(con, w, now, results_out=res, sides_con=w, sids=old, budget_s=budget_s)
+            out["compared"] = len(res)
+            out["appended"] = compare_write(w, res, now)
+    except (Budget, sqlite3.Error) as e:
+        out["error"] = type(e).__name__
+        if size == 1 and int(fail.get("n1") or 0) + 1 >= RECON_SKIP_AFTER and fail.get("cursor") == cur:
+            skipped = (_meta(w, "recon_skipped", []) or []) + [{"id": got[0][0], "sid": got[0][1], "error": out["error"], "at": now}]
+            with w:
+                _set_meta(w, "recon_skipped", skipped[-RECON_SKIPPED_KEEP:])
+                _set_meta(w, "recon_fail", None)
+                _set_meta(w, "recon_settlement_id", got[0][0])
+            out.update(cursor=got[0][0], skipped=got[0][0], skipped_total=len(skipped))
+            return out
+        n1 = int(fail.get("n1") or 0) + 1 if size == 1 and fail.get("cursor") == cur else 0
+        with w:
+            _set_meta(w, "recon_fail", {"cursor": cur, "n": tries + 1, "n1": n1, "error": out["error"], "at": now})
+        return out
+    with w:
+        _set_meta(w, "recon_settlement_id", got[-1][0])
+        _set_meta(w, "recon_fail", None)
+    out["cursor"] = got[-1][0]
     return out
 
 
@@ -971,9 +1267,10 @@ def _count(xs):
 
 
 CMP_COLS = ("sport", "key", "event", "line_at_grade", "forecast_id", "side", "variant", "graded_at", "start", "status", "reason",
-            "detail", "closing", "closing_seen", "last_seen", "movement", "toward_side", "event_status", "excluded")
+            "detail", "closing", "closing_seen", "last_seen", "movement", "toward_side", "event_status", "excluded",
+            "graded_category", "closing_category", "sides_check")
 CMP_STATE = ("forecast_id", "side", "status", "reason", "detail", "closing", "closing_seen", "last_seen", "movement",
-             "toward_side", "event_status", "excluded")
+             "toward_side", "event_status", "excluded", "sides_check")
 
 
 def _cmp_val(rec, c):
@@ -1009,6 +1306,32 @@ def compare_write(ul, results, now):
     return n
 
 
+MOVED_RULE = ("lc-6: a moved line is in the verified headline when its latest side row was computed under the side rule "
+              "(side_category stored: its usual line counts only prior closings of the line's own category); a row written before "
+              "is kept unchanged and left out of the verified headline and its denominator (computed_before_side_rule).")
+
+
+def _moved_split(ul, last):
+    """lc-6 owner audit: the moved lines (latest row per line, dir set) - verified (side rule) vs excluded, with the reason."""
+    out = {"rule": MOVED_RULE, "verified": {"moved": 0, "unexplained": 0, "by_side_category": {}}, "excluded": {}}
+    if "side_category" not in {r[1] for r in ul.execute("PRAGMA table_info(side)")}:
+        out["excluded"]["computed_before_side_rule"] = ul.execute(f"SELECT COUNT(*) FROM side WHERE {last} AND dir IS NOT NULL").fetchone()[0]
+        return out
+    for cat, expl, n in ul.execute(f"SELECT side_category, explained, COUNT(*) FROM side WHERE {last} AND dir IS NOT NULL "
+                                   "GROUP BY side_category, explained"):
+        if cat in lu.SIDE_CATEGORIES[:3]:
+            v = out["verified"]
+            v["moved"] += n
+            v["unexplained"] += 0 if expl else n
+            v["by_side_category"][cat] = v["by_side_category"].get(cat, 0) + n
+        else:
+            why = "computed_before_side_rule" if cat is None else lu.UNVERIFIED_SIDES
+            out["excluded"][why] = out["excluded"].get(why, 0) + n
+    v = out["verified"]
+    v["unexplained_rate"] = round(v["unexplained"] / v["moved"], 4) if v["moved"] else None
+    return out
+
+
 def _has(ul, table):
     return ul.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone() is not None
 
@@ -1038,16 +1361,25 @@ def summary(path=None, limit=LATEST_UNEXPLAINED, con=None, now=None, every_s=REP
                 "history_rows": ul.execute("SELECT COUNT(*) FROM eligibility").fetchone()[0] if erows else 0,
                 "latest_not_counted": [dict(zip(("event", "status", "detail", "start", "checked_at"), r)) for r in erows
                                        if r[1] != "complete"][:REPORT_SAMPLE]}
+        moved_split = _moved_split(ul, last)
+        cs = ({"rule": SIDES_RULE, "by_category": dict(ul.execute("SELECT category, COUNT(*) FROM closing_sides GROUP BY category")
+                                                       .fetchall()),
+               "by_basis": dict(ul.execute("SELECT basis, COUNT(*) FROM closing_sides GROUP BY basis").fetchall())}
+              if _has(ul, "closing_sides") else None)
         cmp_doc = REPORT.get("doc")
         if con is not None and (cmp_doc is None or REPORT.get("mono") is None or time.monotonic() - REPORT["mono"] >= every_s):
             try:
                 at = z(now) if now else z(datetime.now(timezone.utc).isoformat())
                 results = []
-                cmp_doc = closing_compare(con, ul, at, results_out=results)
                 # its own record (worker only: summary() reads the store read-only, the write has its own connection)
                 w = connect(p)
                 try:
+                    cmp_doc = closing_compare(con, ul, at, results_out=results, sides_con=w)
                     cmp_doc["records_written"] = compare_write(w, results, at)
+                    try:                                                  # r5: corrections to lines older than the window
+                        cmp_doc["reconcile"] = reconcile(con, w, at)      # (its own failures are handled and recorded inside)
+                    except sqlite3.Error as e:                            # e.g. lol_settlements unreadable: the window report stands
+                        cmp_doc["reconcile"] = {"error": type(e).__name__}
                     cmp_doc["records"] = w.execute("SELECT COUNT(*) FROM closing_compare WHERE sport = ?", (SPORT,)).fetchone()[0]
                 finally:
                     w.close()
@@ -1064,6 +1396,7 @@ def summary(path=None, limit=LATEST_UNEXPLAINED, con=None, now=None, every_s=REP
            # every reason is context (weight 0): no model contribution is recorded for any forecast revision
            "reasons_role": "context", "model_contribution_recorded": False,
            "closings": {"rows": closings[0], "first_seen": closings[1], "last_seen": closings[2]}, "latest_unexplained": latest,
+           "moved_lines": moved_split, "closing_sides": cs,
            "coverage": {"buckets": list(COVERAGE), "passes": passes,
                         "actual": (passes[-1].get("actual") if passes else None), "actual_rule": ACTUAL_RULE}}
     if cmp_doc is not None:

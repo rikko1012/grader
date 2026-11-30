@@ -16,7 +16,7 @@ VALUES = [45, 40, 38, 30, 50, 41, 39, 20, 44, 42, 60]          # newest first; g
 def data():
     ser = [{"date": f"2026-10-{20 - i:02d}", "opponent": f"T{i}", "value": v} for i, v in enumerate(VALUES)]
     mids = [f"hltv-{i}" for i in range(11)]
-    rows = [{"event_id": f"hltv:{i}", "line": ln} for i, ln in
+    rows = [{"event_id": f"hltv:{i}", "line": ln, "over_offered": 1, "under_offered": 1} for i, ln in
             [(0, 40.5), (1, 40.0), (2, 36.5), (3, 33.5), (4, 48.5), (5, 41.5), (10, 10.5)]]
     return ser, mids, rows
 
@@ -82,7 +82,8 @@ def test_the_card_passes_the_tiles_lookup(monkeypatch):
     ser, mids, rows = data()
     monkeypatch.setenv("SCOUT_CLOSING_LINES", "1")
     monkeypatch.setattr(cl, "rows_for", lambda *a: rows)
-    x = {"nick": "vargo", "prop": "kills", "scope": "12", "book": "underdog", "player_id": 7}
+    x = {"nick": "vargo", "prop": "kills", "scope": "12", "book": "underdog", "player_id": 7, "over_available": True,
+         "under_available": True}
     full = {"ser": ser, "mids": mids}
     monkeypatch.setattr(wl, "_ineligible_for", lambda row: look({"hltv:0": "void"}) if row is x else None)
     out = workspace_api._closing(Srv(), x, full)

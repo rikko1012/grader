@@ -44,9 +44,9 @@ def seed_card(line_types=("standard",)):
     for b, lt in [("underdog", "standard")] + [("prizepicks", t) for t in line_types]:
         for i, (o, line) in rows.items():
             c.execute("INSERT INTO closing_lines (ident, version, sport, book, event_id, player_key, prop, scope, line_type, line, open_line, lock_utc, "
-                      "last_seen_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", (f"{b}-{lt}-{i}", "cl-1", "cs2", b, f"hltv:{i}", "vargo", "kills", "12",
-                                                                         lt, line, o, f"2026-10-{28 - i:02d}T12:00:00+00:00",
-                                                                         f"2026-10-{28 - i:02d}T11:59:00+00:00"))
+                      "last_seen_at, over_offered, under_offered) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,1)",   # lc-6: two-sided, as written at lock
+                      (f"{b}-{lt}-{i}", "cl-1", "cs2", b, f"hltv:{i}", "vargo", "kills", "12", lt, line, o,
+                       f"2026-10-{28 - i:02d}T12:00:00+00:00", f"2026-10-{28 - i:02d}T11:59:00+00:00"))
     c.commit()
     c.close()
 

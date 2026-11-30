@@ -286,7 +286,8 @@ def rows_for(player_key, prop, scope, book, line_type, limit=DRAWER_LIMIT):
         return []
     try:
         return [dict(r) for r in con.execute(
-            "SELECT event_id, line, open_line, lock_utc, last_seen_at FROM closing_lines WHERE player_key = ? AND prop = ? AND scope = ? "
+            "SELECT event_id, line, open_line, lock_utc, last_seen_at, over_offered, under_offered FROM closing_lines "
+            "WHERE player_key = ? AND prop = ? AND scope = ? "
             "AND book = ? AND line_type = ? ORDER BY lock_utc DESC LIMIT ?",
             (player_key, prop, str(scope), book, line_type, int(limit)))]
     except sqlite3.Error:

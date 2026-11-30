@@ -152,14 +152,15 @@ def unit(**kw):
              start=iso(LOCK), at=clu._iso(NOW), side="More", model_version=MV, pick_id=1, forecast_id=1, revision="forecast:1",
              revision_src="forecast", offer_id="u1", offer_seen_at=clu._iso(NOW - 3), lock_at=iso(LOCK), cl_ident=IDENT,
              player_key="vargo", prop="kills", scope="12", line_type="standard", variant="standard", match_slug="tonight",
-             settle_slug="tonight", reasons_used=0)
+             settle_slug="tonight", reasons_used=0, side_category="two_sided_standard")   # lc-6: stored with the row
     r.update(kw)
     return r
 
 
 def closing_row(line, **kw):
     r = {"ident": IDENT, "event_id": "hltv:900", "match_slug": "tonight", "settle_slug": "tonight", "line": line, "lock_utc": iso(LOCK),
-         "last_seen_at": iso(LOCK - 60), "first_seen_at": iso(NOW - 3600), "offer_id": "u1", "start_utc": iso(LOCK)}
+         "last_seen_at": iso(LOCK - 60), "first_seen_at": iso(NOW - 3600), "offer_id": "u1", "start_utc": iso(LOCK),
+         "over_offered": 1, "under_offered": 1}                     # lc-6: a two-sided closing as written at lock
     r.update(kw)
     return r
 

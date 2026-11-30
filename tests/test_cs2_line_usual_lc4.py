@@ -186,7 +186,8 @@ def _cmp_setup(tmp, picks):
     x = board_row(side="More", graded_model="m1", start=iso(NOW + 3600))
     run(tmp, [x], closing=_five())
     closing = _five() + [{"event_id": "hltv:900", "match_slug": "tonight", "settle_slug": "tonight", "line": 39.5,
-                          "lock_utc": iso(NOW + 3600), "ident": clu._cl_ident(dict(x, book="underdog")), "last_seen_at": iso(NOW + 3000)}]
+                          "lock_utc": iso(NOW + 3600), "ident": clu._cl_ident(dict(x, book="underdog")), "last_seen_at": iso(NOW + 3000),
+                          "over_offered": 1, "under_offered": 1}]
     closing_db(tmp, closing)
     return x
 

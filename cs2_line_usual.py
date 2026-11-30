@@ -148,11 +148,15 @@ REV_COLS = (("side", "TEXT"), ("model_version", "TEXT"), ("pick_id", "INTEGER"),
             # from the live HLTV series (baseline_at) and whether this pass used them live ("series") or the persisted baseline
             # ("baseline"); the prior events the usual line counts and the ones left out as ineligible (event:reason)
             ("record", "TEXT"), ("baseline_at", "TEXT"), ("baseline_src", "TEXT"), ("usual_events", "TEXT"),
-            ("excluded_events", "TEXT"))
+            ("excluded_events", "TEXT"),
+            # lc-6 (owner 2026-11-30 "one-sided lines"): this offer's side category at the pass (workspace_linehist.offer_category:
+            # the feed's listed sides as stored on the board row). A row with it was computed under the side rule (its usual line
+            # counts only prior closings of the same category); a row without it (written before) is not in the verified headline
+            ("side_category", "TEXT"))
 SIDE_COLS = ("version", "sport", "key", "event", "line", "usual", "n", "gap", "dir", "explained", "codes", "basis", "book",
              "row_id", "graded_at", "start", "at") + tuple(c for c, _ in REV_COLS)
 CHANGE_COLS = ("dir", "codes", "usual", "n", "gap", "explained",   # a new row when the latest row differs in any of these
-               "side", "model_version", "pick_id", "forecast_id")
+               "side", "model_version", "pick_id", "forecast_id", "side_category")
 FC_MAX = 60000                 # forecasts rows read per pass (board pick ids only, indexed on pick_id)
 FC_CHUNK = 400
 SUPPORTED_SCOPES = ("12", "1", "123")   # the card's history rule (workspace_api._history) knows these maps scopes
@@ -174,7 +178,8 @@ CLOSE_NOTE = ("Line points only. toward_side > 0 = the closing line moved toward
 CLOSE_SAMPLE = 50
 BASELINE_MAX_S = 12 * 3600     # lc-3: a persisted tile baseline is never served older than this (from its computed_at)
 BASE_SCAN = 50000              # baseline rows read back on start (newest first, bounded)
-BASE_REASONS = ("expired", "identity_changed", "tile_rows_changed", "newer_event", "settlement_changed", "scope_changed")
+BASE_REASONS = ("expired", "identity_changed", "tile_rows_changed", "newer_event", "settlement_changed", "scope_changed",
+                "sides_changed")
 INELIGIBLE = ("void", "rescheduled")   # a prior event with one of these pick-log settlements never counts in the usual line
 UNIT_CHUNK = 500               # side rows (and their closing idents) read per step of the report
 FALLBACK_MAX = 2000            # indexed fallback reads per report (an ident with no closing row)
@@ -192,6 +197,8 @@ def reset():
     _RC["last_try"].clear()
     _RC["since_start"].clear()
     _FOLD.update(at=0.0, store=None)
+    _LATE.clear()
+    _LATE_CAP[0] = None
     _CLOSE.update(at=0.0, doc=None)
     _ADMIN.update(at=0.0, doc=None)
     _SCHEMA_OK[0] = None
@@ -349,7 +356,11 @@ class _Store:
         self.pids = None if pids is None else frozenset(pids)
         self.ev = {}            # (pid, slug) -> (logged_t, p_team, team, logged ISO) of the newest row logged before start / so far
         self.outcome = {}       # (pid, prop, scope) -> {slug: (start_t, actual)}  HLTV-settled only
-        self.pick_lines = {}    # (pid, prop, scope, book, lt) -> {slug: (logged_t, start_t, line)}
+        self.pick_lines = {}    # (pid, prop, scope, book, lt) -> {slug: (logged_t, start_t, line, pick row id)}
+        self.qcat = {}          # lc-6: pick row id -> side category of its stored board quote (forecasts.quote), read on demand
+        self.picks_con = None   # lc-6: the pick log connection the fold read (tests); None = picklog's own reader
+        self.late_done = set()  # r5 settlement: tile games older than the fold window whose pick-log rows this fold read
+        self.late = {"games": 0, "slugs": 0, "rows": 0, "capped": 0, "kept": 0, "unread": 0}
         self.rev = {}           # (pid, slug, prop, scope, book, lt, line) -> (pick row id, pick side, model_version)
         self.status = {}        # lc-3: (pid, slug, prop, scope, book) -> settlement of that event ("void" / "rescheduled" / "played" / "open")
         self.starts = {}        # lc-3: pid -> {slug: start} of every event of his read (a newer event voids a persisted baseline)
@@ -382,7 +393,7 @@ class _Store:
                 d = self.pick_lines.setdefault((pid, prop, scope, book, lt), {})
                 old = d.get(slug)
                 if old is None or lg > old[0]:
-                    d[slug] = (lg, st, float(line))
+                    d[slug] = (lg, st, float(line), rid)
             if src == "hltv" and _num(actual) is not None and st <= now:
                 self.outcome.setdefault((pid, prop, scope), {})[slug] = (st, float(actual))
         self.slugs = {}         # 'hltv:<id>' / event id -> {slugs the pick log may use for it}
@@ -423,6 +434,7 @@ def _fold(now, picks_con=None, closing_path=None, pids=None):
     if picks_con is None and closing_path is None and _FOLD["store"] is not None and now - _FOLD["at"] < FOLD_S:
         return _FOLD["store"]
     st = _Store(_read_closing(now, closing_path), _read_picks(now, picks_con), now, pids)
+    st.picks_con = picks_con
     if picks_con is None and closing_path is None:
         _FOLD.update(at=now, store=st)
     return st
@@ -607,6 +619,198 @@ def _eligible_tile(store, x, t):
             used, excluded)
 
 
+PICK_QUOTE_MAX = 400           # lc-6: pick rows whose stored quote one pass reads (pick-log basis rows only; cached per fold)
+
+
+def quote_category(q):
+    """lc-6: the side category one stored forecast quote states (forecasts.quote, written by server.py with each forecast
+    revision): its "over_available" / "under_available" - the adapter's own listed-sides flags on the graded board row
+    (prizepicks.py / underdog.py), the flags closing_lines._offered writes a closing row's over_offered / under_offered from.
+    A flag the quote does not carry as a boolean falls back to the pl-2 anchor record of the same offer (anchors.target
+    over_offered / under_offered, when it is a boolean); otherwise that side is not established (None). Tri-state: never
+    inferred from a payout or from what an older filter allowed. q: the parsed quote dict or its JSON text."""
+    if isinstance(q, str):
+        try:
+            import json
+            q = json.loads(q)
+        except ValueError:
+            q = None
+    if not isinstance(q, dict):
+        return lu.UNVERIFIED_SIDES
+    tgt = ((q.get("anchors") or {}).get("target") if isinstance(q.get("anchors"), dict) else None) or {}
+    tgt = tgt if isinstance(tgt, dict) else {}
+
+    def flag(avail, offered):
+        v = q.get(avail)
+        if isinstance(v, bool):
+            return v
+        v = tgt.get(offered)
+        return v if isinstance(v, bool) else None
+    return lu.side_category(flag("over_available", "over_offered"), flag("under_available", "under_offered"))
+
+
+def _pick_cats(store, rows):
+    """lc-6: {pick row id: side category} for the pick-log basis lines `rows` ({"_rid", "line", "_st"}): the newest forecast of that
+    pick logged before the event's start at the same line that has a stored board quote (forecasts.quote), read by pick_id
+    (indexed, chunked, at most PICK_QUOTE_MAX new ids per call; cached on the fold). No quote -> not in the answer (unverified)."""
+    want = {r["_rid"]: r for r in rows if isinstance(r.get("_rid"), int)}
+    todo = [i for i in want if i not in store.qcat][:PICK_QUOTE_MAX]
+    if todo:
+        con, own = store.picks_con, False
+        try:
+            if con is None:
+                import picklog
+                if not Path(picklog.DB).exists():
+                    raise LookupError("no pick log")
+                con, own = picklog._read_db(), True
+            if "quote" in {c[1] for c in con.execute("PRAGMA table_info(forecasts)")}:
+                best = {}
+                for i in range(0, len(todo), FC_CHUNK):
+                    part = todo[i:i + FC_CHUNK]
+                    for pk, logged, line, q in con.execute(
+                            f"SELECT pick_id, logged_at, line, quote FROM forecasts WHERE pick_id IN ({','.join('?' * len(part))}) "
+                            "AND quote IS NOT NULL ORDER BY id", part):
+                        r, lg = want.get(pk), _ts(logged)
+                        if r is None or lg is None or lg >= r["_st"] or _num(line) is None or float(line) != float(r["line"]):
+                            continue
+                        best[pk] = q                    # ascending id: the newest qualifying quote wins
+                for pk in todo:
+                    store.qcat[pk] = quote_category(best[pk]) if pk in best else None
+            else:
+                store.qcat.update({pk: None for pk in todo})
+        except (sqlite3.Error, LookupError):
+            pass                                        # unreadable: nothing cached, the lines stay unverified this pass
+        finally:
+            if own and con is not None:
+                con.close()
+    return {i: store.qcat.get(i) for i in want}
+
+
+LATE_MAX = 400                 # r5: old tile games whose pick-log rows one fold reads (the newest 10 games of each board row)
+LATE_REREAD_S = 6 * 3600       # r5: past LATE_MAX known games, a game is read again once its last read is this old (rotation)
+LATE_KEEP = 20000              # r5: old games whose last read is kept between folds (the oldest read is dropped first)
+_LATE = {}                     # (pid, hltv key, prop, scope, book, line type) -> {"at", "slugs", "status": {status key: code}}
+_LATE_CAP = [None]             # when the last fold reached LATE_MAX with a game still due (rotation from then on)
+
+
+def _late_apply(store, k, hit):
+    for sl in hit["slugs"]:
+        store.slugs.setdefault(k, set()).add(sl)
+        store.canon.setdefault(sl, k)
+    for sk, code in hit["status"].items():
+        if _RANK[code] > _RANK[store.status.get(sk, "open")]:
+            store.status[sk] = code
+        else:
+            store.status.setdefault(sk, code)
+
+
+def _late_fill(store, x, closing, now):
+    """r5 (owner 2026-11-30: settlement corrections at any age): the fold reads the pick log of the last WINDOW_D days (re-read
+    in full every FOLD_S, so a correction inside it is seen within FOLD_S whatever its age). A tile game that locked BEFORE that
+    window would have no settlement and count as eligible; this reads exactly those games' slugs (closing_lines, indexed on
+    ix_cl_player) and their pick-log rows (picks_match), folded into the same store.status the tile, the block and the card's
+    lookup read. Bounded: at most LATE_MAX game reads per fold. Each read is kept (_LATE, at most LATE_KEEP games) and applied
+    on later folds, so the cap never turns a read game back into an unread one; while at most LATE_MAX old games are known and
+    no fold reached the cap within LATE_REREAD_S, every one is read again each fold (a correction is seen within FOLD_S); else
+    the reads rotate - a game is read when never read or once its last read is LATE_REREAD_S old - so a correction to any of
+    them is seen within LATE_REREAD_S plus the folds the rotation needs. late_games counts reads, kept reads applied, capped and unread games.
+    Background pass only - the card path stays a dict lookup."""
+    import workspace_linehist as wl
+    cut = now - WINDOW_D * 86400
+    pid = _pid(x.get("player_id"))
+    if pid is None:
+        return
+    base = (x.get("prop"), str(x.get("scope") or "12"), _book(x), _line_type(x))
+    old = []
+    for c in closing[:60]:
+        k, lk = wl._hltv_key(c.get("event_id")), _ts(c.get("lock_utc"))
+        if k and lk is not None and lk < cut and (pid, k) + base not in store.late_done and k not in old:
+            old.append(k)
+    if not old:
+        return
+    # few old games known and no cap reached lately: every one is read each fold; else rotation (due = never read, or old read)
+    every = len(_LATE) <= LATE_MAX and (_LATE_CAP[0] is None or now - _LATE_CAP[0] >= LATE_REREAD_S)
+    todo = []
+    for k in old:
+        gk = (pid, k) + base
+        store.late_done.add(gk)
+        hit = _LATE.get(gk)
+        due = hit is None or every or now - hit["at"] >= LATE_REREAD_S
+        if due and store.late["games"] < LATE_MAX:
+            store.late["games"] += 1
+            todo.append(k)
+            continue
+        if due:
+            store.late["capped"] += 1
+            _LATE_CAP[0] = now
+        if hit is not None:
+            store.late["kept"] += 1
+            _late_apply(store, k, hit)
+        else:
+            store.late["unread"] += 1                 # never read yet: counts as before r5 until its read (next folds)
+    if not todo:
+        return
+    got = {k: {"at": now, "slugs": {k.replace("hltv:", "hltv-")}, "status": {}} for k in todo}
+    try:
+        import closing_lines as cl
+        p = cl.db_path()
+        if p.exists():
+            ccon = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
+            try:
+                for eid, ms, ss in ccon.execute(
+                        "SELECT event_id, match_slug, settle_slug FROM closing_lines WHERE player_key = ? AND prop = ? AND scope = ? "
+                        "AND book = ? AND line_type = ? AND lock_utc < ? LIMIT 200",
+                        (cl.norm(x.get("nick") or x.get("player")), base[0], base[1], base[2], base[3], _iso(cut).replace("Z", ""))):
+                    k = _ekey(eid)
+                    if k in got:
+                        got[k]["slugs"].update(sl for sl in (ms, ss) if sl)
+            finally:
+                ccon.close()
+        con, own = store.picks_con, False
+        if con is None:
+            import picklog
+            if not Path(picklog.DB).exists():
+                return
+            con, own = picklog._read_db(), True
+        try:
+            have = {c[1] for c in con.execute("PRAGMA table_info(picks)")}
+            cols = ("player_id, match_slug, prop, COALESCE(scope, '12'), COALESCE(book, 'underdog'), "
+                    + ("status" if "status" in have else "NULL") + ", "
+                    + ("json_extract(result, '$.schedule.decision'), json_array_length(json_extract(result, '$.schedule.relisted'))"
+                       if "result" in have else "NULL, NULL"))
+            by_slug = {sl: k for k, g in got.items() for sl in g["slugs"]}
+            sl = sorted(by_slug)
+            store.late["slugs"] += len(sl)
+            for i in range(0, len(sl), 200):
+                part = sl[i:i + 200]
+                for rpid, slug, prop, scope, book, st, dec, reln in con.execute(
+                        f"SELECT {cols} FROM picks WHERE match_slug IN ({','.join('?' * len(part))})", part):
+                    if _pid(rpid) != pid or slug not in by_slug:
+                        continue
+                    store.late["rows"] += 1
+                    sk, code = (pid, slug, prop, str(scope), book), settlement_code(st, dec, reln)
+                    stt = got[by_slug[slug]]["status"]
+                    if _RANK[code] > _RANK[stt.get(sk, "open")]:
+                        stt[sk] = code
+                    else:
+                        stt.setdefault(sk, code)
+        finally:
+            if own:
+                con.close()
+    except sqlite3.Error:
+        for k in todo:                                # unreadable: the kept read (if any) stands this fold
+            hit = _LATE.get((pid, k) + base)
+            if hit is not None:
+                _late_apply(store, k, hit)
+        return
+    for k, g in got.items():
+        _LATE[(pid, k) + base] = g
+        _late_apply(store, k, g)
+    if len(_LATE) > LATE_KEEP:
+        for gk in sorted(_LATE, key=lambda q: _LATE[q]["at"])[:len(_LATE) - LATE_KEEP]:
+            del _LATE[gk]
+
+
 def _canon(store, s):
     """One prior event's ONE name (lc-4 item 7): the HLTV key closing_lines.db joins to that slug, else the slug's own HLTV key
     ('hltv-123' -> 'hltv:123'), else the slug. Two slugs of one match (a slug switch, match vs settle slug) count once."""
@@ -637,23 +841,40 @@ def _prior_for(store, x, t, now):
     slugs_now = {s for s in (x.get("settle_slug"), x.get("match_slug")) if s}
     pl = store.pick_lines.get((pid, x.get("prop"), str(x.get("scope") or "12"), _book(x), _line_type(x))) or {}
     per = {}                                          # one entry per prior EVENT (canonical name), all its slugs
-    for s, (lg, st, line) in pl.items():
+    for s, (lg, st, line, rid) in pl.items():
         ev = _canon(store, s)
         if s in slugs_now or _ekey(s) in al or ev in al:
             continue
         g = per.setdefault(ev, {"slugs": set(), "best": None})
         g["slugs"].add(s)
         if g["best"] is None or lg > g["best"][0]:
-            g["best"] = (lg, st, line)
+            g["best"] = (lg, st, line, rid)
     rows = []
     for ev, g in per.items():
-        lg, st, line = g["best"]
+        lg, st, line, rid = g["best"]
         code = _event_status(store, pid, g["slugs"], x)
         if code != "played":                          # the pick-log basis has no HLTV proof of play: a scored result is it
             if st < now:
                 info["excluded"].append((ev, code or "open"))
             continue
-        rows.append({"event": ev, "start": _iso(st), "line": line, "seen": _iso(lg), "line_type": "standard", "_slugs": g["slugs"]})
+        rows.append({"event": ev, "start": _iso(st), "line": line, "seen": _iso(lg), "line_type": "standard", "_slugs": g["slugs"],
+                     "_rid": rid, "_st": st})
+    # lc-6: a usual line only from prior lines of this offer's side category. A pick-log line's sides come from its OWN stored
+    # record: the board quote saved with that pick's forecast revision (quote_category: forecasts.quote over_available /
+    # under_available, logged before the event's start at the same line). A line with no such quote is unverified_sides and never
+    # counts (kept as stored).
+    cats = _pick_cats(store, rows)
+    for r in rows:
+        r["category"] = cats.get(r["_rid"])
+    cat, kept = _offer_category(x), []
+    for r in rows:
+        why = lu.side_exclusion(cat, r.get("category"))
+        if why:
+            if r["start"] < _iso(now):
+                info["excluded"].append((r["event"], why))
+            continue
+        kept.append(r)
+    rows = kept
     info["n_prior"] = sum(1 for r in rows if r["start"] < _iso(now))
     u = lu.usual(rows, now=_iso(now))
     if not u:
@@ -750,11 +971,12 @@ def _base_new(store, x, inp, t, now):
                                        default=None)),
             "elig": {k: _event_status(store, _pid(x.get("player_id")), _tile_slugs(store, k), x)
                      for k in list(t["events"]) + [e[0] for e in t.get("excluded") or ()]},
+            "category": _offer_category(x),           # lc-6: the offer's side category the tile was computed for
             "computed_at": _iso(now), "confirmed_at": _iso(now), "source": "hltv_year_cache + closing_lines.rows_for"}
 
 
 _BASE_SAME = ("avg", "n", "events", "lines", "mids", "newest", "closing_fp", "closing_max_lock", "pick_max_start", "elig", "nick", "team",
-              "player_id", "others", "dates", "excluded")
+              "player_id", "others", "dates", "excluded", "category")
 
 
 def _base_put(store, x, inp, t, now, pending):
@@ -783,7 +1005,9 @@ def _base_check(store, rec, x, rows, now):
                         on / after its newest game's day, or a pick-log event that started after the newest one it saw or from
                         the day after its newest game;
     settlement_changed  one of its games moved in or out of eligibility (settled void or re-listed since; open -> played is not
-                        a change)."""
+                        a change);
+    sides_changed       lc-6: the offer's side category differs from the one the baseline was computed for, or (a baseline stored
+                        before lc-6, no category) one of its counted games' closing rows is of another / an unestablished category."""
     if now - (_ts(rec.get("confirmed_at")) or 0) > BASELINE_MAX_S:
         return "expired"
     nick, team = _who(x)
@@ -793,6 +1017,8 @@ def _base_check(store, rec, x, rows, now):
         return "identity_changed"
     if _closing_fp(rows, rec.get("mids") or []) != rec.get("closing_fp"):
         return "tile_rows_changed"
+    if _sides_moved(rec, x, rows):
+        return "sides_changed"
     import workspace_linehist as wl
     day, mids, al = _newest_day(rec), set(rec.get("mids") or ()), _aliases(x)
     if rec.get("rule") == "lc-4":                     # lc-4: newer = a prior event it did not have when read live
@@ -817,6 +1043,21 @@ def _base_check(store, rec, x, rows, now):
         if known_pick is None or st > known_pick or (day is not None and st >= day + 86400):
             return "newer_event"                      # started since it was computed, or the day after its newest game
     return _settlement_moved(store, rec, x)
+
+
+def _offer_category(x):
+    import workspace_linehist as wl
+    return wl.offer_category(x)
+
+
+def _sides_moved(rec, x, rows):
+    """lc-6: True when this baseline no longer describes the side rule's tile: another offer category, or a counted game whose
+    closing row (the tile's own first usable row of that match) fails the side rule for this offer."""
+    import workspace_linehist as wl
+    if rec.get("category") is not None and rec["category"] != _offer_category(x):
+        return True
+    look = wl.side_lookup(x, rows, _closing_stale)
+    return any(look(k) for k in rec.get("events") or ())
 
 
 def _settlement_moved(store, rec, x):
@@ -881,8 +1122,11 @@ def _tile_for(store, x, inp, now, pending):
     when nothing could be read."""
     if not lu.is_standard(_line_type(x)):
         return None, "n/a", None
+    if isinstance(inp, dict) and isinstance(inp.get("closing"), list):
+        _late_fill(store, x, inp["closing"], now)     # r5: a tile game older than the fold window still gets its settlement
     if inp is not None and not inp.get("cold"):
-        t = tile(dict(inp, ineligible=_inel(store, x)))
+        import workspace_linehist as wl              # lc-6: settlement first, then the side category (the card's own lookup)
+        t = tile(dict(inp, ineligible=wl.sided(x, inp.get("closing") or [], _inel(store, x), stale=_closing_stale)))
         if t["n"] is not None:
             _base_put(store, x, inp, t, now, pending)
         return t, "series", None
@@ -996,7 +1240,9 @@ def _cov_new():
             # lc-3: where each usual line's tile came from (with_usual = series + baseline; never a manufactured row)
             "with_usual_by_source": {"series": 0, "baseline": 0},
             "with_usual_by_basis": {"closing_tile": 0, "pick_log": 0},
-            "ineligible_events_excluded": {c: 0 for c in INELIGIBLE + ("open",)},
+            "ineligible_events_excluded": {c: 0 for c in INELIGIBLE + ("open",) + lu.SIDE_EXCLUSIONS},
+            # lc-6: the board's standard lines by their own side category (the usual line counts only prior closings of it)
+            "lines_by_side_category": {c: 0 for c in lu.SIDE_CATEGORIES},
             "usual_differs_from_tile": 0}
 
 
@@ -1114,6 +1360,9 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
             x = x if x.get("book") else dict(x, book=bk)
             std = lu.is_standard(_line_type(x)) and _variant(x) in STANDARD_VARIANTS
             c["standard_seen"] += int(std)
+            if std:
+                cat_ = _offer_category(x)
+                c["lines_by_side_category"][cat_] = c["lines_by_side_category"].get(cat_, 0) + 1
             if _num(x.get("line")) is None or x.get("id") is None:
                 bump(c, "stale_or_missing_price" if std else "alternate_line")
                 continue
@@ -1253,6 +1502,14 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
     coverage["keys"]["qualifying_lines"] = coverage["with_usual"]
     coverage["keys"]["moved_lines"] = coverage["moved_above"] + coverage["moved_below"]
     coverage["recompute"] = rc
+    coverage["settlement_read"] = {"window_days": WINDOW_D, "fold_s": FOLD_S, "rows_max": PICKS_MAX, "late_games": dict(store.late),
+                                   "late_max": LATE_MAX, "late_reread_s": LATE_REREAD_S, "late_known": len(_LATE),
+                                   "rule": ("the pick log of the last window_days is re-read in full every fold_s (a correction "
+                                            "at any age inside it is seen within fold_s); a tile game that locked before the "
+                                            "window has its own pick-log rows read by slug (late_games: at most late_max reads per "
+                                            "fold, every known old game each fold while late_known <= late_max, else rotating - "
+                                            "never-read games first, then reads older than late_reread_s; a kept read is applied "
+                                            "until its next read), so no age limit applies to a counted game")}
     stats = {"version": VERSION, "at": stamp, "rows": len(out), "moved": sum(1 for b in blocks if b.get("dir")),
              "explained": sum(1 for b in blocks if b.get("explained")),
              "basis": {s: sum(1 for b in blocks if b["basis"] == s) for s in ("closing_tile", "pick_log")},
@@ -1350,7 +1607,8 @@ def _side_row(x, b, stamp, rev=None, seen_t=None, meta=None):
             "record": "usual_line", "baseline_at": meta.get("baseline_at") if b else None,
             "baseline_src": meta.get("baseline_src") if b else None,
             "usual_events": ",".join(str(e) for e in meta.get("events") or ()) or None,
-            "excluded_events": ",".join(f"{e}:{c}" for e, c in meta.get("excluded") or ()) or None}
+            "excluded_events": ",".join(f"{e}:{c}" for e, c in meta.get("excluded") or ()) or None,
+            "side_category": _offer_category(x)}
 
 
 # ------------------------------------------------------------------------------------------------ background thread
@@ -1510,11 +1768,45 @@ def admin_doc():
         doc["latest_unexplained"] = [dict(r) for r in con.execute(
             f"SELECT * FROM line_usual WHERE id IN ({latest}) AND dir IS NOT NULL AND explained = 0 ORDER BY id DESC LIMIT ?",
             (floor, ADMIN_LATEST))]
+        try:
+            doc["moved_lines"] = _moved_split(con, latest, floor)
+        except sqlite3.Error as e:                     # a store from before lc-6 (no side_category column yet)
+            doc["moved_lines"] = {"error": type(e).__name__}
     except sqlite3.Error as e:
         doc["error"] = type(e).__name__
     finally:
         con.close()
     return doc
+
+
+SIDE_RULE = ("lc-6 (owner 2026-11-30): a usual line counts only prior closings of the offer's own side category, each closing's "
+             "category read from its own stored record (closing_lines over_offered / under_offered, written at lock from the feed's "
+             "listed sides); a pick-log prior line counts only with the board quote saved with that pick's forecast revision "
+             "(forecasts.quote over_available / under_available, logged before the start at the same line) of the same category - "
+             "without one it is unverified_sides and left out. A moved line is VERIFIED when its "
+             "latest record was computed under this rule (side_category stored); a record written before it is kept unchanged and "
+             "left out of the verified headline and its denominator (reason computed_before_side_rule).")
+
+
+def _moved_split(con, latest, floor):
+    """lc-6 owner audit: moved lines (latest record per line, dir set) split into the verified headline (computed under the side
+    rule) and the uncertain ones (written before it), by sport, with the excluded count and reason."""
+    out = {"rule": SIDE_RULE, "verified": {}, "excluded": {}}
+    for sp, cat, expl, n in con.execute(
+            f"SELECT sport, side_category, explained, COUNT(*) FROM line_usual WHERE id IN ({latest}) AND dir IS NOT NULL "
+            "GROUP BY sport, side_category, explained", (floor,)):
+        if cat in lu.SIDE_CATEGORIES[:3]:
+            v = out["verified"].setdefault(sp, {"moved": 0, "unexplained": 0, "by_side_category": {}})
+            v["moved"] += n
+            v["unexplained"] += 0 if expl else n
+            v["by_side_category"][cat] = v["by_side_category"].get(cat, 0) + n
+        else:
+            e = out["excluded"].setdefault(sp, {})
+            why = "computed_before_side_rule" if cat is None else lu.UNVERIFIED_SIDES
+            e[why] = e.get(why, 0) + n
+    for v in out["verified"].values():
+        v["unexplained_rate"] = round(v["unexplained"] / v["moved"], 4) if v["moved"] else None
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ closing comparison (admin only)
@@ -1524,7 +1816,9 @@ CLOSE_DETAIL = ("identity_unresolved", "fallback_ambiguous", "fallback_capped", 
 # "excluded", reason "ineligible_outcome", detail one of EXCLUDE_DETAIL), with the rule tag on its record; the rows recorded before
 # stay as they were (a new record is appended when a unit's result changes).
 CMP_RULE = "lc-4-cs2"
-CMP_COLS_ADD = (("rule", "TEXT"), ("eligibility", "TEXT"))
+CMP_COLS_ADD = (("rule", "TEXT"), ("eligibility", "TEXT"),
+                # lc-6: the side categories of the graded offer and of the closing row, and the check (verified / uncertain / differs)
+                ("graded_category", "TEXT"), ("closing_category", "TEXT"), ("sides_check", "TEXT"))
 EXCLUDE_DETAIL = ("void_no_maps", "void_maps_played", "void_reschedule_window", "rescheduled")
 EXCLUDE_RULE = ("A unit counts only when the pick log scored its own event for this player, stat, maps and platform, or has not "
                 "settled it yet. Excluded (status excluded, reason ineligible_outcome): void_no_maps = settled void with no map "
@@ -1542,7 +1836,42 @@ VS_CLV = ("Same sign convention as closing_lines.clv_report (closing - line for 
           "missing closings are counted as unavailable, never dropped or scored 0; member research lines are not included.")
 _SIDE_READ = ("id", "sport", "key", "event", "line", "dir", "explained", "codes", "side", "model_version", "pick_id", "forecast_id",
               "revision", "revision_src", "offer_id", "offer_seen_at", "lock_at", "start", "at", "graded_at", "cl_ident", "player_key",
-              "prop", "scope", "book", "line_type", "variant", "match_slug", "settle_slug")
+              "prop", "scope", "book", "line_type", "variant", "match_slug", "settle_slug", "side_category")
+# lc-6: a unit's sides check (core line_usual.sides_check) and why an uncertain one is uncertain
+UNCERTAIN_REASONS = ("graded_sides_not_recorded", "closing_sides_not_recorded", "neither_recorded")
+SIDES_RULE = ("lc-6: a unit is compared only with a closing of the SAME side category (two_sided_standard / one_sided_over / "
+              "one_sided_under), each read from its own stored record: the graded offer's from its side row (side_category, stored "
+              "from lc-6 on) or, for an earlier row, the board quote saved with its forecast revision (quote_category: forecasts.quote "
+              "over_available / under_available; a side the quote does not state is not established); the closing's from its closing_lines row "
+              "(over_offered / under_offered). Different categories: excluded (reason side_category_differs - a one-sided offer is "
+              "never a line move of a two-sided one). Either record not establishing its sides: uncertain - kept with its values, "
+              "counted apart (uncertain), never in the verified available count, toward_side or their denominator.")
+
+
+def _quote_sides(pcon, fids):
+    """{forecast id: side category} from the board quote saved with each forecast revision (quote_category: the adapter's
+    over_available / under_available as graded). Indexed by primary key, chunked. A quote that does not state a side ->
+    unverified."""
+    out = {}
+    ids = sorted({int(f) for f in fids if isinstance(f, int)})
+    if pcon is None or not ids:
+        return out
+    try:
+        if "quote" not in {c[1] for c in pcon.execute("PRAGMA table_info(forecasts)")}:
+            return out
+        for i in range(0, len(ids), UNIT_CHUNK):
+            part = ids[i:i + UNIT_CHUNK]
+            for fid, q in pcon.execute(f"SELECT id, quote FROM forecasts WHERE id IN ({','.join('?' * len(part))})", part):
+                if q:
+                    out[fid] = quote_category(q)
+    except sqlite3.Error:
+        return out
+    return out
+
+
+def _closing_cat(c):
+    import workspace_linehist as wl
+    return wl.closing_category(c) if c else None
 
 
 def _stat(vals):
@@ -1615,7 +1944,7 @@ def _unit_ids(con, doc):
 
 
 _CL_COLS = ("ident", "offer_id", "book", "event_id", "match_slug", "settle_slug", "player_key", "prop", "scope", "line_type", "line",
-            "open_line", "lock_utc", "start_utc", "first_seen_at", "last_seen_at", "captured_at")
+            "open_line", "lock_utc", "start_utc", "first_seen_at", "last_seen_at", "captured_at", "over_offered", "under_offered")
 
 
 def _closing_by_ident(ccon, idents):
@@ -1653,8 +1982,9 @@ def _iso_cl(t):
 
 _CMP_COLS = ("version", "record", "side_row_id", "sport", "key", "event", "line", "side", "status", "reason", "detail", "closing",
              "line_at_grade", "movement", "toward_side", "cl_ident", "closing_ident", "grade_seen_at", "side_row_at", "lock_at",
-             "closing_last_seen_at", "closing_lock_utc", "compared_at", "rule", "eligibility")
-_CMP_SAME = ("status", "reason", "detail", "closing", "closing_ident")
+             "closing_last_seen_at", "closing_lock_utc", "compared_at", "rule", "eligibility", "graded_category", "closing_category",
+             "sides_check")
+_CMP_SAME = ("status", "reason", "detail", "closing", "closing_ident", "sides_check")
 
 
 def _cmp_row(u, c, e, now):
@@ -1668,7 +1998,8 @@ def _cmp_row(u, c, e, now):
             "movement": e.get("movement"), "toward_side": e.get("toward_side"), "cl_ident": u.get("cl_ident"),
             "closing_ident": c.get("ident"), "grade_seen_at": u.get("offer_seen_at"), "side_row_at": u.get("at"),
             "lock_at": u.get("lock_at"), "closing_last_seen_at": c.get("last_seen_at"), "closing_lock_utc": c.get("lock_utc"),
-            "compared_at": _iso(now), "rule": CMP_RULE, "eligibility": u.get("_elig")}
+            "compared_at": _iso(now), "rule": CMP_RULE, "eligibility": u.get("_elig"), "graded_category": u.get("_gcat"),
+            "closing_category": u.get("_ccat"), "sides_check": e.get("sides_check")}
 
 
 def _cmp_write(rows):
@@ -1766,6 +2097,7 @@ def closing_report(now=None, closing_path=None, write=False, picks_con=None):
            "reason_codes": list(CLOSE_REASONS),
            "detail_codes": list(CLOSE_DETAIL), "vs_clv_report": VS_CLV, "by_sport": {}, "units": 0,
            "rule": CMP_RULE, "exclusion_rule": EXCLUDE_RULE, "exclusion_detail_codes": list(EXCLUDE_DETAIL),
+           "sides_rule": SIDES_RULE, "uncertain_reasons": list(UNCERTAIN_REASONS),
            "excluded": {"rows_without_side": 0, "rows_written_at_or_after_lock": 0, "rows_without_lock_time": 0, "unknown_side": 0},
            "sample": []}
     p = db_path()
@@ -1777,7 +2109,7 @@ def closing_report(now=None, closing_path=None, write=False, picks_con=None):
     if cp.exists():
         ccon = sqlite3.connect(f"file:{cp}?mode=ro", uri=True, timeout=5)
         ccon.row_factory = sqlite3.Row
-    vals, cells, sample, fallbacks, recorded = {}, {}, [], 0, 0
+    vals, cells, sample, fallbacks, recorded, uvals = {}, {}, [], 0, 0, {}
     pcon, own_p = picks_con, False
     if pcon is None:
         try:
@@ -1803,6 +2135,7 @@ def closing_report(now=None, closing_path=None, write=False, picks_con=None):
                 sett = _read_settlements(units, pcon) if pcon is not None else None
             except sqlite3.Error as e:
                 doc["eligibility_error"], sett = type(e).__name__, None
+            qcat = _quote_sides(pcon, [u["forecast_id"] for u in units if not u.get("side_category")])
             for u in units:
                 if u["side"] not in ("More", "Less"):
                     doc["excluded"]["unknown_side"] += 1
@@ -1822,15 +2155,37 @@ def closing_report(now=None, closing_path=None, write=False, picks_con=None):
                 u["_elig"] = code
                 if code in INELIGIBLE and e.get("reason") != "event_not_started":
                     e = {"status": "excluded", "reason": "ineligible_outcome", "detail": det or code}
+                # lc-6: the side categories of both records (each from its own stored record, never from a filter)
+                gcat = u.get("side_category") or qcat.get(u.get("forecast_id")) or lu.UNVERIFIED_SIDES
+                ccat = _closing_cat(c)
+                u["_gcat"], u["_ccat"] = gcat, ccat
+                if ccat is not None and e.get("reason") != "event_not_started":
+                    chk = lu.sides_check(gcat, ccat)
+                    if chk == "differs" and e["status"] == "available":
+                        e = {"status": "excluded", "reason": "side_category_differs", "detail": f"{gcat}|{ccat}"}
+                    e = dict(e, sides_check=chk)
                 if write:
                     out_rows.append(_cmp_row(u, c, e, now))
                 sp = doc["by_sport"].setdefault(u["sport"], {"units": 0, "available": 0,
                                                              "unavailable": {k: 0 for k in CLOSE_REASONS},
                                                              "unavailable_detail": {k: 0 for k in CLOSE_DETAIL},
-                                                             "excluded": {k: 0 for k in EXCLUDE_DETAIL}})
+                                                             "excluded": {k: 0 for k in EXCLUDE_DETAIL},
+                                                             "side_category_differs": {},
+                                                             "uncertain": {"units": 0,
+                                                                           "by_reason": {k: 0 for k in UNCERTAIN_REASONS}}})
                 sp["units"] += 1
-                if e["status"] == "excluded":
+                if e["status"] == "excluded" and e["reason"] == "side_category_differs":
+                    sp["side_category_differs"][e["detail"]] = sp["side_category_differs"].get(e["detail"], 0) + 1
+                elif e["status"] == "excluded":
                     sp["excluded"][e["detail"]] = sp["excluded"].get(e["detail"], 0) + 1
+                elif e["status"] == "available" and e.get("sides_check") != "verified":
+                    # lc-6: uncertain historical comparison - reported apart, never in the verified headline / denominator
+                    un = sp["uncertain"]
+                    un["units"] += 1
+                    why = ("neither_recorded" if gcat == lu.UNVERIFIED_SIDES and ccat == lu.UNVERIFIED_SIDES else
+                           "graded_sides_not_recorded" if gcat == lu.UNVERIFIED_SIDES else "closing_sides_not_recorded")
+                    un["by_reason"][why] += 1
+                    uvals.setdefault(u["sport"], []).append(e["toward_side"])
                 elif e["status"] == "available":
                     sp["available"] += 1
                     cell = f"{u['dir'] or 'not_moved'}|{('explained' if u['explained'] else 'unexplained') if u['dir'] else 'n/a'}"
@@ -1863,8 +2218,9 @@ def closing_report(now=None, closing_path=None, write=False, picks_con=None):
     doc["records_appended"] = recorded
     for s, sp in doc["by_sport"].items():
         sp["unavailable_total"] = sum(sp["unavailable"].values())
-        sp["excluded_total"] = sum(sp["excluded"].values())
-        sp["toward_side"] = _stat(vals.get(s, []))
+        sp["excluded_total"] = sum(sp["excluded"].values()) + sum(sp["side_category_differs"].values())
+        sp["toward_side"] = _stat(vals.get(s, []))      # verified comparisons only (lc-6)
+        sp["uncertain"]["toward_side"] = _stat(uvals.get(s, []))
         sp["by_dir_explained"] = {k: _stat(v) for k, v in sorted(cells.get(s, {}).items())}
     doc["sample"] = [_sample(u, c, e) for _, _, u, c, e in sorted(sample, key=lambda t: t[0], reverse=True)]
     return doc
@@ -1916,7 +2272,10 @@ def admin_cached(ttl=ADMIN_TTL):
                                          "the pick log settled this player's line on it void or it was re-listed (rescheduled); the "
                                          "pick-log basis counts only events with a scored result (settled / push), one per match. "
                                          "lc-4: the card's Avg closing line tile applies the same rule with the same function "
-                                         "(workspace_linehist.eligible_l10), so both show one mean over the same last N eligible games."),
+                                         "(workspace_linehist.eligible_l10), so both show one mean over the same last N eligible games. "
+                                         "lc-6: a game also counts only when its closing is of the offer's own side category "
+                                         "(workspace_linehist.sided: the tile, the usual line and L10 vs closing share that lookup); "
+                                         "moved_lines splits the verified headline from records written before the side rule."),
                          "baselines": {"held": held, "loaded_on_start": bstats.get("loaded", 0), "max_age_s": BASELINE_MAX_S,
                                        "invalidated_since_start": {r: bstats.get(r, 0) for r in BASE_REASONS},
                                        "records": "table line_usual_baseline (append-only)"}}

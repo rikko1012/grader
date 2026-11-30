@@ -228,7 +228,8 @@ def test_pick_log_basis_counts_scored_events_only(data):
     st = run(data, [board_row()], picks=picks, hist={"vargo": series(games(4))})
     b = block(board_row())
     assert (b["basis"], b["usual"], b["n"]) == ("pick_log", 30.5, 3)
-    assert st["coverage"]["ineligible_events_excluded"] == {"void": 1, "rescheduled": 1, "open": 1}
+    assert st["coverage"]["ineligible_events_excluded"] == {"void": 1, "rescheduled": 1, "open": 1, "unverified_sides": 0,
+                                                            "other_side_category": 0}
     run(data, [board_row()], picks=picks[1:], hist={"vargo": series(games(4))})          # 2 scored events left: no usual line
     assert block(board_row()) is None
 

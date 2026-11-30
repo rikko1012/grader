@@ -39,17 +39,22 @@ def test_offered_sides_reads_the_feeds_own_fields():
 def test_one_sided_standard_closings_are_kept_with_their_side(db, tmp_path):
     world(db)
     set_sides(db, "pp:7|Kills|standard|g1", PP_OVER_ONLY)       # a More-only standard line of a past series
-    L.cycle(db, path=tmp_path / "lu.db")
+    st = L.cycle(db, path=tmp_path / "lu.db")
     con = sqlite3.connect(tmp_path / "lu.db")
     got = {r for r in con.execute("SELECT sides FROM closings WHERE market_key = 'pp:7|Kills|standard|g1'")}
+    cats = {r for r in con.execute("SELECT c.market_key, s.category FROM closing_sides s JOIN closings c ON c.id = s.closing_id")}
     con.close()
-    assert got == {("over",)}
-    assert L.LAST["blocks"]["prizepicks|pp:7|Kills|standard|g9"]["n"] == 3      # it still counts toward the usual line
+    assert got == {("over",)}                                    # kept, with its side
+    assert ("pp:7|Kills|standard|g1", "one_sided_over") in cats
+    # lc-6 (owner 2026-11-30): a one-sided closing never counts toward a two-sided line's usual line (2 series left: no block)
+    assert "prizepicks|pp:7|Kills|standard|g9" not in L.LAST["blocks"]
+    assert st["coverage"]["side_excluded"]["other_side_category"] == 1 and st["coverage"]["fewer_than_3_events"] == 1
 
 
 def test_a_shown_side_the_line_does_not_offer_is_never_the_original_side(db, tmp_path):
     world(db)
-    set_sides(db, KEY, PP_OVER_ONLY)
+    for k in (KEY,) + tuple(f"pp:7|Kills|standard|g{i}" for i in (1, 2, 3)):   # lc-6: one category throughout (Over only)
+        set_sides(db, k, PP_OVER_ONLY)
     db.execute("UPDATE lol_forecasts SET p_over = 0.4, p_under = 0.6, model_version = 'lpf-test' WHERE market_key = ?", (KEY,))
     db.commit()
     p = tmp_path / "lu.db"

@@ -1472,7 +1472,11 @@ export function mount(C) {
     const se=COLS?C.tallies(r).season:null, seasonTile=se?.n?tile(`${countOf(se,side)}<em>/${se.n}</em>`,`Season · ${sideWord(side)} ${esc(line)}`):'';
     /* L10 vs closing (SCOUT_CLOSING_LINES): only when the server sent past games with a closing line saved at lock */
     const cl=doc?.history?.closing, clCount=cl?.n?(side==='under'?cl.under:cl.over):null;
-    const closingTile=cl?.n?tile(`${clCount}<em>/${cl.n}</em>`,`${cl.eligible?`L10 vs closing (${cl.n} eligible ${cl.n===1?'game':'games'})`:'L10 vs closing'} · ${sideWord(side)}`,`<small>${cl.n} ${cl.eligible?'eligible ':''}${cl.n===1?'game':'games'} with a closing line${cl.push?` · ${cl.push} ${cl.push===1?'push':'pushes'}`:''}${cl.eligible&&cl.excluded?` · ${cl.excluded} void or rescheduled left out`:''}</small>`,' is-closing'):'';
+    /* r5 / lc-6: the games L10 vs closing left out, by reason (excluded_by): void / rescheduled, and closings whose offered sides
+       are not the same as this line's (closing_lines.l10_vs_closing via workspace_linehist.sided) */
+    const l10Sd=c=>((c.excluded_by||{}).unverified_sides||0)+((c.excluded_by||{}).other_side_category||0);
+    const l10Left=c=>(c.excluded-l10Sd(c)>0?` · ${c.excluded-l10Sd(c)} void or rescheduled left out`:'')+(l10Sd(c)?` · ${l10Sd(c)} without the same offered sides left out`:'');
+    const closingTile=cl?.n?tile(`${clCount}<em>/${cl.n}</em>`,`${cl.eligible?`L10 vs closing (${cl.n} eligible ${cl.n===1?'game':'games'})`:'L10 vs closing'} · ${sideWord(side)}`,`<small>${cl.n} ${cl.eligible?'eligible ':''}${cl.n===1?'game':'games'} with a closing line${cl.push?` · ${cl.push} ${cl.push===1?'push':'pushes'}`:''}${cl.eligible&&cl.excluded?l10Left(cl):''}</small>`,' is-closing'):'';
     const closingTable=cl?.n?`<details class="h-history-table h-closing-table"><summary>L10 vs closing lines${cl.eligible?` (${cl.n} eligible ${cl.n===1?'game':'games'})`:''}${cl.platform_label?` · ${esc(cl.platform_label)}`:''}</summary><div class="h-scroll-x"><table><thead><tr><th>Date</th><th>Opponent</th><th>Result</th><th>Closing line</th><th>At closing</th></tr></thead><tbody>${(cl.games||[]).map(g=>`<tr><td>${esc(g.date)}</td><td>${esc(g.opponent)}</td><td>${esc(g.value)}</td><td>${esc(g.closing)}</td><td class="h-at-${esc(String(g.at).toLowerCase())}">${esc(g.at)}</td></tr>${movedRow(g.move,5)}`).join('')}</tbody></table></div></details>`:'';
     const chart=H.detailState==='loading'?'<p class="h-detail-loading">Loading this player’s saved results…</p>'
       :H.detailState==='error'?''
