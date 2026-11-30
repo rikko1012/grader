@@ -10,8 +10,11 @@
      save(key, value)). The reload keeps the address and its #route; after it each field is put back once it renders (only where
      the value differs and the member has not typed there since) and the pages read their own part with scoutBuild.takeDraft(key).
      Slips the pages already keep in localStorage are left alone.
-   - A same-origin script or stylesheet that fails to load triggers one small check (/scout-ui.css); a new build there shows the
-     same notice instead of leaving a broken screen unexplained. */
+   - A same-origin script or stylesheet that fails to load, or a lazily loaded module whose import() fails (the pages' catch calls
+     scoutBuild.assetFailed()), triggers one small check (/scout-ui.css); a new build there shows the same notice instead of
+     leaving a broken screen unexplained.
+   - While the notice shows, the scroller under it gets the notice's height as extra bottom room (the end of a list is never stuck
+     under it); dismissing gives the room back. */
 (function () {
   'use strict';
   if (window.scoutBuild) return;
@@ -179,6 +182,56 @@
     if (bottom > vh * 0.45) { scan(3, 't'); return {top: Math.ceil(top) + 8}; }
     return {bottom: bottom ? Math.ceil(bottom) + 8 : 0};
   }
+  /* in-flow content under the notice (a list's Previous / Next at the very end, with nothing left to scroll): the scroller it sits
+     in gets the notice's height as extra bottom room while the notice shows, so the end can be scrolled clear of it. A small fixed
+     bar is lifted over above instead; a whole-screen layer (the hub) is looked through to the scroller inside it. */
+  var roomed = [];                                                     /* [element, its own inline padding-bottom, priority, base, room] */
+  function clearRoom() {
+    roomed.forEach(function (o) {
+      var n = o[0];
+      n.removeAttribute('data-scout-bn-room');
+      n.style.removeProperty('padding-bottom');
+      if (o[1]) n.style.setProperty('padding-bottom', o[1], o[2]);   /* the page's own inline value, as it was */
+    });
+    roomed = [];
+  }
+  function roomOf(n) { for (var i = 0; i < roomed.length; i++) if (roomed[i][0] === n) return roomed[i]; return null; }
+  function scrollerOf(el, vh) {
+    for (var n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      if (n === box) return null;
+      var s = getComputedStyle(n);
+      if (/(auto|scroll)/.test(s.overflowY) && n.clientHeight >= vh * 0.4) return n;
+      if (s.position === 'fixed') return null;                       /* a fixed layer with no scroller of its own: nothing to extend */
+    }
+    return document.body;
+  }
+  function makeRoom(r) {
+    var vh = window.innerHeight, want = [], seen = [];
+    for (var x = r.left + 4; x < r.right; x += 24) {
+      [r.top + 4, r.bottom - 4].forEach(function (y) {
+        var list = document.elementsFromPoint ? document.elementsFromPoint(x, y) : [], el = null;
+        for (var i = 0; i < list.length; i++) if (!box.contains(list[i])) { el = list[i]; break; }   /* the topmost thing under it */
+        if (!el || seen.indexOf(el) >= 0) return;
+        seen.push(el);
+        if (layerOf(el, vh, true)) return;                           /* a bar: place() already sits above it */
+        var n = scrollerOf(el, vh);
+        if (n && want.indexOf(n) < 0) want.push(n);
+      });
+    }
+    want.forEach(function (n) {
+      var bottom = n === document.body ? vh : Math.min(n.getBoundingClientRect().bottom, vh);
+      var room = Math.ceil(bottom - r.top + 8), o = roomOf(n);
+      if (room <= 0 || (o && room <= o[4])) return;                  /* only ever grows while showing: no scroll jump */
+      if (!o) {
+        o = [n, n.style.getPropertyValue('padding-bottom'), n.style.getPropertyPriority('padding-bottom'),
+             parseFloat(getComputedStyle(n).paddingBottom) || 0, 0];
+        n.setAttribute('data-scout-bn-room', '');
+        roomed.push(o);
+      }
+      o[4] = room;
+      n.style.setProperty('padding-bottom', (o[3] + room) + 'px', 'important');   /* its own padding + the notice's room */
+    });
+  }
   function place() {
     if (!box || box.hidden) return;
     var b = bars(), vh = window.innerHeight, bottom = b.bottom;
@@ -200,6 +253,7 @@
       bottom = Math.ceil(vh - r.bottom + lift + 8);
       if (bottom > vh * 0.6) break;
     }
+    try { makeRoom(box.getBoundingClientRect()); } catch (e) { /* the notice still shows; it can be dismissed */ }
   }
   function build() {
     if (box) return box;
@@ -218,9 +272,11 @@
     box.querySelector('.bn-x').addEventListener('click', function () {
       ls(function (s) { s.setItem(SEEN, latest); });
       box.hidden = true;
+      clearRoom();
     });
     document.body.appendChild(box);
     window.addEventListener('resize', place, {passive: true});
+    window.addEventListener('hashchange', function () { setTimeout(place, 350); });    /* a new view: its own scroller */
     document.addEventListener('click', function () { setTimeout(place, 350); }, true);   /* a bar or sheet opened by a tap */
     return box;
   }
@@ -252,11 +308,21 @@
     };
     window.addEventListener('error', function (e) {
       var t = e.target, u = t && (t.tagName === 'SCRIPT' ? t.src : t.tagName === 'LINK' && /stylesheet/i.test(t.rel || '') ? t.href : '');
-      if (!u || probed) return;
+      if (!u) return;
       try { if (new URL(u, location.href).origin !== location.origin) return; } catch (x) { return; }
-      probed = true;                                                    /* one check per page, only after a failed asset */
-      window.fetch('/scout-ui.css', {cache: 'no-cache', credentials: 'same-origin'}).catch(function () {});
+      assetFailed();
     }, true);
+    /* a lazily loaded module (import('/upgrade/hub.js'), import('/upgrade/ev.js')) fires no 'error' event: the pages' own catch calls
+       scoutBuild.assetFailed(); one nobody caught is seen here by its message */
+    window.addEventListener('unhandledrejection', function (e) {
+      var m = e && e.reason && (e.reason.message || String(e.reason));
+      if (m && /dynamically imported module|Importing a module script failed|module script/i.test(m)) assetFailed();
+    });
+  }
+  function assetFailed() {                                              /* one check per page, only after a failed asset */
+    if (!BASE || probed || typeof window.fetch !== 'function') return;
+    probed = true;
+    try { window.fetch('/scout-ui.css', {cache: 'no-cache', credentials: 'same-origin'}).catch(function () {}); } catch (e) { /* none */ }
   }
 
   window.scoutBuild = {
@@ -264,6 +330,7 @@
     latest: function () { return latest; },
     onBeforeRefresh: function (fn) { if (typeof fn === 'function') hooks.push(fn); },
     takeDraft: takeDraft,
+    assetFailed: assetFailed,
     saveDrafts: saveDrafts,
     refresh: refresh
   };

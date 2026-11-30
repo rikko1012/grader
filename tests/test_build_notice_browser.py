@@ -162,6 +162,7 @@ def test_phone_390_reduced_motion_and_the_304_path(browser, env, monkeypatch):
         assert not overlaps(p)
         assert p.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
         shot(p, "vnotice-phone")
+        assert covered_in_flow(p) == []                                 # the end of the board can still be scrolled clear of it
         assert not p.errors
     finally:
         c.close()
@@ -296,3 +297,83 @@ def test_refresh_keeps_auto_build_settings_and_my_picks_filters(ctx, env, monkey
     p.wait_for_function("v => document.querySelector('#hub-pick-status') && document.querySelector('#hub-pick-status').value === v",
                         arg=pick, timeout=15000)
     assert not p.errors
+
+
+# Review 2026-11-30: at 390 px the notice sat over the board's in-flow Previous / Next once the page was scrolled to the end (no fixed
+# layer to lift over, and nothing left to scroll). While it shows, every scroller under it gets the notice's height as extra bottom
+# room, so whatever sits at the very end can still be scrolled clear of it.
+TO_END = """() => { const all = [document.scrollingElement, ...document.querySelectorAll('*')];
+  for (let k = 0; k < 3; k++) all.forEach(e => { if (e && e.scrollHeight > e.clientHeight + 1) e.scrollTop = e.scrollHeight; }); }"""
+
+
+def covered_in_flow(p):
+    """Controls a tap inside the notice's box would reach if the notice were not there (topmost element at each point, so a page
+    behind a whole-screen layer never counts), with every scroller scrolled to its end."""
+    p.evaluate(TO_END)
+    p.wait_for_timeout(250)
+    p.evaluate(TO_END)
+    return p.evaluate("""() => { const b = document.querySelector('#scout-bn'), n = b.getBoundingClientRect(), out = new Set();
+      const sel = 'a[href],button,input,select,textarea,[role=button],[role=tab]';
+      b.style.visibility = 'hidden';
+      try { for (let x = n.left + 2; x < n.right; x += 8) for (let y = n.top + 2; y < n.bottom; y += 6) {
+        const e = document.elementFromPoint(x, y), c = e && e.closest(sel); if (c) out.add(c.outerHTML.slice(0, 90)); } }
+      finally { b.style.visibility = ''; }
+      return [...out]; }""")
+
+
+@pytest.mark.parametrize("path,ready", [("/#all-sports", "#hub-rows tr[data-record]"), ("/lol", "body"), ("/sports#/board", "body"),
+                                        ("/?view=classic#board", "#boardout .brow2.crow")])
+def test_phone_390_notice_leaves_the_last_controls_reachable(browser, env, monkeypatch, path, ready):
+    c = context(browser, env, PHONE)
+    try:
+        deploy(monkeypatch, "aaa111")
+        p = open_page(c, env, path)
+        p.wait_for_selector(ready, timeout=30000)
+        p.wait_for_timeout(600)
+        deploy(monkeypatch, "bbb222")
+        p.evaluate("fetch('/api/upgrade/state')")
+        p.wait_for_selector(NOTE)
+        assert covered_in_flow(p) == []
+        assert not overlaps(p)
+        assert p.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1")
+        shot(p, "vnotice-phone-end-" + (path.strip("/#?").split("#")[0].split("=")[-1] or "hub"))
+        p.locator("#scout-bn .bn-x").click()                            # dismissed: the extra room goes again
+        assert p.evaluate("document.querySelectorAll('[data-scout-bn-room]').length") == 0
+        assert not p.errors
+    finally:
+        c.close()
+
+
+def probe_says(p, build):
+    """Only the notice script's one check (/scout-ui.css) answers as the next build: every other read stays on the page's build, so
+    the notice can only come from the failed-module path."""
+    def handle(route):
+        r = route.fetch()
+        route.fulfill(response=r, headers={**r.headers, "x-scout-build": build})
+    p.route("**/scout-ui.css*", handle)
+
+
+def test_failed_lazy_module_after_a_deploy_shows_the_notice(ctx, env, monkeypatch):
+    """A rejected import() fires no 'error' event (review 2026-11-30): an uncaught one is seen by its message and checked once."""
+    deploy(monkeypatch, "aaa111")
+    p = hub(ctx, env)
+    probe_says(p, "bbb222")
+    p.evaluate("import('/upgrade/missing-module.js').catch(() => {})")      # caught by the page itself: nothing to say
+    p.wait_for_timeout(400)
+    assert p.locator(NOTE).count() == 0
+    p.evaluate("setTimeout(() => import('/upgrade/missing-module.js'), 0)")    # nobody catches it
+    p.wait_for_selector(NOTE, timeout=5000)
+    assert p.locator("#scout-bn").get_attribute("data-build") == "bbb222"
+
+
+def test_ev_module_gone_after_a_deploy_shows_the_notice(ctx, env, monkeypatch):
+    """The EV view's own catch tells the notice script, so a missing module after a deploy shows the notice, not just a dead section."""
+    monkeypatch.setenv("SCOUT_PICKEM_EV", "1")
+    deploy(monkeypatch, "aaa111")
+    p = hub(ctx, env)
+    probe_says(p, "bbb222")
+    p.route("**/upgrade/ev.js*", lambda r: r.fulfill(status=404, body="gone"))
+    p.evaluate("location.hash = '#scout/ev'")
+    p.wait_for_selector("#hub-ev-body .h-mt-state", timeout=20000)
+    p.wait_for_selector(NOTE, timeout=5000)
+    assert p.locator("#scout-bn").get_attribute("data-build") == "bbb222"

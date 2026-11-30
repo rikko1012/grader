@@ -3,6 +3,7 @@ X-Scout-Build (headers only: shared bodies, ETags and 304s unchanged) and each m
 web/scout-build.js inline, made once per page object. No commit set = no header and the page bytes exactly as before."""
 import http.client
 import threading
+from pathlib import Path
 from http.server import ThreadingHTTPServer
 
 import pytest
@@ -113,3 +114,47 @@ def test_script_never_reloads_or_polls_by_itself():
     assert "The Grader was updated. Refresh to get the latest version." in js
     for word in ("stake", "units", "+EV", "Bovada", "record"):
         assert word not in js.split("/* ---- the notice */")[1].split("function bars")[0], word
+
+
+def test_rollback_switch_blanks_the_build():
+    """SCOUT_BUILD_NOTICE=0 (review 2026-11-30): no header, no stamped page, no notice - without a revert."""
+    commit = {"RENDER_GIT_COMMIT": "0123456789abcdef0123"}
+    assert server.read_build_id(commit) == "0123456789ab"
+    assert server.read_build_id({}) == ""
+    for off in ("0", "off", "false", " 0 "):
+        assert server.read_build_id({**commit, "SCOUT_BUILD_NOTICE": off}) == "", off
+    assert server.read_build_id({**commit, "SCOUT_BUILD_NOTICE": "1"}) == "0123456789ab"
+
+
+def test_switch_off_serves_pages_byte_for_byte(srv, monkeypatch):
+    monkeypatch.setattr(server, "BUILD_ID", server.read_build_id({"RENDER_GIT_COMMIT": "abc123", "SCOUT_BUILD_NOTICE": "0"}))
+    st, h, body = srv("/", {"Accept": "text/html"})
+    assert st == 200 and "x-scout-build" not in h and b"scout-build" not in body
+    st, h, _ = srv("/auth/me")
+    assert st == 200 and "x-scout-build" not in h
+
+
+def test_page_tests_ignore_a_host_commit(tmp_path):
+    """A test run in a shell where Render set RENDER_GIT_COMMIT keeps the byte-for-byte page tests green (tests/conftest.py
+    no_host_build): the stamp is for deployed pages, not for the test fixtures."""
+    import os
+    import subprocess
+    import sys
+    root = Path(__file__).resolve().parents[1]
+    env = {**os.environ, "RENDER_GIT_COMMIT": "0123456789abcdef0123"}
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--basetemp", str(tmp_path / "inner"),
+                        "tests/test_upgrade_gate.py::test_flag_off_pages_are_the_files_byte_for_byte",
+                        "tests/test_ui_v3_gate.py::test_flag_off_pages_are_unchanged_for_members_forged_cookies_and_signed_out"],
+                       cwd=root, env=env, capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    assert "2 passed" in r.stdout
+
+
+def test_lazy_module_failures_reach_the_notice():
+    """import() failures fire no 'error' event: both lazy loads tell the notice script from their catch (review 2026-11-30)."""
+    up = (server.WEB / "upgrade.js").read_text(encoding="utf-8")
+    hub = (server.WEB / "upgrade-hub.js").read_text(encoding="utf-8")
+    i = up.index('await import("/upgrade/hub.js")')
+    assert "window.scoutBuild?.assetFailed?.()" in up[i:i + 1200]
+    j = hub.index("import('/upgrade/ev.js')")
+    assert "window.scoutBuild?.assetFailed?.()" in hub[j:j + 1500]

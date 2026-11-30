@@ -4622,8 +4622,16 @@ def sports_nav(body):
 # "commit", short form), read once: a deploy is a new process. Every response carries it as X-Scout-Build (Handler._write_response,
 # headers only, so shared bodies, ETags and 304s are untouched) and each member page carries it in its head with web/scout-build.js
 # inline (build_stamp, once per page OBJECT like sports_nav). The script compares the two on the answers the page already fetches
-# and offers a refresh; nothing polls. No commit set (local runs, tests) = no header and every page byte for byte as before.
-BUILD_ID = re.sub(r"[^0-9A-Za-z]", "", os.environ.get("RENDER_GIT_COMMIT", ""))[:12]
+# and offers a refresh; nothing polls. No commit set (local runs, tests) or SCOUT_BUILD_NOTICE=0 = no header and every page byte for
+# byte as before.
+def read_build_id(environ=os.environ):
+    """The short deployed commit, or "" when SCOUT_BUILD_NOTICE=0 (the rollback switch: no header, no notice, pages byte for byte)."""
+    if str(environ.get("SCOUT_BUILD_NOTICE", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return ""
+    return re.sub(r"[^0-9A-Za-z]", "", environ.get("RENDER_GIT_COMMIT", ""))[:12]
+
+
+BUILD_ID = read_build_id()
 _BUILD_MEMO = {}                                        # (id(page bytes), build, id(script bytes)) -> (page bytes, stamped page)
 
 
