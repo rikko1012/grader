@@ -45,11 +45,14 @@ def run(tmp_path, offers, players, now, contexts=None):
 GAMES = [{'event_id': f'g{i}', 'date': f'2026-11-{20 - i:02d}T12:00:00Z', 'value': v} for i, v in enumerate((9, 8, 9, 7, 8))]
 
 
-def history(tmp_path):
-    """Three past events, best of 3, opponent ranks 40 / 50 / 60, closing aces lines 5.5 / 6.5 / 5.5 (one moved before close)."""
+def history(tmp_path, sides=None):
+    """Three past events, best of 3, opponent ranks 40 / 50 / 60, closing aces lines 5.5 / 6.5 / 5.5 (one moved before close).
+    sides (lc-6): the sides the past lines listed (default both)."""
     for i, (line, rank) in enumerate(((5.5, 40), (6.5, 50), (5.5, 60)), 1):
         start = f'2026-11-0{2 * i}T12:00:00Z'
         o = offer(f'e{i}', start, 4.5 if i == 2 else line, observed=f'2026-11-0{2 * i}T08:00:00Z')
+        if sides is not None:
+            o['sides'] = {s: {'multiplier': None} for s in sides}
         ctx = {f'atp:e{i}': {'known_at': '2026-11-01T00:00:00Z', 'players': {PID: {'rank': 5}, 'atp:player:espn:2': {'rank': rank}}}}
         players = {rkey(o): entry(f'atp:e{i}', [{'event_id': 'x', 'date': f'2026-11-0{2 * i - 1}T12:00:00Z', 'value': 5}],
                                   context={'best_of': 3})}
@@ -328,7 +331,8 @@ SOCCER_PID = 'epl:player:fotmob:1'
 
 def soccer_offer(event, start, line, observed, variant='standard', player='soccer:pp:3'):
     return {'sport': 'soccer', 'platform': 'prizepicks', 'event_id': f'soccer:pp:{event}', 'player_id': player,
-            'stat': 'shots', 'scope': 'full_game', 'line': line, 'variant': variant, 'start': start, 'observed_at': observed}
+            'stat': 'shots', 'scope': 'full_game', 'line': line, 'variant': variant, 'start': start, 'observed_at': observed,
+            'sides': {'over': {'multiplier': None}, 'under': {'multiplier': None}}}
 
 
 def soccer_entry(event, games=(), pid=SOCCER_PID):
