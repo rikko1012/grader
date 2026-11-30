@@ -21,6 +21,7 @@ from . import expansion_board as boards, net, store
 from .contracts import now_utc, parse_utc
 from .expansion import BASE_COMPETITIONS, COMPETITIONS, isolated_database, parse_scoreboard
 from .expansion_soccer import parse_summary, parse_context
+from .expansion_offers import tour_label
 
 
 def normalized(value):
@@ -246,6 +247,18 @@ def pinned(offer, competition):
     return not code or competition == code
 
 
+BOOK_YEAR = re.compile(r"\s\((?:19|20)\d{2}\)(?=\s|$)")
+
+
+def book_name(name):
+    """A tennis book name without Underdog's birth-year disambiguator: 'Kenta (2004) Miyoshi' -> 'Kenta Miyoshi' (lc-4,
+    owner 2026-11-29 item 5; 2 live lines). Only an exact ' (YYYY)' token is removed; the result is still matched by exact
+    normalized equality of BOTH players of the pair, inside the 2 h start window, with one answer only - so a namesake of
+    another age can only match if the store lists that namesake against the same opponent at the same time. A name without
+    the token is returned unchanged."""
+    return BOOK_YEAR.sub("", str(name or ""))
+
+
 TWO_STORE_GAP_S = 1800   # one tennis match listed by its tour store and its 125 / Challenger store (resolve)
 
 
@@ -266,13 +279,14 @@ def resolve(offer, matches, links=None):
                 if not offer.get('opponent'):
                     continue
             else:
-                level = ('atp_challenger' if str(offer.get('competition','')).startswith('ATP Challenger ') else
-                         'wta125' if str(offer.get('competition','')).startswith('WTA 125K ') else offer.get('tour'))
+                group = tour_label(offer.get('competition'))     # lc-4: a leading season year is not part of the level
+                level = ('atp_challenger' if group.startswith('ATP Challenger ') else
+                         'wta125' if group.startswith('WTA 125K ') else offer.get('tour'))
                 if level != competition or offer.get('tour') != COMPETITIONS[competition][1] or not offer.get('opponent'):
                     continue
             players = match['participants']
             pair = {normalized(p['name']) for p in players}
-            me, rival = normalized(offer['player']), normalized(offer['opponent'])
+            me, rival = normalized(book_name(offer['player'])), normalized(book_name(offer['opponent']))
             if len(pair) != 2:
                 continue
             if pair == {me, rival}:

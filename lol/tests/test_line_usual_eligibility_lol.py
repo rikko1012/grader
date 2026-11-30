@@ -86,10 +86,11 @@ def test_summary_keeps_the_two_comparisons_apart_with_their_own_records(db, tmp_
     cc = s["closing_comparison"]
     assert cc["kind"] == "closing_comparison" and cc["compares"] == c["closing_comparison"]["label"]
     assert cc["available"] == 1 and cc["records_written"] == 1 and cc["records"] == 1
-    assert cc["by_event_status"] == {"not_completed": 1}          # the series has not finished: a field only, still available
+    # lc-4: close() completes the series (an incomplete one is excluded: test_line_usual_lc4_lol.py)
+    assert cc["by_event_status"] == {"complete": 1} and cc["excluded"] == 0 and cc["counted"] == 1
     assert again["closing_comparison"]["records_written"] == 0   # unchanged: no new row
     con = sqlite3.connect(p)
     row = con.execute("SELECT status, graded_at, closing_seen, last_seen, compared_at, event_status FROM closing_compare").fetchone()
     side_at = con.execute("SELECT MAX(at) FROM side").fetchone()[0]
     con.close()
-    assert row[0] == "available" and row[1] == side_at and row[2] <= row[3] < row[4] and row[5] == "not_completed"
+    assert row[0] == "available" and row[1] == side_at and row[2] <= row[3] < row[4] and row[5] == "complete"
