@@ -83,7 +83,9 @@ def test_on_members_only_board_row_player(env, monkeypatch):
     doc = json.loads(body)
     assert seen and seen[0][0] == "vargo" and "s1mple" not in json.dumps(seen)
     assert doc["state"] == "ok" and doc["source"] == "HLTV" and doc["series"] and doc["months"] == 12
-    assert all(set(s) == {"id", "date", "opp", "won", "lost", "result", "maps"} for s in doc["series"])
+    base = {"id", "date", "opp", "won", "lost", "result", "maps"}
+    assert all(set(s) == base or set(s) == base | {"ff"} for s in doc["series"])      # r5: "ff" = the named forfeited maps
+    assert any(s.get("ff") for s in doc["series"]) and doc["v"] == 2 and "excluded" in doc
     assert _get(env, f"/api/upgrade/player-series?sport=cs2&book={book}&id=pp:nope")[0] == 404
     assert _get(env, f"/api/upgrade/player-series?sport=lol&book={book}&id={rid}")[0] == 404
 

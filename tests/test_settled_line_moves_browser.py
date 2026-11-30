@@ -266,3 +266,36 @@ def test_classic_drawer_history_table_shows_the_move(browser, env, monkeypatch, 
         assert not p.errors
     finally:
         c.close()
+
+
+@pytest.mark.parametrize("size", [DESK, PHONE])
+def test_card_l10_vs_closing_leaves_a_void_game_out_and_says_eligible(browser, env, monkeypatch, size):  # noqa: F811
+    """r5: with the tile's eligibility lookup (workspace_linehist._ineligible_for) voiding game 0, the card's L10 vs closing counts
+    3 eligible games (not 4), the tile and the table say "(3 eligible games)", the void game is not a row, and it fits at 390 px"""
+    import workspace_linehist
+    flags(monkeypatch)
+    seed_card()
+    monkeypatch.setattr(workspace_linehist, "_ineligible_for", lambda x: (lambda k: "void" if k == "hltv:0" else None))
+    c = context(browser, env, size)
+    try:
+        p = open_card(c, env, size)
+        ud = next(r for r in env.rows if r["book"] == "underdog" and r["nick"] == "vargo")
+        doc = line_doc(p, "underdog", ud["id"])
+        cl_ = doc["history"]["closing"]
+        assert (cl_["n"], cl_["eligible"], cl_["excluded"], cl_["excluded_by"]) == (3, True, 1, {"void": 1})
+        assert [g["at"] for g in cl_["games"]] == ["Over", "Over", "Under"]                    # game 0 (the push) is gone
+        tile = p.locator("#hub-detail .is-closing").filter(has_text="L10 vs closing").first.inner_text()
+        assert "L10 vs closing (3 eligible games)" in tile and "3 eligible games with a closing line" in tile
+        assert "1 void or rescheduled left out" in tile and "/3" in tile
+        p.locator("#hub-detail .h-closing-table summary").click()
+        summ = p.locator("#hub-detail .h-closing-table summary").inner_text()
+        assert summ.startswith("L10 vs closing lines (3 eligible games)")
+        rows = p.locator("#hub-detail .h-closing-table tbody tr:not(.h-moved)").all_inner_texts()
+        assert len(rows) == 3 and not any("Team0" in r for r in rows)
+        no_h_scroll(p)
+        over = p.evaluate("""() => { const box = document.getElementById('hub-detail').getBoundingClientRect();
+          return [...document.querySelectorAll('#hub-detail .is-closing, #hub-detail .is-closing *')].filter(e => e.getBoundingClientRect().right > box.right + 1).length; }""")
+        assert over == 0
+        assert not p.errors
+    finally:
+        c.close()

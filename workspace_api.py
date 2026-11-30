@@ -1245,7 +1245,9 @@ def _closing(srv, x, full):
             return None
         args = (cl.norm(_nick(x)), x.get("prop"), str(x.get("scope") or "12"), _book(x), line_type_of(x))
         rows = srv.shared(("ws_closing",) + args, lambda: (200, cl.rows_for(*args)), ttl=cl.CACHE_TTL)[1]
-        return cl.l10_vs_closing(full["ser"], full["mids"], rows or [], platform_label=LABEL.get(_book(x), _book(x)), book=_book(x))
+        import workspace_linehist                      # r5: the tile's eligibility lookup (void / rescheduled out), a dict lookup
+        return cl.l10_vs_closing(full["ser"], full["mids"], rows or [], platform_label=LABEL.get(_book(x), _book(x)), book=_book(x),
+                                 ineligible=workspace_linehist._ineligible_for(x))
     except Exception:
         return None
 
