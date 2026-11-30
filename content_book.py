@@ -239,6 +239,34 @@ def _n_check():
     return n
 
 
+# ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): the sentences that change while every prop with a side carries a stake. Applied to
+# the finished page / markdown only while SCOUT_UNITS_ALL is on; off = today's text exactly.
+UA_COPY = (
+    ("Under 55% = Lean (not a pick).", "Under 55% = Lean (0.5U, never in built slips)."),
+    ("Stake: A+ 3U, A 2U, A- 1.5U, B+ 1U, B and B- 0.5U. Caps: stand-in max 1U; fewer than 5 recent maps = 0U; "
+     "back from a long break max 1U; a weak betting market for the match can cap the stake too.",
+     "Stake: A+ 3U, A 2U, A- 1.5U, B+ 1U, B and B- 0.5U, Lean 0.5U - every pick with a side carries a stake. Caps: stand-in max 1U; "
+     "under 20 recent maps max 1.5U; back from a long break max 1U; a weak betting market for the match can cap the stake too. "
+     "A pick the model holds at 0 units (fewer than 5 recent maps, FORM FIGHT, not on the listed team) shows its grade's stake "
+     "within those caps, never under 0.5U, and only picks the model itself stakes go into built slips."),
+    ("LoL stakes are 0U until enough real lines have settled.",
+     "LoL stakes follow the grade (Lean 0.5U); LoL slips are suggested once enough real lines have settled."),
+    ("A live Lean / 0U line → why a pass is a result too", "A live Lean line → why a pass is a result too"),
+    ("Why stakes are 0U on LoL right now", "How LoL stakes follow the grade"),
+    ("LoL stakes are 0U right now - show grades as research, never as plays", "Show LoL grades as research, never as plays"),
+    ("started, moved, 0U or not yet saved", "started, moved, no model stake or not yet saved"),
+)
+
+
+def _ua(text):
+    import units_all
+    if not units_all.enabled():
+        return text
+    for old, new in UA_COPY:
+        text = text.replace(old, new)
+    return text
+
+
 def markdown():
     rows = ideas()
     pillars = {}
@@ -260,7 +288,7 @@ def markdown():
             lines += ["", f"## {p}", ""]
             cur = p
         lines.append(f"{i}. **{title}** · _{FORMATS[f]}_ — Hook: \"{hook}\" — {how}. Data: {data}.")
-    return "\n".join(lines) + "\n"
+    return _ua("\n".join(lines) + "\n")
 
 
 # ---------------------------------------------------------------- live section
@@ -360,7 +388,7 @@ def page(live, generated_at, skipped_n, results=None):
             cur = p
         h.append(f"<li><b>{e(title)}</b> · <i>{e(FORMATS[f])}</i><br>Hook: “{e(hook)}” — {e(how)}. <span class=m>{e(data)}</span></li>")
     h.append("</ol></details></main>")
-    return "".join(h)
+    return _ua("".join(h))
 
 
 def main():

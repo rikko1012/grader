@@ -49,6 +49,7 @@ import role_display
 import cs2_roles
 import underdog
 import grade_display
+import units_all              # ua-1: a stake on every prop with a Grader side (display/stake layer; SCOUT_UNITS_ALL=0 = off)
 import line_chance
 import perf_shadow
 import whop_auth
@@ -837,6 +838,7 @@ def match_compare(team_slug, opp_slug, team, opponent, start, scope="12", book="
             continue                                # the player's standard line is the table's line; a promo line never replaces it
         e[r["prop"]] = {"proj": r.get("proj"), "line": r["line"], "side": r.get("side"), "p": r.get("p"), "grade": r.get("grade"),
                         "units": r.get("units"), "units_full": r.get("units_full"), "graded_at": r.get("graded_at"), "dstat": r.get("dstat"),
+                        **({"units_model": r["units_model"]} if "units_model" in r else {}),      # ua-1
                         "source": r.get("source"), "state": r.get("state"), "ud_team": r.get("team"), "ud_opponent": r.get("opponent"),
                         "reason": r.get("reason"), "kept": bool(r.get("hltv_retry")), "retry_cause": r.get("retry_cause"),
                         "unavailable": r.get("unavailable"), "model_grade": r.get("model_grade"),   # display gd-1
@@ -930,7 +932,7 @@ def team_exposure(players):
             c = e.get(prop) or {}
             if c.get("line") is None or not c.get("side"):
                 continue
-            if (c.get("units") or 0) > 0:
+            if units_all.staked(c):             # ua-1: the model's stake (a floor stake is no exposure pick)
                 picks.append(c)
                 staked[prop] = "Over" if c["side"] == "More" else "Under"
             else:
@@ -939,7 +941,7 @@ def team_exposure(players):
             both.append({"nick": e.get("nick"), "kills": staked["kills"], "hs": staked["hs"]})
     over = sum(1 for c in picks if c["side"] == "More")
     return {"picks": len(picks), "over": over, "under": len(picks) - over,
-            "units": round(sum(c.get("units") or 0 for c in picks), 2), "leans": leans, "both_props": both}
+            "units": round(sum(units_all.model_units(c) or 0 for c in picks), 2), "leans": leans, "both_props": both}
 
 
 def _card_match_id(res):
@@ -1494,6 +1496,8 @@ def board_payload(book="underdog"):
                                                      "model_grade", "stake_reason", "available", "display_version",
                                                      "match_start")}))
         rows[-1]["scope"] = r.get("scope") or "12"
+        if units_all.enabled():
+            rows[-1]["_ua_cap"] = g.get("ua_cap")     # ua-1 (popped by units_all.cs2_rows below)
         rows[-1]["lock_at"] = lock_iso(rows[-1])      # one lock time for board, card, slip, Studio and the server recheck
         x = rows[-1]
         if x.get("model_grade") is None and x.get("side"):     # a row graded before display gd-1 (until its next regrade)
@@ -1526,6 +1530,9 @@ def board_payload(book="underdog"):
         cut = x.get("cap_n") if (x.get("units_full") or 0) > (x.get("units") or 0) else None   # the cap cut THIS row (0.5U floor)
         x["cap_reason"] = cap_reason_text(cg if (x.get("units") or 0) > 0 else [], cut)
         x["flagged"] = bool((x.get("dstat") or ["ok"])[0] in ("verify", "limited") or x.pop("warn", False))
+    # ua-1 (owner 2026-11-30, every prop with a Grader side carries a stake): LAST, after the same-match cap and its cap_reason,
+    # so the cap and its words work on the model's stake; units_model keeps that stake for every selection path
+    units_all.cs2_rows(rows)
     if moved is not None:
         _CL_MOVED[book] = moved               # closing lines only (never in the payload): the feed's line while a regrade is due
     # feed errors / sources reach members in words only - no host, port, driver or URL text (2026-10-13 audit)
@@ -2239,10 +2246,11 @@ def board_stake(res, prop, scope, line, line_type="standard", book=None):
                  and (r.get("scope") or "12") == scope and float(r.get("line") or -1) == float(line) and r.get("side") == v["side"]
                  and (st or slug) and same_match(r, slug, st, mid)]
         for r in exact:
-            if r.get("cap_n") and r.get("units_full") == v["units"] and r["units"] < r["units_full"]:
-                out = dict(v, units=r["units"], units_full=r["units_full"], cap_n=r["cap_n"],
+            ru = units_all.model_units(r)       # ua-1: the board row's stake before the floor (the card floors its own)
+            if r.get("cap_n") and r.get("units_full") == v["units"] and ru < r["units_full"]:
+                out = dict(v, units=ru, units_full=r["units_full"], cap_n=r["cap_n"],
                            cap_team=r.get("team_name") or r.get("team"))
-                if not r["units"]:              # the cap left no room for this pick: a 0-unit Lean, as on the board
+                if not ru:                      # the cap left no room for this pick: a 0-unit Lean, as on the board
                     out.update(grade="LEAN", reason=r.get("reason") or v.get("reason"))
                     if r.get("stake_reason"):           # display gd-1: the model grade stays, the cap is named
                         out.update(stake_reason=r["stake_reason"])
@@ -2318,13 +2326,14 @@ def outage_verdict(res, prop, scope, line, v, book=None, line_type="standard"):
         ds_ = r.get("dstat")
         when = r.get("graded_at") or "an earlier regrade"
         return {"side": r["side"], "p": r.get("p"), "grade": r["grade"], "units": r.get("units") or 0.0,
+                **({"units_model": r["units_model"]} if "units_model" in r else {}),        # ua-1: the board row's own pair
                 "model_grade": r.get("model_grade"), "stake_reason": r.get("stake_reason"), "available": r.get("available"),
                 "units_full": r.get("units_full"), "cap_n": r.get("cap_n"), "cap_team": r.get("team_name") or r.get("team"),
                 "state": r.get("state"), "dstat": ds_,
                 # the board row's own cap reason + warning marker (board_payload already turned cap_grade / warn into
                 # them and popped both - audit 52/57: reading the popped keys dropped them on the outage card)
                 "cap_reason": ((r.get("cap_reason") if "cap_reason" in r else cap_reason_text(r.get("cap_grade") or [], r.get("cap_n")))
-                               if (r.get("units") or 0) > 0 else None),
+                               if units_all.staked(r) else None),
                 "flagged": (bool(r.get("flagged")) if "flagged" in r
                             else bool((ds_ or [None])[0] in ("verify", "limited") or r.get("warn"))),
                 "kept_from_board": True, "stale": True, "unavailable": False, "temporary": False,
@@ -2445,6 +2454,12 @@ def lol_public():
     return _LOL_PUB["on"]
 _LOL_MEMBER = {"mtime": None, "body": None, "lock": threading.Lock()}   # mtime = (board.json mtime, lc-1 state)
 LOL_STAKE_NOTE = "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line."
+# ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): the stake follows the grade; the worker's own saved stake stays 0 (logs unchanged)
+LOL_UNITS_NOTE = "Stake from the grade: " + units_all.CS2_TABLE_TEXT + ". The grade is the model's grade for this line."
+
+
+def lol_stake_note():
+    return LOL_UNITS_NOTE if units_all.enabled() else LOL_STAKE_NOTE
 
 
 def lol_member_board():
@@ -2452,7 +2467,7 @@ def lol_member_board():
     pre-match forecast; no internal ids, admin flags or slip internals. Read-only file access - never imports lol."""
     path = LOL_CENTER / "board.json"
     try:
-        mt = (path.stat().st_mtime, letter_containment.key("lol"))     # a containment change rebuilds once
+        mt = (path.stat().st_mtime, letter_containment.key("lol"), units_all.key())   # a containment / ua-1 change rebuilds once
     except OSError:
         return None
     if _LOL_MEMBER["mtime"] == mt and _LOL_MEMBER["body"] is not None:
@@ -2518,6 +2533,8 @@ def _lol_member_slips(sm):
         reasons = []
         for r, n in (d.get("blocked_by") or {}).items():
             text = next((v for k, v in LOL_SLIP_REASON.items() if r.startswith(k) or k in r), None)
+            if text == LOL_SLIP_REASON["stake 0U"] and units_all.enabled():
+                text = LOL_SLIP_REASON_UA            # ua-1: picks show a stake; slips still wait for the settled record
             if text and text not in [x["text"] for x in reasons]:
                 reasons.append({"text": text, "picks": n})
         n = d.get("upcoming_series", 0)
@@ -2536,6 +2553,7 @@ def _lol_member_slips(sm):
     return out
 
 
+LOL_SLIP_REASON_UA = "no LoL slip is suggested until LoL picks have a settled record at real lines"
 LOL_ONE_SIDED = {"over": "Over only", "under": "Under only"}
 
 
@@ -2602,8 +2620,12 @@ def _lol_member_rebuild(path, mt):
                      "line_seen": x.get("quote_seen_at"), "line_checked": x.get("quote_checked_at") or x.get("quote_seen_at"),
                      "forecast_at": f.get("at"), "drivers": inp.get("drivers") or [], "not_modelled": inp.get("unknowns") or [],
                      "model_version": str(f.get("model") or "").split(" ")[0] or None, "factors": inp.get("factors"), "team_win": inp.get("team_win")})
+        if units_all.enabled():         # ua-1: the stake follows the grade (Lean 0.5U); a side not offered has no pick to stake
+            rows[-1].update(units=units_all.shown(f.get("units_policy"), f.get("grade")) if pick_offered else None,
+                            units_model=0.0, stake_reason=LOL_UNITS_NOTE)
         if one:         # os-1: the line and its price only - no chance, projection, pick, letter or stake
             side_one = "Over" if one == LOL_ONE_SIDED["over"] else "Under"
+            rows[-1].pop("units_model", None)
             rows[-1].update(one_sided=one, pick_side=side_one, pick=f"{side_one} {x.get('line')}", pick_offered=False, grade=None,
                             units=None, stake_reason=LOL_ONE_SIDED_NOTE.format(one), p_over=None, p_under=None, p_push=None,
                             projection=None, median=None, range80=None, drivers=[], factors=None, model_version=None,
@@ -2643,7 +2665,7 @@ def _lol_member_rebuild(path, mt):
                        "start": t.get("start"), "markets": markets})
     tables.sort(key=lambda z: z["start"] or "")
     feeds = {LOL_PLATFORM.get(k, k): v for k, v in (b.get("feeds") or {}).items()}
-    doc = {"at": b.get("at"), "feeds": feeds, "rows": rows, "match_tables": tables, "stake_note": LOL_STAKE_NOTE,
+    doc = {"at": b.get("at"), "feeds": feeds, "rows": rows, "match_tables": tables, "stake_note": lol_stake_note(),
            "slips": _lol_member_slips(b.get("slips_member") or {})}
     body = json.dumps(letter_containment.lol_member_doc(doc)).encode()     # lc-1: held letters read Lean (display only)
     _LOL_MEMBER.update(mtime=mt, body=body)
@@ -3440,13 +3462,14 @@ _GB_LOCKS = {"underdog": threading.Lock(), "prizepicks": threading.Lock()}
 def graded_board(book, max_age=5.0):
     """board_payload(book), rebuilt by ONE thread at most every `max_age` seconds; everyone else gets that copy (700
     Build presses = one board rebuild, not 700)."""
+    ua = units_all.enabled()                      # ua-1 joins the key: a toggle never serves the other stakes' copy
     hit = _GB.get(book)
-    if hit and time.time() - hit[0] <= max_age:
+    if hit and time.time() - hit[0] <= max_age and hit[2:3] == (ua,):
         return hit[1]
     with _GB_LOCKS[book]:
         hit = _GB.get(book)
-        if not hit or time.time() - hit[0] > max_age:
-            hit = _GB[book] = (time.time(), board_payload(book))
+        if not hit or time.time() - hit[0] > max_age or hit[2:3] != (ua,):
+            hit = _GB[book] = (time.time(), board_payload(book), ua)
             _closing_observe(book, hit[1])
     return hit[1]
 
@@ -3889,6 +3912,9 @@ def board_forever():
                                       "source": comparison.source_label(res.get("grade") or {}),
                                       # why the stake is below what its chance earns + any member warning (display only)
                                       "cap_grade": stake_cap_reasons(g, v, source=odds_selected(res.get("odds"))), "warn": has_warning(g),
+                                      # ua-1: the smallest stake cap among the grade flags for the verdict's side (a 0-unit
+                                      # letter's shown stake respects it); internal, never in a payload
+                                      "ua_cap": units_all.flag_cap(g, v.get("side")),
                                       "graded_line": r["line"], "graded_model": picklog.MODEL_VERSION,   # slips: exact line + model
                                       "grade": v.get("grade"), "side": v.get("side"), "p": v.get("p"),
                                       "model_outcomes": copy.deepcopy(g.get("probs_raw")),
@@ -5168,7 +5194,7 @@ class Handler(BaseHTTPRequestHandler):
                     try:return 200,json.dumps(public_record.read(sys.modules[__name__],sport),allow_nan=False).encode()
                     except Exception:return 503,b'{"error":"record_unavailable"}'
                 key=('public_record',sport,os.environ.get('SCOUT_RECORD_STATUS')=='1',os.environ.get('SCOUT_PUBLIC_RECORD_SLIPS')=='1',
-                     os.environ.get('SCOUT_RECORD_RELIABILITY')=='1')
+                     os.environ.get('SCOUT_RECORD_RELIABILITY')=='1',units_all.key())
                 status,body=shared(key,record_read,ttl=300)
                 return self.send_shared(key,status,body,keep=300)
             if u.path == "/scout-ui.css":
@@ -5468,7 +5494,7 @@ class Handler(BaseHTTPRequestHandler):
                 if u.path.endswith(".md"):
                     return self.send(200, content_book.markdown().encode(), "text/markdown; charset=utf-8",
                                      {"Content-Disposition": 'attachment; filename="1time-content-book.md"'})
-                st_, body_ = shared(("content_book",), lambda: (200, content_book_page().encode()), ttl=60)
+                st_, body_ = shared(("content_book", units_all.key()), lambda: (200, content_book_page().encode()), ttl=60)
                 return self.send(st_, body_, "text/html; charset=utf-8")
             if u.path == "/admin/diagnostics" and self.authed(q.get("token")):
                 return self.send(200, (WEB / "diagnostics.html").read_bytes(), "text/html; charset=utf-8")
@@ -6448,7 +6474,7 @@ class Handler(BaseHTTPRequestHandler):
                 "underdog" if q.get("book") == "underdog" else None)
         less_av = feed_less_available(name, prop, scope, line, lt, book, mstart)   # the feed's sides, as the board grades
         key = (pkey, line, prop, lt, match, (opp or "").lower(), scope, (team or "").lower(), book, (mstart or "")[:16] if opp else "",
-               less_av)
+               less_av, units_all.key())
 
         t_in = time.time()
 
@@ -6573,6 +6599,7 @@ class Handler(BaseHTTPRequestHandler):
             res["role_label"] = card_role_label(res)     # role tag (display only, after the pick log; role_display.py)
             res["map_chances"] = card_map_chances(res)   # HLTV map chances (display only, weight 0; after the pick log)
             res = letter_containment.cs2_card(res)       # lc-1: after the pick log - a held market reads Lean, 0U (display only)
+            res = units_all.cs2_card(res)                # ua-1: last - the card's stake as the board shows it (display only)
             t0 = time.time()
             body = json.dumps(public(res), default=str).encode()
             tm["json"] = round(time.time() - t0, 2)
