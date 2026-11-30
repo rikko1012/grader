@@ -44,21 +44,40 @@ def rows(tmp_path, sql):
 # ------------------------------------------------------------------------------------------------ item 1: available side
 
 def test_one_sided_standard_line_is_kept_with_the_side_it_offers(tmp_path):
+    """lc-6 (owner 2026-11-30; was: the More-only line got its usual line from the TWO-SIDED history): the one-sided line
+    is kept (closing, sighting, sides recorded) in its OWN category - two-sided priors never give it a usual line; once
+    its key has three More-only prior events, its usual line is theirs."""
     past(tmp_path)
     o = side_offer(9.5, ['over'])                              # a More-only standard line (live soccer: 10 of 10)
     e = entry('atp:now', GAMES, context={'best_of': 3})
     blocks, st = run(tmp_path, o, '2026-11-25T07:00:00Z', fc(o, 'over', e))
-    assert st['closings_written'] == 1 and blocks[rkey(o)]['usual'] is not None    # never rejected for being one-sided
+    assert st['closings_written'] == 1 and rkey(o) not in blocks        # kept, but no category-mixed usual line
+    m = st['coverage']['lc6']['prizepicks']
+    assert m['by_category'] == {X.ONE_OVER: 1} and m['prior_excluded'] == {'category_mismatch': 3}
+    assert m['legacy_lc4']['moved_by_outcome']['depended_on_category_mixing'] == 1
     (c,) = rows(tmp_path, "SELECT line, sides, variant FROM closings WHERE event = 'atp:now'")
     assert c == {'line': 9.5, 'sides': 'over', 'variant': 'standard'}
     (s,) = rows(tmp_path, "SELECT sides FROM sightings WHERE event = 'atp:now'")
     assert s['sides'] == 'over'
+    assert rows(tmp_path, "SELECT side FROM side WHERE event = 'atp:now'") == []
+
+
+def test_a_one_sided_line_gets_its_usual_line_from_one_sided_priors_of_its_side(tmp_path):
+    past(tmp_path, sides=['over'])
+    o = side_offer(9.5, ['over'])
+    e = entry('atp:now', GAMES, context={'best_of': 3})
+    blocks, st = run(tmp_path, o, '2026-11-25T07:00:00Z', fc(o, 'over', e))
+    assert blocks[rkey(o)]['usual'] == 5.83 and blocks[rkey(o)]['n'] == 3
     r = rows(tmp_path, "SELECT side, offered_sides FROM side ORDER BY id")[-1]
     assert r == {'side': 'over', 'offered_sides': 'over'}
+    assert st['coverage']['lc6']['prizepicks']['verified'] == {'lines': 1, 'moved': 1}
+    u = side_offer(9.5, ['under'], rev='r9')                   # an Under-only line of the same key: no Under-only priors
+    blocks, _ = run(tmp_path, u, '2026-11-25T07:05:00Z', fc(u, 'under', e))
+    assert rkey(u) not in blocks
 
 
 def test_an_unoffered_forecast_side_is_never_recorded_or_compared(tmp_path):
-    past(tmp_path)
+    past(tmp_path, sides=['over'])
     o = side_offer(9.5, ['over'])
     e = entry('atp:now', GAMES, context={'best_of': 3})
     blocks, _ = run(tmp_path, o, '2026-11-25T07:00:00Z', fc(o, 'under', e))
@@ -118,7 +137,7 @@ def _cmp_row(**kw):
 def _store_compare(tmp_path, side_kw=(), ev=None, player=None):
     """One graded line (side row) closed at 10.5, seen 10 min before the start; ev / player: eligibility rows to store."""
     con = X.connect(tmp_path)
-    r = _cmp_row(**dict(side_kw))
+    r = _cmp_row(**{k: v for k, v in dict(side_kw).items() if k != 'closing_sides'})
     with con:
         con.execute("INSERT INTO side (version, sport, key, event, start, line, usual, n, gap, dir, explained, codes, at, variant, "
                     "offer_id, offer_revision, observed_at, forecast_id, model_version, side, offered_sides) VALUES "
@@ -126,9 +145,9 @@ def _store_compare(tmp_path, side_kw=(), ev=None, player=None):
                     (r['key'], r['event'], r['start'], r['line'], r['dir'], r['explained'], r['codes'], r['at'], r['variant'],
                      r['offer_id'], r['offer_revision'], r['observed_at'], r['forecast_id'], r['model_version'], r['side'],
                      r['offered_sides']))
-        con.execute("INSERT INTO closings (platform, player, stat, scope, event, start, line, seen, ctx, variant) VALUES "
-                    "('prizepicks', ?, 'aces', 'full_game', 'atp:now', ?, 10.5, '2026-11-25T11:40:00Z', '{}', 'standard')",
-                    (PID, START))
+        con.execute("INSERT INTO closings (platform, player, stat, scope, event, start, line, seen, ctx, variant, sides) VALUES "
+                    "('prizepicks', ?, 'aces', 'full_game', 'atp:now', ?, 10.5, '2026-11-25T11:40:00Z', '{}', 'standard', ?)",
+                    (PID, START, dict(side_kw).get('closing_sides', 'over,under')))
         con.execute("INSERT INTO sightings (platform, player, stat, scope, event, variant, line, start, last_seen) VALUES "
                     "('prizepicks', ?, 'aces', 'full_game', 'atp:now', 'standard', 10.5, ?, '2026-11-25T11:50:00Z')", (PID, START))
         if ev:
@@ -195,9 +214,10 @@ def test_the_report_reads_the_comparison_events_own_status(tmp_path):
 
 # ------------------------------------------------------------------------------------------------ item 7: actual coverage
 
-def _closing(con, platform, event, start, line, seen, offer_id='o'):
-    con.execute("INSERT INTO closings (platform, player, stat, scope, event, start, line, seen, ctx, variant, offer_id) VALUES "
-                "(?, ?, 'aces', 'full_game', ?, ?, ?, ?, '{}', 'standard', ?)", (platform, PID, event, start, line, seen, offer_id))
+def _closing(con, platform, event, start, line, seen, offer_id='o', sides='over,under'):
+    con.execute("INSERT INTO closings (platform, player, stat, scope, event, start, line, seen, ctx, variant, offer_id, sides) "
+                "VALUES (?, ?, 'aces', 'full_game', ?, ?, ?, ?, '{}', 'standard', ?, ?)",
+                (platform, PID, event, start, line, seen, offer_id, sides))
 
 
 def test_revisions_markets_and_other_books_of_one_event_count_once(tmp_path):
@@ -210,7 +230,8 @@ def test_revisions_markets_and_other_books_of_one_event_count_once(tmp_path):
         for ev, day in (('atp:p1', '02'), ('atp:p2', '04'), ('atp:p3', '06')):   # another book: its own key
             _closing(con, 'underdog', ev, f'2026-11-{day}T12:00:00Z', 6.5, f'2026-11-{day}T10:00:00Z')
     con.close()
-    pp_line = dict(offer('now', START, 9.5, observed='2026-11-25T07:00:00Z'), offer_id='a', revision='r', sides={'over': {}})
+    pp_line = dict(offer('now', START, 9.5, observed='2026-11-25T07:00:00Z'), offer_id='a', revision='r',
+                   sides={'over': {}, 'under': {}})
     ud_line = dict(offer('now', START, 9.5, platform='underdog', observed='2026-11-25T07:00:00Z', variant='balanced'),
                    offer_id='b', revision='r', sides={'over': {}, 'under': {}})
     e = entry('atp:now', GAMES, context={'best_of': 3})

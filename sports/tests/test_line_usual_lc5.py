@@ -9,7 +9,7 @@ from sports import line_usual, line_vs_usual as lvu, settlement, store
 from sports.contracts import Settlement
 from sports.tests import helpers as h
 from sports.tests.test_line_usual_lc4 import _cmp_game
-from sports.tests.test_line_vs_usual import BRUNSON, KAT, NOW, TONIGHT, _elig_ok, _seed_prior, _t
+from sports.tests.test_line_vs_usual import S2, BRUNSON, KAT, NOW, TONIGHT, _elig_ok, _seed_prior, _t
 
 
 def _sett(oid, side, status, value, at, line=24.5, pid=BRUNSON, stat="points", eid="nba:espn:c2"):
@@ -40,7 +40,7 @@ def test_a_settlement_correction_ten_days_after_the_game_is_picked_up_once_and_a
     frozen = [tuple(x) for x in lc.execute("SELECT * FROM closing_cmp ORDER BY id")]
     elig0 = [tuple(x) for x in lc.execute("SELECT * FROM closings_elig ORDER BY id")]
     res0 = [tuple(x) for x in lc.execute("SELECT * FROM cmp_result ORDER BY id")]
-    br = lc.execute("SELECT side_id FROM closing_cmp WHERE rule = 'lc-2' AND offer_id = 'pp:b'").fetchone()[0]
+    br = lc.execute("SELECT side_id FROM closing_cmp WHERE rule = ? AND offer_id = 'pp:b'", (lvu.CMP_RULE,)).fetchone()[0]
     first = lc.execute("SELECT * FROM cmp_result WHERE side_id = ?", (br,)).fetchone()
     assert (first["settlement_status"], first["source_value"], first["outcome_at_grade"], first["status_at_grade"]) == \
         ("win", 27.0, "over", "win")
@@ -240,7 +240,7 @@ def _moved_tonight(con, tonight_line=25.5):
     assert lvu.fill("nba", now=NOW, scon=con)["closings"] == 8
     ev = {"nba:espn:tonight": ("rid", h.event(eid="nba:espn:tonight", start=TONIGHT), {})}
     rows = {"r": {"event_id": "nba:espn:tonight", "player_id": KAT, "stat": "points", "scope": "full_game",
-                  "quotes": [{"platform": "prizepicks", "variant": "standard", "line": tonight_line, "forecast_id": None,
+                  "quotes": [{"platform": "prizepicks", "variant": "standard", "sides": S2, "line": tonight_line, "forecast_id": None,
                               "offer_id": "pp:tonight"}]}}
     p = lvu.BoardPass("nba", NOW, ev, {}, {KAT: h.NY}, {h.NY: {KAT}}, {}, {}, {}, lambda x: x).load(rows)
     p.player(KAT, [])
@@ -258,7 +258,7 @@ def test_identity_audit_finds_every_prior_of_a_moved_line_on_the_same_identity()
     assert c["prior_closings"] == 4 and c["missing_prior_games"] == 0 and c["usual_recomputed_equal"] == 1
     assert c["key_mismatch"] == c["offer_platform_mismatch"] == c["prior_variant_not_standard"] == 0
     assert c["other_identities_same_games"] == 4                       # rebounds closings exist and were kept apart
-    assert a["two_sided_only"]["still_moved_same_dir"] == 1 and a["mismatch_examples"] == []
+    assert a["verified_same_category"]["still_moved_same_dir"] == 1 and a["mismatch_examples"] == []
     ex = a["examples"][0]
     assert {(q["platform"], q["player_id"], q["stat"], q["scope"]) for q in ex["priors"]} == \
         {("prizepicks", KAT, "points", "full_game")}
@@ -288,10 +288,12 @@ def test_identity_audit_reports_a_mixed_prior_and_one_sided_lines_apart():
 
 @pytest.mark.parametrize("platform", ["underdog", "prizepicks"])
 def test_identity_audit_pre_lc4_rows_without_recorded_sides(platform):
-    """Before lc-4 an Underdog closing had to offer both sides, so its NULL-sides row is two-sided. A PrizePicks closing only
-    had to read standard through capabilities.variant_of, which reads an Over-only PrizePicks line as one_sided only with
-    SPORTS_PP_ONESIDED on (default off) - so a NULL PrizePicks row is unverified (r5 review) and left out of the two-sided-only
-    recompute. Both are counted apart (prior_sides_not_recorded), never as one-sided; the stored usual line is unchanged."""
+    """lc-6 (owner 2026-11-30; replaces the r5-review assertion that a pre-lc-4 Underdog NULL row is two-sided because
+    the old gate required both sides): a closing recorded before lc-4 (sides_available NULL) is UNVERIFIED on every
+    platform - left out of the verified usual line, the moved-line headline and its denominator - until its OWN stored
+    offer revision establishes its sides (sides_backfill appends closings_sides with the evidence rid). Before the
+    backfill the line is an uncertain historical comparison; after it, a verified one. Closings rows never change."""
+    import time as _time
     con = store.connect()
     if platform == "underdog":
         _seed_prior(con, platform="underdog", variant="balanced", oid_pre="ud")
@@ -311,40 +313,59 @@ def test_identity_audit_pre_lc4_rows_without_recorded_sides(platform):
                        tuple(r[k] for k in ("league", "platform", "offer_id", "player_id", "stat", "scope", "variant",
                                             "event_id", "start", "line", "known_at", "revision", "filled_at")))
         _elig_ok(lc, [(r["event_id"], r["start"]) for r in rows])
+    frozen = [tuple(r) for r in lc.execute("SELECT * FROM closings ORDER BY id")]
     lc.close()
     ev = {"nba:espn:tonight": ("rid", h.event(eid="nba:espn:tonight", start=TONIGHT), {})}
     rows_ = {"r": {"event_id": "nba:espn:tonight", "player_id": KAT, "stat": "points", "scope": "full_game",
                    "quotes": [{"platform": platform, "variant": "balanced" if platform == "underdog" else "standard",
-                               "line": 25.5, "forecast_id": None}]}}
-    p = lvu.BoardPass("nba", NOW, ev, {}, {KAT: h.NY}, {h.NY: {KAT}}, {}, {}, {}, lambda x: x).load(rows_)
-    p.player(KAT, [])
-    p.finish()
+                               "sides": S2, "line": 25.5, "forecast_id": None}]}}
+
+    def board():
+        p = lvu.BoardPass("nba", NOW, ev, {}, {KAT: h.NY}, {h.NY: {KAT}}, {}, {}, {}, lambda x: x).load(rows_)
+        out = p.player(KAT, [])
+        return out, p.finish()["coverage"]["lc6"]["by_platform"][platform]
+    out, m = board()
+    assert out == []                                                   # no card block from unverified priors
+    assert m["verified"] == {"lines": 0, "moved": 0} and m["uncertain"] == {"lines": 1, "moved": 1}
+    assert m["legacy_lc4"]["moved"] == 1 and m["legacy_lc4"]["moved_by_outcome"]["depended_on_unverified_priors"] == 1
+    assert m["prior_excluded"] == {"unverified_sides": 4} and m["prior_unverified_reasons"] == {"sides_not_recorded": 4}
+    lc = lvu.connect()
+    r = lvu.sides_backfill(con, lc, "nba", NOW, _time.time() + 60)
+    assert (r["read"], r["verified"], r["unverified"], r["appended"]) == (4, 4, 0, 4) and r["back_done"]
+    ev_rows = [dict(x) for x in lc.execute("SELECT * FROM closings_sides ORDER BY id")]
+    assert {(x["category"], x["sides"], x["evidence_field"]) for x in ev_rows} == {(lvu.TWO_SIDED, "over,under", "sides")}
+    assert all(x["evidence_rid"] for x in ev_rows)
+    assert [tuple(x) for x in lc.execute("SELECT * FROM closings ORDER BY id")] == frozen      # never changed
+    assert lvu.sides_backfill(con, lc, "nba", NOW, _time.time() + 60)["appended"] == 0       # established once
+    lc.close()
+    out, m = board()
+    assert [e["b"]["dir"] for e in out] == ["above"]
+    assert m["verified"] == {"lines": 1, "moved": 1} and m["uncertain"] == {"lines": 0, "moved": 0}
+    assert m["legacy_lc4"]["moved_by_outcome"]["verified_moved_same_dir"] == 1
     lc = lvu.connect(read_only=True)
     a = lvu.identity_audit(lc, NOW)["nba"]
     lc.close()
-    c, t = a["checks"], a["two_sided_only"]
-    assert (c["prior_sides_not_recorded"], c["one_sided_priors"], c["lines_with_one_sided_prior"]) == (4, 0, 0)
-    assert c["usual_recomputed_equal"] == 1 and a["moved"] == 1
-    if platform == "underdog":
-        assert c["prior_sides_unverified"] == 0 and t["still_moved_same_dir"] == 1 and t["lines_with_unverified_prior"] == 0
-    else:
-        assert c["prior_sides_unverified"] == 4 and t["fewer_than_3"] == 1 and t["still_moved_same_dir"] == 0
-        assert t["lines_with_unverified_prior"] == 1
+    c, t = a["checks"], a["verified_same_category"]
+    assert (c["prior_sides_not_recorded"], c["prior_sides_unverified"], c["one_sided_priors"]) == (4, 0, 0)
+    assert c["usual_recomputed_equal"] == 1 and a["moved"] == 1 and t["still_moved_same_dir"] == 1
+    assert {q["category"] for q in a["examples"][0]["priors"]} == {lvu.TWO_SIDED}
     con.close()
 
 
 def test_review_pp_one_sided_line_reads_standard_with_the_flag_off(monkeypatch):
     """The pre-lc-4 gate's premise, checked: with SPORTS_PP_ONESIDED off an Over-only PrizePicks standard line reads
-    'standard' (it passed the old closing gate), with it on 'one_sided' (it did not)."""
+    'standard' (it passed the old closing gate), with it on 'one_sided' (it did not). lc-6: the line category never reads
+    the flag - a PrizePicks line's listed sides are its category either way - and a NULL row is unverified on both
+    platforms (no inference from the old gate)."""
     from sports import capabilities
     d = {"platform": "prizepicks", "variant": "standard",
          "sides": [{"side": "over", "offered": True}, {"side": "under", "offered": False}]}
-    monkeypatch.setenv("SPORTS_PP_ONESIDED", "0")
-    assert capabilities.variant_of(d) == "standard"
-    monkeypatch.setenv("SPORTS_PP_ONESIDED", "1")
-    assert capabilities.variant_of(d) == "one_sided"
+    for flag in ("0", "1"):
+        monkeypatch.setenv("SPORTS_PP_ONESIDED", flag)
+        assert capabilities.variant_of(d) == ("standard" if flag == "0" else "one_sided")
+        assert lvu.line_category("prizepicks", capabilities.variant_of(d), lvu.sides_available(d), NOW) == (lvu.ONE_OVER, None)
     assert lvu._sides_unverified({"platform": "prizepicks", "variant": "standard", "sides_available": None})
-    assert not lvu._sides_unverified({"platform": "underdog", "variant": "balanced", "sides_available": None})
+    assert lvu._sides_unverified({"platform": "underdog", "variant": "balanced", "sides_available": None})
     assert not lvu._sides_unverified({"platform": "prizepicks", "variant": "standard", "sides_available": "over,under"})
 
 

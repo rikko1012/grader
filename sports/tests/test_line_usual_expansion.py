@@ -28,8 +28,10 @@ def entry(event, games=(), **kw):
 
 
 def offer(event, start, line, variant='standard', platform='prizepicks', stat='aces', scope='full_game', observed='2026-11-01T00:00:00Z'):
+    # lc-6: a board offer lists its sides (expansion_offers always writes them); two-sided unless a test says otherwise
     return {'sport': 'tennis', 'platform': platform, 'event_id': f'tennis:{platform}:{event}', 'player_id': 'tennis:pp:9',
-            'stat': stat, 'scope': scope, 'line': line, 'variant': variant, 'start': start, 'observed_at': observed}
+            'stat': stat, 'scope': scope, 'line': line, 'variant': variant, 'start': start, 'observed_at': observed,
+            'sides': {'over': {'multiplier': None}, 'under': {'multiplier': None}}}
 
 
 def rkey(o):
@@ -43,11 +45,14 @@ def run(tmp_path, offers, players, now, contexts=None):
 GAMES = [{'event_id': f'g{i}', 'date': f'2026-11-{20 - i:02d}T12:00:00Z', 'value': v} for i, v in enumerate((9, 8, 9, 7, 8))]
 
 
-def history(tmp_path):
-    """Three past events, best of 3, opponent ranks 40 / 50 / 60, closing aces lines 5.5 / 6.5 / 5.5 (one moved before close)."""
+def history(tmp_path, sides=None):
+    """Three past events, best of 3, opponent ranks 40 / 50 / 60, closing aces lines 5.5 / 6.5 / 5.5 (one moved before close).
+    sides (lc-6): the sides the past lines listed (default both)."""
     for i, (line, rank) in enumerate(((5.5, 40), (6.5, 50), (5.5, 60)), 1):
         start = f'2026-11-0{2 * i}T12:00:00Z'
         o = offer(f'e{i}', start, 4.5 if i == 2 else line, observed=f'2026-11-0{2 * i}T08:00:00Z')
+        if sides is not None:
+            o['sides'] = {s: {'multiplier': None} for s in sides}
         ctx = {f'atp:e{i}': {'known_at': '2026-11-01T00:00:00Z', 'players': {PID: {'rank': 5}, 'atp:player:espn:2': {'rank': rank}}}}
         players = {rkey(o): entry(f'atp:e{i}', [{'event_id': 'x', 'date': f'2026-11-0{2 * i - 1}T12:00:00Z', 'value': 5}],
                                   context={'best_of': 3})}
@@ -140,7 +145,7 @@ def test_publish_writes_the_map_and_attach_serves_it_flag_off_writes_nothing(set
     # three earlier closings of this player (canonical id) on Underdog, aces, full match: usual 4.5 -> 7.5 is above
     con = X.connect(root)
     for i in range(3):
-        con.execute("INSERT INTO closings (platform, player, stat, scope, event, start, line, seen, ctx) VALUES (?,?,?,?,?,?,?,?,?)",
+        con.execute("INSERT INTO closings (platform, player, stat, scope, event, start, line, seen, ctx, sides) VALUES (?,?,?,?,?,?,?,?,?,'over,under')",
                     ('underdog', PID, 'aces', 'full_game', f'atp:old{i}', f'2026-11-0{i + 1}T12:00:00Z', 4.5,
                      f'2026-11-0{i + 1}T10:00:00Z', '{}'))
     con.commit()
@@ -290,7 +295,7 @@ def test_side_store_a_line_that_stops_being_moved_gets_a_row(tmp_path):
     run(tmp_path, [o], p, '2026-11-24T09:00:00Z')                    # moved (usual 5.83)
     con = X.connect(tmp_path)                                        # seven more earlier events closed at 10.5: usual 9.1, not moved
     for i in range(11, 18):
-        con.execute("INSERT INTO closings (platform, player, stat, scope, event, start, line, seen, ctx) VALUES (?,?,?,?,?,?,?,?,?)",
+        con.execute("INSERT INTO closings (platform, player, stat, scope, event, start, line, seen, ctx, sides) VALUES (?,?,?,?,?,?,?,?,?,'over,under')",
                     ('prizepicks', PID, 'aces', 'full_game', f'atp:x{i}', f'2026-11-{i}T12:00:00Z', 10.5, f'2026-11-{i}T10:00:00Z', '{}'))
     con.commit()
     con.close()
@@ -326,7 +331,8 @@ SOCCER_PID = 'epl:player:fotmob:1'
 
 def soccer_offer(event, start, line, observed, variant='standard', player='soccer:pp:3'):
     return {'sport': 'soccer', 'platform': 'prizepicks', 'event_id': f'soccer:pp:{event}', 'player_id': player,
-            'stat': 'shots', 'scope': 'full_game', 'line': line, 'variant': variant, 'start': start, 'observed_at': observed}
+            'stat': 'shots', 'scope': 'full_game', 'line': line, 'variant': variant, 'start': start, 'observed_at': observed,
+            'sides': {'over': {'multiplier': None}, 'under': {'multiplier': None}}}
 
 
 def soccer_entry(event, games=(), pid=SOCCER_PID):

@@ -44,7 +44,7 @@ def catalog(root, rows):
 def offer(n, line, observed, start=None):
     return {'sport': 'soccer', 'platform': 'prizepicks', 'event_id': f'soccer:pp:{n}', 'player_id': 'soccer:pp:3',
             'stat': 'shots', 'scope': 'full_game', 'line': line, 'variant': 'standard', 'start': start or start_of(n),
-            'observed_at': observed}
+            'observed_at': observed, 'sides': {'over': {}, 'under': {}}}       # lc-6: a board offer lists its sides
 
 
 def entry(n):
