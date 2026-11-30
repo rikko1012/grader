@@ -97,13 +97,13 @@
 <section class="sec pricing" id="pricing" aria-labelledby="plan-title">
   <div class="wrap">
     <h2 id="plan-title">Make your next pick<br>an informed one.</h2>
-    <p class="lead">One plan with everything. Cancel anytime from your Whop account.</p>
+    <p class="lead">Every plan opens the whole Grader. Cancel anytime from your Whop account.</p>
     <div class="plan" id="plan">
       <p class="pl-h"><b>Monthly</b><span class="chip">1&nbsp;day free</span></p>
       <p class="price"><b>{{PRICE_M}}</b><span>/month</span></p>
       <p class="pl-t">Your first day is free. Then {{PRICE_M}}/month until you cancel.</p>
       <a class="btn btn-lg btn-wide" href="{{TRIAL_URL}}"><!--if:HERO-->Try free for 1&nbsp;day<!--/if:HERO--><!--if:OLDHERO-->Try Prop Grader free for 1&nbsp;day<!--/if:OLDHERO--></a>
-      <!--if:HERO--><p class="pl-wk">Prefer weekly? <a href="{{WEEKLY_URL}}">{{PRICE_W}}/week</a>, renews weekly until you cancel.</p><p class="pl-fine">Renews monthly until you cancel. Cancel any time in your Whop account. Secure checkout on Whop.</p><!--/if:HERO-->
+      <!--if:HERO--><p class="pl-fine">Renews monthly until you cancel. Cancel any time in your Whop account. Secure checkout on Whop.</p><!--/if:HERO-->
       <ul class="chk">
         <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>The board: CS2, LoL, NBA, NFL, soccer and tennis</li>
         <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Grades and model estimates on supported props</li>
@@ -113,7 +113,7 @@
         <!--if:HERO--><li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Not a picks group: you decide what to play</li><!--/if:HERO-->
       </ul>
     </div>
-    <!--if:OLDHERO--><p class="wk">Prefer weekly? <a href="{{WEEKLY_URL}}">{{PRICE_W}}/week</a><span class="wk-dot"> · </span><span class="nw wk-s">Secure checkout on Whop</span></p><!--/if:OLDHERO-->
+    <!--if:PLANS--><div class="plans" id="plans"><h3 class="pk-h">Or choose another plan</h3>{{PLAN_GRID}}<p class="pk-f">Every plan includes the same Grader. Secure checkout on Whop.</p></div><!--/if:PLANS-->
   </div>
 </section>
 
@@ -137,7 +137,7 @@
 <section class="final" id="final" aria-label="Start your free day">
   <div class="wrap">
 <!--if:HERO-->    <div class="fin-copy"><h2 id="final-title">Read the case<br>before you play the line.</h2><p class="fin-lead">A grade, projection and reasons on every graded prop, for PrizePicks and Underdog. You decide what to play.</p><div class="hx-proof"><!--if:RATING--><a href="#members"><span><span class="star" aria-hidden="true">★</span> <b>{{RV_AVG}}</b> · {{RV_N}} member reviews</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></a><!--/if:RATING--></div></div>
-    <div class="fin-act"><a class="btn btn-lg" href="{{TRIAL_URL}}">Try Prop Grader free for 1&nbsp;day</a><p class="terms">1 day free · Then {{PRICE_M}}/mo · Cancel anytime</p><p class="fin-wk">Prefer weekly? <a href="{{WEEKLY_URL}}">{{PRICE_W}}/week</a></p><p class="fin-sm">Grades are chances, not certainties.</p></div><!--/if:HERO--><!--if:OLDHERO-->    <h2 id="final-title">Less tab-hopping.<br>More understanding.</h2>
+    <div class="fin-act"><a class="btn btn-lg" href="{{TRIAL_URL}}">Try Prop Grader free for 1&nbsp;day</a><p class="terms">1 day free · Then {{PRICE_M}}/mo · Cancel anytime</p><!--if:PLANS--><p class="fin-wk"><a href="#plans">See every plan</a></p><!--/if:PLANS--><p class="fin-sm">Grades are chances, not certainties.</p></div><!--/if:HERO--><!--if:OLDHERO-->    <h2 id="final-title">Less tab-hopping.<br>More understanding.</h2>
     <a class="btn btn-lg" href="{{TRIAL_URL}}">Try Prop Grader free for 1&nbsp;day</a>
     <p class="terms">Then {{PRICE_M}}/month. Cancel anytime.</p><!--/if:OLDHERO-->
   </div>

@@ -411,10 +411,22 @@
     var parts = ['cs2'].concat(LEAGUES).filter(function (k) { return counts[k] && counts[k].n; }).map(function (k) { return NAMES[k] + ' ' + counts[k].n; });
     return '<b>' + srch + n + ' upcoming with prices</b>' + (parts.length ? ' · ' + esc(parts.join(' · ')) : '') + (st ? ' · ' + esc(st) : '');
   }
+  /* owner 2026-11-30: a signed-in visitor without access also sees every plan (the server's plans.py list in the 401 answer) */
+  function planOpts(list) {
+    var ps = (Array.isArray(list) ? list : []).filter(function (p) {
+      return p && typeof p.checkout === 'string' && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(p.checkout);
+    }).slice(0, 12);
+    if (!ps.length) return '';
+    return '<span class="v3x-plans">' + ps.map(function (p) {
+      var terms = p.text ? ': ' + p.text + (p.note && !p.featured ? '. ' + p.note : '') : ' ' + (p.price || '') + (p.per ? ' ' + p.per : '');
+      return '<a class="v3x-link" href="' + esc(p.checkout) + '">' + esc(p.name + terms) + '</a>';
+    }).join(' ') + '</span>';
+  }
   function authHtml() {
     var up = AUTH && /^https:\/\/[^\s"<>]+$/.test(AUTH.upgrade || '') ? AUTH.upgrade : '';
     return '<p class="v3x-empty v3x-auth" role="alert">' + (AUTH.signed_in
-      ? 'This Whop account does not include the Grader, so prices are not loaded.' + (up ? ' <a class="v3x-link" href="' + esc(up) + '">Join on Whop</a>' : '')
+      ? 'This Whop account does not include the Grader, so prices are not loaded.' + (up ? ' <a class="v3x-link" href="' + esc(up) + '">Join on Whop</a>' : '') +
+        (AUTH.plans ? ' ' + planOpts(AUTH.plans) : '')
       : 'Your session has ended. Sign in again to load prices. <a class="v3x-link" href="/auth/login">Sign in with Whop</a>') + '</p>';
   }
   function scroller(el) {
@@ -520,7 +532,7 @@
     var url = key === 'cs2' ? '/api/moneylines' : '/api/moneyline-games?league=' + key;
     fetchFeed(url, f).then(function (x) {
       if (f.cancelled) return;
-      if (x.status === 401) { AUTH = {signed_in: !!(x.doc && x.doc.signed_in), upgrade: x.doc && x.doc.upgrade}; failed(key, 'auth'); return; }
+      if (x.status === 401) { AUTH = {signed_in: !!(x.doc && x.doc.signed_in), upgrade: x.doc && x.doc.upgrade, plans: x.doc && x.doc.plans}; failed(key, 'auth'); return; }
       if (x.status === 404 && key !== 'cs2') { FEEDS[key] = {hidden: true}; return; }
       var ok = x.status === 200 && x.doc && (key === 'cs2' ? Array.isArray(x.doc.matches) : x.doc.league === key && Array.isArray(x.doc.games));
       if (!ok) { failed(key, 'outage'); return; }

@@ -35,6 +35,18 @@ html[data-ui-v3] #gate a:not(.go){display:inline-flex;align-items:center;min-hei
 html[data-ui-v3] #gate .small[style*="--warn"]{padding:10px 14px;border-radius:var(--sc-r-lg);background:var(--sc-poor-tint);color:var(--sc-text)!important;
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-poor) 35%,transparent),inset 3px 0 0 var(--sc-poor)}
 html[data-ui-v3] #gate .perks{display:block;margin:26px 0 8px;border-top:1px solid var(--sc-hair)}
+/* owner 2026-11-30: the plan options under Upgrade on Whop (plain checkout links, two per row) */
+html[data-ui-v3] #gate .plan-opts{margin:20px 0 4px}
+html[data-ui-v3] #gate .plan-opts-h{margin-bottom:10px;font-size:14px;color:var(--sc-muted)}
+html[data-ui-v3] #gate .plan-opts-l{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+html[data-ui-v3] #gate .plan-opts a.plan-o{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-height:44px;padding:12px 14px;background:var(--sc-s2);
+  border:1px solid var(--sc-edge);border-radius:var(--sc-r-md);color:var(--sc-text);text-decoration:none}
+html[data-ui-v3] #gate .plan-opts a.plan-o:hover{border-color:var(--sc-sel-edge)}
+html[data-ui-v3] #gate .plan-opts a.plan-o.ft{border-color:var(--sc-accent)}
+html[data-ui-v3] #gate .plan-o b{font:600 15px/1.3 var(--sc-font)}
+html[data-ui-v3] #gate .plan-o span{font-size:15px}
+html[data-ui-v3] #gate .plan-o i,html[data-ui-v3] #gate .plan-o small{color:var(--sc-muted)}
+html[data-ui-v3] #gate .plan-o small{font-size:13px}
 html[data-ui-v3] #gate .perk{padding:18px 0;border:0;border-bottom:1px solid var(--sc-hair);border-radius:0;background:none}
 html[data-ui-v3] #gate .perk b{font:600 18px/1.3 var(--sc-font);letter-spacing:-.01em;color:var(--sc-text);margin-bottom:6px}
 html[data-ui-v3] #gate .perk span{font-size:15px;line-height:1.55;color:var(--sc-muted)}

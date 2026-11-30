@@ -52,6 +52,7 @@ import grade_display
 import line_chance
 import perf_shadow
 import whop_auth
+import plans                    # membership plans shown on the site (display only; access stays whop_auth)
 import reviews                  # member reviews (/reviews): its own SQLite file + photo store; never grades
 import ui_v3                    # v3 interface, SCOUT_UI_V3 / owner preview only (web/UI_V3.md); display only, off = nothing changes
 import bo3
@@ -4657,13 +4658,18 @@ def landing_page():
     version, join url, price, reviews yes/no): send_shared caches the ETag + gzip by body identity (see sports_nav). With at
     least one published review the <html> tag carries class="has-reviews" (the carousel's height is reserved at first paint)."""
     raw, url = web_file("landing.html"), landing_join_url()
-    price, has_rv = landing_price(), landing_has_reviews()
-    if _LANDING["raw"] is not raw or _LANDING["url"] != url or _LANDING.get("price") != price or _LANDING.get("rv") != has_rv:
+    price, has_rv, pk = landing_price(), landing_has_reviews(), plans.cache_key()
+    if (_LANDING["raw"] is not raw or _LANDING["url"] != url or _LANDING.get("price") != price or _LANDING.get("rv") != has_rv
+            or _LANDING.get("plans") != pk):
         label = (" · " + htmllib.escape(price, quote=True)) if price else ""
         data = raw.replace(b"{{JOIN_URL}}", htmllib.escape(url, quote=True).encode("utf-8")).replace(b"{{PRICE_LABEL}}", label.encode("utf-8"))
+        grid = plans.grid_html(include_trial=True)        # owner 2026-11-30: every plan, the free trial first (PLANS_HIDE applied)
+        block = ('<div class="plans" id="plans"><h3 class="pk-h">Choose your plan</h3>' + grid +
+                 '<p class="pk-f">Every plan includes the same Grader. Secure checkout on Whop.</p></div>') if grid else ""
+        data = data.replace(b"{{PLAN_GRID}}", block.encode("utf-8"))
         if has_rv:
             data = data.replace(b'<html lang="en">', b'<html lang="en" class="has-reviews">', 1)
-        _LANDING.update(raw=raw, url=url, price=price, rv=has_rv, data=data, next=None)
+        _LANDING.update(raw=raw, url=url, price=price, rv=has_rv, plans=pk, data=data, next=None)
     return landing_next() if ui_next_default() else _LANDING["data"]
 
 
@@ -4671,9 +4677,11 @@ def landing_page():
 # on the payment step. Owner blueprint 2026-11-22: every landing button leads with the 1-day free trial (the Plays product's trial
 # plan, read Nov 23: "1 day free, then $24.99 per month"; trialing memberships unlock the site, whop_auth._row_paid). Member paywall
 # links keep whop_auth.upgrade_url().
-LANDING_TRIAL_URL = "https://whop.com/checkout/plan_llXQ8ebwMzfRd"      # 1 day free, then $24.99/month
-LANDING_MONTHLY_URL = "https://whop.com/checkout/plan_8d2GVuU7671mD"    # $24.99/month, no trial (not linked from the v3 landing)
-LANDING_WEEKLY_URL = "https://whop.com/checkout/plan_4zOzRl7roBDFf"     # $9.99/week (the v3 landing's Weekly card)
+# Owner 2026-11-30 ("add more subscription options"): every plan id, price and checkout lives in plans.py (verified from Whop's checkout
+# pages Nov 30); these names stay as read-only aliases of the registry defaults.
+LANDING_TRIAL_URL = plans.default_checkout(plans.get("trial"))         # 1 day free, then $24.99/month
+LANDING_MONTHLY_URL = plans.default_checkout(plans.get("monthly"))     # $24.99/month, no trial
+LANDING_WEEKLY_URL = plans.default_checkout(plans.get("weekly"))       # $9.99/week
 LANDING_CHECKOUT_URL = LANDING_TRIAL_URL
 
 
@@ -4690,13 +4698,53 @@ def _whop_url(name, default):
 
 
 def landing_trial_url():
-    """The v3 landing's primary buttons: the free-trial checkout. LANDING_TRIAL_URL (a whop.com link) overrides it without a deploy."""
-    return _whop_url("LANDING_TRIAL_URL", LANDING_TRIAL_URL)
+    """The v3 landing's primary buttons: the free-trial checkout. LANDING_TRIAL_URL (a whop.com link) overrides it without a deploy
+    (plans.checkout: the registry's trial plan otherwise)."""
+    return plans.checkout("trial")
 
 
 def landing_weekly_url():
-    """The v3 landing's Weekly card. LANDING_WEEKLY_URL (a whop.com link) overrides it without a deploy."""
-    return _whop_url("LANDING_WEEKLY_URL", LANDING_WEEKLY_URL)
+    """The Weekly plan's checkout. LANDING_WEEKLY_URL (a whop.com link) overrides it without a deploy."""
+    return plans.checkout("weekly")
+
+
+_PLAN_CHECK = {"at": None, "result": None}
+_PLAN_CHECK_LOCK = threading.Lock()
+PLAN_CHECK_TIMEOUT = 8
+
+
+def plans_admin(check=False):
+    """/admin/plans.json: the registry (plans.admin_view) plus the last Whop comparison. check=True runs one comparison now: GET
+    https://api.whop.com/api/v1/plans/<id> per plan with the WHOP_API_KEY bearer, PLAN_CHECK_TIMEOUT s each, no retry, one check at
+    a time (a second caller gets 'busy'). A non-200 or a missing field is 'unreadable', never a mismatch. The key is never echoed."""
+    out = {"verified_on": plans.VERIFIED_ON, "product": plans.PRODUCT, "hidden": sorted(plans.hidden()),
+           "plans": plans.admin_view(), "api_key_set": bool(os.environ.get("WHOP_API_KEY"))}
+    if check:
+        if not os.environ.get("WHOP_API_KEY"):
+            out["check"] = {"error": "WHOP_API_KEY not set"}
+            return out
+        if not _PLAN_CHECK_LOCK.acquire(blocking=False):
+            out["check"] = {"error": "busy: a check is already running"}
+            return out
+        try:
+            import requests as _rq
+            hdr = {"Authorization": f"Bearer {os.environ.get('WHOP_API_KEY', '')}"}
+            res = {}
+            for p in plans.PLANS:
+                try:
+                    r = _rq.get("https://api.whop.com/api/v1/plans/" + p.plan_id, headers=hdr, timeout=PLAN_CHECK_TIMEOUT)
+                    if r.status_code != 200:
+                        res[p.key] = {"status": "unreadable", "http": r.status_code}
+                        continue
+                    st, det = plans.compare(p, r.json())
+                    res[p.key] = {"status": st, **({"details": det} if det else {})}
+                except Exception as e:
+                    res[p.key] = {"status": "unreadable", "error": type(e).__name__}
+            _PLAN_CHECK.update(at=datetime.now(timezone.utc).isoformat(timespec="seconds"), result=res)
+        finally:
+            _PLAN_CHECK_LOCK.release()
+    out["last_check"] = {"at": _PLAN_CHECK["at"], "plans": _PLAN_CHECK["result"]} if _PLAN_CHECK["at"] else None
+    return out
 
 
 def landing_price():
@@ -5264,13 +5312,14 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/lol/board" and lol_public():
                 if not self.allowed():
                     sess = self.member()
-                    return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url()})
+                    return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url(),
+                                           "plans": plans.public_list()})
                 body = lol_member_board()
                 return self.send_shared(("lolboard",), 200, body, keep=300) if body else self.send(503, {"error": "lol board not ready"})
             # ---- Sign in with Whop (paid product only). Off until the WHOP_* variables are set.
             if u.path == "/auth/me":
                 sess = self.member()
-                return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess),
+                return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess), "plans": plans.public_list(),
                                        "member": bool(sess and sess["ok"]), "name": (sess or {}).get("name"),
                                        "upgrade": whop_auth.upgrade_url(), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
                                        **({"pp_open_link": True} if PP_OPEN_LINK else {})})
@@ -5312,7 +5361,7 @@ class Handler(BaseHTTPRequestHandler):
                           "/api/results") and not self.allowed():
                 sess = self.member()
                 return self.send(401, {"error": "members_only", "signed_in": bool(sess),
-                                       "upgrade": whop_auth.upgrade_url()})
+                                       "upgrade": whop_auth.upgrade_url(), "plans": plans.public_list()})
             if u.path == "/api/search":
                 return self.search(q.get("q", "").strip())
             if u.path.startswith("/api/") and u.path not in ("/api/board", "/api/moneylines", "/api/moneyline-games", "/api/slip_studio/batch",
@@ -5653,6 +5702,10 @@ class Handler(BaseHTTPRequestHandler):
                 ids = [int(x) for x in (q.get("ids") or "").split(",") if x.strip().isdigit()]
                 picklog.mark_tests(ids)
                 return self.send(200, {"marked": len(ids), "pushes_fixed": picklog.resettle_pushes()})
+            if u.path == "/admin/plans.json" and self.authed(q.get("token")):
+                # owner 2026-11-30: the plan registry the site prints; ?check=1 compares it with Whop's plan API (admin only, one
+                # check at a time, bounded timeout, no retry; never on a visitor request)
+                return self.send(200, plans_admin(q.get("check") == "1"))
             if u.path == "/admin/whop_check" and self.authed(q.get("token")):
                 # read-only health of the member gate for NEW and existing members (no names, emails or tokens returned)
                 import requests as _rq
@@ -6306,7 +6359,8 @@ class Handler(BaseHTTPRequestHandler):
         if not SLIP_STUDIO or path not in ("/api/slip_studio/build", "/api/slip_studio/verify", "/api/slip_studio/event"):
             return self.send(404, {"error": "not found"})
         if not self.allowed():
-            return self.send(401, {"error": "members_only", "signed_in": bool(self.member()), "upgrade": whop_auth.upgrade_url()})
+            return self.send(401, {"error": "members_only", "signed_in": bool(self.member()), "upgrade": whop_auth.upgrade_url(),
+                                   "plans": plans.public_list()})
         sid = self.studio_member()
         if not sid:
             return self.send(401, {"error": "members_only"})

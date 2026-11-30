@@ -135,7 +135,11 @@ def test_cro_pass_structure(page, monkeypatch):
     assert 'id="record"' not in s and s.index('id="members"') < s.index('id="pricing"') < s.index('id="faq"') < s.index('id="final"')
     assert s.count('id="members"') == 1 and "hero-trust" in s       # markup kept; hidden in this layout
     card = s[s.index('id="plan"'):s.index('id="faq"')]
-    assert "Prefer weekly?" in card and "Renews monthly until you cancel" in card
+    assert "Renews monthly until you cancel" in card
+    # owner 2026-11-30: every other plan follows the free-trial card as its own checkout link (plans.py), Weekly first
+    plans = s[s.index('<div class="plans" id="plans">'):s.index('id="faq"')]
+    assert s.index('id="plan"') < s.index('id="plans"') and plans.count('<a class="pk-c" href="https://whop.com/') == 6
+    assert "<b>$9.99</b><span>/week</span>" in plans and "Prefer weekly?" not in s and 'href="#plans">See every plan</a>' in s
     for q in ("Where do the grades come from?", "What does Lean mean?", "Which sports and apps?", "Does it work on my phone?"):
         assert q in s
     assert "Read the case<br>before you play the line." in s and "Grades are chances, not certainties." in s

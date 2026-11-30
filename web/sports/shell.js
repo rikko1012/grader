@@ -46,12 +46,26 @@
     else if (info && info.signed_in) w.innerHTML = '<a href="/auth/logout">Sign out</a>';
   }
 
+  // owner 2026-11-30: a signed-in visitor without access also sees every plan (the esports server's /auth/me 'plans' list:
+  // name, price, checkout link). Plain links to Whop checkout.
+  function planOpts(list) {
+    var ps = (Array.isArray(list) ? list : []).filter(function (p) {
+      return p && typeof p.checkout === "string" && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(p.checkout);
+    }).slice(0, 12);
+    if (!ps.length) return "";
+    return '<div class="sw-plans"><p>Or choose a plan on Whop</p><div class="sw-plans-l">' + ps.map(function (p) {
+      return '<a class="sw-plan' + (p.featured ? " ft" : "") + '" href="' + esc(p.checkout) + '"><b>' + esc(p.name) + "</b><span>" +
+        esc(p.price) + (p.per ? " <i>" + esc(p.per) + "</i>" : "") + "</span>" + (p.note ? "<small>" + esc(p.note) + "</small>" : "") + "</a>";
+    }).join("") + "</div></div>";
+  }
+
   function gate(el, info) {
     var up = info && info.upgrade;
     el.innerHTML = '<section class="sw-gate" aria-labelledby="sw-gate-h"><h1 id="sw-gate-h">Prop Grader Sports is for members</h1>' +
       "<p>Sign in with your Prop Grader membership to open the NBA and NFL workspace.</p>" +
       '<p><a class="sw-btn sw-btn-primary" href="/auth/login">Sign in</a>' +
-      (up ? ' <a class="sw-btn" href="' + esc(up) + '">Get membership</a>' : "") + "</p></section>";
+      (up ? ' <a class="sw-btn" href="' + esc(up) + '">Get membership</a>' : "") + "</p>" +
+      (info && info.signed_in ? planOpts(info.plans) : "") + "</section>";
   }
 
   var api = {PRODUCTS: PRODUCTS, mount: mount, member: member, showMember: showMember, gate: gate, esc: esc};
