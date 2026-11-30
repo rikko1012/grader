@@ -144,10 +144,16 @@ def test_click_through_by_hand(browser, live, size):
     assert "Map 1" in card and "first map only" in card and "Over 11.5" in card and "69.3%" in card
     p.click(".lad-card [data-win='5']")
     assert "4/5 Over 11.5" in " ".join(p.inner_text(".lad-card .lad-hits").split())
+    p.click(".lad-card .lad-cadd")                                                 # a Map 1 leg (Nov 23 board) in the slip
     if narrow:
         p.click(".lad-back")
     p.click(".lad-pers [data-per=maps12]")
     assert p.locator(".lad-row").count() == 6 and p.inner_text("#demo .lad-cap") == cap0
+    p.click(".lad-row[data-id=jco] .lad-add")                                      # + a Nov 25 leg: never priced as one entry
+    t = p.inner_text(".lad-tray")
+    assert "two saved examples" in t and "if every leg hits" not in t and "break-even" not in t
+    p.click(".lad-tray [data-act=drop][data-id=c4t]"); p.click(".lad-tray [data-act=drop][data-id=jco]")
+    assert p.locator(".lad-leg").count() == 0
     p.click(".lad-apps [data-app=ud]")
     assert "53.8%" in p.inner_text(".lad-row[data-id=twi] .lad-sd") and "Lean Under" in p.inner_text(".lad-row[data-id=twi] .lad-gr")
     p.click(".lad-row[data-id=twi] .lad-pick")
@@ -323,6 +329,8 @@ def test_feature_job_demos_work(browser, live, size):
     props = [x["who"] + "|" + x["what"] for s in legs for x in s]
     assert len(set(props)) == 8, props                                            # no repeat props across the batch
     assert all(len({x["match"] for x in s}) == 4 for s in legs)                   # one leg per match inside a slip
+    p.locator("#jp-build .lad-bslip").first.scroll_into_view_if_needed()
+    shot(p, f"landing-ad_job-build-batch-2x4_{size[0]}_dark")
     # a batch the saved rows cannot fill says why instead of padding it
     p.click("#jp-build [data-slips='1']"); p.click("#jp-build [data-legs='6']"); p.click("#jp-build [data-bside='Overs only']")
     p.click("#jp-build [data-build]")
@@ -341,6 +349,8 @@ def test_feature_job_demos_work(browser, live, size):
     # sportsbook prices at the exact line: the best one marked; one book alone = nothing marked, and the page says so
     best = p.locator("#jp-compare .lad-qt tr.best")
     assert best.count() == 1 and "FanDuel" in best.inner_text() and "−118" in best.inner_text()
+    best.scroll_into_view_if_needed()
+    shot(p, f"landing-ad_job-compare-best-price_{size[0]}_dark")
     p.click("#jp-compare [data-pi='1']")
     assert p.locator("#jp-compare .lad-qt tr.best").count() == 0 and "nothing to compare" in p.inner_text("#jp-compare")
     shot(p, f"landing-ad_job-compare_{size[0]}_dark")

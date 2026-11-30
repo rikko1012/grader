@@ -153,9 +153,10 @@
     function tray(fresh) {
       const t = $('.lad-tray', demo), n = S.slip.length;
       if (!n) { t.innerHTML = '<span class="t">Slip · empty. Press + on a row or Add on the card.</span>'; return; }
-      const apps = new Set(S.slip.map(l => l.app));
+      const apps = new Set(S.slip.map(l => l.app)), boards = new Set(S.slip.map(l => byId[l.id].per === 'Map 1' ? 'map1' : 'maps12'));
       let pay;
-      if (apps.size > 1) pay = '<span class="lad-pay">Two apps<b>One entry per app</b></span>';
+      if (boards.size > 1) pay = '<span class="lad-pay">Legs from two saved examples<b>Not priced as one entry</b></span>';
+      else if (apps.size > 1) pay = '<span class="lad-pay">Two apps<b>One entry per app</b></span>';
       else if (n === 1) pay = '<span class="lad-pay">Add one more<b>2+ picks</b></span>';
       else if ([...apps][0] === 'pp' && POWER[n]) pay = `<span class="lad-pay">PrizePicks Power · ${n} picks · break-even ${f1(be(n))}% a leg<b>${POWER[n]}× if every leg hits</b></span>`;
       else pay = `<span class="lad-pay">${APP[[...apps][0]]} · ${n} picks<b>Priced in Slip Studio</b></span>`;
