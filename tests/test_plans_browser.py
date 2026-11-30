@@ -1,0 +1,159 @@
+"""The plan picker in a real browser (owner 2026-11-30: "Also add more subscription options to the site"): the live story landing's
+pricing section (#pricing: the free-trial card, then one checkout card per other plan) and the signed-in non-member gate (the plan
+list under 'Upgrade on Whop'), at 390 px and 1280 px, dark and light. No horizontal scroll, no clipped card text, plain links that
+work with scripts off. PLANS_SHOTS=<folder> keeps screenshots."""
+import os
+import re
+from pathlib import Path
+
+import pytest
+
+import plans
+from tests.test_landing_v3 import srv, seed, board  # noqa: F401
+from tests.test_landing_features import page, live  # noqa: F401
+from tests.test_upgrade_browser import browser, env, no_h_scroll  # noqa: F401
+from tests.test_ui_v3_landing_browser import member_page
+
+PHONE, DESK = {"width": 390, "height": 844}, {"width": 1280, "height": 900}
+SHOTS = Path(os.environ.get("PLANS_SHOTS") or "")
+CLIPPED = """(sel) => { const out = [];
+  for (const card of document.querySelectorAll(sel)) {
+    const r = card.getBoundingClientRect();
+    if (r.width < 1) out.push('hidden: ' + card.textContent.trim().slice(0, 30));
+    for (const e of card.querySelectorAll('*')) {
+      if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflow !== 'visible') out.push('clipped: ' + e.textContent.trim().slice(0, 30));
+      const b = e.getBoundingClientRect();
+      if (b.width > 0 && (b.right > r.right + 1 || b.left < r.left - 1)) out.push('outside: ' + e.textContent.trim().slice(0, 30));
+    }
+  }
+  return out; }"""
+
+
+def shot(p, name, locator=None):
+    if SHOTS.parts:
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        p.wait_for_timeout(200)
+        (locator or p).screenshot(path=str(SHOTS / f"{name}.png"), **({} if locator else {"full_page": True}))
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_story_landing_pricing_lists_every_plan(browser, live, size, theme):
+    c = browser.new_context(viewport=size, reduced_motion="reduce", color_scheme=theme)
+    c.route("https://fonts.*/**", lambda r: r.abort())
+    p = c.new_page()
+    errs = []
+    p.on("pageerror", lambda e: errs.append(str(e)))
+    try:
+        p.goto(live, wait_until="load")
+        sec = p.locator("#pricing")
+        sec.scroll_into_view_if_needed()
+        cards = p.locator("#plans a.pk-c")
+        assert cards.count() == 6
+        hrefs = [cards.nth(i).get_attribute("href") for i in range(6)]
+        assert hrefs[1:] == [plans.default_checkout(plans.get(k)) for k in ("monthly", "3months", "6months", "yearly", "lifetime")]
+        assert all(h.startswith("https://whop.com/") for h in hrefs)
+        names = [cards.nth(i).locator(".pk-n").inner_text() for i in range(6)]
+        assert names == ["Weekly", "Monthly", "3 months", "6 months", "Yearly", "Lifetime"]
+        for i in range(6):
+            assert cards.nth(i).is_visible() and cards.nth(i).bounding_box()["height"] >= 44
+        assert "$69.99" in cards.nth(2).inner_text() and "About $23.33 a month" in cards.nth(2).inner_text()
+        assert "$500.00" in cards.nth(5).inner_text()
+        # the free-trial card comes first, its button still opens the free-trial checkout
+        assert p.evaluate("document.querySelector('#plan').getBoundingClientRect().top < document.querySelector('#plans').getBoundingClientRect().top")
+        assert p.locator("#plan a.btn").get_attribute("href") == p.locator("#hero-cta, .hx-page a.btn").first.get_attribute("href")
+        assert p.evaluate(CLIPPED, "#plans a.pk-c") == []
+        no_h_scroll(p)
+        assert p.evaluate("document.documentElement.scrollWidth") <= size["width"]
+        if size is PHONE:   # 2 columns on a phone, never narrower than the card text
+            assert len({round(cards.nth(i).bounding_box()["x"]) for i in range(6)}) == 2
+        else:
+            assert len({round(cards.nth(i).bounding_box()["x"]) for i in range(6)}) == 3
+        shot(p, f"landing-pricing-{size['width']}-{theme}", sec)
+        assert not errs, errs
+    finally:
+        c.close()
+
+
+def test_story_landing_plans_work_with_scripts_off(browser, live):
+    c = browser.new_context(viewport=PHONE, java_script_enabled=False)
+    p = c.new_page()
+    try:
+        p.goto(live, wait_until="load")
+        links = p.locator("#plans a.pk-c")
+        assert links.count() == 6 and links.first.is_visible()
+        assert p.locator('a[href="#plans"]').count() == 1
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("theme", ["dark", "light"])
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_gate_lists_every_plan_for_a_signed_in_non_member(browser, env, monkeypatch, size, theme):
+    c, p = member_page(browser, env, monkeypatch, "/", size, theme, "#gate:not([hidden]) .plan-opts a.plan-o", member=False)
+    try:
+        p.wait_for_timeout(300)
+        g = p.locator("#gate")
+        opts = g.locator(".plan-opts a.plan-o")
+        assert opts.count() == 7
+        assert [opts.nth(i).locator("b").inner_text() for i in range(7)] == [pl.label for pl in plans.PLANS]
+        assert [opts.nth(i).get_attribute("href") for i in range(7)] == [plans.checkout(k) for k in plans.KEYS]
+        assert "1 day free" in opts.first.inner_text() and "Then $24.99 a month" in opts.first.inner_text()
+        # Release 2's renew line anchors on the first a.go and needs the logout link: both stay, plan links are not .go
+        assert g.locator("a.go").count() <= 1 and g.locator("a.plan-o.go").count() == 0
+        assert g.locator('a[href="/auth/logout"]').count() == 1
+        if g.locator("a.go").count():
+            assert p.evaluate("(() => { const g = document.getElementById('gate'); const a = g.querySelector('a.go'), o = g.querySelector('.plan-opts');"
+                              " return !!(a.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING); })()")
+        for i in range(7):
+            assert opts.nth(i).is_visible() and opts.nth(i).bounding_box()["height"] >= 44
+        assert p.evaluate(CLIPPED, "#gate a.plan-o") == []
+        no_h_scroll(p)
+        shot(p, f"gate-noaccess-{size['width']}-{theme}")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_gate_without_a_plan_list_is_unchanged(browser, env, monkeypatch):
+    """An older answer without 'plans' (or PLANS_HIDE hiding them all): the gate draws exactly what it drew before."""
+    monkeypatch.setenv("PLANS_HIDE", ",".join(plans.KEYS))
+    c, p = member_page(browser, env, monkeypatch, "/", PHONE, "dark", "#gate:not([hidden]) h3", member=False)
+    try:
+        p.wait_for_timeout(300)
+        assert p.locator("#gate .plan-opts").count() == 0
+        assert p.locator("#gate").get_by_text("Signed up just now? Check again").is_visible()
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("variant", ["rollback", "classic"])
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_other_landing_variants_list_every_plan(browser, live, monkeypatch, size, variant):
+    """The SCOUT_LANDING_STORY=0 rollback page and the classic page (SCOUT_UI_V3=0) carry the same plan cards, no horizontal scroll."""
+    import landing_v3
+    import server
+    if variant == "rollback":
+        monkeypatch.setenv("SCOUT_LANDING_STORY", "0")
+    else:
+        monkeypatch.setenv("SCOUT_UI_V3", "0")
+        monkeypatch.setattr(server, "_LANDING", {"raw": None, "url": None, "data": b""})
+    landing_v3.reset()
+    c = browser.new_context(viewport=size, reduced_motion="reduce")
+    c.route("https://fonts.*/**", lambda r: r.abort())
+    p = c.new_page()
+    try:
+        p.goto(live, wait_until="load")
+        cards = p.locator("#plans a.pk-c")
+        n = 6 if variant == "rollback" else 7
+        assert cards.count() == n
+        cards.first.scroll_into_view_if_needed()
+        for i in range(n):
+            assert cards.nth(i).is_visible() and cards.nth(i).get_attribute("href").startswith("https://whop.com/")
+        assert p.evaluate(CLIPPED, "#plans a.pk-c") == []
+        no_h_scroll(p)
+        shot(p, f"{variant}-pricing-{size['width']}", p.locator("#plans"))
+    finally:
+        c.close()
+        landing_v3.reset()
