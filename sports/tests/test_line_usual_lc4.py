@@ -3,6 +3,7 @@ and record their sides (and the closings refused before lc-4 are re-read once), 
 unit under a new rule tag with a reason per excluded unit, late finals are found through a bounded revisit queue, and the
 admin coverage counts players, keys and DISTINCT eligible prior games. Weight 0 throughout: nothing here reaches a side,
 chance, letter, stake, settlement, record, forecast id or model tag."""
+import json
 import time
 
 from sports import line_usual, line_vs_usual as lvu, store
@@ -304,3 +305,71 @@ def test_flag_off_fill_writes_nothing_new(monkeypatch):
     assert not lvu.db_path().exists() or lvu.connect(read_only=True).execute(
         "SELECT COUNT(*) FROM revisit").fetchone()[0] == 0
     _ = time
+
+
+# ----------------------------------------------------------------- item 1 through the real board build (world fixture)
+from sports import snapshots  # noqa: E402
+from sports.tests.test_line_vs_usual import _files, world  # noqa: E402,F401
+
+
+def test_real_build_one_sided_standard_line_gets_its_usual_line_its_sides_and_never_an_unoffered_side(world, monkeypatch):
+    store.put(world, h.offer(oid="ud:one", platform="underdog", variant="one_sided", line=24.5, event_id="nba:espn:tonight",
+                             observed_at=_t(NOW, -1), listed_start_utc=TONIGHT, extras=(("line_type", "balanced"),),
+                             sides=(SideQuote("over", True), SideQuote("under", False))))
+    world.commit()
+    monkeypatch.setattr(lvu, "forecast_of", lambda q, f: ("fc-" + str(q.get("line")), "sm-1", "under"))
+    root = snapshots.snap_root() / "nba"
+    snapshots.build(world, "nba", now=NOW, results=False)
+    on = _files(root)
+    pf = json.loads(on[f"players/{snapshots.safe_name(KAT)}.json"])
+    ents = {(e["p"], e["b"]["line"]): e["b"] for e in pf["line_vs_usual"]}
+    one = ents[("underdog", 24.5)]
+    assert (one["usual"], one["n"], one["dir"]) == (20.5, 4, "above")
+    assert not {"side", "pick", "over", "under", "p_over", "p_under", "lean"} & set(one)
+    lc = lvu.connect()
+    side = {(r["platform"], r["line"]): dict(r) for r in lc.execute("SELECT platform, line, sides_available, model_side, "
+                                                                   "variant FROM side")}
+    lc.close()
+    assert side[("underdog", 24.5)] == {"platform": "underdog", "line": 24.5, "sides_available": "over", "model_side": None,
+                                        "variant": "one_sided"}          # the unoffered Under is never logged as its side
+    assert side[("underdog", 20.5)]["sides_available"] == "over,under" and side[("underdog", 20.5)]["model_side"] == "under"
+    assert side[("prizepicks", 26.5)]["sides_available"] == "over,under"
+    monkeypatch.setenv("SCOUT_LINE_USUAL", "0")
+    for p in root.rglob("*.json"):
+        p.unlink()
+    snapshots.build(world, "nba", now=NOW, results=False)
+    off = _files(root)
+    assert set(on) == set(off)
+    for name in on:                                                  # weight 0: only the player key + manifest differ
+        if name.startswith("players/"):
+            a, b = json.loads(on[name]), json.loads(off[name])
+            a.pop("line_vs_usual", None)
+            assert json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+        elif name != "manifest.json":
+            assert on[name] == off[name], name
+
+
+def test_a_game_read_only_partly_at_deploy_gets_its_refused_identities_reread():
+    """A game mid-read at deploy: its refused identity is in closings_seen (the resumed read skips it) and closings_miss,
+    with no closings_done row yet. The re-read covers it at the start its read uses (the latest discovered revision)."""
+    con = store.connect()
+    st = _t("2026-11-01T23:00:00Z", 0)
+    eid = "nba:espn:mid"
+    store.put(con, h.event(eid=eid, start=st, status="final", observed_at=_t(st, 3), known_at=_t(st, 3)))
+    store.put(con, h.offer(oid="ud:m", platform="underdog", variant="balanced", line=19.5, event_id=eid, observed_at=_t(st, -3),
+                           sides=(SideQuote("over", False), SideQuote("under", True))))
+    con.commit()
+    lc = lvu.connect()
+    with lc:
+        lc.execute("INSERT INTO fill_events (league, event_id, revision, start, start_source, status, known_at, seen_at) VALUES "
+                   "('nba', ?, 1, ?, 'espn', 'final', ?, ?)", (eid, st, _t(st, 3), NOW))
+        lc.execute("INSERT INTO closings_seen (league, event_id, source, source_key, at) VALUES ('nba', ?, 'underdog', 'ud:m', ?)",
+                   (eid, NOW))
+        lc.execute("INSERT INTO closings_miss (league, platform, offer_id, event_id, player_id, stat, scope, variant, reason, "
+                   "filled_at) VALUES ('nba','underdog','ud:m',?,?,'points','full_game','balanced','alternate',?)", (eid, KAT, NOW))
+    r = lvu.reread_one_sided(con, lc, "nba", NOW, time.time() + 60)
+    assert r == {"read": 1, "recovered": 1, "done": True}
+    assert [tuple(x) for x in lc.execute("SELECT offer_id, line, sides_available, start FROM closings")] == \
+        [("ud:m", 19.5, "under", st)]
+    lc.close()
+    con.close()

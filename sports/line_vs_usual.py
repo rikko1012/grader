@@ -796,11 +796,22 @@ def _fill_identity(scon, lcon, league, eid, start, now, src, key, misses):
         return
     # lc-4 (owner item 1): a verified standard closing counts whichever sides it offered (the earlier Underdog two-sided
     # gate is gone); the sides offered at the closing revision are recorded, and only the line value is ever averaged
+    sa = sides_available(d)
+    if sa == "":                                        # none offered at the lock (both suspended): the sides of the latest
+        st = line_moves._ts(start)                      # earlier pre-start, non-late revision at the same line (bounded:
+        for r in reversed(rows):                        # the revisions already read, line_moves.REVS_MAX)
+            t = line_moves._ts(r["known_at"])
+            if r["rid"] == c["rid"] or r["late"] or r["line"] != c["line"] or t is None or st is None or t > st:
+                continue
+            e = _payload(scon, r["rid"])
+            if isinstance(e, dict) and sides_available(e):
+                sa = sides_available(e)
+                break
     lcon.execute(
         "INSERT OR IGNORE INTO closings (league, platform, offer_id, player_id, stat, scope, variant, event_id, start, line, "
         "known_at, revision, filled_at, sides_available) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (league, src, key, d["player_id"], d["stat"], d.get("scope") or "full_game", d.get("variant"), eid, start,
-         float(c["line"]), c["known_at"], int(c["revision"]), now, sides_available(d)))
+         float(c["line"]), c["known_at"], int(c["revision"]), now, sa))
 
 
 def _read_event(scon, lcon, league, eid, start, now, deadline, first, budget_s, out):
@@ -848,9 +859,12 @@ def _read_event(scon, lcon, league, eid, start, now, deadline, first, budget_s, 
     return True
 
 
-REREAD_SQL = ("SELECT m.id, m.platform, m.offer_id, m.event_id, d.start FROM closings_miss m JOIN closings_done d ON "
-              "d.league = m.league AND d.event_id = m.event_id WHERE m.league = ? AND m.id > ? AND m.reason = 'alternate' AND "
-              "m.variant IN ('balanced', 'one_sided', 'standard') ORDER BY m.id LIMIT ?")
+REREAD_SQL = ("SELECT m.id, m.platform, m.offer_id, m.event_id, COALESCE(d.start, (SELECT f.start FROM fill_events f WHERE "
+              "f.league = m.league AND f.event_id = m.event_id ORDER BY f.revision DESC LIMIT 1)) AS start FROM closings_miss m "
+              "LEFT JOIN closings_done d ON d.league = m.league AND d.event_id = m.event_id WHERE m.league = ? AND m.id > ? "
+              "AND m.reason = 'alternate' AND m.variant IN ('balanced', 'one_sided', 'standard') ORDER BY m.id LIMIT ?")
+# (a game read only partly at deploy has its refused identities in closings_seen, so its resumed read skips them: the
+# re-read covers it too, at the start its read uses - closings_done's, else the latest discovered revision's)
 
 
 def _reread_cursor(lcon, league):
@@ -881,7 +895,8 @@ def reread_one_sided(scon, lcon, league, now, deadline, limit=None):
         for r in rows:
             if time.time() > deadline:
                 break
-            _fill_identity(scon, lcon, league, r["event_id"], r["start"], now, r["platform"], r["offer_id"], misses)
+            if r["start"]:                              # no known start (never discovered): nothing to read it against
+                _fill_identity(scon, lcon, league, r["event_id"], r["start"], now, r["platform"], r["offer_id"], misses)
             touched[r["event_id"]] = r["start"]
             last = r["id"]
             out["read"] += 1
@@ -1258,9 +1273,9 @@ def prior_rows(lcon, pid, stat, scope, platform, before, elig=None, excluded=Non
         "ORDER BY start DESC LIMIT ?", (pid, stat, scope, platform, before, PRIOR_READ))]
     fam = "balanced" if platform == "underdog" else "standard"
 
-    def one_side(r):
+    def one_side(r):                                    # "" (no side offered at any read revision) is not one-sided
         sa = r.get("sides_available")
-        return r.get("variant") == "one_sided" or (sa is not None and sa != "over,under")
+        return r.get("variant") == "one_sided" or sa in ("over", "under")
     kept = []
     for r in rows:
         p = {"event": r["event_id"], "start": r["start"], "line": r["line"], "seen": r["known_at"],
@@ -1518,6 +1533,9 @@ class BoardPass:
                         continue
                     self.fc[k] = forecast_of(q, forecasts)
                     self.offer[k] = offer_of(q, forecasts)
+                    one = self.offer[k].get("sides_available")
+                    if one in ("over", "under") and self.fc[k][2] not in (None, one):
+                        self.fc[k] = (self.fc[k][0], self.fc[k][1], None)   # lc-4: never log a side that is not offered
                     prior = prior_rows(lcon, k[0], k[1], k[2], k[3], self.now, elig, self.cov["prior_excluded"])
                     u = line_usual.usual(prior, current_event=k[4], now=self.now)
                     self._cov_key(k, prior_event_count(prior, k[4], self.now), bool(u))

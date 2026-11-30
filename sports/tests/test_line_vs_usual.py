@@ -160,7 +160,8 @@ def test_fill_underdog_one_sided_standard_closing_counts_and_records_its_sides()
     got = {r[0]: (r[1], r[2], r[3]) for r in lcon.execute("SELECT event_id, line, variant, sides_available FROM closings")}
     miss = {r[0]: r[1] for r in lcon.execute("SELECT offer_id, reason FROM closings_miss")}
     lcon.close()
-    assert got == {one: (21.5, "balanced", "over"), lock: (21.5, "balanced", ""), eid: (22.5, "one_sided", "over")}
+    # the lock case offered no side at its closing revision: its sides come from the earlier revision at the same line
+    assert got == {one: (21.5, "balanced", "over"), lock: (21.5, "balanced", "over,under"), eid: (22.5, "one_sided", "over")}
     assert miss == {"ud:alt": "alternate"}
     con.close()
 
