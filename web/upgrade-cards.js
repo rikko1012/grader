@@ -393,6 +393,9 @@ export function panels(X) {
   const LVU_WORDS = /\b(tonight|he|she|his|her|hers|him)\b/i;    /* lu-1: no 'tonight' (rows can be days ahead), no gendered generic text */
   const okStr = s => typeof s === 'string' && s.trim() !== '' && !LVU_HEDGE.test(s) && !LVU_WORDS.test(s);
   const lvuClosing = (basis, head) => (typeof basis === 'string' && /closing/i.test(basis)) || /closing line/i.test(head || '');
+  /* lc-4 item 6 (card_grade_inputs.lvu_source_in_text): a source the reason text already names is printed once (the text's) */
+  const lvuNorm = v => String(v || '').toLowerCase().split(/\s+/).filter(Boolean).join(' ');
+  const lvuSrcIn = (src, text) => { const s = lvuNorm(src); return !!s && lvuNorm(text).includes(s); };
   const lvuDay = v => { const m = /^\d{4}-\d\d-\d\d/.exec(String(v || '')); return m ? m[0] : ''; };
   function lvuAsOf(b, lh, head, start) {      /* card_grade_inputs.lvu_usual_as_of again: the latest prior game's date in the mean */
     let d = lvuDay(b.usual_as_of) || lvuDay(b.last);
@@ -423,7 +426,7 @@ export function panels(X) {
       if (own && x.points != null && x.points !== own) continue;
       if ((own || x.points) !== want || !okStr(x.text)) continue;
       seen.add(x.code);
-      reasons.push({text: x.text.trim(), source: okStr(x.source) ? x.source.trim() : '', as_of: /^\d{4}-\d\d-\d\d/.test(String(x.as_of || '')) ? String(x.as_of).slice(0, 10) : ''});
+      reasons.push({text: x.text.trim(), source: okStr(x.source) && !lvuSrcIn(x.source, x.text) ? x.source.trim() : '', as_of: /^\d{4}-\d\d-\d\d/.test(String(x.as_of || '')) ? String(x.as_of).slice(0, 10) : ''});
       if (reasons.length === 4) break;
     }
     const bs = typeof b.basis === 'string' ? b.basis.trim() : '';
