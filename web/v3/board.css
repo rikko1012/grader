@@ -43,10 +43,10 @@ html[data-ui-v3] #u-hub .h-top .h-top-actions{position:relative}
 /* ------------------------------------------------------------------ toolbar: sport tabs (underline + counts), search, app pills, Filters / Views / Refresh */
 html[data-ui-v3] #u-hub #hub-board-section .h-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:0 0 4px;margin:0;border:0!important;
   background:var(--sc-bg)!important;box-shadow:none!important;backdrop-filter:none}
-html[data-ui-v3] #u-hub #hub-sports{order:-1;flex:1 1 100%!important;display:flex!important;gap:2px;min-width:0;margin:0 0 6px;padding:0;overflow-x:auto;scrollbar-width:none;
+html[data-ui-v3] #u-hub #hub-sports{order:-1;flex:1 1 100%!important;display:flex!important;gap:4px;min-width:0;margin:0 0 8px;padding:0;overflow-x:auto;scrollbar-width:none;
   background:none!important;border:0!important;border-radius:0!important;box-shadow:inset 0 -1px 0 var(--sc-hair)!important}
 html[data-ui-v3] #u-hub #hub-sports::-webkit-scrollbar{display:none}
-html[data-ui-v3] #u-hub #hub-sports>button{flex:none;display:inline-flex!important;flex-direction:row!important;align-items:center;gap:7px;min-height:44px;height:auto;padding:0 14px!important;border:0!important;border-radius:0!important;
+html[data-ui-v3] #u-hub #hub-sports>button{flex:none;display:inline-flex!important;flex-direction:row!important;align-items:center;gap:8px;min-height:44px;height:auto;padding:0 12px!important;border:0!important;border-radius:0!important;
   background:none!important;color:var(--sc-muted)!important;font:500 15px/1 var(--sc-font)!important;box-shadow:none!important;cursor:pointer}
 html[data-ui-v3] #u-hub #hub-sports>button span{display:inline!important;min-width:0;padding:0;background:none!important;border:0;color:var(--sc-faint)!important;font:500 12px/1 var(--sc-font)!important}
 html[data-ui-v3] #u-hub #hub-sports>button span.h-n-wait{display:inline-block!important;width:14px;height:8px;border-radius:3px;background:var(--sc-s2)!important}
@@ -67,8 +67,8 @@ html[data-ui-v3] #u-hub #hub-board-section .h-search input::placeholder{color:va
 /* app pills (All / PP / UD / extra books): the system pill */
 html[data-ui-v3] #u-hub #hub-platform{display:flex!important;gap:6px;flex:0 1 auto;min-width:0;padding:0!important;background:none!important;border:0!important;box-shadow:none!important;overflow-x:auto;scrollbar-width:none}
 html[data-ui-v3] #u-hub #hub-platform::-webkit-scrollbar{display:none}
-html[data-ui-v3] #u-hub #hub-platform>button{flex:none;display:inline-flex;align-items:center;gap:6px;min-height:34px;height:auto;padding:0 12px!important;border:0!important;border-radius:999px!important;
-  background:none!important;color:var(--sc-muted)!important;font:500 13.5px/1 var(--sc-font)!important;box-shadow:inset 0 0 0 1px var(--sc-edge)!important;cursor:pointer}
+html[data-ui-v3] #u-hub #hub-platform>button{flex:none;display:inline-flex;align-items:center;gap:8px;min-height:36px;height:auto;padding:0 12px!important;border:0!important;border-radius:999px!important;
+  background:none!important;color:var(--sc-muted)!important;font:500 13px/1 var(--sc-font)!important;box-shadow:inset 0 0 0 1px var(--sc-edge)!important;cursor:pointer}
 html[data-ui-v3] #u-hub #hub-platform>button[hidden]{display:none!important}
 html[data-ui-v3] #u-hub #hub-platform>button span,html[data-ui-v3] #u-hub #hub-platform>button small{color:var(--sc-faint)!important;background:none!important;font:500 12px/1 var(--sc-font)!important;padding:0;border:0}
 html[data-ui-v3] #u-hub #hub-platform>button[aria-pressed="true"]{color:var(--sc-text)!important;background:var(--sc-s2)!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-text) 30%,transparent)!important}
@@ -78,7 +78,7 @@ html[data-ui-v3][data-theme="light"] #u-hub #hub-platform>button[aria-pressed="t
 /* Filters / Views / Refresh / EV link: quiet tool buttons on the right */
 html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-pop-wrap:first-of-type{margin-left:auto}
 html[data-ui-v3] #u-hub #hub-board-section .h-toolbar .h-pop-wrap>button,html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-refresh,
-html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-ev-link{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;height:36px;padding:0 12px!important;
+html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-ev-link{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;height:36px;padding:0 12px!important;
   border:0!important;border-radius:var(--sc-r-md)!important;background:var(--sc-s1)!important;color:var(--sc-text)!important;font:500 14px/1 var(--sc-font)!important;box-shadow:var(--sc-ring)!important;cursor:pointer}
 html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-refresh{width:36px;padding:0!important;font-size:16px!important}
 html[data-ui-v3] #u-hub #hub-board-section .h-toolbar .h-pop-wrap>button[aria-expanded="true"]{background:var(--sc-s2)!important;box-shadow:inset 0 0 0 1px var(--sc-sel-edge)!important}
@@ -92,7 +92,7 @@ html[data-ui-v3] #u-hub #hub-board-section .h-count-badge:not(:empty){display:in
 html[data-ui-v3] #u-hub #hub-board-section .h-pop{z-index:30;width:380px;max-width:calc(100vw - 32px);padding:16px!important;border:0!important;border-radius:var(--sc-r-xl)!important;
   background:var(--sc-s3)!important;color:var(--sc-text);box-shadow:var(--sc-ring),0 24px 60px -20px rgba(0,0,0,.7)!important;font-family:var(--sc-font)}
 html[data-ui-v3][data-theme="light"] #u-hub #hub-board-section .h-pop{box-shadow:inset 0 0 0 1px rgba(14,19,32,.1),0 18px 40px -16px rgba(16,24,48,.3)!important}
-html[data-ui-v3] #u-hub #hub-board-section .h-pop label{display:grid;gap:6px;color:var(--sc-muted)!important;font:400 13px/1.3 var(--sc-font)!important;text-transform:none;letter-spacing:0}
+html[data-ui-v3] #u-hub #hub-board-section .h-pop label{display:grid;gap:8px;color:var(--sc-muted)!important;font:400 13px/1.3 var(--sc-font)!important;text-transform:none;letter-spacing:0}
 html[data-ui-v3] #u-hub #hub-board-section select,html[data-ui-v3] #u-hub #hub-board-section .h-pop select{appearance:none;-webkit-appearance:none;min-height:40px;padding:0 34px 0 12px;border:0!important;border-radius:var(--sc-r-md)!important;
   background:var(--sc-s2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%237A869E' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 10px center/14px!important;
   box-shadow:inset 0 0 0 1px var(--sc-edge)!important;color:var(--sc-text)!important;font:500 14px/1 var(--sc-font)!important}
@@ -104,9 +104,9 @@ html[data-ui-v3] #u-hub #hub-board-section .h-pop-foot{border-top:1px solid var(
 html[data-ui-v3] #u-hub #hub-board-section .h-pop-foot [data-hub="filters"]{background:var(--sc-cta-bg)!important;color:var(--sc-cta-ink)!important;box-shadow:none!important}
 
 /* ------------------------------------------------------------------ count, chips, sort, List / By game, notes, legend */
-html[data-ui-v3] #u-hub #hub-board-section .h-table-title{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:14px 0 8px;padding:0;border:0;background:none}
+html[data-ui-v3] #u-hub #hub-board-section .h-table-title{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:16px 0 8px;padding:0;border:0;background:none}
 html[data-ui-v3] #u-hub #hub-count{color:var(--sc-muted)!important;font:400 13px/1.3 var(--sc-font)!important;letter-spacing:0!important;text-transform:none!important}
-html[data-ui-v3] #u-hub #hub-chips button,html[data-ui-v3] #u-hub #hub-chips span{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px 0 10px;border:0!important;border-radius:var(--sc-r-sm)!important;
+html[data-ui-v3] #u-hub #hub-chips button,html[data-ui-v3] #u-hub #hub-chips span{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 8px 0 12px;border:0!important;border-radius:var(--sc-r-sm)!important;
   background:var(--sc-s2)!important;color:var(--sc-text)!important;font:500 13px/1 var(--sc-font)!important;box-shadow:inset 0 0 0 1px var(--sc-edge)!important}
 html[data-ui-v3] #u-hub #hub-clear{border:0;background:none!important;color:var(--sc-link)!important;font:500 13px/1 var(--sc-font)!important;cursor:pointer}
 html[data-ui-v3] #u-hub #hub-board-section .h-sortbar{margin-left:auto;display:flex;align-items:center;gap:8px}
@@ -118,7 +118,7 @@ html[data-ui-v3] #u-hub #hub-sort-note{color:var(--sc-faint)!important;font:400 
 html[data-ui-v3] #u-hub #hub-sort-note:empty{display:none}
 html[data-ui-v3] #u-hub #hub-board-section .h-viewmode{display:inline-grid!important;grid-template-columns:auto auto;gap:2px;padding:2px!important;border:0!important;border-radius:var(--sc-r-md)!important;
   background:var(--sc-s1)!important;box-shadow:inset 0 0 0 1px var(--sc-edge)!important}
-html[data-ui-v3] #u-hub #hub-board-section .h-viewmode button{min-height:32px;height:32px;padding:0 14px!important;border:0!important;border-radius:8px!important;background:none!important;color:var(--sc-muted)!important;
+html[data-ui-v3] #u-hub #hub-board-section .h-viewmode button{min-height:32px;height:32px;padding:0 12px!important;border:0!important;border-radius:8px!important;background:none!important;color:var(--sc-muted)!important;
   font:500 14px/1 var(--sc-font)!important;box-shadow:none!important;cursor:pointer}
 html[data-ui-v3] #u-hub #hub-board-section .h-viewmode button[aria-pressed="true"]{color:var(--sc-text)!important;background:color-mix(in srgb,var(--sc-s3),#fff 3%)!important;
   box-shadow:inset 0 0 0 1px var(--sc-sel-edge),inset 0 1px 0 var(--sc-spec)!important}
@@ -132,10 +132,8 @@ html[data-ui-v3] #u-hub .sc-bd-legend .sc-key i.g{background:var(--sc-good)}
 html[data-ui-v3] #u-hub .sc-bd-legend .sc-key i.p{background:var(--sc-poor)}
 
 /* sources banner, health notes (About NBA grades, held letters, soccer / tennis history), empty board, pagination */
-html[data-ui-v3] #u-hub #hub-sources p,html[data-ui-v3] #u-hub #hub-health p{margin:8px 0 0;padding:10px 12px;border:0!important;border-radius:var(--sc-r-md);background:var(--sc-s1)!important;
+html[data-ui-v3] #u-hub #hub-health p{margin:8px 0 0;padding:10px 12px;border:0!important;border-radius:var(--sc-r-md);background:var(--sc-s1)!important;
   color:var(--sc-muted)!important;font:400 13px/1.45 var(--sc-font)!important;box-shadow:var(--sc-ring)}
-html[data-ui-v3] #u-hub #hub-sources p b{color:var(--sc-text)}
-html[data-ui-v3] #u-hub #hub-sources button{border:0;background:none!important;color:var(--sc-link)!important;font:500 13px/1 var(--sc-font)!important;cursor:pointer;padding:0 4px}
 html[data-ui-v3] #u-hub #hub-health details{margin:10px 0 0;padding:0!important;border:0!important;background:none!important;color:var(--sc-muted);font:400 13px/1.45 var(--sc-font)}
 html[data-ui-v3] #u-hub #hub-health details summary{cursor:pointer;color:var(--sc-muted);font-size:14px}
 html[data-ui-v3] #u-hub #hub-health details p{margin:6px 0 0;padding:0;background:none!important;box-shadow:none}
@@ -146,7 +144,7 @@ html[data-ui-v3] #u-hub #hub-board-section .h-empty button{min-height:40px;paddi
   font:500 14px/1 var(--sc-font)!important;box-shadow:inset 0 0 0 1px var(--sc-edge)!important;cursor:pointer}
 html[data-ui-v3] #u-hub #hub-pagination{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:16px 0 40px;color:var(--sc-muted);font:400 13px/1 var(--sc-font)}
 html[data-ui-v3] #u-hub #hub-pagination span{margin-right:auto}
-html[data-ui-v3] #u-hub #hub-pagination button{min-height:36px;padding:0 14px;border:0!important;border-radius:var(--sc-r-md)!important;background:var(--sc-s1)!important;color:var(--sc-text)!important;
+html[data-ui-v3] #u-hub #hub-pagination button{min-height:36px;padding:0 16px;border:0!important;border-radius:var(--sc-r-md)!important;background:var(--sc-s1)!important;color:var(--sc-text)!important;
   font:500 14px/1 var(--sc-font)!important;box-shadow:var(--sc-ring)!important;cursor:pointer}
 html[data-ui-v3] #u-hub #hub-pagination button[disabled]{color:var(--sc-faint)!important;opacity:.6;cursor:default}
 
@@ -345,7 +343,7 @@ html[data-ui-v3] #u-hub #hub-table .h-game-head[aria-pressed="true"]{box-shadow:
 
   html[data-ui-v3] #u-hub #hub-board-section .h-toolbar{gap:6px;flex-wrap:wrap;position:static}
   html[data-ui-v3] #u-hub #hub-sports{flex:0 0 calc(100% + 32px)!important;margin:0 -16px 8px;padding:0 16px;width:auto;max-width:none}
-  html[data-ui-v3] #u-hub #hub-sports>button{padding:0 10px!important;font-size:14.5px!important;min-height:42px}
+  html[data-ui-v3] #u-hub #hub-sports>button{padding:0 8px!important;font-size:15px!important;min-height:44px}
   /* search lives behind the header's search button (it opens this box); a typed search keeps it open */
   html[data-ui-v3] #u-hub #hub-board-section:not(.sc-bd-search) .h-search:has(input:placeholder-shown){display:none}
   html[data-ui-v3] #u-hub #hub-board-section .h-search{flex:1 1 100%}
@@ -357,7 +355,7 @@ html[data-ui-v3] #u-hub #hub-table .h-game-head[aria-pressed="true"]{box-shadow:
   html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-ev-link{margin-left:auto}
 }
 @media (max-width:1100px){
-  html[data-ui-v3] #u-hub #hub-platform>button{min-height:32px;padding:0 11px!important}
+  html[data-ui-v3] #u-hub #hub-platform>button{min-height:32px;padding:0 12px!important}
   html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-pop-wrap:first-of-type{margin-left:0}
   html[data-ui-v3] #u-hub #hub-board-section .h-toolbar .h-pop-wrap>button,html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-refresh{padding:0 10px!important}
   html[data-ui-v3] #u-hub #hub-board-section .h-toolbar .h-pop-wrap>button.h-filter-toggle{display:inline-flex!important;width:36px;padding:0!important;font-size:0!important;gap:0}
@@ -372,7 +370,7 @@ html[data-ui-v3] #u-hub #hub-table .h-game-head[aria-pressed="true"]{box-shadow:
   html[data-ui-v3] #u-hub #hub-board-section .h-sortbar{margin-left:0;flex:1 1 auto;min-width:0;gap:6px}
   html[data-ui-v3] #u-hub #hub-board-section .h-sortbar label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
   html[data-ui-v3] #u-hub #hub-sort{flex:1;min-width:0;width:100%}
-  html[data-ui-v3] #u-hub #hub-board-section .h-viewmode button{min-height:36px;height:36px;padding:0 10px!important;font-size:13.5px!important}
+  html[data-ui-v3] #u-hub #hub-board-section .h-viewmode button{min-height:36px;height:36px;padding:0 12px!important;font-size:13px!important}
   html[data-ui-v3] #u-hub #hub-board-section .h-focus-toggle{display:none}
   html[data-ui-v3] #u-hub .sc-bd-legend{flex-wrap:nowrap;gap:0 8px;margin-bottom:2px;font-size:11.5px;white-space:nowrap;overflow:hidden}
   html[data-ui-v3] #u-hub .sc-bd-legend .sc-lg-long,html[data-ui-v3] #u-hub .sc-bd-legend .sc-lg-edge{display:none}
@@ -561,20 +559,14 @@ html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-ev-link{display:none!im
 @media (max-width:480px){
   html[data-ui-v3] #u-hub #hub-platform{flex:0 1 auto!important;min-width:0;overflow-x:auto;scrollbar-width:none}
   html[data-ui-v3] #u-hub #hub-platform::-webkit-scrollbar{display:none}
-  html[data-ui-v3] #u-hub #hub-platform>button{padding:0 9px!important}
+  html[data-ui-v3] #u-hub #hub-platform>button{padding:0 8px!important}
   html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-pop-wrap:first-of-type{margin-left:auto}
-  html[data-ui-v3] #u-hub #hub-board-section .h-toolbar .h-pop-wrap>button,html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-refresh{padding:0 9px!important}
+  html[data-ui-v3] #u-hub #hub-board-section .h-toolbar .h-pop-wrap>button,html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-refresh{padding:0 8px!important}
 }
 /* no slip toggle in the sort row while the slip is empty (the rail stays closed; the header's Slip opens Slips) */
 html[data-ui-v3] #u-hub.sc-slip-empty #hub-focus{display:none!important}
 /* the Edge explanation wraps instead of being cut */
 html[data-ui-v3] #u-hub .sc-bd-legend .sc-lg-edge{white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
-/* Source updates: one quiet line (the full text on hover / focus), never a panel pushing the rows down */
-html[data-ui-v3] #u-hub #hub-sources p{position:relative;margin:4px 0 0!important;padding:0 64px 0 0!important;background:none!important;box-shadow:none!important;
-  color:var(--sc-faint)!important;font:400 12px/20px var(--sc-font)!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-html[data-ui-v3] #u-hub #hub-sources p:hover,html[data-ui-v3] #u-hub #hub-sources p:focus-within{white-space:normal}
-html[data-ui-v3] #u-hub #hub-sources p b{color:var(--sc-muted)!important;font-weight:500}
-html[data-ui-v3] #u-hub #hub-sources p button{position:absolute;right:0;top:0;min-height:20px;font-size:12px!important}
 /* avatars: every desktop row (the hub's face for NBA / NFL, an initial elsewhere, as mock 11); none on the phone (mock 06) */
 html[data-ui-v3] #u-hub #hub-table .sc-bd-av{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;border-radius:50%;float:left;margin:2px 10px 0 0;
   color:#F1F3F8;font:600 13px/1 var(--sc-font);background:radial-gradient(110% 100% at 32% 12%,#3A4E78 0%,#22304D 55%,#141C2E 100%);box-shadow:inset 0 0 0 1px rgba(200,215,255,.12)}
@@ -598,7 +590,6 @@ html[data-ui-v3] .u-toast.sc-added::before{content:"";display:inline-block;width
 }
 html[data-ui-v3] #u-hub #hub-table td.h-c-player .sc-bd-av+.h-player{width:calc(100% - 42px)}
 @media (max-width:1100px){html[data-ui-v3] #u-hub #hub-table td.h-c-player .sc-bd-av+.h-player,html[data-ui-v3] #u-hub #hub-table td.h-c-player .u-face+.h-player{width:auto}}
-html[data-ui-v3] #u-hub #hub-sources p{display:block!important}html[data-ui-v3] #u-hub #hub-sources p b{display:inline!important;margin-right:4px}
 
 /* ---- qa-boards (2026-11-20, live-data pass) ---- */
 /* phone / tablet card, line 2: Grader's letter + stake take only the right-hand tracks (over +N props, watch, add), so the market
@@ -645,4 +636,81 @@ html[data-ui-v3] #u-hub #hub-table .h-grade.sc-lean-word{white-space:nowrap}
 /* desktop Compare button: the per-side payouts ("O 0.82x · U 1.15x") wrap inside the button instead of being cut to "U 1…" */
 @media (min-width:1101px){
   html[data-ui-v3] #u-hub #hub-table td.h-c-compare .h-compare small{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:normal}
+}
+
+/* ---- section 7 polish (2026-11-30): source health, aligned figures, restrained accent, OS light, states, motion ---- */
+/* source health (QoL 4): the hub's one text, shown only while a source is delayed, on the board (#hub-sources) and on Slips
+   (#hub-studio-sources). A compact panel that wraps whole on a phone (no hover-only text), with a 40px Refresh on touch widths. */
+html[data-ui-v3] #u-hub .h-sources:empty{display:none}
+html[data-ui-v3] #u-hub .h-sources p{display:flex!important;flex-wrap:wrap;align-items:baseline;gap:4px 8px;margin:8px 0 0!important;padding:8px 12px!important;border:0!important;
+  border-radius:var(--sc-r-md)!important;background:var(--sc-s1)!important;box-shadow:var(--sc-ring)!important;color:var(--sc-muted)!important;
+  font:400 var(--sc-fs-13)/1.45 var(--sc-font)!important;font-variant-numeric:tabular-nums!important;white-space:normal!important}
+html[data-ui-v3] #u-hub .h-sources p b{color:var(--sc-muted)!important;font-weight:500!important}
+html[data-ui-v3] #u-hub .h-sources .h-src-items{color:var(--sc-text)}
+html[data-ui-v3] #u-hub .h-sources p button{position:static!important;margin-left:auto;min-height:32px;padding:0 12px!important;border:0!important;border-radius:var(--sc-r-md)!important;
+  background:var(--sc-s2)!important;color:var(--sc-text)!important;box-shadow:inset 0 0 0 1px var(--sc-edge)!important;font:500 var(--sc-fs-13)/1 var(--sc-font)!important;cursor:pointer}
+html[data-ui-v3] #u-hub #hub-studio-sources p{margin:0 0 12px!important}
+@media (max-width:1100px){html[data-ui-v3] #u-hub .h-sources p button{min-height:40px}}
+
+/* figures: Outfit tabular numerals on every board number. The cells set type with the font shorthand, which resets
+   font-variant-numeric to normal, so the section's tabular-nums never reached them; this rule comes after all of them. */
+html[data-ui-v3] #u-hub #hub-board-section :is(#hub-count,#hub-pagination span,td.h-c-line>b,td.h-c-proj,.h-direction>span,.h-direction-options b,.h-hit,.h-hit b,.h-hit em,
+  .h-edge b,.h-edge small,td.h-c-medge b,.h-edge-books b,.h-countdown,.sc-stake b,.sc-was,#hub-sports>button span,#hub-platform>button span,.h-gap,.h-mgap,.h-count-badge),
+html[data-ui-v3] #u-hub .sc-bd-meta,html[data-ui-v3] #u-hub #hub-games-body .h-countdown{font-variant-numeric:tabular-nums!important}
+/* desktop table: each number column has one alignment in head and body, so figures line up down the column; Grader's side word
+   takes one width, so every chance starts at the same place */
+@media (min-width:1101px){
+  html[data-ui-v3] #u-hub #hub-table :is(th,td):is(.h-c-proj,.h-c-edge,.h-c-medge){text-align:right!important}
+  html[data-ui-v3] #u-hub #hub-table th.h-c-medge .h-th-sort{flex-direction:column;align-items:flex-end;gap:2px;width:100%;text-align:right}
+  html[data-ui-v3] #u-hub #hub-table .h-scout>.h-direction>b{min-width:3.65em}   /* the width "▼ Under" takes (47px at 13px Outfit) */
+}
+
+/* restrained accent: the sport accent marks selection and state (sport tab, pressed filters, picked row, the add tick, the watch
+   star, focus, the selected game) and the grade chip; the direction mark, the "lines differ" ring and the starting-soon countdown read
+   in neutral inks (their words carry the meaning) */
+html[data-ui-v3] #u-hub #hub-table .h-direction .sc-dir{color:var(--sc-muted)!important}
+html[data-ui-v3] #u-hub #hub-table .h-compare.differ{box-shadow:inset 0 0 0 1px var(--sc-edge)!important}
+html[data-ui-v3] #u-hub #hub-table .h-countdown.soon{color:var(--sc-text)!important;font-weight:600!important;box-shadow:inset 0 0 0 1px var(--sc-edge)!important}
+html[data-ui-v3] #u-hub #hub-games-body .h-game-card .h-countdown{color:var(--sc-text)!important;box-shadow:inset 0 0 0 1px var(--sc-edge)!important}
+
+/* Filters: Market and Side first; the rest behind one "More filters" disclosure (board.js moves the hub's own nodes into it) */
+html[data-ui-v3] #u-hub #hub-board-section .sc-more-filters{margin:12px 0 0;border-top:1px solid var(--sc-hair)}
+html[data-ui-v3] #u-hub #hub-board-section .sc-more-filters>summary{display:flex;align-items:center;gap:8px;min-height:40px;list-style:none;cursor:pointer;color:var(--sc-text);font:500 var(--sc-fs-13)/1 var(--sc-font)}
+html[data-ui-v3] #u-hub #hub-board-section .sc-more-filters>summary::-webkit-details-marker{display:none}
+html[data-ui-v3] #u-hub #hub-board-section .sc-more-filters>summary::after{content:"";width:8px;height:8px;margin-left:auto;border:solid var(--sc-muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg) translateY(-2px)}
+html[data-ui-v3] #u-hub #hub-board-section .sc-more-filters[open]>summary::after{transform:rotate(-135deg) translateY(-2px)}
+html[data-ui-v3] #u-hub #hub-board-section .sc-more-filters>summary:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px;border-radius:var(--sc-r-xs)}
+html[data-ui-v3] #u-hub #hub-board-section .sc-more-body{display:grid;gap:12px;padding:4px 0 4px}
+html[data-ui-v3] #u-hub #hub-board-section .sc-more-body .h-quick{display:flex;flex-wrap:wrap;gap:8px;margin:0}
+
+/* states: the refresh control shows it is working without a colour flash; the first load shows skeleton rows under the hub's text */
+html[data-ui-v3] #u-hub .h-refresh[aria-busy="true"]{color:var(--sc-muted)!important;cursor:progress}
+html[data-ui-v3] #u-hub #hub-empty.sc-bd-loading{padding:16px 20px!important;border-radius:var(--sc-r-xl) var(--sc-r-xl) 0 0!important;text-align:left;font-size:var(--sc-fs-13)!important}
+html[data-ui-v3] #u-hub .sc-bd-skel{display:grid;gap:0;padding:0 20px 8px;border-radius:0 0 var(--sc-r-xl) var(--sc-r-xl);background:var(--sc-s1);box-shadow:var(--sc-ring)}
+html[data-ui-v3] #u-hub .sc-bd-skel .sc-skrow{display:grid;grid-template-columns:32px minmax(0,1fr) 72px 72px;align-items:center;gap:12px;min-height:56px;border-top:1px solid var(--sc-hair)}
+html[data-ui-v3] #u-hub .sc-bd-skel .sc-sk.c{width:32px;height:32px;border-radius:50%}
+
+/* reduced motion: no spin, no shimmer, no row fade; the busy state stays visible as a muted, dimmed control */
+@media (prefers-reduced-motion:reduce){
+  html[data-ui-v3] #u-hub .h-refresh[aria-busy="true"]{animation:none!important;opacity:.55}
+  html[data-ui-v3] #u-hub .sc-sk{animation:none!important}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]{transition:none!important}
+  html[data-ui-v3] #u-hub #hub-board-section .sc-more-filters>summary::after{transition:none}
+}
+
+/* OS light with no saved theme: the same light rules as data-theme="light" (they keyed on the attribute only) */
+@media (prefers-color-scheme: light){
+  html[data-ui-v3]:not([data-theme]) #u-hub .sc-bd-art{color:color-mix(in srgb,var(--sc-accent) 60%,#0E1320);opacity:1}
+  html[data-ui-v3]:not([data-theme]) #u-hub .sc-bd-art>svg{filter:blur(1.6px);opacity:.12}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-platform>button[aria-pressed="true"]{background:#0E1320!important;color:#fff!important;box-shadow:none!important}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-platform>button[aria-pressed="true"] span,html[data-ui-v3]:not([data-theme]) #u-hub #hub-platform>button[aria-pressed="true"] small{color:rgba(255,255,255,.7)!important}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-board-section .h-pop{box-shadow:inset 0 0 0 1px rgba(14,19,32,.1),0 18px 40px -16px rgba(16,24,48,.3)!important}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-board-section .h-viewmode button[aria-pressed="true"]{background:#fff!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-accent) 40%,transparent),0 1px 2px rgba(16,24,48,.06)!important}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-table .h-face{background:var(--sc-s2)!important;color:var(--sc-muted)!important;box-shadow:inset 0 0 0 1px var(--sc-edge)!important;border-color:var(--sc-edge)!important}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-table>tbody>tr[data-record]:has(.h-add.is-on){background:color-mix(in srgb,var(--sc-accent) 4%,#fff)!important}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-games-body .h-game-card{box-shadow:inset 0 0 0 1px rgba(14,19,32,.08)!important}
+  :root[data-ui-v3]:not([data-theme]) #u-hub #hub-table .sc-bd-av{color:var(--sc-muted);background:var(--sc-s2);box-shadow:inset 0 0 0 1px var(--sc-edge)}
+  @media (min-width:1101px){
+    html[data-ui-v3]:not([data-theme]) #u-hub #hub-board-section .h-table-wrap{box-shadow:inset 0 0 0 1px rgba(14,19,32,.08)}
+  }
 }

@@ -324,7 +324,10 @@ def test_a_source_behind_gets_one_plain_banner_with_refresh(ctx, env):
     p.locator('.h-toolbar [data-hub=refresh]').click()
     p.wait_for_selector('#hub-sources p', timeout=20000)
     text = p.locator('#hub-sources').inner_text()
-    assert 'CS2 · PrizePicks last updated' in text and 'Underdog' not in text, text
+    # section 7 (2026-11-30): the server's feed state names the book and its last good read in the approved 'checked N ago' form,
+    # plus what it means for the lines on screen
+    assert re.search(r'CS2 · PrizePicks · checked \d+ days ago', text) and 'Underdog' not in text, text
+    assert 'Its lines stay off the board and out of Auto-build until it updates.' in text, text
     assert p.locator('#hub-sources [data-hub=refresh]').is_visible()
     assert not re.search(r'unsure|provisional|may be|not (betting|financial) advice', text.lower())
     assert all('|prizepicks|' not in k for k in p.locator('#hub-rows tr[data-record]').evaluate_all('rs=>rs.map(r=>r.dataset.record)'))
