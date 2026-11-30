@@ -82,8 +82,12 @@ html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt th:first-child{text-align:left;f
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt tbody th{font-size:14.5px;line-height:1.3;color:var(--sc-text)}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt thead th{color:var(--sc-faint);font:400 12.5px/1.25 var(--sc-font);white-space:normal;vertical-align:bottom;text-transform:none;letter-spacing:0}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt abbr{text-decoration:none;cursor:help}
-html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt tbody th small{display:block;font-family:var(--sc-font);text-transform:none;letter-spacing:0;margin-top:2px;color:var(--sc-faint);font-size:12px;font-weight:400;line-height:1.35}
-html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt td{font:500 15px/1 var(--sc-font)}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt tbody th small{display:block;font-variant-numeric:tabular-nums;font-family:var(--sc-font);text-transform:none;letter-spacing:0;margin-top:2px;color:var(--sc-faint);font-size:12px;font-weight:400;line-height:1.35}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt td{font:500 15px/1 var(--sc-font);font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt td.is-best{font-weight:700;color:var(--sc-text);text-decoration:underline;text-decoration-color:var(--sc-edge);text-decoration-thickness:2px;text-underline-offset:5px}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-best-note{margin:0;padding:6px 16px 10px;color:var(--sc-faint);font-size:12px;line-height:1.35;text-align:right}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml-vs{grid-column:1/-1;margin:2px 0 0;color:var(--sc-muted);font-size:13px;line-height:1.4}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml-pick--none span{display:block;margin-top:2px;max-width:22em;color:var(--sc-muted);font-size:12.5px;line-height:1.35}
 /* details: why the pick, context and quote details, which price is shown */
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-det{border-top:1px solid var(--sc-hair)}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml .v3x-det{padding:0 16px}

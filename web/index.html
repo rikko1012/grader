@@ -3354,6 +3354,8 @@ function moneylineComparison(teams, rows) {
 }
 function winnerPickHtml(pick, older = false) {
   if (!pick?.team) return "";
+  // no factor at all: gradecore.winner names a side by an alphabetical tie-break, which is not a pick (2026-11-30, display only)
+  if (!(pick.factors || []).length) return `<div class="small muted ml-nopick">No Grader pick: no current price or matchup factor points to either side.</div>`;
   return `<details class="ml-pick"><summary><span><small>${older ? "At last quote" : "Grader pick"} · ${esc(pick.basis)}</small><strong>${esc(pick.team)}</strong></span></summary>
     <ul class="ml-evidence">${pick.factors.map(f => `<li><span>${esc(f.label)}</span><strong>${f.team ? esc(f.team) : "Level"}</strong><b>${Math.round(100*f.weight)}%</b></li>`).join("")}</ul>
     ${pick.factors.length ? '<small class="ml-weight-note">Percentages are factor weights. A near-even factor has less influence.</small>' : ""}</details>`;
