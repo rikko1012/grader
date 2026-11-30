@@ -112,6 +112,7 @@ RECOMPUTE_MAX = 30             # warm HLTV-year reads per pass (the shared /line
 RECOMPUTE_S = 30.0             # ... and at most this much wall time per pass
 RETRY_S = 600                  # a key whose warm read gave no series is tried again after this long (others get the budget)
 RECHECK_S = 3600               # a valid baseline with a prior event newer than its newest tile game is re-read this often
+RECHECK_MAX = 5                # ... at most this many of those per pass (their own cap: they never delay a recovery)
 _HLTV_RE = re.compile(r"hltv[-:](\d+)")
 
 SCHEMA = """
@@ -514,15 +515,16 @@ def _player_key(x):
 
 # ------------------------------------------------------------------------------------------------ the usual line
 
-def tile(inp, ineligible=None):
+def tile(inp):
     """The card's "Avg closing line" tile from its own inputs ({"ser", "mids", "closing"}), with the tile's own code
     (workspace_linehist.eligible_l10 - lc-4: the ONE function the card's tile and this usual line both call):
     {"avg", "n", "events": [hltv keys of the n games], "lines": [the closing line of each, same order], "dates", "excluded"}.
-    ineligible = _inel(store, x) (the same lookup the card's tile gets from tile_ineligible)."""
+    inp["ineligible"] = _inel(store, x) (set by _tile_for: the same lookup the card's tile gets from tile_ineligible; the
+    one-argument signature is kept)."""
     import closing_lines as cl
     import workspace_linehist as wl
     e = wl.eligible_l10(inp.get("ser") or [], inp.get("mids") or [], inp.get("closing") or [], stale=cl.is_stale,
-                        ineligible=ineligible)
+                        ineligible=inp.get("ineligible"))
     return {"avg": e["avg"], "n": e["n"], "events": e["events"], "lines": e["lines"], "dates": e["dates"],
             "excluded": e["excluded"]}
 
@@ -565,7 +567,9 @@ def tile_ineligible(x):
         return None
     with _LOCK:
         store = _IDX.get("store")
-    return _inel(store, x) if store is not None else None
+    if store is None or (store.pids is not None and _pid(x.get("player_id")) not in store.pids):
+        return None                                   # nothing checked for this player: the tile stays as before (no "eligible")
+    return _inel(store, x)
 
 
 def _u_dates(u, dates):
@@ -878,7 +882,7 @@ def _tile_for(store, x, inp, now, pending):
     if not lu.is_standard(_line_type(x)):
         return None, "n/a", None
     if inp is not None and not inp.get("cold"):
-        t = tile(inp, _inel(store, x))
+        t = tile(dict(inp, ineligible=_inel(store, x)))
         if t["n"] is not None:
             _base_put(store, x, inp, t, now, pending)
         return t, "series", None
@@ -1059,7 +1063,7 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
     pre, carried, gone, unknown, pending = [], {}, [], 0, []
     cov = {bk: _cov_new() for bk in (rows_by_book or {})}
     rc = {"due": 0, "attempted": 0, "recovered": 0, "recovered_with_usual": 0, "read_failed": 0, "rechecked": 0,
-          "capped": 0, "still_pending": 0}
+          "capped": 0, "still_pending": 0, "recheck_reads": 0}
     rc_t0 = time.perf_counter()
     keys = {bk: {} for bk in (rows_by_book or {})}    # item 7: like-for-like key -> distinct eligible prior games (max over its lines)
     players = {bk: set() for bk in (rows_by_book or {})}
@@ -1081,10 +1085,12 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
         if not due:
             return None
         rc["due"] += 1
-        if rc["attempted"] >= RECOMPUTE_MAX or time.perf_counter() - rc_t0 >= RECOMPUTE_S:
+        if (rc["attempted"] - rc["recheck_reads"] >= RECOMPUTE_MAX or time.perf_counter() - rc_t0 >= RECOMPUTE_S
+                or (src == "baseline" and rc["recheck_reads"] >= RECHECK_MAX)):
             rc["capped"] += 1
             return None
         rc["attempted"] += 1
+        rc["recheck_reads"] += int(src == "baseline")
         _RC["last_try"][bk_] = now
         try:
             w = warm_fn(x)
@@ -1228,7 +1234,8 @@ def refresh(rows_by_book, now=None, picks_con=None, closing_path=None, write=Tru
     for bk_ in [b_ for b_ in _RC["last_try"] if b_ not in seen_now]:   # bounded: keys no longer on the board are forgotten
         _RC["last_try"].pop(bk_, None)
     rc["since_start"] = dict(_RC["since_start"])
-    rc["limits"] = {"reads_per_pass": RECOMPUTE_MAX, "seconds_per_pass": RECOMPUTE_S, "retry_s": RETRY_S, "recheck_s": RECHECK_S}
+    rc["limits"] = {"reads_per_pass": RECOMPUTE_MAX, "seconds_per_pass": RECOMPUTE_S, "retry_s": RETRY_S, "recheck_s": RECHECK_S,
+                    "recheck_reads_per_pass": RECHECK_MAX}
     rc["rule"] = ("A row with no usual-line answer (HLTV year not cached and no valid baseline, e.g. one just invalidated) gets one "
                   "warm read of the year through the card's shared path, bounded per pass and retried after retry_s; a valid "
                   "baseline with a prior event newer than its newest tile game is re-read every recheck_s. still_pending = rows "
@@ -1273,7 +1280,10 @@ _COV_LAST = [None]             # the last coverage body stored (a pass equal to 
 
 def _cov_body(c):
     import json
-    return json.dumps({k: v for k, v in c.items() if k != "at"}, sort_keys=True, separators=(",", ":"))
+    body = {k: v for k, v in c.items() if k != "at"}
+    if isinstance(body.get("recompute"), dict):       # lc-4: cumulative counters never make two equal passes differ
+        body["recompute"] = {k: v for k, v in body["recompute"].items() if k != "since_start"}
+    return json.dumps(body, sort_keys=True, separators=(",", ":"))
 
 
 def _cov_load():

@@ -131,7 +131,14 @@ def _void_reader(monkeypatch, tmp, x, slug, start):
     fx = picks_db(tmp, [pick(slug, start, 30.5, pid=x.get("player_id"), nick=x.get("nick") or x.get("player"), prop=x["prop"],
                              status="void")])
     real = clu._read_picks
-    monkeypatch.setattr(clu, "_read_picks", lambda now, con=None: real(now, fx))
+
+    def read(now, con=None):                                                             # one connection per read (any thread)
+        c = sqlite3.connect(str(tmp / "fx_picks.db"))
+        try:
+            yield from real(now, c)
+        finally:
+            c.close()
+    monkeypatch.setattr(clu, "_read_picks", read)
     return fx
 
 
@@ -146,7 +153,7 @@ def test_card_tile_and_block_agree_through_line_with_a_void_game(env, monkeypatc
         lh, item = doc["history"]["line_history"], lvu(doc)
         assert (lh["avg_closing_l10"], lh["closing_n_l10"], lh["closing_eligible"], lh["closing_excluded_l10"]) == (30.5, 5, True, 1)
         assert item is not None and (item["usual"], item["n"]) == (30.5, 5)              # one number, one count: the block shows
-        assert item.get("usual_as_of") in (None, "2026-10-19")                           # never the void game's date (Oct 20)
+        assert item["usual_as_of"] == "2026-10-19"                                       # never the void game's date (Oct 20)
         assert len(lh["closing_marks"]) == 6                                             # the void game keeps its closing tick
     finally:
         fx.close()
@@ -418,3 +425,107 @@ def test_admin_doc_carries_recompute_and_key_coverage(data):
     latest = a["coverage"]["latest"]
     assert "recompute" in latest and "keys" in latest and latest["keys"]["qualifying_lines"] == 1
     assert "profit" not in json.dumps(a).lower() and "accuracy" not in json.dumps(latest).lower()
+
+
+def test_real_warm_path_recovers_a_line_after_the_year_cache_expires(env, monkeypatch):
+    """The production warm_fn (workspace_api.line_usual_inputs(warm=True): the card's shared HLTV-year read) after the ws_hist
+    entries expired and the process restarted with no baseline to fall back on: the line recovers in that pass and the card shows it."""
+    x, rows = _tile_env(env, monkeypatch)
+    hist = lambda r: workspace_api.line_usual_inputs(server, r)                          # noqa: E731
+    with server._RG:
+        for k in [k for k in server._RESULTS if isinstance(k, tuple) and k and k[0] == "ws_hist"]:
+            server._RESULTS.pop(k)
+    clu.reset()
+    for f in ("line_usual.db", "line_usual.db-wal", "line_usual.db-shm"):
+        (env.tmp / f).unlink(missing_ok=True)                                            # no persisted baseline either
+    st = clu.refresh(rows, now=NOW, hist_fn=hist)
+    assert clu.get(x) is None and st["coverage"]["recompute"]["still_pending"] >= 1      # lc-3: blank until a member opens it
+    clu.reset()
+    st = clu.refresh(rows, now=NOW, hist_fn=hist, warm_fn=lambda r: workspace_api.line_usual_inputs(server, r, warm=True))
+    rc = st["coverage"]["recompute"]
+    assert rc["recovered_with_usual"] >= 1 and rc["attempted"] <= clu.RECOMPUTE_MAX
+    s, doc = get(env, f"line?book=underdog&id={x['id']}")
+    assert s == 200 and (lvu(doc)["usual"], lvu(doc)["n"]) == (30.5, 6)
+    clu.reset()
+
+
+def test_a_baseline_read_with_an_empty_series_is_not_re_invalidated(data):
+    """No HLTV games in the year (the pick-log basis) but closing rows on file: the live read carries the closing rows
+    (line_usual_inputs), so the cold passes after it see no 'newer' event."""
+    closing = [crow(i, 30.5) for i in range(3)]
+    picks = [pick(f"p{i}", NOW - (i + 1) * DAY, 30.5, status="settled") for i in range(3)]
+    live = {"ser": [], "mids": [], "closing": series([], closing)["closing"]}
+    run(data, [board_row()], picks=picks, closing=closing, hist={"vargo": live})
+    assert block(board_row())["basis"] == "pick_log"
+    for k in range(4):
+        st = run(data, [board_row()], picks=picks, closing=closing, hist={"vargo": cold(closing)}, now=NOW + (k + 1) * 180)
+        assert st["coverage"]["with_usual_by_source"]["baseline"] == 1
+    assert [r[1] for r in _base_rows(data)] == ["valid"]
+
+
+def test_the_line_inputs_carry_closing_rows_even_with_an_empty_series(env, monkeypatch):
+    x, rows = _tile_env(env, monkeypatch)
+    monkeypatch.setattr(workspace_api, "_history", lambda *a, **k: {"ser": [], "mids": []})
+    got = workspace_api.line_usual_inputs(server, x)
+    assert got["ser"] == [] and len(got["closing"]) == 6
+
+
+def test_the_tile_lookup_is_none_for_a_player_outside_the_fold(data):
+    run(data, [board_row()], closing=_five())
+    assert clu.tile_ineligible(board_row()) is not None
+    assert clu.tile_ineligible(board_row(pid=12345, nick="other")) is None              # nothing checked: no "eligible" label
+
+
+def test_coverage_is_not_stored_again_for_equal_passes_after_a_recompute(data):
+    closing = [crow(i, 30.5) for i in range(4)]
+    run_w(data, [board_row()], closing=closing, hist={"vargo": cold(closing)}, warm={"vargo": _live_inp(closing)})
+    for k in range(3):
+        run_w(data, [board_row()], closing=closing, hist={"vargo": cold(closing)}, warm={"vargo": _live_inp(closing)},
+              now=NOW + (k + 1) * 180)
+    con = _db(data)
+    try:
+        n = con.execute("SELECT COUNT(*) FROM line_usual_coverage").fetchone()[0]
+    finally:
+        con.close()
+    assert n == 2                                                                        # the recovery pass, then the steady state
+
+
+def test_700_members_open_cards_while_the_pass_runs_warm_recomputes_with_a_void_game(env, monkeypatch):
+    """700 concurrent /line reads while background passes run with the warm recompute (the year cache dropped before each) and a
+    void prior game: every answer 200, one block (the eligible baseline), the tile's numbers equal to it."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    x, rows = _tile_env(env, monkeypatch)
+    fx = _void_reader(monkeypatch, env.tmp, x, "m0", NOW - DAY)
+    hist = lambda r: workspace_api.line_usual_inputs(server, r)                          # noqa: E731
+    warm = lambda r: workspace_api.line_usual_inputs(server, r, warm=True)               # noqa: E731
+    clu.refresh(rows, now=NOW, hist_fn=hist, warm_fn=warm)
+
+    def passes():
+        for k in range(3):
+            with server._RG:
+                for key in [key for key in server._RESULTS if isinstance(key, tuple) and key and key[0] == "ws_hist"]:
+                    server._RESULTS.pop(key)
+            clu.refresh(rows, now=NOW + (k + 1) * clu.RETRY_S, hist_fn=hist, warm_fn=warm)
+    bg = __import__("threading").Thread(target=passes)
+    bg.start()
+
+    def one(_):
+        for _try in range(5):
+            try:
+                return get(env, f"line?book=underdog&id={x['id']}")
+            except (ConnectionResetError, ConnectionRefusedError):
+                time.sleep(0.05)
+        return get(env, f"line?book=underdog&id={x['id']}")
+    try:
+        with ThreadPoolExecutor(32) as ex:
+            got = list(ex.map(one, range(700)))
+        bg.join()
+    finally:
+        fx.close()
+    assert all(s == 200 for s, _ in got)
+    blocks = {json.dumps(lvu(d), sort_keys=True) for _, d in got}
+    assert len(blocks) == 1 and lvu(got[0][1])["n"] == 5
+    lh = got[0][1]["history"]["line_history"]
+    assert (lh["avg_closing_l10"], lh["closing_n_l10"]) == (lvu(got[0][1])["usual"], lvu(got[0][1])["n"])
+    clu.reset()

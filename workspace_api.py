@@ -1201,8 +1201,9 @@ def line_usual_inputs(srv, x, warm=False):
     full = _history(srv, x, full=True, peek=not warm)
     if not isinstance(full, dict):
         return {"cold": True, "closing": closing()}
-    rows = closing() if full.get("ser") and full.get("mids") else []
-    return {"ser": full.get("ser") or [], "mids": full.get("mids") or [], "closing": rows}
+    # lc-4: the closing rows ride along even with an empty series, so the baseline knows every prior closing it had live (an
+    # empty series used to store none, and the next cold pass took them all for newer events)
+    return {"ser": full.get("ser") or [], "mids": full.get("mids") or [], "closing": closing()}
 
 
 def _grade_inputs(x, rec, saved, card):
