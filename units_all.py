@@ -1,0 +1,197 @@
+"""ua-1: a stake on every prop that has a Grader side (owner 2026-11-30: "Just add units to all props" - "Every prop, Leans 0.5U").
+
+DISPLAY / STAKE LAYER ONLY, outside every frozen and model-hashed file. The grader, the verdict, the pick log, learning, closing
+lines and settlement are untouched: every logged forecast keeps the model's own stake, so evaluation by model version is
+unchanged and nothing historical is rewritten.
+
+  units        the stake a member sees: the model's own stake when it is above 0, else the letter's stake from the table below
+               (capped by the stake caps that already apply to that pick - TAPE 0.5U, stand-in 1U, long break 1U, small sample
+               1.5U, market 1.5U - and never under FLOOR).
+  units_model  the model's own number before this layer (after the CS2 same-match cap). Every SELECTION path - Auto-build,
+               Slip Studio, slip batches, recommended slips, posts, the exposure panel, parity EV, 'Bets only', swaps, My Picks
+               forecast checks - keeps reading this number (model_units), so the floor never adds a Lean or a gated letter to a
+               slip, a post or a 'bet' count.
+
+Rows with no Grader side (no forecast, side not offered, one-sided lines, extra-book copies, holds, BO3.gg shadow, benched,
+outage with no saved grade) get no stake: there is no pick to stake.
+
+Rollback: SCOUT_UNITS_ALL=0 (read per call, no deploy) - every surface draws exactly what it drew before (no units_model key,
+the old stakes). The flag joins the cache key of every body it changes (key()).
+
+Root module: workspace_* adapters and server.py use it; sports/ never imports it (import isolation) and root tests may import it.
+"""
+import os
+import re
+
+VERSION = "ua-1"
+FLOOR = 0.5
+
+# CS2, LoL, soccer, tennis letters (CS2 grader.units_for_p / LoL forecast.BANDS: the same numbers); Lean = the floor
+ESPORTS = {"A+": 3.0, "A": 2.0, "A-": 1.5, "B+": 1.0, "B": 0.5, "B-": 0.5}
+# NBA / NFL letters (sports-gp-1 bands A / B / C)
+SPORTS = {"A": 1.0, "B": 0.5, "C": 0.5}
+
+_CAP_RE = re.compile(r"(?:max|capped) ([0-9.]+)U")
+
+
+def enabled():
+    """Default ON (owner 2026-11-30). SCOUT_UNITS_ALL=0 restores today's stakes everywhere."""
+    return os.environ.get("SCOUT_UNITS_ALL", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def key():
+    """The flag's part of a cache key (any body this layer changes)."""
+    return ("ua", enabled())
+
+
+def table_units(letter, table=ESPORTS):
+    """The stake the letter carries in the table; a Lean / no letter / anything else = FLOOR."""
+    return float(table.get(str(letter or "").replace("−", "-"), FLOOR))
+
+
+def shown(model_units, letter=None, table=ESPORTS, cap=None, floor_only=False):
+    """The stake a member sees: the model's own when above 0; else the letter's stake, cut by the stake cap that applies, never
+    under FLOOR. floor_only: FLOOR whatever the letter (a pick the same-match cap pushed out of a full team group)."""
+    try:
+        m = float(model_units or 0.0)
+    except (TypeError, ValueError):
+        m = 0.0
+    if m > 0:
+        return m
+    if floor_only:
+        return FLOOR
+    u = table_units(letter, table)
+    if cap is not None:
+        try:
+            u = min(u, float(cap))
+        except (TypeError, ValueError):
+            pass
+    return max(FLOOR, u)
+
+
+def model_units(x):
+    """The model's own stake of a row / verdict / record scout block: units_model when this layer set it, else units."""
+    if not isinstance(x, dict):
+        return 0.0
+    return x["units_model"] if "units_model" in x else x.get("units")
+
+
+def staked(x):
+    """True when the MODEL stakes this pick (units above 0 before the floor) - the selection test everywhere."""
+    try:
+        return float(model_units(x) or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+# ------------------------------------------------------------------------------------------------------------- CS2
+def flag_cap(g, side=None, line_level=True):
+    """The smallest stake cap among the grade's flags ('max 1U', 'capped 1.5U'), or None. A TAPE FIGHT cap counts only on the
+    side it applies to; line_level=False leaves it out (another line's chip: TAPE is about this line's record)."""
+    low = None
+    for f in (g or {}).get("flags") or []:
+        f = str(f)
+        m = _CAP_RE.search(f)
+        if not m:
+            continue
+        if f.startswith("TAPE FIGHT"):
+            if not line_level or (side and (g or {}).get("tape_fight") not in (None, side)):
+                continue
+        c = float(m.group(1))
+        low = c if low is None else min(low, c)
+    return low
+
+
+_ZERO_COLON = re.compile(r"\b0 units: ")
+_ZERO_TAIL = re.compile(r"(?:,| -) 0 units\b")
+
+
+def reason_text(s):
+    """The verdict's reason without its '0 units' wording (the pick now carries a stake); the fact itself stays:
+    '... - 0 units: only 3 recent Maps 1-2' -> '... - only 3 recent Maps 1-2'; '... leans Over 52.0%, 0 units' -> '... leans
+    Over 52.0%'."""
+    if not isinstance(s, str) or "0 units" not in s:
+        return s
+    return _ZERO_TAIL.sub("", _ZERO_COLON.sub("", s))
+
+
+def _cs2_open(x):
+    """A CS2 board row / verdict / chip that has a Grader side members can take (a side not offered, a shadow or an outage
+    placeholder has none)."""
+    if not isinstance(x, dict) or not x.get("side"):
+        return False
+    if x.get("unavailable") or x.get("side_unavailable") or x.get("shadow") or x.get("available") is False:
+        return False
+    return x.get("state") != "UNAVAILABLE"
+
+
+def cs2_apply(x, cap=None):
+    """In place: units_model = the model's stake, units = the shown stake (see shown). A row the same-match cap pushed to 0
+    (cap_n + units_full) gets FLOOR; a held letter (lc-1) reads Lean and gets FLOOR. Returns x."""
+    if "units_model" in x:
+        return x                                   # already applied (an outage card copying a board row)
+    m = float(x.get("units") or 0.0)
+    x["units_model"] = x.get("units") if x.get("units") is not None else 0.0
+    if m > 0:
+        return x
+    cap_dropped = bool(x.get("cap_n") and x.get("units_full"))
+    letter = None if x.get("letter_held") else x.get("model_grade")
+    x["units"] = shown(0.0, letter, ESPORTS, cap, floor_only=cap_dropped)
+    if "reason" in x:
+        x["reason"] = reason_text(x.get("reason"))
+    return x
+
+
+def cs2_rows(rows):
+    """board_payload's last step (after ec-1, the same-match cap and the cap_reason loop). Each row's private _ua_cap (the
+    smallest stake cap among its grade flags, saved with the board grade) is popped either way."""
+    on = enabled()
+    for x in rows or []:
+        cap = x.pop("_ua_cap", None)
+        if on and _cs2_open(x):
+            cs2_apply(x, cap)
+    return rows
+
+
+def _same_line(a, b):
+    try:
+        return float(a) == float(b)
+    except (TypeError, ValueError):
+        return False
+
+
+def cs2_card(res):
+    """/api/grade: the verdict and the 'Nearby lines' chips (new dicts; the pick log row was built before this). The cap comes
+    from the card's own grade flags, the same ones the board saved."""
+    if not enabled() or not isinstance(res, dict):
+        return res
+    g = res.get("grade") if isinstance(res.get("grade"), dict) else {}
+    out = dict(res)
+    v = res.get("verdict")
+    if _cs2_open(v):
+        out["verdict"] = cs2_apply(dict(v), flag_cap(g, v.get("side")))
+    if isinstance(res.get("ladder"), list):
+        chips = []
+        for x in res["ladder"]:
+            if isinstance(x, dict) and _cs2_open(x) and x.get("state") != "SCOUT":
+                vv = out.get("verdict") or {}
+                if vv.get("side") and "units_model" in vv and _same_line(x.get("line"), g.get("line")):
+                    x = dict(x, units=vv["units"], units_model=vv["units_model"])      # the card's own line: its verdict
+                else:
+                    x = cs2_apply(dict(x), flag_cap(g, x.get("side"), line_level=False))
+            chips.append(x)
+        out["ladder"] = chips
+    return out
+
+
+def held_row(x):
+    """lc-1: a held CS2 letter reads Lean - with this layer on it carries the Lean stake (FLOOR), the model's 0 kept."""
+    if enabled() and isinstance(x, dict) and x.get("side"):
+        x["units_model"] = 0.0
+        x["units"] = FLOOR
+    return x
+
+
+# ------------------------------------------------------------------------------------------------------------- copy
+CS2_TABLE_TEXT = "A+ 3U · A 2U · A− 1.5U · B+ 1U · B 0.5U · B− 0.5U · Lean 0.5U"
+SPORTS_TABLE_TEXT = "A 1U · B 0.5U · C 0.5U · Lean 0.5U"

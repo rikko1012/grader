@@ -6,6 +6,7 @@
   the same slip share one `key`, so it counts once when scoring.
 Both live in DATA_DIR (the Railway volume), are appended under a lock and fsynced, so they survive restarts.
 """
+import units_all
 import json
 import os
 import threading
@@ -44,7 +45,7 @@ def _legs(rows, now_iso):
         if (not r.get("side") or r.get("p") is None or r.get("state") == "SCOUT" or r.get("grade") not in GRADES
                 or r.get("hltv_retry")          # a saved grade kept during an outage is no current recommendation
                 or r.get("unavailable")         # the feed does not offer this side
-                or (r.get("units") or 0) <= 0 or (r.get("start") and r["start"] <= now_iso)
+                or not units_all.staked(r) or (r.get("start") and r["start"] <= now_iso)    # ua-1: the model's stake
                 # role-sensitive props need a confirmed role: HS only for confirmed non-AWPers, kills only for confirmed non-IGLs
                 or (r.get("prop") == "hs" and r.get("awp") is not False) or (r.get("prop") == "kills" and r.get("igl") is not False)):
             continue

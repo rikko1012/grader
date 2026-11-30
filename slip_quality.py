@@ -39,6 +39,7 @@ Search: exact branch-and-bound per slip over the best POOL_CAP legs (NODE_LIMIT 
 published table when every pick is a 1.0x pick; PrizePicks' verified help-center table (owner 2026-11-05) on standard lines.
 EV is never computed here (workspace_rules.
 ev_status decides it, only with a verified payout and validated chances)."""
+import units_all
 import math
 from datetime import datetime, timezone
 
@@ -287,7 +288,7 @@ def exclusion(rec, now, feeds=None, research_ok=False):
     if sport == "cs2":
         if (sc.get("validation") or {}).get("kind") != "live" or grade not in CS2_GRADES:
             return "grade"
-        units, why = sc.get("units"), str(sc.get("stake_reason") or "")
+        units, why = units_all.model_units(sc), str(sc.get("stake_reason") or "")     # ua-1: the model's stake
         if STAKE_RULE["cs2"] == "staked" and not (_num(units) and units > 0) and not why.startswith("same-match"):
             return "stake"
     elif sport == "lol":

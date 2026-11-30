@@ -53,6 +53,7 @@ counts toward the batch's usage or exposure, so its unchanged legs are eligible 
 and rules come from every build's stored settings, never from the last slip alone. copy_text(slip) spells out every
 leg's full identity.
 """
+import units_all
 import hashlib
 import json
 import math
@@ -285,7 +286,7 @@ def why_excluded(r, st, model, now):
         return "saved grade kept while live data is unavailable (stale - not a current forecast)"
     if r.get("unavailable"):
         return r["unavailable"]                       # the feed does not offer this side (server.side_unavailable)
-    if r.get("grade") not in GRADES or (r.get("units") or 0) <= 0:
+    if r.get("grade") not in GRADES or not units_all.staked(r):       # ua-1: the model's stake, never the floor
         return "below B / no units (Lean, B-)"
     try:
         same_line = float(r["graded_line"]) == float(r.get("line"))
