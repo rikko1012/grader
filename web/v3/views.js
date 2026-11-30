@@ -127,17 +127,17 @@
       return '';
     });
   }
-  /* best: per column, the row index holding the best current price (or -1) - see bestCols */
+  /* best: per column, the row indexes holding the best current price (empty when none is marked) - see bestCols */
   function table(teams, rows, rl, best) {
     var r = rl || [], b = best || [];
-    var marked = b.some(function (x) { return x >= 0; });
+    var marked = b.some(function (x) { return x && x.length > 0; });
     return '<div class="v3x-mlt-wrap"><table class="v3x-mlt v3x-mlt--' + teams.length + '" aria-label="Moneyline prices">' +
       (marked ? '<caption class="sc-sr">Best current price for each side in bold</caption>' : '') + '<colgroup><col class="c-src">' +
       teams.map(function () { return '<col class="c-px">'; }).join('') + '</colgroup><thead><tr><th scope="col">Source</th>' +
       teams.map(function (t, i) { return head(t, r[i]); }).join('') + '</tr></thead><tbody>' +
       rows.map(function (q, ri) {
         return '<tr><th scope="row">' + esc(q.source) + '<small>' + esc(q.type) + (q.age ? ' · ' + esc(q.age) : '') + '</small></th>' +
-          q.values.map(function (v, j) { return '<td' + (b[j] === ri ? ' class="is-best"' : '') + '>' + (v == null ? '<span aria-label="Price unavailable">' + DASH + '</span>' : esc(v)) + '</td>'; }).join('') + '</tr>';
+          q.values.map(function (v, j) { return '<td' + (b[j] && b[j].indexOf(ri) >= 0 ? ' class="is-best"' : '') + '>' + (v == null ? '<span aria-label="Price unavailable">' + DASH + '</span>' : esc(v)) + '</td>'; }).join('') + '</tr>';
       }).join('') + '</tbody></table>' + (marked ? '<p class="v3x-best-note">Bold: the best current price for that side across ' + rows.length + ' books.</p>' : '') + '</div>';
   }
   /* -- prices vs the Grader (display only). American odds compare only with American odds, from current quotes: for each side the
@@ -147,8 +147,9 @@
     for (var j = 0; j < n; j++) {
       var vals = quotes.map(function (q) { var v = (q.prices || [])[j]; return q.kind === 'american' && num(v) ? v : null; });
       var have = vals.filter(function (v) { return v != null; });
-      if (have.length < 2 || Math.max.apply(null, have) === Math.min.apply(null, have)) { out.push(-1); continue; }
-      out.push(vals.indexOf(Math.max.apply(null, have)));
+      var top = Math.max.apply(null, have);
+      if (have.length < 2 || top === Math.min.apply(null, have)) { out.push([]); continue; }
+      out.push(vals.reduce(function (a, v, i) { if (v === top) a.push(i); return a; }, []));   /* every book sharing the best price */
     }
     return out;
   }

@@ -562,3 +562,30 @@ def test_rows_whose_prices_pass_their_limit_are_hidden_and_counted(browser, env,
         assert not p.errors, p.errors
     finally:
         c.close()
+
+
+@pytest.mark.parametrize('size', [DESK, PHONE])
+def test_price_ages_use_the_server_clock_not_the_device_clock(browser, env, monkeypatch, size):
+    """Review 2026-11-30 (AB-EV-3): a phone whose clock runs 15 minutes fast hid every book-priced row ('passed their age limit')
+    although each price had 10 minutes left by the server's clock. The page judges price ages on the server's clock (the Date
+    header every API answer carries), like Auto-build's saved batch."""
+    monkeypatch.setenv('SCOUT_PICKEM_EV', '1')
+    wa_auto.reset()
+    c = context(browser, env, size)
+    c.add_init_script("(() => { const n = Date.now.bind(Date); Date.now = () => n() + 900000; })();")
+    records = c.request.get(env.url + '/api/upgrade/board?sport=cs2').json()['records']
+    board = {r['key']: r for r in records}
+    state = {'ev': {}, 'left_s': 600}
+    monkeypatch.setattr(we, 'shared', _ev_rows(board, state))
+    none = {'version': 'auto-1', 'as_of': iso(time.time()), 'arb': None, 'ev': {'state': 'ok', 'entries': [], 'books': [], 'priced_legs': 0}}
+    try:
+        p = _ev_page(c, env, none)
+        p.wait_for_selector('#hub-ev-body [data-ev="add"]', timeout=30000)
+        p.locator('[data-ev="evonly"]').first.click()                                   # a redraw re-applies the limits
+        p.wait_for_timeout(500)
+        t = p.locator('#hub-ev-body').inner_text()
+        assert 'passed their age limit' not in t, t
+        assert p.locator('#hub-ev-body [data-ev="add"]').count() > 0
+        assert not p.errors, p.errors
+    finally:
+        c.close()

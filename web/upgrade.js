@@ -116,14 +116,17 @@
     if (Date.now() - SESSION.at < 60000) return Promise.resolve(null);
     SESSION.at = Date.now();
     SESSION.busy = (async () => {
+      /* review 2026-11-30 (JP-1): its own 8 s limit, so a slow /auth/me never holds the caller's error (or the callers waiting on it) */
+      const ac = new AbortController(), stop = setTimeout(() => ac.abort(), 8000);
       try {
-        const r = await fetch("/auth/me", { credentials: "same-origin", cache: "no-store" });
+        const r = await fetch("/auth/me", { credentials: "same-origin", cache: "no-store", signal: ac.signal });
         const me = r.ok ? await r.json() : null;
         if (isObj(me) && me.required && !me.member) {
           SESSION.ended = { signedIn: !!me.signed_in, upgrade: isStr(me.upgrade) && /^https:\/\/whop\.com\//.test(me.upgrade) ? me.upgrade : "" };
           sessionBanner();
         }
-      } catch (e) { /* offline or busy: nothing is decided, the next failure asks again */ }
+      } catch (e) { /* offline, busy or past 8 s: nothing is decided, the next failure asks again */ }
+      finally { clearTimeout(stop); }
       SESSION.busy = null;
       return SESSION.ended;
     })();

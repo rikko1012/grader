@@ -2566,7 +2566,7 @@ export function mount(C) {
   }
   async function paintEv(){
     const box=$('hub-ev-body');if(!box||H.section!=='ev'||!EVB)return;
-    try{(await import('/upgrade/ev.js')).paint(box,{api,esc,when,SPORTS,generateEV,mtOn:MT_ON,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');C.addLeg(r,side);refreshSlip();C.say('Added to your slip.');}});}
+    try{(await import('/upgrade/ev.js')).paint(box,{api,esc,when,SPORTS,serverNow:C.serverNow,generateEV,mtOn:MT_ON,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');C.addLeg(r,side);refreshSlip();C.say('Added to your slip.');}});}
     catch(e){box.innerHTML=`<p class="h-mt-state">EV could not be loaded. Use Refresh to try again.</p>`;}
   }
   function section(name,navigate=true) {

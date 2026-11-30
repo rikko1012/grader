@@ -284,7 +284,9 @@ def test_lines_differ_view_states_each_books_line(browser, env, monkeypatch, siz
         p.wait_for_function("document.getElementById('hub-diff')?.getAttribute('aria-pressed') === 'true'")
         p.wait_for_selector("#hub-rows .v3x-lines")
         assert "different line for the same player" in p.locator("#v3x-view-note").inner_text()
-        assert p.locator("#hub-chips [data-id=onlyDiff]").inner_text().replace("×", "").strip() == "Lines differ"
+        # the hub may repaint its chips between two reads; views.js relabels them on the next frame (same wait as line moves)
+        p.wait_for_function("(c => c && c.innerText.replace('×', '').trim() === 'Lines differ')"
+                            "(document.querySelector('#hub-chips [data-id=onlyDiff]'))")
         rows = rows_text(p)
         assert rows
         for rid, t in rows:

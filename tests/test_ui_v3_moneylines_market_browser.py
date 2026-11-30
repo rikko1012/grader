@@ -47,9 +47,15 @@ def _docs():
     market_only = copy.deepcopy(g0)
     market_only.update(id="espn:mkt", teams=["Golf Road", "Hotel Home"], quotes=[{"source": "DraftKings", "kind": "american", "prices": [120, -140]}],
                        pick={"team": "Hotel Home", "basis": "Market only", "version": "winner-research-1", "factors": [{"label": "DraftKings", "team": "Hotel Home", "weight": 1.0}]})
-    for g in (level, under, older, market_only):
+    # review 2026-11-30 (ML-1): two books share the best price on one side -> both are bold
+    tie = copy.deepcopy(g0)
+    tie.update(id="espn:tie", teams=["India Road", "Juliet Home"],
+               quotes=[{"source": "DraftKings", "kind": "american", "prices": [150, -170]}, {"source": "FanDuel", "kind": "american", "prices": [150, -180]},
+                       {"source": "Caesars", "kind": "american", "prices": [120, -140]}],
+               pick={"team": "Juliet Home", "basis": "Market only", "version": "winner-research-1", "factors": [{"label": "DraftKings", "team": "Juliet Home", "weight": 1.0}]})
+    for g in (level, under, older, market_only, tie):
         g["start"] = (NOW() + timedelta(hours=1)).isoformat()
-    nba["games"][1:1] = [level, under, older, market_only]
+    nba["games"][1:1] = [level, under, older, market_only, tie]
     return docs
 
 
@@ -92,6 +98,10 @@ def test_best_current_price_favourite_pick_and_scope_per_sport(browser, env, mon
             assert re.search(r"Read \d+ (s|min|h) ago \(\d{1,2}:\d{2}", row), row
         no_h_scroll(p)
         shot(p, f"fixture-ml-nba-{size['width']}-{theme}-best-favourite-nopick")
+        # a shared best price is bold on every book that offers it
+        tie = nba.locator(".v3x-ml[data-ml-game*='espn:tie']")
+        got = tie.locator("td.is-best").evaluate_all("tds => tds.map(td => [td.cellIndex - 1, td.closest('tr').querySelector('th').firstChild.textContent, td.textContent])")
+        assert sorted(got) == [[0, "DraftKings", "+150"], [0, "FanDuel", "+150"], [1, "Caesars", "-140"]], got
         # a pick from the market alone is the favourite by construction: only the favourite is stated
         assert nba.locator(".v3x-ml[data-ml-game*='espn:mkt'] .v3x-ml-vs").inner_text() == "Market favourite: Hotel Home."
         # older odds are history: listed only on request, labelled, no best price, no favourite, the pick read 'At last quote'
@@ -114,7 +124,7 @@ def test_best_current_price_favourite_pick_and_scope_per_sport(browser, env, mon
             card = s.locator(".v3x-ml").nth(i)
             assert card.locator("h3").inner_text() == g["label"]
             cols = list(zip(*[q["prices"] for q in g["quotes"]]))
-            want = [[j, _american(max(col))] for j, col in enumerate(cols) if len(g["quotes"]) > 1 and len(set(col)) > 1]
+            want = [[j, _american(v)] for j, col in enumerate(cols) if len(g["quotes"]) > 1 and len(set(col)) > 1 for v in col if v == max(col)]
             got = card.locator("td.is-best").evaluate_all("tds => tds.map(td => [td.cellIndex - 1, td.textContent]).sort((a, b) => a[0] - b[0])")
             assert got == want, (g["label"], got, want)
             imp = [[(100 / (v + 100)) if v > 0 else (-v / (-v + 100)) for v in q["prices"]] for q in g["quotes"]]

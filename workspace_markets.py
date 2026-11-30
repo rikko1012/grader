@@ -379,7 +379,8 @@ def sheet(srv, sport, now):
             young = sorted(min((now - q["seen"]) if q["seen"] is not None else float("inf") for q in v) for v in fams.values())
             if young[1] <= mt.ARB_MAX_AGE_S:
                 lag["both_under_limit"] += 1
-        same = [(a, b) for i, a in enumerate(sb) for b in sb[i + 1:]
+        usable = [q for q in sb if q["book"] not in NOT_FOR_US]      # the age window counts only books that can be a pair leg
+        same = [(a, b) for i, a in enumerate(usable) for b in usable[i + 1:]
                 if book_rules.family_of(a["book"]) != book_rules.family_of(b["book"])
                 and book_rules.same_bet_at_line(a["book"], b["book"], sport, g["line"])]
         if same:

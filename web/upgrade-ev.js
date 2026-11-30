@@ -10,6 +10,9 @@ const DEF_F = () => ({q: '', sport: 'all', lo: '', hi: '', quick: '', evOnly: tr
 const S = {doc: null, loading: false, error: null, seq: 0, open: new Set(), showModel: false, restored: false, notice: '',
   p: Object.assign({app: 'prizepicks', entry: '', n: 0}, DEF_P()), f: DEF_F()};
 let C = null, box = null;
+/* review 2026-11-30 (AB-EV-3): price ages and slip expiries are judged on the server's clock (the hub's serverNow, read from the Date
+   header of every API answer), so a phone whose clock is off never hides current prices or keeps passed ones */
+const nowMs = () => (C && typeof C.serverNow === 'function' ? C.serverNow() : Date.now());
 let generatedBatch = null, draftBusy = false, draftMessage = '';
 let generating = false, generateMessage = '', slipCount = 4, noRepeats = true;
 const PAGE_SIZE = 50;
@@ -151,7 +154,7 @@ const clockOf = t => new Date(t).toLocaleTimeString([], {hour: 'numeric', minute
 function generatedHtml() {
   if (!generatedBatch) return '';
   const b=generatedBatch, app=b.options.platform==='prizepicks'?'PrizePicks':'Underdog';
-  const exp=b.slips.map(s=>slipExpiry(s,S.doc)), now=Date.now(), dead=exp.filter(t=>t!=null&&t<=now).length;
+  const exp=b.slips.map(s=>slipExpiry(s,S.doc)), now=nowMs(), dead=exp.filter(t=>t!=null&&t<=now).length;
   const card=(s,i)=>{
     const t=exp[i], gone=t!=null&&t<=now;
     const state=gone?`<p class="ev-gen-state is-expired" role="status"><b>Prices too old</b> The book prices behind this slip passed their age limit at ${esc(clockOf(t))}. Generate again for current prices.</p>`
@@ -168,7 +171,7 @@ let expiryTimer = 0;
 function armExpiry() {
   clearTimeout(expiryTimer); expiryTimer = 0;
   if (!generatedBatch) return;
-  const now = Date.now(), next = generatedBatch.slips.map(s => slipExpiry(s, S.doc)).filter(t => t != null && t > now);
+  const now = nowMs(), next = generatedBatch.slips.map(s => slipExpiry(s, S.doc)).filter(t => t != null && t > now);
   if (next.length) expiryTimer = setTimeout(render, Math.min(...next) - now + 500);
 }
 function rowHtml(r, sports) {
@@ -251,7 +254,7 @@ function render() {
 /* review 2026-11-20: the ready slips carry their own build time (ev.as_of) and each slip the time its oldest book price passes the
    price-age rule (expires_at). A copy older than ev.max_age_s, or a slip past expires_at, is never shown - also when the minute
    re-read failed and the page still holds the last answer. */
-const past = t => !!t && Date.parse(t) <= Date.now();
+const past = t => !!t && Date.parse(t) <= nowMs();
 /* 2026-11-30 (C10 / S2): when a priced leg's oldest book price passes its kind's age limit (the limits the server priced it under,
    options.freshness_s), counted from the board's as_of: as_of + limit - age. Null when the row names no price age. */
 function rowExpiry(r, d) {
@@ -260,7 +263,7 @@ function rowExpiry(r, d) {
   const ex = (r.sources || []).filter(s => typeof s.age_s === 'number' && typeof lim[s.kind] === 'number').map(s => at + (lim[s.kind] - s.age_s) * 1000);
   return ex.length ? Math.min(...ex) : null;
 }
-const rowLive = (r, d) => { const t = rowExpiry(r, d); return t == null || t > Date.now(); };
+const rowLive = (r, d) => { const t = rowExpiry(r, d); return t == null || t > nowMs(); };
 /* a generated EV slip's expiry: the server's expires_at when the slip carries it, else the same rule on this page's own board
    (each leg's row, by its exact book row and side). Unknown = null: Copy / Open then recheck the book prices first anyway. */
 const legKey = l => [l.sport, l.book, l.row_id].join('|');
@@ -294,7 +297,7 @@ async function recheckPrices(slip, evQuery) {
 function autoPart() {
   const ev = A.doc && A.doc.ev;
   if (!ev || ev.state !== 'ok') return null;
-  if (ev.as_of && ev.max_age_s && Date.now() - Date.parse(ev.as_of) > ev.max_age_s * 1000) return null;
+  if (ev.as_of && ev.max_age_s && nowMs() - Date.parse(ev.as_of) > ev.max_age_s * 1000) return null;
   return ev;
 }
 function autoSlips(d) {
@@ -483,7 +486,7 @@ function onClick(e) {
   if (a === 'copy-generated' || a === 'open-generated') {
     const slip=generatedBatch?.slips[Number(id)];if(!slip||draftBusy)return;
     const exp=slipExpiry(slip,S.doc);
-    if(exp!=null&&exp<=Date.now()){draftMessage='The book prices behind this slip are too old. Generate again for current prices.';return render();}
+    if(exp!=null&&exp<=nowMs()){draftMessage='The book prices behind this slip are too old. Generate again for current prices.';return render();}
     draftBusy=true;draftMessage='Checking current book prices and offers…';render();
     Promise.resolve().then(async()=>{
       await recheckPrices(slip,generatedBatch.options.evQuery);      /* book prices first (C10), then the app's offer and entry */
@@ -570,10 +573,10 @@ export function paint(el, ctx) {
     load();
   }
   if (!S.doc && !S.loading) fetchDoc(); else render();
-  if (C.autoOn && (!A.doc || Date.now() - Date.parse(A.doc.as_of) > AUTO_MS)) fetchAuto();
-  if (S.doc && !S.loading && Date.now() - Date.parse(S.doc.as_of) > AUTO_MS) fetchDoc();
+  if (C.autoOn && (!A.doc || nowMs() - Date.parse(A.doc.as_of) > AUTO_MS)) fetchAuto();
+  if (S.doc && !S.loading && nowMs() - Date.parse(S.doc.as_of) > AUTO_MS) fetchDoc();
   if (!autoTimer) {
     autoTimer = setInterval(tick, AUTO_MS);
-    document.addEventListener('visibilitychange', () => { if (onScreen() && S.doc && Date.now() - Date.parse(S.doc.as_of) > AUTO_MS) tick(); });
+    document.addEventListener('visibilitychange', () => { if (onScreen() && S.doc && nowMs() - Date.parse(S.doc.as_of) > AUTO_MS) tick(); });
   }
 }

@@ -128,6 +128,19 @@ def test_books_us_members_cannot_use_are_never_a_member_row_or_a_pair_leg(monkey
     assert "unibet_au" not in txt
 
 
+def test_age_window_counts_only_books_members_can_use(monkeypatch):
+    """Review 2026-11-30 (AB-EV-2): the member age window counted pairings with Unibet AU, a book that is never a pair leg.
+    FanDuel and Unibet AU both 20 s old, BetRivers 600 s old: the only pairing members can use is 600 s old, so the window
+    must say 0 met and a freshest pairing of about 600 s (before the fix: met 1, freshest 21 s)."""
+    s, now = _sheet(monkeypatch, [("p1", 20.5, [("fanduel", 2.25, 1.65, 20), ("unibet_au", 1.75, 1.90, 20), ("betrivers", 1.75, 1.90, 600)])])
+    assert s["arbitrage"] == []
+    w = s["arb_window"]
+    assert w["lines"] == 1 and w["met"] == 0
+    assert w["freshest_s"] == pytest.approx(600, abs=2) and w["median_s"] == pytest.approx(600, abs=2)
+    m = wm.for_member(json.dumps({"as_of": iso(now), "method": {}, "sports": {"nba": s}}).encode(), {"nba": True})["sports"]["nba"]
+    assert m["arb_window"]["met"] == 0 and "unibet_au" not in json.dumps(m["closest_pairs"])
+
+
 # --------------------------------------------------------------------------------------------- C5 / C6 why nothing qualifies
 
 def test_member_doc_says_when_no_pair_can_meet_the_age_rule(monkeypatch):
@@ -375,16 +388,21 @@ def test_700_market_tools_reads_parse_once_per_build(monkeypatch):
     assert len(calls) == 3
 
 
-def test_700_members_read_market_tools_over_http_with_one_cut(env, monkeypatch):
+@pytest.fixture
+def big_queue(monkeypatch):
+    """The server's listen backlog must be raised before `env` builds the server (the backlog is fixed when it binds)."""
+    from http.server import ThreadingHTTPServer
+    monkeypatch.setattr(ThreadingHTTPServer, "request_queue_size", 2048)
+
+
+def test_700_members_read_market_tools_over_http_with_one_cut(big_queue, env, monkeypatch):
     """700 signed-in members open #/arb at once (real HTTP server, gzip like a browser) on one shared build of about the live size
     (fixture rows): every answer is 200, the member cut is made once for their sport set, the body goes out gzipped, and the
     ETag lets a re-read come back 304."""
     import http.client
     from concurrent.futures import ThreadPoolExecutor
-    from http.server import ThreadingHTTPServer
     import whop_auth
     from tests.test_hub_shell_browser import market_doc
-    monkeypatch.setattr(ThreadingHTTPServer, "request_queue_size", 2048)
     monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
     monkeypatch.setattr("workspace_sports.on", lambda h, q, owner: True)      # members who see NBA / NFL too
     doc = market_doc()
@@ -412,7 +430,7 @@ def test_700_members_read_market_tools_over_http_with_one_cut(env, monkeypatch):
                 r = c.getresponse()
                 data = r.read()
                 return r.status, len(data), r.getheader("Content-Encoding"), r.getheader("ETag")
-            except ConnectionRefusedError:
+            except (ConnectionRefusedError, ConnectionResetError):
                 time.sleep(0.2 * (k + 1))
             finally:
                 c.close()

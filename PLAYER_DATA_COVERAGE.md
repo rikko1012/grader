@@ -1,6 +1,6 @@
 # Player data coverage (six sports)
 
-Written 2026-11-30 for the ad-readiness upgrade (owner brief, section 3). Branch `claude/ar-cards`, base `origin/main` 6a01845d.
+Written 2026-11-30 for the ad-readiness upgrade (owner brief, section 3). Release 2 (`claude/ar-r2`, built on 0ea6178a).
 Each row follows the chain **source -> normalization -> stored history -> forecast -> board -> card -> tracking -> settlement** and
 gives a `file:line` anchor on this branch for what it states.
 
@@ -30,10 +30,10 @@ display only, plus one member-JSON trim (soccer / tennis `forecast`, below).
 
 | Rule | Where it holds | Evidence |
 |---|---|---|
-| Completed comparable results only, newest first, at most 20 on the card | every producer | `workspace_api.py:1154` (CS2 HLTV list `[:20]`), `workspace_lol.py:618` (`values[:20]`), `workspace_sports.py:1163` (`series[:20]`), `sports/expansion_research.py:392` (tennis deep cut; soccer `_history` limit 20, `sports/expansion_history.py:1453`) |
+| Completed comparable results only, newest first, at most 20 on the card | every producer | `workspace_api.py:1154` (CS2 HLTV list `[:20]`), `workspace_lol.py:619` (`values[:20]`), `workspace_sports.py:1163` (`series[:20]`), `sports/expansion_research.py:392` (tennis deep cut; soccer `_history` limit 20, `sports/expansion_history.py:1453`) |
 | A DNP is left out, never a 0 | NBA/NFL, soccer | `workspace_sports.py:1074-1081` (`played` only), `sports/board_view.py:215-219`, `sports/expansion_history.py:1468-1471` (final + played + sources agree) |
 | An incomplete series, remake or forfeit is left out | LoL | `workspace_lol.py:110-136` |
-| A void settles as void, never as a 0 | LoL, NBA/NFL, soccer/tennis | `workspace_lol.py:472`, `workspace_expansion.py:491-498` |
+| A void settles as void, never as a 0 | LoL, NBA/NFL, soccer/tennis | `workspace_lol.py:473-474`, `workspace_expansion.py:491-498` |
 | Retired, walkover, abandoned and defaulted matches never enter the store | tennis | `sports/expansion_tennis.py:60` |
 | A push is its own state | every card view on this branch | see the table above; classic board `web/upgrade.js:1225-1230` (unchanged) |
 | A missing value is never a 0 | card lists | `web/v3/player.js` `series()` keeps numeric values only; `card_sample.matching` the same |
@@ -43,7 +43,7 @@ display only, plus one member-JSON trim (soccer / tennis `forecast`, below).
 Known gaps kept by the brief's defaults (owner calls):
 - **CS2.** A partial map, and a "0 headshots with 12+ kills" row, count as real values in the card list and the matching count
   (`workspace_api.py:1003-1010`; Maps 1-3 via `records._hltv_rows`). The two-map block applies both rules
-  (`two_map_history.py:74-76`). Default: no change to CS2 history numbers.
+  (`two_map_history.py:96-101`, `verified_hs`). Default: no change to CS2 history numbers.
 - **NBA/NFL.** The card list cuts the newest 30 entries (`RESEARCH_MAX_GAMES`, `workspace_sports.py:81`) before it drops DNPs,
   while the board window takes the newest 20 played games (`sports/board_view.py:215-226`). A player with many DNPs can show a
   shorter card list than the board's L20 n. Default: windows unchanged. The summary now prints the matching count
@@ -61,7 +61,7 @@ Model names below are the live names the card contract lists (`card_grade_inputs
 |---|---|---|---|---|---|---|---|---|
 | Kills | Maps 1-2, Map 1 | HLTV `hltv.recent_series` -> 12-month cached year | perf-cm2 (frozen) | L10 from the grader; L5/L20 hits pass | v3: HLTV list, 20 or fewer | picklog -> `hltv.settle_totals` (frozen; waits on partial maps) | SP | `workspace_api.py:980-1031`, `:1154`; `hltv.py:1539`; `card_grade_inputs.py:478-497` (code) |
 | Kills | Maps 1-3 | `records._hltv_rows` | perf-cm2 | same | same | same | SP | `workspace_api.py:995-998` (code) |
-| Headshots | Maps 1-2 / Map 1 / Maps 1-3 | same as kills | hs-cm2 / awp-hs-1 | same | same | same | SP; missing-HS-row rule absent (gaps) | `workspace_api.py:1003-1010`; `two_map_history.py:74-76` (code) |
+| Headshots | Maps 1-2 / Map 1 / Maps 1-3 | same as kills | hs-cm2 / awp-hs-1 | same | same | same | SP; missing-HS-row rule absent (gaps) | `workspace_api.py:1003-1010`; `two_map_history.py:96-101` (`verified_hs`) |
 | Model sample (maps, last, window_days) | all | cm2 inputs | `grade_inputs.sample` | none | summary row when the block belongs to the record (was not on v3) | none | SP | `card_grade_inputs.py:570-586`; live: 246 maps vs 20 series shown (`prod_cs2_line.json`) |
 | Role | none | record `player.role` | none | row | under the name ("Role, Team") | none | SP | `web/v3/player.js` `paint`; live: `Support` |
 | Two-selected-map BO3 history | Maps 1-2 | HLTV `two_map_history` | none | none | `.v3p-tmh` (round 5 owns it) | none | SP | `two_map_history.py` (code) |
