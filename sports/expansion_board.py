@@ -1066,7 +1066,7 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
     # the level cannot keep on is not flashed on for one 300 s window and off again. The level (requests per 90 s), the per-run
     # cap, spacing, back-off / cool-off (tab 82 only), the 170 s floor (due()) and MAX_AGE are unchanged.
     # SCOUT_SOCCER_PP_KEEPALIVE=0: the order above and the credit cap, exactly as before.
-    ka_on, cap_k, kept = pp_keepalive_on(), keep_capacity(level, every, run_gap), []
+    ka_on, cap_k, kept, order = pp_keepalive_on(), keep_capacity(level, every, run_gap), [], []
     if ka_on:
         now_dt = parse_utc(now)
 
@@ -1107,7 +1107,13 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
             return (1 if broken else 0, 0 if first else 1, prio_ids.index(lid) if first else 0,
                     0 if life(lid) is not None else 1, start, order_ix.get(lid, 99))
         kept = [82] + sorted((lid for lid in use if known(lid)), key=rank)[:max(0, cap_k - 1)]
-        ready = [lid for lid in kept if (due(82, soon=False) or soon82 if lid == 82 else due(lid))]
+        # a priority tab kicking off soon (EPL) that the kept set holds at 45 s runs is read as a kept source even when the
+        # measured spacing shrinks the kept set (fix-1130 review: live gaps of 97-110 s put capacity at 1, `kept` = [82],
+        # and four never-read leagues' discovery reads went ahead of EPL while its rows ran out - 698 s off on the replayed
+        # live gaps). At the nominal spacing nothing changes; other leagues the level cannot keep on are never flashed on.
+        nominal = [82] + sorted((lid for lid in use if known(lid)), key=rank)[:max(0, keep_capacity(level, every) - 1)]
+        order = kept + [lid for lid in nominal if lid not in kept and lid in prio_ids and soon(lid) and not failing(lid)]
+        ready = [lid for lid in order if (due(82, soon=False) or soon82 if lid == 82 else due(lid))]
         def urgency(lid):
             """Kept-source read order (fix-1130 review: an off source went first even ahead of tab 82 10 s from its 300 s
             after a late run): first the rows that would leave the board before the next run (one run gap + KEEP_SLACK_S),
@@ -1115,23 +1121,16 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
             the other kept sources already off the board, in kept order; then the rest, soonest to leave first."""
             left = life(lid)
             if left is None:
-                return (0, -1.0, kept.index(lid)) if lid == 82 or (lid in prio_ids and soon(lid)) else (1, 0.0, kept.index(lid))
-            return (0 if left - run_gap - KEEP_SLACK_S <= 0 else 2, left, kept.index(lid))
+                return (0, -1.0, order.index(lid)) if lid == 82 or (lid in prio_ids and soon(lid)) else (1, 0.0, order.index(lid))
+            return (0 if left - run_gap - KEEP_SLACK_S <= 0 else 2, left, order.index(lid))
         ready.sort(key=urgency)
         # spare slots: a tab whose lines are not known (never read, no standard line at its last read) or whose latest read
         # failed (so a failure never stands for good); then (fix-1130 review: one late run shrank the capacity, EPL left
         # `kept` and its rows ran out while the credit went unspent) a known league whose rows are still on the board, the
-        # soonest to leave first; a known league off the board waits for a kept slot (not flashed on), but see `nominal`
-        spare = [lid for lid in picks if lid not in kept and (not known(lid) or failing(lid))]
-        still_on = sorted((lid for lid in picks if lid not in kept and lid not in spare and life(lid) is not None),
+        # soonest to leave first; a known league off the board waits for a kept slot (not flashed on)
+        spare = [lid for lid in picks if lid not in order and (not known(lid) or failing(lid))]
+        still_on = sorted((lid for lid in picks if lid not in order and lid not in spare and life(lid) is not None),
                           key=lambda lid: (life(lid), order_ix.get(lid, 99)))
-        # and last, a priority tab kicking off soon (EPL) that the kept set holds at 45 s runs but not at the measured spacing,
-        # even when it is off the board (late runs can take it off while the measured spacing shrinks the kept set - at level 1
-        # to tab 82 alone): it is read again with credit nothing else wants, instead of waiting for the spacing to recover. At
-        # the nominal spacing nothing changes, and other leagues the level cannot keep on are never flashed on.
-        nominal = [82] + sorted((lid for lid in use if known(lid)), key=rank)[:max(0, keep_capacity(level, every) - 1)]
-        still_on += [lid for lid in nominal if lid not in kept and lid in prio_ids and soon(lid) and lid in picks
-                     and lid not in still_on and lid not in spare]
         # a free kept slot is filled: while the kept set is under capacity and the most urgent kept source can wait one more
         # run (its rows stay inside their 300 s), a league tab never read yet goes first, so it can join the kept set
         # (fix-1130 review: at level 2 the fifth slot stayed empty and two leagues were never read)
@@ -1140,6 +1139,12 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
         if new and len(kept) < cap_k and (not ready or (head_life is not None and head_life - run_gap - KEEP_SLACK_S > 0)):
             ready = new[:1] + ready
             spare = [lid for lid in spare if lid != new[0]]
+        # a request outside the kept sources never takes the credit a kept source needs: only while every kept source on the
+        # board can wait for the next request after this one (90 s / level, plus a run and KEEP_SLACK_S) - fix-1130 review: a
+        # discovery read 156 s after tab 82's read left no credit for it before a 97 s run, and its rows ran out
+        wait = LEVEL_UNIT_S / level + run_gap + KEEP_SLACK_S
+        if any(life(lid) is not None and life(lid) - wait <= 0 for lid in order):
+            spare, still_on = [], []
         picks = ready + spare + still_on
     backoff_left = -(_age_s(state.get("backoff_until"), now) or 0)
 
@@ -1296,7 +1301,7 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
                            "clean_since": aimd.get("clean_since"), "grow_in_s": grow_left,
                            "last_growth": aimd.get("last_growth"), "last_halving": aimd.get("last_halving"),
                            "halvings": aimd.get("halvings") or 0},
-              "keepalive": {"on": ka_on, "capacity": cap_k, "kept": kept, "run_gap_s": run_gap,
+              "keepalive": {"on": ka_on, "capacity": cap_k, "kept": kept, "priority_held": [l for l in order if l not in kept] if ka_on else [], "run_gap_s": run_gap,
                             "credit_carry": pp_credit_carry_on()},
               "priority": {"tabs": prio_ids, "streak": streak, "max_streak": max_streak,
                            "window_h": _env_num("SCOUT_SOCCER_PP_PRIORITY_H", PRIORITY_H),

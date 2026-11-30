@@ -209,3 +209,38 @@ def test_carry_state_never_banks_through_a_pause(env, monkeypatch):
     watch(env, [45])
     st = json.loads((env['dir'] / board.PP_STATE).read_text(encoding='utf-8'))
     assert float(st['aimd']['credit']) < 1.0          # the first run after a pause: one run's share, spent at once
+
+
+def _six_level_one(env, monkeypatch, steps, fail=None):
+    _level(monkeypatch, 1)
+    live_like(env)
+    if fail:
+        env['fail'] = {fail: 'empty'}
+    watch(env, [45] * 12)
+    runs, times = [], []
+    for s in steps:
+        run = watch(env, [s])
+        runs += run
+        n = len([c for c in run[0][0] if c != 'leagues'])
+        if n:                                        # the request time as the job stamps it (the clock moves inside a run)
+            at = json.loads((env['dir'] / board.PP_STATE).read_text(encoding='utf-8'))['aimd']['req_at']
+            times += [board.parse_utc(at).timestamp()] * n
+    off = {n: sum(s for s, (_, seen) in zip(steps, runs) if not seen[n]) for n in ('SOCCER', 'EPL')}
+    return off, times, status(env)['keepalive']
+
+
+@pytest.mark.parametrize('fail', [None, 6])
+@pytest.mark.parametrize('shape', ['live', 'late110', 'late150'])
+def test_production_shape_six_leagues_at_level_one(env, monkeypatch, fail, shape):
+    """The live shape: six leagues at level 1 (MLS failing every read in the second case). The replayed live gaps (110 and 97 s
+    among them) put the measured capacity at 1, so EPL is held as the nominal priority tab, never behind discovery reads
+    (before: EPL 698 s off, 2,109 s with a failing league)."""
+    steps = {'live': LIVE * 4, 'late110': PATTERN * 3 + [110] + PATTERN * 3, 'late150': PATTERN * 3 + [150] + PATTERN * 3}[shape]
+    off, times, ka = _six_level_one(env, monkeypatch, steps, fail)
+    assert off['SOCCER'] <= (60 if fail else 0), off
+    assert off['EPL'] <= (150 if shape == 'late150' else 0), off              # late150: the gap itself
+    assert 14 in ka['kept'] + ka['priority_held']
+    gaps = [b - a for a, b in zip(times, times[1:])]
+    assert min(gaps) >= board.CARRY_SPACING_S, min(gaps)
+    assert max(sum(1 for x in times if s <= x < s + board.LEVEL_UNIT_S) for s in times) <= 2
+    assert len(times) <= sum(steps) / board.LEVEL_UNIT_S + 1
