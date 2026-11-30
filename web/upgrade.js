@@ -405,6 +405,7 @@
       const q = new URLSearchParams({ platform, type: entryType, slips: String(count), picks: String(size), sports: opts.sports.join(","), mix, games,
         repeats: opts.noRepeatProps ? "none" : "allow", lines: opts.lines || "no_goblins", research: opts.research ? "1" : "0", side: opts.side || "any", awp_hs: opts.awpHs === "allow" ? "allow" : "out" });
       if (exclude.size) q.set("exclude", [...exclude].slice(0, 60).join(","));
+      if (Array.isArray(opts.stats) && opts.stats.length) q.set("stats", opts.stats.slice(0, 60).join(","));   /* member market filter */
       let doc;
       try { if (opts.source === 'ev') {
         for (const [k,v] of new URLSearchParams(opts.evQuery || '')) q.set(k,v);
@@ -456,7 +457,7 @@
     return { version: 1, generator: last ? last.version : null, created_at: new Date().toISOString(), built_at: (last && typeof last.built_at === "string") ? last.built_at : null,
       snapshots: P && isObj(P.snapshots) ? P.snapshots : null, options: opts, slips: picked, note: short,
       pool: P ? { legs: P.legs, matches: P.matches, markets: P.markets || [], ...(isObj(P.excluded) ? { excluded: P.excluded } : {}), ...(Array.isArray(P.unavailable) ? { unavailable: P.unavailable } : {}),
-        ...(Array.isArray(P.stages) ? { stages: P.stages } : {}) } : null };
+        ...(Array.isArray(P.stages) ? { stages: P.stages } : {}), ...(isObj(P.eligible) ? { eligible: P.eligible } : {}) } : null };
   }
   /* R1 2026-11-30: THE answer shape of checkGenerated / openGenerated / useGenerated (web/upgrade-ev.js and the hub read it). Each returns
      it when the slip passes; on a refusal, or when the check itself fails, each THROWS an Error whose .check is this object (a failed

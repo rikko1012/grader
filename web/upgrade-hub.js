@@ -71,8 +71,9 @@ export function mount(C) {
   const ENTRY_DEFAULT={prizepicks:'power',underdog:'standard'};
   const cleanEntry=v=>{const o={...ENTRY_DEFAULT};if(v&&typeof v==='object')for(const p of Object.keys(o)){if(C.PLATFORMS[p]?.types.some(t=>t[0]===v[p]))o[p]=v[p];}return o;};
   H.genEntry={...ENTRY_DEFAULT};
+  /* 2026-11-30 (brief 4): Flex pays more often, Power / Standard pays more when it pays; how often an entry pays is not its expected return */
   const entryHelp=p=>{const all=p==='prizepicks'?'Power':'Standard',app=p==='prizepicks'?'PrizePicks':'Underdog';
-    return `<b>Flex</b> can pay on partial hits. <b>${all}</b> requires every leg to hit. Check the payout for your exact entry in ${app}.`;};
+    return `<b>${all}</b> pays only when every pick hits, at the higher multiple. <b>Flex</b> also pays on some partial hits at lower multiples, so it pays more often; paying more often is not a higher expected return. Check the payout for your exact entry in ${app}.`;};
   H.mt={league:'all',book:'all',side:'all',q:'',minEv:'0',fresh:'all',sort:'ev',dense:false,stake:100,tab:null,moreOpen:false};
   try{H.mt.dense=localStorage.getItem('scout-market-density')==='compact';}catch(e){}
   /* QOL 2026-11-07: Price check's Book / Side / Minimum / Checked within / Sort are kept on this device across reloads (Sport still
@@ -1694,8 +1695,12 @@ export function mount(C) {
       const options={platform:$('hub-generation-book').value,count:Number($('hub-generation-slips').value),size:Number($('hub-generation-count').value),entryType:$('hub-generation-type').value,
         mix:$('hub-generation-mix').value,games:$('hub-generation-games').value,noRepeatProps:$('hub-generation-repeats').value==='none',lines:$('hub-generation-lines').value,
         research:sports.some(s=>s==='nba'||s==='nfl'),side:$('hub-generation-side').value,awpHs:cleanAwpHs($('hub-generation-awphs')?.value),sports};
+      const stats=chosenStats(sports);
+      if(stats&&!stats.length)throw new Error('Choose at least one market under More filters.');
+      if(stats)options.stats=stats;
+      $('hub-generation-why').innerHTML='';
       const batch=await C.generateBatch(pool,options,text=>{status.textContent=text;});
-      if(!batch.slips.length)throw new Error(batch.note||'No combinations passed recheck. Widen your settings.');
+      if(!batch.slips.length){$('hub-generation-why').innerHTML=eligibilityHtml(batch,options,true);throw new Error(batch.note||'No combinations passed recheck. Widen your settings.');}
       H.batch=batch;H.batchSaved=false;H.batchCheck={};H.batchMsg={};H.genFailed=false;paintBatch();
       await saveBatch();
       status.textContent=`${batch.slips.length} of ${options.count} slips generated and rechecked. ${batch.note||'Review them below; your slip is unchanged.'}`;
@@ -1733,6 +1738,71 @@ export function mount(C) {
     if(!b.built_at)return 'Saved before batches recorded the server build time. Each slip is rechecked before it opens.';
     return 'Generated more than 10 minutes ago. Each slip is rechecked before it opens.';
   }
+
+  /* 2026-11-30 (QoL 2): why the batch has the legs it has. pool.stages counts the member's platform's legs stage by stage on the
+     server (counts the pool build already made); a stage that removed nothing is not listed. When fewer slips came back than asked,
+     the first line says exactly what is short and how many more legs, props or matches the asked batch needs. */
+  const STAGE_WORDS={
+    readable:{invalid:'could not be read from the feed'},
+    eligible:{held:'grade held',contained:'letter held',feed:'book feed delayed',started:'starting within 2 minutes',side:'Grader’s side not offered by the book',
+      settle:'cannot be settled',chance:'no chance published',degenerate:'projection too far from the line',team:'no team on the feed',grade:'letter below the slip letters (Lean or none)',
+      stake:'no stake on the CS2 grade',research:'sport not ticked',invalid:'could not be read',platform:'not a pick’em book',sport:'sport not supported'},
+    trackable:{no_forecast:'no saved forecast to track',settle:'cannot be settled'},
+    fresh:{feed:'source not refreshed in the last 2 minutes',stale:'source not refreshed within its time limit'},
+    filters:{started:'starting within 2 minutes',research:'sport not ticked',side:'outside your Over / Under choice',market:'outside your markets',
+      excluded:'left out after a failed recheck',awp_hs:'AWPer headshot lines left out'},
+    ev:{not_positive:'no positive expected value'},
+    line_rule:{line_rule:'goblin or demon lines left out by your line rule'}};
+  function shortLine(b,o){
+    const e=b.pool?.eligible, got=(b.slips||[]).length, want=o.count||0, size=o.size||0;
+    if(!e||!e.need||got>=want)return '';
+    const lab=esc(C.PLATFORMS[o.platform]?.label||'this platform');
+    if(!o.games||o.games!=='stacks'){if(e.matches<e.need.matches){const m=e.need.matches-e.matches;
+      return `A ${size}-pick slip needs ${size} different matches; the eligible legs on ${lab} come from ${e.matches}. ${m} more ${m===1?'match':'matches'} with an eligible leg ${m===1?'is':'are'} needed.`;}}
+    if(o.noRepeatProps&&e.props<e.need.legs){const m=e.need.legs-e.props;
+      return `${want} slips of ${size} picks without repeated props need ${e.need.legs} different props; ${e.props} ${e.props===1?'is':'are'} eligible on ${lab}. ${m} more ${m===1?'prop is':'props are'} needed for the full batch.`;}
+    if(e.legs<size){const m=size-e.legs;return `A ${size}-pick slip needs ${size} eligible legs; ${e.legs} ${e.legs===1?'is':'are'} eligible on ${lab}. ${m} more ${m===1?'leg is':'legs are'} needed.`;}
+    return '';
+  }
+  function eligibilityHtml(b,o,short){
+    const st=b.pool?.stages;if(!Array.isArray(st)||!st.length)return '';
+    const rows=st.filter(x=>x.key==='source'||Object.keys(x.dropped||{}).length).map(x=>{
+      const why=Object.entries(x.dropped||{}).filter(([,n])=>n>0).map(([k,n])=>`${esc(n)} ${esc((STAGE_WORDS[x.key]||{})[k]||k.replace(/_/g,' '))}`).join(' · ');
+      return `<li><span>${esc(x.label)}</span><b class="sc-num">${esc(x.kept)}</b>${why?`<small>Left out: ${why}</small>`:''}</li>`;}).join('');
+    const e=b.pool?.eligible, line=short?shortLine(b,o):'';
+    const head=e?`${esc(e.legs)} eligible ${e.legs===1?'leg':'legs'} · ${esc(e.props)} ${e.props===1?'prop':'props'} · ${esc(e.matches)} ${e.matches===1?'match':'matches'}`:'Eligible legs';
+    return `<details class="h-elig"${short?' open':''}><summary>${head}</summary>${line?`<p class="h-elig-short">${line}</p>`:''}<ol class="h-elig-stages">${rows}</ol><p class="h-elig-note">Counts are for ${esc(C.PLATFORMS[o.platform]?.label||'')} across the ticked sports. Widening a filter adds legs; no leg is added just to fill a slip.</p></details>`;
+  }
+  /* repeated-player exposure and the spread of the all-hit chances at generation: similar quality is a goal, not a promise */
+  function exposureHtml(b){
+    const slips=b.slips||[];if(slips.length<2)return '';
+    const use=new Map();slips.forEach(s=>s.legs.forEach(l=>{const k=l.sport+'|'+l.player_key;const u=use.get(k)||{n:0,name:l.player};u.n++;use.set(k,u);}));
+    const rep=[...use.values()].filter(u=>u.n>1).sort((a,b)=>b.n-a.n||String(a.name).localeCompare(String(b.name)));
+    const hits=slips.map(s=>s.all_hit).filter(num);
+    const range=hits.length>1?`All-hit chance at generation runs ${pct(Math.min(...hits))} to ${pct(Math.max(...hits))} across ${hits.length} slips.`:'';
+    const who=rep.length?`${rep.length} ${rep.length===1?'player appears':'players appear'} in more than one slip: ${rep.slice(0,6).map(u=>`${esc(u.name)} (${u.n} slips)`).join(', ')}${rep.length>6?` and ${rep.length-6} more`:''}. Slips that share a player win or lose together on that pick.`
+      :'No player appears in more than one slip.';
+    return `<p class="h-batch-exposure">${who}${range?' '+esc(range):''}</p>`;
+  }
+  /* member market filter (2026-11-30): the markets of the ticked sports on the boards this page has loaded; all ticked by default */
+  H.genMarketsOff=new Set();
+  function marketList(sports){
+    const seen=new Map();
+    for(const sp of sports){const b=R.boards[sp];if(!b||!b.recs)continue;
+      for(const r of b.recs.values()){if(!C.PLATFORMS[r.offer?.platform])continue;const k=`${sp}:${r.market.stat}`;if(!seen.has(k))seen.set(k,{k,sp,label:r.market.stat_label||r.market.stat});}}
+    return [...seen.values()].sort((a,b)=>a.sp.localeCompare(b.sp)||String(a.label).localeCompare(String(b.label)));
+  }
+  function chosenStats(sports){
+    if(!H.genMarketsOff.size)return null;
+    const all=marketList(sports);if(!all.length)return null;
+    return all.filter(m=>!H.genMarketsOff.has(m.k)).map(m=>m.k);
+  }
+  function paintGenMarkets(){
+    const box=$('hub-generation-markets-list');if(!box)return;
+    const sports=[...document.querySelectorAll('#hub-generation-sports input:checked')].map(el=>el.value), list=marketList(sports);
+    box.innerHTML=list.length?list.map(m=>`<label><input type="checkbox" value="${esc(m.k)}"${H.genMarketsOff.has(m.k)?'':' checked'}><span>${sports.length>1?esc(SPORTS[m.sp])+' · ':''}${esc(m.label)}</span></label>`).join('')
+      :'<p class="h-muted">Markets appear once the ticked sports’ boards are loaded.</p>';
+  }
   function paintBatch() {
     const box=$('hub-generated');if(!box)return;
     clearTimeout(H.batchTimer);
@@ -1752,6 +1822,7 @@ export function mount(C) {
     const fresh='<button class="h-fresh" data-hub="fresh-batch">Generate a fresh batch</button>';
     box.innerHTML=`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate slips</h2><p><span class="h-batch-state" data-state="${st.state}">${BATCH_STATE[st.state]}</span> · generated ${genAt} · ${H.batchSaved?'Saved to your account':'Not yet saved across devices'}${b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header>`
       +`<div class="h-batch-status" data-state="${st.state}" role="status"><p>${H.genFailed?'<b>The latest Generate did not finish.</b> These are your earlier slips. ':''}${esc(batchWhy(st,b))}${old?` Chances, payouts and expected returns below are the values at generation (${genAt}), not current values.`:''}${b.unreadable?` ${b.unreadable} earlier ${b.unreadable===1?'slip':'slips'} could not be read.`:''}</p>${old?fresh:''}</div>`
+      +exposureHtml(b)+eligibilityHtml(b,b.options||{},slips.length<(b.options?.count||0))
       +`<p class="h-batch-note">${b.options?.source==='ev'?'Built from positive-EV book-priced legs using the selected entry rules. The chance beside each leg remains Grader’s published chance, not the book estimate. Every slip is rechecked when opened.':'Ranked by what each chance band has won on settled results. The chance beside a leg is the model’s published chance; all-hit chance multiplies the ranked leg chances across different matches, and a push counts as not winning. Repeated players across slips share risk. Every slip is rechecked when opened.'}</p>${b.pool?.markets?.length?`<details class="h-batch-note"><summary>Available markets used for ranking</summary><p>${b.pool.markets.map(m=>`${esc(SPORTS[m.sport]||m.sport)} · ${esc(m.label)}: ${esc(m.legs)} eligible props`).join(" · ")}</p><p>The highest-ranked eligible combination is selected under your entry rules. A market is not added just to balance the mix.</p></details>`:""}<div class="h-batch-grid">${slips.map((s,i)=>{
       const ss=st.slips[i]||{state:st.state}, closed=ss.state==='historical'||ss.state==='partly_started', recheck=!closed&&ss.state!=='current';
       const metrics=[num(s.all_hit)?`<span>All-hit chance${atGen} <b>${pct(s.all_hit)}</b></span>`:(s.same_match?'<span>Legs share a match <b>No all-hit chance</b></span>':''),
@@ -1815,8 +1886,8 @@ export function mount(C) {
       ${allowed().includes('cs2')?`<label class="h-goblin-rule h-awp-rule" id="hub-generation-awphs-wrap">AWPer headshots<select id="hub-generation-awphs" aria-describedby="hub-generation-awphs-help"><option value="out"${H.awpHs==='out'?' selected':''}>Leave out</option><option value="allow"${H.awpHs==='allow'?' selected':''}>Allow</option></select><small id="hub-generation-awphs-help">CS2 headshot lines for AWPers. Grader leaves them out of your slips and suggested swaps unless you allow them.</small></label>`:''}
       <label>Game selection<select id="hub-generation-games"><option value="spread">One per match</option><option value="stacks">Same match (Underdog)</option></select></label>
       <label>Prop reuse<select id="hub-generation-repeats"><option value="allow">Allow across slips</option><option value="none">No repeat props</option></select></label>
-      <details class="h-generation-more"><summary>More filters <span id="hub-generation-filter-count"></span></summary><div><label>Pick side<select id="hub-generation-side"><option value="any">Either side</option><option value="over">Overs only</option><option value="under">Unders only</option></select><small>Uses Grader’s recommended side. Picks are never flipped to fill a slip.</small></label></div></details>
-      <div class="h-generation-submit"><p id="hub-generation-summary" role="status" aria-live="polite"></p><button id="hub-generate" data-hub="generate">Generate slips</button><small>Current lines are rechecked before results appear.</small></div></div><p id="hub-generation-status" role="status" aria-live="polite"></p><details><summary>How lineups are built</summary><p>Only open lines enter: the platform feed is current, the match has not started, Grader’s side is offered and the line is not held. CS2 legs carry a live grade of B or better with a stake; LoL legs carry the model’s letter; NBA and NFL legs carry Grader’s letter (A to C) and rank by Grader’s chance until their bands have settled results. Each leg ranks by what its chance band (sport, stat, side and chance) has won on settled results, so a band that has not held up ranks lower. A slip takes the combination with the best all-hit chance: one leg per player, one leg per match unless you choose same-match legs on Underdog, and the platform’s entry rules. All-hit chance multiplies the leg chances across different matches; a push counts as not winning. Goblins (PrizePicks lines set below the standard line, which pay less) stay out of every slip and every suggested swap unless you allow them under Goblins: at most one per slip, or any number; No goblins or demons keeps standard lines only. A goblin you add yourself is never removed. AWPer headshots (CS2 headshot lines for players Grader lists as AWPers) stay out of every CS2 slip and suggested swap unless you allow them; one you add yourself stays on your slip. No repeat props uses each player’s stat and period once across the batch, every line and side included; with repeats allowed, a leg already used ranks lower, and the same slip is never built twice. Every slip is rechecked against the current offer before it appears.</p></details></section>`;
+      <details class="h-generation-more"><summary>More filters <span id="hub-generation-filter-count"></span></summary><div><label>Pick side<select id="hub-generation-side"><option value="any">Either side</option><option value="over">Overs only</option><option value="under">Unders only</option></select><small>Uses Grader’s recommended side. Picks are never flipped to fill a slip.</small></label><fieldset id="hub-generation-markets" class="h-gen-markets"><legend>Markets</legend><p id="hub-generation-markets-note">Every market of the ticked sports. Untick a market to leave it out.</p><div id="hub-generation-markets-list"></div></fieldset></div></details>
+      <div class="h-generation-submit"><p id="hub-generation-summary" role="status" aria-live="polite"></p><button id="hub-generate" data-hub="generate">Generate slips</button><small>Current lines are rechecked before results appear.</small></div></div><p id="hub-generation-status" role="status" aria-live="polite"></p><div id="hub-generation-why"></div><details><summary>How lineups are built</summary><p>Only open lines enter: the platform feed is current, the match has not started, Grader’s side is offered and the line is not held. CS2 legs carry a live grade of B or better with a stake; LoL legs carry the model’s letter; NBA and NFL legs carry Grader’s letter (A to C) and rank by Grader’s chance until their bands have settled results. Each leg ranks by what its chance band (sport, stat, side and chance) has won on settled results, so a band that has not held up ranks lower. A slip takes the combination with the best all-hit chance: one leg per player, one leg per match unless you choose same-match legs on Underdog, and the platform’s entry rules. All-hit chance multiplies the leg chances across different matches; a push counts as not winning. Goblins (PrizePicks lines set below the standard line, which pay less) stay out of every slip and every suggested swap unless you allow them under Goblins: at most one per slip, or any number; No goblins or demons keeps standard lines only. A goblin you add yourself is never removed. AWPer headshots (CS2 headshot lines for players Grader lists as AWPers) stay out of every CS2 slip and suggested swap unless you allow them; one you add yourself stays on your slip. No repeat props uses each player’s stat and period once across the batch, every line and side included; with repeats allowed, a leg already used ranks lower, and the same slip is never built twice. Every slip is rechecked against the current offer before it appears.</p></details></section>`;
   }
   /* 30 days of the record; a run of days with no decided pick folds into one quiet tile instead of a wall of dashes */
   function calendarHTML(doc){
@@ -2619,9 +2690,18 @@ export function mount(C) {
     const sports=[...$('hub-generation-sports').querySelectorAll('input:checked')].map(x=>SPORTS[x.value]);
     const book=$('hub-generation-book').selectedOptions[0].textContent;
     const side=$('hub-generation-side').value,sideText=side==='any'?'':side==='over'?'Overs only':'Unders only';
-    $('hub-generation-filter-count').textContent=sideText?'1 active':'';
-    $('hub-generation-summary').textContent=sports.length?`${n} ${n==1?'slip':'slips'} × ${size} ${size==1?'pick':'picks'} · ${book} · ${sports.join(' + ')}${sideText?' · '+sideText:''}`:'Select at least one sport to build your batch.';
+    const ticked=[...$('hub-generation-sports').querySelectorAll('input:checked')].map(x=>x.value), off=marketList(ticked).filter(m=>H.genMarketsOff.has(m.k)).length;
+    const active=(sideText?1:0)+(off?1:0);
+    $('hub-generation-filter-count').textContent=active?`${active} active`:'';
+    $('hub-generation-summary').textContent=sports.length?`${n} ${n==1?'slip':'slips'} × ${size} ${size==1?'pick':'picks'} · ${book} · ${sports.join(' + ')}${sideText?' · '+sideText:''}${off?` · ${off} ${off===1?'market':'markets'} left out`:''}`:'Select at least one sport to build your batch.';
   }
+  $('hub-generation-markets-list')?.addEventListener('change',e=>{const x=e.target.closest('input[type=checkbox]');if(!x)return;
+    if(x.checked)H.genMarketsOff.delete(x.value);else H.genMarketsOff.add(x.value);generationSummary();});
+  /* the list follows the ticked sports and is read when More filters opens (the boards load through the page's shared cache) */
+  $('hub-generation-markets')?.closest('details')?.addEventListener('toggle',async e=>{if(!e.target.open)return;
+    const sports=[...document.querySelectorAll('#hub-generation-sports input:checked')].map(el=>el.value);paintGenMarkets();
+    await Promise.allSettled(sports.map(s=>C.loadBoard(s)));paintGenMarkets();});
+  $('hub-generation-sports').addEventListener('change',()=>paintGenMarkets());
   $('hub-studio-section').addEventListener('change',generationSummary);
   generationSummary();
   $('hub-save-name').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('hub-save-confirm').click();}});

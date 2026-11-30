@@ -209,6 +209,8 @@
     panels.forEach(function (pn) { build.appendChild(pn); });
     var status = document.getElementById('hub-generation-status');
     if (status) rail.appendChild(status);
+    var whyBox = document.getElementById('hub-generation-why');          /* 2026-11-30: a shortage explanation sits under the result line */
+    if (whyBox) rail.appendChild(whyBox);
     /* polish2: on the phone the generate result is the bar's own subtitle (one line), not a second panel stacked over the form; the
        hub's status node stays the live region for screen readers */
     var subLine = function () {
