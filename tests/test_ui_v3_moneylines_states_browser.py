@@ -110,13 +110,17 @@ def busy(p):
 
 
 # ------------------------------------------------------------------ B: deadline, independence, Refresh
-def test_hung_feed_never_blocks_other_sports_and_refresh_restarts_it(browser, env, monkeypatch):
-    c, p, f = open_page(browser, env, monkeypatch, DESK, mode={"nfl": "hang"}, clock=True)
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_hung_feed_never_blocks_other_sports_and_refresh_restarts_it(browser, env, monkeypatch, size):
+    c, p, f = open_page(browser, env, monkeypatch, size, mode={"nfl": "hang"}, clock=True)
+    w = size["width"]
     try:
         p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-ml")                          # NBA did not wait for NFL
         p.wait_for_selector(".v3x-division[aria-label=CS2] .v3x-ml")
         assert "Loading prices" in section(p, "NFL").inner_text() and busy(p)
-        shot(p, "fixture-ml-hung-nfl-1280-loading")
+        p.locator("[data-v3x-sport=nfl]").click()
+        shot(p, f"fixture-ml-hung-nfl-{w}-dark-loading")
+        p.locator("[data-v3x-sport=all]").click()
         p.clock.run_for(2000)
         wait_hits(p, f, {"nfl": 1, "nba": 1, "cs2": 1})
         n_nfl, n_nba = f.hits["nfl"], f.hits["nba"]
@@ -135,17 +139,21 @@ def test_hung_feed_never_blocks_other_sports_and_refresh_restarts_it(browser, en
         assert section(p, "NBA").locator(".v3x-ml").count() >= 1
         p.wait_for_timeout(300)
         assert f.hits["nfl"] == n_nfl + 2                                                    # one retry, never more
-        shot(p, "fixture-ml-hung-nfl-1280-outage")
+        no_h_scroll(p)
+        p.locator("[data-v3x-sport=nfl]").click()
+        shot(p, f"fixture-ml-hung-nfl-{w}-dark-outage")
         assert not p.errors, p.errors
     finally:
         c.close()
 
 
-def test_failed_refresh_keeps_last_prices_with_their_age_until_each_limit(browser, env, monkeypatch):
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_failed_refresh_keeps_last_prices_with_their_age_until_each_limit(browser, env, monkeypatch, size):
     soccer, _ = expansion_doc("soccer")
     docs = payloads()
     docs["soccer"] = soccer
-    c, p, f = open_page(browser, env, monkeypatch, PHONE, "light", docs=docs, clock=True)
+    c, p, f = open_page(browser, env, monkeypatch, size, "light", docs=docs, clock=True)
+    w = size["width"]
     try:
         p.wait_for_selector(".v3x-division[aria-label=Soccer] .v3x-ml")
         p.wait_for_selector(".v3x-division[aria-label=NBA] .v3x-ml")
@@ -162,7 +170,7 @@ def test_failed_refresh_keeps_last_prices_with_their_age_until_each_limit(browse
         assert re.search(r"Soccer could not refresh . showing the prices read \d+ s ago", note), note
         assert "Read " in s.locator("tbody th small").first.inner_text()
         no_h_scroll(p)
-        shot(p, "fixture-ml-soccer-390-light-kept-after-failed-refresh")
+        shot(p, f"fixture-ml-soccer-{w}-light-kept-after-failed-refresh")
         p.locator("[data-v3x-sport=all]").click()
         assert section(p, "NBA").locator(".v3x-ml").count() >= 1 and section(p, "NBA").locator(".v3x-kept").count() == 1
         assert section(p, "CS2").locator(".v3x-kept").count() == 1
@@ -174,7 +182,9 @@ def test_failed_refresh_keeps_last_prices_with_their_age_until_each_limit(browse
         txt = s.inner_text()
         assert "have expired" in txt and "showing the prices" not in txt, txt
         assert section(p, "NBA").locator(".v3x-ml").count() >= 1                              # NBA odds last 30 min
-        shot(p, "fixture-ml-390-light-kept-soccer-expired")
+        p.locator("[data-v3x-sport=soccer]").click()
+        no_h_scroll(p)
+        shot(p, f"fixture-ml-soccer-{w}-light-kept-then-expired")
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -372,6 +382,16 @@ def test_background_refresh_keeps_search_sport_details_focus_and_place(browser, 
         assert p.evaluate("k => document.activeElement.tagName === 'SUMMARY' && document.activeElement.closest('[data-ml-game]').getAttribute('data-ml-game') === k", key)
         assert p.locator(".v3x-older input").is_checked()
         assert p.locator("[data-v3x-sport=all]").get_attribute("aria-pressed") == "true"
+        # the search survives the next re-read too
+        p.locator("#v3-ml-section input[type=search]").fill("Earlier Hosts")
+        p.wait_for_function("document.querySelectorAll('#v3-ml-section .v3x-ml').length === 1")
+        n = f.hits["nba"]
+        p.clock.fast_forward(61000)
+        p.clock.run_for(1000)
+        wait_hits(p, f, {"nba": n + 1})
+        p.clock.run_for(500)
+        assert p.locator("#v3-ml-section input[type=search]").input_value() == "Earlier Hosts"
+        assert p.locator("#v3-ml-section .v3x-ml").count() == 1 and "Earlier Hosts" in p.locator("#v3-ml-section .v3x-ml h3").inner_text()
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -401,6 +421,44 @@ def test_classic_tab_lists_the_same_soccer_and_tennis_games_and_prices(browser, 
             assert v3 and v3 == classic, (sport, v3[:2], classic[:2])
             assert name in q.locator("#boardout").inner_text()
         assert "Match winner" in q.locator("#boardout h3").first.inner_text()
+        assert not p.errors and not q.errors, (p.errors, q.errors)
+    finally:
+        c.close()
+
+
+def test_exchange_prices_leave_at_the_servers_limit_without_a_refresh_on_both_pages(browser, env, monkeypatch):
+    """An exchange source older than moneyline.STALE_AFTER (180 s, on the server's clock) is no longer a current price: the v3 view
+    and the classic tab drop its rows and its status entry with no new answer, and still list the same rows as each other."""
+    docs = payloads()
+    for k in ("polymarket", "kalshi"):
+        docs["cs2"]["sources"][k]["age_s"] = 160.0                                         # built 5 s ago: 165 s old on load
+    c, p, f = open_page(browser, env, monkeypatch, DESK, docs=docs, clock=True)
+    try:
+        q = c.new_page()
+        q.errors = []
+        q.on("pageerror", lambda e: q.errors.append(str(e)))
+        q.clock.install()
+        q.goto(env.url + "/?view=classic#moneylines")
+        p.locator("[data-v3x-sport=cs2]").click()
+        p.wait_for_selector("#v3-ml-section .v3x-ml")
+        q.locator("[data-mlsport=cs2]").click()
+        q.wait_for_selector(".mlrow")
+        rows_v3 = """[...document.querySelectorAll('#v3-ml-section .v3x-ml')].map(a => [a.querySelector('h3').textContent,
+            [...a.querySelectorAll('tbody tr')].map(r => [r.querySelector('th').firstChild.textContent, ...[...r.querySelectorAll('td')].map(t => t.textContent)])])"""
+        rows_classic = """[...document.querySelectorAll('.mlrow')].map(a => [a.querySelector('h4').textContent,
+            [...a.querySelectorAll('.ml-compare tbody tr')].map(r => [r.querySelector('th').firstChild.textContent, ...[...r.querySelectorAll('td')].map(t => t.textContent)])])"""
+        ex = lambda rows: sum(r[0] in ("Polymarket", "Kalshi") for _, rs in rows for r in rs)        # noqa: E731
+        before_v3, before_cl = p.evaluate(rows_v3), q.evaluate(rows_classic)
+        assert before_v3 == before_cl and ex(before_v3) > 0
+        assert "Polymarket: prices from" in p.locator(".v3x-ml-count").inner_text()
+        hits = dict(f.hits)
+        p.clock.run_for(20000)                                                              # 185 s old: past the limit
+        q.clock.run_for(20000)
+        q.locator("[data-mlsport=cs2]").click()                                             # the classic tab re-draws on a click
+        after_v3, after_cl = p.evaluate(rows_v3), q.evaluate(rows_classic)
+        assert ex(after_v3) == 0 and after_v3 == after_cl, (after_v3[:2], after_cl[:2])
+        assert "prices from" not in p.locator(".v3x-ml-count").inner_text() and "prices from" not in q.locator("#bstatus").inner_text()
+        assert f.hits.get("cs2") == hits.get("cs2")                                          # no new answer was needed
         assert not p.errors and not q.errors, (p.errors, q.errors)
     finally:
         c.close()

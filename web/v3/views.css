@@ -122,7 +122,8 @@ html[data-ui-v3] #u-hub #v3-ml-section .v3x-badge{display:inline-flex;align-item
 @media (min-width:1024px){
   html[data-ui-v3] #u-hub #v3-ml-section .v3x-lit{margin:0 -24px}
   html[data-ui-v3] #u-hub #v3-ml-section .v3x-lit__in{padding-left:24px;padding-right:24px}
-  html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml-body{padding:0}
+  /* wide screens: the list keeps a readable measure (at 1920 px a card ran 1,880 px wide, prices far from their names) */
+  html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml-body{padding:0;max-width:1280px}
   html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}
   html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml__top{align-content:start;padding:18px 20px;box-shadow:inset -1px 0 0 var(--sc-hair)}
   html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml-pick{max-width:none}

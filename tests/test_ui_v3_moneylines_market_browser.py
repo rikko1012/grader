@@ -39,9 +39,17 @@ def _docs():
     under.update(id="espn:under", teams=["Charlie Road", "Delta Home"], quotes=[{"source": "DraftKings", "kind": "american", "prices": [150, -170]}],
                  pick={"team": "Charlie Road", "basis": "Market and matchup", "version": "winner-research-1",
                        "factors": [{"label": "DraftKings", "team": "Delta Home", "weight": 0.4}, {"label": "Season record", "team": "Charlie Road", "weight": 0.6}]})
-    for g in (level, under):
+    older = copy.deepcopy(g0)
+    older.update(id="espn:older", teams=["Echo Road", "Foxtrot Home"], seen_at=(NOW() - timedelta(hours=2)).isoformat().replace("+00:00", "Z"),
+                 quotes=[{"source": "DraftKings", "kind": "american", "prices": [130, -150]}, {"source": "FanDuel", "kind": "american", "prices": [140, -160]}],
+                 pick={"team": "Foxtrot Home", "basis": "Market and matchup", "version": "winner-research-1",
+                       "factors": [{"label": "DraftKings", "team": "Foxtrot Home", "weight": 0.67}, {"label": "Season record", "team": "Foxtrot Home", "weight": 0.33}]})
+    market_only = copy.deepcopy(g0)
+    market_only.update(id="espn:mkt", teams=["Golf Road", "Hotel Home"], quotes=[{"source": "DraftKings", "kind": "american", "prices": [120, -140]}],
+                       pick={"team": "Hotel Home", "basis": "Market only", "version": "winner-research-1", "factors": [{"label": "DraftKings", "team": "Hotel Home", "weight": 1.0}]})
+    for g in (level, under, older, market_only):
         g["start"] = (NOW() + timedelta(hours=1)).isoformat()
-    nba["games"][1:1] = [level, under]
+    nba["games"][1:1] = [level, under, older, market_only]
     return docs
 
 
@@ -84,11 +92,17 @@ def test_best_current_price_favourite_pick_and_scope_per_sport(browser, env, mon
             assert re.search(r"Read \d+ (s|min|h) ago \(\d{1,2}:\d{2}", row), row
         no_h_scroll(p)
         shot(p, f"fixture-ml-nba-{size['width']}-{theme}-best-favourite-nopick")
-        # older odds are history: no best price, no favourite, the pick read 'At last quote'
+        # a pick from the market alone is the favourite by construction: only the favourite is stated
+        assert nba.locator(".v3x-ml[data-ml-game*='espn:mkt'] .v3x-ml-vs").inner_text() == "Market favourite: Hotel Home."
+        # older odds are history: listed only on request, labelled, no best price, no favourite, the pick read 'At last quote'
+        assert nba.locator(".v3x-ml[data-ml-game*='espn:older']").count() == 0
         p.locator(".v3x-older input").check()
-        older = nba.locator(".v3x-ml.is-older")
-        if older.count():
-            assert older.locator("td.is-best").count() == 0 and older.locator(".v3x-ml-vs").count() == 0
+        older = nba.locator(".v3x-ml[data-ml-game*='espn:older']")
+        assert older.count() == 1 and "is-older" in older.get_attribute("class")
+        assert all(t.startswith("American odds") and "Older quote · read 2 h ago" in t for t in older.locator("tbody th small").all_inner_texts())
+        assert older.locator("td.is-best").count() == 0 and older.locator(".v3x-ml-vs").count() == 0 and older.locator(".v3x-best-note").count() == 0
+        assert "At last quote" in older.locator(".v3x-ml-pick small").inner_text()
+        assert re.search(r"· 1 older$", nba.locator("h2 small").inner_text())
         p.locator(".v3x-older input").uncheck()
         # soccer: prices only (stated once per section), the market favourite where every book agrees, best across two books
         p.locator("[data-v3x-sport=soccer]").click()
@@ -109,7 +123,7 @@ def test_best_current_price_favourite_pick_and_scope_per_sport(browser, env, mon
             if len(favs) == 1:
                 assert vs.inner_text() == f"Market favourite: {g['teams'][favs.pop()]}.", g["label"]
             else:
-                assert vs.inner_text() == "The books disagree on the favourite."
+                assert vs.inner_text() == "The sources disagree on the favourite."
         no_h_scroll(p)
         shot(p, f"fixture-ml-soccer-{size['width']}-{theme}-best-favourite", full=True)
         p.locator("[data-v3x-sport=tennis]").click()
@@ -119,7 +133,7 @@ def test_best_current_price_favourite_pick_and_scope_per_sport(browser, env, mon
         # CS2: the pick against the market favourite from the shown prices
         p.locator("[data-v3x-sport=cs2]").click()
         cs = section(p, "CS2").locator(".v3x-ml").first
-        assert re.match(r"(Grader pick (agrees with|differs from) the market favourite, .+\.|Market favourite: .+\.|The books disagree on the favourite\.)$",
+        assert re.match(r"(Grader pick (agrees with|differs from) the market favourite, .+\.|Market favourite: .+\.|The sources disagree on the favourite\.)$",
                         cs.locator(".v3x-ml-vs").inner_text())
         shot(p, f"fixture-ml-cs2-{size['width']}-{theme}-favourite")
         assert not p.errors, p.errors

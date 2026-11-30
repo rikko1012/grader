@@ -167,11 +167,12 @@
   }
   /* one line: the market favourite and whether the Grader pick (a direction, never a chance) agrees with it */
   function vsLine(fav, pick) {
-    var has = pickOk(pick), out = '';
+    /* a pick made from the market alone is the market favourite by construction: then only the favourite is stated */
+    var has = pickOk(pick) && !/^Market (only|tie-break)$/.test(pick.basis || ''), out = '';
     if (fav && fav.team) {
       out = has ? (nrm(fav.team) === nrm(pick.team) ? 'Grader pick agrees with the market favourite, ' + esc(fav.team) + '.'
         : 'Grader pick differs from the market favourite, ' + esc(fav.team) + '.') : 'Market favourite: ' + esc(fav.team) + '.';
-    } else if (fav && fav.split) out = 'The books disagree on the favourite.';
+    } else if (fav && fav.split) out = 'The sources disagree on the favourite.';
     return out ? '<p class="v3x-ml-vs">' + out + '</p>' : '';
   }
   /* a Grader pick is shown only when at least one factor points somewhere: with no factor at all gradecore.winner names a side by an
