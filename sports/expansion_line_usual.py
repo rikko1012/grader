@@ -162,7 +162,8 @@ CREATE TABLE IF NOT EXISTS closing_compare (id INTEGER PRIMARY KEY, sport TEXT N
     compared_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS closing_compare_key ON closing_compare (sport, key, event, line_at_grade, id);
 CREATE TABLE IF NOT EXISTS closings_sides (id INTEGER PRIMARY KEY, closing_id INTEGER NOT NULL, platform TEXT, offer_id TEXT,
-    revision TEXT, sides TEXT, category TEXT NOT NULL, reason TEXT, source TEXT, at TEXT NOT NULL);
+    revision TEXT, sides TEXT, category TEXT NOT NULL, reason TEXT, source TEXT, at TEXT NOT NULL, evidence_rid INTEGER,
+    evidence_field TEXT);
 CREATE INDEX IF NOT EXISTS closings_sides_cl ON closings_sides (closing_id, id);
 CREATE TRIGGER IF NOT EXISTS closings_sides_no_update BEFORE UPDATE ON closings_sides BEGIN SELECT RAISE(ABORT, 'closings_sides is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS closings_sides_no_delete BEFORE DELETE ON closings_sides BEGIN SELECT RAISE(ABORT, 'closings_sides is append-only'); END;
@@ -227,13 +228,27 @@ CMP_RULE = "lc-6"
 SIDES_PER_PASS = 200        # closings without recorded sides established from quotes.db per pass (bounded, newest first)
 
 
-def category_of(sides):
-    """lc-6: the line category from the sides one exact line LISTS ("over,under" / "over" / "under"; None = not recorded)."""
-    if sides is None or sides == "":
-        return UNVERIFIED
+def line_category(platform, sides):
+    """lc-6: (category, reason) of one exact line from the sides its stored record names ("over,under" / "over" / "under";
+    None = not recorded). PrizePicks: the record's sides are its LISTING (allowed_wager_types - no per-side suspension),
+    so one side is a verified one-sided line. Underdog: expansion_offers keeps only the ACTIVE options, so one stored side
+    is a one-listed line OR a two-listed line with the other side suspended - the record cannot tell: unverified
+    ('single_side_listing_unknown'), never assumed either way. reason None = verified."""
+    if sides is None:
+        return UNVERIFIED, "sides_not_recorded"
     got = set(str(sides).split(",")) & {"over", "under"}
-    return TWO_SIDED if got == {"over", "under"} else ONE_OVER if got == {"over"} else ONE_UNDER if got == {"under"} \
-        else UNVERIFIED
+    if got == {"over", "under"}:
+        return TWO_SIDED, None
+    if len(got) != 1:
+        return UNVERIFIED, "no_side_offered"
+    if platform == "underdog":
+        return UNVERIFIED, "single_side_listing_unknown"
+    return (ONE_OVER if got == {"over"} else ONE_UNDER), None
+
+
+def category_of(sides, platform):
+    """lc-6: the line category of one exact line (line_category without the reason)."""
+    return line_category(platform, sides)[0]
 
 
 def _sides_evidence(con, ids):
@@ -250,8 +265,11 @@ def _sides_evidence(con, ids):
 def establish_sides(con, directory, now, limit=SIDES_PER_PASS, deadline=None):
     """lc-6: closings stored before lc-4 (sides NULL) with an offer id + revision get their listed sides from their OWN
     quote revision in <directory>/quotes.db (read-only; the revision the closing row names), appended to closings_sides
-    once per closing (newest start first, at most `limit` per pass); a revision no longer in the hot quote history (moved to
-    the verified archive / never stored) is recorded as unverified with its reason. -> counts."""
+    once per closing (newest start first, at most `limit` per pass) with the quotes.db row it was read from (evidence_rid =
+    revisions.id, evidence_field = 'payload.sides'); a revision no longer in the hot quote history (moved to the verified
+    archive / never stored) is recorded as unverified with its reason. A TRANSIENT failure (quotes.db missing, locked or
+    unreadable at this pass) appends nothing, so the closing is read again on a later pass; the deadline stops between
+    closings and the batch is appended in one transaction (an exception appends nothing). -> counts."""
     out = {"read": 0, "verified": 0, "unverified": 0, "reasons": {}}
     rows = con.execute("SELECT c.id, c.platform, c.offer_id, c.revision FROM closings c WHERE c.sides IS NULL AND NOT EXISTS "
                        "(SELECT 1 FROM closings_sides s WHERE s.closing_id = c.id) ORDER BY c.start DESC, c.id DESC LIMIT ?",
@@ -270,22 +288,25 @@ def establish_sides(con, directory, now, limit=SIDES_PER_PASS, deadline=None):
         for cid, platform, oid, rev in rows:
             if deadline is not None and time.monotonic() > deadline:
                 break
-            sides, why = None, None
+            sides, why, erid = None, None, None
             if not oid or rev is None:
                 why = "revision_not_recorded"
             elif qcon is None:
-                why = "quote_history_unavailable"
+                out["transient"] = out.get("transient", 0) + 1      # read again on a later pass (nothing appended)
+                continue
             else:
                 try:
-                    r = qcon.execute("SELECT payload FROM revisions WHERE platform = ? AND offer_id = ? AND revision = ? "
+                    r = qcon.execute("SELECT id, payload FROM revisions WHERE platform = ? AND offer_id = ? AND revision = ? "
                                      "ORDER BY id DESC LIMIT 1", (platform, str(oid), str(rev))).fetchone()
                 except sqlite3.Error:
-                    r, why = None, "quote_history_unavailable"
+                    out["transient"] = out.get("transient", 0) + 1
+                    continue
                 if r is None:
-                    why = why or "revision_not_found"
+                    why = "revision_not_found"
                 else:
+                    erid = r[0]
                     try:
-                        d = json.loads(r[0])
+                        d = json.loads(r[1])
                     except (TypeError, ValueError):
                         d = None
                     if not isinstance(d, dict) or not isinstance(d.get("sides"), dict):
@@ -293,19 +314,20 @@ def establish_sides(con, directory, now, limit=SIDES_PER_PASS, deadline=None):
                     else:
                         sides = sides_of(d)
                         why = None if sides else "no_side_information"
-            cat = category_of(sides) if why is None else UNVERIFIED
+            cat, why = line_category(platform, sides) if why is None else (UNVERIFIED, why)
             out["read"] += 1
             out["verified" if cat != UNVERIFIED else "unverified"] += 1
             if why:
                 out["reasons"][why] = out["reasons"].get(why, 0) + 1
-            add.append((cid, platform, oid, rev, sides, cat, why, "quotes.db revision" if why is None else None, now))
+            add.append((cid, platform, oid, rev, sides, cat, why, "quotes.db revision" if erid is not None else None, now,
+                        erid, "payload.sides" if erid is not None else None))
     finally:
         if qcon is not None:
             qcon.close()
     if add:
         with con:
             con.executemany("INSERT INTO closings_sides (closing_id, platform, offer_id, revision, sides, category, reason, source, "
-                            "at) VALUES (?,?,?,?,?,?,?,?,?)", add)
+                            "at, evidence_rid, evidence_field) VALUES (?,?,?,?,?,?,?,?,?,?,?)", add)
     return out
 
 
@@ -339,7 +361,7 @@ def _lc6_row():
                                                                        "depended_on_unverified_priors": 0,
                                                                        "depended_on_category_mixing": 0,
                                                                        "current_line_unverified": 0}},
-            "prior_excluded": {}}
+            "prior_excluded": {}, "current_unverified_reasons": {}}
 
 
 def side_migrate(con):
@@ -537,7 +559,7 @@ def _priors(con, players, now):
                 c = json.loads(ctx) if ctx else {}
             except ValueError:
                 c = {}
-            cat = category_of(sides) if sides is not None else (ev[cid][1] if cid in ev else UNVERIFIED)
+            cat = category_of(sides, platform) if sides is not None else (ev[cid][1] if cid in ev else UNVERIFIED)
             out.setdefault((platform, player, stat, scope), []).append(
                 {"event": event, "start": start, "line": line, "seen": seen, "line_type": "standard", "ctx": c,
                  "sides": sides, "category": cat})
@@ -973,9 +995,10 @@ def annotate(sport, offers, players, research_key, directory, contexts=None, now
         # lc-4 actual coverage: DISTINCT eligible prior events per key (every line, budget or not; rows / revisions / books /
         # markets of one event count once - the same count usual() needs MIN_EVENTS of)
         # lc-6: each line's verified same-category priors (the latest row per prior event decides its category)
-        split, lc6 = {}, {}
+        split, lc6, cur_why = {}, {}, {}
         for k, (ckey, ctx) in rows.items():
-            cat = category_of(sides_of(cur[k][0]))
+            cat, cwhy = line_category(cur[k][0].get("platform"), sides_of(cur[k][0]))
+            cur_why[k] = cwhy
             pr = [p for p in priors.get(ckey[:4]) or () if p["event"] != ckey[4] and p["start"] < now]
             split[k] = (cat, pr) + split_priors(pr, cat)
         prior_events = {k: len({p["event"] for p in v[2]}) for k, v in split.items()}
@@ -991,6 +1014,8 @@ def annotate(sport, offers, players, research_key, directory, contexts=None, now
             m = lc6.setdefault(str(ckey[0]), _lc6_row())
             m["lines"] += 1
             m["by_category"][cat] = m["by_category"].get(cat, 0) + 1
+            if cur_why.get(k):
+                m["current_unverified_reasons"][cur_why[k]] = m["current_unverified_reasons"].get(cur_why[k], 0) + 1
             for why_, n_ in ex.items():
                 m["prior_excluded"][why_] = m["prior_excluded"].get(why_, 0) + n_
             ul, uu = lu.usual(legacy, current_event=ckey[4], now=now), lu.usual(uncertain, current_event=ckey[4], now=now)
@@ -1200,7 +1225,8 @@ def classify(row, closings, sightings, now, verify_min=VERIFY_MIN):
         toward = movement if row["side"] == "over" else -movement
         return {**out, "status": "available", "closing": c["line"], "closing_seen": c["seen"], "closing_revision": c.get("revision"),
                 "last_seen": last, "lead_min": lead, "movement": movement, "toward_side": round(toward, 4) + 0.0,
-                "grade_category": category_of(row.get("offered_sides")), "close_category": c.get("category") or UNVERIFIED}
+                "grade_category": category_of(row.get("offered_sides"), str(row["key"]).split("|")[0]),
+                "close_category": c.get("category") or UNVERIFIED}
     if exact:
         return {**out, "status": "unavailable", "reason": "post_lock_only"}
     if any(not c.get("variant") for c in closings):
@@ -1317,7 +1343,7 @@ def closing_compare(con, sport, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verif
         for cid, platform, player, stat, scope, event, variant, line, seen, rev, sides in got:
             closings.setdefault((platform, player, stat, scope, event), []).append(
                 {"id": cid, "variant": variant, "line": line, "seen": seen, "revision": rev,
-                 "category": category_of(sides) if sides is not None else (evd[cid][1] if cid in evd else UNVERIFIED)})
+                 "category": category_of(sides, platform) if sides is not None else (evd[cid][1] if cid in evd else UNVERIFIED)})
         for platform, player, stat, scope, event, variant, line, last, rev in con.execute(
                 f"SELECT platform, player, stat, scope, event, variant, line, last_seen, revision FROM sightings WHERE event IN ({q})", part):
             sights.setdefault((platform, player, stat, scope, event), {})[variant] = {"line": line, "last_seen": last, "revision": rev}
