@@ -70,7 +70,9 @@ def check(p, sport, size):
     assert "Scope: " in t and "Pushes are listed apart" in t and "not past closing lines" in t and "not a predicted chance" in t, t
     assert not re.search(r"(may|might|likely|probably|tonight)", t, re.I), t
     if sport == "soccer":
-        assert "Regulation time" in t or "Full match" in t, t
+        # a full-match soccer line's history is regulation time (record.history.scope_label): the legend and the scope say so
+        assert "Regulation time" in t, t
+        assert "Regulation time" in p.locator("#hub-detail .v3p-grid .sc-statgrid__legend").inner_text()
     how.locator("summary").click()
     # the summary never pushes the pick off the first phone screen: side, chance and grade stay in view
     if size == PHONE:
@@ -197,8 +199,15 @@ def test_tennis_results_name_surface_and_format_and_soccer_names_an_unlisted_sta
             tbl.locator("summary").click()
             row = tbl.locator("tbody tr").first.inner_text()
             assert want in row, (sport, row)
+            how = p.locator("#hub-detail .v3p-sum-how")
+            how.locator("summary").click()
+            if sport == "soccer":          # the zero-filled game counts as 0 in the tallies: the rules say so, never "never counted as 0"
+                assert "did not list this stat counts as 0" in how.inner_text() and "never counted as 0" not in how.inner_text()
+            else:
+                assert "never counted as 0" in how.inner_text()
+            how.locator("summary").click()
             no_h_scroll(p)
-            shot(p, f"cards-{sport}-results-note-{size['width']}-dark")
+            shot(p, f"cards-{sport}-results-note-{size['width']}-light")
             p.locator('#hub-detail [data-hub=card-close]').first.click()
             p.wait_for_function("document.getElementById('hub-card').hidden")
         assert not p.errors, p.errors
