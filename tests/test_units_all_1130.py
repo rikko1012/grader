@@ -537,3 +537,21 @@ def test_mark_html_is_memoised_and_off_returns_the_page_itself(monkeypatch):
     assert units_all.mark_html(b"{}") == b"{}" and units_all.mark_html("text") == "text"
     monkeypatch.setenv("SCOUT_UNITS_ALL", "0")
     assert units_all.mark_html(page) is page
+
+
+def test_mark_html_is_single_flight_under_700_concurrent_requests(monkeypatch):
+    """700 members opening a cold classic /sports page at once get one marked copy (one shared gzip), never one each."""
+    import threading
+    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    page = b'<html lang="en"><body>' + b"x" * 200000 + b"</body></html>"
+    got, gate = [], threading.Barrier(700)
+
+    def hit():
+        gate.wait()
+        got.append(units_all.mark_html(page))
+    ts = [threading.Thread(target=hit) for _ in range(700)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert len(got) == 700 and len({id(x) for x in got}) == 1

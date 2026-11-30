@@ -22,6 +22,7 @@ Root module: workspace_* adapters and server.py use it; sports/ never imports it
 """
 import os
 import re
+import threading
 
 VERSION = "ua-1"
 FLOOR = 0.5
@@ -203,6 +204,7 @@ SPORTS_TABLE_TEXT = "A 1U · B 0.5U · C 0.5U · Lean 0.5U"
 
 # ------------------------------------------------------------------------------------------------------- static pages
 _MARK_MEMO = {}
+_MARK_LOCK = threading.Lock()
 
 
 def mark_html(body):
@@ -213,11 +215,15 @@ def mark_html(body):
     hit = _MARK_MEMO.get(id(body))
     if hit is not None and hit[0] is body:
         return hit[1]
-    k = body.find(b"<html")
-    if k < 0 or body[k + 5:k + 6] not in (b" ", b">"):
-        return body
-    out = body[:k] + b'<html data-ua="1"' + body[k + 5:]
-    if len(_MARK_MEMO) > 16:                       # a handful of pages; old versions drop when a file changes
-        _MARK_MEMO.clear()
-    _MARK_MEMO[id(body)] = (body, out)
-    return out
+    with _MARK_LOCK:                               # single flight: 700 members on a cold page get one copy (one gzip), as upgrade_page
+        hit = _MARK_MEMO.get(id(body))
+        if hit is not None and hit[0] is body:
+            return hit[1]
+        k = body.find(b"<html")
+        if k < 0 or body[k + 5:k + 6] not in (b" ", b">"):
+            return body
+        out = body[:k] + b'<html data-ua="1"' + body[k + 5:]
+        if len(_MARK_MEMO) > 16:                   # a handful of pages; old versions drop when a file changes
+            _MARK_MEMO.clear()
+        _MARK_MEMO[id(body)] = (body, out)
+        return out
