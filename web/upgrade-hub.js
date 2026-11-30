@@ -2150,12 +2150,25 @@ export function mount(C) {
   }
   /* the Book list follows the Sport filter: only books with a row in the sports in view (a book with no CS2 or LoL row never shows there) */
   function mtBooks(d){
+    if(mtMode()==='arb')return mtArbBooks(d);
     const out=new Map();
     for(const s of mtSports(d)){const x=d.sports[s]||{};
       for(const r of [...(x.ev||[]),...(x.closest||[]),...(x.comparisons||[])].filter(r=>d.owner||mtBook(r)))out.set(r.book,r.book_label);
       for(const r of [...(x.arbitrage||[]),...(d.owner?x.flagged||[]:[])])for(const l of r.legs||[])out.set(l.book,l.book_label);}
     return [...out.entries()].sort((a,b)=>a[1].localeCompare(b[1])).map(([id,label])=>({id,label}));
   }
+  /* owner 2026-11-30 ("Books excluded from arbitrage eligibility should not appear as selectable arbitrage sources or inflate the
+     eligible-book count"): on Arbitrage the Book list and its count are the books that can be a both-sides leg only - the server's
+     arb_books (workspace_markets.arb_legs: usable by US members, another family settles the prop the same way) and the legs of the
+     pairs and near misses in view. A single-bet, comparison or flagged row never adds a book here (Kalshi, Unibet AU, Bovada NFL). */
+  function mtArbBooks(d){
+    const out=new Map();
+    for(const s of mtSports(d)){const x=d.sports[s]||{};
+      for(const b of x.arb_books||[])if(b&&b.id)out.set(b.id,b.label||b.id);
+      for(const r of [...(x.arbitrage||[]),...(x.closest_pairs||[])])for(const l of r.legs||[])out.set(l.book,l.book_label);}
+    return [...out.entries()].sort((a,b)=>a[1].localeCompare(b[1])).map(([id,label])=>({id,label}));
+  }
+  const MT_CMP_ONLY='Comparison only - not an arbitrage leg';
   function mtFollowTab(){
     const d=H.marketDoc;if(!d||H.mt.tab===H.sport)return;
     // audit 2026-11-05: CS2 and LoL have no sportsbook prices, so from their tabs the sheet opens on NBA (the Sport filter still widens it)
@@ -2288,7 +2301,7 @@ export function mount(C) {
       return filters.side!=='all'&&filters.side!==side?'Hidden by side filter':'Not listed';
     }
     function priceRow(row){
-      return `<li class="h-pc-row"><div class="h-pc-cell"><b>${esc(row.book_label)}</b>${row.rules_confirmed||!H.marketDoc?.owner?'':'<small>Settlement rules not read (owner view)</small>'}${mtAlt(row)}</div><div class="h-pc-cell">${quote(row,'over')}</div><div class="h-pc-cell">${quote(row,'under')}</div><div class="h-pc-cell">${esc(mtAgo(mtAge(row)))}</div></li>`;
+      return `<li class="h-pc-row"><div class="h-pc-cell"><b>${esc(row.book_label)}</b>${row.arb_leg===false?`<small class="h-pc-cmp-only">${MT_CMP_ONLY}</small>`:''}${row.rules_confirmed||!H.marketDoc?.owner?'':'<small>Settlement rules not read (owner view)</small>'}${mtAlt(row)}</div><div class="h-pc-cell">${quote(row,'over')}</div><div class="h-pc-cell">${quote(row,'under')}</div><div class="h-pc-cell">${esc(mtAgo(mtAge(row)))}</div></li>`;
     }
     const groups=[...markets.values()].sort((a,b)=>b.length-a.length);
     const content=groups.map(group=>{
@@ -2345,7 +2358,7 @@ export function mount(C) {
        books that have confirmed rules here (a price needs 2 OTHER independent books); (2) no both-sides pair can meet the 5-minute
        rule with prices as they arrive (with the real ages); (3) prices were checked and nothing qualifies. */
     const bookSports=ready.filter(s=>!['cs2','lol'].includes(s)&&(d.sports[s]?.quotes_checked||0)>0);
-    const famText=s=>{const fs=(d.sports[s]?.priced_by||[]).filter(x=>(x.books||[]).length);return fs.length?fs.map(x=>x.books.map(b=>b.label).join(' / ')).join(' and '):'none';};
+    const famText=s=>{const fs=(d.sports[s]?.priced_by||[]).filter(x=>(x.books||[]).length);return fs.length?fs.map(x=>x.books.map(b=>b.label+(owner&&b.arb_leg===false?' ('+MT_CMP_ONLY+')':'')).join(' / ')).join(' and '):'none';};
     const evImpossible=mode!=='arb'&&bookSports.length&&bookSports.every(s=>d.sports[s]?.sections_possible&&!d.sports[s].sections_possible.ev);
     const evWhy=evImpossible?`<p class="h-mt-state h-pc-none" role="status"><b class="h-empty-title">Sportsbook EV cannot be computed with these books</b>A fair chance for a price needs ${Number(d.sports[bookSports[0]].min_books)||2} other independent books with confirmed settlement rules besides the book being priced. ${bookSports.map(s=>`${esc(SPORTS[s]||s)}: ${esc(famText(s))}`).join('. ')}. Price comparisons below are listed for reference.</p>`:'';
     const minsUp=s=>Math.max(1,Math.round((s||0)/60));
@@ -2402,7 +2415,8 @@ export function mount(C) {
       +`<li>A price is only used if it was seen in the last ${mins(m.ev_stale_s||1800)} minutes. A both-sides pair needs both prices seen in the last ${mins(m.arb_max_age_s||300)} minutes.</li>`
       +`<li>Prediction markets and pick’em apps are never used for both-sides bets.</li></ul>`
       +(owner&&m.ev?`<details class="h-mt-formulas"><summary>Formulas (owner)</summary><p>${esc(m.ev)}.</p><p>Fair chance: ${esc(m.p_cal)}</p><p>Both sides: ${esc(m.arbitrage)}. Wide market above ${Math.round((1+(m.wide_overround||.08))*100)}%.</p></details>`:'')+`</details>`;
-    return head+`<p class="h-pc-coverage">Checked ${quotes.toLocaleString()} prices across ${lines.toLocaleString()} lines / ${mtBooks(d).length} books with listed prices${clock?' / '+esc(clock):''}</p>`+body+method+(owner?mtOwnerHTML(d,ageText):'');
+    const nb=mtBooks(d).length,books=mode==='arb'?`${nb} ${nb===1?'book':'books'} that can be an arbitrage leg`:`${nb} books with listed prices`;
+    return head+`<p class="h-pc-coverage">Checked ${quotes.toLocaleString()} prices across ${lines.toLocaleString()} lines / ${books}${clock?' / '+esc(clock):''}</p>`+body+method+(owner?mtOwnerHTML(d,ageText):'');
   }
   /* owner only: what members never see (flagged pairs, pick'em rows, exclusion counts), so no original detail is lost */
   function mtOwnerHTML(d,ageText){

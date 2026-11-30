@@ -34,7 +34,9 @@ the same underlying feed shouldn't count twice") - gradecore.book_rules holds bo
     that is not confirmed = not used). Lines are grouped by event / player / stat / period / exact line, as before;
   - a both-sides pair needs its two legs from different families that settle the same way. A pair whose books differ on a
     sit-out (or whose rules are not confirmed) is not an arbitrage: it is not listed anywhere, only counted in `excluded`;
-  - `lag` (owner view) counts how often the 5-minute rule could be met at all with the prices as they arrive;
+  - `lag` (owner view) counts how often the 5-minute rule could be met at all with the prices as they arrive, over the books
+    that can be a both-sides leg only (arb_legs; from 2026-11-30 the logged lag excludes Unibet AU, Bovada NFL and books whose
+    rules were not read); `arb_books` names those books and each comparison / priced_by book says whether it is one (arb_leg);
   - every shared build's rows are queued for the record (workspace_ev_log: "price" and "arb"), off the request path.
 
 2026-11-30 (ad-readiness, brief section 5): a game that has started, or has no start time, is never priced, paired, compared
@@ -330,11 +332,39 @@ def _comparisons(gs, sport, now):
     return [r for bucket in by_book.values() for _, r in sorted(bucket, key=lambda x: -x[0])], pairs
 
 
+def _bettable(q):
+    """A sportsbook price that can be bet on its own (not a prediction market, not a pick'em multiplier) on one side or both."""
+    return q["kind"] == "sportsbook" and not q.get("exchange") and not q["multiplier"] and bool(q["over"] or q["under"])
+
+
+def arb_legs(gs, sport, now):
+    """{book: label} of the books that can be a both-sides leg in this sport (owner 2026-11-30: "Books excluded from arbitrage
+    eligibility should not appear as selectable arbitrage sources or inflate the eligible-book count"). A book qualifies when a US
+    member can use it (never NOT_FOR_US) and another such book in a DIFFERENT pricing family, quoted for this sport on a game
+    that has not started, settles the prop the same way (book_rules.same_bet: both rules read, same sit-out and overtime rule).
+    The same tests the pair builder uses, read book by book: Bovada NFL (a sit-out stands on the roster rule, every other book
+    voids it) and books whose rules were not read never qualify. Age is not a test here, so the owner's lag counts still show
+    an eligible book whose prices are late. This list is display and diagnostics only: which pairs qualify is decided by the
+    pair builder in sheet(), unchanged."""
+    from gradecore import book_rules
+    seen = {}
+    for g in gs.values():
+        start = start_of(g)
+        if start is None or start <= now:
+            continue
+        for q in g["quotes"]:
+            if _bettable(q) and q["book"] not in NOT_FOR_US:
+                seen.setdefault(q["book"], q["book_label"])
+    return {b: label for b, label in seen.items()
+            if any(o != b and book_rules.family_of(o) != book_rules.family_of(b) and book_rules.same_bet(b, o, sport) for o in seen)}
+
+
 def sheet(srv, sport, now):
     from gradecore import book_rules, devig, market_tools as mt
     gs = groups(srv, sport, now)
     if gs is None:
         return {"state": "unavailable", "error": "Board not loaded yet", "ev": [], "arbitrage": [], "flagged": [], "excluded": {}}
+    legs_ok = arb_legs(gs, sport, now)
     ev, arb, flagged, excluded, newest, n_quotes, near, ev_model = [], [], [], {}, None, 0, [], []
     excluded_lines, possible = {}, {"ev": False, "arb": False}
     here = {}
@@ -372,7 +402,8 @@ def sheet(srv, sport, now):
                 priced_by.setdefault(book_rules.family_of(q["book"]), set()).add((q["book"], q["book_label"]))
         fams = {}
         for q in sb:
-            fams.setdefault(book_rules.family_of(q["book"]), []).append(q)
+            if q["book"] in legs_ok:            # owner lag counts: only books that can be a both-sides leg (2026-11-30)
+                fams.setdefault(book_rules.family_of(q["book"]), []).append(q)
         if len(fams) >= 2:
             # how often the 5-minute rule can be met: the newest price of each family, two families needed
             lag["two_family_lines"] += 1
@@ -529,6 +560,8 @@ def sheet(srv, sport, now):
     # cut in for_member). Same row shape as "ev"; their ev / per_100 are 0 or below and are never counted as worth acting on.
     closest = heapq.nlargest(CLOSEST_ROWS, (x for x in near if x["kind"] in ("sportsbook", "prediction")), key=lambda x: (x["ev"], -x["age_s"]))
     comparisons, closest_pairs = _comparisons(gs, sport, now)
+    for r in comparisons:
+        r["arb_leg"] = r["book"] in legs_ok
     pair_ages.sort()
     # member-safe (2026-11-30): how the both-sides age rule meets the prices as they arrive, in plain counts and seconds, so the
     # page can say why no pair qualifies (the freshest compatible pairing and the typical one) instead of a bare "none"
@@ -539,7 +572,9 @@ def sheet(srv, sport, now):
             "quotes_checked": n_quotes, "markets_checked": len(gs), "ev": ev[:MAX_ROWS], "ev_model": ev_model[:MAX_ROWS], "closest": closest,
             "arbitrage": arb[:MAX_ROWS], "flagged": flagged[:MAX_ROWS], "excluded": excluded, "excluded_lines": excluded_lines,
             "sections_possible": possible, "lag": lag, "arb_window": window,
-            "priced_by": [{"family": f, "books": [{"id": b, "label": l} for b, l in sorted(v)]} for f, v in sorted(priced_by.items())],
+            "priced_by": [{"family": f, "books": [{"id": b, "label": l, "arb_leg": b in legs_ok} for b, l in sorted(v)]}
+                          for f, v in sorted(priced_by.items())],
+            "arb_books": [{"id": b, "label": legs_ok[b]} for b in sorted(legs_ok, key=lambda b: (legs_ok[b], b))],
             "min_books": MIN_BOOKS}
 
 
@@ -650,6 +685,7 @@ def for_member(body, allowed, owner=False):
             d["comparisons"] = [r for r in d.get("comparisons", []) if r.get("rules_confirmed") and _member_book(r.get("book"))]
             for x in d.get("priced_by") or ():
                 x["books"] = [b for b in x.get("books") or () if _member_book(b.get("id"))]
+            d["arb_books"] = [b for b in d.get("arb_books") or () if _member_book(b.get("id"))]
             for k in MEMBER_HIDDEN:
                 d.pop(k, None)
         doc["method"] = {k: v for k, v in (doc.get("method") or {}).items() if k not in ("ev", "p_cal", "arbitrage")}
