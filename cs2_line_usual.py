@@ -1787,7 +1787,8 @@ SIDE_RULE = ("lc-6 (owner 2026-11-30): a usual line counts only prior closings o
              "category read from its own stored record (closing_lines over_offered / under_offered, written at lock from the feed's "
              "listed sides); a pick-log prior line counts only with the board quote saved with that pick's forecast revision "
              "(forecasts.quote over_available / under_available, logged before the start at the same line) of the same category - "
-             "without one it is unverified_sides and left out. A moved line is VERIFIED when its "
+             "without one it is unverified_sides and left out. An Underdog record listing one side is unverified_sides (Underdog's "
+             "adapter keeps only active options: a one-listed line and a suspended side look the same). A moved line is VERIFIED when its "
              "latest record was computed under this rule (side_category stored); a record written before it is kept unchanged and "
              "left out of the verified headline and its denominator (reason computed_before_side_rule).")
 
@@ -1847,7 +1848,8 @@ SIDES_RULE = ("lc-6: a unit is compared only with a closing of the SAME side cat
               "one_sided_under), each read from its own stored record: the graded offer's from its side row (side_category, stored "
               "from lc-6 on) or, for an earlier row, the board quote saved with its forecast revision (quote_category: forecasts.quote "
               "over_available / under_available; a side the quote does not state is not established); the closing's from its closing_lines row "
-              "(over_offered / under_offered). Different categories: excluded (reason side_category_differs - a one-sided offer is "
+              "(over_offered / under_offered); an Underdog record listing one side does not establish its sides (active options "
+              "only). Different categories: excluded (reason side_category_differs - a one-sided offer is "
               "never a line move of a two-sided one). Either record not establishing its sides: uncertain - kept with its values, "
               "counted apart (uncertain), never in the verified available count, toward_side or their denominator.")
 
