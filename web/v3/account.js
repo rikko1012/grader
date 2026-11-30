@@ -31,6 +31,31 @@
     body.insertBefore(sec, body.firstChild);
   }
 
+  /* journey 2026-11-30 (owner brief section 8): a Sign in / Check again link on a member page (the CS2 gate, the LoL and sports gates)
+     returns to this exact page after Whop sign-in, hash included: /auth/login?next=<path+query+hash>. The server checks the value
+     (reviews.safe_next: the app's own pages only) and ignores anything else. Rewritten at the moment of the click, so it is always the
+     current address. */
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href="/auth/login"]');
+    if (!a) return;
+    var here = location.pathname + location.search + location.hash;
+    if (here !== '/' && here.length <= 600) a.setAttribute('href', '/auth/login?next=' + encodeURIComponent(here));
+  }, true);
+  /* a signed-in visitor without access (never paid, or a membership that ended) reads one more line on the gate: how to get back in */
+  function renewLine(g) {
+    if (!g || g.hidden || g.querySelector('.v3-renew') || !g.querySelector('a[href="/auth/logout"]')) return;
+    var p = document.createElement('div');
+    p.className = 'small v3-renew';
+    p.textContent = 'Membership ended? Renew it on Whop, then press Check again.';
+    var up = g.querySelector('a.go');
+    (up || g.querySelector('h3')).insertAdjacentElement('afterend', p);
+  }
+  var gate = document.getElementById('gate');
+  if (gate && window.MutationObserver) {
+    renewLine(gate);
+    new MutationObserver(function () { try { renewLine(gate); } catch (e) { /* keep the gate as it is */ } }).observe(gate, { childList: true, attributes: true, attributeFilter: ['hidden'] });
+  }
+
   V.onHub(function (hub) {
     var run = function () { try { card(hub); } catch (e) { if (window.console) console.error(e); } };
     run();
