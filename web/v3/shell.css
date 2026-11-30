@@ -128,6 +128,7 @@ html[data-ui-v3] .u-session{position:fixed;z-index:98;left:var(--sc-gutter,16px)
   font:400 14px/1.5 var(--sc-font);box-shadow:var(--sc-ring),var(--sc-drop,0 12px 32px rgba(0,0,0,.35))}
 html[data-ui-v3] body>.u-session{top:calc(var(--sc-top-h) + 8px)}
 html[data-ui-v3] .u-session p{flex:1 1 260px;margin:0}
+html[data-ui-v3] #u-session p,html[data-ui-v3] #u-session b{color:var(--sc-text)}     /* the hub's own p colour is the dark theme's muted grey */
 html[data-ui-v3] .u-session b{font-weight:600}
 html[data-ui-v3] .u-session-act{display:flex;flex-wrap:wrap;gap:8px}
 html[data-ui-v3] .u-session-act a{display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border-radius:var(--sc-r-md);color:var(--sc-text);

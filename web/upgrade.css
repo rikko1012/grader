@@ -288,6 +288,8 @@ html[data-upgrade] .u-time{margin:10px 0 0;padding-left:16px;font-size:12px;colo
 html[data-upgrade] .u-time time{margin-right:8px;color:var(--u-faint)}
 html[data-upgrade] .u-toast{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);z-index:70;max-width:min(92vw,520px);padding:8px 14px;border:1px solid var(--u-gold);border-radius:5px;background:#0c0c0c;color:var(--u-text);font-size:13px;opacity:0;pointer-events:none;transition:opacity .15s}
 html[data-upgrade] .u-toast.on{opacity:1}
+/* journey 2026-11-30: the toast lets clicks through to the page (pointer-events:none), which also made its Undo button unclickable */
+html[data-upgrade] .u-toast.on .u-toast-undo{pointer-events:auto}
 html[data-upgrade] .u-dialog .u-toast{position:absolute;bottom:80px}
 
 /* Results */

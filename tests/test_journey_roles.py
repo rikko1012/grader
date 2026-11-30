@@ -28,23 +28,47 @@ SHARE = "/?sport=cs2&player=vargo&stat=hs&period=map1&book=prizepicks&line=7.5"
 OWNER = "the-owner"
 
 
+_CONN = {}
+
+
 def call(base, method, path, cookie=None, headers=None, body=None):
-    """One request, no redirect following; every Set-Cookie header kept (a dict would keep only the last)."""
-    host, port = base.split("//")[1].split(":")
-    c = http.client.HTTPConnection(host, int(port), timeout=20)
+    """One request, no redirect following; every Set-Cookie header kept (a dict would keep only the last). Reuses one keep-alive
+    connection per server (the role sweep sends hundreds of requests; a socket each ran out of local ports on a busy machine)."""
     h = dict(headers or {})
     if cookie:
         h["Cookie"] = cookie
     if body is not None:
         h.setdefault("Content-Type", "application/json")
         h.setdefault("Origin", base)
-    c.request(method, path, body=body, headers=h)
-    r = c.getresponse()
-    data = r.read()
-    out = {"status": r.status, "body": data, "cookies": [v for k, v in r.getheaders() if k.lower() == "set-cookie"],
-           "location": r.getheader("Location"), "type": r.getheader("Content-Type") or ""}
-    c.close()
-    return out
+    for attempt in (0, 1):
+        c = _CONN.get(base)
+        if c is None:
+            host, port = base.split("//")[1].split(":")
+            c = _CONN[base] = http.client.HTTPConnection(host, int(port), timeout=20)
+        try:
+            c.request(method, path, body=body, headers=h)
+            r = c.getresponse()
+            data = r.read()
+        except (http.client.HTTPException, ConnectionError, OSError):
+            c.close()
+            _CONN.pop(base, None)
+            if attempt:
+                raise
+            continue
+        out = {"status": r.status, "body": data, "cookies": [v for k, v in r.getheaders() if k.lower() == "set-cookie"],
+               "location": r.getheader("Location"), "type": r.getheader("Content-Type") or ""}
+        if r.will_close:
+            c.close()
+            _CONN.pop(base, None)
+        return out
+
+
+@pytest.fixture(autouse=True)
+def _close_connections():
+    yield
+    for c in _CONN.values():
+        c.close()
+    _CONN.clear()
 
 
 def roles(monkeypatch):
@@ -271,5 +295,14 @@ def test_every_admin_route_refuses_everyone_but_the_owner(prod, monkeypatch):
         for r in ("signed_out", "member", "lapsed"):
             x = call(prod.base, "POST", path, ROLES[r], body=b'{"x":1}')
             assert x["status"] in (401, 403, 404), (path, r, x["status"])
+    # owner-only routes outside /admin (every self.authed() gate in server.py): the content book (token or its own key, else 404) and
+    # the v3 preview switch (owner only: anyone else never gets its cookie)
+    for r in ("signed_out", "member", "lapsed"):
+        x = call(prod.base, "GET", "/content-book", ROLES[r])
+        assert x["status"] == 404 and json.loads(x["body"]) == {"error": "not found"}, r
+        x = call(prod.base, "GET", "/content-book?key=guess", ROLES[r])
+        assert x["status"] == 404, r
+        x = call(prod.base, "GET", "/preview/v3", ROLES[r])
+        assert not any(c.startswith("scout_v3=") or "v3" in c.split("=")[0] for c in x["cookies"]), (r, x["cookies"])
     for path in ("/admin/slips.json", "/admin/timings"):                             # positive control: the owner's token opens them
         assert call(prod.base, "GET", path, headers={"X-Admin-Token": "owner-token"})["status"] == 200, path
