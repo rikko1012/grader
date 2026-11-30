@@ -78,23 +78,23 @@ def test_market_tools_ev_and_arbitrage_sheet_on_tools(browser, env, monkeypatch,
         assert '+$6.40' in text and '+$5.00' in text and '+$1.40' in text            # expected per $100, best first
         assert 'Alpha +110' in text and '(2.10)' not in text                          # American price only: no unexplained decimal
         assert '50.0%' in text and '47.6%' in text                                    # fair chance vs the chance the price needs
-        assert '$48.67' in text and '$51.33' in text and '$101.24 back' in text and '(+$1.24)' in text
+        assert '$49.64' in text and '$50.36' in text and '$103.23 back' in text and '(+$3.23)' in text     # the draft's cent split (2026-11-30)
         assert 'big cut' not in text and 'not a sure win' not in text and 'Prices move fast' not in text   # no hedge lines
         assert ('Gamma pays -111 on Over 24.5, which needs a 52.6% chance to break even. The fair chance is 56.0%, so over many bets '
                 'like this you would average about +$6.40 per $100.') in text                  # the worked example uses the best row
         assert 'Beta Under 24.5 +105' in text and '(2.05)' not in text
-        assert ('Put $48.67 on Over at Alpha +108 and $51.33 on Under at Beta +105: either result pays about $101.24 for $100.00 staked.') in text
+        assert ('Put $49.64 on Over at Alpha +108 and $50.36 on Under at Beta +105: either result pays at least $103.23 for $100.00 staked.') in text
         for word in MT_JARGON:
             assert word.lower() not in text.lower(), word
         assert p.locator('#hub-market-results .h-flag, details.h-mt-flagged, details.h-mt-owner').count() == 0
         assert 'guaranteed' not in text.lower() and 'not bet placement' not in text.lower()
         # the stake box only scales the server's numbers
         p.locator('#hub-mt-stake').fill('250')
-        p.wait_for_function("document.querySelector('#hub-market-results').innerText.includes('$253.10 back')")
+        p.wait_for_function("document.querySelector('#hub-market-results').innerText.includes('$258.10 back')")
         t250 = p.locator('#hub-market-results').inner_text()
-        assert '$121.6' in t250 and p.evaluate("document.activeElement.id") == 'hub-mt-stake'
-        assert 'for $250.00 staked' in t250 and 'pays about $253.10' in t250 and 'for $100.00 staked' not in t250   # the example follows the box
-        assert t250.count('$121.67') == 2 and t250.count('$128.32') == 2
+        assert '$124.09' in t250 and p.evaluate("document.activeElement.id") == 'hub-mt-stake'
+        assert 'for $250.00 staked' in t250 and 'pays at least $258.10' in t250 and 'for $100.00 staked' not in t250   # the example follows the box
+        assert t250.count('$124.09') == 2 and t250.count('$125.91') == 2
         # filters: Search, Sport and Book on the bar; the rest under More filters
         p.locator('#hub-mt-book').select_option('gamma')
         assert 'Nfl Back' in p.locator('#hub-market-results').inner_text() and 'Nba Guard' not in p.locator('#hub-market-results').inner_text()

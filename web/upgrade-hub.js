@@ -73,7 +73,7 @@ export function mount(C) {
   H.genEntry={...ENTRY_DEFAULT};
   const entryHelp=p=>{const all=p==='prizepicks'?'Power':'Standard',app=p==='prizepicks'?'PrizePicks':'Underdog';
     return `<b>Flex</b> can pay on partial hits. <b>${all}</b> requires every leg to hit. Check the payout for your exact entry in ${app}.`;};
-  H.mt={league:'all',book:'all',side:'all',q:'',minEv:'0',fresh:'all',sort:'ev',dense:false,stake:100,tab:null,moreOpen:false};
+  H.mt={league:'all',book:'all',side:'all',q:'',minEv:'0',fresh:'all',sort:'ev',dense:false,stake:100,tab:null,moreOpen:false,alt:false,stakeError:''};
   try{H.mt.dense=localStorage.getItem('scout-market-density')==='compact';}catch(e){}
   /* QOL 2026-11-07: Price check's Book / Side / Minimum / Checked within / Sort are kept on this device across reloads (Sport still
      follows the board's sport tab; a saved book with no row today falls back to All books when the sheet draws) */
@@ -1900,8 +1900,10 @@ export function mount(C) {
   function mtKeep(sport,x,legs){
     const f=H.mt,books=legs?x.legs.map(l=>l.book):[x.book],sides=legs?x.legs.map(l=>l.side):[x.side];
     const age=legs?mtLegsAge(x):(mtAge(x)??Infinity);
+    /* C14 (2026-11-30): the book's standard (main) lines by default; an alternate line only with Include alternate lines on */
+    const alt=x.line_type==='alternate'||(legs&&(x.legs||[]).some(l=>l.line_type==='alternate'));
     return (f.league==='all'||f.league===sport)&&(f.book==='all'||books.includes(f.book))&&(f.side==='all'||sides.includes(f.side))
-      &&(f.fresh==='all'||age<=Number(f.fresh))&&(!f.q||textHas(mtText(x),f.q));
+      &&(f.fresh==='all'||age<=Number(f.fresh))&&(!f.q||textHas(mtText(x),f.q))&&(f.alt||!alt);
   }
   /* the Book list follows the Sport filter: only books with a row in the sports in view (a book with no CS2 or LoL row never shows there) */
   function mtBooks(d){
@@ -1923,7 +1925,7 @@ export function mount(C) {
     if(!['ev','chance','fresh'].includes(f.sort))f.sort='ev';
     const opt=(v,label,cur)=>`<option value="${esc(v)}"${String(v)===String(cur)?' selected':''}>${esc(label)}</option>`;
     const fresh=d?.method?.fresh_filters||[[120,'2 min'],[600,'10 min'],[1800,'30 min']];
-    const more=[f.side!=='all',f.minEv!=='0',f.fresh!=='all',f.sort!=='ev'].filter(Boolean).length;
+    const more=[f.side!=='all',f.minEv!=='0',f.fresh!=='all',f.sort!=='ev',f.alt].filter(Boolean).length;
     return `<div class="h-market-filters" role="group" aria-label="Price filters"><label class="h-search"><span>Search</span><input id="hub-mt-q" type="search" value="${esc(f.q)}" placeholder="Player, market or book" aria-label="Search prices"></label>`
       +`<label>Sport<select id="hub-mt-league">${opt('all','All sports',f.league)}${sports.map(l=>opt(l,SPORTS[l]||l,f.league)).join('')}</select></label>`
       +`<label>Book<select id="hub-mt-book">${opt('all','All books',f.book)}${books.map(b=>opt(b.id,b.label,f.book)).join('')}</select></label>`
@@ -1932,9 +1934,22 @@ export function mount(C) {
       +`<label>Minimum expected<select id="hub-mt-minEv">${[['0','Any amount'],['0.01','$1 or more per $100'],['0.02','$2 or more per $100'],['0.05','$5 or more per $100']].map(([v,l])=>opt(v,l,f.minEv)).join('')}</select></label>`
       +`<label>Checked within<select id="hub-mt-fresh">${opt('all','Any time',f.fresh)}${fresh.map(([s,l])=>opt(s,'The last '+l,f.fresh)).join('')}</select></label>`
       +`<label>Sort<select id="hub-mt-sort">${[['ev','Best value'],['chance','Highest fair chance'],['fresh','Newest check']].map(([v,l])=>opt(v,l,f.sort)).join('')}</select></label>`
+      +`<label class="h-mt-check"><input type="checkbox" id="hub-mt-alt"${f.alt?' checked':''}> Include alternate lines</label>`
       +`<button type="button" id="hub-mt-dense" data-hub="market-density" aria-pressed="${f.dense}">Compact rows</button></div></details></div>`;
   }
   const mtMoney=x=>'$'+Number(x).toFixed(2);
+  /* C3 (2026-11-30): workspace_price_slips.split_stakes, exactly: integer cents x thousandths of the decimal odds (rounded down),
+     the split that makes the smaller return largest, that return floored to a cent. Every both-sides amount on this page is what
+     the draft gives for the same budget; null = no margin left after rounding at this budget (no slip is offered). */
+  const mtMilli=x=>{const v=Number(x)*1000,r=Math.round(v);return Math.abs(v-r)<1e-6?r:Math.floor(v);};
+  function mtSplit(total,a,b){
+    const t=Math.floor(Math.round(Number(total)*1e6)/1e4),am=mtMilli(a),bm=mtMilli(b);
+    if(!(t>0)||!(am>1000)||!(bm>1000))return null;
+    const lo=Math.floor(t*bm/(am+bm)),val=s=>Math.min(s*am,(t-s)*bm),s=val(lo+1)>val(lo)?lo+1:lo,g=Math.floor(val(s)/1000);
+    return s<=0||t-s<=0||g<=t?null:{stakes:[s,t-s],back:g,total:t};
+  }
+  const mtCents=c=>'$'+(c/100).toFixed(2);
+  const mtAlt=x=>x.line_type==='alternate'?'<small class="h-pc-alt">Alternate line</small>':'';
   const mtAgo=t=>t==null||!Number.isFinite(t)?'Time unavailable':t<60?'Just now':t<3600?Math.floor(t/60)+' min ago':Math.floor(t/3600)+' h ago';
   const mtSide=s=>s==='over'?'Over':'Under';
   const mtPick=x=>`<b>${esc(x.player)}</b><small>${x.side?esc(mtSide(x.side))+' ':''}${esc(x.line)} ${esc(x.stat_label||'')}${x.period_label?' · '+esc(x.period_label):''}</small><small>${esc(x.event||'')}${x.start_utc?' · '+esc(when(x.start_utc)):''}${mtSports(H.marketDoc).length>1?' · '+esc(SPORTS[x.sport]||x.sport):''}</small>`;
@@ -1960,7 +1975,8 @@ export function mount(C) {
       const d=await api('market-slips?'+params);
       priceDraftRequest=id;
       const text=d.slips.map((l,i)=>`Bet ${i+1}: ${l.book_label} | ${l.player} | ${l.side} ${l.line} ${l.stat_label} (${l.period_label}) | ${l.event} | Odds ${l.american} | Stake $${l.stake.toFixed(2)}`).join('\n');
-      dlg.innerHTML=`<form method="dialog"><button aria-label="Close generated slips">Close</button></form><h2>${d.mode==='arb'?'Two separate matched slips':'Your sportsbook slip'}</h2><p>${esc(d.note)}</p><ol>${d.slips.map(l=>`<li><h3>${esc(l.book_label)}</h3><b>${esc(l.player)} - ${esc(mtSide(l.side))} ${esc(l.line)} ${esc(l.stat_label)}</b><p>${esc(l.period_label)} · ${esc(l.event)}</p><p>Odds ${esc(l.american)} · Stake <strong>${mtMoney(l.stake)}</strong></p></li>`).join('')}</ol>${num(d.profit_if_either_wins)?`<p>If either side wins at these prices: ${mtMoney(d.minimum_return)} returned on ${mtMoney(d.total_stake)} total (${mtMoney(d.profit_if_either_wins)} difference). A push or void is not a winning outcome.</p>`:''}<button data-hub="copy-price-draft">Recheck & copy slips</button><p role="status">${copy?'Rechecked. ':''}No bets have been placed.</p>`;
+      const basis=d.basis&&num(d.basis.p_cal)?`<p class="h-pd-basis">Fair chance ${pct(d.basis.p_cal)} ${esc(mtFrom(d.basis))} · this price needs ${pct(d.basis.needs)}. Sportsbook EV: the average result of this one straight bet, per $100 staked.</p>`:'';
+      dlg.innerHTML=`<form method="dialog"><button aria-label="Close generated slips">Close</button></form><h2>${d.mode==='arb'?'Two separate matched slips':'Your sportsbook slip'}</h2><p>${esc(d.note)}</p>${basis}<ol>${d.slips.map(l=>`<li><h3>${esc(l.book_label)}</h3><b>${esc(l.player)} - ${esc(mtSide(l.side))} ${esc(l.line)} ${esc(l.stat_label)}</b><p>${esc(l.period_label)} · ${esc(l.event)}${l.line_type==='alternate'?' · Alternate line':''}</p><p>Odds ${esc(l.american)} · Stake <strong>${mtMoney(l.stake)}</strong></p><p class="h-pd-age">Price checked ${esc(mtAgo(num(l.age_s)?l.age_s:mtAge(l)).toLowerCase())}</p></li>`).join('')}</ol>${num(d.profit_if_either_wins)?`<p>If either side wins at these prices: ${mtMoney(d.minimum_return)} returned on ${mtMoney(d.total_stake)} total (${mtMoney(d.profit_if_either_wins)} difference). A push or void is not a winning outcome.</p>`:''}<button data-hub="copy-price-draft">Recheck & copy slips</button><p role="status">${copy?'Rechecked. ':''}No bets have been placed.</p>`;
       if(copy){
         try{
           await navigator.clipboard.writeText(text+'\n'+d.note);
@@ -1976,8 +1992,20 @@ export function mount(C) {
           field.focus();field.select();
         }
       }
-    }catch(e){dlg.innerHTML='<form method="dialog"><button>Close</button></form><h2>Slip not generated</h2><p role="alert">'+esc(e.doc?.error||e.message||'Could not verify prices. Refresh and try again.')+'</p>';}
+    }catch(e){dlg.innerHTML='<form method="dialog"><button>Close</button></form><h2>Slip not generated</h2><p role="alert">'+esc(e.doc?.error||e.message||'Could not verify prices. Refresh and try again.')+'</p>'+mtRefusal(e.doc)+'<p>Your total stake stays '+esc(mtMoney(H.mt.stake))+'.</p>';}
     finally{priceDraftBusy=false;}
+  }
+  /* C16 (2026-11-30): a refused draft names each price that moved or went, with its old and new price (workspace_price_slips
+     DraftRefused); the entered stake is kept for the next try */
+  const mtOdds=d=>num(d)&&d>1?(d>=2?'+'+Math.round((d-1)*100):'−'+Math.round(100/(d-1))):null;
+  function mtRefusal(doc){
+    const legs=(doc&&Array.isArray(doc.legs)?doc.legs:[]).filter(l=>l&&l.book);
+    if(!legs.length)return '';
+    const who=l=>esc(l.book_label||l.book)+' '+esc(mtSide(l.side));
+    const line=l=>doc.reason==='stale'?`${who(l)}: price checked ${esc(mtAgo(l.age_s).toLowerCase())}`
+      :l.now==null?`${who(l)}: ${mtOdds(l.was)?esc(mtOdds(l.was))+' is ':''}no longer listed`
+      :mtOdds(l.was)&&l.was!==l.now?`${who(l)} moved ${esc(mtOdds(l.was))} → ${esc(mtOdds(l.now))}`:`${who(l)} now ${esc(mtOdds(l.now)||'')}`;
+    return `<ul class="h-pd-moved">${legs.map(l=>`<li>${line(l)}</li>`).join('')}</ul>`;
   }
   function mtDraftControl(row, mode){
     const start=Date.parse(row.start_utc);
@@ -1986,20 +2014,21 @@ export function mount(C) {
     if(row.flags?.length)return '<small>Price excluded from slips</small>';
     return draftButton(row,mode);
   }
-  function mtEvRow(x,near){
+  function mtEvRow(x,near,model){
     return `<li class="h-pc-row"><div class="h-pc-cell h-pc-pick" data-label="Pick">${mtPick(x)}</div>`
-      +`<div class="h-pc-cell" data-label="Book & price">${mtPrice(x.book_label,x.american)}${x.kind==='prediction'?'<small>Prediction market</small>':''}${H.marketDoc?.owner&&(x.flags||[]).includes('Wide market')?'<small>Wide market (owner)</small>':''}</div>`
+      +`<div class="h-pc-cell" data-label="Book & price">${mtPrice(x.book_label,x.american)}${x.kind==='prediction'?'<small>Prediction market</small>':''}${mtAlt(x)}${H.marketDoc?.owner&&(x.flags||[]).includes('Wide market')?'<small>Wide market (owner)</small>':''}</div>`
       +`<div class="h-pc-cell h-pc-fair" data-label="Fair chance vs needed"><span class="h-pc-wide">${pct(x.p_cal)} vs ${pct(x.needs)}</span><span class="h-pc-narrow">Fair ${pct(x.p_cal)} · needs ${pct(x.needs)}</span><small>${esc(mtFrom(x))}</small>${num(x.p_push)&&x.p_push>0?`<small>Exactly ${esc(x.line)} refunds the stake (${pct(x.p_push)})</small>`:''}</div>`
       +(near?`<div class="h-pc-cell h-pc-value" data-label="Per $100 against fair"><span class="h-pc-chip h-pc-short">${mtSigned(x.per_100)}<i> / $100</i></span></div>`
         :`<div class="h-pc-cell h-pc-value" data-label="Expected per $100"><span class="h-pc-chip">+${mtMoney(x.per_100)}<i> / $100</i></span></div>`)
-      +`<div class="h-pc-cell h-pc-age" data-label="Checked">${esc(mtAgo(mtAge(x)))}${!near&&x.kind==='sportsbook'?mtDraftControl(x,'ev'):''}</div></li>`;
+      +`<div class="h-pc-cell h-pc-age" data-label="Checked">${esc(mtAgo(mtAge(x)))}${!near&&!model&&x.kind==='sportsbook'?mtDraftControl(x,'ev'):''}</div></li>`;
   }
+  const mtArbSplit=x=>{const [a,b]=x.legs||[];return a&&b?mtSplit(H.mt.stake,a.odds,b.odds):null;};
   function mtArbRow(x){
-    const leg=(l,i)=>`<div class="h-pc-cell h-pc-leg" data-label="Bet ${i+1}"><span>${esc(l.book_label)} ${esc(mtSide(l.side))} ${esc(x.line)} ${esc(l.american||'')}</span><small>stake <b data-stake-per100="${Number(l.stake_per_100)}">${mtMoney(l.stake_per_100*H.mt.stake/100)}</b></small><small class="h-pc-leg-age">checked ${esc(mtAgo(mtAge(l)).replace('Time unavailable','—').toLowerCase())}</small></div>`;   /* T21: each leg's own age */
-    const back=(100+Number(x.return_per_100))*H.mt.stake/100;
-    return `<li class="h-pc-row h-pc-arb"><div class="h-pc-cell h-pc-pick" data-label="Pick">${mtPick({...x,side:null})}</div>${(x.legs||[]).map(leg).join('')}`
-      +`<div class="h-pc-cell h-pc-value" data-label="Either way you get"><span class="h-pc-chip"><b data-back-per100="${100+Number(x.return_per_100)}">${mtMoney(back)}</b> back <i data-gain-per100="${Number(x.return_per_100)}">(+${mtMoney(back-H.mt.stake)})</i></span>${NEXT?`<small class="h-pc-margin">Margin ${Number(x.return_per_100).toFixed(2)}%</small>`:''}</div>`
-      +`<div class="h-pc-cell h-pc-age" data-label="Oldest leg checked">${esc(mtAgo(mtLegsAge(x)))}${mtDraftControl(x,'arb')}</div></li>`;
+    const sp=mtArbSplit(x);
+    const leg=(l,i)=>`<div class="h-pc-cell h-pc-leg" data-label="Bet ${i+1}"><span>${esc(l.book_label)} ${esc(mtSide(l.side))} ${esc(x.line)} ${esc(l.american||'')}</span><small>stake <b>${sp?mtCents(sp.stakes[i]):'—'}</b></small><small class="h-pc-leg-age">checked ${esc(mtAgo(mtAge(l)).replace('Time unavailable','—').toLowerCase())}</small></div>`;   /* T21: each leg's own age */
+    return `<li class="h-pc-row h-pc-arb"><div class="h-pc-cell h-pc-pick" data-label="Pick">${mtPick({...x,side:null})}${mtAlt(x)}</div>${(x.legs||[]).map(leg).join('')}`
+      +`<div class="h-pc-cell h-pc-value" data-label="Either way you get">${sp?`<span class="h-pc-chip"><b>${mtCents(sp.back)}</b> back <i>(+${mtCents(sp.back-sp.total)})</i></span>`:'<span class="h-pc-chip h-pc-short">No margin at this stake</span>'}${NEXT?`<small class="h-pc-margin">Margin ${Number(x.return_per_100).toFixed(2)}%</small>`:''}</div>`
+      +`<div class="h-pc-cell h-pc-age" data-label="Oldest leg checked">${esc(mtAgo(mtLegsAge(x)))}${sp?mtDraftControl(x,'arb'):'<small>Rounding to whole cents leaves no margin at this total. A larger total keeps it.</small>'}</div></li>`;
   }
   const mtHead=cols=>`<li class="h-pc-row h-pc-head" aria-hidden="true">${cols.map(c=>`<div class="h-pc-cell">${c}</div>`).join('')}</li>`;
   function mtCompareMarkets(rows,filters){
@@ -2016,7 +2045,7 @@ export function mount(C) {
       return filters.side!=='all'&&filters.side!==side?'Hidden by side filter':'Not listed';
     }
     function priceRow(row){
-      return `<li class="h-pc-row"><div class="h-pc-cell"><b>${esc(row.book_label)}</b>${row.rules_confirmed?'':'<small>Settlement rules unverified</small>'}</div><div class="h-pc-cell">${quote(row,'over')}</div><div class="h-pc-cell">${quote(row,'under')}</div><div class="h-pc-cell">${esc(mtAgo(mtAge(row)))}</div></li>`;
+      return `<li class="h-pc-row"><div class="h-pc-cell"><b>${esc(row.book_label)}</b>${row.rules_confirmed||!H.marketDoc?.owner?'':'<small>Settlement rules not read (owner view)</small>'}${mtAlt(row)}</div><div class="h-pc-cell">${quote(row,'over')}</div><div class="h-pc-cell">${quote(row,'under')}</div><div class="h-pc-cell">${esc(mtAgo(mtAge(row)))}</div></li>`;
     }
     const groups=[...markets.values()].sort((a,b)=>b.length-a.length);
     const content=groups.map(group=>{
@@ -2039,7 +2068,10 @@ export function mount(C) {
       :Number.isFinite(builtAge)&&builtAge>120?`<p class="h-mt-state" role="status">These prices were built ${ageText(builtAge)} ago. Refresh prices for the current sheet.</p>`:'';
     const ready=sports.filter(s=>d.sports[s]?.state!=='unavailable');
     if(sports.length&&!ready.length)return head+'<p class="h-mt-state" role="status">Prices could not be read just now. Use Refresh prices to try again.</p>';
-    let ev=[],arb=[],near=[],comparisons=[],pairs=[],all=0,quotes=0,lines=0;
+    /* C7 (2026-11-30): one sport that could not be read is named, never dropped silently */
+    const down=sports.filter(s=>!ready.includes(s)),names=a=>a.map(s=>SPORTS[s]||s).join(', ');
+    const partial=down.length?`<p class="h-mt-state h-warning" role="status">Prices for ${esc(names(down))} could not be read just now; showing ${esc(names(ready))}. Use Refresh prices to try again.</p>`:'';
+    let ev=[],arb=[],near=[],comparisons=[],pairs=[],model=[],all=0,quotes=0,lines=0;
     /* the server's own age limits, applied again on every draw: a sheet left open never shows a pair or price it would no longer
        build (review 2026-11-05). The tab also reloads the sheet when it comes back into view (see visibilitychange below). */
     const m0=d.method||{},evMax=Number(m0.ev_stale_s)||1800,arbMax=Number(m0.arb_max_age_s)||300;
@@ -2051,7 +2083,9 @@ export function mount(C) {
         const prices=Object.entries(r.prices||{}).filter(([side])=>mtKeep(s,{...r,side},false));
         if(prices.length)comparisons.push({...r,prices:Object.fromEntries(prices)});
       }
-      if(mode!=='ev')pairs.push(...(x.closest_pairs||[]).filter(r=>liveArb(r)&&mtKeep(s,r,true)));
+      /* near misses carry their own ages and reason (server); shown while their prices are within the display limit */
+      if(mode!=='ev')pairs.push(...(x.closest_pairs||[]).filter(r=>mtLegsAge(r)<=evMax&&mtKeep(s,r,true)));
+      if(mode!=='arb')model.push(...(x.ev_model||[]).filter(r=>mtBook(r)&&live(r)&&mtKeep(s,r,false)));
       const e=mode==='arb'?[]:(x.ev||[]).filter(r=>mtBook(r)&&live(r)),a=mode==='ev'?[]:(x.arbitrage||[]).filter(liveArb);all+=e.length+a.length;
       ev.push(...e.filter(r=>mtKeep(s,r,false)&&num(r.ev)&&r.ev>=Number(f.minEv)));
       arb.push(...a.filter(r=>mtKeep(s,r,true)));
@@ -2060,31 +2094,58 @@ export function mount(C) {
     arb.sort((a,b)=>f.sort==='fresh'?mtLegsAge(a)-mtLegsAge(b):b.return_per_100-a.return_per_100||mtLegsAge(a)-mtLegsAge(b));
     const at=new Date(d.as_of),clock=Number.isFinite(at.getTime())?at.toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}):'';
     const one=sports.length===1&&['cs2','lol'].includes(sports[0])?sports[0]:null;
-    let body='';
+    let body=partial;
+    /* C5 / C6 (2026-11-30): three different empty answers, never one generic line. (1) a fair chance cannot be computed with the
+       books that have confirmed rules here (a price needs 2 OTHER independent books); (2) no both-sides pair can meet the 5-minute
+       rule with prices as they arrive (with the real ages); (3) prices were checked and nothing qualifies. */
+    const bookSports=ready.filter(s=>!['cs2','lol'].includes(s)&&(d.sports[s]?.quotes_checked||0)>0);
+    const famText=s=>{const fs=(d.sports[s]?.priced_by||[]).filter(x=>(x.books||[]).length);return fs.length?fs.map(x=>x.books.map(b=>b.label).join(' / ')).join(' and '):'none';};
+    const evImpossible=mode!=='arb'&&bookSports.length&&bookSports.every(s=>d.sports[s]?.sections_possible&&!d.sports[s].sections_possible.ev);
+    const evWhy=evImpossible?`<p class="h-mt-state h-pc-none" role="status"><b class="h-empty-title">Sportsbook EV cannot be computed with these books</b>A fair chance for a price needs ${Number(d.sports[bookSports[0]].min_books)||2} other independent books with confirmed settlement rules besides the book being priced. ${bookSports.map(s=>`${esc(SPORTS[s]||s)}: ${esc(famText(s))}`).join('. ')}. Price comparisons below are listed for reference.</p>`:'';
+    const minsUp=s=>Math.max(1,Math.round((s||0)/60));
+    const arbWhy=()=>{
+      const w=bookSports.map(s=>d.sports[s]?.arb_window).filter(Boolean),lim=arbMax;
+      const pairable=w.reduce((n,x)=>n+(x.lines||0),0),met=w.reduce((n,x)=>n+(x.met||0),0);
+      const fresh=w.map(x=>x.freshest_s).filter(num),med=w.map(x=>x.median_s).filter(num);
+      if(!bookSports.length)return '';
+      if(!pairable)return `No line has two books with the same settlement rules pricing Over and Under right now, so no pair can form.`;
+      if(!met&&fresh.length)return `A pair needs both prices checked within ${minsUp(lim)} min. On the ${pairable.toLocaleString()} lines where two compatible books price both sides, the freshest pairing was checked ${minsUp(Math.min(...fresh))} min ago${med.length?` (typical ${minsUp(Math.max(...med))} min)`:''}, so none qualifies.`;
+      return `${pairable.toLocaleString()} lines have two compatible books; none returns more than the total staked at current prices.`;
+    };
     if(one&&!all&&!(d.sports[one]?.sections_possible?.ev||d.sports[one]?.sections_possible?.arb))
-      body=`<p class="h-mt-state h-pc-none">No sportsbook offers ${esc(SPORTS[one])} prices right now, so there is nothing to check here. ${esc(SPORTS[one])} lines are on the Board.</p>`;
+      body+=`<p class="h-mt-state h-pc-none">No sportsbook offers ${esc(SPORTS[one])} prices right now, so there is nothing to check here. ${esc(SPORTS[one])} lines are on the Board.</p>`;
+    else if(!ev.length&&!arb.length&&!all&&evImpossible&&mode==='ev')body+=evWhy;
     else if(!ev.length&&!arb.length&&!all&&near.length){
       /* T6: nothing pays more than its fair chance, so the sheet lists what is closest, best first, instead of one empty line */
       near.sort((a,b)=>f.sort==='fresh'?(mtAge(a)??1e12)-(mtAge(b)??1e12):f.sort==='chance'?b.p_cal-a.p_cal:b.per_100-a.per_100);
-      body=`<section class="h-pc-section h-pc-near" aria-label="Closest to their fair chance"><h3>Closest to their fair chance</h3><p class="h-pc-ask">No price pays more than its fair chance right now. Checked ${quotes.toLocaleString()} prices on ${lines.toLocaleString()} lines${clock?' at '+esc(clock):''}. These come closest, best first.</p>`
+      body+=`<section class="h-pc-section h-pc-near" aria-label="Closest to their fair chance"><h3>Closest to their fair chance</h3><p class="h-pc-ask">No price pays more than its fair chance right now. Checked ${quotes.toLocaleString()} prices on ${lines.toLocaleString()} lines${clock?' at '+esc(clock):''}. These come closest, best first.</p>`
         +`<ol class="h-pc-list h-pc-ev${f.dense?' is-compact':''}">${mtHead(['Pick','Book &amp; price','Fair chance vs needed','Per $100 against fair','Checked'])}${near.map(x=>mtEvRow(x,true)).join('')}</ol></section>`;}
     else if(!ev.length&&!arb.length)
-      body=all?`<p class="h-mt-state h-pc-none">No prices match these filters. Clear a filter to see all ${all} rows. <button type="button" data-hub="mt-clear">Clear filters</button></p>`
-        :mode==='arb'?`<p class="h-mt-state h-pc-none"><b class="h-empty-title">No arbitrage right now</b>${clock?`Last checked ${esc(clock)}.`:''}</p>`
-        :`<p class="h-mt-state h-pc-none">Nothing worth acting on right now. Checked ${quotes.toLocaleString()} prices on ${lines.toLocaleString()} lines${clock?' at '+esc(clock):''}.</p>`;
+      body+=all?`<p class="h-mt-state h-pc-none">No prices match these filters. Clear a filter to see all ${all} rows. <button type="button" data-hub="mt-clear">Clear filters</button></p>`
+        :mode==='arb'?`<p class="h-mt-state h-pc-none" role="status"><b class="h-empty-title">No arbitrage right now</b>${esc(arbWhy())}${clock?` Last checked ${esc(clock)}.`:''}</p>`
+        :evImpossible?evWhy:`<p class="h-mt-state h-pc-none">Nothing worth acting on right now. Checked ${quotes.toLocaleString()} prices on ${lines.toLocaleString()} lines${clock?' at '+esc(clock):''}.</p>`;
     if(ev.length){const x=ev[0];
-      body+=`<section class="h-pc-section" aria-label="Prices better than the fair chance"><h3>Prices better than the fair chance</h3><p class="h-pc-ask">Which single bets pay more than their real chance is worth?</p>`
+      body+=`<section class="h-pc-section" aria-label="Prices better than the fair chance"><h3>Prices better than the fair chance</h3><p class="h-pc-ask">Which single bets pay more than their real chance is worth? Sportsbook EV: the average result of one straight bet per $100 at the book's price, with the fair chance from other books.</p>${mtStakeBox('Stake for a bet slip')}`
         +`<p class="h-pc-example">${esc(x.book_label)} pays ${esc(x.american)} on ${esc(mtSide(x.side))} ${esc(x.line)}, which needs a ${pct(x.needs)} chance to break even${num(x.p_push)&&x.p_push>0?` (exactly ${esc(x.line)} refunds the stake)`:''}. The fair chance is ${pct(x.p_cal)}, so over many bets like this you would average about +${mtMoney(x.per_100)} per $100.</p>`
         +`<ol class="h-pc-list h-pc-ev${f.dense?' is-compact':''}">${mtHead(['Pick','Book &amp; price','Fair chance vs needed','Expected per $100','Checked'])}${ev.map(x=>mtEvRow(x,false)).join('')}</ol></section>`;}
     if(arb.length){const x=arb[0],[l1,l2]=x.legs;
       body+=`<section class="h-pc-section" aria-label="Bet both sides at two books"><h3>Bet both sides at two books</h3><p class="h-pc-ask">Where can I cover Over and Under at different books and win either way?</p>`
-        +`<label class="h-pc-stake">Total stake <span>$</span><input id="hub-mt-stake" type="number" inputmode="decimal" min="1" max="100000" step="1" value="${esc(H.mt.stake)}"></label>`
-        +`<p class="h-pc-example">Put <b data-stake-per100="${Number(l1.stake_per_100)}">${mtMoney(l1.stake_per_100*H.mt.stake/100)}</b> on ${esc(mtSide(l1.side))} at ${esc(l1.book_label)} ${esc(l1.american)} and <b data-stake-per100="${Number(l2.stake_per_100)}">${mtMoney(l2.stake_per_100*H.mt.stake/100)}</b> on ${esc(mtSide(l2.side))} at ${esc(l2.book_label)} ${esc(l2.american)}: either result pays about <b data-back-per100="${100+Number(x.return_per_100)}">${mtMoney((100+Number(x.return_per_100))*H.mt.stake/100)}</b> for <b data-stake-total>${mtMoney(H.mt.stake)}</b> staked.</p>`
+        +(ev.length?'':mtStakeBox('Total stake'))
+        +(()=>{const sp=mtArbSplit(x);return sp?`<p class="h-pc-example">Put <b>${mtCents(sp.stakes[0])}</b> on ${esc(mtSide(l1.side))} at ${esc(l1.book_label)} ${esc(l1.american)} and <b>${mtCents(sp.stakes[1])}</b> on ${esc(mtSide(l2.side))} at ${esc(l2.book_label)} ${esc(l2.american)}: either result pays at least <b>${mtCents(sp.back)}</b> for <b>${mtCents(sp.total)}</b> staked.</p>`
+          :`<p class="h-pc-example">At ${esc(mtMoney(H.mt.stake))} the best pair leaves no margin once each stake is rounded to whole cents.</p>`;})()
         +`<ol class="h-pc-list h-pc-arbs${f.dense?' is-compact':''}">${mtHead(['Pick','Bet 1','Bet 2','Either way you get','Checked'])}${arb.map(mtArbRow).join('')}</ol></section>`;}
     if(pairs.length){
       pairs.sort((a,b)=>b.margin_pct-a.margin_pct);
-      body+=`<section class="h-pc-section" aria-label="Closest matched prices"><h3>Closest matched prices</h3><p>Not arbitrage: these fresh, settlement-compatible prices return less than or equal to the amount staked. No slips are generated from this list.</p><ol class="h-pc-list">${pairs.slice(0,25).map(r=>`<li class="h-pc-row"><div class="h-pc-cell">${mtPick(r)}</div>${r.legs.map(l=>`<div class="h-pc-cell">${esc(l.book_label)}<small>${esc(mtSide(l.side))} ${esc(r.line)} / ${esc(l.american)}</small></div>`).join('')}<div class="h-pc-cell">${Number(r.margin_pct).toFixed(2)}%<small>Matched-price margin</small></div><div class="h-pc-cell">${esc(mtAgo(mtLegsAge(r)))}</div></li>`).join('')}</ol></section>`;
+      /* near misses (2026-11-30): never arbitrage, never a slip; each says why, with each price's own age */
+      const why=r=>r.reason==='too_old'||(Number(r.margin_pct)>0&&mtLegsAge(r)>arbMax)?`Both prices must be checked within ${minsUp(r.limit_s||arbMax)} min; ${r.legs.map(l=>esc(l.book_label)+' '+esc(mtAgo(mtAge(l)).toLowerCase())).join(', ')}.`:`Returns less than the total staked at these prices.`;
+      body+=`<section class="h-pc-section" aria-label="Closest matched prices"><h3>Closest matched prices</h3><p>Not arbitrage: the best Over and Under pairing on these lines, from two books with the same settlement rules. No slips are generated from this list.</p><ol class="h-pc-list">${pairs.slice(0,25).map(r=>`<li class="h-pc-row"><div class="h-pc-cell">${mtPick(r)}${mtAlt(r)}</div>${r.legs.map(l=>`<div class="h-pc-cell">${esc(l.book_label)}<small>${esc(mtSide(l.side))} ${esc(r.line)} / ${esc(l.american)}</small><small>checked ${esc(mtAgo(mtAge(l)).toLowerCase())}</small></div>`).join('')}<div class="h-pc-cell">${Number(r.margin_pct).toFixed(2)}%<small>Matched-price margin</small></div><div class="h-pc-cell h-pc-why">${why(r)}</div></li>`).join('')}</ol></section>`;
     }
+    if(model.length){
+      model.sort((a,b)=>b.per_100-a.per_100);
+      body+=`<section class="h-pc-section" aria-label="Priced with Grader's chance"><h3>Priced with Grader's chance</h3><p>Grader's model chance against the book's price, kept apart from prices rated by other books. No bet slip is made from these.</p>`
+        +`<ol class="h-pc-list h-pc-ev h-pc-model${f.dense?' is-compact':''}">${mtHead(['Pick','Book &amp; price','Grader chance vs needed','Expected per $100','Checked'])}${model.map(x=>mtEvRow(x,false,true)).join('')}</ol></section>`;
+    }
+    if(evImpossible&&mode==='all'&&!ev.length&&body.indexOf('h-empty-title')<0)body+=evWhy;
     if(comparisons.length)body+=mtCompareMarkets(comparisons,f);
     const m=d.method||{},mins=s=>Math.round((s||0)/60);
     const method=`<details class="h-mt-method"><summary>How these numbers are worked out</summary><ul>`
@@ -2106,14 +2167,20 @@ export function mount(C) {
         +(ex.length?`<details><summary>Prices not rated, and why</summary>${ex.map(([k,n])=>`<p>${esc(k)}: ${Number(n)} prices</p>`).join('')}${exl.map(([k,n])=>`<p>${esc(k)}: ${Number(n)} lines</p>`).join('')}</details>`:'');}).join('');
     return `<details class="h-mt-owner"><summary>Owner check</summary>${parts}</details>`;
   }
+  /* C15 (2026-11-30): the same limits as the draft ($1 to $100,000, whole cents, rounded down); an amount outside them is
+     refused here with a reason and the last valid stake is kept, so the list never shows a split the server would refuse */
+  function mtStakeBox(label){
+    return `<label class="h-pc-stake">${esc(label)} <span>$</span><input id="hub-mt-stake" type="number" inputmode="decimal" min="1" max="100000" step="0.01" value="${esc(H.mt.stakeRaw??H.mt.stake)}"${H.mt.stakeError?' aria-invalid="true" aria-describedby="hub-mt-stake-err"':''}></label>`
+      +(H.mt.stakeError?`<p class="h-pc-stake-err" id="hub-mt-stake-err" role="alert">${esc(H.mt.stakeError)}</p>`:'');
+  }
   function mtStakeInput(e){
     if(e.target.id!=='hub-mt-stake')return;
-    const v=Number(e.target.value);if(!(v>0&&v<=100000))return;
-    H.mt.stake=v;const box=$('hub-market-results');
-    box.querySelectorAll('[data-stake-per100]').forEach(b=>{b.textContent=mtMoney(Number(b.dataset.stakePer100)*v/100);});
-    box.querySelectorAll('[data-back-per100]').forEach(b=>{b.textContent=mtMoney(Number(b.dataset.backPer100)*v/100);});
-    box.querySelectorAll('[data-gain-per100]').forEach(b=>{b.textContent='(+'+mtMoney(Number(b.dataset.gainPer100)*v/100)+')';});
-    box.querySelectorAll('[data-stake-total]').forEach(b=>{b.textContent=mtMoney(v);});
+    const raw=e.target.value,v=Math.floor(Math.round(Number(raw)*1e6)/1e4)/100;
+    H.mt.stakeRaw=raw;
+    if(!(Number.isFinite(v)&&v>=1&&v<=100000))H.mt.stakeError='Enter a total stake from $1 to $100,000.';
+    else{H.mt.stakeError='';H.mt.stake=v;}
+    paintMarketResults();
+    const box=$('hub-mt-stake');if(box){box.focus({preventScroll:true});}
   }
   const MT_CSS='#u-hub .h-price-draft{width:min(640px,90vw);max-height:85vh;overflow:auto;background:var(--u-bg);color:var(--u-text);border:1px solid var(--u-line);padding:24px;border-radius:12px}#u-hub .h-price-draft>form{padding:0;border:0;background:none;display:flex;justify-content:flex-end;margin:0 0 12px}#u-hub .h-price-draft ol{padding:0;list-style:none}#u-hub .h-price-draft li{border-top:1px solid var(--u-line);padding:12px 0}#u-hub .h-price-draft button,#u-hub .h-pc-age button{min-height:44px}#u-hub .h-pc-age button{display:block;margin-top:8px}'
     +'#u-hub .h-market-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:end;padding:12px;margin:0 0 14px;border:1px solid var(--u-line);border-radius:9px;background:var(--u-panel)}'
@@ -2134,7 +2201,11 @@ export function mount(C) {
     +'#u-hub .h-pc-chip.h-pc-short{background:rgba(148,163,184,.14);color:var(--u-text)}'
     +'#u-hub .h-pc-chip i{font-style:normal;font-weight:400;color:var(--u-muted)}#u-hub .h-pc-age{color:var(--u-muted);font-size:12px}'
     +'#u-hub .h-pc-list.is-compact .h-pc-row{padding-top:5px;padding-bottom:5px;font-size:12px}#u-hub .h-pc-list.is-compact .h-pc-cell small{display:inline;margin-left:6px}'
-    +'#u-hub .h-pc-stake{display:inline-flex;align-items:center;gap:6px;margin:0 0 8px;color:var(--u-muted)}#u-hub .h-pc-stake input{width:110px;min-height:40px}'
+    +'#u-hub .h-pc-stake{display:inline-flex;align-items:center;gap:6px;margin:0 0 8px;color:var(--u-muted)}#u-hub .h-pc-stake input{width:120px;min-height:40px;font-variant-numeric:tabular-nums}'
+    +'#u-hub .h-pc-stake-err{margin:-4px 0 8px;color:var(--u-text);font-size:12px}#u-hub .h-pc-stake input[aria-invalid=true]{border-color:var(--u-warn,#d97706)}'
+    +'#u-hub .h-pc-alt{color:var(--u-muted)}#u-hub .h-pc-why{font-size:12px;color:var(--u-muted)}#u-hub .h-pd-moved{margin:8px 0;padding-left:18px}#u-hub .h-pd-age{color:var(--u-muted);font-size:12px;margin:2px 0 0}'
+    +'#u-hub .h-pd-basis{font-size:13px;color:var(--u-muted)}#u-hub .h-mt-check{display:inline-flex!important;flex-direction:row!important;align-items:center;gap:8px;min-height:40px;font-size:13px!important;color:var(--u-text)!important}'
+    +'#u-hub .h-mt-check input{width:auto!important;min-height:0!important}#u-hub .h-pc-list,#u-hub .h-pc-chip,#u-hub .h-pc-age{font-variant-numeric:tabular-nums}'
     +'#u-hub .h-mt-state{padding:12px;border:1px dashed var(--u-line);border-radius:8px;color:var(--u-muted)}#u-hub .h-mt-state.h-warning{color:var(--u-text);border-color:var(--u-line2)}'
     +'#u-hub .h-mt-method ul{margin:6px 0;padding-left:18px}#u-hub .h-mt-method li{margin:4px 0}'
     +'#u-hub .h-market-tools .h-table-wrap{overflow-x:auto;margin:6px 0 14px}#u-hub .h-owner-table{width:100%;border-collapse:collapse}#u-hub .h-owner-table small{display:block}#u-hub .h-owner-table .h-num{white-space:nowrap}'
@@ -2177,10 +2248,10 @@ export function mount(C) {
     if(!$('hub-market-results')){
       // flag-on styles travel with the flag-on markup, so hub.css keeps its bytes
       if(!$('hub-mt-style'))document.head.insertAdjacentHTML('beforeend',`<style id="hub-mt-style">${MT_CSS}</style>`);
-      if(host)host.innerHTML=`<section class="h-market-tools h-mt-own" id="hub-market-tools" data-mode="${mode}"><div class="h-section-head"><div><h2 tabindex="-1">${mode==='arb'?'Both sides at two books':'Sportsbook prices above their fair chance'}</h2><p>${mode==='arb'?'Lines where two books let you bet Over and Under and get more back than you staked either way.':'Single bets whose price pays more than the fair chance is worth, best first.'}</p></div><button data-hub="refresh-markets">Refresh prices</button></div><div id="hub-market-filters"></div><div id="hub-market-results" aria-live="polite"></div></section>`;
+      if(host)host.innerHTML=`<section class="h-market-tools h-mt-own" id="hub-market-tools" data-mode="${mode}"><div class="h-section-head"><div><h2 tabindex="-1">${mode==='arb'?'Both sides at two books':'Sportsbook prices above their fair chance'}</h2><p>${mode==='arb'?'Lines where two books let you bet Over and Under and get more back than you staked either way.':'Sportsbook EV: single bets whose price pays more than the fair chance is worth, per $100 staked, best first. Pick\'em entry EV above is per pick on the selected entry.'}</p></div><button data-hub="refresh-markets">Refresh prices</button></div><div id="hub-market-filters"></div><div id="hub-market-results" aria-live="polite"></div></section>`;
       else ($('hub-tools-alerts')||$('hub-tools-body')).insertAdjacentHTML($('hub-tools-alerts')?'beforebegin':'beforeend',`<section class="h-market-tools" id="hub-market-tools" data-mode="all"><div class="h-section-head"><div><span class="h-eyebrow">PRICE RESEARCH</span><h2 tabindex="-1">Price check</h2><p>Prices that pay more than they should, and lines where two books let you bet both sides and win either way.</p></div><button data-hub="refresh-markets">Refresh prices</button></div><p class="h-pc-lede">Each row is a single bet at one book. Green is what the price pays over its fair chance, per $100.</p><div id="hub-market-filters"></div><div id="hub-market-results" aria-live="polite"></div></section>`);
       const box=$('hub-market-filters');
-      const read=e=>{const id=(e.target.id||'').replace('hub-mt-','');if(!(id in H.mt)||id==='dense')return;H.mt[id]=e.target.value;if(id in MT_KEEP)mtRemember();paintMarketResults();};
+      const read=e=>{const id=(e.target.id||'').replace('hub-mt-','');if(!(id in H.mt)||id==='dense')return;H.mt[id]=e.target.type==='checkbox'?e.target.checked:e.target.value;if(id in MT_KEEP)mtRemember();paintMarketResults();};
       box.addEventListener('input',e=>{if(e.target.id==='hub-mt-q')read(e);});
       box.addEventListener('change',e=>{if(e.target.id!=='hub-mt-q')read(e);if(e.target.id==='hub-mt-league')paintMarkets();});
       box.addEventListener('toggle',e=>{if(e.target.classList?.contains('h-mt-more'))H.mt.moreOpen=e.target.open;},true);
