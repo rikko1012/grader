@@ -362,3 +362,16 @@ html[data-ui-v3] #u-hub #hub-detail .sc-stat:is(.is-good,.is-poor) i.v3p-up::bef
 html[data-ui-v3] #u-hub #hub-detail .sc-stat:is(.is-good,.is-poor) i.v3p-dn::before{border-bottom:0;border-top:5px solid currentColor}
 html[data-ui-v3] #u-hub #hub-detail .sc-scene__stat i:is(.sc-v-good,.sc-v-poor).v3p-up::before{border-top:0;border-bottom:4px solid currentColor}
 html[data-ui-v3] #u-hub #hub-detail .sc-scene__stat i:is(.sc-v-good,.sc-v-poor).v3p-dn::before{border-bottom:0;border-top:4px solid currentColor}
+/* ---- tm-1 two-map BO3 history (player.js tmhHtml), under the 2-map combine; the H2H table's look; fits 375 px (5 columns, stacked cells) ---- */
+html[data-ui-v3] #u-hub #hub-detail>.v3p-tmh{padding:4px var(--sc-gutter) 8px;min-width:0}
+html[data-ui-v3] #u-hub #hub-detail .v3p-tmh-in{display:grid;gap:6px;min-width:0}
+html[data-ui-v3] #u-hub #hub-detail .v3p-tmh-note{margin:0;font:500 13px/1.35 var(--sc-font);color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-detail .v3p-tmh .v3p-tablewrap{padding:0 0 4px}
+html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td small{display:block;font-size:11px;color:var(--sc-muted);white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td:first-child{white-space:normal;overflow-wrap:anywhere}
+html[data-ui-v3] #u-hub #hub-detail .v3p-tmh-stats{grid-template-columns:repeat(4,minmax(0,1fr))}
+html[data-ui-v3] #u-hub #hub-detail .v3p-tmh-stats[data-n="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+html[data-ui-v3] #u-hub #hub-detail .v3p-tmh-stats small{display:block;font-size:11px;color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-detail .v3p-tmh .sc-src{margin:0}
+@media (max-width:420px){html[data-ui-v3] #u-hub #hub-detail .v3p-tmh-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container v3card (min-width:900px){html[data-ui-v3] #u-hub #hub-detail>.v3p-tmh{padding-left:0;padding-right:0}}

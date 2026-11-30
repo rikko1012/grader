@@ -6959,7 +6959,9 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               "SCOUT_LINE_MOVE_NOTES",
               # owner 2026-11-29 lu-1 ("if a line is higher than usual there must be a reason"): line vs usual + its pre-game
               # reason on the card, weight 0 (cs2_line_usual.py)
-              "SCOUT_LINE_USUAL")
+              "SCOUT_LINE_USUAL",
+              # owner 2026-11-30 tm-1: the v3 CS2 card's two-map BO3 history (two_map_history.py; display only, never a grade input)
+              "SCOUT_TWO_MAP_HISTORY")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is
