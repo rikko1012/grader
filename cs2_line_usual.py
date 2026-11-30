@@ -622,13 +622,15 @@ def _eligible_tile(store, x, t):
 PICK_QUOTE_MAX = 400           # lc-6: pick rows whose stored quote one pass reads (pick-log basis rows only; cached per fold)
 
 
-def quote_category(q):
+def quote_category(q, book=None):
     """lc-6: the side category one stored forecast quote states (forecasts.quote, written by server.py with each forecast
     revision): its "over_available" / "under_available" - the adapter's own listed-sides flags on the graded board row
     (prizepicks.py / underdog.py), the flags closing_lines._offered writes a closing row's over_offered / under_offered from.
     A flag the quote does not carry as a boolean falls back to the pl-2 anchor record of the same offer (anchors.target
     over_offered / under_offered, when it is a boolean); otherwise that side is not established (None). Tri-state: never
-    inferred from a payout or from what an older filter allowed. q: the parsed quote dict or its JSON text."""
+    inferred from a payout or from what an older filter allowed. q: the parsed quote dict or its JSON text. book: the graded
+    offer's platform (else the quote's anchors.target book); an Underdog one-side quote is unverified
+    (workspace_linehist.book_category: Underdog's adapter keeps only active options)."""
     if isinstance(q, str):
         try:
             import json
@@ -646,10 +648,12 @@ def quote_category(q):
             return v
         v = tgt.get(offered)
         return v if isinstance(v, bool) else None
-    return lu.side_category(flag("over_available", "over_offered"), flag("under_available", "under_offered"))
+    import workspace_linehist as wl
+    return wl.book_category(book or tgt.get("book"),
+                            lu.side_category(flag("over_available", "over_offered"), flag("under_available", "under_offered")))
 
 
-def _pick_cats(store, rows):
+def _pick_cats(store, rows, book=None):
     """lc-6: {pick row id: side category} for the pick-log basis lines `rows` ({"_rid", "line", "_st"}): the newest forecast of that
     pick logged before the event's start at the same line that has a stored board quote (forecasts.quote), read by pick_id
     (indexed, chunked, at most PICK_QUOTE_MAX new ids per call; cached on the fold). No quote -> not in the answer (unverified)."""
@@ -675,7 +679,7 @@ def _pick_cats(store, rows):
                             continue
                         best[pk] = q                    # ascending id: the newest qualifying quote wins
                 for pk in todo:
-                    store.qcat[pk] = quote_category(best[pk]) if pk in best else None
+                    store.qcat[pk] = quote_category(best[pk], book) if pk in best else None
             else:
                 store.qcat.update({pk: None for pk in todo})
         except (sqlite3.Error, LookupError):
@@ -863,7 +867,7 @@ def _prior_for(store, x, t, now):
     # record: the board quote saved with that pick's forecast revision (quote_category: forecasts.quote over_available /
     # under_available, logged before the event's start at the same line). A line with no such quote is unverified_sides and never
     # counts (kept as stored).
-    cats = _pick_cats(store, rows)
+    cats = _pick_cats(store, rows, _book(x))
     for r in rows:
         r["category"] = cats.get(r["_rid"])
     cat, kept = _offer_category(x), []
@@ -1848,7 +1852,7 @@ SIDES_RULE = ("lc-6: a unit is compared only with a closing of the SAME side cat
               "counted apart (uncertain), never in the verified available count, toward_side or their denominator.")
 
 
-def _quote_sides(pcon, fids):
+def _quote_sides(pcon, fids, books=None):
     """{forecast id: side category} from the board quote saved with each forecast revision (quote_category: the adapter's
     over_available / under_available as graded). Indexed by primary key, chunked. A quote that does not state a side ->
     unverified."""
@@ -1863,7 +1867,7 @@ def _quote_sides(pcon, fids):
             part = ids[i:i + UNIT_CHUNK]
             for fid, q in pcon.execute(f"SELECT id, quote FROM forecasts WHERE id IN ({','.join('?' * len(part))})", part):
                 if q:
-                    out[fid] = quote_category(q)
+                    out[fid] = quote_category(q, (books or {}).get(fid))
     except sqlite3.Error:
         return out
     return out
@@ -2135,7 +2139,8 @@ def closing_report(now=None, closing_path=None, write=False, picks_con=None):
                 sett = _read_settlements(units, pcon) if pcon is not None else None
             except sqlite3.Error as e:
                 doc["eligibility_error"], sett = type(e).__name__, None
-            qcat = _quote_sides(pcon, [u["forecast_id"] for u in units if not u.get("side_category")])
+            qcat = _quote_sides(pcon, [u["forecast_id"] for u in units if not u.get("side_category")],
+                                {u["forecast_id"]: u.get("book") for u in units if not u.get("side_category")})
             for u in units:
                 if u["side"] not in ("More", "Less"):
                     doc["excluded"]["unknown_side"] += 1

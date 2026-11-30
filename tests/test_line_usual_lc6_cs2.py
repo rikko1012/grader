@@ -7,6 +7,8 @@ admin only. Every name and number is a TEST FIXTURE."""
 import json
 import sqlite3
 
+import pytest
+
 import closing_lines as cl
 import cs2_line_usual as clu
 import line_usual as lu
@@ -54,13 +56,19 @@ def test_usual_without_a_category_is_exactly_as_before_and_with_one_leaves_other
 
 def test_offer_and_closing_categories_read_their_own_records():
     assert wl.offer_category(board_row()) == lu.TWO_SIDED
-    assert wl.offer_category(board_row(under_available=False)) == lu.ONE_SIDED_OVER
+    assert wl.offer_category(board_row(book="prizepicks", under_available=False)) == lu.ONE_SIDED_OVER
     assert wl.offer_category(board_row(over_available=False, under_available=False)) == lu.UNVERIFIED_SIDES
-    # the closing row's capture rule (closing_lines._offered): an Underdog row without the flags reads its payouts
-    ud = {k: v for k, v in board_row().items() if not k.endswith("_available")}
-    assert wl.offer_category(dict(ud, higher=1.8, lower=None)) == lu.ONE_SIDED_OVER
+    # r5-final: Underdog's adapter keeps only ACTIVE options, so a one-side Underdog record (a one-listed line or a suspended
+    # side) never establishes a one-sided category
+    assert wl.offer_category(board_row(under_available=False)) == lu.UNVERIFIED_SIDES
+    # the closing row's capture rule (closing_lines._offered): a row without the flags reads its payouts
+    pp = {k: v for k, v in board_row(book="prizepicks").items() if not k.endswith("_available")}
+    assert wl.offer_category(dict(pp, higher=1.8, lower=None)) == lu.ONE_SIDED_OVER
     assert wl.closing_category({"over_offered": 1, "under_offered": 1}) == lu.TWO_SIDED
-    assert wl.closing_category(dict(OVER_ONLY)) == lu.ONE_SIDED_OVER
+    assert wl.closing_category(dict(OVER_ONLY), "prizepicks") == lu.ONE_SIDED_OVER
+    assert wl.closing_category(dict(OVER_ONLY, book="prizepicks"), "underdog") == lu.ONE_SIDED_OVER     # the row's own book
+    assert wl.closing_category(dict(OVER_ONLY), "underdog") == lu.UNVERIFIED_SIDES
+    assert wl.closing_category(dict(OVER_ONLY, book="underdog"), "prizepicks") == lu.UNVERIFIED_SIDES
     assert wl.closing_category({"line": 30.5}) == lu.UNVERIFIED_SIDES                    # a read that did not select the flags
     assert wl.closing_category(dict(UNSTATED)) == lu.UNVERIFIED_SIDES
 
@@ -70,8 +78,12 @@ def test_a_forecast_quote_is_read_in_the_shape_server_py_stores_it():
     and the pl-2 anchor record (anchors.target over_offered / under_offered) inside; both adapters set the flags as booleans
     (prizepicks.py / underdog.py)."""
     assert clu.quote_category(quote_doc(True, True)) == lu.TWO_SIDED
-    assert clu.quote_category(json.dumps(quote_doc(True, False))) == lu.ONE_SIDED_OVER           # stored JSON text
-    assert clu.quote_category(quote_doc(False, True)) == lu.ONE_SIDED_UNDER
+    assert clu.quote_category(json.dumps(quote_doc(True, False)), "prizepicks") == lu.ONE_SIDED_OVER   # stored JSON text
+    assert clu.quote_category(quote_doc(False, True), "prizepicks") == lu.ONE_SIDED_UNDER
+    # r5-final: an Underdog quote with one side does not establish a one-sided listing (active options only)
+    assert clu.quote_category(quote_doc(True, False), "underdog") == lu.UNVERIFIED_SIDES
+    assert clu.quote_category(dict(quote_doc(True, False), anchors={"target": {"book": "underdog"}})) == lu.UNVERIFIED_SIDES
+    assert clu.quote_category(dict(quote_doc(True, False), anchors={"target": {"book": "prizepicks"}})) == lu.ONE_SIDED_OVER
     real = dict(quote_doc(True, True), anchors={"target": {"book": "underdog", "over_offered": True, "under_offered": None}})
     assert clu.quote_category(real) == lu.TWO_SIDED                     # the top-level flags are the graded row's own
     old = {"price_over": None, "payout_over": 1.0, "payout_under": 1.0, "feed_odds_type": "standard"}
@@ -95,19 +107,22 @@ def _mixed():
     return [crow(0, 30.0), crow(1, 31.0), crow(2, 50.0, **OVER_ONLY), crow(3, 32.0), crow(4, 60.0, **UNSTATED), crow(5, 33.0)]
 
 
-def test_tile_block_and_l10_leave_out_the_same_games_on_a_mixed_fixture(data, monkeypatch):
-    closing = _mixed()
-    st = run(data, [board_row()], closing=closing)
-    b = block(board_row())
+@pytest.mark.parametrize("book", ["prizepicks", "underdog"])
+def test_tile_block_and_l10_leave_out_the_same_games_on_a_mixed_fixture(data, monkeypatch, book):
+    # r5-final: on Underdog the Over-only record is unverified (active options only), on PrizePicks another category
+    want = {"other_side_category": 1, "unverified_sides": 1} if book == "prizepicks" else {"unverified_sides": 2}
+    closing = [dict(c, book=book) for c in _mixed()]
+    st = run(data, [board_row(book=book)], closing=closing)
+    b = block(board_row(book=book))
     assert (b["usual"], b["n"]) == (31.5, 4)                                               # 30, 31, 32, 33: never 50 or 60
-    assert st["coverage"]["ineligible_events_excluded"]["other_side_category"] == 1
-    assert st["coverage"]["ineligible_events_excluded"]["unverified_sides"] == 1
+    assert {k: v for k, v in st["coverage"]["ineligible_events_excluded"].items()
+            if k in ("other_side_category", "unverified_sides") and v} == want
     assert st["coverage"]["lines_by_side_category"] == {lu.TWO_SIDED: 1, lu.ONE_SIDED_OVER: 0, lu.ONE_SIDED_UNDER: 0,
                                                         lu.UNVERIFIED_SIDES: 0}
     # the card's own path (workspace_linehist.block -> closing_marks, workspace_api._closing -> l10_vs_closing) with the
     # published pass's lookup: the same mean and the same count, and the side store holds the offer's category
-    x = board_row()
-    inp = series([(c["event_id"].replace(":", "-"), 35.0) for c in closing], closing)
+    x = board_row(book=book)
+    inp = series([(c["event_id"].replace(":", "-"), 35.0) for c in closing], closing, book=book)
     look = wl.sided(x, inp["closing"], clu.tile_ineligible(x), stale=cl.is_stale)
     marks = wl.closing_marks(inp["ser"], inp["mids"], inp["closing"], stale=cl.is_stale, ineligible=look)
     monkeypatch.setenv("SCOUT_CLOSING_LINES", "1")
@@ -118,7 +133,7 @@ def test_tile_block_and_l10_leave_out_the_same_games_on_a_mixed_fixture(data, mo
             return fn()
     l10 = workspace_api._closing(Srv(), x, {"ser": inp["ser"], "mids": inp["mids"]})
     assert (marks["avg_l10"], marks["n_l10"], marks["excluded_l10"]) == (b["usual"], b["n"], 2)
-    assert l10["n"] == b["n"] and l10["excluded_by"] == {"other_side_category": 1, "unverified_sides": 1}
+    assert l10["n"] == b["n"] and l10["excluded_by"] == want
     assert len(marks["marks"]) == 6                                                        # every game's closing tick stays shown
     con = sqlite3.connect(str(data / "line_usual.db"))
     assert con.execute("SELECT side_category FROM line_usual").fetchall() == [(lu.TWO_SIDED,)]
@@ -126,12 +141,27 @@ def test_tile_block_and_l10_leave_out_the_same_games_on_a_mixed_fixture(data, mo
 
 
 def test_a_one_sided_offer_uses_only_one_sided_closings_of_its_side(data):
-    closing = [crow(i, 20.0 + i, **OVER_ONLY) for i in range(3)] + [crow(i, 40.0) for i in range(3, 6)]
-    run(data, [board_row(line=21.0, under_available=False)], closing=closing)
-    b = block(board_row(line=21.0, under_available=False))
+    pp = dict(book="prizepicks")
+    closing = [crow(i, 20.0 + i, **OVER_ONLY, **pp) for i in range(3)] + [crow(i, 40.0, **pp) for i in range(3, 6)]
+    run(data, [board_row(line=21.0, under_available=False, **pp)], closing=closing)
+    b = block(board_row(line=21.0, under_available=False, **pp))
     assert (b["usual"], b["n"]) == (21.0, 3)                                               # the Over-only closings only
-    run(data, [board_row(line=21.0)], closing=closing)
-    assert (block(board_row(line=21.0))["usual"], block(board_row(line=21.0))["n"]) == (40.0, 3)   # two-sided: the others
+    run(data, [board_row(line=21.0, **pp)], closing=closing)
+    assert (block(board_row(line=21.0, **pp))["usual"], block(board_row(line=21.0, **pp))["n"]) == (40.0, 3)   # two-sided
+
+
+def test_an_underdog_one_side_offer_gets_no_usual_line_and_its_one_side_closings_never_count(data):
+    """r5-final: Underdog's adapter keeps only active options, so a one-side record cannot tell a one-listed line from a two-sided
+    line with a side suspended. Neither the current offer nor such a closing establishes a category: no block for the offer,
+    and a two-sided offer's usual line never counts those closings (unverified_sides)."""
+    closing = [crow(i, 20.0 + i, **OVER_ONLY) for i in range(3)] + [crow(i, 40.0) for i in range(3, 6)]
+    st = run(data, [board_row(line=21.0, under_available=False)], closing=closing)
+    assert block(board_row(line=21.0, under_available=False)) is None
+    assert st["coverage"]["lines_by_side_category"][lu.UNVERIFIED_SIDES] == 1
+    st = run(data, [board_row(line=21.0)], closing=closing)
+    assert (block(board_row(line=21.0))["usual"], block(board_row(line=21.0))["n"]) == (40.0, 3)
+    assert st["coverage"]["ineligible_events_excluded"]["unverified_sides"] == 3
+    assert not st["coverage"]["ineligible_events_excluded"].get("other_side_category")
 
 
 def test_switch_off_rolls_both_rules_back():
@@ -167,40 +197,53 @@ def test_a_baseline_for_another_offer_category_is_invalidated(data):
     assert st["baselines"]["invalidated_since_start"]["sides_changed"] == 1
 
 
-def test_pick_log_lines_count_only_with_a_stored_quote_of_the_same_category(data):
-    picks = [pick(f"p{i}", NOW - (i + 1) * DAY, 30.5, status="settled") for i in range(3)]
-    run(data, [board_row()], picks=picks, hist={"vargo": series([])})
-    b = block(board_row())
+@pytest.mark.parametrize("book", ["prizepicks", "underdog"])
+def test_pick_log_lines_count_only_with_a_stored_quote_of_the_same_category(data, book):
+    bk = dict(book=book)
+    hist = {"vargo": series([], book=book)}
+    picks = [pick(f"p{i}", NOW - (i + 1) * DAY, 30.5, status="settled", **bk) for i in range(3)]
+    run(data, [board_row(**bk)], picks=picks, hist=hist)
+    b = block(board_row(**bk))
     assert (b["basis"], b["usual"], b["n"]) == ("pick_log", 30.5, 3)                       # quotes (True, True): two-sided
     one = [dict(p, quote=(True, False)) for p in picks]
-    st = run(data, [board_row()], picks=one, hist={"vargo": series([])})
-    assert block(board_row()) is None and st["coverage"]["ineligible_events_excluded"]["other_side_category"] == 3
-    st = run(data, [board_row(under_available=False)], picks=one, hist={"vargo": series([])})
-    assert block(board_row(under_available=False))["n"] == 3                                # the Over-only offer: same category
-    none = [dict(p, quote=None) for p in picks] + [dict(pick("q", NOW - 5 * DAY, 30.5, status="settled"), quote=(True, None))]
-    st = run(data, [board_row()], picks=none, hist={"vargo": series([])})
-    assert block(board_row()) is None and st["coverage"]["ineligible_events_excluded"]["unverified_sides"] == 4
+    st = run(data, [board_row(**bk)], picks=one, hist=hist)
+    # r5-final: an Underdog one-side quote is unverified (active options only); a PrizePicks one is another category
+    why = "other_side_category" if book == "prizepicks" else "unverified_sides"
+    assert block(board_row(**bk)) is None and st["coverage"]["ineligible_events_excluded"][why] == 3
+    st = run(data, [board_row(under_available=False, **bk)], picks=one, hist=hist)
+    if book == "prizepicks":
+        assert block(board_row(under_available=False, **bk))["n"] == 3                     # the Over-only offer: same category
+    else:
+        assert block(board_row(under_available=False, **bk)) is None                       # never a verified one-sided usual
+    none = [dict(p, quote=None) for p in picks] + [dict(pick("q", NOW - 5 * DAY, 30.5, status="settled", **bk), quote=(True, None))]
+    st = run(data, [board_row(**bk)], picks=none, hist=hist)
+    assert block(board_row(**bk)) is None and st["coverage"]["ineligible_events_excluded"]["unverified_sides"] == 4
 
 
 # ------------------------------------------------------------------------------------------------ closing comparison
 
 def test_comparison_same_category_verified_different_excluded_unstated_uncertain(data):
     pk = lambda n: IDENT.replace("vargo", n)
+    ppk = lambda n: IDENT.replace("vargo", n).replace("underdog", "prizepicks")
     units = [unit(),                                                                         # two-sided vs two-sided: verified
-             unit(key="81|kills|12|underdog|standard", cl_ident=pk("a"), player_key="a"),    # vs an Over-only closing: excluded
+             unit(key="81|kills|12|prizepicks|standard", cl_ident=ppk("a"), player_key="a", book="prizepicks"),  # vs Over-only: excluded
              unit(key="82|kills|12|underdog|standard", cl_ident=pk("b"), player_key="b", side_category=None, forecast_id=None),
-             unit(key="83|kills|12|underdog|standard", cl_ident=pk("c"), player_key="c")]    # closing states no sides: uncertain
-    closings = [closing_row(40.0), closing_row(40.0, ident=pk("a"), player_key="a", **OVER_ONLY),
-                closing_row(41.0, ident=pk("b"), player_key="b"), closing_row(42.0, ident=pk("c"), player_key="c", **UNSTATED)]
+             unit(key="83|kills|12|underdog|standard", cl_ident=pk("c"), player_key="c"),    # closing states no sides: uncertain
+             # r5-final: an Underdog one-side closing (active options only) does not establish a category: uncertain, never
+             # "differs" and never verified
+             unit(key="84|kills|12|underdog|standard", cl_ident=pk("d"), player_key="d")]
+    closings = [closing_row(40.0), closing_row(40.0, ident=ppk("a"), player_key="a", book="prizepicks", **OVER_ONLY),
+                closing_row(41.0, ident=pk("b"), player_key="b"), closing_row(42.0, ident=pk("c"), player_key="c", **UNSTATED),
+                closing_row(43.0, ident=pk("d"), player_key="d", **OVER_ONLY)]
     doc = report(data, units, closings)
     sp = doc["by_sport"]["cs2"]
     assert sp["available"] == 1 and sp["toward_side"]["n"] == 1 and sp["toward_side"]["mean"] == 1.5   # the verified one only
     assert sp["side_category_differs"] == {f"{lu.TWO_SIDED}|{lu.ONE_SIDED_OVER}": 1}
-    assert sp["uncertain"]["units"] == 2 and sp["uncertain"]["by_reason"] == {
-        "graded_sides_not_recorded": 1, "closing_sides_not_recorded": 1, "neither_recorded": 0}
-    assert sp["uncertain"]["toward_side"]["n"] == 2 and doc["sides_rule"].startswith("lc-6")
+    assert sp["uncertain"]["units"] == 3 and sp["uncertain"]["by_reason"] == {
+        "graded_sides_not_recorded": 1, "closing_sides_not_recorded": 2, "neither_recorded": 0}
+    assert sp["uncertain"]["toward_side"]["n"] == 3 and doc["sides_rule"].startswith("lc-6")
     checks = {s["key"].split("|")[0]: s.get("sides_check") for s in doc["sample"]}
-    assert checks == {"77": "verified", "81": "differs", "82": "uncertain", "83": "uncertain"}
+    assert checks == {"77": "verified", "81": "differs", "82": "uncertain", "83": "uncertain", "84": "uncertain"}
 
 
 def test_an_older_row_takes_its_sides_from_the_forecast_quote(data):

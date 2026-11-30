@@ -356,7 +356,22 @@ def offer_category(x):
     import line_usual as lu
     if not isinstance(x, dict):
         return lu.UNVERIFIED_SIDES
-    return lu.side_category(cl._offered(x, "over"), cl._offered(x, "under"))
+    return book_category(_book(x), lu.side_category(cl._offered(x, "over"), cl._offered(x, "under")))
+
+
+UD_SINGLE_SIDE = "single_side_listing_unknown"
+
+
+def book_category(book, cat):
+    """lc-6 review (r5-final): Underdog's CS2 adapter (underdog.parse) keeps only the ACTIVE options of a line, so an Underdog
+    record with one side is either a line listed with one side or a two-sided line with a side suspended at that moment - the
+    record does not establish which. Such a record is unverified_sides (never a verified one-sided category), the rule
+    r5b-sports applies to Underdog NBA / NFL / soccer / tennis and LoL's listed-sides reader. Two-sided Underdog records and
+    every PrizePicks record keep their category."""
+    import line_usual as lu
+    if (book or "underdog") == "underdog" and cat in (lu.ONE_SIDED_OVER, lu.ONE_SIDED_UNDER):
+        return lu.UNVERIFIED_SIDES
+    return cat
 
 
 def _flag(v):
@@ -365,13 +380,15 @@ def _flag(v):
     return bool(v) if isinstance(v, (int, float)) and v in (0, 1) else None
 
 
-def closing_category(c):
+def closing_category(c, book=None):
     """The side category a saved closing row states (its own over_offered / under_offered, written at lock from the offer as
-    read; a row without them - a read that did not select them - does not say)."""
+    read; a row without them - a read that did not select them - does not say). book: the row's platform (its own "book" when
+    the read selected it, else the caller's); an Underdog one-side row is unverified (book_category)."""
     import line_usual as lu
     if not isinstance(c, dict):
         return lu.UNVERIFIED_SIDES
-    return lu.side_category(_flag(c.get("over_offered")), _flag(c.get("under_offered")))
+    return book_category(c.get("book") or book,
+                         lu.side_category(_flag(c.get("over_offered")), _flag(c.get("under_offered"))))
 
 
 def side_lookup(x, closing_rows, stale=None):
@@ -383,7 +400,7 @@ def side_lookup(x, closing_rows, stale=None):
     for c in closing_rows or []:
         k = _hltv_key(c.get("event_id"))
         if k and k not in by and _num(c.get("line")) is not None and not (stale and stale(c)):
-            by[k] = closing_category(c)
+            by[k] = closing_category(c, _book(x))
 
     def look(k):
         cc = by.get(k)
@@ -391,13 +408,21 @@ def side_lookup(x, closing_rows, stale=None):
     return look
 
 
+def _no_code(k):
+    return None
+
+
 def sided(x, closing_rows, ineligible, stale=None):
     """lc-6: the ONE eligibility lookup of the card's "Avg closing line" tile, the lu-1 usual line and L10 vs closing: the
     settlement code first (ineligible: void / rescheduled), else the side exclusion (unverified_sides / other_side_category).
-    None when ineligible is None (SCOUT_LINE_USUAL off or no pass yet): the tile and L10 then count every game exactly as
-    before - one switch rolls both rules back."""
+    None when SCOUT_LINE_USUAL is off: the tile and L10 then count every game exactly as before - one switch rolls both rules
+    back. With the flag on and no settlement lookup yet (no pass since a restart, or a player the last pass did not check), the
+    side rule still applies (r5-final review: a one-sided offer's tile never averages two-sided closings while the first pass
+    runs)."""
     if ineligible is None:
-        return None
+        if os.environ.get("SCOUT_LINE_USUAL") != "1":
+            return None
+        ineligible = _no_code
     if stale is None:
         import closing_lines as cl
         stale = cl.is_stale
