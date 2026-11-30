@@ -153,3 +153,18 @@ def test_an_underdog_single_side_line_is_unverified_now_and_in_history(tmp_path)
     m = st['coverage']['lc6']['underdog']
     assert rkey(o2) not in blocks and m['prior_excluded'] == {'unverified_sides': 3} and m['verified'] == {'lines': 0, 'moved': 0}
     assert m['uncertain']['lines'] == 1                                # what it would be: research context, never a card
+
+
+def test_the_saved_admin_report_carries_the_line_categories_and_the_latest_lc6_coverage(tmp_path):
+    _pre_lc4(tmp_path, quotes=('r-e1', 'r-e2'))
+    run(tmp_path, side_offer(9.5, ['over', 'under']), NOW_PASS)
+    con = X.connect(tmp_path)
+    try:
+        assert X.maybe_report(con, tmp_path, 'tennis', '2026-11-25T07:05:00Z', force=True) == 'written'
+    finally:
+        con.close()
+    doc = X.read_report(tmp_path, 'tennis')
+    lc = doc['line_category']
+    assert lc['by_platform'] == {'prizepicks': {X.TWO_SIDED: 4, X.UNVERIFIED: 1}}        # 3 established + tonight's line
+    assert lc['unverified_reasons'] == {'prizepicks': {'revision_not_found': 1}}
+    assert doc['coverage']['lc6']['prizepicks']['prior_excluded'] == {'unverified_sides': 3}

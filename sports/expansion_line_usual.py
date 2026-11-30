@@ -1453,14 +1453,33 @@ def maybe_report(con, directory, sport, now, every_s=REPORT_EVERY_S, force=False
     cmp_doc["records_written"] = compare_write(con, sport, results, now)
     cmp_doc["records"] = con.execute("SELECT COUNT(*) FROM closing_compare WHERE sport = ?", (sport,)).fetchone()[0]
     doc = {"sport": sport, "version": lu.VERSION, "at": now, "comparisons": COMPARISONS, "summary": _summary(con, sport),
-           "eligibility": eligibility_summary(con), "closing_comparison": cmp_doc,
+           "eligibility": eligibility_summary(con), "closing_comparison": cmp_doc, "line_category": category_summary(con),
            "coverage": {"buckets": list(COVERAGE), "passes": passes,
-                        "actual": (passes[-1].get("actual") if passes else None), "actual_rule": ACTUAL_RULE}}
+                        "actual": (passes[-1].get("actual") if passes else None), "actual_rule": ACTUAL_RULE,
+                        "lc6": (passes[-1].get("lc6") if passes else None)}}
     from .expansion_history import atomic_json
     atomic_json(Path(directory) / REPORT_FILE, doc)
     with con:
         con.execute("INSERT INTO meta (k, v) VALUES ('report_at', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", (now,))
     return "written"
+
+
+def category_summary(con):
+    """lc-6 admin: the stored closings by line category per platform - from the row's own sides, else its latest
+    closings_sides row - the unverified reasons, and how many pre-lc-4 closings still wait for the backfill. SQL GROUP BY
+    only (no closings row is pulled into the process)."""
+    by, reasons = {}, {}
+    for platform, sides, ecat, ewhy, n in con.execute(
+            "SELECT c.platform, c.sides, s.category, s.reason, COUNT(*) FROM closings c LEFT JOIN closings_sides s ON c.sides IS "
+            "NULL AND s.id = (SELECT MAX(x.id) FROM closings_sides x WHERE x.closing_id = c.id) GROUP BY 1, 2, 3, 4"):
+        cat, why = line_category(platform, sides) if sides is not None or ecat is None else (ecat, ewhy)
+        if sides is None and ecat is None:
+            why = "backfill_pending"
+        p = str(platform)
+        by.setdefault(p, {})[cat] = by.setdefault(p, {}).get(cat, 0) + n
+        if why:
+            reasons.setdefault(p, {})[why] = reasons.setdefault(p, {}).get(why, 0) + n
+    return {"rule": CMP_RULE, "by_platform": dict(sorted(by.items())), "unverified_reasons": dict(sorted(reasons.items()))}
 
 
 ACTUAL_RULE = ("per platform: players with a pre-start line (book ids), resolved players and standard keys (player, stat, "
