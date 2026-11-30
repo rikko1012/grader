@@ -1897,8 +1897,9 @@ export function mount(C) {
   const mtText=x=>[x.player,x.team,x.event,x.stat_label,x.book_label,...(x.legs||[]).map(l=>l.book_label)].join(' ');
   const mtSports=d=>Object.keys(d?.sports||{}).filter(s=>H.mt.league==='all'||H.mt.league===s);
   const mtBook=x=>x.kind!=='pickem';   /* a single bet: sportsbook or prediction market (pick'em multipliers are owner-only) */
-  function mtKeep(sport,x,legs){
-    const f=H.mt,books=legs?x.legs.map(l=>l.book):[x.book],sides=legs?x.legs.map(l=>l.side):[x.side];
+  function mtKeep(sport,x,legs){return mtKeepWith(H.mt,sport,x,legs);}
+  function mtKeepWith(f,sport,x,legs){
+    const books=legs?x.legs.map(l=>l.book):[x.book],sides=legs?x.legs.map(l=>l.side):[x.side];
     const age=legs?mtLegsAge(x):(mtAge(x)??Infinity);
     /* C14 (2026-11-30): the book's standard (main) lines by default; an alternate line only with Include alternate lines on */
     const alt=x.line_type==='alternate'||(legs&&(x.legs||[]).some(l=>l.line_type==='alternate'));
@@ -2071,7 +2072,7 @@ export function mount(C) {
     /* C7 (2026-11-30): one sport that could not be read is named, never dropped silently */
     const down=sports.filter(s=>!ready.includes(s)),names=a=>a.map(s=>SPORTS[s]||s).join(', ');
     const partial=down.length?`<p class="h-mt-state h-warning" role="status">Prices for ${esc(names(down))} could not be read just now; showing ${esc(names(ready))}. Use Refresh prices to try again.</p>`:'';
-    let ev=[],arb=[],near=[],comparisons=[],pairs=[],model=[],all=0,quotes=0,lines=0;
+    let ev=[],arb=[],near=[],comparisons=[],pairs=[],model=[],all=0,quotes=0,lines=0,altHidden=0;
     /* the server's own age limits, applied again on every draw: a sheet left open never shows a pair or price it would no longer
        build (review 2026-11-05). The tab also reloads the sheet when it comes back into view (see visibilitychange below). */
     const m0=d.method||{},evMax=Number(m0.ev_stale_s)||1800,arbMax=Number(m0.arb_max_age_s)||300;
@@ -2089,6 +2090,9 @@ export function mount(C) {
       const e=mode==='arb'?[]:(x.ev||[]).filter(r=>mtBook(r)&&live(r)),a=mode==='ev'?[]:(x.arbitrage||[]).filter(liveArb);all+=e.length+a.length;
       ev.push(...e.filter(r=>mtKeep(s,r,false)&&num(r.ev)&&r.ev>=Number(f.minEv)));
       arb.push(...a.filter(r=>mtKeep(s,r,true)));
+      /* rows the standard-lines default alone hides (they pass every other filter): named in the empty state with the toggle */
+      if(!f.alt){const on={...f,alt:true},k=(r,legs)=>!mtKeep(s,r,legs)&&mtKeepWith(on,s,r,legs);
+        altHidden+=e.filter(r=>k(r,false)&&num(r.ev)&&r.ev>=Number(f.minEv)).length+a.filter(r=>k(r,true)).length;}
       if(mode!=='arb')near.push(...(x.closest||[]).filter(r=>mtBook(r)&&live(r)&&mtKeep(s,r,false)&&num(r.per_100)));}
     ev.sort((a,b)=>f.sort==='fresh'?(mtAge(a)??1e12)-(mtAge(b)??1e12):f.sort==='chance'?b.p_cal-a.p_cal:b.per_100-a.per_100);
     arb.sort((a,b)=>f.sort==='fresh'?mtLegsAge(a)-mtLegsAge(b):b.return_per_100-a.return_per_100||mtLegsAge(a)-mtLegsAge(b));
@@ -2121,7 +2125,8 @@ export function mount(C) {
       body+=`<section class="h-pc-section h-pc-near" aria-label="Closest to their fair chance"><h3>Closest to their fair chance</h3><p class="h-pc-ask">No price pays more than its fair chance right now. Checked ${quotes.toLocaleString()} prices on ${lines.toLocaleString()} lines${clock?' at '+esc(clock):''}. These come closest, best first.</p>`
         +`<ol class="h-pc-list h-pc-ev${f.dense?' is-compact':''}">${mtHead(['Pick','Book &amp; price','Fair chance vs needed','Per $100 against fair','Checked'])}${near.map(x=>mtEvRow(x,true)).join('')}</ol></section>`;}
     else if(!ev.length&&!arb.length)
-      body+=all?`<p class="h-mt-state h-pc-none">No prices match these filters. Clear a filter to see all ${all} rows. <button type="button" data-hub="mt-clear">Clear filters</button></p>`
+      body+=all&&altHidden?`<p class="h-mt-state h-pc-none">${altHidden===1?'One price is':altHidden.toLocaleString()+' prices are'} on a book's alternate line, and standard lines are shown by default. <button type="button" data-hub="market-alt">Include alternate lines</button></p>`
+        :all?`<p class="h-mt-state h-pc-none">No prices match these filters. Clear a filter to see all ${all} rows. <button type="button" data-hub="mt-clear">Clear filters</button></p>`
         :mode==='arb'?`<p class="h-mt-state h-pc-none" role="status"><b class="h-empty-title">No arbitrage right now</b>${esc(arbWhy())}${clock?` Last checked ${esc(clock)}.`:''}</p>`
         :evImpossible?evWhy:`<p class="h-mt-state h-pc-none">Nothing worth acting on right now. Checked ${quotes.toLocaleString()} prices on ${lines.toLocaleString()} lines${clock?' at '+esc(clock):''}.</p>`;
     if(ev.length){const x=ev[0];
@@ -2179,8 +2184,16 @@ export function mount(C) {
     H.mt.stakeRaw=raw;
     if(!(Number.isFinite(v)&&v>=1&&v<=100000))H.mt.stakeError='Enter a total stake from $1 to $100,000.';
     else{H.mt.stakeError='';H.mt.stake=v;}
+    /* the rows repaint on every key, but the box being typed in is kept (its text, caret and focus): the repainted copy is
+       swapped for it, carrying only its error state */
+    const live=e.target;
     paintMarketResults();
-    const box=$('hub-mt-stake');if(box){box.focus({preventScroll:true});}
+    const fresh=$('hub-mt-stake');
+    if(fresh&&fresh!==live){
+      for(const a of ['aria-invalid','aria-describedby']){if(fresh.hasAttribute(a))live.setAttribute(a,fresh.getAttribute(a));else live.removeAttribute(a);}
+      fresh.replaceWith(live);
+    }
+    live.focus({preventScroll:true});
   }
   const MT_CSS='#u-hub .h-price-draft{width:min(640px,90vw);max-height:85vh;overflow:auto;background:var(--u-bg);color:var(--u-text);border:1px solid var(--u-line);padding:24px;border-radius:12px}#u-hub .h-price-draft>form{padding:0;border:0;background:none;display:flex;justify-content:flex-end;margin:0 0 12px}#u-hub .h-price-draft ol{padding:0;list-style:none}#u-hub .h-price-draft li{border-top:1px solid var(--u-line);padding:12px 0}#u-hub .h-price-draft button,#u-hub .h-pc-age button{min-height:44px}#u-hub .h-pc-age button{display:block;margin-top:8px}'
     +'#u-hub .h-market-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:end;padding:12px;margin:0 0 14px;border:1px solid var(--u-line);border-radius:9px;background:var(--u-panel)}'

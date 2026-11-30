@@ -120,6 +120,20 @@ def test_stake_box_refuses_what_the_draft_refuses_and_ev_uses_the_typed_stake(br
         assert p.locator('#hub-mt-stake-err').is_visible()
         p.locator('#hub-mt-stake').fill('40')
         assert p.locator('#hub-mt-stake-err').count() == 0
+        # typed key by key (the rows repaint on each key): the box keeps every character, the caret and the focus
+        box = p.locator('#hub-mt-stake')
+        box.click(); box.press('Control+A'); box.press('Backspace')
+        assert box.input_value() == '' and p.locator('#hub-mt-stake-err').is_visible()          # empty: refused, nothing wiped
+        box.press_sequentially('12.50', delay=30)
+        assert p.locator('#hub-mt-stake').input_value() == '12.50' and p.evaluate("document.activeElement.id") == 'hub-mt-stake'
+        (sa, sb), back = split_stakes('12.50', 2.08, 2.05)
+        t = p.locator('#hub-arb-section .h-pc-arb').first.inner_text()
+        assert money(sa) in t and money(sb) in t and money(back) + ' back' in t, t
+        for _ in range(5):
+            p.locator('#hub-mt-stake').press('Backspace')
+        assert p.locator('#hub-mt-stake').input_value() == '' and p.evaluate("document.activeElement.id") == 'hub-mt-stake'
+        box = p.locator('#hub-mt-stake'); box.press_sequentially('40', delay=30)
+        assert p.locator('#hub-mt-stake').input_value() == '40'
         # the EV page has its own stake box, and a straight-bet draft uses it
         p.goto(env.url + '/#/ev')
         p.wait_for_selector('#hub-mt-stake')
@@ -429,5 +443,42 @@ def test_ready_slips_three_empty_states(browser, env, monkeypatch, size):
             shot(p, f'ev-ready-{name.replace("_", "-")}', size)
         no_h_scroll(p)
         assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize('size', [DESK, PHONE])
+def test_standard_lines_by_default_and_alternates_on_request(browser, env, monkeypatch, size):
+    """C14: rows carry the book's line_type; standard lines show by default. When every qualifying row is on an alternate line the
+    page names them and offers the toggle (Clear filters would not show them)."""
+    monkeypatch.setenv('SCOUT_MARKET_TOOLS', '1')
+    doc = market_doc()
+    for d in doc['sports'].values():
+        for r in d['ev']:
+            r['line_type'] = 'alternate'
+        for r in d['arbitrage']:
+            r['line_type'] = 'alternate'
+            for l in r['legs']:
+                l['line_type'] = 'alternate'
+    c = context(browser, env, size)
+    try:
+        p = mt_page(c, env, doc, path='/#/ev')
+        p.wait_for_function("document.querySelector('#hub-market-results')?.innerText.includes('alternate line')")
+        t = p.locator('#hub-market-results').inner_text()
+        assert "3 prices are on a book's alternate line, and standard lines are shown by default." in t, t
+        assert p.locator('#hub-market-results .h-pc-ev .h-pc-row:not(.h-pc-head)').count() == 0
+        shot(p, 'ev-alternates-hidden', size)
+        p.locator('#hub-market-results [data-hub="market-alt"]').click()
+        p.wait_for_selector('#hub-market-results .h-pc-ev .h-pc-row:not(.h-pc-head)')
+        assert p.locator('#hub-mt-alt').get_attribute('aria-pressed') == 'true'
+        assert 'Alternate line' in p.locator('#hub-market-results .h-pc-ev').inner_text()
+        shot(p, 'ev-alternates-shown', size)
+        if not p.locator('#hub-mt-alt').is_visible():
+            p.locator('.h-mt-more > summary').click()                                     # the toggle sits under More filters
+        p.locator('#hub-mt-alt').click()                                                   # off again: back to standard lines only
+        p.wait_for_function("document.querySelector('#hub-mt-alt')?.getAttribute('aria-pressed')==='false'")
+        assert p.locator('#hub-market-results .h-pc-ev .h-pc-row:not(.h-pc-head)').count() == 0
+        no_h_scroll(p)
+        assert not p.errors
     finally:
         c.close()
