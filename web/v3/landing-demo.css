@@ -42,9 +42,7 @@ body.lad{margin:0;background:var(--sc-bg);color:var(--sc-text);font:400 16px/1.5
 /* hero */
 .lad-hero{padding:56px 0 40px;background:radial-gradient(70% 60% at 70% 0%,color-mix(in srgb,var(--sc-accent-fill) 9%,transparent),transparent 70%)}
 .lad-copy{max-width:780px}
-@media (min-width:1024px){.lad-copy{max-width:none;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);column-gap:56px;align-items:start}
-  .lad-copy>.lad-pill{grid-column:1;grid-row:1;justify-self:start}.lad-copy>h1{grid-column:1;grid-row:2 / 7}
-  .lad-copy>:not(h1):not(.lad-pill){grid-column:2}.lad-copy>.lad-lead{margin-top:58px}}
+@media (min-width:1024px){.lad-copy{max-width:none;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);column-gap:56px;align-items:end}.lad-c2 .lad-lead{margin-top:0}}
 .lad-pill{display:inline-flex;font-size:13px;color:var(--sc-muted);padding:6px 12px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--sc-edge);margin-bottom:22px}
 .lad-hero h1{font:600 clamp(36px,5.2vw,60px)/1.04 var(--sc-font);letter-spacing:var(--sc-track-display);max-width:17ch;text-wrap:balance}
 .lad-lead{margin-top:20px;font-size:18px;line-height:1.65;color:var(--sc-muted);max-width:60ch}
