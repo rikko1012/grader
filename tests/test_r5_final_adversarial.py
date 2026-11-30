@@ -10,6 +10,7 @@
    verified category anywhere, so it cannot enter a verified headline or its denominator.
 Every name and number is a TEST FIXTURE. Display / admin only: no grade, side, stake, letter, forecast or model tag is read or
 written here."""
+import gc
 import sqlite3
 
 import closing_lines as cl
@@ -82,6 +83,7 @@ def test_ten_day_correction_interrupted_restart_duplicate_reaches_the_member_rou
     monkeypatch.setattr(clu, "_write", real)
 
     # restart: memory gone, the store kept; the first completed pass appends the corrected row once
+    gc.collect()                       # the failed pass's traceback frames released before the fixture rewrites its db files
     clu.reset()
     st = run(data, [x], closing=closing, picks=voided, now=NOW + 600)
     assert st["side_written"] == 1
