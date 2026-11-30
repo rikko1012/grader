@@ -1,6 +1,7 @@
 """tm-1 two-map BO3 history (two_map_history.py; owner 2026-11-30). Unit tests on fixture rows only (no network, no Postgres):
 
-- map order: a Maps 1-2 line counts a series only when the two picked maps were maps 1 and 2 (either order); maps 1 + 3 never count;
+- map order: a Maps 1-2 line compares a series only when the two picked maps were maps 1 and 2 (either order); a series with the pair
+  at maps 1 + 3 or 2 + 3 is shown as research context (r5b), never compared, never in the hit rate / Over / Under / pushes;
 - scope: a Map 1 or Maps 1-3 line shows the totals with no Over / Under / Push and no hit rate;
 - duplicates: duplicate database rows, the same map twice, the same series twice -> counted once;
 - missing stats: a missing kills or headshot value leaves the series out, never 0; a headshot row of 0 with 12+ kills is no row;
@@ -59,15 +60,24 @@ def series(rows):
 
 
 # ---------------------------------------------------------------- map order + scope
-def test_maps_1_2_line_needs_the_pair_as_maps_1_and_2_never_map_1_plus_map_3():
+def test_maps_1_2_line_compares_only_maps_1_and_2_other_positions_are_context():
+    """r5b (owner 2026-11-30): the selected pair at maps 1 + 3 or 2 + 3 is shown (map numbers + selected-map total) as research
+    context, never compared with the Maps 1-2 line: no Over / Under / Push, not in the hit rate, the counts or the pushes"""
     rows = (bo3(1, 3, [("Mirage", 20, 9), ("Nuke", 18, 8)])                               # maps 1-2, 2-0
             + bo3(2, 6, [("Mirage", 22, 10), ("Inferno", 15, 6), ("Nuke", 19, 7)])        # Mirage map 1, Nuke map 3
             + bo3(3, 9, [("Nuke", 17, 7), ("Mirage", 21, 9), ("Ancient", 14, 5)])         # either order
             + bo3(4, 12, [("Ancient", 12, 5), ("Mirage", 16, 6), ("Nuke", 25, 11)]))      # maps 2 + 3
     s = series(rows)
     q = T.qualify(s, "mirage", "nuke", "kills", "12", 38.5)
-    assert [r["id"] for r in q["rows"]] == [1, 3]
-    assert [(r["a"], r["an"], r["b"], r["bn"], r["total"]) for r in q["rows"]] == [(20, 1, 18, 2, 38), (21, 2, 17, 1, 38)]
+    assert [r["id"] for r in q["rows"]] == [1, 2, 3, 4] and q["n"] == 4                   # newest first, every row shown
+    assert [(r["a"], r["an"], r["b"], r["bn"], r["total"]) for r in q["rows"]] == [(20, 1, 18, 2, 38), (22, 1, 19, 3, 41),
+                                                                                    (21, 2, 17, 1, 38), (16, 2, 25, 3, 41)]
+    assert [r["prop_maps"] for r in q["rows"]] == [True, False, True, False]
+    assert [r["at"] for r in q["rows"]] == ["Under", None, "Under", None]               # the 41s are above 38.5: never an Over
+    assert (q["prop_maps"], q["other_positions"]) == (2, 2)
+    assert (q["over"], q["under"], q["push"], q["hit_rate"]) == (0, 2, 0, "0.0")
+    assert (q["avg"], q["median"], q["ctx_avg"], q["ctx_median"]) == ("38.0", "38.0", "41.0", "41.0")
+    assert q["left_out"] == {}
     # Maps 1-3 line: every series with both maps, the third map never added
     q3 = T.qualify(s, "mirage", "nuke", "kills", "123", 55.5)
     assert [r["id"] for r in q3["rows"]] == [1, 2, 3, 4]
@@ -82,12 +92,16 @@ def test_map_1_and_maps_1_3_lines_show_totals_with_no_over_under(scope):
     assert all(r["at"] is None for r in q["rows"])
     assert q["over"] is None and q["under"] is None and q["push"] is None and q["hit_rate"] is None
     assert q["avg"] == "39.5" and q["median"] == "39.5"
+    # r5b: every row is research context (no row at "the prop's maps"), the averages cover every row shown
+    assert not any(r["prop_maps"] for r in q["rows"]) and (q["prop_maps"], q["other_positions"]) == (0, 2)
+    assert q["ctx_avg"] is None and q["ctx_median"] is None
 
 
 def test_maps_1_2_with_no_line_is_not_compared():
     s = series(bo3(1, 3, [("Mirage", 20, 9), ("Nuke", 18, 8)]))
     q = T.qualify(s, "mirage", "nuke", "kills", "12", None)
     assert q["n"] == 1 and not q["comparable"] and q["rows"][0]["at"] is None
+    assert q["rows"][0]["prop_maps"] and q["prop_maps"] == 1 and (q["over"], q["push"], q["hit_rate"]) == (None, None, None)
 
 
 # ---------------------------------------------------------------- duplicates
@@ -270,8 +284,8 @@ def _independent(rows, a, b, scope, line):
         for r in rs:
             if r[2] is not None and r[4] is not None and r[5] is not None and r[7] is not None and r[8] is not None:
                 got[_key(r[3])] = (r[2], r[4])
-        if a in got and b in got and (scope != "12" or {got[a][0], got[b][0]} == {1, 2}):
-            out.append((f[1], mid, got[a][1] + got[b][1]))
+        if a in got and b in got:                          # r5b: every position is shown; Maps 1-2 compares maps 1 + 2 only
+            out.append((f[1], mid, got[a][1] + got[b][1], scope == "12" and {got[a][0], got[b][0]} == {1, 2}))
     out.sort(reverse=True)
     return out[:10]
 
@@ -283,14 +297,15 @@ def test_real_extract_matches_an_independent_count(a, b, scope):
     doc = T.build(rows, date.fromisoformat(REAL["today"]), REAL["hltv_id"])
     q = T.qualify(doc["series"], a, b, "kills", scope, 33.5)
     want = _independent(rows, a, b, scope, 33.5)
-    assert [(r["date"], r["id"], r["total"]) for r in q["rows"]] == want
-    if want:
-        tot = [w[2] for w in want]
-        avg = F(sum(tot), len(tot))
+    assert [(r["date"], r["id"], r["total"], r["prop_maps"]) for r in q["rows"]] == want
+    main = [w[2] for w in want if w[3] or scope != "12"]
+    if main:
+        avg = F(sum(main), len(main))
         assert q["avg"] == T.half_up(avg.numerator, avg.denominator)
-        o, u = sum(t > 33.5 for t in tot), sum(t < 33.5 for t in tot)
-        if scope == "12":
-            assert (q["over"], q["under"]) == (o, u)
+    if scope == "12":
+        cmp = [w[2] for w in want if w[3]]
+        assert (q["over"], q["under"], q["push"]) == (sum(t > 33.5 for t in cmp), sum(t < 33.5 for t in cmp), sum(t == 33.5 for t in cmp))
+        assert [r["at"] is None for r in q["rows"]] == [not w[3] for w in want]
 
 
 def test_real_extract_left_out_counts():
@@ -472,31 +487,34 @@ def test_map_3_forfeited_maps_1_and_2_count_for_a_maps_1_2_line():
     assert (s[0]["won"], s[0]["lost"], s[0]["result"]) == (2, 1, "W")              # the result stays the series score
     q = T.qualify(s, "mirage", "nuke", "kills", "12", 37.5)
     assert q["n"] == 1 and q["rows"][0]["total"] == 38 and q["rows"][0]["at"] == "Over" and q["left_out"] == {}
-    # the forfeited map selected: left out with the reason, never a value (Maps 1-2: maps 1 + 3 are not maps 1 and 2)
+    # the forfeited map selected: left out with the reason, never a value (r5b: at any positions, Maps 1-2 included)
     for scope in ("12", "123", "1"):
         x = T.qualify(s, "mirage", "inferno", "kills", scope, 30.5)
-        assert x["n"] == 0 and x["left_out"] == ({} if scope == "12" else {"selected_map_forfeited": 1}), scope
+        assert x["n"] == 0 and x["left_out"] == {"selected_map_forfeited": 1}, scope
     x = T.qualify(s, "nuke", "inferno", "kills", "123", 30.5)
     assert x["n"] == 0 and x["left_out"] == {"selected_map_forfeited": 1}
 
 
 def test_a_forfeited_map_1_means_no_maps_1_2_pair():
     """rule: for a Maps 1-2 line the pair must be maps 1 and 2; a forfeited map 1 (or 2) was not played, so the series has no
-    Maps 1-2 pair: the forfeited map selected -> 'selected_map_forfeited'; maps 2 + 3 -> not maps 1 and 2 (no reason)"""
+    Maps 1-2 pair: the forfeited map selected -> 'selected_map_forfeited'; maps 2 + 3 -> shown as research context (r5b), not compared"""
     rows = ff_series(1, 3, [(2, "Nuke", 18, 8), (3, "Inferno", 21, 9)], [1])
     s = series(rows)
     assert s[0]["ff"] == [{"n": 1, "key": "mirage"}]
     q = T.qualify(s, "mirage", "nuke", "kills", "12", 37.5)
     assert q["n"] == 0 and q["left_out"] == {"selected_map_forfeited": 1}
     q = T.qualify(s, "nuke", "inferno", "kills", "12", 37.5)
-    assert q["n"] == 0 and q["left_out"] == {}
+    assert q["n"] == 1 and q["left_out"] == {} and q["rows"][0]["total"] == 39 and q["rows"][0]["at"] is None
+    assert not q["rows"][0]["prop_maps"] and (q["prop_maps"], q["other_positions"]) == (0, 1)
+    assert (q["over"], q["under"], q["push"], q["hit_rate"], q["avg"], q["ctx_avg"]) == (0, 0, 0, None, None, "39.0")
     q = T.qualify(s, "nuke", "inferno", "kills", "123", 37.5)                       # no-Over/Under scopes: maps 2 + 3 count
     assert q["n"] == 1 and q["rows"][0]["total"] == 39 and q["rows"][0]["at"] is None and not q["comparable"]
 
 
 def test_map_2_forfeited_maps_1_and_3_count_only_without_over_under():
     s = series(ff_series(1, 3, [(1, "Mirage", 20, 9), (3, "Inferno", 15, 5)], [2]))
-    assert T.qualify(s, "mirage", "inferno", "kills", "12", 30.5)["n"] == 0
+    q12 = T.qualify(s, "mirage", "inferno", "kills", "12", 30.5)                  # r5b: shown as context, never compared
+    assert q12["n"] == 1 and q12["rows"][0]["at"] is None and (q12["over"], q12["under"], q12["push"], q12["hit_rate"]) == (0, 0, 0, None)
     assert T.qualify(s, "mirage", "nuke", "kills", "12", 30.5)["left_out"] == {"selected_map_forfeited": 1}
     for scope in ("1", "123"):
         q = T.qualify(s, "mirage", "inferno", "kills", scope, 30.5)
@@ -569,7 +587,7 @@ def test_series_level_reasons_count_for_a_pair_only_when_both_maps_were_played()
     assert doc["left_out"] == {"cancelled": 1, "not_bo3": 1} and not doc["series"]
     ex = doc["excluded"]
     assert T.qualify([], "mirage", "nuke", "kills", "12", 37.5, excluded=ex)["left_out"] == {"cancelled": 1}
-    assert T.qualify([], "mirage", "inferno", "kills", "12", 37.5, excluded=ex)["left_out"] == {}   # maps 1 + 3: not maps 1-2
+    assert T.qualify([], "mirage", "inferno", "kills", "12", 37.5, excluded=ex)["left_out"] == {"cancelled": 1}   # r5b: any positions
     assert T.qualify([], "mirage", "inferno", "kills", "123", 37.5, excluded=ex)["left_out"] == {"cancelled": 1}
     assert T.qualify([], "mirage", "ancient", "kills", "123", 37.5, excluded=ex)["left_out"] == {}
 
@@ -629,7 +647,7 @@ def test_the_extract_forfeits_are_identified_unambiguously():
             for scope in ("12", "123"):
                 q = T.qualify(got, a, b, "kills", scope, 30.5, cap=1000)
                 want = _independent_all(rows, a, b, scope)
-                assert [(r["date"], r["id"], r["total"]) for r in q["rows"]] == want, (a, b, scope)
+                assert [(r["date"], r["id"], r["total"], r["prop_maps"]) for r in q["rows"]] == want, (a, b, scope)
                 n_pairs += bool(want)
     assert n_pairs > 20
 
@@ -664,3 +682,91 @@ def test_review_the_veto_is_read_only_for_rows_of_a_forfeited_series():
         guarded = [list(r[:15]) + [r[15] if (r[13] or 0) > 0 else None] for r in rows]
         ex1, ex2 = [], []
         assert T.series_of(rows, excluded=ex1) == T.series_of(guarded, excluded=ex2) and ex1 == ex2
+
+
+# ---------------------------------------------------------------- r5b (owner 2026-11-30): selected-map positions
+POS = Path(__file__).parent / "fixtures" / "tmh_positions_extract.json"
+
+
+def test_a_maps_1_3_row_is_shown_but_not_compared_and_not_in_the_hit_rate():
+    """a Maps 1-2 prop, the pair at maps 1 + 3: the row is shown with its map numbers and total, '—' result, outside every count;
+    its total equal to the line is never a push and a total above the line is never an Over"""
+    s = series(bo3(1, 3, [("Mirage", 20, 9), ("Inferno", 15, 6), ("Nuke", 19, 7)]))     # 39 at maps 1 + 3
+    for line in (39, 30.5, 45.5):
+        q = T.qualify(s, "mirage", "nuke", "kills", "12", line)
+        assert q["n"] == 1 and q["comparable"] and q["rows"][0]["total"] == 39
+        assert (q["rows"][0]["an"], q["rows"][0]["bn"], q["rows"][0]["at"], q["rows"][0]["prop_maps"]) == (1, 3, None, False)
+        assert (q["over"], q["under"], q["push"], q["hit_rate"]) == (0, 0, 0, None), line
+        assert (q["prop_maps"], q["other_positions"], q["avg"], q["median"], q["ctx_avg"], q["ctx_median"]) == (0, 1, None, None, "39.0", "39.0")
+    q = T.qualify(s, "inferno", "nuke", "kills", "12", 30.5)                            # maps 2 + 3
+    assert q["rows"][0]["at"] is None and (q["rows"][0]["an"], q["rows"][0]["bn"]) == (2, 3) and q["over"] == 0
+
+
+def test_mixed_rows_keep_newest_first_and_count_only_the_compared_rows():
+    rows = (bo3(1, 1, [("Nuke", 20, 9), ("Inferno", 9, 2), ("Mirage", 20, 9)])          # 40, maps 1 + 3: context
+            + bo3(2, 2, [("Mirage", 18, 9), ("Nuke", 18, 8)])                           # 36, maps 1 + 2: Under 37.5
+            + bo3(3, 3, [("Ancient", 9, 2), ("Mirage", 19, 9), ("Nuke", 21, 8)])        # 40, maps 2 + 3: context
+            + bo3(4, 4, [("Nuke", 21, 9), ("Mirage", 19, 9), ("Ancient", 7, 2)])        # 40, maps 1 + 2: Over
+            + bo3(5, 5, [("Mirage", 20, 9), ("Nuke", 17, 9)]))                          # 37 maps 1 + 2: Under
+    q = T.qualify(series(rows), "mirage", "nuke", "kills", "12", 37.5)
+    assert [(r["id"], r["at"]) for r in q["rows"]] == [(1, None), (2, "Under"), (3, None), (4, "Over"), (5, "Under")]
+    assert (q["n"], q["prop_maps"], q["other_positions"]) == (5, 3, 2)
+    assert (q["over"], q["under"], q["push"], q["hit_rate"]) == (1, 2, 0, "33.3")
+    assert (q["avg"], q["median"]) == ("37.7", "37.0")                                 # (36 + 40 + 37) / 3: the compared series
+    assert (q["ctx_avg"], q["ctx_median"]) == ("40.0", "40.0")
+
+
+def test_the_cap_counts_rows_shown_so_context_rows_take_slots():
+    """newest first, at most 10 rows shown whatever their positions: 6 newest context + 6 older compared -> 6 + 4 shown"""
+    rows = [r for i in range(6) for r in bo3(100 + i, 1 + i, [("Mirage", 20, 9), ("Inferno", 9, 2), ("Nuke", 19, 7)])]
+    rows += [r for i in range(6) for r in bo3(200 + i, 20 + i, [("Mirage", 20, 9), ("Nuke", 19, 7)])]
+    q = T.qualify(series(rows), "mirage", "nuke", "kills", "12", 38.5)
+    assert q["n"] == 10 and (q["prop_maps"], q["other_positions"]) == (4, 6)
+    assert [r["id"] for r in q["rows"]] == [100, 101, 102, 103, 104, 105, 200, 201, 202, 203]
+    assert (q["over"], q["under"], q["push"]) == (4, 0, 0) and q["hit_rate"] == "100.0"
+
+
+def test_a_whole_line_context_total_is_never_a_push():
+    rows = bo3(1, 1, [("Mirage", 20, 9), ("Inferno", 9, 2), ("Nuke", 18, 7)]) + bo3(2, 2, [("Mirage", 20, 9), ("Nuke", 18, 7)])
+    q = T.qualify(series(rows), "mirage", "nuke", "kills", "12", 38)
+    assert [r["at"] for r in q["rows"]] == [None, "Push"] and q["push"] == 1 and q["hit_rate"] is None
+
+
+@pytest.mark.parametrize("scope", ["1", "123"])
+def test_map_1_and_maps_1_3_props_show_no_result_anywhere(scope):
+    rows = (bo3(1, 1, [("Mirage", 20, 9), ("Nuke", 18, 8)]) + bo3(2, 2, [("Mirage", 22, 10), ("Inferno", 15, 6), ("Nuke", 19, 7)])
+            + bo3(3, 3, [("Ancient", 12, 5), ("Mirage", 16, 6), ("Nuke", 25, 11)]))
+    q = T.qualify(series(rows), "mirage", "nuke", "kills", scope, 38.5)
+    assert q["n"] == 3 and not q["comparable"] and all(r["at"] is None and not r["prop_maps"] for r in q["rows"])
+    assert (q["over"], q["under"], q["push"], q["hit_rate"], q["prop_maps"]) == (None, None, None, None, 0)
+    assert q["avg"] == T.half_up(38 + 41 + 41, 3) and q["ctx_avg"] is None
+
+
+def test_positions_extract_matches_an_independent_count():
+    """every 20th completed 2-1 BO3 of the HLTV extract (205 real series): for every ordered pair of its maps, both scopes, the
+    rows, the compared flag (pair = maps 1 and 2), Over / Under / Push and the averages equal a count straight from the raw rows"""
+    d = json.loads(POS.read_text())
+    rows = [tuple(r) for r in d["rows"]]
+    got, skipped = T.series_of(rows)
+    assert len(got) == d["series"] == 205 and skipped == {}
+    keys = sorted({m["key"] for s in got for m in s["maps"]})
+    kinds = {"mixed": 0, "context_only": 0, "compared_only": 0}
+    for a in keys:
+        for b in keys:
+            if a == b:
+                continue
+            for scope in ("12", "123"):
+                q = T.qualify(got, a, b, "kills", scope, 33.5, cap=1000)
+                want = _independent_all(rows, a, b, scope)
+                assert [(r["date"], r["id"], r["total"], r["prop_maps"]) for r in q["rows"]] == want, (a, b, scope)
+                cmp = [w[2] for w in want if w[3]]
+                if scope == "12":
+                    assert (q["over"], q["under"], q["push"]) == (sum(t > 33.5 for t in cmp), sum(t < 33.5 for t in cmp), 0)
+                    assert (q["prop_maps"], q["other_positions"]) == (len(cmp), len(want) - len(cmp))
+                    if cmp and len(cmp) < len(want):
+                        kinds["mixed"] += 1
+                    elif want and not cmp:
+                        kinds["context_only"] += 1
+                    elif cmp:
+                        kinds["compared_only"] += 1
+    assert all(kinds.values()) and kinds["mixed"] > 20, kinds

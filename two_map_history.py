@@ -2,6 +2,8 @@
 model hash). Owner 2026-11-30: when a member picks two maps, show the player's last 10 completed BO3s in which both maps were
 played, the stat of those two maps only (never the third map), each map's value, the selected-map total, Over / Under / Push at
 today's line, and the average, median and hit rate. Informational only.
+r5b (owner 2026-11-30): a Maps 1-2 line is compared only with rows where the pair were maps 1 and 2 of the series; a row where the
+pair sat at other positions is shown as research context (map numbers + selected-map total, no result) and never counted (qualify).
 
 Source: HLTV only (owner 2026-11-20), the same database and the same exact-id rule as hltv_maps (hltv._player_ids). One bounded
 read per player (not per map pair): every completed BO3 of the last 12 months with the player's maps in order; the card filters the
@@ -48,7 +50,7 @@ LOADER = None             # tests / local renders: loader(nick, team, since) -> 
 SCOPES = ("1", "12", "123")   # Map 1, Maps 1-2, Maps 1-3 (the board's line scopes)
 # series-level reasons (build()["left_out"]; a pair's left_out counts one when both its maps were played in that series)
 SERIES_REASONS = ("not_bo3", "cancelled", "incomplete", "forfeit_ambiguous")
-# pair-level reasons (qualify()["left_out"]): the series held both selected maps (as maps 1 and 2 for a Maps 1-2 line)
+# pair-level reasons (qualify()["left_out"]): the series held both selected maps (any positions; r5b) and has no row
 PAIR_REASONS = ("selected_map_forfeited", "selected_map_missing_stats")
 REASONS = PAIR_REASONS + SERIES_REASONS
 
@@ -315,13 +317,17 @@ def _is_int(v):
 
 def qualify(series, a, b, stat="kills", scope="12", line=None, cap=CAP, excluded=None):
     """The card's rows for maps a + b (map keys): completed BO3s where the player played both maps with a verified value for the
-    exact market (kills: the map's kills; hs: a real headshot row), newest first, each series once, at most cap. For a Maps 1-2
-    line the two maps must be maps 1 and 2 of the series (either order): a forfeited map 1 or 2 means the series has no Maps 1-2
-    pair. A forfeited map that is not selected never leaves a series out. Only a Maps 1-2 line is compared with the selected-map
-    total (Over / Under / Push, hit rate = Overs / (Overs + Unders)); a Map 1, a Maps 1-3 or an unknown line never is.
-    left_out (every series of the answer, not only the newest 10): a series that held both selected maps (as maps 1 and 2 for a
-    Maps 1-2 line) and does not count, by reason - 'selected_map_forfeited', 'selected_map_missing_stats', and the series-level
-    reasons of `excluded` (build()["excluded"]) when both selected maps were played in that series."""
+    exact market (kills: the map's kills; hs: a real headshot row), newest first, each series once, at most cap rows shown. A
+    forfeited map that is not selected never leaves a series out; a forfeited selected map always does.
+    Map positions (r5b, owner 2026-11-30): for a Maps 1-2 line a row is at the prop's maps ("prop_maps") only when a and b were
+    maps 1 and 2 of that series (either order); only those rows are compared with the line (Over / Under / Push, hit rate = Overs /
+    (Overs + Unders), pushes counted from the rows). A row where the pair sat at other positions (maps 1 + 3, maps 2 + 3) is shown
+    as research context: its map numbers and selected-map total, "at" None, never in the Over / Under / Push counts or the hit
+    rate. avg / median: over the prop_maps rows for a Maps 1-2 line (ctx_avg / ctx_median over the context rows); over every row
+    for a Map 1, Maps 1-3 or unknown line, where every row is research context and nothing is compared.
+    left_out (every series of the answer, not only the newest 10): a series that held both selected maps (at any positions) and
+    has no row, by reason - 'selected_map_forfeited', 'selected_map_missing_stats', and the series-level reasons of `excluded`
+    (build()["excluded"]) when both selected maps were played in that series."""
     field = "hs" if stat == "hs" else "kills"
     scope = scope_of(scope)
     try:
@@ -346,8 +352,6 @@ def qualify(series, a, b, stat="kills", scope="12", line=None, cap=CAP, excluded
         if a not in pos or b not in pos:
             continue                                  # the series did not hold the pair
         (na, ma), (nb, mb) = pos[a], pos[b]
-        if scope == "12" and {na, nb} != {1, 2}:
-            continue                                  # a Maps 1-2 line: the pair must be maps 1 and 2
         seen.add(s.get("id"))
         if ma is None or mb is None:
             why("selected_map_forfeited")
@@ -359,12 +363,13 @@ def qualify(series, a, b, stat="kills", scope="12", line=None, cap=CAP, excluded
         if len(rows) >= cap:
             continue
         total = va + vb
+        prop_maps = scope == "12" and {na, nb} == {1, 2}
         at = None
-        if comparable:
+        if comparable and prop_maps:
             at = "Over" if total > ln else "Under" if total < ln else "Push"
         rows.append({"id": s.get("id"), "date": s.get("date"), "opp": s.get("opp"), "result": s.get("result"),
                      "won": s.get("won"), "lost": s.get("lost"), "a": va, "an": ma.get("n"), "b": vb, "bn": mb.get("n"),
-                     "total": total, "at": at})
+                     "total": total, "prop_maps": prop_maps, "at": at})
     for e in excluded or []:
         if a == b or e.get("id") in seen:
             continue
@@ -372,20 +377,33 @@ def qualify(series, a, b, stat="kills", scope="12", line=None, cap=CAP, excluded
         for m in e.get("maps") or []:
             if m.get("key"):
                 pos.setdefault(m["key"], m.get("n"))
-        if a not in pos or b not in pos or (scope == "12" and {pos[a], pos[b]} != {1, 2}):
+        if a not in pos or b not in pos:
             continue
         seen.add(e.get("id"))
         why(e.get("why") or "incomplete")
     n = len(rows)
-    out = {"n": n, "rows": rows, "comparable": comparable, "avg": None, "median": None,
+    main = [r["total"] for r in rows if r["prop_maps"]] if scope == "12" else [r["total"] for r in rows]
+    ctx = [r["total"] for r in rows if not r["prop_maps"]] if scope == "12" else []
+    k = sum(r["prop_maps"] for r in rows)
+    out = {"n": n, "rows": rows, "comparable": comparable, "prop_maps": k, "other_positions": n - k,
+           "avg": None, "median": None, "ctx_avg": None, "ctx_median": None,
            "over": None, "under": None, "push": None, "hit_rate": None,
            "left_out": {r: left[r] for r in REASONS if left.get(r)}}
-    if n:
-        tot = sorted(r["total"] for r in rows)
-        out["avg"] = half_up(sum(tot), n)
-        out["median"] = half_up(tot[n // 2], 1) if n % 2 else half_up(tot[n // 2 - 1] + tot[n // 2], 2)
+    out["avg"], out["median"] = _avg_median(main)
+    out["ctx_avg"], out["ctx_median"] = _avg_median(ctx)
     if comparable:
         o = sum(r["at"] == "Over" for r in rows)
         u = sum(r["at"] == "Under" for r in rows)
-        out.update(over=o, under=u, push=n - o - u, hit_rate=half_up(100 * o, o + u) if o + u else None)
+        p = sum(r["at"] == "Push" for r in rows)
+        out.update(over=o, under=u, push=p, hit_rate=half_up(100 * o, o + u) if o + u else None)
     return out
+
+
+def _avg_median(tot):
+    """(average, median) of the totals as half-up text, (None, None) for none"""
+    n = len(tot)
+    if not n:
+        return None, None
+    tot = sorted(tot)
+    med = half_up(tot[n // 2], 1) if n % 2 else half_up(tot[n // 2 - 1] + tot[n // 2], 2)
+    return half_up(sum(tot), n), med
