@@ -1933,7 +1933,8 @@ export function mount(C) {
     by.set(k,[...(by.get(k)||[]),c.player]);}return [...by].map(([k,ps])=>`${k}: ${ps.join(', ')}.`).join(' ');};
   function slipAnswer(i,e){
     const res=e&&e.check;
-    if(!res||res.transport){H.batchMsg[i]='Could not recheck this slip. Your draft was kept. Try again.';return;}
+    /* ar-r2 glue: a sign-in that ended (journey's session notice) says so here too, not "try again" */
+    if(!res||res.transport){H.batchMsg[i]=e&&e.doc&&e.doc.code==='session_ended'&&e.message?e.message:'Could not recheck this slip. Your draft was kept. Try again.';return;}
     H.batchCheck[i]=res;
     const what=changedLine(res);
     H.batchMsg[i]=(what?`Not opened. ${what}`:`Not opened. ${e.message||res.text||'This entry no longer passes recheck.'}`)+' Your draft was kept.';

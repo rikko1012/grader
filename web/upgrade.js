@@ -102,9 +102,12 @@
      returns to this exact page (/auth/login?next=, checked by the server). The slip stays saved (account copy + this browser). */
   const SESSION = { ended: null, busy: null, at: 0 };
   const sessionError = () => {                                            /* a sentence, never "api 401", wherever a caller prints e.message */
-    const e = new ApiError(401, { error: "session_ended" });
-    e.message = SESSION.ended && SESSION.ended.signedIn ? "Your Whop membership no longer includes Grader. The notice at the top has the way back."
+    const text = SESSION.ended && SESSION.ended.signedIn ? "Your Whop membership no longer includes Grader. The notice at the top has the way back."
       : "Your sign-in has ended. The notice at the top has the way back.";
+    /* ar-r2 glue: the EV / Arbitrage callers (upgrade-ev.js, the hub's price-check dialog) print e.doc.error before e.message, so the
+       doc carries the same sentence; the machine code stays in doc.code */
+    const e = new ApiError(401, { error: text, code: "session_ended" });
+    e.message = text;
     return e;
   };
   function sessionCheck() {
@@ -504,7 +507,9 @@
         legs.forEach((l, i) => { if (typeof s.legs[i].start === "string" && Number.isFinite(Date.parse(s.legs[i].start))) l.start_utc = s.legs[i].start; });
         picked.push({ id: idem(), legs: legs.map((l, i) => Object.assign(l, { gen: meta[i] })), checked_at: (c && c.checked_at) || new Date().toISOString(), entry_type: entryType, platform,
           why: s.why, all_hit: s.all_hit == null ? null : s.all_hit, payout: s.payout ? { multiple: s.payout.multiple, entry_type: s.payout.entry_type } : null,
-          ev: s.ev || null, same_match: !!s.same_match });
+          ev: s.ev || null, same_match: !!s.same_match,
+          /* ar-r2 glue (2026-11-30): the server's per-slip price expiry (ev-slips only; null on plain generate) reaches upgrade-ev.js */
+          expires_at: s.expires_at || null });
       }
       if (!failed || note === "The server could not finish checking more combinations.") break;
       await Promise.allSettled(opts.sports.map((sp) => loadBoard(sp, true)));
