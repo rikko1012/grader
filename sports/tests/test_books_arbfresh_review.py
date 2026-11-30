@@ -18,6 +18,7 @@ from sports import worker as canonical
 from sports.books import base, providers, store as bstore, worker
 
 NOW = datetime(2026, 11, 30, 18, 0, tzinfo=timezone.utc)
+CAPS = []                                               # memory caps worker.main asked for (books_env)
 
 
 def _iso(t):
@@ -56,7 +57,16 @@ class FakeResolver:
 
 @pytest.fixture
 def books_env(monkeypatch):
-    """The books job's real entry point on private stores: fake feeds instead of the providers, ESPN keys stubbed."""
+    """The books job's real entry point on private stores: fake feeds instead of the providers, ESPN keys stubbed.
+    worker.main applies the job's address-space cap (RLIMIT_AS) to its own process - in a test that process is pytest's,
+    and on Linux the cap (768 MB) is below pytest's own address space, so every later test died of MemoryError (CI,
+    2026-11-30; Windows has no resource module and never saw it). The cap is recorded instead of set on this process
+    (sports/tests/test_memory_settings.py checks the real one in a subprocess)."""
+    def cap(mb=canonical.MAX_VM_MB):
+        CAPS.append(mb)
+        return f"RLIMIT_AS {mb} MB"
+    monkeypatch.setattr(canonical, "apply_memory_cap", cap)
+    CAPS.clear()
     monkeypatch.setenv("SPORTS_INGEST", "1")
     monkeypatch.delenv("SPORTS_DB_DSN", raising=False)
     monkeypatch.setattr(canonical, "_check_budget", lambda: None)
@@ -82,6 +92,7 @@ def test_espn_down_sends_no_book_request_on_any_run(books_env, monkeypatch, caps
     monkeypatch.setattr(canonical, "build_resolver", down)
     for _ in range(4):                                  # the scheduler starts the job every 60 s
         canonical.main(["books", "nba"])
+    assert CAPS == [canonical.MAX_VM_MB] * 4            # the job's process is still capped on every run
     assert calls == []                                  # was: the same game read on every run
     assert builds == ["nba"] * 4                        # one attempt per run, not retried inside a run
     con = store.connect()
