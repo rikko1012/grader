@@ -263,6 +263,9 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
                       **({"line_chance": True} if chance else {})}
         r["history"] = hist or {"l5": None, "l10": None, "l20": None, "avg": None, "recent": None}
         r["market_chance"] = None
+    v_ = r["scout"].get("validation")
+    if isinstance(v_, dict) and str(v_.get("detail") or "").startswith("Grader grade. Stake from the grade"):
+        r["scout"]["validation"] = dict(v_, detail="Grader grade.")   # ua-1: this copy has no stake, so no stake table either
     if sport in ("cs2", "lol") and r["scout"].get("grade"):
         import letter_containment as lc               # lc-1: a held letter is never shown on an extra book's line either
         if lc.contained(sport, m.get("stat")):
@@ -739,7 +742,8 @@ def board(srv, sport, pid):
             _note_lines(sport, pid, body, doc)
             _note_props(sport, pid, body, doc)
         return st, body
-    return srv.shared(("ws_books", sport, pid), compute, ttl=TTL)
+    import units_all
+    return srv.shared(("ws_books", sport, pid, units_all.key()), compute, ttl=TTL)     # ua-1 changes the copied records
 
 
 def open_lines(srv, sport, pid, now=None):

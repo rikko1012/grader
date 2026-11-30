@@ -316,6 +316,32 @@ def test_nba_nfl_lettered_side_not_offered_has_no_stake(ua_on):
     assert (s["units"], s["stake_reason"]) == (0, "Stakes remain 0.")              # rollback: today's exact output
 
 
+def test_extra_book_copies_carry_no_stake_words_and_the_flag_joins_their_key(ua_on):
+    """Fixer (review 2026-11-30): an NBA/NFL extra-book copy has no stake ('stakes are set for that entry only'), so it must not
+    copy the base record's 'Stake from the grade ...' detail either; its shared body changes with the flag, so the flag joins
+    the ws_books key."""
+    import workspace_books
+    base = _nba_reed()
+    assert "Stake from the grade" in base["scout"]["validation"]["detail"]
+    off = {"offered": True, "payout": None, "price": None}
+    for line in (6.5, 7.5):                                       # the same line, another line
+        r = workspace_books.derive("fanduel", "FanDuel", "sportsbook", "nba", [base], line, dict(off, price=1.91), dict(off, price=1.91),
+                                   "2099-01-01T00:00:00Z", "2099-01-01T00:00:00Z", "k", read=lambda b, l: (None, None))
+        s = r["scout"]
+        assert s["units"] is None and "units_model" not in s, line
+        assert "Stake from the grade" not in json.dumps(s), line
+    keys = []
+
+    class Srv:
+        def shared(self, k, fn, ttl=None):
+            keys.append(k)
+            return 200, b"{}"
+    workspace_books.board(Srv(), "nba", "fanduel")
+    ua_on.setenv("SCOUT_UNITS_ALL", "0")
+    workspace_books.board(Srv(), "nba", "fanduel")
+    assert keys[0] != keys[1] and units_all.key() in keys[1]
+
+
 def test_sports_selection_stays_on_the_letter():
     assert slip_quality.STAKE_RULE == {"cs2": "staked", "lol": "letter", "nba": "letter", "nfl": "letter", "soccer": "letter",
                                        "tennis": "letter"}
