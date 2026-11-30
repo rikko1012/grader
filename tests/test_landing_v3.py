@@ -517,7 +517,7 @@ def test_sections_follow_the_brief_order_and_wording(srv, monkeypatch):
                  "What members see when they log in.", "When the apps disagree, you see it first.", "Built for CS2, not bolted on.",
                  "Slips, built from graded lines.",
                  "Members, in their words.",
-                 "Start with a free day.", "One plan with everything. Cancel anytime from your Whop account.",
+                 "Start with a free day.", "Every plan opens the whole Grader. Cancel anytime from your Whop account.",
                  "Your first day is free. Then $24.99/month until you cancel.", "Secure checkout on Whop", "Questions.",
                  "Prop Grader gives chances, not certainties. Play only what you can afford to lose."):
         assert line in t, line
@@ -557,7 +557,7 @@ def test_template_copy_follows_the_rulebook():
     head = raw.split("<body>")[1]
     # middle dots only inside product pictures, plus the three lines the brief itself writes with them (critic round 5): the hero pill,
     # the rating line beside the Members H2 and the pricing note
-    head = re.sub(r'(?s)<p class="hero-for">.*?</p>|<p class="rv-line">.*?</p>|<p class="wk">Prefer weekly\? .*?</p>|<th scope="col" class="nc">.*?</th>', "", head)
+    head = re.sub(r'(?s)<p class="hero-for">.*?</p>|<p class="rv-line">.*?</p>|<th scope="col" class="nc">.*?</th>', "", head)
     for frag in ("· ", " ·"):
         copy = re.sub(r"(?s)<div class=\"(browser|phone|panel)\".*?<p class=\"sr-only\">|<div class=\"stage\" id=\"ss\">.*?<p class=\"cap\">", "", head)
         assert frag not in re.sub(r"<[^>]+>", "", copy), frag
@@ -590,8 +590,18 @@ def test_links_go_to_the_trial_and_weekly_checkouts(srv, monkeypatch):
     assert sorted(t for _h, t in btns) == sorted(["Try free", "Try free for 1&nbsp;day"] + ["Try Prop Grader free for 1&nbsp;day"] * 5)
     assert re.findall(r'<a class="btn ss-cta" href="([^"]+)">Try Prop Grader free for 1&nbsp;day</a>', s) == [trial]   # the Slip pill (>=768)
     whop = re.findall(r'href="(https://whop\.com/[^"]+)"', s)
-    assert set(whop) == {trial, week} and whop.count(week) == 1 and (f'<p class="wk">Prefer weekly? <a href="{week}">$9.99/week</a><span class="wk-dot"> · </span>'
-                                                                       '<span class="nw wk-s">Secure checkout on Whop</span></p>') in s
+    # owner 2026-11-30 ("add more subscription options"): the free-trial buttons, then one card per other plan (plans.py, verified
+    # from Whop's checkout pages Nov 30); the Weekly card uses LANDING_WEEKLY_URL, the others their registry checkout
+    others = ["https://whop.com/checkout/" + p for p in ("plan_8d2GVuU7671mD", "plan_fuM25oisxzQEH", "plan_0n9qau7Yt9G5r",
+                                                          "plan_G9ohvBxAxCheT", "plan_ZSpLGB3mTmagK")]     # Monthly .. Lifetime
+    assert set(whop) == {trial, week, *others} and whop.count(week) == 1 and all(whop.count(o) == 1 for o in others)
+    grid = block(s, '<div class="plans" id="plans">')
+    assert re.findall(r'<a class="pk-c" href="([^"]+)">', grid) == [week] + others          # registry order
+    for want in ("<b>$9.99</b><span>/week</span>", "<b>$24.99</b><span>/month</span>", "<b>$69.99</b><span>/3 months</span>",
+                 "<b>$139.99</b><span>/6 months</span>", "<b>$249.99</b><span>/year</span>", "<b>$500.00</b><span>one payment</span>",
+                 "About $23.33 a month", "About $20.83 a month", "Secure checkout on Whop"):
+        assert want in grid, want
+    assert "Prefer weekly?" not in s and trial not in grid           # the free trial is the featured card above, not a grid card
     assert OLD_JOIN not in s
     hero = block(s, '<section class="hero"')
     assert re.search(r'id="hero-cta" href="[^"]+">Try Prop Grader free for 1&nbsp;day</a>\s*<p class="terms">Then \$24\.99/month\. Cancel anytime\.</p>', hero)
