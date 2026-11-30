@@ -61,6 +61,26 @@ html[data-ui-v3] #u-hub #hub-detail .v3p-spark b{color:var(--sc-text);font-weigh
 html[data-ui-v3] #u-hub #hub-detail .sc-pick__foot .sc-book{white-space:normal;text-align:right}
 html[data-ui-v3] #u-hub #hub-detail .v3p-pickchip{display:inline-flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:4px;max-width:9.5em;text-align:center}
 @media (max-width:420px){html[data-ui-v3] #u-hub #hub-detail .v3p-grid .sc-stat{padding:0 8px 0 10px}html[data-ui-v3] #u-hub #hub-detail .v3p-grid .sc-stat dd b{font-size:15px}}
+/* ar-1130 (finding D): the sample row - each count under its own name (shown / matching / model sample / latest result) */
+html[data-ui-v3] #u-hub #hub-detail .v3p-sum{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:0;margin:0;background:var(--sc-s1);border-radius:var(--sc-r-lg);box-shadow:var(--sc-ring);overflow:hidden}
+html[data-ui-v3] #u-hub #hub-detail .v3p-sum>div{min-width:0;padding:8px 12px;border-left:1px solid var(--sc-hair)}
+html[data-ui-v3] #u-hub #hub-detail .v3p-sum>div:first-child{border-left:0}
+html[data-ui-v3] #u-hub #hub-detail .v3p-sum dt{color:var(--sc-muted);font-size:var(--sc-fs-12);line-height:1.25}
+html[data-ui-v3] #u-hub #hub-detail .v3p-sum dd{margin:2px 0 0}
+html[data-ui-v3] #u-hub #hub-detail .v3p-sum dd b{font:600 15px/1.2 var(--sc-font);font-variant-numeric:tabular-nums;color:var(--sc-text)}
+html[data-ui-v3] #u-hub #hub-detail .v3p-sum dd small{display:block;margin-top:1px;font-size:var(--sc-fs-11);line-height:1.3;color:var(--sc-faint);overflow-wrap:break-word}
+@media (max-width:420px){html[data-ui-v3] #u-hub #hub-detail .v3p-sum{grid-template-columns:1fr 1fr}html[data-ui-v3] #u-hub #hub-detail .v3p-sum>div:nth-child(odd){border-left:0}html[data-ui-v3] #u-hub #hub-detail .v3p-sum>div:nth-child(n+3){border-top:1px solid var(--sc-hair)}}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail .v3p-sum dd small{color:#5D6880}
+/* the counts' rules, one tap away (scope, what each count holds, pushes, today's line vs closing lines, hit rate is not a chance) */
+html[data-ui-v3] #u-hub #hub-detail .v3p-sum-how{margin:2px 2px 0;padding:0;border:0;background:none;font-size:var(--sc-fs-12);color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-detail .v3p-sum-how>summary{cursor:pointer;min-height:24px;display:inline-flex;align-items:center;color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-detail .v3p-sum-how>summary:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px;border-radius:4px}
+html[data-ui-v3] #u-hub #hub-detail .v3p-sum-how p{margin:4px 0 0;line-height:1.45;max-width:72ch}
+@media (max-width:420px){html[data-ui-v3] #u-hub #hub-detail .v3p-sum>div{padding:6px 10px}html[data-ui-v3] #u-hub #hub-detail .v3p-sum dd b{font-size:14px}}
+/* a past match's surface / format, and a stat the source did not list, under their cells in the results table */
+html[data-ui-v3] #u-hub #hub-detail .h-history-table td small{display:block;color:var(--sc-faint);font-size:var(--sc-fs-11)}
+/* a push is its own bar state (neither a hit nor a miss) */
+html[data-ui-v3] #u-hub #hub-detail .v3p-spark .sc-spark i.push{background:transparent;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-text) 55%,transparent)}
 
 /* the hub's letter / Lean chips in v3 grade tiles (the hub's own markup and words) */
 html[data-ui-v3] #u-hub #hub-detail :is(.v3p-pickchip,.h-dec-pick) .h-grade{display:inline-grid;place-items:center;min-width:36px;height:36px;padding:0 8px;border:0;border-radius:var(--sc-r-sm);font:600 18px/1 var(--sc-font);color:var(--sc-accent);background:color-mix(in srgb,var(--sc-accent-fill) 12%,transparent);box-shadow:inset 0 0 0 1px var(--sc-sel-edge)}

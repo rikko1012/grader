@@ -1144,6 +1144,10 @@ def _line_body(srv, book, rid):
     if full.get("stats"):
         ctx = {"rows": full["stats"] + (ctx or {}).get("rows", [])}
     hist = {"tally": rec["history"]["l10"], "avg": rec["history"]["avg"], "series": ser}
+    import card_sample
+    mt = card_sample.matching(full.get("ser"))          # ar-1130: completed results of this stat and maps in the cached year
+    if mt:
+        hist["matching"] = mt
     if not ser and full.get("ser"):
         # v3 HLTV only (v3_hltv.py / web/v3/player.js): the saved L10 (BO3.gg + HLTV) is not reproduced by HLTV, so the v3 card counts
         # his HLTV results from these (the same cached year, no read). The classic card does not read this field.

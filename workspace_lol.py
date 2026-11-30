@@ -616,7 +616,12 @@ def line_doc(srv, book, rid):
             books.append({"platform": bk, "platform_label": r["offer"]["platform_label"], "row_id": i, "key": r["key"], "line": o["line"], "line_type": o["lt"], "over": r["offer"]["over"], "under": r["offer"]["under"],
                           "seen_at": r["offer"]["seen_at"], "scout_side": o["side"], "p_side": r["scout"]["p_side"], "grade": r["scout"]["grade"]})
     forecast = {"id": x["fid"], "logged_at": x["at"], "model_version": x["model"], "p_saved": rec["scout"]["p_side"]} if x["fid"] else None
-    doc = {"record": rec, "forecast": forecast, "history": {"tally": rec["history"]["l10"], "avg": rec["history"]["avg"], "series": values[:20] or None}, "books": books, "market_books": None,
+    hist = {"tally": rec["history"]["l10"], "avg": rec["history"]["avg"], "series": values[:20] or None}
+    import card_sample
+    mt = card_sample.matching(values)                   # ar-1130: completed series of this stat and maps in the player's read
+    if mt:
+        hist["matching"] = mt
+    doc = {"record": rec, "forecast": forecast, "history": hist, "books": books, "market_books": None,
            "h2h": workspace_h2h.h2h(values, rec["player"]["opponent"], x["line"]),
            "context": context_of(x["member"]), "market": {"available": False, "reason": "LoL lines carry no market price."},
            "lol_card": lol_card(x["member"])}

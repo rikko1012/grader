@@ -435,6 +435,14 @@
     return '<div class="sc-statgrid v3p-grid" data-v3p-src="hltv"><dl>' + left.join('') + '</dl><dl>' + right.join('') + '</dl>'
       + '<p class="sc-statgrid__legend">' + esc(legend.join(' · ')) + '</p></div>';
   }
+  /* ar-1130 (finding D): what a card's history list holds, in the list's own unit. CS2 and LoL list one total per series (the
+     line's maps of each series), tennis one value per match, the other sports one per game. */
+  function unitOf(r, n) {
+    var many = r && (r.sport === 'cs2' || r.sport === 'lol') ? 'series' : r && r.sport === 'tennis' ? 'matches' : 'games';
+    return n === 1 ? {series: 'series', matches: 'match', games: 'game'}[many] : many;
+  }
+  /* a window label with its real count: "Average L20" over 16 results reads "Average L20 · 16 games" (never a bare L20) */
+  function winLabel(r, label, size, n) { return n < size ? label + ' · ' + n + ' ' + unitOf(r, n) : label; }
   function genericGrid(r, doc) {
     var all = series(doc), line = lineNum(r.offer.line), inv = r.scout && r.scout.side === 'under';
     if (!all.length) return '';
@@ -442,20 +450,88 @@
     var w10 = all.slice(0, 10).map(function (g) { return g.value; }).sort(function (a, b) { return a - b; }), mid = Math.floor(w10.length / 2);
     var med = w10.length ? (w10.length % 2 ? w10[mid] : (w10[mid - 1] + w10[mid]) / 2) : null;
     var vs = function (v) { return num(v) && num(line) ? v - line : null; };
-    var row = function (label, v, n) { return n ? statRow(label, fx(v, 1), delta(vs(v), 1), tone(vs(v), line, inv)) : ''; };
-    var left = [statRow('Games on file', esc(all.length), '', ''), row('Average L5', avg(5), Math.min(5, all.length)), row('Average L10', avg(10), Math.min(10, all.length))];
-    var right = [row('Median L10', med, w10.length), all.length > 10 ? row('Average L20', avg(20), 1) : '', w10.length ? statRow('Range L10', raw(w10[0]) + '–' + raw(w10[w10.length - 1]), '', '') : ''];
+    var row = function (label, v, size) { var n = Math.min(size, all.length); return n ? statRow(winLabel(r, label, size, n), fx(v, 1), delta(vs(v), 1), tone(vs(v), line, inv)) : ''; };
+    var left = [statRow('Recent ' + unitOf(r, 2) + ' shown', esc(all.length), '', ''), row('Average L5', avg(5), 5), row('Average L10', avg(10), 10)];
+    var right = [row('Median L10', med, 10), all.length > 10 ? row('Average L20', avg(20), 20) : '', w10.length ? statRow(winLabel(r, 'Range L10', 10, w10.length), raw(w10[0]) + '–' + raw(w10[w10.length - 1]), '', '') : ''];
+    /* soccer full-match lines: the history is regulation time (history.scope_label), never labelled with the line's own period */
+    var rh = r.history || {}, scope = rh.scope && rh.scope_label && rh.scope !== r.market.period ? rh.scope_label : r.market.period_label;
     return '<div class="sc-statgrid v3p-grid"><dl>' + left.join('') + '</dl><dl>' + right.join('') + '</dl>'
-      + '<p class="sc-statgrid__legend">' + esc('Past results' + ([r.market.stat_label, r.market.period_label].filter(Boolean).length ? ', ' + [r.market.stat_label, r.market.period_label].filter(Boolean).join(' · ') : '') + (num(line) ? '; averages and median vs the line ' + line : '')) + '</p></div>';
+      + '<p class="sc-statgrid__legend">' + esc('Past results' + ([r.market.stat_label, scope].filter(Boolean).length ? ', ' + [r.market.stat_label, scope].filter(Boolean).join(' · ') : '') + (num(line) ? '; averages and median vs the line ' + line : '')) + '</p></div>';
+  }
+  /* ar-1130 (finding D): the card's sample, each count under its own name. Shown = the list on this card (newest first); matching =
+     every completed result of this exact stat and period that the card's read holds, counted from the date that read starts
+     (server: history.matching); model sample = the forecast's own count, only when that block belongs to this record (the same
+     rule as "Behind the grade", web/upgrade-cards.js); latest = the newest result shown. A field the doc does not carry is left
+     out, never guessed. */
+  var near = function (a, b) { return (a == null && b == null) || (num(a) && num(b) && Math.abs(a - b) < 1e-9); };
+  function modelSample(r, doc) {
+    var g = doc && doc.grade_inputs, sc = r.scout || {}, side = sc.side === 'over' || sc.side === 'under' ? sc.side : null;
+    if (g && g.sample && num(g.sample.n)) {
+      return sameBlock(r, g) ? {n: g.sample.n, unit: g.sample.unit || unitOf(r, g.sample.n)} : null;
+    }
+    var f = doc && doc.forecast;
+    if ((r.sport === 'soccer' || r.sport === 'tennis') && f && num(f.sample) && f.side === side && near(lineNum(f.line), lineNum(r.offer.line))) {
+      return {n: f.sample, unit: r.sport === 'tennis' ? (f.sample === 1 ? 'match' : 'matches') : (f.sample === 1 ? 'game' : 'games')};
+    }
+    return null;
+  }
+  var ymd = function (s) { var m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(s || '')); return m ? m[0] : ''; };
+  function sampleInfo(r, doc) {
+    var all = series(doc), h = (doc && doc.history) || {}, m = h.matching, out = {shown: all.length};
+    if (all.length) { out.latest = ymd(all[0].date); out.first = ymd(all[all.length - 1].date); }
+    if (m && num(m.n) && m.n >= all.length && ymd(m.since)) out.matching = {n: m.n, since: ymd(m.since)};
+    out.model = modelSample(r, doc);
+    return out;
+  }
+  /* model inputs vs context: the "Behind the grade" factors (card_grade_inputs.py), counted only when that block belongs to this
+     record; live = in the forecast, the rest are shown for context at weight 0 */
+  function inputsOf(r, doc) {
+    var g = doc && doc.grade_inputs;
+    if (!g || !Array.isArray(g.factors) || !g.factors.length || !sameBlock(r, g)) return null;
+    var used = g.factors.filter(function (f) { return f && f.live === true; }).length;
+    return {used: used, context: g.factors.length - used};
+  }
+  function sameBlock(r, g) {
+    var sc = r.scout || {}, side = sc.side === 'over' || sc.side === 'under' ? sc.side : null;
+    return (g.side || null) === side && near(g.chance, side ? sc.p_side : null) && near(g.projection, sc.projection) && near(g.line, lineNum(r.offer.line));
+  }
+  var SCOPE_NOTE = {cs2: 'Each series counts once: the total of the line’s maps.', lol: 'Each series counts once: the total of the line’s games.',
+    tennis: 'Retired, walkover, abandoned and defaulted matches are left out.', soccer: 'Games the player did not play are left out; a substitute who came on counts.',
+    nba: 'Games the player did not play are left out.', nfl: 'Games the player did not play are left out.'};
+  function summaryHtml(r, doc) {
+    if (!doc) return '';
+    var s = sampleInfo(r, doc), cells = [], h = doc.history || {}, f = doc.forecast || {};
+    var cell = function (k, label, v, sub) { return '<div data-v3p-sum="' + k + '"><dt>' + esc(label) + '</dt><dd><b class="sc-num">' + esc(v) + '</b>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</dd></div>'; };
+    if (s.shown) {
+      var every = s.matching && s.matching.n === s.shown;
+      cells.push(cell('shown', 'Recent ' + unitOf(r, 2) + ' shown', s.shown, every ? 'Every result of this stat since ' + s.matching.since : s.first ? 'Since ' + s.first : ''));
+      if (s.matching && !every) cells.push(cell('matching', 'Matching ' + unitOf(r, 2), s.matching.n, 'Same stat and period since ' + s.matching.since));
+    }
+    var fAt = f.logged_at || f.made_at || (r.scout && r.scout.forecast_at);
+    if (s.model) cells.push(cell('model', 'Model sample', s.model.n + ' ' + s.model.unit, fAt && age(fAt) ? 'Forecast saved ' + age(fAt) : 'The count the forecast used'));
+    if (s.latest) cells.push(cell('latest', 'Latest result', s.latest, ''));
+    if (!cells.length) return '';
+    var inp = inputsOf(r, doc);
+    var rh = r.history || {}, scope = [r.market.stat_label, rh.scope && rh.scope_label && rh.scope !== r.market.period ? rh.scope_label : r.market.period_label].filter(Boolean).join(' · ');
+    var how = ['Scope: ' + scope + '.', 'Shown: the newest completed ' + unitOf(r, 2) + ' on this card, newest first.']
+      .concat(s.matching && !every ? ['Matching: every completed ' + unitOf(r, 1) + ' of this stat and period in this card’s saved data since ' + s.matching.since + '.'] : [])
+      .concat(s.model ? ['Model sample: the count the saved forecast used; it can reach further back than this list.'] : [])
+      .concat(inp ? ['Forecast inputs: ' + inp.used + ' used in the forecast' + (inp.context ? ', ' + inp.context + ' shown for context only' : '') + ' (Behind the grade).'] : [])
+      .concat([SCOPE_NOTE[r.sport] || '', 'A missing result is left out, never counted as 0. Pushes are listed apart from hits and misses.',
+        'Hit counts use today’s line, not past closing lines. A past hit rate is not a predicted chance.'])
+      .filter(Boolean);
+    return '<div class="v3p-sumwrap"><dl class="v3p-sum" aria-label="Sample">' + cells.join('') + '</dl>'
+      + '<details class="v3p-sum-how"><summary>How these counts work</summary><p>' + how.map(esc).join(' ') + '</p></details></div>';
   }
   function sparkHtml(r, doc, side) {
-    var all = series(doc).slice(0, 10), line = r.offer.line;
-    if (!all.length || !num(line) || (side !== 'over' && side !== 'under')) return '';
+    var all = series(doc).slice(0, 10), line = lineNum(r.offer.line);
+    if (!all.length || line == null || (side !== 'over' && side !== 'under')) return '';
     var hi = Math.max.apply(null, all.map(function (g) { return g.value; }).concat([line])) || 1;
     var hit = function (v) { return side === 'over' ? v > line : v < line; };
-    var bars = all.slice().reverse().map(function (g) { return '<i' + (hit(g.value) ? ' class="on"' : '') + ' style="height:' + Math.max(3, Math.round(g.value / hi * 22)) + 'px"></i>'; }).join('');
-    var n = all.filter(function (g) { return hit(g.value); }).length;
-    return '<span class="v3p-spark"><span class="sc-spark" aria-hidden="true" style="--ln:' + Math.round((1 - line / hi) * 100) + '%">' + bars + '</span><span class="sc-muted"><b>' + n + '/' + all.length + '</b> ' + (side === 'over' ? 'Over' : 'Under') + '</span></span>';
+    /* a push is its own state (neither a hit nor a miss): its own bar, out of the denominator (decided results only) */
+    var bars = all.slice().reverse().map(function (g) { return '<i' + (g.value === line ? ' class="push"' : hit(g.value) ? ' class="on"' : '') + ' style="height:' + Math.max(3, Math.round(g.value / hi * 22)) + 'px"></i>'; }).join('');
+    var n = all.filter(function (g) { return hit(g.value); }).length, push = all.filter(function (g) { return g.value === line; }).length, dec = all.length - push;
+    return '<span class="v3p-spark"><span class="sc-spark" aria-hidden="true" style="--ln:' + Math.round((1 - line / hi) * 100) + '%">' + bars + '</span><span class="sc-muted"><b>' + (dec ? n + '/' + dec : '—') + '</b> ' + (side === 'over' ? 'Over' : 'Under') + (push ? ' · ' + push + (push === 1 ? ' push' : ' pushes') : '') + '</span></span>';
   }
   /* a sports line with Grader's side but no published letter ("No grade yet"): the sub-threshold rule of the other sports, Lean Over /
      Lean Under with Stake 0U, in place of the hold chip (the board row reads the same) */
@@ -489,7 +565,7 @@
   }
   function leadHtml(r, doc, st) {
     var grid = doc ? (r.sport === 'cs2' ? cs2Grid(r, doc) : genericGrid(r, doc)) : '';
-    return matchHtml(r, doc) + metaHtml(r, doc) + grid + pickHtml(r, doc, st);
+    return matchHtml(r, doc) + metaHtml(r, doc) + grid + pickHtml(r, doc, st) + summaryHtml(r, doc);   /* ar-1130: the pick stays on the first phone screen; the sample right under it */
   }
 
   /* ---------------------------------------------------------------- CS2 map cards + the 2-map combine (HLTV totals only) */
@@ -892,16 +968,26 @@
     out.push(mc ? tile('Market chance', esc(mc.v), mc.src) : tile('Market chance', '—', ''));
     return out.join('');
   }
+  /* L5 / L10 / L20 at the line: hits out of DECIDED results (pushes noted beside, never counted as misses), plus the window's real
+     count when fewer results exist (the classic board's rule, web/upgrade.js hitCell). The record's own tally first; with none, the
+     card's list, labelled with its own count. */
   function hitsHtml(r, doc, st) {
     var side = st && st.side ? st.side.toLowerCase() : (r.scout && r.scout.side) || '', line = r.offer.line;
     if ((side !== 'over' && side !== 'under') || lineNum(line) == null) return '';
     line = lineNum(line);
     var h = r.history || {}, all = series(doc), word = side === 'over' ? 'Over' : 'Under';
     var cell = function (n) {
-      var t = h['l' + n], hit = null, of = null;
-      if (t && num(t.n) && t.n > 0 && num(t[side])) { hit = t[side]; of = t.n; }
-      else if (all.length) { var w = all.slice(0, n); of = w.length; hit = w.filter(function (g) { return side === 'over' ? g.value > +line : g.value < +line; }).length; }
-      return '<div><b class="sc-num">' + (of ? hit + '<em>/' + of + '</em>' : '—') + '</b><small>' + esc('L' + n + ', ' + word + ' ' + line) + '</small></div>';
+      var t = h['l' + n], c = null;
+      if (t && num(t.n) && t.n > 0 && num(t[side])) c = {hit: t[side], n: t.n, push: num(t.push) ? t.push : 0};
+      else if (all.length) {
+        var w = all.slice(0, n);
+        c = {n: w.length, hit: w.filter(function (g) { return side === 'over' ? g.value > line : g.value < line; }).length, push: w.filter(function (g) { return g.value === line; }).length};
+      }
+      var dec = c ? c.n - c.push : 0, notes = [];
+      if (c && c.n < n) notes.push(c.n + ' ' + unitOf(r, c.n));
+      if (c && c.push) notes.push(c.push + (c.push === 1 ? ' push' : ' pushes'));
+      return '<div><b class="sc-num">' + (c && dec > 0 ? c.hit + '<em>/' + dec + '</em>' : '—') + '</b><small>' + esc('L' + n + ', ' + word + ' ' + line) + '</small>'
+        + (notes.length ? '<small class="v3p-hn">' + esc(notes.join(' · ')) + '</small>' : '') + '</div>';
     };
     return cell(5) + cell(10) + cell(20);
   }
@@ -1227,4 +1313,6 @@
     var cur = current(); if (!cur || !cur.doc) return null;
     var pool = mapPool(cur.doc.record, cur.doc); return pool.state === 'ok' ? pooled(cur.doc.record, pool, sel) : null;
   }, sumTotals: sumTotals, rates: R, mapKey: mapKey, tmQualify: tmQualify, tmLeftOut: tmLeftOut};
+  /* ar-1130: the sample the card prints for the doc on screen (the browser tests compare it with the doc) */
+  V.player.sample = function () { var cur = current(); return cur && cur.doc ? sampleInfo(cur.doc.record, cur.doc) : null; };
 })();
