@@ -94,6 +94,33 @@ def test_member_never_sees_books_us_members_cannot_use(monkeypatch):
     assert "unibet_au" not in json.dumps(member)
 
 
+def test_member_fair_chance_sources_never_name_books_us_members_cannot_use(monkeypatch):
+    """A FanDuel price rated by BetRivers, Unibet AU and DraftKings: the row's "Other books (...)" named Unibet (AU) to members.
+    The member copy drops the name and counts it; the fair chance and every number are unchanged; the owner keeps the name."""
+    from tests.book_rules_fixture import like_the_app
+    like_the_app(monkeypatch, ("fanduel", "betrivers", "draftkings"))
+    s, now = _sheet(monkeypatch, [("p1", 20.5, [("fanduel", 2.40, 1.60, 20), ("betrivers", 1.90, 1.90, 30), ("unibet_au", 1.94, 1.86, 30),
+                                                ("draftkings", 1.90, 1.90, 30)]),
+                                  ("p2", 21.5, [("fanduel", 1.80, 2.00, 20), ("betrivers", 1.92, 1.88, 30), ("unibet_au", 1.90, 1.90, 30),
+                                                ("draftkings", 1.91, 1.89, 30)])])
+    rows = s["ev"] + s["closest"]
+    assert any("Unibet (AU)" in (r.get("chance_from") or "") for r in rows)           # the shared build names it (owner)
+    body = json.dumps({"as_of": iso(now), "method": {}, "sports": {"nba": s}}).encode()
+    owner = wm.for_member(body, {"nba": True}, owner=True)
+    assert "Unibet (AU)" in json.dumps(owner)
+    member = wm.for_member(body, {"nba": True})
+    assert "Unibet" not in json.dumps(member) and "unibet_au" not in json.dumps(member)
+    m = member["sports"]["nba"]
+    by = {(r["book"], r["side"], r["line"]): r for r in s["ev"] + s["closest"]}
+    for r in m["ev"] + m["closest"]:
+        src = by[(r["book"], r["side"], r["line"])]
+        assert r["p_cal"] == src["p_cal"] and r["per_100"] == src["per_100"] and r["families"] == src["families"]
+    froms = {r["chance_from"] for r in m["ev"] + m["closest"]}
+    assert "Other books (BetRivers, DraftKings and 1 more)" in froms or "Other books (FanDuel, BetRivers and 1 more)" in froms
+    assert wm._member_from("Other books (Unibet (AU), PointsBet (AU))") == "Other books (2 more)"
+    assert wm._member_from("Grader") == "Grader" and wm._member_from("Other books (FanDuel, DraftKings)") == "Other books (FanDuel, DraftKings)"
+
+
 # ------------------------------------------------------------------------------------------------- the hub's Arbitrage Book list
 
 def _hub_fn(name):

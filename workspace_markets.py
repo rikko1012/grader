@@ -662,6 +662,21 @@ def _member_book(book):
     return book not in NOT_FOR_US
 
 
+def _member_from(text):
+    """A row's "Other books (A, B, C)" for a member: a book US members cannot use is not named (2026-11-30: members never see
+    NOT_FOR_US books anywhere); its price still counts in its family's fair chance, so the dropped names are counted instead.
+    Display only: p_cal, the families and every number are unchanged."""
+    if not isinstance(text, str) or not text.startswith("Other books (") or not text.endswith(")"):
+        return text
+    hidden = {_label(b) for b in NOT_FOR_US}
+    names = text[len("Other books ("):-1].split(", ")
+    kept = [n for n in names if n not in hidden]
+    if len(kept) == len(names):
+        return text
+    more = len(names) - len(kept)
+    return "Other books (" + ", ".join(kept) + (" and " if kept else "") + ("1 more" if more == 1 else f"{more} more") + ")"
+
+
 def for_member(body, allowed, owner=False):
     """The shared build cut to the sports this member sees (a dict), with the book list cut to those sports.
     A member who is not the owner gets sportsbook and prediction-market price rows (a pick'em multiplier is not a single bet), clean
@@ -677,6 +692,8 @@ def for_member(body, allowed, owner=False):
             d["closest"] = [r for r in d.get("closest", []) if bet(r)]
             for r in d["ev"] + d["closest"] + d["ev_model"]:
                 r.pop("p_source", None)
+                if "chance_from" in r:
+                    r["chance_from"] = _member_from(r["chance_from"])
             d["arbitrage"] = [r for r in d.get("arbitrage", []) if all(l.get("kind") == "sportsbook" and not l.get("flags")
                                                                        and _member_book(l.get("book")) for l in r.get("legs", []))]
             d["closest_pairs"] = [r for r in d.get("closest_pairs", []) if all(_member_book(l.get("book")) for l in r.get("legs", []))]
