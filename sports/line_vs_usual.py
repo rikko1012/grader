@@ -49,7 +49,8 @@ The parts, all in the WORKER (members only read the prebuilt player file):
    counts at its new start), and the line was not void under sports/settlement.py (every current settled side void, or
    the player's final participation did-not-play without played). Postponed / cancelled / suspended / not-final games and
    void lines never count; a closing with no el-1 event row is not counted. Discovery writes the event rows; check_event
-   writes them for read events (and the line exceptions) and re-checks read games inside ELIG_RECHECK_D. The closings
+   writes them for read events (and the line exceptions); lc-5 re-checks a read game of ANY age when a settlement or
+   box-score revision of it is stored after its last check (reconcile, see 8). The closings
    rows are never changed: BoardPass reads them through eligible_filter (coverage `prior_excluded` counts by reason).
 
 2. Board pass (BoardPass, inside snapshots.build): per offered standard pick'em line on the board (game not started), the
@@ -144,12 +145,29 @@ Reasons are context: every reason is weight 0 and no forecast revision records a
      with that reason, base_status / base_reason = the comparison without it (ADD COLUMN). check_event also writes el-1
      line rows for the logged lines' offers. A later el-1 change appends a cmp_excl row (insert-on-change); closing_cmp
      rows (lc-1 and lc-2) are never changed, and lc-1 rows are reported apart (older_rules).
-   - revisit queue (item 4): replaces refresh_open's ELIG_RECHECK_D cutoff for not-final games (table revisit, see
-     process_revisit). ELIG_RECHECK_D remains only the box-score / settlement correction window of games already read;
-     the comparison refreshes a game's el-1 rows right before it compares it.
+   - revisit queue (item 4): replaces refresh_open's 4-day cutoff for not-final games (table revisit, see
+     process_revisit). The comparison refreshes a game's el-1 rows right before it compares it.
    - coverage by platform (item 7): unique players, unique keys (player, stat, period, platform), DISTINCT eligible prior
      games per key (0 / 1 / 2 / 3+), lines, qualifying lines and moved lines (coverage.by_platform); one game counts once
      however many revisions, offer ids, books or markets it has. Thresholds unchanged (line_usual.MIN_EVENTS / MAX_EVENTS).
+
+8. lc-5 (owner 2026-11-30; weight 0, display / admin data only, no accuracy claim):
+   - late corrections (item 1): the 4-day re-check window (ELIG_RECHECK_D) is gone. reconcile() walks the settlement and
+     box-score revisions stored since the last pass through two persisted cursors per league (fill_cursor
+     'recon_settlement' / 'recon_stat'), bounded (RECON_PAGE x RECON_PAGES revisions per kind, at most the pass's el-1
+     game budget re-checked, RECON_LAG_M behind the pass), resumable, and re-checks only the read games those revisions
+     belong to whose last check could not see them (elig_recon.seen_rid). A change appends closings_elig / cmp_excl /
+     cmp_result rows; nothing is updated. Counts per pass: fill()["eligibility"]["reconcile"] (settle-post stages
+     line_closings.<league>.eligibility.reconcile), table recon_pass and the admin route (closings.<league>.reconcile).
+   - unit records (item 3): cmp_result keeps each lc-2 unit's actual result as read (settlement revision and status of the
+     original side, box value, outcome / status at the unit's own line, participation), insert-on-change, written at
+     compare time, by the reconciliation and once for units compared before lc-5. The admin route lists units of every
+     status (closing_comparison.units, or every unit of one event) with the saved closing line, line at grade, original
+     side, result and its earlier rows, the exclusion and every appended cmp_excl row.
+   - identity audit (item 2): admin usual_line.identity_audit checks every closing behind each current moved line against
+     the line's own identity (platform, player id, stat, period, stored variant, sides offered) and recomputes the usual
+     line from those rows; a two-sided-only recompute is reported apart (display only: lc-4 counts one-sided standard
+     lines by owner decision).
 
 SCOUT_LINE_USUAL: on unless set to "0". Off = no closings pass, no player-file key, no side row, no manifest key.
 """
@@ -319,9 +337,32 @@ SCHEMA = (
          id INTEGER PRIMARY KEY, rule TEXT NOT NULL, side_id INTEGER NOT NULL, sport TEXT NOT NULL, event TEXT NOT NULL,
          excluded INTEGER NOT NULL, reason TEXT, detail TEXT, at TEXT NOT NULL)""",
     "CREATE INDEX IF NOT EXISTS cmp_excl_side ON cmp_excl (rule, side_id, id)",
+    # lc-5 (owner 2026-11-30): the late-correction reconciliation. elig_recon = one row per game re-checked (what stored
+    # revision triggered it, the newest store rid the check could see, the rows it appended); recon_pass = the per-pass
+    # counts (admin + the settle-post stages file). Cursors are fill_cursor rows 'recon_settlement' / 'recon_stat'.
+    """CREATE TABLE IF NOT EXISTS elig_recon (
+         id INTEGER PRIMARY KEY, league TEXT NOT NULL, event_id TEXT NOT NULL, trigger TEXT NOT NULL, trigger_rid INTEGER,
+         trigger_known_at TEXT, seen_rid INTEGER NOT NULL, elig_rows INTEGER NOT NULL DEFAULT 0,
+         cmp_rows INTEGER NOT NULL DEFAULT 0, result_rows INTEGER NOT NULL DEFAULT 0,
+         result_changed INTEGER NOT NULL DEFAULT 0, at TEXT NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS elig_recon_ev ON elig_recon (league, event_id, id)",
+    """CREATE TABLE IF NOT EXISTS recon_pass (
+         id INTEGER PRIMARY KEY, league TEXT NOT NULL, at TEXT NOT NULL, counts TEXT NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS recon_pass_lg ON recon_pass (league, id)",
+    # lc-5 (owner item 3): the actual result of each lc-2 comparison unit as the worker read it (the settlement revision of
+    # the unit's offer for its original side, the box value, the status at the unit's own line) - insert-on-change per
+    # (rule, side row); a later settlement correction appends a row, the earlier rows stay. Admin only, weight 0.
+    """CREATE TABLE IF NOT EXISTS cmp_result (
+         id INTEGER PRIMARY KEY, rule TEXT NOT NULL, side_id INTEGER NOT NULL, sport TEXT NOT NULL, event TEXT NOT NULL,
+         platform TEXT, offer_id TEXT, side TEXT, line_at_grade REAL, settlement_id TEXT, settlement_revision INTEGER,
+         settlement_status TEXT, settlement_line REAL, settlement_known_at TEXT, source_value REAL, outcome_at_grade TEXT,
+         status_at_grade TEXT, participation TEXT, reason TEXT, at TEXT NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS cmp_result_side ON cmp_result (rule, side_id, id)",
+    "CREATE INDEX IF NOT EXISTS cmp_result_ev ON cmp_result (sport, event)",
 ) + tuple(f"CREATE TRIGGER IF NOT EXISTS {t}_no_{op} BEFORE {op.upper()} ON {t} BEGIN SELECT RAISE(ABORT, '{t} is append-only'); END"
           for t in ("closings", "closings_done", "closings_tries", "closings_seen", "side", "side_fc", "closings_miss", "closing_cmp",
-                    "coverage", "fill_events", "fill_cursor", "closings_elig", "revisit", "cmp_excl")
+                    "coverage", "fill_events", "fill_cursor", "closings_elig", "revisit", "cmp_excl",
+                    "elig_recon", "recon_pass", "cmp_result")
           for op in ("update", "delete"))
 # columns added after the first lu-1 build: a store made before them gains them (ADD COLUMN is not an UPDATE)
 ADDED = (("closings_done", "skipped", "INTEGER NOT NULL DEFAULT 0"), ("side", "forecast_id", "TEXT"),
@@ -496,7 +537,7 @@ def discover(scon, lcon, league, now, deadline, which="head", page=None, start_a
     return {"rows": len(rows), "events": n, "done": done}
 
 
-# lc-4 (owner 2026-11-29 item 4): the revisit queue replaces refresh_open's ELIG_RECHECK_D cutoff (a final stored more
+# lc-4 (owner 2026-11-29 item 4): the revisit queue replaces refresh_open's 4-day cutoff (a final stored more
 # than HEAD_OVERLAP_H behind the head cursor, for a game more than 4 days old, was never re-read). Every discovered game
 # that is not final gets a queue row; each pass re-reads at most REVISIT_PER_PASS DUE games from their canonical record
 # (one indexed read each, oldest due first); a game still not final is re-queued with backoff (REVISIT_BASE_H doubling,
@@ -842,7 +883,7 @@ def _read_event(scon, lcon, league, eid, start, now, deadline, first, budget_s, 
         lcon.commit()
         return False
     try:                                                # el-1 line rows BEFORE the done mark: a void / did-not-play
-        n_el = check_event(scon, lcon, league, eid, now, closings_start=start)   # line of a backfilled game is never
+        n_el = checked(scon, lcon, league, eid, now, "read", closings_start=start)["elig_rows"]   # line of a backfilled game is never
     except sqlite3.OperationalError as ex:              # left unchecked (the re-check window only covers recent games)
         if "interrupt" not in str(ex).lower():
             raise
@@ -1037,7 +1078,6 @@ ELIG_RULE = "el-1"
 ELIG_EVENT_REASONS = ("no_event_record", "no_real_start", "status_postponed", "status_cancelled", "status_suspended",
                       "status_not_final", "start_not_before_now", "start_changed", "not_checked")
 ELIG_LINE_REASONS = ("void_settlement", "player_did_not_play")
-ELIG_RECHECK_D = 4.0                            # done events re-checked this long after their start (box-score corrections)
 ELIG_EVENTS_PER_PASS = 60                       # events checked per fill pass (bounded: 3 indexed reads each)
 ELIG_MAX_ROWS = 2_000_000
 ELIG_DEFINITION = (
@@ -1091,23 +1131,39 @@ def _event_now(scon, eid):
         return None
 
 
-def _event_settlements(scon, eid):
-    """{(platform, offer_id): [current settlement status per side]} of one event (settlements are never archived)."""
+def _event_settlement_rows(scon, eid):
+    """{(platform, offer_id): {side: settlement dict + "_known_at" / "_revision"}} - the CURRENT (highest) settlement
+    revision per side of each offer of one event (settlements are never archived; one indexed read)."""
     best = {}
-    for r in scon.execute("SELECT source, source_key, revision, payload FROM records WHERE kind = 'settlement' AND event_id = ?",
-                          (eid,)):
+    for r in scon.execute("SELECT source, source_key, revision, known_at, payload FROM records WHERE kind = 'settlement' AND "
+                          "event_id = ?", (eid,)):
         k = (r["source"], r["source_key"])
         if k not in best or r["revision"] > best[k][0]:
-            best[k] = (r["revision"], r["payload"])
-    out = defaultdict(list)
-    for (src, skey), (_, pay) in best.items():
+            best[k] = (r["revision"], r["payload"], r["known_at"])
+    out = defaultdict(dict)
+    for (src, skey), (rev, pay, known) in best.items():
         try:
             d = store._unpack(pay)
         except (ValueError, TypeError, OSError):
             continue
         if isinstance(d, dict) and d.get("offer_id"):
-            out[(src, d["offer_id"])].append(d.get("status"))
+            out[(src, d["offer_id"])][d.get("side") or str(skey).rsplit("|", 1)[-1]] = dict(d, _known_at=known, _revision=rev)
     return out
+
+
+def _event_settlements(scon, eid, rows=None):
+    """{(platform, offer_id): [current settlement status per side]} of one event (settlements are never archived)."""
+    rows = _event_settlement_rows(scon, eid) if rows is None else rows
+    return defaultdict(list, {k: [d.get("status") for d in v.values()] for k, v in rows.items()})
+
+
+def _reads(scon, eid, reads):
+    """(settlement rows, participation) of one game, read once per check when `reads` (a dict) is given."""
+    if reads is None:
+        return _event_settlement_rows(scon, eid), _event_participation(scon, eid)
+    if "sett" not in reads:
+        reads["sett"], reads["part"] = _event_settlement_rows(scon, eid), _event_participation(scon, eid)
+    return reads["sett"], reads["part"]
 
 
 def _event_participation(scon, eid):
@@ -1164,9 +1220,10 @@ def _event_row(lcon, league, eid, e, now, last, extra_starts=()):
             json.dumps(ev_, sort_keys=True) if ev_ else None, now), ok
 
 
-def _append_elig(lcon, rows, now=None):
+def _append_elig(lcon, rows, now=None, counts=None):
     """Append el-1 rows; lc-4: the frozen comparison units of those games then get a cmp_excl row where the el-1 change
-    alters their exclusion (re_exclude), so a later cancellation / void / did-not-play is recorded, never edited in."""
+    alters their exclusion (re_exclude), so a later cancellation / void / did-not-play is recorded, never edited in.
+    counts (lc-5): a dict that gets the cmp_excl rows appended under "cmp_excl"."""
     if rows and (lcon.execute("SELECT MAX(id) FROM closings_elig").fetchone()[0] or 0) < ELIG_MAX_ROWS:
         lcon.executemany("INSERT INTO closings_elig (rule, league, event_id, platform, offer_id, eligible, reason, "
                          "event_status, real_start, evidence, checked_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)", rows)
@@ -1174,15 +1231,19 @@ def _append_elig(lcon, rows, now=None):
         for r in rows:
             by[r[1]].add(r[2])
         for lg, eids in by.items():
-            re_exclude(lcon, lg, eids, now or rows[0][-1])
+            n = re_exclude(lcon, lg, eids, now or rows[0][-1])
+            if counts is not None:
+                counts["cmp_excl"] = counts.get("cmp_excl", 0) + n
         return len(rows)
     return 0
 
 
-def check_event(scon, lcon, league, eid, now, closings_start=None):
+def check_event(scon, lcon, league, eid, now, closings_start=None, counts=None, reads=None):
     """Append the el-1 rows of one event that differ from its latest rows: the event row (_event_row), then (an eligible
     event with closings) one row per closing line whose eligibility differs from its latest row (no row = eligible, so
-    only void lines and lines turning back are written). Closings rows are never touched. -> rows appended."""
+    only void lines and lines turning back are written). Closings rows are never touched. -> rows appended.
+    counts (lc-5): a dict that gets the cmp_excl rows the change appended ("cmp_excl"). reads (lc-5): a dict that keeps
+    this game's settlement / box-score reads for record_results right after (one read of each per check)."""
     got = _event_now(scon, eid)
     e = got[0] if got else None
     cl = [dict(r) for r in lcon.execute("SELECT platform, offer_id, player_id, start FROM closings WHERE league = ? AND "
@@ -1212,35 +1273,267 @@ def check_event(scon, lcon, league, eid, now, closings_start=None):
         rows.append((ELIG_RULE, league, eid, platform, offer_id, ok_, why_, status, real,
                      json.dumps(evidence, sort_keys=True) if evidence else None, now))
     if ok and cl:
-        sett, part = _event_settlements(scon, eid), _event_participation(scon, eid)
+        sr, part = _reads(scon, eid, reads)
+        sett = _event_settlements(scon, eid, sr)
         for c in cl:
             s = sett.get((c["platform"], c["offer_id"])) or []
             p = part.get(c["player_id"]) or set()
             lok, lwhy = line_eligibility(s, p)
             want(c["platform"], c["offer_id"], lok, lwhy,
                  {"settlements": sorted(x for x in s if x), "participation": sorted(x for x in p if x)} if not lok else None)
-    n = _append_elig(lcon, rows)
+    n = _append_elig(lcon, rows, counts=counts)
     lcon.commit()
     return n
 
 
 def check_eligibility(scon, lcon, league, now, deadline=None, max_events=ELIG_EVENTS_PER_PASS):
     """Worker step (inside fill): el-1 rows for the read events (closings_done) that have no el-1 event row yet, then the
-    read events that started within ELIG_RECHECK_D (settlements / box-score corrections arrive after the read), newest
-    first, at most max_events per pass, stopping at the deadline. -> {"checked": n, "rows": appended}."""
+    lc-5 reconciliation (reconcile: late settlement / box-score corrections at ANY age, through a persisted cursor over
+    the revisions stored since the last check - it replaces the earlier 4-day re-check window), at most max_events games
+    per pass in all, stopping at the deadline. -> {"checked": n, "rows": appended, "reconcile": reconcile counts}."""
     have = {r[0] for r in lcon.execute("SELECT DISTINCT event_id FROM closings_elig WHERE rule = ? AND league = ? AND "
                                        "offer_id = ''", (ELIG_RULE, league))}
     done = lcon.execute("SELECT event_id, start FROM closings_done WHERE league = ? AND skipped = 0 ORDER BY start DESC",
                         (league,)).fetchall()
-    lo = _iso(_dt(now) - timedelta(days=ELIG_RECHECK_D))
-    todo = [(e, s) for e, s in done if e not in have] + [(e, s) for e, s in done if e in have and s >= lo]
+    todo = [(e, s) for e, s in done if e not in have]
     n = rows = 0
     for eid, st in todo[:max_events]:
         if deadline is not None and time.time() > deadline:
             break
-        rows += check_event(scon, lcon, league, eid, now, closings_start=None)
+        rows += checked(scon, lcon, league, eid, now, "no_event_row")["elig_rows"]
         n += 1
-    return {"checked": n, "rows": rows}
+    # lc-5: compared games whose units have no recorded result yet (compared before lc-5, or interrupted) - once each
+    nres = 0
+    if max_events - n > 0 and (deadline is None or time.time() < deadline):
+        for (eid,) in lcon.execute(
+                "SELECT c.event FROM closing_cmp c WHERE c.rule = ? AND c.sport = ? AND NOT EXISTS (SELECT 1 FROM cmp_result r "
+                "WHERE r.rule = c.rule AND r.sport = c.sport AND r.event = c.event) GROUP BY c.event ORDER BY MAX(c.start) DESC "
+                "LIMIT ?", (CMP_RULE, league, max(0, (max_events - n) // 2))).fetchall():
+            if deadline is not None and time.time() > deadline:
+                break
+            checked(scon, lcon, league, eid, now, "results_backlog")
+            nres += 1
+    rec = reconcile(scon, lcon, league, now, deadline, max_events=max(0, max_events - n - nres))
+    return {"checked": n, "rows": rows, "results_backlog": nres, "reconcile": rec}
+
+
+# ------------------------------------------------------------------------------- lc-5: late-correction reconciliation
+# Owner 2026-11-30: "pick up settlement corrections older than four days through a bounded reconciliation process; append
+# corrections without overwriting history". Every settlement revision (sports/settlement.record: a changed result is a new
+# revision, known_at = the settle run's time) and every box-score stat revision (adapters.espn_box, known_at = the fetch
+# time) is stored with known_at at about its storage time, in the hot store (neither kind is ever archived), and indexed
+# by records_league (kind, league, known_at) - settlements carry no league (NULL). Per league, two persisted cursors
+# (fill_cursor 'recon_settlement' / 'recon_stat', append-only) walk those revisions forward in (known_at, rid) order, in
+# RECON_PAGE pages, at most RECON_PAGES per kind per pass, up to RECON_LAG_M minutes before the pass (a revision stored a
+# little after its known time is still read). A revision of a game this league has READ (closings_done, not skipped)
+# that the game's last check could not have seen (rid > elig_recon.seen_rid) re-checks that game only: el-1 event + line
+# rows (check_event: insert-on-change; a change appends cmp_excl rows for its frozen comparison units) and the units'
+# actual results (record_results: insert-on-change cmp_result rows). Nothing is ever updated. At most max_events games
+# are re-checked per pass; a cursor never moves past a revision whose game was not re-checked, so the next pass resumes
+# there. A new store's cursors start RECON_START_D days back (corrections stored before this release are read once).
+RECON_KINDS = ("settlement", "stat")            # settlements first: void / did-not-play corrections
+RECON_PAGE = 2000                               # revisions read per page (one indexed range read: rid, known_at, event_id)
+RECON_PAGES = 25                                # pages per kind per pass (<= 50,000 revisions per kind per pass; a local
+                                                # 400k-row store read 10,000 in 25 ms - the game cap / deadline bound the rest)
+RECON_LAG_M = 10.0                              # revisions known in the last minutes before the pass wait for the next one
+RECON_START_D = LOOKBACK_D
+
+
+def _recon_rows(scon, kind, league, k, rid, upto, page):
+    lg = "league IS NULL" if kind == "settlement" else "league = ?"
+    args = (kind,) + (() if kind == "settlement" else (league,)) + (k, upto, k, rid, page)
+    return scon.execute(f"SELECT rid, known_at, event_id FROM records WHERE kind = ? AND {lg} AND known_at >= ? AND "
+                        f"known_at <= ? AND (known_at > ? OR rid > ?) ORDER BY known_at, rid LIMIT ?", args).fetchall()
+
+
+def _seen_rid(lcon, league, eids):
+    out = {}
+    eids = sorted(set(eids))
+    for i in range(0, len(eids), 400):
+        part = eids[i:i + 400]
+        for r in lcon.execute(f"SELECT event_id, MAX(seen_rid) FROM elig_recon WHERE league = ? AND event_id IN "
+                              f"({','.join('?' * len(part))}) GROUP BY event_id", (league, *part)):
+            out[r[0]] = r[1] or 0
+    return out
+
+
+def _read_events(lcon, league, eids):
+    out = {}
+    eids = sorted({e for e in eids if e})
+    for i in range(0, len(eids), 400):
+        part = eids[i:i + 400]
+        for r in lcon.execute(f"SELECT event_id, start FROM closings_done WHERE league = ? AND skipped = 0 AND event_id IN "
+                              f"({','.join('?' * len(part))})", (league, *part)):
+            out[r[0]] = r[1]
+    return out
+
+
+def checked(scon, lcon, league, eid, now, trigger, closings_start=None, trigger_rid=None, trigger_known_at=None):
+    """lc-5: one el-1 check of a game (check_event) + its comparison units' results (record_results), logged in elig_recon
+    with the newest store rid the check could see (read BEFORE the check's own reads, so every revision at or below it was
+    visible to them). -> {"elig_rows", "cmp_rows", "result_rows", "result_changed", "seen_rid"}."""
+    seen = _max_rid(scon)
+    c = {}
+    rd = {}
+    n_el = check_event(scon, lcon, league, eid, now, closings_start=closings_start, counts=c, reads=rd)
+    res = record_results(scon, lcon, league, eid, now, reads=rd)
+    return _log_check(lcon, league, eid, trigger, seen, n_el, c, res, now, trigger_rid, trigger_known_at)
+
+
+def _max_rid(scon):
+    return scon.execute("SELECT MAX(rid) FROM records").fetchone()[0] or 0
+
+
+def _log_check(lcon, league, eid, trigger, seen, n_el, c, res, now, trigger_rid=None, trigger_known_at=None):
+    row = {"elig_rows": n_el, "cmp_rows": c.get("cmp_excl", 0), "result_rows": res["rows"], "result_changed": res["changed"],
+           "seen_rid": seen}
+    if (lcon.execute("SELECT MAX(id) FROM elig_recon").fetchone()[0] or 0) < MISS_MAX_ROWS:
+        lcon.execute("INSERT INTO elig_recon (league, event_id, trigger, trigger_rid, trigger_known_at, seen_rid, elig_rows, "
+                     "cmp_rows, result_rows, result_changed, at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                     (league, eid, trigger, trigger_rid, trigger_known_at, seen, n_el, row["cmp_rows"], res["rows"],
+                      res["changed"], now))
+    lcon.commit()
+    return row
+
+
+def reconcile(scon, lcon, league, now, deadline=None, max_events=ELIG_EVENTS_PER_PASS, page=None, pages=None):
+    """lc-5: one bounded, resumable reconciliation pass (see above). -> counts: revisions read per kind, games touched (read
+    games with a revision their last check could not see), games re-checked, corrections found (re-checks that appended
+    an el-1 row, a cmp_excl row or a changed result), rows appended by table, the cursors and whether each kind is caught
+    up. Appended to recon_pass when the pass read or checked anything."""
+    page, pages = page or RECON_PAGE, pages or RECON_PAGES
+    upto = _iso(_dt(now) - timedelta(minutes=RECON_LAG_M))
+    out = {"read": {}, "touched": 0, "checked": 0, "corrections": 0,
+           "appended": {"closings_elig": 0, "cmp_excl": 0, "cmp_result": 0}, "results_changed": 0, "caught_up": {},
+           "cursor": {}, "stopped": None}
+    budget, touched = max(0, int(max_events)), set()
+    for kind in RECON_KINDS:
+        name = f"recon_{kind}"
+        cur = _cursor(lcon, league, name)
+        if cur is None:
+            cur = (_iso(_dt(now) - timedelta(days=RECON_START_D)), 0, 0)
+            _save_cursor(lcon, league, name, cur[0], 0, False, 0, now)
+            lcon.commit()
+        k, rid = cur[0], cur[1]
+        out["read"][kind] = 0
+        out["caught_up"][kind] = False
+        stop = None
+        for _ in range(pages):
+            if deadline is not None and time.time() > deadline:
+                stop = "deadline"
+                break
+            rows = _recon_rows(scon, kind, league, k, rid, upto, page)
+            out["read"][kind] += len(rows)
+            ours = _read_events(lcon, league, [r["event_id"] for r in rows])
+            seen = _seen_rid(lcon, league, ours)
+            last = (k, rid)
+            for r in rows:
+                e = r["event_id"]
+                if e in ours and r["rid"] > seen.get(e, 0):
+                    touched.add(e)
+                    if budget <= 0:
+                        stop = "max_events"
+                        break
+                    if deadline is not None and time.time() > deadline:
+                        stop = "deadline"
+                        break
+                    got = checked(scon, lcon, league, e, now, kind, trigger_rid=r["rid"], trigger_known_at=r["known_at"])
+                    seen[e] = got["seen_rid"]
+                    budget -= 1
+                    out["checked"] += 1
+                    out["appended"]["closings_elig"] += got["elig_rows"]
+                    out["appended"]["cmp_excl"] += got["cmp_rows"]
+                    out["appended"]["cmp_result"] += got["result_rows"]
+                    out["results_changed"] += got["result_changed"]
+                    if got["elig_rows"] or got["cmp_rows"] or got["result_changed"]:
+                        out["corrections"] += 1
+                last = (r["known_at"], r["rid"])
+            caught = stop is None and len(rows) < page
+            if last != (k, rid) or caught != bool(cur[2]):
+                _save_cursor(lcon, league, name, last[0], last[1], caught, len(rows), now)
+                lcon.commit()
+                cur = (last[0], last[1], int(caught))
+            k, rid = last
+            if stop or len(rows) < page:
+                out["caught_up"][kind] = caught
+                break
+        out["cursor"][kind] = {"known_at": k, "rid": rid}
+        if stop:
+            out["stopped"] = stop
+            if stop == "deadline":
+                break
+    out["touched"] = len(touched)
+    if (any(out["read"].values()) or out["checked"]) and \
+            (lcon.execute("SELECT MAX(id) FROM recon_pass").fetchone()[0] or 0) < MISS_MAX_ROWS:
+        lcon.execute("INSERT INTO recon_pass (league, at, counts) VALUES (?,?,?)", (league, now, json.dumps(out, sort_keys=True)))
+        lcon.commit()
+    return out
+
+
+RESULT_FIELDS = ("settlement_id", "settlement_revision", "settlement_status", "settlement_line", "settlement_known_at",
+                 "source_value", "outcome_at_grade", "status_at_grade", "participation", "reason")
+
+
+def unit_result(sides, side, line, participation):
+    """lc-5 (owner item 3): the actual result of one comparison unit from its offer's current settlement revisions
+    ({side: settlement dict}): the original side's settlement (another side's when it has none - the box value is the
+    same), its box value (source_value), the outcome at the unit's OWN line at grade (over / under / push) and the status
+    of the original side at that line (settlement.at_line's rule: void / unresolved stay as settled). No settlement =
+    reason 'no_settlement'. A description for the admin check only: never a record, a grade or a stake."""
+    sides = sides or {}
+    s = sides.get(side) or next((sides[k] for k in sorted(sides)), None)
+    out = dict.fromkeys(RESULT_FIELDS)
+    out["participation"] = ",".join(sorted(x for x in participation or () if x)) or None
+    if s is None:
+        out["reason"] = "no_settlement"
+        return out
+    v, ln = s.get("source_value"), s.get("line")
+    out.update(settlement_id=s.get("settlement_id"), settlement_revision=s.get("_revision"), settlement_status=s.get("status"),
+               settlement_line=float(ln) if _num(ln) else None, settlement_known_at=s.get("_known_at"),
+               source_value=float(v) if _num(v) else None)
+    if not sides.get(side):
+        out["reason"] = "other_side_settlement"
+    if _num(v) and _num(line):
+        out["outcome_at_grade"] = "over" if float(v) > float(line) else "under" if float(v) < float(line) else "push"
+    st = s.get("status")
+    if st in ("void", "unresolved"):
+        out["status_at_grade"] = st
+    elif out["outcome_at_grade"] is None:
+        out["status_at_grade"] = "unresolved"
+    elif side in ("over", "under"):
+        o = out["outcome_at_grade"]
+        out["status_at_grade"] = "push" if o == "push" else ("win" if o == side else "loss")
+    return out
+
+
+def record_results(scon, lcon, league, eid, now, reads=None):
+    """lc-5: append a cmp_result row for each lc-2 unit of this game whose actual result (unit_result) differs from its
+    latest row (insert-on-change; earlier rows stay). Two indexed store reads (settlements, box score) plus the game's
+    units. -> {"rows": appended, "changed": appended rows that follow an earlier, different result}."""
+    units = [dict(r) for r in lcon.execute("SELECT side_id, platform, offer_id, player_id, line, model_side FROM closing_cmp "
+                                           "WHERE rule = ? AND sport = ? AND event = ? LIMIT ?",
+                                           (CMP_RULE, league, eid, CMP_ROWS_MAX))]
+    if not units:
+        return {"rows": 0, "changed": 0}
+    sett, part = _reads(scon, eid, reads)
+    last = {}
+    for r in lcon.execute("SELECT * FROM cmp_result WHERE rule = ? AND sport = ? AND event = ? ORDER BY id",
+                          (CMP_RULE, league, eid)):
+        last[r["side_id"]] = r
+    rows, changed = [], 0
+    for u in units:
+        res = unit_result(sett.get((u["platform"], u["offer_id"])), u["model_side"], u["line"], part.get(u["player_id"]))
+        prev = last.get(u["side_id"])
+        if prev is not None and all(prev[f] == res[f] for f in RESULT_FIELDS if f != "settlement_known_at"):
+            continue
+        changed += prev is not None
+        rows.append((CMP_RULE, u["side_id"], league, eid, u["platform"], u["offer_id"], u["model_side"], u["line"],
+                     *(res[f] for f in RESULT_FIELDS), now))
+    if rows and (lcon.execute("SELECT MAX(id) FROM cmp_result").fetchone()[0] or 0) < MISS_MAX_ROWS:
+        lcon.executemany(f"INSERT INTO cmp_result (rule, side_id, sport, event, platform, offer_id, side, line_at_grade, "
+                         f"{', '.join(RESULT_FIELDS)}, at) VALUES ({','.join('?' * (9 + len(RESULT_FIELDS)))})", rows)
+        return {"rows": len(rows), "changed": changed}
+    return {"rows": 0, "changed": 0}
 
 
 def eligible_filter(elig):
@@ -2135,9 +2428,11 @@ def compare_done(lcon, league, now, deadline=None, max_events=CMP_EVENTS_PER_PAS
     for eid, start, skipped in todo:
         if deadline is not None and time.time() > deadline:
             break
+        seen, c, n_el, rd = None, {}, 0, {}
         if scon is not None:
             try:
-                check_event(scon, lcon, league, eid, now, closings_start=start)
+                seen = _max_rid(scon)
+                n_el = check_event(scon, lcon, league, eid, now, closings_start=start, counts=c, reads=rd)
             except sqlite3.OperationalError as ex:      # interrupted: compare it next pass, with its el-1 rows fresh
                 if "interrupt" not in str(ex).lower():
                     raise
@@ -2147,6 +2442,15 @@ def compare_done(lcon, league, now, deadline=None, max_events=CMP_EVENTS_PER_PAS
         if rows:
             with lcon:
                 lcon.executemany(f"INSERT OR IGNORE INTO closing_cmp ({CMP_COLS}) VALUES ({','.join('?' * CMP_NCOLS)})", rows)
+        if scon is not None:                            # lc-5: each unit's actual result as read now (insert-on-change)
+            try:
+                res = record_results(scon, lcon, league, eid, now, reads=rd)
+            except sqlite3.OperationalError as ex:      # interrupted: the reconciliation records it on a later pass
+                if "interrupt" not in str(ex).lower():
+                    raise
+                res = None
+            if res is not None:
+                _log_check(lcon, league, eid, "compare", seen, n_el, c, res, now)
         n += 1
     return n
 
@@ -2338,10 +2642,11 @@ def _usual_row(r):
             "usual_line": g("usual"), "prior_events_n": g("n"), "prior_events": ev.split(",") if ev else None,
             "prior_through_start": g("usual_through"), "gap": g("gap"), "dir": g("dir"), "usual_as_of": g("at"),
             "forecast_id": g("forecast_id"), "model_version": g("model_version"), "offer_id": g("offer_id"),
-            "offer_revision": g("offer_revision"), "offer_observed_at": g("offer_observed_at")}
+            "offer_revision": g("offer_revision"), "offer_observed_at": g("offer_observed_at"),
+            "variant": g("variant"), "sides_available": g("sides_available")}     # lc-5: the line's own identity
 
 
-def admin_summary(limit=50, days=30):
+def admin_summary(limit=50, days=30, event=None):
     """Bounded read for /api/sports/admin/line_usual over the lines of games that started in the last `days` (or later).
     Two comparisons, kept apart (lc-3, owner item 5) - each with its own label, field names and timestamps:
       usual_line          "current line vs prior games' closing lines": per sport the LATEST side row per (sport, key, event,
@@ -2403,6 +2708,9 @@ def admin_summary(limit=50, days=30):
             cur = cursor_summary(lcon, lg)
             if cur:
                 u["closings"].setdefault(lg, {})["discovery"] = cur
+            rc = reconcile_summary(lcon, lg)               # lc-5: late settlement / box-score corrections
+            if rc:
+                u["closings"].setdefault(lg, {})["reconcile"] = rc
             rv = revisit_summary(lcon, lg)                 # lc-4: revisit queue + one-time one-sided re-read
             if rv:
                 u["closings"].setdefault(lg, {})["revisit"] = rv
@@ -2431,6 +2739,9 @@ def admin_summary(limit=50, days=30):
             "SELECT * FROM closing_cmp WHERE rule = ? AND start >= ? AND status = 'available' ORDER BY id DESC LIMIT ?",
             (CMP_RULE, since, min(int(limit), 20)))] if "closing_cmp" in tables else []
         u["coverage"] = coverage_summary(lcon)
+        u["identity_audit"] = identity_audit(lcon, now)     # lc-5: moved lines vs the closings behind them (admin only)
+        cmp_["results"] = result_counts(lcon, since)       # lc-5: each unit's actual result as the worker read it
+        cmp_["units"] = cmp_units(lcon, since, limit, event)
         return out
     finally:
         lcon.close()
@@ -2477,6 +2788,256 @@ def cursor_summary(lcon, league):
         out["events_discovered"] = lcon.execute("SELECT COUNT(DISTINCT event_id) FROM fill_events WHERE league = ?",
                                                 (league,)).fetchone()[0]
     return out or None
+
+
+def reconcile_summary(lcon, league, recent=5, examples=20):
+    """lc-5: the late-correction reconciliation of the league (admin): both cursors, the last `recent` passes' counts, the
+    re-checks logged per trigger (games checked, corrections found, rows appended) and the latest corrections with the age
+    of the triggering revision relative to the game's start."""
+    tables = {r[0] for r in lcon.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if "elig_recon" not in tables:
+        return None
+    out = {"rule": "lc-5", "cursors": {}, "passes": [], "by_trigger": {}, "latest_corrections": []}
+    for kind in RECON_KINDS:
+        c = _cursor(lcon, league, f"recon_{kind}")
+        if c:
+            out["cursors"][kind] = {"known_at": c[0], "rid": c[1], "caught_up": bool(c[2])}
+    for r in lcon.execute("SELECT at, counts FROM recon_pass WHERE league = ? ORDER BY id DESC LIMIT ?", (league, int(recent))):
+        out["passes"].append(dict(json.loads(r["counts"]), at=r["at"]))
+    for r in lcon.execute("SELECT trigger, COUNT(*) n, SUM(elig_rows) el, SUM(cmp_rows) cx, SUM(result_rows) rr, "
+                          "SUM(result_changed) rc, SUM(CASE WHEN elig_rows > 0 OR cmp_rows > 0 OR result_changed > 0 THEN 1 "
+                          "ELSE 0 END) corr FROM elig_recon WHERE league = ? GROUP BY trigger", (league,)):
+        out["by_trigger"][r["trigger"]] = {"checks": r["n"], "corrections": r["corr"] or 0, "closings_elig_rows": r["el"] or 0,
+                                           "cmp_excl_rows": r["cx"] or 0, "cmp_result_rows": r["rr"] or 0,
+                                           "results_changed": r["rc"] or 0}
+    for r in lcon.execute("SELECT e.*, d.start FROM elig_recon e LEFT JOIN closings_done d ON d.league = e.league AND "
+                          "d.event_id = e.event_id WHERE e.league = ? AND e.trigger IN ('settlement', 'stat') AND "
+                          "(e.elig_rows > 0 OR e.cmp_rows > 0 OR e.result_changed > 0) ORDER BY e.id DESC LIMIT ?",
+                          (league, int(examples))):
+        t, st = _ts(r["trigger_known_at"]), _ts(r["start"])
+        out["latest_corrections"].append({
+            "event": r["event_id"], "event_start": r["start"], "trigger": r["trigger"], "trigger_rid": r["trigger_rid"],
+            "trigger_known_at": r["trigger_known_at"], "days_after_start": round((t - st) / 86400.0, 1) if t and st else None,
+            "closings_elig_rows": r["elig_rows"], "cmp_excl_rows": r["cmp_rows"], "results_changed": r["result_changed"],
+            "checked_at": r["at"]})
+    return out
+
+
+UNITS_MAX = 100
+
+
+def cmp_units(lcon, since, limit=50, event=None):
+    """lc-5 (owner item 3): the lc-2 comparison units one by one (every status, newest first, at most UNITS_MAX; or every
+    unit of one `event`), each with what the orchestrator needs to verify it after the game: the saved closing line, the
+    line at grade, the original side, the actual result the worker read (cmp_result: settlement revision + status, box
+    value, outcome and status at the unit's own line, participation) with its earlier result rows, the el-1 exclusion
+    (stored, effective, and every appended cmp_excl row) and the el-1 event / line rows behind it. Weight 0: a
+    description of line movement, never a record."""
+    tables = {r[0] for r in lcon.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if "closing_cmp" not in tables:
+        return []
+    n = max(1, min(int(limit), UNITS_MAX))
+    if event:
+        rows = [dict(r) for r in lcon.execute("SELECT * FROM closing_cmp WHERE rule = ? AND event = ? ORDER BY id LIMIT ?",
+                                              (CMP_RULE, str(event), CMP_ROWS_MAX))]
+    else:
+        rows = [dict(r) for r in lcon.execute("SELECT * FROM closing_cmp WHERE rule = ? AND start >= ? ORDER BY id DESC "
+                                              "LIMIT ?", (CMP_RULE, since, n))]
+    if not rows:
+        return []
+    ids = [r["side_id"] for r in rows]
+    exs, res = defaultdict(list), defaultdict(list)
+    for i in range(0, len(ids), 400):
+        part = ids[i:i + 400]
+        q = ",".join("?" * len(part))
+        if "cmp_excl" in tables:
+            for x in lcon.execute(f"SELECT * FROM cmp_excl WHERE rule = ? AND side_id IN ({q}) ORDER BY id", (CMP_RULE, *part)):
+                exs[x["side_id"]].append({"excluded": x["excluded"], "reason": x["reason"], "detail": x["detail"], "at": x["at"]})
+        if "cmp_result" in tables:
+            for x in lcon.execute(f"SELECT * FROM cmp_result WHERE rule = ? AND side_id IN ({q}) ORDER BY id", (CMP_RULE, *part)):
+                res[x["side_id"]].append(dict({f: x[f] for f in RESULT_FIELDS}, at=x["at"]))
+    elig = {}
+    for sp in {r["sport"] for r in rows}:
+        elig.update({(sp,) + k: v for k, v in _latest_elig(lcon, sp, [r["event"] for r in rows if r["sport"] == sp]).items()})
+    out = []
+    for r in rows:
+        d = cmp_row(r)
+        ov = exs.get(r["side_id"])
+        exc, why = _cmp_state(r, {"excluded": ov[-1]["excluded"], "reason": ov[-1]["reason"]} if ov else None)
+        eff = ("excluded", why) if exc else ((r.get("base_status") or "unavailable", r.get("base_reason"))
+                                             if r["status"] == "excluded" and r["reason"] in CMP_EXCL_REASONS
+                                             else (r["status"], r["reason"]))
+        ev = elig.get((r["sport"], r["event"], "", ""))
+        ln = elig.get((r["sport"], r["event"], r["platform"] or "", r["offer_id"] or ""))
+        d.update(side_id=r["side_id"], line_type=None, base_status=r.get("base_status"), base_reason=r.get("base_reason"),
+                 detail=r["detail"], effective_status=eff[0], effective_reason=eff[1], exclusion_corrections=ov or [],
+                 result=(res.get(r["side_id"]) or [None])[-1], result_history=(res.get(r["side_id"]) or [])[:-1][-5:],
+                 el1_event={"eligible": ev["eligible"], "reason": ev["reason"], "status": ev["event_status"],
+                            "real_start": ev["real_start"], "checked_at": ev["checked_at"]} if ev else None,
+                 el1_line={"eligible": ln["eligible"], "reason": ln["reason"], "evidence": json.loads(ln["evidence"])
+                           if ln["evidence"] else None, "checked_at": ln["checked_at"]} if ln else None)
+        d.pop("line_type")
+        out.append(d)
+    return out
+
+
+def result_counts(lcon, since):
+    """lc-5: per sport, the lc-2 units (games since `since`) by recorded result: with a settlement, without one, with no
+    result row yet, and how many units have more than one result row (a later settlement correction)."""
+    tables = {r[0] for r in lcon.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if "cmp_result" not in tables or "closing_cmp" not in tables:
+        return {}
+    out = {}
+    for r in lcon.execute(
+            "WITH u AS (SELECT c.sport, c.side_id, (SELECT COUNT(*) FROM cmp_result x WHERE x.rule = c.rule AND x.side_id = "
+            "c.side_id) n, (SELECT x.reason FROM cmp_result x WHERE x.rule = c.rule AND x.side_id = c.side_id ORDER BY x.id "
+            "DESC LIMIT 1) why FROM closing_cmp c WHERE c.rule = ? AND c.start >= ? LIMIT 500000) SELECT sport, "
+            "SUM(n = 0) none_, SUM(n > 0 AND (why IS NULL OR why != 'no_settlement')) settled, SUM(why = 'no_settlement') "
+            "unsettled, SUM(n > 1) corrected FROM u GROUP BY sport", (CMP_RULE, since)):
+        out[r["sport"]] = {"with_settlement": r["settled"] or 0, "no_settlement": r["unsettled"] or 0,
+                           "not_recorded_yet": r["none_"] or 0, "result_corrected": r["corrected"] or 0}
+    return out
+
+
+IDENT_AUDIT_MAX = 400                           # moved lines audited per sport per admin read (bounded, cached 300 s)
+
+
+def _one_side(r):
+    """One-sided standard line (lc-4). sides_available NULL = recorded before lc-4, when the fill refused one-sided lines
+    on both platforms (capabilities.variant_of had to be standard / balanced, and an Underdog closing had to offer both
+    sides) - so a NULL row is a two-sided line, counted apart as prior_sides_not_recorded."""
+    sa = r.get("sides_available")
+    return r.get("variant") == "one_sided" or sa in ("over", "under")
+
+
+def identity_audit(lcon, now, max_lines=IDENT_AUDIT_MAX, examples=8):
+    """lc-5 (owner 2026-11-30): do the moved lines compare like with like? For the CURRENT lines (latest side row per
+    (sport, key, event) of games not started yet), per moved line: its own identity (platform, player id, stat, period,
+    stored variant, sides offered) against every closing behind its usual line (the side row's usual_events, read from
+    the closings index by the same key) - counts of any prior whose platform / player / stat / period differs, whose offer
+    id belongs to another platform, whose stored variant is not a standard pick'em line (alternate / goblin / demon /
+    ladder never are), one-sided priors, games with more than one closing of the key, prior games with no closing row,
+    and whether the usual line recomputed from those rows equals the stored one. The same player's other identities in
+    those games (other stats / periods / platforms) are counted to show they exist and were kept apart. two_sided_only:
+    the same moved lines recomputed now with one-sided lines left out on both sides (display only - lc-4 counts them by
+    owner decision; nothing here changes the board). drivers: per (platform, stat, period) the lines, moved, and for moved
+    lines the median relative gap and the share whose current line is inside the prior closings' own range."""
+    if "side" not in {r[0] for r in lcon.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}:
+        return {}
+    out = {}
+    for sport in ("nba", "nfl"):
+        rows = [dict(r) for r in lcon.execute(
+            "WITH latest AS (SELECT MAX(id) AS id FROM side WHERE sport = ? AND start > ? GROUP BY key, event) "
+            "SELECT s.* FROM side s JOIN latest ON latest.id = s.id ORDER BY s.id DESC", (sport, now))]
+        if not rows:
+            continue
+        a = {"rule": "latest side row per (key, event) of games not started", "lines": len(rows), "moved": 0,
+             "audited": 0, "by_platform": {},
+             "checks": {k: 0 for k in ("key_mismatch", "offer_platform_mismatch", "prior_variant_not_standard",
+                                       "current_variant_not_standard", "current_one_sided", "lines_with_one_sided_prior",
+                                       "one_sided_priors", "prior_closings", "multi_closing_games", "missing_prior_games",
+                                       "prior_sides_not_recorded", "usual_recomputed_equal", "usual_recomputed_differs",
+                                       "other_identities_same_games")},
+             "two_sided_only": {"still_moved_same_dir": 0, "not_moved": 0, "fewer_than_3": 0, "current_one_sided": 0},
+             "drivers": {}, "examples": [], "mismatch_examples": []}
+        for r in rows:
+            pl = a["by_platform"].setdefault(r["platform"] or "", {"lines": 0, "moved": 0, "two_sided_still_moved": 0})
+            pl["lines"] += 1
+            dk = f"{r['platform']}|{r['stat']}|{r['scope']}"
+            dv = a["drivers"].setdefault(dk, {"lines": 0, "moved": 0, "above": 0, "below": 0, "_gap": [], "_inside": 0})
+            dv["lines"] += 1
+            if r["dir"] is None:
+                continue
+            a["moved"] += 1
+            pl["moved"] += 1
+            dv["moved"] += 1
+            dv[r["dir"]] = dv.get(r["dir"], 0) + 1
+            if r["usual"]:
+                dv["_gap"].append(abs((r["line"] - r["usual"]) / max(abs(r["usual"]), 1.0)))
+            if a["audited"] >= max_lines:
+                continue
+            a["audited"] += 1
+            evs = [e for e in (r.get("usual_events") or "").split(",") if e]
+            raw = [dict(c) for c in lcon.execute(
+                "SELECT * FROM closings WHERE player_id = ? AND stat = ? AND scope = ? AND platform = ? AND start < ? "
+                "ORDER BY start DESC LIMIT ?", (r["player_id"], r["stat"], r["scope"], r["platform"], r["at"], PRIOR_READ))]
+            used = [c for c in raw if c["event_id"] in set(evs)]
+            mism = []
+            for c in used:
+                if (c["platform"], c["player_id"], c["stat"], c["scope"]) != (r["platform"], r["player_id"], r["stat"], r["scope"]):
+                    a["checks"]["key_mismatch"] += 1
+                    mism.append(("key", c))
+                pre = {"prizepicks": "pp:", "underdog": "ud:"}.get(c["platform"])
+                if pre and not str(c["offer_id"]).startswith(pre):
+                    a["checks"]["offer_platform_mismatch"] += 1
+                    mism.append(("offer_platform", c))
+                if c["variant"] not in CLOSING_VARIANTS:
+                    a["checks"]["prior_variant_not_standard"] += 1
+                    mism.append(("variant", c))
+            a["checks"]["prior_closings"] += len(used)
+            if r.get("variant") is not None and r["variant"] not in CLOSING_VARIANTS:
+                a["checks"]["current_variant_not_standard"] += 1
+            one_cur = _one_side(r)
+            a["checks"]["current_one_sided"] += one_cur
+            n1 = sum(1 for c in used if _one_side(c))
+            a["checks"]["one_sided_priors"] += n1
+            a["checks"]["prior_sides_not_recorded"] += sum(1 for c in used if c.get("sides_available") is None)
+            a["checks"]["lines_with_one_sided_prior"] += n1 > 0
+            per = defaultdict(list)
+            for c in used:
+                per[c["event_id"]].append(c)
+            a["checks"]["multi_closing_games"] += sum(1 for v in per.values() if len(v) > 1)
+            a["checks"]["missing_prior_games"] += sum(1 for e in evs if e not in per)
+            # the board's own input path (prior_rows: el-1 filter, one-sided row dropped when its game has a two-sided
+            # one) restricted to the side row's usual_events, recomputed now
+            el = eligible_filter(_latest_elig(lcon, sport, {c["event_id"] for c in raw}))
+            pri = [p_ for p_ in prior_rows(lcon, r["player_id"], r["stat"], r["scope"], r["platform"], r["at"], el)
+                   if p_["event"] in set(evs)]
+            u0 = line_usual.usual(pri, current_event=r["event"], now=r["at"])
+            eq = bool(u0) and r["usual"] is not None and abs(u0["usual"] - float(r["usual"])) < 0.011
+            a["checks"]["usual_recomputed_equal" if eq else "usual_recomputed_differs"] += 1
+            if evs:
+                a["checks"]["other_identities_same_games"] += lcon.execute(
+                    f"SELECT COUNT(*) FROM closings WHERE player_id = ? AND event_id IN ({','.join('?' * len(evs))}) AND NOT "
+                    f"(stat = ? AND scope = ? AND platform = ?)", (r["player_id"], *evs, r["stat"], r["scope"],
+                                                                     r["platform"])).fetchone()[0]
+            lines_ = [float(c["line"]) for c in used]
+            if lines_ and min(lines_) <= r["line"] <= max(lines_):
+                dv["_inside"] += 1
+            # two-sided only (display): the key's eligible closings now, one-sided rows left out, the current line too
+            if one_cur:
+                a["two_sided_only"]["current_one_sided"] += 1
+            else:
+                two = [{"event": c["event_id"], "start": c["start"], "line": c["line"], "seen": c["known_at"],
+                        "line_type": c["variant"]} for c in raw if not _one_side(c)
+                       and el(dict(event=c["event_id"], start=c["start"], platform=c["platform"], offer_id=c["offer_id"])) is None]
+                u2 = line_usual.usual(two, current_event=r["event"], now=r["at"])
+                if not u2:
+                    a["two_sided_only"]["fewer_than_3"] += 1
+                elif line_usual.moved(r["line"], u2) == r["dir"]:
+                    a["two_sided_only"]["still_moved_same_dir"] += 1
+                    pl["two_sided_still_moved"] += 1
+                else:
+                    a["two_sided_only"]["not_moved"] += 1
+            ident = {"platform": r["platform"], "player_id": r["player_id"], "stat": r["stat"], "scope": r["scope"],
+                     "variant": r.get("variant"), "sides": r.get("sides_available"), "offer_id": r.get("offer_id"),
+                     "line": r["line"], "usual": r["usual"], "dir": r["dir"], "event": r["event"],
+                     "priors": [{"event": c["event_id"], "platform": c["platform"], "player_id": c["player_id"],
+                                 "stat": c["stat"], "scope": c["scope"], "variant": c["variant"],
+                                 "sides": c.get("sides_available"), "offer_id": c["offer_id"], "line": c["line"],
+                                 "start": c["start"]} for c in used]}
+            if mism and len(a["mismatch_examples"]) < examples:
+                a["mismatch_examples"].append(dict(ident, mismatch=sorted({m[0] for m in mism})))
+            if len(a["examples"]) < examples and (sport == "nfl" or len(a["examples"]) < 3):
+                a["examples"].append(ident)
+        for dv in a["drivers"].values():
+            g = sorted(dv.pop("_gap"))
+            inside = dv.pop("_inside")
+            dv["median_rel_gap"] = round(median(g), 4) if g else None
+            dv["moved_inside_prior_range"] = inside
+        a["drivers"] = dict(sorted(a["drivers"].items(), key=lambda kv: -kv[1]["lines"]))
+        out[sport] = a
+    return out
 
 
 def main(argv=None):

@@ -38,7 +38,7 @@ def test_late_final_of_a_game_older_than_four_days_is_found_through_the_queue():
     assert back[2] and back[0] < _t(st, 3)                           # the back cursor is done and below the final's time
     store.put(con, h.event(eid=eid, start=st, status="final", observed_at=_t(st, 3), known_at=_t(st, 3)))
     con.commit()
-    assert lvu.ELIG_RECHECK_D < 5                                    # outside the old 4-day window
+    assert not hasattr(lvu, "ELIG_RECHECK_D")                        # lc-5: the 4-day window is gone (5 days old here)
     r = lvu.fill("nba", now=_t(NOW, 1), scon=con, lcon=lc)
     assert r["revisit"]["found"] == 1 and r["revisit"]["resolved"] == 1
     assert r["events"] == 1 and r["closings"] == 1

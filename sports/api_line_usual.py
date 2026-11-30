@@ -12,6 +12,11 @@ Two comparisons, kept apart since lc-3 (owner 2026-11-29 item 5), each with its 
                       relative to the original side": computed by the worker's fill pass and frozen in closing_cmp; this
                       route only aggregates it, unavailable lines counted apart, never as 0; `latest`: line_at_grade,
                       graded_at, original_side, closing_line, closing_known_at).
+lc-5 (owner 2026-11-30): usual_line.closings.<league>.reconcile (the late-correction reconciliation: cursors, last passes,
+checks / corrections / rows appended), usual_line.identity_audit (moved lines vs the identity of every closing behind
+them), closing_comparison.results (units by recorded result) and closing_comparison.units (at most 100 units of every
+status, or every unit of `event=<event id>`: saved closing line, line at grade, original side, actual result, exclusion,
+appended corrections).
 Cached 300 s (single flight): a request never recomputes a comparison or reads the offer store. Never on a member page.
 
 Render layout (deploy/render.sports-api.yaml): ONE service, scout-sports-api, `python -m sports.service`, with ONE disk
@@ -36,5 +41,7 @@ def admin(req):
         days = max(1, min(120, int(req.query.get("days") or 30)))
     except ValueError:
         days = 30
+    event = (req.query.get("event") or "").strip()[:80] or None     # lc-5: every comparison unit of one game
     from .web import cached
-    return 200, cached(("admin_line_usual", limit, days), lambda: line_vs_usual.admin_summary(limit=limit, days=days), ttl=CACHE_S)
+    return 200, cached(("admin_line_usual", limit, days, event),
+                       lambda: line_vs_usual.admin_summary(limit=limit, days=days, event=event), ttl=CACHE_S)
