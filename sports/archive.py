@@ -151,11 +151,11 @@ class _Files:
                 return hit[0]
         name = name_lookup(fid)
         path = Path(con_path).parent / "archive" / "records" / name
+        # arbfresh-1130: read line by line - the same lines as f.read().split(b"\n") without holding the whole
+        # decompressed file (~8 MB) next to its lines while loading (load peak ~2x -> ~1x the file)
         with lzma.open(path, "rb") as f:
-            raw = f.read()
-        lines = raw.split(b"\n")
-        if lines and lines[-1] == b"":
-            lines.pop()
+            lines = [ln[:-1] if ln.endswith(b"\n") else ln for ln in f]
+        raw_len = sum(len(ln) + 1 for ln in lines)
         parsed = _Lines(lines)
         with self.lock:
             self.stats["loads"] += 1
@@ -163,8 +163,8 @@ class _Files:
             if have is not None:                        # another thread loaded the same file meanwhile: keep ITS entry,
                 self.lru.move_to_end(key)               # never count the bytes twice (bug sweep 2026-11-06 #32)
                 return have[0]
-            self.lru[key] = (parsed, len(raw))
-            self.size += len(raw)
+            self.lru[key] = (parsed, raw_len)
+            self.size += raw_len
             while self.size > LRU_BYTES and len(self.lru) > 1:
                 _k, (_p, n) = self.lru.popitem(last=False)
                 self.size -= n
@@ -190,8 +190,14 @@ class _Files:
                 self.size -= self.lru.pop(k)[1]
 
 
+PARSED_ROWS_MAX = 256       # parsed rows kept per cached file (arbfresh-1130)
+
+
 class _Lines:
-    """One archive file's lines, each JSON-parsed only when a column of that row is asked for."""
+    """One archive file's lines, each JSON-parsed only when a column of that row is asked for. The parsed rows are a
+    small working set (records_all asks sports_arch for each file column of a row in turn), never the whole file:
+    arbfresh-1130 measured a books pass re-listing archived lines keep ~14k parsed rows (~50 MB) beside the LRU's
+    byte count, which counts only the raw lines. Values are identical either way (a dropped row is parsed again)."""
     __slots__ = ("raw", "done")
 
     def __init__(self, raw):
@@ -200,6 +206,8 @@ class _Lines:
     def __getitem__(self, i):
         d = self.done.get(i)
         if d is None:
+            if len(self.done) >= PARSED_ROWS_MAX:
+                self.done.clear()
             d = self.done[i] = json.loads(self.raw[i])
         return d
 

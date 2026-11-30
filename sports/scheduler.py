@@ -249,7 +249,13 @@ def default_jobs():
         # books source back into the ingest cycles (rollback).
         **({"books": dict(argv=_py("-m", "sports.worker", "books", *lg), every_s=60, cadence=("books", tuple(lg)),
                           timeout_s=600, flag="SPORTS_INGEST", cap_mb=BOOKS_CAP_MB, cls=LIGHT, prio=2,
-                          locks=("books",), env={"SPORTS_WORKER_CONCURRENCY": "1"},
+                          # arbfresh-1130: a 16 MB archive file cache (default 32). A returning line whose identity was
+                          # archived is read through it (store.put); measured worst case, a whole synthetic NFL pass
+                          # re-listing archived lines: 87 MB peak at 32 MB, 79 MB at 16 - under the 108 MB cap with the
+                          # NBA part's heap beside it. A cache, not the cap (unchanged); SPORTS_JOB_BOOKS_ARCHIVE_CACHE_MB
+                          locks=("books",), env={"SPORTS_WORKER_CONCURRENCY": "1",
+                                                 "SPORTS_ARCHIVE_CACHE_MB": os.environ.get(
+                                                     "SPORTS_JOB_BOOKS_ARCHIVE_CACHE_MB", "16")},
                           # live 2026-11-06 22:19-22:25: a WAITING exclusive model-forward held every later start for
                           # 6+ min (and a running one blocks all starts for up to 15 min) - so the books job runs
                           # beside exclusive jobs; network-bound, 108 MB of the 1,200 MB budget on Standard

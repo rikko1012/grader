@@ -321,3 +321,41 @@ def test_ops_state_shows_the_lease_each_books_last_read_and_over_cap_kills(db, e
     fd = st["providers"]["fanduel"]
     assert fd["tier"] == 0 and fd["last_ok_by_league"]["nba"] == _iso(NOW) and fd["age_min_by_league"]["nba"] == 2.0
     assert st["providers"]["unibet_au"]["tier"] == 2 and st["lease"] is None
+
+
+def test_pid_liveness_on_linux_reads_proc(monkeypatch):
+    """Production (Render, Linux) decides through /proc: no /proc/<pid> = gone, a zombie = gone, running = alive."""
+    import builtins
+    import io
+    stat = {101: "101 (python) S 1 101", 102: "102 (py (x)) Z 1 102"}
+    real_isdir, real_exists, real_open = os.path.isdir, os.path.exists, builtins.open
+    monkeypatch.setattr(os.path, "isdir", lambda p: True if p == "/proc/self" else real_isdir(p))
+    monkeypatch.setattr(os.path, "exists",
+                        lambda p: (int(p.split("/")[2]) in stat) if str(p).startswith("/proc/") else real_exists(p))
+
+    def fake_open(p, *a, **k):
+        if str(p).startswith("/proc/"):
+            return io.StringIO(stat[int(str(p).split("/")[2])])
+        return real_open(p, *a, **k)
+    monkeypatch.setattr(builtins, "open", fake_open)
+    assert bstore.pid_alive(101) is True
+    assert bstore.pid_alive(102) is False               # zombie (its name holds a ')' too)
+    assert bstore.pid_alive(103) is False               # no /proc entry
+    assert bstore.holder_dead(f"{HOST}:103") and not bstore.holder_dead(f"{HOST}:101")
+
+
+def test_archive_parsed_rows_are_a_bounded_working_set(world):
+    con = world
+    lines = archive._Lines([b'{"a": %d}' % i for i in range(archive.PARSED_ROWS_MAX * 3)])
+    assert [lines[i]["a"] for i in range(len(lines))] == list(range(len(lines)))
+    assert len(lines.done) <= archive.PARSED_ROWS_MAX
+    rows = con.execute("SELECT rid, payload, content_hash FROM records_all WHERE kind = 'offer'").fetchall()
+    assert rows and all(r[1] and r[2] for r in rows)    # the file-backed columns still read back
+
+
+def test_the_books_job_gets_a_smaller_archive_cache_not_a_bigger_cap(monkeypatch):
+    from sports import scheduler
+    monkeypatch.setenv("SPORTS_MEMORY_MB", "2048")
+    monkeypatch.setenv("SPORTS_CHILD_BUDGET_MB", "1200")
+    spec = scheduler.default_jobs()["books"]
+    assert spec["env"]["SPORTS_ARCHIVE_CACHE_MB"] == "16" and spec["cap_mb"] == 108
