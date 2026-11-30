@@ -653,7 +653,7 @@ def cycle(con, now=None, path=None, budget_s=BUDGET_S, chunk=CHUNK):
             stats["with_usual"] += 1
             cov["with_usual"] += 1
             cov[b["dir"] or "unmoved"] += 1
-            cov["with_forecast_side"] += bool(shown)
+            cov["with_forecast_side"] += bool(shown.get("side"))   # lc-4: an unoffered side is not one
             if b["dir"]:
                 stats["moved"] += 1
                 stats["explained"] += bool(b["explained"])

@@ -867,7 +867,7 @@ def annotate(sport, offers, players, research_key, directory, contexts=None, now
                 stats["moved"] += 1
                 stats["explained"] += bool(b["explained"])
                 cov["explained" if b["explained"] else "unexplained"] += 1
-            cov["with_forecast_side"] += bool(fc)
+            cov["with_forecast_side"] += bool(fc.get("side"))   # lc-4: an unoffered side is not one
             row = lu.side_row(sport, "|".join(ckey[:4]), ckey[4], b, now)
             if row:
                 row.update(start=z(o["start"]), variant=o.get("variant"), offer_id=_s(o.get("offer_id")),
