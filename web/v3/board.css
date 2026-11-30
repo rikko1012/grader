@@ -664,6 +664,10 @@ html[data-ui-v3] #u-hub .sc-bd-meta,html[data-ui-v3] #u-hub #hub-games-body .h-c
   html[data-ui-v3] #u-hub #hub-table th.h-c-medge .h-th-sort{flex-direction:column;align-items:flex-end;gap:2px;width:100%;text-align:right}
   html[data-ui-v3] #u-hub #hub-table .h-scout>.h-direction>b{min-width:3.65em}   /* the width "▼ Under" takes (47px at 13px Outfit) */
 }
+/* 1101-1180px (110px Grader column): "▼ Under 69.8%" is 106.4px with the 8px gap and overran the cell by 1-2px; a 6px gap fits it */
+@media (min-width:1101px) and (max-width:1180px){
+  html[data-ui-v3] #u-hub #hub-table .h-scout>.h-direction{gap:6px}
+}
 
 /* restrained accent: the sport accent marks selection and state (sport tab, pressed filters, picked row, the add tick, the watch
    star, focus, the selected game) and the grade chip; the direction mark, the "lines differ" ring and the starting-soon countdown read

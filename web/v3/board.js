@@ -407,10 +407,12 @@
     var foot = pop.querySelector('.h-pop-foot');
     pop.insertBefore(d, foot || null);
     d.open = moreState();
-    /* the member's own open / close (a click, or Enter / Space on the summary, which clicks it); an automatic open is not a choice.
-       Read after the browser has toggled it (toggle events coalesce, so they cannot tell the two apart) */
-    d.querySelector('summary').addEventListener('click', function () {
-      setTimeout(function () { try { localStorage.setItem(MORE_KEY, d.open ? '1' : '0'); } catch (e) { /* private window: this visit only */ } }, 0);
+    /* the member's own open / close (a click, or Enter / Space on the summary, which clicks it); an automatic open is not a choice
+       (toggle events coalesce, so they cannot tell the two apart). The listener runs before the browser toggles the details, so the
+       stored choice is the state it is about to take, written at once (a reload right after the click keeps it) */
+    d.querySelector('summary').addEventListener('click', function (ev) {
+      if (ev.defaultPrevented) return;
+      try { localStorage.setItem(MORE_KEY, d.open ? '0' : '1'); } catch (e) { /* private window: this visit only */ }
     });
     new MutationObserver(syncMore).observe(pop, {subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'hidden']});
     if (g) g.addEventListener('change', syncMore);
