@@ -165,7 +165,8 @@ def _row(**kw):
                  "stake_reason": None, "state": "GRADE", "book": "underdog", "graded_model": "T"}, **kw)
 
 
-def test_board_flag_on_shows_lean_0u_and_the_banner(state):
+def test_board_flag_on_shows_lean_0u_and_the_banner(state, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     scout = _row(id="u2", state="SCOUT", grade="SCOUT", model_grade="SCOUT", units=0.0)
     doc = {"rows": [_row(), scout, _row(id="u3", side=None, grade=None, model_grade=None)], "version": "T"}
     out = lc.cs2_board(doc)
@@ -185,6 +186,7 @@ def test_board_flag_off_is_the_same_object(state, monkeypatch):
 
 
 def test_card_flag_on_and_off(state, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     res = {"grade": {"prop": "kills", "grade": "A", "grade_less": "C", "units": 2.0, "units_less": 0.0, "units_free": 2.0, "p_more": 0.75},
            "verdict": _row(grade="A", model_grade="A", units=2.0), "ladder": [_row(line=29.5, grade="A", exact_grade="A"), {"line": 31.5}]}
     out = lc.cs2_card(res)
@@ -274,6 +276,7 @@ def test_lol_board_flag_off_keeps_letters(state, monkeypatch):
 
 
 def test_lol_member_board_end_to_end(state, tmp_path, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     import server
     from tests.test_lol_member_page import _board
     monkeypatch.setattr(server, "LOL_CENTER", tmp_path)
@@ -308,6 +311,7 @@ def _fresh_caches(monkeypatch):
 
 
 def test_board_and_record_routes_flag_on_and_off(env, state, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     monkeypatch.setenv("SCOUT_PUBLIC_RECORD", "1")
     monkeypatch.setenv("SCOUT_RECORD_STATUS", "1")
     st, body, _ = get(env.base, "/api/board", cookie="good-m1")
@@ -345,10 +349,10 @@ def test_every_member_route_applies_the_mask():
 
 def test_hub_scout_cell_and_card_render_a_held_row_as_lean_0u():
     """The hub's one Grader cell and the one player card both draw the letter through gradeChip: a held row reads Lean Over /
-    Lean Under with 0U (no letter); the board shows one banner per held sport."""
+    Lean Under with its record's stake (0U; ua-1 on: the Lean stake 0.5U) and no letter; the board shows one banner per held sport."""
     from pathlib import Path
     js = (Path(__file__).resolve().parent.parent / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
     chip = js.split("function gradeChip(r) {")[1].split("\n  }")[0]
-    assert chip.index("s.letter_held") < chip.index("if(s.grade)") and "Lean ${sideWord(s.side)}" in chip and ">0U<" in chip
+    assert chip.index("s.letter_held") < chip.index("if(s.grade)") and "Lean ${sideWord(s.side)}" in chip and ">${esc(num(s.units)?s.units:0)}U<" in chip
     assert "<div class=\"h-scout-grade\">${gradeChip(r)}${P('ev_band')&&!(P('edge')&&H.showEdge)?bandChip(r):''}</div>" in js and "side===s.side?gradeChip(r)" in js
     assert "letters are held until stated chances match results." in js and "r.scout.letter_held" in js

@@ -1,0 +1,5027 @@
+{
+ "cs2_board": {
+  "exposure": {
+   "both_props": [],
+   "leans": 2,
+   "over": 6,
+   "picks": 6,
+   "under": 0,
+   "units": 3.0
+  },
+  "records": [
+   {
+    "event": {
+     "best_of": null,
+     "competition": "",
+     "id": "alpha-vs-bravo-02-01-2099",
+     "id_kind": "derived",
+     "label": "Alpha vs Bravo",
+     "lock_utc": "2099-01-02T18:00:00+00:00",
+     "start_utc": "2099-01-02T18:00:00Z",
+     "status": "scheduled",
+     "teams": [
+      "Alpha",
+      "Bravo"
+     ]
+    },
+    "history": {
+     "avg": null,
+     "l10": null,
+     "l20": null,
+     "l5": null,
+     "recent": null
+    },
+    "key": "cs2.alpha-vs-bravo-02-01-2099.staker.kills.maps12.28.5",
+    "market": {
+     "line_type": "standard",
+     "period": "maps12",
+     "period_label": "Maps 1-2",
+     "stat": "kills",
+     "stat_label": "Kills"
+    },
+    "market_chance": null,
+    "offer": {
+     "line": 28.5,
+     "moved_at": null,
+     "moved_from": null,
+     "offer_id": "ud:staked",
+     "over": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     },
+     "platform": "underdog",
+     "platform_label": "Underdog",
+     "revision": "d-55588c97f12a26c0",
+     "revision_kind": "derived",
+     "seen_at": null,
+     "under": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     }
+    },
+    "player": {
+     "id": null,
+     "key": "staker",
+     "name": "staker",
+     "opponent": "Bravo",
+     "role": "",
+     "team": "Alpha"
+    },
+    "scout": {
+     "forecast_at": "2099-01-01T12:00:00+00:00",
+     "grade": "B+",
+     "hold": null,
+     "model_version": "98d84d39c4",
+     "p_over": 0.645,
+     "p_push": null,
+     "p_side": 0.645,
+     "p_under": null,
+     "projection": 30.0,
+     "range80": null,
+     "read_rev": "r-31e64c1bc88e7ce7",
+     "side": "over",
+     "stake_reason": null,
+     "units": 1.0,
+     "validation": {
+      "kind": "live"
+     }
+    },
+    "sport": "cs2",
+    "state": {
+     "kind": "ok",
+     "reason": null
+    }
+   },
+   {
+    "event": {
+     "best_of": null,
+     "competition": "",
+     "id": "alpha-vs-bravo-02-01-2099",
+     "id_kind": "derived",
+     "label": "Alpha vs Bravo",
+     "lock_utc": "2099-01-02T18:00:00+00:00",
+     "start_utc": "2099-01-02T18:00:00Z",
+     "status": "scheduled",
+     "teams": [
+      "Alpha",
+      "Bravo"
+     ]
+    },
+    "history": {
+     "avg": null,
+     "l10": null,
+     "l20": null,
+     "l5": null,
+     "recent": null
+    },
+    "key": "cs2.alpha-vs-bravo-02-01-2099.leaner.kills.maps12.20.5",
+    "market": {
+     "line_type": "standard",
+     "period": "maps12",
+     "period_label": "Maps 1-2",
+     "stat": "kills",
+     "stat_label": "Kills"
+    },
+    "market_chance": null,
+    "offer": {
+     "line": 20.5,
+     "moved_at": null,
+     "moved_from": null,
+     "offer_id": "ud:lean",
+     "over": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     },
+     "platform": "underdog",
+     "platform_label": "Underdog",
+     "revision": "d-b06b5d56e07ece86",
+     "revision_kind": "derived",
+     "seen_at": null,
+     "under": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     }
+    },
+    "player": {
+     "id": null,
+     "key": "leaner",
+     "name": "leaner",
+     "opponent": "Alpha",
+     "role": "",
+     "team": "Bravo"
+    },
+    "scout": {
+     "forecast_at": "2099-01-01T12:00:00+00:00",
+     "grade": null,
+     "hold": null,
+     "model_version": "98d84d39c4",
+     "p_over": null,
+     "p_push": null,
+     "p_side": 0.531,
+     "p_under": 0.531,
+     "projection": 30.0,
+     "range80": null,
+     "read_rev": "r-d9f54006951840d6",
+     "side": "under",
+     "stake_reason": null,
+     "units": 0.0,
+     "validation": {
+      "kind": "live"
+     }
+    },
+    "sport": "cs2",
+    "state": {
+     "kind": "ok",
+     "reason": null
+    }
+   },
+   {
+    "event": {
+     "best_of": null,
+     "competition": "",
+     "id": "alpha-vs-bravo-02-01-2099",
+     "id_kind": "derived",
+     "label": "Alpha vs Bravo",
+     "lock_utc": "2099-01-02T18:00:00+00:00",
+     "start_utc": "2099-01-02T18:00:00Z",
+     "status": "scheduled",
+     "teams": [
+      "Alpha",
+      "Bravo"
+     ]
+    },
+    "history": {
+     "avg": null,
+     "l10": null,
+     "l20": null,
+     "l5": null,
+     "recent": null
+    },
+    "key": "cs2.alpha-vs-bravo-02-01-2099.capped.kills.maps12.18.5",
+    "market": {
+     "line_type": "standard",
+     "period": "maps12",
+     "period_label": "Maps 1-2",
+     "stat": "kills",
+     "stat_label": "Kills"
+    },
+    "market_chance": null,
+    "offer": {
+     "line": 18.5,
+     "moved_at": null,
+     "moved_from": null,
+     "offer_id": "ud:gatecap",
+     "over": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     },
+     "platform": "underdog",
+     "platform_label": "Underdog",
+     "revision": "d-c9ca9ef95b10014c",
+     "revision_kind": "derived",
+     "seen_at": null,
+     "under": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     }
+    },
+    "player": {
+     "id": null,
+     "key": "capped",
+     "name": "capped",
+     "opponent": "Alpha",
+     "role": "",
+     "team": "Bravo"
+    },
+    "scout": {
+     "forecast_at": "2099-01-01T12:00:00+00:00",
+     "grade": "A",
+     "hold": null,
+     "model_version": "98d84d39c4",
+     "p_over": 0.75,
+     "p_push": null,
+     "p_side": 0.75,
+     "p_under": null,
+     "projection": 30.0,
+     "range80": null,
+     "read_rev": "r-d7983f1cfbc45d33",
+     "side": "over",
+     "stake_reason": "only 3 recent Maps 1-2",
+     "units": 0.0,
+     "validation": {
+      "kind": "live"
+     }
+    },
+    "sport": "cs2",
+    "state": {
+     "kind": "ok",
+     "reason": null
+    }
+   },
+   {
+    "event": {
+     "best_of": null,
+     "competition": "",
+     "id": "alpha-vs-bravo-02-01-2099",
+     "id_kind": "derived",
+     "label": "Alpha vs Bravo",
+     "lock_utc": "2099-01-02T18:00:00+00:00",
+     "start_utc": "2099-01-02T18:00:00Z",
+     "status": "scheduled",
+     "teams": [
+      "Alpha",
+      "Bravo"
+     ]
+    },
+    "history": {
+     "avg": null,
+     "l10": null,
+     "l20": null,
+     "l5": null,
+     "recent": null
+    },
+    "key": "cs2.alpha-vs-bravo-02-01-2099.standin.kills.maps12.22.5",
+    "market": {
+     "line_type": "standard",
+     "period": "maps12",
+     "period_label": "Maps 1-2",
+     "stat": "kills",
+     "stat_label": "Kills"
+    },
+    "market_chance": null,
+    "offer": {
+     "line": 22.5,
+     "moved_at": null,
+     "moved_from": null,
+     "offer_id": "ud:gate",
+     "over": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     },
+     "platform": "underdog",
+     "platform_label": "Underdog",
+     "revision": "d-527b291c8d479888",
+     "revision_kind": "derived",
+     "seen_at": null,
+     "under": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     }
+    },
+    "player": {
+     "id": null,
+     "key": "standin",
+     "name": "standin",
+     "opponent": "Alpha",
+     "role": "",
+     "team": "Bravo"
+    },
+    "scout": {
+     "forecast_at": "2099-01-01T12:00:00+00:00",
+     "grade": "B+",
+     "hold": null,
+     "model_version": "98d84d39c4",
+     "p_over": 0.64,
+     "p_push": null,
+     "p_side": 0.64,
+     "p_under": null,
+     "projection": 30.0,
+     "range80": null,
+     "read_rev": "r-4269496c8600d9ec",
+     "side": "over",
+     "stake_reason": "stand-in",
+     "units": 0.0,
+     "validation": {
+      "kind": "live"
+     }
+    },
+    "sport": "cs2",
+    "state": {
+     "kind": "ok",
+     "reason": null
+    }
+   },
+   {
+    "event": {
+     "best_of": null,
+     "competition": "",
+     "id": "alpha-vs-bravo-02-01-2099",
+     "id_kind": "derived",
+     "label": "Alpha vs Bravo",
+     "lock_utc": "2099-01-02T18:00:00+00:00",
+     "start_utc": "2099-01-02T18:00:00Z",
+     "status": "scheduled",
+     "teams": [
+      "Alpha",
+      "Bravo"
+     ]
+    },
+    "history": {
+     "avg": null,
+     "l10": null,
+     "l20": null,
+     "l5": null,
+     "recent": null
+    },
+    "key": "cs2.alpha-vs-bravo-02-01-2099.under1.kills.maps12.16.5",
+    "market": {
+     "line_type": "standard",
+     "period": "maps12",
+     "period_label": "Maps 1-2",
+     "stat": "kills",
+     "stat_label": "Kills"
+    },
+    "market_chance": null,
+    "offer": {
+     "line": 16.5,
+     "moved_at": null,
+     "moved_from": null,
+     "offer_id": "ud:notoffered",
+     "over": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     },
+     "platform": "underdog",
+     "platform_label": "Underdog",
+     "revision": "d-d7e696b46e6d58b4",
+     "revision_kind": "derived",
+     "seen_at": null,
+     "under": {
+      "offered": false,
+      "payout": null,
+      "price": null
+     }
+    },
+    "player": {
+     "id": null,
+     "key": "under1",
+     "name": "under1",
+     "opponent": "Alpha",
+     "role": "",
+     "team": "Bravo"
+    },
+    "scout": {
+     "forecast_at": "2099-01-01T12:00:00+00:00",
+     "grade": "B",
+     "hold": null,
+     "model_version": "98d84d39c4",
+     "p_over": null,
+     "p_push": null,
+     "p_side": 0.62,
+     "p_under": 0.62,
+     "projection": 30.0,
+     "range80": null,
+     "read_rev": "r-91b8b1f99849f449",
+     "side": "under",
+     "stake_reason": null,
+     "units": 0.0,
+     "validation": {
+      "kind": "live"
+     }
+    },
+    "sport": "cs2",
+    "state": {
+     "kind": "held",
+     "reason": "Unavailable\u2014side not offered"
+    }
+   },
+   {
+    "event": {
+     "best_of": null,
+     "competition": "",
+     "id": "alpha-vs-bravo-02-01-2099",
+     "id_kind": "derived",
+     "label": "Charlie vs Delta",
+     "lock_utc": "2099-01-02T18:00:00+00:00",
+     "start_utc": "2099-01-02T18:00:00Z",
+     "status": "scheduled",
+     "teams": [
+      "Charlie",
+      "Delta"
+     ]
+    },
+    "history": {
+     "avg": null,
+     "l10": null,
+     "l20": null,
+     "l5": null,
+     "recent": null
+    },
+    "key": "cs2.alpha-vs-bravo-02-01-2099.scouty.kills.maps12.25.5",
+    "market": {
+     "line_type": "standard",
+     "period": "maps12",
+     "period_label": "Maps 1-2",
+     "stat": "kills",
+     "stat_label": "Kills"
+    },
+    "market_chance": null,
+    "offer": {
+     "line": 25.5,
+     "moved_at": null,
+     "moved_from": null,
+     "offer_id": "ud:scout",
+     "over": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     },
+     "platform": "underdog",
+     "platform_label": "Underdog",
+     "revision": "d-e9b1de68faba3a24",
+     "revision_kind": "derived",
+     "seen_at": null,
+     "under": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     }
+    },
+    "player": {
+     "id": null,
+     "key": "scouty",
+     "name": "scouty",
+     "opponent": "Delta",
+     "role": "",
+     "team": "Charlie"
+    },
+    "scout": {
+     "forecast_at": "2099-01-01T12:00:00+00:00",
+     "grade": null,
+     "hold": null,
+     "model_version": "98d84d39c4",
+     "p_over": 0.6,
+     "p_push": null,
+     "p_side": 0.6,
+     "p_under": null,
+     "projection": 30.0,
+     "range80": null,
+     "read_rev": "r-5ec65dd6055e9a00",
+     "side": "over",
+     "stake_reason": null,
+     "units": 0.0,
+     "validation": {
+      "kind": "live"
+     }
+    },
+    "sport": "cs2",
+    "state": {
+     "kind": "ok",
+     "reason": null
+    }
+   },
+   {
+    "event": {
+     "best_of": null,
+     "competition": "",
+     "id": "alpha-vs-bravo-02-01-2099",
+     "id_kind": "derived",
+     "label": "Echo vs Fox",
+     "lock_utc": "2099-01-02T18:00:00+00:00",
+     "start_utc": "2099-01-02T18:00:00Z",
+     "status": "scheduled",
+     "teams": [
+      "Echo",
+      "Fox"
+     ]
+    },
+    "history": {
+     "avg": null,
+     "l10": null,
+     "l20": null,
+     "l5": null,
+     "recent": null
+    },
+    "key": "cs2.alpha-vs-bravo-02-01-2099.team0.kills.maps12.24.5",
+    "market": {
+     "line_type": "standard",
+     "period": "maps12",
+     "period_label": "Maps 1-2",
+     "stat": "kills",
+     "stat_label": "Kills"
+    },
+    "market_chance": null,
+    "offer": {
+     "line": 24.5,
+     "moved_at": null,
+     "moved_from": null,
+     "offer_id": "ud:t0",
+     "over": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     },
+     "platform": "underdog",
+     "platform_label": "Underdog",
+     "revision": "d-213ad940fa49fb48",
+     "revision_kind": "derived",
+     "seen_at": null,
+     "under": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     }
+    },
+    "player": {
+     "id": null,
+     "key": "team0",
+     "name": "team0",
+     "opponent": "Fox",
+     "role": "",
+     "team": "Echo"
+    },
+    "scout": {
+     "forecast_at": "2099-01-01T12:00:00+00:00",
+     "grade": "B+",
+     "hold": null,
+     "model_version": "98d84d39c4",
+     "p_over": 0.66,
+     "p_push": null,
+     "p_side": 0.66,
+     "p_under": null,
+     "projection": 30.0,
+     "range80": null,
+     "read_rev": "r-e30495634dd4cd1a",
+     "side": "over",
+     "stake_reason": "same-match cap (8 bets on this team)",
+     "units": 0.5,
+     "validation": {
+      "kind": "live"
+     }
+    },
+    "sport": "cs2",
+    "state": {
+     "kind": "ok",
+     "reason": null
+    }
+   },
+   {
+    "event": {
+     "best_of": null,
+     "competition": "",
+     "id": "alpha-vs-bravo-02-01-2099",
+     "id_kind": "derived",
+     "label": "Echo vs Fox",
+     "lock_utc": "2099-01-02T18:00:00+00:00",
+     "start_utc": "2099-01-02T18:00:00Z",
+     "status": "scheduled",
+     "teams": [
+      "Echo",
+      "Fox"
+     ]
+    },
+    "history": {
+     "avg": null,
+     "l10": null,
+     "l20": null,
+     "l5": null,
+     "recent": null
+    },
+    "key": "cs2.alpha-vs-bravo-02-01-2099.team1.kills.maps12.24.5",
+    "market": {
+     "line_type": "standard",
+     "period": "maps12",
+     "period_label": "Maps 1-2",
+     "stat": "kills",
+     "stat_label": "Kills"
+    },
+    "market_chance": null,
+    "offer": {
+     "line": 24.5,
+     "moved_at": null,
+     "moved_from": null,
+     "offer_id": "ud:t1",
+     "over": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     },
+     "platform": "underdog",
+     "platform_label": "Underdog",
+     "revision": "d-b90ecb4eb7273029",
+     "revision_kind": "derived",
+     "seen_at": null,
+     "under": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     }
+    },
+    "player": {
+     "id": null,
+     "key": "team1",
+     "name": "team1",
+     "opponent": "Fox",
+     "role": "",
+     "team": "Echo"
+    },
+    "scout": {
+     "forecast_at": "2099-01-01T12:00:00+00:00",
+     "grade": "B+",
+     "hold": null,
+     "model_version": "98d84d39c4",
+     "p_over": 0.655,
+     "p_push": null,
+     "p_side": 0.655,
+     "p_under": null,
+     "projection": 30.0,
+     "range80": null,
+     "read_rev": "r-41d7baeec46fec81",
+     "side": "over",
+     "stake_reason": "same-match cap (8 bets on this team)",
+     "units": 0.5,
+     "validation": {
+      "kind": "live"
+     }
+    },
+    "sport": "cs2",
+    "state": {
+     "kind": "ok",
+     "reason": null
+    }
+   },
+   {
+    "event": {
+     "best_of": null,
+     "competition": "",
+     "id": "alpha-vs-bravo-02-01-2099",
+     "id_kind": "derived",
+     "label": "Echo vs Fox",
+     "lock_utc": "2099-01-02T18:00:00+00:00",
+     "start_utc": "2099-01-02T18:00:00Z",
+     "status": "scheduled",
+     "teams": [
+      "Echo",
+      "Fox"
+     ]
+    },
+    "history": {
+     "avg": null,
+     "l10": null,
+     "l20": null,
+     "l5": null,
+     "recent": null
+    },
+    "key": "cs2.alpha-vs-bravo-02-01-2099.team2.kills.maps12.24.5",
+    "market": {
+     "line_type": "standard",
+     "period": "maps12",
+     "period_label": "Maps 1-2",
+     "stat": "kills",
+     "stat_label": "Kills"
+    },
+    "market_chance": null,
+    "offer": {
+     "line": 24.5,
+     "moved_at": null,
+     "moved_from": null,
+     "offer_id": "ud:t2",
+     "over": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     },
+     "platform": "underdog",
+     "platform_label": "Underdog",
+     "revision": "d-e5b98b351a103852",
+     "revision_kind": "derived",
+     "seen_at": null,
+     "under": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     }
+    },
+    "player": {
+     "id": null,
+     "key": "team2",
+     "name": "team2",
+     "opponent": "Fox",
+     "role": "",
+     "team": "Echo"
+    },
+    "scout": {
+     "forecast_at": "2099-01-01T12:00:00+00:00",
+     "grade": "B+",
+     "hold": null,
+     "model_version": "98d84d39c4",
+     "p_over": 0.65,
+     "p_push": null,
+     "p_side": 0.65,
+     "p_under": null,
+     "projection": 30.0,
+     "range80": null,
+     "read_rev": "r-9cbe66f9350dd887",
+     "side": "over",
+     "stake_reason": "same-match cap (8 bets on this team)",
+     "units": 0.5,
+     "validation": {
+      "kind": "live"
+     }
+    },
+    "sport": "cs2",
+    "state": {
+     "kind": "ok",
+     "reason": null
+    }
+   },
+   {
+    "event": {
+     "best_of": null,
+     "competition": "",
+     "id": "alpha-vs-bravo-02-01-2099",
+     "id_kind": "derived",
+     "label": "Echo vs Fox",
+     "lock_utc": "2099-01-02T18:00:00+00:00",
+     "start_utc": "2099-01-02T18:00:00Z",
+     "status": "scheduled",
+     "teams": [
+      "Echo",
+      "Fox"
+     ]
+    },
+    "history": {
+     "avg": null,
+     "l10": null,
+     "l20": null,
+     "l5": null,
+     "recent": null
+    },
+    "key": "cs2.alpha-vs-bravo-02-01-2099.team3.kills.maps12.24.5",
+    "market": {
+     "line_type": "standard",
+     "period": "maps12",
+     "period_label": "Maps 1-2",
+     "stat": "kills",
+     "stat_label": "Kills"
+    },
+    "market_chance": null,
+    "offer": {
+     "line": 24.5,
+     "moved_at": null,
+     "moved_from": null,
+     "offer_id": "ud:t3",
+     "over": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     },
+     "platform": "underdog",
+     "platform_label": "Underdog",
+     "revision": "d-b0496c7963399955",
+     "revision_kind": "derived",
+     "seen_at": null,
+     "under": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     }
+    },
+    "player": {
+     "id": null,
+     "key": "team3",
+     "name": "team3",
+     "opponent": "Fox",
+     "role": "",
+     "team": "Echo"
+    },
+    "scout": {
+     "forecast_at": "2099-01-01T12:00:00+00:00",
+     "grade": "B+",
+     "hold": null,
+     "model_version": "98d84d39c4",
+     "p_over": 0.645,
+     "p_push": null,
+     "p_side": 0.645,
+     "p_under": null,
+     "projection": 30.0,
+     "range80": null,
+     "read_rev": "r-31e64c1bc88e7ce7",
+     "side": "over",
+     "stake_reason": "same-match cap (8 bets on this team)",
+     "units": 0.5,
+     "validation": {
+      "kind": "live"
+     }
+    },
+    "sport": "cs2",
+    "state": {
+     "kind": "ok",
+     "reason": null
+    }
+   },
+   {
+    "event": {
+     "best_of": null,
+     "competition": "",
+     "id": "alpha-vs-bravo-02-01-2099",
+     "id_kind": "derived",
+     "label": "Echo vs Fox",
+     "lock_utc": "2099-01-02T18:00:00+00:00",
+     "start_utc": "2099-01-02T18:00:00Z",
+     "status": "scheduled",
+     "teams": [
+      "Echo",
+      "Fox"
+     ]
+    },
+    "history": {
+     "avg": null,
+     "l10": null,
+     "l20": null,
+     "l5": null,
+     "recent": null
+    },
+    "key": "cs2.alpha-vs-bravo-02-01-2099.team4.kills.maps12.24.5",
+    "market": {
+     "line_type": "standard",
+     "period": "maps12",
+     "period_label": "Maps 1-2",
+     "stat": "kills",
+     "stat_label": "Kills"
+    },
+    "market_chance": null,
+    "offer": {
+     "line": 24.5,
+     "moved_at": null,
+     "moved_from": null,
+     "offer_id": "ud:t4",
+     "over": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     },
+     "platform": "underdog",
+     "platform_label": "Underdog",
+     "revision": "d-2e9a476c654dbf21",
+     "revision_kind": "derived",
+     "seen_at": null,
+     "under": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     }
+    },
+    "player": {
+     "id": null,
+     "key": "team4",
+     "name": "team4",
+     "opponent": "Fox",
+     "role": "",
+     "team": "Echo"
+    },
+    "scout": {
+     "forecast_at": "2099-01-01T12:00:00+00:00",
+     "grade": "B+",
+     "hold": null,
+     "model_version": "98d84d39c4",
+     "p_over": 0.64,
+     "p_push": null,
+     "p_side": 0.64,
+     "p_under": null,
+     "projection": 30.0,
+     "range80": null,
+     "read_rev": "r-4269496c8600d9ec",
+     "side": "over",
+     "stake_reason": "same-match cap (8 bets on this team)",
+     "units": 0.5,
+     "validation": {
+      "kind": "live"
+     }
+    },
+    "sport": "cs2",
+    "state": {
+     "kind": "ok",
+     "reason": null
+    }
+   },
+   {
+    "event": {
+     "best_of": null,
+     "competition": "",
+     "id": "alpha-vs-bravo-02-01-2099",
+     "id_kind": "derived",
+     "label": "Echo vs Fox",
+     "lock_utc": "2099-01-02T18:00:00+00:00",
+     "start_utc": "2099-01-02T18:00:00Z",
+     "status": "scheduled",
+     "teams": [
+      "Echo",
+      "Fox"
+     ]
+    },
+    "history": {
+     "avg": null,
+     "l10": null,
+     "l20": null,
+     "l5": null,
+     "recent": null
+    },
+    "key": "cs2.alpha-vs-bravo-02-01-2099.team5.kills.maps12.24.5",
+    "market": {
+     "line_type": "standard",
+     "period": "maps12",
+     "period_label": "Maps 1-2",
+     "stat": "kills",
+     "stat_label": "Kills"
+    },
+    "market_chance": null,
+    "offer": {
+     "line": 24.5,
+     "moved_at": null,
+     "moved_from": null,
+     "offer_id": "ud:t5",
+     "over": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     },
+     "platform": "underdog",
+     "platform_label": "Underdog",
+     "revision": "d-33b19f9135863fc5",
+     "revision_kind": "derived",
+     "seen_at": null,
+     "under": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     }
+    },
+    "player": {
+     "id": null,
+     "key": "team5",
+     "name": "team5",
+     "opponent": "Fox",
+     "role": "",
+     "team": "Echo"
+    },
+    "scout": {
+     "forecast_at": "2099-01-01T12:00:00+00:00",
+     "grade": "B+",
+     "hold": null,
+     "model_version": "98d84d39c4",
+     "p_over": 0.635,
+     "p_push": null,
+     "p_side": 0.635,
+     "p_under": null,
+     "projection": 30.0,
+     "range80": null,
+     "read_rev": "r-ac7d9cfed824cf8c",
+     "side": "over",
+     "stake_reason": "same-match cap (8 bets on this team)",
+     "units": 0.5,
+     "validation": {
+      "kind": "live"
+     }
+    },
+    "sport": "cs2",
+    "state": {
+     "kind": "ok",
+     "reason": null
+    }
+   },
+   {
+    "event": {
+     "best_of": null,
+     "competition": "",
+     "id": "alpha-vs-bravo-02-01-2099",
+     "id_kind": "derived",
+     "label": "Echo vs Fox",
+     "lock_utc": "2099-01-02T18:00:00+00:00",
+     "start_utc": "2099-01-02T18:00:00Z",
+     "status": "scheduled",
+     "teams": [
+      "Echo",
+      "Fox"
+     ]
+    },
+    "history": {
+     "avg": null,
+     "l10": null,
+     "l20": null,
+     "l5": null,
+     "recent": null
+    },
+    "key": "cs2.alpha-vs-bravo-02-01-2099.team6.kills.maps12.24.5",
+    "market": {
+     "line_type": "standard",
+     "period": "maps12",
+     "period_label": "Maps 1-2",
+     "stat": "kills",
+     "stat_label": "Kills"
+    },
+    "market_chance": null,
+    "offer": {
+     "line": 24.5,
+     "moved_at": null,
+     "moved_from": null,
+     "offer_id": "ud:t6",
+     "over": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     },
+     "platform": "underdog",
+     "platform_label": "Underdog",
+     "revision": "d-c712a90287e1f443",
+     "revision_kind": "derived",
+     "seen_at": null,
+     "under": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     }
+    },
+    "player": {
+     "id": null,
+     "key": "team6",
+     "name": "team6",
+     "opponent": "Fox",
+     "role": "",
+     "team": "Echo"
+    },
+    "scout": {
+     "forecast_at": "2099-01-01T12:00:00+00:00",
+     "grade": "B+",
+     "hold": null,
+     "model_version": "98d84d39c4",
+     "p_over": 0.63,
+     "p_push": null,
+     "p_side": 0.63,
+     "p_under": null,
+     "projection": 30.0,
+     "range80": null,
+     "read_rev": "r-4bb7af0192929236",
+     "side": "over",
+     "stake_reason": "same-match exposure cap (8 bets on this team)",
+     "units": 0.0,
+     "validation": {
+      "kind": "live"
+     }
+    },
+    "sport": "cs2",
+    "state": {
+     "kind": "ok",
+     "reason": null
+    }
+   },
+   {
+    "event": {
+     "best_of": null,
+     "competition": "",
+     "id": "alpha-vs-bravo-02-01-2099",
+     "id_kind": "derived",
+     "label": "Echo vs Fox",
+     "lock_utc": "2099-01-02T18:00:00+00:00",
+     "start_utc": "2099-01-02T18:00:00Z",
+     "status": "scheduled",
+     "teams": [
+      "Echo",
+      "Fox"
+     ]
+    },
+    "history": {
+     "avg": null,
+     "l10": null,
+     "l20": null,
+     "l5": null,
+     "recent": null
+    },
+    "key": "cs2.alpha-vs-bravo-02-01-2099.team7.kills.maps12.24.5",
+    "market": {
+     "line_type": "standard",
+     "period": "maps12",
+     "period_label": "Maps 1-2",
+     "stat": "kills",
+     "stat_label": "Kills"
+    },
+    "market_chance": null,
+    "offer": {
+     "line": 24.5,
+     "moved_at": null,
+     "moved_from": null,
+     "offer_id": "ud:t7",
+     "over": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     },
+     "platform": "underdog",
+     "platform_label": "Underdog",
+     "revision": "d-3e3976cc9428e4fd",
+     "revision_kind": "derived",
+     "seen_at": null,
+     "under": {
+      "offered": true,
+      "payout": null,
+      "price": null
+     }
+    },
+    "player": {
+     "id": null,
+     "key": "team7",
+     "name": "team7",
+     "opponent": "Fox",
+     "role": "",
+     "team": "Echo"
+    },
+    "scout": {
+     "forecast_at": "2099-01-01T12:00:00+00:00",
+     "grade": "B+",
+     "hold": null,
+     "model_version": "98d84d39c4",
+     "p_over": 0.625,
+     "p_push": null,
+     "p_side": 0.625,
+     "p_under": null,
+     "projection": 30.0,
+     "range80": null,
+     "read_rev": "r-4c8abd4fc1031d01",
+     "side": "over",
+     "stake_reason": "same-match exposure cap (8 bets on this team)",
+     "units": 0.0,
+     "validation": {
+      "kind": "live"
+     }
+    },
+    "sport": "cs2",
+    "state": {
+     "kind": "ok",
+     "reason": null
+    }
+   }
+  ],
+  "rows": [
+   {
+    "alt": false,
+    "available": true,
+    "awp": null,
+    "awp_conf": null,
+    "awp_src": "unknown",
+    "bo": null,
+    "book": "underdog",
+    "cap_reason": null,
+    "concern": null,
+    "display_version": "gd-1",
+    "dstat": [
+     "ok",
+     ""
+    ],
+    "edge": null,
+    "event": null,
+    "flagged": false,
+    "grade": "B+",
+    "graded_at": "2099-01-01T12:00:00+00:00",
+    "graded_line": 28.5,
+    "graded_model": "98d84d39c4",
+    "graded_sides": {
+     "over": true,
+     "under": true
+    },
+    "hltv_retry": null,
+    "hs_pct": null,
+    "id": "ud:staked",
+    "igl": null,
+    "igl_src": "unknown - no Liquipedia role listing found",
+    "l10_avg": null,
+    "l10_n": null,
+    "l10_over": null,
+    "l10_push": null,
+    "line": 28.5,
+    "lock_at": "2099-01-02T18:00:00+00:00",
+    "maps_known": null,
+    "market": null,
+    "match_id": null,
+    "match_slug": "alpha-vs-bravo-02-01-2099",
+    "match_start": null,
+    "matchup": "Alpha vs Bravo",
+    "model_grade": "B+",
+    "model_outcomes": null,
+    "nick": "staker",
+    "opp_name": "Bravo",
+    "opponent": "Bravo",
+    "over_available": true,
+    "p": 0.645,
+    "p_win": null,
+    "player": "staker",
+    "player_id": null,
+    "proj": 30.0,
+    "prop": "kills",
+    "reason": "Projection 30.0 vs line 28.5 (+1.5 kills)",
+    "retry_cause": null,
+    "role_label": null,
+    "scope": "12",
+    "settle_slug": null,
+    "side": "More",
+    "source": null,
+    "stake_reason": null,
+    "start": "2099-01-02T18:00:00Z",
+    "state": "GRADE",
+    "support": null,
+    "team": "Alpha",
+    "team_name": "Alpha",
+    "tonight": null,
+    "unavailable": null,
+    "under_available": true,
+    "units": 1.0
+   },
+   {
+    "alt": false,
+    "available": true,
+    "awp": null,
+    "awp_conf": null,
+    "awp_src": "unknown",
+    "bo": null,
+    "book": "underdog",
+    "cap_reason": null,
+    "concern": null,
+    "display_version": "gd-1",
+    "dstat": [
+     "ok",
+     ""
+    ],
+    "edge": null,
+    "event": null,
+    "flagged": false,
+    "grade": "LEAN",
+    "graded_at": "2099-01-01T12:00:00+00:00",
+    "graded_line": 20.5,
+    "graded_model": "98d84d39c4",
+    "graded_sides": {
+     "over": true,
+     "under": true
+    },
+    "hltv_retry": null,
+    "hs_pct": null,
+    "id": "ud:lean",
+    "igl": null,
+    "igl_src": "unknown - no Liquipedia role listing found",
+    "l10_avg": null,
+    "l10_n": null,
+    "l10_over": null,
+    "l10_push": null,
+    "line": 20.5,
+    "lock_at": "2099-01-02T18:00:00+00:00",
+    "maps_known": null,
+    "market": null,
+    "match_id": null,
+    "match_slug": "alpha-vs-bravo-02-01-2099",
+    "match_start": null,
+    "matchup": "Bravo vs Alpha",
+    "model_grade": "LEAN",
+    "model_outcomes": null,
+    "nick": "leaner",
+    "opp_name": "Alpha",
+    "opponent": "Alpha",
+    "over_available": true,
+    "p": 0.531,
+    "p_win": null,
+    "player": "leaner",
+    "player_id": null,
+    "proj": 30.0,
+    "prop": "kills",
+    "reason": "Projection 20.1 vs line 20.5 (-0.4 kills) is small next to how much his totals swing from match to match - leans Under 53.1%, 0 units",
+    "retry_cause": null,
+    "role_label": null,
+    "scope": "12",
+    "settle_slug": null,
+    "side": "Less",
+    "source": null,
+    "stake_reason": null,
+    "start": "2099-01-02T18:00:00Z",
+    "state": "GRADE",
+    "support": null,
+    "team": "Bravo",
+    "team_name": "Bravo",
+    "tonight": null,
+    "unavailable": null,
+    "under_available": true,
+    "units": 0.0
+   },
+   {
+    "alt": false,
+    "available": true,
+    "awp": null,
+    "awp_conf": null,
+    "awp_src": "unknown",
+    "bo": null,
+    "book": "underdog",
+    "cap_reason": null,
+    "concern": null,
+    "display_version": "gd-1",
+    "dstat": [
+     "ok",
+     ""
+    ],
+    "edge": null,
+    "event": null,
+    "flagged": false,
+    "grade": "LEAN",
+    "graded_at": "2099-01-01T12:00:00+00:00",
+    "graded_line": 18.5,
+    "graded_model": "98d84d39c4",
+    "graded_sides": {
+     "over": true,
+     "under": true
+    },
+    "hltv_retry": null,
+    "hs_pct": null,
+    "id": "ud:gatecap",
+    "igl": null,
+    "igl_src": "unknown - no Liquipedia role listing found",
+    "l10_avg": null,
+    "l10_n": null,
+    "l10_over": null,
+    "l10_push": null,
+    "line": 18.5,
+    "lock_at": "2099-01-02T18:00:00+00:00",
+    "maps_known": null,
+    "market": null,
+    "match_id": null,
+    "match_slug": "alpha-vs-bravo-02-01-2099",
+    "match_start": null,
+    "matchup": "Bravo vs Alpha",
+    "model_grade": "A",
+    "model_outcomes": null,
+    "nick": "capped",
+    "opp_name": "Alpha",
+    "opponent": "Alpha",
+    "over_available": true,
+    "p": 0.75,
+    "p_win": null,
+    "player": "capped",
+    "player_id": null,
+    "proj": 30.0,
+    "prop": "kills",
+    "reason": "Leans Over 75.0% (projection 21.0 vs line 18.5) - 0 units: only 3 recent Maps 1-2",
+    "retry_cause": null,
+    "role_label": null,
+    "scope": "12",
+    "settle_slug": null,
+    "side": "More",
+    "source": null,
+    "stake_reason": "only 3 recent Maps 1-2",
+    "start": "2099-01-02T18:00:00Z",
+    "state": "GRADE",
+    "support": null,
+    "team": "Bravo",
+    "team_name": "Bravo",
+    "tonight": null,
+    "unavailable": null,
+    "under_available": true,
+    "units": 0.0
+   },
+   {
+    "alt": false,
+    "available": true,
+    "awp": null,
+    "awp_conf": null,
+    "awp_src": "unknown",
+    "bo": null,
+    "book": "underdog",
+    "cap_reason": null,
+    "concern": null,
+    "display_version": "gd-1",
+    "dstat": [
+     "ok",
+     ""
+    ],
+    "edge": null,
+    "event": null,
+    "flagged": false,
+    "grade": "LEAN",
+    "graded_at": "2099-01-01T12:00:00+00:00",
+    "graded_line": 22.5,
+    "graded_model": "98d84d39c4",
+    "graded_sides": {
+     "over": true,
+     "under": true
+    },
+    "hltv_retry": null,
+    "hs_pct": null,
+    "id": "ud:gate",
+    "igl": null,
+    "igl_src": "unknown - no Liquipedia role listing found",
+    "l10_avg": null,
+    "l10_n": null,
+    "l10_over": null,
+    "l10_push": null,
+    "line": 22.5,
+    "lock_at": "2099-01-02T18:00:00+00:00",
+    "maps_known": null,
+    "market": null,
+    "match_id": null,
+    "match_slug": "alpha-vs-bravo-02-01-2099",
+    "match_start": null,
+    "matchup": "Bravo vs Alpha",
+    "model_grade": "B+",
+    "model_outcomes": null,
+    "nick": "standin",
+    "opp_name": "Alpha",
+    "opponent": "Alpha",
+    "over_available": true,
+    "p": 0.64,
+    "p_win": null,
+    "player": "standin",
+    "player_id": null,
+    "proj": 30.0,
+    "prop": "kills",
+    "reason": "Leans Over 64.0% (projection 24.0 vs line 22.5) - 0 units: stand-in",
+    "retry_cause": null,
+    "role_label": null,
+    "scope": "12",
+    "settle_slug": null,
+    "side": "More",
+    "source": null,
+    "stake_reason": "stand-in",
+    "start": "2099-01-02T18:00:00Z",
+    "state": "GRADE",
+    "support": null,
+    "team": "Bravo",
+    "team_name": "Bravo",
+    "tonight": null,
+    "unavailable": null,
+    "under_available": true,
+    "units": 0.0
+   },
+   {
+    "alt": false,
+    "available": true,
+    "awp": null,
+    "awp_conf": null,
+    "awp_src": "unknown",
+    "bo": null,
+    "book": "underdog",
+    "cap_reason": null,
+    "concern": null,
+    "display_version": "gd-1",
+    "dstat": [
+     "ok",
+     ""
+    ],
+    "edge": null,
+    "event": null,
+    "flagged": false,
+    "grade": "LEAN",
+    "graded_at": "2099-01-01T12:00:00+00:00",
+    "graded_line": 16.5,
+    "graded_model": "98d84d39c4",
+    "graded_sides": {
+     "over": true,
+     "under": false
+    },
+    "hltv_retry": null,
+    "hs_pct": null,
+    "id": "ud:notoffered",
+    "igl": null,
+    "igl_src": "unknown - no Liquipedia role listing found",
+    "l10_avg": null,
+    "l10_n": null,
+    "l10_over": null,
+    "l10_push": null,
+    "line": 16.5,
+    "lock_at": "2099-01-02T18:00:00+00:00",
+    "maps_known": null,
+    "market": null,
+    "match_id": null,
+    "match_slug": "alpha-vs-bravo-02-01-2099",
+    "match_start": null,
+    "matchup": "Bravo vs Alpha",
+    "model_grade": "B",
+    "model_outcomes": null,
+    "nick": "under1",
+    "opp_name": "Alpha",
+    "opponent": "Alpha",
+    "over_available": true,
+    "p": 0.62,
+    "p_win": null,
+    "player": "under1",
+    "player_id": null,
+    "proj": 30.0,
+    "prop": "kills",
+    "reason": "Projection 30.0 vs line 28.5 (+1.5 kills)",
+    "retry_cause": null,
+    "role_label": null,
+    "scope": "12",
+    "settle_slug": null,
+    "side": "Less",
+    "source": null,
+    "stake_reason": null,
+    "start": "2099-01-02T18:00:00Z",
+    "state": "GRADE",
+    "support": null,
+    "team": "Bravo",
+    "team_name": "Bravo",
+    "tonight": null,
+    "unavailable": "Unavailable\u2014side not offered",
+    "under_available": false,
+    "units": 0.0
+   },
+   {
+    "alt": false,
+    "available": true,
+    "awp": null,
+    "awp_conf": null,
+    "awp_src": "unknown",
+    "bo": null,
+    "book": "underdog",
+    "cap_reason": null,
+    "concern": null,
+    "display_version": "gd-1",
+    "dstat": [
+     "ok",
+     ""
+    ],
+    "edge": null,
+    "event": null,
+    "flagged": false,
+    "grade": "SCOUT",
+    "graded_at": "2099-01-01T12:00:00+00:00",
+    "graded_line": 25.5,
+    "graded_model": "98d84d39c4",
+    "graded_sides": {
+     "over": true,
+     "under": true
+    },
+    "hltv_retry": null,
+    "hs_pct": null,
+    "id": "ud:scout",
+    "igl": null,
+    "igl_src": "unknown - no Liquipedia role listing found",
+    "l10_avg": null,
+    "l10_n": null,
+    "l10_over": null,
+    "l10_push": null,
+    "line": 25.5,
+    "lock_at": "2099-01-02T18:00:00+00:00",
+    "maps_known": null,
+    "market": null,
+    "match_id": null,
+    "match_slug": "alpha-vs-bravo-02-01-2099",
+    "match_start": null,
+    "matchup": "Charlie vs Delta",
+    "model_grade": "SCOUT",
+    "model_outcomes": null,
+    "nick": "scouty",
+    "opp_name": "Delta",
+    "opponent": "Delta",
+    "over_available": true,
+    "p": 0.6,
+    "p_win": null,
+    "player": "scouty",
+    "player_id": null,
+    "proj": 30.0,
+    "prop": "kills",
+    "reason": "No upcoming match found for his team - scouting view only. Leans Over (60.0%)",
+    "retry_cause": null,
+    "role_label": null,
+    "scope": "12",
+    "settle_slug": null,
+    "side": "More",
+    "source": null,
+    "stake_reason": null,
+    "start": "2099-01-02T18:00:00Z",
+    "state": "SCOUT",
+    "support": null,
+    "team": "Charlie",
+    "team_name": "Charlie",
+    "tonight": null,
+    "unavailable": null,
+    "under_available": true,
+    "units": 0.0
+   },
+   {
+    "alt": false,
+    "available": true,
+    "awp": null,
+    "awp_conf": null,
+    "awp_src": "unknown",
+    "bo": null,
+    "book": "underdog",
+    "cap_n": 8,
+    "cap_reason": "same-match cap (8 bets on this team)",
+    "concern": null,
+    "display_version": "gd-1",
+    "dstat": [
+     "ok",
+     ""
+    ],
+    "edge": null,
+    "event": null,
+    "flagged": false,
+    "grade": "B+",
+    "graded_at": "2099-01-01T12:00:00+00:00",
+    "graded_line": 24.5,
+    "graded_model": "98d84d39c4",
+    "graded_sides": {
+     "over": true,
+     "under": true
+    },
+    "hltv_retry": null,
+    "hs_pct": null,
+    "id": "ud:t0",
+    "igl": null,
+    "igl_src": "unknown - no Liquipedia role listing found",
+    "l10_avg": null,
+    "l10_n": null,
+    "l10_over": null,
+    "l10_push": null,
+    "line": 24.5,
+    "lock_at": "2099-01-02T18:00:00+00:00",
+    "maps_known": null,
+    "market": null,
+    "match_id": null,
+    "match_slug": "alpha-vs-bravo-02-01-2099",
+    "match_start": null,
+    "matchup": "Echo vs Fox",
+    "model_grade": "B+",
+    "model_outcomes": null,
+    "nick": "team0",
+    "opp_name": "Fox",
+    "opponent": "Fox",
+    "over_available": true,
+    "p": 0.66,
+    "p_win": null,
+    "player": "team0",
+    "player_id": null,
+    "proj": 30.0,
+    "prop": "kills",
+    "reason": "Projection 30.0 vs line 28.5 (+1.5 kills)",
+    "retry_cause": null,
+    "role_label": null,
+    "scope": "12",
+    "settle_slug": null,
+    "side": "More",
+    "source": null,
+    "stake_reason": null,
+    "start": "2099-01-02T18:00:00Z",
+    "state": "GRADE",
+    "support": null,
+    "team": "Echo",
+    "team_name": "Echo",
+    "tonight": null,
+    "unavailable": null,
+    "under_available": true,
+    "units": 0.5,
+    "units_full": 1.0
+   },
+   {
+    "alt": false,
+    "available": true,
+    "awp": null,
+    "awp_conf": null,
+    "awp_src": "unknown",
+    "bo": null,
+    "book": "underdog",
+    "cap_n": 8,
+    "cap_reason": "same-match cap (8 bets on this team)",
+    "concern": null,
+    "display_version": "gd-1",
+    "dstat": [
+     "ok",
+     ""
+    ],
+    "edge": null,
+    "event": null,
+    "flagged": false,
+    "grade": "B+",
+    "graded_at": "2099-01-01T12:00:00+00:00",
+    "graded_line": 24.5,
+    "graded_model": "98d84d39c4",
+    "graded_sides": {
+     "over": true,
+     "under": true
+    },
+    "hltv_retry": null,
+    "hs_pct": null,
+    "id": "ud:t1",
+    "igl": null,
+    "igl_src": "unknown - no Liquipedia role listing found",
+    "l10_avg": null,
+    "l10_n": null,
+    "l10_over": null,
+    "l10_push": null,
+    "line": 24.5,
+    "lock_at": "2099-01-02T18:00:00+00:00",
+    "maps_known": null,
+    "market": null,
+    "match_id": null,
+    "match_slug": "alpha-vs-bravo-02-01-2099",
+    "match_start": null,
+    "matchup": "Echo vs Fox",
+    "model_grade": "B+",
+    "model_outcomes": null,
+    "nick": "team1",
+    "opp_name": "Fox",
+    "opponent": "Fox",
+    "over_available": true,
+    "p": 0.655,
+    "p_win": null,
+    "player": "team1",
+    "player_id": null,
+    "proj": 30.0,
+    "prop": "kills",
+    "reason": "Projection 30.0 vs line 28.5 (+1.5 kills)",
+    "retry_cause": null,
+    "role_label": null,
+    "scope": "12",
+    "settle_slug": null,
+    "side": "More",
+    "source": null,
+    "stake_reason": null,
+    "start": "2099-01-02T18:00:00Z",
+    "state": "GRADE",
+    "support": null,
+    "team": "Echo",
+    "team_name": "Echo",
+    "tonight": null,
+    "unavailable": null,
+    "under_available": true,
+    "units": 0.5,
+    "units_full": 1.0
+   },
+   {
+    "alt": false,
+    "available": true,
+    "awp": null,
+    "awp_conf": null,
+    "awp_src": "unknown",
+    "bo": null,
+    "book": "underdog",
+    "cap_n": 8,
+    "cap_reason": "same-match cap (8 bets on this team)",
+    "concern": null,
+    "display_version": "gd-1",
+    "dstat": [
+     "ok",
+     ""
+    ],
+    "edge": null,
+    "event": null,
+    "flagged": false,
+    "grade": "B+",
+    "graded_at": "2099-01-01T12:00:00+00:00",
+    "graded_line": 24.5,
+    "graded_model": "98d84d39c4",
+    "graded_sides": {
+     "over": true,
+     "under": true
+    },
+    "hltv_retry": null,
+    "hs_pct": null,
+    "id": "ud:t2",
+    "igl": null,
+    "igl_src": "unknown - no Liquipedia role listing found",
+    "l10_avg": null,
+    "l10_n": null,
+    "l10_over": null,
+    "l10_push": null,
+    "line": 24.5,
+    "lock_at": "2099-01-02T18:00:00+00:00",
+    "maps_known": null,
+    "market": null,
+    "match_id": null,
+    "match_slug": "alpha-vs-bravo-02-01-2099",
+    "match_start": null,
+    "matchup": "Echo vs Fox",
+    "model_grade": "B+",
+    "model_outcomes": null,
+    "nick": "team2",
+    "opp_name": "Fox",
+    "opponent": "Fox",
+    "over_available": true,
+    "p": 0.65,
+    "p_win": null,
+    "player": "team2",
+    "player_id": null,
+    "proj": 30.0,
+    "prop": "kills",
+    "reason": "Projection 30.0 vs line 28.5 (+1.5 kills)",
+    "retry_cause": null,
+    "role_label": null,
+    "scope": "12",
+    "settle_slug": null,
+    "side": "More",
+    "source": null,
+    "stake_reason": null,
+    "start": "2099-01-02T18:00:00Z",
+    "state": "GRADE",
+    "support": null,
+    "team": "Echo",
+    "team_name": "Echo",
+    "tonight": null,
+    "unavailable": null,
+    "under_available": true,
+    "units": 0.5,
+    "units_full": 1.0
+   },
+   {
+    "alt": false,
+    "available": true,
+    "awp": null,
+    "awp_conf": null,
+    "awp_src": "unknown",
+    "bo": null,
+    "book": "underdog",
+    "cap_n": 8,
+    "cap_reason": "same-match cap (8 bets on this team)",
+    "concern": null,
+    "display_version": "gd-1",
+    "dstat": [
+     "ok",
+     ""
+    ],
+    "edge": null,
+    "event": null,
+    "flagged": false,
+    "grade": "B+",
+    "graded_at": "2099-01-01T12:00:00+00:00",
+    "graded_line": 24.5,
+    "graded_model": "98d84d39c4",
+    "graded_sides": {
+     "over": true,
+     "under": true
+    },
+    "hltv_retry": null,
+    "hs_pct": null,
+    "id": "ud:t3",
+    "igl": null,
+    "igl_src": "unknown - no Liquipedia role listing found",
+    "l10_avg": null,
+    "l10_n": null,
+    "l10_over": null,
+    "l10_push": null,
+    "line": 24.5,
+    "lock_at": "2099-01-02T18:00:00+00:00",
+    "maps_known": null,
+    "market": null,
+    "match_id": null,
+    "match_slug": "alpha-vs-bravo-02-01-2099",
+    "match_start": null,
+    "matchup": "Echo vs Fox",
+    "model_grade": "B+",
+    "model_outcomes": null,
+    "nick": "team3",
+    "opp_name": "Fox",
+    "opponent": "Fox",
+    "over_available": true,
+    "p": 0.645,
+    "p_win": null,
+    "player": "team3",
+    "player_id": null,
+    "proj": 30.0,
+    "prop": "kills",
+    "reason": "Projection 30.0 vs line 28.5 (+1.5 kills)",
+    "retry_cause": null,
+    "role_label": null,
+    "scope": "12",
+    "settle_slug": null,
+    "side": "More",
+    "source": null,
+    "stake_reason": null,
+    "start": "2099-01-02T18:00:00Z",
+    "state": "GRADE",
+    "support": null,
+    "team": "Echo",
+    "team_name": "Echo",
+    "tonight": null,
+    "unavailable": null,
+    "under_available": true,
+    "units": 0.5,
+    "units_full": 1.0
+   },
+   {
+    "alt": false,
+    "available": true,
+    "awp": null,
+    "awp_conf": null,
+    "awp_src": "unknown",
+    "bo": null,
+    "book": "underdog",
+    "cap_n": 8,
+    "cap_reason": "same-match cap (8 bets on this team)",
+    "concern": null,
+    "display_version": "gd-1",
+    "dstat": [
+     "ok",
+     ""
+    ],
+    "edge": null,
+    "event": null,
+    "flagged": false,
+    "grade": "B+",
+    "graded_at": "2099-01-01T12:00:00+00:00",
+    "graded_line": 24.5,
+    "graded_model": "98d84d39c4",
+    "graded_sides": {
+     "over": true,
+     "under": true
+    },
+    "hltv_retry": null,
+    "hs_pct": null,
+    "id": "ud:t4",
+    "igl": null,
+    "igl_src": "unknown - no Liquipedia role listing found",
+    "l10_avg": null,
+    "l10_n": null,
+    "l10_over": null,
+    "l10_push": null,
+    "line": 24.5,
+    "lock_at": "2099-01-02T18:00:00+00:00",
+    "maps_known": null,
+    "market": null,
+    "match_id": null,
+    "match_slug": "alpha-vs-bravo-02-01-2099",
+    "match_start": null,
+    "matchup": "Echo vs Fox",
+    "model_grade": "B+",
+    "model_outcomes": null,
+    "nick": "team4",
+    "opp_name": "Fox",
+    "opponent": "Fox",
+    "over_available": true,
+    "p": 0.64,
+    "p_win": null,
+    "player": "team4",
+    "player_id": null,
+    "proj": 30.0,
+    "prop": "kills",
+    "reason": "Projection 30.0 vs line 28.5 (+1.5 kills)",
+    "retry_cause": null,
+    "role_label": null,
+    "scope": "12",
+    "settle_slug": null,
+    "side": "More",
+    "source": null,
+    "stake_reason": null,
+    "start": "2099-01-02T18:00:00Z",
+    "state": "GRADE",
+    "support": null,
+    "team": "Echo",
+    "team_name": "Echo",
+    "tonight": null,
+    "unavailable": null,
+    "under_available": true,
+    "units": 0.5,
+    "units_full": 1.0
+   },
+   {
+    "alt": false,
+    "available": true,
+    "awp": null,
+    "awp_conf": null,
+    "awp_src": "unknown",
+    "bo": null,
+    "book": "underdog",
+    "cap_n": 8,
+    "cap_reason": "same-match cap (8 bets on this team)",
+    "concern": null,
+    "display_version": "gd-1",
+    "dstat": [
+     "ok",
+     ""
+    ],
+    "edge": null,
+    "event": null,
+    "flagged": false,
+    "grade": "B+",
+    "graded_at": "2099-01-01T12:00:00+00:00",
+    "graded_line": 24.5,
+    "graded_model": "98d84d39c4",
+    "graded_sides": {
+     "over": true,
+     "under": true
+    },
+    "hltv_retry": null,
+    "hs_pct": null,
+    "id": "ud:t5",
+    "igl": null,
+    "igl_src": "unknown - no Liquipedia role listing found",
+    "l10_avg": null,
+    "l10_n": null,
+    "l10_over": null,
+    "l10_push": null,
+    "line": 24.5,
+    "lock_at": "2099-01-02T18:00:00+00:00",
+    "maps_known": null,
+    "market": null,
+    "match_id": null,
+    "match_slug": "alpha-vs-bravo-02-01-2099",
+    "match_start": null,
+    "matchup": "Echo vs Fox",
+    "model_grade": "B+",
+    "model_outcomes": null,
+    "nick": "team5",
+    "opp_name": "Fox",
+    "opponent": "Fox",
+    "over_available": true,
+    "p": 0.635,
+    "p_win": null,
+    "player": "team5",
+    "player_id": null,
+    "proj": 30.0,
+    "prop": "kills",
+    "reason": "Projection 30.0 vs line 28.5 (+1.5 kills)",
+    "retry_cause": null,
+    "role_label": null,
+    "scope": "12",
+    "settle_slug": null,
+    "side": "More",
+    "source": null,
+    "stake_reason": null,
+    "start": "2099-01-02T18:00:00Z",
+    "state": "GRADE",
+    "support": null,
+    "team": "Echo",
+    "team_name": "Echo",
+    "tonight": null,
+    "unavailable": null,
+    "under_available": true,
+    "units": 0.5,
+    "units_full": 1.0
+   },
+   {
+    "alt": false,
+    "available": true,
+    "awp": null,
+    "awp_conf": null,
+    "awp_src": "unknown",
+    "bo": null,
+    "book": "underdog",
+    "cap_n": 8,
+    "cap_reason": "same-match cap (8 bets on this team)",
+    "concern": null,
+    "display_version": "gd-1",
+    "dstat": [
+     "ok",
+     ""
+    ],
+    "edge": null,
+    "event": null,
+    "flagged": false,
+    "grade": "LEAN",
+    "graded_at": "2099-01-01T12:00:00+00:00",
+    "graded_line": 24.5,
+    "graded_model": "98d84d39c4",
+    "graded_sides": {
+     "over": true,
+     "under": true
+    },
+    "hltv_retry": null,
+    "hs_pct": null,
+    "id": "ud:t6",
+    "igl": null,
+    "igl_src": "unknown - no Liquipedia role listing found",
+    "l10_avg": null,
+    "l10_n": null,
+    "l10_over": null,
+    "l10_push": null,
+    "line": 24.5,
+    "lock_at": "2099-01-02T18:00:00+00:00",
+    "maps_known": null,
+    "market": null,
+    "match_id": null,
+    "match_slug": "alpha-vs-bravo-02-01-2099",
+    "match_start": null,
+    "matchup": "Echo vs Fox",
+    "model_grade": "B+",
+    "model_outcomes": null,
+    "nick": "team6",
+    "opp_name": "Fox",
+    "opponent": "Fox",
+    "over_available": true,
+    "p": 0.63,
+    "p_win": null,
+    "player": "team6",
+    "player_id": null,
+    "proj": 30.0,
+    "prop": "kills",
+    "reason": "0 units: same-match cap (8 bets on this team) - Projection 30.0 vs line 28.5 (+1.5 kills)",
+    "retry_cause": null,
+    "role_label": null,
+    "scope": "12",
+    "settle_slug": null,
+    "side": "More",
+    "source": null,
+    "stake_reason": "same-match exposure cap (8 bets on this team)",
+    "start": "2099-01-02T18:00:00Z",
+    "state": "GRADE",
+    "support": null,
+    "team": "Echo",
+    "team_name": "Echo",
+    "tonight": null,
+    "unavailable": null,
+    "under_available": true,
+    "units": 0.0,
+    "units_full": 1.0
+   },
+   {
+    "alt": false,
+    "available": true,
+    "awp": null,
+    "awp_conf": null,
+    "awp_src": "unknown",
+    "bo": null,
+    "book": "underdog",
+    "cap_n": 8,
+    "cap_reason": "same-match cap (8 bets on this team)",
+    "concern": null,
+    "display_version": "gd-1",
+    "dstat": [
+     "ok",
+     ""
+    ],
+    "edge": null,
+    "event": null,
+    "flagged": false,
+    "grade": "LEAN",
+    "graded_at": "2099-01-01T12:00:00+00:00",
+    "graded_line": 24.5,
+    "graded_model": "98d84d39c4",
+    "graded_sides": {
+     "over": true,
+     "under": true
+    },
+    "hltv_retry": null,
+    "hs_pct": null,
+    "id": "ud:t7",
+    "igl": null,
+    "igl_src": "unknown - no Liquipedia role listing found",
+    "l10_avg": null,
+    "l10_n": null,
+    "l10_over": null,
+    "l10_push": null,
+    "line": 24.5,
+    "lock_at": "2099-01-02T18:00:00+00:00",
+    "maps_known": null,
+    "market": null,
+    "match_id": null,
+    "match_slug": "alpha-vs-bravo-02-01-2099",
+    "match_start": null,
+    "matchup": "Echo vs Fox",
+    "model_grade": "B+",
+    "model_outcomes": null,
+    "nick": "team7",
+    "opp_name": "Fox",
+    "opponent": "Fox",
+    "over_available": true,
+    "p": 0.625,
+    "p_win": null,
+    "player": "team7",
+    "player_id": null,
+    "proj": 30.0,
+    "prop": "kills",
+    "reason": "0 units: same-match cap (8 bets on this team) - Projection 30.0 vs line 28.5 (+1.5 kills)",
+    "retry_cause": null,
+    "role_label": null,
+    "scope": "12",
+    "settle_slug": null,
+    "side": "More",
+    "source": null,
+    "stake_reason": "same-match exposure cap (8 bets on this team)",
+    "start": "2099-01-02T18:00:00Z",
+    "state": "GRADE",
+    "support": null,
+    "team": "Echo",
+    "team_name": "Echo",
+    "tonight": null,
+    "unavailable": null,
+    "under_available": true,
+    "units": 0.0,
+    "units_full": 1.0
+   }
+  ]
+ },
+ "expansion": [
+  {
+   "event": {
+    "best_of": null,
+    "competition": "eng.1",
+    "competition_label": "Premier League",
+    "id": "e",
+    "id_kind": "canonical",
+    "label": "A vs B",
+    "lock_utc": "2099-01-02T18:00:00Z",
+    "start_utc": "2099-01-02T18:00:00Z",
+    "status": "scheduled",
+    "teams": []
+   },
+   "history": {
+    "avg": 1.5,
+    "l10": {
+     "n": 6,
+     "over": 3,
+     "push": 0,
+     "under": 3
+    },
+    "l20": {
+     "n": 6,
+     "over": 3,
+     "push": 0,
+     "under": 3
+    },
+    "l5": {
+     "n": 5,
+     "over": 2,
+     "push": 0,
+     "under": 3
+    },
+    "recent": null,
+    "scope": "full_game",
+    "scope_label": "Full match"
+   },
+   "key": "e|p|shots|full_game|1.5",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full match",
+    "stat": "shots",
+    "stat_label": "Shots"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 1.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "e-2d711642b726b04401627ca9",
+    "over": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    },
+    "platform": "prizepicks",
+    "platform_label": "PrizePicks",
+    "revision": "r",
+    "revision_kind": "exact",
+    "seen_at": "2099-01-01T00:00:00Z",
+    "under": {
+     "offered": false,
+     "payout": null,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "p",
+    "key": "p",
+    "name": "P",
+    "opponent": "",
+    "role": "",
+    "team": ""
+   },
+   "research_only": true,
+   "scout": {
+    "forecast_at": "2099-01-01T00:00:00Z",
+    "grade": "Lean",
+    "hold": null,
+    "model_version": "m",
+    "p_over": 0.45,
+    "p_push": 0.0,
+    "p_side": 0.45,
+    "p_under": 0.55,
+    "projection": 1.2,
+    "range80": [
+     0,
+     3
+    ],
+    "read_rev": "fid",
+    "side": "over",
+    "stake_reason": "Stake 0U \u00b7 new model",
+    "units": 0.0,
+    "validation": {
+     "detail": "Model estimate from 6 completed games at the same stat and period and the average of similar players. The forecast allows for variation between games. Chances are conditional on a non-push result.",
+     "kind": "model_estimate",
+     "label": "Model estimate"
+    }
+   },
+   "slip_ok": true,
+   "sport": "soccer",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": null,
+    "competition": "eng.1",
+    "competition_label": "Premier League",
+    "id": "e",
+    "id_kind": "canonical",
+    "label": "A vs B",
+    "lock_utc": "2099-01-02T18:00:00Z",
+    "start_utc": "2099-01-02T18:00:00Z",
+    "status": "scheduled",
+    "teams": []
+   },
+   "history": {
+    "avg": 1.5,
+    "l10": {
+     "n": 6,
+     "over": 3,
+     "push": 0,
+     "under": 3
+    },
+    "l20": {
+     "n": 6,
+     "over": 3,
+     "push": 0,
+     "under": 3
+    },
+    "l5": {
+     "n": 5,
+     "over": 2,
+     "push": 0,
+     "under": 3
+    },
+    "recent": null,
+    "scope": "full_game",
+    "scope_label": "Full match"
+   },
+   "key": "e|p|shots|full_game|1.5",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full match",
+    "stat": "shots",
+    "stat_label": "Shots"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 1.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "e-2d711642b726b04401627ca9",
+    "over": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    },
+    "platform": "prizepicks",
+    "platform_label": "PrizePicks",
+    "revision": "r",
+    "revision_kind": "exact",
+    "seen_at": "2099-01-01T00:00:00Z",
+    "under": {
+     "offered": false,
+     "payout": null,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "p",
+    "key": "p",
+    "name": "P",
+    "opponent": "",
+    "role": "",
+    "team": ""
+   },
+   "research_only": true,
+   "scout": {
+    "forecast_at": "2099-01-01T00:00:00Z",
+    "grade": "A",
+    "hold": null,
+    "model_version": "m",
+    "p_over": 0.45,
+    "p_push": 0.0,
+    "p_side": 0.45,
+    "p_under": 0.55,
+    "projection": 1.2,
+    "range80": [
+     0,
+     3
+    ],
+    "read_rev": "fid",
+    "side": "over",
+    "stake_reason": "Stake 0U \u00b7 new model",
+    "units": 0.0,
+    "validation": {
+     "detail": "Model estimate from 6 completed games at the same stat and period. The forecast allows for variation between games. Chances are conditional on a non-push result.",
+     "kind": "model_estimate",
+     "label": "Model estimate"
+    }
+   },
+   "slip_ok": true,
+   "sport": "soccer",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": null,
+    "competition": "eng.1",
+    "competition_label": "Premier League",
+    "id": "e",
+    "id_kind": "canonical",
+    "label": "A vs B",
+    "lock_utc": "2099-01-02T18:00:00Z",
+    "start_utc": "2099-01-02T18:00:00Z",
+    "status": "scheduled",
+    "teams": []
+   },
+   "history": {
+    "avg": 1.5,
+    "l10": {
+     "n": 6,
+     "over": 3,
+     "push": 0,
+     "under": 3
+    },
+    "l20": {
+     "n": 6,
+     "over": 3,
+     "push": 0,
+     "under": 3
+    },
+    "l5": {
+     "n": 5,
+     "over": 2,
+     "push": 0,
+     "under": 3
+    },
+    "recent": null,
+    "scope": "full_game",
+    "scope_label": "Full match"
+   },
+   "key": "e|p|shots|full_game|1.5",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full match",
+    "stat": "shots",
+    "stat_label": "Shots"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 1.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "e-2d711642b726b04401627ca9",
+    "over": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    },
+    "platform": "prizepicks",
+    "platform_label": "PrizePicks",
+    "revision": "r",
+    "revision_kind": "exact",
+    "seen_at": "2099-01-01T00:00:00Z",
+    "under": {
+     "offered": false,
+     "payout": null,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "p",
+    "key": "p",
+    "name": "P",
+    "opponent": "",
+    "role": "",
+    "team": ""
+   },
+   "research_only": true,
+   "scout": {
+    "forecast_at": "2099-01-01T00:00:00Z",
+    "grade": "B+",
+    "hold": null,
+    "model_version": "m",
+    "p_over": 0.45,
+    "p_push": 0.0,
+    "p_side": 0.45,
+    "p_under": 0.55,
+    "projection": 1.2,
+    "range80": [
+     0,
+     3
+    ],
+    "read_rev": "fid",
+    "side": "over",
+    "stake_reason": "Stake 0U \u00b7 new model",
+    "units": 0.0,
+    "validation": {
+     "detail": "Model estimate from 6 completed games at the same stat and period. The forecast allows for variation between games. Chances are conditional on a non-push result.",
+     "kind": "model_estimate",
+     "label": "Model estimate"
+    }
+   },
+   "slip_ok": true,
+   "sport": "soccer",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": null,
+    "competition": "eng.1",
+    "competition_label": "Premier League",
+    "id": "e",
+    "id_kind": "canonical",
+    "label": "A vs B",
+    "lock_utc": "2099-01-02T18:00:00Z",
+    "start_utc": "2099-01-02T18:00:00Z",
+    "status": "scheduled",
+    "teams": []
+   },
+   "history": {
+    "avg": 1.5,
+    "l10": {
+     "n": 6,
+     "over": 3,
+     "push": 0,
+     "under": 3
+    },
+    "l20": {
+     "n": 6,
+     "over": 3,
+     "push": 0,
+     "under": 3
+    },
+    "l5": {
+     "n": 5,
+     "over": 2,
+     "push": 0,
+     "under": 3
+    },
+    "recent": null,
+    "scope": "full_game",
+    "scope_label": "Full match"
+   },
+   "key": "e|p|shots|full_game|1.5",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full match",
+    "stat": "shots",
+    "stat_label": "Shots"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 1.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "e-2d711642b726b04401627ca9",
+    "over": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    },
+    "platform": "prizepicks",
+    "platform_label": "PrizePicks",
+    "revision": "r",
+    "revision_kind": "exact",
+    "seen_at": "2099-01-01T00:00:00Z",
+    "under": {
+     "offered": false,
+     "payout": null,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "p",
+    "key": "p",
+    "name": "P",
+    "opponent": "",
+    "role": "",
+    "team": ""
+   },
+   "research_only": true,
+   "scout": {
+    "forecast_at": "2099-01-01T00:00:00Z",
+    "grade": null,
+    "hold": {
+     "reason": "No grade for this line.",
+     "short": "Model estimate"
+    },
+    "model_version": "m",
+    "p_over": 0.45,
+    "p_push": 0.0,
+    "p_side": 0.45,
+    "p_under": 0.55,
+    "projection": 1.2,
+    "range80": [
+     0,
+     3
+    ],
+    "read_rev": "fid",
+    "side": "over",
+    "stake_reason": "Stake 0U \u00b7 new model",
+    "units": null,
+    "validation": {
+     "detail": "Model estimate from 6 completed games at the same stat and period. The forecast allows for variation between games. Chances are conditional on a non-push result.",
+     "kind": "model_estimate",
+     "label": "Model estimate"
+    }
+   },
+   "slip_ok": true,
+   "sport": "soccer",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": null,
+    "competition": "eng.1",
+    "competition_label": "Premier League",
+    "id": "e",
+    "id_kind": "canonical",
+    "label": "A vs B",
+    "lock_utc": "2099-01-02T18:00:00Z",
+    "start_utc": "2099-01-02T18:00:00Z",
+    "status": "scheduled",
+    "teams": []
+   },
+   "history": {
+    "avg": 1.5,
+    "l10": {
+     "n": 6,
+     "over": 3,
+     "push": 0,
+     "under": 3
+    },
+    "l20": {
+     "n": 6,
+     "over": 3,
+     "push": 0,
+     "under": 3
+    },
+    "l5": {
+     "n": 5,
+     "over": 2,
+     "push": 0,
+     "under": 3
+    },
+    "recent": null,
+    "scope": "full_game",
+    "scope_label": "Full match"
+   },
+   "key": "e|p|shots|full_game|1.5",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full match",
+    "stat": "shots",
+    "stat_label": "Shots"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 1.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "e-2d711642b726b04401627ca9",
+    "over": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    },
+    "platform": "prizepicks",
+    "platform_label": "PrizePicks",
+    "revision": "r",
+    "revision_kind": "exact",
+    "seen_at": "2099-01-01T00:00:00Z",
+    "under": {
+     "offered": false,
+     "payout": null,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "p",
+    "key": "p",
+    "name": "P",
+    "opponent": "",
+    "role": "",
+    "team": ""
+   },
+   "research_only": true,
+   "scout": {
+    "forecast_at": null,
+    "grade": null,
+    "hold": {
+     "reason": "Verified game history. Grader projections are not released.",
+     "short": "Player research"
+    },
+    "model_version": null,
+    "p_over": null,
+    "p_push": null,
+    "p_side": null,
+    "p_under": null,
+    "projection": null,
+    "range80": null,
+    "read_rev": "history-only",
+    "side": null,
+    "stake_reason": null,
+    "units": null,
+    "validation": {
+     "detail": "Historical results at this line, not a predicted chance.",
+     "kind": "history",
+     "label": "Player research"
+    }
+   },
+   "sport": "soccer",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  }
+ ],
+ "lol_member": {
+  "feeds": {
+   "PrizePicks": "2026-11-30T16:07:07Z",
+   "Underdog": "2026-11-30T16:07:07Z"
+  },
+  "match_tables": [],
+  "rows": [
+   {
+    "best_of": 5,
+    "drivers": [
+     "player share of team output 3.26 (98 earlier games)",
+     "team pace factor 0.87",
+     "opponent factor 0.93",
+     "match-strength factor 1.04 (win chance 65%)"
+    ],
+    "event": "Worlds 2026 Play-In",
+    "factors": null,
+    "forecast_at": "2026-11-30T15:07:07Z",
+    "grade": "Lean Over",
+    "key": "b397e5d79153d278",
+    "line": 7.5,
+    "line_checked": "2026-11-30T16:06:07Z",
+    "line_seen": "2026-11-30T14:07:07Z",
+    "line_type": "Standard",
+    "line_type_note": "Standard line",
+    "match": "FURIA vs MVK Esports",
+    "median": 8,
+    "model_version": "lol-1",
+    "not_modelled": [
+     "lineup changes after the forecast",
+     "draft and champions",
+     "sides",
+     "the tournament patch effect (not modelled)"
+    ],
+    "opponent": "MVK Esports",
+    "p_over": 0.5202,
+    "p_push": 0.0,
+    "p_under": 0.4798,
+    "pick": "Over 7.5",
+    "pick_offered": true,
+    "pick_side": "Over",
+    "platform": "prizepicks",
+    "platform_label": "PrizePicks",
+    "player": "Guigo",
+    "projection": 8.2268,
+    "range80": [
+     3,
+     14
+    ],
+    "recent_games": 10,
+    "recent_per_game": 1.7,
+    "role": "Top",
+    "scope": "Maps 1-3",
+    "scope_games": "games 1, 2 and 3 added",
+    "sides": [
+     {
+      "offered": true,
+      "payout": null,
+      "side": "Over"
+     },
+     {
+      "offered": false,
+      "payout": null,
+      "side": "Under"
+     }
+    ],
+    "stake_reason": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line.",
+    "start": "2026-11-30T21:07:07Z",
+    "stat": "kills",
+    "stat_name": "Kills",
+    "team": "FURIA",
+    "team_win": null,
+    "units": 0.0
+   },
+   {
+    "best_of": 5,
+    "drivers": [
+     "player share of team output 3.26 (98 earlier games)",
+     "team pace factor 0.87",
+     "opponent factor 0.93",
+     "match-strength factor 1.04 (win chance 65%)"
+    ],
+    "event": "Worlds 2026 Play-In",
+    "factors": null,
+    "forecast_at": "2026-11-30T15:07:07Z",
+    "grade": "Lean Over",
+    "key": "f31d58e39c7c2576",
+    "line": 7.5,
+    "line_checked": "2026-11-30T16:06:07Z",
+    "line_seen": "2026-11-30T14:07:07Z",
+    "line_type": "Standard",
+    "line_type_note": "Standard line",
+    "match": "FURIA vs MVK Esports",
+    "median": 8,
+    "model_version": "lol-1",
+    "not_modelled": [
+     "lineup changes after the forecast",
+     "draft and champions",
+     "sides",
+     "the tournament patch effect (not modelled)"
+    ],
+    "opponent": "MVK Esports",
+    "p_over": 0.5202,
+    "p_push": 0.0,
+    "p_under": 0.4798,
+    "pick": "Over 7.5",
+    "pick_offered": true,
+    "pick_side": "Over",
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "player": "Guigo",
+    "projection": 8.2268,
+    "range80": [
+     3,
+     14
+    ],
+    "recent_games": 10,
+    "recent_per_game": 1.7,
+    "role": "Top",
+    "scope": "Maps 1-3",
+    "scope_games": "games 1, 2 and 3 added",
+    "sides": [
+     {
+      "offered": true,
+      "payout": "1.0",
+      "side": "Over"
+     },
+     {
+      "offered": true,
+      "payout": "1.0",
+      "side": "Under"
+     }
+    ],
+    "stake_reason": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line.",
+    "start": "2026-11-30T21:07:07Z",
+    "stat": "kills",
+    "stat_name": "Kills",
+    "team": "FURIA",
+    "team_win": null,
+    "units": 0.0
+   },
+   {
+    "best_of": 5,
+    "drivers": [
+     "player share of team output 4.59 (89 earlier games)",
+     "team pace factor 0.86",
+     "opponent factor 0.77",
+     "match-strength factor 0.95 (win chance 35%)"
+    ],
+    "event": "Worlds 2026 Play-In",
+    "factors": null,
+    "forecast_at": "2026-11-30T15:07:07Z",
+    "grade": "A-",
+    "key": "1c311593c5380822",
+    "line": 10.5,
+    "line_checked": "2026-11-30T16:06:07Z",
+    "line_seen": "2026-11-30T14:07:07Z",
+    "line_type": "Standard",
+    "line_type_note": "Standard line",
+    "match": "FURIA vs MVK Esports",
+    "median": 8,
+    "model_version": "lol-1",
+    "not_modelled": [
+     "lineup changes after the forecast",
+     "draft and champions",
+     "sides",
+     "the tournament patch effect (not modelled)"
+    ],
+    "opponent": "FURIA",
+    "p_over": 0.3025,
+    "p_push": 0.0,
+    "p_under": 0.6975,
+    "pick": "Under 10.5",
+    "pick_offered": true,
+    "pick_side": "Under",
+    "platform": "prizepicks",
+    "platform_label": "PrizePicks",
+    "player": "Harky",
+    "projection": 8.7235,
+    "range80": [
+     4,
+     14
+    ],
+    "recent_games": 10,
+    "recent_per_game": 3.1,
+    "role": "Bot/ADC",
+    "scope": "Maps 1-3",
+    "scope_games": "games 1, 2 and 3 added",
+    "sides": [
+     {
+      "offered": true,
+      "payout": null,
+      "side": "Over"
+     },
+     {
+      "offered": true,
+      "payout": null,
+      "side": "Under"
+     }
+    ],
+    "stake_reason": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line.",
+    "start": "2026-11-30T21:07:07Z",
+    "stat": "kills",
+    "stat_name": "Kills",
+    "team": "MVK Esports",
+    "team_win": null,
+    "units": 0.0
+   },
+   {
+    "best_of": 5,
+    "drivers": [
+     "player share of team output 4.59 (89 earlier games)",
+     "team pace factor 0.86",
+     "opponent factor 0.77",
+     "match-strength factor 0.95 (win chance 35%)"
+    ],
+    "event": "Worlds 2026 Play-In",
+    "factors": null,
+    "forecast_at": "2026-11-30T15:07:07Z",
+    "grade": "A-",
+    "key": "1079c2fd0ac97ae4",
+    "line": 10.5,
+    "line_checked": "2026-11-30T16:06:07Z",
+    "line_seen": "2026-11-30T14:07:07Z",
+    "line_type": "Standard",
+    "line_type_note": "Standard line",
+    "match": "FURIA vs MVK Esports",
+    "median": 8,
+    "model_version": "lol-1",
+    "not_modelled": [
+     "lineup changes after the forecast",
+     "draft and champions",
+     "sides",
+     "the tournament patch effect (not modelled)"
+    ],
+    "opponent": "FURIA",
+    "p_over": 0.3025,
+    "p_push": 0.0,
+    "p_under": 0.6975,
+    "pick": "Under 10.5",
+    "pick_offered": true,
+    "pick_side": "Under",
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "player": "Harky",
+    "projection": 8.7235,
+    "range80": [
+     4,
+     14
+    ],
+    "recent_games": 10,
+    "recent_per_game": 3.1,
+    "role": "Bot/ADC",
+    "scope": "Maps 1-3",
+    "scope_games": "games 1, 2 and 3 added",
+    "sides": [
+     {
+      "offered": true,
+      "payout": "1.0",
+      "side": "Over"
+     },
+     {
+      "offered": true,
+      "payout": "1.0",
+      "side": "Under"
+     }
+    ],
+    "stake_reason": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line.",
+    "start": "2026-11-30T21:07:07Z",
+    "stat": "kills",
+    "stat_name": "Kills",
+    "team": "MVK Esports",
+    "team_win": null,
+    "units": 0.0
+   },
+   {
+    "best_of": 5,
+    "drivers": [
+     "player share of team output 5.33 (98 earlier games)",
+     "team pace factor 0.87",
+     "opponent factor 0.93",
+     "match-strength factor 1.04 (win chance 65%)"
+    ],
+    "event": "Worlds 2026 Play-In",
+    "factors": null,
+    "forecast_at": "2026-11-30T15:07:07Z",
+    "grade": "B-",
+    "key": "ffa68e7567fe976b",
+    "line": 13.5,
+    "line_checked": "2026-11-30T16:06:07Z",
+    "line_seen": "2026-11-30T14:07:07Z",
+    "line_type": "Standard",
+    "line_type_note": "Standard line",
+    "match": "FURIA vs MVK Esports",
+    "median": 13,
+    "model_version": "lol-1",
+    "not_modelled": [
+     "lineup changes after the forecast",
+     "draft and champions",
+     "sides",
+     "the tournament patch effect (not modelled)"
+    ],
+    "opponent": "MVK Esports",
+    "p_over": 0.448,
+    "p_push": 0.0,
+    "p_under": 0.552,
+    "pick": "Under 13.5",
+    "pick_offered": true,
+    "pick_side": "Under",
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "player": "Ayu",
+    "projection": 13.4604,
+    "range80": [
+     6,
+     22
+    ],
+    "recent_games": 10,
+    "recent_per_game": 4.1,
+    "role": "Bot/ADC",
+    "scope": "Maps 1-3",
+    "scope_games": "games 1, 2 and 3 added",
+    "sides": [
+     {
+      "offered": true,
+      "payout": "0.91",
+      "side": "Over"
+     },
+     {
+      "offered": true,
+      "payout": "1.05",
+      "side": "Under"
+     }
+    ],
+    "stake_reason": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line.",
+    "start": "2026-11-30T21:07:07Z",
+    "stat": "kills",
+    "stat_name": "Kills",
+    "team": "FURIA",
+    "team_win": null,
+    "units": 0.0
+   },
+   {
+    "best_of": 5,
+    "drivers": [
+     "player share of team output 4.53 (66 earlier games)",
+     "team pace factor 0.86",
+     "opponent factor 0.77",
+     "match-strength factor 0.95 (win chance 35%)"
+    ],
+    "event": "Worlds 2026 Play-In",
+    "factors": null,
+    "forecast_at": "2026-11-30T15:07:07Z",
+    "grade": "A-",
+    "key": "f6d9321360fe9636",
+    "line": 10.5,
+    "line_checked": "2026-11-30T16:06:07Z",
+    "line_seen": "2026-11-30T14:07:07Z",
+    "line_type": "Standard",
+    "line_type_note": "Standard line",
+    "match": "Team Secret vs Vivo Keyd",
+    "median": 8,
+    "model_version": "lol-1",
+    "not_modelled": [
+     "lineup changes after the forecast",
+     "draft and champions",
+     "sides",
+     "the tournament patch effect (not modelled)"
+    ],
+    "opponent": "Team Secret",
+    "p_over": 0.2927,
+    "p_push": 0.0,
+    "p_under": 0.7073,
+    "pick": "Under 10.5",
+    "pick_offered": true,
+    "pick_side": "Under",
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "player": "Chika",
+    "projection": 8.6073,
+    "range80": [
+     4,
+     14
+    ],
+    "recent_games": 10,
+    "recent_per_game": 4.6,
+    "role": "Mid",
+    "scope": "Maps 1-3",
+    "scope_games": "games 1, 2 and 3 added",
+    "sides": [
+     {
+      "offered": true,
+      "payout": "1.07",
+      "side": "Over"
+     },
+     {
+      "offered": true,
+      "payout": "0.9",
+      "side": "Under"
+     }
+    ],
+    "stake_reason": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line.",
+    "start": "2026-11-30T21:07:07Z",
+    "stat": "kills",
+    "stat_name": "Kills",
+    "team": "Vivo Keyd",
+    "team_win": null,
+    "units": 0.0
+   },
+   {
+    "best_of": 5,
+    "drivers": [
+     "player share of team output 3.23 (53 earlier games)",
+     "team pace factor 0.86",
+     "opponent factor 0.77",
+     "match-strength factor 0.96 (win chance 35%)"
+    ],
+    "event": "Worlds 2026 Play-In",
+    "factors": null,
+    "forecast_at": "2026-11-30T15:07:07Z",
+    "grade": "B",
+    "key": "def1a62816d97aae",
+    "line": 6.5,
+    "line_checked": "2026-11-30T16:06:07Z",
+    "line_seen": "2026-11-30T14:07:07Z",
+    "line_type": "Standard",
+    "line_type_note": "Standard line",
+    "match": "Team Secret vs Vivo Keyd",
+    "median": 6,
+    "model_version": "lol-1",
+    "not_modelled": [
+     "lineup changes after the forecast",
+     "draft and champions",
+     "sides",
+     "the tournament patch effect (not modelled)"
+    ],
+    "opponent": "Team Secret",
+    "p_over": 0.4096,
+    "p_push": 0.0,
+    "p_under": 0.5904,
+    "pick": "Under 6.5",
+    "pick_offered": true,
+    "pick_side": "Under",
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "player": "Kratos",
+    "projection": 6.1717,
+    "range80": [
+     2,
+     11
+    ],
+    "recent_games": 10,
+    "recent_per_game": 2.4,
+    "role": "Top",
+    "scope": "Maps 1-3",
+    "scope_games": "games 1, 2 and 3 added",
+    "sides": [
+     {
+      "offered": true,
+      "payout": "0.91",
+      "side": "Over"
+     },
+     {
+      "offered": true,
+      "payout": "1.05",
+      "side": "Under"
+     }
+    ],
+    "stake_reason": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line.",
+    "start": "2026-11-30T21:07:07Z",
+    "stat": "kills",
+    "stat_name": "Kills",
+    "team": "Vivo Keyd",
+    "team_win": null,
+    "units": 0.0
+   }
+  ],
+  "slips": {},
+  "stake_note": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line."
+ },
+ "ws_lol": [
+  {
+   "event": {
+    "best_of": 5,
+    "competition": "Worlds 2026 Play-In",
+    "id": "lol-8754a7c0d09ded04",
+    "id_kind": "canonical",
+    "label": "FURIA vs MVK Esports",
+    "lock_utc": "2026-11-30T21:07:07Z",
+    "start_utc": "2026-11-30T21:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "FURIA",
+     "MVK Esports"
+    ]
+   },
+   "history": {
+    "avg": 11.0,
+    "l10": {
+     "n": 10,
+     "over": 10,
+     "push": 0,
+     "under": 0
+    },
+    "l20": {
+     "n": 11,
+     "over": 11,
+     "push": 0,
+     "under": 0
+    },
+    "l5": {
+     "n": 5,
+     "over": 5,
+     "push": 0,
+     "under": 0
+    },
+    "recent": 10
+   },
+   "key": "lol.lol-8754a7c0d09ded04.p3dc80f505015e4bc.kills.maps13.7.5",
+   "market": {
+    "line_type": "standard",
+    "period": "maps13",
+    "period_label": "Maps 1-3",
+    "stat": "kills",
+    "stat_label": "Kills"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 7.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "b397e5d79153d278",
+    "over": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    },
+    "platform": "prizepicks",
+    "platform_label": "PrizePicks",
+    "revision": "d-ee10aeb2cd45732a",
+    "revision_kind": "derived",
+    "seen_at": "2026-11-30T16:06:07Z",
+    "under": {
+     "offered": false,
+     "payout": null,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "p3dc80f505015e4bc",
+    "key": "p3dc80f505015e4bc",
+    "name": "Guigo",
+    "opponent": "MVK Esports",
+    "role": "Top",
+    "team": "FURIA"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T15:07:07Z",
+    "grade": null,
+    "hold": null,
+    "model_version": "lol-1",
+    "p_over": 0.5202,
+    "p_push": 0.0,
+    "p_side": 0.5202,
+    "p_under": 0.4798,
+    "projection": 8.2268,
+    "range80": [
+     3,
+     14
+    ],
+    "read_rev": "r-0c0eeb1a19be8086",
+    "side": "over",
+    "stake_reason": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line.",
+    "units": 0.0,
+    "validation": {
+     "kind": "live"
+    }
+   },
+   "sport": "lol",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": 5,
+    "competition": "Worlds 2026 Play-In",
+    "id": "lol-8754a7c0d09ded04",
+    "id_kind": "canonical",
+    "label": "FURIA vs MVK Esports",
+    "lock_utc": "2026-11-30T21:07:07Z",
+    "start_utc": "2026-11-30T21:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "FURIA",
+     "MVK Esports"
+    ]
+   },
+   "history": {
+    "avg": 11.0,
+    "l10": {
+     "n": 10,
+     "over": 10,
+     "push": 0,
+     "under": 0
+    },
+    "l20": {
+     "n": 11,
+     "over": 11,
+     "push": 0,
+     "under": 0
+    },
+    "l5": {
+     "n": 5,
+     "over": 5,
+     "push": 0,
+     "under": 0
+    },
+    "recent": 10
+   },
+   "key": "lol.lol-8754a7c0d09ded04.p3dc80f505015e4bc.kills.maps13.7.5",
+   "market": {
+    "line_type": "standard",
+    "period": "maps13",
+    "period_label": "Maps 1-3",
+    "stat": "kills",
+    "stat_label": "Kills"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 7.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "f31d58e39c7c2576",
+    "over": {
+     "offered": true,
+     "payout": 1.0,
+     "price": null
+    },
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "revision": "d-5a2752b204cf873f",
+    "revision_kind": "derived",
+    "seen_at": "2026-11-30T16:06:07Z",
+    "under": {
+     "offered": true,
+     "payout": 1.0,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "p3dc80f505015e4bc",
+    "key": "p3dc80f505015e4bc",
+    "name": "Guigo",
+    "opponent": "MVK Esports",
+    "role": "Top",
+    "team": "FURIA"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T15:07:07Z",
+    "grade": null,
+    "hold": null,
+    "model_version": "lol-1",
+    "p_over": 0.5202,
+    "p_push": 0.0,
+    "p_side": 0.5202,
+    "p_under": 0.4798,
+    "projection": 8.2268,
+    "range80": [
+     3,
+     14
+    ],
+    "read_rev": "r-0c0eeb1a19be8086",
+    "side": "over",
+    "stake_reason": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line.",
+    "units": 0.0,
+    "validation": {
+     "kind": "live"
+    }
+   },
+   "sport": "lol",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": 5,
+    "competition": "Worlds 2026 Play-In",
+    "id": "lol-8754a7c0d09ded04",
+    "id_kind": "canonical",
+    "label": "FURIA vs MVK Esports",
+    "lock_utc": "2026-11-30T21:07:07Z",
+    "start_utc": "2026-11-30T21:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "FURIA",
+     "MVK Esports"
+    ]
+   },
+   "history": {
+    "avg": 3.1,
+    "l10": null,
+    "l20": null,
+    "l5": null,
+    "recent": 10
+   },
+   "key": "lol.lol-8754a7c0d09ded04.pfb4fbfc5b3e146a4.kills.maps13.10.5",
+   "market": {
+    "line_type": "standard",
+    "period": "maps13",
+    "period_label": "Maps 1-3",
+    "stat": "kills",
+    "stat_label": "Kills"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 10.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "1c311593c5380822",
+    "over": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    },
+    "platform": "prizepicks",
+    "platform_label": "PrizePicks",
+    "revision": "d-b965a26005f7299e",
+    "revision_kind": "derived",
+    "seen_at": "2026-11-30T16:06:07Z",
+    "under": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "pfb4fbfc5b3e146a4",
+    "key": "pfb4fbfc5b3e146a4",
+    "name": "Harky",
+    "opponent": "FURIA",
+    "role": "Bot/ADC",
+    "team": "MVK Esports"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T15:07:07Z",
+    "grade": "A-",
+    "hold": null,
+    "model_version": "lol-1",
+    "p_over": 0.3025,
+    "p_push": 0.0,
+    "p_side": 0.6975,
+    "p_under": 0.6975,
+    "projection": 8.7235,
+    "range80": [
+     4,
+     14
+    ],
+    "read_rev": "r-97f6d64d557f4454",
+    "side": "under",
+    "stake_reason": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line.",
+    "units": 0.0,
+    "validation": {
+     "kind": "live"
+    }
+   },
+   "sport": "lol",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": 5,
+    "competition": "Worlds 2026 Play-In",
+    "id": "lol-8754a7c0d09ded04",
+    "id_kind": "canonical",
+    "label": "FURIA vs MVK Esports",
+    "lock_utc": "2026-11-30T21:07:07Z",
+    "start_utc": "2026-11-30T21:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "FURIA",
+     "MVK Esports"
+    ]
+   },
+   "history": {
+    "avg": 3.1,
+    "l10": null,
+    "l20": null,
+    "l5": null,
+    "recent": 10
+   },
+   "key": "lol.lol-8754a7c0d09ded04.pfb4fbfc5b3e146a4.kills.maps13.10.5",
+   "market": {
+    "line_type": "standard",
+    "period": "maps13",
+    "period_label": "Maps 1-3",
+    "stat": "kills",
+    "stat_label": "Kills"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 10.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "1079c2fd0ac97ae4",
+    "over": {
+     "offered": true,
+     "payout": 1.0,
+     "price": null
+    },
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "revision": "d-5c04f8b9a498ea5c",
+    "revision_kind": "derived",
+    "seen_at": "2026-11-30T16:06:07Z",
+    "under": {
+     "offered": true,
+     "payout": 1.0,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "pfb4fbfc5b3e146a4",
+    "key": "pfb4fbfc5b3e146a4",
+    "name": "Harky",
+    "opponent": "FURIA",
+    "role": "Bot/ADC",
+    "team": "MVK Esports"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T15:07:07Z",
+    "grade": "A-",
+    "hold": null,
+    "model_version": "lol-1",
+    "p_over": 0.3025,
+    "p_push": 0.0,
+    "p_side": 0.6975,
+    "p_under": 0.6975,
+    "projection": 8.7235,
+    "range80": [
+     4,
+     14
+    ],
+    "read_rev": "r-97f6d64d557f4454",
+    "side": "under",
+    "stake_reason": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line.",
+    "units": 0.0,
+    "validation": {
+     "kind": "live"
+    }
+   },
+   "sport": "lol",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": 5,
+    "competition": "Worlds 2026 Play-In",
+    "id": "lol-8754a7c0d09ded04",
+    "id_kind": "canonical",
+    "label": "FURIA vs MVK Esports",
+    "lock_utc": "2026-11-30T21:07:07Z",
+    "start_utc": "2026-11-30T21:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "FURIA",
+     "MVK Esports"
+    ]
+   },
+   "history": {
+    "avg": 4.1,
+    "l10": null,
+    "l20": null,
+    "l5": null,
+    "recent": 10
+   },
+   "key": "lol.lol-8754a7c0d09ded04.p4d96ca82c0d3e844.kills.maps13.13.5",
+   "market": {
+    "line_type": "standard",
+    "period": "maps13",
+    "period_label": "Maps 1-3",
+    "stat": "kills",
+    "stat_label": "Kills"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 13.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "ffa68e7567fe976b",
+    "over": {
+     "offered": true,
+     "payout": 0.91,
+     "price": null
+    },
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "revision": "d-952815d61963d47d",
+    "revision_kind": "derived",
+    "seen_at": "2026-11-30T16:06:07Z",
+    "under": {
+     "offered": true,
+     "payout": 1.05,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "p4d96ca82c0d3e844",
+    "key": "p4d96ca82c0d3e844",
+    "name": "Ayu",
+    "opponent": "MVK Esports",
+    "role": "Bot/ADC",
+    "team": "FURIA"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T15:07:07Z",
+    "grade": "B-",
+    "hold": null,
+    "model_version": "lol-1",
+    "p_over": 0.448,
+    "p_push": 0.0,
+    "p_side": 0.552,
+    "p_under": 0.552,
+    "projection": 13.4604,
+    "range80": [
+     6,
+     22
+    ],
+    "read_rev": "r-4cc8c164ccc4b21a",
+    "side": "under",
+    "stake_reason": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line.",
+    "units": 0.0,
+    "validation": {
+     "kind": "live"
+    }
+   },
+   "sport": "lol",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": 5,
+    "competition": "Worlds 2026 Play-In",
+    "id": "lol-7241021f566e5143",
+    "id_kind": "canonical",
+    "label": "Team Secret vs Vivo Keyd",
+    "lock_utc": "2026-11-30T21:07:07Z",
+    "start_utc": "2026-11-30T21:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "Team Secret",
+     "Vivo Keyd"
+    ]
+   },
+   "history": {
+    "avg": 4.6,
+    "l10": null,
+    "l20": null,
+    "l5": null,
+    "recent": 10
+   },
+   "key": "lol.lol-7241021f566e5143.p05a7061b58993d9e.kills.maps13.10.5",
+   "market": {
+    "line_type": "standard",
+    "period": "maps13",
+    "period_label": "Maps 1-3",
+    "stat": "kills",
+    "stat_label": "Kills"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 10.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "f6d9321360fe9636",
+    "over": {
+     "offered": true,
+     "payout": 1.07,
+     "price": null
+    },
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "revision": "d-e373ed2f120deafb",
+    "revision_kind": "derived",
+    "seen_at": "2026-11-30T16:06:07Z",
+    "under": {
+     "offered": true,
+     "payout": 0.9,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "p05a7061b58993d9e",
+    "key": "p05a7061b58993d9e",
+    "name": "Chika",
+    "opponent": "Team Secret",
+    "role": "Mid",
+    "team": "Vivo Keyd"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T15:07:07Z",
+    "grade": "A-",
+    "hold": null,
+    "model_version": "lol-1",
+    "p_over": 0.2927,
+    "p_push": 0.0,
+    "p_side": 0.7073,
+    "p_under": 0.7073,
+    "projection": 8.6073,
+    "range80": [
+     4,
+     14
+    ],
+    "read_rev": "r-d5d4b9ee89755302",
+    "side": "under",
+    "stake_reason": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line.",
+    "units": 0.0,
+    "validation": {
+     "kind": "live"
+    }
+   },
+   "sport": "lol",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": 5,
+    "competition": "Worlds 2026 Play-In",
+    "id": "lol-7241021f566e5143",
+    "id_kind": "canonical",
+    "label": "Team Secret vs Vivo Keyd",
+    "lock_utc": "2026-11-30T21:07:07Z",
+    "start_utc": "2026-11-30T21:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "Team Secret",
+     "Vivo Keyd"
+    ]
+   },
+   "history": {
+    "avg": 2.4,
+    "l10": null,
+    "l20": null,
+    "l5": null,
+    "recent": 10
+   },
+   "key": "lol.lol-7241021f566e5143.pa9dc3c0cf4176a94.kills.maps13.6.5",
+   "market": {
+    "line_type": "standard",
+    "period": "maps13",
+    "period_label": "Maps 1-3",
+    "stat": "kills",
+    "stat_label": "Kills"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 6.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "def1a62816d97aae",
+    "over": {
+     "offered": true,
+     "payout": 0.91,
+     "price": null
+    },
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "revision": "d-9d05c6b47b25e530",
+    "revision_kind": "derived",
+    "seen_at": "2026-11-30T16:06:07Z",
+    "under": {
+     "offered": true,
+     "payout": 1.05,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "pa9dc3c0cf4176a94",
+    "key": "pa9dc3c0cf4176a94",
+    "name": "Kratos",
+    "opponent": "Team Secret",
+    "role": "Top",
+    "team": "Vivo Keyd"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T15:07:07Z",
+    "grade": "B",
+    "hold": null,
+    "model_version": "lol-1",
+    "p_over": 0.4096,
+    "p_push": 0.0,
+    "p_side": 0.5904,
+    "p_under": 0.5904,
+    "projection": 6.1717,
+    "range80": [
+     2,
+     11
+    ],
+    "read_rev": "r-a781567f720eb621",
+    "side": "under",
+    "stake_reason": "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line.",
+    "units": 0.0,
+    "validation": {
+     "kind": "live"
+    }
+   },
+   "sport": "lol",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  }
+ ],
+ "ws_nba": [
+  {
+   "event": {
+    "best_of": null,
+    "competition": "NBA",
+    "id": "nba:espn:1",
+    "id_kind": "canonical",
+    "label": "NYK at BOS",
+    "lock_utc": "2026-11-30T19:07:07Z",
+    "start_utc": "2026-11-30T19:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "NYK",
+     "BOS"
+    ]
+   },
+   "history": {
+    "avg": null,
+    "l10": {
+     "n": 10,
+     "over": 4,
+     "push": 0,
+     "under": 6
+    },
+    "l20": null,
+    "l5": {
+     "n": 5,
+     "over": 2,
+     "push": 0,
+     "under": 3
+    },
+    "recent": null
+   },
+   "key": "nba.nba:espn:1.nbaplayerespn301.points.full_game.20.5",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full game",
+    "stat": "points",
+    "stat_label": "Points"
+   },
+   "market_chance": {
+    "p_over": 0.52,
+    "p_under": 0.48,
+    "sources": 2
+   },
+   "offer": {
+    "line": 20.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "s-bcdd813b2120c9c640d2b595",
+    "over": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    },
+    "platform": "prizepicks",
+    "platform_label": "PrizePicks",
+    "revision": "d-35403a8b38045b29",
+    "revision_kind": "exact",
+    "seen_at": "2026-11-30T16:05:07Z",
+    "under": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "nba:player:espn:301",
+    "key": "nbaplayerespn301",
+    "name": "Karl Anders",
+    "opponent": "BOS",
+    "role": "C",
+    "team": "NYK",
+    "team_abbr": "NYK"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T14:07:07Z",
+    "grade": null,
+    "hold": {
+     "label": "Research estimate",
+     "reason": "A published grade is not available for this forecast yet.",
+     "short": "No grade yet"
+    },
+    "model_version": "sm-1",
+    "p_over": 0.4412,
+    "p_push": 0.0,
+    "p_side": 0.5588,
+    "p_under": 0.5588,
+    "projection": 19.6,
+    "range80": [
+     13.2,
+     26.8
+    ],
+    "read_rev": "r-73a011b977403b4c",
+    "side": "under",
+    "stake_reason": null,
+    "units": null,
+    "validation": {
+     "detail": "A published grade is not available for this forecast yet.",
+     "kind": "research",
+     "label": "Research estimate"
+    }
+   },
+   "sport": "nba",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": null,
+    "competition": "NBA",
+    "id": "nba:espn:1",
+    "id_kind": "canonical",
+    "label": "NYK at BOS",
+    "lock_utc": "2026-11-30T19:07:07Z",
+    "start_utc": "2026-11-30T19:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "NYK",
+     "BOS"
+    ]
+   },
+   "history": {
+    "avg": null,
+    "l10": {
+     "n": 10,
+     "over": 4,
+     "push": 0,
+     "under": 6
+    },
+    "l20": null,
+    "l5": {
+     "n": 5,
+     "over": 2,
+     "push": 0,
+     "under": 3
+    },
+    "recent": null
+   },
+   "key": "nba.nba:espn:1.nbaplayerespn301.points.full_game.20.5",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full game",
+    "stat": "points",
+    "stat_label": "Points"
+   },
+   "market_chance": {
+    "p_over": 0.52,
+    "p_under": 0.48,
+    "sources": 2
+   },
+   "offer": {
+    "line": 20.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "s-6f1d5b3bcc7fbb7985ed71d0",
+    "over": {
+     "offered": true,
+     "payout": 1.0,
+     "price": null
+    },
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "revision": "d-e9ef8e7b086cb3a8",
+    "revision_kind": "exact",
+    "seen_at": "2026-11-30T16:05:07Z",
+    "under": {
+     "offered": true,
+     "payout": 1.0,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "nba:player:espn:301",
+    "key": "nbaplayerespn301",
+    "name": "Karl Anders",
+    "opponent": "BOS",
+    "role": "C",
+    "team": "NYK",
+    "team_abbr": "NYK"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T14:07:07Z",
+    "grade": null,
+    "hold": {
+     "label": "Research estimate",
+     "reason": "A published grade is not available for this forecast yet.",
+     "short": "No grade yet"
+    },
+    "model_version": "sm-1",
+    "p_over": 0.4412,
+    "p_push": 0.0,
+    "p_side": 0.5588,
+    "p_under": 0.5588,
+    "projection": 19.6,
+    "range80": [
+     13.2,
+     26.8
+    ],
+    "read_rev": "r-73a011b977403b4c",
+    "side": "under",
+    "stake_reason": null,
+    "units": null,
+    "validation": {
+     "detail": "A published grade is not available for this forecast yet.",
+     "kind": "research",
+     "label": "Research estimate"
+    }
+   },
+   "sport": "nba",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": null,
+    "competition": "NBA",
+    "id": "nba:espn:1",
+    "id_kind": "canonical",
+    "label": "NYK at BOS",
+    "lock_utc": "2026-11-30T19:07:07Z",
+    "start_utc": "2026-11-30T19:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "NYK",
+     "BOS"
+    ]
+   },
+   "history": {
+    "avg": null,
+    "l10": {
+     "n": 10,
+     "over": 4,
+     "push": 0,
+     "under": 6
+    },
+    "l20": null,
+    "l5": {
+     "n": 5,
+     "over": 2,
+     "push": 0,
+     "under": 3
+    },
+    "recent": null
+   },
+   "key": "nba.nba:espn:1.nbaplayerespn301.points.full_game.20.5",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full game",
+    "stat": "points",
+    "stat_label": "Points"
+   },
+   "market_chance": {
+    "p_over": 0.52,
+    "p_under": 0.48,
+    "sources": 2
+   },
+   "offer": {
+    "line": 20.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "s-5047b85705d044c2c82b6785",
+    "over": {
+     "offered": true,
+     "payout": 1.91,
+     "price": 1.91
+    },
+    "platform": "fanduel",
+    "platform_label": "FanDuel",
+    "revision": "d-79beb647340fb35c",
+    "revision_kind": "exact",
+    "seen_at": "2026-11-30T16:05:07Z",
+    "under": {
+     "offered": true,
+     "payout": 1.91,
+     "price": 1.91
+    }
+   },
+   "player": {
+    "id": "nba:player:espn:301",
+    "key": "nbaplayerespn301",
+    "name": "Karl Anders",
+    "opponent": "BOS",
+    "role": "C",
+    "team": "NYK",
+    "team_abbr": "NYK"
+   },
+   "scout": {
+    "forecast_at": null,
+    "grade": null,
+    "hold": {
+     "label": "Research estimate",
+     "reason": "Grader has no forecast for this line.",
+     "short": "No forecast"
+    },
+    "model_version": null,
+    "p_over": null,
+    "p_push": null,
+    "p_side": null,
+    "p_under": null,
+    "projection": null,
+    "range80": null,
+    "read_rev": "r-f941396140911b25",
+    "side": null,
+    "stake_reason": null,
+    "units": null,
+    "validation": {
+     "detail": "Grader has no forecast for this line.",
+     "kind": "research",
+     "label": "Research estimate"
+    }
+   },
+   "sport": "nba",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": null,
+    "competition": "NBA",
+    "id": "nba:espn:1",
+    "id_kind": "canonical",
+    "label": "NYK at BOS",
+    "lock_utc": "2026-11-30T19:07:07Z",
+    "start_utc": "2026-11-30T19:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "NYK",
+     "BOS"
+    ]
+   },
+   "history": {
+    "avg": null,
+    "l10": {
+     "n": 10,
+     "over": 6,
+     "push": 0,
+     "under": 4
+    },
+    "l20": null,
+    "l5": {
+     "n": 5,
+     "over": 3,
+     "push": 0,
+     "under": 2
+    },
+    "recent": null
+   },
+   "key": "nba.nba:espn:1.nbaplayerespn302.points.full_game.24.5",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full game",
+    "stat": "points",
+    "stat_label": "Points"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 24.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "s-cf6c98b0a00bf6d5c80b4ca6",
+    "over": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    },
+    "platform": "prizepicks",
+    "platform_label": "PrizePicks",
+    "revision": "d-37317a6ac5d66b62",
+    "revision_kind": "exact",
+    "seen_at": "2026-11-30T16:05:07Z",
+    "under": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "nba:player:espn:302",
+    "key": "nbaplayerespn302",
+    "name": "Jay Brown",
+    "opponent": "NYK",
+    "role": "F",
+    "team": "BOS",
+    "team_abbr": "BOS"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T14:07:07Z",
+    "grade": null,
+    "hold": {
+     "label": "Research estimate",
+     "reason": "A published grade is not available for this forecast yet.",
+     "short": "No grade yet"
+    },
+    "model_version": "sm-1",
+    "p_over": 0.541,
+    "p_push": 0.0,
+    "p_side": 0.541,
+    "p_under": 0.459,
+    "projection": 25.4,
+    "range80": null,
+    "read_rev": "r-9c3a7bec65551d21",
+    "side": "over",
+    "stake_reason": null,
+    "units": null,
+    "validation": {
+     "detail": "A published grade is not available for this forecast yet.",
+     "kind": "research",
+     "label": "Research estimate"
+    }
+   },
+   "sport": "nba",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": null,
+    "competition": "NBA",
+    "id": "nba:espn:1",
+    "id_kind": "canonical",
+    "label": "NYK at BOS",
+    "lock_utc": "2026-11-30T19:07:07Z",
+    "start_utc": "2026-11-30T19:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "NYK",
+     "BOS"
+    ]
+   },
+   "history": {
+    "avg": null,
+    "l10": {
+     "n": 10,
+     "over": 5,
+     "push": 1,
+     "under": 4
+    },
+    "l20": null,
+    "l5": {
+     "n": 5,
+     "over": 3,
+     "push": 0,
+     "under": 2
+    },
+    "recent": null
+   },
+   "key": "nba.nba:espn:1.nbaplayerespn302.points.full_game.25.5",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full game",
+    "stat": "points",
+    "stat_label": "Points"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 25.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "s-210aeff1cdabc9ddc5e3e659",
+    "over": {
+     "offered": true,
+     "payout": 1.0,
+     "price": null
+    },
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "revision": "d-8b84ddd4459ed3e3",
+    "revision_kind": "exact",
+    "seen_at": "2026-11-30T16:05:07Z",
+    "under": {
+     "offered": true,
+     "payout": 1.0,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "nba:player:espn:302",
+    "key": "nbaplayerespn302",
+    "name": "Jay Brown",
+    "opponent": "NYK",
+    "role": "F",
+    "team": "BOS",
+    "team_abbr": "BOS"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T14:07:07Z",
+    "grade": null,
+    "hold": {
+     "label": "Research estimate",
+     "reason": "The forecast does not give a clear direction at this line.",
+     "short": "No clear side"
+    },
+    "model_version": "sm-1",
+    "p_over": 0.502,
+    "p_push": 0.0,
+    "p_side": null,
+    "p_under": 0.498,
+    "projection": 25.4,
+    "range80": null,
+    "read_rev": "r-1b0dd877488d44c8",
+    "side": null,
+    "stake_reason": null,
+    "units": null,
+    "validation": {
+     "detail": "The forecast does not give a clear direction at this line.",
+     "kind": "research",
+     "label": "Research estimate"
+    }
+   },
+   "sport": "nba",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": null,
+    "competition": "NBA",
+    "id": "nba:espn:2",
+    "id_kind": "canonical",
+    "label": "CHI at MIA",
+    "lock_utc": "2026-11-30T21:07:07Z",
+    "start_utc": "2026-11-30T21:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "CHI",
+     "MIA"
+    ]
+   },
+   "history": {
+    "avg": null,
+    "l10": null,
+    "l20": null,
+    "l5": null,
+    "recent": null
+   },
+   "key": "nba.nba:espn:2.nbaplayerespn303.rebounds.full_game.8.5",
+   "market": {
+    "line_type": "over only",
+    "period": "full_game",
+    "period_label": "Full game",
+    "stat": "rebounds",
+    "stat_label": "Rebounds"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 8.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "s-9af70219d37e0c35a0e1e463",
+    "over": {
+     "offered": true,
+     "payout": 1.03,
+     "price": null
+    },
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "revision": "d-9a92bd756bece137",
+    "revision_kind": "exact",
+    "seen_at": "2026-11-30T16:05:07Z",
+    "under": {
+     "offered": false,
+     "payout": null,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "nba:player:espn:303",
+    "key": "nbaplayerespn303",
+    "name": "Alex Hold",
+    "opponent": "CHI",
+    "role": "G",
+    "team": "MIA",
+    "team_abbr": "MIA"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T14:07:07Z",
+    "grade": null,
+    "hold": {
+     "label": "Research estimate",
+     "reason": "Held: projection is under 25% of the line",
+     "short": "Projection far below line"
+    },
+    "model_version": "sm-1",
+    "p_over": 0.61,
+    "p_push": 0.0,
+    "p_side": null,
+    "p_under": 0.39,
+    "projection": 1.2,
+    "range80": null,
+    "read_rev": "r-c7b2805ced0b0200",
+    "side": null,
+    "stake_reason": null,
+    "units": null,
+    "validation": {
+     "detail": "Held: projection is under 25% of the line",
+     "kind": "research",
+     "label": "Research estimate"
+    }
+   },
+   "sport": "nba",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": null,
+    "competition": "NBA",
+    "id": "nba:espn:2",
+    "id_kind": "canonical",
+    "label": "CHI at MIA",
+    "lock_utc": "2026-11-30T21:07:07Z",
+    "start_utc": "2026-11-30T21:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "CHI",
+     "MIA"
+    ]
+   },
+   "history": {
+    "avg": null,
+    "l10": {
+     "n": 10,
+     "over": 7,
+     "push": 0,
+     "under": 3
+    },
+    "l20": null,
+    "l5": {
+     "n": 5,
+     "over": 4,
+     "push": 0,
+     "under": 1
+    },
+    "recent": null
+   },
+   "key": "nba.nba:espn:2.nbaplayerespn304.assists.full_game.6.5",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full game",
+    "stat": "assists",
+    "stat_label": "Assists"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 6.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "s-e5b9ec1422606e2f040f133a",
+    "over": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    },
+    "platform": "prizepicks",
+    "platform_label": "PrizePicks",
+    "revision": "d-05afb521b3c09686",
+    "revision_kind": "exact",
+    "seen_at": "2026-11-30T16:05:07Z",
+    "under": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "nba:player:espn:304",
+    "key": "nbaplayerespn304",
+    "name": "Reed Lean",
+    "opponent": "MIA",
+    "role": "G",
+    "team": "CHI",
+    "team_abbr": "CHI"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T14:07:07Z",
+    "grade": "B",
+    "hold": null,
+    "model_version": "sm-1",
+    "p_over": 0.58,
+    "p_push": 0.0,
+    "p_side": 0.58,
+    "p_under": 0.42,
+    "projection": 7.2,
+    "range80": null,
+    "read_rev": "r-26f9e59f57c1c64c",
+    "side": "over",
+    "stake_reason": "Stakes remain 0.",
+    "units": 0,
+    "validation": {
+     "detail": "Grader grade. Stakes remain 0.",
+     "kind": "research",
+     "label": "Grader grade"
+    }
+   },
+   "sport": "nba",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": null,
+    "competition": "NBA",
+    "id": "nba:espn:2",
+    "id_kind": "canonical",
+    "label": "CHI at MIA",
+    "lock_utc": "2026-11-30T21:07:07Z",
+    "start_utc": "2026-11-30T21:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "CHI",
+     "MIA"
+    ]
+   },
+   "history": {
+    "avg": null,
+    "l10": {
+     "n": 10,
+     "over": 7,
+     "push": 0,
+     "under": 3
+    },
+    "l20": null,
+    "l5": {
+     "n": 5,
+     "over": 4,
+     "push": 0,
+     "under": 1
+    },
+    "recent": null
+   },
+   "key": "nba.nba:espn:2.nbaplayerespn304.assists.full_game.6.5",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full game",
+    "stat": "assists",
+    "stat_label": "Assists"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 6.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "s-feade0e5e15f4bfe6f9443c4",
+    "over": {
+     "offered": true,
+     "payout": 1.0,
+     "price": null
+    },
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "revision": "d-ed11af2b109fd989",
+    "revision_kind": "exact",
+    "seen_at": "2026-11-30T16:05:07Z",
+    "under": {
+     "offered": true,
+     "payout": 1.0,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "nba:player:espn:304",
+    "key": "nbaplayerespn304",
+    "name": "Reed Lean",
+    "opponent": "MIA",
+    "role": "G",
+    "team": "CHI",
+    "team_abbr": "CHI"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T14:07:07Z",
+    "grade": "B",
+    "hold": null,
+    "model_version": "sm-1",
+    "p_over": 0.58,
+    "p_push": 0.0,
+    "p_side": 0.58,
+    "p_under": 0.42,
+    "projection": 7.2,
+    "range80": null,
+    "read_rev": "r-26f9e59f57c1c64c",
+    "side": "over",
+    "stake_reason": "Stakes remain 0.",
+    "units": 0,
+    "validation": {
+     "detail": "Grader grade. Stakes remain 0.",
+     "kind": "research",
+     "label": "Grader grade"
+    }
+   },
+   "sport": "nba",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  }
+ ],
+ "ws_nfl": [
+  {
+   "event": {
+    "best_of": null,
+    "competition": "NFL",
+    "id": "nfl:espn:1",
+    "id_kind": "canonical",
+    "label": "BUF at KC",
+    "lock_utc": "2026-12-01T18:07:07Z",
+    "start_utc": "2026-12-01T18:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "BUF",
+     "KC"
+    ]
+   },
+   "history": {
+    "avg": null,
+    "l10": {
+     "n": 8,
+     "over": 5,
+     "push": 0,
+     "under": 3
+    },
+    "l20": null,
+    "l5": {
+     "n": 5,
+     "over": 3,
+     "push": 0,
+     "under": 2
+    },
+    "recent": null
+   },
+   "key": "nfl.nfl:espn:1.nflplayerespn401.pass_yds.full_game.264.5",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full game",
+    "stat": "pass_yds",
+    "stat_label": "Passing yards"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 264.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "s-ad01f7ee0ebc7dfe9cd30745",
+    "over": {
+     "offered": true,
+     "payout": 1.0,
+     "price": null
+    },
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "revision": "d-e2b954a511c9dc79",
+    "revision_kind": "exact",
+    "seen_at": "2026-11-30T16:05:07Z",
+    "under": {
+     "offered": true,
+     "payout": 1.0,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "nfl:player:espn:401",
+    "key": "nflplayerespn401",
+    "name": "Sam Field",
+    "opponent": "BUF",
+    "role": "QB",
+    "team": "KC",
+    "team_abbr": "KC"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T14:07:07Z",
+    "grade": null,
+    "hold": {
+     "label": "Research estimate",
+     "reason": "NFL grades are switched off.",
+     "short": "Letters switched off"
+    },
+    "model_version": "sm-1",
+    "p_over": 0.5614,
+    "p_push": 0.0,
+    "p_side": null,
+    "p_under": 0.4386,
+    "projection": 274.9,
+    "range80": null,
+    "read_rev": "r-226efabf7647d4bd",
+    "side": null,
+    "stake_reason": null,
+    "units": null,
+    "validation": {
+     "detail": "NFL grades are switched off.",
+     "kind": "research",
+     "label": "Research estimate"
+    }
+   },
+   "sport": "nfl",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": null,
+    "competition": "NFL",
+    "id": "nfl:espn:1",
+    "id_kind": "canonical",
+    "label": "BUF at KC",
+    "lock_utc": "2026-12-01T18:07:07Z",
+    "start_utc": "2026-12-01T18:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "BUF",
+     "KC"
+    ]
+   },
+   "history": {
+    "avg": null,
+    "l10": {
+     "n": 8,
+     "over": 5,
+     "push": 0,
+     "under": 3
+    },
+    "l20": null,
+    "l5": {
+     "n": 5,
+     "over": 3,
+     "push": 0,
+     "under": 2
+    },
+    "recent": null
+   },
+   "key": "nfl.nfl:espn:1.nflplayerespn401.pass_yds.full_game.264.5",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full game",
+    "stat": "pass_yds",
+    "stat_label": "Passing yards"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 264.5,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "s-65f6a349ea1903552e915ff3",
+    "over": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    },
+    "platform": "prizepicks",
+    "platform_label": "PrizePicks",
+    "revision": "d-6fcad3851fc782f1",
+    "revision_kind": "exact",
+    "seen_at": "2026-11-30T16:05:07Z",
+    "under": {
+     "offered": true,
+     "payout": null,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "nfl:player:espn:401",
+    "key": "nflplayerespn401",
+    "name": "Sam Field",
+    "opponent": "BUF",
+    "role": "QB",
+    "team": "KC",
+    "team_abbr": "KC"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T14:07:07Z",
+    "grade": null,
+    "hold": {
+     "label": "Research estimate",
+     "reason": "NFL grades are switched off.",
+     "short": "Letters switched off"
+    },
+    "model_version": "sm-1",
+    "p_over": 0.5614,
+    "p_push": 0.0,
+    "p_side": null,
+    "p_under": 0.4386,
+    "projection": 274.9,
+    "range80": null,
+    "read_rev": "r-226efabf7647d4bd",
+    "side": null,
+    "stake_reason": null,
+    "units": null,
+    "validation": {
+     "detail": "NFL grades are switched off.",
+     "kind": "research",
+     "label": "Research estimate"
+    }
+   },
+   "sport": "nfl",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  },
+  {
+   "event": {
+    "best_of": null,
+    "competition": "NFL",
+    "id": "nfl:espn:1",
+    "id_kind": "canonical",
+    "label": "BUF at KC",
+    "lock_utc": "2026-12-01T18:07:07Z",
+    "start_utc": "2026-12-01T18:07:07Z",
+    "status": "scheduled",
+    "teams": [
+     "BUF",
+     "KC"
+    ]
+   },
+   "history": {
+    "avg": null,
+    "l10": null,
+    "l20": null,
+    "l5": null,
+    "recent": null
+   },
+   "key": "nfl.nfl:espn:1.nflplayerespn402.receptions.full_game.5.0",
+   "market": {
+    "line_type": "standard",
+    "period": "full_game",
+    "period_label": "Full game",
+    "stat": "receptions",
+    "stat_label": "Receptions"
+   },
+   "market_chance": null,
+   "offer": {
+    "line": 5.0,
+    "moved_at": null,
+    "moved_from": null,
+    "offer_id": "s-bde360dbbd4830202d53d03e",
+    "over": {
+     "offered": true,
+     "payout": 1.0,
+     "price": null
+    },
+    "platform": "underdog",
+    "platform_label": "Underdog",
+    "revision": "d-91b48333ac5c9cf1",
+    "revision_kind": "exact",
+    "seen_at": "2026-11-30T16:05:07Z",
+    "under": {
+     "offered": true,
+     "payout": 1.0,
+     "price": null
+    }
+   },
+   "player": {
+    "id": "nfl:player:espn:402",
+    "key": "nflplayerespn402",
+    "name": "Dee Route",
+    "opponent": "KC",
+    "role": "WR",
+    "team": "BUF",
+    "team_abbr": "BUF"
+   },
+   "scout": {
+    "forecast_at": "2026-11-30T14:07:07Z",
+    "grade": null,
+    "hold": {
+     "label": "Research estimate",
+     "reason": "NFL grades are switched off.",
+     "short": "Letters switched off"
+    },
+    "model_version": "sm-1",
+    "p_over": 0.4781,
+    "p_push": 0.1297,
+    "p_side": null,
+    "p_under": 0.3922,
+    "projection": 5.4,
+    "range80": null,
+    "read_rev": "r-f661d1ed9fbf59ff",
+    "side": null,
+    "stake_reason": null,
+    "units": null,
+    "validation": {
+     "detail": "NFL grades are switched off.",
+     "kind": "research",
+     "label": "Research estimate"
+    }
+   },
+   "sport": "nfl",
+   "state": {
+    "kind": "ok",
+    "reason": null
+   }
+  }
+ ]
+}

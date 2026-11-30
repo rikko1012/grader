@@ -38,7 +38,8 @@ def test_one_sided_record_is_labelled_and_never_graded():
     assert rec["market"]["line_type"] == "under only" and rec["scout"]["hold"]["label"] == "Under only"
 
 
-def test_suspended_side_on_a_two_sided_line_keeps_its_grade():
+def test_suspended_side_on_a_two_sided_line_keeps_its_grade(monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     rec, _ = ws.record_of("nba", DOC, M, _q(v="balanced", g=1, lr=None, m=None), {})
     assert rec["scout"]["grade"] == "B" and rec["scout"]["side"] == "over" and rec["scout"]["units"] == 0
     assert ws.one_sided_label({"v": "balanced", "o": [1, 0]}) is None

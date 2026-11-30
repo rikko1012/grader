@@ -46,7 +46,11 @@ def test_ladder_chips_show_the_model_grade_and_0u():
     # superseded 2026-10-15 (owner): a 0-unit chip used to read Lean; it now shows the grade its chance earns plus "0U"
     assert 'sideWord({side: x.side, grade: mGrade(x)})' in HTML
     assert '" · " + esc(mGrade(x)) + (+x.units > 0 ? "" : " · 0U")' in HTML
-    assert "const isBet = r => (r.units || 0) > 0 && !sideGone(r);" in HTML        # eligibility stays on units / availability
+    # eligibility stays on the MODEL's units / availability (ua-1, owner 2026-11-30: the shown stake is floored at 0.5U for every pick
+    # with a side; units_model keeps the model's own stake, and without it - SCOUT_UNITS_ALL=0 - mU is units, exactly as before)
+    assert "const isBet = r => (mU(r) || 0) > 0 && !sideGone(r);" in HTML
+    assert 'const mU = v => !v ? 0 : UA(v) ? v.units_model : v.units;' in HTML
+    assert 'const UA = v => !!v && typeof v === "object" && "units_model" in v;' in HTML
 
 
 def test_share_link_keeps_maps_platform_and_match():

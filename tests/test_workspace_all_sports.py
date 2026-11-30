@@ -195,7 +195,8 @@ def test_nba_records_are_the_boards_own_rows(env):
     assert a["market_chance"] == {"p_over": 0.52, "p_under": 0.48, "sources": 2}
 
 
-def test_held_grades_never_become_letters_or_stakes(env):
+def test_held_grades_never_become_letters_or_stakes(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     for lg in ("nba", "nfl"):
         st, doc = get(env, f"board?sport={lg}")
         for r in doc["records"]:
@@ -319,7 +320,8 @@ def test_token_stays_on_the_server(env):
 
 
 # ---- LoL board
-def test_lol_records_come_from_the_member_view(env):
+def test_lol_records_come_from_the_member_view(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     r = recs(env, "lol")
     a = r[("Harky", "underdog")]
     assert a["sport"] == "lol" and a["event"]["id"].startswith("lol-") and a["market"]["period"] == "maps13" and a["market"]["stat_label"] == "Kills"
@@ -559,7 +561,8 @@ def past(env):
     con.close()
 
 
-def test_a_receipt_freezes_what_the_member_saw_with_no_letter_and_no_stake(env):
+def test_a_receipt_freezes_what_the_member_saw_with_no_letter_and_no_stake(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     tracked_nba(env)
     m = mine(env)
     r = next(x for x in m["receipts"] if x["player"] == "Karl Anders")
@@ -650,7 +653,8 @@ def lol_legs(env):
     return r, [leg(r[("Harky", "underdog")]), leg(r[("Kratos", "underdog")])]
 
 
-def test_a_clean_lol_entry_passes_and_tracks_at_0u(env):
+def test_a_clean_lol_entry_passes_and_tracks_at_0u(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     r, legs = lol_legs(env)
     st, doc = check(env, legs)
     assert st == 200 and doc["entries"]["underdog"]["ok"] and doc["entries"]["underdog"]["sports"] == ["lol"]
@@ -764,7 +768,8 @@ def test_a_lol_correction_adds_a_revision_and_a_missing_file_keeps_the_result(en
 
 
 # ---- results
-def test_lol_results_are_its_learning_file_with_pushes_apart(env):
+def test_lol_results_are_its_learning_file_with_pushes_apart(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     st, doc = get(env, "results?sport=lol")
     assert st == 200 and doc["sport"] == "lol" and "0 units" in doc["population"]
     t = doc["totals"]
@@ -940,7 +945,8 @@ def test_the_store_takes_only_the_four_sports(tmp_path):
         con.close()
         s.close()
 
-def test_released_letter_is_identical_in_board_research_and_receipt(env):
+def test_released_letter_is_identical_in_board_research_and_receipt(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     r = recs(env, 'nba')[('Reed Lean', 'prizepicks')]
     assert r['scout']['grade'] == 'B'
     code, research = get(env, f"line?sport=nba&book=prizepicks&id={r['offer']['offer_id']}")

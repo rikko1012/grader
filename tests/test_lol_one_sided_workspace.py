@@ -57,7 +57,8 @@ def test_suspended_side_on_a_two_listed_underdog_line_keeps_the_grade(env):
     assert r["scout"]["hold"] is None and r["scout"]["grade"] == "A-"
 
 
-def test_prizepicks_lines_keep_todays_behaviour(env):
+def test_prizepicks_lines_keep_todays_behaviour(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     fx = env
     r = recs(fx, "lol")
     g = r[("Guigo", "prizepicks")]                                 # fixture row 0: allowed_wager_types over only - unchanged

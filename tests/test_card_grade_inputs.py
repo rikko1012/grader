@@ -176,7 +176,8 @@ def lol_bands():
     return next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "BANDS")
 
 
-def test_lol_every_fitted_term_is_on_the_card(env):
+def test_lol_every_fitted_term_is_on_the_card(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     fit = lol_fit()
     terms = list(fit["stats"]["kills"]["beta"])                                 # lol-1f's fitted terms for kills (lol/factor_fit.json)
     assert fit["stats"]["deaths"] is None                                       # deaths: the A7 test did not pass - weight 0
@@ -260,7 +261,8 @@ def sports_player(lg, fid, line, registered):
     return p
 
 
-def test_nba_every_sm1_input_is_on_the_card(env):
+def test_nba_every_sm1_input_is_on_the_card(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     sp = env.sports
     reg = [{"id": "nba.usage_l10", "label": "Usage rate (recent weighted)", "value": 0.241, "definition": "x"}]
     sp.players["nba:player:espn:304"] = sports_player("nba", "fc-aaaaaaaa00000007", 6.5, reg)
@@ -285,7 +287,8 @@ def test_nba_every_sm1_input_is_on_the_card(env):
     assert "hold" not in g
 
 
-def test_nfl_every_sm1_input_is_on_the_card_and_a_hold_says_why(env):
+def test_nfl_every_sm1_input_is_on_the_card_and_a_hold_says_why(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     sp = env.sports
     doc_, _view = sp.boards["nfl"]
     mk = doc_["markets"][0]
