@@ -22,6 +22,7 @@ from tests.book_rules_fixture import like_the_app
 from tests.test_phase4_markets import iso, snap
 from tests.test_price_slips import market, NOW
 from tests.test_ev_two_books import board  # noqa: F401  (pytest fixture)
+from tests.test_workspace_api import env  # noqa: F401  (pytest fixture: the real HTTP server on fixture data)
 
 
 def _sheet(monkeypatch, groups, sport="nba", start=None, variants=None, now=None):
@@ -372,3 +373,59 @@ def test_700_market_tools_reads_parse_once_per_build(monkeypatch):
     new = body + b" "                                                          # the next build is never served an old cut
     wm.member_bytes(new, {"nba": True, "cs2": True})
     assert len(calls) == 3
+
+
+def test_700_members_read_market_tools_over_http_with_one_cut(env, monkeypatch):
+    """700 signed-in members open #/arb at once (real HTTP server, gzip like a browser) on one shared build of about the live size
+    (fixture rows): every answer is 200, the member cut is made once for their sport set, the body goes out gzipped, and the
+    ETag lets a re-read come back 304."""
+    import http.client
+    from concurrent.futures import ThreadPoolExecutor
+    from http.server import ThreadingHTTPServer
+    import whop_auth
+    from tests.test_hub_shell_browser import market_doc
+    monkeypatch.setattr(ThreadingHTTPServer, "request_queue_size", 2048)
+    monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    monkeypatch.setattr("workspace_sports.on", lambda h, q, owner: True)      # members who see NBA / NFL too
+    doc = market_doc()
+    nba = doc["sports"]["nba"]
+    nba["comparisons"] = [dict(nba["ev"][0], book=f"b{i}", book_label=f"Book {i}", rules_confirmed=i % 4 != 0,
+                               prices={"over": {"odds": 1.91, "american": "-110"}, "under": {"odds": 1.95, "american": "-105"}})
+                          for i in range(40)]
+    nba["closest_pairs"] = [dict(nba["arbitrage"][0], reference_only=True, margin_pct=-1.0 - i / 10) for i in range(15)]
+    body = json.dumps(doc).encode()
+    assert len(body) > 30000                                               # about the live owner body (51 KB on 2026-11-30)
+    monkeypatch.setattr(wm, "shared", lambda srv: (200, body))
+    cuts = []
+    real = wm.for_member
+    monkeypatch.setattr(wm, "for_member", lambda b, a, owner=False: cuts.append(owner) or real(b, a, owner))
+    wm._CUT.clear()
+
+    def read(i, etag=None):
+        for k in range(6):
+            c = http.client.HTTPConnection("127.0.0.1", env.port, timeout=120)
+            try:
+                h = {"Cookie": f"{whop_auth.COOKIE}=good-m{i}", "Accept-Encoding": "gzip"}
+                if etag:
+                    h["If-None-Match"] = etag
+                c.request("GET", "/api/upgrade/market-tools", headers=h)
+                r = c.getresponse()
+                data = r.read()
+                return r.status, len(data), r.getheader("Content-Encoding"), r.getheader("ETag")
+            except ConnectionRefusedError:
+                time.sleep(0.2 * (k + 1))
+            finally:
+                c.close()
+        return 0, 0, None, None
+    t0 = time.time()
+    with ThreadPoolExecutor(max_workers=700) as ex:
+        got = list(ex.map(read, range(700)))
+    took = time.time() - t0
+    codes = [g[0] for g in got]
+    assert codes.count(200) == 700, {c: codes.count(c) for c in set(codes)}
+    assert len(cuts) <= 2, len(cuts)                                       # one cut per (sport set, owner): not one per member
+    assert all(g[2] == "gzip" for g in got) and max(g[1] for g in got) < 16000, max(g[1] for g in got)
+    st, n, _, _ = read(1, etag=got[0][3])
+    assert st == 304 and n == 0
+    assert took < 120, took
+    print(f"700 market-tools reads: {took:.1f} s, cuts {len(cuts)}, gzip body {max(g[1] for g in got)} B of {len(body)} B shared")
