@@ -570,7 +570,11 @@ export function paint(el, ctx) {
     if (!document.getElementById('hub-ev-style')) document.head.insertAdjacentHTML('beforeend', `<style id="hub-ev-style">${CSS}</style>`);
     box.addEventListener('click', onClick); box.addEventListener('change', onChange); box.addEventListener('input', onInput);
     box.addEventListener('toggle', e => { if (e.target.classList?.contains('ev-drawer')) S.drawer = e.target.open; }, true);
-    load();
+    /* owner point 6 (2026-11-30): Refresh from the new-version notice (web/scout-build.js) brings back the filters in use, saved
+       or not; the saved view (KEY) is never written here */
+    const sb = window.scoutBuild, d = sb && sb.takeDraft('ev.view');
+    if (d && d.p && typeof d.p === 'object' && d.f && typeof d.f === 'object') { Object.assign(S.p, d.p); Object.assign(S.f, d.f); } else load();
+    if (sb && !S.draftHook) { S.draftHook = true; sb.onBeforeRefresh(save => save('ev.view', {p: S.p, f: S.f})); }
   }
   if (!S.doc && !S.loading) fetchDoc(); else render();
   if (C.autoOn && (!A.doc || nowMs() - Date.parse(A.doc.as_of) > AUTO_MS)) fetchAuto();

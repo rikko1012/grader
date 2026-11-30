@@ -82,6 +82,12 @@ export function mount(C) {
   const MT_KEEP={book:v=>/^[\w:.-]{1,40}$/.test(v),side:v=>['all','over','under'].includes(v),minEv:v=>['0','0.01','0.02','0.05'].includes(v),fresh:v=>v==='all'||/^\d{1,6}$/.test(v),sort:v=>['ev','chance','fresh'].includes(v)};
   try{const v=JSON.parse(localStorage.getItem('scout-price-filters')||'null');if(v&&typeof v==='object')for(const [k,ok] of Object.entries(MT_KEEP))if(typeof v[k]==='string'&&ok(v[k]))H.mt[k]=v[k];}catch(e){/* storage blocked */}
   Object.assign(H.mt,{alt:false,stakeError:''});   /* 2026-11-30: standard lines by default (C14); the stake box's own refusal text (C15) */
+  /* owner point 6 (2026-11-30): Refresh from the new-version notice (web/scout-build.js) keeps the Price check's search, sport, line
+     type, tab and total stake for the reload; only a stake the box accepts comes back */
+  if(window.scoutBuild){const SB=window.scoutBuild;
+    try{const d=SB.takeDraft('hub.mt');if(d&&typeof d==='object'){if(typeof d.q==='string')H.mt.q=d.q.slice(0,200);if(typeof d.league==='string'&&/^[\w-]{1,20}$/.test(d.league))H.mt.league=d.league;
+      if(typeof d.alt==='boolean')H.mt.alt=d.alt;if(d.tab===null||(typeof d.tab==='string'&&d.tab.length<40))H.mt.tab=d.tab;const v=Number(d.stake);if(Number.isFinite(v)&&v>=1&&v<=100000)H.mt.stake=v;}}catch(e){/* the defaults stand */}
+    SB.onBeforeRefresh(save=>save('hub.mt',{q:H.mt.q,league:H.mt.league,alt:!!H.mt.alt,tab:H.mt.tab,stake:H.mt.stake}));}
   const mtRemember=()=>{try{localStorage.setItem('scout-price-filters',JSON.stringify(Object.fromEntries(Object.keys(MT_KEEP).map(k=>[k,String(H.mt[k])]))));}catch(e){/* storage blocked */}};
   /* QOL 2026-11-07: search ignores case and accents (Jokić = jokic) and matches every word typed, in any order */
   /* one fold for the board search and the Price check search (merge 1107): case, accents and extra spaces folded */
