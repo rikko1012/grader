@@ -2272,7 +2272,10 @@ def admin_cached(ttl=ADMIN_TTL):
                                          "the pick log settled this player's line on it void or it was re-listed (rescheduled); the "
                                          "pick-log basis counts only events with a scored result (settled / push), one per match. "
                                          "lc-4: the card's Avg closing line tile applies the same rule with the same function "
-                                         "(workspace_linehist.eligible_l10), so both show one mean over the same last N eligible games."),
+                                         "(workspace_linehist.eligible_l10), so both show one mean over the same last N eligible games. "
+                                         "lc-6: a game also counts only when its closing is of the offer's own side category "
+                                         "(workspace_linehist.sided: the tile, the usual line and L10 vs closing share that lookup); "
+                                         "moved_lines splits the verified headline from records written before the side rule."),
                          "baselines": {"held": held, "loaded_on_start": bstats.get("loaded", 0), "max_age_s": BASELINE_MAX_S,
                                        "invalidated_since_start": {r: bstats.get(r, 0) for r in BASE_REASONS},
                                        "records": "table line_usual_baseline (append-only)"}}
