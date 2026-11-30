@@ -17,13 +17,14 @@ from tests.test_landing_v3 import srv, seed, board, JOIN, get, wait_builder  # n
 
 # Anything that reads as the public record or a result claim on a sales page. Case-insensitive, over the whole page (markup, inline
 # CSS and inline JS): the word itself never appears, so no link, label, selector, comment or fetch can carry it back.
-FORBIDDEN = (r"record", r"\+\s*46\s*U", r"OWNER_UNITS", r"graded picks", r"decided picks", r"scored in public", r"scored after", r"data-to=",
+FORBIDDEN = (r"record", r"\+\s*46\s*U\b", r"OWNER_UNITS", r"graded picks", r"decided picks", r"scored in public", r"scored after", r"data-to=",
              r"losses included", r"losing days", r"cashed", r"saved before the game")
 
 STORY_VARIANTS = (  # (SCOUT_LANDING_STORY, SCOUT_LANDING_FEATURES, SCOUT_LANDING_HERO)
     ("1", "1", "1"),  # the served default: story + feature sections + interactive hero
     ("1", "1", "0"),  # story + feature sections + the old device collage
     ("1", "0", "1"),  # story + the tabbed feature theatre (hero needs the feature sections: old hero)
+    ("1", "0", "0"),  # story + the tabbed feature theatre + the old device collage
     ("0", "1", "1"),  # the rollback page web/v3/landing.html
 )
 

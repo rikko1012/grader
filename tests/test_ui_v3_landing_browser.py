@@ -81,10 +81,6 @@ def snap(page, name, full=False):
         page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=full)
 
 
-# real-shaped /api/record answers (the fixture store has no settled forecasts): wins + losses per sport, as public_record.read gives them
-RECORD = {"cs2": (1342, 1226), "lol": (561, 507), "nba": (3301, 2967), "nfl": (842, 776)}
-
-
 # ---------------------------------------------------------------------------------------------------------- the v3 landing page
 @pytest.fixture
 def lbase(base, monkeypatch):
