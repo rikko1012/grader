@@ -13,6 +13,79 @@ def attach_series_pick(match, orient_names):
         match["pick_without_book"] = winner.cs2_pick(match, oriented, include_book=False)
 
 
+# Soccer / tennis winner markets (sports/expansion_odds rows). Every price is placed by the provider's own explicit fields, never by
+# the order of the outcomes array: Kambi (BetRivers) outcome type OT_ONE = home (teams[0]), OT_CROSS = draw, OT_TWO = away
+# (teams[1]) plus the outcome's participant; ESPN (DraftKings) selection_id home / draw / away. A name (participant, else label)
+# that equals one of the listed teams places the outcome by identity; when identity and type disagree, or an outcome cannot be
+# placed, the market is left out (no side is ever made up). Only full-match markets: soccer 'Match' over regulation time
+# (Kambi FULL_TIME, ESPN regulation), tennis 'Match' at match scope.
+KAMBI_TYPE = {'OT_ONE': 0, 'OT_CROSS': 'draw', 'OT_TWO': 1}
+ESPN_SIDE = {'home': 0, 'draw': 'draw', 'away': 1}
+FULL_MATCH = {'soccer': ('FULL_TIME', 'regulation'), 'tennis': (None, 'FULL_TIME')}
+GENERIC_COMPETITION = {'soccer', 'tennis', 'football'}
+
+
+def _placed(market, league):
+    """{0: outcome, 1: outcome[, 'draw': outcome]} from explicit provider fields, or None."""
+    teams = market.get('teams') or []
+    if (len(teams) != 2 or not all(isinstance(t, str) and t.strip() for t in teams) or teams[0] == teams[1]):
+        return None
+    want = {0, 1, 'draw'} if league == 'soccer' else {0, 1}
+    out = {}
+    for o in market.get('outcomes') or []:
+        name = o.get('participant') or o.get('label')
+        by_name = teams.index(name) if name in teams else None
+        by_field = KAMBI_TYPE.get(o.get('type')) if market.get('source') != 'espn' else ESPN_SIDE.get(o.get('selection_id'))
+        if by_name is None and by_field is None and not o.get('participant') and str(o.get('label')).strip().lower() == 'draw':
+            by_field = 'draw'
+        side = by_name if by_name is not None else by_field
+        if side is None or (by_name is not None and by_field is not None and by_name != by_field) or side in out:
+            return None
+        out[side] = o
+    return out if set(out) == want else None
+
+
+def expansion_games(doc, league, now, book_label):
+    """One game per fixture (exact home name, away name and start - never a fuzzy match), one quote row per book. Soccer
+    columns are [home, Draw, away]; tennis columns [teams[0], teams[1]]."""
+    import workspace_expansion
+    order = (0, 'draw', 1) if league == 'soccer' else (0, 1)
+    games = {}
+    for market in doc.get('game_odds', []):
+        outcomes = market.get('outcomes') or []
+        if (not workspace_expansion._eligible(market, league, now) or not market.get('main')
+                or market.get('market_type') != 'Match' or market.get('scope') not in FULL_MATCH[league]
+                or len(outcomes) != (3 if league == 'soccer' else 2)
+                or any(o.get('line') is not None for o in outcomes)):
+            continue
+        placed = _placed(market, league)
+        if not placed or not all(type(placed[k].get('american')) is int for k in order):
+            continue
+        home, away = market['teams']
+        key = (home, away, market['start'])
+        game = games.get(key)
+        if game is None:
+            game = games[key] = {'id': 'fixture:' + json.dumps([home, away, market['start']], ensure_ascii=False),
+                                 'label': home + ' vs ' + away,
+                                 'teams': [home, 'Draw', away] if league == 'soccer' else [home, away],
+                                 'start': market['start'], 'seen_at': market['observed_at'], 'quotes': [], 'pick': None}
+            if league == 'soccer':
+                game.update(home=home, away=away)
+        comp = str(market.get('competition') or '').strip()
+        if comp and comp.lower() not in GENERIC_COMPETITION and not game.get('competition'):
+            game['competition'] = comp
+        source = book_label.get(market['platform'], market['platform'])
+        if any(q['source'] == source for q in game['quotes']):
+            continue                                  # one row per book (the first main market listed)
+        game['seen_at'] = min(game['seen_at'], market['observed_at'])        # the card is as old as its oldest row
+        game['quotes'].append({'source': source, 'kind': 'american', 'prices': [placed[k]['american'] for k in order],
+                               'description': 'American odds · ' + market['jurisdiction'], 'seen_at': market['observed_at']})
+    out = sorted(games.values(), key=lambda g: (g['start'], g['label']))
+    for g in out:
+        g['quotes'].sort(key=lambda q: q['source'])
+    return {'league': league, 'observed_at': doc['built_at'], 'games': out}
+
+
 def shared(srv, league):
     if league not in ("nba", "nfl"):
         return 400, {"error": "unsupported league"}
@@ -38,27 +111,12 @@ def moneylines(srv, league):
     def compute():
         if league in ('soccer', 'tennis'):
             import workspace_sports
-            import workspace_expansion
             try:
                 doc, _ = workspace_sports.call(srv, '/api/sports/expansion/board', {'sport': league})
                 if doc.get('sport') != league:
                     raise ValueError('wrong sport')
-                now = datetime.now(timezone.utc).timestamp()
-                games = []
-                for market in doc.get('game_odds', []):
-                    outcomes = market.get('outcomes') or []
-                    if (not workspace_expansion._eligible(market, league, now) or not market.get('main')
-                            or market.get('market_type') != 'Match'
-                            or len(outcomes) != (3 if league == 'soccer' else 2)
-                            or any(o.get('line') is not None for o in outcomes)):
-                        continue
-                    games.append({'id': market['platform'] + ':' + market['offer_id'], 'label': market['match'],
-                        'teams': [o['label'] for o in outcomes], 'start': market['start'], 'seen_at': market['observed_at'],
-                        'quotes': [{'source': workspace_sports.BOOK_LABEL.get(market['platform'], market['platform']),
-                                    'kind': 'american', 'prices': [o['american'] for o in outcomes],
-                                    'description': 'American odds · ' + market['jurisdiction']}],
-                        'pick': None})
-                return 200, json.dumps({'league': league, 'observed_at': doc['built_at'], 'games': games}, separators=(',', ':')).encode()
+                return 200, json.dumps(expansion_games(doc, league, datetime.now(timezone.utc).timestamp(),
+                                                       workspace_sports.BOOK_LABEL), separators=(',', ':')).encode()
             except Exception:
                 return 503, b'{"error":"game_prices_unavailable"}'
         if league == "lol":
@@ -88,8 +146,8 @@ def moneylines(srv, league):
                     if winner.finite(a) and winner.finite(h) and a == -h:
                         spreads[book["label"]] = math.tanh(-a / 10)
             if quotes:
-                game = {"id": event["id"], "teams": [event["away"], event["home"]], "start": event["start_utc"],
-                        "seen_at": event["seen_at"], "quotes": quotes}
+                game = {"id": event["id"], "teams": [event["away"], event["home"]], "away": event["away"], "home": event["home"],
+                        "start": event["start_utc"], "seen_at": event["seen_at"], "quotes": quotes}
                 game["pick"] = winner.game_pick(game, event.get("winner_matchup"), spreads)
                 games.append(game)
         return 200, json.dumps({"league": league, "observed_at": doc["observed_at"], "pending": bool(doc.get("pending")),

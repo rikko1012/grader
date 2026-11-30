@@ -5286,7 +5286,9 @@ class Handler(BaseHTTPRequestHandler):
                 if league not in ("lol", "nba", "nfl", "soccer", "tennis") or not workspace_api.access(self, srv, q).get(league):
                     return self.send(404, {"error": "not found"})
                 status, body = workspace_game_books.moneylines(srv, league)
-                return self.send_shared(("winner_games", league), status, body)
+                # X-Served-At: the server's clock as this shared copy leaves, so the page ages each quote on the server's clock
+                return self.send_shared(("winner_games", league), status, body,
+                                        headers={"X-Served-At": datetime.now(timezone.utc).isoformat(timespec="milliseconds")})
             if u.path == "/api/slip_studio/batch":
                 return self.studio_batch(q)
             if u.path == "/api/slip_studio/history":

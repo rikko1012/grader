@@ -43,6 +43,11 @@ html[data-ui-v3] #u-hub #v3-ml-section .v3x-division h2{margin:0;color:var(--sc-
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-division h2 small{margin-left:8px;color:var(--sc-faint);font:400 13px var(--sc-font);letter-spacing:0}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-empty{margin:0;padding:14px 16px;border-radius:var(--sc-r-lg);background:var(--sc-s1);box-shadow:var(--sc-ring);color:var(--sc-muted);font-size:14px}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-more{margin-top:10px}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-sub{margin:-4px 0 12px;max-width:72ch;color:var(--sc-muted);font-size:13.5px;line-height:1.45}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-kept{margin:0 0 10px;color:var(--sc-muted);font-size:13.5px;line-height:1.45}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-auth{margin-top:24px;color:var(--sc-text)}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml:focus:not(:focus-visible){outline:0}
 /* one card per game / series */
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml{background:var(--sc-s1);border-radius:var(--sc-r-xl);box-shadow:var(--sc-ring),var(--sc-drop);overflow:hidden;min-width:0}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-ml+.v3x-ml{margin-top:10px}
@@ -65,9 +70,13 @@ html[data-ui-v3] #u-hub #v3-ml-section .v3x-split__lbl b.r{margin:0 0 0 6px}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-split small{color:var(--sc-faint);font-size:12px}
 /* the price table: source rows, one column per team */
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt-wrap{min-width:0;overflow-x:auto}
-html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt{width:100%;border-collapse:collapse;background:none;font-size:14px;table-layout:auto}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt{width:100%;border-collapse:collapse;background:none;font-size:14px;table-layout:fixed}
+/* price columns share one width, so prices line up from card to card; the source column takes the rest */
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt col.c-px{width:6.5em}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt--3 col.c-px{width:6em}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt thead th small{display:block;margin-top:2px;color:var(--sc-faint);font:400 11.5px/1.2 var(--sc-font)}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt :is(th,td){padding:9px 16px;border:0;border-top:1px solid var(--sc-hair);background:none;color:var(--sc-text);text-align:right;white-space:nowrap;vertical-align:middle;text-transform:none;letter-spacing:0;font-family:var(--sc-font)}
-html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt th:first-child{text-align:left;font-weight:500;white-space:normal;width:100%}
+html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt th:first-child{text-align:left;font-weight:500;white-space:normal;overflow-wrap:anywhere}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt tbody th{font-size:14.5px;line-height:1.3;color:var(--sc-text)}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt thead th{color:var(--sc-faint);font:400 12.5px/1.2 var(--sc-font);max-width:9em;overflow:hidden;text-overflow:ellipsis;text-transform:none;letter-spacing:0}
 html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt abbr{text-decoration:none;cursor:help}
@@ -119,6 +128,9 @@ html[data-ui-v3] #u-hub #v3-ml-section .v3x-badge{display:inline-flex;align-item
 @media (max-width:420px){
   html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt :is(th,td){padding-left:12px;padding-right:12px}
   html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt th:first-child{padding-left:16px}
+  html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt col.c-px{width:5.4em}
+  html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt--3 col.c-px{width:4.9em}
+  html[data-ui-v3] #u-hub #v3-ml-section .v3x-mlt--3 :is(th,td){padding-left:8px;padding-right:10px}
 }
 
 /* ---------------------------------------------------------------- Line moves / Lines differ: the board with the hub's own quick filter */

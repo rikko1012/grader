@@ -1,0 +1,366 @@
+{
+"sport": "tennis",
+"built_at": "2026-11-30T07:16:44Z",
+"game_odds": [
+{
+"sport": "tennis",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2723844167",
+"event_id": "tennis:betrivers:1030039527",
+"match": "Lorenzo Rottoli - Vladislav Melnic",
+"teams": [
+"Lorenzo Rottoli",
+"Vladislav Melnic"
+],
+"competition": "Challenger Qual. / Chisinau",
+"start": "2026-11-30T08:30:00Z",
+"label": "Moneyline",
+"scope": null,
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "4437557501",
+"label": "Lorenzo Rottoli",
+"participant": "Lorenzo Rottoli",
+"type": "OT_ONE",
+"line": null,
+"decimal": 1.36,
+"american": -278,
+"source_updated_at": "2026-11-29T21:46:08Z"
+},
+{
+"selection_id": "4437557502",
+"label": "Vladislav Melnic",
+"participant": "Vladislav Melnic",
+"type": "OT_TWO",
+"line": null,
+"decimal": 2.9,
+"american": 190,
+"source_updated_at": "2026-11-29T21:46:08Z"
+}
+],
+"observed_at": "2026-11-30T07:16:42Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "7da033e9c1e14bd24e390195203457768b86bc023e2777da90100cd26e470d0d"
+},
+{
+"sport": "tennis",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2723875559",
+"event_id": "tennis:betrivers:1030039046",
+"match": "Rares Teodor Pieleanu - Joshua Charlton",
+"teams": [
+"Rares Teodor Pieleanu",
+"Joshua Charlton"
+],
+"competition": "Challenger Qual. / Chisinau",
+"start": "2026-11-30T08:30:00Z",
+"label": "Moneyline",
+"scope": null,
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "4437531919",
+"label": "Rares Teodor Pieleanu",
+"participant": "Rares Teodor Pieleanu",
+"type": "OT_ONE",
+"line": null,
+"decimal": 1.86,
+"american": -117,
+"source_updated_at": "2026-11-29T21:44:47Z"
+},
+{
+"selection_id": "4437531922",
+"label": "Joshua Charlton",
+"participant": "Joshua Charlton",
+"type": "OT_TWO",
+"line": null,
+"decimal": 1.84,
+"american": -120,
+"source_updated_at": "2026-11-29T21:44:47Z"
+}
+],
+"observed_at": "2026-11-30T07:16:42Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "af1aedd8e722bf831b2d34379cd8cd538bafcd477fcf0230ace5f525f008f5eb"
+},
+{
+"sport": "tennis",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2723878773",
+"event_id": "tennis:betrivers:1030031968",
+"match": "Elena Pridankina - Valentina Ryser",
+"teams": [
+"Elena Pridankina",
+"Valentina Ryser"
+],
+"competition": "WTA125 / Angers",
+"start": "2026-11-30T09:00:00Z",
+"label": "Moneyline",
+"scope": null,
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "4437543456",
+"label": "Elena Pridankina",
+"participant": "Elena Pridankina",
+"type": "OT_ONE",
+"line": null,
+"decimal": 1.32,
+"american": -315,
+"source_updated_at": "2026-11-29T22:00:21Z"
+},
+{
+"selection_id": "4437543457",
+"label": "Valentina Ryser",
+"participant": "Valentina Ryser",
+"type": "OT_TWO",
+"line": null,
+"decimal": 3.25,
+"american": 225,
+"source_updated_at": "2026-11-29T22:00:21Z"
+}
+],
+"observed_at": "2026-11-30T07:16:42Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "745f893f865a4251410986bd2ce0c34db61504a0a8248f567e8eaa3630adeba9"
+},
+{
+"sport": "tennis",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2723835736",
+"event_id": "tennis:betrivers:1030039412",
+"match": "Luca Castagnola - Ioannis Kountourakis",
+"teams": [
+"Luca Castagnola",
+"Ioannis Kountourakis"
+],
+"competition": "Challenger Qual. / Hersonissos",
+"start": "2026-11-30T09:00:00Z",
+"label": "Moneyline",
+"scope": null,
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "4437551786",
+"label": "Ioannis Kountourakis",
+"participant": "Ioannis Kountourakis",
+"type": "OT_TWO",
+"line": null,
+"decimal": 2.6,
+"american": 160,
+"source_updated_at": "2026-11-29T21:50:39Z"
+},
+{
+"selection_id": "4437551787",
+"label": "Luca Castagnola",
+"participant": "Luca Castagnola",
+"type": "OT_ONE",
+"line": null,
+"decimal": 1.44,
+"american": -230,
+"source_updated_at": "2026-11-29T21:50:39Z"
+}
+],
+"observed_at": "2026-11-30T07:16:42Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "3df8873d6bf527fd58a266f5af5914a2272aebdbc29fc1048c08cb5aa2cc92db"
+},
+{
+"sport": "tennis",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2723835723",
+"event_id": "tennis:betrivers:1030040223",
+"match": "Niklas Guttau - Oliver Okonkwo",
+"teams": [
+"Niklas Guttau",
+"Oliver Okonkwo"
+],
+"competition": "Challenger Qual. / Chisinau",
+"start": "2026-11-30T09:40:00Z",
+"label": "Moneyline",
+"scope": null,
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "4437551759",
+"label": "Oliver Okonkwo",
+"participant": "Oliver Okonkwo",
+"type": "OT_TWO",
+"line": null,
+"decimal": 1.66,
+"american": -152,
+"source_updated_at": "2026-11-29T21:50:17Z"
+},
+{
+"selection_id": "4437551760",
+"label": "Niklas Guttau",
+"participant": "Niklas Guttau",
+"type": "OT_ONE",
+"line": null,
+"decimal": 2.08,
+"american": 108,
+"source_updated_at": "2026-11-29T21:50:17Z"
+}
+],
+"observed_at": "2026-11-30T07:16:42Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "624e2bf03326a4c742e5a3cef4e41b6ace715c06753fb98f55bd9de576929fed"
+},
+{
+"sport": "tennis",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2723884730",
+"event_id": "tennis:betrivers:1030031974",
+"match": "Sarah Iliev - Jenny Lim",
+"teams": [
+"Sarah Iliev",
+"Jenny Lim"
+],
+"competition": "WTA125 / Angers",
+"start": "2026-11-30T10:10:00Z",
+"label": "Moneyline",
+"scope": null,
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "4437540834",
+"label": "Jenny Lim",
+"participant": "Jenny Lim",
+"type": "OT_TWO",
+"line": null,
+"decimal": 1.86,
+"american": -117,
+"source_updated_at": "2026-11-30T05:45:45Z"
+},
+{
+"selection_id": "4437540835",
+"label": "Sarah Iliev",
+"participant": "Sarah Iliev",
+"type": "OT_ONE",
+"line": null,
+"decimal": 1.9,
+"american": -112,
+"source_updated_at": "2026-11-30T05:45:45Z"
+}
+],
+"observed_at": "2026-11-30T07:16:42Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "1b286620c1bba58ce6c227730d071856c36aeda6b8545eccf8855ed66dc889b8"
+},
+{
+"sport": "tennis",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2723943700",
+"event_id": "tennis:betrivers:1030030961",
+"match": "Robin Catry - Hynek Barton",
+"teams": [
+"Robin Catry",
+"Hynek Barton"
+],
+"competition": "Challenger / Trnava",
+"start": "2026-11-30T14:10:00Z",
+"label": "Set 1",
+"scope": null,
+"market_type": "Match",
+"main": false,
+"outcomes": [
+{
+"selection_id": "4437889778",
+"label": "Hynek Barton",
+"participant": "Hynek Barton",
+"type": "OT_TWO",
+"line": null,
+"decimal": 1.43,
+"american": -235,
+"source_updated_at": "2026-11-30T05:30:54Z"
+},
+{
+"selection_id": "4437889779",
+"label": "Robin Catry",
+"participant": "Robin Catry",
+"type": "OT_ONE",
+"line": null,
+"decimal": 2.7,
+"american": 170,
+"source_updated_at": "2026-11-30T05:30:54Z"
+}
+],
+"observed_at": "2026-11-30T07:16:43Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "c39ebed31dc6beeda81fc13ce47789703e712cf7ec70e66d9ad9f4a873a1ad53"
+},
+{
+"sport": "tennis",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2723943698",
+"event_id": "tennis:betrivers:1030030961",
+"match": "Robin Catry - Hynek Barton",
+"teams": [
+"Robin Catry",
+"Hynek Barton"
+],
+"competition": "Challenger / Trnava",
+"start": "2026-11-30T14:10:00Z",
+"label": "Total Games",
+"scope": null,
+"market_type": "Over/Under",
+"main": false,
+"outcomes": [
+{
+"selection_id": "4437889774",
+"label": "Over",
+"participant": null,
+"type": "OT_OVER",
+"line": 23.5,
+"decimal": 2.1,
+"american": 110,
+"source_updated_at": "2026-11-30T05:30:55Z"
+},
+{
+"selection_id": "4437889775",
+"label": "Under",
+"participant": null,
+"type": "OT_UNDER",
+"line": 23.5,
+"decimal": 1.67,
+"american": -150,
+"source_updated_at": "2026-11-30T05:30:55Z"
+}
+],
+"observed_at": "2026-11-30T07:16:43Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "53dbb34db7b9095ac60d1bad502ef9c8900f741a6433e60feb296fdc847782e7"
+}
+]
+}

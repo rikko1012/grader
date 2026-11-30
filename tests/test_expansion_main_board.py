@@ -39,6 +39,8 @@ def source(sport):
     odds = {'sport':sport, 'platform':'betrivers', 'offer_id':'ml', 'event_id':'book-event',
             'match':'Example vs Test', 'start':offer['start'], 'observed_at':offer['observed_at'],
             'main':True, 'market_type':'Match', 'jurisdiction':'US-OH',
+            # the provider's own fields (sports/expansion_odds): the listed teams [home, away] and the full-match scope
+            'teams':['Example','Test'], 'scope':'FULL_TIME' if sport=='soccer' else None,
             'outcomes':[{'label':name, 'american':price, 'line':None} for name,price in
                         ([('Example',150),('Draw',220),('Test',175)] if sport=='soccer' else [('Example',150),('Test',-170)])]}
     return {'sport': sport, 'offers': [offer, empty, half], 'research_at': now.isoformat(), 'built_at':now.isoformat(),

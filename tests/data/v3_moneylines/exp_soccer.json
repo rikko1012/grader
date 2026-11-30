@@ -1,0 +1,691 @@
+{
+"sport": "soccer",
+"built_at": "2026-11-30T06:52:34Z",
+"game_odds": [
+{
+"sport": "soccer",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2716747916",
+"event_id": "soccer:betrivers:1027911665",
+"match": "Lecce - Atalanta",
+"teams": [
+"Lecce",
+"Atalanta"
+],
+"competition": "Italy / Serie A",
+"start": "2026-11-30T17:30:00Z",
+"label": "Full Time",
+"scope": "FULL_TIME",
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "4415451686",
+"label": "1",
+"participant": "Lecce",
+"type": "OT_ONE",
+"line": null,
+"decimal": 4.0,
+"american": 300,
+"source_updated_at": "2026-11-30T02:13:33Z"
+},
+{
+"selection_id": "4415451687",
+"label": "X",
+"participant": null,
+"type": "OT_CROSS",
+"line": null,
+"decimal": 3.85,
+"american": 285,
+"source_updated_at": "2026-11-30T02:13:33Z"
+},
+{
+"selection_id": "4415451688",
+"label": "2",
+"participant": "Atalanta",
+"type": "OT_TWO",
+"line": null,
+"decimal": 1.78,
+"american": -129,
+"source_updated_at": "2026-11-30T02:13:33Z"
+}
+],
+"observed_at": "2026-11-30T06:51:51Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "3195090784080be3efa333bb5685669ad375d904f31f7ee96606bb5ac54ac46c"
+},
+{
+"sport": "soccer",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2716793756",
+"event_id": "soccer:betrivers:1027911672",
+"match": "Cagliari - AC Milan",
+"teams": [
+"Cagliari",
+"AC Milan"
+],
+"competition": "Italy / Serie A",
+"start": "2026-11-30T19:45:00Z",
+"label": "Full Time",
+"scope": "FULL_TIME",
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "4415471594",
+"label": "1",
+"participant": "Cagliari",
+"type": "OT_ONE",
+"line": null,
+"decimal": 4.8,
+"american": 380,
+"source_updated_at": "2026-11-30T05:11:05Z"
+},
+{
+"selection_id": "4415471595",
+"label": "X",
+"participant": null,
+"type": "OT_CROSS",
+"line": null,
+"decimal": 3.7,
+"american": 270,
+"source_updated_at": "2026-11-30T05:11:05Z"
+},
+{
+"selection_id": "4415471596",
+"label": "2",
+"participant": "AC Milan",
+"type": "OT_TWO",
+"line": null,
+"decimal": 1.68,
+"american": -148,
+"source_updated_at": "2026-11-30T05:11:05Z"
+}
+],
+"observed_at": "2026-11-30T06:51:51Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "43726bb7bd11e8425f9a315a505c1011baf5c8e6195fedff9aeecf571e18d03f"
+},
+{
+"sport": "soccer",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2718095982",
+"event_id": "soccer:betrivers:1028209181",
+"match": "Espanyol - Getafe",
+"teams": [
+"Espanyol",
+"Getafe"
+],
+"competition": "Spain / La Liga",
+"start": "2026-11-30T20:00:00Z",
+"label": "Full Time",
+"scope": "FULL_TIME",
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "4419552938",
+"label": "1",
+"participant": "Espanyol",
+"type": "OT_ONE",
+"line": null,
+"decimal": 1.95,
+"american": -106,
+"source_updated_at": "2026-11-30T06:28:10Z"
+},
+{
+"selection_id": "4419552939",
+"label": "X",
+"participant": null,
+"type": "OT_CROSS",
+"line": null,
+"decimal": 3.25,
+"american": 225,
+"source_updated_at": "2026-11-30T06:28:10Z"
+},
+{
+"selection_id": "4419552940",
+"label": "2",
+"participant": "Getafe",
+"type": "OT_TWO",
+"line": null,
+"decimal": 4.2,
+"american": 320,
+"source_updated_at": "2026-11-30T06:28:10Z"
+}
+],
+"observed_at": "2026-11-30T06:51:51Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "6baf5b885ddbb5aee64bf197a6becf1d270d522c5161e4fe042d734c93a753c4"
+},
+{
+"sport": "soccer",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2721644444",
+"event_id": "soccer:betrivers:1028144067",
+"match": "Leyton Orient - Peterborough United",
+"teams": [
+"Leyton Orient",
+"Peterborough United"
+],
+"competition": "England / League One",
+"start": "2026-12-01T19:00:00Z",
+"label": "Full Time",
+"scope": "FULL_TIME",
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "4430695362",
+"label": "1",
+"participant": "Leyton Orient",
+"type": "OT_ONE",
+"line": null,
+"decimal": 2.08,
+"american": 108,
+"source_updated_at": "2026-11-29T16:18:49Z"
+},
+{
+"selection_id": "4430695363",
+"label": "X",
+"participant": null,
+"type": "OT_CROSS",
+"line": null,
+"decimal": 3.55,
+"american": 255,
+"source_updated_at": "2026-11-24T19:13:50Z"
+},
+{
+"selection_id": "4430695364",
+"label": "2",
+"participant": "Peterborough United",
+"type": "OT_TWO",
+"line": null,
+"decimal": 2.85,
+"american": 185,
+"source_updated_at": "2026-11-29T16:18:49Z"
+}
+],
+"observed_at": "2026-11-30T06:51:51Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "f7c10a5b2d93e1f0d26781c3b6f2f586b337302c608e60a1768244ba7e2f376c"
+},
+{
+"sport": "soccer",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2721673676",
+"event_id": "soccer:betrivers:1028144073",
+"match": "Cambridge United - Leicester City",
+"teams": [
+"Cambridge United",
+"Leicester City"
+],
+"competition": "England / League One",
+"start": "2026-12-01T19:45:00Z",
+"label": "Full Time",
+"scope": "FULL_TIME",
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "4430715048",
+"label": "1",
+"participant": "Cambridge United",
+"type": "OT_ONE",
+"line": null,
+"decimal": 3.25,
+"american": 225,
+"source_updated_at": "2026-11-29T19:47:18Z"
+},
+{
+"selection_id": "4430715049",
+"label": "X",
+"participant": null,
+"type": "OT_CROSS",
+"line": null,
+"decimal": 3.4,
+"american": 240,
+"source_updated_at": "2026-11-29T19:47:18Z"
+},
+{
+"selection_id": "4430715050",
+"label": "2",
+"participant": "Leicester City",
+"type": "OT_TWO",
+"line": null,
+"decimal": 1.95,
+"american": -106,
+"source_updated_at": "2026-11-29T19:47:18Z"
+}
+],
+"observed_at": "2026-11-30T06:51:51Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "9e0120eaf072270847bc00d318aba2a50839a5f756f56070afe74dd7bb253fc2"
+},
+{
+"sport": "soccer",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2721694298",
+"event_id": "soccer:betrivers:1028144082",
+"match": "Oxford United - Sheffield Wednesday",
+"teams": [
+"Oxford United",
+"Sheffield Wednesday"
+],
+"competition": "England / League One",
+"start": "2026-12-01T19:45:00Z",
+"label": "Full Time",
+"scope": "FULL_TIME",
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "4430717858",
+"label": "1",
+"participant": "Oxford United",
+"type": "OT_ONE",
+"line": null,
+"decimal": 2.05,
+"american": 105,
+"source_updated_at": "2026-11-26T12:38:45Z"
+},
+{
+"selection_id": "4430717859",
+"label": "X",
+"participant": null,
+"type": "OT_CROSS",
+"line": null,
+"decimal": 3.4,
+"american": 240,
+"source_updated_at": "2026-11-26T12:38:45Z"
+},
+{
+"selection_id": "4430717860",
+"label": "2",
+"participant": "Sheffield Wednesday",
+"type": "OT_TWO",
+"line": null,
+"decimal": 3.05,
+"american": 205,
+"source_updated_at": "2026-11-26T12:38:45Z"
+}
+],
+"observed_at": "2026-11-30T06:51:51Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "fad5c6890e6c8cf691c9d9bf7d4203d26ed2a8725ca0714bcdd6c56454141b50"
+},
+{
+"sport": "soccer",
+"platform": "draftkings",
+"source": "espn",
+"jurisdiction": "US (feed does not identify state)",
+"offer_id": "401882792:3way",
+"event_id": "soccer:draftkings:espn:401882792",
+"match": "Getafe at Espanyol",
+"teams": [
+"Espanyol",
+"Getafe"
+],
+"competition": "Soccer",
+"start": "2026-11-30T20:00:00Z",
+"label": "Match result (3-way)",
+"scope": "regulation",
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "home",
+"label": "Espanyol",
+"line": null,
+"decimal": 1.9523809523809523,
+"american": -105,
+"source_updated_at": null
+},
+{
+"selection_id": "draw",
+"label": "Draw",
+"line": null,
+"decimal": 3.2,
+"american": 220,
+"source_updated_at": null
+},
+{
+"selection_id": "away",
+"label": "Getafe",
+"line": null,
+"decimal": 4.4,
+"american": 340,
+"source_updated_at": null
+}
+],
+"observed_at": "2026-11-30T06:51:53Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "e434a1d0a625ce859fe5111a69b2a2c3341f8bba8fa85763618bbfa515b6f02a"
+},
+{
+"sport": "soccer",
+"platform": "draftkings",
+"source": "espn",
+"jurisdiction": "US (feed does not identify state)",
+"offer_id": "401875095:3way",
+"event_id": "soccer:draftkings:espn:401875095",
+"match": "Atalanta at Lecce",
+"teams": [
+"Lecce",
+"Atalanta"
+],
+"competition": "Soccer",
+"start": "2026-11-30T17:30:00Z",
+"label": "Match result (3-way)",
+"scope": "regulation",
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "home",
+"label": "Lecce",
+"line": null,
+"decimal": 3.85,
+"american": 285,
+"source_updated_at": null
+},
+{
+"selection_id": "draw",
+"label": "Draw",
+"line": null,
+"decimal": 3.7,
+"american": 270,
+"source_updated_at": null
+},
+{
+"selection_id": "away",
+"label": "Atalanta",
+"line": null,
+"decimal": 1.8,
+"american": -125,
+"source_updated_at": null
+}
+],
+"observed_at": "2026-11-30T06:51:53Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "b8dd7c6bf1180019782ce5cfcdba03057aeb5a4a374901063f7fad1cb7d239b9"
+},
+{
+"sport": "soccer",
+"platform": "draftkings",
+"source": "espn",
+"jurisdiction": "US (feed does not identify state)",
+"offer_id": "401875019:3way",
+"event_id": "soccer:draftkings:espn:401875019",
+"match": "AC Milan at Cagliari",
+"teams": [
+"Cagliari",
+"AC Milan"
+],
+"competition": "Soccer",
+"start": "2026-11-30T19:45:00Z",
+"label": "Match result (3-way)",
+"scope": "regulation",
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "home",
+"label": "Cagliari",
+"line": null,
+"decimal": 4.4,
+"american": 340,
+"source_updated_at": null
+},
+{
+"selection_id": "draw",
+"label": "Draw",
+"line": null,
+"decimal": 3.6,
+"american": 260,
+"source_updated_at": null
+},
+{
+"selection_id": "away",
+"label": "AC Milan",
+"line": null,
+"decimal": 1.7407407407407407,
+"american": -135,
+"source_updated_at": null
+}
+],
+"observed_at": "2026-11-30T06:51:53Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "60843c879453e03fc79da257637226ba9283c34bf037f039aff554450de450ce"
+},
+{
+"sport": "soccer",
+"platform": "draftkings",
+"source": "espn",
+"jurisdiction": "US (feed does not identify state)",
+"offer_id": "401885386:3way",
+"event_id": "soccer:draftkings:espn:401885386",
+"match": "FC Famalicao at Benfica",
+"teams": [
+"Benfica",
+"FC Famalicao"
+],
+"competition": "Soccer",
+"start": "2026-11-30T20:15:00Z",
+"label": "Match result (3-way)",
+"scope": "regulation",
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "home",
+"label": "Benfica",
+"line": null,
+"decimal": 1.1739130434782608,
+"american": -575,
+"source_updated_at": null
+},
+{
+"selection_id": "draw",
+"label": "Draw",
+"line": null,
+"decimal": 7.5,
+"american": 650,
+"source_updated_at": null
+},
+{
+"selection_id": "away",
+"label": "FC Famalicao",
+"line": null,
+"decimal": 13.0,
+"american": 1200,
+"source_updated_at": null
+}
+],
+"observed_at": "2026-11-30T06:51:53Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "b1aae35c0cf1c9315198a954f61e7ec77c9da7370b9df139c38cfd25b4349d7a"
+},
+{
+"sport": "soccer",
+"platform": "draftkings",
+"source": "espn",
+"jurisdiction": "US (feed does not identify state)",
+"offer_id": "401925402:3way",
+"event_id": "soccer:draftkings:espn:401925402",
+"match": "Punjab FC at NorthEast United FC",
+"teams": [
+"NorthEast United FC",
+"Punjab FC"
+],
+"competition": "Soccer",
+"start": "2026-11-30T14:00:00Z",
+"label": "Match result (3-way)",
+"scope": "regulation",
+"market_type": "Match",
+"main": true,
+"outcomes": [
+{
+"selection_id": "home",
+"label": "NorthEast United FC",
+"line": null,
+"decimal": 2.05,
+"american": 105,
+"source_updated_at": null
+},
+{
+"selection_id": "draw",
+"label": "Draw",
+"line": null,
+"decimal": 3.4,
+"american": 240,
+"source_updated_at": null
+},
+{
+"selection_id": "away",
+"label": "Punjab FC",
+"line": null,
+"decimal": 3.1,
+"american": 210,
+"source_updated_at": null
+}
+],
+"observed_at": "2026-11-30T06:51:53Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "64d788c4eb836bf326a4148e7b18abd32d336ff412cf5a8e5a85ec3f5c978b2f"
+},
+{
+"sport": "soccer",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2721087458",
+"event_id": "soccer:betrivers:1029003162",
+"match": "Juventus - Sassuolo",
+"teams": [
+"Juventus",
+"Sassuolo"
+],
+"competition": "Italy / Coppa Italia",
+"start": "2026-12-03T20:00:00Z",
+"label": "Interval Winner - 0:00-14:59",
+"scope": null,
+"market_type": "Match",
+"main": false,
+"outcomes": [
+{
+"selection_id": "4428940026",
+"label": "1",
+"participant": "Juventus",
+"type": "OT_ONE",
+"line": null,
+"decimal": 3.55,
+"american": 255,
+"source_updated_at": "2026-11-23T09:23:21Z"
+},
+{
+"selection_id": "4428940027",
+"label": "X",
+"participant": null,
+"type": "OT_CROSS",
+"line": null,
+"decimal": 1.43,
+"american": -235,
+"source_updated_at": "2026-11-23T09:23:21Z"
+},
+{
+"selection_id": "4428940028",
+"label": "2",
+"participant": "Sassuolo",
+"type": "OT_TWO",
+"line": null,
+"decimal": 9.0,
+"american": 800,
+"source_updated_at": "2026-11-23T09:23:21Z"
+}
+],
+"observed_at": "2026-11-30T06:51:52Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "74f03dfbbe2e2b8780ee682866a8f70c8f8de491468c01af5a23a5e6608eccbb"
+},
+{
+"sport": "soccer",
+"platform": "betrivers",
+"source": "kambi",
+"jurisdiction": "US-OH",
+"offer_id": "2721087434",
+"event_id": "soccer:betrivers:1029003162",
+"match": "Juventus - Sassuolo",
+"teams": [
+"Juventus",
+"Sassuolo"
+],
+"competition": "Italy / Coppa Italia",
+"start": "2026-12-03T20:00:00Z",
+"label": "3-Way Spread",
+"scope": "FULL_TIME",
+"market_type": "3-Way Handicap",
+"main": false,
+"outcomes": [
+{
+"selection_id": "4428939954",
+"label": "1",
+"participant": "Juventus",
+"type": "OT_ONE",
+"line": 1.0,
+"decimal": 1.07,
+"american": -1430,
+"source_updated_at": "2026-11-27T15:36:46Z"
+},
+{
+"selection_id": "4428939955",
+"label": "X",
+"participant": null,
+"type": "OT_CROSS",
+"line": 1.0,
+"decimal": 9.0,
+"american": 800,
+"source_updated_at": "2026-11-27T15:36:46Z"
+},
+{
+"selection_id": "4428939956",
+"label": "2",
+"participant": "Sassuolo",
+"type": "OT_TWO",
+"line": 1.0,
+"decimal": 14.0,
+"american": 1300,
+"source_updated_at": "2026-11-27T15:36:46Z"
+}
+],
+"observed_at": "2026-11-30T06:51:52Z",
+"identity_status": "provider_only",
+"settlement_rules": "book_native_not_cross_book_verified",
+"revision": "b6b12be917c94fbad04e00d08ea3a046c3c3f06b8f2f5ca0a83ce9b3e3d332d6"
+}
+]
+}
