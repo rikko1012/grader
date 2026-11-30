@@ -1225,9 +1225,7 @@ def classify(row, closings, sightings, now, verify_min=VERIFY_MIN):
         movement = round(float(c["line"]) - float(row["line"]), 4)
         toward = movement if row["side"] == "over" else -movement
         return {**out, "status": "available", "closing": c["line"], "closing_seen": c["seen"], "closing_revision": c.get("revision"),
-                "last_seen": last, "lead_min": lead, "movement": movement, "toward_side": round(toward, 4) + 0.0,
-                "grade_category": category_of(row.get("offered_sides"), str(row["key"]).split("|")[0]),
-                "close_category": c.get("category") or UNVERIFIED}
+                "last_seen": last, "lead_min": lead, "movement": movement, "toward_side": round(toward, 4) + 0.0}
     if exact:
         return {**out, "status": "unavailable", "reason": "post_lock_only"}
     if any(not c.get("variant") for c in closings):
@@ -1235,6 +1233,18 @@ def classify(row, closings, sightings, now, verify_min=VERIFY_MIN):
     if any(v and not _std_variant(v) for v in sightings):
         return {**out, "status": "unavailable", "reason": "alternate_only"}
     return {**out, "status": "unavailable", "reason": "no_closing", "detail": "none_stored"}
+
+
+def _categories(row, closings, res):
+    """lc-6: the two line categories of an available comparison (classify stays the LoL classifier's exact twin, a LoL test pins
+    the two bodies): the graded line's from its own offered sides, the closing's from the closing classify chose (the latest
+    exact-variant closing seen at or before the start)."""
+    if res.get("status") != "available":
+        return res
+    pre = [c for c in closings if c.get("variant") == row["variant"] and c["seen"] and c["seen"] <= row["start"]]
+    c = max(pre, key=lambda c: (c["seen"], c.get("id") or 0))
+    return dict(res, grade_category=category_of(row.get("offered_sides"), str(row["key"]).split("|")[0]),
+                close_category=c.get("category") or UNVERIFIED)
 
 
 def _std_variant(v):
@@ -1270,7 +1280,6 @@ def aggregate(results, without_side, sample=REPORT_SAMPLE):
     for r in avail:
         sides.setdefault(r["side"], []).append(r["toward_side"])
     by_ex = _count(r["excluded"] for r in excl)
-    unc = [r["toward_side"] for r in excl if r["excluded"] == "sides_unverified" and r["status"] == "available"]
     return {"label": LABEL, "definition": MOVEMENT_DEF, "lines": len(results) + without_side,
             "without_original_side": without_side, "compared": len(results),
             "available": sum(1 for r in results if r["status"] == "available"),
@@ -1278,10 +1287,7 @@ def aggregate(results, without_side, sample=REPORT_SAMPLE):
             "excluded": len(excl), "excluded_by_reason": by_ex,
             "excluded_pending": sum(v for k, v in by_ex.items() if k in PENDING),
             "excluded_ineligible": sum(v for k, v in by_ex.items() if k not in PENDING),
-            "counted": len(avail), "excluded_rule": EXCLUDED_RULE, "rule": CMP_RULE,
-            "verified_comparisons": {"units": len(avail)},
-            "uncertain_historical": {"label": "side availability not established at grade or close (preserved, never in "
-                                              "the headline)", "units": len(unc), "toward_side": _stats(unc)},
+            "counted": len(avail), "excluded_rule": EXCLUDED_RULE,
             "toward_side": _stats([r["toward_side"] for r in avail]),
             "toward_side_by_dir_explained": {k: _stats(v) for k, v in sorted(by.items())},
             "toward_side_by_original_side": {k: _stats(v) for k, v in sorted(sides.items())},
@@ -1354,7 +1360,8 @@ def closing_compare(con, sport, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verif
         if k is None:
             continue
         r["explained"] = None if r["explained"] is None else bool(r["explained"])
-        results.append(dict(classify(r, closings.get(k + (r["event"],), []), sights.get(k + (r["event"],), {}), now, verify_min),
+        cls = closings.get(k + (r["event"],), [])
+        results.append(dict(_categories(r, cls, classify(r, cls, sights.get(k + (r["event"],), {}), now, verify_min)),
                             offered_sides=r.get("offered_sides")))
     # lc-3: the event's latest eligibility status rides along as a field (availability is the classifier's alone)
     pairs = {(r["event"], _split_key(r["key"])[1]) for r in results if r["start"] and r["start"] <= now}
@@ -1370,6 +1377,12 @@ def closing_compare(con, sport, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verif
         r["compared_at"] = now
         r["excluded"] = exclusion(r, evs.get(r["event"]), pls.get((r["event"], _split_key(r["key"])[1])))
     out = aggregate(results, without)
+    # lc-6 (kept outside aggregate, the LoL twin a LoL test pins): verified vs uncertain historical comparisons, apart
+    unc = [r["toward_side"] for r in results if r.get("excluded") == "sides_unverified" and r["status"] == "available"]
+    out["rule"] = CMP_RULE
+    out["verified_comparisons"] = {"units": out["counted"]}
+    out["uncertain_historical"] = {"label": "side availability not established at grade or close (preserved, never in "
+                                            "the headline)", "units": len(unc), "toward_side": _stats(unc)}
     out.update(sport=sport, at=now, window_days=days, verify_min=verify_min, limit=limit, truncated=truncated,
                kind="closing_comparison", compares=CLOSE_LABEL, compared_at=now,
                by_event_status=_count(r.get("event_status") or "none" for r in results))
