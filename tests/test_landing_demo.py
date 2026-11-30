@@ -29,7 +29,7 @@ ROOT = landing_v3.ROOT
 # 2026-11-30 plans-1130: landing-story.html/.css, v3/landing.html, landing-page.css and web/landing.html carry the plan cards (owner:
 # "add more subscription options").
 PINNED = {
-    "web/v3/landing-story.html": "8d97a29cbeeac7a5", "web/v3/landing-story.css": "7a2fac1f890d7961",
+    "web/v3/landing-story.html": "8d97a29cbeeac7a5", "web/v3/landing-story.css": "cf3d146a950b2b8e",
     "web/v3/landing-story.js": "a9cd0de52ea7aff5", "web/v3/landing-hero.css": "c2b410e15f97ebf8",
     "web/v3/landing-hero.js": "0a5af0dc96e11888", "web/v3/landing-features.css": "f1b5f9ea81bc3a1f",
     "web/v3/landing-features.js": "fc31e71c0539c957", "web/v3/landing.html": "056165a4593284da",

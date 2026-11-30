@@ -69,6 +69,9 @@ def test_story_landing_pricing_lists_every_plan(browser, live, size, theme):
             assert len({round(cards.nth(i).bounding_box()["x"]) for i in range(6)}) == 2
         else:
             assert len({round(cards.nth(i).bounding_box()["x"]) for i in range(6)}) == 3
+        # the screenshot only: sticky / fixed bars (nav, phone dock) are taken out of the way so the section shows whole
+        p.evaluate("document.querySelectorAll('body *').forEach(e => { const q = getComputedStyle(e).position;"
+                   " if (q === 'sticky' || q === 'fixed') e.style.visibility = 'hidden'; })")
         shot(p, f"landing-pricing-{size['width']}-{theme}", sec)
         assert not errs, errs
     finally:
@@ -157,3 +160,58 @@ def test_other_landing_variants_list_every_plan(browser, live, monkeypatch, size
     finally:
         c.close()
         landing_v3.reset()
+
+
+@pytest.mark.parametrize("path,ready", [
+    ("/lol", ".gate .plan-opts a.plan-o"),                 # the LoL gate
+    ("/sports", ".sw-gate .sw-plans a.sw-plan"),            # the sports shell gate (esports /auth/me)
+    ("/reviews", "#write-body .rv-plans a.rv-plan"),        # the reviews join box
+], ids=["lol", "sports", "reviews"])
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_other_gates_list_every_plan(browser, env, monkeypatch, path, ready, size):
+    import server
+    monkeypatch.setattr(server, "lol_public", lambda: True)
+    c, p = member_page(browser, env, monkeypatch, path, size, "dark", ready, member=False) if path == "/lol" else (None, None)
+    if path != "/lol":                                      # the sports and reviews pages do not load the v3 shell: open them directly
+        from tests.test_upgrade_browser import context
+        import whop_auth
+        monkeypatch.setenv("SCOUT_UI_V3", "1")
+        monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "Tester", "ok": False} if v and v.startswith("good-") else None)
+        c = context(browser, env, size)
+        p = c.new_page()
+        p.errors = []
+        p.on("pageerror", lambda e: p.errors.append(str(e)))
+        p.goto(env.url + path)
+        p.wait_for_selector(ready, timeout=30000)
+    try:
+        links = p.locator(ready)
+        assert links.count() == 7
+        assert [links.nth(i).get_attribute("href") for i in range(7)] == [plans.checkout(k) for k in plans.KEYS]
+        for i in range(7):
+            box = links.nth(i).bounding_box()
+            assert links.nth(i).is_visible() and box["height"] >= 44
+        # styled as cards (block boxes, no underline), not as the inline underlined links around them
+        assert p.evaluate("(s) => { const a = document.querySelector(s), st = getComputedStyle(a);"
+                          " return st.display === 'flex' && !st.textDecorationLine.includes('underline'); }", ready)
+        assert p.evaluate(CLIPPED, ready) == []
+        no_h_scroll(p)
+        shot(p, f"gate-{path.strip('/')}-{size['width']}")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_see_every_plan_lands_below_the_sticky_nav(browser, live, size):
+    c = browser.new_context(viewport=size, reduced_motion="reduce")
+    c.route("https://fonts.*/**", lambda r: r.abort())
+    p = c.new_page()
+    try:
+        p.goto(live, wait_until="load")
+        p.locator('a[href="#plans"]').click()
+        p.wait_for_timeout(300)
+        top = p.evaluate("document.querySelector('#plans').getBoundingClientRect().top")
+        nav = p.evaluate("Math.max(...[...document.querySelectorAll('header, nav, .nav')].filter(e => getComputedStyle(e).position === 'sticky' || getComputedStyle(e).position === 'fixed').map(e => e.getBoundingClientRect().bottom), 0)")
+        assert nav <= top < size["height"] / 2, (nav, top)
+    finally:
+        c.close()
