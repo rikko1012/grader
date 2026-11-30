@@ -300,3 +300,32 @@ def test_inline_example_carries_the_payout_tables_and_cannot_close_its_script(mo
     monkeypatch.setattr(landing_v3, "demo_data", lambda: {"x": "</script><script>alert(1)</script>&"})
     j = landing_v3.demo_json()
     assert "<" not in j and ">" not in j and "&" not in j and json.loads(j)["x"].startswith("</script>")
+
+
+def test_700_http_visitors_share_one_body_and_etag(srv, monkeypatch):
+    """Through the real handler with gzip: 700 requests, one body, one ETag, a 304 on revalidation, no rebuild on a request."""
+    import gzip
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    seed(srv, monkeypatch, board())
+    ad(monkeypatch)
+    monkeypatch.setattr(landing_v3, "_kick", lambda *a: None)
+    first = landing_v3.page(srv, JOIN)
+    monkeypatch.setattr(landing_v3, "build", lambda *a, **k: pytest.fail("rebuild on request"))
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    httpd.daemon_threads = True
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        t0 = time.time()
+        with ThreadPoolExecutor(max_workers=48) as pool:
+            replies = list(pool.map(lambda _: get(httpd.server_port, "/", {"Accept-Encoding": "gzip"}), range(700)))
+        took = time.time() - t0
+        assert all(st == 200 for st, _, _ in replies)
+        assert len({h.get("etag") for _, h, _ in replies}) == 1
+        sizes = {len(b) for _, _, b in replies}
+        for _, h, body in replies:
+            assert (gzip.decompress(body) if h.get("content-encoding") == "gzip" else body) == first
+        assert get(httpd.server_port, "/", {"If-None-Match": replies[0][1]["etag"]})[0] == 304
+        print(f"700 ad-page requests in {took:.2f}s, wire bytes {sorted(sizes)}")
+    finally:
+        httpd.shutdown()
