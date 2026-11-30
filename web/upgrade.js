@@ -440,7 +440,7 @@
         }
         const meta = s.legs.map((l) => ({ rank: l.rank, record: l.record, research: !!l.research, line_type: l.line_type }));
         /* R1 2026-11-30: the start / lock time the server built with backs up the board copy's, so a saved leg always knows when it starts */
-        legs.forEach((l, i) => { if (!l.start_utc && typeof s.legs[i].start === "string") l.start_utc = s.legs[i].start; });
+        legs.forEach((l, i) => { if (typeof s.legs[i].start === "string" && Number.isFinite(Date.parse(s.legs[i].start))) l.start_utc = s.legs[i].start; });
         picked.push({ id: idem(), legs: legs.map((l, i) => Object.assign(l, { gen: meta[i] })), checked_at: (c && c.checked_at) || new Date().toISOString(), entry_type: entryType, platform,
           why: s.why, all_hit: s.all_hit == null ? null : s.all_hit, payout: s.payout ? { multiple: s.payout.multiple, entry_type: s.payout.entry_type } : null,
           ev: s.ev || null, same_match: !!s.same_match });
@@ -472,7 +472,8 @@
          changed:    [{id, player, state, code, text, from, to}] every leg whose state is not "unchanged", in slip order,
          text:       the first problem in member words, or "" }                                                                          */
   const LEG_STATE_ORDER = ["started", "withdrawn", "side", "moved", "refused", "retry"];
-  const LEG_STATE_OF = { locked: "started", gone: "withdrawn", side: "side", moved: "moved", display_mismatch: "moved", retry: "retry", board_failed: "retry", grade_held: "retry" };
+  /* a problem the server marks retry (board_failed, retry, grade_held, stale quote) says nothing about the leg itself: it is never shown as a change */
+  const LEG_STATE_OF = { locked: "started", gone: "withdrawn", side: "side", moved: "moved", display_mismatch: "moved", retry: "retry", board_failed: "retry", grade_held: "retry", stale: "retry" };
   function checkResult(slip, doc, transport) {
     const out = { ok: false, transport: !!transport, doc: doc || null, checked_at: (doc && doc.checked_at) || null, entry: (doc && doc.entries && doc.entries[slip.platform]) || null, legs: {}, changed: [], text: "" };
     if (!doc) return out;
@@ -481,12 +482,13 @@
       if (!c) continue;
       let st = "unchanged", why = null;
       for (const pr of c.problems || []) {
-        const s2 = LEG_STATE_OF[pr.code] || "refused";
+        const s2 = pr.retry ? "retry" : LEG_STATE_OF[pr.code] || "refused";
         if (st === "unchanged" || LEG_STATE_ORDER.indexOf(s2) < LEG_STATE_ORDER.indexOf(st)) { st = s2; why = pr; }
       }
       if (st === "unchanged" && !c.ok) st = "refused";
-      const now = c.current && isNum(c.current.line) ? c.current.line : null;
-      const row = { state: st, code: why ? why.code : null, text: why ? String(why.text || "") : "", from: st === "moved" ? l.line : null, to: st === "moved" ? now : null };
+      const now = c.current && isNum(c.current.line) ? c.current.line : null, lineMoved = st === "moved" && now != null && now !== l.line;
+      /* from / to only when the LINE itself moved; a changed offer or chance at the same line keeps the server's own words */
+      const row = { state: st, code: why ? why.code : null, text: why ? String(why.text || "") : "", from: lineMoved ? l.line : null, to: lineMoved ? now : null };
       out.legs[l.id] = row;
       if (st !== "unchanged") out.changed.push(Object.assign({ id: l.id, player: l.player }, row));
     }
@@ -535,7 +537,7 @@
         }
         if (!Number.isFinite(t)) untimed++; else if (t > now) next = Math.min(next, t);
         const text = st === "started" ? "Started" : st === "withdrawn" ? "No longer on the board" : st === "side" ? `${cap(l.side)} no longer offered`
-          : st === "moved" ? (from != null && to != null ? `Line moved ${from} → ${to}` : "Offer changed since generation")
+          : st === "moved" ? (from != null && to != null ? `Line moved ${from} → ${to}` : (got && got.state === "moved" && got.text) || "Offer changed since generation")
           : st === "refused" ? ((got && got.text) || "Did not pass recheck") : st === "unchanged" ? "Unchanged since generation" : "";
         legsOut[l.id] = sl.legs[l.id] = { state: st, text, from, to };
         if (st === "started") { nStarted++; sl.started++; } else if (st !== "unchanged" && st !== "unknown") changed++;

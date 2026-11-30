@@ -110,3 +110,24 @@ def test_track_still_rechecks_on_the_server_and_refuses_a_started_leg(env):
     st, doc = post(env, "track", {"idem": idem(), "entry_key": "underdog", "entry_type": "standard", "legs": legs})
     assert st == 409
     assert "locked" in [p["code"] for p in doc["legs"][legs[0]["id"]]["problems"]]
+
+
+def test_a_full_batch_with_its_provenance_still_fits_the_state_limit(env):
+    """12 slips x 6 picks with every field a generated batch now saves (built_at, snapshots, start times, pool counts) stays under the
+    128 KB post_state limit, so a member's largest batch is never refused for size."""
+    st, doc = gen(env, slips=1)
+    one = _batch(env, built_at=doc["built_at"], snapshots={s: doc["built_at"] for s in ("cs2", "nba", "nfl", "lol", "soccer", "tennis")})
+    leg = one["slips"][0]["legs"][0]
+    leg.update(event_label="A very long event label " * 3, stat_label="Kills + assists (combined)", period_label="Maps 1-3",
+               shown_label="Grader leans Over strongly", gen={"rank": 12, "record": "Over in the 55-60% band: 1,450-1,247 since Oct", "research": True,
+                                                          "line_type": "standard"})
+    slips = [{"id": f"s{i:02d}", "platform": "prizepicks", "entry_type": "power", "checked_at": doc["built_at"], "why": "Ranked first " * 6,
+              "all_hit": 0.1234, "payout": {"multiple": 37.5, "entry_type": "power"}, "ev": None, "same_match": False,
+              "legs": [dict(leg, id=f"{leg['id']}-{i}-{j}") for j in range(6)]} for i in range(12)]
+    big = dict(one, slips=slips, note="", pool={"legs": 60, "matches": 30, "markets": [{"sport": "nba", "stat": f"s{k}", "label": "Points + rebounds",
+                                                                                  "legs": 9} for k in range(24)],
+                                               "excluded": {r: 999 for r in ("held", "grade", "side", "started", "feed", "chance", "research", "stake")},
+                                               "unavailable": ["soccer", "tennis"]})
+    n = len(__import__("json").dumps(big).encode())
+    assert n < 128 * 1024, n
+    assert _save(env, big)[0] == 200

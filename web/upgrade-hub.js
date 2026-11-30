@@ -1736,6 +1736,9 @@ export function mount(C) {
   function paintBatch() {
     const box=$('hub-generated');if(!box)return;
     clearTimeout(H.batchTimer);
+    /* a repaint (the status timer, a recheck answer) keeps keyboard focus on the same control when it is still there */
+    const fa=document.activeElement, keep=fa&&box.contains(fa)&&fa.dataset?.hub?`[data-hub="${fa.dataset.hub}"]${fa.dataset.id!=null?`[data-id="${fa.dataset.id}"]`:''}`:'';
+    const refocus=()=>{if(!keep)return;const el=box.querySelector(keep);if(el&&!el.disabled)el.focus({preventScroll:true});};
     const b=H.batch, slips=b?.slips||[];
     if(!slips.length){box.innerHTML=b?.unreadable?'<div class="h-empty"><h3>An earlier batch could not be read</h3><p>Its slips were saved in an older format. Generate a fresh batch for current lines; your slip stays separate.</p><div class="h-empty-acts"><button data-hub="fresh-batch">Generate a fresh batch</button></div></div>'
       :'<div class="h-empty"><h3>Your generated slips appear here</h3><p>Choose how many slips and how many picks per slip. Your slip stays separate.</p></div>';return;}
@@ -1760,10 +1763,11 @@ export function mount(C) {
       const useLabel=recheck?(repl?`Recheck and replace the ${lab} entry`:'Recheck and open in My slip'):(repl?`Replace the ${lab} entry in My slip`:'Open in My slip');
       return `<article class="h-generated-card" data-state="${esc(ss.state)}"><header><span>SLIP ${String(i+1).padStart(2,'0')}</span><strong>${lab} · ${esc(typeLabel(s))}</strong><small>${s.legs.length} picks · ${esc([...new Set(s.legs.map(l=>SPORTS[l.sport]))].join(' + '))}${ss.state!==st.state||st.state==='partly_started'?` · <span class="h-slip-state" data-state="${esc(ss.state)}">${BATCH_STATE[ss.state]}</span>`:''}</small></header>${s.why?`<p class="h-batch-why">${esc(s.why)}</p>`:''}${metrics?`<div class="h-batch-range">${metrics}</div>`:''}<ol>${s.legs.map(l=>`<li${['nba','nfl'].includes(l.sport)?' class="h-leg-face"':''}>${legFace(l)}<div><strong>${esc(l.player)}</strong><small>${esc(SPORTS[l.sport])} · ${esc(l.event_label)}${l.start_utc?` · ${esc(when(l.start_utc))}`:''}</small><span>${esc(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineTag(l)}</span>${legState(l,i)}${l.gen?.record?`<small class="h-batch-record">${esc(l.gen.record)}</small>`:''}<small>${use.get(l.sport+'|'+l.player_key)} of ${slips.length} slips use this player</small></div><b>${pct(l.shown_p)}</b>${old?'<small class="h-gen-at">at generation</small>':''}</li>`).join('')}</ol><footer><button data-hub="use-generated" data-id="${i}"${dis}>${useLabel}</button>${R.me.features?.book_links?`<button data-hub="open-generated" data-id="${i}"${dis}>${recheck?'Recheck and open':'Open'} in ${lab}</button>`:""}${why}${closed?fresh:''}<small id="hub-batch-message-${i}" role="status">${esc(H.batchMsg[i]||'')}</small></footer></article>`;
     }).join('')}</div>`;
+    refocus();
     if(st.recheck_in)H.batchTimer=setTimeout(()=>{if(box.isConnected)paintBatch();},Math.min(st.recheck_in,2147483647));
   }
   /* what the server's recheck found, in one line: "Started: A. Line moved 24.5 → 25.5: B." (the card marks each leg) */
-  const changedLine=res=>{const by=new Map();for(const c of res?.changed||[]){if(c.state==='retry')continue;const k=c.state==='moved'&&c.from!=null&&c.to!=null?`Line moved ${c.from} → ${c.to}`:{started:'Started',withdrawn:'No longer on the board',side:'Side no longer offered',moved:'Offer changed'}[c.state]||c.text||'Did not pass recheck';
+  const changedLine=res=>{const by=new Map();for(const c of res?.changed||[]){if(c.state==='retry')continue;const k=c.state==='moved'&&c.from!=null&&c.to!=null?`Line moved ${c.from} → ${c.to}`:{started:'Started',withdrawn:'No longer on the board',side:'Side no longer offered'}[c.state]||c.text||(c.state==='moved'?'Offer changed':'Did not pass recheck');
     by.set(k,[...(by.get(k)||[]),c.player]);}return [...by].map(([k,ps])=>`${k}: ${ps.join(', ')}.`).join(' ');};
   function slipAnswer(i,e){
     const res=e&&e.check;
@@ -1789,7 +1793,8 @@ export function mount(C) {
   /* Generate a fresh batch: the saved batch's own settings, then Generate, on this explicit click only (owner default 2026-11-30) */
   function freshBatch(){
     const o=H.batch?.options;
-    if(o&&o.source!=='ev'){
+    if(o?.source==='ev'){$('hub-generate')?.focus({preventScroll:true});return;}   /* an EV batch is built on the EV page, never re-run here */
+    if(o){
       const pick=(id,v)=>{const el=$(id);if(!el||v==null)return;const want=String(v);if(![...el.options].some(x=>x.value===want&&!x.disabled)||el.value===want)return;el.value=want;el.dispatchEvent(new Event('change',{bubbles:true}));};
       if(Array.isArray(o.sports)&&o.sports.length)document.querySelectorAll('#hub-generation-sports input').forEach(x=>{const on=o.sports.includes(x.value);if(x.checked!==on){x.checked=on;x.dispatchEvent(new Event('change',{bubbles:true}));}});
       pick('hub-generation-book',o.platform);pick('hub-generation-type',o.entryType);pick('hub-generation-slips',o.count);pick('hub-generation-count',o.size);

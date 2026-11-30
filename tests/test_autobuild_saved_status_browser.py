@@ -313,7 +313,8 @@ def test_unreadable_saved_batch_says_so(browser, env, monkeypatch):
         save_studio(p, studio)
         p.goto(env.url + "/#/slips?tab=build")
         p.reload()
-        p.wait_for_selector('#hub-generated .h-empty h3', timeout=30000)
+        p.wait_for_function("(document.querySelector('#hub-generated .h-empty h3')||{}).textContent==='An earlier batch could not be read'",
+                            timeout=30000)      # the first paint shows the plain empty state until the saved state arrives
         assert p.locator('#hub-generated .h-empty h3').inner_text() == 'An earlier batch could not be read'
         assert p.locator('#hub-generated [data-hub=fresh-batch]').is_visible()
         shot(p, "after-unreadable-batch")
@@ -356,6 +357,41 @@ def test_prizepicks_flex_cannot_pick_two_and_cards_name_the_entry_type(browser, 
         p.evaluate("(()=>{const s=document.getElementById('hub-generation-type');s.value='flex';s.dispatchEvent(new Event('change',{bubbles:true}))})()")
         assert p.evaluate("document.querySelector('#hub-generation-count option[value=\"2\"]').disabled")
         assert p.evaluate("document.getElementById('hub-generation-count').value") == "3"        # the nearest allowed count, never 6
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_a_changed_chance_or_an_outage_never_reads_as_a_moved_line(browser, env, monkeypatch):
+    """A refusal whose line is unchanged (the chance changed: display_mismatch) shows the server's own words, never 'Line moved x -> x';
+    a problem the server marks retry (board_failed) says nothing about the leg and puts no change chip on it."""
+    c, p = v3_page(browser, env, monkeypatch, "slips", DESK, "dark")
+    try:
+        studio = generate(p, env)
+        legs = studio["slips"][0]["legs"]
+
+        def refuse(route):
+            r = route.fetch()
+            d = r.json()
+            a, b = legs[0]["id"], legs[1]["id"]
+            if a in d["legs"]:
+                d["legs"][a].update(ok=False, problems=[{"check": 2, "code": "display_mismatch", "text": "Grader's read changed: now Over 57.0%.", "swap": True}])
+            if b in d["legs"]:
+                d["legs"][b].update(ok=False, problems=[{"check": 1, "code": "board_failed", "text": "Grader could not read the board just now.", "retry": True}])
+            for e in d["entries"].values():
+                e["ok"] = False
+            route.fulfill(response=r, json=d)
+        p.route(RECHECK, refuse)
+        card = p.locator('#hub-generated .h-generated-card').first
+        card.locator('[data-hub=use-generated]').click()
+        p.wait_for_function("document.querySelector('#hub-batch-message-0').textContent.startsWith('Not opened')", timeout=15000)
+        card = p.locator('#hub-generated .h-generated-card').first
+        chip = card.locator('.h-leg-state[data-state=moved]')
+        assert chip.count() == 1 and chip.inner_text() == "Grader's read changed: now Over 57.0%."
+        assert "→" not in card.inner_text()
+        assert card.locator('li').nth(1).locator('.h-leg-state:not([data-state=unchanged])').count() == 0
+        assert "Grader's read changed" in p.locator('#hub-batch-message-0').inner_text()
+        assert not (state(p).get("slip") or {}).get("legs")
         assert not p.errors, p.errors
     finally:
         c.close()
