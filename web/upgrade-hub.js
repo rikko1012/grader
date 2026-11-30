@@ -279,6 +279,8 @@ export function mount(C) {
   const decidedOf = t => Math.max(0,(t?.n||0)-(t?.push||0));
   const hitFrac = (t,sd) => decidedOf(t)?`${countOf(t,sd)}<em>/${decidedOf(t)}</em>`:'—';
   const pushNote = t => t?.push?`${t.push} ${t.push===1?'push':'pushes'}`:'';
+  /* ar-1130: a tennis result's own surface and format (the research rows carry them), under the opponent in the results table */
+  const matchNote = g => {const x=[g?.surface?String(g.surface):'',num(g?.best_of)?`Best of ${g.best_of}`:''].filter(Boolean);return x.length?`<small>${esc(x.join(' · '))}</small>`:'';};
   /* the unit the card's history list counts: CS2 and LoL one total per series, tennis per match */
   const unitWord = (r,n) => r?.sport==='cs2'||r?.sport==='lol'?'series':r?.sport==='tennis'?(n===1?'match':'matches'):(n===1?'game':'games');
   /* owner 2026-11-09: the classic cards' factor panels and every book's odds, on the hub card (web/upgrade-cards.js, display only) */
@@ -1329,7 +1331,7 @@ export function mount(C) {
       if(main.push)rest.unshift(`last ${main.n}, ${pushNote(main)}`);
       add(`Went ${Side} in <b>${k}</b> of the last <b>${decidedOf(main)}</b>${main.push?' decided results':''} at ${esc(r.offer.line)}${rest.length?` <small>(${rest.join(' · ')})</small>`:''}`,recDir(k,decidedOf(main)));
       const l5=w[5];
-      if(l5?.n>=5&&main!==l5&&k*2>main.n&&countOf(l5,side)*2<l5.n)add(`Recent form turned: ${Side} in only <b>${countOf(l5,side)}</b> of the last <b>5</b>`,-1);
+      if(l5?.n>=5&&main!==l5&&k*2>decidedOf(main)&&countOf(l5,side)*2<decidedOf(l5))add(`Recent form turned: ${Side} in only <b>${countOf(l5,side)}</b> of the last <b>${decidedOf(l5)}</b>${l5.push?` decided <small>(last 5, ${pushNote(l5)})</small>`:''}`,-1);
       if(main.n<5)add(`Small sample: only <b>${main.n}</b> past ${main.n===1?'result':'results'} on file for this market`,-1);
     }
     /* 3. average and median of the last 10 (or fewer) results, on the line's own maps / period */
@@ -1351,8 +1353,8 @@ export function mount(C) {
     /* 4. this opponent */
     const hh=doc?.h2h;
     if(hh?.opponent&&hh.n){
-      const k=countOf(hh,side);
-      add(`Vs ${esc(hh.opponent)}: ${Side} in <b>${k}</b> of <b>${hh.n}</b> past ${hh.n===1?'meeting':'meetings'}${num(hh.avg)?`, average <b>${f1(hh.avg)}</b>`:''}`,hh.n>=2?recDir(k,hh.n):0);
+      const k=countOf(hh,side), d=decidedOf(hh);
+      add(`Vs ${esc(hh.opponent)}: ${Side} in <b>${k}</b> of <b>${d}</b> ${hh.push?'decided ':'past '}${d===1?'meeting':'meetings'}${hh.push?` <small>(${hh.n} meetings, ${pushNote(hh)})</small>`:''}${num(hh.avg)?`, average <b>${f1(hh.avg)}</b>`:''}`,d>=2?recDir(k,d):0);
     }
     /* 5. the matchup, per sport, from the doc's own blocks */
     if(r.sport==='cs2'){
@@ -1484,7 +1486,7 @@ export function mount(C) {
     const closingTable=cl?.n?`<details class="h-history-table h-closing-table"><summary>L10 vs closing lines${cl.platform_label?` · ${esc(cl.platform_label)}`:''}</summary><div class="h-scroll-x"><table><thead><tr><th>Date</th><th>Opponent</th><th>Result</th><th>Closing line</th><th>At closing</th></tr></thead><tbody>${(cl.games||[]).map(g=>`<tr><td>${esc(g.date)}</td><td>${esc(g.opponent)}</td><td>${esc(g.value)}</td><td>${esc(g.closing)}</td><td class="h-at-${esc(String(g.at).toLowerCase())}">${esc(g.at)}</td></tr>${movedRow(g.move,5)}`).join('')}</tbody></table></div></details>`:'';
     const chart=H.detailState==='loading'?'<p class="h-detail-loading">Loading this player’s saved results…</p>'
       :H.detailState==='error'?''
-      :series.length?`<div class="h-history-chart" data-hub-chart role="img" aria-label="${series.length} past results compared with ${side} ${esc(line)}"></div><div class="h-legend"><span><i class="hit"></i>${sideWord(side)} hit</span><span><i class="miss"></i>Miss</span><span><i class="push"></i>Push</span><span><i class="line"></i>Line ${esc(line)}</span>${median!=null?`<span><i class="median"></i>Median ${esc(Math.round(median*10)/10)}</span>`:''}</div><details class="h-history-table"><summary>View dates and results</summary><div class="h-scroll-x"><table><thead><tr><th>Date</th><th>Opponent</th><th>Result</th><th>At ${esc(line)}</th></tr></thead><tbody>${series.map(g=>`<tr><td>${esc(g.date)}</td><td>${esc(g.opponent)}</td><td>${esc(g.value)}</td><td class="h-at-${atLine(g.value,line).toLowerCase()}">${atLine(g.value,line)}</td></tr>${movedRow(moves.get(g.date+'|'+g.opponent),4)}`).join('')}</tbody></table></div></details>`
+      :series.length?`<div class="h-history-chart" data-hub-chart role="img" aria-label="${series.length} past results compared with ${side} ${esc(line)}"></div><div class="h-legend"><span><i class="hit"></i>${sideWord(side)} hit</span><span><i class="miss"></i>Miss</span><span><i class="push"></i>Push</span><span><i class="line"></i>Line ${esc(line)}</span>${median!=null?`<span><i class="median"></i>Median ${esc(Math.round(median*10)/10)}</span>`:''}</div><details class="h-history-table"><summary>View dates and results</summary><div class="h-scroll-x"><table><thead><tr><th>Date</th><th>Opponent</th><th>Result</th><th>At ${esc(line)}</th></tr></thead><tbody>${series.map(g=>`<tr><td>${esc(g.date)}</td><td>${esc(g.opponent)}${matchNote(g)}</td><td>${g.zero_filled?`${esc(g.value)} <small>not listed by the source</small>`:esc(g.value)}</td><td class="h-at-${atLine(g.value,line).toLowerCase()}">${atLine(g.value,line)}</td></tr>${movedRow(moves.get(g.date+'|'+g.opponent),4)}`).join('')}</tbody></table></div></details>`
       :'<p class="h-detail-loading">Game-by-game results are not available for this market. The counts above come from its saved board summary.</p>';
     const lh=doc?.history?.line_history, avgClose=num(lh?.avg_closing_l10)?tile(esc(lh.avg_closing_l10),'Avg closing line',`<small>last ${lh.closing_n_l10} ${lh.closing_eligible?'eligible ':''}${lh.closing_n_l10===1?'game':'games'} · ${esc(lh.closing_platform)}</small>`,' is-closing'):'';
     return `${r.research_only?`<p class="h-history-note">${esc(r.scout.validation.detail)}</p>`:''}${whyHtml(r)}${PX().grade?PX().grade(r,doc,pxCtx(r)):''}${r.extra?extraOffer(r):''}<div class="h-history-summary">${hitTiles}${h2hTile}${seasonTile}${closingTile}${avgClose}</div>
