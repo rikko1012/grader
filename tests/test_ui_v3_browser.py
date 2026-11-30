@@ -20,13 +20,17 @@ GROUPS = {
     "lol": ("/lol#all-sports", "#u-hub:not([hidden])", True),
     "sports": ("/sports#/board", "#u-hub:not([hidden])", True),
     "record": ("/record", "#record", False),
-    "landing": ("/", "body", False),
+    "landing": ("/", "body", False),            # the default story page (web/v3/landing-story.html, f7802893)
+    "landing-rollback": ("/", "body", False),   # SCOUT_LANDING_STORY=0: the previous landing (web/v3/landing.html)
 }
+LANDINGS = ("landing", "landing-rollback")
 
 
 def v3_page(browser, env, monkeypatch, group, size, theme):
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     monkeypatch.setenv("SCOUT_PUBLIC_RECORD", "1")
+    if group in LANDINGS:                      # f7802893 made the story page the default; both presentations stay covered
+        monkeypatch.setenv("SCOUT_LANDING_STORY", "0" if group == "landing-rollback" else "1")
     path, ready, signed_in = GROUPS[group]
     c = context(browser, env, size) if signed_in else browser.new_context(viewport=size)
     c.route("https://fonts.*/**", lambda r: r.abort())
@@ -36,7 +40,7 @@ def v3_page(browser, env, monkeypatch, group, size, theme):
     p.on("pageerror", lambda e: p.errors.append(str(e)))
     p.goto(env.url + path)
     p.wait_for_selector(ready, timeout=30000, state="attached")
-    if group != "landing":                     # the v3 landing (landing_v3.py) is one self-contained page: no shell bundle
+    if group not in LANDINGS:                  # the v3 landing (landing_v3.py) is one self-contained page: no shell bundle
         p.wait_for_function("!!window.ScoutV3")
     return c, p
 
@@ -56,12 +60,18 @@ def test_v3_shell_on_every_page_group(browser, env, monkeypatch, group, size, th
     try:
         member = GROUPS[group][2]
         assert p.evaluate("document.documentElement.dataset.uiV3") == "1"
-        want = "dark" if group == "landing" else theme        # the v3 landing (landing_v3.py) is pinned dark
+        want = "dark" if group in LANDINGS else theme         # the v3 landing (landing_v3.py) is pinned dark
         assert p.evaluate("document.documentElement.dataset.theme") == want
         bg = p.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sc-bg').trim()")
         assert bg.upper() == ("#F6F7F9" if want == "light" else "#080B13")
-        if group == "landing":                                 # the Prop Grader landing (owner brief Nov 23): Geist, its own tokens
+        if group == "landing-rollback":                        # the Prop Grader landing (owner brief Nov 23): Geist, its own tokens
             assert p.evaluate("getComputedStyle(document.body).fontFamily").startswith('Geist')
+        elif group == "landing":
+            # f7802893 (owner-approved split hero, 2026-11-24) serves web/v3/landing-story.html by default; its body uses the
+            # v3 product font var(--sc-font) = Outfit (Geist is only its metric fallback face), so the page matches the product.
+            assert p.evaluate("getComputedStyle(document.body).fontFamily").startswith('Outfit')
+            assert p.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sc-font')").strip().startswith("Outfit")
+            assert p.evaluate("document.documentElement.dataset.v3Page") == "landing" and p.locator(".nav-cta").count() >= 1
         else:
             assert p.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sc-font')").strip().startswith("Outfit")
         if member:

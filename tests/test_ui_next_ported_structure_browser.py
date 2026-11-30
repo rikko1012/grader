@@ -50,12 +50,16 @@ def test_desktop_first_row_high_on_the_screen_with_ten_rows_and_one_toolbar(ctx,
       return {first: document.querySelector('#hub-rows tr').getBoundingClientRect().top, toolbarH: tb.height, mids: ctl,
               visible: rows.filter(r => { const b = r.getBoundingClientRect(); return b.top >= 0 && b.bottom <= vh; }).length,
               heights: rows.slice(0, 12).map(r => Math.round(r.getBoundingClientRect().height)),
+              sports: rows.slice(0, 12).map(r => r.dataset.record.split('|')[0]),
               player: Math.round(document.querySelector('#hub-rows tr[data-record] td.h-c-player').getBoundingClientRect().width)}; }""")
     assert m['player'] >= 120, m                                 # the name keeps its width with the Edge column on
     assert m['first'] <= 200, m
     assert m['visible'] >= 10, m
     assert m['toolbarH'] <= 52 and max(m['mids']) - min(m['mids']) <= 3, m   # one toolbar row
-    assert all(48 <= h <= 68 for h in m['heights']), m['heights']   # compact rows: 52px, 65px with a PrizePicks line kind under the line
+    # compact rows: 52px, 65px with a PrizePicks line kind under the line. NBA / NFL rows carry one more line, their odds (owner
+    # 2026-11-12 'make sure they all have grades and odds', c1d0436a), so they get the 92px limit 7a5e152a set in the sibling tests.
+    assert len(m['sports']) == len(m['heights']) and all(m['sports']), m
+    assert all(48 <= h <= (92 if sp in ('nba', 'nfl') else 68) for h, sp in zip(m['heights'], m['sports'])), list(zip(m['heights'], m['sports']))
     assert p.locator('#hub-games, .h-games, .h-tools-menu, .h-classic, .h-nav-mobile, .h-mobile-slip').count() == 0
     assert p.locator('#u-hub [data-hub=close]').locator('visible=true').count() == 1
     nav = [t.strip() for t in p.locator('.h-sidebar nav [data-hub=section]').all_text_contents()]
@@ -143,7 +147,8 @@ def test_every_entry_point_opens_the_one_card_with_a_pinned_add(ctx, env, size):
     assert 'Seen' in p.locator('#hub-detail .h-line-shop thead').text_content()
     # 3) Ask is the Genie inside the card
     p.locator('#hub-detail [role=tab][data-id=ask]').click()
-    assert p.locator('#hub-ask-q').is_visible() and 'scout evidence guide' in p.locator('#hub-detail').inner_text().lower()
+    # Owner rename Scout -> Grader (2026-11-25, b85287b7): the guide summary is 'Grader evidence guide'.
+    assert p.locator('#hub-ask-q').is_visible() and 'grader evidence guide' in p.locator('#hub-detail').inner_text().lower()
     p.keyboard.press('Escape')
     assert p.locator('#hub-card').is_hidden()
     # 4) the Side button of a row without an offered Grader side opens the same card

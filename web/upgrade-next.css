@@ -91,6 +91,9 @@ html[data-ui=next] #u-hub .h-segment button:last-child{border-right:0}
 html[data-ui=next] #u-hub .h-segment button[aria-pressed=true]{background:var(--n-t1);color:var(--n-bg);font-weight:600}
 html[data-ui=next] #u-hub .h-segment button[hidden]{display:none}
 html[data-ui=next] #u-hub :is(.h-filter-toggle,#hub-views-toggle,.h-refresh,.h-ev-link,.h-focus-toggle,.h-sort-dir){min-height:32px;padding:4px 10px;background:var(--n-s1);border:1px solid var(--n-line2);color:var(--n-t1);font:500 12px/1 var(--n-font);border-radius:var(--n-r)}
+/* the toolbar's EV link (renamed from 'Best prices' in T14, a590f668) is two letters: keep it a full 44px-wide target, as the
+   previous design does (upgrade-hub-plus.css), instead of a 36px box (2026-11-30); the desktop search min-width gives the 8px back */
+html[data-ui=next] #u-hub .h-ev-link{min-width:44px;justify-content:center;text-align:center}
 html[data-ui=next] #u-hub .h-count-badge{min-width:16px;height:16px;padding:0 4px;border-radius:var(--n-r);background:var(--n-acc);color:var(--n-acc-on);font:600 10px/16px var(--n-mono);border:0}
 html[data-ui=next] #u-hub .h-count-badge:empty{display:none}
 html[data-ui=next] #u-hub .h-pop{background:var(--n-s2);border:1px solid var(--n-line3);border-radius:var(--n-r);box-shadow:0 0 0 1px var(--n-bg);padding:12px}
@@ -649,7 +652,7 @@ html[data-ui=next] #u-hub#u-hub #hub-table#hub-table .h-c-line small .h-was{disp
 @media(min-width:1101px){
  html[data-ui=next] #u-hub .h-toolbar .h-platform{flex:0 0 auto;max-width:100%;min-width:0;overflow:visible;flex-wrap:wrap}
  html[data-ui=next] #u-hub .h-toolbar .h-platform>button{flex:none;white-space:nowrap}
- html[data-ui=next] #u-hub .h-toolbar .h-search{flex:1 1 180px;min-width:180px}
+ html[data-ui=next] #u-hub .h-toolbar .h-search{flex:1 1 172px;min-width:172px}   /* was 180: gives back the 8px the 44px EV link gained (2026-11-30), so the one-row bar keeps its width and wraps exactly where it did */
 }
 @media(max-width:1100px){
  html[data-ui=next] #u-hub .h-toolbar .h-platform{min-width:0;max-width:100%;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none;
@@ -830,7 +833,10 @@ html[data-ui=next] #u-hub#u-hub #hub-table#hub-table#hub-table .h-m-vs{display:n
  html[data-ui=next] #u-hub .h-phone-more :is(.h-groupmode,.h-viewmode){display:flex}
  html[data-ui=next] #u-hub .h-phone-more :is(.h-groupmode,.h-viewmode) button{flex:1}
  /* -- the board row: photo, name, stat + scope · matchup on the left; line, side + chance, letter on the right; one + -- */
- html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]{display:grid;grid-template-columns:minmax(30%,1fr) auto minmax(0,auto) 44px;
+ /* the name column keeps at least 33% of the row (the pre-#74 narrow-phone value): #74 cut it to 30%, so NBA names were cut on
+    390px phones (owner Nov 6: names are never cut). 36% (the older wide-phone value) is too much now that NBA / NFL rows carry the
+    odds line: a long Grader cell then wraps past the 104px phone row (2026-11-30). */
+ html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]{display:grid;grid-template-columns:minmax(33%,1fr) auto minmax(0,auto) 44px;
   grid-template-areas:"player line scout add" "market market lines add";gap:2px 8px;align-items:center;padding:5px 6px;min-height:56px;border-bottom:1px solid var(--n-line)}
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>td{padding:0;border:0;min-width:0;background:transparent}
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>:is(.h-c-watch,.h-c-proj,.h-c-hits,.h-c-edge,.h-c-medge){display:none}
@@ -900,7 +906,7 @@ html[data-ui=next] #u-hub#u-hub #hub-table#hub-table#hub-table .h-m-vs{display:n
 @media(min-width:600px){html[data-ui=next] #u-hub .h-more-sheet .h-more-phone{display:none}}
 html[data-ui=next] #u-hub .h-dec-stake{display:inline-flex;align-items:center;margin-left:8px;padding:1px 6px;border:1px solid var(--n-line2);border-radius:var(--n-r);font:600 11px/1.4 var(--n-mono);color:var(--n-t2)}
 @media(max-width:360px){
- html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]{grid-template-columns:minmax(30%,1fr) auto minmax(0,auto) 44px;gap:2px 6px}
+ html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]{grid-template-columns:minmax(33%,1fr) auto minmax(0,auto) 44px;gap:2px 6px}
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-scout{max-width:min(52vw,170px,100%)}
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-scout .h-direction{font-size:12px;gap:3px}
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-line b{font-size:15px}
