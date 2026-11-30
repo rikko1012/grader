@@ -1003,7 +1003,8 @@ export function mount(C) {
       const state=await api('state'), p=state.prefs?.researchHub||{};
       if(state.studio?.version===1 && Array.isArray(state.studio.slips)) {
         const slips=state.studio.slips.slice(0,12).filter(s=>s&&C.PLATFORMS[s.platform]&&C.PLATFORMS[s.platform].types.some(t=>t[0]===s.entry_type)&&Array.isArray(s.legs)&&s.legs.length>=2&&s.legs.length<=8&&s.legs.every(C.cleanLeg));
-        H.batch={...state.studio,slips};H.batchSaved=true;paintBatch();
+        /* R1 2026-11-30: a saved slip this page cannot read is never dropped silently - the batch says how many it could not show */
+        H.batch={...state.studio,slips,unreadable:Math.min(12,state.studio.slips.length)-slips.length};H.batchSaved=true;H.batchCheck={};H.batchMsg={};paintBatch();
         if($('hub-generation-repeats'))$('hub-generation-repeats').value=state.studio.options?.noRepeatProps?'none':'allow';
       }
       const clean = values => !Array.isArray(values)?[]:values.filter(v=>v&&typeof v.name==='string'&&v.filters&&typeof v.filters==='object').slice(0,12).map((v,i)=>{
@@ -1699,12 +1700,15 @@ export function mount(C) {
         research:sports.some(s=>s==='nba'||s==='nfl'),side:$('hub-generation-side').value,awpHs:cleanAwpHs($('hub-generation-awphs')?.value),sports};
       const batch=await C.generateBatch(pool,options,text=>{status.textContent=text;});
       if(!batch.slips.length)throw new Error(batch.note||'No combinations passed recheck. Widen your settings.');
-      H.batch=batch;H.batchSaved=false;paintBatch();
+      H.batch=batch;H.batchSaved=false;H.batchCheck={};H.batchMsg={};H.genFailed=false;paintBatch();
       await saveBatch();
       status.textContent=`${batch.slips.length} of ${options.count} slips generated and rechecked. ${batch.note||'Review them below; your slip is unchanged.'}`;
-    } catch(e){status.textContent=e.status?'Could not verify current offers. Your draft was kept. Try again.':e.message;
-      /* T2: the earlier run's slips stayed on screen under the new settings' summary after a failed run; they are cleared */
-      H.batch=null;H.batchSaved=false;paintBatch();}
+    } catch(e){
+      /* R1 2026-11-30 (owner default, replaces T2's clear): a failed run keeps the earlier batch on screen with its own status and a line
+         saying this run did not finish, so a reload never brings it back looking current; nothing saved is deleted */
+      const kept=!!H.batch?.slips?.length;
+      status.textContent=(e.status?'Could not verify current offers. Your draft was kept. Try again.':e.message)+(kept?' Your earlier batch stays below with its status.':'');
+      H.genFailed=kept;paintBatch();}
     finally{H.generating=false;button.disabled=false;button.textContent='Generate slips';}
   }
   async function saveBatch() {
@@ -1717,26 +1721,92 @@ export function mount(C) {
     } catch(e){H.batchSaved=false;}
     paintBatch();
   }
+  /* R1 2026-11-30: a saved batch reads Current / Needs recheck / Partly started / Historical (C.batchStatus: the server's clock, the saved
+     start times, this page's boards and this visit's recheck answers - never a new request). Chances and payouts are labelled as the values
+     at generation once the batch is not current; a slip with a started pick cannot be opened, and Generate a fresh batch is one click. */
+  const BATCH_STATE={current:'Current',needs_recheck:'Needs recheck',partly_started:'Partly started',historical:'Historical'};
+  H.batchCheck={};H.batchMsg={};H.batchTimer=0;
+  const typeLabel=s=>(C.PLATFORMS[s.platform]?.types.find(t=>t[0]===s.entry_type)||[])[1]||s.entry_type;
+  function batchWhy(st,b){
+    const at=b.built_at||b.created_at;
+    if(st.state==='historical')return 'Every game in this batch has started. It stays here for your reference; none of its slips can be opened.';
+    if(st.state==='partly_started')return `${st.started} of ${st.total} picks have started. A slip with a started pick cannot be opened; the others are rechecked before they open.`;
+    if(st.state==='current')return `Built from the board at ${when(at)}. Each slip is rechecked again when you open it.`;
+    const moved=Object.values(st.legs).filter(l=>!['started','unchanged','unknown'].includes(l.state)).length;
+    if(moved)return `${moved} ${moved===1?'pick has':'picks have'} changed since generation. Each slip is rechecked before it opens.`;
+    if(!b.built_at)return 'Saved before batches recorded the server build time. Each slip is rechecked before it opens.';
+    return 'Generated more than 10 minutes ago. Each slip is rechecked before it opens.';
+  }
   function paintBatch() {
     const box=$('hub-generated');if(!box)return;
+    clearTimeout(H.batchTimer);
+    /* a repaint (the status timer, a recheck answer) keeps keyboard focus on the same control when it is still there */
+    const fa=document.activeElement, keep=fa&&box.contains(fa)&&fa.dataset?.hub?`[data-hub="${fa.dataset.hub}"]${fa.dataset.id!=null?`[data-id="${fa.dataset.id}"]`:''}`:'';
+    const refocus=()=>{if(!keep)return;const el=box.querySelector(keep);if(el&&!el.disabled)el.focus({preventScroll:true});};
     const b=H.batch, slips=b?.slips||[];
-    if(!slips.length){box.innerHTML='<div class="h-empty"><h3>Your generated slips appear here</h3><p>Choose how many slips and how many picks per slip. Your slip stays separate.</p></div>';return;}
+    if(!slips.length){box.innerHTML=b?.unreadable?'<div class="h-empty"><h3>An earlier batch could not be read</h3><p>Its slips were saved in an older format. Generate a fresh batch for current lines; your slip stays separate.</p><div class="h-empty-acts"><button data-hub="fresh-batch">Generate a fresh batch</button></div></div>'
+      :'<div class="h-empty"><h3>Your generated slips appear here</h3><p>Choose how many slips and how many picks per slip. Your slip stays separate.</p></div>';return;}
+    const st=C.batchStatus?C.batchStatus(b,undefined,H.batchCheck):{state:'needs_recheck',legs:{},slips:slips.map(()=>({state:'needs_recheck',legs:{}})),started:0,total:0};
+    const old=st.state!=='current', genAt=esc(when(b.built_at||b.created_at)), atGen=old?' at generation':'';
     const use=new Map();slips.forEach(s=>s.legs.forEach(l=>{const k=l.sport+'|'+l.player_key;use.set(k,(use.get(k)||0)+1);}));
     const lineTag=l=>l.book==='prizepicks'&&C.lineKind?` <em class="h-line-tag">${esc(C.lineKind('prizepicks',l.gen?.line_type))}</em>`:l.gen?.line_type&&l.gen.line_type!=='standard'?` <em class="h-line-tag">${esc(l.gen.line_type[0].toUpperCase()+l.gen.line_type.slice(1))}</em>`:'';
     const legFace=l=>C.faceHtml?C.faceHtml(l.sport,{key:l.player_key,name:l.player,team:(R.boards[l.sport]?.recs.get(C.offerKey(l.book,l.row_id))?.player.team_abbr)||l.team,size:32,cls:'h-face'}):'';
-    box.innerHTML=`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate slips</h2><p>${H.batchSaved?'Saved to your account':'Not yet saved across devices'} · generated ${esc(when(b.created_at))}${b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header><p class="h-batch-note">${b.options?.source==='ev'?'Built from positive-EV book-priced legs using the selected entry rules. The chance beside each leg remains Grader’s published chance, not the book estimate. Every slip is rechecked when opened.':'Ranked by what each chance band has won on settled results. The chance beside a leg is the model’s published chance; all-hit chance multiplies the ranked leg chances across different matches, and a push counts as not winning. Repeated players across slips share risk. Every slip is rechecked when opened.'}</p>${b.pool?.markets?.length?`<details class="h-batch-note"><summary>Available markets used for ranking</summary><p>${b.pool.markets.map(m=>`${esc(SPORTS[m.sport]||m.sport)} · ${esc(m.label)}: ${esc(m.legs)} eligible props`).join(" · ")}</p><p>The highest-ranked eligible combination is selected under your entry rules. A market is not added just to balance the mix.</p></details>`:""}<div class="h-batch-grid">${slips.map((s,i)=>{
-      const metrics=[num(s.all_hit)?`<span>All-hit chance <b>${pct(s.all_hit)}</b></span>`:(s.same_match?'<span>Legs share a match <b>No all-hit chance</b></span>':''),
-        s.payout&&num(s.payout.multiple)?`<span>All-hit payout <b>${esc(s.payout.multiple)}×</b></span>`:'',
-        s.ev&&num(s.ev.ev)?`<span>Expected return <b>${pct(s.ev.ev)}</b></span>`:''].filter(Boolean).join('');
-      return `<article class="h-generated-card"><header><span>SLIP ${String(i+1).padStart(2,'0')}</span><strong>${esc(C.PLATFORMS[s.platform].label)} · ${esc(s.entry_type)}</strong><small>${s.legs.length} picks · ${esc([...new Set(s.legs.map(l=>SPORTS[l.sport]))].join(' + '))}</small></header>${s.why?`<p class="h-batch-why">${esc(s.why)}</p>`:''}${metrics?`<div class="h-batch-range">${metrics}</div>`:''}<ol>${s.legs.map(l=>`<li${['nba','nfl'].includes(l.sport)?' class="h-leg-face"':''}>${legFace(l)}<div><strong>${esc(l.player)}</strong><small>${esc(SPORTS[l.sport])} · ${esc(l.event_label)}</small><span>${esc(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineTag(l)}</span>${l.gen?.record?`<small class="h-batch-record">${esc(l.gen.record)}</small>`:''}<small>${use.get(l.sport+'|'+l.player_key)} of ${slips.length} slips use this player</small></div><b>${pct(l.shown_p)}</b></li>`).join('')}</ol><footer><button data-hub="use-generated" data-id="${i}">${T.legs.some(l=>l.book===s.platform)?'Replace the '+esc(C.PLATFORMS[s.platform].label)+' entry in My slip':'Open in My slip'}</button>${R.me.features?.book_links?`<button data-hub="open-generated" data-id="${i}">Open in ${esc(C.PLATFORMS[s.platform].label)}</button>`:""}<small id="hub-batch-message-${i}" role="status"></small></footer></article>`;
+    const legState=(l,i)=>{const x=st.slips[i]?.legs[l.id]||st.legs[l.id];if(!x||x.state==='unknown')return '';if(x.state==='unchanged'&&!(H.batchCheck[i]&&!H.batchCheck[i].transport))return '';
+      return `<small class="h-leg-state" data-state="${esc(x.state)}">${esc(x.text)}</small>`;};
+    const fresh='<button class="h-fresh" data-hub="fresh-batch">Generate a fresh batch</button>';
+    box.innerHTML=`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate slips</h2><p><span class="h-batch-state" data-state="${st.state}">${BATCH_STATE[st.state]}</span> · generated ${genAt} · ${H.batchSaved?'Saved to your account':'Not yet saved across devices'}${b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header>`
+      +`<div class="h-batch-status" data-state="${st.state}" role="status"><p>${H.genFailed?'<b>The latest Generate did not finish.</b> These are your earlier slips. ':''}${esc(batchWhy(st,b))}${old?` Chances, payouts and expected returns below are the values at generation (${genAt}), not current values.`:''}${b.unreadable?` ${b.unreadable} earlier ${b.unreadable===1?'slip':'slips'} could not be read.`:''}</p>${old?fresh:''}</div>`
+      +`<p class="h-batch-note">${b.options?.source==='ev'?'Built from positive-EV book-priced legs using the selected entry rules. The chance beside each leg remains Grader’s published chance, not the book estimate. Every slip is rechecked when opened.':'Ranked by what each chance band has won on settled results. The chance beside a leg is the model’s published chance; all-hit chance multiplies the ranked leg chances across different matches, and a push counts as not winning. Repeated players across slips share risk. Every slip is rechecked when opened.'}</p>${b.pool?.markets?.length?`<details class="h-batch-note"><summary>Available markets used for ranking</summary><p>${b.pool.markets.map(m=>`${esc(SPORTS[m.sport]||m.sport)} · ${esc(m.label)}: ${esc(m.legs)} eligible props`).join(" · ")}</p><p>The highest-ranked eligible combination is selected under your entry rules. A market is not added just to balance the mix.</p></details>`:""}<div class="h-batch-grid">${slips.map((s,i)=>{
+      const ss=st.slips[i]||{state:st.state}, closed=ss.state==='historical'||ss.state==='partly_started', recheck=!closed&&ss.state!=='current';
+      const metrics=[num(s.all_hit)?`<span>All-hit chance${atGen} <b>${pct(s.all_hit)}</b></span>`:(s.same_match?'<span>Legs share a match <b>No all-hit chance</b></span>':''),
+        s.payout&&num(s.payout.multiple)?`<span>All-hit payout${atGen} <b>${esc(s.payout.multiple)}×</b></span>`:'',
+        s.ev&&num(s.ev.ev)?`<span>Expected return${atGen} <b>${pct(s.ev.ev)}</b></span>`:''].filter(Boolean).join('');
+      const why=closed?`<small class="h-batch-closed" id="hub-batch-reason-${i}">${ss.state==='historical'?'Every game in this slip has started.':'A game in this slip has started.'} It cannot be opened. Generate a fresh batch for current lines.</small>`:'';
+      const dis=closed?` disabled aria-describedby="hub-batch-reason-${i}"`:'';
+      const repl=T.legs.some(l=>l.book===s.platform), lab=esc(C.PLATFORMS[s.platform].label);
+      const useLabel=recheck?(repl?`Recheck and replace the ${lab} entry`:'Recheck and open in My slip'):(repl?`Replace the ${lab} entry in My slip`:'Open in My slip');
+      return `<article class="h-generated-card" data-state="${esc(ss.state)}"><header><span>SLIP ${String(i+1).padStart(2,'0')}</span><strong>${lab} · ${esc(typeLabel(s))}</strong><small>${s.legs.length} picks · ${esc([...new Set(s.legs.map(l=>SPORTS[l.sport]))].join(' + '))}${ss.state!==st.state||st.state==='partly_started'?` · <span class="h-slip-state" data-state="${esc(ss.state)}">${BATCH_STATE[ss.state]}</span>`:''}</small></header>${s.why?`<p class="h-batch-why">${esc(s.why)}</p>`:''}${metrics?`<div class="h-batch-range">${metrics}</div>`:''}<ol>${s.legs.map(l=>`<li${['nba','nfl'].includes(l.sport)?' class="h-leg-face"':''}>${legFace(l)}<div><strong>${esc(l.player)}</strong><small>${esc(SPORTS[l.sport])} · ${esc(l.event_label)}${l.start_utc?` · ${esc(when(l.start_utc))}`:''}</small><span>${esc(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineTag(l)}</span>${legState(l,i)}${l.gen?.record?`<small class="h-batch-record">${esc(l.gen.record)}</small>`:''}<small>${use.get(l.sport+'|'+l.player_key)} of ${slips.length} slips use this player</small></div><b>${pct(l.shown_p)}</b>${old?'<small class="h-gen-at">at generation</small>':''}</li>`).join('')}</ol><footer><button data-hub="use-generated" data-id="${i}"${dis}>${useLabel}</button>${R.me.features?.book_links?`<button data-hub="open-generated" data-id="${i}"${dis}>${recheck?'Recheck and open':'Open'} in ${lab}</button>`:""}${why}${closed?fresh:''}<small id="hub-batch-message-${i}" role="status">${esc(H.batchMsg[i]||'')}</small></footer></article>`;
     }).join('')}</div>`;
+    refocus();
+    if(st.recheck_in)H.batchTimer=setTimeout(()=>{if(box.isConnected)paintBatch();},Math.min(st.recheck_in,2147483647));
+  }
+  /* what the server's recheck found, in one line: "Started: A. Line moved 24.5 → 25.5: B." (the card marks each leg) */
+  const changedLine=res=>{const by=new Map();for(const c of res?.changed||[]){if(c.state==='retry')continue;const k=c.state==='moved'&&c.from!=null&&c.to!=null?`Line moved ${c.from} → ${c.to}`:{started:'Started',withdrawn:'No longer on the board',side:'Side no longer offered'}[c.state]||c.text||(c.state==='moved'?'Offer changed':'Did not pass recheck');
+    by.set(k,[...(by.get(k)||[]),c.player]);}return [...by].map(([k,ps])=>`${k}: ${ps.join(', ')}.`).join(' ');};
+  function slipAnswer(i,e){
+    const res=e&&e.check;
+    if(!res||res.transport){H.batchMsg[i]='Could not recheck this slip. Your draft was kept. Try again.';return;}
+    H.batchCheck[i]=res;
+    const what=changedLine(res);
+    H.batchMsg[i]=(what?`Not opened. ${what}`:`Not opened. ${e.message||res.text||'This entry no longer passes recheck.'}`)+' Your draft was kept.';
   }
   async function useGenerated(id) {
-    const s=H.batch?.slips?.[Number(id)];if(!s||H.usingBatch)return;
+    const i=Number(id), s=H.batch?.slips?.[i];if(!s||H.usingBatch)return;
+    if(['historical','partly_started'].includes(C.batchStatus?.(H.batch,undefined,H.batchCheck)?.slips?.[i]?.state))return paintBatch();   /* never sent: a started slip cannot be opened */
     H.usingBatch=true;
-    try {await C.useGenerated(s);paintBatch();$('hub-batch-message-'+id).textContent='Rechecked and opened in My slip.';H.studioTab='slip';refreshSlip();C.say('Rechecked and opened in My slip.');}
-    catch(e){$('hub-batch-message-'+id).textContent=e.status?'Could not recheck this slip. Your draft was kept.':e.message;}
+    try {const res=await C.useGenerated(s);H.batchCheck[i]=res;H.batchMsg[i]='Rechecked and opened in My slip.';paintBatch();H.studioTab='slip';refreshSlip();C.say('Rechecked and opened in My slip.');}
+    catch(e){if(e.check)slipAnswer(i,e);else H.batchMsg[i]=e.status?'Could not recheck this slip. Your draft was kept.':e.message;paintBatch();}
     finally{H.usingBatch=false;}
+  }
+  async function openGeneratedSlip(id){
+    const i=Number(id), s=H.batch?.slips?.[i];if(!s)return;
+    if(['historical','partly_started'].includes(C.batchStatus?.(H.batch,undefined,H.batchCheck)?.slips?.[i]?.state))return paintBatch();
+    try{const res=await C.openGenerated(s);if(res){H.batchCheck[i]=res;H.batchMsg[i]='';}}
+    catch(e){if(e.check)slipAnswer(i,e);else H.batchMsg[i]=e.message||'The line check failed. No book was opened. Try again.';paintBatch();}
+  }
+  /* Generate a fresh batch: the saved batch's own settings, then Generate, on this explicit click only (owner default 2026-11-30) */
+  function freshBatch(){
+    const o=H.batch?.options;
+    if(o?.source==='ev'){$('hub-generate')?.focus({preventScroll:true});return;}   /* an EV batch is built on the EV page, never re-run here */
+    if(o){
+      const pick=(id,v)=>{const el=$(id);if(!el||v==null)return;const want=String(v);if(![...el.options].some(x=>x.value===want&&!x.disabled)||el.value===want)return;el.value=want;el.dispatchEvent(new Event('change',{bubbles:true}));};
+      if(Array.isArray(o.sports)&&o.sports.length)document.querySelectorAll('#hub-generation-sports input').forEach(x=>{const on=o.sports.includes(x.value);if(x.checked!==on){x.checked=on;x.dispatchEvent(new Event('change',{bubbles:true}));}});
+      pick('hub-generation-book',o.platform);pick('hub-generation-type',o.entryType);pick('hub-generation-slips',o.count);pick('hub-generation-count',o.size);
+      pick('hub-generation-mix',o.mix);pick('hub-generation-games',o.games);pick('hub-generation-repeats',o.noRepeatProps?'none':'allow');
+      pick('hub-generation-lines',o.lines);pick('hub-generation-side',o.side||'any');pick('hub-generation-awphs',o.awpHs);
+    }
+    $('hub-generate')?.focus({preventScroll:true});
+    return generate();
   }
   function generatorHtml() {
     return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks.</p><fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${allowed().map(s=>`<label><input type="checkbox" value="${s}"${['soccer','tennis'].includes(s)?'':' checked'}><span>${SPORTS[s]}</span></label>`).join('')}</fieldset><div class="h-generator-controls">
@@ -2345,7 +2415,7 @@ export function mount(C) {
     // By game keeps the board's filters: the games listed are the ones those filters show
     'game-board'(id){H.game=id;H.view='list';H.page=0;section('board');$('hub-center').scrollTop=0;},
     'price-draft':id=>priceDraft(id), 'copy-price-draft':()=>priceDraft(priceDraftRequest,true), 'price-draft-copy':id=>priceDraft(id,true),
-    generate, 'use-generated':useGenerated, 'open-generated':i=>C.openGenerated(H.batch?.slips?.[Number(i)]), 'open-line':()=>C.openLine(rec(H.detail),H.histSide), 'save-batch':saveBatch,
+    generate, 'use-generated':useGenerated, 'open-generated':openGeneratedSlip, 'fresh-batch':freshBatch, 'open-line':()=>C.openLine(rec(H.detail),H.histSide), 'save-batch':saveBatch,
     'player-market'(id){if(rec(id))openCard(id,H.cardTab);},
     /* QOL 2026-11-07: Done inside the pop-over hands focus back to the Filters button (it stayed on the hidden Done button) */
     filters(id,el){togglePop('filter');if(el?.closest('.h-pop'))$('hub-filters-toggle').focus({preventScroll:true});}, 'views-menu'(){togglePop('views');}, more(){togglePop('more');},
@@ -2631,8 +2701,13 @@ export function mount(C) {
     const want=sameBook?old:(H.genEntry?.[p]||old);           /* another platform: that platform's own last choice */
     if(C.PLATFORMS[p].types.some(t=>t[0]===want))$('hub-generation-type').value=want;
     if($('hub-generation-type-help'))$('hub-generation-type-help').innerHTML=entryHelp(p);
-    for(const o of $('hub-generation-count').options)o.disabled=(p==='prizepicks'&&Number(o.value)>6)||(p==='underdog'&&$('hub-generation-type').value==='flex'&&Number(o.value)<3);
-    if($('hub-generation-count').selectedOptions[0]?.disabled)$('hub-generation-count').value=p==='prizepicks'?'6':'3';
+    /* W9 2026-11-30: Flex starts at 3 picks on both platforms (the server refuses a 2-pick Flex); a count that is no longer allowed
+       moves to the nearest allowed one (a 2-pick Flex becomes 3, never 6) */
+    const flex=$('hub-generation-type').value==='flex';
+    for(const o of $('hub-generation-count').options)o.disabled=(p==='prizepicks'&&Number(o.value)>6)||(flex&&Number(o.value)<3);
+    const cnt=$('hub-generation-count');
+    if(cnt.selectedOptions[0]?.disabled){const cur=Number(cnt.value),ok=[...cnt.options].filter(o=>!o.disabled).map(o=>Number(o.value));
+      if(ok.length)cnt.value=String(ok.reduce((a,b)=>Math.abs(b-cur)<Math.abs(a-cur)?b:a));}
     const stacks=$('hub-generation-games').querySelector('option[value="stacks"]');
     stacks.disabled=p!=='underdog';if(stacks.disabled&&$('hub-generation-games').value==='stacks')$('hub-generation-games').value='spread';
     const mixed=$('hub-generation-mix').querySelector('option[value="mixed"]');
