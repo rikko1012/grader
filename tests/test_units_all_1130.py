@@ -471,6 +471,36 @@ def test_classic_board_texts_show_the_stake_and_never_0u(tmp_path):
         assert "0U" not in x["stake"].replace("1.0U", "") and "0 units" not in x["why"] and "0 units" not in x["ltl"]
 
 
+@pytest.mark.skipif(NODE is None, reason="node not installed")
+def test_compare_tray_chip_and_cap_tooltip_follow_the_model_stake(tmp_path):
+    """Fixer (review 2026-11-30): the compare tray keeps units_model (card rows too) and breaks ties on the model's stake; with
+    ua-1 on, the 'Bets only' chip and the same-match cap tooltip say what is true of the shown stakes. Flag off: as before."""
+    from tests.test_audit13_site_ui import run_page
+    out = run_page(tmp_path, """(() => {
+      const base = {side: "More", p: 0.64, grade: "B+", model_grade: "B+", state: "GRADE"};
+      const capped = Object.assign({}, base, {units: 0.5, units_model: 0, cap_n: 8, units_full: 1}), staked = Object.assign({}, base, {units: 0.5, units_model: 0.5});
+      const card = ctRowOfCard({grade: {prop: "kills", line: 20.5}, verdict: {side: "More", p: 0.75, grade: "LEAN", model_grade: "A", units: 1.5, units_model: 0,
+                                stake_reason: "only 3 recent Maps 1-2"}});
+      const cardOff = ctRowOfCard({grade: {prop: "kills", line: 20.5}, verdict: {side: "More", p: 0.75, grade: "A", units: 2}});
+      const snap = ctSnap(Object.assign({}, capped, {letter_held: true}));
+      const rank = [ctRank(capped, staked), ctRank(Object.assign({}, capped, {units: 0.5}), Object.assign({}, staked, {units: 0.5}))];
+      const offRank = ctRank({p: 0.6, grade: "B", units: 0.5}, {p: 0.6, grade: "B", units: 1});
+      const offChip = betsChipText(), offTip = capFull({side: "More", cap_n: 8, units: 0.5, units_full: 1, cap_reason: "same-match cap (8 bets on this team)"}, "Echo", 3);
+      document.documentElement = {dataset: {}};          // the stub DOM has none; the page marks <html data-ua="1">
+      uaMark(true);
+      const onChip = betsChipText(), onTip = capFull({side: "More", cap_n: 8, units: 0.5, units_full: 1, units_model: 0.5, cap_reason: "same-match cap (8 bets on this team)"}, "Echo", 3);
+      uaMark(false);
+      return {card, cardOff, snap, rank, offRank, offChip, offTip, onChip, onTip};
+    })()""")
+    assert out["card"]["units_model"] == 0 and out["card"]["units"] == 1.5 and "units_model" not in out["cardOff"]
+    assert out["snap"]["units_model"] == 0 and out["snap"]["letter_held"] is True
+    assert out["rank"][0] > 0                     # same chance and letter: the model-staked line ranks first, as before ua-1
+    assert out["offRank"] > 0                     # flag off: the old tie-break on units
+    assert out["offChip"] == "Including 0U lines" and "capped at 3U" in out["offTip"]
+    assert "0U" not in out["onChip"] and out["onChip"] == "Including lines the model stakes at 0 units"
+    assert "model's stakes" in out["onTip"] and "0.5U" in out["onTip"]
+
+
 def test_lol_side_not_offered_and_one_sided_rows_have_no_stake(tmp_path, monkeypatch):
     """A LoL line whose model side the book does not list (Underdog: the Under option missing / suspended) or a one-sided line:
     no pick to stake - units None and no units_model; a two-sided Lean: 0.5U."""

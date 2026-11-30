@@ -1483,6 +1483,8 @@ const UA = v => !!v && typeof v === "object" && "units_model" in v;
 const mU = v => !v ? 0 : UA(v) ? v.units_model : v.units;
 const uaMark = on => { try { if (on) document.documentElement.dataset.ua = "1"; else delete document.documentElement.dataset.ua; } catch {} };
 const uaOn = () => { try { return document.documentElement.dataset.ua === "1"; } catch { return false; } };
+// the 'Bets only' filter keeps the model's stakes; unticked, the chip names what comes back (ua-1 on: those lines show 0.5U or more)
+const betsChipText = () => uaOn() ? "Including lines the model stakes at 0 units" : "Including 0U lines";
 const zeroWhy = v => v && v.side && !(+mU(v) > 0) && LETTERS.includes(mGrade(v)) && !sideGone(v)
   ? (UA(v) ? (v.stake_reason ? ` — ${esc(v.stake_reason)}` : "") : ` — ${esc(v.stake_reason || "a stake rule holds it at 0 units")}`) : "";
 // 2026-10-15 owner: a side the platform feed no longer offers is shown as unavailable and is never a bet, a slip leg or a
@@ -2628,7 +2630,9 @@ const capShort = t => capParts(t).map(x => /same[- ]match|together|one team|same
 const capReasonOf = x => x ? x.cap_reason || (x.cap_n && x.units_full > x.units ? "same match" : "") : "";
 function capFull(x, team, sameCap) {      // the stake cap in full words (the chip's tooltip and the board row's Why panel)
   const same = x.cap_n && x.units_full > x.units, reason = capReasonOf(x);
-  const sameTxt = `${x.cap_n || "Several"} bets need ${team || "this team"} to ${x.side === "More" ? "do well" : "do badly"} in this match – one upset or overtime decides them all, so together they're capped at ${sameCap ?? 3}U`;
+  const sameTxt = `${x.cap_n || "Several"} bets need ${team || "this team"} to ${x.side === "More" ? "do well" : "do badly"} in this match – one upset or overtime decides them all, so ${uaOn()
+    ? `the model's stakes on them are capped at ${sameCap ?? 3}U together; a pick the cap leaves out shows the 0.5U Lean stake`      /* ua-1: the floor sits outside the cap */
+    : `together they're capped at ${sameCap ?? 3}U`}`;
   return capParts(reason).map(p => /same[- ]match/i.test(p) ? sameTxt : CAP_FULL[p.toLowerCase()] || p).join(". ") + "."
     + (same ? ` Without the same-match cap: ${+x.units_full}U.` : "");
 }
@@ -3101,7 +3105,7 @@ function drawChips() {
   if (!ml && bscope !== "12") chips.push(["scope", CHIP_TXT.scope[bscope]]);
   if (!ml && bside !== "both") chips.push(["side", CHIP_TXT.side[bside] + " only"]);
   if (q) chips.push(["q", `“${q}”`]);
-  if (!ml && !cmpv && !$("#bbets").checked) chips.push(["bets", "Including 0U lines"]);
+  if (!ml && !cmpv && !$("#bbets").checked) chips.push(["bets", betsChipText()]);
   if (!ml && !cmpv && $("#bflag").checked) chips.push(["flag", "Hiding flagged"]);
   if (!ml && !cmpv && $("#bsort").value !== "g") chips.push(["sort", CHIP_TXT.sort[$("#bsort").value] || "Sorted"]);
   if (!ml && !cmpv && $("#bgrade").value) chips.push(["gf", GRADE_FLOORS[$("#bgrade").value] || "Grade floor"]);
@@ -4641,7 +4645,7 @@ document.addEventListener("click", e => {
 // Kept in this browser (cs2s_cmp).
 const CT_KEY = "cs2s_cmp", CT_MAX = 6;
 const CT_FIELDS = ["id", "book", "player", "nick", "team", "team_name", "opponent", "opp_name", "start", "match_start", "event", "prop", "scope", "line",
-  "odds_type", "line_type", "side", "p", "grade", "model_grade", "units", "units_full", "cap_n", "cap_reason", "stake_reason", "state", "unavailable",
+  "odds_type", "line_type", "side", "p", "grade", "model_grade", "units", "units_model", "letter_held", "units_full", "cap_n", "cap_reason", "stake_reason", "state", "unavailable",
   "hltv_retry", "stale", "graded_at", "proj", "l10_n", "l10_over", "l10_push", "l10_avg", "open_line", "moved_from", "moved_at", "dstat",
   "model_outcomes", "match_id", "match_slug", "settle_slug", "player_id", "under_available", "over_available", "graded_line", "_mk"];
 const ctSnap = r => { const o = {}; for (const k of CT_FIELDS) if (r[k] !== undefined && r[k] !== null) o[k] = r[k]; return o; };
@@ -4658,6 +4662,7 @@ function ctRowOfCard(d) {
   return {book: d.book || null, player: pb.player?.nick, nick: pb.player?.nick, player_id: pb.player?.id, team_name: pb.playing_for || pb.current_team,
     opp_name: nm.opponent, start: d.line_start || nm.start, match_start: d.match_start || nm.start, event: nm.event, prop: g.prop, scope: g.scope || "12",
     line: g.line, line_type: g.line_type || "standard", side: v.side, p: v.p, grade: v.grade, model_grade: v.model_grade, units: v.units,
+    ...(UA(v) ? {units_model: v.units_model} : {}), ...(v.letter_held ? {letter_held: true} : {}),
     units_full: v.units_full, cap_n: v.cap_n, cap_reason: v.cap_reason, stake_reason: v.stake_reason, state: v.state, unavailable: sideGone(v) || null,
     hltv_retry: v.kept_from_board || v.stale || g.withheld ? true : null, graded_at: v.graded_at, proj: g.withheld ? null : g.lambda_final,
     model_outcomes: g.probs_raw, match_id: v.match_id || null, match_slug: nm.slug || (nm.hltv_match ? "hltv-" + nm.hltv_match : null),
@@ -4722,7 +4727,7 @@ function ctWhyNot(x) {
   return "";
 }
 // THE RULE: the higher chance for the graded side; a tie goes to the higher grade, then to more units
-const ctRank = (a, b) => (+b.p - +a.p) || ((G_RANK[mGrade(a)] ?? 9) - (G_RANK[mGrade(b)] ?? 9)) || ((+b.units || 0) - (+a.units || 0));
+const ctRank = (a, b) => (+b.p - +a.p) || ((G_RANK[mGrade(a)] ?? 9) - (G_RANK[mGrade(b)] ?? 9)) || ((+mU(b) || 0) - (+mU(a) || 0));   // ua-1: the model's stake breaks ties
 const CT_RULE = "Rule: the highest chance for each prop's graded side wins; a tie goes to the higher grade, then to more units. Only standard lines are ranked (Goblin / Demon alt lines pay differently and stay listed, not ranked); Leans, sides not offered, started matches and props being graded are not eligible. This compares chances only – payouts differ by platform.";
 // one match: the canonical match id / slug the slip uses, or the board's own match grouping
 const ctSameEv = (a, b) => slipEvent(a) === slipEvent(b) || (!!a._mk && a._mk === b._mk) || (/^hltv:/.test(a.match_id || "") && a.match_id === b.match_id);
