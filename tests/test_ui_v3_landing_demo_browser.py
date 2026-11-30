@@ -541,3 +541,33 @@ def test_no_cut_names_no_covered_tag_and_the_phone_names_the_step(browser, live,
         p.click("[data-step='4']")
         assert "Change the period" in p.inner_text(".lad-now")
     c.close()
+
+
+def test_feature_demo_filters_keep_keyboard_focus(browser, live):
+    """Find and Understand redraw on every click; Enter on a filter or a line keeps focus on that control (it dropped to <body>)."""
+    c, p = open_(browser, live, (1280, 900))
+    p.evaluate("document.getElementById('features').scrollIntoView()")
+    for sel in ("#jp-find [data-side=Over]", "#jp-find [data-differ]", "#jp-find [data-app=ud]"):
+        p.focus(sel)
+        p.keyboard.press("Enter")
+        assert p.evaluate(f"document.activeElement.matches('{sel}')"), sel
+    p.click("#jt-understand")
+    for sel in ("#jp-understand [data-app=ud]", "#jp-understand [data-win='20']"):
+        p.focus(sel)
+        p.keyboard.press("Enter")
+        assert p.evaluate(f"document.activeElement.matches(\"{sel}\")"), sel
+    assert not p.errs, p.errs
+    c.close()
+
+
+def test_a_mouse_click_on_a_slip_x_does_not_scroll_the_page(browser, live):
+    """Focus is put back only after keyboard-made clicks: a tap on the last leg's x with the board scrolled away stays put."""
+    c, p = open_(browser, live, (390, 844))
+    _hand(p)
+    p.click(".lad-row[data-id=jbo] .lad-add")
+    p.evaluate("window.scrollTo(0, document.querySelector('.lad-tray').getBoundingClientRect().top + scrollY - 100)")
+    y0 = p.evaluate("scrollY")
+    assert p.evaluate("document.querySelector('.lad-row[data-id=jbo]').getBoundingClientRect().top") < 0
+    p.click(".lad-tray [data-act=drop]")
+    assert p.evaluate("window.__ladDemo.state.slip.length") == 0 and abs(p.evaluate("scrollY") - y0) <= 2
+    c.close()

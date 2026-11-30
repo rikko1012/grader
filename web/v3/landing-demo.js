@@ -289,7 +289,7 @@
       else if (b.dataset.act === 'drop') toggle(b.dataset.id);
       else if (b.dataset.act === 'back') { S.view = 'board'; paint({card: false}); const r = $(`.lad-row[data-id="${S.sel}"] .lad-pick`, demo); if (r) r.focus(); }
       else if (b.dataset.win) { S.win = Number(b.dataset.win); S.reveal = false; card(); const w = $(`[data-win="${S.win}"]`, demo); if (w) w.focus(); }
-      refocus(b, li);
+      if (e.detail === 0) refocus(b, li);          // keyboard-made clicks only: a mouse or touch click never scrolls the page to a control
     });
     stage.addEventListener('keydown', e => { if (e.key !== 'Tab' && e.key !== 'Shift') stop(true); });
     stage.addEventListener('pointerdown', () => stop(true), {passive: true});
@@ -375,6 +375,7 @@
         const b = e.target.closest('button'); if (!b) return;
         if (b.dataset.side) F.side = b.dataset.side; else if (b.hasAttribute('data-differ')) F.differ = !F.differ; else if (b.dataset.app) F.app = b.dataset.app; else return;
         draw(!RM);
+        const n = $(b.dataset.side ? `[data-side="${b.dataset.side}"]` : b.dataset.app ? `[data-app="${b.dataset.app}"]` : '[data-differ]', box); if (n) n.focus();
       });
       draw(false);
     },
@@ -393,7 +394,11 @@
           <details class="lad-fx" open><summary>Factors behind the grade</summary><table><tbody>${(CARD.factors || []).map(f => `<tr><td>${esc(f[0])}</td><td>${esc(f[1])}</td><td class="${f[2] ? 'used' : ''}">${f[2] ? 'Used' : 'Weight 0'}</td></tr>`).join('')}</tbody></table></details>
           <p class="lad-note">Changing the line re-counts the same saved results and shows the estimate saved for that line. The model estimate is the forecast; the counts are context.</p>`;
       }
-      box.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.app) { U.app = b.dataset.app; draw(true); } else if (b.dataset.win) { U.win = Number(b.dataset.win); draw(false); } });
+      box.addEventListener('click', e => {
+        const b = e.target.closest('button'); if (!b) return;
+        if (b.dataset.app) { U.app = b.dataset.app; draw(true); } else if (b.dataset.win) { U.win = Number(b.dataset.win); draw(false); } else return;
+        const n = $(b.dataset.app ? `[data-app="${U.app}"]` : `[data-win="${U.win}"]`, box); if (n) n.focus();
+      });
       draw(true);
     },
     /* Build: Auto-build's controls on the saved PrizePicks rows of the Nov 25 board (the hero rows plus the saved 'pool': CS2 rows
