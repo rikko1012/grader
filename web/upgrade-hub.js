@@ -1743,16 +1743,16 @@ export function mount(C) {
      server (counts the pool build already made); a stage that removed nothing is not listed. When fewer slips came back than asked,
      the first line says exactly what is short and how many more legs, props or matches the asked batch needs. */
   const STAGE_WORDS={
-    readable:{invalid:'could not be read from the feed'},
-    eligible:{held:'grade held',contained:'letter held',feed:'book feed delayed',started:'starting within 2 minutes',side:'Grader’s side not offered by the book',
-      settle:'cannot be settled',chance:'no chance published',degenerate:'projection too far from the line',team:'no team on the feed',grade:'letter below the slip letters (Lean or none)',
-      stake:'no stake on the CS2 grade',research:'sport not ticked',invalid:'could not be read',platform:'not a pick’em book',sport:'sport not supported'},
-    trackable:{no_forecast:'no saved forecast to track',settle:'cannot be settled'},
-    fresh:{feed:'source not refreshed in the last 2 minutes',stale:'source not refreshed within its time limit'},
-    filters:{started:'starting within 2 minutes',research:'sport not ticked',side:'outside your Over / Under choice',market:'outside your markets',
-      excluded:'left out after a failed recheck',awp_hs:'AWPer headshot lines left out'},
-    ev:{not_positive:'no positive expected value'},
-    line_rule:{line_rule:'goblin or demon lines left out by your line rule'}};
+    readable:{invalid:'that could not be read from the feed'},
+    eligible:{held:'with the grade held',contained:'with the letter held',feed:'on a delayed book feed',started:'starting within 2 minutes',side:'where the book does not offer Grader’s side',
+      settle:'that cannot be settled',chance:'with no published chance',degenerate:'with a projection far from the line',team:'with no team on the feed',grade:'graded below the slip cut',
+      stake:'with no CS2 stake',research:'from a sport not ticked',invalid:'that could not be read',platform:'not on a pick’em book',sport:'from an unsupported sport'},
+    trackable:{no_forecast:'with no saved forecast to track',settle:'that cannot be settled'},
+    fresh:{feed:'from a source not refreshed in the last 2 minutes',stale:'from a source past its refresh limit'},
+    filters:{started:'starting within 2 minutes',research:'from a sport not ticked',side:'outside your Over / Under choice',market:'outside your markets',
+      excluded:'left out after a failed recheck',awp_hs:'AWPer headshot lines'},
+    ev:{not_positive:'with no positive expected value'},
+    line_rule:{line_rule:'goblin or demon lines (your line rule)'}};
   function shortLine(b,o){
     const e=b.pool?.eligible, got=(b.slips||[]).length, want=o.count||0, size=o.size||0;
     if(!e||!e.need||got>=want)return '';
