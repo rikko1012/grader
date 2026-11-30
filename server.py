@@ -3794,7 +3794,9 @@ def board_forever():
     try:                                              # lu-1 (SCOUT_LINE_USUAL): line vs usual + reason, its own thread every
         import cs2_line_usual                         # few minutes; weight 0, display + side store only
         cs2_line_usual.start(line_usual_rows, hist_fn=lambda x_: __import__("workspace_api").line_usual_inputs(sys.modules[__name__], x_),
-                             ready_fn=lambda: WARM_START["finished"], seen_fn=lambda: dict(LINE_USUAL_SEEN))
+                             ready_fn=lambda: WARM_START["finished"], seen_fn=lambda: dict(LINE_USUAL_SEEN),
+                             # lc-4 item 8: a bounded recompute of rows left with no answer (the card's shared HLTV-year read)
+                             warm_fn=lambda x_: __import__("workspace_api").line_usual_inputs(sys.modules[__name__], x_, warm=True))
     except Exception:
         traceback.print_exc()
     while True:

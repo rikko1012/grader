@@ -182,14 +182,15 @@ def _five():
     return [crow(i, 30.0 + i) for i in range(5)]                                         # tile avg 32.0 over 5 games
 
 
-def test_a_void_tile_game_is_left_out_and_the_card_shows_no_block(data):
+def test_a_void_tile_game_is_left_out_and_a_tile_that_still_counts_it_shows_no_block(data):
     closing = _five()
     picks = [pick("m4", NOW - 5 * DAY, 34.0, status="void")]                             # his line on hltv:104 settled void
     st = run(data, [board_row()], closing=closing, picks=picks)
     b = block(board_row())
     assert (b["usual"], b["n"]) == (31.5, 4)                                             # 30, 31, 32, 33 - the original rows kept
-    assert st["coverage"]["ineligible_events_excluded"]["void"] == 1 and st["coverage"]["usual_differs_from_tile"] == 1
-    # the card's tile still averages all 5 (32.0): the card guard serves no block for a different number
+    assert st["coverage"]["ineligible_events_excluded"]["void"] == 1 and st["coverage"]["usual_differs_from_tile"] == 0
+    # lc-4: the card's tile leaves the void game out too (tests/test_cs2_line_usual_lc4.py); the guard stays as a safety net - a
+    # tile that still averaged all 5 (32.0) would get no block beside it
     assert clu.card_block(board_row(), {"avg_closing_l10": 32.0, "closing_n_l10": 5}) is None
     con = _db(data)
     try:
