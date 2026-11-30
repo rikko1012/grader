@@ -30,7 +30,10 @@ def tamper(p, fn):
         h = dict(route.request.headers)
         h.pop("if-none-match", None)
         response = route.fetch(headers=h)
-        d = response.json()
+        try:
+            d = response.json()
+        except Exception:                      # a board the fixture does not serve as JSON passes through as it is
+            return route.fulfill(response=response)
         m = re.search(r"sport=(\w+)", route.request.url)
         fn(m.group(1) if m else "cs2", d)
         route.fulfill(response=response, json=d)
@@ -84,7 +87,12 @@ def test_source_line_names_the_delayed_book_from_the_server_state_and_slips_say_
         n = p.evaluate("performance.getEntriesByType('resource').filter(e=>/\\/api\\/upgrade\\/board/.test(e.name)).length")
         p.evaluate("document.querySelector('#u-hub [data-hub=\"section\"][data-id=\"studio\"]').click()")
         p.wait_for_selector("#hub-studio-section:not([hidden]) #hub-studio-sources p", timeout=10000)
-        assert words(p, "#hub-studio-sources") == board_text
+        slips = words(p, "#hub-studio-sources")
+        # Slips covers every board this page has read (the board line covers the tab on screen): with V3_PROD the fixture's soccer /
+        # tennis reads fail and are named there too; otherwise the two texts are the same
+        assert slips.startswith("Source updates: CS2 · PrizePicks · checked 3 h ago"), slips
+        if ";" not in slips:
+            assert slips == board_text
         assert p.locator("#hub-studio-sources").is_visible()
         assert p.evaluate("performance.getEntriesByType('resource').filter(e=>/\\/api\\/upgrade\\/board/.test(e.name)).length") == n
         assert not p.errors, p.errors
@@ -193,7 +201,9 @@ def test_a_failed_board_read_says_so_instead_of_no_current_lines(browser, env, m
         c.close()
 
 
-NUMS = ["#hub-count", "td.h-c-line>b", "td.h-c-proj", ".h-direction>span", ".h-hit b", "td.h-c-edge .h-edge b", ".sc-stake b", "#hub-sports>button span"]
+# the L5 / L10 / L20 strip keeps proportional figures: tabular "12/20" beside "6/10" filled its 150-168px column edge to edge at
+# 1280-1440 (measured with Outfit loaded: gap -1.3px vs 4.6px), so the strip is left as it was (see the column test below)
+NUMS = ["#hub-count", "td.h-c-line>b", "td.h-c-proj", ".h-direction>span", "td.h-c-edge .h-edge b", ".sc-stake b", "#hub-sports>button span"]
 
 
 @pytest.mark.parametrize("theme", ["dark", "light"])
@@ -227,13 +237,19 @@ def test_desktop_number_columns_line_up(browser, env, monkeypatch, width):
           const clipped = rows.map(tr => tr.querySelector('.h-scout>.h-direction')).filter(Boolean).filter(d => {
             const s = d.querySelector('span'), td = d.closest('td').getBoundingClientRect(); if (!s) return false;
             return d.scrollWidth > d.clientWidth + 1 || s.getBoundingClientRect().right > td.right + 0.5; }).length;
-          return {proj: al('th.h-c-proj').concat(al('td.h-c-proj')), edge: al('th.h-c-edge').concat(al('td.h-c-edge')), chanceX, projR, clipped};
+          const hitGaps = [];
+          rows.forEach(tr => { const hs = [...tr.querySelectorAll('.h-strip-cell .h-hit')].filter(e => e.getClientRects().length).map(e => {
+            const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); });
+            for (let i = 1; i < hs.length; i++) if (Math.abs(hs[i].top - hs[i - 1].top) < 4) hitGaps.push(hs[i].left - hs[i - 1].right); });
+          return {proj: al('th.h-c-proj').concat(al('td.h-c-proj')), edge: al('th.h-c-edge').concat(al('td.h-c-edge')), chanceX, projR, clipped,
+                  hitGap: hitGaps.length ? Math.min(...hitGaps) : null};
         }""")
         assert set(m["proj"]) == {"right"}, m
         assert set(m["edge"]) == {"right"}, m
         assert len(m["chanceX"]) >= 3 and max(m["chanceX"]) - min(m["chanceX"]) <= 1, m          # every chance starts in one place
         assert len(m["projR"]) >= 3 and max(m["projR"]) - min(m["projR"]) <= 1, m              # projections end in one place
         assert m["clipped"] == 0, m                                                             # no chance is cut by its cell
+        assert m["hitGap"] is None or m["hitGap"] >= 2, m   # L5 / L10 / L20 never touch (Outfit 4.6px; fallback face 2.7px; tabular was -1.3px)
         wrap = p.evaluate("(()=>{const w=document.querySelector('#hub-board-section .h-table-wrap');return [w.scrollWidth,w.clientWidth]})()")
         assert wrap[0] <= wrap[1] + 1, wrap
         assert not p.errors, p.errors

@@ -654,7 +654,7 @@ html[data-ui-v3] #u-hub #hub-studio-sources p{margin:0 0 12px!important}
 
 /* figures: Outfit tabular numerals on every board number. The cells set type with the font shorthand, which resets
    font-variant-numeric to normal, so the section's tabular-nums never reached them; this rule comes after all of them. */
-html[data-ui-v3] #u-hub #hub-board-section :is(#hub-count,#hub-pagination span,td.h-c-line>b,td.h-c-proj,.h-direction>span,.h-direction-options b,.h-hit,.h-hit b,.h-hit em,
+html[data-ui-v3] #u-hub #hub-board-section :is(#hub-count,#hub-pagination span,td.h-c-line>b,td.h-c-proj,.h-direction>span,.h-direction-options b,
   .h-edge b,.h-edge small,td.h-c-medge b,.h-edge-books b,.h-countdown,.sc-stake b,.sc-was,#hub-sports>button span,#hub-platform>button span,.h-gap,.h-mgap,.h-count-badge),
 html[data-ui-v3] #u-hub .sc-bd-meta,html[data-ui-v3] #u-hub #hub-games-body .h-countdown{font-variant-numeric:tabular-nums!important}
 /* desktop table: each number column has one alignment in head and body, so figures line up down the column; Grader's side word
