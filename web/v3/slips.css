@@ -436,3 +436,19 @@ html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card li>small.h-gen-at{
 html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card:is([data-state=historical],[data-state=partly_started]){opacity:.9}
 html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card>footer button[disabled]{opacity:.5;cursor:not-allowed}
 html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card>footer :is(small.h-batch-closed,.h-fresh){grid-column:1/-1}
+/* 2026-11-30 Auto-build: eligibility stages, repeated-player exposure, member market filter (v3 tokens) */
+html[data-ui-v3] #u-hub #hub-studio-section .h-elig{margin:0 0 12px;border-radius:var(--sc-r-lg);background:var(--sc-s1);box-shadow:var(--sc-ring)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-elig>summary{display:flex;align-items:center;min-height:44px;padding:0 14px;color:var(--sc-text);font:600 13.5px/1.3 var(--sc-font);font-variant-numeric:tabular-nums;cursor:pointer}
+html[data-ui-v3] #u-hub #hub-studio-section .h-elig-short{margin:0 14px 10px;color:var(--sc-text);font:500 13.5px/1.5 var(--sc-font)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-elig-stages{margin:0;padding:0 14px;list-style:none}
+html[data-ui-v3] #u-hub #hub-studio-section .h-elig-stages li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:8px 0;border-top:1px solid var(--sc-hair);font:400 13px/1.45 var(--sc-font);color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-elig-stages li b{color:var(--sc-text);font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-studio-section .h-elig-stages li small{grid-column:1/-1;color:var(--sc-faint);font-size:12.5px}
+html[data-ui-v3] #u-hub #hub-studio-section :is(.h-elig-note,.h-batch-exposure){margin:8px 14px 12px;color:var(--sc-faint);font:400 13px/1.55 var(--sc-font)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-batch-exposure{margin:0 0 12px;max-width:760px}
+html[data-ui-v3] #u-hub #hub-generation-why .h-elig{margin-top:12px}
+html[data-ui-v3] #u-hub .h-gen-markets{margin:12px 0 0;padding:0;border:0;min-width:0}
+html[data-ui-v3] #u-hub .h-gen-markets legend{padding:0;color:var(--sc-text);font:600 13.5px/1.3 var(--sc-font)}
+html[data-ui-v3] #u-hub .h-gen-markets>p{margin:4px 0 8px;color:var(--sc-faint);font:400 12.5px/1.5 var(--sc-font)}
+html[data-ui-v3] #u-hub #hub-generation-markets-list{display:flex;flex-wrap:wrap;gap:4px 14px}
+html[data-ui-v3] #u-hub #hub-generation-markets-list label{display:inline-flex;align-items:center;gap:8px;min-height:40px;color:var(--sc-text);font:400 13.5px/1.3 var(--sc-font)}

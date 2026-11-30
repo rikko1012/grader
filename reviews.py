@@ -15,6 +15,7 @@ REVIEWS_WRITE=0 -> page readable, every member write refused; REVIEWS_PHOTOS=0 -
 
 Nothing here grades, reads a forecast or touches the model.
 """
+import base64
 import hashlib
 import json
 import os
@@ -26,7 +27,7 @@ import time
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse, urlsplit
 
 # ---------------------------------------------------------------- limits
 STARS = (1, 2, 3, 4, 5)
@@ -55,6 +56,81 @@ PHOTO_RE = re.compile(r"^/reviews/p/([0-9a-f]{32})(_t)?\.jpg$")
 ID_RE = re.compile(r"^[0-9a-f]{32}$")
 NEXT_PAGES = {"reviews": "/reviews"}    # /auth/login?next=<key>: a fixed allow-list, never a raw URL
 NEXT_COOKIE = "cs2s_next"
+# Journey 2026-11-30 (share links that survive sign-in): besides a NEXT_PAGES key, ?next= may name one of the app's own pages, with
+# a query and a fragment from a strict character set (a member's deep link: /?sport=nba&player=..&stat=..&period=.. or a hub hash
+# route like /#/board?sport=nba). Never a scheme, a host, '//', a backslash, a control character, an /admin, /api or /auth path, an
+# admin token or a sign-in error code. Checked at /auth/login, on the canonical-host hop and again when the callback reads the cookie.
+NEXT_PATHS = ("/", "/lol", "/sports", "/sports/", "/reviews", "/record")
+NEXT_MAX = 600
+NEXT_PREFIX = "b."                      # cookie value of a page target: "b." + base64url(target); a NEXT_PAGES key is stored as it is
+_NEXT_QUERY = re.compile(r"[A-Za-z0-9._~%=&+:|,!*-]*")       # no '/', '?', '#', '\', quote, space, '<', '>' or ';'
+_NEXT_FRAG = re.compile(r"[A-Za-z0-9._~%=&+:|,!*/?-]*")      # a hub route: #/board?sport=nba&open=..
+_NEXT_DROP = ("signin_error",)                                # stripped from the query (the page shows the error itself)
+
+
+def safe_next(raw):
+    """-> the same-origin address a sign-in may return to (a NEXT_PAGES key's page, or one of NEXT_PATHS with an optional query and
+    fragment), or None. The value is the once-decoded ?next= text (or the path+query of a same-host Referer)."""
+    if not isinstance(raw, str) or not raw or len(raw) > NEXT_MAX:
+        return None
+    if raw in NEXT_PAGES:
+        return NEXT_PAGES[raw]
+    rest, hash_, frag = raw.partition("#")
+    path, _, query = rest.partition("?")
+    if path not in NEXT_PATHS or not _NEXT_QUERY.fullmatch(query) or not _NEXT_FRAG.fullmatch(frag):
+        return None
+    try:
+        plain = unquote(raw, errors="strict")
+    except UnicodeDecodeError:
+        return None
+    if any(ord(c) < 32 or ord(c) == 127 or c == "\\" for c in plain):
+        return None
+    for part in (query + "&" + frag.partition("?")[2]).split("&"):
+        if "token" in unquote(part.partition("=")[0]).lower():   # an owner link's ?token= never rides through a sign-in
+            return None
+    kept = [p for p in query.split("&") if p and unquote(p.partition("=")[0]) not in _NEXT_DROP]
+    out = path + ("?" + "&".join(kept) if kept else "") + (hash_ + frag if frag else "")
+    return out if len(out) <= NEXT_MAX else None
+
+
+def next_cookie_value(target):
+    """The cs2s_next cookie value for a target safe_next() returned (cookie-safe characters only)."""
+    for k, v in NEXT_PAGES.items():
+        if v == target:
+            return k
+    return NEXT_PREFIX + base64.urlsafe_b64encode(target.encode("utf-8")).decode("ascii").rstrip("=")
+
+
+def next_from_cookie(value):
+    """-> the validated address a cs2s_next cookie names, or None (checked again: a cookie is never trusted as stored)."""
+    if not value:
+        return None
+    if value in NEXT_PAGES:
+        return NEXT_PAGES[value]
+    if not value.startswith(NEXT_PREFIX) or len(value) > 2 * NEXT_MAX:
+        return None
+    b = value[len(NEXT_PREFIX):]
+    try:
+        raw = base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return safe_next(raw)
+
+
+def next_from_referer(referer, host):
+    """A bare /auth/login link (the landing's and the gate's Sign in) returns to the page it was pressed on: the Referer's path and
+    query when it comes from this same host. Referrer-Policy is same-origin, so another site sends none; a fragment never arrives,
+    which is why the member share link carries the prop in its query."""
+    if not referer or not host:
+        return None
+    try:
+        u = urlsplit(referer)
+    except ValueError:
+        return None
+    if u.scheme not in ("http", "https") or u.netloc.lower() != host.strip().lower() or u.username or u.password:
+        return None
+    target = safe_next(u.path + ("?" + u.query if u.query else ""))
+    return target if target and target != "/" else None
 
 GEN = [0]                               # bumped on every write: part of every cache key, so a write is seen at once
 _WRITE = threading.Lock()

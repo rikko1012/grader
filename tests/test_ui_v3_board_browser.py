@@ -156,7 +156,13 @@ def test_v3_board_controls_popovers_by_game_picked_and_empty(browser, env, monke
         # Filters pop-over (the hub's own controls, restyled)
         p.locator("#hub-filters-toggle").click()
         p.wait_for_selector("#hub-filter-pop:not([hidden])")
-        for sel in ("#hub-stat", "#hub-side", "#hub-minGrade", "#hub-diff", "#hub-watch"):
+        for sel in ("#hub-stat", "#hub-side"):
+            assert p.locator(sel).is_visible(), sel
+        # section 7 (2026-11-30): Minimum grade and the quick toggles sit behind one "More filters" disclosure (same nodes and ids)
+        more = p.locator("#hub-filter-pop .sc-more-filters")
+        if not more.evaluate("d => d.open"):
+            more.locator("summary").click()
+        for sel in ("#hub-minGrade", "#hub-diff", "#hub-watch"):
             assert p.locator(sel).is_visible(), sel
         shot(p, f"filters-{theme}-{w}")
         p.locator("#hub-filter-pop .h-pop-foot [data-hub=filters]").click()

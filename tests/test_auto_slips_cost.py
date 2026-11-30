@@ -154,6 +154,7 @@ def test_slip_expiry_follows_the_oldest_price(monkeypatch):
 def test_expired_slips_and_pairs_are_dropped_and_the_body_changes_when_they_expire(monkeypatch):
     monkeypatch.setenv("SCOUT_PICKEM_EV", "1")
     monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    monkeypatch.setenv("SCOUT_AUTO_ARB", "1")             # the ready $100 arb part is opt-in (2026-11-30, C13)
     now = time.time()
     slip = lambda x: {"legs": [], "mean_ev": 0.1, "expires_at": _iso(x)}
     ev = {"state": "ok", "as_of": _iso(now), "entries": [{"app": "prizepicks", "entry": "power", "n": 2, "slips": [slip(now + 10), slip(now - 1)]},
@@ -173,6 +174,7 @@ def test_expired_slips_and_pairs_are_dropped_and_the_body_changes_when_they_expi
 
 def test_a_kept_part_ages_out_and_shows_its_own_as_of(monkeypatch):
     monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    monkeypatch.setenv("SCOUT_AUTO_ARB", "1")             # the ready $100 arb part is opt-in (2026-11-30, C13)
     monkeypatch.delenv("SCOUT_PICKEM_EV", raising=False)
     import server
     d, r = _fresh_market()
@@ -194,6 +196,7 @@ def test_a_kept_part_ages_out_and_shows_its_own_as_of(monkeypatch):
 
 def test_next_build_is_timed_from_build_end_and_paced(monkeypatch):
     monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    monkeypatch.setenv("SCOUT_AUTO_ARB", "1")             # the ready $100 arb part is opt-in (2026-11-30, C13)
     monkeypatch.delenv("SCOUT_PICKEM_EV", raising=False)
     import server
     d, r = _fresh_market()
@@ -255,6 +258,7 @@ def test_members_never_wait_on_a_deferring_build(monkeypatch):
     import threading
     import server
     monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    monkeypatch.setenv("SCOUT_AUTO_ARB", "1")             # the ready $100 arb part is opt-in (2026-11-30, C13)
     monkeypatch.delenv("SCOUT_PICKEM_EV", raising=False)
     d, r = _fresh_market()
     monkeypatch.setattr(wm, "shared", lambda srv: (200, json.dumps(d).encode()))

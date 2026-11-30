@@ -410,7 +410,9 @@ def build(srv, p, allowed, now=None):
             "plays": plays, "rows": rows, "rows_total": len(rows), "model_only": model_rows,
             "model_only_total": len(model_rows), "hidden": {"count": sum(hidden.values()), "by": hidden,
                                                              "text": ev_board.hidden_banner(hidden)},
-            "sports": sorted(s for s, v in allowed.items() if v)}
+            # C17 (2026-11-30): only the sports this board prices (book legs or model-only legs); a member's soccer / tennis
+            # access has no leg here and never reaches the Sport filter or the EV slip generator
+            "sports": sorted(s for s, v in allowed.items() if v and s in MARKET_SPORTS + MODEL_SPORTS)}
 
 
 ENTRY_WORD = {"power": "Power", "flex": "Flex", "standard": "Standard"}

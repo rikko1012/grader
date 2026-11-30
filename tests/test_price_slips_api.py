@@ -51,3 +51,38 @@ def test_market_route_checks_member_access_and_current_quotes(env,monkeypatch):
     r['legs'][0]['odds']=2.0
     st,out=get(env,'market-slips?'+query)
     assert st==409 and 'price changed' in out['error']
+
+
+def test_changed_price_names_leg_and_new_odds_over_http(env,monkeypatch):
+    """2026-11-30 (C16): a refused draft says why and which price moved, so the dialog can list 'FanDuel Over moved 2.10 -> 2.05'.
+    A generated draft is queued for the existing record (workspace_ev_log, params 'draft')."""
+    monkeypatch.setenv('SCOUT_MARKET_TOOLS','1')
+    got=[]
+    monkeypatch.setattr('workspace_ev_log.record',lambda tool,rows,summary=None,params='',now=None:got.append((tool,rows,params)) or 1)
+    d,r=market();r['sport']='cs2';d['sports']={'cs2':d['sports']['nba']}
+    from workspace_books import _iso
+    for l in r['legs']:l['seen_at']=_iso(time.time())
+    monkeypatch.setattr(wm,'shared',lambda *a:(200,json.dumps(d).encode()))
+    q=lambda quote:'market-slips?'+urlencode(dict(mode='arb',leg=r['leg_id'],books='fanduel,betrivers',stake='250',quote=json.dumps(quote)))
+    st,out=get(env,q([[l['book'],l['side'],l['odds']] for l in r['legs']]))
+    assert st==200 and [s['stake'] for s in out['slips']]==[125.0,125.0] and out['minimum_return']==262.5
+    assert all(isinstance(s['age_s'],(int,float)) for s in out['slips'])
+    assert got and got[0][0]=='arb' and got[0][2]=='draft' and got[0][1][0]['draft'] is True
+    st,out=get(env,q([['fanduel','over',2.2],['betrivers','under',2.1]]))
+    assert st==409 and out['reason']=='price_changed' and 'price changed' in out['error']
+    assert out['legs']==[{'book':'fanduel','book_label':'fanduel','side':'over','now':2.1,'was':2.2,'age_s':out['legs'][0]['age_s']}]
+    assert len(got)==1                                                       # a refused draft is not on the record
+
+
+def test_ev_slips_carry_expires_at_from_oldest_source(env,monkeypatch):
+    monkeypatch.setenv('SCOUT_PICKEM_EV','1')
+    doc=ev_doc(env)
+    for i,r in enumerate(doc['rows']):r['sources']=[dict(kind='sportsbook',age_s=30+i)]
+    monkeypatch.setattr(we,'shared',lambda *a:(200,json.dumps(doc).encode()))
+    st,d=get(env,'ev-slips?app=prizepicks&entry=power&n=2&slips=1&sports=cs2')
+    assert st==200 and d['slips'],d
+    from workspace_books import _ts
+    rows={(r['key'],r['side']):r for r in doc['rows']}
+    ages=[rows[('|'.join((l['sport'],l['book'],str(l['row_id']))),l['side'])]['sources'][0]['age_s'] for l in d['slips'][0]['legs']]
+    want=doc['as_of']+we.price_limits()['sportsbook']-max(ages)
+    assert abs(_ts(d['slips'][0]['expires_at'])-want)<=1

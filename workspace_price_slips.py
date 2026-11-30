@@ -1,7 +1,56 @@
-"""Read-only price-based drafts. Never submits bets or promises future returns."""
+"""Read-only price-based drafts. Never submits bets or promises future returns.
+
+2026-11-30 (ad-readiness): the stake split is one pure function (split_stakes: integer cents, the same arithmetic the Price
+check page shows for any budget), a refused draft says why (DraftRefused: reason + the legs that moved, with the old and new
+price), a row priced with Grader's chance is never drafted as a book-supported bet, a straight-bet draft uses the page's own
+display age limit (DRAFT_EV_MAX_AGE_S), and every generated draft is queued for the existing record (workspace_ev_log)."""
 import math
 import time
 from decimal import Decimal, ROUND_DOWN
+
+# The age limit for a straight-bet (EV) draft: None = the limit the page shows the row under (the sheet's method.ev_stale_s),
+# so a row that is listed can be drafted and one that is not listed cannot. Owner decision 2026-11-30 (orchestrator default:
+# "prices rechecked immediately before the draft, using the display freshness limit"). The dialog shows each price's age.
+DRAFT_EV_MAX_AGE_S = None
+DRAFT_ARB_MAX_AGE_S = None          # None = method.arb_max_age_s (gradecore.market_tools.ARB_MAX_AGE_S, 300 s)
+
+
+class DraftRefused(ValueError):
+    """A draft that cannot be made right now. reason: started / withdrawn / changed / price_changed / stale / not_bettable /
+    no_margin / model. legs: [{book, book_label, side, was, now, age_s}] for the prices involved (was / now are decimal odds)."""
+
+    def __init__(self, message, reason, legs=None):
+        super().__init__(message)
+        self.reason = reason
+        self.legs = legs or []
+
+    def doc(self):
+        return {"error": str(self), "reason": self.reason, "legs": self.legs}
+
+
+def _milli(odds):
+    """Decimal odds -> integer thousandths, rounded DOWN (a price is never read as paying more than it does)."""
+    return int((Decimal(str(odds)) * 1000).to_integral_value(rounding=ROUND_DOWN))
+
+
+def split_stakes(total, a, b):
+    """Split `total` dollars between an Over at decimal odds `a` and an Under at `b` in whole cents so the smaller of the two
+    returns is as large as possible, then floor that return to a cent. -> ([stake_a, stake_b] as Decimal, minimum return as
+    Decimal) or None when no positive margin is left after rounding (or a stake would be zero).
+
+    Integer arithmetic only (cents x thousandths), so web/upgrade-hub.js mtSplit gives the identical answer for any budget."""
+    t = int((Decimal(str(total)) * 100).to_integral_value(rounding=ROUND_DOWN))
+    am, bm = _milli(a), _milli(b)
+    if t <= 0 or am <= 1000 or bm <= 1000:
+        return None
+    lo = t * bm // (am + bm)
+    best = max((lo, lo + 1), key=lambda s: (min(s * am, (t - s) * bm), -s))
+    sa, sb = best, t - best
+    gross = min(sa * am, sb * bm) // 1000
+    if sa <= 0 or sb <= 0 or gross <= t:
+        return None
+    c = Decimal(".01")
+    return [Decimal(sa) * c, Decimal(sb) * c], Decimal(gross) * c
 
 
 def positive_pool(legs, doc, horizon=20):
@@ -32,6 +81,33 @@ def positive_pool(legs, doc, horizon=20):
     return out
 
 
+def ev_expiry(legs, doc):
+    """When the oldest book price behind these EV-slip legs passes the age rule positive_pool applied (each source's kind limit
+    from workspace_ev.price_limits, counted from the EV board's as_of) -> epoch seconds, or None when no leg names a price age.
+    A generated EV slip is not copied or opened after this time (web/upgrade-ev.js)."""
+    from workspace_books import _ts
+    from workspace_ev import price_limits
+    built = _ts(doc.get('as_of'))
+    if built is None:
+        return None
+    limits = price_limits()
+    rows = {(r.get('key'), r.get('side')): r for r in doc.get('rows', [])}
+    out = []
+    for leg in legs or ():
+        r = rows.get(('|'.join((str(leg.get('sport')), str(leg.get('book')), str(leg.get('row_id')))), leg.get('side')))
+        for s in (r or {}).get('sources') or ():
+            if s.get('kind') in limits and isinstance(s.get('age_s'), (int, float)):
+                out.append(built + limits[s['kind']] - s['age_s'])
+    return min(out) if out else None
+
+
+def _leg_now(l, now):
+    from workspace_books import _ts
+    seen = _ts(l.get('seen_at'))
+    return {'book': l.get('book'), 'book_label': l.get('book_label'), 'side': l.get('side'), 'now': l.get('odds'),
+            'age_s': None if seen is None else round(now - seen, 1)}
+
+
 def draft(doc, mode, leg_id, books, budget, now=None, expected=None):
     """Generate an exact current sportsbook single or a separate matched pair.
 
@@ -53,32 +129,52 @@ def draft(doc, mode, leg_id, books, budget, now=None, expected=None):
         target = ','.join(l['book'] for l in r['legs']) if mode == 'arb' else r['book']+':'+r['side']
         return r['leg_id'] == leg_id and books == target
     row = next((r for r in rows if matches(r)), None)
+    was = {}
+    for x in expected if isinstance(expected, list) else ():
+        if isinstance(x, (list, tuple)) and len(x) == 3:
+            was[(x[0], x[1])] = x[2]
     if row is None:
-        raise ValueError('This opportunity is no longer available. Refresh prices.')
+        model = [r for d in doc.get('sports', {}).values() for r in d.get('ev_model', [])
+                 if mode == 'ev' and r.get('leg_id') == leg_id and r['book'] + ':' + r['side'] == books]
+        if model:
+            raise DraftRefused("This price is priced with Grader's chance, not by other books, so no bet slip is made from it.", 'model')
+        moved = next((r for r in rows if r.get('leg_id') == leg_id), None)
+        if moved is not None and mode == 'arb':
+            legs = [dict(_leg_now(l, now), was=was.get((l['book'], l['side']))) for l in moved['legs']]
+            raise DraftRefused('The best prices for this line moved to other books. Refresh prices and generate again.', 'changed', legs)
+        legs = [{'book': b, 'side': sd, 'was': o, 'now': None} for (b, sd), o in was.items()]
+        raise DraftRefused('This opportunity is no longer available. Refresh prices.', 'withdrawn', legs)
+    if row.get('basis', 'market') != 'market' or row.get('chance_from') in ('Grader', 'Scout'):
+        raise DraftRefused("This price is priced with Grader's chance, not by other books, so no bet slip is made from it.", 'model')
     start = _ts(row.get('start_utc'))
     if start is None or start <= now:
-        raise ValueError('This game has started or its start time is unavailable.')
+        raise DraftRefused('This game has started or its start time is unavailable.', 'started')
     legs = row['legs'] if mode == 'arb' else [row]
     if expected is not None and expected != [[l['book'],l['side'],l['odds']] for l in legs]:
-        raise ValueError('The price changed. Refresh prices and generate again.')
-    limit = doc.get('method', {}).get('arb_max_age_s' if mode == 'arb' else 'ev_stale_s', 300 if mode == 'arb' else 1800)
+        changed = [dict(_leg_now(l, now), was=was.get((l['book'], l['side']))) for l in legs
+                   if was.get((l['book'], l['side'])) != l['odds']]
+        raise DraftRefused('The price changed. Refresh prices and generate again.', 'price_changed', changed)
+    m = doc.get('method', {})
+    if mode == 'arb':
+        limit = DRAFT_ARB_MAX_AGE_S or m.get('arb_max_age_s', 300)
+    else:
+        limit = DRAFT_EV_MAX_AGE_S or m.get('ev_stale_s', 1800)
     for l in legs:
         seen = _ts(l.get('seen_at'))
-        if l.get('kind') != 'sportsbook' or l.get('flags') or seen is None or not 0 <= now-seen <= limit:
-            raise ValueError('A price is stale or cannot be used as a standalone sportsbook bet.')
+        if l.get('kind') != 'sportsbook' or l.get('flags'):
+            raise DraftRefused('A price cannot be used as a standalone sportsbook bet.', 'not_bettable', [_leg_now(l, now)])
+        if seen is None or not 0 <= now-seen <= limit:
+            raise DraftRefused(f'A price is older than {round(limit / 60)} minutes. Refresh prices and generate again.', 'stale',
+                               [_leg_now(x, now) for x in legs])
         if not isinstance(l.get('odds'), (int, float)) or not math.isfinite(l['odds']) or l['odds'] <= 1:
             raise ValueError('A valid price is missing.')
     if mode == 'arb':
         if len(legs) != 2 or {l['side'] for l in legs} != {'over', 'under'} or legs[0]['book'] == legs[1]['book']:
             raise ValueError('A matched pair needs opposite sides at two books.')
-        a, b = [Decimal(str(l['odds'])) for l in legs]
-        ideal = total*b/(a+b)
-        lo = ideal.quantize(Decimal('.01'), rounding=ROUND_DOWN)
-        split = max((lo, lo+Decimal('.01')), key=lambda s: min(s*a, (total-s)*b))
-        stakes = [split, total-split]
-        gross = min(stakes[0]*a, stakes[1]*b).quantize(Decimal('.01'), rounding=ROUND_DOWN)
-        if min(stakes) <= 0 or gross <= total:
-            raise ValueError('No positive margin remains after rounding the stakes.')
+        got = split_stakes(total, legs[0]['odds'], legs[1]['odds'])
+        if got is None:
+            raise DraftRefused('No positive margin remains after rounding the stakes.', 'no_margin', [_leg_now(l, now) for l in legs])
+        stakes, gross = got
     else:
         if not row.get('ev', 0) > 0:
             raise ValueError('This price no longer has positive expected value.')
@@ -86,8 +182,32 @@ def draft(doc, mode, leg_id, books, budget, now=None, expected=None):
     return {'mode': mode, 'checked_at': now, 'total_stake': float(total),
             'minimum_return': float(gross) if gross is not None else None,
             'profit_if_either_wins': float(gross-total) if gross is not None else None,
+            'age_limit_s': limit,
             'note': ('Separate bets, not a parlay. Amounts assume both quoted prices are accepted. Pushes and voids follow the books\' matching rules.' if mode == 'arb' else 'One straight bet at the quoted price. Expected value is an estimate, not a guaranteed return.'),
+            'basis': None if mode == 'arb' else {'p_cal': row.get('p_cal'), 'needs': row.get('needs'), 'chance_from': row.get('chance_from'),
+                                                'families': row.get('families'), 'per_100': row.get('per_100')},
             'slips': [dict(book=l['book'], book_label=l['book_label'], side=l['side'], odds=l['odds'],
                           american=l.get('american'), stake=float(s), seen_at=l['seen_at'],
-                          **{k: row.get(k) for k in ('sport','event','event_id','player','stat','stat_label','period_label','line','leg_id')})
+                          age_s=round(now - _ts(l['seen_at']), 1), line_type=l.get('line_type'),
+                          **{k: row.get(k) for k in ('sport','event','event_id','player','stat','stat_label','period_label','line','leg_id','start_utc')})
                       for l,s in zip(legs,stakes)]}
+
+
+def log_draft(out, now=None):
+    """Queue a generated draft for the existing record (workspace_ev_log, tool "arb" for a pair, "price" for a straight bet),
+    with params "draft" so it never mixes with the shared builds' rows. No member id. Never raises."""
+    try:
+        import workspace_ev_log
+        legs = out.get('slips') or []
+        if not legs:
+            return 0
+        row = {'id': 'draft|' + str(legs[0].get('leg_id')) + '|' + '+'.join(f"{l['book']}:{l['side']}" for l in legs)
+                     + '|' + format(out.get('total_stake'), '.2f'),
+               'leg': legs[0].get('leg_id'), 'sport': legs[0].get('sport'), 'player': legs[0].get('player'),
+               'stat': legs[0].get('stat_label'), 'period': legs[0].get('period_label'), 'start_utc': legs[0].get('start_utc'),
+               'line': legs[0].get('line'), 'mode': out.get('mode'), 'total_stake': out.get('total_stake'),
+               'minimum_return': out.get('minimum_return'), 'draft': True,
+               'quotes': [{k: l.get(k) for k in ('book', 'side', 'odds', 'stake', 'age_s', 'line_type')} for l in legs]}
+        return workspace_ev_log.record('arb' if out.get('mode') == 'arb' else 'price', [row], params='draft', now=now)
+    except Exception:                                  # noqa: BLE001 - the record never breaks a draft
+        return 0

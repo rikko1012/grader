@@ -342,9 +342,10 @@ def test_ev_and_arbitrage_have_their_own_screens_with_the_api_rows(browser, env,
                                       "american": "+105", "p_cal": 0.53, "needs": 0.4878, "ev": 0.0865, "per_100": 8.65, "chance_from": "Grader", "seen_at": iso(soon(0)), "kind": "book"},
                                      {"sport": "nba", "player": "Jay Brown", "side": "over", "line": 24.5, "stat_label": "Points", "event": "NYK at BOS", "book": "betrivers", "book_label": "BetRivers",
                                       "american": "+110", "p_cal": 0.5, "needs": 0.4762, "ev": 0.05, "per_100": 5.0, "chance_from": "Grader", "seen_at": iso(soon(0)), "kind": "book"}],
-                              "arbitrage": [{"sport": "nba", "player": "Reed Lean", "line": 6.5, "stat_label": "Assists", "event": "CHI at MIA", "return_per_100": 2.41,
-                                             "legs": [{"book": "fanduel", "book_label": "FanDuel", "side": "over", "american": "+115", "stake_per_100": 47.63, "seen_at": iso(soon(0))},
-                                                      {"book": "betrivers", "book_label": "BetRivers", "side": "under", "american": "+105", "stake_per_100": 52.37, "seen_at": iso(soon(0))}]}],
+                              # 2026-11-30: legs carry their decimal odds (the server always sends them) and figures that match them
+                              "arbitrage": [{"sport": "nba", "player": "Reed Lean", "line": 6.5, "stat_label": "Assists", "event": "CHI at MIA", "return_per_100": 4.94,
+                                             "legs": [{"book": "fanduel", "book_label": "FanDuel", "side": "over", "american": "+115", "odds": 2.15, "stake_per_100": 48.81, "seen_at": iso(soon(0))},
+                                                      {"book": "betrivers", "book_label": "BetRivers", "side": "under", "american": "+105", "odds": 2.05, "stake_per_100": 51.19, "seen_at": iso(soon(0))}]}],
                               "closest": []}}}
     monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
     monkeypatch.setattr(workspace_markets, "payload", lambda *a, **k: doc, raising=False)
@@ -367,9 +368,9 @@ def test_ev_and_arbitrage_have_their_own_screens_with_the_api_rows(browser, env,
         rows = p.locator("#hub-arb-section .h-pc-arb")
         assert rows.count() == len(doc["sports"]["nba"]["arbitrage"]) and p.locator("#hub-arb-section .h-pc-ev").count() == 0
         t = rows.first.inner_text()
-        assert "Reed Lean" in t and "FanDuel Over 6.5 +115" in t and "BetRivers Under 6.5 +105" in t and "$47.63" in t and "$52.37" in t and "Margin 2.41%" in t and "$102.41" in t
+        assert "Reed Lean" in t and "FanDuel Over 6.5 +115" in t and "BetRivers Under 6.5 +105" in t and "$48.81" in t and "$51.19" in t and "Margin 4.94%" in t and "$104.93" in t
         p.locator("#hub-mt-stake").fill("200")                                      # the stake split follows the chosen total
-        p.wait_for_function("document.querySelector('#hub-arb-section .h-pc-arb').innerText.includes('$95.26')")
+        p.wait_for_function("document.querySelector('#hub-arb-section .h-pc-arb').innerText.includes('$97.62')")
         p.locator("#u-hub .h-sidebar nav [data-id=ev]").click()
         p.wait_for_selector("#hub-ev-section .h-pc-ev .h-pc-row:not(.h-pc-head)")
         ev = p.locator("#hub-ev-section .h-pc-ev .h-pc-row:not(.h-pc-head)")

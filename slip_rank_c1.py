@@ -72,3 +72,11 @@ def rank_p(sport, p, p_push, table):
     if sport in EXPANSION_SPORTS and isinstance(p_push, (int, float)) and 0 < p_push < 1:
         q *= 1 - p_push
     return q
+
+
+def rank_leg(leg, table):
+    """c1's ranking chance of one pool leg (slip_quality.make_leg's dict): research sports carry no p_raw, so the leg's own chance p is
+    the p_rank the live rule reads. None for a sport c1 does not cover."""
+    p = leg.get("p")
+    r = rank_p(leg.get("sport"), p, leg.get("p_push"), table)
+    return None if r is None else round(r, 4)

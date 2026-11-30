@@ -108,3 +108,5 @@ html[data-ui-v3] #u-hub #hub-tools-section .h-market-tools button{border:0;borde
 html[data-ui-v3]:has(body.locked #gate:not([hidden])){background:var(--sc-bg)!important}
 /* polish1: one eyebrow rule on every page, none above page titles (SHARED-4) */
 html[data-ui-v3] #u-hub #hub-center:has(#hub-tools-section:not([hidden]),#hub-alerts-section:not([hidden])) .h-top .h-eyebrow{display:none!important}
+/* journey 2026-11-30: the gate's line for a membership that ended (account.js renewLine), under the Upgrade button */
+html[data-ui-v3] #gate .v3-renew{margin-top:12px;color:var(--sc-muted)}
