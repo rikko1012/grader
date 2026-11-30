@@ -483,13 +483,14 @@ def ingest_league(con, league, sources=SOURCES):
     return out
 
 
-def _ingest_books(con, lg, resolver):
-    """FanDuel / BetRivers / OddsPapi through the books worker; every successful game read also becomes sc-1 offers."""
+def _ingest_books(con, lg, resolver=None, resolver_for=None):
+    """FanDuel / BetRivers / OddsPapi through the books worker; every successful game read also becomes sc-1 offers.
+    resolver: built by the ingest cycle; resolver_for(league): the books job's lazy one (_lazy_resolver)."""
     from .books import bridge, store as book_store, worker as book_worker
     with _COLLECT_LOCK:
         bdb = book_store.connect()
         try:
-            sink = bridge.sink(con, lambda league: resolver)
+            sink = bridge.sink(con, resolver_for or (lambda league: resolver))
             res = book_worker.run_once(bdb, (lg["key"],), sink=sink)
             res["sc1_offers"] = sink.totals
             return res
@@ -517,9 +518,30 @@ def books_league(con, league, now=None):
     lg = config.league(league)
     observed_at = now_utc()
     out = {"league": league, "due": True, "observed_at": observed_at}
-    resolver = build_resolver(con, lg, observed_at, out)
-    out["books"] = _ingest_books(con, lg, resolver)
+    out["books"] = _ingest_books(con, lg, resolver_for=_lazy_resolver(con, lg, observed_at, out))
+    out["resolver_built"] = "espn_events" in out
     return out
+
+
+def _lazy_resolver(con, lg, observed_at, out):
+    """resolver_for(league) for the books sink that builds the canonical resolver (ESPN events / rosters through the
+    shared caches) on the FIRST stored game read and keeps it for the pass (arbfresh-1130): a run that reads nothing
+    - another worker holds the lease, only a game list or a probe was due, every provider cooling down - no longer
+    reads ESPN and builds it for nothing. Built at most once per run; a build error is raised again (no retry loop)."""
+    box = {}
+
+    def get(_league):
+        if "r" not in box:
+            if "e" in box:
+                raise box["e"]
+            try:
+                box["r"] = build_resolver(con, lg, observed_at, out)
+            except Exception as e:                      # noqa: BLE001 - re-raised: the pass stops as before
+                box["e"] = e
+                raise
+        return box["r"]
+    get.built = lambda: "r" in box
+    return get
 
 
 def cmd_books(a, con):

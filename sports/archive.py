@@ -313,12 +313,8 @@ def install(con, db_path=None):
         return False
 
 
-def fetch_order(con, rids, batch=400):
-    """rids -> batches for `SELECT * FROM records_all WHERE rid IN (...)`: hot rids first, then archived rids grouped by
-    their file (in line order), so a selection spanning many archived rows decodes each file once."""
-    rids = list(rids)
-    if not rids:
-        return []
+def _locate(con, rids):
+    """{rid: (file id, line number)} for the archived rids among `rids` (index lookups only, no file read)."""
     where = {}
     for i in range(0, len(rids), 900):
         part = rids[i:i + 900]
@@ -330,6 +326,51 @@ def fetch_order(con, rids, batch=400):
         if _has_tables(con):
             for rid, fid, ln in con.execute(f"SELECT rid, file, ln FROM archive_rows WHERE rid IN ({q})", part):
                 where[rid] = (fid, ln)
+    return where
+
+
+def stream_payloads(con, rids):
+    """Archived rows among `rids` -> (rid, payload JSON text), the same payload records_all returns, one file at a time
+    and STREAMED: lzma line by line up to the last wanted line of each file, never through the shared FILES LRU.
+
+    arbfresh-1130: the books sink's withdrawal check reads each game's current offers per platform. An NFL game is listed
+    a week ahead, so most of its withdrawn identities are archived, one archive file per day (~8 MB of lines each, all
+    games of that day). Through records_all every call decoded those files into the LRU (32 MB + a ~16 MB load
+    transient): measured on a live-shaped synthetic NFL slate the sink alone took the books job from 37 to 123 MB, over
+    its 108 MB cap, and the job was killed every ~19 min. Here memory is one line plus the lzma decoder whatever the
+    file size; rids that are not archived are simply not returned (the caller reads them from the hot table)."""
+    rids = list(rids)
+    if not rids or not (_has2(con) or _has_tables(con)):
+        return
+    where = _locate(con, rids)
+    if not where:
+        return
+    by_file = {}
+    for rid, (fid, ln) in where.items():
+        by_file.setdefault(fid, {})[ln] = rid
+    base = Path(con.execute("PRAGMA database_list").fetchone()[2]).parent / "archive" / "records"
+    for fid in sorted(by_file):
+        want = by_file[fid]
+        row = con.execute("SELECT file FROM main.archive_files WHERE id = ?", (fid,)).fetchone()
+        if row is None:
+            raise sqlite3.DatabaseError(f"archive file id {fid} not in the manifest")
+        last = max(want)
+        with lzma.open(base / row[0], "rb") as f:
+            for i, raw in enumerate(f):
+                rid = want.get(i)
+                if rid is not None:
+                    yield rid, json.loads(raw)["payload"]
+                if i >= last:
+                    break
+
+
+def fetch_order(con, rids, batch=400):
+    """rids -> batches for `SELECT * FROM records_all WHERE rid IN (...)`: hot rids first, then archived rids grouped by
+    their file (in line order), so a selection spanning many archived rows decodes each file once."""
+    rids = list(rids)
+    if not rids:
+        return []
+    where = _locate(con, rids)
     hot = [r for r in rids if r not in where]
     arch = sorted((r for r in rids if r in where), key=lambda r: where[r])
     out = [hot[i:i + batch] for i in range(0, len(hot), batch)]

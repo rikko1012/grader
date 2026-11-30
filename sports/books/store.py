@@ -356,16 +356,85 @@ def set_due(db, provider, league, provider_event_id, when):
     db.commit()
 
 
-def take_lease(db, holder, ttl_s, name="worker", now=None):
-    """Atomically take (or renew) the lease. -> True when this holder owns it until now + ttl_s."""
+def take_lease(db, holder, ttl_s, name="worker", now=None, take_dead=True):
+    """Atomically take (or renew) the lease. -> True when this holder owns it until now + ttl_s.
+
+    take_dead (arbfresh-1130): a lease whose holder "<host>:<pid>" is on THIS host and whose process is gone (killed by
+    the scheduler over its memory cap - its `finally` never released the lease) is taken over at once instead of
+    blocking every run until it expires. Compare-and-swap on the holder seen, so two takers cannot both win; any doubt
+    (another host, an unparsable holder, a pid that exists, no way to check) counts as alive and the TTL decides."""
     from datetime import timedelta
     now = now or datetime.now(timezone.utc)
+    until = iso(now + timedelta(seconds=ttl_s))
     cur = db.execute("INSERT INTO sports_book_lease (name, holder, expires_at) VALUES (?,?,?) ON CONFLICT (name) "
                      "DO UPDATE SET holder = excluded.holder, expires_at = excluded.expires_at "
                      "WHERE sports_book_lease.expires_at < ? OR sports_book_lease.holder = ?",
-                     (name, holder, iso(now + timedelta(seconds=ttl_s)), iso(now), holder))
+                     (name, holder, until, iso(now), holder))
+    db.commit()
+    if cur.rowcount == 1:
+        return True
+    if not take_dead:
+        return False
+    row = lease(db, name)
+    if row is None or row["holder"] == holder or not holder_dead(row["holder"]):
+        return False
+    cur = db.execute("UPDATE sports_book_lease SET holder = ?, expires_at = ? WHERE name = ? AND holder = ? AND "
+                     "expires_at = ?", (holder, until, name, row["holder"], row["expires_at"]))
     db.commit()
     return cur.rowcount == 1
+
+
+def lease(db, name="worker"):
+    """The lease row {holder, expires_at} or None (ops / take_lease)."""
+    return db.one("SELECT holder, expires_at FROM sports_book_lease WHERE name = ?", (name,))
+
+
+def holder_dead(holder, host=None):
+    """True only when `holder` ("<host>:<pid>", worker.HOLDER) names a process on THIS host that no longer runs.
+    Linux (Render): /proc/<pid> missing, or a zombie. Elsewhere: psutil when installed. Never os.kill(pid, 0) on
+    Windows (it would terminate the process). Anything unknown -> False (alive)."""
+    import os
+    import socket
+    h, sep, pid = str(holder or "").rpartition(":")
+    if not sep or not pid.isdigit() or h != (host or socket.gethostname()):
+        return False
+    pid = int(pid)
+    if pid <= 0 or pid == os.getpid():
+        return False
+    return not pid_alive(pid)
+
+
+def pid_alive(pid):
+    """Is process `pid` running? Unknown -> True."""
+    import os
+    proc = f"/proc/{pid}"
+    if os.path.isdir("/proc/self"):
+        if not os.path.exists(proc):
+            return False
+        try:
+            with open(f"{proc}/stat") as f:
+                state = f.read().rsplit(")", 1)[1].split()[0]
+            return state not in ("Z", "X")              # a zombie / dead entry is not running
+        except (OSError, IndexError):
+            return True
+    try:
+        import psutil
+        if not psutil.pid_exists(pid):
+            return False
+        return psutil.Process(pid).status() not in (psutil.STATUS_ZOMBIE, getattr(psutil, "STATUS_DEAD", "dead"))
+    except ImportError:
+        pass
+    except Exception:                                   # noqa: BLE001 - NoSuchProcess between the two calls, access
+        return True
+    if os.name == "posix":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:                                 # EPERM: exists, not ours
+            return True
+        return True
+    return True
 
 
 def release_lease(db, holder, name="worker"):

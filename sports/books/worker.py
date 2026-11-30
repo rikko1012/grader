@@ -36,7 +36,13 @@ from .base import Event, FetchResult
 from .store import dt, iso
 
 HOLDER = f"{socket.gethostname()}:{os.getpid()}"
-LEASE_TTL_S = 15 * 60
+# arbfresh-1130: 5 min (was 15). The scheduler kills the books job over its memory cap with SIGKILL, so its `finally`
+# never released the lease and every later run found it "busy" until it expired: with the renewal stuck at the pass
+# start (bug below) that was 15 min of no book reads after each kill (live: FanDuel / BetRivers 18 min old, the
+# arbitrage page empty). Now a dead holder on this host is taken over at once (store.take_lease), the lease is renewed
+# with the real clock before every game / league batch, and a holder on another host (a deploy) blocks at most 5 min.
+# The longest step between renewals is one game read (FanDuel: 5 tabs x 30 s timeout) plus its sink.
+LEASE_TTL_S = 5 * 60
 BLOCKED_COOLDOWN_H = 6
 MAX_BACKOFF_S = 30 * 60
 LEAGUES = ("nba", "nfl")
@@ -49,6 +55,38 @@ NOT_POSTED_RECHECK_MIN = float(os.environ.get("SPORTS_BOOKS_NOT_POSTED_RECHECK_M
 
 def _now():
     return datetime.now(timezone.utc)
+
+
+class _Lease:
+    """The pass's lease: renew() before each game / league batch with the REAL clock (a fixed test / replay clock is
+    kept) - the former renewal used the pass start, so a live pass's lease always ran out 15 min after it began. A
+    renewal never takes a lease another worker holds: when one has it (ours expired and was taken) the pass stops."""
+
+    def __init__(self, db, fixed, now):
+        self.db, self.fixed, self.now, self.lost = db, fixed, now, False
+
+    def renew(self):
+        if not self.lost:
+            t = self.now if self.fixed else _now()
+            self.lost = not store.take_lease(self.db, HOLDER, LEASE_TTL_S, now=t, take_dead=False)
+        return not self.lost
+
+
+# Collection priority (arbfresh-1130, owner: "make eligible prices refresh reliably"). Only FanDuel x BetRivers can form
+# an arbitrage pair for US members (gradecore/book_rules.py families + same_bet_at_line; workspace_markets.NOT_FOR_US =
+# unibet_au, pointsbet_au), so they are read first, game by game back to back (their two legs close in age); then
+# Bovada / OddsPapi; the AU books last. Inside a tier the oldest attempted source still goes first (61d8ccb9: an
+# interrupted large batch cannot always lead). No ladder or request count changes: the same games are read, sooner.
+PRIORITY = {"fanduel": 0, "betrivers": 0, "bovada": 1, "oddspapi": 1, "unibet_au": 2, "pointsbet_au": 2}
+
+
+def _tier(name):
+    return PRIORITY.get(name, 1)
+
+
+def _ok_at(db, name, league, seen, now):
+    """Per book and league: the observation time of its last successful read (ops: admin feeds.books_worker)."""
+    store.set_setting(db, f"ok_at:{name}:{league}", iso(seen), now=now)
 
 
 def _cooldown(failures, blocked, now, not_before=None):
@@ -104,7 +142,7 @@ def _league_batches(prov, db, lg, now):
         yield FetchResult(error=f"{type(e).__name__}: {str(e)[:200]}")
 
 
-def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True):
+def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True, lease=None):
     """Providers that read a whole league per request (OddsPapi): due per league, every read through the provider's
     own quota guard; a budget refusal is not a failure (no backoff), it just waits for the next due time."""
     from datetime import timedelta as _td
@@ -115,6 +153,8 @@ def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True):
         if nd and dt(nd) > now:
             continue
         for res in _league_batches(prov, db, lg, now):
+            if lease is not None and not lease.renew():
+                return                                  # another worker holds the lease now: stop, write nothing
             fid = store.start_fetch(db, name, key, "league", now=now)
             if res.budget_denied:
                 store.finish_fetch(db, fid, res, now=now)
@@ -143,6 +183,7 @@ def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True):
                     sink(name, lg, keys.get(ev.provider_event_id), by_ev.get(ev.provider_event_id, []), True, iso(seen))
             store.finish_fetch(db, fid, res, len(res.offers), new, removed, now=now)
             store.note_result(db, name, res, now=now)
+            _ok_at(db, name, key, seen, now)
             info["fetched"] += 1
             info["offers"] += len(res.offers)
             info["new_quotes"] += new
@@ -279,7 +320,8 @@ def pending(db, leagues=LEAGUES, now=None, provs=None, probe=True):
 
 
 def _collection_order(db, provs):
-    """Oldest attempted source first; interrupted large batches cannot always lead.
+    """Priority tier first (PRIORITY: the pair-eligible US books, then Bovada / OddsPapi, then the AU books), then the
+    oldest attempted source first inside a tier - interrupted large batches cannot always lead.
 
     Fetch starts are committed before network/save work. Unlike last_ok_at this
     also rotates a source whose first batch was interrupted before completion.
@@ -289,7 +331,75 @@ def _collection_order(db, provs):
         row = db.one("SELECT started_at FROM sports_book_fetches WHERE provider = ? ORDER BY id DESC LIMIT 1",
                      (item[0],))
         return row["started_at"] if row else ""
-    return sorted(provs.items(), key=attempted)
+    return sorted(provs.items(), key=lambda item: (_tier(item[0]), attempted(item)))
+
+
+def _due_work(db, group, key, lg, now, failed):
+    """The games due now of each provider in `group` for one league, interleaved game by game: sorted by (start, ESPN
+    event, tier order), so FanDuel's and BetRivers' reads of the same game run back to back. A provider whose game list
+    fails is put in `failed` (its backoff is noted by the caller, as before)."""
+    work = []
+    for rank, (name, prov, ladder, info) in enumerate(group):
+        if name in failed or key not in prov.leagues:
+            continue
+        games, err = _games(db, prov, lg, now)
+        if err is not None:
+            failed[name] = err
+            continue
+        for ev, event_key in games:
+            if schedule.interval_min(ladder, ev.start, now) is None:
+                continue
+            if not is_due(store.due(db, name, key, ev.provider_event_id), ladder, ev.start, now):
+                continue
+            game = event_key if event_key and event_key.startswith("espn:") else f"~{name}:{ev.provider_event_id}"
+            work.append(((ev.start, game, rank), name, prov, ladder, info, ev, event_key))
+    work.sort(key=lambda w: w[0])
+    return work
+
+
+def _direct_reads(db, group, leagues, now, sink, fixed, lease):
+    """Per-game providers ("direct" book feeds, metered "feed") of one priority tier: every due game read once, the
+    tier's providers interleaved per game (_due_work). Same ladder, budget guard, failure / backoff and stored rows as
+    the former provider-by-provider loop; only the order changes. -> {provider: failed FetchResult}."""
+    failed = {}
+    for key in leagues:
+        lg = config.league(key)
+        stopped = set()                                 # a metered feed that hit its credit guard (this league)
+        for _k, name, prov, ladder, info, ev, event_key in _due_work(db, group, key, lg, now, failed):
+            if name in failed or name in stopped:
+                continue
+            if prov.kind == "feed":
+                ok, why = _budget_ok(db, prov, lg, now)
+                if not ok:
+                    info["budget"] = why
+                    stopped.add(name)
+                    continue
+            if not lease.renew():
+                return failed
+            fid = store.start_fetch(db, name, key, "props", ev.provider_event_id, event_key, now=now)
+            res = _guarded(prov.props, lg, ev)
+            seen = _seen_at(now, fixed)
+            complete = res.error is None
+            new, removed = store.save_offers(db, fid, name, key, ev.provider_event_id, event_key, res.offers,
+                                             complete, now=seen)
+            store.finish_fetch(db, fid, res, len(res.offers), new, removed, now=now)
+            if complete:
+                store.note_result(db, name, res, now=now)       # a failure is noted once, below
+                if sink is not None:
+                    sink(name, lg, event_key, res.offers, True, iso(seen))
+                _ok_at(db, name, key, seen, now)
+            info["fetched"] += 1
+            info["offers"] += len(res.offers)
+            info["new_quotes"] += new
+            info["removed"] += removed
+            if not complete:
+                failed[name] = res
+                continue
+            nd = schedule.next_due(ladder, ev.start, now)
+            if not res.offers and prov.kind != "feed":          # props not posted yet (night before): a free
+                nd = min(nd, now + timedelta(minutes=NOT_POSTED_RECHECK_MIN))  # feed is re-checked soon, not at a long rung
+            store.set_due(db, name, key, ev.provider_event_id, nd)
+    return failed
 
 
 def run_once(db, leagues=LEAGUES, now=None, provs=None, probe=True, sink=None):
@@ -301,77 +411,48 @@ def run_once(db, leagues=LEAGUES, now=None, provs=None, probe=True, sink=None):
     if not store.take_lease(db, HOLDER, LEASE_TTL_S, now=now):
         return {"busy": True}
     summary = {"at": iso(now), "providers": {}}
+    lease = _Lease(db, fixed, now)
     try:
         load_holds(db, now)                             # inside the try: the lease is released whatever happens
-        for name, prov in _collection_order(db, providers.PROVIDERS if provs is None else provs):
-            info = summary["providers"].setdefault(name, {"fetched": 0, "offers": 0, "new_quotes": 0, "removed": 0})
-            ok, why = prov.configured()
-            if not ok:
-                info["skipped"] = why
-                continue
-            st = store.provider_state(db, name)
-            if st["cooldown_until"] and dt(st["cooldown_until"]) > now:
-                info["cooling_down_until"] = st["cooldown_until"]
-                continue
-            if prov.kind == "feed_league":
-                _league_reads(db, name, prov, leagues, now, info, sink, fixed)
-                continue
-            ladder = _feed_ladder(db, now) if prov.kind == "feed" else schedule.direct_ladder()
-            if ladder is None:
-                info["skipped"] = "no refresh ladder fits the monthly credits"
-                continue
-            info["ladder"] = ladder
-            failed = None
-            for key in leagues:
-                lg = config.league(key)
-                if key not in prov.leagues:
+        ordered = _collection_order(db, providers.PROVIDERS if provs is None else provs)
+        for tier in sorted({_tier(name) for name, _ in ordered}):
+            group = []
+            for name, prov in ordered:
+                if _tier(name) != tier:
                     continue
-                games, err = _games(db, prov, lg, now)
-                if err is not None:
-                    failed = err
-                    break
-                for ev, event_key in games:
-                    if schedule.interval_min(ladder, ev.start, now) is None:
-                        continue
-                    if not is_due(store.due(db, name, key, ev.provider_event_id), ladder, ev.start, now):
-                        continue
-                    if prov.kind == "feed":
-                        ok, why = _budget_ok(db, prov, lg, now)
-                        if not ok:
-                            info["budget"] = why
-                            break
-                    fid = store.start_fetch(db, name, key, "props", ev.provider_event_id, event_key, now=now)
-                    res = _guarded(prov.props, lg, ev)
-                    seen = _seen_at(now, fixed)
-                    complete = res.error is None
-                    new, removed = store.save_offers(db, fid, name, key, ev.provider_event_id, event_key, res.offers,
-                                                     complete, now=seen)
-                    store.finish_fetch(db, fid, res, len(res.offers), new, removed, now=now)
-                    if complete:
-                        store.note_result(db, name, res, now=now)       # a failure is noted once, below
-                        if sink is not None:
-                            sink(name, lg, event_key, res.offers, True, iso(seen))
-                    info["fetched"] += 1
-                    info["offers"] += len(res.offers)
-                    info["new_quotes"] += new
-                    info["removed"] += removed
-                    if not complete:
-                        failed = res
+                info = summary["providers"].setdefault(name, {"fetched": 0, "offers": 0, "new_quotes": 0,
+                                                              "removed": 0})
+                ok, why = prov.configured()
+                if not ok:
+                    info["skipped"] = why
+                    continue
+                st = store.provider_state(db, name)
+                if st["cooldown_until"] and dt(st["cooldown_until"]) > now:
+                    info["cooling_down_until"] = st["cooldown_until"]
+                    continue
+                if prov.kind == "feed_league":
+                    _league_reads(db, name, prov, leagues, now, info, sink, fixed, lease)
+                    if lease.lost:
                         break
-                    nd = schedule.next_due(ladder, ev.start, now)
-                    if not res.offers and prov.kind != "feed":          # props not posted yet (night before): a free
-                        nd = min(nd, now + timedelta(minutes=NOT_POSTED_RECHECK_MIN))  # feed is re-checked soon, not at a long rung
-                    store.set_due(db, name, key, ev.provider_event_id, nd)
-                    store.take_lease(db, HOLDER, LEASE_TTL_S, now=_now() if now is None else now)
-                if failed is not None:
-                    break
-            if failed is not None:
-                fails = store.provider_state(db, name)["failures"]
-                until = _cooldown(fails, failed.blocked, now, failed.not_before)
-                store.note_result(db, name, failed, now=now, cooldown_until=iso(until))
-                info["error"] = failed.error
-                info["cooling_down_until"] = iso(until)
-        if probe:
+                    continue
+                ladder = _feed_ladder(db, now) if prov.kind == "feed" else schedule.direct_ladder()
+                if ladder is None:
+                    info["skipped"] = "no refresh ladder fits the monthly credits"
+                    continue
+                info["ladder"] = ladder
+                group.append((name, prov, ladder, info))
+            if group and not lease.lost:
+                for name, failed in _direct_reads(db, group, leagues, now, sink, fixed, lease).items():
+                    info = summary["providers"][name]
+                    fails = store.provider_state(db, name)["failures"]
+                    until = _cooldown(fails, failed.blocked, now, failed.not_before)
+                    store.note_result(db, name, failed, now=now, cooldown_until=iso(until))
+                    info["error"] = failed.error
+                    info["cooling_down_until"] = iso(until)
+            if lease.lost:
+                summary["lease_lost"] = True
+                break
+        if probe and not lease.lost:
             summary["probes"] = _probe_blocked(db, now)
     finally:
         save_holds(db, now)
@@ -383,12 +464,17 @@ def verify(db, provider_names=None, leagues=LEAGUES, now=None):
     """Owner check: fetch the NEXT upcoming game of each league from each configured provider ONCE (ignoring the
     ladder, still under the lease and the Odds API reserve), store it, and return what came back per book / stat.
     The Odds API cost is at most markets x 1 region per game (11-12 credits)."""
+    fixed = now is not None
     now = now or _now()
     if not store.take_lease(db, HOLDER, LEASE_TTL_S, now=now):
         return {"busy": True}
     out = {}
+    lease = _Lease(db, fixed, now)
     try:
         for name in provider_names or list(providers.PROVIDERS):
+            if not lease.renew():                       # arbfresh-1130: renewed per provider, never past another holder
+                out["lease_lost"] = True
+                break
             prov = providers.PROVIDERS[name]
             ok, why = prov.configured()
             if not ok:
@@ -448,6 +534,35 @@ def verify(db, provider_names=None, leagues=LEAGUES, now=None):
                                         "books": {b: sorted(m) for b, m in books.items()}}
     finally:
         store.release_lease(db, HOLDER)
+    return out
+
+
+def ops_state(db, now=None, job=None):
+    """Admin / ops only (feeds.books_worker on /admin/ops; never a member page): is the books job reading? The lease
+    (holder, expiry, whether its holder process is gone), per book its priority tier, last successful read per league,
+    last attempt, cooldown and error, and - from the scheduler - the job's over-cap kills and last exit."""
+    now = now or _now()
+    out = {"lease_ttl_s": LEASE_TTL_S, "lease": None, "providers": {}}
+    row = store.lease(db)
+    if row:
+        exp = dt(row["expires_at"])
+        out["lease"] = {"holder": row["holder"], "expires_at": row["expires_at"],
+                        "expires_in_s": round((exp - now).total_seconds()) if exp else None,
+                        "holder_gone": store.holder_dead(row["holder"])}
+    for name in providers.PROVIDERS:
+        st = store.provider_state(db, name)
+        last = db.one("SELECT started_at FROM sports_book_fetches WHERE provider = ? ORDER BY id DESC LIMIT 1", (name,))
+        ok = {k: store.setting(db, f"ok_at:{name}:{k}") for k in LEAGUES}
+        out["providers"][name] = {"tier": _tier(name), "last_ok_at": st["last_ok_at"],
+                                  "last_ok_by_league": ok,
+                                  "age_min_by_league": {k: (round((now - dt(v)).total_seconds() / 60, 1) if v else None)
+                                                        for k, v in ok.items()},
+                                  "last_attempt_at": last["started_at"] if last else None,
+                                  "cooldown_until": st["cooldown_until"], "failures": st["failures"],
+                                  "last_error": st["last_error"], "blocked": bool(st["blocked"])}
+    if job:
+        out["job"] = {k: job.get(k) for k in ("cap_mb", "over_cap", "starts", "last_exit", "last_peak_rss_mb",
+                                              "peak_rss_mb", "last_ok_at")}
     return out
 
 

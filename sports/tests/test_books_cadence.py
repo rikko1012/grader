@@ -207,13 +207,28 @@ def test_books_command_exits_without_a_request_or_espn_read_when_nothing_is_due(
 
 
 def test_books_command_runs_one_pass_with_the_resolver_when_due(monkeypatch):
+    # arbfresh-1130: the resolver is built lazily - on the first stored game read, once per run
     seen = []
     monkeypatch.setattr(book_worker, "pending", lambda db, leagues, now=None: True)
     monkeypatch.setattr(canonical, "_check_budget", lambda: seen.append("budget"))
     monkeypatch.setattr(canonical, "build_resolver", lambda con, lg, at, out: seen.append("resolver") or "R")
-    monkeypatch.setattr(canonical, "_ingest_books", lambda con, lg, r: seen.append(("books", lg["key"], r)) or {"ok": 1})
+
+    def books(con, lg, resolver=None, resolver_for=None):
+        seen.append(("books", lg["key"]))
+        seen.append([resolver_for("nba"), resolver_for("nba")])
+        return {"ok": 1}
+    monkeypatch.setattr(canonical, "_ingest_books", books)
     out = canonical.books_league("CON", "nba")
-    assert seen == ["budget", "resolver", ("books", "nba", "R")] and out["books"] == {"ok": 1}
+    assert seen == ["budget", ("books", "nba"), "resolver", ["R", "R"]] and out["books"] == {"ok": 1}
+
+
+def test_books_command_builds_no_resolver_when_no_game_is_stored(monkeypatch):
+    monkeypatch.setattr(book_worker, "pending", lambda db, leagues, now=None: True)
+    monkeypatch.setattr(canonical, "_check_budget", lambda: None)
+    monkeypatch.setattr(canonical, "build_resolver", lambda *a, **k: pytest.fail("nothing stored: no ESPN read"))
+    monkeypatch.setattr(canonical, "_ingest_books", lambda con, lg, resolver=None, resolver_for=None: {"busy": True})
+    out = canonical.books_league("CON", "nba")
+    assert out["books"] == {"busy": True} and out["resolver_built"] is False
 
 
 def test_books_command_keeps_the_store_cap_and_disk_floor(monkeypatch, capsys):

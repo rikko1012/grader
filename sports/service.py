@@ -229,6 +229,16 @@ def feed_state():
         out["store"] = "not_created"
     except Exception as e:                              # noqa: BLE001
         out["error"] = type(e).__name__
+    try:                                                # arbfresh-1130: is the books job reading (owner / admin only)?
+        from . import scheduler
+        from .books import store as book_store, worker as book_worker
+        bdb = book_store.connect()
+        try:
+            out["books_worker"] = book_worker.ops_state(bdb, job=scheduler.JOBS.get("books"))
+        finally:
+            bdb.close()
+    except Exception as e:                              # noqa: BLE001 - ops never fails on it
+        out["books_worker"] = {"error": type(e).__name__}
     try:                                                # how far the latest archive pass got (a killed one included)
         from . import archive
         last = archive.last_pass()
