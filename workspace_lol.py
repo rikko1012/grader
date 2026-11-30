@@ -6,7 +6,8 @@ stay on the server and never reach a page), and lol.db read-only for past games 
 
 One snapshot per board.json write, single flight. Past games are read once per snapshot, one indexed read per player on the board,
 behind one connection. Settlement is the LoL worker's own lol_settlements row for the receipt's platform, market and line: this
-module only says which side of it the member took. LoL letters carry 0 units, and a stake is never shown as anything else."""
+module only says which side of it the member took. The stake is the member row's own (ua-1 on: the grade's stake, Lean 0.5U, with the
+model's own 0 kept as units_model; ua-1 off: 0 units)."""
 import board_parity
 import card_grade_inputs
 import hashlib
@@ -241,7 +242,9 @@ def record_of(x, raw, values):
                        "projection": None, "range80": None, "grade": None, "units": None, "stake_reason": None, "hold": {"label": one, "reason": one_sided_reason(one)},
                        "model_version": None, "forecast_at": None, "validation": {"kind": "live", "label": one, "detail": one_sided_reason(one)}} if one else
                       {"side": side, "read_rev": read_rev(x), "p_side": p_side, "p_over": x.get("p_over"), "p_under": x.get("p_under"), "p_push": x.get("p_push"), "projection": x.get("projection"), "range80": x.get("range80"),
-                       "grade": grade, "units": 0.0, "stake_reason": x.get("stake_reason"), "hold": None, "model_version": x.get("model_version"), "forecast_at": x.get("forecast_at"), "validation": {"kind": "live"},
+                       "grade": grade, "units": x.get("units") if ("units_model" in x or x.get("units") is None) else 0.0,
+                       **({"units_model": x["units_model"]} if "units_model" in x else {}),
+                       "stake_reason": x.get("stake_reason"), "hold": None, "model_version": x.get("model_version"), "forecast_at": x.get("forecast_at"), "validation": {"kind": "live"},
                        **({"letter_held": True} if x.get("letter_held") else {})}),
             "history": {"l5": _tally(values, x.get("line"), 5), "l10": _tally(values, x.get("line"), 10), "l20": _tally(values, x.get("line"), 20),
                         "avg": round(sum(v["value"] for v in values[:10]) / len(values[:10]), 1) if values else x.get("recent_per_game"), "recent": x.get("recent_games"),
@@ -273,7 +276,7 @@ def _line_usual(b, member_row, fid=None):
 def _build(srv):
     path = Path(srv.LOL_CENTER) / "board.json"
     try:
-        mt = (path.stat().st_mtime, letter_containment.key("lol"))     # lc-1: a containment change rebuilds once
+        mt = (path.stat().st_mtime, letter_containment.key("lol"), _ua_key())   # lc-1 / ua-1: a containment or stake-flag change rebuilds once
     except OSError:
         raise Down("board.json") from None
     aged = any(f["state"] == "ok" and _ts(f["at"]) is not None and (datetime.now(timezone.utc) - _ts(f["at"])).total_seconds() > QUOTE_MAX_AGE_S for f in _SNAP["feeds"].values())
@@ -337,14 +340,16 @@ def _build(srv):
     out = json.dumps({"sport": "lol", "version": None, "board_at": at, "feeds": feeds, "records": records}, default=str, separators=(",", ":")).encode()
     if _SNAP["body"] == out:
         out = _SNAP["body"]
-    _SNAP.update(at=time.time(), mtime=mt, body=out, index=index, props=props, feeds=feeds, series=series, gen=_SNAP["gen"] + 1)
+    _SNAP.update(at=time.time(), mtime=mt, body=out, index=index, props=props, feeds=feeds, series=series, gen=_SNAP["gen"] + 1, ua=_ua_key())
     return 200, out
 
 
 def snapshot(srv):
     """The shared LoL snapshot, or None when no board has been read. A failed read keeps the last good copy."""
     try:
-        srv.shared(("ws_lol",), lambda: _build(srv), ttl=BOARD_TTL)
+        srv.shared(("ws_lol", _ua_key()), lambda: _build(srv), ttl=BOARD_TTL)
+        if _SNAP["body"] is not None and _SNAP.get("ua") != _ua_key():     # ua-1: the one snapshot slot was last built under the other stake flag (a toggle inside the TTL): one shared rebuild
+            srv.shared(("ws_lol", _ua_key(), "again", _SNAP["gen"]), lambda: _build(srv), ttl=BOARD_TTL)
     except Exception:
         pass
     return _SNAP if _SNAP["body"] is not None else None
@@ -440,7 +445,9 @@ def payload(x, leg, res, e):
     on = leg["side"] == x["side"]
     return {"player": rec["player"]["name"], "team": rec["player"]["team"], "opponent": rec["player"]["opponent"], "matchup": rec["event"]["label"], "competition": rec["event"]["competition"],
             "stat_label": rec["market"]["stat_label"], "period_label": rec["market"]["period_label"], "platform_label": rec["offer"]["platform_label"], "scout_side": x["side"], "on_side": on,
-            "displayed_p": x["po"] if leg["side"] == "over" else x["pu"], "grade": rec["scout"]["grade"], "units": 0.0, "stake_reason": rec["scout"]["stake_reason"], "projection": rec["scout"]["projection"],
+            "displayed_p": x["po"] if leg["side"] == "over" else x["pu"], "grade": rec["scout"]["grade"], "units": rec["scout"].get("units") if "units_model" in rec["scout"] else 0.0, "stake_reason": rec["scout"]["stake_reason"],
+            **({"units_model": rec["scout"]["units_model"]} if "units_model" in rec["scout"] else {}),      # ua-1: shown + model stake
+            "projection": rec["scout"]["projection"],
             "forecast_p": rec["scout"]["p_side"], "forecast_at": x["at"], "forecast_grade": rec["scout"]["grade"], "forecast_units": 0.0, "l10": rec["history"]["l10"], "feed_at": rec["offer"]["seen_at"],
             "rules_version": e.get("rules_version"), "entry_type": e.get("entry_type")}
 
@@ -669,6 +676,16 @@ def record_per_prop():
     return os.environ.get("LOL_RECORD_PER_PROP", "0") == "1"
 
 
+def _ua_key():
+    import units_all
+    return units_all.key()
+
+
+def _ua_on():
+    import units_all                            # ua-1 on: LoL picks show the grade's stake; the record scores sides only
+    return units_all.enabled()
+
+
 def results(srv):
     """The LoL worker's learning.json: its saved pre-match forecasts at offered lines. Not written yet raises Down: the page says so."""
     path = Path(srv.LOL_CENTER) / "learning.json"
@@ -698,7 +715,7 @@ def results(srv):
                                                  key=lambda kv: (GRADE_ORDER.index(kv[0][6:]) if kv[0][6:] in GRADE_ORDER else len(GRADE_ORDER), kv[0]))]
     role = [_group(k[5:], v) for k, v in sorted(metrics.items()) if k.startswith("role ") and k[5:] not in ("None", "")]
     return {"sport": "lol", "label": "LoL forecast record", "as_of": doc.get("at"), 'calendar':calendar,
-            "population": "Saved pre-match LoL forecasts on lines that offered both sides, each scored on official game stats. Over only and Under only lines are not graded and are not counted. Letters carry 0 units.",
+            "population": "Saved pre-match LoL forecasts on lines that offered both sides, each scored on official game stats. Over only and Under only lines are not graded and are not counted." + ("" if _ua_on() else " Letters carry 0 units."),
             "rule": rule,
             "totals": {"picks": main.get("n") or 0, "wins": main.get("side_wins"), "losses": None if main.get("side_wins") is None else (main.get("n") or 0) - main["side_wins"], "pushes": st.get("push", 0) if cohort else None, "observed": main.get("side_hit_rate"),
                        "ci": [ci["lo95"], ci["hi95"]] if ci.get("lo95") is not None else None, "printed": main.get("mean_displayed_p_side"), "matches": main.get("series"), "void": (st.get("void") or 0) + (st.get("dnp") or 0) if cohort else None, "match_word": "series"},

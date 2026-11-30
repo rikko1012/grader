@@ -34,7 +34,12 @@ the same underlying feed shouldn't count twice") - gradecore.book_rules holds bo
     that is not confirmed = not used). Lines are grouped by event / player / stat / period / exact line, as before;
   - a both-sides pair needs its two legs from different families that settle the same way. A pair whose books differ on a
     sit-out (or whose rules are not confirmed) is not an arbitrage: it is not listed anywhere, only counted in `excluded`;
-  - `lag` (owner view) counts how often the 5-minute rule could be met at all with the prices as they arrive;
+  - `lag` (owner view) counts how often the 5-minute rule could be met at all with the prices as they arrive, over the books
+    that can be a both-sides leg on that line only (arb_legs + same_bet_at_line; from 2026-11-30 the logged lag excludes Unibet
+    AU, Bovada NFL, books whose rules were not read and whole-number lines with no push-compatible pairing); `arb_books` names
+    the books that can be a leg with the prices in now (the Arbitrage Book list; arb_quotes_checked / arb_markets_checked count
+    their prices), and each comparison / priced_by book says whether the settlement table makes it eligible at all (arb_leg,
+    arb_eligible: a missing partner quote never marks an eligible book "Comparison only");
   - every shared build's rows are queued for the record (workspace_ev_log: "price" and "arb"), off the request path.
 
 2026-11-30 (ad-readiness, brief section 5): a game that has started, or has no start time, is never priced, paired, compared
@@ -330,16 +335,62 @@ def _comparisons(gs, sport, now):
     return [r for bucket in by_book.values() for _, r in sorted(bucket, key=lambda x: -x[0])], pairs
 
 
+def _bettable(q):
+    """A sportsbook price that can be bet on its own (not a prediction market, not a pick'em multiplier) on one side or both."""
+    return q["kind"] == "sportsbook" and not q.get("exchange") and not q["multiplier"] and bool(q["over"] or q["under"])
+
+
+def arb_legs(gs, sport, now):
+    """{book: label} of the books that can be a both-sides leg in this sport (owner 2026-11-30: "Books excluded from arbitrage
+    eligibility should not appear as selectable arbitrage sources or inflate the eligible-book count"). A book qualifies when a US
+    member can use it (never NOT_FOR_US) and another such book in a DIFFERENT pricing family, quoted for this sport on a game
+    that has not started, settles the prop the same way (book_rules.same_bet: both rules read, same sit-out and overtime rule).
+    The same tests the pair builder uses, read book by book: Bovada NFL (a sit-out stands on the roster rule, every other book
+    voids it) and books whose rules were not read never qualify. Age is not a test here, so the owner's lag counts still show
+    an eligible book whose prices are late. This list is display and diagnostics only: which pairs qualify is decided by the
+    pair builder in sheet(), unchanged."""
+    from gradecore import book_rules
+    seen = {}
+    for g in gs.values():
+        start = start_of(g)
+        if start is None or start <= now:
+            continue
+        for q in g["quotes"]:
+            if _bettable(q) and q["book"] not in NOT_FOR_US:
+                seen.setdefault(q["book"], q["book_label"])
+    return {b: label for b, label in seen.items()
+            if any(o != b and book_rules.family_of(o) != book_rules.family_of(b) and book_rules.same_bet(b, o, sport) for o in seen)}
+
+
+def arb_eligible(book, sport):
+    """Is this book eligible to be a both-sides leg in this sport at all, by the settlement table (gradecore.book_rules) and not
+    by which prices happen to be in right now? False = excluded from arbitrage eligibility: a book US members cannot use
+    (NOT_FOR_US), a prediction market, a book whose own rule was not read, or a book that no other usable book in a different
+    family settles the same way (Bovada NFL: a sit-out stands on the roster rule). This is the "Comparison only - not an
+    arbitrage leg" label (comparison rows and priced_by, arb_leg). A gap in the feed (BetRivers has no NFL quote just now) never
+    makes an eligible book look excluded: it only leaves the book out of arb_books (arb_legs), the Arbitrage Book list.
+    Read at call time, never cached (the table is the module's own; fixtures replace it)."""
+    from gradecore import book_rules
+    b = book_rules.base_book(book)
+    if book in NOT_FOR_US or b in NOT_FOR_US or b in PREDICTION or not book_rules.confirmed(b, sport):
+        return False
+    known = {x for x, s in book_rules.SETTLEMENT if s == sport} | set(book_rules.FAMILY)
+    return any(o != b and o not in NOT_FOR_US and o not in PREDICTION and book_rules.family_of(o) != book_rules.family_of(b)
+               and book_rules.same_bet(b, o, sport) for o in known)
+
+
 def sheet(srv, sport, now):
     from gradecore import book_rules, devig, market_tools as mt
     gs = groups(srv, sport, now)
     if gs is None:
         return {"state": "unavailable", "error": "Board not loaded yet", "ev": [], "arbitrage": [], "flagged": [], "excluded": {}}
+    legs_ok = arb_legs(gs, sport, now)
     ev, arb, flagged, excluded, newest, n_quotes, near, ev_model = [], [], [], {}, None, 0, [], []
     excluded_lines, possible = {}, {"ev": False, "arb": False}
     here = {}
     lag = {"two_family_lines": 0, "both_under_limit": 0, "same_rules_lines": 0, "same_rules_under_limit": 0, "limit_s": mt.ARB_MAX_AGE_S}
     pair_ages, priced_by = [], {}
+    leg_quotes, leg_lines = 0, 0        # #/arb coverage (2026-11-30): prices from arb_books only, and the lines they are on
 
     def ex(why, n=1):
         excluded[why] = excluded.get(why, 0) + n
@@ -364,25 +415,35 @@ def sheet(srv, sport, now):
             else:
                 quotes.append(quote)
         n_ev = len(ev)
+        n_leg = sum(1 for q in quotes if q["book"] in legs_ok and _bettable(q))
+        leg_quotes += n_leg
+        leg_lines += 1 if n_leg else 0
         books = {q["book"] for q in quotes if q["kind"] == "sportsbook" and not q.get("exchange") and not q["multiplier"] and (q["over"] or q["under"])}
         two_sided = {q["book"] for q in quotes if q["kind"] == "sportsbook" and not q.get("exchange") and q["over"] and q["under"]}
         sb = [q for q in quotes if q["book"] in books]
         for q in sb:
             if book_rules.confirmed(q["book"], sport):
                 priced_by.setdefault(book_rules.family_of(q["book"]), set()).add((q["book"], q["book_label"]))
+        usable = [q for q in sb if q["book"] not in NOT_FOR_US]      # the age window counts only books that can be a pair leg
+        same = [(a, b) for i, a in enumerate(usable) for b in usable[i + 1:]
+                if book_rules.family_of(a["book"]) != book_rules.family_of(b["book"])
+                and book_rules.same_bet_at_line(a["book"], b["book"], sport, g["line"])]
+        # owner lag counts (2026-11-30): only books that can be a both-sides leg ON THIS LINE - a book with a partner of another
+        # family that settles the same way at this exact line (same_bet_at_line, the pair builder's own test). A whole-number NBA
+        # line FanDuel x BetRivers (FanDuel's push rule not read) therefore counts nowhere. With the books in the table this makes
+        # two_family_lines / both_under_limit read the same lines as same_rules_lines / same_rules_under_limit; the keys stay
+        # (logged series), and they differ only if three families ever pair non-transitively on one line.
+        on_line = {id(q) for pair in same for q in pair}
         fams = {}
         for q in sb:
-            fams.setdefault(book_rules.family_of(q["book"]), []).append(q)
+            if q["book"] in legs_ok and id(q) in on_line:
+                fams.setdefault(book_rules.family_of(q["book"]), []).append(q)
         if len(fams) >= 2:
             # how often the 5-minute rule can be met: the newest price of each family, two families needed
             lag["two_family_lines"] += 1
             young = sorted(min((now - q["seen"]) if q["seen"] is not None else float("inf") for q in v) for v in fams.values())
             if young[1] <= mt.ARB_MAX_AGE_S:
                 lag["both_under_limit"] += 1
-        usable = [q for q in sb if q["book"] not in NOT_FOR_US]      # the age window counts only books that can be a pair leg
-        same = [(a, b) for i, a in enumerate(usable) for b in usable[i + 1:]
-                if book_rules.family_of(a["book"]) != book_rules.family_of(b["book"])
-                and book_rules.same_bet_at_line(a["book"], b["book"], sport, g["line"])]
         if same:
             possible["arb"] = True                          # two families that settle alike at one line: a pair can exist
             lag["same_rules_lines"] += 1
@@ -529,6 +590,8 @@ def sheet(srv, sport, now):
     # cut in for_member). Same row shape as "ev"; their ev / per_100 are 0 or below and are never counted as worth acting on.
     closest = heapq.nlargest(CLOSEST_ROWS, (x for x in near if x["kind"] in ("sportsbook", "prediction")), key=lambda x: (x["ev"], -x["age_s"]))
     comparisons, closest_pairs = _comparisons(gs, sport, now)
+    for r in comparisons:
+        r["arb_leg"] = arb_eligible(r["book"], sport)      # the label: excluded by the table, never "no partner quoted now"
     pair_ages.sort()
     # member-safe (2026-11-30): how the both-sides age rule meets the prices as they arrive, in plain counts and seconds, so the
     # page can say why no pair qualifies (the freshest compatible pairing and the typical one) instead of a bare "none"
@@ -536,10 +599,13 @@ def sheet(srv, sport, now):
               "freshest_s": round(pair_ages[0]) if pair_ages else None,
               "median_s": round(pair_ages[len(pair_ages) // 2]) if pair_ages else None}
     return {"comparisons": comparisons, "closest_pairs": closest_pairs, "state": "ready" if n_quotes else "empty", "as_of": wb._iso(now), "newest_quote_at": wb._iso(newest),
-            "quotes_checked": n_quotes, "markets_checked": len(gs), "ev": ev[:MAX_ROWS], "ev_model": ev_model[:MAX_ROWS], "closest": closest,
+            "quotes_checked": n_quotes, "markets_checked": len(gs),
+            "arb_quotes_checked": leg_quotes, "arb_markets_checked": leg_lines, "ev": ev[:MAX_ROWS], "ev_model": ev_model[:MAX_ROWS], "closest": closest,
             "arbitrage": arb[:MAX_ROWS], "flagged": flagged[:MAX_ROWS], "excluded": excluded, "excluded_lines": excluded_lines,
             "sections_possible": possible, "lag": lag, "arb_window": window,
-            "priced_by": [{"family": f, "books": [{"id": b, "label": l} for b, l in sorted(v)]} for f, v in sorted(priced_by.items())],
+            "priced_by": [{"family": f, "books": [{"id": b, "label": l, "arb_leg": arb_eligible(b, sport)} for b, l in sorted(v)]}
+                          for f, v in sorted(priced_by.items())],
+            "arb_books": [{"id": b, "label": legs_ok[b]} for b in sorted(legs_ok, key=lambda b: (legs_ok[b], b))],
             "min_books": MIN_BOOKS}
 
 
@@ -627,10 +693,27 @@ def _member_book(book):
     return book not in NOT_FOR_US
 
 
-def for_member(body, allowed, owner=False):
+def _member_from(text):
+    """A row's "Other books (A, B, C)" for a member: a book US members cannot use is not named (2026-11-30: members never see
+    NOT_FOR_US books anywhere); its price still counts in its family's fair chance, so the dropped names are counted instead.
+    Display only: p_cal, the families and every number are unchanged."""
+    if not isinstance(text, str) or not text.startswith("Other books (") or not text.endswith(")"):
+        return text
+    hidden = {_label(b) for b in NOT_FOR_US}
+    names = text[len("Other books ("):-1].split(", ")
+    kept = [n for n in names if n not in hidden]
+    if len(kept) == len(names):
+        return text
+    more = len(names) - len(kept)
+    return "Other books (" + ", ".join(kept) + (" and " if kept else "") + ("1 more" if more == 1 else f"{more} more") + ")"
+
+
+def for_member(body, allowed, owner=False, name_books=False):
     """The shared build cut to the sports this member sees (a dict), with the book list cut to those sports.
     A member who is not the owner gets sportsbook and prediction-market price rows (a pick'em multiplier is not a single bet), clean
-    both-sides pairs only, no flagged pair or its margin, no exclusion counts and no formula strings. The owner keeps everything."""
+    both-sides pairs only, no flagged pair or its margin, no exclusion counts and no formula strings. The owner keeps everything.
+    name_books: the member cut, but a fair chance's "Other books (...)" keeps every book's name (the owner's slip dialog,
+    workspace_api.get_market_slips: the rows a slip may use stay the member cut; only that one display string is the owner's)."""
     doc = json.loads(body)
     doc["sports"] = {s: d for s, d in doc["sports"].items() if allowed.get(s)}
     doc["owner"] = bool(owner)
@@ -642,6 +725,8 @@ def for_member(body, allowed, owner=False):
             d["closest"] = [r for r in d.get("closest", []) if bet(r)]
             for r in d["ev"] + d["closest"] + d["ev_model"]:
                 r.pop("p_source", None)
+                if "chance_from" in r and not name_books:
+                    r["chance_from"] = _member_from(r["chance_from"])
             d["arbitrage"] = [r for r in d.get("arbitrage", []) if all(l.get("kind") == "sportsbook" and not l.get("flags")
                                                                        and _member_book(l.get("book")) for l in r.get("legs", []))]
             d["closest_pairs"] = [r for r in d.get("closest_pairs", []) if all(_member_book(l.get("book")) for l in r.get("legs", []))]
@@ -650,6 +735,7 @@ def for_member(body, allowed, owner=False):
             d["comparisons"] = [r for r in d.get("comparisons", []) if r.get("rules_confirmed") and _member_book(r.get("book"))]
             for x in d.get("priced_by") or ():
                 x["books"] = [b for b in x.get("books") or () if _member_book(b.get("id"))]
+            d["arb_books"] = [b for b in d.get("arb_books") or () if _member_book(b.get("id"))]
             for k in MEMBER_HIDDEN:
                 d.pop(k, None)
         doc["method"] = {k: v for k, v in (doc.get("method") or {}).items() if k not in ("ev", "p_cal", "arbitrage")}

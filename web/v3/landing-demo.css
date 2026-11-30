@@ -93,7 +93,7 @@ body.lad{margin:0;background:var(--sc-bg);color:var(--sc-text);font:400 16px/1.5
 .lad-pick .sc-avatar{--d:34px}
 .lad-who{min-width:0;display:flex;flex-direction:column}
 .lad-who b{font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lad-who small{font-size:12px;color:var(--sc-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lad-who small{font-size:12px;line-height:1.35;color:var(--sc-muted)}
 .lad-mk{font-size:13px;min-width:0}
 .lad-mk small{display:block;color:var(--sc-faint);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lad-ln{font-weight:600;font-size:15px}
@@ -164,7 +164,7 @@ body.lad{margin:0;background:var(--sc-bg);color:var(--sc-text);font:400 16px/1.5
 /* slip tray, under the board */
 .lad-tray{margin:14px calc(var(--phw) + 20px) 0 0;min-height:64px;padding:12px 14px;border-radius:var(--sc-r-lg);background:var(--sc-s1);box-shadow:var(--sc-ring);display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .lad-tray .t{font-size:13px;color:var(--sc-muted)}
-.lad-legs{display:flex;gap:8px;flex-wrap:wrap;flex:1;min-width:0}
+.lad-legs{display:flex;gap:8px;flex-wrap:wrap;flex:1 1 220px;min-width:0}
 .lad-leg{display:inline-flex;align-items:center;gap:8px;padding:6px 6px 6px 10px;border-radius:8px;background:var(--sc-s2);font-size:13px;box-shadow:inset 0 0 0 1px var(--sc-edge)}
 .lad-leg.new{animation:lad-leg .45s var(--sc-ease) both}
 @keyframes lad-leg{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
@@ -332,8 +332,75 @@ body.lad{margin:0;background:var(--sc-bg);color:var(--sc-text);font:400 16px/1.5
   .lad-final .lad-actions{width:100%}
   .lad-foot nav{margin-left:0}
 }
+/* r3: period, live region, Auto-build batch, exact-line prices, plans */
+.lad-pers{display:flex;gap:6px;flex-wrap:wrap}
+.lad-pers .sc-pill{min-height:36px;padding:0 12px;font-size:13px}
+.lad-pers:empty{display:none}
+.lad-row.flash{animation:lad-flash .6s var(--sc-ease) 1}
+.lad-per{margin-top:12px;padding:9px 12px;border-radius:10px;background:var(--sc-s1);box-shadow:inset 0 0 0 1px var(--sc-hair);font-size:12px;line-height:1.5;color:var(--sc-muted)}
+.lad-per b{display:block;color:var(--sc-text);font-weight:600;font-size:13px}
+.lad-when{margin-top:4px;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--sc-faint)}
+.lad-leg small{color:var(--sc-faint);font-size:11px}
+.lad-leg>span{white-space:nowrap}
+.lad-bgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
+.lad-lab{font-size:12px;color:var(--sc-muted);margin-bottom:6px}
+.lad-ctl .sc-pill:disabled{opacity:.4;cursor:not-allowed}
+.lad-bslip{margin-top:12px;padding:10px;border-radius:12px;box-shadow:inset 0 0 0 1px var(--sc-hair);display:grid;gap:6px;animation-delay:calc(var(--k) * 70ms)}
+.lad-bsh{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--sc-muted);padding:0 2px 2px}
+.lad-bsh b{color:var(--sc-text);font-weight:600}
+.lad-short{margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--sc-bg);box-shadow:inset 0 0 0 1px var(--sc-edge);font-size:13px;color:var(--sc-text)}
+.lad-dh2{margin-top:22px;padding-top:16px;border-top:1px solid var(--sc-hair)}
+.lad-qt{margin-top:8px;overflow-x:auto}
+.lad-qt table{width:100%;border-collapse:collapse;font-size:13px}
+.lad-qt th,.lad-qt td{padding:9px 8px;text-align:left;border-top:1px solid var(--sc-hair);white-space:nowrap}
+.lad-qt thead th{border-top:0;font-size:11px;font-weight:500;color:var(--sc-faint);text-transform:uppercase;letter-spacing:.05em}
+.lad-qt tbody th{font-weight:600}
+.lad-qt td:last-child{color:var(--sc-muted);font-size:12px;white-space:normal}
+.lad-qt tr.best{background:var(--sc-s2);box-shadow:var(--sc-sel)}
+.lad-qt tr.best td:last-child{color:var(--sc-accent)}
+.lad-qt tr.flash{animation:lad-flash .8s var(--sc-ease) 1}
+.lad-pke{font-size:12px;color:var(--sc-muted)}
+.lad-plans{grid-column:1 / -1}
+.lad-plans h3{font-size:20px;font-weight:600}
+.lad-plans .lad-body{margin-top:6px;max-width:none}
+.lad-plans .pk{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:18px}
+.lad-plans .pk li{display:flex}
+.lad-plans .pk-c{display:flex;flex:1;flex-direction:column;gap:6px;min-height:44px;padding:18px;border-radius:var(--sc-r-lg);background:var(--sc-s1);box-shadow:var(--sc-ring);color:var(--sc-text);text-decoration:none;transition:box-shadow var(--sc-fast)}
+.lad-plans .pk-c:hover{box-shadow:var(--sc-sel)}
+.lad-plans .pk-c.ft{box-shadow:var(--sc-sel)}
+.lad-plans .pk-n{font-size:14px;font-weight:600;color:var(--sc-muted)}
+.lad-plans .pk-p{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px}
+.lad-plans .pk-p b{font-size:26px;line-height:1.1;font-weight:600;letter-spacing:-.02em}
+.lad-plans .pk-p span{color:var(--sc-muted);font-size:14px}
+.lad-plans .pk-t{color:var(--sc-muted);font-size:13px;line-height:1.45}
+@media (max-width:1023px){
+  .lad-plans .pk{grid-template-columns:repeat(2,minmax(0,1fr))}
+  /* tablet: six steps fit one row - numbers only, the current step keeps its name (the names stay in the accessible text) */
+  .lad-steps li button:not([aria-current]){width:38px;padding:0;justify-content:center;font-size:0;gap:0}
+  .lad-steps li button:not([aria-current])::before{width:24px;height:24px;font-size:12px}
+}
+@media (max-width:759px){
+  .lad-bgrid{grid-template-columns:1fr}
+  .lad-steps li button{width:38px}
+  .lad-plans .pk{gap:10px}.lad-plans .pk-c{padding:14px}.lad-plans .pk-p b{font-size:22px}
+}
 .lad-sd .ln2{display:none}
 @media (prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
   .lad *,.lad *::before,.lad *::after{animation:none!important;transition:none!important}
+}
+/* fixes 2026-11-30: the tag clears the phone; the other app's name shows where the market column is hidden; the phone names the
+   current step under the numbered buttons; 768 px keeps a full player name */
+.lad-bar{padding-right:calc(var(--phw) - 40px + 12px)}
+.lad-alt{display:none}
+.lad-now{display:none}
+@media (max-width:1023px){
+  .lad-alt{display:inline}
+  .lad-pick{gap:8px}.lad-pick .sc-avatar{--d:30px}
+  .lad-who b{white-space:normal;line-height:1.25}
+}
+@media (max-width:759px){
+  .lad-steps{flex-wrap:wrap;row-gap:8px}
+  .lad-now{display:block;flex-basis:100%;margin:0;font-size:13px;font-weight:500;color:var(--sc-text)}
+  .lad-now:empty{display:none}
 }

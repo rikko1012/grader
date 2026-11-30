@@ -49,9 +49,11 @@ import role_display
 import cs2_roles
 import underdog
 import grade_display
+import units_all              # ua-1: a stake on every prop with a Grader side (display/stake layer; SCOUT_UNITS_ALL=0 = off)
 import line_chance
 import perf_shadow
 import whop_auth
+import plans                    # membership plans shown on the site (display only; access stays whop_auth)
 import reviews                  # member reviews (/reviews): its own SQLite file + photo store; never grades
 import ui_v3                    # v3 interface, SCOUT_UI_V3 / owner preview only (web/UI_V3.md); display only, off = nothing changes
 import bo3
@@ -837,6 +839,7 @@ def match_compare(team_slug, opp_slug, team, opponent, start, scope="12", book="
             continue                                # the player's standard line is the table's line; a promo line never replaces it
         e[r["prop"]] = {"proj": r.get("proj"), "line": r["line"], "side": r.get("side"), "p": r.get("p"), "grade": r.get("grade"),
                         "units": r.get("units"), "units_full": r.get("units_full"), "graded_at": r.get("graded_at"), "dstat": r.get("dstat"),
+                        **({"units_model": r["units_model"]} if "units_model" in r else {}),      # ua-1
                         "source": r.get("source"), "state": r.get("state"), "ud_team": r.get("team"), "ud_opponent": r.get("opponent"),
                         "reason": r.get("reason"), "kept": bool(r.get("hltv_retry")), "retry_cause": r.get("retry_cause"),
                         "unavailable": r.get("unavailable"), "model_grade": r.get("model_grade"),   # display gd-1
@@ -930,7 +933,7 @@ def team_exposure(players):
             c = e.get(prop) or {}
             if c.get("line") is None or not c.get("side"):
                 continue
-            if (c.get("units") or 0) > 0:
+            if units_all.staked(c):             # ua-1: the model's stake (a floor stake is no exposure pick)
                 picks.append(c)
                 staked[prop] = "Over" if c["side"] == "More" else "Under"
             else:
@@ -939,7 +942,7 @@ def team_exposure(players):
             both.append({"nick": e.get("nick"), "kills": staked["kills"], "hs": staked["hs"]})
     over = sum(1 for c in picks if c["side"] == "More")
     return {"picks": len(picks), "over": over, "under": len(picks) - over,
-            "units": round(sum(c.get("units") or 0 for c in picks), 2), "leans": leans, "both_props": both}
+            "units": round(sum(units_all.model_units(c) or 0 for c in picks), 2), "leans": leans, "both_props": both}
 
 
 def _card_match_id(res):
@@ -1494,6 +1497,9 @@ def board_payload(book="underdog"):
                                                      "model_grade", "stake_reason", "available", "display_version",
                                                      "match_start")}))
         rows[-1]["scope"] = r.get("scope") or "12"
+        if units_all.enabled():
+            # ua-1 (popped by units_all.cs2_rows below); a row saved before ua-1 has no ua_cap yet: the floor until its regrade
+            rows[-1]["_ua_cap"] = g["ua_cap"] if "ua_cap" in g else units_all.CAP_UNKNOWN
         rows[-1]["lock_at"] = lock_iso(rows[-1])      # one lock time for board, card, slip, Studio and the server recheck
         x = rows[-1]
         if x.get("model_grade") is None and x.get("side"):     # a row graded before display gd-1 (until its next regrade)
@@ -1526,6 +1532,9 @@ def board_payload(book="underdog"):
         cut = x.get("cap_n") if (x.get("units_full") or 0) > (x.get("units") or 0) else None   # the cap cut THIS row (0.5U floor)
         x["cap_reason"] = cap_reason_text(cg if (x.get("units") or 0) > 0 else [], cut)
         x["flagged"] = bool((x.get("dstat") or ["ok"])[0] in ("verify", "limited") or x.pop("warn", False))
+    # ua-1 (owner 2026-11-30, every prop with a Grader side carries a stake): LAST, after the same-match cap and its cap_reason,
+    # so the cap and its words work on the model's stake; units_model keeps that stake for every selection path
+    units_all.cs2_rows(rows)
     if moved is not None:
         _CL_MOVED[book] = moved               # closing lines only (never in the payload): the feed's line while a regrade is due
     # feed errors / sources reach members in words only - no host, port, driver or URL text (2026-10-13 audit)
@@ -1788,11 +1797,12 @@ def _bs_rows():
     """Both boards' rows at most 5 s old (no board rebuild per member grade). Single-flight: one request rebuilds, the rest
     keep the previous rows (a 700-member rush must not rebuild the board 700 times at once); only the very first build
     makes others wait."""
-    if time.time() - _BS_CACHE[0] > 5:
+    ua = units_all.enabled()                       # ua-1: the copy carries the stake flag it was built under (a toggle rebuilds)
+    if time.time() - _BS_CACHE[0] > 5 or _BS_CACHE[2:3] not in ([], [ua]):
         if _BS_LOCK.acquire(blocking=not _BS_CACHE[0]):
             try:
-                if time.time() - _BS_CACHE[0] > 5:
-                    _BS_CACHE[:] = [time.time(), _both_boards()]
+                if time.time() - _BS_CACHE[0] > 5 or _BS_CACHE[2:3] not in ([], [ua]):
+                    _BS_CACHE[:] = [time.time(), _both_boards(), ua]
             finally:
                 _BS_LOCK.release()
     return _BS_CACHE[1]
@@ -2239,10 +2249,11 @@ def board_stake(res, prop, scope, line, line_type="standard", book=None):
                  and (r.get("scope") or "12") == scope and float(r.get("line") or -1) == float(line) and r.get("side") == v["side"]
                  and (st or slug) and same_match(r, slug, st, mid)]
         for r in exact:
-            if r.get("cap_n") and r.get("units_full") == v["units"] and r["units"] < r["units_full"]:
-                out = dict(v, units=r["units"], units_full=r["units_full"], cap_n=r["cap_n"],
+            ru = units_all.model_units(r)       # ua-1: the board row's stake before the floor (the card floors its own)
+            if r.get("cap_n") and r.get("units_full") == v["units"] and ru < r["units_full"]:
+                out = dict(v, units=ru, units_full=r["units_full"], cap_n=r["cap_n"],
                            cap_team=r.get("team_name") or r.get("team"))
-                if not r["units"]:              # the cap left no room for this pick: a 0-unit Lean, as on the board
+                if not ru:                      # the cap left no room for this pick: a 0-unit Lean, as on the board
                     out.update(grade="LEAN", reason=r.get("reason") or v.get("reason"))
                     if r.get("stake_reason"):           # display gd-1: the model grade stays, the cap is named
                         out.update(stake_reason=r["stake_reason"])
@@ -2318,13 +2329,14 @@ def outage_verdict(res, prop, scope, line, v, book=None, line_type="standard"):
         ds_ = r.get("dstat")
         when = r.get("graded_at") or "an earlier regrade"
         return {"side": r["side"], "p": r.get("p"), "grade": r["grade"], "units": r.get("units") or 0.0,
+                **({"units_model": r["units_model"]} if "units_model" in r else {}),        # ua-1: the board row's own pair
                 "model_grade": r.get("model_grade"), "stake_reason": r.get("stake_reason"), "available": r.get("available"),
                 "units_full": r.get("units_full"), "cap_n": r.get("cap_n"), "cap_team": r.get("team_name") or r.get("team"),
                 "state": r.get("state"), "dstat": ds_,
                 # the board row's own cap reason + warning marker (board_payload already turned cap_grade / warn into
                 # them and popped both - audit 52/57: reading the popped keys dropped them on the outage card)
                 "cap_reason": ((r.get("cap_reason") if "cap_reason" in r else cap_reason_text(r.get("cap_grade") or [], r.get("cap_n")))
-                               if (r.get("units") or 0) > 0 else None),
+                               if units_all.staked(r) else None),
                 "flagged": (bool(r.get("flagged")) if "flagged" in r
                             else bool((ds_ or [None])[0] in ("verify", "limited") or r.get("warn"))),
                 "kept_from_board": True, "stale": True, "unavailable": False, "temporary": False,
@@ -2445,6 +2457,12 @@ def lol_public():
     return _LOL_PUB["on"]
 _LOL_MEMBER = {"mtime": None, "body": None, "lock": threading.Lock()}   # mtime = (board.json mtime, lc-1 state)
 LOL_STAKE_NOTE = "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line."
+# ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): the stake follows the grade; the worker's own saved stake stays 0 (logs unchanged)
+LOL_UNITS_NOTE = "Stake from the grade: " + units_all.CS2_TABLE_TEXT + ". The grade is the model's grade for this line."
+
+
+def lol_stake_note():
+    return LOL_UNITS_NOTE if units_all.enabled() else LOL_STAKE_NOTE
 
 
 def lol_member_board():
@@ -2452,7 +2470,7 @@ def lol_member_board():
     pre-match forecast; no internal ids, admin flags or slip internals. Read-only file access - never imports lol."""
     path = LOL_CENTER / "board.json"
     try:
-        mt = (path.stat().st_mtime, letter_containment.key("lol"))     # a containment change rebuilds once
+        mt = (path.stat().st_mtime, letter_containment.key("lol"), units_all.key())   # a containment / ua-1 change rebuilds once
     except OSError:
         return None
     if _LOL_MEMBER["mtime"] == mt and _LOL_MEMBER["body"] is not None:
@@ -2518,6 +2536,8 @@ def _lol_member_slips(sm):
         reasons = []
         for r, n in (d.get("blocked_by") or {}).items():
             text = next((v for k, v in LOL_SLIP_REASON.items() if r.startswith(k) or k in r), None)
+            if text == LOL_SLIP_REASON["stake 0U"] and units_all.enabled():
+                text = LOL_SLIP_REASON_UA            # ua-1: picks show a stake; slips still wait for the settled record
             if text and text not in [x["text"] for x in reasons]:
                 reasons.append({"text": text, "picks": n})
         n = d.get("upcoming_series", 0)
@@ -2536,6 +2556,7 @@ def _lol_member_slips(sm):
     return out
 
 
+LOL_SLIP_REASON_UA = "no LoL slip is suggested until LoL picks have a settled record at real lines"
 LOL_ONE_SIDED = {"over": "Over only", "under": "Under only"}
 
 
@@ -2602,8 +2623,12 @@ def _lol_member_rebuild(path, mt):
                      "line_seen": x.get("quote_seen_at"), "line_checked": x.get("quote_checked_at") or x.get("quote_seen_at"),
                      "forecast_at": f.get("at"), "drivers": inp.get("drivers") or [], "not_modelled": inp.get("unknowns") or [],
                      "model_version": str(f.get("model") or "").split(" ")[0] or None, "factors": inp.get("factors"), "team_win": inp.get("team_win")})
+        if units_all.enabled():         # ua-1: the stake follows the grade (Lean 0.5U); a side not offered has no pick to stake
+            rows[-1].update(stake_reason=LOL_UNITS_NOTE, **({"units": units_all.shown(f.get("units_policy"), f.get("grade")), "units_model": 0.0}
+                                                            if pick_offered else {"units": None}))
         if one:         # os-1: the line and its price only - no chance, projection, pick, letter or stake
             side_one = "Over" if one == LOL_ONE_SIDED["over"] else "Under"
+            rows[-1].pop("units_model", None)
             rows[-1].update(one_sided=one, pick_side=side_one, pick=f"{side_one} {x.get('line')}", pick_offered=False, grade=None,
                             units=None, stake_reason=LOL_ONE_SIDED_NOTE.format(one), p_over=None, p_under=None, p_push=None,
                             projection=None, median=None, range80=None, drivers=[], factors=None, model_version=None,
@@ -2643,7 +2668,7 @@ def _lol_member_rebuild(path, mt):
                        "start": t.get("start"), "markets": markets})
     tables.sort(key=lambda z: z["start"] or "")
     feeds = {LOL_PLATFORM.get(k, k): v for k, v in (b.get("feeds") or {}).items()}
-    doc = {"at": b.get("at"), "feeds": feeds, "rows": rows, "match_tables": tables, "stake_note": LOL_STAKE_NOTE,
+    doc = {"at": b.get("at"), "feeds": feeds, "rows": rows, "match_tables": tables, "stake_note": lol_stake_note(),
            "slips": _lol_member_slips(b.get("slips_member") or {})}
     body = json.dumps(letter_containment.lol_member_doc(doc)).encode()     # lc-1: held letters read Lean (display only)
     _LOL_MEMBER.update(mtime=mt, body=body)
@@ -3440,13 +3465,14 @@ _GB_LOCKS = {"underdog": threading.Lock(), "prizepicks": threading.Lock()}
 def graded_board(book, max_age=5.0):
     """board_payload(book), rebuilt by ONE thread at most every `max_age` seconds; everyone else gets that copy (700
     Build presses = one board rebuild, not 700)."""
+    ua = units_all.enabled()                      # ua-1 joins the key: a toggle never serves the other stakes' copy
     hit = _GB.get(book)
-    if hit and time.time() - hit[0] <= max_age:
+    if hit and time.time() - hit[0] <= max_age and hit[2:3] == (ua,):
         return hit[1]
     with _GB_LOCKS[book]:
         hit = _GB.get(book)
-        if not hit or time.time() - hit[0] > max_age:
-            hit = _GB[book] = (time.time(), board_payload(book))
+        if not hit or time.time() - hit[0] > max_age or hit[2:3] != (ua,):
+            hit = _GB[book] = (time.time(), board_payload(book), ua)
             _closing_observe(book, hit[1])
     return hit[1]
 
@@ -3889,6 +3915,9 @@ def board_forever():
                                       "source": comparison.source_label(res.get("grade") or {}),
                                       # why the stake is below what its chance earns + any member warning (display only)
                                       "cap_grade": stake_cap_reasons(g, v, source=odds_selected(res.get("odds"))), "warn": has_warning(g),
+                                      # ua-1: the smallest stake cap among the grade flags for the verdict's side (a 0-unit
+                                      # letter's shown stake respects it); internal, never in a payload
+                                      "ua_cap": units_all.flag_cap(g, v.get("side")),
                                       "graded_line": r["line"], "graded_model": picklog.MODEL_VERSION,   # slips: exact line + model
                                       "grade": v.get("grade"), "side": v.get("side"), "p": v.get("p"),
                                       "model_outcomes": copy.deepcopy(g.get("probs_raw")),
@@ -4482,6 +4511,8 @@ def _public_flag(f, src=None, book=None):
         return f.split(" - ")[0]
     for start, text in _FLAG_RULES:
         if f.startswith(start):
+            if start == "FORM FIGHT" and units_all.enabled():
+                return text[:-len(" - no units")]   # ua-1: the pick carries its letter's stake; the fact itself stays
             return text
     return None                                     # anything not listed stays private
 
@@ -4580,7 +4611,7 @@ def page():
         with _FILE_LOCK:                                # single flight: 700 cold requests share ONE bytes object (follow-up
             if _PAGE["mtime"] != mt:                    # 2026-11-06: each racing read made its own copy, build and gzip)
                 _PAGE["data"], _PAGE["mtime"] = f.read_bytes(), mt
-    return _PAGE["data"]
+    return build_stamp(_PAGE["data"])                   # the build id in its head (no commit set = the file's bytes)
 
 
 _SPORTS_NAV_AFTER = (b'<a id="sportlol" href="/lol">LoL</a></nav>',                      # index.html header
@@ -4615,6 +4646,47 @@ def sports_nav(body):
         _SPORTS_NAV_MEMO.clear()
     _SPORTS_NAV_MEMO[id(body)] = (body, out)
     return out
+
+
+# ---- new-version notice for open tabs (owner point 6, 2026-11-30). BUILD_ID is the deployed commit (the value /health reports as
+# "commit", short form), read once: a deploy is a new process. Every response carries it as X-Scout-Build (Handler._write_response,
+# headers only, so shared bodies, ETags and 304s are untouched) and each member page carries it in its head with web/scout-build.js
+# inline (build_stamp, once per page OBJECT like sports_nav). The script compares the two on the answers the page already fetches
+# and offers a refresh; nothing polls. No commit set (local runs, tests) or SCOUT_BUILD_NOTICE=0 = no header and every page byte for
+# byte as before.
+def read_build_id(environ=os.environ):
+    """The short deployed commit, or "" when SCOUT_BUILD_NOTICE=0 (the rollback switch: no header, no notice, pages byte for byte)."""
+    if str(environ.get("SCOUT_BUILD_NOTICE", "1")).strip().lower() in ("0", "off", "false", "no"):
+        return ""
+    return re.sub(r"[^0-9A-Za-z]", "", environ.get("RENDER_GIT_COMMIT", ""))[:12]
+
+
+BUILD_ID = read_build_id()
+_BUILD_MEMO = {}                                        # (id(page bytes), build, id(script bytes)) -> (page bytes, stamped page)
+
+
+def build_stamp(body):
+    """The member page `body` with <meta name="scout-build"> + web/scout-build.js inline before </head>. One bytes object per
+    (page, build, script version): send_shared keys its ETag + gzip on body identity. A page without </head> goes out as it is."""
+    build = BUILD_ID
+    if not build or not isinstance(body, bytes):
+        return body
+    script = web_file("scout-build.js")
+    key = (id(body), build, id(script))
+    hit = _BUILD_MEMO.get(key)
+    if hit is not None and hit[0] is body:
+        return hit[1]
+    with _FILE_LOCK:                                    # single flight (700 members on a cold page build it once)
+        hit = _BUILD_MEMO.get(key)
+        if hit is not None and hit[0] is body:
+            return hit[1]
+        i = body.rfind(b"</head>")
+        out = body if i < 0 else (body[:i] + b'<meta name="scout-build" content="' + build.encode() + b'"><script>' + script
+                                  + b"</script>" + body[i:])
+        if len(_BUILD_MEMO) > 16:                       # a handful of pages; old versions drop when a file changes
+            _BUILD_MEMO.clear()
+        _BUILD_MEMO[key] = (body, out)
+        return out
 
 
 def web_file(name):
@@ -4657,13 +4729,18 @@ def landing_page():
     version, join url, price, reviews yes/no): send_shared caches the ETag + gzip by body identity (see sports_nav). With at
     least one published review the <html> tag carries class="has-reviews" (the carousel's height is reserved at first paint)."""
     raw, url = web_file("landing.html"), landing_join_url()
-    price, has_rv = landing_price(), landing_has_reviews()
-    if _LANDING["raw"] is not raw or _LANDING["url"] != url or _LANDING.get("price") != price or _LANDING.get("rv") != has_rv:
+    price, has_rv, pk = landing_price(), landing_has_reviews(), plans.cache_key()
+    if (_LANDING["raw"] is not raw or _LANDING["url"] != url or _LANDING.get("price") != price or _LANDING.get("rv") != has_rv
+            or _LANDING.get("plans") != pk):
         label = (" · " + htmllib.escape(price, quote=True)) if price else ""
         data = raw.replace(b"{{JOIN_URL}}", htmllib.escape(url, quote=True).encode("utf-8")).replace(b"{{PRICE_LABEL}}", label.encode("utf-8"))
+        grid = plans.grid_html(include_trial=True)        # owner 2026-11-30: every plan, the free trial first (PLANS_HIDE applied)
+        block = ('<div class="plans" id="plans"><h3 class="pk-h">Choose your plan</h3>' + grid +
+                 '<p class="pk-f">Every plan includes the same Grader. Secure checkout on Whop.</p></div>') if grid else ""
+        data = data.replace(b"{{PLAN_GRID}}", block.encode("utf-8"))
         if has_rv:
             data = data.replace(b'<html lang="en">', b'<html lang="en" class="has-reviews">', 1)
-        _LANDING.update(raw=raw, url=url, price=price, rv=has_rv, data=data, next=None)
+        _LANDING.update(raw=raw, url=url, price=price, rv=has_rv, plans=pk, data=data, next=None)
     return landing_next() if ui_next_default() else _LANDING["data"]
 
 
@@ -4671,9 +4748,11 @@ def landing_page():
 # on the payment step. Owner blueprint 2026-11-22: every landing button leads with the 1-day free trial (the Plays product's trial
 # plan, read Nov 23: "1 day free, then $24.99 per month"; trialing memberships unlock the site, whop_auth._row_paid). Member paywall
 # links keep whop_auth.upgrade_url().
-LANDING_TRIAL_URL = "https://whop.com/checkout/plan_llXQ8ebwMzfRd"      # 1 day free, then $24.99/month
-LANDING_MONTHLY_URL = "https://whop.com/checkout/plan_8d2GVuU7671mD"    # $24.99/month, no trial (not linked from the v3 landing)
-LANDING_WEEKLY_URL = "https://whop.com/checkout/plan_4zOzRl7roBDFf"     # $9.99/week (the v3 landing's Weekly card)
+# Owner 2026-11-30 ("add more subscription options"): every plan id, price and checkout lives in plans.py (verified from Whop's checkout
+# pages Nov 30); these names stay as read-only aliases of the registry defaults.
+LANDING_TRIAL_URL = plans.default_checkout(plans.get("trial"))         # 1 day free, then $24.99/month
+LANDING_MONTHLY_URL = plans.default_checkout(plans.get("monthly"))     # $24.99/month, no trial
+LANDING_WEEKLY_URL = plans.default_checkout(plans.get("weekly"))       # $9.99/week
 LANDING_CHECKOUT_URL = LANDING_TRIAL_URL
 
 
@@ -4690,13 +4769,53 @@ def _whop_url(name, default):
 
 
 def landing_trial_url():
-    """The v3 landing's primary buttons: the free-trial checkout. LANDING_TRIAL_URL (a whop.com link) overrides it without a deploy."""
-    return _whop_url("LANDING_TRIAL_URL", LANDING_TRIAL_URL)
+    """The v3 landing's primary buttons: the free-trial checkout. LANDING_TRIAL_URL (a whop.com link) overrides it without a deploy
+    (plans.checkout: the registry's trial plan otherwise)."""
+    return plans.checkout("trial")
 
 
 def landing_weekly_url():
-    """The v3 landing's Weekly card. LANDING_WEEKLY_URL (a whop.com link) overrides it without a deploy."""
-    return _whop_url("LANDING_WEEKLY_URL", LANDING_WEEKLY_URL)
+    """The Weekly plan's checkout. LANDING_WEEKLY_URL (a whop.com link) overrides it without a deploy."""
+    return plans.checkout("weekly")
+
+
+_PLAN_CHECK = {"at": None, "result": None}
+_PLAN_CHECK_LOCK = threading.Lock()
+PLAN_CHECK_TIMEOUT = 8
+
+
+def plans_admin(check=False):
+    """/admin/plans.json: the registry (plans.admin_view) plus the last Whop comparison. check=True runs one comparison now: GET
+    https://api.whop.com/api/v1/plans/<id> per plan with the WHOP_API_KEY bearer, PLAN_CHECK_TIMEOUT s each, no retry, one check at
+    a time (a second caller gets 'busy'). A non-200 or a missing field is 'unreadable', never a mismatch. The key is never echoed."""
+    out = {"verified_on": plans.VERIFIED_ON, "product": plans.PRODUCT, "hidden": sorted(plans.hidden()),
+           "plans": plans.admin_view(), "api_key_set": bool(os.environ.get("WHOP_API_KEY"))}
+    if check:
+        if not os.environ.get("WHOP_API_KEY"):
+            out["check"] = {"error": "WHOP_API_KEY not set"}
+            return out
+        if not _PLAN_CHECK_LOCK.acquire(blocking=False):
+            out["check"] = {"error": "busy: a check is already running"}
+            return out
+        try:
+            import requests as _rq
+            hdr = {"Authorization": f"Bearer {os.environ.get('WHOP_API_KEY', '')}"}
+            res = {}
+            for p in plans.PLANS:
+                try:
+                    r = _rq.get("https://api.whop.com/api/v1/plans/" + p.plan_id, headers=hdr, timeout=PLAN_CHECK_TIMEOUT)
+                    if r.status_code != 200:
+                        res[p.key] = {"status": "unreadable", "http": r.status_code}
+                        continue
+                    st, det = plans.compare(p, r.json())
+                    res[p.key] = {"status": st, **({"details": det} if det else {})}
+                except Exception as e:
+                    res[p.key] = {"status": "unreadable", "error": type(e).__name__}
+            _PLAN_CHECK.update(at=datetime.now(timezone.utc).isoformat(timespec="seconds"), result=res)
+        finally:
+            _PLAN_CHECK_LOCK.release()
+    out["last_check"] = {"at": _PLAN_CHECK["at"], "plans": _PLAN_CHECK["result"]} if _PLAN_CHECK["at"] else None
+    return out
 
 
 def landing_price():
@@ -5072,6 +5191,8 @@ class Handler(BaseHTTPRequestHandler):
         # header on purpose: Whop shows the member pages inside its app frame.
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "same-origin")
+        if BUILD_ID:                                   # the running build, for open tabs' new-version notice (web/scout-build.js)
+            self.send_header("X-Scout-Build", BUILD_ID)
         for k, v in csp_headers():                     # SCOUT_CSP / SCOUT_HSTS switches: off = nothing added here
             self.send_header(k, v)
         for k, v in headers.items():
@@ -5193,7 +5314,7 @@ class Handler(BaseHTTPRequestHandler):
                     try:return 200,json.dumps(public_record.read(sys.modules[__name__],sport),allow_nan=False).encode()
                     except Exception:return 503,b'{"error":"record_unavailable"}'
                 key=('public_record',sport,os.environ.get('SCOUT_RECORD_STATUS')=='1',os.environ.get('SCOUT_PUBLIC_RECORD_SLIPS')=='1',
-                     os.environ.get('SCOUT_RECORD_RELIABILITY')=='1')
+                     os.environ.get('SCOUT_RECORD_RELIABILITY')=='1',units_all.key())
                 status,body=shared(key,record_read,ttl=300)
                 return self.send_shared(key,status,body,keep=300)
             if u.path == "/scout-ui.css":
@@ -5256,21 +5377,22 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/lol" and lol_public():                       # the member LoL page (owner's release switch)
                 if self._sports_on("/sports"):
                     if self._upgrade_on(q):
-                        return self.send_shared(*self._v3(("page", "lol", "sports", "upgrade"), upgrade_page(sports_nav(web_file("lol.html")), "lol"), "lol"), "text/html; charset=utf-8", keep=600)
-                    return self.send_shared(*self._v3(("page", "lol", "sports"), sports_nav(web_file("lol.html")), "lol"), "text/html; charset=utf-8", keep=600)
+                        return self.send_shared(*self._v3(("page", "lol", "sports", "upgrade"), upgrade_page(sports_nav(build_stamp(web_file("lol.html"))), "lol"), "lol"), "text/html; charset=utf-8", keep=600)
+                    return self.send_shared(*self._v3(("page", "lol", "sports"), sports_nav(build_stamp(web_file("lol.html"))), "lol"), "text/html; charset=utf-8", keep=600)
                 if self._upgrade_on(q):
-                    return self.send_shared(*self._v3(("page", "lol", "upgrade"), upgrade_page(web_file("lol.html"), "lol"), "lol"), "text/html; charset=utf-8", keep=600)
-                return self.send_shared(*self._v3(("page", "lol"), web_file("lol.html"), "lol"), "text/html; charset=utf-8", keep=600)
+                    return self.send_shared(*self._v3(("page", "lol", "upgrade"), upgrade_page(build_stamp(web_file("lol.html")), "lol"), "lol"), "text/html; charset=utf-8", keep=600)
+                return self.send_shared(*self._v3(("page", "lol"), build_stamp(web_file("lol.html")), "lol"), "text/html; charset=utf-8", keep=600)
             if u.path == "/api/lol/board" and lol_public():
                 if not self.allowed():
                     sess = self.member()
-                    return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url()})
+                    return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url(),
+                                           "plans": plans.public_list()})
                 body = lol_member_board()
                 return self.send_shared(("lolboard",), 200, body, keep=300) if body else self.send(503, {"error": "lol board not ready"})
             # ---- Sign in with Whop (paid product only). Off until the WHOP_* variables are set.
             if u.path == "/auth/me":
                 sess = self.member()
-                return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess),
+                return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess), "plans": plans.public_list(),
                                        "member": bool(sess and sess["ok"]), "name": (sess or {}).get("name"),
                                        "upgrade": whop_auth.upgrade_url(), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
                                        **({"pp_open_link": True} if PP_OPEN_LINK else {})})
@@ -5312,7 +5434,7 @@ class Handler(BaseHTTPRequestHandler):
                           "/api/results") and not self.allowed():
                 sess = self.member()
                 return self.send(401, {"error": "members_only", "signed_in": bool(sess),
-                                       "upgrade": whop_auth.upgrade_url()})
+                                       "upgrade": whop_auth.upgrade_url(), "plans": plans.public_list()})
             if u.path == "/api/search":
                 return self.search(q.get("q", "").strip())
             if u.path.startswith("/api/") and u.path not in ("/api/board", "/api/moneylines", "/api/moneyline-games", "/api/slip_studio/batch",
@@ -5361,7 +5483,7 @@ class Handler(BaseHTTPRequestHandler):
                 # the team names are part of the key (2026-10-13 audit: matches found on HLTV / Polymarket / PandaScore send
                 # no BO3.gg slugs, so two matches with the same start shared one answer - another match's table)
                 k_ = ("mcmp", q.get("team_slug"), q.get("opp_slug"), comparison._norm(q.get("team")), comparison._norm(q.get("opponent")),
-                      q.get("start"), q.get("maps") or "12", bk_, (q.get("match") or "")[:120])
+                      q.get("start"), q.get("maps") or "12", bk_, (q.get("match") or "")[:120], units_all.key())    # ua-1: its stakes
 
                 def _mc():
                     return 200, json.dumps(dict(match_compare(q.get("team_slug"), q.get("opp_slug"), q.get("team", ""), q.get("opponent", ""),
@@ -5418,10 +5540,11 @@ class Handler(BaseHTTPRequestHandler):
                 # each rebuilt and encoded the whole board; the local test server refused half the connections meanwhile)
                 bk_ = "prizepicks" if q.get("book") == "prizepicks" else "underdog"
                 # lc-1 (letter_containment): a held market shows Lean, 0U and the banner - display only, BOARD untouched
-                st_, body_ = shared(("board", bk_), lambda: (200, json.dumps(letter_containment.cs2_board(
+                bkey_ = ("board", bk_, units_all.key())            # ua-1 changes the stakes in this body
+                st_, body_ = shared(bkey_, lambda: (200, json.dumps(letter_containment.cs2_board(
                     with_ud_links(board_payload(bk_)) if PP_OPEN_LINK and bk_ == "underdog" else board_payload(bk_)),
                     default=str).encode()), ttl=BOARD_TTL)
-                return self.send_shared(("board", bk_), st_, body_)
+                return self.send_shared(bkey_, st_, body_)
             if u.path == "/admin":
                 return self.admin(q)
             if u.path == "/admin/thunderpick.json" and self.authed(q.get("token")):
@@ -5503,7 +5626,7 @@ class Handler(BaseHTTPRequestHandler):
                 if u.path.endswith(".md"):
                     return self.send(200, content_book.markdown().encode(), "text/markdown; charset=utf-8",
                                      {"Content-Disposition": 'attachment; filename="1time-content-book.md"'})
-                st_, body_ = shared(("content_book",), lambda: (200, content_book_page().encode()), ttl=60)
+                st_, body_ = shared(("content_book", units_all.key()), lambda: (200, content_book_page().encode()), ttl=60)
                 return self.send(st_, body_, "text/html; charset=utf-8")
             if u.path == "/admin/diagnostics" and self.authed(q.get("token")):
                 return self.send(200, (WEB / "diagnostics.html").read_bytes(), "text/html; charset=utf-8")
@@ -5653,6 +5776,10 @@ class Handler(BaseHTTPRequestHandler):
                 ids = [int(x) for x in (q.get("ids") or "").split(",") if x.strip().isdigit()]
                 picklog.mark_tests(ids)
                 return self.send(200, {"marked": len(ids), "pushes_fixed": picklog.resettle_pushes()})
+            if u.path == "/admin/plans.json" and self.authed(q.get("token")):
+                # owner 2026-11-30: the plan registry the site prints; ?check=1 compares it with Whop's plan API (admin only, one
+                # check at a time, bounded timeout, no retry; never on a visitor request)
+                return self.send(200, plans_admin(q.get("check") == "1"))
             if u.path == "/admin/whop_check" and self.authed(q.get("token")):
                 # read-only health of the member gate for NEW and existing members (no names, emails or tokens returned)
                 import requests as _rq
@@ -6306,7 +6433,8 @@ class Handler(BaseHTTPRequestHandler):
         if not SLIP_STUDIO or path not in ("/api/slip_studio/build", "/api/slip_studio/verify", "/api/slip_studio/event"):
             return self.send(404, {"error": "not found"})
         if not self.allowed():
-            return self.send(401, {"error": "members_only", "signed_in": bool(self.member()), "upgrade": whop_auth.upgrade_url()})
+            return self.send(401, {"error": "members_only", "signed_in": bool(self.member()), "upgrade": whop_auth.upgrade_url(),
+                                   "plans": plans.public_list()})
         sid = self.studio_member()
         if not sid:
             return self.send(401, {"error": "members_only"})
@@ -6485,7 +6613,7 @@ class Handler(BaseHTTPRequestHandler):
                 "underdog" if q.get("book") == "underdog" else None)
         less_av = feed_less_available(name, prop, scope, line, lt, book, mstart)   # the feed's sides, as the board grades
         key = (pkey, line, prop, lt, match, (opp or "").lower(), scope, (team or "").lower(), book, (mstart or "")[:16] if opp else "",
-               less_av)
+               less_av, units_all.key())
 
         t_in = time.time()
 
@@ -6610,6 +6738,7 @@ class Handler(BaseHTTPRequestHandler):
             res["role_label"] = card_role_label(res)     # role tag (display only, after the pick log; role_display.py)
             res["map_chances"] = card_map_chances(res)   # HLTV map chances (display only, weight 0; after the pick log)
             res = letter_containment.cs2_card(res)       # lc-1: after the pick log - a held market reads Lean, 0U (display only)
+            res = units_all.cs2_card(res)                # ua-1: last - the card's stake as the board shows it (display only)
             t0 = time.time()
             body = json.dumps(public(res), default=str).encode()
             tm["json"] = round(time.time() - t0, 2)
@@ -6705,6 +6834,10 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:                          # noqa: BLE001 - sports must not break esports
             sys.stderr.write(f"  sports route failed: {type(e).__name__}: {str(e)[:200]}\n")
             return self.send(503, {"error": "sports_unavailable"})
+        if code == 200 and u.path in ("/sports", "/sports/"):
+            body = units_all.mark_html(body)            # ua-1: the classic NBA/NFL board words stakes as the hub shows them (off: as is)
+        if code == 200 and u.path in ("/sports", "/sports/", "/sports/results"):
+            body = build_stamp(body)                    # the build id in its head (no commit set = unchanged)
         if code == 200 and u.path in ("/sports", "/sports/", "/sports/results") and self._upgrade_on(q):
             body = upgrade_page(body, "sports-results" if u.path == "/sports/results" else "sports")
         if code == 200 and u.path in ("/sports", "/sports/", "/sports/results") and isinstance(body, bytes) and self._v3_on():

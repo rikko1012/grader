@@ -145,6 +145,11 @@ def mgrade(x):
     return None if not x else (x.get("model_grade") or x.get("grade"))
 
 
+def _mu(x):
+    """ua-1: the model's own stake (units_model when the stake layer set it, else units) - sampling and the studio check."""
+    return None if not x else (x["units_model"] if "units_model" in x else x.get("units"))
+
+
 def denom(p, mo, side):
     """Which probability the shown chance is: P(side | no push) or the outright P(side) (model_outcomes)."""
     if p is None or not mo or side not in ("More", "Less"):
@@ -175,11 +180,11 @@ def sample_rows(rows, n, rnd):
         for sc in ("1", "12", "123"):
             take(lambda r: r.get("prop") == prop and (r.get("scope") or "12") == sc, 2)
     take(lambda r: float(r["line"]) % 1 == 0, 3)
-    take(lambda r: r.get("cap_n") and (r.get("units_full") or 0) > (r.get("units") or 0), 2)
-    take(lambda r: r.get("side") and not (r.get("units") or 0) and mgrade(r) not in (None, "LEAN"), 2)
+    take(lambda r: r.get("cap_n") and (r.get("units_full") or 0) > (_mu(r) or 0), 2)
+    take(lambda r: r.get("side") and not (_mu(r) or 0) and mgrade(r) not in (None, "LEAN"), 2)
     take(lambda r: r.get("unavailable"), 1)
     take(lambda r: r.get("source") and r.get("source") != "HLTV", 2)
-    take(lambda r: (r.get("units") or 0) > 0, 3)
+    take(lambda r: (_mu(r) or 0) > 0, 3)
     take(lambda r: r.get("side") == "Less", 1)
     take(lambda r: True, max(0, n - len(picked)))
     return picked[:n]
@@ -311,7 +316,7 @@ def main():
     board_only = []
     for b, rows in rows_all.items():
         for r in rows:
-            if (r.get("units") or 0) > 0 and r.get("grade") != mgrade(r):
+            if (_mu(r) or 0) > 0 and r.get("grade") != mgrade(r):
                 board_only.append(("grade", "studio leg (pick_record.grade)", mgrade(r), r.get("grade"), r["id"]))
             dn = denom(r.get("p"), r.get("model_outcomes"), r.get("side"))
             if dn not in (None, "no_push", "no_push+outright"):
@@ -325,7 +330,7 @@ def main():
         if st != 200:
             d = {"error": f"HTTP {st}: {d.get('error')}"}
         time.sleep(a.sleep)
-        studio = slip_builder.pick_record(r) if (r.get("units") or 0) > 0 and not r.get("unavailable") else None
+        studio = slip_builder.pick_record(r) if (_mu(r) or 0) > 0 and not r.get("unavailable") else None
         cases.append({"row": r, "book": b, "card": d, "studio": studio})
         if not d.get("error"):
             q = mc_query(d, b, r.get("scope") or "12")

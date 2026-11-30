@@ -51,6 +51,7 @@ def test_member_stake_reasons_are_short_definite_facts():
 
 
 def test_member_card_for_a_lettered_line_without_saved_games(monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     import workspace_expansion as wx
     o, ident, key, f = _offer_and_forecast(['over', 'under'], 'under', .3, 'A', sample=0, range80=[0, 2],
                                            model_version='m', id='fid', stake_reason='long', grade_reason=[],

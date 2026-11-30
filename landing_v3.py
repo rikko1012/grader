@@ -51,6 +51,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import plans
+
 ROOT = Path(__file__).resolve().parent
 TEMPLATE = ROOT / "web" / "v3" / "landing.html"
 # A saved CS2 board (real rows from the Nov 22, 17:53 UTC member board, trimmed to the fields the frames read). Shown only when the
@@ -139,11 +141,11 @@ FEATURE_N = 3
 # it stays on /reviews word for word. A member's text is never edited.
 _OLD_BRAND = re.compile(r"\bscout\b|1time|\b1T\b", re.I)
 
-# Pricing and the trial (owner blueprint, Nov 22 2026; read from the public Whop checkout pages on Nov 23): the free-trial plan
-# (server.LANDING_TRIAL_URL) says "1 day free, then $24.99 per month"; Weekly plan_4zOzRl7roBDFf = $9.99/week. These are the only
-# prices on the page; the template itself carries no "$" (tests/test_landing_v3.py).
-PRICE_M = "$24.99"
-PRICE_W = "$9.99"
+# Pricing and the trial (owner blueprint, Nov 22 2026): every price comes from plans.py (read from Whop's own checkout pages on
+# Nov 30: the free trial is "1 day free, then $24.99 per month", Weekly $9.99/week, and the other plans). These and the plan cards
+# ({{PLAN_GRID}}, plans.grid_html) are the only prices on the page; the template itself carries no "$" (tests/test_landing_v3.py).
+PRICE_M = plans.money(plans.get("trial").price_cents)
+PRICE_W = plans.money(plans.get("weekly").price_cents)
 # The Slip Studio stage's other sports: no public sample rows exist for them, so they are labelled examples (owner brief 6b said
 # "placeholder"; critic round 2: that word read as an unfinished site) and their value slot is a lock + "Members only" - never
 # digits, never a made-up name or stat.
@@ -913,7 +915,7 @@ def weekly_url(srv):
         return WEEKLY_URL
 
 
-WEEKLY_URL = "https://whop.com/checkout/plan_4zOzRl7roBDFf"
+WEEKLY_URL = plans.default_checkout(plans.get("weekly"))
 
 
 def _sport_sub(sp):
@@ -977,6 +979,7 @@ def build_ad(srv, join_url, fetch=True):
     cards, nrv, avg = ad_reviews(inp["reviews"])
     base = public_base()
     data = demo_data()
+    grid = plans.grid_html(trial_url=join_url, weekly_url=weekly_url(srv), include_trial=True)
     fill = {
         "TRIAL_URL": esc(join_url),
         "BASE": esc(base),
@@ -985,12 +988,15 @@ def build_ad(srv, join_url, fetch=True):
         "SPORT_CHIPS": "".join(f"<li>{esc(LONG[s])}</li>" for s in sp),
         "EX_LABEL": esc(f"Saved example · {data.get('date', '')} · {data.get('scope', '')}"),
         "EX_DATE": esc(data.get("date", "")),
+        # the plan cards: plans.py only (the prices read from Whop's checkout pages; PLANS_HIDE applied), trial card included
+        "PLAN_GRID": grid,
+        "PLANS_DATE": esc("checked " + _date(_ts(plans.VERIFIED_ON + "T00:00:00Z"))),
         "RV_CARDS": cards, "RV_N": str(nrv),
         "RV_SUM": (f'<span aria-hidden="true">★&nbsp;{avg:.1f} · </span><span class="sr-only">Rated {avg:.1f} out of 5 from </span>'
                    f'{nrv} member reviews, all published' if avg is not None else f"{nrv} member reviews, all published"),
     }
     out = _template()
-    for name, on in (("BASE", bool(base)), ("REVIEWS", bool(cards))):
+    for name, on in (("BASE", bool(base)), ("REVIEWS", bool(cards)), ("PLANS", bool(grid))):
         out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)
     out = re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), out)
     return out.encode("utf-8")
@@ -1024,10 +1030,13 @@ def build(srv, join_url, fetch=True):
     bdate = _date(_ts((board or {}).get("board_at"))) if pick else ""
     more_n = live_n - len(shown) if (pick and not saved and live_n >= MORE_MIN) else 0   # the saved file is not a board: no count
     fsub, flh = feeds_label(shown)
+    grid = plans.grid_html(trial_url=join_url, weekly_url=weekly_url(srv))
     fill = {
         "TRIAL_URL": esc(join_url),
         "WEEKLY_URL": esc(weekly_url(srv)),
         "PRICE_M": esc(PRICE_M), "PRICE_W": esc(PRICE_W),
+        # owner 2026-11-30: every other plan as a plain checkout link card (registry order, PLANS_HIDE applied, escaped)
+        "PLAN_GRID": grid,
         "SPORT_SUB": esc(_sport_sub(sp)),
         "SPORT_PILL": esc(" · ".join(LABEL[s] for s in sp)),       # the hero pill (brief 2): "CS2 · LoL · NBA · NFL · Soccer · Tennis"
         "SPORT_LONG": esc(_list([LONG[s] if s in ("cs2", "lol", "nba", "nfl") else LONG[s].lower() for s in sp])),
@@ -1070,7 +1079,8 @@ def build(srv, join_url, fetch=True):
                      ("REVIEWS", bool(nrv)), ("MEMBERS", bool(nrv)), ("RVCARDS", bool(cards)),
                      ("BASE", bool(base)), ("INSIDE", bool(gp or pm)), ("FMORE", bool(more_n > 0)),
                      ("FEAT", features_enabled()), ("OLDFEAT", not features_enabled()),
-                     ("HERO", hero_enabled()), ("OLDHERO", not hero_enabled()), ("RATING", avg is not None and nrv > 0)):
+                     ("HERO", hero_enabled()), ("OLDHERO", not hero_enabled()), ("RATING", avg is not None and nrv > 0),
+                     ("PLANS", bool(grid))):
         out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)
     out = re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), out)
     return out.encode("utf-8")
@@ -1079,7 +1089,7 @@ def build(srv, join_url, fetch=True):
 def page(srv, join_url):
     """The current page bytes (one object per build). Request path: never computes; at most one background rebuild runs."""
     key = (join_url, weekly_url(srv), " ".join(sports_on()), _mt(), os.environ.get("PUBLIC_URL"),
-           os.environ.get("LANDING_PUBLIC_URL"), ad_enabled())
+           os.environ.get("LANDING_PUBLIC_URL"), ad_enabled(), plans.cache_key())
     pg = _STATE["page"]
     if pg is None or _STATE["key"] != key:
         with _LOCK:

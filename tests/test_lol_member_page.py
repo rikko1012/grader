@@ -24,6 +24,7 @@ def _board(tmp_path):
 
 
 def test_member_view_is_filtered_and_switch_defaults_off(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     monkeypatch.setattr(server, "LOL_CENTER", tmp_path)
     monkeypatch.delenv("LOL_PUBLIC", raising=False)
     monkeypatch.setitem(server._LOL_PUB, "at", 0.0)
@@ -77,7 +78,8 @@ def test_admin_query_is_read_only(tmp_path, monkeypatch):
     assert sqlite3.connect(tmp_path / "lol.db").execute("SELECT COUNT(*) FROM t").fetchone()[0] == 1
 
 
-def test_member_slips_explain_why_none_and_map_legs_to_line_keys():
+def test_member_slips_explain_why_none_and_map_legs_to_line_keys(monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     sm = {"platforms": {
         "underdog": {"recommended": [], "upcoming_forecasts": 44, "upcoming_series": 1,
                      "blocked_by": {"stake 0U (LoL projections not yet validated at real lines)": 44,

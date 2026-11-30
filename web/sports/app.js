@@ -638,7 +638,11 @@
   function gradeBanner(lg, B) {                         // the letter legend only when a letter can show (a contained
     var any = B && B.markets.some(function (m) { return (m.q || []).some(function (q) { return q.x && q.x.gr; }); });   // league: none)
     if (!any) return "";                                // contained wording lives on the held rows (A9a 4), never here
-    return '<p class="sw-grade-banner" data-grade-banner>' + esc(L.GRADE_TAG) + " · " + esc(L.GRADE_BANDS) + " · stakes 0</p>";
+    // ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): the server marks <html data-ua="1"> while the hub stakes every Grader side
+    var ua = false;
+    try { ua = document.documentElement.getAttribute("data-ua") === "1"; } catch (e) { ua = false; }
+    return '<p class="sw-grade-banner" data-grade-banner>' + esc(L.GRADE_TAG) + " · " + esc(L.GRADE_BANDS) +
+      (ua ? " · stakes A 1U · B 0.5U · C 0.5U · Lean 0.5U</p>" : " · stakes 0</p>");
   }
   function scoutBlock(m, q, f, B) {                     // Grader's own projection (sm-1) or mi-1, labelled
     if (q.v === "one_sided")                            // owner 2026-11-06 (cap-2): labelled by its side, never graded

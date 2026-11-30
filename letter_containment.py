@@ -125,7 +125,9 @@ def _cs2_lean(r):
     for k in ("units_full", "cap_n", "cap_reason", "exact_grade"):
         x.pop(k, None)
     x.update(grade="LEAN", model_grade="LEAN", units=0.0, stake_reason=None, letter_held=True)
-    return x
+    x.pop("units_model", None)
+    import units_all                            # ua-1 (on by default): a Lean carries the Lean stake; the model's 0 is kept
+    return units_all.held_row(x)
 
 
 def _cs2_maskable(r):
@@ -227,6 +229,9 @@ def lol_member_doc(doc):
         stat_of[x.get("key")] = x.get("stat")
         if held(st, x.get("stat")) and x.get("grade") in LETTERS:
             x = dict(x, grade="Lean", units=0.0, letter_held=True)
+            if "units_model" in x:              # ua-1 on: the Lean stake, the model's 0 kept
+                import units_all
+                x.update(units=units_all.FLOOR, units_model=0.0)
         rows.append(x)
     tables = []
     for t in doc.get("match_tables") or []:

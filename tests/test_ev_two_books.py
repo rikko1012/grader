@@ -275,7 +275,8 @@ def test_pairs_need_two_families_that_settle_alike(monkeypatch):
     assert [x["line"] for x in s["arbitrage"]] == [20.5] and s["arbitrage"][0]["families"] == ["fanduel", "draftkings"]
     assert s["flagged"] == []                                                                  # the others are listed nowhere
     assert s["excluded"][wm.PAIR_ONE_FEED] == 1 and s["excluded"][wm.PAIR_RULES] == 2
-    assert s["lag"]["two_family_lines"] == 2 and s["lag"]["same_rules_lines"] == 1 and s["lag"]["limit_s"] == 300
+    # 2026-11-30: lag counts only books that can be a both-sides leg, so p4 (Bovada NBA: rule not read) no longer counts
+    assert s["lag"]["two_family_lines"] == 1 and s["lag"]["same_rules_lines"] == 1 and s["lag"]["limit_s"] == 300
 
 
 def test_price_check_consensus_counts_families_and_real_rules(monkeypatch):

@@ -819,6 +819,9 @@ def me(h):
     out = {"signed_in": bool(sess), "member": bool(w), "write_on": write_on(), "photos_on": photos_on(),
            "can_write": bool(w) and write_on(), "max_photos": MAX_PHOTOS, "body_min": BODY_MIN, "body_max": BODY_MAX,
            "title_max": TITLE_MAX, "sign_in": "/auth/login?next=reviews", "join": whop_auth.upgrade_url(), "review": None}
+    if sess and not w:                 # a signed-in visitor without access: the plan options under Join (plans.py, no Whop call)
+        import plans
+        out["plans"] = plans.public_list()
     if w:
         out["names"] = names(w[1])
         out["review"] = own_review(w[0])

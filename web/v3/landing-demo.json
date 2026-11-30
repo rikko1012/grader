@@ -1,50 +1,748 @@
 {
-  "about": "Sanitized saved example for the landing demo (SCOUT_LANDING_AD). Copied from the member board of 2026-11-25 18:32 UTC, the same capture the live hero and feature sections show (web/v3/landing-hero.js, landing-features.js). Every game here was played by 2026-11-26 08:30 UTC. Fields kept: player, role, team, match, market, period, each app's line (and the opening line where it moved), the Grader side, model estimate (percent), letter (null = Lean), last-10 count at the line, and one card's last 20 results and factors. Left out: offer, forecast, member, slip and user ids, URLs, stakes and admin fields. Payout multiples are added at build time from payout_reference.py, never typed here.",
-  "saved_at": "2026-11-25T18:32:00Z",
-  "date": "Nov 25, 2026",
-  "scope": "CS2 Kills, Maps 1–2 (PGL Major Singapore 2026 Stage 1), plus one NBA and one NFL row",
-  "played_by": "2026-11-26T08:30:00Z",
-  "be": {"pp": 57.7, "ud": 53.5},
+ "about": "Sanitized saved example for the landing demo (SCOUT_LANDING_AD). Copied from the member board of 2026-11-25 18:32 UTC, the same capture the live hero and feature sections show (web/v3/landing-hero.js, landing-features.js). Every game here was played by 2026-11-26 08:30 UTC. Fields kept: player, role, team, match, market, period, each app's line (and the opening line where it moved), the Grader side, model estimate (percent), letter (null = Lean), last-10 count at the line, and one card's last 20 results and factors. Left out: offer, forecast, member, slip and user ids, URLs, stakes and admin fields. Payout multiples are added at build time from payout_reference.py, never typed here. Added for the r3 page (2026-11-30), each from a saved capture of FINISHED games and checked field by field by a script (every value equals the capture, every start time before Nov 30; one factor label reworded: 'tonight's setting' -> 'this match's setting'): 'period' = four Map 1 Kills rows and one card (cool4st, PrizePicks 11.5, forecast 204116) from the member board saved 2026-11-23 04:33 UTC (games played Nov 24), each row's L10 re-counted from its saved HLTV series; 'pool' = the PrizePicks CS2 rows graded B or better on the same Nov 25 board, the three highest saved estimates per match, for the Auto-build demo; 'prices' = two props from the same Nov 25 NBA / NFL board with every US sportsbook and pick'em app that listed the exact line (prices as American odds of the saved decimal price for the Grader's side; books at other lines, exchange asks and non-US books left out). Fix 2026-11-30: the NBA and NFL hero rows also carry their Underdog line from the same Nov 25 capture (Miller Assists 3.5 and Atwell Receiving yards 23.5, Under, the same estimate and letter as on PrizePicks); 'last20' stays newest first, the charts draw it oldest on the left.",
+ "saved_at": "2026-11-25T18:32:00Z",
+ "date": "Nov 25, 2026",
+ "scope": "CS2 Kills, Maps 1–2 (PGL Major Singapore 2026 Stage 1), plus one NBA and one NFL row",
+ "played_by": "2026-11-26T08:30:00Z",
+ "be": {
+  "pp": 57.7,
+  "ud": 53.5
+ },
+ "rows": [
+  {
+   "id": "twi",
+   "sport": "cs2",
+   "name": "Twistzz",
+   "role": "IGL · Rifler",
+   "team": "FaZe",
+   "match": "FaZe vs HEROIC",
+   "stat": "Kills",
+   "per": "Maps 1–2",
+   "proj": 28.8,
+   "pp": {
+    "line": 30.5,
+    "side": "Under",
+    "p": 58.8,
+    "g": "B",
+    "hit": 7
+   },
+   "ud": {
+    "line": 29.5,
+    "from": 30.5,
+    "side": "Under",
+    "p": 53.8,
+    "g": null,
+    "hit": 7
+   }
+  },
+  {
+   "id": "jbo",
+   "sport": "cs2",
+   "name": "JBOEN",
+   "role": "AWPer",
+   "team": "FaZe",
+   "match": "FaZe vs HEROIC",
+   "stat": "Kills",
+   "per": "Maps 1–2",
+   "proj": 28.4,
+   "pp": {
+    "line": 30,
+    "side": "Under",
+    "p": 58.6,
+    "g": "B",
+    "hit": 5
+   },
+   "ud": {
+    "line": 29.5,
+    "from": 31.5,
+    "side": "Under",
+    "p": 55.7,
+    "g": "B-",
+    "hit": 5
+   }
+  },
+  {
+   "id": "jco",
+   "sport": "cs2",
+   "name": "jcobbb",
+   "role": "Entry",
+   "team": "FaZe",
+   "match": "FaZe vs HEROIC",
+   "stat": "Kills",
+   "per": "Maps 1–2",
+   "proj": 26.7,
+   "pp": {
+    "line": 28.5,
+    "side": "Under",
+    "p": 59.3,
+    "g": "B",
+    "hit": 7
+   },
+   "ud": {
+    "line": 28.5,
+    "side": "Under",
+    "p": 59.3,
+    "g": "B",
+    "hit": 7
+   }
+  },
+  {
+   "id": "c4l",
+   "sport": "cs2",
+   "name": "C4LLM3SU3",
+   "role": "Rifler",
+   "team": "Lynn Vision",
+   "match": "Lynn Vision vs PARIVISION",
+   "stat": "Kills",
+   "per": "Maps 1–2",
+   "proj": 25.7,
+   "pp": {
+    "line": 25,
+    "side": "Over",
+    "p": 54.1,
+    "g": null,
+    "hit": 7
+   },
+   "ud": {
+    "line": 23.5,
+    "side": "Over",
+    "p": 61.7,
+    "g": "B",
+    "hit": 7
+   }
+  },
+  {
+   "id": "emi",
+   "sport": "cs2",
+   "name": "EmiliaQAQ",
+   "role": "Rifler",
+   "team": "Lynn Vision",
+   "match": "Lynn Vision vs PARIVISION",
+   "stat": "Kills",
+   "per": "Maps 1–2",
+   "proj": 25.9,
+   "pp": {
+    "line": 24.5,
+    "side": "Over",
+    "p": 57.6,
+    "g": "B",
+    "hit": 7
+   },
+   "ud": {
+    "line": 23.5,
+    "side": "Over",
+    "p": 62.7,
+    "g": "B",
+    "hit": 7
+   }
+  },
+  {
+   "id": "fl1",
+   "sport": "cs2",
+   "name": "FL1T",
+   "role": "Lurker",
+   "team": "PARIVISION",
+   "match": "Lynn Vision vs PARIVISION",
+   "stat": "Kills",
+   "per": "Maps 1–2",
+   "proj": 27.5,
+   "pp": {
+    "line": 30,
+    "side": "Under",
+    "p": 63.1,
+    "g": "B+",
+    "hit": 6
+   },
+   "ud": {
+    "line": 29.5,
+    "from": 28.5,
+    "side": "Under",
+    "p": 60.0,
+    "g": "B",
+    "hit": 6
+   }
+  },
+  {
+   "id": "mil",
+   "sport": "nba",
+   "name": "Brandon Miller",
+   "match": "CHI at CHA",
+   "stat": "Assists",
+   "per": "Full game",
+   "pp": {
+    "line": 3.5,
+    "side": "Under",
+    "p": 65.4,
+    "g": "A"
+   },
+   "ud": {
+    "line": 3.5,
+    "side": "Under",
+    "p": 65.4,
+    "g": "A"
+   }
+  },
+  {
+   "id": "atw",
+   "sport": "nfl",
+   "name": "Tutu Atwell",
+   "match": "GB at LAR",
+   "stat": "Receiving yards",
+   "per": "Full game",
+   "pp": {
+    "line": 23.5,
+    "side": "Under",
+    "p": 70.7,
+    "g": "A"
+   },
+   "ud": {
+    "line": 23.5,
+    "side": "Under",
+    "p": 70.7,
+    "g": "A"
+   }
+  }
+ ],
+ "card": {
+  "id": "twi",
+  "app": "pp",
+  "last20": [
+   28,
+   26,
+   20,
+   23,
+   27,
+   41,
+   47,
+   12,
+   34,
+   23,
+   23,
+   34,
+   32,
+   25,
+   38,
+   43,
+   39,
+   35,
+   39,
+   37
+  ],
+  "last20_note": "Maps 1–2 kill totals, the 20 series before Nov 25 (HLTV), oldest on the left, newest on the right",
+  "factors": [
+   [
+    "Kills per round, adjusted for opponents faced",
+    "0.703",
+    true
+   ],
+   [
+    "Kills per round, all maps",
+    "0.684",
+    true
+   ],
+   [
+    "Kills per round, LAN maps",
+    "0.698",
+    true
+   ],
+   [
+    "This opponent, kills allowed",
+    "−6.3%",
+    true
+   ],
+   [
+    "Setting",
+    "LAN",
+    true
+   ],
+   [
+    "Opponent Elo",
+    "1699",
+    true
+   ],
+   [
+    "Rounds per map, FaZe",
+    "22.1",
+    true
+   ],
+   [
+    "Rating",
+    "1.11",
+    false
+   ],
+   [
+    "KAST",
+    "74.9%",
+    false
+   ],
+   [
+    "Team win chance, betting markets",
+    "46.2%",
+    false
+   ]
+  ]
+ },
+ "period": {
+  "saved_at": "2026-11-23T04:33:00Z",
+  "date": "Nov 23, 2026",
+  "scope": "CS2 Kills, Map 1 (PGL Major Singapore 2026 Stage 1)",
   "rows": [
-    {"id": "twi", "sport": "cs2", "name": "Twistzz", "role": "IGL · Rifler", "team": "FaZe", "match": "FaZe vs HEROIC", "stat": "Kills", "per": "Maps 1–2", "proj": 28.8,
-      "pp": {"line": 30.5, "side": "Under", "p": 58.8, "g": "B", "hit": 7},
-      "ud": {"line": 29.5, "from": 30.5, "side": "Under", "p": 53.8, "g": null, "hit": 7}},
-    {"id": "jbo", "sport": "cs2", "name": "JBOEN", "role": "AWPer", "team": "FaZe", "match": "FaZe vs HEROIC", "stat": "Kills", "per": "Maps 1–2", "proj": 28.4,
-      "pp": {"line": 30, "side": "Under", "p": 58.6, "g": "B", "hit": 5},
-      "ud": {"line": 29.5, "from": 31.5, "side": "Under", "p": 55.7, "g": "B-", "hit": 5}},
-    {"id": "jco", "sport": "cs2", "name": "jcobbb", "role": "Entry", "team": "FaZe", "match": "FaZe vs HEROIC", "stat": "Kills", "per": "Maps 1–2", "proj": 26.7,
-      "pp": {"line": 28.5, "side": "Under", "p": 59.3, "g": "B", "hit": 7},
-      "ud": {"line": 28.5, "side": "Under", "p": 59.3, "g": "B", "hit": 7}},
-    {"id": "c4l", "sport": "cs2", "name": "C4LLM3SU3", "role": "Rifler", "team": "Lynn Vision", "match": "Lynn Vision vs PARIVISION", "stat": "Kills", "per": "Maps 1–2", "proj": 25.7,
-      "pp": {"line": 25, "side": "Over", "p": 54.1, "g": null, "hit": 7},
-      "ud": {"line": 23.5, "side": "Over", "p": 61.7, "g": "B", "hit": 7}},
-    {"id": "emi", "sport": "cs2", "name": "EmiliaQAQ", "role": "Rifler", "team": "Lynn Vision", "match": "Lynn Vision vs PARIVISION", "stat": "Kills", "per": "Maps 1–2", "proj": 25.9,
-      "pp": {"line": 24.5, "side": "Over", "p": 57.6, "g": "B", "hit": 7},
-      "ud": {"line": 23.5, "side": "Over", "p": 62.7, "g": "B", "hit": 7}},
-    {"id": "fl1", "sport": "cs2", "name": "FL1T", "role": "Lurker", "team": "PARIVISION", "match": "Lynn Vision vs PARIVISION", "stat": "Kills", "per": "Maps 1–2", "proj": 27.5,
-      "pp": {"line": 30, "side": "Under", "p": 63.1, "g": "B+", "hit": 6},
-      "ud": {"line": 29.5, "from": 28.5, "side": "Under", "p": 60.0, "g": "B", "hit": 6}},
-    {"id": "mil", "sport": "nba", "name": "Brandon Miller", "match": "CHI at CHA", "stat": "Assists", "per": "Full game",
-      "pp": {"line": 3.5, "side": "Under", "p": 65.4, "g": "A"}},
-    {"id": "atw", "sport": "nfl", "name": "Tutu Atwell", "match": "GB at LAR", "stat": "Receiving yards", "per": "Full game",
-      "pp": {"line": 23.5, "side": "Under", "p": 70.7, "g": "A"}}
+   {
+    "id": "c4t",
+    "sport": "cs2",
+    "name": "cool4st",
+    "role": "IGL · AWPer",
+    "team": "Chinggis Warriors",
+    "match": "100 Thieves vs Chinggis Warriors",
+    "stat": "Kills",
+    "per": "Map 1",
+    "proj": 14.25,
+    "pp": {
+     "line": 11.5,
+     "side": "Over",
+     "p": 69.3,
+     "g": "A-",
+     "hit": 9
+    },
+    "ud": {
+     "line": 11.5,
+     "side": "Over",
+     "p": 69.3,
+     "g": "A-",
+     "hit": 9
+    }
+   },
+   {
+    "id": "nem",
+    "sport": "cs2",
+    "name": "nEMANHA",
+    "role": "IGL · Rifler",
+    "team": "Wildcard",
+    "match": "FaZe vs Wildcard",
+    "stat": "Kills",
+    "per": "Map 1",
+    "proj": 13.63,
+    "pp": {
+     "line": 12.5,
+     "side": "Over",
+     "p": 58.4,
+     "g": "B",
+     "hit": 6
+    },
+    "ud": {
+     "line": 12.5,
+     "side": "Over",
+     "p": 58.4,
+     "g": "B",
+     "hit": 6,
+     "from": 13.5
+    }
+   },
+   {
+    "id": "doc",
+    "sport": "cs2",
+    "name": "doc",
+    "role": "Star rifler",
+    "team": "DENDELE",
+    "match": "DENDELE vs PARIVISION",
+    "stat": "Kills",
+    "per": "Map 1",
+    "proj": 15.73,
+    "pp": {
+     "line": 14.5,
+     "side": "Over",
+     "p": 58.5,
+     "g": "B",
+     "hit": 7
+    }
+   },
+   {
+    "id": "hob",
+    "sport": "cs2",
+    "name": "HObbit",
+    "role": "Rifler",
+    "team": "PARIVISION",
+    "match": "DENDELE vs PARIVISION",
+    "stat": "Kills",
+    "per": "Map 1",
+    "proj": 12.47,
+    "ud": {
+     "line": 13.5,
+     "side": "Under",
+     "p": 58.0,
+     "g": "B",
+     "hit": 7,
+     "from": 14.5
+    }
+   }
   ],
   "card": {
-    "id": "twi",
-    "app": "pp",
-    "last20": [28, 26, 20, 23, 27, 41, 47, 12, 34, 23, 23, 34, 32, 25, 38, 43, 39, 35, 39, 37],
-    "last20_note": "Maps 1–2 kill totals, newest first, the 20 series before Nov 25 (HLTV)",
-    "factors": [
-      ["Kills per round, adjusted for opponents faced", "0.703", true],
-      ["Kills per round, all maps", "0.684", true],
-      ["Kills per round, LAN maps", "0.698", true],
-      ["This opponent, kills allowed", "−6.3%", true],
-      ["Setting", "LAN", true],
-      ["Opponent Elo", "1699", true],
-      ["Rounds per map, FaZe", "22.1", true],
-      ["Rating", "1.11", false],
-      ["KAST", "74.9%", false],
-      ["Team win chance, betting markets", "46.2%", false]
+   "id": "c4t",
+   "app": "pp",
+   "last20": [
+    20,
+    16,
+    15,
+    17,
+    10,
+    21,
+    14,
+    13,
+    13,
+    15,
+    15,
+    17,
+    15,
+    12,
+    20,
+    18,
+    14,
+    18,
+    17,
+    17
+   ],
+   "last20_note": "Map 1 kill totals, the 20 maps before Nov 23 (HLTV), oldest on the left, newest on the right",
+   "factors": [
+    [
+     "Kills per round, this match's setting",
+     "0.680",
+     true
+    ],
+    [
+     "Kills per round, all maps",
+     "0.677",
+     true
+    ],
+    [
+     "Kills the opponent gives up, against the average team",
+     "x0.963",
+     true
+    ],
+    [
+     "Rounds per map",
+     "21.7",
+     true
+    ],
+    [
+     "Maps on this line",
+     "1",
+     true
+    ],
+    [
+     "Rating",
+     "1.09",
+     false
+    ],
+    [
+     "KAST",
+     "73.9%",
+     false
+    ],
+    [
+     "Team win chance, betting markets",
+     "19.3%",
+     false
     ]
+   ]
   }
+ },
+ "pool": [
+  {
+   "id": "p-huasopeek-kills",
+   "sport": "cs2",
+   "name": "HUASOPEEK",
+   "match": "100 Thieves vs 9z",
+   "stat": "Kills",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 30.0,
+    "side": "Under",
+    "p": 60.9,
+    "g": "B"
+   }
+  },
+  {
+   "id": "p-sirah-kills",
+   "sport": "cs2",
+   "name": "sirah",
+   "match": "100 Thieves vs 9z",
+   "stat": "Kills",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 29.5,
+    "side": "Under",
+    "p": 57.8,
+    "g": "B"
+   }
+  },
+  {
+   "id": "p-max-kills",
+   "sport": "cs2",
+   "name": "max",
+   "match": "100 Thieves vs 9z",
+   "stat": "Kills",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 23.5,
+    "side": "Under",
+    "p": 57.5,
+    "g": "B"
+   }
+  },
+  {
+   "id": "p-sk0r-hs",
+   "sport": "cs2",
+   "name": "sk0R",
+   "match": "Chinggis Warriors vs Wildcard",
+   "stat": "Headshots",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 14.0,
+    "side": "Over",
+    "p": 61.9,
+    "g": "B"
+   }
+  },
+  {
+   "id": "p-fury5k-hs",
+   "sport": "cs2",
+   "name": "fury5k",
+   "match": "Chinggis Warriors vs Wildcard",
+   "stat": "Headshots",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 14.0,
+    "side": "Over",
+    "p": 60.7,
+    "g": "B"
+   }
+  },
+  {
+   "id": "p-cool4st-kills",
+   "sport": "cs2",
+   "name": "cool4st",
+   "match": "Chinggis Warriors vs Wildcard",
+   "stat": "Kills",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 26.5,
+    "side": "Over",
+    "p": 58.1,
+    "g": "B"
+   }
+  },
+  {
+   "id": "p-jba-hs",
+   "sport": "cs2",
+   "name": "JBa",
+   "match": "Eternal Fire vs M80",
+   "stat": "Headshots",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 17.5,
+    "side": "Under",
+    "p": 62.1,
+    "g": "B"
+   }
+  },
+  {
+   "id": "p-s1n-kills",
+   "sport": "cs2",
+   "name": "s1n",
+   "match": "Eternal Fire vs M80",
+   "stat": "Kills",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 28.0,
+    "side": "Under",
+    "p": 60.7,
+    "g": "B"
+   }
+  },
+  {
+   "id": "p-jottaaa-hs",
+   "sport": "cs2",
+   "name": "jottAAA",
+   "match": "Eternal Fire vs M80",
+   "stat": "Headshots",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 17.0,
+    "side": "Over",
+    "p": 59.5,
+    "g": "B"
+   }
+  },
+  {
+   "id": "p-neityu-hs",
+   "sport": "cs2",
+   "name": "Neityu",
+   "match": "FaZe vs HEROIC",
+   "stat": "Headshots",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 13.5,
+    "side": "Under",
+    "p": 60.1,
+    "g": "B"
+   }
+  },
+  {
+   "id": "p-twistzz-hs",
+   "sport": "cs2",
+   "name": "Twistzz",
+   "match": "FaZe vs HEROIC",
+   "stat": "Headshots",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 18.0,
+    "side": "Under",
+    "p": 59.3,
+    "g": "B"
+   }
+  },
+  {
+   "id": "p-naf-kills",
+   "sport": "cs2",
+   "name": "NAF",
+   "match": "Imperial vs Liquid",
+   "stat": "Kills",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 30.0,
+    "side": "Under",
+    "p": 65.5,
+    "g": "B+"
+   }
+  },
+  {
+   "id": "p-chelo-hs",
+   "sport": "cs2",
+   "name": "chelo",
+   "match": "Imperial vs Liquid",
+   "stat": "Headshots",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 13.5,
+    "side": "Over",
+    "p": 64.5,
+    "g": "B+"
+   }
+  },
+  {
+   "id": "p-malbsmd-kills",
+   "sport": "cs2",
+   "name": "malbsMd",
+   "match": "Imperial vs Liquid",
+   "stat": "Kills",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 30.0,
+    "side": "Under",
+    "p": 63.4,
+    "g": "B+"
+   }
+  },
+  {
+   "id": "p-hobbit-hs",
+   "sport": "cs2",
+   "name": "HObbit",
+   "match": "Lynn Vision vs PARIVISION",
+   "stat": "Headshots",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 14.5,
+    "side": "Under",
+    "p": 64.0,
+    "g": "B+"
+   }
+  },
+  {
+   "id": "p-starry-kills",
+   "sport": "cs2",
+   "name": "Starry",
+   "match": "Lynn Vision vs PARIVISION",
+   "stat": "Kills",
+   "per": "Maps 1–2",
+   "pp": {
+    "line": 27.0,
+    "side": "Over",
+    "p": 61.9,
+    "g": "B"
+   }
+  }
+ ],
+ "prices": [
+  {
+   "name": "Brandon Miller",
+   "match": "CHI at CHA",
+   "stat": "Assists",
+   "per": "Full game",
+   "line": 3.5,
+   "side": "Under",
+   "p": 65.4,
+   "g": "A",
+   "quotes": [
+    {
+     "book": "FanDuel",
+     "kind": "book",
+     "price": "−118",
+     "dec": 1.847,
+     "seen": "18:26 UTC"
+    },
+    {
+     "book": "BetRivers",
+     "kind": "book",
+     "price": "−128",
+     "dec": 1.78,
+     "seen": "18:29 UTC"
+    },
+    {
+     "book": "PrizePicks",
+     "kind": "pickem",
+     "price": null,
+     "seen": "18:11 UTC"
+    },
+    {
+     "book": "Underdog",
+     "kind": "pickem",
+     "price": null,
+     "seen": "18:11 UTC"
+    }
+   ],
+   "sport": "nba"
+  },
+  {
+   "name": "MarShawn Lloyd",
+   "match": "GB at LAR",
+   "stat": "Receiving yards",
+   "per": "Full game",
+   "line": 6.5,
+   "side": "Over",
+   "p": 58.4,
+   "g": "B",
+   "quotes": [
+    {
+     "book": "FanDuel",
+     "kind": "book",
+     "price": "−113",
+     "dec": 1.885,
+     "seen": "18:11 UTC"
+    },
+    {
+     "book": "PrizePicks",
+     "kind": "pickem",
+     "price": null,
+     "seen": "18:14 UTC"
+    },
+    {
+     "book": "Underdog",
+     "kind": "pickem",
+     "price": null,
+     "seen": "18:14 UTC"
+    }
+   ],
+   "sport": "nfl"
+  }
+ ]
 }

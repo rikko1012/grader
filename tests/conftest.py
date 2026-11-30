@@ -19,6 +19,16 @@ def no_live_prizepicks(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_host_build(monkeypatch):
+    """Tests never carry the host's deployed commit (a Render shell sets RENDER_GIT_COMMIT): server.BUILD_ID would stamp every member
+    page and header (web/scout-build.js) and the byte-for-byte page tests would fail. Tests that need a build set it themselves."""
+    monkeypatch.delenv("RENDER_GIT_COMMIT", raising=False)
+    srv = sys.modules.get("server")
+    if srv is not None and hasattr(srv, "BUILD_ID"):
+        monkeypatch.setattr(srv, "BUILD_ID", "")
+
+
+@pytest.fixture(autouse=True)
 def private_hltv_store(monkeypatch, tmp_path):
     """Each test gets its own empty stored copy of HLTV answers (never the real one on disk)."""
     import hltv_store

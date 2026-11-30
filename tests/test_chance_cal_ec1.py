@@ -111,6 +111,7 @@ def test_card_block_verdict_and_ladder_agree(on):
 
 # ------------------------------------------------------------------------------------------------ held letters
 def test_a_failed_held_out_test_holds_letters_but_keeps_the_chance(on, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     obj = json.loads(cc.PATH.read_text(encoding="utf-8"))
     obj["games"]["cs2"]["letters"] = "held"
     obj["sha"] = cc._sha(obj["games"])

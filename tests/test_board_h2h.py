@@ -54,7 +54,10 @@ def test_cs2_flag_off_keeps_me_and_hits_as_before(env, monkeypatch):
     monkeypatch.setattr(hltv, "recent_series", lambda *a, **k: series([24] * 20))
     assert "board_h2h" not in _me(env.url)["features"]
     rows = _hits(env.url)
-    assert rows and all(set(r) == {"line", "l5", "l20"} for r in rows.values())
+    # since e0270658 (Nov 22 sweep) each row also carries the HLTV L10 count so the v3 CS2 row matches the card;
+    # flag off must still add no H2H / Season columns
+    assert rows and all(set(r) == {"line", "l5", "l10", "l20"} for r in rows.values())
+    assert not any({"h2h", "season"} & set(r) for r in rows.values())
 
 
 def test_cs2_flag_on_adds_h2h_season_and_the_ud_break_even(env, monkeypatch):

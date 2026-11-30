@@ -1218,7 +1218,8 @@ def test_a_snapshot_that_stopped_rebuilding_is_never_tracked_on(env):
     assert check(env, legs)[1]["entries"]["underdog"]["ok"]
     workspace_api._SNAP["at"] -= workspace_api.SNAP_MAX_AGE_S + 5
     server._GB.clear()
-    server._RESULTS[("ws_board",)] = (time.time(), 200, b"{}") + tuple(server._RESULTS.get(("ws_board",), ())[3:])
+    k_ = ("ws_board", server.units_all.key())                  # ua-1's flag joins the snapshot's key
+    server._RESULTS[k_] = (time.time(), 200, b"{}") + tuple(server._RESULTS.get(k_, ())[3:])
     assert "board_failed" in codes(check(env, legs)[1], legs[0])
 
 

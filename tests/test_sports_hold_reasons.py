@@ -49,9 +49,10 @@ def test_explicit_containment_and_sanity_reasons_are_preserved():
     assert record({'b':'l10_contra','t':'Recent results contradict this lean'})['hold']['reason']=='Recent results contradict this lean'
 
 
-def test_ct1b_released_row_gets_side_and_letter_with_no_hedge_text():
+def test_ct1b_released_row_gets_side_and_letter_with_no_hedge_text(monkeypatch):
     """ct-1b (owner 2026-11-08): a released NBA / NFL quote carries the cf-2 signal with its letter (no x.b gate), so the hub
     row shows the side + letter, 0 units, and no "not validated" / "held" / "clear review" text anywhere on it."""
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
     for lg in ('nba', 'nfl'):
         q={'p':'underdog','r':'offer:underdog:5','l':10.5,'o':[1,1],'f':'f1','x':{'v':'cf-2','ln':'over','gr':'B','gp':'sports-gp-1'}}
         m={'k':'event|player|points|full_game','e':'event','pid':'player','n':'Player','st':'points','mk':None}

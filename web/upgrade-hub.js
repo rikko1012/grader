@@ -82,6 +82,12 @@ export function mount(C) {
   const MT_KEEP={book:v=>/^[\w:.-]{1,40}$/.test(v),side:v=>['all','over','under'].includes(v),minEv:v=>['0','0.01','0.02','0.05'].includes(v),fresh:v=>v==='all'||/^\d{1,6}$/.test(v),sort:v=>['ev','chance','fresh'].includes(v)};
   try{const v=JSON.parse(localStorage.getItem('scout-price-filters')||'null');if(v&&typeof v==='object')for(const [k,ok] of Object.entries(MT_KEEP))if(typeof v[k]==='string'&&ok(v[k]))H.mt[k]=v[k];}catch(e){/* storage blocked */}
   Object.assign(H.mt,{alt:false,stakeError:''});   /* 2026-11-30: standard lines by default (C14); the stake box's own refusal text (C15) */
+  /* owner point 6 (2026-11-30): Refresh from the new-version notice (web/scout-build.js) keeps the Price check's search, sport, line
+     type, tab and total stake for the reload; only a stake the box accepts comes back */
+  if(window.scoutBuild){const SB=window.scoutBuild;
+    try{const d=SB.takeDraft('hub.mt');if(d&&typeof d==='object'){if(typeof d.q==='string')H.mt.q=d.q.slice(0,200);if(typeof d.league==='string'&&/^[\w-]{1,20}$/.test(d.league))H.mt.league=d.league;
+      if(typeof d.alt==='boolean')H.mt.alt=d.alt;if(d.tab===null||(typeof d.tab==='string'&&d.tab.length<40))H.mt.tab=d.tab;const v=Number(d.stake);if(Number.isFinite(v)&&v>=1&&v<=100000)H.mt.stake=v;}}catch(e){/* the defaults stand */}
+    SB.onBeforeRefresh(save=>save('hub.mt',{q:H.mt.q,league:H.mt.league,alt:!!H.mt.alt,tab:H.mt.tab,stake:H.mt.stake}));}
   const mtRemember=()=>{try{localStorage.setItem('scout-price-filters',JSON.stringify(Object.fromEntries(Object.keys(MT_KEEP).map(k=>[k,String(H.mt[k])]))));}catch(e){/* storage blocked */}};
   /* QOL 2026-11-07: search ignores case and accents (Jokić = jokic) and matches every word typed, in any order */
   /* one fold for the board search and the Price check search (merge 1107): case, accents and extra spaces folded */
@@ -459,7 +465,7 @@ export function mount(C) {
     if(C.oneSided(r)) return `<span class="h-grade-text h-one-sided">${esc(C.oneSided(r))}</span>`;
     if(notOffered(r)) return `<span class="h-grade-text h-not-offered" title="${esc(notOfferedWhy(r))}">Not offered</span>`;
     if(s.hold) return holdChip(s);
-    if(s.letter_held&&s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span><small class="h-grade-tag">0U</small>`;   /* lc-1: held letter */
+    if(s.letter_held&&s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span><small class="h-grade-tag">${esc(num(s.units)?s.units:0)}U</small>`;   /* lc-1: held letter (ua-1: its Lean stake) */
     if(s.line_chance&&s.side) return '<span class="h-grade-text h-line-chance" title="Grader\u2019s chance at this line">Chance at this line</span>';   /* short on the row (follow-up 2026-11-06: was cut off); the card keeps the full sentence */   /* audit 2026-11-05: another book's line, same saved distribution */
     if(s.grade) return `<span class="h-grade h-grade-${/^A/.test(s.grade)?'a':/^B/.test(s.grade)?'b':'c'}">${esc(s.grade)}</span>${s.featured?'<small class="h-grade-tag h-best-prop" title="Grader’s best prop for this player in this game (highest chance among the lettered lines)">Best prop</small>':''}`;   /* bp-1 (NBA_BEST_PROP): display only */
     if(s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span>`;
@@ -870,7 +876,7 @@ export function mount(C) {
        the server holds; those rows read Lean Over/Under with the chance, no letter, 0U */
     const heldSports=[...new Set(list.filter(r=>r.scout.letter_held).map(r=>r.sport))];
     // the Sports grades note belongs to the NBA and NFL boards only
-    $('hub-health').innerHTML=(isExtra(H.book)?extraBanner():'')+heldSports.map(sp=>`<p class="h-letter-hold" role="status">${esc(SPORTS[sp]||sp.toUpperCase())} letters are held until stated chances match results.</p>`).join('')+(['nba','nfl'].includes(H.sport)&&list.some(r=>r.scout.validation?.kind==='research')?`<details><summary>About ${esc(SPORTS[H.sport])} grades</summary><p>Published letters rank the model’s current picks. Stakes are 0. See Record for stated chances and actual results.</p></details>`:'');
+    $('hub-health').innerHTML=(isExtra(H.book)?extraBanner():'')+heldSports.map(sp=>`<p class="h-letter-hold" role="status">${esc(SPORTS[sp]||sp.toUpperCase())} letters are held until stated chances match results.</p>`).join('')+(['nba','nfl'].includes(H.sport)&&list.some(r=>r.scout.validation?.kind==='research')?`<details><summary>About ${esc(SPORTS[H.sport])} grades</summary><p>Published letters rank the model’s current picks. ${list.some(r=>r.scout&&'units_model' in r.scout)?'Stakes follow the grade: A 1U · B 0.5U · C 0.5U · Lean 0.5U.':'Stakes are 0.'} See Record for stated chances and actual results.</p></details>`:'');
     /* ST-4 (sweep 2026-11-23): no soccer/tennis coverage status note on the member board (no status labels on member pages);
        the counts stay in the board data (coverage) and the admin ops diagnostics */
     const games=H.view==='games';
@@ -1848,10 +1854,14 @@ export function mount(C) {
     if(e.legs<size){const m=size-e.legs;return `A ${size}-pick slip needs ${size} eligible legs; ${e.legs} ${e.legs===1?'is':'are'} eligible on ${lab}. ${m} more ${m===1?'leg is':'legs are'} needed.`;}
     return '';
   }
+  /* ua-1: with every Grader side staked on the board (records carry units_model), a leg Auto-build leaves out for its stake still
+     shows 0.5U - the reason names the model's own stake. SCOUT_UNITS_ALL=0: the old words. */
+  const UA_STAGE_WORDS={eligible:{stake:'the CS2 model holds at 0 units'}};
+  const stageWord=(key,k)=>((H.records.some(r=>r.scout&&'units_model' in r.scout)&&UA_STAGE_WORDS[key]?.[k])||(STAGE_WORDS[key]||{})[k]||k.replace(/_/g,' '));
   function eligibilityHtml(b,o,short){
     const st=b.pool?.stages;if(!Array.isArray(st)||!st.length)return '';
     const rows=st.filter(x=>x.key==='source'||Object.keys(x.dropped||{}).length).map(x=>{
-      const why=Object.entries(x.dropped||{}).filter(([,n])=>n>0).map(([k,n])=>`${esc(n)} ${esc((STAGE_WORDS[x.key]||{})[k]||k.replace(/_/g,' '))}`).join(' · ');
+      const why=Object.entries(x.dropped||{}).filter(([,n])=>n>0).map(([k,n])=>`${esc(n)} ${esc(stageWord(x.key,k))}`).join(' · ');
       return `<li><span>${esc(x.label)}</span><b class="sc-num">${esc(x.kept)}</b>${why?`<small>Left out: ${why}</small>`:''}</li>`;}).join('');
     const e=b.pool?.eligible, line=short?shortLine(b,o):'';
     const head=e?`${esc(e.legs)} eligible ${e.legs===1?'leg':'legs'} · ${esc(e.props)} ${e.props===1?'prop':'props'} · ${esc(e.matches)} ${e.matches===1?'match':'matches'}`:'Eligible legs';
@@ -2150,12 +2160,25 @@ export function mount(C) {
   }
   /* the Book list follows the Sport filter: only books with a row in the sports in view (a book with no CS2 or LoL row never shows there) */
   function mtBooks(d){
+    if(mtMode()==='arb')return mtArbBooks(d);
     const out=new Map();
     for(const s of mtSports(d)){const x=d.sports[s]||{};
       for(const r of [...(x.ev||[]),...(x.closest||[]),...(x.comparisons||[])].filter(r=>d.owner||mtBook(r)))out.set(r.book,r.book_label);
       for(const r of [...(x.arbitrage||[]),...(d.owner?x.flagged||[]:[])])for(const l of r.legs||[])out.set(l.book,l.book_label);}
     return [...out.entries()].sort((a,b)=>a[1].localeCompare(b[1])).map(([id,label])=>({id,label}));
   }
+  /* owner 2026-11-30 ("Books excluded from arbitrage eligibility should not appear as selectable arbitrage sources or inflate the
+     eligible-book count"): on Arbitrage the Book list and its count are the books that can be a both-sides leg only - the server's
+     arb_books (workspace_markets.arb_legs: usable by US members, another family settles the prop the same way) and the legs of the
+     pairs and near misses in view. A single-bet, comparison or flagged row never adds a book here (Kalshi, Unibet AU, Bovada NFL). */
+  function mtArbBooks(d){
+    const out=new Map();
+    for(const s of mtSports(d)){const x=d.sports[s]||{};
+      for(const b of x.arb_books||[])if(b&&b.id)out.set(b.id,b.label||b.id);
+      for(const r of [...(x.arbitrage||[]),...(x.closest_pairs||[])])for(const l of r.legs||[])out.set(l.book,l.book_label);}
+    return [...out.entries()].sort((a,b)=>a[1].localeCompare(b[1])).map(([id,label])=>({id,label}));
+  }
+  const MT_CMP_ONLY='Comparison only - not an arbitrage leg';
   function mtFollowTab(){
     const d=H.marketDoc;if(!d||H.mt.tab===H.sport)return;
     // audit 2026-11-05: CS2 and LoL have no sportsbook prices, so from their tabs the sheet opens on NBA (the Sport filter still widens it)
@@ -2288,7 +2311,7 @@ export function mount(C) {
       return filters.side!=='all'&&filters.side!==side?'Hidden by side filter':'Not listed';
     }
     function priceRow(row){
-      return `<li class="h-pc-row"><div class="h-pc-cell"><b>${esc(row.book_label)}</b>${row.rules_confirmed||!H.marketDoc?.owner?'':'<small>Settlement rules not read (owner view)</small>'}${mtAlt(row)}</div><div class="h-pc-cell">${quote(row,'over')}</div><div class="h-pc-cell">${quote(row,'under')}</div><div class="h-pc-cell">${esc(mtAgo(mtAge(row)))}</div></li>`;
+      return `<li class="h-pc-row"><div class="h-pc-cell"><b>${esc(row.book_label)}</b>${row.arb_leg===false?`<small class="h-pc-cmp-only">${MT_CMP_ONLY}</small>`:''}${row.rules_confirmed||!H.marketDoc?.owner?'':'<small>Settlement rules not read (owner view)</small>'}${mtAlt(row)}</div><div class="h-pc-cell">${quote(row,'over')}</div><div class="h-pc-cell">${quote(row,'under')}</div><div class="h-pc-cell">${esc(mtAgo(mtAge(row)))}</div></li>`;
     }
     const groups=[...markets.values()].sort((a,b)=>b.length-a.length);
     const content=groups.map(group=>{
@@ -2314,13 +2337,15 @@ export function mount(C) {
     /* C7 (2026-11-30): one sport that could not be read is named, never dropped silently */
     const down=sports.filter(s=>!ready.includes(s)),names=a=>a.map(s=>SPORTS[s]||s).join(', ');
     const partial=down.length?`<p class="h-mt-state h-warning" role="status">Prices for ${esc(names(down))} could not be read just now; showing ${esc(names(ready))}. Use Refresh prices to try again.</p>`:'';
-    let ev=[],arb=[],near=[],comparisons=[],pairs=[],model=[],all=0,quotes=0,lines=0,altHidden=0;
+    let ev=[],arb=[],near=[],comparisons=[],pairs=[],model=[],all=0,quotes=0,lines=0,legQ=0,legL=0,legKnown=mode==='arb',altHidden=0;
     /* the server's own age limits, applied again on every draw: a sheet left open never shows a pair or price it would no longer
        build (review 2026-11-05). The tab also reloads the sheet when it comes back into view (see visibilitychange below). */
     const m0=d.method||{},evMax=Number(m0.ev_stale_s)||1800,arbMax=Number(m0.arb_max_age_s)||300;
     const live=r=>(mtAge(r)??Infinity)<=evMax,liveArb=r=>mtLegsAge(r)<=arbMax;
     for(const s of ready){const x=d.sports[s]||{};
       quotes+=x.quotes_checked||0;lines+=x.markets_checked||0;
+      /* #/arb (2026-11-30): the prices and lines of the books that can be an arbitrage leg only (server arb_quotes_checked) */
+      if(typeof x.arb_quotes_checked==='number'){legQ+=x.arb_quotes_checked;legL+=x.arb_markets_checked||0;}else legKnown=false;
       for(const r of x.comparisons||[]){
         if(!live(r))continue;
         const prices=Object.entries(r.prices||{}).filter(([side])=>mtKeep(s,{...r,side},false));
@@ -2345,7 +2370,7 @@ export function mount(C) {
        books that have confirmed rules here (a price needs 2 OTHER independent books); (2) no both-sides pair can meet the 5-minute
        rule with prices as they arrive (with the real ages); (3) prices were checked and nothing qualifies. */
     const bookSports=ready.filter(s=>!['cs2','lol'].includes(s)&&(d.sports[s]?.quotes_checked||0)>0);
-    const famText=s=>{const fs=(d.sports[s]?.priced_by||[]).filter(x=>(x.books||[]).length);return fs.length?fs.map(x=>x.books.map(b=>b.label).join(' / ')).join(' and '):'none';};
+    const famText=s=>{const fs=(d.sports[s]?.priced_by||[]).filter(x=>(x.books||[]).length);return fs.length?fs.map(x=>x.books.map(b=>b.label+(owner&&b.arb_leg===false?' ('+MT_CMP_ONLY+')':'')).join(' / ')).join(' and '):'none';};
     const evImpossible=mode!=='arb'&&bookSports.length&&bookSports.every(s=>d.sports[s]?.sections_possible&&!d.sports[s].sections_possible.ev);
     const evWhy=evImpossible?`<p class="h-mt-state h-pc-none" role="status"><b class="h-empty-title">Sportsbook EV cannot be computed with these books</b>A fair chance for a price needs ${Number(d.sports[bookSports[0]].min_books)||2} other independent books with confirmed settlement rules besides the book being priced. ${bookSports.map(s=>`${esc(SPORTS[s]||s)}: ${esc(famText(s))}`).join('. ')}. Price comparisons below are listed for reference.</p>`:'';
     const minsUp=s=>Math.max(1,Math.round((s||0)/60));
@@ -2402,7 +2427,13 @@ export function mount(C) {
       +`<li>A price is only used if it was seen in the last ${mins(m.ev_stale_s||1800)} minutes. A both-sides pair needs both prices seen in the last ${mins(m.arb_max_age_s||300)} minutes.</li>`
       +`<li>Prediction markets and pick’em apps are never used for both-sides bets.</li></ul>`
       +(owner&&m.ev?`<details class="h-mt-formulas"><summary>Formulas (owner)</summary><p>${esc(m.ev)}.</p><p>Fair chance: ${esc(m.p_cal)}</p><p>Both sides: ${esc(m.arbitrage)}. Wide market above ${Math.round((1+(m.wide_overround||.08))*100)}%.</p></details>`:'')+`</details>`;
-    return head+`<p class="h-pc-coverage">Checked ${quotes.toLocaleString()} prices across ${lines.toLocaleString()} lines / ${mtBooks(d).length} books with listed prices${clock?' / '+esc(clock):''}</p>`+body+method+(owner?mtOwnerHTML(d,ageText):'');
+    /* on Arbitrage the counts are the leg books' own (owner 2026-11-30: excluded books never inflate the eligible count); an older
+       sheet without those counts keeps the all-books price count apart from the leg-book count */
+    const nb=mtBooks(d).length,legBooks=`${nb} ${nb===1?'book':'books'} that can be an arbitrage leg`;
+    const cov=mode!=='arb'?`Checked ${quotes.toLocaleString()} prices across ${lines.toLocaleString()} lines / ${nb} books with listed prices`
+      :legKnown?`Checked ${legQ.toLocaleString()} ${legQ===1?'price':'prices'} across ${legL.toLocaleString()} ${legL===1?'line':'lines'} / ${legBooks}`
+      :`Checked ${quotes.toLocaleString()} prices across ${lines.toLocaleString()} lines from all books. ${nb} ${nb===1?'book':'books'} can be an arbitrage leg`;
+    return head+`<p class="h-pc-coverage">${cov}${clock?' / '+esc(clock):''}</p>`+body+method+(owner?mtOwnerHTML(d,ageText):'');
   }
   /* owner only: what members never see (flagged pairs, pick'em rows, exclusion counts), so no original detail is lost */
   function mtOwnerHTML(d,ageText){
@@ -2567,7 +2598,7 @@ export function mount(C) {
   async function paintEv(){
     const box=$('hub-ev-body');if(!box||H.section!=='ev'||!EVB)return;
     try{(await import('/upgrade/ev.js')).paint(box,{api,esc,when,SPORTS,serverNow:C.serverNow,generateEV,mtOn:MT_ON,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');C.addLeg(r,side);refreshSlip();C.say('Added to your slip.');}});}
-    catch(e){box.innerHTML=`<p class="h-mt-state">EV could not be loaded. Use Refresh to try again.</p>`;}
+    catch(e){box.innerHTML=`<p class="h-mt-state">EV could not be loaded. Use Refresh to try again.</p>`;window.scoutBuild?.assetFailed?.();}
   }
   function section(name,navigate=true) {
     if(name==='games'){H.view='games';name='board';}

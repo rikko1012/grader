@@ -33,6 +33,7 @@ from urllib.parse import parse_qs, urlparse
 import board_parity
 import letter_containment as lc
 import slip_quality as sq
+import units_all
 import workspace_h2h
 import workspace_rules as rules
 import workspace_store as wstore
@@ -430,7 +431,9 @@ def record_of(x):
             "scout": {"side": side, "read_rev": read_rev(x), "p_side": p, "p_over": p if side == "over" else None, "p_under": p if side == "under" else None, "p_push": _push(x),
                       **({"p_raw": x["p_raw"]} if x.get("cal_v") and x.get("p_raw") is not None else {}),
                       "projection": x.get("proj"), "range80": None, "grade": grade if grade in ("A+", "A", "A-", "B+", "B", "B-") else None,
-                      "units": 0.0 if held else x.get("units"),
+                      "units": (units_all.FLOOR if "units_model" in x else 0.0) if held else x.get("units"),
+                      # ua-1: the model's own stake beside the shown one (selection and My Picks checks read it)
+                      **({"units_model": 0.0 if held else x["units_model"]} if "units_model" in x else {}),
                       "stake_reason": None if held else x.get("stake_reason") or x.get("cap_reason"), "hold": None, "model_version": x.get("graded_model"), "forecast_at": x.get("graded_at"),
                       "validation": {"kind": "live"}, **({"letter_held": True} if held else {})},
             "history": {"l5": None, "l10": l10, "l20": None, "avg": x.get("l10_avg"), "recent": None}, "market_chance": None,
@@ -478,7 +481,7 @@ def _build(srv):
                        "letter_hold": lc.hold_info("cs2")}, default=str, separators=(",", ":")).encode()
     if _SNAP["body"] == body:
         body = _SNAP["body"]                    # identical bytes: the same object, so nothing is compressed again
-    _SNAP.update(at=time.time(), body=body, index=index, props=props, feeds=feeds, gen=_SNAP["gen"] + 1)
+    _SNAP.update(at=time.time(), body=body, index=index, props=props, feeds=feeds, gen=_SNAP["gen"] + 1, ua=units_all.key())
     if _HITS_FILL["srv"] is not None:              # site audit N3: once /hits is read here, each new board is filled in the background
         _hits_kick(srv, _SNAP)
     return 200, body
@@ -487,7 +490,9 @@ def _build(srv):
 def snapshot(srv):
     """The shared snapshot, or None when no board has ever been read. A failed rebuild keeps the last good copy."""
     try:
-        srv.shared(("ws_board",), lambda: _build(srv), ttl=srv.BOARD_TTL)
+        srv.shared(("ws_board", units_all.key()), lambda: _build(srv), ttl=srv.BOARD_TTL)
+        if _SNAP["body"] is not None and _SNAP.get("ua") != units_all.key():     # ua-1: the one snapshot slot was last built under the other stake flag (a toggle inside the TTL): one shared rebuild
+            srv.shared(("ws_board", units_all.key(), "again", _SNAP["gen"]), lambda: _build(srv), ttl=srv.BOARD_TTL)
     except Exception:
         pass
     return _SNAP if _SNAP["body"] is not None else None
@@ -539,10 +544,11 @@ def _same_stake_and_grade(x, fc):
     if x.get("cal_v"):                          # ec-1: the board prints the calibrated grade / stake; the log keeps the model's own
         return abs((x.get("units_raw") or 0) - (fc.get("units") or 0)) <= 1e-9 and fc.get("grade") == x.get("grade_raw")
     capped = x.get("units_full") is not None
-    logged_units = x["units_full"] if capped else x.get("units")
+    mu = units_all.model_units(x)               # ua-1: the model's stake, never the floor members see
+    logged_units = x["units_full"] if capped else mu
     if abs((logged_units or 0) - (fc.get("units") or 0)) > 1e-9:
         return False
-    return fc.get("grade") == x.get("grade") or (capped and x.get("grade") == "LEAN" and not x.get("units"))
+    return fc.get("grade") == x.get("grade") or (capped and x.get("grade") == "LEAN" and not mu)
 
 
 def forecast_problem(srv, x, leg, fc, lock):
@@ -1835,8 +1841,9 @@ def get_results(h, srv, q, member, scratch, name):
         except mod.Down:                        # not written yet, or the sports API down: the page says so, never a zero
             return 503, b'{"error":"results_unavailable"}'
         return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
-    st_, body_ = srv.shared(("ws_results", sport), compute, ttl=300)
-    return h.send_shared(("ws_results", sport), st_, body_, keep=300) if st_ == 200 else h.send(st_, body_)
+    k_ = ("ws_results", sport) + ((units_all.key(),) if sport == "lol" else ())     # ua-1 changes the LoL record's words
+    st_, body_ = srv.shared(k_, compute, ttl=300)
+    return h.send_shared(k_, st_, body_, keep=300) if st_ == 200 else h.send(st_, body_)
 
 
 def get_state(h, srv, q, member, scratch, name):
@@ -2817,7 +2824,9 @@ def get_market_slips(h, srv, q, member, scratch, name):
         expected = json.loads(q.get('quote','null'))
         if not isinstance(expected, list) or not expected:
             raise ValueError('Refresh prices before generating slips.')
-        doc = wm.for_member(body, access(h,srv,q), owner=False)
+        # the member cut for every caller (the rows a slip may use); the owner's dialog keeps the owner's book names in a fair
+        # chance's "Other books (...)", as on the owner's page (2026-11-30)
+        doc = wm.for_member(body, access(h,srv,q), owner=False, name_books=bool(scratch) or bool(h._sports_owner()))
         out = draft(doc,q.get('mode'),q.get('leg'),q.get('books'),q.get('stake','100'), expected=expected)
     except DraftRefused as e:                    # 2026-11-30: why, and which price moved (was / now), for the dialog
         return h.send(409, e.doc())
@@ -2964,6 +2973,7 @@ def _payload(x, leg, res, e):
             "competition": rec["event"]["competition"], "stat_label": rec["market"]["stat_label"], "period_label": rec["market"]["period_label"],
             "platform_label": rec["offer"]["platform_label"], "scout_side": rec["scout"]["side"], "on_side": leg["side"] == rec["scout"]["side"],
             "displayed_p": leg.get("shown_p") if leg["side"] == rec["scout"]["side"] else None, "grade": rec["scout"]["grade"], "units": rec["scout"]["units"],
+            **({"units_model": rec["scout"]["units_model"]} if "units_model" in rec["scout"] else {}),     # ua-1: shown + model stake
             "stake_reason": rec["scout"]["stake_reason"], "projection": rec["scout"]["projection"], "forecast_p": fc.get("p_pick"), "forecast_at": fc.get("logged_at"),
             # lc-1: while the letter is held the member's receipt keeps no letter or stake (the pick log keeps both)
             "forecast_grade": "LEAN" if rec["scout"].get("letter_held") else fc.get("grade"),

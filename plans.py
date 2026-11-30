@@ -1,0 +1,230 @@
+"""Membership plans shown on the site: one ordered registry of the Whop checkouts the owner sells (owner Nov 30 2026: "Also add
+more subscription options to the site").
+
+Every id, price and period below was read from Whop's own checkout page for each plan on 2026-11-30 (product prod_lrOIT837iGaIE,
+"Prop Grader + 1Time Esports Plays · One Membership"). This module is DISPLAY ONLY: who gets in is whop_auth's rule
+(PAID_PLANS / PAID_PRODUCTS), which this file never changes. It imports nothing from the repo, so server.py, landing_v3.py and
+reviews.py can all read it; the sports pages read the same list through the esports server's /auth/me ("plans").
+
+Switches, read per call (no deploy needed):
+  PLANS_HIDE=weekly,lifetime   comma list of plan keys left out of every plan list (landing plan cards, /auth/me 'plans').
+                               The landing's "Try free" buttons are not plan cards: they keep LANDING_TRIAL_URL.
+  LANDING_TRIAL_URL / LANDING_WEEKLY_URL   a https://whop.com/ link replaces that plan's checkout (anything else is ignored).
+
+No visitor request ever calls Whop for a price: the numbers here are the verified defaults. /admin/plans.json?check=1 (admin
+token) compares them with Whop's plan API so the owner sees when a price on Whop changed.
+"""
+import html
+import os
+from collections import namedtuple
+
+VERIFIED_ON = "2026-11-30"
+CHECKOUT = "https://whop.com/checkout/"
+PRODUCT = "prod_lrOIT837iGaIE"
+
+# period: the billing period in words ('week', 'month', '3 months', '6 months', 'year'), None for a one-time payment.
+# months: that period in months (for the per-month figure); days: Whop's billing_period for the period (the admin check).
+Plan = namedtuple("Plan", "key plan_id label price_cents period months days renews trial_days verified_on")
+
+PLANS = (
+    Plan("trial", "plan_llXQ8ebwMzfRd", "Free trial", 2499, "month", 1, 30, True, 1, VERIFIED_ON),
+    Plan("weekly", "plan_4zOzRl7roBDFf", "Weekly", 999, "week", None, 7, True, 0, VERIFIED_ON),
+    Plan("monthly", "plan_8d2GVuU7671mD", "Monthly", 2499, "month", 1, 30, True, 0, VERIFIED_ON),
+    Plan("3months", "plan_fuM25oisxzQEH", "3 months", 6999, "3 months", 3, 90, True, 0, VERIFIED_ON),
+    Plan("6months", "plan_0n9qau7Yt9G5r", "6 months", 13999, "6 months", 6, 180, True, 0, VERIFIED_ON),
+    Plan("yearly", "plan_G9ohvBxAxCheT", "Yearly", 24999, "year", 12, 365, True, 0, VERIFIED_ON),
+    Plan("lifetime", "plan_ZSpLGB3mTmagK", "Lifetime", 50000, None, None, None, False, 0, VERIFIED_ON),
+)
+KEYS = tuple(p.key for p in PLANS)
+_BY_KEY = {p.key: p for p in PLANS}
+PERIOD_DAYS = {"week": (7, 7), "month": (28, 31), "3 months": (89, 92), "6 months": (180, 184), "year": (365, 366)}
+URL_ENV = {"trial": "LANDING_TRIAL_URL", "weekly": "LANDING_WEEKLY_URL"}
+
+
+def get(key):
+    return _BY_KEY[key]
+
+
+def money(cents):
+    """2499 -> '$24.99' (always two decimals: '$500.00')."""
+    return f"${cents // 100:,}.{cents % 100:02d}"
+
+
+def default_checkout(p):
+    return CHECKOUT + p.plan_id
+
+
+def checkout(key):
+    """The plan's checkout link: the registry's https://whop.com/checkout/<plan_id>, or for trial / weekly the whop.com link in
+    LANDING_TRIAL_URL / LANDING_WEEKLY_URL when one is set."""
+    p = _BY_KEY[key]
+    env = URL_ENV.get(key)
+    if env:
+        v = (os.environ.get(env) or "").strip()
+        if v.startswith("https://whop.com/"):
+            return v
+    return default_checkout(p)
+
+
+def hidden():
+    """The keys PLANS_HIDE leaves out (unknown words ignored)."""
+    raw = (os.environ.get("PLANS_HIDE") or "").lower()
+    return frozenset(k.strip() for k in raw.split(",") if k.strip() in _BY_KEY)
+
+
+def visible():
+    """The plans shown, in registry order."""
+    h = hidden()
+    return tuple(p for p in PLANS if p.key not in h)
+
+
+def per_word(p):
+    """'/week', '/month', '/3 months', '/year'; lifetime: 'one payment'."""
+    return "/" + p.period if p.period else "one payment"
+
+
+def price_text(p):
+    """The price in words: '$9.99 a week', '$69.99 every 3 months', '$249.99 a year', '$500.00 one-time payment';
+    the trial: '1 day free, then $24.99 a month'."""
+    if not p.renews:
+        return f"{money(p.price_cents)} one-time payment"
+    every = f"every {p.period}" if p.period[0].isdigit() else f"a {p.period}"
+    base = f"{money(p.price_cents)} {every}"
+    if p.trial_days:
+        return f"{p.trial_days} day{'s' if p.trial_days != 1 else ''} free, then {base}"
+    return base
+
+
+def per_month_cents(p):
+    """The same price spread over its months (rounded to the cent) for plans longer than a month; None otherwise."""
+    if not p.renews or not p.months or p.months <= 1:
+        return None
+    return (p.price_cents * 2 + p.months) // (2 * p.months)        # round half up, integer cents
+
+
+def per_month_text(p):
+    """Always '' (2026-11-30 owner: plan changes stay within the exact Whop prices already authorised). A spread-out
+    per-month figure is not a price Whop shows on its checkout pages, so no page prints one; per_month_cents stays for
+    the admin check only."""
+    return ""
+
+
+def terms(p):
+    """One short line under a plan's price."""
+    if p.trial_days:
+        return f"Then {money(p.price_cents)} a {p.period} until you cancel."
+    if not p.renews:
+        return "Pay once. No renewal."
+    word = {"week": "weekly", "month": "monthly", "year": "yearly"}.get(p.period, f"every {p.period}")
+    return f"Renews {word} until you cancel."
+
+
+def cache_key():
+    """Everything a plan list depends on: joins the cache key of every cached body that prints one."""
+    return (tuple(sorted(hidden())), checkout("trial"), checkout("weekly"))
+
+
+_PUBLIC = {"key": None, "list": None}
+
+
+def public_list():
+    """The plan list for /auth/me and members-only 401 answers (the member gates draw it): plain strings only, no Whop call.
+    One list object per cache_key()."""
+    k = cache_key()
+    if _PUBLIC["key"] != k:
+        out = []
+        for p in visible():
+            trial = bool(p.trial_days)
+            out.append({"key": p.key, "name": p.label,
+                        "price": f"{p.trial_days} day{'s' if p.trial_days != 1 else ''} free" if trial else money(p.price_cents),
+                        "per": "" if trial else per_word(p), "note": terms(p) if trial else per_month_text(p),
+                        "text": price_text(p), "checkout": checkout(p.key), "featured": trial})
+        _PUBLIC.update(key=k, list=out)
+    return _PUBLIC["list"]
+
+
+def _esc(v):
+    return html.escape(str(v), quote=True)
+
+
+def card_html(p, url=None):
+    """One plan as a plain link card (works with scripts off): name, price, period, a per-month line where useful, terms."""
+    url = url or checkout(p.key)
+    pm = per_month_text(p)
+    if p.trial_days:                                   # the featured free trial: the free days are the headline, the price follows
+        head = f'<span class="pk-p"><b>{p.trial_days}&nbsp;day{"s" if p.trial_days != 1 else ""} free</b></span>'
+    else:
+        head = f'<span class="pk-p"><b>{_esc(money(p.price_cents))}</b><span>{_esc(per_word(p))}</span></span>'
+    return (f'<li><a class="pk-c{" ft" if p.trial_days else ""}" href="{_esc(url)}"><span class="pk-n">{_esc(p.label)}</span>' + head
+            + (f'<span class="pk-m">{_esc(pm)}</span>' if pm else "")
+            + f'<span class="pk-t">{_esc(terms(p))}</span></a></li>')
+
+
+def grid_html(trial_url=None, weekly_url=None, include_trial=False):
+    """The plan cards (registry order, PLANS_HIDE applied) as one <ul class="pk">. The landing's featured free-trial card is its
+    own template markup, so include_trial is off there; trial_url / weekly_url are the links the page's own buttons use (the
+    landing passes the resolved ones, so a card and a button never point at different checkouts)."""
+    urls = {"trial": trial_url, "weekly": weekly_url}
+    items = []
+    for p in visible():
+        if p.trial_days and not include_trial:
+            continue
+        items.append(card_html(p, urls.get(p.key)))
+    if not items:
+        return ""
+    return f'<ul class="pk" aria-label="{"Plans" if include_trial else "More plans"}">' + "".join(items) + "</ul>"
+
+
+def admin_view():
+    """The registry as the admin route shows it."""
+    h = hidden()
+    return [{"key": p.key, "plan_id": p.plan_id, "label": p.label, "price": money(p.price_cents), "price_cents": p.price_cents,
+             "period": p.period, "renews": p.renews, "trial_days": p.trial_days, "text": price_text(p),
+             "per_month": per_month_text(p), "checkout": checkout(p.key), "default_checkout": default_checkout(p),
+             "hidden": p.key in h, "verified_on": p.verified_on} for p in PLANS]
+
+
+def compare(p, doc):
+    """Whop's plan answer (GET /api/v1/plans/<id>) against the registry entry. -> (status, details): 'match', 'mismatch'
+    (a field Whop returned differs) or 'unreadable' (a field this check needs is missing: never reported as a mismatch)."""
+    if not isinstance(doc, dict):
+        return "unreadable", {"why": "not an object"}
+
+    def cents(v):
+        try:
+            return int(round(float(v) * 100))
+        except (TypeError, ValueError):
+            return None
+    got, want = {}, {}
+    if p.renews:
+        got["price_cents"] = cents(doc.get("renewal_price"))
+        got["billing_period_days"] = doc.get("billing_period")
+        want["price_cents"], want["billing_period_days"] = p.price_cents, p.days
+        if p.trial_days:
+            got["trial_days"] = doc.get("trial_period_days")
+            want["trial_days"] = p.trial_days
+        got["initial_price_cents"] = cents(doc.get("initial_price"))   # a first-payment / setup fee: trial 0, others 0 or the renewal price
+        want["initial_price_cents"] = 0 if p.trial_days else p.price_cents
+    else:
+        got["price_cents"] = cents(doc.get("initial_price"))
+        want["price_cents"] = p.price_cents
+    pt = doc.get("plan_type")
+    if pt is not None:
+        got["plan_type"], want["plan_type"] = pt, ("renewal" if p.renews else "one_time")
+    cur = doc.get("currency")
+    if cur is not None:
+        got["currency"], want["currency"] = str(cur).lower(), "usd"
+    if doc.get("id") not in (None, p.plan_id):
+        return "mismatch", {"id": doc.get("id"), "want_id": p.plan_id}
+    missing = [k for k, v in got.items() if v is None]
+    if missing:
+        return "unreadable", {"missing": missing}
+    def same(k):
+        if k == "billing_period_days":                  # Whop counts a month as 28-31 days: a period within its range matches
+            lo, hi = PERIOD_DAYS.get(p.period, (p.days, p.days))
+            return isinstance(got[k], (int, float)) and lo <= got[k] <= hi
+        if k == "initial_price_cents" and not p.trial_days:
+            return got[k] in (0, p.price_cents)
+        return got[k] == want[k]
+    diff = {k: {"whop": got[k], "site": want[k]} for k in got if not same(k)}
+    return ("mismatch", diff) if diff else ("match", {})

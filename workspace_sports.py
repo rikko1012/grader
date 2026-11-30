@@ -10,10 +10,12 @@ staking recommendation. This adapter never upgrades the model's validation statu
 
 For 700 members: one snapshot per league every BOARD_TTL s, single flight, revalidated by ETag so an unchanged board costs one
 small request per part and no parse. A live pick check is shared per exact leg for CHECK_TTL s behind CHECK_SLOTS. The index keeps
-each record as bytes: at most MAX_RECORDS records per league are held."""
+each record as bytes: at most MAX_RECORDS records per league are held, every PrizePicks / Underdog line among them (_select: over
+the limit only the least useful sportsbook / exchange rows are left out, counted on the board, never in feed order)."""
 import board_parity
 import card_grade_inputs
 import line_usual
+import units_all
 import gzip
 import hashlib
 import workspace_h2h
@@ -63,6 +65,9 @@ def one_sided_label(q):
 def full_game_key(k):
     return ((k or "").rsplit("|", 1)[-1] or "full_game") == "full_game"
 HOLD_LABEL = "Research estimate"
+# ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): a lettered line, and a side with no letter yet, carries the grade's stake. Display
+# only: the sports forecast's own stake (in its content hash) stays 0 and Auto-build keeps gating on the letter.
+UA_REASON = "Stake from the grade: " + units_all.SPORTS_TABLE_TEXT + "."
 HOLD_DETAIL = "{LG} grades are switched off."     # only under the owner's kill switch SPORTS_CONTAIN_<LG>=1 (ct-1b)
 SERVICE_USER = "workspace-reader"       # the hook's member for reads no one member owns: shared boards, settled results
 BOARD_TTL, CHECK_TTL, PLAYER_TTL, RESULTS_TTL = 20, 5, 120, 300
@@ -71,7 +76,11 @@ HISTORY_TTL = 600                       # bandwidth 2026-11-13: a player's game 
 INTERNAL_RETRY_S = 300                  # the private-network address refused a connection: the public URL for this long
 CALL_TIMEOUT, CHECK_TIMEOUT = 5.0, 3.0
 RESP_MAX = 16 * 1024 * 1024
-MAX_RECORDS = 6000
+MAX_RECORDS = 7000                      # boardfix-1130: was 6000 (a 6,524-quote slate lost 129 pick'em lines); measured on that slate's
+                                        # parts: snapshot held 41.7 MB vs 43.4 MB before (book rows now shared per market line), build
+                                        # peak 96.7 vs 95.6 MB, body 10.8 MB / 533 KB gzip vs 10.1 MB / 503 KB
+PICKEM_MAX = MAX_RECORDS                 # PrizePicks / Underdog rows: all of them up to this (a slate lists ~1,100), so a board never holds
+                                        # more than MAX_RECORDS rows; past it (never seen) the latest starts leave, counted
 STALE_S = 30 * 60                       # the board's own build older than this: lines are shown with their time, nothing is tracked
 CHECK_SLOTS, PLAYER_SLOTS = 6, 3
 SETTLE_LEGS = 8                         # sports/slips/validate MAX_LEGS: one settle read per this many legs
@@ -516,6 +525,24 @@ def no_forecast(nf, stat_label):
     return "Grader has no forecast for this line.", "No forecast"
 
 
+def _read_of(doc, m, q):
+    """The Grader read of one quote, exactly as record_of shows it: (one-sided label, forecast, market, side, hold, letter).
+    Shared with _select (boardfix-1130 review), so the cap ranks rows by the side / letter members would see."""
+    fc = doc.get("fc") or {}
+    one = one_sided_label(q)
+    sc = None if one else scout_at(q, fc)       # owner 2026-11-06: a one-sided line is shown, never graded
+    mkc = market_at(m.get("mk"), q)
+    lean, held = (None, None) if one else lean_and_hold(m, q, sc, mkc)
+    # Letters are published by Sports, never reconstructed from probabilities here.
+    # ct-1b (owner 2026-11-08): NBA and NFL letters are released; only the owner's kill switch SPORTS_CONTAIN_<LG>=1
+    # holds them (sports/containment.py; the quote then carries x.b "gate"). Stakes stay 0. Sanity/market holds still win.
+    signal = q.get("x") or {}
+    grade = signal.get("gr") if held is None and lean and signal.get("v") == "cf-2" else None
+    if grade not in ("A", "B", "C", "Lean"):
+        grade = None
+    return one, sc, mkc, lean, held, grade
+
+
 def record_of(lg, doc, m, q, view):
     """One display record from one quote of one market row: the row's values only, nothing recomputed."""
     ev = (doc.get("events") or {}).get(m.get("e")) or {}
@@ -530,19 +557,9 @@ def record_of(lg, doc, m, q, view):
     tabbr = _team(ev.get("home")) if tid and tid == (ev.get("home") or {}).get("team_id") else _team(ev.get("away")) if tid and tid == (ev.get("away") or {}).get("team_id") else ""
     scope = (m.get("k") or "").rsplit("|", 1)[-1] or "full_game"
     p = q.get("p")
-    fc = doc.get("fc") or {}
-    one = one_sided_label(q)
-    sc = None if one else scout_at(q, fc)       # owner 2026-11-06: a one-sided line is shown, never graded
-    mkc = market_at(m.get("mk"), q)
-    lean, held = (None, None) if one else lean_and_hold(m, q, sc, mkc)
+    one, sc, mkc, lean, held, grade = _read_of(doc, m, q)
     held = None if held is None else held or HOLD_DETAIL.format(LG=lg.upper())
-    # Letters are published by Sports, never reconstructed from probabilities here.
-    # ct-1b (owner 2026-11-08): NBA and NFL letters are released; only the owner's kill switch SPORTS_CONTAIN_<LG>=1
-    # holds them (sports/containment.py; the quote then carries x.b "gate"). Stakes stay 0. Sanity/market holds still win.
     signal = q.get("x") or {}
-    grade = signal.get("gr") if held is None and lean and signal.get("v") == "cf-2" else None
-    if grade not in ("A", "B", "C", "Lean"):
-        grade = None
     short = None
     if one:
         reason = f"{one}: Grader grades lines that offer both sides."
@@ -581,6 +598,19 @@ def record_of(lg, doc, m, q, view):
                        **(_board_columns(v, line, opp) if workspace_h2h.board_enabled() else {})},
            "market_chance": {"p_over": mkc["po"], "p_under": mkc["pu"], "sources": mkc.get("n")} if mkc else None,
            "state": {"kind": "ok", "reason": None}}
+    if units_all.enabled() and lean and (grade or short == "No grade yet") and not one:
+        s_ = rec["scout"]
+        if rec["offer"][lean]["offered"]:
+            # ua-1: the letter's stake (A 1U, B 0.5U, C 0.5U, Lean 0.5U); a side with no published letter yet reads as a Lean
+            s_.update(units=units_all.shown(0, grade or "Lean", units_all.SPORTS), units_model=0)
+            if grade:
+                s_["stake_reason"] = UA_REASON
+                s_["validation"] = dict(s_["validation"], detail="Grader grade. " + UA_REASON)
+        elif grade:
+            # Grader's side is not offered on this platform right now: no pick to stake (as CS2 / LoL) - no stake drawn, and
+            # never 'Stakes remain 0' words beside it
+            s_.update(units=None, stake_reason=None)
+            s_["validation"] = dict(s_["validation"], detail="Grader grade.")
     if signal.get("bp") and grade in ("A", "B", "C"):
         # bp-1 (NBA_BEST_PROP, display only): Sports marked this quote the player's featured best prop. The key is absent
         # otherwise, so with the flag off the record is main's exactly.
@@ -689,7 +719,7 @@ def _pack(s, name, doc, at):
 # Only moves Grader itself observed (a restart starts again from the lines then on the board); display only, never a grade
 # input. Bounded: markets whose start is more than MOVES_KEEP_S past leave, and at most MOVES_MAX per league are held.
 MOVES_KEEP_S = 6 * 3600
-MOVES_MAX = 4 * 6000
+MOVES_MAX = 4 * MAX_RECORDS
 _MOVES = {}
 
 
@@ -722,9 +752,117 @@ def _prune_moves(lg, now):
             moves.pop(k, None)
 
 
+def _candidates(head, more):
+    """Every board row of the two parts in feed order: (doc for its events, market, quote) for each full-game quote with a line
+    and a start. -> (candidates, the per-platform-market count of standard lines). The count covers every candidate, kept or
+    not, so a market that lists two standard lines never reads as one moved line when the cap keeps only one of them."""
+    cands, seen = [], {}
+    for doc in (head, more or {}):
+        d = doc if doc.get("events") else head
+        events = d.get("events") or {}
+        for m in doc.get("markets") or []:
+            if not full_game_key(m.get("k")):
+                continue                                # S1/S2: quarter / half lines are not full-game board rows
+            ev = events.get(m.get("e")) or {}
+            if not ev.get("start_utc"):
+                continue
+            for q in m.get("q") or []:
+                if q.get("l") is None:
+                    continue
+                cands.append((d, m, q))
+                if line_type_of(q) == "standard":
+                    k = (q.get("p"), m.get("e"), _norm(m.get("pid")), m.get("st"), "full_game")
+                    seen[k] = seen.get(k, 0) + 1
+    return cands, seen
+
+
+def _num_or(v, default=0.0):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _sided_rank(doc, m, q):
+    """boardfix-1130 review: over the cap, a sportsbook / exchange row the Grader reads leaves after the ones it does not.
+    0 a letter A / B / C, 1 Lean, 2 a side without a letter, 3 no side - from _read_of, the same read record_of shows."""
+    _, _, _, lean, _, grade = _read_of(doc, m, q)
+    if grade in ("A", "B", "C"):
+        return 0
+    if grade == "Lean":
+        return 1
+    return 2 if lean else 3
+
+
+def _select(cands):
+    """boardfix-1130 (verification 2026-11-30 19:24Z: 6,524 current NBA quotes, the first 6,000 in feed order kept, 66 PrizePicks
+    and 63 Underdog lines never reached members). -> (indexes of the candidates to build, what was left out) - (None, None)
+    when every candidate fits under MAX_RECORDS, so a board under the cap is built exactly as before.
+
+    Over the cap the choice never depends on feed order:
+      - every PrizePicks / Underdog line is kept (bounded only by PICKEM_MAX = MAX_RECORDS, ~6x any slate: then the latest
+        starts leave, counted);
+      - the sportsbook / exchange rows fill what is left of MAX_RECORDS, most useful first: a game not yet started; a row
+        the Grader reads (letter A / B / C, then Lean, then a side without a letter - review 2026-11-30: lettered Bovada rows
+        were left out while unsided rows stayed); the book's line at a PrizePicks / Underdog line of the same player and
+        stat; then each book's nearest line to that line (or, for a prop no pick'em app lists, to the books' main lines),
+        one per book and prop before any second one; then further rungs by distance; ties by start, event, player, stat,
+        platform, line, quote id.
+    What is left out is counted per platform (the snapshot and the board body carry it), never silent."""
+    if len(cands) <= MAX_RECORDS:
+        return None, None
+    pick_lines, main_lines = {}, {}
+    for d, m, q in cands:
+        k = (m.get("e"), m.get("pid"), m.get("st"))
+        if q.get("p") in PICKEM:
+            pick_lines.setdefault(k, set()).add(_num_or(q["l"]))
+        elif q.get("v") in ORDINARY_V and q.get("v") != "ladder_rung":
+            main_lines.setdefault(k, set()).add(_num_or(q["l"]))
+
+    def when(d, m):
+        ev = (d.get("events") or {}).get(m.get("e")) or {}
+        return (1 if ev.get("started") or ev.get("locked") else 0), str(ev.get("start_utc") or "")
+
+    def ident(m, q):
+        return (str(m.get("e")), str(m.get("pid")), str(m.get("st")), str(q.get("p")), _num_or(q["l"]), str(q.get("r")))
+
+    picks, extras = [], []
+    for i, (d, m, q) in enumerate(cands):
+        go, start = when(d, m)
+        if q.get("p") in PICKEM:
+            picks.append(((go, start) + ident(m, q), i))
+            continue
+        k = (m.get("e"), m.get("pid"), m.get("st"))
+        ref = pick_lines.get(k) or main_lines.get(k)
+        line = _num_or(q["l"])
+        dist = min(abs(line - r) for r in ref) if ref else 0.0
+        extras.append([go, _sided_rank(d, m, q), 0 if (dist == 0 and k in pick_lines) else 1, 0, dist, start, ident(m, q),
+                       (q.get("p"), k), i])
+    by_prop = {}
+    for row in extras:
+        by_prop.setdefault(row[7], []).append(row)
+    for rows in by_prop.values():                   # n-th nearest line of this book for this prop: one per book and prop first
+        rows.sort(key=lambda r: (r[4], r[6]))
+        for n, row in enumerate(rows):
+            row[3] = n
+    picks.sort()
+    extras.sort(key=lambda r: (r[0], r[1], r[2], r[3], r[4], r[5], r[6]))
+    picks_kept = picks[:PICKEM_MAX]
+    extras_kept = extras[:max(0, MAX_RECORDS - len(picks_kept))]
+    keep = {i for _, i in picks_kept} | {r[8] for r in extras_kept}
+    by_platform = {}
+    for i, (d, m, q) in enumerate(cands):
+        if i not in keep:
+            by_platform[q.get("p")] = by_platform.get(q.get("p"), 0) + 1
+    if not by_platform:
+        return None, None
+    return keep, {"records": sum(by_platform.values()), "limit": MAX_RECORDS, "by_platform": dict(sorted(by_platform.items()))}
+
+
 def _build(srv, lg):
     s = _SNAP[lg]
     aging = any(f["state"] == "ok" for f in s["feeds"].values()) and all(f["state"] != "ok" for f in _feeds(s["as_of"], list(s["feeds"])).values())
+    aging = aging or (s["body"] is not None and s.get("ua") != units_all.key())     # ua-1 toggled: every part read again
     head, tag = call(srv, "/api/sports/board", {"league": lg, "part": "primary"}, etag=None if aging else s["etags"].get("primary"))    # an unchanged file that aged out is rebuilt to say so
     if head is _NOT_MODIFIED and s["body"] is not None:
         v_doc, v_tag = _part(srv, lg, "view", s["etags"].get("view"))
@@ -745,32 +883,29 @@ def _build(srv, lg):
     if m_at != t_read:
         m_tag = None
     view = (v_doc or {}).get("rows") or {}
-    records, index, props, platforms, counts, seen, built = [], {}, {}, {}, {}, {}, []
+    records, index, props, platforms, counts, built = [], {}, {}, {}, {}, []
     now = datetime.now(timezone.utc)
     now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    for doc in (head, more or {}):
-        for m in doc.get("markets") or []:
-            if not full_game_key(m.get("k")):
-                continue                                # S1/S2: quarter / half lines are not full-game board rows
-            for q in m.get("q") or []:
-                if len(records) >= MAX_RECORDS or q.get("l") is None:
-                    continue
-                d = doc if doc.get("events") else head
-                rec, x = record_of(lg, d, m, q, view)
-                if not rec["event"]["start_utc"]:
-                    continue
-                board_parity.attach(rec)                # 4.16 parity numbers, only while a SCOUT_PARITY_* row flag is on
-                records.append(rec)
-                built.append((rec, x))
-                counts[q["p"]] = counts.get(q["p"], 0) + 1
-                mk = _move_key(rec, x)
-                if mk is not None:
-                    seen[mk] = seen.get(mk, 0) + 1
-                x["books"] = _book_rows(m.get("mk"), q.get("l"))
-                index[(q["p"], x["rid"])] = x
-                props.setdefault((x["e"], x["pkey"], x["st"], x["scope"]), []).append((q["p"], x["rid"]))
-                platforms.setdefault(q["p"], {"label": book_label(q["p"]), "short": book_short(q["p"]), "slip": q["p"] in PICKEM, "kind": _kind(q["p"]),
-                                              **({"types": [["standard", "Standard"], ["flex", "Flex"]] if q["p"] == "underdog" else [["power", "Power"], ["flex", "Flex"]]} if q["p"] in PICKEM else {})})
+    cands, seen = _candidates(head, more)
+    keep, omitted = _select(cands)
+    shared_books = {}                               # one (same, other) per market and line: every platform's quote at that line reads it
+    for i, (d, m, q) in enumerate(cands):
+        if keep is not None and i not in keep:
+            continue
+        rec, x = record_of(lg, d, m, q, view)
+        board_parity.attach(rec)                    # 4.16 parity numbers, only while a SCOUT_PARITY_* row flag is on
+        records.append(rec)
+        built.append((rec, x))
+        counts[q["p"]] = counts.get(q["p"], 0) + 1
+        bk = (id(m), q.get("l"))
+        if bk not in shared_books:
+            shared_books[bk] = _book_rows(m.get("mk"), q.get("l"))
+        x["books"] = shared_books[bk]
+        index[(q["p"], x["rid"])] = x
+        props.setdefault((x["e"], x["pkey"], x["st"], x["scope"]), []).append((q["p"], x["rid"]))
+        platforms.setdefault(q["p"], {"label": book_label(q["p"]), "short": book_short(q["p"]), "slip": q["p"] in PICKEM, "kind": _kind(q["p"]),
+                                      **({"types": [["standard", "Standard"], ["flex", "Flex"]] if q["p"] == "underdog" else [["power", "Power"], ["flex", "Flex"]]} if q["p"] in PICKEM else {})})
+    del shared_books
     for rec, x in built:                            # site audit N7: after the whole board is read, so a doubled line is known
         _note_move(lg, rec, x, now_iso, seen)
         x["rec"] = json.dumps(rec, default=str, separators=(",", ":")).encode()
@@ -780,11 +915,16 @@ def _build(srv, lg):
         return 200, s["body"]
     as_of = head.get("as_of") or head.get("built_at")
     feeds = _feeds(as_of, [p for p in PICKEM if p in platforms])
-    body = json.dumps({"sport": lg, "version": head.get("version"), "board_at": as_of, "feeds": feeds, "platforms": platforms, "records": records}, default=str, separators=(",", ":")).encode()
+    out = {"sport": lg, "version": head.get("version"), "board_at": as_of, "feeds": feeds, "platforms": platforms, "records": records}
+    if omitted:
+        out["omitted"] = omitted                    # never silent: what the cap left out (extra-book rows only), absent when nothing was
+    body = json.dumps(out, default=str, separators=(",", ":")).encode()
+    del out
     if s["body"] == body:
         body = s["body"]
     _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
-                     etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts,
+                     ua=units_all.key(),
+                     etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts, omitted=omitted,
                      parts={k: _pack(s, k, d, at) for k, d, at in (("view", v_doc, v_at), ("more", more, m_at)) if d is not None})
     return 200, body
 
@@ -792,7 +932,9 @@ def _build(srv, lg):
 def snapshot(srv, lg):
     """The shared snapshot of one league, or None when no board has ever been read. A failed read keeps the last good copy."""
     try:
-        srv.shared(("ws_sports", lg), lambda: _build(srv, lg), ttl=BOARD_TTL)
+        srv.shared(("ws_sports", lg, units_all.key()), lambda: _build(srv, lg), ttl=BOARD_TTL)
+        if _SNAP[lg]["body"] is not None and _SNAP[lg].get("ua") != units_all.key():     # ua-1: the one snapshot slot was last built under the other stake flag (a toggle inside the TTL): one shared rebuild
+            srv.shared(("ws_sports", lg, units_all.key(), "again", _SNAP[lg]["gen"]), lambda: _build(srv, lg), ttl=BOARD_TTL)
     except Exception:
         pass
     return _SNAP[lg] if _SNAP[lg]["body"] is not None else None
@@ -888,8 +1030,16 @@ def payload(x, leg, res, e):
     return {"player": rec["player"]["name"], "team": rec["player"]["team"], "opponent": rec["player"]["opponent"], "matchup": rec["event"]["label"], "competition": rec["event"]["competition"],
             "stat_label": rec["market"]["stat_label"], "period_label": rec["market"]["period_label"], "platform_label": rec["offer"]["platform_label"], "scout_side": x["lean"], "on_side": leg["side"] == x["lean"],
             "displayed_p": p_shown, "grade": grade, "units": 0 if grade else None, "stake_reason": "Stakes remain 0." if grade else None,
+            **_ua_receipt(rec["scout"], leg["side"] == x["lean"]),
             "research": True, "hold": (rec["scout"].get("hold") or {}).get("label"), "projection": x["mu"], "forecast_p": p_shown,
             "forecast_at": x["at"], "forecast_grade": grade, "forecast_units": 0 if grade else None, "l10": rec["history"]["l10"], "feed_at": rec["offer"]["seen_at"], "rules_version": e.get("rules_version"), "entry_type": e.get("entry_type")}
+
+
+def _ua_receipt(sc, on):
+    """ua-1: a new receipt keeps the stake the member saw on Grader's side (the forecast's own stake stays 0)."""
+    if not on or "units_model" not in (sc or {}):
+        return {}
+    return {"units": sc.get("units"), "units_model": sc["units_model"], "stake_reason": sc.get("stake_reason")}
 
 
 def receipt_fields(x, leg, lg, res, e):
