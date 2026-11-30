@@ -812,13 +812,15 @@ def _side_pass(con, ul, prior, now_s, stats):
     """lc-6: set "category" on the closing usual() will use for each prior series of every key (its own revision's category at
     the close). -> the keys with a closing not resolved this cycle (bounded lookups: they get no block until resolved)."""
     picks = []
-    for rows in prior.values():
-        picks.extend(r for r in _latest_per_event(rows).values() if r.get("_cid") is not None)
+    for rows in prior.values():   # only series that have started: their close is final (an open series is never a prior one)
+        picks.extend(r for r in _latest_per_event(rows).values() if r.get("_cid") is not None and r["start"] < now_s)
     cats = closing_categories(con, ul, [(r["_cid"], r["_platform"], r["market"], r["_ev"], r["line"], r["start"]) for r in picks],
-                              now_s)
+                              now_s, budget_s=SIDES_BUDGET_S, max_lookups=SIDES_LOOKUPS)
     pending = set()
     for pk, rows in prior.items():
         for r in _latest_per_event(rows).values():
+            if r["start"] >= now_s:
+                continue                                  # not a prior series yet (usual() leaves it out)
             got = cats.get((int(r["_cid"]), r["start"])) if r.get("_cid") is not None else lu.UNVERIFIED_SIDES
             if got is None:
                 pending.add(pk)
@@ -1119,7 +1121,8 @@ def closing_compare(con, ul, now, days=REPORT_DAYS, limit=REPORT_LIMIT, verify_m
     units = _latest_units(con, sids)
     gcat = _graded_categories(con, keep_rows)
     ccat = closing_categories(con, sides_con, [(c["cid"], c["market"][0], c["market"][1], c["revision"], c["line"], r["start"])
-                                               for r, c in zip(keep_rows, chosen) if c is not None], now) if any(chosen) else {}
+                                               for r, c in zip(keep_rows, chosen) if c is not None and r["start"] and r["start"] <= now],
+                              now) if any(chosen) else {}
     for r, src, c in zip(results, keep_rows, chosen):
         r["event_status"] = est.get(r["event"])
         r["compared_at"] = now
