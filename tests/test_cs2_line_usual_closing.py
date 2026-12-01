@@ -319,11 +319,16 @@ def test_background_thread_builds_the_comparison_after_a_pass(data, monkeypatch)
     got = {"seen": None, "close": 0}
     monkeypatch.setattr(clu, "refresh", lambda rows, **k: got.__setitem__("seen", k.get("seen")))
     monkeypatch.setattr(clu, "close_refresh", lambda *a: got.__setitem__("close", got["close"] + 1) or clu._CLOSE.update(at=time.time()))
-    assert clu.start(lambda: {"underdog": []}, seen_fn=lambda: {"underdog": 123.0})
-    deadline = time.time() + 3
-    while got["close"] == 0 and time.time() < deadline:
-        time.sleep(0.01)
-    assert got == {"seen": {"underdog": 123.0}, "close": 1}
+    live = [True]          # the daemon thread outlives this test: once it ends, rows_fn says "no fresh copy" so the thread never runs
+    # the real refresh (restored by monkeypatch) REFRESH_S later and wipes a later test's index (offline-tests, run 46611777544)
+    assert clu.start(lambda: {"underdog": []} if live[0] else None, seen_fn=lambda: {"underdog": 123.0})
+    try:
+        deadline = time.time() + 3
+        while got["close"] == 0 and time.time() < deadline:
+            time.sleep(0.01)
+        assert got == {"seen": {"underdog": 123.0}, "close": 1}
+    finally:
+        live[0] = False
 
 
 def test_an_id_that_only_became_unreadable_appends_no_row(data):
