@@ -565,9 +565,18 @@ export function mount(C) {
     sports=sports.filter(s=>!['soccer','tennis'].includes(s));
     sports.forEach(s=>{H.mxAt[s]=Date.now();});
     const res=await Promise.allSettled(sports.map(s=>api('market-edge?sport='+encodeURIComponent(s)).then(d=>[s,d])));
-    let got=false;
-    for(const x of res)if(x.status==='fulfilled'&&x.value[1]&&typeof x.value[1]==='object'){H.mx[x.value[0]]=x.value[1];got=true;}
+    let got=false;const miss=[];
+    const tries=H.mxTries||(H.mxTries={});
+    res.forEach((x,i)=>{if(x.status==='fulfilled'&&x.value[1]&&typeof x.value[1]==='object'){H.mx[x.value[0]]=x.value[1];tries[x.value[0]]=0;got=true;}else miss.push(sports[i]);});
     if(got){if(H.section==='board')paintBoard();if(cardOpen()&&H.cardTab==='lines')paintDetail();}
+    /* 2026-11-30: a failed read (a 503 while the server's board rebuilds, or the 15 s abort) with no copy yet left the Market edge
+       cells waiting until the next board load; read those sports again while the board or a card shows them, after 5, 10 then 20 s
+       (three tries, then the next board load reads them as before: a lasting outage never becomes a 5 s poll from every member).
+       A failed read with a copy keeps it (transient-failure rule) and waits for the usual refresh. */
+    const again=miss.filter(s=>!H.mx[s]&&(tries[s]||0)<3);     /* tries = timed re-reads since the last good one (a board load's read is not one) */
+    if(again.length){const n=Math.max(...again.map(s=>tries[s]||0));clearTimeout(H.mxRetry);
+      H.mxRetry=setTimeout(()=>{const v=visibleSports().filter(s=>again.includes(s)&&!H.mx[s]);if(!MX||!edgeVisible()||!v.length)return;
+        v.forEach(s=>{tries[s]=(tries[s]||0)+1;});loadMarketEdge(v);},5000*2**n);}
   }
   /* ONE Grader cell: side, chance and the letter (or Lean Over/Under) together. No published side = both chances, no side shown */
   function scoutCell(r) {

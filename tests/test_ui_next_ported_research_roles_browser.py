@@ -69,7 +69,8 @@ def test_all_four_boards_search_ladder_the_one_card_and_the_way_back_to_classic(
     p.wait_for_selector('#hub-detail .h-line-shop table')
     assert 'Seen' in p.locator('#hub-detail .h-line-shop thead').text_content()
     p.locator('#hub-detail [role=tab][data-id=ask]').click()
-    assert 'SCOUT EVIDENCE GUIDE' in up(p.locator('#hub-detail').inner_text())
+    # Owner rename Scout -> Grader (2026-11-25, b85287b7): the guide summary in web/upgrade-hub.js is 'Grader evidence guide'.
+    assert 'GRADER EVIDENCE GUIDE' in up(p.locator('#hub-detail').inner_text())
     assert not p.locator('#u-drawer').is_visible() and not p.locator('#u-tray').is_visible()
     p.locator('#hub-detail [data-hub=card-close]').click()
     assert p.locator('#hub-card').is_hidden()
@@ -217,7 +218,8 @@ def test_board_rows_show_real_counts_placeholders_the_letter_and_the_lines_cell(
     assert p.locator('#hub-detail .h-full-research a').get_attribute('href').startswith('/sports?view=classic#/player/')
     heads = {up(h) for h in p.locator('#hub-detail .h-stat-group h5').all_text_contents()}
     # card-and-chips 2026-11-06: factor-engine rows (weight 0) are headed as not part of Grader's forecast, never "Model inputs"
-    assert {'MATCHUP', 'AVERAGES', "MATCHUP NUMBERS (NOT PART OF SCOUT'S FORECAST)"} <= heads and 'MODEL INPUTS' not in heads, heads
+    # Owner rename Scout -> Grader (2026-11-25, b85287b7): workspace_sports.ENGINE_GROUP now says Grader's.
+    assert {'MATCHUP', 'AVERAGES', "MATCHUP NUMBERS (NOT PART OF GRADER'S FORECAST)"} <= heads and 'MODEL INPUTS' not in heads, heads
     no_h_scroll(p)
     assert not p.errors
 

@@ -92,7 +92,8 @@ def test_sports_rows_name_the_game_once_and_never_cut_the_letter(ctx, env, size)
         assert letters.nth(i).evaluate('e => e.scrollWidth <= e.clientWidth + 1 && getComputedStyle(e).textOverflow !== "ellipsis"')
     if size == DESK:   # one row height for every prop row with one line of text under the name (a letter or chip never grows a row)
         h = p.evaluate("[...document.querySelectorAll('#hub-rows tr.h-row')].map(r => Math.round(r.getBoundingClientRect().height))")
-        assert h and max(h) <= 72, h
+        # NBA board: every row carries one more line, its odds (owner 2026-11-12, c1d0436a), so the 92px NBA / NFL limit of 7a5e152a
+        assert h and max(h) <= 92, h
     p.locator('#hub-rows .h-player').first.click()
     p.wait_for_selector('#hub-detail .h-card-head')
     assert 'NBA · NBA' not in p.locator('#hub-detail .h-card-head').text_content()
@@ -230,7 +231,9 @@ def test_a_side_below_break_even_keeps_its_wording_and_says_so(ctx, env, monkeyp
             assert r.locator('.h-below:visible').evaluate('e => { const b = e.getBoundingClientRect(), t = e.closest("tr").getBoundingClientRect(); return b.width > 20 && b.height > 8 && b.left >= t.left && b.right <= t.right + 0.5; }')
             assert (r.locator('td.h-c-edge').is_visible()) == (r.locator('td.h-c-edge .h-below:visible').count() == 1)
             assert re.search(r'(?i)(Over|Under)\s+\d+\.\d%', scout), scout      # the side and its chance stay on the row
-            assert re.search(r'(?im)^[ABC][+-]?$|Lean (Over|Under)|Research', scout), scout   # and its letter or Lean wording
+            # and its letter or Lean wording, or the plain hold reason NBA / NFL lines carry since c1d0436a ('No grade yet', owner
+            # 2026-11-12: no research label); 7a5e152a added the same alternative to the legacy twin in test_audit_board_browser.py
+            assert re.search(r'(?im)^[ABC][+-]?$|Lean (Over|Under)|Research|No grade', scout), scout
             assert 'no bet' not in scout.lower()
             assert 'break-even' in r.locator('.h-below:visible').get_attribute('title')
         elif edge.startswith('+'):

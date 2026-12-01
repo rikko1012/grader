@@ -104,6 +104,29 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # The redesign (data-ui=next) ports, the v3 shell / landing and the hub structure suites ran nowhere in CI and went stale
+  # unnoticed (32 failures found 2026-11-30). Their own job, in parallel, so member-browser-tests stays under its 20-minute limit.
+  member-browser-tests-ported:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Redesign ports, v3 shell and landing, hub structure (isolated fixtures)
+        run: python -m pytest tests/test_ui_next_ported_shell_market_browser.py tests/test_ui_next_ported_audit_browser.py tests/test_ui_next_ported_research_roles_browser.py tests/test_ui_next_ported_structure_browser.py tests/test_ui_next_ported_cards_browser.py tests/test_hub_structure_browser.py tests/test_card_and_chips_browser.py tests/test_ui_v3_browser.py tests/test_ui_v3_integration_browser.py -q -p no:cacheprovider --junitxml=test-results/browser-ported.xml
+      - name: Preserve test results even when checks fail
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-ported-test-results-${{ github.run_attempt }}
+          path: test-results/browser-ported.xml
+          if-no-files-found: warn
+          retention-days: 14
+
   full-history:
     if: github.event_name == 'workflow_dispatch'
     needs: offline-tests

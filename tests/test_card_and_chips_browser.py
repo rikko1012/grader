@@ -227,7 +227,8 @@ def test_nfl_card_injury_teammates_usage_and_engine_rows(browser, rich):
         p.locator('#hub-detail [data-hub=card-tab][data-id=stats]').click()
         p.wait_for_timeout(200)
         stats = p.locator('#hub-detail').inner_text()
-        assert "matchup numbers (not part of scout's forecast)" in stats.lower() and 'model inputs' not in stats.lower()
+        # Owner rename Scout -> Grader (2026-11-25, b85287b7): workspace_sports.ENGINE_GROUP now says Grader's.
+        assert "matchup numbers (not part of grader's forecast)" in stats.lower() and 'model inputs' not in stats.lower()
         p.locator('#hub-q').fill('')
         p.keyboard.press('Escape')
         open_card(p, 'Dee Route')

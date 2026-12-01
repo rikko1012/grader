@@ -47,7 +47,9 @@ def test_desktop_first_row_high_on_the_screen_with_ten_rows_and_one_toolbar(ctx,
     # the old bands are gone: no matchup chips, no second filter row, no duplicate classic button or More tools group
     assert p.locator('#hub-games, .h-games, .h-tools-menu, .h-classic, .h-nav-mobile, .h-mobile-slip').count() == 0
     assert p.locator('#u-hub [data-hub=close]').locator('visible=true').count() == 1
-    assert p.locator('.h-sidebar nav [data-hub=section]').all_inner_texts() == ['Board', 'Slips', 'My picks', 'Record', 'Tools']
+    # #63 (3ef2fad0, 2026-11-12) deliberately added a Sportsbooks section for members allowed NBA / NFL (BOOKS_ON in
+    # web/upgrade-hub.js); this fixture member has both, so it sits between Slips and My picks. EV / Arbitrage stay off here.
+    assert p.locator('.h-sidebar nav [data-hub=section]').all_inner_texts() == ['Board', 'Slips', 'Sportsbooks', 'My picks', 'Record', 'Tools']
     # matchup and countdown live on the game header rows of the start-time sort (the Edge default lists by edge, audit 2026-11-05),
     # and a header click filters to that game
     p.locator('#hub-sort').select_option('start')

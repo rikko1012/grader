@@ -248,15 +248,21 @@ def test_ev_board_on_the_new_design(browser, env, ev_on, size):
         is_next(p)
         assert p.locator('#hub-ev-section').is_visible()
         assert p.locator('[data-ev="app"]').count() == 2 and p.locator('[data-ev="app"][data-id="prizepicks"]').count() == 1
-        assert 'need 57.7%' in p.locator('#hub-ev-body').inner_html()
-        assert p.evaluate("document.querySelector('#ev-entry').value").startswith('power-')
+        # owner 2026-11-12 (920d3e01, merged as 5b8138fe): two independent books on the app's exact line by default, and each app
+        # opens on the entry needing the lowest chance per leg. PrizePicks opens on 6-pick Flex (was Power 2-pick, 57.7%); its one
+        # fixture leg rests on a single book, so the default view lists no leg. Ported from the legacy twin's 920d3e01 update.
+        assert 'each leg needs 54.2%' in p.locator('#ev-entry').inner_text()
+        assert p.evaluate("document.querySelector('#ev-entry').value") == 'flex-6'
+        assert 'prizepicks flex 6-pick pays 25x all correct' in low(p.locator('#hub-ev-body'))
+        assert p.locator('#hub-ev-body .ev-row').count() == 0                # its one leg rests on a single book: not in the default view
         assert 'Flex 2-pick' not in p.locator('#ev-entry').inner_text()          # not an entry the PrizePicks app offers
         p.locator('[data-ev="app"][data-id="underdog"]').click()
         p.wait_for_function("document.querySelector('#hub-ev-body').innerHTML.includes('need 53.5%')", timeout=30000)
         p.wait_for_selector('#hub-ev-body .ev-row', timeout=30000)
         txt = p.locator('#hub-ev-body').inner_text()
         assert 'best prices' in txt.lower() and 'need 53.5%' in p.locator('#hub-ev-body').inner_html()
-        assert '2 plays hidden: 2 with only old prices.' in txt
+        assert '6 plays hidden: 4 with fewer independent books than the minimum, 2 with only old prices.' in txt
+        assert 'underdog standard 2-pick pays 3.5x, read from its help center on 2026-10-23.' in txt.lower()
         assert p.evaluate("document.querySelector('#ev-entry').value").startswith('standard-')
         rows = p.locator('#hub-ev-body .ev-list:not(.ev-list-model) .ev-row')
         assert rows.count() >= 1 and 'Austin Reaves' in rows.first.inner_text()
@@ -264,7 +270,10 @@ def test_ev_board_on_the_new_design(browser, env, ev_on, size):
         rows.first.locator('[data-ev="books"]').click()
         p.wait_for_selector('#hub-ev-body .ev-src table')
         src = p.locator('#hub-ev-body .ev-src').first.inner_text()
-        assert 'FanDuel' in src and 'BetRivers' in src and 'read at 20.5' in src
+        priced, _, left = src.partition('Left out')
+        assert 'FanDuel' in priced and 'Kalshi' in priced and 'read at' not in src and 'BetRivers' not in priced   # exact line, two books
+        assert 'BetRivers 19.5: on another line' in left                    # its quote on another line is left out, never priced
+        assert '2 books' in rows.first.inner_text()
         p.locator('#hub-ev-body .ev-drawer summary').click()
         assert p.locator('#ev-preset').count() == 1 and p.locator('#ev-method').count() == 0 and p.locator('#ev-min_books').count() == 1
         assert p.locator('[data-ev-req]').count() >= 2 and p.locator('#ev-lo').count() == 1
@@ -272,7 +281,12 @@ def test_ev_board_on_the_new_design(browser, env, ev_on, size):
         lowtxt = p.locator('#hub-ev-body').inner_text().lower()
         assert not [w for w in EV_JARGON if w in lowtxt], [w for w in EV_JARGON if w in lowtxt]
         p.locator('[data-ev="evonly"]').first.click()
-        p.wait_for_function("document.querySelectorAll('#hub-ev-body .ev-list:not(.ev-list-model) .ev-row').length >= 3")
+        p.wait_for_function("document.querySelectorAll('#hub-ev-body .ev-list:not(.ev-list-model) .ev-row').length >= 2")
+        # the member lowers the filter to one book: those legs appear, each marked "1 book"
+        p.select_option('#ev-min_books', '1')
+        p.wait_for_function("document.querySelectorAll('#hub-ev-body .ev-list:not(.ev-list-model) .ev-row').length >= 6")
+        one = p.locator('#hub-ev-body .ev-list:not(.ev-list-model) .ev-row', has_text='Derrick White').first
+        assert '1 book' in one.inner_text() and '1 book is enough' in p.locator('#hub-ev-body').inner_text()
         p.locator('[data-ev="model"]').click()
         p.wait_for_selector('#hub-ev-body .ev-list-model .ev-row')
         assert 'no book price' in p.locator('#hub-ev-body .ev-list-model').inner_text().lower()
@@ -332,7 +346,11 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
         assert rows.count() == 1 and rows.first.get_attribute('data-record').startswith('nba|prizepicks|')
         assert rows.first.locator('.h-gap').inner_text() == '≠ Underdog 6.5'  # the discrepancy chip names the other app's line
         btn = rows.first.locator('[data-hub=ladder]')
-        assert btn.is_visible() and '+1 line' in btn.inner_text() and '2 apps · 6.5–7.5' in btn.inner_text()
+        assert btn.is_visible() and '+1 line' in btn.inner_text()
+        if width < 600:    # owner 2026-11-12 phone simplification (91eb9284): '+N lines' is a small link, the apps / range line is hidden
+            assert '2 apps · 6.5–7.5' not in btn.inner_text() and '2 apps, 6.5–7.5' in btn.get_attribute('aria-label')   # still read out
+        else:
+            assert '2 apps · 6.5–7.5' in btn.inner_text()
         btn.click()
         lad = p.locator('#hub-rows tr.h-ladder-row')
         ud = lad.locator('tr[data-line^="nba|underdog|"]')
@@ -375,10 +393,15 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
             pick(p, s)
             c = p.locator('#hub-rows tr[data-record] td.h-c-medge').first
             assert c.text_content().strip() == '—' and c.locator('.h-medge').get_attribute('title') == wme.ESPORTS_WHY
-        # the card's Lines tab (every width): best line per side and the market edge, never worded as a grade
+        # the card's Lines tab (every width): best line per side and the market edge, never worded as a grade. The market edge uses
+        # only books on the card's exact line, from 2 independent books (owner 2026-11-12, 920d3e01 via 5b8138fe): the fixture books
+        # price Avdija at 6.5, so the Underdog 6.5 card is opened (as the legacy twin does); the PrizePicks 7.5 card has no edge.
         pick(p, 'nba')
         find_player(p, 'Deni Avdija')
-        opener = p.locator('#hub-rows tr.h-row .h-player').first            # By player rows: the row's Card button
+        in_sheet(p, '#hub-platform [data-id=underdog]').click()
+        close_sheet(p)
+        p.wait_for_selector('#hub-rows tr.h-row[data-record^="nba|underdog|"]')
+        opener = p.locator('#hub-rows tr.h-row[data-record^="nba|underdog|"] .h-player').first   # By player rows: the row's Card button
         box = opener.bounding_box()
         assert box and box['width'] >= 44 - 0.5 and box['height'] >= (44 if width <= 1100 else 24) - 0.5, box
         opener.click()
@@ -392,7 +415,11 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
         sides = [re.sub(r'\s+', ' ', x).strip() for x in best.locator('tbody tr').all_text_contents()]
         assert sides[0].startswith('Over') and '6.5 Underdog' in sides[0] and '53.5%' in sides[0], sides      # lowest line for the Over
         assert sides[1].startswith('Under') and '7.5 PrizePicks' in sides[1] and '57.7%' in sides[1], sides   # highest for the Under
-        assert re.search(r'Under \+1\.6 pts the books give the Under 59\.4% \(BetRivers, FanDuel\)', re.sub(r'\s+', ' ', best.text_content()))
+        # the exact-line edge (was the retired line-shift 'Under +1.6 pts ... 59.4%' for the 7.5 line): at 6.5 the two books, de-vigged
+        # (FanDuel 1.80 / 2.02, BetRivers 1.78 / 2.05), favour the Over at 53.2% against the 53.5% an Underdog standard 2-pick needs
+        assert re.search(r'Over −0\.3 pts the books give the Over 53\.2% \(BetRivers, FanDuel\); an Underdog standard 2-pick needs 53\.5% a pick',
+                         re.sub(r'\s+', ' ', best.text_content())), best.text_content()
+        assert '(Grader’s side)' not in best.text_content()                    # no Grader side on the Underdog line
         no_h_scroll(p)
         seen = p.locator('#u-hub').inner_text()
         for word in ('no bet', 'questionable', 'day-to-day'):
@@ -402,6 +429,42 @@ def test_sport_tabs_market_edge_and_best_lines_at_every_width_on_the_new_design(
         assert not p.errors, p.errors
     finally:
         p.ctx.close()
+
+
+def test_a_failed_market_edge_read_is_read_again_instead_of_waiting_for_the_next_board_load(browser, live):
+    """Found settling the 768px pick() timeout (2026-11-30): a market-edge read that failed (a 503 while the server's board rebuilds,
+    or the 15 s abort) with no copy yet left the Market edge cells waiting until the next board load. The page now reads it again
+    after 5 s (then 10, 20; three timed re-reads per outage). Here every NBA read answers 503 until the NBA board shows its waiting
+    cells; then the server is back and the cells fill with no click and no board load."""
+    c = nxt(browser, live, {"width": 768, "height": 900})
+    down, failed, served = [1], [], []
+
+    def edge(route):
+        if down:
+            failed.append(route.request.url)
+            route.fulfill(status=503, content_type="application/json", body='{"error":"board_unavailable"}')
+        else:
+            served.append(route.request.url)
+            route.continue_()
+    c.route("**/api/upgrade/market-edge?sport=nba*", edge)
+    try:
+        p = c.new_page()
+        p.errors = []
+        p.on('pageerror', lambda e: p.errors.append(str(e)))
+        p.goto(live.url + '/#all-sports')
+        p.wait_for_selector('#hub-rows tr[data-record]', timeout=30000)
+        p.locator('#hub-sports [data-id=nba]').click()
+        p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].length && [...document.querySelectorAll('#hub-rows tr[data-record]')].every(r => r.dataset.record.startsWith('nba|'))", timeout=20000)
+        p.wait_for_function("!!document.querySelector('#hub-rows .h-medge-wait')", timeout=10000)
+        p.wait_for_function("() => new Promise(r => setTimeout(() => r(true), 1000))")      # the NBA tab's own read has failed too
+        assert failed, failed
+        down.clear()                                                  # the server's board is back
+        # the first timed re-read is 5 s after the last failed read (a tab's board-load read does not use up a retry): well inside 12 s
+        p.wait_for_function("!document.querySelector('#hub-rows .h-medge-wait')", timeout=12000)
+        assert served and p.locator('#hub-rows tr[data-record] td.h-c-medge .h-medge b').count() >= 1, (failed, served)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
 
 
 LONG_SCOUT = """() => [...document.querySelectorAll('#hub-rows tr.h-row')].map(r => { const b = e => e.getBoundingClientRect();
@@ -456,16 +519,20 @@ def test_best_prices_link_is_styled_sized_fits_and_opens_ev(browser, env, ev_on,
     c = nxt(browser, env, size)
     try:
         p = open_page(c, env, '/#scout/board?sport=cs2', size)
-        p.wait_for_selector('.h-ev-link', timeout=30000)
+        p.wait_for_selector('.h-ev-link', timeout=30000, state='attached')
         is_next(p)
+        # phones under 600px keep EV inside the Filters sheet (owner 2026-11-12 phone simplification, 91eb9284): open it there
+        link = in_sheet(p, '.h-ev-link')
+        link.wait_for(state='visible', timeout=10000)
         box = p.evaluate(LINK)
         need = 44 if size['width'] <= 1100 else 30
         assert box['h'] >= need - 0.5 and box['w'] >= 40 and box['left'] >= 0 and box['right'] <= box['vw'], box
         assert box['others'] and all(abs(h - box['h']) <= 0.5 for h in box['others']), box       # the same height as Filters / Refresh
         assert box['text'] == 'EV' and box['border'] == 'solid', box          # T14 (2026-11-12): one name, EV, on the redesign
         no_h_scroll(p)
-        p.locator('.h-ev-link').click()
-        p.wait_for_selector('#hub-ev-body .ev-row', timeout=30000)
+        link.click()
+        # the default EV view may list no leg (two independent books needed, owner 2026-11-12, 920d3e01): wait for the EV screen
+        p.wait_for_selector('#hub-ev-body #ev-entry', timeout=30000)
         assert p.locator('#hub-ev-section').is_visible() and p.evaluate('location.hash').endswith('ev')
         assert not p.errors
     finally:
