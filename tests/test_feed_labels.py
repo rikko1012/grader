@@ -54,11 +54,11 @@ def test_prizepicks_live_labels_map_exactly_and_map3_stays_unsupported():
 
 def test_prizepicks_sides_come_from_the_feed():
     recs = PP.parse_direct(copy.deepcopy(PP_BODY), NOW)
-    over_only = [r for r in recs if r["odds_type"] == "standard" and r["direction_basis"].startswith("feed allowed_wager_types: over")]
-    both = [r for r in recs if r["odds_type"] == "standard" and r["direction_basis"].startswith("feed states no restriction")]
+    std = [r for r in recs if r["odds_type"] == "standard"]
+    marked_over = [r for r in std if "allowed_wager_types: over)" in r["direction_basis"]]
     adj = [r for r in recs if r["odds_type"] in ("goblin", "demon")]
-    assert over_only and all(r["higher"] == 1.0 and r["lower"] is None for r in over_only)   # Over only, as the feed says
-    assert both and all(r["higher"] == 1.0 and r["lower"] == 1.0 for r in both)
+    # owner 2026-10-18 / 2026-12-01: the app takes Less on standard lines the feed marks 'over' - both sides offered
+    assert marked_over and std and all(r["higher"] == 1.0 and r["lower"] == 1.0 for r in std)
     assert adj and all(r["lower"] is None and "Less not confirmed" in r["direction_basis"] for r in adj)
     rows = {r["market_id"]: r for r in PP.rows_from(recs)}
     for r in recs:
@@ -81,7 +81,7 @@ def test_backup_copy_is_re_read_from_its_raw_label():
 def test_prizepicks_verified_side_applies_to_that_exact_fresh_offer_only():
     from datetime import datetime, timedelta, timezone
     import prizepicks
-    feed = prizepicks.directions({"over"}, "standard")
+    feed = prizepicks.directions({"over"}, "goblin")                    # a standard line now offers both sides anyway
     at = datetime(2026, 10, 18, 3, 30, tzinfo=timezone.utc)
     start = datetime(2026, 10, 18, 11, 30, tzinfo=timezone.utc)
     assert feed["lower"] is None                                         # the feed's rule stands everywhere else
@@ -95,3 +95,15 @@ def test_prizepicks_verified_side_applies_to_that_exact_fresh_offer_only():
     assert prizepicks.verified_sides("15870993", 16, feed, start=start, now=at, live=True)["lower"] is None
     assert prizepicks.verified_sides("15870993", 16, feed, start=start, now=at + timedelta(hours=7))["lower"] is None  # stale
     assert prizepicks.verified_sides("15870993", 16, feed, start=at, now=at + timedelta(minutes=1))["lower"] is None   # started
+
+
+def test_prizepicks_standard_line_offers_both_sides_whatever_the_feed_marks():
+    import prizepicks
+    for w in ("over", ["over"], {"over"}, "under_or_over", None):
+        d = prizepicks.directions(w, "standard")
+        assert d["higher"] == 1.0 and d["lower"] == 1.0, w
+        assert prizepicks.directions(w, "promo")["lower"] == 1.0
+    assert prizepicks.directions("under_or_over", "demon")["lower"] == 1.0          # adjusted line: feed sides when sent
+    assert prizepicks.directions("over", "goblin")["lower"] is None
+    assert prizepicks.directions(None, "demon")["lower"] is None
+    assert prizepicks.directions("over", "standard", adjusted=True)["lower"] is None

@@ -300,7 +300,13 @@ def test_prizepicks_allowed_wager_types_as_text():
              and "Combo" not in x["attributes"]["stat_display_name"])
     p["attributes"]["allowed_wager_types"] = "over"
     row = next(r for r in lines.pp_parse(body) if r["id"] == f"pp:{p['id']}")
-    assert row["over_available"] and not row["under_available"]
+    assert row["over_available"] and row["under_available"]          # owner 2026-12-01: a standard line offers both sides
+    q = next(x for x in body["data"] if x["attributes"]["odds_type"] in ("goblin", "demon")) if any(
+        x["attributes"]["odds_type"] in ("goblin", "demon") for x in body["data"]) else None
+    if q:
+        q["attributes"]["allowed_wager_types"] = "over"
+        r2 = next((r for r in lines.pp_parse(body) if r["id"] == f"pp:{q['id']}"), None)
+        assert r2 is None or (r2["over_available"] and not r2["under_available"])
 
 
 def test_line_archive_records_a_payout_move():
