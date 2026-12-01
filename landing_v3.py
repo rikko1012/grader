@@ -108,29 +108,31 @@ def pro_enabled():
 
 
 # The sports switcher: what the member board lists per sport. Markets are the stat names on the member boards of 2026-12-01
-# (CS2, NBA, NFL, soccer, tennis read that day; LoL's board was between events, its three markets are the graded ones:
-# kills, assists, deaths). Facts about the product only - no number, no result, no claim. A sport that is switched off is left out.
+# (CS2, NBA, NFL, soccer, tennis read that day; LoL's board was between events, its three markets are the ones lol/center/markets.py
+# maps: kills, assists, deaths). The three card lines per sport were read off one open live card per sport the same day (LoL: the
+# history fields workspace_lol.py builds). Facts about the product only - no number, no result, no claim, and none of the
+# landing's avoided phrases. A sport that is switched off is left out.
 PRO_SPORTS = {
     "cs2": ("Kills and headshots, graded for Maps 1–2 and for single maps when the apps post them.",
             ("Kills", "Headshots"),
             ("Map picker on HLTV history", "Likely veto from each team’s maps", "Results against the opponent’s current players")),
     "lol": ("Pro League of Legends series, graded on the three stats the apps post most.",
             ("Kills", "Assists", "Deaths"),
-            ("Hit rates at the exact line", "The projection beside the line", "Every factor behind the grade")),
+            ("Last 5, 10 and 20 at the exact line", "The projection beside the line", "Why the model leans its way")),
     "nba": ("Every nightly slate, from the main stats to the combos.",
             ("Points", "Rebounds", "Assists", "3-pointers", "Pts + Reb + Ast", "Pts + Reb", "Pts + Ast", "Reb + Ast", "Steals",
              "Blocks", "Turnovers"),
-            ("Hit rates at the exact line", "Lines that differ between apps", "Lines that moved since they opened")),
+            ("Last 5, 10 and 20 at the exact line", "Matchup: opponent pace and defense", "Head-to-head against the opponent")),
     "nfl": ("Passing, rushing and receiving props for every game on the slate.",
             ("Passing yards", "Pass attempts", "Completions", "Passing TDs", "Rushing yards", "Rush attempts", "Receiving yards",
              "Receptions", "Rush + Rec yards", "Pass + Rush yards"),
-            ("Hit rates at the exact line", "Lines that differ between apps", "Lines that moved since they opened")),
+            ("Last 5, 10 and 20 at the exact line", "Matchup: yards allowed to the position", "Today’s line beside his usual line")),
     "soccer": ("Shooting, passing and keeper props across the leagues the apps post.",
                ("Shots", "Shots on target", "Saves", "Passes attempted", "Crosses", "Tackles", "Clearances"),
-               ("Hit rates at the exact line", "The projection beside the line", "Every factor behind the grade")),
+               ("Last 5, 10 and 20 at the exact line", "Team shots and xG, for and against", "The projection beside the line")),
     "tennis": ("Match and first-set props for the tour events the apps post.",
                ("Games played", "Games won", "Sets played", "Sets won", "Tiebreakers", "Break points won"),
-               ("Full match and Set 1 lines", "Hit rates at the exact line", "Every factor behind the grade")),
+               ("Full match and Set 1 lines", "Last 5, 10 and 20 at the exact line", "Why the model leans its way")),
 }
 
 
@@ -144,7 +146,7 @@ def pro_sports(sp):
         panels.append(f'<div class="sp-panel" role="tabpanel" id="sp-p-{s}" aria-labelledby="sp-t-{s}" data-sp="{s}" tabindex="0"{"" if not i else " hidden"}>'
                       f'<div class="sp-main"><h3>{esc(LONG[s])}</h3><p>{esc(blurb)}</p>'
                       f'<ul class="sp-mk" aria-label="Graded markets">{"".join(f"<li>{esc(m)}</li>" for m in markets)}</ul></div>'
-                      f'<div class="sp-side"><p>On every {esc(LONG[s])} card</p><ul>{"".join(f"<li>{esc(a)}</li>" for a in adds)}</ul></div></div>')
+                      f'<div class="sp-side"><p>On the {esc(LONG[s])} card</p><ul>{"".join(f"<li>{esc(a)}</li>" for a in adds)}</ul></div></div>')
     return "".join(tabs), "".join(panels)
 
 

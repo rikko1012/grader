@@ -6,7 +6,8 @@ grid, a per-sport switcher, a by-hand comparison, pricing and FAQ copy fixes.
   is the prior template byte for byte (its pinned hash), and the page then carries none of the upgrade's markup, styles or script;
 - one self-contained response (nothing fetched, no image), unique ids, every in-page link has its section, every Join button opens
   the Monthly checkout, no placeholder left;
-- copy: none of the landing's banned words, no result / income / user-count claim, no free trial, no sportsbook or competitor name;
+- copy: none of the landing's banned words or avoided phrases ("hit rate", "guarantee", ...), no result / income / user-count
+  claim, no free trial, no sportsbook or competitor name;
 - the sports switcher lists only the sports that are on; the rating chip and fact appear only with a published average;
 - in a real browser at 320 / 390 / 768 / 1440: no horizontal scroll, no page error, no request beyond the page itself, the tabs work
   by click and keyboard, reduced motion shows everything at once, the line section carries the full board."""
@@ -103,6 +104,10 @@ def test_copy_has_no_banned_word_and_no_claim(page):
     # the member reviews are members' own words (their own filter: landing_v3._MONEY); everything else is the page's copy
     own = t.replace(visible(re.search(r'(?s)<ul class="review-track">.*?</ul>', b.decode("utf-8")).group(0)), " ")
     assert not CLAIMS.search(own), CLAIMS.search(own)
+    # the phrases the story page has always kept out of its own copy (tests/test_landing_hero.py, test_landing_features.py)
+    assert not re.search(r"hit rate|guarantee|lock of|sure thing|most accurate", own, re.I)
+    # a Lean row has no letter: the page never says every line gets one
+    assert "letter grade or Lean" in own and not re.search(r"every (line|prop) gets[^.]*letter", own, re.I)
     js = (ROOT / "web/v3/landing-pro.js").read_text(encoding="utf-8")
     css = (ROOT / "web/v3/landing-pro.css").read_text(encoding="utf-8")
     assert not re.search(r"\bfetch\(|XMLHttpRequest|/api/|localStorage|sessionStorage|document\.cookie", js)
@@ -242,6 +247,29 @@ def test_page_fits_and_every_new_block_shows(browser, live, size):
         # plans: three link cards, tall enough to tap
         cards = p.locator("#plans a.pk-c")
         assert cards.count() == 3 and all(cards.nth(i).bounding_box()["height"] >= 44 for i in range(3))
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [(320, 640), (390, 844), (768, 1024), (1024, 768), (1440, 900)], ids=lambda s: str(s[0]))
+def test_new_blocks_survive_a_wide_fallback_font(browser, live, size):
+    """When the web font does not load the page falls back to whatever the device has; on Linux that is a much wider face (the
+    first CI run cut "L5 · L10 · L20" in the fact strip at 320, 390 and 768). Every glyph forced to monospace - wider than any
+    fallback - still leaves no text cut off in the new blocks and no horizontal scroll."""
+    c, p = open_(browser, live, size)
+    try:
+        p.add_style_tag(content="*{font-family:monospace!important}")
+        p.wait_for_timeout(300)
+        for tab in p.locator("#sp [role=tab]").all():
+            tab.click()
+            cut = p.evaluate("""sel => [...document.querySelectorAll(sel)]
+                .filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline')
+                .map(e => [e.tagName, String(e.className).slice(0, 20), e.textContent.trim().slice(0, 30), e.scrollWidth, e.clientWidth])""",
+                             ".pro-facts li, .pro-facts li *, .tl-grid li, .tl-grid li *, .sp-panel:not([hidden]) *, .why-t th, .why-t td, "
+                             ".pro-hd *, .pk-c, .pk-c *, .pro-pill, .pro-pill *, .faq-hd *, .real-heading > *, .fx-k, .why-cta *, .plan *")
+            assert cut == [], cut
+            assert p.evaluate("document.documentElement.scrollWidth") <= size[0]
         assert not p.errs, p.errs
     finally:
         c.close()
