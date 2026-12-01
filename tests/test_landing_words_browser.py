@@ -82,6 +82,7 @@ def hits(text):
 def served(srv, monkeypatch):
     """-> start(variant): the real server.Handler, signed out, fixture board + reviews, the variant's flags; returns the base URL."""
     seed(srv, monkeypatch, board(), rv=RV)
+    monkeypatch.setenv("LANDING_PUBLIC_URL", "https://grader.example")     # the canonical / OG image block (alt text) renders too
     servers = []
 
     def start(variant):

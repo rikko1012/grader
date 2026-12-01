@@ -54,6 +54,7 @@ def inline_js(page):
 
 
 def _set(monkeypatch, story, feat, hero, ad=False):
+    monkeypatch.setenv("LANDING_PUBLIC_URL", "https://grader.example")     # the canonical / OG image block (alt text) renders too
     monkeypatch.setenv("SCOUT_LANDING_STORY", story)
     monkeypatch.setenv("SCOUT_LANDING_FEATURES", feat)
     monkeypatch.setenv("SCOUT_LANDING_HERO", hero)
@@ -69,6 +70,7 @@ def test_every_v3_landing_variant_says_none_of_the_banned_words(srv, monkeypatch
     seed(srv, monkeypatch, board())
     _set(monkeypatch, *(STORY.get(variant) or ("1", "1", "1")), ad=variant == "ad")
     s = landing_v3.build(srv, JOIN, fetch=False)
+    assert b"https://grader.example/" in s                  # the BASE-only head tags (canonical, OG image + its alt) are in
     assert hits(words(s)) == [], (variant, hits(words(s)))
     js = strip_js_comments(inline_js(s))
     assert hits(js) == [] and not [p for p in JS_UNIT if re.search(p, js)], variant
@@ -78,6 +80,7 @@ def test_every_v3_landing_variant_says_none_of_the_banned_words(srv, monkeypatch
 @pytest.mark.parametrize("next_ui", ["0", "1"])
 def test_classic_landing_and_its_v3_overlay_say_none_of_the_banned_words(srv, monkeypatch, next_ui):
     monkeypatch.setenv("UI_NEXT", next_ui)
+    monkeypatch.setenv("LANDING_PUBLIC_URL", "https://grader.example")
     server._LANDING.update(raw=None, data=b"", next=None)
     s = server.landing_page()
     assert b"whop.com" in s
