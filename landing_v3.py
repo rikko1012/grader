@@ -141,10 +141,11 @@ FEATURE_N = 3
 # it stays on /reviews word for word. A member's text is never edited.
 _OLD_BRAND = re.compile(r"\bscout\b|1time|\b1T\b", re.I)
 
-# Pricing and the trial (owner blueprint, Nov 22 2026): every price comes from plans.py (read from Whop's own checkout pages on
-# Nov 30: the free trial is "1 day free, then $24.99 per month", Weekly $9.99/week, and the other plans). These and the plan cards
-# ({{PLAN_GRID}}, plans.grid_html) are the only prices on the page; the template itself carries no "$" (tests/test_landing_v3.py).
-PRICE_M = plans.money(plans.get("trial").price_cents)
+# Pricing: every price comes from plans.py (read from Whop's own checkout pages on Nov 30). Owner 2026-11-30 ("7 subscription plans
+# are not needed 3 tops"): Weekly $9.99/week, Monthly $24.99/month, Yearly $249.99/year, no free trial anywhere; every Join button
+# opens the Monthly checkout. These, the plan cards ({{PLAN_GRID}}, plans.grid_html) and the FAQ's plan words ({{PLAN_WORDS}},
+# plans.words) are the only prices on the page; the template itself carries no "$" (tests/test_landing_v3.py).
+PRICE_M = plans.money(plans.get("monthly").price_cents)
 PRICE_W = plans.money(plans.get("weekly").price_cents)
 # The Slip Studio stage's other sports: no public sample rows exist for them, so they are labelled examples (owner brief 6b said
 # "placeholder"; critic round 2: that word read as an unfinished site) and their value slot is a lock + "Members only" - never
@@ -979,16 +980,16 @@ def build_ad(srv, join_url, fetch=True):
     cards, nrv, avg = ad_reviews(inp["reviews"])
     base = public_base()
     data = demo_data()
-    grid = plans.grid_html(trial_url=join_url, weekly_url=weekly_url(srv), include_trial=True)
+    grid = plans.grid_html({"monthly": join_url, "weekly": weekly_url(srv)})
     fill = {
-        "TRIAL_URL": esc(join_url),
+        "JOIN_URL": esc(join_url),
         "BASE": esc(base),
         "SPORT_PILL": esc(" · ".join(LABEL[s] for s in sp)),
         "SPORT_LONG": esc(_list([LONG[s] if s in ("cs2", "lol", "nba", "nfl") else LONG[s].lower() for s in sp])),
         "SPORT_CHIPS": "".join(f"<li>{esc(LONG[s])}</li>" for s in sp),
         "EX_LABEL": esc(f"Saved example · {data.get('date', '')} · {data.get('scope', '')}"),
         "EX_DATE": esc(data.get("date", "")),
-        # the plan cards: plans.py only (the prices read from Whop's checkout pages; PLANS_HIDE applied), trial card included
+        # the plan cards: plans.py only (the prices read from Whop's checkout pages; Weekly, Monthly, Yearly by default)
         "PLAN_GRID": grid,
         "PLANS_DATE": esc("checked " + _date(_ts(plans.VERIFIED_ON + "T00:00:00Z"))),
         "RV_CARDS": cards, "RV_N": str(nrv),
@@ -1003,8 +1004,8 @@ def build_ad(srv, join_url, fetch=True):
 
 
 def build(srv, join_url, fetch=True):
-    """The page bytes from the inputs above. Pure assembly: escaping, no computation beyond counting. join_url = the free-trial
-    checkout every 'Try' button opens (server.landing_trial_url)."""
+    """The page bytes from the inputs above. Pure assembly: escaping, no computation beyond counting. join_url = the Monthly
+    checkout every Join button opens (server.landing_monthly_url; never the free trial, owner 2026-11-30)."""
     if ad_enabled():
         return build_ad(srv, join_url, fetch)
     inp = _inputs(srv, fetch)
@@ -1030,13 +1031,13 @@ def build(srv, join_url, fetch=True):
     bdate = _date(_ts((board or {}).get("board_at"))) if pick else ""
     more_n = live_n - len(shown) if (pick and not saved and live_n >= MORE_MIN) else 0   # the saved file is not a board: no count
     fsub, flh = feeds_label(shown)
-    grid = plans.grid_html(trial_url=join_url, weekly_url=weekly_url(srv))
+    grid = plans.grid_html({"monthly": join_url, "weekly": weekly_url(srv)})
     fill = {
-        "TRIAL_URL": esc(join_url),
+        "JOIN_URL": esc(join_url),
         "WEEKLY_URL": esc(weekly_url(srv)),
         "PRICE_M": esc(PRICE_M), "PRICE_W": esc(PRICE_W),
-        # owner 2026-11-30: every other plan as a plain checkout link card (registry order, PLANS_HIDE applied, escaped)
-        "PLAN_GRID": grid,
+        # owner 2026-11-30 ("3 tops"): Weekly, Monthly, Yearly as plain checkout link cards (registry order, escaped)
+        "PLAN_GRID": grid, "PLAN_WORDS": esc(plans.words()),
         "SPORT_SUB": esc(_sport_sub(sp)),
         "SPORT_PILL": esc(" · ".join(LABEL[s] for s in sp)),       # the hero pill (brief 2): "CS2 · LoL · NBA · NFL · Soccer · Tennis"
         "SPORT_LONG": esc(_list([LONG[s] if s in ("cs2", "lol", "nba", "nfl") else LONG[s].lower() for s in sp])),

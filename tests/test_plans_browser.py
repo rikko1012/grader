@@ -1,7 +1,8 @@
-"""The plan picker in a real browser (owner 2026-11-30: "Also add more subscription options to the site"): the live story landing's
-pricing section (#pricing: the free-trial card, then one checkout card per other plan) and the signed-in non-member gate (the plan
-list under 'Upgrade on Whop'), at 390 px and 1280 px, dark and light. No horizontal scroll, no clipped card text, plain links that
-work with scripts off. PLANS_SHOTS=<folder> keeps screenshots."""
+"""The plan picker in a real browser (owner 2026-11-30: "Also add more subscription options to the site", then the same day "7
+subscription plans are not needed 3 tops"): the live story landing's pricing section (#pricing: Weekly, Monthly, Yearly as checkout
+cards, Monthly marked, then what every plan includes) and the signed-in non-member gates (the plan list under 'Upgrade on Whop'), at
+390 px and 1280 px, dark and light. No free trial and no other plan anywhere, no horizontal scroll, no clipped card text, plain links
+that work with scripts off. PLANS_SHOTS=<folder> keeps screenshots. Updated for "3 tops": the seven-plan / trial pins are now three."""
 import os
 import re
 from pathlib import Path
@@ -15,6 +16,7 @@ from tests.test_upgrade_browser import browser, env, no_h_scroll  # noqa: F401
 from tests.test_ui_v3_landing_browser import member_page
 
 PHONE, DESK = {"width": 390, "height": 844}, {"width": 1280, "height": 900}
+THREE = ("weekly", "monthly", "yearly")                       # owner 2026-11-30: "3 tops"
 SHOTS = Path(os.environ.get("PLANS_SHOTS") or "")
 CLIPPED = """(sel) => { const out = [];
   for (const card of document.querySelectorAll(sel)) {
@@ -38,7 +40,7 @@ def shot(p, name, locator=None):
 
 @pytest.mark.parametrize("theme", ["dark", "light"])
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
-def test_story_landing_pricing_lists_every_plan(browser, live, size, theme):
+def test_story_landing_pricing_lists_the_three_plans(browser, live, size, theme):
     c = browser.new_context(viewport=size, reduced_motion="reduce", color_scheme=theme)
     c.route("https://fonts.*/**", lambda r: r.abort())
     p = c.new_page()
@@ -49,26 +51,31 @@ def test_story_landing_pricing_lists_every_plan(browser, live, size, theme):
         sec = p.locator("#pricing")
         sec.scroll_into_view_if_needed()
         cards = p.locator("#plans a.pk-c")
-        assert cards.count() == 6
-        hrefs = [cards.nth(i).get_attribute("href") for i in range(6)]
-        assert hrefs[1:] == [plans.default_checkout(plans.get(k)) for k in ("monthly", "3months", "6months", "yearly", "lifetime")]
+        assert cards.count() == 3
+        hrefs = [cards.nth(i).get_attribute("href") for i in range(3)]
+        assert hrefs == [plans.checkout(k) for k in THREE] and hrefs[2] == plans.default_checkout(plans.get("yearly"))
         assert all(h.startswith("https://whop.com/") for h in hrefs)
-        names = [cards.nth(i).locator(".pk-n").inner_text() for i in range(6)]
-        assert names == ["Weekly", "Monthly", "3 months", "6 months", "Yearly", "Lifetime"]
-        for i in range(6):
+        names = [cards.nth(i).locator(".pk-n").inner_text() for i in range(3)]
+        assert names == ["Weekly", "Monthly", "Yearly"]
+        for i in range(3):
             assert cards.nth(i).is_visible() and cards.nth(i).bounding_box()["height"] >= 44
-        assert "$69.99" in cards.nth(2).inner_text() and "About $" not in cards.nth(2).inner_text()
-        assert "$500.00" in cards.nth(5).inner_text()
-        # the free-trial card comes first, its button still opens the free-trial checkout
-        assert p.evaluate("document.querySelector('#plan').getBoundingClientRect().top < document.querySelector('#plans').getBoundingClientRect().top")
-        assert p.locator("#plan a.btn").get_attribute("href") == p.locator("#hero-cta, .hx-page a.btn").first.get_attribute("href")
+        assert "$9.99" in cards.nth(0).inner_text() and "$24.99" in cards.nth(1).inner_text() and "$249.99" in cards.nth(2).inner_text()
+        text = p.locator("body").inner_text().lower()
+        assert "free" not in text.replace("free for your", "") and "trial" not in text and "$500" not in text and "$69.99" not in text
+        # Monthly is the marked card and the Join buttons open it; what every plan includes follows the cards
+        assert p.locator("#plans a.pk-c.ft").count() == 1 and p.locator("#plans a.pk-c.ft .pk-n").inner_text() == "Monthly"
+        assert hrefs[1] == p.locator("#hero-cta, .hx-page a.btn").first.get_attribute("href")
+        # the cards come first in reading order (phones: above the list; desktop: the list sits beside the heading, the cards span below)
+        assert p.evaluate("!!(document.querySelector('#plans').compareDocumentPosition(document.querySelector('#plan')) & Node.DOCUMENT_POSITION_FOLLOWING)")
+        if size is PHONE:
+            assert p.evaluate("document.querySelector('#plans').getBoundingClientRect().top < document.querySelector('#plan').getBoundingClientRect().top")
         assert p.evaluate(CLIPPED, "#plans a.pk-c") == []
         no_h_scroll(p)
         assert p.evaluate("document.documentElement.scrollWidth") <= size["width"]
-        if size is PHONE:   # 2 columns on a phone, never narrower than the card text
-            assert len({round(cards.nth(i).bounding_box()["x"]) for i in range(6)}) == 2
+        if size is PHONE:   # one column on a phone, never narrower than the card text
+            assert len({round(cards.nth(i).bounding_box()["x"]) for i in range(3)}) == 1
         else:
-            assert len({round(cards.nth(i).bounding_box()["x"]) for i in range(6)}) == 3
+            assert len({round(cards.nth(i).bounding_box()["x"]) for i in range(3)}) == 3
         # the screenshot only: sticky / fixed bars (nav, phone dock) are taken out of the way so the section shows whole
         p.evaluate("document.querySelectorAll('body *').forEach(e => { const q = getComputedStyle(e).position;"
                    " if (q === 'sticky' || q === 'fixed') e.style.visibility = 'hidden'; })")
@@ -84,31 +91,32 @@ def test_story_landing_plans_work_with_scripts_off(browser, live):
     try:
         p.goto(live, wait_until="load")
         links = p.locator("#plans a.pk-c")
-        assert links.count() == 6 and links.first.is_visible()
-        assert p.locator('a[href="#plans"]').count() == 1
+        assert links.count() == 3 and links.first.is_visible()
+        assert p.locator('a[href="#plans"]').count() == 2               # the hero's "All plans" and the final "See every plan"
     finally:
         c.close()
 
 
 @pytest.mark.parametrize("theme", ["dark", "light"])
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
-def test_gate_lists_every_plan_for_a_signed_in_non_member(browser, env, monkeypatch, size, theme):
+def test_gate_lists_the_three_plans_for_a_signed_in_non_member(browser, env, monkeypatch, size, theme):
     c, p = member_page(browser, env, monkeypatch, "/", size, theme, "#gate:not([hidden]) .plan-opts a.plan-o", member=False)
     try:
         p.wait_for_timeout(300)
         g = p.locator("#gate")
         opts = g.locator(".plan-opts a.plan-o")
-        assert opts.count() == 7
-        assert [opts.nth(i).locator("b").inner_text() for i in range(7)] == [pl.label for pl in plans.PLANS]
-        assert [opts.nth(i).get_attribute("href") for i in range(7)] == [plans.checkout(k) for k in plans.KEYS]
-        assert "1 day free" in opts.first.inner_text() and "Then $24.99 a month" in opts.first.inner_text()
+        assert opts.count() == 3
+        assert [opts.nth(i).locator("b").inner_text() for i in range(3)] == ["Weekly", "Monthly", "Yearly"]
+        assert [opts.nth(i).get_attribute("href") for i in range(3)] == [plans.checkout(k) for k in THREE]
+        assert "free" not in g.inner_text().lower() and "trial" not in g.inner_text().lower()
+        assert g.locator(".plan-opts a.plan-o.ft").count() == 1 and "$24.99" in g.locator(".plan-opts a.plan-o.ft").inner_text()
         # Release 2's renew line anchors on the first a.go and needs the logout link: both stay, plan links are not .go
         assert g.locator("a.go").count() <= 1 and g.locator("a.plan-o.go").count() == 0
         assert g.locator('a[href="/auth/logout"]').count() == 1
         if g.locator("a.go").count():
             assert p.evaluate("(() => { const g = document.getElementById('gate'); const a = g.querySelector('a.go'), o = g.querySelector('.plan-opts');"
                               " return !!(a.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING); })()")
-        for i in range(7):
+        for i in range(3):
             assert opts.nth(i).is_visible() and opts.nth(i).bounding_box()["height"] >= 44
         assert p.evaluate(CLIPPED, "#gate a.plan-o") == []
         no_h_scroll(p)
@@ -133,7 +141,7 @@ def test_gate_without_a_plan_list_is_unchanged(browser, env, monkeypatch):
 
 @pytest.mark.parametrize("variant", ["rollback", "classic"])
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
-def test_other_landing_variants_list_every_plan(browser, live, monkeypatch, size, variant):
+def test_other_landing_variants_list_the_three_plans(browser, live, monkeypatch, size, variant):
     """The SCOUT_LANDING_STORY=0 rollback page and the classic page (SCOUT_UI_V3=0) carry the same plan cards, no horizontal scroll."""
     import landing_v3
     import server
@@ -149,8 +157,8 @@ def test_other_landing_variants_list_every_plan(browser, live, monkeypatch, size
     try:
         p.goto(live, wait_until="load")
         cards = p.locator("#plans a.pk-c")
-        n = 6 if variant == "rollback" else 7
-        assert cards.count() == n
+        n = 3
+        assert cards.count() == n and "trial" not in p.locator("body").inner_text().lower()
         cards.first.scroll_into_view_if_needed()
         for i in range(n):
             assert cards.nth(i).is_visible() and cards.nth(i).get_attribute("href").startswith("https://whop.com/")
@@ -168,7 +176,7 @@ def test_other_landing_variants_list_every_plan(browser, live, monkeypatch, size
     ("/reviews", "#write-body .rv-plans a.rv-plan"),        # the reviews join box
 ], ids=["lol", "sports", "reviews"])
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
-def test_other_gates_list_every_plan(browser, env, monkeypatch, path, ready, size):
+def test_other_gates_list_the_three_plans(browser, env, monkeypatch, path, ready, size):
     import server
     monkeypatch.setattr(server, "lol_public", lambda: True)
     c, p = member_page(browser, env, monkeypatch, path, size, "dark", ready, member=False) if path == "/lol" else (None, None)
@@ -185,9 +193,10 @@ def test_other_gates_list_every_plan(browser, env, monkeypatch, path, ready, siz
         p.wait_for_selector(ready, timeout=30000)
     try:
         links = p.locator(ready)
-        assert links.count() == 7
-        assert [links.nth(i).get_attribute("href") for i in range(7)] == [plans.checkout(k) for k in plans.KEYS]
-        for i in range(7):
+        assert links.count() == 3
+        assert [links.nth(i).get_attribute("href") for i in range(3)] == [plans.checkout(k) for k in THREE]
+        assert not any(w in links.nth(i).inner_text().lower() for i in range(3) for w in ("free", "trial"))
+        for i in range(3):
             box = links.nth(i).bounding_box()
             assert links.nth(i).is_visible() and box["height"] >= 44
         # styled as cards (block boxes, no underline), not as the inline underlined links around them
@@ -208,18 +217,20 @@ def test_see_every_plan_lands_below_the_sticky_nav(browser, live, size):
     p = c.new_page()
     try:
         p.goto(live, wait_until="load")
-        p.locator('a[href="#plans"]').click()
-        p.wait_for_timeout(300)
-        top = p.evaluate("document.querySelector('#plans').getBoundingClientRect().top")
-        nav = p.evaluate("Math.max(...[...document.querySelectorAll('header, nav, .nav')].filter(e => getComputedStyle(e).position === 'sticky' || getComputedStyle(e).position === 'fixed').map(e => e.getBoundingClientRect().bottom), 0)")
-        assert nav <= top < size["height"] / 2, (nav, top)
+        for link in ("All plans", "See every plan"):
+            p.evaluate("window.scrollTo(0, 0)")
+            p.locator('a[href="#plans"]', has_text=link).click()
+            p.wait_for_timeout(300)
+            top = p.evaluate("document.querySelector('#plans').getBoundingClientRect().top")
+            nav = p.evaluate("Math.max(...[...document.querySelectorAll('header, nav, .nav')].filter(e => getComputedStyle(e).position === 'sticky' || getComputedStyle(e).position === 'fixed').map(e => e.getBoundingClientRect().bottom), 0)")
+            assert nav <= top < size["height"] / 2, (link, nav, top)
     finally:
         c.close()
 
 
 @pytest.mark.parametrize("theme", ["dark", "light"])
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
-def test_v3_moneylines_notice_lists_every_plan_for_a_signed_in_non_member(browser, env, monkeypatch, size, theme):
+def test_v3_moneylines_notice_lists_the_three_plans_for_a_signed_in_non_member(browser, env, monkeypatch, size, theme):
     """The v3 Moneylines view: a members-only 401 for a signed-in non-member carries the plan list (server members_only body), and the
     notice draws it under 'Join on Whop' as one checkout link per plan, in registry order."""
     from tests.test_ui_v3_moneylines_states_browser import open_page
@@ -235,13 +246,13 @@ def test_v3_moneylines_notice_lists_every_plan_for_a_signed_in_non_member(browse
         assert "This Whop account does not include the Grader" in note.inner_text()
         assert note.locator("a", has_text="Join on Whop").get_attribute("href") == "https://whop.com/example"
         links = note.locator(".v3x-plans a")
-        assert links.count() == 7
-        assert [links.nth(i).get_attribute("href") for i in range(7)] == [plans.checkout(k) for k in plans.KEYS]
-        for i, pl in enumerate(plans.PLANS):
+        assert links.count() == 3
+        assert [links.nth(i).get_attribute("href") for i in range(3)] == [plans.checkout(k) for k in THREE]
+        for i, pl in enumerate(plans.visible()):
             assert links.nth(i).inner_text().startswith(pl.label + ": " + plans.price_text(pl)), (i, links.nth(i).inner_text())
             assert links.nth(i).is_visible() and links.nth(i).bounding_box()["height"] >= 44
-        assert links.first.inner_text() == "Free trial: 1 day free, then $24.99 a month"          # the trial names what it costs after
-        assert links.nth(3).inner_text() == "3 months: $69.99 every 3 months"
+        assert [links.nth(i).inner_text() for i in range(3)] == ["Weekly: $9.99 a week", "Monthly: $24.99 a month",
+                                                                  "Yearly: $249.99 a year"]
         assert p.evaluate(CLIPPED, "#v3-ml-section .v3x-plans") == []
         no_h_scroll(p)
         shot(p, f"gate-v3-moneylines-{size['width']}-{theme}")

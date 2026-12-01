@@ -64,7 +64,7 @@ def base(monkeypatch, tmp_path):
     monkeypatch.setattr(whop_auth, "has_access", lambda *a, **k: False)
     monkeypatch.setenv("SESSION_SECRET", "landing-browser-secret")
     monkeypatch.setenv("LANDING_JOIN_URL", JOIN)
-    monkeypatch.setenv("LANDING_TRIAL_URL", JOIN)                      # the v3 landing's buttons: the free-trial checkout
+    monkeypatch.setenv("LANDING_MONTHLY_URL", JOIN)                    # the v3 landing's Join buttons: the Monthly checkout (owner 2026-11-30)
     for name, val in (("_RESULTS", {}), ("_INFLIGHT", {}), ("_ENC_LOCKS", {}), ("_RES_BYTES", [0, 0.0])):
         monkeypatch.setattr(server, name, val)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
@@ -141,7 +141,7 @@ def test_landing_v3_first_screen_passes_the_five_second_test(browser, lbase, siz
         for sel in ("h1", ".hero-for", ".hero .lead", "#hero-cta", ".hero .terms"):    # critic round 3: the sports line at every width
             assert inside(sel), sel
         assert page.locator("#hero-cta").get_attribute("href") == JOIN
-        assert page.locator(".hero .terms").text_content() == "Then $24.99/month. Cancel anytime."
+        assert page.locator(".hero .terms").text_content() == "Monthly, $24.99/month. Cancel anytime."   # owner 2026-11-30: no trial
         btn, terms = page.locator("#hero-cta").bounding_box(), page.locator(".hero .terms").bounding_box()
         assert 0 <= terms["y"] - (btn["y"] + btn["height"]) < 24
         if size is DESK:
@@ -322,8 +322,8 @@ def test_landing_v3_phone_bar_never_covers_content(browser, lbase):
         page.locator("#how").scroll_into_view_if_needed()
         page.wait_for_function("document.getElementById('dock').classList.contains('show')")
         a = dock.locator("a")
-        assert a.text_content() == "Try free for 1 day" and a.get_attribute("href") == JOIN and a.get_attribute("tabindex") is None
-        assert dock.locator(".dk-t").text_content() == "then $24.99/mo" and a.bounding_box()["height"] >= 44   # brief 3: the bar's words
+        assert a.text_content() == "Join Prop Grader" and a.get_attribute("href") == JOIN and a.get_attribute("tabindex") is None
+        assert dock.locator(".dk-t").text_content() == "$24.99/mo" and a.bounding_box()["height"] >= 44   # brief 3 (no trial since 2026-11-30)
         assert page.evaluate("getComputedStyle(document.body).paddingBottom") == "76px" and dock.bounding_box()["height"] == 76   # rule 5.11
         a.focus()
         assert page.evaluate("document.activeElement === document.querySelector('#dock a')")   # keyboard / switch users reach it
@@ -331,7 +331,7 @@ def test_landing_v3_phone_bar_never_covers_content(browser, lbase):
         assert not page.locator(".btn-nav").is_visible()                              # one Try on screen: the header pill steps aside
         si = page.locator(".nav-cta .tl").bounding_box()                              # and Sign in sits flush right (no hole)
         assert abs(si["x"] + si["width"] - (PHONE["width"] - 20)) <= 1, si
-        for sel in (".ss-go", "#plan", "#final"):                         # phones: the slip panel CTA is the Slip Try (round 5)
+        for sel in (".ss-go", "#plans", "#plan", "#final"):              # phones: the slip panel CTA is the Slip Join (round 5)
             page.locator(sel).scroll_into_view_if_needed()
             page.evaluate(f"document.querySelector('{sel}').scrollIntoView({{block:'center'}})")
             page.wait_for_timeout(400)

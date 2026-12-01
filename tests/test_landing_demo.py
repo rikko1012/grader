@@ -28,12 +28,14 @@ ROOT = landing_v3.ROOT
 # line endings normalised: the ad page lives in its own files. A branch that edits one of these on purpose updates its hash here.
 # 2026-11-30 plans-1130: landing-story.html/.css, v3/landing.html, landing-page.css and web/landing.html carry the plan cards (owner:
 # "add more subscription options").
+# 2026-11-30 plans3-1130 (owner: "7 subscription plans are not needed 3 tops"): landing-story.html/.css/.js, landing-hero.css,
+# landing-features.js, v3/landing.html, landing-page.css/.js drop the free trial and show Weekly / Monthly / Yearly.
 PINNED = {
-    "web/v3/landing-story.html": "8d97a29cbeeac7a5", "web/v3/landing-story.css": "cf3d146a950b2b8e",
-    "web/v3/landing-story.js": "a9cd0de52ea7aff5", "web/v3/landing-hero.css": "c2b410e15f97ebf8",
+    "web/v3/landing-story.html": "4c8aae7ea7f2fd9d", "web/v3/landing-story.css": "43e9933eb88c331a",
+    "web/v3/landing-story.js": "d1ed5aa7d8a8c249", "web/v3/landing-hero.css": "7eca23e52fc0fc5b",
     "web/v3/landing-hero.js": "0a5af0dc96e11888", "web/v3/landing-features.css": "f1b5f9ea81bc3a1f",
-    "web/v3/landing-features.js": "fc31e71c0539c957", "web/v3/landing.html": "056165a4593284da",
-    "web/v3/landing-page.css": "caf9c1c9b493b65b", "web/v3/landing-page.js": "a59a3a7ec3942ad5",
+    "web/v3/landing-features.js": "700e522e7d5c5367", "web/v3/landing.html": "83de2c5d82d03dc4",
+    "web/v3/landing-page.css": "19ce683559008abc", "web/v3/landing-page.js": "62f116f87fbd7bde",
     "web/v3/landing-fallback.json": "e0d34723c2a983e8", "web/landing.html": "54471edaaa9771e4",
 }
 HEDGE = re.compile(r"\b(may|might|likely|probably|perhaps|possibly|could be|tonight)\b", re.I)
@@ -128,8 +130,9 @@ def test_ad_page_order_reviews_right_under_the_hero(srv, monkeypatch):
         assert f'id="jt-{job}"' in s and f'id="jp-{job}"' in s and f'data-demo="{job}"' in s
 
 
-def test_ad_page_shares_no_preview_image_while_the_trial_term_is_unread(srv, monkeypatch):
-    """/landing/og.png prints a trial term; the ad page prints none (not read from the Whop checkout), so it links no preview art."""
+def test_ad_page_shares_no_preview_image(srv, monkeypatch):
+    """The ad page links no preview art (it was left out while /landing/og.png printed a trial term; since 2026-11-30 the image
+    prints none - the free trial is offered nowhere - and the ad page still links none: unchanged behaviour)."""
     monkeypatch.setenv("LANDING_PUBLIC_URL", "https://propsgrader.com/")
     s = render(srv, monkeypatch)
     assert '<link rel="canonical" href="https://propsgrader.com/">' in s
@@ -145,9 +148,9 @@ def test_ad_page_has_no_record_only_registry_prices_and_no_network_or_storage(sr
     shown = re.findall(r"\$[\d,]+(?:\.\d+)?", visible(s))
     assert shown and set(shown) <= allowed, shown
     assert len(re.findall(r"\$[\d,]+(?:\.\d+)?", s)) == len(shown)           # no price hidden in a script, style or attribute
-    assert plans.grid_html(trial_url=JOIN, weekly_url=landing_v3.weekly_url(srv), include_trial=True) in s
+    assert plans.grid_html({"monthly": JOIN, "weekly": landing_v3.weekly_url(srv)}) in s
     assert 'class="pk-m"' not in s and "per month" not in s.lower() and "a month)" not in s     # no derived per-month figure
-    assert "current price and any trial terms" in s
+    assert "current price and terms before you pay" in s and "trial" not in visible(s).lower()
     js = inline_js(s)
     for bad in ("fetch(", "XMLHttpRequest", "localStorage", "sessionStorage", "document.cookie", "indexedDB", "sendBeacon", "WebSocket"):
         assert bad not in js, bad
@@ -421,9 +424,9 @@ def test_r3_ad_page_banned_landing_words_absent(srv, monkeypatch):
 
 
 def test_r3_plans_hide_applies_on_the_ad_page(srv, monkeypatch):
-    monkeypatch.setenv("PLANS_HIDE", "lifetime,weekly")
+    monkeypatch.setenv("PLANS_HIDE", "yearly,weekly")
     s = render(srv, monkeypatch)
-    assert "$500.00" not in s and "$9.99" not in s and "$24.99" in s and 'id="plans"' in s
+    assert "$249.99" not in s and "$9.99" not in s and "$24.99" in s and 'id="plans"' in s and "$500.00" not in s
 
 
 # ------------------------------------------------------------------------------------------------ review fixes (2026-11-30, r3 fix)

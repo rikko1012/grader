@@ -153,11 +153,11 @@ def test_landing_content_and_wording(srv):
     assert "<script src" not in s and "url(" not in s                          # no external scripts, no CSS images
     # 2026-11-16 refresh: the product is shown with real screenshots, served from this app only (never a remote image)
     assert set(re.findall(r'<img src="([^"]+)"', s)) <= {"/landing/board.webp", "/landing/card.webp", "/landing/odds.webp", "/landing/slips.webp", "/landing/slip.webp", "/landing/realslip-scout.webp", "/landing/realslip-pp.webp"}
-    # owner 2026-11-30 ("add more subscription options"): the only prices are the plan cards (plans.py, verified from Whop's checkout
-    # pages Nov 30); no other price unless LANDING_PRICE is set
+    # owner 2026-11-30 ("add more subscription options", then "3 tops"): the only prices are the plan cards (plans.py, verified from
+    # Whop's checkout pages Nov 30: Weekly, Monthly, Yearly); no other price unless LANDING_PRICE is set
     plans = s[s.index('<div class="plans" id="plans">'):s.index("</ul>", s.index('<div class="plans" id="plans">'))]
     assert "{{PRICE_LABEL}}" not in s and "{{PLAN_GRID}}" not in s and "$" not in _text(s.replace(plans, "").encode("utf-8"))
-    assert plans.count('<a class="pk-c') == 7 and "1&nbsp;day free" in plans and "<b>$500.00</b>" in plans
+    assert plans.count('<a class="pk-c') == 3 and "day free" not in plans and "<b>$249.99</b>" in plans and "$500.00" not in plans
     assert "realslip-pp" not in s                  # owner 2026-11-16: the PrizePicks screenshot never comes back on the page
 
 
@@ -215,14 +215,15 @@ def test_landing_bytes_are_one_object_per_version(srv, monkeypatch):
 
 def test_landing_join_goes_to_checkout_by_default(srv, monkeypatch):
     """Owner 2026-11-16: every Join button goes to Whop checkout, never the member app page that paywalls an ad visitor; the
-    member upgrade link (WHOP_UPGRADE_URL) does not change it. Owner blueprint 2026-11-22: the checkout is the 1-day free trial
-    (then $24.99/month), no longer paid Monthly checkout straight away."""
+    member upgrade link (WHOP_UPGRADE_URL) does not change it. Owner 2026-11-30 ("3 tops": Weekly, Monthly, Yearly, no free trial
+    anywhere): the checkout is Monthly ($24.99/month) again; the 2026-11-22 free-trial checkout is offered nowhere."""
     monkeypatch.delenv("LANDING_JOIN_URL")
     monkeypatch.setenv("WHOP_UPGRADE_URL", "https://whop.com/1timeesports/exp_W6a3m1Ps4dxbCG/app/")
     s = landing().decode("utf-8")
-    assert s.count('href="https://whop.com/checkout/plan_llXQ8ebwMzfRd"') >= 3 and "exp_W6a3m1Ps4dxbCG" not in s
-    # the paid Monthly checkout (no trial) appears once: its own plan card (owner 2026-11-30), never behind a Join button
-    assert s.count("plan_8d2GVuU7671mD") == 1 and '<a class="pk-c" href="https://whop.com/checkout/plan_8d2GVuU7671mD">' in s
+    assert s.count('href="https://whop.com/checkout/plan_8d2GVuU7671mD"') >= 4 and "exp_W6a3m1Ps4dxbCG" not in s
+    assert "plan_llXQ8ebwMzfRd" not in s                                       # the free trial: no button, no card
+    # Monthly is also its own (marked) plan card beside Weekly and Yearly
+    assert '<a class="pk-c ft" href="https://whop.com/checkout/plan_8d2GVuU7671mD">' in s
 
 
 def test_landing_ad_safe_wording(srv):

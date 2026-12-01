@@ -128,17 +128,18 @@ def test_cro_pass_structure(page, monkeypatch):
     landing_v3.reset()
     s = render(page)
     assert 'class="hx-page"' in s
-    micro = "1 day free · Then $24.99/mo · Cancel anytime"
-    assert s.count(micro) >= 3                                   # hero, Slip Studio, final
+    micro = "Monthly $24.99/mo · Cancel anytime"                 # owner 2026-11-30 "3 tops": no free trial, Join = Monthly
+    assert s.count(micro) >= 3 and "day free" not in s and "free for" not in s     # hero, Slip Studio, final
     assert 'data-to="' not in s and 'href="#record"' not in s and "graded picks" not in s and "<caption>" not in s
     assert re.search(r'<a href="#members"><span><span class="star" aria-hidden="true">★</span> <b>\d\.\d</b> · \d+ member reviews', s)
     assert 'id="record"' not in s and s.index('id="members"') < s.index('id="pricing"') < s.index('id="faq"') < s.index('id="final"')
     assert s.count('id="members"') == 1 and "hero-trust" in s       # markup kept; hidden in this layout
     card = s[s.index('id="plan"'):s.index('id="faq"')]
-    assert "Renews monthly until you cancel" in card
-    # owner 2026-11-30: every other plan follows the free-trial card as its own checkout link (plans.py), Weekly first
-    plans = s[s.index('<div class="plans" id="plans">'):s.index('id="faq"')]
-    assert s.index('id="plan"') < s.index('id="plans"') and plans.count('<a class="pk-c" href="https://whop.com/') == 6
+    assert "Every plan includes" in card and "<b>$" not in card             # what every plan includes: no price of its own
+    # owner 2026-11-30 ("3 tops"): Weekly, Monthly, Yearly as checkout link cards (plans.py), Weekly first, Monthly marked
+    plans = s[s.index('<div class="plans" id="plans">'):s.index('id="plan"')]
+    assert s.index('id="plans"') < s.index('id="plan"') and plans.count('<a class="pk-c') == 3 and plans.count('class="pk-c ft"') == 1
+    assert "Renews monthly until you cancel" in plans and plans.index("$9.99") < plans.index("$24.99") < plans.index("$249.99")
     assert "<b>$9.99</b><span>/week</span>" in plans and "Prefer weekly?" not in s and 'href="#plans">See every plan</a>' in s
     for q in ("Where do the grades come from?", "What does Lean mean?", "Which sports and apps?", "Does it work on my phone?"):
         assert q in s
