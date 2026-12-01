@@ -156,7 +156,11 @@ def prizepicks(body, sport, observed_at, league=None):
             continue
         allowed = a.get("allowed_wager_types")
         sides = {"over": ["over"], "under": ["under"], "under_or_over": ["over", "under"]}.get(allowed)
-        if allowed is None and a.get("odds_type") == "standard":
+        if a.get("odds_type") == "standard" and allowed in (None, "over", "under", "under_or_over"):
+            # owner 2026-12-01 ("Not offered - yes it is offered"): the app takes both sides on a standard line whatever
+            # allowed_wager_types says
+            sides = ["over", "under"]
+        elif allowed is None and a.get("odds_type") == "standard":
             sides = ["over", "under"]                  # sports/lines.py rule: missing = both sides (standard lines)
         elif allowed is None and a.get("odds_type") in ("demon", "goblin"):
             # soccer-grades-1120: PrizePicks demons / goblins are More-only - every one of the 9,031 demon / goblin rows
