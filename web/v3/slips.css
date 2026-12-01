@@ -462,3 +462,12 @@ html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg-name{flex
    narrower than that and do not move. */
 html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg>.sb-read{max-width:7.5rem;white-space:normal}
 html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg>.sb-read>b{white-space:nowrap}
+/* under 300 CSS px (a phone at 125% / 150% text size: 320px at 150% lays out at 213px) the read beside the name left the name's column
+   too narrow (a name ran 3px into 'Stake' / the chance): the read moves under the pick, as in the narrow slip rail. 300px and up keep
+   the side-by-side leg unchanged. */
+@media (max-width:299px){
+  html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg{grid-template-columns:36px minmax(0,1fr);grid-template-rows:none}
+  html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg>.sb-read{grid-column:2;grid-row:auto;order:1;flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 8px;max-width:none;margin-top:6px;text-align:left}
+  html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg>.sb-read>:is(small,.sc-grade,.sb-stake){margin:0}
+  html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg>:is(.u-leg-notes,.u-leg-advice,.u-problems,.u-below){order:2}
+}

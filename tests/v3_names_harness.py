@@ -1,5 +1,5 @@
-"""Long player names in the ACTIVE member interface (v3, html[data-ui-v3="1"]): shared harness for tests/test_ui_v3_names_browser.py and
-the wider local matrix (other engines, real web fonts, 768 / 1280, page zoom). Fixture data only, no network unless a caller asks for
+"""Long player names in the ACTIVE member interface (v3, html[data-ui-v3="1"]): shared harness for tests/test_v3_names_matrix_browser.py
+(real web fonts, font-loading failure, a wide fallback font; 320 / 360 / 390 / 414 px; 100%, 125% and 150%). Fixture data only, no network unless a caller asks for
 the real web fonts (font_mode="webfont" lets fonts.googleapis.com / fonts.gstatic.com through).
 
 Every measurement first proves it is reading the v3 interface: html[data-ui-v3="1"], the /v3/member.css bundle loaded with
