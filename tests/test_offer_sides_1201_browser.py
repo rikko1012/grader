@@ -135,4 +135,15 @@ def test_v3_book_line_with_no_grader_side_reads_the_model_estimate(ctx, env, exp
     row = p.locator("#hub-rows tr[data-record]", has_text="Only Over offered").first
     t = row.inner_text()
     assert "Model: Under" in t and "75.5%" in t and "24.5%" not in t, t
+    # the card opens on the model's side; on either side there is no add and no "Add Over"
+    row.locator(".h-player").first.click()
+    expect(p.locator("#hub-detail")).to_contain_text("No pick on this line", timeout=20000)
+    for sd in ("under", "over"):
+        tg = p.locator(f'#hub-detail [data-hub=history-side][data-id={sd}]')
+        if tg.count():
+            tg.first.click()
+        dec = p.locator("#hub-detail").inner_text()
+        assert "Add Over" not in dec and "Add Under" not in dec, (sd, dec[:600])
+        assert p.locator("#hub-detail [data-hub=detail-add]:not([disabled])").count() == 0
+        assert p.locator("#hub-detail [data-hub=open-line]:not([disabled])").count() == 0
     assert not p.errors
