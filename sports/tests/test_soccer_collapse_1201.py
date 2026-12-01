@@ -41,9 +41,13 @@ def board_rows(snap, at):
             and datetime.fromisoformat(r['start'].replace('Z', '+00:00')) > at]
 
 
+OFF82 = {}
+
+
 def watch_runs(env, n, step=45):
-    """n runs; -> (EPL seconds off the board, requests, [snapshots]) sampling every 5 s between runs."""
-    off, calls, snaps = 0, [], []
+    """n runs; -> (EPL seconds off the board, requests, [snapshots]) sampling every 5 s between runs. Tab 82's own off seconds
+    go to OFF82['last']."""
+    off, off82, calls, snaps = 0, 0, [], []
     for _ in range(n):
         env['calls'].clear()
         snap = board.collect('soccer')
@@ -52,9 +56,13 @@ def watch_runs(env, n, step=45):
         built = datetime.fromisoformat(snap['built_at'].replace('Z', '+00:00'))
         for t in range(0, step, 5):
             at = built + timedelta(seconds=t)
-            if not any(r.get('pp_league') == 'EPL' and r['variant'] == 'standard' for r in board_rows(snap, at)):
+            shown = board_rows(snap, at)
+            if not any(r.get('pp_league') == 'EPL' and r['variant'] == 'standard' for r in shown):
                 off += 5
+            if not any(not r.get('pp_league') and r['variant'] == 'standard' for r in shown):
+                off82 += 5
         env['clock'].t += timedelta(seconds=step)
+    OFF82['last'] = off82
     return off, calls, snaps
 
 
@@ -97,7 +105,10 @@ def test_the_live_backoff_shape_is_classed_rate_limited_never_withdrawn(env, mon
 
 
 def test_the_backoff_request_goes_to_the_source_with_the_most_member_lines(env, monkeypatch):
+    """The replay: EPL 12 member lines, tab 82 1. Recovery on: EPL off 45 s of the 12 min (was 585 s), the same requests; the
+    trade - tab 82's one line is off while the back-off keeps EPL on (measured, pinned below 600 s)."""
     off_new, calls_new, _ = _replay(env, monkeypatch, '1')
+    off82_new = OFF82['last']
     env['calls'].clear()
     # the same replay with recovery off, in a fresh state directory
     import shutil
@@ -105,8 +116,73 @@ def test_the_backoff_request_goes_to_the_source_with_the_most_member_lines(env, 
     env['clock'].t = datetime(2026, 11, 19, 16, 0, tzinfo=timezone.utc)
     env['fail'].clear()
     off_old, calls_old, _ = _replay(env, monkeypatch, '0')
-    assert off_new < off_old and off_new <= 240, (off_new, off_old)
-    assert len(calls_new) <= len(calls_old) + 1                     # never more requests than the previous back-off
+    off82_old = OFF82['last']
+    print(f"\nreplay: EPL off {off_new} s (recovery on) vs {off_old} s (off); tab 82 off {off82_new} s vs {off82_old} s; "
+          f"requests {len(calls_new)} vs {len(calls_old)}")
+    assert off_new < off_old and off_new <= 90, (off_new, off_old)
+    assert off82_old == 0 and off82_new <= 600, off82_new
+    assert len(calls_new) <= len(calls_old)                         # never more requests than the previous back-off
+
+
+def _keeps_failing(env, monkeypatch, recover, first_on_82=False):
+    """EPL answers 429 from some point and never recovers (a tab-specific failure the collector cannot tell from the IP's)."""
+    import shutil
+    shutil.rmtree(env['dir'], ignore_errors=True)
+    env['clock'].t = datetime(2026, 11, 19, 16, 0, tzinfo=timezone.utc)
+    env['fail'].clear()
+    monkeypatch.setenv('SCOUT_SOCCER_PP_RECOVER', recover)
+    setup(env, monkeypatch, n=3)
+    run(env, 10)
+    if first_on_82:
+        env['fail'][82] = 429                                        # the first 429 on tab 82, the second on EPL
+        for _ in range(8):
+            calls, _ = run(env, 1)[0]
+            if 82 in calls:
+                break
+        env['fail'].pop(82)
+    env['fail'][14] = 429
+    out = watch_runs(env, 30)
+    return out + (OFF82['last'],)
+
+
+@pytest.mark.parametrize('first_on_82', [False, True])
+def test_a_tab_that_keeps_failing_gets_one_back_off_try_and_never_more(env, monkeypatch, first_on_82):
+    """The flag-on twin of test_pp_soccer_keepalive_1130::test_a_failed_read_never_keeps_a_line_past_its_own_300_s: no row
+    past 300 s; the failing EPL tab gets ONE back-off try in the 22 min (whatever its fail count entering the back-off), never
+    while tab 82's own latest read failed; tab 82 off at most 60 s more than with recovery off; requests never more."""
+    _, calls_old, _, off82_old = _keeps_failing(env, monkeypatch, '0', first_on_82)
+    _, calls, snaps, off82 = _keeps_failing(env, monkeypatch, '1', first_on_82)
+    print(f"\nkeeps failing (first 429 on 82: {first_on_82}): tab 82 off {off82} s (recovery on) vs {off82_old} s (off); "
+          f"requests {len(calls)} vs {len(calls_old)}")
+    for snap in snaps:
+        built = datetime.fromisoformat(snap['built_at'].replace('Z', '+00:00'))
+        assert all(0 <= (built - datetime.fromisoformat(r['observed_at'].replace('Z', '+00:00'))).total_seconds()
+                   <= board.MAX_AGE for r in snap['offers'])
+    assert off82 - off82_old <= 60, (off82, off82_old)
+    st = board._read_json(env['dir'] / board.PP_STATE, {})
+    assert list((st.get('backoff_tries') or {})) == ['14']           # one try, kept 30 min across back-off episodes
+    assert len(calls) <= len(calls_old)
+
+
+def test_back_off_entered_on_a_tab_82_429_keeps_the_previous_pace(env, monkeypatch):
+    """Tab 82 drew the 429 that starts the back-off: no request on the next run (the slot opens when tab 82 is due, 170 s)."""
+    monkeypatch.setenv('SCOUT_SOCCER_PP_RECOVER', '1')
+    setup(env, monkeypatch)
+    run(env, 10)
+    env['fail'][82] = 429
+    for _ in range(20):
+        calls, _ = run(env, 1)[0]
+        if status(env)['backoff_until']:
+            break
+    assert status(env)['backoff_until'] and calls == [82]
+    t429 = env['clock'].t - timedelta(seconds=45)
+    env['fail'].pop(82)
+    for _ in range(8):
+        calls, snap = run(env, 1)[0]
+        if calls:
+            break
+    gap = (datetime.fromisoformat(snap['built_at'].replace('Z', '+00:00')) - t429).total_seconds()
+    assert calls and gap >= board.REREAD_MIN_S, (calls, gap)
 
 
 def test_back_off_keeps_tab_82_when_it_holds_as_many_lines(env, monkeypatch):
@@ -190,6 +266,50 @@ def test_a_cut_answer_is_a_failed_read_not_a_withdrawal(env, monkeypatch):
         run(env, 1)
     causes = {e['cause'] for e in events(env) if e['source'] == '14'}
     assert causes and 'withdrawn' not in causes and causes <= {'partial_response', 'withdrawn'}
+
+
+def two_games(env, a_start, b_start, a=(12, 188), b=(12, 188)):
+    """The EPL tab with two matches: a[0] / b[0] standard lines and a[1] / b[1] demon lines each."""
+    def body(tag, start, n, alt, game):
+        rows = [(f'14{tag}s{i}', f'p{tag}{i}', 'Shots', 1.5 + i, 'standard') for i in range(n)]
+        rows += [(f'14{tag}d{i}', f'p{tag}{i % max(1, n)}', 'Shots', 4.5 + i, 'demon') for i in range(alt)]
+        out = pp_tab(14, 'EPL', rows, teams=('Ipswich', 'Coventry'),
+                     full=(('Ipswich', 'Ipswich Town'), ('Coventry', 'Coventry City')), start=start)
+        txt = json.dumps(out).replace('"g14"', f'"{game}"')
+        return json.loads(txt)
+    parts = [body('a', a_start, *a, 'g14a') if a else None, body('b', b_start, *b, 'g14b') if b else None]
+    parts = [x for x in parts if x]
+    env['tabs'][14] = {'data': [d for x in parts for d in x['data']],
+                       'included': [i for x in parts for i in x['included']]}
+
+
+@pytest.mark.parametrize('list_age_s', [300, 1800])
+def test_a_kick_off_halving_the_tab_is_never_a_cut_answer(env, monkeypatch, list_age_s):
+    """A legitimate halving (one of two matches kicks off and leaves PrizePicks) with the /leagues count 5 or 30 min old: taken
+    whole at once - the other match's lines never leave the board (0 s off)."""
+    kick = '2026-11-19T16:09:00Z'
+    setup(env, monkeypatch, listed={**TAB82_EPL, 14: ('EPL', 400, 'soccer', None)})
+    two_games(env, kick, SOON)
+    run(env, 8)                                                      # to 16:06
+    st = board._read_json(env['dir'] / board.PP_STATE, {})
+    st['leagues']['fetched_at'] = (env['clock'].t - timedelta(seconds=list_age_s)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    (env['dir'] / board.PP_STATE).write_text(json.dumps(st), encoding='utf-8')
+    kick_dt = datetime.fromisoformat(kick.replace('Z', '+00:00'))
+    off_b = 0
+    for _ in range(14):
+        if env['clock'].t >= kick_dt:
+            two_games(env, kick, SOON, a=None, b=(12, 88))           # match A kicked off: 100 of the listed 400
+        env['calls'].clear()
+        snap = board.collect('soccer')
+        built = datetime.fromisoformat(snap['built_at'].replace('Z', '+00:00'))
+        for t in range(0, 45, 5):
+            shown = board_rows(snap, built + timedelta(seconds=t))
+            if sum(1 for r in shown if r['offer_id'].startswith('14bs')) < 12:
+                off_b += 5
+        env['clock'].t += timedelta(seconds=45)
+    e14 = next(lg for lg in status(env)['leagues'] if lg['id'] == 14)
+    assert e14['last_error'] != 'partial_tab' and off_b == 0, (e14, off_b)
+    assert not [e for e in events(env) if e['cause'] in ('partial_response', 'withdrawn')]
 
 
 def test_kill_switch_takes_a_cut_answer_as_before(env, monkeypatch):

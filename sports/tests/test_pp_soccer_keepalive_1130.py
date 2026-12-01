@@ -126,7 +126,10 @@ def test_without_epl_lines_the_next_league_takes_the_slot_and_stays(env, monkeyp
 
 def test_a_failed_read_never_keeps_a_line_past_its_own_300_s(env, monkeypatch):
     """EPL reads failing (429) from some point: at every snapshot no row is older than 300 s at its own built_at, the EPL rows
-    leave once their 300 s are over, and tab 82 stays on."""
+    leave once their 300 s are over, and tab 82 stays on.
+    soccer-collapse-1201: pinned with its back-off recovery off (the back-off then reads tab 82 only); the flag-on twin, where the
+    EPL tab gets one back-off try and tab 82 may be off once for at most 60 s, is in test_soccer_collapse_1201.py."""
+    monkeypatch.setenv('SCOUT_SOCCER_PP_RECOVER', '0')
     monkeypatch.setenv('SCOUT_SOCCER_PP_MAX_LEVEL', '1')
     monkeypatch.setenv('SCOUT_SOCCER_PP_START_LEVEL', '1')
     env['listed'] = dict(ONLY_82_EPL)

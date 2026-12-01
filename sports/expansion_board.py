@@ -655,23 +655,26 @@ def pp_credit_carry_on():
 
 # soccer-collapse-1201 (owner 2026-12-01: "Investigate the soccer collapse from 78 lines to 1 ... Add appropriate detection and
 # recovery. Preserve historical data, but never keep withdrawn offers actionable simply to maintain counts"). 04:39Z the member
-# board held 97 current offers (EPL tab 77, tab 82 20); 04:50Z 20 (tab 82 only); 04:55Z 97 again. The EPL tab's read drew
-# soccer's own second 429 in 15 min at 04:42:49Z, the 600 s back-off (until 04:52:50Z) read tab 82 only, and the EPL rows passed
-# their own 300 s at ~04:43 - a rate limit, not withdrawals (the sports service did not restart; the esports deploy at
-# 04:36Z does not feed this board). Now:
+# board held 97 current offers; 04:50Z 20 (tab 82 only, 1 with history); 04:55Z 97 again. Ops at 05:11Z: the EPL tab's read
+# drew soccer's own second 429 in 15 min at 04:42:49Z and the 600 s back-off (until 04:52:50Z) read tab 82 only; at 05:11-05:15Z
+# EPL held 75 of 76 with-history lines and tab 82 19 standard lines. Inferred (no per-row log of 04:39-04:55Z exists): the 77
+# missing lines were the EPL tab's, which passed their own 300 s at about 04:43 - a rate limit, not withdrawals (the sports
+# service did not restart; the esports deploy at 04:36Z does not feed this board). Now:
 #   - every run compares each source's member (standard) lines on the board with the run before; a drop of COLLAPSE_DROP or
 #     more (from at least COLLAPSE_MIN lines) is logged with its cause class (collapse_cause) to stderr and to the ops status,
 #     with counters by class. Lines that left are classed one by one: started, withdrawn (a complete read this run came back
 #     without them - removed at once, as before), or not confirmed: rate_limited / read_failed / partial_response /
 #     not_reread / unmapped / state_lost (their source was not read back in time; they left by the 300 s rule, unchanged).
-#   - a tab answering with under PARTIAL_RATIO of what /leagues lists for it (at least PARTIAL_MIN_LISTED) is a failed read
-#     ("partial_tab"), like an empty listed tab: its last good rows keep their own observed_at (so they still leave at 300 s)
-#     and /leagues is re-read; the absent offers are never taken as withdrawn on a cut answer.
+#   - a cut answer (_cut_answer: under PARTIAL_RATIO both of the tab's unstarted member lines still on the board and of what
+#     /leagues lists) is a failed read ("partial_tab"), like an empty listed tab: its last good rows keep their own observed_at
+#     (so they still leave at 300 s) and /leagues is re-read. A kick-off never counts as a cut (started lines are left out).
 #   - a kept league tab's one failed read that is not a rate limit is retried on the next run that has a request to spend
 #     (as tab 82 already was); never after a 429 / Retry-After, never more requests (the level's credit still pays).
-#   - the back-off's one request per REREAD_MIN_S goes to the kept source (tab 82 or a priority tab kicking off soon) whose last
-#     good read holds the most member lines - tab 82 on a tie, so the back-off is exactly as before when tab 82 holds as many.
-#     Same request count and pace; the cool-off branch is unchanged.
+#   - the back-off's one request per REREAD_MIN_S (opened exactly when tab 82 is due, as before) goes to the source (tab 82 or a
+#     priority tab kicking off soon) whose last good read holds the most member lines - tab 82 on a tie, so the back-off is
+#     exactly as before when tab 82 holds as many. A priority tab whose latest read was the rate limit gets one try per 30 min
+#     (BACKOFF_TRY_S), never while tab 82's own latest read failed; a tab failing otherwise is never tried. Trade: while the priority tab is kept on, tab 82's lines leave at their 300 s
+#     until the back-off ends. Same request count and pace; the cool-off branch is unchanged.
 # MAX_AGE (300 s) is never extended and no row is re-stamped. SCOUT_SOCCER_PP_RECOVER=0: the three behaviour changes off (the
 # detector still reports).
 PARTIAL_MIN_LISTED = 100
@@ -679,8 +682,32 @@ PARTIAL_RATIO = 0.5
 COLLAPSE_MIN = 10
 COLLAPSE_DROP = 0.5
 COLLAPSE_EVENTS = 30
+BACKOFF_TRY_S = 1800       # a tab whose latest read failed (rate limit) gets one back-off try per this long
 COLLAPSE_CLASSES = ("started", "withdrawn", "rate_limited", "read_failed", "partial_response", "not_reread", "unmapped",
                     "state_lost")
+
+
+def _cut_answer(entry, found, seen, listed, observed):
+    """A cut answer (soccer-collapse-1201): BOTH under PARTIAL_RATIO of the member lines of this tab's last good read that are
+    still inside their 300 s and not started (at least COLLAPSE_MIN of them - so a kick-off, which takes its lines off
+    PrizePicks, is never one) AND under PARTIAL_RATIO of what /leagues lists for the tab (at least PARTIAL_MIN_LISTED). A real
+    mass withdrawal of unstarted lines looks the same until /leagues is re-read; its lines then leave at their own 300 s at
+    the latest (never later), and the next read after the re-read list is taken whole."""
+    if not isinstance(listed, int) or listed < PARTIAL_MIN_LISTED or seen >= PARTIAL_RATIO * listed:
+        return False
+    now_dt = parse_utc(observed)
+    before = set()
+    for r in entry.get("rows") or []:
+        try:
+            age = (now_dt - parse_utc(r["observed_at"])).total_seconds()
+            if r.get("variant") == "standard" and parse_utc(r["start"]) > now_dt and 0 <= age <= MAX_AGE:
+                before.add(r["offer_id"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    if len(before) < COLLAPSE_MIN:
+        return False
+    still = sum(1 for r in found if r.get("variant") == "standard" and r["offer_id"] in before)
+    return still < PARTIAL_RATIO * len(before)
 
 
 def pp_recover_on():
@@ -889,7 +916,8 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
     no 429 on ANY PrizePicks consumer (soccer, tennis, NBA / NFL - expansion_sources.record_429), and halves at once on
     any 429 (the level that drew it is not tried again for CEILING_S). It never exceeds what re-reads every source
     every 180 s (max_level). A Retry-After hold (any consumer) means no request at all until it ends; another
-    consumer's 429 in the last COOL_S skips this run. Two own 429s within 15 min back off to tab 82 only, every 180 s,
+    consumer's 429 in the last COOL_S skips this run. Two own 429s within 15 min back off to one request every 180 s
+    (soccer-collapse-1201: to tab 82, or to the priority tab holding more member lines - see backoff_pick),
     for SCOUT_SOCCER_PP_BACKOFF_S (600 s). Requests of one run are SPACE_S apart (and the shared pace applies), and no
     request starts after RUN_BUDGET_S, so a run stays short.
 
@@ -1048,13 +1076,6 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
                 # a failed read, never "no lines". /leagues is re-read (at most every LEAGUES_REFRESH_MIN_S).
                 leagues["refresh"] = True
                 raise ValueError("empty_listed_tab")
-            whole = ((trusted or {}).get(str(lid)) or {}).get("count")
-            if (pp_recover_on() and isinstance(whole, int) and whole >= PARTIAL_MIN_LISTED
-                    and picked["seen"] < PARTIAL_RATIO * whole):
-                # soccer-collapse-1201: a cut answer (under half of what /leagues lists for the tab) is a failed read, never
-                # "these offers were withdrawn": the last good rows keep their own observed_at (gone at 300 s as always)
-                leagues["refresh"] = True
-                raise ValueError("partial_tab")
             found = adapters.prizepicks(body, "soccer", observed, None if lid == 82 else lid)
             from .expansion_images import remember
             remember(body, "soccer", directory)          # v3 card pictures only; never fails the read
@@ -1063,6 +1084,12 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
             if lid != 82:
                 found = [r for r in found if r["variant"] == "standard"]
             starts = sorted(r["start"] for r in found if r["variant"] == "standard")
+            if pp_recover_on() and _cut_answer(entry, found, picked["seen"],
+                                               ((trusted or {}).get(str(lid)) or {}).get("count"), observed):
+                # soccer-collapse-1201: a cut answer is a failed read, never "these offers were withdrawn": the last good rows
+                # keep their own observed_at (gone at their 300 s as always) and /leagues is re-read
+                leagues["refresh"] = True
+                raise ValueError("partial_tab")
             entry.pop("limited", None)
             entry.update(ok_at=observed, rows=found, parsed=parsed, kept=len(found), error=None,
                          std=sum(1 for r in found if r.get("variant") == "standard"),
@@ -1197,7 +1224,8 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
     # keep_capacity() sources on the board for good: tab 82, then the priority tabs kicking off soon, then the leagues already
     # on the board, then the soonest kick-off. Each request goes to the kept source whose rows leave the board soonest; a league
     # the level cannot keep on is not flashed on for one 300 s window and off again. The level (requests per 90 s), the per-run
-    # cap, spacing, back-off / cool-off (tab 82 only), the 170 s floor (due()) and MAX_AGE are unchanged.
+    # cap, spacing, back-off / cool-off (one request per 180 s; soccer-collapse-1201: the back-off's goes to backoff_pick()), the
+    # 170 s floor (due()) and MAX_AGE are unchanged.
     # SCOUT_SOCCER_PP_KEEPALIVE=0: the order above and the credit cap, exactly as before.
     ka_on, cap_k, kept, order = pp_keepalive_on(), keep_capacity(level, every, run_gap), [], []
     if ka_on:
@@ -1281,6 +1309,10 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
         picks = ready + spare + still_on
     backoff_left = -(_age_s(state.get("backoff_until"), now) or 0)
 
+    def failing_now(lid):
+        e = per.get(str(lid)) or {}
+        return (e.get("error_at") or "") > (e.get("ok_at") or "")
+
     def backoff_pick():
         """soccer-collapse-1201: the back-off's one request (as before: never sooner than REREAD_MIN_S after the last one) goes
         to the kept source whose last good read holds the most member (standard, not started) lines: tab 82, or a priority
@@ -1318,10 +1350,23 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
                 return int(e.get("died") or 0) < 2 and (int(e.get("fails") or 0) < 2 or bool(e.get("limited")))
             except (TypeError, ValueError):
                 return False
-        others = [lid for lid in order if lid != 82 and lid in prio_ids and soon(lid) and known(lid) and healthy(lid)]
-        # the slot opens exactly when the previous back-off would have read (tab 82 due), or when a candidate is due; then
-        # slow_at holds the next one REREAD_MIN_S away, so the request count and pace stay those of the previous back-off
-        if not (due(82, soon=False) or any(due(lid, soon=False) for lid in others)):
+        # a candidate whose latest read failed gets one back-off try, and only when that failure was a rate limit (the 429 that
+        # started the back-off is the shared IP's, not the tab's); a tab failing otherwise, or failing again, is not tried
+        tries = state.get("backoff_tries") if isinstance(state.get("backoff_tries"), dict) else {}
+
+        def once(lid):
+            e = per.get(str(lid)) or {}
+            if not failing(lid):
+                return True
+            last = _age_s(tries.get(str(lid)), now)
+            # not while tab 82's own latest read failed too: then tab 82 (whose rows are leaving) is asked first, as before
+            return (bool(e.get("limited")) and not failing(82)
+                    and (last is None or not 0 <= last < BACKOFF_TRY_S))
+        others = [lid for lid in order if lid != 82 and lid in prio_ids and soon(lid) and known(lid) and healthy(lid)
+                  and once(lid)]
+        # the slot opens exactly when the previous back-off would have read (tab 82 due, at its own pace), and slow_at holds
+        # the next one REREAD_MIN_S away, so the request count and pace are those of the previous back-off
+        if not due(82, soon=False):
             return None
         return max([82] + others, key=lambda lid: (member(lid), lid == 82))
 
@@ -1331,6 +1376,12 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
         pick = backoff_pick()
         if pick is not None and can_call():
             aimd["slow_at"] = now
+            if pick != 82 and failing_now(pick):
+                # one try per BACKOFF_TRY_S for a tab whose latest read failed (across back-off episodes: a tab that keeps
+                # failing costs tab 82 one slot per 30 min at most)
+                tries = state.get("backoff_tries") if isinstance(state.get("backoff_tries"), dict) else {}
+                state["backoff_tries"] = {k: v for k, v in tries.items()
+                                          if 0 <= (_age_s(v, now) or 10 ** 9) < BACKOFF_TRY_S} | {str(pick): now}
             read(pick, "coverage")
         stopped = stopped or "backoff"
         constrained = "backoff"
