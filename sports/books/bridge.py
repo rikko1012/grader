@@ -91,21 +91,38 @@ def store_game(con, league, platforms, event_id, batch, observed_at, complete, p
     store.quarantine_many(con, batch.quarantine, league, observed_at)
     removed = 0
     if complete and event_id:
-        seen = {(r.platform, r.offer_id) for r in batch.records}
-        stale = []
-        if prefix:
-            plats = set(platforms)
-            current = (o for _, o in store.offers(con, league=league, event_id=event_id, limit=100000)
-                       if o.platform in plats or o.platform.startswith(prefix))
-        else:
-            current = (o for p in platforms
-                       for _, o in store.offers(con, league=league, event_id=event_id, platform=p, limit=100000))
-        for o in current:
-            if (o.platform, o.offer_id) in seen or o.availability == "removed":
-                continue
-            stale.append(store.withdrawn(o, observed_at))
-        removed = store.put_many(con, stale)["revision"]
+        removed = store.put_many(con, withdrawals(con, league, platforms, event_id, batch, observed_at, prefix))["revision"]
     return {k: res[k] for k in ("inserted", "duplicate", "revision", "invalid")} | {"removed": removed}
+
+
+CURRENT_LIMIT = 100000
+
+
+def withdrawals(con, league, platforms, event_id, batch, observed_at, prefix=None):
+    """The 'removed' revisions store_game writes after a complete read: every CURRENT offer of these platforms (prefix:
+    of every platform starting with it too) on this game that the read no longer lists and that is not removed already
+    - the same offers, order and limit as reading store.offers(event_id=, platform=, limit=100000) per platform.
+
+    Keyed and bounded (arbfresh-1130): the identities come from metadata alone (store.current_offer_heads - nothing
+    decoded); only the ones this read did NOT list are decoded, hot ones by primary key, archived ones streamed from their
+    files (store.records_by_rid). The former full read decoded every current offer of the game per platform - for a
+    week-listed NFL game mostly archived, withdrawn identities - through the shared archive file LRU and killed the books
+    job over its memory cap. Identity = (platform, offer_id) = the record's (source, source_key)."""
+    seen = {(r.platform, r.offer_id) for r in batch.records}
+    if prefix:
+        plats = set(platforms)
+        heads = [h for h in store.current_offer_heads(con, league=league, event_id=event_id, limit=CURRENT_LIMIT)
+                 if h[3] in plats or (h[3] or "").startswith(prefix)]
+    else:
+        heads = [h for p in platforms
+                 for h in store.current_offer_heads(con, league=league, event_id=event_id, platform=p, limit=CURRENT_LIMIT)]
+    order = {}
+    for i, (rid, source, key, _plat) in enumerate(heads):
+        if (source, key) not in seen:
+            order.setdefault(rid, i)
+    stale = [(order[rid], store.withdrawn(o, observed_at)) for rid, o in store.records_by_rid(con, list(order))
+             if o.availability != "removed" and (o.platform, o.offer_id) not in seen]
+    return [o for _, o in sorted(stale, key=lambda x: x[0])]
 
 
 def sink(con, resolver_for):
@@ -128,4 +145,7 @@ def sink(con, resolver_for):
         for k in ("inserted", "revision", "duplicate", "removed"):
             t[k] += r[k]
     put.totals = totals
+    # preflight (books.worker._prepare): the resolver is built before the league's first provider read, so a failing
+    # build (ESPN down) sends no book request instead of failing in put() after one (arbfresh-1130 review)
+    put.prepare = lambda lg: resolver_for(lg["key"])
     return put

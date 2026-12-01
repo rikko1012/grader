@@ -171,6 +171,56 @@ builds; a league collector goes first at 15 min overdue (5 min stopped settle an
 
 **Books job (2026-11-06, owner: "pull FanDuel and BetRivers every 5-10 min, every 2-3 min in the 2 hours before games, so they stay under the 30-min stale cutoff").** Inside the ingest cycle the books were read every 36-60 min (the cycle waits behind settle, which shares its locks and ran ~20 min), so no NBA / NFL row had a market chance (15-min rule) and the Tools +EV sheet dropped ~1,000-2,000 quotes as older than 30 min. The freshness rules stay; the books now run as the light `books` job (no heavy slot, no shared lock: its writes are short per-game transactions) on the direct ladder. Politeness: one request per tab / game at 1 req/s per host (net.py), no retry inside a call, a 429 / 5xx cools the provider down 60 s doubling to 30 min, a 401 / 403 for 6 h, Retry-After obeyed in full - and the minute check sends nothing while a provider cools down.
 
+**Books freshness at the source (arbfresh-1130, owner: "Fix arbitrage freshness at the source ... Do not loosen
+freshness rules or manufacture opportunities").** Live 2026-11-30: the books job was killed over its cap
+(`killed_over_cap (117 > 108 MB)`, 28 kills in 8.7 h, one per ~18.6 min) in its NFL part; the killed process never
+released the books lease and the renewal used the pass-start clock, so every run for the next 15 min exited busy -
+FanDuel / BetRivers 14-18 min old against the 5-min arbitrage rule, NFL BetRivers / Bovada / Unibet AU unread for
+3-15 h. Cause (measured, Windows, synthetic live-shaped NFL slate: 14 games x 4 books, a week of line moves, cold rows
+moved by the real archive pass - files ~297 KB / ~8 MB of lines each, like production's 281 KB average): the sink's
+withdrawal check read every CURRENT offer of the game per platform through `records_all`, and for a week-listed NFL
+game most of those are archived withdrawn identities, so each call decoded archive files into the shared 32 MB file LRU
+(173-238 file loads per pass): one NFL pass 38 -> 143 MB peak. The provider reads themselves are small (live public
+NFL reads in a fresh process: BetRivers / Unibet AU / FanDuel / Bovada 4-6 MB Python peak, +7-8 MB RSS). Fixes (no
+grade, stake, projection, ladder or freshness-rule change; `ARB_MAX_AGE_S` stays 300):
+- withdrawal check keyed: identities from metadata only, only the ones a complete read no longer lists are decoded
+  (hot by primary key, archived streamed line by line - `archive.stream_payloads`, never the LRU); equality-tested
+  against the former full read (hot / archived, removed / still open, per platform and provider prefix). Same pass:
+  38 -> 53 MB peak, 0 LRU loads, 12.9 -> 9.2 s. A line that RETURNS after its identity was archived is still read
+  through the file cache by store.put: an archive file now loads line by line (no second copy of the file), parsed
+  rows are a 256-row working set per file (they had grown to ~14k rows, ~50 MB, outside the LRU's byte count), and the
+  books job runs with a 24 MB file cache (SPORTS_ARCHIVE_CACHE_MB in its env; SPORTS_JOB_BOOKS_ARCHIVE_CACHE_MB).
+  Whole job in one process (both passes, synthetic NBA 10 + NFL 14 games x 4 books, synthetic resolver of 2,000 events
+  + 32 x 60 roster players - the ESPN build's transient JSON is NOT measured), NBA 10% / NFL every line returning from
+  the archive: 84 MB / 70 s at 16 MB (1,338 file loads: the cache thrashes), 91 MB / 29 s at 24 (38 loads), 100 MB /
+  26 s at 32; nothing returning 58 MB / 15 s. The 108 MB cap is unchanged;
+- lease: 5-min TTL (was 15), renewed with the real clock before every game / league batch, a holder on this host whose
+  process is gone (/proc on Linux) is taken over at once by compare-and-swap; a lost lease stops the pass;
+- order: FanDuel / BetRivers (the only pair-eligible families for US members) first, game by game back to back, then
+  Bovada / OddsPapi, then Unibet AU / PointsBet AU; oldest-attempted rotation inside each tier. Same games, same
+  ladder (3 / 5 / 8 / 8 min), same requests per hour per provider - reads that the kills suppressed come back at the
+  configured rate, nothing above it;
+- two passes per run (review fix): the FanDuel / BetRivers tier of EVERY league first, then the other books (Bovada /
+  OddsPapi, then the AU books) league by league in reverse order - before, NBA's Bovada and Unibet AU reads (8 s /
+  12 s timeouts per request) all ran before NFL's first FanDuel read. Same games, same ladder;
+- the canonical resolver is built lazily, BEFORE a league's first provider read (`bridge.sink`'s prepare): a run that
+  reads nothing builds none, and when the build fails (ESPN down) the league's books are not read at all that run - as
+  on main - instead of one read per run of the same game (the sink raised before its next due time was written). One
+  league's resolver is held at a time (NBA, NFL, NFL reused, NBA again at most). A game's next due time is now written
+  before the sink, so any other sink failure (canonical store locked) cannot re-read a game above its ladder either;
+- ops (admin only): `feeds.books_worker` on /api/sports/admin/ops = lease holder / expiry / holder gone, per book its
+  tier, last successful read and age per league, last attempt, cooldown, error, and the job's `over_cap` / last exit.
+  Watch `scheduler.jobs.books.over_cap` (should stop rising) and `last_peak_rss_mb` after deploy.
+Expected older-leg age at a sheet build (Monte Carlo, scratch legage_sim: next read R + U(0,60) s, legs ~6 s apart,
+back-to-back board builds 63-88 s NBA / 35-63 s NFL, esports copies 20 s + 30 s): inside 2 h of the start (3-min rung)
+NBA 83% / NFL 96% of sheet builds under 300 s (median 230 / 189 s); 2-8 h (5 min) 53% / 65%; 8-72 h (8 min) 35% / 42%;
+with the 30-min model-forward window (~330 s without a board build) 72% / 85%, 46% / 57%, 30% / 37%. Holding every
+eligible game under 300 s further out needs a faster FanDuel / BetRivers rung (more requests) - an owner call.
+Model-forward (owner call, not changed): letting the board build run beside it does not fit the reservation queue -
+model-forward cap 850 MB (472 x 1.8; raised after nine kills past 720 MB on 2026-11-16) + a board build 540 MB = 1,390 >
+the 1,200 MB child budget even before the books job (108) and other light jobs; measured peaks are 391 / 278 (NBA) /
+111 (NFL) MB, so it would need lower caps or a bigger budget.
+
 **Sports jobs fix (2026-11-08).** Live ops at 13.8 h uptime: sheets killed over its cap 13 times (361 > 360 MB, in the
 results step), settle timed out 5 times in a row at 1,500 s (4 h backoff: settlement every ~4.5 h), model-forward
 exited 1 four times. Causes and fixes (no grade, chance, stake, side, projection or settlement change; equality tests in
@@ -309,7 +359,7 @@ Peak RSS measured 2026-10-24 on a copy of the real data (each job alone, `script
 | prebuilt | `sports.service snapshots` (slip pool) | 600 s (heavy-1118: 362-419 s a run live after c7e7114) | heavy | 160 | 105-117 | SPORTS_API |
 | ui-snapshots-nba / ui-snapshots-nfl | `sports.snapshots build <league> --no-results` (one process per league; slate games only, 2026-10-24) | 180 s AND right after every collector cycle of that league | heavy | 300 | live read 2026-10-25: NBA 90, NFL 137 (both in one process 152; prod both 251-265 = killed at 250). Stage RSS in manifest build_rss_mb, seconds in build_stage_s + service log "snapshots stage". Timeout 420 s on Standard. Overdue 300 s = urgent: goes first and later jobs may not take its slot (2026-10-31) | SPORTS_INGEST |
 | slips-ingest | `sports.slips ingest` | 5 min | light | 60 | 23 | SPORTS_INGEST |
-| books | `sports.worker books nba nfl` (FanDuel / BetRivers own feeds + OddsPapi when its guard allows; 2026-11-06 book-cadence). Each run first checks books.db (`books.worker.pending`, no request) and exits in ~1 s unless a game list, a game on the **direct** ladder (3 / 5 / 8 / 8 min inside 2 / 8 / 24 / 72 h of the start, then 12 h inside 7 days; the 24-72 h rung was 3 h until the 2026-11-06 site audit N1) or a blocked-book probe is due; then the ESPN resolver (shared caches) and one `run_once` pass. Store cap / `SPORTS_DISK_FREE_FLOOR_MB` checked before any write (exit 3 when paused). `SPORTS_BOOKS_JOB=0` = rollback (books back inside ingest-<league>) | every 60 s when a league is hot or has a game within 72 h (SPORTS_BOOKS_GAMEDAY_H, site audit N1), 180 s otherwise (SPORTS_BOOKS_HOT_S / _GAMEDAY_S / _IDLE_S) | light | 60 | 46 local, full 17-game NBA slate at real volume (28.6k side quotes, fake feeds); due check 35 MB / 0.6 s | SPORTS_INGEST |
+| books | `sports.worker books nba nfl` (FanDuel / BetRivers own feeds + OddsPapi when its guard allows; 2026-11-06 book-cadence). Each run first checks books.db (`books.worker.pending`, no request) and exits in ~1 s unless a game list, a game on the **direct** ladder (3 / 5 / 8 / 8 min inside 2 / 8 / 24 / 72 h of the start, then 12 h inside 7 days; the 24-72 h rung was 3 h until the 2026-11-06 site audit N1) or a blocked-book probe is due; then `run_once` passes (FanDuel / BetRivers of every league first, then the other books), the ESPN resolver (shared caches) built before a league's first read. Store cap / `SPORTS_DISK_FREE_FLOOR_MB` checked before any write (exit 3 when paused). `SPORTS_BOOKS_JOB=0` = rollback (books back inside ingest-<league>) | every 60 s when a league is hot or has a game within 72 h (SPORTS_BOOKS_GAMEDAY_H, site audit N1), 180 s otherwise (SPORTS_BOOKS_HOT_S / _GAMEDAY_S / _IDLE_S) | light | 60 | 46 local, full 17-game NBA slate at real volume (28.6k side quotes, fake feeds); due check 35 MB / 0.6 s; prod 2026-11-30 117 MB peak (killed, 108 cap) -> arbfresh-1130 keyed withdrawal check: synthetic NFL pass 143 -> 53 MB; whole job (both leagues, both passes, 24 MB file cache) 58 MB, 91 MB with every NFL line returning from the archive | SPORTS_INGEST |
 | ingest-nba / ingest-nfl | `sports.worker ingest <league> --bucket-min 1 --sources espn,pp,ud,injuries,oddsapi,polymarket,games` (one job per league; `books` only with SPORTS_BOOKS_JOB=0) | GAME-DAY cadence per league: 5 min from 2 h before its earliest upcoming tip, 10 min on a game day (tip within 18 h or a game under way), 15 min otherwise (SPORTS_INGEST_HOT_S / _GAMEDAY_S / _IDLE_S / _HOT_H / _GAMEDAY_H) | exclusive | 300 | prod 191-197 both leagues together | SPORTS_INGEST |
 | ingest-kalshi | `sports.worker ingest nba nfl --bucket-min 1 --sources kalshi` | 20 min in a league's 2 h pre-tip window, else 60 min (SPORTS_KALSHI_HOT_S / _IDLE_S) | heavy | 240 | prod 70-84 | SPORTS_INGEST |
 | settle | `sports.worker settle nba nfl --no-post` (+ catch-up of unsettled games since SPORTS_SETTLE_FLOOR, 40 per run); settling only since 2026-11-08 - starts `settle-post` when it exits 0 | 60 min | heavy | 120 | 58 | SPORTS_INGEST |

@@ -151,11 +151,11 @@ class _Files:
                 return hit[0]
         name = name_lookup(fid)
         path = Path(con_path).parent / "archive" / "records" / name
+        # arbfresh-1130: read line by line - the same lines as f.read().split(b"\n") without holding the whole
+        # decompressed file (~8 MB) next to its lines while loading (load peak ~2x -> ~1x the file)
         with lzma.open(path, "rb") as f:
-            raw = f.read()
-        lines = raw.split(b"\n")
-        if lines and lines[-1] == b"":
-            lines.pop()
+            lines = [ln[:-1] if ln.endswith(b"\n") else ln for ln in f]
+        raw_len = sum(len(ln) + 1 for ln in lines)
         parsed = _Lines(lines)
         with self.lock:
             self.stats["loads"] += 1
@@ -163,8 +163,8 @@ class _Files:
             if have is not None:                        # another thread loaded the same file meanwhile: keep ITS entry,
                 self.lru.move_to_end(key)               # never count the bytes twice (bug sweep 2026-11-06 #32)
                 return have[0]
-            self.lru[key] = (parsed, len(raw))
-            self.size += len(raw)
+            self.lru[key] = (parsed, raw_len)
+            self.size += raw_len
             while self.size > LRU_BYTES and len(self.lru) > 1:
                 _k, (_p, n) = self.lru.popitem(last=False)
                 self.size -= n
@@ -190,8 +190,14 @@ class _Files:
                 self.size -= self.lru.pop(k)[1]
 
 
+PARSED_ROWS_MAX = 256       # parsed rows kept per cached file (arbfresh-1130)
+
+
 class _Lines:
-    """One archive file's lines, each JSON-parsed only when a column of that row is asked for."""
+    """One archive file's lines, each JSON-parsed only when a column of that row is asked for. The parsed rows are a
+    small working set (records_all asks sports_arch for each file column of a row in turn), never the whole file:
+    arbfresh-1130 measured a books pass re-listing archived lines keep ~14k parsed rows (~50 MB) beside the LRU's
+    byte count, which counts only the raw lines. Values are identical either way (a dropped row is parsed again)."""
     __slots__ = ("raw", "done")
 
     def __init__(self, raw):
@@ -200,6 +206,8 @@ class _Lines:
     def __getitem__(self, i):
         d = self.done.get(i)
         if d is None:
+            if len(self.done) >= PARSED_ROWS_MAX:
+                self.done.clear()
             d = self.done[i] = json.loads(self.raw[i])
         return d
 
@@ -313,12 +321,8 @@ def install(con, db_path=None):
         return False
 
 
-def fetch_order(con, rids, batch=400):
-    """rids -> batches for `SELECT * FROM records_all WHERE rid IN (...)`: hot rids first, then archived rids grouped by
-    their file (in line order), so a selection spanning many archived rows decodes each file once."""
-    rids = list(rids)
-    if not rids:
-        return []
+def _locate(con, rids):
+    """{rid: (file id, line number)} for the archived rids among `rids` (index lookups only, no file read)."""
     where = {}
     for i in range(0, len(rids), 900):
         part = rids[i:i + 900]
@@ -330,6 +334,51 @@ def fetch_order(con, rids, batch=400):
         if _has_tables(con):
             for rid, fid, ln in con.execute(f"SELECT rid, file, ln FROM archive_rows WHERE rid IN ({q})", part):
                 where[rid] = (fid, ln)
+    return where
+
+
+def stream_payloads(con, rids):
+    """Archived rows among `rids` -> (rid, payload JSON text), the same payload records_all returns, one file at a time
+    and STREAMED: lzma line by line up to the last wanted line of each file, never through the shared FILES LRU.
+
+    arbfresh-1130: the books sink's withdrawal check reads each game's current offers per platform. An NFL game is listed
+    a week ahead, so most of its withdrawn identities are archived, one archive file per day (~8 MB of lines each, all
+    games of that day). Through records_all every call decoded those files into the LRU (32 MB + a ~16 MB load
+    transient): measured on a live-shaped synthetic NFL slate the sink alone took the books job from 37 to 123 MB, over
+    its 108 MB cap, and the job was killed every ~19 min. Here memory is one line plus the lzma decoder whatever the
+    file size; rids that are not archived are simply not returned (the caller reads them from the hot table)."""
+    rids = list(rids)
+    if not rids or not (_has2(con) or _has_tables(con)):
+        return
+    where = _locate(con, rids)
+    if not where:
+        return
+    by_file = {}
+    for rid, (fid, ln) in where.items():
+        by_file.setdefault(fid, {})[ln] = rid
+    base = Path(con.execute("PRAGMA database_list").fetchone()[2]).parent / "archive" / "records"
+    for fid in sorted(by_file):
+        want = by_file[fid]
+        row = con.execute("SELECT file FROM main.archive_files WHERE id = ?", (fid,)).fetchone()
+        if row is None:
+            raise sqlite3.DatabaseError(f"archive file id {fid} not in the manifest")
+        last = max(want)
+        with lzma.open(base / row[0], "rb") as f:
+            for i, raw in enumerate(f):
+                rid = want.get(i)
+                if rid is not None:
+                    yield rid, json.loads(raw)["payload"]
+                if i >= last:
+                    break
+
+
+def fetch_order(con, rids, batch=400):
+    """rids -> batches for `SELECT * FROM records_all WHERE rid IN (...)`: hot rids first, then archived rids grouped by
+    their file (in line order), so a selection spanning many archived rows decodes each file once."""
+    rids = list(rids)
+    if not rids:
+        return []
+    where = _locate(con, rids)
     hot = [r for r in rids if r not in where]
     arch = sorted((r for r in rids if r in where), key=lambda r: where[r])
     out = [hot[i:i + batch] for i in range(0, len(hot), batch)]

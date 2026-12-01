@@ -685,6 +685,48 @@ def iter_offers(con, league=None, event_id=None, player_id=None, stat=None, plat
     (OfferSnapshot.identity), so each kept identity has the same current revision and the same relative order as in
     the unfiltered listing, and only the kept identities' rows are read (model-forward 2026-11-11: the target list and
     the market-quote list each read every current offer row of the league)."""
+    w, a = _offer_where(league, event_id, player_id, stat, platform, platforms, exclude_platforms)
+    rows = _latest_rows(con, "offer", " AND ".join(w), a, as_of, limit,
+                        scoped=event_id is not None or player_id is not None, stream=True)
+    for r in rows:
+        yield r["record_id"], _rec(r)
+
+
+def current_offer_heads(con, league=None, event_id=None, platform=None, limit=5000):
+    """The identities store.offers(con, league=, event_id=, platform=, limit=) returns, same filter / CURRENT rule / order
+    / limit, from METADATA only (records_meta_all: no payload is decoded, no archive file is read) ->
+    [(rid, source, source_key, platform)]. Event-scoped (the books sink's withdrawal check, arbfresh-1130)."""
+    if event_id is None:
+        raise ValueError("current_offer_heads is event-scoped")
+    w, a = _offer_where(league, event_id, None, None, platform, None, None)
+    cond = f"kind = ? AND {CURRENT_SQL} AND " + " AND ".join(w)
+    rows = con.execute(f"SELECT rid, known_at, source, source_key, platform, MAX(revision) FROM records_meta_all WHERE "
+                       f"{cond} GROUP BY source, source_key ORDER BY known_at DESC, source, source_key LIMIT ?",
+                       ["offer"] + a + [int(limit)]).fetchall()
+    return [(r[0], r[2], r[3], r[4]) for r in rows]
+
+
+def records_by_rid(con, rids, batch=400):
+    """(rid, record) for each of `rids`: hot rows by primary key, archived rows streamed from their files
+    (archive.stream_payloads - not through the shared file LRU). Order: the hot ones in the order given, then the
+    archived ones file by file; each record is decoded only when the caller takes it."""
+    rids = list(rids)
+    found = set()
+    for i in range(0, len(rids), batch):
+        part = rids[i:i + batch]
+        got = {r[0]: r[1] for r in con.execute(f"SELECT rid, payload FROM records WHERE rid IN "
+                                               f"({','.join('?' * len(part))})", part).fetchall()}
+        for rid in part:
+            if rid in got:
+                found.add(rid)
+                yield rid, from_dict(_unpack(got[rid]))
+    rest = [r for r in rids if r not in found]
+    if rest:
+        for rid, payload in _archive().stream_payloads(con, rest):
+            yield rid, from_dict(_unpack(payload))
+
+
+def _offer_where(league, event_id, player_id, stat, platform, platforms, exclude_platforms):
     w, a = [], []
     for col, v in (("league", league), ("event_id", event_id), ("player_id", player_id), ("stat", stat),
                    ("platform", platform)):
@@ -701,10 +743,7 @@ def iter_offers(con, league=None, event_id=None, player_id=None, stat=None, plat
             ps = sorted(set(ps))
             w.append(f"source {op} ({','.join('?' * len(ps))})" if ps else ("0" if op == "IN" else "1"))
             a.extend(ps)
-    rows = _latest_rows(con, "offer", " AND ".join(w), a, as_of, limit,
-                        scoped=event_id is not None or player_id is not None, stream=True)
-    for r in rows:
-        yield r["record_id"], _rec(r)
+    return w, a
 
 
 def events(con, league=None, as_of=None, limit=2000):

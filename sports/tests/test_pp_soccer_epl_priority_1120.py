@@ -45,6 +45,7 @@ def test_priority_tabs_parse_only_mapped_league_tabs(monkeypatch):
 
 
 def test_level_one_keeps_epl_on_the_board_and_other_leagues_still_rotate(env, monkeypatch):
+    monkeypatch.setenv('SCOUT_SOCCER_PP_KEEPALIVE', '0')   # the rotation policy before boardfix-1130 (its rollback path)
     live_like(env)
     seen, reads, runs = coverage(env, monkeypatch)
     assert seen['SOCCER'] == 1.0                       # tab 82 never dark (its 180 s rate is untouched)
@@ -68,6 +69,7 @@ def test_before_after_numbers_at_level_one(env, monkeypatch, tmp_path):
 
 
 def test_priority_off_is_the_plain_rotation(env, monkeypatch):
+    monkeypatch.setenv('SCOUT_SOCCER_PP_KEEPALIVE', '0')   # the rotation policy before boardfix-1130 (its rollback path)
     live_like(env)
     seen, reads, _ = coverage(env, monkeypatch, priority='')
     # least-recently-attempted: every league tab gets the same number of reads (+-1), EPL included
@@ -79,6 +81,7 @@ def test_priority_off_is_the_plain_rotation(env, monkeypatch):
 
 
 def test_epl_far_from_kickoff_or_without_standard_lines_takes_no_priority(env, monkeypatch):
+    monkeypatch.setenv('SCOUT_SOCCER_PP_KEEPALIVE', '0')   # the rotation policy before boardfix-1130 (its rollback path)
     live_like(env, epl_start='2030-01-01T20:00:00Z')
     _, reads, _ = coverage(env, monkeypatch, n=60)
     league = [reads[k] for k in (14, 6, 536, 534, 531)]

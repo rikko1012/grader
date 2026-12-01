@@ -62,6 +62,21 @@ def private_sports_data(monkeypatch, tmp_path):
         con.close()
 
 
+@pytest.fixture(autouse=True)
+def uncapped_test_process():
+    """A test that runs a worker command in-process (worker.main applies the job's RLIMIT_AS to its own process) never
+    leaves pytest's process capped: on Linux every later test would die of MemoryError (CI 2026-11-30). POSIX only."""
+    try:
+        import resource
+        before = resource.getrlimit(resource.RLIMIT_AS)
+    except (ImportError, AttributeError, OSError, ValueError):
+        yield
+        return
+    yield
+    if resource.getrlimit(resource.RLIMIT_AS) != before:
+        resource.setrlimit(resource.RLIMIT_AS, before)          # raising the soft limit back up to the hard one
+
+
 @pytest.fixture
 def con():
     from sports import record

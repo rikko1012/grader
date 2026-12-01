@@ -43,6 +43,7 @@ Settlement reads each final box score once and hands the same body to the game s
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import os
 import sys
@@ -483,14 +484,16 @@ def ingest_league(con, league, sources=SOURCES):
     return out
 
 
-def _ingest_books(con, lg, resolver):
-    """FanDuel / BetRivers / OddsPapi through the books worker; every successful game read also becomes sc-1 offers."""
+def _ingest_books(con, lg, resolver=None, resolver_for=None, tiers=None, probe=True):
+    """FanDuel / BetRivers / OddsPapi through the books worker; every successful game read also becomes sc-1 offers.
+    resolver: built by the ingest cycle; resolver_for(league): the books job's lazy one (_BookResolvers). tiers /
+    probe: books.worker.run_once (the books job reads the pair tier of every league first)."""
     from .books import bridge, store as book_store, worker as book_worker
     with _COLLECT_LOCK:
         bdb = book_store.connect()
         try:
-            sink = bridge.sink(con, lambda league: resolver)
-            res = book_worker.run_once(bdb, (lg["key"],), sink=sink)
+            sink = bridge.sink(con, resolver_for or (lambda league: resolver))
+            res = book_worker.run_once(bdb, (lg["key"],), sink=sink, tiers=tiers, probe=probe)
             res["sc1_offers"] = sink.totals
             return res
         except Exception as e:                          # noqa: BLE001 - one source never stops the cycle
@@ -499,11 +502,11 @@ def _ingest_books(con, lg, resolver):
             bdb.close()
 
 
-def books_league(con, league, now=None):
+def books_league(con, league, now=None, tiers=None, resolvers=None, probe=True):
     """The books job for one league (scheduler "books"): exits at once - no provider request, no ESPN read, no canonical
-    write - unless books.worker.pending says a game list, a game on the direct ladder or a probe is due. Otherwise the
-    same pass the ingest cycle made before (_ingest_books): the canonical resolver first (ESPN events / rosters through
-    the shared caches), then books.worker.run_once with the sc-1 sink."""
+    write - unless books.worker.pending says a game list, a game on the direct ladder or a probe is due. Otherwise
+    books.worker.run_once with the sc-1 sink (only `tiers` when given); the canonical resolver (ESPN events / rosters
+    through the shared caches) is built lazily, before the league's first provider read (_BookResolvers)."""
     from .books import store as book_store, worker as book_worker
     with _COLLECT_LOCK:
         bdb = book_store.connect()
@@ -517,24 +520,81 @@ def books_league(con, league, now=None):
     lg = config.league(league)
     observed_at = now_utc()
     out = {"league": league, "due": True, "observed_at": observed_at}
-    resolver = build_resolver(con, lg, observed_at, out)
-    out["books"] = _ingest_books(con, lg, resolver)
+    resolvers = resolvers or _BookResolvers(con, observed_at)
+    out["books"] = _ingest_books(con, lg, resolver_for=resolvers.bind(league, out), tiers=tiers, probe=probe)
+    out["resolver_built"] = "espn_events" in out
     return out
+
+
+class _BookResolvers:
+    """resolver_for(league) for the books job's sinks (arbfresh-1130). The canonical resolver (ESPN events / rosters
+    through the shared caches) is built on the league's first provider read - bridge.sink's prepare runs it BEFORE that
+    read, so a failing build sends no book request (books.worker._prepare) - and a run that reads nothing (lease held,
+    nothing but a game list or a probe due, providers cooling down) builds none. ONE league's resolver is held at a time:
+    building another league's first releases it, so the two never sit in memory together (108 MB job cap). A failed
+    build is not retried in the same run (ESPN down: one attempt per league per run, no book read)."""
+
+    def __init__(self, con, observed_at):
+        self.con, self.observed_at = con, observed_at
+        self.league = self.resolver = None
+        self.errors, self.outs, self.builds = {}, {}, []
+
+    def bind(self, league, out):
+        """The out dict that receives the league's espn_events / espn_rosters counts (the pass that builds it)."""
+        self.outs[league] = out
+        return self
+
+    def __call__(self, league):
+        if league in self.errors:
+            raise self.errors[league]
+        if self.league != league:
+            self.league = self.resolver = None          # release the other league's resolver before building
+            gc.collect()
+            try:
+                r = build_resolver(self.con, config.league(league), self.observed_at, self.outs.setdefault(league, {}))
+            except Exception as e:                      # noqa: BLE001 - re-raised; the league's reads are skipped
+                self.errors[league] = e
+                raise
+            self.league, self.resolver = league, r
+            self.builds.append(league)
+        return self.resolver
 
 
 def cmd_books(a, con):
     """python -m sports.worker books nba nfl: FanDuel / BetRivers (+ OddsPapi when its guard allows) on the direct
     ladder (books/schedule.py), the scheduler's light "books" job. Exit 3 when ingestion is paused (store cap / disk
-    floor), so the scheduler records a failure instead of a silent success."""
+    floor), so the scheduler records a failure instead of a silent success.
+
+    arbfresh-1130 review: two passes over the leagues - first the pair tier (FanDuel / BetRivers, the only arbitrage
+    legs) of EVERY league, then the other books (Bovada / OddsPapi, the AU books) in reverse league order, so the last
+    league's resolver is reused. Before, NBA's Bovada and Unibet AU reads all ran before NFL's first FanDuel read. The
+    same games are read on the same ladder - only the order changes."""
+    from .books import worker as book_worker
     flags.require("SPORTS_INGEST")
     out = {}
-    for lg in a.leagues:
-        try:
-            out[lg] = books_league(con, lg)
-        except BudgetExceeded as e:
-            out[lg] = {"state": "failed", "error": str(e)}
-        except Exception as e:                          # noqa: BLE001 - one league never stops the other
-            out[lg] = {"state": "failed", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+    resolvers = _BookResolvers(con, now_utc())
+    leagues = list(a.leagues)
+    for phase, order in (("pair", leagues), ("other", leagues[::-1])):
+        tiers = (book_worker.PAIR_TIER,) if phase == "pair" else book_worker.OTHER_TIERS
+        for lg in order:
+            prev = out.get(lg)
+            if prev is not None and (prev.get("state") == "failed" or not prev.get("due")):
+                continue                                # paused / nothing due in the pair pass: not re-checked
+            try:
+                r = books_league(con, lg, tiers=tiers, resolvers=resolvers, probe=phase == "other")
+            except BudgetExceeded as e:
+                r = {"state": "failed", "error": str(e)}
+            except Exception as e:                      # noqa: BLE001 - one league never stops the other
+                r = {"state": "failed", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+            if prev is None:
+                out[lg] = r
+            else:
+                prev["books_other"] = r.get("books", r)
+                prev["resolver_built"] = bool(prev.get("resolver_built") or r.get("resolver_built"))
+                for k in ("espn_events", "espn_rosters"):
+                    if k in r and k not in prev:
+                        prev[k] = r[k]
+    out["resolver_builds"] = resolvers.builds
     out["rss_mb"] = rss_mb()
     _print(out)
     if a.leagues and all("ingestion paused" in str((out.get(lg) or {}).get("error") or "") for lg in a.leagues):
