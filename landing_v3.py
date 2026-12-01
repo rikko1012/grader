@@ -110,7 +110,7 @@ def pro_enabled():
 # The sports switcher: what the member board lists per sport. Markets are the stat names on the member boards of 2026-12-01
 # (CS2, NBA, NFL, soccer, tennis read that day; LoL's board was between events, its three markets are the ones lol/center/markets.py
 # maps: kills, assists, deaths). Only stats whose rows carried a side and a chance that day are listed: the NBA combos, steals, blocks
-# and turnovers and the NFL attempts / completions / touchdown / combo lines are on the board but not graded, so they are not here. The three card lines per sport were read off one open live card per sport the same day (LoL: the
+# and turnovers and the NFL pass attempts / completions / touchdown / combo lines are on the board but not graded, so they are not here. The three card lines per sport were read off one open live card per sport the same day (LoL: the
 # history fields workspace_lol.py builds). Facts about the product only - no number, no result, no claim, and none of the
 # landing's avoided phrases. A sport that is switched off is left out.
 PRO_SPORTS = {
@@ -933,9 +933,10 @@ def _ranked(doc):
     return [(r, q, cut, False) for cut, _h, _n, r, q in pick]
 
 
-def wall(doc):
+def wall(doc, stars=False):
     """(head html, cards html, review count, average or None). Handles are left off (owner brief: no member names on the sales page);
-    each card says 'Paying member, <date>'. The average shows only from 10 reviews. The head links to /reviews."""
+    each card says 'Paying member, <date>'. The average shows only from 10 reviews. The head links to /reviews. stars (the
+    2026-12-01 upgrade pass only): each card leads with that review's own star count - read from the review, never assumed."""
     s = (doc or {}).get("summary") or {}
     n = int(s.get("count") or 0)
     if not n:
@@ -948,7 +949,11 @@ def wall(doc):
         more = ' <a class="tl" href="/reviews">Full review</a>' if cut else ""
         # an excerpt is always a run of whole sentences, so it prints with no ellipsis (critic round 7: ". …" read as a broken cut);
         # the card's "Full review" link says there is more
-        cards.append(f'<li><figure class="rq"><blockquote><p>&ldquo;{esc(curly(quote))}&rdquo;</p></blockquote>'
+        st = ""
+        if stars and isinstance(r.get("stars"), int) and 1 <= r["stars"] <= 5:
+            st = (f'<p class="rq-st"><span aria-hidden="true">{"★" * r["stars"]}<i>{"★" * (5 - r["stars"])}</i></span>'
+                  f'<span class="sr-only">Rated {r["stars"]} out of 5</span></p>')
+        cards.append(f'<li><figure class="rq">{st}<blockquote><p>&ldquo;{esc(curly(quote))}&rdquo;</p></blockquote>'
                      f'<figcaption>Paying member, {esc(_date(d))}{more}</figcaption></figure></li>')
     head = (f"from {n} reviews, all published" if avg is not None else "reviews, all published")
     return head, "".join(cards), n, avg
@@ -1092,7 +1097,7 @@ def build(srv, join_url, fetch=True):
         fpick, fhl = frame_pick(fb) if fb else ([], False)
         if len(fpick) >= FRAME_MIN or (fpick and not pick):
             board, pick, hl, saved = fb, fpick, fhl, True
-    head, cards, nrv, avg = wall(inp["reviews"])
+    head, cards, nrv, avg = wall(inp["reviews"], stars=pro_enabled())
     shown = pick                                      # frame_pick puts the highlighted (phone) row first
     gap_src = live_rows or (_rows(board, n=10 ** 6)[0] if pick else [])     # the gap panel and map bars read the live board first
     skip = (shown[0][0][0].get("player") or {}).get("key") if shown else None

@@ -185,9 +185,41 @@ def test_scene_numbers_are_the_saved_examples(page):
                  "name: 'Tutu Atwell', sub: 'GB at LAR', side: 'Under', line: 23.5, stat: 'Receiving yards', per: 'Full game', p: 70.7, g: 'A'"):
         assert frag in feat, frag
     tools = s[s.index('<ul class="tl-grid">'):s.index("</ul>", s.index('<ul class="tl-grid">'))]
-    assert set(re.findall(r"\d+(?:\.\d+)?%", visible(tools))) == {"58.8%", "53.8%"}
+    assert set(re.findall(r"\d+(?:\.\d+)?%", visible(tools))) == {"58.8%", "53.8%", "58.6%", "63.1%"}
+    # every tile, value by value, against the saved rows (a Lean row never takes a letter)
+    rows = {m.group(1): m for m in re.finditer(r"\{name: '([^']+)', role: '[^']*', team: '[^']*', match: '[^']*', proj: ([\d.]+),\s*"
+                                               r"ud: \{line: ([\d.]+)(?:, from: ([\d.]+))?, side: '(\w+)', p: ([\d.]+), g: (null|'[^']+')[^}]*\}, "
+                                               r"pp: \{line: ([\d.]+)(?:, from: [\d.]+)?, side: '(\w+)', p: ([\d.]+), g: (null|'[^']+')", feat)}
+    assert {"Twistzz", "JBOEN", "FL1T"} <= set(rows)
+
+    def letter(g, side):
+        return f"Lean {side}" if g == "null" else g.strip("'").replace("-", "−")
+    tw = rows["Twistzz"]
+    cmp_ = re.search(r'<div class="vz vz-cmp".*?</div></div>', tools, re.S).group(0)
+    assert f'<small>PrizePicks</small><b>{tw.group(8)}</b><span>{tw.group(9)} {float(tw.group(10)):.1f}%</span><i class="hw-g">{letter(tw.group(11), tw.group(9))}</i>' in cmp_
+    assert f'<small>Underdog</small><b>{tw.group(3)}</b><span>{tw.group(5)} {float(tw.group(6)):.1f}%</span><i class="hw-g lean">{letter(tw.group(7), tw.group(5))}</i>' in cmp_
+    assert tw.group(7) == "null" and 'class="hw-g lean">Lean Under' in cmp_          # the Underdog line is a Lean: no letter
+    assert f'<small>Opened</small><b>{tw.group(4)}</b>' in tools and f'<small>Now</small><b>{tw.group(3)}</b>' in tools
+    assert f'<em class="mv-tag">Line moved from {tw.group(4)}</em>' in tools and float(tw.group(4)) > float(tw.group(3))
+    h2h = [int(x) for x in re.findall(r"<span><b>(\d+)</b><i>Under</i></span>", tools)]
+    assert h2h == [28, 23, 25] and all(v < float(tw.group(8)) for v in h2h) and f"line {tw.group(8)}" in tools
+    res = re.search(r'<div class="fl-res">(.*?)</div>', tools, re.S).group(1)
+    for name in ("Twistzz", "JBOEN", "FL1T"):               # the filter's result: Underdog, Under, lines that differ between the apps
+        r = rows[name]
+        assert r.group(5) == "Under" and r.group(3) != r.group(8)
+        cls = "hw-g lean" if r.group(7) == "null" else "hw-g"
+        assert f'<span><b>{name}</b> Under {r.group(3)}<i class="{cls}">{letter(r.group(7), "Under")}</i></span>' in res, name
+    assert res.count("<span>") == 3
+    for nm, sd, ln, g in (("EmiliaQAQ", "Over", "24.5", "B"), ("Brandon Miller", "Under", "3.5", "A"), ("Tutu Atwell", "Under", "23.5", "A")):
+        assert f"<b>{nm}</b> {sd} {ln}<i class=\"hw-g{' a' if g == 'A' else ''}\">{g}</i>" in tools, nm
+    assert "<small>All-hit payout</small><b>6×</b>" in tools and "<span>3 picks</span>" in tools          # Power, three picks
+    assert f"<b>Twistzz · Under {tw.group(8)}</b>" in tools and f"Line <b>{tw.group(8)}</b>" in tools and f"Estimate <b>{float(tw.group(10)):.1f}%</b>" in tools
+    for name in ("Twistzz", "JBOEN", "FL1T"):               # the device scene repeats the hero's PrizePicks rows
+        r = rows[name]
+        assert f"<span><b>{name}</b>Under {r.group(8)}<em>{float(r.group(10)):.1f}%</em><i class=\"hw-g\">{letter(r.group(11), 'Under')}</i></span>" in tools, name
     # both blocks say what they are, and each scene is decoration beside words that carry the meaning
-    assert s.count("Saved examples from the member board, Nov 25, 2026. Not current lines.") == 2
+    assert s.count("Saved examples from the member board, Nov 25, 2026. Not current lines. A model estimate is a chance, not a promise.") == 1
+    assert s.count("Saved example rows from the member board, Nov 25, 2026. Not current lines.") == 1
     scenes = re.findall(r'<div class="(?:hw-v|vz) [^"]*"([^>]*)>', s)
     assert len(scenes) == 11 and all('aria-hidden="true"' in a for a in scenes)
     assert tools.count("<h3>") == 8 and how.count("<h3>") == 3 and how.count("<p>") == 3
@@ -204,6 +236,23 @@ def test_new_scripts_and_styles_stay_inside_the_rules():
     frames = "".join(re.findall(r"(?s)@keyframes[^{]*\{((?:[^{}]*\{[^{}]*\})*)", css))
     assert not re.search(r"\b(width|height|margin|padding|font-size)\s*:", frames)
 
+
+
+def test_each_review_card_shows_that_reviews_own_stars(page, monkeypatch):
+    """The stars on a card are read from the review it quotes - never a fixed five."""
+    s = render(page)
+    cards = re.findall(r'<li><figure class="rq">(.*?)</figure></li>', s, re.S)
+    assert cards and all('<p class="rq-st">' in c for c in cards)
+    assert all('<span aria-hidden="true">★★★★★<i></i></span><span class="sr-only">Rated 5 out of 5</span>' in c for c in cards)   # the fixture's are all five
+    four = dict(REVIEWS, reviews=[dict(r, stars=4) if r["id"] == 7 else r for r in REVIEWS["reviews"]])
+    seed(page, monkeypatch, board(), rv=four)
+    landing_v3.reset()
+    s = render(page)
+    card = next(c for c in re.findall(r'<li><figure class="rq">(.*?)</figure></li>', s, re.S) if "Reasons behind each prop" in c)
+    assert '<span aria-hidden="true">★★★★<i>★</i></span><span class="sr-only">Rated 4 out of 5</span>' in card
+    monkeypatch.setenv("SCOUT_LANDING_PRO", "0")            # the prior page prints no stars on its cards
+    landing_v3.reset()
+    assert "rq-st" not in render(page)
 
 
 def test_request_path_serves_one_built_object(page, monkeypatch):
@@ -482,11 +531,11 @@ def test_tool_tiles_play_in_view_and_end_complete(browser, live, size):
     c, p = open_(browser, live, size, motion="no-preference")
     try:
         assert p.locator(".tl-grid li.play").count() == 0                   # nothing plays before it is seen
-        top = p.evaluate("document.querySelector('#tools').getBoundingClientRect().top + scrollY")
-        end = p.evaluate("document.querySelector('#tools').getBoundingClientRect().bottom + scrollY")
-        y = top - 200
-        while y < end:
-            p.evaluate(f"window.scrollTo(0, {y})"); p.wait_for_timeout(250); y += 300
+        # each tile is brought into view and waited for (the page above is still settling on a slow machine: its demo stages
+        # draw as they are reached, so a walk by pixel offsets measured up front can stop short of the last row)
+        for i in range(8):
+            p.evaluate("i => document.querySelectorAll('.tl-grid li')[i].scrollIntoView({block: 'center', behavior: 'instant'})", i)
+            p.wait_for_function("i => document.querySelectorAll('.tl-grid li')[i].classList.contains('play')", arg=i, timeout=8000)
         assert p.locator(".tl-grid li.play").count() == 8
         p.wait_for_timeout(4200)                                            # the longest scene (the two lines trading the ring) has ended
         assert p.evaluate("""[...document.querySelectorAll('.vz-bars i.u, .vz-line, .vz-tal span, .vc, .mv, .mv-dot, .mv-tag, .h2h span, .fl-chips span, .au-set span, .au-legs span, .au-pay, .vp-saved, .dv')]
@@ -541,8 +590,25 @@ def test_hero_window_controls_work_and_no_text_overlaps_on_the_upgraded_page(bro
 
 
 def test_a_visitor_click_takes_over_from_the_tour_on_the_upgraded_page(browser, live):
-    import tests.test_landing_hero as H
-    H.test_a_visitor_click_takes_over_from_the_tour(browser, live)
+    """The hero's tour starts when 35% of its window is in view. On the upgraded page the window sits under a centred head, so
+    in a wide fallback font the first screen can show less than that: the window is scrolled into view first, as a visitor
+    would. From there the prior page's rule holds: a real click takes over and Replay starts the tour again."""
+    c, p = open_(browser, live, (1440, 900), motion="no-preference")
+    try:
+        p.evaluate("document.getElementById('hx').scrollIntoView({block: 'center', behavior: 'instant'})")
+        p.wait_for_function("document.getElementById('hx').classList.contains('hx-auto')", timeout=15000)
+        p.wait_for_timeout(1500)
+        p.click("#hx .hx-row[data-id=jbo] .hx-pick")
+        p.wait_for_timeout(3000)
+        assert p.evaluate("document.querySelector('#hx .hx-row.on').dataset.id") == "jbo"
+        assert not p.evaluate("document.getElementById('hx').classList.contains('hx-auto')")
+        p.click("#hx .hx-replay"); p.wait_for_timeout(300)
+        assert p.evaluate("document.getElementById('hx').classList.contains('hx-auto')")
+        # the window lies flat: no tilt that a resting pointer could switch on and off
+        assert p.evaluate("getComputedStyle(document.querySelector('#hx .hx-win')).transform") in ("none", "matrix(1, 0, 0, 1, 0, 0)")
+        assert not p.errs, p.errs
+    finally:
+        c.close()
 
 
 def test_footer_compliance_line_is_untouched_by_the_scenes(browser, live):

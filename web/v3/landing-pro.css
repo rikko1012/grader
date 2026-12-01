@@ -235,16 +235,16 @@ body.pro .final h2 br+*{color:inherit}
   body.pro .why-t td.pg svg{margin-top:2px}
 }
 @media(max-width:600px){
-  body.pro .hx-hero.real-hero{padding:30px 0 44px}
+  body.pro .hx-hero.real-hero{padding:20px 0 44px}
   body.pro .hx-hero .real-heading h1{font-size:clamp(36px,10.6vw,46px);max-width:none;text-wrap:balance}
   body.pro .hx-hero .real-heading h1 br{display:none}
-  body.pro .hx-hero .real-heading>p.pro-sub{margin:18px 0 24px!important;font-size:16.5px}
-  body.pro .pro-pill{margin-bottom:20px;font-size:13px;min-height:36px}
+  body.pro .hx-hero .real-heading>p.pro-sub{margin:14px 0 20px!important;font-size:16.5px;line-height:1.5}
+  body.pro .pro-pill{margin-bottom:16px;font-size:13px;min-height:34px}
   body.pro .hx-hero .real-heading>.real-actions{width:100%;flex-direction:column;align-items:stretch;gap:8px}
   body.pro .hx-hero .real-actions .hero-secondary{justify-content:center;min-height:48px;border-radius:14px}
   body.pro .hx-hero .real-actions .hx-go{border-radius:14px}
   body.pro .pro-sports{display:none}
-  body.pro .hx{margin-top:32px}
+  body.pro .hx{margin-top:26px}
   body.pro .fx-intro{padding-top:68px;gap:14px}
   body.pro .fx-intro h2{font-size:32px}
   body.pro .fx-rail{justify-content:flex-start;margin-top:6px;align-self:stretch;max-width:none}
@@ -305,6 +305,7 @@ body.pro .real-hero:after{background:
   radial-gradient(ellipse 46% 34% at 50% 2%,rgba(76,200,240,.2),transparent 70%),
   radial-gradient(ellipse 34% 30% at 12% 50%,rgba(124,140,255,.16),transparent 72%),
   radial-gradient(ellipse 34% 30% at 90% 56%,rgba(76,200,240,.12),transparent 72%)}
+body.pro .hx-win,body.pro .hx-win:hover,body.pro .hx:focus-within .hx-win{transform:none}
 body.pro .hx-win{box-shadow:0 50px 120px -50px rgba(0,0,0,.9),0 30px 80px -40px rgba(76,200,240,.28),0 0 0 1px rgba(160,180,230,.16)}
 body.pro .hx:after{bottom:-90px;height:260px}
 
@@ -420,7 +421,7 @@ body.pro .tl-c .tl-i svg{width:18px;height:18px}
 body.pro .tl-grid .tl-c p{grid-column:1/-1;margin-top:10px}
 body.pro .vz{container-type:inline-size;position:relative;height:168px;padding:18px 20px 0;border-bottom:1px solid var(--pro-edge);background:radial-gradient(ellipse 90% 80% at 50% 0%,rgba(76,200,240,.08),transparent 70%),#0a0f1a;overflow:hidden;font-size:clamp(10.2px,4.17cqw,12.5px);line-height:1.3;color:var(--sc-text)}
 body.pro .tl-grid li:nth-child(even) .vz{background:radial-gradient(ellipse 90% 80% at 50% 0%,rgba(124,140,255,.1),transparent 70%),#0a0f1a}
-body.pro .vz.vz-hist,body.pro .vz.vz-auto{height:auto;min-height:168px;padding-bottom:14px}
+body.pro .vz.vz-hist,body.pro .vz.vz-auto,body.pro .vz.vz-filt{height:auto;min-height:168px;padding-bottom:14px}
 body.pro .vz small{font-size:clamp(9px,3.67cqw,11px);color:var(--sc-faint)}
 /* history */
 body.pro .vz-bars{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;align-items:end;gap:clamp(5.7px,1.6cqw,7px);height:84px;padding:0 clamp(62.3px,23cqw,76px) 0 2px}
@@ -463,9 +464,6 @@ body.pro .h2h i{font-style:normal;font-size:clamp(9px,3.67cqw,11px);font-weight:
 /* filtering */
 body.pro .fl-chips{display:flex;flex-wrap:wrap;gap:7px;padding-top:4px}
 body.pro .fl-chips span{padding:6px 11px;border:1px solid rgba(76,200,240,.55);border-radius:999px;background:rgba(76,200,240,.14);color:#bfeeff;font-size:clamp(9.8px,4.00cqw,12px);font-weight:500;white-space:nowrap}
-body.pro .fl-rows{display:grid;gap:7px;margin-top:16px}
-body.pro .fl-rows i{height:15px;border-radius:5px;background:linear-gradient(90deg,#1a2338 0 22%,transparent 22% 26%,#161e31 26% 58%,transparent 58% 62%,#1a2338 62% 74%,transparent 74% 78%,rgba(76,200,240,.35) 78% 86%,transparent 86%)}
-body.pro .fl-rows i.out{opacity:.22}
 /* auto-build */
 body.pro .vz-auto{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:'set pay' 'legs legs';align-content:start;gap:9px 12px;padding-top:14px}
 body.pro .au-set{grid-area:set;display:flex;flex-wrap:wrap;gap:5px}
@@ -490,9 +488,7 @@ body.pro .vp-saved span b{color:var(--sc-text)}
 body.pro .vz-dev{display:flex;align-items:flex-end;justify-content:center;gap:18px}
 body.pro .dv{display:grid;align-content:start;gap:7px;padding:12px;border:1px solid var(--pro-edge2);border-bottom:0;background:#0c1220}
 body.pro .dv.desk{width:58%;height:124px;border-radius:12px 12px 0 0}
-body.pro .dv.phone{width:92px;height:140px;border-radius:16px 16px 0 0;box-shadow:-18px 10px 40px -10px #000}
-body.pro .dv i{height:13px;border-radius:4px;background:linear-gradient(90deg,#1a2338 0 30%,transparent 30% 36%,#161e31 36% 70%,transparent 70% 76%,rgba(76,200,240,.4) 76% 90%,transparent 90%)}
-body.pro .dv.phone i{background:linear-gradient(90deg,#1a2338 0 55%,transparent 55% 64%,rgba(76,200,240,.4) 64%)}
+body.pro .dv.phone{width:auto;min-width:96px;height:140px;border-radius:16px 16px 0 0;box-shadow:-18px 10px 40px -10px #000}
 /* the tiles play once in view, and again under a pointer */
 .motion body.pro .tl-grid li.play .vz-bars i{animation:vz-grow .7s var(--pro-ez) both}
 .motion body.pro .tl-grid li.play .vz-bars i:nth-child(2){animation-delay:.05s}.motion body.pro .tl-grid li.play .vz-bars i:nth-child(3){animation-delay:.1s}
@@ -514,7 +510,6 @@ body.pro .dv.phone i{background:linear-gradient(90deg,#1a2338 0 55%,transparent 
 .motion body.pro .tl-grid li.play .fl-chips span{animation:vz-chip .4s var(--pro-ez) both}
 .motion body.pro .tl-grid li.play .fl-chips .c1{animation-delay:.2s}.motion body.pro .tl-grid li.play .fl-chips .c2{animation-delay:.6s}
 .motion body.pro .tl-grid li.play .fl-chips .c3{animation-delay:1s}.motion body.pro .tl-grid li.play .fl-chips .c4{animation-delay:1.4s}
-.motion body.pro .tl-grid li.play .fl-rows i.out{animation:vz-dim .5s 1.6s linear both}
 .motion body.pro .tl-grid li.play .au-set span{animation:pro-in .35s var(--pro-ez) both}
 .motion body.pro .tl-grid li.play .au-set span:nth-child(2){animation-delay:.1s}.motion body.pro .tl-grid li.play .au-set span:nth-child(3){animation-delay:.2s}
 .motion body.pro .tl-grid li.play .au-legs span{animation:hw-leg .45s var(--pro-ez) both}
@@ -593,7 +588,7 @@ body.pro .review-track .rq:before{content:'';position:absolute;right:18px;top:14
   body.pro .vz-pick{grid-template-columns:auto minmax(0,1fr);row-gap:10px}
   body.pro .vp-saved{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:2px 14px;padding:8px 12px}
 }
-@container (max-width:250px){
+@container (max-width:268px){
   body.pro .hw-av,body.pro .hw-who small{display:none}
   body.pro .hw-row{grid-template-columns:minmax(0,1fr) auto auto auto;gap:5px;padding:9px 3px}
   body.pro .hw-sd{padding:3px 4px}
@@ -707,3 +702,68 @@ body.pro #review-play{padding:0 14px;font-size:13px}
   body.pro .fx-st2 div{padding:8px 5px}
   body.pro .fx-st2 small{font-size:10.5px}
 }
+/* round 4: tested fixes from the second review */
+/* sports: the mark has its own room at the panel's right, never behind the market pills */
+body.pro .sp-main{padding-right:196px}
+body.pro .sp-gl{right:22px;top:50%;bottom:auto;transform:translateY(-50%);opacity:.16}
+@media(max-width:600px){body.pro .sp-main{padding-right:20px}body.pro .sp-gl{width:44px;height:44px;right:16px;top:16px;bottom:auto;transform:none;opacity:.3}}
+@media(max-width:359px){body.pro .sp-main{padding-right:16px}}
+/* history tile: a bar under the line carries its number inside the bar, clear of the dashed line */
+body.pro .vz-bars i.u em{top:5px;color:#06231a;font-weight:600}
+/* plan cards: a real button, named for its plan (wide screens; phones keep the row with its arrow) */
+@media(min-width:761px){
+  body.pro .pk-c:after{content:'Choose plan';align-self:stretch;display:grid;place-items:center;width:auto;height:46px;border-radius:12px;font:600 15px/1 var(--sans,inherit);color:var(--sc-text);background-color:#ffffff0d;background-position:right 16px center}
+  body.pro .pk li:nth-child(1) .pk-c:after{content:'Choose Weekly'}
+  body.pro .pk li:nth-child(2) .pk-c:after{content:'Choose Monthly'}
+  body.pro .pk li:nth-child(3) .pk-c:after{content:'Choose Yearly'}
+  body.pro .pk-c.ft:after{color:#05121A;box-shadow:0 10px 26px -12px rgba(76,200,240,.8)}
+  body.pro .pk-c:hover:after{transform:none;background-color:#ffffff1a}
+  body.pro .pk-c.ft:hover:after{background-color:var(--sc-accent)}
+  body.pro .pk-t{margin-bottom:18px}
+}
+body.pro .pricing .pro-k{margin-bottom:18px}
+/* tools: labels no smaller than 10.5 px; the Auto-build scene keeps the row's 168 px so titles share a baseline */
+body.pro .vz small{font-size:clamp(10.5px,3.67cqw,11px)}
+body.pro .h2h i{font-size:clamp(10.5px,3.67cqw,11px)}
+body.pro .mv-tag{font-size:clamp(10.5px,3.83cqw,11.5px)}
+body.pro .vz-auto{gap:7px 12px;padding-top:12px}
+body.pro .vz.vz-auto{padding-bottom:8px}
+body.pro .au-legs{gap:4px}
+/* filter and device scenes: saved rows, not placeholder bars */
+body.pro .fl-res{display:grid;gap:5px;margin-top:12px}
+body.pro .fl-res span,body.pro .dv span{display:flex;align-items:center;gap:7px;padding:6px 9px;border:1px solid var(--pro-edge);border-radius:9px;background:#0c1220;font-size:clamp(9.8px,4.00cqw,12px);color:#c6d0e0;white-space:nowrap}
+body.pro .fl-res b,body.pro .dv b{color:var(--sc-text);font-weight:600}
+body.pro .fl-res .hw-g,body.pro .dv .hw-g{margin-left:auto;height:20px;min-width:22px;font-size:11px}
+body.pro .dv{gap:5px;padding:10px}
+body.pro .dv span{padding:5px 8px;font-size:clamp(9.5px,2.4cqw,11px);border-radius:7px}
+body.pro .dv em{font-style:normal;color:var(--sc-muted);margin-left:auto}
+body.pro .dv em+.hw-g{margin-left:0}
+body.pro .dv.phone span{padding:5px 7px;font-size:10.5px}
+.motion body.pro .tl-grid li.play .fl-res span{animation:hw-leg .45s var(--pro-ez) both}
+.motion body.pro .tl-grid li.play .fl-res span:nth-child(1){animation-delay:1.6s}.motion body.pro .tl-grid li.play .fl-res span:nth-child(2){animation-delay:1.75s}.motion body.pro .tl-grid li.play .fl-res span:nth-child(3){animation-delay:1.9s}
+/* the slip section reads differently from the line section above it: a centred head, its three points as a card row */
+@media(min-width:981px){
+  body.pro #f-slip .fx-copy{grid-template-columns:minmax(0,1fr);grid-template-rows:none;justify-items:center;text-align:center}
+  body.pro #f-slip .fx-copy>div:first-child{display:flex;flex-direction:column;align-items:center}
+  body.pro #f-slip .fx-copy .fx-lead{grid-column:1;max-width:60ch}
+  body.pro #f-slip .fx-acts{grid-column:1;grid-row:3;justify-content:center;margin-top:26px}
+  body.pro #f-slip .fx-pts{grid-column:1;grid-row:4;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;width:100%;margin-top:40px;text-align:left}
+  body.pro #f-slip .fx-pts li{margin:0;padding:18px 18px 18px 46px;border:1px solid var(--pro-edge);border-radius:14px;background:linear-gradient(180deg,#101727,#0b111d)}
+  body.pro #f-slip .fx-pts li:before{left:20px;top:24px}
+  /* product windows: the rows fill their column instead of leaving an empty band under them */
+  body.pro .fx-sboard{display:flex;flex-direction:column}
+  body.pro .fx-sboard .fx-srow{flex:1 1 auto;max-height:88px}
+  body.pro .hx-board{display:flex;flex-direction:column}
+  body.pro .hx-rows{flex:1 1 auto;display:grid;grid-auto-rows:1fr}
+}
+/* reviews: each card leads with that review's own stars; the quote is the content */
+body.pro .review-track .rq{padding:26px 26px 22px}
+body.pro .review-track .rq blockquote{padding-right:0}
+body.pro .rq-st{margin:0 0 16px;font-size:15px;line-height:1;letter-spacing:3px;color:#F5C451}
+body.pro .rq-st i{font-style:normal;color:#ffffff26}
+body.pro .review-track .rq blockquote p{font-size:18.5px;line-height:1.5;letter-spacing:-.01em;text-wrap:pretty}
+body.pro .review-track .rq:before{right:24px;top:22px;width:30px;height:23px;opacity:.9}
+body.pro .review-track .rq figcaption{margin-top:auto;padding-top:22px}
+@media(max-width:600px){body.pro .review-track .rq blockquote p{font-size:17px}}
+body.pro .fin-act{border-radius:18px;border-color:var(--pro-edge)}
+body.pro .foot .rg{color:var(--sc-muted)}

@@ -520,7 +520,9 @@ def test_search_jumps_to_the_player_with_props_grouped_by_stat(browser, env, siz
         assert p.locator("tr.h-player-row").count() >= 4
         assert p.evaluate("localStorage.getItem('scout-board-group')") == "player"
         if size is DESK:                                                                                # the player header pins while his props scroll
-            assert p.locator("tr.h-player-row>td").first.evaluate("e=>getComputedStyle(e).position") == "sticky"
+            # read in one step from the live document: through a locator the row can be replaced by the board's refresh
+            # between finding it and reading it, and a detached node's computed position is '' (CI run 46687302347)
+            assert p.evaluate("getComputedStyle(document.querySelector('tr.h-player-row>td')).position") == "sticky"
         p.reload()
         p.wait_for_selector("tr.h-player-row")
         p.locator("[data-hub=group-by][data-id=prop]").click()

@@ -84,6 +84,9 @@ OVERLAP = r"""() => {
 
 @pytest.mark.parametrize("size", [(360, 740), (390, 844), (768, 1024), (1024, 768), (1440, 900)])
 def test_hero_controls_work_and_no_text_overlaps(browser, live, size):
+    # Not in the CI browser job. With the web font blocked on Linux (a much wider fallback face) the prior page's rows run
+    # "est." into "Lean" at 768 and 1024 px; that page is the rollback and its files are frozen. The upgraded page wraps the
+    # row and runs this same function in the job (tests/test_landing_pro.py); here it runs locally, on the prior page.
     c = browser.new_context(viewport={"width": size[0], "height": size[1]}, reduced_motion="reduce")
     c.route("https://fonts.*/**", lambda r: r.abort())      # measure in the fallback face, not while the web font is still arriving
     p = c.new_page(); errs = []
