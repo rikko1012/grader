@@ -1192,6 +1192,28 @@
       if (f && f.nodeType === 3 && /^Across 1 books:/.test(f.nodeValue)) f.nodeValue = f.nodeValue.replace(/^Across 1 books:/, 'Across 1 book:');
     });
   }
+  /* v3names-1201: the name in the card's header is never cut. A name that fits at the approved 30px keeps it (no inline size); a word
+     wider than the header's name column (e.g. 'Antetokounmpo' at 320px) steps the size down until the name fits, to 17px at the least,
+     and only then breaks inside the word. Re-checked when the width or the fonts change (one header, a few layout reads). */
+  var FIT_MAX = 30, FIT_MIN = 17;
+  function fitName(h3) {
+    if (!h3) return;
+    var s = h3.style;
+    s.fontSize = ''; s.overflowWrap = '';
+    if (h3.scrollWidth <= h3.clientWidth + 1) return;
+    var px = Math.max(FIT_MIN, Math.min(FIT_MAX - 1, Math.floor(FIT_MAX * h3.clientWidth / h3.scrollWidth)));
+    s.fontSize = px + 'px';
+    while (h3.scrollWidth > h3.clientWidth + 1 && px > FIT_MIN) { px -= 1; s.fontSize = px + 'px'; }
+    if (h3.scrollWidth > h3.clientWidth + 1) s.overflowWrap = 'anywhere';
+  }
+  var fitQ = 0;
+  function refit() {
+    fitQ = 0;
+    fitName(document.querySelector('#hub-detail > .h-card-head > .h-card-id h3'));
+  }
+  function refitSoon() { if (!fitQ) fitQ = requestAnimationFrame(refit); }
+  window.addEventListener('resize', refitSoon, {passive: true});
+  try { if (document.fonts) { document.fonts.addEventListener('loadingdone', refitSoon); document.fonts.ready.then(refitSoon); } } catch (e) { /* no font events: the size set at paint stays */ }
   function paint() {
     var cur = current();
     if (!cur) return;
@@ -1222,6 +1244,7 @@
         if (wn.__html !== wh) { wn.innerHTML = wh; wn.__html = wh; }
       } else if (wn) wn.remove();
       if (matchHtml(r, doc)) head.classList.add('v3p-head'); else head.classList.remove('v3p-head');
+      fitName(h3);
     }
     var st = strip();
     var lead = put(box, 'v3p-lead', leadHtml(r, doc, st), head);

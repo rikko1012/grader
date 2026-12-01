@@ -718,3 +718,17 @@ html[data-ui-v3] #u-hub .sc-bd-skel .sc-sk.c{width:32px;height:32px;border-radiu
     html[data-ui-v3]:not([data-theme]) #u-hub #hub-board-section .h-table-wrap{box-shadow:inset 0 0 0 1px rgba(14,19,32,.08)}
   }
 }
+
+/* ---- v3names-1201: long player names on the phone / tablet card (<= 1100px) ---- */
+/* Line 1 shares its tracks with line 4, whose controls (books, +N props, watch, add) size the right-hand tracks: the side + chance
+   cell spanned all four of them, so a long name got what was left (55px for 'Giannis Antetokounmpo' at 320px, five lines broken
+   inside words). The side + chance now takes the last three tracks (it fits there: it is narrower than those controls) and the
+   name the first five. A one-line name keeps its place (its left and top are the cell's, unchanged). */
+@media (max-width:1100px){
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td.h-c-player{grid-column:1/6}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-scout>:is(.h-direction,.h-direction-options){grid-column:6/-1}
+  /* the name is the card's tap target: at least 44px tall (it was 20-39px: a one-line name with nothing under it was 20px). 12px of
+     padding above and below grows the button to 44px or more; the same negative margin keeps its text and everything around it where
+     it was (the extra area lies in the row's own top padding and the gap above the market line). */
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-player{padding-block:12px!important;margin-block:-12px!important}
+}
