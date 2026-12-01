@@ -247,12 +247,20 @@ def _raise_or_return(failed):
     return failed
 
 
-def shared(key, compute, ttl=RESULT_TTL):
+class SharedWaitTimeout(Exception):
+    """shared(..., wait=s): the running computation did not finish within s seconds for this caller (it keeps running)."""
+
+
+def shared(key, compute, ttl=RESULT_TTL, wait=None):
     """Run compute() once per key: callers arriving while it runs wait for that answer, callers
     within `ttl` seconds after get it instantly. compute() returns (status, body_bytes).
     A failure (compute raised, or a status other than 200 / 404) goes to the callers that waited for it and to callers
     within FAIL_KEEP s - they don't each run it again (2026-10-13 audit: 8 waiters waited 1..8 s, and a member crowd
     multiplied the requests to a failing upstream) - and is never kept as a result beyond that.
+    wait (edge700-1201, opt-in): a caller that finds the computation already running waits at most this many seconds, then
+    raises SharedWaitTimeout; the computation goes on and its answer is kept for the next caller. A member page that gives up
+    on a read after 15 s and reads again later otherwise left one parked server thread per abandoned read (a 100 s stall with
+    700 members x 4 sports: 10,500 threads). None = wait as before.
     A request in the smoke-test namespace gets its own key for a build that appends to a production log (smoke_ns.LOGGED_KEYS)."""
     key = smoke_ns.shared_key(key)
     now = time.time()
@@ -270,7 +278,9 @@ def shared(key, compute, ttl=RESULT_TTL):
     if failed is not None:
         return _raise_or_return(failed)
     if not leader:
-        if not ev.wait(900):
+        if not ev.wait(900 if wait is None else wait):
+            if wait is not None:
+                raise SharedWaitTimeout(key)            # this caller gives up; the leader keeps the key and stores its answer
             return shared(key, compute, ttl)            # still running after 15 min: wait for it again
         failed = getattr(ev, "failed", None)            # the leader's failure, handed to everyone who waited for it
         if failed is not None:
@@ -279,7 +289,7 @@ def shared(key, compute, ttl=RESULT_TTL):
             hit = _RESULTS.get(key)
         if hit:
             return hit[1], hit[2]
-        return shared(key, compute, ttl)
+        return shared(key, compute, ttl, wait)
     failed = None
     try:
         out = compute()
