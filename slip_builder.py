@@ -579,10 +579,60 @@ def _connect(path):
     return con
 
 
+def test_db_path():
+    """The owner's smoke-test namespace (smoke_ns) keeps its batches here, never in the members' slip_studio.db."""
+    import smoke_ns
+    return Path(DB_PATH).parent / smoke_ns.DIR / "slip_studio.db"
+
+
+def _db_path():
+    import smoke_ns
+    return test_db_path() if smoke_ns.active() else Path(DB_PATH)
+
+
+def test_counts():
+    """{"files": [...], "rows": {table: n}} of the smoke-test studio database. Read-only; nothing is created."""
+    path = test_db_path()
+    files = [p.name for p in (path, Path(str(path) + "-wal"), Path(str(path) + "-shm")) if p.exists()]
+    rows = {}
+    if path.exists():
+        from sqlite_ro import ro_connect
+        con = ro_connect(path, timeout=5)
+        try:
+            for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").fetchall():
+                rows[t] = con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
+        finally:
+            con.close()
+    return {"path": str(path), "files": files, "rows": rows}
+
+
+def purge_test():
+    """Close the pooled connections of the smoke-test studio database and delete its files. -> the file names removed."""
+    path = test_db_path()
+    key = str(path)
+    with _LOCK:
+        idle = _POOL.pop(key, [])
+        _INIT.discard(key)
+    for con in idle:
+        try:
+            con.close()
+        except Exception:                      # noqa: BLE001 - a closed connection is still gone
+            pass
+    removed = []
+    for p in (path, Path(str(path) + "-wal"), Path(str(path) + "-shm")):
+        try:
+            p.unlink()
+            removed.append("studio/" + p.name)
+        except FileNotFoundError:
+            pass
+    return removed
+
+
 @contextmanager
 def _db(write=False):
-    """A pooled connection; write=True runs inside one BEGIN IMMEDIATE transaction (all or nothing, one writer)."""
-    path = Path(DB_PATH)
+    """A pooled connection; write=True runs inside one BEGIN IMMEDIATE transaction (all or nothing, one writer).
+    A request in the smoke-test namespace gets that namespace's own database (test_db_path)."""
+    path = _db_path()
     key = str(path)
     with _LOCK:
         idle = _POOL.setdefault(key, [])

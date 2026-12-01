@@ -41,6 +41,7 @@ import platform_rules
 import pplink
 import slips
 import slip_batches
+import smoke_ns                 # the owner's live smoke-test namespace (X-Load-Test + X-Test-Member): own files, no production log
 import comparison
 import prizepicks
 import records
@@ -251,7 +252,9 @@ def shared(key, compute, ttl=RESULT_TTL):
     within `ttl` seconds after get it instantly. compute() returns (status, body_bytes).
     A failure (compute raised, or a status other than 200 / 404) goes to the callers that waited for it and to callers
     within FAIL_KEEP s - they don't each run it again (2026-10-13 audit: 8 waiters waited 1..8 s, and a member crowd
-    multiplied the requests to a failing upstream) - and is never kept as a result beyond that."""
+    multiplied the requests to a failing upstream) - and is never kept as a result beyond that.
+    A request in the smoke-test namespace gets its own key for a build that appends to a production log (smoke_ns.LOGGED_KEYS)."""
+    key = smoke_ns.shared_key(key)
     now = time.time()
     with _RG:
         hit = _RESULTS.get(key)
@@ -5058,6 +5061,26 @@ def failure_body(e, path=""):
                                               else "Something went wrong - please try again") + f" (ref {ref})"}
 
 
+def smoke_ns_status():
+    """GET /admin/test_ns.json: the smoke-test namespace's files and row counts (admin token). Read-only."""
+    import slip_builder
+    import workspace_api
+    return {"header": smoke_ns.HEADER, "requires": ["X-Load-Test (admin token)", "X-Test-Member"],
+            "logged_builds_own_key": sorted(smoke_ns.LOGGED_KEYS), "workspace": workspace_api.test_counts(), "studio": slip_builder.test_counts()}
+
+
+def smoke_ns_purge():
+    """POST /admin/test_ns/purge: delete the smoke-test namespace's own files (member state, receipts, slips, studio batches)
+    and every cached copy of them; production files are never opened. -> the counts before and after (after: all zero)."""
+    import slip_builder
+    import workspace_api
+    before = {"workspace": workspace_api.test_counts(), "studio": slip_builder.test_counts()}
+    removed = workspace_api.purge_test() + slip_builder.purge_test()
+    after = {"workspace": workspace_api.test_counts(), "studio": slip_builder.test_counts()}
+    ok = not after["workspace"]["files"] and not after["studio"]["files"]
+    return {"ok": ok, "before": before, "removed": removed, "after": after}
+
+
 def token_eq(given, secret):
     """Constant-time token check on bytes (audit 54: compare_digest on str raises TypeError for any non-ASCII value, so
     a stray header or ?token= gave a 500 / a dropped POST instead of a refusal)."""
@@ -5193,6 +5216,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "same-origin")
         if BUILD_ID:                                   # the running build, for open tabs' new-version notice (web/scout-build.js)
             self.send_header("X-Scout-Build", BUILD_ID)
+        if smoke_ns.active():                          # smoke-test namespace: the script proves isolation before it writes
+            self.send_header(smoke_ns.HEADER, "1")
         for k, v in csp_headers():                     # SCOUT_CSP / SCOUT_HSTS switches: off = nothing added here
             self.send_header(k, v)
         for k, v in headers.items():
@@ -5270,6 +5295,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self):
+        with smoke_ns.scope(self.smoke_member()):
+            return self._do_get()
+
+    def smoke_member(self):
+        """The smoke-test namespace member: the owner's load-test header (admin token) AND a non-empty X-Test-Member.
+        A plain load test, a forged X-Test-Member and every member request -> None (unchanged)."""
+        sfx = smoke_ns.clean(self.headers.get("X-Test-Member"))
+        return sfx if sfx and self.load_test() else None
+
+    def _do_get(self):
         self._t0 = time.time()
         REQUESTS_SEEN[0] += 1
         self._sess, self._renew = False, None           # per request (a kept-alive connection reuses this handler)
@@ -5585,6 +5620,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/admin/line_usual.json" and self.authed(q.get("token")) and os.environ.get("SCOUT_LINE_USUAL") == "1":
                 import cs2_line_usual                     # lu-1 side store summary (cached ADMIN_TTL), coverage per pass and the
                 return self.send(200, cs2_line_usual.admin_cached(), headers={"Cache-Control": "no-store"})   # background closing comparison
+            if u.path == "/admin/test_ns.json" and self.authed(q.get("token")):
+                return self.send(200, smoke_ns_status())
             if u.path == "/admin/slip_batches.json" and self.authed(q.get("token")):
                 return self.send(200, {"version": slip_batches.VERSION, "batches": slip_batches.read()})
             if u.path == "/admin/slip_audit.json" and self.authed(q.get("token")):
@@ -6359,6 +6396,8 @@ class Handler(BaseHTTPRequestHandler):
         """Whose slip batches these are: the signed-in Whop member (user id), a load test (fixed id, optional X-Test-Member
         suffix so a load test can act as many members), or - only where Whop sign-in is off and access is open (local) -
         the client address. None = nobody."""
+        if smoke_ns.active():                        # the smoke-test namespace (its batches live in the test slip_studio.db)
+            return "smoke-test:" + smoke_ns.member()
         if self.load_test():
             sfx = re.sub(r"[^A-Za-z0-9_-]", "", str(self.headers.get("X-Test-Member") or ""))[:32]
             return "load-test" + (":" + sfx if sfx else "")
@@ -6666,8 +6705,8 @@ class Handler(BaseHTTPRequestHandler):
                 res["comparison"] = {"error": "comparison unavailable"}
             tm["underdog"] = round(time.time() - t0, 2)
             t0 = time.time()
-            if not outage and not held:                  # an outage grade is never logged as a live forecast (2026-10-13 audit:
-                try:                                     # the board path skipped it, member card lookups did not)
+            if not outage and not held and not smoke_ns.active():   # an outage grade is never logged as a live forecast (2026-10-13 audit:
+                try:                                     # the board path skipped it, member card lookups did not); a smoke test never is
                     picklog.log_async(res, res["verdict"], test=load_test)   # written in the background
                 except Exception:
                     traceback.print_exc()
@@ -6931,7 +6970,8 @@ class Handler(BaseHTTPRequestHandler):
         self._sent = False                              # handler: server time was measured from the previous request)
         REQUESTS_SEEN[0] += 1
         try:
-            return self._do_post()
+            with smoke_ns.scope(self.smoke_member()):
+                return self._do_post()
         except CLIENT_GONE:
             self.close_connection = True
         except Exception as e:
@@ -6954,6 +6994,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path.startswith("/api/slip_studio/"):
             return self.studio_post(u.path, n)
         if reviews.handles_post(u.path):                # before POST_MAX: the photo upload is larger; each route caps its own body,
+            if smoke_ns.active():                       # a smoke test never posts a public review (refused unread)
+                self.close_connection = True
+                return self.send(403, {"error": "not in the test namespace"})
             return reviews.handle_post(self, sys.modules[__name__], u.path, n)   # and refuses unread (members/same-origin first)
         if u.path == "/alerts/unsubscribe":
             if n > 512:
@@ -6961,6 +7004,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(413, {"error": "request too large"})
             form = {k: v[0] for k, v in parse_qs(self.rfile.read(n).decode("utf-8", "replace")).items()}
             return self.send(*unsubscribe_page(form.get("m"), form.get("t"), confirm=True))
+        if u.path == "/admin/test_ns/purge":             # smoke-test namespace: X-Admin-Token header only, checked before any body
+            if not self.authed(None):
+                self.close_connection = True
+                return self.send(403, {"error": "forbidden"})
+            if n:
+                self.rfile.read(min(n, 4096))
+                if n > 4096:
+                    self.close_connection = True
+            return self.send(200, smoke_ns_purge())
         if u.path == "/admin/storage/comparison_trim":   # storage-1123 E3: X-Admin-Token header only, checked before the body
             import storage_ops                           # is read; dry run unless the JSON body says "dry_run": false
             if not self.authed(None):
@@ -7023,6 +7075,8 @@ class Handler(BaseHTTPRequestHandler):
                 extra = {"open_url": pplink.UD_HOME}
             if udl:
                 extra.update(ud_legs_open(v.get("ud_legs") or []))
+            if smoke_ns.active():                      # smoke-test namespace: checked like any copy, never logged
+                return self.send(200, {"ok": True, "logged": False, **extra})
             try:
                 new = slips.log_loaded(d)
             except ValueError:

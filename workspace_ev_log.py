@@ -77,8 +77,12 @@ def _sig(row):
 
 
 def record(tool, rows, summary=None, params="", now=None):
-    """Queue what one shared build showed. rows: [{"id": leg id, ...}]. Returns how many rows were queued. Never raises."""
+    """Queue what one shared build showed. rows: [{"id": leg id, ...}]. Returns how many rows were queued. Never raises.
+    A request in the owner's smoke-test namespace (smoke_ns) queues nothing: its builds run under their own cache key."""
     if tool not in TOOLS or not enabled():
+        return 0
+    import smoke_ns
+    if smoke_ns.active():
         return 0
     now = time.time() if now is None else now
     out = []

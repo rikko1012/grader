@@ -31,6 +31,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import board_parity
+import smoke_ns
 import letter_containment as lc
 import slip_quality as sq
 import units_all
@@ -79,7 +80,7 @@ _HLTV_SLUG_RE = re.compile(r"hltv-(\d+)")
 _FC_SLOTS = threading.BoundedSemaphore(8)
 _HIST_SLOTS = threading.BoundedSemaphore(3)
 _HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "generate": {}, "advice": {}, "report": {}}
-_ST = {"store": None}
+_ST = {"store": None, "test_store": None}
 _ST_LOCK = threading.Lock()
 _SNAP = {"at": 0.0, "body": None, "index": {}, "props": {}, "last": {}, "doc": None, "gen": 0, "feeds": {}}
 HITS_TTL, HITS_FILL_TTL, HITS_BUDGET_S = 60, 20, 1.0
@@ -115,6 +116,14 @@ class Lru:
             self.d.clear()
             self.size = 0
 
+    def drop(self, pred):
+        """Forget every entry whose key matches pred. -> how many."""
+        with self.lock:
+            gone = [k for k in self.d if pred(k)]
+            for k in gone:
+                self.size -= len(self.d.pop(k)[0])
+            return len(gone)
+
 
 _PRIVATE = Lru()
 
@@ -146,8 +155,65 @@ def _sources():
     return {"lol": lol, "nba": league("nba"), "nfl": league("nfl"), "soccer": expansion("soccer"), "tennis": expansion("tennis")}
 
 
+def test_store_path():
+    """The smoke-test namespace's own workspace database (smoke_ns): never the members' file."""
+    return data_dir() / smoke_ns.DIR / "workspace.db"
+
+
+def _test_store():
+    """The smoke-test namespace's store: its own file, its own writer, no settler (its receipts stay as tracked)."""
+    path = test_store_path()
+    with _ST_LOCK:
+        s = _ST["test_store"]
+        if s is None or s.path != path:
+            if s is not None:
+                s.close()
+            s = _ST["test_store"] = wstore.Store(path)
+    return s
+
+
+TEST_MEMBER_PREFIX = "wt-"
+
+
+def test_counts():
+    """{"files": [...], "rows": {table: n}} of the smoke-test namespace's workspace database. Read-only; nothing is created."""
+    from sqlite_ro import ro_connect
+    path = test_store_path()
+    files = [p.name for p in (path, Path(str(path) + "-wal"), Path(str(path) + "-shm")) if p.exists()]
+    rows = {}
+    if path.exists():
+        con = ro_connect(path, timeout=5)
+        try:
+            for (t,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").fetchall():
+                rows[t] = con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
+        finally:
+            con.close()
+    return {"path": str(path), "files": files, "rows": rows}
+
+
+def purge_test():
+    """Delete the smoke-test namespace's workspace database (closed first) and every cached page of a test member.
+    The members' workspace.db is never opened. -> the file names removed."""
+    with _ST_LOCK:
+        s, _ST["test_store"] = _ST["test_store"], None
+        if s is not None:
+            s.close()
+    _PRIVATE.drop(lambda k: isinstance(k, tuple) and isinstance(k[0], str) and k[0].startswith(TEST_MEMBER_PREFIX))
+    path, removed = test_store_path(), []
+    for p in (path, Path(str(path) + "-wal"), Path(str(path) + "-shm")):
+        try:
+            p.unlink()
+            removed.append("workspace/" + p.name)
+        except FileNotFoundError:
+            pass
+    return removed
+
+
 def store():
-    """The one store, opened on the first allowed request; its writer and settle threads start here and nowhere else."""
+    """The one store, opened on the first allowed request; its writer and settle threads start here and nowhere else.
+    A request in the smoke-test namespace gets that namespace's own store instead."""
+    if smoke_ns.active():
+        return _test_store()
     path = data_dir() / "workspace.db"
     s = _ST["store"]
     if s is None or s.path != path:
@@ -165,9 +231,10 @@ def store():
 def reset():
     """Tests: forget the store and every cache."""
     with _ST_LOCK:
-        if _ST["store"] is not None:
-            _ST["store"].close()
-        _ST["store"] = None
+        for k in ("store", "test_store"):
+            if _ST.get(k) is not None:
+                _ST[k].close()
+            _ST[k] = None
         _ST["srv"] = None
         _ST["sports"] = False
     _PRIVATE.clear()
@@ -213,7 +280,10 @@ def _token_in_use(h, q):
 
 def identity(h, q):
     """(hashed member id, scratch, display name). The raw Whop id never reaches the database. An admin token with no session is
-    one fixed owner whose rows carry scratch=1."""
+    one fixed owner whose rows carry scratch=1. The smoke-test namespace (smoke_ns) comes first: its own member key, whatever
+    session cookie the request also carries, so a test never writes under a real member."""
+    if smoke_ns.active():
+        return TEST_MEMBER_PREFIX + hashlib.sha256(("workspace-test|" + smoke_ns.member()).encode("utf-8")).hexdigest()[:24], False, "Test member"
     sess = h.member()
     if sess and sess.get("user") and sess.get("ok"):
         return member_key(h.studio_member()), False, sess.get("name") or "Member"
@@ -2671,7 +2741,7 @@ def _log_generated(srv, o, slips, now, source, table=None):
     legs carry the pick log's match slug so each can be settled later. Never raises: the log is for review, not for the member."""
     try:
         import autobuild_log
-        if not autobuild_log.enabled() or not slips:
+        if not autobuild_log.enabled() or not slips or smoke_ns.active():   # a smoke test's build is never on the record
             return
         index = (_SNAP.get("index") or {})
 
@@ -3005,6 +3075,8 @@ def post_track(h, srv, q, member, scratch, name, n):
         return h.send(409, dict(public_check(res), ok=False, error="refused"))
     now = wstore.iso()
     receipts = []
+    if smoke_ns.active():                       # belt and braces: the test store's rows are scratch too
+        scratch = True
     for i, l in enumerate(legs):
         r = res["legs"][l["id"]]
         x = r["_x"]
@@ -3217,6 +3289,9 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
             return h.send(404, {"error": "not found"})
         h.rfile.read(n)
         return h.send(403, {"error": "forbidden"})
+    if smoke_ns.active() and method == "POST" and fn in (post_alert_delivery, post_report_problem, post_genie):
+        h.rfile.read(n)                              # smoke-test namespace: never an alert subscription, a report or a genie charge
+        return h.send(403, {"error": "not in the test namespace"})
     _ST["srv"] = srv
     member, scratch, who = identity(h, q)
     if not member:
