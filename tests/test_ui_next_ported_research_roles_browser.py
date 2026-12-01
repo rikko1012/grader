@@ -13,6 +13,7 @@ from tests.test_role_hub_rows_browser import MEASURE, SPAN
 from tests.test_role_tags_browser import CASES, NONE, PLACEHOLDER, close_card, hub_card, hub_row, record_role, roles_env  # noqa: F401
 from tests.test_ui_next_browser import nxt
 from tests.test_upgrade_browser import browser, env, open_page, no_h_scroll, DESK, PHONE  # noqa: F401
+from tests.test_expansion_main_board import expansion  # noqa: F401
 
 
 @pytest.fixture
@@ -508,6 +509,47 @@ def test_phone_rows_read_the_whole_name_with_wider_fonts(browser, roles_env, mon
     finally:
         p.ctx.close()
 
+
+
+# soccer and tennis names are several words long and their rows have no face: every row of a sport with multi-word names
+# (.h-c-names, all but CS2 / LoL) against its stat line, wrapped or not
+NAMES_CLEAR = """() => [...document.querySelectorAll('#hub-rows tr.h-row[data-record]')].filter(tr => tr.offsetParent && tr.querySelector('td.h-c-player.h-c-names'))
+  .map(tr => { const e = tr.querySelector('.h-player b'), b = e.getBoundingClientRect(), m = tr.querySelector('td.h-c-market .h-mcell').getBoundingClientRect();
+    return {name: e.textContent, lines: Math.round(b.height / 18.75), cut: e.scrollWidth > e.clientWidth + 1,
+            gap: Math.round((m.top - b.bottom) * 10) / 10, top: Math.round((b.top - tr.getBoundingClientRect().top) * 10) / 10}; })"""
+
+
+@pytest.mark.parametrize("wide", [False, True], ids=["default-font", "wide-font"])
+@pytest.mark.parametrize("width", [320, 360, 390, 414])
+@pytest.mark.parametrize("sport,name", [("soccer", "Trent Alexander-Arnold"), ("tennis", "Alejandro Davidovich Fokina")])
+def test_phone_soccer_and_tennis_rows_read_the_whole_name_clear_of_the_stat_line(browser, env, expansion, sport, name, width, wide):
+    """real bug (review 2026-11-30): once phone names wrapped instead of ending in an ellipsis, a long soccer / tennis name (no face,
+    so it missed the NBA / NFL rule) ran 5px into its stat line ('Fokina' and 'Arnold' sat on 'Aces · Full m...' / 'Shots · Ful...').
+    Their rows now use the NBA / NFL geometry: the name is never cut, every extra line pushes the stat line down, and a one-line
+    name sits where it did (the row's PrizePicks line tag already makes it 32px tall)."""
+    for o in expansion[sport]["offers"]:
+        if o["offer_id"] in ("native1", "half"):
+            o["player"] = name
+    size = {"width": width, "height": 844}
+    c = nxt(browser, env, size)
+    if wide:
+        c.add_init_script(WIDE_FONTS)
+    try:
+        p = open_page(c, env, "/#scout/board?sport=" + sport, size)
+        p.wait_for_selector("#hub-rows tr.h-row[data-record] td.h-c-player.h-c-names", timeout=30000)
+        is_next(p)
+        if wide:
+            assert p.evaluate("getComputedStyle(document.querySelector('#hub-rows .h-player b')).fontFamily").startswith("Verdana")
+        check_rows_next(p, size, sport)                        # never cut, no overlap, no sideways scroll, ...
+        got = p.evaluate(NAMES_CLEAR)
+        assert len(got) >= 2 and all(r["name"] == name and not r["cut"] for r in got), got
+        assert all(r["gap"] >= 1 for r in got), got           # wrapped or not, the name ends above the stat line
+        assert all(r["top"] == got[0]["top"] for r in got), got
+        if width <= 360 or wide or sport == "tennis":
+            assert all(r["lines"] > 1 for r in got), got       # the case under test: the name takes more than one line
+        assert not p.errors, p.errors
+    finally:
+        c.close()
 
 # ------------------------------------------------------------------------------------ legacy bodies, unchanged (role rows, desktop)
 # In the listed run (2026-11-12 01:29-02:00, started before c0c5b06 was committed) these legacy tests could not press a desktop row's

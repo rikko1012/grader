@@ -848,12 +848,15 @@ html[data-ui=next] #u-hub#u-hub #hub-table#hub-table#hub-table .h-m-vs{display:n
     'Karl Anders' with Windows' Segoe UI at 390px, but Linux / Android fonts cut 'Reed Lean', 'Karl Anders' and 'Jay Brown' there
     (CI, 2026-11-30), and Segoe UI cut 'Karl Anders' at 360px. A single word wider than the column breaks inside it. */
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-player .h-player b{display:block;font:600 15px/1.25 var(--n-font);white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip}
- /* a one-line name sits exactly where it did; a longer name grows the 44px button by its extra lines. Rows with a face (NBA / NFL,
-    the multi-word names) keep the whole name inside their cell: the face's 32px leave room, so the button is drawn from 5px above
-    the cell to 7px below it (was 1px inside its top to 13px below it; the text sits where it did) and a second line pushes the stat line down instead of
-    running into it. Esports rows (no face, one-word names) keep the 5px / 19px reach: a nickname that breaks there may sit up to
-    5px into the stat line's line box. */
- html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table:not(.h-by-player)>tbody>tr[data-record]>.h-c-player:has(.u-face) .h-player{margin-bottom:-7px;padding:18.625px 0 6.625px}
+ /* a one-line name sits exactly where it did; a longer name grows the 44px button by its extra lines. Rows of the sports with
+    multi-word names (NBA / NFL with their face, soccer and tennis: .h-c-names, every sport but CS2 / LoL, upgrade-hub.js) keep the
+    whole name inside their cell: the button is drawn from 5px above the cell to 7px below it (was 1px inside its top to 13px below
+    it), so the cell is 32px for one line (the face's height; soccer / tennis rows with a PrizePicks line tag are already as tall, so
+    their one-line names do not move; one without the tag, an Underdog line, grows about 6px) and each further line pushes the stat line down instead of running into it (2026-11-30: wrapped
+    soccer / tennis names sat 5px into the stat line). CS2 / LoL rows (one-word nicknames, 20px name cell) keep the 5px / 19px reach so
+    their rows keep their height: a nickname wider than the whole column, which breaks inside the word, may sit up to 5px into the
+    stat line's line box. */
+ html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table:not(.h-by-player)>tbody>tr[data-record]>.h-c-player:is(:has(.u-face),.h-c-names) .h-player{margin-bottom:-7px;padding:18.625px 0 6.625px}
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-player .h-player small{display:none}
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-market{grid-area:market;justify-self:stretch;text-align:left;min-width:0;padding-left:0}
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]:has(.h-c-player .u-face)>.h-c-market{padding-left:40px}
