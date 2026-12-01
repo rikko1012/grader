@@ -336,7 +336,8 @@ def open_(browser, url, size, motion="reduce"):
     p.on("request", lambda r: p.reqs.append((r.resource_type, r.url)))
     p.goto(url, wait_until="load")
     # reduced motion paints every stage's finished frame at once; with motion a stage plays when it scrolls into view
-    p.wait_for_selector("#fx-slip .fx-legs li" if motion == "reduce" else "#hx .hx-row")
+    # (attached, not visible: the hero window is hidden at 980 px and under, where the three devices stand in for it)
+    p.wait_for_selector("#fx-slip .fx-legs li" if motion == "reduce" else "#hx .hx-row", state="attached")
     return c, p
 
 
@@ -352,7 +353,8 @@ def test_page_fits_and_every_new_block_shows(browser, live, size):
         assert p.evaluate("""[...document.querySelectorAll('.pro-rv, .tl-grid > li')].every(e => { const cs = getComputedStyle(e);
             return cs.opacity === '1' && (cs.transform === 'none' || cs.transform === 'matrix(1, 0, 0, 1, 0, 0)'); })""")
         # the head: one centred statement, the Join button on the first screen, the product window after it
-        h1 = p.locator("h1").bounding_box(); go = p.locator(".real-actions .hx-go").bounding_box(); win = p.locator("#hx").bounding_box()
+        h1 = p.locator("h1").bounding_box(); go = p.locator(".real-actions .hx-go").bounding_box()
+        win = p.locator("#hx" if size[0] > 980 else "#dv3").bounding_box()
         assert abs((h1["x"] + h1["width"] / 2) - size[0] / 2) < 3
         assert go["y"] + go["height"] < size[1] and go["height"] >= 48 and win["y"] > go["y"] + go["height"]
         # no text is cut off sideways in the new blocks, and no two tool tiles overlap
@@ -453,9 +455,11 @@ def test_demos_still_work_without_the_board_section(browser, live, size):
         assert p.locator("#fx-lines .fx-row:not([hidden])").count() == 6
         p.click("#fx-lines [data-app=pp]")
         assert "58.8%" in p.inner_text("#fx-lines .fx-row >> nth=0")
-        # the hero window is the board: a row opens its card
-        p.click("#hx .hx-pick >> nth=1")
-        assert "JBOEN" in p.inner_text("#hx")
+        if size[0] > 980:                                                   # the hero window is the board: a row opens its card
+            p.click("#hx .hx-pick >> nth=1")
+            assert "JBOEN" in p.inner_text("#hx")
+        else:                                                               # phones and tablets: the three devices stand in for it
+            assert not p.locator("#hx").is_visible() and p.locator("#dv3").is_visible()
         assert p.evaluate("document.documentElement.scrollWidth") <= size[0]
         assert not p.errs, p.errs
     finally:
@@ -583,7 +587,7 @@ def test_without_script_every_new_block_is_there(browser, live):
 
 
 # ---- the prior page's hero checks, run on the upgraded page too (the hero window is the same script; its page is not) ----
-@pytest.mark.parametrize("size", [(320, 640), (390, 844), (768, 1024), (1024, 768), (1440, 900)], ids=lambda s: str(s[0]))
+@pytest.mark.parametrize("size", [(1024, 768), (1280, 720), (1440, 900)], ids=lambda s: str(s[0]))      # the window shows from 981 px
 def test_hero_window_controls_work_and_no_text_overlaps_on_the_upgraded_page(browser, live, size):
     import tests.test_landing_hero as H
     H.test_hero_controls_work_and_no_text_overlaps(browser, live, size)
@@ -631,7 +635,7 @@ NARROW_JS = """() => { const out = []; const W = innerWidth;
     if (cs.display === 'inline' || e.closest('svg') || cs.visibility === 'hidden' || e.classList.contains('sr-only') || e.classList.contains('pk-h') || e.closest('[hidden]')) continue;
     const r = e.getBoundingClientRect(); if (!r.width) continue;
     const txt = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join(' ').trim(); if (!txt) continue;
-    if (e.closest('.acc')) continue;                                  /* the FAQ buttons carry their icon in the same box (the prior page's own) */
+    if (e.closest('.acc') || e.closest('#dv3 .dv3-st')) continue;                                  /* the FAQ buttons carry their icon in the same box (the prior page's own) */
     const row = e.closest('.hw, .fx-rail, .review-window');           /* the three sideways rows scroll on purpose */
     if (e.scrollWidth > e.clientWidth + 1) out.push(['cut', String(e.className || e.tagName).slice(0, 16), txt.slice(0, 24), e.scrollWidth, e.clientWidth]);
     else if (!row && (r.right > W + 1 || r.left < -1)) out.push(['off screen', String(e.className || e.tagName).slice(0, 16), txt.slice(0, 24)]);
@@ -660,6 +664,14 @@ def test_narrow_panes_keep_every_name_whole(browser, live, size):
         small = p.evaluate("""[...document.querySelectorAll('.hw-v *, .vz *')].filter(e => e.childNodes.length && [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())
             && getComputedStyle(e.closest('.vz, .hw-v')).display !== 'none' && parseFloat(getComputedStyle(e).fontSize) < 9).map(e => [e.textContent.trim().slice(0, 20), getComputedStyle(e).fontSize])""")
         assert small == [], small[:5]
+        # and in a much wider fallback face the page still does not scroll sideways (CI run 46694269617: the footer's brand line,
+        # kept on one line by a rule meant for the nav's, was 23 px too wide at 268 px on Linux)
+        p.add_style_tag(content="*{font-family:monospace!important}")
+        p.wait_for_timeout(300)
+        wide = p.evaluate("""(() => { const W = innerWidth; return [document.documentElement.scrollWidth, [...document.querySelectorAll('body *')].filter(e => { const r = e.getBoundingClientRect();
+            if (!r.width || r.right <= W + 1) return false; let a = e.parentElement; while (a && a !== document.body) { if (/(auto|scroll|hidden|clip)/.test(getComputedStyle(a).overflowX)) return false; a = a.parentElement; } return true; })
+            .map(e => [e.tagName, String(e.className).slice(0, 20), e.textContent.trim().slice(0, 24)]).slice(0, 4)]; })()""")
+        assert wide[0] <= size[0], wide
         assert not p.errs, p.errs
     finally:
         c.close()
@@ -680,5 +692,102 @@ def test_swipe_row_dots_follow_the_card_in_view(browser, live):
     c, p = open_(browser, live, (1440, 900))
     try:
         assert not p.locator(".hw-dots").is_visible()                       # side by side on wide screens: no dots
+    finally:
+        c.close()
+
+
+# ---- the three-device hero (owner, on the phone preview: "make it a Phone, table and laptop view like this but better") ----
+def test_three_device_hero_shows_the_saved_rows(page):
+    s = render(page)
+    hero = (ROOT / "web/v3/landing-hero.js").read_text(encoding="utf-8")
+    blk = s[s.index('<div class="dv3" id="dv3"'):s.index('<p class="dv3-cap">')]
+    assert 'role="img"' in blk and 'aria-label="Prop Grader on a laptop, a tablet and a phone' in blk and '<div class="dv3-st" aria-hidden="true">' in blk
+    assert "Saved examples from the member board, Nov 25, 2026. Not current picks." in s
+    rows = {m.group(1): m for m in re.finditer(r"name: '([^']+)', role: '([^']*)', team: '([^']*)', match: '[^']*', proj: ([\d.]+),\s*ud: \{line: ([\d.]+), side: '(\w+)', p: ([\d.]+), g: (null|'[^']+'), hit: (\d+)\}, "
+                                               r"pp: \{line: ([\d.]+), side: '(\w+)', p: ([\d.]+), g: (null|'[^']+'), hit: (\d+)\}", hero)}
+    laptop = re.findall(r'<div class="d-row[^"]*"><i class="d-av">(\w)</i><b>([^<]+)</b><span class="d-sd (un|ov)">(\w+) ([\d.]+)</span><em>([\d.]+)%</em><i class="hw-g[^"]*">([^<]+)</i></div>', blk)
+    assert [r[1] for r in laptop] == ["Twistzz", "JBOEN", "C4LLM3SU3", "EmiliaQAQ", "FL1T"]
+    for av, name, cls, side, line, pct, letter in laptop:                 # each laptop row is that player's saved PrizePicks row
+        r = rows[name]
+        assert av == name[0].upper() and side == r.group(11) and cls == ("un" if side == "Under" else "ov")
+        assert float(line) == float(r.group(10)) and float(pct) == float(r.group(12))
+        assert letter == (f"Lean {side}" if r.group(13) == "null" else r.group(13).strip("'"))      # a Lean row shows no letter
+    fl = rows["FL1T"]
+    assert f"<b>FL1T</b><small>{fl.group(2)} · {fl.group(3)}</small>" in blk and '<i class="hw-g big">B+</i>' in blk
+    assert f'<span class="t-pct">{float(fl.group(12)):.1f}%</span>' in blk and f"<b>Under {fl.group(10)}</b>" in blk
+    assert f"Projection <b>{fl.group(4)}</b>" in blk and f"Line <b>{fl.group(10)}</b>" in blk and f"<b>{fl.group(14)}<i>/10</i></b>" in blk
+    assert f"<small>Underdog line</small><b>{fl.group(5)}</b><small>{fl.group(6)} {float(fl.group(7)):.1f}% · {fl.group(8).strip(chr(39))}</small>" in blk
+    legs = re.findall(r'<span class="p-leg l\d"><b>([^<]+)</b><small>(\w+) ([\d.]+)</small><i class="hw-g">([^<]+)</i></span>', blk)
+    assert [x[0] for x in legs] == ["Twistzz", "FL1T", "EmiliaQAQ"]         # the hero's own three-leg PrizePicks slip
+    for name, side, line, letter in legs:
+        r = rows[name]
+        assert side == r.group(11) and float(line) == float(r.group(10)) and letter == r.group(13).strip("'")
+    assert "POWER = {2: 3, 3: 6, 4: 10}" in hero and "<small>Power · 3 picks</small><b>6×</b>" in blk and "<b>Slip</b><i>3</i>" in blk
+
+
+@pytest.mark.parametrize("size", [(268, 700), (320, 640), (390, 844), (768, 1024), (980, 900)], ids=lambda s: str(s[0]))
+def test_three_device_hero_on_phones_and_tablets(browser, live, size):
+    c, p = open_(browser, live, size)
+    try:
+        assert p.locator("#dv3").is_visible() and not p.locator("#hx").is_visible()
+        assert p.evaluate("document.documentElement.scrollWidth") <= size[0]
+        boxes = p.evaluate("[...document.querySelectorAll('#dv3 .dv3-scr')].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })")
+        st = p.evaluate("(() => { const r = document.querySelector('#dv3 .dv3-st').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })()")
+        assert len(boxes) == 3
+        for b in boxes:                                                    # every screen whole: on the page and inside the stage
+            assert b[0] >= 0 and b[2] <= size[0] and b[1] >= st[1] - 2 and b[3] <= st[3] + 2, (b, st)
+        lap, tab, ph = boxes
+        assert lap[2] - lap[0] > tab[2] - tab[0] > ph[2] - ph[0]           # a laptop, a tablet, a phone
+        assert ph[0] < lap[0] and tab[2] > lap[2] - 4 and tab[1] > lap[1] and ph[1] > lap[1]
+        # the caption sits clear under the group; the stage does not run into the next section
+        cap = p.locator(".dv3-cap").bounding_box(); facts = p.locator(".pro-facts").bounding_box()
+        assert cap["y"] >= st[3] - 1 and cap["y"] + cap["height"] <= facts["y"] + 1
+        # reduced motion: a still picture, complete
+        assert p.evaluate("document.getElementById('dv3').getAnimations({subtree: true}).length") == 0
+        assert p.evaluate("[...document.querySelectorAll('#dv3 .p-leg, #dv3 .p-pay, #dv3 .hw-g.big')].every(e => getComputedStyle(e).opacity === '1')")
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_three_device_hero_plays_only_while_on_screen(browser, live):
+    c, p = open_390 = open_(browser, live, (390, 844), motion="no-preference")
+    try:
+        p.evaluate("document.getElementById('dv3').scrollIntoView({block: 'center', behavior: 'instant'})")
+        p.wait_for_function("document.getElementById('dv3').classList.contains('run')", timeout=8000)
+        assert p.evaluate("document.getElementById('dv3').getAnimations({subtree: true}).filter(a => a.playState === 'running').length") >= 8
+        # nothing in the loop animates a layout property, and the group does not move the page
+        assert p.evaluate("document.documentElement.scrollWidth") <= 390
+        p.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+        p.wait_for_function("!document.getElementById('dv3').classList.contains('run')", timeout=8000)
+        assert p.evaluate("document.getElementById('dv3').getAnimations({subtree: true}).filter(a => a.playState === 'running').length") == 0
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [(1024, 768), (1440, 900)], ids=lambda s: str(s[0]))
+def test_wide_screens_keep_the_interactive_window(browser, live, size):
+    c, p = open_(browser, live, size)
+    try:
+        assert p.locator("#hx").is_visible() and not p.locator("#dv3").is_visible()
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [(390, 844), (1440, 900)], ids=lambda s: str(s[0]))
+def test_nothing_shows_around_the_floating_nav(browser, live, size):
+    """The nav bar floats; behind it a solid-to-clear backdrop spans the full width, so page content scrolled under it never
+    shows above or beside the bar (the owner's phone screenshot showed rows of the board around it)."""
+    c, p = open_(browser, live, size)
+    try:
+        p.evaluate("window.scrollTo(0, 900)"); p.wait_for_timeout(200)
+        info = p.evaluate("""(() => { const n = document.querySelector('.nav'), b = getComputedStyle(n, '::before'), r = n.getBoundingClientRect(), i = document.querySelector('.nav-in').getBoundingClientRect();
+            return {pos: getComputedStyle(n).position, top: r.top, left: r.left, right: r.right, bg: b.backgroundImage, bInset: [b.left, b.right, b.top], inTop: i.top, inBg: getComputedStyle(document.querySelector('.nav-in')).backgroundColor}; })()""")
+        assert info["pos"] == "sticky" and info["top"] == 0 and info["left"] == 0 and info["right"] >= size[0] - 1
+        assert "linear-gradient" in info["bg"] and "rgb(8, 11, 19)" in info["bg"] and info["bInset"] == ["0px", "0px", "0px"]
+        assert info["inBg"] == "rgb(11, 16, 28)"                           # the bar itself is opaque
+        assert not p.errs, p.errs
     finally:
         c.close()

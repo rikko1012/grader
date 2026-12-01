@@ -49,6 +49,15 @@
     }, {passive: true});
   }
 
+  /* ---- the three-device hero (phones and tablets): its loop runs only while it is on screen and the tab is in front ---- */
+  const dv3 = document.getElementById('dv3');
+  if (dv3 && 'IntersectionObserver' in window) {
+    let seen = false;
+    const sync = () => dv3.classList.toggle('run', seen && !document.hidden);
+    new IntersectionObserver(es => { seen = es[0].isIntersecting; sync(); }, {threshold: 0.15}).observe(dv3);
+    document.addEventListener('visibilitychange', sync);
+  }
+
   /* ---- reveals ---- */
   const targets = $$('.pro-facts ul, .pro-hd, .hw, .tl-grid, .sp, .why-t, .why-cta');
   targets.forEach(el => el.classList.add('pro-rv'));

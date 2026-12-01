@@ -1097,7 +1097,7 @@ def build(srv, join_url, fetch=True):
         fpick, fhl = frame_pick(fb) if fb else ([], False)
         if len(fpick) >= FRAME_MIN or (fpick and not pick):
             board, pick, hl, saved = fb, fpick, fhl, True
-    head, cards, nrv, avg = wall(inp["reviews"], stars=pro_enabled())
+    head, cards, nrv, avg = wall(inp["reviews"], stars=True) if pro_enabled() else wall(inp["reviews"])
     shown = pick                                      # frame_pick puts the highlighted (phone) row first
     gap_src = live_rows or (_rows(board, n=10 ** 6)[0] if pick else [])     # the gap panel and map bars read the live board first
     skip = (shown[0][0][0].get("player") or {}).get("key") if shown else None
