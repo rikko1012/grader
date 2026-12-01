@@ -217,6 +217,7 @@ def test_market_draft_in_the_namespace_is_not_on_the_record(env, monkeypatch):
     assert st == 409 and out["reason"] == "price_changed" and got == [("arb", 0)]
     st, out = get(env, qs([[l["book"], l["side"], l["odds"]] for l in r["legs"]]))
     assert st == 200 and got[-1][0] == "arb" and got[-1][1] >= 1                      # a member's draft still is
+    workspace_ev_log.flush()                                                          # its row is written inside this test's data dir
 
 
 def test_logged_builds_get_their_own_key_and_the_ev_log_queues_nothing(monkeypatch):

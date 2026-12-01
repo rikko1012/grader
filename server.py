@@ -6653,6 +6653,8 @@ class Handler(BaseHTTPRequestHandler):
         less_av = feed_less_available(name, prop, scope, line, lt, book, mstart)   # the feed's sides, as the board grades
         key = (pkey, line, prop, lt, match, (opp or "").lower(), scope, (team or "").lower(), book, (mstart or "")[:16] if opp else "",
                less_av, units_all.key())
+        if smoke_ns.active():                            # smoke test: its own card build (never logged), never the members' cached card
+            key = ("test_ns", "card") + key
 
         t_in = time.time()
 
