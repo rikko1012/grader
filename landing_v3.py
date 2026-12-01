@@ -3,7 +3,8 @@ with real data. Hero = a browser frame (the member board) + a phone frame (one p
 why table, Slip Studio stage, members, pricing, FAQ, final call to action. No public-record element on any variant (owner
 2026-11-30: "get rid of the public record from the landing page"; /record itself is unchanged).
 
-Variants: the story page web/v3/landing-story.html (the default: interactive hero + feature sections), the rollback
+Variants: the story page web/v3/landing-story.html (the default: interactive hero + feature sections, with the 2026-12-01
+upgrade pass on top - pro_enabled, SCOUT_LANDING_PRO=0 restores the page as it was), the rollback
 web/v3/landing.html (SCOUT_LANDING_STORY=0, described below) and the ad-visitor page web/v3/landing-demo.html (SCOUT_LANDING_AD=1,
 OFF until the owner approves; flag off, every other variant's bytes are unchanged).
 
@@ -93,6 +94,60 @@ def hero_enabled():
     return features_enabled() and os.environ.get("SCOUT_LANDING_HERO", "1").strip().lower() not in ("0", "false", "off")
 
 
+# The 2026-12-01 upgrade pass (owner: "Perfect the landing page", with PickFinder / SharpStack / OddsJam as references and
+# "use their landing language but make it better and focused on our product"): a centred hero over the same interactive window,
+# a fact strip, the feature sections without the repeated board (its points move to the line section), a tools grid, a
+# per-sport switcher (PRO_SPORTS below), a by-hand comparison, and the pricing / FAQ copy fixes. Its own stylesheet and script
+# (web/v3/landing-pro.*), every rule scoped under body.pro; with SCOUT_LANDING_PRO=0 the page is the prior story page, byte for
+# byte (tests/test_landing_pro.py). Needs the hero (and so the feature sections).
+PRO_ASSETS = {"PRO_CSS": ROOT / "web" / "v3" / "landing-pro.css", "PRO_JS": ROOT / "web" / "v3" / "landing-pro.js"}
+
+
+def pro_enabled():
+    return hero_enabled() and os.environ.get("SCOUT_LANDING_PRO", "1").strip().lower() not in ("0", "false", "off")
+
+
+# The sports switcher: what the member board lists per sport. Markets are the stat names on the member boards of 2026-12-01
+# (CS2, NBA, NFL, soccer, tennis read that day; LoL's board was between events, its three markets are the graded ones:
+# kills, assists, deaths). Facts about the product only - no number, no result, no claim. A sport that is switched off is left out.
+PRO_SPORTS = {
+    "cs2": ("Kills and headshots, graded for Maps 1–2 and for single maps when the apps post them.",
+            ("Kills", "Headshots"),
+            ("Map picker on HLTV history", "Likely veto from each team’s maps", "Results against the opponent’s current players")),
+    "lol": ("Pro League of Legends series, graded on the three stats the apps post most.",
+            ("Kills", "Assists", "Deaths"),
+            ("Hit rates at the exact line", "The projection beside the line", "Every factor behind the grade")),
+    "nba": ("Every nightly slate, from the main stats to the combos.",
+            ("Points", "Rebounds", "Assists", "3-pointers", "Pts + Reb + Ast", "Pts + Reb", "Pts + Ast", "Reb + Ast", "Steals",
+             "Blocks", "Turnovers"),
+            ("Hit rates at the exact line", "Lines that differ between apps", "Lines that moved since they opened")),
+    "nfl": ("Passing, rushing and receiving props for every game on the slate.",
+            ("Passing yards", "Pass attempts", "Completions", "Passing TDs", "Rushing yards", "Rush attempts", "Receiving yards",
+             "Receptions", "Rush + Rec yards", "Pass + Rush yards"),
+            ("Hit rates at the exact line", "Lines that differ between apps", "Lines that moved since they opened")),
+    "soccer": ("Shooting, passing and keeper props across the leagues the apps post.",
+               ("Shots", "Shots on target", "Saves", "Passes attempted", "Crosses", "Tackles", "Clearances"),
+               ("Hit rates at the exact line", "The projection beside the line", "Every factor behind the grade")),
+    "tennis": ("Match and first-set props for the tour events the apps post.",
+               ("Games played", "Games won", "Sets played", "Sets won", "Tiebreakers", "Break points won"),
+               ("Full match and Set 1 lines", "Hit rates at the exact line", "Every factor behind the grade")),
+}
+
+
+def pro_sports(sp):
+    """(tab buttons, panels) for the sports switcher: the sports that are on, in board order, the first one open."""
+    tabs, panels = [], []
+    for i, s in enumerate(x for x in sp if x in PRO_SPORTS):
+        blurb, markets, adds = PRO_SPORTS[s]
+        tabs.append(f'<button type="button" role="tab" id="sp-t-{s}" aria-controls="sp-p-{s}" aria-selected="{"true" if not i else "false"}"'
+                    f'{"" if not i else " tabindex=-1"} data-sp="{s}"><i aria-hidden="true"></i>{esc(LONG[s])}</button>')
+        panels.append(f'<div class="sp-panel" role="tabpanel" id="sp-p-{s}" aria-labelledby="sp-t-{s}" data-sp="{s}" tabindex="0"{"" if not i else " hidden"}>'
+                      f'<div class="sp-main"><h3>{esc(LONG[s])}</h3><p>{esc(blurb)}</p>'
+                      f'<ul class="sp-mk" aria-label="Graded markets">{"".join(f"<li>{esc(m)}</li>" for m in markets)}</ul></div>'
+                      f'<div class="sp-side"><p>On every {esc(LONG[s])} card</p><ul>{"".join(f"<li>{esc(a)}</li>" for a in adds)}</ul></div></div>')
+    return "".join(tabs), "".join(panels)
+
+
 # The ad-visitor page (owner brief 2026-11-30, section 11): one headline, one paragraph, the membership CTA + "Try the Grader",
 # a click-through board + overlapping phone card + slip on a dated saved example (web/v3/landing-demo.json), the reviews carousel
 # right under the hero, the five feature jobs, membership and onboarding. Its own template and assets (web/v3/landing-demo.*), so
@@ -172,10 +227,11 @@ def _mt():
         return ("ad", m(AD_TEMPLATE)) + tuple(m(f) for f in AD_ASSETS.values()) + (m(AD_DATA),)
     story = story_enabled()
     template, assets = (STORY_TEMPLATE, STORY_ASSETS) if story else (TEMPLATE, ASSETS)
-    feat, hero = features_enabled(), hero_enabled()
+    feat, hero, pro = features_enabled(), hero_enabled(), pro_enabled()
     return ((story, feat, hero, template.stat().st_mtime) + tuple(f.stat().st_mtime for f in assets.values())
             + (tuple(m(f) for f in FEAT_ASSETS.values()) if feat else ())
-            + (tuple(m(f) for f in HERO_ASSETS.values()) if hero else ()) + (m(FALLBACK),))
+            + (tuple(m(f) for f in HERO_ASSETS.values()) if hero else ()) + (m(FALLBACK),)
+            + ((pro,) + tuple(m(f) for f in PRO_ASSETS.values()) if pro else ()))
 
 
 def _template():
@@ -197,6 +253,8 @@ def _template():
             assets = {**assets, **FEAT_ASSETS}
         if hero_enabled():
             assets = {**assets, **HERO_ASSETS}
+        if pro_enabled():
+            assets = {**assets, **PRO_ASSETS}
         for k, f in assets.items():
             body = f.read_text(encoding="utf-8")
             if f.suffix == ".css":              # source comments are for the repo, not view-source (tokens.css names the old brand)
@@ -1033,6 +1091,8 @@ def build(srv, join_url, fetch=True):
     more_n = live_n - len(shown) if (pick and not saved and live_n >= MORE_MIN) else 0   # the saved file is not a board: no count
     fsub, flh = feeds_label(shown)
     grid = plans.grid_html({"monthly": join_url, "weekly": weekly_url(srv)})
+    pro = pro_enabled()
+    pro_tabs, pro_panels = pro_sports(sp) if pro else ("", "")
     fill = {
         "JOIN_URL": esc(join_url),
         "WEEKLY_URL": esc(weekly_url(srv)),
@@ -1074,6 +1134,10 @@ def build(srv, join_url, fetch=True):
         "RV_PROOF": esc(f"from {nrv} member reviews. Every review is published, whatever its rating." if avg is not None
                         else "member reviews. Every review is published, whatever its rating."),
         "BASE": esc(base),
+        # the 2026-12-01 upgrade pass (pro_enabled): the sport count, the hero's sport chips and the sports switcher
+        "SPORT_N": str(len(sp)),
+        "SPORT_DOTS": "".join(f'<li data-sp="{s}"><i aria-hidden="true"></i>{esc(LABEL[s])}</li>' for s in sp),
+        "SP_TABS": pro_tabs, "SP_PANELS": pro_panels,
     }
     out = _template()
     # optional blocks: <!--if:NAME--> ... <!--/if:NAME--> kept only when NAME has content
@@ -1081,6 +1145,7 @@ def build(srv, join_url, fetch=True):
                      ("REVIEWS", bool(nrv)), ("MEMBERS", bool(nrv)), ("RVCARDS", bool(cards)),
                      ("BASE", bool(base)), ("INSIDE", bool(gp or pm)), ("FMORE", bool(more_n > 0)),
                      ("FEAT", features_enabled()), ("OLDFEAT", not features_enabled()),
+                     ("PRO", pro), ("NOPRO", not pro), ("SPORTS", bool(pro_tabs)),
                      ("HERO", hero_enabled()), ("OLDHERO", not hero_enabled()), ("RATING", avg is not None and nrv > 0),
                      ("PLANS", bool(grid))):
         out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)

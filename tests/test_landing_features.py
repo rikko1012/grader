@@ -13,6 +13,13 @@ SECTIONS = ("f-board", "f-card", "f-maps", "f-lines", "f-slip")
 STAGES = ("fx-board", "fx-card", "fx-maps", "fx-lines", "fx-slip")
 
 
+@pytest.fixture(autouse=True)
+def _prior_page(monkeypatch):
+    """This file is the prior story page's contract (five sections, the split hero). The 2026-12-01 upgrade pass
+    (landing_v3.pro_enabled) is switched off here; tests/test_landing_pro.py covers the page with it on."""
+    monkeypatch.setenv("SCOUT_LANDING_PRO", "0")
+
+
 @pytest.fixture
 def page(srv, monkeypatch):
     monkeypatch.setenv("SCOUT_LANDING_STORY", "1")

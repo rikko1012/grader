@@ -23,9 +23,11 @@ BANNED = ((r"\bstak(?:e|es|ed|ing)\b", re.I), (r"\bunits?\b", re.I), (r"\b\d+(?:
 # a script that appends the unit letter to a number: `${x}U`, x + 'U', "U" as its own string
 JS_UNIT = (r"\}U\b", r"\+\s*['\"]U['\"]", r"['\"]\s*U\s*['\"]")
 LANDING_JS = ("web/v3/landing-features.js", "web/v3/landing-hero.js", "web/v3/landing-story.js", "web/v3/landing-page.js",
+              "web/v3/landing-pro.js",
               "web/v3/landing-demo.js", "web/v3/landing.js")
-STORY = {  # (SCOUT_LANDING_STORY, SCOUT_LANDING_FEATURES, SCOUT_LANDING_HERO)
-    "story": ("1", "1", "1"), "story-nohero": ("1", "1", "0"), "story-theatre-hero": ("1", "0", "1"), "story-theatre": ("1", "0", "0"),
+STORY = {  # (SCOUT_LANDING_STORY, SCOUT_LANDING_FEATURES, SCOUT_LANDING_HERO[, SCOUT_LANDING_PRO]); "story" is the default page
+    # (the 2026-12-01 upgrade pass on), "story-prior" the same page with SCOUT_LANDING_PRO=0
+    "story": ("1", "1", "1"), "story-prior": ("1", "1", "1", "0"), "story-nohero": ("1", "1", "0"), "story-theatre-hero": ("1", "0", "1"), "story-theatre": ("1", "0", "0"),
     "rollback": ("0", "1", "1")}
 
 
@@ -54,11 +56,15 @@ def inline_js(page):
     return "\n".join(re.findall(r"(?is)<script(?![^>]*type=\"application/(?:ld\+)?json\")[^>]*>(.*?)</script>", s))
 
 
-def _set(monkeypatch, story, feat, hero, ad=False):
+def _set(monkeypatch, story, feat, hero, pro=None, ad=False):
     monkeypatch.setenv("LANDING_PUBLIC_URL", "https://grader.example")     # the canonical / OG image block (alt text) renders too
     monkeypatch.setenv("SCOUT_LANDING_STORY", story)
     monkeypatch.setenv("SCOUT_LANDING_FEATURES", feat)
     monkeypatch.setenv("SCOUT_LANDING_HERO", hero)
+    if pro is None:
+        monkeypatch.delenv("SCOUT_LANDING_PRO", raising=False)
+    else:
+        monkeypatch.setenv("SCOUT_LANDING_PRO", pro)
     if ad:
         monkeypatch.setenv("SCOUT_LANDING_AD", "1")
     else:

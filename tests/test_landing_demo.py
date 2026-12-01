@@ -37,8 +37,10 @@ ROOT = landing_v3.ROOT
 # rewritten in bettor voice (owner: use PickFinder-style language, focused on our product).
 # 2026-12-01 carousel-1201 (owner brief: no duplicate cards): landing-story.js stops cloning the review cards to loop; each
 # published review appears once, the carousel stops at the last card and its controls hide when every card fits.
+# 2026-12-01 landing-pro: landing-story.html gained the <!--if:PRO--> / <!--if:NOPRO--> blocks of the upgrade pass; with
+# SCOUT_LANDING_PRO=0 its page is the prior one byte for byte (tests/test_landing_pro.py pins that page's hash).
 PINNED = {
-    "web/v3/landing-story.html": "cf1620c4ae274693", "web/v3/landing-story.css": "43e9933eb88c331a",
+    "web/v3/landing-story.html": "d91dc8bfda0f3558", "web/v3/landing-story.css": "43e9933eb88c331a",
     "web/v3/landing-story.js": "ad9c5de4d2e1f07d", "web/v3/landing-hero.css": "7eca23e52fc0fc5b",
     "web/v3/landing-hero.js": "0a5af0dc96e11888", "web/v3/landing-features.css": "2b89da07a8d4d7e9",
     "web/v3/landing-features.js": "db64d649264cab0b", "web/v3/landing.html": "f956c05c5455aefd",
@@ -90,7 +92,7 @@ def test_flag_off_page_is_the_story_page_untouched(srv, monkeypatch, off, story)
         monkeypatch.setenv("SCOUT_LANDING_AD", off)
     landing_v3.reset()
     s = landing_v3.build(srv, JOIN, fetch=False)
-    assert s == base and (b'class="hx-page"' in s) == (story == "1")
+    assert s == base and (b'class="hx-page' in s) == (story == "1")
     assert b"lad-" not in s and b"lad-data" not in s and b"Try the Grader" not in s
     assert not landing_v3.ad_enabled()
 

@@ -38,6 +38,9 @@ BANNED = ((r"\bstak(?:e|es|ed|ing)\b", re.I), (r"\bunits?\b", re.I), (r"\b\d+(?:
 # (id, env): SCOUT_UI_V3, SCOUT_LANDING_STORY / _FEATURES / _HERO, SCOUT_LANDING_AD, UI_NEXT; "fallback" forces landing_v3.page to fail
 VARIANTS = {
     "story": {"SCOUT_UI_V3": "1", "SCOUT_LANDING_STORY": "1", "SCOUT_LANDING_FEATURES": "1", "SCOUT_LANDING_HERO": "1"},
+    # the same page without the 2026-12-01 upgrade pass (landing_v3.pro_enabled): the rollback SCOUT_LANDING_PRO=0 serves
+    "story-prior": {"SCOUT_UI_V3": "1", "SCOUT_LANDING_STORY": "1", "SCOUT_LANDING_FEATURES": "1", "SCOUT_LANDING_HERO": "1",
+                    "SCOUT_LANDING_PRO": "0"},
     "story-nohero": {"SCOUT_UI_V3": "1", "SCOUT_LANDING_STORY": "1", "SCOUT_LANDING_FEATURES": "1", "SCOUT_LANDING_HERO": "0"},
     "story-theatre": {"SCOUT_UI_V3": "1", "SCOUT_LANDING_STORY": "1", "SCOUT_LANDING_FEATURES": "0", "SCOUT_LANDING_HERO": "0"},
     "rollback": {"SCOUT_UI_V3": "1", "SCOUT_LANDING_STORY": "0"},
@@ -71,7 +74,7 @@ CLICKS = ("#fx-board [data-app='pp']", "#fx-board [data-app='ud']", "#fx-board .
           "#fx-maps .fx-map", "#fx-slip button",
           "#feature-tab-1", "#feature-tab-2", ".feature-steps button",
           "#jt-understand", "#jt-build", "#jt-compare", "#jt-save", ".lad-row button", ".lad-steps li button",
-          "#hc-nav button", ".acc button", "details summary")
+          "#hc-nav button", "#sp [role='tab']", ".acc button", "details summary")
 
 
 def hits(text):
@@ -86,7 +89,7 @@ def served(srv, monkeypatch):
     servers = []
 
     def start(variant):
-        for k in ("SCOUT_LANDING_STORY", "SCOUT_LANDING_FEATURES", "SCOUT_LANDING_HERO", "SCOUT_LANDING_AD", "UI_NEXT"):
+        for k in ("SCOUT_LANDING_STORY", "SCOUT_LANDING_FEATURES", "SCOUT_LANDING_HERO", "SCOUT_LANDING_PRO", "SCOUT_LANDING_AD", "UI_NEXT"):
             monkeypatch.delenv(k, raising=False)
         for k, v in VARIANTS[variant].items():
             monkeypatch.setenv(k, v)
@@ -164,8 +167,9 @@ def test_no_banned_landing_words_in_any_rendered_state(browser, served, variant,
 @pytest.mark.parametrize("size", [(390, 844), (768, 1024), (1440, 900)], ids=lambda s: str(s[0]))
 def test_story_demos_without_sizes_stay_balanced(browser, served, size):
     """The board rows and the card's decision panel lost their size cells: the letter (or Lean) sits in its own row cell and the
-    panel's first row is two tiles that fill the width (no empty third column), at every width."""
-    url = served("story")
+    panel's first row is two tiles that fill the width (no empty third column), at every width. The prior page: its section 01
+    is the board (the upgrade pass shows that board in the line section instead; tests/test_landing_pro.py)."""
+    url = served("story-prior")
     c, p = open_(browser, url, size)
     try:
         p.locator("#f-board").scroll_into_view_if_needed(); p.wait_for_timeout(200)

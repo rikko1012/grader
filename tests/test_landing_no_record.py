@@ -49,7 +49,7 @@ def test_every_v3_landing_variant_has_no_public_record(srv, monkeypatch, story, 
     s = landing_v3.build(srv, JOIN, fetch=False)
     assert hits(s) == [], (story, feat, hero, hits(s))
     t = s.decode()
-    assert "Every player prop." in t or "Grade every prop" in t          # the page itself still renders
+    assert "Every player prop" in t or "Grade every prop" in t           # the page itself still renders
     assert "{{" not in t and "<!--if:" not in t
     # every in-page link still has its section (the removed #record anchor left no dangling link)
     ids = set(re.findall(r'\bid="([^"]+)"', t))
@@ -127,7 +127,7 @@ def test_a_landing_v3_failure_serves_the_last_good_v3_page(srv, monkeypatch):
     landing_v3.reset()
     monkeypatch.setattr(landing_v3, "_kick", lambda *a: None)
     good = server.landing_v3_page()
-    assert b'class="hx-page"' in good and hits(good) == []
+    assert b'class="hx-page' in good and hits(good) == []
     monkeypatch.setattr(landing_v3, "page", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     assert server.landing_v3_page() is good
 

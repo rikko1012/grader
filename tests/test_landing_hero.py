@@ -11,6 +11,13 @@ from tests.test_landing_features import page, live  # noqa: F401
 from tests.test_upgrade_browser import browser  # noqa: F401
 
 
+@pytest.fixture(autouse=True)
+def _prior_page(monkeypatch):
+    """This file is the prior story page's contract (five sections, the split hero). The 2026-12-01 upgrade pass
+    (landing_v3.pro_enabled) is switched off here; tests/test_landing_pro.py covers the page with it on."""
+    monkeypatch.setenv("SCOUT_LANDING_PRO", "0")
+
+
 def test_on_by_default_and_needs_the_feature_sections(monkeypatch):
     monkeypatch.setenv("SCOUT_LANDING_STORY", "1")
     monkeypatch.delenv("SCOUT_LANDING_FEATURES", raising=False)
@@ -143,7 +150,9 @@ def test_cro_pass_structure(page, monkeypatch):
     assert "<b>$9.99</b><span>/week</span>" in plans and "Prefer weekly?" not in s and 'href="#plans">See every plan</a>' in s
     for q in ("Where do the grades come from?", "What does Lean mean?", "Which sports and apps?", "Does it work on my phone?"):
         assert q in s
-    assert "Read the case<br>before you play the line." in s and "Grades are chances, not certainties." in s
+    # the final headline since 71e62511 (2026-12-01 bettor-voice copy); this file is skipped in the offline CI job (it imports the
+    # Playwright fixtures) and was not in the browser job, so the old line stayed here until the 2026-12-01 upgrade pass
+    assert "Grade it<br>before you play it." in s and "Grades are chances, not certainties." in s
     visible = re.sub(r"(?s)<script.*?</script>|<style.*?</style>", "", s)       # the old demo's scripts carry disclaimers
     assert not re.search(r"hit rate|guarantee|lock of|sure thing|most accurate", visible, re.I)
     assert "{{" not in s and "<!--if:" not in s
