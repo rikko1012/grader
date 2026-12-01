@@ -1,7 +1,7 @@
 /* Prop Grader landing, the 2026-12-01 upgrade pass (landing_v3.pro_enabled): the sports switcher (WAI-ARIA tabs: click, arrow
-   keys, Home / End) and the scroll reveals of the new blocks. No fetch, no storage; every panel is server-rendered, so with
-   scripts off the first sport shows and the rest stay in the markup (hidden attribute). Reduced motion or no
-   IntersectionObserver: everything is shown at once. */
+   keys, Home / End), the "how it works" steps (their scenes play in turn), the tool tiles (each plays once in view) and the
+   scroll reveals of the new blocks. No fetch, no storage; every block is server-rendered in its finished frame, so with
+   scripts off, with reduced motion, or without IntersectionObserver everything is shown at once and nothing moves. */
 (() => {
   'use strict';
   if (!document.body.classList.contains('pro')) return;
@@ -30,13 +30,62 @@
   }
 
   /* ---- reveals ---- */
-  const targets = $$('.pro-facts ul, .pro-hd, .tl-grid, .sp, .why-t, .why-cta');
+  const targets = $$('.pro-facts ul, .pro-hd, .hw, .tl-grid, .sp, .why-t, .why-cta');
   targets.forEach(el => el.classList.add('pro-rv'));
   if (RM) { targets.forEach(el => el.classList.add('seen', 'done')); return; }
   const io = new IntersectionObserver(es => es.forEach(e => {
     if (!e.isIntersecting) return;
     e.target.classList.add('seen'); io.unobserve(e.target);
     setTimeout(() => e.target.classList.add('done'), 1200);          /* hover transitions lose the stagger delay afterwards */
-  }), {threshold: 0.12, rootMargin: '0px 0px -6% 0px'});
+  }), {threshold: 0.08, rootMargin: '0px 0px -6% 0px'});
   targets.forEach(el => io.observe(el));
+
+  /* ---- how it works: one step is "on" at a time and its scene plays. Side by side (wide screens) the steps take turns on a
+     timer while the block is in view, and a pointer or keyboard focus holds a step; stacked (narrow screens) a step plays as
+     it scrolls into view. ---- */
+  const hw = document.getElementById('hw');
+  if (hw) {
+    const steps = $$('.hw-s', hw), wide = matchMedia('(min-width: 1101px)'), T = 3800;
+    let cur = -1, timer = null, held = false, vis = false;
+    hw.style.setProperty('--hw-t', T + 'ms');
+    const set = n => {
+      cur = n;
+      steps.forEach(s => s.classList.remove('on'));
+      void hw.offsetWidth;                                           /* restart the scene's animations */
+      steps[n].classList.add('on');
+    };
+    const tick = () => { if (!held && vis && wide.matches && !document.hidden) set((cur + 1) % steps.length); };
+    const run = () => { clearInterval(timer); timer = setInterval(tick, T); };
+    new IntersectionObserver(es => {
+      vis = es[0].isIntersecting;
+      if (vis && wide.matches) { hw.classList.add('live'); set(cur < 0 ? 0 : cur); run(); } else { clearInterval(timer); timer = null; }
+    }, {threshold: 0.3}).observe(hw);
+    const each = new IntersectionObserver(es => es.forEach(e => {
+      if (!wide.matches && e.isIntersecting) { const k = steps.indexOf(e.target); if (k !== cur) set(k); }
+    }), {threshold: 0.6});
+    steps.forEach((s, k) => {
+      each.observe(s);
+      const hold = () => { held = true; if (cur !== k) set(k); };
+      const free = () => { held = false; if (timer) run(); };
+      s.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') hold(); });
+      s.addEventListener('pointerleave', free);
+      s.addEventListener('focusin', hold);
+      s.addEventListener('focusout', free);
+      s.addEventListener('click', () => { if (cur !== k) set(k); if (timer) run(); });
+    });
+  }
+
+  /* ---- tool tiles: each scene plays once when the tile is in view, and again under a mouse ---- */
+  const tiles = $$('.tl-grid li');
+  const tio = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return;
+    e.target.classList.add('play'); e.target.dataset.at = String(performance.now()); tio.unobserve(e.target);
+  }), {threshold: 0.7});
+  tiles.forEach(t => tio.observe(t));
+  if (matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    tiles.forEach(t => t.addEventListener('pointerenter', () => {
+      if (!t.classList.contains('play') || performance.now() - Number(t.dataset.at || 0) < 2600) return;
+      t.classList.remove('play'); void t.offsetWidth; t.classList.add('play'); t.dataset.at = String(performance.now());
+    }));
+  }
 })();

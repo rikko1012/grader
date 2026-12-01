@@ -107,6 +107,7 @@ def live(page, monkeypatch):
 @pytest.mark.parametrize("size", [(390, 844), (1440, 900)])
 def test_controls_work_and_nothing_overflows(browser, live, size):
     c = browser.new_context(viewport={"width": size[0], "height": size[1]}, reduced_motion="reduce")
+    c.route("https://fonts.*/**", lambda r: r.abort())      # measure in the fallback face, not while the web font is still arriving
     p = c.new_page(); errs = []
     p.on("pageerror", lambda e: errs.append(str(e)))
     p.goto(live); p.wait_for_selector("#fx-slip .fx-legs li")

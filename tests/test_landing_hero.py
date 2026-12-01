@@ -85,6 +85,7 @@ OVERLAP = r"""() => {
 @pytest.mark.parametrize("size", [(360, 740), (390, 844), (768, 1024), (1024, 768), (1440, 900)])
 def test_hero_controls_work_and_no_text_overlaps(browser, live, size):
     c = browser.new_context(viewport={"width": size[0], "height": size[1]}, reduced_motion="reduce")
+    c.route("https://fonts.*/**", lambda r: r.abort())      # measure in the fallback face, not while the web font is still arriving
     p = c.new_page(); errs = []
     p.on("pageerror", lambda e: errs.append(str(e)))
     p.goto(live); p.wait_for_selector("#hx .hx-leg")
@@ -112,6 +113,7 @@ def test_hero_controls_work_and_no_text_overlaps(browser, live, size):
 
 def test_a_visitor_click_takes_over_from_the_tour(browser, live):
     c = browser.new_context(viewport={"width": 1440, "height": 900})
+    c.route("https://fonts.*/**", lambda r: r.abort())      # measure in the fallback face, not while the web font is still arriving
     p = c.new_page(); errs = []
     p.on("pageerror", lambda e: errs.append(str(e)))
     p.goto(live); p.wait_for_function("document.getElementById('hx').classList.contains('hx-auto')")

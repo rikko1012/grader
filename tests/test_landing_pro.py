@@ -10,7 +10,11 @@ grid, a per-sport switcher, a by-hand comparison, pricing and FAQ copy fixes.
   claim, no free trial, no sportsbook or competitor name;
 - the sports switcher lists only the sports that are on; the rating chip and fact appear only with a published average;
 - in a real browser at 320 / 390 / 768 / 1440: no horizontal scroll, no page error, no request beyond the page itself, the tabs work
-  by click and keyboard, reduced motion shows everything at once, the line section carries the full board."""
+  by click and keyboard, reduced motion shows everything at once, the line section carries the full board;
+- round 2 (owner: "premium animations to help them understand what the product offers, how it works and what it can do"): a
+  three-step "how it works" whose scenes play in turn and a bento tools grid whose tiles each show what they do. Every scene is
+  aria-hidden decoration on the dated saved examples (its numbers are checked against the demo scripts' own data), is complete
+  without script and without motion, and never hides or cuts its content at any width."""
 import hashlib
 import re
 
@@ -23,10 +27,11 @@ from tests.test_landing_words import hits, inline_js, strip_js_comments, words
 
 ROOT = landing_v3.ROOT
 PRIOR_TEMPLATE = "cf1620c4ae274693"       # web/v3/landing-story.html before the upgrade pass (tests/test_landing_demo.py pinned it)
-SECTIONS = ("experience", "inside", "f-card", "f-maps", "f-lines", "f-slip", "tools", "sports", "why", "members", "pricing", "plans",
+SECTIONS = ("experience", "how", "inside", "f-card", "f-maps", "f-lines", "f-slip", "tools", "sports", "why", "members", "pricing", "plans",
             "faq", "final")
 # what the references print and this page never does: results, income, user counts, trials, sportsbooks, rivals
-CLAIMS = re.compile(r"\bwin(s|ning|ners?)\b|you(.ll| will) win|\bprofit|guarantee|\$\s?\d+\s?k\b|\b\d[\d,]*\+\s*(?:bettors|members|users|books|leagues|sports|wins)|accura|\bhit rate of\b|free trial|\btrial\b|"
+CLAIMS = re.compile(r"\bwin(s|ning|ners?)\b|you(.ll| will) win|\bprofit|guarantee|\$\s?\d+\s?k\b|\b\d[\d,]*\+\s*(?:bettors|members|users|books|leagues|sports|wins)|accura|\bhit rate of\b|free trial|\btrial\b|\bwin[- ]rate|\bincome\b|\bmoney\b|\bROI\b|"
+                    r"\b\d[\d,.]*\s*k?\+?\s*(?:bettors|members|users|subscribers)\b|\b(?:thousands|hundreds) of\b|\bdays? free\b|\bfree for\b|\bemail\b|bet365|betmgm|caesars|pinnacle|outlier|"
                     r"\bdiscord\b|fanduel|draftkings|betrivers|pickfinder|oddsjam|sharpstack|competitor|sportsbook|arbitrage|\bmiddles?\b", re.I)
 
 
@@ -35,6 +40,8 @@ def page(srv, monkeypatch):
     monkeypatch.setenv("SCOUT_LANDING_STORY", "1")
     for k in ("SCOUT_LANDING_FEATURES", "SCOUT_LANDING_HERO", "SCOUT_LANDING_PRO", "SCOUT_LANDING_AD"):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("SCOUT_SOCCER_ENABLED", "1")              # the page that ships lists six sports
+    monkeypatch.setenv("SCOUT_TENNIS_ENABLED", "1")
     seed(srv, monkeypatch, board())
     landing_v3.reset()
     yield srv
@@ -84,7 +91,7 @@ def test_structure_is_one_complete_response(page):
     s = render(page); doc = Structure(); doc.feed(s)
     assert 'class="hx-page pro"' in s
     assert len(doc.ids) == len(set(doc.ids))
-    assert all(i in doc.ids for i in SECTIONS + ("hx", "signin-error", "fx-card", "fx-maps", "fx-lines", "fx-slip", "sp", "acc"))
+    assert all(i in doc.ids for i in SECTIONS + ("hx", "signin-error", "fx-card", "fx-maps", "fx-lines", "fx-slip", "hw", "sp", "acc"))
     assert "f-board" not in doc.ids and "fx-board" not in doc.ids          # the hero is the board; the line section shows it in full
     assert not doc.images and not doc.scripts                              # nothing fetched: one response
     assert all(h[1:] in doc.ids for h in doc.links if h.startswith("#")), [h for h in doc.links if h.startswith("#") and h[1:] not in doc.ids]
@@ -93,7 +100,10 @@ def test_structure_is_one_complete_response(page):
     assert s.count(JOIN.replace("&", "&amp;")) >= 8
     assert s.count("<h1") == 1 and "Every player prop, graded" in s and "before you lock it in." in s
     assert "One membership. Every sport." in s and "One plan." not in s
-    assert "Frequently asked questions" in s and "Why <span translate=\"no\">Prop Grader</span> stands apart." in s
+    assert "Frequently asked questions" in s and "By hand, or on one board." in s and "Your sports. One membership." in s
+    # a Lean row has no letter: neither the description nor the copy says every line gets one
+    assert '<meta name="description" content="PrizePicks and Underdog player props with a projection, a model estimate and a letter grade or Lean' in s
+    assert "gets a letter grade" not in s and "estimate and letter." not in s
 
 
 def test_copy_has_no_banned_word_and_no_claim(page):
@@ -124,7 +134,8 @@ def test_sports_switcher_lists_only_the_sports_that_are_on(page, monkeypatch):
     landing_v3.reset()
     s = render(page)
     assert re.findall(r'id="sp-t-([a-z0-9]+)"', s) == ["cs2", "nba"] and re.findall(r'id="sp-p-([a-z0-9]+)"', s) == ["cs2", "nba"]
-    assert s.count('aria-selected="true"') >= 1 and 'id="sp-p-nba" aria-labelledby="sp-t-nba" data-sp="nba" tabindex="0" hidden' in s
+    assert len(re.findall(r'id="sp-t-[a-z0-9]+"[^>]*aria-selected="true"', s)) == 1 and 'id="sp-t-cs2" aria-controls="sp-p-cs2" aria-selected="true"' in s
+    assert 'id="sp-p-nba" aria-labelledby="sp-t-nba" data-sp="nba" tabindex="0" hidden' in s
     assert "<span>Covering</span><b>2</b>" in s and "One membership covers CS2 and NBA." in s
     assert "Tennis" not in visible(re.search(r'(?s)<section class="pro-sec pro-sp".*?</section>', s).group(0))
     # every sport that can be switched on has its facts, and they are facts only: no digit beyond a map / set number or a stat name
@@ -142,6 +153,57 @@ def test_rating_shows_only_with_a_published_average(page, monkeypatch):
     s = render(page)
     assert 'class="pro-pill"' not in s and "<span>Rated</span>" not in s
     assert s.count("<li><span>") == 3                                       # the fact strip keeps its three product facts
+
+
+def test_scene_numbers_are_the_saved_examples(page):
+    """Nothing in the animated scenes is typed in fresh: each number is one the demos already show from the member board of
+    2026-11-25 (web/v3/landing-hero.js rows, web/v3/landing-features.js card and slip data, the published Power multiples)."""
+    s = render(page)
+    hero = (ROOT / "web/v3/landing-hero.js").read_text(encoding="utf-8")
+    feat = (ROOT / "web/v3/landing-features.js").read_text(encoding="utf-8")
+    # how it works: the PrizePicks rows of the hero, FL1T's card, the three-leg slip
+    for frag in ("pp: {line: 30.5, side: 'Under', p: 58.8, g: 'B', hit: 7}", "pp: {line: 30, side: 'Under', p: 58.6, g: 'B', hit: 5}",
+                 "pp: {line: 30, side: 'Under', p: 63.1, g: 'B+', hit: 6}", "proj: 27.5", "pp: {line: 24.5, side: 'Over', p: 57.6, g: 'B', hit: 7}",
+                 "ud: {line: 29.5, side: 'Under', p: 53.8, g: null, hit: 7}", "POWER = {2: 3, 3: 6, 4: 10}"):
+        assert frag in hero, frag
+    how = s[s.index('<ol class="hw" id="hw">'):s.index("</ol>", s.index('<ol class="hw" id="hw">'))]
+    for shown in ("58.8%", "58.6%", "63.1%", "Under 30.5", "Under 30", "Projection <b>27.5</b>", "Line <b>30</b>", "6<small>/10</small>",
+                  "Over 24.5", '<i class="x2">3×</i><i class="x3">6×</i>', "2 picks", "3 picks"):
+        assert shown in how, shown
+    assert set(re.findall(r"\d+(?:\.\d+)?%", how)) == {"58.8%", "58.6%", "63.1%"}
+    # tools: Twistzz's last ten against the PrizePicks line, oldest first, the bars coloured by the side they landed on
+    last20 = [int(x) for x in re.search(r"const LAST20 = \[([^\]]+)\]", feat).group(1).split(",")]
+    bars = re.findall(r'<i class="([uo])" style="--h:(\d+)%"><em>(\d+)</em></i>', s)
+    assert [int(v) for _c, _h, v in bars] == last20[:10][::-1]
+    assert [c for c, _h, _v in bars] == ["u" if v < 30.5 else "o" for v in last20[:10][::-1]]
+    assert all(int(h) == round(int(v) / 50 * 100) for _c, h, v in bars)
+    for n in (5, 10, 20):
+        assert f"<b>{sum(v < 30.5 for v in last20[:n])}</b>/{n}<small>L{n}</small>" in s
+    assert "ud: {line: 29.5, from: 30.5, side: 'Under', p: 53.8" in feat and "Against HEROIC’s current core: <b>28, 23, 25</b>" in feat
+    for frag in ("name: 'EmiliaQAQ', sub: 'Lynn Vision vs PARIVISION', side: 'Over', line: 24.5, stat: 'Kills', per: 'Maps 1-2', p: 57.6, g: 'B'",
+                 "name: 'Brandon Miller', sub: 'CHI at CHA', side: 'Under', line: 3.5, stat: 'Assists', per: 'Full game', p: 65.4, g: 'A'",
+                 "name: 'Tutu Atwell', sub: 'GB at LAR', side: 'Under', line: 23.5, stat: 'Receiving yards', per: 'Full game', p: 70.7, g: 'A'"):
+        assert frag in feat, frag
+    tools = s[s.index('<ul class="tl-grid">'):s.index("</ul>", s.index('<ul class="tl-grid">'))]
+    assert set(re.findall(r"\d+(?:\.\d+)?%", visible(tools))) == {"58.8%", "53.8%"}
+    # both blocks say what they are, and each scene is decoration beside words that carry the meaning
+    assert s.count("Saved examples from the member board, Nov 25, 2026. Not current lines.") == 2
+    scenes = re.findall(r'<div class="(?:hw-v|vz) [^"]*"([^>]*)>', s)
+    assert len(scenes) == 11 and all('aria-hidden="true"' in a for a in scenes)
+    assert tools.count("<h3>") == 8 and how.count("<h3>") == 3 and how.count("<p>") == 3
+
+
+def test_new_scripts_and_styles_stay_inside_the_rules():
+    js = (ROOT / "web/v3/landing-pro.js").read_text(encoding="utf-8")
+    css = (ROOT / "web/v3/landing-pro.css").read_text(encoding="utf-8")
+    assert not re.search(r"\bfetch\(|XMLHttpRequest|/api/|localStorage|sessionStorage|document\.cookie|innerHTML", js)
+    assert "document.hidden" in js and "prefers-reduced-motion" in js and "IntersectionObserver" in js
+    # every animation is under .motion (set only when the visitor has not asked for reduced motion) and animates no layout box
+    anim = re.findall(r"(?m)^([^{}@\n][^{}]*)\{[^{}]*\banimation:", re.sub(r"(?s)/\*.*?\*/", "", css))
+    assert anim and all(".motion " in part for sel in anim for part in sel.split(",")), [a for a in anim if ".motion " not in a][:3]
+    frames = "".join(re.findall(r"(?s)@keyframes[^{]*\{((?:[^{}]*\{[^{}]*\})*)", css))
+    assert not re.search(r"\b(width|height|margin|padding|font-size)\s*:", frames)
+
 
 
 def test_request_path_serves_one_built_object(page, monkeypatch):
@@ -189,7 +251,18 @@ def test_700_signed_out_visitors_get_one_body_and_one_etag(page, monkeypatch):
 
 
 # ---- in a real browser ----
-from tests.test_upgrade_browser import browser  # noqa: E402,F401
+# The browser fixture is made here, lazily, so the tests above run in the offline job too (importing it from
+# tests/test_upgrade_browser.py skips this whole file when Playwright is not installed).
+@pytest.fixture(scope="module")
+def browser():
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as pw:
+        try:
+            b = pw.chromium.launch()
+        except sync_api.Error as e:
+            pytest.skip(f"chromium missing: {e}")
+        yield b
+        b.close()
 
 
 @pytest.fixture
@@ -218,7 +291,7 @@ def open_(browser, url, size, motion="reduce"):
     return c, p
 
 
-@pytest.mark.parametrize("size", [(320, 640), (390, 844), (768, 1024), (1440, 900)], ids=lambda s: str(s[0]))
+@pytest.mark.parametrize("size", [(320, 640), (390, 844), (601, 900), (620, 900), (700, 900), (768, 1024), (880, 900), (1440, 900)], ids=lambda s: str(s[0]))
 def test_page_fits_and_every_new_block_shows(browser, live, size):
     c, p = open_(browser, live, size)
     try:
@@ -247,6 +320,12 @@ def test_page_fits_and_every_new_block_shows(browser, live, size):
         # plans: three link cards, tall enough to tap
         cards = p.locator("#plans a.pk-c")
         assert cards.count() == 3 and all(cards.nth(i).bounding_box()["height"] >= 44 for i in range(3))
+        # each plan card stays inside its list and no two overlap (601-760 px used to push the Yearly card off the page)
+        pk = p.evaluate("(() => { const u = document.querySelector('#plans .pk').getBoundingClientRect(); return [[u.left, u.right], [...document.querySelectorAll('#plans a.pk-c')].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })]; })()")
+        assert all(b[0] >= pk[0][0] - 1 and b[2] <= pk[0][1] + 1 for b in pk[1]), pk
+        for i, a in enumerate(pk[1]):
+            for b in pk[1][i + 1:]:
+                assert a[2] <= b[0] + 1 or b[2] <= a[0] + 1 or a[3] <= b[1] + 1 or b[3] <= a[1] + 1, (a, b)
         assert not p.errs, p.errs
     finally:
         c.close()
@@ -264,10 +343,11 @@ def test_new_blocks_survive_a_wide_fallback_font(browser, live, size):
         for tab in p.locator("#sp [role=tab]").all():
             tab.click()
             cut = p.evaluate("""sel => [...document.querySelectorAll(sel)]
-                .filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline')
+                .filter(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== 'inline' && !e.classList.contains('sr-only') && getComputedStyle(e).visibility !== 'hidden')
                 .map(e => [e.tagName, String(e.className).slice(0, 20), e.textContent.trim().slice(0, 30), e.scrollWidth, e.clientWidth])""",
                              ".pro-facts li, .pro-facts li *, .tl-grid li, .tl-grid li *, .sp-panel:not([hidden]) *, .why-t th, .why-t td, "
-                             ".pro-hd *, .pk-c, .pk-c *, .pro-pill, .pro-pill *, .faq-hd *, .real-heading > *, .fx-k, .why-cta *, .plan *")
+                             ".pro-hd *, .pk-c, .pk-c *, .pro-pill, .pro-pill *, .faq-hd *, .real-heading > *, .fx-k, .why-cta *, .plan *, "
+                             ".hw-c *, .hw-apps, .hw-row, .hw-top, .hw-track, .hw-l10, .hw-pay, .tl-c *, .vz-tal, .vc, .h2h span, .au-set span, .vp-saved")
             assert cut == [], cut
             assert p.evaluate("document.documentElement.scrollWidth") <= size[0]
         assert not p.errs, p.errs
@@ -281,7 +361,11 @@ def test_sports_tabs_work_by_click_and_keyboard(browser, live, size):
     try:
         tabs = p.locator("#sp [role=tab]")
         n = tabs.count()
-        assert n >= 4 and p.locator("#sp [role=tabpanel]:not([hidden])").count() == 1
+        assert n == 6 and p.locator("#sp [role=tabpanel]:not([hidden])").count() == 1
+        assert p.evaluate("[...document.querySelectorAll('#sp [role=tabpanel]')].filter(e => getComputedStyle(e).visibility === 'visible' && e.offsetParent !== null).length") == 1
+        assert p.evaluate("getComputedStyle(document.getElementById('sp').querySelector('[role=tablist]')).overflowX") == "visible"   # all six tabs on screen, no sideways strip
+        tb = p.evaluate("[...document.querySelectorAll('#sp [role=tab]')].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.right]; })")
+        assert all(l >= 0 and r <= size[0] for l, r in tb), tb
         for i in range(n):
             tabs.nth(i).click()
             key = tabs.nth(i).get_attribute("data-sp")
@@ -338,6 +422,137 @@ def test_motion_reveals_finish_and_nothing_stays_hidden(browser, live):
         p.wait_for_timeout(1500)
         assert p.evaluate("[...document.querySelectorAll('.pro-rv')].every(e => e.classList.contains('seen'))")
         assert p.evaluate("[...document.querySelectorAll('.pro-rv, .tl-grid > li')].every(e => getComputedStyle(e).opacity === '1')")
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_how_it_works_steps_take_turns_and_a_pointer_holds_one(browser, live):
+    c, p = open_(browser, live, (1440, 900), motion="no-preference")
+    try:
+        p.locator("#how").scroll_into_view_if_needed()
+        p.wait_for_selector("#hw.live .hw-s.on")
+        first = p.evaluate("document.querySelector('#hw .hw-s.on').dataset.step")
+        seen = {first}
+        for _ in range(60):                                                 # two more turns within about nine seconds
+            p.wait_for_timeout(150)
+            assert p.locator("#hw .hw-s.on").count() == 1                   # never two at once, never none
+            seen.add(p.evaluate("document.querySelector('#hw .hw-s.on').dataset.step"))
+            if seen == {"1", "2", "3"}:
+                break
+        assert seen == {"1", "2", "3"}, seen
+        # the active scene is animating, the others rest in their finished frame
+        assert p.evaluate("document.querySelector('#hw .hw-s.on').getAnimations({subtree: true}).length") > 0
+        assert p.evaluate("[...document.querySelectorAll('#hw .hw-s:not(.on)')].every(s => s.getAnimations({subtree: true}).filter(a => a.animationName).length === 0)")
+        # a pointer on a step plays it and keeps it while it stays there
+        p.locator('#hw .hw-s[data-step="2"]').hover()
+        p.wait_for_timeout(300)
+        assert p.evaluate("document.querySelector('#hw .hw-s.on').dataset.step") == "2"
+        p.wait_for_timeout(4600)
+        assert p.evaluate("document.querySelector('#hw .hw-s.on').dataset.step") == "2"
+        # the finished frame of every scene is complete: nothing left hidden
+        p.mouse.move(5, 5)
+        p.wait_for_timeout(3200)
+        assert p.evaluate("""[...document.querySelectorAll('#hw .hw-s:not(.on) .hw-row, #hw .hw-s:not(.on) .leg, #hw .hw-s:not(.on) .hw-g, #hw .hw-s:not(.on) .x3, #hw .hw-s:not(.on) .hw-chk')]
+            .every(e => getComputedStyle(e).opacity === '1')""")
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_how_it_works_is_a_swipe_row_on_a_phone(browser, live):
+    c, p = open_(browser, live, (390, 844), motion="no-preference")
+    try:
+        p.locator("#how").scroll_into_view_if_needed()
+        p.wait_for_timeout(600)
+        box = p.evaluate("(() => { const h = document.getElementById('hw'); return [h.scrollWidth, h.clientWidth, document.documentElement.scrollWidth]; })()")
+        assert box[0] > box[1] and box[2] <= 390                          # the row scrolls sideways; the page does not
+        cards = p.evaluate("[...document.querySelectorAll('#hw .hw-s')].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.right]; })")
+        assert cards[0][0] >= 0 and cards[0][1] < 390 and cards[1][0] < 390    # the first card whole, the second one peeking in
+        p.locator("#hw").evaluate("h => h.scrollTo({left: h.scrollWidth, behavior: 'instant'})")
+        p.wait_for_function("document.querySelector('#hw .hw-s.on') && document.querySelector('#hw .hw-s.on').dataset.step === '3'", timeout=5000)
+        assert p.locator("#hw .hw-s.on").count() == 1
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [(390, 844), (1440, 900)], ids=lambda s: str(s[0]))
+def test_tool_tiles_play_in_view_and_end_complete(browser, live, size):
+    c, p = open_(browser, live, size, motion="no-preference")
+    try:
+        assert p.locator(".tl-grid li.play").count() == 0                   # nothing plays before it is seen
+        top = p.evaluate("document.querySelector('#tools').getBoundingClientRect().top + scrollY")
+        end = p.evaluate("document.querySelector('#tools').getBoundingClientRect().bottom + scrollY")
+        y = top - 200
+        while y < end:
+            p.evaluate(f"window.scrollTo(0, {y})"); p.wait_for_timeout(250); y += 300
+        assert p.locator(".tl-grid li.play").count() == 8
+        p.wait_for_timeout(4200)                                            # the longest scene (the two lines trading the ring) has ended
+        assert p.evaluate("""[...document.querySelectorAll('.vz-bars i.u, .vz-line, .vz-tal span, .vc, .mv, .mv-dot, .mv-tag, .h2h span, .fl-chips span, .au-set span, .au-legs span, .au-pay, .vp-saved, .dv')]
+            .filter(e => getComputedStyle(e.closest('.vz')).display !== 'none').every(e => getComputedStyle(e).opacity === '1')""")
+        assert p.evaluate("[...document.querySelectorAll('.tl-grid li')].every(t => t.getAnimations({subtree: true}).every(a => a.playState === 'finished'))")
+        assert p.evaluate("document.documentElement.scrollWidth") <= size[0]
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [(390, 844), (1440, 900)], ids=lambda s: str(s[0]))
+def test_reduced_motion_runs_no_scene(browser, live, size):
+    c, p = open_(browser, live, size)                                      # reduced motion
+    try:
+        h = p.evaluate("document.documentElement.scrollHeight")
+        for y in range(0, h, 700):
+            p.evaluate(f"window.scrollTo(0, {y})"); p.wait_for_timeout(40)
+        assert p.locator("#hw .hw-s.on").count() == 0 and not p.evaluate("document.getElementById('hw').classList.contains('live')")
+        assert p.locator(".tl-grid li.play").count() == 0
+        assert p.evaluate("[...document.querySelectorAll('#how, #tools, #sports, #why')].every(s => s.getAnimations({subtree: true}).length === 0)")
+        assert p.evaluate("""[...document.querySelectorAll('#hw .hw-row, #hw .leg, #hw .x3, #hw .hw-chk, .h2h span, .vp-saved, .dv, .au-legs span, .vz-tal span')]
+            .filter(e => getComputedStyle(e.closest('.vz, .hw-v')).display !== 'none').every(e => getComputedStyle(e).opacity === '1')""")
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_without_script_every_new_block_is_there(browser, live):
+    c = browser.new_context(viewport={"width": 1440, "height": 900}, java_script_enabled=False)
+    c.route("https://fonts.*/**", lambda r: r.abort())
+    p = c.new_page()
+    try:
+        p.goto(live, wait_until="load")
+        for sel in (".pro-facts ul", "#hw", ".tl-grid", "#sp", ".why-t", ".why-cta"):
+            assert p.locator(sel).is_visible(), sel
+        vis = p.evaluate("""() => { const q = s => [...document.querySelectorAll(s)];
+            return {steps: q('#hw .hw-s').filter(e => getComputedStyle(e).opacity === '1').length, tiles: q('.tl-grid li').filter(e => getComputedStyle(e).opacity === '1').length,
+                    panels: q('#sp [role=tabpanel]').filter(e => e.offsetParent !== null && getComputedStyle(e).visibility === 'visible').length, rows: q('.why-t tbody tr').length, legs: q('#hw .leg').filter(e => getComputedStyle(e).opacity === '1').length}; }""")
+        # scripts off: the tabs cannot work, so every sport's panel is shown, one under the other
+        assert vis == {"steps": 3, "tiles": 8, "panels": 6, "rows": 8, "legs": 3}, vis
+        assert not p.locator("#sp [role=tablist]").is_visible() and p.evaluate("document.documentElement.scrollWidth") <= 1440
+    finally:
+        c.close()
+
+
+# ---- the prior page's hero checks, run on the upgraded page too (the hero window is the same script; its page is not) ----
+@pytest.mark.parametrize("size", [(320, 640), (390, 844), (768, 1024), (1024, 768), (1440, 900)], ids=lambda s: str(s[0]))
+def test_hero_window_controls_work_and_no_text_overlaps_on_the_upgraded_page(browser, live, size):
+    import tests.test_landing_hero as H
+    H.test_hero_controls_work_and_no_text_overlaps(browser, live, size)
+
+
+def test_a_visitor_click_takes_over_from_the_tour_on_the_upgraded_page(browser, live):
+    import tests.test_landing_hero as H
+    H.test_a_visitor_click_takes_over_from_the_tour(browser, live)
+
+
+def test_footer_compliance_line_is_untouched_by_the_scenes(browser, live):
+    """The footer's compliance line shares a short class name with nothing in the new blocks (a first draft's scene class did)."""
+    c, p = open_(browser, live, (1440, 900))
+    try:
+        f = p.locator("footer .cmp")
+        assert f.count() == 1 and "Not affiliated with PrizePicks or Underdog." in f.inner_text() and "1-800-GAMBLER" in f.inner_text()
+        st = p.evaluate("(() => { const cs = getComputedStyle(document.querySelector('footer .cmp')); return [cs.display, cs.borderTopWidth, cs.backgroundColor]; })()")
+        assert st[0] in ("block", "flex") and st[1] == "0px" and st[2] in ("rgba(0, 0, 0, 0)", "transparent"), st
         assert not p.errs, p.errs
     finally:
         c.close()

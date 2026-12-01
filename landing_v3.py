@@ -109,30 +109,41 @@ def pro_enabled():
 
 # The sports switcher: what the member board lists per sport. Markets are the stat names on the member boards of 2026-12-01
 # (CS2, NBA, NFL, soccer, tennis read that day; LoL's board was between events, its three markets are the ones lol/center/markets.py
-# maps: kills, assists, deaths). The three card lines per sport were read off one open live card per sport the same day (LoL: the
+# maps: kills, assists, deaths). Only stats whose rows carried a side and a chance that day are listed: the NBA combos, steals, blocks
+# and turnovers and the NFL attempts / completions / touchdown / combo lines are on the board but not graded, so they are not here. The three card lines per sport were read off one open live card per sport the same day (LoL: the
 # history fields workspace_lol.py builds). Facts about the product only - no number, no result, no claim, and none of the
 # landing's avoided phrases. A sport that is switched off is left out.
 PRO_SPORTS = {
-    "cs2": ("Kills and headshots, graded for Maps 1–2 and for single maps when the apps post them.",
+    "cs2": ("Kills and headshots, graded for Maps\u00a01–\u20602 and for single maps when the apps post them.",
             ("Kills", "Headshots"),
             ("Map picker on HLTV history", "Likely veto from each team’s maps", "Results against the opponent’s current players")),
-    "lol": ("Pro League of Legends series, graded on the three stats the apps post most.",
+    "lol": ("Pro League of Legends series: kills, assists and deaths.",
             ("Kills", "Assists", "Deaths"),
-            ("Last 5, 10 and 20 at the exact line", "The projection beside the line", "Why the model leans its way")),
-    "nba": ("Every nightly slate, from the main stats to the combos.",
-            ("Points", "Rebounds", "Assists", "3-pointers", "Pts + Reb + Ast", "Pts + Reb", "Pts + Ast", "Reb + Ast", "Steals",
-             "Blocks", "Turnovers"),
+            ("Last 5, 10 and 20 at the exact line", "The projection beside the line", "Why the model leans Over or Under")),
+    "nba": ("The main stats on the nightly slate.",
+            ("Points", "Rebounds", "Assists", "3-pointers"),
             ("Last 5, 10 and 20 at the exact line", "Matchup: opponent pace and defense", "Head-to-head against the opponent")),
-    "nfl": ("Passing, rushing and receiving props for every game on the slate.",
-            ("Passing yards", "Pass attempts", "Completions", "Passing TDs", "Rushing yards", "Rush attempts", "Receiving yards",
-             "Receptions", "Rush + Rec yards", "Pass + Rush yards"),
-            ("Last 5, 10 and 20 at the exact line", "Matchup: yards allowed to the position", "Today’s line beside his usual line")),
+    "nfl": ("Passing, rushing and receiving props.",
+            ("Passing yards", "Rushing yards", "Rush attempts", "Receiving yards", "Receptions"),
+            ("Last 5, 10 and 20 at the exact line", "Matchup: yards allowed to the position", "Today’s line beside the usual line")),
     "soccer": ("Shooting, passing and keeper props across the leagues the apps post.",
                ("Shots", "Shots on target", "Saves", "Passes attempted", "Crosses", "Tackles", "Clearances"),
                ("Last 5, 10 and 20 at the exact line", "Team shots and xG, for and against", "The projection beside the line")),
     "tennis": ("Match and first-set props for the tour events the apps post.",
                ("Games played", "Games won", "Sets played", "Sets won", "Tiebreakers", "Break points won"),
-               ("Full match and Set 1 lines", "Last 5, 10 and 20 at the exact line", "Why the model leans its way")),
+               ("Full match and Set 1 lines", "Last 5, 10 and 20 at the exact line", "Why the model leans Over or Under")),
+}
+
+
+# One plain line mark per sport for its panel (original outlines drawn here: a crosshair, a crest, a ball each; no logo, no art
+# from a game or a league). Decoration only (aria-hidden), tinted with the sport's own accent by the stylesheet.
+PRO_GLYPH = {
+    "cs2": '<circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1.2"/>',
+    "lol": '<path d="M12 2.5l7.5 4v6.2c0 4.3-3.2 7-7.5 8.8-4.3-1.8-7.5-4.5-7.5-8.8V6.5z"/><path d="M12 7v9M9 10h6M12 16l-1.5 1.5M12 16l1.5 1.5"/>',
+    "nba": '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.6 5.6c3.2 3.2 3.2 9.6 0 12.8M18.4 5.6c-3.2 3.2-3.2 9.6 0 12.8"/>',
+    "nfl": '<path d="M4 20C2.3 12.2 12.2 2.3 20 4c1.7 7.8-8.2 17.700-16 16z"/><path d="M9 15l6-6M10.2 10.8l3 3M12 9l3 3M8.400 12.600l3 3"/>',
+    "soccer": '<circle cx="12" cy="12" r="9"/><path d="M12 7.5l4.300 3.100-1.650 5.050h-5.300l-1.650-5.050zM12 3v4.500M3.400 9.300l4.300 1.300M20.600 9.300l-4.300 1.300M6.700 19.300l2.650-3.650M17.300 19.300l-2.650-3.650"/>',
+    "tennis": '<circle cx="12" cy="12" r="9"/><path d="M5.300 5.900c3.700 3.200 3.700 9 0 12.200M18.700 5.900c-3.700 3.200-3.700 9 0 12.200"/>',
 }
 
 
@@ -142,9 +153,10 @@ def pro_sports(sp):
     for i, s in enumerate(x for x in sp if x in PRO_SPORTS):
         blurb, markets, adds = PRO_SPORTS[s]
         tabs.append(f'<button type="button" role="tab" id="sp-t-{s}" aria-controls="sp-p-{s}" aria-selected="{"true" if not i else "false"}"'
-                    f'{"" if not i else " tabindex=-1"} data-sp="{s}"><i aria-hidden="true"></i>{esc(LONG[s])}</button>')
+                    f'{"" if not i else " tabindex=-1"} data-sp="{s}"><i aria-hidden="true"></i>'
+                    + (f'<span class="lg">{esc(LONG[s])}</span><span class="sh">{esc(LABEL[s])}</span>' if LONG[s] != LABEL[s] else esc(LONG[s])) + '</button>')
         panels.append(f'<div class="sp-panel" role="tabpanel" id="sp-p-{s}" aria-labelledby="sp-t-{s}" data-sp="{s}" tabindex="0"{"" if not i else " hidden"}>'
-                      f'<div class="sp-main"><h3>{esc(LONG[s])}</h3><p>{esc(blurb)}</p>'
+                      f'<div class="sp-main"><svg class="sp-gl" viewBox="0 0 24 24" aria-hidden="true">{PRO_GLYPH.get(s, "")}</svg><h3>{esc(LONG[s])}</h3><p>{esc(blurb)}</p>'
                       f'<ul class="sp-mk" aria-label="Graded markets">{"".join(f"<li>{esc(m)}</li>" for m in markets)}</ul></div>'
                       f'<div class="sp-side"><p>On the {esc(LONG[s])} card</p><ul>{"".join(f"<li>{esc(a)}</li>" for a in adds)}</ul></div></div>')
     return "".join(tabs), "".join(panels)
