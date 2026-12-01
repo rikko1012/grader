@@ -13,6 +13,7 @@ from tests.test_role_hub_rows_browser import MEASURE, SPAN
 from tests.test_role_tags_browser import CASES, NONE, PLACEHOLDER, close_card, hub_card, hub_row, record_role, roles_env  # noqa: F401
 from tests.test_ui_next_browser import nxt
 from tests.test_upgrade_browser import browser, env, open_page, no_h_scroll, DESK, PHONE  # noqa: F401
+from tests.test_expansion_main_board import expansion  # noqa: F401
 
 
 @pytest.fixture
@@ -69,7 +70,8 @@ def test_all_four_boards_search_ladder_the_one_card_and_the_way_back_to_classic(
     p.wait_for_selector('#hub-detail .h-line-shop table')
     assert 'Seen' in p.locator('#hub-detail .h-line-shop thead').text_content()
     p.locator('#hub-detail [role=tab][data-id=ask]').click()
-    assert 'SCOUT EVIDENCE GUIDE' in up(p.locator('#hub-detail').inner_text())
+    # Owner rename Scout -> Grader (2026-11-25, b85287b7): the guide summary in web/upgrade-hub.js is 'Grader evidence guide'.
+    assert 'GRADER EVIDENCE GUIDE' in up(p.locator('#hub-detail').inner_text())
     assert not p.locator('#u-drawer').is_visible() and not p.locator('#u-tray').is_visible()
     p.locator('#hub-detail [data-hub=card-close]').click()
     assert p.locator('#hub-card').is_hidden()
@@ -217,7 +219,8 @@ def test_board_rows_show_real_counts_placeholders_the_letter_and_the_lines_cell(
     assert p.locator('#hub-detail .h-full-research a').get_attribute('href').startswith('/sports?view=classic#/player/')
     heads = {up(h) for h in p.locator('#hub-detail .h-stat-group h5').all_text_contents()}
     # card-and-chips 2026-11-06: factor-engine rows (weight 0) are headed as not part of Grader's forecast, never "Model inputs"
-    assert {'MATCHUP', 'AVERAGES', "MATCHUP NUMBERS (NOT PART OF SCOUT'S FORECAST)"} <= heads and 'MODEL INPUTS' not in heads, heads
+    # Owner rename Scout -> Grader (2026-11-25, b85287b7): workspace_sports.ENGINE_GROUP now says Grader's.
+    assert {'MATCHUP', 'AVERAGES', "MATCHUP NUMBERS (NOT PART OF GRADER'S FORECAST)"} <= heads and 'MODEL INPUTS' not in heads, heads
     no_h_scroll(p)
     assert not p.errors
 
@@ -461,6 +464,92 @@ def test_game_header_rows_span_the_columns_on_screen_and_the_player_column_keeps
     finally:
         p.ctx.close()
 
+
+# Linux and Android draw wider letters than Windows (the fixture board aborts the web font, so system-ui is DejaVu Sans on the CI
+# runner and Segoe UI on Windows). Verdana / Lucida Console have DejaVu Sans / DejaVu Sans Mono's widths: with them a Windows run
+# measures what the Linux runner does (2026-11-30: 'Reed Lean' needed 88px of an 85px name box at 390px and was cut on CI only).
+WIDE_FONTS = """(() => { const s = document.createElement('style');
+  s.textContent = "html{--n-font:Verdana,'DejaVu Sans',sans-serif!important;--n-mono:'Lucida Console','DejaVu Sans Mono',monospace!important}";
+  const add = () => { const r = document.head || document.documentElement; if (r && !s.isConnected) r.appendChild(s); };
+  add(); document.addEventListener('DOMContentLoaded', add); })();"""
+
+# a row's name against its stat line: the name's last line ends above the stat line's text (rows with a face; see the CSS note)
+NAME_CLEAR = """() => [...document.querySelectorAll('#hub-rows tr.h-row[data-record]')].filter(tr => tr.offsetParent && tr.querySelector('.h-c-player .u-face'))
+  .map(tr => { const b = tr.querySelector('.h-player b').getBoundingClientRect(), m = tr.querySelector('td.h-c-market .h-mcell').getBoundingClientRect();
+    return {name: tr.querySelector('.h-player b').textContent, lines: Math.round(b.height / 18.75), gap: Math.round((m.top - b.bottom) * 10) / 10}; })"""
+
+
+@pytest.mark.parametrize("width", [320, 360, 390, 414])
+def test_phone_rows_read_the_whole_name_with_wider_fonts(browser, roles_env, monkeypatch, width):
+    """real bug (CI 2026-11-30, Linux only): at 390px the phone row's name column held 'Karl Anders' with Segoe UI but cut 'Reed Lean',
+    'Karl Anders' and 'Jay Brown' with the runner's wider font (and Segoe UI cut 'Karl Anders' at 360px). The name now wraps inside
+    its cell instead of ending in an ellipsis: every row check of check_rows_next holds with the wide fonts, and a two-line name
+    pushes the stat line down instead of running into it."""
+    def wide(*a, **k):
+        c = nxt(*a, **k)
+        c.add_init_script(WIDE_FONTS)
+        return c
+    monkeypatch.setattr(cc, "context", wide)
+    size = {"width": width, "height": 844}
+    p = cc.open_board(browser, roles_env, size)
+    try:
+        is_next(p)
+        assert p.evaluate("getComputedStyle(document.querySelector('#hub-rows .h-player b')).fontFamily").startswith("Verdana")
+        wrapped = 0
+        for sp in ("cs2", "lol", "nba", "nfl"):
+            cc.sport(p, sp)
+            p.wait_for_function("!document.querySelector('#hub-rows .h-hit-wait')", timeout=20000)
+            check_rows_next(p, size, sp)                       # never cut, no overlap, no sideways scroll, ...
+            if sp in ("nba", "nfl"):
+                got = p.evaluate(NAME_CLEAR)
+                assert got and all(r["gap"] >= -1 for r in got), (sp, got)
+                wrapped += sum(r["lines"] > 1 for r in got)
+        assert width > 390 or wrapped, "no name wrapped: the test no longer exercises the second line"
+        assert not p.errors, p.errors
+    finally:
+        p.ctx.close()
+
+
+
+# soccer and tennis names are several words long and their rows have no face: every row of a sport with multi-word names
+# (.h-c-names, all but CS2 / LoL) against its stat line, wrapped or not
+NAMES_CLEAR = """() => [...document.querySelectorAll('#hub-rows tr.h-row[data-record]')].filter(tr => tr.offsetParent && tr.querySelector('td.h-c-player.h-c-names'))
+  .map(tr => { const e = tr.querySelector('.h-player b'), b = e.getBoundingClientRect(), m = tr.querySelector('td.h-c-market .h-mcell').getBoundingClientRect();
+    return {name: e.textContent, lines: Math.round(b.height / 18.75), cut: e.scrollWidth > e.clientWidth + 1,
+            gap: Math.round((m.top - b.bottom) * 10) / 10, top: Math.round((b.top - tr.getBoundingClientRect().top) * 10) / 10}; })"""
+
+
+@pytest.mark.parametrize("wide", [False, True], ids=["default-font", "wide-font"])
+@pytest.mark.parametrize("width", [320, 360, 390, 414])
+@pytest.mark.parametrize("sport,name", [("soccer", "Trent Alexander-Arnold"), ("tennis", "Alejandro Davidovich Fokina")])
+def test_phone_soccer_and_tennis_rows_read_the_whole_name_clear_of_the_stat_line(browser, env, expansion, sport, name, width, wide):
+    """real bug (review 2026-11-30): once phone names wrapped instead of ending in an ellipsis, a long soccer / tennis name (no face,
+    so it missed the NBA / NFL rule) ran 5px into its stat line ('Fokina' and 'Arnold' sat on 'Aces · Full m...' / 'Shots · Ful...').
+    Their rows now use the NBA / NFL geometry: the name is never cut, every extra line pushes the stat line down, and a one-line
+    name sits where it did (the row's PrizePicks line tag already makes it 32px tall)."""
+    for o in expansion[sport]["offers"]:
+        if o["offer_id"] in ("native1", "half"):
+            o["player"] = name
+    size = {"width": width, "height": 844}
+    c = nxt(browser, env, size)
+    if wide:
+        c.add_init_script(WIDE_FONTS)
+    try:
+        p = open_page(c, env, "/#scout/board?sport=" + sport, size)
+        p.wait_for_selector("#hub-rows tr.h-row[data-record] td.h-c-player.h-c-names", timeout=30000)
+        is_next(p)
+        if wide:
+            assert p.evaluate("getComputedStyle(document.querySelector('#hub-rows .h-player b')).fontFamily").startswith("Verdana")
+        check_rows_next(p, size, sport)                        # never cut, no overlap, no sideways scroll, ...
+        got = p.evaluate(NAMES_CLEAR)
+        assert len(got) >= 2 and all(r["name"] == name and not r["cut"] for r in got), got
+        assert all(r["gap"] >= 1 for r in got), got           # wrapped or not, the name ends above the stat line
+        assert all(r["top"] == got[0]["top"] for r in got), got
+        if width <= 360 or wide or sport == "tennis":
+            assert all(r["lines"] > 1 for r in got), got       # the case under test: the name takes more than one line
+        assert not p.errors, p.errors
+    finally:
+        c.close()
 
 # ------------------------------------------------------------------------------------ legacy bodies, unchanged (role rows, desktop)
 # In the listed run (2026-11-12 01:29-02:00, started before c0c5b06 was committed) these legacy tests could not press a desktop row's
