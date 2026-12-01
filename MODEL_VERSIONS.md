@@ -2,29 +2,39 @@
 
 ## os-3 — unavailable sides and one-sided offers (owner 2026-12-01 item 4; branch claude/sides-1201; display / serving layer, NO model tag change)
 
-- **Why:** live 93950673 showed a PrizePicks Over-only tennis line as "Lean Over" at 11.8% with an Add button (sports/
-  expansion_forecasts grades the best OFFERED side, so scout.side was the side the model expects to lose; the model's own Under
-  88.2% is not offered), and CS2 rows whose Grader side is not offered carried `units: 0.0`. Owner: an unavailable side is never
-  actionable, no invented units, no arbitrary 50% threshold.
+- **Why:** live 93950673 showed a one-sided tennis line as "Lean Over" at 11.8% with an Add button (sports/expansion_forecasts
+  grades the best OFFERED side, so scout.side was the side the model expects to lose; the model's own Under 88.2% is not
+  offered), and CS2 rows whose Grader side is not offered carried `units: 0.0`. Owner: an unavailable side is never actionable,
+  no invented units, no arbitrary 50% threshold. Since main 5c5a9e4b a PrizePicks STANDARD line offers both sides (owner
+  confirmed in the app), so what is truly one-sided now is: Underdog higher-only / lower-only lines, sportsbook and exchange
+  lines priced on one side (BetRivers / Polymarket NBA / NFL), and PrizePicks goblin / demon (More only).
 - **Layer** (offer_sides.py, applied inside every cached board build: workspace_api / workspace_sports / workspace_expansion /
   workspace_lol record builders): adds `scout.offer_fact` and withdraws a stake that has no pick behind it. The grader's side,
   chances, letter, read_rev and the offer revision are never changed (pick log, saved slips, receipts and audits key on them).
   - `side_not_offered`: Grader's side not offered -> not actionable, `units: None`, fact "Under not offered".
-  - `model_side_not_offered`: a one-sided line whose graded side is offered while the model's own chances favour the missing
-    side (p_under > p_over on an Over-only line; a comparison of the model's two chances, not a cut) -> not actionable, no
-    units, members read "Model: Under 88.2% · only Over offered" (never "Lean Over"), no Add, card opens on the model's side.
+  - `model_side_not_offered`: a one-sided line whose graded side is offered (or that has no Grader side: NBA / NFL research
+    rows) while the model's own chances favour the missing side (p_under > p_over on an Over-only line; a comparison of the
+    model's two chances, not a cut) -> not actionable, no units, members read "Model: Under 88.2% · only Over offered" (never
+    "Lean Over", never the offered side's chance as the read), no Add, card opens on the model's side.
   - `one_sided`: a one-sided line on the model's own side -> actionable as before; ua-1 stakes unchanged while
     `SCOUT_ONESIDED_STAKE_RULE` is unset.
-- **workspace_expansion._ua_pick:** the `p_side >= 0.5` cut is replaced by the model's own two chances (same rows today).
-- **Slips:** slip_quality.exclusion also refuses a non-actionable `offer_fact` (belt and braces: the existing side / one-sided
-  rules already exclude every such row; live snapshot 2026-12-01: 0 of 104 would have entered a pool).
+- **workspace_expansion._ua_pick:** the `p_side >= 0.5` cut is replaced by the model's own two chances (live 2026-12-01: same
+  11 one-sided tennis rows either way, 6 staked / 5 not).
+- **Selection:** slip_quality.exclusion (Auto-build / Slip Studio pools) and workspace_ev._legs (EV slips) refuse a
+  non-actionable `offer_fact` on either side; the hub's alternative-book add takes the model's side.
+- **Live boards 2026-12-01 (5c5a9e4b served bodies, os-3 applied offline), defaults:** no staked row loses units.
+  CS2 163 rows: units>0 161 -> 161; not actionable 2 -> 2 (Underdog higher-only, Grader Under: `0.0 -> None`, "Under not
+  offered"). NBA 5178: units>0 741 -> 741; not actionable 0 -> 38 (Polymarket Over-only research rows, model on the Under).
+  NFL 1227: units>0 422 -> 422; not actionable 18 -> 61 (18 Grader side not offered + 43 research rows, model on the missing
+  side); 11 one-sided rows on the model's side keep their stakes. Soccer 76 and tennis 462: units>0 76 / 456 unchanged; tennis
+  not actionable 0 -> 5 (Underdog one-sided Leans at 5-24%, already unstaked). LoL board empty at the read.
 - **Owner decision, flag OFF:** `SCOUT_ONESIDED_STAKE_RULE=1` stakes a one-sided line only when its ACTUAL payout is one the
   staking policy prices (gradecore.policy: a letter / stake only when the chance beats the payout's break-even): Underdog at a
   1.0x pick payout (verified table, 2-pick 53.45%), a sportsbook price (1/price), an exchange ask; the line settles the way Grader
-  reviews it (slip_ok); and the chance beats that break-even. Not covered: PrizePicks one-direction standard lines (the
-  help-center table does not state their payout), goblin / demon, Underdog picks at a modified payout (the modifier rule is an
-  assumption, payouts.MODIFIER_RULE). Live snapshot 2026-12-01: 55 staked rows would lose their stake (CS2 11, NFL 10, soccer 27,
-  tennis 7).
+  reviews it (slip_ok); and the chance beats that break-even. Not covered: goblin / demon, Underdog picks at a modified payout
+  (the modifier rule is an assumption, payouts.MODIFIER_RULE). Live 2026-12-01 with the flag on: 10 staked rows would lose
+  their stake - NFL 4 (2.5U: one Polymarket A 65.8% under its 0.70 ask, two Polymarket B under 0.58 / 0.64 asks, one BetRivers B
+  56.5% under its 1.67 price) and tennis 6 (5.5U: Underdog one-sided lines at 2.36x-3.95x payouts).
 - **Rollback:** `SCOUT_SIDE_FACTS=0` (read per build, joins units_all.key()). The full pre-ua-1 output needs both
   `SCOUT_UNITS_ALL=0` and `SCOUT_SIDE_FACTS=0` (tests/test_units_all_1130.py golden).
 

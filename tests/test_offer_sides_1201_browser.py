@@ -1,6 +1,6 @@
 """os-3 in the page members see (v3 hub, real Handler, LABELLED TEST FIXTURES only).
 
-A PrizePicks Over-only tennis line graded "Lean" on the Over at 11.8% (the model's own Under 88.2% is not offered) reads
+An Underdog higher-only tennis line graded "Lean" on the Over at 11.8% (the model's own Under 88.2% is not offered) reads
 "Model: Under 88.2%" with the definite fact "Only Over offered": no "Lean Over", no stake, no Add button (Info opens the card), the
 card has no add for it, a click on the row never puts it on the slip, and Auto-build (the server's generate route) never uses it.
 A soccer line whose Grader side is not offered reads "Under not offered". Desktop and phone widths."""
@@ -40,7 +40,9 @@ def expansion_v3(env, monkeypatch):
 
 def _lean_over_at_11_8(doc):
     offer = doc["offers"][0]
-    offer["sides"] = {"over": {}}                                   # PrizePicks lists the More only
+    old_key = adapter._key(offer)
+    offer.update(platform="underdog", sides={"over": {}})           # Underdog lists the higher only (a PrizePicks standard line offers both)
+    doc["research"][adapter._key(offer)] = doc["research"].pop(old_key)     # the research key names the platform
     facts = doc["research"][adapter._key(offer)]
     f = forecast_fixture(offer, facts)
     f.update(side="over", p_over=0.1183653, p_under=0.8816347, p_side=0.1183653, projection=1.3, grade="Lean",
@@ -82,7 +84,7 @@ def test_v3_one_sided_low_chance_line_is_a_model_estimate_not_a_pick(ctx, env, e
     one = next(r for r in recs if r["player"]["name"] == "Verified Player" and r["market"]["period"] == "full_game")
     assert one["scout"]["offer_fact"]["kind"] == "model_side_not_offered" and one["scout"]["units"] is None
     assert slip_quality.exclusion(one, datetime.now(timezone.utc)) == "side"
-    res = p.evaluate("""async () => { const r = await fetch('/api/upgrade/generate?platform=prizepicks&sports=tennis&picks=2&slips=3', {credentials: 'same-origin'});
+    res = p.evaluate("""async () => { const r = await fetch('/api/upgrade/generate?platform=underdog&sports=tennis&picks=2&slips=3', {credentials: 'same-origin'});
                                       return {status: r.status, body: await r.text()}; }""")
     assert res["status"] in (200, 400, 404), res
     assert one["offer"]["offer_id"] not in res["body"], res["body"][:400]
@@ -92,7 +94,9 @@ def test_v3_one_sided_low_chance_line_is_a_model_estimate_not_a_pick(ctx, env, e
 def test_v3_side_not_offered_reads_as_a_definite_fact(ctx, env, expansion_v3):
     doc = expansion_v3["soccer"]
     offer = doc["offers"][0]
-    offer["sides"] = {"over": {}}
+    old_key = adapter._key(offer)
+    offer.update(platform="underdog", sides={"over": {}})
+    doc["research"][adapter._key(offer)] = doc["research"].pop(old_key)     # the research key names the platform
     facts = doc["research"][adapter._key(offer)]
     f = forecast_fixture(offer, facts)
     f.update(side="under", p_under=.7, p_over=.3, p_side=.7, projection=1.3, grade=None, grade_reason=["Model side not offered on this line."])
@@ -103,3 +107,32 @@ def test_v3_side_not_offered_reads_as_a_definite_fact(ctx, env, expansion_v3):
     t = row.inner_text()
     assert "Stake" not in t and "0U" not in t, t
     assert row.locator("button.h-add:not(.h-add-info)").count() == 0
+
+
+def test_v3_book_line_with_no_grader_side_reads_the_model_estimate(ctx, env, expansion_v3):
+    """An NBA research row (no Grader side) on a line its book prices Over only, the model's own Under at 75.5%: the row reads the
+    model's estimate and the definite fact, never the Over's 24.5% as the read. The server's fact comes from offer_sides itself."""
+    import offer_sides
+
+    def patch(route):
+        d = route.fetch().json()
+        r = next(x for x in d["records"] if (x.get("scout") or {}).get("p_over") is not None or (x.get("scout") or {}).get("side"))
+        r["offer"]["under"]["offered"] = False
+        r["scout"].update(side=None, p_side=None, p_over=0.24548, p_under=0.75452, grade=None, units=None, stake_reason=None,
+                          hold={"label": "Research estimate", "reason": "The market already prices the model's preferred side at least as highly.",
+                                "short": "No edge over books"})
+        r["scout"].pop("offer_fact", None)
+        offer_sides.apply(r)
+        assert r["scout"]["offer_fact"]["label"] == "Model: Under 75.5% · only Over offered"
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(d))
+    p = ctx.new_page()
+    p.route(re.compile(r".*/api/upgrade/board\?sport=nba.*"), patch)
+    p.errors = []
+    p.on("pageerror", lambda e: p.errors.append(str(e)))
+    p.set_viewport_size(DESK)
+    p.goto(env.url + "/#scout/board?sport=nba")
+    expect(p.locator("#hub-rows")).to_contain_text("Only Over offered", timeout=30000)
+    row = p.locator("#hub-rows tr[data-record]", has_text="Only Over offered").first
+    t = row.inner_text()
+    assert "Model: Under" in t and "75.5%" in t and "24.5%" not in t, t
+    assert not p.errors

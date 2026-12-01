@@ -16,7 +16,8 @@ them). apply() only adds scout.offer_fact and withdraws a stake that has no pick
                           app does not list (soccer / tennis: sports/expansion_forecasts grades the best OFFERED side, so an
                           Over-only line reads side 'over' at 11.8%). Not actionable: no units; members read the model's real
                           estimate, "Model: Under 88.2% · only Over offered", never "Lean Over". The test is the model's own two
-                          chances (p_under > p_over), not a stake threshold.
+                          chances (p_under > p_over), not a stake threshold. The same fact marks a one-sided sportsbook /
+                          exchange line with NO Grader side (NBA / NFL research rows) whose model chances favour the missing side.
   one_sided               A one-sided line on the model's own side. Actionable as today (slip rules unchanged: soccer / tennis
                           one-sided lines are never slip legs, slip_quality / check_leg). With SCOUT_ONESIDED_STAKE_RULE=1
                           (default OFF - it removes stakes shown today, an owner call) its stake follows payout_cover().
@@ -126,9 +127,21 @@ def classify(rec):
     """The fact for one record, or None when its line offers both sides with Grader's side among them (nothing to add)."""
     sc = (rec or {}).get("scout") or {}
     side = sc.get("side")
-    if side not in SIDES or rec.get("extra"):
+    if rec.get("extra"):
         return None
     ov, un = _offered(rec, "over"), _offered(rec, "under")
+    if side not in SIDES:
+        # a line with no Grader side (NBA / NFL research rows: "No edge over books", "Priced far from even") that a sportsbook or
+        # exchange prices on one side only, while the model's own two chances favour the side it leaves out: members read the
+        # model's real estimate, never the offered side's low chance as if it were the read
+        if ov == un or not (_num(sc.get("p_over")) and _num(sc.get("p_under"))):
+            return None
+        ms, mp = model_side(sc)
+        off = "over" if ov else "under"
+        if not ms or ms == off:
+            return None
+        return {"kind": "model_side_not_offered", "actionable": False, "text": f"Only {WORD[off]} offered",
+                "model_side": ms, "model_p": mp, "label": f"Model: {WORD[ms]} {pct(mp)} · only {WORD[off]} offered"}
     if not _offered(rec, side):
         return {"kind": "side_not_offered", "actionable": False, "text": f"{WORD[side]} not offered",
                 "model_side": side, "model_p": sc.get("p_side") if _num(sc.get("p_side")) else None}

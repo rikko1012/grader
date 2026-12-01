@@ -25,7 +25,7 @@ def defaults(monkeypatch):
     return monkeypatch
 
 
-def rec(sport="cs2", book="prizepicks", side="under", over=True, under=False, p_side=0.578, p_over=None, p_under=None, grade="B",
+def rec(sport="cs2", book="underdog", side="under", over=True, under=False, p_side=0.578, p_over=None, p_under=None, grade="B",
         units=0.0, line_type="standard", over_pay=1.0, under_pay=None, **extra):
     r = {"sport": sport, "event": {"status": "scheduled", "start_utc": "2099-01-02T00:00:00Z", "lock_utc": "2099-01-02T00:00:00Z",
                                     "id": "fixture-event", "teams": ["Fixture A", "Fixture B"]},
@@ -50,7 +50,7 @@ def grader(r):
 
 # ------------------------------------------------------------------------------------------------------- (a) side not offered
 def test_side_not_offered_is_a_fact_with_no_units_and_grader_values_untouched():
-    r = rec()                                                      # CS2 PrizePicks B Under on an Over-only line, units 0.0 today
+    r = rec()                                                      # CS2 Underdog B Under on a higher-only line, units 0.0 today
     before = grader(r)
     O.apply(r)
     f = r["scout"]["offer_fact"]
@@ -67,8 +67,8 @@ def test_side_not_offered_never_enters_the_slip_pool():
 
 # ----------------------------------------------------------------------------- (b) one-sided, the model favours the missing side
 def _tennis_lean_over(**kw):
-    """The live example (2026-12-01): a PrizePicks Over-only tennis line graded 'Lean' on the Over at 11.8% (sports/
-    expansion_forecasts grades the best OFFERED side), the model's own Under at 88.2%."""
+    """An Underdog higher-only tennis line graded 'Lean' on the Over at 11.8% (sports/expansion_forecasts grades the best OFFERED
+    side), the model's own Under at 88.2%. (A PrizePicks standard line offers both sides since main 5c5a9e4b.)"""
     return rec(sport="tennis", side="over", over=True, under=False, p_side=0.1183653, p_over=0.1183653, p_under=0.8816347,
                grade="Lean", units=None, slip_ok=True, **kw)
 
@@ -102,22 +102,46 @@ def test_two_sided_rows_carry_no_fact():
     assert "offer_fact" not in r["scout"] and r["scout"]["units"] == 0.5
 
 
+def test_goblin_more_only_with_the_model_on_less_is_not_actionable():
+    # PrizePicks goblin / demon lines take More only: Grader's Under there is a fact, never a pick
+    r = O.apply(rec(book="prizepicks", line_type="goblin", side="under", p_side=0.61, grade="B", units=0.5, units_model=0.5))
+    assert r["scout"]["offer_fact"]["text"] == "Under not offered" and r["scout"]["units"] is None
+    assert slip_quality.exclusion(r, NOW) == "side"
+
+
+@pytest.mark.parametrize("book", ["betrivers", "polymarket"])
+def test_book_line_priced_on_one_side_with_no_grader_side_reads_the_model_estimate(book):
+    # NBA / NFL research rows (no Grader side, e.g. "No edge over books") on a line the book prices Over only: the model's Under
+    r = rec(sport="nba", book=book, side=None, p_side=None, p_over=0.24548, p_under=0.75452, grade=None, units=None)
+    r["scout"]["hold"] = {"label": "Research estimate", "short": "No edge over books"}
+    before = grader(r)
+    O.apply(r)
+    f = r["scout"]["offer_fact"]
+    assert (f["kind"], f["actionable"], f["text"]) == ("model_side_not_offered", False, "Only Over offered")
+    assert f["label"] == "Model: Under 75.5% · only Over offered" and r["scout"]["units"] is None
+    assert grader(r) == before
+    # the model on the offered side, a two-sided line, or no chances: nothing to add
+    assert O.classify(rec(sport="nba", book=book, side=None, p_side=None, p_over=0.75, p_under=0.25)) is None
+    assert O.classify(rec(sport="nba", book=book, side=None, p_side=None, p_over=0.25, p_under=0.75, under=True)) is None
+    assert O.classify(rec(sport="nba", book=book, side=None, p_side=None)) is None
+
+
 def test_genie_names_no_pick_for_a_non_actionable_line():
     r = O.apply(_tennis_lean_over())
-    txt = workspace_genie._read(r, None, " on PrizePicks 8.5")
-    assert txt == "Grader has no pick on PrizePicks 8.5: Model: Under 88.2% · only Over offered." and "Lean" not in txt
+    txt = workspace_genie._read(r, None, " on Underdog 8.5")
+    assert txt == "Grader has no pick on Underdog 8.5: Model: Under 88.2% · only Over offered." and "Lean" not in txt
 
 
 # ------------------------------------------------------------------------- (c) one-sided stakes follow the payout (flag OFF)
 def test_stake_rule_is_off_by_default_and_keeps_todays_stakes():
-    r = rec(side="over", p_side=0.62, grade="A-", units=1.5, units_model=0.0)        # PrizePicks Over-only, model's own side
+    r = rec(side="over", p_side=0.62, grade="A-", units=1.5, units_model=0.0)        # Underdog higher-only, model's own side
     O.apply(r)
     assert r["scout"]["offer_fact"]["kind"] == "one_sided" and r["scout"]["units"] == 1.5
     assert O.key() == () and units_all.key() == ("ua", True)
 
 
 @pytest.mark.parametrize("case, want", [
-    (dict(book="prizepicks"), "No stake: PrizePicks does not publish the payout of an Over-only line"),
+    (dict(book="prizepicks", line_type="goblin"), "No stake: PrizePicks does not publish the payout of a goblin pick"),
     (dict(book="prizepicks", line_type="demon"), "No stake: PrizePicks does not publish the payout of a demon pick"),
     (dict(book="underdog", over_pay=2.48), "No stake: 2.48x payout line"),
     (dict(book="underdog", over_pay=1.0, p_side=0.52), "No stake: 52.0% is under the 53.5% break-even of the Underdog standard payout"),
@@ -160,7 +184,7 @@ def test_rollback_switch(defaults):
 # ------------------------------------------------------------------------------------ the soccer / tennis builder (_record)
 def _exp_record(p_over, p_under, grade="Lean", sides=("over",)):
     now = datetime.now(timezone.utc)
-    o = {"sport": "tennis", "platform": "prizepicks", "offer_id": "fx-native", "revision": "rev1", "player": "Fixture Player",
+    o = {"sport": "tennis", "platform": "underdog", "offer_id": "fx-native", "revision": "rev1", "player": "Fixture Player",
          "team": "", "opponent": "Fixture Opponent", "match": "Fixture vs Opponent", "stat": "aces", "label": "Aces", "scope": "full_game",
          "variant": "standard", "line": 8.5, "start": (now + timedelta(hours=3)).isoformat(), "observed_at": now.isoformat(),
          "sides": {s: {"multiplier": None} for s in sides}}
@@ -206,3 +230,17 @@ def test_frozen_files_untouched():
         pytest.skip("no origin/main in this checkout")
     out = subprocess.run(["git", "diff", "--name-only", base.stdout.strip(), "--", *frozen], cwd=root, capture_output=True, text=True)
     assert out.returncode == 0 and out.stdout.strip() == ""
+
+
+def test_ev_legs_skip_a_line_with_no_pick(defaults):
+    """EV (workspace_ev._legs): a line whose fact is not actionable gives no leg on either side; a two-sided line gives both."""
+    import workspace_ev
+    no_pick = O.apply(rec(side="under"))                                           # CS2 Underdog higher-only, Grader's Under
+    two = rec(side="over", over=True, under=True, under_pay=1.0, p_side=0.6)
+    two["offer"]["offer_id"] = "fx2"
+    for r in (no_pick, two):
+        r["event"]["start_utc"] = r["event"]["lock_utc"] = "2099-01-02T00:00:00Z"
+    defaults.setattr(workspace_ev.wb, "records", lambda srv, sport: ([no_pick, two], {"body": b"x", "index": {}}) if sport == "cs2" else (None, None))
+    defaults.setattr(workspace_ev, "_LEGS", {})
+    _, legs = workspace_ev._legs(None)
+    assert sorted((l["offer_id"], l["side"]) for l in legs) == [("fx2", "over"), ("fx2", "under")]

@@ -602,6 +602,8 @@ export function mount(C) {
     if(s.side) return `<div class="h-scout"><div class="h-direction ${s.side}"><b>${s.side==='over'?'↗ Over':'↘ Under'}</b><span>${pct(s.p_side)}</span></div><div class="h-scout-grade">${gradeChip(r)}${P('ev_band')&&!(P('edge')&&H.showEdge)?bandChip(r):''}</div>${H.showEdge?(NEXT?belowChip(r).replace('class="h-below"','class="h-below h-below-alt"'):''):belowChip(r)}</div>`;   /* UI_NEXT: where the redesign hides the Edge column (phone, card open, narrow desktop) the Grader cell carries the same chip; CSS shows one of the two */
     const both=num(s.p_over)&&num(s.p_under);
     /* H16: a line its app offers on one side only shows that side's chance, as the card does ("Over only") */
+    /* os-3: no Grader side, one side priced, the model's own chances favour the other: the model's real estimate, never the offered side's chance */
+    if(offFact(r))return `<div class="h-scout h-scout-nf" aria-label="${esc(offFact(r).label||'')}"><div class="h-direction-options"><span>Model: ${sideWord(nfSide(r))} <b>${pct(nfP(r))}</b></span><span class="h-one-side">${esc(offFact(r).text)}</span></div>${s.hold?`<div class="h-scout-grade">${holdChip(s)}</div>`:''}</div>`;
     const oo=r.offer.over?.offered!==false,uo=r.offer.under?.offered!==false,one=oo!==uo;
     return `<div class="h-scout"><div class="h-direction-options" aria-label="${one?'Model probability for the offered side':'Model probabilities for both sides'}">${both?(one?`<span>${oo?'Over':'Under'} <b>${pct(oo?s.p_over:s.p_under)}</b></span><span class="h-one-side">${oo?'Over':'Under'} only</span>`:`<span>Over <b>${pct(s.p_over)}</b></span><span>Under <b>${pct(s.p_under)}</b></span>`):s.hold?.short?'':'<span>Forecast pending</span>'}</div>${s.hold?`<div class="h-scout-grade">${holdChip(s)}</div>`:''}</div>`;
   }
@@ -725,7 +727,7 @@ export function mount(C) {
   function ladderScout(q) {
     const s=q.scout;
     if(C.oneSided(q))return `<span class="h-ld-none">${esc(C.oneSided(q))}</span>`;
-    if(s.side&&offFact(q))return `<span class="h-ld-side ${nfSide(q)}">Model ${nfSide(q)==='over'?'▲':'▼'} ${sideWord(nfSide(q))}</span><b class="h-ld-p">${pct(nfP(q))}</b>`;   /* os-3 */
+    if(offFact(q))return `<span class="h-ld-side ${nfSide(q)}">Model ${nfSide(q)==='over'?'▲':'▼'} ${sideWord(nfSide(q))}</span><b class="h-ld-p">${pct(nfP(q))}</b>`;   /* os-3 */
     if(s.side)return `<span class="h-ld-side ${s.side}">${s.side==='over'?'▲':'▼'} ${sideWord(s.side)}</span><b class="h-ld-p">${pct(s.p_side)}</b>`;
     if(num(s.p_over)&&num(s.p_under)){const oo=q.offer.over?.offered!==false,uo=q.offer.under?.offered!==false;   /* H16: one offered side, one chance */
       return oo!==uo?`<span class="h-ld-both">${oo?'O':'U'} ${pct(oo?s.p_over:s.p_under)} · ${oo?'Over':'Under'} only</span>`:`<span class="h-ld-both">O ${pct(s.p_over)} · U ${pct(s.p_under)}</span>`;}
@@ -2760,7 +2762,7 @@ export function mount(C) {
     'detail-line':selectDetail,'detail-retry'(){selectDetail(H.detail);},'history-side'(id){H.histSide=id==='under'?'under':'over';paintDetail();},'history-window'(id){H.histN=Number(id);paintDetail();},
     'detail-add-other'(){const r=rec(H.detail);if(!r||r.extra||C.oneSided(r)||!r.scout.side||notOffered(r))return;const o=r.scout.side==='over'?'under':'over';
       if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[o]?.offered||r.offer[r.scout.side]?.offered)return;C.addLeg(r,o);refreshSlip();},
-    'add-alt'(id){const r=rec(id),a=offeredAlt(r);if(!a)return;if(C.onSlip(a))return revealSlip(a);C.addLeg(a,r.scout.side);refreshSlip();paintBoard();if(cardOpen())paintDetail();},
+    'add-alt'(id){const r=rec(id),a=offeredAlt(r);if(!a)return;if(C.onSlip(a))return revealSlip(a);C.addLeg(a,nfSide(r));refreshSlip();paintBoard();if(cardOpen())paintDetail();},
     'detail-add'(){const r=rec(H.detail);if(!r||r.extra)return;if(C.oneSided(r)||offFact(r))return;if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[H.histSide].offered)return;C.addLeg(r,H.histSide);refreshSlip();},
     // alert notices open the same card as the board
     research(id){const r=rec(id);if(!r)return C.say('This offer is no longer on the board. Refresh to see current lines.');if(H.section!=='board')section('board');openCard(id);},

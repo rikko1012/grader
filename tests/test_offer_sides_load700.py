@@ -1,5 +1,5 @@
-"""os-3: 700 members at once on the boards whose bodies now carry scout.offer_fact - CS2, NBA and a tennis board with a PrizePicks
-Over-only line the model expects to lose (LABELLED TEST FIXTURES, no network). No 5xx, one shared tennis board build per window
+"""os-3: 700 members at once on the boards whose bodies now carry scout.offer_fact - CS2, NBA and a tennis board with an Underdog
+higher-only line the model expects to lose (LABELLED TEST FIXTURES, no network). No 5xx, one shared tennis board build per window
 (the layer runs inside the cached build, never per request), every member reads the same non-actionable fact."""
 import http.client
 import json
@@ -31,7 +31,9 @@ def test_700_members_read_the_boards_with_offer_facts(big_queue, env, monkeypatc
         monkeypatch.delenv(k, raising=False)
     doc = source("tennis")
     offer = doc["offers"][0]
-    offer["sides"] = {"over": {}}
+    old_key = adapter._key(offer)
+    offer.update(platform="underdog", sides={"over": {}})
+    doc["research"][adapter._key(offer)] = doc["research"].pop(old_key)     # the research key names the platform
     f = forecast_fixture(offer, doc["research"][adapter._key(offer)])
     f.update(side="over", p_over=0.1183653, p_under=0.8816347, p_side=0.1183653, grade="Lean")
     doc["forecasts"] = {forecast_key(offer): f}
