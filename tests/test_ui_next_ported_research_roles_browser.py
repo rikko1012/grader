@@ -464,6 +464,51 @@ def test_game_header_rows_span_the_columns_on_screen_and_the_player_column_keeps
         p.ctx.close()
 
 
+# Linux and Android draw wider letters than Windows (the fixture board aborts the web font, so system-ui is DejaVu Sans on the CI
+# runner and Segoe UI on Windows). Verdana / Lucida Console have DejaVu Sans / DejaVu Sans Mono's widths: with them a Windows run
+# measures what the Linux runner does (2026-11-30: 'Reed Lean' needed 88px of an 85px name box at 390px and was cut on CI only).
+WIDE_FONTS = """(() => { const s = document.createElement('style');
+  s.textContent = "html{--n-font:Verdana,'DejaVu Sans',sans-serif!important;--n-mono:'Lucida Console','DejaVu Sans Mono',monospace!important}";
+  const add = () => { const r = document.head || document.documentElement; if (r && !s.isConnected) r.appendChild(s); };
+  add(); document.addEventListener('DOMContentLoaded', add); })();"""
+
+# a row's name against its stat line: the name's last line ends above the stat line's text (rows with a face; see the CSS note)
+NAME_CLEAR = """() => [...document.querySelectorAll('#hub-rows tr.h-row[data-record]')].filter(tr => tr.offsetParent && tr.querySelector('.h-c-player .u-face'))
+  .map(tr => { const b = tr.querySelector('.h-player b').getBoundingClientRect(), m = tr.querySelector('td.h-c-market .h-mcell').getBoundingClientRect();
+    return {name: tr.querySelector('.h-player b').textContent, lines: Math.round(b.height / 18.75), gap: Math.round((m.top - b.bottom) * 10) / 10}; })"""
+
+
+@pytest.mark.parametrize("width", [320, 360, 390, 414])
+def test_phone_rows_read_the_whole_name_with_wider_fonts(browser, roles_env, monkeypatch, width):
+    """real bug (CI 2026-11-30, Linux only): at 390px the phone row's name column held 'Karl Anders' with Segoe UI but cut 'Reed Lean',
+    'Karl Anders' and 'Jay Brown' with the runner's wider font (and Segoe UI cut 'Karl Anders' at 360px). The name now wraps inside
+    its cell instead of ending in an ellipsis: every row check of check_rows_next holds with the wide fonts, and a two-line name
+    pushes the stat line down instead of running into it."""
+    def wide(*a, **k):
+        c = nxt(*a, **k)
+        c.add_init_script(WIDE_FONTS)
+        return c
+    monkeypatch.setattr(cc, "context", wide)
+    size = {"width": width, "height": 844}
+    p = cc.open_board(browser, roles_env, size)
+    try:
+        is_next(p)
+        assert p.evaluate("getComputedStyle(document.querySelector('#hub-rows .h-player b')).fontFamily").startswith("Verdana")
+        wrapped = 0
+        for sp in ("cs2", "lol", "nba", "nfl"):
+            cc.sport(p, sp)
+            p.wait_for_function("!document.querySelector('#hub-rows .h-hit-wait')", timeout=20000)
+            check_rows_next(p, size, sp)                       # never cut, no overlap, no sideways scroll, ...
+            if sp in ("nba", "nfl"):
+                got = p.evaluate(NAME_CLEAR)
+                assert got and all(r["gap"] >= -1 for r in got), (sp, got)
+                wrapped += sum(r["lines"] > 1 for r in got)
+        assert width > 390 or wrapped, "no name wrapped: the test no longer exercises the second line"
+        assert not p.errors, p.errors
+    finally:
+        p.ctx.close()
+
+
 # ------------------------------------------------------------------------------------ legacy bodies, unchanged (role rows, desktop)
 # In the listed run (2026-11-12 01:29-02:00, started before c0c5b06 was committed) these legacy tests could not press a desktop row's
 # name. That did not happen again on c0c5b06: their bodies pass on the redesign as written, with and without this branch's fixes
