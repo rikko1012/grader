@@ -56,7 +56,9 @@ def test_700_members_on_the_soccer_board_while_it_collapses_and_recovers(big_que
         while not stop.is_set():
             box["doc"] = cut if flip else full
             flip = not flip
-            we.reset()                                          # the next request rebuilds (the 20 s TTL would hide swings)
+            # The next request rebuilds (the 20 s TTL would hide swings). Expire the cached answer only, as a real refresh does:
+            # never we.reset() here - production never clears the snapshot, and clearing it between a member's cache hit and
+            # its snapshot read made a 503 that only this test can cause (CI 46625877396 attempt 2, 2026-12-01).
             server._RESULTS.clear()
             time.sleep(0.1)
     t = threading.Thread(target=swing, daemon=True)

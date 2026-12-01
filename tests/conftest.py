@@ -123,4 +123,11 @@ def quiet_landing_v3(monkeypatch):
     landing_v3.reset()
     monkeypatch.setattr(landing_v3, "BOARD_READ", False)
     yield
+    # A background builder a test started must finish under that test's env before the reset: one that outlived the teardown
+    # cached the story template under the next test's story-off key (CI 46625877396, test_landing_v3 'Mover' missing, 2026-12-01).
+    import time
+    end = time.monotonic() + 30
+    while landing_v3._BUILDER["busy"] and time.monotonic() < end:
+        time.sleep(0.01)
+    assert not landing_v3._BUILDER["busy"], "landing_v3 background builder still running after 30 s"
     landing_v3.reset()
