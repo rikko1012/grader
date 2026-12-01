@@ -14,7 +14,10 @@ grid, a per-sport switcher, a by-hand comparison, pricing and FAQ copy fixes.
 - round 2 (owner: "premium animations to help them understand what the product offers, how it works and what it can do"): a
   three-step "how it works" whose scenes play in turn and a bento tools grid whose tiles each show what they do. Every scene is
   aria-hidden decoration on the dated saved examples (its numbers are checked against the demo scripts' own data), is complete
-  without script and without motion, and never hides or cuts its content at any width."""
+  without script and without motion, and never hides or cuts its content at any width;
+- round 7 (third review): a scene waits empty until it plays (never finished, blank, replay), the steps take turns under a
+  resting pointer and follow the layout across 1100 and 760 px, keyboard focus keeps its step, the device pictures pan to
+  their end without a blank strip, the hero tour starts again once its window is whole."""
 import hashlib
 import re
 
@@ -503,7 +506,7 @@ def test_how_it_works_steps_take_turns_and_a_pointer_holds_one(browser, live):
         assert p.evaluate("document.querySelector('#hw .hw-s.on').getAnimations({subtree: true}).length") > 0
         assert p.evaluate("[...document.querySelectorAll('#hw .hw-s:not(.on)')].every(s => s.getAnimations({subtree: true}).filter(a => a.animationName).length === 0)")
         # a pointer on a step plays it and keeps it while it stays there
-        p.locator('#hw .hw-s[data-step="2"]').hover()
+        point(p, '#hw .hw-s[data-step="2"]')                               # a mouse that moved there (a card scrolled under a resting one is not held)
         p.wait_for_timeout(300)
         assert p.evaluate("document.querySelector('#hw .hw-s.on').dataset.step") == "2"
         p.wait_for_timeout(4600)
@@ -706,10 +709,13 @@ def test_swipe_row_dots_follow_the_card_in_view(browser, live):
 # read-only (GET only, the test identity) on 2026-12-01 at 17:12 UTC with the board sorted by start time, so every row shown
 # is from matches that started at 18:00 UTC that day (BAKS vs Spectre Esports; the card is Norwi's). Removed from the
 # pictures before saving, nothing added: the stake labels and the Record tab (the owner's landing rules), the two view-only
-# app chips, the long edge note, the phone's column legend. Pixels are invisible to every text check here, so each file is
-# pinned: a branch that swaps one checks the new picture by eye for the landing's banned words and for games that have not
-# started yet, then updates its hash.
-CHECKED_PRO_PICTURES = {"web/landing/pro-laptop.webp": "b30f97287f7c9240", "web/landing/pro-tablet.webp": "a508b55a757a8364",
+# app chips, the long edge note, the phone's column legend; and from the laptop picture (round 7) the nine empty "Books"
+# labels and the second game's row-less header, so that picture ends on the last row of the first game (1500 x 1590). Its
+# app bar is as captured, EV / Arbitrage / Sportsbooks tabs included (owner, 2026-12-01: "No keep those tabs in there":
+# the product's own menu is not edited out of a real screen). Pixels are invisible to
+# every text check here, so each file is pinned: a branch that swaps one checks the new picture by eye for the landing's
+# banned words and for games that have not started yet, measures the pan again (the pan test below), then updates its hash.
+CHECKED_PRO_PICTURES = {"web/landing/pro-laptop.webp": "4f756bc786d71854", "web/landing/pro-tablet.webp": "a508b55a757a8364",
                         "web/landing/pro-phone.webp": "e3d3c99095094472"}
 
 
@@ -725,7 +731,9 @@ def test_device_hero_markup_and_serving(page):
     blk = s[s.index('<div class="dv3" id="dv3"'):s.index('<p class="dv3-cap">')]
     assert re.findall(r'<img[^>]*src="([^"]+)"', blk) == ["/landing/pro-laptop.webp", "/landing/pro-tablet.webp", "/landing/pro-phone.webp"]
     assert blk.count('loading="lazy"') == 3 and blk.count('decoding="async"') == 3 and blk.count(" alt=\"") == 3
-    assert "Real member screens, saved Dec 1, 2026. Not current picks." in s
+    assert '<p class="dv3-cap"><span>Real member screens, saved Dec 1, 2026.</span> <span>Not current picks.</span></p>' in s
+    assert 'width="1500" height="1590"' in blk                           # the laptop frame is reserved at the checked picture's shape
+    assert "each line with its projection, side, model estimate and letter grade or Lean." in blk      # most rows shown are Leans: no letter
     assert all("/" + rel[4:] in server.LANDING_IMAGES for rel in CHECKED_PRO_PICTURES)     # served as public, cacheable landing images
     monkey_off = dict(SCOUT_LANDING_PRO="0")
     import os
@@ -825,6 +833,483 @@ def test_nothing_shows_around_the_floating_nav(browser, live, size):
         assert info["pos"] == "sticky" and info["top"] == 0 and info["left"] == 0 and info["right"] >= size[0] - 1
         assert "linear-gradient" in info["bg"] and "rgb(8, 11, 19)" in info["bg"] and info["bInset"] == ["0px", "0px", "0px"]
         assert info["inBg"] == "rgb(11, 16, 28)"                           # the bar itself is opaque
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+# ---- round 7 (third review): checks that fail when the motion they name is broken ----
+# What a keyframe may animate besides transform and opacity. Paint only, except two 12 px dots that are absolutely placed and
+# slide along their own track (nothing else moves with them). A new keyframe that animates anything else must be added here
+# on purpose.
+KEYFRAME_EXTRAS = {
+    "hw-pick": {"background", "box-shadow"}, "hw-arc": {"stroke-dashoffset"}, "vz-ring-a": {"border-color", "box-shadow"},
+    "vz-ring-b": {"border-color", "box-shadow"}, "vz-wipe": {"clip-path"}, "vz-chip": {"border-color", "background", "color"},
+    "vz-bm": {"fill"}, "hw-dot": {"left"}, "vz-dot": {"left", "top"},
+}
+
+
+def test_every_animation_rule_is_gated_and_keyframes_animate_only_what_is_listed():
+    css = re.sub(r"(?s)/\*.*?\*/", "", (ROOT / "web/v3/landing-pro.css").read_text(encoding="utf-8"))
+    block = r"@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}"
+    frames = {}
+    for name, body in re.findall(block, css):
+        while re.search(r"\([^()]*\)", body):                                # drop values in brackets: calc(), inset(), rgba()
+            body = re.sub(r"\([^()]*\)", "", body)
+        frames[name] = set(re.findall(r"([a-z-]+)\s*:", body))
+    assert len(frames) >= 20 and {"pro-in", "hw-leg", "vz-up", "dv3-float"} <= set(frames), sorted(frames)
+    for name, props in frames.items():
+        extra = props - {"transform", "opacity"} - KEYFRAME_EXTRAS.get(name, set())
+        assert not extra, (name, sorted(extra))                              # no width / height / margin / inset / left / top ...
+    assert all(k in frames for k in KEYFRAME_EXTRAS), sorted(set(KEYFRAME_EXTRAS) - set(frames))
+    # every rule that starts an animation is under .motion: each rule on its own, wherever it sits on a line or in a media block
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", re.sub(block, "", css))
+    anim = [sel.strip() for sel, decl in rules if re.search(r"(?:^|;)\s*animation(?:-name)?\s*:\s*(?!none\b)", decl)]
+    assert len(anim) >= 30, len(anim)
+    loose = [part.strip() for sel in anim for part in sel.split(",") if not part.strip().startswith(".motion ")]
+    assert not loose, loose[:5]
+    # a scene is hidden only under .motion and only once the script has armed its block (.arm): never without script
+    hide = [sel.strip() for sel, decl in rules if re.search(r"visibility\s*:\s*hidden|opacity\s*:\s*0(?![.\d])", decl) and (".vz>" in sel or ".hw-v>" in sel)]
+    assert len(hide) == 1 and ".vz>*" in hide[0] and ".hw-v>*" in hide[0], hide
+    assert all(part.strip().startswith(".motion ") and ".arm " in part for part in hide[0].split(",")), hide
+
+
+def point(p, sel):
+    """Move the mouse onto an element the way a visitor does: there, and then a little further. A step is held (and a tile
+    replayed) only by a mouse that itself moved; a card that scrolls under a resting pointer gets pointer events too."""
+    p.locator(sel).hover()
+    b = p.locator(sel).bounding_box()
+    p.mouse.move(b["x"] + b["width"] / 2 + 4, b["y"] + b["height"] / 2 + 3)
+    p.mouse.move(b["x"] + b["width"] / 2 + 6, b["y"] + b["height"] / 2 + 5)
+
+
+def test_the_scene_that_is_playing_ends_on_its_finished_frame(browser, live):
+    """The turn-taking test reads only the steps that are NOT on, and those carry no animation. This one holds each step on
+    with the pointer, waits for its own animations to end and reads the scene that just played."""
+    c, p = open_(browser, live, (1440, 900), motion="no-preference")
+    try:
+        p.locator("#how").scroll_into_view_if_needed()
+        p.wait_for_selector("#hw.live .hw-s.on")
+        for step in ("1", "2", "3"):
+            point(p, f'#hw .hw-s[data-step="{step}"] .hw-c')                    # a pointer holds the step: it stays on
+            p.wait_for_function("s => { const on = document.querySelector('#hw.held .hw-s.on'); return on && on.dataset.step === s; }", arg=step, timeout=4000)
+            p.wait_for_function("""s => { const a = document.querySelector('#hw .hw-s[data-step="' + s + '"] .hw-v').getAnimations({subtree: true}).filter(x => x.animationName);
+                return a.length > 0 && a.every(x => x.playState === 'finished'); }""", arg=step, timeout=9000)
+            got = p.evaluate("""() => { const on = document.querySelector('#hw .hw-s.on'), sc = on.querySelector('.hw-v');
+                const all = [...sc.querySelectorAll('*')].filter(e => !e.closest('svg') && !e.matches('.hw-cur, .x2, .n2'));   // these three end hidden by design
+                const bad = all.filter(e => { let o = 1; for (let n = e; n !== sc.parentElement; n = n.parentElement) { const cs = getComputedStyle(n); o *= cs.visibility === 'visible' ? +cs.opacity : 0; }
+                    const r = e.getBoundingClientRect(); return o < 0.99 || r.width < 1 || r.height < 1; });
+                return {step: on.dataset.step, n: all.length, bad: bad.map(e => (e.className.toString() || e.tagName) + ':' + e.textContent.trim().slice(0, 14)),
+                        arc: getComputedStyle(sc.querySelector('.arc') || sc).strokeDashoffset}; }""")
+            assert got["step"] == step and got["n"] >= 8 and got["bad"] == [], got
+            if step == "2":
+                assert got["arc"] in ("36.9", "36.9px"), got                    # the ring ends at the model estimate, 63.1%
+        # step 1: the cursor taps the row it picks (it sits inside that row), and the row lights only after the press
+        cur = p.evaluate("""() => { const c = document.querySelector('#hw .hw-cur'), r = c.parentElement.getBoundingClientRect(), b = c.getBoundingClientRect();
+            return [c.parentElement.className, b.left + b.width / 2 - r.left, r.right - (b.left + b.width / 2), b.top + b.height / 2 - r.top, r.bottom - (b.top + b.height / 2)]; }""")
+        assert cur[0] == "hw-row pick" and min(cur[1:]) > 8, cur
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def scene_hidden(p, sel):
+    return p.evaluate("s => [...document.querySelectorAll(s)].map(e => getComputedStyle(e).visibility === 'hidden')", sel)
+
+
+def test_a_scene_waits_empty_until_it_plays(browser, live):
+    """No finished frame first, then a blank, then the replay: once the script has armed a block, a scene that has not played
+    yet shows nothing, and a scene that plays ends complete (the test above and the tile test check the ends)."""
+    c, p = open_(browser, live, (1440, 900), motion="no-preference")
+    try:
+        p.wait_for_selector(".tl-grid.arm", state="attached", timeout=4000)
+        p.wait_for_selector("#hw.arm", state="attached", timeout=4000)
+        assert p.locator(".tl-grid li.play").count() == 0 and p.locator("#hw .hw-s.on").count() == 0
+        assert all(scene_hidden(p, ".tl-grid li .vz > *"))
+        # side by side step 1 plays first, so it waits empty; steps 2 and 3 keep their finished frame until their turn
+        assert scene_hidden(p, "#hw .hw-s .hw-v > :first-child") == [True, False, False]
+        p.evaluate("document.querySelector('.tl-grid li').scrollIntoView({block: 'center', behavior: 'instant'})")
+        p.wait_for_selector(".tl-grid li.t-hist.play")
+        assert not any(scene_hidden(p, ".tl-grid li.play .vz > *"))
+        p.locator("#how").scroll_into_view_if_needed()
+        p.wait_for_selector('#hw.live .hw-s[data-step="1"].on')
+        assert not any(scene_hidden(p, "#hw .hw-s .hw-v > :first-child"))
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+    c, p = open_(browser, live, (390, 844), motion="no-preference")                # the swipe row: every card waits for its own turn
+    try:
+        p.wait_for_selector("#hw.arm", state="attached", timeout=4000)
+        assert scene_hidden(p, "#hw .hw-s .hw-v > :first-child") == [True, True, True]
+        p.locator("#how").scroll_into_view_if_needed()
+        p.wait_for_selector('#hw .hw-s[data-step="1"].on')
+        assert scene_hidden(p, "#hw .hw-s .hw-v > :first-child") == [False, True, True]
+        p.locator("#hw").evaluate("h => h.scrollTo({left: h.querySelectorAll('.hw-s')[1].offsetLeft - 20, behavior: 'instant'})")
+        p.wait_for_selector('#hw .hw-s[data-step="2"].on')
+        assert scene_hidden(p, "#hw .hw-s .hw-v > :first-child") == [False, False, True]      # a card that has played rests finished
+        assert p.locator("#hw .hw-s.on").count() == 1 and not p.errs, p.errs
+    finally:
+        c.close()
+
+
+# what a visitor would see wrong while scrolling at reading speed, sampled every frame: a scene drawn in its finished frame
+# before it has played (the frame that would then go blank and replay). Steps that rest finished on purpose (.was) aside.
+FLASH_JS = """() => { window.__flash = {}; const tiles = [...document.querySelectorAll('.tl-grid li')], steps = [...document.querySelectorAll('#hw .hw-s')], hw = document.getElementById('hw');
+  const drawn = (el, stop) => { let o = 1; for (let e = el; e && e !== stop.parentElement; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.visibility !== 'visible') return 0; o *= +cs.opacity; } return o; };
+  const share = r => r.height ? Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0)) / r.height * Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) / r.width : 0;
+  const hit = k => { window.__flash[k] = (window.__flash[k] || 0) + 1; };
+  (function f() {
+    tiles.forEach((t, i) => { const vz = t.querySelector('.vz'); if (!vz || getComputedStyle(vz).display === 'none' || t.classList.contains('play')) return;
+      if (share(vz.getBoundingClientRect()) >= 0.1 && +getComputedStyle(t).opacity >= 0.5 && drawn(vz.firstElementChild, vz) >= 0.9) hit('tile ' + (i + 1)); });
+    steps.forEach((s, i) => { if (s.classList.contains('on') || s.classList.contains('was')) return; const v = s.querySelector('.hw-v');
+      if (share(v.getBoundingClientRect()) >= 0.1 && +getComputedStyle(hw).opacity >= 0.5 && drawn(v.firstElementChild, v) >= 0.9) hit('step ' + (i + 1)); });
+    requestAnimationFrame(f); })(); }"""
+GLIDE_JS = """([to, ms]) => new Promise(res => { const from = scrollY, t0 = performance.now(); document.documentElement.style.scrollBehavior = 'auto';
+  (function step(t) { const k = Math.min(1, (t - t0) / ms); scrollTo(0, from + (to - from) * k); k < 1 ? requestAnimationFrame(step) : res(); })(t0); })"""
+
+
+@pytest.mark.parametrize("size", [(390, 844), (820, 1180), (1440, 900)], ids=lambda s: str(s[0]))
+def test_no_scene_is_seen_finished_before_it_plays(browser, live, size):
+    """Tool tiles and steps, phone swipe row, tablet column and desktop: scrolled through at reading speed, no scene is on
+    screen in its finished frame before its own play starts, every tile plays, and nothing is left hidden afterwards."""
+    c, p = open_(browser, live, size, motion="no-preference")
+    try:
+        span = """s => { const r = document.getElementById(s).getBoundingClientRect(); return [r.top + scrollY - innerHeight - 40, r.bottom + scrollY - innerHeight + 40]; }"""
+        for sec in ("how", "tools"):
+            p.evaluate("y => { document.documentElement.style.scrollBehavior = 'auto'; scrollTo(0, y); }", p.evaluate(span, sec)[0])
+            p.wait_for_timeout(500)                                          # the demo above draws when it is reached and moves what follows
+            if sec == "how":
+                p.evaluate(FLASH_JS)
+            top, end = p.evaluate("scrollY"), p.evaluate(span, sec)[1]
+            p.evaluate(GLIDE_JS, [end, (end - top) / 0.3])                   # 300 px a second
+        p.evaluate("document.querySelector('.tl-grid li:last-child').scrollIntoView({block: 'end', behavior: 'instant'})")
+        p.wait_for_function("document.querySelectorAll('.tl-grid li.play').length === 8", timeout=12000)
+        assert p.evaluate("window.__flash") == {}
+        p.wait_for_timeout(4200)
+        left = p.evaluate("""[...document.querySelectorAll('.tl-grid li .vz > *')].filter(e => getComputedStyle(e.parentElement).display !== 'none')
+            .filter(e => getComputedStyle(e).visibility !== 'visible' || getComputedStyle(e).opacity !== '1').map(e => String(e.className.baseVal != null ? 'svg' : e.className))""")
+        assert left == [], left
+        # the steps a visitor has reached have played: side by side and in the column all three, in the swipe row the first
+        p.locator("#hw").scroll_into_view_if_needed()
+        if size[0] > 760:
+            p.wait_for_function("[...document.querySelectorAll('#hw .hw-s')].every(s => s.classList.contains('was'))", timeout=12000)
+            assert not any(scene_hidden(p, "#hw .hw-s .hw-v > :first-child"))
+        else:
+            assert scene_hidden(p, "#hw .hw-s .hw-v > :first-child")[0] is False
+        assert p.evaluate("document.documentElement.scrollWidth") <= size[0] and not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_steps_keep_taking_turns_under_a_resting_pointer(browser, live):
+    """A card that scrolls under a mouse that is not moving is not a visitor pointing at it: the three steps still take
+    turns (the first build froze on step 2 here). A mouse that then moves onto a step holds it, as before."""
+    c, p = open_(browser, live, (1440, 900), motion="no-preference")
+    try:
+        p.mouse.move(720, 500)                                                  # parked before anything is scrolled
+        p.wait_for_timeout(600)
+        for _ in range(60):
+            top = p.evaluate("document.getElementById('hw').getBoundingClientRect().top")
+            if top <= 270:
+                break
+            p.mouse.wheel(0, min(100, top - 265)); p.wait_for_timeout(60)
+        p.wait_for_selector("#hw.live .hw-s.on", timeout=6000)
+        assert p.evaluate("(() => { const e = document.elementFromPoint(720, 500); return !!(e && e.closest('.hw-s')); })()")     # the pointer does rest on a card
+        seen, order = set(), []
+        for _ in range(90):                                                     # up to 13.5 s: three turns are 11.4 s
+            p.wait_for_timeout(150)
+            on = p.evaluate("[...document.querySelectorAll('#hw .hw-s.on')].map(s => s.dataset.step)")
+            assert len(on) == 1, on
+            if not order or order[-1] != on[0]:
+                order.append(on[0])
+            seen.add(on[0])
+            if seen == {"1", "2", "3"} and len(order) >= 4:
+                break
+        assert seen == {"1", "2", "3"} and len(order) >= 4, order
+        assert all(int(b) == int(a) % 3 + 1 for a, b in zip(order, order[1:])), order      # 1, 2, 3, 1: each in its turn
+        assert not p.evaluate("document.getElementById('hw').classList.contains('held')")
+        p.mouse.move(724, 504); p.mouse.move(728, 508)                         # the mouse itself moves: that step is held
+        held = p.evaluate("document.elementFromPoint(728, 508).closest('.hw-s').dataset.step")
+        p.wait_for_function("s => { const on = document.querySelector('#hw.held .hw-s.on'); return on && on.dataset.step === s; }", arg=held, timeout=3000)
+        p.wait_for_timeout(4600)
+        assert p.evaluate("document.querySelector('#hw .hw-s.on').dataset.step") == held
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_keyboard_focus_keeps_a_step_when_the_mouse_leaves(browser, live):
+    c, p = open_(browser, live, (1440, 900), motion="no-preference")
+    try:
+        p.locator("#how").scroll_into_view_if_needed()
+        p.wait_for_selector("#hw.live .hw-s.on")
+        p.evaluate("document.querySelector('#hw .hw-s[data-step=\"1\"]').focus()")
+        p.keyboard.press("Tab")                                                 # a real key press: the focus moves on to step 2
+        p.wait_for_function("document.activeElement.dataset.step === '2' && document.querySelector('#hw .hw-s.on').dataset.step === '2'", timeout=3000)
+        point(p, '#hw .hw-s[data-step="2"] .hw-c')
+        p.mouse.move(5, 5)
+        p.wait_for_timeout(4600)                                                # longer than one turn (3.8 s)
+        assert p.evaluate("document.querySelector('#hw .hw-s.on').dataset.step + document.activeElement.dataset.step") == "22"
+        point(p, '#hw .hw-s[data-step="1"] .hw-c')                              # the mouse on another step shows that one ...
+        p.wait_for_function("document.querySelector('#hw .hw-s.on').dataset.step === '1'", timeout=3000)
+        p.mouse.move(5, 5)                                                      # ... and gives the step back to the keyboard
+        p.wait_for_function("document.querySelector('#hw .hw-s.on').dataset.step === '2'", timeout=3000)
+        p.evaluate("document.activeElement.blur()")                             # the focus leaves the block: the turns go on
+        p.wait_for_function("document.querySelector('#hw .hw-s.on').dataset.step !== '2'", timeout=6000)
+        # a mouse click focuses a step as well, but must not keep it once the mouse has left
+        p.locator('#hw .hw-s[data-step="1"] .hw-c').click()
+        p.mouse.move(5, 5)
+        p.wait_for_function("document.querySelector('#hw .hw-s.on').dataset.step !== '1'", timeout=6000)
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_steps_follow_the_layout_when_the_window_crosses_1100_and_760(browser, live):
+    lit = "[...document.querySelectorAll('#hw .hw-s.on')].map(s => s.dataset.step).join('')"
+    c, p = open_(browser, live, (1180, 820), motion="no-preference")           # a tablet on its side: steps side by side, taking turns
+    try:
+        p.locator("#hw").scroll_into_view_if_needed()
+        p.wait_for_selector("#hw.live .hw-s.on")
+        p.set_viewport_size({"width": 820, "height": 1180})                     # turned upright: a column, nothing dimmed, no timer, no bar
+        p.wait_for_function("!document.getElementById('hw').classList.contains('live')", timeout=3000)
+        p.locator("#hw").scroll_into_view_if_needed()
+        p.wait_for_function(lit + ".length >= 2", timeout=6000)                 # the cards on screen light up and stay lit
+        p.wait_for_timeout(800)
+        assert p.evaluate("[...document.querySelectorAll('#hw .hw-v')].every(v => getComputedStyle(v).opacity === '1')")
+        assert p.evaluate("[...document.querySelectorAll('#hw .hw-prog')].every(b => b.getAnimations().length === 0)")
+        p.set_viewport_size({"width": 700, "height": 1000})                     # narrower still: the swipe row, one card on
+        p.locator("#hw").scroll_into_view_if_needed()
+        p.wait_for_function(lit + ".length === 1", timeout=4000)
+        p.locator("#hw").evaluate("h => h.scrollTo({left: h.scrollWidth, behavior: 'instant'})")
+        p.wait_for_function(lit + " === '3'", timeout=5000)
+        p.set_viewport_size({"width": 820, "height": 1180})                     # back to the column: cards light as they are reached, again
+        p.locator("#hw").scroll_into_view_if_needed()
+        p.wait_for_function(lit + ".length >= 2", timeout=6000)
+        assert not p.evaluate("document.getElementById('hw').classList.contains('live')")
+        p.set_viewport_size({"width": 1180, "height": 820})                     # and wide again: one step on, the turns start again
+        p.locator("#hw").scroll_into_view_if_needed()
+        p.wait_for_selector("#hw.live .hw-s.on", timeout=4000)
+        p.wait_for_function(lit + ".length === 1", timeout=3000)
+        first = p.evaluate(lit)
+        p.wait_for_function("s => { const on = document.querySelectorAll('#hw .hw-s.on'); return on.length === 1 && on[0].dataset.step !== s; }", arg=first, timeout=6000)
+        assert not any(scene_hidden(p, "#hw .hw-s .hw-v > :first-child")) and not p.errs, p.errs
+    finally:
+        c.close()
+
+
+PAN_JS = """() => { const out = {}; for (const [k, sel] of [['laptop', '.dv3-lap'], ['phone', '.dv3-ph']]) {
+  const scr = document.querySelector('#dv3 ' + sel + ' .dv3-scr'), img = scr.querySelector('img'), cs = getComputedStyle(scr);
+  const inner = parseFloat(cs.height) - parseFloat(cs.borderTopWidth) - parseFloat(cs.borderBottomWidth), ih = parseFloat(getComputedStyle(img).height);
+  const a = img.getAnimations().find(x => /^dv3-pan/.test(x.animationName)); if (!a) { out[k] = null; continue; }
+  a.pause(); a.currentTime = a.effect.getComputedTiming().duration - 1;            // the end of the pan (it holds there, then turns back)
+  out[k] = ih + new DOMMatrix(getComputedStyle(img).transform).m42 - inner; a.currentTime = 0; }
+  return out; }"""
+
+
+def test_device_pictures_pan_to_their_end_without_a_blank_strip(browser, live):
+    """The laptop and the phone picture scroll inside their frames. At the end of the pan the picture's bottom edge sits 1 to
+    4 px below the screen's inner edge at every width the hero is checked at: never a blank strip under the picture (the phone
+    showed 4 to 14 px of one), never more of the picture cut than that. Measured in the frame's own layout numbers, since the
+    group is rotated. The percentages in dv3-pan-l / dv3-pan-p belong to these pictures: a new picture needs them measured again."""
+    c, p = open_(browser, live, (390, 844), motion="no-preference")
+    try:
+        p.wait_for_function("[...document.querySelectorAll('#dv3 img')].every(i => i.complete && i.naturalWidth > 0)", timeout=10000)
+        # each frame is reserved at its picture's own shape (width / height attributes): the pan's share depends on it
+        assert p.evaluate("[...document.querySelectorAll('#dv3 img')].every(i => Math.abs(i.naturalHeight / i.naturalWidth - i.getAttribute('height') / i.getAttribute('width')) < 0.002)")
+        for w in (268, 320, 360, 390, 430, 600, 768, 980):
+            p.set_viewport_size({"width": w, "height": 900})
+            p.wait_for_timeout(150)
+            gap = p.evaluate(PAN_JS)
+            assert gap["laptop"] is not None and gap["phone"] is not None, (w, gap)
+            assert 1 <= gap["laptop"] <= 4 and 1 <= gap["phone"] <= 4, (w, gap)
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_hero_tour_plays_again_once_its_window_is_whole(browser, live):
+    """Under the centred head the hero window starts low: its tour (which starts at 35% in view) builds the slip below the
+    first screen. When the visitor scrolls and nearly the whole window is on screen, the tour starts again from its first
+    tap, once, and every tap of that run is on screen. A visitor who has touched the demo is left alone (test_a_visitor_who_touched_the_demo_gets_no_second_tour)."""
+    c, p = open_(browser, live, (1440, 900), motion="no-preference")
+    try:
+        p.evaluate("""() => { window.__acts = []; const hx = document.getElementById('hx');
+            hx.addEventListener('hx-act', e => { const t = e.target, r = t.getBoundingClientRect(), row = t.closest('.hx-row');
+                window.__acts.push([(t.dataset.app || t.dataset.act || '') + (row ? ':' + row.dataset.id : ''), r.top >= 0 && r.bottom <= innerHeight]); }, true); }""")
+        # part of the window on screen (more than the 35% that starts the tour, its lower part and the slip tray still below the fold)
+        p.evaluate("(() => { const r = document.getElementById('hx').getBoundingClientRect(); document.documentElement.style.scrollBehavior = 'auto'; scrollTo(0, Math.max(12, r.top + scrollY - 500)); })()")
+        p.wait_for_function("document.getElementById('hx').classList.contains('hx-auto')", timeout=15000)
+        p.wait_for_function("window.__acts.length >= 2", timeout=15000)
+        assert p.evaluate("document.getElementById('hx').getBoundingClientRect().bottom > innerHeight + 100")
+        n = p.evaluate("window.__acts.length")
+        assert p.evaluate("window.__acts.filter(a => a[0] === 'pick:twi').length") == 1
+        p.evaluate("document.getElementById('hx').scrollIntoView({block: 'center', behavior: 'instant'})")          # the whole window on screen
+        p.wait_for_function("window.__acts.filter(a => a[0] === 'pick:twi').length === 2", timeout=8000)               # from the first tap again
+        p.wait_for_function("!document.getElementById('hx').classList.contains('hx-auto')", timeout=30000)             # ... to the end
+        acts = p.evaluate("window.__acts")
+        again = acts[[i for i, a in enumerate(acts) if a[0] == "pick:twi"][1]:]
+        assert len(again) == 7 and all(seen for _what, seen in again), again                                            # every tap of the second run on screen
+        assert [a[0] for a in acts].count("pick:twi") == 2 and len(acts) >= n + 7
+        assert p.locator("#hx .hx-tray .hx-leg").count() == 3 and "6×" in p.inner_text("#hx .hx-tray")                 # the slip it built, on screen
+        tray = p.evaluate("(() => { const r = document.querySelector('#hx .hx-tray').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()")
+        assert tray and not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_round7_layout_fixes(browser, live):
+    """Small fixes of the third review, each measured where it was broken."""
+    c, p = open_(browser, live, (640, 900))                                 # 601-760: the section chips start inside the page and scroll from their start
+    try:
+        rail = p.evaluate("(() => { const r = document.querySelector('.fx-rail'), a = r.querySelector('a').getBoundingClientRect(); r.scrollLeft = 0; return [a.left, r.scrollLeft, r.scrollWidth > r.clientWidth]; })()")
+        assert rail[0] >= 0 and rail[1] == 0, rail
+        p.set_viewport_size({"width": 768, "height": 1024})                 # narrow three-column plan cards: the plan's name alone, no arrow running into it
+        assert p.evaluate("[...document.querySelectorAll('#plans a.pk-c')].map(e => getComputedStyle(e, '::after').backgroundImage)") == ["none"] * 3
+        p.set_viewport_size({"width": 1200, "height": 800})                 # the floating nav is centred at every width (it sat 16 px left at 1200)
+        gaps = p.evaluate("(() => { const r = document.querySelector('.nav-in').getBoundingClientRect(); return [r.left, document.documentElement.clientWidth - r.right]; })()")
+        assert abs(gaps[0] - gaps[1]) < 1 and gaps[0] >= 16, gaps
+        p.set_viewport_size({"width": 1440, "height": 900})                 # the hero's held height is released once the page script has run
+        assert p.evaluate("document.getElementById('hx').classList.contains('hx-ready')")
+        tops = p.evaluate("[...document.querySelectorAll('.tl-grid .t-h2h h3, .tl-grid .t-filt h3, .tl-grid .t-auto h3')].map(e => Math.round(e.getBoundingClientRect().top))")
+        assert len(tops) == 3 and max(tops) - min(tops) <= 1, tops           # the second row of tool tiles: three titles on one line
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+    c = browser.new_context(viewport={"width": 390, "height": 844}, reduced_motion="reduce", color_scheme="dark", has_touch=True, is_mobile=True)
+    c.route("https://fonts.*/**", lambda r: r.abort())
+    p = c.new_page()
+    try:
+        p.goto(live, wait_until="load")
+        # touch height: what a finger reaches around each target, probed point by point
+        reach = """sel => [...document.querySelectorAll(sel)].map(e => { e.scrollIntoView({block: 'center', behavior: 'instant'}); const r = e.getBoundingClientRect(), x = r.left + r.width / 2; let n = 0;
+            for (let y = r.top - 12; y <= r.bottom + 12; y += 0.5) { const t = document.elementFromPoint(x, y); if (t && (t === e || e.contains(t))) n += 0.5; } return n; })"""
+        for sel in ("#sp [role=tab]", ".fx-rail a", ".pro-pill"):
+            got = p.evaluate(reach, sel)
+            assert got and min(got) >= 43.5, (sel, got)
+    finally:
+        c.close()
+
+
+# ---- round 7b: what the independent checkers found the round-7 tests could not see
+@pytest.mark.parametrize("size", [(1440, 700), (1280, 680)], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_first_step_plays_after_the_heros_own_link_on_a_short_window(browser, live, size):
+    """"See how it works" in the hero jumps to #how. On a window about 700 px high the three scenes are then whole on screen
+    while under 59% of the block is: the first card must not stay an empty box."""
+    c, p = open_(browser, live, size, motion="no-preference")
+    try:
+        p.click('a.hero-secondary[href="#how"]')
+        p.wait_for_function("(() => { const v = document.querySelector('#hw .hw-v').getBoundingClientRect(); return v.top >= 0 && v.bottom <= innerHeight + 26; })()", timeout=6000)
+        p.wait_for_selector('#hw .hw-s[data-step="1"].on', timeout=6000)
+        assert not any(scene_hidden(p, "#hw .hw-s .hw-v > :first-child")) and not p.errs, p.errs
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [(268, 700), (390, 844), (820, 1180)], ids=lambda s: str(s[0]))
+def test_a_step_plays_once_its_scene_is_whole_on_screen(browser, live, size):
+    c, p = open_(browser, live, size, motion="no-preference")
+    try:
+        p.wait_for_selector("#hw.arm", state="attached", timeout=4000)
+        p.evaluate("(() => { document.documentElement.style.scrollBehavior = 'auto'; scrollTo(0, document.querySelector('#how').getBoundingClientRect().top + scrollY - innerHeight); })()")
+        p.wait_for_timeout(600)                                              # what is above has drawn and moved what follows
+        p.evaluate("(() => { const v = document.querySelector('#hw .hw-v').getBoundingClientRect(); scrollTo(0, v.bottom + scrollY - innerHeight + 6); })()")
+        p.wait_for_selector('#hw .hw-s[data-step="1"].on', timeout=5000)
+        assert scene_hidden(p, "#hw .hw-s .hw-v > :first-child")[0] is False and not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_a_pointer_event_without_movement_does_not_hold_a_step(browser, live):
+    """Some browsers send pointermove to a card that scrolls under a resting mouse (same coordinates as the last real move)."""
+    c, p = open_(browser, live, (1440, 900), motion="no-preference")
+    try:
+        p.mouse.move(720, 500)
+        p.wait_for_timeout(600)
+        p.evaluate("document.getElementById('hw').scrollIntoView({block: 'center', behavior: 'instant'})")
+        p.wait_for_selector("#hw.live .hw-s.on", timeout=6000)
+        same = """([x, y]) => { const s = document.elementFromPoint(x, y).closest('.hw-s'); s.dispatchEvent(new PointerEvent('pointermove', {bubbles: true, pointerType: 'mouse', clientX: 720, clientY: 500})); return s.dataset.step; }"""
+        assert p.evaluate(same, [720, 500]) in ("1", "2", "3")
+        p.wait_for_timeout(200)
+        assert not p.evaluate("document.getElementById('hw').classList.contains('held')")
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_a_visitor_who_touched_the_demo_gets_no_second_tour(browser, live):
+    c, p = open_(browser, live, (1440, 900), motion="no-preference")
+    try:
+        p.evaluate("(() => { const r = document.getElementById('hx').getBoundingClientRect(); document.documentElement.style.scrollBehavior = 'auto'; scrollTo(0, Math.max(12, r.top + scrollY - 500)); })()")
+        p.wait_for_function("document.getElementById('hx').classList.contains('hx-auto')", timeout=15000)
+        p.click("#hx .hx-row[data-id=jbo] .hx-pick")                          # a real click, while the window is only partly on screen
+        p.wait_for_function("!document.getElementById('hx').classList.contains('hx-auto')", timeout=3000)
+        p.evaluate("document.getElementById('hx').scrollIntoView({block: 'center', behavior: 'instant'})")          # now the whole window
+        p.wait_for_timeout(2500)
+        assert not p.evaluate("document.getElementById('hx').classList.contains('hx-auto')")
+        assert p.evaluate("document.querySelector('#hx .hx-row.on').dataset.id") == "jbo" and not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_every_container_unit_size_has_a_floor_for_engines_without_them():
+    """Engines without container units drop every cq declaration. Each one needs a plain value for the same selector and
+    property: earlier in its own rule, in another rule of the sheet, or in the `@supports not (width:1cqw)` block at the end."""
+    css = re.sub(r"(?s)/\*.*?\*/", "", (ROOT / "web/v3/landing-pro.css").read_text(encoding="utf-8"))
+    cut = css.index("@supports not (width:1cqw){")
+    assert not re.search(r"\dcq[whib]", css[cut:].replace("@supports not (width:1cqw)", ""))
+    plain, sized = set(), []
+    for sel, decl in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+        for d in decl.split(";"):
+            if ":" not in d:
+                continue
+            prop = d.split(":")[0].strip()
+            for part in sel.split(","):
+                if re.search(r"\dcq[whib]", d):
+                    sized.append((part.strip(), prop))
+                else:
+                    plain.add((part.strip(), prop))
+    twin = {"font": "font-size", "font-size": "font"}
+    missing = sorted({(part, prop) for part, prop in sized if (part, prop) not in plain and (part, twin.get(prop)) not in plain})
+    assert len(sized) >= 60 and not missing, missing[:6]
+
+
+def test_round7_fixes_that_no_other_test_reads(browser, live):
+    """Each of these round-7 fixes could be reverted with every other test still green."""
+    c, p = open_(browser, live, (1440, 900), motion="no-preference")
+    try:
+        # step 1: the cursor taps between the name and the side chip of the row it picks, on the row's middle line
+        got = p.evaluate("""() => { const row = document.querySelector('#hw .hw-row.pick'), q = s => row.querySelector(s).getBoundingClientRect(), c = q('.hw-cur'), r = row.getBoundingClientRect();
+            const name = document.createRange(); name.selectNodeContents(row.querySelector('.hw-who b'));
+            const x = c.left + c.width / 2, y = c.top + c.height / 2; return [x > name.getBoundingClientRect().right, x < q('.hw-sd').left, Math.abs(y - (r.top + r.height / 2)) <= 2]; }""")
+        assert got == [True, True, True], got
+        # step 3: "3x" has gone before "6x" comes in; step 1: the row lights once the cursor is on it (from 55% of the cursor's run)
+        tm = p.evaluate("""() => { document.querySelectorAll('#hw .hw-s').forEach(s => s.classList.add('on'));
+            const t = (sel, name) => { const a = document.querySelector('#hw ' + sel).getAnimations().find(x => x.animationName === name), c = a.effect.getComputedTiming(); return [c.delay, c.delay + c.duration]; };
+            return {x2: t('.hw-pay .x2', 'hw-out'), x3: t('.hw-pay .x3', 'hw-on'), pick: t('.hw-row.pick', 'hw-pick'), cur: t('.hw-cur', 'hw-cur')}; }""")
+        assert tm["x3"][0] >= tm["x2"][1] - 1, tm
+        assert tm["pick"][0] >= tm["cur"][0] + 0.55 * (tm["cur"][1] - tm["cur"][0]) - 1, tm
+        # tools: a tile's scene starts only after the grid's own fade-in has had half a second
+        p.evaluate("""() => { window.__t = {seen: 0, play: []}; const g = document.querySelector('.tl-grid');
+            new MutationObserver(() => { if (!window.__t.seen && g.classList.contains('seen')) window.__t.seen = performance.now();
+                g.querySelectorAll('li.play').forEach(li => { if (!li.dataset.t) { li.dataset.t = '1'; window.__t.play.push(performance.now()); } }); }).observe(g, {attributes: true, subtree: true, attributeFilter: ['class']});
+            document.querySelector('.tl-grid li').scrollIntoView({block: 'center', behavior: 'instant'}); }""")
+        p.wait_for_function("window.__t.play.length >= 1", timeout=8000)
+        t = p.evaluate("window.__t")
+        assert t["seen"] and min(t["play"]) - t["seen"] >= 450, t
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+    c, p = open_(browser, live, (1440, 900))                                  # reduced motion: the finished frame, three legs in the tray
+    try:
+        h3 = p.evaluate("document.getElementById('hx').offsetHeight")
+        assert p.locator("#hx .hx-tray .hx-leg").count() == 3
+        for _ in range(3):
+            p.click("#hx .hx-tray [data-act=drop]")
+        assert p.locator("#hx .hx-tray .hx-leg").count() == 0
+        assert p.evaluate("document.getElementById('hx').offsetHeight") == h3      # an emptied slip (a tour cut short) moves nothing below it
+        # the height held for the hero is released once the page script has run, also when the hero script drew nothing
+        assert p.evaluate("(() => { const hx = document.getElementById('hx'); hx.querySelector('.hx-win').remove(); return getComputedStyle(hx).minHeight; })()") in ("0px", "auto")
         assert not p.errs, p.errs
     finally:
         c.close()

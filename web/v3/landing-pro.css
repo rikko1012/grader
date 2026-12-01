@@ -1,6 +1,7 @@
 /* Prop Grader landing, the 2026-12-01 upgrade pass (landing_v3.pro_enabled). Loaded after the story, feature and hero sheets;
    every rule is scoped under body.pro, so SCOUT_LANDING_PRO=0 leaves the prior page untouched. Sport colours are the member
-   pages' own accents (web/v3/tokens.css). Motion: transform / opacity only, off under prefers-reduced-motion. */
+   pages' own accents (web/v3/tokens.css). Motion: transform and opacity, plus the paint-only and the two dot-position
+   keyframes listed in tests/test_landing_pro.py (KEYFRAME_EXTRAS); off under prefers-reduced-motion. */
 body.pro{--pro-ind:#7C8CFF;--pro-edge:rgba(160,180,230,.14);--pro-edge2:rgba(160,180,230,.26);--pro-card:#0D1321;--pro-ez:cubic-bezier(.2,.8,.2,1)}
 /* the fallback while (or if) the web font is not there: named faces of ordinary width before the system default. On Linux the
    default (DejaVu Sans) is far wider than Outfit; "Arial" there resolves to the metric-compatible Liberation Sans. Windows,
@@ -39,8 +40,7 @@ body.pro .pro-sports li{display:inline-flex;align-items:center;gap:8px;height:32
 body.pro .pro-sports i,body.pro .sp-tabs i{width:7px;height:7px;border-radius:50%;background:var(--sp,#4CC8F0);box-shadow:0 0 10px var(--sp,#4CC8F0)}
 body.pro .hx-hero .real-heading>.hero-member{margin-top:18px!important}
 body.pro .hx{margin-top:42px}
-html.js body.pro #hx:not(:has(.hx-win)){min-height:660px}
-@media(max-width:980px){html.js body.pro #hx:not(:has(.hx-win)){min-height:1100px}}
+html.js body.pro #hx:not(:has(.hx-win)):not(.hx-ready){min-height:660px}
 body.pro .hx-sd{flex-wrap:wrap;row-gap:2px}
 body.pro .hx:before{left:2%;right:2%;top:-70px;height:78%;background:radial-gradient(ellipse at 50% 34%,rgba(76,200,240,.26),rgba(124,140,255,.13) 46%,transparent 72%);filter:blur(28px)}
 
@@ -184,7 +184,6 @@ body.pro .faq-more a{display:inline-flex;align-items:center;gap:8px;min-height:4
 body.pro .faq-more a:hover{background:#ffffff0a;border-color:#a0b4e66b}
 body.pro .faq-more svg{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 body.pro .final{background:radial-gradient(ellipse 55% 70% at 72% 55%,rgba(76,200,240,.13),transparent 70%),radial-gradient(ellipse 40% 60% at 14% 40%,rgba(124,140,255,.1),transparent 70%)}
-body.pro .final h2 br+*{color:inherit}
 
 /* ------------------------------------------------------------------ scroll reveals for the new blocks (script adds .seen) */
 .motion body.pro .pro-rv{opacity:0;transform:translateY(18px);transition:opacity .7s var(--pro-ez),transform .7s var(--pro-ez)}
@@ -222,6 +221,7 @@ body.pro .final h2 br+*{color:inherit}
   body.pro .sp-side{border-left:0;border-top:1px solid var(--pro-edge)}
 }
 @media(max-width:760px){
+  body.pro .fx-rail{justify-content:flex-start;align-self:stretch;max-width:none}
   body.pro .pro-facts ul{grid-auto-flow:row;grid-template-columns:repeat(2,minmax(0,1fr))}
   body.pro .pro-facts li{padding:26px 10px 24px;border-left:0!important}
   body.pro .pro-facts li:nth-child(even){border-left:1px solid var(--sc-hair)!important}
@@ -252,18 +252,14 @@ body.pro .final h2 br+*{color:inherit}
   body.pro .hx{margin-top:26px}
   body.pro .fx-intro{padding-top:68px;gap:14px}
   body.pro .fx-intro h2{font-size:32px}
-  body.pro .fx-rail{justify-content:flex-start;margin-top:6px;align-self:stretch;max-width:none}
+  body.pro .fx-rail{margin-top:6px}
   body.pro .fx-sec{padding-top:60px}
   body.pro .fx-sec:last-of-type{padding-bottom:68px}
   body.pro .fx-k,body.pro .pro-k,body.pro .review-heading .section-kicker{font-size:11px;min-height:28px;padding:0 11px;margin-bottom:16px}
-  body.pro .pro-sec{padding:64px 0}
-  body.pro .pro-hd{margin-bottom:30px}
+  body.pro .pro-sec{padding:48px 0}
+  body.pro .pro-hd{margin-bottom:24px}
   body.pro .pro-hd h2{font-size:30px}
   body.pro .pro-hd>p:not(.pro-k){font-size:16px;margin-top:12px}
-  body.pro .tl-grid{gap:10px}
-  body.pro .tl-grid li{padding:16px 14px 18px;border-radius:14px}
-  body.pro .tl-i{width:36px;height:36px;margin-bottom:12px;border-radius:10px}
-  body.pro .tl-i svg{width:18px;height:18px}
   body.pro .tl-grid h3{font-size:15px}
   body.pro .tl-grid p{font-size:13px;line-height:1.5;margin-top:6px}
   body.pro .sp-panel,body.pro .plan{border-radius:14px}
@@ -278,14 +274,15 @@ body.pro .final h2 br+*{color:inherit}
   body.pro .pricing h2{font-size:34px}
   body.pro .pricing .lead{font-size:16px}
   body.pro .pricing .plans{margin-top:28px}
-  body.pro .pk-c{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:18px 56px 18px 18px;border-radius:14px}
-  body.pro .pk-n{flex-basis:100%}
-  body.pro .pk-p b{font-size:30px;font-size:min(30px,10cqw)}
-  body.pro .pk-t{flex-basis:100%}
-  body.pro .pk-c:after{position:absolute;right:14px;top:50%;margin:-18px 0 0}
   body.pro .plan{margin-top:24px;padding:22px 18px 24px}
   body.pro .plan .chk{grid-template-columns:minmax(0,1fr);gap:12px}
   body.pro .faq-lead{max-width:none;font-size:16px}
+  /* the comparison cards sit closer on a phone (nothing removed) */
+  body.pro .why-t tbody tr{margin-bottom:6px}
+  body.pro .why-t tbody th{padding-top:10px;padding-bottom:8px}
+  body.pro .why-t td:not(.pg){padding-top:10px;padding-bottom:8px}
+  body.pro .why-t td.pg{padding-top:8px;padding-bottom:10px}
+  body.pro .why-cta{margin-top:28px}
 }
 
 /* ================================================================== premium + explanatory motion pass (2026-12-01, round 2)
@@ -301,7 +298,7 @@ body.pro .nav-in{max-width:1152px;height:60px;padding:0 10px 0 18px;margin:0 aut
 body.pro .links a{padding:0 12px;border-radius:999px;transition:color .2s,background .2s}
 body.pro .links{gap:2px}
 body.pro .links a:hover{color:var(--sc-text);background:#ffffff0d}
-@media(max-width:1216px){body.pro .nav-in{margin:0 16px}}
+@media(max-width:1216px){body.pro .nav-in{margin:0 16px;margin:0 max(16px,calc(50% - 576px))}}
 @media(max-width:600px){body.pro .nav{padding-top:8px}body.pro .nav-in{height:54px;margin:0 10px;padding:0 8px 0 12px}}
 
 /* ---- hero: film grain over the light, a sheen along the window's top edge ---- */
@@ -388,10 +385,10 @@ body.pro .hw-pay .x2{opacity:0}
 body.pro .hw-chk{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:clamp(9.8px,3.53cqw,12px);color:#9fd9bb}
 body.pro .hw-chk i{width:10px;height:6px;border-left:1.6px solid var(--sc-good);border-bottom:1.6px solid var(--sc-good);transform:rotate(-45deg) translateY(-2px)}
 /* the scenes play while their step is on */
-.motion body.pro .hw-s.on .hw-prog{animation:hw-prog var(--hw-t,3.8s) linear both}
+.motion body.pro .hw.live:not(.held) .hw-s.on .hw-prog{animation:hw-prog var(--hw-t,3.8s) linear both}
 .motion body.pro .hw-s.on .hw-row{animation:pro-in .45s var(--pro-ez) both}
 .motion body.pro .hw-s.on .hw-row:nth-of-type(3){animation-delay:.12s}
-.motion body.pro .hw-s.on .hw-row.pick{animation:pro-in .45s .24s var(--pro-ez) both,hw-pick .5s 1.5s var(--pro-ez) both}
+.motion body.pro .hw-s.on .hw-row.pick{animation:pro-in .45s .24s var(--pro-ez) both,hw-pick .3s 2s var(--pro-ez) both}
 .motion body.pro .hw-s.on .hw-cur{animation:hw-cur 2.4s .5s var(--pro-ez) both}
 .motion body.pro .hw-s.on .hw-ring .arc{animation:hw-arc 1.2s .25s var(--pro-ez) both}
 .motion body.pro .hw-s.on .hw-g.big{animation:hw-pop .5s 1.1s var(--pro-ez) both}
@@ -401,7 +398,7 @@ body.pro .hw-chk i{width:10px;height:6px;border-left:1.6px solid var(--sc-good);
 .motion body.pro .hw-s.on .leg.l1{animation-delay:.2s}.motion body.pro .hw-s.on .leg.l2{animation-delay:.9s}.motion body.pro .hw-s.on .leg.l3{animation-delay:1.6s}
 .motion body.pro .hw-s.on .hw-pay{animation:pro-in .4s .9s var(--pro-ez) both}
 .motion body.pro .hw-s.on .hw-pay .x2,.motion body.pro .hw-s.on .hw-pay .n2{animation:hw-out .25s 1.7s linear both}
-.motion body.pro .hw-s.on .hw-pay .x3,.motion body.pro .hw-s.on .hw-pay .n3{animation:hw-on .35s 1.75s var(--pro-ez) both}
+.motion body.pro .hw-s.on .hw-pay .x3,.motion body.pro .hw-s.on .hw-pay .n3{animation:hw-on .3s 1.95s var(--pro-ez) both}
 .motion body.pro .hw-s.on .hw-chk{animation:pro-in .4s 2.3s var(--pro-ez) both}
 @keyframes hw-prog{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @keyframes hw-pick{from{background:transparent;box-shadow:0 0 0 1px transparent inset}to{background:rgba(76,200,240,.09);box-shadow:0 0 0 1px rgba(76,200,240,.45) inset}}
@@ -506,8 +503,8 @@ body.pro .dv.phone{width:auto;min-width:96px;height:140px;border-radius:16px 16p
 .motion body.pro .tl-grid li.play .vz-tal span:nth-child(1){animation-delay:.9s}.motion body.pro .tl-grid li.play .vz-tal span:nth-child(2){animation-delay:1.05s}.motion body.pro .tl-grid li.play .vz-tal span:nth-child(3){animation-delay:1.2s}
 .motion body.pro .tl-grid li.play .vc.b{animation:vz-ring-b 3.2s .3s var(--pro-ez) both}
 .motion body.pro .tl-grid li.play .vc.a{animation:vz-ring-a 3.2s .3s var(--pro-ez) both}
-.motion body.pro .tl-grid li.play .vz-move svg{animation:vz-wipe 1.4s .2s var(--pro-ez) both}
-.motion body.pro .tl-grid li.play .mv-dot{animation:vz-dot 1.4s .2s var(--pro-ez) both}
+.motion body.pro .tl-grid li.play .vz-move svg{animation:vz-wipe 1.4s .2s linear both}
+.motion body.pro .tl-grid li.play .mv-dot{animation:vz-dot 1.4s .2s linear both}
 .motion body.pro .tl-grid li.play .mv.to{animation:pro-in .4s 1.4s var(--pro-ez) both}
 .motion body.pro .tl-grid li.play .mv-tag{animation:hw-pop .45s 1.6s var(--pro-ez) both}
 .motion body.pro .tl-grid li.play .h2h span{animation:hw-pop .45s var(--pro-ez) both}
@@ -577,7 +574,7 @@ body.pro .review-track .rq:before{content:'';position:absolute;right:18px;top:14
   body.pro .hw-s{flex:0 0 86%;scroll-snap-align:start}
 }
 @media(max-width:600px){
-  body.pro .hw-v{min-height:246px;padding:14px 14px 14px}
+  body.pro .hw-v{min-height:246px;padding:14px 12px}
   body.pro .hw-c{padding:18px 18px 22px}
   body.pro .hw-c h3{font-size:19px}
   body.pro .hw-c p{font-size:14.5px}
@@ -590,10 +587,9 @@ body.pro .review-track .rq:before{content:'';position:absolute;right:18px;top:14
 }
 /* fit: tight scenes restack when their own box is narrow (a wide fallback font, a small phone, the two-column tablet grid) */
 @container (max-width:400px){
-  body.pro .vz-pick{grid-template-columns:auto minmax(0,1fr);row-gap:10px}
   body.pro .vp-saved{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:2px 14px;padding:8px 12px}
 }
-@container (max-width:268px){
+@container (max-width:284px){
   body.pro .hw-av,body.pro .hw-who small{display:none}
   body.pro .hw-row{grid-template-columns:minmax(0,1fr) auto auto auto;gap:5px;padding:9px 3px}
   body.pro .hw-sd{padding:3px 4px}
@@ -711,8 +707,8 @@ body.pro #review-play{padding:0 14px;font-size:13px}
 /* sports: the mark has its own room at the panel's right, never behind the market pills */
 body.pro .sp-main{padding-right:196px}
 body.pro .sp-gl{right:22px;top:50%;bottom:auto;transform:translateY(-50%);opacity:.16}
-@media(max-width:600px){body.pro .sp-main{padding-right:20px}body.pro .sp-gl{width:44px;height:44px;right:16px;top:16px;bottom:auto;transform:none;opacity:.3}}
-@media(max-width:359px){body.pro .sp-main{padding-right:16px}}
+@media(max-width:600px){body.pro .sp-main{padding-right:20px}body.pro .sp-main h3{padding-right:52px}body.pro .sp-gl{width:44px;height:44px;right:16px;top:16px;bottom:auto;transform:none;opacity:.3}}
+@media(max-width:359px){body.pro .sp-main{padding-right:16px}body.pro .sp-gl{top:10px;right:12px;width:40px;height:40px}}
 /* history tile: a bar under the line carries its number inside the bar, clear of the dashed line */
 body.pro .vz-bars i.u em{top:5px;color:#06231a;font-weight:600}
 /* plan cards: a real button, named for its plan (wide screens; phones keep the row with its arrow) */
@@ -735,7 +731,7 @@ body.pro .vz-auto{gap:7px 12px;padding-top:12px}
 body.pro .vz.vz-auto{padding-bottom:8px}
 body.pro .au-legs{gap:4px}
 /* filter and device scenes: saved rows, not placeholder bars */
-body.pro .fl-res{display:grid;gap:5px;margin-top:12px}
+body.pro .fl-res{display:grid;gap:4px;margin-top:10px}
 body.pro .fl-res span,body.pro .dv span{display:flex;align-items:center;gap:7px;padding:6px 9px;border:1px solid var(--pro-edge);border-radius:9px;background:#0c1220;font-size:clamp(9.8px,4.00cqw,12px);color:#c6d0e0;white-space:nowrap}
 body.pro .fl-res b,body.pro .dv b{color:var(--sc-text);font-weight:600}
 body.pro .fl-res .hw-g,body.pro .dv .hw-g{margin-left:auto;height:20px;min-width:22px;font-size:11px}
@@ -785,24 +781,26 @@ body.pro .dv3{display:none}
   body.pro .dv3{display:block;container-type:inline-size;max-width:660px;margin:30px auto 0}
   body.pro .hx-hero.real-hero{padding-bottom:40px}
 }
-body.pro .dv3-st{position:relative;height:40.5em;font-size:clamp(5.6px,2.5cqw,16px)}
-body.pro .dv3-st:before{content:'';position:absolute;left:-8%;right:-8%;top:4%;bottom:6%;border-radius:50%;background:radial-gradient(ellipse at 50% 42%,rgba(76,200,240,.3),rgba(124,140,255,.16) 46%,transparent 72%);filter:blur(2.4em);pointer-events:none}
+@media(max-width:430px){body.pro .dv3{margin-top:22px}}
+body.pro .dv3-st{position:relative;height:39em;font-size:clamp(5.6px,2.5cqw,16px)}
+body.pro .dv3-st:before{content:'';position:absolute;left:-6%;right:-6%;top:0;bottom:-2%;background:radial-gradient(ellipse 44% 42% at 32% 30%,rgba(56,189,248,.5),transparent 72%),radial-gradient(ellipse 44% 42% at 68% 70%,rgba(129,120,255,.45),transparent 72%),radial-gradient(ellipse 30% 24% at 46% 76%,rgba(56,189,248,.3),transparent 74%);filter:blur(2.2em);pointer-events:none}
 body.pro .dv3-g{position:absolute;inset:0;transform:rotate(-2.2deg) skewX(-3deg)}
 body.pro .dv3-g *{box-sizing:border-box}
 body.pro .dv3-lap,body.pro .dv3-tab,body.pro .dv3-ph{position:absolute}
-body.pro .dv3-lap{left:4.4em;top:1.4em;width:30.4em}
-body.pro .dv3-tab{right:.9em;top:14.6em;width:14.2em}
-body.pro .dv3-ph{left:1.5em;top:18.6em;width:9.2em}
-body.pro .dv3-scr{position:relative;overflow:hidden;background:#080B13}
+body.pro .dv3-lap{left:3.6em;top:1.2em;width:30.4em}
+body.pro .dv3-tab{right:.5em;top:17.2em;width:14.2em}
+body.pro .dv3-ph{left:1.3em;top:17.6em;width:9.2em}
+body.pro .dv3-scr{position:relative;overflow:hidden;background:linear-gradient(#080B13,#080B13) padding-box,linear-gradient(150deg,#7083b3 0%,#313d5e 16%,#161d30 52%,#222c47 84%,#4a5a85 100%) border-box}
 body.pro .dv3-scr img{display:block;width:100%;height:auto}
 body.pro .dv3-tab .dv3-scr img{height:100%;object-fit:cover;object-position:50% 0}
-body.pro .dv3-lap .dv3-scr{aspect-ratio:1120/705;border:.38em solid #24304a;border-bottom-width:.5em;border-radius:1.1em 1.1em .3em .3em;box-shadow:0 0 0 .07em #3a4866,0 2.6em 5em -1.6em #000}
-body.pro .dv3-base{position:relative;height:1em;margin:0 -2.6em;border-radius:.2em .2em 1.4em 1.4em;background:linear-gradient(180deg,#34415f,#161d30 70%);box-shadow:0 1.6em 3em -1em #000}
+body.pro .dv3-lap .dv3-scr{aspect-ratio:1120/705;border:.38em solid transparent;border-bottom-width:.5em;border-radius:1.1em 1.1em .3em .3em;box-shadow:0 0 0 .06em #54648c,0 2.6em 5em -1.6em #000,0 0 3.2em -.6em rgba(76,200,240,.38)}
+body.pro .dv3-base{position:relative;height:1em;margin:0 -2em;border-radius:.2em .2em 1.4em 1.4em;background:linear-gradient(180deg,#6b7ca8 0,#3a4868 .12em,#1b2338 60%,#0e1322 100%);box-shadow:0 1.6em 3em -1em #000}
 body.pro .dv3-base:before{content:'';position:absolute;left:50%;top:0;width:5em;height:.34em;margin-left:-2.5em;border-radius:0 0 .5em .5em;background:#0c1220}
-body.pro .dv3-tab .dv3-scr{aspect-ratio:820/1120;border:.46em solid #1c2538;border-radius:1.5em;box-shadow:0 0 0 .07em #3a4866,-1.4em 2.4em 4.4em -1.2em #000}
-body.pro .dv3-ph .dv3-scr{aspect-ratio:390/844;border:.4em solid #1c2538;border-radius:1.7em;box-shadow:0 0 0 .07em #3a4866,1.2em 2.4em 4em -1em #000}
-body.pro .dv3-scr:after{content:'';position:absolute;inset:0;background:linear-gradient(118deg,#ffffff10 0%,transparent 26%);pointer-events:none}
+body.pro .dv3-tab .dv3-scr{aspect-ratio:820/1120;border:.46em solid transparent;border-radius:1.5em;box-shadow:0 0 0 .06em #54648c,-1.4em 2.4em 4.4em -1.2em #000,0 0 2.6em -.5em rgba(124,140,255,.42)}
+body.pro .dv3-ph .dv3-scr{aspect-ratio:390/844;border:.4em solid transparent;border-radius:1.7em;box-shadow:0 0 0 .06em #54648c,1.2em 2.4em 4em -1em #000,0 0 2.4em -.5em rgba(76,200,240,.4)}
+body.pro .dv3-scr:after{content:'';position:absolute;inset:0;border-radius:inherit;background:linear-gradient(118deg,rgba(255,255,255,.1) 0%,transparent 24%);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07);pointer-events:none}
 body.pro .dv3-cap{margin-top:6px;text-align:center;font-size:12.5px;line-height:1.5;color:var(--sc-faint)}
+body.pro .dv3-cap span{display:inline-block}
 /* motion: the devices drift a little and the board scrolls slowly on the laptop and the phone, as a member would scroll it.
    Paused while the group is off screen. */
 .motion body.pro .dv3 .dv3-fl{animation:dv3-float 7s ease-in-out infinite alternate;animation-play-state:paused}
@@ -812,6 +810,72 @@ body.pro .dv3-cap{margin-top:6px;text-align:center;font-size:12.5px;line-height:
 .motion body.pro .dv3 .dv3-ph .dv3-pan{animation:dv3-pan-p 22s ease-in-out infinite alternate;animation-play-state:paused}
 .motion body.pro .dv3.run .dv3-fl,.motion body.pro .dv3.run .dv3-pan{animation-play-state:running}
 @keyframes dv3-float{from{transform:translateY(-.34em)}to{transform:translateY(.34em)}}
-@keyframes dv3-pan-l{0%,14%{transform:translateY(0)}86%,100%{transform:translateY(-42.6%)}}
-@keyframes dv3-pan-p{0%,12%{transform:translateY(0)}88%,100%{transform:translateY(-50.3%)}}
+@keyframes dv3-pan-l{0%,14%{transform:translateY(0)}86%,100%{transform:translateY(-41.18%)}}
+@keyframes dv3-pan-p{0%,12%{transform:translateY(0)}88%,100%{transform:translateY(-47.41%)}}
 @media(prefers-reduced-motion:reduce){body.pro .dv3 *{animation:none!important}}
+
+/* ================================================================== round 7 (2026-12-01): the third review's tested fixes */
+/* a scene that has not played yet waits empty, so its finished frame is never seen first, then blanked and replayed. The
+   script adds .arm last, after its observers exist: without script, with reduced motion or without IntersectionObserver every
+   frame stays finished. .was marks a step that may rest in its finished frame. :where() keeps the short fade under every
+   scene part's own entrance. */
+.motion body.pro .tl-grid.arm li:not(.play) .vz>*,.motion body.pro .hw.arm .hw-s:not(.on):not(.was) .hw-v>*{visibility:hidden}
+.motion body.pro .tl-grid li.play :where(.vz)>*,.motion body.pro .hw-s.on:where(.fresh) :where(.hw-v)>*{animation:pro-fade .35s linear both}
+.motion body.pro .tl-grid li.play .vz-bars em{animation:pro-fade .3s 1s linear both}
+/* step 1: the cursor sits inside the row it taps, between the name and the side chip */
+body.pro .hw-row .hw-cur{right:auto;bottom:auto;left:42%;top:50%;margin:-9px 0 0 -9px}
+@container (max-width:284px){body.pro .hw-row .hw-cur{left:29%}}
+/* the hero window's tray keeps one height with and without legs, so nothing under it moves when the tour is cut short */
+@media(min-width:981px){body.pro .hx-tray{min-height:69px}}
+/* touch: the sport tabs, the review pill, the section chips and (under 360 px) the nav's Join and brand reach 44 px without moving */
+@media(max-width:700px){
+  body.pro .sp-tabs button{position:relative}
+  body.pro .sp-tabs button:after{content:'';position:absolute;left:0;right:0;top:-2px;bottom:-2px}
+}
+@media(max-width:600px){
+  body.pro .pro-pill{position:relative}
+  body.pro .pro-pill:after{content:'';position:absolute;left:0;right:0;top:-6px;bottom:-6px}
+  body.pro .fx-rail a{height:44px}
+}
+@media(max-width:359px){body.pro .btn-nav:before{inset:-5px 0}body.pro .nav .brand{min-height:44px}}
+/* how it works on phones: the card is a little wider and the scene's small labels are 10 px or more */
+@media(min-width:360px) and (max-width:600px){body.pro .hw-s{flex:0 0 92%}}
+@media(max-width:600px){
+  body.pro .hw-av,body.pro .hw-who small,body.pro .hw-side small,body.pro .hw-l10 b small{font-size:clamp(10px,3.24cqw,11px)}
+  body.pro .hw-sd{font-size:clamp(10px,3.38cqw,11.5px)}
+  body.pro .hw-v .hw-apps,body.pro .hw-v .hw-track,body.pro .hw-v .hw-l10,body.pro .hw-v .hw-pay,body.pro .hw-v .hw-pay small,body.pro .hw-v .hw-chk,body.pro .hw-v .hw-g:not(.big){font-size:clamp(10.5px,3.53cqw,12px)}
+}
+@media(max-width:300px){body.pro .hw-v .hw-chk{font-size:9.8px}}
+/* tools: the filter scene keeps the row's 168 px, so the three titles of its row share a line */
+body.pro .vz.vz-filt{padding-top:14px;padding-bottom:10px}
+body.pro .fl-res span{padding-top:4px;padding-bottom:4px}
+/* plan buttons on narrow three-column cards: the name alone, no arrow running into it */
+@media(min-width:761px) and (max-width:860px){body.pro .pk-c:after,body.pro .pk-c.ft:after{background-image:none}}
+/* engines without cqw lengths (Safari and every iOS browser up to 15.8, Chrome and Edge up to 104, Firefox up to 109, Samsung
+   Internet up to 19): every cqw size above is dropped there, so the scenes take their smallest size and the device hero follows
+   the viewport; the two @container restacks are repeated at the viewport widths where they apply today. Engines that know
+   cqw skip this whole block. A cqw size added above needs its floor added here. */
+@supports not (width:1cqw){
+  body.pro .hw-g{font:600 9.8px/1 var(--sans)}body.pro .hw-g.big{min-width:36.1px;height:32.8px;font-size:13.9px}body.pro .hw-v{font-size:10.7px}
+  body.pro .hw-apps{font-size:9.8px}body.pro .hw-row{gap:9px;padding:9px 6.6px}body.pro .hw-av{font:600 9px/1 var(--sans)}
+  body.pro .hw-who small{font-size:9px}body.pro .hw-sd{padding:3px 5.7px;font-size:9.4px}body.pro .hw-top{--rg:52.5px;gap:11.5px}
+  body.pro .hw-pct{font-size:11.5px}body.pro .hw-side small{font-size:9px}body.pro .hw-side b{font-size:15.6px}body.pro .hw-track{font-size:9.8px}
+  body.pro .hw-l10{font-size:9.8px}body.pro .hw-l10 b{font-size:13.9px}body.pro .hw-l10 b small{font-size:9px}body.pro .hw-pay{font-size:9.8px}
+  body.pro .hw-pay small{font-size:9.8px}body.pro .hw-pay b{font-size:21.3px}body.pro .hw-chk{font-size:9.8px}body.pro .vz{font-size:10.2px}
+  body.pro .vz small{font-size:10.5px}body.pro .vz-bars{gap:5.7px;padding:0 62.3px 0 2px}
+  body.pro .vz-bars em{font:500 9px/1 var(--mono,ui-monospace,monospace)}body.pro .vz-line span{font:500 9px/1 var(--mono,ui-monospace,monospace)}
+  body.pro .vz-tal span b{font-size:10.7px}body.pro .vz-tal em{font-size:9.4px}body.pro .vc b{font-size:21.3px}body.pro .vc span{font-size:9.8px}
+  body.pro .vc-vs{font:500 9px/1.2 var(--mono,ui-monospace,monospace)}body.pro .mv b{font-size:14.8px}body.pro .mv-tag{font-size:10.5px}
+  body.pro .h2h b{font-size:19.7px}body.pro .h2h i{font-size:10.5px}body.pro .fl-chips span{font-size:9.8px}body.pro .au-set span{font-size:9.4px}
+  body.pro .au-legs span{font-size:9.8px}body.pro .au-legs .hw-g{font-size:9px}body.pro .au-pay b{font-size:18px}
+  body.pro .vz-pick>div>b{font-size:13.1px}body.pro .vp-saved span{font-size:9.8px}body.pro .fl-res span,body.pro .dv span{font-size:9.8px}
+  body.pro .dv span{font-size:9.5px}
+  body.pro .dv3-st{font-size:7px;font-size:clamp(5.6px,calc((100vw - 2*var(--gut,20px))*.025),16px)}
+  @media(max-width:600px){
+    body.pro .hw-av,body.pro .hw-who small,body.pro .hw-side small,body.pro .hw-l10 b small,body.pro .hw-sd{font-size:10px}
+    body.pro .hw-v .hw-apps,body.pro .hw-v .hw-track,body.pro .hw-v .hw-l10,body.pro .hw-v .hw-pay,body.pro .hw-v .hw-pay small,body.pro .hw-v .hw-chk,body.pro .hw-v .hw-g:not(.big){font-size:10.5px}
+  }
+  @media(max-width:300px){body.pro .hw-v .hw-chk{font-size:9.8px}}
+  @media(max-width:372px){body.pro .hw-av,body.pro .hw-who small{display:none}body.pro .hw-row{grid-template-columns:minmax(0,1fr) auto auto auto;gap:5px;padding:9px 3px}body.pro .hw-sd{padding:3px 4px}body.pro .hw-who b{overflow:visible;text-overflow:clip}body.pro .hw-row .hw-cur{left:29%}}
+  @media(max-width:956px){body.pro .vp-saved{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:2px 14px;padding:8px 12px}}
+}
