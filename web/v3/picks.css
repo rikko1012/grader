@@ -325,3 +325,12 @@ html[data-ui-v3] #u-hub :is(#hub-picks-section .u-kv dd,#hub-picks-section .h-pi
   html[data-ui-v3]:not([data-theme]) #u-hub :is(#hub-arb-section,#hub-books-section,#hub-ev-section,#hub-game-prices,#hub-market-tools) :is(.h-market-filters,.h-game-books,.h-sports) button[aria-pressed="true"],
 html[data-ui-v3]:not([data-theme]) #u-hub #hub-ev-section [data-ev="app"][aria-pressed="true"]{background:#0E1320;color:#fff;box-shadow:none}
 }
+
+/* ---- v3names-1201: under 300 CSS px (a phone at 125% / 150% text size) a receipt's status chip took the name's room (a one-word name
+   ran into 'Miss 30' / 'Pending'): the chip moves under the name. 300px and up keep the receipt unchanged. ---- */
+@media (max-width:299px){
+  html[data-ui-v3] #u-hub #hub-picks-section .u-pick>button{grid-template-columns:minmax(0,1fr);grid-template-areas:"who" "st" "saw"}
+  html[data-ui-v3] #u-hub #hub-picks-section .u-pick.u-pick-face>button{grid-template-columns:36px minmax(0,1fr);grid-template-areas:"face who" "face st" "face saw"}
+  html[data-ui-v3] #u-hub #hub-picks-section :is(.u-st,.v3c-saw){justify-self:start}
+  html[data-ui-v3] #u-hub #hub-picks-section .u-pick>button b{overflow-wrap:anywhere}
+}

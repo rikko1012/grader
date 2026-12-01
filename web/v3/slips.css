@@ -452,3 +452,22 @@ html[data-ui-v3] #u-hub .h-gen-markets legend{padding:0;color:var(--sc-text);fon
 html[data-ui-v3] #u-hub .h-gen-markets>p{margin:4px 0 8px;color:var(--sc-faint);font:400 12.5px/1.5 var(--sc-font)}
 html[data-ui-v3] #u-hub #hub-generation-markets-list{display:flex;flex-wrap:wrap;gap:4px 14px}
 html[data-ui-v3] #u-hub #hub-generation-markets-list label{display:inline-flex;align-items:center;gap:8px;min-height:40px;color:var(--sc-text);font:400 13.5px/1.3 var(--sc-font)}
+
+/* ---- v3names-1201: a leg's player name is never cut (it ended in an ellipsis: 'Giannis A…' on a 320px phone). It wraps between
+   words and the sport tag follows it; only a single word wider than the leg's column breaks inside itself. A one-line name keeps its
+   place. ---- */
+html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg-name{flex-wrap:wrap;row-gap:2px;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+/* the read beside the name (chance, its label, letter, stake) is at most 7.5rem wide: a long label ('No grade: Letters switched off')
+   wraps under itself instead of taking the name's room (it left an NFL name one letter per line at 320px). The usual reads are
+   narrower than that and do not move. */
+html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg>.sb-read{max-width:7.5rem;white-space:normal}
+html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg>.sb-read>b{white-space:nowrap}
+/* under 300 CSS px (a phone at 125% / 150% text size: 320px at 150% lays out at 213px) the read beside the name left the name's column
+   too narrow (a name ran 3px into 'Stake' / the chance): the read moves under the pick, as in the narrow slip rail. 300px and up keep
+   the side-by-side leg unchanged. */
+@media (max-width:299px){
+  html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg{grid-template-columns:36px minmax(0,1fr);grid-template-rows:none}
+  html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg>.sb-read{grid-column:2;grid-row:auto;order:1;flex-direction:row;flex-wrap:wrap;align-items:center;gap:4px 8px;max-width:none;margin-top:6px;text-align:left}
+  html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg>.sb-read>:is(small,.sc-grade,.sb-stake){margin:0}
+  html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg>:is(.u-leg-notes,.u-leg-advice,.u-problems,.u-below){order:2}
+}
