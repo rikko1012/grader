@@ -290,8 +290,9 @@ def test_story_reviews_carousel_shows_each_review_once(browser, served, variant,
             assert p.evaluate("document.querySelector('.review-window').scrollLeft") <= st["max"] + 1
             p.keyboard.press("ArrowLeft"); p.wait_for_timeout(150)
             assert p.evaluate("document.querySelector('.review-window').scrollLeft") < st["max"]
-        else:                                   # every card fits: nothing to scroll, so the controls are off
+        else:                                   # every card fits: nothing to scroll, so the controls are off and hidden
             assert st["disabled"] == [True, True, True], st
+            assert not p.locator(".review-controls").is_visible() and not p.locator("#review-play").is_visible()
         assert p.evaluate("document.documentElement.scrollWidth") <= size[0]
         assert not p.errs, p.errs
     finally:

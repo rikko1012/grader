@@ -310,7 +310,7 @@
   const windowEl = $('.review-window'), track = $('.review-track');
   if (!windowEl || !track) return;
   // each published review appears once (2026-12-01 carousel-1201: no cloned copies, so no loop): the carousel drifts to the last
-  // card and stops there; Play at the end goes back to the first card. When every card fits, there is nothing to scroll.
+  // card and stops there; Play at the end goes back to the first card. When every card fits, nothing scrolls and the controls hide.
   const cards = [...track.children];
   let reviewPaused = reduced.matches, reviewVisible = false, hover = false, focused = false, last = 0, fractionalTravel = 0;
   const reviewButton = $('#review-play'), reviewControls = [$('#review-prev'), reviewButton, $('#review-next')];
@@ -319,7 +319,11 @@
     reviewButton.textContent = reviewPaused ? 'Play' : 'Pause';
     reviewButton.setAttribute('aria-label', `${reviewPaused ? 'Play' : 'Pause'} review carousel`);
   }
-  function reviewControlsState() { const off = !cards.length || maxScroll() <= 1; reviewControls.forEach(b => b.disabled = off); }
+  function reviewControlsState() {
+    const off = !cards.length || maxScroll() <= 1;
+    reviewControls.forEach(b => b.disabled = off);
+    if (reviewButton.parentElement) reviewButton.parentElement.style.display = off ? 'none' : '';
+  }
   function animateReviews(t) {
     const elapsed = last ? Math.min(t-last, 60) : 0; last = t;
     const max = maxScroll();
@@ -331,7 +335,7 @@
   }
   reviewButton.addEventListener('click', () => {
     reviewPaused = !reviewPaused; reviewState();
-    if (!reviewPaused && windowEl.scrollLeft >= maxScroll() - 1) windowEl.scrollTo({left:0, behavior:reduced.matches?'instant':'smooth'});
+    if (!reviewPaused && windowEl.scrollLeft >= maxScroll() - 1) windowEl.scrollLeft = 0;
   });
   function moveReview(direction) {
     if (!cards.length) return;
