@@ -447,23 +447,31 @@ export function mount(C) {
      Display and slip eligibility only: the logged grade and the projection are unchanged (the server's slip pool and Auto-build already
      take offered sides only, slip_quality.py). */
   const NOT_OFFERED_SPORTS=['nba','nfl','cs2','lol','soccer','tennis'];
-  const notOffered=r=>!!r&&NOT_OFFERED_SPORTS.includes(r.sport)&&!r.extra&&!C.oneSided(r)&&(r.scout.side==='over'||r.scout.side==='under')&&!r.offer[r.scout.side]?.offered;
+  /* os-3 (owner 2026-12-01 item 4): the server's own fact (scout.offer_fact, offer_sides.py) marks a row with no pick members can take:
+     Grader's side not offered, or a one-sided line whose graded side is the offered one while the model favours the side the app
+     leaves out (soccer / tennis: "Only Over offered", Model: Under 88.2%). Such a row reads like "Not offered": the model's own
+     side and chance, a definite fact, no stake, no add, never "Lean Over" at 11.8%. nfSide = the side that fact is about. */
+  const offFact=r=>r&&r.scout&&r.scout.offer_fact&&r.scout.offer_fact.actionable===false?r.scout.offer_fact:null;
+  const nfSide=r=>offFact(r)?.model_side||r.scout.side;
+  const nfP=r=>{const f=offFact(r);return f&&num(f.model_p)?f.model_p:r.scout.p_side;};
+  const notOffered=r=>!!r&&NOT_OFFERED_SPORTS.includes(r.sport)&&!r.extra&&!C.oneSided(r)&&(r.scout.side==='over'||r.scout.side==='under')&&(!r.offer[r.scout.side]?.offered||!!offFact(r));
   const PICKEM=['prizepicks','underdog'];
   function offeredAlt(r) {
     if(!notOffered(r))return null;
-    const sd=r.scout.side;
+    const sd=nfSide(r);
     return H.records.find(x=>x!==r&&!x.extra&&PICKEM.includes(x.offer.platform)&&x.offer.platform!==r.offer.platform&&x.sport===r.sport&&x.player.key===r.player.key
       &&x.event.id===r.event.id&&x.market.stat===r.market.stat&&x.market.period===r.market.period&&Number(x.offer.line)===Number(r.offer.line)
       &&x.offer[sd]?.offered&&!C.started(x)&&!unavailableReason(x)&&!C.oneSided(x))||null;
   }
-  const notOfferedWhy=r=>`${sideWord(r.scout.side)} not offered on ${r.offer.platform_label}`;
+  const notOfferedWhy=r=>`${sideWord(nfSide(r))} not offered on ${r.offer.platform_label}`;
+  const nfText=r=>offFact(r)?.text||`${sideWord(r.scout.side)} not offered`;     /* the row's definite fact: "Under not offered" / "Only Over offered" */
   const altText=a=>`${sideWord(a.side)} ${a.r.offer.line} on ${a.r.offer.platform_label}`;
-  const altBtn=(r,cls='h-alt-add',short=false)=>{const a=offeredAlt(r);if(!a)return '';const t=altText({side:r.scout.side,r:a}),on=C.onSlip(a);
-    return `<button class="${cls}${on?' is-on':''}" data-hub="add-alt" data-id="${esc(key(r))}" aria-label="${esc((on?'On slip: ':'Add ')+t)}" title="${esc(`Same player, stat, period and line on ${a.offer.platform_label}, where ${sideWord(r.scout.side)} is offered`)}">${on?(short?'On slip':'On slip ✓'):'+ '+esc(short?(BOOK_SHORT[a.offer.platform]||a.offer.platform_label):'Add '+t)}</button>`;};
+  const altBtn=(r,cls='h-alt-add',short=false)=>{const a=offeredAlt(r);if(!a)return '';const t=altText({side:nfSide(r),r:a}),on=C.onSlip(a);
+    return `<button class="${cls}${on?' is-on':''}" data-hub="add-alt" data-id="${esc(key(r))}" aria-label="${esc((on?'On slip: ':'Add ')+t)}" title="${esc(`Same player, stat, period and line on ${a.offer.platform_label}, where ${sideWord(nfSide(r))} is offered`)}">${on?(short?'On slip':'On slip ✓'):'+ '+esc(short?(BOOK_SHORT[a.offer.platform]||a.offer.platform_label):'Add '+t)}</button>`;};
   function gradeChip(r) {
     const s=r.scout;
     if(C.oneSided(r)) return `<span class="h-grade-text h-one-sided">${esc(C.oneSided(r))}</span>`;
-    if(notOffered(r)) return `<span class="h-grade-text h-not-offered" title="${esc(notOfferedWhy(r))}">Not offered</span>`;
+    if(notOffered(r)) return `<span class="h-grade-text h-not-offered" title="${esc(notOfferedWhy(r))}">${esc(nfText(r))}</span>`;
     if(s.hold) return holdChip(s);
     if(s.letter_held&&s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span><small class="h-grade-tag">${esc(num(s.units)?s.units:0)}U</small>`;   /* lc-1: held letter (ua-1: its Lean stake) */
     if(s.line_chance&&s.side) return '<span class="h-grade-text h-line-chance" title="Grader\u2019s chance at this line">Chance at this line</span>';   /* short on the row (follow-up 2026-11-06: was cut off); the card keeps the full sentence */   /* audit 2026-11-05: another book's line, same saved distribution */
@@ -590,7 +598,7 @@ export function mount(C) {
     if(r.extra?.reference_only&&!s.side&&!(num(s.p_over)&&num(s.p_under)))return `<div class="h-scout"><div class="h-direction-options" aria-label="Reported odds"><span>Odds <b>${esc(reportedOdds(r)||'not supplied')}</b></span></div><div class="h-scout-grade"><span class="h-grade-text h-reported">Reported odds · side not supplied</span></div></div>`;
     if(r.extra&&!s.side&&!(num(s.p_over)&&num(s.p_under)))return '';
     if(C.oneSided(r)) return `<div class="h-scout"><div class="h-direction-options" title="${esc(C.oneSidedNote(r))}"><span class="h-one-sided">${esc(C.oneSided(r))}</span></div></div>`;
-    if(s.side&&notOffered(r)){const a=offeredAlt(r);return `<div class="h-scout h-scout-nf"><div class="h-direction ${s.side}"><b>${s.side==='over'?'↗ Over':'↘ Under'}</b><span>${pct(s.p_side)}</span></div><div class="h-scout-grade">${gradeChip(r)}</div>${a?`<small class="h-alt-note">${esc(altText({side:s.side,r:a}))}</small>`:''}</div>`;}
+    if(s.side&&notOffered(r)){const a=offeredAlt(r),ms=nfSide(r),mdl=offFact(r)?.kind==='model_side_not_offered';return `<div class="h-scout h-scout-nf"${mdl?` aria-label="${esc(offFact(r).label||'')}"`:''}><div class="h-direction ${ms}"><b>${mdl?'Model: ':''}${ms==='over'?'↗ Over':'↘ Under'}</b><span>${pct(nfP(r))}</span></div><div class="h-scout-grade">${gradeChip(r)}</div>${a?`<small class="h-alt-note">${esc(altText({side:ms,r:a}))}</small>`:''}</div>`;}
     if(s.side) return `<div class="h-scout"><div class="h-direction ${s.side}"><b>${s.side==='over'?'↗ Over':'↘ Under'}</b><span>${pct(s.p_side)}</span></div><div class="h-scout-grade">${gradeChip(r)}${P('ev_band')&&!(P('edge')&&H.showEdge)?bandChip(r):''}</div>${H.showEdge?(NEXT?belowChip(r).replace('class="h-below"','class="h-below h-below-alt"'):''):belowChip(r)}</div>`;   /* UI_NEXT: where the redesign hides the Edge column (phone, card open, narrow desktop) the Grader cell carries the same chip; CSS shows one of the two */
     const both=num(s.p_over)&&num(s.p_under);
     /* H16: a line its app offers on one side only shows that side's chance, as the card does ("Over only") */
@@ -717,6 +725,7 @@ export function mount(C) {
   function ladderScout(q) {
     const s=q.scout;
     if(C.oneSided(q))return `<span class="h-ld-none">${esc(C.oneSided(q))}</span>`;
+    if(s.side&&offFact(q))return `<span class="h-ld-side ${nfSide(q)}">Model ${nfSide(q)==='over'?'▲':'▼'} ${sideWord(nfSide(q))}</span><b class="h-ld-p">${pct(nfP(q))}</b>`;   /* os-3 */
     if(s.side)return `<span class="h-ld-side ${s.side}">${s.side==='over'?'▲':'▼'} ${sideWord(s.side)}</span><b class="h-ld-p">${pct(s.p_side)}</b>`;
     if(num(s.p_over)&&num(s.p_under)){const oo=q.offer.over?.offered!==false,uo=q.offer.under?.offered!==false;   /* H16: one offered side, one chance */
       return oo!==uo?`<span class="h-ld-both">${oo?'O':'U'} ${pct(oo?s.p_over:s.p_under)} · ${oo?'Over':'Under'} only</span>`:`<span class="h-ld-both">O ${pct(s.p_over)} · U ${pct(s.p_under)}</span>`;}
@@ -1176,7 +1185,7 @@ export function mount(C) {
       if(!DESKTOP.matches&&!history.state?.hubCard){try{history.pushState({hubCard:1},'',location.href);H.cardPushed=true;}catch(e){}}
     }
     H.lastCard=id;
-    const sd=r.scout.side;
+    const sd=offFact(r)?.model_side||r.scout.side;      /* os-3: a row with no pick opens on the model's own side and chance */
     /* #24: the card opens on Grader's side even when the app offers only the other one (it opened on the offered side: "Add Over 2.5"
        under a 28.7% chance while the board said Lean Under); decisionHtml then says that side is not offered here */
     H.expanded=id;H.histN=10;H.histSide=sd==='over'||sd==='under'?sd:r.offer.over.offered?'over':r.offer.under.offered?'under':'over';
@@ -1332,13 +1341,13 @@ export function mount(C) {
     const side=H.histSide, line=r.offer.line, s=r.scout, quotes=C.siblings(r), on=C.onSlip(r);
     const eligible=!r.extra&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&r.offer[side].offered;
     const chance=C.chanceOf(r,side);
-    const pick=C.oneSided(r)?gradeChip(r):s.side&&side===s.side?gradeChip(r):s.side?`<span class="h-grade-text">Grader side is ${sideWord(s.side)}</span>`:s.hold?holdChip(s):'';
+    const pick=C.oneSided(r)||offFact(r)?gradeChip(r):s.side&&side===s.side?gradeChip(r):s.side?`<span class="h-grade-text">Grader side is ${sideWord(s.side)}</span>`:s.hold?holdChip(s):'';
     /* #24: Grader's side is not offered on this app (Over-only demon, PrizePicks one-way lines): no main Add button. The board row
        says "Side" there; the card says plainly which side the app offers, and adding that side is a secondary, labelled action. */
-    const other=s.side==='over'?'under':'over', against=!!s.side&&!C.oneSided(r)&&!r.extra&&!r.offer[s.side]?.offered&&!!r.offer[other]?.offered;
+    const other=s.side==='over'?'under':'over', against=!!s.side&&!C.oneSided(r)&&!r.extra&&(!r.offer[s.side]?.offered&&!!r.offer[other]?.offered||!!offFact(r));
     const otherOk=against&&!on&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r);
     const againstHtml=()=>notOffered(r)
-      ?`<div class="h-dec-act h-dec-unoffered"><small class="h-dec-note">Not offered: ${esc(r.offer.platform_label)} does not offer ${sideWord(s.side)} ${esc(line)}, Grader's side.${offeredAlt(r)?` ${esc(altText({side:s.side,r:offeredAlt(r)}))} is the same line with ${sideWord(s.side)} offered.`:''}</small>${altBtn(r,'h-dec-add h-dec-alt-add')}</div>`
+      ?`<div class="h-dec-act h-dec-unoffered"><small class="h-dec-note">${offFact(r)?.kind==='model_side_not_offered'?`${esc(offFact(r).label)}. ${esc(r.offer.platform_label)} does not offer ${sideWord(nfSide(r))} ${esc(line)}, the side Grader's model favours: no pick on this line.`:`Not offered: ${esc(r.offer.platform_label)} does not offer ${sideWord(s.side)} ${esc(line)}, Grader's side.`}${offeredAlt(r)?` ${esc(altText({side:nfSide(r),r:offeredAlt(r)}))} is the same line with ${sideWord(nfSide(r))} offered.`:''}</small>${altBtn(r,'h-dec-add h-dec-alt-add')}</div>`
       :`<div class="h-dec-act h-dec-unoffered"><small class="h-dec-note">${esc(r.offer.platform_label)} offers only ${sideWord(other)} ${esc(line)} on this line. Grader's side, ${sideWord(s.side)}, is not offered here.</small>${on?`<button class="h-dec-add is-on" data-hub="detail-add">On slip ✓</button>`:`<button class="h-dec-alt" data-hub="detail-add-other" ${otherOk?'':'disabled'}>Add ${sideWord(other)} ${esc(line)} (against Grader's side)</button>`}</div>`;
     const opt=q=>`<option value="${esc(key(q))}"${key(q)===key(r)?' selected':''}>${esc(q.offer.platform_label)} ${esc(q.offer.line)}${kindOf(q)?' · '+esc(kindOf(q)):q.market.line_type!=='standard'?' · '+esc(C.lineLabel(q)):''}</option>`;
     return `<label class="h-dec-line"><span>Line</span><select id="hub-card-line" aria-label="Line and book">${quotes.map(opt).join('')}</select></label>
@@ -1393,8 +1402,9 @@ export function mount(C) {
     return null;
   }
   function whyFacts(r) {
-    const doc=H.detailDoc, s=r.scout, line=Number(r.offer.line), lean=s.side||null, side=lean||H.histSide, Side=sideWord(side);
-    const graded=!!s.grade&&!s.hold;     /* a grade exists: only then does a fact say whether it is used in it */
+    /* os-3: a line with no pick (offer_fact not actionable) has no lean: its numbers are told for the model's own side */
+    const nf=offFact(r), doc=H.detailDoc, s=r.scout, line=Number(r.offer.line), lean=nf?null:s.side||null, side=lean||nf?.model_side||H.histSide, Side=sideWord(side);
+    const graded=!!s.grade&&!s.hold&&!nf;     /* a grade exists: only then does a fact say whether it is used in it */
     const out={scout:[],for:[],risk:[],also:[],lvu:[]};
     const fact=(html,used,dir)=>({html,used:!!used&&graded,dir});
     const add=(html,dir=0,first=false)=>{const l=dir>0?out.for:dir<0?out.risk:out.also;l[first?'unshift':'push'](fact(html,false,dir));};
@@ -1610,7 +1620,7 @@ export function mount(C) {
     const more=MX?(bestOf(r)?.bk||[]).filter(([,,bk])=>!have.has(base(bk))):[];
     const side=v=>v==null?'Not offered':v||'Listed';
     const moreRows=more.map(([label,line,,o,u])=>`<tr><td><span>${esc(label)}</span> <b>${esc(line)}</b></td><td>${esc(side(o))}</td><td>${esc(side(u))}</td><td>—</td><td>—</td></tr>`).join('');
-    return `${PX().odds(r,doc,pxCtx(r))}${MX?bestLinesHtml(r):''}<section class="h-line-shop"><div class="h-sec-head"><h4>Books and lines</h4><small>Same event · stat · period</small></div><div class="h-scroll-x"><table><thead><tr><th>Book / line</th><th>Over</th><th>Under</th><th>Grader</th><th>Seen</th></tr></thead><tbody>${quotes.map(q=>`<tr class="${key(q)===H.detail?'is-selected':''}"><td><button data-hub="detail-line" data-id="${esc(key(q))}" aria-pressed="${key(q)===H.detail}"><span>${esc(q.offer.platform_label)}${kindOf(q)?` <small>${esc(kindOf(q))}</small>`:q.market.line_type!=='standard'?` <small>${esc(C.lineLabel(q))}</small>`:''}</span><b>${esc(q.offer.line)}</b></button></td><td>${esc(quoteText(q,'over'))}</td><td>${esc(quoteText(q,'under'))}</td><td>${C.oneSided(q)?esc(C.oneSided(q)):notOffered(q)?`${sideWord(q.scout.side)} · Not offered`:q.scout.hold?esc(holdText(q.scout)):esc(C.verdictText(q))}${num(q.scout.p_side)?` <b>${pct(q.scout.p_side)}</b>`:''}</td><td title="${esc(q.offer.seen_at||'')}">${q.offer.seen_at?esc(age(q.offer.seen_at)):'—'}</td></tr>`).join('')}${moreRows}</tbody></table></div>
+    return `${PX().odds(r,doc,pxCtx(r))}${MX?bestLinesHtml(r):''}<section class="h-line-shop"><div class="h-sec-head"><h4>Books and lines</h4><small>Same event · stat · period</small></div><div class="h-scroll-x"><table><thead><tr><th>Book / line</th><th>Over</th><th>Under</th><th>Grader</th><th>Seen</th></tr></thead><tbody>${quotes.map(q=>`<tr class="${key(q)===H.detail?'is-selected':''}"><td><button data-hub="detail-line" data-id="${esc(key(q))}" aria-pressed="${key(q)===H.detail}"><span>${esc(q.offer.platform_label)}${kindOf(q)?` <small>${esc(kindOf(q))}</small>`:q.market.line_type!=='standard'?` <small>${esc(C.lineLabel(q))}</small>`:''}</span><b>${esc(q.offer.line)}</b></button></td><td>${esc(quoteText(q,'over'))}</td><td>${esc(quoteText(q,'under'))}</td><td>${C.oneSided(q)?esc(C.oneSided(q)):notOffered(q)?`${offFact(q)?.kind==='model_side_not_offered'?'Model '+sideWord(nfSide(q))+' · ':''}${esc(nfText(q))}`:q.scout.hold?esc(holdText(q.scout)):esc(C.verdictText(q))}${num(nfP(q))?` <b>${pct(nfP(q))}</b>`:''}</td><td title="${esc(q.offer.seen_at||'')}">${q.offer.seen_at?esc(age(q.offer.seen_at)):'—'}</td></tr>`).join('')}${moreRows}</tbody></table></div>
       <p class="h-history-note">Choose a line to recount its past results. Each line is its own pick with its own forecast; payouts and availability differ.</p>
       ${extra.length||other.length?`<div class="h-sec-head"><h4>Market books</h4></div><div class="h-scroll-x"><table><thead><tr><th>Book</th><th>Over</th><th>Under</th><th>Its chance</th></tr></thead><tbody>${extra.map(b=>mrow(b,false)).join('')}${other.map(b=>mrow(b,true)).join('')}</tbody></table></div>`:''}${market}</section>`;
   }
@@ -2751,7 +2761,7 @@ export function mount(C) {
     'detail-add-other'(){const r=rec(H.detail);if(!r||r.extra||C.oneSided(r)||!r.scout.side||notOffered(r))return;const o=r.scout.side==='over'?'under':'over';
       if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[o]?.offered||r.offer[r.scout.side]?.offered)return;C.addLeg(r,o);refreshSlip();},
     'add-alt'(id){const r=rec(id),a=offeredAlt(r);if(!a)return;if(C.onSlip(a))return revealSlip(a);C.addLeg(a,r.scout.side);refreshSlip();paintBoard();if(cardOpen())paintDetail();},
-    'detail-add'(){const r=rec(H.detail);if(!r||r.extra)return;if(C.oneSided(r))return;if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[H.histSide].offered)return;C.addLeg(r,H.histSide);refreshSlip();},
+    'detail-add'(){const r=rec(H.detail);if(!r||r.extra)return;if(C.oneSided(r)||offFact(r))return;if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[H.histSide].offered)return;C.addLeg(r,H.histSide);refreshSlip();},
     // alert notices open the same card as the board
     research(id){const r=rec(id);if(!r)return C.say('This offer is no longer on the board. Refresh to see current lines.');if(H.section!=='board')section('board');openCard(id);},
     books(id){if(rec(id))openCard(id,'lines');},

@@ -1,5 +1,33 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## os-3 — unavailable sides and one-sided offers (owner 2026-12-01 item 4; branch claude/sides-1201; display / serving layer, NO model tag change)
+
+- **Why:** live 93950673 showed a PrizePicks Over-only tennis line as "Lean Over" at 11.8% with an Add button (sports/
+  expansion_forecasts grades the best OFFERED side, so scout.side was the side the model expects to lose; the model's own Under
+  88.2% is not offered), and CS2 rows whose Grader side is not offered carried `units: 0.0`. Owner: an unavailable side is never
+  actionable, no invented units, no arbitrary 50% threshold.
+- **Layer** (offer_sides.py, applied inside every cached board build: workspace_api / workspace_sports / workspace_expansion /
+  workspace_lol record builders): adds `scout.offer_fact` and withdraws a stake that has no pick behind it. The grader's side,
+  chances, letter, read_rev and the offer revision are never changed (pick log, saved slips, receipts and audits key on them).
+  - `side_not_offered`: Grader's side not offered -> not actionable, `units: None`, fact "Under not offered".
+  - `model_side_not_offered`: a one-sided line whose graded side is offered while the model's own chances favour the missing
+    side (p_under > p_over on an Over-only line; a comparison of the model's two chances, not a cut) -> not actionable, no
+    units, members read "Model: Under 88.2% · only Over offered" (never "Lean Over"), no Add, card opens on the model's side.
+  - `one_sided`: a one-sided line on the model's own side -> actionable as before; ua-1 stakes unchanged while
+    `SCOUT_ONESIDED_STAKE_RULE` is unset.
+- **workspace_expansion._ua_pick:** the `p_side >= 0.5` cut is replaced by the model's own two chances (same rows today).
+- **Slips:** slip_quality.exclusion also refuses a non-actionable `offer_fact` (belt and braces: the existing side / one-sided
+  rules already exclude every such row; live snapshot 2026-12-01: 0 of 104 would have entered a pool).
+- **Owner decision, flag OFF:** `SCOUT_ONESIDED_STAKE_RULE=1` stakes a one-sided line only when its ACTUAL payout is one the
+  staking policy prices (gradecore.policy: a letter / stake only when the chance beats the payout's break-even): Underdog at a
+  1.0x pick payout (verified table, 2-pick 53.45%), a sportsbook price (1/price), an exchange ask; the line settles the way Grader
+  reviews it (slip_ok); and the chance beats that break-even. Not covered: PrizePicks one-direction standard lines (the
+  help-center table does not state their payout), goblin / demon, Underdog picks at a modified payout (the modifier rule is an
+  assumption, payouts.MODIFIER_RULE). Live snapshot 2026-12-01: 55 staked rows would lose their stake (CS2 11, NFL 10, soccer 27,
+  tennis 7).
+- **Rollback:** `SCOUT_SIDE_FACTS=0` (read per build, joins units_all.key()). The full pre-ua-1 output needs both
+  `SCOUT_UNITS_ALL=0` and `SCOUT_SIDE_FACTS=0` (tests/test_units_all_1130.py golden).
+
 ## ua-1 — a stake on every prop with a Grader side (owner 2026-11-30 "Just add units to all props" / "Every prop, Leans 0.5U"; branch claude/units-all-1130; display / stake layer, NO model tag change)
 
 - **Layer, not a model change** (units_all.py, outside every frozen file): the grader, pick_verdict, the pick log, learning,
@@ -16,7 +44,8 @@
 - **No stake** where there is no Grader side: side not offered, one-sided lines, extra-book copies, holds, BO3.gg shadow,
   benched, outage with no saved grade, research-only rows. Review fixes (Nov 30): also no stake on a Grader side the platform
   does not offer (NBA / NFL / soccer / tennis, as CS2 and LoL), nor on a one-sided soccer / tennis line whose offered side the
-  model puts under 50% (its side is the one not offered; saved live read: 56 of 75 soccer, 5 tennis rows). Staking those Leans
+  model puts under 50% (its side is the one not offered; saved live read: 56 of 75 soccer, 5 tennis rows). [os-3, 2026-12-01: the
+  owner rejected the 50% cut; the rule is now the model's own two chances, see os-3 above.] Staking those Leans
   instead is an owner call (workspace_expansion._ua_pick). A CS2 board row saved before ua-1 (no ua_cap) shows 0.5U until its
   regrade (within BOARD_EVERY), never more than its card.
 - **Rollback:** `SCOUT_UNITS_ALL=0` (read per call, joins every cache key it changes): the exact pre-ua-1 output

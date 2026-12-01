@@ -261,6 +261,7 @@
   function verdictText(rec, side) {
     const s = rec.scout, sd = side || s.side;
     if (oneSided(rec)) return oneSided(rec);
+    if (s.offer_fact && s.offer_fact.actionable === false) return s.offer_fact.label || s.offer_fact.text;     /* os-3: no pick on this line */
     if (!sd) return "No lean";
     if (s.side && sd !== s.side) return `Grader side is ${cap(s.side)}`;
     if (s.hold) return s.hold.short ? `No grade: ${s.hold.short}` : `Research estimate ${cap(sd)}`;     /* sports rows name why (owner 2026-11-12) */

@@ -224,7 +224,7 @@ def test_unoffered_model_direction_is_clear_without_reversing_the_pick(ctx,env,e
     doc['forecasts']={forecast_key(offer):f}
     assert adapter._forecast(offer,facts,doc['forecasts'])==f
     p=open_page(ctx,env,'/#scout/board?sport='+sport,size)
-    expect(p.locator('#hub-rows')).to_contain_text('Not offered',timeout=30000)
+    expect(p.locator('#hub-rows')).to_contain_text('Under not offered',timeout=30000)     # os-3: the definite fact names the side
     p.locator('#hub-rows .h-player').first.click()
     expect(p.locator('#hub-detail')).to_contain_text('1.3',timeout=20000)
     no_h_scroll(p)

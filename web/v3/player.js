@@ -1046,12 +1046,15 @@
     }
     var tg = dec.querySelector(':scope > .h-side-toggle');
     if (tg) tg.querySelectorAll('button[data-id]').forEach(function (bt) {
-      var sd = bt.getAttribute('data-id'), want = (r.offer.line != null ? ' ' + r.offer.line : '') + '|' + (r.scout && r.scout.side === sd ? '1' : '');
+      /* os-3: a line with no pick (scout.offer_fact not actionable) tags the model's own side "Model", never "Grader" on the side the app offers */
+      var nf = r.scout && r.scout.offer_fact && r.scout.offer_fact.actionable === false ? r.scout.offer_fact : null;
+      var gs = nf ? nf.model_side : r.scout && r.scout.side, gw = nf ? 'Model' : 'Grader';
+      var sd = bt.getAttribute('data-id'), want = (r.offer.line != null ? ' ' + r.offer.line : '') + '|' + (gs === sd ? gw : '');
       if (bt.__v3p === want) return;
       bt.__v3p = want;
       bt.querySelectorAll('[data-v3p-block]').forEach(function (x) { x.remove(); });
       if (r.offer.line != null) { var ln = document.createElement('span'); ln.setAttribute('data-v3p-block', ''); ln.setAttribute('aria-hidden', 'true'); ln.className = 'v3p-sl'; ln.textContent = ' ' + r.offer.line; bt.appendChild(ln); }
-      if (r.scout && r.scout.side === sd) { var sc = document.createElement('span'); sc.setAttribute('data-v3p-block', ''); sc.className = 'v3p-scoutdot'; sc.setAttribute('aria-hidden', 'true'); sc.textContent = 'Grader'; bt.appendChild(sc); }
+      if (gs === sd) { var sc = document.createElement('span'); sc.setAttribute('data-v3p-block', ''); sc.className = 'v3p-scoutdot'; sc.setAttribute('aria-hidden', 'true'); sc.textContent = gw; bt.appendChild(sc); }
     });
   }
 

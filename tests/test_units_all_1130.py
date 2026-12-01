@@ -86,7 +86,7 @@ def test_form_fight_card_note_drops_no_units_when_the_pick_is_staked(monkeypatch
     t = server._public_flag(f)
     assert t == "FORM FIGHT - his recent record at this line disagrees" and "units" not in t
     assert t.startswith(server._WARN_START)                       # still a member warning (has_warning / flagged)
-    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0"); monkeypatch.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     assert server._public_flag(f) == "FORM FIGHT - his recent record at this line disagrees - no units"
 
 
@@ -108,7 +108,7 @@ def _board(site, on):
     if on:
         site.delenv("SCOUT_UNITS_ALL", raising=False)
     else:
-        site.setenv("SCOUT_UNITS_ALL", "0")
+        site.setenv("SCOUT_UNITS_ALL", "0"); site.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     F.board_case(site.setattr)
     return {r["id"]: r for r in server.board_payload("underdog")["rows"]}
 
@@ -140,7 +140,7 @@ def test_cs2_board_flag_on_every_sided_row_has_a_stake(site):
 
 
 def test_cs2_flag_off_is_the_base_commits_output(site):
-    site.setenv("SCOUT_UNITS_ALL", "0")
+    site.setenv("SCOUT_UNITS_ALL", "0"); site.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     F.board_case(site.setattr)
     gold = json.loads(GOLDEN.read_text(encoding="utf-8"))
     assert _norm(F.board_doc()) == _norm(gold["cs2_board"])
@@ -199,7 +199,7 @@ def test_lc1_held_letter_reads_lean_with_the_lean_stake(ua_on):
     for gone in ({"unavailable": "The feed no longer offers the Over"}, {"side_unavailable": True}, {"available": False}):
         held = letter_containment._cs2_lean(dict({"side": "More", "model_grade": "B", "units": 0.0, "p": 0.6}, **gone))
         assert held["units"] == 0.0 and "units_model" not in held, gone
-    ua_on.setenv("SCOUT_UNITS_ALL", "0")
+    ua_on.setenv("SCOUT_UNITS_ALL", "0"); ua_on.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     held = letter_containment._cs2_lean({"side": "More", "grade": "B+", "model_grade": "B+", "units": 1.0, "p": 0.64})
     assert held["units"] == 0.0 and "units_model" not in held
 
@@ -219,7 +219,7 @@ def test_cs2_card_lean_and_gated_letter(card, site):
     v = hget("/api/grade?player=s0und&line=35.5&prop=kills&maps=12&book=underdog").body()["verdict"]
     assert (v["model_grade"], v["units"], v["units_model"], v["stake_reason"]) == ("A", 1.5, 0.0, "only 3 recent Maps 1-2")
     assert "0 units" not in v["reason"] and logged[-1]["units"] == 0.0
-    site.setenv("SCOUT_UNITS_ALL", "0")                                               # the flag joins the card's cache key
+    site.setenv("SCOUT_UNITS_ALL", "0"); site.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output                                               # the flag joins the card's cache key
     v = hget("/api/grade?player=s0und&line=35.5&prop=kills&maps=12&book=underdog").body()["verdict"]
     assert v["units"] == 0.0 and "units_model" not in v and "0 units: only 3 recent Maps 1-2" in v["reason"]
 
@@ -249,7 +249,7 @@ def test_board_and_card_agree_on_a_gated_letter(site):
 
 # ------------------------------------------------------------------------------------------------------------- LoL / NBA / NFL
 def test_flag_off_workspace_records_are_the_base_commits(env, monkeypatch):
-    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0"); monkeypatch.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     gold = json.loads(GOLDEN.read_text(encoding="utf-8"))
     for sp in ("nba", "nfl", "lol"):
         st, doc = get(env, f"board?sport={sp}")
@@ -350,7 +350,7 @@ def test_nba_nfl_lettered_side_not_offered_has_no_stake(ua_on):
     assert r["offer"]["over"]["offered"] is False and s["side"] == "over" and s["grade"] == "B"
     assert s["units"] is None and "units_model" not in s and s["stake_reason"] is None
     assert "Stakes remain 0" not in json.dumps(s) and "0U" not in json.dumps(s)
-    ua_on.setenv("SCOUT_UNITS_ALL", "0")
+    ua_on.setenv("SCOUT_UNITS_ALL", "0"); ua_on.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     s = _nba_reed(over=0)["scout"]
     assert (s["units"], s["stake_reason"]) == (0, "Stakes remain 0.")              # rollback: today's exact output
 
@@ -376,7 +376,7 @@ def test_extra_book_copies_carry_no_stake_words_and_the_flag_joins_their_key(ua_
             keys.append(k)
             return 200, b"{}"
     workspace_books.board(Srv(), "nba", "fanduel")
-    ua_on.setenv("SCOUT_UNITS_ALL", "0")
+    ua_on.setenv("SCOUT_UNITS_ALL", "0"); ua_on.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     workspace_books.board(Srv(), "nba", "fanduel")
     assert keys[0] != keys[1] and units_all.key() in keys[1]
 
@@ -411,7 +411,7 @@ def test_soccer_tennis_letters_carry_their_stake(ua_on):
     s = _exp(None, units=None)["scout"]
     assert s["units"] is None and "units_model" not in s            # no letter: no stake
     gold = json.loads(GOLDEN.read_text(encoding="utf-8"))["expansion"]
-    ua_on.setenv("SCOUT_UNITS_ALL", "0")
+    ua_on.setenv("SCOUT_UNITS_ALL", "0"); ua_on.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     assert _norm([_exp(g, **e) for g, e in (("Lean", {"thin_model": {"version": "thin-1"}, "units": 0.0}), ("A", {"units": None}),
                                              ("B+", {"component_model": "x", "units": 0.0}), (None, {"units": None}))]) == _norm(gold[:4])
 
@@ -425,7 +425,7 @@ def test_one_sided_expansion_line_the_model_expects_to_lose_has_no_stake(ua_on):
         assert s["units"] is None and "units_model" not in s and s["stake_reason"] is None, grade
         assert s["grade"] == grade and s["side"] == "over"         # the grade and side are untouched
     assert _exp("Lean", units=None)["offer"]["under"]["offered"] is False
-    ua_on.setenv("SCOUT_UNITS_ALL", "0")
+    ua_on.setenv("SCOUT_UNITS_ALL", "0"); ua_on.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     s = _exp("Lean", units=None)["scout"]
     assert s["units"] == 0.0 and s["stake_reason"] == "Stake 0U · new model"      # rollback: today's exact output
 
@@ -441,7 +441,7 @@ def test_expansion_receipt_keeps_the_stake_shown(ua_on):
     x = {"rec": rec}
     p = wx.payload(x, {"side": "over"}, {})
     assert (p["units"], p["units_model"], p["forecast_units"]) == (2.0, 0.0, 0)
-    ua_on.setenv("SCOUT_UNITS_ALL", "0")
+    ua_on.setenv("SCOUT_UNITS_ALL", "0"); ua_on.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     p = wx.payload({"rec": _exp("A", units=None)}, {"side": "over"}, {})
     assert p["units"] == 0 and "units_model" not in p and p["projection"] == 1.2
 
@@ -545,7 +545,7 @@ def test_mark_html_is_memoised_and_off_returns_the_page_itself(monkeypatch):
     a, b = units_all.mark_html(page), units_all.mark_html(page)
     assert a is b and a.startswith(b'<!doctype html>\n<html data-ua="1" lang="en">') and a.count(b"data-ua") == 1
     assert units_all.mark_html(b"{}") == b"{}" and units_all.mark_html("text") == "text"
-    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0"); monkeypatch.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     assert units_all.mark_html(page) is page
 
 

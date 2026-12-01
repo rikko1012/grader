@@ -272,6 +272,8 @@ def exclusion(rec, now, feeds=None, research_ok=False):
         return "started"
     if side not in ("over", "under") or not (offer.get(side) or {}).get("offered"):
         return "side"
+    if (sc.get("offer_fact") or {}).get("actionable") is False:
+        return "side"                               # os-3 (owner 2026-12-01): the model's own side is the one the app leaves out
     if sport in EXPANSION_SPORTS and not ((offer.get("over") or {}).get("offered") and (offer.get("under") or {}).get("offered")):
         return "side"                               # owner 2026-11-06: a one-sided line is never on a slip
     if sport in EXPANSION_SPORTS and not rec.get("slip_ok"):
