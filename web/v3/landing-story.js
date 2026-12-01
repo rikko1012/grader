@@ -349,7 +349,7 @@
 
   if (!$('#feature-panel')) { reduced.addEventListener('change',()=>{if(reduced.matches){reviewPaused=true;reviewState();}}); return; }
   const features = [
-    {label:'PLAYER RESEARCH', title:'The story behind the stat.', description:'A recent hit rate is only the start. Open the player’s results, role, matchup and model estimate together—at the exact stat and period you’re researching.', image:'actual-history.jpg', alt:'Actual Vexite research screen showing Over 14.5, a 16.8 projection and last ten results.', steps:[
+    {label:'PLAYER RESEARCH', title:'L5, L10 and L20 at this exact line.', description:'The last 10 is only the start. Open his results, role, matchup and the model estimate together, at the exact stat and period you are playing.', image:'actual-history.jpg', alt:'Actual Vexite research screen showing Over 14.5, a 16.8 projection and last ten results.', steps:[
       {name:'Recent results',detail:'Compare the last 5, 10 and 20 results against this line. Pushes stay separate, and each window shows its sample size.',box:[50.3,42,46.5,10]},
       {name:'History in context',detail:'Explore the recent results behind the average. Vexite went Over 14.5 in 5 of 10 saved games. This demo shows aggregate counts, not an ordered game log.',box:[50.3,55,46.5,34]},
       {name:'The model’s view',detail:'Put the history beside the projection, side and letter. Grader’s 16.8 projection is a different measure from the player’s recent hit rate.',box:[2,28,46.5,29]}

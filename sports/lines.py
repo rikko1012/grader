@@ -68,7 +68,8 @@ def pp_parse(body, lg):
                     "start": utc_iso(a.get("start_time") or game.get("start_time")), "market": mk, "stat": stat,
                     "line": float(a["line_score"]), "odds_type": a.get("odds_type") or "standard",
                     "sides": {"over": {"offered": True, "multiplier": None},
-                              "under": {"offered": wager in (None, "under_or_over"), "multiplier": None}},
+                              "under": {"offered": (a.get("odds_type") or "standard") == "standard"     # owner 2026-12-01
+                                        or wager in (None, "under_or_over"), "multiplier": None}},
                     "updated_at": utc_iso(a.get("updated_at"))})
     return out
 

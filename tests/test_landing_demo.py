@@ -32,11 +32,14 @@ ROOT = landing_v3.ROOT
 # landing-features.js, v3/landing.html, landing-page.css/.js drop the free trial and show Weekly / Monthly / Yearly.
 # 2026-12-01 words-1201 (owner landing rule: no stake / units wording): landing-story.html (#f-board lead + noscript, Lean FAQ),
 # landing-features.js / .css (the board rows' and card's size cells removed, the card's first row two tiles).
+# 2026-12-01 picksfaq-1201 (owner: "Landing page says not a picks group but it is?"): landing-story.html (included list + FAQ q1),
+# v3/landing.html (FAQ q1) say membership includes 1Time's daily esports picks and community; landing-story.html/.js headlines
+# rewritten in bettor voice (owner: use PickFinder-style language, focused on our product).
 PINNED = {
-    "web/v3/landing-story.html": "4481938975a20138", "web/v3/landing-story.css": "43e9933eb88c331a",
-    "web/v3/landing-story.js": "d1ed5aa7d8a8c249", "web/v3/landing-hero.css": "7eca23e52fc0fc5b",
+    "web/v3/landing-story.html": "cf1620c4ae274693", "web/v3/landing-story.css": "43e9933eb88c331a",
+    "web/v3/landing-story.js": "07ae640d25228daf", "web/v3/landing-hero.css": "7eca23e52fc0fc5b",
     "web/v3/landing-hero.js": "0a5af0dc96e11888", "web/v3/landing-features.css": "2b89da07a8d4d7e9",
-    "web/v3/landing-features.js": "db64d649264cab0b", "web/v3/landing.html": "83de2c5d82d03dc4",
+    "web/v3/landing-features.js": "db64d649264cab0b", "web/v3/landing.html": "f956c05c5455aefd",
     "web/v3/landing-page.css": "19ce683559008abc", "web/v3/landing-page.js": "62f116f87fbd7bde",
     "web/v3/landing-fallback.json": "e0d34723c2a983e8", "web/landing.html": "54471edaaa9771e4",
 }

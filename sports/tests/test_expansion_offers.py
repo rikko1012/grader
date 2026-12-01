@@ -22,7 +22,7 @@ def pp():
 
 def test_real_side_and_unknown_price_preserved():
     row = offers.prizepicks(pp(), 'soccer', NOW)[0]
-    assert row['sides'] == {'over': {'multiplier':None}}
+    assert row['sides'] == {'over': {'multiplier':None}, 'under': {'multiplier':None}}   # standard line: both (owner 2026-12-01)
     assert row['forecast'] is None
     assert row['source_updated_at'] is None
     assert row['role'] == 'Forward'
