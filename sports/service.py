@@ -426,6 +426,14 @@ def alerts(o):
             out.append({"level": "warn", "code": "pp_soccer_tab_unmapped", "detail": lg})
         for lg in pps.get("renamed") or []:
             out.append({"level": "warn", "code": "pp_soccer_tab_renamed", "detail": lg})
+        # soccer-collapse-1201: the member lines of one source (or the whole PrizePicks soccer board) fell by half or more in one
+        # run within the last 15 min, with the quotes job's own cause class (rate_limited / read_failed / partial_response /
+        # not_reread / unmapped / state_lost / withdrawn / started)
+        for ev in ((pps.get("collapse") or {}).get("events") or [])[-10:]:
+            if not isinstance(ev, dict) or _age_s(ev.get("at")) is None or not 0 <= _age_s(ev.get("at")) <= 900:
+                continue
+            out.append({"level": "warn", "code": "pp_soccer_board_drop", "detail": {
+                k: ev.get(k) for k in ("at", "source", "name", "before", "after", "cause", "lost")}})
     if not o.get("token_configured"):
         out.append({"level": "page", "code": "token_secret_missing", "detail": "SPORTS_TOKEN_SECRET unset or short"})
     return out

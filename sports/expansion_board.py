@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import math
 import os
+import sys
 from pathlib import Path
 import sqlite3
 import tempfile
@@ -422,6 +423,7 @@ PP_URL = "https://partner-api.prizepicks.com/projections"
 PP_LEAGUES_URL = "https://partner-api.prizepicks.com/leagues"
 PP_STATE = "pp-soccer-state.json"      # per-league last good rows + the cached league list + AIMD level (worker-only)
 PP_STATUS = "pp-soccer-status.json"    # small per-league counts for admin ops (GET only)
+PP_WATCH = "pp-soccer-watch.json"      # soccer-collapse-1201: last run's member lines per source + drop events (worker-only)
 LEAGUES_TTL_S = 3600                   # /leagues at most hourly
 LEAGUES_MAX_AGE_S = 86400              # an older cached list is not trusted: every mapped tab is tried instead
 LEAGUES_REFRESH_MIN_S = 600            # an empty answer from a listed tab re-reads /leagues at most every 10 min; a
@@ -649,6 +651,125 @@ def pp_credit_carry_on():
     """boardfix-1130 credit carry (default on, and only with the keep-alive order): SCOUT_SOCCER_PP_CREDIT_CARRY=0 keeps the
     keep-alive order with the previous per-run credit cap (the fraction earned past one run's share is dropped)."""
     return pp_keepalive_on() and os.environ.get("SCOUT_SOCCER_PP_CREDIT_CARRY", "1") != "0"
+
+
+# soccer-collapse-1201 (owner 2026-12-01: "Investigate the soccer collapse from 78 lines to 1 ... Add appropriate detection and
+# recovery. Preserve historical data, but never keep withdrawn offers actionable simply to maintain counts"). 04:39Z the member
+# board held 97 current offers (EPL tab 77, tab 82 20); 04:50Z 20 (tab 82 only); 04:55Z 97 again. The EPL tab's read drew
+# soccer's own second 429 in 15 min at 04:42:49Z, the 600 s back-off (until 04:52:50Z) read tab 82 only, and the EPL rows passed
+# their own 300 s at ~04:43 - a rate limit, not withdrawals (the sports service did not restart; the esports deploy at
+# 04:36Z does not feed this board). Now:
+#   - every run compares each source's member (standard) lines on the board with the run before; a drop of COLLAPSE_DROP or
+#     more (from at least COLLAPSE_MIN lines) is logged with its cause class (collapse_cause) to stderr and to the ops status,
+#     with counters by class. Lines that left are classed one by one: started, withdrawn (a complete read this run came back
+#     without them - removed at once, as before), or not confirmed: rate_limited / read_failed / partial_response /
+#     not_reread / unmapped / state_lost (their source was not read back in time; they left by the 300 s rule, unchanged).
+#   - a tab answering with under PARTIAL_RATIO of what /leagues lists for it (at least PARTIAL_MIN_LISTED) is a failed read
+#     ("partial_tab"), like an empty listed tab: its last good rows keep their own observed_at (so they still leave at 300 s)
+#     and /leagues is re-read; the absent offers are never taken as withdrawn on a cut answer.
+#   - a kept league tab's one failed read that is not a rate limit is retried on the next run that has a request to spend
+#     (as tab 82 already was); never after a 429 / Retry-After, never more requests (the level's credit still pays).
+#   - the back-off's one request per REREAD_MIN_S goes to the kept source (tab 82 or a priority tab kicking off soon) whose last
+#     good read holds the most member lines - tab 82 on a tie, so the back-off is exactly as before when tab 82 holds as many.
+#     Same request count and pace; the cool-off branch is unchanged.
+# MAX_AGE (300 s) is never extended and no row is re-stamped. SCOUT_SOCCER_PP_RECOVER=0: the three behaviour changes off (the
+# detector still reports).
+PARTIAL_MIN_LISTED = 100
+PARTIAL_RATIO = 0.5
+COLLAPSE_MIN = 10
+COLLAPSE_DROP = 0.5
+COLLAPSE_EVENTS = 30
+COLLAPSE_CLASSES = ("started", "withdrawn", "rate_limited", "read_failed", "partial_response", "not_reread", "unmapped",
+                    "state_lost")
+
+
+def pp_recover_on():
+    return os.environ.get("SCOUT_SOCCER_PP_RECOVER", "1") != "0"
+
+
+def _std_on(rows):
+    """{league id: {offer_id: start}} of the member (standard) lines in composed board rows (tab 82 rows carry no pp_league)."""
+    ids = {name: lid for lid, (name, _code) in adapters.PP_SOCCER_LEAGUES.items()}
+    out = {}
+    for r in rows:
+        if r.get("variant") != "standard":
+            continue
+        lid = 82 if not r.get("pp_league") else ids.get(r.get("pp_league"), r.get("pp_league"))
+        out.setdefault(str(lid), {})[r["offer_id"]] = r.get("start")
+    return out
+
+
+def collapse_cause(entry, read_ok, constrained, stopped, backoff_on, excluded, state_lost):
+    """The class of a still-unstarted line that left the board from one source this run.
+    read_ok: the source was read back WHOLE this run (so an absent offer is a confirmed withdrawal).
+    excluded: None for a source the board still composes, else the class of its exclusion ("withdrawn": /leagues lists no
+    line on the tab; "unmapped": the tab was renamed or is no longer listed)."""
+    if read_ok:
+        return "withdrawn"
+    if state_lost:
+        return "state_lost"
+    if excluded:
+        return excluded
+    err = str(entry.get("error") or "")
+    failed_last = (entry.get("error_at") or "") > (entry.get("ok_at") or "")
+    if failed_last and err in ("partial_tab", "empty_listed_tab"):
+        return "partial_response"
+    if (failed_last and err == "HttpError" and entry.get("limited")) or backoff_on or \
+            constrained in ("backoff", "cool_off", "retry_after_hold") or stopped in ("http_429", "retry_after_hold",
+                                                                                     "recent_429_other_consumer"):
+        return "rate_limited"
+    if failed_last and err:
+        return "read_failed"
+    return "not_reread"
+
+
+def board_watch(watch, now_on, per, now, read_ok, run, excluded, names):
+    """Compare this run's member lines per source with the last run's. -> (watch, [events]). Pure (tested)."""
+    watch = dict(watch) if isinstance(watch, dict) else {}
+    prev = watch.get("on") if isinstance(watch.get("on"), dict) else {}
+    counts = dict(watch.get("counts") or {})
+    lost_rows = dict(watch.get("rows_lost") or {})
+    events = list(watch.get("events") or [])[-COLLAPSE_EVENTS:]
+    now_dt = parse_utc(now)
+    new = []
+    total = {"before": 0, "after": 0, "lost": {}}
+    for sid in sorted(set(prev) | set(now_on)):
+        before, after = prev.get(sid) or {}, now_on.get(sid) or {}
+        if not isinstance(before, dict):
+            continue
+        lost = {}
+        entry = per.get(sid) or {}
+        for oid, start in before.items():
+            if oid in after:
+                continue
+            try:
+                gone = parse_utc(start) <= now_dt
+            except (TypeError, ValueError, AttributeError):
+                gone = False
+            cls = "started" if gone else collapse_cause(entry, sid in read_ok, run.get("constrained"), run.get("stopped"),
+                                                         run.get("backoff_on"), excluded.get(sid), run.get("state_lost"))
+            lost[cls] = lost.get(cls, 0) + 1
+            lost_rows[cls] = lost_rows.get(cls, 0) + 1
+        total["before"] += len(before)
+        total["after"] += len(after)
+        for k, v in lost.items():
+            total["lost"][k] = total["lost"].get(k, 0) + v
+        if len(before) >= COLLAPSE_MIN and len(after) <= len(before) * (1 - COLLAPSE_DROP):
+            cause = max(lost, key=lambda k: (lost[k], -COLLAPSE_CLASSES.index(k))) if lost else "not_reread"
+            new.append({"at": now, "source": sid, "name": names.get(sid, sid), "before": len(before), "after": len(after),
+                        "cause": cause, "lost": lost, "last_ok_at": entry.get("ok_at"), "last_error": entry.get("error"),
+                        "last_error_at": entry.get("error_at"), "constrained": run.get("constrained"),
+                        "stopped": run.get("stopped"), "backoff_until": run.get("backoff_until")})
+    if total["before"] >= COLLAPSE_MIN and total["after"] <= total["before"] * (1 - COLLAPSE_DROP):
+        lost = total["lost"]
+        cause = max(lost, key=lambda k: (lost[k], -COLLAPSE_CLASSES.index(k))) if lost else "not_reread"
+        new.append({"at": now, "source": "all", "name": "all PrizePicks soccer", "before": total["before"],
+                    "after": total["after"], "cause": cause, "lost": lost, "constrained": run.get("constrained"),
+                    "stopped": run.get("stopped"), "backoff_until": run.get("backoff_until")})
+    for e in new:
+        counts[e["cause"]] = counts.get(e["cause"], 0) + 1
+    watch.update(at=now, on=now_on, counts=counts, rows_lost=lost_rows, events=(events + new)[-COLLAPSE_EVENTS:])
+    return watch, new
 
 
 def priority_tabs():
@@ -927,6 +1048,13 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
                 # a failed read, never "no lines". /leagues is re-read (at most every LEAGUES_REFRESH_MIN_S).
                 leagues["refresh"] = True
                 raise ValueError("empty_listed_tab")
+            whole = ((trusted or {}).get(str(lid)) or {}).get("count")
+            if (pp_recover_on() and isinstance(whole, int) and whole >= PARTIAL_MIN_LISTED
+                    and picked["seen"] < PARTIAL_RATIO * whole):
+                # soccer-collapse-1201: a cut answer (under half of what /leagues lists for the tab) is a failed read, never
+                # "these offers were withdrawn": the last good rows keep their own observed_at (gone at 300 s as always)
+                leagues["refresh"] = True
+                raise ValueError("partial_tab")
             found = adapters.prizepicks(body, "soccer", observed, None if lid == 82 else lid)
             from .expansion_images import remember
             remember(body, "soccer", directory)          # v3 card pictures only; never fails the read
@@ -935,7 +1063,9 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
             if lid != 82:
                 found = [r for r in found if r["variant"] == "standard"]
             starts = sorted(r["start"] for r in found if r["variant"] == "standard")
+            entry.pop("limited", None)
             entry.update(ok_at=observed, rows=found, parsed=parsed, kept=len(found), error=None,
+                         std=sum(1 for r in found if r.get("variant") == "standard"),
                          first_start=starts[0] if starts else None, seen=picked["seen"],
                          alt_seen=picked["alt_seen"], alt_kept=picked["alt_kept"], fails=0)
         except (net.HttpError, ValueError, OSError, KeyError, TypeError, AttributeError) as e:
@@ -948,7 +1078,10 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
                 entry["fails"] = 1
             limited = isinstance(e, net.HttpError) and (e.status == 429 or getattr(e, "held", False)
                                                         or getattr(e, "not_before", None))
-            if lid == 82 and entry["fails"] == 1 and not limited and not entry.get("died"):
+            entry["limited"] = bool(limited)
+            # soccer-collapse-1201: a kept league tab gets the same one quick retry as tab 82 (never after a rate limit)
+            if ((lid == 82 or (pp_recover_on() and lid in kept)) and entry["fails"] == 1 and not limited
+                    and not entry.get("died")):
                 entry["retry_soon"] = True
         # the read is over: its rows are saved and the marker is gone before anything else can end the run (the quote
         # history's archive pass, the job's own timeout), so only a death INSIDE a read is ever counted against a tab
@@ -975,7 +1108,7 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
         if a is None or a < 0:
             return True
         wait = REREAD_MIN_S if lid == 82 or with_lines(lid) else DISCOVERY_S   # DISCOVERY_S: listed, but its last read
-        if soon and lid == 82 and (per.get("82") or {}).get("retry_soon"):     # had no standard line
+        if soon and (lid == 82 or pp_recover_on()) and (per.get(str(lid)) or {}).get("retry_soon"):   # had no standard line
             wait = min(wait, _env_num("SCOUT_SOCCER_PP_RETRY_SOON_S", RETRY_SOON_S))
         try:
             died = max(0, int((per.get(str(lid)) or {}).get("died") or 0))
@@ -1148,11 +1281,57 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
         picks = ready + spare + still_on
     backoff_left = -(_age_s(state.get("backoff_until"), now) or 0)
 
+    def backoff_pick():
+        """soccer-collapse-1201: the back-off's one request (as before: never sooner than REREAD_MIN_S after the last one) goes
+        to the kept source whose last good read holds the most member (standard, not started) lines: tab 82, or a priority
+        tab kicking off soon that is known and not failing. Tab 82 on a tie - exactly the previous back-off then. One request
+        per REREAD_MIN_S cannot keep two sources inside their 300 s; this keeps the larger one on instead of the smaller."""
+        if not (pp_recover_on() and ka_on):
+            return 82 if due(82, soon=False) else None
+        slow = _age_s(aimd.get("slow_at"), now)
+        if slow is not None and 0 <= slow < REREAD_MIN_S:
+            return None
+        now_dt = parse_utc(now)
+
+        def member(lid):
+            """Member lines at the source's last good read (the state keeps rows only inside their 300 s, so the count
+            saved with the read is used when they have left), 0 once its first kick-off has passed with no rows left."""
+            e = per.get(str(lid)) or {}
+            n = 0
+            for r in e.get("rows") or []:
+                try:
+                    n += r.get("variant") == "standard" and parse_utc(r["start"]) > now_dt
+                except (KeyError, TypeError, ValueError):
+                    continue
+            if n:
+                return n
+            try:
+                return int(e.get("std") or 0) if (_age_s(now, e.get("first_start")) or -1) > 0 else 0   # seconds to kick-off
+            except (TypeError, ValueError):
+                return 0
+
+        def healthy(lid):
+            """Not a broken tab: its reads did not end the run twice, and its failures are not two or more that were not rate
+            limits (a 429 is the shared IP's limit, not the tab's fault - the back-off itself paces it)."""
+            e = per.get(str(lid)) or {}
+            try:
+                return int(e.get("died") or 0) < 2 and (int(e.get("fails") or 0) < 2 or bool(e.get("limited")))
+            except (TypeError, ValueError):
+                return False
+        others = [lid for lid in order if lid != 82 and lid in prio_ids and soon(lid) and known(lid) and healthy(lid)]
+        # the slot opens exactly when the previous back-off would have read (tab 82 due), or when a candidate is due; then
+        # slow_at holds the next one REREAD_MIN_S away, so the request count and pace stay those of the previous back-off
+        if not (due(82, soon=False) or any(due(lid, soon=False) for lid in others)):
+            return None
+        return max([82] + others, key=lambda lid: (member(lid), lid == 82))
+
     # 1. coverage requests
     steady = False                                 # a normal run: no back-off / cool-off / hold / 429 (the next run may carry)
     if backoff_left > 0:
-        if due(82, soon=False) and can_call():
-            read(82, "coverage")
+        pick = backoff_pick()
+        if pick is not None and can_call():
+            aimd["slow_at"] = now
+            read(pick, "coverage")
         stopped = stopped or "backoff"
         constrained = "backoff"
     elif cool:
@@ -1266,6 +1445,31 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
     state["aimd"] = aimd
     persist()
 
+    # soccer-collapse-1201: the board's member lines per source against the last run, any sharp drop logged with its cause
+    composed = {"82"} | {str(lid) for lid in use}
+    renamed_ids = {str(r.get("id")) for r in renamed if isinstance(r, dict)}
+    excluded = {}
+    for sid in adapters.PP_SOCCER_LEAGUES:
+        sid = str(sid)
+        if sid in composed:
+            continue
+        count = ((trusted or {}).get(sid) or {}).get("count")
+        excluded[sid] = "withdrawn" if (sid not in renamed_ids and trusted is not None and sid in trusted
+                                        and not count) else "unmapped"
+    names = {str(lid): name for lid, (name, _c) in adapters.PP_SOCCER_LEAGUES.items()}
+    read_ok = {str(k) for k, r in roles.items() if isinstance(k, int) and r == "coverage" and k not in run_errors}
+    watch_path = directory / PP_WATCH
+    watch, drops = board_watch(_read_json(watch_path, {}), _std_on(rows), per, now, read_ok,
+                               {"constrained": constrained, "stopped": stopped, "backoff_on": backoff_left > 0,
+                                "backoff_until": state.get("backoff_until"), "state_lost": state_lost},
+                               excluded, names)
+    try:
+        atomic_json(watch_path, watch)
+    except OSError:
+        pass                                       # the detector never fails the quotes run
+    for e in drops:
+        sys.stderr.write("soccer-pp board drop: " + json.dumps(e, separators=(",", ":")) + "\n")
+
     # Member-facing source: the one 'prizepicks' key. The member page hides EVERY PrizePicks soccer line while it is
     # not ok, so (soccer-board-1125) it is ok whenever the board holds lines that are still inside their own 300 s:
     # tab 82 read OK within MAX_AGE (before: MAX_AGE - every, which hid 45 s of valid lines), or any league tab with
@@ -1318,7 +1522,10 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
                               "fails": leagues.get("fails") or 0,
                               "next_try_after_error_s": leagues_wait_s(leagues.get("fails") or 0) or None},
               "leagues": [], "unmapped_with_lines": unmapped, "renamed": renamed,
-              "alt_max": pp_alt_max(), "state_rows_dropped": state_dropped}
+              "alt_max": pp_alt_max(), "state_rows_dropped": state_dropped,
+              "collapse": {"min_lines": COLLAPSE_MIN, "drop": COLLAPSE_DROP, "recover": pp_recover_on(),
+                           "counts": watch.get("counts") or {}, "rows_lost": watch.get("rows_lost") or {},
+                           "events": (watch.get("events") or [])[-10:], "this_run": drops}}
     for lid, (name, code) in adapters.PP_SOCCER_LEAGUES.items():
         e = per.get(str(lid)) or {}
         ok_age = _age_s(e.get("ok_at"), now)

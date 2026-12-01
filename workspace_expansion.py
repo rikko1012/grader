@@ -241,12 +241,55 @@ def _line_usual(o, blocks, forecast=None):
     return b
 
 
+# soccer-collapse-1201: the member board's coverage per build against the build before, per sport. A drop of WATCH_DROP or more
+# (from at least WATCH_MIN) is logged (stderr + /admin/expansion_watch.json) with its side: "offers" (the sports service's
+# current offers fell - its quotes job classes the cause: sports ops expansion_pp_soccer.collapse), "identity_missing" (offers
+# stayed, their research identity did not - a mapping failure) or "history_missing" (identity there, no saved games / graded
+# forecast - an incomplete history load). Process memory only; nothing on a member answer changes.
+WATCH_MIN, WATCH_DROP, WATCH_EVENTS = 10, 0.5, 30
+_WATCH = {}
+
+
+def _watch(sport, cov, now):
+    w = _WATCH.setdefault(sport, {'events': [], 'counts': {}, 'last': None, 'builds': 0})
+    prev, w['last'] = w['last'], dict(cov, at=now)
+    w['builds'] += 1
+    if not prev:
+        return None
+    cause = None
+    if prev['current_offers'] >= WATCH_MIN and cov['current_offers'] <= prev['current_offers'] * (1 - WATCH_DROP):
+        cause = 'offers'
+    elif prev['with_history'] >= WATCH_MIN and cov['with_history'] <= prev['with_history'] * (1 - WATCH_DROP):
+        cause = ('identity_missing' if cov['no_identity'] - prev['no_identity'] >= cov['no_history'] - prev['no_history']
+                 else 'history_missing')
+    if not cause:
+        return None
+    ev = {'at': datetime.fromtimestamp(now, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'sport': sport, 'cause': cause,
+          'before': {k: prev[k] for k in cov}, 'after': dict(cov)}
+    w['counts'][cause] = w['counts'].get(cause, 0) + 1
+    w['events'] = (w['events'] + [ev])[-WATCH_EVENTS:]
+    try:
+        import sys
+        sys.stderr.write('expansion board drop: ' + json.dumps(ev, separators=(',', ':')) + '\n')
+    except Exception:       # noqa: BLE001 - logging never fails a build
+        pass
+    return ev
+
+
+def watch_doc():
+    """Admin (GET only): the per-sport coverage watch above."""
+    return {'min': WATCH_MIN, 'drop': WATCH_DROP,
+            'sports': {k: {'builds': v['builds'], 'last': v['last'], 'counts': dict(v['counts']), 'events': list(v['events'])}
+                       for k, v in list(_WATCH.items())}}
+
+
 def _build(srv, sport):
     doc, _ = remote.call(srv, '/api/sports/expansion/board', {'sport': sport, 'research': '1'})
     if doc.get('sport') != sport:
         raise remote.Down('wrong sport')
     records, index, props = [], {}, {}
-    eligible = 0
+    eligible = no_identity = no_history = 0
+    pending = set()
     now = time.time()
     for o in doc.get('offers', []):
         if not _eligible(o, sport, now):
@@ -256,9 +299,13 @@ def _build(srv, sport):
         # Do not publish an empty prop card: a saved, verified exact-stat log is required - or (soccer-grades-1120, every
         # offered prop graded) a current lettered forecast for this exact revision (thin-history / player-only models).
         if not research.get('identity'):
+            no_identity += 1
+            pending.add((o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]))
             continue
         forecast = _forecast(o, research, doc.get('forecasts') or {}, doc.get('forecasts_at'))
         if not research.get('games') and not (forecast and forecast.get('grade')):
+            no_history += 1
+            pending.add((o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]))
             continue
         r = _record(o, research, forecast)
         records.append(r)
@@ -280,7 +327,9 @@ def _build(srv, sport):
     # v3 card pictures (img_index.py): the sports service's per-player PrizePicks picture map, kept beside the board (never in it)
     images = doc.get('images') if isinstance(doc.get('images'), dict) else {}
     _SNAP[sport] = {'body': body, 'index': index, 'props': props, 'at': now, 'images': images, 'feeds': feeds,   # feeds: slip pool + recheck
-                    'ua': units_all.key()}
+                    'ua': units_all.key(), 'pending': pending}
+    _watch(sport, {'current_offers': eligible, 'with_history': len(records), 'no_identity': no_identity,
+                   'no_history': no_history}, now)
     return 200, body
 
 
@@ -414,6 +463,10 @@ def check_leg(srv, leg, sport, now):
     if snap is None:
         return {'ok': False, 'problems': [_pr(1, 'retry', 'Grader could not check this line just now.', retry=True)], 'current': None}
     x = snap['index'].get((book, leg['row_id']))
+    if x is None and (book, leg['row_id']) in (snap.get('pending') or ()):
+        # soccer-collapse-1201: the offer is still current, only its research / history did not load: not confirmed, never
+        # "gone" (the line is not actionable meanwhile - no record, no OK leg)
+        return {'ok': False, 'problems': [_pr(1, 'retry', 'Grader could not check this line just now.', retry=True)], 'current': None}
     if x is None:
         return {'ok': False, 'problems': [_pr(1, 'gone', 'This line is no longer on the board.')], 'current': None}
     if book not in remote.PICKEM:

@@ -5585,6 +5585,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/admin/line_usual.json" and self.authed(q.get("token")) and os.environ.get("SCOUT_LINE_USUAL") == "1":
                 import cs2_line_usual                     # lu-1 side store summary (cached ADMIN_TTL), coverage per pass and the
                 return self.send(200, cs2_line_usual.admin_cached(), headers={"Cache-Control": "no-store"})   # background closing comparison
+            if u.path == "/admin/expansion_watch.json" and self.authed(q.get("token")):
+                import workspace_expansion                # soccer-collapse-1201: soccer / tennis board coverage drops (memory only)
+                return self.send(200, workspace_expansion.watch_doc(), headers={"Cache-Control": "no-store"})
             if u.path == "/admin/slip_batches.json" and self.authed(q.get("token")):
                 return self.send(200, {"version": slip_batches.VERSION, "batches": slip_batches.read()})
             if u.path == "/admin/slip_audit.json" and self.authed(q.get("token")):
