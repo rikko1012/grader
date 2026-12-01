@@ -31,6 +31,7 @@ import workspace_ev as we
 
 FLAG = "SCOUT_MARKET_EDGE"
 TTL = 30
+WAIT = 10       # edge700-1201: a read that finds the build running waits at most this long (the page gives up at 15 s), then 503
 MIN_BOOKS = 2
 GAP_MIN = 1.0
 SPORTS = ("cs2", "lol", "nba", "nfl")
@@ -386,4 +387,4 @@ def shared(srv, sport):
     def compute():
         st, doc = build(srv, sport)
         return st, json.dumps(doc, default=str, separators=(",", ":")).encode()
-    return srv.shared(("ws_market_edge", sport), compute, ttl=TTL)
+    return srv.shared(("ws_market_edge", sport), compute, ttl=TTL, wait=WAIT)
