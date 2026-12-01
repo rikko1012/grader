@@ -94,7 +94,7 @@ jobs:
       - run: pip install -r requirements-test.txt playwright==1.63.0
       - run: python -m playwright install --with-deps chromium
       - name: Original pages and four-sport research flows (isolated fixtures)
-        run: python -m pytest tests/test_upgrade_browser.py tests/test_reviews_browser.py tests/test_research_hub_browser.py tests/test_workspace_v2_browser.py tests/test_ui_usability_1111_browser.py tests/test_ui_next_browser.py tests/test_books_visibility_browser.py tests/test_price_slips_browser.py sports/tests/test_expansion_browser.py tests/test_expansion_main_board.py tests/test_board_h2h.py tests/test_arb_books_browser.py tests/test_build_notice_browser.py tests/test_landing_words_browser.py tests/test_landing_pro.py tests/test_landing_features.py tests/test_v3_names_matrix_browser.py -q -p no:cacheprovider --junitxml=test-results/browser.xml
+        run: python -m pytest tests/test_upgrade_browser.py tests/test_reviews_browser.py tests/test_research_hub_browser.py tests/test_workspace_v2_browser.py tests/test_ui_usability_1111_browser.py tests/test_ui_next_browser.py tests/test_books_visibility_browser.py tests/test_price_slips_browser.py sports/tests/test_expansion_browser.py tests/test_expansion_main_board.py tests/test_board_h2h.py tests/test_arb_books_browser.py tests/test_build_notice_browser.py tests/test_v3_names_matrix_browser.py -q -p no:cacheprovider --junitxml=test-results/browser.xml
       - name: Preserve test results even when checks fail
         if: always()
         uses: actions/upload-artifact@v4
@@ -124,6 +124,30 @@ jobs:
         with:
           name: browser-ported-test-results-${{ github.run_attempt }}
           path: test-results/browser-ported.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The public landing's browser suites. In member-browser-tests until 2026-12-01: with the landing's motion tests that job
+  # reached its 20-minute limit (run 46757541345: cancelled at 20.2 min, no failing test; 16.5 min the run before). Their own
+  # job, in parallel.
+  landing-browser-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Public landing (isolated fixtures)
+        run: python -m pytest tests/test_landing_words_browser.py tests/test_landing_pro.py tests/test_landing_features.py -q -p no:cacheprovider --junitxml=test-results/browser-landing.xml
+      - name: Preserve test results even when checks fail
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-landing-test-results-${{ github.run_attempt }}
+          path: test-results/browser-landing.xml
           if-no-files-found: warn
           retention-days: 14
 
