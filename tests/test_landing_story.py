@@ -109,6 +109,9 @@ def test_700_story_visitors_share_cached_bytes_and_etag(story,monkeypatch):
     monkeypatch.setattr(landing_v3,'_kick',lambda *a:None)
     first=landing_v3.page(story,JOIN)
     monkeypatch.setattr(landing_v3,'build',lambda *a,**k:pytest.fail('rebuild on request'))
+    # the test listener's default backlog is 5: with 48 clients queued behind it Windows resets connections (WinError 10054, seen
+    # once in three local runs on 2026-12-01 as the page grew); the other 700-visitor tests raise it the same way
+    monkeypatch.setattr(ThreadingHTTPServer,'request_queue_size',2048)
     httpd=ThreadingHTTPServer(('127.0.0.1',0),server.Handler)
     httpd.daemon_threads=True
     threading.Thread(target=httpd.serve_forever,daemon=True).start()

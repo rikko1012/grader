@@ -93,7 +93,9 @@ def test_structure_is_one_complete_response(page):
     assert len(doc.ids) == len(set(doc.ids))
     assert all(i in doc.ids for i in SECTIONS + ("hx", "signin-error", "fx-card", "fx-maps", "fx-lines", "fx-slip", "hw", "sp", "acc"))
     assert "f-board" not in doc.ids and "fx-board" not in doc.ids          # the hero is the board; the line section shows it in full
-    assert not doc.images and not doc.scripts                              # nothing fetched: one response
+    assert not doc.scripts                                                 # no script fetched; the only pictures are the device hero's
+    assert [i.get("src") for i in doc.images] == ["/landing/pro-laptop.webp", "/landing/pro-tablet.webp", "/landing/pro-phone.webp"]
+    assert all(i.get("loading") == "lazy" and i.get("width") and i.get("height") and len(i.get("alt") or "") > 20 for i in doc.images)
     assert all(h[1:] in doc.ids for h in doc.links if h.startswith("#")), [h for h in doc.links if h.startswith("#") and h[1:] not in doc.ids]
     assert "{{" not in s and "<!--if:" not in s and "<!--/if:" not in s
     # nav, hero, the slip section, the comparison, final, dock + the demo's own data-join: all the Monthly checkout
@@ -348,7 +350,10 @@ def test_page_fits_and_every_new_block_shows(browser, live, size):
         assert p.evaluate("document.documentElement.scrollWidth") <= size[0]
         assert p.evaluate("document.body.classList.contains('pro')")
         # nothing but the page itself is requested (fonts are blocked here; in production they are the one stylesheet link)
-        assert [r for r in p.reqs if r[0] in ("fetch", "xhr", "image", "script")] == []
+        assert [r for r in p.reqs if r[0] in ("fetch", "xhr", "script")] == []
+        pics = [r[1].split("/landing/")[-1] for r in p.reqs if r[0] == "image"]
+        # the device hero's three real screens load where it shows (980 px and under) and nowhere else
+        assert sorted(pics) == (["pro-laptop.webp", "pro-phone.webp", "pro-tablet.webp"] if size[0] <= 980 else []), pics
         # reduced motion: every revealed block is fully shown
         assert p.evaluate("""[...document.querySelectorAll('.pro-rv, .tl-grid > li')].every(e => { const cs = getComputedStyle(e);
             return cs.opacity === '1' && (cs.transform === 'none' || cs.transform === 'matrix(1, 0, 0, 1, 0, 0)'); })""")
@@ -697,32 +702,62 @@ def test_swipe_row_dots_follow_the_card_in_view(browser, live):
 
 
 # ---- the three-device hero (owner, on the phone preview: "make it a Phone, table and laptop view like this but better") ----
-def test_three_device_hero_shows_the_saved_rows(page):
+# The three pictures are real member screens: the CS2 board at 1120 px and at 390 px and one player card at 820 px, saved
+# read-only (GET only, the test identity) on 2026-12-01 at 17:12 UTC with the board sorted by start time, so every row shown
+# is from matches that started at 18:00 UTC that day (BAKS vs Spectre Esports; the card is Norwi's). Removed from the
+# pictures before saving, nothing added: the stake labels and the Record tab (the owner's landing rules), the two view-only
+# app chips, the long edge note, the phone's column legend. Pixels are invisible to every text check here, so each file is
+# pinned: a branch that swaps one checks the new picture by eye for the landing's banned words and for games that have not
+# started yet, then updates its hash.
+CHECKED_PRO_PICTURES = {"web/landing/pro-laptop.webp": "b30f97287f7c9240", "web/landing/pro-tablet.webp": "a508b55a757a8364",
+                        "web/landing/pro-phone.webp": "e3d3c99095094472"}
+
+
+@pytest.mark.parametrize("rel", list(CHECKED_PRO_PICTURES))
+def test_device_hero_pictures_are_the_checked_ones(rel):
+    assert hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()[:16] == CHECKED_PRO_PICTURES[rel], rel
+    assert (ROOT / rel).stat().st_size < 160_000                           # three pictures, about 270 KB together, phones and tablets only
+
+
+def test_device_hero_markup_and_serving(page):
+    import server
     s = render(page)
-    hero = (ROOT / "web/v3/landing-hero.js").read_text(encoding="utf-8")
     blk = s[s.index('<div class="dv3" id="dv3"'):s.index('<p class="dv3-cap">')]
-    assert 'role="img"' in blk and 'aria-label="Prop Grader on a laptop, a tablet and a phone' in blk and '<div class="dv3-st" aria-hidden="true">' in blk
-    assert "Saved examples from the member board, Nov 25, 2026. Not current picks." in s
-    rows = {m.group(1): m for m in re.finditer(r"name: '([^']+)', role: '([^']*)', team: '([^']*)', match: '[^']*', proj: ([\d.]+),\s*ud: \{line: ([\d.]+), side: '(\w+)', p: ([\d.]+), g: (null|'[^']+'), hit: (\d+)\}, "
-                                               r"pp: \{line: ([\d.]+), side: '(\w+)', p: ([\d.]+), g: (null|'[^']+'), hit: (\d+)\}", hero)}
-    laptop = re.findall(r'<div class="d-row[^"]*"><i class="d-av">(\w)</i><b>([^<]+)</b><span class="d-sd (un|ov)">(\w+) ([\d.]+)</span><em>([\d.]+)%</em><i class="hw-g[^"]*">([^<]+)</i></div>', blk)
-    assert [r[1] for r in laptop] == ["Twistzz", "JBOEN", "C4LLM3SU3", "EmiliaQAQ", "FL1T"]
-    for av, name, cls, side, line, pct, letter in laptop:                 # each laptop row is that player's saved PrizePicks row
-        r = rows[name]
-        assert av == name[0].upper() and side == r.group(11) and cls == ("un" if side == "Under" else "ov")
-        assert float(line) == float(r.group(10)) and float(pct) == float(r.group(12))
-        assert letter == (f"Lean {side}" if r.group(13) == "null" else r.group(13).strip("'"))      # a Lean row shows no letter
-    fl = rows["FL1T"]
-    assert f"<b>FL1T</b><small>{fl.group(2)} · {fl.group(3)}</small>" in blk and '<i class="hw-g big">B+</i>' in blk
-    assert f'<span class="t-pct">{float(fl.group(12)):.1f}%</span>' in blk and f"<b>Under {fl.group(10)}</b>" in blk
-    assert f"Projection <b>{fl.group(4)}</b>" in blk and f"Line <b>{fl.group(10)}</b>" in blk and f"<b>{fl.group(14)}<i>/10</i></b>" in blk
-    assert f"<small>Underdog line</small><b>{fl.group(5)}</b><small>{fl.group(6)} {float(fl.group(7)):.1f}% · {fl.group(8).strip(chr(39))}</small>" in blk
-    legs = re.findall(r'<span class="p-leg l\d"><b>([^<]+)</b><small>(\w+) ([\d.]+)</small><i class="hw-g">([^<]+)</i></span>', blk)
-    assert [x[0] for x in legs] == ["Twistzz", "FL1T", "EmiliaQAQ"]         # the hero's own three-leg PrizePicks slip
-    for name, side, line, letter in legs:
-        r = rows[name]
-        assert side == r.group(11) and float(line) == float(r.group(10)) and letter == r.group(13).strip("'")
-    assert "POWER = {2: 3, 3: 6, 4: 10}" in hero and "<small>Power · 3 picks</small><b>6×</b>" in blk and "<b>Slip</b><i>3</i>" in blk
+    assert re.findall(r'<img[^>]*src="([^"]+)"', blk) == ["/landing/pro-laptop.webp", "/landing/pro-tablet.webp", "/landing/pro-phone.webp"]
+    assert blk.count('loading="lazy"') == 3 and blk.count('decoding="async"') == 3 and blk.count(" alt=\"") == 3
+    assert "Real member screens, saved Dec 1, 2026. Not current picks." in s
+    assert all("/" + rel[4:] in server.LANDING_IMAGES for rel in CHECKED_PRO_PICTURES)     # served as public, cacheable landing images
+    monkey_off = dict(SCOUT_LANDING_PRO="0")
+    import os
+    old = os.environ.get("SCOUT_LANDING_PRO")
+    os.environ.update(monkey_off)
+    try:
+        landing_v3.reset()
+        assert "pro-laptop.webp" not in render(page) and "<img" not in render(page)          # the prior page has no picture at all
+    finally:
+        if old is None:
+            os.environ.pop("SCOUT_LANDING_PRO", None)
+        else:
+            os.environ["SCOUT_LANDING_PRO"] = old
+        landing_v3.reset()
+
+
+def test_device_hero_pictures_are_served(page):
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    import server
+    from tests.test_landing_v3 import get
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    httpd.daemon_threads = True
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        for rel in CHECKED_PRO_PICTURES:
+            st, h, body = get(httpd.server_address[1], "/" + rel[4:])
+            assert st == 200 and h["content-type"] == "image/webp" and "max-age=86400" in h["cache-control"] and body[:4] == b"RIFF", rel
+            assert hashlib.sha256(body).hexdigest()[:16] == CHECKED_PRO_PICTURES[rel]
+    finally:
+        httpd.shutdown(); httpd.server_close()
 
 
 @pytest.mark.parametrize("size", [(268, 700), (320, 640), (390, 844), (768, 1024), (980, 900)], ids=lambda s: str(s[0]))
@@ -744,7 +779,9 @@ def test_three_device_hero_on_phones_and_tablets(browser, live, size):
         assert cap["y"] >= st[3] - 1 and cap["y"] + cap["height"] <= facts["y"] + 1
         # reduced motion: a still picture, complete
         assert p.evaluate("document.getElementById('dv3').getAnimations({subtree: true}).length") == 0
-        assert p.evaluate("[...document.querySelectorAll('#dv3 .p-leg, #dv3 .p-pay, #dv3 .hw-g.big')].every(e => getComputedStyle(e).opacity === '1')")
+        # the real screens have loaded and fill their frames
+        p.wait_for_function("[...document.querySelectorAll('#dv3 img')].every(i => i.complete && i.naturalWidth > 0)", timeout=10000)
+        assert p.evaluate("[...document.querySelectorAll('#dv3 img')].every(i => Math.abs(i.offsetWidth - i.parentElement.clientWidth) < 2 && i.offsetHeight >= i.parentElement.clientHeight - 1)")
         assert not p.errs, p.errs
     finally:
         c.close()
@@ -755,7 +792,7 @@ def test_three_device_hero_plays_only_while_on_screen(browser, live):
     try:
         p.evaluate("document.getElementById('dv3').scrollIntoView({block: 'center', behavior: 'instant'})")
         p.wait_for_function("document.getElementById('dv3').classList.contains('run')", timeout=8000)
-        assert p.evaluate("document.getElementById('dv3').getAnimations({subtree: true}).filter(a => a.playState === 'running').length") >= 8
+        assert p.evaluate("document.getElementById('dv3').getAnimations({subtree: true}).filter(a => a.playState === 'running').length") >= 5    # three drifts, two slow scrolls
         # nothing in the loop animates a layout property, and the group does not move the page
         assert p.evaluate("document.documentElement.scrollWidth") <= 390
         p.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
