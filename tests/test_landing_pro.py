@@ -556,3 +556,63 @@ def test_footer_compliance_line_is_untouched_by_the_scenes(browser, live):
         assert not p.errs, p.errs
     finally:
         c.close()
+
+
+# ---- phones at standard zoom, and panes narrower than a phone (owner: "make it look good on mobile too in 100 page zoom") ----
+NARROW_JS = """() => { const out = []; const W = innerWidth;
+  for (const e of document.querySelectorAll('main *, .nav *, footer *')) {
+    const cs = getComputedStyle(e);
+    if (cs.display === 'inline' || e.closest('svg') || cs.visibility === 'hidden' || e.classList.contains('sr-only') || e.classList.contains('pk-h') || e.closest('[hidden]')) continue;
+    const r = e.getBoundingClientRect(); if (!r.width) continue;
+    const txt = [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent.trim()).join(' ').trim(); if (!txt) continue;
+    if (e.closest('.acc')) continue;                                  /* the FAQ buttons carry their icon in the same box (the prior page's own) */
+    const row = e.closest('.hw, .fx-rail, .review-window');           /* the three sideways rows scroll on purpose */
+    if (e.scrollWidth > e.clientWidth + 1) out.push(['cut', String(e.className || e.tagName).slice(0, 16), txt.slice(0, 24), e.scrollWidth, e.clientWidth]);
+    else if (!row && (r.right > W + 1 || r.left < -1)) out.push(['off screen', String(e.className || e.tagName).slice(0, 16), txt.slice(0, 24)]);
+    else { const f = e.closest('.fx-frame, .hx-win, .hw-s, .tl-grid li, .sp-panel, .pk-c'); if (f && r.right > f.getBoundingClientRect().right + 1) out.push(['outside its card', String(e.className || e.tagName).slice(0, 16), txt.slice(0, 24)]); }
+  }
+  return out; }"""
+
+
+@pytest.mark.parametrize("size", [(268, 700), (300, 700), (320, 640), (340, 720), (360, 780), (390, 844), (430, 932)], ids=lambda s: str(s[0]))
+def test_narrow_panes_keep_every_name_whole(browser, live, size):
+    """At 100% zoom the page is read in boxes from a 430 px phone down to a 268 px pane. At every one of them no text is cut,
+    runs off the screen or leaves its card - in the new blocks and in the product demos alike - the nav stays on one line and
+    the page never scrolls sideways."""
+    c, p = open_(browser, live, size)
+    try:
+        assert p.evaluate("document.documentElement.scrollWidth") <= size[0]
+        bad = p.evaluate(NARROW_JS)
+        assert bad == [], bad[:8]
+        nav = p.evaluate("""(() => { const q = s => document.querySelector(s).getBoundingClientRect(); const b = q('.nav .brand'), s = q('.nav-cta .tl'), j = q('.nav .btn-nav');
+            return [b.height, s.height, b.right <= s.left + 1, s.right <= j.left + 1, j.right <= innerWidth]; })()""")
+        assert nav[0] <= 46 and nav[1] <= 46 and nav[2] and nav[3] and nav[4], nav      # brand and Sign in on one line each, nothing touching
+        # the three short facts keep a big number; the long one is whole
+        facts = p.evaluate("[...document.querySelectorAll('.pro-facts li b')].map(e => [parseFloat(getComputedStyle(e).fontSize), e.scrollWidth <= e.clientWidth + 1])")
+        assert all(ok for _f, ok in facts) and facts[0][0] >= 26 and facts[1][0] >= 26, facts
+        # nothing a visitor has to read in the scenes is smaller than 9 px
+        small = p.evaluate("""[...document.querySelectorAll('.hw-v *, .vz *')].filter(e => e.childNodes.length && [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())
+            && getComputedStyle(e.closest('.vz, .hw-v')).display !== 'none' && parseFloat(getComputedStyle(e).fontSize) < 9).map(e => [e.textContent.trim().slice(0, 20), getComputedStyle(e).fontSize])""")
+        assert small == [], small[:5]
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+
+
+def test_swipe_row_dots_follow_the_card_in_view(browser, live):
+    c, p = open_(browser, live, (390, 844))
+    try:
+        dots = p.locator(".hw-dots i")
+        assert dots.count() == 3 and p.locator(".hw-dots").is_visible() and p.locator(".hw-dots").get_attribute("aria-hidden") == "true"
+        assert p.evaluate("[...document.querySelectorAll('.hw-dots i')].map(e => e.classList.contains('on'))") == [True, False, False]
+        p.locator("#hw").evaluate("h => h.scrollTo({left: h.scrollWidth, behavior: 'instant'})")
+        p.wait_for_function("document.querySelectorAll('.hw-dots i')[2].classList.contains('on')", timeout=4000)
+        assert p.evaluate("[...document.querySelectorAll('.hw-dots i')].filter(e => e.classList.contains('on')).length") == 1
+        assert not p.errs, p.errs
+    finally:
+        c.close()
+    c, p = open_(browser, live, (1440, 900))
+    try:
+        assert not p.locator(".hw-dots").is_visible()                       # side by side on wide screens: no dots
+    finally:
+        c.close()

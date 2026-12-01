@@ -29,6 +29,26 @@
     });
   }
 
+  /* ---- how it works on phones: three dots under the swipe row say there is more to the side and which card is in view ---- */
+  const hwRow = document.getElementById('hw');
+  if (hwRow) {
+    const cards = $$('.hw-s', hwRow), dots = document.createElement('div');
+    dots.className = 'hw-dots'; dots.setAttribute('aria-hidden', 'true');
+    cards.forEach((_, i) => { const d = document.createElement('i'); if (!i) d.className = 'on'; dots.appendChild(d); });
+    hwRow.after(dots);
+    let raf = 0;
+    hwRow.addEventListener('scroll', () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const mid = hwRow.scrollLeft + hwRow.clientWidth / 2;
+        let best = 0, gap = Infinity;
+        cards.forEach((c, i) => { const x = Math.abs(c.offsetLeft + c.offsetWidth / 2 - mid); if (x < gap) { gap = x; best = i; } });
+        [...dots.children].forEach((el, i) => el.classList.toggle('on', i === best));
+      });
+    }, {passive: true});
+  }
+
   /* ---- reveals ---- */
   const targets = $$('.pro-facts ul, .pro-hd, .hw, .tl-grid, .sp, .why-t, .why-cta');
   targets.forEach(el => el.classList.add('pro-rv'));
