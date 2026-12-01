@@ -1,6 +1,6 @@
 """The plan picker in a real browser (owner 2026-11-30: "Also add more subscription options to the site", then the same day "7
 subscription plans are not needed 3 tops"): the live story landing's pricing section (#pricing: Weekly, Monthly, Yearly as checkout
-cards, Monthly marked, then what every plan includes) and the signed-in non-member gates (the plan list under 'Upgrade on Whop'), at
+cards, Monthly marked, then what every plan includes) and the signed-in non-member gates (the plan list under 'Join Monthly on Whop'), at
 390 px and 1280 px, dark and light. No free trial and no other plan anywhere, no horizontal scroll, no clipped card text, plain links
 that work with scripts off. PLANS_SHOTS=<folder> keeps screenshots. Updated for "3 tops": the seven-plan / trial pins are now three."""
 import os
@@ -16,6 +16,7 @@ from tests.test_upgrade_browser import browser, env, no_h_scroll  # noqa: F401
 from tests.test_ui_v3_landing_browser import member_page
 
 PHONE, DESK = {"width": 390, "height": 844}, {"width": 1280, "height": 900}
+APP_PAGE = "exp_W6a3m1Ps4dxbCG"       # the Whop member app page (whop_auth.JOIN_URL): Renew only, never a gate's join link (review 2026-11-30)
 THREE = ("weekly", "monthly", "yearly")                       # owner 2026-11-30: "3 tops"
 SHOTS = Path(os.environ.get("PLANS_SHOTS") or "")
 CLIPPED = """(sel) => { const out = [];
@@ -113,6 +114,9 @@ def test_gate_lists_the_three_plans_for_a_signed_in_non_member(browser, env, mon
         # Release 2's renew line anchors on the first a.go and needs the logout link: both stay, plan links are not .go
         assert g.locator("a.go").count() <= 1 and g.locator("a.plan-o.go").count() == 0
         assert g.locator('a[href="/auth/logout"]').count() == 1
+        assert g.locator("a.go").count() == 1 and g.locator("a.go").get_attribute("href") == plans.join_url()
+        assert g.locator("a.go").inner_text() == "Join Monthly on Whop"
+        assert g.locator(f'a[href*="{APP_PAGE}"]').count() == 0
         if g.locator("a.go").count():
             assert p.evaluate("(() => { const g = document.getElementById('gate'); const a = g.querySelector('a.go'), o = g.querySelector('.plan-opts');"
                               " return !!(a.compareDocumentPosition(o) & Node.DOCUMENT_POSITION_FOLLOWING); })()")
@@ -194,6 +198,10 @@ def test_other_gates_list_the_three_plans(browser, env, monkeypatch, path, ready
     try:
         links = p.locator(ready)
         assert links.count() == 3
+        join = {"/lol": ".gate a", "/sports": ".sw-gate a.sw-btn", "/reviews": "#write-body a.btn"}[path]
+        join = p.locator(join, has_text="Get membership" if path == "/sports" else "Join on Whop")
+        assert join.count() == 1 and join.get_attribute("href") == plans.join_url(), path
+        assert p.locator(f'a[href*="{APP_PAGE}"]').count() == 0, path
         assert [links.nth(i).get_attribute("href") for i in range(3)] == [plans.checkout(k) for k in THREE]
         assert not any(w in links.nth(i).inner_text().lower() for i in range(3) for w in ("free", "trial"))
         for i in range(3):
@@ -237,14 +245,16 @@ def test_v3_moneylines_notice_lists_the_three_plans_for_a_signed_in_non_member(b
     c, p, f = open_page(browser, env, monkeypatch, size, theme=theme)
     try:
         p.wait_for_selector(".v3x-division[aria-label=CS2] .v3x-ml", timeout=30000)
-        body = {"error": "members_only", "signed_in": True, "upgrade": "https://whop.com/example", "plans": plans.public_list()}
+        body = {"error": "members_only", "signed_in": True, "upgrade": "https://whop.com/1timeesports/exp_W6a3m1Ps4dxbCG/app/",
+                "join": plans.join_url(), "plans": plans.public_list()}
         for pat in ("**/api/moneyline-games?*", "**/api/moneylines"):   # registered last, so these answer first
             c.route(pat, lambda r: r.fulfill(status=401, json=body))
         p.locator("[data-v3x=ml-refresh]").click()
         p.wait_for_selector("#v3-ml-section .v3x-auth", timeout=10000)
         note = p.locator("#v3-ml-section .v3x-auth")
         assert "This Whop account does not include the Grader" in note.inner_text()
-        assert note.locator("a", has_text="Join on Whop").get_attribute("href") == "https://whop.com/example"
+        assert note.locator("a", has_text="Join on Whop").get_attribute("href") == plans.join_url()      # never the app page ('upgrade')
+        assert note.locator(f'a[href*="{APP_PAGE}"]').count() == 0
         links = note.locator(".v3x-plans a")
         assert links.count() == 3
         assert [links.nth(i).get_attribute("href") for i in range(3)] == [plans.checkout(k) for k in THREE]
@@ -256,6 +266,45 @@ def test_v3_moneylines_notice_lists_the_three_plans_for_a_signed_in_non_member(b
         assert p.evaluate(CLIPPED, "#v3-ml-section .v3x-plans") == []
         no_h_scroll(p)
         shot(p, f"gate-v3-moneylines-{size['width']}-{theme}")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("path,sel", [
+    ("/", "#gate:not([hidden]) a"),
+    ("/lol", ".gate a"),
+    ("/sports", ".sw-gate a.sw-btn"),
+], ids=["cs2", "lol", "sports"])
+def test_signed_out_gates_join_link_opens_the_monthly_checkout(browser, env, monkeypatch, path, sel):
+    """Review 2026-11-30: on the signed-out gates the join link was the Whop app page (whop_auth.upgrade_url); it is the Monthly
+    checkout now (/auth/me 'join'), and nothing on the gate links the app page. A signed-out visitor is normally sent to the landing
+    page, so the page is opened with a non-member session and its /auth/me answered with the server's own signed-out answer (fetched from the
+    real Handler without a cookie): the session ended while the page was open."""
+    import json
+    import urllib.request
+    import server
+    import whop_auth
+    from tests.test_upgrade_browser import context
+    monkeypatch.setattr(server, "lol_public", lambda: True)
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    # a non-member session gets the gated pages (a member gets the hub without a gate); /auth/me then says signed out
+    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "Tester", "ok": False} if v and v.startswith("good-") else None)
+    with urllib.request.urlopen(env.url + "/auth/me", timeout=30) as r:
+        signed_out = json.loads(r.read())
+    assert signed_out["signed_in"] is False and signed_out["required"] is True and signed_out["join"] == plans.join_url()
+    c = context(browser, env, PHONE)
+    c.route("**/auth/me", lambda r: r.fulfill(status=200, json=signed_out))
+    p = c.new_page()
+    p.errors = []
+    p.on("pageerror", lambda e: p.errors.append(str(e)))
+    try:
+        p.goto(env.url + path)
+        text = "Get membership" if path == "/sports" else "Join on Whop"
+        p.wait_for_selector(sel + ":has-text('" + text + "')", timeout=30000)
+        join = p.locator(sel, has_text=text)
+        assert join.count() == 1 and join.get_attribute("href") == plans.join_url(), path
+        assert p.locator(f'a[href*="{APP_PAGE}"]').count() == 0, path
         assert not p.errors, p.errors
     finally:
         c.close()

@@ -151,3 +151,55 @@ def test_the_restore_switch_is_the_owners_and_defaults_back_to_three(live, monke
     st, _h, s = fetch(live, "/auth/me")
     assert [p["key"] for p in json.loads(s)["plans"]] == ["weekly", "monthly", "yearly"]
     assert plans.visible() == tuple(plans.get(k) for k in ("weekly", "monthly", "yearly"))
+
+
+# ---------------------------------------------------------------- review 2026-11-30: the join links open the Monthly checkout
+APP_PAGE = "https://whop.com/1timeesports/exp_W6a3m1Ps4dxbCG/app/"     # whop_auth.JOIN_URL: the member app page (Renew only)
+GATED_401 = ["/api/board", "/api/lol/board", "/api/results", "/api/search?q=x", "/api/slip_studio/history"]
+
+
+def test_every_join_link_in_the_served_answers_is_the_monthly_checkout(live, monkeypatch):
+    """Every gate's join button is fed by 'join' (plans.join_url: the Monthly checkout), never by the Whop app page; 'upgrade' stays
+    the app page for the Renew link of a member whose membership ended. Checked through the real Handler: /auth/me signed out and as
+    a signed-in non-member, every members-only 401 the gates read, and /api/reviews/me."""
+    import whop_auth
+    monkeypatch.delenv("WHOP_UPGRADE_URL", raising=False)
+    monkeypatch.setattr(server, "lol_public", lambda: True)
+    assert whop_auth.upgrade_url() == APP_PAGE
+    for headers in ({}, cookie(ok=False)):
+        st, _h, s = fetch(live, "/auth/me", headers)
+        d = json.loads(s)
+        assert st == 200 and d["join"] == MONTHLY and d["upgrade"] == APP_PAGE, headers
+    for path in GATED_401:
+        for headers in ({}, cookie(ok=False)):
+            st, _h, s = fetch(live, path, headers)
+            d = json.loads(s)
+            assert st == 401 and d["error"] == "members_only" and d["join"] == MONTHLY and d["upgrade"] == APP_PAGE, (path, headers)
+            offers_only_the_three(s, path)
+    st, _h, s = fetch(live, "/api/reviews/me", cookie(ok=False))
+    d = json.loads(s)
+    assert st == 200 and d["join"] == MONTHLY and APP_PAGE not in s
+    assert [p["checkout"] for p in d["plans"]] == ["https://whop.com/checkout/" + x for x in THREE]
+
+
+@pytest.mark.parametrize("bad", ["https://whop.com/checkout/plan_llXQ8ebwMzfRd", "https://whop.com/checkout/plan_ZSpLGB3mTmagK",
+                                 "https://whop.com/checkout/plan_unknownOption1", APP_PAGE])
+def test_a_stale_url_setting_cannot_put_another_plan_on_a_join_button(live, monkeypatch, bad):
+    """Reproduced 2026-11-30: LANDING_MONTHLY_URL = the trial checkout made every v3 Join button and the 'Monthly' card open the trial;
+    LANDING_JOIN_URL = Lifetime did the same on the classic page. Now such a value is ignored everywhere it could reach a visitor."""
+    for k in ("LANDING_MONTHLY_URL", "LANDING_WEEKLY_URL", "LANDING_JOIN_URL"):
+        monkeypatch.setenv(k, bad)
+    st, _h, s = fetch(live, "/auth/me", cookie(ok=False))
+    d = json.loads(s)
+    assert d["join"] == MONTHLY and [p["checkout"] for p in d["plans"]] == ["https://whop.com/checkout/" + x for x in THREE]
+    st, _h, s = fetch(live, "/api/board", cookie(ok=False))
+    assert st == 401 and json.loads(s)["join"] == MONTHLY
+    for variant in ("story-hero", "classic"):
+        for k, v in VARIANTS[variant].items():
+            monkeypatch.setenv(k, v)
+        landing_v3.reset()
+        st, _h, page = fetch(live, "/")
+        assert st == 200 and bad not in page, variant
+        offers_only_the_three(page, variant)
+        for k in VARIANTS[variant]:
+            monkeypatch.delenv(k)

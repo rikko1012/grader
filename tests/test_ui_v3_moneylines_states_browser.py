@@ -65,7 +65,8 @@ class Feeds:
             self.hung.append(route)
             return
         if isinstance(mode, int):
-            body = {"error": "members_only", "signed_in": False, "upgrade": "https://whop.com/example"} if mode == 401 else {"error": "off"}
+            body = {"error": "members_only", "signed_in": False, "upgrade": "https://whop.com/example",
+                    "join": "https://whop.com/checkout/plan_8d2GVuU7671mD"} if mode == 401 else {"error": "off"}
             return route.fulfill(status=mode, json=body)
         doc = mode if isinstance(mode, dict) else self.docs.get(key)
         if doc is None:

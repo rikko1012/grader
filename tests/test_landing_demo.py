@@ -109,12 +109,12 @@ def test_ad_page_hero_is_one_headline_one_paragraph_two_ctas(srv, monkeypatch):
     hero = s[s.index('<section class="lad-hero"'):s.index('id="demo"')]
     assert hero.count("<h1") == 1 and s.count("<h1") == 1
     assert hero.count('<p class="lad-lead">') == 1
-    trial = 'href="https://whop.com/checkout/plan_test/?a=1&amp;b=2"'
+    trial = 'href="https://whop.com/checkout/plan_8d2GVuU7671mD/?a=1&amp;b=2"'
     assert f'<a class="lad-btn lad-btn-lg" {trial}>Join Prop Grader</a>' in hero
     assert '<a class="lad-btn2 lad-btn-lg" href="#demo" data-try>Try the Grader</a>' in hero
     # one CTA wording everywhere, every one to the checkout; existing members to /auth/login
     joins = re.findall(r'<a [^>]*href="([^"]+)"[^>]*>Join Prop Grader</a>', s)
-    assert len(joins) == 4 and set(joins) == {"https://whop.com/checkout/plan_test/?a=1&amp;b=2"}
+    assert len(joins) == 4 and set(joins) == {"https://whop.com/checkout/plan_8d2GVuU7671mD/?a=1&amp;b=2"}
     assert s.count('href="/auth/login"') >= 3 and "Sign in with Whop" in s
     assert "{{" not in s and "<!--if:" not in s
 

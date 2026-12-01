@@ -757,8 +757,10 @@ def _refuse(h, status, body):
 
 
 def _members_only(h):
+    import plans
     import whop_auth
-    return _refuse(h, 401, {"error": "members_only", "signed_in": bool(h.member()), "upgrade": whop_auth.upgrade_url()})
+    return _refuse(h, 401, {"error": "members_only", "signed_in": bool(h.member()), "upgrade": whop_auth.upgrade_url(),
+                            "join": plans.join_url()})
 
 
 def cached_summary(srv):
@@ -813,14 +815,14 @@ def handle_get(h, srv, path, q):
 
 def me(h):
     """The signed-in visitor's own state (never cached across visitors)."""
+    import plans
     import whop_auth
     sess = h.member() if whop_auth.enabled() else None
     w = _writer(h)
     out = {"signed_in": bool(sess), "member": bool(w), "write_on": write_on(), "photos_on": photos_on(),
            "can_write": bool(w) and write_on(), "max_photos": MAX_PHOTOS, "body_min": BODY_MIN, "body_max": BODY_MAX,
-           "title_max": TITLE_MAX, "sign_in": "/auth/login?next=reviews", "join": whop_auth.upgrade_url(), "review": None}
+           "title_max": TITLE_MAX, "sign_in": "/auth/login?next=reviews", "join": plans.join_url(), "review": None}
     if sess and not w:                 # a signed-in visitor without access: the plan options under Join (plans.py, no Whop call)
-        import plans
         out["plans"] = plans.public_list()
     if w:
         out["names"] = names(w[1])

@@ -15,7 +15,7 @@ import server
 import whop_auth
 
 PAGES = ("/", "/index.html", "/lol", "/sports", "/sports/")
-JOIN = "https://whop.com/joined/1time-test/?a=1&b=2"
+JOIN = "https://whop.com/checkout/plan_8d2GVuU7671mD/?a=1&b=2"   # review 2026-11-30: an override must link the plan itself
 LOAD = "L" * 40
 
 
@@ -129,7 +129,7 @@ def test_landing_content_and_wording(srv):
     ledger, the long per-sport tool lists). No numbers about accuracy, no hedge labels."""
     page = landing()
     s = page.decode("utf-8")
-    assert "{{JOIN_URL}}" not in s and s.count('href="https://whop.com/joined/1time-test/?a=1&amp;b=2"') >= 3
+    assert "{{JOIN_URL}}" not in s and s.count('href="https://whop.com/checkout/plan_8d2GVuU7671mD/?a=1&amp;b=2"') >= 3
     assert s.count('href="/auth/login"') >= 4 and 'href="/record"' not in s and "/api/record" not in s    # owner 2026-11-30
     for sec in ('id="features"', 'id="how"', 'id="signin-error"'):
         assert sec in s
@@ -208,9 +208,9 @@ def test_700_signed_out_visitors_at_once_get_one_shared_page(big_queue, srv):
 def test_landing_bytes_are_one_object_per_version(srv, monkeypatch):
     a, b = landing(), landing()
     assert a is b
-    monkeypatch.setenv("LANDING_JOIN_URL", "https://whop.com/other/")
+    monkeypatch.setenv("LANDING_JOIN_URL", "https://whop.com/checkout/plan_8d2GVuU7671mD?v=other")
     c = landing()
-    assert c is not a and b"https://whop.com/other/" in c
+    assert c is not a and b"https://whop.com/checkout/plan_8d2GVuU7671mD?v=other" in c
 
 
 def test_landing_join_goes_to_checkout_by_default(srv, monkeypatch):

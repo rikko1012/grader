@@ -122,13 +122,16 @@ def test_plans_hide_leaves_plans_out_of_every_list(monkeypatch):
 
 
 def test_monthly_and_weekly_overrides_keep_working_and_the_trial_url_drives_nothing(monkeypatch):
-    monkeypatch.setenv("LANDING_MONTHLY_URL", "https://whop.com/checkout/plan_other/?x=1")
-    monkeypatch.setenv("LANDING_WEEKLY_URL", "https://evil.example/checkout")          # not a whop.com link: ignored
+    """Review 2026-11-30: an override is accepted only as a whop.com link to that same plan (its own plan id in the path), e.g. the
+    checkout with tracking parameters. Updated from 'any whop.com link' (which let LANDING_MONTHLY_URL open the trial) to the
+    owner's 3-plan decision; the override itself keeps working."""
+    monkeypatch.setenv("LANDING_MONTHLY_URL", "https://whop.com/checkout/plan_8d2GVuU7671mD/?x=1")
+    monkeypatch.setenv("LANDING_WEEKLY_URL", "https://evil.example/checkout/plan_4zOzRl7roBDFf")   # not a whop.com link: ignored
     monkeypatch.setenv("LANDING_TRIAL_URL", "https://whop.com/checkout/plan_llXQ8ebwMzfRd")
-    assert server.landing_monthly_url() == plans.join_url() == plans.checkout("monthly") == "https://whop.com/checkout/plan_other/?x=1"
+    assert server.landing_monthly_url() == plans.join_url() == plans.checkout("monthly") == "https://whop.com/checkout/plan_8d2GVuU7671mD/?x=1"
     assert server.landing_weekly_url() == plans.checkout("weekly") == "https://whop.com/checkout/plan_4zOzRl7roBDFf"
     assert [p["checkout"] for p in plans.public_list()] == ["https://whop.com/checkout/plan_4zOzRl7roBDFf",
-                                                             "https://whop.com/checkout/plan_other/?x=1",
+                                                             "https://whop.com/checkout/plan_8d2GVuU7671mD/?x=1",
                                                              "https://whop.com/checkout/plan_G9ohvBxAxCheT"]
     assert not hasattr(server, "landing_trial_url")                                    # no landing button reads LANDING_TRIAL_URL
     # the old constant names stay as read-only aliases of the registry defaults; the Join default is Monthly now
@@ -138,9 +141,48 @@ def test_monthly_and_weekly_overrides_keep_working_and_the_trial_url_drives_noth
     assert (landing_v3.PRICE_M, landing_v3.PRICE_W) == ("$24.99", "$9.99")
 
 
+MONTHLY = "https://whop.com/checkout/plan_8d2GVuU7671mD"
+WEEKLY = "https://whop.com/checkout/plan_4zOzRl7roBDFf"
+# review 2026-11-30: links an override must never put on a button (a plan that is not offered, an unknown Whop pricing option, the
+# member app page, another host, a plan id only in the query or a look-alike host)
+BAD_OVERRIDES = ["https://whop.com/checkout/plan_llXQ8ebwMzfRd", "https://whop.com/checkout/plan_llXQ8ebwMzfRd/?d2c=true",
+                 "https://whop.com/checkout/plan_ZSpLGB3mTmagK", "https://whop.com/checkout/plan_fuM25oisxzQEH",
+                 "https://whop.com/checkout/plan_0n9qau7Yt9G5r", "https://whop.com/checkout/plan_unknownOption1",
+                 "https://whop.com/1timeesports/exp_W6a3m1Ps4dxbCG/app/", "https://whop.com/other/",
+                 "https://whop.com/checkout/plan_llXQ8ebwMzfRd?x=plan_8d2GVuU7671mD",
+                 "https://whop.com.evil.example/checkout/plan_8d2GVuU7671mD", "https://evil.example/whop.com/checkout/plan_8d2GVuU7671mD",
+                 "http://whop.com/checkout/plan_8d2GVuU7671mD", "https://user@whop.com/checkout/plan_8d2GVuU7671mD",
+                 "https://whop.com/checkout/plan_8d2GVuU7671mDX", "https://whop.com/checkout/xplan_8d2GVuU7671mD", "javascript:alert(1)", ""]
+
+
+@pytest.mark.parametrize("bad", BAD_OVERRIDES)
+def test_monthly_and_weekly_overrides_never_open_another_plan(monkeypatch, bad):
+    """Reproduced 2026-11-30: LANDING_MONTHLY_URL set to the trial checkout made every Join button and the 'Monthly $24.99' card open
+    the trial. Now anything but a whop.com link to that plan itself falls back to the registry checkout."""
+    monkeypatch.setenv("LANDING_MONTHLY_URL", bad)
+    monkeypatch.setenv("LANDING_WEEKLY_URL", bad)
+    assert plans.join_url() == plans.checkout("monthly") == server.landing_monthly_url() == MONTHLY
+    assert plans.checkout("weekly") == server.landing_weekly_url() == WEEKLY
+    assert [p["checkout"] for p in plans.public_list()] == [WEEKLY, MONTHLY, "https://whop.com/checkout/plan_G9ohvBxAxCheT"]
+    assert plans.offered_link(bad) == ""
+    monkeypatch.setenv("LANDING_JOIN_URL", bad)
+    assert server.landing_join_url() == MONTHLY
+    # a Monthly link is not accepted as the Weekly override (and the reverse): each plan's link carries its own id
+    monkeypatch.setenv("LANDING_MONTHLY_URL", WEEKLY)
+    monkeypatch.setenv("LANDING_WEEKLY_URL", MONTHLY)
+    assert plans.checkout("monthly") == MONTHLY and plans.checkout("weekly") == WEEKLY
+
+
 def test_classic_join_override_never_opens_the_trial(monkeypatch):
     monkeypatch.setenv("LANDING_JOIN_URL", "https://whop.com/checkout/plan_llXQ8ebwMzfRd")
     assert server.landing_join_url() == "https://whop.com/checkout/plan_8d2GVuU7671mD"
+    monkeypatch.setenv("LANDING_JOIN_URL", "https://whop.com/checkout/plan_ZSpLGB3mTmagK")       # Lifetime: reproduced, now ignored
+    assert server.landing_join_url() == "https://whop.com/checkout/plan_8d2GVuU7671mD"
+    monkeypatch.setenv("LANDING_JOIN_URL", "https://whop.com/checkout/plan_G9ohvBxAxCheT/?y=1")  # an offered plan (Yearly) is accepted
+    assert server.landing_join_url() == "https://whop.com/checkout/plan_G9ohvBxAxCheT/?y=1"
+    monkeypatch.setenv("PLANS_HIDE", "yearly")                                                   # ... only while it is offered
+    assert server.landing_join_url() == "https://whop.com/checkout/plan_8d2GVuU7671mD"
+    monkeypatch.delenv("PLANS_HIDE")
     monkeypatch.setenv("LANDING_JOIN_URL", "https://whop.com/checkout/plan_8d2GVuU7671mD?d=2")
     assert server.landing_join_url() == "https://whop.com/checkout/plan_8d2GVuU7671mD?d=2"
     monkeypatch.delenv("LANDING_JOIN_URL")
@@ -148,9 +190,11 @@ def test_classic_join_override_never_opens_the_trial(monkeypatch):
 
 
 def test_cards_are_escaped_plain_links(monkeypatch):
-    monkeypatch.setenv("LANDING_WEEKLY_URL", 'https://whop.com/c?a=1&b="><script>x</script>')
+    # an accepted override (the Weekly plan's own checkout, review 2026-11-30) whose query tries to break out of the attribute
+    monkeypatch.setenv("LANDING_WEEKLY_URL", 'https://whop.com/checkout/plan_4zOzRl7roBDFf?a=1&b="><script>x</script>')
     g = plans.grid_html()
-    assert "<script" not in g and 'href="https://whop.com/c?a=1&amp;b=&quot;&gt;&lt;script&gt;x&lt;/script&gt;"' in g
+    assert "<script" not in g
+    assert 'href="https://whop.com/checkout/plan_4zOzRl7roBDFf?a=1&amp;b=&quot;&gt;&lt;script&gt;x&lt;/script&gt;"' in g
     hrefs = re.findall(r'<a class="pk-c[^"]*" href="([^"]+)">', g)
     assert len(hrefs) == 3 and all(h.startswith("https://whop.com/") for h in hrefs)
     assert re.findall(r'<a class="pk-c( ft)?"', g) == ["", " ft", ""]               # Monthly (the Join buttons' plan) is marked
@@ -289,8 +333,24 @@ def test_gates_draw_the_plan_list_and_keep_their_links(rel):
     if rel == "web/index.html":
         # Release 2's web/v3/account.js renewLine anchors on '#gate a.go' and the logout link: both stay, plan links never use .go
         assert 'class="go"' in src and 'href="/auth/logout">Sign out</a>' in src and 'class="plan-o' in src
-        assert '<a class="go" style="display:inline-block;text-decoration:none;padding:10px 18px" href="${esc(up)}">Upgrade on Whop</a>` : ""}${planOpts(state.plans)}' in src
+        assert '<a class="go" style="display:inline-block;text-decoration:none;padding:10px 18px" href="${esc(up)}">Join Monthly on Whop</a>` : ""}${planOpts(state.plans)}' in src
     assert "/v3/" not in src or rel.startswith("web/v3/")
+    # review 2026-11-30: the join link reads 'join' (the Monthly checkout), never 'upgrade' (the Whop app page, Renew only)
+    assert not re.search(r"\b(state|s|info|AUTH|me|x\.doc)\.upgrade\b", src), rel
+    assert re.search(r"\b(state|s|info|AUTH|me)\.join\b", src), rel
+
+
+def test_only_the_renew_link_reads_the_whop_app_page_field():
+    """Review 2026-11-30: across every served script and page, the 'upgrade' field (whop_auth.upgrade_url, the Whop app page) feeds
+    one link only: 'Renew on Whop' for a member whose membership ended (web/upgrade.js)."""
+    hits = []
+    for f in sorted((ROOT / "web").rglob("*")):
+        if f.suffix in (".js", ".html") and f.is_file():
+            for n, line in enumerate(f.read_text(encoding="utf-8").splitlines(), 1):
+                if re.search(r"\.upgrade\b", line) and "dataset.upgrade" not in line and "scout.upgrade." not in line:
+                    hits.append((f.relative_to(ROOT).as_posix(), n, line.strip()))
+    assert [h[0] for h in hits] == ["web/upgrade.js", "web/upgrade.js"], hits
+    assert "me.upgrade" in hits[0][2] and "Renew on Whop" in hits[1][2]
 
 
 # -------------------------------------------------------------------------------------------------------- admin comparison

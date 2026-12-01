@@ -37,9 +37,9 @@ import server
 import whop_auth
 import workspace_api
 
-JOIN = "https://whop.com/checkout/plan_test/?a=1&b=2"           # the Monthly checkout (LANDING_MONTHLY_URL) in these tests
-WEEK = "https://whop.com/checkout/plan_week_test/?w=1"          # the Weekly checkout (LANDING_WEEKLY_URL)
-OLD_JOIN = "https://whop.com/checkout/plan_monthly_old/"       # a stale LANDING_JOIN_URL: drives the flag-off page only, never v3
+JOIN = "https://whop.com/checkout/plan_8d2GVuU7671mD/?a=1&b=2"           # the Monthly checkout (LANDING_MONTHLY_URL) in these tests
+WEEK = "https://whop.com/checkout/plan_4zOzRl7roBDFf/?w=1"          # the Weekly checkout (LANDING_WEEKLY_URL)
+OLD_JOIN = "https://whop.com/checkout/plan_8d2GVuU7671mD/?old=1"       # a stale LANDING_JOIN_URL: drives the flag-off page only, never v3
 
 
 def iso(dt):

@@ -4758,9 +4758,9 @@ LANDING_CHECKOUT_URL = LANDING_MONTHLY_URL
 
 def landing_join_url():
     """The flag-off landing (web/landing.html)'s Join buttons: the Monthly checkout (plans.join_url). LANDING_JOIN_URL overrides it
-    without a deploy, except a link to the free-trial plan (not offered: owner 2026-11-30), which is ignored."""
-    v = (os.environ.get("LANDING_JOIN_URL") or "").strip()
-    return v if v and plans.get("trial").plan_id not in v else plans.join_url()
+    without a deploy only with a whop.com link to an offered plan (plans.offered_link: Weekly, Monthly or Yearly by default); a link
+    to the trial, 3 months, 6 months, Lifetime or anything else is ignored (owner 2026-11-30 "3 tops"; review 2026-11-30)."""
+    return plans.offered_link((os.environ.get("LANDING_JOIN_URL") or "").strip()) or plans.join_url()
 
 
 def _whop_url(name, default):
@@ -5385,7 +5385,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/lol/board" and lol_public():
                 if not self.allowed():
                     sess = self.member()
-                    return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url(),
+                    return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(),
                                            "plans": plans.public_list()})
                 body = lol_member_board()
                 return self.send_shared(("lolboard",), 200, body, keep=300) if body else self.send(503, {"error": "lol board not ready"})
@@ -5394,7 +5394,7 @@ class Handler(BaseHTTPRequestHandler):
                 sess = self.member()
                 return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess), "plans": plans.public_list(),
                                        "member": bool(sess and sess["ok"]), "name": (sess or {}).get("name"),
-                                       "upgrade": whop_auth.upgrade_url(), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
+                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
                                        **({"pp_open_link": True} if PP_OPEN_LINK else {})})
             if u.path == "/auth/login" and whop_auth.enabled():
                 # journey 2026-11-30: ?next= is a NEXT_PAGES key or one of the app's own pages (reviews.safe_next: path allow-list,
@@ -5434,7 +5434,7 @@ class Handler(BaseHTTPRequestHandler):
                           "/api/results") and not self.allowed():
                 sess = self.member()
                 return self.send(401, {"error": "members_only", "signed_in": bool(sess),
-                                       "upgrade": whop_auth.upgrade_url(), "plans": plans.public_list()})
+                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "plans": plans.public_list()})
             if u.path == "/api/search":
                 return self.search(q.get("q", "").strip())
             if u.path.startswith("/api/") and u.path not in ("/api/board", "/api/moneylines", "/api/moneyline-games", "/api/slip_studio/batch",
@@ -6433,7 +6433,7 @@ class Handler(BaseHTTPRequestHandler):
         if not SLIP_STUDIO or path not in ("/api/slip_studio/build", "/api/slip_studio/verify", "/api/slip_studio/event"):
             return self.send(404, {"error": "not found"})
         if not self.allowed():
-            return self.send(401, {"error": "members_only", "signed_in": bool(self.member()), "upgrade": whop_auth.upgrade_url(),
+            return self.send(401, {"error": "members_only", "signed_in": bool(self.member()), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(),
                                    "plans": plans.public_list()})
         sid = self.studio_member()
         if not sid:

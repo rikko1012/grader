@@ -12,7 +12,10 @@ Switches, read per call (no deploy needed):
   PLANS_SHOW=weekly,monthly,yearly   comma list of the plan keys offered (registry order whatever the order typed; unknown words
                                ignored; unset, empty or no known key -> DEFAULT_SHOWN). The owner restores another plan without code.
   PLANS_HIDE=weekly            comma list of plan keys left out on top of PLANS_SHOW (landing plan cards, /auth/me 'plans').
-  LANDING_WEEKLY_URL / LANDING_MONTHLY_URL   a https://whop.com/ link replaces that plan's checkout (anything else is ignored).
+  LANDING_WEEKLY_URL / LANDING_MONTHLY_URL   a https://whop.com/ link to THAT plan (its own plan id is one of the link's path
+                               segments, e.g. https://whop.com/checkout/plan_8d2GVuU7671mD?d2c=true) replaces that plan's checkout.
+                               Anything else - another host, or a link to the trial, 3 months, 6 months, Lifetime or any other
+                               Whop pricing option - is ignored (review 2026-11-30: an override must not undo the 3-plan decision).
   LANDING_TRIAL_URL            kept as config but unused while the trial is not offered: it changes the trial card's link only,
                                and that card shows only when PLANS_SHOW names 'trial'. No landing button reads it.
 
@@ -22,6 +25,7 @@ token) compares them with Whop's plan API so the owner sees when a price on Whop
 import html
 import os
 from collections import namedtuple
+from urllib.parse import urlsplit
 
 VERIFIED_ON = "2026-11-30"
 CHECKOUT = "https://whop.com/checkout/"
@@ -62,16 +66,33 @@ def default_checkout(p):
     return CHECKOUT + p.plan_id
 
 
+def links_to(url, plan_id):
+    """True when url is a https://whop.com link whose path has plan_id as one of its segments (the checkout of that very plan, with
+    any query). Parsed, never a substring test: '?x=plan_...' or 'https://whop.com.evil/plan_...' does not count."""
+    try:
+        u = urlsplit(url or "")
+    except ValueError:
+        return False
+    return (u.scheme == "https" and u.netloc.lower() == "whop.com" and bool(plan_id)
+            and plan_id in [seg for seg in u.path.split("/") if seg])
+
+
 def checkout(key):
-    """The plan's checkout link: the registry's https://whop.com/checkout/<plan_id>, or the whop.com link in that plan's URL_ENV
-    variable when one is set."""
+    """The plan's checkout link: the registry's https://whop.com/checkout/<plan_id>, or the link in that plan's URL_ENV variable
+    when it is a whop.com link to that same plan (links_to); any other value is ignored."""
     p = _BY_KEY[key]
     env = URL_ENV.get(key)
     if env:
         v = (os.environ.get(env) or "").strip()
-        if v.startswith("https://whop.com/"):
+        if links_to(v, p.plan_id):
             return v
     return default_checkout(p)
+
+
+def offered_link(url):
+    """url when it is a whop.com link to one of the offered plans (visible()), else '' (a link to a plan that is not offered, or
+    to anything else, never reaches a button)."""
+    return url if any(links_to(url, p.plan_id) for p in visible()) else ""
 
 
 def _keys(name):
