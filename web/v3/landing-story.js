@@ -309,35 +309,46 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const windowEl = $('.review-window'), track = $('.review-track');
   if (!windowEl || !track) return;
-  const originals = [...track.children];
-  originals.forEach(el => { const copy = el.cloneNode(true); copy.setAttribute('aria-hidden','true'); copy.inert = true; track.append(copy); });
+  // each published review appears once (2026-12-01 carousel-1201: no cloned copies, so no loop): the carousel drifts to the last
+  // card and stops there; Play at the end goes back to the first card. When every card fits, nothing scrolls and the controls hide.
+  const cards = [...track.children];
   let reviewPaused = reduced.matches, reviewVisible = false, hover = false, focused = false, last = 0, fractionalTravel = 0;
-  const reviewButton = $('#review-play');
+  const reviewButton = $('#review-play'), reviewControls = [$('#review-prev'), reviewButton, $('#review-next')];
+  function maxScroll() { return Math.max(0, windowEl.scrollWidth - windowEl.clientWidth); }
   function reviewState() {
     reviewButton.textContent = reviewPaused ? 'Play' : 'Pause';
     reviewButton.setAttribute('aria-label', `${reviewPaused ? 'Play' : 'Pause'} review carousel`);
   }
-  function loopWidth() { return originals.length ? track.children[originals.length].offsetLeft - track.children[0].offsetLeft : 0; }
+  function reviewControlsState() {
+    const off = !cards.length || maxScroll() <= 1;
+    reviewControls.forEach(b => b.disabled = off);
+    if (reviewButton.parentElement) reviewButton.parentElement.style.display = off ? 'none' : '';
+  }
   function animateReviews(t) {
     const elapsed = last ? Math.min(t-last, 60) : 0; last = t;
-    if (originals.length && !reviewPaused && reviewVisible && !hover && !focused && !document.hidden) {
+    const max = maxScroll();
+    if (cards.length && max > 1 && !reviewPaused && reviewVisible && !hover && !focused && !document.hidden) {
       fractionalTravel += elapsed * .026; const pixels = Math.floor(fractionalTravel); fractionalTravel -= pixels; windowEl.scrollLeft += pixels;
-      const width = loopWidth(); if (width && windowEl.scrollLeft >= width) windowEl.scrollLeft -= width;
+      if (windowEl.scrollLeft >= max - 1) { reviewPaused = true; reviewState(); }
     }
     requestAnimationFrame(animateReviews);
   }
-  reviewButton.addEventListener('click', () => { reviewPaused = !reviewPaused; reviewState(); });
+  reviewButton.addEventListener('click', () => {
+    reviewPaused = !reviewPaused; reviewState();
+    if (!reviewPaused && windowEl.scrollLeft >= maxScroll() - 1) windowEl.scrollLeft = 0;
+  });
   function moveReview(direction) {
-    if (!originals.length) return;
+    if (!cards.length) return;
     reviewPaused = true; reviewState();
-    const width = loopWidth(), step = track.children[1].offsetLeft - track.children[0].offsetLeft;
-    if (direction < 0 && windowEl.scrollLeft < step/2) windowEl.scrollLeft += width;
-    if (direction > 0 && windowEl.scrollLeft >= width) windowEl.scrollLeft -= width;
-    windowEl.scrollBy({left:direction*step, behavior:reduced.matches?'instant':'smooth'});
+    const step = cards.length > 1 ? cards[1].offsetLeft - cards[0].offsetLeft : cards[0].offsetWidth;
+    const left = Math.min(maxScroll(), Math.max(0, windowEl.scrollLeft + direction*step));
+    windowEl.scrollTo({left, behavior:reduced.matches?'instant':'smooth'});
   }
   $('#review-prev').addEventListener('click',()=>moveReview(-1));
   $('#review-next').addEventListener('click',()=>moveReview(1));
-  if(!originals.length) [reviewButton,$('#review-prev'),$('#review-next')].forEach(b=>b.disabled=true);
+  reviewControlsState();
+  if (window.ResizeObserver) { const ro = new ResizeObserver(reviewControlsState); ro.observe(windowEl); ro.observe(track); }
+  else addEventListener('resize', reviewControlsState);
   windowEl.addEventListener('mouseenter',()=>hover=true);
   windowEl.addEventListener('mouseleave',()=>hover=false);
   windowEl.addEventListener('focusin',()=>focused=true);

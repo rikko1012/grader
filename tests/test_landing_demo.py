@@ -35,9 +35,11 @@ ROOT = landing_v3.ROOT
 # 2026-12-01 picksfaq-1201 (owner: "Landing page says not a picks group but it is?"): landing-story.html (included list + FAQ q1),
 # v3/landing.html (FAQ q1) say membership includes 1Time's daily esports picks and community; landing-story.html/.js headlines
 # rewritten in bettor voice (owner: use PickFinder-style language, focused on our product).
+# 2026-12-01 carousel-1201 (owner brief: no duplicate cards): landing-story.js stops cloning the review cards to loop; each
+# published review appears once, the carousel stops at the last card and its controls hide when every card fits.
 PINNED = {
     "web/v3/landing-story.html": "cf1620c4ae274693", "web/v3/landing-story.css": "43e9933eb88c331a",
-    "web/v3/landing-story.js": "07ae640d25228daf", "web/v3/landing-hero.css": "7eca23e52fc0fc5b",
+    "web/v3/landing-story.js": "ad9c5de4d2e1f07d", "web/v3/landing-hero.css": "7eca23e52fc0fc5b",
     "web/v3/landing-hero.js": "0a5af0dc96e11888", "web/v3/landing-features.css": "2b89da07a8d4d7e9",
     "web/v3/landing-features.js": "db64d649264cab0b", "web/v3/landing.html": "f956c05c5455aefd",
     "web/v3/landing-page.css": "19ce683559008abc", "web/v3/landing-page.js": "62f116f87fbd7bde",

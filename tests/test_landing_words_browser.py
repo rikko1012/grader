@@ -252,3 +252,48 @@ def test_v3_overlay_crop_renders_without_a_size(browser, served):
         assert not p.errs, p.errs
     finally:
         c.close()
+
+
+# 2026-12-01 carousel-1201 (owner brief: no duplicate cards): the story page's reviews carousel used to clone every card (aria-hidden,
+# inert) so it could loop; each published review now appears exactly once, at every width, in every story variant.
+@pytest.mark.parametrize("size", [(320, 640), (390, 844), (1440, 900)], ids=lambda s: str(s[0]))
+@pytest.mark.parametrize("variant", ["story", "story-nohero", "story-theatre"])
+def test_story_reviews_carousel_shows_each_review_once(browser, served, variant, size):
+    url = served(variant)
+    c, p = open_(browser, url, size)
+    try:
+        win = p.locator(".review-window")
+        assert win.count() == 1, variant
+        win.scroll_into_view_if_needed(); p.wait_for_timeout(200)
+        shot(p, f"reviews-{variant}-{size[0]}", el=p.locator(".member-carousel"))
+        # every card, aria-hidden / inert copies included
+        cards = p.evaluate("""() => [...document.querySelectorAll('.review-track > *')].map(e => ({
+            text: (e.querySelector('blockquote') || e).textContent.trim(), hidden: e.getAttribute('aria-hidden'), inert: !!e.inert}))""")
+        texts = [c_["text"] for c_ in cards]
+        assert len(cards) == len(RV["reviews"]), (variant, size, texts)
+        assert len(set(texts)) == len(cards), (variant, size, texts)
+        assert not any(c_["hidden"] or c_["inert"] for c_ in cards), cards
+        # reduced motion: the carousel starts paused; the arrow keys move it one card when there is room to scroll, and never past
+        # either end (no wrap-around through copies)
+        st = p.evaluate("""() => { const w = document.querySelector('.review-window');
+            return {max: w.scrollWidth - w.clientWidth, play: document.getElementById('review-play').textContent.trim(),
+                    disabled: ['review-prev', 'review-play', 'review-next'].map(i => document.getElementById(i).disabled)}; }""")
+        assert st["play"] == "Play", st
+        if st["max"] > 1:
+            assert st["disabled"] == [False, False, False], st
+            win.focus()
+            p.keyboard.press("ArrowRight"); p.wait_for_timeout(150)
+            x1 = p.evaluate("document.querySelector('.review-window').scrollLeft")
+            assert x1 > 0, st
+            for _ in range(len(cards) + 1):
+                p.keyboard.press("ArrowRight"); p.wait_for_timeout(100)
+            assert p.evaluate("document.querySelector('.review-window').scrollLeft") <= st["max"] + 1
+            p.keyboard.press("ArrowLeft"); p.wait_for_timeout(150)
+            assert p.evaluate("document.querySelector('.review-window').scrollLeft") < st["max"]
+        else:                                   # every card fits: nothing to scroll, so the controls are off and hidden
+            assert st["disabled"] == [True, True, True], st
+            assert not p.locator(".review-controls").is_visible() and not p.locator("#review-play").is_visible()
+        assert p.evaluate("document.documentElement.scrollWidth") <= size[0]
+        assert not p.errs, p.errs
+    finally:
+        c.close()
