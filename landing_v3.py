@@ -993,7 +993,8 @@ def build_ad(srv, join_url, fetch=True):
         "PLAN_GRID": grid,
         "PLANS_DATE": esc("checked " + _date(_ts(plans.VERIFIED_ON + "T00:00:00Z"))),
         "RV_CARDS": cards, "RV_N": str(nrv),
-        "RV_SUM": (f'<span aria-hidden="true">★&nbsp;{avg:.1f} · </span><span class="sr-only">Rated {avg:.1f} out of 5 from </span>'
+        # "·&nbsp;": the summary link is a flex box, which drops an ordinary space at the end of its first item ("4.8 ·12", 2026-12-01)
+        "RV_SUM": (f'<span aria-hidden="true">★&nbsp;{avg:.1f} ·&nbsp;</span><span class="sr-only">Rated {avg:.1f} out of 5 from </span>'
                    f'{nrv} member reviews, all published' if avg is not None else f"{nrv} member reviews, all published"),
     }
     out = _template()

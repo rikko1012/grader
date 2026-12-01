@@ -47,7 +47,7 @@
     who: 'Lucky', role: 'Entry', match: 'Envy vs Nexus', when: 'Fri 20 Nov, 15:00 UTC', event: 'RUSH: Brno 2026',
     tiles: [['Kills/map', '14.37', '+0.12', 'near'], ['HS/map', '7.13', '+0.38', 'good'], ['Rating', '1.08', '+0.08', 'good'], ['KPR', '0.64', '0.00', 'near']],
     legend: '3 mo vs 12-mo avg; per-map vs line pace; rating vs 1.00',
-    side: 'Over', line: 28.5, stat: 'Kills', scope: 'Maps 1-2', chance: 57.5, grade: 'B', tier: 'b', stake: '0.5U',
+    side: 'Over', line: 28.5, stat: 'Kills', scope: 'Maps 1-2', chance: 57.5, grade: 'B', tier: 'b',
     last10: [37, 20, 24, 30, 26, 29, 26, 16, 29, 52], book: 'Underdog', checked: 9,
     src: 'The player page · from the Grader CS2 board, Nov 19, 16:20 UTC',
     row: { who: 'ROUX', sub: 'Over 10.5 Kills · Map 1 · Underdog', chance: 73.0, grade: 'A-', tier: 'a' },
@@ -79,14 +79,14 @@
     var c = CAP, hits = c.last10.filter(function (v) { return v > c.line; }).length;
     var tiles = function (a) { return '<dl>' + a.map(function (t) { return '<div class="sc-stat is-' + t[3] + '"><dt>' + t[0] + '</dt><dd><b>' + t[1] + '</b><i>' + t[2] + '</i></dd></div>'; }).join('') + '</dl>'; };
     var f = h('figure', 'v3-crop');
-    f.setAttribute('aria-label', 'The Grader player page: ' + c.who + ', ' + c.side + ' ' + c.line + ' ' + c.stat.toLowerCase() + ', ' + c.scope + ', ' + c.chance.toFixed(1) + '% Model estimate, grade ' + c.grade + ', stake ' + c.stake);
+    f.setAttribute('aria-label', 'The Grader player page: ' + c.who + ', ' + c.side + ' ' + c.line + ' ' + c.stat.toLowerCase() + ', ' + c.scope + ', ' + c.chance.toFixed(1) + '% Model estimate, grade ' + c.grade);
     f.innerHTML = '<div class="v3-crop__in">'
       + '<div class="v3-crop__id"><span class="sc-avatar" style="--t1:#3b5bff"><span class="sc-avatar__face" aria-hidden="true">' + c.who.charAt(0) + '</span></span>'
       + '<div><b>' + c.who + '</b><small>' + c.role + ', ' + c.match + '</small><small>' + c.when + ' · ' + c.event + '</small></div><span class="sc-chip">CS2</span></div>'
       + '<div class="sc-statgrid v3-crop__grid">' + tiles([c.tiles[0], c.tiles[2]]) + tiles([c.tiles[1], c.tiles[3]]) + '<p class="sc-statgrid__legend">' + c.legend + '</p></div>'
       + '<div class="sc-pick"><div class="sc-pick__side"><span class="sc-scout-tag">Grader</span><b>' + c.side + ' ' + c.line + '</b><small>' + c.stat + ' · ' + c.scope + '</small></div>'
       + '<div class="sc-pick__chance"><b class="sc-num">' + c.chance.toFixed(1) + '%</b><span class="sc-meter"><i style="width:' + c.chance.toFixed(1) + '%"></i></span><small>Model estimate</small></div>'
-      + '<div class="sc-pick__stake"><span class="sc-grade sc-grade--lg" data-tier="' + c.tier + '">' + c.grade + '</span><small>Stake <b>' + c.stake + '</b></small></div>'
+      + '<div class="sc-pick__stake"><span class="sc-grade sc-grade--lg" data-tier="' + c.tier + '">' + c.grade + '</span><small>Grade</small></div>'
       + '<div class="sc-pick__foot"><span class="v3-l10">' + spark(c.last10, c.line) + '<span><b>' + hits + '/10</b> ' + c.side + '</span></span>'
       + '<span class="sc-book">' + c.book + ' · checked ' + c.checked + ' min ago</span></div></div>'
       + '</div><figcaption class="v3-cap">' + c.src + '</figcaption>';

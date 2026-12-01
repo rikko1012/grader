@@ -21,17 +21,17 @@
 
   const ROWS = [
     {name: 'Twistzz', role: 'IGL · Rifler', team: 'FaZe', match: 'FaZe vs HEROIC', proj: 28.8,
-      ud: {line: 29.5, from: 30.5, side: 'Under', p: 53.8, g: null, u: 0, hit: 7, edge: 0.3}, pp: {line: 30.5, side: 'Under', p: 58.8, g: 'B', u: 0.5, hit: 7, edge: 1.1}},
+      ud: {line: 29.5, from: 30.5, side: 'Under', p: 53.8, g: null, hit: 7, edge: 0.3}, pp: {line: 30.5, side: 'Under', p: 58.8, g: 'B', hit: 7, edge: 1.1}},
     {name: 'JBOEN', role: 'AWPer', team: 'FaZe', match: 'FaZe vs HEROIC', proj: 28.4,
-      ud: {line: 29.5, from: 31.5, side: 'Under', p: 55.7, g: 'B-', u: 0.5, hit: 5, edge: 2.2}, pp: {line: 30, side: 'Under', p: 58.6, g: 'B', u: 0.5, hit: 5, edge: 0.9}},
+      ud: {line: 29.5, from: 31.5, side: 'Under', p: 55.7, g: 'B-', hit: 5, edge: 2.2}, pp: {line: 30, side: 'Under', p: 58.6, g: 'B', hit: 5, edge: 0.9}},
     {name: 'jcobbb', role: 'Entry', team: 'FaZe', match: 'FaZe vs HEROIC', proj: 26.7,
-      ud: {line: 28.5, side: 'Under', p: 59.3, g: 'B', u: 0.5, hit: 7, edge: 5.8}, pp: {line: 28.5, side: 'Under', p: 59.3, g: 'B', u: 0.5, hit: 7, edge: 1.6}},
+      ud: {line: 28.5, side: 'Under', p: 59.3, g: 'B', hit: 7, edge: 5.8}, pp: {line: 28.5, side: 'Under', p: 59.3, g: 'B', hit: 7, edge: 1.6}},
     {name: 'C4LLM3SU3', role: 'Rifler', team: 'Lynn Vision', match: 'Lynn Vision vs PARIVISION', proj: 25.7,
-      ud: {line: 23.5, side: 'Over', p: 61.7, g: 'B', u: 0.5, hit: 7, edge: 8.2}, pp: {line: 25, side: 'Over', p: 54.1, g: null, u: 0, hit: 7, edge: -3.6}},
+      ud: {line: 23.5, side: 'Over', p: 61.7, g: 'B', hit: 7, edge: 8.2}, pp: {line: 25, side: 'Over', p: 54.1, g: null, hit: 7, edge: -3.6}},
     {name: 'EmiliaQAQ', role: 'Rifler', team: 'Lynn Vision', match: 'Lynn Vision vs PARIVISION', proj: 25.9,
-      ud: {line: 23.5, side: 'Over', p: 62.7, g: 'B', u: 0.5, hit: 7, edge: 9.2}, pp: {line: 24.5, side: 'Over', p: 57.6, g: 'B', u: 0.5, hit: 7, edge: -0.1}},
+      ud: {line: 23.5, side: 'Over', p: 62.7, g: 'B', hit: 7, edge: 9.2}, pp: {line: 24.5, side: 'Over', p: 57.6, g: 'B', hit: 7, edge: -0.1}},
     {name: 'FL1T', role: 'Lurker', team: 'PARIVISION', match: 'Lynn Vision vs PARIVISION', proj: 27.5,
-      ud: {line: 29.5, from: 28.5, side: 'Under', p: 60.0, g: 'B', u: 0.5, hit: 6, edge: 6.5}, pp: {line: 30, side: 'Under', p: 63.1, g: 'B+', u: 1, hit: 6, edge: 5.4}}
+      ud: {line: 29.5, from: 28.5, side: 'Under', p: 60.0, g: 'B', hit: 6, edge: 6.5}, pp: {line: 30, side: 'Under', p: 63.1, g: 'B+', hit: 6, edge: 5.4}}
   ];
   /* Twistzz card, PrizePicks 30.5 (forecast 211105): last 20 Maps 1-2 totals, newest first; saved factors; HLTV 12-month map totals */
   const LAST20 = [28, 26, 20, 23, 27, 41, 47, 12, 34, 23, 23, 34, 32, 25, 38, 43, 39, 35, 39, 37];
@@ -147,7 +147,7 @@
         $('.fx-ln small', tr).textContent = APP[a];
         $('.fx-sd', tr).innerHTML = sideTag(o.side);
         tween($('.fx-pc', tr), o.p, 1, '%', first ? 900 : 520);
-        $('.fx-gr', tr).innerHTML = letter(o) + `<small>Stake <b>${o.u}U</b></small>`;
+        $('.fx-gr', tr).innerHTML = letter(o);
         const h = $('.fx-hit', tr); h.innerHTML = `<b>${o.hit}</b>/10`; h.className = 'fx-hit ' + hitCls(o.hit / 10);
         const ed = $('.fx-ed', tr); ed.innerHTML = `<b>${sgn(o.edge)}</b> pts`; ed.className = 'fx-ed ' + (o.edge > 0 ? 'pos' : 'neg');
         $('.fx-cmp', tr).innerHTML = diff ? `<b>2 lines</b><small>${ln(Math.min(o.line, x.line))}–${ln(Math.max(o.line, x.line))}</small>` : `<b>2 books</b><small>at ${ln(o.line)}</small>`;
@@ -206,7 +206,6 @@
       $$('.fx-sides span', el).forEach((sp, i) => { sp.innerHTML = `${i ? 'Under' : 'Over'} ${ln(o.line)}${i ? ' <i>Grader</i>' : ''}`; });
       tween($('.fx-big', el), o.p, 1, '%', 800);
       $('.fx-pg', el).innerHTML = letter(o);
-      $('.fx-pu', el).textContent = o.u + 'U';
       $('.fx-pgap', el).innerHTML = `<b>−${gap.toFixed(1)}</b><small>below the line</small>`;
       $('.fx-pmk', el).innerHTML = book === 'ud' ? '<small>Market chance</small><b>50.0%</b><small>From Underdog prices</small>' : '<small>Market chance</small><b>—</b><small>No prices on PrizePicks</small>';
       $('.fx-padd', el).textContent = added ? `Added Under ${ln(o.line)}` : `Add Under ${ln(o.line)}`; $('.fx-padd', el).classList.toggle('done', added);
@@ -229,7 +228,7 @@
       <div class="fx-match"><div><b>FaZe</b><small>VRS #27</small></div><div><small>PGL Major Singapore 2026</small><b>Best of 3</b></div><div><b>HEROIC</b><small>VRS #21</small></div></div>
       <div class="fx-cols"><div class="fx-dp"><div class="fx-dph"><div><small>Kills, Maps 1-2</small><b class="fx-pline"></b></div><span class="fx-psel"></span></div><small class="fx-pseen"></small>
         <div class="fx-sides"><span></span><span class="on"></span></div>
-        <div class="fx-dpg"><div><small>Chance Under</small><b class="fx-big" data-v="50">50.0%</b><small>Model estimate</small></div><div><small>Grade</small><span class="fx-pg"></span></div><div><small>Stake</small><b class="fx-pu"></b></div></div>
+        <div class="fx-dpg"><div><small>Chance Under</small><b class="fx-big" data-v="50">50.0%</b><small>Model estimate</small></div><div><small>Grade</small><span class="fx-pg"></span></div></div>
         <div class="fx-dpg sm"><div><small>Projection</small><b>${f1(T.proj)}</b><small>Maps 1-2</small></div><div><small>Gap to line</small><span class="fx-pgap"></span></div><div class="fx-pmk"></div></div>
         <button type="button" class="fx-padd"></button><div class="fx-ptal"></div></div>
       <div class="fx-rt"><div class="fx-tabs" role="tablist">${[['overview', 'Overview'], ['lines', 'Lines'], ['stats', 'Stats']].map(t => `<button type="button" role="tab" data-tab="${t[0]}" aria-selected="${t[0] === tab}">${t[1]}</button>`).join('')}</div><div class="fx-tp" role="tabpanel"></div></div></div>
