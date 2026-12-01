@@ -209,7 +209,9 @@ def test_studio_records_flag_on_and_off(state, monkeypatch):
 
 
 def _hub_row(**kw):
-    return _row(team="A", team_name="Alpha", opp_name="Beta", match_slug="hltv-1-alpha-vs-beta", start="2026-11-06T18:00:00Z", **kw)
+    # both sides listed, as every live Underdog board row states them (os-3 reads an unlisted side as not offered)
+    return _row(team="A", team_name="Alpha", opp_name="Beta", match_slug="hltv-1-alpha-vs-beta", start="2026-11-06T18:00:00Z",
+                over_available=True, under_available=True, **kw)
 
 
 def test_hub_record_flag_on_has_no_letter_and_the_hash_hides_it(state, monkeypatch):
