@@ -268,6 +268,34 @@ def test_a_cut_answer_is_a_failed_read_not_a_withdrawal(env, monkeypatch):
     assert causes and 'withdrawn' not in causes and causes <= {'partial_response', 'withdrawn'}
 
 
+def test_a_real_mass_withdrawal_leaves_by_its_300_s_and_once_listed_is_classed_withdrawn(env, monkeypatch):
+    """A real mass withdrawal looks like a cut answer until /leagues is re-read: the withdrawn rows are never shown past their
+    own 300 s (the bound: they stay on the board up to their 300 s, as after any failed read), and once /leagues lists the lower
+    count the next read is taken whole and only the still-offered lines come back. (The detector classes the rows that aged out
+    first as partial_response: it cannot tell until the re-read list confirms.)"""
+    setup(env, monkeypatch, listed={**TAB82_EPL, 14: ('EPL', 400, 'soccer', None)})
+    epl(env, n=12, alt=388)
+    run(env, 8)
+    epl(env, n=3, alt=97)                                           # PrizePicks pulled 9 of 12 standard lines (and 291 demons)
+    env['listed'][14] = ('EPL', 100, 'soccer', None)                # /leagues says so too
+    gone = {f'14s{i}' for i in range(3, 12)}
+    cut_at = env['clock'].t
+    left_at = None
+    for _ in range(20):
+        _calls, snap = run(env, 1)[0]
+        built = datetime.fromisoformat(snap['built_at'].replace('Z', '+00:00'))
+        for r in snap['offers']:                                    # never a withdrawn row past its own 300 s
+            assert (built - datetime.fromisoformat(r['observed_at'].replace('Z', '+00:00'))).total_seconds() <= board.MAX_AGE
+        if left_at is None and not gone & {r['offer_id'] for r in board_rows(snap, built)}:
+            left_at = built
+    assert left_at is not None and (left_at - cut_at).total_seconds() <= board.MAX_AGE, (left_at, cut_at)
+    st = board._read_json(env['dir'] / board.PP_STATE, {})
+    assert (st['per']['14'].get('error') or None) is None           # the read after the re-read list is taken whole
+    assert {r['offer_id'] for r in st['per']['14']['rows'] if r['variant'] == 'standard'} == {'14s0', '14s1', '14s2'}
+    shown = {r['offer_id'] for r in board_rows(snap, built) if r.get('pp_league') == 'EPL' and r['variant'] == 'standard'}
+    assert shown == {'14s0', '14s1', '14s2'}                        # withdrawn lines never come back
+
+
 def two_games(env, a_start, b_start, a=(12, 188), b=(12, 188)):
     """The EPL tab with two matches: a[0] / b[0] standard lines and a[1] / b[1] demon lines each."""
     def body(tag, start, n, alt, game):
