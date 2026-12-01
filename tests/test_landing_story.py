@@ -129,5 +129,7 @@ def test_motion_and_empty_carousel_safeguards_are_present():
     css=landing_v3.STORY_ASSETS['STORY_CSS'].read_text(encoding='utf-8')
     assert 'prefers-reduced-motion' in css and 'prefers-reduced-motion' in js
     assert 'document.hidden' in js and 'IntersectionObserver' in js
-    assert 'if (!originals.length) return' in js
-    assert 'copy.inert = true' in js
+    assert 'if (!cards.length) return' in js
+    # 2026-12-01 carousel-1201: each published review appears once; the carousel never clones cards to loop
+    carousel=js[js.index("const windowEl = $('.review-window')"):]
+    assert 'cloneNode' not in carousel and 'track.append' not in carousel
