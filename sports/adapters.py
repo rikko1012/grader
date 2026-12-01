@@ -184,8 +184,10 @@ def pp_offers(body, lg, observed_at, resolver=None) -> Batch:
             event_ref=f"{away} @ {home}" if away and home else a.get("description"), player_id=pid,
             player_name=name, player_key=names.key(name), team=team, stat=stat, source_stat=stat_label, scope=scope,
             line=line,
-            sides=(SideQuote("over", wager in (None, "under_or_over", "over")),
-                   SideQuote("under", wager in (None, "under_or_over", "under"))),
+            # owner 2026-12-01 ("Not offered - yes it is offered"): the app takes both sides on a standard line whatever
+            # allowed_wager_types says; goblin / demon keep the feed's sides
+            sides=(SideQuote("over", (a.get("odds_type") or "standard") == "standard" or wager in (None, "under_or_over", "over")),
+                   SideQuote("under", (a.get("odds_type") or "standard") == "standard" or wager in (None, "under_or_over", "under"))),
             variant=_PP_VARIANT.get(a.get("odds_type") or "standard", "unknown"), promotional=promo,
             availability="open", rule_version=RULE_VERSIONS["prizepicks"], listed_start_utc=start,
             listed_time_kind="start", source_updated_at=upd, observed_at=observed_at, source_time_unknown=upd is None,

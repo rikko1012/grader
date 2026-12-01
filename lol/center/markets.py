@@ -134,15 +134,19 @@ def parse_underdog(body):
 
 
 def pp_sides(wagers, odds_type, adjusted):
-    """Sides the PrizePicks feed offers (same reading as the CS2 prizepicks.directions): allowed_wager_types when sent;
-    a standard / promo line without it -> both; a goblin / demon (adjusted odds) line without it -> More offered, Less
-    not confirmed."""
-    w = {str(x).lower() for x in (wagers or [])}
+    """Sides PrizePicks offers (same rule as the CS2 prizepicks.directions): a standard / promo line offers both sides
+    whatever allowed_wager_types says (owner 2026-10-18 and 2026-12-01: the app takes Less on lines the feed marks 'over');
+    a goblin / demon (adjusted odds) line follows the feed when sent, else More offered and Less not confirmed."""
+    if isinstance(wagers, str):
+        wagers = [wagers]
+    w = set()
+    for x in wagers or []:
+        w |= {tok.strip() for tok in str(x).lower().replace(",", "_or_").split("_or_") if tok.strip() in ("over", "under")}
+    if odds_type not in ("goblin", "demon") and not adjusted:
+        return {"higher": {"offered": True}, "lower": {"offered": True}, "basis": "standard line: both sides offered in the app"}
     if w:
         return {"higher": {"offered": "over" in w}, "lower": {"offered": "under" in w}, "basis": "allowed_wager_types"}
-    if odds_type in ("goblin", "demon") or adjusted:
-        return {"higher": {"offered": True}, "lower": {"offered": None}, "basis": "adjusted-odds line, no allowed sides sent"}
-    return {"higher": {"offered": True}, "lower": {"offered": True}, "basis": "standard line, no restriction sent"}
+    return {"higher": {"offered": True}, "lower": {"offered": None}, "basis": "adjusted-odds line, no allowed sides sent"}
 
 
 def parse_prizepicks(body):

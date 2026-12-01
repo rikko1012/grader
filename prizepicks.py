@@ -115,20 +115,35 @@ def _plain(text):
     return "".join(c for c in t if not unicodedata.combining(c)).strip()
 
 
+def _wager_tokens(wagers):
+    """allowed_wager_types as a set of sides: the feed sends a string ('over', 'under_or_over') or a list."""
+    if isinstance(wagers, str):
+        wagers = [wagers]
+    out = set()
+    for x in wagers or []:
+        for tok in str(x).lower().replace(",", "_or_").split("_or_"):
+            if tok.strip() in ("over", "under"):
+                out.add(tok.strip())
+    return out
+
+
 def directions(wagers, odds_type, adjusted=False):
-    """Which sides the FEED offers for one line (2026-10-14 owner: the directions actually available, never a blanket
-    'More only'): allowed_wager_types when PrizePicks sends it ('over' -> Over only); no field on a standard / promo line
-    -> both sides (as on the app); no field on an adjusted-odds goblin / demon line -> Over offered, Under NOT CONFIRMED by
-    the feed (it states no restriction there, so it is neither claimed available nor claimed impossible).
-    higher / lower = 1.0 when offered, None otherwise (the existing row fields); direction_basis says why."""
-    w = {str(x).lower() for x in (wagers or [])}
+    """Which sides PrizePicks offers for one line.
+    Standard / promo line: BOTH sides, whatever allowed_wager_types says. The owner opened these lines in the PrizePicks app
+    (2026-10-18, again 2026-12-01: "Not offered - yes it is offered") - the partner feed marks many esports standard lines
+    'over' while the app takes Less on them, so the field is not trusted on a standard line (kept in direction_basis).
+    Goblin / demon (adjusted odds): the feed's sides when sent ('under' listed -> Less offered); otherwise More offered and
+    Less not confirmed. higher / lower = 1.0 when offered, None otherwise; direction_basis says why."""
+    w = _wager_tokens(wagers)
+    sent = ", ".join(sorted(w)) if w else "none"
+    if odds_type not in ("goblin", "demon") and not adjusted:
+        return {"higher": 1.0, "lower": 1.0,
+                "direction_basis": f"standard line: both sides offered in the app (feed allowed_wager_types: {sent})"}
     if w:
         return {"higher": 1.0 if "over" in w else None, "lower": 1.0 if "under" in w else None,
-                "direction_basis": "feed allowed_wager_types: " + ", ".join(sorted(w))}
-    if odds_type in ("goblin", "demon") or adjusted:
-        return {"higher": 1.0, "lower": None,
-                "direction_basis": f"{odds_type} line with adjusted odds: the feed states no allowed sides - Less not confirmed"}
-    return {"higher": 1.0, "lower": 1.0, "direction_basis": "feed states no restriction (standard line)"}
+                "direction_basis": f"{odds_type} line: feed allowed_wager_types: {sent}"}
+    return {"higher": 1.0, "lower": None,
+            "direction_basis": f"{odds_type} line with adjusted odds: the feed states no allowed sides - Less not confirmed"}
 
 
 # Offers whose sides the owner confirmed in the PrizePicks app because the feed's allowed_wager_types said "over" only.
