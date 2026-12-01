@@ -666,8 +666,10 @@ def pp_credit_carry_on():
 #     without them - removed at once, as before), or not confirmed: rate_limited / read_failed / partial_response /
 #     not_reread / unmapped / state_lost (their source was not read back in time; they left by the 300 s rule, unchanged).
 #   - a cut answer (_cut_answer: under PARTIAL_RATIO both of the tab's unstarted member lines still on the board and of what
-#     /leagues lists) is a failed read ("partial_tab"), like an empty listed tab: its last good rows keep their own observed_at
-#     (so they still leave at 300 s) and /leagues is re-read. A kick-off never counts as a cut (started lines are left out).
+#     /leagues lists) is taken whole, as before (lines it leaves out leave at once - a withdrawn offer is never kept actionable;
+#     the lines it holds stay fresh), but it is "not confirmed": the detector classes it partial_response (never withdrawn),
+#     /leagues is re-read and the tab gets the quick retry, so lines a truly cut answer left out come back on the retry. A
+#     kick-off never counts as a cut (started lines are left out).
 #   - a kept league tab's one failed read that is not a rate limit is retried on the next run that has a request to spend
 #     (as tab 82 already was); never after a 429 / Retry-After, never more requests (the level's credit still pays).
 #   - the back-off's one request per REREAD_MIN_S (opened exactly when tab 82 is due, as before) goes to the source (tab 82 or a
@@ -691,8 +693,8 @@ def _cut_answer(entry, found, seen, listed, observed):
     """A cut answer (soccer-collapse-1201): BOTH under PARTIAL_RATIO of the member lines of this tab's last good read that are
     still inside their 300 s and not started (at least COLLAPSE_MIN of them - so a kick-off, which takes its lines off
     PrizePicks, is never one) AND under PARTIAL_RATIO of what /leagues lists for the tab (at least PARTIAL_MIN_LISTED). A real
-    mass withdrawal of unstarted lines looks the same until /leagues is re-read; its lines then leave at their own 300 s at
-    the latest (never later), and the next read after the re-read list is taken whole."""
+    mass withdrawal of unstarted lines looks the same, so the answer is still taken whole (its absent lines leave at once);
+    only the class (partial_response, not withdrawn) and the sooner re-read differ."""
     if not isinstance(listed, int) or listed < PARTIAL_MIN_LISTED or seen >= PARTIAL_RATIO * listed:
         return False
     now_dt = parse_utc(observed)
@@ -735,11 +737,13 @@ def collapse_cause(entry, read_ok, constrained, stopped, backoff_on, excluded, s
         return "withdrawn"
     if state_lost:
         return "state_lost"
+    if entry.get("unconfirmed_at") and entry.get("unconfirmed_at") == entry.get("ok_at"):
+        return "partial_response"                  # this tab's latest read was a cut answer (taken whole, not confirmed)
     if excluded:
         return excluded
     err = str(entry.get("error") or "")
     failed_last = (entry.get("error_at") or "") > (entry.get("ok_at") or "")
-    if failed_last and err in ("partial_tab", "empty_listed_tab"):
+    if failed_last and err == "empty_listed_tab":
         return "partial_response"
     if (failed_last and err == "HttpError" and entry.get("limited")) or backoff_on or \
             constrained in ("backoff", "cool_off", "retry_after_hold") or stopped in ("http_429", "retry_after_hold",
@@ -955,6 +959,7 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
             per.pop(sid)
     hard_cap = os.environ.get("SCOUT_SOCCER_PP_MAX_CALLS")
     calls, stopped, run_errors, roles = 0, None, {}, {}
+    unconfirmed = set()                                # soccer-collapse-1201: tabs whose answer this run was a cut answer
     constrained, halved = None, None
     now = now_utc()
     # soccer-board-1125: the last run ended INSIDE a tab read (memory cap, timeout, restart): the marker it left names
@@ -1084,17 +1089,26 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
             if lid != 82:
                 found = [r for r in found if r["variant"] == "standard"]
             starts = sorted(r["start"] for r in found if r["variant"] == "standard")
-            if pp_recover_on() and _cut_answer(entry, found, picked["seen"],
-                                               ((trusted or {}).get(str(lid)) or {}).get("count"), observed):
-                # soccer-collapse-1201: a cut answer is a failed read, never "these offers were withdrawn": the last good rows
-                # keep their own observed_at (gone at their 300 s as always) and /leagues is re-read
-                leagues["refresh"] = True
-                raise ValueError("partial_tab")
+            cut = pp_recover_on() and _cut_answer(entry, found, picked["seen"],
+                                                  ((trusted or {}).get(str(lid)) or {}).get("count"), observed)
             entry.pop("limited", None)
             entry.update(ok_at=observed, rows=found, parsed=parsed, kept=len(found), error=None,
                          std=sum(1 for r in found if r.get("variant") == "standard"),
                          first_start=starts[0] if starts else None, seen=picked["seen"],
                          alt_seen=picked["alt_seen"], alt_kept=picked["alt_kept"], fails=0)
+            if cut:
+                # soccer-collapse-1201: a 200 answer far under what this tab had and what /leagues lists is taken whole, as
+                # before - lines it leaves out are never kept on the board (withdrawn offers are never kept actionable) and
+                # the lines it holds stay fresh. It is "not confirmed", never "withdrawn": the detector classes it
+                # partial_response, /leagues is re-read and the tab gets the quick retry, so a cut answer's lines come back
+                # on the retry
+                entry["unconfirmed_at"] = observed
+                unconfirmed.add(lid)
+                leagues["refresh"] = True
+                if lid == 82 or lid in kept:
+                    entry["retry_soon"] = True
+            else:
+                entry.pop("unconfirmed_at", None)
         except (net.HttpError, ValueError, OSError, KeyError, TypeError, AttributeError) as e:
             entry["error"] = str(e)[:60] if type(e) is ValueError else type(e).__name__
             entry["error_at"] = now_utc()
@@ -1508,7 +1522,8 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
         excluded[sid] = "withdrawn" if (sid not in renamed_ids and trusted is not None and sid in trusted
                                         and not count) else "unmapped"
     names = {str(lid): name for lid, (name, _c) in adapters.PP_SOCCER_LEAGUES.items()}
-    read_ok = {str(k) for k, r in roles.items() if isinstance(k, int) and r == "coverage" and k not in run_errors}
+    read_ok = {str(k) for k, r in roles.items() if isinstance(k, int) and r == "coverage" and k not in run_errors
+               and k not in unconfirmed}
     watch_path = directory / PP_WATCH
     watch, drops = board_watch(_read_json(watch_path, {}), _std_on(rows), per, now, read_ok,
                                {"constrained": constrained, "stopped": stopped, "backoff_on": backoff_left > 0,

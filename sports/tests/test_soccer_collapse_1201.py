@@ -238,7 +238,10 @@ def test_a_tab_listing_no_lines_is_a_confirmed_withdrawal(env, monkeypatch):
 
 
 # --------------------------------------------------------------------------------------------- partial_response (cut answer)
-def test_a_cut_answer_is_a_failed_read_not_a_withdrawal(env, monkeypatch):
+def test_a_cut_answer_is_taken_whole_classed_not_confirmed_and_retried_soon(env, monkeypatch):
+    """A 200 answer far under what the tab had and what /leagues lists: taken whole (the lines it leaves out leave at once -
+    never kept actionable; the lines it holds stay fresh), classed partial_response (never withdrawn), /leagues re-read and the
+    tab retried soon - a full answer on the retry brings every line back on that run."""
     listed = {**TAB82_EPL, 14: ('EPL', 400, 'soccer', None)}
     setup(env, monkeypatch, listed=listed)
     epl(env, n=12, alt=388)                                         # 400 projections, 12 standard
@@ -246,54 +249,63 @@ def test_a_cut_answer_is_a_failed_read_not_a_withdrawal(env, monkeypatch):
     on_before = {r['offer_id'] for r in run(env, 1)[0][1]['offers'] if r.get('pp_league') == 'EPL'}
     assert len(on_before) == 12
     epl(env, n=3, alt=97)                                           # 100 of 400: a cut answer
-    seen_cut = False
     for _ in range(4):
         calls, snap = run(env, 1)[0]
         if 14 in calls:
-            seen_cut = True
             break
-    assert seen_cut
-    e14 = next(lg for lg in status(env)['leagues'] if lg['id'] == 14)
-    assert e14['last_error'] == 'partial_tab'
-    rows = [r for r in snap['offers'] if r.get('pp_league') == 'EPL']
-    assert {r['offer_id'] for r in rows} == on_before               # the last good rows, their own observed_at
+    assert 14 in calls
     built = datetime.fromisoformat(snap['built_at'].replace('Z', '+00:00'))
-    assert all((built - datetime.fromisoformat(r['observed_at'].replace('Z', '+00:00'))).total_seconds() > 0 for r in rows)
+    shown = {r['offer_id'] for r in board_rows(snap, built) if r.get('pp_league') == 'EPL' and r['variant'] == 'standard'}
+    assert shown == {'14s0', '14s1', '14s2'}                        # absent lines gone at once; present ones fresh
+    rows = [r for r in snap['offers'] if r.get('pp_league') == 'EPL']
+    assert all(r['observed_at'] == snap['built_at'] or
+               (built - datetime.fromisoformat(r['observed_at'].replace('Z', '+00:00'))).total_seconds() < 45 for r in rows)
     st = board._read_json(env['dir'] / board.PP_STATE, {})
+    assert (st['per']['14'].get('error') or None) is None and st['per']['14'].get('unconfirmed_at')
     assert st['leagues']['refresh'] is True or st['leagues'].get('fetched_at')   # /leagues re-read to confirm
     assert st['per']['14'].get('retry_soon') is True                # a kept tab: retried on the next run with a request
-    for _ in range(10):                                             # the cut answer persists: rows leave at their 300 s
-        run(env, 1)
     causes = {e['cause'] for e in events(env) if e['source'] == '14'}
-    assert causes and 'withdrawn' not in causes and causes <= {'partial_response', 'withdrawn'}
+    assert causes == {'partial_response'}                           # not confirmed - never withdrawn
+    epl(env, n=12, alt=388)                                         # the retry gets the whole tab back
+    for _ in range(4):
+        calls, snap = run(env, 1)[0]
+        if 14 in calls:
+            break
+    assert 14 in calls
+    built = datetime.fromisoformat(snap['built_at'].replace('Z', '+00:00'))
+    shown = {r['offer_id'] for r in board_rows(snap, built) if r.get('pp_league') == 'EPL' and r['variant'] == 'standard'}
+    assert shown == on_before
+    st = board._read_json(env['dir'] / board.PP_STATE, {})
+    assert st['per']['14'].get('unconfirmed_at') is None
 
 
-def test_a_real_mass_withdrawal_leaves_by_its_300_s_and_once_listed_is_classed_withdrawn(env, monkeypatch):
-    """A real mass withdrawal looks like a cut answer until /leagues is re-read: the withdrawn rows are never shown past their
-    own 300 s (the bound: they stay on the board up to their 300 s, as after any failed read), and once /leagues lists the lower
-    count the next read is taken whole and only the still-offered lines come back. (The detector classes the rows that aged out
-    first as partial_response: it cannot tell until the re-read list confirms.)"""
+def test_a_real_mass_withdrawal_leaves_at_the_next_read_and_kept_lines_never_go_off(env, monkeypatch):
+    """A real mass withdrawal on a tab /leagues still lists at 400 (its count up to an hour old): the withdrawn lines leave the
+    board on the run that reads the tab (never kept actionable), the 3 still-offered lines are never off, and they never come
+    back. The detector cannot confirm it from one answer: partial_response, never a hidden line."""
     setup(env, monkeypatch, listed={**TAB82_EPL, 14: ('EPL', 400, 'soccer', None)})
     epl(env, n=12, alt=388)
     run(env, 8)
     epl(env, n=3, alt=97)                                           # PrizePicks pulled 9 of 12 standard lines (and 291 demons)
-    env['listed'][14] = ('EPL', 100, 'soccer', None)                # /leagues says so too
     gone = {f'14s{i}' for i in range(3, 12)}
-    cut_at = env['clock'].t
-    left_at = None
+    still = {'14s0', '14s1', '14s2'}
+    read_at, off_still = None, 0
     for _ in range(20):
-        _calls, snap = run(env, 1)[0]
+        env['calls'].clear()
+        snap = board.collect('soccer')
         built = datetime.fromisoformat(snap['built_at'].replace('Z', '+00:00'))
-        for r in snap['offers']:                                    # never a withdrawn row past its own 300 s
-            assert (built - datetime.fromisoformat(r['observed_at'].replace('Z', '+00:00'))).total_seconds() <= board.MAX_AGE
-        if left_at is None and not gone & {r['offer_id'] for r in board_rows(snap, built)}:
-            left_at = built
-    assert left_at is not None and (left_at - cut_at).total_seconds() <= board.MAX_AGE, (left_at, cut_at)
+        if read_at is None and 14 in env['calls']:
+            read_at = built
+        for t in range(0, 45, 5):
+            shown = {r['offer_id'] for r in board_rows(snap, built + timedelta(seconds=t))}
+            if read_at is not None:
+                assert not gone & shown, (t, gone & shown)          # gone from the run that read the tab
+            if not still <= shown:
+                off_still += 5
+        env['clock'].t += timedelta(seconds=45)
+    assert read_at is not None and off_still == 0, (read_at, off_still)
     st = board._read_json(env['dir'] / board.PP_STATE, {})
-    assert (st['per']['14'].get('error') or None) is None           # the read after the re-read list is taken whole
-    assert {r['offer_id'] for r in st['per']['14']['rows'] if r['variant'] == 'standard'} == {'14s0', '14s1', '14s2'}
-    shown = {r['offer_id'] for r in board_rows(snap, built) if r.get('pp_league') == 'EPL' and r['variant'] == 'standard'}
-    assert shown == {'14s0', '14s1', '14s2'}                        # withdrawn lines never come back
+    assert {r['offer_id'] for r in st['per']['14']['rows'] if r['variant'] == 'standard'} == still
 
 
 def two_games(env, a_start, b_start, a=(12, 188), b=(12, 188)):
@@ -336,7 +348,8 @@ def test_a_kick_off_halving_the_tab_is_never_a_cut_answer(env, monkeypatch, list
                 off_b += 5
         env['clock'].t += timedelta(seconds=45)
     e14 = next(lg for lg in status(env)['leagues'] if lg['id'] == 14)
-    assert e14['last_error'] != 'partial_tab' and off_b == 0, (e14, off_b)
+    st = board._read_json(env['dir'] / board.PP_STATE, {})
+    assert not st['per']['14'].get('unconfirmed_at') and off_b == 0, (e14, off_b)
     assert not [e for e in events(env) if e['cause'] in ('partial_response', 'withdrawn')]
 
 
