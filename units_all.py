@@ -41,8 +41,10 @@ def enabled():
 
 
 def key():
-    """The flag's part of a cache key (any body this layer changes)."""
-    return ("ua", enabled())
+    """The flag's part of a cache key (any body this layer changes). os-3 (offer_sides: unavailable sides / one-sided offers) works
+    on the same bodies, so its switches join here - only when set away from their defaults (the key reads as before otherwise)."""
+    import offer_sides
+    return ("ua", enabled()) + offer_sides.key()
 
 
 def table_units(letter, table=ESPORTS):

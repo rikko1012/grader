@@ -156,6 +156,9 @@ def _verdict(rec, side):
     """upgrade.js verdictText, word for word, so the Genie and the drawer name a pick the same way."""
     s = rec.get("scout") or {}
     sd = side or s.get("side")
+    f = s.get("offer_fact") or {}
+    if f.get("actionable") is False:             # os-3: no pick on this line (upgrade.js verdictText, the same words)
+        return f.get("label") or f.get("text")
     if not sd:
         return "No lean"
     if s.get("side") and sd != s.get("side"):
@@ -172,6 +175,9 @@ def _verdict(rec, side):
 def _read(rec, side, where=""):
     """One sentence naming Grader's read. Asked about the other side: Grader's own side, said plainly."""
     s = rec.get("scout") or {}
+    f = s.get("offer_fact") or {}
+    if f.get("actionable") is False:             # os-3: a fact, never a pick ("Model: Under 88.2% · only Over offered")
+        return f"Grader has no pick{where}: {f.get('label') or f.get('text')}."
     if s.get("side") and side and side != s.get("side"):
         return f"Grader's side{where} is {_cap(s['side'])}, not {_cap(side)}."
     return f"Grader's read{where} is {_verdict(rec, side)}."

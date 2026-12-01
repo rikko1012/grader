@@ -15,6 +15,7 @@ the limit only the least useful sportsbook / exchange rows are left out, counted
 import board_parity
 import card_grade_inputs
 import line_usual
+import offer_sides
 import units_all
 import gzip
 import hashlib
@@ -611,6 +612,7 @@ def record_of(lg, doc, m, q, view):
             # never 'Stakes remain 0' words beside it
             s_.update(units=None, stake_reason=None)
             s_["validation"] = dict(s_["validation"], detail="Grader grade.")
+    offer_sides.apply(rec)      # os-3 (owner 2026-12-01): an unavailable side is never actionable; grader values untouched
     if signal.get("bp") and grade in ("A", "B", "C"):
         # bp-1 (NBA_BEST_PROP, display only): Sports marked this quote the player's featured best prop. The key is absent
         # otherwise, so with the flag off the record is main's exactly.

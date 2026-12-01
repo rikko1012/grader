@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import card_grade_inputs
 import card_sample
 import expansion_leagues
+import offer_sides
 import units_all
 import workspace_sports as remote
 
@@ -141,16 +142,18 @@ def _stake_reason_0(f, saved_games=None):
 
 
 def _ua_pick(offer, f):
-    """ua-1: True when Grader's side is a pick members can take - that side is offered, and on a one-sided line the model's
-    own chance on it is at least 50% (else the model's side is the one not offered: no pick to stake)."""
+    """ua-1: True when Grader's side is a pick members can take - that side is offered, and on a one-sided line the model itself
+    does not favour the side the app leaves out. os-3 (owner 2026-12-01: no arbitrary 50% threshold): the test is the model's own
+    two chances (p_over vs p_under), never a fixed cut; whether such a line carries a stake at all is offer_sides.payout_cover's
+    (actual payout, settlement, break-even), behind SCOUT_ONESIDED_STAKE_RULE."""
     side = f.get('side')
     if side not in ('over', 'under') or not (offer.get(side) or {}).get('offered'):
         return False
     other = 'under' if side == 'over' else 'over'
     if not (offer.get(other) or {}).get('offered'):
         try:
-            return float(f.get('p_side')) >= 0.5
-        except (TypeError, ValueError):
+            return float(f['p_' + side]) >= float(f['p_' + other])
+        except (KeyError, TypeError, ValueError):
             return False
     return True
 
@@ -224,6 +227,7 @@ def _record(o, research, forecast=None):
         record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
                              f.get('component_model') not in _unsettled_components() and
                              not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))
+        offer_sides.apply(record)       # os-3: an unavailable side is never actionable (grader values untouched)
     return record
 
 

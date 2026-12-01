@@ -32,6 +32,7 @@ from urllib.parse import parse_qs, urlparse
 
 import board_parity
 import letter_containment as lc
+import offer_sides
 import slip_quality as sq
 import units_all
 import workspace_h2h
@@ -416,7 +417,7 @@ def record_of(x):
     l10 = {"over": over, "under": n - over, "push": push, "n": n + push} if n and over is not None else None
     key = ".".join(str(k) for k in ("cs2", eid, _norm(nick), prop, period, x.get("line"))) + ("" if lt == "standard" else "." + lt)
     moved = x.get("open_line") is not None and x.get("open_line") != x.get("line")
-    return {"sport": "cs2", "key": key,
+    return offer_sides.apply({"sport": "cs2", "key": key,
             "event": {"id": eid, "id_kind": kind, "label": " vs ".join(t for t in teams if t), "teams": teams, "competition": x.get("event") or "",
                       "best_of": x.get("bo"), "start_utc": x.get("start"), "lock_utc": x.get("lock_at"), "status": "scheduled"},
             "player": {"id": x.get("player_id"), "key": _norm(nick), "name": nick, "team": x.get("team_name") or x.get("team") or "",
@@ -438,7 +439,7 @@ def record_of(x):
                       "validation": {"kind": "live"}, **({"letter_held": True} if held else {})},
             "history": {"l5": None, "l10": l10, "l20": None, "avg": x.get("l10_avg"), "recent": None}, "market_chance": None,
             "state": {"kind": "ok" if not x.get("unavailable") and not x.get("hltv_retry") else "held",
-                      "reason": x.get("unavailable") if isinstance(x.get("unavailable"), str) else None}}
+                      "reason": x.get("unavailable") if isinstance(x.get("unavailable"), str) else None}})   # os-3: grader values untouched
 
 
 def _feed_state(srv, book, payload, failed):
