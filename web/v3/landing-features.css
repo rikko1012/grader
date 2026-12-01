@@ -139,7 +139,6 @@
 .fx-md{display:grid;grid-template-columns:auto 1fr;column-gap:7px;row-gap:5px;align-items:center}
 .fx-pc{font-size:18px;font-weight:600;letter-spacing:-.01em}
 .fx-gr{grid-column:1/-1;display:flex;align-items:center;gap:8px}
-.fx-gr small{font-size:12px}.fx-gr small b{color:var(--t)}
 .fx-hit{text-align:right;font-size:12.5px;color:var(--f)}.fx-hit b{font-size:15px;font-weight:600}
 .fx-hit.good b{color:var(--good)}.fx-hit.mid b{color:var(--t)}.fx-hit.poor b{color:var(--poor)}
 .fx-ed{text-align:right;font-size:12px;color:var(--f)}.fx-ed b{font-size:15px;color:var(--good);font-weight:600}.fx-ed.neg b{color:var(--m)}
@@ -181,6 +180,8 @@
 .fx-sides span.on{border-color:var(--a);color:var(--t);background:color-mix(in srgb,var(--a) 7%,transparent)}
 .fx-sides i{font-style:normal;font-size:12px;color:var(--a)}.fx-sides i::before{content:"";display:inline-block;width:5px;height:5px;margin-right:5px;border-radius:50%;background:var(--a);vertical-align:middle}
 .fx-dpg{display:grid;grid-template-columns:1.25fr .8fr 1fr;margin-top:12px;padding-top:12px;border-top:1px solid var(--e)}
+/* the estimate and the letter: two tiles, the divider in line with the Projection | Gap divider below */
+.fx-dpg:not(.sm){grid-template-columns:1.25fr 1.8fr}
 .fx-dpg>div{padding-left:14px;border-left:1px solid var(--e);min-width:0}.fx-dpg>div:first-child{padding-left:0;border-left:0}
 .fx-dpg b{display:block;font-size:30px;line-height:1.15;font-weight:600;letter-spacing:-.03em}
 .fx-dpg.sm b{font-size:21px}

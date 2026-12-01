@@ -325,7 +325,8 @@ body.lad{margin:0;background:var(--sc-bg);color:var(--sc-text);font:400 16px/1.5
   .lad-tray{margin:12px 0 0}
   .lad-rv{flex-basis:calc(100vw - 56px)}
   .lad-sec{padding:56px 0}
-  .lad-jtabs [role=tab]{padding:0 12px;font-size:15px}
+  .lad-jtabs{gap:0}
+  .lad-jtabs [role=tab]{flex:1 1 auto;padding:0 8px;font-size:15px}
   .lad-mrow{grid-template-columns:minmax(0,1fr) auto auto}
   .lad-mrow .hide-ph{display:none}
   .lad-faq-in{grid-template-columns:1fr;gap:16px}
@@ -363,7 +364,7 @@ body.lad{margin:0;background:var(--sc-bg);color:var(--sc-text);font:400 16px/1.5
 .lad-plans{grid-column:1 / -1}
 .lad-plans h3{font-size:20px;font-weight:600}
 .lad-plans .lad-body{margin-top:6px;max-width:none}
-.lad-plans .pk{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:18px}
+.lad-plans .pk{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:12px;margin-top:18px}
 .lad-plans .pk li{display:flex}
 .lad-plans .pk-c{display:flex;flex:1;flex-direction:column;gap:6px;min-height:44px;padding:18px;border-radius:var(--sc-r-lg);background:var(--sc-s1);box-shadow:var(--sc-ring);color:var(--sc-text);text-decoration:none;transition:box-shadow var(--sc-fast)}
 .lad-plans .pk-c:hover{box-shadow:var(--sc-sel)}
@@ -374,7 +375,6 @@ body.lad{margin:0;background:var(--sc-bg);color:var(--sc-text);font:400 16px/1.5
 .lad-plans .pk-p span{color:var(--sc-muted);font-size:14px}
 .lad-plans .pk-t{color:var(--sc-muted);font-size:13px;line-height:1.45}
 @media (max-width:1023px){
-  .lad-plans .pk{grid-template-columns:repeat(2,minmax(0,1fr))}
   /* tablet: six steps fit one row - numbers only, the current step keeps its name (the names stay in the accessible text) */
   .lad-steps li button:not([aria-current]){width:38px;padding:0;justify-content:center;font-size:0;gap:0}
   .lad-steps li button:not([aria-current])::before{width:24px;height:24px;font-size:12px}
@@ -382,7 +382,7 @@ body.lad{margin:0;background:var(--sc-bg);color:var(--sc-text);font:400 16px/1.5
 @media (max-width:759px){
   .lad-bgrid{grid-template-columns:1fr}
   .lad-steps li button{width:38px}
-  .lad-plans .pk{gap:10px}.lad-plans .pk-c{padding:14px}.lad-plans .pk-p b{font-size:22px}
+  .lad-plans .pk{grid-auto-flow:row;grid-template-columns:minmax(0,1fr);gap:10px}.lad-plans .pk-c{padding:14px}.lad-plans .pk-p b{font-size:22px}
 }
 .lad-sd .ln2{display:none}
 @media (prefers-reduced-motion:reduce){

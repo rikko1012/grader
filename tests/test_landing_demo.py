@@ -30,11 +30,13 @@ ROOT = landing_v3.ROOT
 # "add more subscription options").
 # 2026-11-30 plans3-1130 (owner: "7 subscription plans are not needed 3 tops"): landing-story.html/.css/.js, landing-hero.css,
 # landing-features.js, v3/landing.html, landing-page.css/.js drop the free trial and show Weekly / Monthly / Yearly.
+# 2026-12-01 words-1201 (owner landing rule: no stake / units wording): landing-story.html (#f-board lead + noscript, Lean FAQ),
+# landing-features.js / .css (the board rows' and card's size cells removed, the card's first row two tiles).
 PINNED = {
-    "web/v3/landing-story.html": "4c8aae7ea7f2fd9d", "web/v3/landing-story.css": "43e9933eb88c331a",
+    "web/v3/landing-story.html": "4481938975a20138", "web/v3/landing-story.css": "43e9933eb88c331a",
     "web/v3/landing-story.js": "d1ed5aa7d8a8c249", "web/v3/landing-hero.css": "7eca23e52fc0fc5b",
-    "web/v3/landing-hero.js": "0a5af0dc96e11888", "web/v3/landing-features.css": "f1b5f9ea81bc3a1f",
-    "web/v3/landing-features.js": "700e522e7d5c5367", "web/v3/landing.html": "83de2c5d82d03dc4",
+    "web/v3/landing-hero.js": "0a5af0dc96e11888", "web/v3/landing-features.css": "2b89da07a8d4d7e9",
+    "web/v3/landing-features.js": "db64d649264cab0b", "web/v3/landing.html": "83de2c5d82d03dc4",
     "web/v3/landing-page.css": "19ce683559008abc", "web/v3/landing-page.js": "62f116f87fbd7bde",
     "web/v3/landing-fallback.json": "e0d34723c2a983e8", "web/landing.html": "54471edaaa9771e4",
 }
