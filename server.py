@@ -4734,7 +4734,7 @@ def landing_page():
             or _LANDING.get("plans") != pk):
         label = (" · " + htmllib.escape(price, quote=True)) if price else ""
         data = raw.replace(b"{{JOIN_URL}}", htmllib.escape(url, quote=True).encode("utf-8")).replace(b"{{PRICE_LABEL}}", label.encode("utf-8"))
-        grid = plans.grid_html(include_trial=True)        # owner 2026-11-30: every plan, the free trial first (PLANS_HIDE applied)
+        grid = plans.grid_html()          # owner 2026-11-30 "3 tops": Weekly, Monthly, Yearly (PLANS_SHOW / PLANS_HIDE applied)
         block = ('<div class="plans" id="plans"><h3 class="pk-h">Choose your plan</h3>' + grid +
                  '<p class="pk-f">Every plan includes the same Grader. Secure checkout on Whop.</p></div>') if grid else ""
         data = data.replace(b"{{PLAN_GRID}}", block.encode("utf-8"))
@@ -4745,22 +4745,22 @@ def landing_page():
 
 
 # Owner 2026-11-16: the landing page's Join buttons go straight to Whop checkout, not the member app page, so an ad click lands
-# on the payment step. Owner blueprint 2026-11-22: every landing button leads with the 1-day free trial (the Plays product's trial
-# plan, read Nov 23: "1 day free, then $24.99 per month"; trialing memberships unlock the site, whop_auth._row_paid). Member paywall
-# links keep whop_auth.upgrade_url().
-# Owner 2026-11-30 ("add more subscription options"): every plan id, price and checkout lives in plans.py (verified from Whop's checkout
-# pages Nov 30); these names stay as read-only aliases of the registry defaults.
-LANDING_TRIAL_URL = plans.default_checkout(plans.get("trial"))         # 1 day free, then $24.99/month
-LANDING_MONTHLY_URL = plans.default_checkout(plans.get("monthly"))     # $24.99/month, no trial
+# on the payment step. Owner 2026-11-30 ("7 subscription plans are not needed 3 tops"): the site offers Weekly, Monthly and Yearly
+# only and no free trial anywhere, so every landing Join button opens the Monthly checkout (plans.join_url). Existing trial members
+# keep access (whop_auth's rule is unchanged). Member paywall links keep whop_auth.upgrade_url().
+# Every plan id, price and checkout lives in plans.py (verified from Whop's checkout pages Nov 30); these names stay as read-only
+# aliases of the registry defaults (LANDING_TRIAL_URL is no button's link any more).
+LANDING_TRIAL_URL = plans.default_checkout(plans.get("trial"))         # registry default only: not offered (owner 2026-11-30)
+LANDING_MONTHLY_URL = plans.default_checkout(plans.get("monthly"))     # $24.99/month
 LANDING_WEEKLY_URL = plans.default_checkout(plans.get("weekly"))       # $9.99/week
-LANDING_CHECKOUT_URL = LANDING_TRIAL_URL
+LANDING_CHECKOUT_URL = LANDING_MONTHLY_URL
 
 
 def landing_join_url():
-    """The flag-off landing (web/landing.html)'s Join buttons. LANDING_JOIN_URL overrides it without a deploy; it does not drive the
-    v3 landing, which has its own trial / weekly links below (so an old Monthly override can never send a "free for 1 day" button to
-    paid checkout)."""
-    return (os.environ.get("LANDING_JOIN_URL") or "").strip() or LANDING_CHECKOUT_URL
+    """The flag-off landing (web/landing.html)'s Join buttons: the Monthly checkout (plans.join_url). LANDING_JOIN_URL overrides it
+    without a deploy only with a whop.com link to an offered plan (plans.offered_link: Weekly, Monthly or Yearly by default); a link
+    to the trial, 3 months, 6 months, Lifetime or anything else is ignored (owner 2026-11-30 "3 tops"; review 2026-11-30)."""
+    return plans.offered_link((os.environ.get("LANDING_JOIN_URL") or "").strip()) or plans.join_url()
 
 
 def _whop_url(name, default):
@@ -4768,10 +4768,10 @@ def _whop_url(name, default):
     return v if v.startswith("https://whop.com/") else default
 
 
-def landing_trial_url():
-    """The v3 landing's primary buttons: the free-trial checkout. LANDING_TRIAL_URL (a whop.com link) overrides it without a deploy
-    (plans.checkout: the registry's trial plan otherwise)."""
-    return plans.checkout("trial")
+def landing_monthly_url():
+    """The v3 landing's Join buttons: the Monthly checkout. LANDING_MONTHLY_URL (a whop.com link) overrides it without a deploy
+    (plans.join_url). The free trial is offered nowhere (owner 2026-11-30); LANDING_TRIAL_URL drives no button."""
+    return plans.join_url()
 
 
 def landing_weekly_url():
@@ -4867,7 +4867,7 @@ def landing_v3_page():
     its ETag and gzip are reused); with none yet, the classic page (web/landing.html + the v3 overlay)."""
     try:
         import landing_v3
-        return landing_v3.page(sys.modules[__name__], landing_trial_url())
+        return landing_v3.page(sys.modules[__name__], landing_monthly_url())
     except Exception:
         try:
             import landing_v3
@@ -5385,7 +5385,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/lol/board" and lol_public():
                 if not self.allowed():
                     sess = self.member()
-                    return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url(),
+                    return self.send(401, {"error": "members_only", "signed_in": bool(sess), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(),
                                            "plans": plans.public_list()})
                 body = lol_member_board()
                 return self.send_shared(("lolboard",), 200, body, keep=300) if body else self.send(503, {"error": "lol board not ready"})
@@ -5394,7 +5394,7 @@ class Handler(BaseHTTPRequestHandler):
                 sess = self.member()
                 return self.send(200, {"required": whop_auth.enabled(), "signed_in": bool(sess), "plans": plans.public_list(),
                                        "member": bool(sess and sess["ok"]), "name": (sess or {}).get("name"),
-                                       "upgrade": whop_auth.upgrade_url(), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
+                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
                                        **({"pp_open_link": True} if PP_OPEN_LINK else {})})
             if u.path == "/auth/login" and whop_auth.enabled():
                 # journey 2026-11-30: ?next= is a NEXT_PAGES key or one of the app's own pages (reviews.safe_next: path allow-list,
@@ -5434,7 +5434,7 @@ class Handler(BaseHTTPRequestHandler):
                           "/api/results") and not self.allowed():
                 sess = self.member()
                 return self.send(401, {"error": "members_only", "signed_in": bool(sess),
-                                       "upgrade": whop_auth.upgrade_url(), "plans": plans.public_list()})
+                                       "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "plans": plans.public_list()})
             if u.path == "/api/search":
                 return self.search(q.get("q", "").strip())
             if u.path.startswith("/api/") and u.path not in ("/api/board", "/api/moneylines", "/api/moneyline-games", "/api/slip_studio/batch",
@@ -6433,7 +6433,7 @@ class Handler(BaseHTTPRequestHandler):
         if not SLIP_STUDIO or path not in ("/api/slip_studio/build", "/api/slip_studio/verify", "/api/slip_studio/event"):
             return self.send(404, {"error": "not found"})
         if not self.allowed():
-            return self.send(401, {"error": "members_only", "signed_in": bool(self.member()), "upgrade": whop_auth.upgrade_url(),
+            return self.send(401, {"error": "members_only", "signed_in": bool(self.member()), "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(),
                                    "plans": plans.public_list()})
         sid = self.studio_member()
         if not sid:

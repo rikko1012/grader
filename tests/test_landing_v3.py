@@ -16,8 +16,8 @@ DESIGN_RULES.md. No network, no production data: real-shaped board / record / re
   own Try CTA;
 - no public record on the page (owner 2026-11-30: tests/test_landing_no_record.py); the review score never ticks;
 - copy / CSS hard rules: no banned words, no arrows or middle-dot strings in page copy, curly apostrophes, one uppercase tag, green
-  on one selector, no gradient / blur / shadow except the Slip flight token; every Try button (six) opens the free-trial checkout,
-  the weekly link once;
+  on one selector, no gradient / blur / shadow except the Slip flight token; every Join button opens the Monthly checkout (owner
+  2026-11-30 "3 tops": Weekly, Monthly, Yearly, no free trial anywhere), the weekly link once;
 - the request path never computes (cached bodies only) and 700 visitors at once get one body and one ETag."""
 import html
 import http.client
@@ -37,9 +37,9 @@ import server
 import whop_auth
 import workspace_api
 
-JOIN = "https://whop.com/checkout/plan_test/?a=1&b=2"           # the free-trial checkout (LANDING_TRIAL_URL) in these tests
-WEEK = "https://whop.com/checkout/plan_week_test/?w=1"          # the Weekly checkout (LANDING_WEEKLY_URL)
-OLD_JOIN = "https://whop.com/checkout/plan_monthly_old/"       # a stale LANDING_JOIN_URL: drives the flag-off page only, never v3
+JOIN = "https://whop.com/checkout/plan_8d2GVuU7671mD/?a=1&b=2"           # the Monthly checkout (LANDING_MONTHLY_URL) in these tests
+WEEK = "https://whop.com/checkout/plan_4zOzRl7roBDFf/?w=1"          # the Weekly checkout (LANDING_WEEKLY_URL)
+OLD_JOIN = "https://whop.com/checkout/plan_8d2GVuU7671mD/?old=1"       # a stale LANDING_JOIN_URL: drives the flag-off page only, never v3
 
 
 def iso(dt):
@@ -131,7 +131,8 @@ def srv(monkeypatch, tmp_path):
     monkeypatch.setattr(whop_auth, "has_access", lambda *a, **k: False)
     monkeypatch.setenv("SESSION_SECRET", "landing-v3-secret")
     monkeypatch.setenv("LANDING_JOIN_URL", OLD_JOIN)
-    monkeypatch.setenv("LANDING_TRIAL_URL", JOIN)
+    monkeypatch.setenv("LANDING_MONTHLY_URL", JOIN)
+    monkeypatch.setenv("LANDING_TRIAL_URL", "https://whop.com/checkout/plan_trial_stale/")   # set but drives nothing (owner 2026-11-30)
     monkeypatch.setenv("LANDING_WEEKLY_URL", WEEK)
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     monkeypatch.setenv("SCOUT_PUBLIC_RECORD", "1")
@@ -359,7 +360,7 @@ def test_slip_stage_has_one_real_row_and_examples_with_no_real_numbers(srv, monk
     assert stage.count('<span class="insl">') == 4 and stage.count("In slip") == 4    # moved cards say so (critic round 7)
     assert "Added to slip" not in stage and "ss-done" not in stage and "All 4 legs" not in stage and 'class="sad"' not in s
     # the one Slip pill: outside role=img AND outside the slip card (critic round 6), a child of the stage grid
-    assert re.search(r'</div>\s*</div>\s*<a class="btn ss-go" href="[^"]+">Try Prop Grader free for 1&nbsp;day</a>\s*</div>\s*</div>', stage)
+    assert re.search(r'</div>\s*</div>\s*<a class="btn ss-go" href="[^"]+">Join Prop Grader</a>\s*</div>\s*</div>', stage)
     assert stage.index('role="img"') < stage.index('class="ss-all"') < stage.index('class="btn ss-go"')
     assert "phl" not in s and "Members only" not in stage and "ss-ft" not in s
     for c, who in zip(cards[1:], ("NBA guard", "LoL mid", "Tennis")):
@@ -380,7 +381,7 @@ def test_view_only_nothing_inside_a_frame_is_usable(srv, monkeypatch):
     fs = frames(s)
     assert len(fs) >= 4                                                  # browser, phone, gap panel, Slip figure (no HLTV here)
     for f in fs:
-        f = re.sub(r'<a class="btn ss-go" href="[^"]+">Try Prop Grader free for 1&nbsp;day</a>', "", f)   # the slip CTA (brief 6b), outside role=img
+        f = re.sub(r'<a class="btn ss-go" href="[^"]+">Join Prop Grader</a>', "", f)   # the slip CTA (brief 6b), outside role=img
         assert not re.search(r"<(a|button|input|select|textarea|summary|details)\b|tabindex=|aria-expanded|onclick|href=", f), f[:80]
     assert s.count("<button") == 5                                        # the five FAQ triggers are the page's only buttons
     js = landing_v3.ASSETS["PAGE_JS"].read_text(encoding="utf-8")
@@ -513,12 +514,12 @@ def test_sections_follow_the_brief_order_and_wording(srv, monkeypatch):
     for line in (" · ".join(landing_v3.LABEL[x] for x in landing_v3.sports_on()), "Grade every prop before you lock it in.",
                  "Every PrizePicks and Underdog line gets a letter grade and a model estimate, with the reason in plain English.",
                  "One row instead of six apps.", "Open each app and write the numbers down", "Payout table, then a calculator",
-                 "Then $24.99/month. Cancel anytime.", "Open the board. Read the grade. Play your line.",
+                 "Monthly, $24.99/month. Cancel anytime.", "Open the board. Read the grade. Play your line.",
                  "What members see when they log in.", "When the apps disagree, you see it first.", "Built for CS2, not bolted on.",
                  "Slips, built from graded lines.",
                  "Members, in their words.",
-                 "Start with a free day.", "Every plan opens the whole Grader. Cancel anytime from your Whop account.",
-                 "Your first day is free. Then $24.99/month until you cancel.", "Secure checkout on Whop", "Questions.",
+                 "Choose your plan.", "Every plan opens the whole Grader. Cancel anytime from your Whop account.",
+                 "Every plan includes", "Renews monthly until you cancel.", "Secure checkout on Whop", "Questions.",
                  "Prop Grader gives chances, not certainties. Play only what you can afford to lose."):
         assert line in t, line
     assert s.count("<h1") == 1 and t.count("lock it in.") == 2                              # the final call to action repeats the H1
@@ -534,12 +535,13 @@ def test_faq_is_a_five_item_button_accordion_with_the_live_answers(srv, monkeypa
     s = build(srv).decode("utf-8")
     faq = block(s, 'id="faq"')
     qs = re.findall(r'<h3><button type="button" id="(q\d)" aria-expanded="(true|false)" aria-controls="(a\d)">([^<]+)<i aria-hidden="true"></i></button></h3>', faq)
-    assert [q[3] for q in qs] == ["Is this a picks group?", "What happens after my free day?", "How do I check a grade?",
+    assert [q[3] for q in qs] == ["Is this a picks group?", "Which plans are there?", "How do I check a grade?",
                                   "Will I win every day?", "Can I cancel?"]
     assert [q[1] for q in qs] == ["true", "false", "false", "false", "false"]
     for _q, _e, a, _t in qs:
         assert f'<div class="ap" id="{a}">' in faq
-    assert "Your membership renews at $24.99/month unless you cancel from your Whop account before the free day ends." in faq
+    assert ("Weekly ($9.99 a week), Monthly ($24.99 a month) or Yearly ($249.99 a year). Every plan opens the same Grader and renews"
+            " until you cancel from your Whop account.") in faq and "free" not in faq.lower()
     assert "<details" not in s
 
 
@@ -580,38 +582,40 @@ def test_css_follows_the_hard_rules():
     assert "prefers-reduced-motion:reduce" in body and ":focus-visible{outline:2px solid var(--sc-accent)" in body
 
 
-def test_links_go_to_the_trial_and_weekly_checkouts(srv, monkeypatch):
+def test_links_go_to_the_monthly_and_weekly_checkouts(srv, monkeypatch):
+    """Owner 2026-11-30 ("7 subscription plans are not needed 3 tops"): every Join button opens the Monthly checkout, the plan cards
+    are Weekly, Monthly, Yearly (registry order, Monthly marked), and no free trial / 3 months / 6 months / Lifetime anywhere."""
     seed(srv, monkeypatch, board())
-    s = landing_v3.page(srv, server.landing_trial_url()).decode("utf-8")
+    s = landing_v3.page(srv, server.landing_monthly_url()).decode("utf-8")
     assert '<html lang="en" data-ui-v3="1" data-v3-page="landing" data-sc-sport="cs2" data-theme="dark" style="color-scheme:dark">' in s
-    trial, week = JOIN.replace("&", "&amp;"), WEEK.replace("&", "&amp;")
+    join, week = JOIN.replace("&", "&amp;"), WEEK.replace("&", "&amp;")
     btns = re.findall(r'<a class="btn[^"]*"[^>]*href="([^"]+)"[^>]*>([^<]+)</a>', s)
-    assert len(btns) == 7 and {h for h, _t in btns} == {trial}          # nav, hero, the Slip pill x2 (one per view), pricing, final, phone bar
-    assert sorted(t for _h, t in btns) == sorted(["Try free", "Try free for 1&nbsp;day"] + ["Try Prop Grader free for 1&nbsp;day"] * 5)
-    assert re.findall(r'<a class="btn ss-cta" href="([^"]+)">Try Prop Grader free for 1&nbsp;day</a>', s) == [trial]   # the Slip pill (>=768)
+    assert len(btns) == 6 and {h for h, _t in btns} == {join}           # nav, hero, the Slip pill x2 (one per view), final, phone bar
+    assert sorted(t for _h, t in btns) == sorted(["Join"] + ["Join Prop Grader"] * 5)
+    assert re.findall(r'<a class="btn ss-cta" href="([^"]+)">Join Prop Grader</a>', s) == [join]   # the Slip pill (>=768)
     whop = re.findall(r'href="(https://whop\.com/[^"]+)"', s)
-    # owner 2026-11-30 ("add more subscription options"): the free-trial buttons, then one card per other plan (plans.py, verified
-    # from Whop's checkout pages Nov 30); the Weekly card uses LANDING_WEEKLY_URL, the others their registry checkout
-    others = ["https://whop.com/checkout/" + p for p in ("plan_8d2GVuU7671mD", "plan_fuM25oisxzQEH", "plan_0n9qau7Yt9G5r",
-                                                          "plan_G9ohvBxAxCheT", "plan_ZSpLGB3mTmagK")]     # Monthly .. Lifetime
-    assert set(whop) == {trial, week, *others} and whop.count(week) == 1 and all(whop.count(o) == 1 for o in others)
+    yearly = "https://whop.com/checkout/plan_G9ohvBxAxCheT"
+    assert set(whop) == {join, week, yearly} and whop.count(week) == 1 and whop.count(yearly) == 1
     grid = block(s, '<div class="plans" id="plans">')
-    assert re.findall(r'<a class="pk-c" href="([^"]+)">', grid) == [week] + others          # registry order
-    for want in ("<b>$9.99</b><span>/week</span>", "<b>$24.99</b><span>/month</span>", "<b>$69.99</b><span>/3 months</span>",
-                 "<b>$139.99</b><span>/6 months</span>", "<b>$249.99</b><span>/year</span>", "<b>$500.00</b><span>one payment</span>",
+    assert re.findall(r'<a class="pk-c(?: ft)?" href="([^"]+)">', grid) == [week, join, yearly]          # registry order
+    assert re.findall(r'<a class="pk-c ft" href="([^"]+)">', grid) == [join]                          # Monthly marked
+    for want in ("<b>$9.99</b><span>/week</span>", "<b>$24.99</b><span>/month</span>", "<b>$249.99</b><span>/year</span>",
                  "Secure checkout on Whop"):
         assert want in grid, want
-    assert "Prefer weekly?" not in s and trial not in grid           # the free trial is the featured card above, not a grid card
-    assert OLD_JOIN not in s
+    for gone in ("$69.99", "$139.99", "$500.00", "day free", "free day", "free for", "Try free", "trial", "plan_trial_stale",
+                 "plan_llXQ8ebwMzfRd", "plan_fuM25oisxzQEH", "plan_0n9qau7Yt9G5r", "plan_ZSpLGB3mTmagK"):
+        assert gone not in s, gone
+    assert "Prefer weekly?" not in s and OLD_JOIN not in s
     hero = block(s, '<section class="hero"')
-    assert re.search(r'id="hero-cta" href="[^"]+">Try Prop Grader free for 1&nbsp;day</a>\s*<p class="terms">Then \$24\.99/month\. Cancel anytime\.</p>', hero)
+    assert re.search(r'id="hero-cta" href="[^"]+">Join Prop Grader</a>\s*<p class="terms">Monthly, \$24\.99/month\. Cancel anytime\.</p>', hero)
 
 
-def test_trial_and_weekly_urls_default_to_the_verified_plans(monkeypatch):
-    for k in ("LANDING_TRIAL_URL", "LANDING_WEEKLY_URL", "LANDING_JOIN_URL"):
+def test_monthly_and_weekly_urls_default_to_the_verified_plans(monkeypatch):
+    for k in ("LANDING_TRIAL_URL", "LANDING_WEEKLY_URL", "LANDING_MONTHLY_URL", "LANDING_JOIN_URL"):
         monkeypatch.delenv(k, raising=False)
-    assert server.landing_trial_url() == "https://whop.com/checkout/plan_llXQ8ebwMzfRd"
+    assert server.landing_monthly_url() == "https://whop.com/checkout/plan_8d2GVuU7671mD"
     assert server.landing_weekly_url() == "https://whop.com/checkout/plan_4zOzRl7roBDFf"
+    assert server.landing_join_url() == "https://whop.com/checkout/plan_8d2GVuU7671mD"
 
 
 def test_saved_board_is_real_rows_with_their_own_time():

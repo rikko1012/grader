@@ -2,14 +2,22 @@
 more subscription options to the site").
 
 Every id, price and period below was read from Whop's own checkout page for each plan on 2026-11-30 (product prod_lrOIT837iGaIE,
-"Prop Grader + 1Time Esports Plays · One Membership"). This module is DISPLAY ONLY: who gets in is whop_auth's rule
+"Prop Grader + 1Time Esports Plays · One Membership"). Owner 2026-11-30, later the same day: "7 subscription plans are not needed
+3 tops" - the site offers Weekly, Monthly and Yearly only (DEFAULT_SHOWN); the free trial, 3 months, 6 months and Lifetime stay in
+the registry for the admin Whop comparison but are offered nowhere. This module is DISPLAY ONLY: who gets in is whop_auth's rule
 (PAID_PLANS / PAID_PRODUCTS), which this file never changes. It imports nothing from the repo, so server.py, landing_v3.py and
 reviews.py can all read it; the sports pages read the same list through the esports server's /auth/me ("plans").
 
 Switches, read per call (no deploy needed):
-  PLANS_HIDE=weekly,lifetime   comma list of plan keys left out of every plan list (landing plan cards, /auth/me 'plans').
-                               The landing's "Try free" buttons are not plan cards: they keep LANDING_TRIAL_URL.
-  LANDING_TRIAL_URL / LANDING_WEEKLY_URL   a https://whop.com/ link replaces that plan's checkout (anything else is ignored).
+  PLANS_SHOW=weekly,monthly,yearly   comma list of the plan keys offered (registry order whatever the order typed; unknown words
+                               ignored; unset, empty or no known key -> DEFAULT_SHOWN). The owner restores another plan without code.
+  PLANS_HIDE=weekly            comma list of plan keys left out on top of PLANS_SHOW (landing plan cards, /auth/me 'plans').
+  LANDING_WEEKLY_URL / LANDING_MONTHLY_URL   a https://whop.com/ link to THAT plan (its own plan id is one of the link's path
+                               segments, e.g. https://whop.com/checkout/plan_8d2GVuU7671mD?d2c=true) replaces that plan's checkout.
+                               Anything else - another host, or a link to the trial, 3 months, 6 months, Lifetime or any other
+                               Whop pricing option - is ignored (review 2026-11-30: an override must not undo the 3-plan decision).
+  LANDING_TRIAL_URL            kept as config but unused while the trial is not offered: it changes the trial card's link only,
+                               and that card shows only when PLANS_SHOW names 'trial'. No landing button reads it.
 
 No visitor request ever calls Whop for a price: the numbers here are the verified defaults. /admin/plans.json?check=1 (admin
 token) compares them with Whop's plan API so the owner sees when a price on Whop changed.
@@ -17,6 +25,7 @@ token) compares them with Whop's plan API so the owner sees when a price on Whop
 import html
 import os
 from collections import namedtuple
+from urllib.parse import urlsplit
 
 VERIFIED_ON = "2026-11-30"
 CHECKOUT = "https://whop.com/checkout/"
@@ -38,7 +47,10 @@ PLANS = (
 KEYS = tuple(p.key for p in PLANS)
 _BY_KEY = {p.key: p for p in PLANS}
 PERIOD_DAYS = {"week": (7, 7), "month": (28, 31), "3 months": (89, 92), "6 months": (180, 184), "year": (365, 366)}
-URL_ENV = {"trial": "LANDING_TRIAL_URL", "weekly": "LANDING_WEEKLY_URL"}
+URL_ENV = {"trial": "LANDING_TRIAL_URL", "weekly": "LANDING_WEEKLY_URL", "monthly": "LANDING_MONTHLY_URL"}
+# owner 2026-11-30 ("7 subscription plans are not needed 3 tops"; chose Weekly $9.99/week, Monthly $24.99/month, Yearly $249.99/year)
+DEFAULT_SHOWN = ("weekly", "monthly", "yearly")
+FEATURED = "monthly"            # the plan the landing's Join buttons open and the member gates highlight
 
 
 def get(key):
@@ -54,28 +66,60 @@ def default_checkout(p):
     return CHECKOUT + p.plan_id
 
 
+def links_to(url, plan_id):
+    """True when url is a https://whop.com link whose path has plan_id as one of its segments (the checkout of that very plan, with
+    any query). Parsed, never a substring test: '?x=plan_...' or 'https://whop.com.evil/plan_...' does not count."""
+    try:
+        u = urlsplit(url or "")
+    except ValueError:
+        return False
+    return (u.scheme == "https" and u.netloc.lower() == "whop.com" and bool(plan_id)
+            and plan_id in [seg for seg in u.path.split("/") if seg])
+
+
 def checkout(key):
-    """The plan's checkout link: the registry's https://whop.com/checkout/<plan_id>, or for trial / weekly the whop.com link in
-    LANDING_TRIAL_URL / LANDING_WEEKLY_URL when one is set."""
+    """The plan's checkout link: the registry's https://whop.com/checkout/<plan_id>, or the link in that plan's URL_ENV variable
+    when it is a whop.com link to that same plan (links_to); any other value is ignored."""
     p = _BY_KEY[key]
     env = URL_ENV.get(key)
     if env:
         v = (os.environ.get(env) or "").strip()
-        if v.startswith("https://whop.com/"):
+        if links_to(v, p.plan_id):
             return v
     return default_checkout(p)
 
 
-def hidden():
-    """The keys PLANS_HIDE leaves out (unknown words ignored)."""
-    raw = (os.environ.get("PLANS_HIDE") or "").lower()
+def offered_link(url):
+    """url when it is a whop.com link to one of the offered plans (visible()), else '' (a link to a plan that is not offered, or
+    to anything else, never reaches a button)."""
+    return url if any(links_to(url, p.plan_id) for p in visible()) else ""
+
+
+def _keys(name):
+    raw = (os.environ.get(name) or "").lower()
     return frozenset(k.strip() for k in raw.split(",") if k.strip() in _BY_KEY)
 
 
+def shown():
+    """The keys offered before PLANS_HIDE: PLANS_SHOW's known keys, else DEFAULT_SHOWN (never an empty set by accident)."""
+    return _keys("PLANS_SHOW") or frozenset(DEFAULT_SHOWN)
+
+
+def hidden():
+    """The registry keys not offered: everything outside shown(), plus what PLANS_HIDE leaves out (unknown words ignored)."""
+    s = shown() - _keys("PLANS_HIDE")
+    return frozenset(k for k in KEYS if k not in s)
+
+
 def visible():
-    """The plans shown, in registry order."""
+    """The plans offered, in registry order."""
     h = hidden()
     return tuple(p for p in PLANS if p.key not in h)
+
+
+def join_url():
+    """The landing pages' Join buttons: the featured plan's checkout (Monthly; LANDING_MONTHLY_URL overrides it). Never the trial."""
+    return checkout(FEATURED)
 
 
 def per_word(p):
@@ -121,7 +165,7 @@ def terms(p):
 
 def cache_key():
     """Everything a plan list depends on: joins the cache key of every cached body that prints one."""
-    return (tuple(sorted(hidden())), checkout("trial"), checkout("weekly"))
+    return (tuple(sorted(hidden())),) + tuple(checkout(k) for k in sorted(URL_ENV))
 
 
 _PUBLIC = {"key": None, "list": None}
@@ -138,7 +182,7 @@ def public_list():
             out.append({"key": p.key, "name": p.label,
                         "price": f"{p.trial_days} day{'s' if p.trial_days != 1 else ''} free" if trial else money(p.price_cents),
                         "per": "" if trial else per_word(p), "note": terms(p) if trial else per_month_text(p),
-                        "text": price_text(p), "checkout": checkout(p.key), "featured": trial})
+                        "text": price_text(p), "checkout": checkout(p.key), "featured": trial or p.key == FEATURED})
         _PUBLIC.update(key=k, list=out)
     return _PUBLIC["list"]
 
@@ -155,24 +199,30 @@ def card_html(p, url=None):
         head = f'<span class="pk-p"><b>{p.trial_days}&nbsp;day{"s" if p.trial_days != 1 else ""} free</b></span>'
     else:
         head = f'<span class="pk-p"><b>{_esc(money(p.price_cents))}</b><span>{_esc(per_word(p))}</span></span>'
-    return (f'<li><a class="pk-c{" ft" if p.trial_days else ""}" href="{_esc(url)}"><span class="pk-n">{_esc(p.label)}</span>' + head
+    ft = bool(p.trial_days) or p.key == FEATURED       # the plan the Join buttons open is marked (a restored trial would be too)
+    return (f'<li><a class="pk-c{" ft" if ft else ""}" href="{_esc(url)}"><span class="pk-n">{_esc(p.label)}</span>' + head
             + (f'<span class="pk-m">{_esc(pm)}</span>' if pm else "")
             + f'<span class="pk-t">{_esc(terms(p))}</span></a></li>')
 
 
-def grid_html(trial_url=None, weekly_url=None, include_trial=False):
-    """The plan cards (registry order, PLANS_HIDE applied) as one <ul class="pk">. The landing's featured free-trial card is its
-    own template markup, so include_trial is off there; trial_url / weekly_url are the links the page's own buttons use (the
-    landing passes the resolved ones, so a card and a button never point at different checkouts)."""
-    urls = {"trial": trial_url, "weekly": weekly_url}
-    items = []
-    for p in visible():
-        if p.trial_days and not include_trial:
-            continue
-        items.append(card_html(p, urls.get(p.key)))
+def grid_html(urls=None):
+    """Every offered plan (registry order: PLANS_SHOW / PLANS_HIDE applied; by default Weekly, Monthly, Yearly) as one <ul class="pk">
+    of plain link cards, the featured plan (Monthly) marked. urls: {plan key: link} for the links the page's own buttons use (the
+    landing passes the resolved ones, so a card and a button never point at different checkouts); '' when no plan is offered."""
+    urls = urls or {}
+    items = [card_html(p, urls.get(p.key)) for p in visible()]
     if not items:
         return ""
-    return f'<ul class="pk" aria-label="{"Plans" if include_trial else "More plans"}">' + "".join(items) + "</ul>"
+    return '<ul class="pk" aria-label="Plans">' + "".join(items) + "</ul>"
+
+
+def words():
+    """The offered plans in one phrase for the landing FAQ: 'Weekly ($9.99 a week), Monthly ($24.99 a month) or Yearly
+    ($249.99 a year)' - the registry's own price words, nothing derived. '' when no plan is offered."""
+    xs = [f"{p.label} ({price_text(p)})" for p in visible()]
+    if len(xs) <= 1:
+        return "".join(xs)
+    return ", ".join(xs[:-1]) + " or " + xs[-1]
 
 
 def admin_view():

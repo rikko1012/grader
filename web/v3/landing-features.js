@@ -325,7 +325,7 @@
       <div class="fx-toast" role="status"></div></div>
       <aside class="fx-panel2" aria-label="Slip"><div class="fx-sh"><h4>Slip <b class="fx-cnt2">0</b></h4><span class="fx-st"><i></i>No picks yet</span></div><div class="fx-app"></div>
       <div class="fx-ent" role="group" aria-label="Entry type"><button type="button" data-e="power" aria-pressed="true">Power</button><button type="button" data-e="flex" aria-pressed="false">Flex</button></div>
-      <ul class="fx-legs"></ul><div class="fx-pay"></div><p class="fx-note">One entry per app. The member slip rechecks every leg against current offers before you track it.</p><a class="fx-go" href="${esc($('.fx').dataset.trial || '#pricing')}">Build yours free for 1 day</a></aside></div>`;
+      <ul class="fx-legs"></ul><div class="fx-pay"></div><p class="fx-note">One entry per app. The member slip rechecks every leg against current offers before you track it.</p><a class="fx-go" href="${esc($('.fx').dataset.join || '#pricing')}">Join Prop Grader</a></aside></div>`;
     act(el, '.fx-add', b => { const id = b.dataset.id, i = legs.indexOf(id); if (i >= 0) { legs.splice(i, 1); panel(); toast(`Removed ${leg(id).name} from your slip.`); } else { legs.push(id); panel(); fly(b, id); const l = leg(id); toast(`Added ${l.name} ${l.side} ${l.line} to your slip.`); } });
     act(el, '.fx-rm', b => { legs = legs.filter(x => x !== b.dataset.id); panel(); });
     act(el, '.fx-ent button', b => { if (!b.disabled) { entry = b.dataset.e; panel(); } });

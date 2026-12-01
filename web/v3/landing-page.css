@@ -412,13 +412,14 @@ h3{font-size:30px;line-height:1.2;font-weight:600;letter-spacing:-.02em;text-wra
 .chk svg{width:16px;height:16px;flex:none;margin-top:3px;fill:none;stroke:var(--sc-accent);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 .wk{margin-top:24px;color:var(--color-text-caption);font-size:14px;line-height:1.4}
 .wk a{display:inline-flex;align-items:center;min-height:44px;margin:-12px 0;color:var(--color-text);font-weight:500;text-decoration:underline;text-underline-offset:3px}
-/* plan picker (owner 2026-11-30): every other plan as a plain checkout link card, under the free-trial card */
+/* plan picker (owner 2026-11-30, "3 tops"): Weekly, Monthly, Yearly as plain checkout link cards, Monthly marked; the panel below lists what every plan includes */
 .plans{width:100%;max-width:960px;margin-top:40px;text-align:left}
 .pk-h{margin:0 0 16px;font-size:18px;font-weight:600;color:var(--color-text)}
 .pk{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0;padding:0;list-style:none}
 .pk li{display:flex}
 .pk-c{display:flex;flex:1;flex-direction:column;gap:6px;min-height:44px;padding:20px;background:var(--color-surface);border:1px solid var(--color-border);border-radius:16px;color:var(--color-text);text-decoration:none}
 .pk-c:hover{border-color:var(--sc-accent)}
+.pk-c.ft{border-color:var(--color-accent-line)}
 .pk-n{font-size:15px;font-weight:600}
 .pk-p{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px}
 .pk-p b{font-size:28px;line-height:1.1;font-weight:600;letter-spacing:-.02em}
@@ -642,7 +643,7 @@ h3{font-size:30px;line-height:1.2;font-weight:600;letter-spacing:-.02em;text-wra
   .rqs,.rqs.n2{grid-template-columns:minmax(0,1fr);gap:16px;margin-top:24px}
   .plan{margin-top:32px;padding:24px}
   .plans{margin-top:32px}
-  .pk{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .pk{grid-template-columns:minmax(0,1fr);gap:10px}
   .pk-c{padding:14px}
   .pk-p b{font-size:22px}
   .wk-dot{display:none}

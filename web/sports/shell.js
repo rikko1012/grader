@@ -4,7 +4,7 @@
 
    ScoutShell.PRODUCTS  [{key, label, href}] - the destinations of the member shell (CS2, LoL, Sports)
    ScoutShell.mount(el, {active})            - renders the header into el (a <header>)
-   ScoutShell.member()                       - GET /auth/me (the esports server's member check) -> {required, member, name, upgrade}
+   ScoutShell.member()                       - GET /auth/me (the esports server's member check) -> {required, member, name, join, plans}
    ScoutShell.gate(el, info)                 - the sign-in / upgrade card for non-members (no data is ever fetched)
 */
 (function (root) {
@@ -60,7 +60,8 @@
   }
 
   function gate(el, info) {
-    var up = info && info.upgrade;
+    // review 2026-11-30: 'join' (the Monthly checkout), never 'upgrade' (the Whop app page); only a whop.com link is drawn
+    var up = info && typeof info.join === "string" && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(info.join) ? info.join : "";
     el.innerHTML = '<section class="sw-gate" aria-labelledby="sw-gate-h"><h1 id="sw-gate-h">Prop Grader Sports is for members</h1>' +
       "<p>Sign in with your Prop Grader membership to open the NBA and NFL workspace.</p>" +
       '<p><a class="sw-btn sw-btn-primary" href="/auth/login">Sign in</a>' +

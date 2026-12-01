@@ -998,8 +998,10 @@ function planOpts(list) {
   return `<div class="plan-opts"><p class="muted">Or choose a plan on Whop</p><div class="plan-opts-l">${ps.map(p =>
     `<a class="plan-o${p.featured ? " ft" : ""}" href="${esc(p.checkout)}"><b>${esc(p.name)}</b><span>${esc(p.price)}${p.per ? ` <i>${esc(p.per)}</i>` : ""}</span>${p.note ? `<small>${esc(p.note)}</small>` : ""}</a>`).join("")}</div></div>`;
 }
+// review 2026-11-30: the join link is 'join' (the Monthly checkout, plans.join_url), never 'upgrade' (the Whop app page)
+const joinOk = u => typeof u === "string" && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(u);
 function gate(s) {
-  $("#app").innerHTML = `<div class="gate"><h2>Members only</h2><p class="muted">Sign in with Whop to see the LoL board.</p><p><a href="/auth/login">Sign in</a>${s.upgrade ? ` · <a href="${esc(s.upgrade)}">Join on Whop</a>` : ""}</p>${s.signed_in ? planOpts(s.plans) : ""}</div>`;
+  $("#app").innerHTML = `<div class="gate"><h2>Members only</h2><p class="muted">Sign in with Whop to see the LoL board.</p><p><a href="/auth/login">Sign in</a>${joinOk(s.join) ? ` · <a href="${esc(s.join)}">Join on Whop</a>` : ""}</p>${s.signed_in ? planOpts(s.plans) : ""}</div>`;
 }
 document.addEventListener("keydown", e => {
   if ($("#ctmodal").classList.contains("open")) { if (e.key === "Escape") ctClose(); else if (e.key === "Tab") trapTab(e, $("#ctsheet")); return; }

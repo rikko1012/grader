@@ -423,7 +423,7 @@
     }).join(' ') + '</span>';
   }
   function authHtml() {
-    var up = AUTH && /^https:\/\/[^\s"<>]+$/.test(AUTH.upgrade || '') ? AUTH.upgrade : '';
+    var up = AUTH && /^https:\/\/whop\.com\/[^\s"<>]*$/.test(AUTH.join || '') ? AUTH.join : '';     // the Monthly checkout, never the app page
     return '<p class="v3x-empty v3x-auth" role="alert">' + (AUTH.signed_in
       ? 'This Whop account does not include the Grader, so prices are not loaded.' + (up ? ' <a class="v3x-link" href="' + esc(up) + '">Join on Whop</a>' : '') +
         (AUTH.plans ? ' ' + planOpts(AUTH.plans) : '')
@@ -532,7 +532,7 @@
     var url = key === 'cs2' ? '/api/moneylines' : '/api/moneyline-games?league=' + key;
     fetchFeed(url, f).then(function (x) {
       if (f.cancelled) return;
-      if (x.status === 401) { AUTH = {signed_in: !!(x.doc && x.doc.signed_in), upgrade: x.doc && x.doc.upgrade, plans: x.doc && x.doc.plans}; failed(key, 'auth'); return; }
+      if (x.status === 401) { AUTH = {signed_in: !!(x.doc && x.doc.signed_in), join: x.doc && x.doc.join, plans: x.doc && x.doc.plans}; failed(key, 'auth'); return; }
       if (x.status === 404 && key !== 'cs2') { FEEDS[key] = {hidden: true}; return; }
       var ok = x.status === 200 && x.doc && (key === 'cs2' ? Array.isArray(x.doc.matches) : x.doc.league === key && Array.isArray(x.doc.games));
       if (!ok) { failed(key, 'outage'); return; }

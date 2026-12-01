@@ -48,8 +48,8 @@ def test_on_replaces_the_tabs_with_five_sections(page, monkeypatch, value):
     assert not doc.images and not doc.scripts                      # still one response: nothing fetched for the demos
     assert all(h[1:] in doc.ids for h in doc.links if h.startswith("#"))
     assert "{{" not in s and "<!--if:" not in s and "<!--/if:" not in s
-    # nav, hero, the Slip Studio button, pricing, final, dock + the demo's own data-trial; the per-tool "Try it free"
-    # links went with the CRO pass (2026-11-26: they repeated the trial without its terms)
+    # nav, hero, the Slip Studio button, final, dock + the demo's own data-join (pricing is the plan cards since 2026-11-30, owner
+    # "3 tops": no free trial; every Join button opens Monthly); the per-tool "Try it free" links went with the CRO pass (2026-11-26)
     assert s.count(JOIN.replace("&", "&amp;")) >= 7 and 'class="fx-try"' not in s
     assert "Every player prop." in s and "hx" in doc.ids and "signin-error" in doc.ids          # the hero is on with them
 

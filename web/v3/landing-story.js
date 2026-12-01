@@ -224,7 +224,7 @@
       D.body.classList.toggle('dock-on', show);
     }
     io([hero], { threshold: 0 }, function (e) { past = !e.isIntersecting && e.boundingClientRect.top < 0; set(); });
-    var cover = $$('.ss-cta, .ss-go, #plan, #final');
+    var cover = $$('.ss-cta, .ss-go, #plan, #plans, #final');
     cover.forEach(function (el, i) { el.setAttribute('data-dock', i); });
     io(cover, { threshold: 0 }, function (e) { over[e.target.getAttribute('data-dock')] = e.isIntersecting; set(); });
     function focusCheck() {
