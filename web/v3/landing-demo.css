@@ -325,7 +325,7 @@ body.lad{margin:0;background:var(--sc-bg);color:var(--sc-text);font:400 16px/1.5
   .lad-tray{margin:12px 0 0}
   .lad-rv{flex-basis:calc(100vw - 56px)}
   .lad-sec{padding:56px 0}
-  .lad-jtabs{gap:0}
+  .lad-jtabs{gap:0;flex-wrap:wrap}  /* the five tabs share the bar; a wider fallback font wraps a tab to a second row, never past the edge */
   .lad-jtabs [role=tab]{flex:1 1 auto;padding:0 8px;font-size:15px}
   .lad-mrow{grid-template-columns:minmax(0,1fr) auto auto}
   .lad-mrow .hide-ph{display:none}
@@ -374,6 +374,9 @@ body.lad{margin:0;background:var(--sc-bg);color:var(--sc-text);font:400 16px/1.5
 .lad-plans .pk-p b{font-size:26px;line-height:1.1;font-weight:600;letter-spacing:-.02em}
 .lad-plans .pk-p span{color:var(--sc-muted);font-size:14px}
 .lad-plans .pk-t{color:var(--sc-muted);font-size:13px;line-height:1.45}
+@media (max-width:379px){
+  .lad-jtabs [role=tab]{padding:0 5px;font-size:14px}  /* 320-379 px phones: all five tabs keep one row */
+}
 @media (max-width:1023px){
   /* tablet: six steps fit one row - numbers only, the current step keeps its name (the names stay in the accessible text) */
   .lad-steps li button:not([aria-current]){width:38px;padding:0;justify-content:center;font-size:0;gap:0}

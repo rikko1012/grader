@@ -195,7 +195,7 @@ def test_story_demos_without_sizes_stay_balanced(browser, served, size):
         c.close()
 
 
-@pytest.mark.parametrize("size", [(360, 780), (390, 844), (768, 1024), (1440, 900)], ids=lambda s: str(s[0]))
+@pytest.mark.parametrize("size", [(320, 640), (340, 720), (360, 780), (390, 844), (768, 1024), (1440, 900)], ids=lambda s: str(s[0]))
 def test_ad_page_summary_plans_and_tabs(browser, served, size):
     url = served("ad")
     c, p = open_(browser, url, size)
@@ -221,7 +221,8 @@ def test_ad_page_summary_plans_and_tabs(browser, served, size):
         else:
             assert g["tops"] == 1 and g["lefts"] == 3, g
         assert abs(g["left"] - g["bl"]) < 2 and abs(g["br"] - g["right"]) < 2, g
-        # the feature tabs: every tab ends inside the bar (nothing hangs past its edge), each at least 44 px tall
+        # the feature tabs: every tab ends inside the bar (nothing hangs past its edge, down to 320 px phones; a wider fallback font
+        # wraps a tab to a second row instead), each at least 44 px tall
         t = p.evaluate("""() => { const bar = document.querySelector('.lad-jtabs'), b = bar.getBoundingClientRect();
             return {sw: bar.scrollWidth, cw: bar.clientWidth, br: b.right, tabs: [...bar.querySelectorAll('[role=tab]')].map(e => {
               const r = e.getBoundingClientRect(); return {t: e.textContent.trim(), l: r.left, r: r.right, h: r.height}; })}; }""")

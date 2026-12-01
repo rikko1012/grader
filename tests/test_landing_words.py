@@ -6,6 +6,7 @@ no script that writes one at run time. Units are still shown to members inside t
 These checks need no browser: the served bytes of every variant (text, attributes, noscript, JSON blocks) and the landing scripts'
 own source with comments removed (the demos build rows in script, which is how "Stake 0.5U" reached live 26c91813 while the byte
 checks only looked for "+EV"). tests/test_landing_words_browser.py reads the rendered pages, every demo state clicked through."""
+import hashlib
 import html
 import re
 
@@ -104,3 +105,17 @@ def test_story_copy_explains_lean_without_a_size():
     assert "Lean Over or Lean Under" in a7 and "letter grade" in a7 and not hits(a7)
     lead = "a model estimate at that exact line and a letter grade."
     assert s.count(lead) == 2                         # the #f-board lead and its noscript copy say the same
+
+
+# The classic page's hero pictures are screenshots of the member board and card, and pixels are invisible to every text check here.
+# 2026-12-01 words-1201: the "Stake 1U" / "Stake 0.5U" labels were painted out of the existing pictures (same size, rest of the
+# screenshot untouched; checked by eye at 3x). A branch that swaps either picture updates its hash here after checking the new one
+# by eye for the banned words.
+CHECKED_PICTURES = {"web/landing/board.webp": "ace23490f100127a", "web/landing/card.webp": "1be0334d7fe00f10"}
+
+
+@pytest.mark.parametrize("rel", list(CHECKED_PICTURES))
+def test_classic_landing_pictures_are_the_checked_ones(rel):
+    assert hashlib.sha256((ROOT / rel).read_bytes()).hexdigest()[:16] == CHECKED_PICTURES[rel], rel
+    s = (ROOT / "web/landing.html").read_text(encoding="utf-8")
+    assert f'src="/{rel[4:]}"' in s                   # the page still shows this picture: the pin guards what visitors see
