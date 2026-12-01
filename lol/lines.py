@@ -74,8 +74,12 @@ def pp_parse(body):
         allowed = a.get("allowed_wager_types")
         if isinstance(allowed, str):
             allowed = [allowed]
-        under = ("under" in allowed) if isinstance(allowed, list) else ot in ("standard", "promo")
-        over = ("over" in allowed) if isinstance(allowed, list) else True
+        toks = {tok for x in (allowed or []) for tok in str(x).lower().split("_or_")} if isinstance(allowed, list) else None
+        if ot in ("standard", "promo"):                     # owner 2026-12-01: the app takes both sides on a standard line
+            under = over = True
+        else:
+            under = ("under" in toks) if toks is not None else False
+            over = ("over" in toks) if toks is not None else True
         opp = re.sub(r"\s+maps?\s*\d(?:\s*[-+&]\s*\d)*\s*$", "", str(a.get("description") or ""), flags=re.I).strip()
         rows.append({"id": f"pp:{p.get('id')}", "book": "prizepicks", "player": pl.get("display_name") or pl.get("name"),
                      "team": pl.get("team"), "opponent": opp or None, "position": pl.get("position"),
