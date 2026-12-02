@@ -73,7 +73,8 @@ def _build():
     feeds = {'prizepicks':{'state':'ok','at':observed,'error':None}}
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,
                       'platforms':{'prizepicks':{'label':'PrizePicks','kind':'pickem'}}}).encode()
-    _SNAP = {'at':now,'body':body,'index':{('prizepicks',r['offer']['offer_id']):r for r in rows},'feeds':feeds,'histories':histories}
+    _SNAP = {'at':now,'body':body,'index':{('prizepicks',r['offer']['offer_id']):r for r in rows},'feeds':feeds,'histories':histories,
+             'lane_contexts':saved.get('_lane_contexts',[])}
     return 200, body
 
 
@@ -92,9 +93,18 @@ def line_doc(srv, sport, book, rid):
     if not rec or time.time()-_SNAP['at'] > 120:
         return 404, {'error':'offer_unavailable'}
     games = _SNAP.get('histories',{}).get(rid,[])
+    from dota_projection_public import context
+    lane_rows = context(rec)
+    for item in _SNAP.get('lane_contexts',[]):
+        identity=item.get('identity',{})
+        if (identity.get('offer_id')==rid and identity.get('revision')==rec['offer']['revision']
+                and identity.get('event_id')==rec['event']['id'] and identity.get('player_id')==rec['player']['id']
+                and identity.get('scope')==rec['market']['period'] and identity.get('stat')==rec['market']['stat']):
+            lane_rows=item['rows']
+            break
     return 200, {'record':rec,'forecast':None,'history':{'series':games,'tally':rec['history']['l10'],'avg':rec['history']['avg']},
                  'context':{'rows':[{'label':'Source','value':'PrizePicks','group':'Line'},
-                                    {'label':'Period','value':rec['market']['period_label'],'group':'Line'}]},
+                                    {'label':'Period','value':rec['market']['period_label'],'group':'Line'}] + lane_rows},
                  'books':[{**rec['offer'],'row_id':rid,'key':rec['key'],'line_type':'standard',
                            'scout_side':None,'p_side':None,'grade':None}],
                  'market_books':{'same':[],'other':[]}, 'h2h':None,

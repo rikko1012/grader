@@ -69,6 +69,16 @@ def read(records):
                       AND s.ended_at < now() AND s.ended_at >= now()-interval '6 months'
                     ORDER BY s.ended_at DESC,g.number LIMIT 300''',(pid,))
                 out[name] = {'id':pid,'role':role,'rows':c.fetchall()}
+            c.execute("SELECT value FROM dota.scraper_state WHERE key='dota_lane_context_v1'")
+            context_row=c.fetchone()
+            if context_row:
+                try:
+                    saved_context=json.loads(context_row[0])
+                    age=(datetime.now(timezone.utc)-datetime.fromisoformat(saved_context['observed_at'])).total_seconds()
+                    if 0<=age<=3*3600:
+                        out['_lane_contexts']=saved_context['contexts']
+                except (ValueError,KeyError,TypeError):
+                    pass
     finally:
         con.close()
     return out
