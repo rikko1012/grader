@@ -1,9 +1,21 @@
 import copy
 import time
+import json
+import pytest
 from datetime import datetime, timezone, timedelta
 
 import workspace_dota as d
 import dota_history
+
+
+def test_persisted_board_keeps_real_timestamp_and_expires():
+    now=datetime.now(timezone.utc)
+    raw=json.dumps({'observed_at':now.isoformat(),'body':feed()})
+    body, stamp=dota_history.unpack_board(raw,now+timedelta(minutes=20))
+    assert body['data'] and stamp==now.isoformat()
+    for moment in (now+timedelta(minutes=31),now-timedelta(seconds=1)):
+        with pytest.raises(ValueError): dota_history.unpack_board(raw,moment)
+    with pytest.raises(ValueError): dota_history.unpack_board(None,now)
 
 
 def feed():

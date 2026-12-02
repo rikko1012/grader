@@ -59,20 +59,18 @@ def normalize(body, now):
 
 def _build():
     global _SNAP
-    import requests
-    response = requests.get(prizepicks.DIRECT_URL, params={'league_id':174,'per_page':1000,
-                            'single_stat':'true','game_mode':'pickem'},
-                            headers=prizepicks.DIRECT_HEADERS, timeout=15)
-    response.raise_for_status()
-    doc = response.json()
+    import dota_history
+    doc, observed = dota_history.board()
     if not isinstance(doc.get('data'), list) or prizepicks._more_pages(doc):
         raise ValueError('Incomplete Dota feed')
     now = time.time()
     rows = normalize(doc, now)
-    import dota_history
     saved = dota_history.read(rows)
     histories = {r['offer']['offer_id']: dota_history.attach(r, saved) for r in rows}
-    feeds = {'prizepicks':{'state':'ok','at':datetime.fromtimestamp(now,timezone.utc).isoformat(),'error':None}}
+    # Keep the provider observation time; reading the database is not a new quote.
+    for r in rows:
+        r['offer']['seen_at'] = observed
+    feeds = {'prizepicks':{'state':'ok','at':observed,'error':None}}
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,
                       'platforms':{'prizepicks':{'label':'PrizePicks','kind':'pickem'}}}).encode()
     _SNAP = {'at':now,'body':body,'index':{('prizepicks',r['offer']['offer_id']):r for r in rows},'feeds':feeds,'histories':histories}
