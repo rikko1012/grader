@@ -378,3 +378,21 @@ def test_holdout_line_evaluation_labels_synthetic_and_real_lines():
     assert real['line_source'] == 'prizepicks_line_snapshot'
     assert sum(v['n'] for m in real['models'].values() for v in m.values()) >= 1
     assert line_evaluation(artifact, scored, [])['models'] == {}
+
+
+def test_model_comparison_uses_common_items():
+    """Regression is scored only after enough prior residuals, the team layer on every item:
+    the like-for-like comparison is on the shared items, with paired differences."""
+    maps = [varied(n) if m == 1 else game(n, m) for n in range(55) for m in (1, 2)]
+    artifact, scored, report = evaluate(training_examples(maps))
+    ev = report['line_evaluation']
+    for stat, both in ev['common'].items():
+        assert both['regression']['n'] == both['team_layer']['n'] == both['n']
+        assert both['n'] <= min(ev['models']['regression'][stat]['n'], ev['models']['team_layer'][stat]['n'])
+        diff = both['paired_diff_regression_minus_team_layer']
+        assert diff['mae'] == pytest.approx(both['regression']['mae'] - both['team_layer']['mae'])
+    assert ev['common'] and ev['models']['regression']['kills']['n'] < ev['models']['team_layer']['kills']['n']
+    k = report['metrics']['kills']['common']
+    team = [e for e in scored if e.get('team_layer')]
+    assert k['n'] == len(team)
+    assert k['candidate_mae'] == pytest.approx(sum(abs(e['target'][0]-e['prediction'][0]) for e in team)/len(team))

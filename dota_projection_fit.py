@@ -99,6 +99,11 @@ def evaluate(examples, prop_lines=None):
         if team:
             metrics[stat]['team_layer_mae']=float(np.mean([abs(e['target'][i]-e['team_layer']['means'][i]) for e in team]))
             metrics[stat]['team_layer_bias']=float(np.mean([e['team_layer']['means'][i]-e['target'][i] for e in team]))
+            # candidate_mae covers every scored row, team_layer_mae only rows with a team
+            # layer: compare the two models only on the shared rows.
+            cand=float(np.mean([abs(e['target'][i]-e['prediction'][i]) for e in team]))
+            metrics[stat]['common']={'n':len(team),'candidate_mae':cand,'team_layer_mae':metrics[stat]['team_layer_mae'],
+                                     'paired_mae_diff':cand-metrics[stat]['team_layer_mae']}
     return artifact,scored,{'train_series':len({e['series_id'] for e in train}),
                            'test_series':len({e['series_id'] for e in test}),'boundary':boundary.isoformat(),
                            'metrics':metrics,'line_evaluation':line_evaluation(artifact,scored,prop_lines),
@@ -330,6 +335,33 @@ def _items(scored, prop_lines):
                 yield g,maps,stat,math.floor(sum(med[i] for i in cols)*len(maps))+.5,'synthetic_player_median'
 
 
+def _empty():
+    return {'n':0,'abs':0.,'err':0.,'brier':0.,'logloss':0.,'decided':0,'covered':0,'push':0}
+
+
+def _line_score(f, actual, line):
+    sc={'abs':abs(f['projection']-actual),'err':f['projection']-actual,
+        'covered':f['range80'][0]<=actual<=f['range80'][1],'push':actual==line,'decided':False}
+    decided=f['p_over']+f['p_under']
+    if actual!=line and decided>0:
+        p=min(max(f['p_over']/decided,1e-6),1-1e-6);y=1.0 if actual>line else 0.0
+        sc.update(decided=True,brier=(p-y)**2,logloss=-(y*math.log(p)+(1-y)*math.log(1-p)))
+    return sc
+
+
+def _accumulate(a, sc):
+    a['n']+=1;a['abs']+=sc['abs'];a['err']+=sc['err'];a['covered']+=sc['covered'];a['push']+=sc['push']
+    if sc['decided']:
+        a['decided']+=1;a['brier']+=sc['brier'];a['logloss']+=sc['logloss']
+
+
+def _summary(a):
+    return {'n':a['n'],'mae':a['abs']/a['n'],'bias':a['err']/a['n'],
+            'coverage80':a['covered']/a['n'],'pushes':a['push'],'decided':a['decided'],
+            'brier':a['brier']/a['decided'] if a['decided'] else None,
+            'log_loss':a['logloss']/a['decided'] if a['decided'] else None}
+
+
 def line_evaluation(artifact, scored, prop_lines=None):
     """MAE, bias, Brier, log loss and 80% coverage at lines on the holdout.
 
@@ -338,7 +370,7 @@ def line_evaluation(artifact, scored, prop_lines=None):
     Team-kill layer: its negative-binomial forecast. Push outcomes are excluded from
     Brier/log loss (chances are conditional on a decided result)."""
     import dota_projection_team as team_layer
-    acc={}
+    acc={};common={}
     skipped={'too_few_prior_residuals':0,'no_team_layer':0}
     source=None
     for g,maps,stat,line,source in _items(scored,prop_lines):
@@ -357,23 +389,27 @@ def line_evaluation(artifact, scored, prop_lines=None):
             outs['team_layer']=team_layer.probabilities(sum(tl['means'][i] for i in cols),tl['size'],line,len(maps))
         else:
             skipped['no_team_layer']+=1
-        for model,f in outs.items():
-            a=acc.setdefault((model,stat),{'n':0,'abs':0.,'err':0.,'brier':0.,'logloss':0.,'decided':0,'covered':0,'push':0})
-            a['n']+=1;a['abs']+=abs(f['projection']-actual);a['err']+=f['projection']-actual
-            a['covered']+=f['range80'][0]<=actual<=f['range80'][1]
-            if actual==line:
-                a['push']+=1;continue
-            decided=f['p_over']+f['p_under']
-            if decided<=0: continue
-            p=min(max(f['p_over']/decided,1e-6),1-1e-6);y=1.0 if actual>line else 0.0
-            a['decided']+=1;a['brier']+=(p-y)**2;a['logloss']-=y*math.log(p)+(1-y)*math.log(1-p)
+        scores={model:_line_score(f,actual,line) for model,f in outs.items()}
+        for model,sc in scores.items():
+            _accumulate(acc.setdefault((model,stat),_empty()),sc)
+        if len(scores)==2:
+            # Same items for both models: the only like-for-like comparison.
+            for model,sc in scores.items():
+                _accumulate(common.setdefault((model,stat),_empty()),sc)
     results={}
     for (model,stat),a in sorted(acc.items()):
-        results.setdefault(model,{})[stat]={'n':a['n'],'mae':a['abs']/a['n'],'bias':a['err']/a['n'],
-            'coverage80':a['covered']/a['n'],'pushes':a['push'],'decided':a['decided'],
-            'brier':a['brier']/a['decided'] if a['decided'] else None,
-            'log_loss':a['logloss']/a['decided'] if a['decided'] else None}
+        results.setdefault(model,{})[stat]=_summary(a)
+    paired={}
+    for (model,stat),a in sorted(common.items()):
+        paired.setdefault(stat,{})[model]=_summary(a)
+    for stat,both in paired.items():
+        r,t=both.get('regression'),both.get('team_layer')
+        both['n']=r['n']
+        both['paired_diff_regression_minus_team_layer']={k:(r[k]-t[k] if r[k] is not None and t[k] is not None else None)
+                                                          for k in ('mae','brier','log_loss','coverage80')}
     label=('prizepicks_line_snapshot' if prop_lines is not None else
            'synthetic_player_median: NOT real lines (floor(player pre-forecast median x maps)+0.5)')
-    return {'line_source':label,'models':results,'skipped':skipped,'release_allowed':False,
+    return {'line_source':label,'models':results,'common':paired,
+            'models_note':'Per-model blocks use different item sets (not comparable); compare models in common only.',
+            'skipped':skipped,'release_allowed':False,
             'note':'Research evaluation only; nothing is promoted by this report.'}
