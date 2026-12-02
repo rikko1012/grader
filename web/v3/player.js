@@ -46,7 +46,7 @@
   document.documentElement.setAttribute('data-hltv-only', 'cs2');
   var num = function (v) { return typeof v === 'number' && isFinite(v); };
   var MINUS = '−';
-  var SPORT = {cs2: 'CS2', lol: 'LoL', nba: 'NBA', nfl: 'NFL', soccer: 'Soccer', tennis: 'Tennis'};
+  var SPORT = {cs2: 'CS2', lol: 'LoL', nba: 'NBA', nfl: 'NFL', soccer: 'Soccer', tennis: 'Tennis', dota: 'Dota 2'};
 
   /* ---------------------------------------------------------------- the hub's own line docs (teed, never re-fetched) */
   var DOCS = {}, ORDER = [];

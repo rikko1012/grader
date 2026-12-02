@@ -25,7 +25,7 @@
   const debounce = (fn, ms) => { let t = null; return (...a) => { clearTimeout(t); t = setTimeout(() => { t = null; fn(...a); }, ms); }; };
   const X_ICON = '<svg class="u-ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
 
-  const SPORTS = { cs2: "CS2", lol: "LoL", nba: "NBA", nfl: "NFL", soccer: "Soccer", tennis: "Tennis" };
+  const SPORTS = { cs2: "CS2", lol: "LoL", nba: "NBA", nfl: "NFL", soccer: "Soccer", tennis: "Tennis", dota: "Dota 2" };
   const PLATFORMS = {
     prizepicks: { label: "PrizePicks", short: "PP", slip: true, kind: "modifier", types: [["power", "Power"], ["flex", "Flex"]] },
     underdog: { label: "Underdog", short: "UD", slip: true, kind: "multiplier", types: [["standard", "Standard"], ["flex", "Flex"]] }

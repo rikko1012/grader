@@ -41,10 +41,10 @@ import workspace_rules as rules
 import workspace_store as wstore
 
 SPORTS = ("cs2", "lol", "nba", "nfl")
-READ_SPORTS = SPORTS + ("soccer", "tennis")
+READ_SPORTS = SPORTS + ("soccer", "tennis", "dota")
 # owner 2026-11-26 "add soccer & tennis to the auto builder": the sports a slip leg can be (recheck, track, settle, Auto-build, adder).
 # SPORTS stays the list every other route reads (book lines, results, grade review).
-SLIP_SPORTS = READ_SPORTS
+SLIP_SPORTS = SPORTS + ("soccer", "tennis")
 LEAGUES = ("nba", "nfl")
 BOOKS = ("underdog", "prizepicks")
 SCOPE = {"1": ("map1", "Map 1"), "12": ("maps12", "Maps 1-2"), "123": ("maps13", "Maps 1-3")}
@@ -248,7 +248,7 @@ def reset():
     _LINE_TYPE_CACHE.clear()
     for d in _HITS.values():
         d.clear()
-    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_genie", "workspace_books"):
+    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books"):
         mod = sys.modules.get(name)
         if mod is not None:
             mod.reset()
@@ -267,7 +267,7 @@ def access(h, srv, q):
     league = workspace_sports.on(h, q, owner)
     if league:
         _ST["sports"] = True                    # the settler reads the sports API only once a member has been let in to it
-    return {"cs2": True, "lol": bool(srv.lol_public() or owner), "nba": league, "nfl": league,
+    return {"cs2": True, "lol": bool(srv.lol_public() or owner), "nba": league, "nfl": league, **({"dota": True} if os.getenv("SCOUT_DOTA_ENABLED") == "1" else {}),
             **{s: league for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1'}}
 
 
@@ -895,6 +895,9 @@ def _slip_header_v2(platform, ls, results, ev_for=None, srv=None):
 
 
 def _adapter(sport):
+    if sport == "dota":
+        import workspace_dota
+        return workspace_dota
     if sport in ('soccer', 'tennis'):
         import workspace_expansion
         return workspace_expansion
