@@ -387,7 +387,10 @@ def test_switch_off_refusals_never_touch_the_marks_file(con, monkeypatch, tmp_pa
     grade_rules._MARKS.clear()
 
 
-def test_700_concurrent_stale_checks_stat_the_marks_a_few_times_not_per_caller(con, monkeypatch, tmp_path):   # herd
+def test_700_concurrent_stale_checks_stat_the_marks_once_not_per_caller(con, monkeypatch, tmp_path):   # herd
+    """Deterministic 700-caller regression: every caller has read its generation and been refused BEFORE any of them
+    re-stats (a timed 700-party gate in front of revalidate), so the count does not depend on machine load.
+    1cc11205 fails this (284 stats); the generation fix makes it exactly one stat, zero reads."""
     import threading
     got = w.world(con, [("barnes", "TOR", 1, "over", 0.56)])
     rid, f = got["barnes"]
@@ -400,6 +403,13 @@ def test_700_concurrent_stale_checks_stat_the_marks_a_few_times_not_per_caller(c
     n = _count_stats(monkeypatch)
     leg = {"platform": "underdog", "record_id": rid, "side": "over", "forecast_id": f.forecast_id}
     from sports.tests.bounded_threads import wave
+    gate, real_reval = threading.Barrier(700), grade_rules.revalidate
+    end = [0.0]
+
+    def gated(*a, **k):                                  # all 700 refused + holding their generation, then all go
+        gate.wait(timeout=max(0.0, end[0] - __import__("time").monotonic()))
+        return real_reval(*a, **k)
+    monkeypatch.setattr(grade_rules, "revalidate", gated)
     cons = [store.connect(store.db_path()) for _ in range(700)]   # check_same_thread=False in store.connect
 
     def run(i):
@@ -408,16 +418,37 @@ def test_700_concurrent_stale_checks_stat_the_marks_a_few_times_not_per_caller(c
             return "ok"
         except picks.Refused as e:
             return e.code
+    end[0] = __import__("time").monotonic() + 240
     try:
-        codes = wave(run, 700, deadline_s=240)       # one wave, bounded; worker errors surface
+        codes = wave(run, 700, deadline_s=240)           # one wave, bounded; worker errors surface
     finally:
         for c in cons:
             c.close()
     print("700-wave stats", n)
     assert codes.count("display_mismatch") == 700 and n["read"] == 0
-    # the count depends on how arrivals spread (machine load): never one stat per caller; the exact coalescing
-    # guarantee is the deterministic test above. Reported, not graded tightly (Codex: no timing grades under load).
-    assert n["stat"] < 700, n
+    assert n["stat"] == 1, n                             # 1cc11205: 284 (repro log sb1g/repro700_on_1cc11205.txt)
+    grade_rules._MARKS.clear()
+
+
+def test_sequential_stale_refusals_each_restat_once_never_read(con, monkeypatch, tmp_path):   # documents the limit
+    """Callers that arrive one after another (not overlapping) each re-stat once: a later stale page cannot know the
+    previous stat already covered it. This is an os.stat under the lock, never a file read while the build is
+    unchanged. It explains the 280-stat wave seen under load on 5c2529cb (arrivals spread out). Owner of the
+    rate decision: Codex (coordination 2026-12-02)."""
+    got = w.world(con, [("barnes", "TOR", 1, "over", 0.56)])
+    rid, f = got["barnes"]
+    RID_LAG[0] = rid
+    monkeypatch.setattr(snapshots, "snap_root", lambda: tmp_path)
+    monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
+    grade_rules._MARKS.clear()
+    _marks_file(tmp_path, 0.58)
+    grade_rules.marks("nba")
+    n = _count_stats(monkeypatch)
+    leg = {"platform": "underdog", "record_id": rid, "side": "over", "forecast_id": f.forecast_id}
+    for _ in range(50):
+        with pytest.raises(picks.Refused):
+            picks.check(con, _item(leg, shown=_mkt(0.50), grade="B"), now=w.NOW)
+    assert n == {"stat": 50, "read": 0}, n
     grade_rules._MARKS.clear()
 
 
