@@ -423,3 +423,42 @@ def test_700_concurrent_stale_checks_stat_the_marks_a_few_times_not_per_caller(c
     assert codes.count("display_mismatch") == 700 and n["read"] == 0
     assert n["stat"] <= 35, n                       # was 130-300 per wave on 1cc11205 (one per refusal)
     grade_rules._MARKS.clear()
+
+
+def test_a_refusal_waits_for_a_reload_already_in_flight(monkeypatch, tmp_path):   # review wf_aa85ba96-7d4 (race)
+    import json as _json
+    import threading
+    import time
+    RID_LAG[0] = "r-race"
+    monkeypatch.setattr(snapshots, "snap_root", lambda: tmp_path)
+    grade_rules._MARKS.clear()
+    _marks_file(tmp_path, 0.58)
+    grade_rules.marks("nba")                                         # build1 cached, still fresh
+    _marks_file(tmp_path, 0.61)                                      # build2 on disk before either check starts
+    g0 = grade_rules.marks_gen("nba")
+    gate, real_loads = threading.Event(), _json.loads
+
+    def slow_loads(s, *a, **k):                                      # only thread A's parse is held
+        if threading.current_thread().name == "A":
+            gate.wait(5)
+        return real_loads(s, *a, **k)
+    monkeypatch.setattr(_json, "loads", slow_loads)
+    got = {}
+    a = threading.Thread(target=lambda: grade_rules.revalidate("nba", g0), name="A")
+    a.start()
+    for _ in range(500):                                             # A has bumped the generation and is parsing
+        if grade_rules.marks_gen("nba") > g0:
+            break
+        time.sleep(0.002)
+
+    def b():
+        grade_rules.revalidate("nba", g0)
+        got["pl"] = grade_rules.marks("nba")["r-race"]["pl"]
+    t = threading.Thread(target=b, name="B")
+    t.start()
+    time.sleep(0.2)
+    gate.set()
+    a.join(5)
+    t.join(5)
+    assert got["pl"] == 0.61                                         # B judged build2, never the old cache
+    grade_rules._MARKS.clear()

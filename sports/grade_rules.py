@@ -330,11 +330,11 @@ def revalidate(league, since):
     its page reflects was written before that, so any stat begun after it sees that build: re-stat only when none has
     begun since (a parse only when the mtime changed). A wave of stale refusals -> one stat, not one each (review
     wf_64f07d83-4bf); no time-based limit, so a current page is never refused for an earlier refusal (wf_482d6a33-c01).
-    -> True if this call re-stated the file."""
-    if _GEN.get(league, 0) > since:
-        return False
+    -> True if this call re-stated the file. Always takes the lock: _GEN is bumped BEFORE the stat, so a reload still in
+    flight has bumped it without storing its result yet; waiting for the lock waits for that result (no unlocked early
+    return - review wf_aa85ba96-7d4)."""
     with _MARKS_LOCK:
-        if _GEN.get(league, 0) > since:                  # another refusal re-stated it while this one waited
+        if _GEN.get(league, 0) > since:                  # a stat begun after this check started has stored its result
             return False
         _load_marks(league, force=True)
     return True
