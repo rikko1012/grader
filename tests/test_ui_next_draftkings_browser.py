@@ -86,8 +86,17 @@ def test_draftkings_uses_the_same_components_as_the_other_books(browser, dk, wid
         shot(p, f"board-dk-{width}-{theme}")
         row = p.locator('#hub-rows tr[data-record*="draftkings"]').first
         # the row: the same cells as any other row, the app + age meta in the Line cell, odds in the American form other books use
-        cells = row.evaluate("r=>[...r.children].map(td=>td.className.split(' ').filter(c=>c.startsWith('h-c-')).join(' '))")
-        assert {"h-c-player", "h-c-market", "h-c-line", "h-c-scout", "h-c-add"} <= set(cells), cells
+        # each cell's h-c-* tokens in order; the FIRST token is the cell's identity, later ones are modifiers (78b330ea, 2026-11-30:
+        # 'h-c-names' on the player cell of every sport but CS2 / LoL so wrapped names push the stat line down)
+        TOKS = "r=>[...r.children].map(td=>td.className.split(' ').filter(c=>c.startsWith('h-c-')))"
+        cells = row.evaluate(TOKS)
+        ids = [c[0] if c else "" for c in cells]
+        want = ["h-c-player", "h-c-market", "h-c-line", "h-c-scout", "h-c-add"]
+        assert [i for i in ids if i in want] == want, cells                    # every required cell, once, in this order
+        assert all(c[1:] == [] or (c[0] == "h-c-player" and c[1:] == ["h-c-names"]) for c in cells), cells   # no other modifier
+        other = p.locator('#hub-rows tr.h-row[data-record]:not([data-record*="draftkings"])')
+        if other.count():                                                     # the same cells as another book's row
+            assert other.first.evaluate(TOKS) == cells, (other.first.evaluate(TOKS), cells)
         meta = row.locator(".h-c-line small").first.text_content()
         assert meta.startswith("DK ·"), meta
         txt = " ".join(row.text_content().split())
