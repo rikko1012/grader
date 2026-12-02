@@ -84,7 +84,7 @@ Finish and test the missing connections rather than adding duplicate screens.
 
 ## Written decisions
 
-- Dota (2026-12-02): `dota_projection_candidate.py` is an isolated research boundary using SavedProjection and assess. It never writes existing forecasts or publishes letters/stakes. Candidate source/model/result records are append-only in the Dota schema. Remaining: verified pre-match roster coverage, prospective calibration and release evaluation; no member-grade promotion is enabled.
+- Dota (2026-12-02): `dota_projection_candidate.py` is an isolated research boundary using SavedProjection and assess. It never writes existing forecasts or publishes letters/stakes. Candidate source/model/result records are append-only in a grader-owned local SQLite research store (DOTA_CANDIDATE_JOURNAL); the grader is read-only on the collector's `dota` schema. `Offer.offered_sides` (default None = both, unchanged for every other sport) limits `assess` to the sides the platform offers. Remaining: verified pre-match roster coverage, prospective calibration and release evaluation; no member-grade promotion is enabled.
 - **Accuracy and profit are separate.** Calibration says stated chances match results; profit needs results above break-even. Neither proves the other, and each is reported on its own.
 - **Coverage is reported with accuracy.** Every grade change shows the accuracy change and how many letters changed. Fewer grades is not an accuracy gain.
 - **Unknown payouts stay unknown.** Verified official PrizePicks base payout tiers are shown as a reference, not an entry-specific promise. Goblin/demon overrides and live EV/stakes still require the applicable contest payout and validated probabilities.

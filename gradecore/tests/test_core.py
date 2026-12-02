@@ -216,3 +216,15 @@ def test_certain_push_has_no_conditional_chance():
 def test_projection_must_be_finite_or_explicitly_absent(bad):
     with pytest.raises(ValueError):
         contracts.Prediction(.6, .4, projection=bad)
+
+
+def test_unoffered_side_is_not_assessed_and_legacy_offers_unchanged():
+    from gradecore.adapters import SavedProjection
+    from gradecore.engine import assess
+    pred = contracts.Prediction(.55, .45, 0.0, 5.0)
+    one = contracts.Offer('dota', 'dota', 'e', 'p', 'kills', 'Map 1', 4.5, 'prizepicks', offered_sides=('under',))
+    out = assess(SavedProjection('dota', one, pred, 'f', 't', 'x', None, None), one)
+    assert list(out['sides']) == ['under'] and out['offered_sides'] == ['under'] and not out['release_allowed']
+    both = contracts.Offer('dota', 'dota', 'e', 'p', 'kills', 'Map 1', 4.5, 'prizepicks')
+    legacy = assess(SavedProjection('dota', both, pred, 'f', 't', 'x', None, None), both)
+    assert list(legacy['sides']) == ['over', 'under'] and 'offered_sides' not in legacy
