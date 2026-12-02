@@ -22,5 +22,9 @@ def test_dota_tab_and_card(browser,env,monkeypatch,size):
         page.locator('[data-hub="sport"][data-id="dota"]').click()
         page.locator('.h-player').filter(has_text='Player').first.wait_for(timeout=10000)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
+        page.locator('.h-player').filter(has_text='Player').first.click()
+        page.locator('#hub-card-title').wait_for(timeout=10000)
+        assert 'Maps 1-2' in page.locator('#hub-card-title').inner_text()
+        assert 'undefined' not in page.locator('#hub-card').inner_text()
     finally:
         c.close()
