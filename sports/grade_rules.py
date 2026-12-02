@@ -303,10 +303,8 @@ def marks_of(rows):
 
 # ------------------------------------------------------------------------------------- readers (slip pool, tracked picks)
 MARKS_CHECK_S = 10.0
-REVALIDATE_MIN_S = 1.0             # sb-1: a forced re-check of grade_marks.json at most once a second per league
 _MARKS = {}
 _MARKS_LOCK = threading.Lock()     # one reload at a time (single flight); readers of a fresh cache never wait
-_REVAL = {}
 
 
 def marks(league):
@@ -322,14 +320,9 @@ def marks(league):
 
 def revalidate(league):
     """sb-1: the board can serve a newer grade_marks.json than this process's cache (MARKS_CHECK_S). A tracked pick whose
-    shown book price does not match calls this once: the next marks() re-stats the file (parsing only when its mtime
-    changed). Rate-limited to one forced re-check per REVALIDATE_MIN_S per league."""
-    import time
-    now = time.time()
+    shown book price does not match calls this once: the next marks() re-stats the file - one os.stat under the lock,
+    a parse only when the mtime changed (sb-1c: no time-based rate limit - it refused the CURRENT page for up to 1 s)."""
     with _MARKS_LOCK:
-        if now - _REVAL.get(league, 0.0) < REVALIDATE_MIN_S:
-            return False
-        _REVAL[league] = now
         c = _MARKS.get(league)
         if c is not None:
             _MARKS[league] = (0.0, c[1], c[2])

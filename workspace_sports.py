@@ -1003,7 +1003,9 @@ def live_check(srv, lg, x, side):
             item = live_item(x, side)
             doc, _ = call(srv, "/api/sports/picks/check", {"picks": json.dumps([item], separators=(",", ":"))}, timeout=CHECK_TIMEOUT)
             res = (doc.get("results") or [None])[0]
-            return (200, res, CHECK_TTL) if res else (200, {"state": "retry"}, 1)
+            # sb-1c: a display_mismatch can be the hub index behind a new build - never hold it for the full CHECK_TTL
+            ttl = 1 if res and res.get("code") == "display_mismatch" else CHECK_TTL
+            return (200, res, ttl) if res else (200, {"state": "retry"}, 1)
         except Down:
             return 200, {"state": "retry"}, 1
         finally:
@@ -1051,6 +1053,10 @@ def check_leg(srv, leg, lg, now):
         res = live_check(srv, lg, x, side)
         if res.get("state") == "retry":
             problems.append(_pr(1, "retry", "Grader could not check this line just now.", retry=True))
+        elif not res.get("ok") and res.get("code") == "display_mismatch" and x.get("basis"):
+            # sb-1c: an mb-1 row whose book price moved in a build the hub index (BOARD_TTL) has not read yet - the swap
+            # would hand back the same price, so this is an explicit retry, never a swap (bounded by BOARD_TTL)
+            problems.append(_pr(1, "retry", "Grader is updating this line - try again in a few seconds.", retry=True))
         elif not res.get("ok"):
             chk, code, text = REFUSAL.get(res.get("code"), (1, "gone", None))
             problems.append(_pr(chk, code, text or res.get("text") or "This line cannot be tracked.", **({"swap": True} if code in ("moved", "display_mismatch", "forecast_mismatch") else {}),

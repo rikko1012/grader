@@ -106,3 +106,43 @@ def test_hub_autobuild_excludes_zero_unit_market_rows():                     # d
     assert slip_quality.exclusion(rec, now, None, research_ok=True) == "stake"
     plain, _, _ = _row(x=None)
     assert slip_quality.exclusion(plain, now, None, research_ok=True) is None
+
+
+# ---------------------------------------------------------------------------------------------- sb-1c (review wf_482d6a33-c01)
+def test_hub_lag_after_a_build_is_an_explicit_retry_not_a_swap(monkeypatch):   # review finding 1
+    rec, x, q = _row()
+    now = datetime.fromisoformat(x["start"].replace("Z", "+00:00")) - timedelta(hours=3)
+    snap = {"index": {(q["p"], x["rid"]): x}, "feeds": {q["p"]: {"state": "ok"}}, "at": now.timestamp()}
+    monkeypatch.setattr(ws, "snapshot", lambda srv, lg: snap)
+    monkeypatch.setattr(ws, "live_check", lambda srv, lg, xx, sd: {"ok": False, "code": "display_mismatch",
+                                                                   "text": "The chance on your slip is out of date."})
+    sc = rec["scout"]
+    leg = {"book": q["p"], "row_id": x["rid"], "side": "under", "line": rec["offer"]["line"], "rev": rec["offer"]["revision"],
+           "read_rev": sc["read_rev"], "shown_p": sc["p_under"]}
+    res = ws.check_leg(None, leg, "nba", now)
+    assert not res["ok"] and [p["code"] for p in res["problems"]] == ["retry"]
+    p = res["problems"][0]
+    assert p.get("retry") and not p.get("swap") and "try again" in p["text"]
+    plain, xp, qp = _row(x=None)                       # a model row keeps main's refusal + swap
+    snap["index"] = {(qp["p"], xp["rid"]): xp}
+    leg2 = dict(leg, row_id=xp["rid"], read_rev=plain["scout"]["read_rev"], shown_p=plain["scout"]["p_under"])
+    r2 = ws.check_leg(None, leg2, "nba", now)
+    assert r2["problems"][0]["code"] == "display_mismatch"
+
+
+def test_live_check_holds_a_display_mismatch_for_one_second_only(monkeypatch):   # review finding 2 (hub half)
+    import time
+    import server
+    _, x, _ = _row()
+    calls = []
+
+    def fake(srv, path, params, timeout=None):
+        calls.append(1)
+        return {"results": [{"ok": False, "code": "display_mismatch"} if len(calls) == 1 else {"ok": True}]}, None
+    monkeypatch.setattr(ws, "call", fake)
+    x = dict(x, po=0.3712345)                          # a key no other test uses
+    assert ws.live_check(server, "nba", x, "under")["code"] == "display_mismatch"
+    assert ws.live_check(server, "nba", x, "under")["code"] == "display_mismatch" and len(calls) == 1   # shared
+    time.sleep(1.15)
+    assert ws.live_check(server, "nba", x, "under")["ok"] and len(calls) == 2
+    assert ws.live_check(server, "nba", x, "under")["ok"] and len(calls) == 2   # an accepted result keeps CHECK_TTL

@@ -260,7 +260,6 @@ def test_the_page_newer_than_the_marks_cache_is_accepted(con, monkeypatch, tmp_p
     monkeypatch.setattr(snapshots, "snap_root", lambda: tmp_path)
     monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
     grade_rules._MARKS.clear()
-    grade_rules._REVAL.clear()
     leg = {"platform": "underdog", "record_id": rid, "side": "over", "forecast_id": f.forecast_id}
     _marks_file(tmp_path, 0.58)
     assert picks.check(con, _item(leg, shown=_mkt(0.58), grade="B"), now=w.NOW)["basis"]["pl"] == 0.58   # primes the cache
@@ -293,3 +292,43 @@ def test_leg_dict_has_no_chance_src_key_off_the_market():                       
     vals = {k: None for k in LEG_FIELDS}
     assert "chance_src" not in Leg(**vals).to_dict()
     assert Leg(**dict(vals, chance_src="mb-1")).to_dict()["chance_src"] == "mb-1"
+
+
+# ---------------------------------------------------------------------------------------------- sb-1c (review wf_482d6a33-c01)
+def test_a_stale_page_refusal_never_blocks_the_current_page_after_a_rewrite(con, monkeypatch, tmp_path):   # finding 2
+    got = w.world(con, [("barnes", "TOR", 1, "over", 0.56)])
+    rid, f = got["barnes"]
+    RID_LAG[0] = rid
+    monkeypatch.setattr(snapshots, "snap_root", lambda: tmp_path)
+    monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
+    grade_rules._MARKS.clear()
+    leg = {"platform": "underdog", "record_id": rid, "side": "over", "forecast_id": f.forecast_id}
+    _marks_file(tmp_path, 0.58)
+    picks.check(con, _item(leg, shown=_mkt(0.58), grade="B"), now=w.NOW)              # primes the cache
+    with pytest.raises(picks.Refused):                                                 # an old page (0.50): re-check spent
+        picks.check(con, _item(leg, shown=_mkt(0.50), grade="B"), now=w.NOW)
+    _marks_file(tmp_path, 0.61)                                                        # the next build, within the second
+    rec = picks.check(con, _item(leg, shown=_mkt(0.61), grade="B"), now=w.NOW)         # the CURRENT page: accepted at once
+    assert rec["basis"]["pl"] == 0.61
+    grade_rules._MARKS.clear()
+
+
+def test_my_picks_and_aggregate_name_the_book_price_basis(con, monkeypatch, tmp_path):   # finding 3
+    legs, _ = _pool_marks(con, monkeypatch, MARK)
+    rec = picks.check(con, _item(legs["barnes"], shown=_mkt(), grade="B", fid=False), now=w.NOW)
+    assert rec["displayed_source"] == "mb-1" and not rec.get("validation_state")
+    mh = picks.member_hash("m1")
+    assert picks.spool(dict(rec, pick_id="pk-sb1c", member=mh, scratch=False, scratch_reason=None))
+    picks.drain()
+    pc = picks.connect(tmp_path / "p.db")
+    assert picks.ingest(pc)["picks"] == 1
+    v = picks.mine(pc, "m1")["picks"][0]
+    assert v["validation_text"] == "Graded by the book price (0U)"
+    agg = picks.aggregate(pc)
+    assert set(agg["by"]["state"]) == {"book_price"}
+
+
+def test_compare_side_table_marks_the_book_price(cards):                          # finding 4
+    for k in ("cmp_mb_fc", "cmp_mb_nofc"):
+        assert "58.0% book price" in cards[k]["side"] and "40.0% book price" in cards[k]["side"], cards[k]["side"]
+    assert "book price" not in cards["cmp_model"]["side"] and "45.0%" in cards["cmp_model"]["side"]

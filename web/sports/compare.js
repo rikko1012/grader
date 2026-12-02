@@ -103,7 +103,7 @@
       var sc = r.scout, mk = r.market, h = r.hit || {};
       return {rid: r.rid, player: r.player, stat: r.stat, line: r.line, book: r.book,
               po: r.mb ? mbP(r.q, "over") : sc && nn(sc.po) ? sc.po : null, pu: r.mb ? mbP(r.q, "under") : sc && nn(sc.pu) ? sc.pu : null,
-              mu: sc && nn(sc.mu) ? sc.mu : null,
+              mu: sc && nn(sc.mu) ? sc.mu : null, bp: !!r.mb,
               mo: mk && !r.held && nn(mk.po) ? mk.po : null, l10: h.l10 && h.l10.n ? h.l10 : null, l5: h.l5 && h.l5.n ? h.l5 : null,
               lean: r.lean || null, rank: r.rank || null};
     });
@@ -319,13 +319,14 @@
   }
   function sideHtml(B, rows) {
     if (!rows.length) return "";
+    var bk = function (x) { return x.bp ? ' <span class="sw-faint" data-cmp-book>book price</span>' : ""; };   // sb-1c: mb-1 rows
     var hitTxt = function (x) { return x ? R.hitText(x) + ' <span class="sw-faint">(' + x.n + ")</span>" : "—"; };
     return '<div class="sw-scroll sw-cmp-side"><table class="sw-mini" data-cmp-side><caption class="sw-cmp-side-cap">Side by side</caption><thead><tr>' +
       '<th scope="col">Prop</th><th scope="col" class="num">Grader Over</th><th scope="col" class="num">Grader Under</th><th scope="col" class="num">Projection</th>' +
       '<th scope="col" class="num">Market Over</th><th scope="col" class="num">L10</th><th scope="col" class="num">L5</th></tr></thead><tbody>' +
       sideBySide(rows).map(function (x) {
         return '<tr data-rid="' + esc(x.rid) + '"><th scope="row">' + esc(x.player) + ' <span class="sw-faint sw-small">' + esc(statName(B, x) + " " + S.line(x.line) + " · " + S.bookName(x.book)) + "</span></th>" +
-          '<td class="num">' + S.pct(x.po) + '</td><td class="num">' + S.pct(x.pu) + '</td><td class="num">' + (nn(x.mu) ? S.num(x.mu, 1) : "—") + "</td>" +
+          '<td class="num">' + S.pct(x.po) + bk(x) + '</td><td class="num">' + S.pct(x.pu) + bk(x) + '</td><td class="num">' + (nn(x.mu) ? S.num(x.mu, 1) : "—") + "</td>" +
           '<td class="num">' + (nn(x.mo) ? S.pct(x.mo) : "—") + '</td><td class="num">' + hitTxt(x.l10) + '</td><td class="num">' + hitTxt(x.l5) + "</td></tr>";
       }).join("") + "</tbody></table></div>";
   }

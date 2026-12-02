@@ -24,7 +24,7 @@ const out = {};
   function oneSidedHtml() { return ""; }
   eval(["offerIdOf", "mbChances", "makeLeg", "gradeOf", "renderActions", "trackItem"].map(n => grab("picks.js", n)).join("\n"));
   root.SportsPicks = {renderActions: renderActions};
-  eval(["nn", "side", "esc", "statName", "propTitle", "teamTag", "hit", "field", "mbP", "leanHtml", "noPickReason", "card"]
+  eval(["nn", "side", "esc", "statName", "propTitle", "teamTag", "hit", "field", "mbP", "leanHtml", "noPickReason", "card", "sideBySide", "sideHtml"]
     .map(n => grab("compare.js", n)).join("\n"));
   const now = Date.parse("2026-12-02T12:00:00Z");
   function mk(x, withFc) {
@@ -38,7 +38,7 @@ const out = {};
     r.q = q; r.m = m; r.item = {p: q.p}; r.why = noPickReason(r);
     captured = null;
     const t = text(card(B, r, "nba", false, now));
-    return {text: t, why: r.why, track: captured && captured[x.ln] ? trackItem(captured[x.ln], "board") : null};
+    return {text: t, side: text(sideHtml(B, [r])), why: r.why, track: captured && captured[x.ln] ? trackItem(captured[x.ln], "board") : null};
   }
   const X = {ln: "over", pl: 0.58, pm: 0.58, pp: 0.02, gr: "B", mb: "mb-1", mo: 0.45, mn: 2, mz: 1, v: "cf-2"};
   out.cmp_mb_fc = mk(X, true);

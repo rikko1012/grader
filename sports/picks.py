@@ -632,7 +632,8 @@ def _view(row, st):
             "event_id": r.get("event_id"), "variant": r.get("variant"),
             "p_side": p_side, "validation_state": r.get("validation_state"),
             "grade_shown": r.get("grade_shown"),
-            "validation_text": _state_text(r.get("validation_state")), "stake_units": 0, "test": bool(r.get("scratch")),
+            "validation_text": ("Graded by the book price (0U)" if r.get("displayed_source") == MB_BASIS and
+                                not r.get("validation_state") else _state_text(r.get("validation_state"))), "stake_units": 0, "test": bool(r.get("scratch")),
             "result": None if st is None else {"status": st["status"], "outcome": st["outcome"], "value": st["value"],
                                                "revision": st["revision"],
                                                "settled_at": st["settled_at"], "corrected": st["revision"] > 1}}
@@ -808,7 +809,9 @@ def aggregate(con):
         items.append({"pick_id": r["pick_id"], "member": r["member"], "event_id": p.get("event_id"),
                       "side": p["side"], "displayed": p.get("displayed"), "status": st["status"] if st else None,
                       "platform": p["platform"], "league": p.get("league"),
-                      "state": p.get("validation_state") or "no_chance", "surface": p.get("surface"),
+                      # sb-1c: a pick tracked on the book price is its own group (never 'no_chance' / the model's state)
+                      "state": "book_price" if p.get("displayed_source") == MB_BASIS else (
+                          p.get("validation_state") or "no_chance"), "surface": p.get("surface"),
                       "grade": p.get("grade_shown"),
                       "key": (r["member"], p["platform"], p["offer_id"], p["side"]),
                       "corrected": bool(st and st["revision"] > 1), "scratch": bool(p.get("scratch"))})
