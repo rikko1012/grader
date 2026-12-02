@@ -946,7 +946,8 @@ def snapshot(srv, lg):
 
 REFUSAL = {"gone": (1, "gone", "This line is no longer on the board."), "changed": (1, "moved", "This offer changed."), "not_open": (1, "side", None), "side_not_offered": (1, "side", None),
            "not_gradable": (1, "not_gradable", "Grader cannot settle this line."), "started": (0, "locked", "Game started."), "start_unknown": (0, "start_unknown", "No start time on the feed for this line."),
-           "stale": (1, "stale", "This line has not been re-read recently."), "forecast_mismatch": (2, "forecast_mismatch", "The saved forecast does not match this line."),
+           "stale": (1, "stale", "This line has not been re-read recently."),
+           "updating": (1, "retry", "Grader is updating this line - try again in a few seconds."), "forecast_mismatch": (2, "forecast_mismatch", "The saved forecast does not match this line."),
            "display_mismatch": (2, "display_mismatch", "The chance on your slip is out of date."), "not_pickem": (1, "gone", "This line is not on a pick'em board.")}
 
 
@@ -1013,7 +1014,7 @@ def check_leg(srv, leg, lg, now):
         elif not res.get("ok"):
             chk, code, text = REFUSAL.get(res.get("code"), (1, "gone", None))
             problems.append(_pr(chk, code, text or res.get("text") or "This line cannot be tracked.", **({"swap": True} if code in ("moved", "display_mismatch", "forecast_mismatch") else {}),
-                                **({"retry": True} if code == "stale" else {})))
+                                **({"retry": True} if code in ("stale", "retry") else {})))
     offered = (x["m"] or [None, None])[0 if side == "over" else 1]
     return {"ok": not problems, "problems": problems,
             "current": {"row_id": x["rid"], "line": x["l"], "rev": x["rev"], "read_rev": x["read_rev"], "scout_side": x["lean"], "p_side": None if x["po"] is None else (x["po"] if side == "over" else x["pu"]),

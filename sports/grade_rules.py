@@ -299,8 +299,18 @@ MARKS_CHECK_S = 10.0
 MARKS_RETRY_S = 1.0                # mr-1: after a failed read, the next attempt waits this long (one attempt per league)
 MARKS_RETAIN_S = 25 * 60           # mr-1: a retained snapshot is never used longer than the freshness rule (picks STALE_S)
 _MARKS = {}                        # league -> (checked_at, mtime_ns or None, marks)  - the last VERIFIED read
-_FAIL = {}                         # league -> {"next_try", "first_at", "error", "retained_since"} while reads fail
-_MARKS_LOCK = __import__("threading").Lock()
+_FAIL = {}                         # league -> {"next_try", "error", "retained_since"} while reads fail
+_LOCKS = {}                        # league -> Lock: one read at a time per league; leagues never wait on each other
+_LOCKS_GUARD = __import__("threading").Lock()
+_PIN = __import__("threading").local()   # mr-1: one marks read pinned for a whole Track check (see pinned)
+
+
+def _lock(league):
+    lk = _LOCKS.get(league)
+    if lk is None:
+        with _LOCKS_GUARD:
+            lk = _LOCKS.setdefault(league, __import__("threading").Lock())
+    return lk
 
 
 def marks(league):
@@ -309,36 +319,70 @@ def marks(league):
     mr-1 (Codex 2026-12-02): a TRANSIENT failure (a stat / read refused - e.g. a Windows sharing violation while the
     snapshot is replaced -, or a malformed file) never replaces the last verified marks with {}: they are retained (for
     at most MARKS_RETAIN_S since they were verified) and the read is retried at most once per MARKS_RETRY_S per league,
-    one caller at a time. Retained marks are not current: marks_status() says so and Track refuses with a retry."""
+    by one caller; while it runs, other callers get the retained marks without waiting. Retained marks are not current:
+    marks_status() says so and Track refuses a letter that depends on them with an explicit retry."""
+    pin = getattr(_PIN, "d", None)
+    if pin is not None and league in pin:                # inside pinned(): the check's one read, made on first use
+        e = pin[league]
+        if not e["used"]:
+            e["status"], e["marks"] = _marks_now(league)
+            e["used"] = True
+        return e["marks"]
+    return _marks_now(league)[1]
+
+
+def _marks_now(league):
+    """-> (status, marks): 'ok' | 'retained' | 'unavailable', from ONE look at the cache / failure state."""
     import time
     now = time.time()
     c, f = _MARKS.get(league), _FAIL.get(league)
     if f is None and c is not None and now - c[0] <= MARKS_CHECK_S:
-        return c[2]
+        return "ok", c[2]
     if f is not None and now < f["next_try"]:
-        return _retained(league, c, now)
-    with _MARKS_LOCK:                                    # one read per expiry / per retry, however many callers wait
+        return _retained(c, f, now)
+    lk = _lock(league)
+    if f is not None:                                    # a retry is due: one caller makes it, the rest never queue
+        if not lk.acquire(blocking=False):
+            return _retained(c, f, now)
+    else:
+        lk.acquire()                                     # an expiry: one read, the waiters get its answer (as before)
+    try:
         return _load_marks(league)
+    finally:
+        lk.release()
 
 
-def _retained(league, c, now):
-    """The last verified marks while reads fail - only within MARKS_RETAIN_S of their verification - else {}."""
-    return c[2] if _retaining(league, c, now) else {}
-
-
-def _retaining(league, c, now):
-    f = _FAIL.get(league)
-    return c is not None and f is not None and f.get("retained_since") is not None and now - c[0] <= MARKS_RETAIN_S
+def _retained(c, f, now):
+    """The last verified marks while reads fail - only within MARKS_RETAIN_S of their verification - else {}. Uses the
+    failure record the caller already holds (never a second look at _FAIL, which a concurrent success may clear)."""
+    if c is not None and f.get("retained_since") is not None and now - c[0] <= MARKS_RETAIN_S:
+        return "retained", c[2]
+    return "unavailable", {}
 
 
 def marks_status(league):
     """mr-1: 'ok' (the marks are the file as last read), 'retained' (a read failed; the last verified marks are served,
     NOT current) or 'unavailable' (a read failed and no verified marks are retained). Triggers a read when one is due."""
-    import time
-    marks(league)
-    if _FAIL.get(league) is None:
-        return "ok"
-    return "retained" if _retaining(league, _MARKS.get(league), time.time()) else "unavailable"
+    return _marks_now(league)[0]
+
+
+class pinned:
+    """mr-1: `with grade_rules.pinned(league) as pin:` - every marks(league) call in this thread inside the block sees
+    the SAME read (status + marks, taken once on the first call), so a letter is never checked against a different read
+    than the status. pin["used"] says whether any marks() call consulted it (no call = no read, as before); pin["status"]
+    is that read's status."""
+
+    def __init__(self, league):
+        self.league = league
+
+    def __enter__(self):
+        self.prev = getattr(_PIN, "d", None)
+        _PIN.d = dict(self.prev or {}, **{self.league: {"status": None, "marks": None, "used": False}})
+        return _PIN.d[self.league]
+
+    def __exit__(self, *exc):
+        _PIN.d = self.prev
+        return False
 
 
 def _load_marks(league):
@@ -347,22 +391,20 @@ def _load_marks(league):
     now = time.time()
     c, f = _MARKS.get(league), _FAIL.get(league)
     if f is None and c is not None and now - c[0] <= MARKS_CHECK_S:   # another caller read it while this one waited
-        return c[2]
+        return "ok", c[2]
     if f is not None and now < f["next_try"]:                          # another caller's retry just failed
-        return _retained(league, c, now)
+        return _retained(c, f, now)
     try:
         from .snapshots import snap_root
         p = snap_root() / league / "grade_marks.json"
         mt = p.stat().st_mtime_ns
     except FileNotFoundError:
-        _MARKS[league] = (now, None, {})                 # no marks published: a verified empty answer (as before)
-        _FAIL.pop(league, None)
-        return {}
+        return _verified(league, now, None, {})          # no marks published: a verified empty answer (as before)
     except (OSError, ValueError) as e:
-        return _failed(league, c, now, e)
+        return _failed(league, c, e)
     if f is None and c is not None and c[1] == mt:
         _MARKS[league] = (now, mt, c[2])
-        return c[2]
+        return "ok", c[2]
     try:
         doc = json.loads(p.read_text(encoding="utf-8"))
         if not isinstance(doc, dict):
@@ -373,23 +415,27 @@ def _load_marks(league):
         if not isinstance(d, dict):
             raise ValueError("marks is not an object")
     except FileNotFoundError:
-        _MARKS[league] = (now, None, {})
-        _FAIL.pop(league, None)
-        return {}
+        return _verified(league, now, None, {})
     except (OSError, ValueError, AttributeError) as e:  # locked / replaced mid-read / malformed (incl. not a JSON object)
-        return _failed(league, c, now, e)
-    _MARKS[league] = (now, mt, d)                        # verified - a legitimately empty file replaces the old marks too
+        return _failed(league, c, e)
+    return _verified(league, now, mt, d)                 # a legitimately empty file replaces the old marks too
+
+
+def _verified(league, now, mt, d):
+    _MARKS[league] = (now, mt, d)
     _FAIL.pop(league, None)
-    return d
+    return "ok", d
 
 
-def _failed(league, c, now, e):
-    f = _FAIL.get(league) or {"first_at": now, "retained_since": None}
+def _failed(league, c, e):
+    import time
+    now = time.time()                                    # AFTER the attempt: a slow failing read never makes a convoy
+    f = dict(_FAIL.get(league) or {"retained_since": None})
     f["next_try"], f["error"] = now + MARKS_RETRY_S, type(e).__name__
     if f["retained_since"] is None and c is not None:
         f["retained_since"] = now
     _FAIL[league] = f
-    return _retained(league, c, now)
+    return _retained(c, f, now)
 
 
 def letter_for(league, rid, side, letter):

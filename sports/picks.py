@@ -290,13 +290,13 @@ def check(con, item, now=None):
     shown_grade = item.get("grade")
     if shown_grade is not None and shown_grade not in GRADES:
         raise ValueError("grade must be A, B, C or Lean")
-    if shown_grade is not None and fc and rid:
-        # mr-1: the shown letter is checked against the board's grade marks; while they cannot be read (retained after a
-        # failed read, or none) the letter cannot be verified - an explicit retry, never a guess or a dropped letter
-        from . import grade_rules
-        if grade_rules.marks_status(o.league) != "ok":
-            raise Refused("stale", "Grader is updating this line - try again in a few seconds")
-    expect = research_grade(fc, side, o.league, displayed, rid) if fc else None
+    from . import grade_rules
+    with grade_rules.pinned(o.league) as pin:            # mr-1: the letter is judged on ONE marks read (status + data)
+        expect = research_grade(fc, side, o.league, displayed, rid) if fc else None
+    if shown_grade is not None and pin["used"] and pin["status"] != "ok":
+        # mr-1: the shown letter depended on grade marks that could not be verified (retained after a failed read, or
+        # none) - an explicit retry, never a guess or a dropped letter. A letter the marks never touched is unaffected.
+        raise Refused("updating", "Grader is updating this line - try again in a few seconds")
     mismatch = None
     if shown_grade is not None and shown_grade != expect:      # never a letter the forecast record cannot carry
         mismatch, shown_grade = shown_grade, None
