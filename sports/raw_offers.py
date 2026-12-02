@@ -23,18 +23,24 @@ failed read are never captured).
 
 Storage: <SPORTS_DATA_DIR>/raw_offers/raw_offers_<YYYY-MM-DD>.db (UTC day of captured_at) - daily rotation, one SQLite
 file per day (the pregame_news.db pattern: append-only table guarded by triggers + a `current` table that makes writes
-change-only). A row is written when an offer is new TODAY or its line / variant / sides / start changed. Start is not a
-change key for a live / in-game / not-pre-game row (PrizePicks rolls a live game's start forward every read). Payout
+change-only). A row is written when an offer is new TODAY or its line / variant / sides / start changed. A start change
+counts only on a row not flagged live / in-game and only when it moved START_TOL_S (30 min) or more from the last written
+start (PrizePicks rolls a started game's listed start forward every read, even on rows still marked pre_game). Payout
 multipliers / prices are stored on each written row but are not change keys. Each day file starts empty, so the first
 read after 00:00 UTC writes every listed offer once (each file is self-contained).
 Bounds: SPORTS_RAW_OFFER_DAY_MB (default 200) per day file, SPORTS_RAW_OFFER_MAX_MB (default 4000) for the whole
 folder, SPORTS_RAW_OFFER_FREE_MB (default 2048) free-disk floor; over any of them rows are skipped and counted
-(meta budget_skipped), nothing is ever deleted. MAX_ROWS rows per call. SQLite busy timeout BUSY_MS: a locked file is
+(meta budget_skipped = rows skipped per read, so one offer skipped on many reads counts many times), nothing is ever
+deleted. MAX_ROWS rows per call. SQLite busy timeout BUSY_MS: a locked file is
 skipped for that read (counted in the result), never waited on.
 Retention: nothing is pruned automatically (owner rule: no data deletion without approval). The files are per day,
 so an approved retention is "remove / archive day files older than N days"; the size caps stop writing before the
 disk fills, and worker.data_mb() counts this folder like every other file under SPORTS_DATA_DIR.
 No user data: feed fields only.
+Reading the rows: PrizePicks `sides` is the feed's literal allowed_wager_types (raw kept in wager_raw); owner rule
+(2026-12-01) - a standard line takes both sides whatever that field says - so it is NOT the offered sides there.
+Turn-on headroom: this folder (up to SPORTS_RAW_OFFER_MAX_MB) counts toward worker.data_mb(); ingestion pauses when
+data_mb() passes worker.store_cap_mb(), so turn it on only with that much headroom (or a lower MAX_MB).
 
 Read: counts(date) (the admin route sports/api_raw_offers.py) - opened read-only, never created by a reader.
 """
@@ -54,6 +60,8 @@ VERSION = "rc-1"
 MAX_ROWS = 20000                 # rows considered per call (a body larger than this is cut, counted)
 BUSY_MS = 200                    # never wait on another writer longer than this
 _ON = {"1", "true", "yes", "on"}
+BAD = {"bad": True}                # a row extraction failed (counted, never written)
+START_TOL_S = 30 * 60            # a start-only move smaller than this is not a change (PP rolls started games forward)
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _FILE = re.compile(r"^raw_offers_(\d{4}-\d{2}-\d{2})\.db$")
 
@@ -69,7 +77,7 @@ CREATE TRIGGER IF NOT EXISTS offers_no_update BEFORE UPDATE ON offers
 CREATE TRIGGER IF NOT EXISTS offers_no_delete BEFORE DELETE ON offers
   BEGIN SELECT RAISE(ABORT, 'raw offers are append-only'); END;
 CREATE TABLE IF NOT EXISTS current (platform TEXT NOT NULL, league TEXT NOT NULL, offer_id TEXT NOT NULL,
-  fp TEXT NOT NULL, PRIMARY KEY (platform, league, offer_id));
+  fp TEXT NOT NULL, start_at TEXT, PRIMARY KEY (platform, league, offer_id));
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 """
 COLS = ("captured_at", "platform", "league", "source_league", "offer_id", "player_id", "player_name", "team",
@@ -138,9 +146,8 @@ def pp_rows(body, league, captured_at, source_league=None):
     for i in body.get("included") or ():
         if isinstance(i, dict):
             inc[(i.get("type"), _s(i.get("id")))] = i
-    for p in body.get("data") or ():
-        if not isinstance(p, dict) or p.get("id") is None:
-            continue
+
+    def one(p):
         a, rel = p.get("attributes") or {}, p.get("relationships") or {}
 
         def rid(k):
@@ -160,7 +167,7 @@ def pp_rows(body, league, captured_at, source_league=None):
         wager_raw = wager if isinstance(wager, str) or wager is None else ",".join(sorted(map(str, wager)))
         sides = _PP_SIDES.get(wager) if isinstance(wager, str) else (
             ",".join(s for s in ("over", "under") if s in wager) if isinstance(wager, (list, tuple)) else None)
-        yield {
+        return {
             "captured_at": captured_at, "platform": "prizepicks", "league": league,
             "source_league": _s(a.get("league_ppid") or source_league or rid("league")),
             "offer_id": f"pp:{p.get('id')}", "player_id": _s(pl_res.get("id") or rid("new_player")),
@@ -178,6 +185,14 @@ def pp_rows(body, league, captured_at, source_league=None):
                                "external_game_id": a.get("game_id"), "event_type": a.get("event_type"),
                                "end_time": a.get("end_time"), "position": pl.get("position")}),
         }
+    for p in body.get("data") or ():
+        if not isinstance(p, dict) or p.get("id") is None:
+            continue
+        try:
+            row = one(p)
+        except Exception:                         # noqa: BLE001 - one odd row never blanks the read
+            row = BAD
+        yield row
 
 
 def ud_rows(body, league, captured_at, source_league=None):
@@ -187,9 +202,8 @@ def ud_rows(body, league, captured_at, source_league=None):
     apps = {x.get("id"): x for x in body.get("appearances") or () if isinstance(x, dict)}
     players = {x.get("id"): x for x in body.get("players") or () if isinstance(x, dict)}
     games = {x.get("id"): x for x in (body.get("games") or []) + (body.get("solo_games") or []) if isinstance(x, dict)}
-    for ln in body.get("over_under_lines") or ():
-        if not isinstance(ln, dict) or ln.get("id") is None:
-            continue
+
+    def one(ln):
         ou = ln.get("over_under") or {}
         st = ou.get("appearance_stat") or {}
         app = apps.get(st.get("appearance_id")) or {}
@@ -216,7 +230,7 @@ def ud_rows(body, league, captured_at, source_league=None):
         variant = "one_sided" if lt == "balanced" and len(listed) == 1 else lt
         upd = sorted(x for x in [ln.get("updated_at")] + [o.get("updated_at") for o in opts] if x)
         name = " ".join(x for x in (pl.get("first_name"), pl.get("last_name")) if x) or None
-        yield {
+        return {
             "captured_at": captured_at, "platform": "underdog", "league": league,
             "source_league": _s(source_league or pl.get("sport_id") or gm.get("sport_id")),
             "offer_id": f"ud:{ln.get('id')}", "player_id": _s(app.get("player_id")), "player_name": name,
@@ -234,12 +248,40 @@ def ud_rows(body, league, captured_at, source_league=None):
                                            for o in opts if o.get("choice")} or None,
                                "expires_at": ln.get("expires_at"), "match_type": app.get("match_type")}),
         }
+    for ln in body.get("over_under_lines") or ():
+        if not isinstance(ln, dict) or ln.get("id") is None:
+            continue
+        try:
+            row = one(ln)
+        except Exception:                         # noqa: BLE001 - one odd row never blanks the read
+            row = BAD
+        yield row
 
 
 def fingerprint(row):
-    """The change key: line, variant, sides, start - start left out for a live / in-game row."""
-    key = [row.get("line"), row.get("variant"), row.get("sides"), None if row.get("live") else row.get("start_at")]
+    """The change key: line, variant, sides. Start is compared separately (start_moved) with a tolerance."""
+    key = [row.get("line"), row.get("variant"), row.get("sides")]
     return hashlib.sha1(json.dumps(key, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()[:20]
+
+
+def _epoch(t):
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(t).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+def start_moved(row, old_start):
+    """A start change counts only on a row not live / in-game and only when it moved START_TOL_S or more (PrizePicks
+    rolls the listed start of a started game forward every read while the row still says pre_game - RETENTION.md 1a:
+    89% of new PrizePicks records). A start that appears / disappears / stops parsing counts."""
+    if row.get("live") or row.get("start_at") == old_start:
+        return False
+    a, b = _epoch(row.get("start_at")), _epoch(old_start)
+    if a is None or b is None:
+        return (row.get("start_at") is None) != (old_start is None) or a != b
+    return abs(a - b) >= START_TOL_S
 
 
 # ---------------------------------------------------------------------------------------------------------- write
@@ -299,6 +341,9 @@ def capture(platform, league, body, captured_at, source_league=None, base=None) 
     rows = []
     for r in rows_fn(body, league, captured_at, source_league):
         out["seen"] += 1
+        if r is BAD:
+            out["bad"] = out.get("bad", 0) + 1
+            continue
         if len(rows) >= MAX_ROWS:
             out["cut"] += 1
             continue
@@ -317,16 +362,16 @@ def capture(platform, league, body, captured_at, source_league=None, base=None) 
             or _dir_bytes(base) >= _mb("SPORTS_RAW_OFFER_MAX_MB", 4000) * 1e6)
     con = connect(path)
     try:
-        cur = {oid: fp for oid, fp in con.execute(
-            "SELECT offer_id, fp FROM current WHERE platform = ? AND league = ?", (platform, league))}
+        cur = {oid: (fp, st) for oid, fp, st in con.execute(
+            "SELECT offer_id, fp, start_at FROM current WHERE platform = ? AND league = ?", (platform, league))}
         new_rows = []
         for r in rows:
             fp = fingerprint(r)
             old = cur.get(r["offer_id"])
-            if old == fp:
+            if old and old[0] == fp and not start_moved(r, old[1]):
                 out["unchanged"] += 1
                 continue
-            cur[r["offer_id"]] = fp
+            cur[r["offer_id"]] = (fp, r["start_at"])
             new_rows.append((r, fp, "changed" if old else "new"))
         with con:
             if over and new_rows:
@@ -338,9 +383,10 @@ def capture(platform, league, body, captured_at, source_league=None, base=None) 
                     f"INSERT INTO offers ({', '.join(COLS)}, change, fp, version) VALUES "
                     f"({', '.join('?' * (len(COLS) + 3))})",
                     [tuple(r[c] for c in COLS) + (what, fp, VERSION) for r, fp, what in new_rows])
-                con.executemany("INSERT INTO current (platform, league, offer_id, fp) VALUES (?, ?, ?, ?) "
-                                "ON CONFLICT(platform, league, offer_id) DO UPDATE SET fp = excluded.fp",
-                                [(platform, league, r["offer_id"], fp) for r, fp, _ in new_rows])
+                con.executemany("INSERT INTO current (platform, league, offer_id, fp, start_at) VALUES (?, ?, ?, ?, ?) "
+                                "ON CONFLICT(platform, league, offer_id) DO UPDATE SET fp = excluded.fp, "
+                                "start_at = excluded.start_at",
+                                [(platform, league, r["offer_id"], fp, r["start_at"]) for r, fp, _ in new_rows])
                 for _, _, what in new_rows:
                     out[what] += 1
             if out["cut"]:

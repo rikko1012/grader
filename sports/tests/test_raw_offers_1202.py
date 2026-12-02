@@ -335,3 +335,43 @@ def test_tennis_collect_captures_prizepicks_and_underdog_before_the_adapters(mon
     assert len(pp_rows) == len(tennis_pp["data"]) and {r["league"] for r in got} == {"tennis"}
     assert ud_rows[0]["stat_label"] == "fantasy_points" and ud_rows[0]["opponent"] == "Kyrian Jacquet"
     assert ud_rows[0]["source_league"] == "TENNIS" and pp_rows[0]["source_league"] == "TENNIS"
+
+
+def test_unflagged_start_creep_is_not_a_change_but_a_real_move_is(monkeypatch, tmp_path):
+    # PrizePicks rolls a started game's listed start forward every read while the row still says pre_game
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    body = pp_body()
+    a = body["data"][0]["attributes"]
+    a.update(status="pre_game", in_game=False, is_live=False, start_time="2026-12-02T19:00:00.000-05:00")
+    raw_offers.hook("prizepicks", "nba", body, T1)
+    for i, t in enumerate(("19:03", "19:06", "19:09", "19:20", "19:29")):
+        a["start_time"] = f"2026-12-02T{t}:00.000-05:00"
+        assert raw_offers.hook("prizepicks", "nba", body, f"2026-12-02T1{i}:10:00Z")["changed"] == 0
+    a["start_time"] = "2026-12-02T19:45:00.000-05:00"                 # 45 min from the last written start
+    assert raw_offers.hook("prizepicks", "nba", body, "2026-12-02T16:00:00Z")["changed"] == 1
+    a["start_time"] = None                                               # a start that disappears counts too
+    assert raw_offers.hook("prizepicks", "nba", body, "2026-12-02T16:05:00Z")["changed"] == 1
+
+
+def test_one_bad_row_never_blanks_the_read(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    body = pp_body()
+    body["data"][3]["relationships"] = "broken"                         # .get on a str raises inside extraction
+    res = raw_offers.hook("prizepicks", "nba", body, T1)
+    assert res["bad"] == 1 and res["new"] == len(body["data"]) - 1
+
+
+def test_soccer_per_tab_reads_are_captured_with_their_tab(monkeypatch, tmp_path):
+    from sports.tests import test_pp_soccer_leagues_1119 as sl
+    env = sl.env.__wrapped__(monkeypatch, tmp_path / "exp") if hasattr(sl.env, "__wrapped__") else None
+    if env is None:
+        pytest.skip("soccer fixture not reusable")
+    sl.run(env, 1)
+    assert not base(tmp_path).exists()                                  # off by default
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    sl.run(env, 8)
+    got = rows(tmp_path, raw_offers.days(base(tmp_path))[0]["day"])
+    assert got and {r["league"] for r in got} == {"soccer"} and {r["platform"] for r in got} == {"prizepicks"}
+    tabs = {r["source_league"] for r in got}
+    assert tabs <= {"82", "14", "6", "536", "534"} and len(tabs) >= 2
+    assert {"pp:536b", "pp:14a"} & {r["offer_id"] for r in got}         # demon / goblin rows are captured
