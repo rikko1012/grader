@@ -1,0 +1,50 @@
+import copy
+import time
+from datetime import datetime, timezone, timedelta
+
+import workspace_dota as d
+import dota_history
+
+
+def feed():
+    return {'data':[{'type':'projection','id':'42','attributes':{
+        'status':'pre_game','stat_display_name':'MAPS 1-2 Kills','line_score':15.5,
+        'odds_type':'standard','allowed_wager_types':['over','under'],
+        'start_time':(datetime.now(timezone.utc)+timedelta(days=1)).isoformat()},
+        'relationships':{k:{'data':{'type':k,'id':v}} for k,v in
+                         [('new_player','1'),('game','2'),('league','174'),('duration','3')]}}],
+        'included':[{'type':'new_player','id':'1','attributes':{'name':'Player','team':'Team'}},
+                    {'type':'duration','id':'3','attributes':{'name':'Maps 1-2'}}]}
+
+
+def test_exact_dota_lines_without_invented_grades():
+    rows = d.normalize(feed(),time.time())
+    assert len(rows)==1
+    r=rows[0]
+    assert r['sport']=='dota' and r['offer']['line']==15.5
+    assert r['market']['period']=='Maps 1-2'
+    assert r['scout']['grade'] is None and r['history']['avg'] is None
+    assert r['slip_ok'] is False
+
+
+def test_other_leagues_alternates_started_and_bad_lines_excluded():
+    for field,value in [('odds_type','demon'),('line_score',float('nan')),
+                        ('start_time','2020-01-01T00:00:00Z')]:
+        doc=feed();doc['data'][0]['attributes'][field]=value
+        assert d.normalize(doc,time.time())==[]
+    doc=feed();doc['data'][0]['relationships']['league']['data']['id']='265'
+    assert d.normalize(doc,time.time())==[]
+
+
+def test_history_uses_complete_exact_map_period_only():
+    rec=d.normalize(feed(),time.time())[0]
+    at=datetime.now(timezone.utc)
+    saved={'player':{'id':10,'role':1,'rows':[
+        (11,1,at,5,2,9,'Hero',500,600,1,1,'Team','Opponent'),
+        (11,2,at,8,3,7,'Hero',500,600,1,1,'Team','Opponent'),
+        (12,1,at,99,2,9,'Hero',500,600,1,1,'Team','Opponent')]}}
+    games=dota_history.attach(rec,saved)
+    assert len(games)==1 and games[0]['value']==13
+    assert rec['history']['l10']=={'n':1,'over':0,'under':1,'push':0}
+    assert rec['player']['role']=='Carry'
+    assert rec['scout']['grade'] is None
