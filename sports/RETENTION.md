@@ -188,3 +188,13 @@ With ingestion enabled on staging, on the service shell at +1 h, +24 h and +48 h
 
 Record `data_mb`, `free_mb`, `archive_files_mb`, `written_mb_24h`, `days_to_cap` and `by_kind[*].rows_24h` here, then
 decide among the options in section 3 from measured numbers.
+
+## rc-1 raw offer capture (2026-12-02, switch OFF by default)
+
+`sports/raw_offers.py`: append-only, change-only PrizePicks / Underdog offers (every label, including quarantined Fantasy
+Score / combos) in `<SPORTS_DATA_DIR>/raw_offers/raw_offers_<YYYY-MM-DD>.db`, one file per UTC day. Evidence only, never
+graded. Writes only with `SPORTS_RAW_OFFER_CAPTURE=1` (owner approval). Hard bounds: `SPORTS_RAW_OFFER_DAY_MB` (200) per day
+file, `SPORTS_RAW_OFFER_MAX_MB` (4000) for the folder, `SPORTS_RAW_OFFER_FREE_MB` (2048) free-disk floor - over any of
+them rows are skipped and counted, never deleted. Retention: nothing is pruned automatically; an approved retention is
+"remove or archive day files older than N days". The folder counts toward `worker.data_mb()` like every file here.
+Coverage audit: `GET /api/sports/admin/raw_offers?date=YYYY-MM-DD` (admin token, paged).

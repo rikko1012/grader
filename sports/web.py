@@ -102,6 +102,7 @@ ROUTES = {
     "/api/sports/results/public": ("sports.api_sheets:results_view", MEMBER, ("GET",)),
     "/api/sports/compare/check": ("sports.api_compare:check", MEMBER, ("GET",)),
     "/api/sports/offers/moves": ("sports.api_line_moves:view", MEMBER, ("GET",)),
+    "/api/sports/admin/raw_offers": ("sports.api_raw_offers:admin", ADMIN, ("GET",)),
 }
 # ---------------------------------------------------------------------------------------------------- end of table
 

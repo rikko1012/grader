@@ -54,7 +54,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-from . import adapters, cache, config, flags, identity, kalshi, lines, net, settlement, store
+from . import adapters, cache, config, flags, identity, kalshi, lines, net, raw_offers, settlement, store
 from .contracts import now_utc, parse_utc
 
 CONCURRENCY = int(os.environ.get("SPORTS_WORKER_CONCURRENCY", "2"))
@@ -439,6 +439,7 @@ def ingest_league(con, league, sources=SOURCES):
     if "pp" in sources:
         try:
             body = cache.fetch("lines:prizepicks", league, lines.REFRESH_S, lambda: lines._fetch_pp(lg), refresh=True)
+            raw_offers.hook("prizepicks", league, body, observed_at)   # rc-1 evidence only; off by default, never raises
             out["prizepicks"] = _store_offers(con, "prizepicks", league, adapters.pp_offers(body, lg, observed_at,
                                                                                             resolver), observed_at, True)
         except (net.HttpError, ValueError) as e:
@@ -446,6 +447,7 @@ def ingest_league(con, league, sources=SOURCES):
     if "ud" in sources:
         try:
             body = cache.fetch("lines:underdog", league, lines.REFRESH_S, lambda: lines._fetch_ud(lg), refresh=True)
+            raw_offers.hook("underdog", league, body, observed_at)     # rc-1 evidence only; off by default, never raises
             out["underdog"] = _store_offers(con, "underdog", league, adapters.ud_offers(body, lg, observed_at, resolver),
                                             observed_at, True)
         except (net.HttpError, ValueError) as e:

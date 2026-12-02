@@ -1074,6 +1074,8 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
             entry.pop("died", None)                    # an answer came back whole: the tab is not what kills runs
             entry.pop("died_at", None)
             observed = now_utc()
+            from . import raw_offers                     # rc-1 evidence only (off by default; never raises, never edits body)
+            raw_offers.hook("prizepicks", "soccer", body, observed, source_league=str(lid))
             picked = pp_reduce(body, alt_max, entry["attempt_at"])
             listed = ((leagues.get("listing") or {}).get(str(lid)) or {}).get("count")
             if not picked["seen"] and listed:
@@ -1701,9 +1703,13 @@ def collect(sport):
                 asked = now_utc()
                 bound = pp_alt_max() if sport == "soccer" else 10 ** 9      # tennis answers are never bounded
                 body = get_json(sport, url, params=params, timeout=25, tries=1, reader=pp_reader(bound, asked))
-                picked = pp_reduce(body, bound, asked)
             else:
                 body = get_json(sport, url, params=params, timeout=25, tries=1)
+            from . import raw_offers                     # rc-1 evidence only (off by default; never raises, never edits body)
+            raw_offers.hook(provider, sport, body, now_utc(),
+                            source_league=str(params.get("league_id") or params.get("sport_id") or ""))
+            if provider == "prizepicks":
+                picked = pp_reduce(body, bound, asked)
             observed = now_utc()
             if provider == "prizepicks":
                 found = adapters.prizepicks(body, sport, observed)

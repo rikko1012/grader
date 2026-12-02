@@ -1,0 +1,337 @@
+"""rc-1 raw offer capture (sports/raw_offers.py): evidence only, off by default, change-only, capped, never in the way."""
+import json
+import sqlite3
+import time
+import types
+from copy import deepcopy
+
+import pytest
+
+from sports import adapters, cache, raw_offers, store, web, worker
+from sports.tests import helpers as h
+from sports.tests.conftest import fixture
+
+T1, T2 = "2026-12-02T10:00:00Z", "2026-12-02T10:03:00Z"
+
+
+@pytest.fixture(autouse=True)
+def _env(monkeypatch, tmp_path):
+    monkeypatch.delenv("SPORTS_RAW_OFFER_CAPTURE", raising=False)
+    for k in ("SPORTS_RAW_OFFER_DAY_MB", "SPORTS_RAW_OFFER_MAX_MB", "SPORTS_RAW_OFFER_FREE_MB"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("SPORTS_RAW_OFFER_DIR", str(tmp_path / "raw_offers"))
+    import shutil
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: types.SimpleNamespace(total=1e12, used=0, free=1e12))
+
+
+def base(tmp_path):
+    return tmp_path / "raw_offers"
+
+
+def pp_body():
+    """The NBA fixture plus a Fantasy Score projection (its own projection_type, as PrizePicks lists it) and a combo."""
+    b = deepcopy(fixture("pp_nba.json"))
+    p0 = b["data"][0]
+    fs = deepcopy(p0)
+    fs["id"] = "99000001"
+    fs["attributes"].update(stat_type="Fantasy Score", stat_display_name="Fantasy Score", projection_type="Fantasy Score",
+                            odds_type="standard", line_score=44.5)
+    fs["relationships"]["projection_type"] = {"data": {"type": "projection_type", "id": "77"}}
+    b["included"].append({"type": "projection_type", "id": "77", "attributes": {"name": "Fantasy Score"}})
+    combo = deepcopy(p0)
+    combo["id"] = "99000002"
+    combo["relationships"]["new_player"] = {"data": {"type": "new_player", "id": "combo1"}}
+    b["included"].append({"type": "new_player", "id": "combo1",
+                          "attributes": {"combo": True, "display_name": "A + B", "team": "NYK"}})
+    b["data"] += [fs, combo]
+    return b
+
+
+def rows(tmp_path, day="2026-12-02"):
+    con = sqlite3.connect(str(raw_offers.day_path(day, base(tmp_path))))
+    con.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in con.execute("SELECT * FROM offers ORDER BY id")]
+    finally:
+        con.close()
+
+
+# ---------------------------------------------------------------------------------------------- switch off / on
+def _ingest(monkeypatch, pp, ud):
+    con = store.connect()
+    monkeypatch.setattr(worker, "build_resolver", lambda c, lg, at, out: h.resolver())
+    monkeypatch.setattr(worker, "_check_budget", lambda: None)
+    monkeypatch.setattr(cache, "fetch", lambda name, key, ttl, fn, refresh=False: deepcopy(pp if "prizepicks" in name
+                                                                                             else ud))
+    try:
+        out = worker.ingest_league(con, "nba", sources=("pp", "ud"))
+        offers = sorted((o.offer_id, o.line, o.stat, o.source_stat) for _, o in store.offers(con, league="nba"))
+        quarantine = store.quarantine_counts(con)
+    finally:
+        con.close()
+    out.pop("observed_at")
+    return out, offers, quarantine
+
+
+def test_switch_off_writes_nothing_and_poll_output_is_identical(monkeypatch, tmp_path):
+    pp, ud = pp_body(), fixture("ud_nba.json")
+    off = _ingest(monkeypatch, pp, ud)
+    assert not base(tmp_path).exists()                          # off: no folder, no file
+    assert raw_offers.hook("prizepicks", "nba", pp, T1) is None
+    assert not base(tmp_path).exists()
+    for f in list(tmp_path.glob("canonical.db*")):              # a fresh store for the second run
+        f.unlink()
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    on = _ingest(monkeypatch, pp, ud)
+    assert on == off                                            # canonical offers, quarantine and the poll's answer
+    got = rows(tmp_path, raw_offers.days(base(tmp_path))[0]["day"])
+    assert {r["platform"] for r in got} == {"prizepicks", "underdog"}
+    assert sum(r["platform"] == "prizepicks" for r in got) == len(pp["data"])
+    assert sum(r["platform"] == "underdog" for r in got) == len(ud["over_under_lines"])
+
+
+def test_quarantined_fantasy_score_and_combo_are_captured_with_their_labels(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    body = pp_body()
+    b = adapters.pp_offers(body, {"key": "nba", "family": "basketball"}, T1, h.resolver())
+    q = {x["source_key"]: x for x in b.quarantine}
+    assert q["99000001"]["reason"] == "multi_player_or_non_single_stat"
+    assert q["99000001"]["payload"] == {"projection_type": "Fantasy Score"}      # all the canonical store keeps
+    res = raw_offers.hook("prizepicks", "nba", body, T1)
+    assert res["new"] == len(body["data"]) and res["unchanged"] == 0
+    got = {r["offer_id"]: r for r in rows(tmp_path)}
+    fs = got["pp:99000001"]
+    assert (fs["stat_label"], fs["projection_type"], fs["line"], fs["player_name"], fs["team"]) == (
+        "Fantasy Score", "Fantasy Score", 44.5, "Karl-Anthony Towns", "NYK")
+    assert fs["start_at"] and fs["event_id"] and fs["source_updated_at"] and fs["board_time"]
+    assert fs["captured_at"] == T1 and fs["change"] == "new" and fs["variant"] == "standard"
+    assert json.loads(got["pp:99000002"]["flags"])["combo"] is True
+    unmapped = [r for r in got.values() if r["stat_label"] == "Points (Combo)"]   # Single Stat, matches no market
+    assert unmapped and unmapped[0]["projection_type"] == "Single Stat"
+    demon = got["pp:16031168"]
+    assert (demon["variant"], demon["sides"], demon["wager_raw"]) == ("demon", "over", "over")
+
+
+def test_underdog_rows_keep_sides_variant_and_prices(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    body = deepcopy(fixture("ud_nba.json"))
+    ln = body["over_under_lines"][0]
+    ln["options"] = ln["options"][:1]                                             # higher only
+    raw_offers.hook("underdog", "nba", body, T1)
+    got = {r["offer_id"]: r for r in rows(tmp_path)}
+    r = got[f"ud:{ln['id']}"]
+    assert (r["variant"], r["sides"], r["stat_label"], r["stat_display"], r["projection_type"]) == (
+        "one_sided", "over", "points", "Points", "player_prop")
+    assert r["player_name"] == "Karl-Anthony Towns" and r["team"] == "NYK" and r["opponent"] == "BOS"
+    assert json.loads(r["flags"])["options"]["higher"]["payout_multiplier"] == "0.9"
+    assert len(got) == len(body["over_under_lines"])
+
+
+# --------------------------------------------------------------------------------------------------- change-only
+def test_rows_are_change_only_and_append_only(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    body = pp_body()
+    n = len(body["data"])
+    assert raw_offers.hook("prizepicks", "nba", body, T1)["new"] == n
+    again = raw_offers.hook("prizepicks", "nba", body, T2)
+    assert (again["new"], again["changed"], again["unchanged"]) == (0, 0, n)
+    body["data"][0]["attributes"]["line_score"] = 52.5                           # a line move
+    body["data"][1]["attributes"]["odds_type"] = "goblin"                        # a variant change
+    body["data"][2]["attributes"]["updated_at"] = "2026-12-02T09:59:00Z"         # not a change key
+    moved = raw_offers.hook("prizepicks", "nba", body, T2)
+    assert (moved["new"], moved["changed"], moved["unchanged"]) == (0, 2, n - 2)
+    got = rows(tmp_path)
+    assert len(got) == n + 2 and [r["change"] for r in got[-2:]] == ["changed", "changed"]
+    con = sqlite3.connect(str(raw_offers.day_path("2026-12-02", base(tmp_path))))
+    with pytest.raises(sqlite3.DatabaseError, match="append-only"):
+        con.execute("UPDATE offers SET line = 1")
+    with pytest.raises(sqlite3.DatabaseError, match="append-only"):
+        con.execute("DELETE FROM offers")
+    con.close()
+
+
+def test_live_start_drift_is_not_a_change_but_a_pre_game_start_move_is(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    body = pp_body()
+    body["data"][0]["attributes"].update(status="in_game", in_game=True)
+    raw_offers.hook("prizepicks", "nba", body, T1)
+    body["data"][0]["attributes"]["start_time"] = "2026-12-02T10:01:00.000-05:00"   # live start rolls forward
+    body["data"][1]["attributes"]["start_time"] = "2026-12-03T19:30:00.000-05:00"   # a rescheduled pre-game line
+    res = raw_offers.hook("prizepicks", "nba", body, T2)
+    assert res["changed"] == 1
+    assert rows(tmp_path)[-1]["offer_id"] == f"pp:{body['data'][1]['id']}"
+
+
+def test_daily_rotation_starts_each_day_file_whole(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    body = pp_body()
+    raw_offers.hook("prizepicks", "nba", body, "2026-12-02T23:59:00Z")
+    res = raw_offers.hook("prizepicks", "nba", body, "2026-12-03T00:02:00Z")
+    assert res["new"] == len(body["data"])                                         # self-contained day file
+    assert [d["day"] for d in raw_offers.days(base(tmp_path))] == ["2026-12-03", "2026-12-02"]
+    assert len(rows(tmp_path, "2026-12-02")) == len(rows(tmp_path, "2026-12-03")) == len(body["data"])
+
+
+# ---------------------------------------------------------------------------------------------------------- caps
+def test_size_cap_skips_and_counts_never_deletes(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    body = pp_body()
+    raw_offers.hook("prizepicks", "nba", body, T1)
+    before = len(rows(tmp_path))
+    monkeypatch.setenv("SPORTS_RAW_OFFER_DAY_MB", "0.001")
+    body["data"][0]["attributes"]["line_score"] = 60.5
+    res = raw_offers.hook("prizepicks", "nba", body, T2)
+    assert res["budget_skipped"] == 1 and res["reason"] == "size_cap"
+    assert len(rows(tmp_path)) == before                                          # nothing new, nothing removed
+    c = raw_offers.counts("2026-12-02", base=base(tmp_path))
+    assert c["budget_skipped"] == 1 and c["budget_full_at"] == T2
+    monkeypatch.delenv("SPORTS_RAW_OFFER_DAY_MB")
+    monkeypatch.setenv("SPORTS_RAW_OFFER_MAX_MB", "0.001")                        # the whole-folder cap
+    assert raw_offers.hook("prizepicks", "nba", body, T2)["reason"] == "size_cap"
+
+
+def test_disk_free_floor_writes_nothing(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    import shutil
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: types.SimpleNamespace(total=1e10, used=0, free=1e9))
+    res = raw_offers.hook("prizepicks", "nba", pp_body(), T1)
+    assert res["reason"] == "disk_free_floor" and res["budget_skipped"] > 0
+    assert not raw_offers.day_path("2026-12-02", base(tmp_path)).exists()
+
+
+# ------------------------------------------------------------------------------------------ failure isolation
+def test_capture_failures_never_reach_the_poll(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    pp, ud = pp_body(), fixture("ud_nba.json")
+    baseline = _ingest(monkeypatch, pp, ud)
+    for f in list(tmp_path.glob("canonical.db*")):
+        f.unlink()
+
+    def boom(*a, **k):
+        raise MemoryError("capture blew up")
+    monkeypatch.setattr(raw_offers, "capture", boom)
+    assert _ingest(monkeypatch, pp, ud) == baseline
+    assert raw_offers.hook("prizepicks", "nba", pp, T1)["ok"] is False
+
+
+def test_garbage_bodies_never_raise(monkeypatch):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    for body in (None, [], "x", {"data": "nope"}, {"data": [None, {"id": None}, {"id": 1, "attributes": None}]},
+                 {"over_under_lines": [{"id": 2, "options": None, "over_under": None}]}):
+        for plat in ("prizepicks", "underdog"):
+            res = raw_offers.hook(plat, "nba", body, T1)
+            assert res is None or "error" not in res or res["ok"] is False
+
+
+def test_a_locked_file_is_skipped_quickly(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    body = pp_body()
+    raw_offers.hook("prizepicks", "nba", body, T1)
+    body["data"][0]["attributes"]["line_score"] = 70.5
+    holder = sqlite3.connect(str(raw_offers.day_path("2026-12-02", base(tmp_path))), timeout=0)
+    holder.execute("BEGIN EXCLUSIVE")
+    try:
+        t0 = time.monotonic()
+        res = raw_offers.hook("prizepicks", "nba", body, T2)
+        assert res["ok"] is False and time.monotonic() - t0 < 3
+    finally:
+        holder.rollback()
+        holder.close()
+
+
+def test_capture_is_fast_on_a_full_page(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    body = pp_body()
+    tpl = body["data"][0]
+    body["data"] = []
+    for i in range(1000):                                                          # one per_page=1000 read
+        p = deepcopy(tpl)
+        p["id"] = str(50000000 + i)
+        p["attributes"]["line_score"] = 10.5 + i % 30
+        body["data"].append(p)
+    t0 = time.monotonic()
+    res = raw_offers.hook("prizepicks", "nba", body, T1)
+    first = time.monotonic() - t0
+    t0 = time.monotonic()
+    again = raw_offers.hook("prizepicks", "nba", body, T2)
+    assert res["new"] == 1000 and again["unchanged"] == 1000
+    assert first < 5 and time.monotonic() - t0 < 5
+    assert body["data"][0]["id"] == "50000000" and len(body["data"]) == 1000      # body untouched
+
+
+# ------------------------------------------------------------------------------------------------- admin route
+def _req(query, role="admin"):
+    return web.Request(path="/api/sports/admin/raw_offers", query=query, role=role, member="m_owner")
+
+
+def _call(req):
+    code, b, _ = web.dispatch(req)
+    return code, json.loads(b)
+
+
+def test_admin_route_is_admin_only_read_only_and_paged(monkeypatch, tmp_path):
+    assert web.ROUTES["/api/sports/admin/raw_offers"] == ("sports.api_raw_offers:admin", web.ADMIN, ("GET",))
+    code, _ = _call(_req({"date": "2026-12-02"}, role="member"))
+    assert code in (401, 403)
+    code, b = _call(_req({"date": "2026-12-02"}))
+    assert code == 200 and b["exists"] is False and b["enabled"] is False
+    assert not base(tmp_path).exists()                                            # a read never creates the store
+    assert _call(_req({"date": "../../etc"}))[0] == 400
+    assert _call(_req({"date": "2026-12-02", "platform": "x"}))[0] == 400
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    raw_offers.hook("prizepicks", "nba", pp_body(), T1)
+    raw_offers.hook("underdog", "nba", fixture("ud_nba.json"), T1)
+    web._CACHE.clear()
+    code, b = _call(_req({"date": "2026-12-02", "limit": "2"}))
+    assert code == 200 and b["exists"] and b["enabled"] and len(b["groups"]) == 2 and b["next_offset"] == 2
+    total = b["total_groups"]
+    seen = list(b["groups"])
+    off = 2
+    while off is not None:
+        code, p = _call(_req({"date": "2026-12-02", "limit": "2", "offset": str(off)}))
+        seen += p["groups"]
+        off = p["next_offset"]
+    assert len(seen) == total and sum(g["rows"] for g in seen) == b["rows"]
+    fs = [g for g in seen if g["stat_label"] == "Fantasy Score"]
+    assert fs == [dict(fs[0], platform="prizepicks", league="nba", projection_type="Fantasy Score", rows=1, offers=1)]
+    code, u = _call(_req({"date": "2026-12-02", "platform": "underdog"}))
+    assert {g["platform"] for g in u["groups"]} == {"underdog"}
+    code, d = _call(_req({"days": "1"}))
+    assert [x["day"] for x in d["days"]] == ["2026-12-02"]
+
+
+# ------------------------------------------------------------------------------------------ expansion (tennis)
+def test_tennis_collect_captures_prizepicks_and_underdog_before_the_adapters(monkeypatch, tmp_path):
+    from sports import expansion_board as board, expansion_odds
+    monkeypatch.setenv("SCOUT_EXPANSION_DATA_DIR", str(tmp_path / "exp"))
+    tennis_pp = pp_body()
+    for p in tennis_pp["data"]:
+        p["attributes"]["league_ppid"] = "TENNIS"
+    ud = {"players": [{"id": "p1", "sport_id": "TENNIS", "first_name": "Frances", "last_name": "Tiafoe"}],
+          "appearances": [{"id": "a1", "player_id": "p1", "match_id": "g1"}],
+          "solo_games": [{"id": "g1", "scheduled_at": "2026-12-03T14:00:00Z", "title": "Tiafoe vs Jacquet",
+                          "home_player_id": "p1", "away_player_id": "p2", "home_player_name": "Frances Tiafoe",
+                          "away_player_name": "Kyrian Jacquet"}],
+          "over_under_lines": [{"id": "l1", "status": "active", "stat_value": "33.5", "line_type": "balanced",
+                                "over_under": {"category": "player_prop",
+                                               "appearance_stat": {"appearance_id": "a1", "stat": "fantasy_points",
+                                                                   "display_stat": "Fantasy Points"}},
+                                "options": [{"choice": "higher", "status": "active", "payout_multiplier": "1.0"},
+                                            {"choice": "lower", "status": "active", "payout_multiplier": "1.0"}]}]}
+
+    def get_json(sport, url, params=None, **kw):
+        if "prizepicks" in url:
+            return deepcopy(tennis_pp)
+        return deepcopy(ud)
+    monkeypatch.setattr("sports.expansion_sources.get_json", get_json)
+    monkeypatch.setattr(expansion_odds, "collect", lambda sport, get, directory: ([], {}))
+    board.collect("tennis")
+    assert not base(tmp_path).exists()                                            # off by default
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    board.collect("tennis")
+    got = rows(tmp_path, raw_offers.days(base(tmp_path))[0]["day"])
+    pp_rows = [r for r in got if r["platform"] == "prizepicks"]
+    ud_rows = [r for r in got if r["platform"] == "underdog"]
+    assert len(pp_rows) == len(tennis_pp["data"]) and {r["league"] for r in got} == {"tennis"}
+    assert ud_rows[0]["stat_label"] == "fantasy_points" and ud_rows[0]["opponent"] == "Kyrian Jacquet"
+    assert ud_rows[0]["source_league"] == "TENNIS" and pp_rows[0]["source_league"] == "TENNIS"

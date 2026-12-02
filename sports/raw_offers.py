@@ -1,0 +1,411 @@
+"""Raw PrizePicks / Underdog offer capture (rc-1, 2026-12-02) - EVIDENCE ONLY, never graded, never canonical.
+
+Why: sports/adapters.pp_offers quarantines every PrizePicks projection whose projection_type is not "Single Stat" (and
+every combo player) keeping only the projection_type, and sports/markets.py matches no fantasy / longest / TD-scorer
+label - so Fantasy Score and the other unsupported markets never accumulate line / player / time evidence. This module
+keeps that evidence, append-only, from the feed bodies the service ALREADY fetched (no extra request, no change to any
+request parameter, to what the adapters store as canonical, or to any grade).
+
+Switch: SPORTS_RAW_OFFER_CAPTURE=1 turns it on (default OFF: it writes to the production disk, owner approves). Off =
+the hooks return before touching anything (no import side effect, no file, poll output identical).
+
+Hooks (every one wrapped: a capture failure is logged to stderr and never raises into the poll; transient failures
+never change grades):
+  sports/worker.ingest_league            NBA / NFL / ... PrizePicks + Underdog bodies, right after the fetch, before the
+                                          adapter filters (quarantined offers are captured too)
+  sports/expansion_board._soccer_prizepicks.read   one PrizePicks soccer tab, before pp_reduce
+  sports/expansion_board.collect                   tennis PrizePicks + Underdog, soccer fallback / Underdog FIFA
+Limits (reported, not changed): the PrizePicks requests send single_stat=true (the partner API decides what that
+withholds - tennis "Fantasy Score" rows still arrive with projection_type "Fantasy Score"); NBA / NFL read one page
+of per_page=1000; a soccer tab streamed through expansion_board.pp_reader is already reduced to the demon / goblin
+rows SCOUT_SOCCER_PP_ALT_MAX keeps (the rest never reach memory); a failed read captures nothing (and carried rows of a
+failed read are never captured).
+
+Storage: <SPORTS_DATA_DIR>/raw_offers/raw_offers_<YYYY-MM-DD>.db (UTC day of captured_at) - daily rotation, one SQLite
+file per day (the pregame_news.db pattern: append-only table guarded by triggers + a `current` table that makes writes
+change-only). A row is written when an offer is new TODAY or its line / variant / sides / start changed. Start is not a
+change key for a live / in-game / not-pre-game row (PrizePicks rolls a live game's start forward every read). Payout
+multipliers / prices are stored on each written row but are not change keys. Each day file starts empty, so the first
+read after 00:00 UTC writes every listed offer once (each file is self-contained).
+Bounds: SPORTS_RAW_OFFER_DAY_MB (default 200) per day file, SPORTS_RAW_OFFER_MAX_MB (default 4000) for the whole
+folder, SPORTS_RAW_OFFER_FREE_MB (default 2048) free-disk floor; over any of them rows are skipped and counted
+(meta budget_skipped), nothing is ever deleted. MAX_ROWS rows per call. SQLite busy timeout BUSY_MS: a locked file is
+skipped for that read (counted in the result), never waited on.
+Retention: nothing is pruned automatically (owner rule: no data deletion without approval). The files are per day,
+so an approved retention is "remove / archive day files older than N days"; the size caps stop writing before the
+disk fills, and worker.data_mb() counts this folder like every other file under SPORTS_DATA_DIR.
+No user data: feed fields only.
+
+Read: counts(date) (the admin route sports/api_raw_offers.py) - opened read-only, never created by a reader.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import time
+from pathlib import Path
+
+VERSION = "rc-1"
+MAX_ROWS = 20000                 # rows considered per call (a body larger than this is cut, counted)
+BUSY_MS = 200                    # never wait on another writer longer than this
+_ON = {"1", "true", "yes", "on"}
+_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_FILE = re.compile(r"^raw_offers_(\d{4}-\d{2}-\d{2})\.db$")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS offers (id INTEGER PRIMARY KEY AUTOINCREMENT, captured_at TEXT NOT NULL,
+  platform TEXT NOT NULL, league TEXT NOT NULL, source_league TEXT, offer_id TEXT NOT NULL, player_id TEXT,
+  player_name TEXT, team TEXT, opponent TEXT, event_id TEXT, event_title TEXT, start_at TEXT, stat_label TEXT,
+  stat_display TEXT, projection_type TEXT, line REAL, variant TEXT, sides TEXT, wager_raw TEXT, status TEXT,
+  live INTEGER NOT NULL DEFAULT 0, source_updated_at TEXT, board_time TEXT, flags TEXT, change TEXT NOT NULL,
+  fp TEXT NOT NULL, version TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS offers_no_update BEFORE UPDATE ON offers
+  BEGIN SELECT RAISE(ABORT, 'raw offers are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS offers_no_delete BEFORE DELETE ON offers
+  BEGIN SELECT RAISE(ABORT, 'raw offers are append-only'); END;
+CREATE TABLE IF NOT EXISTS current (platform TEXT NOT NULL, league TEXT NOT NULL, offer_id TEXT NOT NULL,
+  fp TEXT NOT NULL, PRIMARY KEY (platform, league, offer_id));
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+"""
+COLS = ("captured_at", "platform", "league", "source_league", "offer_id", "player_id", "player_name", "team",
+        "opponent", "event_id", "event_title", "start_at", "stat_label", "stat_display", "projection_type", "line",
+        "variant", "sides", "wager_raw", "status", "live", "source_updated_at", "board_time", "flags")
+
+
+def enabled(env=None) -> bool:
+    return (env if env is not None else os.environ).get("SPORTS_RAW_OFFER_CAPTURE", "").strip().lower() in _ON
+
+
+def _mb(name, default):
+    try:
+        return float(os.environ.get(name, default))
+    except ValueError:
+        return float(default)
+
+
+def root() -> Path:
+    if os.environ.get("SPORTS_RAW_OFFER_DIR"):
+        return Path(os.environ["SPORTS_RAW_OFFER_DIR"])
+    from . import config
+    return config.DATA_DIR / "raw_offers"
+
+
+def day_path(day, base=None) -> Path:
+    if not _DAY.match(str(day or "")):
+        raise ValueError("day must be YYYY-MM-DD")
+    return Path(base or root()) / f"raw_offers_{day}.db"
+
+
+def _log(msg):
+    try:
+        print(f"[raw_offers] {msg}", file=sys.stderr, flush=True)
+    except Exception:                                   # noqa: BLE001 - logging never fails the poll
+        pass
+
+
+# ----------------------------------------------------------------------------------------------------- extraction
+def _s(x):
+    return None if x is None else str(x)
+
+
+def _num(x):
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v else None
+
+
+def _compact(d):
+    d = {k: v for k, v in d.items() if v not in (None, "", [], {})}
+    return json.dumps(d, sort_keys=True, separators=(",", ":"), default=str) if d else None
+
+
+_PP_SIDES = {"under_or_over": "over,under", "over": "over", "under": "under"}
+
+
+def pp_rows(body, league, captured_at, source_league=None):
+    """Every projection of one PrizePicks /projections body -> capture rows (nothing filtered: combos, non-single-stat,
+    Fantasy Score, demon / goblin, live, flash). Reads the body in place; never mutates it."""
+    if not isinstance(body, dict):
+        return
+    inc = {}
+    for i in body.get("included") or ():
+        if isinstance(i, dict):
+            inc[(i.get("type"), _s(i.get("id")))] = i
+    for p in body.get("data") or ():
+        if not isinstance(p, dict) or p.get("id") is None:
+            continue
+        a, rel = p.get("attributes") or {}, p.get("relationships") or {}
+
+        def rid(k):
+            return _s(((rel.get(k) or {}).get("data") or {}).get("id"))
+
+        pl_res = inc.get(("new_player", rid("new_player"))) or {}
+        pl = pl_res.get("attributes") or {}
+        game = (inc.get(("game", rid("game"))) or {}).get("attributes") or {}
+        teams = ((game.get("metadata") or {}).get("game_info") or {}).get("teams") or {}
+        away, home = (teams.get("away") or {}).get("abbreviation"), (teams.get("home") or {}).get("abbreviation")
+        ptype = a.get("projection_type") or ((inc.get(("projection_type", rid("projection_type"))) or {})
+                                             .get("attributes") or {}).get("name")
+        dur = ((inc.get(("duration", rid("duration"))) or {}).get("attributes") or {}).get("name")
+        status = a.get("status")
+        live = bool(a.get("in_game") or a.get("is_live") or (status not in (None, "pre_game")))
+        wager = a.get("allowed_wager_types")
+        wager_raw = wager if isinstance(wager, str) or wager is None else ",".join(sorted(map(str, wager)))
+        sides = _PP_SIDES.get(wager) if isinstance(wager, str) else (
+            ",".join(s for s in ("over", "under") if s in wager) if isinstance(wager, (list, tuple)) else None)
+        yield {
+            "captured_at": captured_at, "platform": "prizepicks", "league": league,
+            "source_league": _s(a.get("league_ppid") or source_league or rid("league")),
+            "offer_id": f"pp:{p.get('id')}", "player_id": _s(pl_res.get("id") or rid("new_player")),
+            "player_name": pl.get("display_name") or pl.get("name"), "team": pl.get("team"),
+            "opponent": a.get("description"), "event_id": _s(rid("game") or a.get("game_id")),
+            "event_title": f"{away} @ {home}" if away and home else None, "start_at": a.get("start_time"),
+            "stat_label": a.get("stat_type"), "stat_display": a.get("stat_display_name"), "projection_type": ptype,
+            "line": _num(a.get("line_score")), "variant": a.get("odds_type") or "standard", "sides": sides,
+            "wager_raw": wager_raw, "status": status, "live": int(live), "source_updated_at": a.get("updated_at"),
+            "board_time": a.get("board_time"),
+            "flags": _compact({"combo": bool(pl.get("combo")) or None, "duration": dur,
+                               "adjusted_odds": a.get("adjusted_odds"), "is_promo": a.get("is_promo") or None,
+                               "flash_sale_line_score": a.get("flash_sale_line_score"),
+                               "refundable": a.get("refundable"), "group_key": a.get("group_key"),
+                               "external_game_id": a.get("game_id"), "event_type": a.get("event_type"),
+                               "end_time": a.get("end_time"), "position": pl.get("position")}),
+        }
+
+
+def ud_rows(body, league, captured_at, source_league=None):
+    """Every over_under_line of one Underdog body -> capture rows (every category, scope, line type, status)."""
+    if not isinstance(body, dict):
+        return
+    apps = {x.get("id"): x for x in body.get("appearances") or () if isinstance(x, dict)}
+    players = {x.get("id"): x for x in body.get("players") or () if isinstance(x, dict)}
+    games = {x.get("id"): x for x in (body.get("games") or []) + (body.get("solo_games") or []) if isinstance(x, dict)}
+    for ln in body.get("over_under_lines") or ():
+        if not isinstance(ln, dict) or ln.get("id") is None:
+            continue
+        ou = ln.get("over_under") or {}
+        st = ou.get("appearance_stat") or {}
+        app = apps.get(st.get("appearance_id")) or {}
+        pl = players.get(app.get("player_id")) or {}
+        gm = games.get(app.get("match_id")) or {}
+        title = gm.get("abbreviated_title") or gm.get("title")
+        away = home = None
+        if title and " @ " in title:
+            away, home = (x.strip() for x in title.split(" @ ", 1))
+        team = opp = None
+        if app.get("team_id") and app.get("team_id") == gm.get("home_team_id"):
+            team, opp = home, away
+        elif app.get("team_id") and app.get("team_id") == gm.get("away_team_id"):
+            team, opp = away, home
+        elif app.get("player_id") and app.get("player_id") == gm.get("home_player_id"):      # solo game (tennis)
+            opp = gm.get("away_player_name")
+        elif app.get("player_id") and app.get("player_id") == gm.get("away_player_id"):
+            opp = gm.get("home_player_name")
+        opts = [o for o in ln.get("options") or () if isinstance(o, dict)]
+        offered = [o.get("choice") for o in opts if o.get("status") in (None, "active")]
+        sides = ",".join(s for c, s in (("higher", "over"), ("lower", "under")) if c in offered) or None
+        listed = {o.get("choice") for o in opts} & {"higher", "lower"}
+        lt = ln.get("line_type") or "balanced"
+        variant = "one_sided" if lt == "balanced" and len(listed) == 1 else lt
+        upd = sorted(x for x in [ln.get("updated_at")] + [o.get("updated_at") for o in opts] if x)
+        name = " ".join(x for x in (pl.get("first_name"), pl.get("last_name")) if x) or None
+        yield {
+            "captured_at": captured_at, "platform": "underdog", "league": league,
+            "source_league": _s(source_league or pl.get("sport_id") or gm.get("sport_id")),
+            "offer_id": f"ud:{ln.get('id')}", "player_id": _s(app.get("player_id")), "player_name": name,
+            "team": team, "opponent": opp, "event_id": _s(app.get("match_id")), "event_title": title,
+            "start_at": gm.get("scheduled_at"), "stat_label": st.get("stat"), "stat_display": st.get("display_stat"),
+            "projection_type": ou.get("category"), "line": _num(ln.get("stat_value")), "variant": variant,
+            "sides": sides, "wager_raw": None, "status": ln.get("status"), "live": int(bool(ln.get("live_event"))),
+            "source_updated_at": upd[-1] if upd else None, "board_time": None,
+            "flags": _compact({"line_type": lt, "title": ou.get("title"), "entry_stable_id": ln.get("entry_stable_id"),
+                               "non_discounted_stat_value": ln.get("non_discounted_stat_value"),
+                               "rescheduled_from": gm.get("rescheduled_from"), "boost": ou.get("boost"),
+                               "options": {o.get("choice"): {"status": o.get("status"),
+                                                             "payout_multiplier": o.get("payout_multiplier"),
+                                                             "american_price": o.get("american_price")}
+                                           for o in opts if o.get("choice")} or None,
+                               "expires_at": ln.get("expires_at"), "match_type": app.get("match_type")}),
+        }
+
+
+def fingerprint(row):
+    """The change key: line, variant, sides, start - start left out for a live / in-game row."""
+    key = [row.get("line"), row.get("variant"), row.get("sides"), None if row.get("live") else row.get("start_at")]
+    return hashlib.sha1(json.dumps(key, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()[:20]
+
+
+# ---------------------------------------------------------------------------------------------------------- write
+def _dir_bytes(base):
+    tot = 0
+    try:
+        for p in Path(base).iterdir():
+            try:
+                if p.is_file():
+                    tot += p.stat().st_size
+            except OSError:
+                continue
+    except OSError:
+        return 0
+    return tot
+
+
+def _file_bytes(path):
+    tot = 0
+    for suffix in ("", "-wal", "-journal"):
+        try:
+            tot += Path(str(path) + suffix).stat().st_size
+        except OSError:
+            pass
+    return tot
+
+
+def _bump(con, k, n):
+    con.execute("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = CAST(v AS INTEGER) + ?",
+                (k, str(n), n))
+
+
+def connect(path, busy_ms=BUSY_MS):
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(p), timeout=busy_ms / 1000.0)
+    con.execute(f"PRAGMA busy_timeout = {int(busy_ms)}")
+    try:
+        con.execute("PRAGMA journal_mode = WAL")
+        con.execute("PRAGMA synchronous = NORMAL")
+    except sqlite3.OperationalError:
+        pass
+    con.executescript(SCHEMA)
+    return con
+
+
+def capture(platform, league, body, captured_at, source_league=None, base=None) -> dict:
+    """Append the new / changed offers of one feed body. -> counts. Raises on a storage error (hook() catches)."""
+    t0 = time.monotonic()
+    rows_fn = pp_rows if platform == "prizepicks" else ud_rows if platform == "underdog" else None
+    if rows_fn is None:
+        raise ValueError(f"unknown platform {platform!r}")
+    day = str(captured_at)[:10]
+    base = Path(base or root())
+    out = {"platform": platform, "league": league, "day": day, "seen": 0, "new": 0, "changed": 0, "unchanged": 0,
+           "cut": 0, "budget_skipped": 0}
+    rows = []
+    for r in rows_fn(body, league, captured_at, source_league):
+        out["seen"] += 1
+        if len(rows) >= MAX_ROWS:
+            out["cut"] += 1
+            continue
+        rows.append(r)
+    floor_b = _mb("SPORTS_RAW_OFFER_FREE_MB", 2048) * 1e6
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+        free = shutil.disk_usage(str(base)).free
+    except OSError:
+        free = None
+    if free is not None and free < floor_b:
+        out.update(budget_skipped=len(rows), reason="disk_free_floor")
+        return out                                    # an almost full disk: not even the meta counter is written
+    path = day_path(day, base)
+    over = (_file_bytes(path) >= _mb("SPORTS_RAW_OFFER_DAY_MB", 200) * 1e6
+            or _dir_bytes(base) >= _mb("SPORTS_RAW_OFFER_MAX_MB", 4000) * 1e6)
+    con = connect(path)
+    try:
+        cur = {oid: fp for oid, fp in con.execute(
+            "SELECT offer_id, fp FROM current WHERE platform = ? AND league = ?", (platform, league))}
+        new_rows = []
+        for r in rows:
+            fp = fingerprint(r)
+            old = cur.get(r["offer_id"])
+            if old == fp:
+                out["unchanged"] += 1
+                continue
+            cur[r["offer_id"]] = fp
+            new_rows.append((r, fp, "changed" if old else "new"))
+        with con:
+            if over and new_rows:
+                out.update(budget_skipped=len(new_rows), reason="size_cap")
+                _bump(con, "budget_skipped", len(new_rows))
+                con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('budget_full_at', ?)", (captured_at,))
+            elif new_rows:
+                con.executemany(
+                    f"INSERT INTO offers ({', '.join(COLS)}, change, fp, version) VALUES "
+                    f"({', '.join('?' * (len(COLS) + 3))})",
+                    [tuple(r[c] for c in COLS) + (what, fp, VERSION) for r, fp, what in new_rows])
+                con.executemany("INSERT INTO current (platform, league, offer_id, fp) VALUES (?, ?, ?, ?) "
+                                "ON CONFLICT(platform, league, offer_id) DO UPDATE SET fp = excluded.fp",
+                                [(platform, league, r["offer_id"], fp) for r, fp, _ in new_rows])
+                for _, _, what in new_rows:
+                    out[what] += 1
+            if out["cut"]:
+                _bump(con, "cut_rows", out["cut"])
+    finally:
+        con.close()
+    out["ms"] = round((time.monotonic() - t0) * 1000, 1)
+    return out
+
+
+def hook(platform, league, body, captured_at, source_league=None):
+    """The poll's one call: off = returns None at once; on = capture() with every failure swallowed and logged.
+    Never raises, never changes `body`."""
+    try:
+        if not enabled():
+            return None
+        return capture(platform, league, body, captured_at, source_league)
+    except sqlite3.OperationalError as e:            # locked by another writer past BUSY_MS: skip this read
+        _log(f"{platform}:{league} skipped ({type(e).__name__}: {str(e)[:120]})")
+        return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:120]}"}
+    except Exception as e:                            # noqa: BLE001 - capture never affects the feed poll
+        _log(f"{platform}:{league} failed ({type(e).__name__}: {str(e)[:160]})")
+        return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:120]}"}
+
+
+# ----------------------------------------------------------------------------------------------------------- read
+def days(base=None):
+    """-> [{"day", "bytes"}] of the day files present, newest first."""
+    out = []
+    try:
+        for p in Path(base or root()).iterdir():
+            m = _FILE.match(p.name)
+            if m:
+                out.append({"day": m.group(1), "bytes": _file_bytes(p)})
+    except OSError:
+        return []
+    return sorted(out, key=lambda x: x["day"], reverse=True)
+
+
+def counts(day, platform=None, league=None, base=None):
+    """Read-only counts of one day file by platform / league / stat label / projection_type. None = no file."""
+    path = day_path(day, base)
+    if not path.exists():
+        return None
+    con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=1.0)
+    try:
+        where, args = [], []
+        if platform:
+            where.append("platform = ?")
+            args.append(platform)
+        if league:
+            where.append("league = ?")
+            args.append(league)
+        w = (" WHERE " + " AND ".join(where)) if where else ""
+        groups = [{"platform": r[0], "league": r[1], "stat_label": r[2], "projection_type": r[3], "rows": r[4],
+                   "offers": r[5], "players": r[6], "new": r[7], "changed": r[8], "first": r[9], "last": r[10]}
+                  for r in con.execute(
+                      "SELECT platform, league, stat_label, projection_type, COUNT(*), COUNT(DISTINCT offer_id), "
+                      "COUNT(DISTINCT player_id), SUM(change = 'new'), SUM(change = 'changed'), MIN(captured_at), "
+                      f"MAX(captured_at) FROM offers{w} GROUP BY platform, league, stat_label, projection_type "
+                      "ORDER BY COUNT(*) DESC, platform, league, stat_label", args)]
+        tot = con.execute(f"SELECT COUNT(*), COUNT(DISTINCT platform || '|' || offer_id) FROM offers{w}", args).fetchone()
+        meta = {k: v for k, v in con.execute("SELECT k, v FROM meta")}
+    finally:
+        con.close()
+    return {"day": day, "bytes": _file_bytes(path), "rows": tot[0], "offers": tot[1], "groups": groups,
+            "budget_skipped": int(meta.get("budget_skipped") or 0), "budget_full_at": meta.get("budget_full_at"),
+            "cut_rows": int(meta.get("cut_rows") or 0)}
