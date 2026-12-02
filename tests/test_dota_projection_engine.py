@@ -248,12 +248,26 @@ def test_predicted_lane_diff_uses_opposite_lane_and_strength():
     h = History(games)
     facts = h.features(roster(1)[0], roster(1), roster(2), ASOF)
     lf = facts['lane_forecast']
-    # safe lane per-laner diff vs the opposing offlane is +300 in every past game
-    assert lf['pred_gold_diff10'] == pytest.approx(300, abs=1)
-    assert facts['values']['pred_lane_gold_diff10'] == pytest.approx(300, abs=1)
+    # safe-lane core (carry 3000) vs the opposing offlane core (offlaner 2600): +400 every game
+    assert lf['pred_gold_diff10'] == pytest.approx(400, abs=1)
+    assert facts['values']['pred_lane_gold_diff10'] == pytest.approx(400, abs=1)
     assert lf['h2h_games'] == 12 and lf['past'][0]['opponents'] == ['23', '24']
     off = h.features(roster(2)[2], roster(2), roster(1), ASOF)['lane_forecast']
-    assert off['pred_gold_diff10'] == pytest.approx(-300, abs=1)
+    assert off['pred_gold_diff10'] == pytest.approx(-400, abs=1)
+
+
+def test_roaming_support_does_not_change_lane_result():
+    """Lane result is core vs core: a support leaving the lane (roam) with every laner's
+    gold_10 unchanged must not flip or move the carry's / offlaner's lane diff."""
+    normal = History([with_lanes(game(0))])
+    roam = with_lanes(game(0))
+    roam['lanes'][24]['is_roaming'] = True                     # enemy pos4 roams, same gold
+    roamed = History([roam])
+    carry = lambda h: h.players[11][0]['lane_gold_diff']
+    off = lambda h: h.players[23][0]['lane_gold_diff']
+    assert carry(normal) == carry(roamed) == 400
+    assert off(normal) == off(roamed) == -400
+    assert roamed.players[24][0]['actual_lane'] == 'roam' and roamed.players[24][0].get('lane_gold_diff') is None
 
 
 def test_lane_feature_for_a_game_ignores_that_games_own_lanes():

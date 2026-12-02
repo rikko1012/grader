@@ -124,7 +124,10 @@ def _lane_outcomes(game, p, own, enemies):
     """Observed 10-minute lane result of player p in a PAST game, versus the opposite lane.
 
     Safe lane is compared with the opposing offlane, mid with mid, offlane with the
-    opposing safe lane. Per-laner means keep 2v1 / 2v3 lanes comparable.
+    opposing safe lane. The lane result is core versus core (in each lane the player
+    with the most lh_10, as in the collector's reference query): a per-laner mean over
+    lanes of different sizes measures which roles stayed in lane (a roaming or jungling
+    support raises its lane's mean), not who won it.
     """
     # JSON round trips turn integer player-id keys into strings: index by str(id).
     lanes = {str(k): v for k, v in (game.get('lanes') or {}).items()}
@@ -147,12 +150,25 @@ def _lane_outcomes(game, p, own, enemies):
     out['lane_allies'] = [q['player_id'] for q in allies if q['player_id'] != p['player_id']]
     out['lane_opponents'] = [q['player_id'] for q in opp]
     out['lane_opponent_names'] = [q.get('nickname') or str(q['player_id']) for q in opp]
+    a, b = _lane_core(allies, lanes), _lane_core(opp, lanes)
     for k in ('gold_10', 'xp_10'):
-        a = [lanes[str(q['player_id'])].get(k) for q in allies]
-        b = [lanes[str(q['player_id'])].get(k) for q in opp]
-        if opp and all(number(v) for v in a + b):
-            out['lane_'+k.split('_')[0]+'_diff'] = sum(a)/len(a) - sum(b)/len(b)
+        if a is not None and b is not None and number(a.get(k)) and number(b.get(k)):
+            out['lane_'+k.split('_')[0]+'_diff'] = a[k] - b[k]
     return out
+
+
+def _lane_core(players, lanes):
+    """The lane's core: most lh_10, then most gold_10 (lh_10 missing counts as lowest).
+
+    None when the lane is empty or the top two cannot be separated."""
+    rows = [lanes[str(q['player_id'])] for q in players]
+    rank = [((r['lh_10'] if number(r.get('lh_10')) else -1), r.get('gold_10')) for r in rows]
+    if not rows or not all(number(g) for _, g in rank):
+        return None
+    order = sorted(range(len(rows)), key=lambda i: rank[i], reverse=True)
+    if len(order) > 1 and rank[order[0]] == rank[order[1]]:
+        return None
+    return rows[order[0]]
 
 
 class History:
