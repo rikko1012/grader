@@ -2,6 +2,7 @@
 import os
 import re
 import json
+import unicodedata
 from datetime import datetime, timezone
 
 
@@ -40,6 +41,24 @@ def scope_numbers(label):
     return list(range(lo, hi + 1)) if 1 <= lo <= hi <= 5 else None
 
 
+def norm_name(name):
+    """One normalisation for both sides of nickname matching (NFKC + casefold + trim).
+
+    SQL lower() and Python casefold() disagree (e.g. 'ß' -> 'ss', Greek final sigma),
+    so matching is never split between the database and Python."""
+    return unicodedata.normalize('NFKC', name or '').casefold().strip()
+
+
+def match_players(names, candidates):
+    """names: normalised record names; candidates: (player_id, nickname, role) rows."""
+    identities = {}
+    for pid, nickname, role in candidates:
+        key = norm_name(nickname)
+        if key in names:
+            identities.setdefault(key, []).append((pid, role))
+    return identities
+
+
 def read(records):
     import hltv
     import psycopg2
@@ -52,11 +71,10 @@ def read(records):
     try:
         with con.cursor() as c:
             c.execute('SET statement_timeout=5000')
-            names = sorted({r['player']['name'].casefold() for r in records})
-            c.execute('SELECT player_id,nickname,role FROM dota.players WHERE lower(nickname)=ANY(%s)',(names,))
-            identities = {}
-            for pid, name, role in c.fetchall():
-                identities.setdefault(name.casefold(), []).append((pid, role))
+            names = {norm_name(r['player']['name']) for r in records}
+            # Bounded candidate set; the name comparison itself happens in Python.
+            c.execute('SELECT player_id,nickname,role FROM dota.players WHERE nickname IS NOT NULL LIMIT 50000')
+            identities = match_players(names, c.fetchall())
             for name, matches in identities.items():
                 if len(matches) != 1:
                     continue
@@ -69,23 +87,13 @@ def read(records):
                       AND s.ended_at < now() AND s.ended_at >= now()-interval '6 months'
                     ORDER BY s.ended_at DESC,g.number LIMIT 300''',(pid,))
                 out[name] = {'id':pid,'role':role,'rows':c.fetchall()}
-            c.execute("SELECT value FROM dota.scraper_state WHERE key='dota_lane_context_v1'")
-            context_row=c.fetchone()
-            if context_row:
-                try:
-                    saved_context=json.loads(context_row[0])
-                    age=(datetime.now(timezone.utc)-datetime.fromisoformat(saved_context['observed_at'])).total_seconds()
-                    if 0<=age<=3*3600:
-                        out['_lane_contexts']=saved_context['contexts']
-                except (ValueError,KeyError,TypeError):
-                    pass
     finally:
         con.close()
     return out
 
 
 def attach(record, saved):
-    entry = saved.get(record['player']['name'].casefold())
+    entry = saved.get(norm_name(record['player']['name']))
     maps = scope_numbers(record['market']['period'])
     stat = record['market']['stat'].casefold()
     columns = (3,5) if 'kills' in stat and 'assists' in stat else ((3,) if 'kills' in stat else (5,) if 'assists' in stat else (4,) if 'deaths' in stat else ())
