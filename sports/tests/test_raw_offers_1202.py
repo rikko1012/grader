@@ -17,8 +17,11 @@ T1, T2 = "2026-12-02T10:00:00Z", "2026-12-02T10:03:00Z"
 @pytest.fixture(autouse=True)
 def _env(monkeypatch, tmp_path):
     monkeypatch.delenv("SPORTS_RAW_OFFER_CAPTURE", raising=False)
-    for k in ("SPORTS_RAW_OFFER_DAY_MB", "SPORTS_RAW_OFFER_MAX_MB", "SPORTS_RAW_OFFER_FREE_MB"):
+    for k in ("SPORTS_RAW_OFFER_DAY_MB", "SPORTS_RAW_OFFER_MAX_MB", "SPORTS_RAW_OFFER_FREE_MB",
+              "SPORTS_RAW_OFFER_RESERVE_MB"):
         monkeypatch.delenv(k, raising=False)
+    raw_offers.reset_headroom()
+    monkeypatch.setattr(raw_offers, "store_headroom", lambda: (True, None))   # rc-1c: own tests below
     monkeypatch.setenv("SPORTS_RAW_OFFER_DIR", str(tmp_path / "raw_offers"))
     import shutil
     monkeypatch.setattr(shutil, "disk_usage", lambda p: types.SimpleNamespace(total=1e12, used=0, free=1e12))
@@ -439,3 +442,171 @@ def test_price_only_change_writes_a_row_end_to_end(monkeypatch, tmp_path):
     ln["updated_at"] = "2026-12-02T10:02:00Z"                          # clock noise rides along
     res = raw_offers.hook("underdog", "nba", body, T2)
     assert (res["changed"], res["unchanged"]) == (1, n - 1)
+
+
+# ----------------------------------------------------------------------------------- rc-1c (Codex review, CHECK.md)
+def _free(monkeypatch, mb):
+    import shutil
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: types.SimpleNamespace(total=1e12, used=0, free=mb * 1e6))
+
+
+@pytest.mark.parametrize("env_floor", [None, "2048", "100"])
+def test_capture_floor_is_never_below_the_ingestion_floor_plus_reserve(monkeypatch, tmp_path, env_floor):
+    # CHECK.md 2: at 4,000 MB free ingestion is paused (floor 5,000) - the archive must stop too, whatever FREE_MB says
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    if env_floor:
+        monkeypatch.setenv("SPORTS_RAW_OFFER_FREE_MB", env_floor)
+    assert raw_offers.free_floor_mb() == worker.DISK_FREE_FLOOR_MB + raw_offers.RESERVE_MB
+    for free in (4000, worker.DISK_FREE_FLOOR_MB + 10):
+        _free(monkeypatch, free)
+        res = raw_offers.hook("prizepicks", "nba", pp_body(), T1)
+        assert res["reason"] == "disk_free_floor" and res["new"] == 0
+    assert not raw_offers.day_path("2026-12-02", base(tmp_path)).exists()
+    _free(monkeypatch, worker.DISK_FREE_FLOOR_MB + raw_offers.RESERVE_MB + 10)
+    assert raw_offers.hook("prizepicks", "nba", pp_body(), T1)["new"] > 0
+
+
+def test_floor_setting_can_only_raise_it(monkeypatch):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_FREE_MB", "50000")
+    assert raw_offers.free_floor_mb() == 50000
+    monkeypatch.setenv("SPORTS_RAW_OFFER_RESERVE_MB", "-5")
+    monkeypatch.delenv("SPORTS_RAW_OFFER_FREE_MB")
+    assert raw_offers.free_floor_mb() == worker.DISK_FREE_FLOOR_MB       # a negative reserve never lowers it
+
+
+def test_expansion_hooks_stop_at_the_same_floor(monkeypatch, tmp_path):
+    # the soccer / tennis hooks run outside worker._check_budget; they go through the same capture() floor
+    from sports import expansion_board
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    _free(monkeypatch, 4000)
+    res = raw_offers.hook("prizepicks", "tennis", pp_body(), T1, source_league="5")
+    assert res["reason"] == "disk_free_floor"
+    import inspect
+    src = inspect.getsource(expansion_board)
+    assert src.count("raw_offers.hook(") == 2 and "raw_offers.capture(" not in src
+
+
+def test_capture_stops_before_it_could_push_ingestion_over_the_store_cap(monkeypatch, tmp_path):
+    monkeypatch.undo()                                   # the real store_headroom, with controlled measurements
+    monkeypatch.setenv("SPORTS_RAW_OFFER_DIR", str(tmp_path / "raw_offers"))
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    _free(monkeypatch, 1e6)
+    raw_offers.reset_headroom()
+    calls = []
+    monkeypatch.setattr(worker, "data_mb", lambda: calls.append(1) or 9500.0)
+    monkeypatch.setattr(worker, "store_cap_mb", lambda *a, **k: (10000.0, 1e6))
+    res = raw_offers.hook("prizepicks", "nba", pp_body(), T1)
+    assert res["reason"] == "store_cap_headroom" and res["new"] == 0 and "store cap" in res["detail"]
+    raw_offers.hook("prizepicks", "nba", pp_body(), T1)
+    assert len(calls) == 1                               # cached: the data folder is walked once per HEADROOM_CHECK_S
+    raw_offers.reset_headroom()
+    monkeypatch.setattr(worker, "data_mb", lambda: 5000.0)
+    assert raw_offers.hook("prizepicks", "nba", pp_body(), T1)["new"] > 0
+    raw_offers.reset_headroom()
+    monkeypatch.setattr(worker, "data_mb", lambda: (_ for _ in ()).throw(OSError("walk failed")))
+    res = raw_offers.hook("prizepicks", "nba", pp_body(), T2)
+    assert res["reason"] == "store_cap_headroom" and "unknown" in res["detail"]   # unmeasurable = no room
+    raw_offers.reset_headroom()
+
+
+def test_captured_at_is_the_fetch_completion_time_not_the_cycle_start(monkeypatch, tmp_path):
+    # CHECK.md 5: the worker's observed_at is taken before the ESPN resolver reads; the raw row keeps when the body came
+    # back, the canonical observed_at stays the cycle's
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    ticks = ["2026-12-02T23:59:58Z", "2026-12-03T00:00:04Z", "2026-12-03T00:00:09Z", "2026-12-03T00:00:12Z"]
+    monkeypatch.setattr(worker, "now_utc", lambda: ticks.pop(0) if len(ticks) > 1 else ticks[0])
+    con = store.connect()
+    monkeypatch.setattr(worker, "build_resolver", lambda c, lg, at, out: h.resolver())
+    monkeypatch.setattr(worker, "_check_budget", lambda: None)
+    monkeypatch.setattr(cache, "fetch", lambda name, key, ttl, fn, refresh=False: deepcopy(
+        pp_body() if "prizepicks" in name else fixture("ud_nba.json")))
+    try:
+        out = worker.ingest_league(con, "nba", sources=("pp", "ud"))
+        seen = {o.observed_at for _, o in store.offers(con, league="nba")}
+    finally:
+        con.close()
+    assert out["observed_at"] == "2026-12-02T23:59:58Z" and seen == {"2026-12-02T23:59:58Z"}   # canonical unchanged
+    assert not raw_offers.day_path("2026-12-02", base(tmp_path)).exists()                      # filed by fetch time
+    got = rows(tmp_path, "2026-12-03")
+    assert {r["platform"]: r["captured_at"] for r in got} == {"prizepicks": "2026-12-03T00:00:04Z",
+                                                              "underdog": "2026-12-03T00:00:09Z"}
+
+
+def test_a_changed_malformed_start_is_a_raw_change_kept_as_given(monkeypatch, tmp_path):
+    # CHECK.md 4: two different unparseable starts are a change; the stored start is the feed's string, never a parsed time
+    assert raw_offers.start_moved({"start_at": "garbage-2", "live": 0}, "garbage-1") is True
+    assert raw_offers.start_moved({"start_at": "garbage-1", "live": 0}, "garbage-1") is False
+    assert raw_offers.start_moved({"start_at": "2026-12-02T19:00:00Z", "live": 0}, "garbage-1") is True
+    assert raw_offers.start_moved({"start_at": "garbage-2", "live": 1}, "garbage-1") is False      # in-game: never
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    body = pp_body()
+    a = body["data"][0]["attributes"]
+    a.update(status="pre_game", in_game=False, is_live=False, start_time="TBD")
+    raw_offers.hook("prizepicks", "nba", body, T1)
+    a["start_time"] = "TBD-late"
+    assert raw_offers.hook("prizepicks", "nba", body, T2)["changed"] == 1
+    oid = body["data"][0]["id"]
+    starts = [r["start_at"] for r in rows(tmp_path) if r["offer_id"].endswith(str(oid))]
+    assert starts == ["TBD", "TBD-late"]
+
+
+def _fill(monkeypatch, n_reads=6):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    pp, ud = pp_body(), deepcopy(fixture("ud_nba.json"))
+    for i in range(n_reads):
+        pp["data"][0]["attributes"]["line_score"] = 10.5 + i
+        ud["over_under_lines"][0]["options"][0]["payout_multiplier"] = str(1.0 + i / 100)
+        raw_offers.hook("prizepicks", "nba", pp, f"2026-12-02T1{i}:00:00Z")
+        raw_offers.hook("underdog", "nba", ud, f"2026-12-02T1{i}:01:00Z")
+
+
+@pytest.mark.parametrize("flt", [{}, {"platform": "underdog"}, {"league": "nba"}, {"platform": "prizepicks", "league": "x"}])
+def test_admin_counts_come_from_stored_aggregates_and_equal_a_full_scan(monkeypatch, tmp_path, flt):
+    _fill(monkeypatch)
+    stored = raw_offers.counts("2026-12-02", base=base(tmp_path), **flt)
+    assert stored["source"] == "stored"
+    path = raw_offers.day_path("2026-12-02", base(tmp_path))
+    con = sqlite3.connect(str(path))
+    con.execute("UPDATE meta SET v = '1' WHERE k = 'tally_from_id'")          # force the scan path on the same file
+    con.commit()
+    con.close()
+    scan = raw_offers.counts("2026-12-02", base=base(tmp_path), **flt)
+    assert scan["source"] == "scan"
+    for k in ("rows", "offers", "groups", "budget_skipped", "cut_rows"):
+        assert stored[k] == scan[k], k
+
+
+def test_admin_counts_on_a_file_without_aggregates_stop_at_the_time_budget(monkeypatch, tmp_path):
+    _fill(monkeypatch, 2)
+    path = raw_offers.day_path("2026-12-02", base(tmp_path))
+    con = sqlite3.connect(str(path))
+    con.execute("UPDATE meta SET v = '1' WHERE k = 'tally_from_id'")   # a file without full aggregates (scan path)
+    r = con.execute(f"SELECT {', '.join(raw_offers.COLS)}, change, fp, version FROM offers LIMIT 1").fetchone()
+    con.executemany(f"INSERT INTO offers ({', '.join(raw_offers.COLS)}, change, fp, version) VALUES "
+                    f"({', '.join('?' * (len(raw_offers.COLS) + 3))})",
+                    [r[:4] + (f"big{i}",) + r[5:] for i in range(60000)])          # a large day file
+    con.commit()
+    con.close()
+    t = time.monotonic()
+    res = raw_offers.counts("2026-12-02", base=base(tmp_path), budget_s=0.0)
+    assert res["partial"] is True and res["groups"] == [] and "stopped" in res["error"]
+    assert time.monotonic() - t < 2.0
+
+
+def test_stored_counts_are_written_in_the_same_transaction_as_the_rows(monkeypatch, tmp_path):
+    _fill(monkeypatch, 3)
+    con = sqlite3.connect(str(raw_offers.day_path("2026-12-02", base(tmp_path))))
+    try:
+        assert con.execute("SELECT SUM(rows) FROM tally").fetchone()[0] == con.execute("SELECT COUNT(*) FROM offers").fetchone()[0]
+        assert con.execute("SELECT v FROM meta WHERE k = 'tally_from_id'").fetchone()[0] == "0"
+    finally:
+        con.close()
+
+
+def test_admin_route_shows_the_effective_floor(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    raw_offers.hook("prizepicks", "nba", pp_body(), T1)
+    web._CACHE.clear()
+    code, b = _call(_req({"date": "2026-12-02"}))
+    assert code == 200 and b["caps_mb"]["free_floor"] == round(worker.DISK_FREE_FLOOR_MB + raw_offers.RESERVE_MB)
+    assert b["caps_mb"]["ingestion_floor"] == round(worker.DISK_FREE_FLOOR_MB) and b["source"] == "stored"

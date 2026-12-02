@@ -194,7 +194,12 @@ decide among the options in section 3 from measured numbers.
 `sports/raw_offers.py`: append-only, change-only PrizePicks / Underdog offers (every label, including quarantined Fantasy
 Score / combos) in `<SPORTS_DATA_DIR>/raw_offers/raw_offers_<YYYY-MM-DD>.db`, one file per UTC day. Evidence only, never
 graded. Writes only with `SPORTS_RAW_OFFER_CAPTURE=1` (owner approval). Hard bounds: `SPORTS_RAW_OFFER_DAY_MB` (200) per day
-file, `SPORTS_RAW_OFFER_MAX_MB` (4000) for the folder, `SPORTS_RAW_OFFER_FREE_MB` (2048) free-disk floor - over any of
-them rows are skipped and counted, never deleted. Retention: nothing is pruned automatically; an approved retention is
+file, `SPORTS_RAW_OFFER_MAX_MB` (4000) for the folder, and (rc-1c) a free-disk floor that is never below the ingestion
+floor `SPORTS_DISK_FREE_FLOOR_MB` (5000) plus `SPORTS_RAW_OFFER_RESERVE_MB` (1024) - `SPORTS_RAW_OFFER_FREE_MB` can only
+raise it - and a store-cap headroom check (capture stops while `worker.data_mb()` + the reserve reaches
+`worker.store_cap_mb()`, measured at most every 5 min), so the archive never starves ingestion; every hook (NBA / NFL
+worker, soccer tabs, tennis / soccer collect) goes through it. Over any of them rows are skipped and counted, never deleted.
+`captured_at` = when the feed body came back (the canonical `observed_at` is unchanged). Admin counts come from stored
+per-day aggregates (`tally`); a file without them is scanned under a 2-s budget and answers `partial`. Retention: nothing is pruned automatically; an approved retention is
 "remove or archive day files older than N days". The folder counts toward `worker.data_mb()` like every file here.
 Coverage audit: `GET /api/sports/admin/raw_offers?date=YYYY-MM-DD` (admin token, paged).

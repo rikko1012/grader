@@ -30,8 +30,12 @@ counts only on a row not flagged live / in-game and only when it moved START_TOL
 start (PrizePicks rolls a started game's listed start forward every read, even on rows still marked pre_game). Clock fields
 (updated / board / expires times) and display text are not change keys; in-game price churn is not one either. Each day file starts empty, so the first
 read after 00:00 UTC writes every listed offer once (each file is self-contained).
+captured_at = when the feed body came back (rc-1c: the worker hooks take it after the fetch, not the cycle's observed_at,
+which is read before the ESPN resolver work; the canonical observed_at is unchanged). A start string that changed where
+either side does not parse is a raw change, stored as given (no parsed time is invented).
 Bounds: SPORTS_RAW_OFFER_DAY_MB (default 200) per day file, SPORTS_RAW_OFFER_MAX_MB (default 4000) for the whole
-folder, SPORTS_RAW_OFFER_FREE_MB (default 2048) free-disk floor; over any of them rows are skipped and counted
+folder, a free-disk floor never below worker.DISK_FREE_FLOOR_MB + SPORTS_RAW_OFFER_RESERVE_MB (1024; FREE_MB can only
+raise it) and the store-cap headroom check (free_floor_mb / store_headroom, rc-1c); over any of them rows are skipped and counted
 (meta budget_skipped = rows skipped per read, so one offer skipped on many reads counts many times), nothing is ever
 deleted. MAX_ROWS rows per call. SQLite busy timeout BUSY_MS: a locked file is
 skipped for that read (counted in the result), never waited on.
@@ -44,7 +48,9 @@ Reading the rows: PrizePicks `sides` is the feed's literal allowed_wager_types (
 Turn-on headroom: this folder (up to SPORTS_RAW_OFFER_MAX_MB) counts toward worker.data_mb(); ingestion pauses when
 data_mb() passes worker.store_cap_mb(), so turn it on only with that much headroom (or a lower MAX_MB).
 
-Read: counts(date) (the admin route sports/api_raw_offers.py) - opened read-only, never created by a reader.
+Read: counts(date) (the admin route sports/api_raw_offers.py) - opened read-only, never created by a reader; answered from
+the stored aggregates (tally / tally_offers, written in the same transaction as the rows), else a scan under
+COUNTS_BUDGET_S that answers {"partial": true} instead of holding the request worker.
 """
 from __future__ import annotations
 
@@ -58,12 +64,15 @@ import sys
 import time
 from pathlib import Path
 
-VERSION = "rc-1"
+VERSION = "rc-1"                 # row format unchanged by rc-1b (change key) / rc-1c (floor, captured_at, aggregates)
 MAX_ROWS = 20000                 # rows considered per call (a body larger than this is cut, counted)
 BUSY_MS = 200                    # never wait on another writer longer than this
 _ON = {"1", "true", "yes", "on"}
 BAD = {"bad": True}                # a row extraction failed (counted, never written)
 START_TOL_S = 30 * 60            # a start-only move smaller than this is not a change (PP rolls started games forward)
+RESERVE_MB = 1024                # the capture stops this far ABOVE the ingestion free-disk floor and store cap (rc-1c)
+HEADROOM_CHECK_S = 300           # worker.data_mb() (a walk of SPORTS_DATA_DIR) at most once per this many seconds
+COUNTS_BUDGET_S = 2.0            # the admin counts never hold a request worker longer than this
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _FILE = re.compile(r"^raw_offers_(\d{4}-\d{2}-\d{2})\.db$")
 
@@ -81,6 +90,12 @@ CREATE TRIGGER IF NOT EXISTS offers_no_delete BEFORE DELETE ON offers
 CREATE TABLE IF NOT EXISTS current (platform TEXT NOT NULL, league TEXT NOT NULL, offer_id TEXT NOT NULL,
   fp TEXT NOT NULL, start_at TEXT, PRIMARY KEY (platform, league, offer_id));
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS tally (platform TEXT NOT NULL, league TEXT NOT NULL, stat_label TEXT NOT NULL,
+  projection_type TEXT NOT NULL, rows INTEGER NOT NULL, new INTEGER NOT NULL, changed INTEGER NOT NULL, first TEXT,
+  last TEXT, PRIMARY KEY (platform, league, stat_label, projection_type));
+CREATE TABLE IF NOT EXISTS tally_offers (platform TEXT NOT NULL, league TEXT NOT NULL, stat_label TEXT NOT NULL,
+  projection_type TEXT NOT NULL, offer_id TEXT NOT NULL, player_id TEXT NOT NULL,
+  PRIMARY KEY (platform, league, stat_label, projection_type, offer_id, player_id)) WITHOUT ROWID;
 """
 COLS = ("captured_at", "platform", "league", "source_league", "offer_id", "player_id", "player_name", "team",
         "opponent", "event_id", "event_title", "start_at", "stat_label", "stat_display", "projection_type", "line",
@@ -315,7 +330,9 @@ def start_moved(row, old_start):
         return False
     a, b = _epoch(row.get("start_at")), _epoch(old_start)
     if a is None or b is None:
-        return (row.get("start_at") is None) != (old_start is None) or a != b
+        # rc-1c: the raw start string changed and at least one side does not parse (or is missing) - a raw change, written
+        # with the feed's own string; no parsed time is invented for it
+        return True
     return abs(a - b) >= START_TOL_S
 
 
@@ -360,7 +377,76 @@ def connect(path, busy_ms=BUSY_MS):
     except sqlite3.OperationalError:
         pass
     con.executescript(SCHEMA)
+    # rc-1c: the stored aggregates (tally) cover every offers row with id > tally_from_id - 0 for a file created with them
+    con.execute("INSERT OR IGNORE INTO meta (k, v) VALUES ('tally_from_id', (SELECT COALESCE(MAX(id), 0) FROM offers))")
+    con.commit()
     return con
+
+
+def _tally(con, platform, league, new_rows, captured_at):
+    """Stored aggregates for the admin counts, written in the same transaction as the offers rows."""
+    groups, seen = {}, set()
+    for r, _fp, what in new_rows:
+        k = (platform, league, r.get("stat_label") or "", r.get("projection_type") or "")
+        g = groups.setdefault(k, [0, 0, 0])
+        g[0] += 1
+        g[1 if what == "new" else 2] += 1
+        seen.add(k + (r["offer_id"], r.get("player_id") or ""))
+    con.executemany(
+        "INSERT INTO tally (platform, league, stat_label, projection_type, rows, new, changed, first, last) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(platform, league, stat_label, projection_type) DO UPDATE SET "
+        "rows = rows + excluded.rows, new = new + excluded.new, changed = changed + excluded.changed, "
+        "first = MIN(first, excluded.first), last = MAX(last, excluded.last)",
+        [k + (g[0], g[1], g[2], captured_at, captured_at) for k, g in groups.items()])
+    con.executemany("INSERT OR IGNORE INTO tally_offers VALUES (?, ?, ?, ?, ?, ?)", sorted(seen))
+
+
+def ingestion_floor_mb():
+    """The NBA / NFL ingestion free-disk floor (worker.DISK_FREE_FLOOR_MB, env SPORTS_DISK_FREE_FLOOR_MB)."""
+    try:
+        from .worker import DISK_FREE_FLOOR_MB
+        return float(DISK_FREE_FLOOR_MB)
+    except Exception:                                 # noqa: BLE001 - same env and default as the worker
+        return _mb("SPORTS_DISK_FREE_FLOOR_MB", 5000)
+
+
+def reserve_mb():
+    return max(0.0, _mb("SPORTS_RAW_OFFER_RESERVE_MB", RESERVE_MB))
+
+
+def free_floor_mb():
+    """rc-1c: the capture's free-disk floor - never below the ingestion floor plus the reserve, whatever
+    SPORTS_RAW_OFFER_FREE_MB says (that setting can only raise it). Every hook goes through capture(), so the soccer /
+    tennis hooks that run outside worker._check_budget stop here too: the optional archive never eats the room
+    ingestion needs to resume."""
+    return max(_mb("SPORTS_RAW_OFFER_FREE_MB", 0), ingestion_floor_mb() + reserve_mb())
+
+
+_HEAD = {}
+
+
+def reset_headroom():
+    _HEAD.clear()
+
+
+def store_headroom():
+    """rc-1c: (ok, why). The archive counts toward worker.data_mb(); ingestion pauses when that passes
+    worker.store_cap_mb(). The capture stops while data_mb() + the reserve reaches the cap, so it can never be what pushes
+    ingestion into BudgetExceeded. data_mb() walks the data folder, so the answer is cached HEADROOM_CHECK_S seconds;
+    a failed measurement counts as no headroom (the archive is optional, ingestion is not)."""
+    now = time.monotonic()
+    if _HEAD and now - _HEAD["t"] < HEADROOM_CHECK_S:
+        return _HEAD["ok"], _HEAD["why"]
+    try:
+        from . import worker
+        used = worker.data_mb()
+        cap, _free = worker.store_cap_mb()
+        ok = used + reserve_mb() < cap
+        why = None if ok else f"data {used:.0f} MB + reserve {reserve_mb():.0f} MB >= store cap {cap:.0f} MB"
+    except Exception as e:                            # noqa: BLE001
+        ok, why = False, f"headroom unknown ({type(e).__name__})"
+    _HEAD.update(t=now, ok=ok, why=why)
+    return ok, why
 
 
 def capture(platform, league, body, captured_at, source_league=None, base=None) -> dict:
@@ -383,15 +469,19 @@ def capture(platform, league, body, captured_at, source_league=None, base=None) 
             out["cut"] += 1
             continue
         rows.append(r)
-    floor_b = _mb("SPORTS_RAW_OFFER_FREE_MB", 2048) * 1e6
+    floor_b = free_floor_mb() * 1e6
     try:
         base.mkdir(parents=True, exist_ok=True)
         free = shutil.disk_usage(str(base)).free
     except OSError:
         free = None
-    if free is not None and free < floor_b:
+    if free is None or free < floor_b:
         out.update(budget_skipped=len(rows), reason="disk_free_floor")
-        return out                                    # an almost full disk: not even the meta counter is written
+        return out                                    # an almost full (or unmeasurable) disk: nothing is written
+    ok, why = store_headroom()
+    if not ok:
+        out.update(budget_skipped=len(rows), reason="store_cap_headroom", detail=why)
+        return out
     path = day_path(day, base)
     over = (_file_bytes(path) >= _mb("SPORTS_RAW_OFFER_DAY_MB", 200) * 1e6
             or _dir_bytes(base) >= _mb("SPORTS_RAW_OFFER_MAX_MB", 4000) * 1e6)
@@ -424,6 +514,7 @@ def capture(platform, league, body, captured_at, source_league=None, base=None) 
                                 [(platform, league, r["offer_id"], fp, r["start_at"]) for r, fp, _ in new_rows])
                 for _, _, what in new_rows:
                     out[what] += 1
+                _tally(con, platform, league, new_rows, captured_at)
             if out["cut"]:
                 _bump(con, "cut_rows", out["cut"])
     finally:
@@ -461,12 +552,18 @@ def days(base=None):
     return sorted(out, key=lambda x: x["day"], reverse=True)
 
 
-def counts(day, platform=None, league=None, base=None):
-    """Read-only counts of one day file by platform / league / stat label / projection_type. None = no file."""
+def counts(day, platform=None, league=None, base=None, budget_s=None):
+    """Read-only counts of one day file by platform / league / stat label / projection_type. None = no file.
+    rc-1c: answered from the stored aggregates (tally / tally_offers, small) when they cover the whole file; otherwise a
+    scan of offers under a hard time budget (sqlite progress handler) - over budget -> {"partial": True, "error": ...}
+    instead of holding the request worker for a large day file."""
     path = day_path(day, base)
     if not path.exists():
         return None
+    budget = COUNTS_BUDGET_S if budget_s is None else budget_s
+    deadline = time.monotonic() + budget
     con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=1.0)
+    con.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 2000)
     try:
         where, args = [], []
         if platform:
@@ -476,17 +573,43 @@ def counts(day, platform=None, league=None, base=None):
             where.append("league = ?")
             args.append(league)
         w = (" WHERE " + " AND ".join(where)) if where else ""
-        groups = [{"platform": r[0], "league": r[1], "stat_label": r[2], "projection_type": r[3], "rows": r[4],
-                   "offers": r[5], "players": r[6], "new": r[7], "changed": r[8], "first": r[9], "last": r[10]}
-                  for r in con.execute(
-                      "SELECT platform, league, stat_label, projection_type, COUNT(*), COUNT(DISTINCT offer_id), "
-                      "COUNT(DISTINCT player_id), SUM(change = 'new'), SUM(change = 'changed'), MIN(captured_at), "
-                      f"MAX(captured_at) FROM offers{w} GROUP BY platform, league, stat_label, projection_type "
-                      "ORDER BY COUNT(*) DESC, platform, league, stat_label", args)]
-        tot = con.execute(f"SELECT COUNT(*), COUNT(DISTINCT platform || '|' || offer_id) FROM offers{w}", args).fetchone()
         meta = {k: v for k, v in con.execute("SELECT k, v FROM meta")}
+        stored = meta.get("tally_from_id") == "0"
+        if stored:
+            src = "stored"
+            dist = {(r[0], r[1], r[2], r[3]): (r[4], r[5]) for r in con.execute(
+                "SELECT platform, league, stat_label, projection_type, COUNT(DISTINCT offer_id), "
+                f"COUNT(DISTINCT NULLIF(player_id, '')) FROM tally_offers{w} "
+                "GROUP BY platform, league, stat_label, projection_type", args)}
+            groups = []
+            for r in con.execute("SELECT platform, league, stat_label, projection_type, rows, new, changed, first, last "
+                                 f"FROM tally{w}", args):
+                o, pl = dist.get((r[0], r[1], r[2], r[3]), (0, 0))
+                groups.append({"platform": r[0], "league": r[1], "stat_label": r[2] or None,
+                               "projection_type": r[3] or None, "rows": r[4], "offers": o, "players": pl, "new": r[5],
+                               "changed": r[6], "first": r[7], "last": r[8]})
+            groups.sort(key=lambda g: (-g["rows"], g["platform"], g["league"], g["stat_label"] or "",
+                                       g["projection_type"] or ""))
+            tot = (sum(g["rows"] for g in groups), con.execute(
+                f"SELECT COUNT(DISTINCT platform || '|' || offer_id) FROM tally_offers{w}", args).fetchone()[0])
+        else:
+            src = "scan"
+            groups = [{"platform": r[0], "league": r[1], "stat_label": r[2], "projection_type": r[3], "rows": r[4],
+                       "offers": r[5], "players": r[6], "new": r[7], "changed": r[8], "first": r[9], "last": r[10]}
+                      for r in con.execute(
+                          "SELECT platform, league, stat_label, projection_type, COUNT(*), COUNT(DISTINCT offer_id), "
+                          "COUNT(DISTINCT player_id), SUM(change = 'new'), SUM(change = 'changed'), MIN(captured_at), "
+                          f"MAX(captured_at) FROM offers{w} GROUP BY platform, league, stat_label, projection_type "
+                          "ORDER BY COUNT(*) DESC, platform, league, stat_label, projection_type", args)]
+            tot = con.execute(f"SELECT COUNT(*), COUNT(DISTINCT platform || '|' || offer_id) FROM offers{w}",
+                              args).fetchone()
+    except sqlite3.OperationalError as e:
+        if "interrupt" not in str(e).lower():
+            raise
+        return {"day": day, "bytes": _file_bytes(path), "partial": True, "groups": [],
+                "error": f"counting stopped after {budget:g} s (file has no stored aggregates); try a platform / league filter"}
     finally:
         con.close()
-    return {"day": day, "bytes": _file_bytes(path), "rows": tot[0], "offers": tot[1], "groups": groups,
+    return {"day": day, "bytes": _file_bytes(path), "rows": tot[0], "offers": tot[1], "groups": groups, "source": src,
             "budget_skipped": int(meta.get("budget_skipped") or 0), "budget_full_at": meta.get("budget_full_at"),
             "cut_rows": int(meta.get("cut_rows") or 0)}

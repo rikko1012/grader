@@ -55,5 +55,6 @@ def admin(req):
                offset=offset, limit=limit, next_offset=offset + limit if offset + limit < len(groups) else None,
                caps_mb={"day": os.environ.get("SPORTS_RAW_OFFER_DAY_MB", "200"),
                         "total": os.environ.get("SPORTS_RAW_OFFER_MAX_MB", "4000"),
-                        "free_floor": os.environ.get("SPORTS_RAW_OFFER_FREE_MB", "2048")})
+                        "free_floor": round(raw_offers.free_floor_mb()),        # rc-1c: effective floor
+                        "ingestion_floor": round(raw_offers.ingestion_floor_mb()), "reserve": round(raw_offers.reserve_mb())})
     return 200, out

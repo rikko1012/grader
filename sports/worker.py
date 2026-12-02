@@ -439,7 +439,9 @@ def ingest_league(con, league, sources=SOURCES):
     if "pp" in sources:
         try:
             body = cache.fetch("lines:prizepicks", league, lines.REFRESH_S, lambda: lines._fetch_pp(lg), refresh=True)
-            raw_offers.hook("prizepicks", league, body, observed_at)   # rc-1 evidence only; off by default, never raises
+            # rc-1 evidence only (off by default, never raises). captured_at = when this body came back (rc-1c), not the
+            # cycle's observed_at taken before the ESPN resolver reads; the canonical observed_at below is unchanged
+            raw_offers.hook("prizepicks", league, body, now_utc())
             out["prizepicks"] = _store_offers(con, "prizepicks", league, adapters.pp_offers(body, lg, observed_at,
                                                                                             resolver), observed_at, True)
         except (net.HttpError, ValueError) as e:
@@ -447,7 +449,7 @@ def ingest_league(con, league, sources=SOURCES):
     if "ud" in sources:
         try:
             body = cache.fetch("lines:underdog", league, lines.REFRESH_S, lambda: lines._fetch_ud(lg), refresh=True)
-            raw_offers.hook("underdog", league, body, observed_at)     # rc-1 evidence only; off by default, never raises
+            raw_offers.hook("underdog", league, body, now_utc())       # rc-1 evidence only; captured_at as above (rc-1c)
             out["underdog"] = _store_offers(con, "underdog", league, adapters.ud_offers(body, lg, observed_at, resolver),
                                             observed_at, True)
         except (net.HttpError, ValueError) as e:
