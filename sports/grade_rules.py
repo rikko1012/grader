@@ -289,8 +289,9 @@ def marks_of(rows):
     for r in rows:
         for q in r.get("quotes") or ():
             x = q.get("x") or {}
-            if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side"):
-                out[q["record_id"]] = {k: x[k] for k in ("gr", "bp", "mr", "b", "ln") if k in x}
+            if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side" or x.get("mb")):
+                # mb-1 (SPORTS_MARKET_GRADE): the market side, its shown chance and the 0U marker (absent when off)
+                out[q["record_id"]] = {k: x[k] for k in ("gr", "bp", "mr", "b", "ln", "mb", "pl", "mz") if k in x}
     return out
 
 
@@ -340,6 +341,16 @@ def letter_for(league, rid, side, letter):
     if m.get("mr") and letter in _LETTER_RANK:
         return "Lean"
     return letter
+
+
+def market_mark(league, rid):
+    """mb-1: the board's market-side mark {"ln", "pl", "gr", "mb", "mz"?} for this record id, or None (SPORTS_MARKET_GRADE
+    off when the board was built, or the quote was not graded by the market)."""
+    from . import board_view
+    if not rid or not board_view.market_grade_on(league):
+        return None
+    m = marks(league).get(rid)
+    return m if m and m.get("mb") and m.get("ln") in ("over", "under") and isinstance(m.get("pl"), (int, float)) else None
 
 
 def featured(league, rid, side):

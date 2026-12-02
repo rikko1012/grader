@@ -130,6 +130,10 @@ def research_grade(fc, side, league, probs=None, rid=None):
     from . import board_view
     if fc.p_over is None or fc.p_under is None or fc.model_version not in board_view.scout_models():
         return None
+    from . import grade_rules
+    mbm = grade_rules.market_mark(league, rid) if rid is not None else None
+    if mbm and not board_view.contain_reason(league, fc.stat):    # mb-1 (SPORTS_MARKET_GRADE): the board's market-side
+        return mbm.get("gr") if mbm["ln"] == side else None        # letter on this quote, never the other side
     po, pu = (probs["p_over"], probs["p_under"]) if probs else (fc.p_over, fc.p_under)
     line = float(fc.line)
     if board_view.lean_of(po, pu, fc.projection_mean, line) != side:

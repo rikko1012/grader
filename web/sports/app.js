@@ -624,6 +624,12 @@
   // rg-1 research grade of a quote: the server's letter (sports/board_view.quote_x q.x.gr) - every surface renders it
   // A held quote (q.x.b: cap-3 near-even price, sg-2 sanity, vg-1 gate) has no letter; it says why in the server's own text
   // (q.x.t), as the board table and Compare do - a held book / Polymarket card never shows chances with no word at all
+  // mb-1 (SPORTS_MARKET_GRADE): a letter set by the book price names both numbers; absent x.mb (switch off) = nothing drawn
+  function mbNote(x) {
+    if (!x || !x.mb) return "";
+    return ' <span class="sw-tb-note" data-mb="' + esc(x.mb) + '">Book price ' + S.pct0(x.pm) +
+      (x.mo !== null && x.mo !== undefined ? " · Model estimate " + S.pct0(x.mo) : "") + (x.mz ? " · 0U" : "") + "</span>";
+  }
   function gradeLine(q) {
     var x = q && q.x;
     if (x && x.b) return x.t ? '<div class="sw-grade-line sw-grade-held" data-held="' + esc(x.b) + '">' + esc(x.t) + "</div>" : "";
@@ -633,7 +639,7 @@
     var open = q.o ? !!q.o[x.ln === "over" ? 0 : 1] : !(q.sides || []).some(function (s) { return s.side === x.ln && !s.offered; });
     if (!open) return '<div class="sw-grade-line" data-not-offered><b>Not offered</b> <span class="sw-tb-note" data-grade-closed>' + (x.ln === "over" ? "Over" : "Under") + " not offered on " + esc(bookName(q.p || q.platform)) + "</span></div>";   // bug 3: no letter on a side this app does not offer
     return '<div class="sw-grade-line">' + L.gradeHtml(x.gr, x.ln, x.nv, x.mw) + (open ? "" : ' <span class="sw-tb-note" data-grade-closed>' +
-      (x.ln === "over" ? "Over" : "Under") + " not offered on " + esc(bookName(q.p || q.platform)) + "</span>") + "</div>";
+      (x.ln === "over" ? "Over" : "Under") + " not offered on " + esc(bookName(q.p || q.platform)) + "</span>") + mbNote(x) + "</div>";
   }
   function gradeBanner(lg, B) {                         // the letter legend only when a letter can show (a contained
     var any = B && B.markets.some(function (m) { return (m.q || []).some(function (q) { return q.x && q.x.gr; }); });   // league: none)

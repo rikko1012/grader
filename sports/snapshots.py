@@ -1352,6 +1352,18 @@ def _view_push(q, forecasts, fid):
     return (q.get("line_read") or {}).get("pp") or 0.0
 
 
+def _mb_quote(league, row, q, prior, model):
+    """mb-1 x for one snapshot quote, or None (flag off / not a pick'em standard two-sided quote / no market chance at its
+    line / containment). model = (po, pu, mu, line, sanity code) of the shown Grader chance, or None (no Grader view)."""
+    if not board_view.market_grade_on(league):
+        return None
+    line = float(q["line"])
+    mkc = board_view.market_at(row.get("market"), q.get("record_id"), line)
+    po, pu, mu, _ln, code = model or (None, None, None, line, None)
+    return board_view.mb_x(league, row["stat"], q.get("platform"), q.get("variant"), grade_rules.offered_sides(q), mkc,
+                           prior, po, pu, mu, line, promotional=bool(q.get("promotional")), model_held=bool(code))
+
+
 def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None):
     """Row signal for every quote of one market row with a Grader view (sports/board_view.quote_x): q["x"] = a hold
     {"b", "t", "v"} (vg-1 gate / sg-1 sanity: no lean, edge, confidence or edge rank anywhere - board, sheets, slip
@@ -1364,6 +1376,11 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None):
         q.pop("x", None)
         sv = scout_view(q, forecasts)
         if sv is None:
+            # mb-1 (SPORTS_MARKET_GRADE, default off): a quote with no Grader view (secondary markets, a line newer than
+            # the last forecast run) is graded by its market chance alone; None (flag off / no price) = as before
+            mbx = None if avail else _mb_quote(league, row, q, None, None)
+            if mbx:
+                q["x"] = mbx
             if avail:
                 q["x"] = availability.x_of(avail)
                 if q.get("record_id"):
@@ -1386,12 +1403,16 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None):
             po, pu = ca["po"], ca["pu"]
         x, code = board_view.quote_x(league, row["stat"], po, pu, mu, line, mkc, l10, iv, raw=raw, view=view_row,
                                      now=now, platform=q.get("platform"), own_po=board_view.own_chance(q))
+        mbx = None if avail else _mb_quote(league, row, q, x, (po, pu, mu, line, code))
+        if mbx:                                          # mb-1: the market's side / chance / letter; sg-2 holds only the model
+            x, code = mbx, None
         if avail:                                        # av-1: ruled out / inactive - no side, letter, stake or leg
             x, code = availability.x_of(avail), avail
         else:
             x = grade_rules.side_hold(q, x) or x         # os-2 (SPORTS_PP_SIDE_HOLD): no letter on a side PP does not list
-            grade_rules.mark_quote(league, row, q, x, opens,    # mvlean-1 (NBA, default off): moved toward Grader's side
-                                   (forecasts.get(fid or "") or {}).get("forecast_at"))   # -> Lean (same test as the record)
+            if not mbx:                                  # mvlean-1 was tested on Grader's own side only
+                grade_rules.mark_quote(league, row, q, x, opens,    # mvlean-1 (NBA, default off): moved toward Grader's side
+                                       (forecasts.get(fid or "") or {}).get("forecast_at"))   # -> Lean (same test as the record)
         q["x"] = x
         if code:
             out.append({"at": now, "event_id": row["event_id"], "key": row["key"], "player": row.get("player"),

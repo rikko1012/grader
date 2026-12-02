@@ -69,6 +69,7 @@ HOLD_LABEL = "Research estimate"
 # ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): a lettered line, and a side with no letter yet, carries the grade's stake. Display
 # only: the sports forecast's own stake (in its content hash) stays 0 and Auto-build keeps gating on the letter.
 UA_REASON = "Stake from the grade: " + units_all.SPORTS_TABLE_TEXT + "."
+MB_ZERO_REASON = "0U: book-price grades on this stat are not tested yet."
 HOLD_DETAIL = "{LG} grades are switched off."     # only under the owner's kill switch SPORTS_CONTAIN_<LG>=1 (ct-1b)
 SERVICE_USER = "workspace-reader"       # the hook's member for reads no one member owns: shared boards, settled results
 BOARD_TTL, CHECK_TTL, PLAYER_TTL, RESULTS_TTL = 20, 5, 120, 300
@@ -406,9 +407,11 @@ def lean_of(sc, line):
 def lean_and_hold(m, q, sc, mkc):
     """(lean, held text): what the sports board shows on this quote. A held row has no lean; cf-2's server signal decides the rest.
     A contained market's text is the sports page's own label, so the page here says the fact in HOLD_DETAIL instead."""
+    x = q.get("x") or {}
+    if x.get("mb") and not x.get("b") and x.get("v") == "cf-2":
+        return x.get("ln") or None, None        # mb-1 (sports SPORTS_MARKET_GRADE): the market's side, with or without a forecast
     if not sc:
         return None, None
-    x = q.get("x") or {}
     if x.get("b"):
         return None, x.get("t") if x.get("b") != "gate" else ""
     if m.get("nv"):
@@ -583,6 +586,9 @@ def record_of(lg, doc, m, q, view):
     pkey = _norm(m.get("pid"))
     period_label = PERIOD.get(scope, scope.replace("_", " ").title())
     side_p = None if not sc or not lean else (sc["po"] if lean == "over" else sc["pu"])
+    mb = signal.get("mb") and not signal.get("b") and lean
+    if mb:                                      # mb-1: the shown chance is the book price of the market's side
+        side_p = signal.get("pl")
     rec = {"sport": lg, "key": ".".join(str(k) for k in (lg, m.get("e"), pkey, m.get("st"), scope, line)),
            "event": {"id": m.get("e"), "id_kind": "canonical", "label": f"{away} at {home}" if away and home else f"{team or lg.upper()} game", "teams": [away, home], "competition": lg.upper(),
                      "best_of": None, "start_utc": ev.get("start_utc"), "lock_utc": ev.get("start_utc"), "status": "started" if ev.get("started") or ev.get("locked") else "scheduled"},
@@ -599,7 +605,17 @@ def record_of(lg, doc, m, q, view):
                        **(_board_columns(v, line, opp) if workspace_h2h.board_enabled() else {})},
            "market_chance": {"p_over": mkc["po"], "p_under": mkc["pu"], "sources": mkc.get("n")} if mkc else None,
            "state": {"kind": "ok", "reason": None}}
-    if units_all.enabled() and lean and (grade or short == "No grade yet") and not one:
+    if mb:
+        # mb-1: both numbers on the card - "Book price" (the side's no-vig market chance) and "Model estimate" (Grader's own
+        # chance of that side, None when there is no usable forecast); the key is absent with SPORTS_MARKET_GRADE off
+        rec["scout"]["basis"] = {"rule": signal.get("mb"), "book_p": signal.get("pm"), "book_sources": signal.get("mn"),
+                                 "model_p": signal.get("mo"), "model_side": signal.get("ms"),
+                                 "capped": bool(signal.get("mx")), "staked": not signal.get("mz")}
+    if mb and signal.get("mz"):
+        # mb-1 on a stat / league not yet forward-tested: the letter shows, the stake is 0U (grade-every-prop precedent)
+        rec["scout"].update(units=0, units_model=0, stake_reason=MB_ZERO_REASON)
+        rec["scout"]["validation"] = dict(rec["scout"]["validation"], detail="Grader grade. " + MB_ZERO_REASON)
+    elif units_all.enabled() and lean and (grade or short == "No grade yet") and not one:
         s_ = rec["scout"]
         if rec["offer"][lean]["offered"]:
             # ua-1: the letter's stake (A 1U, B 0.5U, C 0.5U, Lean 0.5U); a side with no published letter yet reads as a Lean

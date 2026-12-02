@@ -139,7 +139,9 @@
         else { r.noLean = {side: lean, edge: e, why: "market prices this side higher"}; r.lean = lean = null; r.pLean = null; }
       }
     }
-    var X = sc && q.x && !held && q.x.v === "cf-2" ? q.x : null;
+    // mb-1 (SPORTS_MARKET_GRADE): a pick'em row graded by the book price carries its side with or without a Grader chance
+    var MB = q.x && q.x.mb && !q.x.b && !held && q.v !== "one_sided" && q.x.v === "cf-2" ? q.x : null;
+    var X = MB || (sc && q.x && !held && q.x.v === "cf-2") ? q.x : null;
     if (X) {                                // server row signal (sports/board_view.py cf-2): the page only renders it
       r.lean = lean = X.ln || null;
       r.pLean = nn(X.pl) ? X.pl : null;
@@ -153,9 +155,10 @@
       r.gradeWhy = X.mw || null;           // mvlean-1 (default off): why a Lean sits in a letter band (tooltip)
       r.notValidated = X.nv || null;       // failed-gate market (NFL): lean + grade only, no edge / confidence / rank
       if (r.notValidated) { r.edge = null; r.sortKey = null; r.gapPts = null; r.gap = false; r.mLean = null; }
+      if (MB) { r.mb = {book: X.pm, model: nn(X.mo) ? X.mo : null, n: X.mn, zero: !!X.mz}; r.edge = null; r.sortKey = null; }
     }
     r.leanOffered = lean ? !!(q.o && q.o[lean === "over" ? 0 : 1]) : null;
-    r.conf = held || r.notValidated || r.oneSided ? null : X ? serverConf(X, r, now) : confidence(r, now);
+    r.conf = held || r.notValidated || r.oneSided || r.mb ? null : X ? serverConf(X, r, now) : confidence(r, now);
     return r;
   }
   // the one lean rule for a Grader chance + market chance pair (surfaces without a board row: slips, sheets)
@@ -294,7 +297,7 @@
   }
   function leanBadge(r) {
     if (r.oneSided) return '<span class="sw-tb-lean none" data-onesided>' + esc(r.oneSided) + "</span>";
-    if (!r.scout) return '<span class="sw-tb-lean none">No Grader chance</span>';
+    if (!r.scout && !r.mb) return '<span class="sw-tb-lean none">No Grader chance</span>';
     if (r.held) return '<span class="sw-tb-lean none sw-tb-held" data-held="' + esc(r.heldCode) + '">' + esc(r.held) + "</span>";
     if (!r.lean) return '<span class="sw-tb-lean none"' + (r.noLean ? ' data-nolean="' + r.noLean.side + '" title="Grader favours ' + (r.noLean.side === "over" ? "Over" : "Under") + " but the market prices it higher (" + edgeText(r.noLean.edge) + ' pts)"' : "") + ">No lean</span>";
     var Lb = root.SportsLabels;
@@ -302,6 +305,12 @@
       (r.leanOffered === false ? '<span class="sw-tb-note">not offered here</span>' : "");
     return '<span class="sw-tb-lean ' + r.lean + '" data-lean="' + r.lean + '">' + (r.lean === "over" ? "Over" : "Under") + "</span>" +
       (r.leanOffered === false ? '<span class="sw-tb-note">not offered here</span>' : "");
+  }
+  // mb-1: the shown chance is the book's no-vig price of the side; Grader's own estimate beside it (absent r.mb = nothing)
+  function mbNote(r) {
+    if (!r.mb) return "";
+    return '<span class="sw-tb-note" data-mb="1">Book price ' + S.pct0(r.mb.book) + (nn(r.mb.model) ? " · Model estimate " + S.pct0(r.mb.model) : "") +
+      (r.mb.zero ? " · 0U" : "") + "</span>";
   }
   function rowHtml(r, opts, extra) {
     var sc = r.scout, mk = r.market, B = opts.B, lg = opts.lg;
@@ -312,7 +321,7 @@
       '<td class="sw-tb-line num" data-label="Line"><b>' + S.line(r.line) + '</b> <span class="sw-tb-book">' + esc(opts.bookName(r.book)) + "</span>" +
         (r.ud ? ' <a class="sw-tb-note sw-udopen" href="' + esc(r.ud) + '" target="_blank" rel="noopener noreferrer">Open in Underdog</a>' : "") +
         (r.nBooks > 1 ? '<span class="sw-tb-note">' + r.nBooks + " books</span>" : "") + (!r.fresh ? '<span class="sw-tb-note warn">not re-confirmed</span>' : "") + "</td>" +
-      '<td class="sw-tb-leanc" data-label="Lean">' + leanBadge(r) + (r.gap ? '<span class="sw-tb-gap" title="Grader and the market differ by ' + Math.abs(r.gapPts).toFixed(1) + ' points at this line">Model vs market gap</span>' : "") + "</td>" +
+      '<td class="sw-tb-leanc" data-label="Lean">' + leanBadge(r) + mbNote(r) + (r.gap ? '<span class="sw-tb-gap" title="Grader and the market differ by ' + Math.abs(r.gapPts).toFixed(1) + ' points at this line">Model vs market gap</span>' : "") + "</td>" +
       '<td class="sw-tb-scout num" data-label="Grader">' + (sc ? '<span class="sw-tb-mu"' + (sc.via === "forecast" ? ' data-fc="' + esc(sc.fid) + '" data-fcside="mean"' : "") + ">" + (sc.mu !== null ? S.num(sc.mu, 1) : "—") + "</span> " +
         '<span class="sw-p over">O ' + S.pct0(sc.po) + '</span> <span class="sw-p under">U ' + S.pct0(sc.pu) + "</span>" : "—") + "</td>" +
       '<td class="sw-tb-mkt num" data-label="Market">' + (mk ? '<span title="Market estimate, ' + mk.n + (mk.n === 1 ? " book" : " books") + ' at this line">' + (r.lean ? (r.lean === "over" ? "O " : "U ") + S.pct0(r.mLean) : "O " + S.pct0(mk.po)) + "</span>" :

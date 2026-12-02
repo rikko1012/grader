@@ -349,6 +349,8 @@ class StreamWriter:
 #   market chance market_view mv-1 at THIS offer (mk.at[record]) or the headline when it is at the same line
 #   lean          lean_of (chance > 50% AND the mean on the same side of the line) AND, when a market chance exists,
 #                 a POSITIVE edge for that side (owner re-audit N4: never a lean the market prices higher); else none
+#                 (mb-1, SPORTS_MARKET_GRADE on: a pick'em standard quote with a market chance is graded by
+#                 market_grade instead - no N4 there; see the mb-1 block below)
 #   edge          100 x (Grader chance - market chance) of the lean side, probability points (not expected value)
 #   gap           |Grader Over - market Over| in points; flag at >= GAP_PTS
 #   confidence cf-2 = cf-1 (1 + steps: P(lean) >= 55%, >= 60%, edge >= 3, edge >= 6; caps: edge < 0 -> 2, thin L10
@@ -518,6 +520,92 @@ def price_cap(platform, lean, own_po=None, mkc=None):
     if m is not None and m <= MAX_SIDE_MARKET + 1e-12:
         return None
     return {"b": "cap", "t": CAP_TEXT, "v": CAP_VERSION}
+
+
+# ------------------------------------------------------------------------------------- mb-1 market-side grade
+# mb-1 (owner 2026-12-02, SPORTS_MARKET_GRADE, default OFF). On a fixed-payout pick'em quote (PrizePicks standard,
+# Underdog balanced, both sides listed, not promotional) whose book consensus chance at THIS line exists (market_at:
+# mv-1, n >= 1), the row's side is the market's favoured side (po >= pu -> Over), its shown chance is the market's no-vig
+# chance of that side and its letter is the sports-gp-1 band of that chance (research_grade, so NBA_POINTS_NOLETTER
+# still applies). Evidence (cs2_scout_ops/logs/props_1202, NBA PP/UD last pre-match revision): market side at >= 57%
+# won 59% on 968 lines (56.9 / 61.7 / 65.2 by date block); N4 removed exactly those rows on pick'em.
+#   - our model's side (lean_of on the shown chance, else the side with the higher shown chance) disagreeing with the
+#     market side caps the letter at C (Lean stays Lean); a model the sg-2 sanity rules hold is not read (no cap, no
+#     model estimate) - those holds say the model inputs are broken, not the price
+#   - N4, cap-3 and sg-2 do not hold an mb-1 row; containment (the owner's kill switch), av-1 and os-2 still do
+#   - stake: only MB_STAKED stats (NBA points / rebounds / assists / threes, the tested set) carry the letter's
+#     stake; every other stat / league shows its letter at 0U (x["mz"] = 1) until forward-tested
+#   - x keeps v = cf-2 (every surface renders cf-2 signals); mb = "mb-1", pm = market chance of the side, mn = market
+#     sources, mo / ms = the model's chance of the market side / the model's side (None when there is no usable model),
+#     mx = 1 when the disagreement cap lowered the letter
+# Rows without a market chance at the line, books / exchanges and every other variant: unchanged.
+MB_VERSION = "mb-1"
+MB_ENV = "SPORTS_MARKET_GRADE"
+MB_LEAGUES = ("nba", "nfl")
+MB_VARIANTS = {"prizepicks": ("standard",), "underdog": ("balanced",)}
+MB_STAKED = {"nba": ("points", "rebounds", "assists", "threes")}      # the walk-forward NBA population (props_1202)
+MB_CAP = "C"
+
+
+def market_grade_on(league):
+    """SPORTS_MARKET_GRADE: unset / 0 / anything unknown = OFF; 1 / true / yes / on = NBA and NFL; a comma list of
+    leagues (e.g. "nba") = those leagues only. Read per call (no deploy to switch)."""
+    import os
+    v = os.environ.get(MB_ENV, "").strip().lower()
+    if not v:
+        return False
+    if v in ("1", "true", "yes", "on"):
+        return league in MB_LEAGUES
+    return league in MB_LEAGUES and league in {x.strip() for x in v.split(",")}
+
+
+def mb_eligible(platform, variant, offered, promotional=False):
+    """A fixed-payout two-sided standard pick'em quote: PrizePicks standard / Underdog balanced, both sides listed."""
+    base = str(platform or "").split(":", 1)[0]
+    return (not promotional and variant in MB_VARIANTS.get(base, ()) and
+            {"over", "under"} <= set(offered or ()))
+
+
+def mb_staked(league, stat):
+    return stat in MB_STAKED.get(league, ())
+
+
+def market_grade(league, stat, mkc, po=None, pu=None, mu=None, line=None):
+    """The mb-1 x for one quote from its market chance mkc (market_at) and the model's shown chance (po, pu, mu) or
+    None (no model / a model the sanity rules hold). -> x dict, or None when mkc is not a usable market chance."""
+    if not mkc or not _num(mkc.get("po")) or not _num(mkc.get("pu")) or (mkc.get("n") or 0) < 1:
+        return None
+    side = "over" if mkc["po"] >= mkc["pu"] else "under"
+    pm = float(mkc["po"] if side == "over" else mkc["pu"])
+    ms = mo = None
+    if _num(po) and _num(pu):
+        ms = lean_of(po, pu, mu, float(line)) if line is not None else None
+        if ms is None and po != pu:
+            ms = "over" if po > pu else "under"
+        mo = round(float(po if side == "over" else pu), 4)
+    gr = research_grade(pm, league, stat)
+    x = {"ln": side, "pl": round(pm, 4), "v": CONF_VERSION, "n": mkc.get("n") or 0, "c": None, "cw": [],
+         "gr": gr, "gp": GRADE_POLICY, "mb": MB_VERSION, "pm": round(pm, 4), "mn": mkc.get("n") or 0,
+         "mo": mo, "ms": ms}
+    if ms is not None and ms != side and gr in ("A", "B"):
+        x["gr"], x["mx"] = MB_CAP, 1
+    if not mb_staked(league, stat):
+        x["mz"] = 1
+    return x
+
+
+def mb_x(league, stat, platform, variant, offered, mkc, prior, po=None, pu=None, mu=None, line=None,
+         promotional=False, model_held=False):
+    """mb-1 for one quote, or None (flag off, not eligible, no market chance at this line, or the owner's containment
+    kill switch holds the market). prior = the quote's x from quote_x (a containment gate hold wins); model_held =
+    the sg-2 sanity rules held the model (its chances are not read)."""
+    if not market_grade_on(league) or not mb_eligible(platform, variant, offered, promotional):
+        return None
+    if prior and prior.get("b") == "gate" and contain_reason(league, stat):
+        return None
+    if model_held:
+        po = pu = mu = None
+    return market_grade(league, stat, mkc, po, pu, mu, line)
 
 
 # ------------------------------------------------------------------------------- cal-mi-1 (REGISTER A8) displayed chance

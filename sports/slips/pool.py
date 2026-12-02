@@ -345,9 +345,11 @@ def lean_mismatch(po, pu, mean, line, side):
             (po if side == "over" else pu) > 0.5 else "no lean: the board does not lean to this side")
 
 
-def guard_reason(f, league, rid=None, held=(), chances=()):
+def guard_reason(f, league, rid=None, held=(), chances=(), market=False):
     """vg-1 / sg-2 for one forecast as a slip leg -> exclusion text or None (member policy). held = the board's
-    {(record_id, forecast_id): reason} (or a set of pairs); chances = the leg's shown chances (cal-mi) beside the raw."""
+    {(record_id, forecast_id): reason} (or a set of pairs); chances = the leg's shown chances (cal-mi) beside the raw.
+    market = an mb-1 leg (the board graded the market's side): av-1 and containment only - the sg-2 rules judge the
+    model, which does not pick this leg's side."""
     if isinstance(held, dict):                          # av-1: the board held the player's line (ruled out / inactive)
         av = held.get((rid, f.forecast_id)) or held.get((rid, None))
         if av in availability.CODES:
@@ -358,6 +360,8 @@ def guard_reason(f, league, rid=None, held=(), chances=()):
                                                      and not containment.released(league)):
         return "model not validated for this market: projection only"     # contained (A9a 4) or failed gate
     # ct-1b (owner 2026-11-08): an owner-released league's failed-gate markets are legs like any other (stakes stay 0)
+    if market:
+        return None
     side = f.chosen_side
     code = board_view.sanity_check(f.projection_mean, f.line, side if side in ("over", "under") else None,
                                    chances=(getattr(f, "p_over", None), getattr(f, "p_under", None)) + tuple(chances))
@@ -408,13 +412,19 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
         po, pu, pp = ca["po"], ca["pu"], ca.get("pp", f.p_push)
         offered = [s_ for s_ in ("over", "under") if (o.side(s_) is not None and o.side(s_).offered)]
         side = max(offered, key=lambda s_: po if s_ == "over" else pu) if offered else side
+    # mb-1 (SPORTS_MARKET_GRADE, default off): the board graded this quote by the market - the leg is the market's
+    # side at the market's no-vig chance (the chance the board shows); no lean-mismatch or N4 test (None = as before)
+    mbm = grade_rules.market_mark(o.league, rid)
+    if mbm:
+        side, pl = mbm["ln"], float(mbm["pl"])
+        po, pu, pp = (pl, 1.0 - pl, 0.0) if side == "over" else (1.0 - pl, pl, 0.0)
     if side is None:
         return "no side chosen", None
-    why = lean_mismatch(po, pu, f.projection_mean, o.line, side)
+    why = None if mbm else lean_mismatch(po, pu, f.projection_mean, o.line, side)
     if why:
         return why, None
     if policy == "member":
-        g = guard_reason(f, o.league, rid, held, (po, pu))
+        g = guard_reason(f, o.league, rid, held, (po, pu), market=bool(mbm))
         if g:
             return g, None
     q = o.side(side)
@@ -432,7 +442,7 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
     if p_win <= 0:
         return "zero chance", None
     mk = (market_at or {}).get(rid)
-    if mk is not None and p_win - (mk[0] if side == "over" else mk[1]) <= 1e-9:
+    if mk is not None and not mbm and p_win - (mk[0] if side == "over" else mk[1]) <= 1e-9:
         return "market prices Grader's side higher", None
     leg = {"leg_id": f"{platform}|{o.offer_id}|{side}", "platform": platform, "league": o.league,
            "offer_id": o.offer_id, "record_id": rid, "forecast_id": f.forecast_id, "model_version": f.model_version,
@@ -448,7 +458,8 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
            "prop_keys": prop_keys(o.league, o.player_id, o.stat),
            # rg-1: the board's research letter for this forecast / line (same unrounded chance, same lean rule)
            # mvlean-1 / os-2 (grade_rules): the board's own letter on this quote; bp-1: the board's featured best prop
-           "research_grade": grade_rules.letter_for(o.league, rid, side, board_view.research_grade(p_win, o.league, o.stat))
+           "research_grade": mbm.get("gr") if mbm else
+           grade_rules.letter_for(o.league, rid, side, board_view.research_grade(p_win, o.league, o.stat))
            if board_view.lean_of(po, pu, f.projection_mean, float(o.line)) == side else None,
            "featured": grade_rules.featured(o.league, rid, side) or None}     # True, else None (absent - see leg_view)
     return None, leg
