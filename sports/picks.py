@@ -189,19 +189,24 @@ _CAL = {}
 CAL_CHECK_S = 10.0
 
 
-def _mb_probs(league, stat, rid):
-    """mb-1: the unconditional {p_over, p_under, p_push} the board showed from the book price on this record (the market
-    side's chance pl, its push pp, the other side 1 - pl - pp), or None (not market-graded, containment, or no push)."""
+MB_BASIS = "mb-1"
+
+
+def _mb_basis(league, stat, rid):
+    """mb-1 served basis (sb-1): (the unconditional {p_over, p_under, p_push} the board showed from the book price on this
+    record - the market side's chance pl, its push pp, the other side 1 - pl - pp -, the mark itself), or (None, None)
+    when the record is not market-graded NOW (switch off, containment, no mark or no valid push)."""
     from . import board_view, grade_rules
     m = grade_rules.market_mark(league, rid) if rid else None
     if not m or board_view.contain_reason(league, stat):
-        return None
+        return None, None
     pl, pp = m.get("pl"), m.get("pp")
     if not (isinstance(pp, (int, float)) and 0.0 <= pp < 1.0 and 0.0 <= pl <= 1.0 - pp + 1e-9):
-        return None
+        return None, None
     other = max(0.0, 1.0 - float(pl) - float(pp))
     over = m["ln"] == "over"
-    return {"p_over": float(pl) if over else other, "p_under": other if over else float(pl), "p_push": float(pp)}
+    return ({"p_over": float(pl) if over else other, "p_under": other if over else float(pl), "p_push": float(pp)},
+            {"rule": MB_BASIS, "ln": m["ln"], "pl": float(pl), "pp": float(pp), "gr": m.get("gr")})
 
 
 def _mb_letter(league, rid, side):
@@ -281,7 +286,17 @@ def check(con, item, now=None):
     if not isinstance(shown, dict):
         raise ValueError("shown must be an object")
     shown = {k: _num(shown.get(k)) for k in ("p_over", "p_under", "p_push")}
-    mb_p = _mb_probs(o.league, o.stat, rid)          # mb-1 (SPORTS_MARKET_GRADE): the board showed the book price
+    # sb-1 (mb-1 served basis): the client names the basis of the chance it showed ("mb-1" = the book price on the board's
+    # market-graded row; absent = Grader's forecast / cal-mi-1 chance). The server checks it against the basis the board
+    # serves NOW; a basis that changed since the page was served (switch / kill switch / new price) -> refresh, never a guess.
+    basis = item.get("basis")
+    if basis is not None and basis != MB_BASIS:
+        raise ValueError("basis must be 'mb-1' or absent")
+    mb_p, mb_mark = _mb_basis(o.league, o.stat, rid)
+    if basis == MB_BASIS and not mb_p:
+        raise Refused("display_mismatch", "The book price shown is no longer Grader's basis for this line - refresh")
+    if mb_p and basis != MB_BASIS and (any(v is not None for v in shown.values()) or item.get("grade") is not None):
+        raise Refused("display_mismatch", "Grader now grades this line by the book price - refresh")
     if fid:
         if not isinstance(fid, str) or len(fid) > 200:
             raise ValueError("forecast_id must be a string")
@@ -339,10 +354,10 @@ def check(con, item, now=None):
             "grade_policy_version": fc.grade_policy_version if fc else None,
             "forecast_at": fc.forecast_at if fc else None, "research_only": bool(fc.research_only) if fc else None,
             "validation_state": _validation_state(fc) if fc else None, "displayed": displayed,
-            "displayed_source": "mb-1" if mb_p else (
+            "displayed_source": MB_BASIS if mb_p else (
                 ((str(ca.get("v") or "cal-mi-1").split(":")[0]) if fc and ca else "scout_forecast") if fc else None),
             **({"calibration": {"v": ca["v"], "mode": ca["mode"], "raw": ca["raw"]}} if fc and ca else {}), "stake_units": 0, "grade_shown": shown_grade,
-            "grade_rule": GRADE_RULE if shown_grade else None,
+            "grade_rule": GRADE_RULE if shown_grade else None, **({"basis": mb_mark} if mb_p else {}),
             **({"grade_not_recorded": mismatch} if mismatch else {})}
 
 

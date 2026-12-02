@@ -480,7 +480,8 @@ def _copied(leg):
     return {"platform": leg["platform"], "record_id": leg["record_id"], "side": side, "forecast_id": leg["forecast_id"],
             "surface": "slip_copy", "grade": leg["research_grade"],
             "shown": {"p_over": leg["p_win"] if side == "over" else leg["p_loss"],
-                      "p_under": leg["p_loss"] if side == "over" else leg["p_win"], "p_push": leg["p_push"]}}
+                      "p_under": leg["p_loss"] if side == "over" else leg["p_win"], "p_push": leg["p_push"]},
+            **({"basis": "mb-1"} if leg.get("chance_src") == "mb-1" else {})}     # sb-1: as web/sports/slips.js copiedItem
 
 
 def test_copied_market_leg_is_tracked_with_the_book_price(con, monkeypatch):
@@ -494,9 +495,13 @@ def test_copied_market_leg_is_tracked_with_the_book_price(con, monkeypatch):
     rec = picks.check(con, _copied(b), now=w.NOW)
     assert rec["displayed_source"] == "mb-1" and rec["grade_shown"] == "B" and "grade_not_recorded" not in rec
     assert {k: round(v, 3) for k, v in rec["displayed"].items()} == {"p_over": 0.58, "p_under": 0.37, "p_push": 0.05}
-    bad = dict(_copied(b), shown={"p_over": 0.56, "p_under": 0.44, "p_push": 0.0})  # the model's chance is not what showed
-    with pytest.raises(picks.Refused):
+    # a basis-less item with the model's chance came from a page served before the row was market-graded: refresh (sb-1
+    # stale-basis rule - every current surface now sends the basis it showed, see test_mb1_served_basis_1202.py)
+    bad = {k: v for k, v in _copied(b).items() if k != "basis"}
+    bad["shown"] = {"p_over": 0.56, "p_under": 0.44, "p_push": 0.0}
+    with pytest.raises(picks.Refused) as e:
         picks.check(con, bad, now=w.NOW)
+    assert "refresh" in e.value.text.lower()
 
 
 def test_slip_page_labels_book_price_on_market_legs():

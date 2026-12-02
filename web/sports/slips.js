@@ -93,13 +93,17 @@
     if (!r.ok) throw new Error(b && (b.detail || b.error) || ("HTTP " + r.status));
     return b;
   }
+  function copiedItem(l) {                              // sb-1: the checked leg as the member saw it (basis "mb-1" = book price)
+    var mb = l.chance_src === "mb-1", has = !!(l.forecast_id || mb);
+    var it = { platform: l.platform, record_id: l.record_id, side: l.side, forecast_id: l.forecast_id || null, surface: "slip_copy",
+      grade: has ? (l.research_grade || null) : null,
+      shown: has ? { p_over: l.side === "over" ? l.p_win : l.p_loss, p_under: l.side === "over" ? l.p_loss : l.p_win, p_push: l.p_push } : null };
+    if (mb) it.basis = "mb-1";
+    return it;
+  }
   async function trackCopied(legs) {                    // a validated slip copy = the member's picks (pk-1, stake 0)
     try {
-      var b = await postApi("/api/sports/picks/track", { picks: legs.map(function (l) {
-        return { platform: l.platform, record_id: l.record_id, side: l.side, forecast_id: l.forecast_id || null, surface: "slip_copy",
-          grade: l.forecast_id ? (l.research_grade || null) : null,
-          shown: l.forecast_id ? { p_over: l.side === "over" ? l.p_win : l.p_loss, p_under: l.side === "over" ? l.p_loss : l.p_win, p_push: l.p_push } : null };
-      }) });
+      var b = await postApi("/api/sports/picks/track", { picks: legs.map(copiedItem) });
       var ok = (b.results || []).filter(function (x) { return x.ok; }).length;
       return ok + " of " + legs.length + " picks tracked (stake 0) - see My picks.";
     } catch (e) { return "The picks were not tracked: " + e.message; }

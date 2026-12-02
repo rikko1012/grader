@@ -306,6 +306,9 @@ def exclusion(rec, now, feeds=None, research_ok=False):
             return "grade"
         if not research_ok:
             return "research"
+        b = sc.get("basis") or {}
+        if b.get("rule") == "mb-1" and not b.get("staked"):
+            return "stake"      # sb-1: a 0U market-graded row is never an Auto-build leg (the sports member pool holds it too)
     return None
 
 

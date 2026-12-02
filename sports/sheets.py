@@ -155,6 +155,10 @@ def sheet_markets(player_file, history_games, platform, events, now):
         nv = board_view.contain_reason(lg, row["stat"])
         for cq in qs:                                 # the board's row signal on the sheet's own line reads (cf-2)
             own = forecasts.get(cq.get("f") or "")
+            if (cq.get("x") or {}).get("mb") and (nv or not board_view.market_grade_on(lg)):
+                # sb-1: the player file's mb-1 letter was written by a snapshot built before the owner's kill switch /
+                # before the switch went off - the sheet re-grades the quote under today's rule (never a stale letter)
+                cq.pop("x")
             if cq.get("x"):
                 continue
             if not (cq.get("lr") or (own or {}).get("kind") in ("scout", "informed")):

@@ -129,3 +129,15 @@ pts, 95% CI -1.7..+5.3; no gain at equal pick counts); the market's chances had 
 0.701). The book's own line is not saved (mc-1 shifts a book's nearest line with at_target) and market_age_s is 0 by
 construction. NFL: weaker and untested at equal counts. Not yet changed: the public record (results_public lean_side)
 and gradecheck still score the model side; read both before switching it on.
+
+### sb-1 served basis (tracking and slips for mb-1 rows; switch OFF = no change)
+Every surface records and checks the chance it SHOWED, on the basis it showed:
+- **Board and player card** (web/sports/picks.js): makeLeg / trackItem take the book price from q.x (side pl, push pp, other side 1 - pl - pp), with or without a forecast. They tag the leg `chance_src: "mb-1"`, and the Track item carries `basis: "mb-1"` plus the shown letter.
+- **Sports slip copies** (web/sports/slips.js copiedItem): the same.
+- **The slip row** labels the chance "Book price".
+- **Hub** (workspace_sports): on an mb-1 row the index entry carries the shown book price, `basis` and the model's own chances (fpo / fpu). Its read_rev names the basis. check_leg compares the shown chance with it, and live_item sends it with the basis. A forecast-less mb-1 row is trackable. The receipt freezes displayed_p (book price), forecast_p (the model's chance) and basis.
+- **Hub Auto-build** (slip_quality.exclusion): a 0U mb-1 row is excluded ("stake"), as in the sports member pool.
+- **Sheets:** they drop a snapshot mb-1 letter when the kill switch is on or the switch is off, then re-grade under today's rule.
+- **picks.check:**
+  - It verifies `shown` against the basis the board serves NOW (grade marks + containment), and records `displayed_source: "mb-1"` and the mark itself (`basis`: rule, ln, pl, pp, gr).
+  - It refuses with an explicit refresh when the basis changed since the page was served: basis mb-1 with no current mark (switch off / kill switch / no mark), a basis-less model chance on a row now market-graded, or a different price.

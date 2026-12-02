@@ -616,10 +616,14 @@ def record_of(lg, doc, m, q, view):
         # MB_STAKED empty) - this record never re-stakes from the market letter through ua-1 / units_all. The chances
         # are the market's UNCONDITIONAL ones: side = pl, push = pp, other side = 1 - pl - pp (never 1 - pl).
         _pl, _pp = signal.get("pl"), signal.get("pp")
-        if isinstance(_pl, (int, float)) and isinstance(_pp, (int, float)):
+        mb_served = isinstance(_pl, (int, float)) and isinstance(_pp, (int, float))
+        if mb_served:
             _other = max(0.0, 1.0 - _pl - _pp)
             rec["scout"].update(p_over=_pl if lean == "over" else _other, p_under=_pl if lean == "under" else _other,
                                 p_push=_pp)
+            # sb-1 (served basis): the read revision names the book-price basis, so a slip leg checked against it never
+            # matches a model read of the same line (or the reverse) - a changed basis is a changed read -> refresh / swap
+            rec["scout"]["read_rev"] = "r-" + _hash(lean, rec["scout"]["p_over"], rec["scout"]["p_under"], held, grade, "mb-1")
         rec["scout"].update(units=0, units_model=0, stake_reason=MB_ZERO_REASON)
         rec["scout"]["validation"] = dict(rec["scout"]["validation"], detail="Grader grade. " + MB_ZERO_REASON)
     elif units_all.enabled() and lean and (grade or short == "No grade yet") and not one:
@@ -645,6 +649,11 @@ def record_of(lg, doc, m, q, view):
          "lean": lean, "start": ev.get("start_utc"), "started": bool(ev.get("started") or ev.get("locked")), "e": m.get("e"), "pid": m.get("pid"), "name": m.get("n") or "", "team": team, "st": m.get("st"),
          "scope": scope, "rev": rec["offer"]["revision"], "read_rev": rec["scout"]["read_rev"], "rid": rid, "pkey": pkey, "variant":q.get('v'),
          "line_type": rec["market"]["line_type"], "oid": oid}
+    if mb and mb_served:
+        # sb-1: the slip check, live check and receipt read the chance the card SHOWS (the book price, unconditional) and
+        # its basis; the model's own chances stay beside it for the receipt (fpo / fpu). Absent on every non-mb-1 row.
+        x.update(po=rec["scout"]["p_over"], pu=rec["scout"]["p_under"], pp=rec["scout"]["p_push"], basis="mb-1",
+                 fpo=sc["po"] if sc else None, fpu=sc["pu"] if sc else None)
     # "Behind the grade" (card_grade_inputs.py; server side only, never in the board body): the forecast a line read came from, the
     # hold's own version tag (av-1 / cap-3 ...), the calibration and grade policy the quote names
     for k, v in (("lf", (q.get("lr") or {}).get("f") if sc and not sc.get("fid") else None), ("hv", signal.get("v") if signal.get("b") else None),
@@ -973,16 +982,25 @@ REFUSAL = {"gone": (1, "gone", "This line is no longer on the board."), "changed
            "display_mismatch": (2, "display_mismatch", "The chance on your slip is out of date."), "not_pickem": (1, "gone", "This line is not on a pick'em board.")}
 
 
+def live_item(x, side):
+    """The sports pick check item for this leg: the chance the hub shows and, on an mb-1 row, its basis (sb-1)."""
+    has = bool(x["fid"] or x.get("basis"))
+    item = {"platform": x["p"], "record_id": x["r"], "side": side, "forecast_id": x["fid"], "surface": "board",
+            "shown": {"p_over": x["po"], "p_under": x["pu"], "p_push": x["pp"]} if has else None}
+    if x.get("basis"):
+        item["basis"] = x["basis"]
+    return item
+
+
 def live_check(srv, lg, x, side):
     """sports/picks.py check on this exact leg, right now. Shared per leg: 700 members on one line cost one read every CHECK_TTL s."""
-    key = ("ws_sp_chk", lg, x["r"], side, x["fid"], x["po"], x["pu"], x["pp"])
+    key = ("ws_sp_chk", lg, x["r"], side, x["fid"], x["po"], x["pu"], x["pp"]) + ((x["basis"],) if x.get("basis") else ())
 
     def compute():
         if not _CHECK.acquire(timeout=1.0):
             return 200, {"state": "retry"}, 1
         try:
-            item = {"platform": x["p"], "record_id": x["r"], "side": side, "forecast_id": x["fid"], "surface": "board",
-                    "shown": {"p_over": x["po"], "p_under": x["pu"], "p_push": x["pp"]} if x["fid"] else None}
+            item = live_item(x, side)
             doc, _ = call(srv, "/api/sports/picks/check", {"picks": json.dumps([item], separators=(",", ":"))}, timeout=CHECK_TIMEOUT)
             res = (doc.get("results") or [None])[0]
             return (200, res, CHECK_TTL) if res else (200, {"state": "retry"}, 1)
@@ -1023,7 +1041,7 @@ def check_leg(srv, leg, lg, now):
         problems.append(_pr(1, "not_gradable", f"{one_sided_label({'v': 'one_sided', 'o': x['o']})}: Grader grades lines that offer both sides."))
     elif not x["g"]:
         problems.append(_pr(1, "not_gradable", "Grader cannot settle this line."))
-    if not x["fid"]:
+    if not x["fid"] and not x.get("basis"):      # sb-1: an mb-1 row is tracked on the book price it shows, forecast or not
         problems.append(_pr(2, "no_forecast", "No saved forecast for this line, so it cannot be tracked."))
     else:
         shown_p, now_p = leg.get("shown_p"), x["po"] if side == "over" else x["pu"]
@@ -1052,12 +1070,15 @@ def payload(x, leg, res, e):
     rec = json.loads(x["rec"])
     p_shown = x["po"] if leg["side"] == "over" else x["pu"]
     grade = rec["scout"].get("grade") if leg["side"] == x["lean"] else None
+    # sb-1: an mb-1 receipt freezes the book price shown, names its basis and keeps the model's own chance beside it
+    p_model = (x.get("fpo") if leg["side"] == "over" else x.get("fpu")) if x.get("basis") else p_shown
     return {"player": rec["player"]["name"], "team": rec["player"]["team"], "opponent": rec["player"]["opponent"], "matchup": rec["event"]["label"], "competition": rec["event"]["competition"],
             "stat_label": rec["market"]["stat_label"], "period_label": rec["market"]["period_label"], "platform_label": rec["offer"]["platform_label"], "scout_side": x["lean"], "on_side": leg["side"] == x["lean"],
             "displayed_p": p_shown, "grade": grade, "units": 0 if grade else None, "stake_reason": "Stakes remain 0." if grade else None,
             **_ua_receipt(rec["scout"], leg["side"] == x["lean"]),
-            "research": True, "hold": (rec["scout"].get("hold") or {}).get("label"), "projection": x["mu"], "forecast_p": p_shown,
-            "forecast_at": x["at"], "forecast_grade": grade, "forecast_units": 0 if grade else None, "l10": rec["history"]["l10"], "feed_at": rec["offer"]["seen_at"], "rules_version": e.get("rules_version"), "entry_type": e.get("entry_type")}
+            "research": True, "hold": (rec["scout"].get("hold") or {}).get("label"), "projection": x["mu"], "forecast_p": p_model,
+            "forecast_at": x["at"], "forecast_grade": grade, "forecast_units": 0 if grade else None, "l10": rec["history"]["l10"], "feed_at": rec["offer"]["seen_at"], "rules_version": e.get("rules_version"), "entry_type": e.get("entry_type"),
+            **({"basis": x["basis"]} if x.get("basis") else {})}
 
 
 def _ua_receipt(sc, on):

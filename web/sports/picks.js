@@ -149,13 +149,21 @@
     var t = document.getElementById("sw-toast");
     if (t) t.innerHTML = '<div class="sw-banner ' + (ok ? "info" : "warn") + '">' + esc(text) + (link ? " " + link : "") + "</div>";
   }
+  // sb-1 (mb-1 served basis): the Track item says what the member SAW - the chance, letter and its basis ("mb-1" = the book
+  // price on a market-graded row, also with no forecast); a model leg sends exactly today's item (no basis key)
+  function trackItem(leg, surface) {
+    var mb = leg.chance_src === "mb-1", has = !!(leg.forecast_id || mb);
+    var f = has ? {p_over: leg.side === "over" ? leg.p_win : leg.p_loss, p_under: leg.side === "over" ? leg.p_loss : leg.p_win, p_push: leg.p_push} : null;
+    var it = {platform: leg.platform, record_id: leg.record_id, side: leg.side,
+      forecast_id: leg.forecast_id || null, shown: f, grade: has ? leg.research_grade || null : null, surface: surface};
+    if (mb) it.basis = "mb-1";
+    return it;
+  }
   function track(leg, btn) {
     var A = app();
-    var f = leg.forecast_id ? {p_over: leg.side === "over" ? leg.p_win : leg.p_loss, p_under: leg.side === "over" ? leg.p_loss : leg.p_win, p_push: leg.p_push} : null;
     btn.disabled = true;
     var surface = /^#\/?player/.test(location.hash) ? "card" : "board";
-    A.api.post("/api/sports/picks/track", {picks: [{platform: leg.platform, record_id: leg.record_id, side: leg.side,
-      forecast_id: leg.forecast_id || null, shown: f, grade: leg.forecast_id ? leg.research_grade || null : null, surface: surface}]}).then(function (b) {
+    A.api.post("/api/sports/picks/track", {picks: [trackItem(leg, surface)]}).then(function (b) {
       var r = (b.results || [])[0] || {};
       Object.keys(A.api.mem).forEach(function (k) { if (k.indexOf("/api/sports/picks/") === 0) delete A.api.mem[k]; });
       if (r.ok) { btn.textContent = "Tracked"; btn.setAttribute("aria-pressed", "true"); }
@@ -294,17 +302,26 @@
     if (x.indexOf(platform + ":") === 0) x = x.slice(platform.length + 1);
     return x.replace(/:r\d+:[0-9a-f]+$/, "");
   }
+  function mbChances(x) {                             // sb-1: the unconditional book price the board shows on an mb-1 row
+    if (!x || x.mb !== "mb-1" || typeof x.pl !== "number" || typeof x.pp !== "number") return null;
+    var other = Math.max(0, 1 - x.pl - x.pp);
+    return x.ln === "over" ? {po: x.pl, pu: other, pp: x.pp} : x.ln === "under" ? {po: other, pu: x.pl, pp: x.pp} : null;
+  }
   function makeLeg(o, lg) {                            // the Slip Studio leg format (sports/slips/README.md)
     var f = o.forecast, full = f && f.p_over !== undefined;
     var po = f ? (full ? f.p_over : f.po) : null, pu = f ? (full ? f.p_under : f.pu) : null, pp = f ? (full ? f.p_push : f.pp) : null;
     var ca = o.cal;                                    // cal-mi-1 (REGISTER A8): the calibrated chance the board shows
     if (f && ca && ca.po !== null && ca.po !== undefined && ca.pu !== null && ca.pu !== undefined) { po = ca.po; pu = ca.pu; pp = ca.pp; }
-    return {platform: o.platform, league: lg, offer_id: offerIdOf(o.record_id, o.platform), record_id: o.record_id,
+    var mb = mbChances(o.mb), has = !!(f || mb);       // sb-1: an mb-1 row shows (and records) the book price, forecast or not
+    if (mb) { po = mb.po; pu = mb.pu; pp = mb.pp; }
+    var leg = {platform: o.platform, league: lg, offer_id: offerIdOf(o.record_id, o.platform), record_id: o.record_id,
       forecast_id: o.forecast_id || null, side: o.side, line: o.line, variant: o.variant, multiplier: o.multiplier,
       start_utc: o.start_utc, player_id: o.player_id, player: o.player, team: o.team, stat: o.stat, stat_label: o.stat_label,
       event_id: o.event_id, event_ref: o.event_ref, model_version: f ? (full ? f.model_version : f.m) : null,
-      p_win: f ? (o.side === "over" ? po : pu) : null, p_loss: f ? (o.side === "over" ? pu : po) : null, p_push: f ? pp : null,
+      p_win: has ? (o.side === "over" ? po : pu) : null, p_loss: has ? (o.side === "over" ? pu : po) : null, p_push: has ? pp : null,
       research_grade: o.grade || null, grade_nv: o.grade_nv || null};
+    if (mb) leg.chance_src = "mb-1";
+    return leg;
   }
   function gradeOf(q, side) {                          // rg-1: the server's letter on this quote (board / player file q.x)
     var x = q && q.x;
@@ -321,7 +338,7 @@
       ["over", "under"].forEach(function (x) {
         if (!(sides[x] && sides[x].offered)) { why[x] = (x === "over" ? "Over" : "Under") + " is not offered on " + bookName(q.platform); return; }
         legs[x] = makeLeg({platform: q.platform, record_id: q.record_id, forecast_id: f ? f.forecast_id : q.forecast_id,
-          forecast: f, cal: q.cal || q.ca, side: x, grade: gradeOf(q, x), grade_nv: q.x && q.x.nv, line: q.line, variant: q.variant, multiplier: sides[x].multiplier,
+          forecast: f, cal: q.cal || q.ca, side: x, grade: gradeOf(q, x), grade_nv: q.x && q.x.nv, mb: q.x, line: q.line, variant: q.variant, multiplier: sides[x].multiplier,
           start_utc: ne ? ne.start_utc : q.listed_start_utc, player_id: P.player_id, player: P.player, team: m.team,
           stat: m.stat, stat_label: m.stat_label, event_id: m.event_id,
           event_ref: ne && ne.opponent ? (ne.home ? "vs " : "@ ") + ne.opponent.abbr : null}, lg);
@@ -334,7 +351,7 @@
     var B = c.board || {stats: {}};
     [["over", 0], ["under", 1]].forEach(function (x) {
       if (q.o[x[1]] !== 1) { why[x[0]] = "Not offered on " + bookName(q.p); return; }
-      legs[x[0]] = makeLeg({platform: q.p, record_id: q.r, forecast_id: q.f, forecast: f, cal: q.ca || q.cal, side: x[0], grade: gradeOf(q, x[0]), grade_nv: q.x && q.x.nv, line: q.l, variant: q.v,
+      legs[x[0]] = makeLeg({platform: q.p, record_id: q.r, forecast_id: q.f, forecast: f, cal: q.ca || q.cal, side: x[0], grade: gradeOf(q, x[0]), grade_nv: q.x && q.x.nv, mb: q.x, line: q.l, variant: q.v,
         multiplier: q.m ? q.m[x[1]] : null, start_utc: m.ev && m.ev.start_utc, player_id: m.pid, player: m.n, team: m.tm, stat: m.st,
         stat_label: (B.stats && B.stats[m.st]) || m.st, event_id: m.e, event_ref: m.matchup}, lg);
     });
