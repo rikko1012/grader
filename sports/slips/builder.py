@@ -393,6 +393,8 @@ def leg_view(l, fields=LEG_FIELDS):
     d = {k: l.get(k) for k in fields}
     if l.get("featured"):
         d["featured"] = True
+    if l.get("chance_src"):                  # mb-1 (default off): the leg's chance is the book price, not Grader's
+        d["chance_src"] = l["chance_src"]
     return d
 
 

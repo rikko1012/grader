@@ -109,13 +109,23 @@ realised over rate of 0.42-0.50 (that night's Unders) -> rule 6 (ii) FAILS for a
 committed default. The fitted S slope v_s was 0.16-0.26 (the raw sm-1 chance carried little information that night).
 One night is not evidence either way; the production walk-forward fit decides.
 
-## mb-1 market-side grade (SPORTS_MARKET_GRADE, default OFF; branch claude/mb1-market-grade-1202)
-On a PrizePicks standard / Underdog balanced quote with both sides listed and an mv-1 market chance at that exact line,
-the board's side is the market's favoured side, the shown chance is its no-vig chance and the letter is the sports-gp-1
-band of that chance (`board_view.market_grade`). The model's side disagreeing caps the letter at C; a model held by
-sg-2 is not read. N4, cap-3 and sg-2 do not hold these rows; containment (kill switch), av-1 and os-2 still do. Only
-NBA points / rebounds / assists / threes stake; every other stat and NFL show the letter at 0U (`x.mz`). Secondary
-("more") markets get the same rule with no model estimate. Switch values: `1` = NBA + NFL, `nba` = NBA only.
-Evidence: cs2_scout_ops/logs/props_1202 (NBA market side >= 57%: 59% on 968 lines) and logs/mb1_1202 (NFL weaker:
-53.7-55.8% at >= 57%). Not yet changed: the public record (results_public lean_side) and gradecheck still score the
-model side; read both before switching it on.
+## mb-1 market-side grade (SPORTS_MARKET_GRADE, default OFF; EXPERIMENTAL; branch claude/mb1-market-grade-1202)
+Not a replacement of live grading; the switch stays OFF until the code review passes AND forward evidence supports it
+(Codex decision 2026-12-02). On a PrizePicks standard / Underdog balanced quote with both sides listed and a usable
+consensus market chance at that exact line, the board's side is the market's favoured side, the shown chance is the
+market's UNCONDITIONAL chance of that side and the letter is the sports-gp-1 band of it (`board_view.market_grade`).
+Probability semantics (`board_view.market_unconditional`): a consensus view (po + pu + pp) is unconditional; a two-way
+view without pp is conditional on a decisive result and becomes unconditional with the model's push chance at a whole
+line (half lines push 0; a whole line with an unknown push is not graded); only rounding (|sum - 1| <= 0.02) is
+normalised, anything else - out-of-range, non-finite, no source, display-only stale views - is rejected. Consumers
+rebuild the other side as 1 - pl - pp, never 1 - pl. The model's side disagreeing caps the letter at C; a model held by
+sg-2 is not read. N4, cap-3 and sg-2 do not hold these rows; containment (every source, with or without a model view),
+av-1 and os-2 still do. Stakes: EVERY mb-1 letter is 0U (MB_STAKED empty); the hub record, ua-1 / units_all, Auto-build
+member legs and the featured best prop never take a stake or a feature from an mb-1 letter. Secondary ("more") markets
+get the same rule with no model estimate. Switch values: `1` = NBA + NFL, `nba` = NBA only.
+Evidence (LIMITED, RETROSPECTIVE, timing-unverified): cs2_scout_ops/logs/mb1_1202/controlled/REPORT.md + REFUTE.md -
+on the same 4,404 NBA PP/UD lines (Nov 10-28) the market side was not shown to beat the live rule (lettered hit +2.1
+pts, 95% CI -1.7..+5.3; no gain at equal pick counts); the market's chances had the best log loss (0.689 vs the model's
+0.701). The book's own line is not saved (mc-1 shifts a book's nearest line with at_target) and market_age_s is 0 by
+construction. NFL: weaker and untested at equal counts. Not yet changed: the public record (results_public lean_side)
+and gradecheck still score the model side; read both before switching it on.

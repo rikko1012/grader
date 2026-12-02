@@ -491,7 +491,7 @@ def test_featured_leg_key_is_absent_unless_featured():
     base = {k: None for k in pool.LEG_FIELDS}
     plain = pool.Leg(**dict(base, leg_id="l1", record_id="r1"))
     _, (vals,) = plain.__reduce__()
-    assert len(vals) == len(pool.LEG_FIELDS) - 1 and pool.LEG_FIELDS[-1] == "featured"
+    assert len(vals) == len(pool.LEG_FIELDS) - 2 and pool.LEG_FIELDS[-2:] == ("featured", "chance_src")   # mb-1 slot
     back = pickle.loads(pickle.dumps(plain, protocol=5))
     assert back.to_dict() == plain.to_dict() and back["featured"] is None
     assert "featured" not in builder.leg_view(back) and "featured" not in builder.LEG_FIELDS

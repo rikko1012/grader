@@ -61,8 +61,9 @@ LEG_FIELDS = ("leg_id", "platform", "league", "offer_id", "record_id", "revision
               "grade_policy_version", "research_only", "event_id", "event_ref", "player_id", "player", "team", "stat",
               "stat_label", "scope", "line", "side", "side_word", "variant", "promotional", "multiplier", "start_utc",
               "observed_at", "last_seen_at", "source_time_unknown", "p_win", "p_loss", "p_push", "grade",
-              "stake_units", "weight", "prop_keys", "research_grade", "featured")
+              "stake_units", "weight", "prop_keys", "research_grade", "featured", "chance_src")
 _LEG_SET = frozenset(LEG_FIELDS)
+_TRAILING = ("featured", "chance_src")      # optional slots added after main's tuple (unpickled as None when absent)
 _INTERN = ("platform", "league", "model_version", "grade_policy_version", "event_id", "event_ref", "team", "stat",
            "stat_label", "scope", "side", "side_word", "variant", "start_utc", "observed_at", "last_seen_at", "grade",
            "research_grade")
@@ -70,7 +71,7 @@ _INTERN = ("platform", "league", "model_version", "grade_policy_version", "event
 
 def _leg_from_values(values):
     leg = Leg.__new__(Leg)
-    values = tuple(values) + (None,) * (len(LEG_FIELDS) - len(values))     # a pool pickled before "featured" (bp-1)
+    values = tuple(values) + (None,) * (len(LEG_FIELDS) - len(values))     # pickled before "featured" / "chance_src"
     for k, v in zip(LEG_FIELDS, values):
         object.__setattr__(leg, k, v)
     return leg
@@ -107,7 +108,9 @@ class Leg:
 
     def __reduce__(self):
         vals = tuple(getattr(self, k) for k in LEG_FIELDS)
-        if vals[-1] is None:                # bp-1 off / not featured: main's exact value tuple (no "featured" slot)
+        # bp-1 off / not featured and mb-1 off: main's exact value tuple (no trailing "featured" / "chance_src" slots)
+        n = len(LEG_FIELDS) - len(_TRAILING)
+        while len(vals) > n and vals[-1] is None:
             vals = vals[:-1]
         return _leg_from_values, (vals,)
 
@@ -414,10 +417,18 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
         side = max(offered, key=lambda s_: po if s_ == "over" else pu) if offered else side
     # mb-1 (SPORTS_MARKET_GRADE, default off): the board graded this quote by the market - the leg is the market's
     # side at the market's no-vig chance (the chance the board shows); no lean-mismatch or N4 test (None = as before)
+    # pl is the UNCONDITIONAL chance of the side and pp the push chance mb-1 used (board_view.market_grade), so the other
+    # side is 1 - pl - pp, never 1 - pl; a mark without a valid pp is not a leg. A 0U mb-1 mark (every mb-1 letter
+    # while MB_STAKED is empty) is never a member leg: no stake comes back from the market letter.
     mbm = grade_rules.market_mark(o.league, rid)
     if mbm:
-        side, pl = mbm["ln"], float(mbm["pl"])
-        po, pu, pp = (pl, 1.0 - pl, 0.0) if side == "over" else (1.0 - pl, pl, 0.0)
+        side, pl, mpp = mbm["ln"], float(mbm["pl"]), mbm.get("pp")
+        if not (isinstance(mpp, (int, float)) and 0.0 <= mpp < 1.0 and 0.0 <= pl <= 1.0 - mpp + 1e-9):
+            return "market push chance unknown", None
+        other = max(0.0, 1.0 - pl - float(mpp))
+        po, pu, pp = (pl, other, float(mpp)) if side == "over" else (other, pl, float(mpp))
+        if policy == "member" and (mbm.get("mz") or not board_view.mb_staked(o.league, o.stat)):
+            return "held stake (0U)", None
     if side is None:
         return "no side chosen", None
     why = None if mbm else lean_mismatch(po, pu, f.projection_mean, o.line, side)
@@ -461,5 +472,6 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
            "research_grade": mbm.get("gr") if mbm else
            grade_rules.letter_for(o.league, rid, side, board_view.research_grade(p_win, o.league, o.stat))
            if board_view.lean_of(po, pu, f.projection_mean, float(o.line)) == side else None,
-           "featured": grade_rules.featured(o.league, rid, side) or None}     # True, else None (absent - see leg_view)
+           "featured": grade_rules.featured(o.league, rid, side) or None,     # True, else None (absent - see leg_view)
+           "chance_src": "mb-1" if mbm else None}     # mb-1: p_win is the book price (absent on the page otherwise)
     return None, leg

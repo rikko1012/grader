@@ -610,9 +610,16 @@ def record_of(lg, doc, m, q, view):
         # chance of that side, None when there is no usable forecast); the key is absent with SPORTS_MARKET_GRADE off
         rec["scout"]["basis"] = {"rule": signal.get("mb"), "book_p": signal.get("pm"), "book_sources": signal.get("mn"),
                                  "model_p": signal.get("mo"), "model_side": signal.get("ms"),
-                                 "capped": bool(signal.get("mx")), "staked": not signal.get("mz")}
-    if mb and signal.get("mz"):
-        # mb-1 on a stat / league not yet forward-tested: the letter shows, the stake is 0U (grade-every-prop precedent)
+                                 "capped": bool(signal.get("mx")), "staked": False}      # mb-1: always 0U
+    if mb:
+        # mb-1 is experimental: EVERY market-graded row is 0U here whatever the snapshot says (Codex decision 2026-12-02,
+        # MB_STAKED empty) - this record never re-stakes from the market letter through ua-1 / units_all. The chances
+        # are the market's UNCONDITIONAL ones: side = pl, push = pp, other side = 1 - pl - pp (never 1 - pl).
+        _pl, _pp = signal.get("pl"), signal.get("pp")
+        if isinstance(_pl, (int, float)) and isinstance(_pp, (int, float)):
+            _other = max(0.0, 1.0 - _pl - _pp)
+            rec["scout"].update(p_over=_pl if lean == "over" else _other, p_under=_pl if lean == "under" else _other,
+                                p_push=_pp)
         rec["scout"].update(units=0, units_model=0, stake_reason=MB_ZERO_REASON)
         rec["scout"]["validation"] = dict(rec["scout"]["validation"], detail="Grader grade. " + MB_ZERO_REASON)
     elif units_all.enabled() and lean and (grade or short == "No grade yet") and not one:

@@ -127,13 +127,12 @@ def research_grade(fc, side, league, probs=None, rid=None):
     rules re-checked here, the history rules read from the board's last sanity.json for this record); else None. The
     board's market (N4) hold is applied by the page before it shows a letter - a letter it did show must equal this.
     probs = the DISPLAYED chances ({p_over, p_under}: the quote's cal-mi-1 chance when the board showed one)."""
-    from . import board_view
-    if fc.p_over is None or fc.p_under is None or fc.model_version not in board_view.scout_models():
-        return None
-    from . import grade_rules
+    from . import board_view, grade_rules
     mbm = grade_rules.market_mark(league, rid) if rid is not None else None
     if mbm and not board_view.contain_reason(league, fc.stat):    # mb-1 (SPORTS_MARKET_GRADE): the board's market-side
         return mbm.get("gr") if mbm["ln"] == side else None        # letter on this quote, never the other side
+    if fc.p_over is None or fc.p_under is None or fc.model_version not in board_view.scout_models():
+        return None
     po, pu = (probs["p_over"], probs["p_under"]) if probs else (fc.p_over, fc.p_under)
     line = float(fc.line)
     if board_view.lean_of(po, pu, fc.projection_mean, line) != side:
@@ -188,6 +187,27 @@ def held_quote(league, rid, fid):
 
 _CAL = {}
 CAL_CHECK_S = 10.0
+
+
+def _mb_probs(league, stat, rid):
+    """mb-1: the unconditional {p_over, p_under, p_push} the board showed from the book price on this record (the market
+    side's chance pl, its push pp, the other side 1 - pl - pp), or None (not market-graded, containment, or no push)."""
+    from . import board_view, grade_rules
+    m = grade_rules.market_mark(league, rid) if rid else None
+    if not m or board_view.contain_reason(league, stat):
+        return None
+    pl, pp = m.get("pl"), m.get("pp")
+    if not (isinstance(pp, (int, float)) and 0.0 <= pp < 1.0 and 0.0 <= pl <= 1.0 - pp + 1e-9):
+        return None
+    other = max(0.0, 1.0 - float(pl) - float(pp))
+    over = m["ln"] == "over"
+    return {"p_over": float(pl) if over else other, "p_under": other if over else float(pl), "p_push": float(pp)}
+
+
+def _mb_letter(league, rid, side):
+    from . import grade_rules
+    m = grade_rules.market_mark(league, rid)
+    return m.get("gr") if m and m.get("ln") == side else None
 
 
 def cal_quote(league, rid, fid):
@@ -261,6 +281,7 @@ def check(con, item, now=None):
     if not isinstance(shown, dict):
         raise ValueError("shown must be an object")
     shown = {k: _num(shown.get(k)) for k in ("p_over", "p_under", "p_push")}
+    mb_p = _mb_probs(o.league, o.stat, rid)          # mb-1 (SPORTS_MARKET_GRADE): the board showed the book price
     if fid:
         if not isinstance(fid, str) or len(fid) > 200:
             raise ValueError("forecast_id must be a string")
@@ -283,10 +304,17 @@ def check(con, item, now=None):
         ca = cal_quote(o.league, rid, fc.forecast_id)
         if ca:                                        # cal-mi-1 (REGISTER A8): the board showed the calibrated chance
             rec_p = {"p_over": ca["po"], "p_under": ca["pu"], "p_push": ca["pp"]}
+        if mb_p:
+            rec_p = mb_p
         for k, v in shown.items():
             if v is not None and abs(v - rec_p[k]) > DISPLAY_TOL:
                 raise Refused("display_mismatch", "The chance shown differs from Grader's record - refresh")
         displayed = rec_p
+    elif mb_p:                                        # mb-1 quote with no forecast: the shown chance is the book price
+        for k, v in shown.items():
+            if v is not None and abs(v - mb_p[k]) > DISPLAY_TOL:
+                raise Refused("display_mismatch", "The chance shown differs from Grader's record - refresh")
+        displayed = mb_p
     else:
         if any(v is not None for v in shown.values()):
             raise Refused("display_mismatch", "A chance was shown without a forecast record - refresh")
@@ -294,7 +322,8 @@ def check(con, item, now=None):
     shown_grade = item.get("grade")
     if shown_grade is not None and shown_grade not in GRADES:
         raise ValueError("grade must be A, B, C or Lean")
-    expect = research_grade(fc, side, o.league, displayed, rid) if fc else None
+    expect = research_grade(fc, side, o.league, displayed, rid) if fc else (
+        _mb_letter(o.league, rid, side) if mb_p else None)
     mismatch = None
     if shown_grade is not None and shown_grade != expect:      # never a letter the forecast record cannot carry
         mismatch, shown_grade = shown_grade, None
@@ -310,8 +339,8 @@ def check(con, item, now=None):
             "grade_policy_version": fc.grade_policy_version if fc else None,
             "forecast_at": fc.forecast_at if fc else None, "research_only": bool(fc.research_only) if fc else None,
             "validation_state": _validation_state(fc) if fc else None, "displayed": displayed,
-            "displayed_source": ((str(ca.get("v") or "cal-mi-1").split(":")[0]) if fc and ca else "scout_forecast")
-            if fc else None,
+            "displayed_source": "mb-1" if mb_p else (
+                ((str(ca.get("v") or "cal-mi-1").split(":")[0]) if fc and ca else "scout_forecast") if fc else None),
             **({"calibration": {"v": ca["v"], "mode": ca["mode"], "raw": ca["raw"]}} if fc and ca else {}), "stake_units": 0, "grade_shown": shown_grade,
             "grade_rule": GRADE_RULE if shown_grade else None,
             **({"grade_not_recorded": mismatch} if mismatch else {})}

@@ -264,7 +264,9 @@ def feature_best(league, rows):
     for r in rows:
         for q in r.get("quotes") or ():
             x = q.get("x") or {}
-            if x.get("b") or not x.get("ln") or x.get("gr") not in _LETTER_RANK or q.get("platform") not in PICKEM                     or x.get("mz"):                      # mb-1: a 0U (untested) market-graded row is never the featured prop
+            if x.get("b") or not x.get("ln") or x.get("gr") not in _LETTER_RANK or q.get("platform") not in PICKEM:
+                continue
+            if x.get("mz"):  # mb-1: a 0U (untested) market-graded row is never the featured prop
                 continue
             if x["ln"] not in offered_sides(q):
                 continue
@@ -291,7 +293,10 @@ def marks_of(rows):
             x = q.get("x") or {}
             if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side" or x.get("mb")):
                 # mb-1 (SPORTS_MARKET_GRADE): the market side, its shown chance and the 0U marker (absent when off)
-                out[q["record_id"]] = {k: x[k] for k in ("gr", "bp", "mr", "b", "ln", "mb", "pl", "mz") if k in x}
+                keys = ("gr", "bp", "mr", "b", "ln")
+                if x.get("mb"):          # mb-1 only: the market side's chance, push and 0U marker (flag off = main's bytes)
+                    keys += ("mb", "pl", "pp", "mz")
+                out[q["record_id"]] = {k: x[k] for k in keys if k in x}
     return out
 
 

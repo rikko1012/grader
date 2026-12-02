@@ -155,7 +155,15 @@ def sheet_markets(player_file, history_games, platform, events, now):
         nv = board_view.contain_reason(lg, row["stat"])
         for cq in qs:                                 # the board's row signal on the sheet's own line reads (cf-2)
             own = forecasts.get(cq.get("f") or "")
-            if cq.get("x") or not (cq.get("lr") or (own or {}).get("kind") in ("scout", "informed")):
+            if cq.get("x"):
+                continue
+            if not (cq.get("lr") or (own or {}).get("kind") in ("scout", "informed")):
+                ln = float(cq["l"])               # no Grader read: mb-1 grades it like the board's no-forecast path
+                mbx = board_view.mb_x(lg, row["stat"], cq.get("p"), cq.get("v"),
+                                      [s for s, f in zip(("over", "under"), cq.get("o") or ()) if f],
+                                      board_view.market_at(row.get("market"), cq.get("r"), ln), None, line=ln)
+                if mbx:
+                    cq["x"] = mbx
                 continue
             if own and own.get("kind") in ("scout", "informed"):
                 po, pu, pp, src = own.get("p_over"), own.get("p_under"), own.get("p_push"), own
@@ -178,7 +186,8 @@ def sheet_markets(player_file, history_games, platform, events, now):
                                             platform=cq.get("p"), own_po=board_view.own_chance(cq))
             mbx = board_view.mb_x(lg, row["stat"], cq.get("p"), cq.get("v"),   # mb-1 (default off): the board's rule
                                   [s for s, f in zip(("over", "under"), cq.get("o") or ()) if f], mkc, cq["x"],
-                                  po, pu, src.get("projection_mean"), ln, model_held=bool(code_))
+                                  po, pu, src.get("projection_mean"), ln, model_held=bool(code_),
+                                  model_pp=(ca or {}).get("pp", pp))
             if mbx:
                 cq["x"] = mbx
         markets_out.append({**({"nv": nv} if nv else {}), "k": row["key"], "e": row["event_id"], "pid": row["player_id"],

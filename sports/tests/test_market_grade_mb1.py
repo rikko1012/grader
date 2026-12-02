@@ -37,7 +37,9 @@ def _flag_clean(monkeypatch):
 
 
 def mk(po, n=2):
-    return {"po": po, "pu": round(1 - po, 6), "n": n}
+    """A consensus market view (market_view via market.consensus): UNCONDITIONAL po / pu / pp, here at a half line
+    (pp = 0)."""
+    return {"po": po, "pu": round(1 - po, 6), "pp": 0.0, "n": n}
 
 
 # ------------------------------------------------------------------------------------------------- switch
@@ -58,19 +60,18 @@ def test_flag_off_mb_x_is_none():
 @pytest.mark.parametrize("po,side,pl,letter", [(0.62, "over", 0.62, "A"), (0.38, "under", 0.62, "A"),
                                                (0.60, "over", 0.60, "A"), (0.57, "over", 0.57, "B"),
                                                (0.5559, "over", 0.5559, "B"), (0.54, "over", 0.54, "C"),
-                                               (0.46, "under", 0.54, "C"), (0.52, "over", 0.52, "Lean"),
-                                               (0.5, "over", 0.5, "Lean")])
+                                               (0.46, "under", 0.54, "C"), (0.52, "over", 0.52, "Lean")])
 def test_side_chance_and_bands(po, side, pl, letter):
     x = board_view.market_grade("nba", "points", mk(po))
     assert (x["ln"], x["pl"], x["gr"]) == (side, round(pl, 4), letter)
     assert x["v"] == board_view.CONF_VERSION and x["mb"] == "mb-1" and x["pm"] == x["pl"] and x["mn"] == 2
     assert x["gp"] == board_view.GRADE_POLICY and "e" not in x and "s" not in x and x["c"] is None
-    assert x["mo"] is None and x["ms"] is None and "mx" not in x and "mz" not in x
+    assert x["mo"] is None and x["ms"] is None and "mx" not in x and x["mz"] == 1 and x["pp"] == 0.0
 
 
 def test_letter_uses_the_shared_bands():
     from sports.model import grade_policy
-    for p in (0.50, 0.53, 0.5345, 0.55, 0.5559, 0.59, 0.60, 0.75):
+    for p in (0.53, 0.5345, 0.55, 0.5559, 0.59, 0.60, 0.75):
         assert board_view.market_grade("nba", "points", mk(p))["gr"] == grade_policy.band(p)
 
 
@@ -114,12 +115,13 @@ def test_sanity_held_model_is_not_read(monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------- stakes
-@pytest.mark.parametrize("lg,stat,zero", [("nba", "points", False), ("nba", "rebounds", False), ("nba", "assists", False),
-                                          ("nba", "threes", False), ("nba", "pra", True), ("nba", "steals", True),
-                                          ("nba", "stocks", True), ("nfl", "rec", True), ("nfl", "pass_yds", True)])
-def test_zero_units_outside_the_tested_nba_stats(lg, stat, zero):
+@pytest.mark.parametrize("lg,stat", [("nba", "points"), ("nba", "rebounds"), ("nba", "assists"), ("nba", "threes"),
+                                     ("nba", "pra"), ("nba", "steals"), ("nba", "stocks"), ("nfl", "rec"), ("nfl", "pass_yds")])
+def test_every_mb_letter_is_zero_units(lg, stat):
+    # Codex decision 2026-12-02: MB_STAKED is empty - experimental, every market-graded letter shows at 0U
+    assert board_view.MB_STAKED == {} and not board_view.mb_staked(lg, stat)
     x = board_view.market_grade(lg, stat, mk(0.62))
-    assert (x.get("mz") == 1) == zero and x["gr"] == "A"
+    assert x["mz"] == 1 and x["gr"] == "A"
 
 
 # ------------------------------------------------------------------------------------------------- eligibility
@@ -185,6 +187,10 @@ def test_no_n4_on_pickem(monkeypatch):
 
 
 def test_market_only_row_without_forecast(monkeypatch):
+    # the shipped owner release (ct-1b) is on in production; the test world runs the legacy rule (NBA combos contained)
+    from sports import containment
+    monkeypatch.setattr(containment, "OWNER_RELEASE", {"nba": {"rule": "ct-1b"}})
+    containment.reset_cache()
     row, q, fcs = _row(fc=False, stat="pra")
     snapshots.guard_row("nba", row, fcs, None, "2026-02-01T00:00:00Z")
     assert "x" not in q                                                      # flag off: no x, as today
@@ -219,7 +225,7 @@ def test_marks_carry_mb_only_when_on(monkeypatch):
     assert grade_rules.marks_of([row]) == {}
     monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
     snapshots.guard_row("nba", row, fcs, None, "2026-02-01T00:00:00Z")
-    assert grade_rules.marks_of([row]) == {"r1": {"gr": "A", "ln": "over", "mb": "mb-1", "pl": 0.63}}
+    assert grade_rules.marks_of([row]) == {"r1": {"gr": "A", "ln": "over", "mb": "mb-1", "pl": 0.63, "pp": 0.0, "mz": 1}}
 
 
 # ------------------------------------------------------------------------------------------------- slip pool / picks
@@ -231,8 +237,9 @@ def test_pool_leg_takes_the_market_side_and_chance(con, monkeypatch):
     m = pool.market_by_record(boards)
     p0 = pool.build(con, "nba", "underdog", now=w.NOW, market_at=m)
     assert {l["player_id"].split(":")[-1] for l in p0["legs"]} == {"ok"}          # flag off: N4 drops barnes
-    marks = {rb: {"gr": "A", "ln": "over", "mb": "mb-1", "pl": 0.663}}
+    marks = {rb: {"gr": "A", "ln": "over", "mb": "mb-1", "pl": 0.663, "pp": 0.0}}
     monkeypatch.setattr(grade_rules, "marks", lambda lg: marks)
+    monkeypatch.setattr(board_view, "MB_STAKED", {"nba": ("points",)})            # a hypothetical staked mark: the leg path
     p1 = pool.build(con, "nba", "underdog", now=w.NOW, market_at=m)
     assert {l["player_id"].split(":")[-1] for l in p1["legs"]} == {"ok"}          # marks ignored while the switch is off
     monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
@@ -331,5 +338,178 @@ def test_best_prop_never_features_a_zero_unit_market_row(monkeypatch):
     q1 = {"record_id": "b", "platform": "underdog", "sides": q0["sides"],
           "x": dict(board_view.market_grade("nba", "points", mk(0.58)))}
     rows = [{"event_id": "e", "player_id": "p", "quotes": [q0]}, {"event_id": "e", "player_id": "p", "quotes": [q1]}]
-    assert grade_rules.feature_best("nba", rows) == 1
-    assert q1["x"].get("bp") == 1 and "bp" not in q0["x"]
+    assert grade_rules.feature_best("nba", rows) == 0                          # every mb-1 row is 0U: none featured
+    assert "bp" not in q0["x"] and "bp" not in q1["x"]
+
+
+# ------------------------------------------------------------------------------------------------- blocker fixes (Codex review 2026-12-02)
+def test_containment_holds_market_only_rows_without_a_prior(monkeypatch):
+    # reproduced defect: mb_x(..., prior=None) graded while contain_reason held the market
+    monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
+    monkeypatch.setattr(board_view, "contain_reason", lambda lg, st: "held")
+    for prior in (None, {"b": "gate"}, {"ln": "over"}):
+        assert board_view.mb_x("nba", "pra", "prizepicks", "standard", {"over", "under"}, mk(0.62), prior) is None
+
+
+def test_kill_switch_holds_the_no_forecast_snapshot_path(monkeypatch):
+    monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
+    monkeypatch.setenv("SPORTS_CONTAIN_NBA", "1")
+    from sports import containment
+    containment.reset_cache()
+    try:
+        row, q, fcs = _row(fc=False, stat="pra")
+        snapshots.guard_row("nba", row, fcs, None, "2026-02-01T00:00:00Z")
+        assert not (q.get("x") or {}).get("mb")
+    finally:
+        containment.reset_cache()
+
+
+@pytest.mark.parametrize("c", [
+    {"po": 1.1, "pu": -0.1, "pp": 0.0, "n": 1}, {"po": 1.1, "pu": -0.1, "n": 1},          # reproduced: out of range
+    {"po": 0.7, "pu": 0.4, "pp": 0.0, "n": 2}, {"po": 0.7, "pu": 0.4, "n": 2},             # sums off
+    {"po": 0.5, "pu": 0.3, "pp": 0.05, "n": 2}, {"po": 0.6, "pu": 0.4, "pp": 1.0, "n": 2},
+    {"po": float("nan"), "pu": 0.4, "pp": 0.0, "n": 2}, {"po": 0.6, "pu": float("inf"), "pp": 0.0, "n": 2},
+    {"po": 0.6, "pu": 0.4, "pp": float("nan"), "n": 2}, {"po": 0.6, "pu": 0.4, "pp": 0.0},  # non-finite / no n
+    {"po": 0.6, "pu": 0.4, "pp": 0.0, "n": 0}, {"po": "0.6", "pu": 0.4, "pp": 0.0, "n": 2},
+    {"po": 0.6, "pu": 0.4, "n": 2, "l": 20.5, "why": "no book passed the 15-minute rule; books' own prices, display only"}])
+def test_malformed_or_display_only_market_is_never_graded(monkeypatch, c):
+    monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
+    assert board_view.market_grade("nba", "points", c, line=20.5, model_pp=0.0) is None
+    assert board_view.mb_x("nba", "points", "prizepicks", "standard", {"over", "under"}, c, None, line=20.5) is None
+
+
+def test_rounding_error_is_normalised_not_rejected():
+    x = board_view.market_grade("nba", "points", {"po": 0.605, "pu": 0.4, "pp": 0.0, "n": 2}, line=20.5)
+    assert x["ln"] == "over" and x["pl"] == round(0.605 / 1.005, 4) and x["pp"] == 0.0
+
+
+def test_consensus_push_is_kept_and_the_other_side_is_not_one_minus_p():
+    # unconditional consensus at a whole line: po + pu + pp = 1 with a real push chance
+    x = board_view.market_grade("nba", "points", {"po": 0.54, "pu": 0.36, "pp": 0.10, "n": 2}, line=20.0)
+    assert (x["ln"], x["pl"], x["pp"]) == ("over", 0.54, 0.1)
+    assert round(1 - x["pl"] - x["pp"], 4) == 0.36                                  # not 0.46
+
+
+def test_two_way_conditional_view_uses_the_model_push_on_a_whole_line():
+    c = {"po": 0.6, "pu": 0.4, "n": 2}                                               # conditional: no pp
+    half = board_view.market_grade("nba", "points", c, line=20.5)
+    assert (half["pl"], half["pp"]) == (0.6, 0.0)
+    whole = board_view.market_grade("nba", "points", c, line=20.0, model_pp=0.08)
+    assert (whole["pl"], whole["pp"]) == (round(0.6 * 0.92, 4), 0.08)
+    assert board_view.market_grade("nba", "points", c, line=20.0) is None          # push unknown: unsupported
+
+
+def test_even_market_has_no_side():
+    assert board_view.market_grade("nba", "points", mk(0.5)) is None
+
+
+def _pool_marks(con, monkeypatch, mark, staked=True):
+    got = w.world(con, [("barnes", "TOR", 1, "over", 0.56), ("ok", "BOS", 3, "under", 0.60)])
+    rb = got["barnes"][0]
+    boards = [{"markets": [{"mk": {"l": 20.5, "c": {"po": 0.663, "pu": 0.337, "n": 2}, "at": {}}, "q": [{"r": rb, "l": 20.5}]}]}]
+    m = pool.market_by_record(boards)
+    monkeypatch.setattr(grade_rules, "marks", lambda lg: {rb: mark})
+    if staked:
+        monkeypatch.setattr(board_view, "MB_STAKED", {"nba": ("points",)})
+    monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
+    p = pool.build(con, "nba", "underdog", now=w.NOW, market_at=m)
+    return {l["player_id"].split(":")[-1]: l for l in p["legs"]}, p["excluded"]
+
+
+def test_pool_leg_keeps_the_push_chance(con, monkeypatch):
+    legs, _ = _pool_marks(con, monkeypatch, {"gr": "B", "ln": "over", "mb": "mb-1", "pl": 0.54, "pp": 0.10})
+    b = legs["barnes"]
+    assert (round(b["p_win"], 3), round(b["p_loss"], 3)) == (0.54, 0.36)
+
+
+def test_pool_refuses_a_mark_without_a_push_chance(con, monkeypatch):
+    legs, excl = _pool_marks(con, monkeypatch, {"gr": "A", "ln": "over", "mb": "mb-1", "pl": 0.663})
+    assert "barnes" not in legs and excl.get("market push chance unknown")
+
+
+@pytest.mark.parametrize("mark", [{"gr": "A", "ln": "over", "mb": "mb-1", "pl": 0.663, "pp": 0.0, "mz": 1},
+                                  {"gr": "A", "ln": "over", "mb": "mb-1", "pl": 0.663, "pp": 0.0}])
+def test_zero_unit_market_mark_is_never_a_member_leg(con, monkeypatch, mark):
+    # the real (empty) MB_STAKED: neither an mz mark nor a mark that lost its mz flag re-stakes through Auto-build
+    legs, excl = _pool_marks(con, monkeypatch, mark, staked=False)
+    assert "barnes" not in legs and excl.get("held stake (0U)")
+
+
+# ------------------------------------------------------------------------- Codex code-check findings at dff79f8e (fixes)
+def test_flag_off_marks_keep_mains_fields_on_bp1_and_mvlean_marks():
+    # finding 1: grade_marks.json with the switch off is main's bytes - "pl" / "pp" / "mz" only on mb-1 marks
+    rows = [{"quotes": [{"record_id": "r1", "x": {"ln": "over", "pl": 0.61, "gr": "A", "bp": 1}},
+                        {"record_id": "r2", "x": {"ln": "under", "pl": 0.57, "gr": "Lean", "mr": "mvlean-1"}}]}]
+    assert grade_rules.marks_of(rows) == {"r1": {"gr": "A", "bp": 1, "ln": "over"},
+                                          "r2": {"gr": "Lean", "mr": "mvlean-1", "ln": "under"}}
+
+
+def _sheet_pf(fc=False):
+    from sports.tests.test_sheets import _fc, _q
+    q = _q("r1", 20.5, fid="fc-a" if fc else None)
+    return {"forecasts": {"fc-a": _fc("fc-a")} if fc else {}, "forecast_detail": {},
+            "markets": [{"key": "nba:e1|p1|points|full_game", "event_id": "nba:e1", "player_id": "nba:p1", "player": "K",
+                         "position": "C", "team": "NY", "stat": "points", "stat_label": "Points", "primary": True,
+                         "capability": "supported", "quotes": [q], "alternates": [],
+                         "market": {"l": 20.5, "c": {"po": 0.63, "pu": 0.37, "pp": 0.0, "n": 2, "used": []}, "bk": [],
+                                    "at": {}}}]}
+
+
+def test_sheet_grades_a_market_only_row_like_the_board(monkeypatch):
+    # finding 5: a quote with no Grader read gets the board's no-forecast mb-1 grade on the sheet too
+    from sports import sheets
+    ev = {"nba:e1": {"start_utc": "2099-01-01T00:00:00Z"}}
+    m, _, _ = sheets.sheet_markets(_sheet_pf(), [], "prizepicks", ev, "2026-10-23T21:00:00Z")
+    assert not m[0]["q"][0].get("x")                                              # switch off: nothing, as main
+    monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
+    m, _, _ = sheets.sheet_markets(_sheet_pf(), [], "prizepicks", ev, "2026-10-23T21:00:00Z")
+    x = m[0]["q"][0]["x"]
+    assert (x["mb"], x["ln"], x["pl"], x["gr"], x["mz"]) == ("mb-1", "over", 0.63, "A", 1)
+    monkeypatch.setenv("SPORTS_CONTAIN_NBA", "1")                                 # the kill switch holds it here too
+    from sports import containment
+    containment.reset_cache()
+    try:
+        m, _, _ = sheets.sheet_markets(_sheet_pf(), [], "prizepicks", ev, "2026-10-23T21:00:00Z")
+        assert not (m[0]["q"][0].get("x") or {}).get("mb")
+    finally:
+        containment.reset_cache()
+
+
+def _copied(leg):
+    side = leg["side"]
+    return {"platform": leg["platform"], "record_id": leg["record_id"], "side": side, "forecast_id": leg["forecast_id"],
+            "surface": "slip_copy", "grade": leg["research_grade"],
+            "shown": {"p_over": leg["p_win"] if side == "over" else leg["p_loss"],
+                      "p_under": leg["p_loss"] if side == "over" else leg["p_win"], "p_push": leg["p_push"]}}
+
+
+def test_copied_market_leg_is_tracked_with_the_book_price(con, monkeypatch):
+    # findings 3 + 4: a copied mb-1 leg (book price + push) is tracked, not refused as display_mismatch; the record keeps
+    # the shown market chances and the board's letter, tagged mb-1; the page labels the chance "Book price"
+    from sports.slips import builder
+    legs, _ = _pool_marks(con, monkeypatch, {"gr": "B", "ln": "over", "mb": "mb-1", "pl": 0.58, "pp": 0.05})
+    b = legs["barnes"]
+    assert b["chance_src"] == "mb-1" and builder.leg_view(b)["chance_src"] == "mb-1"
+    assert "chance_src" not in builder.leg_view(legs["ok"])                        # model legs: main's view exactly
+    rec = picks.check(con, _copied(b), now=w.NOW)
+    assert rec["displayed_source"] == "mb-1" and rec["grade_shown"] == "B" and "grade_not_recorded" not in rec
+    assert {k: round(v, 3) for k, v in rec["displayed"].items()} == {"p_over": 0.58, "p_under": 0.37, "p_push": 0.05}
+    bad = dict(_copied(b), shown={"p_over": 0.56, "p_under": 0.44, "p_push": 0.0})  # the model's chance is not what showed
+    with pytest.raises(picks.Refused):
+        picks.check(con, bad, now=w.NOW)
+
+
+def test_slip_page_labels_book_price_on_market_legs():
+    js = (Path(__file__).resolve().parents[2] / "web" / "sports" / "slips.js").read_text(encoding="utf-8")
+    assert 'l.chance_src === "mb-1" ? "Book price" : "Grader chance"' in js
+
+
+def test_flag_off_leg_pickles_as_mains_tuple(con):
+    import pickle
+    base = {k: None for k in pool.LEG_FIELDS}
+    plain = pool.Leg(**dict(base, leg_id="l1", record_id="r1"))
+    _, (vals,) = plain.__reduce__()
+    assert len(vals) == len(pool.LEG_FIELDS) - 2
+    tagged = pool.Leg(**dict(base, leg_id="l2", chance_src="mb-1"))
+    back = pickle.loads(pickle.dumps(tagged, protocol=5))
+    assert back["chance_src"] == "mb-1" and back["featured"] is None

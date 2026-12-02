@@ -47,8 +47,9 @@ def test_market_side_chance_letter_and_both_numbers():
     s = _rec(_mb_x(mx=False))["scout"]
     assert (s["side"], s["grade"], s["p_side"]) == ("under", "A", 0.62)
     assert s["basis"] == {"rule": "mb-1", "book_p": 0.62, "book_sources": 3, "model_p": 0.47, "model_side": "over",
-                          "capped": False, "staked": True}
-    assert s["units"] == 1.0 and s["hold"] is None                  # tested NBA stat: the letter's ua-1 stake
+                          "capped": False, "staked": False}
+    # Codex decision 2026-12-02: every mb-1 row is 0U - even a snapshot x that lost its mz flag never re-stakes via ua-1
+    assert s["units"] == 0 and s["units_model"] == 0 and s["hold"] is None and "0U" in s["stake_reason"]
 
 
 def test_untested_stat_shows_the_letter_at_zero_units():
@@ -64,6 +65,6 @@ def test_secondary_market_without_forecast_keeps_its_side():
     assert s["basis"]["model_p"] is None and s["hold"] is None
 
 
-def test_lean_letter_keeps_the_lean_stake():
+def test_lean_letter_is_zero_units_too():
     s = _rec(_mb_x(gr="Lean", pm=0.52))["scout"]
-    assert (s["grade"], s["units"]) == ("Lean", 0.5)
+    assert (s["grade"], s["units"]) == ("Lean", 0)

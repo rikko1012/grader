@@ -527,14 +527,23 @@ def price_cap(platform, lean, own_po=None, mkc=None):
 # Underdog balanced, both sides listed, not promotional) whose book consensus chance at THIS line exists (market_at:
 # mv-1, n >= 1), the row's side is the market's favoured side (po >= pu -> Over), its shown chance is the market's no-vig
 # chance of that side and its letter is the sports-gp-1 band of that chance (research_grade, so NBA_POINTS_NOLETTER
-# still applies). Evidence (cs2_scout_ops/logs/props_1202, NBA PP/UD last pre-match revision): market side at >= 57%
-# won 59% on 968 lines (56.9 / 61.7 / 65.2 by date block); N4 removed exactly those rows on pick'em.
+# still applies). EXPERIMENTAL, switch OFF, every mb-1 letter 0U (Codex decision 2026-12-02): this is not a replacement
+# of live grading. Evidence is LIMITED and RETROSPECTIVE, timing-unverified (cs2_scout_ops/logs/mb1_1202/controlled/
+# REPORT.md + REFUTE.md, recheck_nba.md): on the same 4,404 NBA PP/UD lines (Nov 10-28) the market side was not shown to
+# beat the live rule (lettered hit +2.1 pts, 95% CI -1.7..+5.3; no gain at equal pick counts); its chances had the best
+# log loss (0.689 vs the model's 0.701). The book's own line is not saved (mc-1 shifts a book's nearest line with
+# at_target), market_age_s is 0 by construction, and no population here is a walk-forward test.
+# Probability semantics: a consensus market view (sports/model/market.consensus via market_view) is UNCONDITIONAL
+# (po + pu + pp = 1, pp = push at a whole line). A two-way view without pp (po + pu = 1) is CONDITIONAL on a decisive
+# result; mb-1 converts it with p_push from the model at that line (half lines push 0) and refuses a whole line whose
+# push chance is unknown. Only rounding error is normalised (|sum - 1| <= MB_SUM_TOL); anything else is rejected. A
+# display-only stale view (market_view "why": no book passed the 15-minute rule) is never graded.
 #   - our model's side (lean_of on the shown chance, else the side with the higher shown chance) disagreeing with the
 #     market side caps the letter at C (Lean stays Lean); a model the sg-2 sanity rules hold is not read (no cap, no
 #     model estimate) - those holds say the model inputs are broken, not the price
 #   - N4, cap-3 and sg-2 do not hold an mb-1 row; containment (the owner's kill switch), av-1 and os-2 still do
-#   - stake: only MB_STAKED stats (NBA points / rebounds / assists / threes, the tested set) carry the letter's
-#     stake; every other stat / league shows its letter at 0U (x["mz"] = 1) until forward-tested
+#   - stake: MB_STAKED is empty, so every mb-1 letter shows at 0U (x["mz"] = 1) on every surface until forward
+#     evidence supports a stake (Codex decision 2026-12-02); live model stakes are untouched with the switch off
 #   - x keeps v = cf-2 (every surface renders cf-2 signals); mb = "mb-1", pm = market chance of the side, mn = market
 #     sources, mo / ms = the model's chance of the market side / the model's side (None when there is no usable model),
 #     mx = 1 when the disagreement cap lowered the letter
@@ -543,8 +552,9 @@ MB_VERSION = "mb-1"
 MB_ENV = "SPORTS_MARKET_GRADE"
 MB_LEAGUES = ("nba", "nfl")
 MB_VARIANTS = {"prizepicks": ("standard",), "underdog": ("balanced",)}
-MB_STAKED = {"nba": ("points", "rebounds", "assists", "threes")}      # the walk-forward NBA population (props_1202)
+MB_STAKED = {}                       # every mb-1 letter 0U (experimental; no tested population - Codex decision 2026-12-02)
 MB_CAP = "C"
+MB_SUM_TOL = 0.02                    # |po + pu (+ pp) - 1| up to this is rounding and is normalised; more is rejected
 
 
 def market_grade_on(league):
@@ -570,13 +580,51 @@ def mb_staked(league, stat):
     return stat in MB_STAKED.get(league, ())
 
 
-def market_grade(league, stat, mkc, po=None, pu=None, mu=None, line=None):
-    """The mb-1 x for one quote from its market chance mkc (market_at) and the model's shown chance (po, pu, mu) or
-    None (no model / a model the sanity rules hold). -> x dict, or None when mkc is not a usable market chance."""
-    if not mkc or not _num(mkc.get("po")) or not _num(mkc.get("pu")) or (mkc.get("n") or 0) < 1:
+def market_unconditional(mkc, line=None, model_pp=None):
+    """The market view's UNCONDITIONAL (p_over, p_under, p_push), or None when it is not usable for a grade.
+    - display-only stale views (a "why" text) and views with no source are never used
+    - po / pu / pp must be finite and in [0, 1]; pp < 1
+    - with pp: po + pu + pp must be 1 within MB_SUM_TOL (rounding only), then normalised
+    - without pp: po + pu is a CONDITIONAL two-way chance (sum 1 within MB_SUM_TOL); a half line pushes 0, a whole line
+      takes model_pp (the model's push chance at that line) and is refused when that is unknown
+    Never 1 - p on a chance that includes a non-zero push."""
+    if not mkc or mkc.get("why") or not (isinstance(mkc.get("n"), (int, float)) and mkc["n"] >= 1):
         return None
-    side = "over" if mkc["po"] >= mkc["pu"] else "under"
-    pm = float(mkc["po"] if side == "over" else mkc["pu"])
+    po, pu, pp = mkc.get("po"), mkc.get("pu"), mkc.get("pp")
+    if not (_num(po) and _num(pu)) or not (0.0 <= po <= 1.0 and 0.0 <= pu <= 1.0):
+        return None
+    if pp is not None:
+        if not _num(pp) or not 0.0 <= pp < 1.0:
+            return None
+        s = po + pu + pp
+        if abs(s - 1.0) > MB_SUM_TOL:
+            return None
+        return po / s, pu / s, pp / s
+    s = po + pu
+    if s <= 0 or abs(s - 1.0) > MB_SUM_TOL:
+        return None
+    co, cu = po / s, pu / s                              # conditional on a decisive result
+    half = _num(line) and abs(float(line) % 1.0 - 0.5) < 1e-9
+    if half:
+        return co, cu, 0.0
+    if not (_num(model_pp) and 0.0 <= model_pp < 1.0):
+        return None                                      # whole (or unknown) line, push chance unknown: unsupported
+    return co * (1.0 - model_pp), cu * (1.0 - model_pp), float(model_pp)
+
+
+def market_grade(league, stat, mkc, po=None, pu=None, mu=None, line=None, model_pp=None):
+    """The mb-1 x for one quote from its market chance mkc (market_at) and the model's shown chance (po, pu, mu) or
+    None (no model / a model the sanity rules hold). -> x dict, or None when mkc is not a usable market chance
+    (market_unconditional). x["pl"] / x["pm"] = the UNCONDITIONAL chance of the side, x["pp"] = the push chance used,
+    so a consumer rebuilds the other side as 1 - pl - pp (never 1 - pl)."""
+    u = market_unconditional(mkc, line, model_pp)
+    if u is None:
+        return None
+    mo_, mu_, mp_ = u
+    if abs(mo_ - mu_) < 1e-12:
+        return None                                      # an even market has no side
+    side = "over" if mo_ > mu_ else "under"
+    pm = float(mo_ if side == "over" else mu_)
     ms = mo = None
     if _num(po) and _num(pu):
         ms = lean_of(po, pu, mu, float(line)) if line is not None else None
@@ -585,8 +633,8 @@ def market_grade(league, stat, mkc, po=None, pu=None, mu=None, line=None):
         mo = round(float(po if side == "over" else pu), 4)
     gr = research_grade(pm, league, stat)
     x = {"ln": side, "pl": round(pm, 4), "v": CONF_VERSION, "n": mkc.get("n") or 0, "c": None, "cw": [],
-         "gr": gr, "gp": GRADE_POLICY, "mb": MB_VERSION, "pm": round(pm, 4), "mn": mkc.get("n") or 0,
-         "mo": mo, "ms": ms}
+         "gr": gr, "gp": GRADE_POLICY, "mb": MB_VERSION, "pm": round(pm, 4), "pp": round(mp_, 4),
+         "mn": mkc.get("n") or 0, "mo": mo, "ms": ms}
     if ms is not None and ms != side and gr in ("A", "B"):
         x["gr"], x["mx"] = MB_CAP, 1
     if not mb_staked(league, stat):
@@ -595,17 +643,19 @@ def market_grade(league, stat, mkc, po=None, pu=None, mu=None, line=None):
 
 
 def mb_x(league, stat, platform, variant, offered, mkc, prior, po=None, pu=None, mu=None, line=None,
-         promotional=False, model_held=False):
-    """mb-1 for one quote, or None (flag off, not eligible, no market chance at this line, or the owner's containment
-    kill switch holds the market). prior = the quote's x from quote_x (a containment gate hold wins); model_held =
-    the sg-2 sanity rules held the model (its chances are not read)."""
+         promotional=False, model_held=False, model_pp=None):
+    """mb-1 for one quote, or None (flag off, not eligible, no usable market chance at this line, or containment).
+    Containment (sports/containment.contained: the owner's SPORTS_CONTAIN_<LG>=1 kill switch, pc-1, legacy gate) holds
+    EVERY mb-1 row whether or not the quote had a model view (prior may be None on the no-forecast path).
+    prior = the quote's x from quote_x (unused for containment since the fix; kept for callers); model_held = the sg-2
+    sanity rules held the model (its chances are not read); model_pp = the model's push chance at this line."""
     if not market_grade_on(league) or not mb_eligible(platform, variant, offered, promotional):
         return None
-    if prior and prior.get("b") == "gate" and contain_reason(league, stat):
+    if contain_reason(league, stat):
         return None
     if model_held:
         po = pu = mu = None
-    return market_grade(league, stat, mkc, po, pu, mu, line)
+    return market_grade(league, stat, mkc, po, pu, mu, line, model_pp)
 
 
 # ------------------------------------------------------------------------------- cal-mi-1 (REGISTER A8) displayed chance

@@ -1352,16 +1352,18 @@ def _view_push(q, forecasts, fid):
     return (q.get("line_read") or {}).get("pp") or 0.0
 
 
-def _mb_quote(league, row, q, prior, model):
-    """mb-1 x for one snapshot quote, or None (flag off / not a pick'em standard two-sided quote / no market chance at its
-    line / containment). model = (po, pu, mu, line, sanity code) of the shown Grader chance, or None (no Grader view)."""
+def _mb_quote(league, row, q, prior, model, model_pp=None):
+    """mb-1 x for one snapshot quote, or None (flag off / not a pick'em standard two-sided quote / no usable market chance
+    at its line / containment). model = (po, pu, mu, line, sanity code) of the shown Grader chance, or None (no Grader
+    view); model_pp = the model's push chance at this line (None when unknown - a whole line is then not graded)."""
     if not board_view.market_grade_on(league):
         return None
     line = float(q["line"])
     mkc = board_view.market_at(row.get("market"), q.get("record_id"), line)
     po, pu, mu, _ln, code = model or (None, None, None, line, None)
     return board_view.mb_x(league, row["stat"], q.get("platform"), q.get("variant"), grade_rules.offered_sides(q), mkc,
-                           prior, po, pu, mu, line, promotional=bool(q.get("promotional")), model_held=bool(code))
+                           prior, po, pu, mu, line, promotional=bool(q.get("promotional")), model_held=bool(code),
+                           model_pp=model_pp)
 
 
 def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None):
@@ -1403,7 +1405,8 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None):
             po, pu = ca["po"], ca["pu"]
         x, code = board_view.quote_x(league, row["stat"], po, pu, mu, line, mkc, l10, iv, raw=raw, view=view_row,
                                      now=now, platform=q.get("platform"), own_po=board_view.own_chance(q))
-        mbx = None if avail else _mb_quote(league, row, q, x, (po, pu, mu, line, code))
+        mbx = None if avail else _mb_quote(league, row, q, x, (po, pu, mu, line, code),
+                                           (ca or {}).get("pp", _view_push(q, forecasts, fid)))
         if mbx:                                          # mb-1: the market's side / chance / letter; sg-2 holds only the model
             x, code = mbx, None
         if avail:                                        # av-1: ruled out / inactive - no side, letter, stake or leg
