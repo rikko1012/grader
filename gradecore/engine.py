@@ -29,7 +29,12 @@ def assess(adapter, offer, artifact=None):
                                                   'source': market.source, 'width': market.width, 'age_s': market.age_s},
            'release_allowed': False}
     weight = blend.weight(artifact.get('blend_weights'), offer.sport, offer.stat)
+    offered = ('over', 'under') if offer.offered_sides is None else tuple(offer.offered_sides)
+    if offer.offered_sides is not None:
+        out['offered_sides'] = [s for s in ('over', 'under') if s in offered]
     for side in ('over', 'under'):
+        if side not in offered:
+            continue        # an unoffered side is never assessed, graded or published
         raw = getattr(prediction, 'p_' + side + '_given_no_push')
         if raw is None:
             out['sides'][side] = {'p': None, 'grade': None, 'reason': 'No decided outcome mass'}

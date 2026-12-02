@@ -2,7 +2,7 @@ import json
 import sqlite3
 from datetime import datetime,timezone,timedelta
 import pytest
-from dota_projection_candidate import project,save,observed_result
+from dota_projection_candidate import project,save,observed_result,card_context
 from dota_projection_public import context
 from dota_projection import History
 from dota_projection_fit import evaluate
@@ -63,3 +63,21 @@ def test_research_results_require_exact_complete_maps_and_keep_corrections():
     assert correction['result']=='over' and correction['source_revision']!=original['source_revision']
     b['players'][0]['kills']=float('nan')
     assert observed_result(forecast,[a,b]) is None
+
+
+def test_candidate_reports_void_team_layer_sides_and_lane_card():
+    record,fixture,history,bundle,now=setup()
+    for g in history.series.values(): g['best_of']=3          # every past series ended 2-0
+    fixture['best_of']=3
+    record['offer']['under']={'offered':False,'payout':None,'price':None}
+    forecast=project(record,fixture,history,bundle,now)
+    assert forecast['identity']['sides']==['over'] and set(forecast['assessment']['sides'])=={'over'}
+    assert forecast['p_void']==0 and forecast['probabilities']=='conditional_on_all_scoped_maps_played'
+    team=forecast['facts']['team_layer']
+    assert team['forecast']['projection']==pytest.approx(2*team['means']['kills'])
+    assert sum(team['roster_kills'].values())==pytest.approx(team['team_kills'])
+    labels=[r['label'] for r in card_context(forecast)]
+    assert 'Expected lane' in labels
+    assert dict((r['label'],r['value']) for r in card_context(forecast))['Expected lane']=='11 + 15 vs 23 + 24'
+    record['offer']['over']={'offered':False}
+    with pytest.raises(ValueError,match='no side'): project(record,fixture,history,bundle,now)

@@ -15,6 +15,7 @@ class Offer:
     book: str
     variant: str = "standard"
     start_utc: str | None = None
+    offered_sides: tuple | None = None   # None = both sides (legacy callers); else only these are assessed
 
 
 @dataclass(frozen=True)
