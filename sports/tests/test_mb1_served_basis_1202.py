@@ -17,7 +17,8 @@ from pathlib import Path
 
 import pytest
 
-from sports import containment, grade_rules, picks
+from sports import containment, grade_rules, picks, snapshots, store
+from sports.slips import pool
 from sports.tests import slip_world as w
 from sports.tests.test_market_grade_mb1 import _pool_marks, _sheet_pf, con  # noqa: F401 - shared fixture / helpers
 
@@ -165,3 +166,130 @@ def test_sheet_drops_a_snapshot_market_letter_under_the_kill_switch(monkeypatch)
     containment.reset_cache()
     m, _, _ = sheets.sheet_markets(pf, [], "prizepicks", ev, "2026-10-23T21:00:00Z")
     assert not (m[0]["q"][0].get("x") or {}).get("mb")
+
+
+# ================================================================ sb-1b: independent review wf_0250fece-354 of f549dfc5
+@pytest.fixture(scope="module")
+def cards():
+    if shutil.which("node") is None:
+        pytest.skip("node not installed")
+    r = subprocess.run(["node", str(Path(__file__).with_name("ui_mb1_basis_cards_test.js")), str(WEB.parent)],
+                       capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_compare_card_shows_the_book_price_its_track_records(cards):          # review e2e 2
+    for k in ("cmp_mb_fc", "cmp_mb_nofc"):
+        c = cards[k]
+        assert "Book price at 20.5 Over 58.0%" in c["text"] and "Grader chance at" not in c["text"]
+        assert "No Grader chance" not in c["text"] and "B Over" in c["text"]
+        assert c["track"]["shown"]["p_over"] == 0.58 and c["track"]["basis"] == "mb-1" and c["track"]["grade"] == "B"
+        assert c["why"] == "Graded by the book price - no edge"
+    m = cards["cmp_model"]
+    assert "Grader chance at 20.5 Under 55.0%" in m["text"] and "Book price" not in m["text"] and "basis" not in m["track"]
+
+
+def test_forecast_less_cards_draw_the_letter_and_book_price_they_track(cards):   # review e2e 3 / eight 2
+    assert "B Over Book price 58" in cards["match_nf_mb"] and "Projection unavailable" in cards["match_nf_mb"]
+    assert "B Over Book price 58" in cards["match_mb_nonf"]
+    assert cards["match_nf_model"] == "Grader model Projection unavailable: This line appeared after the last forecast run"
+    assert "A Under Book price 61" in cards["player_nofc_mb"]
+    assert "Book price" not in cards["player_nofc_model"] and "Under" not in cards["player_nofc_model"].split("Line 7.5")[1]
+
+
+def test_hub_record_cards_label_the_book_price(cards):                          # same class as defect 6
+    for f in ("upgrade.js", "workspace.js"):
+        assert cards["chance_word_" + f] == {"mb": "Book price", "model": "Forecast chance"}
+        assert cards["chance_word_uses_" + f] == 0          # no hard-coded 'Forecast chance' left on the record card
+
+
+def test_a_same_line_joined_forecast_does_not_block_a_market_row(con, monkeypatch):   # review e2e 1
+    got = w.world(con, [("barnes", "TOR", 1, "over", 0.56)])
+    _, f_ud = got["barnes"]
+    rid_pp = store.put(con, w.offer("barnes", "TOR", 1, platform="prizepicks"))["record_id"]
+    monkeypatch.setattr(grade_rules, "marks", lambda lg: {rid_pp: MARK})
+    monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
+    item = {"platform": "prizepicks", "record_id": rid_pp, "side": "over", "forecast_id": f_ud.forecast_id,
+            "surface": "board", "grade": "B", "shown": _mkt(), "basis": "mb-1"}
+    rec = picks.check(con, item, now=w.NOW)
+    assert rec["forecast_id"] == f_ud.forecast_id and rec["forecast_via"] == "same_line"
+    assert rec["displayed_source"] == "mb-1" and rec["grade_shown"] == "B" and rec["basis"]["pl"] == 0.58
+    monkeypatch.delenv("SPORTS_MARKET_GRADE")             # a MODEL chance from another book's offer: refused, as on main
+    model = dict(item, shown={"p_over": 0.56, "p_under": 0.44, "p_push": 0.0}, grade=None)
+    model.pop("basis")
+    with pytest.raises(picks.Refused) as e:
+        picks.check(con, model, now=w.NOW)
+    assert e.value.code == "forecast_mismatch"
+    # a forecast on another line stays refused on mb rows (only the linked-offer check is relaxed)
+    monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
+    o2 = w.offer("barnes", "TOR", 1, platform="prizepicks", line=21.5, oid="pp:barnes:points:21.5b")
+    rid2 = store.put(con, o2)["record_id"]
+    monkeypatch.setattr(grade_rules, "marks", lambda lg: {rid2: MARK})
+    with pytest.raises(picks.Refused) as e:
+        picks.check(con, dict(item, record_id=rid2), now=w.NOW)
+    assert e.value.code == "forecast_mismatch"
+
+
+@pytest.mark.parametrize("fid", [True, False])
+def test_nothing_shown_and_no_basis_on_a_market_row_is_refused(con, monkeypatch, fid):   # review e2e 4
+    legs, _ = _pool_marks(con, monkeypatch, MARK)
+    item = _item(legs["barnes"], shown=None, basis=None, fid=fid)
+    with pytest.raises(picks.Refused) as e:
+        picks.check(con, item, now=w.NOW)
+    assert e.value.code == "display_mismatch" and "refresh" in e.value.text.lower()
+
+
+def _marks_file(root, pl):
+    import os
+    import time as _t
+    p = root / "nba" / "grade_marks.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"marks": {RID_LAG[0]: dict(MARK, pl=pl)}}), encoding="utf-8")
+    t = _t.time() + (1 if pl > 0.6 else 0)
+    os.utime(p, (t, t))                                    # a new mtime even on a coarse clock
+
+
+RID_LAG = [None]
+
+
+def test_the_page_newer_than_the_marks_cache_is_accepted(con, monkeypatch, tmp_path):   # review transition 1
+    got = w.world(con, [("barnes", "TOR", 1, "over", 0.56)])
+    rid, f = got["barnes"]
+    RID_LAG[0] = rid
+    monkeypatch.setattr(snapshots, "snap_root", lambda: tmp_path)
+    monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
+    grade_rules._MARKS.clear()
+    grade_rules._REVAL.clear()
+    leg = {"platform": "underdog", "record_id": rid, "side": "over", "forecast_id": f.forecast_id}
+    _marks_file(tmp_path, 0.58)
+    assert picks.check(con, _item(leg, shown=_mkt(0.58), grade="B"), now=w.NOW)["basis"]["pl"] == 0.58   # primes the cache
+    _marks_file(tmp_path, 0.61)                            # the next snapshot: the page now shows 0.61
+    rec = picks.check(con, _item(leg, shown=_mkt(0.61), grade="B"), now=w.NOW)
+    assert rec["basis"]["pl"] == 0.61 and rec["displayed"]["p_over"] == 0.61
+    with pytest.raises(picks.Refused) as e:                # the page that still shows 0.58 is stale now: refresh
+        picks.check(con, _item(leg, shown=_mkt(0.58), grade="B"), now=w.NOW)
+    assert e.value.code == "display_mismatch"
+    grade_rules._MARKS.clear()
+
+
+def test_research_pool_market_leg_carries_no_model_stake_or_grade(con, monkeypatch):   # review e2e 5
+    got = w.world(con, [("ok", "BOS", 3, "under", 0.60)])
+    rid, _ = got["ok"]
+    monkeypatch.setattr(grade_rules, "marks", lambda lg: {rid: {"gr": "B", "ln": "over", "mb": "mb-1", "pl": 0.58,
+                                                                "pp": 0.0, "mz": 1}})
+    monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
+    p = pool.build(con, "nba", "underdog", now=w.NOW, policy="research")
+    leg = next(l for l in p["legs"] if l["record_id"] == rid)
+    assert (leg["side"], leg["p_win"], leg["chance_src"], leg["research_grade"]) == ("over", 0.58, "mb-1", "B")
+    assert leg["grade"] is None and leg["stake_units"] == 0.0
+    monkeypatch.delenv("SPORTS_MARKET_GRADE")
+    off = next(l for l in pool.build(con, "nba", "underdog", now=w.NOW, policy="research")["legs"] if l["record_id"] == rid)
+    assert (off["side"], off["grade"], off["stake_units"]) == ("under", "B", 1.0)
+
+
+def test_leg_dict_has_no_chance_src_key_off_the_market():                         # flag-off parity DIFF
+    from sports.slips.pool import LEG_FIELDS, Leg
+    vals = {k: None for k in LEG_FIELDS}
+    assert "chance_src" not in Leg(**vals).to_dict()
+    assert Leg(**dict(vals, chance_src="mb-1")).to_dict()["chance_src"] == "mb-1"

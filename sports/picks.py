@@ -209,6 +209,23 @@ def _mb_basis(league, stat, rid):
             {"rule": MB_BASIS, "ln": m["ln"], "pl": float(pl), "pp": float(pp), "gr": m.get("gr")})
 
 
+def _mb_served(o, rid, basis, shown):
+    """sb-1: the basis the board serves NOW for this record against the basis the client names -> (mb_p, mark), or
+    Refused (display_mismatch + refresh) when they differ: a page that showed the book price on a row no longer graded by
+    it, a page that showed the model chance (or nothing - no basis named) on a row now graded by the book price, or a
+    book price that moved since the page was served."""
+    mb_p, mb_mark = _mb_basis(o.league, o.stat, rid)
+    if basis == MB_BASIS and not mb_p:
+        raise Refused("display_mismatch", "The book price shown is no longer Grader's basis for this line - refresh")
+    if mb_p and basis != MB_BASIS:
+        raise Refused("display_mismatch", "Grader now grades this line by the book price - refresh")
+    if mb_p:
+        for k, v in shown.items():
+            if v is not None and abs(v - mb_p[k]) > DISPLAY_TOL:
+                raise Refused("display_mismatch", "The chance shown differs from Grader's record - refresh")
+    return mb_p, mb_mark
+
+
 def _mb_letter(league, rid, side):
     from . import grade_rules
     m = grade_rules.market_mark(league, rid)
@@ -292,11 +309,14 @@ def check(con, item, now=None):
     basis = item.get("basis")
     if basis is not None and basis != MB_BASIS:
         raise ValueError("basis must be 'mb-1' or absent")
-    mb_p, mb_mark = _mb_basis(o.league, o.stat, rid)
-    if basis == MB_BASIS and not mb_p:
-        raise Refused("display_mismatch", "The book price shown is no longer Grader's basis for this line - refresh")
-    if mb_p and basis != MB_BASIS and (any(v is not None for v in shown.values()) or item.get("grade") is not None):
-        raise Refused("display_mismatch", "Grader now grades this line by the book price - refresh")
+    try:
+        mb_p, mb_mark = _mb_served(o, rid, basis, shown)
+    except Refused:
+        # the page can be newer than this process's grade_marks cache (MARKS_CHECK_S): re-stat the file once, judge again
+        from . import grade_rules
+        grade_rules.revalidate(o.league)
+        mb_p, mb_mark = _mb_served(o, rid, basis, shown)
+    via = None
     if fid:
         if not isinstance(fid, str) or len(fid) > 200:
             raise ValueError("forecast_id must be a string")
@@ -311,10 +331,17 @@ def check(con, item, now=None):
                     same_offer = True
                     break
         # audit 2026-11-02: player, stat, line and a linked offer are not enough - event, league and period must match
-        if not same_offer or fc.event_id != o.event_id or fc.league != o.league or fc.scope != o.scope \
+        if fc.event_id != o.event_id or fc.league != o.league or fc.scope != o.scope \
                 or fc.stat != o.stat or abs(float(fc.line) - float(o.line)) > 1e-9 \
                 or fc.player_id != o.player_id:
             raise Refused("forecast_mismatch", "The chance shown was made for another line - refresh")
+        if not same_offer:
+            # sb-1: on an mb-1 row the shown chance is the book price, not this forecast's - a forecast the board joined
+            # from another book's same line (snapshots.same_line_forecasts, N10) is kept as the model reference beside
+            # it (forecast_via "same_line"); every other check above still holds. A model chance stays refused (main).
+            if not mb_p:
+                raise Refused("forecast_mismatch", "The chance shown was made for another line - refresh")
+            via = "same_line"
         rec_p = {"p_over": fc.p_over, "p_under": fc.p_under, "p_push": fc.p_push}
         ca = cal_quote(o.league, rid, fc.forecast_id)
         if ca:                                        # cal-mi-1 (REGISTER A8): the board showed the calibrated chance
@@ -348,7 +375,8 @@ def check(con, item, now=None):
             "event_ref": o.event_ref, "start_utc": start, "player_id": o.player_id, "player": o.player_name,
             "team": o.team, "stat": o.stat, "stat_label": o.source_stat, "scope": o.scope, "line": o.line,
             "side": side, "variant": o.variant, "multiplier": q.multiplier,
-            "forecast_id": fc.forecast_id if fc else None, "model_version": fc.model_version if fc else None,
+            "forecast_id": fc.forecast_id if fc else None, **({"forecast_via": via} if via else {}),
+            "model_version": fc.model_version if fc else None,
             "artifact_version": fc.artifact_version if fc else None,
             "calibration_version": fc.calibration_version if fc else None,
             "grade_policy_version": fc.grade_policy_version if fc else None,

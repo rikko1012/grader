@@ -157,6 +157,7 @@
   const lostBook = (row, P) => !row.offers.some((o) => o.offer.platform === P.platform);
   const rowFlag = (row) => (started(row.lead) ? "started" : "");
   const chanceOf = (rec, side) => (side === "under" ? rec.scout.p_under : side === "over" ? rec.scout.p_over : null);
+  const chanceWord = (rec) => (rec.scout && rec.scout.basis && rec.scout.basis.rule === "mb-1" ? "Book price" : "Forecast chance");   /* sb-1 */
   function verdict(rec, side) {
     const s = rec.scout, sd = side || s.side, one = s.hold && ["Over only", "Under only"].includes(s.hold.label) ? s.hold.label : null;
     if (one) return { html: `<span class="verdict">${one}</span>`, text: one };          /* LoL os-1 / sports cap-2: never graded */
@@ -939,7 +940,7 @@
     const hitTiles = windows.length ? windows.map(([, t]) => tile(`${side === "under" ? t.under : t.over}/${t.n}`, `Hit rate, last ${t.n}, ${cap(side)}`)).join("") : tile("--", "No past results at this line");
     return `<section class="sec strip-sec" aria-label="Key numbers"><div class="hit-strip">
       ${hitTiles}
-      ${tile(chanceOf(rec, side) != null ? pct(chanceOf(rec, side)) : "--", `Forecast chance, ${cap(side)}`, " gold")}
+      ${tile(chanceOf(rec, side) != null ? pct(chanceOf(rec, side)) : "--", `${chanceWord(rec)}, ${cap(side)}`, " gold")}
       ${m != null ? tile(pct(m), `Market chance, ${cap(side)}`) : ""}
       ${tile(s.projection != null ? esc(tenth(s.projection)) : "--", "Projection")}
       ${rec.history.avg != null ? tile(esc(rec.history.avg), "Recent average") : ""}</div></section>`;
@@ -989,7 +990,7 @@
     const detail = val.detail ? `<p class="consensus">${esc(val.detail)}</p>` : "";
     const label = val.label ? `<span class="tag">${esc(val.label)}</span>` : "";
     return `<section class="sec" aria-label="Grader forecast"><div class="sec-h"><h3 class="eyebrow">Grader forecast</h3>${label}</div>
-      <div class="forecast"><div class="fc-top"><div class="fc-num">${off ? "--" : pct(p)}</div><div class="fc-lab">${off ? `Grader saved a chance for ${cap(s.side)} only` : `Forecast chance of ${cap(side)} ${esc(rec.offer.line)}`}<br>${v.html} · Stake ${esc(stake)}</div></div>${s.range80 ? `<p class="consensus">80% range ${esc(s.range80[0])} to ${esc(s.range80[1])}</p>` : ""}${reason}${detail}</div></section>`;
+      <div class="forecast"><div class="fc-top"><div class="fc-num">${off ? "--" : pct(p)}</div><div class="fc-lab">${off ? `Grader saved a chance for ${cap(s.side)} only` : `${chanceWord(rec)} of ${cap(side)} ${esc(rec.offer.line)}`}<br>${v.html} · Stake ${esc(stake)}</div></div>${s.range80 ? `<p class="consensus">80% range ${esc(s.range80[0])} to ${esc(s.range80[1])}</p>` : ""}${reason}${detail}</div></section>`;
   }
   function secDetails(rec) {
     const ln = lineOf(rec).doc, f = ln && ln.forecast;

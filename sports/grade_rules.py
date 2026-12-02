@@ -44,6 +44,7 @@ Rules and their switches (each one line to roll back: set the variable and rebui
 from __future__ import annotations
 
 import os
+import threading
 
 MVLEAN_VERSION = "mvlean-1"
 MV_THRESHOLD = 0.75                       # frozen F03_mvlean1 THRESHOLD
@@ -302,17 +303,45 @@ def marks_of(rows):
 
 # ------------------------------------------------------------------------------------- readers (slip pool, tracked picks)
 MARKS_CHECK_S = 10.0
+REVALIDATE_MIN_S = 1.0             # sb-1: a forced re-check of grade_marks.json at most once a second per league
 _MARKS = {}
+_MARKS_LOCK = threading.Lock()     # one reload at a time (single flight); readers of a fresh cache never wait
+_REVAL = {}
 
 
 def marks(league):
     """{record_id: mark} from the league's last snapshot grade_marks.json (write_grade_marks). Cached per league; the
     file's mtime is re-checked every MARKS_CHECK_S seconds. A missing / unreadable file -> {} (nothing changes)."""
+    import time
+    c = _MARKS.get(league)
+    if c is not None and time.time() - c[0] <= MARKS_CHECK_S:
+        return c[2]
+    with _MARKS_LOCK:                                    # sb-1: 700 callers on an expired cache -> one stat / parse
+        return _load_marks(league)
+
+
+def revalidate(league):
+    """sb-1: the board can serve a newer grade_marks.json than this process's cache (MARKS_CHECK_S). A tracked pick whose
+    shown book price does not match calls this once: the next marks() re-stats the file (parsing only when its mtime
+    changed). Rate-limited to one forced re-check per REVALIDATE_MIN_S per league."""
+    import time
+    now = time.time()
+    with _MARKS_LOCK:
+        if now - _REVAL.get(league, 0.0) < REVALIDATE_MIN_S:
+            return False
+        _REVAL[league] = now
+        c = _MARKS.get(league)
+        if c is not None:
+            _MARKS[league] = (0.0, c[1], c[2])
+    return True
+
+
+def _load_marks(league):
     import json
     import time
     now = time.time()
     c = _MARKS.get(league)
-    if c is not None and now - c[0] <= MARKS_CHECK_S:
+    if c is not None and now - c[0] <= MARKS_CHECK_S:  # another caller reloaded while this one waited
         return c[2]
     try:
         from .snapshots import snap_root

@@ -82,13 +82,14 @@
   }
   // why a row cannot be the better line, or null when it qualifies
   function noPickReason(r) {
-    if (!r.scout) return "No Grader chance at this line";
+    if (!r.scout && !r.mb) return "No Grader chance at this line";
     if (r.held) return r.held;
     if (r.notValidated) return r.notValidated + " - projection only, no edge";
     if (!r.lean) {
       if (r.noLean) return "Grader favours " + side(r.noLean.side) + " but the market prices it higher (" + R.edgeText(r.noLean.edge) + " pts)";
       return "No lean - Grader's chance and projection do not point to one side";
     }
+    if (r.mb) return "Graded by the book price - no edge";      // mb-1: the shown chance IS the market's
     if (!nn(r.edge)) return "No market chance at this line, so no edge";
     if (!(r.edge > 1e-9)) return "Edge is not positive";
     if (r.leanOffered === false) return side(r.lean) + " is not offered on " + S.bookName(r.book);
@@ -101,7 +102,8 @@
     return rows.map(function (r) {
       var sc = r.scout, mk = r.market, h = r.hit || {};
       return {rid: r.rid, player: r.player, stat: r.stat, line: r.line, book: r.book,
-              po: sc && nn(sc.po) ? sc.po : null, pu: sc && nn(sc.pu) ? sc.pu : null, mu: sc && nn(sc.mu) ? sc.mu : null,
+              po: r.mb ? mbP(r.q, "over") : sc && nn(sc.po) ? sc.po : null, pu: r.mb ? mbP(r.q, "under") : sc && nn(sc.pu) ? sc.pu : null,
+              mu: sc && nn(sc.mu) ? sc.mu : null,
               mo: mk && !r.held && nn(mk.po) ? mk.po : null, l10: h.l10 && h.l10.n ? h.l10 : null, l5: h.l5 && h.l5.n ? h.l5 : null,
               lean: r.lean || null, rank: r.rank || null};
     });
@@ -264,9 +266,14 @@
   function teamTag(r, lg) { var T = root.SportsTable; return T ? T.teamTagOf(r.m, lg) : (r.team || ""); }
   function hit(h) { return h && h.n ? R.hitText(h) + ' <span class="sw-faint">(' + h.n + ")</span>" : "—"; }
   function field(label, val, cls) { return '<div class="sw-cmp-f' + (cls ? " " + cls : "") + '"><span class="sw-cmp-k">' + esc(label) + '</span><span class="sw-cmp-v">' + val + "</span></div>"; }
+  function mbP(q, s) {                                 // mb-1: the shown chance of side s (pl; other side 1 - pl - pp)
+    var x = q && q.x;
+    if (!x || !nn(x.pl)) return null;
+    return s === x.ln ? x.pl : Math.max(0, 1 - x.pl - (nn(x.pp) ? x.pp : 0));
+  }
   function leanHtml(r) {
     var Lb = root.SportsLabels;
-    if (!r.scout) return '<span class="sw-faint">No Grader chance</span>';
+    if (!r.scout && !r.mb) return '<span class="sw-faint">No Grader chance</span>';
     if (r.held) return '<span class="sw-cmp-held" data-held="' + esc(r.heldCode) + '">' + esc(r.held) + "</span>";
     if (!r.lean) return '<span class="sw-faint">No lean</span>' + (r.notValidated ? ' <span class="sw-grade-nv">' + esc(r.notValidated) + "</span>" : "");
     if (r.grade && Lb) return Lb.gradeHtml(r.grade, r.lean, r.notValidated);
@@ -281,7 +288,10 @@
       '<h3 class="sw-cmp-who"><a href="#/player/' + encodeURIComponent(r.pid) + "?lg=" + lg + "&stat=" + encodeURIComponent(r.stat) + "&q=" + encodeURIComponent(r.rid) + '">' + esc(r.player) + "</a></h3>" +
       '<div class="sw-cmp-sub">' + esc([teamTag(r, lg), r.ro || r.pos].filter(Boolean).join(" · ")) + " · " + '<a href="#/game/' + encodeURIComponent(r.event) + '">' + esc(m.matchup || "") + "</a> · " +
         esc(S.localTime(r.start, {weekday: "short", hour: "numeric", minute: "2-digit"})) + (sg ? ' <span class="sw-cmp-sg">Same game</span>' : "") + "</div>";
-    var scoutTxt = sc ? (s ? '<b class="sw-p ' + s + '" data-cmp-p="' + (s === "over" ? sc.po : sc.pu) + '">' + side(s) + " " + S.pct(s === "over" ? sc.po : sc.pu) + "</b> " : "") +
+    // mb-1 (sb-1): the row is graded by the book price - the card shows THAT chance (what Track records), the model beside it
+    var scoutTxt = r.mb ? '<b class="sw-p ' + s + '" data-cmp-p="' + mbP(r.q, s) + '">' + side(s) + " " + S.pct(mbP(r.q, s)) + "</b> " +
+      '<span class="sw-faint">Book price' + (nn(r.mb.model) ? " · Model estimate " + S.pct(r.mb.model) : "") + (r.mb.zero ? " · 0U" : "") + "</span>" :
+      sc ? (s ? '<b class="sw-p ' + s + '" data-cmp-p="' + (s === "over" ? sc.po : sc.pu) + '">' + side(s) + " " + S.pct(s === "over" ? sc.po : sc.pu) + "</b> " : "") +
       '<span class="sw-faint">O ' + S.pct(sc.po) + " · U " + S.pct(sc.pu) + (sc.pp > 0.0005 ? " · Push " + S.pct(sc.pp) : "") + "</span>" : "—";
     var mkTxt = mk && !r.held ? (s && !r.notValidated ? side(s) + " " + S.pct(r.mLean) : "O " + S.pct(mk.po) + " · U " + S.pct(mk.pu)) + ' <span class="sw-faint">(' + mk.n + (mk.n === 1 ? " book" : " books") + ")</span>" : "—";
     var proj = sc && nn(sc.mu) ? "<b>" + S.num(sc.mu, 1) + "</b>" + (sc.iv && nn(sc.iv[0]) && nn(sc.iv[1]) ? ' <span class="sw-faint">80% range ' + S.num(sc.iv[0], 1) + "–" + S.num(sc.iv[1], 1) + "</span>" : "") : "—";
@@ -296,7 +306,7 @@
       '<div class="sw-cmp-f sw-cmp-top">' + head + "</div>" +
       field("Stat · line", "<b>" + esc(statName(B, r)) + " " + S.line(r.line) + '</b> <span class="sw-faint">' + esc(S.bookName(r.book)) + "</span>") +
       field("Grader leans", leanHtml(r) + (r.gap ? ' <span class="sw-cmp-gap">Model vs market gap</span>' : "") + (r.leanOffered === false ? ' <span class="sw-faint">not offered here</span>' : ""), "sw-cmp-lean") +
-      field("Grader chance at " + S.line(r.line), scoutTxt) +
+      field((r.mb ? "Book price at " : "Grader chance at ") + S.line(r.line), scoutTxt) +
       field("Market chance", mkTxt) +
       field("Edge (pts)", '<b data-cmp-edge="' + (nn(r.edge) ? r.edge.toFixed(4) : "") + '" class="' + (nn(r.edge) && r.edge > 0 ? "sw-cmp-pos" : "") + '">' + (r.notValidated || r.held ? "—" : R.edgeText(r.edge)) + "</b>") +
       field("Confidence", r.conf ? "<b>" + r.conf.score + '</b><span class="sw-faint">/5</span> <span class="sw-cmp-research" title="' + esc(r.conf.why.join("; ")) + '">Research</span>' : "—") +

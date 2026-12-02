@@ -669,6 +669,8 @@
         (q.ca ? threeChances(q.ca.po, q.ca.pu, q.ca.pp, q.l, null) : threeChances(q.lr.po, q.lr.pu, q.lr.pp, q.l, null)) + gradeLine(q) +
         techDetails(["sm-1 · read at this line from the forecast at " + S.line(q.lr.ln), esc(settledText(settledOf(B, "sm-1")))], src0 ? fcSource(q.lr.f, src0, q) : "") + "</div>";
     }
+    if (q.x && q.x.mb)                                  // sb-1: a forecast-less mb-1 row shows the letter + book price it tracks
+      return '<div class="sw-num-block sw-scout"><div class="sw-num-label">Grader model</div>' + (q.nf ? '<p class="sw-small">Projection unavailable: ' + esc(q.nf) + "</p>" : "") + gradeLine(q) + "</div>";
     if (q.nf) return '<div class="sw-num-block sw-scout"><div class="sw-num-label">Grader model</div><p class="sw-small">Projection unavailable: ' + esc(q.nf) + "</p></div>";
     return "";
   }
@@ -1147,7 +1149,8 @@
               '<div class="sw-sides">' + ["over", "under", "push"].map(function (k) { return '<div class="sw-side"><span class="sw-k sw-small sw-faint">' + (k === "push" ? "Push" : (k === "over" ? "Over " : "Under ") + S.line(q.line)) + '</span><div class="sw-v sw-p ' + k + '">' + S.pct((q.cal || lr)["p" + k[0]]) + "</div></div>"; }).join("") + "</div>" + gradeLine(q) + slipButtons(q, null) + "</section>";
           }
           return h + '<p class="sw-muted">Projection unavailable: ' + esc(q.no_fc || (mk.capability !== "supported" ? (mk.capability_reason || "market not supported by the Grader model") :
-            q.gradable ? "no Grader forecast for this line in the last run" : (q.not_gradable_because || []).map(L.gateReason).join("; "))) + "</p>" + slipButtons(q, null) + "</section>";
+            q.gradable ? "no Grader forecast for this line in the last run" : (q.not_gradable_because || []).map(L.gateReason).join("; "))) + "</p>" +
+            (q.x && q.x.mb ? gradeLine(q) : "") + slipButtons(q, null) + "</section>";
         }
         var n = S.forecastNumbers(fc, q.cal && q.cal.f === fc.forecast_id ? q.cal : null);
         var sides = {}; q.sides.forEach(function (s) { sides[s.side] = s; });

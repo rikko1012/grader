@@ -104,7 +104,10 @@ class Leg:
         return LEG_FIELDS
 
     def to_dict(self):
-        return {k: getattr(self, k) for k in LEG_FIELDS}
+        d = {k: getattr(self, k) for k in LEG_FIELDS}
+        if d.get("chance_src") is None:                 # mb-1 off / model leg: main's exact dict (no chance_src key)
+            d.pop("chance_src", None)
+        return d
 
     def __reduce__(self):
         vals = tuple(getattr(self, k) for k in LEG_FIELDS)
@@ -464,8 +467,10 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
            "promotional": o.promotional, "multiplier": q.multiplier, "start_utc": start,
            "observed_at": o.observed_at, "last_seen_at": max(x for x in (seen.get(rid), o.observed_at) if x),
            "source_time_unknown": o.source_time_unknown, "p_win": p_win, "p_loss": p_loss, "p_push": pp,
-           "grade": None if f.research_only else f.grade,
-           "stake_units": 0.0 if f.research_only else f.stake_units, "weight": leg_weight(platform, p_win, q.multiplier),
+           # sb-1: an mb-1 leg is the market's side at the book price - the forecast's own grade / stake (which may be the
+           # other side) never ride on it; its letter is research_grade below (0U: MB_STAKED is empty)
+           "grade": None if (f.research_only or mbm) else f.grade,
+           "stake_units": 0.0 if (f.research_only or mbm) else f.stake_units, "weight": leg_weight(platform, p_win, q.multiplier),
            "prop_keys": prop_keys(o.league, o.player_id, o.stat),
            # rg-1: the board's research letter for this forecast / line (same unrounded chance, same lean rule)
            # mvlean-1 / os-2 (grade_rules): the board's own letter on this quote; bp-1: the board's featured best prop
