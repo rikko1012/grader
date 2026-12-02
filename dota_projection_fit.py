@@ -68,8 +68,12 @@ def predict_map(artifact, facts):
     return np.exp(log).tolist()
 
 
-def evaluate(examples):
-    """One chronological holdout; no tuning on it and no in-sample residual reuse."""
+def evaluate(examples, prop_lines=None):
+    """One chronological, series-grouped holdout; no tuning on it and no in-sample residual reuse.
+
+    prop_lines: rows of dota.prop_line_snapshots when that table exists (None otherwise);
+    then probabilities are scored at real PrizePicks lines, else at clearly labelled
+    synthetic lines (player's own pre-forecast median)."""
     series={}
     for e in examples:
         series.setdefault(e['series_id'],timestamp(e['started_at']))
@@ -89,20 +93,105 @@ def evaluate(examples):
     metrics={}
     for i,stat in enumerate(STATS):
         metrics[stat]={'candidate_mae':float(np.mean([abs(e['target'][i]-e['prediction'][i]) for e in scored])),
-                       'baseline_mae':float(np.mean([abs(e['target'][i]-e['baseline'][i]) for e in scored])),
+                       'baseline_mae':float(np.mean([abs(e['target'][i]-e['baseline'][i]) for e in scored if e['baseline'][i] is not None])),
                        'bias':float(np.mean([e['prediction'][i]-e['target'][i] for e in scored]))}
+        team=[e for e in scored if e.get('team_layer')]
+        if team:
+            metrics[stat]['team_layer_mae']=float(np.mean([abs(e['target'][i]-e['team_layer']['means'][i]) for e in team]))
+            metrics[stat]['team_layer_bias']=float(np.mean([e['team_layer']['means'][i]-e['target'][i] for e in team]))
     return artifact,scored,{'train_series':len({e['series_id'] for e in train}),
                            'test_series':len({e['series_id'] for e in test}),'boundary':boundary.isoformat(),
-                           'metrics':metrics,'release_allowed':False,
-                           'reason':'Development comparison only; prospective calibration and real-line evaluation required.'}
+                           'metrics':metrics,'line_evaluation':line_evaluation(artifact,scored,prop_lines),
+                           'release_allowed':False,
+                           'reason':'Development comparison only; prospective calibration required. Nothing is promoted.'}
+
+
+MIN_RESIDUAL_SERIES = 10
+
+
+def count_pmf(samples):
+    """Weighted continuous non-negative totals -> integer PMF, mean-preserving.
+
+    Explicit rule for counts (replaces Python's half-to-even round()): a value v is
+    split between floor(v) with weight (1-frac) and ceil(v) with weight frac, so the
+    PMF mean equals the continuous mean exactly and no value is biased up or down."""
+    pmf = {}
+    for v, w in samples:
+        lo = math.floor(v); frac = v - lo
+        pmf[lo] = pmf.get(lo, 0.0) + w*(1-frac)
+        if frac > 0:
+            pmf[lo+1] = pmf.get(lo+1, 0.0) + w*frac
+    total = sum(pmf.values())
+    return {k: p/total for k, p in sorted(pmf.items()) if p > 0}
+
+
+def pmf_summary(pmf, line):
+    probs = {'p_over': sum(p for v, p in pmf.items() if v > line),
+             'p_under': sum(p for v, p in pmf.items() if v < line),
+             'p_push': sum(p for v, p in pmf.items() if v == line)}
+    def quantile(q):
+        total = 0
+        for v, p in pmf.items():
+            total += p
+            if total >= q-1e-12: return v
+        return max(pmf)
+    return {**probs, 'projection': sum(v*p for v, p in pmf.items()), 'median': quantile(.5),
+            'range80': [quantile(.1), quantile(.9)]}
+
+
+def residual_groups(scored, as_of, maps, role=None, training_series=(), exclude_series=None):
+    """Complete out-of-sample (series, player) residual vectors over the scoped maps.
+
+    Pooled within the player's role; falls back to all roles only when the role pool
+    has fewer than MIN_RESIDUAL_SERIES series."""
+    groups = {}
+    for e in scored:
+        if timestamp(e['available_at']) >= timestamp(as_of) or e['series_id'] == exclude_series:
+            continue
+        if str(e['series_id']) in training_series:
+            raise ValueError('in-sample residual rejected')
+        groups.setdefault((e['series_id'], e['player_id']), {})[e['number']] = e
+    complete = [g for g in groups.values() if all(m in g for m in maps)]
+    pool = 'all_roles'
+    if role is not None:
+        same = [g for g in complete if g[maps[0]]['facts']['values'].get('role') == role]
+        if len({g[maps[0]]['series_id'] for g in same}) >= MIN_RESIDUAL_SERIES:
+            complete, pool = same, 'role'
+    return complete, pool
+
+
+def bootstrap(base, groups, maps, columns):
+    """Paired-map multiplicative residual bootstrap on the player's own scale.
+
+    Residual r = (observed+0.5)/(predicted+0.5) from the same series and player, so a
+    support's simulated values are scaled by the support's mean, not by pooled
+    carry-sized additive errors. Simulated per-map count = (base+0.5)*r-0.5. Because
+    E[r]=1 for an unbiased model, the simulated mean equals base. Clipping at 0 adds
+    a small upward bias; each component is rescaled so its weighted mean stays equal
+    to the unclipped mean. Each series has equal weight."""
+    series_n = len({g[maps[0]]['series_id'] for g in groups})
+    counts = {}
+    for g in groups:
+        sid = g[maps[0]]['series_id']; counts[sid] = counts.get(sid, 0)+1
+    weights = [1/(series_n*counts[g[maps[0]]['series_id']]) for g in groups]
+    comps = {}
+    for m in maps:
+        for i in columns:
+            raw = [(base[i]+.5)*(g[m]['target'][i]+.5)/(g[m]['prediction'][i]+.5)-.5 for g in groups]
+            clipped = [max(0.0, v) for v in raw]
+            want = sum(w*v for w, v in zip(weights, raw))
+            have = sum(w*v for w, v in zip(weights, clipped))
+            factor = max(want, 0.0)/have if have > 0 else 0.0
+            comps[(m, i)] = [v*factor for v in clipped]
+    totals = [sum(comps[key][j] for key in comps) for j in range(len(groups))]
+    return count_pmf(list(zip(totals, weights))), series_n
 
 
 def distribution(artifact, facts, scored, maps, stat, line):
     """Resample complete same-player series residual vectors, never independent maps.
 
-    Keeps empirical kills/assists/deaths correlation. Map-specific refinements and
-    team-constrained allocation are not represented by this baseline candidate.
-    """
+    Keeps empirical kills/assists/deaths and map-to-map correlation. Probabilities are
+    CONDITIONAL on every scoped map being played (void handled by the caller)."""
     if not maps or len(maps)!=len(set(maps)) or any(m not in range(1,6) for m in maps):
         raise ValueError('invalid map scope')
     columns={'kills':(0,),'assists':(1,),'deaths':(2,),'kills_assists':(0,1)}.get(stat)
@@ -110,34 +199,111 @@ def distribution(artifact, facts, scored, maps, stat, line):
         raise ValueError('unsupported market')
     if timestamp(facts['as_of']) <= timestamp(artifact['trained_through']):
         raise ValueError('model trained after forecast')
-    groups={}
-    for e in scored:
-        if timestamp(e['available_at']) >= timestamp(facts['as_of']):
-            continue
-        if str(e['series_id']) in artifact['training_series']:
-            raise ValueError('in-sample residual rejected')
-        groups.setdefault((e['series_id'],e['player_id']),{})[e['number']]=e
-    complete=[g for g in groups.values() if all(m in g for m in maps)]
+    complete, pool = residual_groups(scored, facts['as_of'], maps, facts.get('values', {}).get('role'),
+                                     artifact['training_series'])
     series_n=len({g[maps[0]]['series_id'] for g in complete})
-    if series_n<10:
+    if series_n<MIN_RESIDUAL_SERIES:
         raise ValueError('too few complete out-of-sample series for uncertainty')
     base=predict_map(artifact,facts)
-    # Each series has equal weight, regardless of how many players were eligible.
-    counts={}
-    for g in complete:
-        sid=g[maps[0]]['series_id']; counts[sid]=counts.get(sid,0)+1
-    samples=[]
-    for g in complete:
-        value=sum(sum(max(0,round(base[i]+g[m]['residual'][i])) for i in columns) for m in maps)
-        samples.append((value,1/(series_n*counts[g[maps[0]]['series_id']])))
-    probs={key:sum(w for v,w in samples if predicate(v)) for key,predicate in
-           [('p_over',lambda v:v>line),('p_under',lambda v:v<line),('p_push',lambda v:v==line)]}
-    def quantile(q):
-        total=0
-        for v,w in sorted(samples):
-            total+=w
-            if total>=q-1e-12: return v
-        return max(v for v,w in samples)
-    return {**probs,'projection':sum(v*w for v,w in samples),'median':quantile(.5),
-            'range80':[quantile(.1),quantile(.9)],'residual_series':series_n,
+    pmf, series_n = bootstrap(base, complete, maps, columns)
+    return {**pmf_summary(pmf, line),'base_projection':sum(base[i] for i in columns)*len(maps),
+            'residual_series':series_n,'residual_pool':pool,'residual_kind':'multiplicative_paired_map',
+            'conditional_on_played':True,
             'model_version':VERSION,'artifact_id':artifact['id'],'release_allowed':False}
+
+
+STAT_COLUMNS={'kills':(0,),'assists':(1,),'deaths':(2,),'kills_assists':(0,1)}
+
+
+def _line_index(prop_lines):
+    """Latest standard pre-match line per (player name, stat, scope, start)."""
+    from dota_history import norm_name, scope_numbers
+    from dota_projection_candidate import stat_key
+    index={}
+    for r in prop_lines or ():
+        if (r.get('odds_type') or 'standard')!='standard' or r.get('line') is None or not r.get('start_time'):
+            continue
+        key=stat_key(r.get('stat_type') or '');maps=scope_numbers(r.get('period') or '')
+        if key is None or not maps or timestamp(r['observed_at'])>=timestamp(r['start_time']):
+            continue
+        k=(norm_name(r.get('player_name')),key,tuple(maps))
+        index.setdefault(k,[]).append(r)
+    return index
+
+
+def _items(scored, prop_lines):
+    """(group, maps, stat, line, source) to score. Real lines when the snapshot table exists."""
+    from dota_history import norm_name
+    groups={}
+    for e in scored:
+        groups.setdefault((e['series_id'],e['player_id']),{})[e['number']]=e
+    if prop_lines is not None:
+        index=_line_index(prop_lines)
+        for g in groups.values():
+            first=next(iter(g.values()))
+            start=timestamp(first['started_at'])
+            for (name,stat,maps),rows in index.items():
+                if name!=norm_name(first.get('nickname')) or not all(m in g for m in maps):
+                    continue
+                near=[r for r in rows if abs((timestamp(r['start_time'])-start).total_seconds())<=900]
+                if near:
+                    line=max(near,key=lambda r:timestamp(r['observed_at']))['line']
+                    yield g,list(maps),stat,float(line),'prizepicks_line_snapshot'
+        return
+    for g in groups.values():
+        scopes=[[m] for m in sorted(g)]+([[1,2]] if 1 in g and 2 in g else [])
+        for maps in scopes:
+            med=g[maps[0]].get('medians')
+            if not med: continue
+            for stat,cols in STAT_COLUMNS.items():
+                if any(med[i] is None for i in cols): continue
+                yield g,maps,stat,math.floor(sum(med[i] for i in cols)*len(maps))+.5,'synthetic_player_median'
+
+
+def line_evaluation(artifact, scored, prop_lines=None):
+    """MAE, bias, Brier, log loss and 80% coverage at lines on the holdout.
+
+    Regression candidate: the served paired-map residual bootstrap, with residuals only
+    from holdout series available before the scored series started (never its own).
+    Team-kill layer: its negative-binomial forecast. Push outcomes are excluded from
+    Brier/log loss (chances are conditional on a decided result)."""
+    import dota_projection_team as team_layer
+    acc={}
+    skipped={'too_few_prior_residuals':0,'no_team_layer':0}
+    source=None
+    for g,maps,stat,line,source in _items(scored,prop_lines):
+        first=g[maps[0]];cols=STAT_COLUMNS[stat]
+        actual=sum(g[m]['target'][i] for m in maps for i in cols)
+        outs={}
+        pool,_=residual_groups(scored,first['started_at'],maps,first['facts']['values'].get('role'),
+                               artifact['training_series'],exclude_series=first['series_id'])
+        if len({x[maps[0]]['series_id'] for x in pool})>=MIN_RESIDUAL_SERIES:
+            pmf,_=bootstrap(first['prediction'],pool,maps,cols)
+            outs['regression']=pmf_summary(pmf,line)
+        else:
+            skipped['too_few_prior_residuals']+=1
+        tl=first.get('team_layer')
+        if tl:
+            outs['team_layer']=team_layer.probabilities(sum(tl['means'][i] for i in cols),tl['size'],line,len(maps))
+        else:
+            skipped['no_team_layer']+=1
+        for model,f in outs.items():
+            a=acc.setdefault((model,stat),{'n':0,'abs':0.,'err':0.,'brier':0.,'logloss':0.,'decided':0,'covered':0,'push':0})
+            a['n']+=1;a['abs']+=abs(f['projection']-actual);a['err']+=f['projection']-actual
+            a['covered']+=f['range80'][0]<=actual<=f['range80'][1]
+            if actual==line:
+                a['push']+=1;continue
+            decided=f['p_over']+f['p_under']
+            if decided<=0: continue
+            p=min(max(f['p_over']/decided,1e-6),1-1e-6);y=1.0 if actual>line else 0.0
+            a['decided']+=1;a['brier']+=(p-y)**2;a['logloss']-=y*math.log(p)+(1-y)*math.log(1-p)
+    results={}
+    for (model,stat),a in sorted(acc.items()):
+        results.setdefault(model,{})[stat]={'n':a['n'],'mae':a['abs']/a['n'],'bias':a['err']/a['n'],
+            'coverage80':a['covered']/a['n'],'pushes':a['push'],'decided':a['decided'],
+            'brier':a['brier']/a['decided'] if a['decided'] else None,
+            'log_loss':a['logloss']/a['decided'] if a['decided'] else None}
+    label=('prizepicks_line_snapshot' if prop_lines is not None else
+           'synthetic_player_median: NOT real lines (floor(player pre-forecast median x maps)+0.5)')
+    return {'line_source':label,'models':results,'skipped':skipped,'release_allowed':False,
+            'note':'Research evaluation only; nothing is promoted by this report.'}

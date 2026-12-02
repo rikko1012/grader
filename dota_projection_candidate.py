@@ -7,10 +7,12 @@ import json
 import sqlite3
 from dota_projection import History, digest, timestamp, number
 from dota_projection_fit import distribution
+import dota_projection_team as team_layer
 from gradecore.adapters import SavedProjection
 from gradecore.contracts import Offer, Prediction
 from gradecore.engine import assess
 from dota_history import scope_numbers
+from dota_projection_public import card_rows
 
 
 def stat_key(label):
@@ -47,18 +49,35 @@ def project(record, fixture, history, bundle, as_of):
     facts=history.features(pre(p),list(map(pre,own)),list(map(pre,opp)),as_of,fixture['series_id'])
     if facts['sample_maps']<5: raise ValueError('insufficient player history')
     key=stat_key(record['market']['stat'])
-    forecast=distribution(bundle['artifact'],facts,bundle['residuals'],scope_numbers(record['market']['period']),key,record['offer']['line'])
+    sides=offered_sides(record)
+    if not sides: raise ValueError('no side offered')
+    maps=scope_numbers(record['market']['period'])
+    forecast=distribution(bundle['artifact'],facts,bundle['residuals'],maps,key,record['offer']['line'])
+    # Void (map not played) is reported separately; P(over/under/push) stay conditional on played.
+    played=history.map_played_probability({q['team_id'] for q in players},fixture.get('best_of'),maps,as_of,fixture['series_id'])
+    void={'p_void':None if played['p_played'] is None else 1-played['p_played'],'void_basis':played,
+          'probabilities':'conditional_on_all_scoped_maps_played'}
+    try:
+        team=team_layer.layer(history,pre(p),list(map(pre,own)),list(map(pre,opp)),as_of,fixture['series_id'])
+        team['forecast']=team_layer.probabilities(team['means'][key],team['size'],record['offer']['line'],len(maps))
+    except (ValueError,ZeroDivisionError,TypeError) as exc:
+        team={'unavailable':str(exc),'release_allowed':False}
     identity={k:record[k] for k in ('sport','key')}
     identity.update(offer_id=record['offer']['offer_id'],revision=record['offer']['revision'],
                     event_id=record['event']['id'],player_id=record['player']['id'],
-                    stat=record['market']['stat'],scope=record['market']['period'],line=record['offer']['line'])
-    result={**forecast,'identity':identity,'made_at':at.isoformat(),'source_series_id':fixture['series_id'],
+                    stat=record['market']['stat'],scope=record['market']['period'],line=record['offer']['line'],
+                    sides=list(sides))
+    result={**forecast,**void,'identity':identity,'made_at':at.isoformat(),'source_series_id':fixture['series_id'],
             'source_player_id':p['player_id'],
-            'facts':facts,'timing_verified':bundle['artifact'].get('timing_verified',False),
+            'facts':{**facts,'team_layer':team},'timing_verified':bundle['artifact'].get('timing_verified',False),
             'offer_observed_at':record['offer'].get('seen_at')}
+    if fixture_heroes(p):
+        # Confirmed draft is a displayed fact only; the pre-draft model never consumes it.
+        result['facts']['hero_comfort_confirmed']=history.hero_comfort(
+            history.before(history.players[p['player_id']],as_of,exclude_series=fixture['series_id']),p['hero_id'])
     result['id']=digest(result)
     offer=Offer('dota','dota',record['event']['id'],record['player']['name'],key,record['market']['period'],
-                record['offer']['line'],'prizepicks',start_utc=start.isoformat())
+                record['offer']['line'],'prizepicks',start_utc=start.isoformat(),offered_sides=sides)
     prediction=Prediction(forecast['p_over'],forecast['p_under'],forecast['p_push'],forecast['projection'],
                           versions={'model_version':forecast['model_version'],'artifact_version':forecast['artifact_id']})
     adapter=SavedProjection('dota',offer,prediction,result['id'],result['made_at'],str(p['team_id']),None,None)
@@ -67,13 +86,53 @@ def project(record, fixture, history, bundle, as_of):
     return result
 
 
+def fixture_heroes(p):
+    return p.get('hero_id') is not None and p.get('draft_confirmed')
+
+
+def offered_sides(record):
+    """Sides the platform actually offers; an unoffered side is never assessed or shown."""
+    offer=record['offer']
+    out=[]
+    for side in ('over','under'):
+        value=offer.get(side)
+        if value is None and 'sides' in offer:
+            value={'offered':side in offer['sides']}
+        if isinstance(value,dict) and value.get('offered'):
+            out.append(side)
+    return tuple(out)
+
+
+def series_length(games):
+    """Number of maps the finished series actually had, or None when not provable."""
+    present={g['number'] for g in games}
+    if not present or present!=set(range(1,max(present)+1)): return None
+    played=[g.get('maps_played') for g in games if number(g.get('maps_played'))]
+    if played:
+        return played[0] if played[0]==len(present) else None
+    best_of=next((g['best_of'] for g in games if number(g.get('best_of'))),None)
+    winners=[g.get('winner_team_id') for g in games]
+    if best_of is None or None in winners: return None
+    if best_of==2: return len(present) if len(present)==2 else None
+    top=max(winners.count(t) for t in set(winners))
+    return len(present) if top>=best_of//2+1 else None
+
+
 def observed_result(forecast,maps):
-    """Research stat outcome only. Not a claim about platform void/forfeit rules."""
+    """Research stat outcome only. Not a claim about platform void/forfeit rules.
+
+    A finished series that provably ended before a scoped map records a void."""
     scope=scope_numbers(forecast['identity']['scope']);stat=stat_key(forecast['identity']['stat'])
     if not scope or stat is None: return None
     columns=('kills','assists') if stat=='kills_assists' else (stat,)
-    series=[g for g in maps if g['series_id']==forecast['source_series_id'] and g['number'] in scope]
-    if len(series)!=len(scope) or {g['number'] for g in series}!=set(scope): return None
+    games=[g for g in maps if g['series_id']==forecast['source_series_id']]
+    series=[g for g in games if g['number'] in scope]
+    if len(series)!=len(scope) or {g['number'] for g in series}!=set(scope):
+        length=series_length(games)
+        if length is not None and max(scope)>length:
+            return {'forecast_id':forecast['id'],'actual':None,'result':'void','maps_played':length,
+                    'status':'void_scoped_map_not_played','source_revision':digest(games)}
+        return None
     actual=0
     for game in series:
         player=[p for p in game['players'] if p['player_id']==forecast['source_player_id']]
@@ -98,13 +157,4 @@ def save(path, forecast):
 
 def card_context(forecast):
     """Plain facts for existing cards; never expose a shadow grade as official."""
-    lane=forecast['facts']['lane_matchup']
-    names=', '.join(p.get('nickname') or str(p['player_id']) for p in lane['opponents'])
-    rows=[{'label':'Expected opposing lane','value':names or 'Lineup not confirmed','group':'Lane matchup'},
-          {'label':'Lane pairing','value':f"{lane['lane']} vs {lane['opposing_lane']}",'group':'Lane matchup'}]
-    for key,label in [('player_kill_share','Kill share'),('player_kill_participation','Kill participation'),
-                      ('player_kills_per_min','Kills per minute'),('player_assists_per_min','Assists per minute')]:
-        value=forecast['facts']['values'].get(key)
-        if value is not None:
-            rows.append({'label':label,'value':f'{value*100:.1f}%' if 'share' in key or 'participation' in key else f'{value:.2f}', 'group':'Dota history'})
-    return rows
+    return card_rows(forecast)
