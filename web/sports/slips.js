@@ -109,11 +109,20 @@
       var again = legs.filter(function (l, i) { return res[i] && !res[i].ok && res[i].code === "updating"; });
       if (again.length) {
         await new Promise(function (r) { setTimeout(r, wait == null ? 1500 : wait); });
-        var b2 = await postApi("/api/sports/picks/track", { picks: copiedItems(again) });
-        ok += (b2.results || []).filter(function (x) { return x.ok; }).length;
-        var left = (b2.results || []).filter(function (x) { return !x.ok && x.code === "updating"; }).length;
-        if (left) return ok + " of " + legs.length + " picks tracked (stake 0) - " + left +
-          (left === 1 ? " pick" : " picks") + " not tracked: Grader is updating - copy again in a few seconds. See My picks.";
+        // review wf_4ab14450-6cd: the first pass already tracked its ok legs - a failed retry must never read as
+        // "nothing tracked", and a leg the retry refuses for another reason is still counted and named
+        var res2 = null, why = "";
+        try { res2 = (await postApi("/api/sports/picks/track", { picks: copiedItems(again) })).results || []; }
+        catch (e2) { why = "the retry did not reach Grader (" + e2.message + ") - copy again"; }
+        var ok2 = res2 ? res2.filter(function (x) { return x && x.ok; }).length : 0;
+        ok += ok2;
+        var left = again.length - ok2;
+        if (left) {
+          if (!why) why = res2.every(function (x) { return !x || x.ok || x.code === "updating"; })
+            ? "Grader is updating - copy again in a few seconds" : "Grader refused them on the retry - copy again";
+          return ok + " of " + legs.length + " picks tracked (stake 0) - " + left +
+            (left === 1 ? " pick" : " picks") + " not tracked: " + why + ". See My picks.";
+        }
       }
       return ok + " of " + legs.length + " picks tracked (stake 0) - see My picks.";
     } catch (e) { return "The picks were not tracked: " + e.message; }

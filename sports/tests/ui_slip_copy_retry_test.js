@@ -18,7 +18,9 @@ async function run(plan) {
   async function postApi(p, body) {
     calls.push(body.picks.map(x => x.record_id));
     const n = calls.length;
-    return {results: body.picks.map(x => plan(n, x))};
+    const res = body.picks.map(x => plan(n, x));
+    if (res.some(x => x === "throw")) throw new Error("HTTP 503");          // the whole POST fails (offline / 5xx)
+    return {results: res};
   }
   const names = ["trackCopied"].concat(src.indexOf("function copiedItems(") >= 0 ? ["copiedItems"] : []);
   const f = eval("(function(){" + names.map(n => grab(src, n)).join("\n") + "\nreturn trackCopied;})()");
@@ -30,5 +32,10 @@ async function run(plan) {
   out.recovers = await run((n, x) => (n === 1 && x.record_id === "r1") ? {ok: false, code: "updating", text: "Grader is updating"} : {ok: true});
   out.still = await run((n, x) => x.record_id === "r1" ? {ok: false, code: "updating", text: "Grader is updating"} : {ok: true});
   out.other = await run((n, x) => x.record_id === "r1" ? {ok: false, code: "gone", text: "gone"} : {ok: true});
+  // review wf_4ab14450-6cd: the retry POST itself fails after the first pass tracked r2
+  out.retry_throws = await run((n, x) => n === 1 ? (x.record_id === "r1" ? {ok: false, code: "updating", text: "u"} : {ok: true}) : "throw");
+  // the retry answers r1 with another refusal: still counted and named
+  out.retry_other = await run((n, x) => n === 1 ? (x.record_id === "r1" ? {ok: false, code: "updating", text: "u"} : {ok: true})
+                                                : {ok: false, code: "stale", text: "s"});
   console.log(JSON.stringify(out));
 })().catch(e => { console.error(e); process.exit(1); });
