@@ -20,7 +20,7 @@ def test_dota_tab_and_card(browser,env,monkeypatch,size):
         page.goto(env.url+'/#/board?sport=dota')
         page.locator('[data-hub="sport"][data-id="dota"]').wait_for(timeout=15000)
         page.locator('[data-hub="sport"][data-id="dota"]').click()
-        page.get_by_text('Player',exact=True).first.wait_for(timeout=10000)
+        page.locator('.h-player').filter(has_text='Player').first.wait_for(timeout=10000)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
     finally:
         c.close()
