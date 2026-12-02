@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -73,6 +74,7 @@ START_TOL_S = 30 * 60            # a start-only move smaller than this is not a 
 RESERVE_MB = 1024                # the capture stops this far ABOVE the ingestion free-disk floor and store cap (rc-1c)
 HEADROOM_CHECK_S = 300           # worker.data_mb() (a walk of SPORTS_DATA_DIR) at most once per this many seconds
 COUNTS_BUDGET_S = 2.0            # the admin counts never hold a request worker longer than this
+PROGRESS_OPS = 2000              # sqlite VM steps between deadline checks
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _FILE = re.compile(r"^raw_offers_(\d{4}-\d{2}-\d{2})\.db$")
 
@@ -107,10 +109,13 @@ def enabled(env=None) -> bool:
 
 
 def _mb(name, default):
+    """A size / floor setting in MB. A value that does not parse or is not finite (nan / inf) falls back to the default
+    (rc-1c review: FREE_MB=nan made the floor nan, and `free < nan` never skips)."""
     try:
-        return float(os.environ.get(name, default))
-    except ValueError:
+        v = float(os.environ.get(name, default))
+    except (TypeError, ValueError):
         return float(default)
+    return v if math.isfinite(v) else float(default)
 
 
 def root() -> Path:
@@ -322,12 +327,16 @@ def _epoch(t):
         return None
 
 
+def _raw_start(v):
+    return None if v is None else str(v)
+
+
 def start_moved(row, old_start):
     """A start change counts only on a row not live / in-game and only when it moved START_TOL_S or more (PrizePicks
     rolls the listed start of a started game forward every read while the row still says pre_game - RETENTION.md 1a:
     89% of new PrizePicks records). A start that appears / disappears / stops parsing counts."""
-    if row.get("live") or row.get("start_at") == old_start:
-        return False
+    if row.get("live") or _raw_start(row.get("start_at")) == _raw_start(old_start):
+        return False                                    # compared as stored (TEXT column): 1764705600 == '1764705600'
     a, b = _epoch(row.get("start_at")), _epoch(old_start)
     if a is None or b is None:
         # rc-1c: the raw start string changed and at least one side does not parse (or is missing) - a raw change, written
@@ -405,9 +414,12 @@ def ingestion_floor_mb():
     """The NBA / NFL ingestion free-disk floor (worker.DISK_FREE_FLOOR_MB, env SPORTS_DISK_FREE_FLOOR_MB)."""
     try:
         from .worker import DISK_FREE_FLOOR_MB
-        return float(DISK_FREE_FLOOR_MB)
+        v = float(DISK_FREE_FLOOR_MB)
+        if math.isfinite(v):
+            return v
     except Exception:                                 # noqa: BLE001 - same env and default as the worker
-        return _mb("SPORTS_DISK_FREE_FLOOR_MB", 5000)
+        pass
+    return _mb("SPORTS_DISK_FREE_FLOOR_MB", 5000)
 
 
 def reserve_mb():
@@ -563,7 +575,7 @@ def counts(day, platform=None, league=None, base=None, budget_s=None):
     budget = COUNTS_BUDGET_S if budget_s is None else budget_s
     deadline = time.monotonic() + budget
     con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=1.0)
-    con.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 2000)
+    stored, src = False, None
     try:
         where, args = [], []
         if platform:
@@ -576,7 +588,15 @@ def counts(day, platform=None, league=None, base=None, budget_s=None):
         meta = {k: v for k, v in con.execute("SELECT k, v FROM meta")}
         stored = meta.get("tally_from_id") == "0"
         if stored:
-            src = "stored"
+            # rc-1c review: a file rc-1c created and older code then appended to (rollback + redeploy the same UTC day)
+            # has rows without tally - ids are append-only and contiguous, so MAX(id) must equal SUM(tally.rows)
+            n_max = con.execute("SELECT COALESCE(MAX(id), 0) FROM offers").fetchone()[0]
+            n_tal = con.execute("SELECT COALESCE(SUM(rows), 0) FROM tally").fetchone()[0]
+            stored = n_max == n_tal
+        src = "stored" if stored else "scan"
+        # the budget covers the counting queries; the lookups above are index / small-table reads
+        con.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, PROGRESS_OPS)
+        if stored:
             dist = {(r[0], r[1], r[2], r[3]): (r[4], r[5]) for r in con.execute(
                 "SELECT platform, league, stat_label, projection_type, COUNT(DISTINCT offer_id), "
                 f"COUNT(DISTINCT NULLIF(player_id, '')) FROM tally_offers{w} "
@@ -593,21 +613,24 @@ def counts(day, platform=None, league=None, base=None, budget_s=None):
             tot = (sum(g["rows"] for g in groups), con.execute(
                 f"SELECT COUNT(DISTINCT platform || '|' || offer_id) FROM tally_offers{w}", args).fetchone()[0])
         else:
-            src = "scan"
             groups = [{"platform": r[0], "league": r[1], "stat_label": r[2], "projection_type": r[3], "rows": r[4],
                        "offers": r[5], "players": r[6], "new": r[7], "changed": r[8], "first": r[9], "last": r[10]}
                       for r in con.execute(
-                          "SELECT platform, league, stat_label, projection_type, COUNT(*), COUNT(DISTINCT offer_id), "
-                          "COUNT(DISTINCT player_id), SUM(change = 'new'), SUM(change = 'changed'), MIN(captured_at), "
-                          f"MAX(captured_at) FROM offers{w} GROUP BY platform, league, stat_label, projection_type "
-                          "ORDER BY COUNT(*) DESC, platform, league, stat_label, projection_type", args)]
+                          # same keys as the stored aggregates: '' and NULL are one group, '' is not a player
+                          "SELECT platform, league, NULLIF(stat_label, ''), NULLIF(projection_type, ''), COUNT(*), "
+                          "COUNT(DISTINCT offer_id), COUNT(DISTINCT NULLIF(player_id, '')), SUM(change = 'new'), "
+                          "SUM(change = 'changed'), MIN(captured_at), MAX(captured_at) FROM offers"
+                          f"{w} GROUP BY platform, league, COALESCE(stat_label, ''), COALESCE(projection_type, '') "
+                          "ORDER BY COUNT(*) DESC, platform, league, COALESCE(stat_label, ''), "
+                          "COALESCE(projection_type, '')", args)]
             tot = con.execute(f"SELECT COUNT(*), COUNT(DISTINCT platform || '|' || offer_id) FROM offers{w}",
                               args).fetchone()
     except sqlite3.OperationalError as e:
         if "interrupt" not in str(e).lower():
             raise
-        return {"day": day, "bytes": _file_bytes(path), "partial": True, "groups": [],
-                "error": f"counting stopped after {budget:g} s (file has no stored aggregates); try a platform / league filter"}
+        why = "stored aggregates" if stored else "file has no stored aggregates"
+        return {"day": day, "bytes": _file_bytes(path), "partial": True, "groups": [], "source": src,
+                "error": f"counting stopped after {budget:g} s ({why}); try a platform / league filter"}
     finally:
         con.close()
     return {"day": day, "bytes": _file_bytes(path), "rows": tot[0], "offers": tot[1], "groups": groups, "source": src,

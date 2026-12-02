@@ -610,3 +610,93 @@ def test_admin_route_shows_the_effective_floor(monkeypatch, tmp_path):
     code, b = _call(_req({"date": "2026-12-02"}))
     assert code == 200 and b["caps_mb"]["free_floor"] == round(worker.DISK_FREE_FLOOR_MB + raw_offers.RESERVE_MB)
     assert b["caps_mb"]["ingestion_floor"] == round(worker.DISK_FREE_FLOOR_MB) and b["source"] == "stored"
+
+
+# ------------------------------------------------------------------- rc-1d (independent review wf_84d39e4d-e3b)
+@pytest.mark.parametrize("val", ["nan", "inf", "-inf", "NaN"])
+def test_a_non_finite_floor_setting_never_removes_the_floor(monkeypatch, tmp_path, val):
+    # review: FREE_MB=nan made the floor nan and `free < nan` never skipped - the archive wrote below ingestion's floor
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    monkeypatch.setenv("SPORTS_RAW_OFFER_FREE_MB", val)
+    monkeypatch.setenv("SPORTS_RAW_OFFER_RESERVE_MB", val)
+    assert raw_offers.free_floor_mb() == worker.DISK_FREE_FLOOR_MB + raw_offers.RESERVE_MB
+    assert raw_offers.hook("prizepicks", "nba", pp_body(), T1)["new"] > 0          # plenty free: a day file exists
+    _free(monkeypatch, 100)
+    assert raw_offers.hook("prizepicks", "nba", pp_body(), T2)["reason"] == "disk_free_floor"
+    web._CACHE.clear()
+    code, b = _call(_req({"date": "2026-12-02"}))                     # round(nan) used to break the admin answer
+    assert code == 200 and b["caps_mb"]["free_floor"] == round(worker.DISK_FREE_FLOOR_MB + raw_offers.RESERVE_MB)
+
+
+def test_an_unchanged_numeric_start_is_not_a_change(monkeypatch, tmp_path):
+    # review: current.start_at is TEXT, so 1764705600 came back as '1764705600' and every read wrote a 'changed' row
+    for v in (1764705600, 1764705600.5):
+        assert raw_offers.start_moved({"start_at": v, "live": 0}, str(v)) is False
+    assert raw_offers.start_moved({"start_at": 1764705601, "live": 0}, "1764705600") is True    # a real raw change
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    body = deepcopy(fixture("ud_nba.json"))
+    for g in body.get("games") or ():
+        g["scheduled_at"] = 1764705600
+    n = len(body["over_under_lines"])
+    assert raw_offers.hook("underdog", "nba", body, T1)["new"] == n
+    for t in (T2, "2026-12-02T10:06:00Z"):
+        res = raw_offers.hook("underdog", "nba", body, t)
+        assert (res["changed"], res["unchanged"]) == (0, n)
+
+
+def test_stored_counts_equal_the_scan_when_labels_or_players_are_empty(monkeypatch, tmp_path):
+    # review: _tally keys '' and NULL together and never counts '' as a player; the scan must use the same keys
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    path = raw_offers.day_path("2026-12-02", base(tmp_path))
+    con = raw_offers.connect(path)
+    try:
+        r1 = _ud_row(offer_id="o1", stat_label="", player_id="")
+        r2 = _ud_row(offer_id="o2", stat_label=None, player_id=None)
+        r3 = _ud_row(offer_id="o3", stat_label=None, player_id="p9")
+        new_rows = []
+        for r in (r1, r2, r3):
+            r = dict({c: None for c in raw_offers.COLS}, **{k: v for k, v in r.items() if k in raw_offers.COLS})
+            r.update(league="nba", offer_id=r["offer_id"] if r.get("offer_id") else "x", captured_at=T1)
+            new_rows.append((r, "fp" + r["offer_id"], "new"))
+        with con:
+            con.executemany(f"INSERT INTO offers ({', '.join(raw_offers.COLS)}, change, fp, version) VALUES "
+                            f"({', '.join('?' * (len(raw_offers.COLS) + 3))})",
+                            [tuple(r[c] for c in raw_offers.COLS) + (w, fp, raw_offers.VERSION) for r, fp, w in new_rows])
+            raw_offers._tally(con, "underdog", "nba", new_rows, T1)
+    finally:
+        con.close()
+    stored = raw_offers.counts("2026-12-02", base=base(tmp_path))
+    assert stored["source"] == "stored"
+    con = sqlite3.connect(str(path))
+    con.execute("UPDATE meta SET v = '1' WHERE k = 'tally_from_id'")
+    con.commit()
+    con.close()
+    scan = raw_offers.counts("2026-12-02", base=base(tmp_path))
+    assert scan["source"] == "scan"
+    for k in ("rows", "offers", "groups"):
+        assert stored[k] == scan[k], k
+    assert [(g["stat_label"], g["rows"], g["offers"], g["players"]) for g in scan["groups"]] == [(None, 3, 3, 1)]
+
+
+def test_rows_appended_without_aggregates_fall_back_to_the_scan(monkeypatch, tmp_path):
+    # review: rc-1c creates the file, a rollback to rc-1 appends rows with no tally, rc-1c returns - counts must not
+    # silently answer 'stored' with rows missing
+    _fill(monkeypatch, 2)
+    path = raw_offers.day_path("2026-12-02", base(tmp_path))
+    con = sqlite3.connect(str(path))
+    r = con.execute(f"SELECT {', '.join(raw_offers.COLS)}, change, fp, version FROM offers LIMIT 1").fetchone()
+    con.executemany(f"INSERT INTO offers ({', '.join(raw_offers.COLS)}, change, fp, version) VALUES "
+                    f"({', '.join('?' * (len(raw_offers.COLS) + 3))})", [r[:4] + (f"old{i}",) + r[5:] for i in range(5)])
+    n = con.execute("SELECT COUNT(*) FROM offers").fetchone()[0]
+    con.commit()
+    con.close()
+    res = raw_offers.counts("2026-12-02", base=base(tmp_path))
+    assert res["source"] == "scan" and res["rows"] == n
+
+
+def test_the_stored_path_over_budget_says_so(monkeypatch, tmp_path):
+    # review: a stored-aggregate read that ran out of time claimed 'file has no stored aggregates'
+    _fill(monkeypatch, 2)
+    monkeypatch.setattr(raw_offers, "PROGRESS_OPS", 1)                  # check the deadline every VM step
+    res = raw_offers.counts("2026-12-02", base=base(tmp_path), budget_s=-1.0)       # deadline already passed
+    assert res["partial"] is True and res["source"] == "stored" and "no stored aggregates" not in res["error"]
