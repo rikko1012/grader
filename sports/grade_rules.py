@@ -264,7 +264,7 @@ def feature_best(league, rows):
     for r in rows:
         for q in r.get("quotes") or ():
             x = q.get("x") or {}
-            if x.get("b") or not x.get("ln") or x.get("gr") not in _LETTER_RANK or q.get("platform") not in PICKEM:
+            if x.get("b") or not x.get("ln") or x.get("gr") not in _LETTER_RANK or q.get("platform") not in PICKEM                     or x.get("mz"):                      # mb-1: a 0U (untested) market-graded row is never the featured prop
                 continue
             if x["ln"] not in offered_sides(q):
                 continue

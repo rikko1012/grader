@@ -447,6 +447,7 @@ export function panels(X) {
     if (!g || r.extra) return lv ? `<section class="h-gi h-gi-lvu-only" aria-labelledby="h-gi-lvu-h"><div class="h-gi-head"><h4 id="h-gi-lvu-h">Line vs usual</h4></div>${lvuTable(lv, true)}</section>` : '';
     const near = (a, b) => (a == null && b == null) || (num(a) && num(b) && Math.abs(a - b) < 1e-9);
     const side = sc.side === 'over' || sc.side === 'under' ? sc.side : null;
+    const mbB = sc.basis && sc.basis.rule === 'mb-1' ? sc.basis : null;
     /* the doc belongs to this grade only when its numbers are the record's */
     const same = (g.side || null) === side && near(g.chance, side ? sc.p_side : null) && near(g.projection, sc.projection) && near(g.line, r.offer?.line);
     const proj = sc.projection, line = r.offer?.line, gap = num(proj) && num(line) ? proj - line : null;
@@ -455,7 +456,9 @@ export function panels(X) {
     const band = rule ? (rule.lower != null && rule.upper != null ? `${giP(rule.lower)} to below ${giP(rule.upper)}` : rule.lower != null ? `at least ${giP(rule.lower)}` : rule.upper != null ? `below ${giP(rule.upper)}` : '') : '';
     const def = [
       giRow('Projection vs line', num(proj) && num(line) ? `<span class="h-gi-num">${gi1(proj)} vs ${esc(line)}</span>${gap ? ` <small class="${gap > 0 ? 'h-gi-up' : 'h-gi-dn'}"><span aria-hidden="true">${gap > 0 ? '▲' : '▼'}</span> ${gi1(Math.abs(gap))} ${gap > 0 ? 'above' : 'below'} the line</small>` : ''}` : num(proj) ? `<span class="h-gi-num">${gi1(proj)}</span>` : ''),
-      giRow('Chance', side && num(sc.p_side) ? `<span class="h-gi-num">${giP(sc.p_side)}</span>${same && g.chance_rule ? ` <small>${esc(g.chance_rule)}</small>` : ''}` : ''),
+      giRow('Chance', side && num(sc.p_side) ? `<span class="h-gi-num">${giP(sc.p_side)}</span>${mbB ? ` <small>Book price · ${esc(String(mbB.book_sources || 0))} book${mbB.book_sources === 1 ? '' : 's'} at this line</small>` : same && g.chance_rule ? ` <small>${esc(g.chance_rule)}</small>` : ''}` : ''),
+      /* mb-1 (sports SPORTS_MARKET_GRADE): the shown chance is the book price; Grader's own estimate of that side beside it */
+      ...(mbB ? [giRow('Model estimate', num(mbB.model_p) ? `<span class="h-gi-num">${giP(mbB.model_p)}</span>${mbB.capped ? ' <small>Grader favours the other side: letter capped at C</small>' : ''}` : '<small>No Grader forecast for this line</small>')] : []),
       giRow('Side', side ? `<b class="h-gi-side-${side}">${esc(sideWord(side))}</b>` : ''),
       giRow('Letter', nf ? `<b>Not offered</b> <small>${esc(cx.notOfferedWhy || '')}</small>` : letter ? `<b>${esc(letter)}</b>${band ? ` <small>Why this letter: chance ${band}</small>` : ''}` : ''),
       giRow('Stake', !nf && side && num(sc.units) ? `<span class="h-gi-num">${giN(sc.units)}U</span>${sc.stake_reason && stake?.rule ? ` <small>${esc(stake.rule)}</small>` : ''}${stake && num(stake.band_units) && stake.band_units !== sc.units ? ` <small>This chance band stakes ${giN(stake.band_units)}U before stake rules</small>` : ''}` : ''),

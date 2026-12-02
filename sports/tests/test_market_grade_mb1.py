@@ -322,3 +322,14 @@ def test_flag_on_world_grades_the_pickem_quote_by_the_market(tmp_path, monkeypat
     assert fd and all(not (q.get("x") or {}).get("mb") for q in fd)
     marks = json.loads((root / "grade_marks.json").read_text())["marks"]
     assert set(marks) == {q["r"] for q in pp}
+
+
+def test_best_prop_never_features_a_zero_unit_market_row(monkeypatch):
+    monkeypatch.setenv("NBA_BEST_PROP", "1")
+    q0 = {"record_id": "a", "platform": "underdog", "sides": [{"side": "over", "offered": True}, {"side": "under", "offered": True}],
+          "x": dict(board_view.market_grade("nba", "pra", mk(0.70)))}
+    q1 = {"record_id": "b", "platform": "underdog", "sides": q0["sides"],
+          "x": dict(board_view.market_grade("nba", "points", mk(0.58)))}
+    rows = [{"event_id": "e", "player_id": "p", "quotes": [q0]}, {"event_id": "e", "player_id": "p", "quotes": [q1]}]
+    assert grade_rules.feature_best("nba", rows) == 1
+    assert q1["x"].get("bp") == 1 and "bp" not in q0["x"]
