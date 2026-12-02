@@ -146,3 +146,21 @@ def test_live_check_holds_a_display_mismatch_for_one_second_only(monkeypatch):  
     time.sleep(1.15)
     assert ws.live_check(server, "nba", x, "under")["ok"] and len(calls) == 2
     assert ws.live_check(server, "nba", x, "under")["ok"] and len(calls) == 2   # an accepted result keeps CHECK_TTL
+
+
+def test_switch_off_live_check_keeps_mains_ttl_for_a_model_row(monkeypatch):   # delta review wf_64f07d83-4bf (parity)
+    import time
+    import server
+    monkeypatch.delenv("SPORTS_MARKET_GRADE", raising=False)
+    _, x, _ = _row(x=None)
+    assert not x.get("basis")
+    calls = []
+
+    def fake(srv, path, params, timeout=None):
+        calls.append(1)
+        return {"results": [{"ok": False, "code": "display_mismatch"} if len(calls) == 1 else {"ok": True}]}, None
+    monkeypatch.setattr(ws, "call", fake)
+    x = dict(x, po=0.3787654)                          # a key no other test uses
+    assert ws.live_check(server, "nba", x, "under")["code"] == "display_mismatch"
+    time.sleep(1.15)
+    assert ws.live_check(server, "nba", x, "under")["code"] == "display_mismatch" and len(calls) == 1   # main: CHECK_TTL

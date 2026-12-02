@@ -305,6 +305,7 @@ def marks_of(rows):
 MARKS_CHECK_S = 10.0
 _MARKS = {}
 _MARKS_LOCK = threading.Lock()     # one reload at a time (single flight); readers of a fresh cache never wait
+_GEN = {}                          # sb-1c: per league, bumped (under the lock) just BEFORE every stat of grade_marks.json
 
 
 def marks(league):
@@ -318,24 +319,35 @@ def marks(league):
         return _load_marks(league)
 
 
-def revalidate(league):
+def marks_gen(league):
+    """sb-1c: the stat generation of this league's grade_marks.json. A check reads it when it starts (see revalidate)."""
+    return _GEN.get(league, 0)
+
+
+def revalidate(league, since):
     """sb-1: the board can serve a newer grade_marks.json than this process's cache (MARKS_CHECK_S). A tracked pick whose
-    shown book price does not match calls this once: the next marks() re-stats the file - one os.stat under the lock,
-    a parse only when the mtime changed (sb-1c: no time-based rate limit - it refused the CURRENT page for up to 1 s)."""
+    shown book price does not match calls this with the generation it read when its check STARTED (marks_gen). Any build
+    its page reflects was written before that, so any stat begun after it sees that build: re-stat only when none has
+    begun since (a parse only when the mtime changed). A wave of stale refusals -> one stat, not one each (review
+    wf_64f07d83-4bf); no time-based limit, so a current page is never refused for an earlier refusal (wf_482d6a33-c01).
+    -> True if this call re-stated the file."""
+    if _GEN.get(league, 0) > since:
+        return False
     with _MARKS_LOCK:
-        c = _MARKS.get(league)
-        if c is not None:
-            _MARKS[league] = (0.0, c[1], c[2])
+        if _GEN.get(league, 0) > since:                  # another refusal re-stated it while this one waited
+            return False
+        _load_marks(league, force=True)
     return True
 
 
-def _load_marks(league):
+def _load_marks(league, force=False):
     import json
     import time
     now = time.time()
     c = _MARKS.get(league)
-    if c is not None and now - c[0] <= MARKS_CHECK_S:  # another caller reloaded while this one waited
+    if not force and c is not None and now - c[0] <= MARKS_CHECK_S:  # another caller reloaded while this one waited
         return c[2]
+    _GEN[league] = _GEN.get(league, 0) + 1               # before the stat: a stat begun after a check started sees its page
     try:
         from .snapshots import snap_root
         p = snap_root() / league / "grade_marks.json"

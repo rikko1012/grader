@@ -332,3 +332,94 @@ def test_compare_side_table_marks_the_book_price(cards):                        
     for k in ("cmp_mb_fc", "cmp_mb_nofc"):
         assert "58.0% book price" in cards[k]["side"] and "40.0% book price" in cards[k]["side"], cards[k]["side"]
     assert "book price" not in cards["cmp_model"]["side"] and "45.0%" in cards["cmp_model"]["side"]
+
+
+def _count_stats(monkeypatch):
+    import pathlib
+    n = {"stat": 0, "read": 0}
+    real_stat, real_read = pathlib.Path.stat, pathlib.Path.read_text
+
+    def st(self, *a, **k):
+        if self.name == "grade_marks.json":
+            n["stat"] += 1
+        return real_stat(self, *a, **k)
+
+    def rd(self, *a, **k):
+        if self.name == "grade_marks.json":
+            n["read"] += 1
+        return real_read(self, *a, **k)
+    monkeypatch.setattr(pathlib.Path, "stat", st)
+    monkeypatch.setattr(pathlib.Path, "read_text", rd)
+    return n
+
+
+def test_a_wave_of_stale_refusals_restats_the_marks_once(monkeypatch, tmp_path):   # delta review wf_64f07d83-4bf (herd)
+    import threading
+    RID_LAG[0] = "r-herd"
+    monkeypatch.setattr(snapshots, "snap_root", lambda: tmp_path)
+    grade_rules._MARKS.clear()
+    _marks_file(tmp_path, 0.58)
+    grade_rules.marks("nba")                                         # primed
+    n = _count_stats(monkeypatch)
+    g0 = grade_rules.marks_gen("nba")                                # every caller's check started here
+    bar, out = threading.Barrier(64), []
+
+    def run():
+        bar.wait()
+        out.append(grade_rules.revalidate("nba", g0))
+    ts = [threading.Thread(target=run) for _ in range(64)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert n == {"stat": 1, "read": 0} and out.count(True) == 1
+    assert grade_rules.revalidate("nba", grade_rules.marks_gen("nba")) and n["stat"] == 2   # a check that began later: re-stat
+    grade_rules._MARKS.clear()
+
+
+def test_switch_off_refusals_never_touch_the_marks_file(con, monkeypatch, tmp_path):   # delta review (switch-off herd)
+    got = w.world(con, [("barnes", "TOR", 1, "over", 0.56)])
+    rid, f = got["barnes"]
+    RID_LAG[0] = rid
+    monkeypatch.setattr(snapshots, "snap_root", lambda: tmp_path)
+    grade_rules._MARKS.clear()
+    _marks_file(tmp_path, 0.58)
+    grade_rules.marks("nba")
+    n = _count_stats(monkeypatch)
+    leg = {"platform": "underdog", "record_id": rid, "side": "over", "forecast_id": f.forecast_id}
+    for _ in range(20):
+        with pytest.raises(picks.Refused):
+            picks.check(con, _item(leg, shown=_mkt(0.58), grade="B"), now=w.NOW)   # basis mb-1 sent, switch OFF
+    grade_rules.letter_for("nba", rid, "over", "B")       # a model pick right after: the fresh cache still serves it
+    assert n == {"stat": 0, "read": 0}
+    grade_rules._MARKS.clear()
+
+
+def test_700_concurrent_stale_checks_stat_the_marks_a_few_times_not_per_caller(con, monkeypatch, tmp_path):   # herd
+    import threading
+    got = w.world(con, [("barnes", "TOR", 1, "over", 0.56)])
+    rid, f = got["barnes"]
+    RID_LAG[0] = rid
+    monkeypatch.setattr(snapshots, "snap_root", lambda: tmp_path)
+    monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
+    grade_rules._MARKS.clear()
+    _marks_file(tmp_path, 0.58)
+    grade_rules.marks("nba")
+    n = _count_stats(monkeypatch)
+    leg = {"platform": "underdog", "record_id": rid, "side": "over", "forecast_id": f.forecast_id}
+    dbp = store.db_path() if hasattr(store, "db_path") else None
+    bar, codes = threading.Barrier(700), []
+
+    def run():
+        c = store.connect(dbp) if dbp else con
+        bar.wait()
+        try:
+            picks.check(c, _item(leg, shown=_mkt(0.50), grade="B"), now=w.NOW)
+            codes.append("ok")
+        except picks.Refused as e:
+            codes.append(e.code)
+    ts = [threading.Thread(target=run) for _ in range(700)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    print("700-wave stats", n)
+    assert codes.count("display_mismatch") == 700 and n["read"] == 0
+    assert n["stat"] <= 35, n                       # was 130-300 per wave on 1cc11205 (one per refusal)
+    grade_rules._MARKS.clear()

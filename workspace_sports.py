@@ -1004,7 +1004,7 @@ def live_check(srv, lg, x, side):
             doc, _ = call(srv, "/api/sports/picks/check", {"picks": json.dumps([item], separators=(",", ":"))}, timeout=CHECK_TIMEOUT)
             res = (doc.get("results") or [None])[0]
             # sb-1c: a display_mismatch can be the hub index behind a new build - never hold it for the full CHECK_TTL
-            ttl = 1 if res and res.get("code") == "display_mismatch" else CHECK_TTL
+            ttl = 1 if res and res.get("code") == "display_mismatch" and x.get("basis") else CHECK_TTL   # mb-1 rows only
             return (200, res, ttl) if res else (200, {"state": "retry"}, 1)
         except Down:
             return 200, {"state": "retry"}, 1

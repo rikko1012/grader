@@ -309,12 +309,16 @@ def check(con, item, now=None):
     basis = item.get("basis")
     if basis is not None and basis != MB_BASIS:
         raise ValueError("basis must be 'mb-1' or absent")
+    from . import board_view, grade_rules
+    gen0 = grade_rules.marks_gen(o.league)              # sb-1c: read BEFORE the marks are judged (see revalidate)
     try:
         mb_p, mb_mark = _mb_served(o, rid, basis, shown)
     except Refused:
-        # the page can be newer than this process's grade_marks cache (MARKS_CHECK_S): re-stat the file once, judge again
-        from . import grade_rules
-        grade_rules.revalidate(o.league)
+        if not board_view.market_grade_on(o.league):    # switch off: no file can change the answer (main: no re-check)
+            raise
+        # the page can be newer than this process's grade_marks cache (MARKS_CHECK_S): unless a stat began after this
+        # check did, re-stat the file once; then judge again
+        grade_rules.revalidate(o.league, gen0)
         mb_p, mb_mark = _mb_served(o, rid, basis, shown)
     via = None
     if fid:
