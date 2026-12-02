@@ -296,35 +296,100 @@ def marks_of(rows):
 
 # ------------------------------------------------------------------------------------- readers (slip pool, tracked picks)
 MARKS_CHECK_S = 10.0
-_MARKS = {}
+MARKS_RETRY_S = 1.0                # mr-1: after a failed read, the next attempt waits this long (one attempt per league)
+MARKS_RETAIN_S = 25 * 60           # mr-1: a retained snapshot is never used longer than the freshness rule (picks STALE_S)
+_MARKS = {}                        # league -> (checked_at, mtime_ns or None, marks)  - the last VERIFIED read
+_FAIL = {}                         # league -> {"next_try", "first_at", "error", "retained_since"} while reads fail
+_MARKS_LOCK = __import__("threading").Lock()
 
 
 def marks(league):
     """{record_id: mark} from the league's last snapshot grade_marks.json (write_grade_marks). Cached per league; the
-    file's mtime is re-checked every MARKS_CHECK_S seconds. A missing / unreadable file -> {} (nothing changes)."""
+    file's mtime is re-checked every MARKS_CHECK_S seconds. A missing file -> {} (no marks published: nothing changes).
+    mr-1 (Codex 2026-12-02): a TRANSIENT failure (a stat / read refused - e.g. a Windows sharing violation while the
+    snapshot is replaced -, or a malformed file) never replaces the last verified marks with {}: they are retained (for
+    at most MARKS_RETAIN_S since they were verified) and the read is retried at most once per MARKS_RETRY_S per league,
+    one caller at a time. Retained marks are not current: marks_status() says so and Track refuses with a retry."""
+    import time
+    now = time.time()
+    c, f = _MARKS.get(league), _FAIL.get(league)
+    if f is None and c is not None and now - c[0] <= MARKS_CHECK_S:
+        return c[2]
+    if f is not None and now < f["next_try"]:
+        return _retained(league, c, now)
+    with _MARKS_LOCK:                                    # one read per expiry / per retry, however many callers wait
+        return _load_marks(league)
+
+
+def _retained(league, c, now):
+    """The last verified marks while reads fail - only within MARKS_RETAIN_S of their verification - else {}."""
+    return c[2] if _retaining(league, c, now) else {}
+
+
+def _retaining(league, c, now):
+    f = _FAIL.get(league)
+    return c is not None and f is not None and f.get("retained_since") is not None and now - c[0] <= MARKS_RETAIN_S
+
+
+def marks_status(league):
+    """mr-1: 'ok' (the marks are the file as last read), 'retained' (a read failed; the last verified marks are served,
+    NOT current) or 'unavailable' (a read failed and no verified marks are retained). Triggers a read when one is due."""
+    import time
+    marks(league)
+    if _FAIL.get(league) is None:
+        return "ok"
+    return "retained" if _retaining(league, _MARKS.get(league), time.time()) else "unavailable"
+
+
+def _load_marks(league):
     import json
     import time
     now = time.time()
-    c = _MARKS.get(league)
-    if c is not None and now - c[0] <= MARKS_CHECK_S:
+    c, f = _MARKS.get(league), _FAIL.get(league)
+    if f is None and c is not None and now - c[0] <= MARKS_CHECK_S:   # another caller read it while this one waited
         return c[2]
+    if f is not None and now < f["next_try"]:                          # another caller's retry just failed
+        return _retained(league, c, now)
     try:
         from .snapshots import snap_root
         p = snap_root() / league / "grade_marks.json"
         mt = p.stat().st_mtime_ns
-    except (OSError, ValueError):
-        _MARKS[league] = (now, None, {})
+    except FileNotFoundError:
+        _MARKS[league] = (now, None, {})                 # no marks published: a verified empty answer (as before)
+        _FAIL.pop(league, None)
         return {}
-    if c is not None and c[1] == mt:
+    except (OSError, ValueError) as e:
+        return _failed(league, c, now, e)
+    if f is None and c is not None and c[1] == mt:
         _MARKS[league] = (now, mt, c[2])
         return c[2]
     try:
-        d = json.loads(p.read_text(encoding="utf-8")).get("marks") or {}
-        d = d if isinstance(d, dict) else {}
-    except (OSError, ValueError, AttributeError):
-        d = {}
-    _MARKS[league] = (now, mt, d)
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict):
+            raise ValueError("grade_marks.json is not an object")
+        d = doc.get("marks")
+        if d is None:
+            d = {}                                       # a valid snapshot that publishes no marks
+        if not isinstance(d, dict):
+            raise ValueError("marks is not an object")
+    except FileNotFoundError:
+        _MARKS[league] = (now, None, {})
+        _FAIL.pop(league, None)
+        return {}
+    except (OSError, ValueError, AttributeError) as e:  # locked / replaced mid-read / malformed (incl. not a JSON object)
+        return _failed(league, c, now, e)
+    _MARKS[league] = (now, mt, d)                        # verified - a legitimately empty file replaces the old marks too
+    _FAIL.pop(league, None)
     return d
+
+
+def _failed(league, c, now, e):
+    f = _FAIL.get(league) or {"first_at": now, "retained_since": None}
+    f["next_try"], f["error"] = now + MARKS_RETRY_S, type(e).__name__
+    if f["retained_since"] is None and c is not None:
+        f["retained_since"] = now
+    _FAIL[league] = f
+    return _retained(league, c, now)
 
 
 def letter_for(league, rid, side, letter):

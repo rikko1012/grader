@@ -290,6 +290,12 @@ def check(con, item, now=None):
     shown_grade = item.get("grade")
     if shown_grade is not None and shown_grade not in GRADES:
         raise ValueError("grade must be A, B, C or Lean")
+    if shown_grade is not None and fc and rid:
+        # mr-1: the shown letter is checked against the board's grade marks; while they cannot be read (retained after a
+        # failed read, or none) the letter cannot be verified - an explicit retry, never a guess or a dropped letter
+        from . import grade_rules
+        if grade_rules.marks_status(o.league) != "ok":
+            raise Refused("stale", "Grader is updating this line - try again in a few seconds")
     expect = research_grade(fc, side, o.league, displayed, rid) if fc else None
     mismatch = None
     if shown_grade is not None and shown_grade != expect:      # never a letter the forecast record cannot carry
