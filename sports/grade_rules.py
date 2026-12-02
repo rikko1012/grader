@@ -349,6 +349,17 @@ def _load_marks(league, force=False):
         return c[2]
     _GEN[league] = _GEN.get(league, 0) + 1               # before the stat: a stat begun after a check started sees its page
     try:
+        return _read_marks(league, c, now)
+    except BaseException:
+        # sb-1e (review wf_ce240e15-4c0): an unexpected error (MemoryError, RecursionError ...) stored nothing, so the
+        # generation must not claim a stat happened - every bump is under _MARKS_LOCK, so the rollback is exact
+        _GEN[league] -= 1
+        raise
+
+
+def _read_marks(league, c, now):
+    import json
+    try:
         from .snapshots import snap_root
         p = snap_root() / league / "grade_marks.json"
         mt = p.stat().st_mtime_ns

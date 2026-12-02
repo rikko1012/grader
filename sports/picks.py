@@ -121,14 +121,15 @@ GRADES = ("A", "B", "C", "Lean")
 GRADE_RULE = "rg-1"
 
 
-def research_grade(fc, side, league, probs=None, rid=None):
+def research_grade(fc, side, league, probs=None, rid=None, market=True):
     """The board's research letter (sports/board_view rg-1) this forecast can carry on `side`: the lean rule (chance >
     50% and the mean on that side), no vg-1 hold while containment is on, no sg-2 hold (the ratio / floor / certain
     rules re-checked here, the history rules read from the board's last sanity.json for this record); else None. The
     board's market (N4) hold is applied by the page before it shows a letter - a letter it did show must equal this.
-    probs = the DISPLAYED chances ({p_over, p_under}: the quote's cal-mi-1 chance when the board showed one)."""
+    probs = the DISPLAYED chances ({p_over, p_under}: the quote's cal-mi-1 chance when the board showed one).
+    market=False: the caller already judged this row NOT market-graded (check's single basis read) - never re-read it."""
     from . import board_view, grade_rules
-    mbm = grade_rules.market_mark(league, rid) if rid is not None else None
+    mbm = grade_rules.market_mark(league, rid) if rid is not None and market else None
     if mbm and not board_view.contain_reason(league, fc.stat):    # mb-1 (SPORTS_MARKET_GRADE): the board's market-side
         return mbm.get("gr") if mbm["ln"] == side else None        # letter on this quote, never the other side
     if fc.p_over is None or fc.p_under is None or fc.model_version not in board_view.scout_models():
@@ -224,12 +225,6 @@ def _mb_served(o, rid, basis, shown):
             if v is not None and abs(v - mb_p[k]) > DISPLAY_TOL:
                 raise Refused("display_mismatch", "The chance shown differs from Grader's record - refresh")
     return mb_p, mb_mark
-
-
-def _mb_letter(league, rid, side):
-    from . import grade_rules
-    m = grade_rules.market_mark(league, rid)
-    return m.get("gr") if m and m.get("ln") == side else None
 
 
 def cal_quote(league, rid, fid):
@@ -368,8 +363,12 @@ def check(con, item, now=None):
     shown_grade = item.get("grade")
     if shown_grade is not None and shown_grade not in GRADES:
         raise ValueError("grade must be A, B, C or Lean")
-    expect = research_grade(fc, side, o.league, displayed, rid) if fc else (
-        _mb_letter(o.league, rid, side) if mb_p else None)
+    # sb-1e (review wf_ce240e15-4c0): the letter is judged on the SAME marks read as the price - a build landing
+    # mid-check must not drop the shown letter (book price row) or swap in a book letter (model row)
+    if mb_p:
+        expect = mb_mark.get("gr") if mb_mark.get("ln") == side else None
+    else:
+        expect = research_grade(fc, side, o.league, displayed, rid, market=False) if fc else None
     mismatch = None
     if shown_grade is not None and shown_grade != expect:      # never a letter the forecast record cannot carry
         mismatch, shown_grade = shown_grade, None

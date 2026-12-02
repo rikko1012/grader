@@ -462,3 +462,72 @@ def test_a_refusal_waits_for_a_reload_already_in_flight(monkeypatch, tmp_path): 
     t.join(5)
     assert got["pl"] == 0.61                                         # B judged build2, never the old cache
     grade_rules._MARKS.clear()
+
+
+def _swap_marks_after_first_read(monkeypatch, first, then):
+    """grade_rules.marks returns `first` on its first call and `then` afterwards: a build landing mid-check."""
+    n = [0]
+
+    def fake(lg):
+        n[0] += 1
+        return first if n[0] == 1 else then
+    monkeypatch.setattr(grade_rules, "marks", fake)
+    return n
+
+
+@pytest.mark.parametrize("fid", [True, False])
+@pytest.mark.parametrize("v3", [{"gr": "A", "ln": "over", "mb": "mb-1", "pl": 0.66, "pp": 0.05}, None,
+                                {"gr": "B", "ln": "under", "mb": "mb-1", "pl": 0.58, "pp": 0.05}],
+                         ids=["letter_moved", "mark_removed", "side_flipped"])
+def test_a_build_landing_mid_check_keeps_the_letter_the_price_was_judged_with(con, monkeypatch, fid, v3):   # TOCTOU
+    legs, _ = _pool_marks(con, monkeypatch, MARK)
+    leg = legs["barnes"]
+    rid = leg["record_id"]
+    monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
+    _swap_marks_after_first_read(monkeypatch, {rid: dict(MARK)}, {rid: v3} if v3 else {})
+    rec = picks.check(con, _item(leg, shown=_mkt(), grade="B", fid=fid), now=w.NOW)
+    assert rec["basis"]["gr"] == "B" and rec["grade_shown"] == "B" and "grade_not_recorded" not in rec
+
+
+def test_a_mark_appearing_mid_check_never_swaps_a_model_rows_letter(con, monkeypatch):   # TOCTOU (reverse)
+    rid, f0 = w.world(con, [("ok", "BOS", 3, "under", 0.60)])["ok"]
+    leg = {"platform": "underdog", "record_id": rid, "side": "under", "forecast_id": f0.forecast_id}
+    from sports import board_view
+    monkeypatch.setattr(board_view, "scout_models", lambda: ("sm-1", "mi-1", f0.model_version))   # a lettered fixture
+    monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
+    monkeypatch.setattr(grade_rules, "marks", lambda lg: {})
+    f = store.get(con, leg["forecast_id"])
+    shown = {"p_over": f.p_over, "p_under": f.p_under, "p_push": f.p_push}
+    side = leg["side"]
+    base = picks.check(con, _item(leg, basis=None, shown=shown), now=w.NOW)   # the model basis, no mark
+    letter = picks.research_grade(f, side, "nba", None, rid)
+    assert letter is not None                                        # a lettered model row
+    _swap_marks_after_first_read(monkeypatch, {}, {rid: dict(MARK, gr="C", ln=side)})   # a letter unlike the model's
+    rec = picks.check(con, _item(leg, basis=None, shown=shown, grade=letter), now=w.NOW)
+    assert rec["displayed_source"] == base["displayed_source"] and rec["grade_shown"] == letter
+    assert "grade_not_recorded" not in rec
+
+
+def test_a_reload_that_raises_never_advances_the_generation(monkeypatch, tmp_path):   # review wf_ce240e15-4c0
+    import pathlib
+    RID_LAG[0] = "r-raise"
+    monkeypatch.setattr(snapshots, "snap_root", lambda: tmp_path)
+    grade_rules._MARKS.clear()
+    _marks_file(tmp_path, 0.58)
+    grade_rules.marks("nba")
+    _marks_file(tmp_path, 0.61)
+    g0 = grade_rules.marks_gen("nba")
+    real = pathlib.Path.read_text
+
+    def boom(self, *a, **k):
+        if self.name == "grade_marks.json":
+            raise RecursionError("test")
+        return real(self, *a, **k)
+    monkeypatch.setattr(pathlib.Path, "read_text", boom)
+    with pytest.raises(RecursionError):
+        grade_rules.revalidate("nba", g0)
+    assert grade_rules.marks_gen("nba") == g0 and not grade_rules._MARKS_LOCK.locked()
+    monkeypatch.setattr(pathlib.Path, "read_text", real)
+    assert grade_rules.revalidate("nba", g0)                         # the waiting check re-stats itself
+    assert grade_rules.marks("nba")["r-raise"]["pl"] == 0.61
+    grade_rules._MARKS.clear()
