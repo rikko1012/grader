@@ -160,31 +160,101 @@ def residual_groups(scored, as_of, maps, role=None, training_series=(), exclude_
     return complete, pool
 
 
-def bootstrap(base, groups, maps, columns):
-    """Paired-map multiplicative residual bootstrap on the player's own scale.
+def poisson_cdf(mu, kmax):
+    """[F(0), ..., F(kmax)] of Poisson(mu), computed in log space."""
+    mu = max(mu, 1e-9)
+    out, total = [], 0.0
+    for k in range(kmax+1):
+        total += math.exp(k*math.log(mu) - mu - math.lgamma(k+1))
+        out.append(min(total, 1.0))
+    return out
 
-    Residual r = (observed+0.5)/(predicted+0.5) from the same series and player, so a
-    support's simulated values are scaled by the support's mean, not by pooled
-    carry-sized additive errors. Simulated per-map count = (base+0.5)*r-0.5. Because
-    E[r]=1 for an unbiased model, the simulated mean equals base. Clipping at 0 adds
-    a small upward bias; each component is rescaled so its weighted mean stays equal
-    to the unclipped mean. Each series has equal weight."""
+
+def _support(mu):
+    return int(mu + 12*math.sqrt(mu) + 25)
+
+
+def pit_interval(y, pred):
+    """Randomised-PIT interval [F(y-1), F(y)] of a count y under Poisson(pred)."""
+    y = max(int(round(y)), 0)
+    cdf = poisson_cdf(pred, max(y, 1))
+    return (cdf[y-1] if y > 0 else 0.0), cdf[y]
+
+
+def map_interval(lo, hi, cdf):
+    """Count PMF at the target scale for a uniform u on [lo, hi]: the share of the
+    interval falling in each Poisson(base) quantile cell [F(k-1), F(k)]."""
+    out = {}
+    width = hi - lo
+    prev = 0.0
+    for k, c in enumerate(cdf):
+        c = 1.0 if k == len(cdf)-1 else c
+        if width <= 1e-12:
+            if c >= lo:
+                return {k: 1.0}
+        else:
+            share = max(0.0, min(hi, c) - max(lo, prev))/width
+            if share > 0:
+                out[k] = share
+        prev = c
+    return out or {len(cdf)-1: 1.0}
+
+
+def _convolve(a, b):
+    out = {}
+    for i, p in a.items():
+        for j, q in b.items():
+            out[i+j] = out.get(i+j, 0.0) + p*q
+    return out
+
+
+def tilt_to_mean(pmf, target):
+    """Exponential tilt p_k*exp(t*k) that sets the PMF mean to target (shape kept)."""
+    keys = sorted(pmf)
+    def mean(t):
+        w = [pmf[k]*math.exp(t*(k-keys[-1])) for k in keys]
+        return sum(k*x for k, x in zip(keys, w))/sum(w), w
+    if target <= keys[0] or target >= keys[-1]:
+        return pmf
+    lo, hi = -20.0, 20.0
+    for _ in range(100):
+        mid = (lo+hi)/2
+        if mean(mid)[0] < target: lo = mid
+        else: hi = mid
+    w = mean((lo+hi)/2)[1]; total = sum(w)
+    return {k: x/total for k, x in zip(keys, w) if x/total > 0}
+
+
+def bootstrap(base, groups, maps, columns):
+    """Paired-map PIT (quantile) residual bootstrap on the player's own scale.
+
+    Each pooled observation y with prediction pred becomes a scale-free residual: its
+    randomised PIT interval [F_pred(y-1), F_pred(y)] under Poisson(pred). That interval
+    is mapped back through Poisson(base) (exactly, as a PMF, no random draws), so a
+    support drawing on carry residuals gets a support-shaped spread and vice versa. A
+    calibrated Poisson pool reproduces Poisson(base) exactly; an over/under-dispersed pool
+    transfers its dispersion through U-shaped / peaked PIT values. The maps and columns
+    of one (series, player) group stay together (paired), keeping map-to-map and
+    kills/assists correlation. Each series has equal weight. A final exponential tilt keeps
+    the mean at the base projection (unbiased-model assumption, as before)."""
     series_n = len({g[maps[0]]['series_id'] for g in groups})
     counts = {}
     for g in groups:
         sid = g[maps[0]]['series_id']; counts[sid] = counts.get(sid, 0)+1
-    weights = [1/(series_n*counts[g[maps[0]]['series_id']]) for g in groups]
-    comps = {}
-    for m in maps:
-        for i in columns:
-            raw = [(base[i]+.5)*(g[m]['target'][i]+.5)/(g[m]['prediction'][i]+.5)-.5 for g in groups]
-            clipped = [max(0.0, v) for v in raw]
-            want = sum(w*v for w, v in zip(weights, raw))
-            have = sum(w*v for w, v in zip(weights, clipped))
-            factor = max(want, 0.0)/have if have > 0 else 0.0
-            comps[(m, i)] = [v*factor for v in clipped]
-    totals = [sum(comps[key][j] for key in comps) for j in range(len(groups))]
-    return count_pmf(list(zip(totals, weights))), series_n
+    cdfs = {i: poisson_cdf(base[i], _support(base[i])) for i in columns}
+    pmf = {}
+    for g in groups:
+        w = 1/(series_n*counts[g[maps[0]]['series_id']])
+        total = {0: 1.0}
+        for m in maps:
+            for i in columns:
+                lo, hi = pit_interval(g[m]['target'][i], max(g[m]['prediction'][i], 1e-6))
+                total = _convolve(total, map_interval(lo, hi, cdfs[i]))
+        for k, p in total.items():
+            pmf[k] = pmf.get(k, 0.0) + w*p
+    norm = sum(pmf.values())
+    pmf = {k: p/norm for k, p in sorted(pmf.items()) if p > 0}
+    return tilt_to_mean(pmf, sum(base[i] for i in columns)*len(maps)), series_n
 
 
 def distribution(artifact, facts, scored, maps, stat, line):
@@ -207,7 +277,7 @@ def distribution(artifact, facts, scored, maps, stat, line):
     base=predict_map(artifact,facts)
     pmf, series_n = bootstrap(base, complete, maps, columns)
     return {**pmf_summary(pmf, line),'base_projection':sum(base[i] for i in columns)*len(maps),
-            'residual_series':series_n,'residual_pool':pool,'residual_kind':'multiplicative_paired_map',
+            'residual_series':series_n,'residual_pool':pool,'residual_kind':'poisson_pit_paired_map',
             'conditional_on_played':True,
             'model_version':VERSION,'artifact_id':artifact['id'],'release_allowed':False}
 

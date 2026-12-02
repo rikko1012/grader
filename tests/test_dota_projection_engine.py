@@ -76,6 +76,34 @@ def test_bootstrap_mean_matches_base_projection(base, monkeypatch):
     assert two['projection'] == pytest.approx(2*base, rel=.10) and two['residual_pool'] == 'role'
 
 
+def poisson_tail(mu, line):
+    return 1 - sum(math.exp(-mu)*mu**k/math.factorial(k) for k in range(int(math.floor(line))+1))
+
+
+@pytest.mark.parametrize('preds', [(4, 5, 6, 7, 8, 9), (0.7, 1.0, 4, 6, 8), (0.5, 1, 1.5, 2)])
+@pytest.mark.parametrize('base', [1.0, 8.0])
+def test_bootstrap_spread_matches_poisson_on_calibrated_pool(preds, base):
+    """Calibrated Poisson pool (y ~ Poisson(pred)) -> the simulated PMF at any base is
+    Poisson(base): variance and tails, not only the mean, whatever the pool's scale."""
+    import numpy as np
+    rng = np.random.default_rng(7)
+    groups = [{1: {'series_id': s, 'target': [int(rng.poisson(mu))]*3, 'prediction': [mu]*3}}
+              for s in range(400) for mu in preds]
+    pmf, _ = bootstrap([base]*3, groups, [1], (0,))
+    mean = sum(k*p for k, p in pmf.items()); var = sum((k-mean)**2*p for k, p in pmf.items())
+    assert mean == pytest.approx(base, rel=1e-6)
+    assert var == pytest.approx(base, rel=.08)
+    for line in (base-.5, base+1.5, base+4.5) if base > 1 else (.5, 2.5):
+        assert sum(p for k, p in pmf.items() if k > line) == pytest.approx(poisson_tail(base, line), abs=.015)
+
+
+def test_bootstrap_transfers_overdispersion():
+    groups = [{1: {'series_id': s, 'target': [y]*3, 'prediction': [5]*3}} for s, y in enumerate([0, 1, 2, 8, 9, 10]*20)]
+    pmf, _ = bootstrap([8.0]*3, groups, [1], (0,))
+    mean = sum(k*p for k, p in pmf.items()); var = sum((k-mean)**2*p for k, p in pmf.items())
+    assert mean == pytest.approx(8.0, rel=1e-6) and var > 1.5*8
+
+
 def test_count_rule_is_explicit_and_mean_preserving():
     pmf = count_pmf([(2.5, 1.0), (0.5, 1.0)])
     assert pmf == {0: .25, 1: .25, 2: .25, 3: .25}           # no half-to-even: 2.5 -> 2 and 3 equally
