@@ -22,11 +22,13 @@ rows SCOUT_SOCCER_PP_ALT_MAX keeps (the rest never reach memory); a failed read 
 failed read are never captured).
 
 Storage: <SPORTS_DATA_DIR>/raw_offers/raw_offers_<YYYY-MM-DD>.db (UTC day of captured_at) - daily rotation, one SQLite
-file per day (the pregame_news.db pattern: append-only table guarded by triggers + a `current` table that makes writes
-change-only). A row is written when an offer is new TODAY or its line / variant / sides / start changed. A start change
+file per day (the pre-game news archive pattern: append-only table guarded by triggers + a `current` table that makes writes
+change-only). A row is written when an offer is new TODAY or a material field changed (rc-1b, see material(): player / event /
+stat / projection type, line, variant, sides, wager, status / live, and on pre-game rows the PrizePicks price flags and
+the Underdog per-side status / payout multiplier / price and boost) or its start moved. A start change
 counts only on a row not flagged live / in-game and only when it moved START_TOL_S (30 min) or more from the last written
-start (PrizePicks rolls a started game's listed start forward every read, even on rows still marked pre_game). Payout
-multipliers / prices are stored on each written row but are not change keys. Each day file starts empty, so the first
+start (PrizePicks rolls a started game's listed start forward every read, even on rows still marked pre_game). Clock fields
+(updated / board / expires times) and display text are not change keys; in-game price churn is not one either. Each day file starts empty, so the first
 read after 00:00 UTC writes every listed offer once (each file is self-contained).
 Bounds: SPORTS_RAW_OFFER_DAY_MB (default 200) per day file, SPORTS_RAW_OFFER_MAX_MB (default 4000) for the whole
 folder, SPORTS_RAW_OFFER_FREE_MB (default 2048) free-disk floor; over any of them rows are skipped and counted
@@ -258,10 +260,43 @@ def ud_rows(body, league, captured_at, source_league=None):
         yield row
 
 
+# Material change key (rc-1b, review 2026-12-02): identity, offer terms, availability and price / payout fields. Polling and
+# clock fields (captured_at, source_updated_at, board_time, expires_at) and display text (names, titles) are NOT in it.
+# Start is compared separately (start_moved) with a tolerance. Price fields are left out on live / in-game rows: in-game
+# payouts move every read and are not pre-game evidence (a live row still records line / sides / status changes).
+_PP_PRICE_FLAGS = ("adjusted_odds", "is_promo", "flash_sale_line_score", "refundable")
+_UD_PRICE_FLAGS = ("boost", "non_discounted_stat_value")
+
+
+def _flags(row):
+    f = row.get("flags")
+    if isinstance(f, dict):
+        return f
+    try:
+        v = json.loads(f) if f else {}
+    except (TypeError, ValueError):
+        return {}
+    return v if isinstance(v, dict) else {}
+
+
+def material(row):
+    """The fields whose change is a real change of the offer (see above)."""
+    key = {k: row.get(k) for k in ("player_id", "event_id", "stat_label", "projection_type", "line", "variant", "sides",
+                                   "wager_raw", "status", "live")}
+    f = _flags(row)
+    if not row.get("live"):
+        if row.get("platform") == "underdog":
+            key.update({k: f.get(k) for k in _UD_PRICE_FLAGS})
+            key["options"] = f.get("options")            # per side: status, payout_multiplier, american_price
+        else:
+            key.update({k: f.get(k) for k in _PP_PRICE_FLAGS})
+    return key
+
+
 def fingerprint(row):
-    """The change key: line, variant, sides. Start is compared separately (start_moved) with a tolerance."""
-    key = [row.get("line"), row.get("variant"), row.get("sides")]
-    return hashlib.sha1(json.dumps(key, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()[:20]
+    """The change key = hash of material(row)."""
+    return hashlib.sha1(json.dumps(material(row), sort_keys=True, separators=(",", ":"), default=str)
+                        .encode("utf-8")).hexdigest()[:20]
 
 
 def _epoch(t):
