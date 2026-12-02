@@ -415,11 +415,14 @@ def ingestion_floor_mb():
     try:
         from .worker import DISK_FREE_FLOOR_MB
         v = float(DISK_FREE_FLOOR_MB)
-        if math.isfinite(v):
-            return v
     except Exception:                                 # noqa: BLE001 - same env and default as the worker
-        pass
-    return _mb("SPORTS_DISK_FREE_FLOOR_MB", 5000)
+        try:
+            v = float(os.environ.get("SPORTS_DISK_FREE_FLOOR_MB", 5000))
+        except (TypeError, ValueError):
+            v = 5000.0
+    # +inf = ingestion always paused -> the capture never writes either (rc-1d review); nan / -inf (ingestion never
+    # pauses) -> the default 5000, which is stricter than the worker
+    return v if (math.isfinite(v) or v == math.inf) else 5000.0
 
 
 def reserve_mb():
@@ -590,8 +593,8 @@ def counts(day, platform=None, league=None, base=None, budget_s=None):
         if stored:
             # rc-1c review: a file rc-1c created and older code then appended to (rollback + redeploy the same UTC day)
             # has rows without tally - ids are append-only and contiguous, so MAX(id) must equal SUM(tally.rows)
-            n_max = con.execute("SELECT COALESCE(MAX(id), 0) FROM offers").fetchone()[0]
-            n_tal = con.execute("SELECT COALESCE(SUM(rows), 0) FROM tally").fetchone()[0]
+            n_max, n_tal = con.execute("SELECT (SELECT COALESCE(MAX(id), 0) FROM offers), "       # one statement =
+                                       "(SELECT COALESCE(SUM(rows), 0) FROM tally)").fetchone()   # one snapshot
             stored = n_max == n_tal
         src = "stored" if stored else "scan"
         # the budget covers the counting queries; the lookups above are index / small-table reads

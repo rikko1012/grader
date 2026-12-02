@@ -8,6 +8,7 @@ at most 400). Answers come from a 60-s cache.
 """
 from __future__ import annotations
 
+import math
 import os
 import re
 from datetime import datetime, timezone
@@ -17,6 +18,11 @@ from . import raw_offers
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _KEY = re.compile(r"^[a-z0-9_]{1,32}$")
 
+
+
+def _mb_out(v):
+    """A floor in whole MB for the admin answer; an infinite floor (never write) is shown as "inf", never raises."""
+    return round(v) if math.isfinite(v) else "inf"
 
 def _int(v, default, lo, hi):
     try:
@@ -55,6 +61,6 @@ def admin(req):
                offset=offset, limit=limit, next_offset=offset + limit if offset + limit < len(groups) else None,
                caps_mb={"day": os.environ.get("SPORTS_RAW_OFFER_DAY_MB", "200"),
                         "total": os.environ.get("SPORTS_RAW_OFFER_MAX_MB", "4000"),
-                        "free_floor": round(raw_offers.free_floor_mb()),        # rc-1c: effective floor
-                        "ingestion_floor": round(raw_offers.ingestion_floor_mb()), "reserve": round(raw_offers.reserve_mb())})
+                        "free_floor": _mb_out(raw_offers.free_floor_mb()),        # rc-1c: effective floor
+                        "ingestion_floor": _mb_out(raw_offers.ingestion_floor_mb()), "reserve": _mb_out(raw_offers.reserve_mb())})
     return 200, out

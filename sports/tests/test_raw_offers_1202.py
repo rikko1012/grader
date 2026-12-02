@@ -700,3 +700,21 @@ def test_the_stored_path_over_budget_says_so(monkeypatch, tmp_path):
     monkeypatch.setattr(raw_offers, "PROGRESS_OPS", 1)                  # check the deadline every VM step
     res = raw_offers.counts("2026-12-02", base=base(tmp_path), budget_s=-1.0)       # deadline already passed
     assert res["partial"] is True and res["source"] == "stored" and "no stored aggregates" not in res["error"]
+
+
+def test_an_infinite_ingestion_floor_means_the_capture_never_writes(monkeypatch, tmp_path):
+    # rc-1d re-review: worker floor inf = ingestion always paused; the archive must not fall back to 6024 and keep writing
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    raw_offers.hook("prizepicks", "nba", pp_body(), T1)                # a day file for the admin answer
+    monkeypatch.setattr(worker, "DISK_FREE_FLOOR_MB", float("inf"))
+    _free(monkeypatch, 7000)
+    assert raw_offers.free_floor_mb() == float("inf")
+    body = pp_body()
+    body["data"][0]["attributes"]["line_score"] = 99.5
+    res = raw_offers.hook("prizepicks", "nba", body, T2)
+    assert res["reason"] == "disk_free_floor" and res["new"] == res["changed"] == 0
+    web._CACHE.clear()
+    code, b = _call(_req({"date": "2026-12-02"}))
+    assert code == 200 and b["caps_mb"]["free_floor"] == "inf" and b["caps_mb"]["ingestion_floor"] == "inf"
+    monkeypatch.setattr(worker, "DISK_FREE_FLOOR_MB", float("nan"))   # nan: stricter default, never below it
+    assert raw_offers.ingestion_floor_mb() == 5000.0
