@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 import os
 import re
 
+from dota_projection import timestamp
+
 NEW_TABLES = ('game_meta', 'game_player_lanes', 'prop_line_snapshots', 'odds_snapshots', 'series_lineup_snapshots')
 TIMED_TABLES = ('series', 'games', 'game_players')
 LANE_FIELDS = ('lane', 'lane_role', 'is_roaming', 'lane_efficiency_pct', 'gold_10', 'xp_10', 'lh_10', 'dn_10',
@@ -56,7 +58,13 @@ def build_games(rows, timing=False):
 
     With collector first_seen_at (timing=True) a map's availability is the latest
     first_seen_at of its game and player rows (never changed by re-scrapes) and the
-    map is timing_verified. Otherwise scraped_at is used and timing_verified is False."""
+    map is timing_verified. Otherwise scraped_at is used and timing_verified is False.
+
+    first_seen_at proves only that the row was PRESENT, not that its final stats were:
+    the collector also stores live series pages, and a re-scrape carries the first
+    (live) time over. So a map is timing_verified only when every one of its rows was
+    first stored at or after the series ended_at (the first store was already the
+    finished page). A map first stored while live keeps the unverified path."""
     games = {}
     for row in rows:
         if not row['series_start'] or not row['ended_at'] or not row['observed_at']:
@@ -73,7 +81,7 @@ def build_games(rows, timing=False):
             ('player_id', 'nickname', 'team_id', 'role', 'hero_id', 'hero', 'kills', 'assists', 'deaths', 'gpm', 'xpm', 'damage')})
     for g in games.values():
         seen = g.pop('_seen')
-        g['timing_verified'] = bool(timing and seen and None not in seen)
+        g['timing_verified'] = bool(timing and seen and None not in seen and min(seen) >= g['ended_at'])
         if g['timing_verified']:
             g['observed_at'] = max(seen)
     return [{k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in g.items()} for g in games.values()]
@@ -133,6 +141,18 @@ def attach_lanes(games, lane_rows):
             fetched = fetched.isoformat() if isinstance(fetched, datetime) else fetched
             g['lanes_available'] = max(g.get('lanes_available') or fetched, fetched)
     return stats
+
+
+def fallback_timing(g):
+    """Availability reconstructed from match end for a map without verified timing.
+
+    Only the match-result time is reconstructed: observed lane facts keep their real
+    game_player_lanes.fetched_at (NOT NULL in the collector), never earlier."""
+    lanes = g.get('lanes_available') if g.get('lanes') else None
+    if lanes is not None and timestamp(lanes) < timestamp(g['ended_at']):
+        lanes = g['ended_at']
+    return {**g, 'observed_at': g['ended_at'], 'lanes_available': lanes if lanes is not None else
+            (g['ended_at'] if g.get('lanes') else None)}
 
 
 def lanes_query():
@@ -206,7 +226,7 @@ def coverage(maps):
     if not lanes:
         limitations.append('Observed lanes (dota.game_player_lanes) unavailable: lane features use role-based lanes only.')
     if timed < len(maps):
-        limitations.append('Some maps lack collector first_seen_at: re-scraped rows cannot prove pre-match availability.')
+        limitations.append('Some maps lack collector first_seen_at at or after match end (legacy or first stored live): their availability is reconstructed, not verified.')
     if not any(g.get('patch') is not None for g in maps):
         limitations.append('Patch (dota.game_meta) unavailable.')
     return {'maps':len(maps),'series':len({g['series_id'] for g in maps}),

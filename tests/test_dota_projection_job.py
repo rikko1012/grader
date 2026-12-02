@@ -56,3 +56,36 @@ def test_first_seen_timing_used_when_every_map_has_it():
     assert verified and same==maps
     old,verified=job.timed_maps([{**maps[0],'timing_verified':False}])
     assert not verified and old[0]['observed_at']==maps[0]['ended_at']
+
+
+def test_mixed_database_keeps_verified_timing_and_lane_fetch_times():
+    """One legacy map (NULL first_seen_at) must not move every map's availability back to
+    match end, and the fallback never moves lane facts earlier than their fetched_at."""
+    from datetime import timedelta
+    from dota_projection import History
+    from tests.test_dota_projection import BASE, roster, game
+    from tests.test_dota_projection_engine import with_lanes
+    fetched=(BASE+timedelta(days=40)).isoformat()
+    past=[{**with_lanes(game(n)),'lanes_available':fetched,'timing_verified':True} for n in range(10)]
+    legacy={**with_lanes(game(15)),'series_id':999,'map_id':9991,'timing_verified':False,'lanes_available':fetched}
+    selected,verified=job.timed_maps(past+[legacy])
+    assert not verified and job.verified_share(past+[legacy])==pytest.approx(10/11)
+    assert selected[:10]==past                                   # verified maps untouched
+    assert selected[10]['observed_at']==legacy['ended_at'] and selected[10]['lanes_available']==fetched
+    asof=(BASE+timedelta(days=20)).isoformat()                   # before the lanes were fetched
+    v=History(selected).features(roster(1)[0],roster(1),roster(2),asof)['values']
+    assert v['player_lane_observed_maps']==0 and v.get('pred_lane_gold_diff10') is None
+    # Lanes fetched before match end (clock skew) are still not available before the result.
+    early={**legacy,'lanes_available':(BASE-timedelta(days=1)).isoformat()}
+    assert job.timed_maps([early])[0][0]['lanes_available']==early['ended_at']
+
+
+def test_retrospective_run_keeps_lane_fetch_times(tmp_path,monkeypatch):
+    import dota_projection_run as R
+    seen={}
+    monkeypatch.setattr(R,'training_examples',lambda maps:seen.setdefault('maps',maps) and [])
+    maps=[{'map_id':1,'series_id':1,'ended_at':'2026-06-01T00:40:00+00:00','observed_at':'2026-06-05T00:00:00+00:00',
+           'lanes':{'11':{'lane_role':1}},'lanes_available':'2026-07-01T00:00:00+00:00','players':[]}]
+    R.run(maps,tmp_path,retrospective=True)
+    assert seen['maps'][0]['observed_at']==maps[0]['ended_at']
+    assert seen['maps'][0]['lanes_available']=='2026-07-01T00:00:00+00:00'

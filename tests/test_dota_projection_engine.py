@@ -182,6 +182,20 @@ def test_first_seen_at_sets_availability():
     assert export_maps(partial)[0]['timing_verified'] is False
 
 
+def test_first_seen_while_live_does_not_verify_timing():
+    """The collector stores live series pages too; first_seen_at before the series ended
+    proves presence only, not when the final stats were stored."""
+    from dota_projection_data import export_maps
+    s = datetime(2026, 6, 1, tzinfo=timezone.utc)
+    live = s+timedelta(minutes=10)                                   # ended_at is s+2h
+    games = export_maps(FakeCursor(timed=('series', 'games', 'game_players'), rows=export_rows(live)))
+    assert games[0]['timing_verified'] is False
+    assert games[0]['observed_at'] == (s+timedelta(days=90)).isoformat()     # scraped_at kept
+    rows = export_rows(s+timedelta(hours=2, minutes=20))
+    rows[3]['player_seen'] = live                                    # one row first stored live
+    assert export_maps(FakeCursor(timed=('series', 'games', 'game_players'), rows=rows))[0]['timing_verified'] is False
+
+
 def test_first_seen_training_has_examples_where_rescraped_rows_had_none():
     rescraped = [{**game(n), 'observed_at': (BASE+timedelta(days=300)).isoformat()} for n in range(12)]
     assert training_examples(rescraped) == []

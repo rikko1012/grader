@@ -7,7 +7,7 @@ import argparse
 import json
 from pathlib import Path
 from dota_projection import training_examples, digest
-from dota_projection_data import load_maps, load_prop_lines, coverage
+from dota_projection_data import load_maps, load_prop_lines, coverage, fallback_timing
 from dota_projection_fit import evaluate
 
 
@@ -21,8 +21,7 @@ def run(maps, output, retrospective=False, prop_lines=None):
     raw=json.dumps(maps,sort_keys=True,allow_nan=False)
     snapshot=out/('snapshot-'+digest(maps)+'.json')
     if not snapshot.exists(): snapshot.write_text(raw,encoding='utf-8')
-    selected=([{**g,'observed_at':g['ended_at'],'lanes_available':g['ended_at'] if g.get('lanes') else None} for g in maps]
-              if retrospective else maps)
+    selected=[fallback_timing(g) for g in maps] if retrospective else maps
     examples=training_examples(selected)
     report['eligible_training_rows']=len(examples)
     try:

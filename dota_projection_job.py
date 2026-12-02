@@ -16,7 +16,7 @@ from pathlib import Path
 from datetime import datetime,timezone
 from collections import Counter
 from dota_projection import History,training_examples,digest,timestamp
-from dota_projection_data import load_maps,load_fixtures,load_prop_lines,coverage
+from dota_projection_data import load_maps,load_fixtures,load_prop_lines,coverage,fallback_timing
 from dota_projection_fit import evaluate
 from dota_projection_candidate import project,observed_result,save
 
@@ -38,11 +38,16 @@ def research_store(path):
 
 
 def timed_maps(maps):
-    """Use collector first_seen_at availability when every map has it; otherwise the
-    development fallback (availability reconstructed from match end, timing_verified False)."""
-    if maps and all(g.get('timing_verified') for g in maps):
-        return maps,True
-    return [{**g,'observed_at':g['ended_at'],'lanes_available':g['ended_at'] if g.get('lanes') else None} for g in maps],False
+    """Per-map timing: collector first_seen_at availability for timing_verified maps, the
+    development fallback (match result reconstructed from match end, lane facts kept at
+    their real fetched_at) for the rest. Returns (maps, all_verified); a mixed export is
+    the normal case while legacy rows without first_seen_at stay in the 6-month window."""
+    selected=[g if g.get('timing_verified') else fallback_timing(g) for g in maps]
+    return selected,bool(maps) and all(g.get('timing_verified') for g in maps)
+
+
+def verified_share(maps):
+    return sum(bool(g.get('timing_verified')) for g in maps)/len(maps) if maps else None
 
 
 def run(journal=None):
@@ -57,6 +62,7 @@ def run(journal=None):
     examples=training_examples(selected)
     artifact,residuals,report=evaluate(examples,load_prop_lines())
     artifact['timing_verified']=verified
+    artifact['timing_verified_share']=verified_share(maps)
     artifact['id']=digest({k:v for k,v in artifact.items() if k!='id'})
     bundle={'artifact':artifact,'residuals':residuals}
     body,observed=dota_history.board()
@@ -101,6 +107,7 @@ def run(journal=None):
     finally:
         con.close()
     return {'coverage':coverage(maps),'comparison':report,'forecasts':len(candidates),'timing_verified':verified,
+            'timing_verified_share':verified_share(maps),
             'journal':journal,'excluded':dict(excluded),'release_allowed':False}
 
 
