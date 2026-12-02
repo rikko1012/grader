@@ -398,6 +398,7 @@ def test_700_concurrent_stale_checks_stat_the_marks_once_not_per_caller(con, mon
     monkeypatch.setattr(snapshots, "snap_root", lambda: tmp_path)
     monkeypatch.setenv("SPORTS_MARKET_GRADE", "1")
     grade_rules._MARKS.clear()
+    monkeypatch.setattr(grade_rules, "MARKS_CHECK_S", 3600.0)   # the cache never expires mid-wave (load-independent)
     _marks_file(tmp_path, 0.58)
     grade_rules.marks("nba")
     n = _count_stats(monkeypatch)
@@ -570,3 +571,81 @@ def test_a_reload_that_raises_never_advances_the_generation(monkeypatch, tmp_pat
     assert grade_rules.revalidate("nba", g0)                         # the waiting check re-stats itself
     assert grade_rules.marks("nba")["r-raise"]["pl"] == 0.61
     grade_rules._MARKS.clear()
+
+
+# ----------------------------------------------------------------------------------- review wf_4ab14450-6cd (sb-1i)
+def test_a_check_starting_mid_reload_still_restats(monkeypatch, tmp_path):   # gen bumped BEFORE the stat (mutant M20)
+    """Single-threaded, deterministic: a check that starts while a reload is between its stat and its store (run inside
+    json.loads, which _read_marks calls after the stat) must still re-stat when its page is refused."""
+    import json as _json
+    import os as _os
+    import time as _time
+    monkeypatch.setattr(snapshots, "snap_root", lambda: tmp_path)
+    grade_rules._MARKS.clear()
+
+    def put(pl, bump):
+        p = tmp_path / "nba" / "grade_marks.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(_json.dumps({"marks": {"r-ord": {"gr": "B", "ln": "over", "mb": "mb-1", "pl": pl, "pp": 0.0}}}),
+                     encoding="utf-8")
+        t = _time.time() + bump
+        _os.utime(p, (t, t))
+    put(0.58, 0)
+    grade_rules.marks("nba")                                         # build1 cached
+    put(0.60, 1)                                                     # build2: the reload below stats this mtime
+    real, seen = _json.loads, {}
+
+    def loads(s, *a, **k):                                           # after the reload's stat, before its store
+        if "gen0" not in seen and "r-ord" in s:
+            put(0.61, 2)                                             # build3 lands; a check of its page starts now
+            seen["gen0"] = grade_rules.marks_gen("nba")
+        return real(s, *a, **k)
+    monkeypatch.setattr(_json, "loads", loads)
+    grade_rules.revalidate("nba", grade_rules.marks_gen("nba"))     # an earlier refusal's reload (stats build2)
+    monkeypatch.setattr(_json, "loads", real)
+    assert grade_rules.marks("nba")["r-ord"]["pl"] == 0.60
+    grade_rules.revalidate("nba", seen["gen0"])                      # the build3 page was refused: it must re-stat
+    assert grade_rules.marks("nba")["r-ord"]["pl"] == 0.61
+    grade_rules._MARKS.clear()
+
+
+def test_an_expired_cache_is_reloaded_once_by_concurrent_callers(monkeypatch, tmp_path):   # marks() lock (mutant M21)
+    import json as _json
+    import time as _time
+    from sports.tests.bounded_threads import wave
+    monkeypatch.setattr(snapshots, "snap_root", lambda: tmp_path)
+    grade_rules._MARKS.clear()
+    _marks_file(tmp_path, 0.58)
+    n = _count_stats(monkeypatch)
+    real = _json.loads
+
+    def slow(s, *a, **k):                                            # widen the parse so unlocked callers would overlap
+        if "r-lag" in s or "marks" in s:
+            _time.sleep(0.2)
+        return real(s, *a, **k)
+    monkeypatch.setattr(_json, "loads", slow)
+    out = wave(lambda i: grade_rules.marks("nba"), 32, deadline_s=60)   # no cache at all: every caller needs a load
+    assert n == {"stat": 1, "read": 1}, n
+    assert all(o is out[0] for o in out)
+    grade_rules._MARKS.clear()
+
+
+def test_a_book_price_page_equal_to_the_model_chance_is_still_refused_when_the_basis_is_gone(con, monkeypatch):   # M29
+    """The page named the book price (basis mb-1) but the row is no longer market-graded; the shown numbers happen to
+    equal the model chance, so only the basis check can refuse it (otherwise recorded as a model pick it never was)."""
+    legs, _ = _pool_marks(con, monkeypatch, MARK)
+    monkeypatch.delenv("SPORTS_MARKET_GRADE")
+    item = _item(legs["barnes"], shown={"p_over": 0.56, "p_under": 0.44, "p_push": 0.0}, grade="B")   # = model chance
+    with pytest.raises(picks.Refused) as e:
+        picks.check(con, item, now=w.NOW)
+    assert e.value.code == "display_mismatch" and "refresh" in e.value.text
+    rec = picks.check(con, dict(item, basis=None), now=w.NOW)        # the same page as a model page: main's answer
+    assert rec["displayed_source"] != "mb-1"
+
+
+def test_an_mb1_record_never_carries_the_forecast_calibration_block(con, monkeypatch):
+    legs, _ = _pool_marks(con, monkeypatch, MARK)
+    monkeypatch.setattr(picks, "cal_quote", lambda *a: {"v": "cal-mi-1:test", "mode": "shrink", "raw": 0.56,
+                                                         "po": 0.55, "pu": 0.45, "pp": 0.0})
+    rec = picks.check(con, _item(legs["barnes"], shown=_mkt(), grade="B"), now=w.NOW)
+    assert rec["displayed_source"] == "mb-1" and "calibration" not in rec

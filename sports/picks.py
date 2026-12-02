@@ -387,7 +387,10 @@ def check(con, item, now=None):
             "validation_state": _validation_state(fc) if fc else None, "displayed": displayed,
             "displayed_source": MB_BASIS if mb_p else (
                 ((str(ca.get("v") or "cal-mi-1").split(":")[0]) if fc and ca else "scout_forecast") if fc else None),
-            **({"calibration": {"v": ca["v"], "mode": ca["mode"], "raw": ca["raw"]}} if fc and ca else {}), "stake_units": 0, "grade_shown": shown_grade,
+            # sb-1i (review wf_4ab14450-6cd): the calibration block describes a chance the page showed - never on an
+            # mb-1 record, whose shown chance is the book price (the forecast stays as the model reference)
+            **({"calibration": {"v": ca["v"], "mode": ca["mode"], "raw": ca["raw"]}} if fc and ca and not mb_p else {}),
+            "stake_units": 0, "grade_shown": shown_grade,
             "grade_rule": GRADE_RULE if shown_grade else None, **({"basis": mb_mark} if mb_p else {}),
             **({"grade_not_recorded": mismatch} if mismatch else {})}
 
