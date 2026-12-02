@@ -6,7 +6,10 @@ import unicodedata
 from datetime import datetime, timezone
 
 
-def board():
+FRESH_SECONDS = 1800      # a snapshot this young is a current read ("ok")
+
+
+def board(max_age=FRESH_SECONDS):
     """Read the collector's complete snapshot; never retry a blocked provider from Render."""
     import hltv
     import psycopg2
@@ -17,20 +20,26 @@ def board():
             c.execute('SET statement_timeout=5000')
             c.execute("SELECT value FROM dota.scraper_state WHERE key='prizepicks_board_v1'")
             row = c.fetchone()
-        return unpack_board(row[0] if row else None, datetime.now(timezone.utc))
+        return unpack_board(row[0] if row else None, datetime.now(timezone.utc), max_age)
     finally:
         con.close()
 
 
-def unpack_board(raw, now):
+def unpack_board(raw, now, max_age=FRESH_SECONDS):
     if not raw:
         raise ValueError('Dota PrizePicks snapshot unavailable')
     saved = json.loads(raw)
     observed = datetime.fromisoformat(saved['observed_at'].replace('Z','+00:00'))
     age = (now-observed).total_seconds()
-    if not 0 <= age <= 1800:
+    if not 0 <= age <= max_age:
         raise ValueError('Dota PrizePicks snapshot expired')
     return saved['body'], saved['observed_at']
+
+
+def feed_state(observed, now):
+    """"ok" while the snapshot is a current read, then "stale" - the same words as the CS2 PrizePicks feed."""
+    age = (now - datetime.fromisoformat(observed.replace('Z', '+00:00'))).total_seconds()
+    return 'ok' if age <= FRESH_SECONDS else 'stale'
 
 
 def scope_numbers(label):

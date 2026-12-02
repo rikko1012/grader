@@ -60,7 +60,11 @@ def normalize(body, now):
 def _build():
     global _SNAP
     import dota_history
-    doc, observed = dota_history.board()
+    # The member board keeps the last snapshot like the CS2 PrizePicks board does: a current read for 30
+    # minutes, then shown as stale up to prizepicks.STALE_MIN (GitHub runs the collector's snapshot job
+    # late or not at all now and then). Started matches are still dropped by normalize(). Research
+    # forecasts keep the strict 30-minute limit (dota_projection_forward / _job call board() as before).
+    doc, observed = dota_history.board(max_age=prizepicks.STALE_MIN * 60)
     if not isinstance(doc.get('data'), list) or prizepicks._more_pages(doc):
         raise ValueError('Incomplete Dota feed')
     now = time.time()
@@ -70,7 +74,11 @@ def _build():
     # Keep the provider observation time; reading the database is not a new quote.
     for r in rows:
         r['offer']['seen_at'] = observed
-    feeds = {'prizepicks':{'state':'ok','at':observed,'error':None}}
+    state = dota_history.feed_state(observed, datetime.now(timezone.utc))
+    if state != 'ok':
+        for r in rows:
+            r['stale'] = True
+    feeds = {'prizepicks':{'state':state,'at':observed,'error':None}}
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,
                       'platforms':{'prizepicks':{'label':'PrizePicks','kind':'pickem'}}}).encode()
     _SNAP = {'at':now,'body':body,'index':{('prizepicks',r['offer']['offer_id']):r for r in rows},'feeds':feeds,'histories':histories,
