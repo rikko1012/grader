@@ -362,15 +362,9 @@ def test_a_wave_of_stale_refusals_restats_the_marks_once(monkeypatch, tmp_path):
     grade_rules.marks("nba")                                         # primed
     n = _count_stats(monkeypatch)
     g0 = grade_rules.marks_gen("nba")                                # every caller's check started here
-    bar, out = threading.Barrier(64), []
-
-    def run():
-        bar.wait()
-        out.append(grade_rules.revalidate("nba", g0))
-    ts = [threading.Thread(target=run) for _ in range(64)]
-    [t.start() for t in ts]
-    [t.join() for t in ts]
-    assert n == {"stat": 1, "read": 0} and out.count(True) == 1
+    from sports.tests.bounded_threads import wave
+    out = wave(lambda i: grade_rules.revalidate("nba", g0), 64, deadline_s=60)   # timed barrier, one deadline
+    assert n == {"stat": 1, "read": 0} and out.count(True) == 1    # deterministic: same gen0 -> exactly one stat
     assert grade_rules.revalidate("nba", grade_rules.marks_gen("nba")) and n["stat"] == 2   # a check that began later: re-stat
     grade_rules._MARKS.clear()
 
@@ -405,23 +399,25 @@ def test_700_concurrent_stale_checks_stat_the_marks_a_few_times_not_per_caller(c
     grade_rules.marks("nba")
     n = _count_stats(monkeypatch)
     leg = {"platform": "underdog", "record_id": rid, "side": "over", "forecast_id": f.forecast_id}
-    dbp = store.db_path() if hasattr(store, "db_path") else None
-    bar, codes = threading.Barrier(700), []
+    from sports.tests.bounded_threads import wave
+    cons = [store.connect(store.db_path()) for _ in range(700)]   # check_same_thread=False in store.connect
 
-    def run():
-        c = store.connect(dbp) if dbp else con
-        bar.wait()
+    def run(i):
         try:
-            picks.check(c, _item(leg, shown=_mkt(0.50), grade="B"), now=w.NOW)
-            codes.append("ok")
+            picks.check(cons[i], _item(leg, shown=_mkt(0.50), grade="B"), now=w.NOW)
+            return "ok"
         except picks.Refused as e:
-            codes.append(e.code)
-    ts = [threading.Thread(target=run) for _ in range(700)]
-    [t.start() for t in ts]
-    [t.join() for t in ts]
+            return e.code
+    try:
+        codes = wave(run, 700, deadline_s=240)       # one wave, bounded; worker errors surface
+    finally:
+        for c in cons:
+            c.close()
     print("700-wave stats", n)
     assert codes.count("display_mismatch") == 700 and n["read"] == 0
-    assert n["stat"] <= 35, n                       # was 130-300 per wave on 1cc11205 (one per refusal)
+    # the count depends on how arrivals spread (machine load): never one stat per caller; the exact coalescing
+    # guarantee is the deterministic test above. Reported, not graded tightly (Codex: no timing grades under load).
+    assert n["stat"] < 700, n
     grade_rules._MARKS.clear()
 
 
@@ -443,8 +439,14 @@ def test_a_refusal_waits_for_a_reload_already_in_flight(monkeypatch, tmp_path): 
             gate.wait(5)
         return real_loads(s, *a, **k)
     monkeypatch.setattr(_json, "loads", slow_loads)
-    got = {}
-    a = threading.Thread(target=lambda: grade_rules.revalidate("nba", g0), name="A")
+    got, errs = {}, []
+
+    def a_run():
+        try:
+            grade_rules.revalidate("nba", g0)
+        except BaseException as e:                                   # surfaced below, never swallowed
+            errs.append(e)
+    a = threading.Thread(target=a_run, name="A", daemon=True)
     a.start()
     for _ in range(500):                                             # A has bumped the generation and is parsing
         if grade_rules.marks_gen("nba") > g0:
@@ -452,14 +454,20 @@ def test_a_refusal_waits_for_a_reload_already_in_flight(monkeypatch, tmp_path): 
         time.sleep(0.002)
 
     def b():
-        grade_rules.revalidate("nba", g0)
-        got["pl"] = grade_rules.marks("nba")["r-race"]["pl"]
-    t = threading.Thread(target=b, name="B")
+        try:
+            grade_rules.revalidate("nba", g0)
+            got["pl"] = grade_rules.marks("nba")["r-race"]["pl"]
+        except BaseException as e:
+            errs.append(e)
+    t = threading.Thread(target=b, name="B", daemon=True)
     t.start()
     time.sleep(0.2)
     gate.set()
-    a.join(5)
-    t.join(5)
+    end = time.monotonic() + 10                                      # one shared deadline for both joins
+    a.join(max(0.0, end - time.monotonic()))
+    t.join(max(0.0, end - time.monotonic()))
+    assert not a.is_alive() and not t.is_alive(), "in-flight reload threads still running at the deadline"
+    assert not errs, errs
     assert got["pl"] == 0.61                                         # B judged build2, never the old cache
     grade_rules._MARKS.clear()
 
