@@ -18,6 +18,20 @@ def test_persisted_board_keeps_real_timestamp_and_expires():
     with pytest.raises(ValueError): dota_history.unpack_board(None,now)
 
 
+def test_member_board_keeps_a_late_snapshot_as_stale_like_cs2():
+    """The collector's snapshot job can run late on GitHub: the member board shows the last snapshot as
+    stale up to prizepicks.STALE_MIN (as the CS2 PrizePicks board does), research keeps 30 minutes."""
+    import prizepicks
+    now=datetime.now(timezone.utc)
+    raw=json.dumps({'observed_at':now.isoformat(),'body':feed()})
+    body, stamp=dota_history.unpack_board(raw,now+timedelta(minutes=45),prizepicks.STALE_MIN*60)
+    assert body['data'] and stamp==now.isoformat()
+    assert dota_history.feed_state(stamp,now+timedelta(minutes=20))=='ok'
+    assert dota_history.feed_state(stamp,now+timedelta(minutes=45))=='stale'
+    with pytest.raises(ValueError): dota_history.unpack_board(raw,now+timedelta(minutes=45))
+    with pytest.raises(ValueError): dota_history.unpack_board(raw,now+timedelta(minutes=prizepicks.STALE_MIN+1),prizepicks.STALE_MIN*60)
+
+
 def feed():
     return {'data':[{'type':'projection','id':'42','attributes':{
         'status':'pre_game','stat_display_name':'MAPS 1-2 Kills','line_score':15.5,
