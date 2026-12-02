@@ -375,3 +375,67 @@ def test_soccer_per_tab_reads_are_captured_with_their_tab(monkeypatch, tmp_path)
     tabs = {r["source_league"] for r in got}
     assert tabs <= {"82", "14", "6", "536", "534"} and len(tabs) >= 2
     assert {"pp:536b", "pp:14a"} & {r["offer_id"] for r in got}         # demon / goblin rows are captured
+
+
+# ------------------------------------------------------------------------- rc-1b material change key (review 2026-12-02)
+def _pp_row(**kw):
+    r = {"platform": "prizepicks", "player_id": "p1", "event_id": "g1", "stat_label": "Points", "projection_type": "Single Stat",
+         "line": 24.5, "variant": "standard", "sides": "over,under", "wager_raw": "under_or_over", "status": "pre_game",
+         "live": 0, "captured_at": T1, "source_updated_at": "2026-12-02T09:00:00Z", "board_time": "x", "start_at": "s",
+         "player_name": "A", "flags": json.dumps({"adjusted_odds": None, "flash_sale_line_score": None})}
+    r.update(kw)
+    return r
+
+
+def _ud_row(mult="1.0", live=0, **kw):
+    r = {"platform": "underdog", "player_id": "p1", "event_id": "g1", "stat_label": "points", "projection_type": "player_prop",
+         "line": 24.5, "variant": "balanced", "sides": "over,under", "wager_raw": None, "status": "active", "live": live,
+         "captured_at": T1, "source_updated_at": "2026-12-02T09:00:00Z",
+         "flags": json.dumps({"options": {"higher": {"status": "active", "payout_multiplier": mult, "american_price": None},
+                                          "lower": {"status": "active", "payout_multiplier": "1.0", "american_price": None}},
+                              "expires_at": "e1"})}
+    r.update(kw)
+    return r
+
+
+@pytest.mark.parametrize("change", [
+    {"player_id": "p2"}, {"event_id": "g2"}, {"stat_label": "Rebounds"}, {"projection_type": "Fantasy Score"},
+    {"line": 25.5}, {"variant": "goblin"}, {"sides": "over"}, {"wager_raw": "over"}, {"status": "suspended"},
+    {"live": 1}, {"flags": json.dumps({"adjusted_odds": True})}, {"flags": json.dumps({"flash_sale_line_score": 20.5})}])
+def test_material_change_changes_the_prizepicks_key(change):
+    assert raw_offers.fingerprint(_pp_row(**change)) != raw_offers.fingerprint(_pp_row())
+
+
+@pytest.mark.parametrize("change", [
+    {"mult": "1.08"}, {"status": "suspended"},
+    {"flags": json.dumps({"options": {"higher": {"status": "suspended", "payout_multiplier": "1.0", "american_price": None},
+                                      "lower": {"status": "active", "payout_multiplier": "1.0", "american_price": None}}})},
+    {"flags": json.dumps({"boost": {"multiplier": 1.5}})}])
+def test_material_change_changes_the_underdog_key(change):
+    assert raw_offers.fingerprint(_ud_row(**change)) != raw_offers.fingerprint(_ud_row())
+
+
+def test_clock_and_display_noise_is_not_a_change():
+    for change in ({"captured_at": T2}, {"source_updated_at": "2026-12-02T09:05:00Z"}, {"board_time": "y"},
+                   {"start_at": "s2"}, {"player_name": "B"}):
+        assert raw_offers.fingerprint(_pp_row(**change)) == raw_offers.fingerprint(_pp_row())
+    ud_exp = json.loads(_ud_row()["flags"])
+    ud_exp["expires_at"] = "e2"
+    assert raw_offers.fingerprint(_ud_row(flags=json.dumps(ud_exp))) == raw_offers.fingerprint(_ud_row())
+
+
+def test_in_game_price_churn_is_not_a_change_but_in_game_line_moves_are():
+    assert raw_offers.fingerprint(_ud_row(mult="1.3", live=1)) == raw_offers.fingerprint(_ud_row(mult="1.0", live=1))
+    assert raw_offers.fingerprint(_ud_row(live=1, line=30.5)) != raw_offers.fingerprint(_ud_row(live=1))
+
+
+def test_price_only_change_writes_a_row_end_to_end(monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTS_RAW_OFFER_CAPTURE", "1")
+    body = deepcopy(fixture("ud_nba.json"))
+    n = len(body["over_under_lines"])
+    raw_offers.hook("underdog", "nba", body, T1)
+    ln = body["over_under_lines"][0]
+    ln["options"][0]["payout_multiplier"] = "1.07"                     # price only
+    ln["updated_at"] = "2026-12-02T10:02:00Z"                          # clock noise rides along
+    res = raw_offers.hook("underdog", "nba", body, T2)
+    assert (res["changed"], res["unchanged"]) == (1, n - 1)
