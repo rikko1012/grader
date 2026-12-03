@@ -1798,7 +1798,58 @@ def test_model_hash_files_are_untouched():
                 assert not node.orelse
                 return None
             return self.generic_visit(node)
-    current_picklog = WithoutShadow().visit(ast.parse((ROOT / 'picklog.py').read_text(encoding='utf-8')))
+    # 2026-12-03: plus the cr-1 capture (cr1_capture.py, flag CS2_CR1_CAPTURE, default OFF; own store, never a grade
+    # input) - exactly these nodes, compared node for node: its inputs on the pick row, its read before the lock, the
+    # appended forecast id, and its save after the lock (write_row's locked part moved verbatim into _write_locked).
+    cr1_nodes = {
+        'pick_row': 'try:\n    import cr1_capture\n    cin = cr1_capture.inputs_of(res, g, gi, row["test"])\n'
+                    '    if cin is not None:\n        row["_cr1"] = cin\nexcept Exception:\n    pass',
+        '_cr1_prefetch': 'def _cr1_prefetch(cr1_in):\n    if cr1_in is None:\n        return None\n    try:\n'
+                         '        import cr1_capture\n        return cr1_capture.prefetch(cr1_in)\n    except Exception:\n        return None',
+        '_cr1_save': 'def _cr1_save(extra, logged_at):\n'
+                     '    if extra.get("cr1") is None or extra.get("_cr1_fid") is None or not extra.get("_cr1_done"):\n        return\n'
+                     '    try:\n        import cr1_capture\n'
+                     '        cr1_capture.save(extra["_cr1_fid"], extra.get("_cr1_pid"), logged_at, extra["cr1"])\n'
+                     '    except Exception:\n        pass',
+        '_forecast': 'if extra.get("cr1") is not None:\n'
+                     '    extra["_cr1_fid"], extra["_cr1_pid"] = con.execute("SELECT last_insert_rowid()").fetchone()[0], pid',
+        'write_row': ('cr1_x = _cr1_prefetch(row.pop("_cr1", None))',
+                      'if cr1_x is not None:\n    extra["cr1"] = cr1_x',
+                      'try:\n    return _write_locked(row, gi, fh, pstart, extra)\nfinally:\n    _cr1_save(extra, row.get("logged_at"))'),
+    }
+
+    def without_cr1(tree):
+        dump1 = lambda src: ast.dump(ast.parse(src).body[0])
+        defs = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}
+        for name in ('_cr1_prefetch', '_cr1_save'):
+            assert ast.dump(no_doc(defs[name])) == dump1(cr1_nodes[name]), name
+            tree.body.remove(defs[name])
+        pr = defs['pick_row']
+        blk = [n for n in pr.body if isinstance(n, ast.Try) and 'cr1_capture' in ast.unparse(n)]
+        assert len(blk) == 1 and ast.dump(blk[0]) == dump1(cr1_nodes['pick_row'])
+        pr.body.remove(blk[0])
+        fc = defs['_forecast']
+        blk = [n for n in fc.body if isinstance(n, ast.If) and ast.unparse(n.test) == "extra.get('cr1') is not None"]
+        assert len(blk) == 1 and ast.dump(blk[0]) == dump1(cr1_nodes['_forecast'])
+        fc.body.remove(blk[0])
+        wr, wl = defs['write_row'], defs['_write_locked']
+        assert [a.arg for a in wl.args.args] == ['row', 'gi', 'fh', 'pstart', 'extra'] and not wl.args.defaults
+        for src in cr1_nodes['write_row']:
+            blk = [n for n in wr.body if ast.dump(n) == dump1(src)]
+            assert len(blk) == 1, src
+            wr.body.remove(blk[0])
+        assert wr.body[-1] is not None and ast.unparse(wr.body[-1].targets[0]) == 'extra'   # the locked part followed here
+        done = [n for n in ast.walk(wl) if isinstance(n, ast.Assign) and ast.unparse(n) == "extra['_cr1_done'] = True"]
+        assert len(done) == 2
+
+        class DropDone(ast.NodeTransformer):
+            def visit_Assign(self, node):
+                return None if node in done else node
+        wl = DropDone().visit(wl)
+        wr.body.extend(wl.body)
+        tree.body.remove(defs['_write_locked'])
+        return tree
+    current_picklog = WithoutShadow().visit(without_cr1(ast.parse((ROOT / 'picklog.py').read_text(encoding='utf-8'))))
     assert ast.dump(current_picklog) == ast.dump(ast.parse(baseline_picklog))
     # Results' scoring/selection rules stay frozen too. Only the bootstrap's
     # implementation is optimized; exact seeded equivalence is exercised in
