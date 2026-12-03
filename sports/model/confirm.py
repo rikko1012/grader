@@ -46,8 +46,10 @@ INJURY_MAX_H = 2.5
 SCHEDULE_CACHE_H = 300 / 3600
 SCHEDULE_MAX_H = 2.0
 # history (fwd history.db): this run's refresh must have read its source ("ok"; NFL "fresh" = a successful reload
-# within NFL_REFRESH_EVERY_H) - "failed" / "off" / "partial" / "skipped" / absent never pass. `pending` is NOT used:
-# it counts permanently failed crawl items (live 2026-12-02: pending 4 with state ok). Gap check: the newest FINAL
+# within NFL_REFRESH_EVERY_H) - "failed" / "off" / "partial" / "skipped" / absent never pass - and, for NBA, no crawl
+# item may have failed IN this run (nba_crawl's `failed`; an item is retried up to 4 times, then never selected again,
+# so a permanently bad day cannot hold confirmations forever). `pending` is NOT used: it counts permanently failed
+# crawl items too (live 2026-12-02: pending 4, failed 0, state ok). Gap check: the newest FINAL
 # store event that started more than HISTORY_LAG_H before forecast_at (refresh_days' 32 h lag + one ESPN day) must be in
 # the history (history_through >= its start - HISTORY_TOL_H; nflverse and ESPN start times differ by time zone rules).
 HISTORY_OK = {"nba": ("ok",), "nfl": ("ok", "fresh")}
@@ -146,8 +148,9 @@ def judge(league, fa1, refresh):
     if exp is not None:
         t, e = _dt(thr), _dt(exp)
         gap_ok = t is not None and e is not None and t >= e - timedelta(hours=HISTORY_TOL_H)
-    out["history"] = {"through": thr, "refresh": state, "expected_through": exp,
-                      "ok": state in HISTORY_OK.get(league, ()) and _dt(thr) is not None and gap_ok}
+    failed = (refresh or {}).get("failed") or 0
+    out["history"] = {"through": thr, "refresh": state, "refresh_failed_items": failed, "expected_through": exp,
+                      "ok": state in HISTORY_OK.get(league, ()) and not failed and _dt(thr) is not None and gap_ok}
     sch = {}
     for eid, seen in (fa1.get("events") or {}).items():
         age = _age_h(at, seen, SCHEDULE_CACHE_H)

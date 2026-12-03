@@ -512,10 +512,15 @@ def run(leagues=None, forecast_at=None, log=print):
     out["snapshot"] = pipeline.write_snapshot(now=forecast_at, include_reports=False)
     # fa-1: every league pass and the model snapshot succeeded -> commit the re-confirmations (fresh sources only), one
     # transaction per league. An exception anywhere above (or a kill) leaves every confirmed_at where it was.
-    with store.opened() as scon:
+    try:
+        with store.opened() as scon:
+            for lg in leagues:
+                out["leagues"][lg]["confirmed"] = confirm.apply(scon, lg, out["leagues"][lg], fa1.get(lg),
+                                                                hist.get(f"{lg}_refresh"), started)
+    except Exception as e:                              # noqa: BLE001 - provenance never fails the forecast job
         for lg in leagues:
-            out["leagues"][lg]["confirmed"] = confirm.apply(scon, lg, out["leagues"][lg], fa1.get(lg),
-                                                            hist.get(f"{lg}_refresh"), started)
+            out["leagues"][lg].setdefault("confirmed", {"rule": "fa-1", "state": "failed", "confirmed": 0,
+                                                        "error": f"{type(e).__name__}: {str(e)[:200]}"})
     out["finished_at"] = now_utc()
     out["ran_s"] = round(time.time() - t0, 1)
     out["peak_rss_mb"] = _peak_rss_mb()

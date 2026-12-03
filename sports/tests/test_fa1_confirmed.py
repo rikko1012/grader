@@ -154,7 +154,7 @@ def test_judge_fails_closed_on_missing_future_or_unparseable_times():
     for seen in (None, "2026-01-31T21:00:01Z", "2026-01-31T18:00:00Z"):
         rows, s = confirm.plan("nba", dict(base, injury_read_at="2026-01-31T20:59:00Z", events={"e1": seen}), ok)
         assert rows == [] and s["not_confirmed"] == {"schedule": 2, "unknown inputs": 1}
-    for st in ({"state": "failed"}, {"state": "off"}, None, {"state": "partial"}):
+    for st in ({"state": "failed"}, {"state": "off"}, None, {"state": "partial"}, {"state": "ok", "failed": 1}):
         rows, s = confirm.plan("nba", dict(base, injury_read_at="2026-01-31T20:59:00Z",
                                            events={"e1": "2026-01-31T20:59:00Z"}), st)
         assert [r[0] for r in rows] == ["f2"] and s["not_confirmed"]["history"] == 1
@@ -219,6 +219,26 @@ def test_a_failed_commit_never_fails_the_job(fa, monkeypatch):
     out = fwd.run(["nba"], forecast_at="2026-01-31T21:30:00Z", **LOG)
     c = out["leagues"]["nba"]["confirmed"]
     assert c["state"] == "failed" and "locked" in c["error"] and out["forecasts_added"] == 0
+
+
+def test_a_store_that_cannot_open_for_the_commit_never_fails_the_job(fa, monkeypatch):
+    scon, fc = fa
+    _read(scon, inj_at="2026-01-31T21:25:00Z", ev_at="2026-01-31T21:26:00Z")
+    real, calls = store.opened, []
+
+    def opened(*a, **k):                                # the forecast pass opens fine; the fa-1 commit open fails
+        calls.append(1)
+        if len(calls) > 1:
+            raise sqlite3.OperationalError("database is locked")
+        return real(*a, **k)
+    monkeypatch.setattr(store, "opened", opened)
+    out = fwd.run(["nba"], forecast_at="2026-01-31T21:30:00Z", **LOG)
+    c = out["leagues"]["nba"]["confirmed"]
+    assert c["state"] == "failed" and "locked" in c["error"]
+    assert fwd.last_run()["leagues"]["nba"]["confirmed"]["state"] == "failed"      # the run record still written
+    assert fwd.league_stamps()["_run"]["complete"] is True
+    monkeypatch.setattr(store, "opened", real)
+    assert store.confirmations(scon, [fc.forecast_id]) == {}
 
 
 # ------------------------------------------------------------------------------- 4. restart: no loss, no false advance
