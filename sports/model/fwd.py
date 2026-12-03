@@ -510,8 +510,17 @@ def run(leagues=None, forecast_at=None, log=print):
     graded = [lg for lg, r in out["leagues"].items() if r.get("graded_or_staked")]
     out["withheld_check"] = "ok: no grade letter, stake 0" if not graded else f"VIOLATION in {graded}"
     out["snapshot"] = pipeline.write_snapshot(now=forecast_at, include_reports=False)
-    # fa-1: every league pass and the model snapshot succeeded -> commit the re-confirmations (fresh sources only), one
-    # transaction per league. An exception anywhere above (or a kill) leaves every confirmed_at where it was.
+    out["finished_at"] = now_utc()
+    out["ran_s"] = round(time.time() - t0, 1)
+    out["peak_rss_mb"] = _peak_rss_mb()
+    pipeline._atomic_write(run_record_path(), _summary(out))
+    pipeline.publish_run(_summary(out))
+    _stamp_run(leagues, started, True)                  # fo-1: this run got to the end
+    # fa-1: every league pass, the model snapshot, the run record, its publish and the complete stamp succeeded ->
+    # commit the re-confirmations (fresh sources only), one transaction per league. An exception anywhere above (or a
+    # kill) leaves every confirmed_at where it was - the job's last step that can fail is before this commit. The
+    # commit itself never raises; the run record is then re-written with the fa-1 block (best effort: the store is
+    # the truth, a failed re-write only leaves the block out of the admin record).
     try:
         with store.opened() as scon:
             for lg in leagues:
@@ -521,12 +530,11 @@ def run(leagues=None, forecast_at=None, log=print):
         for lg in leagues:
             out["leagues"][lg].setdefault("confirmed", {"rule": "fa-1", "state": "failed", "confirmed": 0,
                                                         "error": f"{type(e).__name__}: {str(e)[:200]}"})
-    out["finished_at"] = now_utc()
-    out["ran_s"] = round(time.time() - t0, 1)
-    out["peak_rss_mb"] = _peak_rss_mb()
-    pipeline._atomic_write(run_record_path(), _summary(out))
-    pipeline.publish_run(_summary(out))
-    _stamp_run(leagues, started, True)                  # fo-1: this run got to the end
+    try:
+        pipeline._atomic_write(run_record_path(), _summary(out))
+        pipeline.publish_run(_summary(out))
+    except Exception as e:                              # noqa: BLE001 - never fails the job after the commit
+        out["fa1_record_error"] = f"{type(e).__name__}: {str(e)[:200]}"
     if "nfl" in leagues:                                # lr-1: after the run is published; bounded, never raises
         out["sn1_auto"] = sn1_autoscore(out.get("sn1_heldout"))
     return out

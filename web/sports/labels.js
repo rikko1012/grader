@@ -250,7 +250,8 @@
   }
 
   // ------------------------------------------- same-game injury reconciliation (SPORTS_CONTEXT_RECONCILE, ctx-rec-1)
-  // blk = player file / slate event "context_check" (sports/context_reconcile.py); at = the forecast's forecast_at.
+  // blk = player file / slate event "context_check" (sports/context_reconcile.py); at = the forecast's fa-1 confirmed_at
+  // when the server sent one, else its forecast_at (snapshots.build keys by_forecast_at the same way).
   // -> {head, rows: [{text, own}], none} in plain text (the page escapes it), or null when this time was not checked.
   var ROLE_WORD = {teammate: "teammate", opponent: "opponent"};
   function contextCheck(blk, at, fmt) {

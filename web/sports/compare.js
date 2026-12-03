@@ -169,11 +169,17 @@
     return {rows: rows, changed: changed};
   }
 
+  // fa-1: the card's "forecast <age>" is measured from the forecast's last confirmed time (table.js ageFrom), else first made
+  function fcAgeText(sc, now) {
+    var t = R.ageFrom ? R.ageFrom(sc) : (sc && sc.at);
+    return t ? "forecast " + S.age(t, now) : "";
+  }
+
   var api = {RULE: RULE, MAX: MAX, LS: LS, RULE_TEXT: RULE_TEXT, BOOK_RULE: BOOK_RULE, SAME_GAME: SAME_GAME, sideBySide: sideBySide,
              offerIdOf: offerIdOf, itemFromBoard: itemFromBoard, itemFromPlayer: itemFromPlayer, same: same, has: has,
              add: add, remove: remove, shareItem: shareItem, shareString: shareString, parseShare: parseShare,
              indexBoard: indexBoard, resolve: resolve, noPickReason: noPickReason, rank: rank, sameGame: sameGame,
-             bookLines: bookLines, buildRows: buildRows};
+             bookLines: bookLines, buildRows: buildRows, fcAgeText: fcAgeText};
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
   root.SportsCompare = api;
 
@@ -285,7 +291,7 @@
       '<span class="sw-faint">O ' + S.pct(sc.po) + " · U " + S.pct(sc.pu) + (sc.pp > 0.0005 ? " · Push " + S.pct(sc.pp) : "") + "</span>" : "—";
     var mkTxt = mk && !r.held ? (s && !r.notValidated ? side(s) + " " + S.pct(r.mLean) : "O " + S.pct(mk.po) + " · U " + S.pct(mk.pu)) + ' <span class="sw-faint">(' + mk.n + (mk.n === 1 ? " book" : " books") + ")</span>" : "—";
     var proj = sc && nn(sc.mu) ? "<b>" + S.num(sc.mu, 1) + "</b>" + (sc.iv && nn(sc.iv[0]) && nn(sc.iv[1]) ? ' <span class="sw-faint">80% range ' + S.num(sc.iv[0], 1) + "–" + S.num(sc.iv[1], 1) + "</span>" : "") : "—";
-    var fcAt = R.ageFrom ? R.ageFrom(sc) : (sc && sc.at), fcAge = fcAt ? "forecast " + S.age(fcAt, now) : "";   // fa-1
+    var fcAge = fcAgeText(sc, now);   // fa-1
     var fresh = "line checked " + S.age(r.q.t, now) + (r.fresh ? "" : ' · <span class="sw-cmp-warn">not re-confirmed</span>') + (fcAge ? " · " + esc(fcAge) : "");
     var acts = "";
     var H = root.SportsPicks;

@@ -366,7 +366,9 @@ def _market_kind(model):
 
 def scout_at(q, fc):
     """The Grader view at this quote's line (web/sports/table.js scoutAt): its own forecast, else the line read; the calibrated
-    chance on the quote wins. The forecast id is only set for a forecast made for this offer."""
+    chance on the quote wins. The forecast id is only set for a forecast made for this offer. `at` is the forecast's first-made
+    time (forecast_at): it feeds the tracked / saved records ('Forecast saved'), never an age cap, so the board's fa-1 confirmed
+    time (fc cnf, table.js ageFrom) is deliberately not carried here."""
     f = fc.get(q.get("f") or "")
     sc = None
     if f and not _market_kind(f.get("m")) and _nn(f.get("po")) and _nn(f.get("pu")):
@@ -1191,8 +1193,11 @@ def _q(q):
 
 
 def _fc(f):
+    """at = the forecast's forecast_at (first made); confirmed_at (fa-1) only when the player file carries it = the last forward run that
+    re-derived the same forecast from fresh sources. The hub card's 'Projected at' reads confirmed_at || at, as the classic card does."""
     d = f.get("detail") or {}
     return {"line": f.get("line"), "mean": f.get("projection_mean"), "at": f.get("forecast_at"), "model": f.get("model_version"), "reasons": list(f.get("reason_codes") or [])[:12],
+            **({"confirmed_at": f["confirmed_at"]} if f.get("confirmed_at") else {}),
             **{k: f[s] for k, s in (("artifact", "artifact_version"), ("calibration", "calibration_version"), ("grade_policy", "grade_policy_version")) if f.get(s)},
             "contributions": [{"label": c.get("label") or c.get("feature"), "value": c.get("value")} for c in f.get("contributions") or []][:20],
             "interval": d.get("interval"), "median": d.get("median"),

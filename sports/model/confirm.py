@@ -15,10 +15,11 @@ Four times, kept distinct and named
 Rules
   - Only an 'unchanged' re-evaluation can confirm. An inserted forecast is new: its forecast_at IS its evaluation.
   - forecast_league only COLLECTS ids in memory (out["fa1"]); fwd.run commits them (one write transaction per league)
-    only after EVERY league pass and the model snapshot returned without an exception - stricter than the fo-1 ok_at
-    stamp, which is written per league. A pass that raised, a later league or the snapshot raising, a killed process
-    (900 s timeout / memory cap) or a contract-error skip commits nothing. Residual window: the run-record write /
-    publish that follow the commit.
+    only after EVERY league pass, the model snapshot, the run record, its publish and the fo-1 complete stamp returned
+    without an exception - stricter than the fo-1 ok_at stamp, which is written per league. A pass that raised (an
+    nba8-1 sub-pass included), a later league, the snapshot or the run-record write / publish raising, a killed
+    process (900 s timeout / memory cap) or a contract-error skip commits nothing. Nothing after the commit can fail
+    the job (the fa-1 re-write of the run record is best effort).
   - Fail closed: a missing / unparseable / future-dated source time, or one past its bound -> no advance for every
     forecast that consumes that source. Not advancing only keeps an older, TRUE time.
   - Monotonic: confirmed_at only moves later (store.CONFIRM_SQL).
@@ -92,14 +93,23 @@ def start(league, forecast_at):
 
 
 def event_seen(scon, event_id, forecast_at):
-    """Newest ESPN read of the event (the schedule source), known at forecast_at. None when there is none."""
+    """Newest ESPN read of the event (the schedule source), known at forecast_at, NEVER later than forecast_at. None when
+    there is none. The cap (as availability.seen_at caps the injury read): the light books job runs beside
+    model-forward and rebuilds the ESPN resolver, re-putting the unchanged event (store._put duplicate -> only
+    last_seen_at moves) while this pass runs, and note() reads lazily. Such a row was known before forecast_at and
+    re-seen unchanged after it, so at forecast_at it was current - the read counts as forecast_at, not as a future
+    time (which _age_h fails closed). A row last seen before forecast_at keeps its own, older time."""
     try:
         r = scon.execute("SELECT MAX(COALESCE(last_seen_at, observed_at, known_at)) FROM records WHERE kind='event' "
                          "AND source='espn' AND source_key=? AND late=0 AND known_at <= ?",
                          (event_id, forecast_at)).fetchone()
     except Exception:                                  # noqa: BLE001 - an unreadable source never confirms
         return None
-    return r[0] if r else None
+    seen = r[0] if r else None
+    t, cap = _dt(seen), _dt(forecast_at)
+    if t is not None and cap is not None and t > cap:
+        return forecast_at
+    return seen
 
 
 def note(fa1, scon, res, fc):

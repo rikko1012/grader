@@ -251,8 +251,13 @@ def test_collected_but_uncommitted_confirmations_die_with_the_process(fa):
     finally:
         hcon.close()
     assert [x[0] for x in r["fa1"]["ids"]] == [fc.forecast_id]
-    with store.opened(store.db_path()) as c2:           # new connection (a restarted worker / the web reader)
-        assert store.confirmations(c2, [fc.forecast_id]) == {}
+    p = Path(scon.execute("PRAGMA database_list").fetchall()[0][2])
+    for ro in (False, True):                            # a REAL new connection (store.opened is the shared test one)
+        c2 = store.connect(p, read_only=ro)             # = a restarted worker / the web reader
+        try:
+            assert store.confirmations(c2, [fc.forecast_id]) == {}
+        finally:
+            c2.close()
 
 
 def test_committed_confirmations_survive_a_new_connection(fa):
@@ -383,3 +388,168 @@ def test_sports_package_stays_isolated():
     src = (Path(__file__).resolve().parents[1] / "model" / "confirm.py").read_text(encoding="utf-8")
     assert "import gradecore" not in src and "from scout" not in src and "import app" not in src
     assert config.DATA_DIR is not None
+
+
+# ------------------------------------------------------------------------------------- review fixes (2026-12-03 round 2)
+def test_a_books_job_re_seeing_the_event_during_the_pass_still_confirms(fa, monkeypatch):
+    """The light books job runs BESIDE model-forward and rebuilds the ESPN resolver: it re-puts the unchanged event,
+    so the row's last_seen_at moves past this pass's forecast_at before note() reads it. That read is capped at
+    forecast_at (as availability.seen_at caps the injury read): the row was known before forecast_at and re-seen
+    unchanged after it."""
+    scon, fc = fa
+    _read(scon, inj_at="2026-01-31T21:25:00Z", ev_at="2026-01-31T21:26:00Z")
+    real, bumped = confirm.note, []
+
+    def note_after_books(fa1, s, res, f):
+        if not bumped:                                  # the books job's resolver build, mid-pass, after forecast_at
+            _read(s, ev_at="2026-01-31T21:33:00Z")
+            bumped.append(1)
+        real(fa1, s, res, f)
+    monkeypatch.setattr(confirm, "note", note_after_books)
+    out = fwd.run(["nba"], forecast_at="2026-01-31T21:30:00Z", **LOG)
+    c = out["leagues"]["nba"]["confirmed"]
+    assert bumped and c["confirmed"] == 1 and c["not_confirmed"] == {}
+    assert c["schedule"]["fresh"] == c["schedule"]["events"] == 1
+    got = store.confirmations(scon, [fc.forecast_id])[fc.forecast_id]
+    assert got["confirmed_at"] == "2026-01-31T21:30:00Z"
+    assert confirm._dt(got["sources"]["schedule"]) <= confirm._dt(got["confirmed_at"])   # never after the check
+
+
+def test_event_seen_is_capped_at_forecast_at_and_an_old_read_stays_old(fa):
+    scon, fc = fa
+    eid = fc.event_id
+    _read(scon, ev_at="2026-01-31T23:40:00Z")           # re-seen after the pass's forecast_at (+00:00 vs Z mixed)
+    assert confirm._dt(confirm.event_seen(scon, eid, "2026-01-31T23:30:00+00:00")) == confirm._dt("2026-01-31T23:30:00Z")
+    # a read hours before forecast_at, never re-seen since, keeps its own (old) time -> the bound holds it
+    old = confirm.event_seen(scon, eid, "2026-02-01T06:00:00Z")
+    assert confirm._dt(old) == confirm._dt("2026-01-31T23:40:00Z")
+    fa1 = dict(confirm.start("nba", "2026-02-01T06:00:00Z"), ids=[(fc.forecast_id, eid, "market")], events={eid: old})
+    assert confirm.plan("nba", fa1, {"state": "ok"})[1]["not_confirmed"] == {"schedule": 1}
+    # an event first known AFTER forecast_at is still not a source of that pass
+    assert confirm.event_seen(scon, eid, "2020-01-01T00:00:00Z") is None
+
+
+def test_an_nba8_pass_that_raised_confirms_none_of_its_forecasts(fa, monkeypatch):
+    """NBA_STATS8: nba8-1 'unchanged' notes collected before the nba8 pass raised are dropped (forward.py rollback);
+    the sm-1 confirmation of the same league pass still commits."""
+    from types import SimpleNamespace
+    from sports import capabilities
+    scon, fc = fa
+    _read(scon, inj_at="2026-01-31T21:25:00Z", ev_at="2026-01-31T21:26:00Z")
+    fake = SimpleNamespace(data_version="ds-1:test", event_id=fc.event_id)
+
+    def nba8(s, hcon, forecast_at, up, idmap, events, out, icon, log):
+        confirm.note(out.get("fa1"), s, {"status": "unchanged", "record_id": "nba8-fake-id"}, fake)
+        raise RuntimeError("nba8 pass died")
+    monkeypatch.setattr(capabilities, "nba_stats8_markets", lambda: True)
+    monkeypatch.setattr(capabilities, "nba_stats8_shadow_on", lambda: False)
+    monkeypatch.setattr(forward, "_nba8_league", nba8)
+    out = fwd.run(["nba"], forecast_at="2026-01-31T21:30:00Z", **LOG)
+    lg = out["leagues"]["nba"]
+    assert "nba8 pass died" in lg["nba8_error"]
+    assert lg["confirmed"]["re_evaluated"] == 1 and lg["confirmed"]["confirmed"] == 1
+    got = store.confirmations(scon, [fc.forecast_id, "nba8-fake-id"])
+    assert list(got) == [fc.forecast_id]
+
+
+def test_a_failed_run_record_publish_commits_nothing(fa, monkeypatch):
+    """E: job failure -> no advance. The commit runs only after the run record is written and published."""
+    scon, fc = fa
+    _read(scon, inj_at="2026-01-31T21:25:00Z", ev_at="2026-01-31T21:26:00Z")
+    monkeypatch.setattr(pipeline, "publish_run", lambda s: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError):
+        fwd.run(["nba"], forecast_at="2026-01-31T21:30:00Z", **LOG)
+    assert store.confirmations(scon, [fc.forecast_id]) == {}
+
+
+def test_a_later_league_that_raises_commits_nothing_for_an_earlier_one(fa, monkeypatch):
+    scon, fc = fa
+    _read(scon, inj_at="2026-01-31T21:25:00Z", ev_at="2026-01-31T21:26:00Z")
+    real = forward.forecast_league
+
+    def league(scon_, hcon, lg, *a, **k):
+        if lg == "nfl":
+            raise RuntimeError("nfl pass died")
+        return real(scon_, hcon, lg, *a, **k)
+    monkeypatch.setattr(fwd, "league_order", lambda leagues, stamps=None: list(leagues))   # NBA first, then NFL
+    monkeypatch.setattr(fwd, "refresh_nfl", lambda *a, **k: {"state": "off"})
+    monkeypatch.setattr(forward, "forecast_league", league)
+    with pytest.raises(RuntimeError, match="nfl pass died"):
+        fwd.run(["nba", "nfl"], forecast_at="2026-01-31T21:30:00Z", **LOG)
+    assert store.confirmations(scon, [fc.forecast_id]) == {}
+
+
+@pytest.mark.parametrize("raw_h,ok", [(1.9, True), (2.1, False)])
+def test_injury_bound_includes_the_cache_life(raw_h, ok):
+    """age = raw read age + 0.5 h cache; bound 2.5 h -> a 2.1 h raw read is held, 1.9 h confirms."""
+    from datetime import timedelta
+    at = confirm._dt("2026-01-31T21:00:00Z")
+    fa1 = dict(confirm.start("nba", "2026-01-31T21:00:00Z"), history_through="2026-01-30T00:00:00Z",
+               injury_read_at=(at - timedelta(hours=raw_h)).isoformat(), events={"e1": "2026-01-31T20:59:00Z"},
+               ids=[("f1", "e1", "model")])
+    rows, s = confirm.plan("nba", fa1, {"state": "ok"})
+    assert bool(rows) is ok and (s["not_confirmed"] == ({} if ok else {"injury_report": 1}))
+
+
+@pytest.mark.parametrize("raw_min,ok", [(114, True), (116, False)])
+def test_schedule_bound_includes_the_cache_life(raw_min, ok):
+    """age = raw read age + 5 min cache; bound 2 h -> 1h56 raw is held, 1h54 confirms."""
+    from datetime import timedelta
+    at = confirm._dt("2026-01-31T21:00:00Z")
+    fa1 = dict(confirm.start("nba", "2026-01-31T21:00:00Z"), events={"e1": (at - timedelta(minutes=raw_min)).isoformat()},
+               ids=[("f1", "e1", "market")])
+    rows, s = confirm.plan("nba", fa1, {"state": "ok"})
+    assert bool(rows) is ok and (s["not_confirmed"] == ({} if ok else {"schedule": 1}))
+
+
+FA1_KEYS = {"cf", "confirmed_at", "confirmed_rule", "source_as_of"}
+
+
+def _snap_files(base):
+    """{relative path: parsed JSON (or raw bytes)} of one snapshot build."""
+    out = {}
+    for p in sorted(Path(base).rglob("*")):
+        if p.is_file():
+            raw = p.read_bytes()
+            try:
+                out[p.relative_to(base).as_posix()] = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                out[p.relative_to(base).as_posix()] = raw
+    return out
+
+
+def _strip(o, drop):
+    if isinstance(o, dict):
+        return {k: _strip(v, drop) for k, v in o.items() if k not in drop}
+    if isinstance(o, list):
+        return [_strip(v, drop) for v in o]
+    return o
+
+
+def test_a_confirmation_changes_no_snapshot_byte_except_the_fa1_keys(fa, tmp_path):
+    """Same store, same `now`: build with the confirmation row, delete it, build again. Every file is identical once the
+    fa-1 keys and the build's own wall-clock / size bookkeeping are left out - grades, chances, stakes, letters, quotes,
+    marks, results and every other file byte for byte."""
+    scon, fc = fa
+    _read(scon, inj_at="2026-01-31T21:25:00Z", ev_at="2026-01-31T21:26:00Z")
+    fwd.run(["nba"], forecast_at="2026-01-31T21:30:00Z", **LOG)
+    assert store.confirmations(scon, [fc.forecast_id])
+    now = "2026-01-31T21:35:00Z"
+    snapshots.build(scon, "nba", now=now, base=tmp_path / "with", history=False)
+    scon.execute("DELETE FROM forecast_confirmations")
+    scon.commit()
+    snapshots.build(scon, "nba", now=now, base=tmp_path / "without", history=False)
+    a, b = _snap_files(tmp_path / "with"), _snap_files(tmp_path / "without")
+    assert sorted(a) == sorted(b)
+    wall = {"build_s", "build_stage_s", "build_rss_mb"}  # the build's own timing / memory log (manifest.json)
+    differs = sorted(k for k in a if a[k] != b[k])
+    assert differs, "the confirmation reached no file"
+    sa, sb = a["nba/manifest.json"].pop("sizes"), b["nba/manifest.json"].pop("sizes")   # file sizes: checked here
+    assert sorted(sa) == sorted(sb) and {k for k in sa if sa[k] != sb[k]} <= {"board", "forecasts"}, (sa, sb)
+    for k in a:
+        if isinstance(a[k], bytes):
+            assert a[k] == b[k], k
+            continue
+        assert _strip(a[k], FA1_KEYS | wall) == _strip(b[k], FA1_KEYS | wall), k
+    # the fa-1 keys appear only in the 'with' build
+    assert "confirmed_at" not in json.dumps(b) and '"cf"' not in json.dumps(b)
