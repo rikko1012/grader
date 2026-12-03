@@ -337,7 +337,7 @@ def test_line_doc_player_data_on_every_row_never_on_the_board(monkeypatch):
         assert all(r['scout'].get(k) is None for k in ('side', 'p_side', 'grade', 'units')) and r['slip_ok'] is False
         st, doc = d.line_doc(None, 'dota', r['offer']['platform'], r['offer']['offer_id'])
         pd = doc['player_data']
-        assert st == 200 and pd['source'] == 'DLTV' and [g['kills'] for g in pd['games']] == [5, 8]
+        assert st == 200 and pd['source'] == 'DLTV' and [g['kills'] for g in pd['games']] == [8, 5]   # newest first: Map 2 before Map 1
         assert pd['shares']['maps'] == 0                        # older rows without team totals: no share invented
         if 'Fantasy' in r['market']['stat']:      # Underdog fantasy: owner formula; these rows have no last hits -> nothing counted
             assert pd['tallies']['l10'] == r['history']['l10'] == {'n': 0, 'over': 0, 'under': 0, 'push': 0}

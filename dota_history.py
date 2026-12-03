@@ -74,6 +74,18 @@ def match_players(names, candidates):
 # games of it. HISTORY_ROWS bounds one player's rows (about 100 series x 3 maps a year).
 HISTORY_WINDOW = '12 months'
 HISTORY_ROWS = 600
+# SCOUT_DOTA_CARD_DATA=0 restores the read exactly as origin/main 0477ddc8 made it: 6 months / 300 rows per player, exact unique
+# nickname only (no alias store), no availability filter in attach(), no capability / early-game / lane SELECTs (and workspace_dota
+# keeps no per-offer entries). tests/test_dota_cards.py runs main's read+attach on the same fake rows to prove it.
+OFF_HISTORY_WINDOW = '6 months'
+OFF_HISTORY_ROWS = 300
+
+
+def card_data_enabled():
+    """SCOUT_DOTA_CARD_DATA (default on). '0' = the Dota card, board tallies and history read exactly as before dota-cards-1203."""
+    return os.environ.get('SCOUT_DOTA_CARD_DATA', '1').strip() != '0'
+
+
 # Every connection is read-only at the server (default_transaction_read_only) as well as in the driver session; the grader
 # never writes schema dota. statement_timeout bounds each SELECT of a board refresh.
 RO_OPTIONS = '-c default_transaction_read_only=on -c statement_timeout=5000'
@@ -245,11 +257,14 @@ def read(records, at=None):
     if not dsn or not records:
         return {}
     at = at or datetime.now(timezone.utc)
+    on = card_data_enabled()
+    span, cap = (HISTORY_WINDOW, HISTORY_ROWS) if on else (OFF_HISTORY_WINDOW, OFF_HISTORY_ROWS)
     con = _connect_ro(dsn)
     out = {}
     try:
         with con.cursor() as c:
-            caps = pdata.caps_from(_select(c, pdata.CAPS_SQL))
+            # flag off: no capability SELECT (so no first_seen_at column, no early game, no lanes) - main's two statements' worth
+            caps = pdata.caps_from(_select(c, pdata.CAPS_SQL)) if on else pdata.caps_from(())
             names = {norm_name(r['player']['name']) for r in records}
             # Bounded candidate set; the name comparison itself happens in Python.
             candidates = _select(c, pdata.PLAYERS_SQL)
@@ -258,7 +273,7 @@ def read(records, at=None):
             identities = match_players(names, candidates)
             unique = {name: (*m[0], teams.get(m[0][0])) for name, m in identities.items() if len(m) == 1}
             # Verified stable-id aliases (grader-owned store) take precedence over the name for their records.
-            aliases = verified_aliases({k for k in map(platform_key, records) if k is not None})
+            aliases = verified_aliases({k for k in map(platform_key, records) if k is not None}) if on else {}
             for k, dltv in aliases.items():
                 if dltv is None:
                     out[alias_key(k)] = None                    # conflicted / revoked: unmatched, never by name
@@ -269,12 +284,12 @@ def read(records, at=None):
             if not unique:
                 return out
             ids = sorted({pid for pid, _, _ in unique.values()})
-            window = dict(at=at, window=HISTORY_WINDOW)
-            by_pid = _history(con, c, pdata.history_sql(caps), dict(window, ids=ids, cap=HISTORY_ROWS))
+            window = dict(at=at, window=span)
+            by_pid = _history(con, c, pdata.history_sql(caps), dict(window, ids=ids, cap=cap))
             for name, (pid, role, team) in unique.items():
                 rows = by_pid.get(pid, [])
-                out[name] = {'id': pid, 'role': role, 'rows': rows, 'read_at': at, 'window': HISTORY_WINDOW,
-                             'cap': HISTORY_ROWS, 'team_id': team if team is not None else (rows[0][9] if rows else None),
+                out[name] = {'id': pid, 'role': role, 'rows': rows, 'read_at': at, 'window': span,
+                             'cap': cap, 'team_id': team if team is not None else (rows[0][9] if rows else None),
                              'early_status': 'absent', 'lane_status': 'absent'}
             entries = [e for e in out.values() if e]
             if caps['early']:
@@ -309,11 +324,12 @@ def attach(record, saved):
     maps = scope_numbers(record['market']['period'])
     stat = record['market']['stat'].casefold()
     columns = (3,5) if 'kills' in stat and 'assists' in stat else ((3,) if 'kills' in stat else (5,) if 'assists' in stat else (4,) if 'deaths' in stat else ())
-    fantasy = is_ud_fantasy(record)          # Underdog fantasy points: UD_FANTASY over the same maps (never other platforms)
+    on = card_data_enabled()
+    fantasy = on and is_ud_fantasy(record)   # Underdog fantasy points: UD_FANTASY over the same maps (never other platforms)
     if not entry or not maps or not (columns or fantasy):
         return []
     import dota_player_data as pdata
-    ref = pdata.reference(record)
+    ref = pdata.reference(record) if on else None          # flag off: no availability filter (origin/main)
     groups = {}
     for row in entry['rows']:
         if row[1] in maps and pdata.available(row, ref):

@@ -2,7 +2,9 @@
 owner-confirmed Underdog fantasy-point history (dota_history.UD_FANTASY).
 
 SCOUT_DOTA_CARD_DATA (default on; '0' = the line doc exactly as origin/main builds it from the same snapshot: no 'player_data' key,
-dota_history.card never called, Underdog fantasy lines keep 'History unavailable for this scoring format' and null board tallies).
+dota_history.card never called, Underdog fantasy lines keep 'History unavailable for this scoring format' and null board tallies;
+and the DLTV read + board tallies are main's too: 6 months / 300 rows, exact nickname, no availability filter - proven against a
+verbatim copy of main's read/attach, tests/dota_history_main_0477.py).
 Decisions (main session, binding): 1 Underdog fantasy lines are scored 3*kills + 2*assists - 1*deaths + 0.02*last_hits per map
 (owner 2026-12-03), Maps 1-2 = series total of maps 1+2, a series counts only when both maps were played with all four inputs
 recorded; PrizePicks fantasy lines keep only the sentence. 2 team early game only when its newest game is within 45 days of now.
@@ -153,11 +155,11 @@ def test_underdog_fantasy_history_hand_computed(line, tally):
     assert pd['scope'] == {'maps': [1, 2], 'unit': 'series total of maps 1+2', 'counted': 3, 'stat_supported': True,
                            'stat': 'fantasy_points'}
     fp = [(g['series_id'], g['map'], g['last_hits'], g['fp'], g['counts_for_scope']) for g in pd['games']]
-    assert fp == [(1, 1, 200, 35.0, True), (1, 2, 250, 40.0, True), (1, 3, 500, 70.0, False),
-                  (2, 1, 137, 29.74, True), (2, 2, 311, 47.22, True),
-                  (3, 1, 180, 32.6, False), (3, 2, None, None, False),
+    assert fp == [(1, 3, 500, 70.0, False), (1, 2, 250, 40.0, True), (1, 1, 200, 35.0, True),     # newest first: map 3 before 1
+                  (2, 2, 311, 47.22, True), (2, 1, 137, 29.74, True),
+                  (3, 2, None, None, False), (3, 1, 180, 32.6, False),
                   (4, 1, 300, 50.0, False),
-                  (5, 1, 100, 7.0, True), (5, 2, 150, 7.0, True)]
+                  (5, 2, 150, 7.0, True), (5, 1, 100, 7.0, True)]
 
 
 def test_fantasy_total_is_exact_where_float_sums_are_not():
@@ -356,6 +358,8 @@ def test_kills_card_keeps_games_tallies_and_shares(board):
     assert pd['tallies']['l10'] == kills['history']['l10']           # the same counts as the board row and the card's hit tiles
     assert pd['averages']['l5'] is not None and pd['shares']['maps'] == 36
     assert [g['date'] for g in pd['games']] == sorted((g['date'] for g in pd['games']), reverse=True)   # newest first
+    # inside a series (one end time for all its maps) the later map is newer: Map 3, 2, 1 (review: Map 1 was listed first)
+    assert [(g['series_id'], g['map']) for g in pd['games'][:6]] == [(1000, 3), (1000, 2), (1000, 1), (1001, 3), (1001, 2), (1001, 1)]
     assert {g['map'] for g in pd['games'] if g['counts_for_scope']} == {1, 2}
     assert 'fp' not in pd['games'][0] and 'last_hits' not in pd['games'][0] and 'stat' not in pd['scope']
 
@@ -416,3 +420,151 @@ def test_card_player_data_none_and_input_not_mutated():
     raw = {'games': [{'date': '2026-12-01'}] * 120, 'early': {'status': 'absent'}}
     d.card_player_data(kills_rec(), raw, now=NOW)
     assert len(raw['games']) == 120 and raw['early'] == {'status': 'absent'}     # the shared block is never edited in place
+
+
+# ------------------------------------------------------------------------------------------------------------ flag 0 = main's numbers
+
+def _months_before(at, n):
+    """Postgres `at - interval 'n months'` (same day of month, clamped to the month's length)."""
+    import calendar
+    y, m = divmod(at.year * 12 + at.month - 1 - n, 12)
+    return at.replace(year=y, month=m + 1, day=min(at.day, calendar.monthrange(y, m + 1)[1]))
+
+
+class DLTV:
+    """A tiny DLTV that answers BOTH origin/main's per-player history SELECT (window and LIMIT read from its SQL text, now() =
+    self.now) and the branch's batched SELECTs (window and cap from their params), over the same map rows, so neither side's
+    window, cap, order or identity rule is assumed by the fake."""
+    def __init__(self, now, players, maps):
+        self.now, self.players, self.maps, self.sql = now, players, maps, []
+
+    def _rows(self, pid, at, months, cap):
+        lo = _months_before(at, months)
+        use = sorted((m for m in self.maps if m['pid'] == pid and lo <= m['ended'] < at),
+                     key=lambda m: (-m['ended'].timestamp(), m['number']))
+        return use[:cap]
+
+    def connect(self, *a, **k):
+        import re
+        db = self
+
+        class Cur:
+            def __enter__(s): return s
+            def __exit__(s, *a): pass
+
+            def execute(s, sql, params=None):
+                db.sql.append(sql)
+                s.out = []
+                if sql.startswith('SET '):
+                    return
+                if 'information_schema' in sql:
+                    s.out = [('column', 'games.first_seen_at'), ('column', 'game_players.first_seen_at')]
+                elif 'FROM dota.players' in sql:
+                    s.out = [p if 'team_id FROM dota.players' in sql else p[:3] for p in db.players]
+                elif 'WHERE p.player_id=%s' in sql:                       # origin/main: one statement per player
+                    months = int(re.search(r"interval '(\d+) months'", sql)[1])
+                    cap = int(re.search(r'LIMIT (\d+)', sql)[1])
+                    s.out = [db.base(m) for m in db._rows(params[0], db.now, months, cap)]
+                elif 'dota.game_players p' in sql:                         # the branch: every player in one statement
+                    months = int(re.match(r'(\d+) months', params['window'])[1])
+                    seen = 'first_seen_at' in sql
+                    s.out = [db.base(m) + (m['map_id'], 1, m['seen'] if seen else None, 30, 25, True, pid, m['lh'])
+                             for pid in params['ids'] for m in db._rows(pid, params['at'], months, params['cap'])]
+
+            def fetchall(s): return s.out
+
+        class Con:
+            def set_session(s, **k): pass
+            def cursor(s, **k):
+                if k:
+                    raise TypeError('no named cursors')
+                return Cur()
+            def close(s): pass
+        return Con()
+
+    @staticmethod
+    def base(m):
+        return (m['sid'], m['number'], m['ended'], m['k'], m['d'], m['a'], 'Hero', 500, 600, 1, 1, 'Team', 'Opp ' + str(m['sid']))
+
+
+def dltv(now, start):
+    """'Player' (DLTV 7): 200 Bo3 series, one every 30 hours (about 8 months: past main's 6-month window, and more than its 300
+    rows), map 2 kills missing on every 9th series, a map whose row was first stored after the offer start; 'Other' (99): the
+    alias target. Kills vary so each window's tallies differ."""
+    maps = []
+    for i in range(200):
+        ended = now - timedelta(hours=30 * (i + 1))
+        for n in (1, 2, 3):
+            maps.append({'pid': 7, 'sid': 5000 + i, 'number': n, 'ended': ended, 'map_id': 50000 + 10 * i + n,
+                         'k': None if (n == 2 and i % 9 == 4) else 3 + (i * 7 + n) % 11, 'd': 4, 'a': 8, 'lh': 300,
+                         'seen': start + timedelta(hours=1) if i == 2 else ended})
+    for i in range(5):
+        maps.append({'pid': 99, 'sid': 9000 + i, 'number': 1, 'ended': now - timedelta(days=i + 1), 'map_id': 90000 + i,
+                     'k': 40, 'd': 0, 'a': 0, 'lh': 0, 'seen': None})
+        maps.append(dict(maps[-1], number=2, map_id=90100 + i))
+    return DLTV(now, [(7, 'Player', 1, 1), (99, 'Other', 2, 2)], maps)
+
+
+@pytest.fixture
+def ab(monkeypatch, tmp_path):
+    """Records (PrizePicks kills 'Player', Underdog kills 'Player' whose stable id has a verified alias to DLTV 99), the fake DLTV
+    and the alias store; returns run(module, flag) -> (saved, [(record, games)])."""
+    import copy
+    import psycopg2
+    from tests.test_dota_player_data import store
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    records = d.normalize(feed(), time.time()) + [r for r in ud_records(name='Player') if 'Kills' in r['market']['stat']]
+    uid = records[1]['player']['id']
+    assert uid.startswith('ud-') and records[0]['player']['name'] == records[1]['player']['name'] == 'Player'
+    store(tmp_path, [('underdog', 'player', uid[3:], '99', 'proven')])
+    monkeypatch.setenv('DOTA_FORECAST_DIR', str(tmp_path))
+    monkeypatch.setenv('DOTA_READ_DSN', 'dbname=x')
+    start = datetime.fromisoformat(records[0]['event']['start_utc'].replace('Z', '+00:00'))
+    db = dltv(now, start)
+    monkeypatch.setattr(psycopg2, 'connect', db.connect)
+
+    def run(mod, flag):
+        monkeypatch.setenv('SCOUT_DOTA_CARD_DATA', flag)
+        recs = copy.deepcopy(records)
+        db.sql.clear()
+        saved = mod.read(recs) if mod is not dota_history else mod.read(recs, at=now)
+        return saved, [(r, mod.attach(r, saved)) for r in recs], list(db.sql)
+    return run
+
+
+def test_flag_off_reads_and_tallies_exactly_as_origin_main(ab):
+    """Review MAJOR (dota-cards-1203): with SCOUT_DOTA_CARD_DATA=0 the board L5/L10/L20/avg and every card's history series equal
+    origin/main's (tests/dota_history_main_0477.py, verbatim) on the same DLTV rows: 6 months / 300 rows, the exact nickname (the
+    verified alias is not used), no availability filter, no capability / early-game / lane SELECT."""
+    import tests.dota_history_main_0477 as main
+    _, want, _ = ab(main, '0')
+    _, got, sql = ab(dota_history, '0')
+    assert len(want) == len(got) == 2
+    for (rm, gm), (rb, gb) in zip(want, got):
+        assert gb == gm                                                     # the card's history.series
+        assert rb == rm                                                     # the board row: l5/l10/l20/avg, role, DLTV id
+        assert rb['player']['source_id'] == '7' and rb['history']['l20']['n'] == 20
+    assert len(sql) == 2 and not any('information_schema' in x or 'radiant_gold_lead_10' in x or 'game_player_lanes' in x
+                                     for x in sql)
+
+
+def test_flag_on_is_the_year_window_with_aliases(ab):
+    """The same rows with the flag on (default) differ from main - the 12-month window, the alias and the availability rule are
+    real - so the test above has teeth."""
+    import tests.dota_history_main_0477 as main
+    _, want, _ = ab(main, '0')
+    _, got, sql = ab(dota_history, '1')
+    (pm, gm), (um, ugm) = want
+    (pb, gb), (ub, ugb) = got
+    assert ub['player']['source_id'] == '99' and um['player']['source_id'] == '7'       # alias wins (flag on only)
+    assert [g['id'] for g in gb] != [g['id'] for g in gm]                               # row first stored after the start: left out
+    assert '5002' in {g['id'] for g in gm} and '5002' not in {g['id'] for g in gb}
+    assert 'information_schema' in sql[0] and len(sql) == 3       # capabilities, players, history (this fake has no 10:00 / lanes)
+
+
+def test_flag_off_keeps_no_card_entries(built):
+    """Flag 0: no per-offer DLTV entries outlive the build (origin/main's memory); flag on: one per offer."""
+    built('0')
+    assert not d._SNAP.get('player_src')
+    built(None)
+    assert len(d._SNAP['player_src']) == 4

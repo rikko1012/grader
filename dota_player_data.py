@@ -310,6 +310,15 @@ def lanes_summary(results, ref):
             'games': [{k: v for k, v in r.items() if k not in ('ended_at', 'available')} for r in use[:LANE_GAMES]]}
 
 
+_OLDEST = datetime.min.replace(tzinfo=timezone.utc)
+
+
+def newest_first(rows):
+    """The card's per-game order: newest series first and, inside a series (one end time for every map), the later map first.
+    Display order only: the read's own order (ended_at DESC, map ASC) still decides the row cap, shares and tallies."""
+    return sorted(rows, key=lambda r: (ts(r[ENDED]) or _OLDEST, r[NUMBER] if isinstance(r[NUMBER], int) else -1), reverse=True)
+
+
 def card(record, entry, scope_maps):
     """The card's player data for one offer from that player's shared rows (built at most once per row per cache window).
     An Underdog fantasy-point line (dota_history.is_ud_fantasy) is scored with dota_history.UD_FANTASY: each per-game row also
@@ -330,7 +339,7 @@ def card(record, entry, scope_maps):
         eligible = {sid: (g, sum(g[m][c] for m in scope_maps for c in columns))
                     for sid, g in scope_series(rows, scope_maps, columns).items()}
     games = []
-    for r in rows:
+    for r in newest_first(rows):
         g = {'date': iso_date(r[ENDED]), 'series_id': r[SERIES], 'map': r[NUMBER], 'opponent': opponent(r),
              'hero': r[HERO], 'role': ROLE_NAMES.get(col(r, ROLE)), 'kills': r[KILLS], 'deaths': r[DEATHS],
              'assists': r[ASSISTS], 'gpm': r[GPM], 'xpm': r[XPM],

@@ -176,15 +176,106 @@ def test_underdog_fantasy_card_shows_the_owner_formula_history(browser, env, mon
         heads = [h.casefold() for h in card.locator('.h-dota-games thead th').all_inner_texts()]
         assert 'lh' in heads and 'fp' in heads and 'k/d/a' in heads
         first = card.locator('.h-dota-games tbody tr').first.locator('td').all_inner_texts()
-        assert first[3] == '5/2/7' and first[4] == '170' and first[5] == f'{fp(0, 1):.2f}', first
+        assert first[3] == '7/2/9' and first[4] == '210' and first[5] == f'{fp(0, 3):.2f}', first     # Map 3 of the newest series
         assert card.locator('.h-dota-games tbody tr').count() == 10
         assert 'fantasy points: 3 per kill, 2 per assist, −1 per death, 0.02 per last hit' in low
+        assert 'lh = last hits' in low                                            # LH explained without a hover
+        # review MAJOR: every fantasy-point number on the card has 2 decimals (insights, chart, legend, stats, results table)
+        fp_numbers_have_two_decimals(page)
+        # the board row's L10 cell (its own row in the redesign; the current design folds a player's other markets into one row):
+        # the same counts as the card, no side on Dota so Over-Under
+        fp_row = page.locator('#hub-table tr[data-record="dota|underdog|%s"]' % ud_fp['offer']['offer_id'])
+        if ui == 'next':
+            assert fp_row.count() == 1
+            assert fp_row.locator('.h-s-l10').inner_text().strip() == f"{t['over']}-{t['under']}", fp_row.inner_text()
         fits(page)
         card.locator('[data-hub="dota-games"]').click()
         page.wait_for_function("document.querySelectorAll('#hub-card .h-dota-games tbody tr').length===60", timeout=5000)
         fits(page)
         clean(card.inner_text())
         assert card.locator('[data-hub="detail-add"], [data-hub="detail-add-other"], .h-grade-tag').count() == 0
+    finally:
+        c.close()
+
+
+FP_NUMBERS = """()=>{const c=document.querySelector('#hub-card'), out=[];
+  c.querySelectorAll('.h-insight-stats > div').forEach(d=>{if(/average|range/i.test(d.querySelector('span')?.textContent||''))out.push(['insight',d.querySelector('b').textContent]);});
+  c.querySelectorAll('.h-insight-more p').forEach(p=>{if(p.textContent.trim())out.push(['more',p.textContent.replace(/Latest sequence.*$/,'')]);});
+  const w=(c.querySelector('.h-why')?.textContent||'').match(/Averaged ([\\d.]+), median ([\\d.]+)/);if(w)out.push(['why',w[1]+' '+w[2]]);
+  c.querySelectorAll('.h-legend span').forEach(x=>{if(/Median/.test(x.textContent))out.push(['legend',x.textContent]);});
+  c.querySelectorAll('.h-history-stats b').forEach(b=>out.push(['stats',b.textContent]));
+  c.querySelectorAll('.h-history-chart .median-lab').forEach(x=>out.push(['chart-median',x.textContent]));
+  c.querySelectorAll('.h-history-chart svg text[text-anchor="middle"]:not([class])').forEach(x=>out.push(['chart-value',x.textContent]));
+  c.querySelectorAll('.h-history-chart svg rect title').forEach(x=>out.push(['chart-title',x.textContent.replace(/^.*: /,'')]));
+  c.querySelectorAll('.h-history-panel > details.h-history-table:not(.h-closing-table) tbody td:nth-child(3)').forEach(x=>out.push(['table',x.textContent]));
+  c.querySelectorAll('.h-dota-avg').forEach(x=>out.push(['tile-avg',x.textContent]));
+  return out;}"""
+
+
+def fp_numbers_have_two_decimals(page):
+    found = page.evaluate(FP_NUMBERS)
+    kinds = {k for k, _ in found}
+    assert {'legend', 'stats', 'chart-median', 'chart-value', 'chart-title', 'table', 'tile-avg'} <= kinds, found
+    assert kinds & {'insight', 'why'}, found
+    for kind, text in found:
+        nums = re.findall(r'\d+(?:\.\d+)?', text.replace(',', ''))
+        if kind == 'more':
+            nums = [n for n in nums if n != '5']                                # "Last 5 average ... in the previous 5"
+        assert nums, (kind, text)
+        for n in nums:
+            assert re.fullmatch(r'\d+\.\d{2}', n), (kind, text, n)
+
+
+@pytest.mark.parametrize('ui', ['current', 'next'])
+@pytest.mark.parametrize('size', [DESK, PHONE])
+def test_underdog_fantasy_card_without_a_complete_series_says_so(browser, env, monkeypatch, size, ui):
+    """Review MINOR: per-game rows but no counted series (every last-hits value NULL) - no 'the counts above' sentence, one definite
+    fact; LH / FP stay '—' (never zero-filled) and each uncounted row tells a screen reader it is not counted."""
+    monkeypatch.delenv('SCOUT_DOTA_CARD_DATA', raising=False)
+    ent = entry(series=6, early_days=3)
+    ent['rows'] = [r[:20] + (None,) for r in ent['rows']]
+    board(monkeypatch, ent)
+    c, page = open_card(browser, env, size, ui, 'Fantasy', player='MidOne')
+    try:
+        card = page.locator('#hub-card')
+        text = card.inner_text()
+        assert 'counts above' not in text and 'saved board summary' not in text
+        assert 'No Maps 1-2 series with both maps and every stat recorded in the last 12 months.' in text
+        assert 'No comparable game log' not in text
+        assert card.locator('.h-dota-games tbody tr').count() == 10 and card.locator('.h-dota-games tbody tr.is-counted').count() == 0
+        cells = card.locator('.h-dota-games tbody tr').first.locator('td').all_inner_texts()
+        assert cells[4] == '—' and cells[5] == '—', cells
+        assert card.locator('.h-dota-games tbody td.h-dota-in .u-sr').all_text_contents()[:3] == ['Not counted'] * 3
+        fits(page)
+        clean(text)
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize('ui', ['current', 'next'])
+@pytest.mark.parametrize('size', [DESK, PHONE])
+def test_capped_game_list_names_the_newest_rows(browser, env, monkeypatch, size, ui):
+    """Review MINOR: 240 map rows, payload capped at the newest 100 - the button says 'Show newest 100 games' (never 'Show all 100'),
+    the header keeps the full count, the note says 100 of 240; kills averages always have 1 decimal; readable sizes."""
+    monkeypatch.delenv('SCOUT_DOTA_CARD_DATA', raising=False)
+    board(monkeypatch, entry(series=80, early_days=3))
+    c, page = open_card(browser, env, size, ui, 'Kills')
+    try:
+        card = page.locator('#hub-card')
+        assert '240 games' in card.locator('.h-dota-games .h-sec-head').inner_text()
+        btn = card.locator('[data-hub="dota-games"]')
+        assert btn.inner_text().strip().casefold() == 'show newest 100 games', btn.inner_text()
+        assert 'The newest 100 of 240 games are listed.' in card.locator('.h-dota-games').inner_text()
+        assert btn.bounding_box()['height'] >= 32
+        btn.click()
+        page.wait_for_function("document.querySelectorAll('#hub-card .h-dota-games tbody tr').length===100", timeout=5000)
+        assert card.locator('[data-hub="dota-games"]').inner_text().strip().casefold() == 'show newest 10'
+        avgs = card.locator('.h-dota-avg').all_inner_texts()
+        assert len(avgs) == 3 and all(re.fullmatch(r'Average \d+\.\d', a.strip()) for a in avgs), avgs
+        sizes = page.evaluate("""()=>[...document.querySelectorAll('#hub-card .h-dota-map, #hub-card .h-dota-avg')].map(x=>parseFloat(getComputedStyle(x).fontSize))""")
+        assert sizes and min(sizes) >= 11, sizes
+        fits(page)
+        clean(card.inner_text())
     finally:
         c.close()
 

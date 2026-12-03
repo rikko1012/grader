@@ -1077,6 +1077,9 @@
   function chartSvg(results, line, side, w, opts) {
     line = Number(line);
     const median = opts && typeof opts.median === "number" && Number.isFinite(opts.median) ? opts.median : null;
+    /* opts.dp (dota-cards-1203, an Underdog fantasy card): results, bar titles and the median with exactly that many decimals;
+       without it every label is exactly as before */
+    const dp = opts && Number.isInteger(opts.dp) ? opts.dp : null, fv = (v) => (dp != null && typeof v === "number" ? v.toFixed(dp) : v);
     /* opponent names in full where they fit, each game's date under its name (audit 2026-11-04); otherwise angled as one
        "name · date" label, so a name is never cut to "benche" */
     const dateOf = (d) => (d.date ? shortDate(String(d.date)) : "");
@@ -1097,10 +1100,10 @@
     for (let t = 0; t <= top; t += step) out += `<line class="grid" x1="${m.l}" x2="${w - m.r}" y1="${y(t)}" y2="${y(t)}"/><text x="${m.l - 6}" y="${y(t) + 3.5}" text-anchor="end">${Math.round(t * 10) / 10}</text>`;
     data.forEach((d, i) => {
       const x = m.l + slot * i + (slot - bw) / 2, yv = y(d.value), push = d.value === line, over = d.value > line, cls = push ? "b-push" : (side === "over" ? over : !over) ? "b-hit" : "b-miss";
-      out += `<rect class="${cls}" x="${x}" y="${yv}" width="${bw}" height="${Math.max(base - yv, 1)}" rx="3"><title>${esc(`${shortDate(d.date)} v ${d.opponent}: ${d.value}`)}</title></rect>`;
+      out += `<rect class="${cls}" x="${x}" y="${yv}" width="${bw}" height="${Math.max(base - yv, 1)}" rx="3"><title>${esc(`${shortDate(d.date)} v ${d.opponent}: ${fv(d.value)}`)}</title></rect>`;
       boxes.push([x - 2, yv - 1, x + bw + 2, base]);
-      if (i === data.length - 1) { const tw = String(d.value).length * CH; boxes.push([x + bw / 2 - tw / 2 - 2, yv - 15, x + bw / 2 + tw / 2 + 2, yv - 2]); }
-      if (i === data.length - 1) out += `<text x="${x + bw / 2}" y="${yv - 5}" text-anchor="middle">${esc(d.value)}</text>`;
+      if (i === data.length - 1) { const tw = String(fv(d.value)).length * CH; boxes.push([x + bw / 2 - tw / 2 - 2, yv - 15, x + bw / 2 + tw / 2 + 2, yv - 2]); }
+      if (i === data.length - 1) out += `<text x="${x + bw / 2}" y="${yv - 5}" text-anchor="middle">${esc(fv(d.value))}</text>`;
       /* lh-1: the line this game closed at; SCOUT_LINE_MOVE_NOTES: where it opened when it was bumped, and the result at each */
       const mv = d.move, moveTxt = mv ? `opened ${mv.opened}, closed at ${d.closing}, finished ${d.value} (${mv.at_open === mv.at_close ? `${mv.at_open} at both lines` : `${mv.at_open} at ${mv.opened}, ${mv.at_close} at ${mv.closing}`})` : "";
       if (typeof d.closing === "number") out += `<line class="close-mark" x1="${x - 3}" x2="${x + bw + 3}" y1="${y(d.closing)}" y2="${y(d.closing)}"><title>${esc(`${shortDate(d.date)} v ${d.opponent}: ${mv ? moveTxt : `closed at ${d.closing}, finished ${d.value}`}`)}</title></line>`;
@@ -1111,7 +1114,7 @@
        own dotted line with its own label, so the two never read as one */
     const ly = y(line), my = median != null ? y(median) : null, near = my != null && Math.abs(my - ly) < 13;
     const lyLab = Math.max(m.t - 4, ly - 4), myLab = my == null ? null : near && my >= ly ? Math.min(base - 3, my + 12) : Math.max(m.t - 4, my - 4);
-    const medTxt = median == null ? "" : `Median ${Math.round(median * 10) / 10}`;
+    const medTxt = median == null ? "" : `Median ${dp != null ? median.toFixed(dp) : Math.round(median * 10) / 10}`;
     const med = my == null ? "" : `<line class="median-mark" x1="${m.l}" x2="${w - m.r}" y1="${my}" y2="${my}"/><text class="median-lab" x="${m.l + 4}" y="${myLab}">${esc(medTxt)}</text>`;
     if (my != null) boxes.push([m.l + 2, myLab - 11, m.l + 6 + medTxt.length * CH, myLab + 3]);
     /* follow-up 2026-11-06 (B6): the "Line" label goes on the line, right then left, above then below - the first spot that covers

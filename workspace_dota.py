@@ -2,7 +2,6 @@
 import hashlib
 import json
 import math
-import os
 import threading
 import time
 from datetime import datetime, timezone
@@ -80,7 +79,9 @@ def _psrc():
 
 def _player_src(rows, saved):
     """Remember which shared per-player DLTV entry each row's card reads (no copy: one entry per player per refresh)."""
-    from dota_history import entry_for, norm_name
+    from dota_history import card_data_enabled, entry_for, norm_name
+    if not card_data_enabled():
+        return                      # flag off: no card data, so no entry outlives the build (origin/main's memory)
     for r in rows:
         entry = entry_for(r, saved)
         if entry:
@@ -349,7 +350,8 @@ EARLY_FRESH_DAYS = 45
 
 
 def card_data_enabled():
-    return os.environ.get('SCOUT_DOTA_CARD_DATA', '1').strip() != '0'
+    import dota_history
+    return dota_history.card_data_enabled()      # the one flag check (dota_history's read / attach use it too)
 
 
 def _early_fresh(early, now):
