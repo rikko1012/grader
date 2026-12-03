@@ -517,7 +517,7 @@ def fit(offer, facts, now, inputs, parse_utc, min_games):
     support = list(range(6, 14)) if model == 'set2_games' else None
     # First-half goals read regulation goals: kept under 'model_games' so no member view counts them as 1H results.
     pool = facts.get('model_games') or facts.get('games') or []
-    # xc-1 (expansion_forecasts.xcomp_on): another competition's games only when the fixture's own leave < min_games
+    # xc-1 (expansion_forecasts.xcomp_applies): another competition's games only when the fixture's own leave < min_games
     foreign = [g for g in pool if g.get('competition')]
     if foreign:
         pool = [g for g in pool if not g.get('competition')]
@@ -551,8 +551,8 @@ def fit(offer, facts, now, inputs, parse_utc, min_games):
         return picked
     picked = pick(pool)
     if len(picked) < min_games and foreign and sport == 'soccer':
-        from .expansion_forecasts import xcomp_on
-        if xcomp_on():
+        from .expansion_forecasts import xcomp_applies
+        if xcomp_applies(ident.get('competition')):
             picked = pick(pool + foreign)
     thin_spec = None
     if len(picked) < min_games:

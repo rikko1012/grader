@@ -229,6 +229,22 @@ def xcomp_on():
     return os.environ.get('SOCCER_XCOMP_HISTORY', '0') == '1'
 
 
+# xc-1 walk-forward (2026-12-03, cs2_scout_ops/logs/soccer_history_1203/wf_xc1.py, frozen before scoring; rule: upper
+# 95% bound of [ECE(target, ON) - ECE(graded league control)] <= 0.03 AND |bias| (ON) <= 0.03, >= 300 cases):
+#   domestic cups, ESPN  : n 7601 / 105 matches, bias -0.027, ECE-ctl CI [0.012, 0.039]  -> FAILED (Brier ON-OFF
+#                          +0.0019..+0.0089, Under share 77% -> 90%)
+#   domestic cups, FotMob: not scored (no cup FotMob rows)                                 -> not tested
+#   Champions League, ESPN  : n 7055 / 275 matches, bias -0.002, ECE-ctl CI [-0.002, 0.018] -> passed
+#   Champions League, FotMob: n 3315 / 109 matches, bias +0.008, ECE-ctl CI [-0.006, 0.025] -> passed
+# So the flag reads other competitions only for fixtures in the competitions that passed; a cup line stays the prior.
+XCOMP_PASSED_TARGETS = frozenset({'uefa.champions'})
+
+
+def xcomp_applies(competition):
+    """xc-1 on AND the fixture's competition passed the walk-forward (XCOMP_PASSED_TARGETS)."""
+    return competition in XCOMP_PASSED_TARGETS and xcomp_on()
+
+
 def game_competition(g, ident):
     """The competition a history game was played in: its own tag (xc-1 games from another store) or the fixture's."""
     return g.get('competition') or ident.get('competition')
@@ -387,7 +403,8 @@ def fit(offer, facts, now):
         return None, 'history_period_mismatch'
     pool = facts.get('games') or []
     # xc-1: games from another competition's store (tagged with it) are read only when the fixture's own competition
-    # leaves fewer than MIN_GAMES kept games, and only with SOCCER_XCOMP_HISTORY=1 (off: ignored, as on main)
+    # leaves fewer than MIN_GAMES kept games, only for XCOMP_PASSED_TARGETS fixtures, and only with
+    # SOCCER_XCOMP_HISTORY=1 (otherwise ignored, as on main)
     foreign = [g for g in pool if g.get('competition')]
     if foreign:
         pool = [g for g in pool if not g.get('competition')]
@@ -413,7 +430,7 @@ def fit(offer, facts, now):
                 break
         return games
     games = pick(pool)
-    if len(games) < MIN_GAMES and foreign and sport == 'soccer' and xcomp_on():
+    if len(games) < MIN_GAMES and foreign and sport == 'soccer' and xcomp_applies(ident.get('competition')):
         games = pick(pool + foreign)
     thin = tennis_thin = None
     if len(games) < MIN_GAMES and sport == 'tennis' and support is not None:

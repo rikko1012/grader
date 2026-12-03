@@ -2,7 +2,8 @@
 
 Cause 1/2 (xc-1, SOCCER_XCOMP_HISTORY, default OFF): a cup fixture read only its own competition's store, and every
 game was judged by the FIXTURE's competition, so a Coppa Italia line never used the same exact ESPN player's Serie A
-games. Cause 3: FotMob 'Joshua King' never joined ESPN 'Josh King' (exact names only) - a verified exact-id link.
+games. The walk-forward passed for Champions League fixtures only (cups failed), so the shipped flag reads other
+competitions for XCOMP_PASSED_TARGETS fixtures only; mechanism tests on a cup fixture widen that list explicitly. Cause 3: FotMob 'Joshua King' never joined ESPN 'Josh King' (exact names only) - a verified exact-id link.
 Cause 4 (ps-1, SOCCER_PRIOR_SHRINK, default OFF): the prior-only chance pulled toward 50%, side unchanged.
 """
 import copy
@@ -39,9 +40,44 @@ def cup_facts(values, comp='ita.1', stat_source='espn', own=()):
     return offer, facts
 
 
+@pytest.fixture
+def cup_target(monkeypatch):
+    """Mechanism tests on a cup fixture: widen the passed-target list (the shipped list is the Champions League only)."""
+    monkeypatch.setattr(model, 'XCOMP_PASSED_TARGETS', frozenset({CUP, 'uefa.champions'}))
+
+
 # ---------------------------------------------------------------- xc-1 (forecast side)
 
-def test_cup_line_reads_the_players_league_games_when_on(monkeypatch):
+def test_cup_line_stays_the_prior_with_the_flag_on_cups_failed_the_walk_forward(monkeypatch):
+    monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
+    assert CUP not in model.XCOMP_PASSED_TARGETS and 'uefa.champions' in model.XCOMP_PASSED_TARGETS
+    offer, facts = cup_facts([2, 1, 3, 0, 2, 1, 2, 4])
+    on, _ = model.make_forecast(offer, facts, NOW)
+    monkeypatch.delenv('SOCCER_XCOMP_HISTORY')
+    bare_offer, bare = cup_facts([])
+    assert on == model.make_forecast(bare_offer, bare, NOW)[0] and on['sample'] == 0
+    comp_offer, comp_facts = facts_with([1, 0, 2, 0, 1, 0, 1, 1], [['espn', 'assists'], ['espn', 'goals']], comp=CUP)
+    comp_offer.update(stat='goals_assists', line=.5)
+    comp_facts['scope_rule'] = {'version': 'sg-scope-1', 'extra_time': 'possible', 'basis': 'test', 'p_extra_time': .25}
+    for g in comp_facts['games']:
+        g['competition'] = 'ita.1'
+    off_c = model.make_forecast(comp_offer, comp_facts, NOW)[0]
+    monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
+    assert model.make_forecast(comp_offer, comp_facts, NOW)[0] == off_c and off_c['sample'] == 0
+
+
+def test_champions_league_line_with_no_own_games_reads_the_league(monkeypatch):
+    offer, facts = cup_facts([2, 1, 3, 0, 2, 1, 2, 4])
+    facts['identity']['competition'] = 'uefa.champions'
+    monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
+    f, reason = model.make_forecast(offer, facts, NOW)
+    assert reason is None and f['sample'] == 8 and 'thin_model' not in f
+    assert f['history_competitions']['competitions'] == ['ita.1']
+    monkeypatch.delenv('SOCCER_XCOMP_HISTORY')
+    assert model.make_forecast(offer, facts, NOW)[0]['sample'] == 0
+
+
+def test_cup_line_reads_the_players_league_games_when_on(monkeypatch, cup_target):
     offer, facts = cup_facts([2, 1, 3, 0, 2, 1, 2, 4])
     monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
     f, reason = model.make_forecast(offer, facts, NOW)
@@ -74,15 +110,14 @@ def test_own_competition_with_five_games_is_untouched(monkeypatch):
 def test_thin_own_history_is_topped_up_by_other_competitions(monkeypatch):
     monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
     own = fixture()[1]['games'][:2]                               # 2 own eng.1 games
-    offer, facts = cup_facts([2, 1, 3], comp='uefa.champions', own=own)
-    facts['identity']['competition'] = 'eng.1'
-    facts.pop('scope_rule')
+    offer, facts = cup_facts([2, 1, 3], comp='eng.1', own=own)      # a Champions League line, 2 own UCL games
+    facts['identity']['competition'] = 'uefa.champions'
     f, _ = model.make_forecast(offer, facts, NOW)
     assert f['sample'] == 5 and 'thin_model' not in f
     assert f['history_competitions']['competitions'] == ['eng.1', 'uefa.champions']
 
 
-def test_each_game_is_judged_by_its_own_competition(monkeypatch):
+def test_each_game_is_judged_by_its_own_competition(monkeypatch, cup_target):
     monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
     # aus.1 ESPN saves are not a forecast input (sg-scope: not promoted) - weight 0 even when borrowed
     offer, facts = cup_facts([3, 4, 2, 5, 3, 4], comp='aus.1')
@@ -96,7 +131,7 @@ def test_each_game_is_judged_by_its_own_competition(monkeypatch):
                                     {'competition': CUP, 'event_id': 'e'}, 'soccer', 'shots', 'regulation', {}, None)
 
 
-def test_component_line_borrows_by_each_games_competition(monkeypatch):
+def test_component_line_borrows_by_each_games_competition(monkeypatch, cup_target):
     offer, facts = facts_with([1, 0, 2, 0, 1, 0, 1, 1], [['espn', 'assists'], ['espn', 'goals']], comp=CUP)
     offer['stat'] = 'goals_assists'
     offer['line'] = .5
@@ -176,7 +211,16 @@ def _soccer_research_root(tmp_path, monkeypatch):
     return root, offer
 
 
-def test_research_reads_the_other_store_only_with_the_flag(tmp_path, monkeypatch):
+def test_research_flag_on_leaves_a_cup_line_alone_with_the_shipped_targets(tmp_path, monkeypatch):
+    root, offer = _soccer_research_root(tmp_path, monkeypatch)
+    monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
+    research.publish('soccer')
+    on = research.saved('soccer')['players'][research.key(offer)]
+    assert on['identity']['competition'] == CUP and on['games'] == []
+    assert '|xc1' not in json.loads((root / 'research-carry.json').read_text())[research.key(offer)]
+
+
+def test_research_reads_the_other_store_only_with_the_flag(tmp_path, monkeypatch, cup_target):
     root, offer = _soccer_research_root(tmp_path, monkeypatch)
     monkeypatch.delenv('SOCCER_XCOMP_HISTORY', raising=False)
     research.publish('soccer')

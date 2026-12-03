@@ -309,14 +309,18 @@ def _publish(sport, budget_s=20, results_at=None):
                 sig_cache[name] = None
         return sig_cache[name]
 
-    from .expansion_forecasts import xcomp_on
+    from .expansion_forecasts import xcomp_applies, xcomp_on
     xc_index = history.load_player_competitions(root) if sport == 'soccer' and xcomp_on() else None
+
+    def xc_target(identity):
+        """xc-1 reads other stores only for a fixture whose competition passed the walk-forward."""
+        return xc_index is not None and bool(identity) and xcomp_applies(identity.get('competition'))
 
     def entry_sig(identity, pair):
         """input_sig, plus (xc-1 on) the signature of every other store listed for this player: a new result there
         re-reads the entry. Flag off: exactly input_sig."""
         sig = input_sig(identity, pair)
-        if sig is None or xc_index is None or pair or not identity:
+        if sig is None or pair or not xc_target(identity):
             return sig
         others = [c for c in xc_index.get(identity.get('player_id')) or () if c != identity.get('competition')]
         return sig + '|xc1' + ''.join(f"|{c}:{input_sig({'competition': c}, False) or '-'}" for c in others)
@@ -439,7 +443,7 @@ def _publish(sport, budget_s=20, results_at=None):
                     if indexed and best_of is not None:
                         enriched[-1]['format_index'] = True
                 entry['games'] = enriched
-                if xc_index is not None:
+                if xc_target(identity):
                     # xc-1: under MIN_GAMES input games in the fixture's own competition -> also this player's games in
                     # his other stored competitions (exact id), newest 20 overall; a line with enough is untouched
                     from .expansion_forecasts import FORECAST_INPUTS, MIN_GAMES, forecast_inputs, own_inputs_kept
