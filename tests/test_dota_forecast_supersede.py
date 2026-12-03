@@ -138,3 +138,37 @@ def test_the_display_hides_a_row_whose_match_started_even_without_a_reload():
     e, index, _ = _shown(s)
     assert e is not None
     assert est.estimate_for(_row(s), index, now=START + timedelta(seconds=1)) is None
+
+
+def test_a_late_map_of_an_opponent_or_a_lane_partner_only_never_changes_any_input(monkeypatch, tmp_path):
+    """Leakage lens minor 3: the provenance flag audits the player's own maps; this proves the pooled inputs (opponent team,
+    lane opponents, lane partner, same-role opponent, role and league pools) ignore a map available after made_at too. Two
+    passes on two journals: without and with late maps that only the opposing team, or only the lane partner, played (extreme
+    values). Every stored input value is identical."""
+    from tests.test_dota_projection import roster
+    from tests.test_dota_forecast_worker import maps
+    base = maps()
+    started = NOW - timedelta(hours=3)
+
+    def late(map_id, players):
+        return {'map_id': map_id, 'series_id': map_id, 'number': 1, 'started_at': started.isoformat(),
+                'ended_at': (started + timedelta(hours=1)).isoformat(), 'observed_at': (NOW + timedelta(days=1)).isoformat(),
+                'duration_seconds': 2400, 'winner_team_id': 2, 'best_of': 3, 'timing_verified': True, 'players': players}
+    opp = [dict(p, kills=60, assists=60, deaths=0, gpm=1500) for p in roster(2)] + roster(3)
+    partner = [dict(p, kills=60, assists=60) if p['player_id'] == 15 else p for p in roster(1) if p['player_id'] != 11]
+    partner += [dict(roster(4)[0], player_id=16, team_id=1, nickname='16', role=1)] + roster(3)
+    values = []
+    for name, m in (('a', base), ('b', base + [late(99901, opp), late(99902, partner)])):
+        monkeypatch.setenv('DOTA_FORECAST_DIR', str(tmp_path / name))
+        capture([state()])
+        st = run(m)
+        assert st['written'] == 1, st
+        f = forecasts()[0]
+        assert f['provenance']['all_inputs_before_made_at'] is True
+        assert not {99901, 99902} & set(f['inputs']['input_map_ids'])
+        values.append(f['inputs'])
+    a, b = values
+    common = set(a['values']) & set(b['values'])
+    assert any(k.startswith(('opponent_', 'lane_opponent_', 'lane_partner_', 'same_role_opponent_', 'role_')) for k in common)
+    assert {k: a['values'][k] for k in common} == {k: b['values'][k] for k in common}
+    assert a['team_layer'] == b['team_layer'] and a['c1_basis'] == b['c1_basis']

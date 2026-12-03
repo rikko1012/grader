@@ -142,3 +142,13 @@ def test_a_look_evaluated_with_a_supplied_clock_never_authorises():
     for src in ("supplied", None):
         art = passing_artifact(now_source=src)
         assert g(art, ENV_ON)["letters"] is False and "evaluated with a supplied clock" in g(art, ENV_ON)["withheld"]
+
+
+def test_the_registered_protocols_are_in_the_repo_and_match_their_pinned_hashes():
+    """Gate lens minor 4: the pre-registered DOTA-REL-1 protocol (and the DEV-1 development protocol) live beside the code
+    that cites them; the bytes are pinned (.gitattributes -text keeps line endings as registered)."""
+    from pathlib import Path
+    d = Path(dp.__file__).with_name("dota_protocol")
+    assert hashlib.sha256((d / "EVAL_PROTOCOL.md").read_bytes()).hexdigest() == dp.PROTOCOL_SHA256
+    assert hashlib.sha256((d / "DEV_PROTOCOL.md").read_bytes()).hexdigest() == \
+        "d488282b774742791df8192cc8f91e26d85f136294639528cb5820c8c0f3d5d7"
