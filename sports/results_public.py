@@ -214,9 +214,10 @@ def lean_side(r):
     """The record's lean rule: market-only records have no lean; Over when P(Over) > 50% and the projected mean (when
     present) is above the line; Under mirrored; else none. This is the board's rule (SportsRows.leanOf in
     web/sports/table.js) on every row EXCEPT an NBA whole line since n4s-1 / push conditioning (board_view.side_chances):
-    the board leans those on P(side | no push) while the record keeps the UNCONDITIONAL rule, so a whole-line NBA side
-    the board shows can be missing here (open decision, review 2026-12-03 findings 5 / 8; pinned by
-    sports/tests/test_n4_split_push_1203.py - changing it here would rewrite saved history)."""
+    the board leans those on P(side | no push) while this rule stays UNCONDITIONAL. Since sh-2 (Codex decision 2026-12-03
+    B) a forecast with an as-shown snapshot (sports/model/shown.py shown_as) takes its side, letter and printed chance
+    from that snapshot instead (_rows_from); this rule applies only to forecasts served before sh-2, so their record
+    is exactly what it was (never relabelled by a later rule)."""
     from .forecast_detail import kind
     po, pu, mu, ln = r["p_over"], r["p_under"], r["mean"], r["line"]
     if po is None or pu is None or kind(r.get("model")) == "market":
@@ -299,6 +300,10 @@ def _rows_from(con, league, setts):
         cfm = _shown.fallback_many(by_fc)
     except Exception:                                   # noqa: BLE001
         cfm = {}
+    try:                                                # sh-2: the as-shown snapshot (side, letter, chance, basis)
+        asm = _shown.as_shown_many(by_fc)
+    except Exception:                                   # noqa: BLE001
+        asm = {}
     os_cache = {}
     for fid, ss in by_fc.items():
         fc = fcs.get(fid) or store.get(con, fid)
@@ -335,7 +340,14 @@ def _rows_from(con, league, setts):
             r.update(p_over=sh["p_over"], p_under=sh["p_under"], p_push=sh["p_push"], chance="shown")
         if fid in cfm:                                  # cf-1: no letter in the record either (grade_rules.shown_letter)
             r["calfb"] = cfm[fid]
-        side = lean_side(r) if outcome else None
+        a_s = asm.get(fid)
+        if a_s is not None:                             # sh-2 (Codex decision 2026-12-03 B): what the board SHOWED
+            r["as_shown"] = {k: a_s.get(k) for k in ("side", "grade", "chance", "basis", "p_push", "reason", "shown_at",
+                                                    "record_id", "platform", "corrected")}
+            r["as_shown"]["why"] = (a_s.get("detail") or {}).get("mw")
+        # a forecast with an as-shown snapshot keeps the side it was shown with (none when it was shown without one); a
+        # forecast served before sh-2 keeps today's rule (lean_side) exactly
+        side = ((r["as_shown"]["side"] if a_s is not None else lean_side(r)) if outcome else None)
         r["lean"] = side
         r["lean_result"] = None if not side else ("push" if outcome == "push" else ("win" if outcome == side else "loss"))
         if side:
@@ -653,8 +665,12 @@ class Grades:
         from . import board_view
         if not (r["status"] == "settled" and r["lean"] and not _contained(self.league, r.get("stat"))):
             return
-        g = board_view.research_grade(r["p_over"] if r["lean"] == "over" else r["p_under"], self.league, r.get("stat"))
-        g = grade_rules.shown_letter(self.league, r, g)     # mvlean-1 (default off) / cf-1: the board's Lean (= recent())
+        if r.get("as_shown") is not None:                   # sh-2: the letter the board showed (None: shown without one)
+            g = r["as_shown"].get("grade")
+        else:
+            g = board_view.research_grade(r["p_over"] if r["lean"] == "over" else r["p_under"], self.league,
+                                          r.get("stat"))
+            g = grade_rules.shown_letter(self.league, r, g)  # mvlean-1 (default off) / cf-1: the board's Lean (= recent())
         b = self.g.get(g)
         if b is None:
             return
@@ -729,13 +745,22 @@ def recent(rows, names=None, n=RECENT_N, league=None):
     out = []
     for r in sorted(best.values(), key=lambda x: (x.get("settled_at") or "", x["forecast_id"]), reverse=True)[:n]:
         p_side = r["p_over"] if r["lean"] == "over" else r["p_under"]
-        g0 = None if _contained(league, r.get("stat")) else board_view.research_grade(p_side, league, r["stat"])
-        g = grade_rules.shown_letter(league, r, g0)     # mvlean-1 (default off) / cf-1: the board's Lean, as Grades
+        a_s = r.get("as_shown")
+        if a_s is not None:                             # sh-2: the letter, chance and basis the board showed
+            g = None if _contained(league, r.get("stat")) else a_s.get("grade")
+            p_side = a_s["chance"] if a_s.get("chance") is not None else p_side
+            extra = {"chance_basis": a_s.get("basis") or "incl_push",
+                     **({"p_push": _r(a_s.get("p_push"))} if a_s.get("basis") == "excl_push" else {}),
+                     **({"grade_why": a_s["why"]} if a_s.get("why") and g == "Lean" else {})}
+        else:
+            g0 = None if _contained(league, r.get("stat")) else board_view.research_grade(p_side, league, r["stat"])
+            g = grade_rules.shown_letter(league, r, g0)     # mvlean-1 (default off) / cf-1: the board's Lean, as Grades
+            extra = {"grade_why": grade_rules.shown_why(r)} if g != g0 else {}
         out.append({"forecast_id": r["forecast_id"], "model": r["model"], "event_id": r["event_id"],
                     "player_id": r["player_id"], "player": (names or {}).get(r["player_id"]), "stat": r["stat"],
                     "line": r["line"], "side": r["lean"], "result": r["lean_result"], "outcome": r["outcome"],
                     "actual": r.get("actual"), "p_side": _r(p_side),
-                    "grade": g, **({"grade_why": grade_rules.shown_why(r)} if g != g0 else {}),
+                    "grade": g, **extra,
                     "settled_at": r.get("settled_at"), "forecast_at": r.get("forecast_at")})
     return out
 

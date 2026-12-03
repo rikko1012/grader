@@ -12,10 +12,12 @@ Shape (every key optional except v / sport):
                 "grade_policy"}
   projection, line, gap (projection minus line), chance (the side's chance, full precision), side ("over" | "under")
   letter       the record's letter; "lean": "Lean Over" / "Lean Under" under the lowest letter
-  letter_rule  {"label", "lower", "upper", "basis"}: the chance band of that letter ("basis": "no_push" when an NBA whole line's band
-                reads P(side | no push); an NBA n4s-1 Lean has no band: the market prices its side at least as high), read from the live grade scale (CS2 grader.grade_from_p,
+  letter_rule  {"label", "lower", "upper", "basis"}: the chance band of that letter ("basis": "excl_push" when the record's chance
+                basis is pb-2 "excl_push" - an NBA whole line, chance excluding pushes; an NBA n4s-1 / pb-1 Lean (record
+                scout.no_stake) has no band: its stake rule, not its chance, makes it a Lean), read from the live grade scale (CS2 grader.grade_from_p,
                 LoL lol/center/forecast.py BANDS, NBA / NFL sports/model/grade_policy.py BANDS); "bands": the whole scale
-  chance_rule  a rule that bounded the chance (the CS2 kills cap), when it did; NBA whole line: the no-push chance the letter reads
+  chance_rule  a rule that bounded the chance (the CS2 kills cap), when it did; pb-2 "excl_push" record: "Chance excluding pushes
+                (push x%)" - "chance" is then record scout.shown.p_side, the chance the page prints and the letter reads
   stake        {"units", "rule": the grader's / board's own reason text, "band_units": what the chance band stakes before rules}
   factors      [{"id", "label", "value", "effect", "effect_unit", "direction": "up" | "down" | "none", "live": bool}]
                 live = the term carries weight in the live model for this prop; live False = shown for context (weight 0)
@@ -373,7 +375,7 @@ def _letter_block(out, sport, sc, lean, unbanded=False):
         # n4s-1 (sports/board_view, NBA): a Lean because the market prices the side at least as high, whatever its chance -
         # no chance band explains it (the Stake row carries the record's own reason); cf-1: a calibration-fallback Lean
         # (unbanded) names no band either; else the band under the lowest letter
-        if bands and not unbanded and sc.get("no_stake") != "no_edge":
+        if bands and not unbanded and not sc.get("no_stake"):
             rule["upper"] = bands[-1]["lower"]
     else:
         if letter:
@@ -381,14 +383,20 @@ def _letter_block(out, sport, sc, lean, unbanded=False):
         return
     if bands:
         rule["bands"] = [{"letter": b["letter"], "lower": b["lower"]} for b in bands]
-        if _num(sc.get("p_side_no_push")) and ("lower" in rule or "upper" in rule):
-            rule["basis"] = "no_push"                   # NBA whole line: the band is read on P(side | no push)
+        if _shown(sc) and ("lower" in rule or "upper" in rule):
+            rule["basis"] = "excl_push"                 # pb-2: the band is read on the chance excluding pushes
         out["letter_rule"] = rule
 
 
 def _sides(text):
     """A grader reason names the sides More / Less; members read Over / Under (site-consistency rule)."""
     return re.sub(r"\bLess\b", "Under", re.sub(r"\bMore\b", "Over", str(text))) if text else None
+
+
+def _shown(sc):
+    """pb-2 (workspace_sports): the record's printed chances when its basis is "excl_push", else None."""
+    sh = sc.get("shown")
+    return sh if isinstance(sh, dict) and sh.get("basis") == "excl_push" and _num(sh.get("p_side")) else None
 
 
 def _head(sport, rec, lean=False, unbanded=False):
@@ -402,9 +410,10 @@ def _head(sport, rec, lean=False, unbanded=False):
         out["gap"] = round(proj - line, 4)
     if sc.get("side") in SIDE_WORD and _num(sc.get("p_side")):
         out["side"], out["chance"] = sc["side"], sc["p_side"]
-        np_, pp_ = sc.get("p_side_no_push"), sc.get("p_push")
-        if _num(np_) and _num(pp_) and 0 < pp_ < 1:     # NBA whole line (workspace_sports): the chance the letter reads
-            out["chance_rule"] = f"{np_:.1%} if no push (push {pp_:.1%})"
+        sh = _shown(sc)
+        if sh and _num(sh.get("p_push")):               # pb-2: the printed chance excludes pushes, the push chance beside it
+            out["chance"] = sh["p_side"]
+            out["chance_rule"] = f"{sh.get('label') or 'Chance excluding pushes'} (push {sh['p_push']:.1%})"
         _letter_block(out, sport, sc, lean, unbanded)
         stake = {}
         if _num(sc.get("units")):

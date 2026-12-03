@@ -308,7 +308,9 @@ def marks_of(rows):
             x = q.get("x") or {}
             if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side" or x.get("cr")
                                        or x.get("pe") is False or x.get("pb")):
-                out[q["record_id"]] = {k: x[k] for k in ("gr", "bp", "mr", "b", "ln", "cr", "pe", "n4", "pb") if k in x}
+                keys = ("gr", "bp", "mr", "b", "ln", "cr") + (("pe", "n4", "pb") if x.get("pe") is False or x.get("pb")
+                                                             else ())    # n4s-1 / pb-1 tags only on the rows they mark
+                out[q["record_id"]] = {k: x[k] for k in keys if k in x}
     return out
 
 
@@ -358,8 +360,8 @@ def letter_for(league, rid, side, letter):
         return None
     if (m.get("mr") or m.get("cr")) and letter in _LETTER_RANK:    # mvlean-1 / cf-1 (calibration fallback): Lean
         return "Lean"
-    if m.get("pe") is False and m.get("ln") == side and letter in _LETTER_RANK:
-        return "Lean"                            # n4s-1 (board_view): no positive edge vs the market -> Lean, 0U
+    if (m.get("pe") is False or m.get("pb")) and m.get("ln") == side and letter in _LETTER_RANK:
+        return "Lean"                            # n4s-1: no positive edge / pb-1: grade only excluding pushes -> Lean, 0U
     return letter
 
 

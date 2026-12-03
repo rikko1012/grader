@@ -418,7 +418,7 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
     if why:
         return why, None
     if board_view.push_basis(o.league, o.stat, po, pu, f.projection_mean, o.line, pp):
-        return "letter reads the chance if no push", None     # pb-1 (board_view): 0U on the board, never a slip leg
+        return "grade holds only when pushes are excluded", None     # pb-1 (board_view): Lean, 0U, never a slip leg
     if policy == "member":
         g = guard_reason(f, o.league, rid, held, (po, pu))
         if g:

@@ -99,7 +99,7 @@
   // not validated still show their projection and chances; only the edge and the rank stay out).
   function sideBySide(rows) {
     return rows.map(function (r) {
-      var sc = r.scout, mk = r.market, h = r.hit || {};
+      var sc = r.shown || r.scout, mk = r.market, h = r.hit || {};    // pb-2: the printed basis
       return {rid: r.rid, player: r.player, stat: r.stat, line: r.line, book: r.book,
               po: sc && nn(sc.po) ? sc.po : null, pu: sc && nn(sc.pu) ? sc.pu : null, mu: sc && nn(sc.mu) ? sc.mu : null,
               mo: mk && !r.held && nn(mk.po) ? mk.po : null, l10: h.l10 && h.l10.n ? h.l10 : null, l5: h.l5 && h.l5.n ? h.l5 : null,
@@ -134,7 +134,8 @@
     var qs = (m.q || []).concat(m.kn || []).filter(function (q) { return S.quoteShown(q, now); });
     var lines = qs.map(function (q) {
       var r = R.propRow(m, q, {fc: ctx.fc || {}, view: ctx.view || {}, now: now});
-      return {book: q.p, line: q.l, rid: q.r, offered: q.o || [0, 0], po: r.scout ? r.scout.po : null, pu: r.scout ? r.scout.pu : null,
+      var sh = r.shown || r.scout;                                    // pb-2: the printed basis
+      return {book: q.p, line: q.l, rid: q.r, offered: q.o || [0, 0], po: sh ? sh.po : null, pu: sh ? sh.pu : null, basis: r.shown ? r.shown.basis : null,
               fid: r.scout ? r.scout.fid : null, via: r.scout ? r.scout.via : null, held: r.held, q: q};
     });
     function best(s) {
@@ -281,8 +282,9 @@
       '<h3 class="sw-cmp-who"><a href="#/player/' + encodeURIComponent(r.pid) + "?lg=" + lg + "&stat=" + encodeURIComponent(r.stat) + "&q=" + encodeURIComponent(r.rid) + '">' + esc(r.player) + "</a></h3>" +
       '<div class="sw-cmp-sub">' + esc([teamTag(r, lg), r.ro || r.pos].filter(Boolean).join(" · ")) + " · " + '<a href="#/game/' + encodeURIComponent(r.event) + '">' + esc(m.matchup || "") + "</a> · " +
         esc(S.localTime(r.start, {weekday: "short", hour: "numeric", minute: "2-digit"})) + (sg ? ' <span class="sw-cmp-sg">Same game</span>' : "") + "</div>";
-    var scoutTxt = sc ? (s ? '<b class="sw-p ' + s + '" data-cmp-p="' + (s === "over" ? sc.po : sc.pu) + '">' + side(s) + " " + S.pct(s === "over" ? sc.po : sc.pu) + "</b> " : "") +
-      '<span class="sw-faint">O ' + S.pct(sc.po) + " · U " + S.pct(sc.pu) + (sc.pp > 0.0005 ? " · Push " + S.pct(sc.pp) : "") + "</span>" : "—";
+    var sh = r.shown || sc, ex = !!(r.shown && r.shown.basis === "excl_push");   // pb-2: excluding pushes, push beside
+    var scoutTxt = sc ? (s ? '<b class="sw-p ' + s + '" data-cmp-p="' + (s === "over" ? sh.po : sh.pu) + '"' + (ex ? ' data-basis="excl_push"' : "") + ">" + side(s) + " " + S.pct(s === "over" ? sh.po : sh.pu) + "</b> " : "") +
+      '<span class="sw-faint">' + (ex ? "Chance excluding pushes: " : "") + "O " + S.pct(sh.po) + " · U " + S.pct(sh.pu) + (sh.pp > 0.0005 ? " · Push " + S.pct(sh.pp) : "") + "</span>" : "—";
     var mkTxt = mk && !r.held ? (s && !r.notValidated ? side(s) + " " + S.pct(r.mLean) : "O " + S.pct(mk.po) + " · U " + S.pct(mk.pu)) + ' <span class="sw-faint">(' + mk.n + (mk.n === 1 ? " book" : " books") + ")</span>" : "—";
     var proj = sc && nn(sc.mu) ? "<b>" + S.num(sc.mu, 1) + "</b>" + (sc.iv && nn(sc.iv[0]) && nn(sc.iv[1]) ? ' <span class="sw-faint">80% range ' + S.num(sc.iv[0], 1) + "–" + S.num(sc.iv[1], 1) + "</span>" : "") : "—";
     var fcAge = sc && sc.at ? "forecast " + S.age(sc.at, now) : "";

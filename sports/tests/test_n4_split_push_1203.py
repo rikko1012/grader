@@ -1,7 +1,10 @@
 """n4s-1 + NBA push conditioning (Codex decision 2026-12-03 item 1; contract logs/props_1202/coordination.txt).
 
   - push: an NBA whole line (model push chance pp > 0) leans, grades and measures its edge on P(side | no push) =
-    p / (1 - pp), model AND market together; x["pl"] stays the unconditional shown chance, x["pp"] names the push used
+    p / (1 - pp), model AND market together; x["pl"] stays the raw unconditional P(win), x["pp"] names the push used
+  - pb-2 display basis (Codex decision 2026-12-03 A): x["pbasis"] on every NBA signal; an "excl_push" row carries the
+    printed chance x["pd"] (excluding pushes, the basis its letter reads) and the raw P(loss) x["plo"]; pb-1 rows are
+    shown as Lean (gr0 keeps the band letter), 0U, never a leg
   - N4 split (NBA): an offered model side with edge <= 0 keeps its lean (x["ln"]) with x["pe"] False, x["n4"] "n4s-1",
     grade "Lean" (never a letter), confidence max 2, a sort key below every positive-edge row, 0U on the hub, never an
     Auto-build / classic slip-pool leg; a positive-edge row is unchanged apart from the added pe / n4 fields
@@ -22,7 +25,7 @@ from sports.tests import ref_signal_a11d011d as ref
 
 L10 = [5, 5, 0, 10]                                    # 10 games, no l10_contra for either side
 SHIPPED_RELEASE = dict(containment.OWNER_RELEASE)       # read at import, before sports/tests/conftest clears it
-ADDED = ("n4", "pe", "pp")
+ADDED = ("n4", "pe", "pp", "pbasis", "pd", "plo")
 
 
 def _strip(x):
@@ -36,13 +39,16 @@ def test_whole_number_nba_quote_leans_over_on_the_no_push_chance():
     assert main["ln"] is None and "gr" not in main                                        # neither side above 50%
     x, code = board_view.quote_x("nba", "points", po, pu, 20.4, 20.0, None, L10, model_pp=pp)
     assert code is None and x["ln"] == "over"
-    assert x["pl"] == 0.49                                 # the shown (unconditional) chance - never inflated
+    assert x["pl"] == 0.49 and x["plo"] == 0.46            # raw P(win) / P(loss), unconditional - never inflated
     assert x["pp"] == 0.05 and x["n4"] == "n4s-1"
+    assert x["pbasis"] == "excl_push" and x["pd"] == round(0.49 / 0.95, 4)     # pb-2: the printed chance
     assert "pe" not in x                                   # no market chance at this line: no edge either way
     assert x["gr"] == board_view.research_grade(po / (1 - pp)) == "Lean"     # banded from 0.5158
-    # a band the conditional chance reaches: 0.52 / 0.43 / 0.05 -> 0.5474 = C (unconditional 0.52 would be Lean)
+    # a band the conditional chance reaches: 0.52 / 0.43 / 0.05 -> 0.5474 = C (unconditional 0.52 would be Lean): pb-1
+    # shows it as a Lean (0U), the band letter kept in gr0 (Codex decision A: the display alone authorizes no stake)
     x2, _ = board_view.quote_x("nba", "points", 0.52, 0.43, 20.4, 20.0, None, L10, model_pp=0.05)
-    assert x2["ln"] == "over" and x2["gr"] == "C" and board_view.research_grade(0.52) == "Lean"
+    assert x2["ln"] == "over" and x2["gr"] == "Lean" and x2["gr0"] == "C" and x2["pb"] is True
+    assert x2["mw"] == board_view.PB_WHY and board_view.research_grade(0.52) == "Lean"
 
 
 def test_push_conditioning_reads_the_market_on_the_same_basis():
@@ -216,7 +222,7 @@ console.log(JSON.stringify(out));
     if shutil.which("node") is None:
         pytest.skip("node not installed")
     res = subprocess.run(["node", "-e", js, str(root / "web" / "sports" / "table.js")], input=json.dumps(cases),
-                         capture_output=True, text=True, timeout=60)
+                         capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert res.returncode == 0, res.stderr
     got = json.loads(res.stdout)
     for c, g in zip(cases, got):
@@ -240,16 +246,18 @@ const row = (e, x) => {
              mk: mk, q: [{r: "r1", p: "prizepicks", l: 20, o: [1, 1], t: T, f: "f1", x: x}], kn: []};
   const r = R.propRow(m, m.q[0], {fc: fc, view: {}, now: NOW});
   return {lean: r.lean, edge: r.edge, noLean: r.noLean || null, posEdge: r.posEdge === undefined ? null : r.posEdge,
-          grade: r.grade || null, mLean: r.mLean};
+          grade: r.grade || null, mLean: r.mLean, pLean: r.pLean, pushP: r.pushP === undefined ? null : r.pushP};
 };
 console.log(JSON.stringify({
   nba_no_x: row("nba:espn:1", undefined),
   nfl_no_x: row("nfl:espn:1", undefined),
   nba_x_n4: row("nba:espn:1", {ln: "over", v: "cf-2", n: 3, pl: 0.49, pp: 0.05, e: -1.0, s: -401.0, c: 2, cw: [],
-                               gr: "Lean", pe: false, n4: "n4s-1"}),
+                               gr: "Lean", pe: false, n4: "n4s-1", pbasis: "excl_push", pd: 0.5158, plo: 0.46}),
+  nba_x_pre_pb2: row("nba:espn:1", {ln: "over", v: "cf-2", n: 3, pl: 0.49, pp: 0.05, e: -1.0, s: -401.0, c: 2, cw: [],
+                                    gr: "Lean", pe: false, n4: "n4s-1"}),
 }));
 """
-    res = subprocess.run(["node", "-e", js, str(root / "web" / "sports" / "table.js")], capture_output=True, text=True,
+    res = subprocess.run(["node", "-e", js, str(root / "web" / "sports" / "table.js")], capture_output=True, text=True, encoding="utf-8",
                          timeout=60)
     assert res.returncode == 0, res.stderr
     out = json.loads(res.stdout)
@@ -257,29 +265,30 @@ console.log(JSON.stringify({
                             model_pp=0.05)
     a = out["nba_no_x"]
     assert a["lean"] == sig["ln"] == "over" and abs(a["edge"] - sig["e"]) < 1e-3
-    # review 2026-12-03 finding 3: the Market cell prints the side on the Grader cell's (unconditional) basis -
-    # the conditional market chance times (1 - model push): 0.48 / 0.95 x 0.95 (was 0.48 / 0.95, a mixed basis)
-    assert abs(a["mLean"] - 0.48 / 0.95 * 0.95) < 1e-9
+    # pb-2 (Codex decision A): the row prints excluding pushes - Grader 0.49 / 0.95, Market 0.48 / 0.95 - one basis
+    assert abs(a["mLean"] - 0.48 / 0.95) < 1e-9 and abs(a["pLean"] - 0.49 / 0.95) < 1e-9 and a["pushP"] == 0.05
     assert out["nfl_no_x"]["lean"] is None                     # unconditional 0.49: no side (main's rule)
     b = out["nba_x_n4"]
     assert b["lean"] == "over" and b["posEdge"] is False and b["noLean"] is None and b["grade"] == "Lean"
-    assert abs(b["mLean"] - 0.48 / 0.95 * 0.95) < 1e-9 and b["edge"] == -1.0
+    assert abs(b["mLean"] - 0.48 / 0.95) < 1e-9 and b["edge"] == -1.0 and abs(b["pLean"] - 0.5158) < 1e-9
+    old = out["nba_x_pre_pb2"]                                 # a board built before pb-2 (x.pp, no x.pbasis): as given
+    assert old["pushP"] is None and old["pLean"] == 0.49 and abs(old["mLean"] - 0.48) < 1e-9
 
 
 # ------------------------------------------------------------------------------------------------ review 2026-12-03
-# pb-1 (finding 2): a side / letter that exists only on the no-push basis keeps both but carries no stake and is never
-# a leg until Codex / the owner decide the display basis; the card names the no-push chance the letter read.
+# pb-1 (finding 2; Codex decision 2026-12-03 A): a side / letter that exists only on the no-push basis is shown as a Lean
+# (gr0 keeps the band letter), carries no stake and is never a leg; pb-2 prints its chance excluding pushes.
 BONES = dict(po=0.3673, pu=0.463, pp=0.1698, mu=3.7, line=4.0, mkc={"po": 0.3725, "pu": 0.4492, "pp": 0.1783, "n": 4})
 
 
 def test_pb1_marks_a_side_or_letter_that_exists_only_if_no_push():
     c, _ = board_view.quote_x("nba", "points", 0.52, 0.43, 20.4, 20.0, None, L10, model_pp=0.05)
-    assert c["gr"] == "C" and c["pb"] is True and c["pl"] == 0.52          # printed 52.0% would be a Lean
+    assert c["gr"] == "Lean" and c["gr0"] == "C" and c["pb"] is True and c["pl"] == 0.52 and c["pd"] == 0.5474
     r, _ = board_view.quote_x("nba", "points", 0.49, 0.46, 20.4, 20.0, None, L10, model_pp=0.05)
     assert r["ln"] == "over" and r["pb"] is True                           # the side itself needs the no-push basis
     b, _ = board_view.quote_x("nba", "assists", BONES["po"], BONES["pu"], BONES["mu"], BONES["line"], BONES["mkc"], L10,
                               platform="prizepicks", model_pp=BONES["pp"])
-    assert b["ln"] == "under" and b["pe"] is True and b["pb"] is True and b["pl"] == 0.463
+    assert b["ln"] == "under" and b["pe"] is True and b["pb"] is True and b["pl"] == 0.463 and b["gr"] == "Lean"
     same, _ = board_view.quote_x("nba", "points", 0.66, 0.30, 22.0, 20.0, None, L10, model_pp=0.04)
     assert board_view.research_grade(0.66, "nba", "points") == board_view.research_grade(0.66 / 0.96, "nba", "points")
     assert same["ln"] == "over" and "pb" not in same                        # same side, same letter on both bases
@@ -315,7 +324,7 @@ def test_guard_row_threads_the_forecast_push_and_the_calibrated_push(monkeypatch
     row = _grow("nba", "points", 20.0)
     snapshots.guard_row("nba", row, {"f1": _gfc("f1", 20.0, 0.52, 0.43, 0.05, 20.4)}, GVIEW, "2026-12-03T21:00:00Z")
     x = row["quotes"][0]["x"]
-    assert x["ln"] == "over" and x["pp"] == 0.05 and x["gr"] == "C" and x["pb"] is True    # 0.52 / 0.95 = 0.547
+    assert x["ln"] == "over" and x["pp"] == 0.05 and x["gr0"] == "C" and x["gr"] == "Lean" and x["pb"] is True   # 0.547
     # the ca path: the calibrated chance carries its own push chance - that one is used
     monkeypatch.setattr(board_view, "calibrated",
                         lambda *a, **k: {"po": 0.50, "pu": 0.44, "pp": 0.06, "v": "cal-mi-1:t", "raw": [0.52, 0.43, 0.05]})
@@ -354,7 +363,8 @@ def test_sheet_markets_threads_the_forecast_push(monkeypatch):
     m, _, _ = sheets.sheet_markets(pf, hist, "prizepicks", {"nba:e1": {"start_utc": "2099-01-01T00:00:00Z"}},
                                    "2026-12-03T21:00:00Z")
     x = m[0]["q"][0]["x"]
-    assert x["ln"] == "over" and x["pp"] == 0.05 and x["pb"] is True and x["gr"] == "C", x
+    assert x["ln"] == "over" and x["pp"] == 0.05 and x["pb"] is True and x["gr"] == "Lean" and x["gr0"] == "C", x
+    assert x["pbasis"] == "excl_push" and x["pd"] == 0.5474
 
 
 # ------------------------------------------------------------------------------------------------ board, hub (findings 3, 4, 6)
@@ -370,7 +380,8 @@ const row = (x) => {
   const m = {k: "k1", pid: "p1", n: "Bones Hyland", tm: "LAC", st: "assists", e: "nba:espn:1", ev: {start_utc: "2026-12-03T23:00:00Z", status: "scheduled"},
              mk: mk, q: [{r: "r1", p: "prizepicks", l: 4, o: [1, 1], t: T, f: "f1", x: x}], kn: []};
   const r = R.propRow(m, m.q[0], {fc: fc, view: {}, now: NOW});
-  return {lean: r.lean, pLean: r.pLean, mLean: r.mLean, edge: r.edge, ns: R.noStakeKind(r), pushCond: !!r.pushCond};
+  return {lean: r.lean, pLean: r.pLean, mLean: r.mLean, edge: r.edge, ns: R.noStakeKind(r), pushCond: !!r.pushCond,
+          shown: r.shown, cell: R.graderChances(r, r.scout)};
 };
 console.log(JSON.stringify({pb: row(XPB), n4: row(XN4), none: row(undefined), text: R.NO_STAKE_TEXT}));
 """
@@ -379,19 +390,21 @@ console.log(JSON.stringify({pb: row(XPB), n4: row(XN4), none: row(undefined), te
     xn4 = dict(xpb, pe=False, gr="Lean", e=-0.5)
     xn4.pop("pb")
     js = js.replace("XPB", json.dumps(xpb)).replace("XN4", json.dumps(xn4))
-    res = subprocess.run(["node", "-e", js, str(root / "web" / "sports" / "table.js")], capture_output=True, text=True,
+    res = subprocess.run(["node", "-e", js, str(root / "web" / "sports" / "table.js")], capture_output=True, text=True, encoding="utf-8",
                          timeout=60)
     assert res.returncode == 0, res.stderr
     out = json.loads(res.stdout)
     pb = out["pb"]
-    want = 0.4492 / (0.3725 + 0.4492) * (1 - 0.1698)          # the market's side if no push, at the model's push chance
-    assert pb["lean"] == "under" and pb["pLean"] == 0.463 and abs(pb["mLean"] - want) < 1e-9 and pb["pushCond"]
-    assert (pb["pLean"] - pb["mLean"] > 0) == (pb["edge"] > 0)                 # Grader - Market has the edge's sign
-    assert abs((pb["pLean"] - pb["mLean"]) / (1 - 0.1698) * 100 - pb["edge"]) < 0.01
+    want = 0.4492 / (0.3725 + 0.4492)                          # pb-2: the market's side excluding pushes
+    assert pb["lean"] == "under" and pb["pLean"] == xpb["pd"] == round(0.463 / (1 - 0.1698), 4) and pb["pushCond"]
+    assert abs(pb["mLean"] - want) < 1e-9
+    assert abs((pb["pLean"] - pb["mLean"]) * 100 - pb["edge"]) < 0.01          # Grader - Market = the edge, one basis
+    assert abs(pb["shown"]["pu"] - 0.463 / (1 - 0.1698)) < 1e-9 and pb["shown"]["basis"] == "excl_push"
+    assert "Chance excluding pushes · push 17.0%" in pb["cell"] and "U 55.8%" in pb["cell"]
     assert pb["ns"] == "push_basis" and out["n4"]["ns"] == "no_edge" and out["none"]["ns"] is None
     assert out["text"] == {"no_edge": board_view.N4_STAKE_TEXT, "push_basis": board_view.PB_STAKE_TEXT}
     nl = out["none"]                                                           # no server x: the page's own fallback
-    assert nl["lean"] == "under" and abs(nl["mLean"] - want) < 1e-9 and (nl["pLean"] - nl["mLean"] > 0) == (nl["edge"] > 0)
+    assert nl["lean"] == "under" and abs(nl["mLean"] - want) < 1e-9 and abs((nl["pLean"] - nl["mLean"]) * 100 - nl["edge"]) < 1e-6
 
 
 def test_board_legend_hub_copy_and_hub_sort_name_the_0u_sides():
@@ -401,9 +414,9 @@ def test_board_legend_hub_copy_and_hub_sort_name_the_0u_sides():
     root = Path(__file__).resolve().parents[2]
     app = (root / "web" / "sports" / "app.js").read_text(encoding="utf-8")
     hub = (root / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
-    assert '(lg === "nba" ? " · 0U where the market prices the side at least as high, or where the letter reads the chance if no push"' in app
+    assert '(lg === "nba" ? " · 0U where the market prices the side at least as high, or where the grade holds only when pushes are excluded · whole-number lines show the chance excluding pushes"' in app
     assert "x.pe === false" in app and "x.pb === true" in app and "NO_STAKE_TEXT" in app
-    assert "A side stakes 0U when the market prices it at least as high, or when its letter reads the chance if no push." in hub
+    assert "A side stakes 0U when the market prices it at least as high, or when its grade holds only when pushes are excluded. Whole-number lines show the chance excluding pushes." in hub
     assert "const noStakeTier=r=>r.scout&&r.scout.no_stake?1:0;" in hub
     edge = re.search(r"if\(H\.sortBy==='edge'\)\{.*?\n.*?\n", hub).group(0)
     chance = re.search(r"if\(H\.sortBy==='chance'\)\{.*?\n.*?\n", hub).group(0)
@@ -413,10 +426,10 @@ def test_board_legend_hub_copy_and_hub_sort_name_the_0u_sides():
 
 
 # ------------------------------------------------------------------------------------------------ record (findings 5 / 8)
-def test_record_lean_rule_stays_unconditional_on_an_nba_whole_line_open_decision():
-    """PINNED DIVERGENCE (not a fix): the public record scores the UNCONDITIONAL lean, so an NBA whole-line side the
-    board now shows (push conditioning) has no lean in the record. Changing results_public.lean_side would re-score
-    saved history; it waits for a Codex / owner decision (open_questions, review 2026-12-03)."""
+def test_record_fallback_rule_stays_unconditional_for_a_forecast_without_a_snapshot():
+    """Codex decision 2026-12-03 B: a forecast served since sh-2 is scored from its as-shown snapshot
+    (tests in sports/tests/test_as_shown_1203.py); one served before keeps today's UNCONDITIONAL rule exactly, so an
+    old NBA whole-line forecast is never relabelled."""
     from sports import results_public
     r = {"p_over": 0.49, "p_under": 0.46, "mean": 20.4, "line": 20.0, "model": "sm-1"}
     assert results_public.lean_side(r) is None
@@ -427,7 +440,7 @@ def test_record_lean_rule_stays_unconditional_on_an_nba_whole_line_open_decision
 
 def test_push_steps_name_the_no_push_chance():
     x = board_view.signal(0.55, 0.38, 22.0, 20.0, None, L10, league="nba", model_pp=0.07)
-    assert x["pl"] == 0.55 and "Grader chance if no push >= 55%" in x["cw"]        # 0.55 / 0.93 = 0.591
+    assert x["pl"] == 0.55 and "Chance excluding pushes >= 55%" in x["cw"]         # 0.55 / 0.93 = 0.591
     assert "Grader chance >= 55%" not in x["cw"]
     h = board_view.signal(0.56, 0.44, 22.0, 20.5, None, L10, league="nba", model_pp=0.0)
     assert "Grader chance >= 55%" in h["cw"]                                       # half line: main's wording
@@ -473,7 +486,7 @@ def test_classic_slip_pool_leaves_out_a_pb1_leg():
         assert board_view.push_basis("nba", "points", 0.66, 0.30, None, 20.0, 0.04) is False
         p = pool.build(c, "nba", "underdog", now=w.NOW)
         assert {leg["player_id"].split(":")[-1] for leg in p["legs"]} == {"ok"}, p["excluded"]
-        assert p["excluded"]["letter reads the chance if no push"] == 1
+        assert p["excluded"]["grade holds only when pushes are excluded"] == 1
         assert got["pb"][0] not in {leg["record_id"] for leg in p["legs"]}
     finally:
         c.close()

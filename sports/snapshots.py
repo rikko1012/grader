@@ -1221,6 +1221,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
                                "best_prop": {"version": grade_rules.BEST_VERSION, "on": grade_rules.best_prop_on(league),
                                              "featured": n_featured}}
     manifest["grade_rules"]["marks"] = write_grade_marks(root, base_meta, board_rows)
+    manifest["as_shown"] = write_as_shown(base_meta, board_rows, forecasts)     # sh-2 (Codex decision 2026-12-03 B)
     # board files AFTER the player pass: each quote carries its guard result (x) computed with the player's history
     prim = [r for r in board_rows if r["primary"]]
     sec = [r for r in board_rows if not r["primary"]]
@@ -1427,6 +1428,62 @@ def write_grade_marks(root, base_meta, board_rows):
     if nfb:                                              # cf-1: calibration-fallback Leans (key absent when none)
         out["cal_fallback"] = nfb
     return out
+
+
+def as_shown_entries(league, board_rows, forecasts, shown_at):
+    """sh-2 (sports/model/shown.py shown_as, Codex decision 2026-12-03 B): one as-shown entry per board quote served from
+    its OWN forecast (a line read belongs to another line's forecast and is never recorded) - the side, letter and
+    printed chance on the row's probability basis (pb-2 x.pbasis), the raw P(win) / P(loss) / P(push), the offered sides,
+    why it carries no stake (cf > pe > pb, or the hold code) and the rule versions. Read-only on the rows."""
+    from .model import shown
+    out = []
+    for r in board_rows:
+        for q in r.get("quotes") or ():
+            fid, rid, x = q.get("forecast_id"), q.get("record_id"), q.get("x")
+            f = forecasts.get(fid or "") or {}
+            if not fid or not rid or not isinstance(x, dict) or f.get("kind") == "market"                     or f.get("p_over") is None or f.get("p_under") is None:
+                continue
+            ca = q.get("cal") if (q.get("cal") or {}).get("f") == fid else None
+            po, pu = (ca["po"], ca["pu"]) if ca else (f["p_over"], f["p_under"])
+            pp = (ca.get("pp") if ca else None)
+            pp = pp if pp is not None else (f.get("p_push") or 0.0)
+            held = bool(x.get("b"))
+            side = None if held else x.get("ln")
+            grade = x.get("gr") if side else None
+            basis = x.get("pbasis") or board_view.PBASIS_INCL
+            sides = {s_.get("side"): s_ for s_ in q.get("sides") or ()}
+            reason = ("cf" if x.get("cr") else "pe" if x.get("pe") is False else "pb" if x.get("pb")
+                      else ("hold:" + str(x["b"])) if held else None)
+            versions = {k: v for k, v in (("as", shown.AS_VERSION), ("conf", None if held else x.get("v")),
+                                          ("hold", x.get("v") if held else None), ("n4", x.get("n4")),
+                                          ("pbasis", board_view.PBASIS_VERSION if x.get("pbasis") else None),
+                                          ("pb", board_view.PB_VERSION if x.get("pb") else None), ("cf", x.get("cr")),
+                                          ("cal", (ca or {}).get("v")), ("gp", x.get("gp"))) if v}
+            out.append({"forecast_id": fid, "record_id": rid, "platform": q.get("platform"), "league": league,
+                        "stat": r.get("stat"), "line": q.get("line"), "source": "board", "side": side, "grade": grade,
+                        "chance": (x.get("pd") if x.get("pd") is not None else x.get("pl")) if side else None,
+                        "basis": basis, "p_win": x.get("pl") if side else None,
+                        "p_loss": (x.get("plo") if x.get("plo") is not None else (pu if side == "over" else po))
+                        if side else None,
+                        "p_push": x.get("pp") if x.get("pp") is not None else pp, "p_over": po, "p_under": pu,
+                        "offered": [bool((sides.get("over") or {}).get("offered")),
+                                    bool((sides.get("under") or {}).get("offered"))],
+                        "reason": reason, "versions": versions,
+                        "detail": {k: x[k] for k in ("gr0", "mw", "pe", "pb", "cr", "cfb", "mr", "bp", "b") if k in x}
+                        or None, "shown_at": shown_at})
+    return out
+
+
+def write_as_shown(base_meta, board_rows, forecasts):
+    """sh-2: append this build's as-shown entries to shown.db (first write wins - a forecast already shown keeps its
+    first row). Snapshot-build time only, never a member request. -> manifest summary; never breaks the snapshot."""
+    try:
+        from .model import shown
+        now = base_meta.get("built_at") or now_utc()
+        es = as_shown_entries(base_meta.get("league"), board_rows, forecasts, now)
+        return {"version": shown.AS_VERSION, "entries": len(es), "new": shown.record_as_shown(es, now)}
+    except Exception as e:                              # noqa: BLE001
+        return {"error": f"{type(e).__name__}: {str(e)[:120]}"}
 
 
 def write_cal_index(root, base_meta, board_rows):

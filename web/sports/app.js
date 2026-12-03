@@ -606,10 +606,15 @@
     if (!r) return "";
     return (r.history_through ? "Inputs through " + S.localTime(r.history_through, {month: "short", day: "numeric"}) + " · " : "") + (r.forecast_at ? "Forecast run " + S.localTime(r.forecast_at, {weekday: "short", hour: "numeric", minute: "2-digit"}) : "");
   }
-  function threeChances(po, pu, pp, line, fcId) {       // unconditional, at THIS line, whole numbers on cards
+  function threeChances(po, pu, pp, line, fcId, x) {    // unconditional, at THIS line, whole numbers on cards
     function sp(side, label, p) {
       return '<div><span>' + label + '</span><strong class="sw-p ' + side + '"' + (fcId ? ' data-fc="' + esc(fcId) + '" data-fcside="' + side + '"' : "") + ">" + (S.pct0(p) || "") + "</strong></div>";
     }
+    // pb-2 (sports/board_view x.pbasis, Codex decision 2026-12-03 A): an "excl_push" quote (NBA whole line) prints Over / Under
+    // excluding pushes - the basis its letter reads - labelled, with the push chance beside them
+    if (x && x.pbasis === "excl_push" && typeof pp === "number" && pp > 0 && pp < 1 && typeof po === "number" && typeof pu === "number")
+      return '<div class="sw-chances" data-basis="excl_push" title="Chance excluding pushes">' + sp("over", "Over", po / (1 - pp)) + sp("under", "Under", pu / (1 - pp)) + sp("push", "Push", pp) +
+        '</div><div class="sw-small sw-faint" data-basis-label>Chance excluding pushes · push ' + S.pct0(pp) + "</div>";
     return '<div class="sw-chances">' + sp("over", "Over", po) + sp("under", "Under", pu) + (S.wholeLine(line) || pp > 0 ? sp("push", "Push", pp) : "") + "</div>";
   }
   // model / version / record text sits behind one "Details" toggle per block (owner audit 2026-10-24)
@@ -645,7 +650,7 @@
     var ua = false;
     try { ua = document.documentElement.getAttribute("data-ua") === "1"; } catch (e) { ua = false; }
     return '<p class="sw-grade-banner" data-grade-banner>' + esc(L.GRADE_TAG) + " · " + esc(L.GRADE_BANDS) +
-      (ua ? " · stakes A 1U · B 0.5U · C 0.5U · Lean 0.5U" + (lg === "nba" ? " · 0U where the market prices the side at least as high, or where the letter reads the chance if no push" : "") + "</p>" : " · stakes 0</p>");
+      (ua ? " · stakes A 1U · B 0.5U · C 0.5U · Lean 0.5U" + (lg === "nba" ? " · 0U where the market prices the side at least as high, or where the grade holds only when pushes are excluded · whole-number lines show the chance excluding pushes" : "") + "</p>" : " · stakes 0</p>");
   }
   function scoutBlock(m, q, f, B) {                     // Grader's own projection (sm-1) or mi-1, labelled
     if (q.v === "one_sided")                            // owner 2026-11-06 (cap-2): labelled by its side, never graded
@@ -656,14 +661,14 @@
       return '<div class="sw-num-block sw-scout"><div class="sw-num-label">' + esc(S.kindLabel(f.m)) + "</div>" +
         '<div class="sw-proj">' + (f.mu !== null && f.mu !== undefined ? 'Projected: <b data-fc="' + esc(f.id) + '" data-fcside="mean">' + S.num(f.mu, 1) + "</b> " + esc(stat) +
           (f.iv ? ' <span class="sw-faint">· 80% range ' + f.iv[0] + "–" + f.iv[1] + "</span>" : "") : '<span class="sw-faint">Projection unavailable: this record stores chances only</span>') + "</div>" +
-        (q.ca && q.ca.f === q.f ? threeChances(q.ca.po, q.ca.pu, q.ca.pp, q.l, f.id) : threeChances(f.po, f.pu, f.pp, q.l, f.id)) + gradeLine(q) +
+        (q.ca && q.ca.f === q.f ? threeChances(q.ca.po, q.ca.pu, q.ca.pp, q.l, f.id, q.x) : threeChances(f.po, f.pu, f.pp, q.l, f.id, q.x)) + gradeLine(q) +
         techDetails([esc(f.m) + " · " + esc(settledText(settledOf(B, f.m))), runLine(B) ? esc(runLine(B)) : ""], fcSource(q.f, f, q)) + "</div>";
     }
     if (q.lr) {
       var src0 = B.fc[q.lr.f];
       return '<div class="sw-num-block sw-scout"><div class="sw-num-label">Grader model</div>' +
         (src0 && src0.mu !== null && src0.mu !== undefined ? '<div class="sw-proj">Projected: <b>' + S.num(src0.mu, 1) + "</b> " + esc(stat) + (src0.iv ? ' <span class="sw-faint">· 80% range ' + src0.iv[0] + "–" + src0.iv[1] + "</span>" : "") + "</div>" : "") +
-        (q.ca ? threeChances(q.ca.po, q.ca.pu, q.ca.pp, q.l, null) : threeChances(q.lr.po, q.lr.pu, q.lr.pp, q.l, null)) + gradeLine(q) +
+        (q.ca ? threeChances(q.ca.po, q.ca.pu, q.ca.pp, q.l, null, q.x) : threeChances(q.lr.po, q.lr.pu, q.lr.pp, q.l, null, q.x)) + gradeLine(q) +
         techDetails(["sm-1 · read at this line from the forecast at " + S.line(q.lr.ln), esc(settledText(settledOf(B, "sm-1")))], src0 ? fcSource(q.lr.f, src0, q) : "") + "</div>";
     }
     if (q.nf) return '<div class="sw-num-block sw-scout"><div class="sw-num-label">Grader model</div><p class="sw-small">Projection unavailable: ' + esc(q.nf) + "</p></div>";

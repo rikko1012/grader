@@ -57,8 +57,8 @@
     line: function (r) { return nn(r.line) ? r.line : r.l; },
     type: function (r) { return variantLabel(r.variant); },
     proj: function (r) { return r.scout ? r.scout.mu : null; },
-    over: function (r) { return r.scout ? r.scout.po : null; },
-    under: function (r) { return r.scout ? r.scout.pu : null; },
+    over: function (r) { return r.shown ? r.shown.po : r.scout ? r.scout.po : null; },     // pb-2: the printed basis
+    under: function (r) { return r.shown ? r.shown.pu : r.scout ? r.scout.pu : null; },
     market: function (r) { return r.market ? r.market.po : null; },
     edge: function (r) { return R.SORTS.edge.val(r); },
     l10: function (r) { return R.hitRate(r); },
@@ -240,7 +240,8 @@
       note.hidden = !es.fallback;
       note.textContent = es.fallback ? "Sorted by L10: no line on this sheet has a market price for Edge yet." : "";
       var body = rows.slice(0, shown).map(function (r) {
-        var sc = r.scout, mk = r.market;
+        var sc = r.scout, mk = r.market, sh = r.shown || sc;     // pb-2: Over / Under print on the row's basis
+        var pushT = r.shown && r.shown.basis === "excl_push" ? "Chance excluding pushes · push " + pctTxt(r.shown.pp) : "";
         var mkt = mk ? "O " + pctTxt(mk.po) + " · U " + pctTxt(mk.pu) + ' <span class="sw-faint">(' + mk.n + ")</span>" : "—";
         var offer = (r.offered && !r.offered[0] ? " (no Over)" : "") + (r.offered && !r.offered[1] ? " (no Under)" : "");
         var mult = r.mult ? " " + [r.mult[0] ? "O " + (Math.round(r.mult[0] * 100) / 100) + "x" : "", r.mult[1] ? "U " + (Math.round(r.mult[1] * 100) / 100) + "x" : ""].filter(Boolean).join(" ") : "";
@@ -255,8 +256,8 @@
           '<td class="num">' + lineTxt(r.line) + "</td>" +
           '<td><span class="shx-var shx-' + esc(variantLabel(r.variant).toLowerCase()) + '">' + esc(variantLabel(r.variant)) + "</span>" + '<div class="sw-faint sw-small">' + esc((offer + mult).trim()) + "</div></td>" +
           (vis.proj ? '<td class="num">' + (sc && nn(sc.mu) ? sc.mu.toFixed(1) : "—") + "</td>" : "") +
-          (vis.over ? '<td class="num shx-o">' + (overShown(r) ? pctTxt(sc && sc.po) : '<span class="sw-faint sw-small">Under only</span>') + "</td>" : "") +
-          (vis.under ? '<td class="num shx-u">' + (underShown(r) ? pctTxt(sc && sc.pu) : '<span class="sw-faint sw-small">Over only</span>') + "</td>" : "") +
+          (vis.over ? '<td class="num shx-o">' + (overShown(r) ? (pushT ? '<span title="' + esc(pushT) + '" data-basis="excl_push">' + pctTxt(sh.po) + "</span>" : pctTxt(sc && sc.po)) : '<span class="sw-faint sw-small">Under only</span>') + "</td>" : "") +
+          (vis.under ? '<td class="num shx-u">' + (underShown(r) ? (pushT ? '<span title="' + esc(pushT) + '" data-basis="excl_push">' + pctTxt(sh.pu) + "</span>" : pctTxt(sc && sc.pu)) : '<span class="sw-faint sw-small">Over only</span>') + "</td>" : "") +
           (vis.market ? '<td class="num sw-small">' + mkt + "</td>" : "") +
           (vis.edge ? '<td class="num' + (r.gap ? " shx-gap" : "") + '">' + edgeText(r.edge) + (r.gap ? '<div class="sw-small" title="Grader and the market differ by 10 points or more on Over">model vs market gap</div>' : "") + "</td>" : "") +
           (vis.l10 ? '<td class="num sw-small">' + esc(r.hit ? R.hitText(r.hit.l10) : "—") + (r.hit && r.hit.l10.n ? ' <span class="sw-faint">(' + r.hit.l10.n + ")</span>" : "") + seasonsNote(r.hit, lg) + "</td>" : "") +

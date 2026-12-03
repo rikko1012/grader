@@ -382,12 +382,26 @@ N4_SPLIT_LEAGUES = frozenset({"nba"})
 PUSH_COND_LEAGUES = frozenset({"nba"})
 N4_SORT_PENALTY = 2 * SORT_PENALTY                     # below a single-source / big-gap positive row (edge - 200)
 N4_STAKE_TEXT = "No stake: the market prices this side at least as high."
-# pb-1 (review 2026-12-03, finding 2): every surface prints the UNCONDITIONAL side chance (x["pl"]); a push-conditioned NBA
-# row whose side or letter exists only on the no-push basis would show a letter its printed chance does not reach. Until
-# Codex / the owner decide the display basis, such a row keeps its side and letter (contract: they read P(side | no
-# push)) but x["pb"] = True: 0U on every surface, never an Auto-build / slip-pool leg, and the card names the no-push
-# chance the letter read.
-PB_STAKE_TEXT = "No stake: this letter reads the chance if no push, above the chance shown."
+# DISPLAY BASIS pb-2 (Codex decision 2026-12-03 A): ONE explicit probability basis per row, carried as x["pbasis"] on
+# every cf-2 signal of a PUSH_COND league: "excl_push" when push conditioning applied (NBA whole line, model_pp > 0) -
+# every surface then prints the CONDITIONAL chance labelled CHANCE_EXCL_LABEL with the push chance beside it - else
+# "incl_push" (the chance as given; a half line pushes 0 so the two bases are equal). Other leagues carry no pbasis and
+# read "incl_push" (NFL: no push conditioning; its x stays byte-identical to #109). Raw numbers persist with it:
+#   x["pl"]  = raw P(win) of the lean side (UNCONDITIONAL, unchanged meaning: feature_best / sorts read it)
+#   x["plo"] = raw P(loss) of the lean side, x["pp"] = raw P(push)      (excl_push rows; pl + plo + pp = 1 up to rounding)
+#   x["pd"]  = the DISPLAYED lean-side chance on x["pbasis"] (excl_push rows; = pl / (1 - pp)); absent = pl
+# The letter, the lean and the cf-2 steps read the displayed basis, so a letter never sits beside a sub-50 chance. EV,
+# payout and break-even code keeps reading the raw unconditional chance with its platform push rule (gradecore/parity
+# no_push(p_side, p_push), the hub's break-even gap) - never pd.
+# pb-1 (review 2026-12-03 finding 2; kept by Codex decision A: "the display correction alone does not authorize stakes"):
+# a push-conditioned row whose side or rg-1 letter exists ONLY on the no-push basis (the unconditional chance gives
+# another side or letter) is shown as a Lean (gr0 keeps the band letter for audit, mw the tooltip), x["pb"] = True: 0U on
+# every surface, never an Auto-build / slip-pool leg, pending separately validated entry eligibility.
+PB_STAKE_TEXT = "No stake: this side's grade holds only when pushes are excluded."
+PB_WHY = "Shown as Lean: this grade holds only when pushes are excluded"
+PBASIS_EXCL, PBASIS_INCL = "excl_push", "incl_push"
+PBASIS_VERSION, PB_VERSION = "pb-2", "pb-1"
+CHANCE_EXCL_LABEL = "Chance excluding pushes"
 
 
 def push_cond_on(league, model_pp):
@@ -473,6 +487,8 @@ def signal(po, pu, mu, line, mkc, l10=None, iv=None, league=None, model_pp=None)
     out = {"ln": lean, "v": CONF_VERSION, "n": (mkc or {}).get("n") or 0}
     if split:
         out["n4"] = N4_SPLIT_VERSION
+    if league in PUSH_COND_LEAGUES:                         # pb-2: the row's one probability basis
+        out["pbasis"] = PBASIS_EXCL if cond else PBASIS_INCL
     if cond:
         out["pp"] = round(float(model_pp), 4)
     if gap is not None:
@@ -483,9 +499,12 @@ def signal(po, pu, mu, line, mkc, l10=None, iv=None, league=None, model_pp=None)
     if split and pe is not None:
         out["pe"] = pe
     pl = po if lean == "over" else pu                      # the lean-side chance the steps and the letter read
-    out["pl"] = round(po_u if lean == "over" else pu_u, 4) if cond else round(pl, 4)
+    out["pl"] = round(po_u if lean == "over" else pu_u, 4) if cond else round(pl, 4)     # raw P(win)
+    if cond:                                                # pb-2: displayed chance + raw P(loss) (x["pp"] = P(push))
+        out["pd"] = round(pl, 4)
+        out["plo"] = round(pu_u if lean == "over" else po_u, 4)
     s, why = 1, []
-    word = "Grader chance if no push" if cond else "Grader chance"     # the steps read the conditional chance
+    word = CHANCE_EXCL_LABEL if cond else "Grader chance"   # the steps read the displayed (conditional) chance
     if pl >= 0.55 - 1e-12:
         s += 1
         why.append(word + " >= 55%")
@@ -722,7 +741,9 @@ def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, vi
         if sig.get("pe") is False:                     # n4s-1: no positive edge -> Lean, never a letter (0U)
             sig["gr"] = "Lean"
         elif push_basis(league, stat, po, pu, mu, line, model_pp):
-            sig["pb"] = True                           # pb-1: side / letter only on the no-push basis -> 0U, no leg
+            sig["pb"] = True                           # pb-1: side / letter only on the no-push basis -> Lean, 0U, no leg
+            if sig["gr"] in ("A", "B", "C"):
+                sig["gr0"], sig["gr"], sig["mw"] = sig["gr"], "Lean", PB_WHY
         sig["gp"] = GRADE_POLICY
         if calfb:                                      # cf-1: not a calibrated chance -> no letter (Lean), side kept
             mark_cal_unfitted(sig, calfb)

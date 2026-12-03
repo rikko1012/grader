@@ -60,10 +60,18 @@ def _offered(rec, side):
     return bool(((rec.get("offer") or {}).get(side) or {}).get("offered"))
 
 
+def _shown(sc):
+    """pb-2 (workspace_sports scout.shown): the chances an "excl_push" record PRINTS (excluding pushes), else None."""
+    sh = sc.get("shown")
+    return sh if isinstance(sh, dict) and sh.get("basis") == "excl_push" else None
+
+
 def model_side(sc):
     """(side, chance) the model itself favours: the larger of its two chances when both are known (a tie = no side), else the
-    record's own side and chance (CS2 / LoL rows carry the chance of their side only, and that side IS the model's)."""
-    po, pu = sc.get("p_over"), sc.get("p_under")
+    record's own side and chance (CS2 / LoL rows carry the chance of their side only, and that side IS the model's). The
+    chance is the one the record PRINTS (pb-2: excluding pushes on an NBA whole line; the same side either way)."""
+    sh = _shown(sc)
+    po, pu = (sh.get("p_over"), sh.get("p_under")) if sh else (sc.get("p_over"), sc.get("p_under"))
     if _num(po) and _num(pu):
         if po > pu:
             return "over", po
@@ -117,8 +125,10 @@ def payout_cover(rec):
     be, words = _break_even(rec, side)
     if be is None:
         return False, f"No stake: {words}"
-    p = sc.get("p_side")
+    p = sc.get("p_side")                                 # the RAW chance: a push is not a win (platform push rule)
     if not _num(p) or p <= be:
+        if _shown(sc) and _num(p):                       # pb-2: never print the raw chance beside the printed one
+            return False, f"No stake: counting a push as no win, the chance is under the {pct(be)} break-even of the {words}"
         return False, f"No stake: {pct(p)} is under the {pct(be)} break-even of the {words}"
     return True, None
 
@@ -143,8 +153,9 @@ def classify(rec):
         return {"kind": "model_side_not_offered", "actionable": False, "text": f"Only {WORD[off]} offered",
                 "model_side": ms, "model_p": mp, "label": f"Model: {WORD[ms]} {pct(mp)} · only {WORD[off]} offered"}
     if not _offered(rec, side):
+        ps = (_shown(sc) or sc).get("p_side")             # pb-2: the printed chance
         return {"kind": "side_not_offered", "actionable": False, "text": f"{WORD[side]} not offered",
-                "model_side": side, "model_p": sc.get("p_side") if _num(sc.get("p_side")) else None}
+                "model_side": side, "model_p": ps if _num(ps) else None}
     if ov == un:
         return None
     ms, mp = model_side(sc)

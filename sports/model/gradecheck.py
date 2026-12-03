@@ -282,8 +282,8 @@ def score_rows(rows, cal_q=None, label="cal-mi", labels=None, cf1=None):
             r["chance"] = (labels or {}).get(r["fid"], label)
         r["po_s"], r["pu_s"] = po, pu
         mean = r.get("mean")
-        # UNCONDITIONAL lean (the A9 population as registered): an NBA whole line the board leans on P(side | no push)
-        # since n4s-1 is not in it - open decision (review 2026-12-03 findings 5 / 8), not changed here
+        # UNCONDITIONAL lean (the A9 population as registered) for a forecast with no as-shown snapshot; one served
+        # since sh-2 is then re-read as it was SHOWN by apply_as_shown (Codex decision 2026-12-03 B)
         lean = board_view.lean_of(po, pu, mean, r["line"])
         r["lean"] = lean
         r["outcome"] = _outcome(r["value"], r["line"]) if r["status"] in ("win", "loss", "push") else None
@@ -324,6 +324,41 @@ def score_rows(rows, cal_q=None, label="cal-mi", labels=None, cf1=None):
         except Exception:                               # noqa: BLE001
             r["cf2"] = None
     return rows
+
+
+def apply_as_shown(rows, snaps):
+    """sh-2 (Codex decision 2026-12-03 B): score each row whose forecast has an as-shown snapshot (sports/model/shown.py
+    as_shown_many) on what the board SHOWED - its side, letter and probability basis - instead of today's rule; a row
+    without a snapshot (a forecast served before sh-2) is left exactly as score_rows made it. The scored chance r["p"]
+    stays the walk-forward chance of the shown side given no push, so it matches the hit rate, which excludes pushes for
+    every row (a push is counted apart: stat_of "p"). r["p_shown"] = the printed chance, r["basis"] its basis.
+    -> rows read from a snapshot."""
+    n = 0
+    for r in rows:
+        s = (snaps or {}).get(r["fid"])
+        if s is None:
+            continue
+        n += 1
+        side, grade = s.get("side"), s.get("grade")
+        r.update(as_shown=True, basis=s.get("basis") or "incl_push", p_shown=s.get("chance"),
+                 shown_reason=s.get("reason"))
+        if side not in ("over", "under"):               # shown with no side (no lean / held): not in the leans
+            r["lean"] = None
+            r["shown"] = False
+            for k in ("letter", "hit", "p", "p_lean"):
+                r.pop(k, None)
+            continue
+        po, pu, pp = r.get("po_s", r["po"]), r.get("pu_s", r["pu"]), r["pp"]
+        p_un = po if side == "over" else pu
+        r["lean"], r["p_lean"] = side, p_un
+        dec = 1 - pp
+        r["p"] = min(max(p_un / dec if dec > 0 else p_un, 1e-6), 1 - 1e-6)
+        r["letter"] = grade if grade in ("A", "B", "C", "Lean") else None
+        r["hit"] = None if r["outcome"] in (None, "push", "void") else (1.0 if r["outcome"] == side else 0.0)
+        held = str(s.get("reason") or "").startswith("hold:") or r["letter"] is None
+        r["shown"] = not held
+        r["n4"] = False                                # the board's own N4 / n4s-1 decision is in the snapshot
+    return n
 
 
 def cal_walk_q(rows, league):
@@ -530,6 +565,8 @@ def league_report(rows, league, cal_info):
               "sg1_l10_contra": sum(1 for r in leans if r.get("sg_l10")),
               "l10_unknown": sum(1 for r in leans if not r.get("l10")),
               "as_shown": len(shown), "as_shown_scored": len(scored),
+              "as_shown_snapshot_rows": sum(1 for r in rows if r.get("as_shown")),
+              "as_shown_push": sum(1 for r in shown if r.get("outcome") == "push"),
               "chance_cal_mi": sum(1 for r in rows if r.get("chance") == "cal-mi"),
               "chance_pc1": sum(1 for r in rows if r.get("chance") == "pc-1"),
               "chance_ac2": sum(1 for r in rows if r.get("chance") == "ac-2"),
@@ -682,6 +719,7 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
             if pc_info.get("letters") is not None:      # A10: pc-1 prints the chance -> score the pc-1 chance
                 cal_q, cal_info = pc_q, {"pc1": pc_info}
                 score_rows(rows, cal_q, label="pc-1")
+                meta["as_shown_rows"] = apply_as_shown(rows, _as_shown_snaps(rows))
             else:
                 cal_q, cal_info = cal_walk_q(rows, lg)
                 labels = None
@@ -691,6 +729,7 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
                         cal_q = dict(cal_q, **a_q)
                         labels = {f: "ac-2" for f in a_q}
                 score_rows(rows, cal_q, labels=labels, cf1=cal_info)
+                meta["as_shown_rows"] = apply_as_shown(rows, _as_shown_snaps(rows))
             cal_info["walk_forward_a8a"] = cal_mi_compact(lcon, icon, lg)
             rep = league_report(rows, lg, cal_info)
             rep["meta"] = meta
@@ -700,6 +739,15 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
             if c is not None:
                 c.close()
     return out
+
+
+def _as_shown_snaps(rows):
+    """{fid: as-shown snapshot} for these rows ({} when shown.db has none - every row keeps today's rule)."""
+    try:
+        from . import shown
+        return shown.as_shown_many([r["fid"] for r in rows], {r["fid"]: r.get("platform") for r in rows})
+    except Exception:                                   # noqa: BLE001 - a missing side store never breaks the report
+        return {}
 
 
 def _leaf(v):

@@ -70,7 +70,13 @@ HOLD_LABEL = "Research estimate"
 # only: the sports forecast's own stake (in its content hash) stays 0 and Auto-build keeps gating on the letter.
 UA_REASON = "Stake from the grade: " + units_all.SPORTS_TABLE_TEXT + "."
 N4_STAKE_TEXT = "No stake: the market prices this side at least as high."     # = sports/board_view.N4_STAKE_TEXT
-PB_STAKE_TEXT = "No stake: this letter reads the chance if no push, above the chance shown."     # = board_view.PB_STAKE_TEXT
+PB_STAKE_TEXT = "No stake: this side's grade holds only when pushes are excluded."     # = board_view.PB_STAKE_TEXT
+# pb-2 (= sports/board_view PBASIS_* / CHANCE_EXCL_LABEL, Codex decision 2026-12-03 A): every record states its probability
+# basis (record["scout"]["chance_basis"]); an "excl_push" record (NBA whole line, the server's x.pbasis) also carries
+# record["scout"]["shown"] = {basis, label, p_side, p_over, p_under, p_push}: the chances every surface PRINTS (conditional on
+# no push), the push chance beside them. scout.p_side / p_over / p_under / p_push stay the RAW unconditional chances that EV,
+# payout and break-even code reads with its platform push rule (gradecore/parity no_push, the hub's break-even gap).
+PBASIS_EXCL, PBASIS_INCL, CHANCE_EXCL_LABEL = "excl_push", "incl_push", "Chance excluding pushes"
 # record["scout"]["no_stake"] (present only when set): "no_edge" (n4s-1, x.pe False) or "push_basis" (pb-1, x.pb) - the
 # one key the stake, the card ("Behind the grade"), the hub sort tier and Auto-build (slip_quality) read
 NO_STAKE_TEXT = {"no_edge": N4_STAKE_TEXT, "push_basis": PB_STAKE_TEXT}
@@ -596,13 +602,20 @@ def record_of(lg, doc, m, q, view):
     pkey = _norm(m.get("pid"))
     period_label = PERIOD.get(scope, scope.replace("_", " ").title())
     side_p = None if not sc or not lean else (sc["po"] if lean == "over" else sc["pu"])
-    # n4s-1 / pb-1 (sports/board_view): a shown side with no stake, and the no-push chance an NBA whole line's letter read
+    # n4s-1 / pb-1 (sports/board_view): a shown side with no stake (precedence no_edge > push_basis; a cf-1 calibration
+    # fallback Lean carries no stake block at all, see below)
     no_stake = None if not (lean and grade) else "no_edge" if signal.get("pe") is False else "push_basis" if signal.get("pb") else None
-    # keyed on the SERVER's x.pp (the push chance the letter read; absent on a board built before n4s-1 - then no label),
-    # and only when it is the record's own push chance (x.pp is rounded to 4 dp)
+    # pb-2 display basis: keyed on the SERVER's x.pbasis / x.pp (a board built before pb-2 has neither - then every chance
+    # prints as before), and only when x.pp is the record's own push chance (x.pp is rounded to 4 dp)
     pp_, xpp = (sc.get("pp") if sc else None), signal.get("pp")
-    side_np = (round(side_p / (1 - xpp), 4) if side_p is not None and grade and lg in PUSH_COND_LEAGUES and _nn(xpp)
-               and 0 < xpp < 1 and _nn(pp_) and abs(pp_ - xpp) < 5e-5 else None)
+    excl = bool(sc and lg in PUSH_COND_LEAGUES and signal.get("pbasis") == PBASIS_EXCL and _nn(xpp) and 0 < xpp < 1
+                and _nn(pp_) and abs(pp_ - xpp) < 5e-5)
+    shown = None
+    if excl:
+        d = 1.0 - pp_
+        shown = {"basis": PBASIS_EXCL, "label": CHANCE_EXCL_LABEL, "p_over": round(sc["po"] / d, 4),
+                 "p_under": round(sc["pu"] / d, 4), "p_push": pp_}
+        shown["p_side"] = None if side_p is None else shown["p_over" if lean == "over" else "p_under"]
     rec = {"sport": lg, "key": ".".join(str(k) for k in (lg, m.get("e"), pkey, m.get("st"), scope, line)),
            "event": {"id": m.get("e"), "id_kind": "canonical", "label": f"{away} at {home}" if away and home else f"{team or lg.upper()} game", "teams": [away, home], "competition": lg.upper(),
                      "best_of": None, "start_utc": ev.get("start_utc"), "lock_utc": ev.get("start_utc"), "status": "started" if ev.get("started") or ev.get("locked") else "scheduled"},
@@ -621,8 +634,10 @@ def record_of(lg, doc, m, q, view):
            "state": {"kind": "ok", "reason": None}}
     if no_stake:
         rec["scout"]["no_stake"] = no_stake
-    if side_np is not None:
-        rec["scout"]["p_side_no_push"] = side_np
+    if sc:
+        rec["scout"]["chance_basis"] = PBASIS_EXCL if excl else PBASIS_INCL
+    if shown:
+        rec["scout"]["shown"] = shown
     # cf-1 (2026-12-03, Codex decision item 2): a Lean the board showed because the stat's calibration has no fitted
     # parameters (x.cr) carries no stake at all - "Stakes remain 0." - not the ua-1 Lean stake: its chance is the raw
     # model estimate, so no stake is drawn from it. Every other quote is unchanged.
