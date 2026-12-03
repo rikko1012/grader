@@ -74,3 +74,26 @@ def test_history_uses_complete_exact_map_period_only():
     assert rec['history']['l10']=={'n':1,'over':0,'under':1,'push':0}
     assert rec['player']['role']=='Carry'
     assert rec['scout']['grade'] is None
+
+
+def test_card_history_reads_a_year_of_games(monkeypatch):
+    """The collector backfills a year of every active player's series; the card reads all of it."""
+    import psycopg2
+    seen=[]
+    class Cur:
+        def __enter__(self): return self
+        def __exit__(self,*a): pass
+        def execute(self,sql,params=None): seen.append((sql,params)); self.last=sql
+        def fetchall(self): return [(7,'Player',1)] if 'FROM dota.players' in self.last else []
+    class Con:
+        def set_session(self,**k): pass
+        def cursor(self): return Cur()
+        def close(self): pass
+    monkeypatch.setenv('DOTA_READ_DSN','dbname=x')
+    monkeypatch.setattr(psycopg2,'connect',lambda *a,**k:Con())
+    rec={'player':{'name':'Player'}}
+    out=dota_history.read([rec])
+    assert out[dota_history.norm_name('Player')]['id']==7
+    sql,params=[x for x in seen if 'dota.game_players' in x[0]][0]
+    # one batched statement for every matched player (dota_player_data.history_sql): same window and per-player cap
+    assert params['ids']==[7] and params['window']=='12 months' and params['cap']==600 and '%(window)s::interval' in sql

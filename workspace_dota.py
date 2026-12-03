@@ -68,6 +68,24 @@ def normalize(body, now):
     return records
 
 
+_TL = threading.local()   # .psrc: (platform, offer_id) -> {name: shared per-player DLTV entry} for the board this thread builds
+
+
+def _psrc():
+    if not hasattr(_TL, 'psrc'):
+        _TL.psrc = {}
+    return _TL.psrc
+
+
+def _player_src(rows, saved):
+    """Remember which shared per-player DLTV entry each row's card reads (no copy: one entry per player per refresh)."""
+    from dota_history import entry_for, norm_name
+    for r in rows:
+        entry = entry_for(r, saved)
+        if entry:
+            _psrc()[(r['offer']['platform'], r['offer']['offer_id'])] = {norm_name(r['player']['name']): entry}
+
+
 class NoPPBoard(ValueError):
     """No usable PrizePicks Dota board right now; .feed says why (loading / failed)."""
     def __init__(self, feed):
@@ -98,6 +116,7 @@ def _pp_part():
     rows = normalize(doc, now)
     saved = dota_history.read(rows)
     histories = {r['offer']['offer_id']: dota_history.attach(r, saved) for r in rows}
+    _player_src(rows, saved)
     # Keep the provider observation time; reading the database is not a new quote.
     for r in rows:
         r['offer']['seen_at'] = observed
@@ -111,6 +130,7 @@ def _pp_part():
 
 def _build():
     global _SNAP
+    _psrc().clear()
     import dota_underdog
     if dota_underdog.enabled():
         return _build_both()
@@ -121,7 +141,7 @@ def _build():
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,
                       'platforms':{'prizepicks':{'label':'PrizePicks','kind':'pickem'}}}).encode()
     _SNAP = {'at':now,'body':body,'index':{('prizepicks',r['offer']['offer_id']):r for r in rows},'feeds':feeds,'histories':histories,
-             'lane_contexts':lanes}
+             'lane_contexts':lanes,'player_src':dict(_psrc())}
     return 200, body
 
 
@@ -163,7 +183,8 @@ def _ud_hist_read(names, key, gen):
     good one and holds the next try for dota_underdog.REFRESH (a database outage is not retried on every build)."""
     import dota_history
     try:
-        saved = dota_history.read([{'player':{'name':n}} for n in names])
+        # (name, platform player id): the id lets a verified stable-id alias (dota_history.verified_aliases) win over the name
+        saved = dota_history.read([{'player':{'name':n,'id':i}} for n, i in names])
         with _UD_LOCK:
             if gen == _UD_HIST['gen']:
                 _UD_HIST.update(key=key, at=time.time(), saved=saved, failed=0.0)
@@ -184,8 +205,8 @@ def _ud_saved(records, board_at, now):
     still listed) and is not tried again before REFRESH. A read still running after dota_underdog.BUSY_MAX no longer blocks."""
     import dota_history
     import dota_underdog
-    names = sorted({r['player']['name'] for r in records})
-    key = (board_at, frozenset(dota_history.norm_name(n) for n in names))
+    names = sorted({(r['player']['name'], r['player'].get('id')) for r in records}, key=lambda x: (x[0], str(x[1])))
+    key = (board_at, frozenset((dota_history.norm_name(n), i) for n, i in names))
     with _UD_LOCK:
         busy = bool(_UD_HIST['busy']) and now - _UD_HIST['busy'] < dota_underdog.BUSY_MAX
         due = _UD_HIST['key'] != key or now - _UD_HIST['at'] >= dota_underdog.REFRESH
@@ -215,6 +236,7 @@ def _ud_part(now):
         _SHORT[0] = reading
         # Fantasy points: no history numbers (no confirmed Underdog Dota scoring formula; see history_supported)
         histories = {r['offer']['offer_id']: dota_history.attach(r, saved) for r in kills}
+        _player_src(rows, saved)
         if feed['state'] != 'ok':
             for r in rows:
                 r['stale'] = True
@@ -247,7 +269,7 @@ def _build_both():
     feeds = {'prizepicks':pp_feed,'underdog':ud_feed}
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,'platforms':PLATFORMS}).encode()
     _SNAP = {'at':now,'body':body,'index':{(r['offer']['platform'],r['offer']['offer_id']):r for r in rows},'feeds':feeds,
-             'histories':{**histories, **ud_hist},'lane_contexts':lanes}
+             'histories':{**histories, **ud_hist},'lane_contexts':lanes,'player_src':dict(_psrc())}
     return 200, body
 
 
@@ -329,7 +351,12 @@ def line_doc(srv, sport, book, rid):
             break
     # The other app's line for this prop, only when same_prop proves it (never by name alone); otherwise nothing extra.
     others = [_book_row(x, k[1]) for k, x in _SNAP['index'].items() if k[0] != book and same_prop(rec, x)]
-    return 200, {'record':rec,'forecast':None,'history':history,
+    try:
+        import dota_history
+        player_data = dota_history.card(rec, _SNAP.get('player_src', {}).get((book, rid)))
+    except Exception:
+        player_data = None
+    return 200, {'record':rec,'forecast':None,'player_data':player_data,'history':history,
                  'context':{'rows':[{'label':'Source','value':SOURCE.get(book, book),'group':'Line'},
                                     {'label':'Period','value':rec['market']['period_label'],'group':'Line'}] + lane_rows},
                  'books':[_book_row(rec, rid)] + others,
