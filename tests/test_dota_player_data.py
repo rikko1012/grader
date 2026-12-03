@@ -270,3 +270,62 @@ def test_entries_carry_team_and_lanes(db):
     card = dota_history.card(rec(period='Map 1'), out)
     assert card['early']['gold_lead_10'] == -300 and card['early']['kills_10'] == 2
     assert card['lanes']['n'] == 1 and card['lanes']['games'][0]['gold_diff10'] == 1200
+
+
+# ----------------------------------------------------------------------------------------------------- verified alias store
+
+ALIAS_SCHEMA = '''CREATE TABLE alias_events(id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT NOT NULL, kind TEXT NOT NULL,
+    platform_id TEXT NOT NULL, dltv_id TEXT, event TEXT NOT NULL, evidence TEXT NOT NULL, at TEXT NOT NULL)'''
+
+
+def store(path, events):
+    import sqlite3
+    path.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(path / 'aliases.db'))
+    con.executescript(ALIAS_SCHEMA)
+    con.executemany("INSERT INTO alias_events(platform,kind,platform_id,dltv_id,event,evidence,at) VALUES(?,?,?,?,?,'{}','t')", events)
+    con.commit()
+    con.close()
+    return path / 'aliases.db'
+
+
+def ud_rec(name, uuid, **kw):
+    r = rec(name=name, **kw)
+    r['player']['id'] = 'ud-' + uuid
+    r['offer']['platform'] = 'underdog'
+    return r
+
+
+def test_no_alias_store_keeps_the_exact_nickname_behaviour(db, tmp_path, monkeypatch):
+    monkeypatch.setenv('DOTA_FORECAST_DIR', str(tmp_path / 'none'))
+    db(players=[(7, 'Player', 1, 1), (50, 'Twin', 1, 1), (51, 'TWIN', 2, 2)], history=[row(1, 1, NOW - timedelta(days=1), pid=7)])
+    out = dota_history.read([ud_rec('Player', 'u-7'), ud_rec('Twin', 'u-51')], at=NOW)
+    assert set(out) == {'player'} and not (tmp_path / 'none').exists()      # the store is never created by a read
+    assert dota_history.entry_for(ud_rec('Player', 'u-7'), out)['id'] == 7
+    assert dota_history.entry_for(ud_rec('Twin', 'u-51'), out) is None
+
+
+def test_verified_alias_wins_and_conflicts_stay_unmatched(db, tmp_path, monkeypatch):
+    path = store(tmp_path, [('underdog', 'player', 'u-twin', '51', 'proven'),          # a prior exact proof chain
+                            ('underdog', 'player', 'u-player', '7', 'proven'),
+                            ('underdog', 'player', 'u-player', '7', 'conflict'),       # latest event: conflict
+                            ('underdog', 'player', 'u-gone', '999', 'proven'),         # DLTV no longer lists 999
+                            ('prizepicks', 'player', 'u-twin', '50', 'proven')])       # other platform: not this key
+    before = path.read_bytes()
+    monkeypatch.setenv('DOTA_FORECAST_DIR', str(tmp_path))
+    d = db(players=[(7, 'Player', 1, 1), (50, 'Twin', 1, 1), (51, 'TWIN', 2, 2), (60, 'Gone', 3, 3)],
+           history=[row(1, 1, NOW - timedelta(days=1), pid=51), row(1, 2, NOW - timedelta(days=1), pid=51),
+                    row(2, 1, NOW - timedelta(days=1), pid=7)])
+    recs = [ud_rec('Twin', 'u-twin'), ud_rec('Player', 'u-player'), ud_rec('Gone', 'u-gone')]
+    out = dota_history.read(recs, at=NOW)
+    twin, player, gone = (dota_history.entry_for(r, out) for r in recs)
+    assert twin['id'] == 51 and twin['role'] == 2                 # the colliding nickname resolves only through the alias
+    assert player is None                                         # name 'Player' is unique, but the alias is conflicted
+    assert gone is None                                           # never falls back to the name 'Gone' (player 60)
+    # name entries are still read (another record without an alias may use them); alias records never fall back to them
+    assert [p for s, p in d.sql if 'dota.game_players p' in s][0]['ids'] == [7, 51, 60] and out['gone']['id'] == 60
+    games = dota_history.attach(recs[0], out)
+    assert [g['value'] for g in games] == [row(1, 1, NOW)[3] + row(1, 2, NOW)[3]] and recs[0]['player']['source_id'] == '51'
+    assert dota_history.card(recs[0], out)['scope']['counted'] == 1
+    assert dota_history.card(recs[1], out) is None
+    assert path.read_bytes() == before                            # opened read-only

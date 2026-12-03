@@ -79,9 +79,9 @@ def _psrc():
 
 def _player_src(rows, saved):
     """Remember which shared per-player DLTV entry each row's card reads (no copy: one entry per player per refresh)."""
-    from dota_history import norm_name
+    from dota_history import entry_for, norm_name
     for r in rows:
-        entry = (saved or {}).get(norm_name(r['player']['name']))
+        entry = entry_for(r, saved)
         if entry:
             _psrc()[(r['offer']['platform'], r['offer']['offer_id'])] = {norm_name(r['player']['name']): entry}
 
@@ -183,7 +183,8 @@ def _ud_hist_read(names, key, gen):
     good one and holds the next try for dota_underdog.REFRESH (a database outage is not retried on every build)."""
     import dota_history
     try:
-        saved = dota_history.read([{'player':{'name':n}} for n in names])
+        # (name, platform player id): the id lets a verified stable-id alias (dota_history.verified_aliases) win over the name
+        saved = dota_history.read([{'player':{'name':n,'id':i}} for n, i in names])
         with _UD_LOCK:
             if gen == _UD_HIST['gen']:
                 _UD_HIST.update(key=key, at=time.time(), saved=saved, failed=0.0)
@@ -204,8 +205,8 @@ def _ud_saved(records, board_at, now):
     still listed) and is not tried again before REFRESH. A read still running after dota_underdog.BUSY_MAX no longer blocks."""
     import dota_history
     import dota_underdog
-    names = sorted({r['player']['name'] for r in records})
-    key = (board_at, frozenset(dota_history.norm_name(n) for n in names))
+    names = sorted({(r['player']['name'], r['player'].get('id')) for r in records}, key=lambda x: (x[0], str(x[1])))
+    key = (board_at, frozenset((dota_history.norm_name(n), i) for n, i in names))
     with _UD_LOCK:
         busy = bool(_UD_HIST['busy']) and now - _UD_HIST['busy'] < dota_underdog.BUSY_MAX
         due = _UD_HIST['key'] != key or now - _UD_HIST['at'] >= dota_underdog.REFRESH

@@ -102,10 +102,78 @@ def _connect_ro(dsn):
     return con
 
 
+def platform_key(record):
+    """(platform, platform's stable player id) of a board record: the Underdog player uuid / PrizePicks new_player id
+    (the keys of the grader-owned verified alias store, dota_identity.platform_player_key); None without one."""
+    pid = str((record.get('player') or {}).get('id') or '')
+    for prefix, platform in (('ud-', 'underdog'), ('pp-', 'prizepicks')):
+        if pid.startswith(prefix) and len(pid) > len(prefix):
+            return platform, pid[len(prefix):]
+    return None
+
+
+def alias_key(key):
+    return '@%s:%s' % key
+
+
+def alias_store_path():
+    from pathlib import Path
+    base = os.environ.get('DOTA_FORECAST_DIR')
+    if not base:
+        from bo3 import DATA_DIR
+        base = Path(DATA_DIR) / 'dota' / 'forecast'
+    return Path(base) / 'aliases.db'
+
+
+def verified_aliases(keys):
+    """{(platform, platform player id): DLTV player id, or None when the latest event is a conflict / revocation} from the
+    grader-owned alias store (dota_identity: append-only alias_events, 'proven' by an exact proof chain or 'owner_confirmed'),
+    opened READ-ONLY. No store file, or an unreadable one = {} (the exact-nickname behaviour). Keys not in the store are absent."""
+    if not keys:
+        return {}
+    try:
+        path = alias_store_path()
+        if not path.is_file():
+            return {}
+        import sqlite3
+        con = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=0.2)
+        try:
+            rows = con.execute("SELECT platform,platform_id,dltv_id,event FROM alias_events WHERE kind='player' ORDER BY id").fetchall()
+        finally:
+            con.close()
+    except Exception:
+        return {}
+    out = {}
+    for platform, pid, dltv, event in rows:
+        k = (platform, str(pid))
+        if k not in keys:
+            continue
+        if event in ('conflict', 'revoked'):
+            out[k] = None
+        elif event in ('proven', 'owner_confirmed') and dltv not in (None, ''):
+            try:
+                out[k] = int(dltv)
+            except ValueError:
+                out[k] = None
+    return out
+
+
+def entry_for(record, saved):
+    """The shared DLTV entry of a record: a verified stable-id alias first (a conflicted / revoked alias = no entry, never a
+    name guess), else the exact unique nickname."""
+    if not saved:
+        return None
+    key = platform_key(record)
+    if key is not None and alias_key(key) in saved:
+        return saved[alias_key(key)]
+    return saved.get(norm_name((record.get('player') or {}).get('name')))
+
+
 def read(records, at=None):
     """ONE batched, read-only DLTV read for a whole board refresh: a fixed number of SELECTs whatever the number of players
     (capabilities, players, history, team early game, lanes). Returns {normalised name: entry} for names that match exactly one
-    DLTV player (collisions and non-exact names stay unmatched, as before). entry['rows'] keeps the original 13-column tuple
+    DLTV player (collisions and non-exact names stay unmatched, as before), plus {'@platform:id': entry or None} for records
+    whose stable platform player id has a verified alias (verified_aliases; read with entry_for). entry['rows'] keeps the original 13-column tuple
     layout (dota_player_data appends its columns after it). Optional tables / columns missing, or an optional SELECT failing,
     leave that block out ('absent' / 'failed') and keep the base history."""
     import hltv
@@ -123,10 +191,20 @@ def read(records, at=None):
             # Bounded candidate set; the name comparison itself happens in Python.
             candidates = _select(c, pdata.PLAYERS_SQL)
             teams = {row[0]: row[3] for row in candidates if len(row) > 3}     # players.team_id = newest identity
+            roles = {row[0]: row[2] for row in candidates}
             identities = match_players(names, candidates)
             unique = {name: (*m[0], teams.get(m[0][0])) for name, m in identities.items() if len(m) == 1}
+            # Verified stable-id aliases (grader-owned store) take precedence over the name for their records.
+            aliases = verified_aliases({k for k in map(platform_key, records) if k is not None})
+            for k, dltv in aliases.items():
+                if dltv is None:
+                    out[alias_key(k)] = None                    # conflicted / revoked: unmatched, never by name
+                elif dltv in roles:
+                    unique[alias_key(k)] = (dltv, roles[dltv], teams.get(dltv))
+                else:
+                    out[alias_key(k)] = None                    # alias to a player DLTV no longer lists: unmatched
             if not unique:
-                return {}
+                return out
             ids = sorted({pid for pid, _, _ in unique.values()})
             window = dict(at=at, window=HISTORY_WINDOW)
             by_pid = pdata.compact(_select(c, pdata.history_sql(caps), dict(window, ids=ids, cap=HISTORY_ROWS)))
@@ -135,27 +213,28 @@ def read(records, at=None):
                 out[name] = {'id': pid, 'role': role, 'rows': rows, 'read_at': at, 'window': HISTORY_WINDOW,
                              'cap': HISTORY_ROWS, 'team_id': team if team is not None else (rows[0][9] if rows else None),
                              'early_status': 'absent', 'lane_status': 'absent'}
+            entries = [e for e in out.values() if e]
             if caps['early']:
-                teams = sorted({e['team_id'] for e in out.values() if e['team_id'] is not None})
+                teams = sorted({e['team_id'] for e in entries if e['team_id'] is not None})
                 try:
                     early = pdata.early_by_team(_select(c, pdata.EARLY_SQL, dict(window, teams=teams, cap=pdata.EARLY_ROWS))) if teams else {}
-                    for e in out.values():
+                    for e in entries:
                         e['early'], e['early_status'] = early.get(e['team_id'], []), 'ok'
                 except Exception:
-                    for e in out.values():
+                    for e in entries:
                         e['early_status'] = 'failed'
             if caps['lanes']:
                 try:
                     rows = _select(c, pdata.LANES_SQL, dict(window, ids=ids, cap=pdata.LANE_ROWS + 1))
                     if len(rows) > pdata.LANE_ROWS:
-                        for e in out.values():
+                        for e in entries:
                             e['lane_status'] = 'over_budget'
                     else:
                         lanes, skipped = pdata.lane_results(rows, ids)
-                        for e in out.values():
+                        for e in entries:
                             e['lanes'], e['lane_status'], e['lane_maps_skipped'] = lanes.get(e['id'], []), 'ok', skipped
                 except Exception:
-                    for e in out.values():
+                    for e in entries:
                         e['lane_status'] = 'failed'
     finally:
         con.close()
@@ -163,7 +242,7 @@ def read(records, at=None):
 
 
 def attach(record, saved):
-    entry = saved.get(norm_name(record['player']['name']))
+    entry = entry_for(record, saved)
     maps = scope_numbers(record['market']['period'])
     stat = record['market']['stat'].casefold()
     columns = (3,5) if 'kills' in stat and 'assists' in stat else ((3,) if 'kills' in stat else (5,) if 'assists' in stat else (4,) if 'deaths' in stat else ())
@@ -195,7 +274,7 @@ def attach(record, saved):
 def card(record, saved):
     """The card's player data block for one offer (dota_player_data.card), from the refresh's shared rows; None when the
     player has no exact DLTV identity. Display only: never an engine input or a grade."""
-    entry = saved.get(norm_name(record['player']['name'])) if saved else None
+    entry = entry_for(record, saved)
     if not entry:
         return None
     import dota_player_data as pdata
