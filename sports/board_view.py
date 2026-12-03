@@ -740,12 +740,15 @@ def mark_cal_unfitted(x, why):
 
 # rc-1 role-change guard (SCOUT_ROLE_CHANGE_GUARD, default OFF; owner Dec 3 "Why am I seeing 99% hit rate props"). An NFL
 # quote whose lean side's RAW conditional chance (the forecast's own chance, side / (P(Over) + P(Under)), read before any
-# display calibration) is in [RC_T, CERTAIN_P) sits where the player's history-only sm-1 distribution puts under 10% on
+# display calibration) is >= RC_T sits where the player's history-only sm-1 distribution puts under 10% on
 # the other side: the book line implies a role his history does not contain (backup QB starting, depth receiver / TE
 # promoted, back returning to RB2). Such a quote keeps its side, projection and chance; its letter becomes Lean (gr0 keeps
 # the letter, mw the tooltip, rcp the trigger chance) through the cf-1 channel x["cr"] = RC_VERSION, so every surface
 # treats it as cf-1 does: 0U ("Stakes remain 0."), never a slip / Auto-build leg, the board's own Lean on tracked picks,
-# no chance band on the card. Rows >= CERTAIN_P stay held by sg-2 "certain"; a cf-1 Lean keeps its own reason.
+# no chance band on the card. A row sg-2 holds as "certain" (unconditional chance >= CERTAIN_P) returns before rc-1;
+# an integer-line row whose no-push chance is >= CERTAIN_P but is not held is demoted too (the walk-forward never
+# lettered p >= 0.999). A cf-1 Lean keeps its own reason. "Role change" is the motivating hypothesis only, never
+# tested per player: the rule reads the chance alone, so the member tooltip (RC_WHY) states only that fact.
 # Pre-registered walk-forward: sports/research/RC1_PREREG.md (frozen 906f4891); RC_T = the rule's selection on all
 # decided NFL props. Result 2026-12-03 (logs nfl_role_change_1203/wf_results.json + wf_addendum.json): FAILED P1
 # (lettered hit rate -0.007 pt, CI [-0.19, +0.16]). The walk-forward folds chose T 0.97 / 0.95 (16-13 demoted); RC_T 0.90
@@ -761,7 +764,7 @@ RC_VERSION = "rc-1"
 RC_T = 0.90
 RC_LEAGUES = frozenset({"nfl"})
 RC_FLAG = "SCOUT_ROLE_CHANGE_GUARD"
-RC_WHY = "Shown as Lean: the line is far outside this player's game history, which points to a role change"
+RC_WHY = f"Shown as Lean: Grader's chance on this side is {round(100 * RC_T)}% or higher, not counting pushes"
 
 
 def role_change_on(league):
@@ -849,7 +852,7 @@ def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, vi
             mark_cal_unfitted(sig, calfb)
         if role_change_on(league):                     # rc-1 (default OFF): line implies a role outside the history
             p_rc = role_change_chance(sig["ln"], raw or (po, pu))
-            if p_rc is not None and RC_T - 1e-12 <= p_rc < CERTAIN_P:
+            if p_rc is not None and p_rc >= RC_T - 1e-12:
                 mark_role_change(sig, p_rc)
     if gate:                                           # failed-gate market, letters released: lean + grade only
         for k in ("e", "s", "g"):                      # (A9 5: edges, confidence and rank stay withheld); the

@@ -155,6 +155,23 @@ def test_trigger_is_conditional_on_no_push(monkeypatch, contain_off):
     assert x["cr"] == "rc-1" and x["rcp"] == 0.9
 
 
+def test_push_mass_gap_row_is_demoted_not_left_as_a(monkeypatch, contain_off):
+    """sg-2 'certain' reads the UNCONDITIONAL chances; rc-1 reads the chance given no push. An integer line with push mass
+    whose no-push chance is >= 0.999 but whose unconditional chances are < 0.999 is not held by sg-2, so rc-1 must not
+    skip it either (it would otherwise keep its A at ~99.9%). The walk-forward never lettered such a row (p >= 0.999 held)."""
+    monkeypatch.setenv(FLAG, "1")
+    x, code = _x(po=0.0008, pu=0.99, mu=1.0, line=3.0, raw=(0.0008, 0.99))   # 0.99 / 0.9908 = 0.9992 given no push
+    assert code is None and x["ln"] == "under" and x["gr0"] == "A"
+    assert x["gr"] == "Lean" and x["cr"] == "rc-1" and x["rcp"] == 0.9992
+
+
+def test_member_reason_states_only_what_the_rule_checks():
+    """Owner Oct 16 (no unsure labels): the tooltip names the checked fact (the chance and the threshold), no inferred cause."""
+    w = board_view.RC_WHY
+    assert w.startswith("Shown as Lean: ") and f"{round(100 * board_view.RC_T)}% or higher" in w
+    assert "role" not in w.lower() and "history" not in w.lower() and "points to" not in w.lower()
+
+
 def test_cf1_lean_keeps_its_own_reason(monkeypatch, contain_off):
     monkeypatch.setenv(FLAG, "1")
     x, _ = _x(calfb="identity-fallback:diverged")

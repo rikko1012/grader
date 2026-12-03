@@ -12,7 +12,7 @@ FIX = json.loads((Path(__file__).resolve().parents[1] / "sports" / "tests" / "fi
                  .read_text(encoding="utf-8"))
 RC_RIDS = {"offer:prizepicks:rc1:rc_under_a:0", "offer:underdog:rc1:rc_under_a:1", "offer:prizepicks:rc1:rc_under_rec:2",
            "offer:underdog:rc1:rc_over:3", "offer:betrivers:rc1:rc_book:4"}
-RC_WHY = "Shown as Lean: the line is far outside this player's game history, which points to a role change"
+RC_WHY = "Shown as Lean: Grader's chance on this side is 90% or higher, not counting pushes"   # = sports board_view.RC_WHY
 
 
 def _markets(patch):
