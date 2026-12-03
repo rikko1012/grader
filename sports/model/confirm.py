@@ -28,6 +28,14 @@ Sources per forecast (by data_version)
               teammate-absence share is in every NBA row), schedule (the forecast's event)
   quotes      mc-1 / mkt-<book>: schedule. Its book quotes passed the market age rule (market.quote_prob) IN this pass,
               otherwise its input ids - and so its identity - would differ and it could not be 'unchanged'.
+Not a gated source: roster membership (main behaviour, main-session decision 2026-12-03). It is identity only: a roster
+  change the store has seen moves team / opponent rows and so the input key (a new forecast, never a confirmation).
+  ESPN roster reads are cached 12 h (worker._espn_roster) and a failed fetch quarantines and continues, so an as-of
+  gate would mostly measure the cache.
+Not read from confirmed_at: ctx-rec-1 ('Injury report since this projection', sports/snapshots.build ev_times and
+  web/sports/app.js) stays keyed on forecast_at, as on main: an injury change the model does not read (for example
+  a teammate Questionable -> Doubtful) leaves the forecast 'unchanged' and so confirmable, and keying on confirmed_at
+  would drop it from that list. confirmed_at is shown only as its own label ('Projected <t>' + 'First made').
 """
 from __future__ import annotations
 

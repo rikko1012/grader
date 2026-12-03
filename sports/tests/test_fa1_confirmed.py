@@ -2,7 +2,8 @@
 SAME forecast identity (same input key) against fresh upstream sources. Required cases: unchanged inputs + fresh sources
 -> advances; a stale source -> does not; a failed run -> does not; restart / new connection / migration of an older store
 -> no loss and no false advance. Plus: records / hashes / forecast_keys / replay untouched, the snapshot carries
-confirmed_at only when later, and the member surfaces read it (board cap, card 'Projected', ctx-rec-1).
+confirmed_at only when later, and the member surfaces read it (board cap, card 'Projected'). ctx-rec-1 ('Injury
+report since this projection') stays keyed on forecast_at, as on main (main-session decision 2026-12-03).
 Every name and number here is a TEST FIXTURE."""
 import json
 import shutil
@@ -354,17 +355,65 @@ def test_board_and_card_snapshots_carry_the_confirmed_time(fa, tmp_path, monkeyp
     assert [q for r in card2["markets"] for q in r["quotes"]] == [q for r in card["markets"] for q in r["quotes"]]
 
 
-def test_ctx_rec_compares_from_the_confirmed_time(fa, tmp_path, monkeypatch):
+def test_ctx_rec_stays_keyed_on_the_first_made_time(fa, tmp_path, monkeypatch):
+    """Main-session decision 2026-12-03: 'Injury report since this projection' compares from forecast_at (when the
+    forecast was first made), exactly as on main - never from confirmed_at, which is its own label on the card."""
     scon, fc = fa
     monkeypatch.setenv("SPORTS_CONTEXT_RECONCILE", "1")
     _read(scon, inj_at="2026-01-31T21:25:00Z", ev_at="2026-01-31T21:26:00Z")
-    fwd.run(["nba"], forecast_at="2026-01-31T21:30:00Z", **LOG)
+    assert fwd.run(["nba"], forecast_at="2026-01-31T21:30:00Z", **LOG)["leagues"]["nba"]["confirmed"]["confirmed"] == 1
     snap = tmp_path / "ctx"
     snapshots.build(scon, "nba", now="2026-01-31T21:35:00Z", base=snap, history=False)
     card = json.loads((snap / "nba" / "players" / f"{snapshots.safe_name(fc.player_id)}.json").read_text(
         encoding="utf-8"))
+    assert card["forecasts"][fc.forecast_id]["confirmed_at"] == "2026-01-31T21:30:00Z"
     blk = card.get("context_check")
-    assert blk and list(blk["by_forecast_at"]) == ["2026-01-31T21:30:00Z"]              # not the first-made 21:00
+    assert blk and list(blk["by_forecast_at"]) == [AT]                                  # first made 21:00, not 21:30
+
+
+def _status(scon, pid, status, at, present="yes"):
+    """A changed ESPN injury entry for `pid` read at `at` (a new revision of that player's injury record)."""
+    c = ContextSnapshot(league="nba", kind="injury", subject_id=pid, event_id=None, status=status, present=present,
+                        detail="Ankle", as_of=None, observed_at=at, known_at=at, source_updated_at=None,
+                        source_time_unknown=True)
+    return store.put(scon, c)["status"]
+
+
+def test_an_injury_change_between_first_made_and_confirmed_still_appears(fa, tmp_path, monkeypatch):
+    """An injury change the model does not use (an opponent Questionable -> Doubtful, a teammate newly Questionable)
+    re-derives the SAME forecast, so the next run confirms it. The change happened after the forecast was first made
+    and before it was confirmed: it must still be listed under 'Injury report since this projection'."""
+    scon, fc = fa
+    monkeypatch.setenv("SPORTS_CONTEXT_RECONCILE", "1")
+    opp, mate = "nba:player:espn:105", "nba:player:espn:3"         # fc is P00 (espn:0): 1xx = opponent, 3 = teammate
+    assert fc.player_id == "nba:player:espn:0" and fc.forecast_at == AT
+    assert _status(scon, opp, "doubtful", "2026-01-31T21:10:00Z") == "revision"          # Questionable since 20:50
+    assert _status(scon, mate, "questionable", "2026-01-31T21:12:00Z") == "inserted"     # not listed at 21:00
+    # 21:25: the injury report is read again (the new statuses, unchanged: duplicates) and the event re-read
+    assert _status(scon, opp, "doubtful", "2026-01-31T21:25:00Z") == "duplicate"
+    assert _status(scon, mate, "questionable", "2026-01-31T21:25:00Z") == "duplicate"
+    _read(scon, ev_at="2026-01-31T21:26:00Z")
+    out = fwd.run(["nba"], forecast_at="2026-01-31T21:30:00Z", **LOG)
+    lg = out["leagues"]["nba"]
+    # precondition: neither change is a model input - the same forecast was re-derived and confirmed
+    assert out["forecasts_added"] == 0 and lg["unchanged"]["sm-1"] == 1
+    assert lg["confirmed"]["confirmed"] == 1 and lg["confirmed"]["not_confirmed"] == {}
+    snap = tmp_path / "ctx2"
+    snapshots.build(scon, "nba", now="2026-01-31T21:35:00Z", base=snap, history=False)
+    card = json.loads((snap / "nba" / "players" / f"{snapshots.safe_name(fc.player_id)}.json").read_text(
+        encoding="utf-8"))
+    v = card["forecasts"][fc.forecast_id]
+    assert v["forecast_at"] == AT and v["confirmed_at"] == "2026-01-31T21:30:00Z"   # both times, separately
+    by = card["context_check"]["by_forecast_at"]
+    assert AT in by and v["confirmed_at"] not in by
+    x = by[AT]
+    assert x["state"] == "changed"
+    got = {c["player_id"]: (c["before"], c["after"], c["role"]) for c in x["changes"]}
+    assert got[opp] == ("questionable", "doubtful", "opponent")
+    assert got[mate] == (None, "questionable", "teammate")
+    # the page looks the block up by the card's forecast_at (app.js), so the list is drawn
+    app = (WEB / "app.js").read_text(encoding="utf-8")
+    assert 'contextCheckHtml(P.context_check, fc && fc.forecast_at, "Injury report since this projection"' in app
 
 
 def test_card_text_uses_the_confirmed_time_and_keeps_the_first_made_time():

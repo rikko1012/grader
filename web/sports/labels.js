@@ -250,15 +250,14 @@
   }
 
   // ------------------------------------------- same-game injury reconciliation (SPORTS_CONTEXT_RECONCILE, ctx-rec-1)
-  // blk = player file / slate event "context_check" (sports/context_reconcile.py); at = the forecast's fa-1 confirmed_at
-  // when the server sent one, else its forecast_at (snapshots.build keys by_forecast_at the same way).
+  // blk = player file / slate event "context_check" (sports/context_reconcile.py); at = the forecast's forecast_at.
   // -> {head, rows: [{text, own}], none} in plain text (the page escapes it), or null when this time was not checked.
   var ROLE_WORD = {teammate: "teammate", opponent: "opponent"};
   function contextCheck(blk, at, fmt) {
     if (!blk || !at || !blk.by_forecast_at || !blk.by_forecast_at[at]) return null;
     var x = blk.by_forecast_at[at], f = fmt || {};
     var time = f.time || String, date = f.date || String;
-    var head = "Projected " + time(at) + (blk.report_read_at ? " · ESPN injury report last read " + time(blk.report_read_at) : "");
+    var head = "Projection made " + time(at) + (blk.report_read_at ? " · ESPN injury report last read " + time(blk.report_read_at) : "");
     var rows = (x.changes || []).map(function (c) {
       var who = (c.player || c.player_id) + (c.team ? " (" + teamTag(c.team) + ")" : "") + (ROLE_WORD[c.role] ? " · " + ROLE_WORD[c.role] : "");
       var move = (c.before ? injuryStatus(c.before) : "Not listed") + " → " + (c.after ? injuryStatus(c.after) : "Not listed");

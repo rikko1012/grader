@@ -1099,7 +1099,7 @@
             (n ? '<span class="sw-small">O <b class="sw-p over" data-fc="' + esc(n.id) + '" data-fcside="over">' + n.over + '</b> · U <b class="sw-p under" data-fc="' + esc(n.id) + '" data-fcside="under">' + n.under + "</b></span>" : '<span class="sw-small sw-faint">' + (q.gradable ? "No Grader projection yet" : esc(L.gateReason((q.not_gradable_because || [])[0] || "") || "Not settled by Grader")) + "</span>") + "</button>";
         }).join("") + '</div><button type="button" class="sw-stripbtn next" data-strip="1" aria-label="More lines" hidden>›</button></div>';
         h += '<div class="sw-grid2" style="margin-top:12px"><div>' + (m.scope && m.scope !== "full_game" ? '<section class="sw-state">Period-specific history is unavailable for ' + esc(m.scope.replace(/_/g, " ")) + '. Full-game totals are not compared with this line.</section>' : historyPanel(m, ln, sel)) + '<div id="sw-without"></div></div><div>' + forecastPanel(fc, det, sel, m) + "</div></div>";
-        h += contextCheckHtml(P.context_check, fc && (fc.confirmed_at || fc.forecast_at), "Injury report since this projection", "sw-cc-h");   // fa-1
+        h += contextCheckHtml(P.context_check, fc && fc.forecast_at, "Injury report since this projection", "sw-cc-h");   // first-made time, not fa-1 confirmed_at
         if (!m.scope || m.scope === "full_game") {
           h += matchupPanel(P, games, m, ln);
           h += contextPanel(P, games, m);

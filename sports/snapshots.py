@@ -1013,7 +1013,9 @@ def build(con, league, now=None, base=None, history=True, results=True):
     if context_reconcile.on():
         for f in forecasts.values():
             if f.get("event_id") in events and events[f["event_id"]][1].start_utc > now and f.get("forecast_at"):
-                ev_times[f["event_id"]].add(f.get("confirmed_at") or f["forecast_at"])     # fa-1: last confirmed
+                # keyed on forecast_at (first made), never fa-1 confirmed_at: a confirmation re-derives the same
+                # forecast, so injury changes the model does not read (e.g. teammate Q -> D) stay listed
+                ev_times[f["event_id"]].add(f["forecast_at"])
         ctx_check = context_reconcile.Checker(con, league, now, {t for ts in ev_times.values() for t in ts})
 
         def _cc_name(pid_):
