@@ -74,6 +74,10 @@ def match_players(names, candidates):
 # games of it. HISTORY_ROWS bounds one player's rows (about 100 series x 3 maps a year).
 HISTORY_WINDOW = '12 months'
 HISTORY_ROWS = 600
+# SCOUT_DOTA_FORECAST_SHOW off (the default): main's card history read exactly (6 months, 300 rows per player, no team early
+# game / lane SELECTs), so the member board, card and line_doc stay byte-identical to main with the flag off.
+MAIN_WINDOW = '6 months'
+MAIN_ROWS = 300
 # Every connection is read-only at the server (default_transaction_read_only) as well as in the driver session; the grader
 # never writes schema dota. statement_timeout bounds each SELECT of a board refresh.
 RO_OPTIONS = '-c default_transaction_read_only=on -c statement_timeout=5000'
@@ -244,15 +248,17 @@ def read(records, at=None):
             if not unique:
                 return out
             ids = sorted({pid for pid, _, _ in unique.values()})
-            window = dict(at=at, window=HISTORY_WINDOW)
-            by_pid = _history(con, c, pdata.history_sql(caps), dict(window, ids=ids, cap=HISTORY_ROWS))
+            show = aliases_on()
+            span, cap = (HISTORY_WINDOW, HISTORY_ROWS) if show else (MAIN_WINDOW, MAIN_ROWS)
+            window = dict(at=at, window=span)
+            by_pid = _history(con, c, pdata.history_sql(caps), dict(window, ids=ids, cap=cap))
             for name, (pid, role, team) in unique.items():
                 rows = by_pid.get(pid, [])
-                out[name] = {'id': pid, 'role': role, 'rows': rows, 'read_at': at, 'window': HISTORY_WINDOW,
-                             'cap': HISTORY_ROWS, 'team_id': team if team is not None else (rows[0][9] if rows else None),
+                out[name] = {'id': pid, 'role': role, 'rows': rows, 'read_at': at, 'window': span,
+                             'cap': cap, 'team_id': team if team is not None else (rows[0][9] if rows else None),
                              'early_status': 'absent', 'lane_status': 'absent'}
             entries = [e for e in out.values() if e]
-            if caps['early']:
+            if show and caps['early']:
                 teams = sorted({e['team_id'] for e in entries if e['team_id'] is not None})
                 try:
                     early = pdata.early_by_team(_select(c, pdata.EARLY_SQL, dict(window, teams=teams, cap=pdata.EARLY_ROWS))) if teams else {}
@@ -261,7 +267,7 @@ def read(records, at=None):
                 except Exception:
                     for e in entries:
                         e['early_status'] = 'failed'
-            if caps['lanes']:
+            if show and caps['lanes']:
                 try:
                     rows = _select(c, pdata.LANES_SQL, dict(window, ids=ids, per=pdata.LANE_MAPS, cap=pdata.LANE_ROWS + 1))
                     if len(rows) > pdata.LANE_ROWS:
