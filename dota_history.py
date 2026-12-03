@@ -83,7 +83,7 @@ class WriteRefused(RuntimeError):
     pass
 
 
-_WRITE_WORDS = re.compile(r'(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|ALTER|DROP|CREATE|GRANT|REVOKE|COPY|CALL|DO|LOCK|SET)', re.I)
+_WRITE_WORDS = re.compile(r'\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|ALTER|DROP|CREATE|GRANT|REVOKE|COPY|CALL|DO|LOCK|SET)\b', re.I)
 
 
 def _select(c, sql, params=None):
