@@ -100,7 +100,10 @@ export function mount(C) {
   const filters = () => ({minGrade:H.minGrade,sport:H.sport,book:H.book,q:H.q,side:H.side,sort:H.sort,sortDir:H.sortDir,stat:H.stat,league:H.league,game:H.game,onlyDiff:H.onlyDiff,watched:H.watched,freshOnly:H.freshOnly,soonOnly:H.soonOnly,movedOnly:H.movedOnly});
   const filterKeys = ['minGrade','sport','book','q','side','sort','sortDir','stat','league','game','onlyDiff','watched','freshOnly','soonOnly','movedOnly'];
   const gradeOrder = ['B-','B','B+','A-','A','A+'];
-  const gradeMatches = (r,minimum) => !minimum||minimum==='all'||(gradeOrder.includes(minimum)&&!r.scout.hold&&gradeOrder.indexOf(r.scout.grade)>=gradeOrder.indexOf(minimum));
+  /* Codex decision 4 (2026-12-03): a letter counts only on a side the app offers - a row whose Grader side is not offered (or whose
+     offered side the model does not favour, os-3 scout.offer_fact) has no pick, so Minimum grade never lists it as one */
+  const pickOn=r=>!(r.scout.offer_fact&&r.scout.offer_fact.actionable===false)&&!((r.scout.side==='over'||r.scout.side==='under')&&r.offer[r.scout.side]&&r.offer[r.scout.side].offered===false);
+  const gradeMatches = (r,minimum) => !minimum||minimum==='all'||(gradeOrder.includes(minimum)&&!r.scout.hold&&pickOn(r)&&gradeOrder.indexOf(r.scout.grade)>=gradeOrder.indexOf(minimum));
   const gameKey = r => r.sport+'|'+r.event.id;
   const statKey = r => r.sport+'|'+r.market.stat;
   /* soccer-epl (owner 2026-11-20 "add EPL league for soccer"): League filter for soccer / tennis boards, keyed by the competition code
@@ -151,7 +154,7 @@ export function mount(C) {
      offers, so "Under" never empties a board that has Under lines. Minimum grade applies only where the tab has letters to rank: on a
      tab with no graded line the control is hidden and the board ignores it (a saved alert keeps its own minimum). */
   const sideMatches=(r,sd)=>r.scout.side?r.scout.side===sd:!!r.offer[sd]?.offered;
-  const graded=r=>gradeOrder.includes(r.scout.grade)&&!r.scout.hold;
+  const graded=r=>gradeOrder.includes(r.scout.grade)&&!r.scout.hold&&pickOn(r);
   const gradeFilterOn=(sport=H.sport)=>sport==='all'?H.graded.size>0:H.graded.has(sport);
   /* the board's filters for one sport tab: the tab a member opens starts on All markets and all games (as the sport action does) */
   const boardFilter=(sport=H.sport)=>({...filters(),sport,...(sport===H.sport?{}:{stat:'all',league:'all',game:'all'}),minGrade:gradeFilterOn(sport)?H.minGrade:'all'});
