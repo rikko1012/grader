@@ -276,5 +276,13 @@ Notes:
 - The forward cadence (~30-46 min) means a status change in the last hour before tip can be missed; the run-marker
   rule bounds the gap at 3 h but does not correct for it.
 - The history route returns the player's recent games only (60 in a sample read); enough for the half-lives used.
-- Scorer sha256 (this branch, LF-normalised): recorded in the final hand-off; `score_holdout.py` prints it in every
-  result (`scorer_sha256`).
+
+## 11. Versions
+
+- `score_holdout.py` sha256 (LF-normalised, = the git blob content):
+  `4bafebb7300d52490d13a22f698af5694f1e8490dfb12e1eac59c2be13655ba3` (draft, unregistered). At registration only the
+  `REGISTERED_AT` and `FROZEN_PARAMS_SHA` lines change; record the new sha here. Every result prints `scorer_sha256`.
+- Draft before the review: sha `790235f4a822aaf0819595d74611d9acf6942a3e3893efd254b0af8b94892f66` (superseded; kept as
+  `logs/model_1203/nba/score_holdout.draft_790235f4.py`).
+- Dev evidence: `s3_dev_candidate.py` (sha `55402b0a...`) -> `s3_dev_candidate.json` (sha `63d40259...`);
+  `s1_feature_movement.py` -> `s1_feature_movement.json` (in `logs/model_1203/nba/`).
