@@ -75,7 +75,7 @@ def test_logs_eligible_pregame_forecasts_once(root, monkeypatch):
                    forecast('goblin', NOW + timedelta(hours=3), letter_basis='chance_payout_unknown'),
                    forecast('fantasy', NOW + timedelta(hours=3), stat='fantasy_outfield')])
     forecasts_before = (root / 'forecasts.json').read_bytes()
-    out = ms.run('soccer', ISO(NOW), read_history=reader_ok())
+    out = ms.run('soccer', ISO(NOW), read_history=reader_ok(), clock=Clock(NOW))
     assert out['logged'] == 1 and 'error' not in out
     [rec] = lines(root)
     assert rec['forecast_id'] == 'a' and rec['line'] == 34.5 and rec['offer_revision'] == 'ra'
@@ -101,7 +101,7 @@ def test_lineup_poll_logs_state_change_pregame_only(root, monkeypatch):
     def get(url, params):
         asked.append((url, params))
         return lineup_body([7] + list(range(20, 30)))
-    out = ms.run('soccer', ISO(NOW), get=get, read_history=reader_ok())
+    out = ms.run('soccer', ISO(NOW), get=get, read_history=reader_ok(), clock=Clock(NOW))
     assert out['polls'] == 1 and out['logged'] == 1
     assert asked == [(ms.ESPN_SUMMARY.format(comp='eng.1'), {'event': '401'})]
     rec = lines(root)[-1]
@@ -168,10 +168,10 @@ def test_day_cap_and_housekeeping(root, monkeypatch):
     yday = d / f"inputs-{(NOW - timedelta(days=1)).strftime('%Y%m%d')}.jsonl"
     yday.write_text('{"a":1}\n')
     ms.run('soccer', ISO(NOW), read_history=reader_ok())
-    assert not old.exists()                                    # past the 45-day retention
+    assert old.exists()                                        # no retention: capture rows are never deleted
     assert not yday.exists() and (d / (yday.name + '.gz')).exists()
     state = json.loads((d / 'state.json').read_text())
-    assert set(state) == {'v', 'at', 'logged', 'lineups'}
+    assert set(state) == {'v', 'at', 'logged', 'lineups', 'poll_backoff_until'}
 
 
 def test_parse_lineup_needs_exactly_eleven_and_the_right_match():
@@ -227,3 +227,231 @@ def test_read_history_real_store_with_domestic_games(root, tmp_path):
     assert [x['min'] for x in got['domestic']['games']] == [20.0, 90.0]           # newest first
     early = ms._read_history('uefa.champions', pid, 'x', 'passes_attempted', '2026-11-03T00:00:00Z')
     assert early['games'] == [] and early['domestic']['games'][0]['x'] == 48.0     # nothing known after `before`
+
+
+# ---------------------------------------------------------------------------------------- review fixes (model_1203 soccer)
+class Clock:
+    """Injectable wall clock: the poll's fake ESPN can move it forward (time spent waiting on a request)."""
+    def __init__(self, t):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+def test_slow_poll_cannot_starve_the_logger(root, monkeypatch):
+    # review finding 6: a 3.9 s ESPN answer used the whole shared 4 s deadline -> nothing logged in the lineup window
+    import time as _t
+    monkeypatch.setenv(ms.FLAG, '1')
+    monkeypatch.setenv(ms.POLL_FLAG, '1')
+    publish(root, [forecast(str(i), NOW + timedelta(minutes=40 + i), eid=f'soccer:espn:eng.1:{700 + i}:{700 + i}')
+                   for i in range(3)])
+
+    def slow(url, params):                                           # the reviewer's probe: 3.9 s per answer, 4.0 s budget
+        _t.sleep(3.9)
+        return lineup_body(list(range(1, 12)), eid=params['event'])
+    t0 = _t.monotonic()
+    out = ms.run('soccer', ISO(NOW), budget_s=4.0, get=slow, read_history=reader_ok(), clock=Clock(NOW))
+    took = _t.monotonic() - t0
+    assert out['logged'] == 3 and out['budget_left'] == 0
+    assert out['poll_timeouts'] == 1 and out['polls'] == 1          # the first slow answer stops polling for this run
+    assert took < 4.0 * 0.4 + 0.5                                     # the poll's own hard budget, then the logger
+    st = json.loads((root / ms.DIR_NAME / 'state.json').read_text())
+    assert st['poll_backoff_until']                                   # the failure is cached: no retry next run
+
+
+def test_poll_failure_is_cached_and_stops_the_run(root, monkeypatch):
+    monkeypatch.setenv(ms.FLAG, '1')
+    monkeypatch.setenv(ms.POLL_FLAG, '1')
+    publish(root, [forecast(str(i), NOW + timedelta(minutes=30 + i), eid=f'soccer:espn:eng.1:{800 + i}:{800 + i}')
+                   for i in range(3)])
+    asked = []
+
+    def bad(url, params):
+        asked.append(params['event'])
+        raise RuntimeError('HTTP 503')
+    out = ms.run('soccer', ISO(NOW), get=bad, read_history=reader_ok(), clock=Clock(NOW))
+    assert out['poll_errors'] == 1 and asked == ['800'] and out['logged'] == 3
+    later = NOW + timedelta(minutes=9)                                  # past the 8 min per-match spacing
+    out = ms.run('soccer', ISO(later), get=bad, read_history=reader_ok(), clock=Clock(later))
+    assert out['polls'] == 0 and out['poll_skipped_backoff'] == 1 and asked == ['800']
+
+
+def test_poll_per_match_cap(root, monkeypatch):
+    monkeypatch.setenv(ms.FLAG, '1')
+    monkeypatch.setenv(ms.POLL_FLAG, '1')
+    publish(root, [forecast('a', NOW + timedelta(minutes=70))])
+    asked = []
+
+    def empty(url, params):
+        asked.append(1)
+        return {'header': {'id': params['event'], 'league': {'slug': 'eng.1'}}, 'rosters': []}
+    t = NOW
+    for _ in range(ms.POLL_MAX_PER_MATCH + 3):
+        ms.run('soccer', ISO(t), get=empty, read_history=reader_ok(), clock=Clock(t))
+        t += timedelta(seconds=ms.POLL_EVERY_S + 1)
+        publish(root, [forecast('a', t + timedelta(minutes=5))])      # keep the match inside the window
+    assert len(asked) == ms.POLL_MAX_PER_MATCH
+
+
+def test_wall_clock_at_request_and_log_time(root, monkeypatch):
+    # review finding 9: the cycle's start time was used for the lead check, confirmed_at and logged_at. Here the ESPN
+    # answer arrives after kickoff: nothing may be logged as pregame with that lineup.
+    monkeypatch.setenv(ms.FLAG, '1')
+    monkeypatch.setenv(ms.POLL_FLAG, '1')
+    start = NOW + timedelta(seconds=30)
+    publish(root, [forecast('a', start)])
+    clock = Clock(NOW)
+
+    def late(url, params):
+        clock.t = NOW + timedelta(seconds=40)
+        return lineup_body([7] + list(range(20, 30)))
+    out = ms.run('soccer', ISO(NOW), get=late, read_history=reader_ok(), clock=clock)
+    for rec in lines(root):
+        assert rec['logged_at'] < rec['start']
+        assert rec['lineup']['observed_at'] is None or rec['lineup']['observed_at'] <= rec['logged_at']
+    assert out['logged'] == 0                                          # by log time the match had started
+    ev = json.loads((root / ms.DIR_NAME / 'state.json').read_text())['lineups']['soccer:espn:eng.1:401:401']
+    assert ev['confirmed_at'] == ISO(NOW + timedelta(seconds=40))      # stamped when the answer arrived
+
+
+def test_logged_at_is_the_write_time(root, monkeypatch):
+    monkeypatch.setenv(ms.FLAG, '1')
+    publish(root, [forecast('a', NOW + timedelta(hours=3))])
+    clock = Clock(NOW + timedelta(seconds=17))
+    ms.run('soccer', ISO(NOW), read_history=reader_ok(), clock=clock)
+    assert lines(root)[0]['logged_at'] == ISO(NOW + timedelta(seconds=17))
+
+
+def test_never_deletes_capture_files_total_cap_skips_and_counts(root, monkeypatch):
+    monkeypatch.setenv(ms.FLAG, '1')
+    d = root / ms.DIR_NAME
+    d.mkdir()
+    old = d / 'inputs-20261001.jsonl.gz'                               # older than any retention window
+    old.write_bytes(b'x' * 3000)
+    monkeypatch.setattr(ms, 'TOTAL_CAP_BYTES', 3500)
+    publish(root, [forecast(str(i), NOW + timedelta(hours=3)) for i in range(5)])
+    out = ms.run('soccer', ISO(NOW), read_history=reader_ok(), clock=Clock(NOW))
+    assert old.exists() and old.stat().st_size == 3000                 # holdout rows are never deleted
+    assert out['dropped_total_cap'] == 5 and out['logged'] == 0
+    assert sum(p.stat().st_size for p in d.glob('inputs-*')) <= 3500
+
+
+def test_gzip_of_a_finished_day_is_lossless(root, monkeypatch):
+    monkeypatch.setenv(ms.FLAG, '1')
+    d = root / ms.DIR_NAME
+    d.mkdir()
+    yday = d / f"inputs-{(NOW - timedelta(days=1)).strftime('%Y%m%d')}.jsonl"
+    yday.write_text('{"a":1}\n{"b":2}\n')
+    publish(root, [])
+    ms.run('soccer', ISO(NOW), read_history=reader_ok(), clock=Clock(NOW))
+    gz = d / (yday.name + '.gz')
+    assert not yday.exists() and gzip.open(gz, 'rt').read() == '{"a":1}\n{"b":2}\n'
+
+
+def test_append_failure_is_counted_and_state_still_saved(root, monkeypatch):
+    monkeypatch.setenv(ms.FLAG, '1')
+    d = root / ms.DIR_NAME
+    d.mkdir()
+    (d / f"inputs-{NOW.strftime('%Y%m%d')}.jsonl").mkdir()             # the day file cannot be opened for append
+    publish(root, [forecast('a', NOW + timedelta(hours=3))])
+    out = ms.run('soccer', ISO(NOW), read_history=reader_ok(), clock=Clock(NOW))
+    assert 'error' not in out and out['write_errors'] == 1 and out['logged'] == 0
+    assert (d / 'state.json').exists()
+
+
+def test_unreadable_publication_is_counted(root, monkeypatch):
+    monkeypatch.setenv(ms.FLAG, '1')
+    publish(root, [forecast('a', NOW + timedelta(hours=3))])
+    monkeypatch.setattr(ms, 'FORECASTS_MAX_BYTES', 10)
+    out = ms.run('soccer', ISO(NOW), read_history=reader_ok(), clock=Clock(NOW))
+    assert out['forecasts_unreadable'] == 1 and out['logged'] == 0
+
+
+def test_live_env_fingerprint_is_logged_allowlist_only(root, monkeypatch):
+    monkeypatch.setenv(ms.FLAG, '1')
+    monkeypatch.setenv('SOCCER_FM_ZERO_FILL', '1')
+    monkeypatch.setenv('SOCCER_SECRET_TOKEN', 'do-not-log')
+    monkeypatch.setenv('RENDER_GIT_COMMIT', 'abc123')
+    publish(root, [forecast('a', NOW + timedelta(hours=3))])
+    ms.run('soccer', ISO(NOW), read_history=reader_ok(), clock=Clock(NOW))
+    rec = lines(root)[0]
+    assert rec['live_env']['SOCCER_FM_ZERO_FILL'] == '1' and set(rec['live_env']) == set(ms.LIVE_ENV_KEYS)
+    assert rec['git_commit'] == 'abc123' and 'do-not-log' not in json.dumps(rec)
+
+
+def test_target_match_context_lineup_is_logged(root, monkeypatch):
+    # review finding 13: the espn_context target path (a starter row already stored for the target match)
+    monkeypatch.setenv(ms.FLAG, '1')
+    start = NOW + timedelta(minutes=50)
+    publish(root, [forecast('a', start)])
+    seen = ISO(NOW - timedelta(minutes=5))
+
+    def read(comp, pid, eid, stat, before):
+        h = reader_ok()(comp, pid, eid, stat, before)
+        h['target'] = {'state': 'sub', 'source': 'espn_context', 'observed_at': seen}
+        return h
+    ms.run('soccer', ISO(NOW), read_history=read, clock=Clock(NOW))
+    assert lines(root)[-1]['lineup'] == {'state': 'sub', 'source': 'espn_context', 'observed_at': seen}
+
+
+def test_read_history_target_context_row_real_store(root, tmp_path):
+    from contextlib import closing
+    from sports import store
+    from sports.contracts import ContextSnapshot
+    from sports.expansion import isolated_database
+    pid, target = 'soccer:player:espn:7', 'soccer:espn:eng.1:t1:t1'
+    path = isolated_database(tmp_path, 'eng.1')
+    with closing(store.connect(path)) as c:
+        store.put_many(c, [ContextSnapshot('soccer', 'starter', pid, target, 'source_listed', 'yes', source='espn',
+                                           observed_at='2026-11-20T14:00:00Z', known_at='2026-11-20T14:00:00Z')])
+    got = ms._read_history('eng.1', pid, target, 'passes_attempted', '2026-11-20T14:30:00Z')
+    assert got['target'] == {'state': 'starter', 'source': 'espn_context', 'observed_at': '2026-11-20T14:00:00Z'}
+    assert ms._read_history('eng.1', pid, target, 'passes_attempted', '2026-11-20T13:59:00Z')['target'] is None
+
+
+def test_cycle_passes_wall_clock_not_its_start_time(root, monkeypatch):
+    from sports import expansion_learning as learn
+    monkeypatch.delenv('SPORTS_FORECAST', raising=False)
+    seen = []
+    monkeypatch.setattr(ms, 'run', lambda sport, now=None, **k: seen.append(now))
+    learn.cycle('soccer')
+    learn.cycle('soccer', ISO(NOW))
+    assert seen == [None, ISO(NOW)]          # production (no explicit now): the shadow reads the wall clock itself
+
+
+def test_cycle_publication_identical_flag_on_and_off(root, monkeypatch):
+    from sports import expansion_learning as learn
+    monkeypatch.delenv('SPORTS_FORECAST', raising=False)
+    publish(root, [forecast('a', NOW + timedelta(hours=3))])
+    before = (root / 'forecasts.json').read_bytes()
+    learn.cycle('soccer', ISO(NOW))                                    # first run creates the side stores
+    off = learn.cycle('soccer', ISO(NOW))
+    monkeypatch.setenv(ms.FLAG, '1')
+    monkeypatch.setenv(ms.POLL_FLAG, '1')
+    monkeypatch.setattr(ms, '_read_history', reader_ok())
+    on = learn.cycle('soccer', ISO(NOW))
+    assert (root / 'forecasts.json').read_bytes() == before
+
+    def same(x):                                                       # everything but timings and the new key
+        if isinstance(x, dict):
+            return {k: same(v) for k, v in x.items() if k not in ('ms_shadow', 'storage', 'seconds')}
+        return x
+    assert on['ms_shadow']['logged'] == 1 and same(on) == same(off)
+
+
+def test_ops_alert_surfaces_ms_shadow_problems():
+    from sports import service
+    base = {'flags': {}, 'scheduler': {'jobs': {}, 'uptime_s': 1}, 'feeds': {}, 'db_pool': {},
+            'service': {'requests': 0, 'rejected_busy': 0, 'errors_5xx': 0}, 'token_configured': True,
+            'rss_mb': 0, 'rss_max_mb': 1}
+
+    def codes(ms_report):
+        o = dict(base, expansion_learning={'soccer': {'enabled': True, 'forecasts_age_s': 1,
+                                                      'report': {'ms_shadow': ms_report}}})
+        return [a for a in service.alerts(o) if a['code'] == 'expansion_ms_shadow_degraded']
+    assert codes({'version': ms.VERSION, 'logged': 3, 'history_errors': 0, 'write_errors': 0}) == []
+    [a] = codes({'version': ms.VERSION, 'error': 'RuntimeError: x'})
+    assert a['level'] == 'warn' and a['detail']['error'] == 'RuntimeError: x'
+    [a] = codes({'version': ms.VERSION, 'logged': 0, 'write_errors': 2, 'budget_left': 40})
+    assert a['detail']['write_errors'] == 2 and a['detail']['budget_left'] == 40

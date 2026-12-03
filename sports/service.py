@@ -398,6 +398,14 @@ def alerts(o):
                 errs["upkeep_" + k] = v["error"]
         if errs:
             out.append({"level": "warn", "code": "expansion_learning_step_error", "detail": {"sport": sport, **errs}})
+        # ms-shadow-1 capture (soccer, flag-gated): a broken or capped capture must show before holdout scoring time
+        msh = rep.get("ms_shadow")
+        if isinstance(msh, dict):
+            bad = {k: msh[k] for k in ("error", "write_errors", "history_errors", "forecasts_unreadable",
+                                       "dropped_day_cap", "dropped_total_cap", "budget_left", "poll_errors", "poll_timeouts")
+                   if msh.get(k)}
+            if bad:
+                out.append({"level": "warn", "code": "expansion_ms_shadow_degraded", "detail": {"sport": sport, **bad}})
         age = row.get("forecasts_age_s")
         if os.environ.get("SPORTS_FORECAST") == "1" and (age is None or age > EXPANSION_FORECASTS_STALE_S):
             out.append({"level": "page", "code": "expansion_forecasts_stale", "detail": {

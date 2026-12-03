@@ -13,24 +13,33 @@ What it does (soccer only, from expansion_learning.cycle after publish):
   - the target match's lineup state (none / starter / sub / not_listed) with its source and observed_at
   It writes a new line only when a forecast id is new or its lineup state changes; never once per run.
   The poll (flag 2) reads the ESPN summary of offered matches starting within 75 min, so a confirmed lineup is seen
-  before kickoff. Limits: at most 3 requests a run, 8 min apart per match, never after kickoff, and an 8 s timeout.
+  before kickoff. Limits: at most 3 requests a run and 10 per match, 8 min apart per match, never after kickoff (checked
+  on the wall clock at request time). The poll runs first under its own hard wall-clock budget (POLL_BUDGET_S, each
+  request in a daemon thread joined with the remaining budget), so a slow or held ESPN answer can never use the
+  logger's time; the first error or timeout ends polling for the run and backs polling off for POLL_BACKOFF_S
+  (the failure is cached in state.json).
+  Every timestamp (lead check, polled_at, confirmed_at, logged_at) is the wall clock at that moment, rounded UP to the
+  second, never the learning cycle's start time.
 
 What it never does:
   - writes no forecast, grade, chance, stake, slip, board, research or history-store row
   - changes no file outside ms-shadow/; touches no summary_checked_at / summary_status
   - its lineup reads are not shown on any member surface
-  - every error is caught; it can never stop publish or settle
+  - every error is caught and counted; it can never stop publish or settle
+  - never deletes a capture file (the holdout needs every row): over a cap a line is skipped and counted
 
 Storage (measured on a realistic record): about 5.8 KB a line with 20 games, about 10.7 KB for a uefa.* line with
 its domestic games. A typical day is about 360 new forecasts plus lineup re-logs, about 3-4 MB plain and about 1 MB after
-the finished day is gzipped; a peak day (Nov 28: 667 lines starting) is about 10-12 MB plain. Caps: 24 MB a day (the
-rest of that day is counted as dropped_day_cap, never written), 250 MB in total (oldest files removed first), and 45 days
-retention. state.json is pruned to matches that started less than 2 days ago.
-Rollback: unset the flags. The folder can be deleted at any time; nothing reads it but the offline scorer."""
+the finished day is gzipped (lossless: written to a temp file, renamed, then the plain day removed); a peak day (Nov 28:
+667 lines starting) is about 10-12 MB plain. Caps: 24 MB a day (the rest of that day is counted as dropped_day_cap,
+never written) and 250 MB in total (further lines counted as dropped_total_cap, never written). Nothing is ever deleted
+by age or size. state.json is pruned to matches that started less than 2 days ago (state, not capture rows).
+Rollback: unset the flags. Nothing reads the folder but the offline scorer; keep it until the holdout is scored."""
 import gzip
 import json
 import os
 import shutil
+import threading
 import time
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -44,14 +53,22 @@ DIR_NAME = 'ms-shadow'
 STATS = frozenset({'passes_attempted', 'tackles', 'clearances', 'crosses', 'attempted_dribbles', 'shots',
                    'shots_on_target', 'saves'})
 DAY_CAP_BYTES = 24_000_000
-TOTAL_CAP_BYTES = 250_000_000
-RETENTION_DAYS = 45
+TOTAL_CAP_BYTES = 250_000_000          # hard cap: past it lines are skipped and counted, files are never deleted
+FORECASTS_MAX_BYTES = 4_000_000         # production forecasts.json is ~0.4 MB (ops 2026-12-03); larger -> counted, skipped
 STATE_KEEP_S = 2 * 86400
 POLL_WINDOW_S = 75 * 60
 POLL_EVERY_S = 8 * 60
 POLL_MAX_PER_RUN = 3
+POLL_MAX_PER_MATCH = 10
 POLL_TIMEOUT_S = 8
+POLL_BUDGET_S = 2.5                     # hard wall-clock budget of the whole poll (never more than 40% of the run's)
+POLL_MIN_LEFT_S = 1.0                   # a request starts only with at least this much poll budget left
+POLL_BACKOFF_S = 15 * 60                # after a poll error / timeout no poll for this long (failure cached in state)
 SUMMARY_MAX_BYTES = 4_000_000
+# live-model switches that can change a soccer count forecast without changing model_version; logged per line so the
+# scorer can pin the comparator per row (values are '0' / '1' style flags; nothing else from the environment is read)
+LIVE_ENV_KEYS = ('SOCCER_FM_ZERO_FILL', 'SOCCER_FM_ZERO_SETTLE', 'SOCCER_SA_INPUTS', 'SOCCER_HALF_THIN_GUARD',
+                 'SOCCER_GA_PRIOR', 'SOCCER_DNP_VOID', 'SOCCER_SUMMARY_FINAL_REREAD', 'SPORTS_FORECAST')
 ESPN_SUMMARY = 'https://site.api.espn.com/apis/site/v2/sports/soccer/{comp}/summary'
 
 
@@ -64,30 +81,46 @@ def poll_on():
 
 
 def _iso(dt):
-    return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
+    """UTC second, rounded UP: a stamp is never earlier than the moment it records (conservative for 'pregame')."""
+    dt = dt.astimezone(timezone.utc)
+    if dt.microsecond:
+        dt = dt.replace(microsecond=0) + timedelta(seconds=1)
+    return dt.isoformat().replace('+00:00', 'Z')
 
 
-def _now(now):
-    return parse_utc(now) if now else datetime.now(timezone.utc)
+def _clock(now):
+    """Wall clock for every stamp. With an explicit `now` (tests, replays) it runs forward from it; in production the
+    cycle passes None and this is the real time at each call - never the cycle's start time (review finding 9)."""
+    if not now:
+        return lambda: datetime.now(timezone.utc)
+    base, t0 = parse_utc(now), time.monotonic()
+    return lambda: base + timedelta(seconds=time.monotonic() - t0)
 
 
-def run(sport, now=None, budget_s=4.0, get=None, read_history=None):
-    """None when off or not soccer (the caller then adds nothing anywhere). Else a small count dict, or {'error': ...}."""
+def run(sport, now=None, budget_s=4.0, get=None, read_history=None, clock=None):
+    """None when off or not soccer (the caller then adds nothing anywhere). Else a small count dict, or {'error': ...}.
+    budget_s is ONE hard total for the whole shadow (poll + logging)."""
     if sport != 'soccer' or not on():
         return None
     try:
-        return _run(sport, _now(now), budget_s, get, read_history)
+        return _run(sport, clock or _clock(now), budget_s, get, read_history)
     except Exception as e:                       # shadow only: never raise into the learning cycle
         return {'version': VERSION, 'error': f'{type(e).__name__}: {str(e)[:160]}'}
 
 
-def _load_json(path, default, limit=8_000_000):
+def _load_json(path, default, limit=8_000_000, counts=None, key=None):
     try:
         if path.stat().st_size > limit:
+            if counts is not None:
+                counts[key] += 1
             return default
         doc = json.loads(path.read_text(encoding='utf-8'))
         return doc if isinstance(doc, type(default)) else default
+    except FileNotFoundError:
+        return default
     except (OSError, ValueError):
+        if counts is not None:
+            counts[key] += 1
         return default
 
 
@@ -106,17 +139,22 @@ def eligible(f, now):
         return False
 
 
-def _run(sport, now, budget_s, get, read_history):
-    deadline = time.monotonic() + budget_s
+def _run(sport, clock, budget_s, get, read_history):
+    t_start = time.monotonic()
+    deadline = t_start + budget_s
+    now = clock()
     root = boards.root(sport)
     d = root / DIR_NAME
     d.mkdir(parents=True, exist_ok=True)
-    counts = {'version': VERSION, 'logged': 0, 'unchanged': 0, 'dropped_day_cap': 0, 'history_errors': 0, 'polls': 0,
-              'poll_errors': 0, 'budget_left': 0}
-    published = _load_json(root / 'forecasts.json', {}, 4_000_000).get('forecasts') or {}
+    counts = {'version': VERSION, 'logged': 0, 'unchanged': 0, 'dropped_day_cap': 0, 'dropped_total_cap': 0,
+              'write_errors': 0, 'forecasts_unreadable': 0, 'history_errors': 0, 'polls': 0, 'poll_errors': 0,
+              'poll_timeouts': 0, 'poll_skipped_backoff': 0, 'started_before_log': 0, 'budget_left': 0}
+    published = _load_json(root / 'forecasts.json', {}, FORECASTS_MAX_BYTES, counts, 'forecasts_unreadable')
+    published = published.get('forecasts') or {}
     state = _load_json(d / 'state.json', {})
     logged = state.get('logged') if isinstance(state.get('logged'), dict) else {}
     lineups = state.get('lineups') if isinstance(state.get('lineups'), dict) else {}
+    backoff = state.get('poll_backoff_until')
     # prune: forecasts / matches that started more than STATE_KEEP_S ago
     keep_after = now - timedelta(seconds=STATE_KEEP_S)
     logged = {k: v for k, v in logged.items() if isinstance(v, dict) and _after(v.get('start'), keep_after)}
@@ -124,31 +162,48 @@ def _run(sport, now, budget_s, get, read_history):
     todo = sorted((f for f in published.values() if isinstance(f, dict) and eligible(f, now)),
                   key=lambda f: (f['start'], f.get('id') or ''))
     if poll_on():
-        _poll(todo, lineups, now, get, counts, deadline)
+        if backoff and _after(backoff, now + timedelta(seconds=1)):
+            counts['poll_skipped_backoff'] += 1
+        else:
+            backoff = None
+            poll_deadline = min(deadline, t_start + min(POLL_BUDGET_S, 0.4 * budget_s))
+            if _poll(todo, lineups, clock, get, counts, poll_deadline):
+                backoff = _iso(clock() + timedelta(seconds=POLL_BACKOFF_S))
     reader = read_history or _read_history
+    env = {k: os.environ.get(k) for k in LIVE_ENV_KEYS}
+    commit = os.environ.get('RENDER_GIT_COMMIT')
+    total = _folder_bytes(d)
     for f in todo:
         if time.monotonic() >= deadline:
             counts['budget_left'] += 1
+            continue
+        if parse_utc(f['start']) <= clock():
+            counts['started_before_log'] += 1
             continue
         ident = f['identity']
         lineup = _lineup_state(lineups, ident, None)
         prev = logged.get(f.get('id') or '')
         hist = None
-        in_window = (parse_utc(f['start']) - now).total_seconds() <= POLL_WINDOW_S
+        in_window = (parse_utc(f['start']) - clock()).total_seconds() <= POLL_WINDOW_S
         if prev and lineup['state'] == 'none' and in_window:
             # inside the lineup window the history store may hold an ESPN starter row for this match (the existing
             # summary pass); outside it no lineup exists, so an already-logged forecast costs no store read
-            hist = _safe_read(reader, ident, f, now, counts)
+            hist = _safe_read(reader, ident, f, clock(), counts)
             if hist is not None and hist.get('target'):
                 lineup = hist['target']
         if prev and prev.get('lineup') == lineup['state']:
             counts['unchanged'] += 1
             continue
         if hist is None:
-            hist = _safe_read(reader, ident, f, now, counts)
+            hist = _safe_read(reader, ident, f, clock(), counts)
             if lineup['state'] == 'none' and hist is not None and hist.get('target'):
                 lineup = hist['target']
-        rec = {'v': VERSION, 'logged_at': _iso(now), 'forecast_id': f.get('id'), 'model_version': f.get('model_version'),
+        at = clock()                                     # the write time: every input above was read before it
+        if parse_utc(f['start']) <= at:
+            counts['started_before_log'] += 1
+            continue
+        rec = {'v': VERSION, 'logged_at': _iso(at), 'forecast_id': f.get('id'), 'model_version': f.get('model_version'),
+               'live_env': env, 'git_commit': commit,
                'made_at': f.get('made_at'), 'start': f.get('start'), 'platform': f.get('platform'),
                'offer_id': f.get('offer_id'), 'offer_revision': f.get('offer_revision'), 'stat': f.get('stat'),
                'scope': f.get('scope'), 'line': f.get('line'), 'letter_basis': f.get('letter_basis'),
@@ -159,13 +214,33 @@ def _run(sport, now, budget_s, get, read_history):
                'role': (hist or {}).get('role'), 'history': (hist or {}).get('games'),
                'history_domestic': (hist or {}).get('domestic'),
                'history_error': None if hist is not None else 'read_failed', 'lineup': lineup}
-        if not _append(d, now, rec, counts):
+        wrote = _append(d, at, rec, counts, total)
+        if not wrote:
             continue
+        total += wrote
         logged[f.get('id') or ''] = {'lineup': lineup['state'], 'start': f.get('start')}
         counts['logged'] += 1
-    _atomic(d / 'state.json', {'v': VERSION, 'at': _iso(now), 'logged': logged, 'lineups': lineups})
-    _housekeep(d, now)
+    end = clock()
+    try:
+        _atomic(d / 'state.json', {'v': VERSION, 'at': _iso(end), 'logged': logged, 'lineups': lineups,
+                                   'poll_backoff_until': backoff})
+    except OSError:
+        counts['write_errors'] += 1
+    try:
+        _housekeep(d, end)
+    except OSError:
+        counts['write_errors'] += 1
     return counts
+
+
+def _folder_bytes(d):
+    total = 0
+    for p in d.glob('inputs-*'):
+        try:
+            total += p.stat().st_size
+        except OSError:
+            pass
+    return total
 
 
 def _after(ts, cut):
@@ -276,48 +351,85 @@ def parse_lineup(body, competition, source_event_id):
     return players, teams
 
 
-def _poll(todo, lineups, now, get, counts, deadline):
+def _bounded(fn, timeout):
+    """fn() with a hard wall-clock bound: it runs in a daemon thread joined for `timeout` s. A request that is still
+    waiting (a slow answer, net pacing or a source hold) is abandoned; the job process exits soon after anyway."""
+    box = {}
+
+    def target():
+        try:
+            box['v'] = fn()
+        except BaseException as e:                  # noqa: B902 - handed back to the caller, never lost
+            box['e'] = e
+    t = threading.Thread(target=target, name='ms-shadow-poll', daemon=True)
+    t.start()
+    t.join(max(0.0, timeout))
+    if t.is_alive():
+        raise TimeoutError('poll request over its budget')
+    if 'e' in box:
+        raise box['e']
+    return box.get('v')
+
+
+def _poll(todo, lineups, clock, get, counts, deadline):
+    """-> True when a request failed or timed out (the caller backs polling off; nothing is retried in this run)."""
     events = {}
     for f in todo:
         ident = f['identity']
         events.setdefault(ident['event_id'], (ident['competition'], f['start']))
     due = []
+    now = clock()
     for eid, (comp, start) in events.items():
         lead = (parse_utc(start) - now).total_seconds()
         ev = lineups.get(eid) or {}
         if not 0 < lead <= POLL_WINDOW_S or ev.get('teams_confirmed', 0) >= 2:
             continue
+        if int(ev.get('polls') or 0) >= POLL_MAX_PER_MATCH:
+            continue
         last = ev.get('polled_at')
         if last and (now - parse_utc(last)).total_seconds() < POLL_EVERY_S:
             continue
         due.append((start, eid, comp))
-    if get is None:
-        from . import net
-
-        def get(url, params):
-            return net.get(url, params, timeout=POLL_TIMEOUT_S, tries=1, max_bytes=SUMMARY_MAX_BYTES).json()
     for start, eid, comp in sorted(due)[:POLL_MAX_PER_RUN]:
-        if time.monotonic() >= deadline:
+        left = deadline - time.monotonic()
+        if left < POLL_MIN_LEFT_S:
             break
+        at = clock()
+        if parse_utc(start) <= at:                  # never after kickoff, on the clock at request time
+            continue
         ev = lineups.setdefault(eid, {'start': start})
         ev['start'] = start
-        ev['polled_at'] = _iso(now)
+        ev['polled_at'] = _iso(at)
         ev['polls'] = int(ev.get('polls') or 0) + 1
         counts['polls'] += 1
+        url, params, timeout = ESPN_SUMMARY.format(comp=comp), {'event': eid.split(':')[-2]}, min(POLL_TIMEOUT_S, left)
+        if get is None:
+            from . import net
+
+            def fetch():
+                return net.get(url, params, timeout=timeout, tries=1, max_bytes=SUMMARY_MAX_BYTES).json()
+        else:
+            def fetch():
+                return get(url, params)
         try:
-            body = get(ESPN_SUMMARY.format(comp=comp), {'event': eid.split(':')[-2]})
+            body = _bounded(fetch, left)
             players, teams = parse_lineup(body if isinstance(body, dict) else {}, comp, eid.split(':')[-2])
+        except TimeoutError:
+            counts['poll_timeouts'] += 1
+            return True
         except Exception:
             counts['poll_errors'] += 1
-            continue
+            return True
         if teams > int(ev.get('teams_confirmed') or 0):
             ev['players'] = {**(ev.get('players') or {}), **players}
             ev['teams_confirmed'] = teams
-            ev['confirmed_at'] = _iso(now)          # first observation of this lineup state (pregame by construction)
+            ev['confirmed_at'] = _iso(clock())       # when the answer arrived (first observation of this state)
+    return False
 
 
-def _append(d, now, rec, counts):
-    path = d / f"inputs-{now.strftime('%Y%m%d')}.jsonl"
+def _append(d, at, rec, counts, total):
+    """-> bytes written, or 0 when the line was skipped (cap) or could not be written (counted either way)."""
+    path = d / f"inputs-{at.strftime('%Y%m%d')}.jsonl"
     line = (json.dumps(rec, separators=(',', ':'), default=str) + '\n').encode('utf-8')
     try:
         size = path.stat().st_size
@@ -325,30 +437,39 @@ def _append(d, now, rec, counts):
         size = 0
     if size + len(line) > DAY_CAP_BYTES:
         counts['dropped_day_cap'] += 1
-        return False
-    with open(path, 'ab') as fh:
-        fh.write(line)
-    return True
+        return 0
+    if total + len(line) > TOTAL_CAP_BYTES:
+        counts['dropped_total_cap'] += 1
+        return 0
+    try:
+        with open(path, 'ab') as fh:
+            fh.write(line)
+    except OSError:
+        counts['write_errors'] += 1
+        return 0
+    return len(line)
 
 
 def _housekeep(d, now):
-    """gzip at most one finished day a run; drop files past retention; keep the folder under TOTAL_CAP_BYTES."""
+    """gzip at most one finished day a run (lossless: temp file, rename, then the plain day goes). Never deletes a
+    capture row: there is no retention and no size eviction (the total cap skips new lines instead)."""
     today = f"inputs-{now.strftime('%Y%m%d')}.jsonl"
     plain = sorted(p for p in d.glob('inputs-*.jsonl') if p.name != today)
     if plain:
         src = plain[0]
-        with open(src, 'rb') as a, gzip.open(str(src) + '.gz', 'wb') as b:
+        gz = src.with_name(src.name + '.gz')
+        tmp = src.with_name(src.name + '.gz.tmp')
+        with open(src, 'rb') as a, gzip.open(str(tmp), 'wb') as b:
             shutil.copyfileobj(a, b)
-        src.unlink()
-    cut = (now - timedelta(days=RETENTION_DAYS)).strftime('%Y%m%d')
-    files = sorted(d.glob('inputs-*.jsonl*'))
-    for p in files:
-        if p.name[7:15] < cut:
-            p.unlink()
-    files = sorted(d.glob('inputs-*.jsonl*'))
-    total = sum(p.stat().st_size for p in files)
-    for p in files:
-        if total <= TOTAL_CAP_BYTES or p.name == today:
-            break
-        total -= p.stat().st_size
-        p.unlink()
+        same = True
+        with gzip.open(str(tmp), 'rb') as chk, open(src, 'rb') as a:      # streamed check, never a whole day in memory
+            while same:
+                x, y = a.read(1 << 20), chk.read(1 << 20)
+                same = x == y
+                if not x:
+                    break
+        if same:
+            os.replace(tmp, gz)
+            src.unlink()
+        else:
+            tmp.unlink()

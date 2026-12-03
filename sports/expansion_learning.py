@@ -298,6 +298,7 @@ def _step(fn, *a, **k):
 
 
 def cycle(sport,now=None,budget_s=20):
+    explicit_now=now
     now=now or now_utc();deadline=time.monotonic()+budget_s
     from . import expansion_forecasts as fc
     published=(_step(fc.publish, sport, now, budget_s=budget_s/3) if os.environ.get('SPORTS_FORECAST')=='1'
@@ -318,9 +319,11 @@ def cycle(sport,now=None,budget_s=20):
             'mode':'shadow','release_allowed':False, 'published_model':published, 'published_reviews':settled,
             'upkeep':upkeep,'storage':{'learning':_step(storage,sport),'forecasts':_step(fc.storage,sport)}}
     # ms-shadow-1 (SOCCER_MS_SHADOW=1, default OFF): pregame minutes / start / lineup input capture, after every grade,
-    # settle and learning step (its own time budget, never theirs); None when off (the result is unchanged), never raises
+    # settle and learning step (one hard total of its own, never theirs); None when off (the result is unchanged), never
+    # raises. It gets the explicit now only (tests / replays); in production it stamps with the wall clock, not the
+    # cycle's start time, which is 3-21 s old by now.
     from . import expansion_ms_shadow as ms_shadow
-    shadow=ms_shadow.run(sport, now, budget_s=min(4.0, budget_s/5))
+    shadow=ms_shadow.run(sport, explicit_now, budget_s=min(6.0, budget_s*0.3))
     if shadow is not None:
         result['ms_shadow']=shadow
     atomic_json(boards.root(sport)/'learning-status.json',result)
