@@ -9,7 +9,8 @@
   published PrizePicks tennis rule); components with no stored result stay off slips.
 - settle() rotation: an event checked at kickoff is rechecked first once results can exist; reviewed old events retire.
 - A soccer summary read before the final is re-read at the final, not 24 h later.
-- The record can leave out member-hidden demon / goblin forecasts (SOCCER_TENNIS_RECORD_VISIBLE=1; default OFF).
+- The record can leave out member-hidden demon / goblin forecasts. Codex F (2026-12-03) approved it for tennis: tennis
+  default ON, soccer default OFF, SOCCER_TENNIS_RECORD_VISIBLE=0 = the old population for both (rollback), =1 = both.
 """
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -281,14 +282,26 @@ def test_record_leaves_out_a_newer_demon_goblin_forecast_of_the_same_prop(monkey
     def bands():
         by = {b['name']: b for b in es.record('tennis')['bands']}
         return by['55-60%']['wins'], by['65%+']['wins']
-    # default OFF: the filter moves Auto-build ranked_chance, so the owner previews it first (old population)
-    assert not es.record_visible_only_on()
+    # audit_1128 intent kept explicit: the filter moves Auto-build ranked_chance, so it never turns on by accident for a
+    # sport the owner has not approved, and exactly one value restores the old population. Codex F (2026-12-03) approved it
+    # for tennis: tennis default ON, rollback only by the exact value '0'.
+    assert es.record_visible_only_on() and es.record_visible_only_on('tennis')
+    assert bands() == (1, 0)
+    for on in ('1', 'true', 'yes', ''):
+        monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', on)
+        assert bands() == (1, 0)
+    monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', '0')                       # only '0' rolls back (old population)
     assert bands() == (0, 1)
+
+
+def test_soccer_record_filter_keeps_its_old_default(monkeypatch):
+    """Soccer was not part of the Codex F approval: default OFF, only '1' enables, '0' stays off."""
+    assert not es.record_visible_only_on('soccer')
     for off in ('0', 'true', 'yes', ''):
         monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', off)
-        assert bands() == (0, 1)
-    monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', '1')                       # only '1' enables
-    assert bands() == (1, 0)
+        assert not es.record_visible_only_on('soccer')
+    monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', '1')
+    assert es.record_visible_only_on('soccer')
 
 
 def test_fm_zero_settle_doc_names_its_record_and_ranking_effect():
