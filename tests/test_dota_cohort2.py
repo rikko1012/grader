@@ -550,6 +550,38 @@ def test_c2_fit_child_stays_inside_the_worker_memory_caps_and_stops_on_its_own_c
     assert hit.wait(5) and codes == [c2.WALL_EXIT]
 
 
+def test_fit_child_entry_starts_its_own_90_minute_wall_clock_before_the_fit(monkeypatch):
+    """Integration review (mutation M4): `python -m dota_cohort2 fit` (entry) must start the child's own wall clock - a child
+    orphaned by a killed worker has no supervisor to stop it. Removing the start_wall_clock() call in entry() fails here."""
+    import threading
+    timers = []
+
+    class FakeTimer:                       # records the timer instead of arming a real os._exit 90 minutes from now
+        def __init__(self, interval, function, *a, **k):
+            self.interval, self.function, self.daemon, self.started = interval, function, False, False
+            timers.append(self)
+
+        def start(self):
+            self.started = True
+
+    seen = {}
+
+    def fake_fit(read_maps_fn=None):
+        seen['clock_running_at_fit'] = [(t.interval, t.daemon, t.started) for t in timers]
+        return {'state': 'stubbed'}
+
+    monkeypatch.setattr(threading, 'Timer', FakeTimer)
+    monkeypatch.setattr(w, 'prefer_oom_kill', lambda *a, **k: False)
+    monkeypatch.setattr(w, 'start_watch', lambda *a, **k: None)
+    monkeypatch.setattr(w, 'MAX_RSS_MB', w.MAX_RSS_MB)          # entry() sets these for its own process; restored after
+    monkeypatch.setitem(w._CHILD, 'on', w._CHILD['on'])
+    monkeypatch.setattr(c2, 'run_fit', fake_fit)
+    assert c2.entry(['fit']) == {'state': 'stubbed'}
+    assert c2.FIT_TIMEOUT == 90 * 60
+    # exactly one clock, armed (daemon, started) at FIT_TIMEOUT before the fit begins
+    assert seen['clock_running_at_fit'] == [(90 * 60, True, True)]
+
+
 # ----------------------------------------------------------------------------- review 2: per-platform settlement inputs
 
 UD_DOTA_FIXTURE = ROOT / 'tests' / 'fixtures' / 'underdog_dota_2026-12-03.json'

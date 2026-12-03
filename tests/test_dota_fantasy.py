@@ -546,6 +546,23 @@ def test_observed_result_underdog_void_rules():
     assert F.observed_result(_fcs(61.5), _series_games(with_player=False), lh, ok)['status'] == 'dnp_or_standin'
 
 
+def test_observed_result_start_exactly_at_made_at_is_void():
+    """Integration review: a game that starts exactly at made_at is 'after the start' for Underdog (void), one microsecond
+    later is a graded pick. Changing the boundary '<=' to '<' in observed_result fails here."""
+    games = _series_games()
+    lh = {(7001, 11): 300, (7002, 11): 280}
+    made = T0 - timedelta(hours=2)
+    at = _series(made)                                           # map 1 (and the series) start == made_at, to the microsecond
+    assert at['map_starts'][1] == _fcs(61.5, made=made)['made_at']
+    assert F.observed_result(_fcs(61.5, made=made), games, lh, at) == {
+        'result': 'void', 'status': 'void_started_before_made_at', 'actual_start': at['map_starts'][1]}
+    after = _series(made + timedelta(microseconds=1))
+    assert F.observed_result(_fcs(61.5, made=made), games, lh, after)['result'] == 'over'
+    # map 1's own start decides even when the series record says otherwise
+    mixed = _series(made + timedelta(minutes=5), map1=made)
+    assert F.observed_result(_fcs(61.5, made=made), games, lh, mixed)['status'] == 'void_started_before_made_at'
+
+
 def test_fantasy_errors_never_reach_the_existing_cohort_counters(monkeypatch, journal, allowed):
     """MINOR (review 1203): a fantasy-only failure is counted under st['fantasy'] only."""
     monkeypatch.setenv(F.FLAG, '1')
