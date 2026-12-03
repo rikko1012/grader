@@ -252,8 +252,8 @@ def parse_direct(body, seen):
             ot = "promo"
         wagers = a.get("allowed_wager_types")
         adjusted = bool(a.get("adjusted_odds"))
-        if (ot in ("goblin", "demon") or adjusted) and wager_kind(wagers) == "unrecognised":
-            # wl-1 fix (2026-12-03, Codex G "no fabricated sides"): a goblin / demon (adjusted-odds) line whose
+        if ot in ("goblin", "demon") and wager_kind(wagers) == "unrecognised":
+            # wl-1 fix (2026-12-03, Codex G "no fabricated sides"): a goblin / demon line whose
             # allowed_wager_types cannot be read ('bogus', ['bogus'], [], ['over', 'bogus']) has no side Scout can state -
             # left out, as the sports readers do (sports/pp_wager.py). An ABSENT field keeps More (directions()).
             continue

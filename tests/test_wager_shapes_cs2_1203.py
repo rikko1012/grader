@@ -7,11 +7,14 @@ What the CS2 reader does on every shape:
   standard / promo / flash: both sides whatever the field says (owner 2026-10-18 + 2026-12-01)
   goblin / demon, known sides ('over', ['under'], 'under_or_over', 'over,under', ...): the feed's sides
   goblin / demon, field absent: More offered, Less not confirmed (prizepicks.directions)
-  goblin / demon, UNRECOGNISED value ('bogus', ['bogus'], [], ['over', 'bogus']): LEFT OUT (wl-1 review fix
-    2026-12-03, Codex G "no fabricated sides"; it used to be read like an absent field and graded More). The same as the
-    sports readers (sports/pp_wager.py) and the LoL readers.
-  standard + adjusted_odds=true: read like a goblin / demon (prizepicks.directions, f3777b6d, pinned by
-    test_feed_labels); the sports readers read it two-sided - an OWNER-PENDING divergence, pinned below, not decided here.
+  goblin / demon, UNRECOGNISED value ('bogus', ['bogus'], [], ['over', 'bogus'], 3, [{...}]): LEFT OUT (wl-1 review
+    fix 2026-12-03, Codex G "no fabricated sides"; it used to be read like an absent field and graded More). The same as
+    the sports readers (sports/pp_wager.py) and the LoL readers.
+  a number or a list of non-strings on a standard line used to raise TypeError in parse_direct (the whole read failed);
+    now both sides like any standard line.
+  standard + adjusted_odds=true: read like a goblin / demon with the field absent / known (prizepicks.directions,
+    f3777b6d, pinned by test_feed_labels), and More for an unrecognised value; the sports readers read it two-sided - an
+    OWNER-PENDING divergence, pinned below, NOT changed here.
 Projection inputs are LABELLED TEST FIXTURES (test_offered_side_e2e_cs2._d)."""
 import os
 import sys
@@ -28,10 +31,10 @@ MISSING = object()
 SHAPES = {"over": "over", "under": "under", "under_or_over": "under_or_over", "list_over": ["over"],
           "list_under": ["under"], "list_both": ["over", "under"], "null": None, "missing": MISSING,
           "list_bogus": ["bogus"], "bogus": "bogus", "list_empty": [], "list_over_bogus": ["over", "bogus"],
-          "comma_both": "over,under"}
+          "comma_both": "over,under", "number": 3, "list_dict": [{"over": 1}]}
 KNOWN = {"over": {"over"}, "under": {"under"}, "under_or_over": {"over", "under"}, "list_over": {"over"},
          "list_under": {"under"}, "list_both": {"over", "under"}, "comma_both": {"over", "under"}}
-UNRECOGNISED = ("list_bogus", "bogus", "list_empty", "list_over_bogus")
+UNRECOGNISED = ("list_bogus", "bogus", "list_empty", "list_over_bogus", "number", "list_dict")
 PID = {"standard": e2e.STD_OVER_KILLS, "promo": e2e.STD_OVER_KILLS, "flash": e2e.STD_OVER_KILLS,
        "goblin": e2e.GOBLIN, "demon": e2e.DEMON}
 
@@ -101,9 +104,7 @@ def adjusted_standard_expected(shape):
     ruling - this pin makes any change visible. 0 such lines in the saved CS2 bodies; 42 in the 2026-11-20 sports bodies."""
     if shape in KNOWN:
         return "over" in KNOWN[shape], "under" in KNOWN[shape]
-    if shape in UNRECOGNISED:
-        return None
-    return True, False
+    return True, False                           # absent or unrecognised: More, Less not confirmed (unchanged)
 
 
 @pytest.mark.parametrize("shape", list(SHAPES))

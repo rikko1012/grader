@@ -186,8 +186,8 @@ def parse_prizepicks(body):
         if a.get("is_promo") and ot == "standard":
             ot = "promo"
         wagers = a.get("allowed_wager_types")
-        if (ot in ("goblin", "demon") or a.get("adjusted_odds")) and wager_kind(wagers) == "unrecognised":
-            # wl-1 fix (2026-12-03, Codex G "no fabricated sides"): a goblin / demon (adjusted-odds) line whose
+        if ot in ("goblin", "demon") and wager_kind(wagers) == "unrecognised":
+            # wl-1 fix (2026-12-03, Codex G "no fabricated sides"): a goblin / demon line whose
             # allowed_wager_types cannot be read has no side Scout can state - left out (CS2 and the sports readers too);
             # an ABSENT field keeps More offered, Less not confirmed (pp_sides)
             continue

@@ -6,11 +6,12 @@ What the LoL readers do on every shape:
   standard / promo: both sides whatever the field says (owner 2026-10-18 + 2026-12-01)
   goblin / demon, known sides (also the comma string 'over,under'): the feed's sides (both readers)
   goblin / demon, field absent: center = More offered, Less NOT CONFIRMED (None); scout = More only
-  goblin / demon, UNRECOGNISED value ('bogus', ['bogus'], [], ['over', 'bogus']): LEFT OUT by both readers (wl-1 review
-    fix 2026-12-03, Codex G "no fabricated sides"; the center used to offer More and the scout a row with no side) - the
-    same as CS2 and the sports readers (sports/pp_wager.py).
-  standard + adjusted_odds=true: the center reads it like a goblin / demon (pp_sides), the scout two-sided - an
-    OWNER-PENDING divergence (also from the sports readers), pinned below, not decided here.
+  goblin / demon, UNRECOGNISED value ('bogus', ['bogus'], [], ['over', 'bogus'], 3, [{...}]): LEFT OUT by both readers
+    (wl-1 review fix 2026-12-03, Codex G "no fabricated sides"; the center used to offer More and the scout a row with no
+    side) - the same as CS2 and the sports readers (sports/pp_wager.py). A number used to raise TypeError in the center.
+  standard + adjusted_odds=true: the center reads it like a goblin / demon with the field absent / known (pp_sides), and
+    More (Less not confirmed) for an unrecognised value; the scout reads it two-sided - an OWNER-PENDING divergence (also
+    from the sports readers), pinned below, NOT changed here.
 Every team, player and number is a TEST FIXTURE (test_offered_side_e2e_lol)."""
 import copy
 import json
@@ -27,10 +28,10 @@ MISSING = object()
 SHAPES = {"over": "over", "under": "under", "under_or_over": "under_or_over", "list_over": ["over"],
           "list_under": ["under"], "list_both": ["over", "under"], "null": None, "missing": MISSING,
           "list_bogus": ["bogus"], "bogus": "bogus", "list_empty": [], "list_over_bogus": ["over", "bogus"],
-          "comma_both": "over,under"}
+          "comma_both": "over,under", "number": 3, "list_dict": [{"over": 1}]}
 KNOWN = {"over": {"over"}, "under": {"under"}, "under_or_over": {"over", "under"}, "list_over": {"over"},
          "list_under": {"under"}, "list_both": {"over", "under"}, "comma_both": {"over", "under"}}
-UNRECOGNISED = ("list_bogus", "bogus", "list_empty", "list_over_bogus")
+UNRECOGNISED = ("list_bogus", "bogus", "list_empty", "list_over_bogus", "number", "list_dict")
 
 
 def center_expected(shape, variant):
@@ -117,12 +118,12 @@ def test_adjusted_standard_line_owner_pending_pin(shape, variant):
     goblin / demon (pp_sides, the CS2 rule since f3777b6d); the scout and the sports readers read it two-sided. Not
     changed without an owner ruling; this pin makes any change visible. 0 such lines in the saved LoL bodies."""
     body = _body(datetime(2026, 12, 5, tzinfo=timezone.utc), shape, variant, adjusted=True)
-    exp = center_expected(shape, "goblin")
-    if exp is None:
-        assert markets.parse_prizepicks(body) == []
-    else:
-        o, = markets.parse_prizepicks(body)
-        assert (o["sides"]["higher"]["offered"], o["sides"]["lower"]["offered"]) == exp
+    # unrecognised: unchanged - pp_sides keeps the tokens it knows (['over', 'bogus'] -> More, Less not offered), else
+    # More offered, Less not confirmed
+    exp = (center_expected(shape, "goblin") if shape not in UNRECOGNISED else
+           (True, False) if shape == "list_over_bogus" else (True, None))
+    o, = markets.parse_prizepicks(body)
+    assert (o["sides"]["higher"]["offered"], o["sides"]["lower"]["offered"]) == exp
     r, = [x for x in lines.pp_parse(body) if x["id"] == "pp:77001"]
     assert (r["over_available"], r["under_available"]) == (True, True)
 
