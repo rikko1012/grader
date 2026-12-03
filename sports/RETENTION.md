@@ -139,6 +139,10 @@ line-correctness and Starter work); the Starter projection carries ~10-30 MB/day
 - `pregame_news.db` (pgn-1, `pregame_news/`): pre-game news (injury report, depth charts, pre-game game injuries and
   starter / active flags) as observed. Append-only by trigger, change-only, payload <= 4 KB, hard budget
   PREGAME_NEWS_MAX_MB (default 256): at the budget new rows are skipped and counted, never deleted.
+- `model/nba_capture.db` (nic-1, `SPORTS_NBA_INPUT_CAPTURE`, default OFF): NBA pregame input links (own injury status,
+  Out ids, offer revision, sm-1 outputs) and one run marker per forecast run - the inputs of the NBA minutes-first
+  holdout (`sports/research/nba_mf1/PROTOCOL.md`). Append-only by trigger, change-only, hard budget
+  SPORTS_NBA_INPUT_CAPTURE_MAX_MB (default 512): at the budget new rows are skipped and counted, never deleted.
 
 ### T1 - bound at the source (proposal; collection detail - owner's decision; not in any commit)
 After an event's start, store no price-only revision of its offers (keep availability / status changes and the last

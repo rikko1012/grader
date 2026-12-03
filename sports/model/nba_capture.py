@@ -29,8 +29,15 @@ counted; the forecast run continues unchanged.
 
 Bounded. About 0.4-0.6 KB per link row and 0.6 KB per feature-row subset (measured in tests/test_nba_capture.py);
 change-only writes keep it to the new offer revisions plus status / Out-list changes per day (estimate in
-logs/model_1203/nba/PROTOCOL.md). Hard budget SPORTS_NBA_INPUT_CAPTURE_MAX_MB (default 256): at the budget new rows are
-skipped and counted, nothing is ever deleted (same rule as pgn-1).
+sports/research/nba_mf1/PROTOCOL.md). Hard budget SPORTS_NBA_INPUT_CAPTURE_MAX_MB (default 512: >= 80 days of links
+at the high 5.8 MB/day estimate - the minimum 7 days before registration + the 45-day holdout + 2 days to settle is 54
+days, the rest is margin for a later registration). Links and feature rows stop at LINK_BUDGET_FRAC of
+the budget; run markers use the rest, so a budget stop is itself recorded per run (budget_skipped). At the hard budget
+everything is skipped and counted; nothing is ever deleted (same rule as pgn-1).
+
+Comparator pin. Each link stores, beside the sm-1 chances, the forecast's model_version, artifact_version,
+calibration_version, reason codes and the PRE-calibration model mean (`model_mean`; SPORTS_FIX_PROJ_MEAN changes only
+the stored projection_mean), so a scorer can refuse rows from another artifact / tw-1 / a changed mean definition.
 
 Read path: page(after, limit, kind) - cursor-paged, read-only, at most PAGE_MAX rows (admin route
 GET /api/sports/admin/model/nba-capture?after=<cursor>&limit=<n>[&kind=runs]).
@@ -47,6 +54,8 @@ VERSION = "nic-1"
 FLAG = "SPORTS_NBA_INPUT_CAPTURE"
 PAGE_MAX = 500
 REPORT_MAX_AGE_H = 24          # same bound forward.listed_injuries / availability.current use
+DEFAULT_MAX_MB = 512
+LINK_BUDGET_FRAC = 0.97        # links + rows stop here; run markers may use the last 3% (a budget stop stays visible)
 
 # minutes, per-minute rates and context of the ds-1 row (featurize.nba_frame); everything a minutes-first projection
 # reads, nothing else
@@ -87,9 +96,9 @@ def enabled() -> bool:
 
 def max_bytes() -> int:
     try:
-        return int(float(os.environ.get(FLAG + "_MAX_MB", "256")) * 1_000_000)
+        return int(float(os.environ.get(FLAG + "_MAX_MB", str(DEFAULT_MAX_MB))) * 1_000_000)
     except ValueError:
-        return 256_000_000
+        return DEFAULT_MAX_MB * 1_000_000
 
 
 def db_path() -> Path:
@@ -145,14 +154,15 @@ def injury_read(scon, league, at):
 
 
 class Recorder:
-    def __init__(self, scon, league, forecast_at, absences, path=None):
+    def __init__(self, scon, league, forecast_at, absences, path=None, injury=None):
         self.league, self.at = league, forecast_at
         self.absences = absences or {}
         self.stats = {"version": VERSION, "offers_seen": 0, "links_written": 0, "links_unchanged": 0,
                       "rows_written": 0, "budget_skipped": 0, "errors": 0}
         self.dead = False
         self.buf = []
-        self.newest, self.listed = injury_read(scon, league, forecast_at)
+        # injury: forward's own (newest, listed) read of this run, reused (one decode per run); else read here
+        self.newest, self.listed = injury if injury is not None else injury_read(scon, league, forecast_at)
         self.report_state = ("none" if self.newest is None else ("fresh" if self.listed else "stale"))
         self.con = connect(path)
 
@@ -164,8 +174,8 @@ class Recorder:
         return {"listed": True, "status": c.status, "present": c.present, "detail": c.detail,
                 "as_of": getattr(c, "as_of", None), "observed_at": getattr(c, "observed_at", None)}
 
-    def add(self, res, fc, offer, row, start_utc):
-        """One stored / re-confirmed sm-1 forecast. Never raises."""
+    def add(self, res, fc, offer, row, start_utc, model_mean=None):
+        """One stored / re-confirmed sm-1 forecast (model_mean: the pre-calibration model mean). Never raises."""
         if self.dead:
             return
         try:
@@ -182,7 +192,11 @@ class Recorder:
                     "team_out": None if tout is None else _canon(sorted(tout)),
                     "opp_out": None if oout is None else _canon(sorted(oout)),
                     "sm1_json": _canon({"mean": fc.projection_mean, "p_over": fc.p_over, "p_under": fc.p_under,
-                                        "p_push": fc.p_push, "artifact": fc.artifact_version})}
+                                        "p_push": fc.p_push, "artifact": fc.artifact_version,
+                                        "model_version": fc.model_version,
+                                        "calibration_version": fc.calibration_version,
+                                        "codes": list(fc.reason_codes or ()),
+                                        "model_mean": None if model_mean is None else round(float(model_mean), 6)})}
             # the read time moves with every ESPN ingest: kept in the row, never in the change test
             link["content_hash"] = hashlib.sha256(_canon({k: v for k, v in link.items() if k != "report_read_at"})
                                                   .encode()).hexdigest()[:32]
@@ -200,7 +214,7 @@ class Recorder:
             from ..contracts import now_utc
             logged = now_utc()
             with self.con:
-                if _size(self.con) >= max_bytes():
+                if _size(self.con) >= LINK_BUDGET_FRAC * max_bytes():
                     _bump(self.con, "budget_skipped", len(buf))
                     self.stats["budget_skipped"] += len(buf)
                     return
@@ -244,7 +258,9 @@ class Recorder:
         try:
             from ..contracts import now_utc
             with self.con:
-                if _size(self.con) < max_bytes():
+                if _size(self.con) >= max_bytes():
+                    _bump(self.con, "runs_skipped")
+                else:
                     self.con.execute("INSERT INTO runs (run_forecast_at, logged_at, report_read_at, report_state, "
                                      "offers_seen, links_written, links_unchanged, budget_skipped, errors, version) "
                                      "VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -260,12 +276,12 @@ class Recorder:
         return dict(self.stats, report_state=self.report_state, report_read_at=self.newest)
 
 
-def recorder(scon, league, forecast_at, absences):
+def recorder(scon, league, forecast_at, absences, injury=None):
     """The nic-1 recorder for NBA when SPORTS_NBA_INPUT_CAPTURE=1, else None. Any setup error -> None (sm-1 unaffected)."""
     if league != "nba" or not enabled():
         return None
     try:
-        return Recorder(scon, league, forecast_at, absences)
+        return Recorder(scon, league, forecast_at, absences, injury=injury)
     except Exception:                                      # noqa: BLE001
         return None
 
@@ -281,7 +297,8 @@ def page(after=None, limit=200, path=None, kind="links") -> dict:
     empty = {"version": VERSION, "kind": kind, "rows": [], "state": "not_capturing", "next_after": None}
     if not p.exists():
         return empty
-    with sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=2) as db:
+    db = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
+    try:                                            # closed explicitly: `with connect()` only ends a transaction
         db.execute("PRAGMA query_only=ON")
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (kind,)).fetchone():
             return empty
@@ -293,6 +310,8 @@ def page(after=None, limit=200, path=None, kind="links") -> dict:
         else:
             rows = db.execute("SELECT * FROM runs WHERE id > ? ORDER BY id LIMIT ?", (after, limit)).fetchall()
         meta = dict(db.execute("SELECT k, v FROM meta").fetchall())
+    finally:
+        db.close()
     out = []
     for r in rows:
         d = dict(zip(cols, r))

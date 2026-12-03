@@ -244,12 +244,13 @@ def listed_injuries(scon, league, at):
     return availability.current(recs, at)[1]
 
 
-def injury_absences(scon, league, rows, forecast_at):
+def injury_absences(scon, league, rows, forecast_at, listed=None):
     """{(game_id, team): [ds-1 player ids listed Out]} from the ESPN injury report in the store: the entries in the
-    newest report read (listed_injuries), read within REPORT_MAX_AGE_H; a team without a fresh report -> None (unknown)."""
+    newest report read (listed_injuries), read within REPORT_MAX_AGE_H; a team without a fresh report -> None (unknown).
+    listed: that same listed_injuries() result when the caller already read it (nic-1 reuses one read per run)."""
     if league != "nba":
         return {}
-    fresh = list(listed_injuries(scon, league, forecast_at).values())
+    fresh = list((listed_injuries(scon, league, forecast_at) if listed is None else listed).values())
     team_of = _current_team(scon, league)
     abbr = _teams(scon, league)
     seen_report = bool(fresh)                     # ESPN publishes one league-wide report: a fresh read covers every team
@@ -384,7 +385,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         meta = store.row_meta(scon, rid)
         quotes.setdefault((q.event_id, q.player_id, q.stat), []).append((rid, q, meta.get("last_seen_at"),
                                                                           meta.get("last_source_updated_at")))
-    absences = injury_absences(scon, league, up, forecast_at)
+    nic1_inj = _nic1_injury_read(scon, league, forecast_at)       # (newest, listed) once, only with nic-1 on
+    absences = injury_absences(scon, league, up, forecast_at, listed=None if nic1_inj is None else nic1_inj[1])
     out["injury_report"] = "fresh ESPN report" if any(v is not None for v in absences.values()) else         ("no fresh report: same-game absence unknown" if league == "nba" else "not used")
     mcfg = market_config()
     dnp = mcfg.get("dnp_share", {}).get(league, 0.0)
@@ -393,7 +395,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     rec2 = _nflv2_recorder(scon, hcon, league, forecast_at, up, rec)           # sm-nfl-2 SHADOW (REGISTER A6 6)
     rec3 = _sn1_recorder(league, forecast_at)                                  # sn-1 SHADOW (REGISTER A11 2)
     rec4 = _nrm1_recorder(league, forecast_at)                                 # nrm-1 SHADOW (REGISTER A12 2)
-    rec5 = _nic1_recorder(scon, league, forecast_at, absences)                 # nic-1 input capture (flag OFF)
+    rec5 = _nic1_recorder(scon, league, forecast_at, absences, nic1_inj)       # nic-1 input capture (flag OFF)
     tw = _tw1(league, art["sha"])                                             # tw-1 per-market layer (REGISTER A7 8)
     f12 = (nflfix.F12Recorder(forecast_at) if league == "nfl" and (nflfix.f12_on() or nflfix.rush1_on())
            else None)                                                         # F12 / rush-1 SHADOW log (both off)
@@ -526,7 +528,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                     mc = next((w[1] for w in written if w[0] == market.VERSION_CONSENSUS), None)
                     capture(scon, 'sports', fcx, o, events[o.event_id].start_utc if o.event_id in events else None, mc)
                 if rec5 is not None and name == "sm-1":        # nic-1: own status / Out ids / offer link (shadow)
-                    rec5.add(res, fcx, o, row, ev.start_utc)
+                    rec5.add(res, fcx, o, row, ev.start_utc, mean)    # mean: pre-calibration model mean
                 if res["status"] == "inserted":
                     icon.execute("INSERT OR IGNORE INTO inputs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                  (fcx.forecast_id, name, league, mk, rid, art["sha"], forecast_at,
@@ -794,12 +796,25 @@ def _nflv2_recorder(scon, hcon, league, forecast_at, up, rec=None):
         return None
 
 
-def _nic1_recorder(scon, league, forecast_at, absences):
+def _nic1_injury_read(scon, league, forecast_at):
+    """nic-1 on (NBA, SPORTS_NBA_INPUT_CAPTURE=1): (newest read, listed) from nba_capture.injury_read - the same records
+    and rule as listed_injuries, plus the read time - so the run decodes the report once. Off / other league / any
+    error: None, and injury_absences reads the report itself exactly as before."""
+    if league != "nba":
+        return None
+    try:
+        from . import nba_capture
+        return nba_capture.injury_read(scon, league, forecast_at) if nba_capture.enabled() else None
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _nic1_recorder(scon, league, forecast_at, absences, injury=None):
     """The nic-1 NBA input-capture recorder (sports/model/nba_capture.py), or None (other league /
     SPORTS_NBA_INPUT_CAPTURE off / any error). It writes only its own file and never changes a forecast."""
     try:
         from . import nba_capture
-        return nba_capture.recorder(scon, league, forecast_at, absences)
+        return nba_capture.recorder(scon, league, forecast_at, absences, injury)
     except Exception:                                    # noqa: BLE001
         return None
 

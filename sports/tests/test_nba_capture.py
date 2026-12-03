@@ -211,8 +211,134 @@ def test_bytes_per_link_bounded(tmp_path):
             offer_snapshot_ids = (f"offer:prizepicks:pp:{i}:r1:abcdef0123",)
             data_version = f"ds-1:{i:016x}"
             projection_mean, p_over, p_under, p_push, artifact_version = 21.123456, 0.4512345, 0.5487655, 0.0, "sm-1:5ec8adf73a6dad18"
-        rec.add({"record_id": f"fc-{i:024x}", "status": "inserted"}, F, o, row, "2026-02-01T00:00:00Z")
+            model_version, calibration_version = "sm-1", "cal-1:1.01234,1.05678"
+            reason_codes = ("statistical_only", "deterministic_quadrature", "thin_history", "gp:unvalidated", "gp_band:C")
+        rec.add({"record_id": f"fc-{i:024x}", "status": "inserted"}, F, o, row, "2026-02-01T00:00:00Z", 21.987654)
     rec.flush()
     per = (nba_capture._size(rec.con) - base) / n
     rec.con.close()
     assert rec.stats["links_written"] == n and per < 2500, per
+
+
+# ---------------------------------------------------------------------------------------- review fixes (2026-12-03)
+def test_b0_pin_fields_captured(tmp_path, monkeypatch):
+    """Review major 4: the holdout pins the comparator per row - model version, exact artifact, calibration version,
+    reason codes and the PRE-calibration model mean (unchanged by SPORTS_FIX_PROJ_MEAN, which only moves the stored
+    projection_mean)."""
+    monkeypatch.delenv("SPORTS_FIX_PROJ_MEAN", raising=False)
+    _, fcs_off, _ = _run(tmp_path / "plain", monkeypatch, flag=True)
+    r = nba_capture.page()["rows"][0]["sm1_json"]
+    sm1 = [d for _, d in fcs_off if d["model_version"] == "sm-1"][0]
+    assert r["model_version"] == "sm-1" and r["artifact"] == sm1["artifact_version"]
+    assert r["calibration_version"] == sm1["calibration_version"]
+    assert r["codes"] == list(sm1["reason_codes"]) and "proj_mean:pmf" not in r["codes"]
+    assert r["model_mean"] == pytest.approx(sm1["projection_mean"], abs=1e-6)
+    plain_model_mean = r["model_mean"]
+    monkeypatch.setenv("SPORTS_FIX_PROJ_MEAN", "1")
+    _run(tmp_path / "fix", monkeypatch, flag=True)
+    r2 = nba_capture.page()["rows"][0]["sm1_json"]
+    assert "proj_mean:pmf" in r2["codes"]
+    assert r2["model_mean"] == pytest.approx(plain_model_mean, abs=1e-6)      # the B0 mean the holdout scores
+
+
+def test_injury_report_read_once_with_capture_on(tmp_path, monkeypatch):
+    """Review minor (run time): the capture reuses forward's injury-report read instead of decoding it again."""
+    calls = {"n": 0}
+    orig = store._latest_rows
+
+    def counting(con, kind, *a, **k):
+        if kind == "context":
+            calls["n"] += 1
+        return orig(con, kind, *a, **k)
+    monkeypatch.setattr(store, "_latest_rows", counting)
+    off = _run(tmp_path / "off", monkeypatch, flag=False)
+    n_off, calls["n"] = calls["n"], 0
+    on = _run(tmp_path / "on", monkeypatch, flag=True)
+    assert calls["n"] == n_off
+    cap = on[0].pop("capture_nic1")
+    assert cap["links_written"] == 1 and cap["report_state"] == "fresh"
+    assert on[0] == off[0] and on[1] == off[1] and on[2] == off[2]
+
+
+def test_link_budget_leaves_room_for_run_markers(tmp_path, monkeypatch):
+    """Review major 6: at the link budget the run marker is still written and carries budget_skipped, so a scorer can
+    see the gap; nothing is deleted."""
+    p = tmp_path / "cap" / "model" / "nba_capture.db"
+    con = nba_capture.connect(p)
+    size = nba_capture._size(con)
+    con.close()
+    # hard cap just above the empty file: links (which stop at LINK_BUDGET_FRAC of it) are over, run markers are not
+    monkeypatch.setenv(nba_capture.FLAG + "_MAX_MB", str(size / 0.99 / 1_000_000))
+    res, _, _ = _run(tmp_path / "cap", monkeypatch, flag=True)
+    assert res["capture_nic1"]["budget_skipped"] == 1 and res["capture_nic1"]["links_written"] == 0
+    runs = nba_capture.page(kind="runs")["rows"]
+    assert len(runs) == 1 and runs[0]["budget_skipped"] == 1 and nba_capture.page()["rows"] == []
+
+
+def test_default_budget_covers_capture_window():
+    """Review major 6: the link budget lasts >= 80 days at the high estimate (5.8 MB/day): the minimum 7 d before
+    registration + the 45 d holdout + 2 d to settle (54 d), with margin. The old 256 MB default lasted 44 days."""
+    import os
+    assert os.environ.get(nba_capture.FLAG + "_MAX_MB") is None
+    assert nba_capture.LINK_BUDGET_FRAC * nba_capture.max_bytes() >= 80 * 5.8e6
+
+
+def test_readers_never_block_the_capture_writer(tmp_path):
+    """The admin page is read-only (mode=ro, WAL): many concurrent reads while the recorder writes never stall or
+    fail the writer, and every read returns a consistent page."""
+    import threading
+    import time
+    p = tmp_path / "c.db"
+
+    class O:
+        platform, stat, scope, event_id, player_id, variant = "underdog", "points", "full_game", "e", "nba:player:espn:1", "balanced"
+
+        def offered_sides(self):
+            return ("over", "under")
+    rec = nba_capture.Recorder.__new__(nba_capture.Recorder)
+    rec.league, rec.at, rec.dead, rec.buf, rec.path = "nba", FAT, False, [], p
+    rec.stats = {"offers_seen": 0, "links_written": 0, "links_unchanged": 0, "rows_written": 0, "budget_skipped": 0,
+                 "errors": 0}
+    rec.newest, rec.listed, rec.report_state, rec.absences = FAT, {}, "fresh", {}
+    rec.con = nba_capture.connect(p)
+    stop, errs, reads = threading.Event(), [], [0]
+
+    def reader():
+        while not stop.is_set():
+            try:
+                pg = nba_capture.page(limit=500, path=p)
+                assert all(r["variant"] == "balanced" for r in pg["rows"])
+                reads[0] += 1
+            except Exception as e:                       # noqa: BLE001
+                errs.append(repr(e))
+                return
+    ts_ = [threading.Thread(target=reader, daemon=True) for _ in range(16)]
+    for t in ts_:
+        t.start()
+    t0 = time.time()
+    try:
+        _write_batches(rec, O)
+    finally:
+        stop.set()
+        for t in ts_:
+            t.join(10)
+    took = time.time() - t0
+    out = rec.close()
+    assert errs == [] and reads[0] > 0
+    assert out["errors"] == 0 and out["links_written"] == 2000 and took < 30, took
+
+
+def _write_batches(rec, O):
+    for b in range(10):
+        for i in range(200):
+            o = O()
+            o.line = 20.5 + i % 7
+
+            class F:
+                offer_snapshot_ids = (f"offer:ud:{b}:{i}",)
+                data_version = f"ds-1:{b}:{i}"
+                model_version, calibration_version, reason_codes = "sm-1", "cal-1:1,1", ("statistical_only",)
+                projection_mean, p_over, p_under, p_push, artifact_version = 21.1, 0.45, 0.55, 0.0, "sm-1:5ec8adf73a6dad18"
+            rec.add({"record_id": f"fc-{b}-{i}", "status": "inserted"}, F, o, {"player_id": "nba:player:espn:1"},
+                    "2026-02-01T00:00:00Z", 21.0)
+        rec.flush()
