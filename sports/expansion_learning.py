@@ -305,6 +305,11 @@ def cycle(sport,now=None,budget_s=20):
     settled=_step(fc.settle, sport, now, budget_s=budget_s/6)
     upkeep={'forecasts': _step(fc.compact, sport, now, budget_s=budget_s/10),
             'learning': _step(compact, sport, now, budget_s=budget_s/10)}
+    if sport == 'tennis':
+        # Codex F (2026-12-03): appended record corrections (relinked offers, two-store identity links), read by
+        # expansion_settle.record only - never a forecast input. At most one run per RUN_EVERY_S.
+        from . import expansion_record_links as record_links
+        upkeep['record_corrections'] = _step(record_links.append_corrections, sport, now, budget_s=budget_s/10)
 
     def learning_steps():
         with closing(connect(sport)) as c:
