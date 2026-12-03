@@ -621,6 +621,7 @@ def test_a_second_worker_exits_at_once(monkeypatch):
 
 def test_process_entry_makes_the_worker_and_the_pass_first_for_the_oom_killer(monkeypatch, tmp_path):
     calls = []
+    monkeypatch.setitem(w._CHILD, 'on', False)                  # entry(['pass']) turns it on: restored after the test
     monkeypatch.setattr(w, 'main', lambda: calls.append('main'))
     monkeypatch.setattr(w, 'run_pass', lambda: calls.append('pass') or {})
     monkeypatch.setattr(w, 'start_watch', lambda: calls.append('watch'))
@@ -629,7 +630,7 @@ def test_process_entry_makes_the_worker_and_the_pass_first_for_the_oom_killer(mo
     assert adj.read_text() == str(w.OOM_SCORE) and calls == ['main']
     adj.write_text('0')
     w.entry(['pass'], oom_path=str(adj))
-    assert adj.read_text() == str(w.OOM_SCORE) and calls == ['main', 'watch', 'pass']
+    assert adj.read_text() == str(w.OOM_SCORE) and calls == ['main', 'watch', 'pass'] and w._CHILD['on'] is True
     assert w.prefer_oom_kill(str(tmp_path / 'missing' / 'x')) is False        # off Linux: a no-op, never an error
 
 
