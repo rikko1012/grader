@@ -309,9 +309,9 @@ def test_line_doc_for_an_underdog_row_and_kills_history(monkeypatch):
     assert [g['value'] for g in doc['history']['series']] == [13] and doc['history']['tally'] == {'n': 1, 'over': 0, 'under': 1, 'push': 0}
     assert doc['record']['player']['role'] == 'Mid' and doc['forecast'] is None
     assert [x['row_id'] for x in doc['books']] == [kills['offer']['offer_id']]
-    # Fantasy points: the line, and no history numbers (no Underdog Dota scoring formula from DLTV fields)
+    # Fantasy points: the line, and no history numbers (no Underdog Dota scoring formula from DLTV fields); the card says why
     st, doc = d.line_doc(None, 'dota', 'underdog', fantasy['offer']['offer_id'])
-    assert st == 200 and doc['history'] == {'series': [], 'tally': None, 'avg': None}
+    assert st == 200 and doc['history'] == {'series': [], 'tally': None, 'avg': None, 'unavailable': d.HISTORY_UNAVAILABLE}
     assert all(fantasy['history'][k] is None for k in ('l5', 'l10', 'l20', 'avg'))
     assert d.line_doc(None, 'dota', 'prizepicks', kills['offer']['offer_id'])[0] == 404    # index keyed by platform
 

@@ -22,7 +22,8 @@ HUB_STUBS = r"""
 const esc = s => String(s == null ? '' : s), num = x => typeof x === 'number' && isFinite(x), pct = x => String(x);
 const sideWord = s => s, countOf = () => 0, when = s => String(s), $ = () => null;
 const R = {me: {features: {genie: true}}}, H = {histSide: 'over', detail: 'A'};
-const C = {tallies: () => ({l10: null}), siblings: () => [], chanceOf: () => null};
+const C = {tallies: () => ({l10: null}), siblings: () => [], chanceOf: () => null,
+           printedChanceOf: () => null, chanceNote: () => ''};   // pb-2 print helpers upgrade.js passes to mount (hub falls back if absent)
 const RECS = {A: {sport: 'nba', scout: {projection: null}, player: {name: 'P'}, market: {period_label: 'G', stat_label: 'pts'},
                   offer: {platform: 'pp', offer_id: 'o1', revision: 1, line: 20.5, platform_label: 'PP'}}};
 const rec = id => RECS[id], key = r => r.offer.offer_id;

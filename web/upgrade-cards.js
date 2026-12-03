@@ -448,16 +448,18 @@ export function panels(X) {
     const near = (a, b) => (a == null && b == null) || (num(a) && num(b) && Math.abs(a - b) < 1e-9);
     const side = sc.side === 'over' || sc.side === 'under' ? sc.side : null;
     /* the doc belongs to this grade only when its numbers are the record's */
-    const same = (g.side || null) === side && near(g.chance, side ? sc.p_side : null) && near(g.projection, sc.projection) && near(g.line, r.offer?.line);
+    /* pb-2 (workspace_sports scout.shown): an "excl_push" record prints the chance excluding pushes, the push chance beside it */
+    const D = sc.shown && sc.shown.basis === 'excl_push' && num(sc.shown.p_side) ? sc.shown : sc;
+    const same = (g.side || null) === side && near(g.chance, side ? D.p_side : null) && near(g.projection, sc.projection) && near(g.line, r.offer?.line);
     const proj = sc.projection, line = r.offer?.line, gap = num(proj) && num(line) ? proj - line : null;
     const rule = same ? g.letter_rule : null, stake = same ? g.stake : null, model = same ? g.model : null, sample = same ? g.sample : null;
     const letter = same ? (g.letter || g.lean || '') : '';
     const band = rule ? (rule.lower != null && rule.upper != null ? `${giP(rule.lower)} to below ${giP(rule.upper)}` : rule.lower != null ? `at least ${giP(rule.lower)}` : rule.upper != null ? `below ${giP(rule.upper)}` : '') : '';
     const def = [
       giRow('Projection vs line', num(proj) && num(line) ? `<span class="h-gi-num">${gi1(proj)} vs ${esc(line)}</span>${gap ? ` <small class="${gap > 0 ? 'h-gi-up' : 'h-gi-dn'}"><span aria-hidden="true">${gap > 0 ? '▲' : '▼'}</span> ${gi1(Math.abs(gap))} ${gap > 0 ? 'above' : 'below'} the line</small>` : ''}` : num(proj) ? `<span class="h-gi-num">${gi1(proj)}</span>` : ''),
-      giRow('Chance', side && num(sc.p_side) ? `<span class="h-gi-num">${giP(sc.p_side)}</span>${same && g.chance_rule ? ` <small>${esc(g.chance_rule)}</small>` : ''}` : ''),
+      giRow('Chance', side && num(D.p_side) ? `<span class="h-gi-num">${giP(D.p_side)}</span>${same && g.chance_rule ? ` <small>${esc(g.chance_rule)}</small>` : D !== sc ? ` <small>${esc(D.label || 'Chance excluding pushes')} (push ${giP(D.p_push)})</small>` : ''}` : ''),
       giRow('Side', side ? `<b class="h-gi-side-${side}">${esc(sideWord(side))}</b>` : ''),
-      giRow('Letter', nf ? `<b>Not offered</b> <small>${esc(cx.notOfferedWhy || '')}</small>` : letter ? `<b>${esc(letter)}</b>${band ? ` <small>Why this letter: chance ${band}</small>` : ''}` : ''),
+      giRow('Letter', nf ? `<b>Not offered</b> <small>${esc(cx.notOfferedWhy || '')}</small>` : letter ? `<b>${esc(letter)}</b>${band ? ` <small>Why this letter: chance${rule.basis === 'excl_push' ? ' excluding pushes' : ''} ${band}</small>` : ''}` : ''),
       giRow('Stake', !nf && side && num(sc.units) ? `<span class="h-gi-num">${giN(sc.units)}U</span>${sc.stake_reason && stake?.rule ? ` <small>${esc(stake.rule)}</small>` : ''}${stake && num(stake.band_units) && stake.band_units !== sc.units ? ` <small>This chance band stakes ${giN(stake.band_units)}U before stake rules</small>` : ''}` : ''),
       giRow('Model', model?.name ? `<b>${esc(model.name)}</b>${model.version ? ` <small>version ${esc(model.version)}</small>` : ''}${model.calibration ? ` <small>chance calibration ${esc(model.calibration)}</small>` : ''}${model.grade_policy ? ` <small>letter scale ${esc(model.grade_policy)}</small>` : ''}` : ''),
       giRow('Sample', sample && num(sample.n) ? `<span class="h-gi-num">${esc(sample.n)}</span> ${esc(giUnit(sample))}${sample.first && sample.last ? ` <small>${esc(sample.first)} to ${esc(sample.last)}</small>` : sample.last ? ` <small>newest ${esc(sample.last)}</small>` : ''}${num(sample.window_days) ? ` <small>${esc(sample.window_days)}-day window</small>` : ''}` : ''),
