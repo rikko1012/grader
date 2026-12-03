@@ -23,18 +23,48 @@ PLAYER_LINKS = {
     '1130833': ('soccer:player:espn:287774', 'Bidu', 'Matheus Bidu'),       # 1999-05-04, #21
     '535944': ('soccer:player:espn:201793', 'Zé Welison', 'José Welison'),  # 1995-03-11, #28
     '936701': ('soccer:player:espn:206952', 'Marcelo', 'Marcelo Rangel'),   # 1988-05-17, #88
-    # soccer-history-1203: FotMob 'Joshua King' (Fulham, FotMob team 9879) = ESPN 'Josh King' (Fulham, ESPN team 370,
-    # #24, born 2007-01-03). Exact-id evidence: the stored FotMob and ESPN eng.1 boxes list him in the same 48 of 48
-    # Fulham matches (appearance agrees in every one), and no other unmatched FotMob Fulham player. FotMob's squad
-    # read (shirt / birth date) answered 401 from the checking machine, so that cross-check is not on record.
+}
+# soccer-history-1203 (fl-1203): links that change live grades, so each waits behind SOCCER_FM_LINK_1203 (default OFF,
+# owner call after the board preview cs2_scout_ops/logs/soccer_history_1203/). Off: never joined, never re-read, and
+# any FotMob row already stored for the linked ESPN player is ignored by the forecast and the card (rollback =
+# set it back to 0; no store rewrite needed).
+# FotMob 'Joshua King' (Fulham, FotMob team 9879) = ESPN 'Josh King' (Fulham, ESPN team 370, #24, born 2007-01-03 per
+# ESPN's roster). Evidence: 42 shared appearances, minutes consistent with ESPN's starter/sub flags in every one (48
+# Fulham matches in both stores, 0 disagreements: in the other 6 neither lists him); he is the only unmatched FotMob
+# Fulham player. FotMob-side birth date / shirt not checked yet (FotMob's squad read answered 401 from the checking
+# machine): check it from production before the flag goes on.
+GATED_LINKS = {
     '1422593': ('soccer:player:espn:409541', 'Joshua King', 'Josh King'),
 }
+GATED_PLAYERS = frozenset(v[0] for v in GATED_LINKS.values())
+
+
+def gated_links_on():
+    import os
+    return os.environ.get('SOCCER_FM_LINK_1203', '0') == '1'
+
+
+def active_links():
+    """PLAYER_LINKS, plus GATED_LINKS while SOCCER_FM_LINK_1203=1."""
+    return {**PLAYER_LINKS, **GATED_LINKS} if gated_links_on() else PLAYER_LINKS
+
+
+def drop_gated_fotmob(games, player_id):
+    """Rollback guard: with SOCCER_FM_LINK_1203 off, a GATED_LINKS player's games that read FotMob (count 'source' or a
+    component 'sources' part) are dropped - before the link no FotMob row ever joined him. Anything else: unchanged."""
+    if player_id not in GATED_PLAYERS or gated_links_on() or not games:
+        return games
+    def fotmob(g):
+        return g.get('source') == 'fotmob' or 'fotmob:' in str(g.get('sources') or '')
+    return [g for g in games if not fotmob(g)]
+
+
 IDENTITY_REPAIR = 'identity-1124-v1'
 
 
 def repair_match(match):
     """Only matches affected by the verified identity repairs need an early reread."""
-    ids = {v[0] for v in PLAYER_LINKS.values()}
+    ids = {v[0] for v in active_links().values()}
     return (any(p.get('id') in ids for p in match.get('players', [])) or
             any(p.get('id') == 'soccer:team:espn:3458' for p in match.get('participants', [])))
 # FotMob league id (listing primaryId; matchDetails parentLeagueId, = leagueId for a plain league) -> ESPN slug.
@@ -137,7 +167,7 @@ def parse_detail(body, competition, matches, observed_at):
     for player in players.values():
         team=team_ids.get(str(player.get('teamId')))
         candidates=[p for p in match.get('players',[]) if p['team_id']==team and normalized(p['name'])==normalized(player.get('name'))]
-        link = PLAYER_LINKS.get(str(player.get('id')))
+        link = active_links().get(str(player.get('id')))
         if not candidates and link and normalized(player.get('name')) == normalized(link[1]):
             candidates = [p for p in match.get('players', []) if p['team_id'] == team and
                           p['id'] == link[0] and normalized(p['name']) == normalized(link[2])]
@@ -293,7 +323,7 @@ def trim_unlinked(unlinked, now):
     keep = {}
     for k, v in sorted(unlinked.items(), key=lambda kv: str(kv[1].get('last_seen') or ''), reverse=True):
         try:
-            if k in PLAYER_LINKS or (now - parse_utc(v['last_seen'])).total_seconds() > UNLINKED_DAYS * 86400:
+            if k in PLAYER_LINKS or k in GATED_LINKS or (now - parse_utc(v['last_seen'])).total_seconds() > UNLINKED_DAYS * 86400:
                 continue
         except (KeyError, TypeError, ValueError):
             continue

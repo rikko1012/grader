@@ -220,6 +220,12 @@ def _other_competition_games(root, index, identity, offer, scope, component, bef
     return sorted(out, key=lambda g: g['date'], reverse=True)
 
 
+def with_borrowed(own, foreign, limit=20):
+    """xc-1: the fixture competition's games plus the newest borrowed ones up to `limit`, newest first. Only the
+    borrowed list is cut, so an own-competition game is never pushed out by a newer borrowed one. Pure."""
+    return sorted(list(own) + list(foreign)[:max(0, limit - len(own))], key=lambda g: g['date'], reverse=True)
+
+
 RECHECK_S = 600          # sg-fair: a resolved, error-free entry checked within 10 minutes is carried, not re-read
 COMPONENT_SHARE = 0.35   # sg-fair: the component-model queue's share of research time while both queues have work
 
@@ -445,7 +451,7 @@ def _publish(sport, budget_s=20, results_at=None):
                 entry['games'] = enriched
                 if xc_target(identity):
                     # xc-1: under MIN_GAMES input games in the fixture's own competition -> also this player's games in
-                    # his other stored competitions (exact id), newest 20 overall; a line with enough is untouched
+                    # his other stored competitions (exact id), up to 20 games; a line with enough is untouched
                     from .expansion_forecasts import FORECAST_INPUTS, MIN_GAMES, forecast_inputs, own_inputs_kept
                     kept = own_inputs_kept(enriched, identity, offer['stat'], component=bool(component),
                                            inputs=forecast_inputs() if component else FORECAST_INPUTS)
@@ -453,8 +459,7 @@ def _publish(sport, budget_s=20, results_at=None):
                         foreign = _other_competition_games(root, xc_index, identity, offer, scope, component, before,
                                                            catalogs, history)
                         if foreign:
-                            entry['games'] = enriched = sorted(enriched + foreign, key=lambda g: g['date'],
-                                                               reverse=True)[:20]
+                            entry['games'] = enriched = with_borrowed(enriched, foreign)
                 if deep:
                     entry['games'], extra = enriched[:20], enriched[20:]    # the member-visible list stays the newest 20
                 match = next((m for m in matches if m['event_id'] == identity['event_id']), {})

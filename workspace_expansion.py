@@ -158,9 +158,24 @@ def _ua_pick(offer, f):
     return True
 
 
+def member_games(research):
+    """The card's game series (newest 20): research's games, minus what the forecast may not read - a gated FotMob
+    link's rows with SOCCER_FM_LINK_1203 off (fl-1203) and other-competition games where xc-1 does not apply."""
+    games = research.get('games') or []
+    identity = research.get('identity') or {}
+    if any(g.get('competition') for g in games):
+        from sports.expansion_forecasts import xcomp_applies
+        if not xcomp_applies(identity.get('competition')):
+            games = [g for g in games if not g.get('competition')]
+    if identity.get('player_id') and games:
+        from sports.expansion_soccer_detail import drop_gated_fotmob
+        games = drop_gated_fotmob(games, identity['player_id'])
+    return games[:20]
+
+
 def _record(o, research, forecast=None):
     identity = research['identity']
-    games = research['games'][:20]
+    games = member_games(research)
     rid = 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]
     def side(name):
         value = o['sides'].get(name)
@@ -307,7 +322,7 @@ def _build(srv, sport):
             pending.add((o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]))
             continue
         forecast = _forecast(o, research, doc.get('forecasts') or {}, doc.get('forecasts_at'))
-        if not research.get('games') and not (forecast and forecast.get('grade')):
+        if not member_games(research) and not (forecast and forecast.get('grade')):
             no_history += 1
             pending.add((o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]))
             continue
@@ -391,7 +406,7 @@ def line_doc(srv, sport, book, rid):
     if not x or not _eligible(x['offer'], sport, time.time()):
         return 404, {'error': 'offer_unavailable'}
     r, research = x['rec'], x['research']
-    games = [{**g, 'opponent': g.get('opponent') or '', 'date': g['date'][:10]} for g in research['games']]
+    games = [{**g, 'opponent': g.get('opponent') or '', 'date': g['date'][:10]} for g in member_games(research)]
     context = [{'label': 'History period', 'value': PERIODS.get(research['scope'], research['scope']), 'group': 'Game log'},
                {'label': 'Verified results', 'value': len(games), 'group': 'Game log'},
                {'label': 'Sources', 'value': ', '.join(sorted({g['source'] for g in games})), 'group': 'Game log'}]

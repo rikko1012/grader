@@ -19,6 +19,7 @@ from . import expansion_thin_tennis as thin_tennis
 from .contracts import now_utc, parse_utc
 from .expansion import COMPETITIONS, isolated_database
 from .expansion_history import atomic_json, FM_ZERO_STATS, fm_zero_fill_on, fm_zero_settle_on, tennis_history_depth_on, HISTORY_DEPTH_VERSION
+from .expansion_soccer_detail import GATED_PLAYERS, drop_gated_fotmob
 
 VERSION = 'expansion-count-predictive-v1.1'
 MIN_GAMES = 5
@@ -218,13 +219,15 @@ XCOMP_VERSION = 'xc-1'
 
 def xcomp_on():
     """xc-1 (soccer-history-1203): a soccer player with fewer than MIN_GAMES kept games in the fixture's own competition
-    also reads his games in the OTHER competitions that hold the same exact ESPN athlete id (a Coppa Italia line reads
-    the player's Serie A / Champions League games; a summer transfer reads his old league). Each game keeps its own
-    competition and passes the input check by THAT competition (history_input_kept), so only already-tested
-    (competition, source, stat) rows can carry weight; a line with MIN_GAMES own-competition games is untouched.
-    Research (worker) reads the other stores; member requests read research.json only. Default OFF - an owner call
-    after the board preview (cs2_scout_ops/logs/soccer_history_1203/). SOCCER_XCOMP_HISTORY=1 turns it on; with it
-    off a carried research entry's other-competition games are ignored (rollback)."""
+    also reads his games in the OTHER competitions that hold the same exact ESPN athlete id (a Champions League line
+    reads the player's league games). Only games still in the other competition's 100-day match catalog are found (the
+    history job prunes matches.json at today - 100 days), so a summer transfer's old league counts only for its last
+    100 days. Each game keeps its own competition and passes the input check by THAT competition (history_input_kept),
+    so only already-tested (competition, source, stat) rows can carry weight; a line with MIN_GAMES own-competition
+    games is untouched. Research (worker) reads the other stores; member requests read research.json only. Default OFF
+    and, with XCOMP_PASSED_TARGETS empty, a no-op even when on. SOCCER_XCOMP_HISTORY=1 turns it on; with it off (or a
+    fixture outside XCOMP_PASSED_TARGETS) a carried research entry's other-competition games are ignored by the forecast
+    and the card (rollback)."""
     import os
     return os.environ.get('SOCCER_XCOMP_HISTORY', '0') == '1'
 
@@ -234,10 +237,17 @@ def xcomp_on():
 #   domestic cups, ESPN  : n 7601 / 105 matches, bias -0.027, ECE-ctl CI [0.012, 0.039]  -> FAILED (Brier ON-OFF
 #                          +0.0019..+0.0089, Under share 77% -> 90%)
 #   domestic cups, FotMob: not scored (no cup FotMob rows)                                 -> not tested
-#   Champions League, ESPN  : n 7055 / 275 matches, bias -0.002, ECE-ctl CI [-0.002, 0.018] -> passed
-#   Champions League, FotMob: n 3315 / 109 matches, bias +0.008, ECE-ctl CI [-0.006, 0.025] -> passed
-# So the flag reads other competitions only for fixtures in the competitions that passed; a cup line stays the prior.
-XCOMP_PASSED_TARGETS = frozenset({'uefa.champions'})
+#   Champions League, ESPN  : n 7055 / 275 matches, bias -0.002, ECE-ctl CI [-0.002, 0.018] -> calibration-only pass
+#   Champions League, FotMob: n 3315 / 109 matches, bias +0.008, ECE-ctl CI [-0.006, 0.025] -> calibration-only pass
+# The Champions League pass is calibration-only; selection, per-stat and real-line checks are NOT met (review
+# 2026-12-03): FotMob passes_attempted side hit 49.9% ON vs 55.4% OFF with 99.4% Unders, ESPN saves 47.4% vs 56.8%,
+# pooled FotMob side hit 63.7% vs 65.1% and Under share 79% -> 90%. So NO competition is listed and the flag reads
+# nothing. Preconditions before any competition is listed here: (1) re-score with production's FotMob zero-fill
+# behaviour (SOCCER_FM_ZERO_FILL off for crosses / attempted_dribbles); (2) score the component path (fantasy / sums);
+# (3) per-stat results with match-clustered CIs, role from pre-match rows only; (4) hit rate at real offered lines with
+# the Over/Under share. Also: merge-not-shrink of player-competitions.json is in; carrying the previous research entry
+# when the index or another store cannot be read is NOT (a failed read drops the borrowed games until the next read).
+XCOMP_PASSED_TARGETS = frozenset()      # none passed the full check (above)
 
 
 def xcomp_applies(competition):
@@ -337,6 +347,9 @@ def fit(offer, facts, now):
     ident = facts.get('identity') or {}
     if not ident or parse_utc(offer['start']) <= parse_utc(now):
         return None, 'identity_or_start'
+    if ident.get('player_id') in GATED_PLAYERS:
+        # fl-1203 rollback guard: SOCCER_FM_LINK_1203 off -> a gated FotMob link's stored rows are ignored (as on main)
+        facts = {**facts, 'games': drop_gated_fotmob(facts.get('games') or [], ident['player_id'])}
     event = facts.get('event') or {}
     if (event.get('event_id') != ident['event_id'] or event.get('status') != 'scheduled' or
             not event.get('start') or parse_utc(event['start']) <= parse_utc(now)):

@@ -2,8 +2,10 @@
 
 Cause 1/2 (xc-1, SOCCER_XCOMP_HISTORY, default OFF): a cup fixture read only its own competition's store, and every
 game was judged by the FIXTURE's competition, so a Coppa Italia line never used the same exact ESPN player's Serie A
-games. The walk-forward passed for Champions League fixtures only (cups failed), so the shipped flag reads other
-competitions for XCOMP_PASSED_TARGETS fixtures only; mechanism tests on a cup fixture widen that list explicitly. Cause 3: FotMob 'Joshua King' never joined ESPN 'Josh King' (exact names only) - a verified exact-id link.
+games. Cups failed the walk-forward and the Champions League pass was calibration-only (selection / per-stat / real-line
+checks not met), so XCOMP_PASSED_TARGETS is empty and the flag reads nothing; mechanism tests widen that list
+explicitly (cup_target). Cause 3: FotMob 'Joshua King' never joined ESPN 'Josh King' (exact names only) - a verified
+exact-id link, behind SOCCER_FM_LINK_1203 (default OFF; off also ignores rows already stored for him = rollback).
 Cause 4 (ps-1, SOCCER_PRIOR_SHRINK, default OFF): the prior-only chance pulled toward 50%, side unchanged.
 """
 import copy
@@ -42,19 +44,23 @@ def cup_facts(values, comp='ita.1', stat_source='espn', own=()):
 
 @pytest.fixture
 def cup_target(monkeypatch):
-    """Mechanism tests on a cup fixture: widen the passed-target list (the shipped list is the Champions League only)."""
+    """Mechanism tests: widen the passed-target list (the shipped list is empty)."""
     monkeypatch.setattr(model, 'XCOMP_PASSED_TARGETS', frozenset({CUP, 'uefa.champions'}))
 
 
 # ---------------------------------------------------------------- xc-1 (forecast side)
 
-def test_cup_line_stays_the_prior_with_the_flag_on_cups_failed_the_walk_forward(monkeypatch):
+@pytest.mark.parametrize('comp', [CUP, 'uefa.champions'])
+def test_no_competition_listed_cup_and_ucl_lines_stay_the_prior_with_the_flag_on(monkeypatch, comp):
+    # review 2026-12-03: the UCL pass was calibration-only (side hit / per-stat / real-line checks not met)
     monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
-    assert CUP not in model.XCOMP_PASSED_TARGETS and 'uefa.champions' in model.XCOMP_PASSED_TARGETS
+    assert model.XCOMP_PASSED_TARGETS == frozenset() and not model.xcomp_applies(comp)
     offer, facts = cup_facts([2, 1, 3, 0, 2, 1, 2, 4])
+    facts['identity']['competition'] = comp
     on, _ = model.make_forecast(offer, facts, NOW)
     monkeypatch.delenv('SOCCER_XCOMP_HISTORY')
     bare_offer, bare = cup_facts([])
+    bare['identity']['competition'] = comp
     assert on == model.make_forecast(bare_offer, bare, NOW)[0] and on['sample'] == 0
     comp_offer, comp_facts = facts_with([1, 0, 2, 0, 1, 0, 1, 1], [['espn', 'assists'], ['espn', 'goals']], comp=CUP)
     comp_offer.update(stat='goals_assists', line=.5)
@@ -66,7 +72,7 @@ def test_cup_line_stays_the_prior_with_the_flag_on_cups_failed_the_walk_forward(
     assert model.make_forecast(comp_offer, comp_facts, NOW)[0] == off_c and off_c['sample'] == 0
 
 
-def test_champions_league_line_with_no_own_games_reads_the_league(monkeypatch):
+def test_champions_league_line_with_no_own_games_reads_the_league(monkeypatch, cup_target):
     offer, facts = cup_facts([2, 1, 3, 0, 2, 1, 2, 4])
     facts['identity']['competition'] = 'uefa.champions'
     monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
@@ -96,7 +102,7 @@ def test_cup_line_flag_off_is_the_prior_alone_byte_identical(monkeypatch):
     assert f == g and f['sample'] == 0 and f['thin_model']['games'] == 0 and 'history_competitions' not in f
 
 
-def test_own_competition_with_five_games_is_untouched(monkeypatch):
+def test_own_competition_with_five_games_is_untouched(monkeypatch, cup_target):
     monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
     offer, facts = fixture()                                       # eng.1, 10 own games
     plain = model.make_forecast(offer, copy.deepcopy(facts), NOW)[0]
@@ -107,7 +113,7 @@ def test_own_competition_with_five_games_is_untouched(monkeypatch):
     assert model.make_forecast(offer, facts, NOW)[0] == plain
 
 
-def test_thin_own_history_is_topped_up_by_other_competitions(monkeypatch):
+def test_thin_own_history_is_topped_up_by_other_competitions(monkeypatch, cup_target):
     monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
     own = fixture()[1]['games'][:2]                               # 2 own eng.1 games
     offer, facts = cup_facts([2, 1, 3], comp='eng.1', own=own)      # a Champions League line, 2 own UCL games
@@ -167,23 +173,45 @@ def test_player_competition_index_is_exact_ids_from_final_rosters(tmp_path):
     assert history.load_player_competitions(tmp_path) == {}
 
 
+def test_player_competition_index_never_shrinks_when_a_catalog_was_not_read(tmp_path):
+    one, two = 'soccer:player:espn:1', 'soccer:player:espn:2'
+    final = lambda *ids: {'status': 'final', 'players': [{'id': i} for i in ids]}
+    history.write_player_competitions(tmp_path, {'ita.1': {'a': final(one, two)}, 'uefa.champions': {'c': final(one)}})
+    # ita.1's catalog failed to read this run: its players keep it; the read UCL catalog replaces its own part
+    history.write_player_competitions(tmp_path, {'uefa.champions': {'c': final(two)}})
+    assert history.load_player_competitions(tmp_path) == {one: ['ita.1'], two: ['ita.1', 'uefa.champions']}
+    # a read catalog that no longer lists a player drops him from it
+    history.write_player_competitions(tmp_path, {'ita.1': {'a': final(two)}, 'uefa.champions': {}})
+    assert history.load_player_competitions(tmp_path) == {two: ['ita.1']}
+
+
+def test_borrowed_games_never_push_out_own_competition_games():
+    own = [{'event_id': f'o{i}', 'date': f'2026-10-0{i + 1}'} for i in range(3)]
+    foreign = [{'event_id': f'f{i}', 'date': f'2026-11-{30 - i:02}', 'competition': 'ita.1'} for i in range(25)]
+    out = research.with_borrowed(own, foreign)
+    assert len(out) == 20 and {g['event_id'] for g in own} <= {g['event_id'] for g in out}
+    assert [g['date'] for g in out] == sorted((g['date'] for g in out), reverse=True)
+    assert [g['event_id'] for g in out[:17]] == [f'f{i}' for i in range(17)]
+    assert research.with_borrowed(own, []) == sorted(own, key=lambda g: g['date'], reverse=True)
+
+
 PID = 'soccer:player:espn:258307'
 JUV, SAS = 'soccer:team:espn:111', 'soccer:team:espn:3997'
 START = '2026-12-03T20:00:00Z'
 RNOW = '2026-12-03T17:00:00Z'
 
 
-def _soccer_research_root(tmp_path, monkeypatch):
+def _soccer_research_root(tmp_path, monkeypatch, fixture_comp=CUP):
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
     root = tmp_path / 'soccer'
     root.mkdir()
     parts = [{'id': SAS, 'name': 'Sassuolo'}, {'id': JUV, 'name': 'Juventus'}]
-    cup = {'event_id': f'soccer:espn:{CUP}:9:9', 'competition': CUP, 'start': START, 'status': 'scheduled',
+    cup = {'event_id': f'soccer:espn:{fixture_comp}:9:9', 'competition': fixture_comp, 'start': START, 'status': 'scheduled',
            'participants': parts, 'players': [{'id': PID, 'name': 'Bremer', 'team_id': JUV}]}
     offer = {'sport': 'soccer', 'platform': 'prizepicks', 'offer_id': 'o1', 'revision': 'r1', 'event_id': 'pp:e',
              'player_id': 'pp:p', 'stat': 'shots', 'scope': 'full_game', 'line': .5, 'start': START, 'observed_at': RNOW,
              'sides': {'over': {}, 'under': {}}, 'player': 'Bremer', 'team': 'Juventus', 'teams': ['Sassuolo', 'Juventus'],
-             'competition_code': CUP, 'variant': 'standard'}
+             'competition_code': fixture_comp, 'variant': 'standard'}
     atomic_json(root / 'board.json', {'sport': 'soccer', 'offers': [offer]})
     atomic_json(root / 'current-matches.json', [cup])
     league, catalog = isolated_database(tmp_path, 'ita.1'), {}
@@ -202,21 +230,22 @@ def _soccer_research_root(tmp_path, monkeypatch):
                             'players': [{'id': PID, 'name': 'Bremer', 'team_id': JUV}]}
         assert not store.put_many(c, rows).get('quarantined', 0)
     atomic_json(league.parent / 'matches.json', catalog)
-    with closing(store.connect(isolated_database(tmp_path, CUP))) as c:
+    with closing(store.connect(isolated_database(tmp_path, fixture_comp))) as c:
         store.put_many(c, [Event(cup['event_id'], 'soccer', 2026, 'unknown', None, None, START, 'espn',
                                  status='scheduled', observed_at=RNOW, known_at=RNOW)])
-    atomic_json(isolated_database(tmp_path, CUP).parent / 'matches.json', {cup['event_id']: cup})
+    atomic_json(isolated_database(tmp_path, fixture_comp).parent / 'matches.json', {cup['event_id']: cup})
     history.write_player_competitions(root, {'ita.1': catalog})
     monkeypatch.setattr(boards, 'board', lambda req: (200, {'offers': [offer]}))
     return root, offer
 
 
-def test_research_flag_on_leaves_a_cup_line_alone_with_the_shipped_targets(tmp_path, monkeypatch):
-    root, offer = _soccer_research_root(tmp_path, monkeypatch)
+@pytest.mark.parametrize('comp', [CUP, 'uefa.champions'])
+def test_research_flag_on_reads_no_other_store_with_the_shipped_targets(tmp_path, monkeypatch, comp):
+    root, offer = _soccer_research_root(tmp_path, monkeypatch, comp)
     monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
     research.publish('soccer')
     on = research.saved('soccer')['players'][research.key(offer)]
-    assert on['identity']['competition'] == CUP and on['games'] == []
+    assert on['identity']['competition'] == comp and on['games'] == []
     assert '|xc1' not in json.loads((root / 'research-carry.json').read_text())[research.key(offer)]
 
 
@@ -244,13 +273,33 @@ def test_research_reads_the_other_store_only_with_the_flag(tmp_path, monkeypatch
 
 # ---------------------------------------------------------------- cause 3: FotMob 'Joshua King' = ESPN 'Josh King'
 
-def test_fotmob_joshua_king_joins_espn_josh_king_by_exact_ids():
+KING = 'soccer:player:espn:409541'
+
+
+def king_detail():
     match, body = detail_fixture()
     match.update(competition='eng.1', event_id='soccer:espn:eng.1:1:1')
-    match['players'][0].update(id='soccer:player:espn:409541', name='Josh King')
+    match['players'][0].update(id=KING, name='Josh King')
     body['general'].update(leagueId=47, parentLeagueId=47)
     body['content']['playerStats']['1'].update(id=1422593, name='Joshua King')
     match['participants'][0]['name'] = 'Santos'
+    return match, body
+
+
+def test_king_link_is_off_by_default_never_joined(monkeypatch):
+    # review 2026-12-03 BLOCKER: the link moves live grades, so it waits behind SOCCER_FM_LINK_1203 (default OFF)
+    monkeypatch.delenv('SOCCER_FM_LINK_1203', raising=False)
+    match, body = king_detail()
+    feed = detail.parse_detail(body, 'eng.1', [match], NOW)
+    assert not feed.records and '1422593' not in detail.PLAYER_LINKS
+    assert feed.rejected == [{'reason': 'fotmob_player_unlinked', 'fotmob_id': '1422593', 'name': 'Joshua King',
+                              'team_id': 'a', 'event_id': 'soccer:espn:eng.1:1:1'}]
+    assert not detail.repair_match(match)                   # off: his matches are never re-read (or marked repaired)
+
+
+def test_fotmob_joshua_king_joins_espn_josh_king_by_exact_ids(monkeypatch):
+    monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
+    match, body = king_detail()
     records = detail.parse_detail(body, 'eng.1', [match], NOW).records
     assert {r.stat: r.value for r in records}['passes_attempted'] == 46
     assert {r.participant_id for r in records} == {'soccer:player:espn:409541'}
@@ -279,26 +328,98 @@ def test_unlinked_fotmob_players_are_listed_for_verified_links(tmp_path):
     assert detail.trim_unlinked({'1422593': {'last_seen': NOW}}, datetime(2026, 11, 18, tzinfo=timezone.utc)) == {}
 
 
-def test_king_link_rereads_only_his_matches_never_repaired_brazil_ones(tmp_path):
+def king_repair_setup(tmp_path):
     match, body = detail_fixture()
-    king = dict(match, event_id='king', players=[{'id': 'soccer:player:espn:409541', 'name': 'Josh King',
-                                                    'team_id': 'a'}])
+    king = dict(match, event_id='king', players=[{'id': KING, 'name': 'Josh King', 'team_id': 'a'}])
     bidu = dict(match, event_id='bidu', players=[{'id': 'soccer:player:espn:287774', 'name': 'Matheus Bidu',
                                                     'team_id': 'a'}])
     plain = dict(match, event_id='plain')
     stamp = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
     (tmp_path / 'detail-history-state.json').write_text(json.dumps({k: stamp for k in ('king', 'bidu', 'plain')}))
     (tmp_path / 'detail-identity-rechecks.json').write_text(json.dumps({'bidu': detail.IDENTITY_REPAIR}))
-    asked = []
+    return {'bra.1': {'k': king, 'b': bidu, 'p': plain}}
 
-    def get(url, params):
-        asked.append(params)
-        return {'leagues': []}
-    detail.collect_details({'bra.1': {'k': king, 'b': bidu, 'p': plain}}, get, lambda *a: True, tmp_path)
+
+def test_king_link_off_never_rereads_or_marks_his_matches(tmp_path, monkeypatch):
+    # off must leave his matches unmarked, or turning the flag on later would never re-read them
+    monkeypatch.delenv('SOCCER_FM_LINK_1203', raising=False)
+    asked = []
+    detail.collect_details(king_repair_setup(tmp_path), lambda url, p: asked.append(p) or {'leagues': []},
+                           lambda *a: True, tmp_path)
+    assert asked == []
+    assert json.loads((tmp_path / 'detail-identity-rechecks.json').read_text()) == {'bidu': detail.IDENTITY_REPAIR}
+
+
+def test_king_link_rereads_only_his_matches_never_repaired_brazil_ones(tmp_path, monkeypatch):
+    monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
+    asked = []
+    detail.collect_details(king_repair_setup(tmp_path), lambda url, p: asked.append(p) or {'leagues': []},
+                           lambda *a: True, tmp_path)
     assert len(asked) == 1                                  # one date read: the King match is due, nothing else is
     saved = json.loads((tmp_path / 'detail-identity-rechecks.json').read_text())
     assert saved['bidu'] == detail.IDENTITY_REPAIR and saved['king']['version'] == detail.IDENTITY_REPAIR
     assert 'plain' not in saved
+
+
+def king_facts(stat, values, source='fotmob', sources=None):
+    """King's eng.1 line: `values` are stored games read from `source` (FotMob rows exist only through the link)."""
+    offer, facts = fixture()
+    offer.update(stat=stat, line=30.5 if stat == 'passes_attempted' else 9.5, role='Forward')
+    facts['identity']['player_id'] = KING
+    facts['games'] = []
+    for i, v in enumerate(values):
+        stamp = (datetime(2026, 11, 16, tzinfo=timezone.utc) - timedelta(days=i)).isoformat()
+        g = {'event_id': f'soccer:old:{i}', 'date': stamp, 'known_at': stamp, 'value': v, 'source': source}
+        if sources:
+            g['sources'] = stats.pack_sources(sources)
+        facts['games'].append(g)
+    return offer, facts
+
+
+FANTASY_SRC = [['espn', 'goals'], ['fotmob', 'minutes'], ['fotmob', 'passes_attempted']]
+
+
+@pytest.mark.parametrize('stat,values,sources', [
+    ('passes_attempted', [33, 29, 41, 30, 35, 28, 37, 31, 33, 34], None),
+    ('fantasy_outfield', [8.35, 12.1, 5.6, 22.4, 9.05, 7.5, 11.0, 6.2], FANTASY_SRC)])
+def test_king_flag_off_ignores_stored_fotmob_rows_rollback(monkeypatch, stat, values, sources):
+    # flag on, rows stored, flag off: the forecast must be main's (no FotMob row ever joined him there)
+    offer, facts = king_facts(stat, values, sources=sources)
+    bare_offer, bare = king_facts(stat, [])
+    monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
+    on, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+    assert on['sample'] == len(values)
+    monkeypatch.setenv('SOCCER_FM_LINK_1203', '0')
+    off, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+    assert off == model.make_forecast(bare_offer, bare, NOW)[0] and off['sample'] == 0
+
+
+def test_king_flag_off_keeps_his_espn_games_and_other_players_fotmob_games(monkeypatch):
+    monkeypatch.delenv('SOCCER_FM_LINK_1203', raising=False)
+    offer, facts = king_facts('shots', [2, 1, 3, 0, 2, 1], source='espn')
+    offer['line'] = 1.5
+    assert model.make_forecast(offer, facts, NOW)[0]['sample'] == 6
+    offer, facts = king_facts('passes_attempted', [33, 29, 41, 30, 35, 28])
+    facts['identity']['player_id'] = 'soccer:player:espn:1'
+    assert model.make_forecast(offer, facts, NOW)[0]['sample'] == 6
+
+
+def test_card_series_drops_what_the_forecast_may_not_read(monkeypatch):
+    import workspace_expansion as wx
+    own = [{'event_id': 'o', 'date': '2026-11-20', 'value': 30, 'source': 'espn'}]
+    fm = [{'event_id': 'f', 'date': '2026-11-21', 'value': 31, 'source': 'fotmob'}]
+    tagged = [{'event_id': 't', 'date': '2026-11-22', 'value': 2, 'source': 'espn', 'competition': 'ita.1'}]
+    king = {'identity': {'player_id': KING, 'competition': 'eng.1'}, 'games': tagged + fm + own}
+    monkeypatch.delenv('SOCCER_FM_LINK_1203', raising=False)
+    monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
+    assert wx.member_games(king) == own                    # xc-1 not applicable (no target) + King link off
+    monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
+    assert wx.member_games(king) == fm + own
+    monkeypatch.setattr(model, 'XCOMP_PASSED_TARGETS', frozenset({'eng.1'}))
+    assert wx.member_games(king) == tagged + fm + own
+    other = {'identity': {'player_id': 'soccer:player:espn:1', 'competition': 'eng.1'}, 'games': fm + own}
+    monkeypatch.setenv('SOCCER_FM_LINK_1203', '0')
+    assert wx.member_games(other) == fm + own              # only the gated player's FotMob rows are hidden
 
 
 # ---------------------------------------------------------------- cause 4: ps-1 prior-only chance shrink

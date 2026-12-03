@@ -1375,8 +1375,15 @@ _ESPN_PLAYER = 'soccer:player:espn:'
 
 def write_player_competitions(directory, catalogs):
     """History job (worker) only, soccer, SOCCER_XCOMP_HISTORY=1: player-competitions.json, compact (ESPN number ->
-    competition indexes). -> players written, or None when it would pass its read limit (the previous file is kept)."""
+    competition indexes). -> players written, or None when it would pass its read limit (the previous file is kept).
+    A competition whose catalog was not read this run (read error, over 5 MB, absent) keeps its previous players: the
+    index never shrinks because a catalog was missing (transient-failure rule); a read catalog replaces its own part."""
     index = player_competitions(catalogs)
+    read = set(catalogs or ())
+    for pid, comps in load_player_competitions(directory).items():
+        carried = [c for c in comps if c not in read]
+        if carried:
+            index[pid] = sorted(set(index.get(pid, ())) | set(carried))
     comps = sorted({c for v in index.values() for c in v})
     at = {c: i for i, c in enumerate(comps)}
     doc = {'version': 'xc-1', 'at': now_utc(), 'competitions': comps,
