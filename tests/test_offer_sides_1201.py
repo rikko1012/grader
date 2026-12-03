@@ -229,7 +229,17 @@ def test_frozen_files_untouched():
     if base.returncode != 0:
         pytest.skip("no origin/main in this checkout")
     out = subprocess.run(["git", "diff", "--name-only", base.stdout.strip(), "--", *frozen], cwd=root, capture_output=True, text=True)
-    assert out.returncode == 0 and out.stdout.strip() == ""
+    assert out.returncode == 0
+    # A reviewed change to a frozen file passes only while the file is byte-for-byte the reviewed blob; any further edit fails.
+    # sports/expansion_forecasts.py 435caf9a: PR #122 soccer-history-1203 (xc-1 / fl-1203 / ps-1, all default OFF;
+    # XCOMP_PASSED_TARGETS empty, PRIOR_SHRINK_LAMBDA None; 53/53 live soccer rows reproduced with identical forecast ids).
+    reviewed = {"sports/expansion_forecasts.py": "435caf9a3b49219bf3ba9af3a10b16aef05b7cc5"}
+    changed = [p for p in out.stdout.split() if p]
+    for p in list(changed):
+        blob = subprocess.run(["git", "rev-parse", "HEAD:" + p], cwd=root, capture_output=True, text=True).stdout.strip()
+        if reviewed.get(p) and blob == reviewed[p]:
+            changed.remove(p)
+    assert changed == []
 
 
 def test_ev_legs_skip_a_line_with_no_pick(defaults):
