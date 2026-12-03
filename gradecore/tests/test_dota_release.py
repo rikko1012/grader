@@ -173,20 +173,22 @@ def test_look_passes_then_is_idempotent_and_authorises_only_with_owner_flag(tmp_
     assert (tmp_path / c["file"]).read_bytes() == before
 
 
-def test_too_few_under_legs_fails_threshold_5_as_written(tmp_path):
+def test_too_few_under_legs_fails_threshold_5_as_written(tmp_path, monkeypatch):
     rows = []
     for i in range(700):                                                   # Underdog-style Over-only lines
         rows += leg_rows(i, T0 + timedelta(hours=8 * 24 * i / 700), sides=("over",), win=i % 10 < 7)
-    c = dr.run(rows, tmp_path, now=iso(T0 + timedelta(days=9)))["cohorts"][COHORT]
+    monkeypatch.setattr(dr, "_wall", lambda: T0 + timedelta(days=9))
+    c = dr.run(rows, tmp_path)["cohorts"][COHORT]
     t5 = next(t for t in c["thresholds"] if t["id"] == 5)
     assert t5["pass"] is False and c["verdict"] == dr.NOT_PASSED and c["look"] == 1
 
 
-def test_next_look_only_after_250_more_decided_legs(tmp_path):
+def test_next_look_only_after_250_more_decided_legs(tmp_path, monkeypatch):
     rows = []
     for i in range(520):
         rows += leg_rows(i, T0 + timedelta(hours=8 * 24 * i / 520), sides=("over",), win=i % 10 < 7)
-    now = iso(T0 + timedelta(days=9))
+    monkeypatch.setattr(dr, "_wall", lambda: T0 + timedelta(days=9))
+    now = None
     assert dr.run(rows, tmp_path, now=now)["cohorts"][COHORT]["look"] == 1
     more = []
     for i in range(520, 700):
@@ -228,11 +230,12 @@ def test_unregistered_cohort_never_reaches_a_look(tmp_path):
     assert not (tmp_path / "looks.json").exists()
 
 
-def test_threshold_3_fails_when_any_decided_leg_lacks_c1(tmp_path):
+def test_threshold_3_fails_when_any_decided_leg_lacks_c1(tmp_path, monkeypatch):
     rows = strong(700)
     first = next(r for r in rows if r["kind"] == "forecast")
     first["c1_mean"] = None
-    c = dr.run(rows, tmp_path, now=iso(T0 + timedelta(days=9)))["cohorts"][COHORT]
+    monkeypatch.setattr(dr, "_wall", lambda: T0 + timedelta(days=9))
+    c = dr.run(rows, tmp_path)["cohorts"][COHORT]
     t3 = next(t for t in c["thresholds"] if t["id"] == 3)
     assert t3["pass"] is False and t3["value"]["legs_with_c1"] == 699 and t3["value"]["decided_legs"] == 700
     assert c["verdict"] == dr.NOT_PASSED
@@ -259,8 +262,19 @@ def test_a_clock_alone_never_satisfies_threshold_1(tmp_path):
     with pytest.raises(ValueError):
         dr.run(rows, tmp_path, now=iso(T0 + timedelta(days=500)))
     s = dr.run(strong(700), tmp_path / "b", now=iso(T0 + timedelta(days=9)))
-    look = json.loads((tmp_path / "b" / s["cohorts"][COHORT]["file"]).read_text())
-    assert look["now_source"] == "supplied" and dp.status(look, COHORT, {dp.PROMOTE_ENV: COHORT})["letters"] is False
+    c = s["cohorts"][COHORT]
+    prev = json.loads((tmp_path / "b" / c["file"]).read_text())
+    assert c["look"] is None and c["file"].endswith("_preview.json") and not (tmp_path / "b" / "looks.json").exists()
+    assert prev["kind"] == "preview" and prev["now_source"] == "supplied" and prev["digest"] == dp.body_digest(prev)
+    assert dp.status(prev, COHORT, {dp.PROMOTE_ENV: COHORT})["letters"] is False
+    # the same rows on the wall clock then take look 1 (the preview spent nothing)
+    import gradecore.dota_release as mod
+    mod_wall = mod._wall
+    try:
+        mod._wall = lambda: T0 + timedelta(days=9)
+        assert dr.run(strong(700), tmp_path / "b")["cohorts"][COHORT]["look"] == 1
+    finally:
+        mod._wall = mod_wall
 
 
 def test_a_row_without_a_timestamp_is_left_out_and_counted(tmp_path):

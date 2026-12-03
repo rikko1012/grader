@@ -40,3 +40,21 @@ def test_health_payload_does_not_carry_it():
     start = src.index("def _health_diagnostics")
     body = src[start:src.index("\ndef ", start + 10)]
     assert "dota_release" not in body
+
+
+def test_estimate_loader_status_is_in_owner_tools_only(monkeypatch):
+    """The identity-conflict count (an estimate withheld because the card's DLTV player differs) reaches /admin/diagnostics.json;
+    memory only; off with the SHOW flag."""
+    import dota_estimates as est
+    monkeypatch.delenv("SCOUT_DOTA_FORECAST_SHOW", raising=False)
+    assert server.dota_estimates_status() is None
+    monkeypatch.setenv("SCOUT_DOTA_FORECAST_SHOW", "1")
+    est.reset()
+    est.count_conflict()
+    st = server.dota_estimates_status()
+    assert st["identity_conflicts"] == 1 and "stats" in st
+    est.reset()
+    src = Path(server.__file__).read_text(encoding="utf-8")
+    assert "dota_estimates=dota_estimates_status()" in src
+    start = src.index("def _health_diagnostics")
+    assert "dota_estimates" not in src[start:src.index("\ndef ", start + 10)]

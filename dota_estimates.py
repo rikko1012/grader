@@ -185,7 +185,7 @@ def _window(prefix, n_hist):
     cap = RECENT_MAPS if prefix == 'recent_' else PLAYER_MAPS
     n = min(cap, int(n_hist)) if _num(n_hist) else None
     if n is None:
-        return f'Last {cap} maps or fewer'
+        return 'Recent maps' if prefix == 'recent_' else 'Player history'
     return f'Last {n} map' if n == 1 else f'Last {n} maps'
 
 
@@ -223,7 +223,8 @@ def reasons(body, artifact, stat, n_maps):
         if not _num(base) or abs(mean - base) > 1e-6 * max(1.0, abs(base)):
             return []
         coef, out = artifact['coefficients'], []
-        n_hist = inputs.get('sample_maps')
+        # the player's real window: the frozen C1 basis always carries sample_maps (consumed or not)
+        n_hist = ((body.get('inputs') or {}).get('c1_basis') or {}).get('sample_maps', inputs.get('sample_maps'))
         for key, (i, z) in zs.items():                        # inputs missing for this forecast are never reasons
             # that ONE input at its training median: its own term leaves the log mean, every other term stays (O(keys) total)
             alt = sum(math.exp(logs[c] - coef[1 + i][c] * z) for c in cols) * n_maps

@@ -5182,6 +5182,13 @@ def dota_release_status():
     return {"state": "ok", **doc} if doc else {"state": "unreadable"}
 
 
+def dota_estimates_status():
+    """Owner tools only: the member estimate loader's in-memory status (indexed rows, withdrawn, reasons, identity conflicts
+    withheld). Memory only, no file read; None while SCOUT_DOTA_FORECAST_SHOW is off."""
+    import dota_estimates
+    return dota_estimates.status() if dota_estimates.show_enabled() else None
+
+
 def _health_diagnostics():
     # These diagnostics can wait on SQLite, Postgres or a directory scan.
     # Render liveness must not wait for them. Freshness is explicit in the response.
@@ -5709,7 +5716,7 @@ class Handler(BaseHTTPRequestHandler):
                 extra = {"closing_lines": closing_lines_status()} if os.environ.get("SCOUT_CLOSING_LINES") == "1" else {}
                 return self.send(200, dict(_DIAG["data"], map1_results=map1_results_status(), map_chance_check=map_chance_check_status(),
                                            letter_containment=letter_containment.snapshot(), chance_calibration=esports_cal.status(),
-                                           dota_release=dota_release_status(), **extra))
+                                           dota_release=dota_release_status(), dota_estimates=dota_estimates_status(), **extra))
             if u.path in ("/content-book", "/content-book.md"):
                 # the video creator's content book (owner 2026-10-19): the 1,000-idea library + today's real lines, built
                 # on every load from verified saved forecasts (posts.drafts). Admin token, or CONTENT_BOOK_KEY - a separate

@@ -419,6 +419,19 @@ def test_a_card_whose_history_player_differs_from_the_forecast_player_shows_neit
     assert all('dota_estimate' in x for x in rows)
 
 
+def test_reason_windows_use_the_forecasts_own_history_count(show):
+    con = sqlite3.connect(str(show['dir'] / 'forecasts.db'))
+    body = json.loads(con.execute('SELECT body FROM forecasts').fetchone()[0])
+    art = json.loads(con.execute('SELECT body FROM models').fetchone()[0])['artifact']
+    con.close()
+    n = body['inputs']['c1_basis']['sample_maps']
+    assert isinstance(n, int) and n > 0
+    rs = est.reasons(body, art, est.stat_key(body['identity']['stat']), 2)
+    labels = [x['label'] for x in rs if x['key'].startswith(('player_', 'recent_')) and x['key'] not in est.SPECIAL]
+    assert all(l.startswith('Last ') for l in labels) and not any('or fewer' in l for l in labels)
+    assert all(f'Last {min(40, n)} maps' in l for l in labels if not l.startswith('Last 10 ') and 'recent' not in l)
+
+
 def test_reasons_are_computed_once_per_forecast_across_reloads(show):
     cache = {}
     index, stats = est.load(show['dir'] / 'forecasts.db', cache=cache)
@@ -468,7 +481,8 @@ def test_reason_labels_name_the_real_window_group_and_unit():
     assert labels['opponent_lane_strength_gold'].startswith('Opposite-lane players') and 'Opponent team' not in labels['opponent_lane_strength_xp']
     assert labels['player_kills'] == 'Last 12 maps: kills a map' and labels['recent_kills'] == 'Last 10 maps: kills a map'
     assert est.describe('player_kills', 3.0, 300)[0] == 'Last 40 maps: kills a map'
-    assert est.describe('player_kills', 3.0, None)[0] == 'Last 40 maps or fewer: kills a map'
+    assert est.describe('player_kills', 3.0, None)[0] == 'Player history: kills a map'      # no hedge wording
+    assert all('or fewer' not in est.describe(k, 3.0, None)[0] for k in keys)
     assert labels['opponent_won'].startswith('Opponent team') and labels['team_won'].startswith('Own team')
     assert est.describe('player_kill_share', 0.25, 12)[1] == '25%'
 
@@ -501,27 +515,34 @@ def test_the_card_request_never_opens_sqlite(show, monkeypatch):
         assert st == 200 and doc['dota']['estimate']
 
 
-def test_the_web_process_never_imports_the_engine_or_numpy(show):
-    """Request-path lens: the loader, the gate and a board + card build import neither numpy nor the engine (a fresh process:
-    pytest itself has imported them)."""
+def test_the_web_process_never_imports_the_engine_or_numpy(show, tmp_path):
+    """Request-path lens: the loader, the gate, a board build and every card import neither numpy nor the engine (a fresh
+    process: pytest itself has imported them)."""
     import os
     import subprocess
+    (tmp_path / 'body.json').write_text(json.dumps(show['body']), encoding='utf-8')
     code = r'''
-import json, sys, os
-import dota_estimates as est, workspace_dota as d
+import json, sys, time
 from pathlib import Path
+import dota_estimates as est, dota_underdog as du, workspace_dota as d
 index, stats = est.load(Path(sys.argv[1]) / 'forecasts.db')
 assert stats['indexed'] == 2 and stats['errors'] == 0, stats
-rec = {'offer': {'platform': 'underdog', 'offer_id': 'x', 'revision': 'y', 'line': 1.5, 'over': {'offered': True}},
-       'event': {'id': 'e', 'start_utc': '2099-01-01T00:00:00+00:00'}, 'player': {'id': 'p', 'source_id': '1'},
-       'market': {'stat': 'Kills', 'period': 'Maps 1-2'}, 'scout': {'hold': {}}}
 est.current = lambda now=None: (index, False)
-d._apply_estimates([rec])
+now = time.time()
+rows = d.ud_normalize(du.parse(json.loads(Path(sys.argv[2]).read_text()), now), du.stamp(now))
+d._pest().clear()
+d._apply_estimates(rows)
+assert sum('dota_estimate' in r for r in rows) == 2
+d._SNAP = {'at': now, 'body': b'', 'index': {(r['offer']['platform'], r['offer']['offer_id']): r for r in rows}, 'histories': {},
+           'lane_contexts': [], 'player_src': {}, 'feeds': {}, 'estimates': dict(d._pest())}
+cards = [d.line_doc(None, 'dota', r['offer']['platform'], r['offer']['offer_id']) for r in rows]
+assert all(st == 200 and doc['dota']['estimate'] for st, doc in cards), cards
 bad = sorted(m for m in sys.modules if m == 'numpy' or (m.startswith('dota_projection') and m != 'dota_projection_public'))
 print(json.dumps(bad))
 '''
     env = dict(os.environ, SCOUT_DOTA_FORECAST_SHOW='1', DOTA_FORECAST_DIR=str(show['dir']))
-    out = subprocess.run([sys.executable, '-c', code, str(show['dir'])], cwd=str(Path(__file__).resolve().parents[1]),
-                         env=env, capture_output=True, text=True, timeout=120)
+    env.pop('DOTA_CANDIDATE_JOURNAL', None)
+    out = subprocess.run([sys.executable, '-c', code, str(show['dir']), str(tmp_path / 'body.json')],
+                         cwd=str(Path(__file__).resolve().parents[1]), env=env, capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr[-2000:]
     assert json.loads(out.stdout.strip().splitlines()[-1]) == []

@@ -525,8 +525,9 @@ def _look_files(out, safe):
 def run(rows, out_dir, now=None):
     """Evaluate every cohort in rows; write progress / look files and latest.json to out_dir. -> summary.
 
-    The clock is the wall clock. A supplied `now` (tests, a re-run of a past day) may not be later than the wall clock, is
-    stamped now_source='supplied' into every document, and gradecore.dota_policy never accepts such a look."""
+    The clock is the wall clock. A supplied `now` (a re-run of a past day) may not be later than the wall clock, is stamped
+    now_source='supplied' into every document and never spends a look: a would-be look is written as a preview file, outside
+    the ledger (gradecore.dota_policy would refuse it anyway)."""
     wall = _wall()
     if now:
         now, now_source = ts(now), "supplied"
@@ -565,13 +566,22 @@ def run(rows, out_dir, now=None):
                                      "review needed", "look": None, "looks": looks}
             continue
         doc, look = evaluate_cohort(rows, c, now, looks, now_source)
-        if look:
+        if look and now_source != "wall_clock":
+            # a supplied clock never spends a look (a terminal verdict would close the cohort with an artifact dota_policy
+            # refuses): the would-be look is saved as a preview, outside the ledger
+            doc.update(kind="preview", look=None, note_preview="Supplied clock: preview only, no look spent.")
+            doc.pop("digest", None)
+            _finalise(doc)
+            look = None
+            path = out / f"dota_release_eval_{safe}_preview.json"
+            _atomic(path, doc)
+        elif look:
             path = out / f"dota_release_eval_{safe}_{look['look']}.json"
             _write_once(path, doc)
             looks.append({**look, "file": path.name, "digest": doc["digest"]})
             ledger[c] = looks
             _atomic(ledger_path, ledger)
-        else:
+        elif doc.get("kind") != "preview":
             if looks != (ledger.get(c) or []):
                 ledger[c] = looks
                 _atomic(ledger_path, ledger)
