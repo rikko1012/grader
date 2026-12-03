@@ -16,6 +16,9 @@ def no_live_prizepicks(monkeypatch):
     def offline():
         raise ConnectionError("network disabled in tests")
     monkeypatch.setattr(prizepicks, "_direct", offline)
+    import dota_pp_direct                   # the Dota board's own PrizePicks read: offline too (falls back to the test's snapshot)
+    monkeypatch.setattr(dota_pp_direct, "_fetch", offline)
+    dota_pp_direct.reset()
 
 
 @pytest.fixture(autouse=True)

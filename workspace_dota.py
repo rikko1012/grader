@@ -22,6 +22,9 @@ def reset():
     ud = sys.modules.get('dota_underdog')
     if ud is not None:
         ud.reset()
+    ppd = sys.modules.get('dota_pp_direct')
+    if ppd is not None:
+        ppd.reset()
 
 
 def normalize(body, now):
@@ -73,9 +76,14 @@ def _pp_part():
     # minutes, then shown as stale up to prizepicks.STALE_MIN (GitHub runs the collector's snapshot job
     # late or not at all now and then). Started matches are still dropped by normalize(). Research
     # forecasts keep the strict 30-minute limit (dota_projection_forward / _job call board() as before).
-    doc, observed = dota_history.board(max_age=prizepicks.STALE_MIN * 60)
-    if not isinstance(doc.get('data'), list) or prizepicks._more_pages(doc):
-        raise ValueError('Incomplete Dota feed')
+    import dota_pp_direct
+    direct = dota_pp_direct.current()       # the grader's own partner-API read (complete board), when fresh
+    if direct is not None:
+        doc, observed = direct
+    else:
+        doc, observed = dota_history.board(max_age=prizepicks.STALE_MIN * 60)
+        if not isinstance(doc.get('data'), list) or prizepicks._more_pages(doc):
+            raise ValueError('Incomplete Dota feed')
     now = time.time()
     rows = normalize(doc, now)
     saved = dota_history.read(rows)
