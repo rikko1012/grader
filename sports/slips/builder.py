@@ -393,6 +393,13 @@ def leg_view(l, fields=LEG_FIELDS):
     d = {k: l.get(k) for k in fields}
     if l.get("featured"):
         d["featured"] = True
+    # pb-2 (Codex decision 2026-12-03 A, display only): an NBA whole-line leg (push conditioning on) also carries the chance
+    # the board PRINTS for it - P(win | no push), "Chance excluding pushes" - beside the raw p_win / p_loss / p_push that the
+    # joint, payout and EV code keep reading. Absent on every other leg (main's view exactly).
+    from .. import board_view
+    pw, pp = l.get("p_win"), l.get("p_push")
+    if pw is not None and board_view.push_cond_on(l.get("league"), pp):
+        d["chance_basis"], d["p_shown"] = board_view.PBASIS_EXCL, round(pw / (1.0 - pp), 6)
     return d
 
 
