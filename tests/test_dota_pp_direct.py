@@ -255,3 +255,96 @@ def test_reader_asks_partner_api_for_the_dota_league(monkeypatch):
     assert REAL_FETCH() == {'data': [], 'included': []}
     url, params, kw = seen[0]
     assert 'partner-api.prizepicks.com' in url and params['league_id'] == 174 and kw['timeout'] == ppd.TIMEOUT
+
+
+def test_background_poller_reads_with_nobody_on_the_board(env, monkeypatch):
+    monkeypatch.setenv('SCOUT_DOTA_ENABLED', '1')
+    env.setattr(ppd, '_fetch', lambda: many(5))
+    ticks = []
+
+    def sleep(s):
+        ticks.append(s)
+        if len(ticks) > 2:
+            raise SystemExit                             # stop the loop after one poll
+    with pytest.raises(SystemExit):
+        ppd.poll_forever(sleep=sleep)
+    settle()
+    assert ppd.STATS['polls'] >= 1 and len(ppd.board()['body']['data']) == 5 and ppd.LINES.exists()
+
+
+def test_poller_never_reads_when_dota_is_off(env, monkeypatch):
+    monkeypatch.delenv('SCOUT_DOTA_ENABLED', raising=False)
+    calls = []
+    env.setattr(ppd, '_fetch', lambda: calls.append(1) or many(1))
+    ticks = []
+
+    def sleep(s):
+        ticks.append(s)
+        if len(ticks) > 2:
+            raise SystemExit
+    with pytest.raises(SystemExit):
+        ppd.poll_forever(sleep=sleep)
+    settle()
+    assert calls == []
+
+
+def test_expired_board_with_a_read_running_is_loading_not_failed():
+    b = {'at': 1000.0, 'seen': 'x', 'error': 'old', 'body': {}, 'busy': True}
+    assert ppd.feed(b, 1000 + ppd.KEEP_S + 1)[0]['state'] == 'loading'
+    assert ppd.feed(dict(b, busy=False), 1000 + ppd.KEEP_S + 1)[0]['state'] == 'failed'
+    assert ppd.feed({'at': 0, 'seen': None, 'error': 'e', 'busy': True}, 5)[0]['state'] == 'loading'
+
+
+def test_snapshot_temp_file_is_not_a_tmp_file_kvstore_deletes(env, monkeypatch):
+    names = []
+    real = ppd.os.replace
+    monkeypatch.setattr(ppd.os, 'replace', lambda a, b: names.append(str(a)) or real(a, b))
+    ppd._save_snapshot(many(1), datetime.now(timezone.utc).isoformat())
+    assert names and not names[0].endswith('.tmp')
+
+
+def test_odd_history_row_does_not_stop_recording(env):
+    ppd.LINES.write_text('[1, 2]\n"text"\n{"id":"100","digest":"zz"}\n', encoding='utf-8')
+    env.setattr(ppd, '_fetch', lambda: many(2))
+    ppd.board(); settle()
+    rows = ppd.LINES.read_text(encoding='utf-8').splitlines()
+    assert len(rows) == 5 and ppd.STATS['lines_errors'] == 0
+
+
+def test_status_has_no_body_and_counts(env):
+    env.setattr(ppd, '_fetch', lambda: many(3))
+    ppd.board(); settle()
+    st = ppd.status()
+    assert st['lines_on_board'] == 3 and 'body' not in st and st['line_history_bytes'] > 0
+
+
+def test_700_members_on_the_full_board_build_with_the_direct_read_on(env, monkeypatch):
+    """The standing 700-at-once rule through the whole board build (Underdog on, saved board present, a slow read running)."""
+    monkeypatch.setenv('SCOUT_DOTA_UD', '1')
+    monkeypatch.setattr(d, '_ud_part', lambda now: ([], {}, {'state': 'ok', 'at': 'x', 'error': None}))
+    ppd._save_snapshot(many(40), datetime.fromtimestamp(time.time() - 10 * 60, timezone.utc).isoformat())
+    gate = threading.Event()
+    calls = []
+
+    def slow():
+        calls.append(1)
+        gate.wait(10)
+        return many(60)
+    env.setattr(ppd, '_fetch', slow)
+    worst, bad = [], []
+
+    def member():
+        t0 = time.time()
+        try:
+            st, body = d._build_shared()[:2]
+            if st != 200 or len(json.loads(body)['records']) != 40:
+                bad.append(st)
+        except Exception as e:
+            bad.append(repr(e))
+        worst.append(time.time() - t0)
+    ts = [threading.Thread(target=member) for _ in range(700)]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    assert bad == [] and len(calls) == 1 and max(worst) < 5
+    gate.set(); settle()
+    assert len(json.loads(d._build_shared()[1])['records']) == 60

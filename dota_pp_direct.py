@@ -48,7 +48,7 @@ LINES = Path(DATA_DIR) / ".cache" / "dota_pp_lines.jsonl"
 _B = {"at": 0.0, "tried": 0.0, "body": None, "seen": None, "error": None, "busy": 0.0, "gen": 0, "loaded": False}
 _LOCK = threading.Lock()
 _SEEN = {"by": None}        # projection id -> last written line-state digest (rebuilt from LINES once)
-STATS = {"lines_written": 0, "lines_skipped_cap": 0, "save_errors": 0}
+STATS = {"lines_written": 0, "lines_skipped_cap": 0, "save_errors": 0, "lines_errors": 0, "polls": 0}
 
 
 def enabled():
@@ -81,7 +81,7 @@ def _epoch(iso):
 
 def _save_snapshot(body, seen):
     SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
-    tmp = SNAPSHOT.with_name(SNAPSHOT.name + f".{os.getpid()}.tmp")
+    tmp = SNAPSHOT.with_name(SNAPSHOT.name + f".{os.getpid()}.part")   # not *.tmp: kvstore.migrate() deletes those in .cache
     tmp.write_text(json.dumps({"observed_at": seen, "body": body}), encoding="utf-8")
     os.replace(tmp, SNAPSHOT)
 
@@ -127,7 +127,7 @@ def _record_lines(body, seen):
                 for ln in f:
                     try:
                         r = json.loads(ln); by[r["id"]] = r["digest"]
-                    except (ValueError, KeyError):
+                    except (ValueError, KeyError, TypeError):
                         continue
         except OSError:
             pass
@@ -145,9 +145,9 @@ def _record_lines(body, seen):
         STATS["lines_skipped_cap"] += len(out)
         return
     with LINES.open("a", encoding="utf-8") as f:
-        for r in out:
-            f.write(json.dumps(r, default=str) + "\n")
-            _SEEN["by"][r["id"]] = r["digest"]
+        f.write("".join(json.dumps(r, default=str) + "\n" for r in out))
+    for r in out:                                       # marked written only once the rows are on disk
+        _SEEN["by"][r["id"]] = r["digest"]
     STATS["lines_written"] += len(out)
 
 
@@ -166,9 +166,12 @@ def _refresh(gen):
             _B.update(at=now, body=body, seen=seen, error=None)
         try:                                            # persistence never fails the read; counted instead
             _save_snapshot(body, seen)
-            _record_lines(body, seen)
         except Exception:
             STATS["save_errors"] += 1
+        try:                                            # the line history is written even when the board save failed
+            _record_lines(body, seen)
+        except Exception:
+            STATS["lines_errors"] += 1
     except Exception as e:                              # keep the last good board; the next read waits REFRESH
         with _LOCK:
             if gen == _B["gen"]:
@@ -196,6 +199,7 @@ def board(now=None):
             _B.update(busy=now, tried=now)
             gen = _B["gen"]
         out = {k: _B[k] for k in ("at", "body", "seen", "error", "tried")}
+        out["busy"] = bool(start or busy)
     if start:
         try:
             threading.Thread(target=_refresh, args=(gen,), daemon=True, name="dota-pp-direct").start()
@@ -214,7 +218,10 @@ def reading():
 
 
 def feed(b, now):
-    """(feed state, usable) with the other feeds' words: loading before the first read, ok, stale, failed."""
+    """(feed state, usable) with the other feeds' words: loading before the first read, ok, stale, failed. With no usable
+    board while a read is running the feed is 'loading' (rebuilt within seconds), never 'failed'."""
+    if (not b["at"] or now - b["at"] > KEEP_S) and b.get("busy"):
+        return {"state": "loading", "at": b["seen"] if b["at"] else None, "error": None}, False
     if not b["at"]:
         if b["error"]:
             return {"state": "failed", "at": None, "error": FAILED}, False
@@ -223,6 +230,34 @@ def feed(b, now):
     if age > KEEP_S:
         return {"state": "failed", "at": b["seen"], "error": FAILED}, False
     return {"state": "ok" if age <= FRESH_S else "stale", "at": b["seen"], "error": FAILED if b["error"] else None}, True
+
+
+def poll_forever(sleep=time.sleep):
+    """Background reader (server.py starts it): keeps the board and its line history current even when nobody opens the
+    Dota board - the collector polled on its own timer, this replaces it. Reads only while Dota and the direct read are on."""
+    sleep(30)
+    while True:
+        try:
+            if os.environ.get("SCOUT_DOTA_ENABLED") == "1" and enabled():
+                board()
+                STATS["polls"] += 1
+        except Exception:
+            pass
+        sleep(REFRESH)
+
+
+def status():
+    """Owner diagnostics: the read's state and the persistence counters (no secrets, no bodies)."""
+    with _LOCK:
+        b = {k: _B[k] for k in ("at", "seen", "error", "tried")}
+        busy = bool(_B["busy"])
+        rows = len(((_B.get("body") or {}).get("data")) or [])
+    try:
+        size = LINES.stat().st_size
+    except OSError:
+        size = 0
+    return {"enabled": enabled(), "observed_at": b["seen"], "lines_on_board": rows, "last_error": b["error"], "reading": busy,
+            "line_history_bytes": size, **STATS}
 
 
 def research_board():
