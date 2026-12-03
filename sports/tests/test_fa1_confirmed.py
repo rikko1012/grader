@@ -323,7 +323,7 @@ def test_forecast_view_carries_confirmed_at_only_when_later(fa):
     rows = [{"quotes": [{"forecast_id": fc.forecast_id}], "kalshi_near": []}]
     c0 = snapshots.compact_forecasts({fc.forecast_id: dict(base, detail={}, kind="scout")}, rows)[fc.forecast_id]
     c1 = snapshots.compact_forecasts({fc.forecast_id: dict(v, detail={}, kind="scout")}, rows)[fc.forecast_id]
-    assert "cf" not in c0 and c1 == dict(c0, cf="2026-01-31T21:30:00Z") and c1["at"] == fc.forecast_at
+    assert "cnf" not in c0 and c1 == dict(c0, cnf="2026-01-31T21:30:00Z") and c1["at"] == fc.forecast_at
 
 
 def test_board_and_card_snapshots_carry_the_confirmed_time(fa, tmp_path, monkeypatch):
@@ -339,12 +339,12 @@ def test_board_and_card_snapshots_carry_the_confirmed_time(fa, tmp_path, monkeyp
             encoding="utf-8"))
         return {**b["fc"], **m["fc"]}, card
     fcs, card = build("before")
-    assert fcs[fc.forecast_id]["at"] == AT and "cf" not in fcs[fc.forecast_id]
+    assert fcs[fc.forecast_id]["at"] == AT and "cnf" not in fcs[fc.forecast_id]
     assert "confirmed_at" not in card["forecasts"][fc.forecast_id]
     _read(scon, inj_at="2026-01-31T21:25:00Z", ev_at="2026-01-31T21:26:00Z")
     fwd.run(["nba"], forecast_at="2026-01-31T21:30:00Z", **LOG)
     fcs2, card2 = build("after")
-    assert fcs2[fc.forecast_id] == dict(fcs[fc.forecast_id], cf="2026-01-31T21:30:00Z")   # one key added, nothing else
+    assert fcs2[fc.forecast_id] == dict(fcs[fc.forecast_id], cnf="2026-01-31T21:30:00Z")   # one key added, nothing else
     v = card2["forecasts"][fc.forecast_id]
     assert v["confirmed_at"] == "2026-01-31T21:30:00Z" and v["forecast_at"] == AT and v["confirmed_rule"] == "fa-1"
     assert v["source_as_of"]["injury_report"] == "2026-01-31T21:25:00Z"
@@ -502,7 +502,7 @@ def test_schedule_bound_includes_the_cache_life(raw_min, ok):
     assert bool(rows) is ok and (s["not_confirmed"] == ({} if ok else {"schedule": 1}))
 
 
-FA1_KEYS = {"cf", "confirmed_at", "confirmed_rule", "source_as_of"}
+FA1_KEYS = {"cnf", "confirmed_at", "confirmed_rule", "source_as_of"}
 
 
 def _snap_files(base):
@@ -552,4 +552,4 @@ def test_a_confirmation_changes_no_snapshot_byte_except_the_fa1_keys(fa, tmp_pat
             continue
         assert _strip(a[k], FA1_KEYS | wall) == _strip(b[k], FA1_KEYS | wall), k
     # the fa-1 keys appear only in the 'with' build
-    assert "confirmed_at" not in json.dumps(b) and '"cf"' not in json.dumps(b)
+    assert "confirmed_at" not in json.dumps(b) and '"cnf"' not in json.dumps(b)

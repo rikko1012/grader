@@ -22,10 +22,11 @@
   "use strict";
   var S = root.SportsStats || (typeof require !== "undefined" ? require("./stats.js") : null);
   var VERSION = "pr-1", CONF_VERSION = "cf-1", GAP_PTS = 10, PICKEM_ORDER = ["prizepicks", "underdog"];
-  // fa-1 (2026-12-03): a forecast's age is measured from cf = the last forward run that re-derived the SAME forecast
-  // from fresh sources (sports/model/confirm.py), else from at = when it was first made. Server sends cf only when later.
+  // fa-1 (2026-12-03): a forecast's age is measured from cnf = the last forward run that re-derived the SAME forecast
+  // from fresh sources (sports/model/confirm.py), else from at = when it was first made. Server sends cnf only when later.
+  // (Key "cnf", not "cf": cf-1 / cf-2 are the confidence rules here and the NFL calibration-fallback rule in shown.py.)
   var AGE_RULE = "fa-1";
-  function ageFrom(sc) { return sc ? (sc.cf || sc.at || null) : null; }
+  function ageFrom(sc) { return sc ? (sc.cnf || sc.at || null) : null; }
 
   function nn(x) { return x !== null && x !== undefined && isFinite(x); }
   function lineKey(x) { return S.line(x); }                         // = board_view.line_key
@@ -44,11 +45,11 @@
     var f = q.f ? fcmap[q.f] : null;
     if (f && S.kindOf(f.m) !== "market" && nn(f.po) && nn(f.pu))
       return {po: f.po, pu: f.pu, pp: f.pp || 0, mu: nn(f.mu) ? f.mu : null, iv: f.iv || null, model: f.m, fid: f.id || q.f,
-              at: f.at, cf: f.cf || null, via: "forecast", vs: f.vs || null};
+              at: f.at, cnf: f.cnf || null, via: "forecast", vs: f.vs || null};
     if (q.lr && nn(q.lr.po) && nn(q.lr.pu)) {
       var s = fcmap[q.lr.f] || {};
       return {po: q.lr.po, pu: q.lr.pu, pp: q.lr.pp || 0, mu: nn(s.mu) ? s.mu : null, iv: s.iv || null, model: s.m || "sm-1",
-              fid: q.lr.f, at: s.at || null, cf: s.cf || null, via: "line_read", vs: s.vs || null, srcLine: q.lr.ln};
+              fid: q.lr.f, at: s.at || null, cnf: s.cnf || null, via: "line_read", vs: s.vs || null, srcLine: q.lr.ln};
     }
     return null;
   }

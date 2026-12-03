@@ -177,7 +177,7 @@ Scout chance of the lean side >= 55%, >= 60%, edge >= +3 pts, edge >= +6 pts (th
 so without one the maximum is 3). Then caps, lowest applies: edge < 0 (market prices the lean side higher) -> max 2;
 thin history (fewer than 10 played games in the L10 window) -> max 2; stale inputs (forecast older than 24 h, or the
 line not re-confirmed by its book within the 15-minute rule) -> max 2 - fa-1 (2026-12-03): the forecast's age is measured
-from `cf` (its last confirmed time: the latest forward run that re-derived the same forecast from fresh sources,
+from `cnf` (its last confirmed time: the latest forward run that re-derived the same forecast from fresh sources,
 sports/model/confirm.py) when the board sends one, else from `at` (when it was first made); wide distribution (80% range wider than 1.5x
 the line) -> max 3; model vs market gap >= 10 pts -> max 3. The tooltip lists the steps and caps that applied. The
 thresholds are fixed display buckets, not fitted; they will be checked against settled forward results before the

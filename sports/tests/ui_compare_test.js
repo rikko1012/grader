@@ -95,10 +95,10 @@ const odd = [Object.assign({}, items[0], {o: "a~b,c%d"}), items[2]];
 const s = C.shareString(odd), back = C.parseShare(s);
 ok(back.length === 2 && back[0].o === "a~b,c%d" && back[0].l === 20.5 && back[1].p === "underdog", "share " + s);
 ok(C.offerIdOf("offer:oddsapi:dk:abc:r3:ff", "oddsapi:dk") === "abc", "offer id");
-// fa-1: the card's "forecast <age>" reads the board's confirmed time (cf) when it sent one, else the first-made time (at)
+// fa-1: the card's "forecast <age>" reads the board's confirmed time (cnf) when it sent one, else the first-made time (at)
 const FIRST_T = new Date(NOW - 30 * 3600e3).toISOString(), CONF_T = new Date(NOW - 2 * 3600e3).toISOString();
 const ageRows = (f1) => C.buildRows({markets: [A], fc: Object.assign({}, fc, {f1: Object.assign({}, fc.f1, f1)}), view: {}, stats: {points: "Points"}}, [items[0]], NOW).rows;
-const rc = ageRows({at: FIRST_T, cf: CONF_T})[0], rp = ageRows({at: FIRST_T})[0];
+const rc = ageRows({at: FIRST_T, cnf: CONF_T})[0], rp = ageRows({at: FIRST_T})[0];
 ok(rc.scout.at === FIRST_T, "first-made time kept on the row");
 ok(C.fcAgeText(rc.scout, NOW) === "forecast 2 h 0 min ago", "confirmed: " + C.fcAgeText(rc.scout, NOW));
 ok(C.fcAgeText(rp.scout, NOW) === "forecast 30 h 0 min ago", "first made: " + C.fcAgeText(rp.scout, NOW));

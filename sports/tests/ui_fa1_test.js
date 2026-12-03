@@ -1,4 +1,4 @@
-// node sports/tests/ui_fa1_test.js web/sports  - fa-1: the board's forecast-age cap reads cf (last confirmed) || at
+// node sports/tests/ui_fa1_test.js web/sports  - fa-1: the board's forecast-age cap reads cnf (last confirmed) || at
 "use strict";
 const assert = require("assert");
 const path = require("path");
@@ -10,8 +10,8 @@ const OLD = "2026-10-22T15:00:00Z";                      // first made 30 h ago
 const CF = "2026-10-23T20:40:00Z";                       // re-confirmed 20 min ago
 
 assert.strictEqual(R.AGE_RULE, "fa-1");
-assert.strictEqual(R.ageFrom({at: OLD, cf: CF}), CF);
-assert.strictEqual(R.ageFrom({at: OLD, cf: null}), OLD);
+assert.strictEqual(R.ageFrom({at: OLD, cnf: CF}), CF);
+assert.strictEqual(R.ageFrom({at: OLD, cnf: null}), OLD);
 assert.strictEqual(R.ageFrom({at: OLD}), OLD);
 assert.strictEqual(R.ageFrom(null), null);
 
@@ -32,26 +32,26 @@ let r = row({at: OLD});
 assert.ok(stale(r), r.conf.why);
 assert.ok(r.conf.score <= 2);
 // re-confirmed 20 min ago -> no age cap; same chances, same lean
-let r2 = row({at: OLD, cf: CF});
+let r2 = row({at: OLD, cnf: CF});
 assert.ok(!stale(r2), r2.conf.why);
 assert.strictEqual(r2.lean, r.lean);
 assert.strictEqual(r2.scout.po, r.scout.po);
 assert.strictEqual(r2.scout.at, OLD);                    // the first-made time is kept, never overwritten
-assert.strictEqual(r2.scout.cf, CF);
+assert.strictEqual(r2.scout.cnf, CF);
 // confirmed but more than 24 h ago -> the cap still applies
-assert.ok(stale(row({at: OLD, cf: "2026-10-22T20:00:00Z"})));
-// a line not re-read within 15 min still caps, whatever cf says (quote time stays separate)
-assert.ok(stale(row({at: OLD, cf: CF}, {t: "2026-10-23T20:30:00Z"})));
+assert.ok(stale(row({at: OLD, cnf: "2026-10-22T20:00:00Z"})));
+// a line not re-read within 15 min still caps, whatever cnf says (quote time stays separate)
+assert.ok(stale(row({at: OLD, cnf: CF}, {t: "2026-10-23T20:30:00Z"})));
 
 // cf-2 (server confidence) render-time cap: same clock
 const X = {v: "cf-2", c: 4, cw: ["Grader chance >= 60%"], ln: "over", pl: 0.64};
 assert.ok(stale(row({at: OLD}, null, X)));
-assert.ok(!stale(row({at: OLD, cf: CF}, null, X)));
-assert.strictEqual(row({at: OLD, cf: CF}, null, X).conf.score, 4);
+assert.ok(!stale(row({at: OLD, cnf: CF}, null, X)));
+assert.strictEqual(row({at: OLD, cnf: CF}, null, X).conf.score, 4);
 
-// line_read path (a pick'em line read from another line's forecast) uses the source forecast's cf too
-const lr = row({at: OLD, cf: CF}, {f: null, lr: {f: "f1", ln: 19.5, po: 0.66, pu: 0.34, pp: 0}});
+// line_read path (a pick'em line read from another line's forecast) uses the source forecast's cnf too
+const lr = row({at: OLD, cnf: CF}, {f: null, lr: {f: "f1", ln: 19.5, po: 0.66, pu: 0.34, pp: 0}});
 assert.strictEqual(lr.scout.via, "line_read");
-assert.strictEqual(lr.scout.cf, CF);
+assert.strictEqual(lr.scout.cnf, CF);
 assert.ok(!stale(lr), lr.conf && lr.conf.why);
 console.log("ok");

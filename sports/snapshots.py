@@ -1579,7 +1579,7 @@ def compact_forecasts(forecasts, rows):
                     "pp": f["p_push"], "at": f["forecast_at"], "ro": 1 if f["research_only"] else 0,
                     "rv": f["for_revision"], "ln": f["line"], "k": f.get("kind")}
         if f.get("confirmed_at"):                       # fa-1: only when a later run re-confirmed it (else no key)
-            out[fid]["cf"] = f["confirmed_at"]
+            out[fid]["cnf"] = f["confirmed_at"]
         d = f.get("detail") or {}
         if d.get("interval"):
             out[fid].update(md=d.get("median"), iv=d["interval"])
