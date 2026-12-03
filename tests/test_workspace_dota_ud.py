@@ -293,7 +293,9 @@ def test_line_doc_for_an_underdog_row_and_kills_history(monkeypatch):
     body['over_under_lines'][1].update(id='L2', stat_value='70.5')
     body['over_under_lines'][1]['over_under']['appearance_stat'].update(stat='fantasy_points_on_games_1_2', display_stat='Fantasy Points in Games 1+2')
     ud_loaded(body)
-    _, b = build()
+    build()                                                     # starts the background Underdog history read
+    join_ud_threads()
+    _, b = build()                                              # and this build uses what it left
     ud = {r['market']['stat']: r for r in b['records'] if r['offer']['platform'] == 'underdog'}
     kills, fantasy = ud['MAPS 1-2 Kills'], ud['MAPS 1-2 Fantasy Points']
     assert ['MidOne'] in reads                                  # the Underdog history read: kills rows only
@@ -315,6 +317,8 @@ def test_history_read_failure_keeps_the_last_good_history(monkeypatch):
     at = datetime.now(timezone.utc) - timedelta(days=2)
     pp_ok(monkeypatch, read=lambda records: {'midone': {'id': 10, 'role': 2, 'rows': history_rows(at)}})
     ud_loaded(one_line())
+    build()
+    join_ud_threads()
     _, b = build()
     rid = [r for r in b['records'] if r['offer']['platform'] == 'underdog'][0]['offer']['offer_id']
     assert len(d._SNAP['histories'][rid]) == 1
@@ -323,6 +327,9 @@ def test_history_read_failure_keeps_the_last_good_history(monkeypatch):
         raise OSError('db blip')
     monkeypatch.setattr(dota_history, 'read', down)
     d._UD_HIST['at'] = 0.0                                       # due for a new read
+    d._build()
+    join_ud_threads()
+    assert d._UD_HIST['failed']                                  # the read ran and failed
     d._build()
     assert len(d._SNAP['histories'][rid]) == 1
 
@@ -424,3 +431,133 @@ def test_research_path_does_not_read_underdog():
     for f in list(root.glob('dota_projection*.py')) + [root / 'dota_history.py']:
         assert 'dota_underdog' not in f.read_text(encoding='utf-8'), f.name
         assert 'underdog' not in f.read_text(encoding='utf-8').lower() or f.name == 'dota_history.py', f.name
+
+
+# ------------------------------------------------------------------- review dota-ud-1203: nothing slow inside the board build
+
+def join_ud_threads(timeout=10):
+    for t in threading.enumerate():
+        if t.name.startswith('dota-underdog'):
+            t.join(timeout)
+
+
+def test_underdog_history_read_never_runs_inside_the_board_build(monkeypatch):
+    """The DLTV history read for the Underdog kills rows (up to ~107 names) runs in the background: a blocked read never holds the
+    shared board build that members wait on. The PrizePicks history read is unchanged (it stays in the build, as before)."""
+    gate = threading.Event()
+    reads = []
+    at = datetime.now(timezone.utc) - timedelta(days=2)
+
+    def read(records):
+        reads.append({r['player']['name'] for r in records})
+        if 'MidOne' in reads[-1]:
+            gate.wait(10)                                             # the Underdog read hangs (a slow database)
+        return {'midone': {'id': 10, 'role': 2, 'rows': history_rows(at)}}
+    pp_ok(monkeypatch, read=read)
+    ud_loaded(one_line(name='MidOne'))
+    try:
+        t0 = time.time()
+        st, b = build()
+        assert st == 200 and time.time() - t0 < 2                     # the build answered with the history read still blocked
+        rid = [r for r in b['records'] if r['offer']['platform'] == 'underdog'][0]['offer']['offer_id']
+        assert d._SNAP['histories'][rid] == []                        # nothing yet: no numbers until the read lands
+        t0 = time.time()
+        build()                                                       # a second build while the read hangs: no second read
+        assert time.time() - t0 < 2 and sum('MidOne' in x for x in reads) == 1
+    finally:
+        gate.set()
+    join_ud_threads()
+    build()                                                           # the next build uses the history the read left
+    assert len(d._SNAP['histories'][rid]) == 1
+    assert sum('MidOne' in x for x in reads) == 1
+
+
+def test_failed_underdog_history_read_waits_a_refresh_before_trying_again(monkeypatch):
+    """A database outage: the Underdog history read fails once and is not retried on every build (each would wait up to a 5 s
+    connect timeout); it is tried again after dota_underdog.REFRESH."""
+    ud_reads = []
+
+    def read(records):
+        if any(r['player']['name'] == 'MidOne' for r in records):
+            ud_reads.append(1)
+            raise OSError('database unavailable')
+        return {}
+    pp_ok(monkeypatch, read=read)
+    ud_loaded(one_line(name='MidOne'))
+    for _ in range(5):
+        d._build()
+        join_ud_threads()
+    assert len(ud_reads) == 1
+    d._UD_HIST['failed'] = time.time() - du.REFRESH - 1               # a refresh later
+    d._build()
+    join_ud_threads()
+    assert len(ud_reads) == 2
+
+
+def test_board_is_rebuilt_soon_while_underdog_is_loading(monkeypatch):
+    """After a restart the first board has Underdog 'loading'; it is kept 5 s (not the full 60 s) so the Underdog rows show once
+    the first read lands. A normal board keeps the 60 s TTL, and a flag-off board returns exactly what it returned before."""
+    pp_ok(monkeypatch)
+    out = d._build_shared()
+    assert len(out) == 3 and out[2] == 5 and json.loads(out[1])['feeds']['underdog']['state'] == 'loading'
+    join_ud_threads()
+    d.reset(); du.reset()
+    ud_loaded(shifted())
+    out = d._build_shared()                                       # Underdog 'ok', its history read just started: kept 5 s too
+    assert len(out) == 3 and out[2] == 5 and json.loads(out[1])['feeds']['underdog']['state'] == 'ok'
+    join_ud_threads()
+    out = d._build_shared()                                       # history in: the normal 60 s TTL
+    assert len(out) == 2 and json.loads(out[1])['feeds']['underdog']['state'] == 'ok'
+    monkeypatch.setenv('SCOUT_DOTA_UD', '0')
+    out = d._build_shared()
+    assert len(out) == 2
+
+
+def test_snapshot_uses_the_short_keep(monkeypatch):
+    import server
+    pp_ok(monkeypatch)
+    server._RESULTS.clear()
+    calls = []
+    real = server.shared
+
+    def spy(key, compute, ttl=60, wait=None):
+        calls.append((key, compute, ttl))
+        return real(key, compute, ttl, wait)
+    monkeypatch.setattr(server, 'shared', spy)
+    assert d.snapshot(server, 'dota') is not None
+    assert calls[0][0] == ('ws_dota',) and calls[0][2] == 60 and calls[0][1] is d._build_shared
+    join_ud_threads()
+    server._RESULTS.clear()
+
+
+def test_a_due_refresh_never_makes_a_member_wait(monkeypatch):
+    """Review dota-ud-1203: with a board in memory and its 5-minute refresh due, the read that starts hangs; board() and the
+    board build still answer at once from the board in memory, and exactly one read runs."""
+    gate = threading.Event()
+    calls = []
+
+    def hung():
+        calls.append(1)
+        gate.wait(10)
+        return shifted()
+    monkeypatch.setattr(du, '_fetch', hung)
+    pp_ok(monkeypatch)
+    ud_loaded(shifted(), age_s=du.REFRESH + 1)
+    try:
+        t0 = time.time()
+        b = du.board()
+        assert time.time() - t0 < 0.5 and b['body'] is not None         # the old board, at once
+        t0 = time.time()
+        st, body = build()
+        assert st == 200 and time.time() - t0 < 1
+        assert len([r for r in body['records'] if r['offer']['platform'] == 'underdog']) == 212
+        for _ in range(20):
+            build()
+        deadline = time.time() + 5
+        while not calls and time.time() < deadline:
+            time.sleep(0.01)
+        assert len(calls) == 1
+    finally:
+        gate.set()
+    join_ud_threads()
+    assert len(calls) == 1 and du._B['error'] is None

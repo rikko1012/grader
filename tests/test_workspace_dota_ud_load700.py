@@ -41,7 +41,9 @@ def test_700_members_on_the_dota_board_with_underdog(big_queue, env, monkeypatch
     monkeypatch.setenv("SCOUT_DOTA_ENABLED", "1")
     monkeypatch.delenv("SCOUT_DOTA_UD", raising=False)
     lock = threading.Lock()
-    box = {"pp": "stale", "pp_reads": 0, "ud_reads": 0, "ud_fail": False}
+    box = {"pp": "stale", "pp_reads": 0, "ud_reads": 0, "ud_fail": False, "hist_reads": 0}
+    ud_gate, hist_gate = threading.Event(), threading.Event()     # open: reads finish; cleared: Underdog / its history hang
+    ud_gate.set(); hist_gate.set()
     doc = feed()
     good = shifted()
 
@@ -55,6 +57,10 @@ def test_700_members_on_the_dota_board_with_underdog(big_queue, env, monkeypatch
         return json.loads(json.dumps(doc)), (datetime.now(timezone.utc) - timedelta(minutes=age)).isoformat()
 
     def read(records):
+        if "Player" not in {r["player"]["name"] for r in records}:   # the Underdog kills names (the PrizePicks fixture is 'Player')
+            with lock:
+                box["hist_reads"] += 1
+            hist_gate.wait(60)
         if box["pp"] == "down":
             raise OSError("database unavailable")
         return {}
@@ -63,6 +69,7 @@ def test_700_members_on_the_dota_board_with_underdog(big_queue, env, monkeypatch
         with lock:
             box["ud_reads"] += 1
         time.sleep(0.3)                                     # slow Underdog: nobody may wait for it
+        ud_gate.wait(60)
         if box["ud_fail"]:
             raise OSError("underdog unavailable")
         return good
@@ -77,7 +84,7 @@ def test_700_members_on_the_dota_board_with_underdog(big_queue, env, monkeypatch
     first = json.loads(body)
     assert first["feeds"]["underdog"]["state"] == "loading" and {r["offer"]["platform"] for r in first["records"]} == {"prizepicks"}
     for t in threading.enumerate():
-        if t.name == "dota-underdog":
+        if t.name.startswith("dota-underdog"):
             t.join(10)
     assert box["ud_reads"] == 1 and du._B["body"] is not None
     server._RESULTS.clear()
@@ -89,13 +96,29 @@ def test_700_members_on_the_dota_board_with_underdog(big_queue, env, monkeypatch
         return ({p: next((r["offer"]["offer_id"] for r in recs if r["offer"]["platform"] == p), None) for p in ("prizepicks", "underdog")},
                 json.loads(b_))
 
-    def phase(name, pp, ud_fail, ud_due):
+    def join_bg():
+        for t in threading.enumerate():
+            if t.name.startswith("dota-underdog"):
+                t.join(10)
+
+    def phase(name, pp, ud_fail, ud_due, hist_due=False):
         box.update(pp=pp, ud_fail=ud_fail)
         server._RESULTS.clear()
+        got, doc_ = ids()
+        join_bg()
         if ud_due:                                          # Underdog's 5-minute refresh is due during this wave
             du._B["at"] = du._B["tried"] = time.time() - du.REFRESH - 1
-        box.update(pp_reads=0, ud_reads=0)
-        got, doc_ = ids()
+        if hist_due:                                        # and / or its DLTV history read is due
+            wd._UD_HIST.update(at=0.0, failed=0.0)
+        box.update(pp_reads=0, ud_reads=0, hist_reads=0)
+        # review dota-ud-1203: the due reads HANG until after the wave. The request that starts them, and every member after it,
+        # must answer from memory; a build that waited on Underdog or on the history read would take the gates' 60 s.
+        ud_gate.clear(); hist_gate.clear()
+        server._RESULTS.clear()
+        t0 = time.time()
+        st0, _b0 = _get(env.port, "board?sport=dota")
+        first_s = time.time() - t0
+        assert st0 == 200 and first_s < 2, (st0, first_s)
         paths = ["board?sport=dota"] + [f"line?sport=dota&book={p}&id={i}" for p, i in got.items() if i]
         stop = threading.Event()
 
@@ -126,23 +149,23 @@ def test_700_members_on_the_dota_board_with_underdog(big_queue, env, monkeypatch
         finally:
             stop.set()
             sw.join(5)
+            ud_gate.set(); hist_gate.set()                  # the hung reads finish only now, after every member has its answer
         took = time.time() - t1
-        for t in threading.enumerate():
-            if t.name == "dota-underdog":
-                t.join(10)
+        join_bg()
         swings = max(1, round(took / 0.1))
         print(f"\nload700 dota {name}:", {k: codes.count(k) for k in set(codes)}, "pp reads", box["pp_reads"],
-              "ud reads", box["ud_reads"], "took %.1fs" % took)
+              "ud reads", box["ud_reads"], "history reads", box["hist_reads"], "first %.2fs" % first_s, "took %.1fs" % took)
         assert codes and set(codes) == {200}, {k: codes.count(k) for k in set(codes)}
         assert box["ud_reads"] == (1 if ud_due else 0), box["ud_reads"]       # one Underdog read per refresh window, never more
+        assert box["hist_reads"] == (1 if hist_due else 0), box["hist_reads"] # one history read; a failed one not retried per build
         assert box["pp_reads"] <= 3 * swings + 4, (box["pp_reads"], took)      # shared rebuilds, never one per member
-        assert took < 150, took
+        assert took < 55, took                             # under the hung reads' 60 s: nobody waited for them
         return got, doc_
 
-    got, doc_ = phase("pp stale + ud ok", "stale", False, False)
+    got, doc_ = phase("pp stale + ud ok", "stale", False, False, hist_due=True)
     assert got["underdog"] and got["prizepicks"]
     assert doc_["feeds"]["prizepicks"]["state"] == "stale" and doc_["feeds"]["underdog"]["state"] == "ok"
-    got, doc_ = phase("pp down + ud ok", "down", False, False)
+    got, doc_ = phase("pp down + ud ok", "down", False, False, hist_due=True)
     assert got["underdog"] and not got["prizepicks"] and doc_["feeds"]["prizepicks"]["state"] == "failed"
     got, doc_ = phase("pp ok + ud failing", "ok", True, True)
     assert got["underdog"] and got["prizepicks"]                       # the last good Underdog board is kept

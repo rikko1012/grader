@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -14,7 +15,9 @@ _SNAP = None
 def reset():
     global _SNAP
     _SNAP = None
-    _UD_HIST.update(key=None, at=0.0, saved={})
+    with _UD_LOCK:
+        _UD_HIST.update(key=None, at=0.0, saved={}, busy=0.0, failed=0.0, gen=_UD_HIST['gen'] + 1)
+    _SHORT[0] = False
     import sys
     ud = sys.modules.get('dota_underdog')
     if ud is not None:
@@ -107,7 +110,10 @@ HOLD = {'short':'Line available','reason':'Dota projections are not published ye
 SOURCE = {'prizepicks':'PrizePicks','underdog':'Underdog'}
 PLATFORMS = {'prizepicks':{'label':'PrizePicks','kind':'pickem'},'underdog':{'label':'Underdog','kind':'pickem'}}
 SAME_START_S = 30 * 60          # a PrizePicks and an Underdog line are one prop only with starts this close (and the rest of same_prop)
-_UD_HIST = {'key':None,'at':0.0,'saved':{}}
+_UD_HIST = {'key':None,'at':0.0,'saved':{},'busy':0.0,'failed':0.0,'gen':0}
+_UD_LOCK = threading.Lock()
+SHORT_KEEP = 5                  # s: a board built while Underdog is loading or its history read is running is rebuilt this soon
+_SHORT = [False]                # set by the last Underdog build: ask srv.shared for SHORT_KEEP instead of the 60 s TTL
 
 
 def ud_normalize(rows, observed):
@@ -131,20 +137,46 @@ def ud_normalize(rows, observed):
     return records
 
 
+def _ud_hist_read(names, key, gen):
+    """Background: one DLTV history read for the Underdog kills rows. Success replaces the saved history; a failure keeps the last
+    good one and holds the next try for dota_underdog.REFRESH (a database outage is not retried on every build)."""
+    import dota_history
+    try:
+        saved = dota_history.read([{'player':{'name':n}} for n in names])
+        with _UD_LOCK:
+            if gen == _UD_HIST['gen']:
+                _UD_HIST.update(key=key, at=time.time(), saved=saved, failed=0.0)
+    except Exception:
+        with _UD_LOCK:
+            if gen == _UD_HIST['gen']:
+                _UD_HIST['failed'] = time.time()
+    finally:
+        with _UD_LOCK:
+            if gen == _UD_HIST['gen']:
+                _UD_HIST['busy'] = 0.0
+
+
 def _ud_saved(records, board_at, now):
-    """DLTV history for the Underdog kills rows: read once per Underdog board (at most every dota_underdog.REFRESH s), and a
-    failed read keeps the last good one (a database blip never blanks a card's history)."""
+    """(saved history, read running) for the Underdog kills rows, from memory only: the board build never waits on the database
+    for them. A new read starts in the background (one at a time) when the Underdog board or its names changed or the saved one
+    is dota_underdog.REFRESH old; a failed read keeps the last good history (keyed by nickname, so it stays right for every player
+    still listed) and is not tried again before REFRESH. A read still running after dota_underdog.BUSY_MAX no longer blocks."""
     import dota_history
     import dota_underdog
-    key = (board_at, frozenset(dota_history.norm_name(r['player']['name']) for r in records))
-    if _UD_HIST['key'] == key and now - _UD_HIST['at'] < dota_underdog.REFRESH:
-        return _UD_HIST['saved']
-    try:
-        saved = dota_history.read(records)
-    except Exception:
-        return _UD_HIST['saved']
-    _UD_HIST.update(key=key, at=now, saved=saved)
-    return saved
+    names = sorted({r['player']['name'] for r in records})
+    key = (board_at, frozenset(dota_history.norm_name(n) for n in names))
+    with _UD_LOCK:
+        busy = bool(_UD_HIST['busy']) and now - _UD_HIST['busy'] < dota_underdog.BUSY_MAX
+        due = _UD_HIST['key'] != key or now - _UD_HIST['at'] >= dota_underdog.REFRESH
+        start = due and not busy and now - _UD_HIST['failed'] >= dota_underdog.REFRESH
+        if start:
+            _UD_HIST['gen'] += 1
+            _UD_HIST['busy'] = now
+            gen = _UD_HIST['gen']
+        saved = _UD_HIST['saved']
+    if start:
+        threading.Thread(target=_ud_hist_read, args=(names, key, gen), daemon=True, name='dota-underdog-history').start()
+    return saved, busy or start
 
 
 def _ud_part(now):
@@ -158,7 +190,8 @@ def _ud_part(now):
             return [], {}, feed
         rows = ud_normalize(dota_underdog.parse(b['body'], now), b['seen'])
         kills = [r for r in rows if r['market']['stat'] in dota_underdog.HISTORY_STATS]
-        saved = _ud_saved(kills, b['at'], now) if kills else {}
+        saved, reading = _ud_saved(kills, b['at'], now) if kills else ({}, False)
+        _SHORT[0] = reading
         # Fantasy points: no history numbers (Underdog's Dota scoring is not computable from the stored DLTV fields)
         histories = {r['offer']['offer_id']: dota_history.attach(r, saved) for r in kills}
         if feed['state'] != 'ok':
@@ -179,7 +212,9 @@ def _build_both():
     except Exception:
         pp_rows, histories, lanes, now = [], {}, [], time.time()
         pp_feed = {'state':'failed','at':None,'error':dota_underdog.FAILED}
+    _SHORT[0] = False
     ud_rows, ud_hist, ud_feed = _ud_part(time.time())
+    _SHORT[0] = _SHORT[0] or ud_feed['state'] == 'loading'
     if pp_feed['state'] == 'failed' and ud_feed['state'] in ('failed', 'loading') and not ud_rows:
         raise ValueError('No Dota feed')
     rows = pp_rows + ud_rows
@@ -214,11 +249,20 @@ def same_prop(a, b):
         return False
 
 
+def _build_shared():
+    """_build for srv.shared: the same answer, kept SHORT_KEEP s instead of the 60 s TTL while Underdog is loading or its history
+    read is running (so its rows and numbers show soon after a restart). Never shortened on a failure (each build reads the
+    database). SCOUT_DOTA_UD=0: exactly _build's answer."""
+    _SHORT[0] = False
+    out = _build()
+    return (out[0], out[1], SHORT_KEEP) if _SHORT[0] else out
+
+
 def snapshot(srv, sport):
     if sport != 'dota':
         return None
     try:
-        srv.shared(('ws_dota',), _build, ttl=60)
+        srv.shared(('ws_dota',), _build_shared, ttl=60)
         return _SNAP
     except Exception:
         return None
