@@ -317,6 +317,12 @@ def cycle(sport,now=None,budget_s=20):
     result={'sport':sport,'at':now,'reviews':reviewed,'forecasts':captured,'totals':totals,
             'mode':'shadow','release_allowed':False, 'published_model':published, 'published_reviews':settled,
             'upkeep':upkeep,'storage':{'learning':_step(storage,sport),'forecasts':_step(fc.storage,sport)}}
+    # tn-shadow-1 (TENNIS_TN_SHADOW=1, default OFF): tennis pregame price / opponent / store-choice input capture, after
+    # every grade, settle and learning step (its own time budget, never theirs); None when off (result unchanged)
+    from . import expansion_tn_shadow as tn_shadow
+    tn=tn_shadow.run(sport, now, budget_s=min(4.0, budget_s/5))
+    if tn is not None:
+        result['tn_shadow']=tn
     atomic_json(boards.root(sport)/'learning-status.json',result)
     return result
 
