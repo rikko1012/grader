@@ -292,12 +292,14 @@ def append_corrections(sport, now=None, budget_s=3, force=False):
         result = {'state': 'ok', 'forecasts': len(rows)}
         cats = None
         if time.monotonic() < deadline:
+            # The budget is checked before the load only. Once loaded, the pairing is finished: a cut after the load
+            # would never stamp a run whose load alone outlasts the budget, reloading every cycle and never linking.
+            # The load is bounded by CATALOG_MAX_BYTES (4 files; at the limit 0.6 s + 1.1 s pairing on the desktop,
+            # ~59 MB traced peak - cs2_scout_ops/logs/repairs_1203b/tennis/catalog_load_5mb*.json) and reported.
             shared = {}
             t0 = time.monotonic()
             cats = {comp: _catalog(sport, comp, shared) for fam in FAMILIES for comp in fam}
             result['catalog_load_s'] = round(time.monotonic() - t0, 3)
-            if time.monotonic() >= deadline:
-                cats = None                               # the load used the budget: link next cycle, not now
         if cats is not None:
             result['catalogs'] = {k: (len(v) if v is not None else None) for k, v in cats.items()}
             links, refusals = identity_links(cats, offered)

@@ -396,7 +396,9 @@ def test_budget_cut_run_is_not_stamped_and_the_next_run_links(tmp_path):
     assert got['state'] == 'ok' and got['added']['identity_link'] == 1
 
 
-def test_budget_is_checked_again_after_the_catalog_load(tmp_path, monkeypatch):
+def test_a_load_that_outlasts_the_budget_still_finishes_the_run(tmp_path, monkeypatch):
+    # the budget is checked before the load only: a cut after the load would never stamp a run whose load alone
+    # outlasts the budget (reload every cycle, never link). The load time is reported instead.
     _split_match()
     _catalogs(tmp_path)
     real = rl._catalog
@@ -406,7 +408,8 @@ def test_budget_is_checked_again_after_the_catalog_load(tmp_path, monkeypatch):
         return real(sport, comp, shared)
     monkeypatch.setattr(rl, '_catalog', slow)
     got = rl.append_corrections('tennis', NOW, budget_s=0.1)              # the load (4 x 50 ms) runs past the budget
-    assert got['state'] == 'budget' and got['added']['identity_link'] == 0
+    assert got['state'] == 'ok' and got['added']['identity_link'] == 1 and got['catalog_load_s'] >= 0.2
+    assert rl.append_corrections('tennis', '2026-11-30T12:03:00Z')['state'] == 'not_due'   # stamped
 
 
 def test_a_reprinted_relinked_offer_appends_no_new_correction():
