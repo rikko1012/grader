@@ -393,6 +393,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     rec2 = _nflv2_recorder(scon, hcon, league, forecast_at, up, rec)           # sm-nfl-2 SHADOW (REGISTER A6 6)
     rec3 = _sn1_recorder(league, forecast_at)                                  # sn-1 SHADOW (REGISTER A11 2)
     rec4 = _nrm1_recorder(league, forecast_at)                                 # nrm-1 SHADOW (REGISTER A12 2)
+    rc = _rc1_recorder(league, hcon, forecast_at)                              # rc-1 CAPTURE (research log, default OFF)
     tw = _tw1(league, art["sha"])                                             # tw-1 per-market layer (REGISTER A7 8)
     f12 = (nflfix.F12Recorder(forecast_at) if league == "nfl" and (nflfix.f12_on() or nflfix.rush1_on())
            else None)                                                         # F12 / rush-1 SHADOW log (both off)
@@ -478,6 +479,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             written.append(("sm-1", fc, pol, pmf_o, {"row": row}))
             if f12 is not None:
                 f12.add(fc, o, row, pmf, lo)
+            if rc is not None:
+                rc.add(o, rid, fc, urow, ev.start_utc)
             sh_items.append((rid, o, gk, pol.get("chosen_p")))
             sm1_probs[rid] = (fc.p_over, fc.p_under, fc.p_push) if not tw_m else dists.line_probs(base_of[gk], lo,
                                                                                                     o.line)
@@ -568,6 +571,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         out["shadow_sn1"] = rec3.close()
     if rec4 is not None:
         out["shadow_nrm1"] = rec4.close()
+    if rc is not None:
+        out["capture_rc1"] = rc.close()
     return out
 
 
@@ -798,6 +803,18 @@ def _sn1_recorder(league, forecast_at):
             return None
         art = sn1.load()
         return sn1.Recorder(forecast_at, art=art) if art is not None else None
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _rc1_recorder(league, hcon, forecast_at):
+    """The rc-1 role / availability capture logger for NFL, or None (other league / SPORTS_NFL_ROLE_CAPTURE not on /
+    any error). Writes only <SPORTS_DATA_DIR>/model/role_capture.db; Recorder.add / close never raise."""
+    if league != "nfl":
+        return None
+    try:
+        from . import rc1
+        return rc1.Recorder(hcon, forecast_at) if rc1.enabled() else None
     except Exception:                                    # noqa: BLE001
         return None
 

@@ -1,0 +1,459 @@
+"""rc-1: NFL role / expected-opportunity CAPTURE (shadow logger, research only). Default OFF.
+
+    SPORTS_NFL_ROLE_CAPTURE=1          switch on (only 1 / true / yes / on; anything else or unset = off)
+    SPORTS_NFL_ROLE_CAPTURE_MAX_MB     size cap of the capture file (default 150): at the cap nothing but the run
+                                       heartbeat is written and the skipped writes are counted in meta
+    retention                          rows whose game started more than RETENTION_DAYS (150) ago are deleted at close
+
+Why: the role / availability inputs a registered NFL test needs (prior-week opportunity shares, team volume, pregame
+injury / inactive / depth state) are not saved anywhere WITH the time they were known and linked to the offered line.
+forecasts.db keeps the sm-1 row only for the first insert of a forecast, shadow.db keeps "Out" teammates only, and
+pregame_news.db keeps the news but no link to a line. rc-1 writes, at forecast time, for every sm-1 NFL forecast:
+
+    kind "team"   per (event, team): the team's last 8 games this season known before forecast_at (team opportunity
+                  totals) + the per-game opportunity / production vectors of every player who had any opportunity in
+                  them (targets, carries, pass_att, rec, rec_yds, rush_yds, pass_yds, offense_pct, dropbacks) + each
+                  such player's pregame news as of forecast_at (injury / game_injury / lineup / depth, with observed_at)
+    kind "player" per (event, player): the player's own last 8 games this season (any team) + team totals of each
+                  + his pregame news as of forecast_at
+    kind "offer"  per (platform, offer_id): offer record id, line, variant, sides, the sm-1 forecast id and its store
+                  chance (p_over / p_under / p_push, chosen side, projection mean) - the line the holdout scores
+    rc1_runs      one heartbeat per run: forecast_at, counts, history file fetch time, news freshness, position rates
+
+Rows are CHANGE-ONLY: a payload identical to the key's last one only moves that row's last_seen_at. A row's validity is
+[first_seen_at, last_seen_at] in forecast_at time, so the holdout scorer can take the revision current at a given run.
+History rows count only when games.known_at <= forecast_at AND the game started before this event (point-in-time);
+pregame news is read through pregame_news.as_of (observed_at <= forecast_at). Unknown news is recorded as unknown
+(news_status + reason), never as "nobody out".
+
+Separate file <SPORTS_DATA_DIR>/model/role_capture.db. Nothing member-facing reads it: no grade, chance, stake, slip,
+forecast or board reads rc-1, and every rc-1 error is swallowed (counted in the run row) so sm-1 is never affected.
+
+Read path (paged, hard cap 5000 rows per call; run it in the sports service Shell):
+    python -m sports.model.rc1 status
+    python -m sports.model.rc1 export --kind {runs,team,player,offer} --after-id 0 --limit 1000   # JSONL on stdout
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sqlite3
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from .. import config
+
+VERSION = "rc-1"
+FLAG = "SPORTS_NFL_ROLE_CAPTURE"
+_ON = ("1", "true", "yes", "on")
+LAST_N = 8
+RETENTION_DAYS = 150
+EXPORT_MAX = 5000
+NEWS_MAX_AGE_H = 24
+KINDS = ("team", "player", "offer")
+HASH_EXCLUDE = ("forecast_id",)
+VEC = ("targets", "carries", "pass_att", "rec", "rec_yds", "rush_yds", "pass_yds", "offense_pct", "dropbacks")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS rc1_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, version TEXT NOT NULL, forecast_at TEXT NOT NULL,
+  written_at TEXT NOT NULL, summary TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS rc1_rows (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL,
+  event_id TEXT, start_utc TEXT, first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, content_hash TEXT NOT NULL,
+  payload TEXT NOT NULL, version TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS rc1_rows_kind ON rc1_rows (kind, id);
+CREATE INDEX IF NOT EXISTS rc1_rows_start ON rc1_rows (start_utc);
+CREATE TABLE IF NOT EXISTS rc1_last (kind TEXT NOT NULL, key TEXT NOT NULL, content_hash TEXT NOT NULL,
+  row_id INTEGER NOT NULL, PRIMARY KEY (kind, key));
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
+"""
+
+
+def enabled() -> bool:
+    return os.environ.get(FLAG, "").strip().lower() in _ON
+
+
+def max_bytes() -> int:
+    try:
+        return int(float(os.environ.get(FLAG + "_MAX_MB", "150")) * 1_000_000)
+    except ValueError:
+        return 150_000_000
+
+
+def db_path() -> Path:
+    return config.DATA_DIR / "model" / "role_capture.db"
+
+
+def connect(path=None) -> sqlite3.Connection:
+    p = Path(path) if path else db_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(p), timeout=10, check_same_thread=False)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA busy_timeout = 10000")
+    try:
+        con.execute("PRAGMA journal_mode = WAL")
+        con.execute("PRAGMA synchronous = NORMAL")
+    except sqlite3.OperationalError:
+        pass
+    con.executescript(SCHEMA)
+    return con
+
+
+def _file_bytes(p: Path) -> int:
+    n = 0
+    for q in (p, Path(str(p) + "-wal")):
+        try:
+            n += q.stat().st_size
+        except OSError:
+            pass
+    return n
+
+
+def _canon(x) -> str:
+    return json.dumps(x, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _num(v):
+    if v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if f != f else round(f, 4)
+
+
+def _iso(dt) -> str:
+    return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _parse(s):
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+
+
+def news_path() -> Path:
+    from .. import pregame_news
+    return pregame_news.db_path()
+
+
+def open_news(path=None):
+    """Read-only handle on pregame_news.db -> (con or None, reason). Never creates the file."""
+    p = Path(path) if path else news_path()
+    if not p.exists():
+        return None, "pregame_news.db missing"
+    try:
+        con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=5, check_same_thread=False)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA busy_timeout = 5000")
+        con.execute("SELECT 1 FROM news LIMIT 1").fetchall()
+        return con, None
+    except sqlite3.Error as e:
+        return None, f"pregame_news.db unreadable: {type(e).__name__}"
+
+
+class Recorder:
+    """One per forecast run (NFL, flag on). add() per sm-1 forecast; close() commits and returns the run summary.
+    Every method swallows its own errors (counted) - the forecast run never sees an rc-1 exception."""
+
+    def __init__(self, hcon, forecast_at, path=None, news_db=None, now=None):
+        self.hcon, self.at = hcon, forecast_at
+        self.path = Path(path) if path else db_path()
+        self.now = now
+        self.sum = {"version": VERSION, "forecast_at": forecast_at, "offers_seen": 0, "inserted": {}, "unchanged": {},
+                    "errors": {}, "capped_skips": 0}
+        self.con = None
+        self._team_done, self._player_done, self._news_cache = set(), set(), {}
+        self.capped = False
+        try:
+            self.con = connect(self.path)
+            self.capped = _file_bytes(self.path) >= max_bytes()
+        except Exception as e:                                    # noqa: BLE001
+            self._err("open", e)
+        self._x = ("LEFT JOIN nfl_pgx x ON x.game_id = p.game_id AND x.player_id = p.player_id", "x.dropbacks")
+        try:                                                      # an older history.db without the ds-2 extras table
+            if hcon.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'nfl_pgx'").fetchone() is None:
+                self._x = ("", "NULL")
+        except Exception as e:                                    # noqa: BLE001
+            self._err("history", e)
+        self.news, why = open_news(news_db)
+        self.sum["news_status"] = "ok" if self.news is not None else "unknown"
+        if why:
+            self.sum["news_reason"] = why
+        self._run_context()
+
+    # ------------------------------------------------------------------------------------------- bookkeeping
+    def _err(self, where, e):
+        k = f"{where}: {type(e).__name__}"
+        self.sum["errors"][k] = self.sum["errors"].get(k, 0) + 1
+        msgs = self.sum.setdefault("error_samples", [])
+        if len(msgs) < 3 and k not in [m.split(" | ")[0] for m in msgs]:
+            msgs.append(f"{k} | {str(e)[:160]}")
+
+    def _bump(self, d, kind):
+        self.sum[d][kind] = self.sum[d].get(kind, 0) + 1
+
+    def _put(self, kind, key, event_id, start_utc, payload):
+        """Change-only write. HASH_EXCLUDE fields (the sm-1 forecast id, which moves with forecast_at every run) do not
+        create a revision: the row keeps the id of the first forecast of an unchanged revision."""
+        if self.con is None:
+            return
+        s = _canon(payload)
+        h = hashlib.sha1(_canon({k: v for k, v in payload.items() if k not in HASH_EXCLUDE}).encode("utf-8")).hexdigest()
+        last = self.con.execute("SELECT content_hash, row_id FROM rc1_last WHERE kind = ? AND key = ?",
+                                (kind, key)).fetchone()
+        if last is not None and last["content_hash"] == h:
+            self.con.execute("UPDATE rc1_rows SET last_seen_at = ? WHERE id = ? AND last_seen_at < ?",
+                             (self.at, last["row_id"], self.at))
+            self._bump("unchanged", kind)
+            return
+        if self.capped:
+            self.sum["capped_skips"] += 1
+            return
+        cur = self.con.execute("INSERT INTO rc1_rows (kind, key, event_id, start_utc, first_seen_at, last_seen_at, "
+                               "content_hash, payload, version) VALUES (?,?,?,?,?,?,?,?,?)",
+                               (kind, key, event_id, start_utc, self.at, self.at, h, s, VERSION))
+        self.con.execute("INSERT INTO rc1_last (kind, key, content_hash, row_id) VALUES (?,?,?,?) ON CONFLICT(kind, key) "
+                         "DO UPDATE SET content_hash = excluded.content_hash, row_id = excluded.row_id",
+                         (kind, key, h, cur.lastrowid))
+        self._bump("inserted", kind)
+
+    # ------------------------------------------------------------------------------------------- run context
+    def _run_context(self):
+        try:
+            r = self.hcon.execute("SELECT name, fetched_at FROM files WHERE name LIKE 'stats_player_week_%' "
+                                  "OR name LIKE 'snap_counts_%' ORDER BY name").fetchall()
+            self.sum["history_files"] = {x[0]: x[1] for x in r}
+        except Exception as e:                                    # noqa: BLE001
+            self._err("history_files", e)
+        if self.news is not None:
+            try:
+                q = ("SELECT MAX(last_seen_at) FROM current WHERE sport = 'sports' AND kind = ? AND scope LIKE ?")
+                inj = self.news.execute(q, ("injury", "league:nfl")).fetchone()[0]
+                dep = self.news.execute(q, ("depth", "team:nfl:%")).fetchone()[0]
+                self.sum["news_injury_last_seen_at"], self.sum["news_depth_last_seen_at"] = inj, dep
+                a, b = _parse(self.at), _parse(inj)
+                if a is None or b is None:
+                    self.sum["news_status"], self.sum["news_reason"] = "unknown", "no NFL injury report read"
+                elif b <= a and a - b > timedelta(hours=NEWS_MAX_AGE_H):
+                    self.sum["news_status"] = "stale"
+                    self.sum["news_reason"] = f"newest NFL injury report read older than {NEWS_MAX_AGE_H} h"
+            except Exception as e:                                # noqa: BLE001
+                self._err("news_freshness", e)
+                self.sum["news_status"] = "unknown"
+
+    def _season_rates(self, season, start):
+        """Position-group opportunity -> yards / receptions sums over this season's games known before forecast_at."""
+        out = {}
+        for r in self.hcon.execute(
+                "SELECT p.position AS pos, SUM(p.targets) t, SUM(p.rec) rec, SUM(p.rec_yds) ry, SUM(p.carries) c, "
+                "SUM(p.rush_yds) rush, SUM(p.pass_att) pa, SUM(p.pass_yds) py FROM nfl_pg p JOIN games g ON "
+                "g.league = 'nfl' AND g.game_id = p.game_id WHERE g.season = ? AND g.known_at <= ? AND g.start_utc < ? "
+                "GROUP BY p.position", (season, self.at, start)):
+            out[r[0] or ""] = [_num(r[i]) for i in range(1, 8)]
+        return out
+
+    # ------------------------------------------------------------------------------------------- inputs
+    def _news(self, espn_id, event):
+        """Pregame news of one player as of forecast_at -> list, or None when unknown (no readable news db)."""
+        if self.news is None or not espn_id:
+            return None
+        k = (str(espn_id), event)
+        if k not in self._news_cache:
+            import pregame_news as core
+            rows = core.as_of(self.news, "sports", f"nfl:player:espn:{espn_id}", self.at, event=event)
+            self._news_cache[k] = [{"kind": r["kind"], "scope": r["scope"], "event": r["event"],
+                                    "observed_at": r["observed_at"], "news": r["news"]} for r in rows]
+        return self._news_cache[k]
+
+    def _team_games(self, team, season, start):
+        return self.hcon.execute(
+            "SELECT g.game_id, g.start_utc, g.known_at, t.targets, t.carries, t.pass_att FROM nfl_tg t JOIN games g ON "
+            "g.league = 'nfl' AND g.game_id = t.game_id WHERE t.team = ? AND g.season = ? AND g.known_at <= ? AND "
+            "g.start_utc < ? ORDER BY g.start_utc DESC LIMIT ?", (team, season, self.at, start, LAST_N)).fetchall()
+
+    def team_payload(self, team, season, start, event):
+        games = self._team_games(team, season, start)
+        gids = [g[0] for g in games]
+        players = {}
+        if gids:
+            qs = ",".join("?" * len(gids))
+            for r in self.hcon.execute(
+                    f"SELECT p.game_id, p.player_id, p.espn_id, p.position, p.targets, p.carries, p.pass_att, p.rec, "
+                    f"p.rec_yds, p.rush_yds, p.pass_yds, p.offense_pct, {self._x[1]} FROM nfl_pg p {self._x[0]} "
+                    f"WHERE p.team = ? AND p.game_id IN ({qs})",
+                    [team] + gids):
+                v = [_num(r[i]) for i in range(4, 13)]
+                if not any((v[0] or 0, v[1] or 0, v[2] or 0)):
+                    continue
+                d = players.setdefault(r[1], {"espn": r[2], "pos": r[3], "g": {}})
+                d["g"][r[0]] = v
+        for d in players.values():
+            n = self._news(d["espn"], event)
+            d["news"] = n if n is not None else "unknown"
+        return {"team": team, "season": season, "vec": list(VEC),
+                "games": [{"game_id": g[0], "start_utc": g[1], "known_at": g[2],
+                           "tot": [_num(g[3]), _num(g[4]), _num(g[5])]} for g in games],
+                "players": players}
+
+    def player_payload(self, pid, espn_id, season, start, event):
+        hist = []
+        for r in self.hcon.execute(
+                "SELECT p.game_id, p.team, g.start_utc, g.known_at, p.targets, p.carries, p.pass_att, p.rec, p.rec_yds, "
+                f"p.rush_yds, p.pass_yds, p.offense_pct, {self._x[1]}, t.targets, t.carries, t.pass_att FROM nfl_pg p "
+                f"JOIN games g ON g.league = 'nfl' AND g.game_id = p.game_id {self._x[0]} "
+                "LEFT JOIN nfl_tg t ON t.game_id = p.game_id AND t.team = p.team "
+                "WHERE p.player_id = ? AND g.season = ? AND g.known_at <= ? AND g.start_utc < ? "
+                "ORDER BY g.start_utc DESC LIMIT ?", (pid, season, self.at, start, LAST_N)):
+            hist.append({"game_id": r[0], "team": r[1], "start_utc": r[2], "known_at": r[3],
+                         "v": [_num(r[i]) for i in range(4, 13)], "tot": [_num(r[i]) for i in range(13, 16)]})
+        n = self._news(espn_id, event)
+        return {"player_id": pid, "espn": espn_id, "season": season, "vec": list(VEC), "hist": hist,
+                "news": n if n is not None else "unknown"}
+
+    # ------------------------------------------------------------------------------------------- per forecast
+    def add(self, offer, rid, fc, urow, start_utc):
+        """One sm-1 NFL forecast (offer + its upcoming row). Never raises."""
+        try:
+            self.sum["offers_seen"] += 1
+            if self.con is None or urow is None:
+                return
+            season, team, opp = urow.get("season"), urow.get("team"), urow.get("opp")
+            event = str(offer.event_id or "").split(":")[-1]
+            espn = str(offer.player_id or "").split(":")[-1]
+            if "rates" not in self.sum and season is not None:
+                try:
+                    self.sum["position_rates"] = self._season_rates(season, start_utc)
+                    self.sum["rates"] = ["targets", "rec", "rec_yds", "carries", "rush_yds", "pass_att", "pass_yds"]
+                except Exception as e:                            # noqa: BLE001
+                    self.sum["rates"] = None
+                    self._err("rates", e)
+            for t in (team, opp):
+                k = f"{offer.event_id}|{t}"
+                if t and k not in self._team_done:
+                    self._team_done.add(k)
+                    self._put("team", k, offer.event_id, start_utc, self.team_payload(t, season, start_utc, event))
+            k = f"{offer.event_id}|{offer.player_id}"
+            if k not in self._player_done:
+                self._player_done.add(k)
+                p = self.player_payload(urow["player_id"], espn, season, start_utc, event)
+                p.update(team=team, opp=opp, home=urow.get("home"), week=urow.get("week"),
+                         season_type=urow.get("season_type"), position=urow.get("position"))
+                self._put("player", k, offer.event_id, start_utc, p)
+            sides = getattr(offer, "offered_sides", None)
+            self._put("offer", f"{offer.platform}|{offer.offer_id}", offer.event_id, start_utc, {
+                "offer_record_id": rid, "platform": offer.platform, "offer_id": offer.offer_id,
+                "event_id": offer.event_id, "player_id": offer.player_id, "gsis_id": urow["player_id"],
+                "stat": offer.stat, "scope": offer.scope, "line": offer.line, "variant": offer.variant,
+                "promotional": offer.promotional, "sides": list(sides()) if callable(sides) else None,
+                "listed_start_utc": offer.listed_start_utc, "start_utc": start_utc,
+                "forecast_id": fc.forecast_id, "model_version": fc.model_version,
+                "artifact_version": fc.artifact_version, "p_over": fc.p_over, "p_under": fc.p_under,
+                "p_push": fc.p_push, "chosen_side": fc.chosen_side, "projection_mean": fc.projection_mean})
+        except Exception as e:                                    # noqa: BLE001
+            self._err("add", e)
+
+    def close(self):
+        """Commit, apply retention, write the run heartbeat -> summary. Never raises."""
+        try:
+            if self.con is not None:
+                cut = _iso((self.now or datetime.now(timezone.utc)) - timedelta(days=RETENTION_DAYS))
+                gone = self.con.execute("SELECT id FROM rc1_rows WHERE start_utc < ?", (cut,)).fetchall()
+                if gone:
+                    ids = [r[0] for r in gone]
+                    for i in range(0, len(ids), 500):
+                        chunk = ids[i:i + 500]
+                        qs = ",".join("?" * len(chunk))
+                        self.con.execute(f"DELETE FROM rc1_last WHERE row_id IN ({qs})", chunk)
+                        self.con.execute(f"DELETE FROM rc1_rows WHERE id IN ({qs})", chunk)
+                    self.sum["retention_deleted"] = len(ids)
+                self.con.execute("DELETE FROM rc1_runs WHERE forecast_at < ?", (cut,))
+                if self.sum["capped_skips"]:
+                    self.con.execute("INSERT INTO meta (k, v) VALUES ('capped_skips', ?) ON CONFLICT(k) DO UPDATE SET "
+                                     "v = CAST(v AS INTEGER) + ?", (str(self.sum["capped_skips"]),
+                                                                    self.sum["capped_skips"]))
+                self.sum["capped"] = self.capped
+                self.con.execute("INSERT INTO rc1_runs (version, forecast_at, written_at, summary) VALUES (?,?,?,?)",
+                                 (VERSION, self.at, _iso(datetime.now(timezone.utc)), _canon(self.sum)))
+                self.con.commit()
+        except Exception as e:                                    # noqa: BLE001
+            self._err("close", e)
+        finally:
+            for c in (self.con, self.news):
+                try:
+                    if c is not None:
+                        c.close()
+                except Exception:                                 # noqa: BLE001
+                    pass
+            self.con = self.news = None
+        return {k: v for k, v in self.sum.items() if k not in ("position_rates", "history_files")}
+
+
+# ------------------------------------------------------------------------------------------------- read path
+def export(kind, after_id=0, limit=1000, path=None):
+    """Keyset page of one table -> list of dicts (id > after_id, ascending, at most EXPORT_MAX)."""
+    limit = max(1, min(int(limit), EXPORT_MAX))
+    p = Path(path) if path else db_path()
+    if not p.exists():
+        return []
+    con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=5)
+    con.row_factory = sqlite3.Row
+    try:
+        if kind == "runs":
+            rows = con.execute("SELECT * FROM rc1_runs WHERE id > ? ORDER BY id LIMIT ?", (after_id, limit))
+        elif kind in KINDS:
+            rows = con.execute("SELECT * FROM rc1_rows WHERE kind = ? AND id > ? ORDER BY id LIMIT ?",
+                               (kind, after_id, limit))
+        else:
+            raise ValueError(f"unknown kind {kind!r}")
+        out = []
+        for r in rows:
+            d = dict(r)
+            for k in ("payload", "summary"):
+                if k in d:
+                    d[k] = json.loads(d[k])
+            out.append(d)
+        return out
+    finally:
+        con.close()
+
+
+def status(path=None):
+    p = Path(path) if path else db_path()
+    if not p.exists():
+        return {"enabled": enabled(), "file": str(p), "exists": False}
+    con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=5)
+    try:
+        by = {r[0]: {"rows": r[1], "first": r[2], "last": r[3]} for r in con.execute(
+            "SELECT kind, COUNT(*), MIN(first_seen_at), MAX(last_seen_at) FROM rc1_rows GROUP BY kind")}
+        runs = con.execute("SELECT COUNT(*), MIN(forecast_at), MAX(forecast_at) FROM rc1_runs").fetchone()
+        meta = dict(con.execute("SELECT k, v FROM meta").fetchall())
+    finally:
+        con.close()
+    return {"enabled": enabled(), "file": str(p), "bytes": _file_bytes(p), "max_bytes": max_bytes(),
+            "rows": by, "runs": {"n": runs[0], "first": runs[1], "last": runs[2]}, "meta": meta}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m sports.model.rc1")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status")
+    ex = sub.add_parser("export")
+    ex.add_argument("--kind", required=True, choices=("runs",) + KINDS)
+    ex.add_argument("--after-id", type=int, default=0)
+    ex.add_argument("--limit", type=int, default=1000)
+    a = ap.parse_args(argv)
+    if a.cmd == "status":
+        print(json.dumps(status(), indent=1))
+        return 0
+    for d in export(a.kind, a.after_id, a.limit):
+        sys.stdout.write(json.dumps(d, separators=(",", ":"), default=str) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
