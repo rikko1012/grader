@@ -405,36 +405,20 @@ def test_king_flag_off_keeps_his_espn_games_and_other_players_fotmob_games(monke
     assert model.make_forecast(offer, facts, NOW)[0]['sample'] == 6
 
 
-def test_card_series_drops_what_the_forecast_may_not_read(monkeypatch):
-    import workspace_expansion as wx
-    own = [{'event_id': 'o', 'date': '2026-11-20', 'value': 30, 'source': 'espn'}]
-    fm = [{'event_id': 'f', 'date': '2026-11-21', 'value': 31, 'source': 'fotmob'}]
-    tagged = [{'event_id': 't', 'date': '2026-11-22', 'value': 2, 'source': 'espn', 'competition': 'ita.1'}]
-    king = {'identity': {'player_id': KING, 'competition': 'eng.1'}, 'games': tagged + fm + own}
-    monkeypatch.delenv('SOCCER_FM_LINK_1203', raising=False)
-    monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
-    assert wx.member_games(king) == own                    # xc-1 not applicable (no target) + King link off
-    monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
-    assert wx.member_games(king) == fm + own
-    monkeypatch.setattr(wx, 'XCOMP_PASSED_TARGETS', frozenset({'eng.1'}))
-    assert wx.member_games(king) == tagged + fm + own
-    other = {'identity': {'player_id': 'soccer:player:espn:1', 'competition': 'eng.1'}, 'games': fm + own}
-    monkeypatch.setenv('SOCCER_FM_LINK_1203', '0')
-    assert wx.member_games(other) == fm + own              # only the gated player's FotMob rows are hidden
-
-
-def test_card_rules_mirror_the_forecast_side_and_import_nothing_from_sports():
-    import subprocess
-    import sys
-    import workspace_expansion as wx
-    assert wx.XCOMP_PASSED_TARGETS == model.XCOMP_PASSED_TARGETS
-    assert wx.GATED_FOTMOB_PLAYERS == detail.GATED_PLAYERS
-    code = ("import sys, workspace_expansion as wx; "
-            "wx.member_games({'identity': {'player_id': 'soccer:player:espn:409541', 'competition': 'eng.1'}, "
-            "'games': [{'source': 'fotmob', 'competition': 'ita.1'}]}); "
-            "print(sorted(m for m in sys.modules if m == 'sports' or m.startswith('sports.')))")
-    out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, cwd=str(Path(wx.__file__).parent))
-    assert out.returncode == 0 and out.stdout.strip() == '[]', out.stderr[-500:]
+def test_card_rules_in_the_web_process_mirror_the_forecast_side():
+    """workspace_expansion (esports web process, never imports sports/) mirrors two constants; read them from its source
+    text here (sports tests never import root modules)."""
+    import ast
+    src = (Path(__file__).resolve().parents[2] / 'workspace_expansion.py').read_text(encoding='utf-8')
+    found = {}
+    for node in ast.parse(src).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+            if name in ('XCOMP_PASSED_TARGETS', 'GATED_FOTMOB_PLAYERS'):
+                call = node.value
+                assert isinstance(call, ast.Call) and call.func.id == 'frozenset'
+                found[name] = frozenset(ast.literal_eval(call.args[0])) if call.args else frozenset()
+    assert found == {'XCOMP_PASSED_TARGETS': model.XCOMP_PASSED_TARGETS, 'GATED_FOTMOB_PLAYERS': detail.GATED_PLAYERS}
 
 
 # ---------------------------------------------------------------- cause 4: ps-1 prior-only chance shrink
@@ -468,11 +452,7 @@ def test_prior_shrink_pulls_a_zero_game_chance_toward_half_side_unchanged(lam):
     assert on['prior_shrink'] == {'version': model.PRIOR_SHRINK_VERSION, 'lambda': .3,
                                   'p_over_model': off['p_over'], 'p_under_model': off['p_under']}
     assert on['id'] != off['id']
-    from workspace_expansion import _forecast
-    o = dict(offer, sides={'over': {}, 'under': {}})
-    research_entry = {'identity': on['identity']}
-    on2 = dict(on, made_at='2026-11-17T22:00:00Z', start='2026-11-18T18:00:00Z')
-    assert _forecast(o, research_entry, {model.offer_key(o): on2}) is on2      # the board accepts the shrunk chances
+    # the board accepting a forecast with a prior_shrink record: tests/test_soccer_history_1203_card.py
 
 
 def test_prior_shrink_never_touches_history_rows_components_or_tennis(lam):
