@@ -58,6 +58,8 @@
      ("No grade yet") reads as the sub-threshold rule the other sports use: Lean Over / Lean Under, Stake 0U. */
   function leanOnly(r) {
     var s = r && r.scout;
+    /* Codex decision 4 (2026-12-03): never a Lean on a side the app does not offer (os-3 offer_fact / the offer's own side) */
+    if (s && ((s.offer_fact && s.offer_fact.actionable === false) || (r.offer && r.offer[s.side] && r.offer[s.side].offered === false))) return false;
     return !!(s && (s.side === 'over' || s.side === 'under') && !s.grade && s.hold && s.hold.short === 'No grade yet' && !r.extra);
   }
   function stakeOf(r, tr) {
