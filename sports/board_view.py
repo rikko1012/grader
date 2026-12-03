@@ -152,7 +152,40 @@ SANITY_TEXT = {"ratio_low": "Held: projection is under 25% of the line",
                "certain": "Held: the forecast puts 100% on one side (degenerate distribution)",
                "thin": f"Held: fewer than {THIN_MIN} games with this stat",
                "stale": "Held: no game with this stat in the last year",
-               "small_low": "Held: projection is under 25% of a line the player recently cleared"}
+               "small_low": "Held: projection is under 25% of a line the player recently cleared",
+               "role_low": "Held: the line is more than double the projection, so the book expects a bigger role",
+               "role_high": "Held: the projection is more than double the line, so the book expects a smaller role"}
+
+# rg-1203 role-change guard (owner 2026-12-03, "fix ... asap" after 99.6% Unders on backup QBs). A history-based
+# projection cannot see a role change the books have priced in (a backup QB named the starter, a promoted rookie, a
+# demoted RB): Mason Rudolph pass_yds 164.5 vs proj 60.6, rush_att 2.5 vs 0.67 at 99.6%. On the live NFL board of
+# 2026-12-03 every row with a chance >= ROLE_P and a projection under half / over double the line (78 rows, 13 players)
+# was such a case, and the books priced the Grader side at a median 51%. Such a row is held (no side, letter, stake or
+# leg), like the other sanity rules. Lines under ROLE_MIN_LINE (0.5 counts: a TD, a three) are left to the sg-1 rules.
+# SPORTS_ROLE_GUARD=0 rolls it back (read per call). A tested role-aware projection replaces this guard.
+ROLE_P, ROLE_LOW, ROLE_HIGH, ROLE_MIN_LINE = 0.85, 0.5, 2.0, 1.0
+
+
+def role_guard_on():
+    import os
+    return os.environ.get("SPORTS_ROLE_GUARD", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def role_check(mu, line, chances=()):
+    """rg-1203 -> "role_low" / "role_high" / None: an extreme chance on a line far from the player's own projection."""
+    if mu is None or line is None or not role_guard_on():
+        return None
+    line = float(line)
+    if line < ROLE_MIN_LINE:
+        return None
+    top = max((c for c in chances if isinstance(c, (int, float)) and not isinstance(c, bool)), default=None)
+    if top is None or top < ROLE_P - 1e-12:
+        return None
+    if mu < ROLE_LOW * line:
+        return "role_low"
+    if mu > ROLE_HIGH * line:
+        return "role_high"
+    return None
 
 
 def lean_of(po, pu, mu, line):
@@ -195,6 +228,9 @@ def sanity_check(mu, line, lean, l10=None, chances=(), last_at=None, now=None, p
         return "floor"
     if any(c is not None and c >= CERTAIN_P - 1e-12 for c in chances):
         return "certain"
+    code = role_check(mu, line, chances)
+    if code:
+        return code
     if (played is not None and played < THIN_MIN) or (l10 is not None and l10[3] < THIN_MIN):
         return "thin"
     if last_at and now:

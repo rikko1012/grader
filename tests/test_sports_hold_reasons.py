@@ -116,3 +116,9 @@ def test_pp_side_hold_names_its_reason_on_the_row():
     s=record({'b':'side','t':text,'v':'os-2'})
     assert s['hold']['short']=='Side not offered' and s['hold']['reason']==text
     assert s['side'] is None and s['grade'] is None and s['units'] is None
+
+
+def test_role_guard_holds_read_as_projection_far_from_line():
+    """rg-1203: the role-change hold uses the same short reasons as the other projection-vs-line holds."""
+    assert record({'b':'role_low','t':'x'})['hold']['short']=='Projection far below line'
+    assert record({'b':'role_high','t':'x'})['hold']['short']=='Projection far above line'

@@ -524,7 +524,8 @@ def _exchange_ask(k, i):
 HOLD_SHORT = {"cap": "Priced far from even", "gate": "Letters switched off", "ratio_low": "Projection far below line",
               "ratio_high": "Projection far above line", "l10_contra": "Last 10 games disagree", "floor": "Not enough player data",
               "certain": "Forecast out of range", "thin": "Fewer than 3 games", "stale": "No game in the last year",
-              "small_low": "Projection far below line", "av_out": "Ruled out", "av_injured_reserve": "Injured reserve",
+              "small_low": "Projection far below line", "role_low": "Projection far below line",
+              "role_high": "Projection far above line", "av_out": "Ruled out", "av_injured_reserve": "Injured reserve",
               "av_suspended": "Suspended", "av_inactive": "Inactive",
               # os-2 (grade_rules.side_hold): PrizePicks does not list Grader's side on this line (sweep 2026-11-23: was a bare "No grade")
               "side": "Side not offered"}
