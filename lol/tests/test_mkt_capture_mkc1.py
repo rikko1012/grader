@@ -154,3 +154,21 @@ def test_real_match_odds_on_the_saved_polymarket_page_with_c_series_names(con, m
 def test_leaguepedia_disambiguation_suffix_is_dropped_for_the_lookup():
     assert mkt_capture.clean("LYON (2024 American Team)") == "LYON"
     assert mkt_capture.clean("FURIA") == "FURIA" and mkt_capture.clean(None) is None
+
+
+def test_a_failed_lookup_is_not_cached_the_next_cycle_retries(con, monkeypatch):
+    monkeypatch.setenv("LOL_MKT_CAPTURE", "1")
+    con.execute("INSERT INTO c_series (sid, best_of, team1, team2, team1_name, team2_name, scheduled_utc) VALUES "
+                "('s1', 3, 'tA', 'tB', 'Alpha Esports', 'Beta Gaming', '2026-12-05T10:00:00Z')")
+    con.commit()
+    rec = {"sid": "s1", "tid": "tA", "opp_tid": "tB", "series_start": "2026-12-05T10:00:00Z"}
+    now = datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc)
+
+    def boom(*a):
+        raise TimeoutError("feed down")
+    mkt_capture.capture_cycle(con, [(1, "2026-12-03T10:00:00Z", rec)], boom, now)
+    calls = []
+    out = mkt_capture.capture_cycle(con, [(2, "2026-12-03T10:02:00Z", rec)], fake_market(calls), now + timedelta(minutes=2))
+    assert calls and out.get("captured") == 1 and "throttled" not in out
+    rows = con.execute("SELECT found FROM lol_mkt_capture ORDER BY id").fetchall()
+    assert [r[0] for r in rows] == [0, 1]

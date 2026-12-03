@@ -149,9 +149,10 @@ def capture_cycle(con, saved, market, now=None):
 def _capture_key(con, k, opp, rec, market, now, counts):
     """-> (capture row id, its captured_at) for (series, team): a new payload row when changed and due, else the last one."""
     sid, tid = k
-    last = con.execute("SELECT id, captured_at, sha FROM lol_mkt_capture WHERE sid = ? AND tid = ? ORDER BY id DESC LIMIT 1",
+    last = con.execute("SELECT id, captured_at, sha, found FROM lol_mkt_capture WHERE sid = ? AND tid = ? ORDER BY id DESC LIMIT 1",
                        (sid, tid)).fetchone()
-    if last is not None:
+    if last is not None and last["found"] == 1:          # only a found price is reused: a failed / missing lookup is retried
+        # next cycle (transient-failure rule: never cache a failure)
         age = (now - (_parse(last["captured_at"]) or now)).total_seconds()
         if age < every_s():
             counts["throttled"] = counts.get("throttled", 0) + 1
