@@ -1,0 +1,110 @@
+{
+ "DEVELOPMENT_ONLY": true,
+ "rule": "REPLAN_RULE.md",
+ "n_perf2": 2921,
+ "n_fit": 2214,
+ "n_test": 707,
+ "O1_partial": {
+  "n_rows": 2511,
+  "n_matches": 178,
+  "B_d_alone": [
+   0.02070389576013243,
+   0.0037069296543359546,
+   0.037793487261991617
+  ],
+  "B_d_given_market": [
+   -0.00378647037148868,
+   -0.0267157821536714,
+   0.01931813478071731
+  ],
+  "C_market_given_d": [
+   0.20231109851426513,
+   0.06863800918355396,
+   0.3279990190837215
+  ],
+  "corr_d_pwin": 0.6721606524816298
+ },
+ "O1_test": {
+  "B_fit": 0.020379300799137842,
+  "power": {
+   "effect": -0.016651330288873483,
+   "props_per_match": 16.833333333333332,
+   "sd_match": 2.020010275444386,
+   "matches_80pct": 408
+  },
+  "reach": {
+   "test_days": 19,
+   "matches_per_day": 2.210526315789474,
+   "R_180d": 397.8947368421053
+  },
+  "power_map1": {
+   "effect": -0.007629559213172663,
+   "props_per_match": 18.533333333333335,
+   "sd_match": 1.1573883954539619,
+   "matches_80pct": 526
+  }
+ },
+ "O1_decision": {
+  "dropped_rule1_partial_CI_includes_0": true,
+  "dropped_rule1_power": true,
+  "DROPPED": true
+ },
+ "O2_test": {
+  "C_fit": 0.1645135128718195,
+  "n_fit": 1924,
+  "n_test_props": 587,
+  "n_test_matches": 33,
+  "paired_MAE": [
+   -0.04622564806122242,
+   -0.10527085827483645,
+   0.002826665164046799
+  ],
+  "placebo_paired_MAE": [
+   0.031736897031969594,
+   -0.025136363858615667,
+   0.09660602703572385
+  ],
+  "power": {
+   "effect": -0.04622564806122242,
+   "props_per_match": 17.78787878787879,
+   "sd_match": 2.842658544279213,
+   "matches_80pct": 94
+  },
+  "reach": {
+   "test_days": 19,
+   "matches_per_day": 1.736842105263158,
+   "R_180d": 312.63157894736844
+  },
+  "side": {
+   "paired_hit_diff": [
+    0.006956521739130435,
+    -0.023570017204081285,
+    0.0397765942088764
+   ],
+   "flips": 72,
+   "flips_hit": 0.5285714285714286
+  },
+  "map1": {
+   "n": 476,
+   "paired_MAE": [
+    -0.00635278761778158,
+    -0.03046728206722321,
+    0.01799424004169439
+   ],
+   "power": {
+    "effect": -0.00635278761778158,
+    "props_per_match": 18.307692307692307,
+    "sd_match": 1.163393105149681,
+    "matches_80pct": 785
+   }
+  }
+ },
+ "O2_decision": {
+  "a_point_below_0": true,
+  "b_power_within_reach": true,
+  "c_placebo_not_better": true,
+  "REGISTRABLE": true,
+  "C_frozen_all_dev": 0.18817904853180623
+ },
+ "DECISION": "O2 registrable"
+}

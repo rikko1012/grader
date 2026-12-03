@@ -1,0 +1,25 @@
+{
+ "C": 0.18817904853180623,
+ "C_fit_window_only": 0.1645135128718195,
+ "books": [
+  "prizepicks",
+  "underdog"
+ ],
+ "bootstrap_draws": 2000,
+ "candidate": "mk-2p",
+ "dev_source": "replan_dev.json (DEVELOPMENT ONLY)",
+ "holdout_days": 180,
+ "line_type": "standard",
+ "market_rule": "forecasts.odds_source not null and p_win not null",
+ "min_matches": 150,
+ "min_props": 2000,
+ "p2_min_flips": 50,
+ "p2_noninferiority_margin": -0.01,
+ "perf_live_py_sha256": "c583216ac0729e18bd41540b20eecc0651a87a4e6b85f5fd09d87eabbd5d42ee",
+ "perf_py_sha256": "15f3d77b6ac9cd1711e7deaba65ed5e7eb1cdaa37eff190c9ea43374fc2cb974",
+ "perf_shas_from_commit": "aace19f1 (origin/main 2026-12-03; perf.py identical to 86ed0d9b and to perf_frozen_86ed0d9b.py)",
+ "route": "perf-2",
+ "seed": 20261203,
+ "settle_grace_days": 3,
+ "version": "mk-2p/2026-12-03"
+}

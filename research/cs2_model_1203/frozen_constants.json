@@ -1,0 +1,13 @@
+{
+ "DEVELOPMENT_ONLY_FIT": true,
+ "cr1_B": 0.023454689558979332,
+ "cr1_a_not_applied": 0.001074776168467695,
+ "cr1_n_rows": 2921,
+ "cr1_n_matches": 218,
+ "cr1_B_early_only_used_in_s3": 0.020379300799137842,
+ "ref_market_C": 0.18817904853180623,
+ "ref_market_a_not_applied": -0.00011822222056146175,
+ "ref_market_n_rows": 2511,
+ "fit_rule": "OLS e = a + b x, e = clip(actual/lam - 1, -1, 2), perf-2 route, kills + HS pooled, all dev props (distinct-prop unit)",
+ "dev_file_sha256": "3e079d103385e2bbd94970395836cb6b48478c8f349f91ffa6d89399044485fd"
+}

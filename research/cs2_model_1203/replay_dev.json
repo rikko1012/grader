@@ -1,0 +1,55 @@
+{
+ "DEVELOPMENT_ONLY_IN_SAMPLE": true,
+ "by_scope": {
+  "1": 457,
+  "12": 88,
+  "123": 56
+ },
+ "cal_slope_live_vs_mk2p": [
+  0.209899,
+  0.341133
+ ],
+ "flips": 85,
+ "live_hit": [
+  0.502547,
+  0.462365,
+  0.540293
+ ],
+ "mk2p_paired_MAE": [
+  -0.043895,
+  -0.097484,
+  0.006779
+ ],
+ "mk2p_paired_hit": [
+  0.001698,
+  -0.031598,
+  0.036397
+ ],
+ "n_forecasts": 62404,
+ "n_matches": 36,
+ "n_picks": 12249,
+ "n_props": 601,
+ "n_push": 12,
+ "pass_rule_if_this_were_a_holdout": {
+  "P1_mk2p_paired_MAE_upper_CI_below_0": false,
+  "P2_min_flips": true,
+  "P2_side_noninferior_lower_CI_above_margin": false,
+  "P3_placebo_does_not_pass_P1": true,
+  "PASS": false
+ },
+ "placebo_paired_MAE": [
+  0.012242,
+  -0.060787,
+  0.085586
+ ],
+ "refused": {
+  "latest_forecast_no_market": 106,
+  "latest_forecast_not_perf2": 3439,
+  "model_version_not_allowed": 0,
+  "model_version_not_allowed_by_tag": {},
+  "no_pregame_forecast": 11,
+  "not_standard_pp_ud": 543,
+  "start_outside_window": 0,
+  "void_or_unsettled": 463
+ }
+}
