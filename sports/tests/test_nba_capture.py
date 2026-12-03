@@ -17,9 +17,11 @@ CFG = {"markets": {mk: {"market": mk, "half_lives": [5, 20], "features": ["nba.h
                                                             ("assists", "poisson"), ("threes", "ratio"))}}
 
 
-def _injury(pid, status, at, present="yes"):
+def _injury(pid, status, at, present="yes", espn_date=None):
+    """One ESPN report entry read at `at`; espn_date = ESPN's own entry date (unchanged on a plain re-read)."""
+    d = espn_date or at
     return ContextSnapshot(league="nba", kind="injury", subject_id=pid, event_id=None, status=status, present=present,
-                           detail="Knee", source="espn", source_updated_at=at, as_of=at, observed_at=at, known_at=at,
+                           detail="Knee", source="espn", source_updated_at=d, as_of=d, observed_at=at, known_at=at,
                            source_time_unknown=False)
 
 
@@ -104,18 +106,27 @@ def test_change_only_and_own_status_change_without_new_forecast(tmp_path, monkey
         _store_world(scon)
         _seed_injuries(scon)
         r1 = forward.forecast_league(scon, hcon, "nba", FAT, log=lambda *x: None)
+        # a later ESPN read with nothing changed (every ingest re-reads the report): the read time moves, the
+        # content does not -> no new link, and the run marker records the newer read
+        for pid, st in (("nba:player:espn:0", "questionable"), ("nba:player:espn:1", "out"),
+                        ("nba:player:espn:100", "out")):
+            store.put(scon, _injury(pid, st, "2026-01-31T21:20:00Z", espn_date="2026-01-31T20:30:00Z"))
         r2 = forward.forecast_league(scon, hcon, "nba", "2026-01-31T21:30:00Z", log=lambda *x: None)
         assert r1["capture_nic1"]["links_written"] == 1
+        assert r2["capture_nic1"]["report_read_at"] > r1["capture_nic1"]["report_read_at"]
         assert r2["unchanged"].get("sm-1") == 1 and r2["capture_nic1"]["links_written"] == 0
         assert r2["capture_nic1"]["links_unchanged"] == 1
         # own status questionable -> day-to-day (not Out): sm-1 does not read it, so no new forecast; capture logs it
         store.put(scon, _injury("nba:player:espn:0", "day_to_day", "2026-01-31T21:40:00Z"))
         for pid in ("nba:player:espn:1", "nba:player:espn:100"):        # the same report read lists them again
-            store.put(scon, _injury(pid, "out", "2026-01-31T21:40:00Z"))
+            store.put(scon, _injury(pid, "out", "2026-01-31T21:40:00Z", espn_date="2026-01-31T20:30:00Z"))
         r3 = forward.forecast_league(scon, hcon, "nba", "2026-01-31T22:00:00Z", log=lambda *x: None)
         assert r3["unchanged"].get("sm-1") == 1 and r3["written"].get("sm-1") == 0
         assert r3["capture_nic1"]["links_written"] == 1
     rows = nba_capture.page()["rows"]
+    runs = nba_capture.page(kind="runs")["rows"]
+    assert [(r["offers_seen"], r["links_written"], r["links_unchanged"]) for r in runs] == [(1, 1, 0), (1, 0, 1), (1, 1, 0)]
+    assert runs[1]["report_read_at"] == "2026-01-31T21:20:00Z" and runs[1]["run_forecast_at"] == "2026-01-31T21:30:00Z"
     assert [r["own_json"]["status"] for r in rows] == ["questionable", "day_to_day"]
     assert rows[0]["forecast_id"] == rows[1]["forecast_id"]            # the same stored forecast, re-confirmed
     assert rows[1]["put_status"] == "unchanged" and rows[1]["report_read_at"] == "2026-01-31T21:40:00Z"
@@ -128,6 +139,8 @@ def test_append_only(tmp_path, monkeypatch):
         con.execute("UPDATE links SET line = 1")
     with pytest.raises(sqlite3.IntegrityError):
         con.execute("DELETE FROM links")
+    with pytest.raises(sqlite3.IntegrityError):
+        con.execute("DELETE FROM runs")
     con.close()
 
 
@@ -167,7 +180,9 @@ def test_admin_page_route(tmp_path, monkeypatch):
     assert code == 200 and len(body["rows"]) == 1 and body["next_after"] is None
     code, body = get(after=str(body["rows"][0]["id"]))
     assert code == 200 and body["rows"] == []
-    assert get(after="x")[0] == 400 and get(limit="y")[0] == 400
+    assert get(after="x")[0] == 400 and get(limit="y")[0] == 400 and get(kind="z")[0] == 400
+    code, body = get(kind="runs")
+    assert code == 200 and body["kind"] == "runs" and len(body["rows"]) == 1 and body["rows"][0]["links_written"] == 1
 
 
 def test_bytes_per_link_bounded(tmp_path):
@@ -179,7 +194,7 @@ def test_bytes_per_link_bounded(tmp_path):
             return ("over", "under")
     rec = nba_capture.Recorder.__new__(nba_capture.Recorder)
     rec.league, rec.at, rec.dead, rec.buf = "nba", FAT, False, []
-    rec.stats = {"links_written": 0, "links_unchanged": 0, "rows_written": 0, "budget_skipped": 0, "errors": 0}
+    rec.stats = {"offers_seen": 0, "links_written": 0, "links_unchanged": 0, "rows_written": 0, "budget_skipped": 0, "errors": 0}
     rec.newest, rec.listed, rec.report_state = FAT, {}, "fresh"
     rec.absences = {("g", "NY"): [f"nba:player:espn:{i}" for i in range(3)], ("g", "BOS"): ["nba:player:espn:9"]}
     rec.con = nba_capture.connect(tmp_path / "b.db")

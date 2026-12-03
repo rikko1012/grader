@@ -13,7 +13,7 @@ MEMBER  GET /api/sports/model/forecasts?league=nba|nfl[&event_id=&player_id=&sta
 ADMIN   GET /api/sports/admin/model/learning   scorecard, forward gate F status, diagnostic queue
         GET /api/sports/admin/model/comparisons   saved, one-time challenger evaluations (no scoring on request)
         GET /api/sports/admin/model/gradecheck[?part=headline]   daily grade check, containment, cal-mi log (A9a)
-        GET /api/sports/admin/model/nba-capture[?after=<cursor>&limit<=500]   nic-1 shadow NBA input capture (paged)
+        GET /api/sports/admin/model/nba-capture[?after=<cursor>&limit<=500&kind=links|runs]   nic-1 shadow capture
 """
 from __future__ import annotations
 
@@ -116,9 +116,10 @@ def admin_model(req):
         from .model import nba_capture
         q = req.query or {}
         try:
-            return 200, nba_capture.page(after=q.get('after'), limit=int(q.get('limit') or 200))
+            return 200, nba_capture.page(after=q.get('after'), limit=int(q.get('limit') or 200),
+                                         kind=q.get('kind') or 'links')
         except ValueError:
-            return 400, {'error': 'invalid cursor or limit'}
+            return 400, {'error': 'invalid cursor, limit or kind'}
         except Exception:                                   # noqa: BLE001 - locked / unreadable file: no 500
             return 503, {'error': 'nba_capture_unavailable'}
     if rest == 'gradecore-export':

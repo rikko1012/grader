@@ -16,7 +16,11 @@ What this does. When SPORTS_NBA_INPUT_CAPTURE=1, forward.forecast_league (NBA on
 stores or re-confirms to a Recorder. The Recorder writes, to its OWN SQLite file (<DATA_DIR>/model/nba_capture.db):
   rows   one compact subset of the feature row per data_version (ROW_FIELDS), stored once;
   links  one row per (offer revision, content) - written every run but CHANGE-ONLY: a run whose captured content for
-         an offer equals the last one written for it writes nothing. Append-only (UPDATE / DELETE abort by trigger).
+         an offer equals the last one written for it writes nothing. The injury report's newest-read time is stored
+         but NOT part of the content (every ESPN ingest moves it). Append-only (UPDATE / DELETE abort by trigger).
+  runs   one row per forecast run: run time, the injury read it used, offers seen, links written / unchanged - so an
+         unchanged link is known to have been re-confirmed by every later run (a scorer reads the last run before
+         a game's start, not only the last link).
   last   the last content hash per offer revision (what makes writes change-only);
   meta   counters (budget_skipped, errors).
 Nothing here is read by a grade, a chance, a stake, a slip, a board, a card or any member page. It never touches the
@@ -28,8 +32,8 @@ change-only writes keep it to the new offer revisions plus status / Out-list cha
 logs/model_1203/nba/PROTOCOL.md). Hard budget SPORTS_NBA_INPUT_CAPTURE_MAX_MB (default 256): at the budget new rows are
 skipped and counted, nothing is ever deleted (same rule as pgn-1).
 
-Read path: page(after, limit) - cursor-paged, read-only, at most PAGE_MAX rows (admin route
-GET /api/sports/admin/model/nba-capture?after=<cursor>&limit=<n>).
+Read path: page(after, limit, kind) - cursor-paged, read-only, at most PAGE_MAX rows (admin route
+GET /api/sports/admin/model/nba-capture?after=<cursor>&limit=<n>[&kind=runs]).
 """
 from __future__ import annotations
 
@@ -66,6 +70,13 @@ CREATE TRIGGER IF NOT EXISTS links_no_update BEFORE UPDATE ON links
 CREATE TRIGGER IF NOT EXISTS links_no_delete BEFORE DELETE ON links
   BEGIN SELECT RAISE(ABORT, 'nba capture is append-only'); END;
 CREATE TABLE IF NOT EXISTS last (offer_record_id TEXT PRIMARY KEY, content_hash TEXT NOT NULL, link_id INTEGER);
+CREATE TABLE IF NOT EXISTS runs (id INTEGER PRIMARY KEY AUTOINCREMENT, run_forecast_at TEXT NOT NULL,
+  logged_at TEXT NOT NULL, report_read_at TEXT, report_state TEXT, offers_seen INTEGER, links_written INTEGER,
+  links_unchanged INTEGER, budget_skipped INTEGER, errors INTEGER, version TEXT NOT NULL);
+CREATE TRIGGER IF NOT EXISTS runs_no_update BEFORE UPDATE ON runs
+  BEGIN SELECT RAISE(ABORT, 'nba capture is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS runs_no_delete BEFORE DELETE ON runs
+  BEGIN SELECT RAISE(ABORT, 'nba capture is append-only'); END;
 CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT);
 """
 
@@ -137,8 +148,8 @@ class Recorder:
     def __init__(self, scon, league, forecast_at, absences, path=None):
         self.league, self.at = league, forecast_at
         self.absences = absences or {}
-        self.stats = {"version": VERSION, "links_written": 0, "links_unchanged": 0, "rows_written": 0,
-                      "budget_skipped": 0, "errors": 0}
+        self.stats = {"version": VERSION, "offers_seen": 0, "links_written": 0, "links_unchanged": 0,
+                      "rows_written": 0, "budget_skipped": 0, "errors": 0}
         self.dead = False
         self.buf = []
         self.newest, self.listed = injury_read(scon, league, forecast_at)
@@ -172,7 +183,10 @@ class Recorder:
                     "opp_out": None if oout is None else _canon(sorted(oout)),
                     "sm1_json": _canon({"mean": fc.projection_mean, "p_over": fc.p_over, "p_under": fc.p_under,
                                         "p_push": fc.p_push, "artifact": fc.artifact_version})}
-            link["content_hash"] = hashlib.sha256(_canon(link).encode()).hexdigest()[:32]
+            # the read time moves with every ESPN ingest: kept in the row, never in the change test
+            link["content_hash"] = hashlib.sha256(_canon({k: v for k, v in link.items() if k != "report_read_at"})
+                                                  .encode()).hexdigest()[:32]
+            self.stats["offers_seen"] += 1
             self.buf.append((link, fc.data_version, _canon(sub), res.get("status")))
         except Exception:                                  # noqa: BLE001 - a capture error never touches sm-1
             self._fail()
@@ -228,6 +242,18 @@ class Recorder:
     def close(self):
         self.flush()
         try:
+            from ..contracts import now_utc
+            with self.con:
+                if _size(self.con) < max_bytes():
+                    self.con.execute("INSERT INTO runs (run_forecast_at, logged_at, report_read_at, report_state, "
+                                     "offers_seen, links_written, links_unchanged, budget_skipped, errors, version) "
+                                     "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                     (self.at, now_utc(), self.newest, self.report_state, self.stats["offers_seen"],
+                                      self.stats["links_written"], self.stats["links_unchanged"],
+                                      self.stats["budget_skipped"], self.stats["errors"], VERSION))
+        except Exception:                                  # noqa: BLE001
+            self.stats["errors"] += 1
+        try:
             self.con.close()
         except Exception:                                  # noqa: BLE001
             pass
@@ -244,28 +270,36 @@ def recorder(scon, league, forecast_at, absences):
         return None
 
 
-def page(after=None, limit=200, path=None) -> dict:
-    """Read-only cursor page of captured links (ascending id > after), each with its row subset. Never writes."""
+def page(after=None, limit=200, path=None, kind="links") -> dict:
+    """Read-only cursor page (ascending id > after) of captured links (each with its row subset) or of run markers
+    (kind="runs"). Never writes."""
     limit = max(1, min(int(limit), PAGE_MAX))
     after = int(after) if after not in (None, "") else 0
+    if kind not in ("links", "runs"):
+        raise ValueError("kind must be links or runs")
     p = Path(path or db_path())
-    empty = {"version": VERSION, "rows": [], "state": "not_capturing", "next_after": None}
+    empty = {"version": VERSION, "kind": kind, "rows": [], "state": "not_capturing", "next_after": None}
     if not p.exists():
         return empty
     with sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=2) as db:
         db.execute("PRAGMA query_only=ON")
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='links'").fetchone():
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (kind,)).fetchone():
             return empty
-        cols = [d[1] for d in db.execute("PRAGMA table_info(links)").fetchall()]
-        rows = db.execute("SELECT l.*, r.row_json FROM links l LEFT JOIN rows r ON r.data_version = l.data_version "
-                          "WHERE l.id > ? ORDER BY l.id LIMIT ?", (after, limit)).fetchall()
+        cols = [d[1] for d in db.execute(f"PRAGMA table_info({kind})").fetchall()]
+        if kind == "links":
+            rows = db.execute("SELECT l.*, r.row_json FROM links l LEFT JOIN rows r ON r.data_version = "
+                              "l.data_version WHERE l.id > ? ORDER BY l.id LIMIT ?", (after, limit)).fetchall()
+            cols = cols + ["row_json"]
+        else:
+            rows = db.execute("SELECT * FROM runs WHERE id > ? ORDER BY id LIMIT ?", (after, limit)).fetchall()
         meta = dict(db.execute("SELECT k, v FROM meta").fetchall())
     out = []
     for r in rows:
-        d = dict(zip(cols + ["row_json"], r))
+        d = dict(zip(cols, r))
         for k in ("own_json", "team_out", "opp_out", "sm1_json", "row_json"):
-            d[k] = json.loads(d[k]) if d.get(k) else None
+            if k in d:
+                d[k] = json.loads(d[k]) if d.get(k) else None
         out.append(d)
-    return {"version": VERSION, "rows": out, "state": "capturing" if out or after else "empty",
+    return {"version": VERSION, "kind": kind, "rows": out, "state": "capturing" if out or after else "empty",
             "next_after": rows[-1][0] if len(rows) == limit else None, "meta": meta,
             "note": "Shadow capture: no grade, chance, stake or member page reads it."}
