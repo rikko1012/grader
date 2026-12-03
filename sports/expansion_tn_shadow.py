@@ -8,7 +8,8 @@ the Underdog multipliers nor any opponent information per forecast (INVENTORY.md
 later can only use inputs that were written down before the match, with the time they were known.
 
 What it writes (append-only JSON lines in <expansion>/tennis/tn-shadow/inputs-YYYYMMDD.jsonl, finished days gzipped):
-  kind 'f' - once per NEW published forecast id on a match that has not started:
+  kind 'f' - once per NEW published forecast id on a match that has not started, whose offer revision is on the board
+      now (a carried publication without its offer is retried every run until the start, never logged without a price):
       the forecast id / offer key / offer id + revision, platform, stat, scope, line, side, chances, projection,
       range80, sample, letter, model version, context_used / format_rule / thin tier, identity; the offer as graded
       (variant, sides offered, BOTH Underdog multipliers, book player / opponent labels, observed_at); and the exact
@@ -143,15 +144,28 @@ def _inputs(root, forecast_id):
     return [[g.get(k) for k in keep] for g in games if isinstance(g, dict)]
 
 
-def _read_history(competition, player_id, stat, scope, before):
-    """The live store's own history reader (same guard: rows known before `before`) -> [[event_id, date, value, known_at]]."""
+def _make_reader():
+    """The live store's own history reader (same guard: rows known before `before`) -> [[event_id, date, value, known_at]].
+    Each competition's store path is resolved (and guard-checked) once per run. The UNCACHED _history is used so these
+    reads never evict the research job's lru_cache entries."""
     from . import expansion_history as history
     from .expansion import isolated_database
-    path = isolated_database(boards.root('tennis').parent, competition)
-    if not path.exists():
-        return []
-    games = history.history_games(str(path), history._file_signature(path), player_id, stat, scope, before)
-    return [[g.get('event_id'), g.get('date'), g.get('value'), g.get('known_at')] for g in games]
+    paths = {}
+
+    def read(competition, player_id, stat, scope, before):
+        if competition not in paths:
+            path = isolated_database(boards.root('tennis').parent, competition)
+            paths[competition] = (path, history._file_signature(path)) if path.exists() else None
+        if paths[competition] is None:
+            return []
+        path, sig = paths[competition]
+        games = history._history.__wrapped__(str(path), sig, player_id, stat, scope, before)
+        return [[g.get('event_id'), g.get('date'), g.get('value'), g.get('known_at')] for g in games]
+    return read
+
+
+def _read_history(competition, player_id, stat, scope, before):
+    return _make_reader()(competition, player_id, stat, scope, before)
 
 
 def _twin(match, by_comp):
@@ -183,7 +197,7 @@ def _run(now, budget_s, read_history):
     d = root / DIR_NAME
     d.mkdir(parents=True, exist_ok=True)
     counts = {'version': VERSION, 'f': 0, 'm': 0, 'x': 0, 'unchanged': 0, 'dropped_day_cap': 0, 'history_errors': 0,
-              'input_errors': 0, 'budget_left': 0}
+              'input_errors': 0, 'offer_missing': 0, 'budget_left': 0}
     published = _load(root, 'forecasts.json', {}).get('forecasts') or {}
     offers = {}
     board = _load(root, 'board.json', {})
@@ -205,7 +219,7 @@ def _run(now, budget_s, read_history):
     mstate = {k: v for k, v in (state.get('matches') or {}).items() if isinstance(v, dict) and _after(v.get('start'), keep_after)}
     todo = sorted(((k, f) for k, f in published.items() if isinstance(f, dict) and eligible(f, now)),
                   key=lambda kf: (kf[1]['start'], kf[1].get('id') or ''))
-    reader = read_history or _read_history
+    reader = read_history or _make_reader()
     events = {}
     for key, f in todo:
         events.setdefault(f['identity']['event_id'], {'start': f['start'], 'competition': f['identity'].get('competition'),
@@ -218,6 +232,9 @@ def _run(now, budget_s, read_history):
             counts['budget_left'] += 1
             continue
         o = offers.get(key) or {}
+        if not o:
+            counts['offer_missing'] += 1        # not on the board now (carried publication): retried until the start
+            continue
         try:
             inputs = _inputs(root, fid)
         except (sqlite3.Error, OSError, ValueError):
@@ -234,12 +251,11 @@ def _run(now, budget_s, read_history):
                'format_rule': f.get('format_rule'), 'thin_tier': (f.get('thin_model') or {}).get('tier'),
                'lean_cap': bool(f.get('lean_cap')),
                'identity': {k: f['identity'].get(k) for k in ('competition', 'event_id', 'player_id')},
-               'offer': ({'found': True, 'variant': o.get('variant'), 'sides': sorted(sides),
-                          'mult_over': (sides.get('over') or {}).get('multiplier'),
-                          'mult_under': (sides.get('under') or {}).get('multiplier'),
-                          'player': o.get('player'), 'opponent': o.get('opponent'), 'tour': o.get('tour'),
-                          'observed_at': o.get('observed_at'), 'board_built_at': board.get('built_at')}
-                         if o else {'found': False}),
+               'offer': {'found': True, 'variant': o.get('variant'), 'sides': sorted(sides),
+                         'mult_over': (sides.get('over') or {}).get('multiplier'),
+                         'mult_under': (sides.get('under') or {}).get('multiplier'),
+                         'player': o.get('player'), 'opponent': o.get('opponent'), 'tour': o.get('tour'),
+                         'observed_at': o.get('observed_at'), 'board_built_at': board.get('built_at')},
                'inputs_cols': ['event_id', 'date', 'value', 'known_at', 'best_of', 'surface', 'opponent', 'source'],
                'inputs': inputs}
         if _append(d, now, rec, counts):
@@ -254,7 +270,10 @@ def _run(now, budget_s, read_history):
         last = st.get('m_at')
         if last and (now - parse_utc(last)).total_seconds() < MATCH_EVERY_S:
             continue
-        block = _match_block(eid, ev, by_id, by_comp, contexts, reader, now, counts)
+        block = _match_block(eid, ev, by_id, by_comp, contexts, reader, now, counts, deadline)
+        if block is None:                       # the time budget ran out mid-match: nothing partial is written
+            counts['budget_left'] += 1
+            continue
         h = _hash({k: v for k, v in block.items() if k != 'as_of'})    # same content read later is not new
         if h == st.get('m_hash'):
             st['m_at'] = _iso(now)
@@ -269,9 +288,15 @@ def _run(now, budget_s, read_history):
     return counts
 
 
-def _histories(reader, comp, pid, wants, before, counts):
+class _OutOfTime(Exception):
+    pass
+
+
+def _histories(reader, comp, pid, wants, before, counts, deadline):
     out = {}
     for stat, scope in wants:
+        if time.monotonic() >= deadline:
+            raise _OutOfTime
         try:
             out[f'{stat}|{scope}'] = reader(comp, pid, stat, scope, before)
         except Exception:
@@ -280,7 +305,14 @@ def _histories(reader, comp, pid, wants, before, counts):
     return out
 
 
-def _match_block(eid, ev, by_id, by_comp, contexts, reader, now, counts):
+def _match_block(eid, ev, by_id, by_comp, contexts, reader, now, counts, deadline):
+    try:
+        return _match_block_inner(eid, ev, by_id, by_comp, contexts, reader, now, counts, deadline)
+    except _OutOfTime:
+        return None
+
+
+def _match_block_inner(eid, ev, by_id, by_comp, contexts, reader, now, counts, deadline):
     match = by_id.get(eid) or {}
     comp = match.get('competition') or ev['competition']
     before = _iso(min(now, parse_utc(ev['start'])).replace(second=0))
@@ -290,7 +322,7 @@ def _match_block(eid, ev, by_id, by_comp, contexts, reader, now, counts):
     block = {'event_id': eid, 'competition': comp, 'start': ev['start'], 'catalog_start': match.get('start'),
              'participants': people, 'context': ctx, 'as_of': before,
              'strength_cols': ['event_id', 'date', 'value', 'known_at'],
-             'strength': {p['id']: _histories(reader, comp, p['id'], STRENGTH, before, counts) for p in people if p['id']}}
+             'strength': {p['id']: _histories(reader, comp, p['id'], STRENGTH, before, counts, deadline) for p in people if p['id']}}
     tc = contexts.get(eid) if isinstance(contexts, dict) else None
     if isinstance(tc, dict):
         block['thescore'] = {k: tc.get(k) for k in ('known_at', 'round', 'source_match_id', 'players')}
@@ -300,11 +332,11 @@ def _match_block(eid, ev, by_id, by_comp, contexts, reader, now, counts):
         wants = tuple(dict.fromkeys(STRENGTH + tuple(sorted(ev['props']))))
         block['twin'] = {'event_id': tm.get('event_id'), 'competition': tm.get('competition'), 'start': tm.get('start'),
                          'player_ids': ids,
-                         'history': {ids[p]: _histories(reader, tm.get('competition'), ids[p], wants, before, counts)
+                         'history': {ids[p]: _histories(reader, tm.get('competition'), ids[p], wants, before, counts, deadline)
                                      for p in ids if ids[p]}}
         # the own store's history at every offered stat / scope too (an Underdog-graded prop's inputs are in its 'f'
         # record; this keeps both stores side by side for the same as-of time)
-        block['own_offered'] = {p['id']: _histories(reader, comp, p['id'], tuple(sorted(ev['props'])), before, counts)
+        block['own_offered'] = {p['id']: _histories(reader, comp, p['id'], tuple(sorted(ev['props'])), before, counts, deadline)
                                 for p in people if p['id']}
     return block
 

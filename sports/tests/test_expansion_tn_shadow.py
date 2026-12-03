@@ -236,3 +236,25 @@ def test_learning_cycle_output_unchanged_when_off(learning_setup, monkeypatch):
     out2 = learn.cycle('tennis', '2026-11-17T21:05:00Z')
     assert out2['tn_shadow']['version'] == tn.VERSION and 'error' not in out2['tn_shadow']
     assert out2['published_model'] == out['published_model']
+
+
+def test_forecast_without_its_offer_is_retried_not_logged_priceless(root, monkeypatch):
+    monkeypatch.setenv(tn.FLAG, '1')
+    doc = json.loads((root / 'board.json').read_text())
+    offers = doc['offers']
+    atomic_json(root / 'board.json', {**doc, 'offers': []})
+    out = tn.run('tennis', NOW, read_history=Reader())
+    assert out['f'] == 0 and out['offer_missing'] == 1
+    atomic_json(root / 'board.json', {**doc, 'offers': offers})
+    out = tn.run('tennis', '2026-12-03T10:01:00Z', read_history=Reader())
+    assert out['f'] == 1
+    assert next(r for r in _records(root) if r['kind'] == 'f')['offer']['mult_under'] == 1.12
+
+
+def test_budget_running_out_mid_match_writes_no_partial_match_record(root, monkeypatch):
+    monkeypatch.setenv(tn.FLAG, '1')
+    clock = iter(range(0, 10_000, 1))
+    monkeypatch.setattr(tn.time, 'monotonic', lambda: next(clock))
+    out = tn.run('tennis', NOW, budget_s=6, read_history=Reader())     # f logged, then the match runs out of time
+    assert out['m'] == 0 and out['budget_left'] >= 1
+    assert not [r for r in _records(root) if r['kind'] == 'm']
