@@ -146,3 +146,43 @@ def test_grid_still_has_the_reviewers_case():
     """Ausar Thompson-like rows: an NBA whole line, a side, a letter, raw P(win) under 50%."""
     assert sum(1 for c in GRID if c["league"] == "nba" and c["x"].get("pbasis") == "excl_push" and c["x"].get("ln")
                and c["x"].get("gr") in LETTERS and c["x"]["pl"] < 0.5) >= 4
+
+
+FALLBACK = r"""
+const fs = require("fs");
+const hub = fs.readFileSync(process.argv[2], "utf8").replace(/\r\n/g, "\n");
+const up = fs.readFileSync(process.argv[3], "utf8").replace(/\r\n/g, "\n");
+const recs = JSON.parse(fs.readFileSync(process.argv[4], "utf8"));
+function block(src, start, end) { const i = src.indexOf(start); if (i < 0) throw new Error("no " + start); const j = src.indexOf(end, i); return src.slice(i, j + end.length); }
+const pct = p => (typeof p !== "number" ? "--" : (p * 100).toFixed(1) + "%"), isNum = v => typeof v === "number" && Number.isFinite(v);
+const U = new Function("pct", "isNum", [block(up, "  const chanceOf = (rec, side) =>", ";\n"), block(up, "  const shownBasis = (rec) =>", "};\n"),
+                 block(up, "  const printedChanceOf = (rec, side) =>", "};\n"), block(up, "  const chanceNote = (rec) =>", "};\n")].join("")
+                 + "\nreturn {printedChanceOf, chanceNote};")(pct, isNum);
+// the hub's own fallback (a pre-pb-2 upgrade.js passes neither helper to mount): C = {} -> the hub defines both
+const H = new Function("C", "pct", "num", [block(hub, "  const disp=s=>", ";\n"), block(hub, "  const pushTip=s=>", "};\n"),
+                 block(hub, "  if(typeof C.printedChanceOf!=='function')", ";};\n"), block(hub, "  if(typeof C.chanceNote!=='function')", ";\n")].join("")
+                 + "\nreturn C;")({}, pct, isNum);
+console.log(JSON.stringify(recs.map(r => ["over", "under"].map(sd => [H.printedChanceOf(r, sd), U.printedChanceOf(r, sd)]).concat([[H.chanceNote(r), U.chanceNote(r)]]))));
+"""
+
+
+def test_hub_fallback_print_helpers_match_upgrade_js(monkeypatch, tmp_path):
+    """Deploy race: a page still running a pre-pb-2 upgrade.js imports the new hub.js and passes no C.printedChanceOf /
+    C.chanceNote. The hub then defines them itself; they must print exactly what upgrade.js prints (the chance excluding
+    pushes and its note on an excl_push record, the raw chance otherwise) - never fall back to the raw chance."""
+    pairs = _records(monkeypatch)
+    data = tmp_path / "recs.json"
+    data.write_text(json.dumps([rec for _, rec in pairs]), encoding="utf-8")
+    js = tmp_path / "fallback.js"
+    js.write_text(FALLBACK, encoding="utf-8")
+    res = subprocess.run(["node", str(js), str(ROOT / "web" / "upgrade-hub.js"), str(ROOT / "web" / "upgrade.js"), str(data)],
+                         capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert res.returncode == 0, res.stderr
+    excl = 0
+    for (c, rec), rows in zip(pairs, json.loads(res.stdout)):
+        for hub_v, up_v in rows:
+            assert hub_v == up_v, (c["name"], rows)
+        if rec["scout"].get("shown"):
+            excl += 1
+            assert rows[2][0].startswith("Chance excluding pushes · push "), (c["name"], rows)
+    assert excl >= 4

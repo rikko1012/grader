@@ -208,6 +208,12 @@ export function mount(C) {
      break-even / EV code reads with the platform's push rule. disp(s) = the chances to print; chanceSpan = one printed chance. */
   const disp=s=>s&&s.shown&&s.shown.basis==='excl_push'&&num(s.shown.p_push)?s.shown:s;
   const pushTip=s=>{const d=disp(s);return d!==s?`${d.label||'Chance excluding pushes'} · push ${pct(d.p_push)}`:'';};
+  /* pb-2 print helpers from upgrade.js (C.printedChanceOf / C.chanceNote). A page that still runs a pre-pb-2 upgrade.js (loaded
+     just before a deploy, then importing this hub.js after it) passes neither: define them here on the same basis (= upgrade.js
+     shownBasis / printedChanceOf / chanceNote), so the card prints "Chance excluding pushes" instead of failing to render. Never
+     the raw chance (C.chanceOf) on an excl_push record. */
+  if(typeof C.printedChanceOf!=='function')C.printedChanceOf=(r,side)=>{const d=disp(r&&r.scout);return d&&(side==='under'?d.p_under:side==='over'?d.p_over:null);};
+  if(typeof C.chanceNote!=='function')C.chanceNote=r=>r&&r.scout?pushTip(r.scout):'';
   const chanceSpan=(s,p,tag='span',cls='')=>{const t=pushTip(s);return `<${tag}${cls?` class="${cls}"`:''}${t?` title="${esc(t)}" aria-label="${esc(pct(p)+', '+t)}" data-basis="excl_push"`:''}>${pct(p)}</${tag}>`;};
   /* the break-even texts name the number they compare: the raw win chance (a push is not a win), never printed beside a letter */
   const beChance=r=>{const s=r.scout,d=disp(s);return d!==s?`Grader's win chance, counting a push (${pct(d.p_push)}) as no win,`:`Grader chance ${pct(s.p_side)}`;};
