@@ -203,7 +203,8 @@ def page(after_id=0, limit=None):
     lim = max(1, min(int(limit or 500), PAGE_MAX))
     if not db_path().exists():
         return {"rows": [], "next_after": int(after_id or 0), "done": True, "enabled": enabled(), "version": VERSION}
-    con = sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True, timeout=5)
+    import sqlite_ro
+    con = sqlite_ro.ro_connect(db_path(), timeout=5)       # escaped read-only URI (tests/test_sqlite_ro.py)
     con.row_factory = sqlite3.Row
     try:
         rows = [dict(r) for r in con.execute("SELECT * FROM cr1_capture WHERE id > ? ORDER BY id LIMIT ?", (int(after_id or 0), lim))]

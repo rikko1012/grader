@@ -15,6 +15,7 @@ from tests import test_forecast_record as tfr
 
 NOW = dt.datetime.now(dt.timezone.utc)
 START = (NOW + dt.timedelta(hours=6)).isoformat(timespec="seconds")
+RETRIEVED = NOW.isoformat(timespec="seconds")     # one fixed odds time for every mode (the fixture stamps the wall clock)
 PERF = {"version": "perf-2", "lambda": 9.1, "lambda_kills": 16.2, "hs_per_kill": 0.56, "spread_c_kills": 1.442,
         "round_share": {"team": 0.51, "team_id": 4608, "opp": 0.49, "opp_id": 9565}, "hltv_opp_team": 9565}
 LIVE_COLS = ("line, pick, p_pick, p_more, grade, units, lambda, p_win, model_version, inputs, probs_raw, odds_source, "
@@ -23,7 +24,7 @@ PICK_COLS = "key, player, prop, line, line_type, pick, p_pick, grade, units, p_w
 
 
 def _res():
-    res = tfr.mk_res(copy.deepcopy(tfr.tp_answer()), nm_over={"slug": "hltv-2400124", "start": START})
+    res = tfr.mk_res(copy.deepcopy(tfr.tp_answer(retrieved_at=RETRIEVED)), nm_over={"slug": "hltv-2400124", "start": START})
     res["grader_inputs"]["perf"] = copy.deepcopy(PERF)
     res["grader_inputs"]["bo"] = 3
     return res
