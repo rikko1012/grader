@@ -9,7 +9,7 @@ Paths followed past the parsers:
                    snapshots.compact_quote, and sports/lines.pp_parse on the same body (the two must agree).
 Found by the offered-side e2e tests (PR #108): a list raised TypeError in the soccer / tennis read, a list on an NBA / NFL
 standard line was quarantined while sports/lines.pp_parse read it two-sided, NBA / NFL gave a goblin / demon WITHOUT the
-field an Under (More-only variant), and sports/lines.pp_parse read a goblin / demon 'under' as Over. Players and numbers
+field an Under the feed never stated, and sports/lines.pp_parse read a goblin / demon 'under' as Over. Players and numbers
 are TEST FIXTURES; the NBA / NFL body is the saved real pp_nba.json with one projection's fields set."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace

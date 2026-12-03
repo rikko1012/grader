@@ -11,9 +11,10 @@ sends a string or nothing - the list shape is read the same way so a format swit
                'unrecognised' : anything else (an unknown token, an empty list, another type)
   standard     BOTH sides whatever the field says (owner 2026-10-18 + 2026-12-01 "Not offered - yes it is offered": the app
                takes Less on standard lines the feed marks 'over'; a provider convention, not a guess)
-  goblin/demon the feed's sides when known; absent -> More only (PrizePicks goblins / demons are More-only: 9,031 of the
-               9,038 demon / goblin rows of 2026-11-20 listed 'over', the other 7 sent nothing); unrecognised -> no side
-               (the line is left out / quarantined, never given a side)
+  goblin/demon the feed's sides when known (some ARE two-sided: pp_nba.json has 6 goblin / demon 'under_or_over' rows);
+               absent -> More only, the convention for a field the feed did not send (2026-11-20 raw bodies - soccer /
+               tennis / other leagues, no NBA or NFL file: 9,031 of 9,038 goblin / demon rows listed 'over', 7 sent
+               nothing); unrecognised -> no side (the line is left out / quarantined, never given a side)
   other variant (an odds_type that is not standard / goblin / demon): the feed's sides when known, otherwise no side.
 No module imports here: sports must not import CS2 / LoL modules (test_sports_isolation)."""
 
