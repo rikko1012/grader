@@ -295,6 +295,10 @@ def _rows_from(con, league, setts):
         seen = _shown.get_many(by_fc)
     except Exception:                                   # noqa: BLE001 - results never break on the side store
         seen = {}
+    try:                                                # cf-1: forecasts the board showed as a calibration-fallback Lean
+        cfm = _shown.fallback_many(by_fc)
+    except Exception:                                   # noqa: BLE001
+        cfm = {}
     os_cache = {}
     for fid, ss in by_fc.items():
         fc = fcs.get(fid) or store.get(con, fid)
@@ -329,6 +333,8 @@ def _rows_from(con, league, setts):
         if sh is not None:                              # score the displayed chance; the record's raw chance kept
             r["raw"] = [fc.p_over, fc.p_under, fc.p_push]
             r.update(p_over=sh["p_over"], p_under=sh["p_under"], p_push=sh["p_push"], chance="shown")
+        if fid in cfm:                                  # cf-1: no letter in the record either (grade_rules.shown_letter)
+            r["calfb"] = cfm[fid]
         side = lean_side(r) if outcome else None
         r["lean"] = side
         r["lean_result"] = None if not side else ("push" if outcome == "push" else ("win" if outcome == side else "loss"))
@@ -648,7 +654,7 @@ class Grades:
         if not (r["status"] == "settled" and r["lean"] and not _contained(self.league, r.get("stat"))):
             return
         g = board_view.research_grade(r["p_over"] if r["lean"] == "over" else r["p_under"], self.league, r.get("stat"))
-        g = grade_rules.shown_letter(self.league, r, g)     # mvlean-1 (default off): the board's Lean (= recent())
+        g = grade_rules.shown_letter(self.league, r, g)     # mvlean-1 (default off) / cf-1: the board's Lean (= recent())
         b = self.g.get(g)
         if b is None:
             return
@@ -724,12 +730,12 @@ def recent(rows, names=None, n=RECENT_N, league=None):
     for r in sorted(best.values(), key=lambda x: (x.get("settled_at") or "", x["forecast_id"]), reverse=True)[:n]:
         p_side = r["p_over"] if r["lean"] == "over" else r["p_under"]
         g0 = None if _contained(league, r.get("stat")) else board_view.research_grade(p_side, league, r["stat"])
-        g = grade_rules.shown_letter(league, r, g0)     # mvlean-1 (default off): the board's Lean, as the Grades table
+        g = grade_rules.shown_letter(league, r, g0)     # mvlean-1 (default off) / cf-1: the board's Lean, as Grades
         out.append({"forecast_id": r["forecast_id"], "model": r["model"], "event_id": r["event_id"],
                     "player_id": r["player_id"], "player": (names or {}).get(r["player_id"]), "stat": r["stat"],
                     "line": r["line"], "side": r["lean"], "result": r["lean_result"], "outcome": r["outcome"],
                     "actual": r.get("actual"), "p_side": _r(p_side),
-                    "grade": g, **({"grade_why": grade_rules.MV_WHY} if g != g0 else {}),
+                    "grade": g, **({"grade_why": grade_rules.shown_why(r)} if g != g0 else {}),
                     "settled_at": r.get("settled_at"), "forecast_at": r.get("forecast_at")})
     return out
 

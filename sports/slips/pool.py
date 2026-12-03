@@ -24,6 +24,8 @@ substituted:
     (ct-1b, sports/containment.py OWNER_RELEASE: NBA + NFL since 2026-11-08); a forecast held by the sg-1 sanity guard
     (projection under 25% / over 4x the line, or the last-10 results contradicting its side - the board's
     sanity.json holds) is excluded too
+  - cf-1 (2026-12-03): a quote the board showed as Lean because its cal-mi parameters are the identity prior
+    (grade_marks "cr") is never a leg, under either policy
 Policy "research" (admin only, labelled): any forecast (newest first, research or not) with a chosen side; grade /
 stake not required.
 
@@ -424,6 +426,8 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
     q = o.side(side)
     if q is None or not q.offered:
         return "chosen side not offered", None
+    if grade_rules.cal_unfitted(o.league, rid, side):     # cf-1: calibration-fallback Lean -> never a slip leg
+        return "calibration not fitted", None
     if policy == "member" and not f.research_only:
         if f.grade is None:
             return "no grade", None

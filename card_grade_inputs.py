@@ -350,9 +350,11 @@ def scale(sport):
     return _SCALE[key]
 
 
-def _letter_block(out, sport, sc, lean):
+def _letter_block(out, sport, sc, lean, unbanded=False):
     """letter / lean / letter_rule from the record's own letter and side (the letter is never re-derived from the chance).
-    lean: the row's own grade says it is under the lowest letter (the caller reads it off the row, never off the chance)."""
+    lean: the row's own grade says it is under the lowest letter (the caller reads it off the row, never off the chance).
+    unbanded: the row is a Lean for a reason other than its chance (cf-1 calibration fallback: index entry x["cr"]), so
+    the rule names no chance band ("below the lowest letter" would contradict the chance shown beside it)."""
     side, letter = sc.get("side"), sc.get("grade")
     if not side or sc.get("letter_held"):
         return
@@ -369,8 +371,9 @@ def _letter_block(out, sport, sc, lean):
         out["lean"] = f"Lean {SIDE_WORD[side]}"
         rule = {"label": out["lean"]}
         # n4s-1 (sports/board_view, NBA): a Lean because the market prices the side at least as high, whatever its chance -
-        # no chance band explains it (the Stake row carries the record's own reason); else the band under the lowest letter
-        if bands and sc.get("no_stake") != "no_edge":
+        # no chance band explains it (the Stake row carries the record's own reason); cf-1: a calibration-fallback Lean
+        # (unbanded) names no band either; else the band under the lowest letter
+        if bands and not unbanded and sc.get("no_stake") != "no_edge":
             rule["upper"] = bands[-1]["lower"]
     else:
         if letter:
@@ -388,8 +391,8 @@ def _sides(text):
     return re.sub(r"\bLess\b", "Under", re.sub(r"\bMore\b", "Over", str(text))) if text else None
 
 
-def _head(sport, rec, lean=False):
-    """The record's own numbers: projection, line, gap, chance, side, letter, stake."""
+def _head(sport, rec, lean=False, unbanded=False):
+    """The record's own numbers: projection, line, gap, chance, side, letter, stake. unbanded: see _letter_block."""
     sc, of = rec.get("scout") or {}, rec.get("offer") or {}
     out = {"v": V, "sport": sport}
     proj, line = sc.get("projection"), of.get("line")
@@ -402,7 +405,7 @@ def _head(sport, rec, lean=False):
         np_, pp_ = sc.get("p_side_no_push"), sc.get("p_push")
         if _num(np_) and _num(pp_) and 0 < pp_ < 1:     # NBA whole line (workspace_sports): the chance the letter reads
             out["chance_rule"] = f"{np_:.1%} if no push (push {pp_:.1%})"
-        _letter_block(out, sport, sc, lean)
+        _letter_block(out, sport, sc, lean, unbanded)
         stake = {}
         if _num(sc.get("units")):
             stake["units"] = sc["units"]
@@ -743,7 +746,7 @@ def _val(v):
 def sports(x, rec, player, lg, lvu=None):
     """x: the workspace_sports index entry; player: the trimmed player file the card already read (forecast inputs, context, the
     matchup engine's rows); lvu: the doc's line_usual block (lu-1), when its service set one. No read of its own."""
-    out = _head(lg, rec, lean=(rec.get("scout") or {}).get("grade") == "Lean")
+    out = _head(lg, rec, lean=(rec.get("scout") or {}).get("grade") == "Lean", unbanded=bool(x.get("cr")))   # cf-1
     sc = rec.get("scout") or {}
     p = player if isinstance(player, dict) else {}
     fid = x.get("fid") or x.get("lf")

@@ -170,13 +170,26 @@ def mvlean_demotes(side, line, open_line):
 
 
 def shown_letter(league, r, letter):
-    """The letter the board showed for a settled record row r (lean, line, forecast_at, mv_open, model): 'Lean' when
-    mvlean-1 demoted it, else `letter`. The record's Grades table AND its recent list use it, so both match the board."""
+    """The letter the board showed for a settled record row r (lean, line, forecast_at, mv_open, model, calfb): 'Lean'
+    when cf-1 (r["calfb"]: the board showed this forecast as a calibration-fallback Lean - sports/model/shown.py
+    shown_cf, written only for forecasts first shown under cf-1) or mvlean-1 demoted it, else `letter`. The record's
+    Grades table AND its recent list use it, so both match the board."""
+    if letter in ("A", "B", "C") and r.get("calfb"):
+        return "Lean"
     if letter in ("A", "B", "C") and league == "nba" and (r.get("model") or "sm-1") == "sm-1" \
             and mvlean_active(league, r.get("forecast_at")) \
             and mvlean_demotes(r.get("lean"), r.get("line"), r.get("mv_open")):
         return "Lean"
     return letter
+
+
+def shown_why(r):
+    """The tooltip reason of a record row shown_letter demoted: cf-1's when it was a calibration fallback, else
+    mvlean-1's."""
+    if r.get("calfb"):
+        from .board_view import CALFB_WHY
+        return CALFB_WHY
+    return MV_WHY
 
 
 class OpenLines:
@@ -285,16 +298,17 @@ def feature_best(league, rows):
 
 
 def marks_of(rows):
-    """{record_id: {"gr": letter shown, "bp": 0/1}} for every pick'em quote a rule touched - the file the slip pool and
-    tracked picks read (snapshots.write_grade_marks), so they show the board's own letter. n4s-1: a side with no
-    positive edge ("pe": False) is marked too (its letter is Lean); pb-1: a side / letter only on the no-push basis ("pb")."""
+    """{record_id: {"gr": letter shown, "bp": 0/1}} for every pick'em quote a rule touched (mvlean-1, os-2, bp-1, cf-1
+    calibration fallback "cr") - the file the slip pool and tracked picks read (snapshots.write_grade_marks), so they show
+    the board's own letter. n4s-1: a side with no positive edge ("pe": False) is marked too (its letter is Lean); pb-1: a
+    side / letter only on the no-push basis ("pb")."""
     out = {}
     for r in rows:
         for q in r.get("quotes") or ():
             x = q.get("x") or {}
-            if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side" or x.get("pe") is False
-                                       or x.get("pb")):
-                out[q["record_id"]] = {k: x[k] for k in ("gr", "bp", "mr", "b", "ln", "pe", "n4", "pb") if k in x}
+            if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side" or x.get("cr")
+                                       or x.get("pe") is False or x.get("pb")):
+                out[q["record_id"]] = {k: x[k] for k in ("gr", "bp", "mr", "b", "ln", "cr", "pe", "n4", "pb") if k in x}
     return out
 
 
@@ -333,7 +347,8 @@ def marks(league):
 
 def letter_for(league, rid, side, letter):
     """The board's own letter for this record id and side: None when the board held the side (os-2), 'Lean' when
-    mvlean-1 demoted it or n4s-1 found no positive edge on that side, else the letter unchanged."""
+    mvlean-1 or cf-1 (calibration fallback) demoted it or n4s-1 found no positive edge on that side, else the letter
+    unchanged."""
     if letter is None or not rid:
         return letter
     m = marks(league).get(rid)
@@ -341,11 +356,20 @@ def letter_for(league, rid, side, letter):
         return letter
     if m.get("b") == "side":
         return None
-    if m.get("mr") and letter in _LETTER_RANK:
+    if (m.get("mr") or m.get("cr")) and letter in _LETTER_RANK:    # mvlean-1 / cf-1 (calibration fallback): Lean
         return "Lean"
     if m.get("pe") is False and m.get("ln") == side and letter in _LETTER_RANK:
         return "Lean"                            # n4s-1 (board_view): no positive edge vs the market -> Lean, 0U
     return letter
+
+
+def cal_unfitted(league, rid, side):
+    """cf-1: True when the board marked this record id + side as a calibration-fallback Lean (x.cr, cal-mi parameters
+    are the identity prior). Such a quote is never a slip leg (sports/slips/pool.py, slip_quality on the hub)."""
+    if not rid:
+        return False
+    m = marks(league).get(rid)
+    return bool(m and m.get("cr") and m.get("ln") in (None, side))
 
 
 def featured(league, rid, side):

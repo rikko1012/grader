@@ -310,9 +310,14 @@ def check(con, item, now=None):
             "grade_policy_version": fc.grade_policy_version if fc else None,
             "forecast_at": fc.forecast_at if fc else None, "research_only": bool(fc.research_only) if fc else None,
             "validation_state": _validation_state(fc) if fc else None, "displayed": displayed,
-            "displayed_source": ((str(ca.get("v") or "cal-mi-1").split(":")[0]) if fc and ca else "scout_forecast")
-            if fc else None,
-            **({"calibration": {"v": ca["v"], "mode": ca["mode"], "raw": ca["raw"]}} if fc and ca else {}), "stake_units": 0, "grade_shown": shown_grade,
+            # cf-1: a chance whose stat's calibration has no fitted parameters (ca.calfb) is the model's own estimate -
+            # recorded as the Grader forecast (members read "Grader forecast"), never as a calibration; the calibration
+            # block keeps the version, mode, raw chance and the fallback marker for the audit trail
+            "displayed_source": ((str(ca.get("v") or "cal-mi-1").split(":")[0]) if fc and ca and not ca.get("calfb")
+                                 else "scout_forecast") if fc else None,
+            **({"calibration": {"v": ca["v"], "mode": ca["mode"], "raw": ca["raw"],
+                                **({"calfb": ca["calfb"]} if ca.get("calfb") else {})}} if fc and ca else {}),
+            "stake_units": 0, "grade_shown": shown_grade,
             "grade_rule": GRADE_RULE if shown_grade else None,
             **({"grade_not_recorded": mismatch} if mismatch else {})}
 

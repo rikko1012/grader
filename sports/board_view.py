@@ -635,6 +635,8 @@ def calibrated(league, stat, po, pu, pp, model, mkc):
         ca = cal.adjust(league, stat, po, pu, pp, mkc)
         if ca:
             return ca
+        if cal.input_problem(po, pu, pp) and cal.market_on(league, stat):
+            return None                                 # cf-1: a cal-mi ON market with broken inputs is not re-routed
     except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
         pass
     try:                                                # ac-2 (NBA_ASSISTS_CAL2, default OFF): NBA assists only, while
@@ -644,14 +646,57 @@ def calibrated(league, stat, po, pu, pp, model, mkc):
         return None
 
 
+# cf-1 (2026-12-03, Codex decision item 2): a quote on a cal-mi ON market whose shown chance is NOT a calibrated one - the
+# served parameters of its mode are the identity prior because its fits failed (q.ca "calfb", sports/model/cal.py
+# mode_provenance), or its
+# calibration inputs are invalid (cal.input_problem: non-finite, outside [0, 1], no chance outside the push) - keeps its
+# side, projection and chance as the model estimate, but no letter: an A / B / C becomes "Lean" (gr0 keeps the letter
+# for admin / audit, mw the tooltip reason), so it is staked and slipped as every other Lean (grade_rules marks). Keyed
+# on the recorded provenance only - never on the chance, a ratio or the market; nothing is hidden or deleted.
+CALFB_VERSION = "cf-1"
+CALFB_WHY = "Shown as Lean: this stat's calibration has no fitted parameters, so the chance shown is the model estimate"
+
+
+def cal_unfitted(league, stat, po, pu, pp, model, ca):
+    """The cf-1 reason for one quote's shown chance, or None: ca["calfb"] (the mode used serves the identity prior), else
+    "invalid-input:<why>" when an sm-1 view on a cal-mi ON market has inputs cal-mi cannot use."""
+    if ca:
+        return ca.get("calfb")
+    if model not in CAL_MODELS or po is None or pu is None:
+        return None
+    try:
+        from .model import cal
+        why = cal.input_problem(po, pu, pp)
+        if why and cal.market_on(league, stat):
+            return f"invalid-input:{why}"
+    except Exception:                                   # noqa: BLE001 - never breaks a snapshot
+        return None
+    return None
+
+
+def mark_cal_unfitted(x, why):
+    """Apply cf-1 to one quote's signal x in place: letter -> Lean (side, chance and projection kept). -> True when a
+    letter was demoted. A held quote (x["b"]) or one with no side has no letter to change and is left as it is."""
+    if not why or not x or x.get("b") or not x.get("ln"):
+        return False
+    x["cfb"] = why
+    x["cr"] = CALFB_VERSION
+    if x.get("gr") not in ("A", "B", "C"):
+        return False
+    x["gr0"] = x["gr"]
+    x["gr"] = "Lean"
+    x["mw"] = CALFB_WHY
+    return True
+
+
 def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, view=None, now=None, platform=None,
-            own_po=None, model_pp=None):
+            own_po=None, model_pp=None, calfb=None):
     """The q.x a snapshot / sheet quote carries: a hold {"b", "t", "v"} (vg-1 gate, then sg-2 sanity, then cap-3 near-even
     price), else the cf-2 signal. raw = the uncalibrated (po, pu) when cal-mi changed the shown chance; view = the bv-1
     row summary (its "to10" dates the newest game with the stat); now = snapshot time; platform = the quote's platform and
     own_po = P(Over) from its own two prices (own_chance) for cap-3; model_pp = the model's push chance at this line (the
-    shown chance's pp: push conditioning + n4s-1, see signal). -> (x, sanity code or None; cap-3 is not a sanity
-    code)."""
+    shown chance's pp: push conditioning + n4s-1, see signal); calfb = the cf-1 reason (cal_unfitted) when the shown
+    chance is not a calibrated one. -> (x, sanity code or None; cap-3 is not a sanity code)."""
     held = contain_reason(league, stat)                # A9a 4: the one containment source, both leagues
     if held:
         return {"b": "gate", "t": held, "v": GATE_VERSION}, None
@@ -679,6 +724,8 @@ def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, vi
         elif push_basis(league, stat, po, pu, mu, line, model_pp):
             sig["pb"] = True                           # pb-1: side / letter only on the no-push basis -> 0U, no leg
         sig["gp"] = GRADE_POLICY
+        if calfb:                                      # cf-1: not a calibrated chance -> no letter (Lean), side kept
+            mark_cal_unfitted(sig, calfb)
     if gate:                                           # failed-gate market, letters released: lean + grade only
         for k in ("e", "s", "g"):                      # (A9 5: edges, confidence and rank stay withheld); the
             sig.pop(k, None)                           # "model not validated" wording shows only while contained
