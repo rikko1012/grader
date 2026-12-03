@@ -57,6 +57,7 @@ def isolated(monkeypatch):
     d.reset()
     du.reset()
     yield calls
+    join_ud_threads()          # no background read outlives the test's fakes (monkeypatch undoes them after this)
     d.reset()
     du.reset()
 

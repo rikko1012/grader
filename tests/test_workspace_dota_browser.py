@@ -129,6 +129,14 @@ def test_dota_compare_never_says_only_when_the_other_app_lists_the_player(browse
             assert 'only' not in label and 'only' not in title, got
         assert sorted(label for label,_ in got['Player'])==['PP','UD'], got
         assert [label for label,_ in got['UdGamer']]==['UD only'], got   # nobody else lists UdGamer: the plain fact stays
+        # what the button opens (the card's Lines view) claims no single app either
+        page.locator('#hub-table tr[data-record]').filter(has_text='Player').locator('.h-compare').first.click()
+        page.locator('#hub-card').wait_for(timeout=10000)
+        page.wait_for_timeout(300)
+        card=page.locator('#hub-card').inner_text()
+        assert 'Player' in card and 'Books and lines' in card, card[:600]
+        for claim in ('PP only','UD only','PrizePicks only','Underdog only','Across 1 book'):
+            assert claim not in card, (claim, card[:600])
     finally:
         c.close()
 
