@@ -5149,6 +5149,32 @@ def _dota_pp_status():
         return {"error": True}
 
 
+DOTA_RELEASE_DIR = DATA_DIR / "dota_release"     # gradecore dota-release writes latest.json + look files here (offline job)
+_DOTA_RELEASE = {"key": None, "doc": None}
+
+
+def dota_release_status():
+    """Owner tools only (/admin/diagnostics.json): the saved DOTA-REL-1 summary (counts toward the thresholds, days,
+    coverage, verdict, look files). Read from the file the offline runner wrote, re-read only when it changes; nothing is
+    evaluated on a request and nothing here reaches a member page or the health payload."""
+    p = DOTA_RELEASE_DIR / "latest.json"
+    try:
+        st = p.stat()
+        key = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return {"state": "not_run", "note": "No Dota release check has been saved yet."}
+    if key != _DOTA_RELEASE["key"]:
+        doc = None
+        if st.st_size <= 2 * 1024 * 1024:
+            try:
+                doc = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                doc = None
+        _DOTA_RELEASE.update(key=key, doc=doc if isinstance(doc, dict) else None)
+    doc = _DOTA_RELEASE["doc"]
+    return {"state": "ok", **doc} if doc else {"state": "unreadable"}
+
+
 def _health_diagnostics():
     # These diagnostics can wait on SQLite, Postgres or a directory scan.
     # Render liveness must not wait for them. Freshness is explicit in the response.
@@ -5675,7 +5701,8 @@ class Handler(BaseHTTPRequestHandler):
                         _DIAG.update(data=diagnostics.build_from_log(picklog, slip_batches.read()), at=time.time())
                 extra = {"closing_lines": closing_lines_status()} if os.environ.get("SCOUT_CLOSING_LINES") == "1" else {}
                 return self.send(200, dict(_DIAG["data"], map1_results=map1_results_status(), map_chance_check=map_chance_check_status(),
-                                           letter_containment=letter_containment.snapshot(), chance_calibration=esports_cal.status(), **extra))
+                                           letter_containment=letter_containment.snapshot(), chance_calibration=esports_cal.status(),
+                                           dota_release=dota_release_status(), **extra))
             if u.path in ("/content-book", "/content-book.md"):
                 # the video creator's content book (owner 2026-10-19): the 1,000-idea library + today's real lines, built
                 # on every load from verified saved forecasts (posts.drafts). Admin token, or CONTENT_BOOK_KEY - a separate
