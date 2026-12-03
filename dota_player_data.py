@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 # Base history tuple (dota_history.read), indexes 0-12 are the original contract (attach() and older fakes rely on them):
 SERIES, NUMBER, ENDED, KILLS, DEATHS, ASSISTS, HERO, GPM, XPM, TEAM, TEAM1, TEAM1_NAME, TEAM2_NAME = range(13)
 # Appended columns (absent in older saved rows / fakes: read with col()):
-MAP_ID, ROLE, SEEN, TEAM_KILLS, OPP_KILLS, FULL_BOARD, PLAYER_ID = range(13, 20)
+MAP_ID, ROLE, SEEN, TEAM_KILLS, OPP_KILLS, FULL_BOARD, PLAYER_ID, LAST_HITS = range(13, 21)
 
 ROLE_NAMES = {1: 'Carry', 2: 'Mid', 3: 'Offlane', 4: 'Soft support', 5: 'Hard support'}
 SHARE_MAPS = 40          # newest full-scoreboard maps for the ratio-of-totals shares (the engine's player window size)
@@ -84,7 +84,7 @@ def history_sql(caps):
             'ELSE GREATEST(g.first_seen_at,p.first_seen_at) END') if caps.get('seen') else 'NULL::timestamptz'
     return f'''WITH h AS MATERIALIZED (SELECT * FROM (
         SELECT g.series_id,g.number,s.ended_at,p.kills,p.deaths,p.assists,p.hero,p.gpm,p.xpm,p.team_id,
-            s.team1_id,s.team1_name,s.team2_name,g.map_id,p.role,{seen} AS seen_at,p.player_id,
+            s.team1_id,s.team1_name,s.team2_name,g.map_id,p.role,{seen} AS seen_at,p.player_id,p.last_hits,
             row_number() OVER (PARTITION BY p.player_id ORDER BY s.ended_at DESC,g.number) AS rn
         FROM dota.game_players p JOIN dota.games g USING(map_id)
         JOIN dota.series s ON s.series_id=g.series_id
@@ -95,7 +95,7 @@ def history_sql(caps):
     a AS (SELECT map_id,sum(k) AS k,sum(n) AS n,sum(kn) AS kn,sum(pn) AS pn FROM t GROUP BY map_id)
     SELECT h.series_id,h.number,h.ended_at,h.kills,h.deaths,h.assists,h.hero,h.gpm,h.xpm,h.team_id,
         h.team1_id,h.team1_name,h.team2_name,h.map_id,h.role,h.seen_at,own.k::int,(a.k-own.k)::int,
-        COALESCE(own.n=5 AND own.kn=5 AND own.pn=5 AND a.n=10 AND a.kn=10 AND a.pn=10,false),h.player_id
+        COALESCE(own.n=5 AND own.kn=5 AND own.pn=5 AND a.n=10 AND a.kn=10 AND a.pn=10,false),h.player_id,h.last_hits
     FROM h LEFT JOIN t own ON own.map_id=h.map_id AND own.team_id=h.team_id
     LEFT JOIN a ON a.map_id=h.map_id
     ORDER BY h.player_id,h.ended_at DESC,h.number'''
@@ -227,6 +227,23 @@ def available(row, ref):
     return ended is not None and ended < ref and (seen is None or seen < ref)
 
 
+def map_fantasy_cents(row):
+    """One map row's Underdog fantasy points in integer hundredths (dota_history.UD_FANTASY, the owner-confirmed formula);
+    None when kills, deaths, assists or last hits is NULL / not read."""
+    from dota_history import ud_fantasy_cents
+    return ud_fantasy_cents(row[KILLS], row[DEATHS], row[ASSISTS], col(row, LAST_HITS))
+
+
+def fantasy_total(by_map, maps):
+    """Series total of Underdog fantasy points over exactly `maps` ({map: row}); None unless every scoped map is there with all
+    four inputs recorded (a series is not counted, never zero-filled). Summed in hundredths, divided once."""
+    from dota_history import fantasy_value
+    if not maps or set(by_map) != set(maps):
+        return None
+    cents = [map_fantasy_cents(by_map[m]) for m in maps]
+    return None if None in cents else fantasy_value(sum(cents))
+
+
 def stat_columns(stat):
     s = (stat or '').casefold()
     if 'kills' in s and 'assists' in s:
@@ -294,24 +311,43 @@ def lanes_summary(results, ref):
 
 
 def card(record, entry, scope_maps):
-    """The card's player data for one offer from that player's shared rows (built at most once per row per cache window)."""
+    """The card's player data for one offer from that player's shared rows (built at most once per row per cache window).
+    An Underdog fantasy-point line (dota_history.is_ud_fantasy) is scored with dota_history.UD_FANTASY: each per-game row also
+    carries last_hits and fp, and the tallies / averages are series totals of fantasy points over the scoped maps."""
     from workspace_expansion import _tally
+    from dota_history import is_ud_fantasy, fantasy_value
     ref = reference(record)
     rows = [r for r in entry.get('rows', ()) if available(r, ref)]
-    columns = stat_columns(record['market']['stat'])
-    eligible = scope_series(rows, scope_maps, columns)
-    games = [{'date': iso_date(r[ENDED]), 'series_id': r[SERIES], 'map': r[NUMBER], 'opponent': opponent(r),
-              'hero': r[HERO], 'role': ROLE_NAMES.get(col(r, ROLE)), 'kills': r[KILLS], 'deaths': r[DEATHS],
-              'assists': r[ASSISTS], 'gpm': r[GPM], 'xpm': r[XPM],
-              'counts_for_scope': bool(scope_maps) and r[NUMBER] in scope_maps and r[SERIES] in eligible}
-             for r in rows]
-    totals = sorted(({'value': sum(g[m][c] for m in scope_maps for c in columns), 'ended_at': ts(g[scope_maps[0]][ENDED])}
-                     for g in eligible.values()), key=lambda x: x['ended_at'], reverse=True)
+    fantasy = bool(scope_maps) and is_ud_fantasy(record)
+    columns = () if fantasy else stat_columns(record['market']['stat'])
+    if fantasy:
+        groups = {}
+        for r in rows:
+            if r[NUMBER] in scope_maps:
+                groups.setdefault(r[SERIES], {})[r[NUMBER]] = r
+        eligible = {sid: (g, v) for sid, g in groups.items() for v in (fantasy_total(g, scope_maps),) if v is not None}
+    else:
+        eligible = {sid: (g, sum(g[m][c] for m in scope_maps for c in columns))
+                    for sid, g in scope_series(rows, scope_maps, columns).items()}
+    games = []
+    for r in rows:
+        g = {'date': iso_date(r[ENDED]), 'series_id': r[SERIES], 'map': r[NUMBER], 'opponent': opponent(r),
+             'hero': r[HERO], 'role': ROLE_NAMES.get(col(r, ROLE)), 'kills': r[KILLS], 'deaths': r[DEATHS],
+             'assists': r[ASSISTS], 'gpm': r[GPM], 'xpm': r[XPM],
+             'counts_for_scope': bool(scope_maps) and r[NUMBER] in scope_maps and r[SERIES] in eligible}
+        if fantasy:
+            g.update(last_hits=col(r, LAST_HITS), fp=fantasy_value(map_fantasy_cents(r)))
+        games.append(g)
+    totals = sorted(({'value': v, 'ended_at': ts(g[scope_maps[0]][ENDED])} for g, v in eligible.values()),
+                    key=lambda x: x['ended_at'], reverse=True)
     line = record['offer']['line']
-    tallies = {f'l{n}': _tally(totals, line, n) for n in (5, 10, 20)} if columns and scope_maps else None
+    supported = bool(scope_maps) and bool(columns or fantasy)
+    tallies = {f'l{n}': _tally(totals, line, n) for n in (5, 10, 20)} if supported else None
     averages = ({f'l{n}': (sum(t['value'] for t in totals[:n]) / len(totals[:n]) if totals[:n] else None) for n in (5, 10, 20)}
                 if tallies is not None else None)
-    unit = (None if not columns or not scope_maps else
+    if fantasy and averages:
+        averages = {k: None if v is None else round(v, 2) for k, v in averages.items()}
+    unit = (None if not supported else
             f'series total of maps {"+".join(map(str, scope_maps))}' if len(scope_maps) > 1 else f'map {scope_maps[0]} value')
     early = entry.get('early')
     lanes = entry.get('lanes')
@@ -320,7 +356,8 @@ def card(record, entry, scope_maps):
                                          'newest': games[0]['date'] if games else None,
                                          'oldest': games[-1]['date'] if games else None,
                                          'row_cap_reached': len(entry.get('rows', ())) >= (entry.get('cap') or 10**9)},
-            'scope': {'maps': scope_maps, 'unit': unit, 'counted': len(totals), 'stat_supported': bool(columns)},
+            'scope': {'maps': scope_maps, 'unit': unit, 'counted': len(totals), 'stat_supported': bool(columns) or fantasy,
+                      **({'stat': 'fantasy_points'} if fantasy else {})},
             'games': games, 'tallies': tallies, 'averages': averages, 'shares': shares(rows),
             'early': early_summary(early, ref, entry.get('team_id')) if early is not None else {'status': entry.get('early_status', 'absent')},
             'lanes': lanes_summary(lanes, ref) if lanes is not None else {'status': entry.get('lane_status', 'absent')}}

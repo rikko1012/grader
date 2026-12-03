@@ -100,6 +100,9 @@ def _card(page, name, stat):
 @pytest.mark.parametrize('ui_next', [False, True], ids=['legacy', 'next'])
 @pytest.mark.parametrize('size', [DESK, PHONE], ids=['desk', 'phone'])
 def test_fantasy_card_says_history_unavailable_and_kills_card_is_unchanged(browser, env, monkeypatch, size, ui_next):
+    # dota-cards-1203: Underdog's fantasy scoring is now owner-confirmed, so its card shows a real history with SCOUT_DOTA_CARD_DATA
+    # on (tests/test_dota_cards_browser.py). This test keeps the card before that release: SCOUT_DOTA_CARD_DATA=0.
+    monkeypatch.setenv('SCOUT_DOTA_CARD_DATA', '0')
     monkeypatch.setenv('SCOUT_DOTA_ENABLED', '1')
     saved_board(monkeypatch, feed(), age_min=5)
     ud_loaded(one_line(name='FanGuy', stat=('fantasy_points_on_games_1_2', 'Fantasy Points in Games 1+2')))

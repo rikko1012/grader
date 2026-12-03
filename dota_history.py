@@ -79,6 +79,37 @@ HISTORY_ROWS = 600
 RO_OPTIONS = '-c default_transaction_read_only=on -c statement_timeout=5000'
 
 
+# Underdog Dota fantasy points - OWNER-CONFIRMED scoring (owner message 2026-12-03, "League of Legends & Dota2": Kill 3, Assist 2,
+# Death -1, Creep Score (CS) / Last Hits (LH) 0.02 fantasy points; the same table as Underdog's official esports Pick'em scoring
+# page). The ONE place the formula lives: per map FP = 3*kills + 2*assists - 1*deaths + 0.02*last_hits (dota.game_players
+# .last_hits; denies do NOT count; no bonuses). Underdog lines only: PrizePicks' Dota fantasy scoring is not confirmed, so its
+# fantasy lines keep 'History unavailable for this scoring format' (workspace_dota.history_supported).
+UD_FANTASY = {'kills': 3, 'assists': 2, 'deaths': -1, 'last_hits': 0.02}
+_UD_FANTASY_CENTS = {k: int(round(v * 100)) for k, v in UD_FANTASY.items()}     # exact integer hundredths (300, 200, -100, 2)
+
+
+def ud_fantasy_cents(kills, deaths, assists, last_hits):
+    """One map's Underdog fantasy points in integer hundredths; None when any input is NULL (never zero-filled). Sum these over
+    the scoped maps and divide by 100 once (fantasy_value), so a total equal to the line compares exactly (a push)."""
+    vals = {'kills': kills, 'deaths': deaths, 'assists': assists, 'last_hits': last_hits}
+    if any(v is None for v in vals.values()):
+        return None
+    return sum(_UD_FANTASY_CENTS[k] * int(v) for k, v in vals.items())
+
+
+def fantasy_value(cents):
+    """Integer hundredths -> fantasy points (2 decimals): the float JSON gives for the same decimal (e.g. 6324 -> 63.24)."""
+    return None if cents is None else round(cents / 100, 2)
+
+
+def is_ud_fantasy(record):
+    """An Underdog fantasy-point line (the only fantasy lines with a confirmed scoring table, UD_FANTASY)."""
+    try:
+        return (record['offer']['platform'] == 'underdog' and 'fantasy' in str(record['market']['stat']).casefold())
+    except (KeyError, TypeError):
+        return False
+
+
 class WriteRefused(RuntimeError):
     pass
 
@@ -278,7 +309,8 @@ def attach(record, saved):
     maps = scope_numbers(record['market']['period'])
     stat = record['market']['stat'].casefold()
     columns = (3,5) if 'kills' in stat and 'assists' in stat else ((3,) if 'kills' in stat else (5,) if 'assists' in stat else (4,) if 'deaths' in stat else ())
-    if not entry or not maps or not columns:
+    fantasy = is_ud_fantasy(record)          # Underdog fantasy points: UD_FANTASY over the same maps (never other platforms)
+    if not entry or not maps or not (columns or fantasy):
         return []
     import dota_player_data as pdata
     ref = pdata.reference(record)
@@ -288,10 +320,18 @@ def attach(record, saved):
             groups.setdefault(row[0],{})[row[1]]=row
     games=[]
     for sid, rows in groups.items():
-        if set(rows) != set(maps) or any(rows[m][col] is None for m in maps for col in columns):
+        if set(rows) != set(maps):
             continue
+        if fantasy:
+            value = pdata.fantasy_total(rows, maps)          # None unless all four inputs are recorded on every scoped map
+            if value is None:
+                continue
+        elif any(rows[m][col] is None for m in maps for col in columns):
+            continue
+        else:
+            value = sum(rows[m][col] for m in maps for col in columns)
         first=rows[maps[0]]
-        games.append({'id':str(sid),'date':first[2].isoformat(),'value':sum(rows[m][col] for m in maps for col in columns),
+        games.append({'id':str(sid),'date':first[2].isoformat(),'value':value,
                       'opponent':first[12] if first[9]==first[10] else first[11], 'source':'DLTV',
                       'heroes':[rows[m][6] for m in maps]})
     games=sorted(games,key=lambda x:x['date'],reverse=True)[:20]
@@ -300,6 +340,8 @@ def attach(record, saved):
     from workspace_expansion import _tally
     record['history'].update({f'l{n}':_tally(games,record['offer']['line'],n) for n in (5,10,20)})
     record['history']['avg']=sum(g['value'] for g in games[:10])/len(games[:10]) if games else None
+    if fantasy and games:
+        record['history']['avg']=round(record['history']['avg'], 2)
     return games
 
 
