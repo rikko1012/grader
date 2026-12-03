@@ -38,6 +38,7 @@ REFRESH = 2 * 60            # the CS2 direct read's pace: one read per 2 minutes
 FRESH_S = 30 * 60           # dota_history.FRESH_SECONDS: younger = 'ok'
 KEEP_S = prizepicks.STALE_MIN * 60      # older than this the board is dropped ('failed'), as the CS2 PrizePicks board
 RESEARCH_MAX_S = 30 * 60    # research forecasts use only a board this young (the old collector rule)
+POLL_S = 20                 # poll_forever wake-up (a 120 s sleep would skip every other read: 'at' is the read's end)
 BUSY_MAX = 120              # a read still running after this long no longer blocks the next one (its answer is ignored)
 TIMEOUT = 25                # prizepicks._direct_page's read timeout (background only)
 LINES_MAX_BYTES = 200 * 1024 * 1024
@@ -144,8 +145,13 @@ def _record_lines(body, seen):
     if size > LINES_MAX_BYTES:
         STATS["lines_skipped_cap"] += len(out)
         return
+    lead = ""
+    if size:                                            # a row torn by a crash stays on its own line (the rebuild skips it)
+        with LINES.open("rb") as f:
+            f.seek(-1, os.SEEK_END)
+            lead = "" if f.read(1) == b"\n" else "\n"
     with LINES.open("a", encoding="utf-8") as f:
-        f.write("".join(json.dumps(r, default=str) + "\n" for r in out))
+        f.write(lead + "".join(json.dumps(r, default=str) + "\n" for r in out))
     for r in out:                                       # marked written only once the rows are on disk
         _SEEN["by"][r["id"]] = r["digest"]
     STATS["lines_written"] += len(out)
@@ -220,7 +226,7 @@ def reading():
 def feed(b, now):
     """(feed state, usable) with the other feeds' words: loading before the first read, ok, stale, failed. With no usable
     board while a read is running the feed is 'loading' (rebuilt within seconds), never 'failed'."""
-    if (not b["at"] or now - b["at"] > KEEP_S) and b.get("busy"):
+    if (not b["at"] or now - b["at"] > KEEP_S) and b.get("busy") and not b["error"]:   # a retry after a failure stays 'failed'
         return {"state": "loading", "at": b["seen"] if b["at"] else None, "error": None}, False
     if not b["at"]:
         if b["error"]:
@@ -234,7 +240,9 @@ def feed(b, now):
 
 def poll_forever(sleep=time.sleep):
     """Background reader (server.py starts it): keeps the board and its line history current even when nobody opens the
-    Dota board - the collector polled on its own timer, this replaces it. Reads only while Dota and the direct read are on."""
+    Dota board. Wakes every POLL_S; board() itself starts a read only when the last one is older than REFRESH, so reads run
+    about every 2 minutes. Reads only while Dota and the direct read are on. The collector keeps running: its
+    prop_line_snapshots table is what the research export and the evaluation read - do not retire it on this basis."""
     sleep(30)
     while True:
         try:
@@ -243,7 +251,7 @@ def poll_forever(sleep=time.sleep):
                 STATS["polls"] += 1
         except Exception:
             pass
-        sleep(REFRESH)
+        sleep(POLL_S)
 
 
 def status():
@@ -262,11 +270,8 @@ def status():
 
 def research_board():
     """The PrizePicks board for the research forecast writers (dota_projection_forward / _job): the grader's own saved
-    board, no older than RESEARCH_MAX_S; the collector snapshot only when the direct read is switched off."""
+    board, no older than RESEARCH_MAX_S. Where there is no such board (the direct read switched off, or a run away from the
+    web service's disk) the collector snapshot, read only, as before this change."""
     import dota_history
-    if not enabled():
-        return dota_history.board()
-    saved = load_saved(RESEARCH_MAX_S)
-    if saved is None:
-        raise ValueError("Dota PrizePicks board unavailable")
-    return saved
+    saved = load_saved(RESEARCH_MAX_S) if enabled() else None
+    return saved if saved is not None else dota_history.board()
