@@ -151,10 +151,11 @@ def test_hub_prints_scout_chances_only_through_the_row_basis():
     assert [g for _, g in raw] == ["pct(s.p_side)", "pct(r.scout.p_side)"]
     for pos, g in raw:
         line = hub[hub.rfind("\n", 0, pos):pos]
-        m = re.search(r"(d!==s|disp\(r\.scout\)!==r\.scout)\?", line)
+        m = re.search(r"(d!==s|disp\(r\.scout\)!==r\.scout|ex)\?", line)
         assert m, g
         assert ":`Grader" in line[m.end():], g                            # the raw print is the incl_push branch
     assert "const disp=s=>s&&s.shown&&s.shown.basis==='excl_push'&&num(s.shown.p_push)?s.shown:s;" in hub
+    assert "const sh=r.scout.shown,ex=!!(sh&&sh.basis==='excl_push'&&num(sh.p_push));" in hub          # belowChip: the same test
     assert hub.count("chanceSpan(s,disp(s).p_side)") == 1 and "chanceSpan(s,d.p_side,'b','h-ld-p')" in hub
     assert "if(k==='chance'){const d=disp(r.scout);return num(d.p_side)?d.p_side:null;}" in hub
 
@@ -185,3 +186,33 @@ def test_hold_and_stake_wording_claims_nothing():
     texts += re.findall(r'NO_STAKE_TEXT = \{[^}]*\}', js)
     for t in texts:
         assert not any(w in t.lower() for w in words), t
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_hub_below_break_even_chip_on_an_excl_row_keeps_the_raw_maths_and_never_prints_it(tmp_path):
+    """The hub's edge / below-break-even code runs on the raw P(win) (a push is not a win), as before; on an excl_push row
+    its tooltip names the push instead of printing the raw chance beside the printed one."""
+    js = tmp_path / "chip.js"
+    js.write_text(r"""
+const fs = require("fs");
+const src = fs.readFileSync(process.argv[2], "utf8").replace(/\r\n/g, "\n");
+function block(start, end) { const i = src.indexOf(start); const j = src.indexOf(end, i); return src.slice(i, j + end.length); }
+const code = [block("  function edgeValue(r) {", "\n  }\n"), block("  const parOf = r =>", "return p;};"),
+              block("  function belowBreakEven(r) {", "\n  }\n"), block("  function belowChip(r) {", "\n  }\n")].join("\n");
+const make = new Function("P", "COLS", "num", "pct", "esc", code + "\nreturn {edgeValue, belowBreakEven, belowChip};");
+const num = n => typeof n === "number" && Number.isFinite(n), pct = x => (x * 100).toFixed(1) + "%", esc = s => String(s);
+const base = {offer: {platform: "prizepicks", over: {offered: true}, under: {offered: true}}, market: {line_type: "standard"},
+              parity: {be: 0.5425, entry: "PrizePicks 2-pick Power Play"}};
+const excl = Object.assign({}, base, {scout: {side: "over", p_side: 0.52, p_push: 0.05,
+  shown: {basis: "excl_push", label: "Chance excluding pushes", p_side: 0.5474, p_over: 0.5474, p_under: 0.4526, p_push: 0.05}}});
+const incl = Object.assign({}, base, {scout: {side: "over", p_side: 0.53}});
+const H = make(() => false, undefined, num, pct, esc);
+console.log(JSON.stringify({de: H.edgeValue(excl), ce: H.belowChip(excl), di: H.edgeValue(incl), ci: H.belowChip(incl)}));
+""", encoding="utf-8")
+    r = subprocess.run(["node", str(js), str(ROOT / "web" / "upgrade-hub.js")], capture_output=True, text=True,
+                       encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr
+    o = json.loads(r.stdout.strip().splitlines()[-1])
+    assert abs(o["de"] - (0.52 - 0.5425) * 100) < 1e-9 and abs(o["di"] - (0.53 - 0.5425) * 100) < 1e-9   # raw maths
+    assert "Counting a push (5.0%) as no win" in o["ce"] and "52.0%" not in o["ce"] and "54.7%" not in o["ce"]
+    assert "Grader's chance 53.0% is under the 54.3% break-even" in o["ci"]

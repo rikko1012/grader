@@ -507,7 +507,8 @@ export function mount(C) {
   }
   function belowChip(r) {
     const b=belowBreakEven(r);if(!b)return '';
-    const t=disp(r.scout)!==r.scout?`Counting a push (${pct(disp(r.scout).p_push)}) as no win, Grader's win chance is under the ${num(b.be)?pct(b.be)+' ':''}break-even of a ${b.entry}`:`Grader's chance ${pct(r.scout.p_side)} is under the ${num(b.be)?pct(b.be)+' ':''}break-even of a ${b.entry}`;
+    const sh=r.scout.shown,ex=!!(sh&&sh.basis==='excl_push'&&num(sh.p_push));   /* pb-2: = disp(r.scout)!==r.scout, inline (self-contained block) */
+    const t=ex?`Counting a push (${pct(sh.p_push)}) as no win, Grader's win chance is under the ${num(b.be)?pct(b.be)+' ':''}break-even of a ${b.entry}`:`Grader's chance ${pct(r.scout.p_side)} is under the ${num(b.be)?pct(b.be)+' ':''}break-even of a ${b.entry}`;
     return `<small class="h-below" title="${esc(t)}" aria-label="${esc(t)}">Below break‑even</small>`;
   }
   /* ---- SCOUT_MARKET_EDGE: display of the server's numbers only ---- */
