@@ -1,0 +1,92 @@
+"""cf-1 golden replay against origin/main a11d011d (review 2026-12-03, finding 6: "the NBA byte-identical proof holds
+by construction"). The served pipeline (sports/tests/cf1_golden_pipeline.py: guard_row -> calibrated / cal_unfitted ->
+quote_x -> compact_quote, grade marks, cal index + shown.db, gradecheck as-shown letters, the record's Grades / recent)
+runs on a subset of the saved Dec 2 boards with the reconstructed live cal-mi weights; the golden is main's output on the
+same inputs under the same test environment (sports/tests/fixtures/cf1_golden_a11d011d.json). NBA must match main byte
+for byte; NFL may differ only on the pass_yds identity-fallback quotes, and only by the cf-1 marker / Lean. The workspace
+record + card half is tests/test_cf1_golden_records_1203.py."""
+import json
+from pathlib import Path
+
+from sports import board_view, config
+from sports.model import cal
+from sports.tests import cf1_golden_pipeline as pipe
+
+FIX = json.loads((Path(__file__).resolve().parent / "fixtures" / "cf1_golden_a11d011d.json").read_text(encoding="utf-8"))
+FB = "identity-fallback:unrecorded"
+
+
+def _canon(o):
+    return json.loads(json.dumps(o, sort_keys=True, default=str))
+
+
+def _run(lg, tmp_path, monkeypatch):
+    pipe.production_containment(monkeypatch)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / lg)
+    cal.reset_cache()
+    try:
+        return _canon(pipe.run(json.loads(json.dumps(FIX["boards"][lg])), FIX["weights"], tmp_path / lg / "snaps"))
+    finally:
+        cal.reset_cache()
+
+
+def test_fixture_covers_letters_modes_and_line_reads():
+    qs = [q for m in FIX["golden"]["nba"]["quotes"] for q in m["q"]]
+    assert {(q.get("ca") or {}).get("mode") for q in qs} >= {"M", "S"}
+    assert {(q.get("x") or {}).get("gr") for q in qs} >= {"A", "B", "C", "Lean"}
+    assert sum(1 for q in qs if q.get("lr")) >= 2 and sum(len(m["kn"]) for m in FIX["golden"]["nba"]["quotes"]) >= 2
+    assert len(FIX["golden"]["nba"]["shown"]) >= 10 and len(FIX["golden"]["nba"]["recent"]) >= 5
+    assert FIX["main_sha"] == "a11d011d3be3ddbc15faeae4403e5c66800020dc"
+
+
+def test_nba_served_outputs_are_byte_identical_to_main(tmp_path, monkeypatch):
+    out, gold = _run("nba", tmp_path, monkeypatch), FIX["golden"]["nba"]
+    assert sorted(out) == sorted(gold)
+    for k in sorted(gold):
+        assert out[k] == gold[k], k
+
+
+def test_nfl_outputs_differ_from_main_only_by_the_cf1_marker(tmp_path, monkeypatch):
+    out, gold = _run("nfl", tmp_path, monkeypatch), FIX["golden"]["nfl"]
+    stat_of = {q["r"]: m["st"] for m in FIX["boards"]["nfl"]["markets"] for q in m["q"]}
+    marked, demoted, want_marks = [], [], {}
+    for mo, mg in zip(out["quotes"], gold["quotes"]):
+        assert mo["kn"] == mg["kn"]
+        for a, b in zip(mo["q"], mg["q"]):
+            if not (b.get("ca") and stat_of[b["r"]] == "pass_yds"):
+                assert a == b                                          # rec_yds (cal-mi OFF) etc: unchanged
+                continue
+            assert a["ca"] == dict(b["ca"], calfb=FB)                  # same numbers, marker added
+            xa, xb = a.get("x") or {}, b.get("x") or {}
+            if xb.get("b") or not xb.get("ln"):
+                assert xa == xb                                        # a hold / no side: nothing to mark
+                continue
+            extra = {"cr": board_view.CALFB_VERSION, "cfb": FB}
+            if xb["gr"] in ("A", "B", "C"):
+                extra.update(gr="Lean", gr0=xb["gr"], mw=board_view.CALFB_WHY)
+                demoted.append(b["r"])
+            assert xa == dict(xb, **extra)                             # side, chance, edge, projection kept
+            marked.append(b["r"])
+            want_marks[b["r"]] = {k: xa[k] for k in ("gr", "ln", "cr")}
+    assert len(marked) >= 6 and len(demoted) >= 5
+    assert gold["marks"] == {} and out["marks"] == want_marks
+    assert out["grade_marks"] == dict(gold["grade_marks"], quotes=len(want_marks), cal_fallback=len(want_marks))
+    assert out["cal_quotes"] == {r: (dict(c, calfb=FB) if stat_of.get(r) == "pass_yds" else c)
+                                 for r, c in gold["cal_quotes"].items()}
+    assert out["shown"] == gold["shown"]                               # the shown chance store is unchanged
+    for a, b in zip(out["gradecheck"], gold["gradecheck"]):            # gradecheck: the board's letter, raw kept
+        if stat_of[a["fid"]] != "pass_yds":
+            assert a == b
+            continue
+        assert a["cf1"] == FB and {k: v for k, v in a.items() if k not in ("letter", "letter_raw", "cf1")} ==             {k: v for k, v in b.items() if k != "letter"}
+        assert (a["letter"], a.get("letter_raw")) == (("Lean", b["letter"]) if b["letter"] in ("A", "B", "C")
+                                                     else (b["letter"], None))
+    for a, b in zip(out["recent"], gold["recent"]):                    # the record: Lean where the board shows Lean
+        assert a["forecast_id"] == b["forecast_id"] and a["p_side"] == b["p_side"] and a["side"] == b["side"]
+        if b["grade"] in ("A", "B", "C"):
+            assert a["grade"] == "Lean" and a["grade_why"] == board_view.CALFB_WHY
+        else:
+            assert a == b
+    ga = {r["grade"]: r["n"] for r in out["grades"]["rows"]}
+    gb = {r["grade"]: r["n"] for r in gold["grades"]["rows"]}
+    assert ga["A"] == ga["B"] == ga["C"] == 0 and ga["Lean"] == sum(gb.values())
