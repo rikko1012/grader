@@ -1,8 +1,11 @@
-"""wl-1 (2026-12-03, Codex decision G): every allowed_wager_types SHAPE x PrizePicks VARIANT through the full sports path.
-One rule, sports/pp_wager.py, read by all three sports PrizePicks readers:
-  standard (also promo / flash, and NBA / NFL lines without odds_type)  -> both sides whatever the field says
-                                                                           (owner 2026-10-18 + 2026-12-01)
-  goblin / demon  known sides -> the feed's sides; field absent -> More only; unrecognised -> no side (left out / quarantined)
+"""wl-1 (2026-12-03, Codex decision G, then Codex decision 5): every allowed_wager_types SHAPE x PrizePicks VARIANT through
+the full sports path. One rule, sports/pp_wager.py, read by all three sports PrizePicks readers:
+  UNKNOWN or CONFLICTING value (any variant, standard too) -> QUARANTINED: no side (adapters.pp_offers: quarantine reason
+                     unknown_wager_types / conflicting_wager_types; sports/lines + soccer / tennis: pp_wager.QUARANTINED
+                     count + one log line per value). Codex decision 5: never invent both sides from a value we cannot read.
+  standard (also promo / flash, and NBA / NFL lines without odds_type), field absent / null or known -> both sides, the
+                     verified PrizePicks standard-line convention (owner 2026-10-18 + 2026-12-01, f3777b6d)
+  goblin / demon  known sides -> the feed's sides; field absent -> More only
 Paths followed past the parsers:
   soccer / tennis: body -> expansion_offers.prizepicks -> expansion_board.save -> expansion_board.board -> make_forecast
   NBA / NFL:       body -> adapters.pp_offers -> worker._store_offers -> store.offers -> snapshots.offer_view ->
@@ -10,7 +13,8 @@ Paths followed past the parsers:
 Found by the offered-side e2e tests (PR #108): a list raised TypeError in the soccer / tennis read, a list on an NBA / NFL
 standard line was quarantined while sports/lines.pp_parse read it two-sided, NBA / NFL gave a goblin / demon WITHOUT the
 field an Under the feed never stated, and sports/lines.pp_parse read a goblin / demon 'under' as Over. Players and numbers
-are TEST FIXTURES; the NBA / NFL body is the saved real pp_nba.json with one projection's fields set."""
+are TEST FIXTURES; the NBA / NFL body is the saved real pp_nba.json with one projection's fields set. Every null / list /
+unknown / conflicting value is SYNTHETIC (no saved real body sends one: 2026-11-20 bodies + repo fixtures)."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -26,14 +30,24 @@ MISSING = object()
 SHAPES = {"over": "over", "under": "under", "under_or_over": "under_or_over", "list_over": ["over"],
           "list_under": ["under"], "list_both": ["over", "under"], "null": None, "missing": MISSING,
           "list_bogus": ["bogus"], "bogus": "bogus", "list_empty": [], "list_over_bogus": ["over", "bogus"],
-          "comma_both": "over,under"}
+          "comma_both": "over,under", "empty_string": "", "number": 3, "list_dict": [{"over": 1}],
+          "over_or_bogus": "over_or_bogus", "list_under_null": ["under", None]}
 KNOWN = {"over": ("over",), "under": ("under",), "under_or_over": ("over", "under"), "list_over": ("over",),
          "list_under": ("under",), "list_both": ("over", "under"), "comma_both": ("over", "under")}
 BOTH = ("over", "under")
+UNKNOWN = ("list_bogus", "bogus", "list_empty", "empty_string", "number", "list_dict")
+CONFLICTING = ("list_over_bogus", "over_or_bogus", "list_under_null")
+QUARANTINED = UNKNOWN + CONFLICTING
+
+
+def reason(shape):
+    return "unknown_wager_types" if shape in UNKNOWN else "conflicting_wager_types"
 
 
 def expected(shape, variant):
     """The rule: the sides offered, or None = left out / quarantined."""
+    if shape in QUARANTINED:
+        return None
     if variant in ("standard", "promo", "flash"):
         return BOTH
     if shape in KNOWN:
@@ -58,9 +72,9 @@ def _set(attrs, shape, variant):
     ("under_or_over", "known", {"over", "under"}), ("over_or_under", "known", {"over", "under"}),
     ("Under_Or_Over", "known", {"over", "under"}), (["over"], "known", {"over"}), (("under",), "known", {"under"}),
     (["Over", "under"], "known", {"over", "under"}), (["under_or_over"], "known", {"over", "under"}),
-    ("bogus", "unrecognised", None), ("over_or_bogus", "unrecognised", None), ("", "unrecognised", None),
-    ([], "unrecognised", None), (["bogus"], "unrecognised", None), (["over", "bogus"], "unrecognised", None),
-    ([None], "unrecognised", None), ({"over": 1}, "unrecognised", None), (3, "unrecognised", None),
+    ("bogus", "unknown", None), ("", "unknown", None), ([], "unknown", None), (["bogus"], "unknown", None),
+    ([None], "unknown", None), ({"over": 1}, "unknown", None), (3, "unknown", None),
+    ("over_or_bogus", "conflicting", None), (["over", "bogus"], "conflicting", None), (["under", None], "conflicting", None),
 ])
 def test_classify(raw, kind, toks):
     k, t = pp_wager.classify(raw)
@@ -153,6 +167,9 @@ def test_soccer_tennis_adjusted_standard_line_is_two_sided(sport, shape):
     body = _exp_body(sport, shape, "standard")
     body["data"][0]["attributes"]["adjusted_odds"] = True
     parsed = expansion_offers.prizepicks(body, sport, now)
+    if shape in QUARANTINED:                                      # Codex decision 5: quarantined on every variant
+        assert parsed == []
+        return
     assert len(parsed) == 1 and tuple(parsed[0]["sides"]) == BOTH
 
 
@@ -184,7 +201,7 @@ def test_nba_nfl_full_path_and_lines_archive_agree(league, shape, variant, db):
     held = [q for q in b.quarantine if q.get("source_key") == e2e.REAL_STD_OVER]
     archived = [r for r in lines.pp_parse(_nba_body(league, shape, variant), lg) if r["offer_id"] == oid]
     if want is None:
-        assert not mine and len(held) == 1 and held[0]["reason"] == "unknown_wager_types"
+        assert not mine and len(held) == 1 and held[0]["reason"] == reason(shape)
         assert not archived                                       # the lines archive leaves the same line out
         return
     assert len(mine) == 1 and not held and mine[0].offered_sides() == want
@@ -206,15 +223,33 @@ def test_nba_nfl_full_path_and_lines_archive_agree(league, shape, variant, db):
             ("over" in want, "under" in want)
 
 
-def test_unrecognised_value_on_a_standard_line_is_kept_verbatim():
-    """A standard line is two-sided whatever the field says; the value we did not recognise is kept in extras (extras never
-    create a revision) so it can be found later."""
-    b = adapters.pp_offers(_nba_body("nba", "bogus", "standard"), config.league("nba"), h.T0, None)
-    o, = [r for r in b.records if r.offer_id == f"pp:{e2e.REAL_STD_OVER}"]
-    assert o.offered_sides() == BOTH and dict(o.extras)["pp_allowed_wager_types"] == '"bogus"'
-    plain = adapters.pp_offers(_nba_body("nba", "over", "standard"), config.league("nba"), h.T0, None)
-    o2, = [r for r in plain.records if r.offer_id == f"pp:{e2e.REAL_STD_OVER}"]
-    assert "pp_allowed_wager_types" not in dict(o2.extras)
+@pytest.mark.parametrize("shape", QUARANTINED)
+def test_unknown_or_conflicting_value_on_a_standard_line_is_quarantined_not_two_sided(shape):
+    """Codex decision 5 (reverses the wl-1 'standard = both sides whatever the field says' for values we cannot read, and
+    restores d5f5338b's 'unknown field values still excluded'): the line is quarantined with its raw value, never stored
+    with sides; the lines archive leaves it out and counts it."""
+    lg = config.league("nba")
+    b = adapters.pp_offers(_nba_body("nba", shape, "standard"), lg, h.T0, None)
+    assert not [r for r in b.records if r.offer_id == f"pp:{e2e.REAL_STD_OVER}"]
+    held, = [q for q in b.quarantine if q.get("source_key") == e2e.REAL_STD_OVER]
+    assert held["reason"] == reason(shape) and held["payload"]["allowed_wager_types"] == SHAPES[shape]
+    assert all("pp_allowed_wager_types" not in dict(r.extras) for r in b.records)     # the old verbatim-extras path is gone
+    was = pp_wager.QUARANTINED.get(("sports.lines", reason(shape)), 0)
+    assert not [r for r in lines.pp_parse(_nba_body("nba", shape, "standard"), lg) if r["offer_id"] == f"pp:{e2e.REAL_STD_OVER}"]
+    assert pp_wager.QUARANTINED.get(("sports.lines", reason(shape)), 0) == was + 1
+
+
+def test_soccer_tennis_quarantine_is_counted_and_logged_once_per_value(capsys):
+    now = utc(datetime.now(timezone.utc))
+    key_u, key_c = ("expansion_offers", "unknown_wager_types"), ("expansion_offers", "conflicting_wager_types")
+    u0, c0 = pp_wager.QUARANTINED.get(key_u, 0), pp_wager.QUARANTINED.get(key_c, 0)
+    for _ in range(2):
+        assert expansion_offers.prizepicks(_exp_body("soccer", "bogus", "standard"), "soccer", now) == []
+    assert expansion_offers.prizepicks(_exp_body("tennis", "list_over_bogus", "demon"), "tennis", now) == []
+    assert pp_wager.QUARANTINED.get(key_u, 0) == u0 + 2 and pp_wager.QUARANTINED.get(key_c, 0) == c0 + 1
+    assert capsys.readouterr().out.count("expansion_offers") <= 2          # once per distinct value per reader
+    assert expansion_offers.prizepicks(_exp_body("soccer", "over", "standard"), "soccer", now)    # known: read, not counted
+    assert pp_wager.QUARANTINED.get(key_u, 0) == u0 + 2
 
 
 def test_unknown_odds_type_without_the_field_is_quarantined_not_given_sides():
@@ -242,6 +277,10 @@ def test_nba_nfl_missing_odds_type_reads_as_standard_in_both_readers(league, sha
     p["attributes"]["adjusted_odds"] = adjusted
     b = adapters.pp_offers(body, lg, h.T0, None)
     mine = [r for r in b.records if r.offer_id == oid]
+    if shape in QUARANTINED:                                      # Codex decision 5: quarantined on every variant
+        assert not mine and [q["reason"] for q in b.quarantine if q.get("source_key") == e2e.REAL_STD_OVER] == [reason(shape)]
+        assert not [r for r in lines.pp_parse(body, lg) if r["offer_id"] == oid]
+        return
     assert len(mine) == 1 and mine[0].offered_sides() == BOTH
     assert not [q for q in b.quarantine if q.get("source_key") == e2e.REAL_STD_OVER]
     archived = [r for r in lines.pp_parse(body, lg) if r["offer_id"] == oid]
@@ -257,3 +296,50 @@ def test_classify_matches_the_shared_table():
                        .read_text(encoding="utf-8"))["cases"]
     for raw, kind in table:
         assert pp_wager.classify(raw)[0] == kind, raw
+
+
+# ---------------------------------------------------------------- GENUINE saved bodies, as sent
+
+def _fixture(name):
+    import json
+    from pathlib import Path
+    return json.loads((Path(__file__).resolve().parent / "fixtures" / name).read_text(encoding="utf-8"))
+
+
+def test_saved_real_tennis_body_reads_by_the_verified_convention():
+    """GENUINE (2026-11-20 tennis body, trimmed to every class it holds): standard with no field / 'over' /
+    'under_or_over' -> both sides (the verified standard-line convention); goblin / demon 'over' -> More only; goblin /
+    demon with no field -> More only. Nothing quarantined."""
+    body = _fixture("pp_tennis_2026-11-20_wager.json")
+    sent = {str(p["id"]): (p["attributes"]["odds_type"], p["attributes"].get("allowed_wager_types", "<absent>"))
+            for p in body["data"]}
+    assert set(sent.values()) == {("standard", "<absent>"), ("standard", "over"), ("standard", "under_or_over"),
+                                  ("goblin", "over"), ("demon", "over"), ("goblin", "<absent>"), ("demon", "<absent>")}
+    q0 = {k: v for k, v in pp_wager.QUARANTINED.items() if k[0] == "expansion_offers"}
+    rows = expansion_offers.prizepicks(body, "tennis", "2026-11-20T01:00:00Z")
+    assert len(rows) == len(sent) == 21
+    for r in rows:
+        ot, _ = sent[r["offer_id"].split(":")[-1]]
+        assert tuple(r["sides"]) == (BOTH if ot == "standard" else ("over",)), r["offer_id"]
+    assert {k: v for k, v in pp_wager.QUARANTINED.items() if k[0] == "expansion_offers"} == q0
+
+
+@pytest.mark.parametrize("league", ["nba"])
+def test_saved_real_nba_body_reads_by_the_verified_convention(league):
+    """GENUINE (sports/tests/fixtures/pp_nba.json as sent): standard 'over' / 'under_or_over' / no field -> both sides;
+    goblin / demon 'over' -> More only; goblin / demon 'under_or_over' -> both (the feed's sides). No wager quarantine in
+    either NBA / NFL reader, and the two agree."""
+    body = _fixture("pp_nba.json")
+    lg = config.league(league)
+    sent = {f"pp:{p['id']}": (p["attributes"].get("odds_type") or "standard", p["attributes"].get("allowed_wager_types"))
+            for p in body["data"]}
+    b = adapters.pp_offers(body, lg, h.T0, None)
+    assert not [q for q in b.quarantine if q["reason"].endswith("_wager_types") or q["reason"] == "sides_not_stated"]
+    archive = {r["offer_id"]: (r["sides"]["over"]["offered"], r["sides"]["under"]["offered"]) for r in lines.pp_parse(body, lg)}
+    assert b.records and archive
+    for r in b.records:
+        ot, w = sent[r.offer_id]
+        want = BOTH if ot == "standard" or w == "under_or_over" else ("over",)
+        assert r.offered_sides() == want, (r.offer_id, ot, w)
+        if r.offer_id in archive:
+            assert archive[r.offer_id] == ("over" in want, "under" in want)

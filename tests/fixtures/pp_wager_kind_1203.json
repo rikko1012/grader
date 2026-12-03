@@ -1,10 +1,11 @@
-{"_about": "wl-1 review fix 2026-12-03: ONE allowed_wager_types reading for every PrizePicks reader. Each package tests its own classifier against this table (packages may not import each other: test_lol_isolation, test_sports_isolation): sports/pp_wager.classify, prizepicks.wager_kind (CS2 / Dota), lol.center.markets.wager_kind, lol.lines._wager_kind. kind: absent | known | unrecognised.",
+{"_about": "wl-1 (2026-12-03, Codex decision 5): ONE allowed_wager_types reading for every PrizePicks reader. Each package tests its own classifier against this table (packages may not import each other: test_lol_isolation, test_sports_isolation): sports/pp_wager.classify, prizepicks.wager_kind (CS2 / Dota), lol.center.markets.wager_kind, lol.lines._wager_kind. kind: absent (null / no field) | known (every token over / under) | unknown (no over / under token at all: an unknown token, an empty value, another type) | conflicting (over / under mixed with anything else). unknown and conflicting QUARANTINE the line in every reader, on every odds_type. SYNTHETIC values: no saved real body sends a list, null, an unknown or a conflicting value (2026-11-20 bodies + repo fixtures: strings or no key only).",
  "cases": [
   [null, "absent"],
   ["over", "known"], ["under", "known"], ["under_or_over", "known"], ["over_or_under", "known"], ["Under_Or_Over", "known"],
   ["over,under", "known"], [["over"], "known"], [["under"], "known"], [["over", "under"], "known"], [["Over", "under"], "known"],
   [["under_or_over"], "known"],
-  ["bogus", "unrecognised"], ["over_or_bogus", "unrecognised"], ["", "unrecognised"], [[], "unrecognised"],
-  [["bogus"], "unrecognised"], [["over", "bogus"], "unrecognised"], [[null], "unrecognised"], [{"over": 1}, "unrecognised"],
-  [3, "unrecognised"], [[["over"]], "unrecognised"]
+  ["bogus", "unknown"], ["", "unknown"], [[], "unknown"], [["bogus"], "unknown"], [[null], "unknown"],
+  [{"over": 1}, "unknown"], [3, "unknown"], [[["over"]], "unknown"], [[{"over": 1}], "unknown"],
+  ["over_or_bogus", "conflicting"], [["over", "bogus"], "conflicting"], [["under", null], "conflicting"],
+  [["over", 3], "conflicting"], ["over,", "conflicting"]
  ]}

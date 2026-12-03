@@ -18,7 +18,6 @@ so Kalshi quotes are source_time_unknown and the field is kept only as extras["k
 """
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 
@@ -26,7 +25,6 @@ from . import identity, kalshi as kalshi_src, markets, names, pp_wager
 from .contracts import (ContractError, ContextSnapshot, Event, Membership, OfferSnapshot, Player, SideQuote, SourceId,
                         StatObservation, Team, Reschedule, utc)
 from .payouts import UD_TABLE_VERSION
-
 
 ADAPTER_VERSION = "ad-1"
 RULE_VERSIONS = {
@@ -167,15 +165,16 @@ def pp_offers(body, lg, observed_at, resolver=None) -> Batch:
         if scope in ("unknown", "conflict"):
             b.q("offer", "prizepicks", key, f"scope_{scope}", {"duration": dur, "stat": stat_label})
             continue
-        # wl-1 (2026-12-03): one rule with sports/lines.pp_parse and the soccer / tennis reader (sports/pp_wager.py): a
-        # standard line offers both sides whatever allowed_wager_types says (owner 2026-12-01); goblin / demon keep the
-        # feed's sides (More only when the field is absent); an unrecognised value on another variant gets no side
+        # wl-1 (2026-12-03) + Codex decision 5: one rule with sports/lines.pp_parse and the soccer / tennis reader
+        # (sports/pp_wager.py). An unknown or conflicting allowed_wager_types is quarantined on EVERY variant (no side is
+        # invented); a standard line with the field absent / known offers both sides (the verified convention, owner
+        # 2026-10-18 + 2026-12-01); goblin / demon keep the feed's sides (More only when the field is absent)
         raw_wager = a.get("allowed_wager_types")
         ot = a.get("odds_type") or "standard"
         offered = pp_wager.sides(raw_wager, ot)
         if offered is None:
             kind = pp_wager.classify(raw_wager)[0]
-            b.q("offer", "prizepicks", key, "unknown_wager_types" if kind == "unrecognised" else "sides_not_stated",
+            b.q("offer", "prizepicks", key, pp_wager.reason(kind) if kind in pp_wager.UNREADABLE else "sides_not_stated",
                 {"allowed_wager_types": raw_wager, "odds_type": a.get("odds_type")})
             continue
         stat = markets.PP.get(fam, {}).get(base_label if scope == "full_game" else base_label)
@@ -187,17 +186,14 @@ def pp_offers(body, lg, observed_at, resolver=None) -> Batch:
         promo = bool(a.get("is_promo")) or a.get("flash_sale_line_score") is not None
         if a.get("flash_sale_line_score") is not None:
             extras += (("flash_sale_line_score", _f(a.get("flash_sale_line_score"))),)
-        if pp_wager.classify(raw_wager)[0] == "unrecognised":
-            # kept verbatim (extras never create a revision): a standard line read two-sided over a value we do not know
-            extras += (("pp_allowed_wager_types", json.dumps(raw_wager, default=str)),)
         upd = _ts(a.get("updated_at"))
         b.add(OfferSnapshot(
             platform="prizepicks", offer_id=f"pp:{key}", market_id=a.get("group_key"), league=league, event_id=eid,
             event_ref=f"{away} @ {home}" if away and home else a.get("description"), player_id=pid,
             player_name=name, player_key=names.key(name), team=team, stat=stat, source_stat=stat_label, scope=scope,
             line=line,
-            # owner 2026-12-01 ("Not offered - yes it is offered"): the app takes both sides on a standard line whatever
-            # allowed_wager_types says; goblin / demon keep the feed's sides (sports/pp_wager.py)
+            # owner 2026-12-01 ("Not offered - yes it is offered"): the app takes both sides on a standard line the feed
+            # marks 'over' (or sends no field for); goblin / demon keep the feed's sides (sports/pp_wager.py)
             sides=(SideQuote("over", "over" in offered), SideQuote("under", "under" in offered)),
             variant=_PP_VARIANT.get(a.get("odds_type") or "standard", "unknown"), promotional=promo,
             availability="open", rule_version=RULE_VERSIONS["prizepicks"], listed_start_utc=start,

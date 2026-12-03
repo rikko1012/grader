@@ -36,13 +36,13 @@ def test_invalid_or_non_pregame_offer_excluded(field,value):
     assert offers.prizepicks(b,'soccer',NOW)==[]
 
 
-def test_unknown_wager_value_left_out_on_goblin_kept_two_sided_on_standard():
-    # wl-1 (2026-12-03): an unrecognised allowed_wager_types gets no side on a goblin / demon (left out); a standard line
-    # offers both sides whatever the field says (owner 2026-12-01; sports/pp_wager.py)
-    b=pp();b['data'][0]['attributes'].update(allowed_wager_types='unknown',odds_type='goblin')
-    assert offers.prizepicks(b,'soccer',NOW)==[]
-    b=pp();b['data'][0]['attributes']['allowed_wager_types']='unknown'
-    assert set(offers.prizepicks(b,'soccer',NOW)[0]['sides'])=={'over','under'}
+def test_unknown_wager_value_quarantined_on_goblin_and_on_standard():
+    # Codex decision 5 (2026-12-03): an unknown / conflicting allowed_wager_types gets no side on ANY variant - the line is
+    # quarantined (sports/pp_wager.py), never read two-sided on a standard line (d5f5338b: unknown field values excluded)
+    for ot in ('goblin', 'standard'):
+        for v in ('unknown', ['over', 'unknown']):
+            b=pp();b['data'][0]['attributes'].update(allowed_wager_types=v,odds_type=ot)
+            assert offers.prizepicks(b,'soccer',NOW)==[], (ot, v)
 
 
 def test_other_sport_and_unknown_period_excluded():

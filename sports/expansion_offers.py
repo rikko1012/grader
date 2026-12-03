@@ -13,7 +13,6 @@ import re
 from . import pp_wager
 from .contracts import utc
 
-
 PP_MARKETS = {
     "soccer": {"Shots": "shots", "Shots On Target": "shots_on_target", "Passes Attempted": "passes_attempted",
                "Tackles": "tackles", "Goalie Saves": "saves", "Goals": "goals", "Assists": "assists",
@@ -156,13 +155,18 @@ def prizepicks(body, sport, observed_at, league=None):
                     # type (13 of 13 rows, 2026-11-20); the sg-stats component model grades it
                     not (a.get("projection_type") == "Fantasy Score" and stat == "fantasy_tennis"))):
             continue
-        # wl-1 (2026-12-03): one rule with the NBA / NFL readers (sports/pp_wager.py). Standard: both sides whatever
-        # allowed_wager_types says (owner 2026-12-01 "Not offered - yes it is offered"). Goblin / demon: the feed's sides;
-        # without the field More only (soccer-grades-1120: every one of the 9,031 demon / goblin rows that listed the field
-        # on 2026-11-20 read "over"; the 7 without it get that side). An unrecognised value on a goblin / demon, or no
-        # usable field on any other odds_type (here a missing odds_type is not read as standard), gets no side: left out.
-        sides = pp_wager.sides(a.get("allowed_wager_types"), a.get("odds_type"))
+        # wl-1 (2026-12-03) + Codex decision 5: one rule with the NBA / NFL readers (sports/pp_wager.py). An unknown or
+        # conflicting allowed_wager_types is quarantined on every variant (counted + logged, no side - never invented).
+        # Standard with the field absent / over / under: both sides (owner 2026-12-01 "Not offered - yes it is offered").
+        # Goblin / demon: the feed's sides; without the field More only (soccer-grades-1120: every one of the 9,031
+        # demon / goblin rows that listed the field on 2026-11-20 read "over"; the 7 without it get that side). No field on
+        # any other odds_type (here a missing odds_type is not read as standard) gets no side: left out.
+        raw_wager = a.get("allowed_wager_types")
+        sides = pp_wager.sides(raw_wager, a.get("odds_type"))
         if not sides:
+            kind = pp_wager.classify(raw_wager)[0]
+            if kind in pp_wager.UNREADABLE:
+                pp_wager.quarantine("expansion_offers", kind, raw_wager, p.get("id"))
             continue
         teams = ((game.get("metadata") or {}).get("game_info") or {}).get("teams") or {}
         away, home = (teams.get("away") or {}).get("abbreviation"), (teams.get("home") or {}).get("abbreviation")

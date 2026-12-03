@@ -58,18 +58,40 @@ def pp_market(stat):
 
 
 def _wager_kind(raw):
-    """allowed_wager_types -> 'absent' / 'known' / 'unrecognised': the same reading as lol.center.markets.wager_kind
-    (written out here - the scout reader imports nothing from the center)."""
+    """allowed_wager_types -> 'absent' / 'known' / 'unknown' / 'conflicting': the same reading as
+    lol.center.markets.wager_kind (written out here - the scout reader imports nothing from the center)."""
     if raw is None:
         return "absent"
     items = [raw] if isinstance(raw, str) else list(raw) if isinstance(raw, (list, tuple)) else None
-    if not items:
-        return "unrecognised"
+    if items is None:
+        return "unknown"
+    toks, bad = set(), False
     for x in items:
-        if not isinstance(x, str) or any(t.strip() not in ("over", "under")
-                                         for t in x.lower().replace(",", "_or_").split("_or_")):
-            return "unrecognised"
+        if not isinstance(x, str):
+            bad = True
+            continue
+        for t in x.lower().replace(",", "_or_").split("_or_"):
+            if t.strip() in ("over", "under"):
+                toks.add(t.strip())
+            else:
+                bad = True
+    if bad or not toks:
+        return "conflicting" if toks else "unknown"
     return "known"
+
+
+WAGER_QUARANTINE = {}            # reason -> PrizePicks lines quarantined (no side) since the process started
+_WAGER_LOGGED = set()
+
+
+def _quarantine_wager(kind, raw, pid):
+    """Codex decision 5: count one line whose allowed_wager_types is unknown / conflicting and log the first per value."""
+    why = f"{kind}_wager_types"
+    WAGER_QUARANTINE[why] = WAGER_QUARANTINE.get(why, 0) + 1
+    shown = repr(raw)[:80]
+    if (why, shown) not in _WAGER_LOGGED and len(_WAGER_LOGGED) < 200:
+        _WAGER_LOGGED.add((why, shown))
+        print(f"[lol scout] PrizePicks line {pid} quarantined ({why}), no side: allowed_wager_types={shown}", flush=True)
 
 
 def pp_parse(body):
@@ -88,12 +110,13 @@ def pp_parse(body):
         ot = a.get("odds_type") or "standard"
         allowed = a.get("allowed_wager_types")
         kind = _wager_kind(allowed)
+        if kind in ("unknown", "conflicting"):
+            # Codex decision 5 (2026-12-03): a value Scout cannot read has no side it can state on ANY variant -
+            # quarantined (counted + logged, no row), as the LoL center, CS2 and sports readers do
+            _quarantine_wager(kind, allowed, p.get("id"))
+            continue
         if ot in ("standard", "promo"):                     # owner 2026-12-01: the app takes both sides on a standard line
             under = over = True
-        elif kind == "unrecognised":
-            # wl-1 fix (2026-12-03, Codex G "no fabricated sides"): a goblin / demon whose allowed_wager_types cannot be
-            # read has no side Scout can state - left out, as the LoL center, CS2 and sports readers do
-            continue
         elif kind == "absent":
             over, under = True, False                       # More only, the convention for a field the feed did not send
         else:
