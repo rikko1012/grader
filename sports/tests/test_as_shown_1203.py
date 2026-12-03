@@ -350,3 +350,100 @@ def test_restored_side_holds_stay_inspectable_and_their_wording_claims_nothing()
              "market prices the lean side at least as high (max 2)"]
     for t in texts:
         assert not any(w in t.lower() for w in CLAIM_WORDS), t
+
+
+# ------------------------------------------------------------------------------------------------ end to end / boundaries
+def test_guard_row_to_shown_as_end_to_end_on_a_real_build_row():
+    """The quote dicts the snapshot build really produces (guard_row on a market row): the as-shown row carries the offered
+    sides, the push chance and the basis the served x states."""
+    fcs = {"f1": {"forecast_id": "f1", "model_version": "sm-1", "kind": "scout", "p_over": 0.52, "p_under": 0.43,
+                  "p_push": 0.05, "projection_mean": 20.4, "line": 20.0, "forecast_at": "2026-12-02T12:00:00Z"},
+           "f2": {"forecast_id": "f2", "model_version": "sm-1", "kind": "scout", "p_over": 0.58, "p_under": 0.42,
+                  "p_push": 0.0, "projection_mean": 21.5, "line": 20.5, "forecast_at": "2026-12-02T12:00:00Z"}}
+    q1 = {"platform": "prizepicks", "record_id": "r1", "line": 20.0, "forecast_id": "f1", "variant": "standard",
+          "last_seen_at": "T", "source_updated_at": None, "gradable": True,
+          "sides": [{"side": "over", "offered": True}, {"side": "under", "offered": False}]}
+    q2 = dict(q1, record_id="r2", line=20.5, forecast_id="f2",
+              sides=[{"side": "over", "offered": True}, {"side": "under", "offered": True}])
+    rows = [{"key": "nba:espn:9|p1|points|full_game", "event_id": "nba:espn:9", "player_id": "p1", "player": "P",
+             "stat": "points", "quotes": [q1], "kalshi": [], "alternates": [], "market": None},
+            {"key": "nba:espn:9|p1|points|full_game", "event_id": "nba:espn:9", "player_id": "p1", "player": "P",
+             "stat": "points", "quotes": [q2], "kalshi": [], "alternates": [], "market": None}]
+    for r in rows:
+        snapshots.guard_row("nba", r, fcs, {"lines": {"20": [5, 5, 0, 10], "20.5": [5, 5, 0, 10]}}, "2026-12-03T12:00:00Z")
+    assert q1["x"]["pbasis"] == "excl_push" and q1["x"]["pb"] is True
+    out = snapshots.write_as_shown({"league": "nba", "built_at": "2026-12-03T12:00:00Z"}, rows, fcs)
+    assert out == {"version": "sh-2", "entries": 2, "new": 2}
+    a = shown.as_shown_many(["f1", "f2"])
+    assert a["f1"]["offered"] == [True, False] and a["f1"]["p_push"] == 0.05 and a["f1"]["basis"] == "excl_push"
+    assert a["f1"]["chance"] == q1["x"]["pd"] and a["f1"]["p_win"] == 0.52 and a["f1"]["reason"] == "pb"
+    assert a["f2"]["offered"] == [True, True] and a["f2"]["p_push"] == 0.0 and a["f2"]["basis"] == "incl_push"
+    assert a["f2"]["chance"] == 0.58 and a["f2"]["grade"] == q2["x"]["gr"]
+    # the next build serves the same forecasts again: nothing new, the first rows stay
+    assert snapshots.write_as_shown({"league": "nba", "built_at": "2026-12-03T12:05:00Z"}, rows, fcs)["new"] == 0
+
+
+def test_activation_boundary_a_live_forecast_is_snapshotted_at_the_first_sh2_build():
+    """PINNED current behaviour (open question in the review notes): sh-2 keys on first appearance in shown_as, not on time
+    (activation time is migration metadata only), so a forecast already on the board before the first sh-2 build is
+    recorded as the branch's board shows it at that build, and its record follows that snapshot from then on. A forecast
+    that is no longer served (settled before the deploy) never gets a row and keeps today's rule (see
+    test_record_reads_the_snapshot_when_present_and_old_forecasts_keep_todays_rule)."""
+    shown.record("nba", [("f_live", "points", 20.0, {"po": 0.52, "pu": 0.43, "pp": 0.05, "v": "cal-mi-1:abc",
+                                                      "mode": "S"})], "2026-12-02T12:00:00Z")      # shown before sh-2
+    assert shown.record_as_shown([_entry("f_live", "r1", shown_at="2026-12-03T12:00:00Z")], "2026-12-03T12:00:00Z") == 1
+    assert shown.as_shown_many(["f_live"])["f_live"]["grade"] == "Lean"
+
+
+def test_tracked_pick_with_a_raw_chance_under_50_records_the_printed_chance(monkeypatch):
+    from sports import picks, store
+    from sports.tests import slip_world as w
+    con = store.connect()
+    try:
+        monkeypatch.setattr(picks, "clock", lambda: w.NOW)
+        legs = w.world(con, [("h1", "T1", 1, "over", 0.61)])
+        rid, f = legs["h1"]
+        ca = {"po": 0.49, "pu": 0.46, "pp": 0.05, "raw": [0.49, 0.46, 0.05], "v": "cal-mi-1:abc", "mode": "S",
+              "src": "file", "f": f.forecast_id}
+        monkeypatch.setattr(picks, "cal_quote", lambda lg, r, fid: dict(ca))
+        item = {"platform": "underdog", "record_id": rid, "side": "over", "forecast_id": f.forecast_id, "grade": "Lean",
+                "shown": {"p_over": 0.49, "p_under": 0.46, "p_push": 0.05}, "surface": "board"}
+        a = picks.check(con, dict(item))
+    finally:
+        con.close()
+    assert a["as_shown"]["chance"] == round(0.49 / 0.95, 6) and a["as_shown"]["basis"] == "excl_push"
+    v = picks._view({"payload": json.dumps(dict(a, pick_id="p1", player="P", side="over"))}, None)
+    assert v["p_side"] >= 0.5 and v["chance_basis"] == "excl_push"
+    assert v["grade_shown"] is None or v["p_side"] >= 0.5                       # never a letter beside a sub-50 chance
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_card_three_chances_render_over_the_grid():
+    """app.js threeChances rendered (extracted block, as tests/test_bugs_ui_1106 does for the hub): every lettered grid
+    quote prints its lean side at >= 50%, an excl_push quote prints the label and the push chance."""
+    js = r"""
+const fs = require("fs");
+const src = fs.readFileSync(process.argv[1], "utf8").replace(/\r\n/g, "\n");
+const i = src.indexOf("  function threeChances(po, pu, pp, line, fcId, x) {"), j = src.indexOf("\n  }\n", i);
+const make = new Function("S", "esc", src.slice(i, j + 4) + "\nreturn threeChances;");
+const S = {pct0: p => (p * 100).toFixed(1) + "%", wholeLine: l => Math.abs(l - Math.round(l)) < 1e-9};
+const tc = make(S, s => String(s));
+const G = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+console.log(JSON.stringify(G.map(c => ({name: c.name, html: tc(c.po, c.pu, c.pp, c.line, "f1", c.x)}))));
+"""
+    res = subprocess.run(["node", "-e", js, str(ROOT / "web" / "sports" / "app.js"), str(GRID_FIX)], capture_output=True,
+                         text=True, encoding="utf-8", timeout=60)
+    assert res.returncode == 0, res.stderr
+    out = {o["name"]: o["html"] for o in json.loads(res.stdout)}
+    n = 0
+    for c in json.loads(GRID_FIX.read_text(encoding="utf-8")):
+        x, h = c["x"], out[c["name"]]
+        if x.get("gr") not in LETTERS or not x.get("ln"):
+            continue
+        n += 1
+        side = x["ln"]
+        p = float(re.search(r'class="sw-p ' + side + r'"[^>]*>(\d+(?:\.\d+)?)%', h).group(1))
+        assert p >= 50.0, (c["name"], h)
+        if x.get("pbasis") == "excl_push":
+            assert "Chance excluding pushes · push " in h and 'data-basis="excl_push"' in h, c["name"]
+    assert n >= 12
