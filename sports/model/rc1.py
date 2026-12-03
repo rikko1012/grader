@@ -14,13 +14,14 @@ pregame_news.db keeps the news but no link to a line. rc-1 writes, at forecast t
                   totals) + the per-game opportunity / production vectors of every player who had any opportunity in
                   them (targets, carries, pass_att, rec, rec_yds, rush_yds, pass_yds, offense_pct, dropbacks) + each
                   such player's pregame news as of forecast_at (injury / game_injury / lineup / depth, with observed_at)
-    kind "player" per (event, player): the player's own last 8 games this season (any team) + team totals of each
+    kind "player" per (event, player): the player's own games this season to date (any team, newest first, at most
+                  25; zero-opportunity snap rows included as stored) + team totals of each
                   + his pregame news as of forecast_at
     kind "offer"  per (platform, offer_id): offer record id, line, variant, sides, the sm-1 forecast id and its store
                   chance (p_over / p_under / p_push, chosen side, projection mean) - the line the holdout scores
     rc1_runs      one heartbeat per run: forecast_at, counts, history file fetch time, news freshness, position rates
 
-Rows are CHANGE-ONLY: a payload identical to the key's last one only moves that row's last_seen_at. A row's validity is
+Payloads are stored as zlib-compressed canonical JSON (export decodes them). Rows are CHANGE-ONLY: a payload identical to the key's last one only moves that row's last_seen_at. A row's validity is
 [first_seen_at, last_seen_at] in forecast_at time, so the holdout scorer can take the revision current at a given run.
 History rows count only when games.known_at <= forecast_at AND the game started before this event (point-in-time);
 pregame news is read through pregame_news.as_of (observed_at <= forecast_at). Unknown news is recorded as unknown
@@ -41,6 +42,7 @@ import json
 import os
 import sqlite3
 import sys
+import zlib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -49,7 +51,8 @@ from .. import config
 VERSION = "rc-1"
 FLAG = "SPORTS_NFL_ROLE_CAPTURE"
 _ON = ("1", "true", "yes", "on")
-LAST_N = 8
+LAST_N = 8                 # team games per team row (rp-1 reads the last 8)
+SEASON_MAX = 25            # player games per player row: season-to-date (rp-1 efficiency sums every prior game)
 RETENTION_DAYS = 150
 EXPORT_MAX = 5000
 NEWS_MAX_AGE_H = 24
@@ -62,7 +65,7 @@ CREATE TABLE IF NOT EXISTS rc1_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, versi
   written_at TEXT NOT NULL, summary TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS rc1_rows (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL,
   event_id TEXT, start_utc TEXT, first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL, content_hash TEXT NOT NULL,
-  payload TEXT NOT NULL, version TEXT NOT NULL);
+  payload BLOB NOT NULL, version TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS rc1_rows_kind ON rc1_rows (kind, id);
 CREATE INDEX IF NOT EXISTS rc1_rows_start ON rc1_rows (start_utc);
 CREATE TABLE IF NOT EXISTS rc1_last (kind TEXT NOT NULL, key TEXT NOT NULL, content_hash TEXT NOT NULL,
@@ -216,7 +219,8 @@ class Recorder:
             return
         cur = self.con.execute("INSERT INTO rc1_rows (kind, key, event_id, start_utc, first_seen_at, last_seen_at, "
                                "content_hash, payload, version) VALUES (?,?,?,?,?,?,?,?,?)",
-                               (kind, key, event_id, start_utc, self.at, self.at, h, s, VERSION))
+                               (kind, key, event_id, start_utc, self.at, self.at, h, zlib.compress(s.encode("utf-8"), 6),
+                                VERSION))
         self.con.execute("INSERT INTO rc1_last (kind, key, content_hash, row_id) VALUES (?,?,?,?) ON CONFLICT(kind, key) "
                          "DO UPDATE SET content_hash = excluded.content_hash, row_id = excluded.row_id",
                          (kind, key, h, cur.lastrowid))
@@ -308,7 +312,7 @@ class Recorder:
                 f"JOIN games g ON g.league = 'nfl' AND g.game_id = p.game_id {self._x[0]} "
                 "LEFT JOIN nfl_tg t ON t.game_id = p.game_id AND t.team = p.team "
                 "WHERE p.player_id = ? AND g.season = ? AND g.known_at <= ? AND g.start_utc < ? "
-                "ORDER BY g.start_utc DESC LIMIT ?", (pid, season, self.at, start, LAST_N)):
+                "ORDER BY g.start_utc DESC LIMIT ?", (pid, season, self.at, start, SEASON_MAX)):
             hist.append({"game_id": r[0], "team": r[1], "start_utc": r[2], "known_at": r[3],
                          "v": [_num(r[i]) for i in range(4, 13)], "tot": [_num(r[i]) for i in range(13, 16)]})
         n = self._news(espn_id, event)
@@ -394,6 +398,11 @@ class Recorder:
 
 
 # ------------------------------------------------------------------------------------------------- read path
+def payload_of(blob):
+    """A stored payload (zlib-compressed canonical JSON) -> dict."""
+    return json.loads(zlib.decompress(blob).decode("utf-8"))
+
+
 def export(kind, after_id=0, limit=1000, path=None):
     """Keyset page of one table -> list of dicts (id > after_id, ascending, at most EXPORT_MAX)."""
     limit = max(1, min(int(limit), EXPORT_MAX))
@@ -413,9 +422,10 @@ def export(kind, after_id=0, limit=1000, path=None):
         out = []
         for r in rows:
             d = dict(r)
-            for k in ("payload", "summary"):
-                if k in d:
-                    d[k] = json.loads(d[k])
+            if "payload" in d:
+                d["payload"] = payload_of(d["payload"])
+            if "summary" in d:
+                d["summary"] = json.loads(d["summary"])
             out.append(d)
         return out
     finally:

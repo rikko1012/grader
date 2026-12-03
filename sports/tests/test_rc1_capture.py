@@ -74,7 +74,7 @@ UROW = {"player_id": "00-0001", "team": "KC", "opp": "LAC", "home": 1, "season":
 def _rows(db, kind=None):
     s = sqlite3.connect(db)
     q = "SELECT kind, payload, first_seen_at, last_seen_at FROM rc1_rows" + (" WHERE kind = ?" if kind else "")
-    out = [(k, json.loads(p), a, b) for k, p, a, b in s.execute(q, (kind,) if kind else ())]
+    out = [(k, rc1.payload_of(p), a, b) for k, p, a, b in s.execute(q, (kind,) if kind else ())]
     s.close()
     return out
 
@@ -217,3 +217,27 @@ def test_not_read_by_member_surfaces():
     users = [p for p in (root / "sports").rglob("*.py") if "tests" not in p.parts and p.name != "rc1.py"
              and "rc1" in p.read_text(encoding="utf-8", errors="ignore")]
     assert [p.name for p in users] == ["forward.py"]
+
+
+def test_player_history_is_season_to_date(tmp_path):
+    """rp-1's efficiency term sums EVERY prior game of the season: the player row is not cut at the team row's 8."""
+    hcon = _hist(tmp_path)
+    for i in range(12):
+        gid = f"2026_0{i % 7}X_KC_{i}"
+        start = f"2026-10-{1 + i:02d}T18:00:00Z"
+        hcon.execute("INSERT INTO games (league, game_id, season, season_type, start_utc, home, away, status, source, "
+                     "observed_at, known_at) VALUES ('nfl',?,2026,'REG',?,'KC','ZZZ','final','test',?,?)",
+                     (gid, start, start, start))
+        hcon.execute("INSERT INTO nfl_tg (game_id, team, targets, carries, pass_att) VALUES (?,?,?,?,?)",
+                     (gid, "KC", 30.0, 20.0, 33.0))
+        hcon.execute("INSERT INTO nfl_pg (game_id, player_id, espn_id, position, team, season, targets, carries, "
+                     "pass_att, rec, rec_yds, rush_yds, pass_yds) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                     (gid, "00-0001", "111", "WR", "KC", 2026, 5.0, 0.0, 0.0, 3.0, 30.0, 0.0, 0.0))
+    hcon.commit()
+    db = tmp_path / "rc.db"
+    rec = rc1.Recorder(hcon, AT, path=db, news_db=None)
+    rec.add(_offer(), "rid1", _fc(), UROW, START)
+    rec.close()
+    pl = _rows(db, "player")[0][1]
+    team = [p for k, p, *_ in _rows(db, "team") if p["team"] == "KC"][0]
+    assert len(pl["hist"]) == 15 and len(team["games"]) == rc1.LAST_N
