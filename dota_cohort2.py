@@ -262,3 +262,293 @@ def fit_bundle(maps, version=None, progress=None):
     artifact['id'] = digest({k: v for k, v in artifact.items() if k != 'id'})
     return {'artifact': artifact, 'residuals': residuals, 'model_version': version, 'cohort': COHORT, 'report': report,
             'examples': len(ex), 'residuals_digest': digest(residuals)}
+
+
+# ------------------------------------------------------------------------------------------------- journal and bundles
+FORECASTS_DB = 'forecasts_c2.db'
+
+
+def forecasts_db():
+    """Cohort c2's own append-only journal (same schema as forecasts.db; cohort-1 readers never open it)."""
+    return cap.connect(FORECASTS_DB, w.FORECAST_SCHEMA)
+
+
+def cache_dir():
+    d = cap.journal_dir() / 'cache' / COHORT       # a subfolder: cohort-1 save_bundle's cache/bundle_*.json glob never sees it
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _state_path():
+    return cap.journal_dir() / 'c2_fit_state.json'
+
+
+def fit_state():
+    return w._read_json(_state_path()) or {}
+
+
+def load_bundle():
+    pointer = w._read_json(cache_dir() / 'bundle_current.json')
+    if not pointer:
+        return None
+    bundle = w._read_json(cache_dir() / pointer['file'])
+    if not bundle or bundle.get('artifact', {}).get('id') != pointer['artifact_id']:
+        return None
+    bundle['fit_at'] = pointer['fit_at']
+    return bundle
+
+
+def save_bundle(bundle, fit_at, con, timing):
+    d = cache_dir()
+    aid = bundle['artifact']['id']
+    name = f'bundle_{aid[:24]}.json'
+    w._write_json(d / name, {k: v for k, v in bundle.items() if k != 'fit_at'})
+    prev = w._read_json(d / 'bundle_current.json')
+    w._write_json(d / 'bundle_current.json', {'artifact_id': aid, 'file': name, 'fit_at': fit_at,
+                                              'model_version': bundle['model_version']})
+    keep = {name, prev['file'] if prev else None}
+    for p in d.glob('bundle_*.json'):
+        if p.name not in keep and p.name != 'bundle_current.json':
+            try:
+                p.unlink()
+            except OSError:
+                pass
+    body = {'artifact': bundle['artifact'], 'model_version': bundle['model_version'], 'cohort': COHORT, 'report': bundle['report'],
+            'examples': bundle['examples'], 'residuals_digest': bundle['residuals_digest'],
+            'residual_rows': len(bundle['residuals']), 'fit': timing, 'fit_settings': SETTINGS}
+    with con:
+        con.execute('INSERT OR IGNORE INTO models VALUES(?,?,?,?)', (aid, bundle['model_version'], fit_at,
+                                                                     json.dumps(body, sort_keys=True, default=str)))
+
+
+def fit_due(now=None):
+    """-> (due, why). Due when there is no bundle for this model version, it is older than FIT_EVERY, and no failure backoff."""
+    now = time.time() if now is None else now
+    version = model_version()
+    b = load_bundle()
+    if b is not None and b.get('model_version') == version and now - w._ts(b['fit_at']).timestamp() < FIT_EVERY:
+        return False, 'fresh'
+    fs = fit_state()
+    if fs.get('state') == 'running':
+        return False, 'running'
+    if fs.get('state') == 'failed':
+        wait = FIT_RETRY_S if fs.get('reason') == 'memory_admission' else min(FIT_EVERY, FIT_RETRY_S * 2 ** max(0, int(fs.get('failures') or 1) - 1))
+        if now - float(fs.get('failed_at') or 0) < wait:
+            return False, 'backoff'
+    return True, 'due'
+
+
+def quiet_window(now=None):
+    """True when no listed offer (either platform) starts within NEAR_START_S: the c2 fit then never delays a cohort-1 pass
+    close to a start."""
+    now = time.time() if now is None else now
+    con = cap.lines_db()
+    try:
+        for platform in ('prizepicks', 'underdog'):
+            _, rows = cap.listed_now(con, platform, w.LISTED_MAX_AGE, now)
+            for s in rows:
+                t = w._ts(s['start_utc']).timestamp()
+                if now < t <= now + NEAR_START_S:
+                    return False
+    finally:
+        con.close()
+    return True
+
+
+def mark_interrupted(reason):
+    """A c2 fit child that died (killed, timed out, crashed) leaves 'running': turn it into a counted failure."""
+    fs = fit_state()
+    if fs.get('state') != 'running':
+        return False
+    w._write_json(_state_path(), {'state': 'failed', 'failures': int(fs.get('failures') or 0) + 1, 'failed_at': time.time(),
+                                  'reason': reason})
+    return True
+
+
+def run_fit(read_maps_fn=None):
+    """The c2 fit child (`python -m dota_cohort2 fit`): admission, the learning-cycle lock, the cached 6-month maps (the
+    cohort-1 cache; a DB read only when that copy is stale, read-only session), the lean fit, the bundle. -> status."""
+    t0 = time.time()
+    st = {'started_at': now_iso(), 'cohort': COHORT, 'model_version': model_version()}
+    fs = fit_state()
+    failures = int(fs.get('failures') or 0) if fs.get('state') == 'failed' else 0
+    adm = w.admission(FIT_RESERVE_MB)
+    st['admission'] = adm
+    if not adm['allowed']:
+        w._write_json(_state_path(), {'state': 'failed', 'failures': failures, 'failed_at': time.time(), 'reason': 'memory_admission'})
+        st['refused'] = 'memory_admission'
+        return _finish(st, t0)
+    hl = w.try_lock(w.heavy_lock_path())
+    if hl is None:
+        st['deferred'] = 'heavy_child_running'
+        return _finish(st, t0)
+    try:
+        w._write_json(_state_path(), {'state': 'running', 'started_at': time.time(), 'failures': failures, 'pid': os.getpid()})
+        try:
+            maps, read_at, cached = w.load_maps_cached(force=False, read=read_maps_fn)
+            st['maps'] = {'count': len(maps), 'read_at': read_at, 'from_cache': cached}
+            bundle = fit_bundle(maps, st['model_version'])
+            del maps
+            fit_at = now_iso()
+            rss, peak = w.rss_mb()
+            timing = {'wall_s': round(time.time() - t0, 1), 'rss_mb': rss, 'peak_rss_mb': peak, 'maps': st['maps']['count']}
+            fcon = forecasts_db()
+            try:
+                save_bundle(bundle, fit_at, fcon, timing)
+            finally:
+                fcon.close()
+            st['fit'] = {**timing, 'artifact_id': bundle['artifact']['id'], 'examples': bundle['examples'],
+                         'residual_rows': len(bundle['residuals']), 'report': bundle['report']}
+            w._write_json(_state_path(), {'state': 'ok', 'ok_at': time.time(), 'failures': 0, 'artifact_id': bundle['artifact']['id']})
+        except Exception as e:
+            st['error'] = cap.safe_error(e)
+            w._write_json(_state_path(), {'state': 'failed', 'failures': failures + 1, 'failed_at': time.time(),
+                                          'reason': type(e).__name__})
+    finally:
+        w.unlock(hl)
+    return _finish(st, t0)
+
+
+def _finish(st, t0):
+    st['wall_s'] = round(time.time() - t0, 1)
+    st['rss_mb'], st['peak_rss_mb'] = w.rss_mb()
+    st['finished_at'] = now_iso()
+    st = json.loads(json.dumps(st, default=str))
+    w._write_json(cap.journal_dir() / 'c2_fit_status.json', st)
+    return st
+
+
+def spawn_fit():
+    """The c2 fit child: `nice -n 5` on top of the worker's 15, BELOW_NORMAL on Windows, stderr to c2_fit.log."""
+    import shutil
+    import subprocess
+    import sys
+    cmd = [sys.executable, '-m', 'dota_cohort2', 'fit']
+    if os.name == 'posix' and shutil.which('nice'):
+        cmd = ['nice', '-n', '5'] + cmd
+    log = cap.journal_dir() / 'c2_fit.log'
+    log.parent.mkdir(parents=True, exist_ok=True)
+    if log.exists() and log.stat().st_size > 2_000_000:
+        log.replace(log.with_suffix('.log.1'))
+    fh = open(log, 'ab')
+    try:
+        return subprocess.Popen(cmd, cwd=str(w.BASE), stdout=subprocess.DEVNULL, stderr=fh, env=w._child_env(),
+                                creationflags=getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0) if os.name == 'nt' else 0)
+    finally:
+        fh.close()
+
+
+# --------------------------------------------------------------------------------------------------------- forecasts
+
+def compact(forecast, state, resolution, fixture, prov, bundle, slim=False):
+    """The cohort-1 body (dota_forecast_worker.compact, unchanged) with cohort 'c2' added to the identity; identity_key and id
+    are recomputed, so a c2 forecast never shares an identity with a cohort-1 one."""
+    from dota_projection import digest
+    doc = w.compact(forecast, state, resolution, fixture, prov, bundle, slim)
+    doc.pop('id', None)
+    doc['identity'] = {**doc['identity'], 'cohort': COHORT}
+    doc['identity_key'] = digest(doc['identity'])
+    doc['kind'] = 'dota_prematch_forecast_c2_v1'
+    doc['cohort'] = COHORT
+    doc['provenance'] = {**doc['provenance'], 'timing': 'training and serving: every map at its series ended_at (reconstructed)'}
+    doc['id'] = digest(doc)
+    return doc
+
+
+def forecast_listed(st, listed, resolved, history, maps_by_id, maps_read_at, fixtures_read_at, now_fn=None, now=None):
+    """Called by the cohort-1 pass (only when enabled()) after its own forecasts: the same listed offers, identities, History
+    and fixtures (no extra database read, no alias write), projected with the c2 bundle into forecasts_c2.db. Never raises:
+    a failure is counted in st['c2']."""
+    from datetime import datetime, timezone
+    from dota_projection_candidate import project
+    out = {'written': 0, 'excluded': Counter(), 'skipped': Counter(), 'errors': Counter(), 'model_version': model_version()}
+    st['c2'] = out
+    try:
+        bundle = load_bundle()
+        if bundle is None or bundle.get('model_version') != out['model_version']:
+            out['refused'] = 'no_bundle_for_this_model_version'
+            return out
+        out['artifact_id'] = bundle['artifact']['id']
+        fcon = forecasts_db()
+        try:
+            slim = cap.db_bytes(FORECASTS_DB) > FORECAST_SOFT_BUDGET
+            for s in listed:
+                if s.get('variant', 'standard') != 'standard':
+                    out['excluded']['adjusted_line_not_forecast'] += 1
+                    continue
+                if not w.stat_supported(s['stat']):
+                    out['excluded']['unsupported_stat'] += 1
+                    continue
+                r = resolved.get(s['state_id']) or {'status': 'unmatched'}
+                if r['status'] != 'matched':
+                    out['excluded'][f"identity_{r['status']}"] += 1
+                    w.withdraw(fcon, s, f"identity_{r['status']}")
+                    continue
+                fixture = r['fixture']
+                made = datetime.now(timezone.utc) if now_fn is None else datetime.fromtimestamp(now_fn(), timezone.utc)
+                made_at = made.isoformat()
+                if not (made < w._ts(s['start_utc']) and made < w._ts(fixture['started_at'])
+                        and (fixture.get('series_started_at') is None or made < w._ts(fixture['series_started_at']))):
+                    out['excluded']['started'] += 1
+                    continue
+                try:
+                    forecast = project(w.to_record(s, r), w.to_fixture(fixture), history, bundle, made_at)
+                    prov = w.provenance(forecast, s, r, fixture, maps_by_id, maps_read_at, fixtures_read_at, bundle, made_at)
+                    if not prov['all_inputs_before_made_at']:
+                        out['excluded']['input_after_made_at'] += 1
+                        w.withdraw(fcon, s, 'input_after_made_at')
+                        continue
+                    doc = compact(forecast, s, r, fixture, prov, bundle, slim)
+                    if datetime.now(timezone.utc) >= w._ts(s['start_utc']) and now_fn is None:
+                        out['excluded']['started'] += 1
+                        continue
+                    res = w.write_forecast(fcon, doc, now)
+                    if res == 'written':
+                        out['written'] += 1
+                    else:
+                        out['skipped'][res] += 1
+                except ValueError as e:
+                    out['excluded']['engine:' + str(e)[:60]] += 1
+                    w.withdraw(fcon, s, 'engine')
+                except Exception as e:
+                    out['errors']['offer:' + type(e).__name__] += 1
+        finally:
+            fcon.close()
+    except Exception as e:
+        out['errors'][type(e).__name__] += 1
+        out['failed'] = cap.safe_error(e)
+    return out
+
+
+def status():
+    """Owner status block (only when enabled): fit state, last fit, journal counts."""
+    try:
+        con = forecasts_db()
+        try:
+            f = {'total': con.execute('SELECT count(*) FROM forecasts').fetchone()[0],
+                 'by_platform': dict(con.execute('SELECT platform,count(*) FROM forecasts GROUP BY platform').fetchall()),
+                 'last_made_at': con.execute('SELECT max(made_at) FROM forecasts').fetchone()[0],
+                 'models': con.execute('SELECT count(*) FROM models').fetchone()[0]}
+        finally:
+            con.close()
+    except Exception as e:
+        f = {'error': cap.safe_error(e)}
+    return {'cohort': COHORT, 'model_version': model_version(), 'fit_state': fit_state() or None,
+            'last_fit': w._read_json(cap.journal_dir() / 'c2_fit_status.json'), 'forecasts': f,
+            'bytes': cap.db_bytes(FORECASTS_DB)}
+
+
+def entry(argv, oom_path='/proc/self/oom_score_adj'):
+    """`python -m dota_cohort2 fit`: first in line for the OOM killer, a resident-size watcher at MAX_RSS_MB, one c2 fit."""
+    if argv != ['fit']:
+        raise SystemExit('usage: python -m dota_cohort2 fit')
+    w.prefer_oom_kill(oom_path)
+    w.MAX_RSS_MB = MAX_RSS_MB            # this child process only: the watcher's cap
+    w._CHILD['on'] = True
+    w.start_watch()
+    return run_fit()
+
+
+if __name__ == '__main__':
+    import sys
+    print(json.dumps(entry(sys.argv[1:]), indent=1, default=str))

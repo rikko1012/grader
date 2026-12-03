@@ -131,6 +131,18 @@ Finish and test the missing connections rather than adding duplicate screens.
     (opponent, lane partner / opponents, role and league pools, residual pool) rely on History.before / known(), proven by
     tests/test_dota_forecast_supersede.py (a late opponent- or partner-only map changes no stored input).
   * Keep DOTA_CANDIDATE_JOURNAL unset on Render: `dota_projection_public.context` (main) reads it on every Dota card.
+- Dota cohort c2 (2026-12-03, branch claude/dota-cohort-1203, flag `SCOUT_DOTA_FORECAST_C2`, default off, needs
+  `SCOUT_DOTA_FORECAST_JOB=1`): `dota_cohort2` fits the unchanged engine on match-end availability for every map (the
+  timing serving uses), on the same 6-month read and 70/30 holdout, with a lean example store (same fit arithmetic, tested
+  to 1e-10), in its own low-priority fit child (`python -m dota_cohort2 fit`, every 24 h, 700 MB reserve and RSS cap, never
+  within 2 h of a listed start). The cohort-1 pass then also projects the same listed offers into its own append-only
+  `forecasts_c2.db` (cohort 'c2' in every identity; model_version `dota-lane-2+c2-<hash>`). Off: not imported, no file
+  touched, cohort 1 (`dota-lane-2+9338c51d5391`) byte for byte. Members never see c2 (no member module reads it).
+  Evaluation: amendment A1 (`gradecore/dota_protocol/EVAL_AMENDMENT_C2.md`, sha-pinned) per platform x stat x scope x
+  offered side, coverage minimums registered before any c2 result, Over-only Underdog cells evaluated on their own (no Under
+  quota), per-platform settlement in `gradecore/dota_settlement.py` (sources and read dates; unpublished PrizePicks esports
+  rules = `unknown_rule`, never a win/loss/void). Cohort 1 keeps EVAL_PROTOCOL.md unchanged. Development replay evidence:
+  `cs2_scout_ops/logs/dota_cohort_1203/RESULT.md`.
 - **Accuracy and profit are separate.** Calibration says stated chances match results; profit needs results above break-even. Neither proves the other, and each is reported on its own.
 - **Coverage is reported with accuracy.** Every grade change shows the accuracy change and how many letters changed. Fewer grades is not an accuracy gain.
 - **Unknown payouts stay unknown.** Verified official PrizePicks base payout tiers are shown as a reference, not an entry-specific promise. Goblin/demon overrides and live EV/stakes still require the applicable contest payout and validated probabilities.

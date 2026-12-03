@@ -276,6 +276,19 @@ def worker_rows(forecast_dir):
             con.close()
     else:
         info["forecasts_missing"] = True
+    c2 = d / "forecasts_c2.db" if d else None
+    if c2 and c2.is_file():
+        # cohort c2 (dota_cohort2, SCOUT_DOTA_FORECAST_C2): its own journal; rows carry the c2 model version as their cohort
+        con = _ro(c2)
+        try:
+            if "forecasts" in _tables(con):
+                for made, body in con.execute("SELECT made_at, body FROM forecasts ORDER BY made_at"):
+                    row = worker_forecast_row(json.loads(body), made)
+                    if row:
+                        out.append(row)
+                        info["c2_forecasts"] = info.get("c2_forecasts", 0) + 1
+        finally:
+            con.close()
     caps, cinfo = capture_rows(d / "lines.db" if d else None)
     out += caps
     info["capture"] = cinfo
@@ -400,7 +413,7 @@ def result_rows(source, legs):
             starts[sid] = iso(s.get("started_at"))
         maps = [int(x) for x in scope.split("_")[1:]]
         row = {"kind": "result", "series_id": sid, "dltv_player_id": pid, "stat": stat, "scope": scope,
-               "state": "unknown", "actual": None}
+               "state": "unknown", "actual": None, "scoped_maps": len(maps), "absent_maps": None}
         if not s:
             out.append(row)
             continue
@@ -418,6 +431,9 @@ def result_rows(source, legs):
             continue
         total = 0
         state = "observed"
+        # amendment A1 (per-platform settlement): on how many scoped maps with a complete ten-player scoreboard the player is
+        # absent (all of them = did not play at all). Read by gradecore.dota_release_a1 only.
+        row["absent_maps"] = sum(1 for m in maps if len(players.get((sid, m), {})) >= 10 and pid not in players.get((sid, m), {}))
         for m in maps:
             on_map = players.get((sid, m), {})
             p = on_map.get(pid)
