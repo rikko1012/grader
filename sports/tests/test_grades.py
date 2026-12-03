@@ -36,9 +36,12 @@ def test_no_grade_without_a_lean_or_on_held_rows():
     assert x["ln"] is None and "gr" not in x
     x, _ = board_view.quote_x("nba", "points", 0.62, 0.38, 19.0, 20.5, None, L10)
     assert x["ln"] is None and "gr" not in x
-    # N4: the market prices the side higher -> no lean, no grade
+    # N4: the market prices the side higher -> no lean, no grade outside N4_SPLIT_LEAGUES (signal-level: NFL is contained)
+    sig = board_view.signal(0.62, 0.38, 25.0, 20.5, {"po": 0.70, "pu": 0.30, "n": 3}, L10, league="nfl")
+    assert sig["ln"] is None and "gr" not in sig
+    # n4s-1 (Codex decision 2026-12-03 item 1): NBA keeps the side as a Lean with no positive edge - never a letter
     x, _ = board_view.quote_x("nba", "points", 0.62, 0.38, 25.0, 20.5, {"po": 0.70, "pu": 0.30, "n": 3}, L10)
-    assert x["ln"] is None and "gr" not in x
+    assert x["ln"] == "over" and x["pe"] is False and x["gr"] == "Lean"
     # sg-1 holds (ratio, L10 contradiction): no grade
     x, code = board_view.quote_x("nba", "points", 0.0, 1.0, 0.1, 11.5, None, L10)
     assert code == "ratio_low" and "gr" not in x and x["b"] == "ratio_low"

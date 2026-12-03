@@ -125,14 +125,18 @@ def research_grade(fc, side, league, probs=None, rid=None):
     """The board's research letter (sports/board_view rg-1) this forecast can carry on `side`: the lean rule (chance >
     50% and the mean on that side), no vg-1 hold while containment is on, no sg-2 hold (the ratio / floor / certain
     rules re-checked here, the history rules read from the board's last sanity.json for this record); else None. The
-    board's market (N4) hold is applied by the page before it shows a letter - a letter it did show must equal this.
+    board's market (N4) hold is applied by the page before it shows a letter - a letter it did show must equal this
+    (n4s-1, NBA: a side without a positive edge shows Lean - grade_rules.letter_for reads it from the board's marks).
+    Push conditioning (board_view.side_chances): an NBA whole line's lean and letter read P(side | no push).
     probs = the DISPLAYED chances ({p_over, p_under}: the quote's cal-mi-1 chance when the board showed one)."""
     from . import board_view
     if fc.p_over is None or fc.p_under is None or fc.model_version not in board_view.scout_models():
         return None
     po, pu = (probs["p_over"], probs["p_under"]) if probs else (fc.p_over, fc.p_under)
+    pp = probs.get("p_push") if probs else getattr(fc, "p_push", None)
     line = float(fc.line)
-    if board_view.lean_of(po, pu, fc.projection_mean, line) != side:
+    cpo, cpu = board_view.side_chances(league, po, pu, pp)    # NBA whole line: conditional on no push (as the board)
+    if board_view.lean_of(cpo, cpu, fc.projection_mean, line) != side:
         return None
     if board_view.contain_reason(league, fc.stat):
         return None
@@ -141,7 +145,36 @@ def research_grade(fc, side, league, probs=None, rid=None):
     if rid is not None and held_quote(league, rid, fc.forecast_id):
         return None
     from . import grade_rules                           # mvlean-1 / os-2: the letter the board showed on this quote
-    return grade_rules.letter_for(league, rid, side, board_view.research_grade(po if side == "over" else pu, league, fc.stat))
+    g = board_view.research_grade(cpo if side == "over" else cpu, league, fc.stat)
+    if g in ("A", "B", "C") and board_view.push_basis(league, fc.stat, po, pu, fc.projection_mean, line, pp):
+        g = "Lean"                                      # pb-1: a letter only on the no-push basis is a Lean (board x.gr)
+    return grade_rules.letter_for(league, rid, side, g)
+
+
+def as_shown_at_track(league, rid, side, displayed, grade_shown, offered, now_s_, cal_v=None):
+    """sh-2 (Codex decision 2026-12-03 B): the immutable as-shown block written INTO the tracked pick's own record (no
+    other store is opened at tracking time): the side, the letter recorded, the printed chance on its probability basis
+    (pb-2: excluding pushes on an NBA whole line), the raw P(win) / P(loss) / P(push), the offered sides, why the side
+    carries no stake (the board's grade marks: cf > pe > pb) and the rule versions (conf = board_view.CONF_VERSION, cal =
+    the quote's calibration version cal_v when its chance was a calibrated one). None without a displayed chance."""
+    from . import board_view, grade_rules
+    if not displayed or displayed.get("p_over") is None or displayed.get("p_under") is None:
+        return None
+    po, pu, pp = displayed["p_over"], displayed["p_under"], displayed.get("p_push") or 0.0
+    excl = board_view.push_cond_on(league, pp)
+    pw, pl_ = (po, pu) if side == "over" else (pu, po)
+    m = grade_rules.marks(league).get(rid) or {} if rid else {}
+    mine = m.get("ln") in (None, side)
+    reason = ("cf" if m.get("cr") and mine else "pe" if m.get("pe") is False and mine else "pb" if m.get("pb") and mine
+              else None)
+    versions = {k: v for k, v in (("as", "sh-2"), ("grade", GRADE_RULE if grade_shown else None),
+                                  ("conf", board_view.CONF_VERSION), ("cal", cal_v),
+                                  ("pbasis", board_view.PBASIS_VERSION if league in board_view.PUSH_COND_LEAGUES else None),
+                                  ("n4", m.get("n4") if mine else None), ("pb", board_view.PB_VERSION if reason == "pb" else None),
+                                  ("cf", m.get("cr") if mine else None)) if v}
+    return {"side": side, "grade": grade_shown, "basis": board_view.PBASIS_EXCL if excl else board_view.PBASIS_INCL,
+            "chance": round(pw / (1.0 - pp), 6) if excl else pw, "p_win": pw, "p_loss": pl_, "p_push": pp,
+            "offered": list(offered), "reason": reason, "versions": versions, "shown_at": now_s_}
 
 
 _HELD = {}
@@ -294,6 +327,9 @@ def check(con, item, now=None):
     mismatch = None
     if shown_grade is not None and shown_grade != expect:      # never a letter the forecast record cannot carry
         mismatch, shown_grade = shown_grade, None
+    a_s = as_shown_at_track(o.league, rid, side, displayed, shown_grade,
+                            [bool(getattr(o.side(s_), "offered", False)) for s_ in ("over", "under")], t,
+                            cal_v=(ca or {}).get("v")) if fc else None
     return {"version": VERSION, "tracked_at": t, "surface": surface, "league": o.league, "platform": platform,
             "offer_id": o.offer_id, "record_id": rid, "revision": meta.get("revision"),
             "offer_observed_at": o.observed_at, "offer_last_seen_at": last, "event_id": o.event_id,
@@ -315,7 +351,8 @@ def check(con, item, now=None):
                                 **({"calfb": ca["calfb"]} if ca.get("calfb") else {})}} if fc and ca else {}),
             "stake_units": 0, "grade_shown": shown_grade,
             "grade_rule": GRADE_RULE if shown_grade else None,
-            **({"grade_not_recorded": mismatch} if mismatch else {})}
+            **({"grade_not_recorded": mismatch} if mismatch else {}),
+            **({"as_shown": a_s} if a_s else {})}
 
 
 # ------------------------------------------------------------------------------------------------------- spool
@@ -552,6 +589,9 @@ def _view(row, st):
     r = json.loads(row["payload"])
     d = r.get("displayed")
     p_side = None if not d else (d["p_over"] if r["side"] == "over" else d["p_under"])
+    a_s = r.get("as_shown") or {}
+    if a_s.get("chance") is not None:                   # sh-2: the chance printed when tracked, on its basis (old picks:
+        p_side = a_s["chance"]                          # no block - exactly as before)
     return {"pick_id": r["pick_id"], "tracked_at": r["tracked_at"], "surface": r.get("surface"), "league": r.get("league"),
             "platform": r["platform"], "player": r.get("player"), "team": r.get("team"), "event_ref": r.get("event_ref"),
             "start_utc": r.get("start_utc"), "stat": r.get("stat"), "stat_label": r.get("stat_label"),
@@ -560,6 +600,7 @@ def _view(row, st):
             "displayed_source": r.get("displayed_source"), "forecast_at": r.get("forecast_at"),
             "event_id": r.get("event_id"), "variant": r.get("variant"),
             "p_side": p_side, "validation_state": r.get("validation_state"),
+            **({"chance_basis": a_s.get("basis"), "p_push": a_s.get("p_push")} if a_s.get("basis") else {}),
             "grade_shown": r.get("grade_shown"),
             "validation_text": _state_text(r.get("validation_state")), "stake_units": 0, "test": bool(r.get("scratch")),
             "result": None if st is None else {"status": st["status"], "outcome": st["outcome"], "value": st["value"],

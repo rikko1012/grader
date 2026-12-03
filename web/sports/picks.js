@@ -60,7 +60,9 @@
     if (p.p_side === null || p.p_side === undefined)
       return {chance: "No Grader chance shown", source: "no forecast on this line when tracked"};
     var src = p.displayed_source === "scout_forecast" || !p.displayed_source ? "Grader forecast" : p.displayed_source;
-    return {chance: pct(p.p_side), source: src + (p.model_version ? " · " + p.model_version : "") + (p.forecast_id ? " · " + p.forecast_id : "")};
+    // pb-2 / sh-2: a pick tracked on an NBA whole line recorded the chance excluding pushes - say so, push chance beside it
+    var basis = p.chance_basis === "excl_push" && typeof p.p_push === "number" ? " · Chance excluding pushes · push " + pct(p.p_push) : "";
+    return {chance: pct(p.p_side) + basis, source: src + (p.model_version ? " · " + p.model_version : "") + (p.forecast_id ? " · " + p.forecast_id : "")};
   }
   function resultText(p) {                             // the result at the pick's OWN recorded line
     var r = p.result;

@@ -361,6 +361,118 @@ class StreamWriter:
 CONF_VERSION = "cf-2"
 GAP_PTS, GAP_CAP_PTS, THIN_N, WIDE_REL, SORT_PENALTY = 10.0, 15.0, 10, 1.5, 200.0
 
+# n4s-1 + push conditioning (Codex decision 2026-12-03 item 1, NBA only; version via ADDED x fields - CONF_VERSION stays
+# "cf-2" because web/sports/table.js and workspace_sports.py key on it).
+# PUSH CONDITIONING (PUSH_COND_LEAGUES). A pick'em / book bet at a WHOLE line refunds a push, so the side's chance that
+# decides a lean is P(side | no push). Convention = mb-1 market_unconditional (branch claude/mb1-served-basis-1202): the
+# model's shown chance is UNCONDITIONAL (po + pu + pp = 1, pp = model_pp, the model's push chance at this line); its
+# conditional chance is po / (1 - pp). The market consensus mkc is unconditional (it carries pp) or a two-way view
+# without pp (already conditional); both read conditionally as po / (po + pu) (= po / (1 - pp) up to 4-dp rounding).
+# Applied ONLY when the league is listed AND model_pp > 0 (a half line pushes 0: byte-identical to before), and then
+# to model AND market together - never a mixed basis. Lean, rg-1 letter, edge, gap and the cf-2 55% / 60% steps read
+# the conditional chances; x["pl"] stays the UNCONDITIONAL shown chance of the side (what every card prints - never
+# inflated) and x["pp"] names the push chance used, so 1 - pl - pp rebuilds the other side.
+# N4 SPLIT (N4_SPLIT_LEAGUES). Main's N4 removed the lean of an offered model side whose edge vs the market is <= 0.
+# Split: such a row KEEPS its lean (x["ln"]); x["pe"] = False (positive edge: no), x["n4"] = N4_SPLIT_VERSION; its
+# grade is "Lean" (never a letter), its confidence is capped at 2, its sort key ranks it below every positive-edge row
+# (N4_SORT_PENALTY), and every stake surface gives it 0U and no slip leg (workspace_sports / grade_rules marks /
+# slip pools). A positive-edge row gets x["pe"] = True, x["n4"] = N4_SPLIT_VERSION and is otherwise unchanged.
+N4_SPLIT_VERSION = "n4s-1"
+N4_SPLIT_LEAGUES = frozenset({"nba"})
+PUSH_COND_LEAGUES = frozenset({"nba"})
+N4_SORT_PENALTY = 2 * SORT_PENALTY                     # below a single-source / big-gap positive row (edge - 200)
+N4_STAKE_TEXT = "No stake: the market prices this side at least as high."
+# DISPLAY BASIS pb-2 (Codex decision 2026-12-03 A): ONE explicit probability basis per row, carried as x["pbasis"] on
+# every cf-2 signal of a PUSH_COND league: "excl_push" when push conditioning applied (NBA whole line, model_pp > 0) -
+# every surface then prints the CONDITIONAL chance labelled CHANCE_EXCL_LABEL with the push chance beside it - else
+# "incl_push" (the chance as given; a half line pushes 0 so the two bases are equal). Other leagues carry no pbasis and
+# read "incl_push" (NFL: no push conditioning; its x stays byte-identical to #109). Raw numbers persist with it:
+#   x["pl"]  = raw P(win) of the lean side (UNCONDITIONAL, unchanged meaning: feature_best / sorts read it)
+#   x["plo"] = raw P(loss) of the lean side, x["pp"] = raw P(push)      (excl_push rows; pl + plo + pp = 1 up to rounding)
+#   x["pd"]  = the DISPLAYED lean-side chance on x["pbasis"] (excl_push rows; = pl / (1 - pp)); absent = pl
+# The letter, the lean and the cf-2 steps read the displayed basis, so a letter never sits beside a sub-50 chance. EV,
+# payout and break-even code keeps reading the raw unconditional chance with its platform push rule (gradecore/parity
+# no_push(p_side, p_push), the hub's break-even gap) - never pd.
+# pb-1 (review 2026-12-03 finding 2; kept by Codex decision A: "the display correction alone does not authorize stakes"):
+# a push-conditioned row whose side or rg-1 letter exists ONLY on the no-push basis (the unconditional chance gives
+# another side or letter) is shown as a Lean (gr0 keeps the band letter for audit, mw the tooltip). pb-1 LIMIT
+# (main-session decision 2026-12-03, push_basis_stake): x["pb"] = True - 0U on every surface, never an Auto-build /
+# slip-pool leg, pending separately validated entry eligibility - ONLY when the stake depends on the no-push basis (main's
+# raw rule gives no side / another side / a hold / an A-C letter); a quote that is a Lean on the same side on both bases
+# keeps main's stake and stake text. No quote gains a stake over main.
+PB_STAKE_TEXT = "No stake: this side's grade holds only when pushes are excluded."
+PB_WHY = "Shown as Lean: this grade holds only when pushes are excluded"
+PBASIS_EXCL, PBASIS_INCL = "excl_push", "incl_push"
+PBASIS_VERSION, PB_VERSION = "pb-2", "pb-1"
+CHANCE_EXCL_LABEL = "Chance excluding pushes"
+
+
+def push_cond_on(league, model_pp):
+    """True when the chances of this quote are read conditional on no push (NBA, whole line: model_pp > 0)."""
+    return league in PUSH_COND_LEAGUES and _num(model_pp) and 0.0 < model_pp < 1.0
+
+
+def cond_model(po, pu, model_pp):
+    """The model's (P(Over | no push), P(Under | no push)) from its unconditional shown chances."""
+    d = 1.0 - float(model_pp)
+    return po / d, pu / d
+
+
+def cond_market(mo, mu_):
+    """A market (po, pu) - unconditional with push, or a two-way view - read conditional on no push."""
+    s = mo + mu_
+    return (mo / s, mu_ / s) if s > 0 else (mo, mu_)
+
+
+def side_chances(league, po, pu, model_pp=None):
+    """THE chances that decide a lean / rg-1 letter: conditional on no push when push_cond_on, else (po, pu) as given."""
+    if po is None or pu is None or not push_cond_on(league, model_pp):
+        return po, pu
+    return cond_model(po, pu, model_pp)
+
+
+def push_basis(league, stat, po, pu, mu, line, model_pp=None):
+    """pb-1: True when a push-conditioned quote's side or rg-1 letter differs from the one its UNCONDITIONAL (printed)
+    chances give - the row then carries no stake and is never a leg (see PB_STAKE_TEXT). False off NBA / on a half line."""
+    if po is None or pu is None or not push_cond_on(league, model_pp):
+        return False
+    line = float(line)
+    cpo, cpu = cond_model(po, pu, model_pp)
+    lc, lu = lean_of(cpo, cpu, mu, line), lean_of(po, pu, mu, line)
+    if lc != lu:
+        return True
+    if lc is None:
+        return False
+    return research_grade(cpo if lc == "over" else cpu, league, stat) != research_grade(po if lu == "over" else pu,
+                                                                                         league, stat)
+
+
+def push_basis_stake(league, stat, po, pu, mu, line, model_pp=None, mkc=None, platform=None, own_po=None):
+    """pb-1 LIMIT (main-session decision 2026-12-03 under Codex A: "Restored rows may stay Lean/0U; the display change does
+    not authorize stakes"): True when a push-conditioned quote's STAKE depends on the no-push basis - the pb-1 0U rule
+    (x["pb"], PB_STAKE_TEXT, never a leg) applies. That is when the side the no-push basis gives is NOT one main's rule
+    stakes with the same letter on the RAW unconditional chances: main gives no side or the other side (lean_of), main's
+    N4 drops it (the raw side chance at or below the raw market's), main's cap-3 holds it (read on the raw market), or main
+    gives it an A-C letter other than the no-push band (a lower band: pb-1 would show a Lean). False when the raw basis
+    gives the SAME side as a Lean (or the same band) - the quote is shown with main's letter, so it keeps main's stake
+    and stake text (a demoted band keeps gr0 / mw). No quote gains a stake over main. mkc = the market consensus as given
+    (unconditional / two-way), as main's signal reads it. False off NBA / on a half line / with no side."""
+    if po is None or pu is None or not push_cond_on(league, model_pp):
+        return False
+    line = float(line)
+    cpo, cpu = cond_model(po, pu, model_pp)
+    lc = lean_of(cpo, cpu, mu, line)
+    if lc is None:
+        return False
+    if lean_of(po, pu, mu, line) != lc:
+        return True                                    # the side itself needs the no-push basis
+    if mkc and (po if lc == "over" else pu) - (mkc["po"] if lc == "over" else mkc["pu"]) <= 0:
+        return True                                    # main's N4: main showed no side here
+    if price_cap(platform, lc, own_po, mkc):
+        return True                                    # main's cap-3 (raw market): main held the quote
+    gu = research_grade(po if lc == "over" else pu, league, stat)
+    return gu != research_grade(cpo if lc == "over" else cpu, league, stat) and gu != "Lean"
+
 
 def market_at(mk, record_id, line):
     """= table.js marketAt: the market chance at this offer's line, or None."""
@@ -378,32 +490,57 @@ def market_at(mk, record_id, line):
     return None
 
 
-def signal(po, pu, mu, line, mkc, l10=None, iv=None):
-    """One quote's row signal -> {"ln", "pl", "e", "g", "c", "cw", "s", "n", "v"} (see above)."""
+def signal(po, pu, mu, line, mkc, l10=None, iv=None, league=None, model_pp=None):
+    """One quote's row signal -> {"ln", "pl", "e", "g", "c", "cw", "s", "n", "v"} (see above); for a league in
+    N4_SPLIT_LEAGUES also "pe" / "n4", and "pp" when push conditioning applied (PUSH_COND_LEAGUES, model_pp > 0)."""
     line = float(line)
+    cond = push_cond_on(league, model_pp)
+    split = league in N4_SPLIT_LEAGUES
+    po_u, pu_u = po, pu                                     # the unconditional shown chances (x["pl"])
+    if cond:
+        po, pu = cond_model(po, pu, model_pp)
     lean = lean_of(po, pu, mu, line)
     edge = gap = None
+    pe = None
     if mkc:
-        gap = 100.0 * (po - mkc["po"])
+        mo, mu_ = cond_market(mkc["po"], mkc["pu"]) if cond else (mkc["po"], mkc["pu"])
+        gap = 100.0 * (po - mo)
         if lean:
-            edge = 100.0 * ((po if lean == "over" else pu) - (mkc["po"] if lean == "over" else mkc["pu"]))
+            edge = 100.0 * ((po if lean == "over" else pu) - (mo if lean == "over" else mu_))
             if edge <= 0:                                   # N4: the market prices this side at least as high
-                lean, edge = None, None
+                if split:                                   # n4s-1: the side stays, no positive edge (Lean, 0U)
+                    pe = False
+                else:
+                    lean, edge = None, None
+            else:
+                pe = True
     out = {"ln": lean, "v": CONF_VERSION, "n": (mkc or {}).get("n") or 0}
+    if split:
+        out["n4"] = N4_SPLIT_VERSION
+    if league in PUSH_COND_LEAGUES:                         # pb-2: the row's one probability basis
+        out["pbasis"] = PBASIS_EXCL if cond else PBASIS_INCL
+    if cond:
+        out["pp"] = round(float(model_pp), 4)
     if gap is not None:
         out["g"] = round(gap, 2)
     if not lean:
         out.update(c=1, cw=["No lean"])
         return out
-    pl = po if lean == "over" else pu
-    out["pl"] = round(pl, 4)
+    if split and pe is not None:
+        out["pe"] = pe
+    pl = po if lean == "over" else pu                      # the lean-side chance the steps and the letter read
+    out["pl"] = round(po_u if lean == "over" else pu_u, 4) if cond else round(pl, 4)     # raw P(win)
+    if cond:                                                # pb-2: displayed chance + raw P(loss) (x["pp"] = P(push))
+        out["pd"] = round(pl, 4)
+        out["plo"] = round(pu_u if lean == "over" else po_u, 4)
     s, why = 1, []
+    word = CHANCE_EXCL_LABEL if cond else "Grader chance"   # the steps read the displayed (conditional) chance
     if pl >= 0.55 - 1e-12:
         s += 1
-        why.append("Grader chance >= 55%")
+        why.append(word + " >= 55%")
     if pl >= 0.60 - 1e-12:
         s += 1
-        why.append("Grader chance >= 60%")
+        why.append(word + " >= 60%")
     if edge is not None and edge >= 3 - 1e-9:
         s += 1
         why.append("edge >= 3 pts")
@@ -429,10 +566,12 @@ def signal(po, pu, mu, line, mkc, l10=None, iv=None):
         cap(2, "market estimate from one source")
     if big:
         cap(2, "model vs market gap over 15 pts")
+    if pe is False:
+        cap(2, "market prices the lean side at least as high")
     out.update(c=s, cw=why)
     if edge is not None:
         out["e"] = round(edge, 3)
-        out["s"] = round(edge - (SORT_PENALTY if (single or big) else 0.0), 3)
+        out["s"] = round(edge - (SORT_PENALTY if (single or big) else 0.0) - (N4_SORT_PENALTY if pe is False else 0.0), 3)
     return out
 
 
@@ -599,29 +738,57 @@ def mark_cal_unfitted(x, why):
     return True
 
 
+HELD_SIDE_VERSION = "hs-1"
+
+
+def _held_side(hold, league, sig):
+    """hs-1 (Codex decision 2026-12-03 C, "preserve the inspectable side and reason"): a cap-3 / sg-2 hold of a quote that
+    had a lean keeps that side as x["hs"] beside its reason (x["b"] / x["t"]) - inspectable only: x["ln"] stays absent, so
+    the quote still has no side, letter, stake or leg. N4_SPLIT_LEAGUES only (NBA): NFL's x stays byte-identical to #109."""
+    if league in N4_SPLIT_LEAGUES and sig.get("ln") in ("over", "under"):
+        hold["hs"] = sig["ln"]
+    return hold
+
+
 def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, view=None, now=None, platform=None,
-            own_po=None, calfb=None):
+            own_po=None, model_pp=None, calfb=None):
     """The q.x a snapshot / sheet quote carries: a hold {"b", "t", "v"} (vg-1 gate, then sg-2 sanity, then cap-3 near-even
     price), else the cf-2 signal. raw = the uncalibrated (po, pu) when cal-mi changed the shown chance; view = the bv-1
     row summary (its "to10" dates the newest game with the stat); now = snapshot time; platform = the quote's platform and
-    own_po = P(Over) from its own two prices (own_chance) for cap-3; calfb = the cf-1 reason (cal_unfitted) when the shown
+    own_po = P(Over) from its own two prices (own_chance) for cap-3; model_pp = the model's push chance at this line (the
+    shown chance's pp: push conditioning + n4s-1, see signal); calfb = the cf-1 reason (cal_unfitted) when the shown
     chance is not a calibrated one. -> (x, sanity code or None; cap-3 is not a sanity code)."""
     held = contain_reason(league, stat)                # A9a 4: the one containment source, both leagues
     if held:
         return {"b": "gate", "t": held, "v": GATE_VERSION}, None
     gate = gate_reason(league, stat)
-    sig = signal(po, pu, mu, line, mkc, l10, iv)
+    sig = signal(po, pu, mu, line, mkc, l10, iv, league=league, model_pp=model_pp)
     # the L10 rule reads the lean the row actually carries (after N4): a row the market already priced away has no
-    # lean, so it is never "held: last-10 results contradict the lean" - the ratio rules apply either way
+    # lean, so it is never "held: last-10 results contradict the lean" - the ratio rules apply either way. n4s-1 (NBA):
+    # a row without a positive edge keeps its lean, so the L10 rule reads it like any other lean
     code = sanity_check(mu, line, sig.get("ln"), l10, chances=(po, pu) + tuple(raw or ()),
                         last_at=(view or {}).get("to10"), now=now, played=(view or {}).get("played"))
     if code:
-        return {"b": code, "t": SANITY_TEXT[code], "v": SANITY_VERSION}, code
-    cap = price_cap(platform, sig.get("ln"), own_po, mkc)
+        return _held_side({"b": code, "t": SANITY_TEXT[code], "v": SANITY_VERSION}, league, sig), code
+    cmk = mkc
+    if mkc and push_cond_on(league, model_pp) and _num(mkc.get("po")) and _num(mkc.get("pu")):
+        cpo_m, cpu_m = cond_market(mkc["po"], mkc["pu"])   # a book's own two prices are already conditional on no push
+        cmk = dict(mkc, po=cpo_m, pu=cpu_m)
+    cap = price_cap(platform, sig.get("ln"), own_po, cmk)
     if cap:                                            # cap-3: a long-odds book / exchange line gets no side or letter
-        return cap, None
+        return _held_side(cap, league, sig), None
     if sig.get("ln"):                                  # rg-1: grade from the UNROUNDED lean-side chance
-        sig["gr"] = research_grade(po if sig["ln"] == "over" else pu, league, stat)
+        cpo, cpu = side_chances(league, po, pu, model_pp)          # conditional on no push (NBA whole line)
+        sig["gr"] = research_grade(cpo if sig["ln"] == "over" else cpu, league, stat)
+        if sig.get("pe") is False:                     # n4s-1: no positive edge -> Lean, never a letter (0U)
+            sig["gr"] = "Lean"
+        else:
+            stake_pb = push_basis_stake(league, stat, po, pu, mu, line, model_pp, mkc, platform, own_po)
+            if sig["gr"] in ("A", "B", "C") and (stake_pb or push_basis(league, stat, po, pu, mu, line, model_pp)):
+                sig["gr0"], sig["gr"], sig["mw"] = sig["gr"], "Lean", PB_WHY   # pb-1: a band only the no-push basis gives
+            if stake_pb:
+                sig["pb"] = True                       # pb-1 0U: the stake depends on the no-push basis -> 0U, no leg
+            # else (pb-1 limit): main's side with main's letter (Lean on both bases) -> main's stake and stake text
         sig["gp"] = GRADE_POLICY
         if calfb:                                      # cf-1: not a calibrated chance -> no letter (Lean), side kept
             mark_cal_unfitted(sig, calfb)

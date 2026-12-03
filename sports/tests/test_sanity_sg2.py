@@ -64,7 +64,10 @@ def test_small_line_collapse_contradicted_by_history():
 
 def test_quote_x_hunter_row_is_held_without_a_letter():
     x, code = board_view.quote_x("nba", "points", 0.0, 1.0, 0.05, 1.5, None, HUNTER_L10, [0, 0])
-    assert code == "floor" and x == {"b": "floor", "t": board_view.SANITY_TEXT["floor"], "v": "sg-2"}
+    # hs-1 (review 2026-12-03): an NBA hold keeps the side it holds (here the 0.0 / 1.0 Under) as x["hs"] - inspectable
+    # only: no x["ln"], no letter, stake or leg. NFL holds carry no hs (test_as_shown_1203).
+    assert code == "floor" and x == {"b": "floor", "t": board_view.SANITY_TEXT["floor"], "v": "sg-2", "hs": "under"}
+    assert "ln" not in x and "gr" not in x
 
 
 def test_sane_rows_keep_their_chance_and_letter():
