@@ -436,7 +436,7 @@ class DLTV:
     self.now) and the branch's batched SELECTs (window and cap from their params), over the same map rows, so neither side's
     window, cap, order or identity rule is assumed by the fake."""
     def __init__(self, now, players, maps):
-        self.now, self.players, self.maps, self.sql = now, players, maps, []
+        self.now, self.players, self.maps, self.sql, self.params = now, players, maps, [], []
 
     def _rows(self, pid, at, months, cap):
         lo = _months_before(at, months)
@@ -454,6 +454,7 @@ class DLTV:
 
             def execute(s, sql, params=None):
                 db.sql.append(sql)
+                db.params.append(params)
                 s.out = []
                 if sql.startswith('SET '):
                     return
@@ -498,11 +499,18 @@ def dltv(now, start):
             maps.append({'pid': 7, 'sid': 5000 + i, 'number': n, 'ended': ended, 'map_id': 50000 + 10 * i + n,
                          'k': None if (n == 2 and i % 9 == 4) else 3 + (i * 7 + n) % 11, 'd': 4, 'a': 8, 'lh': 300,
                          'seen': start + timedelta(hours=1) if i == 2 else ended})
+    # 'Sparse' (DLTV 8): 6 complete series in the last 5 months, 16 more 7-11 months ago (the review's Yang / pyw shape: main's
+    # 6-month window gives L20 n=6, a year gives 20)
+    for i in range(22):
+        ended = now - timedelta(days=20 * (i + 1)) if i < 6 else now - timedelta(days=215 + 7 * (i - 6))
+        for n in (1, 2):
+            maps.append({'pid': 8, 'sid': 7000 + i, 'number': n, 'ended': ended, 'map_id': 70000 + 10 * i + n,
+                         'k': 5 + (i * 3 + n) % 9, 'd': 4, 'a': 8, 'lh': 300, 'seen': ended})
     for i in range(5):
         maps.append({'pid': 99, 'sid': 9000 + i, 'number': 1, 'ended': now - timedelta(days=i + 1), 'map_id': 90000 + i,
                      'k': 40, 'd': 0, 'a': 0, 'lh': 0, 'seen': None})
         maps.append(dict(maps[-1], number=2, map_id=90100 + i))
-    return DLTV(now, [(7, 'Player', 1, 1), (99, 'Other', 2, 2)], maps)
+    return DLTV(now, [(7, 'Player', 1, 1), (8, 'Sparse', 3, 3), (99, 'Other', 2, 2)], maps)
 
 
 @pytest.fixture
@@ -514,6 +522,9 @@ def ab(monkeypatch, tmp_path):
     from tests.test_dota_player_data import store
     now = datetime.now(timezone.utc).replace(microsecond=0)
     records = d.normalize(feed(), time.time()) + [r for r in ud_records(name='Player') if 'Kills' in r['market']['stat']]
+    sparse = copy.deepcopy(records[0])
+    sparse['player']['name'], sparse['offer']['offer_id'] = 'Sparse', 'sparse-1'
+    records.append(sparse)
     uid = records[1]['player']['id']
     assert uid.startswith('ud-') and records[0]['player']['name'] == records[1]['player']['name'] == 'Player'
     store(tmp_path, [('underdog', 'player', uid[3:], '99', 'proven')])
@@ -527,7 +538,9 @@ def ab(monkeypatch, tmp_path):
         monkeypatch.setenv('SCOUT_DOTA_CARD_DATA', flag)
         recs = copy.deepcopy(records)
         db.sql.clear()
+        db.params.clear()
         saved = mod.read(recs) if mod is not dota_history else mod.read(recs, at=now)
+        run.params = list(db.params)
         return saved, [(r, mod.attach(r, saved)) for r in recs], list(db.sql)
     return run
 
@@ -539,11 +552,14 @@ def test_flag_off_reads_and_tallies_exactly_as_origin_main(ab):
     import tests.dota_history_main_0477 as main
     _, want, _ = ab(main, '0')
     _, got, sql = ab(dota_history, '0')
-    assert len(want) == len(got) == 2
+    assert len(want) == len(got) == 3
     for (rm, gm), (rb, gb) in zip(want, got):
         assert gb == gm                                                     # the card's history.series
         assert rb == rm                                                     # the board row: l5/l10/l20/avg, role, DLTV id
-        assert rb['player']['source_id'] == '7' and rb['history']['l20']['n'] == 20
+    assert [r['player']['source_id'] for r, _ in got] == ['7', '7', '8']
+    assert [r['history']['l20']['n'] for r, _ in got] == [20, 20, 6]        # Sparse: only main's 6 months
+    hist = [p for p in ab.params if isinstance(p, dict) and 'ids' in p]
+    assert len(hist) == 1 and hist[0]['window'] == '6 months' and hist[0]['cap'] == 300 and hist[0]['ids'] == [7, 8]
     assert len(sql) == 2 and not any('information_schema' in x or 'radiant_gold_lead_10' in x or 'game_player_lanes' in x
                                      for x in sql)
 
@@ -554,8 +570,9 @@ def test_flag_on_is_the_year_window_with_aliases(ab):
     import tests.dota_history_main_0477 as main
     _, want, _ = ab(main, '0')
     _, got, sql = ab(dota_history, '1')
-    (pm, gm), (um, ugm) = want
-    (pb, gb), (ub, ugb) = got
+    (pm, gm), (um, ugm), (sm, _) = want
+    (pb, gb), (ub, ugb), (sb, _) = got
+    assert sm['history']['l20']['n'] == 6 and sb['history']['l20']['n'] == 20           # the 12-month window
     assert ub['player']['source_id'] == '99' and um['player']['source_id'] == '7'       # alias wins (flag on only)
     assert [g['id'] for g in gb] != [g['id'] for g in gm]                               # row first stored after the start: left out
     assert '5002' in {g['id'] for g in gm} and '5002' not in {g['id'] for g in gb}
