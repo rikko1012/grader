@@ -65,7 +65,8 @@ def run(journal=None):
     artifact['timing_verified_share']=verified_share(maps)
     artifact['id']=digest({k:v for k,v in artifact.items() if k!='id'})
     bundle={'artifact':artifact,'residuals':residuals}
-    body,observed=dota_history.board()
+    import dota_pp_direct
+    body,observed=dota_pp_direct.research_board()
     records=workspace_dota.normalize(body,now.timestamp())
     names=dota_history.read(records);fixtures=load_fixtures();history=History(selected)
     candidates=[];excluded=Counter()

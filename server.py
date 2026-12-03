@@ -5139,6 +5139,16 @@ from health_snapshot import HealthSnapshot
 _HEALTH_SNAPSHOT = HealthSnapshot()
 
 
+def _dota_pp_status():
+    """Dota PrizePicks direct read for diagnostics: counters and state only (the error text stays out of a public page)."""
+    try:
+        st = __import__("dota_pp_direct").status()
+        st["last_error"] = bool(st.get("last_error"))
+        return st
+    except Exception:
+        return {"error": True}
+
+
 def _health_diagnostics():
     # These diagnostics can wait on SQLite, Postgres or a directory scan.
     # Render liveness must not wait for them. Freshness is explicit in the response.
@@ -5152,7 +5162,7 @@ def _health_diagnostics():
                                        "traffic": {"requests": STATS["requests"], "errors_5xx": STATS["errors_5xx"],
                                                    "avg_server_ms": round(STATS["ms_total"] / max(STATS["requests"], 1), 1),
                                                    "since": datetime.fromtimestamp(STATS["since"], timezone.utc).isoformat(timespec="seconds")},
-                                       "storage": dict(storage_cached(), **STORAGE), "ops": ops_checks()}
+                                       "storage": dict(storage_cached(), **STORAGE), "ops": ops_checks(), "dota_pp_direct": _dota_pp_status()}
 
 
 # Journey 2026-11-30: the unknown-route answer for a browser page navigation (Accept: text/html, not a fetch of data): a small fixed
@@ -7259,6 +7269,9 @@ if __name__ == "__main__":
         except Exception:
             traceback.print_exc()
     threading.Thread(target=_pack_cache, daemon=True, name="pack-cache").start()
+    # Dota PrizePicks: the grader's own partner-API read on its own timer (dota_pp_direct): board + line history stay current
+    # with nobody on the Dota board. Reads only while SCOUT_DOTA_ENABLED=1 and SCOUT_DOTA_PP_DIRECT is on.
+    threading.Thread(target=__import__("dota_pp_direct").poll_forever, daemon=True, name="dota-pp-direct-poll").start()
     import cs2_holds
     if cs2_holds.namesake_refuse():                   # audit 2026-11-28 CS2_NAMESAKE_REFUSE=1 (default off)
         cs2_holds.install_namesake_refusal()

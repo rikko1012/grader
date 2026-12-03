@@ -9,13 +9,21 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 @pytest.fixture(autouse=True)
-def no_live_prizepicks(monkeypatch):
+def no_live_prizepicks(monkeypatch, tmp_path):
     """Tests never call PrizePicks itself: the direct read fails unless a test supplies a response."""
     import prizepicks
 
     def offline():
         raise ConnectionError("network disabled in tests")
     monkeypatch.setattr(prizepicks, "_direct", offline)
+    # The Dota board's own PrizePicks read: offline, private files, and the collector-snapshot path by default so the
+    # existing Dota tests keep driving dota_history.board(); tests/test_dota_pp_direct.py turns the live path on itself.
+    import dota_pp_direct
+    monkeypatch.setattr(dota_pp_direct, "_fetch", offline)
+    monkeypatch.setattr(dota_pp_direct, "SNAPSHOT", tmp_path / "dota_pp_last.json")
+    monkeypatch.setattr(dota_pp_direct, "LINES", tmp_path / "dota_pp_lines.jsonl")
+    monkeypatch.setenv("SCOUT_DOTA_PP_DIRECT", "0")
+    dota_pp_direct.reset()
 
 
 @pytest.fixture(autouse=True)
