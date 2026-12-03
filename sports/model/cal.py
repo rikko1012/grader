@@ -11,6 +11,7 @@ stat (A8 6) decides the per-market `on` flag written into the weights file.
     python -m sports.model.cal fit  [--learning L --inputs I --out PATH]   walk-forward eval + final fit -> weights JSON
     python -m sports.model.cal eval [--learning L --inputs I]              walk-forward report only (prints JSON)
     python -m sports.model.cal status                                      the weights in use (file / default / off)
+                                                                           + cf-1: markets ON vs identity fallback
 
 Serving (pure python, no numpy): adjust(league, stat, po, pu, pp, mkc) -> calibrated chances or None (off / market
 OFF / invalid weights). Weights: <SPORTS_DATA_DIR>/model/cal_mi.json (owner's Shell run), else the committed default
@@ -166,7 +167,10 @@ def q_of(p, ps, pm):
 
 def adjust(league, stat, po, pu, pp, mkc=None, weights=None):
     """THE serving function. -> {"po", "pu", "pp", "raw": [po, pu, pp], "v": "cal-mi-1:<sha>", "mode": "M" | "S",
-    "src": "file" | "default"} or None (off / market OFF / no Scout chance)."""
+    "src": "file" | "default"} or None (off / market OFF / no Scout chance / invalid inputs - input_problem).
+    cf-1 (2026-12-03): when the parameters of the mode used are a known identity fallback (mode_provenance) the dict
+    also carries "calfb": "identity-fallback:<reason>" - the chance is the raw model estimate, not a calibrated one. A
+    fitted market gets no new key (its dict is byte-identical to before)."""
     if weights is None:
         weights, src = load()
     else:
@@ -176,25 +180,126 @@ def adjust(league, stat, po, pu, pp, mkc=None, weights=None):
     p = (weights.get("params") or {}).get(f"{league}:{stat}")
     if not p or not p.get("on"):
         return None
+    if input_problem(po, pu, pp):                       # cf-1: never calibrate (or emit NaN from) a broken input
+        return None
     ps = cond_over(po, pu)
     if ps is None:
         return None
     ppv = float(pp or 0.0)
     q, mode = q_of(p, ps, market_chance(mkc))
     dec = 1.0 - ppv
-    return {"po": round(dec * q, 6), "pu": round(dec * (1 - q), 6), "pp": round(ppv, 6),
-            "raw": [round(float(po), 6), round(float(pu), 6), round(ppv, 6)],
-            "v": f"{VERSION}:{weights['sha']}", "mode": mode, "src": src}
+    out = {"po": round(dec * q, 6), "pu": round(dec * (1 - q), 6), "pp": round(ppv, 6),
+           "raw": [round(float(po), 6), round(float(pu), 6), round(ppv, 6)],
+           "v": f"{VERSION}:{weights['sha']}", "mode": mode, "src": src}
+    prov = mode_provenance(p, mode)
+    if prov and prov["kind"] == IDENTITY_FALLBACK:
+        out["calfb"] = f"{IDENTITY_FALLBACK}:{prov['reason']}"
+    return out
+
+
+# ================================================================================= cf-1 provenance (2026-12-03, D2 4a-6)
+# A fitted level that failed (diverged: never settled, |theta| > P_MAX; out-of-bounds: settled with |theta| > P_MAX;
+# non-finite) or had too few rows falls back to its prior: the league fit for a
+# stat ("prior", a real fit), the identity (0, 1, 0) / (0, 1) for the league ("identity-fallback" - the displayed chance
+# is then the RAW model chance even though the market is configured as calibrated). Every fit now records which, and
+# why; weights written before this rule are read from their level_M / level_S ("identity" = identity fallback, reason
+# "unrecorded"). Serving never changes a number on this: adjust() marks the dict, board_view.quote_x shows the side and
+# chance as the model estimate with no letter (Lean), and the status readers list the market as identity fallback.
+CF_VERSION = "cf-1"
+FITTED, PRIOR, IDENTITY_FALLBACK = "fitted", "prior", "identity-fallback"
+REASONS = ("insufficient", "out-of-bounds", "diverged", "non-finite")
+_SEVERITY = {"fitted": 0, "insufficient": 1, "out-of-bounds": 2, "diverged": 3, "non-finite": 4}
+_LEGACY = {"stat": FITTED, "league": PRIOR, "identity": IDENTITY_FALLBACK}
+
+
+def _num_ok(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def input_problem(po, pu, pp=None):
+    """None, or why a Scout chance cannot be calibrated: "non-finite" (not a finite number), "out-of-range" (outside
+    [0, 1]) or "degenerate" (no chance left outside the push: P(Over) + P(Under) <= 0). pp None = no push."""
+    vals = (po, pu) + (() if pp is None else (pp,))
+    if not all(_num_ok(v) for v in vals):
+        return "non-finite"
+    if any(v < 0 or v > 1 for v in vals):
+        return "out-of-range"
+    if float(po) + float(pu) <= 0:
+        return "degenerate"
+    return None
+
+
+def mode_provenance(p, mode):
+    """{"kind": fitted | prior | identity-fallback, "reason": None | insufficient | out-of-bounds | diverged | non-finite |
+    unrecorded}
+    for one market's mode ("M" / "S"), or None when the weights say nothing (hand-written test weights)."""
+    if not isinstance(p, dict):
+        return None
+    pv = p.get(f"prov_{mode}")
+    if isinstance(pv, dict) and pv.get("kind") in (FITTED, PRIOR, IDENTITY_FALLBACK):
+        return {"kind": pv["kind"], "reason": pv.get("reason")}
+    kind = _LEGACY.get(p.get(f"level_{mode}"))
+    if kind is None:
+        return None
+    return {"kind": kind, "reason": "unrecorded" if kind == IDENTITY_FALLBACK else None}
+
+
+def market_status(p):
+    """One market's served state: "off" | "on" | "identity fallback" (every mode) | "identity fallback (M)" / "(S)"."""
+    if not isinstance(p, dict) or not p.get("on"):
+        return "off"
+    fb = [m for m in ("M", "S") if (mode_provenance(p, m) or {}).get("kind") == IDENTITY_FALLBACK]
+    if not fb:
+        return "on"
+    return "identity fallback" if len(fb) == 2 else f"identity fallback ({fb[0]})"
+
+
+def status_lists(params, prefix=""):
+    """{"on": markets ON and calibrated in every mode, "identity_fallback": {market: {mode: reason}} for markets ON whose
+    served parameters are a known identity fallback, "on_flag": every market whose weights flag is on (what the serving
+    code acts on)} - for the CLI, gradecheck, the snapshot manifest and the daily job."""
+    on, fb, flag = [], {}, []
+    for k, p in sorted((params or {}).items()):
+        if not k.startswith(prefix) or not isinstance(p, dict) or not p.get("on"):
+            continue
+        flag.append(k)
+        modes = {}
+        for m in ("M", "S"):
+            pv = mode_provenance(p, m)
+            if pv and pv["kind"] == IDENTITY_FALLBACK:
+                modes[m] = pv["reason"]
+        if modes:
+            fb[k] = modes
+        else:
+            on.append(k)
+    return {"on": on, "identity_fallback": fb, "on_flag": flag}
+
+
+def market_on(league, stat, weights=None):
+    """True when cal-mi is enabled and this market's flag is on in the weights in use (or the weights given)."""
+    if weights is None:
+        weights, _ = load()
+    p = ((weights or {}).get("params") or {}).get(f"{league}:{stat}")
+    return bool(p and p.get("on"))
 
 
 # ================================================================================================ fitting (numpy)
 def _fit(X, y, theta0, lam=LAMBDA, iters=50):
     """Penalised logistic regression by Newton: min sum NLL + lam/2 ||theta - theta0||^2. -> theta (list) or None."""
+    return _fit_info(X, y, theta0, lam, iters)[0]
+
+
+def _fit_info(X, y, theta0, lam=LAMBDA, iters=50):
+    """_fit with its outcome (cf-1): -> (theta list or None, {"result": fitted | out-of-bounds | diverged | non-finite,
+    "converged": bool, "iters": n, "solver": "newton-1"}). The returned theta is exactly _fit's (the undamped Newton
+    below)."""
     import numpy as np
     X, y = np.asarray(X, float), np.asarray(y, float)
     t0 = np.asarray(theta0, float)
     th = t0.copy()
+    conv, n = False, 0
     for _ in range(iters):
+        n += 1
         z = X @ th
         p = 1 / (1 + np.exp(-z))
         g = X.T @ (p - y) + lam * (th - t0)
@@ -202,10 +307,14 @@ def _fit(X, y, theta0, lam=LAMBDA, iters=50):
         step = np.linalg.solve(H, g)
         th = th - step
         if np.max(np.abs(step)) < 1e-10:
+            conv = True
             break
-    if not np.all(np.isfinite(th)) or np.max(np.abs(th)) > P_MAX:
-        return None
-    return [float(x) for x in th]
+    info = {"converged": conv, "iters": n, "solver": "newton-1"}
+    if not np.all(np.isfinite(th)):
+        return None, dict(info, result="non-finite", converged=False)
+    if np.max(np.abs(th)) > P_MAX:                      # converged outside the bound vs never settled
+        return None, dict(info, result="out-of-bounds" if conv else "diverged")
+    return [float(x) for x in th], dict(info, result=FITTED)
 
 
 def _design(rows, with_market):
@@ -223,28 +332,52 @@ def _enough(rows):
 
 def _fit_level(rows, prior_m, prior_s):
     """-> (M, S, nM, nS): M on rows with a market chance, S on every row; each falls back to its prior."""
+    return _fit_level_info(rows, prior_m, prior_s)[:4]
+
+
+def _fit_level_info(rows, prior_m, prior_s):
+    """_fit_level + each mode's fit outcome (cf-1): -> (M, S, nM, nS, {"M": info, "S": info}); info["result"] is
+    fitted / insufficient / out-of-bounds / diverged / non-finite. The parameters are exactly _fit_level's."""
     rm = [r for r in rows if r.get("pm") is not None]
-    M = _fit(_design(rm, True), [r["hit"] for r in rm], prior_m) if _enough(rm) else None
-    S = _fit(_design(rows, False), [r["hit"] for r in rows], prior_s) if _enough(rows) else None
-    return (M or list(prior_m)), (S or list(prior_s)), (len(rm) if M else 0), (len(rows) if S else 0)
+    no = {"result": "insufficient", "converged": False, "iters": 0}
+    M, iM = _fit_info(_design(rm, True), [r["hit"] for r in rm], prior_m) if _enough(rm) else (None, no)
+    S, iS = _fit_info(_design(rows, False), [r["hit"] for r in rows], prior_s) if _enough(rows) else (None, no)
+    return ((M or list(prior_m)), (S or list(prior_s)), (len(rm) if M else 0), (len(rows) if S else 0),
+            {"M": iM, "S": iS})
+
+
+def _prov(stat_info, league_info):
+    """One mode's provenance from the stat-level and league-level fit outcomes (cf-1)."""
+    s, lg = stat_info["result"], league_info["result"]
+    out = {"stat": s, "league": lg, "converged": bool(stat_info.get("converged")), "solver": stat_info.get("solver")
+           or league_info.get("solver")}
+    if s == FITTED:
+        return dict(out, kind=FITTED, reason=None)
+    if lg == FITTED:                                    # the stat level fell back to the fitted league parameters
+        return dict(out, kind=PRIOR, reason=s, converged=bool(league_info.get("converged")))
+    reason = max((s, lg), key=lambda x: _SEVERITY.get(x, 0))
+    return dict(out, kind=IDENTITY_FALLBACK, reason=reason, converged=False)
 
 
 def fit_params(rows):
-    """{"<lg>:<stat>": {"M", "S", "n_M", "n_S", "level_M", "level_S"}} for every league x stat in rows (A8 2)."""
+    """{"<lg>:<stat>": {"M", "S", "n_M", "n_S", "level_M", "level_S", "prov_M", "prov_S"}} for every league x stat in
+    rows (A8 2). prov_<mode> (cf-1): {"kind": fitted | prior | identity-fallback, "reason", "stat", "league",
+    "converged", "solver"} - why the served parameters are what they are."""
     out = {}
     by_lg = {}
     for r in rows:
         by_lg.setdefault(r["league"], []).append(r)
     for lg, lrows in by_lg.items():
-        LM, LS, lnM, lnS = _fit_level(lrows, ID_M, ID_S)
+        LM, LS, lnM, lnS, linfo = _fit_level_info(lrows, ID_M, ID_S)
         by_st = {}
         for r in lrows:
             by_st.setdefault(r["stat"], []).append(r)
         for st, srows in by_st.items():
-            M, S, nM, nS = _fit_level(srows, LM, LS)
+            M, S, nM, nS, sinfo = _fit_level_info(srows, LM, LS)
             out[f"{lg}:{st}"] = {"M": M, "S": S, "n_M": nM, "n_S": nS,
                                  "level_M": "stat" if nM else ("league" if lnM else "identity"),
-                                 "level_S": "stat" if nS else ("league" if lnS else "identity")}
+                                 "level_S": "stat" if nS else ("league" if lnS else "identity"),
+                                 "prov_M": _prov(sinfo["M"], linfo["M"]), "prov_S": _prov(sinfo["S"], linfo["S"])}
     return out
 
 
@@ -374,10 +507,12 @@ def weights_obj(rows, rep, source, as_of=None):
         params[k] = {"on": bool((rep.get(k) or {}).get("on")), "M": [round(x, 6) for x in p["M"]],
                      "S": [round(x, 6) for x in p["S"]], "n_M": p["n_M"], "n_S": p["n_S"],
                      "level_M": p["level_M"], "level_S": p["level_S"],
+                     "prov_M": p["prov_M"], "prov_S": p["prov_S"],        # cf-1: fitted / prior / identity fallback
                      "verdict": (rep.get(k) or {}).get("verdict", "not evaluable")}
+        params[k]["status"] = market_status(params[k])
     obj = {"version": VERSION, "register": REGISTER, "label": LABEL, "source": source,
            "fitted_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "data_as_of": as_of,
-           "rows": len(rows), "lambda": LAMBDA, "params": params}
+           "rows": len(rows), "lambda": LAMBDA, "provenance": CF_VERSION, "params": params}
     obj["sha"] = _sha(params)
     return validate(obj)
 
@@ -456,10 +591,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.cmd == "status":
         obj, src = load(force=True)
+        sl = status_lists((obj or {}).get("params"))
         print(json.dumps({"version": VERSION, "enabled": enabled(), "source": src,
                           "path": str(weights_path()), "sha": (obj or {}).get("sha"),
                           "fitted_at": (obj or {}).get("fitted_at"), "label": (obj or {}).get("label"),
-                          "on": sorted(k for k, p in ((obj or {}).get("params") or {}).items() if p.get("on"))},
+                          "on": sl["on"], "identity_fallback": sl["identity_fallback"], "on_flag": sl["on_flag"]},
                          indent=1))
         return
     from .. import config
@@ -483,9 +619,11 @@ def main(argv=None):
         tmp = out.with_suffix(".tmp")
         tmp.write_text(json.dumps(obj, indent=1), encoding="utf-8")
         os.replace(tmp, out)
-        res["written"] = {"path": str(out), "sha": obj["sha"],
-                          "on": sorted(k for k, p in obj["params"].items() if p["on"]),
-                          "params": {k: {x: p[x] for x in ("on", "M", "S", "level_M", "level_S")}
+        sl = status_lists(obj["params"])
+        res["written"] = {"path": str(out), "sha": obj["sha"], "on": sl["on"],
+                          "identity_fallback": sl["identity_fallback"], "on_flag": sl["on_flag"],
+                          "params": {k: {x: p[x] for x in ("on", "status", "M", "S", "level_M", "level_S", "prov_M",
+                                                           "prov_S")}
                                      for k, p in obj["params"].items()}}
     print(json.dumps(res, indent=1, default=float))
 
