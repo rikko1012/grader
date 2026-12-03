@@ -311,10 +311,16 @@ def test_slip_leg_follows_the_board_lean_rule():
 
 
 def test_l10_hold_reads_the_lean_after_n4():
-    # market prices the Over at least as high (N4): no lean - the L10 contradiction of that absent lean is not a hold
+    # market prices the Over at least as high (N4): outside N4_SPLIT_LEAGUES no lean - the L10 contradiction of that
+    # absent lean is not a hold
     mkc = {"po": 0.70, "pu": 0.30, "n": 2}
+    sig = board_view.signal(0.62, 0.38, 12.0, 10.5, mkc, [3, 7, 0, 10], league="nfl")
+    assert sig.get("ln") is None and sig["cw"] == ["No lean"]
+    assert board_view.sanity_check(12.0, 10.5, sig.get("ln"), [3, 7, 0, 10]) is None
+    # n4s-1 (Codex decision 2026-12-03 item 1): NBA keeps that side (no positive edge, Lean, 0U), so the L10 rule now
+    # reads it like any other lean and holds the row
     x, code = board_view.quote_x("nba", "points", 0.62, 0.38, 12.0, 10.5, mkc, l10=[3, 7, 0, 10])
-    assert code is None and x.get("ln") is None and x["cw"] == ["No lean"]
+    assert code == "l10_contra" and x["b"] == "l10_contra"
     # without the market the same row leans Over and the L10 rule holds it
     x, code = board_view.quote_x("nba", "points", 0.62, 0.38, 12.0, 10.5, None, l10=[3, 7, 0, 10])
     assert code == "l10_contra" and x["b"] == "l10_contra"

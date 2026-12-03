@@ -69,6 +69,17 @@ HOLD_LABEL = "Research estimate"
 # ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): a lettered line, and a side with no letter yet, carries the grade's stake. Display
 # only: the sports forecast's own stake (in its content hash) stays 0 and Auto-build keeps gating on the letter.
 UA_REASON = "Stake from the grade: " + units_all.SPORTS_TABLE_TEXT + "."
+N4_STAKE_TEXT = "No stake: the market prices this side at least as high."     # = sports/board_view.N4_STAKE_TEXT
+PB_STAKE_TEXT = "No stake: this side's grade holds only when pushes are excluded."     # = board_view.PB_STAKE_TEXT
+# pb-2 (= sports/board_view PBASIS_* / CHANCE_EXCL_LABEL, Codex decision 2026-12-03 A): every record states its probability
+# basis (record["scout"]["chance_basis"]); an "excl_push" record (NBA whole line, the server's x.pbasis) also carries
+# record["scout"]["shown"] = {basis, label, p_side, p_over, p_under, p_push}: the chances every surface PRINTS (conditional on
+# no push), the push chance beside them. scout.p_side / p_over / p_under / p_push stay the RAW unconditional chances that EV,
+# payout and break-even code reads with its platform push rule (gradecore/parity no_push, the hub's break-even gap).
+PBASIS_EXCL, PBASIS_INCL, CHANCE_EXCL_LABEL = "excl_push", "incl_push", "Chance excluding pushes"
+# record["scout"]["no_stake"] (present only when set): "no_edge" (n4s-1, x.pe False) or "push_basis" (pb-1, x.pb) - the
+# one key the stake, the card ("Behind the grade"), the hub sort tier and Auto-build (slip_quality) read
+NO_STAKE_TEXT = {"no_edge": N4_STAKE_TEXT, "push_basis": PB_STAKE_TEXT}
 HOLD_DETAIL = "{LG} grades are switched off."     # only under the owner's kill switch SPORTS_CONTAIN_<LG>=1 (ct-1b)
 SERVICE_USER = "workspace-reader"       # the hook's member for reads no one member owns: shared boards, settled results
 BOARD_TTL, CHECK_TTL, PLAYER_TTL, RESULTS_TTL = 20, 5, 120, 300
@@ -393,12 +404,20 @@ def market_at(mk, q):
     return c if c and (c.get("n") or 0) > 0 and _nn(c.get("po")) and _nn(c.get("pu")) else None
 
 
-def lean_of(sc, line):
+# = sports/board_view.PUSH_COND_LEAGUES (this module never imports sports): an NBA whole line (the shown chance's push
+# pp > 0) leans on P(side | no push) = p / (1 - pp), as the server's cf-2 signal does (n4s-1 contract, 2026-12-03)
+PUSH_COND_LEAGUES = ("nba",)
+
+
+def lean_of(sc, line, lg=None):
     if not sc:
         return None
-    if sc["po"] > 0.5 and (sc["mu"] is None or sc["mu"] > line):
+    po, pu, pp = sc["po"], sc["pu"], sc.get("pp")
+    if lg in PUSH_COND_LEAGUES and _nn(pp) and 0 < pp < 1:
+        po, pu = po / (1 - pp), pu / (1 - pp)
+    if po > 0.5 and (sc["mu"] is None or sc["mu"] > line):
         return "over"
-    if sc["pu"] > 0.5 and (sc["mu"] is None or sc["mu"] < line):
+    if pu > 0.5 and (sc["mu"] is None or sc["mu"] < line):
         return "under"
     return None
 
@@ -569,7 +588,7 @@ def record_of(lg, doc, m, q, view):
         short = "Letters switched off" if not signal.get("b") or m.get("nv") else HOLD_SHORT.get(signal.get("b"), "No grade")
     elif not sc:
         reason, short = no_forecast(q.get("nf"), (doc.get("stats") or {}).get(m.get("st"), m.get("st")))
-    elif not lean and mkc and lean_of(sc, q.get("l")):
+    elif not lean and mkc and lean_of(sc, q.get("l"), lg):
         reason, short = "The market already prices the model's preferred side at least as highly.", "No edge over books"
     elif not lean:
         reason, short = "The forecast does not give a clear direction at this line.", "No clear side"
@@ -583,6 +602,20 @@ def record_of(lg, doc, m, q, view):
     pkey = _norm(m.get("pid"))
     period_label = PERIOD.get(scope, scope.replace("_", " ").title())
     side_p = None if not sc or not lean else (sc["po"] if lean == "over" else sc["pu"])
+    # n4s-1 / pb-1 (sports/board_view): a shown side with no stake (precedence no_edge > push_basis; a cf-1 calibration
+    # fallback Lean carries no stake block at all, see below)
+    no_stake = None if not (lean and grade) else "no_edge" if signal.get("pe") is False else "push_basis" if signal.get("pb") else None
+    # pb-2 display basis: keyed on the SERVER's x.pbasis / x.pp (a board built before pb-2 has neither - then every chance
+    # prints as before), and only when x.pp is the record's own push chance (x.pp is rounded to 4 dp)
+    pp_, xpp = (sc.get("pp") if sc else None), signal.get("pp")
+    excl = bool(sc and lg in PUSH_COND_LEAGUES and signal.get("pbasis") == PBASIS_EXCL and _nn(xpp) and 0 < xpp < 1
+                and _nn(pp_) and abs(pp_ - xpp) < 5e-5)
+    shown = None
+    if excl:
+        d = 1.0 - pp_
+        shown = {"basis": PBASIS_EXCL, "label": CHANCE_EXCL_LABEL, "p_over": round(sc["po"] / d, 4),
+                 "p_under": round(sc["pu"] / d, 4), "p_push": pp_}
+        shown["p_side"] = None if side_p is None else shown["p_over" if lean == "over" else "p_under"]
     rec = {"sport": lg, "key": ".".join(str(k) for k in (lg, m.get("e"), pkey, m.get("st"), scope, line)),
            "event": {"id": m.get("e"), "id_kind": "canonical", "label": f"{away} at {home}" if away and home else f"{team or lg.upper()} game", "teams": [away, home], "competition": lg.upper(),
                      "best_of": None, "start_utc": ev.get("start_utc"), "lock_utc": ev.get("start_utc"), "status": "started" if ev.get("started") or ev.get("locked") else "scheduled"},
@@ -599,6 +632,12 @@ def record_of(lg, doc, m, q, view):
                        **(_board_columns(v, line, opp) if workspace_h2h.board_enabled() else {})},
            "market_chance": {"p_over": mkc["po"], "p_under": mkc["pu"], "sources": mkc.get("n")} if mkc else None,
            "state": {"kind": "ok", "reason": None}}
+    if no_stake:
+        rec["scout"]["no_stake"] = no_stake
+    if sc:
+        rec["scout"]["chance_basis"] = PBASIS_EXCL if excl else PBASIS_INCL
+    if shown:
+        rec["scout"]["shown"] = shown
     # cf-1 (2026-12-03, Codex decision item 2): a Lean the board showed because the stat's calibration has no fitted
     # parameters (x.cr) carries no stake at all - "Stakes remain 0." - not the ua-1 Lean stake: its chance is the raw
     # model estimate, so no stake is drawn from it. Every other quote is unchanged.
@@ -607,7 +646,13 @@ def record_of(lg, doc, m, q, view):
         if rec["offer"][lean]["offered"]:
             # ua-1: the letter's stake (A 1U, B 0.5U, C 0.5U, Lean 0.5U); a side with no published letter yet reads as a Lean
             s_.update(units=units_all.shown(0, grade or "Lean", units_all.SPORTS), units_model=0)
-            if grade:
+            if no_stake:
+                # n4s-1 (sports/board_view, Codex decision 2026-12-03): the model's side is kept but the market prices it at
+                # least as high - a Lean with no stake (0U), never a slip leg (its letter is Lean, not A-C). pb-1: a side /
+                # letter that exists only on the no-push basis - 0U, never a leg, until the display basis is decided
+                s_.update(units=0, units_model=0, stake_reason=NO_STAKE_TEXT[no_stake])
+                s_["validation"] = dict(s_["validation"], detail="Grader grade. " + NO_STAKE_TEXT[no_stake])
+            elif grade:
                 s_["stake_reason"] = UA_REASON
                 s_["validation"] = dict(s_["validation"], detail="Grader grade. " + UA_REASON)
         elif grade:
@@ -794,8 +839,11 @@ def _num_or(v, default=0.0):
 
 def _sided_rank(doc, m, q):
     """boardfix-1130 review: over the cap, a sportsbook / exchange row the Grader reads leaves after the ones it does not.
-    0 a letter A / B / C, 1 Lean, 2 a side without a letter, 3 no side - from _read_of, the same read record_of shows."""
+    0 a letter A / B / C, 1 Lean, 2 a side without a letter or an n4s-1 side with no positive edge (0U), 3 no side - from
+    _read_of, the same read record_of shows."""
     _, _, _, lean, _, grade = _read_of(doc, m, q)
+    if lean and ((q.get("x") or {}).get("pe") is False or (q.get("x") or {}).get("pb")):
+        return 2                            # n4s-1 / pb-1: a side kept with no stake (0U) ranks with unlettered sides
     if grade in ("A", "B", "C"):
         return 0
     if grade == "Lean":

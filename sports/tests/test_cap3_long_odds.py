@@ -17,6 +17,13 @@ NOW = "2026-11-08T21:00:00Z"
 TEXT = "Grader grades lines priced near even."
 
 
+def held(side):
+    """The cap-3 hold of an NBA quote. hs-1 (review 2026-12-03, Codex C "preserve the inspectable side"): an NBA hold keeps
+    the side it holds as x["hs"] - inspectable only, never a lean (no x["ln"], no letter, stake or leg). NFL holds carry no
+    hs (pinned in test_as_shown_1203 / test_cf1_golden_1203)."""
+    return {"b": "cap", "t": TEXT, "v": "cap-3", "hs": side}
+
+
 @pytest.fixture(autouse=True)
 def released(monkeypatch):
     """Production configuration (ct-1b: NBA + NFL letters released), so a graded row really carries its letter."""
@@ -45,7 +52,7 @@ def test_polymarket_ladder_long_odds_is_held():
     """Julius Randle-like ladder rung: 24.5 with market Under .798 and Grader Under .81 -> was an A, now held."""
     x, code = qx("polymarket", 0.19, 0.81, 19.2, 24.5, {"po": 0.202, "pu": 0.798, "n": 3})
     assert code is None
-    assert x == {"b": "cap", "t": TEXT, "v": "cap-3"}
+    assert x == held("under")
     # before cap-3 (no platform named) the same quote was an A
     old, _ = board_view.quote_x("nba", "points", 0.19, 0.81, 19.2, 24.5, {"po": 0.202, "pu": 0.798, "n": 3}, L10)
     assert old["ln"] == "under" and old["gr"] == "A"
@@ -147,7 +154,7 @@ def test_wide_exchange_rung_falls_back_to_the_market_chance(platform):
     mkc = {"po": 0.96, "pu": 0.04, "n": 3}
     own = board_view.own_chance({"k": [0.01, 0.97]})
     x, code = qx(platform, 0.985, 0.015, 22.0, 14.5, mkc, own)
-    assert code is None and x == {"b": "cap", "t": TEXT, "v": "cap-3"}
+    assert code is None and x == held("over")
     # no market chance either: nothing to judge the price by -> held
     x, _ = qx(platform, 0.985, 0.015, 22.0, 14.5, None, own)
     assert x["b"] == "cap"
@@ -168,7 +175,7 @@ def test_wide_rung_in_snapshot_and_compact_board_is_held():
     view["lines"]["14.5"] = view["lines"]["20.5"] = L10 + L10
     snapshots.guard_row("nba", row, forecasts, view, NOW)
     q = next(q for q in row["quotes"] if q["record_id"] == "pmw")
-    assert q["x"] == {"b": "cap", "t": TEXT, "v": "cap-3"}
+    assert q["x"] == held("over")
     c = snapshots.compact_quote(q)
     assert c["x"] == q["x"] and board_view.own_chance(c) is None
     e = next(q for q in row["quotes"] if q["record_id"] == "pme")
@@ -238,7 +245,7 @@ def test_snapshot_rows_hold_long_odds_and_keep_chances():
     before = copy.deepcopy(forecasts)
     log = snapshots.guard_row("nba", row, forecasts, view, NOW)
     x = {q["record_id"]: q["x"] for q in row["quotes"]}
-    assert x["pm245"] == {"b": "cap", "t": TEXT, "v": "cap-3"}
+    assert x["pm245"] == held("under")
     assert x["br245"]["b"] == "cap"                                   # 4.6 / 1.18: Under ~.80
     assert "b" not in x["pm195"] and x["pm195"]["gr"] == "A"          # mid .425: Under .575, near even
     assert x["pp245"]["gr"] == "A" and x["ud245"]["gr"] == "A"        # pick'em: unchanged
@@ -255,7 +262,7 @@ def test_compact_board_row_carries_the_hold():
     row, forecasts, view = _world()
     snapshots.guard_row("nba", row, forecasts, view, NOW)
     cq = {c["r"]: c for c in (snapshots.compact_quote(q) for q in row["quotes"])}
-    assert cq["pm245"]["x"] == {"b": "cap", "t": TEXT, "v": "cap-3"} and cq["pm245"]["k"] == [0.19, 0.21]
+    assert cq["pm245"]["x"] == held("under") and cq["pm245"]["k"] == [0.19, 0.21]
     assert cq["br245"]["x"]["b"] == "cap" and cq["br245"]["d"] == [4.6, 1.18]
     assert cq["pm195"]["x"]["gr"] == "A" and cq["pp245"]["x"]["gr"] == "A" and cq["ud245"]["x"]["gr"] == "A"
 
@@ -274,7 +281,7 @@ def test_sheet_quote_for_a_book_line_is_held_and_pickem_is_graded():
         m, _, _ = sheets.sheet_markets(pf, hist, platform, {"nba:e1": {"start_utc": "2099-01-01T00:00:00Z"}}, NOW)
         x = m[0]["q"][0]["x"]
         if want:
-            assert x == {"b": "cap", "t": TEXT, "v": "cap-3"}, x
+            assert x == held("under"), x
         else:
             assert "b" not in x and x["gr"] == "A", x
 
