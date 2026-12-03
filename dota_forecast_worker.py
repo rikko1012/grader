@@ -811,6 +811,7 @@ def status_doc(capture, worker):
             'capture': {'written_this_run': dict(capture.written), 'errors': dict(capture.errors), 'last_error': capture.last_error,
                         'pp_board_seen': capture.pp_seen},
             'forecasts': f, 'alias_events': aliases, 'last_pass': _read_json(cap.journal_dir() / 'pass_status.json'),
+            'fit_state': fit_state() or None, 'pass_watch': _read_json(cap.journal_dir() / 'pass_watch.json'),
             'worker': worker,
             'bytes': {n: cap.db_bytes(n) for n in ('lines.db', 'forecasts.db', 'aliases.db')},
             'budget': {n: {'bytes': cap.db_bytes(n), 'soft_budget': b, 'over': cap.db_bytes(n) > b}

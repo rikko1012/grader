@@ -64,7 +64,7 @@ def safe_error(exc):
     msg = re.sub(r'\b\w+://\S+', '<url>', str(exc))
     msg = re.sub(r'(?i)(password|passwd|token|key|secret|dsn)\s*[=:]\s*\S+', r'\1=<redacted>', msg)
     msg = re.sub(r'(?i)\b(host|hostaddr|user|dbname|port)\s*=\s*\S+', r'\1=<redacted>', msg)
-    msg = re.sub(r'"[^"]*"' + r"|'[^']*'", '"<redacted>"', msg)
+    msg = re.sub(r'(?i)\b(at|user|database|host|role|for)\s+("[^"]*"' + r"|'[^']*')", r'\1 "<redacted>"', msg)
     msg = re.sub(r'\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,7}\b', '<ip>', msg)
     msg = re.sub(r'\b[\w-]+(?:\.[\w-]+)+\.(?:com|net|org|io|internal|cloud|app|dev|local)\b', '<host>', msg)
     return f'{type(exc).__name__}: {msg[:160]}'

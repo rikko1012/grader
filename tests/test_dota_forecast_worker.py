@@ -650,3 +650,18 @@ def test_step_guard_stops_only_the_real_pass_child(monkeypatch):
     monkeypatch.setitem(w._CHILD, 'on', True)
     with pytest.raises(MemoryError):
         w._guard(st, 'fit')
+
+
+def test_default_heavy_lock_is_the_learning_cycle_lock_server_takes(monkeypatch):
+    import learning
+    monkeypatch.delenv('DOTA_HEAVY_LOCK', raising=False)
+    assert w.heavy_lock_path() == Path(learning.DB_PATH).with_name('learning.cycle.lock')
+    src = (Path(w.__file__).parent / 'server.py').read_text(encoding='utf-8')
+    assert 'Path(learning.DB_PATH).with_name("learning.cycle.lock")' in src       # server's _learning_os_lock path
+
+
+def test_owner_status_shows_the_fit_marker_and_a_watcher_stop():
+    w._write_json(w.cache_dir() / 'fit_state.json', {'state': 'failed', 'failures': 2, 'failed_at': 1.0, 'reason': 'interrupted'})
+    w._write_json(cap.journal_dir() / 'pass_watch.json', {'at': 'x', 'rss_mb': 700, 'cap_mb': w.MAX_RSS_MB})
+    doc = w.status_doc(w.Capture(), {})
+    assert doc['fit_state']['failures'] == 2 and doc['pass_watch']['rss_mb'] == 700

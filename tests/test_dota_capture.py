@@ -188,6 +188,7 @@ def test_safe_error_drops_quoted_hosts_ips_and_user_names():
     msg = cap.safe_error(e)
     for secret in ('dpg-abc123', 'render.com', '35.1.2.3', 'hltv_reader'):
         assert secret not in msg, msg
+    assert cap.safe_error(KeyError('started_at')) == "KeyError: 'started_at'"          # ordinary diagnostics stay readable
 
 
 class _Feeds:
