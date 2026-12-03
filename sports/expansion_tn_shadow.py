@@ -1,7 +1,8 @@
 """tn-shadow-1: pregame input capture for the tennis model track (tn-1 candidate, F1 store-choice test). SHADOW ONLY.
 
-Off by default. TENNIS_TN_SHADOW=1 turns it on. Tennis only; called from expansion_learning.cycle after every grade,
-settle and learning step, with its own small time budget.
+Off by default. TENNIS_TN_SHADOW=1 turns it on. Tennis only; called from expansion_learning.cycle AFTER the cycle's
+learning-status.json is written (grades, settle and learning steps all done first), with its own small time budget.
+It runs only inside the background tennis-learning job (sports/scheduler.py), never on a member request.
 
 Why: the admin export of published forecasts carries no price, no opponent and no inputs, and production saves neither
 the Underdog multipliers nor any opponent information per forecast (INVENTORY.md, model_1203/tennis). A holdout scored
@@ -13,7 +14,9 @@ What it writes (append-only JSON lines in <expansion>/tennis/tn-shadow/inputs-YY
       the forecast id / offer key / offer id + revision, platform, stat, scope, line, side, chances, projection,
       range80, sample, letter, model version, context_used / format_rule / thin tier, identity; the offer as graded
       (variant, sides offered, BOTH Underdog multipliers, book player / opponent labels, observed_at); and the exact
-      history values the live model fitted on (forecasts.db payload.inputs, each game with its known_at).
+      history values the live model fitted on (forecasts.db payload.inputs, each game with its known_at) with
+      inputs_status ok / not_in_store / read_error (a read error is retried on the next runs, at most INPUT_TRIES runs,
+      then logged with inputs None and read_error).
   kind 'm' - per offered match, when its content changes (at most every 30 min): both participants (ids + names),
       match context (surface, best-of, with their known_at), the theScore pre-match row (rank / points / seed /
       h2h / last-10, ATP / WTA only, with known_at), and for BOTH players their last <= 20 matches in the same store
@@ -23,25 +26,32 @@ What it writes (append-only JSON lines in <expansion>/tennis/tn-shadow/inputs-YY
       the same three histories plus every offered (stat, scope) history there (F1 store-choice test).
   kind 'x' - an exchange match-win price (Kalshi / Polymarket midpoints from market-prices.json, with checked_at)
       for an offered match whose price changed (at most every 15 min per match and venue).
-  All history reads use the store's own guard: rows known before min(now, start).
+  All history reads use the store's own guard (expansion_history._history: rows known before `before`, events that
+  started before `before`, one agreed final 'played' value per event, newest 20) with before = min(now, start).
+
+Cost bounds (review 2026-12-03): the history reads use ONE read-only connection per store per run, a per-run event
+memo and batched event lookups (one statement per <= 400 events instead of one unindexed lookup per stored match per
+stat), and check the deadline between batches. The 'f' pass may use at most F_SHARE of the budget; matches are tried
+never-logged first, then least recently tried, so a match that does not fit cannot block the others. A store that
+fails to open is not retried in the same run (counted once in store_errors).
 
 What it never does: writes no forecast, grade, chance, stake, slip, board, research, quote or history row; changes
-no file outside tn-shadow/; opens forecasts.db read-only; is not read by any member surface; catches every error.
+no file outside tn-shadow/; opens forecasts.db and the stores read-only; is not read by any member surface; catches
+every error; NEVER deletes a capture file (no retention sweep, no oldest-first removal).
 
 Storage (measured in sports/tests/test_expansion_tn_shadow.py on full-size records with real-length store ids: 20-game
 inputs, 2 players x 3 stats x 20-game strength histories): 'f' ~3.5 KB, 'm' ~11.6 KB (~29.5 KB with a twin block),
 'x' ~0.4 KB. Nov 17-28 averaged ~1,280 new tennis forecast ids a day (peak ~3,200) and ~60 offered matches: ~4.5 MB
-'f' + ~1.5-2 MB 'm' + <=1 MB 'x' = ~6-7 MB a day plain (peak ~14 MB), ~1-1.5 MB gzipped. Caps: 24 MB a day (the rest
-of that day is counted as dropped_day_cap, never written), 300 MB in total (oldest files removed first), 75 days
-retention (the December off-season stretches the holdout). state.json is pruned to matches that started less than 2
-days ago. Rollback: unset the flag. The folder can be deleted any time; only the offline scorer
-(cs2_scout_ops/logs/model_1203/tennis/score_holdout.py) reads it. Reading it offline needs a copy of the folder (Render
-shell) or a paged admin read route - neither exists yet."""
+'f' + ~1.5-2 MB 'm' + <=1 MB 'x' = ~6-7 MB a day plain (peak ~14 MB), ~1-1.5 MB gzipped. Hard caps, skip-and-count:
+DAY_CAP_BYTES a day (dropped_day_cap) and TOTAL_CAP_BYTES for the folder (dropped_total_cap) - a record over a cap is
+not written and is counted; nothing already written is ever removed. A finished day is gzipped (verified byte for
+byte before the plain file is replaced). state.json is pruned to matches that started less than 2 days ago. Rollback:
+unset the flag. Only the offline scorer (cs2_scout_ops/logs/model_1203/tennis/score_holdout.py) reads the folder;
+reading it offline needs a copy of the folder (Render shell) - there is no read route."""
 import gzip
 import hashlib
 import json
 import os
-import shutil
 import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
@@ -54,15 +64,20 @@ FLAG = 'TENNIS_TN_SHADOW'
 DIR_NAME = 'tn-shadow'
 DAY_CAP_BYTES = 24_000_000
 TOTAL_CAP_BYTES = 300_000_000
-RETENTION_DAYS = 75
 STATE_KEEP_S = 2 * 86400
 MATCH_EVERY_S = 30 * 60
 PRICE_EVERY_S = 15 * 60
 TWIN_MAX_APART_S = 30 * 60
+F_SHARE = 0.5                     # the 'f' pass stops at this share of the budget; the rest is the 'm' pass's
+INPUT_TRIES = 3                   # runs a forecasts.db read error is retried before the 'f' is logged without inputs
+INPUT_TIMEOUT_S = 0.25            # forecasts.db read-only open / busy wait (WAL readers never block its writer)
+EVENT_BATCH = 400
+EVENT_MEMO_MAX = 50_000
 STRENGTH = (('sets_won', 'full_game'), ('games_won', 'full_game'), ('games_played', 'full_game'))
 TWINS = {'atp': 'atp_challenger', 'atp_challenger': 'atp', 'wta': 'wta125', 'wta125': 'wta'}
 READ_LIMITS = {'forecasts.json': 4_000_000, 'board.json': 3_000_000, 'current-matches.json': 3_000_000,
                'market-prices.json': 600_000, 'match-context.json': 2_000_000}
+INPUT_COLS = ['event_id', 'date', 'value', 'known_at', 'best_of', 'surface', 'opponent', 'source']
 
 
 def on():
@@ -125,47 +140,135 @@ def _offer_key(o):
         return None
 
 
-def _inputs(root, forecast_id):
-    """payload.inputs of one forecast (read-only; never creates or migrates the store) -> list or None."""
-    path = root / 'forecasts.db'
-    if not forecast_id or not path.exists():
-        return None
-    con = sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)
-    try:
-        got = con.execute('SELECT payload FROM forecasts WHERE id=?', (forecast_id,)).fetchone()
-    finally:
-        con.close()
-    if not got:
-        return None
-    games = json.loads(got[0]).get('inputs')
-    if not isinstance(games, list):
-        return None
-    keep = ('event_id', 'date', 'value', 'known_at', 'best_of', 'surface', 'opponent', 'source')
-    return [[g.get(k) for k in keep] for g in games if isinstance(g, dict)]
+class _Inputs:
+    """payload.inputs of published forecasts: ONE read-only connection per run (never creates or migrates the store),
+    a short busy wait, and after the first error no further read this run (the caller retries those forecasts next run)."""
+
+    def __init__(self, root):
+        self.path, self.con, self.down = root / 'forecasts.db', None, False
+
+    def get(self, forecast_id):
+        """-> ('ok', rows) | ('not_in_store', None) | ('read_error', None) | ('deferred', None) after an error this run."""
+        if self.down:
+            return 'deferred', None
+        if not forecast_id or not self.path.exists():
+            return 'not_in_store', None
+        try:
+            if self.con is None:
+                self.con = sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True, timeout=INPUT_TIMEOUT_S)
+            got = self.con.execute('SELECT payload FROM forecasts WHERE id=?', (forecast_id,)).fetchone()
+            games = json.loads(got[0]).get('inputs') if got else None
+        except (sqlite3.Error, OSError, ValueError, TypeError):
+            self.down = True
+            return 'read_error', None
+        if not isinstance(games, list):
+            return 'not_in_store', None
+        return 'ok', [[g.get(k) for k in INPUT_COLS] for g in games if isinstance(g, dict)]
+
+    def close(self):
+        if self.con is not None:
+            self.con.close()
+            self.con = None
 
 
-def _make_reader():
-    """The live store's own history reader (same guard: rows known before `before`) -> [[event_id, date, value, known_at]].
-    Each competition's store path is resolved (and guard-checked) once per run. The UNCACHED _history is used so these
-    reads never evict the research job's lru_cache entries."""
-    from . import expansion_history as history
-    from .expansion import isolated_database
-    paths = {}
+class _OutOfTime(Exception):
+    pass
 
-    def read(competition, player_id, stat, scope, before):
-        if competition not in paths:
-            path = isolated_database(boards.root('tennis').parent, competition)
-            paths[competition] = (path, history._file_signature(path)) if path.exists() else None
-        if paths[competition] is None:
+
+class _StoreDown(Exception):
+    pass
+
+
+class StoreReader:
+    """The live store's history rule (expansion_history._history: same guard, same result) read with one read-only
+    connection per competition store per run, a per-run event memo and batched event lookups. -> [[event_id, date,
+    value, known_at]] newest first, at most 20. A store that fails to open raises _StoreDown for the rest of the run.
+    Reads go around the research job's lru_cache (never evict its entries) and never touch its module memo."""
+
+    def __init__(self, deadline=None):
+        self.deadline = deadline
+        self.cons, self.failed, self.events = {}, set(), {}
+        self.statements = 0
+
+    def _con(self, competition):
+        from . import store
+        from .expansion import isolated_database
+        if competition in self.failed:
+            raise _StoreDown(competition)
+        if competition not in self.cons:
+            try:
+                path = isolated_database(boards.root('tennis').parent, competition)
+                self.cons[competition] = store.connect(path, read_only=True) if path.exists() else None
+            except Exception:
+                self.failed.add(competition)
+                raise _StoreDown(competition)
+        return self.cons[competition]
+
+    def _starts(self, con, competition, event_ids, before):
+        """{event_id: start_utc or None} as store._any_event(con, event_id, before) answers it, batched + memoised."""
+        from . import store
+        memo = self.events.setdefault((competition, before), {})
+        need = [e for e in dict.fromkeys(event_ids) if e not in memo]
+        for i in range(0, len(need), EVENT_BATCH):
+            if self.deadline is not None and time.monotonic() >= self.deadline:
+                raise _OutOfTime
+            part = need[i:i + EVENT_BATCH]
+            rows = con.execute(f"SELECT * FROM records WHERE kind='event' AND source_key IN ({','.join('?' * len(part))}) "
+                               f"AND known_at <= ? AND {store.CURRENT_SQL} ORDER BY source_key, revision DESC",
+                               part + [before]).fetchall()
+            self.statements += 1
+            got = {}
+            for r in rows:                                   # the highest revision per source_key (= _any_event)
+                if r['source_key'] not in got:
+                    got[r['source_key']] = store._rec(r)
+            if sum(len(m) for m in self.events.values()) + len(part) > EVENT_MEMO_MAX:
+                self.events = {(competition, before): memo}
+                if len(memo) + len(part) > EVENT_MEMO_MAX:
+                    memo.clear()
+            for e in part:
+                ev = got.get(e)
+                memo[e] = ev.start_utc if ev else None
+        return {e: memo.get(e) for e in event_ids}
+
+    def __call__(self, competition, player_id, stat, scope, before):
+        from . import store
+        con = self._con(competition)
+        if con is None:
             return []
-        path, sig = paths[competition]
-        games = history._history.__wrapped__(str(path), sig, player_id, stat, scope, before)
-        return [[g.get('event_id'), g.get('date'), g.get('value'), g.get('known_at')] for g in games]
-    return read
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            raise _OutOfTime
+        rows = store._latest_rows(con, 'stat', 'player_id=? AND stat=?', [player_id, stat], before, 2000)
+        self.statements += 1
+        obs = [o for o in (store._rec(r) for r in rows) if o.scope == scope]
+        starts = self._starts(con, competition, [o.event_id for o in obs], before)
+        by_event = {}
+        for o in obs:
+            start = starts.get(o.event_id)
+            if start and start < before:
+                by_event.setdefault(o.event_id, []).append((o, start))
+        result = []
+        for observations in by_event.values():
+            if not all(o.final and o.participation == 'played' and o.value is not None for o, _ in observations) \
+                    or len({o.value for o, _ in observations}) != 1:
+                continue
+            o, start = sorted(observations, key=lambda item: item[0].source)[0]
+            result.append({'event_id': o.event_id, 'date': start, 'value': o.value, 'known_at': o.known_at})
+        result = sorted(result, key=lambda r: r['date'], reverse=True)[:20]
+        return [[g['event_id'], g['date'], g['value'], g['known_at']] for g in result]
+
+    def close(self):
+        for con in self.cons.values():
+            if con is not None:
+                con.close()
+        self.cons.clear()
 
 
 def _read_history(competition, player_id, stat, scope, before):
-    return _make_reader()(competition, player_id, stat, scope, before)
+    reader = StoreReader()
+    try:
+        return reader(competition, player_id, stat, scope, before)
+    finally:
+        reader.close()
 
 
 def _twin(match, by_comp):
@@ -191,105 +294,171 @@ def _hash(doc):
     return hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(',', ':'), default=str).encode()).hexdigest()[:24]
 
 
+class _Sink:
+    """Append-only writer with two hard caps, skip-and-count: never removes anything already written."""
+
+    def __init__(self, d, now, counts):
+        self.d, self.counts = d, counts
+        self.path = d / f"inputs-{now.strftime('%Y%m%d')}.jsonl"
+        self.total = 0
+        for p in d.glob('inputs-*.jsonl*'):
+            try:
+                self.total += p.stat().st_size
+            except OSError:
+                pass
+        try:
+            self.day = self.path.stat().st_size
+        except OSError:
+            self.day = 0
+
+    def append(self, rec):
+        line = (json.dumps(rec, separators=(',', ':'), default=str) + '\n').encode('utf-8')
+        if self.day + len(line) > DAY_CAP_BYTES:
+            self.counts['dropped_day_cap'] += 1
+            return False
+        if self.total + len(line) > TOTAL_CAP_BYTES:
+            self.counts['dropped_total_cap'] += 1
+            return False
+        with open(self.path, 'ab') as fh:
+            fh.write(line)
+        self.day += len(line)
+        self.total += len(line)
+        return True
+
+
 def _run(now, budget_s, read_history):
-    deadline = time.monotonic() + budget_s
+    t0 = time.monotonic()
+    deadline = t0 + budget_s
+    f_deadline = t0 + budget_s * F_SHARE
     root = boards.root('tennis')
     d = root / DIR_NAME
     d.mkdir(parents=True, exist_ok=True)
-    counts = {'version': VERSION, 'f': 0, 'm': 0, 'x': 0, 'unchanged': 0, 'dropped_day_cap': 0, 'history_errors': 0,
-              'input_errors': 0, 'offer_missing': 0, 'budget_left': 0}
+    counts = {'version': VERSION, 'f': 0, 'm': 0, 'x': 0, 'unchanged': 0, 'dropped_day_cap': 0,
+              'dropped_total_cap': 0, 'history_errors': 0, 'store_errors': 0, 'input_errors': 0,
+              'input_deferred': 0, 'offer_missing': 0, 'player_not_in_match': 0, 'm_timeouts': 0, 'budget_left': 0}
+    state = _load(d, 'state.json', {})
+    keep_after = now - timedelta(seconds=STATE_KEEP_S)
+    logged = {k: v for k, v in (state.get('logged') or {}).items() if isinstance(v, dict) and _after(v.get('start'), keep_after)}
+    tries = {k: v for k, v in (state.get('input_tries') or {}).items() if isinstance(v, dict) and _after(v.get('start'), keep_after)}
+    mstate = {k: v for k, v in (state.get('matches') or {}).items() if isinstance(v, dict) and _after(v.get('start'), keep_after)}
+    # one big document at a time (peak memory): keep only the eligible forecasts, then only the offers they need
     published = _load(root, 'forecasts.json', {}).get('forecasts') or {}
-    offers = {}
+    todo = sorted(((k, f) for k, f in published.items() if isinstance(f, dict) and eligible(f, now)),
+                  key=lambda kf: (kf[1]['start'], kf[1].get('id') or ''))
+    del published
+    wanted = {k for k, _ in todo}
     board = _load(root, 'board.json', {})
+    built_at = board.get('built_at')
+    offers = {}
     for o in board.get('offers') or []:
         k = _offer_key(o) if isinstance(o, dict) else None
-        if k:
+        if k in wanted:
             offers[k] = o
+    del board
     matches = _load(root, 'current-matches.json', [])
     by_id, by_comp = {}, {}
     for m in matches if isinstance(matches, list) else []:
         if isinstance(m, dict) and m.get('event_id'):
             by_id[m['event_id']] = m
             by_comp.setdefault(m.get('competition'), []).append(m)
-    prices = _load(root, 'market-prices.json', {})
-    contexts = _load(root, 'match-context.json', {})
-    state = _load(d, 'state.json', {})
-    keep_after = now - timedelta(seconds=STATE_KEEP_S)
-    logged = {k: v for k, v in (state.get('logged') or {}).items() if isinstance(v, dict) and _after(v.get('start'), keep_after)}
-    mstate = {k: v for k, v in (state.get('matches') or {}).items() if isinstance(v, dict) and _after(v.get('start'), keep_after)}
-    todo = sorted(((k, f) for k, f in published.items() if isinstance(f, dict) and eligible(f, now)),
-                  key=lambda kf: (kf[1]['start'], kf[1].get('id') or ''))
-    reader = read_history or _make_reader()
+    del matches
+    sink = _Sink(d, now, counts)
+    reader = read_history or StoreReader(deadline)
+    inputs = _Inputs(root)
     events = {}
-    for key, f in todo:
-        events.setdefault(f['identity']['event_id'], {'start': f['start'], 'competition': f['identity'].get('competition'),
-                                                     'props': set()})['props'].add((f.get('stat'), f.get('scope')))
-        fid = f.get('id') or ''
-        if fid in logged:
-            counts['unchanged'] += 1
-            continue
-        if time.monotonic() >= deadline:
-            counts['budget_left'] += 1
-            continue
-        o = offers.get(key) or {}
-        if not o:
-            counts['offer_missing'] += 1        # not on the board now (carried publication): retried until the start
-            continue
-        try:
-            inputs = _inputs(root, fid)
-        except (sqlite3.Error, OSError, ValueError):
-            inputs, counts['input_errors'] = None, counts['input_errors'] + 1
-        sides = o.get('sides') if isinstance(o.get('sides'), dict) else {}
-        rec = {'v': VERSION, 'kind': 'f', 'logged_at': _iso(now), 'forecast_id': fid, 'offer_key': key,
-               'made_at': f.get('made_at'), 'start': f.get('start'), 'platform': f.get('platform'),
-               'offer_id': f.get('offer_id'), 'offer_revision': f.get('offer_revision'), 'stat': f.get('stat'),
-               'scope': f.get('scope'), 'line': f.get('line'), 'side': f.get('side'), 'p_side': f.get('p_side'),
-               'p_over': f.get('p_over'), 'p_under': f.get('p_under'), 'p_push': f.get('p_push'),
-               'projection': f.get('projection'), 'range80': f.get('range80'), 'sample': f.get('sample'),
-               'grade': f.get('grade'), 'letter_basis': f.get('letter_basis'), 'model_version': f.get('model_version'),
-               'distribution': f.get('distribution'), 'context_used': f.get('context_used'),
-               'format_rule': f.get('format_rule'), 'thin_tier': (f.get('thin_model') or {}).get('tier'),
-               'lean_cap': bool(f.get('lean_cap')),
-               'identity': {k: f['identity'].get(k) for k in ('competition', 'event_id', 'player_id')},
-               'offer': {'found': True, 'variant': o.get('variant'), 'sides': sorted(sides),
-                         'mult_over': (sides.get('over') or {}).get('multiplier'),
-                         'mult_under': (sides.get('under') or {}).get('multiplier'),
-                         'player': o.get('player'), 'opponent': o.get('opponent'), 'tour': o.get('tour'),
-                         'observed_at': o.get('observed_at'), 'board_built_at': board.get('built_at')},
-               'inputs_cols': ['event_id', 'date', 'value', 'known_at', 'best_of', 'surface', 'opponent', 'source'],
-               'inputs': inputs}
-        if _append(d, now, rec, counts):
-            logged[fid] = {'start': f.get('start')}
-            counts['f'] += 1
-    for eid, ev in sorted(events.items(), key=lambda kv: (kv[1]['start'], kv[0])):
-        if time.monotonic() >= deadline:
-            counts['budget_left'] += 1
-            continue
-        st = mstate.setdefault(eid, {'start': ev['start']})
-        _price(d, now, eid, ev, prices.get(eid) if isinstance(prices, dict) else None, st, counts)
-        last = st.get('m_at')
-        if last and (now - parse_utc(last)).total_seconds() < MATCH_EVERY_S:
-            continue
-        block = _match_block(eid, ev, by_id, by_comp, contexts, reader, now, counts, deadline)
-        if block is None:                       # the time budget ran out mid-match: nothing partial is written
-            counts['budget_left'] += 1
-            continue
-        h = _hash({k: v for k, v in block.items() if k != 'as_of'})    # same content read later is not new
-        if h == st.get('m_hash'):
-            st['m_at'] = _iso(now)
-            counts['unchanged'] += 1
-            continue
-        rec = {'v': VERSION, 'kind': 'm', 'logged_at': _iso(now), **block}
-        if _append(d, now, rec, counts):
-            st.update(m_hash=h, m_at=_iso(now))
-            counts['m'] += 1
-    _atomic(d / 'state.json', {'v': VERSION, 'at': _iso(now), 'logged': logged, 'matches': mstate})
-    _housekeep(d, now)
+    try:
+        for key, f in todo:
+            eid = f['identity']['event_id']
+            events.setdefault(eid, {'start': f['start'], 'competition': f['identity'].get('competition'),
+                                    'props': set()})['props'].add((f.get('stat'), f.get('scope')))
+            fid = f.get('id') or ''
+            if fid in logged:
+                counts['unchanged'] += 1
+                continue
+            if time.monotonic() >= f_deadline:
+                counts['budget_left'] += 1
+                continue
+            o = offers.get(key) or {}
+            if not o:
+                counts['offer_missing'] += 1        # not on the board now (carried publication): retried until the start
+                continue
+            match = by_id.get(eid)
+            if match and f['identity']['player_id'] not in {p.get('id') for p in match.get('participants') or []}:
+                counts['player_not_in_match'] += 1
+            status, rows = inputs.get(fid)
+            if status in ('read_error', 'deferred'):
+                counts['input_errors' if status == 'read_error' else 'input_deferred'] += 1
+                n = (tries.get(fid) or {}).get('n', 0) + 1
+                if n < INPUT_TRIES:
+                    tries[fid] = {'start': f.get('start'), 'n': n}
+                    continue                         # retried next run (bounded), never logged on a transient error
+                status = 'read_error'                # INPUT_TRIES runs failed: logged with its price, inputs None
+            sides = o.get('sides') if isinstance(o.get('sides'), dict) else {}
+            rec = {'v': VERSION, 'kind': 'f', 'logged_at': _iso(now), 'forecast_id': fid, 'offer_key': key,
+                   'made_at': f.get('made_at'), 'start': f.get('start'), 'platform': f.get('platform'),
+                   'offer_id': f.get('offer_id'), 'offer_revision': f.get('offer_revision'), 'stat': f.get('stat'),
+                   'scope': f.get('scope'), 'line': f.get('line'), 'side': f.get('side'), 'p_side': f.get('p_side'),
+                   'p_over': f.get('p_over'), 'p_under': f.get('p_under'), 'p_push': f.get('p_push'),
+                   'projection': f.get('projection'), 'range80': f.get('range80'), 'sample': f.get('sample'),
+                   'grade': f.get('grade'), 'letter_basis': f.get('letter_basis'), 'model_version': f.get('model_version'),
+                   'distribution': f.get('distribution'), 'context_used': f.get('context_used'),
+                   'format_rule': f.get('format_rule'), 'thin_tier': (f.get('thin_model') or {}).get('tier'),
+                   'lean_cap': bool(f.get('lean_cap')),
+                   'identity': {k: f['identity'].get(k) for k in ('competition', 'event_id', 'player_id')},
+                   'offer': {'found': True, 'variant': o.get('variant'), 'sides': sorted(sides),
+                             'mult_over': (sides.get('over') or {}).get('multiplier'),
+                             'mult_under': (sides.get('under') or {}).get('multiplier'),
+                             'player': o.get('player'), 'opponent': o.get('opponent'), 'tour': o.get('tour'),
+                             'observed_at': o.get('observed_at'), 'board_built_at': built_at},
+                   'inputs_cols': INPUT_COLS, 'inputs_status': status, 'inputs': rows}
+            if sink.append(rec):
+                logged[fid] = {'start': f.get('start')}
+                tries.pop(fid, None)
+                counts['f'] += 1
+        del offers
+        prices = _load(root, 'market-prices.json', {})
+        contexts = _load(root, 'match-context.json', {})
+        # never-logged matches first, then the least recently tried: a match that never fits cannot block the rest
+        order = sorted(events.items(), key=lambda kv: (1 if (mstate.get(kv[0]) or {}).get('m_hash') else 0,
+                                                       (mstate.get(kv[0]) or {}).get('m_try_at') or '',
+                                                       kv[1]['start'], kv[0]))
+        for eid, ev in order:
+            if time.monotonic() >= deadline:
+                counts['budget_left'] += 1
+                continue
+            st = mstate.setdefault(eid, {'start': ev['start']})
+            _price(sink, now, eid, ev, prices.get(eid) if isinstance(prices, dict) else None, st, counts)
+            last = st.get('m_at')
+            if last and (now - parse_utc(last)).total_seconds() < MATCH_EVERY_S:
+                continue
+            st['m_try_at'] = _iso(now)
+            block = _match_block(eid, ev, by_id, by_comp, contexts, reader, now, counts, deadline)
+            if block is None:                       # the time budget ran out mid-match: nothing partial is written
+                counts['m_timeouts'] += 1
+                counts['budget_left'] += 1
+                continue
+            h = _hash({k: v for k, v in block.items() if k != 'as_of'})    # same content read later is not new
+            if h == st.get('m_hash'):
+                st['m_at'] = _iso(now)
+                counts['unchanged'] += 1
+                continue
+            rec = {'v': VERSION, 'kind': 'm', 'logged_at': _iso(now), **block}
+            if sink.append(rec):
+                st.update(m_hash=h, m_at=_iso(now))
+                counts['m'] += 1
+    finally:
+        inputs.close()
+        if hasattr(reader, 'close'):
+            reader.close()
+    if isinstance(reader, StoreReader):
+        counts['store_errors'] += len(reader.failed)
+        counts['store_statements'] = reader.statements
+    _atomic(d / 'state.json', {'v': VERSION, 'at': _iso(now), 'logged': logged, 'input_tries': tries,
+                               'matches': mstate})
+    if time.monotonic() < deadline:
+        _housekeep(d, now)
+    counts['run_ms'] = round((time.monotonic() - t0) * 1000)
     return counts
-
-
-class _OutOfTime(Exception):
-    pass
 
 
 def _histories(reader, comp, pid, wants, before, counts, deadline):
@@ -299,6 +468,10 @@ def _histories(reader, comp, pid, wants, before, counts, deadline):
             raise _OutOfTime
         try:
             out[f'{stat}|{scope}'] = reader(comp, pid, stat, scope, before)
+        except (_OutOfTime, KeyboardInterrupt, SystemExit):
+            raise
+        except _StoreDown:
+            out[f'{stat}|{scope}'] = None              # counted once per store in store_errors
         except Exception:
             counts['history_errors'] += 1
             out[f'{stat}|{scope}'] = None
@@ -341,7 +514,7 @@ def _match_block_inner(eid, ev, by_id, by_comp, contexts, reader, now, counts, d
     return block
 
 
-def _price(d, now, eid, ev, entry, st, counts):
+def _price(sink, now, eid, ev, entry, st, counts):
     if not isinstance(entry, dict):
         return
     for venue, q in sorted(entry.items()):
@@ -358,43 +531,39 @@ def _price(d, now, eid, ev, entry, st, counts):
             continue
         rec = {'v': VERSION, 'kind': 'x', 'logged_at': _iso(now), 'event_id': eid, 'start': ev['start'], 'venue': venue,
                'checked_at': q.get('checked_at'), 'outcomes': outs}
-        if _append(d, now, rec, counts):
+        if sink.append(rec):
             st[sk] = {'mids': mids, 'at': _iso(now)}
             counts['x'] += 1
 
 
-def _append(d, now, rec, counts):
-    path = d / f"inputs-{now.strftime('%Y%m%d')}.jsonl"
-    line = (json.dumps(rec, separators=(',', ':'), default=str) + '\n').encode('utf-8')
-    try:
-        size = path.stat().st_size
-    except OSError:
-        size = 0
-    if size + len(line) > DAY_CAP_BYTES:
-        counts['dropped_day_cap'] += 1
-        return False
-    with open(path, 'ab') as fh:
-        fh.write(line)
-    return True
+def _sha_file(path, opener=open):
+    h = hashlib.sha256()
+    with opener(path, 'rb') as fh:
+        for chunk in iter(lambda: fh.read(1 << 16), b''):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def _housekeep(d, now):
-    """gzip at most one finished day a run; drop files past retention; keep the folder under TOTAL_CAP_BYTES."""
+    """gzip at most one finished day a run, verified byte for byte before the plain file is replaced. Never removes a
+    capture file otherwise (no retention, no size sweep: the caps are skip-and-count in _Sink)."""
     today = f"inputs-{now.strftime('%Y%m%d')}.jsonl"
     plain = sorted(p for p in d.glob('inputs-*.jsonl') if p.name != today)
-    if plain:
-        src = plain[0]
-        with open(src, 'rb') as a, gzip.open(str(src) + '.gz', 'wb') as b:
-            shutil.copyfileobj(a, b)
-        src.unlink()
-    cut = (now - timedelta(days=RETENTION_DAYS)).strftime('%Y%m%d')
-    for p in sorted(d.glob('inputs-*.jsonl*')):
-        if p.name[7:15] < cut:
-            p.unlink()
-    files = sorted(d.glob('inputs-*.jsonl*'))
-    total = sum(p.stat().st_size for p in files)
-    for p in files:
-        if total <= TOTAL_CAP_BYTES or p.name == today:
-            break
-        total -= p.stat().st_size
-        p.unlink()
+    if not plain:
+        return
+    src = plain[0]
+    gz = src.with_name(src.name + '.gz')
+    want = _sha_file(src)
+    if gz.exists():                                  # an earlier run stopped between the rename and the unlink
+        if _sha_file(gz, gzip.open) == want:
+            src.unlink()
+        return                                        # a different .gz of the same day: leave both, never overwrite
+    tmp = src.with_name(src.name + '.gz.tmp')
+    with open(src, 'rb') as a, gzip.open(tmp, 'wb') as b:
+        for chunk in iter(lambda: a.read(1 << 16), b''):
+            b.write(chunk)
+    if _sha_file(tmp, gzip.open) != want:
+        tmp.unlink()
+        return
+    os.replace(tmp, gz)
+    src.unlink()

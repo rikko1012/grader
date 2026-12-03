@@ -175,18 +175,36 @@ def test_errors_are_counted_never_raised(root, monkeypatch):
     assert tn.run('tennis', NOW)['error'].startswith('ZeroDivisionError')
 
 
-def test_day_cap_retention_and_gzip(root, monkeypatch):
+def test_day_cap_gzip_and_nothing_is_ever_deleted(root, monkeypatch):
     monkeypatch.setenv(tn.FLAG, '1')
     d = root / tn.DIR_NAME
     d.mkdir()
-    (d / 'inputs-20260901.jsonl.gz').write_bytes(b'old')              # past 75 days: removed
-    (d / 'inputs-20261202.jsonl').write_text('{"kind":"f"}\n')           # a finished day: gzipped
+    (d / 'inputs-20260901.jsonl.gz').write_bytes(b'old')              # far past any retention: KEPT (never deleted)
+    (d / 'inputs-20261202.jsonl').write_bytes(b'{"kind":"f"}\n')          # a finished day: gzipped, verified
     monkeypatch.setattr(tn, 'DAY_CAP_BYTES', 500)
     out = tn.run('tennis', NOW, read_history=Reader())
     assert out['dropped_day_cap'] >= 1
     names = sorted(p.name for p in d.iterdir())
-    assert 'inputs-20260901.jsonl.gz' not in names and 'inputs-20261202.jsonl.gz' in names
-    assert 'inputs-20261202.jsonl' not in names
+    assert 'inputs-20260901.jsonl.gz' in names and (d / 'inputs-20260901.jsonl.gz').read_bytes() == b'old'
+    assert 'inputs-20261202.jsonl.gz' in names and 'inputs-20261202.jsonl' not in names
+    assert gzip.decompress((d / 'inputs-20261202.jsonl.gz').read_bytes()) == b'{"kind":"f"}\n'
+    assert not [n for n in names if n.endswith('.tmp')]
+
+
+def test_total_cap_skips_and_counts_and_never_removes_old_days(root, monkeypatch):
+    monkeypatch.setenv(tn.FLAG, '1')
+    d = root / tn.DIR_NAME
+    d.mkdir()
+    old = {f'inputs-202610{i:02}.jsonl.gz': bytes([i]) * 400 for i in range(1, 6)}       # 2,000 bytes of held days
+    for name, body in old.items():
+        (d / name).write_bytes(body)
+    monkeypatch.setattr(tn, 'TOTAL_CAP_BYTES', 2_500)
+    out = tn.run('tennis', NOW, read_history=Reader())
+    assert out['dropped_total_cap'] >= 1                 # over the cap: skipped and counted
+    for name, body in old.items():                       # the holdout's days are all still there, unchanged
+        assert (d / name).read_bytes() == body
+    total = sum(p.stat().st_size for p in d.glob('inputs-*.jsonl*'))
+    assert total <= 2_500
 
 
 def test_record_sizes_match_the_documented_budget(root, monkeypatch):
@@ -258,3 +276,137 @@ def test_budget_running_out_mid_match_writes_no_partial_match_record(root, monke
     out = tn.run('tennis', NOW, budget_s=6, read_history=Reader())     # f logged, then the match runs out of time
     assert out['m'] == 0 and out['budget_left'] >= 1
     assert not [r for r in _records(root) if r['kind'] == 'm']
+
+
+def _store_rows(path, pid, n_events, before_cut='2026-12-03T10:00:00Z'):
+    """A fixture store exercising every branch of the live history rule."""
+    rows = []
+    for i in range(n_events):
+        eid = f'wta:espn:wta:tour:e{i:03}'
+        day = f'2026-{10 + i // 28:02}-{i % 28 + 1:02}'
+        start, known = f'{day}T12:00:00Z', f'{day}T18:00:00Z'
+        rows.append(Event(eid, 'wta', 2026, 'unknown', None, None, start, 'espn', status='final', observed_at=known,
+                          known_at=known))
+        for stat, value in (('games_won', 12 + i % 3), ('games_played', 22 + i % 4), ('sets_won', i % 3)):
+            rows.append(StatObservation(eid, 'wta', pid, 'player', 'full_game', 'no', stat, 'count', value, 'played',
+                                        'espn', f'{stat}{i}', True, known, known))
+    # a match known only after the cut, a match that starts after the cut, a set-1 row (other scope)
+    late = 'wta:espn:wta:tour:late'
+    rows += [Event(late, 'wta', 2026, 'unknown', None, None, '2026-12-02T12:00:00Z', 'espn', status='final',
+                   observed_at='2026-12-04T00:00:00Z', known_at='2026-12-04T00:00:00Z'),
+             StatObservation(late, 'wta', pid, 'player', 'full_game', 'no', 'games_won', 'count', 9, 'played', 'espn',
+                             'late', True, '2026-12-04T00:00:00Z', '2026-12-04T00:00:00Z')]
+    fut = 'wta:espn:wta:tour:future'
+    rows += [Event(fut, 'wta', 2026, 'unknown', None, None, '2026-12-03T12:00:00Z', 'espn', status='scheduled',
+                   observed_at='2026-12-01T00:00:00Z', known_at='2026-12-01T00:00:00Z'),
+             StatObservation(fut, 'wta', pid, 'player', 'full_game', 'no', 'games_won', 'count', 1, 'played', 'espn',
+                             'fut', True, '2026-12-02T00:00:00Z', '2026-12-02T00:00:00Z'),
+             StatObservation('wta:espn:wta:tour:e000', 'wta', pid, 'player', 'set1', 'no', 'games_won', 'count', 4,
+                             'played', 'espn', 'set1', True, '2026-10-01T18:00:00Z', '2026-10-01T18:00:00Z')]
+    with closing(store.connect(path)) as c:
+        store.put_many(c, rows)
+
+
+def test_store_reader_equals_the_live_history_rule_with_batched_event_lookups(tmp_path, monkeypatch):
+    """Review 2026-12-03 major: one unmemoised store._any_event per stored match per stat (~12 ms each in production)
+    starved the 'm' records. The capture reader must give the live rule's exact answer without per-event lookups."""
+    from sports import expansion_history as history
+    monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
+    path = isolated_database(tmp_path, 'wta')
+    pid = 'wta:player:espn:77'
+    _store_rows(path, pid, 45)
+    before = '2026-12-03T10:00:00Z'
+    sig = history._file_signature(path)
+    want = {stat: [[g['event_id'], g['date'], g['value'], g['known_at']]
+                   for g in history._history.__wrapped__(str(path), sig, pid, stat, 'full_game', before)]
+            for stat in ('games_won', 'games_played', 'sets_won')}
+    assert len(want['games_won']) == 20 and want['games_won'][0][0] == 'wta:espn:wta:tour:e044'
+
+    def no_single_lookups(*a, **k):
+        raise AssertionError('per-event lookup')
+    monkeypatch.setattr(store, '_any_event', no_single_lookups)
+    got = {stat: tn._read_history('wta', pid, stat, 'full_game', before) for stat in want}
+    assert got == want
+    reader = tn.StoreReader()
+    try:
+        for stat in want:
+            assert reader('wta', pid, stat, 'full_game', before) == want[stat]
+        # 3 stat reads + ONE batched event statement for the player's 46 events (memo serves the other two stats)
+        assert reader.statements == 4
+    finally:
+        reader.close()
+
+
+def test_a_match_that_never_fits_does_not_block_the_others(root, monkeypatch):
+    monkeypatch.setenv(tn.FLAG, '1')
+    other_eid, q1, q2 = 'wta:365scores:wta125:7903:4904999', 'wta:player:365scores:1', 'wta:player:365scores:2'
+    doc = json.loads((root / 'forecasts.json').read_text())
+    board = json.loads((root / 'board.json').read_text())
+    offer = {**board['offers'][0], 'offer_id': 'ud-9', 'player': 'Anna One', 'opponent': 'Bea Two',
+             'start': '2026-12-03T16:00:00Z'}
+    board['offers'].append(offer)
+    doc['forecasts'][offer_key(offer)] = {**_forecast(offer, 'f9', start=offer['start']),
+                                          'identity': {'competition': 'wta125', 'event_id': other_eid, 'player_id': q1}}
+    atomic_json(root / 'forecasts.json', doc)
+    atomic_json(root / 'board.json', board)
+    matches = json.loads((root / 'current-matches.json').read_text())
+    matches.append({'event_id': other_eid, 'competition': 'wta125', 'start': offer['start'], 'best_of': 3,
+                    'participants': [{'id': q1, 'name': 'Anna One'}, {'id': q2, 'name': 'Bea Two'}]})
+    atomic_json(root / 'current-matches.json', matches)
+    clock = [0.0]
+    monkeypatch.setattr(tn.time, 'monotonic', lambda: clock[0])
+
+    class Slow(Reader):                     # the earlier match's players are too slow to ever fit in one run
+        def __call__(self, comp, pid, stat, scope, before):
+            if pid in (P1, P2, T1, T2):
+                clock[0] += 100
+            return super().__call__(comp, pid, stat, scope, before)
+    seen = set()
+    for minute in range(3):
+        out = tn.run('tennis', f'2026-12-03T10:{minute:02}:00Z', budget_s=4, read_history=Slow())
+        seen |= {r['event_id'] for r in _records(root) if r['kind'] == 'm'}
+    assert other_eid in seen and out['m_timeouts'] >= 1
+
+
+def test_store_that_fails_to_open_is_not_retried_in_the_same_run(root, monkeypatch):
+    monkeypatch.setenv(tn.FLAG, '1')
+    for comp in ('wta125', 'wta'):
+        with closing(store.connect(isolated_database(root.parent, comp))):
+            pass
+    calls = []
+
+    def broken(path=None, read_only=False):
+        calls.append(str(path))
+        raise sqlite3.OperationalError('database is locked')
+    monkeypatch.setattr(store, 'connect', broken)
+    out = tn.run('tennis', NOW)                          # the real reader
+    assert out['m'] == 1 and out['store_errors'] == 2    # match record written (histories None), errors counted once
+    assert sorted(calls) == sorted({str(isolated_database(root.parent, c)) for c in ('wta125', 'wta')})
+
+
+def test_input_read_error_is_retried_then_logged_with_its_status(root, monkeypatch):
+    monkeypatch.setenv(tn.FLAG, '1')
+    (root / 'forecasts.db').write_bytes(b'not a database' * 100)
+    for minute in range(tn.INPUT_TRIES - 1):
+        out = tn.run('tennis', f'2026-12-03T10:0{minute}:00Z', read_history=Reader())
+        assert out['f'] == 0 and out['input_errors'] == 1           # transient error: not logged, retried
+    out = tn.run('tennis', '2026-12-03T10:09:00Z', read_history=Reader())
+    assert out['f'] == 1
+    f = next(r for r in _records(root) if r['kind'] == 'f')
+    assert f['inputs'] is None and f['inputs_status'] == 'read_error' and f['offer']['mult_over'] == 0.85
+
+
+def test_learning_status_is_written_before_the_shadow_runs(learning_setup, monkeypatch):
+    from sports import expansion_board as boards
+    monkeypatch.setenv(tn.FLAG, '1')
+    status = boards.root('tennis') / 'learning-status.json'
+    if status.exists():
+        status.unlink()
+
+    def killed(*a, **k):
+        raise KeyboardInterrupt                           # stands in for a kill inside the shadow step
+    monkeypatch.setattr(tn, 'run', killed)
+    with pytest.raises(KeyboardInterrupt):
+        learn.cycle('tennis', '2026-11-17T21:00:00Z')
+    doc = json.loads(status.read_text(encoding='utf-8'))
+    assert 'published_model' in doc and 'tn_shadow' not in doc
