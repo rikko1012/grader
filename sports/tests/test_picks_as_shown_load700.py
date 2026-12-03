@@ -11,7 +11,8 @@ SPORTS_SERVICE_THREADS requests at once (a connection waits SPORTS_SERVICE_QUEUE
 the other members queue in the listen backlog (1,024). The 700 members are admitted the same way here (_admitted), so
 at most THREADS threads reach the store pool, as live. Was: 700 threads straight into web.dispatch, ~696 of them waiting
 on the 4-slot pool's 1 s DB_WAIT_S at once - a shape the live service cannot produce; its tail crossed 1 s on slow CI
-runners (2 of 6 sports jobs on 2026-12-03, both the ~655 s runs: 5 x 503). A canned 503 counts as a refusal."""
+runners (2 of the 6 sports jobs with a junit record of it on 2026-12-03, both the ~655 s runs: 3 and 5 x 503). A canned
+503 counts as a refusal."""
 import json
 import threading
 
