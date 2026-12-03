@@ -152,7 +152,10 @@ def _fc(fid, po, pu, pp, kind="scout"):
 def test_as_shown_entries_carry_the_served_basis_and_reason():
     xg = {c["name"]: c["x"] for c in json.loads(GRID_FIX.read_text(encoding="utf-8"))}
     sides = [{"side": "over", "offered": True}, {"side": "under", "offered": True}]
-    qs = [{"forecast_id": "f_pb", "record_id": "r_pb", "platform": "underdog", "line": 20.0, "x": xg["pb1_C"], "sides": sides},
+    qs = [{"forecast_id": "f_pb", "record_id": "r_pb", "platform": "underdog", "line": 20.0, "x": xg["pb1_C_pp10"],
+           "sides": sides},
+          {"forecast_id": "f_pbl", "record_id": "r_pbl", "platform": "underdog", "line": 20.0, "x": xg["pb1_C"],
+           "sides": sides},                              # pb-1 limit: Lean on both bases - staked as main, no pb reason
           {"forecast_id": "f_n4", "record_id": "r_n4", "platform": "underdog", "line": 20.0, "x": xg["A_mkover_n4"],
            "sides": sides},
           {"forecast_id": "f_half", "record_id": "r_half", "platform": "underdog", "line": 20.5, "x": xg["half_over"],
@@ -165,15 +168,20 @@ def test_as_shown_entries_carry_the_served_basis_and_reason():
            "line_read": {"f": "f_half"}, "sides": sides},                                    # a line read: never recorded
           {"forecast_id": "f_mkt", "record_id": "r_mkt", "platform": "underdog", "line": 20.5, "x": xg["half_over"],
            "sides": sides}]                                                                  # a market-only forecast
-    fcs = {"f_pb": _fc("f_pb", 0.52, 0.43, 0.05), "f_n4": _fc("f_n4", 0.55, 0.40, 0.05), "f_half": _fc("f_half", 0.56, 0.44, 0.0),
+    fcs = {"f_pb": _fc("f_pb", 0.50, 0.40, 0.10), "f_pbl": _fc("f_pbl", 0.52, 0.43, 0.05),
+           "f_n4": _fc("f_n4", 0.55, 0.40, 0.05), "f_half": _fc("f_half", 0.56, 0.44, 0.0),
            "f_held": _fc("f_held", 0.9, 0.1, 0.0), "f_cf": _fc("f_cf", 0.56, 0.44, 0.0),
            "f_mkt": _fc("f_mkt", 0.5, 0.5, 0.0, kind="market")}
     es = {e["record_id"]: e for e in snapshots.as_shown_entries("nba", [{"stat": "points", "quotes": qs}], fcs, "T")}
-    assert set(es) == {"r_pb", "r_n4", "r_half", "r_held", "r_cf"}
+    assert set(es) == {"r_pb", "r_pbl", "r_n4", "r_half", "r_held", "r_cf"}
     pb = es["r_pb"]
-    assert (pb["side"], pb["grade"], pb["chance"], pb["basis"]) == ("over", "Lean", 0.5474, "excl_push")
-    assert (pb["p_win"], pb["p_loss"], pb["p_push"], pb["reason"]) == (0.52, 0.43, 0.05, "pb")
+    assert (pb["side"], pb["grade"], pb["chance"], pb["basis"]) == ("over", "Lean", 0.5556, "excl_push")
+    assert (pb["p_win"], pb["p_loss"], pb["p_push"], pb["reason"]) == (0.50, 0.40, 0.10, "pb")
     assert pb["detail"]["gr0"] == "C" and pb["versions"]["pb"] == "pb-1" and pb["versions"]["pbasis"] == "pb-2"
+    pbl = es["r_pbl"]
+    assert (pbl["side"], pbl["grade"], pbl["chance"], pbl["basis"]) == ("over", "Lean", 0.5474, "excl_push")
+    assert (pbl["p_win"], pbl["p_loss"], pbl["p_push"], pbl["reason"]) == (0.52, 0.43, 0.05, None)
+    assert pbl["detail"]["gr0"] == "C" and "pb" not in pbl["detail"] and "pb" not in pbl["versions"]
     assert es["r_n4"]["reason"] == "pe" and es["r_n4"]["chance"] == 0.5789 and es["r_n4"]["grade"] == "Lean"
     h = es["r_half"]
     assert (h["basis"], h["chance"], h["p_win"], h["p_push"], h["offered"], h["reason"]) == \
@@ -408,8 +416,8 @@ def test_restored_side_holds_stay_inspectable_and_their_wording_claims_nothing()
 def test_guard_row_to_shown_as_end_to_end_on_a_real_build_row():
     """The quote dicts the snapshot build really produces (guard_row on a market row): the as-shown row carries the offered
     sides, the push chance and the basis the served x states."""
-    fcs = {"f1": {"forecast_id": "f1", "model_version": "sm-1", "kind": "scout", "p_over": 0.52, "p_under": 0.43,
-                  "p_push": 0.05, "projection_mean": 20.4, "line": 20.0, "forecast_at": "2026-12-02T12:00:00Z"},
+    fcs = {"f1": {"forecast_id": "f1", "model_version": "sm-1", "kind": "scout", "p_over": 0.50, "p_under": 0.42,
+                  "p_push": 0.08, "projection_mean": 20.4, "line": 20.0, "forecast_at": "2026-12-02T12:00:00Z"},
            "f2": {"forecast_id": "f2", "model_version": "sm-1", "kind": "scout", "p_over": 0.58, "p_under": 0.42,
                   "p_push": 0.0, "projection_mean": 21.5, "line": 20.5, "forecast_at": "2026-12-02T12:00:00Z"}}
     q1 = {"platform": "prizepicks", "record_id": "r1", "line": 20.0, "forecast_id": "f1", "variant": "standard",
@@ -428,8 +436,8 @@ def test_guard_row_to_shown_as_end_to_end_on_a_real_build_row():
     out = snapshots.write_as_shown({"league": "nba", "built_at": "2026-12-03T12:00:00Z"}, rows, fcs)
     assert out == {"version": "sh-2", "entries": 2, "pre_activation": 0, "new": 2}
     a = shown.as_shown_many(["f1", "f2"])
-    assert a["f1"]["offered"] == [True, False] and a["f1"]["p_push"] == 0.05 and a["f1"]["basis"] == "excl_push"
-    assert a["f1"]["chance"] == q1["x"]["pd"] and a["f1"]["p_win"] == 0.52 and a["f1"]["reason"] == "pb"
+    assert a["f1"]["offered"] == [True, False] and a["f1"]["p_push"] == 0.08 and a["f1"]["basis"] == "excl_push"
+    assert a["f1"]["chance"] == q1["x"]["pd"] and a["f1"]["p_win"] == 0.50 and a["f1"]["reason"] == "pb"
     assert a["f2"]["offered"] == [True, True] and a["f2"]["p_push"] == 0.0 and a["f2"]["basis"] == "incl_push"
     assert a["f2"]["chance"] == 0.58 and a["f2"]["grade"] == q2["x"]["gr"]
     # the next build serves the same forecasts again: nothing new, the first rows stay

@@ -45,10 +45,14 @@ def test_whole_number_nba_quote_leans_over_on_the_no_push_chance():
     assert "pe" not in x                                   # no market chance at this line: no edge either way
     assert x["gr"] == board_view.research_grade(po / (1 - pp)) == "Lean"     # banded from 0.5158
     # a band the conditional chance reaches: 0.52 / 0.43 / 0.05 -> 0.5474 = C (unconditional 0.52 would be Lean): pb-1
-    # shows it as a Lean (0U), the band letter kept in gr0 (Codex decision A: the display alone authorizes no stake)
+    # shows it as a Lean, the band letter kept in gr0 (Codex decision A: the display alone authorizes no stake). pb-1
+    # limit: a Lean on the same side on both bases keeps main's stake - no pb (0U) marker
     x2, _ = board_view.quote_x("nba", "points", 0.52, 0.43, 20.4, 20.0, None, L10, model_pp=0.05)
-    assert x2["ln"] == "over" and x2["gr"] == "Lean" and x2["gr0"] == "C" and x2["pb"] is True
+    assert x2["ln"] == "over" and x2["gr"] == "Lean" and x2["gr0"] == "C" and "pb" not in x2
     assert x2["mw"] == board_view.PB_WHY and board_view.research_grade(0.52) == "Lean"
+    # the same C band with NO side on the unconditional basis (0.50 is not above 50%): pb-1 0U
+    x3, _ = board_view.quote_x("nba", "points", 0.50, 0.42, 20.4, 20.0, None, L10, model_pp=0.08)
+    assert x3["ln"] == "over" and x3["gr"] == "Lean" and x3["gr0"] == "C" and x3["pb"] is True and x3["pd"] == 0.5435
 
 
 def test_push_conditioning_reads_the_market_on_the_same_basis():
@@ -189,11 +193,16 @@ def test_grade_marks_carry_the_restored_side_and_letter_for_reads_lean(monkeypat
 
 def test_tracked_pick_letter_matches_the_board_on_a_whole_line(monkeypatch):
     monkeypatch.setattr(grade_rules, "marks", lambda lg: {})
-    fc = SimpleNamespace(p_over=0.52, p_under=0.43, p_push=0.05, model_version="sm-1", line=20.0, projection_mean=20.6,
+    fc = SimpleNamespace(p_over=0.56, p_under=0.40, p_push=0.04, model_version="sm-1", line=20.0, projection_mean=20.6,
                          stat="points", forecast_id="f1")
-    assert picks.research_grade(fc, "over", "nba") == "C"          # = the board: 0.52 / 0.95 = 0.547
-    shown = {"p_over": 0.52, "p_under": 0.43, "p_push": 0.05}
-    assert picks.research_grade(fc, "over", "nba", shown) == "C"
+    assert picks.research_grade(fc, "over", "nba") == "B"          # = the board: 0.56 / 0.96 = 0.583 (C at 0.56 raw)
+    shown = {"p_over": 0.56, "p_under": 0.40, "p_push": 0.04}
+    assert picks.research_grade(fc, "over", "nba", shown) == "B"
+    # pb-1: a band only the no-push basis reaches is the board's Lean (x.gr) - with or without the board's marks file
+    fc2 = SimpleNamespace(p_over=0.52, p_under=0.43, p_push=0.05, model_version="sm-1", line=20.0, projection_mean=20.6,
+                          stat="points", forecast_id="f2")
+    assert picks.research_grade(fc2, "over", "nba") == "Lean"      # 0.547 = C only excluding pushes; 0.52 = Lean
+    assert picks.research_grade(fc2, "over", "nba", {"p_over": 0.52, "p_under": 0.43, "p_push": 0.05}) == "Lean"
 
 
 def test_classic_slip_pool_lean_rule_is_push_conditional_for_nba_only():
@@ -282,8 +291,9 @@ BONES = dict(po=0.3673, pu=0.463, pp=0.1698, mu=3.7, line=4.0, mkc={"po": 0.3725
 
 
 def test_pb1_marks_a_side_or_letter_that_exists_only_if_no_push():
-    c, _ = board_view.quote_x("nba", "points", 0.52, 0.43, 20.4, 20.0, None, L10, model_pp=0.05)
-    assert c["gr"] == "Lean" and c["gr0"] == "C" and c["pb"] is True and c["pl"] == 0.52 and c["pd"] == 0.5474
+    c, _ = board_view.quote_x("nba", "points", 0.54, 0.36, 21.0, 20.0, None, L10, model_pp=0.10)
+    assert board_view.research_grade(0.54) == "C" and board_view.research_grade(0.54 / 0.90) == "A"
+    assert c["gr"] == "Lean" and c["gr0"] == "A" and c["pb"] is True and c["pl"] == 0.54 and c["pd"] == 0.6
     r, _ = board_view.quote_x("nba", "points", 0.49, 0.46, 20.4, 20.0, None, L10, model_pp=0.05)
     assert r["ln"] == "over" and r["pb"] is True                           # the side itself needs the no-push basis
     b, _ = board_view.quote_x("nba", "assists", BONES["po"], BONES["pu"], BONES["mu"], BONES["line"], BONES["mkc"], L10,
@@ -299,6 +309,11 @@ def test_pb1_marks_a_side_or_letter_that_exists_only_if_no_push():
     assert board_view.push_basis("nba", "points", 0.52, 0.43, 20.4, 20.0, 0.05) is True
     assert board_view.push_basis("nfl", "points", 0.52, 0.43, 20.4, 20.0, 0.05) is False
     assert board_view.push_basis("nba", "points", 0.52, 0.43, 20.4, 20.0, 0.0) is False
+    # pb-1 limit: the letter is demoted (push_basis) but the 0U rule needs the stake to depend on the no-push basis
+    assert board_view.push_basis_stake("nba", "points", 0.52, 0.43, 20.4, 20.0, 0.05) is False   # Lean on both bases
+    assert board_view.push_basis_stake("nba", "points", 0.54, 0.36, 21.0, 20.0, 0.10) is True    # C raw, A excl.
+    assert board_view.push_basis_stake("nba", "points", 0.49, 0.46, 20.4, 20.0, 0.05) is True    # no side raw
+    assert board_view.push_basis_stake("nba", "points", 0.66, 0.30, 22.0, 20.0, 0.04) is False   # not push_basis
 
 
 # ------------------------------------------------------------------------------------------------ caller threading (finding 7)
@@ -322,9 +337,9 @@ def test_guard_row_threads_the_forecast_push_and_the_calibrated_push(monkeypatch
     from sports import snapshots
     monkeypatch.setattr(board_view, "calibrated", lambda *a, **k: None)
     row = _grow("nba", "points", 20.0)
-    snapshots.guard_row("nba", row, {"f1": _gfc("f1", 20.0, 0.52, 0.43, 0.05, 20.4)}, GVIEW, "2026-12-03T21:00:00Z")
+    snapshots.guard_row("nba", row, {"f1": _gfc("f1", 20.0, 0.50, 0.42, 0.08, 20.4)}, GVIEW, "2026-12-03T21:00:00Z")
     x = row["quotes"][0]["x"]
-    assert x["ln"] == "over" and x["pp"] == 0.05 and x["gr0"] == "C" and x["gr"] == "Lean" and x["pb"] is True   # 0.547
+    assert x["ln"] == "over" and x["pp"] == 0.08 and x["gr0"] == "C" and x["gr"] == "Lean" and x["pb"] is True   # 0.5435
     # the ca path: the calibrated chance carries its own push chance - that one is used
     monkeypatch.setattr(board_view, "calibrated",
                         lambda *a, **k: {"po": 0.50, "pu": 0.44, "pp": 0.06, "v": "cal-mi-1:t", "raw": [0.52, 0.43, 0.05]})
@@ -357,14 +372,14 @@ def test_sheet_markets_threads_the_forecast_push(monkeypatch):
             for i, v in enumerate((14, 18, 26, 22, 19, 25, 21, 23, 17, 27), 1)]
     row = _grow("nba", "points", 20.0)
     row["quotes"][0]["platform"] = "prizepicks"
-    pf = {"forecasts": {"f1": dict(_gfc("f1", 20.0, 0.52, 0.43, 0.05, 20.4), research_only=True, for_revision=None)},
+    pf = {"forecasts": {"f1": dict(_gfc("f1", 20.0, 0.50, 0.42, 0.08, 20.4), research_only=True, for_revision=None)},
           "forecast_detail": {},
           "markets": [dict(row, position="C", team="NY", stat_label="Points", primary=True, capability="supported")]}
     m, _, _ = sheets.sheet_markets(pf, hist, "prizepicks", {"nba:e1": {"start_utc": "2099-01-01T00:00:00Z"}},
                                    "2026-12-03T21:00:00Z")
     x = m[0]["q"][0]["x"]
-    assert x["ln"] == "over" and x["pp"] == 0.05 and x["pb"] is True and x["gr"] == "Lean" and x["gr0"] == "C", x
-    assert x["pbasis"] == "excl_push" and x["pd"] == 0.5474
+    assert x["ln"] == "over" and x["pp"] == 0.08 and x["pb"] is True and x["gr"] == "Lean" and x["gr0"] == "C", x
+    assert x["pbasis"] == "excl_push" and x["pd"] == 0.5435
 
 
 # ------------------------------------------------------------------------------------------------ board, hub (findings 3, 4, 6)
@@ -452,12 +467,14 @@ def test_hub_fixture_x_are_the_x_quote_x_gives():
     import re
     src = (Path(__file__).resolve().parents[2] / "tests" / "test_n4_split_push_hub_1203.py").read_text(encoding="utf-8")
     lit = {}
-    for name in ("X_N4", "X_PB", "X_LEAN"):
+    for name in ("X_N4", "X_PB", "X_PBL", "X_LEAN"):
         body = re.search(name + r" = (\{.*?\})\s+#", src, re.S).group(1)
         lit[name] = eval(body, {"True": True, "False": False})           # noqa: S307 - a literal from our own test file
     assert lit["X_N4"] == _restored()[0]
-    assert lit["X_PB"] == board_view.quote_x("nba", "points", 0.52, 0.43, 20.4, 20.0, None, L10, platform="underdog",
-                                             model_pp=0.05)[0]
+    assert lit["X_PB"] == board_view.quote_x("nba", "points", 0.50, 0.42, 20.4, 20.0, None, L10, platform="underdog",
+                                             model_pp=0.08)[0]
+    assert lit["X_PBL"] == board_view.quote_x("nba", "points", 0.52, 0.43, 20.4, 20.0, None, L10, platform="underdog",
+                                              model_pp=0.05)[0]
     assert lit["X_LEAN"] == board_view.quote_x("nba", "points", 0.52, 0.48, 22.0, 20.5, {"po": 0.50, "pu": 0.50, "n": 3},
                                                L10)[0]
 
@@ -466,7 +483,7 @@ def test_best_prop_never_features_a_pb1_letter(monkeypatch):
     monkeypatch.setenv("NBA_BEST_PROP", "1")
     sides = [{"side": "over", "offered": True}, {"side": "under", "offered": True}]
     pb = {"record_id": "pb", "platform": "underdog", "line": 20.0, "sides": sides,
-          "x": board_view.quote_x("nba", "points", 0.52, 0.43, 20.4, 20.0, None, L10, model_pp=0.05)[0]}
+          "x": board_view.quote_x("nba", "points", 0.54, 0.36, 21.0, 20.0, None, L10, model_pp=0.10)[0]}
     ok = {"record_id": "ok", "platform": "prizepicks", "line": 20.5, "sides": sides, "x": {"ln": "over", "gr": "C", "pl": 0.51}}
     assert pb["x"]["pb"] is True and pb["x"]["pl"] > ok["x"]["pl"]
     rows = [{"event_id": "e1", "player_id": "p1", "quotes": [pb, ok]}]
@@ -480,9 +497,10 @@ def test_classic_slip_pool_leaves_out_a_pb1_leg():
     from sports.tests import slip_world as w
     c = store.connect()
     try:
-        got = w.world(c, [("pb", "TOR", 1, "over", 0.52, {"line": 20.0, "_f": {"push": 0.05}}),
+        got = w.world(c, [("pb", "TOR", 1, "over", 0.50, {"line": 20.0, "_f": {"push": 0.08}}),
                           ("ok", "BOS", 2, "over", 0.66, {"line": 20.0, "_f": {"push": 0.04}})])
-        assert board_view.push_basis("nba", "points", 0.52, 0.43, None, 20.0, 0.05) is True
+        assert board_view.push_basis("nba", "points", 0.50, 0.42, None, 20.0, 0.08) is True
+        assert board_view.push_basis_stake("nba", "points", 0.50, 0.42, None, 20.0, 0.08) is True
         assert board_view.push_basis("nba", "points", 0.66, 0.30, None, 20.0, 0.04) is False
         p = pool.build(c, "nba", "underdog", now=w.NOW)
         assert {leg["player_id"].split(":")[-1] for leg in p["legs"]} == {"ok"}, p["excluded"]

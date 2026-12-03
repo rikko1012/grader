@@ -372,6 +372,11 @@ def guard_reason(f, league, rid=None, held=(), chances=()):
     return f"held by the sanity guard: {board_view.SANITY_TEXT[code][6:]}" if code else None
 
 
+def _pb_lean(letter, demoted):
+    """pb-1 (board_view.push_basis): an A-C letter that exists only on the no-push basis is shown as Lean."""
+    return "Lean" if demoted and letter in ("A", "B", "C") else letter
+
+
 def _early(rid, o, platform, events, seen, now, now_s):
     """The checks of _evaluate that need no forecast (platform, gate, start, lock, freshness), in _evaluate's order.
     -> (exclusion text or None, start). build runs only these on every current offer while streaming; an offer
@@ -417,7 +422,10 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
     why = lean_mismatch(po, pu, f.projection_mean, o.line, side, o.league, pp)
     if why:
         return why, None
-    if board_view.push_basis(o.league, o.stat, po, pu, f.projection_mean, o.line, pp):
+    demoted = board_view.push_basis(o.league, o.stat, po, pu, f.projection_mean, o.line, pp)   # pb-1: letter -> Lean
+    mk0 = (market_at or {}).get(rid)
+    if board_view.push_basis_stake(o.league, o.stat, po, pu, f.projection_mean, o.line, pp,
+                                   {"po": mk0[0], "pu": mk0[1]} if mk0 is not None else None, platform):
         return "grade holds only when pushes are excluded", None     # pb-1 (board_view): Lean, 0U, never a slip leg
     if policy == "member":
         g = guard_reason(f, o.league, rid, held, (po, pu))
@@ -459,8 +467,10 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
            "prop_keys": prop_keys(o.league, o.player_id, o.stat),
            # rg-1: the board's research letter for this forecast / line (same unrounded chance, same lean rule)
            # mvlean-1 / os-2 (grade_rules): the board's own letter on this quote; bp-1: the board's featured best prop
-           "research_grade": grade_rules.letter_for(o.league, rid, side, board_view.research_grade(
-               cpo if side == "over" else cpu, o.league, o.stat))
+           # pb-1 limit: a letter only on the no-push basis is a Lean (as the board's x.gr), staked as main when the raw
+           # basis gives the same side as a Lean (board_view.push_basis_stake False)
+           "research_grade": grade_rules.letter_for(o.league, rid, side, _pb_lean(board_view.research_grade(
+               cpo if side == "over" else cpu, o.league, o.stat), demoted))
            if board_view.lean_of(cpo, cpu, f.projection_mean, float(o.line)) == side else None,
            "featured": grade_rules.featured(o.league, rid, side) or None}     # True, else None (absent - see leg_view)
     return None, leg

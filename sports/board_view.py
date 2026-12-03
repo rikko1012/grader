@@ -395,8 +395,11 @@ N4_STAKE_TEXT = "No stake: the market prices this side at least as high."
 # no_push(p_side, p_push), the hub's break-even gap) - never pd.
 # pb-1 (review 2026-12-03 finding 2; kept by Codex decision A: "the display correction alone does not authorize stakes"):
 # a push-conditioned row whose side or rg-1 letter exists ONLY on the no-push basis (the unconditional chance gives
-# another side or letter) is shown as a Lean (gr0 keeps the band letter for audit, mw the tooltip), x["pb"] = True: 0U on
-# every surface, never an Auto-build / slip-pool leg, pending separately validated entry eligibility.
+# another side or letter) is shown as a Lean (gr0 keeps the band letter for audit, mw the tooltip). pb-1 LIMIT
+# (main-session decision 2026-12-03, push_basis_stake): x["pb"] = True - 0U on every surface, never an Auto-build /
+# slip-pool leg, pending separately validated entry eligibility - ONLY when the stake depends on the no-push basis (main's
+# raw rule gives no side / another side / a hold / an A-C letter); a quote that is a Lean on the same side on both bases
+# keeps main's stake and stake text. No quote gains a stake over main.
 PB_STAKE_TEXT = "No stake: this side's grade holds only when pushes are excluded."
 PB_WHY = "Shown as Lean: this grade holds only when pushes are excluded"
 PBASIS_EXCL, PBASIS_INCL = "excl_push", "incl_push"
@@ -442,6 +445,33 @@ def push_basis(league, stat, po, pu, mu, line, model_pp=None):
         return False
     return research_grade(cpo if lc == "over" else cpu, league, stat) != research_grade(po if lu == "over" else pu,
                                                                                          league, stat)
+
+
+def push_basis_stake(league, stat, po, pu, mu, line, model_pp=None, mkc=None, platform=None, own_po=None):
+    """pb-1 LIMIT (main-session decision 2026-12-03 under Codex A: "Restored rows may stay Lean/0U; the display change does
+    not authorize stakes"): True when a push-conditioned quote's STAKE depends on the no-push basis - the pb-1 0U rule
+    (x["pb"], PB_STAKE_TEXT, never a leg) applies. That is when the side the no-push basis gives is NOT one main's rule
+    stakes with the same letter on the RAW unconditional chances: main gives no side or the other side (lean_of), main's
+    N4 drops it (the raw side chance at or below the raw market's), main's cap-3 holds it (read on the raw market), or main
+    gives it an A-C letter other than the no-push band (a lower band: pb-1 would show a Lean). False when the raw basis
+    gives the SAME side as a Lean (or the same band) - the quote is shown with main's letter, so it keeps main's stake
+    and stake text (a demoted band keeps gr0 / mw). No quote gains a stake over main. mkc = the market consensus as given
+    (unconditional / two-way), as main's signal reads it. False off NBA / on a half line / with no side."""
+    if po is None or pu is None or not push_cond_on(league, model_pp):
+        return False
+    line = float(line)
+    cpo, cpu = cond_model(po, pu, model_pp)
+    lc = lean_of(cpo, cpu, mu, line)
+    if lc is None:
+        return False
+    if lean_of(po, pu, mu, line) != lc:
+        return True                                    # the side itself needs the no-push basis
+    if mkc and (po if lc == "over" else pu) - (mkc["po"] if lc == "over" else mkc["pu"]) <= 0:
+        return True                                    # main's N4: main showed no side here
+    if price_cap(platform, lc, own_po, mkc):
+        return True                                    # main's cap-3 (raw market): main held the quote
+    gu = research_grade(po if lc == "over" else pu, league, stat)
+    return gu != research_grade(cpo if lc == "over" else cpu, league, stat) and gu != "Lean"
 
 
 def market_at(mk, record_id, line):
@@ -752,10 +782,13 @@ def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, vi
         sig["gr"] = research_grade(cpo if sig["ln"] == "over" else cpu, league, stat)
         if sig.get("pe") is False:                     # n4s-1: no positive edge -> Lean, never a letter (0U)
             sig["gr"] = "Lean"
-        elif push_basis(league, stat, po, pu, mu, line, model_pp):
-            sig["pb"] = True                           # pb-1: side / letter only on the no-push basis -> Lean, 0U, no leg
-            if sig["gr"] in ("A", "B", "C"):
-                sig["gr0"], sig["gr"], sig["mw"] = sig["gr"], "Lean", PB_WHY
+        else:
+            stake_pb = push_basis_stake(league, stat, po, pu, mu, line, model_pp, mkc, platform, own_po)
+            if sig["gr"] in ("A", "B", "C") and (stake_pb or push_basis(league, stat, po, pu, mu, line, model_pp)):
+                sig["gr0"], sig["gr"], sig["mw"] = sig["gr"], "Lean", PB_WHY   # pb-1: a band only the no-push basis gives
+            if stake_pb:
+                sig["pb"] = True                       # pb-1 0U: the stake depends on the no-push basis -> 0U, no leg
+            # else (pb-1 limit): main's side with main's letter (Lean on both bases) -> main's stake and stake text
         sig["gp"] = GRADE_POLICY
         if calfb:                                      # cf-1: not a calibrated chance -> no letter (Lean), side kept
             mark_cal_unfitted(sig, calfb)

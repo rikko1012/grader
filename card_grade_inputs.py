@@ -375,7 +375,10 @@ def _letter_block(out, sport, sc, lean, unbanded=False):
         # n4s-1 (sports/board_view, NBA): a Lean because the market prices the side at least as high, whatever its chance -
         # no chance band explains it (the Stake row carries the record's own reason); cf-1: a calibration-fallback Lean
         # (unbanded) names no band either; else the band under the lowest letter
-        if bands and not unbanded and not sc.get("no_stake"):
+        # pb-1 limit: a staked Lean whose printed chance (excluding pushes) reaches a letter band is a Lean because that
+        # band holds only when pushes are excluded - no "below the lowest letter" beside it either
+        ch = (_shown(sc) or {}).get("p_side")
+        if bands and not unbanded and not sc.get("no_stake") and not (_num(ch) and ch >= bands[-1]["lower"]):
             rule["upper"] = bands[-1]["lower"]
     else:
         if letter:

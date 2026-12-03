@@ -145,7 +145,10 @@ def research_grade(fc, side, league, probs=None, rid=None):
     if rid is not None and held_quote(league, rid, fc.forecast_id):
         return None
     from . import grade_rules                           # mvlean-1 / os-2: the letter the board showed on this quote
-    return grade_rules.letter_for(league, rid, side, board_view.research_grade(cpo if side == "over" else cpu, league, fc.stat))
+    g = board_view.research_grade(cpo if side == "over" else cpu, league, fc.stat)
+    if g in ("A", "B", "C") and board_view.push_basis(league, fc.stat, po, pu, fc.projection_mean, line, pp):
+        g = "Lean"                                      # pb-1: a letter only on the no-push basis is a Lean (board x.gr)
+    return grade_rules.letter_for(league, rid, side, g)
 
 
 def as_shown_at_track(league, rid, side, displayed, grade_shown, offered, now_s_, cal_v=None):

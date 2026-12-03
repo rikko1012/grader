@@ -172,7 +172,25 @@ def test_pb1_and_n4s1_rows_are_0u_leans_and_never_legs(monkeypatch):
         assert s["grade"] == "Lean" and s["units"] == 0 and not units_all.staked(s), c["name"]
         assert s["no_stake"] == ("no_edge" if x.get("pe") is False else "push_basis"), c["name"]
         assert slip_quality.exclusion(rec, NOW, None, True) in ("grade", "no_stake"), c["name"]
-    assert n >= 9
+    assert n >= 8          # pb-1 limit (2026-12-03): pb1_C / pb1_C_mkeven are Leans on both bases - main's stake, below
+
+
+def test_pb1_limit_lean_on_both_bases_rows_keep_the_lean_stake(monkeypatch):
+    """pb-1 limit (main-session decision 2026-12-03 under Codex A): a whole-line row whose raw chance is a Lean on the same
+    side (pb1_C: 0.52 raw, 0.547 = C excluding pushes, shown as Lean) keeps main's Lean stake and stake text - no 0U."""
+    import slip_quality
+    import workspace_sports as ws
+    seen = set()
+    for c, rec in _records(monkeypatch):
+        if c["name"] not in ("pb1_C", "pb1_C_mkeven"):
+            continue
+        seen.add(c["name"])
+        s, x = rec["scout"], c["x"]
+        assert x["gr0"] == "C" and "pb" not in x, c["name"]
+        assert s["grade"] == "Lean" and s["units"] == 0.5 and s["stake_reason"] == ws.UA_REASON, c["name"]
+        assert "no_stake" not in s and ws.PB_STAKE_TEXT not in json.dumps(rec), c["name"]
+        assert slip_quality.exclusion(rec, NOW, None, True) != "no_stake", c["name"]
+    assert seen == {"pb1_C", "pb1_C_mkeven"}
 
 
 def test_hold_and_stake_wording_claims_nothing():
@@ -232,6 +250,6 @@ def test_no_stake_exclusion_holds_even_if_a_letter_reaches_a_0u_record(monkeypat
         lettered = dict(rec, scout=dict(s, grade="B"))
         assert slip_quality.exclusion(lettered, NOW, None, True) == "no_stake", c["name"]
         assert slip_quality.exclusion(dict(rec, scout=dict(s, grade="B", no_stake=None)), NOW, None, True) is None, c["name"]
-    assert n >= 9
+    assert n >= 8          # pb-1 limit: pb1_C / pb1_C_mkeven carry no no_stake (main's Lean stake)
     hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
     assert "no_stake:'at 0U on the board'" in hub
