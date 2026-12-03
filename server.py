@@ -1663,6 +1663,13 @@ def awp_role(nick, g, hs_pct, team=None):
 SAME_RESULT_CAP = 3.0   # units (on the 0.5-3U scale), all bets that need the same team to do well / badly in one match
 
 
+def card_side_unavailable(side, less_av, more_av):
+    """True when the card's Grader side is one the platform feed STATES is not offered for this exact line (feed_less_available:
+    None = not stated, read as offered). Less as before; More added by Codex decision 4 (2026-12-03): the grader stakes a More
+    without reading the feed's More side (grader.py frozen), so the card must not show that stake as a pick."""
+    return (side == "Less" and less_av is False) or (side == "More" and more_av is False)
+
+
 SIDE_GONE = "Unavailable—side no longer offered"      # a kept (stale) grade whose side the feed dropped
 SIDE_NOT_OFFERED = "Unavailable—side not offered"     # a current grade leaning to a side the feed does not offer
 
@@ -1821,7 +1828,7 @@ def _bs_rows():
     return _BS_CACHE[1]
 
 
-def feed_less_available(name, prop, scope, line, line_type="standard", book=None, start=None):
+def feed_less_available(name, prop, scope, line, line_type="standard", book=None, start=None, side="under"):
     """The platform feed's own Under availability for this exact line - the board grades with its row's (2026-10-14: a
     PrizePicks line the feed limits to Over has no Under stake), so a card for the same line must too: one stake per line.
     Platform order as board_stake (the card's own, else Underdog first). None = no platform lists it or the feed doesn't
@@ -1839,7 +1846,7 @@ def feed_less_available(name, prop, scope, line, line_type="standard", book=None
                 and (not st or not r.get("start") or not comparison._ts(r["start"])
                      or abs((comparison._ts(r["start"]) - st).total_seconds()) <= comparison.JOIN_START_MIN * 60)]
         if hits:
-            vals = {r.get("under_available") for r in hits}
+            vals = {r.get(f"{side}_available") for r in hits}     # side="over": the More side (Codex decision 4, 2026-12-03)
             return vals.pop() if len(vals) == 1 else None
     return None
 
@@ -6666,8 +6673,11 @@ class Handler(BaseHTTPRequestHandler):
         book = ("prizepicks" if q.get("book") == "prizepicks" or lt in ("goblin", "demon") else
                 "underdog" if q.get("book") == "underdog" else None)
         less_av = feed_less_available(name, prop, scope, line, lt, book, mstart)   # the feed's sides, as the board grades
+        # Codex decision 4 (2026-12-03): the feed's More side for this exact line too. The grade never reads it (grader.py is frozen;
+        # only the Under is a grading input) - a card whose Grader side is a More the feed states is not offered is shown as such
+        more_av = feed_less_available(name, prop, scope, line, lt, book, mstart, side="over")
         key = (pkey, line, prop, lt, match, (opp or "").lower(), scope, (team or "").lower(), book, (mstart or "")[:16] if opp else "",
-               less_av, units_all.key())
+               less_av, units_all.key()) + (("more_av", False) if more_av is False else ())
         if smoke_ns.active():                            # smoke test: its own card build (never logged), never the members' cached card
             key = ("test_ns", "card") + key
 
@@ -6751,8 +6761,10 @@ class Handler(BaseHTTPRequestHandler):
                     res["verdict"] = dict(vv, cap_reason=cap_reason_text(stake_cap_reasons(g_, own, source=odds_selected(res.get("odds"))) if (vv.get("units") or 0) > 0 else [],
                                                                          vv.get("cap_n")),
                                           dstat=ds_, flagged=bool(ds_[0] in ("verify", "limited") or has_warning(g_)))
-                    if vv.get("side") == "Less" and less_av is False:   # the feed offers no Under for this exact line: shown
-                        res["verdict"]["side_unavailable"] = SIDE_NOT_OFFERED   # as such, never a pick (grade logged as is)
+                    if card_side_unavailable(vv.get("side"), less_av, more_av):   # the feed offers no such side for this exact line:
+                        # shown as such, never a pick: no stake on the card (the logged verdict / grade are written as they are)
+                        res["verdict"].update(side_unavailable=SIDE_NOT_OFFERED, units=0.0,
+                                              **({"units_model": 0.0} if "units_model" in res["verdict"] else {}))
                 vv = res["verdict"]
                 if isinstance(vv, dict) and vv.get("side"):          # display gd-1: grade / stake reason / availability
                     keep_sr = vv.get("stake_reason")

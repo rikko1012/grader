@@ -269,7 +269,7 @@
     if (!r.scout) return '<span class="sw-faint">No Grader chance</span>';
     if (r.held) return '<span class="sw-cmp-held" data-held="' + esc(r.heldCode) + '">' + esc(r.held) + "</span>";
     if (!r.lean) return '<span class="sw-faint">No lean</span>' + (r.notValidated ? ' <span class="sw-grade-nv">' + esc(r.notValidated) + "</span>" : "");
-    if (r.grade && Lb) return Lb.gradeHtml(r.grade, r.lean, r.notValidated);
+    if (r.grade && Lb && r.leanOffered !== false) return Lb.gradeHtml(r.grade, r.lean, r.notValidated);   // Codex decision 4: no letter on a side not offered
     return '<b class="sw-p ' + r.lean + '">' + side(r.lean) + "</b>" + (r.notValidated ? ' <span class="sw-grade-nv">' + esc(r.notValidated) + "</span>" : "");
   }
   function card(B, r, lg, sg, now) {

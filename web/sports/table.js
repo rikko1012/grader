@@ -298,7 +298,8 @@
     if (r.held) return '<span class="sw-tb-lean none sw-tb-held" data-held="' + esc(r.heldCode) + '">' + esc(r.held) + "</span>";
     if (!r.lean) return '<span class="sw-tb-lean none"' + (r.noLean ? ' data-nolean="' + r.noLean.side + '" title="Grader favours ' + (r.noLean.side === "over" ? "Over" : "Under") + " but the market prices it higher (" + edgeText(r.noLean.edge) + ' pts)"' : "") + ">No lean</span>";
     var Lb = root.SportsLabels;
-    if (r.grade && Lb) return '<span class="sw-tb-lean ' + r.lean + '" data-lean="' + r.lean + '">' + Lb.gradeHtml(r.grade, r.lean, r.notValidated, r.gradeWhy) + "</span>" +
+    // Codex decision 4 (2026-12-03): no letter on a side this book does not offer - the side word and "not offered here" only
+    if (r.grade && Lb && r.leanOffered !== false) return '<span class="sw-tb-lean ' + r.lean + '" data-lean="' + r.lean + '">' + Lb.gradeHtml(r.grade, r.lean, r.notValidated, r.gradeWhy) + "</span>" +
       (r.leanOffered === false ? '<span class="sw-tb-note">not offered here</span>' : "");
     return '<span class="sw-tb-lean ' + r.lean + '" data-lean="' + r.lean + '">' + (r.lean === "over" ? "Over" : "Under") + "</span>" +
       (r.leanOffered === false ? '<span class="sw-tb-note">not offered here</span>' : "");
