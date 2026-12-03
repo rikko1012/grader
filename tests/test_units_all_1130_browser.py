@@ -156,9 +156,13 @@ def test_classic_sports_board_banner_states_the_hub_stakes(browser, env, monkeyp
         assert p.evaluate("document.documentElement.getAttribute('data-ua')") == ("1" if flag == "1" else None)
         b = p.locator("[data-grade-banner]")
         assert b.count() == 1, "the fixture board carries a letter"
-        t = b.inner_text()
+        t, lg = b.inner_text(), b.get_attribute("data-league")
+        assert lg in ("nba", "nfl"), lg
         if flag == "1":
-            assert t.endswith("stakes A 1U · B 0.5U · C 0.5U · Lean 0.5U") and "stakes 0" not in t, t
+            stakes = "stakes A 1U · B 0.5U · C 0.5U · Lean 0.5U"
+            nba = (" · 0U where the market prices the side at least as high, or where the grade holds only when pushes are "
+                   "excluded · whole-number lines show the chance excluding pushes")      # n4s-1 / pb-2 (NBA board only)
+            assert t.endswith(stakes + nba if lg == "nba" else stakes) and "stakes 0" not in t, (lg, t)
         else:
             assert t.endswith("stakes 0"), t
         assert not p.errors, p.errors

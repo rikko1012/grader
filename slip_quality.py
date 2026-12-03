@@ -304,6 +304,8 @@ def exclusion(rec, now, feeds=None, research_ok=False):
     else:
         if grade not in RESEARCH_GRADES:
             return "grade"
+        if sc.get("no_stake"):
+            return "no_stake"                       # n4s-1 / pb-1 (workspace_sports): a 0U side is never an Auto-build leg
         if not research_ok:
             return "research"
     return None

@@ -183,15 +183,13 @@ def test_flag_off_rolls_back_to_the_collector_snapshot(env):
     assert calls == [] and len(json.loads(body)['records']) == 1 and env.collector
 
 
-def test_research_board_reads_the_grader_snapshot_not_the_collector(env):
-    with pytest.raises(ValueError):
-        ppd.research_board()                             # nothing saved yet: no research board (never the collector)
+def test_research_board_reads_the_grader_snapshot_first(env):
     ppd._save_snapshot(many(2), datetime.now(timezone.utc).isoformat())
     body, _ = ppd.research_board()
     assert len(body['data']) == 2 and env.collector == []
     ppd._save_snapshot(many(2), datetime.fromtimestamp(time.time() - ppd.RESEARCH_MAX_S - 5, timezone.utc).isoformat())
-    with pytest.raises(ValueError):
-        ppd.research_board()
+    body, _ = ppd.research_board()                       # too old / away from the web disk: the collector copy, read only
+    assert len(body['data']) == 1 and env.collector == [1]
 
 
 def test_700_members_start_one_direct_read_and_never_wait(env):
@@ -289,10 +287,11 @@ def test_poller_never_reads_when_dota_is_off(env, monkeypatch):
 
 
 def test_expired_board_with_a_read_running_is_loading_not_failed():
-    b = {'at': 1000.0, 'seen': 'x', 'error': 'old', 'body': {}, 'busy': True}
+    b = {'at': 1000.0, 'seen': 'x', 'error': None, 'body': {}, 'busy': True}
     assert ppd.feed(b, 1000 + ppd.KEEP_S + 1)[0]['state'] == 'loading'
     assert ppd.feed(dict(b, busy=False), 1000 + ppd.KEEP_S + 1)[0]['state'] == 'failed'
-    assert ppd.feed({'at': 0, 'seen': None, 'error': 'e', 'busy': True}, 5)[0]['state'] == 'loading'
+    assert ppd.feed({'at': 0, 'seen': None, 'error': None, 'busy': True}, 5)[0]['state'] == 'loading'
+    assert ppd.feed({'at': 0, 'seen': None, 'error': 'e', 'busy': True}, 5)[0]['state'] == 'failed'   # outage: no flapping
 
 
 def test_snapshot_temp_file_is_not_a_tmp_file_kvstore_deletes(env, monkeypatch):
@@ -348,3 +347,16 @@ def test_700_members_on_the_full_board_build_with_the_direct_read_on(env, monkey
     assert bad == [] and len(calls) == 1 and max(worst) < 5
     gate.set(); settle()
     assert len(json.loads(d._build_shared()[1])['records']) == 60
+
+
+def test_torn_last_row_stays_on_its_own_line(env):
+    ppd.LINES.write_text('{"id": "100", "line": 11, "dig', encoding='utf-8')     # a crash mid-append
+    env.setattr(ppd, '_fetch', lambda: many(2))
+    ppd.board(); settle()
+    lines = ppd.LINES.read_text(encoding='utf-8').splitlines()
+    assert lines[0] == '{"id": "100", "line": 11, "dig' and [json.loads(x)['id'] for x in lines[1:]] == ['100', '101']
+
+
+def test_poller_reads_about_every_refresh_not_every_other(env, monkeypatch):
+    monkeypatch.setenv('SCOUT_DOTA_ENABLED', '1')
+    assert ppd.POLL_S < ppd.REFRESH / 2
