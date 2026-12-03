@@ -22,10 +22,12 @@ What it does, ONLY when LOL_MKT_CAPTURE=1:
   is swallowed and counted; the forecast cycle and its records are unchanged (they are committed before this runs).
 - Bounded storage: rows older than LOL_MKT_CAPTURE_KEEP_DAYS (default 400) are deleted, and each table is capped
   (CAP_PAYLOAD / CAP_LINK rows, oldest deleted first), at most once per UTC day. Expected ~0.3-1.5 MB/day during a
-  busy event (payload ~0.7 KB x <= 96 rows per (series, team) per day; link ~0.2 KB per saved forecast), hard cap ~140 MB.
+  busy event (payload 0.8 KB measured on the saved 2026-10-17 Bo5 Polymarket page, <= 96 rows per (series, team) per
+  day; link ~0.2 KB per saved forecast); hard cap ~150k x 0.8 KB + 400k x 0.2 KB = ~200 MB.
 """
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 
 from . import store
@@ -88,7 +90,12 @@ def team_names(con, sid, tid, opp_tid):
         return None, None
     ids = {store.canonical_id(con, s["team1"]) if s["team1"] else None: s["team1_name"],
            store.canonical_id(con, s["team2"]) if s["team2"] else None: s["team2_name"]}
-    return ids.get(tid), ids.get(opp_tid)
+    return clean(ids.get(tid)), clean(ids.get(opp_tid))
+
+
+def clean(name):
+    """Leaguepedia disambiguation suffix off ('LYON (2024 American Team)' -> 'LYON'); seen on dev c_series names."""
+    return re.sub(r"\s*\([^)]*\)\s*$", "", name).strip() or None if name else None
 
 
 def payload_of(o):

@@ -123,3 +123,34 @@ def test_retention_prunes_old_rows_once_per_day(con, monkeypatch):
     assert store.get_meta(con, mkt_capture.PRUNE_META) == "2026-12-03"
     out2 = mkt_capture.capture_cycle(con, [(3, "2026-12-03T01:00:00Z", {"sid": "s9", "tid": "t9"})], fake_market(calls), now)
     assert "pruned" not in out2
+
+
+def test_real_match_odds_on_the_saved_polymarket_page_with_c_series_names(con, monkeypatch):
+    """The production lookup (lol/odds.match_odds) on the saved 2026-10-17 Polymarket page, team names from c_series (the
+    Underdog path: no team on the offer), the forecast's 'Z' start string, payload size measured."""
+    from lol import odds
+    from lol.tests.test_lol_sources import _clock, fixture
+    monkeypatch.setenv("LOL_MKT_CAPTURE", "1")
+    _clock(monkeypatch, datetime(2026, 10, 17, 2, 0, tzinfo=timezone.utc))
+    ev = fixture("polymarket_lol_2026-10-17.json")
+    con.execute("INSERT INTO c_series (sid, best_of, team1, team2, team1_name, team2_name, scheduled_utc) VALUES "
+                "('lol:series:000091', 5, 'lol:team:000036', 'lol:team:000019', 'MVK Esports', 'FURIA', '2026-10-17T18:00:00Z')")
+    con.commit()
+    rec = {"sid": "lol:series:000091", "tid": "lol:team:000019", "opp_tid": "lol:team:000036", "series_start": "2026-10-17T18:00:00Z",
+           "best_of": 5, "platform": "underdog", "market_key": "ud:x|balanced", "line": 9.5, "stat": "kills", "scope": "123",
+           "model_version": "lpf-1"}
+    out = mkt_capture.capture_cycle(con, [(7, "2026-10-17T02:00:00Z", rec)],
+                                    lambda t, o, s: odds.match_odds(t, o, s, events=ev), datetime(2026, 10, 17, 2, 0, tzinfo=timezone.utc))
+    assert out.get("captured") == 1, out
+    cap = dict(con.execute("SELECT * FROM lol_mkt_capture").fetchone())
+    assert cap["found"] == 1 and 0 < cap["p_team"] < 1 and cap["team_name"] == "FURIA"
+    pl = json.loads(cap["payload"])
+    assert pl["best_of"] == 5 and set(pl["total_kills"]) >= {"game1", "game2"} and pl["games_total"]
+    assert len(cap["payload"]) < 1500                                     # bounded payload (measured on a real page)
+    mirror = odds.match_odds("MVK Esports", "FURIA", events=ev)          # oriented to the team asked for
+    assert abs(cap["p_team"] - (1 - mirror["team_prob"])) < 1e-9
+
+
+def test_leaguepedia_disambiguation_suffix_is_dropped_for_the_lookup():
+    assert mkt_capture.clean("LYON (2024 American Team)") == "LYON"
+    assert mkt_capture.clean("FURIA") == "FURIA" and mkt_capture.clean(None) is None
