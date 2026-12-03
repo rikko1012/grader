@@ -1,6 +1,6 @@
 """dota-ud-1203: 700 members at once on the Dota board and Dota line cards (Underdog and PrizePicks rows) through the real
 server.Handler, in three feed situations: PrizePicks stale + Underdog current, PrizePicks down + Underdog current, PrizePicks
-current + Underdog failing. The shared board is expired every 0.1 s (a rebuild on almost every wave). No 5xx, no member waits on
+current + Underdog failing, PrizePicks down + Underdog failing (its last good board kept). The shared board is expired every 0.1 s (a rebuild on almost every wave). No 5xx, no member waits on
 Underdog, at most ONE Underdog read per refresh window, and the PrizePicks snapshot read stays shared. Fixtures only (no network)."""
 import http.client
 import json
@@ -148,4 +148,7 @@ def test_700_members_on_the_dota_board_with_underdog(big_queue, env, monkeypatch
     assert got["underdog"] and got["prizepicks"]                       # the last good Underdog board is kept
     assert doc_["feeds"]["prizepicks"]["state"] == "ok"
     assert du._B["error"]                                              # the due read ran once and failed
+    got, doc_ = phase("pp down + ud failing", "down", True, True)
+    assert got["underdog"] and not got["prizepicks"]                   # Underdog's last good board still shows
+    assert doc_["feeds"]["prizepicks"]["state"] == "failed" and doc_["feeds"]["underdog"]["state"] == "ok"
     workspace_api.reset()

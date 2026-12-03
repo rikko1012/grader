@@ -57,8 +57,9 @@ def test_dota_underdog_row_over_only(browser,env,monkeypatch,size):
         assert ud.count()==1 and not ud.is_hidden()
         ud.click()
         page.wait_for_timeout(300)
-        text=page.locator('body').inner_text()
-        assert 'UdGamer' in text
+        row=page.locator('tr').filter(has_text='UdGamer').first.inner_text()
+        assert 'UdGamer' in row and 'undefined' not in row and 'NaN' not in row
+        assert page.locator('.h-player').filter(has_text='Player').count()==0   # the UD chip shows Underdog lines only
         page.locator('.h-player').filter(has_text='UdGamer').first.click()
         page.locator('#hub-card-title').wait_for(timeout=10000)
         card=page.locator('#hub-card').inner_text()
