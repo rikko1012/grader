@@ -292,3 +292,46 @@ def test_no_nan_reaches_a_served_dict():
     for po, pu in ((0.0, 1.0), (1.0, 0.0), (1e-12, 1 - 1e-12)):
         a = cal.adjust("nba", "points", po, pu, 0.0, MK, weights=w)
         assert all(math.isfinite(v) for v in (a["po"], a["pu"], a["pp"]))
+
+
+# ------------------------------------------------------------------------------------------------ sports slip pool
+def test_marked_quote_is_never_a_sports_slip_leg(monkeypatch, tmp_path):
+    """The sports-native pool (Slip Studio): the same offer is a leg unmarked and excluded once grade_marks carries cr."""
+    import json
+    from types import SimpleNamespace
+    from datetime import datetime, timezone
+    from sports.contracts import SideQuote
+    from sports.tests import helpers as h
+    import sports.slips.pool as P
+    o = h.offer(platform="underdog", oid="ud:1", variant="standard", line=24.5,
+                sides=(SideQuote("over", True, "payout_multiplier", multiplier=1.0), SideQuote("under", True)))
+    f = SimpleNamespace(forecast_id="f1", p_over=0.30, p_under=0.70, p_push=0.0, chosen_side="under", line=24.5,
+                        stat=o.stat, player_id=o.player_id, model_version="sm-1", projection_mean=20.0,
+                        grade_policy_version="gp", research_only=True, grade=None, stake_units=0.0)
+    root = tmp_path / "snaps"
+    (root / o.league).mkdir(parents=True)
+    monkeypatch.setattr(snapshots, "snap_root", lambda base=None: root)
+    monkeypatch.setattr(P, "_pick_forecast", lambda fl, policy: (f, None))
+    now = datetime(2026, 10, 23, 20, 0, tzinfo=timezone.utc)
+    ev = SimpleNamespace(start_utc="2099-01-01T00:00:00Z", status="scheduled")
+
+    def run(policy):
+        grade_rules._MARKS.clear()
+        return P._evaluate("r1", o, "underdog", {o.event_id: ev}, {"r1": o.observed_at}, {"r1": [f]}, now,
+                           "2026-10-23T20:00:00Z", policy)
+    try:
+        for policy in ("member", "research"):
+            reason, leg = run(policy)
+            assert reason is None and leg["side"] == "under", (policy, reason)       # fixture: a leg when unmarked
+        mk = {"r1": {"gr": "Lean", "ln": "under", "cr": board_view.CALFB_VERSION}}
+        (root / o.league / "grade_marks.json").write_text(json.dumps({"marks": mk}), encoding="utf-8")
+        for policy in ("member", "research"):
+            assert run(policy) == ("calibration not fitted", None), policy
+        mk["r1"]["ln"] = "over"                         # a mark for the other side leaves this side alone
+        (root / o.league / "grade_marks.json").write_text(json.dumps({"marks": mk}), encoding="utf-8")
+        assert run("member")[0] is None
+        mk = {"r1": {"gr": "Lean", "ln": "under", "mr": "mvlean-1"}}   # an mvlean-1 Lean stays a leg (unchanged)
+        (root / o.league / "grade_marks.json").write_text(json.dumps({"marks": mk}), encoding="utf-8")
+        assert run("member")[0] is None
+    finally:
+        grade_rules._MARKS.clear()

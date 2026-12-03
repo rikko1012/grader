@@ -343,6 +343,15 @@ def letter_for(league, rid, side, letter):
     return letter
 
 
+def cal_unfitted(league, rid, side):
+    """cf-1: True when the board marked this record id + side as a calibration-fallback Lean (x.cr, cal-mi parameters
+    are the identity prior). Such a quote is never a slip leg (sports/slips/pool.py, slip_quality on the hub)."""
+    if not rid:
+        return False
+    m = marks(league).get(rid)
+    return bool(m and m.get("cr") and m.get("ln") in (None, side))
+
+
 def featured(league, rid, side):
     """bp-1: True when the board featured this record id on this side."""
     m = marks(league).get(rid) if rid else None
