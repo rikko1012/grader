@@ -125,14 +125,18 @@ def research_grade(fc, side, league, probs=None, rid=None):
     """The board's research letter (sports/board_view rg-1) this forecast can carry on `side`: the lean rule (chance >
     50% and the mean on that side), no vg-1 hold while containment is on, no sg-2 hold (the ratio / floor / certain
     rules re-checked here, the history rules read from the board's last sanity.json for this record); else None. The
-    board's market (N4) hold is applied by the page before it shows a letter - a letter it did show must equal this.
+    board's market (N4) hold is applied by the page before it shows a letter - a letter it did show must equal this
+    (n4s-1, NBA: a side without a positive edge shows Lean - grade_rules.letter_for reads it from the board's marks).
+    Push conditioning (board_view.side_chances): an NBA whole line's lean and letter read P(side | no push).
     probs = the DISPLAYED chances ({p_over, p_under}: the quote's cal-mi-1 chance when the board showed one)."""
     from . import board_view
     if fc.p_over is None or fc.p_under is None or fc.model_version not in board_view.scout_models():
         return None
     po, pu = (probs["p_over"], probs["p_under"]) if probs else (fc.p_over, fc.p_under)
+    pp = probs.get("p_push") if probs else getattr(fc, "p_push", None)
     line = float(fc.line)
-    if board_view.lean_of(po, pu, fc.projection_mean, line) != side:
+    cpo, cpu = board_view.side_chances(league, po, pu, pp)    # NBA whole line: conditional on no push (as the board)
+    if board_view.lean_of(cpo, cpu, fc.projection_mean, line) != side:
         return None
     if board_view.contain_reason(league, fc.stat):
         return None
@@ -141,7 +145,7 @@ def research_grade(fc, side, league, probs=None, rid=None):
     if rid is not None and held_quote(league, rid, fc.forecast_id):
         return None
     from . import grade_rules                           # mvlean-1 / os-2: the letter the board showed on this quote
-    return grade_rules.letter_for(league, rid, side, board_view.research_grade(po if side == "over" else pu, league, fc.stat))
+    return grade_rules.letter_for(league, rid, side, board_view.research_grade(cpo if side == "over" else cpu, league, fc.stat))
 
 
 _HELD = {}

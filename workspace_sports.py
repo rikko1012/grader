@@ -69,6 +69,7 @@ HOLD_LABEL = "Research estimate"
 # ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): a lettered line, and a side with no letter yet, carries the grade's stake. Display
 # only: the sports forecast's own stake (in its content hash) stays 0 and Auto-build keeps gating on the letter.
 UA_REASON = "Stake from the grade: " + units_all.SPORTS_TABLE_TEXT + "."
+N4_STAKE_TEXT = "No stake: the market prices this side at least as high."     # = sports/board_view.N4_STAKE_TEXT
 HOLD_DETAIL = "{LG} grades are switched off."     # only under the owner's kill switch SPORTS_CONTAIN_<LG>=1 (ct-1b)
 SERVICE_USER = "workspace-reader"       # the hook's member for reads no one member owns: shared boards, settled results
 BOARD_TTL, CHECK_TTL, PLAYER_TTL, RESULTS_TTL = 20, 5, 120, 300
@@ -393,12 +394,20 @@ def market_at(mk, q):
     return c if c and (c.get("n") or 0) > 0 and _nn(c.get("po")) and _nn(c.get("pu")) else None
 
 
-def lean_of(sc, line):
+# = sports/board_view.PUSH_COND_LEAGUES (this module never imports sports): an NBA whole line (the shown chance's push
+# pp > 0) leans on P(side | no push) = p / (1 - pp), as the server's cf-2 signal does (n4s-1 contract, 2026-12-03)
+PUSH_COND_LEAGUES = ("nba",)
+
+
+def lean_of(sc, line, lg=None):
     if not sc:
         return None
-    if sc["po"] > 0.5 and (sc["mu"] is None or sc["mu"] > line):
+    po, pu, pp = sc["po"], sc["pu"], sc.get("pp")
+    if lg in PUSH_COND_LEAGUES and _nn(pp) and 0 < pp < 1:
+        po, pu = po / (1 - pp), pu / (1 - pp)
+    if po > 0.5 and (sc["mu"] is None or sc["mu"] > line):
         return "over"
-    if sc["pu"] > 0.5 and (sc["mu"] is None or sc["mu"] < line):
+    if pu > 0.5 and (sc["mu"] is None or sc["mu"] < line):
         return "under"
     return None
 
@@ -569,7 +578,7 @@ def record_of(lg, doc, m, q, view):
         short = "Letters switched off" if not signal.get("b") or m.get("nv") else HOLD_SHORT.get(signal.get("b"), "No grade")
     elif not sc:
         reason, short = no_forecast(q.get("nf"), (doc.get("stats") or {}).get(m.get("st"), m.get("st")))
-    elif not lean and mkc and lean_of(sc, q.get("l")):
+    elif not lean and mkc and lean_of(sc, q.get("l"), lg):
         reason, short = "The market already prices the model's preferred side at least as highly.", "No edge over books"
     elif not lean:
         reason, short = "The forecast does not give a clear direction at this line.", "No clear side"
@@ -604,7 +613,12 @@ def record_of(lg, doc, m, q, view):
         if rec["offer"][lean]["offered"]:
             # ua-1: the letter's stake (A 1U, B 0.5U, C 0.5U, Lean 0.5U); a side with no published letter yet reads as a Lean
             s_.update(units=units_all.shown(0, grade or "Lean", units_all.SPORTS), units_model=0)
-            if grade:
+            if signal.get("pe") is False:
+                # n4s-1 (sports/board_view, Codex decision 2026-12-03): the model's side is kept but the market prices it at
+                # least as high - a Lean with no stake (0U), never a slip leg (its letter is Lean, not A-C)
+                s_.update(units=0, units_model=0, stake_reason=N4_STAKE_TEXT)
+                s_["validation"] = dict(s_["validation"], detail="Grader grade. " + N4_STAKE_TEXT)
+            elif grade:
                 s_["stake_reason"] = UA_REASON
                 s_["validation"] = dict(s_["validation"], detail="Grader grade. " + UA_REASON)
         elif grade:

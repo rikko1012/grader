@@ -361,6 +361,52 @@ class StreamWriter:
 CONF_VERSION = "cf-2"
 GAP_PTS, GAP_CAP_PTS, THIN_N, WIDE_REL, SORT_PENALTY = 10.0, 15.0, 10, 1.5, 200.0
 
+# n4s-1 + push conditioning (Codex decision 2026-12-03 item 1, NBA only; version via ADDED x fields - CONF_VERSION stays
+# "cf-2" because web/sports/table.js and workspace_sports.py key on it).
+# PUSH CONDITIONING (PUSH_COND_LEAGUES). A pick'em / book bet at a WHOLE line refunds a push, so the side's chance that
+# decides a lean is P(side | no push). Convention = mb-1 market_unconditional (branch claude/mb1-served-basis-1202): the
+# model's shown chance is UNCONDITIONAL (po + pu + pp = 1, pp = model_pp, the model's push chance at this line); its
+# conditional chance is po / (1 - pp). The market consensus mkc is unconditional (it carries pp) or a two-way view
+# without pp (already conditional); both read conditionally as po / (po + pu) (= po / (1 - pp) up to 4-dp rounding).
+# Applied ONLY when the league is listed AND model_pp > 0 (a half line pushes 0: byte-identical to before), and then
+# to model AND market together - never a mixed basis. Lean, rg-1 letter, edge, gap and the cf-2 55% / 60% steps read
+# the conditional chances; x["pl"] stays the UNCONDITIONAL shown chance of the side (what every card prints - never
+# inflated) and x["pp"] names the push chance used, so 1 - pl - pp rebuilds the other side.
+# N4 SPLIT (N4_SPLIT_LEAGUES). Main's N4 removed the lean of an offered model side whose edge vs the market is <= 0.
+# Split: such a row KEEPS its lean (x["ln"]); x["pe"] = False (positive edge: no), x["n4"] = N4_SPLIT_VERSION; its
+# grade is "Lean" (never a letter), its confidence is capped at 2, its sort key ranks it below every positive-edge row
+# (N4_SORT_PENALTY), and every stake surface gives it 0U and no slip leg (workspace_sports / grade_rules marks /
+# slip pools). A positive-edge row gets x["pe"] = True, x["n4"] = N4_SPLIT_VERSION and is otherwise unchanged.
+N4_SPLIT_VERSION = "n4s-1"
+N4_SPLIT_LEAGUES = frozenset({"nba"})
+PUSH_COND_LEAGUES = frozenset({"nba"})
+N4_SORT_PENALTY = 2 * SORT_PENALTY                     # below a single-source / big-gap positive row (edge - 200)
+N4_STAKE_TEXT = "No stake: the market prices this side at least as high."
+
+
+def push_cond_on(league, model_pp):
+    """True when the chances of this quote are read conditional on no push (NBA, whole line: model_pp > 0)."""
+    return league in PUSH_COND_LEAGUES and _num(model_pp) and 0.0 < model_pp < 1.0
+
+
+def cond_model(po, pu, model_pp):
+    """The model's (P(Over | no push), P(Under | no push)) from its unconditional shown chances."""
+    d = 1.0 - float(model_pp)
+    return po / d, pu / d
+
+
+def cond_market(mo, mu_):
+    """A market (po, pu) - unconditional with push, or a two-way view - read conditional on no push."""
+    s = mo + mu_
+    return (mo / s, mu_ / s) if s > 0 else (mo, mu_)
+
+
+def side_chances(league, po, pu, model_pp=None):
+    """THE chances that decide a lean / rg-1 letter: conditional on no push when push_cond_on, else (po, pu) as given."""
+    if po is None or pu is None or not push_cond_on(league, model_pp):
+        return po, pu
+    return cond_model(po, pu, model_pp)
+
 
 def market_at(mk, record_id, line):
     """= table.js marketAt: the market chance at this offer's line, or None."""
@@ -378,25 +424,44 @@ def market_at(mk, record_id, line):
     return None
 
 
-def signal(po, pu, mu, line, mkc, l10=None, iv=None):
-    """One quote's row signal -> {"ln", "pl", "e", "g", "c", "cw", "s", "n", "v"} (see above)."""
+def signal(po, pu, mu, line, mkc, l10=None, iv=None, league=None, model_pp=None):
+    """One quote's row signal -> {"ln", "pl", "e", "g", "c", "cw", "s", "n", "v"} (see above); for a league in
+    N4_SPLIT_LEAGUES also "pe" / "n4", and "pp" when push conditioning applied (PUSH_COND_LEAGUES, model_pp > 0)."""
     line = float(line)
+    cond = push_cond_on(league, model_pp)
+    split = league in N4_SPLIT_LEAGUES
+    po_u, pu_u = po, pu                                     # the unconditional shown chances (x["pl"])
+    if cond:
+        po, pu = cond_model(po, pu, model_pp)
     lean = lean_of(po, pu, mu, line)
     edge = gap = None
+    pe = None
     if mkc:
-        gap = 100.0 * (po - mkc["po"])
+        mo, mu_ = cond_market(mkc["po"], mkc["pu"]) if cond else (mkc["po"], mkc["pu"])
+        gap = 100.0 * (po - mo)
         if lean:
-            edge = 100.0 * ((po if lean == "over" else pu) - (mkc["po"] if lean == "over" else mkc["pu"]))
+            edge = 100.0 * ((po if lean == "over" else pu) - (mo if lean == "over" else mu_))
             if edge <= 0:                                   # N4: the market prices this side at least as high
-                lean, edge = None, None
+                if split:                                   # n4s-1: the side stays, no positive edge (Lean, 0U)
+                    pe = False
+                else:
+                    lean, edge = None, None
+            else:
+                pe = True
     out = {"ln": lean, "v": CONF_VERSION, "n": (mkc or {}).get("n") or 0}
+    if split:
+        out["n4"] = N4_SPLIT_VERSION
+    if cond:
+        out["pp"] = round(float(model_pp), 4)
     if gap is not None:
         out["g"] = round(gap, 2)
     if not lean:
         out.update(c=1, cw=["No lean"])
         return out
-    pl = po if lean == "over" else pu
-    out["pl"] = round(pl, 4)
+    if split and pe is not None:
+        out["pe"] = pe
+    pl = po if lean == "over" else pu                      # the lean-side chance the steps and the letter read
+    out["pl"] = round(po_u if lean == "over" else pu_u, 4) if cond else round(pl, 4)
     s, why = 1, []
     if pl >= 0.55 - 1e-12:
         s += 1
@@ -429,10 +494,12 @@ def signal(po, pu, mu, line, mkc, l10=None, iv=None):
         cap(2, "market estimate from one source")
     if big:
         cap(2, "model vs market gap over 15 pts")
+    if pe is False:
+        cap(2, "market prices the lean side at least as high")
     out.update(c=s, cw=why)
     if edge is not None:
         out["e"] = round(edge, 3)
-        out["s"] = round(edge - (SORT_PENALTY if (single or big) else 0.0), 3)
+        out["s"] = round(edge - (SORT_PENALTY if (single or big) else 0.0) - (N4_SORT_PENALTY if pe is False else 0.0), 3)
     return out
 
 
@@ -555,28 +622,37 @@ def calibrated(league, stat, po, pu, pp, model, mkc):
 
 
 def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, view=None, now=None, platform=None,
-            own_po=None):
+            own_po=None, model_pp=None):
     """The q.x a snapshot / sheet quote carries: a hold {"b", "t", "v"} (vg-1 gate, then sg-2 sanity, then cap-3 near-even
     price), else the cf-2 signal. raw = the uncalibrated (po, pu) when cal-mi changed the shown chance; view = the bv-1
     row summary (its "to10" dates the newest game with the stat); now = snapshot time; platform = the quote's platform and
-    own_po = P(Over) from its own two prices (own_chance) for cap-3. -> (x, sanity code or None; cap-3 is not a sanity
+    own_po = P(Over) from its own two prices (own_chance) for cap-3; model_pp = the model's push chance at this line (the
+    shown chance's pp: push conditioning + n4s-1, see signal). -> (x, sanity code or None; cap-3 is not a sanity
     code)."""
     held = contain_reason(league, stat)                # A9a 4: the one containment source, both leagues
     if held:
         return {"b": "gate", "t": held, "v": GATE_VERSION}, None
     gate = gate_reason(league, stat)
-    sig = signal(po, pu, mu, line, mkc, l10, iv)
+    sig = signal(po, pu, mu, line, mkc, l10, iv, league=league, model_pp=model_pp)
     # the L10 rule reads the lean the row actually carries (after N4): a row the market already priced away has no
-    # lean, so it is never "held: last-10 results contradict the lean" - the ratio rules apply either way
+    # lean, so it is never "held: last-10 results contradict the lean" - the ratio rules apply either way. n4s-1 (NBA):
+    # a row without a positive edge keeps its lean, so the L10 rule reads it like any other lean
     code = sanity_check(mu, line, sig.get("ln"), l10, chances=(po, pu) + tuple(raw or ()),
                         last_at=(view or {}).get("to10"), now=now, played=(view or {}).get("played"))
     if code:
         return {"b": code, "t": SANITY_TEXT[code], "v": SANITY_VERSION}, code
-    cap = price_cap(platform, sig.get("ln"), own_po, mkc)
+    cmk = mkc
+    if mkc and push_cond_on(league, model_pp) and _num(mkc.get("po")) and _num(mkc.get("pu")):
+        cpo_m, cpu_m = cond_market(mkc["po"], mkc["pu"])   # a book's own two prices are already conditional on no push
+        cmk = dict(mkc, po=cpo_m, pu=cpu_m)
+    cap = price_cap(platform, sig.get("ln"), own_po, cmk)
     if cap:                                            # cap-3: a long-odds book / exchange line gets no side or letter
         return cap, None
     if sig.get("ln"):                                  # rg-1: grade from the UNROUNDED lean-side chance
-        sig["gr"] = research_grade(po if sig["ln"] == "over" else pu, league, stat)
+        cpo, cpu = side_chances(league, po, pu, model_pp)          # conditional on no push (NBA whole line)
+        sig["gr"] = research_grade(cpo if sig["ln"] == "over" else cpu, league, stat)
+        if sig.get("pe") is False:                     # n4s-1: no positive edge -> Lean, never a letter (0U)
+            sig["gr"] = "Lean"
         sig["gp"] = GRADE_POLICY
     if gate:                                           # failed-gate market, letters released: lean + grade only
         for k in ("e", "s", "g"):                      # (A9 5: edges, confidence and rank stay withheld); the

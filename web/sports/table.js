@@ -11,6 +11,8 @@
      that side (Grader chance of the side > market chance of the side). Edge <= 0 -> "No lean" (r.noLean names the
      side and edge it would have had); the row then has no edge, no lean confidence and sorts after the leans.
      No market chance at the line -> the distribution rule alone (edge unknown, shown "—").
+     n4s-1 (NBA, Codex decision 2026-12-03): the side is KEPT with r.posEdge = false (server x.pe), shown as a Lean at 0U,
+     never a slip leg, sorted below every positive-edge row; an NBA whole line reads P(side | no push) (sideChances).
    - Market chance = the market estimate (mc-1 view rule) computed AT THIS LINE for this offer (mk.at[record]) or the
      headline when it is at the same line; never a different line's number.
    - Edge (pts) = 100 x (Grader chance of the lean side - market chance of that side at that line). A probability-point
@@ -56,12 +58,19 @@
     else if (mk.c && nn(mk.l) && mk.l === q.l) c = mk.c;
     return c && c.n > 0 && nn(c.po) && nn(c.pu) ? c : null;
   }
-  function leanOf(sc, line) {                                     // never contradicts the distribution or the mean
+  // = sports/board_view.PUSH_COND_LEAGUES / side_chances (n4s-1 contract 2026-12-03): an NBA whole line (push chance pp > 0)
+  // leans on P(side | no push) = p / (1 - pp); every other league / half line reads po / pu as given
+  var PUSH_COND_LEAGUES = ["nba"], N4_SPLIT_LEAGUES = ["nba"];   // = board_view N4_SPLIT_LEAGUES (n4s-1)
+  function pushCond(lg, sc) { return !!(sc && lg && PUSH_COND_LEAGUES.indexOf(lg) >= 0 && nn(sc.pp) && sc.pp > 0 && sc.pp < 1); }
+  function sideChances(sc, lg) { return pushCond(lg, sc) ? {po: sc.po / (1 - sc.pp), pu: sc.pu / (1 - sc.pp)} : {po: sc.po, pu: sc.pu}; }
+  function leanOf(sc, line, lg) {                                 // never contradicts the distribution or the mean
     if (!sc) return null;
-    if (sc.po > 0.5 && (sc.mu === null || sc.mu > line)) return "over";
-    if (sc.pu > 0.5 && (sc.mu === null || sc.mu < line)) return "under";
+    var c = sideChances(sc, lg);
+    if (c.po > 0.5 && (sc.mu === null || sc.mu > line)) return "over";
+    if (c.pu > 0.5 && (sc.mu === null || sc.mu < line)) return "under";
     return null;
   }
+  function leagueOf(m) { var e = String((m && m.e) || ""), i = e.indexOf(":"); return i > 0 ? e.slice(0, i) : null; }
   function hitAt(view, key, line) {                               // bv-1 counts -> {l10: {o,u,p,n}, l5: {...}} or null
     var v = view && view[key], a = v && v.lines && v.lines[lineKey(line)];
     if (!a) return null;
@@ -111,7 +120,7 @@
     // server guards (sports/board_view.py vg-1 gate / sg-1 sanity): a held row shows its projection + chances only -
     // no lean, edge, gap flag, confidence or edge rank
     var held = sc ? (q.x && q.x.b ? q.x : (m.nv ? {b: "gate", t: m.nv} : null)) : null;
-    var lean = held ? null : leanOf(sc, q.l);
+    var lg = leagueOf(m), lean = held ? null : leanOf(sc, q.l, lg);
     var r = {key: m.k, pid: m.pid, player: m.n, team: m.tm, pos: m.pos, ro: m.ro, stat: m.st, event: m.e,
              start: m.ev && m.ev.start_utc, line: q.l, book: q.p, rid: q.r, offered: q.o, scout: sc, lean: lean,
              pLean: null, market: mkc, mLean: null, edge: null, gapPts: null, gap: false,
@@ -131,18 +140,24 @@
     r.marketFallback = !mkc && fb && fb.n > 0 && nn(fb.po) && fb.l === q.l ? fb : null;
     if (sc && lean) r.pLean = lean === "over" ? sc.po : sc.pu;
     if (sc && mkc && !held) {
-      r.gapPts = 100 * (sc.po - mkc.po);
+      // NBA whole line: model and market both conditional on no push (never a mixed basis); else as given
+      var cs = sideChances(sc, lg), pc = pushCond(lg, sc), ms = mkc.po + mkc.pu,
+          mo = pc && ms > 0 ? mkc.po / ms : mkc.po, mu = pc && ms > 0 ? mkc.pu / ms : mkc.pu;
+      r.gapPts = 100 * (cs.po - mo);
       r.gap = Math.abs(r.gapPts) >= GAP_PTS - 1e-9;
       if (lean) {
-        var mSide = lean === "over" ? mkc.po : mkc.pu, e = 100 * (r.pLean - mSide);
+        var mSide = lean === "over" ? mo : mu, e = 100 * ((lean === "over" ? cs.po : cs.pu) - mSide);
         if (e > 1e-9) { r.mLean = mSide; r.edge = e; }
+        else if (N4_SPLIT_LEAGUES.indexOf(lg) >= 0) { r.mLean = mSide; r.edge = e; r.posEdge = false; }   // n4s-1: side kept
         else { r.noLean = {side: lean, edge: e, why: "market prices this side higher"}; r.lean = lean = null; r.pLean = null; }
       }
     }
     var X = sc && q.x && !held && q.x.v === "cf-2" ? q.x : null;
     if (X) {                                // server row signal (sports/board_view.py cf-2): the page only renders it
       r.lean = lean = X.ln || null;
+      if (lean) r.noLean = null;            // the server kept this side (n4s-1: a side with no positive edge stays a Lean)
       r.pLean = nn(X.pl) ? X.pl : null;
+      r.posEdge = X.pe === true || X.pe === false ? X.pe : null;   // n4s-1: false = no positive edge (Lean, 0U, no slip leg)
       r.mLean = lean && mkc ? (lean === "over" ? mkc.po : mkc.pu) : null;
       r.edge = nn(X.e) ? X.e : null;
       r.sortKey = nn(X.s) ? X.s : null;
@@ -159,10 +174,12 @@
     return r;
   }
   // the one lean rule for a Grader chance + market chance pair (surfaces without a board row: slips, sheets)
-  function leanWithMarket(sc, line, mkc) {
-    var l = leanOf(sc, line);
+  function leanWithMarket(sc, line, mkc, lg) {
+    var l = leanOf(sc, line, lg);
     if (!l || !mkc || !nn(mkc.po) || !nn(mkc.pu)) return l;
-    return 100 * ((l === "over" ? sc.po : sc.pu) - (l === "over" ? mkc.po : mkc.pu)) > 1e-9 ? l : null;
+    var cs = sideChances(sc, lg), pc = pushCond(lg, sc), ms = mkc.po + mkc.pu;
+    var mo = pc && ms > 0 ? mkc.po / ms : mkc.po, mu = pc && ms > 0 ? mkc.pu / ms : mkc.pu;
+    return 100 * ((l === "over" ? cs.po : cs.pu) - (l === "over" ? mo : mu)) > 1e-9 ? l : null;
   }
   function hitRate(r) {                                           // lean side (Over when no lean), over decided games
     if (!r.hit || !r.hit.l10.n) return null;
@@ -238,7 +255,7 @@
   function logoUrl(lg, abbr) { return abbr && /^[A-Za-z]{2,4}$/.test(abbr) ? "https://a.espncdn.com/i/teamlogos/" + lg + "/500/" + abbr.toLowerCase() + ".png" : null; }
 
   var api = {VERSION: VERSION, CONF_VERSION: CONF_VERSION, GAP_PTS: GAP_PTS, scoutAt: scoutAt, marketAt: marketAt,
-             leanOf: leanOf, leanWithMarket: leanWithMarket, hitAt: hitAt, confidence: confidence, propRow: propRow, hitRate: hitRate,
+             leanOf: leanOf, sideChances: sideChances, leanWithMarket: leanWithMarket, hitAt: hitAt, confidence: confidence, propRow: propRow, hitRate: hitRate,
              primaryQuote: primaryQuote, started: started, SORTS: SORTS, sortRows: sortRows, effectiveSort: effectiveSort, groupRows: groupRows,
              edgeText: edgeText, hitText: hitText, seasonLabel: seasonLabel, headshotUrl: headshotUrl, logoUrl: logoUrl,
              espnId: espnId};

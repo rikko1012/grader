@@ -1384,8 +1384,10 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None):
             ca["f"] = fid
             q["cal"] = ca
             po, pu = ca["po"], ca["pu"]
+        model_pp = (ca or {}).get("pp", _view_push(q, forecasts, fid))   # = mb-1's model_pp (push chance at this line)
         x, code = board_view.quote_x(league, row["stat"], po, pu, mu, line, mkc, l10, iv, raw=raw, view=view_row,
-                                     now=now, platform=q.get("platform"), own_po=board_view.own_chance(q))
+                                     now=now, platform=q.get("platform"), own_po=board_view.own_chance(q),
+                                     model_pp=model_pp)
         if avail:                                        # av-1: ruled out / inactive - no side, letter, stake or leg
             x, code = availability.x_of(avail), avail
         else:
@@ -1397,7 +1399,7 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None):
             out.append({"at": now, "event_id": row["event_id"], "key": row["key"], "player": row.get("player"),
                         "player_id": row["player_id"], "stat": row["stat"], "platform": q.get("platform"),
                         "record_id": q.get("record_id"), "line": line, "projection": mu, "p_over": po,
-                        "p_under": pu, "lean": board_view.lean_of(po, pu, mu, line), "l10": l10, "model": model,
+                        "p_under": pu, "lean": board_view.lean_of(*board_view.side_chances(league, po, pu, model_pp), mu, line), "l10": l10, "model": model,
                         "forecast_id": fid, "via": "forecast" if q.get("forecast_id") == fid else "line_read",
                         "reason": code, "rule": availability.VERSION if avail else board_view.SANITY_VERSION})
     return out

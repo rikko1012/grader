@@ -284,13 +284,14 @@ def feature_best(league, rows):
 
 def marks_of(rows):
     """{record_id: {"gr": letter shown, "bp": 0/1}} for every pick'em quote a rule touched - the file the slip pool and
-    tracked picks read (snapshots.write_grade_marks), so they show the board's own letter."""
+    tracked picks read (snapshots.write_grade_marks), so they show the board's own letter. n4s-1: a side with no
+    positive edge ("pe": False) is marked too (its letter is Lean)."""
     out = {}
     for r in rows:
         for q in r.get("quotes") or ():
             x = q.get("x") or {}
-            if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side"):
-                out[q["record_id"]] = {k: x[k] for k in ("gr", "bp", "mr", "b", "ln") if k in x}
+            if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side" or x.get("pe") is False):
+                out[q["record_id"]] = {k: x[k] for k in ("gr", "bp", "mr", "b", "ln", "pe", "n4") if k in x}
     return out
 
 
@@ -329,7 +330,7 @@ def marks(league):
 
 def letter_for(league, rid, side, letter):
     """The board's own letter for this record id and side: None when the board held the side (os-2), 'Lean' when
-    mvlean-1 demoted it, else the letter unchanged."""
+    mvlean-1 demoted it or n4s-1 found no positive edge on that side, else the letter unchanged."""
     if letter is None or not rid:
         return letter
     m = marks(league).get(rid)
@@ -339,6 +340,8 @@ def letter_for(league, rid, side, letter):
         return None
     if m.get("mr") and letter in _LETTER_RANK:
         return "Lean"
+    if m.get("pe") is False and m.get("ln") == side and letter in _LETTER_RANK:
+        return "Lean"                            # n4s-1 (board_view): no positive edge vs the market -> Lean, 0U
     return letter
 
 

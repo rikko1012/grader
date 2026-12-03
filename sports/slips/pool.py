@@ -331,13 +331,15 @@ def _sanity_held(league):
         return {}
 
 
-def lean_mismatch(po, pu, mean, line, side):
+def lean_mismatch(po, pu, mean, line, side, league=None, pp=None):
     """THE board lean rule applied to a slip leg (A9 audit 2026-10-28): a leg is the side the board leans to
     (board_view.lean_of - chance > 50% AND the projection mean on that side of the line). A forecast whose chosen side
     has the higher chance while its mean sits on the other side of the line is "No lean" on the board, so it is never
-    a slip leg either. -> exclusion text or None (a forecast without a mean keeps the chance-only rule)."""
+    a slip leg either. -> exclusion text or None (a forecast without a mean keeps the chance-only rule).
+    league / pp: an NBA whole line reads P(side | no push), as the board (board_view.side_chances)."""
     if mean is None or side not in ("over", "under"):
         return None
+    po, pu = board_view.side_chances(league, po, pu, pp)
     lean = board_view.lean_of(po, pu, mean, float(line))
     if lean == side:
         return None
@@ -410,7 +412,7 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
         side = max(offered, key=lambda s_: po if s_ == "over" else pu) if offered else side
     if side is None:
         return "no side chosen", None
-    why = lean_mismatch(po, pu, f.projection_mean, o.line, side)
+    why = lean_mismatch(po, pu, f.projection_mean, o.line, side, o.league, pp)
     if why:
         return why, None
     if policy == "member":
@@ -432,7 +434,10 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
     if p_win <= 0:
         return "zero chance", None
     mk = (market_at or {}).get(rid)
-    if mk is not None and p_win - (mk[0] if side == "over" else mk[1]) <= 1e-9:
+    cpo, cpu = board_view.side_chances(o.league, po, pu, pp)       # NBA whole line: conditional on no push (as the board)
+    if mk is not None and board_view.push_cond_on(o.league, pp):
+        mk = board_view.cond_market(mk[0], mk[1])                   # model and market on the same basis, never mixed
+    if mk is not None and (cpo if side == "over" else cpu) - (mk[0] if side == "over" else mk[1]) <= 1e-9:
         return "market prices Grader's side higher", None
     leg = {"leg_id": f"{platform}|{o.offer_id}|{side}", "platform": platform, "league": o.league,
            "offer_id": o.offer_id, "record_id": rid, "forecast_id": f.forecast_id, "model_version": f.model_version,
@@ -448,7 +453,8 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
            "prop_keys": prop_keys(o.league, o.player_id, o.stat),
            # rg-1: the board's research letter for this forecast / line (same unrounded chance, same lean rule)
            # mvlean-1 / os-2 (grade_rules): the board's own letter on this quote; bp-1: the board's featured best prop
-           "research_grade": grade_rules.letter_for(o.league, rid, side, board_view.research_grade(p_win, o.league, o.stat))
-           if board_view.lean_of(po, pu, f.projection_mean, float(o.line)) == side else None,
+           "research_grade": grade_rules.letter_for(o.league, rid, side, board_view.research_grade(
+               cpo if side == "over" else cpu, o.league, o.stat))
+           if board_view.lean_of(cpo, cpu, f.projection_mean, float(o.line)) == side else None,
            "featured": grade_rules.featured(o.league, rid, side) or None}     # True, else None (absent - see leg_view)
     return None, leg
