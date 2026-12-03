@@ -183,7 +183,8 @@ def test_member_text_in_node():
 def test_pages_draw_it_only_from_the_snapshot_and_keep_owner_wording():
     app = (WEB / "app.js").read_text(encoding="utf-8")
     lab = (WEB / "labels.js").read_text(encoding="utf-8")
-    assert "contextCheckHtml(P.context_check, fc && fc.forecast_at" in app
+    # fa-1: compared from the forecast's last confirmed time (the snapshot keys ev_times the same way), else forecast_at
+    assert "contextCheckHtml(P.context_check, fc && (fc.confirmed_at || fc.forecast_at)" in app
     assert "e.context_check ? " in app                                                   # game page: only when present
     assert 'if (!r) return "";' in app
     i = lab.index("function contextCheck(")

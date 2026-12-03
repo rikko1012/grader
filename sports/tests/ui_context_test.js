@@ -24,7 +24,7 @@ assert.strictEqual(L.contextCheck(blk, null, fmt), null);
 assert.strictEqual(L.contextCheck(blk, "2026-10-23T18:00:00Z", fmt), null);
 
 const r = L.contextCheck(blk, F, fmt);
-assert.strictEqual(r.head, "Projection made T(20:00) · ESPN injury report last read T(20:50)");
+assert.strictEqual(r.head, "Projected T(20:00) · ESPN injury report last read T(20:50)");
 assert.strictEqual(r.own, true);
 assert.strictEqual(r.none, null);
 assert.deepStrictEqual(r.rows.map(x => x.own), [true, false, false]);
@@ -35,7 +35,7 @@ assert.strictEqual(r.rows[2].text, "Fixture Opponent (BOS) · opponent: Not list
 // unchanged: one plain sentence, no rows
 const same = {report_read_at: null, by_forecast_at: {[F]: {state: "unchanged", changes: [], player_change: null}}};
 const u = L.contextCheck(same, F, fmt);
-assert.strictEqual(u.head, "Projection made T(20:00)");
+assert.strictEqual(u.head, "Projected T(20:00)");
 assert.deepStrictEqual(u.rows, []);
 assert.strictEqual(u.none, "No injury status change on either team since this projection.");
 assert.strictEqual(u.own, false);

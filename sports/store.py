@@ -116,6 +116,16 @@ MIGRATIONS = [
         "CREATE INDEX IF NOT EXISTS records_current_stat ON records "
         "(kind, league, stat, source, source_key, revision, platform) WHERE late = 0",
     ]),
+    (9, [
+        # fa-1 (2026-12-03): when a forward run last re-evaluated a stored forecast's SAME input key (same offer revision,
+        # model / artifact / data / calibration versions) against fresh upstream sources (sports/model/confirm.py). A
+        # side table: forecast records, content hashes, forecast_keys, settlement and replay are never touched. One row
+        # per re-confirmed forecast id (upsert, never moves backward); a forecast with no row reads its forecast_at.
+        """CREATE TABLE IF NOT EXISTS forecast_confirmations (
+             forecast_id TEXT PRIMARY KEY, league TEXT, confirmed_at TEXT NOT NULL, rule TEXT NOT NULL,
+             sources TEXT, run_started_at TEXT)""",
+        "CREATE INDEX IF NOT EXISTS forecast_confirmations_league ON forecast_confirmations (league, confirmed_at)",
+    ]),
 ]
 # the newest sighting of a stored row - records_offer_seen holds its three plain columns, so the expression is read
 # from the index on every SQLite version (an expression index is only covering on newer SQLite; CI's was not)
@@ -443,6 +453,45 @@ def forecast_key(fc) -> str:
     d.pop("forecast_at", None)
     return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
                                      default=str).encode("utf-8")).hexdigest()[:32]
+
+
+CONFIRM_SQL = ("INSERT INTO forecast_confirmations (forecast_id, league, confirmed_at, rule, sources, run_started_at) "
+               "VALUES (?,?,?,?,?,?) ON CONFLICT(forecast_id) DO UPDATE SET confirmed_at = excluded.confirmed_at, "
+               "league = excluded.league, rule = excluded.rule, sources = excluded.sources, "
+               "run_started_at = excluded.run_started_at "
+               "WHERE excluded.confirmed_at > forecast_confirmations.confirmed_at")
+
+
+def confirm_forecasts(con, rows) -> int:
+    """fa-1: record re-confirmations [(forecast_id, league, confirmed_at, rule, sources_json, run_started_at)] in ONE
+    write transaction. Monotonic: a row only moves to a LATER confirmed_at. Never touches records / forecast_keys.
+    The caller (sports/model/confirm.apply) decides which forecasts qualify. -> rows written or moved."""
+    n = 0
+    with write_tx(con):
+        for r in rows:
+            n += con.execute(CONFIRM_SQL, tuple(r)).rowcount
+    return n
+
+
+def confirmations(con, forecast_ids, chunk=500) -> dict:
+    """{forecast_id: {"confirmed_at", "rule", "sources"}} for the ids that have a fa-1 confirmation. A store without
+    the table (not migrated yet, or a read-only connection to an older file) -> {}: every forecast then reads its own
+    forecast_at. Never raises on a missing table."""
+    ids = [x for x in dict.fromkeys(forecast_ids) if x]
+    out = {}
+    try:
+        for i in range(0, len(ids), chunk):
+            part = ids[i:i + chunk]
+            for r in con.execute("SELECT forecast_id, confirmed_at, rule, sources FROM forecast_confirmations "
+                                 f"WHERE forecast_id IN ({','.join('?' * len(part))})", part).fetchall():
+                try:
+                    src = json.loads(r[3]) if r[3] else None
+                except ValueError:
+                    src = None
+                out[r[0]] = {"confirmed_at": r[1], "rule": r[2], "sources": src}
+    except sqlite3.OperationalError:
+        return {}
+    return out
 
 
 def backfill_forecast_keys(con) -> dict:

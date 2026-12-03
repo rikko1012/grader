@@ -285,7 +285,7 @@
       '<span class="sw-faint">O ' + S.pct(sc.po) + " · U " + S.pct(sc.pu) + (sc.pp > 0.0005 ? " · Push " + S.pct(sc.pp) : "") + "</span>" : "—";
     var mkTxt = mk && !r.held ? (s && !r.notValidated ? side(s) + " " + S.pct(r.mLean) : "O " + S.pct(mk.po) + " · U " + S.pct(mk.pu)) + ' <span class="sw-faint">(' + mk.n + (mk.n === 1 ? " book" : " books") + ")</span>" : "—";
     var proj = sc && nn(sc.mu) ? "<b>" + S.num(sc.mu, 1) + "</b>" + (sc.iv && nn(sc.iv[0]) && nn(sc.iv[1]) ? ' <span class="sw-faint">80% range ' + S.num(sc.iv[0], 1) + "–" + S.num(sc.iv[1], 1) + "</span>" : "") : "—";
-    var fcAge = sc && sc.at ? "forecast " + S.age(sc.at, now) : "";
+    var fcAt = R.ageFrom ? R.ageFrom(sc) : (sc && sc.at), fcAge = fcAt ? "forecast " + S.age(fcAt, now) : "";   // fa-1
     var fresh = "line checked " + S.age(r.q.t, now) + (r.fresh ? "" : ' · <span class="sw-cmp-warn">not re-confirmed</span>') + (fcAge ? " · " + esc(fcAge) : "");
     var acts = "";
     var H = root.SportsPicks;

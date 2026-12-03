@@ -527,7 +527,15 @@ def ladder_lines(line, stat_shape, book_lines):
 
 
 # -------------------------------------------------------------------------------------------------------- views
-def forecast_view(fc, offer_rid, for_revision=None):
+def forecast_view(fc, offer_rid, for_revision=None, confirmation=None):
+    """confirmation = store.confirmations()[forecast_id] or None. fa-1: confirmed_at (+ confirmed_rule, source_as_of)
+    is added ONLY when a forward run re-confirmed this forecast later than its forecast_at; otherwise the view is
+    exactly as before."""
+    from .model.confirm import view_fields
+    return {**_forecast_view(fc, offer_rid, for_revision), **view_fields(fc.forecast_at, confirmation)}
+
+
+def _forecast_view(fc, offer_rid, for_revision=None):
     return {"forecast_id": fc.forecast_id, "model_version": fc.model_version, "artifact_version": fc.artifact_version,
             "data_version": fc.data_version, "calibration_version": fc.calibration_version,
             "grade_policy_version": fc.grade_policy_version, "forecast_at": fc.forecast_at, "league": fc.league,
@@ -828,6 +836,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
     stale_hold = league_stale(league, now)                  # sh-1 (default off): forward forecasts hours old
     if stale_hold:                                          # -> no forecast attached: no chance, side or letter
         attached, fc_objs = defaultdict(list), {}
+    confirmed = store.confirmations(con, fc_objs)           # fa-1: one bounded read; {} on an unmigrated store
     stage("offers + forecasts read")
     # players
     pids = sorted({o.player_id for _, o, _ in offers if o.player_id})
@@ -919,7 +928,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
             v["forecast_id"] = fc.forecast_id
             v["other_models"] = [x[0].forecast_id for x in ch[1:]]
             for fcx, frx, rvx in ch:
-                forecasts[fcx.forecast_id] = forecast_view(fcx, frx, rvx)
+                forecasts[fcx.forecast_id] = forecast_view(fcx, frx, rvx, confirmed.get(fcx.forecast_id))
         if o.promotional:
             row["promotional"].append(v)
         elif o.platform == "kalshi":
@@ -1004,7 +1013,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
     if context_reconcile.on():
         for f in forecasts.values():
             if f.get("event_id") in events and events[f["event_id"]][1].start_utc > now and f.get("forecast_at"):
-                ev_times[f["event_id"]].add(f["forecast_at"])
+                ev_times[f["event_id"]].add(f.get("confirmed_at") or f["forecast_at"])     # fa-1: last confirmed
         ctx_check = context_reconcile.Checker(con, league, now, {t for ts in ev_times.values() for t in ts})
 
         def _cc_name(pid_):
@@ -1551,6 +1560,8 @@ def compact_forecasts(forecasts, rows):
         out[fid] = {"m": f["model_version"], "mu": f["projection_mean"], "po": f["p_over"], "pu": f["p_under"],
                     "pp": f["p_push"], "at": f["forecast_at"], "ro": 1 if f["research_only"] else 0,
                     "rv": f["for_revision"], "ln": f["line"], "k": f.get("kind")}
+        if f.get("confirmed_at"):                       # fa-1: only when a later run re-confirmed it (else no key)
+            out[fid]["cf"] = f["confirmed_at"]
         d = f.get("detail") or {}
         if d.get("interval"):
             out[fid].update(md=d.get("median"), iv=d["interval"])

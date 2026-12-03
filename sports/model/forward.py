@@ -20,8 +20,8 @@ import numpy as np
 
 from .. import capabilities, config, identity, store
 from ..contracts import ContractError, Forecast, now_utc, parse_utc
-from . import (GRADE_POLICY_VERSION, MARKET_INFORMED_VERSION, MODEL_VERSION, STAKE_POLICY_VERSION, datasets, dists,
-               featurize, grade_policy, market, model, nflfix, study)
+from . import (GRADE_POLICY_VERSION, MARKET_INFORMED_VERSION, MODEL_VERSION, STAKE_POLICY_VERSION, confirm, datasets,
+               dists, featurize, grade_policy, market, model, nflfix, study)
 from .frame import Frame
 
 ART_DIR = Path(__file__).resolve().parent / "artifacts"
@@ -226,7 +226,7 @@ def upcoming_rows(scon, hcon, league, now):
 REPORT_MAX_AGE_H = 24
 
 
-def listed_injuries(scon, league, at):
+def listed_injuries(scon, league, at, meta=None):
     """{player id: injury record} of the ESPN report entries in the NEWEST report read known at `at` (sports/availability
     current(): judged by each record's newest sighting last_seen_at, never the first-observed time in its payload - an
     unchanged Out entry stays listed for as long as ESPN lists it; one ESPN dropped leaves at the next read). {} when
@@ -241,15 +241,18 @@ def listed_injuries(scon, league, at):
         except (KeyError, IndexError):
             ls = None
         recs.append((store._rec(r), ls))
-    return availability.current(recs, at)[1]
+    read_at, cur = availability.current(recs, at)
+    if meta is not None:                          # fa-1: the newest report read (source as-of), from the same read
+        meta["read_at"] = read_at
+    return cur
 
 
-def injury_absences(scon, league, rows, forecast_at):
+def injury_absences(scon, league, rows, forecast_at, meta=None):
     """{(game_id, team): [ds-1 player ids listed Out]} from the ESPN injury report in the store: the entries in the
     newest report read (listed_injuries), read within REPORT_MAX_AGE_H; a team without a fresh report -> None (unknown)."""
     if league != "nba":
         return {}
-    fresh = list(listed_injuries(scon, league, forecast_at).values())
+    fresh = list(listed_injuries(scon, league, forecast_at, meta).values())
     team_of = _current_team(scon, league)
     abbr = _teams(scon, league)
     seen_report = bool(fresh)                     # ESPN publishes one league-wide report: a fresh read covers every team
@@ -373,6 +376,10 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     if not up:
         return out
     events = {e.event_id: e for _, e in store.events(scon, league)}
+    # fa-1: re-confirmations of unchanged forecasts are COLLECTED here (in memory) with the source as-of times this
+    # pass read; fwd.run commits them only after this league's pass returned (sports/model/confirm.py)
+    fa1 = out["fa1"] = confirm.start(league, forecast_at)
+    fa1["history_through"], fa1["history_expected"] = confirm.history_state(hcon, league, events.values(), forecast_at)
     quotes = {}
     # market quotes are the non-target offers: read just those (same rows, same order - store.iter_offers)
     # AU reference feeds are deliberately not model inputs. Exclude them in SQL
@@ -384,7 +391,9 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         meta = store.row_meta(scon, rid)
         quotes.setdefault((q.event_id, q.player_id, q.stat), []).append((rid, q, meta.get("last_seen_at"),
                                                                           meta.get("last_source_updated_at")))
-    absences = injury_absences(scon, league, up, forecast_at)
+    inj_meta = {}
+    absences = injury_absences(scon, league, up, forecast_at, inj_meta)
+    fa1["injury_read_at"] = inj_meta.get("read_at")
     out["injury_report"] = "fresh ESPN report" if any(v is not None for v in absences.values()) else         ("no fresh report: same-game absence unknown" if league == "nba" else "not used")
     mcfg = market_config()
     dnp = mcfg.get("dnp_share", {}).get(league, 0.0)
@@ -534,6 +543,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                 out["written"][name] = out["written"].get(name, 0) + (1 if res["status"] == "inserted" else 0)
                 if res["status"] == "unchanged":
                     out["unchanged"][name] = out["unchanged"].get(name, 0) + 1
+                confirm.note(fa1, scon, res, fcx)
                 if fcx.grade is not None or (fcx.stake_units or 0) > 0:     # sports-gp-1: withheld until gate F
                     out["graded_or_staked"] = out.get("graded_or_staked", 0) + 1
         icon.commit()
@@ -547,9 +557,11 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             rec4.market(mk, df, hl, rowpos, sh_items, events, base_of, pmf_of)
         log({"league": league, "market": mk, "written": out["written"]})
     if league == "nba" and capabilities.nba_stats8_markets():
+        n_fa1 = len(fa1["ids"])
         try:                                     # NBA_STATS8=1 only: nba8-1 for the passed stats; never breaks sm-1
             _nba8_league(scon, hcon, forecast_at, up, idmap, events, out, icon, log)
         except Exception as e:                   # noqa: BLE001
+            del fa1["ids"][n_fa1:]               # fa-1: a pass that raised confirms nothing
             out["nba8_error"] = str(e)[:300]
             log({"league": league, "nba8_error": str(e)[:300]})
     if league == "nba" and capabilities.nba_stats8_shadow_on():
@@ -651,6 +663,7 @@ def _nba8_league(scon, hcon, forecast_at, up, idmap, events, out, icon, log):
             w["nba8-1"] = w.get("nba8-1", 0) + (1 if res["status"] == "inserted" else 0)
             if res["status"] == "unchanged":
                 out["unchanged"]["nba8-1"] = out["unchanged"].get("nba8-1", 0) + 1
+            confirm.note(out.get("fa1"), scon, res, fc)
         icon.commit()
         log({"league": "nba", "market": mk, "model": "nba8-1", "written": w.get("nba8-1", 0)})
 

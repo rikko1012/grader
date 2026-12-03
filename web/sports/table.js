@@ -22,6 +22,10 @@
   "use strict";
   var S = root.SportsStats || (typeof require !== "undefined" ? require("./stats.js") : null);
   var VERSION = "pr-1", CONF_VERSION = "cf-1", GAP_PTS = 10, PICKEM_ORDER = ["prizepicks", "underdog"];
+  // fa-1 (2026-12-03): a forecast's age is measured from cf = the last forward run that re-derived the SAME forecast
+  // from fresh sources (sports/model/confirm.py), else from at = when it was first made. Server sends cf only when later.
+  var AGE_RULE = "fa-1";
+  function ageFrom(sc) { return sc ? (sc.cf || sc.at || null) : null; }
 
   function nn(x) { return x !== null && x !== undefined && isFinite(x); }
   function lineKey(x) { return S.line(x); }                         // = board_view.line_key
@@ -40,11 +44,11 @@
     var f = q.f ? fcmap[q.f] : null;
     if (f && S.kindOf(f.m) !== "market" && nn(f.po) && nn(f.pu))
       return {po: f.po, pu: f.pu, pp: f.pp || 0, mu: nn(f.mu) ? f.mu : null, iv: f.iv || null, model: f.m, fid: f.id || q.f,
-              at: f.at, via: "forecast", vs: f.vs || null};
+              at: f.at, cf: f.cf || null, via: "forecast", vs: f.vs || null};
     if (q.lr && nn(q.lr.po) && nn(q.lr.pu)) {
       var s = fcmap[q.lr.f] || {};
       return {po: q.lr.po, pu: q.lr.pu, pp: q.lr.pp || 0, mu: nn(s.mu) ? s.mu : null, iv: s.iv || null, model: s.m || "sm-1",
-              fid: q.lr.f, at: s.at || null, via: "line_read", vs: s.vs || null, srcLine: q.lr.ln};
+              fid: q.lr.f, at: s.at || null, cf: s.cf || null, via: "line_read", vs: s.vs || null, srcLine: q.lr.ln};
     }
     return null;
   }
@@ -73,7 +77,8 @@
      no Grader chance -> null; no lean -> 1; else 1 + one step for each threshold met:
        P(lean) >= 55%, P(lean) >= 60%, edge >= +3 pts, edge >= +6 pts (edge steps need a market chance);
      then caps (lowest applies): edge < 0 -> 2; thin history (< 10 played games in L10) -> 2; stale inputs (forecast
-     older than 24 h, or the line not re-confirmed within 15 min) -> 2; wide distribution (80% range wider than 1.5x
+     older than 24 h - measured from its fa-1 confirmed time when the server sent one - or the line not re-confirmed
+     within 15 min) -> 2; wide distribution (80% range wider than 1.5x
      the line) -> 3; model vs market gap >= 10 pts -> 3. */
   function confidence(r, now) {
     if (!r.scout) return null;
@@ -88,7 +93,7 @@
     function cap(n, txt) { if (s > n) { s = n; } why.push(txt + " (max " + n + ")"); }
     if (nn(r.edge) && r.edge < 0) cap(2, "market prices the lean side higher");
     if (!r.hit || r.hit.l10.n < THIN_N) cap(2, "thin history");
-    var fcAge = r.scout.at ? S.ageSeconds(r.scout.at, now) : null;
+    var fcAt = ageFrom(r.scout), fcAge = fcAt ? S.ageSeconds(fcAt, now) : null;      // fa-1
     if ((fcAge !== null && fcAge > STALE_FC_S) || !r.fresh) cap(2, "stale inputs");
     if (r.scout.iv && nn(r.scout.iv[0]) && nn(r.scout.iv[1]) && (r.scout.iv[1] - r.scout.iv[0]) > WIDE_REL * Math.max(Math.abs(r.line), 1)) cap(3, "wide distribution");
     if (r.gap) cap(3, "model vs market gap");
@@ -98,7 +103,7 @@
   function serverConf(X, r, now) {
     var s = X.c, why = (X.cw || []).slice();
     if (!r.lean) return {score: 1, why: why.length ? why : ["No lean"], version: X.v};
-    var fcAge = r.scout && r.scout.at ? S.ageSeconds(r.scout.at, now) : null;
+    var fcAt = ageFrom(r.scout), fcAge = fcAt ? S.ageSeconds(fcAt, now) : null;      // fa-1
     if ((fcAge !== null && fcAge > STALE_FC_S) || !r.fresh) { s = Math.min(s, 2); why.push("stale inputs (max 2)"); }
     return {score: s, why: why, version: X.v};
   }
@@ -237,7 +242,7 @@
   function headshotUrl(lg, pid) { var id = espnId(pid); return id ? "https://a.espncdn.com/i/headshots/" + lg + "/players/full/" + id + ".png" : null; }
   function logoUrl(lg, abbr) { return abbr && /^[A-Za-z]{2,4}$/.test(abbr) ? "https://a.espncdn.com/i/teamlogos/" + lg + "/500/" + abbr.toLowerCase() + ".png" : null; }
 
-  var api = {VERSION: VERSION, CONF_VERSION: CONF_VERSION, GAP_PTS: GAP_PTS, scoutAt: scoutAt, marketAt: marketAt,
+  var api = {VERSION: VERSION, CONF_VERSION: CONF_VERSION, AGE_RULE: AGE_RULE, ageFrom: ageFrom, GAP_PTS: GAP_PTS, scoutAt: scoutAt, marketAt: marketAt,
              leanOf: leanOf, leanWithMarket: leanWithMarket, hitAt: hitAt, confidence: confidence, propRow: propRow, hitRate: hitRate,
              primaryQuote: primaryQuote, started: started, SORTS: SORTS, sortRows: sortRows, effectiveSort: effectiveSort, groupRows: groupRows,
              edgeText: edgeText, hitText: hitText, seasonLabel: seasonLabel, headshotUrl: headshotUrl, logoUrl: logoUrl,

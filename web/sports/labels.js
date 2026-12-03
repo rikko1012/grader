@@ -257,7 +257,7 @@
     if (!blk || !at || !blk.by_forecast_at || !blk.by_forecast_at[at]) return null;
     var x = blk.by_forecast_at[at], f = fmt || {};
     var time = f.time || String, date = f.date || String;
-    var head = "Projection made " + time(at) + (blk.report_read_at ? " · ESPN injury report last read " + time(blk.report_read_at) : "");
+    var head = "Projected " + time(at) + (blk.report_read_at ? " · ESPN injury report last read " + time(blk.report_read_at) : "");
     var rows = (x.changes || []).map(function (c) {
       var who = (c.player || c.player_id) + (c.team ? " (" + teamTag(c.team) + ")" : "") + (ROLE_WORD[c.role] ? " · " + ROLE_WORD[c.role] : "");
       var move = (c.before ? injuryStatus(c.before) : "Not listed") + " → " + (c.after ? injuryStatus(c.after) : "Not listed");

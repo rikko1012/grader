@@ -1099,7 +1099,7 @@
             (n ? '<span class="sw-small">O <b class="sw-p over" data-fc="' + esc(n.id) + '" data-fcside="over">' + n.over + '</b> · U <b class="sw-p under" data-fc="' + esc(n.id) + '" data-fcside="under">' + n.under + "</b></span>" : '<span class="sw-small sw-faint">' + (q.gradable ? "No Grader projection yet" : esc(L.gateReason((q.not_gradable_because || [])[0] || "") || "Not settled by Grader")) + "</span>") + "</button>";
         }).join("") + '</div><button type="button" class="sw-stripbtn next" data-strip="1" aria-label="More lines" hidden>›</button></div>';
         h += '<div class="sw-grid2" style="margin-top:12px"><div>' + (m.scope && m.scope !== "full_game" ? '<section class="sw-state">Period-specific history is unavailable for ' + esc(m.scope.replace(/_/g, " ")) + '. Full-game totals are not compared with this line.</section>' : historyPanel(m, ln, sel)) + '<div id="sw-without"></div></div><div>' + forecastPanel(fc, det, sel, m) + "</div></div>";
-        h += contextCheckHtml(P.context_check, fc && fc.forecast_at, "Injury report since this projection", "sw-cc-h");
+        h += contextCheckHtml(P.context_check, fc && (fc.confirmed_at || fc.forecast_at), "Injury report since this projection", "sw-cc-h");   // fa-1
         if (!m.scope || m.scope === "full_game") {
           h += matchupPanel(P, games, m, ln);
           h += contextPanel(P, games, m);
@@ -1154,8 +1154,8 @@
         var dt = fc.detail || {};
         h += '<div class="sw-big"><div><span class="sw-k">Projected</span><span class="sw-v" data-fc="' + esc(n.id) + '" data-fcside="mean">' + (fc.projection_mean !== null && fc.projection_mean !== undefined ? n.mean : "unavailable") + "</span></div>" +
           (dt.interval ? '<div class="sw-small sw-muted">80% range ' + dt.interval[0] + "–" + dt.interval[1] + (dt.median !== undefined ? " · median " + dt.median : "") + "</div>" : "") +
-          '<div class="sw-small sw-muted">Projected ' + esc(S.localTime(fc.forecast_at)) + (man && man.forecast_run && man.forecast_run.history_through ? " · games through " + esc(S.localTime(man.forecast_run.history_through, {month: "short", day: "numeric"})) : "") + "</div>" +
-          '<details class="sw-more sw-fcdetails"><summary>Details</summary><p class="sw-small sw-faint">Model ' + esc(fc.model_version) + " " + fcSource(fc.forecast_id, fc, {r: q.record_id}) + "</p></details>" +
+          '<div class="sw-small sw-muted">Projected ' + esc(S.localTime(fc.confirmed_at || fc.forecast_at)) + (man && man.forecast_run && man.forecast_run.history_through ? " · games through " + esc(S.localTime(man.forecast_run.history_through, {month: "short", day: "numeric"})) : "") + "</div>" +
+          '<details class="sw-more sw-fcdetails"><summary>Details</summary><p class="sw-small sw-faint">' + (fc.confirmed_at ? "First made " + esc(S.localTime(fc.forecast_at)) + ". " : "") + "Model " + esc(fc.model_version) + " " + fcSource(fc.forecast_id, fc, {r: q.record_id}) + "</p></details>" +
           '<div class="sw-small sw-faint">Stake 0 · ' + esc(settledText(model ? model.settled : 0)) + "</div>" + gradeLine(q) + "</div>";
         h += '<div class="sw-sides">' + sideBox("over", "Over " + S.line(fc.line), n.over) + sideBox("under", "Under " + S.line(fc.line), n.under) + sideBox("push", "Push", n.push) + "</div>";
         h += slipButtons(q, fc);

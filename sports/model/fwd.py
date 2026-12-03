@@ -454,7 +454,7 @@ def run(leagues=None, forecast_at=None, log=print):
     require()
     from .. import store
     from ..contracts import now_utc
-    from . import forward, pipeline
+    from . import confirm, forward, pipeline
     t0 = time.time()
     started = now_utc()
     leagues = league_order(list(leagues or ["nba", "nfl"]))     # fo-1: the starved league first
@@ -475,6 +475,7 @@ def run(leagues=None, forecast_at=None, log=print):
             hist["nfl_refresh"] = refresh_nfl(forecast_at or started)
             _trim()
     hcon = open_history()
+    fa1 = {}
     out = {"started_at": started, "forecast_at": forecast_at, "flag": FLAG, "artifacts": ver, "history": hist,
            "leagues": {}, "training": "not run (inference only: no fit, no learn, no retrain)"}
     try:
@@ -482,6 +483,7 @@ def run(leagues=None, forecast_at=None, log=print):
             before = scon.execute("SELECT COUNT(*) FROM forecast_keys").fetchone()[0]
             for lg in leagues:
                 r = forward.forecast_league(scon, hcon, lg, forecast_at=forecast_at, log=log)
+                fa1[lg] = r.pop("fa1", None)            # fa-1: held in memory until the run succeeds (below)
                 out["leagues"][lg] = r
                 _stamp_league(lg, r, hist.get(f"{lg}_refresh"), now_utc())     # fo-1: survives a later kill
                 _trim()
@@ -508,6 +510,12 @@ def run(leagues=None, forecast_at=None, log=print):
     graded = [lg for lg, r in out["leagues"].items() if r.get("graded_or_staked")]
     out["withheld_check"] = "ok: no grade letter, stake 0" if not graded else f"VIOLATION in {graded}"
     out["snapshot"] = pipeline.write_snapshot(now=forecast_at, include_reports=False)
+    # fa-1: every league pass and the model snapshot succeeded -> commit the re-confirmations (fresh sources only), one
+    # transaction per league. An exception anywhere above (or a kill) leaves every confirmed_at where it was.
+    with store.opened() as scon:
+        for lg in leagues:
+            out["leagues"][lg]["confirmed"] = confirm.apply(scon, lg, out["leagues"][lg], fa1.get(lg),
+                                                            hist.get(f"{lg}_refresh"), started)
     out["finished_at"] = now_utc()
     out["ran_s"] = round(time.time() - t0, 1)
     out["peak_rss_mb"] = _peak_rss_mb()
@@ -561,7 +569,7 @@ def _summary(out):
     lg = {}
     for k, r in out["leagues"].items():
         lg[k] = {x: r.get(x) for x in ("forecast_at", "artifact", "upcoming_rows", "written", "unchanged", "skipped",
-                                       "no_forecast", "injury_report", "error")}
+                                       "no_forecast", "injury_report", "error", "confirmed")}
         lg[k]["why_none"] = dict(list((r.get("why_none") or {}).items())[:20000])   # per offer key (UI reasons)
     return {"started_at": out["started_at"], "finished_at": out.get("finished_at"), "ran_s": out.get("ran_s"),
             "flag": FLAG, "artifacts": out["artifacts"], "history": out["history"],
