@@ -325,8 +325,9 @@ def fit_due(now=None):
     """-> (due, why). Due when there is no bundle for this model version, it is older than FIT_EVERY, and no failure backoff."""
     now = time.time() if now is None else now
     version = model_version()
-    b = load_bundle()
-    if b is not None and b.get('model_version') == version and now - w._ts(b['fit_at']).timestamp() < FIT_EVERY:
+    # the small pointer only: the worker loop calls this every turn and never parses the bundle (residual pool) itself
+    p = w._read_json(cap.journal_dir() / 'cache' / COHORT / 'bundle_current.json')
+    if p and p.get('model_version') == version and p.get('fit_at') and now - w._ts(p['fit_at']).timestamp() < FIT_EVERY:
         return False, 'fresh'
     fs = fit_state()
     if fs.get('state') == 'running':

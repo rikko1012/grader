@@ -212,6 +212,14 @@ def test_main_loop_spawns_the_c2_fit_only_when_due_quiet_and_admitted(monkeypatc
     assert not (journal / 'fit_state.json').exists() or json.loads((journal / 'fit_state.json').read_text()).get('state') != 'failed'
 
 
+def test_fit_due_reads_only_the_pointer_never_the_bundle(monkeypatch, journal):  # noqa: F811
+    """The worker loop asks fit_due() every turn: it must never parse the bundle (residual pool) in the long-lived process."""
+    _c2_fit(monkeypatch)
+    monkeypatch.setattr(c2, 'load_bundle', lambda: pytest.fail('bundle parsed in the worker loop'))
+    assert c2.fit_due() == (False, 'fresh')
+    assert c2.fit_due(now=time.time() + c2.FIT_EVERY + 60) == (True, 'due')
+
+
 def test_c2_fit_waits_while_an_offer_starts_soon(monkeypatch, journal):  # noqa: F811
     monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
     capture([state(start=(NOW + timedelta(minutes=50)).replace(microsecond=0))])
