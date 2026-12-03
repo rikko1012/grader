@@ -194,3 +194,36 @@ def test_learning_cycle_adds_nothing_when_off(root, monkeypatch):
     on = learn.cycle('soccer', ISO(NOW))
     assert on['ms_shadow']['logged'] == 1 and on['ms_shadow']['version'] == ms.VERSION
     assert {k: v for k, v in on.items() if k != 'ms_shadow'}.keys() == off.keys()
+
+
+def test_read_history_real_store_with_domestic_games(root, tmp_path):
+    from contextlib import closing
+    from sports import store
+    from sports.contracts import ContextSnapshot, Event, StatObservation
+    from sports.expansion import isolated_database
+    pid = 'soccer:player:espn:7'
+
+    def put(comp, games, extra=()):
+        path = isolated_database(tmp_path, comp)
+        rows = list(extra)
+        for i, (day, mins, passes) in enumerate(games):
+            eid = f'soccer:espn:{comp}:{comp[:3]}{i}:{comp[:3]}{i}'
+            start, known = f'2026-11-{day:02}T15:00:00Z', f'2026-11-{day + 1:02}T10:00:00Z'
+            rows += [Event(eid, 'soccer', 2026, 'unknown', None, None, start, 'espn', status='final', observed_at=known, known_at=known),
+                     StatObservation(eid, 'soccer', pid, 'player', 'regulation', 'no', 'minutes', 'minutes', mins, 'played', 'fotmob', str(i), True, known, known),
+                     StatObservation(eid, 'soccer', pid, 'player', 'regulation', 'no', 'passes_attempted', 'count', passes, 'played', 'fotmob', str(i), True, known, known)]
+        with closing(store.connect(path)) as c:
+            assert not store.put_many(c, rows).get('quarantined', 0)
+        return path
+    first = 'soccer:espn:uefa.champions:uef0:uef0'
+    put('uefa.champions', [(4, 90.0, 51.0)],
+        [ContextSnapshot('soccer', 'starter', pid, first, 'source_listed', 'yes', source='espn',
+                         observed_at='2026-11-05T10:00:00Z', known_at='2026-11-05T10:00:00Z')])
+    put('eng.1', [(1, 90.0, 48.0), (8, 20.0, 9.0)])
+    got = ms._read_history('uefa.champions', pid, 'soccer:espn:uefa.champions:target:target', 'passes_attempted', '2026-11-20T00:00:00Z')
+    [g] = got['games']
+    assert g['min'] == 90.0 and g['x'] == 51.0 and g['start'] is True and g['min_known_at'] == '2026-11-05T10:00:00Z'
+    assert got['domestic']['competition'] == 'eng.1'
+    assert [x['min'] for x in got['domestic']['games']] == [20.0, 90.0]           # newest first
+    early = ms._read_history('uefa.champions', pid, 'x', 'passes_attempted', '2026-11-03T00:00:00Z')
+    assert early['games'] == [] and early['domestic']['games'][0]['x'] == 48.0     # nothing known after `before`

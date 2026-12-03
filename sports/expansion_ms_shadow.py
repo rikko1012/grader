@@ -7,7 +7,8 @@ What it does (soccer only, from expansion_learning.cycle after publish):
   For every published soccer forecast on a count stat the candidate models, on a priced line (letter_basis is not
   'chance_payout_unknown'), whose match has not started, it appends one JSON line to <expansion>/soccer/ms-shadow/:
   - the forecast id, offer id / revision, platform, line, side and chances
-  - the player's same-competition per-game minutes and stat values with each game's known_at
+  - the player's same-competition per-game minutes and stat values with each game's known_at (for a uefa.* prop also
+    the domestic-league games from the first store that holds the player's minutes)
   - each past game's ESPN start flag where the history store has one
   - the target match's lineup state (none / starter / sub / not_listed) with its source and observed_at
   It writes a new line only when a forecast id is new or its lineup state changes; never once per run.
@@ -20,9 +21,11 @@ What it never does:
   - its lineup reads are not shown on any member surface
   - every error is caught; it can never stop publish or settle
 
-Storage: about 3 KB a line, 300-1,000 lines a day, so about 1-3 MB/day plain and about 0.3-0.6 MB/day after the day's file
-is gzipped. Caps: 8 MB a day (the rest of that day is counted as dropped, never written), 120 MB in total (oldest files
-removed first), 45 days retention. state.json is pruned to matches that started less than 2 days ago.
+Storage (measured on a realistic record): about 5.8 KB a line with 20 games, about 10.7 KB for a uefa.* line with
+its domestic games. A typical day is about 360 new forecasts plus lineup re-logs, about 3-4 MB plain and about 1 MB after
+the finished day is gzipped; a peak day (Nov 28: 667 lines starting) is about 10-12 MB plain. Caps: 24 MB a day (the
+rest of that day is counted as dropped_day_cap, never written), 250 MB in total (oldest files removed first), and 45 days
+retention. state.json is pruned to matches that started less than 2 days ago.
 Rollback: unset the flags. The folder can be deleted at any time; nothing reads it but the offline scorer."""
 import gzip
 import json
@@ -40,8 +43,8 @@ FLAG, POLL_FLAG = 'SOCCER_MS_SHADOW', 'SOCCER_LINEUP_POLL'
 DIR_NAME = 'ms-shadow'
 STATS = frozenset({'passes_attempted', 'tackles', 'clearances', 'crosses', 'attempted_dribbles', 'shots',
                    'shots_on_target', 'saves'})
-DAY_CAP_BYTES = 8_000_000
-TOTAL_CAP_BYTES = 120_000_000
+DAY_CAP_BYTES = 24_000_000
+TOTAL_CAP_BYTES = 250_000_000
 RETENTION_DAYS = 45
 STATE_KEEP_S = 2 * 86400
 POLL_WINDOW_S = 75 * 60
@@ -154,6 +157,7 @@ def _run(sport, now, budget_s, get, read_history):
                'thin_group': (f.get('thin_model') or {}).get('group'),
                'identity': {k: ident.get(k) for k in ('competition', 'event_id', 'player_id')},
                'role': (hist or {}).get('role'), 'history': (hist or {}).get('games'),
+               'history_domestic': (hist or {}).get('domestic'),
                'history_error': None if hist is not None else 'read_failed', 'lineup': lineup}
         if not _append(d, now, rec, counts):
             continue
@@ -180,14 +184,14 @@ def _safe_read(reader, ident, f, now, counts):
         return None
 
 
-def _read_history(competition, player_id, event_id, stat, before):
-    """Same-competition history (the live model's own store): per game minutes + stat value + known_at, ESPN start
-    flags of past matches, the target match's ESPN starter row if one is stored, and the latest listed role."""
-    from . import expansion_history as history, store
-    from .expansion import isolated_database
-    path = isolated_database(boards.root('soccer').parent, competition)
-    if not path.exists():
-        return {'games': [], 'role': None, 'target': None}
+UEFA_PREFIX = 'uefa.'
+# a UEFA prop's own store holds only UEFA games; the player's domestic league is read too (first store with minutes)
+DOMESTIC = ('eng.1', 'esp.1', 'ger.1', 'ita.1', 'fra.1', 'ned.1', 'por.1', 'sco.1', 'bel.1', 'tur.1')
+
+
+def _store_games(path, player_id, stat, before):
+    """{event_id: game} of one competition store: minutes + stat value with known_at (no extra fields)."""
+    from . import expansion_history as history
     sig = history._file_signature(path)
     games = {}
     for key, rows in (('min', history.history_games(str(path), sig, player_id, 'minutes', 'regulation', before)),
@@ -196,7 +200,22 @@ def _read_history(competition, player_id, event_id, stat, before):
             e = games.setdefault(g['event_id'], {'event_id': g['event_id'], 'date': g.get('date')})
             e[key] = g.get('value')
             e[key + '_known_at'] = g.get('known_at')
-            e[key + '_source'] = g.get('source')
+            if key == 'x':
+                e['src'] = g.get('source')
+    return games
+
+
+def _read_history(competition, player_id, event_id, stat, before):
+    """Same-competition history (the live model's own store): per game minutes + stat value + known_at, ESPN start
+    flags of past matches, the target match's ESPN starter row if one is stored, and the latest listed role. For a
+    uefa.* prop also the player's domestic-league games ('domestic'), from the first DOMESTIC store holding minutes."""
+    from . import store
+    from .expansion import isolated_database
+    base = boards.root('soccer').parent
+    path = isolated_database(base, competition)
+    if not path.exists():
+        return {'games': [], 'role': None, 'target': None, 'domestic': None}
+    games = _store_games(path, player_id, stat, before)
     target, role = None, None
     with closing(store.connect(path, read_only=True)) as con:
         for row in store._latest_rows(con, 'context', 'player_id=?', [player_id], before, 400):
@@ -210,8 +229,19 @@ def _read_history(competition, player_id, event_id, stat, before):
                     games[fact.event_id]['start_known_at'] = fact.known_at
             elif fact.kind == 'role' and fact.detail and role is None:
                 role = fact.detail
+    domestic = None
+    if competition.startswith(UEFA_PREFIX):
+        for comp in DOMESTIC:
+            dpath = isolated_database(base, comp)
+            if not dpath.exists():
+                continue
+            dgames = _store_games(dpath, player_id, stat, before)
+            if any(g.get('min') is not None for g in dgames.values()):
+                domestic = {'competition': comp, 'games': sorted(dgames.values(), key=lambda g: g.get('date') or '',
+                                                                 reverse=True)[:20]}
+                break
     ordered = sorted(games.values(), key=lambda g: g.get('date') or '', reverse=True)[:20]
-    return {'games': ordered, 'role': role, 'target': target}
+    return {'games': ordered, 'role': role, 'target': target, 'domestic': domestic}
 
 
 def _lineup_state(lineups, ident, default):
