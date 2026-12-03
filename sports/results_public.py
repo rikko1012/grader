@@ -211,9 +211,12 @@ def _ratio_spec(fn, num, den):
 
 
 def lean_side(r):
-    """The board's lean (sports/UI.md "Prop board table", SportsRows.leanOf in web/sports/table.js - the same rule,
-    applied server-side because results are scored in the worker): market-only records have no lean; Over when
-    P(Over) > 50% and the projected mean (when present) is above the line; Under mirrored; else none."""
+    """The record's lean rule: market-only records have no lean; Over when P(Over) > 50% and the projected mean (when
+    present) is above the line; Under mirrored; else none. This is the board's rule (SportsRows.leanOf in
+    web/sports/table.js) on every row EXCEPT an NBA whole line since n4s-1 / push conditioning (board_view.side_chances):
+    the board leans those on P(side | no push) while the record keeps the UNCONDITIONAL rule, so a whole-line NBA side
+    the board shows can be missing here (open decision, review 2026-12-03 findings 5 / 8; pinned by
+    sports/tests/test_n4_split_push_1203.py - changing it here would rewrite saved history)."""
     from .forecast_detail import kind
     po, pu, mu, ln = r["p_over"], r["p_under"], r["mean"], r["line"]
     if po is None or pu is None or kind(r.get("model")) == "market":

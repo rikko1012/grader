@@ -276,6 +276,8 @@ def score_rows(rows, cal_q=None, label="cal-mi", labels=None):
             r["chance"] = (labels or {}).get(r["fid"], label)
         r["po_s"], r["pu_s"] = po, pu
         mean = r.get("mean")
+        # UNCONDITIONAL lean (the A9 population as registered): an NBA whole line the board leans on P(side | no push)
+        # since n4s-1 is not in it - open decision (review 2026-12-03 findings 5 / 8), not changed here
         lean = board_view.lean_of(po, pu, mean, r["line"])
         r["lean"] = lean
         r["outcome"] = _outcome(r["value"], r["line"]) if r["status"] in ("win", "loss", "push") else None

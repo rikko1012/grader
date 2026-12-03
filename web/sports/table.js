@@ -61,6 +61,9 @@
   // = sports/board_view.PUSH_COND_LEAGUES / side_chances (n4s-1 contract 2026-12-03): an NBA whole line (push chance pp > 0)
   // leans on P(side | no push) = p / (1 - pp); every other league / half line reads po / pu as given
   var PUSH_COND_LEAGUES = ["nba"], N4_SPLIT_LEAGUES = ["nba"];   // = board_view N4_SPLIT_LEAGUES (n4s-1)
+  // n4s-1 / pb-1 (sports/board_view N4_STAKE_TEXT / PB_STAKE_TEXT, the hub's stake_reason): the side shows, at 0U
+  var NO_STAKE_TEXT = {no_edge: "No stake: the market prices this side at least as high.",
+                       push_basis: "No stake: this letter reads the chance if no push, above the chance shown."};
   function pushCond(lg, sc) { return !!(sc && lg && PUSH_COND_LEAGUES.indexOf(lg) >= 0 && nn(sc.pp) && sc.pp > 0 && sc.pp < 1); }
   function sideChances(sc, lg) { return pushCond(lg, sc) ? {po: sc.po / (1 - sc.pp), pu: sc.pu / (1 - sc.pp)} : {po: sc.po, pu: sc.pu}; }
   function leanOf(sc, line, lg) {                                 // never contradicts the distribution or the mean
@@ -141,14 +144,17 @@
     if (sc && lean) r.pLean = lean === "over" ? sc.po : sc.pu;
     if (sc && mkc && !held) {
       // NBA whole line: model and market both conditional on no push (never a mixed basis); else as given
-      var cs = sideChances(sc, lg), pc = pushCond(lg, sc), ms = mkc.po + mkc.pu,
+      var cs = sideChances(sc, lg), pc = r.pushCond = pushCond(lg, sc), ms = mkc.po + mkc.pu,
           mo = pc && ms > 0 ? mkc.po / ms : mkc.po, mu = pc && ms > 0 ? mkc.pu / ms : mkc.pu;
       r.gapPts = 100 * (cs.po - mo);
       r.gap = Math.abs(r.gapPts) >= GAP_PTS - 1e-9;
       if (lean) {
         var mSide = lean === "over" ? mo : mu, e = 100 * ((lean === "over" ? cs.po : cs.pu) - mSide);
-        if (e > 1e-9) { r.mLean = mSide; r.edge = e; }
-        else if (N4_SPLIT_LEAGUES.indexOf(lg) >= 0) { r.mLean = mSide; r.edge = e; r.posEdge = false; }   // n4s-1: side kept
+        // the Market cell prints the side on the Grader cell's basis (unconditional, the model's push chance: review
+        // 2026-12-03 finding 3); the edge reads both if no push, so Grader - Market = edge x (1 - pp), same sign
+        var mShown = pc ? mSide * (1 - sc.pp) : mSide;
+        if (e > 1e-9) { r.mLean = mShown; r.edge = e; }
+        else if (N4_SPLIT_LEAGUES.indexOf(lg) >= 0) { r.mLean = mShown; r.edge = e; r.posEdge = false; }   // n4s-1: side kept
         else { r.noLean = {side: lean, edge: e, why: "market prices this side higher"}; r.lean = lean = null; r.pLean = null; }
       }
     }
@@ -158,9 +164,13 @@
       if (lean) r.noLean = null;            // the server kept this side (n4s-1: a side with no positive edge stays a Lean)
       r.pLean = nn(X.pl) ? X.pl : null;
       r.posEdge = X.pe === true || X.pe === false ? X.pe : null;   // n4s-1: false = no positive edge (Lean, 0U, no slip leg)
-      // the market chance of the side on the edge's own basis (NBA whole line: conditional on no push, as X.e)
-      var mks = mkc ? mkc.po + mkc.pu : 0, mpc = mkc && pushCond(lg, sc) && mks > 0;
-      r.mLean = lean && mkc ? (lean === "over" ? (mpc ? mkc.po / mks : mkc.po) : (mpc ? mkc.pu / mks : mkc.pu)) : null;
+      r.pushBasis = X.pb === true;          // pb-1: side / letter only on the no-push basis (0U, no slip leg)
+      // the market chance of the side on the Grader cell's basis (review 2026-12-03 finding 3): an NBA whole line (server
+      // X.pp) reads the market if no push, as X.e does, then prints it with the model's push chance - the Grader cell's
+      // unconditional basis - so Grader - Market has the edge's sign; else the market chance as given (main)
+      var mks = mkc ? mkc.po + mkc.pu : 0, xpp = nn(X.pp) && X.pp > 0 && X.pp < 1 ? X.pp : null, mpc = !!(mkc && xpp !== null && mks > 0);
+      r.pushCond = xpp !== null;
+      r.mLean = lean && mkc ? (lean === "over" ? (mpc ? mkc.po / mks * (1 - xpp) : mkc.po) : (mpc ? mkc.pu / mks * (1 - xpp) : mkc.pu)) : null;
       r.edge = nn(X.e) ? X.e : null;
       r.sortKey = nn(X.s) ? X.s : null;
       r.gapPts = nn(X.g) ? X.g : r.gapPts;
@@ -257,7 +267,7 @@
   function logoUrl(lg, abbr) { return abbr && /^[A-Za-z]{2,4}$/.test(abbr) ? "https://a.espncdn.com/i/teamlogos/" + lg + "/500/" + abbr.toLowerCase() + ".png" : null; }
 
   var api = {VERSION: VERSION, CONF_VERSION: CONF_VERSION, GAP_PTS: GAP_PTS, scoutAt: scoutAt, marketAt: marketAt,
-             leanOf: leanOf, sideChances: sideChances, leanWithMarket: leanWithMarket, hitAt: hitAt, confidence: confidence, propRow: propRow, hitRate: hitRate,
+             leanOf: leanOf, sideChances: sideChances, noStakeKind: noStakeKind, NO_STAKE_TEXT: NO_STAKE_TEXT, leanWithMarket: leanWithMarket, hitAt: hitAt, confidence: confidence, propRow: propRow, hitRate: hitRate,
              primaryQuote: primaryQuote, started: started, SORTS: SORTS, sortRows: sortRows, effectiveSort: effectiveSort, groupRows: groupRows,
              edgeText: edgeText, hitText: hitText, seasonLabel: seasonLabel, headshotUrl: headshotUrl, logoUrl: logoUrl,
              espnId: espnId};
@@ -318,9 +328,14 @@
     if (!r.lean) return '<span class="sw-tb-lean none"' + (r.noLean ? ' data-nolean="' + r.noLean.side + '" title="Grader favours ' + (r.noLean.side === "over" ? "Over" : "Under") + " but the market prices it higher (" + edgeText(r.noLean.edge) + ' pts)"' : "") + ">No lean</span>";
     var Lb = root.SportsLabels;
     if (r.grade && Lb) return '<span class="sw-tb-lean ' + r.lean + '" data-lean="' + r.lean + '">' + Lb.gradeHtml(r.grade, r.lean, r.notValidated, r.gradeWhy) + "</span>" +
-      (r.leanOffered === false ? '<span class="sw-tb-note">not offered here</span>' : "");
+      (r.leanOffered === false ? '<span class="sw-tb-note">not offered here</span>' : noStakeNote(r));
     return '<span class="sw-tb-lean ' + r.lean + '" data-lean="' + r.lean + '">' + (r.lean === "over" ? "Over" : "Under") + "</span>" +
       (r.leanOffered === false ? '<span class="sw-tb-note">not offered here</span>' : "");
+  }
+  function noStakeKind(r) { return r.posEdge === false ? "no_edge" : r.pushBasis ? "push_basis" : null; }
+  function noStakeNote(r) {
+    var k = noStakeKind(r);
+    return k ? '<span class="sw-tb-note" data-nostake="' + k + '" title="' + esc(NO_STAKE_TEXT[k]) + '">No stake</span>' : "";
   }
   function rowHtml(r, opts, extra) {
     var sc = r.scout, mk = r.market, B = opts.B, lg = opts.lg;
@@ -331,12 +346,12 @@
       '<td class="sw-tb-line num" data-label="Line"><b>' + S.line(r.line) + '</b> <span class="sw-tb-book">' + esc(opts.bookName(r.book)) + "</span>" +
         (r.ud ? ' <a class="sw-tb-note sw-udopen" href="' + esc(r.ud) + '" target="_blank" rel="noopener noreferrer">Open in Underdog</a>' : "") +
         (r.nBooks > 1 ? '<span class="sw-tb-note">' + r.nBooks + " books</span>" : "") + (!r.fresh ? '<span class="sw-tb-note warn">not re-confirmed</span>' : "") + "</td>" +
-      '<td class="sw-tb-leanc" data-label="Lean">' + leanBadge(r) + (r.gap ? '<span class="sw-tb-gap" title="Grader and the market differ by ' + Math.abs(r.gapPts).toFixed(1) + ' points at this line">Model vs market gap</span>' : "") + "</td>" +
+      '<td class="sw-tb-leanc" data-label="Lean">' + leanBadge(r) + (r.gap ? '<span class="sw-tb-gap" title="Grader and the market differ by ' + Math.abs(r.gapPts).toFixed(1) + ' points at this line' + (r.pushCond ? " if no push" : "") + '">Model vs market gap</span>' : "") + "</td>" +
       '<td class="sw-tb-scout num" data-label="Grader">' + (sc ? '<span class="sw-tb-mu"' + (sc.via === "forecast" ? ' data-fc="' + esc(sc.fid) + '" data-fcside="mean"' : "") + ">" + (sc.mu !== null ? S.num(sc.mu, 1) : "—") + "</span> " +
         '<span class="sw-p over">O ' + S.pct0(sc.po) + '</span> <span class="sw-p under">U ' + S.pct0(sc.pu) + "</span>" : "—") + "</td>" +
-      '<td class="sw-tb-mkt num" data-label="Market">' + (mk ? '<span title="Market estimate, ' + mk.n + (mk.n === 1 ? " book" : " books") + ' at this line">' + (r.lean ? (r.lean === "over" ? "O " : "U ") + S.pct0(r.mLean) : "O " + S.pct0(mk.po)) + "</span>" :
+      '<td class="sw-tb-mkt num" data-label="Market">' + (mk ? '<span title="Market estimate, ' + mk.n + (mk.n === 1 ? " book" : " books") + ' at this line' + (r.pushCond && r.lean ? ", with Grader's push chance" : "") + '">' + (r.lean ? (r.lean === "over" ? "O " : "U ") + S.pct0(r.mLean) : "O " + S.pct0(mk.po)) + "</span>" :
         r.marketFallback ? '<span class="sw-tb-note warn" data-fallback="' + r.marketFallback.n + '" title="Books fallback (display only): ' + r.marketFallback.n + (r.marketFallback.n === 1 ? " book" : " books") + " priced this line but none passed the 15-minute rule" + (nn(r.marketFallback.age) ? ", oldest " + Math.round(r.marketFallback.age / 60) + " min" : "") + '. Not used for lean or edge.">O ' + S.pct0(r.marketFallback.po) + '<span class="sw-tb-note">older book prices</span></span>' : "—") + "</td>" +
-      '<td class="sw-tb-edge num' + (nn(r.edge) ? (r.edge > 0 ? " pos" : r.edge < 0 ? " neg" : "") : "") + '" data-label="Edge (pts)" data-edge="' + (nn(r.edge) ? r.edge.toFixed(4) : "") + '">' + edgeText(r.edge) + "</td>" +
+      '<td class="sw-tb-edge num' + (nn(r.edge) ? (r.edge > 0 ? " pos" : r.edge < 0 ? " neg" : "") : "") + '" data-label="Edge (pts)"' + (r.pushCond && nn(r.edge) ? ' title="Both chances if no push"' : "") + ' data-edge="' + (nn(r.edge) ? r.edge.toFixed(4) : "") + '">' + edgeText(r.edge) + "</td>" +
       '<td class="sw-tb-hit num" data-label="L10" data-hit="' + (h ? [h.l10.o, h.l10.u, h.l10.p, h.l10.n].join(",") : "") + '"' + (seasons ? ' title="Last 10 span ' + esc(seasons) + '"' : "") + ">" + hitText(h && h.l10) + (seasons ? '<span class="sw-tb-note">' + esc(seasons) + "</span>" : "") + "</td>" +
       '<td class="sw-tb-hit5 num" data-label="L5">' + hitText(h && h.l5) + "</td>" +
       '<td class="sw-tb-conf num" data-label="Confidence">' + (r.conf ? '<span class="sw-tb-confn" title="' + esc(r.conf.why.join("; ")) + '">' + r.conf.score + '<span class="sw-faint">/5</span></span> <span class="sw-tb-research">Research</span>' : "—") + "</td></tr>";

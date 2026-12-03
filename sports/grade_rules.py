@@ -285,13 +285,14 @@ def feature_best(league, rows):
 def marks_of(rows):
     """{record_id: {"gr": letter shown, "bp": 0/1}} for every pick'em quote a rule touched - the file the slip pool and
     tracked picks read (snapshots.write_grade_marks), so they show the board's own letter. n4s-1: a side with no
-    positive edge ("pe": False) is marked too (its letter is Lean)."""
+    positive edge ("pe": False) is marked too (its letter is Lean); pb-1: a side / letter only on the no-push basis ("pb")."""
     out = {}
     for r in rows:
         for q in r.get("quotes") or ():
             x = q.get("x") or {}
-            if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side" or x.get("pe") is False):
-                out[q["record_id"]] = {k: x[k] for k in ("gr", "bp", "mr", "b", "ln", "pe", "n4") if k in x}
+            if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side" or x.get("pe") is False
+                                       or x.get("pb")):
+                out[q["record_id"]] = {k: x[k] for k in ("gr", "bp", "mr", "b", "ln", "pe", "n4", "pb") if k in x}
     return out
 
 

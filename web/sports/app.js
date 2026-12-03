@@ -632,7 +632,10 @@
     // say the same (the side buttons below can only pick an offered side)
     var open = q.o ? !!q.o[x.ln === "over" ? 0 : 1] : !(q.sides || []).some(function (s) { return s.side === x.ln && !s.offered; });
     if (!open) return '<div class="sw-grade-line" data-not-offered><b>Not offered</b> <span class="sw-tb-note" data-grade-closed>' + (x.ln === "over" ? "Over" : "Under") + " not offered on " + esc(bookName(q.p || q.platform)) + "</span></div>";   // bug 3: no letter on a side this app does not offer
-    return '<div class="sw-grade-line">' + L.gradeHtml(x.gr, x.ln, x.nv, x.mw) + (open ? "" : ' <span class="sw-tb-note" data-grade-closed>' +
+    // n4s-1 / pb-1 (sports/board_view): the side shows at 0U - the stake reason in the server's own words (= the hub's)
+    var nsk = x.pe === false ? "no_edge" : x.pb === true ? "push_basis" : null, NS = window.SportsRows && window.SportsRows.NO_STAKE_TEXT;
+    var ns = nsk && NS ? ' <span class="sw-tb-note" data-nostake="' + nsk + '">' + esc(NS[nsk]) + "</span>" : "";
+    return '<div class="sw-grade-line">' + L.gradeHtml(x.gr, x.ln, x.nv, x.mw) + ns + (open ? "" : ' <span class="sw-tb-note" data-grade-closed>' +
       (x.ln === "over" ? "Over" : "Under") + " not offered on " + esc(bookName(q.p || q.platform)) + "</span>") + "</div>";
   }
   function gradeBanner(lg, B) {                         // the letter legend only when a letter can show (a contained
@@ -642,7 +645,7 @@
     var ua = false;
     try { ua = document.documentElement.getAttribute("data-ua") === "1"; } catch (e) { ua = false; }
     return '<p class="sw-grade-banner" data-grade-banner>' + esc(L.GRADE_TAG) + " · " + esc(L.GRADE_BANDS) +
-      (ua ? " · stakes A 1U · B 0.5U · C 0.5U · Lean 0.5U</p>" : " · stakes 0</p>");
+      (ua ? " · stakes A 1U · B 0.5U · C 0.5U · Lean 0.5U" + (lg === "nba" ? " · 0U where the market prices the side at least as high, or where the letter reads the chance if no push" : "") + "</p>" : " · stakes 0</p>");
   }
   function scoutBlock(m, q, f, B) {                     // Grader's own projection (sm-1) or mi-1, labelled
     if (q.v === "one_sided")                            // owner 2026-11-06 (cap-2): labelled by its side, never graded

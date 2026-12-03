@@ -382,6 +382,12 @@ N4_SPLIT_LEAGUES = frozenset({"nba"})
 PUSH_COND_LEAGUES = frozenset({"nba"})
 N4_SORT_PENALTY = 2 * SORT_PENALTY                     # below a single-source / big-gap positive row (edge - 200)
 N4_STAKE_TEXT = "No stake: the market prices this side at least as high."
+# pb-1 (review 2026-12-03, finding 2): every surface prints the UNCONDITIONAL side chance (x["pl"]); a push-conditioned NBA
+# row whose side or letter exists only on the no-push basis would show a letter its printed chance does not reach. Until
+# Codex / the owner decide the display basis, such a row keeps its side and letter (contract: they read P(side | no
+# push)) but x["pb"] = True: 0U on every surface, never an Auto-build / slip-pool leg, and the card names the no-push
+# chance the letter read.
+PB_STAKE_TEXT = "No stake: this letter reads the chance if no push, above the chance shown."
 
 
 def push_cond_on(league, model_pp):
@@ -406,6 +412,22 @@ def side_chances(league, po, pu, model_pp=None):
     if po is None or pu is None or not push_cond_on(league, model_pp):
         return po, pu
     return cond_model(po, pu, model_pp)
+
+
+def push_basis(league, stat, po, pu, mu, line, model_pp=None):
+    """pb-1: True when a push-conditioned quote's side or rg-1 letter differs from the one its UNCONDITIONAL (printed)
+    chances give - the row then carries no stake and is never a leg (see PB_STAKE_TEXT). False off NBA / on a half line."""
+    if po is None or pu is None or not push_cond_on(league, model_pp):
+        return False
+    line = float(line)
+    cpo, cpu = cond_model(po, pu, model_pp)
+    lc, lu = lean_of(cpo, cpu, mu, line), lean_of(po, pu, mu, line)
+    if lc != lu:
+        return True
+    if lc is None:
+        return False
+    return research_grade(cpo if lc == "over" else cpu, league, stat) != research_grade(po if lu == "over" else pu,
+                                                                                         league, stat)
 
 
 def market_at(mk, record_id, line):
@@ -654,6 +676,8 @@ def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, vi
         sig["gr"] = research_grade(cpo if sig["ln"] == "over" else cpu, league, stat)
         if sig.get("pe") is False:                     # n4s-1: no positive edge -> Lean, never a letter (0U)
             sig["gr"] = "Lean"
+        elif push_basis(league, stat, po, pu, mu, line, model_pp):
+            sig["pb"] = True                           # pb-1: side / letter only on the no-push basis -> 0U, no leg
         sig["gp"] = GRADE_POLICY
     if gate:                                           # failed-gate market, letters released: lean + grade only
         for k in ("e", "s", "g"):                      # (A9 5: edges, confidence and rank stay withheld); the

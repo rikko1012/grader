@@ -70,6 +70,10 @@ HOLD_LABEL = "Research estimate"
 # only: the sports forecast's own stake (in its content hash) stays 0 and Auto-build keeps gating on the letter.
 UA_REASON = "Stake from the grade: " + units_all.SPORTS_TABLE_TEXT + "."
 N4_STAKE_TEXT = "No stake: the market prices this side at least as high."     # = sports/board_view.N4_STAKE_TEXT
+PB_STAKE_TEXT = "No stake: this letter reads the chance if no push, above the chance shown."     # = board_view.PB_STAKE_TEXT
+# record["scout"]["no_stake"] (present only when set): "no_edge" (n4s-1, x.pe False) or "push_basis" (pb-1, x.pb) - the
+# one key the stake, the card ("Behind the grade"), the hub sort tier and Auto-build (slip_quality) read
+NO_STAKE_TEXT = {"no_edge": N4_STAKE_TEXT, "push_basis": PB_STAKE_TEXT}
 HOLD_DETAIL = "{LG} grades are switched off."     # only under the owner's kill switch SPORTS_CONTAIN_<LG>=1 (ct-1b)
 SERVICE_USER = "workspace-reader"       # the hook's member for reads no one member owns: shared boards, settled results
 BOARD_TTL, CHECK_TTL, PLAYER_TTL, RESULTS_TTL = 20, 5, 120, 300
@@ -592,6 +596,11 @@ def record_of(lg, doc, m, q, view):
     pkey = _norm(m.get("pid"))
     period_label = PERIOD.get(scope, scope.replace("_", " ").title())
     side_p = None if not sc or not lean else (sc["po"] if lean == "over" else sc["pu"])
+    # n4s-1 / pb-1 (sports/board_view): a shown side with no stake, and the no-push chance an NBA whole line's letter read
+    no_stake = None if not (lean and grade) else "no_edge" if signal.get("pe") is False else "push_basis" if signal.get("pb") else None
+    pp_ = sc.get("pp") if sc else None
+    side_np = (round(side_p / (1 - pp_), 4) if side_p is not None and grade and lg in PUSH_COND_LEAGUES and _nn(pp_) and 0 < pp_ < 1
+               else None)
     rec = {"sport": lg, "key": ".".join(str(k) for k in (lg, m.get("e"), pkey, m.get("st"), scope, line)),
            "event": {"id": m.get("e"), "id_kind": "canonical", "label": f"{away} at {home}" if away and home else f"{team or lg.upper()} game", "teams": [away, home], "competition": lg.upper(),
                      "best_of": None, "start_utc": ev.get("start_utc"), "lock_utc": ev.get("start_utc"), "status": "started" if ev.get("started") or ev.get("locked") else "scheduled"},
@@ -608,16 +617,21 @@ def record_of(lg, doc, m, q, view):
                        **(_board_columns(v, line, opp) if workspace_h2h.board_enabled() else {})},
            "market_chance": {"p_over": mkc["po"], "p_under": mkc["pu"], "sources": mkc.get("n")} if mkc else None,
            "state": {"kind": "ok", "reason": None}}
+    if no_stake:
+        rec["scout"]["no_stake"] = no_stake
+    if side_np is not None:
+        rec["scout"]["p_side_no_push"] = side_np
     if units_all.enabled() and lean and (grade or short == "No grade yet") and not one:
         s_ = rec["scout"]
         if rec["offer"][lean]["offered"]:
             # ua-1: the letter's stake (A 1U, B 0.5U, C 0.5U, Lean 0.5U); a side with no published letter yet reads as a Lean
             s_.update(units=units_all.shown(0, grade or "Lean", units_all.SPORTS), units_model=0)
-            if signal.get("pe") is False:
+            if no_stake:
                 # n4s-1 (sports/board_view, Codex decision 2026-12-03): the model's side is kept but the market prices it at
-                # least as high - a Lean with no stake (0U), never a slip leg (its letter is Lean, not A-C)
-                s_.update(units=0, units_model=0, stake_reason=N4_STAKE_TEXT)
-                s_["validation"] = dict(s_["validation"], detail="Grader grade. " + N4_STAKE_TEXT)
+                # least as high - a Lean with no stake (0U), never a slip leg (its letter is Lean, not A-C). pb-1: a side /
+                # letter that exists only on the no-push basis - 0U, never a leg, until the display basis is decided
+                s_.update(units=0, units_model=0, stake_reason=NO_STAKE_TEXT[no_stake])
+                s_["validation"] = dict(s_["validation"], detail="Grader grade. " + NO_STAKE_TEXT[no_stake])
             elif grade:
                 s_["stake_reason"] = UA_REASON
                 s_["validation"] = dict(s_["validation"], detail="Grader grade. " + UA_REASON)
@@ -804,8 +818,8 @@ def _sided_rank(doc, m, q):
     0 a letter A / B / C, 1 Lean, 2 a side without a letter or an n4s-1 side with no positive edge (0U), 3 no side - from
     _read_of, the same read record_of shows."""
     _, _, _, lean, _, grade = _read_of(doc, m, q)
-    if lean and (q.get("x") or {}).get("pe") is False:
-        return 2                            # n4s-1: a side kept with no positive edge (0U) ranks with unlettered sides
+    if lean and ((q.get("x") or {}).get("pe") is False or (q.get("x") or {}).get("pb")):
+        return 2                            # n4s-1 / pb-1: a side kept with no stake (0U) ranks with unlettered sides
     if grade in ("A", "B", "C"):
         return 0
     if grade == "Lean":

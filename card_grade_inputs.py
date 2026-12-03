@@ -12,9 +12,10 @@ Shape (every key optional except v / sport):
                 "grade_policy"}
   projection, line, gap (projection minus line), chance (the side's chance, full precision), side ("over" | "under")
   letter       the record's letter; "lean": "Lean Over" / "Lean Under" under the lowest letter
-  letter_rule  {"label", "lower", "upper"}: the chance band of that letter, read from the live grade scale (CS2 grader.grade_from_p,
+  letter_rule  {"label", "lower", "upper", "basis"}: the chance band of that letter ("basis": "no_push" when an NBA whole line's band
+                reads P(side | no push); an NBA n4s-1 Lean has no band: the market prices its side at least as high), read from the live grade scale (CS2 grader.grade_from_p,
                 LoL lol/center/forecast.py BANDS, NBA / NFL sports/model/grade_policy.py BANDS); "bands": the whole scale
-  chance_rule  a rule that bounded the chance (the CS2 kills cap), when it did
+  chance_rule  a rule that bounded the chance (the CS2 kills cap), when it did; NBA whole line: the no-push chance the letter reads
   stake        {"units", "rule": the grader's / board's own reason text, "band_units": what the chance band stakes before rules}
   factors      [{"id", "label", "value", "effect", "effect_unit", "direction": "up" | "down" | "none", "live": bool}]
                 live = the term carries weight in the live model for this prop; live False = shown for context (weight 0)
@@ -367,7 +368,9 @@ def _letter_block(out, sport, sc, lean):
     elif lean:
         out["lean"] = f"Lean {SIDE_WORD[side]}"
         rule = {"label": out["lean"]}
-        if bands:
+        # n4s-1 (sports/board_view, NBA): a Lean because the market prices the side at least as high, whatever its chance -
+        # no chance band explains it (the Stake row carries the record's own reason); else the band under the lowest letter
+        if bands and sc.get("no_stake") != "no_edge":
             rule["upper"] = bands[-1]["lower"]
     else:
         if letter:
@@ -375,6 +378,8 @@ def _letter_block(out, sport, sc, lean):
         return
     if bands:
         rule["bands"] = [{"letter": b["letter"], "lower": b["lower"]} for b in bands]
+        if _num(sc.get("p_side_no_push")) and ("lower" in rule or "upper" in rule):
+            rule["basis"] = "no_push"                   # NBA whole line: the band is read on P(side | no push)
         out["letter_rule"] = rule
 
 
@@ -394,6 +399,9 @@ def _head(sport, rec, lean=False):
         out["gap"] = round(proj - line, 4)
     if sc.get("side") in SIDE_WORD and _num(sc.get("p_side")):
         out["side"], out["chance"] = sc["side"], sc["p_side"]
+        np_, pp_ = sc.get("p_side_no_push"), sc.get("p_push")
+        if _num(np_) and _num(pp_) and 0 < pp_ < 1:     # NBA whole line (workspace_sports): the chance the letter reads
+            out["chance_rule"] = f"{np_:.1%} if no push (push {pp_:.1%})"
         _letter_block(out, sport, sc, lean)
         stake = {}
         if _num(sc.get("units")):
