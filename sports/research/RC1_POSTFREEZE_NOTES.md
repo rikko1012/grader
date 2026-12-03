@@ -41,7 +41,8 @@ sensitivities found after scoring. None of them changes the verdict: the guard F
     demoted rows go to 20-13 (60.6%). That is at or above the A floor of 0.60, so P1b FAILS.
   - This figure is the reviewer's re-score; it was not re-derived here.
 - **RC_T 0.90 has no out-of-sample evidence.** Every walk-forward fold that demoted anything chose T = 0.97 or 0.95.
-  The one fold that chose 0.90 (2026-11-30) demoted 0. Effect on the live board: 0.97 changes 9 rows, 0.90 changes 40.
+  The one fold that chose 0.90 (2026-11-30) demoted 0. Effect on the live board: 0.97 changes 9 rows and 0.90 changes 40 (builder, 22:20Z). On the 22:46Z board it is
+  10 rows at 0.97, 20 at 0.95, and 47 rows across 9 players at 0.90.
   Switching on at 0.90 would apply a setting that was never tested.
 
 ## Code changes made at final verification (flag-off output unchanged; golden regenerated independently on origin/main)
@@ -64,5 +65,8 @@ sensitivities found after scoring. None of them changes the verdict: the guard F
 3. The stake is an owner call: 0U (the cf-1 precedent) or the ua-1 Lean stake of 0.5U.
 4. In the slip pool, an rc-1 row's exclusion reason reads "calibration not fitted" (sports/slips/pool.py, cf-1
    wording). It needs its own text.
-5. RC_T: pick a value the folds actually tested (0.97 / 0.95), or run a fresh forward test at 0.90 on games no one
+5. Tooltip vs printed chance: the trigger reads the RAW chance. Once NFL display calibration or pc-cap is on, a row
+   could print, for example, 62% beside "90% or higher" (test_trigger_reads_the_raw_chance_not_the_displayed_one). NFL
+   raw = shown today, so no live row is affected. The wording or basis is an owner call before switch-on.
+6. RC_T: pick a value the folds actually tested (0.97 / 0.95), or run a fresh forward test at 0.90 on games no one
    has seen yet.
