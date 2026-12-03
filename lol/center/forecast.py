@@ -936,6 +936,9 @@ def run(con, db=None, now=None, market=None):
     ids = lambda col: {store.canonical_id(con, r[col]) for r in todo}
     h = History(db, ids("pid"), ids("tid") | ids("opp_tid"), now=now)
     news = []
+    # mkc-1 (LOL_MKT_CAPTURE=1, default off): shadow log of the match markets per saved forecast, run AFTER the commit;
+    # never an input, never read by the board / grade / chance / stake / slips (lol/center/mkt_capture.py)
+    mkc_saved = [] if os.getenv("LOL_MKT_CAPTURE", "0") == "1" else None
     try:
         h.fit, h.sim_states = fit_json(), {}
         h.factor_pids, h.factor_teams = ids("pid"), ids("tid") | ids("opp_tid")
@@ -990,6 +993,8 @@ def run(con, db=None, now=None, market=None):
                     capture(con, 'lol', rec, cursor.lastrowid, saved_at)
                 counts["saved"] = counts.get("saved", 0) + 1
                 news.append((saved_at, rec))
+                if mkc_saved is not None:
+                    mkc_saved.append((cursor.lastrowid, saved_at, rec))
             except Exception as e:      # noqa: BLE001
                 kk = f"{r['platform']}|{r['market_key']}"
                 if kk in h.avail_prev:              # a failed offer keeps its hold (transient rule)
@@ -1003,6 +1008,9 @@ def run(con, db=None, now=None, market=None):
         if holds:
             counts["held"] = len(holds)
         con.commit()
+        if mkc_saved:
+            from . import mkt_capture
+            counts["mkc1"] = mkt_capture.capture_cycle(con, mkc_saved, market, now)
         counts.update(archive_news(news))
     finally:
         if db is None:
