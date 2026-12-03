@@ -742,12 +742,11 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
 
 
 def _as_shown_snaps(rows):
-    """{fid: as-shown snapshot} for these rows ({} when shown.db has none - every row keeps today's rule)."""
-    try:
-        from . import shown
-        return shown.as_shown_many([r["fid"] for r in rows], {r["fid"]: r.get("platform") for r in rows})
-    except Exception:                                   # noqa: BLE001 - a missing side store never breaks the report
-        return {}
+    """{fid: as-shown snapshot} for these rows ({} when shown.db has none - every row keeps today's rule). A read error
+    (shown.AsShownReadError) raises: the daily job then applies no new verdict (sports/model/daily.py) instead of
+    scoring every forecast on today's rule."""
+    from . import shown
+    return shown.as_shown_many([r["fid"] for r in rows], {r["fid"]: r.get("platform") for r in rows})
 
 
 def _leaf(v):

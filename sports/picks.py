@@ -148,11 +148,12 @@ def research_grade(fc, side, league, probs=None, rid=None):
     return grade_rules.letter_for(league, rid, side, board_view.research_grade(cpo if side == "over" else cpu, league, fc.stat))
 
 
-def as_shown_at_track(league, rid, side, displayed, grade_shown, offered, now_s_):
+def as_shown_at_track(league, rid, side, displayed, grade_shown, offered, now_s_, cal_v=None):
     """sh-2 (Codex decision 2026-12-03 B): the immutable as-shown block written INTO the tracked pick's own record (no
     other store is opened at tracking time): the side, the letter recorded, the printed chance on its probability basis
     (pb-2: excluding pushes on an NBA whole line), the raw P(win) / P(loss) / P(push), the offered sides, why the side
-    carries no stake (the board's grade marks: cf > pe > pb) and the rule versions. None without a displayed chance."""
+    carries no stake (the board's grade marks: cf > pe > pb) and the rule versions (conf = board_view.CONF_VERSION, cal =
+    the quote's calibration version cal_v when its chance was a calibrated one). None without a displayed chance."""
     from . import board_view, grade_rules
     if not displayed or displayed.get("p_over") is None or displayed.get("p_under") is None:
         return None
@@ -164,6 +165,7 @@ def as_shown_at_track(league, rid, side, displayed, grade_shown, offered, now_s_
     reason = ("cf" if m.get("cr") and mine else "pe" if m.get("pe") is False and mine else "pb" if m.get("pb") and mine
               else None)
     versions = {k: v for k, v in (("as", "sh-2"), ("grade", GRADE_RULE if grade_shown else None),
+                                  ("conf", board_view.CONF_VERSION), ("cal", cal_v),
                                   ("pbasis", board_view.PBASIS_VERSION if league in board_view.PUSH_COND_LEAGUES else None),
                                   ("n4", m.get("n4") if mine else None), ("pb", board_view.PB_VERSION if reason == "pb" else None),
                                   ("cf", m.get("cr") if mine else None)) if v}
@@ -323,7 +325,8 @@ def check(con, item, now=None):
     if shown_grade is not None and shown_grade != expect:      # never a letter the forecast record cannot carry
         mismatch, shown_grade = shown_grade, None
     a_s = as_shown_at_track(o.league, rid, side, displayed, shown_grade,
-                            [bool(getattr(o.side(s_), "offered", False)) for s_ in ("over", "under")], t) if fc else None
+                            [bool(getattr(o.side(s_), "offered", False)) for s_ in ("over", "under")], t,
+                            cal_v=(ca or {}).get("v")) if fc else None
     return {"version": VERSION, "tracked_at": t, "surface": surface, "league": o.league, "platform": platform,
             "offer_id": o.offer_id, "record_id": rid, "revision": meta.get("revision"),
             "offer_observed_at": o.observed_at, "offer_last_seen_at": last, "event_id": o.event_id,

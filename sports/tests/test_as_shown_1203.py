@@ -91,15 +91,57 @@ def test_one_forecast_on_several_records_reads_deterministically():
                            _entry("f1", "r_ud", platform="underdog", shown_at="2026-12-03T12:00:00Z")], "T")
     assert shown.as_shown_many(["f1"])["f1"]["record_id"] == "r_pp"           # pick'em first, then the record id
     assert shown.as_shown_many(["f1"], {"f1": "underdog"})["f1"]["record_id"] == "r_ud"
-    shown.record_as_shown([_entry("f2", "r_late", shown_at="2026-12-03T13:00:00Z"),
+    # two non-pick'em records: the earliest shown wins
+    shown.record_as_shown([_entry("f2", "r_late", platform="betrivers", shown_at="2026-12-03T13:00:00Z"),
                            _entry("f2", "r_early", platform="fanduel", shown_at="2026-12-03T11:00:00Z")], "T")
-    assert shown.as_shown_many(["f2"])["f2"]["record_id"] == "r_early"        # the earliest shown wins
+    assert shown.as_shown_many(["f2"])["f2"]["record_id"] == "r_early"
+
+
+def test_a_book_hold_shown_first_never_decides_a_forecast_lettered_on_pickem():
+    """Review 2026-12-03 (both reviewers): build 1 serves the forecast only on FanDuel, held by cap-3; build 2 adds the
+    PrizePicks line with Under B. Before the fix the earliest row (the hold) won, even when gradecheck asked for
+    PrizePicks, so the forecast left the public record and gradecheck. Platform now comes before time."""
+    shown.record_as_shown([_entry("F", "r_fd", platform="fanduel", side=None, grade=None, chance=None, reason="hold:cap",
+                                  shown_at="2026-12-03T01:00:00Z")], "2026-12-03T01:00:00Z")
+    shown.record_as_shown([_entry("F", "r_pp", platform="prizepicks", side="under", grade="B", chance=0.57, reason=None,
+                                  shown_at="2026-12-03T01:02:00Z")], "2026-12-03T01:02:00Z")
+    for asked in (None, {"F": "prizepicks"}, {"F": "underdog"}):
+        got = shown.as_shown_many(["F"], asked)["F"]
+        assert (got["record_id"], got["side"], got["grade"]) == ("r_pp", "under", "B"), asked
+    assert shown.as_shown_many(["F"], {"F": "fanduel"})["F"]["record_id"] == "r_fd"     # the asked platform's own row
+    rows = [dict(_gc_row("F", 0.40, 0.57, 0.03, 18.0), platform="prizepicks")]
+    gc.score_rows(rows, {})
+    assert gc.apply_as_shown(rows, gc._as_shown_snaps(rows)) == 1
+    assert rows[0]["shown"] and rows[0]["lean"] == "under" and rows[0]["letter"] == "B"
 
 
 def test_no_file_or_no_table_reads_empty():
     assert shown.as_shown_many(["f1"]) == {}
     shown.record("nba", [("f_main", "points", 24.5, {"po": 0.3, "pu": 0.7, "pp": 0.0, "v": "v", "mode": "S"})], "T")
     assert shown.as_shown_many(["f_main"]) == {}                               # main's file layout: no sh-2 table
+
+
+def test_a_read_error_fails_the_reader_instead_of_reading_as_no_snapshot():
+    """Review 2026-12-03 (transient failures never change grades): a shown.db that exists but cannot be read raises, so the
+    results build / daily gradecheck fail and keep their last output, instead of re-scoring every forecast on today's
+    rule. A missing file / a pre-sh-2 file (no table) still reads {} (test_no_file_or_no_table_reads_empty)."""
+    from sports import results_public, store
+    shown.record_as_shown([_entry("f1", "r1")], "T")
+    shown.path().write_bytes(b"this is not a sqlite database" * 64)
+    with pytest.raises(shown.AsShownReadError):
+        shown.as_shown_many(["f1"])
+    with pytest.raises(shown.AsShownReadError):
+        gc._as_shown_snaps([_gc_row("f1", 0.52, 0.43, 0.05, 22.0)])
+    con = store.connect()
+    try:
+        _settled_world(con, [("h1", 0.70, "over")])
+        with pytest.raises(shown.AsShownReadError):
+            _record(con)
+    finally:
+        con.close()
+    src = Path(results_public.__file__).read_text(encoding="utf-8")
+    lines = [ln.rstrip() for ln in src.splitlines()]
+    assert "    asm = _shown.as_shown_many(by_fc)" in lines                       # no try / except around it
 
 
 # ------------------------------------------------------------------------------------------------ snapshot build
@@ -137,6 +179,7 @@ def test_as_shown_entries_carry_the_served_basis_and_reason():
     assert (h["basis"], h["chance"], h["p_win"], h["p_push"], h["offered"], h["reason"]) == \
         ("incl_push", 0.56, 0.56, 0.0, [True, False], None) and h["grade"] == "B"
     assert es["r_held"]["side"] is None and es["r_held"]["grade"] is None and es["r_held"]["reason"] == "hold:cap"
+    assert "hs" not in es["r_held"]["detail"]                                 # a hold written without hs-1 stays as written
     assert es["r_cf"]["reason"] == "cf"                                       # precedence cf > pe > pb
 
 
@@ -244,6 +287,7 @@ def test_tracked_pick_writes_its_as_shown_block_on_the_shown_basis(monkeypatch):
         assert (b["side"], b["basis"], b["chance"], b["p_win"], b["p_loss"], b["p_push"]) == \
             ("over", "excl_push", round(0.52 / 0.95, 6), 0.52, 0.43, 0.05)
         assert b["offered"] == [True, True] and b["shown_at"] == a["tracked_at"] and b["versions"]["as"] == "sh-2"
+        assert b["versions"]["conf"] == board_view.CONF_VERSION and b["versions"]["cal"] == "cal-mi-1:abc"
         assert a["displayed"] == {"p_over": 0.52, "p_under": 0.43, "p_push": 0.05}      # the raw record is unchanged
         # half line / no push: incl_push, the raw chance
         ca0 = dict(ca, po=0.61, pu=0.39, pp=0.0, raw=[0.61, 0.39, 0.0])
@@ -336,15 +380,23 @@ def test_restored_side_holds_stay_inspectable_and_their_wording_claims_nothing()
     text, the as-shown reason) and no member text of these rules says the pick is bad or that accuracy improved."""
     mk = {"po": 0.64, "pu": 0.36, "pp": 0.0, "n": 3}
     x, code = board_view.quote_x("nba", "points", 0.60, 0.40, 22.0, 20.5, mk, [0, 10, 0, 10], platform="underdog")
-    assert code == "l10_contra" and x == {"b": "l10_contra", "t": board_view.SANITY_TEXT["l10_contra"], "v": "sg-2"}
+    # hs-1 (review 2026-12-03): the hold keeps the side it holds as x["hs"] - inspectable, never a lean (no x["ln"])
+    assert code == "l10_contra" and x == {"b": "l10_contra", "t": board_view.SANITY_TEXT["l10_contra"], "v": "sg-2",
+                                          "hs": "over"}
+    xc, cc = board_view.quote_x("nba", "points", 0.30, 0.70, 18.0, 20.5, {"po": 0.20, "pu": 0.80, "pp": 0.0, "n": 3},
+                                [5, 10, 5, 10], platform="fanduel", own_po=0.20)
+    assert cc is None and xc == {"b": "cap", "t": board_view.CAP_TEXT, "v": board_view.CAP_VERSION, "hs": "under"}
+    # NFL: #109's x exactly (no hs; its served x is pinned byte for byte by test_cf1_golden_1203's NFL test)
+    assert board_view._held_side({"b": "cap"}, "nfl", {"ln": "over"}) == {"b": "cap"}
+    assert board_view._held_side({"b": "cap"}, "nba", {"ln": None}) == {"b": "cap"}
     sides = [{"side": "over", "offered": True}, {"side": "under", "offered": True}]
     qs = [{"forecast_id": "f1", "record_id": "r1", "platform": "underdog", "line": 20.5, "x": x, "sides": sides},
-          {"forecast_id": "f2", "record_id": "r2", "platform": "underdog", "line": 20.5, "sides": sides,
-           "x": {"b": "cap", "t": board_view.CAP_TEXT, "v": board_view.CAP_VERSION}}]
+          {"forecast_id": "f2", "record_id": "r2", "platform": "fanduel", "line": 20.5, "sides": sides, "x": xc}]
     es = snapshots.as_shown_entries("nba", [{"stat": "points", "quotes": qs}],
-                                    {"f1": _fc("f1", 0.60, 0.40, 0.0), "f2": _fc("f2", 0.60, 0.40, 0.0)}, "T")
+                                    {"f1": _fc("f1", 0.60, 0.40, 0.0), "f2": _fc("f2", 0.30, 0.70, 0.0)}, "T")
+    # scored as shown with no side (side / grade None), the held side and the reason both inspectable in the row
     assert [(e["reason"], e["side"], e["grade"], e["detail"]) for e in es] == [
-        ("hold:l10_contra", None, None, {"b": "l10_contra"}), ("hold:cap", None, None, {"b": "cap"})]
+        ("hold:l10_contra", None, None, {"b": "l10_contra", "hs": "over"}), ("hold:cap", None, None, {"b": "cap", "hs": "under"})]
     texts = [board_view.N4_STAKE_TEXT, board_view.PB_STAKE_TEXT, board_view.PB_WHY, board_view.CAP_TEXT,
              board_view.SANITY_TEXT["l10_contra"], board_view.CHANCE_EXCL_LABEL,
              "market prices the lean side at least as high (max 2)"]
@@ -372,8 +424,9 @@ def test_guard_row_to_shown_as_end_to_end_on_a_real_build_row():
     for r in rows:
         snapshots.guard_row("nba", r, fcs, {"lines": {"20": [5, 5, 0, 10], "20.5": [5, 5, 0, 10]}}, "2026-12-03T12:00:00Z")
     assert q1["x"]["pbasis"] == "excl_push" and q1["x"]["pb"] is True
+    shown.activation("2026-12-01T00:00:00Z")                 # sh-2 active since before these forecasts were made
     out = snapshots.write_as_shown({"league": "nba", "built_at": "2026-12-03T12:00:00Z"}, rows, fcs)
-    assert out == {"version": "sh-2", "entries": 2, "new": 2}
+    assert out == {"version": "sh-2", "entries": 2, "pre_activation": 0, "new": 2}
     a = shown.as_shown_many(["f1", "f2"])
     assert a["f1"]["offered"] == [True, False] and a["f1"]["p_push"] == 0.05 and a["f1"]["basis"] == "excl_push"
     assert a["f1"]["chance"] == q1["x"]["pd"] and a["f1"]["p_win"] == 0.52 and a["f1"]["reason"] == "pb"
@@ -383,16 +436,37 @@ def test_guard_row_to_shown_as_end_to_end_on_a_real_build_row():
     assert snapshots.write_as_shown({"league": "nba", "built_at": "2026-12-03T12:05:00Z"}, rows, fcs)["new"] == 0
 
 
-def test_activation_boundary_a_live_forecast_is_snapshotted_at_the_first_sh2_build():
-    """PINNED current behaviour (open question in the review notes): sh-2 keys on first appearance in shown_as, not on time
-    (activation time is migration metadata only), so a forecast already on the board before the first sh-2 build is
-    recorded as the branch's board shows it at that build, and its record follows that snapshot from then on. A forecast
-    that is no longer served (settled before the deploy) never gets a row and keeps today's rule (see
-    test_record_reads_the_snapshot_when_present_and_old_forecasts_keep_todays_rule)."""
-    shown.record("nba", [("f_live", "points", 20.0, {"po": 0.52, "pu": 0.43, "pp": 0.05, "v": "cal-mi-1:abc",
-                                                      "mode": "S"})], "2026-12-02T12:00:00Z")      # shown before sh-2
-    assert shown.record_as_shown([_entry("f_live", "r1", shown_at="2026-12-03T12:00:00Z")], "2026-12-03T12:00:00Z") == 1
-    assert shown.as_shown_many(["f_live"])["f_live"]["grade"] == "Lean"
+def test_activation_boundary_a_forecast_made_before_sh2_is_never_relabelled():
+    """Codex decision B ("do not relabel old forecasts ... when new rules deploy"; review 2026-12-03 reversed the earlier
+    pin): the first sh-2 build writes its activation time and NO row for a forecast made before it - a forecast still on
+    the board at deploy keeps today's rule in the record and gradecheck. A forecast made after activation is recorded as
+    served. Activation is written even by a build that records nothing, so sh-2 does start."""
+    sides = [{"side": "over", "offered": True}, {"side": "under", "offered": True}]
+    xg = {c["name"]: c["x"] for c in json.loads(GRID_FIX.read_text(encoding="utf-8"))}
+    q_old = {"forecast_id": "f_old", "record_id": "r_old", "platform": "underdog", "line": 20.0, "x": xg["pb1_C"],
+             "sides": sides}
+    q_new = dict(q_old, forecast_id="f_new", record_id="r_new")
+    fcs = {"f_old": dict(_fc("f_old", 0.52, 0.43, 0.05), forecast_at="2026-12-03T11:50:00Z"),
+           "f_new": dict(_fc("f_new", 0.52, 0.43, 0.05), forecast_at="2026-12-03T12:03:00Z"),
+           "f_none": _fc("f_none", 0.52, 0.43, 0.05)}
+    rows = [{"stat": "points", "quotes": [q_old]}]
+    first = snapshots.write_as_shown({"league": "nba", "built_at": "2026-12-03T12:00:00Z"}, rows, fcs)
+    assert first == {"version": "sh-2", "entries": 1, "pre_activation": 1, "new": 0}
+    con = sqlite3.connect(shown.path())
+    try:
+        assert dict(con.execute("SELECT k, v FROM shown_as_meta")) == {"activated_at": "2026-12-03T12:00:00Z",
+                                                                       "version": "sh-2"}
+    finally:
+        con.close()
+    q_none = dict(q_old, forecast_id="f_none", record_id="r_none")
+    rows2 = [{"stat": "points", "quotes": [q_old, q_new, q_none]}]
+    second = snapshots.write_as_shown({"league": "nba", "built_at": "2026-12-03T12:05:00Z"}, rows2, fcs)
+    assert second == {"version": "sh-2", "entries": 3, "pre_activation": 2, "new": 1}
+    got = shown.as_shown_many(["f_old", "f_new", "f_none"])
+    assert set(got) == {"f_new"} and got["f_new"]["grade"] == "Lean"
+    # a later deploy never moves the activation time
+    shown.activation("2026-12-09T00:00:00Z")
+    assert snapshots.write_as_shown({"league": "nba", "built_at": "2026-12-09T00:00:00Z"}, rows2, fcs)["pre_activation"] == 2
 
 
 def test_tracked_pick_with_a_raw_chance_under_50_records_the_printed_chance(monkeypatch):
@@ -406,6 +480,8 @@ def test_tracked_pick_with_a_raw_chance_under_50_records_the_printed_chance(monk
         ca = {"po": 0.49, "pu": 0.46, "pp": 0.05, "raw": [0.49, 0.46, 0.05], "v": "cal-mi-1:abc", "mode": "S",
               "src": "file", "f": f.forecast_id}
         monkeypatch.setattr(picks, "cal_quote", lambda lg, r, fid: dict(ca))
+        # the board marked this quote Lean (the slip_world model is not a Grader model, so the letter is stated here)
+        monkeypatch.setattr(picks, "research_grade", lambda *a, **k: "Lean")
         item = {"platform": "underdog", "record_id": rid, "side": "over", "forecast_id": f.forecast_id, "grade": "Lean",
                 "shown": {"p_over": 0.49, "p_under": 0.46, "p_push": 0.05}, "surface": "board"}
         a = picks.check(con, dict(item))
@@ -413,8 +489,8 @@ def test_tracked_pick_with_a_raw_chance_under_50_records_the_printed_chance(monk
         con.close()
     assert a["as_shown"]["chance"] == round(0.49 / 0.95, 6) and a["as_shown"]["basis"] == "excl_push"
     v = picks._view({"payload": json.dumps(dict(a, pick_id="p1", player="P", side="over"))}, None)
-    assert v["p_side"] >= 0.5 and v["chance_basis"] == "excl_push"
-    assert v["grade_shown"] is None or v["p_side"] >= 0.5                       # never a letter beside a sub-50 chance
+    assert v["grade_shown"] == "Lean" and a["as_shown"]["grade"] == "Lean"     # a letter IS shown beside this chance
+    assert v["p_side"] >= 0.5 and v["chance_basis"] == "excl_push"            # ... and it is never under 50%
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")

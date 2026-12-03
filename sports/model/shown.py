@@ -156,7 +156,17 @@ def fallback_many(fids):
 # record, source): a partial unique index + INSERT OR IGNORE. Rows are never updated or deleted (triggers abort it); a
 # correction / dedupe is a NEW row (kind 'correction', its reason in `why`, `corrects` = the seq it supersedes) that
 # readers apply on top of the first row. The shown / shown_cf tables above are untouched. shown_as_meta keeps the
-# migration metadata (first activation time, version) - never read by any rule.
+# migration metadata (first activation time, version): no grading / display rule reads it; the snapshot WRITE path uses
+# it once, as migration, to leave out forecasts made before sh-2 existed (snapshots.write_as_shown, review 2026-12-03:
+# "do not relabel old forecasts") - those have no row and keep today's rule in the record.
+#
+# One forecast, several records (a pick'em line and book quotes at the same number): the reader picks the asked
+# platform's row, else a pick'em row, else the earliest shown (review 2026-12-03: a book hold served in an earlier build
+# never decides a forecast members saw lettered on PrizePicks / Underdog).
+#
+# Read errors: a missing file or a shown.db written before sh-2 (no table) reads {} (every forecast keeps today's rule);
+# any OTHER read error raises AsShownReadError, so a results / gradecheck build fails and keeps its last good output
+# instead of silently scoring every forecast on today's rule (transient failures never change grades).
 AS_VERSION = "sh-2"
 AS_SCHEMA = """CREATE TABLE IF NOT EXISTS shown_as (seq INTEGER PRIMARY KEY AUTOINCREMENT, forecast_id TEXT NOT NULL,
     record_id TEXT NOT NULL, platform TEXT, league TEXT, stat TEXT, line REAL, kind TEXT NOT NULL, source TEXT NOT NULL,
@@ -177,6 +187,10 @@ AS_COLS = ("forecast_id", "record_id", "platform", "league", "stat", "line", "ki
            "corrects", "shown_at", "written_at")
 _JSON_COLS = ("offered", "versions", "detail")
 PICKEM_FIRST = ("prizepicks", "underdog")
+
+
+class AsShownReadError(RuntimeError):
+    """shown.db exists but its sh-2 rows could not be read (locked / corrupt / I/O): never read as 'no snapshot'."""
 
 
 def _as_row(e, kind, now):
@@ -206,6 +220,19 @@ def _open_rw():
     for ddl in AS_DDL:
         con.execute(ddl)
     return con
+
+
+def activation(now):
+    """sh-2 migration metadata: the activation time = the first sh-2 build's time (written once, never moved; also written
+    by a build that records nothing) -> that time (str)."""
+    con = _open_rw()
+    try:
+        con.execute("INSERT OR IGNORE INTO shown_as_meta VALUES ('activated_at', ?)", (now,))
+        con.execute("INSERT OR IGNORE INTO shown_as_meta VALUES ('version', ?)", (AS_VERSION,))
+        con.commit()
+        return con.execute("SELECT v FROM shown_as_meta WHERE k = 'activated_at'").fetchone()[0]
+    finally:
+        con.close()
 
 
 def record_as_shown(entries, now):
@@ -265,24 +292,26 @@ def _decode(cols, row):
 
 
 def _pick_key(d, platform):
-    """Deterministic choice among one forecast's first rows: the earliest shown, then the asked platform, then a pick'em
-    platform, then the record id."""
-    return (d.get("shown_at") or "", 0 if platform and d.get("platform") == platform else 1,
-            0 if d.get("platform") in PICKEM_FIRST else 1, d.get("record_id") or "")
+    """Deterministic choice among one forecast's first rows: the asked platform, then a pick'em platform, then the
+    earliest shown, then the record id. Platform before time: a book quote held (cap-3) in an earlier build never decides
+    a forecast that a pick'em line showed with a side and letter."""
+    return (0 if platform and d.get("platform") == platform else 1, 0 if d.get("platform") in PICKEM_FIRST else 1,
+            d.get("shown_at") or "", d.get("record_id") or "")
 
 
 def as_shown_many(fids, platforms=None):
     """{forecast_id: as-shown dict} for the ids with a board snapshot ({} without the file / table - a forecast served
     before sh-2 has none and keeps today's rule). platforms: {forecast_id: preferred platform} (optional). The newest
-    correction of the chosen (forecast, record) replaces the stated fields; the dict then carries "corrected": its why."""
+    correction of the chosen (forecast, record) replaces the stated fields; the dict then carries "corrected": its why.
+    Raises AsShownReadError on any other read error (see above)."""
     p = path()
     ids = sorted({f for f in fids if f})
     if not ids or not p.exists():
         return {}
     try:
         con = sqlite3.connect(p.as_uri() + "?mode=ro", uri=True, timeout=10)
-    except sqlite3.Error:
-        return {}
+    except sqlite3.Error as e:
+        raise AsShownReadError(f"shown.db open: {e}") from e
     cols = ("seq",) + AS_COLS
     firsts, corr = {}, {}
     try:
@@ -295,8 +324,12 @@ def as_shown_many(fids, platforms=None):
                     firsts.setdefault(d["forecast_id"], []).append(d)
                 elif d["kind"] == "correction":
                     corr[(d["forecast_id"], d["record_id"])] = d          # ORDER BY seq: the newest wins
-    except sqlite3.Error:
-        return {}
+    except sqlite3.OperationalError as e:
+        if "no such table" in str(e):                   # a shown.db written before sh-2: no snapshot for anyone
+            return {}
+        raise AsShownReadError(f"shown.db read: {e}") from e
+    except sqlite3.Error as e:
+        raise AsShownReadError(f"shown.db read: {e}") from e
     finally:
         con.close()
     out = {}

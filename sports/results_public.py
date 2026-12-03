@@ -300,10 +300,9 @@ def _rows_from(con, league, setts):
         cfm = _shown.fallback_many(by_fc)
     except Exception:                                   # noqa: BLE001
         cfm = {}
-    try:                                                # sh-2: the as-shown snapshot (side, letter, chance, basis)
-        asm = _shown.as_shown_many(by_fc)
-    except Exception:                                   # noqa: BLE001
-        asm = {}
+    # sh-2: the as-shown snapshot (side, letter, chance, basis). No try: a read error (shown.AsShownReadError) fails this
+    # build, which keeps the last results file - never a record silently re-scored on today's rule
+    asm = _shown.as_shown_many(by_fc)
     os_cache = {}
     for fid, ss in by_fc.items():
         fc = fcs.get(fid) or store.get(con, fid)

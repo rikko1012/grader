@@ -650,7 +650,7 @@
     // ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): the server marks <html data-ua="1"> while the hub stakes every Grader side
     var ua = false;
     try { ua = document.documentElement.getAttribute("data-ua") === "1"; } catch (e) { ua = false; }
-    return '<p class="sw-grade-banner" data-grade-banner>' + esc(L.GRADE_TAG) + " · " + esc(L.GRADE_BANDS) +
+    return '<p class="sw-grade-banner" data-grade-banner data-league="' + esc(lg || "") + '">' + esc(L.GRADE_TAG) + " · " + esc(L.GRADE_BANDS) +
       (ua ? " · stakes A 1U · B 0.5U · C 0.5U · Lean 0.5U" + (lg === "nba" ? " · 0U where the market prices the side at least as high, or where the grade holds only when pushes are excluded · whole-number lines show the chance excluding pushes" : "") + "</p>" : " · stakes 0</p>");
   }
   function scoutBlock(m, q, f, B) {                     // Grader's own projection (sm-1) or mi-1, labelled

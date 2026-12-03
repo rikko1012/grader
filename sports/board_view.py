@@ -708,6 +708,18 @@ def mark_cal_unfitted(x, why):
     return True
 
 
+HELD_SIDE_VERSION = "hs-1"
+
+
+def _held_side(hold, league, sig):
+    """hs-1 (Codex decision 2026-12-03 C, "preserve the inspectable side and reason"): a cap-3 / sg-2 hold of a quote that
+    had a lean keeps that side as x["hs"] beside its reason (x["b"] / x["t"]) - inspectable only: x["ln"] stays absent, so
+    the quote still has no side, letter, stake or leg. N4_SPLIT_LEAGUES only (NBA): NFL's x stays byte-identical to #109."""
+    if league in N4_SPLIT_LEAGUES and sig.get("ln") in ("over", "under"):
+        hold["hs"] = sig["ln"]
+    return hold
+
+
 def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, view=None, now=None, platform=None,
             own_po=None, model_pp=None, calfb=None):
     """The q.x a snapshot / sheet quote carries: a hold {"b", "t", "v"} (vg-1 gate, then sg-2 sanity, then cap-3 near-even
@@ -727,14 +739,14 @@ def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, vi
     code = sanity_check(mu, line, sig.get("ln"), l10, chances=(po, pu) + tuple(raw or ()),
                         last_at=(view or {}).get("to10"), now=now, played=(view or {}).get("played"))
     if code:
-        return {"b": code, "t": SANITY_TEXT[code], "v": SANITY_VERSION}, code
+        return _held_side({"b": code, "t": SANITY_TEXT[code], "v": SANITY_VERSION}, league, sig), code
     cmk = mkc
     if mkc and push_cond_on(league, model_pp) and _num(mkc.get("po")) and _num(mkc.get("pu")):
         cpo_m, cpu_m = cond_market(mkc["po"], mkc["pu"])   # a book's own two prices are already conditional on no push
         cmk = dict(mkc, po=cpo_m, pu=cpu_m)
     cap = price_cap(platform, sig.get("ln"), own_po, cmk)
     if cap:                                            # cap-3: a long-odds book / exchange line gets no side or letter
-        return cap, None
+        return _held_side(cap, league, sig), None
     if sig.get("ln"):                                  # rg-1: grade from the UNROUNDED lean-side chance
         cpo, cpu = side_chances(league, po, pu, model_pp)          # conditional on no push (NBA whole line)
         sig["gr"] = research_grade(cpo if sig["ln"] == "over" else cpu, league, stat)

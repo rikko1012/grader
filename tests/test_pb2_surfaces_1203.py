@@ -216,3 +216,22 @@ console.log(JSON.stringify({de: H.edgeValue(excl), ce: H.belowChip(excl), di: H.
     assert abs(o["de"] - (0.52 - 0.5425) * 100) < 1e-9 and abs(o["di"] - (0.53 - 0.5425) * 100) < 1e-9   # raw maths
     assert "Counting a push (5.0%) as no win" in o["ce"] and "52.0%" not in o["ce"] and "54.7%" not in o["ce"]
     assert "Grader's chance 53.0% is under the 54.3% break-even" in o["ci"]
+
+
+def test_no_stake_exclusion_holds_even_if_a_letter_reaches_a_0u_record(monkeypatch):
+    """Review 2026-12-03 minor: slip_quality's no_stake exclusion was unreachable (every no_stake record is a Lean, so the
+    grade check returns first) and a mutation removing it passed. Defence in depth: a 0U record that carried a letter is
+    still never an Auto-build leg, and the hub names it with its own reason ("at 0U on the board")."""
+    import slip_quality
+    n = 0
+    for c, rec in _records(monkeypatch):
+        s = rec["scout"]
+        if not s.get("no_stake"):
+            continue
+        n += 1
+        lettered = dict(rec, scout=dict(s, grade="B"))
+        assert slip_quality.exclusion(lettered, NOW, None, True) == "no_stake", c["name"]
+        assert slip_quality.exclusion(dict(rec, scout=dict(s, grade="B", no_stake=None)), NOW, None, True) is None, c["name"]
+    assert n >= 9
+    hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
+    assert "no_stake:'at 0U on the board'" in hub

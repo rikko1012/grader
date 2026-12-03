@@ -110,3 +110,37 @@ def test_my_picks_chance_text_states_the_basis_of_a_tracked_excl_pick():
     ex, inc, old = json.loads(res.stdout)
     assert ex["chance"] == "54.7% · Chance excluding pushes · push 5.0%"
     assert inc["chance"] == "58.0%" and old["chance"] == "58.0%"
+
+
+def test_slip_leg_prints_the_board_basis_and_keeps_the_raw_chances():
+    """Review 2026-12-03 minor: a classic slip / Auto-build leg on an NBA whole line printed the raw P(win) as "Grader
+    chance" while the board row printed the same pick excluding pushes. leg_view now adds the printed chance (display only;
+    p_win / p_loss / p_push stay raw for the joint / payout / EV code) and slips.js legRow prints it with its label."""
+    from sports.slips import builder
+    base = {"league": "nba", "p_win": 0.49, "p_loss": 0.46, "p_push": 0.05, "player": "P", "team": "LAC", "side": "over",
+            "line": 20.0, "platform": "underdog", "stat": "points", "research_grade": "Lean"}
+    v = builder.leg_view(base, tuple(base))
+    assert (v["p_win"], v["p_loss"], v["p_push"]) == (0.49, 0.46, 0.05)
+    assert v["chance_basis"] == "excl_push" and v["p_shown"] == round(0.49 / 0.95, 6)
+    half = dict(base, line=20.5, p_win=0.56, p_loss=0.44, p_push=0.0)
+    nfl = dict(base, league="nfl")
+    for leg in (half, nfl):                                           # every other leg: main's view exactly
+        assert builder.leg_view(leg, tuple(leg)) == {k: leg[k] for k in leg}
+    js = r"""
+const fs = require("fs");
+const src = fs.readFileSync(process.argv[1], "utf8").replace(/\r\n/g, "\n");
+const i = src.indexOf("  function legRow(platform, l, extra) {"), j = src.indexOf("\n  }\n", i);
+const stub = new Proxy({}, {has: (t, k) => !(k in globalThis), get: (t, k) => (k === Symbol.unscopables ? undefined : () => "")});
+const E = new Proxy({esc: s => String(s ?? ""), pct: p => (p * 100).toFixed(1) + "%", L: {statOf: () => "Points", gradeHtml: g => "<i>" + g + "</i>"},
+                     ctx: () => ({league: "nba"}), RESEARCH_TEXT: ""},
+                    {has: (t, k) => k in t || !(k in globalThis), get: (t, k) => (k === Symbol.unscopables ? undefined : k in t ? t[k] : stub[k])});
+const legRow = new Function("E", "with (E) {\n" + src.slice(i, j + 4) + "\nreturn legRow;\n}")(E);
+console.log(JSON.stringify(JSON.parse(process.argv[2]).map(l => legRow(l.platform, l, ""))));
+"""
+    legs = [v, builder.leg_view(half, tuple(half))]
+    res = subprocess.run(["node", "-e", js, str(ROOT / "web" / "sports" / "slips.js"), json.dumps(legs)], capture_output=True,
+                         text=True, encoding="utf-8", timeout=60)
+    assert res.returncode == 0, res.stderr
+    ex, hl = json.loads(res.stdout)
+    assert 'Chance excluding pushes <span class="ss-num">51.6%</span> (push 5.0%)' in ex and "49.0%" not in ex and "<i>Lean</i>" in ex
+    assert 'Grader chance <span class="ss-num">56.0%</span>' in hl

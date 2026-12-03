@@ -1,14 +1,16 @@
 """700 members at once on the tracking route sh-2 touches (Codex decision 2026-12-03 B / G): POST /api/sports/picks/track
 now builds the pick's as-shown block (sports/picks.as_shown_at_track: the cached grade marks + arithmetic, no new store,
 file or lock) inside the existing bounded read-only store pool, then GET /api/sports/picks/mine reads it back. No 500,
-every tracked pick carries its as-shown block on the excluding-pushes basis, every busy answer is the pool's own 503.
-Fixture world only (slip_world); an NBA whole line with a 5% push chance (cal_quote stub)."""
+every tracked pick carries its as-shown block on the excluding-pushes basis, and no request is turned away (0 x 503 on
+both routes). The board's grade_marks.json is seeded (a pb-1 mark on the tracked record), so the marks read on the
+track path runs under the load too. Fixture world only (slip_world); an NBA whole line with a 5% push chance
+(cal_quote stub). In-process web.dispatch, not HTTP (the HTTP load700 suites cover the board / card routes)."""
 import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
-from sports import picks, store, web
+from sports import grade_rules, picks, snapshots, store, web
 from sports.tests import slip_world as w
 
 N = 700
@@ -24,6 +26,11 @@ def world(monkeypatch):
     ca = {"po": 0.52, "pu": 0.43, "pp": 0.05, "raw": [0.52, 0.43, 0.05], "v": "cal-mi-1:abc", "mode": "S", "src": "file",
           "f": f.forecast_id}
     monkeypatch.setattr(picks, "cal_quote", lambda lg, r, fid: dict(ca))
+    gm = snapshots.snap_root() / "nba" / "grade_marks.json"
+    gm.parent.mkdir(parents=True, exist_ok=True)
+    gm.write_text(json.dumps({"marks": {rid: {"ln": "over", "gr": "Lean", "gr0": "C", "pb": True, "n4": "n4s-1",
+                                              "pe": True}}}), encoding="utf-8")
+    monkeypatch.setattr(grade_rules, "_MARKS", {})
     yield con, rid, f
     con.close()
 
@@ -45,10 +52,9 @@ def test_700_members_track_and_read_back_as_shown_picks(world):
     with ThreadPoolExecutor(max_workers=N) as ex:
         res = list(ex.map(track, range(N)))
     codes = [c for c, _ in res]
-    assert 500 not in codes and set(codes) <= {200, 503}
-    assert all(b.get("error") == "sports_busy" for c, b in res if c == 503)
+    assert codes.count(200) == N, (codes.count(503), codes.count(500))
     ok = [b for c, b in res if c == 200]
-    assert len(ok) >= N // 2 and all(r["ok"] for b in ok for r in b["results"])
+    assert all(r["ok"] for b in ok for r in b["results"])
     picks.drain()
     pc = picks.connect()
     try:
@@ -57,7 +63,8 @@ def test_700_members_track_and_read_back_as_shown_picks(world):
     finally:
         pc.close()
     want = round(0.52 / 0.95, 6)
-    assert rows and all(r["as_shown"]["basis"] == "excl_push" and r["as_shown"]["chance"] == want for r in rows)
+    assert len(rows) == N and all(r["as_shown"]["basis"] == "excl_push" and r["as_shown"]["chance"] == want
+                                  and r["as_shown"]["reason"] == "pb" for r in rows)          # the seeded mark was read
 
     def mine(i):
         code, body, _ = web.dispatch(_req("/api/sports/picks/mine", member=f"m{i}"))
@@ -65,7 +72,7 @@ def test_700_members_track_and_read_back_as_shown_picks(world):
 
     with ThreadPoolExecutor(max_workers=N) as ex:
         got = list(ex.map(mine, range(N)))
-    assert 500 not in [c for c, _ in got]
+    assert [c for c, _ in got].count(200) == N
     read = [p for c, b in got if c == 200 for p in b.get("picks") or []]
     assert read and all(p["chance_basis"] == "excl_push" and p["p_side"] == want and p["p_push"] == 0.05 for p in read)
     print(f"\nLOAD700 track: {codes.count(200)} x 200, {codes.count(503)} x 503 (pool busy); mine: "
