@@ -3,7 +3,8 @@ server.Handler on a running ThreadingHTTPServer (the in-process server tests/tes
 workspace routes, the real sports hook and token path to a stub sports service, whop_auth stubbed to signed-in members).
 
 Each member, on one kept-alive connection (a browser tab), with its own cookie:
-  me -> NBA board -> NFL board -> NBA whole-line card -> NBA n4s-1 card -> NFL cf-1 card -> NBA Record -> NFL Record
+  me -> NBA board -> NFL board -> NBA whole-line card -> NBA n4s-1 card -> NFL cf-1 card -> NBA staked-A card
+  -> NBA lettered whole-line card -> NBA Record -> NFL Record
   -> Auto-build generate (the band table reads every research sport's record, tennis included)
   -> POST recheck of a pair -> POST track of that pair -> My Picks (mine).
 Every COHORT-th member's pair holds the NFL cf-1 row (beside another NFL leg); everyone else tracks an NBA pair.
@@ -26,7 +27,8 @@ Asserted: every answer 200 (a refused connect is retried client-side: Windows Wi
 momentarily full - the server never saw it); one shared build per board / card / Record / band table / generate option
 set per window (never one per member); the sports service's board / history / player / results / pick-check reads are
 bounded per window; Auto-build's pool (not only the legs a batch happened to pick) never holds a 0U row, beside an
-eligible control row; no card shows a letter beside a chance outside its band; every member's track lands once; the whole
+eligible control row; no card shows a letter beside a chance outside its band (two lettered cards are in the route, one a
+whole line read excluding pushes on #110); every member's track lands once; the whole
 crowd inside the bound the other load700 suites use (150 s). Fixture upstreams only (no network). Every name, id, line and
 chance is a TEST FIXTURE."""
 import gzip
@@ -59,6 +61,11 @@ X_N4 = {"c": 2, "cw": ["Grader chance >= 55%", "Grader chance >= 60%", "market p
 X_PB = {"c": 1, "cw": ["no market chance at this line"], "gp": "sports-gp-1", "gr": "Lean", "gr0": "C", "ln": "over", "n": 0,
         "n4": "n4s-1", "pb": True, "pbasis": "excl_push", "pd": 0.5474, "pl": 0.52, "plo": 0.43, "pp": 0.05, "v": "cf-2",
         "mw": "Shown as Lean: this grade holds only when pushes are excluded"}   # whole line 0.52 / 0.43 / 0.05: C only excl. pushes
+# a whole line whose letter holds on both bases (#110 hub test's xa literal): on #110 its card reads the A band on the chance
+# excluding pushes (0.6875) and says so (letter_rule.basis excl_push); on main the unconditional 0.66 - either way the letter
+# sits inside its own band
+X_LET = {"c": 1, "cw": [], "gp": "sports-gp-1", "gr": "A", "ln": "over", "n": 0, "n4": "n4s-1", "pbasis": "excl_push",
+         "pd": 0.6875, "pl": 0.66, "plo": 0.30, "pp": 0.04, "v": "cf-2"}
 PB_EXCL = round(0.52 / 0.95, 4)                            # the chance excluding pushes the pb-2 record shows (0.5474)
 # PR #109's cf-1 literals (tests/test_cal_fit_provenance_stake_1203.py on main)
 X_CF1 = {"v": "cf-2", "ln": "under", "pl": 0.7, "gr": "Lean", "gr0": "A", "gp": "sports-gp-1", "cr": "cf-1",
@@ -99,10 +106,13 @@ def _boards():
     plain = market("nba", "nba:espn:1", "nba:player:espn:307", "Gus Grade", "F", "NYK", "nba:team:espn:NYK", "rebounds", [
         quote("underdog", "ud:g1", 7.5, "fc-aaaaaaaa0000000a", mult=[1.0, 1.0],
               x={"v": "cf-2", "ln": "over", "pl": 0.61, "gr": "A", "gp": "sports-gp-1", "pe": True, "e": 4.0, "g": 4.0})])
-    nba["markets"] += [whole, n4, plain]                    # plain: an ordinary staked A, so Auto-build has legs either way
+    lettered = market("nba", "nba:espn:2", "nba:player:espn:308", "Lena Letter", "G", "CHI", "nba:team:espn:CHI", "points", [
+        quote("underdog", "ud:l1", 20.0, "fc-aaaaaaaa0000000b", mult=[1.0, 1.0], x=dict(X_LET))])
+    nba["markets"] += [whole, n4, plain, lettered]          # plain: an ordinary staked A, so Auto-build has legs either way
     nba["fc"]["fc-aaaaaaaa0000000a"] = forecast(0.61, 0.39, 8.6, line=7.5)
     nba["fc"]["fc-aaaaaaaa00000008"] = forecast(0.52, 0.43, 20.4, pp=0.05, line=20.0)
     nba["fc"]["fc-aaaaaaaa00000009"] = forecast(0.60, 0.40, 22.0, line=20.5)
+    nba["fc"]["fc-aaaaaaaa0000000b"] = forecast(0.66, 0.30, 22.0, pp=0.04, line=20.0)
     nfl, nfl_view = nfl_board()
     cf1 = market("nfl", "nfl:espn:1", "nfl:player:espn:403", "Cal Fallback", "QB", "KC", "nfl:team:espn:KC", "pass_yds", [
         quote("underdog", "ud:cf1", 24.5, "fc-dddddddd00000001", mult=[1.0, 1.0], x=dict(X_CF1), ca=dict(CA_CF1))])
@@ -176,6 +186,7 @@ def test_700_member_journeys_on_the_repaired_sports_paths(big_queue, env, monkey
     nfl_by = {(r["player"]["name"], r["offer"]["platform"]): r for r in nfl["records"]}
     whole, n4, cf1 = nba_by[("Wade Whole", "underdog")], nba_by[("Nate Four", "prizepicks")], nfl_by[("Cal Fallback", "underdog")]
     plain_id = nba_by[("Gus Grade", "underdog")]["offer"]["offer_id"]
+    let_id = nba_by[("Lena Letter", "underdog")]["offer"]["offer_id"]
     assert whole["offer"]["line"] == 20.0 and whole["scout"]["p_push"] == 0.05 and whole["scout"]["side"] == "over"
     s = cf1["scout"]                                            # #109 cf-1 (main): Lean, side + chance kept, no stake
     assert s["side"] == "under" and s["p_side"] == 0.7 and s["grade"] == "Lean"
@@ -195,7 +206,9 @@ def test_700_member_journeys_on_the_repaired_sports_paths(big_queue, env, monkey
         assert "no_stake" not in n4["scout"] and n4["scout"]["grade"] == "Lean"
     cards = {"whole": f"line?sport=nba&book=underdog&id={whole['offer']['offer_id']}",
              "n4": f"line?sport=nba&book=prizepicks&id={n4['offer']['offer_id']}",
-             "cf1": f"line?sport=nfl&book=underdog&id={cf1['offer']['offer_id']}"}
+             "cf1": f"line?sport=nfl&book=underdog&id={cf1['offer']['offer_id']}",
+             "plain": f"line?sport=nba&book=underdog&id={plain_id}",          # lettered cards: the band check below
+             "lettered": f"line?sport=nba&book=underdog&id={let_id}"}
     for k, p in cards.items():
         st, doc = _one(env, p)
         assert st == 200 and doc["record"]["offer"]["offer_id"] in p, (k, st, doc)
@@ -232,7 +245,7 @@ def test_700_member_journeys_on_the_repaired_sports_paths(big_queue, env, monkey
     monkeypatch.setattr(workspace_sports, "_build", counted_build)
     monkeypatch.setattr(workspace_sports, "line_doc", counted_line)
     monkeypatch.setattr(workspace_api, "_generate", counted_gen)
-    route = ["me", "board?sport=nba", "board?sport=nfl", cards["whole"], cards["n4"], cards["cf1"],
+    route = ["me", "board?sport=nba", "board?sport=nfl", *cards.values(),
              "results?sport=nba", "results?sport=nfl", GEN]
 
     def member(i):
@@ -286,12 +299,13 @@ def test_700_member_journeys_on_the_repaired_sports_paths(big_queue, env, monkey
     win = 2 + int(took // min(workspace_sports.BOARD_TTL, workspace_api.GEN_TTL))
     card_win = 2 + int(took // workspace_api.LINE_TTL)
     assert set(builds) == {"nba", "nfl"} and max(builds.values()) <= win, (builds, took)
-    assert len(lines) == 3 and max(lines.values()) <= card_win, (lines, took)  # each card built once, then shared
+    assert len(lines) == len(cards) and max(lines.values()) <= card_win, (lines, took)  # each card built once, then shared
     assert len(gens) == 1 and max(gens.values()) <= win, (gens, took)     # one generate build for the option set
     calls = env.sports.calls
     assert calls.get("/api/sports/results/public", 0) <= 2, calls        # Record + Auto-build bands share one read
     assert calls.get("/api/sports/board", 0) <= 2 * 3 * win, calls         # 2 leagues x 3 parts per board build
-    assert calls.get("/api/sports/history", 0) <= 3 * card_win and calls.get("/api/sports/player", 0) <= 3 * card_win, calls   # 3 card players
+    assert calls.get("/api/sports/history", 0) <= len(cards) * card_win, calls       # one card player each
+    assert calls.get("/api/sports/player", 0) <= len(cards) * card_win, calls
     assert set(reads["record"]) <= {"soccer", "tennis"} and all(n <= 2 for n in reads["record"].values()), reads
     # every member's own track landed once
     with workspace_api.store().reader() as con:
@@ -309,7 +323,7 @@ def test_700_member_journeys_on_the_repaired_sports_paths(big_queue, env, monkey
     # the sports service's pick check is shared per exact leg for CHECK_TTL s (workspace_sports.live_check): the 700 rechecks
     # and 700 tracks of one 2-leg pair cost a read per leg per window, never one per member
     chk_win = 2 + int(took // workspace_sports.CHECK_TTL)
-    n_legs = len({json.dumps(l, sort_keys=True) for l in pair + pair_cf})          # 3 distinct legs across both pairs
+    n_legs = len({json.dumps(l, sort_keys=True) for l in pair + pair_cf})          # 4 distinct legs across both pairs
     assert calls.get("/api/sports/picks/check", 0) <= n_legs * chk_win, (calls, took)
     # the band table the crowd built carries every research sport's settled record (tennis via expansion/record)
     table = workspace_api._slip_table(server)
@@ -342,11 +356,20 @@ def test_700_member_journeys_on_the_repaired_sports_paths(big_queue, env, monkey
         assert "upper" not in g["letter_rule"] and "lower" not in g["letter_rule"]
         assert g["model"]["grade_policy"] == "sports-gp-1" and "calibration" not in g["model"], g["model"]   # no calibration named
         assert k[cards["cf1"]]["record"]["scout"]["units"] == 0
+        lettered_n = 0
         for c in cards.values():                                        # never a letter beside a chance outside its band
             gi = k[c]["grade_inputs"]
             if "letter" in gi:
+                lettered_n += 1
                 lr = gi["letter_rule"]
-                assert lr.get("lower", 0) <= gi["chance"] and gi["chance"] < lr.get("upper", 1.01), (c, gi)
+                assert "lower" in lr and lr["lower"] <= gi["chance"] and gi["chance"] < lr.get("upper", 1.01), (c, gi)
+        assert lettered_n >= 2, lettered_n                              # the check saw lettered cards (Gus Grade, Lena Letter)
+        lg_ = k[cards["lettered"]]["grade_inputs"]
+        assert lg_["letter"] == "A", lg_
+        if POST110:                                                     # pb-2: the A is read on the chance excluding pushes
+            assert lg_["chance"] == 0.6875 and lg_["letter_rule"]["basis"] == "excl_push", lg_
+        else:                                                           # main: the unconditional chance, no basis
+            assert lg_["chance"] == 0.66 and "basis" not in lg_["letter_rule"], lg_
         rec = {(r["player"]["name"], r["offer"]["platform"]): r for r in k["board?sport=nfl"]["records"]}
         assert rec[("Cal Fallback", "underdog")]["scout"]["stake_reason"] == "Stakes remain 0."
         gen = k[GEN]
