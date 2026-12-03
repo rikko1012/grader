@@ -55,6 +55,8 @@ def _run(base, monkeypatch, flag):
         _store_world(scon)
         _seed_injuries(scon)
         res = forward.forecast_league(scon, hcon, "nba", FAT, log=lambda *x: None)
+        if isinstance(res.get("shadow_nba8"), dict):          # wall-clock run time of the nba8 shadow: not an output
+            res["shadow_nba8"].pop("seconds", None)
         fcs = sorted((f.forecast_id, f.to_dict()) for _, f in store.forecasts(scon))
     icon = sqlite3.connect(base / "model" / "forecasts.db")
     inputs = icon.execute("SELECT forecast_id, model_version, market, offer_record_id, artifact_sha, forecast_at, "
@@ -342,3 +344,76 @@ def _write_batches(rec, O):
             rec.add({"record_id": f"fc-{b}-{i}", "status": "inserted"}, F, o, {"player_id": "nba:player:espn:1"},
                     "2026-02-01T00:00:00Z", 21.0)
         rec.flush()
+
+
+def test_700_members_byte_identical_with_capture_on_and_admin_reads(tmp_path, monkeypatch):
+    """load700 (owner rule: every server change). The capture adds an admin route to the shared sports API process. 700
+    members at once on the member model route, while admins page the capture and the recorder writes: no non-200, no
+    member answer touches the capture, and every member body is byte-identical with the flag on and off."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from sports.model import pipeline
+
+    paths = [("/api/sports/model/forecasts", {"league": "nba"}),
+             ("/api/sports/model/forecasts", {"league": "nba", "stat": "points"}),
+             ("/api/sports/model/forecasts", {"league": "nba", "model_version": "sm-1"}),
+             ("/api/sports/model/forecasts", {"league": "nba", "limit": "1"})]
+
+    def member(i):
+        path, q = paths[i % len(paths)]
+        return web.dispatch(web.Request(path=path, query=q, role="member", member=f"m_{i}"))
+
+    bodies = {}
+    for flag in (False, True):
+        web._CACHE.clear()
+        _run(tmp_path / ("on" if flag else "off"), monkeypatch, flag=flag)
+        pipeline.write_snapshot(now=FAT, include_reports=False)
+        member_page = []
+        orig = nba_capture.page
+        monkeypatch.setattr(nba_capture, "page", lambda *a, **k: member_page.append(1) or orig(*a, **k))
+        stop, admin_codes = threading.Event(), []
+
+        def admin():
+            while not stop.is_set():
+                code, _, _ = web.dispatch(web.Request(path="/api/sports/admin/model/nba-capture",
+                                                      query={"limit": "500"}, role="admin"))
+                admin_codes.append(code)
+        rec = None
+        if flag:                                           # a recorder writing at the same time (the forward job)
+            rec = nba_capture.Recorder.__new__(nba_capture.Recorder)
+            rec.league, rec.at, rec.dead, rec.buf = "nba", FAT, False, []
+            rec.path = tmp_path / "on" / "model" / "nba_capture.db"
+            rec.stats = {"offers_seen": 0, "links_written": 0, "links_unchanged": 0, "rows_written": 0,
+                         "budget_skipped": 0, "errors": 0}
+            rec.newest, rec.listed, rec.report_state, rec.absences = FAT, {}, "fresh", {}
+            rec.con = nba_capture.connect(rec.path)
+        ad = [threading.Thread(target=admin, daemon=True) for _ in range(4)]
+        for t in ad:
+            t.start()
+        t0 = time.time()
+        try:
+            with ThreadPoolExecutor(max_workers=700) as ex:
+                fut = list(ex.map(member, range(700)))
+                if rec is not None:
+                    class O:
+                        platform, stat, scope, event_id, player_id, variant = ("underdog", "points", "full_game", "e",
+                                                                               "nba:player:espn:1", "balanced")
+
+                        def offered_sides(self):
+                            return ("over", "under")
+                    _write_batches(rec, O)
+        finally:
+            stop.set()
+            for t in ad:
+                t.join(10)
+        took = time.time() - t0
+        monkeypatch.setattr(nba_capture, "page", orig)
+        if rec is not None:
+            assert rec.close()["errors"] == 0
+        assert [c for c, _, _ in fut if c != 200] == [] and took < 60, took
+        assert admin_codes and set(admin_codes) == {200}
+        assert len(member_page) == len(admin_codes)        # only the admin route reads the capture
+        assert all(json.loads(b)["count"] >= 1 for _, b, _ in fut[:len(paths)])
+        bodies[flag] = [b for _, b, _ in fut]
+    assert bodies[True] == bodies[False]

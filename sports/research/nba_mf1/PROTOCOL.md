@@ -212,6 +212,9 @@ window is thinner than **7 days of capture runs and 50 games with a played actua
   the admin route `GET /api/sports/admin/model/nba-capture` (ADMIN wildcard, LIMIT <= 500, read-only `mode=ro`
   connection, closed per request). Concurrent admin reads never block the writer (WAL; tested with 16 reader threads).
   With the flag off the cost is one env check per run.
+  - load700 (`test_700_members_byte_identical_with_capture_on_and_admin_reads`, fixture world): 700 members at once on
+    the member model route while 4 admin threads page the capture and the recorder writes 2,000 links: all 200, no
+    member request reads the capture, member bodies byte-identical with the flag on and off.
 
 ## 8. Development results (DEVELOPMENT ONLY: not evidence for any claim)
 

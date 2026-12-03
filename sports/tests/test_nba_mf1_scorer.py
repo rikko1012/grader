@@ -305,6 +305,13 @@ def test_last_capture_run_before_tip_must_be_close_and_clean(sh, tmp_path):
     sh.seal(b2, b2 / "bundle.json.gz")
     rows, drop = sh.build_rows(sh.load_bundle(b2 / "bundle.json.gz"))
     assert rows == [] and drop["last_run_errors"] == 16
+    b3 = tmp_path / "budget"                                  # the capture hit its byte budget just before tip
+    _world(b3, days=(1,), extra_runs=[{"run_forecast_at": _iso(tip - timedelta(minutes=10)),
+                                       "logged_at": _iso(tip - timedelta(minutes=8)), "errors": 0,
+                                       "budget_skipped": 3, "version": "nic-1"}])
+    sh.seal(b3, b3 / "bundle.json.gz")
+    rows, drop = sh.build_rows(sh.load_bundle(b3 / "bundle.json.gz"))
+    assert rows == [] and drop["last_run_budget_skipped"] == 16
 
 
 # ------------------------------------------------------------------------------------------------ minors
