@@ -801,8 +801,11 @@ def _num_or(v, default=0.0):
 
 def _sided_rank(doc, m, q):
     """boardfix-1130 review: over the cap, a sportsbook / exchange row the Grader reads leaves after the ones it does not.
-    0 a letter A / B / C, 1 Lean, 2 a side without a letter, 3 no side - from _read_of, the same read record_of shows."""
+    0 a letter A / B / C, 1 Lean, 2 a side without a letter or an n4s-1 side with no positive edge (0U), 3 no side - from
+    _read_of, the same read record_of shows."""
     _, _, _, lean, _, grade = _read_of(doc, m, q)
+    if lean and (q.get("x") or {}).get("pe") is False:
+        return 2                            # n4s-1: a side kept with no positive edge (0U) ranks with unlettered sides
     if grade in ("A", "B", "C"):
         return 0
     if grade == "Lean":

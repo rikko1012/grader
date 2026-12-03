@@ -463,12 +463,13 @@ def signal(po, pu, mu, line, mkc, l10=None, iv=None, league=None, model_pp=None)
     pl = po if lean == "over" else pu                      # the lean-side chance the steps and the letter read
     out["pl"] = round(po_u if lean == "over" else pu_u, 4) if cond else round(pl, 4)
     s, why = 1, []
+    word = "Grader chance if no push" if cond else "Grader chance"     # the steps read the conditional chance
     if pl >= 0.55 - 1e-12:
         s += 1
-        why.append("Grader chance >= 55%")
+        why.append(word + " >= 55%")
     if pl >= 0.60 - 1e-12:
         s += 1
-        why.append("Grader chance >= 60%")
+        why.append(word + " >= 60%")
     if edge is not None and edge >= 3 - 1e-9:
         s += 1
         why.append("edge >= 3 pts")

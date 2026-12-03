@@ -158,7 +158,9 @@
       if (lean) r.noLean = null;            // the server kept this side (n4s-1: a side with no positive edge stays a Lean)
       r.pLean = nn(X.pl) ? X.pl : null;
       r.posEdge = X.pe === true || X.pe === false ? X.pe : null;   // n4s-1: false = no positive edge (Lean, 0U, no slip leg)
-      r.mLean = lean && mkc ? (lean === "over" ? mkc.po : mkc.pu) : null;
+      // the market chance of the side on the edge's own basis (NBA whole line: conditional on no push, as X.e)
+      var mks = mkc ? mkc.po + mkc.pu : 0, mpc = mkc && pushCond(lg, sc) && mks > 0;
+      r.mLean = lean && mkc ? (lean === "over" ? (mpc ? mkc.po / mks : mkc.po) : (mpc ? mkc.pu / mks : mkc.pu)) : null;
       r.edge = nn(X.e) ? X.e : null;
       r.sortKey = nn(X.s) ? X.s : null;
       r.gapPts = nn(X.g) ? X.g : r.gapPts;

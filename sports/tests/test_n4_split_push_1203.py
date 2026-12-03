@@ -251,3 +251,57 @@ console.log(JSON.stringify(out));
     for c, g in zip(cases, got):
         po, pu = board_view.side_chances(c[5], c[0], c[1], c[2])
         assert g == board_view.lean_of(po, pu, c[3], c[4]), c
+
+
+def test_table_js_prop_row_nba_paths_match_the_server():
+    """propRow with an NBA event id: a server n4s-1 x keeps the side (posEdge false, no noLean); a whole line without a
+    server x leans and measures its edge on the conditional basis, as board_view.signal; NFL keeps main's no-lean."""
+    if shutil.which("node") is None:
+        pytest.skip("node not installed")
+    root = Path(__file__).resolve().parents[2]
+    js = r"""
+const R = require(process.argv[1]);
+const T = "2026-12-03T20:59:00Z", NOW = Date.parse("2026-12-03T21:00:00Z");
+const fc = {f1: {id: "f1", m: "sm-1", mu: 20.4, po: 0.49, pu: 0.46, pp: 0.05, at: T}};
+const mk = {l: 20, c: {po: 0.48, pu: 0.47, pp: 0.05, n: 3, used: ["a", "b", "c"]}, at: {}};
+const row = (e, x) => {
+  const m = {k: "k1", pid: "p1", n: "A Player", tm: "NYK", st: "points", e: e, ev: {start_utc: "2026-12-03T23:00:00Z", status: "scheduled"},
+             mk: mk, q: [{r: "r1", p: "prizepicks", l: 20, o: [1, 1], t: T, f: "f1", x: x}], kn: []};
+  const r = R.propRow(m, m.q[0], {fc: fc, view: {}, now: NOW});
+  return {lean: r.lean, edge: r.edge, noLean: r.noLean || null, posEdge: r.posEdge === undefined ? null : r.posEdge,
+          grade: r.grade || null, mLean: r.mLean};
+};
+console.log(JSON.stringify({
+  nba_no_x: row("nba:espn:1", undefined),
+  nfl_no_x: row("nfl:espn:1", undefined),
+  nba_x_n4: row("nba:espn:1", {ln: "over", v: "cf-2", n: 3, pl: 0.49, pp: 0.05, e: -1.0, s: -401.0, c: 2, cw: [],
+                               gr: "Lean", pe: false, n4: "n4s-1"}),
+}));
+"""
+    res = subprocess.run(["node", "-e", js, str(root / "web" / "sports" / "table.js")], capture_output=True, text=True,
+                         timeout=60)
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout)
+    sig = board_view.signal(0.49, 0.46, 20.4, 20.0, {"po": 0.48, "pu": 0.47, "pp": 0.05, "n": 3}, None, league="nba",
+                            model_pp=0.05)
+    a = out["nba_no_x"]
+    assert a["lean"] == sig["ln"] == "over" and abs(a["edge"] - sig["e"]) < 1e-3
+    assert abs(a["mLean"] - 0.48 / 0.95) < 1e-9
+    assert out["nfl_no_x"]["lean"] is None                     # unconditional 0.49: no side (main's rule)
+    b = out["nba_x_n4"]
+    assert b["lean"] == "over" and b["posEdge"] is False and b["noLean"] is None and b["grade"] == "Lean"
+    assert abs(b["mLean"] - 0.48 / 0.95) < 1e-9 and b["edge"] == -1.0
+
+
+def test_push_steps_name_the_no_push_chance_and_the_cap_rank_puts_n4s1_with_unlettered_sides():
+    import workspace_sports as ws
+    x = board_view.signal(0.55, 0.38, 22.0, 20.0, None, L10, league="nba", model_pp=0.07)
+    assert x["pl"] == 0.55 and "Grader chance if no push >= 55%" in x["cw"]        # 0.55 / 0.93 = 0.591
+    assert "Grader chance >= 55%" not in x["cw"]
+    h = board_view.signal(0.56, 0.44, 22.0, 20.5, None, L10, league="nba", model_pp=0.0)
+    assert "Grader chance >= 55%" in h["cw"]                                       # half line: main's wording
+    xr, _ = _restored()
+    doc, m, q = _ws_doc(xr)
+    assert ws._sided_rank(doc, m, q) == 2                       # n4s-1 side (0U) leaves the cap before stake-carrying Leans
+    xl = dict(xr, pe=True)
+    assert ws._sided_rank(doc, m, dict(q, x=xl)) == 1
