@@ -114,7 +114,9 @@ def _build():
     import dota_underdog
     if dota_underdog.enabled():
         return _build_both()
+    import dota_pp_direct
     rows, histories, feed, lanes, now = _pp_part()
+    _SHORT[0] = dota_pp_direct.enabled() and dota_pp_direct.reading()   # a direct read is running: rebuild in SHORT_KEEP s
     feeds = {'prizepicks':feed}
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,
                       'platforms':{'prizepicks':{'label':'PrizePicks','kind':'pickem'}}}).encode()
@@ -236,7 +238,9 @@ def _build_both():
         pp_feed = {'state':'failed','at':None,'error':dota_underdog.FAILED}
     _SHORT[0] = False
     ud_rows, ud_hist, ud_feed = _ud_part(time.time())
-    _SHORT[0] = _SHORT[0] or ud_feed['state'] == 'loading' or pp_feed['state'] == 'loading'
+    import dota_pp_direct
+    _SHORT[0] = (_SHORT[0] or ud_feed['state'] == 'loading' or pp_feed['state'] == 'loading'
+                 or (dota_pp_direct.enabled() and dota_pp_direct.reading()))
     if pp_feed['state'] in ('failed', 'loading') and ud_feed['state'] in ('failed', 'loading') and not ud_rows:
         raise ValueError('No Dota feed')
     rows = pp_rows + ud_rows
@@ -274,7 +278,8 @@ def same_prop(a, b):
 def _build_shared():
     """_build for srv.shared: the same answer, kept SHORT_KEEP s instead of the 60 s TTL while Underdog is loading or its history
     read is running (so its rows and numbers show soon after a restart). Never shortened on a failure (each build reads the
-    database). SCOUT_DOTA_UD=0: exactly _build's answer."""
+    database). Also kept SHORT_KEEP s while the grader's own PrizePicks read (dota_pp_direct) is running, so its new
+    board shows within seconds instead of after the 60 s cache."""
     _SHORT[0] = False
     out = _build()
     return (out[0], out[1], SHORT_KEEP) if _SHORT[0] else out

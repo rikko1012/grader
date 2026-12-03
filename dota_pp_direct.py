@@ -197,8 +197,20 @@ def board(now=None):
             gen = _B["gen"]
         out = {k: _B[k] for k in ("at", "body", "seen", "error", "tried")}
     if start:
-        threading.Thread(target=_refresh, args=(gen,), daemon=True, name="dota-pp-direct").start()
+        try:
+            threading.Thread(target=_refresh, args=(gen,), daemon=True, name="dota-pp-direct").start()
+        except Exception as e:                          # no thread available: keep what is shown, try again after REFRESH
+            with _LOCK:
+                if gen == _B["gen"]:
+                    _B.update(busy=0.0, error=f"{type(e).__name__}: {str(e)[:160]}")
     return out
+
+
+def reading():
+    """True while a background read is running: the board build is then kept only a few seconds, so the new read shows
+    as soon as it lands instead of after the 60 s board cache."""
+    with _LOCK:
+        return bool(_B["busy"]) and time.time() - _B["busy"] < BUSY_MAX
 
 
 def feed(b, now):

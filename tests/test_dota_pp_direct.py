@@ -218,6 +218,31 @@ def test_700_members_start_one_direct_read_and_never_wait(env):
     assert len(ppd.board()['body']['data']) == 20
 
 
+def test_board_is_kept_only_seconds_while_a_direct_read_runs(env):
+    gate = threading.Event()
+
+    def slow():
+        gate.wait(10)
+        return many(7)
+    ppd._save_snapshot(many(3), datetime.fromtimestamp(time.time() - 20 * 60, timezone.utc).isoformat())
+    env.setattr(ppd, '_fetch', slow)
+    st, body = d._build()                                # saved 20-min-old board shows at once; a read starts
+    assert st == 200 and len(json.loads(body)['records']) == 3 and ppd.reading() and d._SHORT[0] is True
+    gate.set(); settle()
+    assert not ppd.reading()
+    st, body = d._build()
+    assert len(json.loads(body)['records']) == 7 and d._SHORT[0] is False
+
+
+def test_no_thread_available_is_a_failed_attempt_not_a_crash(env, monkeypatch):
+    class Boom:
+        def __init__(self, *a, **k): pass
+        def start(self): raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(ppd.threading, 'Thread', Boom)
+    out = ppd.board()
+    assert out['body'] is None and ppd._B['error'] and not ppd.reading()
+
+
 def test_reader_asks_partner_api_for_the_dota_league(monkeypatch):
     seen = []
 
