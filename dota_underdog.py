@@ -172,6 +172,6 @@ def parse(body, now):
         if not offered or any(m is not None and m != 1.0 for m in offered.values()):
             continue                                   # nothing offered, or a boosted / discounted side: not standard
         rows.append({"line_id": str(ln["id"]), "match_id": str(app["match_id"]), "player_id": str(app["player_id"]),
-                     "player": name, "team": team, "opponent": opp, "start": start, "stat": stat, "period": period,
+                     "player": name, "team": team, "opponent": opp, "match": f"{away} vs {home}", "start": start, "stat": stat, "period": period,
                      "line": line, "sides": {s: ({"multiplier": m} if m is not None else {}) for s, m in offered.items()}})
     return rows

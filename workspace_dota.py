@@ -123,7 +123,7 @@ def ud_normalize(rows, observed):
         offer = dict(sport='dota', platform='underdog', event_id='ud-'+row['match_id'], player_id='ud-'+row['player_id'],
                      stat=row['stat'], label=row['stat'], scope=row['period'], variant='balanced', line=row['line'],
                      offer_id=row['line_id'], start=row['start'].isoformat(), observed_at=observed, player=row['player'],
-                     team=row['team'], opponent=row['opponent'], match=row['team']+' vs '+row['opponent'],
+                     team=row['team'], opponent=row['opponent'], match=row.get('match') or row['team']+' vs '+row['opponent'],
                      sides=row['sides'])
         offer['revision'] = hashlib.sha256(json.dumps([offer['offer_id'],offer['line'],row['period'],sorted(offer['sides'])]).encode()).hexdigest()
         research = {'identity':dict(event_id=offer['event_id'],player_id=offer['player_id'],competition='dota'),

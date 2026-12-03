@@ -142,8 +142,10 @@ def test_only_standard_lines_of_the_two_exact_stats():
 
 
 def test_started_matches_are_dropped():
-    now = time.time()
-    for start in ((datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(), datetime.now(timezone.utc).isoformat()):
+    now = float(int(time.time()))
+    # 'starts exactly now' uses the same instant as now, in whole seconds (datetime.now() read after time.time() can be a few
+    # microseconds later, and a fractional now does not round-trip through isoformat: the case depended on the clock)
+    for start in ((datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat(), datetime.fromtimestamp(now, timezone.utc).isoformat()):
         assert du.parse(one_line(start=start), now) == []
     rows = du.parse(sample(), datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc).timestamp())   # the 11:00 match has started
     assert rows and all(r['start'] > datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc) for r in rows)
@@ -561,3 +563,16 @@ def test_a_due_refresh_never_makes_a_member_wait(monkeypatch):
         gate.set()
     join_ud_threads()
     assert len(calls) == 1 and du._B['error'] is None
+
+
+def test_one_match_label_per_underdog_game():
+    """Review minor: the game's header and every card name the teams in Underdog's title order (away vs home), whichever side the
+    player is on; the player's own team and opponent stay the player's."""
+    recs = d.ud_normalize(du.parse(sample(), SAMPLE_AT.timestamp()), '2026-12-03T02:45:00+00:00')
+    by_event = collections.defaultdict(set)
+    for r in recs:
+        by_event[r['event']['id']].add(r['event']['label'])
+    assert len(by_event) == 11 and all(len(v) == 1 for v in by_event.values())
+    topson = next(r for r in recs if r['player']['name'] == 'Topson')
+    assert topson['player']['team'] == 'OG' and topson['player']['opponent'] and topson['player']['opponent'] != 'OG'
+    assert topson['event']['label'] in (f"OG vs {topson['player']['opponent']}", f"{topson['player']['opponent']} vs OG")
