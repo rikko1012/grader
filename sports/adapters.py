@@ -26,6 +26,23 @@ from .contracts import (ContractError, ContextSnapshot, Event, Membership, Offer
                         StatObservation, Team, Reschedule, utc)
 from .payouts import UD_TABLE_VERSION
 
+
+def _pp_wager(v):
+    """allowed_wager_types as the feed's string form. The partner feed sends a string ('over', 'under', 'under_or_over')
+    or, per prizepicks._wager_tokens, possibly a list (['over'], ['over', 'under']). A list of known sides maps to the
+    string with the same meaning; anything else is returned as an unknown string (never a list, so lookups cannot raise)."""
+    if v is None or isinstance(v, str):
+        return v
+    if isinstance(v, (list, tuple)):
+        toks = {str(x).strip().lower() for x in v}
+        if toks == {"over"}:
+            return "over"
+        if toks == {"under"}:
+            return "under"
+        if toks in ({"over", "under"}, {"under_or_over"}):
+            return "under_or_over"
+    return "unknown:" + repr(v)
+
 ADAPTER_VERSION = "ad-1"
 RULE_VERSIONS = {
     "prizepicks": "pp-help-2026-10-19; payouts unverified (in-app)",
@@ -165,9 +182,10 @@ def pp_offers(body, lg, observed_at, resolver=None) -> Batch:
         if scope in ("unknown", "conflict"):
             b.q("offer", "prizepicks", key, f"scope_{scope}", {"duration": dur, "stat": stat_label})
             continue
-        wager = a.get("allowed_wager_types")
+        raw_wager = a.get("allowed_wager_types")
+        wager = _pp_wager(raw_wager)                    # wl-1: a list of known sides reads like the string
         if wager not in (None, "under_or_over", "over", "under"):
-            b.q("offer", "prizepicks", key, "unknown_wager_types", {"allowed_wager_types": wager})
+            b.q("offer", "prizepicks", key, "unknown_wager_types", {"allowed_wager_types": raw_wager})
             continue
         stat = markets.PP.get(fam, {}).get(base_label if scope == "full_game" else base_label)
         game = inc.get(("game", rid("game")), {})

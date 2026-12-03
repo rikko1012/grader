@@ -12,6 +12,23 @@ import re
 
 from .contracts import utc
 
+
+def _pp_wager(v):
+    """allowed_wager_types as the feed's string form. The partner feed sends a string ('over', 'under', 'under_or_over')
+    or, per prizepicks._wager_tokens, possibly a list (['over'], ['over', 'under']). A list of known sides maps to the
+    string with the same meaning; anything else is returned as an unknown string (never a list, so lookups cannot raise)."""
+    if v is None or isinstance(v, str):
+        return v
+    if isinstance(v, (list, tuple)):
+        toks = {str(x).strip().lower() for x in v}
+        if toks == {"over"}:
+            return "over"
+        if toks == {"under"}:
+            return "under"
+        if toks in ({"over", "under"}, {"under_or_over"}):
+            return "under_or_over"
+    return "unknown:" + repr(v)
+
 PP_MARKETS = {
     "soccer": {"Shots": "shots", "Shots On Target": "shots_on_target", "Passes Attempted": "passes_attempted",
                "Tackles": "tackles", "Goalie Saves": "saves", "Goals": "goals", "Assists": "assists",
@@ -154,7 +171,7 @@ def prizepicks(body, sport, observed_at, league=None):
                     # type (13 of 13 rows, 2026-11-20); the sg-stats component model grades it
                     not (a.get("projection_type") == "Fantasy Score" and stat == "fantasy_tennis"))):
             continue
-        allowed = a.get("allowed_wager_types")
+        allowed = _pp_wager(a.get("allowed_wager_types"))   # wl-1: a list reads like the string
         sides = {"over": ["over"], "under": ["under"], "under_or_over": ["over", "under"]}.get(allowed)
         if a.get("odds_type") == "standard" and allowed in (None, "over", "under", "under_or_over"):
             # owner 2026-12-01 ("Not offered - yes it is offered"): the app takes both sides on a standard line whatever
