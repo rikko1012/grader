@@ -4,7 +4,8 @@ Two defects made one real prop count twice in the settled chance bands (cs2_scou
 - offer_relink: one platform offer (same platform + offer id = the same quote) was graded under two identities. 88 PrizePicks
   offers moved from a 365Scores WTA 125 event to the ESPN WTA event of the same match mid-life; 24 then entered the bands
   twice (extra 17 W / 7 L). The correction names the identity the offer was graded under last (kept) and the earlier ones
-  (superseded); the record counts the offer under the kept identity only.
+  (superseded); the record keys the offer's superseded forecasts to the kept identity, so the offer counts once - its
+  newest reviewed forecast - and never zero times (an offer settled only under its old identity still counts).
 - identity_link: one real WTA 125 / Challenger match is listed by the tour store (ESPN 'wta' / 'atp') AND the lower-level
   store (365Scores 'wta125' / 'atp_challenger'). PrizePicks offers resolve to the tour store, Underdog offers to the 365Scores
   store (expansion_history.resolve), so the same player's prop sat under two (event, player) keys. The correction maps the
@@ -282,9 +283,9 @@ def append_corrections(sport, now=None, budget_s=3, force=False):
                          'canonical': {'event_id': canon[0], 'player_id': canon[1]},
                          'reason': f'Link withdrawn: {why}.'}, now)
             result['refused_low_events'] = len(refusals)
+            c.execute(f'INSERT OR REPLACE INTO {TABLE}_runs VALUES (?,?)', ('run', now))
         else:
-            result['state'] = 'budget'
-        c.execute(f'INSERT OR REPLACE INTO {TABLE}_runs VALUES (?,?)', ('run', now))
+            result['state'] = 'budget'                   # not stamped: the identity links run again next cycle
         c.commit()
     result['added'] = added
     return result
@@ -306,7 +307,7 @@ def _current_links(c):
 
 def load(c):
     """For expansion_settle.record (its own read-only connection): (links {(ev, pl): (ev, pl)},
-    relinked {(platform, offer_id): {superseded (ev, pl)}}, counts). Empty when the table does not exist yet."""
+    relinked {(platform, offer_id): ({superseded (ev, pl)}, kept (ev, pl))}, counts). Empty when the table does not exist."""
     if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (TABLE,)).fetchone() is None:
         return {}, {}, {'identity_links': 0, 'offer_relinks': 0}
     links, relinked = {}, {}
@@ -317,5 +318,6 @@ def load(c):
         elif kind == 'identity_unlink':
             links.pop((p['alias']['event_id'], p['alias']['player_id']), None)
         elif kind == 'offer_relink':      # the newest correction of an offer wins (an offer moved back names a new kept identity)
-            relinked[(p['platform'], str(p['offer_id']))] = {(s['event_id'], s['player_id']) for s in p['superseded']}
+            relinked[(p['platform'], str(p['offer_id']))] = ({(s['event_id'], s['player_id']) for s in p['superseded']},
+                                                             (p['kept']['event_id'], p['kept']['player_id']))
     return links, relinked, {'identity_links': len(links), 'offer_relinks': len(relinked)}

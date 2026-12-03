@@ -100,7 +100,7 @@ def test_relinked_offer_counts_once_under_its_newest_identity(tmp_path):
     assert got['added']['offer_relink'] == 1
     doc = es.record('tennis')
     assert _bands(doc) == {'65%+': (1, 0)} and doc['forecasts'] == 1 and doc['quotes'] == 1
-    assert doc['corrections']['offer_relinks'] == 1 and doc['corrections']['left_out_relinked'] == 1
+    assert doc['corrections']['offer_relinks'] == 1 and doc['corrections']['relinked_rekeyed'] == 1
     with forecasts.connect('tennis') as c:
         (kind, payload), = c.execute('SELECT kind, payload FROM record_corrections').fetchall()
     p = json.loads(payload)
@@ -108,6 +108,15 @@ def test_relinked_offer_counts_once_under_its_newest_identity(tmp_path):
     assert p['superseded'][0]['event_id'] == LOW and 'counted once' in p['reason']
     assert _raw_counts() == raw                                  # raw forecasts and reviews untouched
     assert rl.append_corrections('tennis', NOW, force=True)['added']['offer_relink'] == 0    # appended once, not per run
+
+
+def test_relinked_offer_settled_only_under_its_old_identity_still_counts_once():
+    # the ESPN-side forecast is the newest but has no review: the 365Scores-side settled forecast is the offer's answer
+    _seed([(_f('a', LOW, 'offer-player', 'prizepicks', '17338482', .67, 'over', made='2026-11-23T04:29:13Z'), 6),
+           (_f('b', TOUR, P_TOUR, 'prizepicks', '17338482', .66, 'over', made='2026-11-23T22:56:38Z'), None)])
+    assert rl.append_corrections('tennis', NOW)['added']['offer_relink'] == 1
+    doc = es.record('tennis')
+    assert _bands(doc) == {'65%+': (1, 0)} and doc['forecasts'] == 1 and doc['quotes'] == 1
 
 
 def test_two_offers_of_one_platform_are_not_a_relink():

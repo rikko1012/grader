@@ -15,7 +15,7 @@ each read is a keyed lookup or one scan joined here (review 2026-11-27: a groupe
   that quote's own side), and the totals carry both ("forecasts" = unique props, "quotes"); a PrizePicks and an Underdog
   quote at one line stay two quotes and keep their own offered side.
   Tennis identity corrections (expansion_record_links, appended by the worker, never deleted): a relinked offer (same
-  platform offer id graded under two identities) counts once, under the identity it was graded under last; one real
+  platform offer id graded under two identities) counts once, keyed to the identity it was graded under last; one real
   match listed by both tennis stores is keyed by the tour store's (event, player) when exact evidence links them.
   Rollback SOCCER_TENNIS_RECORD_DEDUPE=0 (the corrections are ignored, the table stays).
 """
@@ -146,7 +146,7 @@ def record(sport):
         return {"bands": [], "forecasts": 0}
     hide = record_visible_only_on(sport)
     dedupe = links_mod.dedupe_on()
-    left = {"hidden": 0, "relinked": 0}
+    left = {"hidden": 0, "relinked": 0}           # relinked: superseded-identity forecasts keyed to the kept identity
     with closing(c):
         outcome = {r["forecast_id"]: r["o"] for r in c.execute(
             "SELECT forecast_id, json_extract(payload, '$.outcome') AS o FROM reviews ORDER BY rowid")}     # the last review wins
@@ -165,10 +165,10 @@ def record(sport):
                 left["hidden"] += 1
                 continue
             ident = (f["ev"], f["pl"])
-            sup = relinked.get((f["platform"], str(f["oid"]))) if relinked else None
-            if sup and ident in sup:
-                left["relinked"] += 1                   # the same quote, graded later under another identity
-                continue
+            rel = relinked.get((f["platform"], str(f["oid"]))) if relinked else None
+            if rel and ident in rel[0]:
+                ident = rel[1]                          # the same quote, graded later under another identity: one key
+                left["relinked"] += 1
             ident = links.get(ident, ident)
             k = (*ident, f["stat"], f["scope"])
             if k not in last or (f["made"] or "") >= (last[k]["made"] or ""):
@@ -186,7 +186,7 @@ def record(sport):
                       "quotes": {"wins": qt["wins"], "losses": qt["losses"], "pushes": qt["pushes"]}})
     return {"bands": bands, "forecasts": n, "quotes": nq, "basis": "unique_prop",
             "corrections": {**counts, "applied": dedupe, "hidden_filter": hide,
-                            "left_out_hidden": left["hidden"], "left_out_relinked": left["relinked"]}}
+                            "left_out_hidden": left["hidden"], "relinked_rekeyed": left["relinked"]}}
 
 
 def http_settle(req):
