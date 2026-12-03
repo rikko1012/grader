@@ -157,6 +157,10 @@ def alias_store_path():
     return Path(base) / 'aliases.db'
 
 
+def aliases_on():
+    return os.environ.get('SCOUT_DOTA_FORECAST_SHOW') == '1'
+
+
 def verified_aliases(keys):
     """{(platform, platform player id): DLTV player id, or None when the latest event is a conflict / revocation} from the
     grader-owned alias store (dota_identity: append-only alias_events, 'proven' by an exact proof chain or 'owner_confirmed'),
@@ -227,7 +231,9 @@ def read(records, at=None):
             identities = match_players(names, candidates)
             unique = {name: (*m[0], teams.get(m[0][0])) for name, m in identities.items() if len(m) == 1}
             # Verified stable-id aliases (grader-owned store) take precedence over the name for their records.
-            aliases = verified_aliases({k for k in map(platform_key, records) if k is not None})
+            # Only with SCOUT_DOTA_FORECAST_SHOW=1: with it off the member board matches by exact nickname as before, even when
+            # the capture worker (SCOUT_DOTA_FORECAST_JOB) has written the alias store.
+            aliases = verified_aliases({k for k in map(platform_key, records) if k is not None}) if aliases_on() else {}
             for k, dltv in aliases.items():
                 if dltv is None:
                     out[alias_key(k)] = None                    # conflicted / revoked: unmatched, never by name

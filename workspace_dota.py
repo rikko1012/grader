@@ -25,6 +25,9 @@ def reset():
     ppd = sys.modules.get('dota_pp_direct')
     if ppd is not None:
         ppd.reset()
+    est = sys.modules.get('dota_estimates')
+    if est is not None:
+        est.reset()
 
 
 def normalize(body, now):
@@ -86,6 +89,38 @@ def _player_src(rows, saved):
             _psrc()[(r['offer']['platform'], r['offer']['offer_id'])] = {norm_name(r['player']['name']): entry}
 
 
+# ------------------------------------------------------------------------------------- model estimates (SCOUT_DOTA_FORECAST_SHOW)
+
+NO_ESTIMATE = 'No model estimate for this line.'
+CARD_GAMES = 100                # newest per-game rows a card carries (the window counts still cover the whole year read)
+
+
+def _pest():
+    if not hasattr(_TL, 'pest'):
+        _TL.pest = {}
+    return _TL.pest
+
+
+def _apply_estimates(rows):
+    """SCOUT_DOTA_FORECAST_SHOW=1 only (off: nothing here runs, the board is today's). Each row gets the latest frozen forecast of
+    its exact offer revision from the in-memory index (dota_estimates; no SQLite read, no fit here) as a separate
+    'dota_estimate' block, labelled by the gradecore Dota policy. scout.side / p_side / p_over / p_under / grade / units stay
+    None and slip_ok stays False: nothing becomes a pick, a Lean, a stake or a slip leg. -> True while the first load runs."""
+    import dota_estimates
+    if not dota_estimates.show_enabled():
+        return False
+    index, loading = dota_estimates.current()
+    for r in rows:
+        est = dota_estimates.estimate_for(r, index)
+        if est is None:
+            r['scout']['hold'] = {**r['scout']['hold'], 'reason': NO_ESTIMATE}
+            continue
+        r['dota_estimate'] = dota_estimates.board_block(est)
+        r['scout']['hold'] = {'short': est['label'], 'reason': est['explanation']}
+        _pest()[(r['offer']['platform'], r['offer']['offer_id'])] = est
+    return loading
+
+
 class NoPPBoard(ValueError):
     """No usable PrizePicks Dota board right now; .feed says why (loading / failed)."""
     def __init__(self, feed):
@@ -131,17 +166,22 @@ def _pp_part():
 def _build():
     global _SNAP
     _psrc().clear()
+    _pest().clear()
     import dota_underdog
     if dota_underdog.enabled():
         return _build_both()
     import dota_pp_direct
     rows, histories, feed, lanes, now = _pp_part()
+    loading = _apply_estimates(rows)
     _SHORT[0] = dota_pp_direct.enabled() and dota_pp_direct.reading()   # a direct read is running: rebuild in SHORT_KEEP s
+    _SHORT[0] = _SHORT[0] or loading                                     # the first estimate load is running: the same
     feeds = {'prizepicks':feed}
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,
                       'platforms':{'prizepicks':{'label':'PrizePicks','kind':'pickem'}}}).encode()
     _SNAP = {'at':now,'body':body,'index':{('prizepicks',r['offer']['offer_id']):r for r in rows},'feeds':feeds,'histories':histories,
              'lane_contexts':lanes,'player_src':dict(_psrc())}
+    if _pest():
+        _SNAP['estimates'] = dict(_pest())
     return 200, body
 
 
@@ -266,10 +306,13 @@ def _build_both():
     if pp_feed['state'] in ('failed', 'loading') and ud_feed['state'] in ('failed', 'loading') and not ud_rows:
         raise ValueError('No Dota feed')
     rows = pp_rows + ud_rows
+    _SHORT[0] = _apply_estimates(rows) or _SHORT[0]
     feeds = {'prizepicks':pp_feed,'underdog':ud_feed}
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,'platforms':PLATFORMS}).encode()
     _SNAP = {'at':now,'body':body,'index':{(r['offer']['platform'],r['offer']['offer_id']):r for r in rows},'feeds':feeds,
              'histories':{**histories, **ud_hist},'lane_contexts':lanes,'player_src':dict(_psrc())}
+    if _pest():
+        _SNAP['estimates'] = dict(_pest())
     return 200, body
 
 
@@ -351,14 +394,25 @@ def line_doc(srv, sport, book, rid):
             break
     # The other app's line for this prop, only when same_prop proves it (never by name alone); otherwise nothing extra.
     others = [_book_row(x, k[1]) for k, x in _SNAP['index'].items() if k[0] != book and same_prop(rec, x)]
+    doc = {'record':rec,'forecast':None,'history':history,
+           'context':{'rows':[{'label':'Source','value':SOURCE.get(book, book),'group':'Line'},
+                              {'label':'Period','value':rec['market']['period_label'],'group':'Line'}] + lane_rows},
+           'books':[_book_row(rec, rid)] + others,
+           'market_books':{'same':[],'other':[]}, 'h2h':None,
+           'market':{'available':False,'reason':'No matched sportsbook price.'}}
+    import dota_estimates
+    if not dota_estimates.show_enabled():
+        return 200, doc                 # flag off: today's card, byte for byte (no player data block, no estimate)
     try:
         import dota_history
         player_data = dota_history.card(rec, _SNAP.get('player_src', {}).get((book, rid)))
+        if player_data and len(player_data.get('games') or []) > CARD_GAMES:
+            player_data = {**player_data, 'games': player_data['games'][:CARD_GAMES],
+                           'window': {**player_data['window'], 'games_shown': CARD_GAMES}}
     except Exception:
         player_data = None
-    return 200, {'record':rec,'forecast':None,'player_data':player_data,'history':history,
-                 'context':{'rows':[{'label':'Source','value':SOURCE.get(book, book),'group':'Line'},
-                                    {'label':'Period','value':rec['market']['period_label'],'group':'Line'}] + lane_rows},
-                 'books':[_book_row(rec, rid)] + others,
-                 'market_books':{'same':[],'other':[]}, 'h2h':None,
-                 'market':{'available':False,'reason':'No matched sportsbook price.'}}
+    est = (_SNAP.get('estimates') or {}).get((book, rid))
+    doc['player_data'] = player_data
+    doc['dota'] = {'estimate': {k: v for k, v in est.items() if k not in ('identity', 'model_version', 'policy')} if est else None,
+                   'no_estimate': None if est else NO_ESTIMATE}
+    return 200, doc

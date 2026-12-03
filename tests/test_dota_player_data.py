@@ -313,6 +313,7 @@ def test_verified_alias_wins_and_conflicts_stay_unmatched(db, tmp_path, monkeypa
                             ('prizepicks', 'player', 'u-twin', '50', 'proven')])       # other platform: not this key
     before = path.read_bytes()
     monkeypatch.setenv('DOTA_FORECAST_DIR', str(tmp_path))
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_SHOW', '1')          # aliases are a SHOW-flag feature (off: exact nickname only)
     d = db(players=[(7, 'Player', 1, 1), (50, 'Twin', 1, 1), (51, 'TWIN', 2, 2), (60, 'Gone', 3, 3)],
            history=[row(1, 1, NOW - timedelta(days=1), pid=51), row(1, 2, NOW - timedelta(days=1), pid=51),
                     row(2, 1, NOW - timedelta(days=1), pid=7)])
@@ -381,3 +382,15 @@ def test_history_rows_come_through_a_server_side_cursor_in_chunks(monkeypatch):
     out = dota_history.read([rec(name='Player0')], at=NOW)
     assert seen['named'] == [('dota_card_history', True)] and seen['chunks'] == 4 and seen['closed']
     assert len(out['player0']['rows']) == 5000 and not any('dota.game_players p' in x for x in seen['plain'])
+
+
+def test_alias_store_is_ignored_with_the_show_flag_off(db, tmp_path, monkeypatch):
+    """SCOUT_DOTA_FORECAST_SHOW off (default): the capture worker's alias store never changes member history matching."""
+    path = store(tmp_path, [('underdog', 'player', 'u-twin', '51', 'proven')])
+    before = path.read_bytes()
+    monkeypatch.setenv('DOTA_FORECAST_DIR', str(tmp_path))
+    monkeypatch.delenv('SCOUT_DOTA_FORECAST_SHOW', raising=False)
+    db(players=[(50, 'Twin', 1, 1), (51, 'TWIN', 2, 2)], history=[row(1, 1, NOW - timedelta(days=1), pid=51)])
+    out = dota_history.read([ud_rec('Twin', 'u-twin')], at=NOW)
+    assert out == {} and dota_history.entry_for(ud_rec('Twin', 'u-twin'), out) is None   # colliding name: unmatched, as on main
+    assert path.read_bytes() == before

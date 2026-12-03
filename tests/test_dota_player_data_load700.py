@@ -38,11 +38,13 @@ def _get(port, path, user="owner"):
     return r.status, body
 
 
-def test_700_members_with_the_batched_history_read(big_queue, env, monkeypatch):
+def test_700_members_with_the_batched_history_read(big_queue, env, monkeypatch, tmp_path):
     import psycopg2
     monkeypatch.setenv("SCOUT_DOTA_ENABLED", "1")
     monkeypatch.setenv("DOTA_READ_DSN", "dbname=fake")
     monkeypatch.delenv("SCOUT_DOTA_UD", raising=False)
+    monkeypatch.setenv("SCOUT_DOTA_FORECAST_SHOW", "1")       # the card's player data is a SHOW-flag block (dota-grading-1203)
+    monkeypatch.setenv("DOTA_FORECAST_DIR", str(tmp_path / "no-forecasts"))
     now = datetime.now(timezone.utc)
     names = ["Player"] + sorted({r["player"] for r in du.parse(shifted(), time.time())})
     players = [(i, n, 1 + i % 5, 1000 + i // 5) for i, n in enumerate(names)]

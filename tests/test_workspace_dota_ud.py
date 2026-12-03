@@ -318,7 +318,10 @@ def test_line_doc_for_an_underdog_row_and_kills_history(monkeypatch):
 
 def test_line_doc_player_data_on_every_row_never_on_the_board(monkeypatch):
     """dota-grading-1203-hist: every Dota card (PrizePicks and Underdog, kills and fantasy) carries the player's DLTV data from
-    the refresh's shared read; the board body (700 members) carries only the tallies, as before; nothing enters scout."""
+    the refresh's shared read; the board body (700 members) carries only the tallies, as before; nothing enters scout.
+    Behind SCOUT_DOTA_FORECAST_SHOW (dota-grading-1203): with it off the card is today's, with no player_data key."""
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_SHOW', '1')
+    monkeypatch.setenv('DOTA_FORECAST_DIR', str(Path(__file__).parent / 'no-such-forecast-dir'))
     at = datetime.now(timezone.utc) - timedelta(days=2)
     entry = {'id': 10, 'role': 2, 'rows': history_rows(at)}
     pp_ok(monkeypatch, read=lambda records: {'midone': entry, 'player': entry})

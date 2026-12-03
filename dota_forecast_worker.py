@@ -344,7 +344,8 @@ CREATE TABLE IF NOT EXISTS forecasts(id TEXT PRIMARY KEY, identity_key TEXT NOT 
 CREATE INDEX IF NOT EXISTS forecasts_identity ON forecasts(identity_key, made_at);
 CREATE INDEX IF NOT EXISTS forecasts_start ON forecasts(start_utc);
 CREATE TABLE IF NOT EXISTS models(artifact_id TEXT PRIMARY KEY, model_version TEXT NOT NULL, fit_at TEXT NOT NULL, body TEXT NOT NULL);
-''' + cap.APPEND_ONLY.format(t='forecasts') + cap.APPEND_ONLY.format(t='models')
+CREATE TABLE IF NOT EXISTS card_facts(forecast_id TEXT PRIMARY KEY, made_at TEXT NOT NULL, body TEXT NOT NULL);
+''' + cap.APPEND_ONLY.format(t='forecasts') + cap.APPEND_ONLY.format(t='models') + cap.APPEND_ONLY.format(t='card_facts')
 
 
 def forecasts_db():
@@ -539,6 +540,40 @@ def compact(forecast, state, resolution, fixture, prov, bundle, slim=False):
         doc['lane_matchup'] = {k: facts['lane_matchup'].get(k) for k in ('lane', 'opposing_lane', 'basis')}
     doc['id'] = digest(doc)
     return doc
+
+
+LANE_KEYS = ('pred_lane_gold_diff10', 'pred_lane_xp_diff10', 'player_lane_strength_gold', 'opponent_lane_strength_gold',
+             'player_lane_strength_xp', 'opponent_lane_strength_xp', 'player_expected_lane_rate', 'lane_h2h_games')
+
+
+def card_facts(forecast, bundle):
+    """Display facts for the member card, saved BESIDE a written forecast (table card_facts, keyed by the forecast id). Never an
+    input, never part of the forecast body, its digest or model_version: the expected lane pairing named from the
+    identity-checked fixture (roles; no draft), the engine's predicted 10:00 lane differences and the player's past lane results
+    (History.lane_features: lane rows available before made_at only), and which of those lane keys the artifact consumed (a key
+    it did not consume is shown as context, never as a reason)."""
+    facts = forecast.get('facts') or {}
+    lane = facts.get('lane_matchup') or {}
+    lf = facts.get('lane_forecast') or {}
+    me = str(forecast.get('source_player_id'))
+    keys = set(bundle['artifact']['keys'])
+
+    def who(ps):
+        return [{'nickname': p.get('nickname'), 'role': p.get('role')} for p in ps or [] if str(p.get('player_id')) != me]
+    return {'kind': 'dota_card_facts_v1', 'made_at': forecast['made_at'],
+            'lane': {'lane': lane.get('lane'), 'opposing_lane': lane.get('opposing_lane'), 'basis': lane.get('basis'),
+                     'partners': who(lane.get('allies')), 'opponents': who(lane.get('opponents'))},
+            'lane_forecast': {k: lf.get(k) for k in ('pred_gold_diff10', 'sd_gold_diff10', 'pred_xp_diff10', 'sd_xp_diff10',
+                                                     'own_gold_samples', 'opponent_gold_samples', 'h2h_games')},
+            'past_lanes': list(lf.get('past') or [])[:5],
+            'consumed': {k: k in keys for k in LANE_KEYS}}
+
+
+def write_card_facts(con, doc, forecast, bundle):
+    """Append the card facts of a forecast just written (a failure here never touches the forecast row)."""
+    body = json.dumps(card_facts(forecast, bundle), sort_keys=True, allow_nan=False, default=str)
+    with con:
+        con.execute('INSERT OR IGNORE INTO card_facts VALUES(?,?,?)', (doc['id'], doc['made_at'], body))
 
 
 def write_forecast(con, doc, now=None):
@@ -758,6 +793,10 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn):
                 out = write_forecast(fcon, doc, now)
                 if out == 'written':
                     st['written'] += 1
+                    try:
+                        write_card_facts(fcon, doc, forecast, bundle)
+                    except Exception as e:      # display facts only: counted, the forecast stands
+                        st['errors']['card_facts:' + type(e).__name__] += 1
                 else:
                     st['skipped'][out] += 1
             except ValueError as e:
