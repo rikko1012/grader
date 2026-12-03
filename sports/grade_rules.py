@@ -170,13 +170,26 @@ def mvlean_demotes(side, line, open_line):
 
 
 def shown_letter(league, r, letter):
-    """The letter the board showed for a settled record row r (lean, line, forecast_at, mv_open, model): 'Lean' when
-    mvlean-1 demoted it, else `letter`. The record's Grades table AND its recent list use it, so both match the board."""
+    """The letter the board showed for a settled record row r (lean, line, forecast_at, mv_open, model, calfb): 'Lean'
+    when cf-1 (r["calfb"]: the board showed this forecast as a calibration-fallback Lean - sports/model/shown.py
+    shown_cf, written only for forecasts first shown under cf-1) or mvlean-1 demoted it, else `letter`. The record's
+    Grades table AND its recent list use it, so both match the board."""
+    if letter in ("A", "B", "C") and r.get("calfb"):
+        return "Lean"
     if letter in ("A", "B", "C") and league == "nba" and (r.get("model") or "sm-1") == "sm-1" \
             and mvlean_active(league, r.get("forecast_at")) \
             and mvlean_demotes(r.get("lean"), r.get("line"), r.get("mv_open")):
         return "Lean"
     return letter
+
+
+def shown_why(r):
+    """The tooltip reason of a record row shown_letter demoted: cf-1's when it was a calibration fallback, else
+    mvlean-1's."""
+    if r.get("calfb"):
+        from .board_view import CALFB_WHY
+        return CALFB_WHY
+    return MV_WHY
 
 
 class OpenLines:
