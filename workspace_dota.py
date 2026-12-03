@@ -68,22 +68,32 @@ def normalize(body, now):
     return records
 
 
+class NoPPBoard(ValueError):
+    """No usable PrizePicks Dota board right now; .feed says why (loading / failed)."""
+    def __init__(self, feed):
+        super().__init__('Dota PrizePicks board unavailable')
+        self.feed = feed
+
+
 def _pp_part():
-    """The PrizePicks rows exactly as the PrizePicks-only board builds them: (rows, histories, feed, lane contexts, now).
-    Raises when the snapshot is missing, expired or incomplete (the PrizePicks-only board then has no board at all)."""
+    """The PrizePicks rows: (rows, histories, feed, lane contexts, now). Source: the grader's own partner-API read
+    (dota_pp_direct; owner 2026-12-03 'get rid of the scrapers version'), or the collector snapshot only when
+    SCOUT_DOTA_PP_DIRECT=0. Raises when there is no usable board (the PrizePicks-only board then has no board at all)."""
     import dota_history
-    # The member board keeps the last snapshot like the CS2 PrizePicks board does: a current read for 30
-    # minutes, then shown as stale up to prizepicks.STALE_MIN (GitHub runs the collector's snapshot job
-    # late or not at all now and then). Started matches are still dropped by normalize(). Research
-    # forecasts keep the strict 30-minute limit (dota_projection_forward / _job call board() as before).
     import dota_pp_direct
-    direct = dota_pp_direct.current()       # the grader's own partner-API read (complete board), when fresh
-    if direct is not None:
-        doc, observed = direct
+    if dota_pp_direct.enabled():
+        b = dota_pp_direct.board()
+        feed, usable = dota_pp_direct.feed(b, time.time())
+        if not usable:
+            raise NoPPBoard(feed)
+        doc, observed, state = b['body'], b['seen'], feed['state']
     else:
+        # Rollback path: the collector snapshot, kept as the last snapshot like the CS2 PrizePicks board (stale up to
+        # prizepicks.STALE_MIN). Started matches are still dropped by normalize().
         doc, observed = dota_history.board(max_age=prizepicks.STALE_MIN * 60)
         if not isinstance(doc.get('data'), list) or prizepicks._more_pages(doc):
             raise ValueError('Incomplete Dota feed')
+        feed, state = None, dota_history.feed_state(observed, datetime.now(timezone.utc))
     now = time.time()
     rows = normalize(doc, now)
     saved = dota_history.read(rows)
@@ -91,10 +101,11 @@ def _pp_part():
     # Keep the provider observation time; reading the database is not a new quote.
     for r in rows:
         r['offer']['seen_at'] = observed
-    state = dota_history.feed_state(observed, datetime.now(timezone.utc))
     if state != 'ok':
         for r in rows:
             r['stale'] = True
+    if feed is not None:
+        return rows, histories, feed, saved.get('_lane_contexts',[]), now
     return rows, histories, {'state':state,'at':observed,'error':None}, saved.get('_lane_contexts',[]), now
 
 
@@ -217,13 +228,16 @@ def _build_both():
     import dota_underdog
     try:
         pp_rows, histories, pp_feed, lanes, now = _pp_part()
+    except NoPPBoard as e:
+        pp_rows, histories, lanes, now = [], {}, [], time.time()
+        pp_feed = e.feed
     except Exception:
         pp_rows, histories, lanes, now = [], {}, [], time.time()
         pp_feed = {'state':'failed','at':None,'error':dota_underdog.FAILED}
     _SHORT[0] = False
     ud_rows, ud_hist, ud_feed = _ud_part(time.time())
-    _SHORT[0] = _SHORT[0] or ud_feed['state'] == 'loading'
-    if pp_feed['state'] == 'failed' and ud_feed['state'] in ('failed', 'loading') and not ud_rows:
+    _SHORT[0] = _SHORT[0] or ud_feed['state'] == 'loading' or pp_feed['state'] == 'loading'
+    if pp_feed['state'] in ('failed', 'loading') and ud_feed['state'] in ('failed', 'loading') and not ud_rows:
         raise ValueError('No Dota feed')
     rows = pp_rows + ud_rows
     feeds = {'prizepicks':pp_feed,'underdog':ud_feed}

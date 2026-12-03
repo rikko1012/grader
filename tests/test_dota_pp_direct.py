@@ -1,5 +1,6 @@
-"""Dota board reads PrizePicks' partner API itself (dota_pp_direct, SCOUT_DOTA_PP_DIRECT), falling back to the collector snapshot.
-Owner 2026-12-03: "PrizePicks Dota board is full" while the board showed the collector's 10-line, 30-minute-old copy."""
+"""Dota board's only PrizePicks source is the grader's own partner-API read (dota_pp_direct, SCOUT_DOTA_PP_DIRECT default on).
+Owner 2026-12-03: "PrizePicks Dota board is full" (board showed the collector's 10-line, 30-minute-old copy), then
+"Keep it like that get rid of the scrapers version without losing data"."""
 import copy
 import json
 import threading
@@ -13,33 +14,44 @@ import dota_pp_direct as ppd
 import workspace_dota as d
 from tests.test_workspace_dota import feed
 
+START = (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()   # one fixed start so identical reads are identical
 REAL_FETCH = ppd._fetch          # captured at import, before the autouse offline fixture replaces it
 
 
-def many(n):
-    """A partner-API body with n distinct Dota lines (the shape of tests.test_workspace_dota.feed)."""
+def many(n, shift=0.0):
     base = feed()
     p0, inc = base['data'][0], list(base['included'])
     data = []
     for i in range(n):
         p = copy.deepcopy(p0)
         p['id'] = str(100 + i)
-        p['attributes']['line_score'] = 10.5 + i
+        p['attributes']['line_score'] = 10.5 + i + shift
+        p['attributes']['start_time'] = START
         p['relationships']['new_player']['data']['id'] = str(1000 + i)
         inc.append({'type': 'new_player', 'id': str(1000 + i), 'attributes': {'name': f'P{i}', 'team': 'Team'}})
         data.append(p)
     return {'data': data, 'included': inc}
 
 
+def down():
+    raise ConnectionError('partner api down')
+
+
 @pytest.fixture
 def env(monkeypatch):
     monkeypatch.setenv('SCOUT_DOTA_UD', '0')            # PrizePicks-only board: the part this change touches
-    monkeypatch.delenv('SCOUT_DOTA_PP_DIRECT', raising=False)
-    snap_obs = (datetime.now(timezone.utc) - timedelta(minutes=40)).isoformat()
-    monkeypatch.setattr(dota_history, 'board', lambda max_age=0: (feed(), snap_obs))     # the collector: 1 line, 40 min old
+    monkeypatch.setenv('SCOUT_DOTA_PP_DIRECT', '1')     # the live default (conftest pins '0' for the older Dota tests)
+    collector = []
+
+    def snap(max_age=0):
+        collector.append(1)
+        return feed(), (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    monkeypatch.setattr(dota_history, 'board', snap)
     monkeypatch.setattr(dota_history, 'read', lambda rows: {})
     d.reset()
+    monkeypatch.collector = collector
     yield monkeypatch
+    settle()
     d.reset()
 
 
@@ -49,69 +61,137 @@ def settle(timeout=5):
         time.sleep(0.01)
 
 
-def test_fresh_direct_board_replaces_the_stale_collector_copy(env):
+def build():
+    try:
+        d._build()
+    except ValueError:
+        pass
+    settle()
+    return d._build()
+
+
+def test_direct_board_is_the_only_prizepicks_source(env):
     env.setattr(ppd, '_fetch', lambda: many(108))
-    d._build()                                           # first build: direct not read yet -> collector copy, one read starts
-    settle()
-    st, body = d._build()
+    st, body = build()
     doc = json.loads(body)
-    assert st == 200 and len(doc['records']) == 108
-    assert doc['feeds']['prizepicks']['state'] == 'ok'
+    assert st == 200 and len(doc['records']) == 108 and doc['feeds']['prizepicks']['state'] == 'ok'
+    assert env.collector == []                           # the collector snapshot is never read
 
 
-def test_cold_start_and_failed_direct_read_fall_back_to_the_collector(env):
-    calls = []
-
-    def down():
-        calls.append(1)
-        raise ConnectionError('partner api down')
+def test_no_direct_board_means_no_prizepicks_rows_not_the_collector_copy(env):
     env.setattr(ppd, '_fetch', down)
-    st, body = d._build()
+    with pytest.raises(ValueError):
+        d._build()                                       # loading -> PrizePicks-only board answers no board (as before)
     settle()
-    st2, body2 = d._build()
-    for b in (body, body2):
-        doc = json.loads(b)
-        assert len(doc['records']) == 1 and doc['feeds']['prizepicks']['state'] == 'stale'
-    assert len(calls) == 1                               # a failed read is not retried before REFRESH
+    with pytest.raises(ValueError):
+        d._build()                                       # failed read, nothing saved -> still no board
+    assert env.collector == []
 
 
-def test_flag_off_never_reads_direct_and_matches_the_collector_board(env):
-    calls = []
-    env.setattr(ppd, '_fetch', lambda: calls.append(1) or many(5))
-    env.setenv('SCOUT_DOTA_PP_DIRECT', '0')
-    _, off = d._build()
-    settle()
-    _, off2 = d._build()
-    assert calls == [] and json.loads(off)['records'] == json.loads(off2)['records']
-    assert len(json.loads(off)['records']) == 1
+def test_board_survives_a_restart_from_the_saved_snapshot(env):
+    env.setattr(ppd, '_fetch', lambda: many(12))
+    build()
+    assert ppd.SNAPSHOT.exists()
+    d.reset()                                            # a deploy / restart: memory is empty
+    env.setattr(ppd, '_fetch', down)
+    st, body = d._build()                                # first build after restart answers from the saved board at once
+    assert st == 200 and len(json.loads(body)['records']) == 12
+
+
+def test_saved_board_older_than_keep_is_not_used(env):
+    ppd._save_snapshot(many(3), datetime.fromtimestamp(time.time() - ppd.KEEP_S - 60, timezone.utc).isoformat())
+    env.setattr(ppd, '_fetch', down)
+    with pytest.raises(ValueError):
+        d._build()
+
+
+def test_line_history_is_append_only_and_records_every_change(env):
+    bodies = [many(3), many(3), many(3, shift=1.0)]
+    env.setattr(ppd, '_fetch', lambda: bodies.pop(0))
+    for _ in range(3):
+        with ppd._LOCK:
+            ppd._B['tried'] = ppd._B['at'] = 0.0
+            ppd._B['loaded'] = True
+        ppd.board(); settle()
+    rows = [json.loads(l) for l in ppd.LINES.read_text(encoding='utf-8').splitlines()]
+    assert len(rows) == 6                                # 3 first sightings, nothing for the identical read, 3 line moves
+    assert [r['first'] for r in rows] == [True] * 3 + [False] * 3
+    assert {r['line'] for r in rows[3:]} == {11.5, 12.5, 13.5}
+    ppd.reset()                                          # a restart re-reads the file instead of writing the same lines again
+    bodies.append(many(3, shift=1.0))
+    with ppd._LOCK:
+        ppd._B['loaded'] = True
+    ppd.board(); settle()
+    assert len(ppd.LINES.read_text(encoding='utf-8').splitlines()) == 6
+
+
+def test_line_history_cap_skips_and_counts_never_deletes(env, monkeypatch):
+    monkeypatch.setattr(ppd, 'LINES_MAX_BYTES', 10)
+    ppd.LINES.write_text('{"id":"x","digest":"y"}\n' * 3, encoding='utf-8')
+    before = ppd.LINES.read_text(encoding='utf-8')
+    env.setattr(ppd, '_fetch', lambda: many(2))
+    n0 = ppd.STATS['lines_skipped_cap']
+    ppd.board(); settle()
+    assert ppd.LINES.read_text(encoding='utf-8') == before and ppd.STATS['lines_skipped_cap'] == n0 + 2
 
 
 def test_fresh_direct_read_with_zero_dota_lines_is_a_normal_empty_board(env):
     env.setattr(ppd, '_fetch', lambda: {'data': [], 'included': []})
-    d._build()
-    settle()
+    st, body = build()
+    doc = json.loads(body)
+    assert st == 200 and doc['records'] == [] and doc['feeds']['prizepicks']['state'] == 'ok'
+
+
+def test_unreadable_body_is_a_failed_read_and_keeps_the_last_good_board(env):
+    env.setattr(ppd, '_fetch', lambda: many(4))
+    build()
+    env.setattr(ppd, '_fetch', lambda: {'unexpected': True})
+    with ppd._LOCK:
+        ppd._B['tried'] = time.time() - ppd.REFRESH - 1
+        ppd._B['at'] = time.time() - ppd.REFRESH - 1
+    ppd.board(); settle()
+    assert ppd._B['error'] and ppd._B['body'] is not None
     st, body = d._build()
     doc = json.loads(body)
-    assert st == 200 and doc['records'] == [] and doc['feeds']['prizepicks'] == {'state': 'ok', 'at': ppd._B['seen'], 'error': None}
+    assert len(doc['records']) == 4 and doc['feeds']['prizepicks']['error']
 
 
-def test_direct_board_older_than_fresh_window_is_not_used(env):
-    env.setattr(ppd, '_fetch', lambda: many(7))
-    d._build()
-    settle()
-    with ppd._LOCK:
-        ppd._B['at'] -= ppd.FRESH_S + 5                  # pretend the last good read is old, and the refresh keeps failing
-        ppd._B['tried'] = time.time()
+def test_stale_and_failed_states():
+    b = {'at': 1000.0, 'seen': 'x', 'error': None, 'body': {}}
+    assert ppd.feed(b, 1000 + ppd.FRESH_S)[0]['state'] == 'ok'
+    assert ppd.feed(b, 1000 + ppd.FRESH_S + 1)[0]['state'] == 'stale'
+    assert ppd.feed(b, 1000 + ppd.KEEP_S + 1) == ({'state': 'failed', 'at': 'x', 'error': ppd.FAILED}, False)
+    assert ppd.feed({'at': 0, 'seen': None, 'error': None}, 5)[0]['state'] == 'loading'
+
+
+def test_underdog_rows_stay_when_prizepicks_is_loading(env, monkeypatch):
+    monkeypatch.setenv('SCOUT_DOTA_UD', '1')
+    ud_row = d.normalize(feed(), time.time())[0]
+    monkeypatch.setattr(d, '_ud_part', lambda now: ([ud_row], {}, {'state': 'ok', 'at': 'x', 'error': None}))
+    env.setattr(ppd, '_fetch', down)
     st, body = d._build()
-    assert len(json.loads(body)['records']) == 1         # back to the collector copy, never a silently old direct board
+    doc = json.loads(body)
+    assert st == 200 and len(doc['records']) == 1 and doc['feeds']['prizepicks']['state'] == 'loading'
+    assert d._SHORT[0] is True                           # rebuilt in SHORT_KEEP s while PrizePicks loads
 
 
-def test_unreadable_direct_body_is_a_failed_read_not_an_empty_board(env):
-    env.setattr(ppd, '_fetch', lambda: {'unexpected': True})
-    d._build()
-    settle()
-    assert ppd._B['at'] == 0.0 and ppd._B['error']
-    assert len(json.loads(d._build()[1])['records']) == 1
+def test_flag_off_rolls_back_to_the_collector_snapshot(env):
+    calls = []
+    env.setattr(ppd, '_fetch', lambda: calls.append(1) or many(5))
+    env.setenv('SCOUT_DOTA_PP_DIRECT', '0')
+    st, body = build()
+    assert calls == [] and len(json.loads(body)['records']) == 1 and env.collector
+
+
+def test_research_board_reads_the_grader_snapshot_not_the_collector(env):
+    with pytest.raises(ValueError):
+        ppd.research_board()                             # nothing saved yet: no research board (never the collector)
+    ppd._save_snapshot(many(2), datetime.now(timezone.utc).isoformat())
+    body, _ = ppd.research_board()
+    assert len(body['data']) == 2 and env.collector == []
+    ppd._save_snapshot(many(2), datetime.fromtimestamp(time.time() - ppd.RESEARCH_MAX_S - 5, timezone.utc).isoformat())
+    with pytest.raises(ValueError):
+        ppd.research_board()
 
 
 def test_700_members_start_one_direct_read_and_never_wait(env):
@@ -127,15 +207,15 @@ def test_700_members_start_one_direct_read_and_never_wait(env):
 
     def member():
         t0 = time.time()
-        ppd.current()
+        ppd.board()
         worst.append(time.time() - t0)
     ts = [threading.Thread(target=member) for _ in range(700)]
     for t in ts: t.start()
     for t in ts: t.join()
-    assert len(calls) == 1 and max(worst) < 0.5          # one read for 700 members, nobody waited on it
+    assert len(calls) == 1 and max(worst) < 0.5
     gate.set()
     settle()
-    assert ppd.current() is not None and len(ppd.current()[0]['data']) == 20
+    assert len(ppd.board()['body']['data']) == 20
 
 
 def test_reader_asks_partner_api_for_the_dota_league(monkeypatch):
@@ -147,7 +227,6 @@ def test_reader_asks_partner_api_for_the_dota_league(monkeypatch):
 
     import requests
     monkeypatch.setattr(requests, 'get', lambda url, params=None, **kw: seen.append((url, params, kw)) or R())
-    body = REAL_FETCH()
-    assert body == {'data': [], 'included': []}
+    assert REAL_FETCH() == {'data': [], 'included': []}
     url, params, kw = seen[0]
     assert 'partner-api.prizepicks.com' in url and params['league_id'] == 174 and kw['timeout'] == ppd.TIMEOUT

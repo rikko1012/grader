@@ -17,7 +17,8 @@ import workspace_dota
 
 def run(bundle, journal):
     now=datetime.now(timezone.utc)
-    body,observed=dota_history.board()
+    import dota_pp_direct
+    body,observed=dota_pp_direct.research_board()
     records=workspace_dota.normalize(body,now.timestamp())
     names=dota_history.read(records)
     maps=load_maps();fixtures=load_fixtures();history=History(maps)
