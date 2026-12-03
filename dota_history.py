@@ -4,6 +4,7 @@ import re
 import json
 import unicodedata
 from datetime import datetime, timezone
+from collections.abc import Mapping
 
 
 FRESH_SECONDS = 1800      # a snapshot this young is a current read ("ok")
@@ -96,7 +97,51 @@ RO_OPTIONS = '-c default_transaction_read_only=on -c statement_timeout=5000'
 # page). The ONE place the formula lives: per map FP = 3*kills + 2*assists - 1*deaths + 0.02*last_hits (dota.game_players
 # .last_hits; denies do NOT count; no bonuses). Underdog lines only: PrizePicks' Dota fantasy scoring is not confirmed, so its
 # fantasy lines keep 'History unavailable for this scoring format' (workspace_dota.history_supported).
-UD_FANTASY = {'kills': 3, 'assists': 2, 'deaths': -1, 'last_hits': 0.02}
+class FantasyFormula(Mapping):
+    """A versioned fantasy-point scoring table: read-only weights (it compares equal to the plain dict it replaced) plus its
+    provenance. A new table or a corrected weight is a new formula_version; an existing version is never edited."""
+
+    def __init__(self, weights, **meta):
+        self._w = dict(weights)
+        self.meta = dict(meta)
+
+    def __getitem__(self, key):
+        return self._w[key]
+
+    def __iter__(self):
+        return iter(self._w)
+
+    def __len__(self):
+        return len(self._w)
+
+    def __getattr__(self, name):
+        try:
+            return self.__dict__['meta'][name]
+        except KeyError:
+            raise AttributeError(name) from None
+
+    def __repr__(self):
+        return f"FantasyFormula({self._w!r}, formula_version={self.meta.get('formula_version')!r})"
+
+    def provenance(self):
+        return {'weights': dict(self._w), **self.meta}
+
+
+# formula_version ud-dota-fp-1. Official text (Underdog help centre "Pick'em Scoring - Esports", lastUpdatedDate 2026-02-25,
+# https://help.underdogsports.com/en/articles/10905524-pick-em-scoring-esports, fetched 2026-12-03T17:23:00Z, HTTP 200):
+# "League of Legends & Dota2 / Kill 3 fantasy points / Assist 2 fantasy points / Death -1 fantasy points / Creep Score (CS)/Last
+# Hits (LH) 0.02 fantasy points". Identical to the owner's formula (owner message 2026-12-03). The page lists no denies, no
+# bonuses and no rounding rule; it says "Projections are only for the maps listed. In a Maps 1-2 projection, Map 3 does not
+# count", "A player must play in all games/maps stated in their projection to be considered active", and a forfeit voids
+# every pick on the match. It also says help articles are "general information, not the official Terms".
+UD_FANTASY = FantasyFormula(
+    {'kills': 3, 'assists': 2, 'deaths': -1, 'last_hits': 0.02},
+    formula_version='ud-dota-fp-1', platform='underdog', stat='Fantasy Points in Games 1+2',
+    source='https://help.underdogsports.com/en/articles/10905524-pick-em-scoring-esports',
+    source_title="Pick'em Scoring - Esports (Underdog help centre), section 'League of Legends & Dota2'",
+    source_updated='2026-02-25', fetched_at='2026-12-03T17:23:00Z',
+    confirmed_by='owner message 2026-12-03 + official help-centre page (same four weights)', confirmed_at='2026-12-03',
+    last_hits_column='dota.game_players.last_hits (denies not counted: the page lists none)')
 _UD_FANTASY_CENTS = {k: int(round(v * 100)) for k, v in UD_FANTASY.items()}     # exact integer hundredths (300, 200, -100, 2)
 
 

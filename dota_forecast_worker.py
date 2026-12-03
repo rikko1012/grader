@@ -641,7 +641,7 @@ def admission(reserve):
     return membudget.worker_headroom(membudget.process_memory(), reserve_mb=reserve)
 
 
-def run_pass(read_maps_fn=None, read_fixtures_fn=None, now_fn=None):
+def run_pass(read_maps_fn=None, read_fixtures_fn=None, now_fn=None, read_lh_fn=None):
     """One forecast pass (the child process). Returns the pass status (also written to pass_status.json). Holds pass.lock for
     its whole run: a second pass (an orphan left by a restarted worker, or a duplicate) is refused, never run beside it."""
     t0 = time.time()
@@ -656,7 +656,7 @@ def run_pass(read_maps_fn=None, read_fixtures_fn=None, now_fn=None):
         if _mark_fit_interrupted('interrupted'):
             st['fit_interrupted_before'] = True
         try:
-            _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn)
+            _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn)
         except Exception as e:
             st['failed'] = cap.safe_error(e)
             st['errors'][type(e).__name__] += 1
@@ -746,7 +746,7 @@ def _withdraw(st, fcon, s, reason):
         st['errors']['withdraw:' + type(e).__name__] += 1
 
 
-def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn):
+def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
     from dota_projection import History
     from dota_projection_candidate import project
     from dota_projection_job import timed_maps
@@ -857,6 +857,200 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn):
                 st['errors']['offer:' + type(e).__name__] += 1
                 st['last_offer_error'] = cap.safe_error(e)
                 _withdraw(st, fcon, s, 'error')
+        import dota_fantasy
+        if dota_fantasy.enabled():
+            # SCOUT_DOTA_FANTASY_FORECAST=1 only: a separate cohort in its own journal (fantasy.db). Off: not even imported data.
+            try:
+                _fantasy_pass(st, listed, resolved, history, selected, maps_by_id, maps_read_at, fixtures_read_at, bundle,
+                              version, read_lh_fn, now, now_fn)
+            except MemoryError:
+                raise
+            except Exception as e:      # the fantasy cohort never stops the existing one
+                st.setdefault('fantasy', {})['failed'] = cap.safe_error(e)
+                st['errors']['fantasy:' + type(e).__name__] += 1
+    finally:
+        fcon.close()
+
+
+# ------------------------------------------------------------------------------------------------------------ fantasy cohort
+
+def fantasy_db():
+    """The fantasy cohort's own append-only journal (same schema as forecasts.db; never read by the member display or by
+    DOTA-REL-1)."""
+    return cap.connect('fantasy.db', FORECAST_SCHEMA)
+
+
+def read_lh():
+    """Last hits of the engine's 6-month window ((map_id, player_id, last_hits) rows) over a forced read-only session."""
+    con = cap.ro_connect()
+    try:
+        with con.cursor() as cur:
+            cur.execute('''SELECT p.map_id,p.player_id,p.last_hits FROM dota.game_players p JOIN dota.games g USING(map_id)
+                JOIN dota.series s ON s.series_id=g.series_id
+                WHERE s.status='finished' AND s.ended_at < now() AND s.ended_at >= now()-interval '6 months'
+                AND p.player_id IS NOT NULL ORDER BY p.map_id,p.slot LIMIT %s''', (MAP_ROWS_LIMIT + 1,))
+            rows = cur.fetchall()
+    finally:
+        con.close()
+    if len(rows) > MAP_ROWS_LIMIT:
+        raise ValueError('last-hit export exceeds row budget')
+    return [list(r) for r in rows]
+
+
+def load_lh_cached(read=None, force=False):
+    """(lh_index, read_at): the last hits, re-read with the maps cadence (MAPS_EVERY), cached in cache/lh.json.gz."""
+    import dota_fantasy
+    path = cache_dir() / 'lh.json.gz'
+    cached = None
+    try:
+        with gzip.open(path, 'rt', encoding='utf-8') as f:
+            cached = json.load(f)
+    except (OSError, ValueError, EOFError):
+        cached = None
+    age = time.time() - _ts(cached['read_at']).timestamp() if cached else None
+    if cached and not force and age < MAPS_EVERY:
+        return dota_fantasy.lh_index_from_rows(cached['rows']), cached['read_at']
+    try:
+        rows = (read or read_lh)()
+    except Exception:
+        if cached and age < MAPS_MAX_AGE:
+            return dota_fantasy.lh_index_from_rows(cached['rows']), cached['read_at']
+        raise
+    read_at = now_iso()
+    tmp = path.with_name(path.name + f'.{os.getpid()}.part')
+    with gzip.open(tmp, 'wt', encoding='utf-8') as f:
+        json.dump({'read_at': read_at, 'rows': rows}, f)
+    os.replace(tmp, path)
+    return dota_fantasy.lh_index_from_rows(rows), read_at
+
+
+def load_fantasy_bundle(model_version, artifact_id):
+    b = _read_json(cache_dir() / 'fantasy_bundle.json')
+    if not b or b.get('model_version') != model_version or b.get('kad_artifact_id') != artifact_id:
+        return None
+    return b
+
+
+def compact_fantasy(fc, state, resolution, fixture, prov, bundle, fbundle, fversion, lh_read_at):
+    """The frozen fantasy forecast body (dota_prematch_fantasy_forecast_v1): identity with the fantasy model version and the
+    formula version, offered sides only, push and void apart, the four marginal means and the dependence rule. Never a letter,
+    a stake or a pick."""
+    from dota_projection import digest
+    import dota_fantasy
+    sides = [s for s in ('over', 'under') if state['sides'][s]['offered']]
+    decided = fc['p_over'] + fc['p_under']
+    identity = {'platform': state['platform'], 'offer_id': state['offer_id'], 'offer_key': state['offer_key'],
+                'revision': state['revision'], 'player_id': state['player_id'], 'platform_player_key': resolution['platform_player_key'],
+                'event_id': state['event_id'], 'stat': state['stat'], 'scope': state['scope'], 'line': state['line'],
+                'model_version': fversion, 'artifact_id': bundle['artifact']['id'], 'fantasy_artifact_id': fbundle['id'],
+                'formula_version': dota_fantasy.FORMULA.formula_version}
+    keys = set(bundle['artifact']['keys'])
+    inputs = {'values': {k: v for k, v in fc['facts']['values'].items() if k in keys},
+              'lh_features': fc['components']['lh_features'], 'per_map_means': fc['components']['per_map_means'],
+              'lineup': sorted([str(p['player_id']), str(p['team_id']), p.get('role')] for p in fixture['players']),
+              'input_map_ids': fc['facts'].get('input_map_ids') or [], 'void_basis': fc.get('void_basis'),
+              'lh_read_at': lh_read_at}
+    doc = {'kind': 'dota_prematch_fantasy_forecast_v1', 'identity': identity, 'identity_key': digest(identity),
+           'made_at': fc['made_at'], 'start_utc': state['start_utc'],
+           'dltv': {'series_id': fixture['series_id'], 'series_start': fixture['started_at'], 'player_id': resolution['dltv_player_id'],
+                    'team_id': resolution['dltv_team_id'], 'tier': resolution.get('tier'), 'team_basis': resolution.get('team_basis'),
+                    'match': resolution.get('reason'), 'stand_in': resolution.get('stand_in')},
+           'offered_sides': sides, 'formula': dota_fantasy.FORMULA.provenance(),
+           'p_over': fc['p_over'], 'p_under': fc['p_under'], 'p_push': fc['p_push'],
+           'probabilities': 'conditional_on_all_scoped_maps_played', 'p_void': fc.get('p_void'),
+           'side_chance': {s: (fc['p_' + s] / decided if decided > 0 else None) for s in sides},
+           'projection': fc['projection'], 'median': fc['median'], 'range80': fc['range80'],
+           'base_projection': fc['base_projection'], 'residual_series': fc['residual_series'],
+           'residual_pool': fc['residual_pool'], 'residual_kind': fc['residual_kind'], 'dependence': dota_fantasy.SETTINGS,
+           'inputs': inputs, 'inputs_digest': digest(inputs), 'provenance': prov, 'identity_version': identity_version(),
+           'release_allowed': False}
+    doc['id'] = digest(doc)
+    return doc
+
+
+def _fantasy_pass(st, listed, resolved, history, selected, maps_by_id, maps_read_at, fixtures_read_at, bundle, version,
+                  read_lh_fn, now, now_fn):
+    """The fantasy cohort (SCOUT_DOTA_FANTASY_FORECAST=1): Underdog 'Fantasy Points in Games 1+2' standard lines, the joint
+    K/A/D/LH model (dota_fantasy), frozen forecasts appended to fantasy.db. The existing cohort's rows are never touched."""
+    import dota_fantasy
+    fs = st.setdefault('fantasy', {'excluded': Counter(), 'written': 0, 'skipped': Counter()})
+    fs.setdefault('excluded', Counter())
+    fs.setdefault('skipped', Counter())
+    fs.setdefault('written', 0)
+    fversion = dota_fantasy.model_version(version)
+    fs['model_version'] = fversion
+    todo = []
+    for s in listed:
+        if 'fantasy' not in str(s.get('stat') or '').casefold():
+            continue
+        why = dota_fantasy.supported(s)
+        if why:
+            fs['excluded'][why] += 1
+            continue
+        todo.append(s)
+    fs['offers'] = len(todo)
+    if not todo:
+        return
+    lh_index, lh_read_at = load_lh_cached(read_lh_fn)
+    fs['lh'] = {'rows': len(lh_index), 'read_at': lh_read_at}
+    _guard(st, 'fantasy_lh')
+    fbundle = load_fantasy_bundle(fversion, bundle['artifact']['id'])
+    fcon = fantasy_db()
+    try:
+        if fbundle is None:
+            t = time.time()
+            fbundle = dota_fantasy.fit(history, selected, lh_index, bundle)
+            fbundle.update(model_version=fversion, fit_at=now_iso())
+            rss, peak = rss_mb()
+            timing = {'wall_s': round(time.time() - t, 1), 'rss_mb': rss, 'peak_rss_mb': peak,
+                      'residual_rows': len(fbundle['residual_rows']), 'lh_rows': fbundle['lh_model']['rows']}
+            _write_json(cache_dir() / 'fantasy_bundle.json', fbundle)
+            body = {k: v for k, v in fbundle.items() if k != 'residual_rows'}
+            body.update(fit=timing, residual_rows_digest=cap.digest(fbundle['residual_rows']))
+            with fcon:
+                fcon.execute('INSERT OR IGNORE INTO models VALUES(?,?,?,?)',
+                             (fbundle['id'], fversion, fbundle['fit_at'], json.dumps(body, sort_keys=True, default=str)))
+            fs['fit'] = {**timing, 'fantasy_artifact_id': fbundle['id']}
+            _guard(st, 'fantasy_fit')
+        fs['fantasy_artifact_id'] = fbundle['id']
+        for s in todo:
+            r = resolved.get(s['state_id']) or {'status': 'unmatched', 'reason': 'not_resolved'}
+            if r['status'] != 'matched':
+                fs['excluded'][f"identity_{r['status']}"] += 1
+                _withdraw(st, fcon, s, f"identity_{r['status']}")
+                continue
+            fixture = r['fixture']
+            made = datetime.now(timezone.utc) if now_fn is None else datetime.fromtimestamp(now_fn(), timezone.utc)
+            made_at = made.isoformat()
+            if not (made < _ts(s['start_utc']) and made < _ts(fixture['started_at'])
+                    and (fixture.get('series_started_at') is None or made < _ts(fixture['series_started_at']))):
+                fs['excluded']['started'] += 1
+                continue
+            try:
+                fc = dota_fantasy.project(to_record(s, r), to_fixture(fixture), history, bundle, fbundle, made_at, lh_index)
+                prov = provenance(fc, s, r, fixture, maps_by_id, maps_read_at, fixtures_read_at, bundle, made_at)
+                prov['last_hits'] = {'source_read_at': lh_read_at, 'rule': 'game_players.last_hits of the same map rows as '
+                                     'the engine window (History.before); read before made_at'}
+                if not prov['all_inputs_before_made_at'] or _ts(lh_read_at) > _ts(made_at):
+                    fs['excluded']['input_after_made_at'] += 1
+                    _withdraw(st, fcon, s, 'input_after_made_at')
+                    continue
+                doc = compact_fantasy(fc, s, r, fixture, prov, bundle, fbundle, fversion, lh_read_at)
+                if datetime.now(timezone.utc) >= _ts(s['start_utc']) and now_fn is None:
+                    fs['excluded']['started'] += 1
+                    continue
+                out = write_forecast(fcon, doc, now)
+                if out == 'written':
+                    fs['written'] += 1
+                else:
+                    fs['skipped'][out] += 1
+            except ValueError as e:
+                fs['excluded']['engine:' + str(e)[:60]] += 1
+                _withdraw(st, fcon, s, 'engine')
+            except Exception as e:
+                st['errors']['fantasy_offer:' + type(e).__name__] += 1
+                fs['last_offer_error'] = cap.safe_error(e)
+                _withdraw(st, fcon, s, 'error')
     finally:
         fcon.close()
 
@@ -907,7 +1101,25 @@ def status_doc(capture, worker):
             'worker': worker,
             'bytes': {n: cap.db_bytes(n) for n in ('lines.db', 'forecasts.db', 'aliases.db')},
             'budget': {n: {'bytes': cap.db_bytes(n), 'soft_budget': b, 'over': cap.db_bytes(n) > b}
-                       for n, b in (('lines.db', cap.LINES_SOFT_BUDGET), ('forecasts.db', FORECAST_SOFT_BUDGET))}}
+                       for n, b in (('lines.db', cap.LINES_SOFT_BUDGET), ('forecasts.db', FORECAST_SOFT_BUDGET))},
+            **_fantasy_status()}
+
+
+def _fantasy_status():
+    """Owner status of the fantasy cohort; nothing (the status file unchanged) while SCOUT_DOTA_FANTASY_FORECAST is off."""
+    import dota_fantasy
+    if not dota_fantasy.enabled():
+        return {}
+    con = fantasy_db()
+    try:
+        return {'fantasy': {'flag': dota_fantasy.FLAG, 'total': con.execute('SELECT count(*) FROM forecasts').fetchone()[0],
+                            'by_model_version': dict(con.execute('SELECT model_version,count(*) FROM forecasts GROUP BY 1').fetchall()),
+                            'last_made_at': con.execute('SELECT max(made_at) FROM forecasts').fetchone()[0],
+                            'models': con.execute('SELECT count(*) FROM models').fetchone()[0],
+                            'withdrawals': con.execute('SELECT count(*) FROM withdrawals').fetchone()[0],
+                            'bytes': cap.db_bytes('fantasy.db'), 'release_allowed': False}}
+    finally:
+        con.close()
 
 
 def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.getppid, check_parent=None):

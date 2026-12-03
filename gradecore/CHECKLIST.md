@@ -131,6 +131,17 @@ Finish and test the missing connections rather than adding duplicate screens.
     (opponent, lane partner / opponents, role and league pools, residual pool) rely on History.before / known(), proven by
     tests/test_dota_forecast_supersede.py (a late opponent- or partner-only map changes no stored input).
   * Keep DOTA_CANDIDATE_JOURNAL unset on Render: `dota_projection_public.context` (main) reads it on every Dota card.
+- Dota fantasy cohort (2026-12-03, branch claude/dota-fantasy-1203, flag `SCOUT_DOTA_FANTASY_FORECAST`, default off; needs
+  `SCOUT_DOTA_FORECAST_JOB=1`): Underdog "Fantasy Points in Games 1+2" standard lines only (PrizePicks Dota fantasy scoring
+  is unconfirmed: excluded and counted). Scoring = `dota_history.UD_FANTASY`, a versioned FantasyFormula (ud-dota-fp-1;
+  owner formula = the official Underdog help-centre table, fetched 2026-12-03). `dota_fantasy` builds the total from the
+  JOINT distribution: engine K/A/D means + a last-hit GLM, with each out-of-sample (series, player) group's own K/A/D/LH
+  residuals on both maps kept together (empirical copula), tilted to the summed mean; `independent_pmf` is a baseline only.
+  Forecasts go to their own append-only `fantasy.db` (model_version `dota-fantasy-1+<hash>`, which embeds the engine
+  version); forecasts.db, the existing cohort (dota-lane-2+9338c51d5391) and the member board are unchanged with the flag on
+  or off (tests/test_dota_fantasy.py, incl. a journal written by main 925ddfda). The worker reads `game_players.last_hits`
+  read-only (cache/lh.json.gz). Prospective check: `gradecore/dota_protocol/FANTASY_EVAL_PROTOCOL.md` (DOTA-FAN-1,
+  sha-pinned), Over only for Underdog's Over-only lines, no Under quota. No member display, letter, stake or slip.
 - **Accuracy and profit are separate.** Calibration says stated chances match results; profit needs results above break-even. Neither proves the other, and each is reported on its own.
 - **Coverage is reported with accuracy.** Every grade change shows the accuracy change and how many letters changed. Fewer grades is not an accuracy gain.
 - **Unknown payouts stay unknown.** Verified official PrizePicks base payout tiers are shown as a reference, not an entry-specific promise. Goblin/demon overrides and live EV/stakes still require the applicable contest payout and validated probabilities.
