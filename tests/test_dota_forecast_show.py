@@ -322,13 +322,14 @@ def _load_main(name, file):
     return spec, mod
 
 
-def _run_board(mod, hist, body, pp_doc, observed, saved, frozen):
+def _run_board(monkeypatch, mod, hist, body, pp_doc, observed, saved, frozen):
     """Build the board and every card with one module pair (workspace_dota, dota_history) installed as the live modules."""
     keep = sys.modules.get('dota_history'), sys.modules.get('workspace_dota')
     sys.modules['dota_history'], sys.modules['workspace_dota'] = hist, mod
     try:
-        hist.board = lambda max_age=0: (copy.deepcopy(pp_doc), observed)
-        hist.read = lambda rows: copy.deepcopy(saved)
+        # monkeypatch: the live dota_history module is restored after the test (never leaks into later tests)
+        monkeypatch.setattr(hist, 'board', lambda max_age=0: (copy.deepcopy(pp_doc), observed))
+        monkeypatch.setattr(hist, 'read', lambda rows: copy.deepcopy(saved))
         mod.reset()
         ud_loaded(body)
         mod._build()                                             # starts the background Underdog history read
@@ -367,7 +368,7 @@ def test_flag_off_board_and_cards_are_byte_identical_to_main(monkeypatch, tmp_pa
             ms.loader.exec_module(mod)
         else:
             hist, mod = dota_history, d
-        outs.append(_run_board(mod, hist, body, pp_doc, observed, saved, T))
+        outs.append(_run_board(monkeypatch, mod, hist, body, pp_doc, observed, saved, T))
     (board_main, cards_main), (board_branch, cards_branch) = outs
     recs = json.loads(board_branch)['records']
     assert len(recs) == 2 and {r['offer']['platform'] for r in recs} == {'prizepicks', 'underdog'}
