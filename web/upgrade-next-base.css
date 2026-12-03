@@ -1504,8 +1504,6 @@ html[data-upgrade] .h-save.u-dialog form>div>button{flex:none;height:auto;min-he
 #u-hub .h-card .h-dota-table td.h-dota-in{text-align:center;color:var(--n-t3)}
 #u-hub .h-card .h-dota-table tr.is-counted td.h-dota-in{color:var(--n-acc-t);font-weight:600}
 #u-hub .h-card .h-dota-all{display:inline-flex;align-items:center;margin-top:4px;padding-left:0;min-height:32px}
-html[data-ui=next] #u-hub .h-card .h-dota-all{min-height:32px}
-html[data-ui=next] #u-hub .h-card .h-tile .h-dota-avg{font-size:11px}
 #u-hub .h-card .h-dota-table .h-dota-date{display:block;white-space:nowrap}#u-hub .h-card .h-dota-table .h-dota-map{display:block;color:var(--n-t3);font-size:11px;white-space:nowrap}
 #u-hub .h-card .h-dota-table abbr{text-decoration:none;cursor:help}
 #u-hub .h-card .h-dota-avg{display:block;color:var(--n-t3);font-size:11px}
