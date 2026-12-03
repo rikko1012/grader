@@ -153,8 +153,8 @@ SANITY_TEXT = {"ratio_low": "Held: projection is under 25% of the line",
                "thin": f"Held: fewer than {THIN_MIN} games with this stat",
                "stale": "Held: no game with this stat in the last year",
                "small_low": "Held: projection is under 25% of a line the player recently cleared",
-               "role_low": "Held: the line is more than double the projection, so the book expects a bigger role",
-               "role_high": "Held: the projection is more than double the line, so the book expects a smaller role"}
+               "role_low": "Held: the line is more than double the projection",
+               "role_high": "Held: the projection is more than double the line"}
 
 # rg-1203 role-change guard (owner 2026-12-03, "fix ... asap" after 99.6% Unders on backup QBs). A history-based
 # projection cannot see a role change the books have priced in (a backup QB named the starter, a promoted rookie, a
@@ -164,6 +164,7 @@ SANITY_TEXT = {"ratio_low": "Held: projection is under 25% of the line",
 # leg), like the other sanity rules. Lines under ROLE_MIN_LINE (0.5 counts: a TD, a three) are left to the sg-1 rules.
 # SPORTS_ROLE_GUARD=0 rolls it back (read per call). A tested role-aware projection replaces this guard.
 ROLE_P, ROLE_LOW, ROLE_HIGH, ROLE_MIN_LINE = 0.85, 0.5, 2.0, 1.0
+ROLE_VERSION = "rg-1203"                     # a role hold's x["v"] (sanity holds keep SANITY_VERSION)
 
 
 def role_guard_on():
@@ -213,7 +214,7 @@ def _days_between(a, b):
         return None
 
 
-def sanity_check(mu, line, lean, l10=None, chances=(), last_at=None, now=None, played=None):
+def sanity_check(mu, line, lean, l10=None, chances=(), last_at=None, now=None, played=None, role=True):
     """-> None or a reason code (SANITY_TEXT). l10 = [over, under, push, n] strict counts at this line, or None (no
     history read). chances = every chance shown or computed for this quote (raw and displayed, either side); played =
     the player's played games with this stat (bv-1 view "played"); last_at = his newest one (bv-1 view "to10"), now =
@@ -228,7 +229,7 @@ def sanity_check(mu, line, lean, l10=None, chances=(), last_at=None, now=None, p
         return "floor"
     if any(c is not None and c >= CERTAIN_P - 1e-12 for c in chances):
         return "certain"
-    code = role_check(mu, line, chances)
+    code = role_check(mu, line, chances) if role else None     # role=False: gradecheck's history (not shown then)
     if code:
         return code
     if (played is not None and played < THIN_MIN) or (l10 is not None and l10[3] < THIN_MIN):
@@ -805,7 +806,8 @@ def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, vi
     code = sanity_check(mu, line, sig.get("ln"), l10, chances=(po, pu) + tuple(raw or ()),
                         last_at=(view or {}).get("to10"), now=now, played=(view or {}).get("played"))
     if code:
-        return _held_side({"b": code, "t": SANITY_TEXT[code], "v": SANITY_VERSION}, league, sig), code
+        return _held_side({"b": code, "t": SANITY_TEXT[code], "v": ROLE_VERSION if code.startswith("role_") else SANITY_VERSION},
+                          league, sig), code
     cmk = mkc
     if mkc and push_cond_on(league, model_pp) and _num(mkc.get("po")) and _num(mkc.get("pu")):
         cpo_m, cpu_m = cond_market(mkc["po"], mkc["pu"])   # a book's own two prices are already conditional on no push

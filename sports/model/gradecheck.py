@@ -313,7 +313,10 @@ def score_rows(rows, cal_q=None, label="cal-mi", labels=None, cf1=None):
             r["mk_side"] = mkc["po"] if lean == "over" else mkc["pu"]
             r["n4"] = (p_un - r["mk_side"]) <= 0
         r["sg_ratio"] = board_view.sanity_check(mean, r["line"], None, None,           # sg-2 floor / certain too
-                                                chances=(po, pu, r["po"], r["pu"]))
+                                                chances=(po, pu, r["po"], r["pu"]), role=False)    # rg-1203: not on history
+        rg = board_view.role_check(mean, r["line"], (po, pu, r["po"], r["pu"]))   # reported apart, never "not shown"
+        if rg:
+            r["rg_role"] = rg
         r["sg_l10"] = (board_view.sanity_check(None, r["line"], lean, r["l10"]) if r.get("l10") else None)
         # cap-2 (owner 2026-11-06): a stored one-sided Underdog line is not graded on the live board - never "as shown"
         r["one_sided"] = r.get("variant") == "one_sided"

@@ -54,5 +54,17 @@ def test_quote_x_holds_with_the_role_text(monkeypatch):
     x, code = bv.quote_x("nfl", "rush_att", 0.004, 0.996, 0.67, 2.5, None)
     if x.get("b") == "gate":                     # a contained market is held before any sanity rule
         return
-    assert code == "role_low" and x["b"] == "role_low" and x["t"] == bv.SANITY_TEXT["role_low"]
+    assert code == "role_low" and x["b"] == "role_low" and x["t"] == bv.SANITY_TEXT["role_low"] and x["v"] == "rg-1203"
     assert "ln" not in x and "gr" not in x       # no side, no letter, no stake, no leg
+
+
+def test_history_checks_can_leave_the_role_rule_out(monkeypatch):
+    """gradecheck scores rows members saw before rg-1203: role=False keeps them 'shown' (rg_role is reported apart)."""
+    monkeypatch.delenv("SPORTS_ROLE_GUARD", raising=False)
+    assert bv.sanity_check(0.67, 2.5, None, None, chances=(0.004, 0.996), role=False) is None
+    assert bv.sanity_check(0.6, 2.5, None, None, chances=(0.004, 0.996), role=False) == "ratio_low"
+
+
+def test_member_text_states_the_numbers_only():
+    assert bv.SANITY_TEXT["role_low"] == "Held: the line is more than double the projection"
+    assert bv.SANITY_TEXT["role_high"] == "Held: the projection is more than double the line"
