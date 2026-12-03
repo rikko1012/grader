@@ -277,10 +277,15 @@ def test_model_version_tracks_engine_code_and_fit_settings(monkeypatch):
 def test_flag_off_starts_nothing(monkeypatch, journal):
     monkeypatch.delenv('SCOUT_DOTA_FORECAST_JOB', raising=False)
     calls = []
-    w.supervise(sleep=lambda s: calls.append(('sleep', s)), popen=lambda *a, **k: calls.append('popen'))
+
+    def sleep(s):                                   # bounded: a flag regression fails here instead of looping forever
+        calls.append(('sleep', s))
+        if len(calls) > 5:
+            raise RuntimeError('supervise looped with the flag off')
+    w.supervise(sleep=sleep, popen=lambda *a, **k: calls.append('popen'))
     assert calls == []
-    w.main(sleep=lambda s: calls.append(('sleep', s)), loops=2)
-    assert 'popen' not in calls and not journal.exists()
+    w.main(sleep=sleep, loops=2, spawn=lambda: calls.append('spawn'))
+    assert 'popen' not in calls and 'spawn' not in calls and not journal.exists()
 
 
 def test_flag_on_supervisor_starts_one_low_priority_worker(monkeypatch):
@@ -297,6 +302,24 @@ def test_flag_on_supervisor_starts_one_low_priority_worker(monkeypatch):
             return 0
     w.supervise(sleep=lambda s: None, popen=lambda cmd, **k: started.append((cmd, k)) or P())
     assert len(started) == 1 and started[0][0][-2:] == ['-m', 'dota_forecast_worker']
+    cmd, kw = started[0]
+    if w.os.name == 'nt':
+        assert kw['creationflags'] == w.subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    elif w.shutil.which('nice'):
+        assert cmd[:3] == ['nice', '-n', '15']
+    assert kw['env']['MALLOC_ARENA_MAX'] == '2'
+
+
+def test_pass_child_command_is_low_priority(monkeypatch):
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
+    seen = {}
+    monkeypatch.setattr(w.subprocess, 'Popen', lambda cmd, **k: seen.update(cmd=cmd, kw=k) or object())
+    w._spawn_pass()
+    if w.os.name == 'nt':
+        assert seen['kw']['creationflags'] == w.subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    elif w.shutil.which('nice'):
+        assert seen['cmd'][:3] == ['nice', '-n', '5']
+    assert seen['cmd'][-3:] == ['-m', 'dota_forecast_worker', 'pass'] and seen['kw']['env']['MALLOC_ARENA_MAX'] == '2'
 
 
 def test_server_starts_the_worker_only_behind_the_flag_and_never_on_a_request():
@@ -374,6 +397,255 @@ def test_refused_fit_never_forces_a_database_export_and_backs_off(monkeypatch):
     m = maps()
     st = w.run_pass(read_maps_fn=lambda: reads.append(1) or m, read_fixtures_fn=lambda: [fixture()])
     assert st['refused'] == 'no_bundle_for_this_model_version' and st['fit_admission']['allowed'] is False
-    assert reads == [1]                         # no cache yet: one plain read (not forced)
+    assert reads == []                          # no bundle to forecast with: the maps are not even read
     st = w.run_pass(read_maps_fn=lambda: reads.append(1) or m, read_fixtures_fn=lambda: [fixture()])
-    assert reads == [1] and st.get('fit_backoff') is True and st['maps']['from_cache'] is True
+    assert reads == [] and st.get('fit_backoff') and 'fit_admission' not in st
+
+
+# ------------------------------------------------------------------------------------------------------------ review fixes (e870e096)
+
+@pytest.fixture(autouse=True)
+def heavy_lock(tmp_path, monkeypatch):
+    monkeypatch.setenv('DOTA_HEAVY_LOCK', str(tmp_path / 'learning.cycle.lock'))
+    return tmp_path / 'learning.cycle.lock'
+
+
+class Killed(BaseException):
+    """Stands in for the kernel ending the pass child mid-fit (os._exit / SIGKILL cannot be caught, and would end pytest)."""
+
+
+def test_model_version_covers_scope_numbers_and_the_record_shaping_functions(monkeypatch, first_pass):
+    import dota_history
+    a = w.model_version()
+    monkeypatch.setattr(dota_history, 'scope_numbers', lambda period: [1])
+    b = w.model_version()
+    monkeypatch.undo()
+    monkeypatch.setattr(w, 'compact', lambda *a, **k: None)
+    c = w.model_version()
+    assert len({a, b, c}) == 3
+    _, rows, *_ = first_pass
+    assert all(r['identity_version'] == w.identity_version() for r in rows)
+
+
+def test_a_dltv_start_before_made_at_is_started_even_when_the_platform_start_is_later():
+    f = fixture()
+    f['started_at'] = (NOW - timedelta(minutes=1)).isoformat()          # DLTV: scheduled a minute ago
+    f['series_started_at'] = None
+    capture([state(start=NOW + timedelta(minutes=5))])                  # the platform still lists it 5 minutes ahead
+    st = run(f=f)
+    assert st['written'] == 0 and st['excluded'] == {'started': 1}
+
+
+def test_a_lane_fact_available_after_made_at_excludes_the_forecast():
+    m = maps()
+    last = m[-1]
+    last['lanes'] = {'11': {'lane': 1, 'lh_10': 40, 'gold_10': 4000, 'xp_10': 4000, 'kills_10': 1, 'deaths_10': 0}}
+    last['lanes_available'] = (NOW + timedelta(days=1)).isoformat()      # OpenDota lanes fetched after the forecast
+    capture([state()])
+    st = run(m)
+    assert st['written'] == 0 and st['excluded'] == {'input_after_made_at': 1}
+
+
+def _fit_state():
+    return w._read_json(w.cache_dir() / 'fit_state.json') or {}
+
+
+def test_a_fit_killed_midway_backs_off_with_doubling_instead_of_refitting_every_pass(monkeypatch):
+    capture([state()])
+    reads = []
+    m = maps()
+    real_fit = w.fit_bundle
+
+    def killed(*a, **k):
+        raise Killed()
+    monkeypatch.setattr(w, 'fit_bundle', killed)
+    with pytest.raises(Killed):
+        w.run_pass(read_maps_fn=lambda: reads.append(1) or m, read_fixtures_fn=lambda: [fixture()])
+    assert _fit_state()['state'] == 'running' and reads == [1]           # the export ran, then the child died
+    monkeypatch.setattr(w, 'fit_bundle', real_fit)
+    st = w.run_pass(read_maps_fn=lambda: reads.append(1) or m, read_fixtures_fn=lambda: [fixture()])
+    fs = _fit_state()
+    assert fs['state'] == 'failed' and fs['failures'] == 1 and fs['reason'] == 'interrupted'
+    assert st['fit_backoff']['failures'] == 1 and 'fit' not in st and 'fit_admission' not in st and reads == [1]
+    assert w.fit_backoff_s(1) == w.FIT_RETRY_S and w.fit_backoff_s(2) == 2 * w.FIT_RETRY_S
+    assert w.fit_backoff_s(50) == w.FIT_EVERY
+
+
+def test_memory_guard_after_the_forced_export_counts_as_a_failed_fit(monkeypatch):
+    capture([state()])
+
+    def guard(st, step):
+        if step == 'maps':
+            raise MemoryError('resident above cap')
+    monkeypatch.setattr(w, '_guard', guard)
+    st = run()
+    fs = _fit_state()
+    assert fs['state'] == 'failed' and fs['failures'] == 1 and 'MemoryError' in st['fit_error']
+    st = run()
+    assert st['fit_backoff'] and 'fit' not in st
+
+
+def test_a_memory_refused_fit_waits_a_fixed_retry_without_doubling(monkeypatch):
+    monkeypatch.setattr(w, 'admission', lambda reserve: {'allowed': reserve < w.FIT_RESERVE_MB, 'reason': 'x'})
+    capture([state()])
+    run()
+    assert _fit_state()['state'] == 'failed' and _fit_state()['failures'] == 0
+    assert _fit_state()['reason'] == 'memory_admission'
+
+
+def test_a_running_learning_cycle_defers_the_fit_without_a_failure(heavy_lock):
+    capture([state()])
+    fh = w.try_lock(heavy_lock)
+    assert fh is not None
+    try:
+        st = run()
+    finally:
+        w.unlock(fh)
+    assert st['fit_deferred'] == 'heavy_child_running' and 'fit' not in st and _fit_state() == {}
+    st = run()
+    assert st['fit']['examples'] > 0 and st['written'] == 1 and _fit_state()['state'] == 'ok'
+
+
+def test_a_second_pass_never_runs_beside_a_running_one():
+    capture([state()])
+    fh = w.try_lock(cap.journal_dir() / 'pass.lock')
+    try:
+        st = run()
+    finally:
+        w.unlock(fh)
+    assert st['refused'] == 'pass_running' and forecasts() == []
+
+
+def test_nothing_listed_skips_the_maps_load():
+    capture([state()])
+    run()
+    con = cap.lines_db()
+    cap.record_read(con, 'underdog', datetime.now(timezone.utc).isoformat(), [], prev_digest=cap.last_digest(con, 'underdog'))
+    con.close()
+    reads = []
+    st = w.run_pass(read_maps_fn=lambda: reads.append(1) or maps(), read_fixtures_fn=lambda: [fixture()])
+    assert st['idle'] is True and 'maps' not in st and reads == []
+
+
+class Child:
+    """A fake pass child: running until `code` is set."""
+
+    def __init__(self):
+        self.code, self.killed = None, False
+
+    @property
+    def returncode(self):
+        return self.code
+
+    def poll(self):
+        return self.code
+
+    def kill(self):
+        self.killed, self.code = True, -9
+
+    def wait(self, timeout=None):
+        return self.code
+
+
+def _loop(monkeypatch, clock_steps, children, allowed=True, ppid=None):
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
+    monkeypatch.setattr(w.Capture, 'once', lambda self, now=None: None)
+    monkeypatch.setattr(w, 'status_doc', lambda capture, worker: dict(worker))
+    adm = []
+    monkeypatch.setattr(w, 'admission', lambda reserve: adm.append(reserve) or {'allowed': allowed, 'reason': 'x'})
+    t = iter(clock_steps)
+    spawned = []
+
+    def spawn():
+        c = Child()
+        children.append(c)
+        spawned.append(c)
+        return c
+    pids = iter(ppid or [])
+    out = w.main(sleep=lambda s: None, loops=len(clock_steps), clock=lambda: next(t), spawn=spawn,
+                 getppid=(lambda: next(pids)) if ppid else (lambda: 1), check_parent=bool(ppid))
+    return out, spawned, adm
+
+
+T0 = 1_000_000.0
+
+
+def test_worker_loop_one_child_at_a_time_and_a_timeout_kill_marks_an_unfinished_fit(monkeypatch):
+    children = []
+    w._write_json(w.cache_dir() / 'fit_state.json', {'state': 'running', 'started_at': time.time(), 'failures': 0})
+    steps = [T0, T0 + 10, T0 + w.PASS_EVERY + 20, T0 + w.PASS_TIMEOUT + 30]
+    worker, spawned, _ = _loop(monkeypatch, steps, children)
+    # still running at PASS_EVERY: never a second child; the second one starts only after the timeout kill
+    assert len(spawned) == 2 and spawned[0].killed and worker['pass_timeouts'] == 1 and worker['passes'] == 2
+    assert _fit_state()['state'] == 'failed' and _fit_state()['reason'] == 'pass_timeout_kill'
+    assert _fit_state()['failures'] == 1 and worker['fit_interrupted'] == 1
+    assert spawned[1].killed                            # the worker stops its running child on the way out
+
+
+def test_worker_loop_a_crash_marks_only_an_unfinished_fit(monkeypatch):
+    def crashed():
+        c = Child()
+        c.code = 137                                    # ended by the kernel before the worker looked
+        return c
+    _loop(monkeypatch, [T0, T0 + 10], [])
+    # a pass that crashed outside the fit (no 'running' marker) never blocks fits
+    assert w._mark_fit_interrupted('pass_exit_1') is False and _fit_state() == {}
+    w._write_json(w.cache_dir() / 'fit_state.json', {'state': 'running', 'started_at': time.time(), 'failures': 2})
+    t = iter([T0, T0 + 10])
+    out = w.main(sleep=lambda s: None, loops=2, clock=lambda: next(t), spawn=crashed, getppid=lambda: 1)
+    assert out['last_pass_exit'] == 137 and _fit_state()['state'] == 'failed' and _fit_state()['failures'] == 3
+    assert _fit_state()['reason'] == 'pass_exit_137' and w.fit_backoff_s(3) == 4 * w.FIT_RETRY_S
+
+
+def test_worker_loop_counts_a_memory_refusal_and_spawns_nothing(monkeypatch):
+    children = []
+    worker, spawned, adm = _loop(monkeypatch, [T0, T0 + w.PASS_EVERY + 1], children, allowed=False)
+    assert spawned == [] and worker['pass_refused'] == 2 and adm == [w.PASS_RESERVE_MB] * 2
+
+
+def test_worker_exits_when_the_server_is_gone_and_stops_its_child(monkeypatch):
+    children = []
+    worker, spawned, _ = _loop(monkeypatch, [T0, T0 + 10, T0 + 20, T0 + 30], children, ppid=[1, 1, 1, 999, 999])
+    assert worker['exit'] == 'parent_gone' and len(spawned) == 1 and spawned[0].killed
+
+
+def test_a_second_worker_exits_at_once(monkeypatch):
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
+    fh = w.try_lock(cap.journal_dir() / 'worker.lock')
+    try:
+        out = w.main(sleep=lambda s: None, loops=3, spawn=lambda: pytest.fail('spawned'))
+    finally:
+        w.unlock(fh)
+    assert out == {'exit': 'another_worker_running'}
+
+
+def test_process_entry_makes_the_worker_and_the_pass_first_for_the_oom_killer(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(w, 'main', lambda: calls.append('main'))
+    monkeypatch.setattr(w, 'run_pass', lambda: calls.append('pass') or {})
+    monkeypatch.setattr(w, 'start_watch', lambda: calls.append('watch'))
+    adj = tmp_path / 'oom_score_adj'
+    w.entry([], oom_path=str(adj))
+    assert adj.read_text() == str(w.OOM_SCORE) and calls == ['main']
+    adj.write_text('0')
+    w.entry(['pass'], oom_path=str(adj))
+    assert adj.read_text() == str(w.OOM_SCORE) and calls == ['main', 'watch', 'pass']
+    assert w.prefer_oom_kill(str(tmp_path / 'missing' / 'x')) is False        # off Linux: a no-op, never an error
+
+
+def test_rss_watch_stops_the_child_above_the_cap():
+    exits = []
+    assert w.watch_once(rss=lambda: (w.MAX_RSS_MB + 1, w.MAX_RSS_MB + 1), exit=exits.append) is True
+    assert exits == [w.WATCH_EXIT]
+    assert w.watch_once(rss=lambda: (w.MAX_RSS_MB - 1, 0), exit=exits.append) is False and exits == [w.WATCH_EXIT]
+    assert w.MAX_RSS_MB <= w.FIT_RESERVE_MB                         # never above what admission checked
+
+
+def test_step_guard_stops_only_the_real_pass_child(monkeypatch):
+    monkeypatch.setattr(w, 'rss_mb', lambda: (w.MAX_RSS_MB + 5, w.MAX_RSS_MB + 5))
+    st = {}
+    w._guard(st, 'maps')                                         # inside pytest: recorded, never raised
+    assert st['memory']['maps']['rss_mb'] == w.MAX_RSS_MB + 5
+    monkeypatch.setitem(w._CHILD, 'on', True)
+    with pytest.raises(MemoryError):
+        w._guard(st, 'fit')
