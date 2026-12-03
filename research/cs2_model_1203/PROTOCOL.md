@@ -146,7 +146,7 @@ better-prediction claim.
 - **Scorer:** `score_holdout_mk2p.py` (sha256 recorded in HASHES.txt with REGISTERED_AT / FROZEN_PARAMS_SHA = None; it
   refuses to run while either is None). The one-look lock (RECEIPT_mk2p.json) lives in the scorer's own folder (no
   option moves it), and `final` refuses unless the candidate, helper and frozen perf code it loaded come from that folder.
-  Tests: `test_score_holdout_mk2p.py` (12 synthetic checks: unregistered / changed parameters refused, no peeking, early
+  Tests: `test_score_holdout_mk2p.py` (12 synthetic test functions: unregistered / changed parameters refused, no peeking, early
   bundle refused, data cutoff, one look + identical re-run + changed input refused + no lock option, latest pregame
   forecast only, ineligible latest forecast not replaced, per-row version check (env-switched tag, changed perf
   files), real lines chosen first, frozen code loaded from the folder, pushes and the P2 flip minimum, a commit missing from the repo refuses before the
@@ -201,6 +201,12 @@ better-prediction claim.
   pick-log writer** (re-fix Dec 3): a row whose match day is not cached yet is saved at once with reason "rank read
   pending" (counted). A read that never returns no longer holds the writer (test: board + member writes in < 1 s while
   the read is stuck; 30 s on the previous module). The capture store's own SQLite busy wait is 1 s. 700 members logging
-  at once with a failing 0.5 s read: all 761 rows written, one read, drain 13.2 s vs 11.6 s flag off (same machine,
-  shared with other agents' runs). The rank SQL
+  at once with a failing 0.5 s read: all 761 rows written, one read, drain 13.2 s vs 11.6 s flag off; the gap is the
+  capture's own save on the writer (measured ~14 ms per captured row, p95 ~19 ms: connect, max(id), insert, commit), i.e.
+  ~0.8 s for the 60 board rows. Steady state at ~610 perf-2 forecast rows a day (median, upper bound; max 2,633) that is
+  ~9 s (max ~37 s) of writer time a day. load_audit700 (700 members, 4,200 requests, flag on): 0 5xx, 0 non-200 - the
+  member routes there use stubbed grades, so it shows the flag does not touch them, not the capture under load.
+  **Coverage cost:** a row whose match day is not cached (first row of a day, or after the hourly expiry) is saved as
+  "rank read pending", rows of other days during that read as "another read in flight"; an unchanged forecast is never
+  re-captured, so those rows keep no rank. They are counted, the share is unmeasured. The rank SQL
   has never run against the real Postgres table. Not needed by mk-2p; keep it OFF.

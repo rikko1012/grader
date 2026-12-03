@@ -228,4 +228,10 @@ def test_final_runs_only_from_the_repo_package_folder(env, monkeypatch, tmp_path
     lock. `final` refuses unless the scorer's folder is <repo>/research/cs2_model_1203."""
     with pytest.raises(SystemExit, match="research/cs2_model_1203"):
         _REAL_CHECK_HOME(str(tmp_path))
-    _REAL_CHECK_HOME(os.path.dirname(os.path.dirname(HERE)))             # this checkout's own package folder is accepted
+    _REAL_CHECK_HOME(os.path.dirname(os.path.dirname(HERE)))
+    monkeypatch.setattr(S, "check_home", _REAL_CHECK_HOME)          # and `final` itself calls it before anything else
+    b, _ = make_bundle(env, *synth())
+    with pytest.raises(SystemExit, match="research/cs2_model_1203"):
+        S.cmd_final(argparse.Namespace(frozen=b, repo=str(tmp_path / "elsewhere"), rerun=False),
+                    now=env["due"] + timedelta(days=1), reg=REG.isoformat(), params_sha=env["psha"])
+    assert not os.path.exists(env["tmp"] / S.RECEIPT)             # this checkout's own package folder is accepted
