@@ -12,12 +12,14 @@ import http.client
 import json
 import threading
 import time
+import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from sports import authtoken, expansion_forecasts, expansion_settle as es, results_public, service, store
 from sports.model import shown
+from sports.tests.test_picks import con, tw  # noqa: F401 - the pick-check world (its own store connection)
 from sports.tests.test_ui_snapshots import NOW, built  # noqa: F401 - the shared built world
 
 N = 700
@@ -146,8 +148,21 @@ def test_700_members_read_the_record_files_with_no_build_and_no_scan(world):
                                        "scan per RECORD_TTL. Found 2026-12-03 (load coverage); in production the esports side "
                                        "reaches it through workspace_api._slip_table's single flight, so it sees 1-2 callers. "
                                        "Remove this xfail when the cold fill is single-flight.")
-def test_a_cold_record_is_scanned_once_for_a_burst_of_members(world):
+def test_a_cold_record_is_scanned_once_for_a_burst_of_members(world, monkeypatch):
     port, counts = world
+    entered, three, lock = [0], threading.Event(), threading.Lock()
+    real = es.record
+
+    def gated(sport):
+        """Held until a third caller is inside (or 5 s): the outcome never depends on how fast a runner schedules threads.
+        With a single-flight cold fill only one caller ever enters, waits out the 5 s and the test passes (XPASS = fixed)."""
+        with lock:
+            entered[0] += 1
+            if entered[0] >= 3:
+                three.set()
+        three.wait(5)
+        return real(sport)
+    monkeypatch.setattr(es, "record", gated)
     toks = [authtoken.mint(f"whop_cold_{i}", "member")["token"] for i in range(48)]
     go = threading.Event()
 
@@ -159,6 +174,52 @@ def test_a_cold_record_is_scanned_once_for_a_burst_of_members(world):
         time.sleep(0.2)
         go.set()
         codes = [f.result() for f in futs]
-    print(f"\ncold record burst: 48 members, record() scans {counts['record']}")
+    print(f"\ncold record burst: 48 members, record() scans {entered[0]}")
     assert codes.count(200) == 48
-    assert counts["record"] <= 2, counts
+    assert entered[0] <= 2, entered
+
+
+def test_700_members_check_picks_over_http(tw, monkeypatch):          # noqa: F811
+    """GET/POST /api/sports/picks/check: the request-time check every esports recheck / track reaches (workspace_sports.live_check,
+    single flight per leg there). #109 (displayed_source / calibration block) and #110 (research_grade on P(side | no push))
+    change sports/picks.check, which runs per request here (no single flight on this side; the read pool is bounded)."""
+    from sports.tests.test_picks import _item
+    con, legs = tw
+    monkeypatch.setenv("SPORTS_TOKEN_SECRET", SECRET)
+    monkeypatch.delenv("SPORTS_TOKEN_SECRET_PREV", raising=False)
+    monkeypatch.setenv("SPORTS_API", "1")
+    monkeypatch.delenv("SPORTS_API_MODE", raising=False)
+    monkeypatch.setattr(service, "_STATE", {"draining": False})
+    monkeypatch.setattr(service, "STATS", dict(service.STATS))
+    from sports import picks
+    n, lock, real = [0], threading.Lock(), picks.check
+
+    def counted(*a, **k):
+        with lock:
+            n[0] += 1
+        return real(*a, **k)
+    monkeypatch.setattr(picks, "check", counted)
+    srv = service.Server(("127.0.0.1", 0))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    items = [[_item(*legs["h1"])], [_item(*legs["h2"], side="under")]]
+    toks = [authtoken.mint(f"whop_chk_{i}", "member")["token"] for i in range(N)]
+    try:
+        def member(i):
+            q = urllib.parse.quote(json.dumps(items[i % 2], separators=(",", ":")))
+            return _get(port, f"/api/sports/picks/check?picks={q}", toks[i])
+        t0 = time.time()
+        with ThreadPoolExecutor(max_workers=N) as ex:
+            res = list(ex.map(member, range(N)))
+        took = time.time() - t0
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    busy = sum(b for _, _, b in res)
+    print(f"\nsports picks/check load700: {took:.1f} s; busy retries {busy}; picks.check runs {n[0]}; "
+          f"peak inflight {service.STATS.get('peak_inflight')}")
+    assert [st for st, _, _ in res].count(200) == N, {st for st, _, _ in res}
+    assert all(json.loads(b)["results"][0]["ok"] for _, b, _ in res)
+    assert n[0] == N                                    # one check per request: per-request store reads, nothing shared
+    assert service.STATS.get("peak_inflight", 0) <= service.THREADS
+    assert took < 150, took

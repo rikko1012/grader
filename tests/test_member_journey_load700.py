@@ -253,14 +253,17 @@ def test_700_member_journeys_on_the_repaired_sports_paths(big_queue, env, monkey
     bad = {p: c for p, c in by_route.items() if set(c) != {200}}
     assert not bad, (bad, [k.get("track") for k in kept if "track" in k][:2])
     assert len(codes) == N * (len(route) + 3)
-    # one shared build per window (single flight), never one per member
-    assert set(builds) == {"nba", "nfl"} and max(builds.values()) <= 2, builds
-    assert len(lines) == 3 and max(lines.values()) <= 2, lines            # each card built once, then shared
-    assert len(gens) == 1 and max(gens.values()) <= 2, gens               # one generate build for the option set
+    # one shared build per window (single flight), never one per member; a slow runner whose crowd outlasts a 20 s board window
+    # may rebuild once per extra window (BOARD_TTL / GEN_TTL 20 s, the card's LINE_TTL 15 s)
+    win = 2 + int(took // min(workspace_sports.BOARD_TTL, workspace_api.GEN_TTL))
+    card_win = 2 + int(took // workspace_api.LINE_TTL)
+    assert set(builds) == {"nba", "nfl"} and max(builds.values()) <= win, (builds, took)
+    assert len(lines) == 3 and max(lines.values()) <= card_win, (lines, took)  # each card built once, then shared
+    assert len(gens) == 1 and max(gens.values()) <= win, (gens, took)     # one generate build for the option set
     calls = env.sports.calls
     assert calls.get("/api/sports/results/public", 0) <= 2, calls        # Record + Auto-build bands share one read
-    assert calls.get("/api/sports/board", 0) <= 2 * 3 * 2, calls           # 2 leagues x 3 parts, at most twice in the window
-    assert calls.get("/api/sports/history", 0) <= 2 * 3 and calls.get("/api/sports/player", 0) <= 2 * 3, calls
+    assert calls.get("/api/sports/board", 0) <= 2 * 3 * win, calls         # 2 leagues x 3 parts per board build
+    assert calls.get("/api/sports/history", 0) <= 3 * card_win and calls.get("/api/sports/player", 0) <= 3 * card_win, calls   # 3 card players
     assert set(reads["record"]) <= {"soccer", "tennis"} and all(n <= 2 for n in reads["record"].values()), reads
     # every member's own track landed once
     with workspace_api.store().reader() as con:
