@@ -9,7 +9,7 @@ What does NOT exist anywhere is the link, per forecast and per run, of
      input key, so an own-status change creates no new forecast);
   2. the ids of the teammates / opponents the report lists Out (sm-1 keeps only the team's summed minutes share);
   3. the time of the newest injury read the run used;
-  4. the offer (record id, platform, stat, line, offered sides), the stored forecast id and the game start,
+  4. the offer (record id, platform, stat, variant, line, offered sides), the stored forecast id and the game start,
   together with the minutes / per-minute-rate inputs of the same row, so a later scorer can read one table.
 
 What this does. When SPORTS_NBA_INPUT_CAPTURE=1, forward.forecast_league (NBA only) hands each sm-1 forecast it
@@ -55,7 +55,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS rows (data_version TEXT PRIMARY KEY, row_json TEXT NOT NULL, first_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS links (id INTEGER PRIMARY KEY AUTOINCREMENT, logged_at TEXT NOT NULL,
   run_forecast_at TEXT NOT NULL, forecast_id TEXT NOT NULL, put_status TEXT, offer_record_id TEXT NOT NULL,
-  platform TEXT, stat TEXT, scope TEXT, line REAL, sides TEXT, event_id TEXT, player_id TEXT, start_utc TEXT,
+  platform TEXT, stat TEXT, scope TEXT, variant TEXT, line REAL, sides TEXT, event_id TEXT, player_id TEXT,
+  start_utc TEXT,
   data_version TEXT, report_read_at TEXT, report_state TEXT, own_json TEXT, team_out TEXT, opp_out TEXT,
   sm1_json TEXT, content_hash TEXT NOT NULL, version TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS links_start ON links (start_utc);
@@ -161,7 +162,8 @@ class Recorder:
             tout, oout = self.absences.get((gid, team)), self.absences.get((gid, opp))
             sub = {k: _clean(row.get(k)) for k in ROW_FIELDS}
             link = {"forecast_id": res["record_id"], "offer_record_id": fc.offer_snapshot_ids[0],
-                    "platform": offer.platform, "stat": offer.stat, "scope": offer.scope, "line": offer.line,
+                    "platform": offer.platform, "stat": offer.stat, "scope": offer.scope,
+                    "variant": getattr(offer, "variant", None), "line": offer.line,
                     "sides": ",".join(offer.offered_sides()), "event_id": offer.event_id,
                     "player_id": offer.player_id, "start_utc": start_utc, "data_version": fc.data_version,
                     "report_read_at": self.newest, "report_state": self.report_state,
@@ -198,11 +200,11 @@ class Recorder:
                         self.stats["rows_written"] += 1
                     cur = self.con.execute(
                         "INSERT INTO links (logged_at, run_forecast_at, forecast_id, put_status, offer_record_id, "
-                        "platform, stat, scope, line, sides, event_id, player_id, start_utc, data_version, "
+                        "platform, stat, scope, variant, line, sides, event_id, player_id, start_utc, data_version, "
                         "report_read_at, report_state, own_json, team_out, opp_out, sm1_json, content_hash, version) "
-                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (logged, self.at, link["forecast_id"], put_status, link["offer_record_id"], link["platform"],
-                         link["stat"], link["scope"], link["line"], link["sides"], link["event_id"],
+                         link["stat"], link["scope"], link["variant"], link["line"], link["sides"], link["event_id"],
                          link["player_id"], link["start_utc"], link["data_version"], link["report_read_at"],
                          link["report_state"], link["own_json"], link["team_out"], link["opp_out"], link["sm1_json"],
                          link["content_hash"], VERSION))

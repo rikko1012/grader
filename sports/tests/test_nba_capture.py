@@ -86,7 +86,7 @@ def test_captured_content(tmp_path, monkeypatch):
     assert page["state"] == "capturing" and len(page["rows"]) == 1
     r = page["rows"][0]
     assert r["forecast_id"] == sm1[0]["forecast_id"] and r["offer_record_id"] == sm1[0]["offer_snapshot_ids"][0]
-    assert (r["platform"], r["stat"], r["line"], r["start_utc"]) == ("prizepicks", "points", 17.5, "2026-02-01T00:00:00Z")
+    assert (r["platform"], r["stat"], r["variant"], r["line"], r["start_utc"]) ==         ("prizepicks", "points", "standard", 17.5, "2026-02-01T00:00:00Z")
     assert r["run_forecast_at"] == FAT and r["report_state"] == "fresh" and r["report_read_at"] <= FAT
     assert r["own_json"]["listed"] is True and r["own_json"]["status"] == "questionable"
     assert "nba:player:espn:1" in r["team_out"] and r["opp_out"] == ["nba:player:espn:100"]
@@ -174,6 +174,7 @@ def test_bytes_per_link_bounded(tmp_path):
     """Storage estimate for PROTOCOL.md: bytes per captured link + row subset at a realistic size."""
     class O:                                              # minimal offer / forecast stand-ins
         platform, stat, scope, event_id, player_id = "prizepicks", "points", "full_game", "nba:espn:401", "nba:player:espn:1"
+        variant = "standard"
         def offered_sides(self):
             return ("over", "under")
     rec = nba_capture.Recorder.__new__(nba_capture.Recorder)
