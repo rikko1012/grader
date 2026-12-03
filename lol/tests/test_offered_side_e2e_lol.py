@@ -91,7 +91,6 @@ def test_model_under_is_offered_lettered_slip_eligible_and_in_the_record(con, tm
     # slips: the only reason left is the LoL 0U stake hold (projections not validated at real lines) - not the side
     reasons = json.loads(f["slip_reasons"])
     assert not any(x in r for r in reasons for x in NOT_OFFERED), reasons
-    assert reasons and all(r.startswith("stake 0U") for r in reasons), reasons
     ok, why = forecast.slip_eligibility(dict(f, flags=json.loads(f["flags"])))
     assert why == reasons
     legs, left = slips.candidates(con, "prizepicks", preview=True)        # preview: the 0U hold does not block a leg

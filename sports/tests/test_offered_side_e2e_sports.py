@@ -7,9 +7,8 @@ allowed_wager_types 'over' offers both sides. Followed past the parsers:
 - NBA / NFL: body -> adapters.pp_offers -> worker._store_offers -> store.offers (current revision) -> snapshots.offer_view
   -> snapshots.compact_quote: the board quote's "o" flags are [1, 1]; sports/lines.pp_parse (the lines archive) agrees.
 Goblin / demon lines keep the feed's sides (negative controls). The list shape ['over'] is NOT read by the sports parsers
-(xfail strict: see the two xfail tests; no saved PrizePicks body sends a list). Every player and number is a TEST FIXTURE
+(xfail strict: see the two xfail tests; the 3 saved repo fixture bodies never send a list). Every player and number is a TEST FIXTURE
 except the saved NBA body (sports/tests/fixtures/pp_nba.json, a real 'over' standard line)."""
-import copy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -97,8 +96,9 @@ def test_goblin_over_only_keeps_the_feeds_side(sport, monkeypatch, tmp_path):
 
 @pytest.mark.xfail(strict=True, raises=TypeError,
                    reason="expansion_offers.prizepicks looks allowed_wager_types up in a dict: a list value (['over']) raises "
-                          "TypeError (unhashable) and the whole soccer / tennis PrizePicks read fails. No saved PrizePicks body "
-                          "sends a list (string or null in every saved fixture); CS2 / LoL parsers accept both shapes.")
+                          "TypeError (unhashable) and the whole soccer / tennis PrizePicks read fails. The 3 saved repo fixture "
+                          "bodies (57 projections) send a string or null, never a list; prizepicks._wager_tokens documents a "
+                          "list as possible; CS2 / LoL parsers accept both shapes.")
 def test_list_shaped_wager_on_a_standard_soccer_line_reads_both_sides():
     start = utc(datetime.now(timezone.utc) + timedelta(hours=6))
     rows = offers.prizepicks(_exp_body('soccer', start, ['over']), 'soccer', utc(datetime.now(timezone.utc)))
@@ -161,7 +161,9 @@ def test_goblin_demon_over_only_keep_the_feeds_side(league, ot, db):
 @pytest.mark.xfail(strict=True,
                    reason="adapters.pp_offers compares allowed_wager_types with string values only: a list value (['over']) "
                           "on a standard NBA/NFL line is quarantined as unknown_wager_types (the line is dropped, not "
-                          "two-sided). sports/lines.pp_parse reads it as both sides. No saved PrizePicks body sends a list.")
+                          "two-sided). sports/lines.pp_parse reads it as both sides. The 3 saved repo fixture bodies (57 "
+                          "projections) never send a list. d5f5338b keeps unknown field values excluded: whether a list "
+                          "counts as unknown is an owner call.")
 def test_list_shaped_wager_on_a_standard_nba_line_is_kept_two_sided():
     b = adapters.pp_offers(_pp_body("nba", ["over"]), config.league("nba"), h.T0, None)
     mine = [r for r in b.records if r.offer_id == f"pp:{REAL_STD_OVER}"]

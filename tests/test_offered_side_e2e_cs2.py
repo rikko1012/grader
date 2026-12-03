@@ -55,6 +55,28 @@ def _d(line, less_available, line_type="standard"):
                      "spread_c_kills": 1.457, "data_quality": "ok"}}
 
 
+def _saved_board_row(r, **kw):
+    """A saved Prop Board grade for the feed row (server.py board-loop row fields kept_board_row reads)."""
+    out = {"book": "prizepicks", "nick": r["player"], "player": r["player"], "prop": r["prop"], "scope": r["scope"],
+           "line": r["line"], "graded_line": r["line"], "odds_type": r["odds_type"], "side": "Less", "match_slug": "e2e-m1",
+           "start": r["start"], "over_available": True}
+    out.update(kw)
+    return out
+
+
+def _kept(saved, nick, line):
+    """server.kept_board_row for a card of this player / line, with the board snapshot holding only `saved`."""
+    res = {"player_block": {"player": {"nick": nick}}, "next_match": {"start": saved["start"], "slug": "e2e-m1"}}
+    old = server._bs_rows
+    server._bs_rows = lambda: [saved]
+    try:
+        why = []
+        got = server.kept_board_row(res, saved["prop"], saved["scope"], line, book="prizepicks", why=why)
+    finally:
+        server._bs_rows = old
+    return got, why
+
+
 def _assert_under_offered_and_staked(g, free):
     """The model Under on a two-sided line: offered, lettered, staked exactly as the same grade with no feed restriction."""
     assert g["less_available"] is True
@@ -103,6 +125,9 @@ def test_board_row_label_and_slip_filter_keep_the_under():
     board_row = {"side": verdict(g)["side"], "under_available": r["under_available"], "over_available": r["over_available"],
                  "graded_sides": {"under": r["under_available"], "over": r["over_available"]}}
     assert board_row["side"] == "Less" and server.side_unavailable(board_row) is None
+    # the card's stake lookup of the saved board grade (server.kept_board_row) keeps it: the Under is offered
+    saved = _saved_board_row(r, under_available=r["under_available"], grade=g["grade_less"])
+    assert _kept(saved, r["player"], r["line"]) == (saved, [])
     from tests.test_slip_builder import M, NOW, row
     leg = row(900, 90, book="prizepicks", side="Less", p=round(g["p_less"], 3), grade=g["grade_less"],
               units=g["units_less"], under_available=r["under_available"], over_available=r["over_available"],
@@ -132,6 +157,7 @@ def test_goblin_demon_keep_the_feeds_sides(ot, pid):
 def test_product_reads_null_availability_as_offered_on_a_standard_line(monkeypatch):
     """A product row with NO availability flag (None: a row stored before the flags existed) is offered on a standard line
     and not confirmed on goblin / demon - server.side_unavailable drops a side only when the flag is False,
+    server.kept_board_row skips a saved grade only on False,
     slip_builder.why_excluded reads None by the line-type rule, the grader's less_available None uses the same rule.
     Asserts the product's existing behaviour (unchanged by the fix; passes before and after)."""
     from tests.test_slip_builder import M, NOW, row
@@ -144,6 +170,14 @@ def test_product_reads_null_availability_as_offered_on_a_standard_line(monkeypat
     assert server.side_unavailable({"side": "Less", "under_available": None}) is None
     assert server.side_unavailable({"side": "Less"}) is None
     assert server.side_unavailable({"side": "Less", "under_available": False}) == server.SIDE_NOT_OFFERED
+    # the card's stake lookup (server.kept_board_row, server.py ~2315) drops a saved grade only when the flag is False
+    base = {"player": "ZywOo", "prop": "kills", "scope": "12", "line": 30.5, "odds_type": "standard",
+            "start": "2026-10-14T18:00:00+00:00"}
+    for flag in (None, "absent"):
+        saved = _saved_board_row(base, grade="A-") if flag == "absent" else _saved_board_row(base, grade="A-", under_available=None)
+        assert _kept(saved, "ZywOo", 30.5) == (saved, [])
+    gone = _saved_board_row(base, grade="A-", under_available=False)
+    assert _kept(gone, "ZywOo", 30.5) == (None, [server.SIDE_GONE])
     # the card's lookup: rows without the flag -> None -> the grader's line-type rule (standard: Less offered)
     r = {"player": "ZywOo", "prop": "kills", "scope": "12", "line": 30.5, "odds_type": "standard",
          "start": "2026-10-14T18:00:00+00:00", "book": "prizepicks"}
