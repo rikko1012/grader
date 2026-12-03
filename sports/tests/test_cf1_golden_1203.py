@@ -56,12 +56,13 @@ def test_nba_served_outputs_are_byte_identical_to_the_reviewed_branch_golden(tmp
 def test_nba_main_to_branch_diff_is_exactly_the_reviewed_key_classes(tmp_path, monkeypatch):
     """Every way the branch's NBA output differs from main's golden is one of the reviewed classes, with the reviewed count:
     n4s-1 (x.n4 / x.pe on every graded side), x.pbasis on every NBA signal, the three cap-3 Leans restored by n4s-1 (main held
-    them as 'No lean'), and their grade marks. Nothing else moves; main's grades / recent / gradecheck / shown are equal."""
+    them as 'No lean'), the side those cap-3 holds keep (hs-1 x.hs, review 2026-12-03), and their grade marks. Nothing else moves; main's grades / recent / gradecheck / shown are equal."""
     out = _run("nba", tmp_path, monkeypatch)
     got = golden_diff.classes(FIX["golden"]["nba"], out)
     assert got == BR["diff_classes_nba"]
     allowed = {".grade_marks.quotes", ".quotes[].q[].x.b", ".quotes[].q[].x.c", ".quotes[].q[].x.cw", ".quotes[].q[].x.e",
-               ".quotes[].q[].x.g", ".quotes[].q[].x.gp", ".quotes[].q[].x.gr", ".quotes[].q[].x.ln", ".quotes[].q[].x.n",
+               ".quotes[].q[].x.g", ".quotes[].q[].x.gp", ".quotes[].q[].x.gr", ".quotes[].q[].x.hs", ".quotes[].q[].x.ln",
+               ".quotes[].q[].x.n",
                ".quotes[].q[].x.n4", ".quotes[].q[].x.pbasis", ".quotes[].q[].x.pe", ".quotes[].q[].x.pl",
                ".quotes[].q[].x.s", ".quotes[].q[].x.t", ".quotes[].q[].x.v"}
     assert {p for p, *_ in got if not p.startswith(".marks.")} <= allowed
