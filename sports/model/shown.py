@@ -98,7 +98,7 @@ def get_many(fids):
     if not ids or not p.exists():
         return {}
     try:
-        con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=10)
+        con = sqlite3.connect(p.as_uri() + "?mode=ro", uri=True, timeout=10)
     except sqlite3.Error:
         return {}
     out = {}
@@ -280,7 +280,7 @@ def as_shown_many(fids, platforms=None):
     if not ids or not p.exists():
         return {}
     try:
-        con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=10)
+        con = sqlite3.connect(p.as_uri() + "?mode=ro", uri=True, timeout=10)
     except sqlite3.Error:
         return {}
     cols = ("seq",) + AS_COLS
