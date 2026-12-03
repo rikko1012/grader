@@ -114,3 +114,58 @@ def test_a_fantasy_memory_stop_comes_after_c2_has_written(monkeypatch, both):
     assert st['failed'] and st['errors'] == {'MemoryError': 1}, st
     assert st['written'] == 1 and st['c2']['written'] == 1 and len(_bodies(d, 'forecasts_c2.db')) == 1
     assert _bodies(d, 'fantasy.db') == []
+
+
+# ------------------------------------------------------------------------------------------------- review fixes (MINOR 1, 2)
+
+def test_a_corrupt_fantasy_journal_never_stops_status_json(monkeypatch, both):
+    """A fantasy.db that cannot be read gives an error inside the fantasy block; status_doc still returns the cohort-1 keys
+    and the c2 block, so status.json keeps being written (it used to raise and leave the whole file stale)."""
+    d, m, fixed = both
+    _pass(m, fixed, [])
+    (d / 'fantasy.db').write_bytes(b'not a sqlite database ' * 64)
+    status = w.status_doc(w.Capture(), {'passes': 1})
+    assert status['forecasts']['total'] == 1 and status['worker'] == {'passes': 1} and 'lines' in status
+    assert status['c2']['forecasts']['total'] == 1
+    assert status['fantasy']['flag'] == F.FLAG and status['fantasy']['error'] and status['fantasy']['release_allowed'] is False
+    assert 'total' not in status['fantasy']
+
+
+class _Child:
+    """A fake child process that exits 0 once the fake clock reaches done_at (None = runs until killed)."""
+
+    def __init__(self, t, done_at=None):
+        self.t, self.done_at, self.returncode = t, done_at, None
+
+    def poll(self):
+        if self.returncode is None and self.done_at is not None and self.t[0] >= self.done_at:
+            self.returncode = 0
+        return self.returncode
+
+    def kill(self):
+        self.returncode = -9
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+def test_a_pass_refused_for_memory_runs_before_the_c2_fit(monkeypatch, journal):  # noqa: F811
+    """Cohort-1 passes come first: a pass refused for memory keeps its place, so when headroom returns the next spawn is
+    that pass (at its 300 s retry), not the c2 fit (which could hold the single child slot for up to FIT_TIMEOUT). The c2
+    fit starts once that pass has finished."""
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
+    monkeypatch.setenv(C2_FLAG, '1')
+    monkeypatch.delenv(F.FLAG, raising=False)
+    t = [1000.0]                                         # a pass is due on the first loop (as at worker start)
+    adm = []
+
+    def admission(reserve):
+        adm.append((t[0], reserve))
+        return {'allowed': t[0] >= 1100}                 # memory short for the first 100 s
+    monkeypatch.setattr(w, 'admission', admission)
+    spawns = []
+    w.main(sleep=lambda s: t.__setitem__(0, t[0] + s), loops=7, clock=lambda: t[0],
+           spawn=lambda: spawns.append(('pass', t[0])) or _Child(t, done_at=t[0] + 30),
+           spawn_c2=lambda: spawns.append(('c2fit', t[0])) or _Child(t))
+    assert spawns == [('pass', 1300.0), ('c2fit', 1360.0)], (spawns, adm)
+    assert adm[0] == (1000.0, w.PASS_RESERVE_MB) and not [a for a in adm if 1000 < a[0] < 1300]   # no c2 admission while the pass waits

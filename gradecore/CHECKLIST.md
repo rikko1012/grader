@@ -167,6 +167,8 @@ Finish and test the missing connections rather than adding duplicate screens.
   worker exactly. Both on: the pass child runs cohort 1, then c2 `forecast_listed` (never raises), then the fantasy cohort
   (its `_guard` MemoryError can stop only what comes after it, so c2 is never starved); status.json carries `c2` and
   `fantasy` blocks. The c2 fit child is the only other child kind (one child at a time); fantasy has no child of its own.
+  A pass refused for memory keeps its place: the c2 fit is not spawned until that pass has been admitted (so a fit can
+  never take the slot ahead of a waiting pass), and a fantasy.db read fault stays inside the `fantasy` status block.
 - **Accuracy and profit are separate.** Calibration says stated chances match results; profit needs results above break-even. Neither proves the other, and each is reported on its own.
 - **Coverage is reported with accuracy.** Every grade change shows the accuracy change and how many letters changed. Fewer grades is not an accuracy gain.
 - **Unknown payouts stay unknown.** Verified official PrizePicks base payout tiers are shown as a reference, not an entry-specific promise. Goblin/demon overrides and live EV/stakes still require the applicable contest payout and validated probabilities.

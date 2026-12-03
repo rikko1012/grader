@@ -1151,16 +1151,20 @@ def _fantasy_status():
     imports dota_fantasy (numpy) in either state: the worker parent calls this every loop."""
     if not fantasy_on():
         return {}
-    con = fantasy_db()
     try:
-        return {'fantasy': {'flag': FANTASY_FLAG, 'total': con.execute('SELECT count(*) FROM forecasts').fetchone()[0],
-                            'by_model_version': dict(con.execute('SELECT model_version,count(*) FROM forecasts GROUP BY 1').fetchall()),
-                            'last_made_at': con.execute('SELECT max(made_at) FROM forecasts').fetchone()[0],
-                            'models': con.execute('SELECT count(*) FROM models').fetchone()[0],
-                            'withdrawals': con.execute('SELECT count(*) FROM withdrawals').fetchone()[0],
-                            'bytes': cap.db_bytes('fantasy.db'), 'release_allowed': False}}
-    finally:
-        con.close()
+        con = fantasy_db()
+        try:
+            return {'fantasy': {'flag': FANTASY_FLAG, 'total': con.execute('SELECT count(*) FROM forecasts').fetchone()[0],
+                                'by_model_version': dict(con.execute('SELECT model_version,count(*) FROM forecasts GROUP BY 1').fetchall()),
+                                'last_made_at': con.execute('SELECT max(made_at) FROM forecasts').fetchone()[0],
+                                'models': con.execute('SELECT count(*) FROM models').fetchone()[0],
+                                'withdrawals': con.execute('SELECT count(*) FROM withdrawals').fetchone()[0],
+                                'bytes': cap.db_bytes('fantasy.db'), 'release_allowed': False}}
+        finally:
+            con.close()
+    except Exception as e:
+        # like _c2_status: a fantasy journal fault stays inside the fantasy block and never stops status.json being written
+        return {'fantasy': {'flag': FANTASY_FLAG, 'error': cap.safe_error(e), 'release_allowed': False}}
 
 
 def _c2_status():
@@ -1181,6 +1185,7 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
     capture = Capture()
     worker = {'started_at': now_iso(), 'passes': 0, 'pass_timeouts': 0, 'pass_refused': 0, 'pid': os.getpid()}
     child, child_at, last_pass = None, 0.0, 0.0
+    pass_pending = False            # a pass refused for memory keeps its place ahead of the c2 fit (cohort-1 passes come first)
     child_kind = 'pass'             # 'c2fit' only with SCOUT_DOTA_FORECAST_C2=1 (one child at a time, either kind)
     lock = None
     n = 0
@@ -1233,14 +1238,16 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
                     if adm['allowed']:
                         child, child_at, last_pass = spawn(), now, now
                         worker['passes'] += 1
+                        pass_pending = False
                     else:
                         worker['pass_refused'] += 1
                         last_pass = now
+                        pass_pending = True
                     worker['admission'] = adm
                 except Exception as e:
                     worker['spawn_error'] = cap.safe_error(e)
                     last_pass = now
-            if child is None and _c2_enabled():
+            if child is None and not pass_pending and _c2_enabled():
                 try:
                     started = _c2_maybe_spawn(worker, spawn_c2)
                     if started is not None:
@@ -1285,7 +1292,8 @@ def _c2_mark(reason):
 
 def _c2_maybe_spawn(worker, spawn_c2=None):
     """A c2 fit child when the c2 fit is due, no listed offer starts within dota_cohort2.NEAR_START_S (cohort-1 passes come
-    first) and memory admits it. -> the child or None."""
+    first) and memory admits it. -> the child or None. main() never calls this while a pass refused for memory is waiting for
+    its retry: that pass takes the child slot first."""
     import dota_cohort2
     due, why = dota_cohort2.fit_due()
     if not due:
