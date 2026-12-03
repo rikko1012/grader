@@ -145,6 +145,7 @@ def eligible(f, now):
 def _run(sport, clock, budget_s, get, read_history):
     t_start = time.monotonic()
     deadline = t_start + budget_s
+    _RUN['deadline'] = deadline
     now = clock()
     root = boards.root(sport)
     d = root / DIR_NAME
@@ -270,7 +271,7 @@ DOMESTIC = ('eng.1', 'esp.1', 'ger.1', 'ita.1', 'fra.1', 'ned.1', 'por.1', 'sco.
 # Per-run read cache (the learning job is one single-threaded process; _run resets it at start and closes at end):
 # one read-only connection and one resolved path per store, and event rows memoised per (store, event, before). Every
 # read of one run uses the same `before` (the run's start, rounded up), so teammates share their match lookups.
-_RUN = {'cons': {}, 'paths': {}, 'events': {}}
+_RUN = {'cons': {}, 'paths': {}, 'events': {}, 'deadline': None}
 
 
 def _reset_run_cache():
@@ -279,7 +280,7 @@ def _reset_run_cache():
             con.close()
         except Exception:
             pass
-    _RUN['cons'], _RUN['paths'], _RUN['events'] = {}, {}, {}
+    _RUN['cons'], _RUN['paths'], _RUN['events'], _RUN['deadline'] = {}, {}, {}, None
 
 
 def _store_path(base, competition):
@@ -379,6 +380,10 @@ def _read_history(competition, player_id, event_id, stat, before):
     domestic = None
     if competition.startswith(UEFA_PREFIX):
         for comp in DOMESTIC:
+            if _RUN['deadline'] is not None and time.monotonic() >= _RUN['deadline']:
+                # never past the shadow's budget: the line says so and the scorer excludes it (no silent gap)
+                domestic = {'competition': None, 'games': [], 'incomplete': 'budget'}
+                break
             dpath = _store_path(base, comp)
             if dpath is None:
                 continue

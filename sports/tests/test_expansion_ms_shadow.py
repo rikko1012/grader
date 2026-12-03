@@ -255,7 +255,7 @@ def test_slow_poll_cannot_starve_the_logger(root, monkeypatch):
     took = _t.monotonic() - t0
     assert out['logged'] == 3 and out['budget_left'] == 0
     assert out['poll_timeouts'] == 1 and out['polls'] == 1          # the first slow answer stops polling for this run
-    assert took < 4.0 * 0.4 + 0.5                                     # the poll's own hard budget, then the logger
+    assert took < 3.5                                                 # poll's hard budget (1.6 s), then the logger
     st = json.loads((root / ms.DIR_NAME / 'state.json').read_text())
     assert st['poll_backoff_until']                                   # the failure is cached: no retry next run
 
@@ -485,5 +485,57 @@ def test_fast_history_read_matches_the_live_history_rule(root, tmp_path):
                 live = history.history_games(str(path), history._file_signature(path), pid, stat, 'regulation', before)
                 fast = ms._player_stat_games(ms._con(path), path, pid, stat, 'regulation', before)
                 assert fast == live and len(live) <= 20
+    finally:
+        ms._reset_run_cache()
+
+
+def _store_with_games(tmp_path, comp, pid, n=5):
+    from contextlib import closing
+    from sports import store
+    from sports.contracts import Event, StatObservation
+    from sports.expansion import isolated_database
+    path = isolated_database(tmp_path, comp)
+    rows = []
+    for i in range(n):
+        eid = f'soccer:espn:{comp}:{comp[:3]}{i}:{comp[:3]}{i}'
+        start, known = f'2026-11-{1 + i:02}T15:00:00Z', f'2026-11-{2 + i:02}T10:00:00Z'
+        rows += [Event(eid, 'soccer', 2026, 'unknown', None, None, start, 'espn', status='final', observed_at=known, known_at=known),
+                 StatObservation(eid, 'soccer', pid, 'player', 'regulation', 'no', 'minutes', 'minutes', 90.0, 'played', 'fotmob', str(i), True, known, known),
+                 StatObservation(eid, 'soccer', pid, 'player', 'regulation', 'no', 'passes_attempted', 'count', 40.0, 'played', 'fotmob', str(i), True, known, known)]
+    with closing(store.connect(path)) as c:
+        store.put_many(c, rows)
+    return path
+
+
+def test_history_read_never_uses_the_full_event_scan(root, tmp_path, monkeypatch):
+    # local measurement: store._any_event scans every event row (~2.5 s a forecast on 12k events); the shadow must not
+    from sports import store
+    pid = 'soccer:player:espn:7'
+    _store_with_games(tmp_path, 'eng.1', pid)
+
+    def scan(*a, **k):
+        raise AssertionError('full event scan used')
+    monkeypatch.setattr(store, '_any_event', scan)
+    reset = getattr(ms, '_reset_run_cache', lambda: None)
+    reset()
+    try:
+        got = ms._read_history('eng.1', pid, 'x', 'passes_attempted', '2026-11-30T00:00:00Z')
+    finally:
+        reset()
+    assert len(got['games']) == 5 and got['games'][0]['min'] == 90.0
+
+
+def test_domestic_scan_stops_at_the_deadline(root, tmp_path, monkeypatch):
+    import time as _t
+    pid = 'soccer:player:espn:7'
+    _store_with_games(tmp_path, 'uefa.champions', pid, 2)
+    _store_with_games(tmp_path, 'eng.1', pid, 3)
+    ms._reset_run_cache()
+    try:
+        ms._RUN['deadline'] = _t.monotonic() - 1
+        got = ms._read_history('uefa.champions', pid, 'x', 'passes_attempted', '2026-11-30T00:00:00Z')
+        assert got['domestic'] == {'competition': None, 'games': [], 'incomplete': 'budget'} and len(got['games']) == 2
+        ms._RUN['deadline'] = None
+        assert ms._read_history('uefa.champions', pid, 'x', 'passes_attempted', '2026-11-30T00:00:00Z')['domestic']['competition'] == 'eng.1'
     finally:
         ms._reset_run_cache()
