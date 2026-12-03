@@ -1631,3 +1631,12 @@ html[data-upgrade] .h-save.u-dialog form>div>button{flex:none;height:auto;min-he
 #u-hub .h-card .h-dota-table abbr{text-decoration:none;cursor:help}
 #u-hub .h-card .h-dota-avg{display:block;color:#93a4b9;font-size:11px}
 @media (max-width:480px){#u-hub .h-card .h-dota-table{font-size:11.5px}#u-hub .h-card .h-dota-table td,#u-hub .h-card .h-dota-table th{padding:5px 4px}}
+
+/* Dota model estimates (SCOUT_DOTA_FORECAST_SHOW): same tiles and stat groups as the rest of the card, one blue accent */
+#u-hub .h-dota-explain{margin:10px 0 0;padding:9px 11px;border-left:2px solid #4b6d99;background:#141a22;font-size:12.5px;line-height:1.5;color:#dbe4ef}
+#u-hub .h-dota-est .h-stat-groups{margin-top:10px}
+#u-hub .h-dota-reasons li{margin:3px 0}
+#u-hub .h-dota-eff{font:600 11.5px 'DM Mono',monospace;color:#9cc4ff;white-space:nowrap}
+#u-hub .h-dota-eff.down{color:#a1b0c3}
+#u-hub .h-dota-cell .h-direction-options b{color:#9cc4ff}
+#u-hub #hub-table .h-dota-cell .h-scout-grade{margin-left:6px}   /* the shared gap:0 rule would glue the label to the chance */

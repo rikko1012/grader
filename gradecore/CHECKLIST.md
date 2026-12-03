@@ -86,6 +86,51 @@ Finish and test the missing connections rather than adding duplicate screens.
 
 - Dota (2026-12-02): `dota_projection_candidate.py` is an isolated research boundary using SavedProjection and assess. It never writes existing forecasts or publishes letters/stakes. Candidate source/model/result records are append-only in a grader-owned local SQLite research store (DOTA_CANDIDATE_JOURNAL); the grader is read-only on the collector's `dota` schema. `Offer.offered_sides` (default None = both, unchanged for every other sport) limits `assess` to the sides the platform offers. Remaining: verified pre-match roster coverage, prospective calibration and release evaluation; no member-grade promotion is enabled.
 - Dota capture (2026-12-03, branch claude/dota-capture-1203, flag `SCOUT_DOTA_FORECAST_JOB`, default off): one supervised low-priority worker process (`dota_forecast_worker`) appends every PrizePicks/Underdog Dota line revision (`dota_capture`, per-read presence rows) and frozen pre-match forecasts from the existing engine to append-only SQLite under `DATA_DIR/dota/forecast/` (identity = platform offer id + revision + platform player + event + stat + scope + line + model version/artifact; offered sides only; push and void separate; per-input availability). Platform -> DLTV identity only by the exact proof chain or a verified alias (`dota_identity`); ambiguous = unmatched, counted. Nothing member-facing; owner status at `/admin/dota/capture.json`. This is the DOTA-REL-1 population only: no evaluation, letter, stake or slip change.
+- Dota release gate (2026-12-03, branch claude/dota-grading-1203-eval): `gradecore/dota_policy.py` registers dota-gp-1,
+  fail closed. No Dota letter, stake or slip eligibility, label "Model estimate", until BOTH a DOTA-REL-1 look artifact
+  (`gradecore/dota_release.py`, EVAL_PROTOCOL.md sha256 4e73480b...) for the exact model version passes all six thresholds
+  AND the owner sets `SCOUT_DOTA_GRADES_PROMOTED=<that cohort id>`. With both, letters / stakes come from the unchanged
+  `policy.grade_offer`. The four live sports never read it; `GRADE_POLICY_VERSION` stays gp-3 (it is stamped into every
+  Grade and every shadow-capture key, so a bump would change four-sport output for a change that alters none of it).
+  `scorecard.cluster_ci` gained `level` (default bit-identical) for the protocol's 98.75% interval. Rows come from
+  `python -m dota_release_export` (read-only); `python -m gradecore dota-release` writes owner-only progress / look files,
+  shown on /admin/diagnostics from the saved file. First run 2026-12-03: not evaluable yet (0 frozen forecasts; 10 of 10
+  PrizePicks props seen 30+ min before start had none). DEV-1 (historical, development only) never enters this gate.
+  Review fixes (2026-12-03): the export now reads the worker's own journal (`forecasts.db` forecasts; `lines.db`
+  offer_states + reads, digest-only reads resolved) read-only, so a saved Underdog forecast reaches selection; the protocols
+  are in `gradecore/dota_protocol/` (sha-pinned). The runner uses the wall clock: a supplied `--now` may not be later than
+  it, is stamped `now_source: supplied`, and dota_policy refuses such a look; threshold 1 counts days only to the newest
+  row timestamp; no win/loss split before a look; rows without timestamps are left out and counted; a lost looks.json is
+  rebuilt from the digest-checked look files (an edited one stops the cohort for owner review); selection compares the
+  offer revision and uses the latest observed start. `dnp_or_standin` only on a complete ten-player map, else unknown.
+  Remaining: a scheduled daily run; ct-3 daily after a pass (EVAL_PROTOCOL section 8) is NOT implemented, so promoted
+  letters must not be wired before it; the worker records no per-prop refusal rows (coverage says "no_forecast_saved").
+- Dota member display (2026-12-03, branch claude/dota-grading-1203, flag `SCOUT_DOTA_FORECAST_SHOW`, default off; off = the
+  origin/main board and cards byte for byte): `dota_estimates` reads the capture worker's `forecasts.db` read-only in a
+  background thread; rows show the latest frozen forecast of their exact offer revision as a separate `dota_estimate` block,
+  labelled by `dota_policy.grade` ("Model estimate", the exact card explanation, offered sides only). scout.* stays empty and
+  slip_ok False even if a cohort were promoted: promoted letters/stakes/slips (scout fields, check_leg, settlement) are NOT
+  wired yet. Reasons = measured effect of each artifact-consumed input (O(keys), cached per forecast id; lane inputs carry
+  their own window and group labels). Review fixes (2026-12-03): the worker appends a `withdrawals` mark when an offer it
+  forecast is later excluded (identity, late input, engine refusal) and the display hides older forecasts of that revision; a
+  changed lineup, a moved start or a withdrawn newest forecast is never held by the 1 h / 20 min gap (model_version unchanged:
+  compact() and FIT_SETTINGS untouched). The display checks the row's CURRENT start (reschedules), withholds the estimate and
+  the card's player data when the card's DLTV player differs from the forecast's proof-chain player (counted in status), and
+  shows member chances between 0.1% and 99.9%. A row without a forecast stays main's row and card (no status label).
+  Known limits, owner decisions (not changed here):
+  * Fit/serve availability: the production fit (`fit_bundle` -> `timed_maps`) keeps collector `first_seen_at` for
+    timing-verified maps; 8,378 of 9,434 exported games were first stored 2026-12-02/03 by the backfill, so training rests
+    mostly on NULL-first_seen maps with reconstructed timing and short histories, while serving sees the full window. DEV-1
+    used reconstructed match-end availability on every map, 12 months and a fixed split. The served artifact is therefore
+    NOT the DEV-1 model; DEV-1 is never cited for served estimates. Changing it is an engine / FIT_SETTINGS change with a new
+    model_version (new cohort): owner call. Lane keys may enter the artifact mid-cohort as post-Dec-3 lane rows precede
+    training games (the artifact id changes; the model_version cohort does not).
+  * Training examples use each map's realized lineup and recorded roles (only hero / lane are stripped); serving uses the
+    pre-match series roles. DEV_PROTOCOL section 2 discloses this optimistic bias; it applies to the production fit too.
+  * Provenance `all_inputs_before_made_at` audits the player's own input maps and lanes plus the read times; pooled inputs
+    (opponent, lane partner / opponents, role and league pools, residual pool) rely on History.before / known(), proven by
+    tests/test_dota_forecast_supersede.py (a late opponent- or partner-only map changes no stored input).
+  * Keep DOTA_CANDIDATE_JOURNAL unset on Render: `dota_projection_public.context` (main) reads it on every Dota card.
 - **Accuracy and profit are separate.** Calibration says stated chances match results; profit needs results above break-even. Neither proves the other, and each is reported on its own.
 - **Coverage is reported with accuracy.** Every grade change shows the accuracy change and how many letters changed. Fewer grades is not an accuracy gain.
 - **Unknown payouts stay unknown.** Verified official PrizePicks base payout tiers are shown as a reference, not an entry-specific promise. Goblin/demon overrides and live EV/stakes still require the applicable contest payout and validated probabilities.

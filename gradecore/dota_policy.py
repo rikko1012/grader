@@ -1,0 +1,148 @@
+"""dota-gp-1: the registered Dota grade policy. Fail closed: no letter, no stake, slip_ok False, label "Model estimate".
+
+A Dota letter / stake / slip eligibility exists ONLY when BOTH hold:
+  1. a release-evaluation artifact (gradecore.dota_release, protocol DOTA-REL-1, EVAL_PROTOCOL.md sha256 below) for the
+     EXACT model version of the forecast, intact (its digest re-checks), evaluated on the wall clock (never a supplied
+     --now), whose verdict is "eligible_for_owner_review" and whose threshold table passes every row; and
+  2. the owner's explicit promotion flag names that same cohort: SCOUT_DOTA_GRADES_PROMOTED=<cohort id>. "1", "true" or
+     any other value is not a promotion. Promotion is the owner's decision; nothing here sets the flag.
+Anything else (no artifact, a corrupt or edited file, another model version, a failed or not-yet-evaluable verdict, the
+flag alone, the artifact alone) gives the withheld answer below. Once both hold, the letter, stake and side come from the
+shared policy.grade_offer, unchanged: the same cuts, break-evens and caps as every other sport.
+
+The four live sports never read this module. It changes no shared number, so GRADE_POLICY_VERSION (stamped into every
+Grade and into shadow-capture keys) is not bumped; Dota output carries its own POLICY id.
+"""
+import hashlib
+import json
+import math
+import os
+import time
+from pathlib import Path
+
+from . import payouts, policy
+
+POLICY = "dota-gp-1"
+PROTOCOL = "DOTA-REL-1"
+PROTOCOL_SHA256 = "4e73480b22bbf935e904bb01712f739ed2ef309ec1633c66ef92b9be13c80c57"
+ARTIFACT_SCHEMA = "dota-release-eval-1"
+ELIGIBLE = "eligible_for_owner_review"
+THRESHOLD_IDS = (1, 2, 3, 4, 5, 6)          # EVAL_PROTOCOL section 7: a look must carry all six, each passed
+PROMOTE_ENV = "SCOUT_DOTA_GRADES_PROMOTED"
+MEMBER_LABEL = "Model estimate"
+CARD_EXPLANATION = ("Dota predictions are being evaluated against upcoming match results. "
+                    "Letter grades and stakes are not available yet.")
+CHECK_S = 30.0
+DISPLAY_MIN, DISPLAY_MAX = 0.001, 0.999     # a member chance is shown between 0.1% and 99.9% (never 0% / 100%)
+
+_cache = {"key": None, "doc": None, "t": 0.0}
+
+
+def body_digest(doc):
+    """sha256 of the artifact without its own "digest" field (sorted keys, compact): an edit anywhere breaks it."""
+    body = {k: v for k, v in doc.items() if k != "digest"}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
+def artifact_problems(doc, model_version):
+    """-> [] when the artifact authorises a letter for model_version, else the reasons (owner tools only)."""
+    if not isinstance(doc, dict):
+        return ["no release evaluation"]
+    out = []
+    if doc.get("schema") != ARTIFACT_SCHEMA:
+        out.append("not a Dota release evaluation")
+    if doc.get("protocol") != PROTOCOL or doc.get("protocol_sha256") != PROTOCOL_SHA256:
+        out.append("evaluated under another protocol")
+    try:
+        if doc.get("digest") != body_digest(doc):
+            out.append("artifact digest does not match its contents")
+    except (TypeError, ValueError):
+        out.append("artifact digest does not match its contents")
+    if doc.get("now_source") != "wall_clock":
+        out.append("evaluated with a supplied clock")
+    cohort = doc.get("cohort") or {}
+    if not model_version or cohort.get("model_version") != model_version:
+        out.append("evaluated model version differs from the forecast's")
+    rows = doc.get("thresholds")
+    if doc.get("kind") != "look" or doc.get("verdict") != ELIGIBLE or not isinstance(rows, list)             or sorted(r.get("id") for r in rows if isinstance(r, dict)) != list(THRESHOLD_IDS)             or not all(isinstance(r, dict) and r.get("pass") is True for r in rows):
+        out.append("release evaluation has not passed")
+    return list(dict.fromkeys(out))
+
+
+def promotion_problems(doc, env=None):
+    flag = (os.environ if env is None else env).get(PROMOTE_ENV, "").strip()
+    cohort = ((doc or {}).get("cohort") or {}).get("id") if isinstance(doc, dict) else None
+    if not flag:
+        return ["owner has not promoted Dota letters"]
+    if not cohort or flag != cohort:
+        return ["owner promotion names another cohort"]
+    return []
+
+
+def status(doc, model_version, env=None):
+    """{"letters": bool, "reasons": [...]} - both the artifact and the owner flag are required."""
+    reasons = artifact_problems(doc, model_version) + promotion_problems(doc, env)
+    return {"policy": POLICY, "letters": not reasons, "reasons": reasons}
+
+
+def load(path):
+    """The release artifact at `path` (supplied by the caller: this package knows no data folder), or None when missing or
+    unreadable. Re-read when the file changes; checked at most every CHECK_S seconds."""
+    if not path:
+        return None
+    now = time.time()
+    p = Path(path)
+    try:
+        key = (str(p), p.stat().st_mtime_ns, p.stat().st_size)
+    except OSError:
+        key = (str(p), None, None)
+    if key == _cache["key"] and now - _cache["t"] < CHECK_S:
+        return _cache["doc"]
+    doc = None
+    if key[1] is not None and key[2] <= 8 * 1024 * 1024:
+        try:
+            doc = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            doc = None
+    _cache.update(key=key, doc=doc if isinstance(doc, dict) else None, t=now)
+    return _cache["doc"]
+
+
+def display_chance(p):
+    """The chance a member sees (0.1%..99.9%). Display only: release scoring and the letter path use the unclamped value."""
+    return min(DISPLAY_MAX, max(DISPLAY_MIN, float(p)))
+
+
+def _decided(p_over, p_under, p_push):
+    for v in (p_over, p_under, p_push):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= 1:
+            raise ValueError("chances must be finite numbers between 0 and 1")
+    if abs(p_over + p_under + p_push - 1) > 1e-6:
+        raise ValueError("chances must sum to 1")
+    d = p_over + p_under
+    return (None, None) if d <= 0 else (p_over / d, p_under / d)
+
+
+def grade(p_over, p_under, p_push, offered_sides, book, model_version, artifact=None, env=None,
+          variant=payouts.STANDARD_VARIANT, flags=()):
+    """One Dota offer. p_* are the engine's chances conditional on every scoped map being played (P(void) is separate).
+
+    The shown chance of a side is P(side) / (P(over) + P(under)), the chance given a decided result, for OFFERED sides
+    only: an unoffered side has no chance at all. Withheld: no letter, no stake, no chosen side (a one-sided line's chance
+    is information, never a pick), slip_ok False, label "Model estimate"."""
+    sides = tuple(s for s in ("over", "under") if s in (offered_sides or ()))
+    po, pu = _decided(p_over, p_under, p_push)
+    chances = {s: (po if s == "over" else pu) for s in sides}
+    st = status(artifact, model_version, env)
+    base = {"policy": POLICY, "model_version": model_version, "offered_sides": list(sides), "chances": chances,
+            "label": MEMBER_LABEL, "explanation": CARD_EXPLANATION, "letter": None, "stake_units": 0.0,
+            "slip_ok": False, "chosen_side": None, "chosen_p": None, "letters": False}
+    if not st["letters"] or not sides or po is None:
+        return {**base, "withheld": st["reasons"] or ["no decided chance"]}
+    g = policy.grade_offer(po, pu, sides, book, variant=variant, flags=flags)
+    gr = g["grade"]
+    letter = gr.letter if gr is not None else None
+    return {**base, "letters": True, "withheld": [], "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
+            "letter": letter, "stake_units": gr.stake_units if gr is not None else 0.0,
+            "slip_ok": letter is not None, "label": g["label"] if letter is not None else MEMBER_LABEL,
+            "reasons": list(gr.reasons) if gr is not None else [], "shared_policy": g["policy"]}

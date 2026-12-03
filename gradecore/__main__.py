@@ -5,6 +5,8 @@
                reliability_<sport>_<stamp>.json + .md, with the <= 3-point rule the release gate enforces
   cs2-local    a picks.db copy, opened read-only -> rows JSONL through gradecore.history.cs2 (+ .selection.json);
                --list prints the model versions in the copy instead
+  dota-release DOTA-REL-1 prospective release check: rows JSONL (dota_release_export) -> progress / look files and
+               latest.json in --out (owner tools only; a look file is written once and never replaced)
 
 The output folder is --out or SCOUT_GRADECORE_ARTIFACTS. An existing artifact is never overwritten without --replace.
 Every artifact carries release_allowed=false: a passing report is evidence for the owner's review, never permission to
@@ -18,7 +20,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import calibrate, evaluation, history
+from . import calibrate, dota_release, evaluation, history
 from .VERSION import GRADE_POLICY_VERSION
 
 MAX_GAP = 0.03                     # release.readiness: every held-out bin within three points
@@ -220,6 +222,16 @@ def run_cs2_local(args):
     return 0
 
 
+# --------------------------------------------------------------------------------------------------- dota-release
+def run_dota_release(args):
+    out = _out_dir(args.out)
+    summary = dota_release.run(read_rows(args.rows), out, now=args.now)
+    print(json.dumps({k: summary[k] for k in ('generated_at', 'coverage', 'cohorts') if k in summary} |
+                     {'verdict': summary.get('verdict'), 'why': summary.get('why'), 'release_allowed': False},
+                     indent=1, allow_nan=False, default=str))
+    return 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog='python -m gradecore', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='cmd', required=True)
@@ -249,6 +261,11 @@ def main(argv=None):
     c.add_argument('--rows-out', default=None, help='rows JSONL path (default: <out>/cs2_rows_<version>_<stamp>.jsonl)')
     c.add_argument('--out', default=None)
     c.set_defaults(fn=run_cs2_local)
+    d = sub.add_parser('dota-release', help='DOTA-REL-1 prospective release check (owner tools)')
+    d.add_argument('--rows', action='append', required=True, help='rows JSONL from python -m dota_release_export')
+    d.add_argument('--out', default=None)
+    d.add_argument('--now', default=None, help='evaluation time (ISO, with timezone); default now')
+    d.set_defaults(fn=run_dota_release)
     args = p.parse_args(argv)
     return args.fn(args)
 

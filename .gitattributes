@@ -1,2 +1,3 @@
 scraper_repair/*.patch -text
 sports/model/artifacts/*.gz binary
+gradecore/dota_protocol/*.md -text

@@ -609,9 +609,48 @@ export function mount(C) {
       H.mxRetry=setTimeout(()=>{const v=visibleSports().filter(s=>again.includes(s)&&!H.mx[s]);if(!MX||!edgeVisible()||!v.length)return;
         v.forEach(s=>{tries[s]=(tries[s]||0)+1;});loadMarketEdge(v);},5000*2**n);}
   }
+  /* ---- Dota model estimates (SCOUT_DOTA_FORECAST_SHOW; the server sends r.dota_estimate and doc.dota only with it on). The label is
+     the gradecore Dota policy's ("Model estimate"): chances for the OFFERED side(s) at the exact line, never a side, a letter, a Lean,
+     a stake or an add. Validation progress never shows here (owner tools only). ---- */
+  const dotaChances = e => ['over','under'].filter(sd=>num(e?.chances?.[sd]));
+  function dotaCell(r) {
+    const e=r.dota_estimate, sides=dotaChances(e), one=sides.length===1;
+    return `<div class="h-scout h-dota-cell"><div class="h-direction-options" aria-label="${one?'Model estimate for the offered side':'Model estimates for both sides'}">${sides.map(sd=>`<span>${sideWord(sd)} <b>${pct(e.chances[sd])}</b></span>`).join('')}${one?`<span class="h-one-side">${sideWord(sides[0])} only</span>`:''}</div><div class="h-scout-grade"><span class="h-grade-text h-est" title="${esc(e.explanation)}">${esc(e.label)}</span></div></div>`;
+  }
+  const signed = v => (v>0?'+':v<0?'−':'')+Math.abs(Math.round(v)).toLocaleString('en-US');
+  const ROLE_OF = {1:'Carry',2:'Mid',3:'Offlane',4:'Soft support',5:'Hard support'}, LANE_OF = {safe:'Safe lane',mid:'Mid lane',off:'Off lane'};
+  function dotaEstimateHtml(r,e,side) {
+    const stat=esc((r.market.stat_label||'').replace(/^MAPS? [\d-]+ /i,'').toLowerCase()), line=esc(r.offer.line), sides=dotaChances(e);
+    const tile=(b,label,small='')=>`<div class="h-tile"><b>${b}</b><span>${label}</span>${small?`<small>${small}</small>`:''}</div>`;
+    const range=Array.isArray(e.range80)?`${esc(e.range80[0])}–${esc(e.range80[1])}`:'—';
+    const tiles=sides.map(sd=>tile(pct(e.chances[sd]),`${sideWord(sd)} ${line}`,'Chance, decided result'))
+      .concat([tile(num(e.projection)?f1(e.projection):'—','Average',stat),tile(num(e.median)?esc(e.median):'—','Median',stat),tile(range,'80% range',stat)])
+      .concat(num(e.p_push)&&e.p_push>0?[tile(pct(e.p_push),`Push at ${line}`,'Kept separate')]:[])
+      .concat(num(e.p_void)&&e.p_void>=0.001?[tile(pct(e.p_void),'Void chance','A scoped map not played')]:[]);   /* any scope (Map 3 most of all) */
+    const reasons=(e.reasons||[]).map(x=>`<li>${esc(x.label)} <b>${esc(x.value)}</b> <span class="h-dota-eff ${x.effect>0?'up':'down'}">${x.effect>0?'+':'−'}${esc(Math.abs(x.effect).toFixed(1))} ${stat}</span></li>`).join('');
+    const ln=e.lane, who=ps=>(ps||[]).map(p=>`${esc(p.nickname||'Unknown')}${ROLE_OF[p.role]?` <small>${ROLE_OF[p.role]}</small>`:''}`).join(', ');
+    const lane=ln&&ln.lane?`<section class="h-stat-group"><h5>Lane matchup</h5><dl>
+        <div><dt>Expected lane</dt><dd>${esc(LANE_OF[ln.lane]||ln.lane)}${ln.opposing_lane?` vs ${esc(LANE_OF[ln.opposing_lane]||ln.opposing_lane)}`:''}</dd></div>
+        <div><dt>Lane partner</dt><dd>${ln.partners?.length?who(ln.partners):'None (solo lane)'}</dd></div>
+        <div><dt>Opposite lane</dt><dd>${ln.opponents?.length?who(ln.opponents):'—'}</dd></div>
+        ${num(ln.pred_gold_diff10)?`<div><dt>Predicted lane gold at 10:00 <small>${ln.gold_diff_consumed?'used in this estimate':'context, not used in this estimate'}</small></dt><dd>${signed(ln.pred_gold_diff10)}${num(ln.sd_gold_diff10)?` ± ${Math.round(ln.sd_gold_diff10).toLocaleString('en-US')}`:''}</dd></div>`:''}
+      </dl><p class="h-history-note">${ln.basis==='confirmed'?'Lanes confirmed.':'Lanes from listed positions.'} Predictions use past games only.</p></section>`:'';
+    const note=sides.length===1?`<p class="h-history-note">${esc(r.offer.platform_label||'This app')} lists ${sideWord(sides[0])} only on this line: its chance is information, not a pick.</p>`:'';
+    return `<section class="h-dota-est" aria-label="${esc(e.label)}"><div class="h-sec-head"><h4>${esc(e.label)}</h4><small>${esc(r.market.period_label||'')}</small></div>
+      <div class="h-history-summary">${tiles.join('')}</div>
+      <p class="h-dota-explain">${esc(e.explanation)}</p>${note}
+      <p class="h-history-note">${num(e.p_void)?'Chances are for a decided result with every scoped map played; a push and a void are shown apart.':'Chances are for a decided result with every scoped map played.'}</p>
+      <div class="h-stat-groups">${reasons?`<section class="h-stat-group"><h5>What moved this estimate most</h5><ul class="h-dota-reasons">${reasons}</ul><p>Each figure: how much this input moves the estimate compared with a typical value for it.</p></section>`:''}${lane}${(e.not_used||[]).length?`<section class="h-stat-group"><h5>Not used in this estimate</h5><p>${(e.not_used||[]).map(esc).join(' · ')}</p></section>`:''}</div></section>`;
+  }
+  function dotaHtml(r,doc,side) {
+    const d=doc?.dota;
+    if(r.sport!=='dota'||!d)return '';
+    return d.estimate?dotaEstimateHtml(r,d.estimate,side):'';   /* no estimate: main's card, no status label (owner rule: hide, don't label); player data: main's dotaDataHtml */
+  }
   /* ONE Grader cell: side, chance and the letter (or Lean Over/Under) together. No published side = both chances, no side shown */
   function scoutCell(r) {
     const s=r.scout;
+    if(r.dota_estimate)return dotaCell(r);   /* SCOUT_DOTA_FORECAST_SHOW: the offered side(s) chance as information, never a pick */
     /* an extra book's line with no saved chance: the cell stays empty (no status sentence, owner rule 2026-10-16); with both chances
        it reads like any other row without a side */
     /* DraftKings (PR #66, reported odds without a side): the Grader cell's own parts - the prices where a chance sits, and the small-caps
@@ -740,7 +779,7 @@ export function mount(C) {
       <td class="h-c-player${['cs2','lol'].includes(r.sport)?'':' h-c-names'}">${faceOf(r,32)}<button class="h-player" data-hub="expand" data-id="${k}" aria-haspopup="dialog" aria-expanded="${open}"><b>${name}</b><small>${rowRole(r)}<span class="h-vs">${esc(r.player.team)}${esc(vs)}</span><i>${SPORTS[r.sport]}</i></small></button></td>
       <td class="h-c-market"><div class="h-mcell"><div><b title="${esc(r.market.stat_label)}">${esc(r.market.stat_label)}</b><small>${esc(r.market.period_label)}</small><small class="h-m-vs" aria-hidden="true"> · ${esc(r.player.team)}${r.player.opponent?' vs '+esc(r.player.opponent):''}</small>${MX?gapChip(r):''}</div>${toggle}</div></td>
       <td class="h-c-line h-number"><b>${esc(r.offer.line)}${kindOf(r)?`<em class="u-lt u-lt-${kindOf(r).toLowerCase()}" title="PrizePicks ${kindOf(r).toLowerCase()} line">${kindOf(r)}</em>`:''}${!kindOf(r)&&r.market.line_type!=='standard'?`<em class="u-lt">${esc(C.lineLabel(r))}</em>`:''}</b><small title="${esc(`${r.offer.platform_label}${kindOf(r)?' '+kindOf(r):''} · Grader last read this line ${r.offer.seen_at||'at an unavailable time'}`)}">${esc(BOOK_SHORT[r.offer.platform]||r.offer.platform_label)} · ${esc(age(r.offer.seen_at).replace(' ago','').replace('Just now','now').replace('Time unavailable','—'))}${r.offer.moved_from!=null?(NEXT?`<span class="h-was" title="The line moved from ${esc(r.offer.moved_from)} to ${esc(r.offer.line)}">was ${esc(r.offer.moved_from)}</span>`:` · was ${esc(r.offer.moved_from)}`):''}</small>${bookPriceSummary(r,!!r.extra?.reference_only&&(!!r.scout.side||num(r.scout.p_over)&&num(r.scout.p_under)))}${oddsLine(r)}</td>
-      <td class="h-c-proj h-number">${num(s.projection)?esc(s.projection.toFixed(1)):'—'}</td>
+      <td class="h-c-proj h-number">${num(s.projection)?esc(s.projection.toFixed(1)):num(r.dota_estimate?.projection)?esc(r.dota_estimate.projection.toFixed(1)):'—'}</td>
       <td class="h-c-scout">${scoutCell(r)}</td>
       <td class="h-c-hits">${stripHtml(r)}</td>${H.showEdge?`<td class="h-c-edge h-number">${edgeCell(r)}${belowChip(r)}${MX?booksLine(r):''}</td>`:''}${MX?`<td class="h-c-medge h-number${mxValue(r)==null?' is-empty':''}">${mxCell(r)}</td>`:''}
       <td class="h-c-compare">${g?linesCell(g):compareCell(r)}</td>
@@ -1378,7 +1417,7 @@ export function mount(C) {
   function decisionHtml(r) {
     const side=H.histSide, line=r.offer.line, s=r.scout, quotes=C.siblings(r), on=C.onSlip(r);
     const eligible=!r.extra&&!offFact(r)&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&r.offer[side].offered;   /* os-3: a line with no pick is never added */
-    const chance=C.printedChanceOf(r,side), cnote=C.chanceNote(r);   /* pb-2: the printed chance (excluding pushes on an excl_push record) */
+    const de=r.dota_estimate, chance=de?(num(de.chances?.[side])?de.chances[side]:null):C.printedChanceOf(r,side), cnote=de?null:C.chanceNote(r);   /* pb-2: the printed chance (excluding pushes on an excl_push record); Dota: the model estimate's offered-side chance */
     const pick=C.oneSided(r)||offFact(r)?gradeChip(r):s.side&&side===s.side?gradeChip(r):s.side?`<span class="h-grade-text">Grader side is ${sideWord(s.side)}</span>`:s.hold?holdChip(s):'';
     /* #24: Grader's side is not offered on this app (Over-only demon, PrizePicks one-way lines): no main Add button. The board row
        says "Side" there; the card says plainly which side the app offers, and adding that side is a secondary, labelled action. */
@@ -1391,8 +1430,8 @@ export function mount(C) {
     return `<label class="h-dec-line"><span>Line</span><select id="hub-card-line" aria-label="Line and book">${quotes.map(opt).join('')}</select></label>
       <div class="h-segment h-side-toggle" role="group" aria-label="Side">${['over','under'].map(sd=>`<button data-hub="history-side" data-id="${sd}" aria-pressed="${side===sd}">${sideWord(sd)}</button>`).join('')}</div>
       <div class="h-dec-chance"><b title="${cnote?esc(cnote):'Forecast chance'} · ${sideWord(side)} ${esc(line)}"${cnote?' data-basis="excl_push"':''}>${chance==null?'—':pct(chance)}</b>${pick?`<span class="h-dec-pick">${pick}</span>`:''}${num(s.units)&&s.side===side&&!notOffered(r)&&!C.oneSided(r)&&!r.extra?`<span class="h-dec-stake" title="Grader's stake on this line">Stake ${esc(String(s.units))}U</span>`:''}${s.side===side?belowChip(r):''}</div>
-      <div class="h-dec-proj"><b>${num(s.projection)?esc(s.projection.toFixed(1)):'—'}</b><span>Proj.</span></div>${P('prefs')&&s.side===side&&parOf(r)&&!notOffered(r)?`<small class="h-dec-size">Break-even ${esc(beOdds(parOf(r)))}${sizeText(parOf(r))?` · ${esc(sizingLabel())}: ${esc(sizeText(parOf(r)))}`:''}</small>`:''}
-      ${r.research_only&&!r.slip_ok?`<div class="h-dec-act h-dec-view"><small>${s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'Player history · forecast data is still building.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:`<div class="h-dec-act"><button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>${R.me.features?.book_links&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
+      <div class="h-dec-proj"><b>${num(s.projection)?esc(s.projection.toFixed(1)):num(de?.projection)?esc(de.projection.toFixed(1)):'—'}</b><span>Proj.</span></div>${P('prefs')&&s.side===side&&parOf(r)&&!notOffered(r)?`<small class="h-dec-size">Break-even ${esc(beOdds(parOf(r)))}${sizeText(parOf(r))?` · ${esc(sizingLabel())}: ${esc(sizeText(parOf(r)))}`:''}</small>`:''}
+      ${r.research_only&&!r.slip_ok?`<div class="h-dec-act h-dec-view"><small>${de?'View only.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'Player history · forecast data is still building.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:`<div class="h-dec-act"><button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>${R.me.features?.book_links&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
       ${!r.offer[side].offered&&!against&&!r.extra?.reference_only?'<small class="h-dec-note">This side is not offered on the selected platform.</small>':''}`;
   }
   /* ---- "Why Grader leans Over / Under" (owner 2026-11-06: "people have no idea why they should take the props"). Plain facts at the
@@ -1696,7 +1735,7 @@ export function mount(C) {
       :dotaNoSeries(doc)?`<p class="h-detail-loading">${dotaNoSeries(doc)}</p>`   /* Dota per-game rows below, no complete series: a definite fact */
       :'<p class="h-detail-loading">Game-by-game results are not available for this market. The counts above come from its saved board summary.</p>';
     const lh=doc?.history?.line_history, avgClose=num(lh?.avg_closing_l10)?tile(esc(lh.avg_closing_l10),'Avg closing line',`<small>last ${lh.closing_n_l10} ${lh.closing_eligible?'eligible ':''}${lh.closing_n_l10===1?'game':'games'} · ${esc(lh.closing_platform)}</small>`,' is-closing'):'';
-    return `${r.research_only?`<p class="h-history-note">${esc(r.scout.validation.detail)}</p>`:''}${whyHtml(r)}${PX().grade?PX().grade(r,doc,pxCtx(r)):''}${r.extra?extraOffer(r):''}<div class="h-history-summary">${hitTiles}${h2hTile}${seasonTile}${closingTile}${avgClose}</div>
+    return `${r.research_only&&!doc?.dota?.estimate?`<p class="h-history-note">${esc(r.scout.validation.detail)}</p>`:''}${dotaHtml(r,doc,side)}${whyHtml(r)}${PX().grade?PX().grade(r,doc,pxCtx(r)):''}${r.extra?extraOffer(r):''}<div class="h-history-summary">${hitTiles}${h2hTile}${seasonTile}${closingTile}${avgClose}</div>
       <section class="h-history-panel"><div class="h-sec-head"><h4>Last ${series.length||H.histN} results · ${sideWord(side)} ${esc(line)}</h4><div class="h-history-controls"><div class="h-segment" role="group" aria-label="History window">${[5,10,20].map(n=>`<button data-hub="history-window" data-id="${n}" aria-pressed="${H.histN===n}">L${n}</button>`).join('')}</div></div></div>
         ${series.length?`<p class="h-history-stats"><span>Average <b>${(series.reduce((a,g)=>a+g.value,0)/series.length).toFixed(fp2?2:1)}</b></span>${V2?`<span>Median <b>${median.toFixed(fp2?2:1)}</b></span>`:''}<span>${series.length} ${unitWord(r,series.length)}${series.length<H.histN?' shown':''}</span></p>`:''}
         ${chart}<p class="h-history-note">History uses today’s selected line, not the closing lines. Past hit rate is not a predicted chance.</p>${closingTable}</section>

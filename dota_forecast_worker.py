@@ -344,7 +344,14 @@ CREATE TABLE IF NOT EXISTS forecasts(id TEXT PRIMARY KEY, identity_key TEXT NOT 
 CREATE INDEX IF NOT EXISTS forecasts_identity ON forecasts(identity_key, made_at);
 CREATE INDEX IF NOT EXISTS forecasts_start ON forecasts(start_utc);
 CREATE TABLE IF NOT EXISTS models(artifact_id TEXT PRIMARY KEY, model_version TEXT NOT NULL, fit_at TEXT NOT NULL, body TEXT NOT NULL);
-''' + cap.APPEND_ONLY.format(t='forecasts') + cap.APPEND_ONLY.format(t='models')
+CREATE TABLE IF NOT EXISTS card_facts(forecast_id TEXT PRIMARY KEY, made_at TEXT NOT NULL, body TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS forecasts_offer ON forecasts(platform, offer_id, revision, made_at);
+CREATE TABLE IF NOT EXISTS withdrawals(id INTEGER PRIMARY KEY AUTOINCREMENT, platform TEXT NOT NULL, offer_id TEXT NOT NULL,
+    revision TEXT NOT NULL, start_utc TEXT NOT NULL, at TEXT NOT NULL, reason TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS withdrawals_offer ON withdrawals(platform, offer_id, revision, at);
+CREATE INDEX IF NOT EXISTS withdrawals_start ON withdrawals(start_utc);
+''' + cap.APPEND_ONLY.format(t='forecasts') + cap.APPEND_ONLY.format(t='models') + cap.APPEND_ONLY.format(t='card_facts') \
+  + cap.APPEND_ONLY.format(t='withdrawals')
 
 
 def forecasts_db():
@@ -541,16 +548,66 @@ def compact(forecast, state, resolution, fixture, prov, bundle, slim=False):
     return doc
 
 
+LANE_KEYS = ('pred_lane_gold_diff10', 'pred_lane_xp_diff10', 'player_lane_strength_gold', 'opponent_lane_strength_gold',
+             'player_lane_strength_xp', 'opponent_lane_strength_xp', 'player_expected_lane_rate', 'lane_h2h_games')
+
+
+def card_facts(forecast, bundle):
+    """Display facts for the member card, saved BESIDE a written forecast (table card_facts, keyed by the forecast id). Never an
+    input, never part of the forecast body, its digest or model_version: the expected lane pairing named from the
+    identity-checked fixture (roles; no draft), the engine's predicted 10:00 lane differences and the player's past lane results
+    (History.lane_features: lane rows available before made_at only), and which of those lane keys the artifact consumed (a key
+    it did not consume is shown as context, never as a reason)."""
+    facts = forecast.get('facts') or {}
+    lane = facts.get('lane_matchup') or {}
+    lf = facts.get('lane_forecast') or {}
+    me = str(forecast.get('source_player_id'))
+    keys = set(bundle['artifact']['keys'])
+
+    def who(ps):
+        return [{'nickname': p.get('nickname'), 'role': p.get('role')} for p in ps or [] if str(p.get('player_id')) != me]
+    return {'kind': 'dota_card_facts_v1', 'made_at': forecast['made_at'],
+            'lane': {'lane': lane.get('lane'), 'opposing_lane': lane.get('opposing_lane'), 'basis': lane.get('basis'),
+                     'partners': who(lane.get('allies')), 'opponents': who(lane.get('opponents'))},
+            'lane_forecast': {k: lf.get(k) for k in ('pred_gold_diff10', 'sd_gold_diff10', 'pred_xp_diff10', 'sd_xp_diff10',
+                                                     'own_gold_samples', 'opponent_gold_samples', 'h2h_games')},
+            'past_lanes': list(lf.get('past') or [])[:5],
+            'consumed': {k: k in keys for k in LANE_KEYS}}
+
+
+def write_card_facts(con, doc, forecast, bundle):
+    """Append the card facts of a forecast just written (a failure here never touches the forecast row)."""
+    body = json.dumps(card_facts(forecast, bundle), sort_keys=True, allow_nan=False, default=str)
+    with con:
+        con.execute('INSERT OR IGNORE INTO card_facts VALUES(?,?,?)', (doc['id'], doc['made_at'], body))
+
+
+def _lineup(body):
+    return ((body or {}).get('inputs') or {}).get('lineup')
+
+
 def write_forecast(con, doc, now=None):
-    """Append unless the identity already has a forecast with the same inputs, or one younger than its gap. -> reason / 'written'."""
+    """Append unless the identity already has a forecast with the same inputs and start, or one younger than its gap. A changed
+    lineup, a moved start or a withdrawn newest forecast is never held (the shown forecast would describe another roster or the
+    old schedule, or nothing would be shown). -> reason / 'written'."""
     now = time.time() if now is None else now
-    row = con.execute('SELECT made_at,inputs_digest FROM forecasts WHERE identity_key=? ORDER BY made_at DESC LIMIT 1',
+    row = con.execute('SELECT id,made_at,inputs_digest,start_utc FROM forecasts WHERE identity_key=? ORDER BY made_at DESC LIMIT 1',
                       (doc['identity_key'],)).fetchone()
-    if row and row[1] == doc['inputs_digest']:
+    moved = bool(row) and row[3] != doc['start_utc']
+    if row and not moved:
+        # the newest forecast was withdrawn from the display after it was made: the offer is forecast again now (not 'unchanged')
+        i = doc['identity']
+        mark = con.execute('SELECT max(at) FROM withdrawals WHERE platform=? AND offer_id=? AND revision=?',
+                           (i['platform'], str(i['offer_id']), i['revision'])).fetchone()[0]
+        moved = bool(mark) and _ts(mark) >= _ts(row[1])
+    if row and row[2] == doc['inputs_digest'] and not moved:
         return 'unchanged'
     gap = NEAR_GAP_S if _ts(doc['start_utc']).timestamp() - now <= NEAR_S else GAP_S
-    if row and now - _ts(row[0]).timestamp() < gap:
-        return 'recent'
+    if row and now - _ts(row[1]).timestamp() < gap and not moved:
+        prev = con.execute('SELECT body FROM forecasts WHERE id=?', (row[0],)).fetchone()
+        old, new = _lineup(json.loads(prev[0]) if prev else None), _lineup(doc)
+        if old is None or new is None or old == new:
+            return 'recent'
     i = doc['identity']
     with con:
         con.execute('INSERT OR IGNORE INTO forecasts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -558,6 +615,25 @@ def write_forecast(con, doc, now=None):
                      i['offer_id'], i['revision'], i['stat'], i['scope'], float(i['line']), i['model_version'], i['artifact_id'],
                      str(doc['dltv']['series_id']), str(doc['dltv']['player_id']), json.dumps(doc, sort_keys=True, allow_nan=False)))
     return 'written'
+
+
+def withdraw(con, state, reason, at=None):
+    """An append-only 'withdrawn' mark for an offer revision this pass no longer forecasts although an earlier pass did (identity
+    no longer proven, an input after made_at, an engine refusal). The member display hides every forecast of that revision made
+    before the mark; the forecasts themselves stay frozen for the release evaluation. One mark per forecast: none is written
+    when the newest forecast is already older than the newest mark. -> True when written."""
+    key = (state['platform'], str(state['offer_id']), state['revision'])
+    last = con.execute('SELECT max(made_at) FROM forecasts WHERE platform=? AND offer_id=? AND revision=?', key).fetchone()[0]
+    if not last:
+        return False
+    mark = con.execute('SELECT max(at) FROM withdrawals WHERE platform=? AND offer_id=? AND revision=?', key).fetchone()[0]
+    if mark and _ts(mark) >= _ts(last):
+        return False
+    at = at or now_iso()
+    with con:
+        con.execute('INSERT INTO withdrawals(platform,offer_id,revision,start_utc,at,reason) VALUES(?,?,?,?,?,?)',
+                    (*key, state['start_utc'], at, str(reason)[:80]))
+    return True
 
 
 def admission(reserve):
@@ -662,6 +738,14 @@ def _fit(st, fs, version, fcon, read_maps_fn):
         unlock(hl)
 
 
+def _withdraw(st, fcon, s, reason):
+    try:
+        if withdraw(fcon, s, reason):
+            st['withdrawn'] = st.get('withdrawn', 0) + 1
+    except Exception as e:              # display marks only: counted, the pass goes on
+        st['errors']['withdraw:' + type(e).__name__] += 1
+
+
 def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn):
     from dota_projection import History
     from dota_projection_candidate import project
@@ -737,6 +821,7 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn):
             r = resolved.get(s['state_id']) or {'status': 'unmatched', 'reason': 'not_resolved'}
             if r['status'] != 'matched':
                 st['excluded'][f"identity_{r['status']}"] += 1
+                _withdraw(st, fcon, s, f"identity_{r['status']}")
                 continue
             fixture = r['fixture']
             made = datetime.now(timezone.utc) if now_fn is None else datetime.fromtimestamp(now_fn(), timezone.utc)
@@ -750,6 +835,7 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn):
                 prov = provenance(forecast, s, r, fixture, maps_by_id, maps_read_at, fixtures_read_at, bundle, made_at)
                 if not prov['all_inputs_before_made_at']:
                     st['excluded']['input_after_made_at'] += 1
+                    _withdraw(st, fcon, s, 'input_after_made_at')
                     continue
                 doc = compact(forecast, s, r, fixture, prov, bundle, slim)
                 if datetime.now(timezone.utc) >= _ts(s['start_utc']) and now_fn is None:
@@ -758,13 +844,19 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn):
                 out = write_forecast(fcon, doc, now)
                 if out == 'written':
                     st['written'] += 1
+                    try:
+                        write_card_facts(fcon, doc, forecast, bundle)
+                    except Exception as e:      # display facts only: counted, the forecast stands
+                        st['errors']['card_facts:' + type(e).__name__] += 1
                 else:
                     st['skipped'][out] += 1
             except ValueError as e:
                 st['excluded']['engine:' + str(e)[:60]] += 1
+                _withdraw(st, fcon, s, 'engine')
             except Exception as e:          # one offer's failure never stops the others (counted by type)
                 st['errors']['offer:' + type(e).__name__] += 1
                 st['last_offer_error'] = cap.safe_error(e)
+                _withdraw(st, fcon, s, 'error')
     finally:
         fcon.close()
 
