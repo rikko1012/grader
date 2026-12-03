@@ -57,3 +57,6 @@ def test_rc1_quotes_are_a_lean_with_no_stake_and_no_band(monkeypatch):
         assert sc["projection"] == sc0["projection"]
         assert sc["units"] == 0 and sc["stake_reason"] == "Stakes remain 0.", r
         assert got[r][1]["cr"] == "rc-1"
+        card = got[r][2]                                 # the card: a Lean with no chance band, no calibration wording
+        assert card.get("lean", "").startswith("Lean ") and "letter" not in card, r
+        assert "upper" not in (card.get("letter_rule") or {}) and "calibrat" not in json.dumps(card).lower(), r

@@ -747,13 +747,16 @@ def mark_cal_unfitted(x, why):
 # treats it as cf-1 does: 0U ("Stakes remain 0."), never a slip / Auto-build leg, the board's own Lean on tracked picks,
 # no chance band on the card. Rows >= CERTAIN_P stay held by sg-2 "certain"; a cf-1 Lean keeps its own reason.
 # Pre-registered walk-forward: sports/research/RC1_PREREG.md (frozen 906f4891); RC_T = the rule's selection on all
-# decided NFL props. Result 2026-12-03 (logs nfl_role_change_1203/wf_results.json): FAILED P1 (lettered hit rate -0.007
-# pt, CI [-0.19, +0.16]); the demoted rows hit 16-13 like the rest of the board, so it is containment, not accuracy.
+# decided NFL props. Result 2026-12-03 (logs nfl_role_change_1203/wf_results.json + wf_addendum.json): FAILED P1
+# (lettered hit rate -0.007 pt, CI [-0.19, +0.16]). The walk-forward folds chose T 0.97 / 0.95 (16-13 demoted); RC_T 0.90
+# has no out-of-sample demotions behind it - in sample its [0.90, 0.999) props went 53-45 (54.1%) vs 54.97% for the rest
+# of the lettered props. These rows hit like the rest of the board: containment of the letter, not an accuracy gain.
 # NFL only: NBA >= 0.90 props went 38-6 (negative check). Off = every quote byte-identical to before.
 # SWITCH-ON BLOCKERS (open): (1) the daily gradecheck and the public record re-derive letters from chances, so they would
 # still count an rc-1 Lean as its band letter; (2) with SPORTS_NFL_PMF_CAP on, the forecast's own chance is repaired to
 # ~0.90 from below (nflfix.cap_repair bisection), so the trigger would need the pre-cap chance (the cap's reason code)
-# or capped rows would show A at 90%; (3) 0U vs the ua-1 Lean 0.5U is an owner call (cf-1 precedent: 0U).
+# or capped rows would show A at 90%; (3) 0U vs the ua-1 Lean 0.5U is an owner call (cf-1 precedent: 0U); (4) the slip
+# pool's exclusion reason for these rows reads "calibration not fitted" (sports/slips/pool.py, cf-1 wording).
 RC_VERSION = "rc-1"
 RC_T = 0.90
 RC_LEAGUES = frozenset({"nfl"})
