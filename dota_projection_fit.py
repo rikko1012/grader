@@ -217,7 +217,11 @@ def tilt_to_mean(pmf, target):
     """Exponential tilt p_k*exp(t*k) that sets the PMF mean to target (shape kept)."""
     keys = sorted(pmf)
     def mean(t):
-        w = [pmf[k]*math.exp(t*(k-keys[-1])) for k in keys]
+        # Exponents shifted by their maximum (log-sum-exp): the weights' ratios, and so the tilted PMF, are unchanged,
+        # and exp never overflows on a wide support (t < 0 with more than ~35 counts used to raise OverflowError).
+        e = [t*(k-keys[-1]) for k in keys]
+        top = max(e)
+        w = [pmf[k]*math.exp(x-top) for k, x in zip(keys, e)]
         return sum(k*x for k, x in zip(keys, w))/sum(w), w
     if target <= keys[0] or target >= keys[-1]:
         return pmf

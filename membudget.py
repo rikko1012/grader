@@ -236,7 +236,7 @@ def processes():
         if not rss:
             continue
         role = ("web" if int(d) == me else "lol" if "lol.center.worker" in cmd else "learning" if "learning.py" in cmd
-                else "other")
+                else "dota" if "dota_forecast_worker" in cmd else "other")
         out[role] = round(out.get(role, 0) + rss, 1)
     return out
 

@@ -62,11 +62,15 @@ def project(record, fixture, history, bundle, as_of):
         team['forecast']=team_layer.probabilities(team['means'][key],team['size'],record['offer']['line'],len(maps))
     except (ValueError,ZeroDivisionError,TypeError) as exc:
         team={'unavailable':str(exc),'release_allowed':False}
+    # Owner addendum e: the platform, the platform's own offer id and the model version are part of the identity.
+    platform=record['offer'].get('platform') or 'prizepicks'
     identity={k:record[k] for k in ('sport','key')}
-    identity.update(offer_id=record['offer']['offer_id'],revision=record['offer']['revision'],
+    identity.update(platform=platform,offer_id=record['offer']['offer_id'],
+                    platform_offer_id=record['offer'].get('platform_offer_id'),revision=record['offer']['revision'],
                     event_id=record['event']['id'],player_id=record['player']['id'],
                     stat=record['market']['stat'],scope=record['market']['period'],line=record['offer']['line'],
-                    sides=list(sides))
+                    sides=list(sides),model_version=bundle.get('model_version') or forecast['model_version'],
+                    artifact_id=forecast['artifact_id'])
     result={**forecast,**void,'identity':identity,'made_at':at.isoformat(),'source_series_id':fixture['series_id'],
             'source_player_id':p['player_id'],
             'facts':{**facts,'team_layer':team},'timing_verified':bundle['artifact'].get('timing_verified',False),
@@ -77,7 +81,7 @@ def project(record, fixture, history, bundle, as_of):
             history.before(history.players[p['player_id']],as_of,exclude_series=fixture['series_id']),p['hero_id'])
     result['id']=digest(result)
     offer=Offer('dota','dota',record['event']['id'],record['player']['name'],key,record['market']['period'],
-                record['offer']['line'],'prizepicks',start_utc=start.isoformat(),offered_sides=sides)
+                record['offer']['line'],platform,start_utc=start.isoformat(),offered_sides=sides)
     prediction=Prediction(forecast['p_over'],forecast['p_under'],forecast['p_push'],forecast['projection'],
                           versions={'model_version':forecast['model_version'],'artifact_version':forecast['artifact_id']})
     adapter=SavedProjection('dota',offer,prediction,result['id'],result['made_at'],str(p['team_id']),None,None)
