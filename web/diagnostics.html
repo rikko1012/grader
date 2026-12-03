@@ -36,6 +36,7 @@ select,button{font:inherit;font-size:12px;padding:11px 14px;border-radius:9px;ba
 <div id="out" class="muted">Loading…</div>
 <div id="mlstore" class="card small" aria-label="Moneyline quote store"></div>
 <div id="sportsgrades" class="card small" aria-label="Sports grade check"></div>
+<div id="dotarelease" class="card small" aria-label="Dota release check"></div>
 </div>
 <script>
 const tok = new URLSearchParams(location.search).get("token");
@@ -57,7 +58,24 @@ async function load() {
   const vers = new Set(); for (const c of ["first", "eval"]) (D.cohorts[c]?.summary || []).forEach(s => vers.add(s.version));
   $("#fver").innerHTML = `<option value="">All versions</option>` + [...vers].map(v => `<option>${esc(v)}</option>`).join("");
   PIDS.forEach(id => setVal(id, PREF[id]));            // a saved version that no longer exists falls back to All versions
-  $("#gen").textContent = "generated " + D.generated; draw();
+  $("#gen").textContent = "generated " + D.generated; draw(); drawDota();
+}
+// Dota DOTA-REL-1 release check (owner tools only): progress toward the registered thresholds, then the verdict of each
+// look. Metrics exist only in look files; nothing here is shown on a member page.
+function drawDota() {
+  const el = $("#dotarelease"), R = D && D.dota_release;
+  if (!el) return;
+  if (!R || R.state !== "ok") { el.innerHTML = `<b>Dota release check</b> · ${esc(R && R.state === "unreadable" ? "saved summary unreadable" : "not run yet")}`; return; }
+  const cov = R.coverage || {}, ex = Object.entries(cov.excluded || {}).map(([k, v]) => `${esc(k)} ${esc(v)}`).join(" · ") || "none";
+  const by = Object.entries(cov.by || {}).map(([k, v]) => `${esc(k)} ${esc(v.selected)}/${esc(v.seen)}`).join(" · ");
+  const coh = Object.entries(R.cohorts || {});
+  el.innerHTML = `<b>Dota release check</b> · ${esc(R.protocol)} · generated ${esc(R.generated_at)}${R.verdict ? ` · <b>${esc(R.verdict)}</b>` : ""}${R.why ? ` <span class="muted">(${esc(R.why)})</span>` : ""}
+    <div class="muted">Coverage: ${esc(cov.with_selected_forecast ?? 0)} of ${esc(cov.props_seen_30min_before_start ?? 0)} offered props seen 30+ min before start have a frozen forecast${by ? " · " + by : ""} · not forecast: ${ex}</div>
+    ${coh.map(([id, c]) => `<div style="margin-top:6px"><b>${esc(c.model_version || id)}</b> · <b>${esc(c.verdict)}</b>${c.look ? ` · look ${esc(c.look)} of 4` : ""} · ${esc(c.progress?.forecast_snapshots ?? 0)} forecast snapshots, ${esc(c.progress?.pooled_legs ?? 0)} distinct legs
+      <div class="scroll"><table><thead><tr><th>Threshold</th><th>Value</th><th>Pass</th></tr></thead><tbody>
+      ${(c.thresholds || []).map(t => `<tr><td style="white-space:normal;text-align:left">${esc(t.id)}. ${esc(t.rule)}</td><td>${esc(typeof t.value === "object" ? JSON.stringify(t.value) : t.value)}</td><td>${t.pass ? "yes" : "no"}</td></tr>`).join("")}
+      </tbody></table></div>${(c.readiness_reasons || []).length ? `<div class="muted">readiness(): ${c.readiness_reasons.map(esc).join(" · ")}</div>` : ""}</div>`).join("")}
+    <div class="muted">${esc(R.development_note || "")}</div>`;
 }
 function draw() {
   if (!D) return;

@@ -14,8 +14,10 @@ EPS = 1e-12
 STATUSES = ("win", "loss", "push", "void", "pending", None)
 
 
-def cluster_ci(values, groups, reps=REPS, seed=SEED):
-    """Bootstrap of a mean over whole groups. -> (mean, lo95, hi95); all None when empty, lo / hi None under 2 groups."""
+def cluster_ci(values, groups, reps=REPS, seed=SEED, level=None):
+    """Bootstrap of a mean over whole groups. -> (mean, lo95, hi95); all None when empty, lo / hi None under 2 groups.
+    level: a two-sided interval level other than 95% (e.g. 0.9875 for DOTA-REL-1's Bonferroni looks). None = the 95%
+    quantiles exactly as before (2.5% / 97.5%), so every existing caller's numbers are unchanged."""
     x = np.asarray(values, float)
     if len(x) == 0:
         return None, None, None
@@ -26,7 +28,13 @@ def cluster_ci(values, groups, reps=REPS, seed=SEED):
     s = np.bincount(inv, weights=x, minlength=g)
     n = np.bincount(inv, minlength=g).astype(float)
     idx = np.random.default_rng(seed).integers(0, g, size=(reps, g))
-    lo, hi = np.quantile(s[idx].sum(axis=1) / n[idx].sum(axis=1), [0.025, 0.975])
+    if level is None:
+        q = [0.025, 0.975]
+    elif 0.0 < level < 1.0:
+        q = [(1.0 - level) / 2.0, 1.0 - (1.0 - level) / 2.0]
+    else:
+        raise ValueError("level must be between 0 and 1")
+    lo, hi = np.quantile(s[idx].sum(axis=1) / n[idx].sum(axis=1), q)
     return float(x.mean()), float(lo), float(hi)
 
 
