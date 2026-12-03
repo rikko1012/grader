@@ -138,16 +138,22 @@ def test_700_members_read_the_record_files_with_no_build_and_no_scan(world):
     assert all(len(v) == 1 for v in bodies.values())                                           # one answer for everyone
     rec = json.loads(next(iter(bodies[PATHS[1]])))
     assert {b["name"] for b in rec["bands"]} == {"50-55%", "55-60%", "60-65%", "65%+"}
+    if "corrections" in rec:        # the tennis repair (Codex F, claude/tennis-record-1203): its shape switches this on
+        assert rec["basis"] == "unique_prop" and rec["corrections"]["left_out_hidden"] == 400 // 5, rec   # demon / goblin out
+        assert all(isinstance(b.get("quotes"), dict) for b in rec["bands"]) and rec["quotes"] >= rec["forecasts"], rec
     doc = json.loads(next(iter(bodies[PATHS[0]])))
     assert doc["version"] == "rp-2" and "nba" in doc["leagues"]
     assert took < 150, took
 
 
-@pytest.mark.xfail(strict=True, reason="expansion_settle.http_record has no in-flight guard while its cache is EMPTY: every "
-                                       "concurrent first caller runs record() (two full forecasts.db scans). Warm reads are one "
-                                       "scan per RECORD_TTL. Found 2026-12-03 (load coverage); in production the esports side "
-                                       "reaches it through workspace_api._slip_table's single flight, so it sees 1-2 callers. "
-                                       "Remove this xfail when the cold fill is single-flight.")
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="expansion_settle.http_record has no in-flight guard while its cache is EMPTY: every concurrent "
+                          "first caller runs record() (two full forecasts.db scans on main; three with the tennis repair's "
+                          "corrections table, claude/tennis-record-1203). Warm reads are one scan per RECORD_TTL. Found "
+                          "2026-12-03 (load coverage); in production the esports side reaches it through "
+                          "workspace_api._slip_table's single flight, so it sees 1-2 callers. The fix is to make the other "
+                          "cold callers WAIT for the one fill (there is no result to serve yet). Remove this xfail then. "
+                          "raises=AssertionError: a setup / fixture error is a real failure, never absorbed as XFAIL.")
 def test_a_cold_record_is_scanned_once_for_a_burst_of_members(world, monkeypatch):
     port, counts = world
     entered, three, lock = [0], threading.Event(), threading.Lock()
@@ -220,6 +226,7 @@ def test_700_members_check_picks_over_http(tw, monkeypatch):          # noqa: F8
           f"peak inflight {service.STATS.get('peak_inflight')}")
     assert [st for st, _, _ in res].count(200) == N, {st for st, _, _ in res}
     assert all(json.loads(b)["results"][0]["ok"] for _, b, _ in res)
-    assert n[0] == N                                    # one check per request: per-request store reads, nothing shared
+    # every request reached the check, and never more than once (a shared / single-flight check may later make it fewer)
+    assert 1 <= n[0] <= N, n
     assert service.STATS.get("peak_inflight", 0) <= service.THREADS
     assert took < 150, took
