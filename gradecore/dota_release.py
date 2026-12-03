@@ -484,6 +484,11 @@ def _wall():
     return datetime.now(timezone.utc)
 
 
+def _is_a1(model_version):
+    """A c2 model version ('dota-lane-2+c2-<hash>'): evaluated under amendment A1, never under the pooled DOTA-REL-1 rules."""
+    return isinstance(model_version, str) and "+c2-" in model_version
+
+
 CLOCK_SLACK = timedelta(minutes=1)
 
 
@@ -553,7 +558,14 @@ def run(rows, out_dir, now=None):
     if not cohorts:
         summary["verdict"] = NOT_EVALUABLE
         summary["why"] = "no frozen pre-match forecast in the release rows"
+    a1_cohorts = {r.get("cohort") for r in rows if r.get("kind") == "forecast" and r.get("cohort") and
+                  _is_a1(r.get("model_version"))}
     for c in cohorts:
+        if c in a1_cohorts:
+            # cohort c2 is registered under amendment A1 (EVAL_AMENDMENT_C2.md): per-cell evaluation, per-platform settlement
+            from . import dota_release_a1
+            summary["cohorts"][c] = dota_release_a1.run_cohort(rows, c, out, now, now_source)
+            continue
         safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in c)[:80]
         files = _look_files(out, safe)
         known = {int(x["look"]): x for x in (ledger.get(c) or []) if isinstance(x, dict) and str(x.get("look", "")).isdigit()}

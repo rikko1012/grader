@@ -857,6 +857,12 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
                 st['errors']['offer:' + type(e).__name__] += 1
                 st['last_offer_error'] = cap.safe_error(e)
                 _withdraw(st, fcon, s, 'error')
+        if _c2_enabled():
+            # cohort c2 (dota_cohort2, SCOUT_DOTA_FORECAST_C2, default off): the same offers, identities and History, its own
+            # bundle and journal. Off: not imported, nothing read or written. Runs before the fantasy cohort: forecast_listed
+            # never raises, so c2 never stops fantasy, and a fantasy MemoryError (its _guard) can never starve c2.
+            import dota_cohort2
+            dota_cohort2.forecast_listed(st, listed, resolved, history, maps_by_id, maps_read_at, fixtures_read_at, now_fn, now)
         if fantasy_on():
             # SCOUT_DOTA_FANTASY_FORECAST=1 only: a separate cohort in its own journal (fantasy.db). Off: dota_fantasy is never
             # imported, no last hit is read and fantasy.db is never opened. Its errors stay under st['fantasy'] only.
@@ -1085,6 +1091,10 @@ def _fantasy_pass(st, listed, resolved, history, selected, maps_by_id, maps_read
         fcon.close()
 
 
+def _c2_enabled():
+    return os.environ.get('SCOUT_DOTA_FORECAST_C2') == '1' and enabled()
+
+
 # ------------------------------------------------------------------------------------------------------------ worker loop
 
 def _spawn_pass():
@@ -1132,6 +1142,7 @@ def status_doc(capture, worker):
             'bytes': {n: cap.db_bytes(n) for n in ('lines.db', 'forecasts.db', 'aliases.db')},
             'budget': {n: {'bytes': cap.db_bytes(n), 'soft_budget': b, 'over': cap.db_bytes(n) > b}
                        for n, b in (('lines.db', cap.LINES_SOFT_BUDGET), ('forecasts.db', FORECAST_SOFT_BUDGET))},
+            **({'c2': _c2_status()} if _c2_enabled() else {}),
             **_fantasy_status()}
 
 
@@ -1152,7 +1163,15 @@ def _fantasy_status():
         con.close()
 
 
-def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.getppid, check_parent=None):
+def _c2_status():
+    try:
+        import dota_cohort2
+        return dota_cohort2.status()
+    except Exception as e:
+        return {'error': cap.safe_error(e)}
+
+
+def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.getppid, check_parent=None, spawn_c2=None):
     """The worker process. Capture every CAPTURE_EVERY, one pass child at a time every PASS_EVERY. One worker per disk
     (worker.lock, taken only once the flag is on); exits when server.py is gone (POSIX parent change) and always stops its
     running pass child on the way out. -> the worker status (tests)."""
@@ -1162,6 +1181,7 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
     capture = Capture()
     worker = {'started_at': now_iso(), 'passes': 0, 'pass_timeouts': 0, 'pass_refused': 0, 'pid': os.getpid()}
     child, child_at, last_pass = None, 0.0, 0.0
+    child_kind = 'pass'             # 'c2fit' only with SCOUT_DOTA_FORECAST_C2=1 (one child at a time, either kind)
     lock = None
     n = 0
     try:
@@ -1184,20 +1204,29 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
                 capture.last_error = cap.safe_error(e)
             now = clock()
             if child is not None and child.poll() is not None:
-                worker['last_pass_exit'] = child.returncode
-                if child.returncode != 0 and _mark_fit_interrupted(f'pass_exit_{child.returncode}'):
-                    worker['fit_interrupted'] = worker.get('fit_interrupted', 0) + 1
-                child = None
-            if child is not None and now - child_at > PASS_TIMEOUT:
+                if child_kind == 'c2fit':
+                    worker['last_c2_fit_exit'] = child.returncode
+                    if child.returncode != 0:
+                        _c2_mark(f'exit_{child.returncode}')
+                else:
+                    worker['last_pass_exit'] = child.returncode
+                    if child.returncode != 0 and _mark_fit_interrupted(f'pass_exit_{child.returncode}'):
+                        worker['fit_interrupted'] = worker.get('fit_interrupted', 0) + 1
+                child, child_kind = None, 'pass'
+            if child is not None and now - child_at > (_c2_fit_timeout() if child_kind == 'c2fit' else PASS_TIMEOUT):
                 child.kill()
                 try:
                     child.wait(timeout=10)
                 except Exception:
                     pass
-                worker['pass_timeouts'] += 1
-                if _mark_fit_interrupted('pass_timeout_kill'):
-                    worker['fit_interrupted'] = worker.get('fit_interrupted', 0) + 1
-                child = None
+                if child_kind == 'c2fit':
+                    worker['c2_fit_timeouts'] = worker.get('c2_fit_timeouts', 0) + 1
+                    _c2_mark('timeout_kill')
+                else:
+                    worker['pass_timeouts'] += 1
+                    if _mark_fit_interrupted('pass_timeout_kill'):
+                        worker['fit_interrupted'] = worker.get('fit_interrupted', 0) + 1
+                child, child_kind = None, 'pass'
             if child is None and now - last_pass >= PASS_EVERY:
                 try:
                     adm = admission(PASS_RESERVE_MB)
@@ -1211,6 +1240,13 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
                 except Exception as e:
                     worker['spawn_error'] = cap.safe_error(e)
                     last_pass = now
+            if child is None and _c2_enabled():
+                try:
+                    started = _c2_maybe_spawn(worker, spawn_c2)
+                    if started is not None:
+                        child, child_at, child_kind = started, now, 'c2fit'
+                except Exception as e:
+                    worker['c2_spawn_error'] = cap.safe_error(e)
             try:
                 _write_json(cap.journal_dir() / 'status.json', status_doc(capture, worker))
             except Exception as e:
@@ -1222,8 +1258,49 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
                 child.kill()
             except Exception:
                 pass
+            if child_kind == 'c2fit':
+                # the c2 fit child stopped with the worker: its 'running' state becomes a counted failure now (a worker
+                # killed before this line is covered by dota_cohort2.fit_due's stale-state rule)
+                try:
+                    child.wait(timeout=10)
+                except Exception:
+                    pass
+                _c2_mark('worker_exit')
         unlock(lock)
     return worker
+
+
+def _c2_fit_timeout():
+    import dota_cohort2
+    return dota_cohort2.FIT_TIMEOUT
+
+
+def _c2_mark(reason):
+    try:
+        import dota_cohort2
+        dota_cohort2.mark_interrupted(reason)
+    except Exception:
+        pass
+
+
+def _c2_maybe_spawn(worker, spawn_c2=None):
+    """A c2 fit child when the c2 fit is due, no listed offer starts within dota_cohort2.NEAR_START_S (cohort-1 passes come
+    first) and memory admits it. -> the child or None."""
+    import dota_cohort2
+    due, why = dota_cohort2.fit_due()
+    if not due:
+        return None
+    if not dota_cohort2.quiet_window():
+        worker['c2_fit_deferred_near_start'] = worker.get('c2_fit_deferred_near_start', 0) + 1
+        return None
+    adm = admission(dota_cohort2.FIT_RESERVE_MB)
+    worker['c2_admission'] = adm
+    if not adm['allowed']:
+        worker['c2_fit_refused'] = worker.get('c2_fit_refused', 0) + 1
+        return None
+    worker['c2_fit_spawns'] = worker.get('c2_fit_spawns', 0) + 1     # spawns, not fits: outcomes are in c2_fit_daily.json
+    dota_cohort2.count('spawned')
+    return (spawn_c2 or dota_cohort2.spawn_fit)()
 
 
 SUP = {'proc': None, 'starts': 0, 'started_at': None, 'last_exit': None}

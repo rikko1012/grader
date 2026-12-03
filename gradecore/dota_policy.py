@@ -35,7 +35,51 @@ CARD_EXPLANATION = ("Dota predictions are being evaluated against upcoming match
 CHECK_S = 30.0
 DISPLAY_MIN, DISPLAY_MAX = 0.001, 0.999     # a member chance is shown between 0.1% and 99.9% (never 0% / 100%)
 
+# Amendment A1 (EVAL_AMENDMENT_C2.md): cohort c2 is evaluated per cell (platform, stat, scope, scored side). A letter for a c2
+# forecast needs an intact A1 look artifact for the exact model version whose cell is the forecast's own cell (with the side
+# the shared policy chose) and verdict eligible_for_owner_review, plus the same owner promotion flag. Other cells: withheld.
+PROTOCOL_A1 = "DOTA-REL-1-A1"
+A1_SHA256 = "99455890e218a2a87afd971190d4510dbf27e975fba8cdb5f4ddbf0632403c27"   # revision 2 (revision 1: bb95e05e...7105)
+SETTLEMENT_SHA256 = "5d80b03646f7f0eb4a9117a379e84f5a7754406438eea524344abd925b7ef3ee"   # with A1 revision 2 (was 1f3c94cb...afc)
+A1_SCHEMA = "dota-release-eval-a1"
+A1_THRESHOLD_IDS = ("A3", "A4", "A5", "A6")
+A1_MINIMUM_IDS = ("M1", "M2", "M3", "M4", "M5")
+
 _cache = {"key": None, "doc": None, "t": 0.0}
+
+
+def a1_digest(doc):
+    body = {k: v for k, v in doc.items() if k != "digest"}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False, default=str).encode()).hexdigest()
+
+
+def cell_key(platform, stat, scope, side):
+    return "|".join(str(x) for x in (platform, stat, scope, side))
+
+
+def a1_problems(doc, model_version, cell):
+    """-> [] when an A1 look artifact authorises a letter for this model version AND this exact cell, else the reasons."""
+    if not isinstance(doc, dict):
+        return ["no release evaluation"]
+    out = []
+    if doc.get("schema") != A1_SCHEMA or doc.get("protocol") != PROTOCOL_A1 or doc.get("protocol_sha256") != A1_SHA256             or doc.get("settlement_sha256") != SETTLEMENT_SHA256:
+        out.append("evaluated under another protocol")
+    try:
+        if doc.get("digest") != a1_digest(doc):
+            out.append("artifact digest does not match its contents")
+    except (TypeError, ValueError):
+        out.append("artifact digest does not match its contents")
+    if doc.get("now_source") != "wall_clock":
+        out.append("evaluated with a supplied clock")
+    if not model_version or (doc.get("cohort") or {}).get("model_version") != model_version:
+        out.append("evaluated model version differs from the forecast's")
+    if not cell or doc.get("cell") != cell:
+        out.append("release evaluation is for another platform / stat / scope / side")
+    rows = doc.get("thresholds")
+    mins = doc.get("coverage_minimums")
+    if doc.get("kind") != "look" or doc.get("verdict") != ELIGIBLE or not isinstance(rows, list) or not isinstance(mins, list)             or sorted(r.get("id") for r in rows if isinstance(r, dict)) != list(A1_THRESHOLD_IDS)             or sorted(r.get("id") for r in mins if isinstance(r, dict)) != list(A1_MINIMUM_IDS)             or not all(isinstance(r, dict) and r.get("pass") is True for r in rows + mins):
+        out.append("release evaluation has not passed")
+    return list(dict.fromkeys(out))
 
 
 def body_digest(doc):
@@ -124,7 +168,7 @@ def _decided(p_over, p_under, p_push):
 
 
 def grade(p_over, p_under, p_push, offered_sides, book, model_version, artifact=None, env=None,
-          variant=payouts.STANDARD_VARIANT, flags=()):
+          variant=payouts.STANDARD_VARIANT, flags=(), cell=None):
     """One Dota offer. p_* are the engine's chances conditional on every scoped map being played (P(void) is separate).
 
     The shown chance of a side is P(side) / (P(over) + P(under)), the chance given a decided result, for OFFERED sides
@@ -133,7 +177,17 @@ def grade(p_over, p_under, p_push, offered_sides, book, model_version, artifact=
     sides = tuple(s for s in ("over", "under") if s in (offered_sides or ()))
     po, pu = _decided(p_over, p_under, p_push)
     chances = {s: (po if s == "over" else pu) for s in sides}
-    st = status(artifact, model_version, env)
+    if isinstance(artifact, dict) and artifact.get("schema") == A1_SCHEMA:
+        # cohort c2 (amendment A1): the cell is (platform, stat, scope) of the offer plus the side the shared policy chooses
+        st = {"policy": POLICY, "letters": False, "reasons": []}
+        if sides and po is not None and cell:
+            chosen = policy.grade_offer(po, pu, sides, book, variant=variant, flags=flags)["chosen_side"]
+            reasons = a1_problems(artifact, model_version, cell_key(*cell, chosen)) + promotion_problems(artifact, env)
+            st = {"policy": POLICY, "letters": not reasons, "reasons": reasons}
+        else:
+            st["reasons"] = ["no cell for an amendment A1 evaluation"]
+    else:
+        st = status(artifact, model_version, env)
     base = {"policy": POLICY, "model_version": model_version, "offered_sides": list(sides), "chances": chances,
             "label": MEMBER_LABEL, "explanation": CARD_EXPLANATION, "letter": None, "stake_units": 0.0,
             "slip_ok": False, "chosen_side": None, "chosen_p": None, "letters": False}

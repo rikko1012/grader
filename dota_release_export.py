@@ -188,7 +188,9 @@ def worker_forecast_row(body, made_col=None):
             "identity_tier": dltv.get("tier"), "inputs_ok": inputs_ok, "inputs_reason": why,
             "p_over": body.get("p_over"), "p_under": body.get("p_under"), "p_push": body.get("p_push"),
             "p_void": body.get("p_void"), "c1_mean": c1, "maps": len(maps), "slim": not inputs,
-            "team": {k: team[k] for k in ("p_over", "p_under", "p_push")} if isinstance(team, dict) and "p_over" in team else None}
+            "team": {k: team[k] for k in ("p_over", "p_under", "p_push")} if isinstance(team, dict) and "p_over" in team else None,
+            # amendment A1: the Underdog line's captured graded_by, frozen in c2 bodies only (cohort-1 rows never carry it)
+            **({"graded_by": body["graded_by"]} if "graded_by" in body else {})}
 
 
 def _state_obs(sid, st, observed_at):
@@ -276,6 +278,19 @@ def worker_rows(forecast_dir):
             con.close()
     else:
         info["forecasts_missing"] = True
+    c2 = d / "forecasts_c2.db" if d else None
+    if c2 and c2.is_file():
+        # cohort c2 (dota_cohort2, SCOUT_DOTA_FORECAST_C2): its own journal; rows carry the c2 model version as their cohort
+        con = _ro(c2)
+        try:
+            if "forecasts" in _tables(con):
+                for made, body in con.execute("SELECT made_at, body FROM forecasts ORDER BY made_at"):
+                    row = worker_forecast_row(json.loads(body), made)
+                    if row:
+                        out.append(row)
+                        info["c2_forecasts"] = info.get("c2_forecasts", 0) + 1
+        finally:
+            con.close()
     caps, cinfo = capture_rows(d / "lines.db" if d else None)
     out += caps
     info["capture"] = cinfo
@@ -400,7 +415,7 @@ def result_rows(source, legs):
             starts[sid] = iso(s.get("started_at"))
         maps = [int(x) for x in scope.split("_")[1:]]
         row = {"kind": "result", "series_id": sid, "dltv_player_id": pid, "stat": stat, "scope": scope,
-               "state": "unknown", "actual": None}
+               "state": "unknown", "actual": None, "scoped_maps": len(maps), "absent_maps": None}
         if not s:
             out.append(row)
             continue
@@ -412,12 +427,18 @@ def result_rows(source, legs):
                "best_of": _int(s.get("best_of")), "winner_team_id": g.get("winner_team_id") or None}
               for g in games if str(g["series_id"]) == sid]
         present = {g["number"] for g in sg}
+        # amendment A1 (PrizePicks maps_outside_scope assumption): the highest DLTV map number of the series. Read by
+        # gradecore.dota_release_a1 only.
+        row["maps_in_series"] = max((n for n in present if n is not None), default=None)
         if not all(m in present for m in maps):
             length = series_length(sg)
             out.append({**row, "state": "void_map_not_played" if length is not None and max(maps) > length else "unknown"})
             continue
         total = 0
         state = "observed"
+        # amendment A1 (per-platform settlement): on how many scoped maps with a complete ten-player scoreboard the player is
+        # absent (all of them = did not play at all). Read by gradecore.dota_release_a1 only.
+        row["absent_maps"] = sum(1 for m in maps if len(players.get((sid, m), {})) >= 10 and pid not in players.get((sid, m), {}))
         for m in maps:
             on_map = players.get((sid, m), {})
             p = on_map.get(pid)
