@@ -201,6 +201,12 @@ def test_only_the_exact_offer_revision_gets_the_forecast(show, monkeypatch):
     assert r['scout']['hold']['short'] == 'Line available'
     st, doc = d.line_doc(None, 'dota', 'underdog', r['offer']['offer_id'])
     assert doc['dota'] == {'estimate': None, 'no_estimate': d.NO_ESTIMATE}
+    # same line, but the app now offers the Under too: a new revision (sides are part of it), so no forecast yet
+    sided = copy.deepcopy(show['body'])
+    sided['over_under_lines'][0]['options'].append({'choice': 'lower', 'status': 'active', 'payout_multiplier': '1.0'})
+    b = build_with(monkeypatch, sided, index)
+    r2 = [x for x in b['records'] if x['player']['name'] == '11'][0]
+    assert r2['offer']['line'] == 4.5 and r2['offer']['under']['offered'] and 'dota_estimate' not in r2
     # the same revision but another stat / scope / line in the stored identity is refused too (exact identity, not the key)
     rec = board_rows(show['body'])[0]
     view = index[(rec['offer']['platform'], rec['offer']['offer_id'], rec['offer']['revision'])]

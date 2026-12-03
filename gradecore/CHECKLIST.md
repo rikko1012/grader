@@ -98,6 +98,14 @@ Finish and test the missing connections rather than adding duplicate screens.
   PrizePicks props seen 30+ min before start had none). DEV-1 (historical, development only) never enters this gate.
   Remaining: the capture lane's journal tables (contract assumed in `dota_release_export.CAPTURE_TABLES`), a registered
   model version on each forecast (today's bodies are `dota-lane-2+unregistered`), a scheduled daily run, ct-3 after a pass.
+- Dota member display (2026-12-03, branch claude/dota-grading-1203, flag `SCOUT_DOTA_FORECAST_SHOW`, default off; off = the
+  origin/main board and cards byte for byte): `dota_estimates` reads the capture worker's `forecasts.db` read-only in a
+  background thread; rows show the latest frozen forecast of their exact offer revision as a separate `dota_estimate` block,
+  labelled by `dota_policy.grade` ("Model estimate", the exact card explanation, offered sides only). scout.* stays empty and
+  slip_ok False even if a cohort were promoted: promoted letters/stakes/slips (scout fields, check_leg, settlement) are NOT
+  wired yet. Reasons = measured effect of each artifact-consumed input. Gap: `dota_release_export` still reads the research
+  journal (`dota_candidates`) and an assumed capture schema, not the worker's `forecasts` / `offer_states` / `reads`, so the
+  release check sees no captured forecast until an adapter is built.
 - **Accuracy and profit are separate.** Calibration says stated chances match results; profit needs results above break-even. Neither proves the other, and each is reported on its own.
 - **Coverage is reported with accuracy.** Every grade change shows the accuracy change and how many letters changed. Fewer grades is not an accuracy gain.
 - **Unknown payouts stay unknown.** Verified official PrizePicks base payout tiers are shown as a reference, not an entry-specific promise. Goblin/demon overrides and live EV/stakes still require the applicable contest payout and validated probabilities.
