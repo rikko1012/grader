@@ -149,16 +149,21 @@ def test_lol_wager_kind_matches_the_shared_table():
 def test_lol_quarantine_is_counted_and_logged_once_per_value(capsys):
     start = datetime(2026, 12, 5, tzinfo=timezone.utc)
     b0, s0 = dict(markets.WAGER_QUARANTINE), dict(lines.WAGER_QUARANTINE)
-    for _ in range(2):
-        markets.parse_prizepicks(_body(start, "bogus", "standard"))
-        lines.pp_parse(_body(start, "bogus", "standard"))
+    SHAPES["lol_log_probe"] = "lol_log_probe"            # a value no other test sends: logged exactly once per reader
+    try:
+        for _ in range(2):
+            assert markets.parse_prizepicks(_body(start, "lol_log_probe", "standard")) == []
+            assert lines.pp_parse(_body(start, "lol_log_probe", "standard")) == []
+    finally:
+        SHAPES.pop("lol_log_probe")
     markets.parse_prizepicks(_body(start, "list_over_bogus", "demon"))
     lines.pp_parse(_body(start, "list_over_bogus", "demon"))
     for now, was in ((markets.WAGER_QUARANTINE, b0), (lines.WAGER_QUARANTINE, s0)):
         assert now.get("unknown_wager_types", 0) - was.get("unknown_wager_types", 0) == 2
         assert now.get("conflicting_wager_types", 0) - was.get("conflicting_wager_types", 0) == 1
     out = capsys.readouterr().out
-    assert out.count("lol center") <= 2 and out.count("lol scout") <= 2     # once per distinct value per reader
+    for who in ("[lol center]", "[lol scout]"):
+        assert sum(1 for x in out.splitlines() if x.startswith(who) and "'lol_log_probe'" in x) == 1, out
     markets.parse_prizepicks(_body(start, "over", "standard"))
     assert markets.WAGER_QUARANTINE.get("unknown_wager_types", 0) - b0.get("unknown_wager_types", 0) == 2
 

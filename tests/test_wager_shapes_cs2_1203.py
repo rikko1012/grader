@@ -154,14 +154,17 @@ def test_cs2_quarantine_covers_missing_and_unknown_odds_type(shape, odds_type):
 def test_cs2_quarantine_is_counted_and_logged_once_per_value(capsys):
     import prizepicks
     before = dict(prizepicks.WAGER_QUARANTINE)
-    for _ in range(2):
-        _rows_for("bogus", "standard")
+    for _ in range(2):                                   # a value no other test sends: logged exactly once
+        rows = e2e._body()
+        p, = [x for x in rows["data"] if x["id"] == e2e.STD_OVER_KILLS]
+        p["attributes"]["allowed_wager_types"] = "cs2_log_probe"
+        assert f"pp:{e2e.STD_OVER_KILLS}" not in e2e._rows(rows)
     _rows_for("list_over_bogus", "goblin")
     after = prizepicks.WAGER_QUARANTINE
     assert after.get("unknown_wager_types", 0) - before.get("unknown_wager_types", 0) == 2
     assert after.get("conflicting_wager_types", 0) - before.get("conflicting_wager_types", 0) == 1
     out = capsys.readouterr().out
-    assert out.count("quarantined (unknown_wager_types)") <= 1      # once per distinct value per process
+    assert out.count("quarantined (unknown_wager_types), no side: allowed_wager_types='cs2_log_probe'") == 1
     _rows_for("over", "standard")                                    # a known value is never counted
     assert prizepicks.WAGER_QUARANTINE.get("unknown_wager_types", 0) - before.get("unknown_wager_types", 0) == 2
 

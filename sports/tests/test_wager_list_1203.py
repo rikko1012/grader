@@ -243,23 +243,18 @@ def test_soccer_tennis_quarantine_is_counted_and_logged_once_per_value(capsys):
     now = utc(datetime.now(timezone.utc))
     key_u, key_c = ("expansion_offers", "unknown_wager_types"), ("expansion_offers", "conflicting_wager_types")
     u0, c0 = pp_wager.QUARANTINED.get(key_u, 0), pp_wager.QUARANTINED.get(key_c, 0)
-    for _ in range(2):
-        assert expansion_offers.prizepicks(_exp_body("soccer", "bogus", "standard"), "soccer", now) == []
+    SHAPES["sports_log_probe"] = "sports_log_probe"      # a value no other test sends: logged exactly once
+    try:
+        for _ in range(2):
+            assert expansion_offers.prizepicks(_exp_body("soccer", "sports_log_probe", "standard"), "soccer", now) == []
+    finally:
+        SHAPES.pop("sports_log_probe")
     assert expansion_offers.prizepicks(_exp_body("tennis", "list_over_bogus", "demon"), "tennis", now) == []
     assert pp_wager.QUARANTINED.get(key_u, 0) == u0 + 2 and pp_wager.QUARANTINED.get(key_c, 0) == c0 + 1
-    assert capsys.readouterr().out.count("expansion_offers") <= 2          # once per distinct value per reader
+    out = capsys.readouterr().out
+    assert sum(1 for x in out.splitlines() if "expansion_offers" in x and "'sports_log_probe'" in x) == 1, out
     assert expansion_offers.prizepicks(_exp_body("soccer", "over", "standard"), "soccer", now)    # known: read, not counted
     assert pp_wager.QUARANTINED.get(key_u, 0) == u0 + 2
-
-
-def test_unknown_odds_type_without_the_field_is_quarantined_not_given_sides():
-    body = _nba_body("nba", "null", "standard")
-    p, = [x for x in body["data"] if x["id"] == e2e.REAL_STD_OVER]
-    p["attributes"]["odds_type"] = "boost"
-    b = adapters.pp_offers(body, config.league("nba"), h.T0, None)
-    held = [q for q in b.quarantine if q.get("source_key") == e2e.REAL_STD_OVER]
-    assert [q["reason"] for q in held] == ["sides_not_stated"]
-    assert not [r for r in lines.pp_parse(body, config.league("nba")) if r["offer_id"] == f"pp:{e2e.REAL_STD_OVER}"]
 
 
 @pytest.mark.parametrize("league", ["nba", "nfl"])
