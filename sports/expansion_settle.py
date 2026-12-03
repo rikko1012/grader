@@ -9,6 +9,21 @@ each read is a keyed lookup or one scan joined here (review 2026-11-27: a groupe
   retired, conflicting sources) has no answer and the leg stays pending, never a miss.
 - /api/sports/expansion/record?sport=: settled lettered forecasts by stated chance band, one per prop (event, player, stat,
   period: its last forecast), so a moved line or a second platform counts once.
+  Denominator (Codex F, 2026-12-03): the bands Auto-build ranks by count UNIQUE PROPS - one real outcome per (event, player,
+  stat, period) - because quotes of one prop on two platforms share that outcome and would inflate n with perfectly
+  correlated results. Every band also reports its QUOTE count (one per platform + prop + line, its last forecast, with
+  that quote's own side), and the totals carry both ("forecasts" = unique props, "quotes"); a PrizePicks and an Underdog
+  quote at one line stay two quotes and keep their own offered side.
+  Tennis identity corrections (expansion_record_links, appended by the worker, never deleted): a relinked offer (same
+  platform offer id graded under two identities) counts once, keyed to the identity it was graded under last; one real
+  match listed by both tennis stores is keyed by the tour store's (event, player) when exact evidence links them.
+  A link only removes a double count, never a pick (review of 00794510): each stored identity first keeps its own last
+  forecast exactly as on main; when a link joins two identities' entries into one prop, the prop is represented by the
+  newest entry the band can count (lettered, a stated chance in a band, settled), else the newest. The choice is by
+  made_at and letter only, never by the result. Linked quotes at different lines (or a Lean on one store and a letter on
+  the other) are therefore one unique-prop entry - the newest countable one - and both stay in the quote counts.
+  A prop with one stored identity (all of soccer, every unlinked tennis prop) keeps main's rule unchanged.
+  Rollback SOCCER_TENNIS_RECORD_DEDUPE=0 (the corrections are ignored, the table stays).
 """
 from __future__ import annotations
 
@@ -33,14 +48,23 @@ RECORD_TTL = 600
 # standard line's forecast in these bands (export 1127: 35 of 635 lettered reviewed rows; every one of the 5,956
 # chance_payout_unknown rows in that export is PrizePicks, and the filter is limited to PrizePicks). Underdog alternates carry a
 # published multiplier and no variant in the forecast, so they cannot be told apart here (see the audit notes).
-# Default OFF (owner preview first): these bands feed the member expansion record and Auto-build ranked_chance, so the
-# filter changes slip ranking. SOCCER_TENNIS_RECORD_VISIBLE=1 enables it; unset / anything else = the old population.
-# Before/after on the 1127 export: scripts/replay_record_visible_1128.py.
+# Was default OFF (owner preview first, audit_1128): these bands feed the member expansion record and Auto-build
+# ranked_chance, so the filter changes slip ranking. Codex F (2026-12-03, owner-delegated) approved it for TENNIS: default
+# ON for tennis, rollback SOCCER_TENNIS_RECORD_VISIBLE=0. Soccer was not part of that approval and keeps the old default
+# (OFF unless SOCCER_TENNIS_RECORD_VISIBLE=1). Raw rows are untouched: the filter only leaves them out of the bands.
+# Before/after: cs2_scout_ops/logs/repairs_1203b/tennis/PREVIEW.md (and scripts/replay_record_visible_1128.py for 1127).
 MEMBER_HIDDEN_BASIS = frozenset({"chance_payout_unknown"})
 
 
-def record_visible_only_on():
-    return os.environ.get("SOCCER_TENNIS_RECORD_VISIBLE", "0") == "1"
+def record_visible_only_on(sport="tennis"):
+    """'0' = old population for every sport (rollback); '1' = filter for every sport; unset / anything else = the
+    per-sport default (tennis ON, soccer OFF)."""
+    v = os.environ.get("SOCCER_TENNIS_RECORD_VISIBLE")
+    if v == "0":
+        return False
+    if v == "1":
+        return True
+    return sport == "tennis"
 
 
 _RECORD = {}
@@ -99,30 +123,11 @@ def results(sport, ids):
     return out
 
 
-def record(sport):
-    """{"bands": [{name, wins, losses, pushes, printed}], "forecasts": n} - see the module note. Two plain scans."""
-    c = _reader(sport)
-    if c is None:
-        return {"bands": [], "forecasts": 0}
-    with closing(c):
-        outcome = {r["forecast_id"]: r["o"] for r in c.execute(
-            "SELECT forecast_id, json_extract(payload, '$.outcome') AS o FROM reviews ORDER BY rowid")}     # the last review wins
-        last = {}
-        for f in c.execute("SELECT id, json_extract(payload, '$.grade') AS grade, json_extract(payload, '$.p_side') AS p, "
-                           "json_extract(payload, '$.side') AS side, json_extract(payload, '$.made_at') AS made, "
-                           "json_extract(payload, '$.identity.event_id') AS ev, json_extract(payload, '$.identity.player_id') AS pl, "
-                           "json_extract(payload, '$.stat') AS stat, json_extract(payload, '$.scope') AS scope, "
-                           "json_extract(payload, '$.letter_basis') AS basis, json_extract(payload, '$.platform') AS platform "
-                           "FROM forecasts"):
-            if f["id"] not in outcome or (f["basis"] in MEMBER_HIDDEN_BASIS and f["platform"] == "prizepicks"
-                                          and record_visible_only_on()):
-                continue
-            k = (f["ev"], f["pl"], f["stat"], f["scope"])
-            if k not in last or (f["made"] or "") >= (last[k]["made"] or ""):
-                last[k] = dict(f)
-    tally = {name: {"name": name, "wins": 0, "losses": 0, "pushes": 0, "_p": 0.0} for _, _, name in BANDS}
+def _tally(rows, outcome):
+    """{band: {wins, losses, pushes, _p}}, n counted - rows are forecast dicts (p, grade, side, id)."""
+    tally = {name: {"wins": 0, "losses": 0, "pushes": 0, "_p": 0.0} for _, _, name in BANDS}
     n = 0
-    for f in last.values():
+    for f in rows:
         p, o = f["p"], outcome[f["id"]]
         if f["grade"] in NO_LETTER or not _num(p) or o not in ("over", "under", "push"):
             continue
@@ -135,12 +140,79 @@ def record(sport):
             continue
         t["wins" if o == f["side"] else "losses"] += 1
         t["_p"] += p
+    return tally, n
+
+
+def _countable(f, outcome):
+    """_tally would count this forecast (lettered, a stated chance inside a band, settled over / under / push). Never
+    looks at which side won."""
+    p = f["p"]
+    return (f["grade"] not in NO_LETTER and _num(p) and outcome.get(f["id"]) in ("over", "under", "push")
+            and any(lo <= p < hi for lo, hi, _ in BANDS))
+
+
+def record(sport):
+    """{"bands": [{name, wins, losses, pushes, printed, quotes}], "forecasts": unique props, "quotes": n, "basis",
+    "corrections"} - see the module note. Three plain scans (reviews, forecasts, the corrections table when present)."""
+    from . import expansion_record_links as links_mod
+    c = _reader(sport)
+    if c is None:
+        return {"bands": [], "forecasts": 0}
+    hide = record_visible_only_on(sport)
+    dedupe = links_mod.dedupe_on()
+    left = {"hidden": 0, "relinked": 0, "linked": 0}      # relinked: superseded-identity forecasts keyed to the kept
+    #                                                       identity; linked: props whose stored identities a link joined
+    with closing(c):
+        outcome = {r["forecast_id"]: r["o"] for r in c.execute(
+            "SELECT forecast_id, json_extract(payload, '$.outcome') AS o FROM reviews ORDER BY rowid")}     # the last review wins
+        links, relinked, counts = links_mod.load(c) if dedupe else ({}, {}, {"identity_links": 0, "offer_relinks": 0})
+        last, quotes = {}, {}
+        for f in c.execute("SELECT id, json_extract(payload, '$.grade') AS grade, json_extract(payload, '$.p_side') AS p, "
+                           "json_extract(payload, '$.side') AS side, json_extract(payload, '$.made_at') AS made, "
+                           "json_extract(payload, '$.identity.event_id') AS ev, json_extract(payload, '$.identity.player_id') AS pl, "
+                           "json_extract(payload, '$.stat') AS stat, json_extract(payload, '$.scope') AS scope, "
+                           "json_extract(payload, '$.letter_basis') AS basis, json_extract(payload, '$.platform') AS platform, "
+                           "json_extract(payload, '$.offer_id') AS oid, json_extract(payload, '$.line') AS line "
+                           "FROM forecasts"):
+            if f["id"] not in outcome:
+                continue
+            if hide and f["basis"] in MEMBER_HIDDEN_BASIS and f["platform"] == "prizepicks":
+                left["hidden"] += 1
+                continue
+            ident = (f["ev"], f["pl"])
+            rel = relinked.get((f["platform"], str(f["oid"]))) if relinked else None
+            if rel and ident in rel[0]:
+                ident = rel[1]                          # the same quote, graded later under another identity: one key
+                left["relinked"] += 1
+            raw = (*ident, f["stat"], f["scope"])           # the stored identity (after a relink re-key)
+            k = (*links.get(ident, ident), f["stat"], f["scope"])
+            group = last.setdefault(k, {})
+            if raw not in group or (f["made"] or "") >= (group[raw]["made"] or ""):
+                group[raw] = dict(f)                    # main's rule inside one stored identity
+            q = (f["platform"], *k, f["line"])
+            if q not in quotes or (f["made"] or "") >= (quotes[q]["made"] or ""):
+                quotes[q] = dict(f)
+    chosen = []
+    for group in last.values():
+        if len(group) == 1:
+            chosen.extend(group.values())
+            continue
+        left["linked"] += 1                             # identities joined by a link: the newest countable entry
+        cands = list(group.values())
+        counted = [f for f in cands if _countable(f, outcome)]
+        chosen.append(max(counted or cands, key=lambda f: f["made"] or ""))
+    tally, n = _tally(chosen, outcome)
+    qtally, nq = _tally(quotes.values(), outcome)
     bands = []
-    for t in tally.values():
-        k = t["wins"] + t["losses"]
-        bands.append({"name": t["name"], "wins": t["wins"], "losses": t["losses"], "pushes": t["pushes"],
-                      "printed": round(t["_p"] / k, 4) if k else None})
-    return {"bands": bands, "forecasts": n}
+    for name, t in tally.items():
+        k, qt = t["wins"] + t["losses"], qtally[name]
+        bands.append({"name": name, "wins": t["wins"], "losses": t["losses"], "pushes": t["pushes"],
+                      "printed": round(t["_p"] / k, 4) if k else None,
+                      "quotes": {"wins": qt["wins"], "losses": qt["losses"], "pushes": qt["pushes"]}})
+    return {"bands": bands, "forecasts": n, "quotes": nq, "basis": "unique_prop",
+            "corrections": {**counts, "applied": dedupe, "hidden_filter": hide,
+                            "left_out_hidden": left["hidden"], "relinked_rekeyed": left["relinked"],
+                            "linked_props": left["linked"]}}
 
 
 def http_settle(req):
