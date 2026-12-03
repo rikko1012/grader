@@ -68,6 +68,13 @@ def match_players(names, candidates):
     return identities
 
 
+# Card history window: the Dota collector keeps a year of every active player's series (one-year
+# player backfill, 2026-12-03), so cards show up to a year; the L5/L10/L20 tallies use the newest
+# games of it. HISTORY_ROWS bounds one player's rows (about 100 series x 3 maps a year).
+HISTORY_WINDOW = '12 months'
+HISTORY_ROWS = 600
+
+
 def read(records):
     import hltv
     import psycopg2
@@ -93,8 +100,8 @@ def read(records):
                     FROM dota.game_players p JOIN dota.games g USING(map_id)
                     JOIN dota.series s ON s.series_id=g.series_id
                     WHERE p.player_id=%s AND s.status='finished'
-                      AND s.ended_at < now() AND s.ended_at >= now()-interval '6 months'
-                    ORDER BY s.ended_at DESC,g.number LIMIT 300''',(pid,))
+                      AND s.ended_at < now() AND s.ended_at >= now()-%s::interval
+                    ORDER BY s.ended_at DESC,g.number LIMIT %s''',(pid,HISTORY_WINDOW,HISTORY_ROWS))
                 out[name] = {'id':pid,'role':role,'rows':c.fetchall()}
     finally:
         con.close()
