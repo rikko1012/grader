@@ -316,6 +316,38 @@ def test_line_doc_for_an_underdog_row_and_kills_history(monkeypatch):
     assert d.line_doc(None, 'dota', 'prizepicks', kills['offer']['offer_id'])[0] == 404    # index keyed by platform
 
 
+def test_line_doc_player_data_on_every_row_never_on_the_board(monkeypatch):
+    """dota-grading-1203-hist: every Dota card (PrizePicks and Underdog, kills and fantasy) carries the player's DLTV data from
+    the refresh's shared read; the board body (700 members) carries only the tallies, as before; nothing enters scout."""
+    at = datetime.now(timezone.utc) - timedelta(days=2)
+    entry = {'id': 10, 'role': 2, 'rows': history_rows(at)}
+    pp_ok(monkeypatch, read=lambda records: {'midone': entry, 'player': entry})
+    body = one_line(name='MidOne')
+    body['over_under_lines'].append(copy.deepcopy(body['over_under_lines'][0]))
+    body['over_under_lines'][1].update(id='L2', stat_value='70.5')
+    body['over_under_lines'][1]['over_under']['appearance_stat'].update(stat='fantasy_points_on_games_1_2', display_stat='Fantasy Points in Games 1+2')
+    ud_loaded(body)
+    build()
+    join_ud_threads()
+    _, b = build()
+    assert not any('player_data' in r or 'games' in r['history'] for r in b['records'])
+    for r in b['records']:
+        assert all(r['scout'].get(k) is None for k in ('side', 'p_side', 'grade', 'units')) and r['slip_ok'] is False
+        st, doc = d.line_doc(None, 'dota', r['offer']['platform'], r['offer']['offer_id'])
+        pd = doc['player_data']
+        assert st == 200 and pd['source'] == 'DLTV' and [g['kills'] for g in pd['games']] == [5, 8]
+        assert pd['shares']['maps'] == 0                        # older rows without team totals: no share invented
+        if 'Fantasy' in r['market']['stat']:
+            assert pd['tallies'] is None and not any(g['counts_for_scope'] for g in pd['games'])
+        else:
+            assert pd['tallies']['l10'] == r['history']['l10'] and pd['scope']['unit'] == 'series total of maps 1+2'
+    monkeypatch.setattr(dota_history, 'card', lambda *a: 1 / 0)    # a card-data defect never breaks the line card
+    d._SNAP['at'] = time.time()
+    rid = b['records'][0]['offer']
+    st, doc = d.line_doc(None, 'dota', rid['platform'], rid['offer_id'])
+    assert st == 200 and doc['player_data'] is None
+
+
 def test_history_read_failure_keeps_the_last_good_history(monkeypatch):
     at = datetime.now(timezone.utc) - timedelta(days=2)
     pp_ok(monkeypatch, read=lambda records: {'midone': {'id': 10, 'role': 2, 'rows': history_rows(at)}})

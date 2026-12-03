@@ -59,9 +59,10 @@ def norm_name(name):
 
 
 def match_players(names, candidates):
-    """names: normalised record names; candidates: (player_id, nickname, role) rows."""
+    """names: normalised record names; candidates: (player_id, nickname, role[, team_id]) rows."""
     identities = {}
-    for pid, nickname, role in candidates:
+    for row in candidates:
+        pid, nickname, role = row[:3]
         key = norm_name(nickname)
         if key in names:
             identities.setdefault(key, []).append((pid, role))
@@ -73,36 +74,89 @@ def match_players(names, candidates):
 # games of it. HISTORY_ROWS bounds one player's rows (about 100 series x 3 maps a year).
 HISTORY_WINDOW = '12 months'
 HISTORY_ROWS = 600
+# Every connection is read-only at the server (default_transaction_read_only) as well as in the driver session; the grader
+# never writes schema dota. statement_timeout bounds each SELECT of a board refresh.
+RO_OPTIONS = '-c default_transaction_read_only=on -c statement_timeout=5000'
 
 
-def read(records):
-    import hltv
+class WriteRefused(RuntimeError):
+    pass
+
+
+_WRITE_WORDS = re.compile(r'(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|ALTER|DROP|CREATE|GRANT|REVOKE|COPY|CALL|DO|LOCK|SET)', re.I)
+
+
+def _select(c, sql, params=None):
+    """The only way read() runs SQL: SELECT / WITH statements only (a write cannot be issued from this module)."""
+    head = sql.lstrip().split(None, 1)[0].upper() if sql.strip() else ''
+    if head not in ('SELECT', 'WITH') or _WRITE_WORDS.search(sql):
+        raise WriteRefused('dota_history runs SELECT statements only')
+    c.execute(sql, params)
+    return c.fetchall()
+
+
+def _connect_ro(dsn):
     import psycopg2
+    con = psycopg2.connect(dsn, connect_timeout=5, options=RO_OPTIONS)
+    con.set_session(readonly=True, autocommit=True)   # autocommit: a failed optional SELECT never aborts the next one
+    return con
+
+
+def read(records, at=None):
+    """ONE batched, read-only DLTV read for a whole board refresh: a fixed number of SELECTs whatever the number of players
+    (capabilities, players, history, team early game, lanes). Returns {normalised name: entry} for names that match exactly one
+    DLTV player (collisions and non-exact names stay unmatched, as before). entry['rows'] keeps the original 13-column tuple
+    layout (dota_player_data appends its columns after it). Optional tables / columns missing, or an optional SELECT failing,
+    leave that block out ('absent' / 'failed') and keep the base history."""
+    import hltv
+    import dota_player_data as pdata
     dsn = os.environ.get('DOTA_READ_DSN') or hltv.dsn()
     if not dsn or not records:
         return {}
-    con = psycopg2.connect(dsn, connect_timeout=5)
-    con.set_session(readonly=True)
+    at = at or datetime.now(timezone.utc)
+    con = _connect_ro(dsn)
     out = {}
     try:
         with con.cursor() as c:
-            c.execute('SET statement_timeout=5000')
+            caps = pdata.caps_from(_select(c, pdata.CAPS_SQL))
             names = {norm_name(r['player']['name']) for r in records}
             # Bounded candidate set; the name comparison itself happens in Python.
-            c.execute('SELECT player_id,nickname,role FROM dota.players WHERE nickname IS NOT NULL LIMIT 50000')
-            identities = match_players(names, c.fetchall())
-            for name, matches in identities.items():
-                if len(matches) != 1:
-                    continue
-                pid, role = matches[0]
-                c.execute('''SELECT g.series_id,g.number,s.ended_at,p.kills,p.deaths,p.assists,
-                    p.hero,p.gpm,p.xpm,p.team_id,s.team1_id,s.team1_name,s.team2_name
-                    FROM dota.game_players p JOIN dota.games g USING(map_id)
-                    JOIN dota.series s ON s.series_id=g.series_id
-                    WHERE p.player_id=%s AND s.status='finished'
-                      AND s.ended_at < now() AND s.ended_at >= now()-%s::interval
-                    ORDER BY s.ended_at DESC,g.number LIMIT %s''',(pid,HISTORY_WINDOW,HISTORY_ROWS))
-                out[name] = {'id':pid,'role':role,'rows':c.fetchall()}
+            candidates = _select(c, pdata.PLAYERS_SQL)
+            teams = {row[0]: row[3] for row in candidates if len(row) > 3}     # players.team_id = newest identity
+            identities = match_players(names, candidates)
+            unique = {name: (*m[0], teams.get(m[0][0])) for name, m in identities.items() if len(m) == 1}
+            if not unique:
+                return {}
+            ids = sorted({pid for pid, _, _ in unique.values()})
+            window = dict(at=at, window=HISTORY_WINDOW)
+            by_pid = pdata.compact(_select(c, pdata.history_sql(caps), dict(window, ids=ids, cap=HISTORY_ROWS)))
+            for name, (pid, role, team) in unique.items():
+                rows = by_pid.get(pid, [])
+                out[name] = {'id': pid, 'role': role, 'rows': rows, 'read_at': at, 'window': HISTORY_WINDOW,
+                             'cap': HISTORY_ROWS, 'team_id': team if team is not None else (rows[0][9] if rows else None),
+                             'early_status': 'absent', 'lane_status': 'absent'}
+            if caps['early']:
+                teams = sorted({e['team_id'] for e in out.values() if e['team_id'] is not None})
+                try:
+                    early = pdata.early_by_team(_select(c, pdata.EARLY_SQL, dict(window, teams=teams, cap=pdata.EARLY_ROWS))) if teams else {}
+                    for e in out.values():
+                        e['early'], e['early_status'] = early.get(e['team_id'], []), 'ok'
+                except Exception:
+                    for e in out.values():
+                        e['early_status'] = 'failed'
+            if caps['lanes']:
+                try:
+                    rows = _select(c, pdata.LANES_SQL, dict(window, ids=ids, cap=pdata.LANE_ROWS + 1))
+                    if len(rows) > pdata.LANE_ROWS:
+                        for e in out.values():
+                            e['lane_status'] = 'over_budget'
+                    else:
+                        lanes, skipped = pdata.lane_results(rows, ids)
+                        for e in out.values():
+                            e['lanes'], e['lane_status'], e['lane_maps_skipped'] = lanes.get(e['id'], []), 'ok', skipped
+                except Exception:
+                    for e in out.values():
+                        e['lane_status'] = 'failed'
     finally:
         con.close()
     return out
@@ -115,9 +169,11 @@ def attach(record, saved):
     columns = (3,5) if 'kills' in stat and 'assists' in stat else ((3,) if 'kills' in stat else (5,) if 'assists' in stat else (4,) if 'deaths' in stat else ())
     if not entry or not maps or not columns:
         return []
+    import dota_player_data as pdata
+    ref = pdata.reference(record)
     groups = {}
     for row in entry['rows']:
-        if row[1] in maps:
+        if row[1] in maps and pdata.available(row, ref):
             groups.setdefault(row[0],{})[row[1]]=row
     games=[]
     for sid, rows in groups.items():
@@ -134,3 +190,13 @@ def attach(record, saved):
     record['history'].update({f'l{n}':_tally(games,record['offer']['line'],n) for n in (5,10,20)})
     record['history']['avg']=sum(g['value'] for g in games[:10])/len(games[:10]) if games else None
     return games
+
+
+def card(record, saved):
+    """The card's player data block for one offer (dota_player_data.card), from the refresh's shared rows; None when the
+    player has no exact DLTV identity. Display only: never an engine input or a grade."""
+    entry = saved.get(norm_name(record['player']['name'])) if saved else None
+    if not entry:
+        return None
+    import dota_player_data as pdata
+    return pdata.card(record, entry, scope_numbers(record['market']['period']) or [])

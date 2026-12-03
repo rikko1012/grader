@@ -95,4 +95,5 @@ def test_card_history_reads_a_year_of_games(monkeypatch):
     out=dota_history.read([rec])
     assert out[dota_history.norm_name('Player')]['id']==7
     sql,params=[x for x in seen if 'dota.game_players' in x[0]][0]
-    assert params==(7,'12 months',600) and '%s::interval' in sql
+    # one batched statement for every matched player (dota_player_data.history_sql): same window and per-player cap
+    assert params['ids']==[7] and params['window']=='12 months' and params['cap']==600 and '%(window)s::interval' in sql
