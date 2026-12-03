@@ -220,7 +220,9 @@
       '<span class="ss-pick"><span class="ss-side-' + l.side + '">' + esc(sideText(platform, l.side)) + "</span> " +
       '<span class="ss-num">' + esc(l.line) + "</span>" + (l.platform === "underdog" && l.multiplier != null && Math.abs(l.multiplier - 1) > 1e-9 ? ' <span class="ss-tag ss-mult" title="Underdog payout multiplier for this pick">' + esc(mult2(l.multiplier)) + "</span>" : "") + "</span>" +
       '<span class="ss-meta">' + esc(L.statOf(l)) + " - " + esc(l.event_ref || "") + " - " + esc(when(l.start_utc)) +
-      (l.custom ? " - no Grader chance for a line that is not offered" : l.p_win != null ? ' - Grader chance <span class="ss-num">' + pct(l.p_win) + "</span>" + (l.p_push ? " (push " + pct(l.p_push) + ")" : "") : "") +
+      (l.custom ? " - no Grader chance for a line that is not offered" : l.chance_basis === "excl_push" && l.p_shown != null   // pb-2: the board's basis
+        ? ' - Chance excluding pushes <span class="ss-num">' + pct(l.p_shown) + "</span> (push " + pct(l.p_push) + ")"
+        : l.p_win != null ? ' - Grader chance <span class="ss-num">' + pct(l.p_win) + "</span>" + (l.p_push ? " (push " + pct(l.p_push) + ")" : "") : "") +
       (l.custom ? ' <span class="ss-tag ss-hyp">custom line - hypothetical</span>' : "") +
       (!l.custom && l.research_grade && L.gradeHtml ? " " + L.gradeHtml(l.research_grade, l.side, null) : "") +
       (l.research_only ? ' <span class="ss-tag ss-research" title="' + esc(RESEARCH_TEXT) + '">Research estimate · stake 0</span>' : "") + "</span>" + (extra || "") + "</li>";

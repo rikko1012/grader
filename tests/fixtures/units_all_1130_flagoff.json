@@ -4010,7 +4010,8 @@
      "detail": "A published grade is not available for this forecast yet.",
      "kind": "research",
      "label": "Research estimate"
-    }
+    },
+    "chance_basis": "incl_push"
    },
    "sport": "nba",
    "state": {
@@ -4119,7 +4120,8 @@
      "detail": "A published grade is not available for this forecast yet.",
      "kind": "research",
      "label": "Research estimate"
-    }
+    },
+    "chance_basis": "incl_push"
    },
    "sport": "nba",
    "state": {
@@ -4327,7 +4329,8 @@
      "detail": "A published grade is not available for this forecast yet.",
      "kind": "research",
      "label": "Research estimate"
-    }
+    },
+    "chance_basis": "incl_push"
    },
    "sport": "nba",
    "state": {
@@ -4429,7 +4432,8 @@
      "detail": "The forecast does not give a clear direction at this line.",
      "kind": "research",
      "label": "Research estimate"
-    }
+    },
+    "chance_basis": "incl_push"
    },
    "sport": "nba",
    "state": {
@@ -4521,7 +4525,8 @@
      "detail": "Held: projection is under 25% of the line",
      "kind": "research",
      "label": "Research estimate"
-    }
+    },
+    "chance_basis": "incl_push"
    },
    "sport": "nba",
    "state": {
@@ -4619,7 +4624,8 @@
      "detail": "Grader grade. Stakes remain 0.",
      "kind": "research",
      "label": "Grader grade"
-    }
+    },
+    "chance_basis": "incl_push"
    },
    "sport": "nba",
    "state": {
@@ -4717,7 +4723,8 @@
      "detail": "Grader grade. Stakes remain 0.",
      "kind": "research",
      "label": "Grader grade"
-    }
+    },
+    "chance_basis": "incl_push"
    },
    "sport": "nba",
    "state": {
@@ -4821,7 +4828,8 @@
      "detail": "NFL grades are switched off.",
      "kind": "research",
      "label": "Research estimate"
-    }
+    },
+    "chance_basis": "incl_push"
    },
    "sport": "nfl",
    "state": {
@@ -4923,7 +4931,8 @@
      "detail": "NFL grades are switched off.",
      "kind": "research",
      "label": "Research estimate"
-    }
+    },
+    "chance_basis": "incl_push"
    },
    "sport": "nfl",
    "state": {
@@ -5015,7 +5024,8 @@
      "detail": "NFL grades are switched off.",
      "kind": "research",
      "label": "Research estimate"
-    }
+    },
+    "chance_basis": "incl_push"
    },
    "sport": "nfl",
    "state": {

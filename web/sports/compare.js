@@ -97,11 +97,19 @@
   // A10 (audit 2026-11-05): every compared prop side by side - Grader's chance at the line, the projection, the market's
   // chance and the player's history at that line - whether or not it has a lean or a rank (NBA / NFL models that are
   // not validated still show their projection and chances; only the edge and the rank stay out).
+  // pb-2 (Codex decision 2026-12-03 A): the chances Compare PRINTS for a row - table.js r.shown (excluding pushes on an
+  // excl_push row, ex = true: labelled, push chance beside), else the row's chances as given. r.scout keeps the raw and the
+  // projection. -> {po, pu, pp, ex} or null (no Grader chance)
+  function printed(r) {
+    var sh = r.shown || r.scout;
+    if (!sh) return null;
+    return {po: nn(sh.po) ? sh.po : null, pu: nn(sh.pu) ? sh.pu : null, pp: nn(sh.pp) ? sh.pp : null, ex: !!(r.shown && r.shown.basis === "excl_push")};
+  }
   function sideBySide(rows) {
     return rows.map(function (r) {
-      var sc = r.scout, mk = r.market, h = r.hit || {};
+      var sc = r.scout, p = printed(r), mk = r.market, h = r.hit || {};    // pb-2: chances on the printed basis, projection from the scout
       return {rid: r.rid, player: r.player, stat: r.stat, line: r.line, book: r.book,
-              po: sc && nn(sc.po) ? sc.po : null, pu: sc && nn(sc.pu) ? sc.pu : null, mu: sc && nn(sc.mu) ? sc.mu : null,
+              po: p ? p.po : null, pu: p ? p.pu : null, mu: sc && nn(sc.mu) ? sc.mu : null,
               mo: mk && !r.held && nn(mk.po) ? mk.po : null, l10: h.l10 && h.l10.n ? h.l10 : null, l5: h.l5 && h.l5.n ? h.l5 : null,
               lean: r.lean || null, rank: r.rank || null};
     });
@@ -134,7 +142,8 @@
     var qs = (m.q || []).concat(m.kn || []).filter(function (q) { return S.quoteShown(q, now); });
     var lines = qs.map(function (q) {
       var r = R.propRow(m, q, {fc: ctx.fc || {}, view: ctx.view || {}, now: now});
-      return {book: q.p, line: q.l, rid: q.r, offered: q.o || [0, 0], po: r.scout ? r.scout.po : null, pu: r.scout ? r.scout.pu : null,
+      var sh = r.shown || r.scout;                                    // pb-2: the printed basis
+      return {book: q.p, line: q.l, rid: q.r, offered: q.o || [0, 0], po: sh ? sh.po : null, pu: sh ? sh.pu : null, basis: r.shown ? r.shown.basis : null,
               fid: r.scout ? r.scout.fid : null, via: r.scout ? r.scout.via : null, held: r.held, q: q};
     });
     function best(s) {
@@ -175,7 +184,7 @@
     return t ? "forecast " + S.age(t, now) : "";
   }
 
-  var api = {RULE: RULE, MAX: MAX, LS: LS, RULE_TEXT: RULE_TEXT, BOOK_RULE: BOOK_RULE, SAME_GAME: SAME_GAME, sideBySide: sideBySide,
+  var api = {RULE: RULE, MAX: MAX, LS: LS, RULE_TEXT: RULE_TEXT, BOOK_RULE: BOOK_RULE, SAME_GAME: SAME_GAME, sideBySide: sideBySide, printed: printed,
              offerIdOf: offerIdOf, itemFromBoard: itemFromBoard, itemFromPlayer: itemFromPlayer, same: same, has: has,
              add: add, remove: remove, shareItem: shareItem, shareString: shareString, parseShare: parseShare,
              indexBoard: indexBoard, resolve: resolve, noPickReason: noPickReason, rank: rank, sameGame: sameGame,
@@ -287,8 +296,9 @@
       '<h3 class="sw-cmp-who"><a href="#/player/' + encodeURIComponent(r.pid) + "?lg=" + lg + "&stat=" + encodeURIComponent(r.stat) + "&q=" + encodeURIComponent(r.rid) + '">' + esc(r.player) + "</a></h3>" +
       '<div class="sw-cmp-sub">' + esc([teamTag(r, lg), r.ro || r.pos].filter(Boolean).join(" · ")) + " · " + '<a href="#/game/' + encodeURIComponent(r.event) + '">' + esc(m.matchup || "") + "</a> · " +
         esc(S.localTime(r.start, {weekday: "short", hour: "numeric", minute: "2-digit"})) + (sg ? ' <span class="sw-cmp-sg">Same game</span>' : "") + "</div>";
-    var scoutTxt = sc ? (s ? '<b class="sw-p ' + s + '" data-cmp-p="' + (s === "over" ? sc.po : sc.pu) + '">' + side(s) + " " + S.pct(s === "over" ? sc.po : sc.pu) + "</b> " : "") +
-      '<span class="sw-faint">O ' + S.pct(sc.po) + " · U " + S.pct(sc.pu) + (sc.pp > 0.0005 ? " · Push " + S.pct(sc.pp) : "") + "</span>" : "—";
+    var sh = printed(r) || {}, ex = sh.ex;   // pb-2: excluding pushes, push beside
+    var scoutTxt = sc ? (s ? '<b class="sw-p ' + s + '" data-cmp-p="' + (s === "over" ? sh.po : sh.pu) + '"' + (ex ? ' data-basis="excl_push"' : "") + ">" + side(s) + " " + S.pct(s === "over" ? sh.po : sh.pu) + "</b> " : "") +
+      '<span class="sw-faint">' + (ex ? "Chance excluding pushes: " : "") + "O " + S.pct(sh.po) + " · U " + S.pct(sh.pu) + (sh.pp > 0.0005 ? " · Push " + S.pct(sh.pp) : "") + "</span>" : "—";
     var mkTxt = mk && !r.held ? (s && !r.notValidated ? side(s) + " " + S.pct(r.mLean) : "O " + S.pct(mk.po) + " · U " + S.pct(mk.pu)) + ' <span class="sw-faint">(' + mk.n + (mk.n === 1 ? " book" : " books") + ")</span>" : "—";
     var proj = sc && nn(sc.mu) ? "<b>" + S.num(sc.mu, 1) + "</b>" + (sc.iv && nn(sc.iv[0]) && nn(sc.iv[1]) ? ' <span class="sw-faint">80% range ' + S.num(sc.iv[0], 1) + "–" + S.num(sc.iv[1], 1) + "</span>" : "") : "—";
     var fcAge = fcAgeText(sc, now);   // fa-1

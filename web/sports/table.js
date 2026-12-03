@@ -11,6 +11,11 @@
      that side (Grader chance of the side > market chance of the side). Edge <= 0 -> "No lean" (r.noLean names the
      side and edge it would have had); the row then has no edge, no lean confidence and sorts after the leans.
      No market chance at the line -> the distribution rule alone (edge unknown, shown "—").
+     n4s-1 (NBA, Codex decision 2026-12-03): the side is KEPT with r.posEdge = false (server x.pe), shown as a Lean at 0U,
+     never a slip leg, sorted below every positive-edge row; an NBA whole line reads P(side | no push) (sideChances).
+     pb-2 display basis (Codex decision 2026-12-03 A, server x.pbasis): an "excl_push" row (NBA whole line) PRINTS every
+     chance excluding pushes - Grader O / U, the lean chance r.pLean, the Market side - labelled "Chance excluding pushes"
+     with the push chance beside it (r.pushP); every other row prints the chance as given. The letter reads that basis.
    - Market chance = the market estimate (mc-1 view rule) computed AT THIS LINE for this offer (mk.at[record]) or the
      headline when it is at the same line; never a different line's number.
    - Edge (pts) = 100 x (Grader chance of the lean side - market chance of that side at that line). A probability-point
@@ -61,12 +66,23 @@
     else if (mk.c && nn(mk.l) && mk.l === q.l) c = mk.c;
     return c && c.n > 0 && nn(c.po) && nn(c.pu) ? c : null;
   }
-  function leanOf(sc, line) {                                     // never contradicts the distribution or the mean
+  // = sports/board_view.PUSH_COND_LEAGUES / side_chances (n4s-1 contract 2026-12-03): an NBA whole line (push chance pp > 0)
+  // leans on P(side | no push) = p / (1 - pp); every other league / half line reads po / pu as given
+  var PUSH_COND_LEAGUES = ["nba"], N4_SPLIT_LEAGUES = ["nba"];   // = board_view N4_SPLIT_LEAGUES (n4s-1)
+  // n4s-1 / pb-1 (sports/board_view N4_STAKE_TEXT / PB_STAKE_TEXT, the hub's stake_reason): the side shows, at 0U
+  var NO_STAKE_TEXT = {no_edge: "No stake: the market prices this side at least as high.",
+                       push_basis: "No stake: this side's grade holds only when pushes are excluded."};
+  var CHANCE_EXCL_LABEL = "Chance excluding pushes";             // = sports/board_view.CHANCE_EXCL_LABEL (pb-2)
+  function pushCond(lg, sc) { return !!(sc && lg && PUSH_COND_LEAGUES.indexOf(lg) >= 0 && nn(sc.pp) && sc.pp > 0 && sc.pp < 1); }
+  function sideChances(sc, lg) { return pushCond(lg, sc) ? {po: sc.po / (1 - sc.pp), pu: sc.pu / (1 - sc.pp)} : {po: sc.po, pu: sc.pu}; }
+  function leanOf(sc, line, lg) {                                 // never contradicts the distribution or the mean
     if (!sc) return null;
-    if (sc.po > 0.5 && (sc.mu === null || sc.mu > line)) return "over";
-    if (sc.pu > 0.5 && (sc.mu === null || sc.mu < line)) return "under";
+    var c = sideChances(sc, lg);
+    if (c.po > 0.5 && (sc.mu === null || sc.mu > line)) return "over";
+    if (c.pu > 0.5 && (sc.mu === null || sc.mu < line)) return "under";
     return null;
   }
+  function leagueOf(m) { var e = String((m && m.e) || ""), i = e.indexOf(":"); return i > 0 ? e.slice(0, i) : null; }
   function hitAt(view, key, line) {                               // bv-1 counts -> {l10: {o,u,p,n}, l5: {...}} or null
     var v = view && view[key], a = v && v.lines && v.lines[lineKey(line)];
     if (!a) return null;
@@ -117,7 +133,7 @@
     // server guards (sports/board_view.py vg-1 gate / sg-1 sanity): a held row shows its projection + chances only -
     // no lean, edge, gap flag, confidence or edge rank
     var held = sc ? (q.x && q.x.b ? q.x : (m.nv ? {b: "gate", t: m.nv} : null)) : null;
-    var lean = held ? null : leanOf(sc, q.l);
+    var lg = leagueOf(m), lean = held ? null : leanOf(sc, q.l, lg);
     var r = {key: m.k, pid: m.pid, player: m.n, team: m.tm, pos: m.pos, ro: m.ro, stat: m.st, event: m.e,
              start: m.ev && m.ev.start_utc, line: q.l, book: q.p, rid: q.r, offered: q.o, scout: sc, lean: lean,
              pLean: null, market: mkc, mLean: null, edge: null, gapPts: null, gap: false,
@@ -135,21 +151,39 @@
     // the frozen 15-minute rule. Shown in the Market cell as a stale fallback; never a lean, edge, gap or sort input.
     var fb = m.mk && m.mk.fb;
     r.marketFallback = !mkc && fb && fb.n > 0 && nn(fb.po) && fb.l === q.l ? fb : null;
-    if (sc && lean) r.pLean = lean === "over" ? sc.po : sc.pu;
+    if (sc && lean) { var cs0 = sideChances(sc, lg); r.pLean = lean === "over" ? cs0.po : cs0.pu; }   // pb-2: the printed basis
+    if (sc && !held && pushCond(lg, sc)) r.pushP = sc.pp;          // pb-2: this row prints chances excluding pushes
     if (sc && mkc && !held) {
-      r.gapPts = 100 * (sc.po - mkc.po);
+      // NBA whole line: model and market both conditional on no push (never a mixed basis); else as given
+      var cs = sideChances(sc, lg), pc = r.pushCond = pushCond(lg, sc), ms = mkc.po + mkc.pu,
+          mo = pc && ms > 0 ? mkc.po / ms : mkc.po, mu = pc && ms > 0 ? mkc.pu / ms : mkc.pu;
+      r.gapPts = 100 * (cs.po - mo);
       r.gap = Math.abs(r.gapPts) >= GAP_PTS - 1e-9;
       if (lean) {
-        var mSide = lean === "over" ? mkc.po : mkc.pu, e = 100 * (r.pLean - mSide);
-        if (e > 1e-9) { r.mLean = mSide; r.edge = e; }
+        var mSide = lean === "over" ? mo : mu, e = 100 * ((lean === "over" ? cs.po : cs.pu) - mSide);
+        // the Market cell prints the side on the Grader cell's basis (pb-2: both excluding pushes), so Grader - Market = edge
+        var mShown = mSide;
+        if (e > 1e-9) { r.mLean = mShown; r.edge = e; }
+        else if (N4_SPLIT_LEAGUES.indexOf(lg) >= 0) { r.mLean = mShown; r.edge = e; r.posEdge = false; }   // n4s-1: side kept
         else { r.noLean = {side: lean, edge: e, why: "market prices this side higher"}; r.lean = lean = null; r.pLean = null; }
       }
     }
     var X = sc && q.x && !held && q.x.v === "cf-2" ? q.x : null;
     if (X) {                                // server row signal (sports/board_view.py cf-2): the page only renders it
       r.lean = lean = X.ln || null;
-      r.pLean = nn(X.pl) ? X.pl : null;
-      r.mLean = lean && mkc ? (lean === "over" ? mkc.po : mkc.pu) : null;
+      if (lean) r.noLean = null;            // the server kept this side (n4s-1: a side with no positive edge stays a Lean)
+      r.pLean = nn(X.pd) ? X.pd : nn(X.pl) ? X.pl : null;      // pb-2: the displayed chance (x.pd on an excl_push row)
+      r.posEdge = X.pe === true || X.pe === false ? X.pe : null;   // n4s-1: false = no positive edge (Lean, 0U, no slip leg)
+      r.pushBasis = X.pb === true;          // pb-1: side / letter only on the no-push basis (0U, no slip leg)
+      // pb-2: the row's ONE basis is the server's x.pbasis. "excl_push" (NBA whole line, x.pp the push chance): the Grader
+      // cell, the lean chance and the market side all print excluding pushes, so Grader - Market = edge (x.e); a board built
+      // before pb-2 (x.pp without x.pbasis) prints as given. Else the market chance as given (main).
+      var mks = mkc ? mkc.po + mkc.pu : 0, xpp = nn(X.pp) && X.pp > 0 && X.pp < 1 ? X.pp : null;
+      var excl = X.pbasis === "excl_push" && xpp !== null, mpc = !!(mkc && excl && mks > 0);
+      r.pushCond = xpp !== null;
+      r.pushP = excl ? xpp : null;
+      if (!excl && lean && sc) r.pLean = nn(X.pl) ? X.pl : null;
+      r.mLean = lean && mkc ? (lean === "over" ? (mpc ? mkc.po / mks : mkc.po) : (mpc ? mkc.pu / mks : mkc.pu)) : null;
       r.edge = nn(X.e) ? X.e : null;
       r.sortKey = nn(X.s) ? X.s : null;
       r.gapPts = nn(X.g) ? X.g : r.gapPts;
@@ -161,14 +195,20 @@
       if (r.notValidated) { r.edge = null; r.sortKey = null; r.gapPts = null; r.gap = false; r.mLean = null; }
     }
     r.leanOffered = lean ? !!(q.o && q.o[lean === "over" ? 0 : 1]) : null;
+    // pb-2: the chances every surface PRINTS for this row (board Grader cell, sheets, Compare): excluding pushes on an
+    // excl_push row (r.pushP = the push chance, printed beside them), else the row's chances as given. r.scout keeps the raw.
+    r.shown = !r.scout ? null : nn(r.pushP) ? {po: sc.po / (1 - r.pushP), pu: sc.pu / (1 - r.pushP), pp: r.pushP, basis: "excl_push"}
+      : {po: sc.po, pu: sc.pu, pp: sc.pp, basis: "incl_push"};
     r.conf = held || r.notValidated || r.oneSided ? null : X ? serverConf(X, r, now) : confidence(r, now);
     return r;
   }
   // the one lean rule for a Grader chance + market chance pair (surfaces without a board row: slips, sheets)
-  function leanWithMarket(sc, line, mkc) {
-    var l = leanOf(sc, line);
+  function leanWithMarket(sc, line, mkc, lg) {
+    var l = leanOf(sc, line, lg);
     if (!l || !mkc || !nn(mkc.po) || !nn(mkc.pu)) return l;
-    return 100 * ((l === "over" ? sc.po : sc.pu) - (l === "over" ? mkc.po : mkc.pu)) > 1e-9 ? l : null;
+    var cs = sideChances(sc, lg), pc = pushCond(lg, sc), ms = mkc.po + mkc.pu;
+    var mo = pc && ms > 0 ? mkc.po / ms : mkc.po, mu = pc && ms > 0 ? mkc.pu / ms : mkc.pu;
+    return 100 * ((l === "over" ? cs.po : cs.pu) - (l === "over" ? mo : mu)) > 1e-9 ? l : null;
   }
   function hitRate(r) {                                           // lean side (Over when no lean), over decided games
     if (!r.hit || !r.hit.l10.n) return null;
@@ -244,7 +284,7 @@
   function logoUrl(lg, abbr) { return abbr && /^[A-Za-z]{2,4}$/.test(abbr) ? "https://a.espncdn.com/i/teamlogos/" + lg + "/500/" + abbr.toLowerCase() + ".png" : null; }
 
   var api = {VERSION: VERSION, CONF_VERSION: CONF_VERSION, AGE_RULE: AGE_RULE, ageFrom: ageFrom, GAP_PTS: GAP_PTS, scoutAt: scoutAt, marketAt: marketAt,
-             leanOf: leanOf, leanWithMarket: leanWithMarket, hitAt: hitAt, confidence: confidence, propRow: propRow, hitRate: hitRate,
+             leanOf: leanOf, sideChances: sideChances, noStakeKind: noStakeKind, NO_STAKE_TEXT: NO_STAKE_TEXT, CHANCE_EXCL_LABEL: CHANCE_EXCL_LABEL, graderChances: graderChances, leanWithMarket: leanWithMarket, hitAt: hitAt, confidence: confidence, propRow: propRow, hitRate: hitRate,
              primaryQuote: primaryQuote, started: started, SORTS: SORTS, sortRows: sortRows, effectiveSort: effectiveSort, groupRows: groupRows,
              edgeText: edgeText, hitText: hitText, seasonLabel: seasonLabel, headshotUrl: headshotUrl, logoUrl: logoUrl,
              espnId: espnId};
@@ -305,9 +345,21 @@
     if (!r.lean) return '<span class="sw-tb-lean none"' + (r.noLean ? ' data-nolean="' + r.noLean.side + '" title="Grader favours ' + (r.noLean.side === "over" ? "Over" : "Under") + " but the market prices it higher (" + edgeText(r.noLean.edge) + ' pts)"' : "") + ">No lean</span>";
     var Lb = root.SportsLabels;
     if (r.grade && Lb) return '<span class="sw-tb-lean ' + r.lean + '" data-lean="' + r.lean + '">' + Lb.gradeHtml(r.grade, r.lean, r.notValidated, r.gradeWhy) + "</span>" +
-      (r.leanOffered === false ? '<span class="sw-tb-note">not offered here</span>' : "");
+      (r.leanOffered === false ? '<span class="sw-tb-note">not offered here</span>' : noStakeNote(r));
     return '<span class="sw-tb-lean ' + r.lean + '" data-lean="' + r.lean + '">' + (r.lean === "over" ? "Over" : "Under") + "</span>" +
       (r.leanOffered === false ? '<span class="sw-tb-note">not offered here</span>' : "");
+  }
+  // pb-2: the Grader cell's O / U on the row's basis - excluding pushes on an excl_push row, labelled, the push chance beside
+  function graderChances(r, sc) {
+    if (!nn(r.pushP) || !r.shown) return '<span class="sw-p over">O ' + S.pct0(sc.po) + '</span> <span class="sw-p under">U ' + S.pct0(sc.pu) + "</span>";
+    var t = CHANCE_EXCL_LABEL + " · push " + S.pct0(r.pushP);
+    return '<span class="sw-p over" title="' + esc(t) + '" data-basis="excl_push">O ' + S.pct0(r.shown.po) + '</span> <span class="sw-p under" title="' + esc(t) + '" data-basis="excl_push">U ' + S.pct0(r.shown.pu) + "</span>" +
+      '<span class="sw-tb-note" data-push="' + r.pushP + '">' + esc(CHANCE_EXCL_LABEL) + " · push " + S.pct0(r.pushP) + "</span>";
+  }
+  function noStakeKind(r) { return r.posEdge === false ? "no_edge" : r.pushBasis ? "push_basis" : null; }
+  function noStakeNote(r) {
+    var k = noStakeKind(r);
+    return k ? '<span class="sw-tb-note" data-nostake="' + k + '" title="' + esc(NO_STAKE_TEXT[k]) + '">No stake</span>' : "";
   }
   function rowHtml(r, opts, extra) {
     var sc = r.scout, mk = r.market, B = opts.B, lg = opts.lg;
@@ -318,12 +370,12 @@
       '<td class="sw-tb-line num" data-label="Line"><b>' + S.line(r.line) + '</b> <span class="sw-tb-book">' + esc(opts.bookName(r.book)) + "</span>" +
         (r.ud ? ' <a class="sw-tb-note sw-udopen" href="' + esc(r.ud) + '" target="_blank" rel="noopener noreferrer">Open in Underdog</a>' : "") +
         (r.nBooks > 1 ? '<span class="sw-tb-note">' + r.nBooks + " books</span>" : "") + (!r.fresh ? '<span class="sw-tb-note warn">not re-confirmed</span>' : "") + "</td>" +
-      '<td class="sw-tb-leanc" data-label="Lean">' + leanBadge(r) + (r.gap ? '<span class="sw-tb-gap" title="Grader and the market differ by ' + Math.abs(r.gapPts).toFixed(1) + ' points at this line">Model vs market gap</span>' : "") + "</td>" +
+      '<td class="sw-tb-leanc" data-label="Lean">' + leanBadge(r) + (r.gap ? '<span class="sw-tb-gap" title="Grader and the market differ by ' + Math.abs(r.gapPts).toFixed(1) + ' points at this line' + (r.pushCond ? " excluding pushes" : "") + '">Model vs market gap</span>' : "") + "</td>" +
       '<td class="sw-tb-scout num" data-label="Grader">' + (sc ? '<span class="sw-tb-mu"' + (sc.via === "forecast" ? ' data-fc="' + esc(sc.fid) + '" data-fcside="mean"' : "") + ">" + (sc.mu !== null ? S.num(sc.mu, 1) : "—") + "</span> " +
-        '<span class="sw-p over">O ' + S.pct0(sc.po) + '</span> <span class="sw-p under">U ' + S.pct0(sc.pu) + "</span>" : "—") + "</td>" +
-      '<td class="sw-tb-mkt num" data-label="Market">' + (mk ? '<span title="Market estimate, ' + mk.n + (mk.n === 1 ? " book" : " books") + ' at this line">' + (r.lean ? (r.lean === "over" ? "O " : "U ") + S.pct0(r.mLean) : "O " + S.pct0(mk.po)) + "</span>" :
+        graderChances(r, sc) : "—") + "</td>" +
+      '<td class="sw-tb-mkt num" data-label="Market">' + (mk ? '<span title="Market estimate, ' + mk.n + (mk.n === 1 ? " book" : " books") + ' at this line' + (nn(r.pushP) && r.lean ? ", excluding pushes" : "") + '">' + (r.lean ? (r.lean === "over" ? "O " : "U ") + S.pct0(r.mLean) : "O " + S.pct0(mk.po)) + "</span>" :
         r.marketFallback ? '<span class="sw-tb-note warn" data-fallback="' + r.marketFallback.n + '" title="Books fallback (display only): ' + r.marketFallback.n + (r.marketFallback.n === 1 ? " book" : " books") + " priced this line but none passed the 15-minute rule" + (nn(r.marketFallback.age) ? ", oldest " + Math.round(r.marketFallback.age / 60) + " min" : "") + '. Not used for lean or edge.">O ' + S.pct0(r.marketFallback.po) + '<span class="sw-tb-note">older book prices</span></span>' : "—") + "</td>" +
-      '<td class="sw-tb-edge num' + (nn(r.edge) ? (r.edge > 0 ? " pos" : r.edge < 0 ? " neg" : "") : "") + '" data-label="Edge (pts)" data-edge="' + (nn(r.edge) ? r.edge.toFixed(4) : "") + '">' + edgeText(r.edge) + "</td>" +
+      '<td class="sw-tb-edge num' + (nn(r.edge) ? (r.edge > 0 ? " pos" : r.edge < 0 ? " neg" : "") : "") + '" data-label="Edge (pts)"' + (r.pushCond && nn(r.edge) ? ' title="Both chances exclude pushes"' : "") + ' data-edge="' + (nn(r.edge) ? r.edge.toFixed(4) : "") + '">' + edgeText(r.edge) + "</td>" +
       '<td class="sw-tb-hit num" data-label="L10" data-hit="' + (h ? [h.l10.o, h.l10.u, h.l10.p, h.l10.n].join(",") : "") + '"' + (seasons ? ' title="Last 10 span ' + esc(seasons) + '"' : "") + ">" + hitText(h && h.l10) + (seasons ? '<span class="sw-tb-note">' + esc(seasons) + "</span>" : "") + "</td>" +
       '<td class="sw-tb-hit5 num" data-label="L5">' + hitText(h && h.l5) + "</td>" +
       '<td class="sw-tb-conf num" data-label="Confidence">' + (r.conf ? '<span class="sw-tb-confn" title="' + esc(r.conf.why.join("; ")) + '">' + r.conf.score + '<span class="sw-faint">/5</span></span> <span class="sw-tb-research">Research</span>' : "—") + "</td></tr>";

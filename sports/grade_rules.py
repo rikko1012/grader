@@ -279,6 +279,8 @@ def feature_best(league, rows):
             x = q.get("x") or {}
             if x.get("b") or not x.get("ln") or x.get("gr") not in _LETTER_RANK or q.get("platform") not in PICKEM:
                 continue
+            if x.get("pb"):                     # pb-1 (board_view): a letter only on the no-push basis is 0U - never featured
+                continue
             if x["ln"] not in offered_sides(q):
                 continue
             pl = x.get("pl")
@@ -298,13 +300,17 @@ def feature_best(league, rows):
 def marks_of(rows):
     """{record_id: {"gr": letter shown, "bp": 0/1}} for every pick'em quote a rule touched (mvlean-1, os-2, bp-1, cf-1
     calibration fallback "cr") - the file the slip pool and tracked picks read (snapshots.write_grade_marks), so they show
-    the board's own letter."""
+    the board's own letter. n4s-1: a side with no positive edge ("pe": False) is marked too (its letter is Lean); pb-1: a
+    side / letter only on the no-push basis ("pb")."""
     out = {}
     for r in rows:
         for q in r.get("quotes") or ():
             x = q.get("x") or {}
-            if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side" or x.get("cr")):
-                out[q["record_id"]] = {k: x[k] for k in ("gr", "bp", "mr", "b", "ln", "cr") if k in x}
+            if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side" or x.get("cr")
+                                       or x.get("pe") is False or x.get("pb")):
+                keys = ("gr", "bp", "mr", "b", "ln", "cr") + (("pe", "n4", "pb") if x.get("pe") is False or x.get("pb")
+                                                             else ())    # n4s-1 / pb-1 tags only on the rows they mark
+                out[q["record_id"]] = {k: x[k] for k in keys if k in x}
     return out
 
 
@@ -343,7 +349,8 @@ def marks(league):
 
 def letter_for(league, rid, side, letter):
     """The board's own letter for this record id and side: None when the board held the side (os-2), 'Lean' when
-    mvlean-1 or cf-1 (calibration fallback) demoted it, else the letter unchanged."""
+    mvlean-1 or cf-1 (calibration fallback) demoted it or n4s-1 found no positive edge on that side, else the letter
+    unchanged."""
     if letter is None or not rid:
         return letter
     m = marks(league).get(rid)
@@ -353,6 +360,8 @@ def letter_for(league, rid, side, letter):
         return None
     if (m.get("mr") or m.get("cr")) and letter in _LETTER_RANK:    # mvlean-1 / cf-1 (calibration fallback): Lean
         return "Lean"
+    if (m.get("pe") is False or m.get("pb")) and m.get("ln") == side and letter in _LETTER_RANK:
+        return "Lean"                            # n4s-1: no positive edge / pb-1: grade only excluding pushes -> Lean, 0U
     return letter
 
 
