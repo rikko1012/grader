@@ -1379,13 +1379,16 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None):
         l10 = list(l10[:4]) if l10 else None
         mkc = board_view.market_at(row.get("market"), q.get("record_id"), line)
         q.pop("cal", None)
-        ca = board_view.calibrated(league, row["stat"], po, pu, _view_push(q, forecasts, fid), model, mkc)
+        vpp = _view_push(q, forecasts, fid)
+        ca = board_view.calibrated(league, row["stat"], po, pu, vpp, model, mkc)
+        calfb = board_view.cal_unfitted(league, row["stat"], po, pu, vpp, model, ca)     # cf-1
         if ca:                                           # cal-mi-1 (REGISTER A8): every surface shows this chance
             ca["f"] = fid
             q["cal"] = ca
             po, pu = ca["po"], ca["pu"]
         x, code = board_view.quote_x(league, row["stat"], po, pu, mu, line, mkc, l10, iv, raw=raw, view=view_row,
-                                     now=now, platform=q.get("platform"), own_po=board_view.own_chance(q))
+                                     now=now, platform=q.get("platform"), own_po=board_view.own_chance(q),
+                                     calfb=calfb)
         if avail:                                        # av-1: ruled out / inactive - no side, letter, stake or leg
             x, code = availability.x_of(avail), avail
         else:
@@ -1408,17 +1411,21 @@ SANITY_LOG_MAX_BYTES = 8 * 1024 * 1024
 
 
 def write_grade_marks(root, base_meta, board_rows):
-    """<root>/grade_marks.json = {record_id: {gr, bp, mr, b, ln}} for every pick'em quote a grade_rules rule touched
-    (mvlean-1 Lean, os-2 side hold, bp-1 featured) - read by the slip pool and tracked picks so they carry the board's
+    """<root>/grade_marks.json = {record_id: {gr, bp, mr, b, ln, cr}} for every pick'em quote a grade_rules rule touched
+    (mvlean-1 Lean, os-2 side hold, bp-1 featured, cf-1 calibration fallback Lean) - read by the slip pool and tracked picks so they carry the board's
     own letter. -> manifest summary."""
     marks = grade_rules.marks_of(board_rows)
     try:
         _write(root / "grade_marks.json", {**base_meta, "marks": marks})
     except OSError as e:                                 # never breaks the snapshot
         return {"error": type(e).__name__}
-    return {"quotes": len(marks), "mvlean": sum(1 for v in marks.values() if v.get("mr")),
-            "side_held": sum(1 for v in marks.values() if v.get("b") == "side"),
-            "featured": sum(1 for v in marks.values() if v.get("bp"))}
+    out = {"quotes": len(marks), "mvlean": sum(1 for v in marks.values() if v.get("mr")),
+           "side_held": sum(1 for v in marks.values() if v.get("b") == "side"),
+           "featured": sum(1 for v in marks.values() if v.get("bp"))}
+    nfb = sum(1 for v in marks.values() if v.get("cr"))
+    if nfb:                                              # cf-1: calibration-fallback Leans (key absent when none)
+        out["cal_fallback"] = nfb
+    return out
 
 
 def write_cal_index(root, base_meta, board_rows):
@@ -1431,9 +1438,11 @@ def write_cal_index(root, base_meta, board_rows):
             if q.get("cal") and q.get("record_id"):
                 idx[q["record_id"]] = q["cal"]
     obj, src = cal.load()
+    sl = cal.status_lists((obj or {}).get("params"))   # cf-1: ON = calibrated in every mode; fallbacks listed apart
     summary = {"version": cal.VERSION, "enabled": cal.enabled(), "weights": src, "sha": (obj or {}).get("sha"),
-               "markets_on": sorted(k for k, p in ((obj or {}).get("params") or {}).items() if p.get("on")),
-               "quotes": len(idx), "with_market": sum(1 for v in idx.values() if v.get("mode") == "M")}
+               "markets_on": sl["on"], "identity_fallback": sl["identity_fallback"],
+               "quotes": len(idx), "with_market": sum(1 for v in idx.values() if v.get("mode") == "M"),
+               "quotes_identity_fallback": sum(1 for v in idx.values() if v.get("calfb"))}
     try:                                                 # pc-1 (REGISTER A10): the printed-chance calibration in use
         from .model import chance_cal
         pobj, psrc = chance_cal.load()
@@ -1456,10 +1465,19 @@ def write_cal_index(root, base_meta, board_rows):
     items = [(q["cal"].get("f"), r.get("stat"), q.get("line"), q["cal"]) for r in board_rows
              for q in (r.get("quotes") or []) if q.get("cal") and q.get("forecast_id")
              and q["cal"].get("f") == q.get("forecast_id")]
-    if items:
+    # cf-1: a quote shown as a calibration-fallback Lean with no cal dict (invalid calibration inputs on a cal-mi ON
+    # market) is marked on its own forecast too, so the record shows the board's Lean (identity fallbacks ride on items)
+    cf_marks = [(q.get("forecast_id"), r.get("stat"), (q.get("x") or {}).get("cfb")) for r in board_rows
+                for q in (r.get("quotes") or []) if q.get("forecast_id") and not q.get("cal")
+                and (q.get("x") or {}).get("cfb")]
+    if items or cf_marks:
         try:
             from .model import shown
-            summary["shown_new"] = shown.record(base_meta.get("league"), items, base_meta.get("built_at") or now_utc())
+            cfs = {}
+            summary["shown_new"] = shown.record(base_meta.get("league"), items, base_meta.get("built_at") or now_utc(),
+                                                marks=cf_marks, stats=cfs)
+            if cfs.get("cf_new"):
+                summary["shown_cf_new"] = cfs["cf_new"]
         except Exception as e:                          # noqa: BLE001
             summary["shown_error"] = f"{type(e).__name__}: {str(e)[:120]}"
     _write(root / "cal.json", {**base_meta, **summary, "quotes_by_record": idx})
