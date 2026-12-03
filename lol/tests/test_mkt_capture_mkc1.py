@@ -1,18 +1,29 @@
 """mkc-1 (LOL_MKT_CAPTURE, default OFF): shadow capture of the match markets per saved forecast. It must never change a
 saved forecast, a grade or a chance, must write nothing when off, must survive a failing lookup, must throttle per
-(series, team) and must prune to its retention. Every team, player and price is a TEST FIXTURE (no network)."""
+(series, team), must never delete a row (hard cap: skip and count), must never hold a write transaction across a market
+lookup, and must stop calling a failing feed (breaker + time budget). Every team, player and price is a TEST FIXTURE (no network)."""
 import json
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from lol.center import forecast, markets, mkt_capture, store
 from lol.tests.test_consolidation import con, _future_world  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def _fresh_breaker():
+    mkt_capture.reset_breaker()
+    yield
+    mkt_capture.reset_breaker()
 
 COLS = ("platform", "market_key", "line", "stat", "scope", "sid", "pid", "tid", "opp_tid", "model_version", "lambda", "nb_size",
         "p_over", "p_under", "p_push", "model_side", "side_offered", "grade", "grade_label", "units_policy", "units", "inputs",
         "flags", "slip_eligible", "slip_reasons", "cal_version", "state_sha")
 
 
-def fake_market(calls):
+def fake_market(calls, at=None):
+    """at: the feed fetch time (default: the real clock, as the worker's 60 s event cache gives)."""
     def m(team, opp, start):
         calls.append((team, opp, start))
         p = 0.62 if team == "Alpha Esports" else 0.38
@@ -20,7 +31,7 @@ def fake_market(calls):
                 "flags": [], "market_id": "pm1", "best_of": 3, "start": start,
                 "games": {"game1": {"team_prob": p, "liquidity": 900}},
                 "games_total": [{"line": 2.5, "over_prob": 0.41}], "total_kills": {"game1": [{"line": 27.5, "over_prob": 0.52}]},
-                "retrieved_at": "2026-12-03T00:00:00+00:00"}
+                "retrieved_at": (at or datetime.now(timezone.utc)).isoformat(timespec="seconds")}
     return m
 
 
@@ -36,6 +47,10 @@ def test_off_by_default_writes_nothing_and_never_calls_the_market(con, tmp_path,
     assert c["saved"] == 1 and "mkc1" not in c
     assert "lol_mkt_capture" not in _tables(con) and "lol_mkt_capture_link" not in _tables(con)
     assert not mkt_capture.enabled()
+    assert len(calls) == 1                  # the forecast's own team_win lookup (forecast.py:743) only - none from the capture
+    assert mkt_capture.capture_cycle(con, [(1, "2026-12-03T00:00:00Z", {"sid": "s", "tid": "t"})], fake_market(calls)) == {
+        "v": mkt_capture.VERSION}
+    assert len(calls) == 1 and "lol_mkt_capture" not in _tables(con)
 
 
 def test_on_saves_the_identical_forecast_and_logs_the_market_with_its_time(con, tmp_path, monkeypatch):
@@ -107,22 +122,140 @@ def test_no_market_function_means_no_capture(con, tmp_path, monkeypatch):
     assert c["saved"] == 1 and c["mkc1"] == {"v": mkt_capture.VERSION}
 
 
-def test_retention_prunes_old_rows_once_per_day(con, monkeypatch):
+def test_old_rows_are_never_deleted(con, monkeypatch):
+    """Never delete (holdout rows must survive): no age retention, no prune."""
     monkeypatch.setenv("LOL_MKT_CAPTURE", "1")
-    monkeypatch.setenv("LOL_MKT_CAPTURE_KEEP_DAYS", "30")
     mkt_capture.ensure(con)
     now = datetime(2026, 12, 3, tzinfo=timezone.utc)
-    old = (now - timedelta(days=31)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old = (now - timedelta(days=900)).strftime("%Y-%m-%dT%H:%M:%SZ")
     con.execute("INSERT INTO lol_mkt_capture (captured_at, sid, tid, sha) VALUES (?, 'old', 't', 'x')", (old,))
     con.execute("INSERT INTO lol_mkt_capture_link (forecast_id, forecast_at) VALUES (1, ?)", (old,))
     con.commit()
     calls = []
     out = mkt_capture.capture_cycle(con, [(2, "2026-12-03T00:00:00Z", {"sid": "s9", "tid": "t9"})], fake_market(calls), now)
-    assert out["pruned"] == 2 and out.get("no_team_name") == 1
-    assert con.execute("SELECT COUNT(*) FROM lol_mkt_capture WHERE sid = 'old'").fetchone()[0] == 0
-    assert store.get_meta(con, mkt_capture.PRUNE_META) == "2026-12-03"
-    out2 = mkt_capture.capture_cycle(con, [(3, "2026-12-03T01:00:00Z", {"sid": "s9", "tid": "t9"})], fake_market(calls), now)
-    assert "pruned" not in out2
+    assert "pruned" not in out and out.get("no_team_name") == 1
+    assert con.execute("SELECT COUNT(*) FROM lol_mkt_capture WHERE sid = 'old'").fetchone()[0] == 1
+    assert con.execute("SELECT COUNT(*) FROM lol_mkt_capture_link WHERE forecast_id = 1").fetchone()[0] == 1
+
+
+def _series(con, sid="s1"):
+    con.execute("INSERT INTO c_series (sid, best_of, team1, team2, team1_name, team2_name, scheduled_utc) VALUES "
+                "(?, 3, 'tA', 'tB', 'Alpha Esports', 'Beta Gaming', '2026-12-05T10:00:00Z')", (sid,))
+    con.commit()
+
+
+def _recs(sid="s1"):
+    return [{"sid": sid, "tid": "tA", "opp_tid": "tB", "series_start": "2026-12-05T10:00:00Z"},
+            {"sid": sid, "tid": "tB", "opp_tid": "tA", "series_start": "2026-12-05T10:00:00Z"}]
+
+
+def test_hard_cap_skips_and_counts_never_deletes(con, monkeypatch):
+    monkeypatch.setenv("LOL_MKT_CAPTURE", "1")
+    monkeypatch.setattr(mkt_capture, "CAP_PAYLOAD", 1)
+    monkeypatch.setattr(mkt_capture, "CAP_LINK", 3)
+    _series(con)
+    now = datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc)
+    a, b = _recs()
+    calls = []
+    out = mkt_capture.capture_cycle(con, [(1, "2026-12-03T10:00:00Z", a), (2, "2026-12-03T10:00:00Z", b)], fake_market(calls, now), now)
+    assert out.get("captured") == 1 and out.get("skipped_cap_payload") == 1 and out.get("linked") == 2
+    out = mkt_capture.capture_cycle(con, [(3, "2026-12-03T10:01:00Z", a), (4, "2026-12-03T10:01:00Z", b)], fake_market(calls, now),
+                                    now + timedelta(minutes=1))
+    assert out.get("linked") == 1 and out.get("skipped_cap_link") == 1
+    assert con.execute("SELECT COUNT(*) FROM lol_mkt_capture").fetchone()[0] == 1
+    assert [r[0] for r in con.execute("SELECT forecast_id FROM lol_mkt_capture_link ORDER BY id")] == [1, 2, 3]
+
+
+def test_no_write_transaction_is_open_during_a_market_lookup(con, monkeypatch):
+    """A lookup can take 25 s x 3 tries; the worker's other threads write the same SQLite file, so the capture must do every
+    lookup before its first INSERT."""
+    monkeypatch.setenv("LOL_MKT_CAPTURE", "1")
+    _series(con)
+    seen = []
+
+    def m(team, opp, start):
+        seen.append(con.in_transaction)
+        return fake_market([], datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc))(team, opp, start)
+    out = mkt_capture.capture_cycle(con, [(i, "2026-12-03T10:00:00Z", r) for i, r in enumerate(_recs(), 1)], m,
+                                    datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc))
+    assert out.get("captured") == 2 and seen == [False, False]
+
+
+def test_a_feed_failure_trips_the_breaker_for_the_cycle_and_backs_off(con, monkeypatch):
+    monkeypatch.setenv("LOL_MKT_CAPTURE", "1")
+    _series(con)
+    _series(con, "s2")
+    now = datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc)
+    calls = []
+
+    def boom(*a):
+        calls.append(a)
+        raise TimeoutError("feed down")
+    saved = [(i, "2026-12-03T10:00:00Z", r) for i, r in enumerate(_recs() + _recs("s2"), 1)]
+    out = mkt_capture.capture_cycle(con, saved, boom, now)
+    assert len(calls) == 1 and out.get("lookup_failed") == 1 and out.get("skipped_breaker") == 3
+    out = mkt_capture.capture_cycle(con, saved, boom, now + timedelta(seconds=30))       # inside the back-off: no call
+    assert len(calls) == 1 and out.get("skipped_breaker") == 4
+    good = []
+    out = mkt_capture.capture_cycle(con, saved, fake_market(good, now), now + timedelta(seconds=61))   # back-off over: retried
+    assert len(good) == 4 and out.get("captured") == 4
+    assert con.execute("SELECT COUNT(*) FROM lol_mkt_capture WHERE found = 1 AND p_team IS NULL").fetchone()[0] == 0
+
+
+def test_a_slow_feed_hits_the_cycle_time_budget(con, monkeypatch):
+    monkeypatch.setenv("LOL_MKT_CAPTURE", "1")
+    monkeypatch.setenv("LOL_MKT_CAPTURE_BUDGET_S", "10")
+    _series(con)
+    _series(con, "s2")
+    t = [0.0]
+    monkeypatch.setattr(mkt_capture, "_mono", lambda: t[0])
+    calls = []
+
+    def slow(team, opp, start):
+        calls.append(team)
+        t[0] += 11                                   # each lookup "takes" 11 s
+        return fake_market([], datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc))(team, opp, start)
+    saved = [(i, "2026-12-03T10:00:00Z", r) for i, r in enumerate(_recs() + _recs("s2"), 1)]
+    out = mkt_capture.capture_cycle(con, saved, slow, datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc))
+    assert len(calls) == 1 and out.get("skipped_budget") == 3 and out.get("linked") == 4
+
+
+def test_a_miss_records_whether_a_listing_was_open_near_the_start(con, monkeypatch):
+    """Registration gate needs no-listing vs name-miss: read from the cached events only (no extra fetch)."""
+    from lol import odds
+    from lol.tests.test_lol_sources import fixture
+    monkeypatch.setenv("LOL_MKT_CAPTURE", "1")
+    ev = fixture("polymarket_lol_2026-10-17.json")
+    monkeypatch.setattr(odds, "_EV", {"at": 1.0, "data": ev})
+    monkeypatch.setattr(odds, "upcoming_events", lambda **k: (_ for _ in ()).throw(AssertionError("no fetch")))
+    con.execute("INSERT INTO c_series (sid, best_of, team1, team2, team1_name, team2_name, scheduled_utc) VALUES "
+                "('sx', 5, 'tA', 'tB', 'FURIA', 'Nobody Gaming', '2026-10-17T18:00:00Z')")
+    con.commit()
+    rec = {"sid": "sx", "tid": "tA", "opp_tid": "tB", "series_start": "2026-10-17T18:00:00Z"}
+    out = mkt_capture.capture_cycle(con, [(1, "2026-10-17T02:00:00Z", rec)],
+                                    lambda t, o, s: {"found": False, "note": "No open Polymarket market"},
+                                    datetime(2026, 10, 17, 2, 0, tzinfo=timezone.utc))
+    assert out.get("captured") == 1
+    pl = json.loads(con.execute("SELECT payload FROM lol_mkt_capture").fetchone()[0])
+    assert pl["found"] is False and pl["miss"]["open_near_start"] >= 1 and pl["miss"]["team_seen"] is True
+    assert pl["miss"]["opp_seen"] is False
+
+
+def test_member_board_is_byte_identical_with_the_flag_on_or_off(con, tmp_path, monkeypatch):
+    db, start, raw = _future_world(con, tmp_path, monkeypatch)
+    monkeypatch.setattr(store, "now_iso", lambda *a, **k: "2026-12-03T00:00:00Z")
+    at = datetime.now(timezone.utc).replace(microsecond=0)
+    boards = {}
+    for flag in ("0", "1"):
+        monkeypatch.setenv("LOL_MKT_CAPTURE", flag)
+        con.execute("DELETE FROM lol_forecasts")
+        con.execute("DELETE FROM sqlite_sequence WHERE name = 'lol_forecasts'")
+        con.commit()
+        c = forecast.run(con, db, market=fake_market([]))
+        assert c["saved"] == 1 and (("mkc1" in c) == (flag == "1"))
+        boards[flag] = json.dumps(forecast.board(con, now=at), sort_keys=True, default=str)
+    assert boards["0"] == boards["1"]
+    assert con.execute("SELECT COUNT(*) FROM lol_mkt_capture_link").fetchone()[0] == 1
 
 
 def test_real_match_odds_on_the_saved_polymarket_page_with_c_series_names(con, monkeypatch):
@@ -168,7 +301,20 @@ def test_a_failed_lookup_is_not_cached_the_next_cycle_retries(con, monkeypatch):
         raise TimeoutError("feed down")
     mkt_capture.capture_cycle(con, [(1, "2026-12-03T10:00:00Z", rec)], boom, now)
     calls = []
-    out = mkt_capture.capture_cycle(con, [(2, "2026-12-03T10:02:00Z", rec)], fake_market(calls), now + timedelta(minutes=2))
+    out = mkt_capture.capture_cycle(con, [(2, "2026-12-03T10:02:00Z", rec)], fake_market(calls, now), now + timedelta(minutes=2))
     assert calls and out.get("captured") == 1 and "throttled" not in out
     rows = con.execute("SELECT found FROM lol_mkt_capture ORDER BY id").fetchall()
     assert [r[0] for r in rows] == [0, 1]
+
+
+def test_a_stale_feed_answer_trips_the_breaker_but_is_kept_with_its_true_fetch_time(con, monkeypatch):
+    """odds.upcoming_events keeps the last list when a download fails, so an outage shows up as an old retrieved_at."""
+    monkeypatch.setenv("LOL_MKT_CAPTURE", "1")
+    _series(con)
+    now = datetime(2026, 12, 3, 10, 0, tzinfo=timezone.utc)
+    calls = []
+    out = mkt_capture.capture_cycle(con, [(i, "2026-12-03T10:00:00Z", r) for i, r in enumerate(_recs(), 1)],
+                                    fake_market(calls, now - timedelta(hours=1)), now)
+    assert len(calls) == 1 and out.get("stale_feed") == 1 and out.get("skipped_breaker") == 1
+    cap = dict(con.execute("SELECT * FROM lol_mkt_capture").fetchone())
+    assert cap["retrieved_at"] == (now - timedelta(hours=1)).isoformat(timespec="seconds")

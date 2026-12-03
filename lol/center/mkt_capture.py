@@ -6,37 +6,45 @@ lol_forecasts.inputs.team_win, and only when the offer carries a team name - Pri
 titles leave team = None, so forecast.team_win() returns early). The per-game Total Kills O/U, Games Total O/U and Game N
 winner prices that lol/odds.match_odds already reads are saved nowhere.
 
-What it does, ONLY when LOL_MKT_CAPTURE=1:
-- After a forecast cycle has saved and committed its records, for each saved record it looks up the match markets for the
-  record's series and team (names from c_series, the same lol/odds.match_odds the worker already calls, through the
-  worker's 60 s event cache - no extra fetch per record) and writes:
+What it does, ONLY when LOL_MKT_CAPTURE=1 (worker process only - python -m lol.center.worker - never a member request):
+- After a forecast cycle has saved and committed its records, for each (series, team) of the saved records it looks up
+  the match markets (names from c_series, the same lol/odds.match_odds the worker already calls, through the worker's
+  60 s event cache) and writes:
   * lol_mkt_capture: one payload row per (series, team) when the payload changed and at least LOL_MKT_CAPTURE_EVERY_S
-    (default 900 s) passed since that key's last row - captured_at (our clock), retrieved_at (the feed fetch time), the
-    series price p_team, liquidity, flags, market id, per-game winner / total-kills / games-total prices;
+    (default 900 s) passed since that key's last FOUND row - captured_at (our clock), retrieved_at (the feed fetch time),
+    the series price p_team, liquidity, flags, market id, per-game winner / total-kills / games-total prices; a miss
+    records whether an open listing was near the start and whether either team name was seen in it (cached events only);
   * lol_mkt_capture_link: one row per saved forecast id -> the payload row it was joined to, with platform, market_key,
-    line, stat, scope, model_version. As-of: the payload's captured_at is either an earlier cycle's (throttled, <= 15 min
-    before the forecast) or this cycle's, seconds after the forecast was saved; retrieved_at is the feed fetch time
-    (the worker's 60 s event cache). A scorer counts it as pre-match only when captured_at and retrieved_at are both
-    before the series' first game.
+    line, stat, scope, model_version.
+- Shared-writer safety (review 2026-12-03): every lookup runs BEFORE the first INSERT, so no write transaction is open
+  while the feed is called (the worker's other threads write the same SQLite file). The first failing lookup (exception,
+  or a feed answer older than STALE_S) trips a breaker: the rest of the cycle is skipped and counted, and later cycles
+  skip lookups for a back-off (60 s doubling to 15 min, process memory). A cycle's lookups stop after
+  LOL_MKT_CAPTURE_BUDGET_S (default 60 s), skipped and counted. A failure is never stored as a price, never cached.
 - Never an input: nothing here is read by forecast_one, the board, grades, chances, stakes, slips or settlement. A failure
   is swallowed and counted; the forecast cycle and its records are unchanged (they are committed before this runs).
-- Bounded storage: rows older than LOL_MKT_CAPTURE_KEEP_DAYS (default 400) are deleted, and each table is capped
-  (CAP_PAYLOAD / CAP_LINK rows, oldest deleted first), at most once per UTC day. Expected ~0.3-1.5 MB/day during a
-  busy event (payload 0.8 KB measured on the saved 2026-10-17 Bo5 Polymarket page, <= 96 rows per (series, team) per
-  day; link ~0.2 KB per saved forecast); hard cap ~150k x 0.8 KB + 400k x 0.2 KB = ~200 MB.
+- Bounded storage, NEVER deleted (holdout rows must survive): hard caps CAP_PAYLOAD / CAP_LINK rows; at a cap new rows
+  are skipped and counted (skipped_cap_payload / skipped_cap_link, visible in the worker's forecast counts). Sizes
+  measured in SQLite (2026-12-03, 600 Bo3 payloads with 3 kill lines per game + 4,800 links): payload ~1.25 KB/row,
+  link ~0.28 KB/row, cycle peak ~1.2 MB Python memory. Caps 400k x 1.25 KB + 1M x 0.28 KB = ~0.78 GB at most; expected
+  ~1-3 MB/day while LoL lines are open (Worlds: ~1,300 saved forecasts/day), 0 when none are.
 """
 import json
 import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 
 from . import store
 
 VERSION = "mkc-1"
 FLAG = "LOL_MKT_CAPTURE"
-CAP_PAYLOAD = 150_000
-CAP_LINK = 400_000
-PRUNE_META = "mkc1:last_prune"
+CAP_PAYLOAD = 400_000           # rows, never deleted: at the cap new payload rows are skipped and counted
+CAP_LINK = 1_000_000            # rows, never deleted (2,500 saved forecasts/day x 200-day holdout = 500k, 2x margin)
+STALE_S = 600                   # a found answer whose feed fetch is older than this = the feed is failing (stale cache)
+BACKOFF_S = (60, 900)           # breaker back-off: first, max (doubles per consecutive failed cycle)
+_BREAKER = {"until": None, "fails": 0}
+_mono = time.monotonic
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS lol_mkt_capture (id INTEGER PRIMARY KEY AUTOINCREMENT, v TEXT, captured_at TEXT NOT NULL,
@@ -61,11 +69,20 @@ def every_s():
         return 900
 
 
-def keep_days():
+def budget_s():
     try:
-        return max(1, int(os.getenv("LOL_MKT_CAPTURE_KEEP_DAYS", "400")))
+        return max(1.0, float(os.getenv("LOL_MKT_CAPTURE_BUDGET_S", "60")))
     except ValueError:
-        return 400
+        return 60.0
+
+
+def reset_breaker():
+    _BREAKER.update(until=None, fails=0)
+
+
+def _trip(now):
+    _BREAKER["fails"] += 1
+    _BREAKER["until"] = now + timedelta(seconds=min(BACKOFF_S[0] * 2 ** (_BREAKER["fails"] - 1), BACKOFF_S[1]))
 
 
 def ensure(con):
@@ -108,37 +125,72 @@ def payload_of(o):
             "games_total": o.get("games_total") or [], "total_kills": o.get("total_kills") or {}}
 
 
+def _inc(counts, k, n=1):
+    counts[k] = counts.get(k, 0) + n
+
+
 def capture_cycle(con, saved, market, now=None):
     """saved: [(forecast_id, forecast_at, rec)] of THIS cycle's committed records. market(team, opp, start) -> match_odds dict.
-    Returns counts. Never raises."""
+    Returns counts. Never raises. Phase 1 reads and looks up (no write transaction open); phase 2 writes and commits."""
     counts = {"v": VERSION}
     if not enabled() or market is None or not saved:
         return counts
     try:
         ensure(con)
         now = now or datetime.now(timezone.utc)
-        per_key = {}
-        for fid, fat, rec in saved:
+        if con.in_transaction:
+            con.commit()                 # nothing of ours is pending; never hold a transaction across the lookups
+        plan, t0 = {}, _mono()
+        for fid, fat, rec in saved:      # phase 1: one plan per (series, team), lookups only
+            sid, tid = rec.get("sid"), rec.get("tid")
+            if sid and tid and (sid, tid) not in plan:
+                try:
+                    plan[(sid, tid)] = _plan_key(con, (sid, tid), rec, market, now, counts, t0)
+                except Exception as e:      # noqa: BLE001 - one key never stops the others
+                    _inc(counts, f"error: {type(e).__name__}")
+                    plan[(sid, tid)] = {"last": None}
+        if con.in_transaction:
+            con.commit()
+        n_pay = _rows(con, "lol_mkt_capture")
+        n_link = _rows(con, "lol_mkt_capture_link")
+        done = {}
+        for fid, fat, rec in saved:      # phase 2: short write transaction
             try:
-                sid, tid, opp = rec.get("sid"), rec.get("tid"), rec.get("opp_tid")
+                sid, tid = rec.get("sid"), rec.get("tid")
                 if not sid or not tid:
-                    counts["no_key"] = counts.get("no_key", 0) + 1
+                    _inc(counts, "no_key")
                     continue
                 k = (sid, tid)
-                if k not in per_key:
-                    per_key[k] = _capture_key(con, k, opp, rec, market, now, counts)
-                cid, cat = per_key[k]
+                if k not in done:
+                    p = plan.get(k) or {"last": None}
+                    last = p.get("last")
+                    ref = (last["id"], last["captured_at"]) if last is not None else (None, None)
+                    if p.get("row") is not None:
+                        if n_pay >= CAP_PAYLOAD:
+                            _inc(counts, "skipped_cap_payload")
+                        else:
+                            cur = con.execute("INSERT INTO lol_mkt_capture (v, captured_at, sid, tid, opp_tid, team_name, opp_name,"
+                                              " series_start, best_of, found, p_team, price_source, liquidity, market_id, retrieved_at,"
+                                              " sha, payload) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", p["row"])
+                            n_pay += 1
+                            _inc(counts, "captured")
+                            ref = (cur.lastrowid, p["row"][1])
+                    done[k] = ref
+                cid, cat = done[k]
+                if n_link >= CAP_LINK:
+                    _inc(counts, "skipped_cap_link")
+                    continue
                 con.execute("INSERT INTO lol_mkt_capture_link (forecast_id, capture_id, captured_at, forecast_at, platform, market_key,"
                             " line, stat, scope, model_version, sid, tid) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                             (fid, cid, cat, fat, rec.get("platform"), rec.get("market_key"), rec.get("line"), rec.get("stat"),
                              rec.get("scope"), rec.get("model_version"), sid, tid))
-                counts["linked"] = counts.get("linked", 0) + 1
+                n_link += 1
+                _inc(counts, "linked")
             except Exception as e:      # noqa: BLE001 - one record never stops the others
-                counts[f"error: {type(e).__name__}"] = counts.get(f"error: {type(e).__name__}", 0) + 1
-        _prune(con, now, counts)
+                _inc(counts, f"error: {type(e).__name__}")
         con.commit()
     except Exception as e:      # noqa: BLE001 - the capture never affects the forecast cycle
-        counts[f"error: {type(e).__name__}"] = counts.get(f"error: {type(e).__name__}", 0) + 1
+        _inc(counts, f"error: {type(e).__name__}")
         try:
             con.rollback()
         except Exception:      # noqa: BLE001
@@ -146,8 +198,13 @@ def capture_cycle(con, saved, market, now=None):
     return counts
 
 
-def _capture_key(con, k, opp, rec, market, now, counts):
-    """-> (capture row id, its captured_at) for (series, team): a new payload row when changed and due, else the last one."""
+def _rows(con, tbl):
+    """Row count of an append-only table (never deleted, AUTOINCREMENT ids from 1, so MAX(id) is the count)."""
+    return con.execute(f"SELECT COALESCE(MAX(id), 0) FROM {tbl}").fetchone()[0]
+
+
+def _plan_key(con, k, rec, market, now, counts, t0):
+    """-> {"last": the key's last payload row or None, "row": a new payload row's values or None}. Reads + one lookup only."""
     sid, tid = k
     last = con.execute("SELECT id, captured_at, sha, found FROM lol_mkt_capture WHERE sid = ? AND tid = ? ORDER BY id DESC LIMIT 1",
                        (sid, tid)).fetchone()
@@ -155,41 +212,68 @@ def _capture_key(con, k, opp, rec, market, now, counts):
         # next cycle (transient-failure rule: never cache a failure)
         age = (now - (_parse(last["captured_at"]) or now)).total_seconds()
         if age < every_s():
-            counts["throttled"] = counts.get("throttled", 0) + 1
-            return last["id"], last["captured_at"]
-    team, oname = team_names(con, sid, tid, opp)
+            _inc(counts, "throttled")
+            return {"last": last}
+    team, oname = team_names(con, sid, tid, rec.get("opp_tid"))
     if not team:
-        counts["no_team_name"] = counts.get("no_team_name", 0) + 1
-        return (last["id"], last["captured_at"]) if last is not None else (None, None)
+        _inc(counts, "no_team_name")
+        return {"last": last}
+    if _BREAKER["until"] is not None and now < _BREAKER["until"]:
+        _inc(counts, "skipped_breaker")
+        return {"last": last}
+    if _mono() - t0 > budget_s():
+        _inc(counts, "skipped_budget")
+        return {"last": last}
+    failed = False
     try:
         o = market(team, oname, rec.get("series_start")) or {}
     except Exception as e:      # noqa: BLE001 - a failed lookup is logged as such (transient), never retried here
-        o = {"found": False, "error": type(e).__name__}
+        o, failed = {"found": False, "error": type(e).__name__}, True
+    if not failed and o.get("found"):
+        ra = _parse(o.get("retrieved_at"))
+        if ra is not None and (now - ra).total_seconds() > STALE_S:
+            failed = True
+            _inc(counts, "stale_feed")
+    if failed:
+        _inc(counts, "lookup_failed")
+        _trip(now)
+    elif _BREAKER["fails"]:
+        reset_breaker()
     pl = payload_of(o)
+    if not pl["found"] and not failed:
+        pl["miss"] = miss_reason(team, oname, rec.get("series_start"))
     sha = store.sha(pl)
     if last is not None and last["sha"] == sha:
-        counts["unchanged"] = counts.get("unchanged", 0) + 1
-        return last["id"], last["captured_at"]
-    cat = _iso(now)
-    cur = con.execute("INSERT INTO lol_mkt_capture (v, captured_at, sid, tid, opp_tid, team_name, opp_name, series_start, best_of, found,"
-                      " p_team, price_source, liquidity, market_id, retrieved_at, sha, payload) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                      (VERSION, cat, sid, tid, opp, team, oname, rec.get("series_start"), rec.get("best_of"), int(bool(pl.get("found"))),
-                       pl.get("p"), pl.get("src"), pl.get("liq"), pl.get("market_id"), o.get("retrieved_at"), sha,
-                       json.dumps(pl, default=str, separators=(",", ":"))))
-    counts["captured"] = counts.get("captured", 0) + 1
-    return cur.lastrowid, cat
+        _inc(counts, "unchanged")
+        return {"last": last}
+    row = (VERSION, _iso(now), sid, tid, rec.get("opp_tid"), team, oname, rec.get("series_start"), rec.get("best_of"),
+           int(bool(pl.get("found"))), pl.get("p"), pl.get("src"), pl.get("liq"), pl.get("market_id"), o.get("retrieved_at"), sha,
+           json.dumps(pl, default=str, separators=(",", ":")))
+    return {"last": last, "row": row}
 
 
-def _prune(con, now, counts):
-    day = now.strftime("%Y-%m-%d")
-    if store.get_meta(con, PRUNE_META) == day:
-        return
-    cut = _iso(now - timedelta(days=keep_days()))
-    n1 = con.execute("DELETE FROM lol_mkt_capture WHERE captured_at < ?", (cut,)).rowcount
-    n2 = con.execute("DELETE FROM lol_mkt_capture_link WHERE forecast_at < ?", (cut,)).rowcount
-    for tbl, cap in (("lol_mkt_capture", CAP_PAYLOAD), ("lol_mkt_capture_link", CAP_LINK)):
-        top = con.execute(f"SELECT MAX(id) FROM {tbl}").fetchone()[0]
-        if top is not None and top > cap:
-            con.execute(f"DELETE FROM {tbl} WHERE id <= ?", (top - cap,))
-    store.set_meta(con, PRUNE_META, day)
-    counts["pruned"] = n1 + n2
+def miss_reason(team, opp, start):
+    """For a not-found lookup: open moneyline listings within the match window of the start, and whether either team name
+    appears in one - read from lol/odds' CACHED events only (no fetch). Splits 'no listing' from 'name miss' for the
+    registration gate. None when no cached events."""
+    try:
+        from .. import odds, teams
+        events = (odds._EV or {}).get("data")
+        if events is None:
+            return None
+        want = odds.when(start) if start else None
+        near = team_seen = opp_seen = 0
+        for ev in events:
+            ml = next((m for m in ev.get("markets") or [] if m.get("sportsMarketType") == "moneyline"), None)
+            if not ml or ml.get("closed"):
+                continue
+            st = odds.when(ml.get("gameStartTime"))
+            if want is not None and (st is None or abs((st - want).total_seconds()) > odds.MATCH_WINDOW_H * 3600):
+                continue
+            near += 1
+            outs = odds._jl(ml.get("outcomes")) or []
+            team_seen |= any(teams.same_team(team, x) for x in outs)
+            opp_seen |= bool(opp) and any(teams.same_team(opp, x) for x in outs)
+        return {"open_near_start": near, "team_seen": bool(team_seen), "opp_seen": bool(opp_seen)}
+    except Exception as e:      # noqa: BLE001 - diagnostics only
+        return {"error": type(e).__name__}
