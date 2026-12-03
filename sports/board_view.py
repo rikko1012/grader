@@ -750,6 +750,10 @@ def mark_cal_unfitted(x, why):
 # decided NFL props. Result 2026-12-03 (logs nfl_role_change_1203/wf_results.json): FAILED P1 (lettered hit rate -0.007
 # pt, CI [-0.19, +0.16]); the demoted rows hit 16-13 like the rest of the board, so it is containment, not accuracy.
 # NFL only: NBA >= 0.90 props went 38-6 (negative check). Off = every quote byte-identical to before.
+# SWITCH-ON BLOCKERS (open): (1) the daily gradecheck and the public record re-derive letters from chances, so they would
+# still count an rc-1 Lean as its band letter; (2) with SPORTS_NFL_PMF_CAP on, the forecast's own chance is repaired to
+# ~0.90 from below (nflfix.cap_repair bisection), so the trigger would need the pre-cap chance (the cap's reason code)
+# or capped rows would show A at 90%; (3) 0U vs the ua-1 Lean 0.5U is an owner call (cf-1 precedent: 0U).
 RC_VERSION = "rc-1"
 RC_T = 0.90
 RC_LEAGUES = frozenset({"nfl"})
