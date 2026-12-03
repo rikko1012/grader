@@ -26,8 +26,9 @@ PLAYER_LINKS = {
 }
 # soccer-history-1203 (fl-1203): links that change live grades, so each waits behind SOCCER_FM_LINK_1203 (default OFF,
 # owner call after the board preview cs2_scout_ops/logs/soccer_history_1203/). Off: never joined, never re-read, and
-# any FotMob row already stored for the linked ESPN player is ignored by the forecast and the card (rollback =
-# set it back to 0; no store rewrite needed).
+# any FotMob row already stored for the linked ESPN player is ignored by the forecast (from the next forecast publish
+# run: make_forecast runs every run) and the card (rollback = set it back to 0; no store rewrite needed). Set it on the
+# sports worker AND the esports web service (workspace_expansion mirrors GATED_PLAYERS without importing sports/).
 # FotMob 'Joshua King' (Fulham, FotMob team 9879) = ESPN 'Josh King' (Fulham, ESPN team 370, #24, born 2007-01-03 per
 # ESPN's roster). Evidence: 42 shared appearances, minutes consistent with ESPN's starter/sub flags in every one (48
 # Fulham matches in both stores, 0 disagreements: in the other 6 neither lists him); he is the only unmatched FotMob

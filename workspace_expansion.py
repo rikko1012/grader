@@ -158,18 +158,24 @@ def _ua_pick(offer, f):
     return True
 
 
+# The web process never imports sports/ (server isolation: sports/tests/test_isolation_server.py), so the two forecast-side
+# rules the card series must follow are mirrored here; sports/tests/test_soccer_history_1203.py pins them equal.
+XCOMP_PASSED_TARGETS = frozenset()                       # = sports.expansion_forecasts.XCOMP_PASSED_TARGETS
+GATED_FOTMOB_PLAYERS = frozenset({'soccer:player:espn:409541'})  # = sports.expansion_soccer_detail.GATED_PLAYERS
+
+
 def member_games(research):
-    """The card's game series (newest 20): research's games, minus what the forecast may not read - a gated FotMob
-    link's rows with SOCCER_FM_LINK_1203 off (fl-1203) and other-competition games where xc-1 does not apply."""
+    """The card's game series (newest 20): research's games, minus what the forecast may not read - other-competition
+    games where xc-1 does not apply (SOCCER_XCOMP_HISTORY + XCOMP_PASSED_TARGETS) and a gated FotMob link's rows while
+    SOCCER_FM_LINK_1203 is off (fl-1203; set it on this web service AND the sports worker). Pure, no imports."""
     games = research.get('games') or []
     identity = research.get('identity') or {}
-    if any(g.get('competition') for g in games):
-        from sports.expansion_forecasts import xcomp_applies
-        if not xcomp_applies(identity.get('competition')):
-            games = [g for g in games if not g.get('competition')]
-    if identity.get('player_id') and games:
-        from sports.expansion_soccer_detail import drop_gated_fotmob
-        games = drop_gated_fotmob(games, identity['player_id'])
+    if games and any(g.get('competition') for g in games) and not (
+            identity.get('competition') in XCOMP_PASSED_TARGETS and os.environ.get('SOCCER_XCOMP_HISTORY', '0') == '1'):
+        games = [g for g in games if not g.get('competition')]
+    if (games and identity.get('player_id') in GATED_FOTMOB_PLAYERS and
+            os.environ.get('SOCCER_FM_LINK_1203', '0') != '1'):
+        games = [g for g in games if g.get('source') != 'fotmob' and 'fotmob:' not in str(g.get('sources') or '')]
     return games[:20]
 
 

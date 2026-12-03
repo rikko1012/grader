@@ -10,6 +10,7 @@ Cause 4 (ps-1, SOCCER_PRIOR_SHRINK, default OFF): the prior-only chance pulled t
 """
 import copy
 import json
+from pathlib import Path
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
@@ -415,11 +416,25 @@ def test_card_series_drops_what_the_forecast_may_not_read(monkeypatch):
     assert wx.member_games(king) == own                    # xc-1 not applicable (no target) + King link off
     monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
     assert wx.member_games(king) == fm + own
-    monkeypatch.setattr(model, 'XCOMP_PASSED_TARGETS', frozenset({'eng.1'}))
+    monkeypatch.setattr(wx, 'XCOMP_PASSED_TARGETS', frozenset({'eng.1'}))
     assert wx.member_games(king) == tagged + fm + own
     other = {'identity': {'player_id': 'soccer:player:espn:1', 'competition': 'eng.1'}, 'games': fm + own}
     monkeypatch.setenv('SOCCER_FM_LINK_1203', '0')
     assert wx.member_games(other) == fm + own              # only the gated player's FotMob rows are hidden
+
+
+def test_card_rules_mirror_the_forecast_side_and_import_nothing_from_sports():
+    import subprocess
+    import sys
+    import workspace_expansion as wx
+    assert wx.XCOMP_PASSED_TARGETS == model.XCOMP_PASSED_TARGETS
+    assert wx.GATED_FOTMOB_PLAYERS == detail.GATED_PLAYERS
+    code = ("import sys, workspace_expansion as wx; "
+            "wx.member_games({'identity': {'player_id': 'soccer:player:espn:409541', 'competition': 'eng.1'}, "
+            "'games': [{'source': 'fotmob', 'competition': 'ita.1'}]}); "
+            "print(sorted(m for m in sys.modules if m == 'sports' or m.startswith('sports.')))")
+    out = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, cwd=str(Path(wx.__file__).parent))
+    assert out.returncode == 0 and out.stdout.strip() == '[]', out.stderr[-500:]
 
 
 # ---------------------------------------------------------------- cause 4: ps-1 prior-only chance shrink
