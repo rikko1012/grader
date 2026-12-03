@@ -128,4 +128,6 @@ Not deployed, not enabled.
 
 - Field check (no outcomes): lambda, model_version, pick, probs_raw, logged_at, line, p_win and a projection route are
   present and non-null on all 112,367 snap_1128 `forecasts_recent` rows; `replay_dev.py` ran the scorer on 62,404
-  forecast rows / 12,249 picks rows of starts Nov 10-28 (PROTOCOL.md s.6).
+  forecast rows / 12,249 picks rows of starts Nov 10-28 (PROTOCOL.md s.6). `git_commit` (deployed commit) is non-null on
+  all 112,367 rows, and the model_version tag recomputed from each commit's files equals the logged tag on all 224
+  (commit, tag) pairs.

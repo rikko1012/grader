@@ -18,10 +18,12 @@ for fn in sorted(glob.glob(f"{SNAP}/forecasts_recent/page_*.json.gz") + glob.glo
             fcs.append(x)
 P = json.load(open(S.PARAMS))
 P["bootstrap_draws"] = 2000
-rows, refused = S.build(keep, fcs, reg, end, P, {S.nz(f.get("model_version")) for f in fcs})
+verify = S.make_verifier("C:/Users/tikic/cs2_scout", P)     # the per-row version check of `final`, on real rows
+rows, refused = S.build(keep, fcs, reg, end, P, verify)
 out = {"DEVELOPMENT_ONLY_IN_SAMPLE": True, "n_picks": len(keep), "n_forecasts": len(fcs), "refused": refused,
        "n_props": len(rows), "n_matches": len({r["match"] for r in rows}),
        "by_scope": {s: sum(r["scope"] == s for r in rows) for s in ("1", "12", "123")}}
+out["versions_checked"] = sorted([str(c)[:12], str(t), v or "ok"] for (c, t), v in verify.memo.items())
 res = S.score(rows, P)
 out["mk2p_paired_MAE"] = res["mk2p"]["projection"]["paired_MAE_diff_vs_live"]
 out["placebo_paired_MAE"] = res["placebo"]["projection"]["paired_MAE_diff_vs_live"]

@@ -2,9 +2,10 @@
 Checks: flag off adds nothing and creates no file; on, the live pick / forecast rows are byte-identical to off; the rank
 read runs outside the pick-log lock; an unchanged forecast writes no capture; member rows are never captured; a failing
 rank read or store never breaks a write; the rank rule is 'latest snapshot strictly before the match day'; bounded
-storage that never deletes (skip-and-count at the cap) and paging; only perf-2-route rows; a failed or slow rank read is
-never retried per row (cooldown), a busy HLTV pool is never waited for, and 700 members logging at once while the rank
-read fails slowly are not held up by it. Nothing here touches a grade."""
+storage that never deletes (skip-and-count at the cap) and paging; only perf-2-route rows; the rank read runs on its own
+thread and never holds the pick-log writer (even a read that never returns); a failed or slow rank read is never retried
+per row (cooldown), a busy HLTV pool is never waited for, and 700 members logging at once while the rank read fails slowly
+are not held up by it. Nothing here touches a grade."""
 import copy
 import datetime as dt
 import sqlite3
@@ -49,8 +50,17 @@ def store(monkeypatch, tmp_path):
     _reset(monkeypatch)
     reads = []
     monkeypatch.setattr(cr1_capture, "_read_ranks",
-                        lambda day, *ids: (reads.append((day, picklog._LOCK.locked())), (dt.date(2026, 12, 1), {4608: 12, 9565: 3, 77: 1}))[1])
-    return tmp_path, reads
+                        lambda day, *ids: (reads.append((day, picklog._LOCK.locked(), threading.current_thread().name)),
+                                           (dt.date(2026, 12, 1), {4608: 12, 9565: 3, 77: 1}))[1])
+    yield tmp_path, reads
+    assert not hasattr(cr1_capture, "wait_idle") or cr1_capture.wait_idle(10)     # no read left running past the test
+
+
+def _warm(cin):
+    """Start the day's background read and wait for it (the rows logged after it use the cached day)."""
+    first = cr1_capture.prefetch(cin)
+    assert cr1_capture.wait_idle(10)
+    return first
 
 
 def _write(res, test=2):
@@ -90,6 +100,8 @@ def test_flag_off_adds_nothing_and_on_leaves_every_live_row_identical(store, mon
             if mode == "save_fails":
                 m.setattr(cr1_capture, "_connect", lambda: 1 / 0)
             res = _res()
+            if mode in ("on", "read_fails"):
+                _warm({"match_start": START, "team_id": 1, "opp_id": 2})       # the day's read, off the writer thread
             row = picklog.pick_row(res, tfr.verdict(res["grade"]), test=2)
             assert ("_cr1" in row) == (mode != "off")
             pid = picklog.write_row(row)
@@ -108,11 +120,12 @@ def test_flag_off_adds_nothing_and_on_leaves_every_live_row_identical(store, mon
                 assert rows[0][2:5] == (12, 3, "2026-12-01") and rows[0][5] is None
                 assert rows[0][6:] == (4608, 9565, 3, "kills", "12")
             else:
-                assert rows[0][2] is None and rows[0][5] == "rank read failed (ZeroDivisionError)"
+                assert rows[0][2] is None and rows[0][5].startswith("rank read skipped (cooldown")
     # every column of the pick and its forecast (wall-clock stamps aside) and every other table are identical with the
     # capture off, on, or failing
     assert all(v == out["off"] for v in out.values()), {k: v for k, v in out.items() if v != out["off"]}
     assert reads and not any(r[1] for r in reads)            # the rank read happened outside the pick-log lock
+    assert all(r[2] == "cr1-rank-read" for r in reads)        # ... and on its own thread, never the pick-log writer
 
 
 def test_unchanged_forecast_writes_no_capture_and_members_never_captured(store, monkeypatch):
@@ -204,6 +217,17 @@ def test_storage_never_deletes_and_skips_at_the_cap(store, monkeypatch):
     assert len(cr1_capture.page(after_id=0, limit=10 ** 9)["rows"]) <= cr1_capture.PAGE_MAX
 
 
+def test_the_cap_counts_rows_written_by_another_process(store, monkeypatch):
+    monkeypatch.setattr(cr1_capture, "MAX_ROWS", 3)
+    assert cr1_capture.save(1, 1, NOW.isoformat(), _pre())
+    con = sqlite3.connect(cr1_capture.db_path())                           # a second writer process adds two rows
+    con.executemany("INSERT INTO cr1_capture (forecast_id, pick_id) VALUES (?, ?)", [(50, 1), (51, 1)])
+    con.commit()
+    con.close()
+    assert not cr1_capture.save(2, 1, NOW.isoformat(), _pre())             # the store already holds MAX_ROWS rows
+    assert cr1_capture.counts()["since_start"]["skipped_at_cap"] == 1
+
+
 def test_counters_survive_a_restart_and_failures_are_counted(store, monkeypatch):
     assert cr1_capture.save(1, 1, NOW.isoformat(), _pre())
     _reset(monkeypatch)                                                    # a restart: memory counters back to 0
@@ -237,16 +261,18 @@ def test_a_failed_or_slow_read_is_not_retried_per_row(store, monkeypatch):
         time.sleep(0.05)
         raise TimeoutError("statement timeout")
     monkeypatch.setattr(cr1_capture, "_read_ranks", failing)
+    first = _warm(_cin(0))
     out = [cr1_capture.prefetch(_cin(i % 3, 4608 + i, 9565)) for i in range(12)]   # 3 match days, 12 team pairs
     assert len(reads) == 1                                                 # one read, then the cooldown skips every row
-    assert out[0]["reason"] == "rank read failed (TimeoutError)"
-    assert all(o["reason"].startswith("rank read skipped (cooldown") for o in out[1:])
+    assert first["reason"].startswith("rank read pending")
+    assert all(o["reason"].startswith("rank read skipped (cooldown") for o in out)
     c = cr1_capture.counts()["since_start"]
-    assert c["rank_read_failed"] == 1 and c["rank_read_skipped_cooldown"] == 11
+    assert c["rank_read_failed"] == 1 and c["rank_read_skipped_cooldown"] == 12
     # a SLOW success also starts the cooldown (the value is still used and cached)
     _reset(monkeypatch)
     monkeypatch.setattr(cr1_capture, "SLOW_S", 0.01)
     monkeypatch.setattr(cr1_capture, "_read_ranks", lambda day, *ids: (time.sleep(0.05), (dt.date(2026, 12, 1), {4608: 5}))[1])
+    _warm(_cin(0))
     a = cr1_capture.prefetch(_cin(0))
     b = cr1_capture.prefetch(_cin(1))                                      # another match day: skipped, cooling down
     c2 = cr1_capture.prefetch(_cin(0, 4608, 77))                           # the cached day: served from the cache
@@ -255,6 +281,8 @@ def test_a_failed_or_slow_read_is_not_retried_per_row(store, monkeypatch):
 
 def test_one_snapshot_read_per_match_day_serves_every_team(store):
     tmp, reads = store
+    _warm(_cin(0))
+    _warm(_cin(1))
     out = [cr1_capture.prefetch(_cin(0, t, 9565)) for t in (4608, 77, 5, 6)] + [cr1_capture.prefetch(_cin(1))]
     assert [r[0] for r in reads] == [(NOW + dt.timedelta(hours=6)).date(), (NOW + dt.timedelta(days=1, hours=6)).date()]
     assert [o.get("own_rank") for o in out] == [12, 1, None, None, 12] and all(o["opp_rank"] == 3 for o in out)
@@ -341,8 +369,43 @@ def test_700_members_log_at_once_while_the_rank_read_fails_slowly(store, monkeyp
     assert n_off == 761 and reads == []
     n_on, t_on = run(True)
     assert n_on == 761                                                     # every member row written
+    assert cr1_capture.wait_idle(10)
     assert len(reads) == 1                                                 # one failed read, then the cooldown: no per-row retry
     print(f"cr1 load700: drain flag off {t_off:.2f} s, flag on with a failing 0.5 s read {t_on:.2f} s")
-    assert t_on < t_off + 3.0, (t_on, t_off)                               # at most the one 0.5 s read added, plus noise
+    assert t_on < t_off + 3.0, (t_on, t_off)                               # the read never runs on the writer: noise only
     c = cr1_capture.counts()["since_start"]
-    assert c["rank_read_failed"] == 1 and c["rank_read_skipped_cooldown"] == 59 and c["saved"] == 60
+    assert c["rank_read_failed"] == 1 and c["rank_read_pending"] == 1 and c["saved"] == 60
+    assert c["rank_read_skipped_inflight"] + c["rank_read_skipped_cooldown"] == 59
+
+
+def test_a_rank_read_that_never_returns_does_not_hold_the_pick_log_writer(store, monkeypatch):
+    """Review finding 4 (Dec 3): the read ran on the single pick-log writer (shared with members' pick logging), so a slow
+    read held it (up to ~26 s per read in the real worst case). Now the writer only starts the read; the read runs on its
+    own thread, and member rows logged meanwhile are written at once."""
+    monkeypatch.setenv(cr1_capture.FLAG, "1")
+    release = threading.Event()
+    where = []
+
+    def stuck(day, *ids):
+        where.append(threading.current_thread().name)
+        release.wait(30)
+        return dt.date(2026, 12, 1), {4608: 12, 9565: 3}
+    monkeypatch.setattr(cr1_capture, "_read_ranks", stuck)
+    try:
+        t0 = time.time()
+        pid = _write(_res())                                               # a board row: its day is not cached yet
+        member = _res()
+        member["player_block"]["player"] = {"nick": "m1", "slug": "m1", "id": 10 ** 6}
+        mid = picklog.write_row(picklog.pick_row(member, tfr.verdict(member["grade"]), test=False))
+        took = time.time() - t0
+        assert pid and mid and took < 1.0, took                            # neither write waited for the stuck read
+        assert where and where[0] == "cr1-rank-read" and where[0] != threading.current_thread().name
+        con = sqlite3.connect(cr1_capture.db_path())
+        reason = con.execute("SELECT reason FROM cr1_capture").fetchone()[0]
+        con.close()
+        assert reason.startswith("rank read pending")
+        assert cr1_capture.prefetch(_cin(0))["reason"].startswith("rank read skipped (another read in flight")
+    finally:
+        release.set()
+    assert cr1_capture.wait_idle(10)
+    assert cr1_capture.prefetch(_cin(0))["own_rank"] == 12                 # later rows use the day the read cached

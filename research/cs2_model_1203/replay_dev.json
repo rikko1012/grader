@@ -1,35 +1,35 @@
 {
  "DEVELOPMENT_ONLY_IN_SAMPLE": true,
  "by_scope": {
-  "1": 457,
-  "12": 88,
+  "1": 476,
+  "12": 92,
   "123": 56
  },
  "cal_slope_live_vs_mk2p": [
-  0.209899,
-  0.341133
+  0.155273,
+  0.348092
  ],
- "flips": 85,
+ "flips": 93,
  "live_hit": [
-  0.502547,
-  0.462365,
-  0.540293
+  0.499182,
+  0.460481,
+  0.536171
  ],
  "mk2p_paired_MAE": [
-  -0.043895,
-  -0.097484,
-  0.006779
+  -0.05191,
+  -0.114279,
+  0.002307
  ],
  "mk2p_paired_hit": [
-  0.001698,
-  -0.031598,
-  0.036397
+  0.008183,
+  -0.025398,
+  0.043104
  ],
  "n_forecasts": 62404,
  "n_matches": 36,
  "n_picks": 12249,
- "n_props": 601,
- "n_push": 12,
+ "n_props": 624,
+ "n_push": 13,
  "pass_rule_if_this_were_a_holdout": {
   "P1_mk2p_paired_MAE_upper_CI_below_0": false,
   "P2_min_flips": true,
@@ -38,18 +38,97 @@
   "PASS": false
  },
  "placebo_paired_MAE": [
-  0.012242,
-  -0.060787,
-  0.085586
+  0.023259,
+  -0.052594,
+  0.100365
  ],
  "refused": {
-  "latest_forecast_no_market": 106,
-  "latest_forecast_not_perf2": 3439,
-  "model_version_not_allowed": 0,
-  "model_version_not_allowed_by_tag": {},
-  "no_pregame_forecast": 11,
-  "not_standard_pp_ud": 543,
+  "latest_forecast_no_market": 126,
+  "latest_forecast_not_perf2": 3671,
+  "no_pregame_forecast": 29,
+  "no_standard_pp_ud_line": 208,
+  "perf_changed_at_commit": 0,
+  "refused_versions": {},
   "start_outside_window": 0,
-  "void_or_unsettled": 463
- }
+  "tag_rule_unreadable_at_commit": 0,
+  "version_tag_not_of_its_commit": 0,
+  "void_or_unsettled": 505
+ },
+ "versions_checked": [
+  [
+   "04ca57b041a8",
+   "042a5339de",
+   "ok"
+  ],
+  [
+   "4621d1e935ab",
+   "042a5339de",
+   "ok"
+  ],
+  [
+   "5036ce41baad",
+   "042a5339de",
+   "ok"
+  ],
+  [
+   "541fc8e86c7f",
+   "042a5339de",
+   "ok"
+  ],
+  [
+   "604696b0f2ee",
+   "042a5339de",
+   "ok"
+  ],
+  [
+   "61d8ccb9bdab",
+   "3007c59b74",
+   "ok"
+  ],
+  [
+   "7be19573980e",
+   "042a5339de",
+   "ok"
+  ],
+  [
+   "90bf0de8b9a7",
+   "042a5339de",
+   "ok"
+  ],
+  [
+   "a9b95818857b",
+   "042a5339de",
+   "ok"
+  ],
+  [
+   "b6ccf5456162",
+   "042a5339de",
+   "ok"
+  ],
+  [
+   "d02c075a1e88",
+   "042a5339de",
+   "ok"
+  ],
+  [
+   "dc4b7b1c3c33",
+   "042a5339de",
+   "ok"
+  ],
+  [
+   "e7cda460c77a",
+   "042a5339de",
+   "ok"
+  ],
+  [
+   "ef3b2cd2c86c",
+   "042a5339de",
+   "ok"
+  ],
+  [
+   "f175095c2663",
+   "042a5339de",
+   "ok"
+  ]
+ ]
 }

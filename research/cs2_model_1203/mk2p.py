@@ -15,6 +15,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+import perf_frozen_86ed0d9b  # noqa: E402,F401  (loaded from HERE first, so cr1's own import reuses this copy)
 import cr1  # noqa: E402  (frozen helpers: placebo_sign, side_after, p_over on the frozen perf copy)
 
 VERSION = "mk-2p/2026-12-03"

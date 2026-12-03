@@ -14,10 +14,12 @@ Hard limits (review 2026-12-03 fixes):
 - No effect on any member surface, grade, chance, stake, slip or forecast row: it runs after the forecast row is written,
   outside the pick-log lock, in its own SQLite file, and never raises (a failure is counted, never retried per row).
 - Board rows of the perf-2 route only (test == 2): never on a member's request path.
-- The rank read is ONE small read of a whole day's snapshot, cached per match day (CACHE_TTL). It never waits for the
-  shared HLTV pool: when the breaker is on or every pooled connection is in use the read is skipped (counted). A failed
-  or slow read starts a COOLDOWN during which no read is attempted at all (negative cache), so the single pick-log writer
-  can be held by at most one read per COOLDOWN seconds. Only one read is ever in flight.
+- The rank read is ONE small read of a whole day's snapshot, cached per match day (CACHE_TTL), and it runs on its OWN
+  background thread, never on the pick-log writer: a row whose match day is not cached yet is saved at once with the
+  reason "rank read pending" (counted) and only starts the read. So the single pick-log writer, shared with members'
+  pick logging, never waits for HLTV at all. The read never waits for the shared HLTV pool either: when the breaker is
+  on or every pooled connection is in use it is not started (counted). A failed or slow read starts a COOLDOWN during
+  which no read is started at all (negative cache). Only one read is ever in flight.
 - Bounded storage, NEVER deletes: at MAX_ROWS the row is skipped and counted (skipped_at_cap). Counters are kept in the
   same file (cr1_counts) and in memory, and the admin page returns both.
 """
@@ -33,7 +35,7 @@ FLAG = "CS2_CR1_CAPTURE"
 VERSION = "cr1-capture-2"
 ROUTE = "perf-2"
 RANK_RULE = "latest stored team_rankings snapshot dated strictly before the match day (UTC); team absent from it = unranked"
-MAX_ROWS = 250_000              # hard cap, never deleted: ~0.4 kB a row on disk -> ~100 MB at the cap
+MAX_ROWS = 250_000              # hard cap, never deleted: ~0.5 kB a row on disk (measured 508 B) -> ~127 MB at the cap
 SNAP_MAX = 2000                 # rows read from one snapshot at most (a stored VRS snapshot holds ~350 teams)
 CACHE_TTL = 3600.0              # a day's snapshot is re-read at most hourly (a later stored snapshot can still be < match day)
 CACHE_MAX = 8                   # match days held (each ~350 ints; worst case 8 x 2,000 entries ~ 2 MB)
@@ -42,14 +44,13 @@ SLOW_S = 2.0                    # a read slower than this also starts the cooldo
 PAGE_MAX = 2000
 COUNT_KEYS = ("saved", "skipped_at_cap", "save_failed", "duplicate", "rank_read_ok", "rank_read_failed",
               "rank_read_skipped_cooldown", "rank_read_skipped_busy", "rank_read_skipped_inflight", "rank_cache_hit",
-              "not_perf2_route")
+              "rank_read_pending", "not_perf2_route")
 
 _LOCK = threading.Lock()
 _READ = threading.Lock()        # one rank read in flight at most (non-blocking acquire: a second caller skips)
 _CACHE = {}
 _COOL = [0.0]                   # no read before this time (negative cache after a failed / slow read)
 _INIT = [None]
-_ROWS = [None]                  # rows in the store (ids only grow, nothing is deleted: max(id) == count)
 _COUNTS = dict.fromkeys(COUNT_KEYS, 0)        # since process start
 _PENDING = dict.fromkeys(COUNT_KEYS, 0)       # not yet added to the stored counters
 
@@ -125,8 +126,9 @@ def _pool_busy():
 
 
 def _snapshot(day):
-    """(snapshot date, {team id: rank}) for a match day, or a skip reason string. Cached per day on success; a failure
-    or a slow read starts the global cooldown (no read at all until it ends); one read in flight at most."""
+    """(snapshot date, {team id: rank}) for a cached match day, or a reason string. Never does I/O itself: on a miss it
+    STARTS the read on a background thread (one in flight at most, none during the cooldown or while the HLTV pool is
+    busy) and returns "rank read pending"; the rows that arrive after the read finished use the cached day."""
     now = time.time()
     key = day.isoformat()
     with _LOCK:
@@ -149,25 +151,45 @@ def _snapshot(day):
     if not _READ.acquire(blocking=False):
         _count("rank_read_skipped_inflight")
         return "rank read skipped (another read in flight)"
+    try:
+        threading.Thread(target=_load, args=(day, key), name="cr1-rank-read", daemon=True).start()
+    except Exception:                                   # noqa: BLE001 - no thread: nothing in flight
+        _READ.release()
+        _count("rank_read_failed")
+        return "rank read failed (no thread)"
+    _count("rank_read_pending")
+    return "rank read pending (snapshot loading off the writer thread)"
+
+
+def _load(day, key):
+    """The background rank read (holds _READ, released here). Caches a success; a failure or a slow read starts the
+    cooldown. Never raises."""
     t0 = time.time()
     try:
-        val = _read_ranks(day)
-    except Exception as e:                              # noqa: BLE001
+        try:
+            val = _read_ranks(day)
+        except Exception:                               # noqa: BLE001
+            with _LOCK:
+                _COOL[0] = time.time() + COOLDOWN
+            _count("rank_read_failed")
+            return
         with _LOCK:
-            _COOL[0] = time.time() + COOLDOWN
-        _count("rank_read_failed")
-        return f"rank read failed ({type(e).__name__})"
+            if time.time() - t0 > SLOW_S:
+                _COOL[0] = time.time() + COOLDOWN
+            if len(_CACHE) >= CACHE_MAX:
+                _CACHE.clear()
+            _CACHE[key] = (t0, val)
+        _count("rank_read_ok")
     finally:
         _READ.release()
-    took = time.time() - t0
-    with _LOCK:
-        if took > SLOW_S:
-            _COOL[0] = time.time() + COOLDOWN
-        if len(_CACHE) >= CACHE_MAX:
-            _CACHE.clear()
-        _CACHE[key] = (now, val)
-    _count("rank_read_ok")
-    return val
+
+
+def wait_idle(timeout=10.0):
+    """True once no rank read is in flight (tests and the admin page; never called on the writer thread)."""
+    if _READ.acquire(timeout=timeout):
+        _READ.release()
+        return True
+    return False
 
 
 def _read_ranks(day):
@@ -193,8 +215,8 @@ def _read_ranks(day):
 
 
 def prefetch(cin):
-    """The rank lookup for one row, done OUTSIDE the pick-log lock (writer thread). Never raises, never waits for the
-    HLTV pool, and never retries a failed read per row (see _snapshot)."""
+    """The rank lookup for one row (writer thread, outside the pick-log lock): a cache lookup only - never I/O, never a
+    wait, never raises, and a failed read is never retried per row (see _snapshot)."""
     if not isinstance(cin, dict):
         return None
     out = {"in": cin, "read_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "rank_rule": RANK_RULE}
@@ -216,7 +238,7 @@ def prefetch(cin):
 
 
 def _connect():
-    con = sqlite3.connect(db_path(), timeout=5)
+    con = sqlite3.connect(db_path(), timeout=1)     # own file; a locked store costs the writer at most ~1 s, then counted
     if _INIT[0] != str(db_path()):
         con.execute("PRAGMA journal_mode=WAL")
         con.execute("""CREATE TABLE IF NOT EXISTS cr1_capture (id INTEGER PRIMARY KEY, forecast_id INTEGER UNIQUE, pick_id INTEGER,
@@ -225,7 +247,6 @@ def _connect():
                        p_win REAL, reason TEXT, rec TEXT)""")
         con.execute("CREATE INDEX IF NOT EXISTS cr1_logged ON cr1_capture (logged_at)")
         con.execute("CREATE TABLE IF NOT EXISTS cr1_counts (name TEXT PRIMARY KEY, n INTEGER NOT NULL)")
-        _ROWS[0] = con.execute("SELECT COALESCE(max(id), 0) FROM cr1_capture").fetchone()[0]
         _INIT[0] = str(db_path())
     return con
 
@@ -251,7 +272,8 @@ def save(forecast_id, pick_id, logged_at, pre):
         con = _connect()
         try:
             wrote = False
-            if (_ROWS[0] or 0) >= MAX_ROWS:
+            top = con.execute("SELECT COALESCE(max(id), 0) FROM cr1_capture").fetchone()[0]   # ids only grow: max(id) == rows;
+            if top >= MAX_ROWS:                                       # read per save, so a second writer process is capped too
                 _count("skipped_at_cap")
             else:
                 cur = con.execute("INSERT OR IGNORE INTO cr1_capture (forecast_id, pick_id, logged_at, read_at, match_start, prop, "
@@ -263,7 +285,6 @@ def save(forecast_id, pick_id, logged_at, pre):
                                    _int(cin.get("bo")), cin.get("p_win"), pre.get("reason"),
                                    json.dumps(rec, sort_keys=True, default=str)))
                 if cur.rowcount == 1:
-                    _ROWS[0] = (_ROWS[0] or 0) + 1
                     _count("saved")
                     wrote = True
                 else:
