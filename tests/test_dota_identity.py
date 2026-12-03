@@ -29,11 +29,17 @@ def fixture(sid=100, start=START, names=('OG', 'DO KONCA'), nicks=None, tags=(No
             'players': players, 'roster_source': 'series_players', 'roster_basis': 'x'}
 
 
-def state(name, team='OG', opp='DO KONCA', pid='u1', event='ud-1', platform='underdog', start=START, sid=None):
+def state(name, team='OG', opp='DO KONCA', pid='u1', event='ud-1', platform='underdog', start=START, sid=None, team_id=None,
+          match_id=None):
+    ids = {'ud_player_id': pid} if platform == 'underdog' else {'pp_player_id': pid}
+    if team_id is not None:
+        ids['ud_team_id'] = team_id
+    if match_id is not None:
+        ids['ud_match_id' if platform == 'underdog' else 'game_id'] = match_id
     return {'state_id': sid or f'{platform}-{event}-{pid}-{name}', 'platform': platform, 'offer_id': 'o-' + pid,
             'event_id': event, 'player_id': ('ud-' if platform == 'underdog' else 'pp-') + pid, 'player': name, 'team': team,
             'opponent': opp, 'start_utc': start.isoformat(), 'stat': 'MAPS 1-2 Kills', 'scope': 'Maps 1-2', 'line': 12.5,
-            'ids': {'ud_player_id': pid} if platform == 'underdog' else {'pp_player_id': pid}}
+            'ids': ids}
 
 
 def test_exact_names_match_and_prove_an_alias():
@@ -133,11 +139,102 @@ def test_prizepicks_uses_the_same_chain():
 def test_lineup_snapshot_gives_the_roster_time():
     f = fixture()
     lineup = [{'player_id': p['player_id'], 'team_id': p['team_id']} for p in f['players']]
-    f['snapshots'] = [{'observed_at': '2026-12-03T01:00:00+00:00', 'lineup': lineup[:9]},
-                      {'observed_at': '2026-12-03T02:00:00+00:00', 'lineup': lineup}]
+    full = [{**x, 'role': p['role'], 'stand_in': p['stand_in']} for x, p in zip(lineup, f['players'])]
+    f['snapshots'] = [{'observed_at': '2026-12-03T01:00:00+00:00', 'lineup': full[:9]},
+                      {'observed_at': '2026-12-03T02:00:00+00:00', 'lineup': full}]
     di.apply_snapshot(f)
     assert f['observed_at'] == '2026-12-03T02:00:00+00:00' and f['roster_source'] == 'series_lineup_snapshots'
     g = fixture()
     g['snapshots'] = []
     di.apply_snapshot(g)
     assert g['roster_source'] == 'series_players' and g['observed_at'] == fixture()['observed_at']
+
+
+# ------------------------------------------------------------------------------------------------------------ review fixes (e870e096)
+
+def test_a_row_with_no_team_is_unmatched_and_the_other_rows_still_match():
+    good = state('Topson', sid='good')
+    bad = state('ceb', team='', pid='u2', sid='bad')
+    out = di.resolve([good, bad], [fixture()])
+    assert out['good']['status'] == 'matched'
+    assert out['bad']['status'] == 'unmatched' and out['bad']['reason'] == 'team_missing'
+
+
+def test_roster_core_needs_three_names_and_an_exact_name_on_both_sides_is_not_a_side():
+    two = [state(n, team='1w Team', opp='DO KONCA', pid=n, sid=n) for n in ('ana', 'topson')]
+    out = di.resolve(two, [fixture()])
+    assert {r['status'] for r in out.values()} == {'unmatched'} and {r['reason'] for r in out.values()} == {'no_dltv_series'}
+    # 'og' is side 1's name AND side 2's tag: the exact name decides nothing, and one listed player is no roster core
+    both = di.resolve([state('Topson', team='OG', opp='Liquid', sid='o')], [fixture(names=('OG', 'Liquid'), tags=(None, 'OG'))])
+    assert both['o']['status'] == 'unmatched' and both['o']['reason'] == 'no_dltv_series'
+
+
+def test_series_window_matches_the_engine_window_and_proves_nothing_outside_it():
+    con = di.aliases_db()
+    late = fixture(start=START + timedelta(minutes=20))          # project() refuses a fixture more than 900 s off
+    r = di.resolve([state('Topson', team_id='T-OG', match_id='M1')], [late], con)['underdog-ud-1-u1-Topson']
+    assert r['status'] == 'unmatched' and r['reason'] == 'no_dltv_series'
+    assert con.execute('SELECT count(*) FROM alias_events').fetchone()[0] == 0
+    ok = di.resolve([state('Topson')], [fixture(start=START + timedelta(minutes=15))])['underdog-ud-1-u1-Topson']
+    assert ok['status'] == 'matched' and di.SERIES_WINDOW_S == 900
+
+
+def test_proven_team_and_event_ids_match_a_renamed_team_with_two_listed_players():
+    con = di.aliases_db()
+    first = [state('Topson', pid='u1', team_id='T-OG', match_id='M1', sid='a'),
+             state('ceb', pid='u2', team_id='T-OG', match_id='M1', sid='b'),
+             state('p1', team='DO KONCA', opp='OG', pid='u9', team_id='T-DK', match_id='M1', sid='c')]
+    out = di.resolve(first, [fixture()], con)
+    assert {r['status'] for r in out.values()} == {'matched'}
+    kinds = {(k, pid, dltv) for k, pid, dltv in con.execute("SELECT kind,platform_id,dltv_id FROM alias_events WHERE event='proven'")}
+    assert ('team', 'T-OG', '10') in kinds and ('team', 'T-DK', '20') in kinds and ('event', 'M1', '100') in kinds
+    # next match: Underdog now calls the team 'OG Esports' and lists 2 of its players - no exact name, no roster core;
+    # the proven stable team id still places it on DLTV side 1 (re-checked: that team is in this series)
+    renamed = [state('Topson', team='OG Esports', pid='u1', team_id='T-OG', match_id='M2', event='ud-2', sid='x'),
+               state('ceb', team='OG Esports', pid='u2', team_id='T-OG', match_id='M2', event='ud-2', sid='y')]
+    out = di.resolve(renamed, [fixture(200)], con)
+    assert out['x']['status'] == out['y']['status'] == 'matched' and out['x']['team_basis'] == 'stable_team_id_alias'
+    # without the stored team id the same listing stays unmatched (counted, never guessed)
+    plain = [dict(s, ids={'ud_player_id': s['ids']['ud_player_id']}) for s in renamed]
+    assert {r['reason'] for r in di.resolve(plain, [fixture(200)]).values()} == {'no_dltv_series'}
+
+
+def test_stored_event_and_team_ids_are_rechecked_against_the_fixture():
+    con = di.aliases_db()
+    di.resolve([state('Topson', team_id='T-OG', match_id='M1'), state('p1', team='DO KONCA', opp='OG', pid='u9',
+                                                                      team_id='T-DK', match_id='M1')], [fixture()], con)
+    # the proven event id names series 100; a different series (other teams) in the window is never taken instead
+    other = fixture(101, names=('Liquid', 'Spirit'))
+    for p in other['players']:
+        p['team_id'] += 100
+    other['teams'] = {1: 110, 2: 120}
+    r = di.resolve([state('Topson', team_id='T-OG', match_id='M1', sid='e')], [other], con)['e']
+    assert r['status'] == 'unmatched' and r['reason'] == 'event_alias_series_not_listed'
+    # a new match: the proven team id says DLTV team 10, the exact name says the other side - that fixture is no candidate
+    swapped = fixture(300, names=('DO KONCA', 'OG'))
+    r = di.resolve([state('Topson', team_id='T-OG', match_id='M9', event='ud-9', sid='s')], [swapped], con)['s']
+    assert r['status'] == 'unmatched' and r['reason'] == 'no_dltv_series'
+    # the proven event id fixes the series, and inside it the proven team id and the exact name disagree: unmatched + conflict
+    renamed = fixture(100, names=('DO KONCA', 'OG'))
+    r = di.resolve([state('Topson', team_id='T-OG', match_id='M1', sid='t')], [renamed], con)['t']
+    assert r['status'] == 'unmatched' and r['reason'] == 'team_alias_disagrees'
+    assert con.execute("SELECT count(*) FROM alias_events WHERE kind='team' AND event='conflict'").fetchone()[0] == 1
+    r = di.resolve([state('Topson', team_id='T-OG', match_id='M1', sid='u')], [fixture()], con)['u']
+    assert r['status'] == 'unmatched' and r['reason'] == 'team_alias_conflicted'    # never guessed by name afterwards
+
+
+def test_roster_time_needs_role_and_stand_in_and_the_latest_unbroken_run():
+    f = fixture()
+    full = [{'player_id': p['player_id'], 'team_id': p['team_id'], 'role': p['role'], 'stand_in': p['stand_in']} for p in f['players']]
+    swapped = [dict(x, role=(x['role'] % 5) + 1) if x['team_id'] == 10 else x for x in full]
+    f['snapshots'] = [{'observed_at': '2026-12-03T01:00:00+00:00', 'lineup': full},
+                      {'observed_at': '2026-12-03T02:00:00+00:00', 'lineup': swapped},
+                      {'observed_at': '2026-12-03T03:00:00+00:00', 'lineup': full},
+                      {'observed_at': '2026-12-03T04:00:00+00:00', 'lineup': full}]
+    di.apply_snapshot(f)
+    assert f['observed_at'] == '2026-12-03T03:00:00+00:00'      # the roles changed back at 03:00, not first seen at 01:00
+    g = fixture()
+    g['snapshots'] = [{'observed_at': '2026-12-03T01:00:00+00:00', 'lineup': full},
+                      {'observed_at': '2026-12-03T02:00:00+00:00', 'lineup': swapped}]
+    di.apply_snapshot(g)
+    assert g['roster_source'] == 'series_players'             # the latest snapshot is not this lineup: unverified
