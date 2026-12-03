@@ -289,10 +289,88 @@ def _fit(X, y, theta0, lam=LAMBDA, iters=50):
     return _fit_info(X, y, theta0, lam, iters)[0]
 
 
+# cs-1 (2026-12-03, Codex decision item 2): a numerically stable solver for the SAME objective, behind
+# SPORTS_CAL_STABLE_FIT (default OFF, read on every fit; only 1 / true / yes / on turn it on). Off = the undamped Newton
+# below, exactly. The undamped Newton has no line search: on near-certain raw chances with ~50% hits (NFL, D2
+# reproducer fit_repro.py) its steps overshoot and oscillate (theta ~ +/-365), the fit is rejected and the market
+# silently serves its prior. The stable solver takes the same Newton direction but halves the step until the penalised
+# objective drops enough (Armijo backtracking), computes the log-likelihood without overflow (logaddexp), and stops on a
+# small gradient: the objective is strictly convex (lam > 0), so it converges to the one minimiser. Its result keeps the
+# P_MAX bound (out-of-bounds) and the non-finite check.
+STABLE_ENV = "SPORTS_CAL_STABLE_FIT"
+SOLVER_OLD, SOLVER_STABLE = "newton-1", "newton-ls-1"
+STABLE_ITERS, STABLE_HALVINGS, ARMIJO_C = 100, 60, 1e-4
+GRAD_TOL = 1e-8                                         # max |gradient| per (row + lam): a relative stationarity test
+
+
+def stable_fit_on():
+    return os.environ.get(STABLE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def solver_name():
+    return SOLVER_STABLE if stable_fit_on() else SOLVER_OLD
+
+
+def _objective(X, y, th, t0, lam):
+    """Penalised negative log-likelihood sum(log(1 + e^z) - y z) + lam/2 ||th - t0||^2, overflow-free."""
+    import numpy as np
+    z = X @ th
+    return float(np.sum(np.logaddexp(0.0, z) - y * z) + 0.5 * lam * float(np.dot(th - t0, th - t0)))
+
+
+def _fit_stable(X, y, t0, lam=LAMBDA, iters=STABLE_ITERS):
+    """Damped Newton with Armijo backtracking on the same objective as _fit. -> (theta list or None, info)."""
+    import numpy as np
+    th = t0.copy()
+    n = len(y)
+    tol = GRAD_TOL * (n + lam)
+    f = _objective(X, y, th, t0, lam)
+    conv, k, gmax, halvings = False, 0, None, 0
+    for k in range(1, iters + 1):
+        z = X @ th
+        p = 0.5 * (1.0 + np.tanh(0.5 * z))               # = sigmoid(z), no overflow
+        g = X.T @ (p - y) + lam * (th - t0)
+        gmax = float(np.max(np.abs(g)))
+        if not np.isfinite(gmax):                       # a non-finite input row: nothing to fit
+            return None, {"converged": False, "iters": k, "solver": SOLVER_STABLE, "grad": None,
+                          "halvings": halvings, "result": "non-finite"}
+        if gmax <= tol:
+            conv = True
+            break
+        H = (X * (p * (1 - p))[:, None]).T @ X + lam * np.eye(len(th))
+        d = np.linalg.solve(H, g)
+        slope = float(np.dot(g, d))                     # > 0: H is positive definite
+        t = 1.0
+        for _ in range(STABLE_HALVINGS):
+            cand = th - t * d
+            fc = _objective(X, y, cand, t0, lam)
+            if np.isfinite(fc) and fc <= f - ARMIJO_C * t * slope:
+                break
+            t *= 0.5
+            halvings += 1
+        else:
+            break                                       # no acceptable step: stationary to machine precision
+        th, f = cand, fc
+        if float(np.max(np.abs(t * d))) < 1e-12:
+            conv = True
+            break
+    info = {"converged": conv, "iters": k, "solver": SOLVER_STABLE, "grad": gmax, "halvings": halvings}
+    if not np.all(np.isfinite(th)):
+        return None, dict(info, result="non-finite", converged=False)
+    if not conv:
+        return None, dict(info, result="diverged")
+    if np.max(np.abs(th)) > P_MAX:
+        return None, dict(info, result="out-of-bounds")
+    return [float(x) for x in th], dict(info, result=FITTED)
+
+
 def _fit_info(X, y, theta0, lam=LAMBDA, iters=50):
     """_fit with its outcome (cf-1): -> (theta list or None, {"result": fitted | out-of-bounds | diverged | non-finite,
     "converged": bool, "iters": n, "solver": "newton-1"}). The returned theta is exactly _fit's (the undamped Newton
-    below)."""
+    below). SPORTS_CAL_STABLE_FIT on (cs-1): the stable solver above for the same objective instead."""
+    if stable_fit_on():
+        import numpy as np
+        return _fit_stable(np.asarray(X, float), np.asarray(y, float), np.asarray(theta0, float), lam)
     import numpy as np
     X, y = np.asarray(X, float), np.asarray(y, float)
     t0 = np.asarray(theta0, float)
@@ -513,6 +591,8 @@ def weights_obj(rows, rep, source, as_of=None):
     obj = {"version": VERSION, "register": REGISTER, "label": LABEL, "source": source,
            "fitted_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "data_as_of": as_of,
            "rows": len(rows), "lambda": LAMBDA, "provenance": CF_VERSION, "params": params}
+    if stable_fit_on():                                 # cs-1: the solver is named (absent = newton-1, as before)
+        obj["solver"] = SOLVER_STABLE
     obj["sha"] = _sha(params)
     return validate(obj)
 
