@@ -68,6 +68,26 @@ def normalize(body, now):
     return records
 
 
+_TL = threading.local()   # .psrc: (platform, offer_id) -> {name: shared per-player DLTV entry} for the board this thread builds
+
+
+def _psrc():
+    if not hasattr(_TL, 'psrc'):
+        _TL.psrc = {}
+    return _TL.psrc
+
+
+def _player_src(rows, saved):
+    """Remember which shared per-player DLTV entry each row's card reads (no copy: one entry per player per refresh)."""
+    from dota_history import card_data_enabled, entry_for, norm_name
+    if not card_data_enabled():
+        return                      # flag off: no card data, so no entry outlives the build (origin/main's memory)
+    for r in rows:
+        entry = entry_for(r, saved)
+        if entry:
+            _psrc()[(r['offer']['platform'], r['offer']['offer_id'])] = {norm_name(r['player']['name']): entry}
+
+
 class NoPPBoard(ValueError):
     """No usable PrizePicks Dota board right now; .feed says why (loading / failed)."""
     def __init__(self, feed):
@@ -98,6 +118,7 @@ def _pp_part():
     rows = normalize(doc, now)
     saved = dota_history.read(rows)
     histories = {r['offer']['offer_id']: dota_history.attach(r, saved) for r in rows}
+    _player_src(rows, saved)
     # Keep the provider observation time; reading the database is not a new quote.
     for r in rows:
         r['offer']['seen_at'] = observed
@@ -111,6 +132,7 @@ def _pp_part():
 
 def _build():
     global _SNAP
+    _psrc().clear()
     import dota_underdog
     if dota_underdog.enabled():
         return _build_both()
@@ -121,7 +143,7 @@ def _build():
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,
                       'platforms':{'prizepicks':{'label':'PrizePicks','kind':'pickem'}}}).encode()
     _SNAP = {'at':now,'body':body,'index':{('prizepicks',r['offer']['offer_id']):r for r in rows},'feeds':feeds,'histories':histories,
-             'lane_contexts':lanes}
+             'lane_contexts':lanes,'player_src':dict(_psrc())}
     return 200, body
 
 
@@ -163,7 +185,8 @@ def _ud_hist_read(names, key, gen):
     good one and holds the next try for dota_underdog.REFRESH (a database outage is not retried on every build)."""
     import dota_history
     try:
-        saved = dota_history.read([{'player':{'name':n}} for n in names])
+        # (name, platform player id): the id lets a verified stable-id alias (dota_history.verified_aliases) win over the name
+        saved = dota_history.read([{'player':{'name':n,'id':i}} for n, i in names])
         with _UD_LOCK:
             if gen == _UD_HIST['gen']:
                 _UD_HIST.update(key=key, at=time.time(), saved=saved, failed=0.0)
@@ -184,8 +207,8 @@ def _ud_saved(records, board_at, now):
     still listed) and is not tried again before REFRESH. A read still running after dota_underdog.BUSY_MAX no longer blocks."""
     import dota_history
     import dota_underdog
-    names = sorted({r['player']['name'] for r in records})
-    key = (board_at, frozenset(dota_history.norm_name(n) for n in names))
+    names = sorted({(r['player']['name'], r['player'].get('id')) for r in records}, key=lambda x: (x[0], str(x[1])))
+    key = (board_at, frozenset((dota_history.norm_name(n), i) for n, i in names))
     with _UD_LOCK:
         busy = bool(_UD_HIST['busy']) and now - _UD_HIST['busy'] < dota_underdog.BUSY_MAX
         due = _UD_HIST['key'] != key or now - _UD_HIST['at'] >= dota_underdog.REFRESH
@@ -210,11 +233,14 @@ def _ud_part(now):
         if not usable or not b['body']:
             return [], {}, feed
         rows = ud_normalize(dota_underdog.parse(b['body'], now), b['seen'])
-        kills = [r for r in rows if r['market']['stat'] in dota_underdog.HISTORY_STATS]
+        # Kills rows; with SCOUT_DOTA_CARD_DATA on also the fantasy-point rows (owner-confirmed Underdog scoring,
+        # dota_history.UD_FANTASY). Off: kills only, exactly as before (fantasy: the line and HISTORY_UNAVAILABLE).
+        fantasy = card_data_enabled()
+        kills = [r for r in rows if r['market']['stat'] in dota_underdog.HISTORY_STATS or (fantasy and dota_history.is_ud_fantasy(r))]
         saved, reading = _ud_saved(kills, b['at'], now) if kills else ({}, False)
         _SHORT[0] = reading
-        # Fantasy points: no history numbers (no confirmed Underdog Dota scoring formula; see history_supported)
         histories = {r['offer']['offer_id']: dota_history.attach(r, saved) for r in kills}
+        _player_src(rows, saved)
         if feed['state'] != 'ok':
             for r in rows:
                 r['stale'] = True
@@ -247,7 +273,7 @@ def _build_both():
     feeds = {'prizepicks':pp_feed,'underdog':ud_feed}
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,'platforms':PLATFORMS}).encode()
     _SNAP = {'at':now,'body':body,'index':{(r['offer']['platform'],r['offer']['offer_id']):r for r in rows},'feeds':feeds,
-             'histories':{**histories, **ud_hist},'lane_contexts':lanes}
+             'histories':{**histories, **ud_hist},'lane_contexts':lanes,'player_src':dict(_psrc())}
     return 200, body
 
 
@@ -295,15 +321,63 @@ def snapshot(srv, sport):
         return None
 
 
-# Codex 2026-12-03 decision 2: a fantasy-point line (PrizePicks or Underdog) has no history Scout can compute - neither app's Dota
-# fantasy scoring table is confirmed, and dota_history.read does not select every field one may use (ops logs
-# codex_1203d/dota-small/FANTASY_SCORING.md). Its card says so in these words instead of the saved-summary sentence; no number is
-# guessed or zero-filled. Every other line's card is unchanged.
+# Codex 2026-12-03 decision 2: a fantasy-point line whose app's Dota scoring table is not confirmed has no history Scout can
+# compute (ops logs codex_1203d/dota-small/FANTASY_SCORING.md); its card says so in these words instead of the saved-summary
+# sentence, and no number is guessed or zero-filled. dota-cards-1203: Underdog's table IS confirmed by the owner (2026-12-03,
+# dota_history.UD_FANTASY), so with SCOUT_DOTA_CARD_DATA on an Underdog fantasy line gets a real history (series totals of fantasy
+# points over Maps 1+2, like the kills rule). PrizePicks fantasy lines keep these words. Every other line's card is unchanged.
 HISTORY_UNAVAILABLE = 'History unavailable for this scoring format'
 
 
 def history_supported(rec):
-    return 'fantasy' not in str(rec['market']['stat']).casefold()
+    """False only for a fantasy-point line without a confirmed scoring table: PrizePicks always; Underdog when
+    SCOUT_DOTA_CARD_DATA=0 (exactly the card before this release)."""
+    if 'fantasy' not in str(rec['market']['stat']).casefold():
+        return True
+    return rec['offer'].get('platform') == 'underdog' and card_data_enabled()
+
+
+# dota-cards-1203: the card's DLTV player data (dota_history.card) on the member card, SCOUT_DOTA_CARD_DATA (default on; '0' = the
+# line doc exactly as before this release: no 'player_data' key, dota_history.card never called). Binding decisions (main session):
+#  1 an Underdog fantasy-point line gets its history from the owner-confirmed formula (dota_history.UD_FANTASY: per-game rows
+#    with K/D/A, last hits and fantasy points; L5/L10/L20 and averages of Maps 1+2 series totals); a PrizePicks fantasy-point line
+#    (scoring not confirmed) keeps HISTORY_UNAVAILABLE as its only history: no per-game rows, no L5/L10/L20, no averages and no
+#    shares; its lane results and team early game (facts about the player / team, not fantasy points) may still show;
+#  2 team early game only when its newest game is within EARLY_FRESH_DAYS of now, otherwise the block is left out (no label);
+#  4 the per-game list is capped at the newest CARD_GAMES rows with the full count in games_total (the card shows 10 + Show all).
+CARD_GAMES = 100
+EARLY_FRESH_DAYS = 45
+
+
+def card_data_enabled():
+    import dota_history
+    return dota_history.card_data_enabled()      # the one flag check (dota_history's read / attach use it too)
+
+
+def _early_fresh(early, now):
+    if not isinstance(early, dict) or early.get('status') != 'ok' or not early.get('newest'):
+        return False
+    try:
+        newest = datetime.fromisoformat(str(early['newest'])).date()
+    except ValueError:
+        return False
+    return (now.astimezone(timezone.utc).date() - newest).days <= EARLY_FRESH_DAYS     # calendar days (newest is a UTC date)
+
+
+def card_player_data(rec, pd, now=None):
+    """dota_history.card's block shaped for the member card (decisions 1, 2 and 4 above); None stays None."""
+    if not isinstance(pd, dict):
+        return None
+    now = now or datetime.now(timezone.utc)
+    out = dict(pd)
+    games = list(pd.get('games') or [])
+    if history_supported(rec):
+        out['games'], out['games_total'] = games[:CARD_GAMES], len(games)
+    else:
+        out.update(games=[], games_total=0, tallies=None, averages=None, shares=None)
+    if not _early_fresh(pd.get('early'), now):
+        out['early'] = None
+    return out
 
 
 def _book_row(rec, rid):
@@ -329,9 +403,17 @@ def line_doc(srv, sport, book, rid):
             break
     # The other app's line for this prop, only when same_prop proves it (never by name alone); otherwise nothing extra.
     others = [_book_row(x, k[1]) for k, x in _SNAP['index'].items() if k[0] != book and same_prop(rec, x)]
-    return 200, {'record':rec,'forecast':None,'history':history,
-                 'context':{'rows':[{'label':'Source','value':SOURCE.get(book, book),'group':'Line'},
-                                    {'label':'Period','value':rec['market']['period_label'],'group':'Line'}] + lane_rows},
-                 'books':[_book_row(rec, rid)] + others,
-                 'market_books':{'same':[],'other':[]}, 'h2h':None,
-                 'market':{'available':False,'reason':'No matched sportsbook price.'}}
+    doc = {'record':rec,'forecast':None}
+    if card_data_enabled():
+        try:
+            import dota_history
+            doc['player_data'] = card_player_data(rec, dota_history.card(rec, _SNAP.get('player_src', {}).get((book, rid))))
+        except Exception:
+            doc['player_data'] = None
+    doc.update({'history':history,
+                'context':{'rows':[{'label':'Source','value':SOURCE.get(book, book),'group':'Line'},
+                                   {'label':'Period','value':rec['market']['period_label'],'group':'Line'}] + lane_rows},
+                'books':[_book_row(rec, rid)] + others,
+                'market_books':{'same':[],'other':[]}, 'h2h':None,
+                'market':{'available':False,'reason':'No matched sportsbook price.'}})
+    return 200, doc
