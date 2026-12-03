@@ -3,6 +3,7 @@ before forecast_at, news observed before forecast_at), change-only rows, never r
 retention, paged read path."""
 import json
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 
 import pregame_news as core
@@ -164,29 +165,146 @@ def test_errors_are_swallowed(tmp_path):
     bad.close()                                                                # never raises
 
 
-def test_size_cap_and_retention(tmp_path, monkeypatch):
+def test_size_cap_skips_and_counts_never_deletes(tmp_path, monkeypatch):
+    """No retention: old rows stay. At the data cap new revisions are skipped and counted (run incomplete); past the
+    heartbeat headroom not even a heartbeat is added - only meta counters move, so the file stops growing."""
     hcon = _hist(tmp_path)
     db = tmp_path / "rc.db"
-    from datetime import datetime, timezone
-    rec = rc1.Recorder(hcon, AT, path=db, news_db=None, now=datetime(2026, 1, 2, tzinfo=timezone.utc))
-    old = dict(UROW)
-    rec.add(_offer(offer_id="old"), "r0", _fc("f0"), old, "2026-01-01T18:00:00Z")
+    rec = rc1.Recorder(hcon, AT, path=db, news_db=None)
+    rec.add(_offer(offer_id="old"), "r0", _fc("f0"), dict(UROW), "2025-01-01T18:00:00Z")
     rec.close()
     assert len(_rows(db, "offer")) == 1
     monkeypatch.setenv(rc1.FLAG + "_MAX_MB", "0.000001")
-    rec = rc1.Recorder(hcon, "2026-11-20T15:15:00Z", path=db, news_db=None, now=datetime(2026, 1, 2, tzinfo=timezone.utc))
+    rec = rc1.Recorder(hcon, "2026-11-20T15:15:00Z", path=db, news_db=None)
     rec.add(_offer(offer_id="new"), "r1", _fc("f1"), UROW, START)
     out = rec.close()
-    assert out["capped"] and out["capped_skips"] >= 1 and out["inserted"] == {}
+    assert out["capped"] and out["capped_skips"] >= 1 and out["inserted"] == {} and out["complete"] is False
     s = sqlite3.connect(db)
-    assert s.execute("SELECT COUNT(*) FROM rc1_runs").fetchone()[0] == 2      # heartbeat still written
+    assert s.execute("SELECT COUNT(*) FROM rc1_runs").fetchone()[0] == 2      # heartbeat inside the headroom
     assert int(s.execute("SELECT v FROM meta WHERE k = 'capped_skips'").fetchone()[0]) >= 1
     s.close()
-    monkeypatch.delenv(rc1.FLAG + "_MAX_MB")
-    rec = rc1.Recorder(hcon, AT, path=db, news_db=None, now=datetime(2026, 7, 1, tzinfo=timezone.utc))
+    monkeypatch.setattr(rc1, "HEARTBEAT_HEADROOM_MB", 0)
+    size = {}
+    for i in range(3):
+        rec = rc1.Recorder(hcon, f"2026-11-20T16:{i:02d}:00Z", path=db, news_db=None)
+        rec.add(_offer(offer_id=f"n{i}"), "r", _fc(), UROW, START)
+        rec.close()
+        s = sqlite3.connect(db)
+        s.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        size[i] = (s.execute("SELECT COUNT(*) FROM rc1_rows").fetchone()[0],
+                   s.execute("SELECT COUNT(*) FROM rc1_runs").fetchone()[0],
+                   int(s.execute("SELECT v FROM meta WHERE k = 'capped_runs'").fetchone()[0]))
+        s.close()
+    assert size[0][:2] == size[2][:2] and size[2][2] == 3                     # no row, no heartbeat; counted
+    assert [p["offer_id"] for _, p, *_ in _rows(db, "offer")] == ["old"]       # nothing deleted, ever
+    src = Path(rc1.__file__).read_text(encoding="utf-8")
+    import re
+    assert not re.search(r"DELETE\s+FROM", src, re.I)                         # no SQL delete anywhere
+
+
+def test_key_absent_from_a_run_starts_a_new_revision(tmp_path):
+    """A revision's [first_seen_at, last_seen_at] never spans a run at which the key was not written."""
+    hcon = _hist(tmp_path)
+    db = tmp_path / "rc.db"
+    for at, with_offer in (("2026-11-20T15:00:00Z", True), ("2026-11-20T15:30:00Z", False),
+                           ("2026-11-20T16:00:00Z", True)):
+        rec = rc1.Recorder(hcon, at, path=db, news_db=None)
+        if with_offer:
+            rec.add(_offer(), "rid1", _fc(), UROW, START)
+        else:
+            rec.add(_offer(offer_id="other"), "rid2", _fc(), UROW, START)
+        rec.close()
+    offs = [(p["offer_id"], a, b) for _, p, a, b in _rows(db, "offer")]
+    assert [x for x in offs if x[0] == "pp1"] == [("pp1", "2026-11-20T15:00:00Z", "2026-11-20T15:00:00Z"),
+                                                   ("pp1", "2026-11-20T16:00:00Z", "2026-11-20T16:00:00Z")]
+
+
+def test_add_is_memory_only_and_close_has_a_budget(tmp_path, monkeypatch):
+    hcon = _hist(tmp_path)
+    db = tmp_path / "rc.db"
+    ticks = iter(range(0, 10 ** 6, 40))                         # every clock read advances 40 s
+    rec = rc1.Recorder(hcon, AT, path=db, news_db=None, clock=lambda: next(ticks))
+    for i in range(5):
+        rec.add(_offer(offer_id=f"o{i}"), f"r{i}", _fc(), UROW, START)
+    assert not db.exists()                                     # no I/O inside the forecast loop
+    monkeypatch.setenv(rc1.FLAG + "_BUDGET_S", "100")
     out = rec.close()
-    assert out["retention_deleted"] >= 1                                       # start 2026-01-01 < now - 150 days
-    assert all(p["offer_id"] != "old" for _, p, *_ in _rows(db, "offer"))
+    assert out["budget_skips"] >= 1 and out["complete"] is False and out["written_offers"] < 5
+    s = sqlite3.connect(db)
+    summ = json.loads(s.execute("SELECT summary FROM rc1_runs").fetchone()[0])
+    s.close()
+    assert summ["complete"] is False and summ["elapsed_s"] > 0
+
+
+def test_lock_breaker_rolls_back_and_never_waits_long(tmp_path):
+    import time as _t
+    hcon = _hist(tmp_path)
+    db = tmp_path / "rc.db"
+    rc1.Recorder(hcon, AT, path=db, news_db=None).close()
+    holder = sqlite3.connect(db, timeout=0)
+    holder.execute("BEGIN EXCLUSIVE")                           # another writer holds the capture file
+    rec = rc1.Recorder(hcon, "2026-11-20T15:15:00Z", path=db, news_db=None)
+    rec.add(_offer(), "rid1", _fc(), UROW, START)
+    t0 = _t.monotonic()
+    out = rec.close()
+    assert _t.monotonic() - t0 < 15
+    assert out["complete"] is False and out["errors"]
+    holder.rollback()
+    holder.close()
+    assert _rows(db, "offer") == []
+
+
+def test_news_read_error_is_unknown_and_not_cached(tmp_path, monkeypatch):
+    hcon = _hist(tmp_path)
+    news = _news(tmp_path, monkeypatch)
+    calls = {"n": 0}
+    real = core.as_of
+
+    def flaky(*a, **k):
+        calls["n"] += 1
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(core, "as_of", flaky)
+    db = tmp_path / "rc.db"
+    rec = rc1.Recorder(hcon, AT, path=db, news_db=news)
+    rec.add(_offer(), "rid1", _fc(), UROW, START)
+    out = rec.close()
+    assert out["news_status"] == "unknown" and "error" in out["news_reason"]
+    assert calls["n"] == rc1.NEWS_ERR_MAX                      # bounded: stops reading after NEWS_ERR_MAX errors
+    assert _rows(db, "player")[0][1]["news"] == "unknown"
+    monkeypatch.setattr(core, "as_of", real)                   # next run reads again (nothing cached across runs)
+    rec = rc1.Recorder(hcon, "2026-11-20T15:15:00Z", path=db, news_db=news)
+    rec.add(_offer(), "rid1", _fc(), UROW, START)
+    assert rec.close()["news_status"] == "ok"
+    assert [n["kind"] for n in _rows(db, "player")[-1][1]["news"]] == ["depth"]
+
+
+def test_outcomes_export_pages_captured_settlements(tmp_path, capsys, monkeypatch):
+    from sports import store
+    from sports.contracts import Settlement
+    hcon = _hist(tmp_path)
+    db = tmp_path / "rc.db"
+    rec = rc1.Recorder(hcon, AT, path=db, news_db=None)
+    rec.add(_offer(), "rid1", _fc(), UROW, START)
+    o2 = _offer(offer_id="pp2")
+    o2.event_id = "nfl:espn:402"
+    rec.add(o2, "rid2", _fc(), dict(UROW), START)
+    rec.close()
+    sp = tmp_path / "canonical.db"
+    with store.opened(sp) as scon:
+        for oid, ev, rev, val in (("pp1", "nfl:espn:401", 1, 4.0), ("pp1", "nfl:espn:401", 2, 7.0),
+                                  ("zz", "nfl:espn:401", 1, 1.0), ("pp2", "nfl:espn:402", 1, 3.0)):
+            st = Settlement(settlement_id=f"s{oid}{rev}", platform="prizepicks", offer_id=oid, side="over", line=5.5,
+                            event_id=ev, player_id="nfl:player:espn:111", stat="rec",
+                            status="win" if val > 5.5 else "loss", outcome="over" if val > 5.5 else "under",
+                            source_value=val, source="espn", source_ref="x", rule_version="t", revision=rev,
+                            supersedes=f"s{oid}{rev - 1}" if rev > 1 else None, settled_at="2026-11-24T04:00:00Z")
+            store.put(scon, st)
+    rows, last = rc1.outcomes("", 1, path=db, store_path=sp)
+    assert last == "nfl:espn:401" and [(r["offer_id"], r["revision"], r["source_value"]) for r in rows] == \
+        [("pp1", 2, 7.0)]                                       # current revision only; uncaptured offer left out
+    rows, last = rc1.outcomes(last, 10 ** 6, path=db, store_path=sp)
+    assert last == "nfl:espn:402" and [r["offer_id"] for r in rows] == ["pp2"]
+    assert rc1.outcomes(last, 5, path=db, store_path=sp) == ([], None)
 
 
 def test_export_is_paged_and_capped(tmp_path, capsys, monkeypatch):
@@ -211,12 +329,13 @@ def test_export_is_paged_and_capped(tmp_path, capsys, monkeypatch):
 
 
 def test_not_read_by_member_surfaces():
-    """Nothing member-facing imports rc1: only forward.py (the writer hook) references it."""
+    """Nothing member-facing imports rc1: only forward.py (the writer hook) and fwd.py (the admin run summary,
+    GET /api/sports/admin/model/learning) reference it."""
     from pathlib import Path
     root = Path(rc1.__file__).resolve().parents[2]
     users = [p for p in (root / "sports").rglob("*.py") if "tests" not in p.parts and p.name != "rc1.py"
              and "rc1" in p.read_text(encoding="utf-8", errors="ignore")]
-    assert [p.name for p in users] == ["forward.py"]
+    assert sorted(p.name for p in users) == ["forward.py", "fwd.py"]           # fwd: the admin run summary only
 
 
 def test_player_history_is_season_to_date(tmp_path):

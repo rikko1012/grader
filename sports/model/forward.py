@@ -807,16 +807,31 @@ def _sn1_recorder(league, forecast_at):
         return None
 
 
+class _CaptureFailed:
+    """Stands in for an rc-1 recorder that could not be built: add() does nothing, close() reports the error."""
+
+    def __init__(self, err):
+        self.err = err
+
+    def add(self, *a, **k):
+        return None
+
+    def close(self):
+        return {"version": "rc-1", "complete": False, "errors": {"recorder": 1}, "error_samples": [self.err]}
+
+
 def _rc1_recorder(league, hcon, forecast_at):
-    """The rc-1 role / availability capture logger for NFL, or None (other league / SPORTS_NFL_ROLE_CAPTURE not on /
-    any error). Writes only <SPORTS_DATA_DIR>/model/role_capture.db; Recorder.add / close never raise."""
-    if league != "nfl":
+    """The rc-1 role / availability capture logger for NFL, or None (other league / SPORTS_NFL_ROLE_CAPTURE not on).
+    Writes only <SPORTS_DATA_DIR>/model/role_capture.db. Recorder.add is memory-only and Recorder.close never raises;
+    a recorder that cannot be built is reported in the run summary (capture_rc1), never raised."""
+    if league != "nfl" or os.environ.get("SPORTS_NFL_ROLE_CAPTURE", "").strip().lower() not in ("1", "true", "yes",
+                                                                                                "on"):
         return None
     try:
         from . import rc1
-        return rc1.Recorder(hcon, forecast_at) if rc1.enabled() else None
-    except Exception:                                    # noqa: BLE001
-        return None
+        return rc1.Recorder(hcon, forecast_at)
+    except Exception as e:                               # noqa: BLE001
+        return _CaptureFailed(f"{type(e).__name__}: {str(e)[:160]}")
 
 
 def _nrm1_recorder(league, forecast_at):

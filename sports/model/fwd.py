@@ -569,7 +569,9 @@ def _summary(out):
             "snapshot": out.get("snapshot"), "peak_rss_mb": out.get("peak_rss_mb"), "training": out["training"],
             "sm2_shadow": {k: r.get("shadow") for k, r in out["leagues"].items()}, "sm2_l2": out.get("sm2_l2"),
             "nflv2_shadow": (out["leagues"].get("nfl") or {}).get("shadow_nflv2"), "nflv2_h2": out.get("nflv2_h2"),
-            "sn1_shadow": (out["leagues"].get("nfl") or {}).get("shadow_sn1"), "sn1_heldout": out.get("sn1_heldout")}
+            "sn1_shadow": (out["leagues"].get("nfl") or {}).get("shadow_sn1"), "sn1_heldout": out.get("sn1_heldout"),
+            **({"rc1_capture": out["leagues"]["nfl"]["capture_rc1"]}           # rc-1 research capture (flag on only)
+               if "capture_rc1" in (out["leagues"].get("nfl") or {}) else {})}
 
 
 def main(argv=None):
