@@ -309,10 +309,15 @@ def score_rows(rows, cal_q=None, label="cal-mi", labels=None):
 
 
 def cal_walk_q(rows, league):
-    """{fid: walk-forward cal-mi q} for the markets whose cal-mi flag is ON in the weights in use (A9 2)."""
+    """{fid: walk-forward cal-mi q} for the markets whose cal-mi flag is ON in the weights in use (A9 2). cf-1: info "on"
+    lists only the markets calibrated in every mode; a market whose served parameters are a known identity fallback is
+    reported under "identity_fallback" (not ON); "on_flag" = every flagged market, which the scoring below still uses
+    (the walk-forward chance per game-day is unchanged by this report)."""
     obj, src = cal.load(force=True)
-    on = sorted(k for k, p in ((obj or {}).get("params") or {}).items() if p.get("on") and k.startswith(league + ":"))
-    info = {"enabled": cal.enabled(), "source": src, "sha": (obj or {}).get("sha"), "on": on}
+    sl = cal.status_lists((obj or {}).get("params"), prefix=league + ":")
+    on = sl["on_flag"]
+    info = {"enabled": cal.enabled(), "source": src, "sha": (obj or {}).get("sha"), "on": sl["on"],
+            "identity_fallback": sl["identity_fallback"], "on_flag": on}
     if not on:
         return {}, info
     crow = [{"fid": r["fid"], "league": r["league"], "stat": r["stat"], "event": r["event"], "ps": r["ps"],
@@ -658,7 +663,7 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
             else:
                 cal_q, cal_info = cal_walk_q(rows, lg)
                 labels = None
-                if lg == "nba" and "nba:assists" not in (cal_info.get("on") or []):
+                if lg == "nba" and "nba:assists" not in (cal_info.get("on_flag") or []):   # the board's rule (flag)
                     a_q, cal_info["ac2"] = ac2_walk_q(rows)   # ac-2: the chance the board shows for assists
                     if a_q:
                         cal_q = dict(cal_q, **a_q)

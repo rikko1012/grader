@@ -283,14 +283,15 @@ def feature_best(league, rows):
 
 
 def marks_of(rows):
-    """{record_id: {"gr": letter shown, "bp": 0/1}} for every pick'em quote a rule touched - the file the slip pool and
-    tracked picks read (snapshots.write_grade_marks), so they show the board's own letter."""
+    """{record_id: {"gr": letter shown, "bp": 0/1}} for every pick'em quote a rule touched (mvlean-1, os-2, bp-1, cf-1
+    calibration fallback "cr") - the file the slip pool and tracked picks read (snapshots.write_grade_marks), so they show
+    the board's own letter."""
     out = {}
     for r in rows:
         for q in r.get("quotes") or ():
             x = q.get("x") or {}
-            if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side"):
-                out[q["record_id"]] = {k: x[k] for k in ("gr", "bp", "mr", "b", "ln") if k in x}
+            if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side" or x.get("cr")):
+                out[q["record_id"]] = {k: x[k] for k in ("gr", "bp", "mr", "b", "ln", "cr") if k in x}
     return out
 
 
@@ -329,7 +330,7 @@ def marks(league):
 
 def letter_for(league, rid, side, letter):
     """The board's own letter for this record id and side: None when the board held the side (os-2), 'Lean' when
-    mvlean-1 demoted it, else the letter unchanged."""
+    mvlean-1 or cf-1 (calibration fallback) demoted it, else the letter unchanged."""
     if letter is None or not rid:
         return letter
     m = marks(league).get(rid)
@@ -337,7 +338,7 @@ def letter_for(league, rid, side, letter):
         return letter
     if m.get("b") == "side":
         return None
-    if m.get("mr") and letter in _LETTER_RANK:
+    if (m.get("mr") or m.get("cr")) and letter in _LETTER_RANK:    # mvlean-1 / cf-1 (calibration fallback): Lean
         return "Lean"
     return letter
 

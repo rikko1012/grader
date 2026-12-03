@@ -816,8 +816,8 @@ def cal_mi_section(lcon, icon=None):
             games = np.array([r["event"] for r in rs], dtype=object)
             live = np.array([r["ps"] for r in rs])
             after = np.array([cal.q_of(p, r["ps"], r.get("pm"))[0] for r in rs]) if p and p.get("on") else live
-            inuse[k] = {"on": bool(p and p.get("on")), "before": cal.summary(live, hit, games)[0],
-                        "after": cal.summary(after, hit, games)[0]}
+            inuse[k] = {"on": bool(p and p.get("on")), "status": cal.market_status(p),     # cf-1: identity fallback
+                        "before": cal.summary(live, hit, games)[0], "after": cal.summary(after, hit, games)[0]}
     out["weights_in_use"] = {"source": src, "sha": (obj or {}).get("sha"),
                              "label": "in-sample when these weights were fitted on the same props", "markets": inuse}
     return out
