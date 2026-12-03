@@ -393,6 +393,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     rec2 = _nflv2_recorder(scon, hcon, league, forecast_at, up, rec)           # sm-nfl-2 SHADOW (REGISTER A6 6)
     rec3 = _sn1_recorder(league, forecast_at)                                  # sn-1 SHADOW (REGISTER A11 2)
     rec4 = _nrm1_recorder(league, forecast_at)                                 # nrm-1 SHADOW (REGISTER A12 2)
+    rec5 = _nic1_recorder(scon, league, forecast_at, absences)                 # nic-1 input capture (flag OFF)
     tw = _tw1(league, art["sha"])                                             # tw-1 per-market layer (REGISTER A7 8)
     f12 = (nflfix.F12Recorder(forecast_at) if league == "nfl" and (nflfix.f12_on() or nflfix.rush1_on())
            else None)                                                         # F12 / rush-1 SHADOW log (both off)
@@ -524,6 +525,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                     # the mc-1 consensus written in this same run is the saved market quote of the shadow (flag on only)
                     mc = next((w[1] for w in written if w[0] == market.VERSION_CONSENSUS), None)
                     capture(scon, 'sports', fcx, o, events[o.event_id].start_utc if o.event_id in events else None, mc)
+                if rec5 is not None and name == "sm-1":        # nic-1: own status / Out ids / offer link (shadow)
+                    rec5.add(res, fcx, o, row, ev.start_utc)
                 if res["status"] == "inserted":
                     icon.execute("INSERT OR IGNORE INTO inputs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                  (fcx.forecast_id, name, league, mk, rid, art["sha"], forecast_at,
@@ -537,6 +540,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                 if fcx.grade is not None or (fcx.stake_units or 0) > 0:     # sports-gp-1: withheld until gate F
                     out["graded_or_staked"] = out.get("graded_or_staked", 0) + 1
         icon.commit()
+        if rec5 is not None:
+            rec5.flush()
         if rec is not None:
             rec.market(mk, df, hl, rowpos, sh_items, events)
         if rec2 is not None:
@@ -568,6 +573,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         out["shadow_sn1"] = rec3.close()
     if rec4 is not None:
         out["shadow_nrm1"] = rec4.close()
+    if rec5 is not None:
+        out["capture_nic1"] = rec5.close()
     return out
 
 
@@ -783,6 +790,16 @@ def _nflv2_recorder(scon, hcon, league, forecast_at, up, rec=None):
             return None
         absences = rec.absences if rec is not None else shadow._report(scon, hcon, league, forecast_at, up)[1]
         return nflv2.Recorder(hcon, forecast_at, absences=absences, context=getattr(rec, "context", None), art=art)
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _nic1_recorder(scon, league, forecast_at, absences):
+    """The nic-1 NBA input-capture recorder (sports/model/nba_capture.py), or None (other league /
+    SPORTS_NBA_INPUT_CAPTURE off / any error). It writes only its own file and never changes a forecast."""
+    try:
+        from . import nba_capture
+        return nba_capture.recorder(scon, league, forecast_at, absences)
     except Exception:                                    # noqa: BLE001
         return None
 
