@@ -20,10 +20,13 @@ Exact evidence only (never names alone) - the expansion_history.resolve two-stor
      pairing does not hold - both players, never one;
   4. one answer: the low event has exactly one such tour event and the tour event exactly one such low event (over the whole
      catalogs, not only offered events);
-  5. same tournament: the two stores name tournaments differently ('LP Open' vs 'WTA 125K Colina'), so name equality cannot
-     be the test. Instead every exact pair found by 1-4 between the tour store's tournament (event id segment, e.g. ESPN
-     '867-2026') and the low store's tournament (365Scores competition id, e.g. '7786') must pair those two tournaments only:
-     a tournament paired with two different tournaments of the other store links nothing.
+  5. tournament consistency: the two stores name tournaments differently ('LP Open' vs 'WTA 125K Colina'), so name
+     equality cannot be the test. Instead every exact pair found by 1-4 between the tour store's tournament (event id
+     segment, e.g. ESPN '867-2026') and the low store's tournament (365Scores competition id, e.g. '7786') must pair those
+     two tournaments only: a tournament paired with two different tournaments of the other store links nothing.
+     This is a one-to-one CONSISTENCY check built from the rule 1-4 pairs, not an independent tournament source: when
+     the two tournaments share a single exact pair it adds nothing beyond rules 1-4. The evidence records how many exact
+     pairs support the tournament pairing ('tournament_pairs'), so a link resting on one pair is visible.
 Outcomes (actuals, set scores) are never evidence. A failed or missing catalog read writes nothing and revokes nothing
 (transient-failure rule). A link that later meets a positive contradiction (rule 4 or 5 now fails with both events still in
 the catalogs) gets an appended identity_unlink; the record applies the newest correction of each link.
@@ -99,16 +102,28 @@ def relinks(rows):
     return out
 
 
+def _relink_sig(p):
+    """(kept (ev, pl), superseded ((ev, pl), ...)) of an offer_relink payload - its identities without the times."""
+    return ((p['kept']['event_id'], p['kept']['player_id']),
+            tuple(sorted((x['event_id'], x['player_id']) for x in p['superseded'])))
+
+
 # ------------------------------------------------------------------------------------------------ identity links
 def _names(p):
     from .expansion_history import player_names
-    return player_names(p)
+    return player_names(p) if isinstance(p, dict) else set()
+
+
+def _participants(m):
+    """The event's participant dicts, or [] when the list is malformed (the event is skipped: nothing linked from it)."""
+    ps = m.get('participants')
+    return ps if isinstance(ps, list) and all(isinstance(p, dict) for p in ps) else []
 
 
 def _pairing(low, tour):
     """[(low participant, tour participant)] when the two events hold the exact same player pair, else None. Each low
     participant must equal exactly one tour participant and the two pairings must not both hold (no ambiguity)."""
-    a, b = low.get('participants') or [], tour.get('participants') or []
+    a, b = _participants(low), _participants(tour)
     if len(a) != 2 or len(b) != 2 or not all(p.get('id') for p in a + b):
         return None
     na, nb = [_names(p) for p in a], [_names(p) for p in b]
@@ -138,7 +153,7 @@ def match_pairs(low_cat, tour_cat, gap_s=None):
     def singles(cat):
         out = {}
         for eid, m in cat.items():
-            if not isinstance(m, dict) or '_doubles' in str(eid) or not m.get('start'):
+            if not isinstance(m, dict) or '_doubles' in str(eid) or not m.get('start') or not _participants(m):
                 continue
             try:
                 out[eid] = (m, parse_utc(m['start']))
@@ -148,13 +163,13 @@ def match_pairs(low_cat, tour_cat, gap_s=None):
     lows, tours = singles(low_cat), singles(tour_cat)
     index = {}
     for tid, (m, _) in tours.items():
-        for p in m.get('participants') or []:
+        for p in _participants(m):
             for n in _names(p):
                 index.setdefault(n, set()).add(tid)
     cand = {}
     for lid, (m, t0) in lows.items():
         names = set()
-        for p in m.get('participants') or []:
+        for p in _participants(m):
             names |= _names(p)
         seen = set()
         for n in names:
@@ -177,6 +192,9 @@ def match_pairs(low_cat, tour_cat, gap_s=None):
     for lid, (tid, _, _) in unique.items():
         t_low.setdefault(_tournament(lid), set()).add(_tournament(tid))
         t_tour.setdefault(_tournament(tid), set()).add(_tournament(lid))
+    pair_count = {}
+    for lid, (tid, _, _) in unique.items():
+        pair_count[(_tournament(lid), _tournament(tid))] = pair_count.get((_tournament(lid), _tournament(tid)), 0) + 1
     out = {}
     for lid, (tid, pairing, gap_seen) in unique.items():
         tl, tt = _tournament(lid), _tournament(tid)
@@ -189,18 +207,21 @@ def match_pairs(low_cat, tour_cat, gap_s=None):
             'low_tournament': {'key': tl, 'name': lm.get('name')}, 'tour_tournament': {'key': tt, 'name': tm.get('name')},
             'pair': [{'low': {'id': a.get('id'), 'name': a.get('name')}, 'tour': {'id': b.get('id'), 'name': b.get('name')},
                       'matched_on': sorted(_names(a) & _names(b))} for a, b in pairing],
-            'unique_pair': True, 'tournament_one_to_one': True})
+            'unique_pair': True, 'tournament_one_to_one': True, 'tournament_pairs': pair_count[(tl, tt)]})
     return out, refused
 
 
-def _catalog(sport, comp):
-    """matches.json of one tennis competition, or None (missing / unreadable / over the limit: nothing written)."""
+def _catalog(sport, comp, shared=None):
+    """matches.json of one tennis competition, or None (missing / unreadable / over the limit: nothing written).
+    shared: expansion_history.load_catalog's dict - identical player dicts across the catalogs become one object (the
+    history job's own memory bound for these files)."""
+    from .expansion_history import load_catalog
     # the directory of expansion.isolated_database(root, comp) - without its canonical.db inspection scan (a catalog read)
     path = boards.root(sport).parent.resolve() / COMPETITIONS[comp][0] / comp / 'matches.json'
     try:
         if path.stat().st_size > CATALOG_MAX_BYTES:
             return None
-        cat = json.loads(path.read_text(encoding='utf-8'))
+        cat = load_catalog(path.read_text(encoding='utf-8'), {} if shared is None else shared)
     except (OSError, ValueError):
         return None
     return cat if isinstance(cat, dict) else None
@@ -249,15 +270,35 @@ def append_corrections(sport, now=None, budget_s=3, force=False):
                          "json_extract(payload,'$.made_at'), json_extract(payload,'$.stat'), json_extract(payload,'$.scope') "
                          "FROM forecasts").fetchall()
         added = {'offer_relink': 0, 'identity_link': 0, 'identity_unlink': 0}
+        # one row per CHANGE of an offer's identities (review of 00794510: last_made in the key appended a row each run
+        # while the offer reprinted). A new row only when the kept / superseded identities differ from the offer's newest
+        # correction; the per-offer sequence keeps an offer moved back (A -> B -> A) a new record, never an ignored one.
+        current = {}
+        for (p,) in c.execute(f"SELECT payload FROM {TABLE} WHERE kind='offer_relink' ORDER BY rowid"):
+            d = json.loads(p)
+            k = (d['platform'], str(d['offer_id']))
+            current[k] = (_relink_sig(d), current.get(k, (None, 0))[1] + 1)
         for key, payload in sorted(relinks(rows).items()):
-            added['offer_relink'] += _append(c, 'offer_relink', [list(key), payload['kept'], payload['superseded']], payload, now)
+            sig = _relink_sig(payload)
+            prev, seq = current.get(key, (None, 0))
+            if sig == prev:
+                continue
+            added['offer_relink'] += _append(c, 'offer_relink', [list(key), list(sig[0]), [list(x) for x in sig[1]], seq],
+                                             payload, now)
         offered = {}
         for _, _, ev, pl, _, _, _ in rows:
             if ev:
                 offered.setdefault(ev, set()).add(pl)
         result = {'state': 'ok', 'forecasts': len(rows)}
+        cats = None
         if time.monotonic() < deadline:
-            cats = {comp: _catalog(sport, comp) for fam in FAMILIES for comp in fam}
+            shared = {}
+            t0 = time.monotonic()
+            cats = {comp: _catalog(sport, comp, shared) for fam in FAMILIES for comp in fam}
+            result['catalog_load_s'] = round(time.monotonic() - t0, 3)
+            if time.monotonic() >= deadline:
+                cats = None                               # the load used the budget: link next cycle, not now
+        if cats is not None:
             result['catalogs'] = {k: (len(v) if v is not None else None) for k, v in cats.items()}
             links, refusals = identity_links(cats, offered)
             unlinked = {}

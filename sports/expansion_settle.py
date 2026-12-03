@@ -17,6 +17,12 @@ each read is a keyed lookup or one scan joined here (review 2026-11-27: a groupe
   Tennis identity corrections (expansion_record_links, appended by the worker, never deleted): a relinked offer (same
   platform offer id graded under two identities) counts once, keyed to the identity it was graded under last; one real
   match listed by both tennis stores is keyed by the tour store's (event, player) when exact evidence links them.
+  A link only removes a double count, never a pick (review of 00794510): each stored identity first keeps its own last
+  forecast exactly as on main; when a link joins two identities' entries into one prop, the prop is represented by the
+  newest entry the band can count (lettered, a stated chance in a band, settled), else the newest. The choice is by
+  made_at and letter only, never by the result. Linked quotes at different lines (or a Lean on one store and a letter on
+  the other) are therefore one unique-prop entry - the newest countable one - and both stay in the quote counts.
+  A prop with one stored identity (all of soccer, every unlinked tennis prop) keeps main's rule unchanged.
   Rollback SOCCER_TENNIS_RECORD_DEDUPE=0 (the corrections are ignored, the table stays).
 """
 from __future__ import annotations
@@ -137,6 +143,14 @@ def _tally(rows, outcome):
     return tally, n
 
 
+def _countable(f, outcome):
+    """_tally would count this forecast (lettered, a stated chance inside a band, settled over / under / push). Never
+    looks at which side won."""
+    p = f["p"]
+    return (f["grade"] not in NO_LETTER and _num(p) and outcome.get(f["id"]) in ("over", "under", "push")
+            and any(lo <= p < hi for lo, hi, _ in BANDS))
+
+
 def record(sport):
     """{"bands": [{name, wins, losses, pushes, printed, quotes}], "forecasts": unique props, "quotes": n, "basis",
     "corrections"} - see the module note. Three plain scans (reviews, forecasts, the corrections table when present)."""
@@ -146,7 +160,8 @@ def record(sport):
         return {"bands": [], "forecasts": 0}
     hide = record_visible_only_on(sport)
     dedupe = links_mod.dedupe_on()
-    left = {"hidden": 0, "relinked": 0}           # relinked: superseded-identity forecasts keyed to the kept identity
+    left = {"hidden": 0, "relinked": 0, "linked": 0}      # relinked: superseded-identity forecasts keyed to the kept
+    #                                                       identity; linked: props whose stored identities a link joined
     with closing(c):
         outcome = {r["forecast_id"]: r["o"] for r in c.execute(
             "SELECT forecast_id, json_extract(payload, '$.outcome') AS o FROM reviews ORDER BY rowid")}     # the last review wins
@@ -169,14 +184,24 @@ def record(sport):
             if rel and ident in rel[0]:
                 ident = rel[1]                          # the same quote, graded later under another identity: one key
                 left["relinked"] += 1
-            ident = links.get(ident, ident)
-            k = (*ident, f["stat"], f["scope"])
-            if k not in last or (f["made"] or "") >= (last[k]["made"] or ""):
-                last[k] = dict(f)
+            raw = (*ident, f["stat"], f["scope"])           # the stored identity (after a relink re-key)
+            k = (*links.get(ident, ident), f["stat"], f["scope"])
+            group = last.setdefault(k, {})
+            if raw not in group or (f["made"] or "") >= (group[raw]["made"] or ""):
+                group[raw] = dict(f)                    # main's rule inside one stored identity
             q = (f["platform"], *k, f["line"])
             if q not in quotes or (f["made"] or "") >= (quotes[q]["made"] or ""):
                 quotes[q] = dict(f)
-    tally, n = _tally(last.values(), outcome)
+    chosen = []
+    for group in last.values():
+        if len(group) == 1:
+            chosen.extend(group.values())
+            continue
+        left["linked"] += 1                             # identities joined by a link: the newest countable entry
+        cands = list(group.values())
+        counted = [f for f in cands if _countable(f, outcome)]
+        chosen.append(max(counted or cands, key=lambda f: f["made"] or ""))
+    tally, n = _tally(chosen, outcome)
     qtally, nq = _tally(quotes.values(), outcome)
     bands = []
     for name, t in tally.items():
@@ -186,7 +211,8 @@ def record(sport):
                       "quotes": {"wins": qt["wins"], "losses": qt["losses"], "pushes": qt["pushes"]}})
     return {"bands": bands, "forecasts": n, "quotes": nq, "basis": "unique_prop",
             "corrections": {**counts, "applied": dedupe, "hidden_filter": hide,
-                            "left_out_hidden": left["hidden"], "relinked_rekeyed": left["relinked"]}}
+                            "left_out_hidden": left["hidden"], "relinked_rekeyed": left["relinked"],
+                            "linked_props": left["linked"]}}
 
 
 def http_settle(req):

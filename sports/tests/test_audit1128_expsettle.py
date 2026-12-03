@@ -304,6 +304,34 @@ def test_soccer_record_filter_keeps_its_old_default(monkeypatch):
     assert es.record_visible_only_on('soccer')
 
 
+def test_soccer_record_bands_keep_mains_population(monkeypatch, tmp_path):
+    """review of 00794510: soccer's record() bands - not only the flag - equal origin/main's for every value but '1'."""
+    from sports.tests.test_expansion_settle import _seed, _f, _rv
+    from sports.tests.test_tennis_record_1203 import record_before_branch, old_fields
+    monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
+    monkeypatch.delenv('SOCCER_TENNIS_RECORD_VISIBLE', raising=False)
+    _seed('soccer', [('s1', 'k1', _f('s1', .58, 'over', 'B+', prop=('e', 'p'), made='2026-11-20T01:00:00Z'), [_rv(5)]),
+                     ('g1', 'k2', {**_f('g1', .80, 'over', 'A+', line=1.5, prop=('e', 'p'), made='2026-11-20T02:00:00Z'),
+                                   'letter_basis': 'chance_payout_unknown', 'platform': 'prizepicks'}, [_rv(1)]),
+                     ('a1', 'k3', _f('a1', .62, 'under', 'B'), [_rv(2)]),
+                     ('a2', 'k4', {**_f('a2', .67, 'over', 'A'), 'platform': 'underdog'}, [_rv(2.5)]),
+                     ('a3', 'k5', _f('a3', .53, 'over', 'Lean'), [_rv(4)])])
+    main_default = record_before_branch('soccer', hide=False)
+    assert {b['name']: (b['wins'], b['losses'], b['pushes']) for b in main_default['bands']} == {
+        '50-55%': (0, 0, 0), '55-60%': (0, 0, 0), '60-65%': (1, 0, 0), '65%+': (0, 1, 1)}     # g1 (hidden, newer) lost
+    for v in (None, '0', 'true', 'yes', ''):
+        if v is None:
+            monkeypatch.delenv('SOCCER_TENNIS_RECORD_VISIBLE', raising=False)
+        else:
+            monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', v)
+        doc = es.record('soccer')
+        assert old_fields(doc) == main_default, v
+        assert doc['corrections']['hidden_filter'] is False and doc['corrections']['left_out_hidden'] == 0
+    monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', '1')                          # main's only enabling value
+    assert old_fields(es.record('soccer')) == record_before_branch('soccer', hide=True)
+    assert {b['name']: b['wins'] for b in es.record('soccer')['bands']}['55-60%'] == 1
+
+
 def test_fm_zero_settle_doc_names_its_record_and_ranking_effect():
     doc = history.fm_zero_settle_on.__doc__
     assert 'expansion_settle.record' in doc and 'ranked_chance' in doc

@@ -247,3 +247,240 @@ def test_link_module_never_reads_a_forecast_input():
     from sports import expansion_research, expansion_history
     for mod in (forecasts, expansion_research, expansion_history):
         assert 'record_corrections' not in inspect.getsource(mod) and 'expansion_record_links' not in inspect.getsource(mod)
+
+
+# ---------------------------------------------------------------- fix round (reviews of 00794510)
+
+def record_before_branch(sport, hide):
+    """origin/main's record() (ab6dd905) verbatim, as an oracle: hide = its SOCCER_TENNIS_RECORD_VISIBLE == '1' test.
+    -> {"bands": [{name, wins, losses, pushes, printed}], "forecasts": n}."""
+    c = es._reader(sport)
+    if c is None:
+        return {"bands": [], "forecasts": 0}
+    with c:
+        outcome = {r["forecast_id"]: r["o"] for r in c.execute(
+            "SELECT forecast_id, json_extract(payload, '$.outcome') AS o FROM reviews ORDER BY rowid")}
+        last = {}
+        for f in c.execute("SELECT id, json_extract(payload, '$.grade') AS grade, json_extract(payload, '$.p_side') AS p, "
+                           "json_extract(payload, '$.side') AS side, json_extract(payload, '$.made_at') AS made, "
+                           "json_extract(payload, '$.identity.event_id') AS ev, json_extract(payload, '$.identity.player_id') AS pl, "
+                           "json_extract(payload, '$.stat') AS stat, json_extract(payload, '$.scope') AS scope, "
+                           "json_extract(payload, '$.letter_basis') AS basis, json_extract(payload, '$.platform') AS platform "
+                           "FROM forecasts"):
+            if f["id"] not in outcome or (f["basis"] in es.MEMBER_HIDDEN_BASIS and f["platform"] == "prizepicks" and hide):
+                continue
+            k = (f["ev"], f["pl"], f["stat"], f["scope"])
+            if k not in last or (f["made"] or "") >= (last[k]["made"] or ""):
+                last[k] = dict(f)
+    c.close()
+    tally = {name: {"name": name, "wins": 0, "losses": 0, "pushes": 0, "_p": 0.0} for _, _, name in es.BANDS}
+    n = 0
+    for f in last.values():
+        p, o = f["p"], outcome[f["id"]]
+        if f["grade"] in es.NO_LETTER or not es._num(p) or o not in ("over", "under", "push"):
+            continue
+        band = next((name for lo, hi, name in es.BANDS if lo <= p < hi), None)
+        if band is None:
+            continue
+        t, n = tally[band], n + 1
+        if o == "push":
+            t["pushes"] += 1
+            continue
+        t["wins" if o == f["side"] else "losses"] += 1
+        t["_p"] += p
+    bands = [{"name": t["name"], "wins": t["wins"], "losses": t["losses"], "pushes": t["pushes"],
+              "printed": round(t["_p"] / (t["wins"] + t["losses"]), 4) if t["wins"] + t["losses"] else None}
+             for t in tally.values()]
+    return {"bands": bands, "forecasts": n}
+
+
+def old_fields(doc):
+    """The fields origin/main returned (the branch only adds quotes / basis / corrections)."""
+    return {"bands": [{k: b[k] for k in ("name", "wins", "losses", "pushes", "printed")} for b in doc["bands"]],
+            "forecasts": doc["forecasts"]}
+
+
+def _falkowska(ud_grade='Lean', ud_p=.55, ud_line=3.5, ud_actual=6, pp_line=3.5, pp_actual=6):
+    """live_board_tennis_1203 shape: PrizePicks (ESPN identity) A 67.9% Over 3.5, Underdog (365Scores identity) reprinted
+    30 min later at Lean 55%."""
+    _seed([(_f('pp1', TOUR, P_TOUR, 'prizepicks', 'p-1', .679, 'over', line=pp_line, made='2026-11-24T10:00:00Z'), pp_actual),
+           (_f('ud1', LOW, P_LOW, 'underdog', 'u-1', ud_p, 'over', grade=ud_grade, line=ud_line,
+               made='2026-11-24T10:30:00Z'), ud_actual)])
+
+
+def test_linked_lean_quote_never_displaces_a_lettered_quote_of_the_other_store(tmp_path):
+    _falkowska()
+    _catalogs(tmp_path)
+    assert _bands() == {'65%+': (1, 0)}                           # before the link: the PrizePicks A counts
+    assert rl.append_corrections('tennis', NOW)['added']['identity_link'] == 1
+    doc = es.record('tennis')
+    assert _bands(doc) == {'65%+': (1, 0)} and doc['forecasts'] == 1      # the link removes a double count, never a pick
+    assert doc['corrections']['linked_props'] == 1
+
+
+def test_linked_lettered_quote_of_the_low_store_survives_a_newer_tour_store_lean(tmp_path):
+    _seed([(_f('ud1', LOW, P_LOW, 'underdog', 'u-1', .66, 'over', made='2026-11-24T10:00:00Z'), 6),
+           (_f('pp1', TOUR, P_TOUR, 'prizepicks', 'p-1', .55, 'over', grade='Lean', made='2026-11-24T10:30:00Z'), 6)])
+    _catalogs(tmp_path)
+    rl.append_corrections('tennis', NOW)
+    assert _bands() == {'65%+': (1, 0)}
+
+
+def test_linked_differing_lines_keep_the_newest_lettered_quote_and_both_quotes(tmp_path, monkeypatch):
+    # PrizePicks A 68% Over 3.5 won; Underdog A 66% Over 4.5 (made later) lost: one real prop, two bets
+    _falkowska(ud_grade='A', ud_p=.66, ud_line=4.5, ud_actual=4, pp_actual=4)
+    _catalogs(tmp_path)
+    rl.append_corrections('tennis', NOW)
+    doc = es.record('tennis')
+    # unique-prop denominator: the newest lettered quote represents the prop (chosen by made_at, never by its result)
+    assert _bands(doc) == {'65%+': (0, 1)} and doc['forecasts'] == 1
+    q = {b['name']: (b['quotes']['wins'], b['quotes']['losses']) for b in doc['bands']}
+    assert q['65%+'] == (1, 1) and doc['quotes'] == 2                     # both bets stay visible as quotes
+    monkeypatch.setenv('SOCCER_TENNIS_RECORD_DEDUPE', '0')
+    assert _bands() == {'65%+': (1, 1)} and es.record('tennis')['forecasts'] == 2
+
+
+def test_one_identity_keeps_main_last_forecast_rule(tmp_path):
+    # no link involved: a newer Lean of the same (event, player, stat, period) displaces the A exactly as on main
+    _seed([(_f('a', TOUR, P_TOUR, 'prizepicks', 'p-1', .68, 'over', made='2026-11-24T10:00:00Z'), 6),
+           (_f('b', TOUR, P_TOUR, 'underdog', 'u-1', .55, 'over', grade='Lean', made='2026-11-24T10:30:00Z'), 6)])
+    _catalogs(tmp_path)
+    rl.append_corrections('tennis', NOW)
+    assert _bands() == {} and old_fields(es.record('tennis')) == record_before_branch('tennis', hide=True)
+
+
+def test_same_platform_two_lines_are_two_quotes_of_one_prop():
+    _seed([(_f('a', TOUR, P_TOUR, 'prizepicks', 'p-1', .66, 'over', line=5.5, made='2026-11-24T10:00:00Z'), 6),
+           (_f('b', TOUR, P_TOUR, 'prizepicks', 'p-2', .61, 'over', line=4.5, made='2026-11-24T10:30:00Z'), 6)])
+    doc = es.record('tennis')
+    assert doc['forecasts'] == 1 and doc['quotes'] == 2
+
+
+def test_underdog_chance_payout_unknown_stays_in_the_tennis_bands():
+    _seed([(_f('u', TOUR, P_TOUR, 'underdog', 'u-1', .66, 'over', letter_basis='chance_payout_unknown'), 6)])
+    doc = es.record('tennis')
+    assert doc['corrections']['hidden_filter'] and _bands(doc) == {'65%+': (1, 0)}
+    assert doc['corrections']['left_out_hidden'] == 0
+
+
+def test_rollbacks_reproduce_main_exactly(tmp_path, monkeypatch):
+    _split_match()
+    _seed([(_f('g', TOUR, P_TOUR, 'prizepicks', 'p-9', .8, 'over', grade='A+', line=1.5, made='2026-11-24T12:00:00Z',
+               letter_basis='chance_payout_unknown'), 6),
+           (_f('x', TOUR, 'other-player', 'prizepicks', 'p-8', .57, 'under', grade='B', made='2026-11-24T12:00:00Z'), 5.5),
+           (_f('y', LOW, 'third', 'underdog', 'u-8', .52, 'under', grade='C', made='2026-11-24T12:00:00Z'), 7)])
+    _catalogs(tmp_path)
+    rl.append_corrections('tennis', NOW)
+    monkeypatch.setenv('SOCCER_TENNIS_RECORD_DEDUPE', '0')
+    monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', '0')
+    assert old_fields(es.record('tennis')) == record_before_branch('tennis', hide=False)
+
+
+def test_one_name_in_the_same_position_links_nothing(tmp_path):
+    _split_match()
+    # the low listing's first player equals the tour listing's first player; the opponents differ
+    _catalogs(tmp_path, tour=_match(TOUR, '2026-11-24T14:00:00Z', ['Ana One', 'Cara Three'], [P_TOUR, Q_TOUR]))
+    assert rl.append_corrections('tennis', NOW)['added']['identity_link'] == 0
+    assert rl._pairing(_match(LOW, 'x', ['Ana One', 'Bea Two'], ['1', '2']),
+                       _match(TOUR, 'x', ['Ana One', 'Cara Three'], ['3', '4'])) is None
+
+
+def test_budget_cut_run_is_not_stamped_and_the_next_run_links(tmp_path):
+    _split_match()
+    _catalogs(tmp_path)
+    got = rl.append_corrections('tennis', NOW, budget_s=0)
+    assert got['state'] == 'budget' and got['added']['identity_link'] == 0
+    with forecasts.connect('tennis') as c:
+        assert c.execute("SELECT COUNT(*) FROM record_corrections_runs").fetchone()[0] == 0
+    got = rl.append_corrections('tennis', '2026-11-30T12:03:00Z')        # 3 minutes later: due again, links
+    assert got['state'] == 'ok' and got['added']['identity_link'] == 1
+
+
+def test_budget_is_checked_again_after_the_catalog_load(tmp_path, monkeypatch):
+    _split_match()
+    _catalogs(tmp_path)
+    real = rl._catalog
+
+    def slow(sport, comp, shared=None):
+        rl.time.sleep(0.05)
+        return real(sport, comp, shared)
+    monkeypatch.setattr(rl, '_catalog', slow)
+    got = rl.append_corrections('tennis', NOW, budget_s=0.1)              # the load (4 x 50 ms) runs past the budget
+    assert got['state'] == 'budget' and got['added']['identity_link'] == 0
+
+
+def test_a_reprinted_relinked_offer_appends_no_new_correction():
+    _seed([(_f('a', LOW, 'offer-player', 'prizepicks', '17338487', .673, 'over', made='2026-11-23T04:29:13Z'), 6),
+           (_f('b', TOUR, P_TOUR, 'prizepicks', '17338487', .658, 'over', made='2026-11-23T16:17:20Z'), 6)])
+    assert rl.append_corrections('tennis', NOW)['added']['offer_relink'] == 1
+    # the offer reprints under its kept identity (a new forecast, a later made_at): same identities, nothing appended
+    _seed([(_f('c', TOUR, P_TOUR, 'prizepicks', '17338487', .661, 'over', made='2026-11-23T20:00:00Z'), 6)])
+    assert rl.append_corrections('tennis', '2026-11-30T13:00:00Z')['added']['offer_relink'] == 0
+    assert es.record('tennis')['forecasts'] == 1
+
+
+def test_an_offer_moved_back_and_forth_keeps_its_newest_identity():
+    _seed([(_f('a', LOW, 'lp', 'prizepicks', 'o-1', .67, 'over', made='2026-11-23T01:00:00Z'), 6),
+           (_f('b', TOUR, P_TOUR, 'prizepicks', 'o-1', .66, 'over', made='2026-11-23T02:00:00Z'), 6)])
+    assert rl.append_corrections('tennis', NOW)['added']['offer_relink'] == 1            # kept ESPN
+    _seed([(_f('c', LOW, 'lp', 'prizepicks', 'o-1', .67, 'over', made='2026-11-23T03:00:00Z'), 6)])
+    assert rl.append_corrections('tennis', '2026-11-30T13:00:00Z')['added']['offer_relink'] == 1   # kept 365Scores
+    _seed([(_f('d', TOUR, P_TOUR, 'prizepicks', 'o-1', .66, 'over', made='2026-11-23T04:00:00Z'), 6)])
+    assert rl.append_corrections('tennis', '2026-11-30T14:00:00Z')['added']['offer_relink'] == 1   # kept ESPN again
+    with forecasts.connect('tennis') as c:
+        _, relinked, _ = rl.load(c)
+        assert c.execute("SELECT COUNT(*) FROM record_corrections").fetchone()[0] == 3
+    assert relinked[('prizepicks', 'o-1')][1] == (TOUR, P_TOUR)
+    doc = es.record('tennis')
+    assert doc['forecasts'] == 1 and _bands(doc) == {'65%+': (1, 0)}
+
+
+def test_a_malformed_participant_is_skipped_not_a_crash(tmp_path):
+    _split_match()
+    bad = {'event_id': 'wta:365scores:wta125:7786:1', 'start': '2026-11-24T14:00:00Z', 'name': 'x',
+           'participants': ['Ana One', None]}
+    _catalogs(tmp_path, extra_low=[bad], extra_tour=[{**bad, 'event_id': 'wta:espn:wta:867-2026:1', 'participants': [7, {'id': 1}]}])
+    got = rl.append_corrections('tennis', NOW)
+    assert got['state'] == 'ok' and got['added']['identity_link'] == 1    # the good match still links
+
+
+def test_worker_cycle_runs_the_tennis_corrections_step_only(tmp_path):
+    from sports import expansion_learning as learn, expansion_board as boards
+    _seed([(_f('a', LOW, 'offer-player', 'prizepicks', '17338487', .673, 'over', made='2026-11-23T04:29:13Z'), 6),
+           (_f('b', TOUR, P_TOUR, 'prizepicks', '17338487', .658, 'over', made='2026-11-23T16:17:20Z'), 6)])
+    out = learn.cycle('tennis', NOW)
+    assert out['upkeep']['record_corrections']['state'] == 'ok'
+    assert out['upkeep']['record_corrections']['added']['offer_relink'] == 1
+    status = json.loads((boards.root('tennis') / 'learning-status.json').read_text(encoding='utf-8'))
+    assert status['upkeep']['record_corrections']['state'] == 'ok'
+    with forecasts.connect('tennis') as c:
+        assert [r[0] for r in c.execute('SELECT kind FROM record_corrections')] == ['offer_relink']
+    assert es.record('tennis')['forecasts'] == 1
+    boards.root('soccer').mkdir(parents=True, exist_ok=True)
+    assert 'record_corrections' not in learn.cycle('soccer', NOW)['upkeep']
+
+
+def test_700_members_on_the_record_route_share_one_computation(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from sports import web
+    _split_match()
+    monkeypatch.setenv('SCOUT_TENNIS_ENABLED', '1')
+    monkeypatch.setattr(es, '_RECORD', {})
+    monkeypatch.setattr(es, '_RECORD_BUSY', set())
+    calls, real = [], es.record
+
+    def counted(sport):
+        calls.append(sport)
+        return real(sport)
+    monkeypatch.setattr(es, 'record', counted)
+
+    def member(i):
+        code, body, _ = web.dispatch(web.Request(path='/api/sports/expansion/record', query={'sport': 'tennis'},
+                                                 role='member', member=f'm_{i}'))
+        return code, body
+    first = member(0)
+    assert first[0] == 200 and calls == ['tennis']
+    with ThreadPoolExecutor(max_workers=700) as ex:
+        out = list(ex.map(member, range(700)))
+    assert [c for c, _ in out if c != 200] == [] and calls == ['tennis']   # warm: no recomputation in 700 requests
+    assert all(json.loads(b)['forecasts'] == 2 for _, b in out)
