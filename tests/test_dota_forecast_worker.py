@@ -3,6 +3,7 @@ addendum e, offered sides only, inputs used correctly (value, availability, unit
 model inputs, append-only journal, dedupe, flag off = nothing started and member output unchanged. No network, no database."""
 import json
 import sqlite3
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -68,9 +69,10 @@ def capture(states):
     con.close()
 
 
-def run(m=None, f=None):
+def run(m=None, f=None, now=None):
     m = m if m is not None else maps()
-    return w.run_pass(read_maps_fn=lambda: m, read_fixtures_fn=lambda: [f or fixture()])
+    return w.run_pass(read_maps_fn=lambda: m, read_fixtures_fn=lambda: [f or fixture()],
+                      now_fn=None if now is None else (lambda: now.timestamp()))
 
 
 def forecasts():
@@ -427,13 +429,27 @@ def test_model_version_covers_scope_numbers_and_the_record_shaping_functions(mon
     assert all(r['identity_version'] == w.identity_version() for r in rows)
 
 
-def test_a_dltv_start_before_made_at_is_started_even_when_the_platform_start_is_later():
+def _dltv_started_but_platform_later(now):
+    """Both starts are minutes from `now`, and the pass runs at exactly `now`: never measured from the import-time NOW, which
+    is minutes stale by the time a long suite (CI: ~18 min, one process) reaches this test (PR #119 CI: NOW + 5 min had passed,
+    the offer was no longer listed, excluded == {})."""
     f = fixture()
-    f['started_at'] = (NOW - timedelta(minutes=1)).isoformat()          # DLTV: scheduled a minute ago
+    f['started_at'] = (now - timedelta(minutes=1)).isoformat()          # DLTV: scheduled a minute ago
     f['series_started_at'] = None
-    capture([state(start=NOW + timedelta(minutes=5))])                  # the platform still lists it 5 minutes ahead
-    st = run(f=f)
-    assert st['written'] == 0 and st['excluded'] == {'started': 1}
+    capture([state(start=now + timedelta(minutes=5))])                  # the platform still lists it 5 minutes ahead
+    st = run(f=f, now=now)
+    assert st['identity'].get('matched:proof_chain') == 1, st           # listed and matched: only the DLTV gate can exclude it
+    assert st['written'] == 0 and st['excluded'] == {'started': 1}, st
+
+
+def test_a_dltv_start_before_made_at_is_started_even_when_the_platform_start_is_later():
+    _dltv_started_but_platform_later(datetime.now(timezone.utc))
+
+
+def test_the_dltv_start_gate_test_holds_when_the_module_clock_is_stale(monkeypatch):
+    """Regression guard: the import-time NOW ten minutes old (a long suite) changes nothing for the DLTV start gate test."""
+    monkeypatch.setattr(sys.modules[__name__], 'NOW', datetime.now(timezone.utc) - timedelta(minutes=10))
+    _dltv_started_but_platform_later(datetime.now(timezone.utc))
 
 
 def test_a_lane_fact_available_after_made_at_excludes_the_forecast():
