@@ -23,6 +23,11 @@ PLAYER_LINKS = {
     '1130833': ('soccer:player:espn:287774', 'Bidu', 'Matheus Bidu'),       # 1999-05-04, #21
     '535944': ('soccer:player:espn:201793', 'Zé Welison', 'José Welison'),  # 1995-03-11, #28
     '936701': ('soccer:player:espn:206952', 'Marcelo', 'Marcelo Rangel'),   # 1988-05-17, #88
+    # soccer-history-1203: FotMob 'Joshua King' (Fulham, FotMob team 9879) = ESPN 'Josh King' (Fulham, ESPN team 370,
+    # #24, born 2007-01-03). Exact-id evidence: the stored FotMob and ESPN eng.1 boxes list him in the same 48 of 48
+    # Fulham matches (appearance agrees in every one), and no other unmatched FotMob Fulham player. FotMob's squad
+    # read (shirt / birth date) answered 401 from the checking machine, so that cross-check is not on record.
+    '1422593': ('soccer:player:espn:409541', 'Joshua King', 'Josh King'),
 }
 IDENTITY_REPAIR = 'identity-1124-v1'
 
@@ -136,11 +141,18 @@ def parse_detail(body, competition, matches, observed_at):
         if not candidates and link and normalized(player.get('name')) == normalized(link[1]):
             candidates = [p for p in match.get('players', []) if p['team_id'] == team and
                           p['id'] == link[0] and normalized(p['name']) == normalized(link[2])]
-        if len(candidates)!=1 or candidates[0]['id'] in seen:
-            continue
-        pid=candidates[0]['id'];seen.add(pid)
         values={v.get('key'):v.get('stat') or {} for group in player.get('stats') or []
                 for v in (group.get('stats') or {}).values()}
+        if len(candidates)!=1 or candidates[0]['id'] in seen:
+            if not candidates and team:
+                # soccer-history-1203: a FotMob player of a matched team with no exact-name ESPN player (Josh King was
+                # 'Joshua King'): never joined by a looser rule - listed for a verified exact-id PLAYER_LINKS entry
+                mins=_number((values.get('minutes_played') or {}).get('value'))
+                if mins is not None and mins>0:
+                    out.rejected.append({'reason':'fotmob_player_unlinked','fotmob_id':str(player.get('id') or ''),
+                                         'name':player.get('name'),'team_id':team,'event_id':match['event_id']})
+            continue
+        pid=candidates[0]['id'];seen.add(pid)
         minutes=_number((values.get('minutes_played') or {}).get('value'))
         if minutes is None or minutes<=0 or minutes>90:
             continue
@@ -167,6 +179,13 @@ def collect_details(catalogs,get,persist,directory,recent=None):
             repaired = {}
     except (OSError, ValueError):
         repaired = {}
+    unlinked_path = directory / UNLINKED
+    try:
+        unlinked = json.loads(unlinked_path.read_text(encoding='utf-8')) if unlinked_path.stat().st_size <= UNLINKED_BYTES else {}
+        if not isinstance(unlinked, dict):
+            unlinked = {}
+    except (OSError, ValueError):
+        unlinked = {}
     now=datetime.now(timezone.utc);errors=[]
     def needs_repair(match):
         previous = repaired.get(match['event_id'])
@@ -228,6 +247,7 @@ def collect_details(catalogs,get,persist,directory,recent=None):
                 if str((detail.get('general') or {}).get('matchId'))!=str(row['id']):
                     raise ValueError('soccer detail identity mismatch')
                 feed=parse_detail(detail,competition,[match],now_utc())
+                note_unlinked(unlinked, feed, competition, now_utc())
                 accepted = persist(feed,competition)
                 attempted(match)
                 if repair_match(match) and feed.records and accepted is not False:
@@ -243,4 +263,42 @@ def collect_details(catalogs,get,persist,directory,recent=None):
         atomic_json(path,{k:v for k,v in state.items() if (now-parse_utc(v)).total_seconds()<100*86400})
         available_ids = {m['event_id'] for m in available}
         atomic_json(repair_path, {k:v for k,v in repaired.items() if k in available_ids})
+        try:
+            atomic_json(unlinked_path, trim_unlinked(unlinked, now))
+        except (OSError, ValueError, TypeError):
+            pass                                             # an ops list only: never blocks the detail run
     return errors
+
+
+UNLINKED = 'detail-unlinked.json'   # FotMob players a matched team fielded with no exact ESPN player (ops list)
+UNLINKED_BYTES = 300_000
+UNLINKED_DAYS = 30
+
+
+def note_unlinked(unlinked, feed, competition, stamp):
+    """Fold a parsed detail's 'fotmob_player_unlinked' rows into the ops list (one entry per FotMob id). Pure."""
+    for r in feed.rejected:
+        if not isinstance(r, dict) or r.get('reason') != 'fotmob_player_unlinked' or not r.get('fotmob_id'):
+            continue
+        e = unlinked.setdefault(r['fotmob_id'], {'name': r.get('name'), 'team_id': r.get('team_id'),
+                                                 'competition': competition, 'events': []})
+        e.update(name=r.get('name'), team_id=r.get('team_id'), competition=competition, last_seen=stamp)
+        if r.get('event_id') and r['event_id'] not in e['events']:
+            e['events'] = (e['events'] + [r['event_id']])[-20:]
+    return unlinked
+
+
+def trim_unlinked(unlinked, now):
+    """Entries seen in the last UNLINKED_DAYS, newest first, under UNLINKED_BYTES; linked ids (PLAYER_LINKS) dropped."""
+    keep = {}
+    for k, v in sorted(unlinked.items(), key=lambda kv: str(kv[1].get('last_seen') or ''), reverse=True):
+        try:
+            if k in PLAYER_LINKS or (now - parse_utc(v['last_seen'])).total_seconds() > UNLINKED_DAYS * 86400:
+                continue
+        except (KeyError, TypeError, ValueError):
+            continue
+        keep[k] = v
+        if len(json.dumps(keep)) > UNLINKED_BYTES:
+            keep.pop(k)
+            break
+    return keep

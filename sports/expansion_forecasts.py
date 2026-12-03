@@ -213,6 +213,68 @@ def forecast_inputs():
     return FORECAST_INPUTS | SA_INPUT_ROWS if sa_inputs_on() else FORECAST_INPUTS
 
 
+XCOMP_VERSION = 'xc-1'
+
+
+def xcomp_on():
+    """xc-1 (soccer-history-1203): a soccer player with fewer than MIN_GAMES kept games in the fixture's own competition
+    also reads his games in the OTHER competitions that hold the same exact ESPN athlete id (a Coppa Italia line reads
+    the player's Serie A / Champions League games; a summer transfer reads his old league). Each game keeps its own
+    competition and passes the input check by THAT competition (history_input_kept), so only already-tested
+    (competition, source, stat) rows can carry weight; a line with MIN_GAMES own-competition games is untouched.
+    Research (worker) reads the other stores; member requests read research.json only. Default OFF - an owner call
+    after the board preview (cs2_scout_ops/logs/soccer_history_1203/). SOCCER_XCOMP_HISTORY=1 turns it on; with it
+    off a carried research entry's other-competition games are ignored (rollback)."""
+    import os
+    return os.environ.get('SOCCER_XCOMP_HISTORY', '0') == '1'
+
+
+def game_competition(g, ident):
+    """The competition a history game was played in: its own tag (xc-1 games from another store) or the fixture's."""
+    return g.get('competition') or ident.get('competition')
+
+
+def own_inputs_kept(games, ident, stat, component=False, inputs=None):
+    """How many of the fixture-competition games (no xc-1 tag) an input check keeps - research's 'thin?' test for xc-1
+    (clock-free, like history_input_kept). Component games: every source part must be an input row."""
+    inputs = FORECAST_INPUTS if inputs is None else inputs
+    comp = ident.get('competition')
+    n = 0
+    for g in games:
+        if g.get('competition'):
+            continue
+        if component:
+            from .expansion_stats import unpack_sources
+            srcs = unpack_sources(g.get('sources'))
+            n += bool(srcs) and all((comp, s, p) in inputs for s, p in srcs if s != 'catalog')
+        else:
+            n += (comp, g.get('source'), stat) in inputs
+    return n
+
+
+PRIOR_SHRINK_VERSION = 'ps-1'
+# ps-1 (soccer-history-1203): the chance of a soccer line with NO past game at its stat (thin-1 / thin-2 population prior
+# alone, n = 0) pulled toward 50%: q' = 0.5 + LAMBDA * (q - 0.5) on the non-push conditional chance; side unchanged.
+# LAMBDA fitted on the thin-3 TUNE window only (matches before 2026-09-01, book-proxy lines), holdout scored once
+# (cs2_scout_ops/logs/soccer_history_1203/wf_ps1.py, frozen sha in wf_ps1.frozen.sha256). Families: the count stats the
+# tune data covers (thin-1 ESPN counts, thin-2 FotMob counts); component thin rows (fantasy scores, sums) are not shrunk.
+# Result 2026-12-03 (wf_ps1.json): BOTH FAILED the pre-registered thin-3 rule on the holdout, so nothing is listed in
+# PRIOR_SHRINK_LAMBDA and SOCCER_PRIOR_SHRINK=1 changes nothing. thin-2 lambda 0.64: Brier 0.2219 vs 0.2293 off (base
+# 0.2221) but bias +0.043 (CI +0.037..+0.049; per stat passes -0.051, crosses +0.108). thin-1 lambda 0.92: bias -0.007
+# (CI -0.012..-0.003), Brier 0.1576 vs 0.1588 off (base 0.1636), but the [.50,.60) and [.72,1] bands miss their Wilson
+# intervals. Real offered 0-game lines (69 props, 13 matches): printed 0.701 -> 0.651, hit 0.580 either way.
+PRIOR_SHRINK_TUNED = {THIN_VERSION: 0.92, THIN2_VERSION: 0.64}    # tune-window fit, kept for the record / preview only
+PRIOR_SHRINK_LAMBDA = None          # {family: lambda} of the families whose holdout PASSED; None = none passed
+PRIOR_SHRINK_FAMILIES = (THIN_VERSION, THIN2_VERSION)
+
+
+def prior_shrink_on():
+    """ps-1: default OFF (SOCCER_PRIOR_SHRINK=1 turns it on). Owner call: it moves only the printed chance of 0-game lines
+    (already Lean, 0.5U); hit rate, graded count and the Over/Under balance are unchanged by construction."""
+    import os
+    return os.environ.get('SOCCER_PRIOR_SHRINK', '0') == '1' and PRIOR_SHRINK_LAMBDA is not None
+
+
 def encode(x):
     return json.dumps(x, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
@@ -237,8 +299,8 @@ def tennis_full_support(stat, best_of):
 def history_input_kept(g, ident, sport, stat, scope, context, support):
     """fit()'s clock-free input filters (research counts th-depth-1 room with the same rule)."""
     value = g.get('value')
-    if (ident.get('competition'), g.get('source'), stat) not in FORECAST_INPUTS:
-        return False   # weight 0: research-only source / competition / stat (grade leak guard)
+    if (game_competition(g, ident), g.get('source'), stat) not in FORECAST_INPUTS:
+        return False   # weight 0: research-only source / competition / stat (grade leak guard; xc-1: the game's own)
     if (g['event_id'] == ident['event_id'] or isinstance(value, bool) or
             not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0 or int(value) != value):
         return False
@@ -282,7 +344,10 @@ def fit(offer, facts, now):
     if component:
         # sg-stats component models (fantasy scores, sums, first-half goals, 2nd-set games): stats the count model
         # below never graded. Every other offer takes the unchanged path.
-        return stats.fit(offer, facts, now, forecast_inputs(), parse_utc, MIN_GAMES)
+        fitted, reason = stats.fit(offer, facts, now, forecast_inputs(), parse_utc, MIN_GAMES)
+        if fitted is not None and any(g.get('competition') for g in fitted.get('inputs') or ()):
+            fitted['history_competitions'] = xcomp_mark(fitted['inputs'], ident)     # xc-1 (flag on) only
+        return fitted, reason
     if sport == 'soccer':
         if stat not in SOCCER_COUNTS:
             return None, 'stat_not_modelled'
@@ -320,9 +385,12 @@ def fit(offer, facts, now):
         return None, 'wrong_sport'
     if facts.get('scope') != expected_scope:
         return None, 'history_period_mismatch'
-    games = []
-    seen = set()
     pool = facts.get('games') or []
+    # xc-1: games from another competition's store (tagged with it) are read only when the fixture's own competition
+    # leaves fewer than MIN_GAMES kept games, and only with SOCCER_XCOMP_HISTORY=1 (off: ignored, as on main)
+    foreign = [g for g in pool if g.get('competition')]
+    if foreign:
+        pool = [g for g in pool if not g.get('competition')]
     depth = sport == 'tennis' and scope == 'full_game' and tennis_history_depth_on()
     if depth:
         # th-depth-1: format-matched games past the newest 20 (none is fine: the format_index best-ofs still count)
@@ -331,15 +399,22 @@ def fit(offer, facts, now):
         # rollback: research built with the flag on (carried until it is re-read) - such a game's best-of came from
         # formats.json, which the off path never reads: as on main, its format is unknown
         pool = [{**g, 'best_of': None} if g.get('format_index') else g for g in pool]
-    for g in sorted(pool, key=lambda x: x['date'], reverse=True):
-        if (g['event_id'] in seen or not g.get('known_at') or parse_utc(g['known_at']) > parse_utc(now) or
-                parse_utc(g['date']) >= parse_utc(now) or
-                not history_input_kept(g, ident, sport, stat, scope, context, support)):
-            continue
-        seen.add(g['event_id'])
-        games.append(g)
-        if len(games) == 20:
-            break
+
+    def pick(candidates):
+        games, seen = [], set()
+        for g in sorted(candidates, key=lambda x: x['date'], reverse=True):
+            if (g['event_id'] in seen or not g.get('known_at') or parse_utc(g['known_at']) > parse_utc(now) or
+                    parse_utc(g['date']) >= parse_utc(now) or
+                    not history_input_kept(g, ident, sport, stat, scope, context, support)):
+                continue
+            seen.add(g['event_id'])
+            games.append(g)
+            if len(games) == 20:
+                break
+        return games
+    games = pick(pool)
+    if len(games) < MIN_GAMES and foreign and sport == 'soccer' and xcomp_on():
+        games = pick(pool + foreign)
     thin = tennis_thin = None
     if len(games) < MIN_GAMES and sport == 'tennis' and support is not None:
         # thin-t1 (soccer-grades-1120): tennis finite-score lines under 5 exact matches - population prior per
@@ -493,13 +568,39 @@ def fit(offer, facts, now):
     if thin is not None or tennis_thin is not None:
         out['thin_model'] = thin or tennis_thin
         out['stake_tier'] = out['thin_model']['tier']
+    if any(g.get('competition') for g in games):
+        out['history_competitions'] = xcomp_mark(games, ident)
     return out, None
+
+
+def xcomp_mark(games, ident):
+    """xc-1 marker (only on a forecast that kept another competition's game): the competitions of its kept games."""
+    return {'version': XCOMP_VERSION, 'competitions': sorted({game_competition(g, ident) for g in games})}
+
+
+def prior_shrink(fitted, offer):
+    """ps-1 on a fitted 0-game soccer count line (flag on): p_over / p_under pulled toward the non-push 50%, p_push kept.
+    -> the fitted dict unchanged, or a copy with the shrunk chances and a 'prior_shrink' record."""
+    thin = fitted.get('thin_model') or {}
+    if (offer['sport'] != 'soccer' or not prior_shrink_on() or fitted.get('component_model') or
+            thin.get('games') != 0 or thin.get('version') not in PRIOR_SHRINK_FAMILIES):
+        return fitted
+    lam = PRIOR_SHRINK_LAMBDA.get(thin['version'])          # only the families whose holdout passed are listed
+    nonpush = 1 - fitted['p_push']
+    if lam is None or nonpush <= 1e-9:
+        return fitted
+    q = fitted['p_over'] / nonpush
+    q2 = .5 + lam * (q - .5)
+    return {**fitted, 'p_over': q2 * nonpush, 'p_under': (1 - q2) * nonpush,
+            'prior_shrink': {'version': PRIOR_SHRINK_VERSION, 'lambda': lam, 'p_over_model': fitted['p_over'],
+                             'p_under_model': fitted['p_under']}}
 
 
 def make_forecast(offer, facts, now):
     fitted, reason = fit(offer, facts, now)
     if fitted is None:
         return None, reason
+    fitted = prior_shrink(fitted, offer)          # ps-1 (SOCCER_PRIOR_SHRINK=1, default OFF): 0-game chances only
     nonpush = 1-fitted['p_push']
     if nonpush <= 1e-9:
         return None, 'no_decisive_probability'

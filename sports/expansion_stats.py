@@ -515,31 +515,45 @@ def fit(offer, facts, now, inputs, parse_utc, min_games):
     if facts.get('scope') != expected:
         return None, 'history_period_mismatch'
     support = list(range(6, 14)) if model == 'set2_games' else None
-    picked, seen = [], set()
     # First-half goals read regulation goals: kept under 'model_games' so no member view counts them as 1H results.
-    for g in sorted(facts.get('model_games') or facts.get('games') or [], key=lambda x: x['date'], reverse=True):
-        value = g.get('value')
-        srcs = unpack_sources(g.get('sources'))
-        if not srcs or any((ident.get('competition'), s, p) not in inputs for s, p in srcs if s != 'catalog'):
-            continue   # weight 0: a component outside FORECAST_INPUTS (grade leak guard)
-        if (g['event_id'] == ident['event_id'] or g['event_id'] in seen or
-                not g.get('known_at') or parse_utc(g['known_at']) > parse_utc(now) or
-                parse_utc(g['date']) >= parse_utc(now) or isinstance(value, bool) or
-                not isinstance(value, (int, float)) or not math.isfinite(value)):
-            continue
-        if MODELS.get(model, (None, 'count_sum'))[1] == 'count_sum' or model in ('first_half_goals', 'set2_games'):
-            if value < 0 or int(value) != value:
+    pool = facts.get('model_games') or facts.get('games') or []
+    # xc-1 (expansion_forecasts.xcomp_on): another competition's games only when the fixture's own leave < min_games
+    foreign = [g for g in pool if g.get('competition')]
+    if foreign:
+        pool = [g for g in pool if not g.get('competition')]
+
+    def pick(candidates):
+        picked, seen = [], set()
+        for g in sorted(candidates, key=lambda x: x['date'], reverse=True):
+            value = g.get('value')
+            srcs = unpack_sources(g.get('sources'))
+            comp = g.get('competition') or ident.get('competition')
+            if not srcs or any((comp, s, p) not in inputs for s, p in srcs if s != 'catalog'):
+                continue   # weight 0: a component outside FORECAST_INPUTS (grade leak guard; xc-1: the game's own)
+            if (g['event_id'] == ident['event_id'] or g['event_id'] in seen or
+                    not g.get('known_at') or parse_utc(g['known_at']) > parse_utc(now) or
+                    parse_utc(g['date']) >= parse_utc(now) or isinstance(value, bool) or
+                    not isinstance(value, (int, float)) or not math.isfinite(value)):
                 continue
-        if sport == 'tennis' and model == 'fantasy_tennis' and g.get('best_of') != context.get('best_of'):
-            continue
-        if sport == 'tennis' and context.get('surface') and g.get('surface') != context['surface']:
-            continue
-        if support is not None and value not in support:
-            continue
-        seen.add(g['event_id'])
-        picked.append(g)
-        if len(picked) == 20:
-            break
+            if MODELS.get(model, (None, 'count_sum'))[1] == 'count_sum' or model in ('first_half_goals', 'set2_games'):
+                if value < 0 or int(value) != value:
+                    continue
+            if sport == 'tennis' and model == 'fantasy_tennis' and g.get('best_of') != context.get('best_of'):
+                continue
+            if sport == 'tennis' and context.get('surface') and g.get('surface') != context['surface']:
+                continue
+            if support is not None and value not in support:
+                continue
+            seen.add(g['event_id'])
+            picked.append(g)
+            if len(picked) == 20:
+                break
+        return picked
+    picked = pick(pool)
+    if len(picked) < min_games and foreign and sport == 'soccer':
+        from .expansion_forecasts import xcomp_on
+        if xcomp_on():
+            picked = pick(pool + foreign)
     thin_spec = None
     if len(picked) < min_games:
         spec = THIN_COMPONENT.get(model)

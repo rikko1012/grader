@@ -181,6 +181,45 @@ class _MemoStore:
         return self._history._event(con, self._path, self._sig, event_id, before)
 
 
+def _other_competition_games(root, index, identity, offer, scope, component, before, catalogs, history):
+    """xc-1 (expansion_forecasts.xcomp_on, worker only): this exact ESPN player's games in the OTHER stored soccer
+    competitions the history job's player-competitions.json lists for him, each enriched like the fixture's own games
+    and tagged with its competition. Only competitions with a forecast input row for this stat are read (the rest would
+    be weight 0). -> games, newest first."""
+    from contextlib import closing
+    from .expansion import isolated_database
+    from .expansion_forecasts import FORECAST_INPUTS, forecast_inputs
+    from .expansion_formats import context as match_context
+    from .expansion_stats import games as component_games
+    own, player = identity['competition'], identity['player_id']
+    rows = forecast_inputs() if component else FORECAST_INPUTS
+    usable = {c for c, _, st in rows} if component else {c for c, _, st in rows if st == offer['stat']}
+    out = []
+    for comp in index.get(player) or ():
+        if comp == own or comp not in usable:
+            continue
+        path = isolated_database(root.parent, comp)
+        if not path.exists():
+            continue
+        if comp not in catalogs:
+            catalog = path.parent / 'matches.json'
+            catalogs[comp] = (json.loads(catalog.read_text(encoding='utf-8'))
+                              if catalog.exists() and catalog.stat().st_size <= 5_000_000 else {})
+        if component:
+            with closing(history.store.connect(path, read_only=True)) as con:
+                games = component_games(con, _MemoStore(history, path), offer, player, before, catalogs[comp])
+        else:
+            games = history.history_games(str(path), history._file_signature(path), player, offer['stat'], scope, before)
+        for game in games:
+            past = catalogs[comp].get(game['event_id'], {})
+            team = next((p.get('team_id') for p in past.get('players', []) if p['id'] == player), None)
+            others = [p['name'] for p in past.get('participants', []) if p['id'] != (team or player)]
+            out.append({**game, 'opponent': others[0] if len(others) == 1 else '',
+                        'best_of': match_context(comp, past).get('best_of'), 'surface': past.get('surface'),
+                        'match': ' vs '.join(p['name'] for p in past.get('participants', [])), 'competition': comp})
+    return sorted(out, key=lambda g: g['date'], reverse=True)
+
+
 RECHECK_S = 600          # sg-fair: a resolved, error-free entry checked within 10 minutes is carried, not re-read
 COMPONENT_SHARE = 0.35   # sg-fair: the component-model queue's share of research time while both queues have work
 
@@ -270,6 +309,18 @@ def _publish(sport, budget_s=20, results_at=None):
                 sig_cache[name] = None
         return sig_cache[name]
 
+    from .expansion_forecasts import xcomp_on
+    xc_index = history.load_player_competitions(root) if sport == 'soccer' and xcomp_on() else None
+
+    def entry_sig(identity, pair):
+        """input_sig, plus (xc-1 on) the signature of every other store listed for this player: a new result there
+        re-reads the entry. Flag off: exactly input_sig."""
+        sig = input_sig(identity, pair)
+        if sig is None or xc_index is None or pair or not identity:
+            return sig
+        others = [c for c in xc_index.get(identity.get('player_id')) or () if c != identity.get('competition')]
+        return sig + '|xc1' + ''.join(f"|{c}:{input_sig({'competition': c}, False) or '-'}" for c in others)
+
     queues = {False: [], True: []}
     # Standard member lines get the first half of this bounded run. The other
     # half keeps the existing oldest-checked rotation, so thousands of alternate
@@ -292,7 +343,7 @@ def _publish(sport, budget_s=20, results_at=None):
     for k in sorted(unique, key=lambda k: (previous.get(k, {}).get('checked_at', ''), k)):
         old = previous.get(k)
         if old is not None and _fresh(old, now_ts):
-            sig = input_sig(old.get('identity'), bool(old.get('doubles')))
+            sig = entry_sig(old.get('identity'), bool(old.get('doubles')))
             if sig is not None and old_sigs.get(k) == sig:
                 players[k] = old
                 new_sigs[k] = sig
@@ -337,7 +388,7 @@ def _publish(sport, budget_s=20, results_at=None):
             spent[group] += time.monotonic() - started
             continue
         identity = history.resolve(offer, matches, links)
-        sig = input_sig(identity, False)                 # read BEFORE the store is read: a later write re-reads it
+        sig = entry_sig(identity, False)                 # read BEFORE the store is read: a later write re-reads it
         if sig is not None:
             new_sigs[k] = sig
         scope = 'regulation' if sport == 'soccer' and offer['scope'] == 'full_game' else offer['scope']
@@ -388,6 +439,18 @@ def _publish(sport, budget_s=20, results_at=None):
                     if indexed and best_of is not None:
                         enriched[-1]['format_index'] = True
                 entry['games'] = enriched
+                if xc_index is not None:
+                    # xc-1: under MIN_GAMES input games in the fixture's own competition -> also this player's games in
+                    # his other stored competitions (exact id), newest 20 overall; a line with enough is untouched
+                    from .expansion_forecasts import FORECAST_INPUTS, MIN_GAMES, forecast_inputs, own_inputs_kept
+                    kept = own_inputs_kept(enriched, identity, offer['stat'], component=bool(component),
+                                           inputs=forecast_inputs() if component else FORECAST_INPUTS)
+                    if kept < MIN_GAMES:
+                        foreign = _other_competition_games(root, xc_index, identity, offer, scope, component, before,
+                                                           catalogs, history)
+                        if foreign:
+                            entry['games'] = enriched = sorted(enriched + foreign, key=lambda g: g['date'],
+                                                               reverse=True)[:20]
                 if deep:
                     entry['games'], extra = enriched[:20], enriched[20:]    # the member-visible list stays the newest 20
                 match = next((m for m in matches if m['event_id'] == identity['event_id']), {})

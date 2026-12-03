@@ -1138,6 +1138,12 @@ def collect(sport, max_requests=16, max_seconds=150):
             counts['stages'] = update_stages(directory, catalogs)
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as e:
             counts['stages'] = {'error': type(e).__name__}
+        from .expansion_forecasts import xcomp_on
+        if xcomp_on():
+            try:                                           # xc-1: which stores hold each player (exact ids)
+                counts['player_competitions'] = write_player_competitions(directory, catalogs)
+            except (OSError, ValueError, TypeError, AttributeError) as e:
+                counts['player_competitions'] = {'error': type(e).__name__}
     catalogs.clear()                                       # publish reads its own bounded files; free the catalogs
     shared.clear()
     from .expansion_research import publish
@@ -1340,6 +1346,61 @@ def results_at(sport):
         return json.loads((boards.root(sport) / 'history-state.json').read_text(encoding='utf-8')).get('stored_at')
     except (OSError, ValueError, AttributeError):
         return None
+
+
+PLAYER_COMPETITIONS = 'player-competitions.json'   # xc-1 (expansion_forecasts.xcomp_on): written by the history job
+PLAYER_COMPETITIONS_BYTES = 2_500_000
+
+
+def player_competitions(catalogs):
+    """xc-1: {exact ESPN athlete id: sorted competitions} for every soccer player listed on a FINAL match of a stored
+    competition (the catalogs' match rosters, exact ids, never names). A cup debutant's league is listed even though
+    his cup store has no game yet. Only says which stores to read: the store's own rows decide what a game is. Pure."""
+    seen = {}
+    for comp, matches in (catalogs or {}).items():
+        if COMPETITIONS.get(comp, (None,))[0] != 'soccer':
+            continue
+        for m in (matches or {}).values():
+            if m.get('status') != 'final':
+                continue
+            for p in m.get('players') or ():
+                pid = p.get('id')
+                if isinstance(pid, str) and pid.startswith(_ESPN_PLAYER):
+                    seen.setdefault(pid, set()).add(comp)
+    return {pid: sorted(c) for pid, c in sorted(seen.items())}
+
+
+_ESPN_PLAYER = 'soccer:player:espn:'
+
+
+def write_player_competitions(directory, catalogs):
+    """History job (worker) only, soccer, SOCCER_XCOMP_HISTORY=1: player-competitions.json, compact (ESPN number ->
+    competition indexes). -> players written, or None when it would pass its read limit (the previous file is kept)."""
+    index = player_competitions(catalogs)
+    comps = sorted({c for v in index.values() for c in v})
+    at = {c: i for i, c in enumerate(comps)}
+    doc = {'version': 'xc-1', 'at': now_utc(), 'competitions': comps,
+           'players': {pid[len(_ESPN_PLAYER):]: [at[c] for c in v] for pid, v in index.items()}}
+    if len(json.dumps(doc, separators=(',', ':'))) > PLAYER_COMPETITIONS_BYTES:
+        return None
+    atomic_json(Path(directory) / PLAYER_COMPETITIONS, doc)
+    return len(index)
+
+
+def load_player_competitions(directory):
+    """{exact ESPN player id: [competitions]} from player-competitions.json (bounded, never raises; {} when absent)."""
+    try:
+        path = Path(directory) / PLAYER_COMPETITIONS
+        if path.stat().st_size > PLAYER_COMPETITIONS_BYTES:
+            return {}
+        doc = json.loads(path.read_text(encoding='utf-8'))
+        comps, players = doc.get('competitions'), doc.get('players')
+        if not isinstance(comps, list) or not isinstance(players, dict):
+            return {}
+        return {_ESPN_PLAYER + k: [comps[i] for i in v if isinstance(i, int) and 0 <= i < len(comps)]
+                for k, v in players.items() if isinstance(v, list)}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return {}
 
 
 def _file_signature(path):
