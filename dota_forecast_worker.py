@@ -155,9 +155,10 @@ class Capture:
                     n, _ = cap.record_read(con, 'prizepicks', saved[1], states, prev_digest=cap.last_digest(con, 'prizepicks'))
                     self.written['prizepicks'] += n
                     self.pp_seen = saved[1]
-            except Exception as e:
+            except Exception as e:          # an outage row (never a withdrawal); Underdog is still read below
                 self.errors['prizepicks'] += 1
                 self.last_error = cap.safe_error(e)
+                cap.record_read(con, 'prizepicks', now_iso(), [], state='failed', error=type(e).__name__)
             import dota_underdog
             if dota_underdog.enabled() and now - self.ud_at >= UD_EVERY:
                 self.ud_at = now
@@ -165,7 +166,8 @@ class Capture:
                 try:
                     body = dota_underdog._fetch()
                     states = cap.extract_ud(body, seen, time.time())
-                    n, _ = cap.record_read(con, 'underdog', seen, states, prev_digest=cap.last_digest(con, 'underdog'))
+                    n, _ = cap.record_read(con, 'underdog', seen, states, state=cap.read_state(con, 'underdog', states),
+                                           prev_digest=cap.last_digest(con, 'underdog'))
                     self.written['underdog'] += n
                 except Exception as e:      # an outage row: never read as a withdrawal
                     self.errors['underdog'] += 1
@@ -601,7 +603,9 @@ def status_doc(capture, worker):
                         'pp_board_seen': capture.pp_seen},
             'forecasts': f, 'alias_events': aliases, 'last_pass': _read_json(cap.journal_dir() / 'pass_status.json'),
             'worker': worker,
-            'bytes': {n: cap.db_bytes(n) for n in ('lines.db', 'forecasts.db', 'aliases.db')}}
+            'bytes': {n: cap.db_bytes(n) for n in ('lines.db', 'forecasts.db', 'aliases.db')},
+            'budget': {n: {'bytes': cap.db_bytes(n), 'soft_budget': b, 'over': cap.db_bytes(n) > b}
+                       for n, b in (('lines.db', cap.LINES_SOFT_BUDGET), ('forecasts.db', FORECAST_SOFT_BUDGET))}}
 
 
 def main(sleep=time.sleep, loops=None):

@@ -11,8 +11,10 @@ revision the board shows. Nothing here changes those functions.
 Journal (SQLite, DATA_DIR/dota/forecast/lines.db, append-only: triggers abort every UPDATE and DELETE):
 - offer_states: one row per distinct offer state (platform, platform offer id, board revision, line, offered sides with payout,
   start, player, event, stat, scope, platform ids). Row id = digest of the state; the first observation is kept.
-- reads: one row per source observation (platform, observed_at, state ok/failed, number listed, digest of the listed state
-  ids, and the full listed set only when it changed since the previous read). A failed read is an outage, never a withdrawal.
+- reads: one row per source observation (platform, observed_at, state ok/failed/suspect, number listed, digest of the listed
+  state ids, and the full listed set only when it changed since the previous read). A failed read is an outage, never a
+  withdrawal; an Underdog read with no Dota lines right after one that listed some is 'suspect' (not a withdrawal) until a
+  second empty read confirms it (read_state). PrizePicks' empty board is real (dota_pp_direct: Codex 2026-12-03 decision 3).
 The collector schema `dota` is never written; this module opens no Postgres connection except through ro_connect().
 """
 import hashlib
@@ -26,7 +28,7 @@ from pathlib import Path
 
 FLAG = 'SCOUT_DOTA_FORECAST_JOB'
 RO_OPTIONS = '-c default_transaction_read_only=on -c statement_timeout=60000'
-LINES_SOFT_BUDGET = 1024 * 1024 * 1024      # past this the owner status flags it; capture never stops or thins out
+LINES_SOFT_BUDGET = 1024 * 1024 * 1024      # past this the owner status flags it (status_doc 'budget'); capture never stops
 
 
 def enabled():
@@ -57,10 +59,14 @@ def digest(value):
 
 
 def safe_error(exc):
-    """Exception type + a short message with URLs / DSNs / keys removed (status files never carry secrets)."""
+    """Exception type + a short message with URLs / DSNs / keys / quoted names (driver messages quote the host, user and
+    database) / IP addresses / host names removed (status files never carry secrets or infrastructure names)."""
     msg = re.sub(r'\b\w+://\S+', '<url>', str(exc))
     msg = re.sub(r'(?i)(password|passwd|token|key|secret|dsn)\s*[=:]\s*\S+', r'\1=<redacted>', msg)
-    msg = re.sub(r'(?i)\b(host|user|dbname)\s*=\s*\S+', r'\1=<redacted>', msg)
+    msg = re.sub(r'(?i)\b(host|hostaddr|user|dbname|port)\s*=\s*\S+', r'\1=<redacted>', msg)
+    msg = re.sub(r'"[^"]*"' + r"|'[^']*'", '"<redacted>"', msg)
+    msg = re.sub(r'\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,7}\b', '<ip>', msg)
+    msg = re.sub(r'\b[\w-]+(?:\.[\w-]+)+\.(?:com|net|org|io|internal|cloud|app|dev|local)\b', '<host>', msg)
     return f'{type(exc).__name__}: {msg[:160]}'
 
 
@@ -200,6 +206,16 @@ def record_read(con, platform, observed_at, states, state='ok', error=None, prev
         con.execute('INSERT INTO reads(platform,observed_at,captured_at,state,n,set_digest,listed,error) VALUES(?,?,?,?,?,?,?,?)',
                     (platform, observed_at, captured, state, len(ids), set_digest, listed, error))
     return written, set_digest
+
+
+def read_state(con, platform, states, confirm_empty=True):
+    """'ok', or 'suspect' for an empty successful read right after a read that listed offers (confirm_empty: one more empty
+    read is needed before the platform's offers count as withdrawn). Failed reads in between are skipped."""
+    if states or not confirm_empty:
+        return 'ok'
+    row = con.execute("SELECT state,n FROM reads WHERE platform=? AND state IN ('ok','suspect') ORDER BY id DESC LIMIT 1",
+                      (platform,)).fetchone()
+    return 'suspect' if row and row[0] == 'ok' and row[1] > 0 else 'ok'
 
 
 def last_digest(con, platform):

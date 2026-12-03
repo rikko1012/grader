@@ -3,6 +3,7 @@ forced read-only Postgres sessions. No network, no database."""
 import json
 import sqlite3
 import time
+from datetime import timedelta
 
 import pytest
 
@@ -150,6 +151,7 @@ def test_adjusted_underdog_lines_are_captured_apart_never_as_standard():
 
 
 def test_changed_sets_are_always_stored_even_past_the_budget(monkeypatch):
+    import dota_forecast_worker as w
     monkeypatch.setattr(cap, 'LINES_SOFT_BUDGET', -1)
     con = cap.lines_db()
     seen = cap.datetime.now(cap.timezone.utc).isoformat()
@@ -159,4 +161,123 @@ def test_changed_sets_are_always_stored_even_past_the_budget(monkeypatch):
     cap.record_read(con, 'prizepicks', seen, cap.extract_pp(body, time.time()), prev_digest=d1)
     assert con.execute('SELECT count(*) FROM reads WHERE listed IS NOT NULL').fetchone()[0] == 2
     assert [s['line'] for s in cap.listed_now(con, 'prizepicks', 600)[1]] == [17.5]
+    con.close()
+    budget = w.status_doc(w.Capture(), {})['budget']           # past the soft budget the owner status says so
+    assert budget['lines.db']['over'] is True and budget['lines.db']['soft_budget'] == -1
+    assert budget['forecasts.db']['over'] is False
+
+
+# ------------------------------------------------------------------------------------------------------------ review fixes (e870e096)
+
+def test_listed_now_follows_a_digest_only_read_back_to_the_full_set():
+    con = cap.lines_db()
+    states = cap.extract_pp(feed(), time.time())
+    t1 = (cap.datetime.now(cap.timezone.utc) - timedelta(minutes=5)).isoformat()
+    t2 = cap.datetime.now(cap.timezone.utc).isoformat()
+    _, d1 = cap.record_read(con, 'prizepicks', t1, states)
+    cap.record_read(con, 'prizepicks', t2, states, prev_digest=d1)
+    assert con.execute('SELECT listed FROM reads ORDER BY id DESC LIMIT 1').fetchone()[0] is None    # digest only
+    at, listed = cap.listed_now(con, 'prizepicks', 600)
+    assert at == t2 and len(listed) == 1 and listed[0]['listed_at'] == t2 and listed[0]['first_seen_at'] == t1
+    con.close()
+
+
+def test_safe_error_drops_quoted_hosts_ips_and_user_names():
+    e = RuntimeError('connection to server at "dpg-abc123.oregon-postgres.render.com" (35.1.2.3), port 5432 failed: '
+                     'FATAL: password authentication failed for user "hltv_reader"')
+    msg = cap.safe_error(e)
+    for secret in ('dpg-abc123', 'render.com', '35.1.2.3', 'hltv_reader'):
+        assert secret not in msg, msg
+
+
+class _Feeds:
+    """Stand-ins for the two platform sources Capture.once reads (no network, no database)."""
+
+    def __init__(self, monkeypatch):
+        import dota_pp_direct
+        import dota_underdog as du
+        from tests.test_workspace_dota_ud import shifted
+        self.pp = (feed(), cap.datetime.now(cap.timezone.utc).isoformat())
+        self.pp_error = None
+        self.ud = shifted()
+        self.ud_error = None
+        monkeypatch.setenv('SCOUT_DOTA_UD', '1')
+        monkeypatch.setattr(dota_pp_direct, 'enabled', lambda: True)
+        monkeypatch.setattr(dota_pp_direct, 'load_saved', self.load_saved)
+        monkeypatch.setattr(du, '_fetch', self.fetch)
+
+    def load_saved(self, max_age, now=None):
+        if self.pp_error:
+            raise self.pp_error
+        return self.pp
+
+    def fetch(self):
+        if self.ud_error:
+            raise self.ud_error
+        return self.ud
+
+
+def _reads(con, platform):
+    return [r for r in con.execute('SELECT state,n,listed IS NOT NULL FROM reads WHERE platform=? ORDER BY id', (platform,))]
+
+
+def test_capture_once_records_both_platforms_and_an_underdog_outage_is_not_a_withdrawal(monkeypatch):
+    import dota_forecast_worker as w
+    feeds = _Feeds(monkeypatch)
+    c = w.Capture()
+    t = time.time()
+    c.once(now=t)
+    con = cap.lines_db()
+    assert _reads(con, 'prizepicks') == [('ok', 1, 1)]
+    ud = _reads(con, 'underdog')
+    assert len(ud) == 1 and ud[0][0] == 'ok' and ud[0][1] > 100
+    n_ud = len(cap.listed_now(con, 'underdog', 600)[1])
+    c.once(now=t + 60)                                   # the same saved PrizePicks board is never recorded twice; UD not due
+    assert len(_reads(con, 'prizepicks')) == 1 and len(_reads(con, 'underdog')) == 1
+    feeds.ud_error = ConnectionError('feed down')
+    c.once(now=t + w.UD_EVERY + 1)
+    assert _reads(con, 'underdog')[-1] == ('failed', 0, 0) and c.errors['underdog'] == 1
+    assert len(cap.listed_now(con, 'underdog', 600)[1]) == n_ud          # still the last successful listing
+    con.close()
+
+
+def test_capture_once_a_prizepicks_failure_is_recorded_and_never_stops_underdog(monkeypatch):
+    import dota_forecast_worker as w
+    feeds = _Feeds(monkeypatch)
+    feeds.pp_error = OSError('snapshot unreadable')
+    w.Capture().once(now=time.time())
+    con = cap.lines_db()
+    assert _reads(con, 'prizepicks') == [('failed', 0, 0)]
+    assert _reads(con, 'underdog')[0][0] == 'ok'
+    con.close()
+
+
+def test_capture_once_collector_board_path_with_the_database_down(monkeypatch):
+    import dota_forecast_worker as w
+    feeds = _Feeds(monkeypatch)
+    import dota_pp_direct
+    monkeypatch.setattr(dota_pp_direct, 'enabled', lambda: False)
+    monkeypatch.setattr(cap, 'ro_connect', lambda: (_ for _ in ()).throw(OSError('db down')))
+    c = w.Capture()
+    c.once(now=time.time())
+    con = cap.lines_db()
+    assert _reads(con, 'prizepicks') == [('failed', 0, 0)] and _reads(con, 'underdog')[0][0] == 'ok'
+    assert c.errors['prizepicks'] == 1 and c.last_error.startswith('OSError')
+    con.close()
+
+
+def test_an_empty_underdog_read_after_a_listing_is_suspect_until_confirmed(monkeypatch):
+    import dota_forecast_worker as w
+    feeds = _Feeds(monkeypatch)
+    c = w.Capture()
+    t = time.time()
+    c.once(now=t)
+    con = cap.lines_db()
+    n = len(cap.listed_now(con, 'underdog', 600)[1])
+    feeds.ud = {'over_under_lines': [], 'appearances': [], 'players': [], 'games': [], 'solo_games': []}
+    c.once(now=t + w.UD_EVERY + 1)
+    assert _reads(con, 'underdog')[-1] == ('suspect', 0, 0)
+    assert len(cap.listed_now(con, 'underdog', 600)[1]) == n             # one empty read is not a withdrawal
+    c.once(now=t + 2 * w.UD_EVERY + 2)
+    assert _reads(con, 'underdog')[-1][0] == 'ok' and cap.listed_now(con, 'underdog', 600)[1] == []   # confirmed
     con.close()
