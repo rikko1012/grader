@@ -455,3 +455,35 @@ def test_ops_alert_surfaces_ms_shadow_problems():
     assert a['level'] == 'warn' and a['detail']['error'] == 'RuntimeError: x'
     [a] = codes({'version': ms.VERSION, 'logged': 0, 'write_errors': 2, 'budget_left': 40})
     assert a['detail']['write_errors'] == 2 and a['detail']['budget_left'] == 40
+
+
+def test_fast_history_read_matches_the_live_history_rule(root, tmp_path):
+    # the shadow reads events through the records_event index; it must return exactly what the live history_games does
+    from contextlib import closing
+    from sports import store, expansion_history as history
+    from sports.contracts import Event, StatObservation
+    from sports.expansion import isolated_database
+    pid = 'soccer:player:espn:7'
+    path = isolated_database(tmp_path, 'eng.1')
+    rows = []
+    for i in range(25):
+        eid = f'soccer:espn:eng.1:g{i}:g{i}'
+        start, known = f'2026-10-{1 + i:02}T15:00:00Z', f'2026-10-{2 + i:02}T10:00:00Z'
+        rows.append(Event(eid, 'soccer', 2026, 'unknown', None, None, start, 'espn', status='final', observed_at=known, known_at=known))
+        rows.append(StatObservation(eid, 'soccer', pid, 'player', 'regulation', 'no', 'minutes', 'minutes', 60.0 + i, 'played', 'fotmob', str(i), True, known, known))
+        rows.append(StatObservation(eid, 'soccer', pid, 'player', 'regulation', 'no', 'passes_attempted', 'count', 30.0 + i, 'played', 'fotmob', str(i), True, known, known))
+        if i == 3:      # a second provider that disagrees: the live rule drops the game
+            rows.append(StatObservation(eid, 'soccer', pid, 'player', 'regulation', 'no', 'passes_attempted', 'count', 99.0, 'played', 'espn', str(i), True, known, known))
+        if i == 4:      # a second provider that agrees: one game, lowest source name
+            rows.append(StatObservation(eid, 'soccer', pid, 'player', 'regulation', 'no', 'passes_attempted', 'count', 34.0, 'played', 'espn', str(i), True, known, known))
+    with closing(store.connect(path)) as c:
+        assert not store.put_many(c, rows).get('quarantined', 0)
+    ms._reset_run_cache()
+    try:
+        for before in ('2026-10-20T00:00:00Z', '2026-11-30T00:00:00Z', '2026-10-05T12:00:00Z'):
+            for stat in ('minutes', 'passes_attempted'):
+                live = history.history_games(str(path), history._file_signature(path), pid, stat, 'regulation', before)
+                fast = ms._player_stat_games(ms._con(path), path, pid, stat, 'regulation', before)
+                assert fast == live and len(live) <= 20
+    finally:
+        ms._reset_run_cache()

@@ -103,9 +103,12 @@ def run(sport, now=None, budget_s=4.0, get=None, read_history=None, clock=None):
     if sport != 'soccer' or not on():
         return None
     try:
+        _reset_run_cache()
         return _run(sport, clock or _clock(now), budget_s, get, read_history)
     except Exception as e:                       # shadow only: never raise into the learning cycle
         return {'version': VERSION, 'error': f'{type(e).__name__}: {str(e)[:160]}'}
+    finally:
+        _reset_run_cache()
 
 
 def _load_json(path, default, limit=8_000_000, counts=None, key=None):
@@ -188,14 +191,14 @@ def _run(sport, clock, budget_s, get, read_history):
         if prev and lineup['state'] == 'none' and in_window:
             # inside the lineup window the history store may hold an ESPN starter row for this match (the existing
             # summary pass); outside it no lineup exists, so an already-logged forecast costs no store read
-            hist = _safe_read(reader, ident, f, clock(), counts)
+            hist = _safe_read(reader, ident, f, now, counts)
             if hist is not None and hist.get('target'):
                 lineup = hist['target']
         if prev and prev.get('lineup') == lineup['state']:
             counts['unchanged'] += 1
             continue
         if hist is None:
-            hist = _safe_read(reader, ident, f, clock(), counts)
+            hist = _safe_read(reader, ident, f, now, counts)
             if lineup['state'] == 'none' and hist is not None and hist.get('target'):
                 lineup = hist['target']
         at = clock()                                     # the write time: every input above was read before it
@@ -264,13 +267,84 @@ UEFA_PREFIX = 'uefa.'
 DOMESTIC = ('eng.1', 'esp.1', 'ger.1', 'ita.1', 'fra.1', 'ned.1', 'por.1', 'sco.1', 'bel.1', 'tur.1')
 
 
+# Per-run read cache (the learning job is one single-threaded process; _run resets it at start and closes at end):
+# one read-only connection and one resolved path per store, and event rows memoised per (store, event, before). Every
+# read of one run uses the same `before` (the run's start, rounded up), so teammates share their match lookups.
+_RUN = {'cons': {}, 'paths': {}, 'events': {}}
+
+
+def _reset_run_cache():
+    for con in _RUN['cons'].values():
+        try:
+            con.close()
+        except Exception:
+            pass
+    _RUN['cons'], _RUN['paths'], _RUN['events'] = {}, {}, {}
+
+
+def _store_path(base, competition):
+    from .expansion import isolated_database
+    key = (str(base), competition)
+    if key not in _RUN['paths']:
+        path = isolated_database(base, competition)
+        _RUN['paths'][key] = path if path.exists() else None
+    return _RUN['paths'][key]
+
+
+def _con(path):
+    from . import store
+    key = str(path)
+    if key not in _RUN['cons']:
+        con = store.connect(path, read_only=True)
+        con.execute('PRAGMA cache_size=-2048')
+        _RUN['cons'][key] = con
+    return _RUN['cons'][key]
+
+
+def _event_row(con, path, event_id, before):
+    """store._any_event (kind='event' AND source_key=?) answered through the records_event index: an event's source_key
+    IS its event_id (Event.identity), so adding event_id=? selects the very same rows. _any_event alone scans every event
+    of the store (measured locally: ~60 ms a lookup on 12k events, 2-3 s a forecast)."""
+    from . import store
+    key = (str(path), event_id, before)
+    if key not in _RUN['events']:
+        row = con.execute("SELECT * FROM records WHERE kind='event' AND event_id=? AND source_key=? AND known_at <= ? AND "
+                          f"{store.CURRENT_SQL} ORDER BY revision DESC LIMIT 1", (event_id, event_id, before)).fetchone()
+        _RUN['events'][key] = store._rec(row)
+    return _RUN['events'][key]
+
+
+def _player_stat_games(con, path, player_id, stat, scope, before, limit=20):
+    """expansion_history._history (the live model's own history rule), rows for rows: the player's current stat rows
+    known at `before`, one game per event that started before `before`, only when every provider row is final, played
+    and agrees on the value (lowest source name kept), newest first. Parity with history_games is tested."""
+    from . import store
+    rows = store._latest_rows(con, 'stat', 'player_id=? AND stat=?', [player_id, stat], before, 2000)
+    by_event = {}
+    for row in rows:
+        obs = store._rec(row)
+        if obs.scope != scope:
+            continue
+        event = _event_row(con, path, obs.event_id, before)
+        if event and event.start_utc and event.start_utc < before:
+            by_event.setdefault(obs.event_id, []).append((obs, event))
+    result = []
+    for observations in by_event.values():
+        if not all(o.final and o.participation == 'played' and o.value is not None
+                   for o, _ in observations) or len({o.value for o, _ in observations}) != 1:
+            continue
+        obs, event = sorted(observations, key=lambda item: item[0].source)[0]
+        result.append({'event_id': obs.event_id, 'date': event.start_utc, 'value': obs.value,
+                       'source': obs.source, 'known_at': obs.known_at})
+    return sorted(result, key=lambda r: r['date'], reverse=True)[:limit]
+
+
 def _store_games(path, player_id, stat, before):
     """{event_id: game} of one competition store: minutes + stat value with known_at (no extra fields)."""
-    from . import expansion_history as history
-    sig = history._file_signature(path)
+    con = _con(path)
     games = {}
-    for key, rows in (('min', history.history_games(str(path), sig, player_id, 'minutes', 'regulation', before)),
-                      ('x', history.history_games(str(path), sig, player_id, stat, 'regulation', before))):
+    for key, rows in (('min', _player_stat_games(con, path, player_id, 'minutes', 'regulation', before)),
+                      ('x', _player_stat_games(con, path, player_id, stat, 'regulation', before))):
         for g in rows:
             e = games.setdefault(g['event_id'], {'event_id': g['event_id'], 'date': g.get('date')})
             e[key] = g.get('value')
@@ -285,30 +359,28 @@ def _read_history(competition, player_id, event_id, stat, before):
     flags of past matches, the target match's ESPN starter row if one is stored, and the latest listed role. For a
     uefa.* prop also the player's domestic-league games ('domestic'), from the first DOMESTIC store holding minutes."""
     from . import store
-    from .expansion import isolated_database
     base = boards.root('soccer').parent
-    path = isolated_database(base, competition)
-    if not path.exists():
+    path = _store_path(base, competition)
+    if path is None:
         return {'games': [], 'role': None, 'target': None, 'domestic': None}
     games = _store_games(path, player_id, stat, before)
     target, role = None, None
-    with closing(store.connect(path, read_only=True)) as con:
-        for row in store._latest_rows(con, 'context', 'player_id=?', [player_id], before, 400):
-            fact = store._rec(row)
-            if fact.kind == 'starter' and fact.present in ('yes', 'no'):
-                if fact.event_id == event_id:
-                    target = {'state': 'starter' if fact.present == 'yes' else 'sub', 'source': 'espn_context',
-                              'observed_at': fact.known_at}
-                elif fact.event_id in games:
-                    games[fact.event_id]['start'] = fact.present == 'yes'
-                    games[fact.event_id]['start_known_at'] = fact.known_at
-            elif fact.kind == 'role' and fact.detail and role is None:
-                role = fact.detail
+    for row in store._latest_rows(_con(path), 'context', 'player_id=?', [player_id], before, 400):
+        fact = store._rec(row)
+        if fact.kind == 'starter' and fact.present in ('yes', 'no'):
+            if fact.event_id == event_id:
+                target = {'state': 'starter' if fact.present == 'yes' else 'sub', 'source': 'espn_context',
+                          'observed_at': fact.known_at}
+            elif fact.event_id in games:
+                games[fact.event_id]['start'] = fact.present == 'yes'
+                games[fact.event_id]['start_known_at'] = fact.known_at
+        elif fact.kind == 'role' and fact.detail and role is None:
+            role = fact.detail
     domestic = None
     if competition.startswith(UEFA_PREFIX):
         for comp in DOMESTIC:
-            dpath = isolated_database(base, comp)
-            if not dpath.exists():
+            dpath = _store_path(base, comp)
+            if dpath is None:
                 continue
             dgames = _store_games(dpath, player_id, stat, before)
             if any(g.get('min') is not None for g in dgames.values()):
