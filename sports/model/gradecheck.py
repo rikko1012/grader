@@ -263,10 +263,16 @@ def attach_l10(rows, hcon, league):
 
 
 # ================================================================================================ scoring (A9 2-3)
-def score_rows(rows, cal_q=None, label="cal-mi", labels=None):
+def score_rows(rows, cal_q=None, label="cal-mi", labels=None, cf1=None):
     """Lean, letter, hit and the as-shown holds for every row. cal_q: {fid: walk-forward q} for cal-mi ON markets, or
     the pc-1 walk-forward chance (label "pc-1", REGISTER A10) when pc-1 prints the chance. labels: {fid: label} for
-    rows whose chance comes from another rule (ac-2 for NBA assists)."""
+    rows whose chance comes from another rule (ac-2 for NBA assists).
+    cf1 (2026-12-03): cal_walk_q's info ({"identity_fallback": {market: {mode: reason}}, "on_flag": [...]}) - a row of a
+    market whose served cal-mi parameters for the row's mode (M with a market chance, else S) are a known identity
+    fallback, or whose inputs cal-mi cannot use on a flagged market, carries the letter the board shows: "Lean"
+    (r["letter_raw"] keeps the band letter, r["cf1"] the reason). Only the cal-mi path passes it (never pc-1 / ac-2)."""
+    cf_fb = (cf1 or {}).get("identity_fallback") or {}
+    cf_on = set((cf1 or {}).get("on_flag") or ())
     for r in rows:
         po, pu, pp = r["po"], r["pu"], r["pp"]
         r["chance"] = "raw"
@@ -288,6 +294,16 @@ def score_rows(rows, cal_q=None, label="cal-mi", labels=None):
         dec = 1 - pp
         r["p"] = min(max(p_un / dec if dec > 0 else p_un, 1e-6), 1 - 1e-6)
         r["letter"] = board_view.research_grade(p_un, r.get("league"), r.get("stat"))
+        if cf1 and r["fid"] not in (labels or {}):                         # cf-1: the board's letter (Lean)
+            mk = f"{r.get('league')}:{r.get('stat')}"
+            why = (cf_fb.get(mk) or {}).get("M" if r.get("pm") is not None else "S")
+            why = f"{cal.IDENTITY_FALLBACK}:{why}" if why else (
+                f"invalid-input:{cal.input_problem(r['po'], r['pu'], r['pp'])}"
+                if mk in cf_on and cal.input_problem(r["po"], r["pu"], r["pp"]) else None)
+            if why:
+                r["cf1"] = why
+                if r["letter"] in ("A", "B", "C"):
+                    r["letter_raw"], r["letter"] = r["letter"], "Lean"
         r["hit"] = None if r["outcome"] in (None, "push", "void") else (1.0 if r["outcome"] == lean else 0.0)
         mkc = None
         if r.get("pm") is not None:
@@ -507,6 +523,7 @@ def league_report(rows, league, cal_info):
               "no_lean": sum(1 for r in rows if not r.get("lean")),
               "lean_disagrees_with_max_p_side": sum(1 for r in leans if r.get("chosen") and r["chosen"] != r["lean"]),
               "n4_blocked": sum(1 for r in leans if r.get("n4")),
+              "cf1_letter_to_lean": sum(1 for r in leans if r.get("letter_raw")),
               "sg1_ratio": sum(1 for r in leans if r.get("sg_ratio")),
               "sg1_l10_contra": sum(1 for r in leans if r.get("sg_l10")),
               "l10_unknown": sum(1 for r in leans if not r.get("l10")),
@@ -545,7 +562,9 @@ def league_report(rows, league, cal_info):
                         "note": "selection = hit rate vs 50% and vs the over rate, judged apart from calibration"}
     rep["stat"] = by(shown, lambda r: r["stat"])
     rep["letter"] = letter_table(shown)
-    rep["letter_all_leans"] = letter_table(leans)
+    # every lean before the holds: the band letter (cf-1 Leans counted at their band letter, letter_raw)
+    rep["letter_all_leans"] = letter_table([dict(r, letter=r["letter_raw"]) if r.get("letter_raw") else r
+                                            for r in leans])
     rep["letter_by_stat"] = {st: by([r for r in shown if r["stat"] == st], lambda r: r["letter"],
                                     order=("A", "B", "C", "Lean"))
                              for st in sorted({r["stat"] for r in shown})}
@@ -571,6 +590,7 @@ def league_report(rows, league, cal_info):
                      "n4_blocked": stat_of([r for r in leans if r.get("n4")]),
                      "sg1_ratio_held": stat_of([r for r in leans if r.get("sg_ratio")]),
                      "sg1_l10_held": stat_of([r for r in leans if r.get("sg_l10")]),
+                     "cf1_letter_to_lean": stat_of([r for r in leans if r.get("letter_raw")]),
                      "note": "hit rate of what each guard removed (how those leans would have done)"}
     rep["confidence_cf2"] = by(shown, lambda r: r.get("cf2"), order=(1, 2, 3, 4, 5, None))
     rep["cal_mi"] = cal_info
@@ -668,7 +688,7 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
                     if a_q:
                         cal_q = dict(cal_q, **a_q)
                         labels = {f: "ac-2" for f in a_q}
-                score_rows(rows, cal_q, labels=labels)
+                score_rows(rows, cal_q, labels=labels, cf1=cal_info)
             cal_info["walk_forward_a8a"] = cal_mi_compact(lcon, icon, lg)
             rep = league_report(rows, lg, cal_info)
             rep["meta"] = meta

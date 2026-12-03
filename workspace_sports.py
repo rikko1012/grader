@@ -630,7 +630,9 @@ def record_of(lg, doc, m, q, view):
     for k, v in (("lf", (q.get("lr") or {}).get("f") if sc and not sc.get("fid") else None), ("hv", signal.get("v") if signal.get("b") else None),
                  # cf-1: no calibration is named for a quote whose stat's calibration has no fitted parameters (ca.calfb)
                  ("cal", (q.get("ca") or {}).get("v") if sc and not (q.get("ca") or {}).get("calfb") else None),
-                 ("gp", signal.get("gp"))):
+                 ("gp", signal.get("gp")),
+                 # cf-1: the card's letter block gives no chance band for this Lean (its chance is not why it is a Lean)
+                 ("cr", signal.get("cr") if grade == "Lean" else None)):
         if v:
             x[k] = v
     return rec, x

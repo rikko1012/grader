@@ -59,3 +59,23 @@ def test_marked_quote_is_never_a_slip_leg(monkeypatch):
     plain, _ = _rec(PLAIN_A)
     assert slip_quality.exclusion(plain, now, research_ok=True) is None, "fixture must be a leg when lettered"
     assert slip_quality.exclusion(marked, now, research_ok=True) == "grade"
+
+
+def test_card_gives_no_chance_band_for_a_cf1_lean(monkeypatch):
+    """Review 2026-12-03: the card's "Behind the grade" said 'Why this letter: chance below 53.45%' beside a 70% chance
+    for a cf-1 Lean (its chance is not why it is a Lean). It now names no band for it; an ordinary Lean keeps its band."""
+    import card_grade_inputs as gi
+    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    rec, x = _rec(MARKED, FB)
+    assert x["cr"] == "cf-1"
+    g = gi.sports(x, rec, {}, "nfl")
+    assert g["chance"] == 0.7 and g["lean"] == "Lean Under" and "letter" not in g
+    assert "upper" not in g["letter_rule"] and "lower" not in g["letter_rule"]
+    assert g["letter_rule"]["label"] == "Lean Under"
+    plain_lean = {k: v for k, v in MARKED.items() if k not in ("gr0", "cr", "cfb", "mw")}
+    rec2, x2 = _rec(dict(plain_lean, pl=0.52), CA, po=0.48, pu=0.52)
+    assert "cr" not in x2
+    g2 = gi.sports(x2, rec2, {}, "nfl")
+    assert g2["lean"] == "Lean Under" and g2["letter_rule"]["upper"] == 0.5345        # unchanged
+    rec3, x3 = _rec(PLAIN_A)                                                           # a letter: unchanged
+    assert "cr" not in x3 and gi.sports(x3, rec3, {}, "nfl")["letter"] == "A"

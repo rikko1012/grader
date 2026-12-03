@@ -335,3 +335,179 @@ def test_marked_quote_is_never_a_sports_slip_leg(monkeypatch, tmp_path):
         assert run("member")[0] is None
     finally:
         grade_rules._MARKS.clear()
+
+
+# ================================================================================ review round 1 (2026-12-03)
+# Reviewers: the record (/sports/results Grades + recent), gradecheck's "as shown" letters and the tracked-pick record
+# still read a cf-1 quote as calibrated / lettered. Each test below failed on 0b27bf41.
+def _shown_ca(calfb=None, po=0.30, pu=0.70):
+    ca = {"po": po, "pu": pu, "pp": 0.0, "raw": [po, pu, 0.0], "v": "cal-mi-1:abc", "mode": "S", "src": "file"}
+    return dict(ca, calfb=calfb) if calfb else ca
+
+
+def test_shown_store_marks_fallbacks_only_when_first_shown_under_cf1():
+    from sports.model import shown
+    now = "2026-12-03T12:00:00Z"
+    # f_old: first shown before cf-1 (a plain calibrated chance) -> members saw its letter; it keeps it
+    assert shown.record("nba", [("f_old", "points", 24.5, _shown_ca())], now) == 1
+    stats = {}
+    n = shown.record("nba", [("f_old", "points", 24.5, _shown_ca("identity-fallback:unrecorded")),
+                             ("f_new", "points", 24.5, _shown_ca("identity-fallback:unrecorded")),
+                             ("f_fit", "points", 24.5, _shown_ca())], now,
+                     marks=[("f_bad", "points", "invalid-input:out-of-range")], stats=stats)
+    assert n == 2 and stats == {"cf_new": 2}
+    assert shown.fallback_many(["f_old", "f_new", "f_fit", "f_bad", "nope"]) == \
+        {"f_new": "identity-fallback:unrecorded", "f_bad": "invalid-input:out-of-range"}
+    # the shown table and its reader are unchanged (13 columns, same values)
+    got = shown.get_many(["f_old", "f_new", "f_fit"])
+    assert set(got) == {"f_old", "f_new", "f_fit"} and got["f_new"] == {"p_over": 0.3, "p_under": 0.7, "p_push": 0.0,
+                                                                        "v": "cal-mi-1:abc"}
+    import sqlite3
+    con = sqlite3.connect(shown.path())
+    assert [r[1] for r in con.execute("PRAGMA table_info(shown)")] == [
+        "forecast_id", "league", "stat", "line", "p_over", "p_under", "p_push", "raw_over", "raw_under", "raw_push",
+        "cal_version", "mode", "shown_at"]
+    con.close()
+
+
+def test_an_old_shown_db_without_the_marks_table_still_reads():
+    """A shown.db written by main (no shown_cf table): get_many keeps every shown chance, fallback_many is {}."""
+    import sqlite3
+    from sports.model import shown
+    p = shown.path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(p)
+    con.execute(shown.SCHEMA)
+    con.execute("INSERT INTO shown VALUES ('f1','nba','points',24.5,0.3,0.7,0.0,0.3,0.7,0.0,'cal-mi-1:abc','S','T')")
+    con.commit()
+    con.close()
+    assert shown.get_many(["f1"]) == {"f1": {"p_over": 0.3, "p_under": 0.7, "p_push": 0.0, "v": "cal-mi-1:abc"}}
+    assert shown.fallback_many(["f1"]) == {}
+    # a fitted-only write never creates the marks table (main's file layout unchanged)
+    shown.record("nba", [("f2", "points", 24.5, _shown_ca())], "T")
+    con = sqlite3.connect(p)
+    assert [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")] == ["shown"]
+    con.close()
+
+
+def _settled_world(con, specs):
+    """[(pid, p_side, side)] NBA sm-1 forecasts on Underdog lines at 20.5, each settled Over at 25 (a win for Over)."""
+    from sports import settlement as settlement_mod
+    from sports.tests import slip_world as w
+    legs = w.world(con, [(pid, "T1", 1, side, p, {"_f": {"model": "sm-1"}}) for pid, p, side in specs])
+    setts = [w.settlement(w.offer(pid, "T1", 1), s, "win" if s == "over" else "loss", 25.0)
+             for pid, _p, _side in specs for s in ("over", "under")]
+    settlement_mod.record(con, setts)
+    return legs
+
+
+def test_record_grades_and_recent_show_the_boards_cf1_lean(monkeypatch):
+    """Board <-> record agreement: a forecast the board showed as a cf-1 Lean is Lean in the record's Grades table and
+    recent list (with the cf-1 reason); a forecast first shown with its letter before cf-1 keeps that letter."""
+    from sports import results_public, store
+    from sports.model import shown
+    con = store.connect()
+    try:
+        legs = _settled_world(con, [("h1", 0.70, "over"), ("h2", 0.70, "over")])
+        f1, f2 = legs["h1"][1], legs["h2"][1]
+        fb = "identity-fallback:unrecorded"
+        # h2 first reached the board before cf-1 (plain calibrated chance, shown as A)
+        shown.record("nba", [(f2.forecast_id, "points", 20.5, _shown_ca(po=0.70, pu=0.30))], "2026-12-02T12:00:00Z")
+        shown.record("nba", [(f1.forecast_id, "points", 20.5, _shown_ca(fb, po=0.70, pu=0.30)),
+                             (f2.forecast_id, "points", 20.5, _shown_ca(fb, po=0.70, pu=0.30))], "2026-12-03T12:00:00Z")
+        rows = [r for s in results_public.settlement_chunks(con, "nba") for r in results_public._rows_from(con, "nba", s)]
+    finally:
+        con.close()
+    by = {r["forecast_id"]: r for r in rows}
+    assert by[f1.forecast_id]["calfb"] == fb and "calfb" not in by[f2.forecast_id]
+    assert by[f1.forecast_id]["p_over"] == 0.70 and by[f1.forecast_id]["lean"] == "over"     # chance + side kept
+    g = {x["grade"]: x["n"] for x in results_public.grades(rows, "nba")["rows"]}
+    assert g["A"] == 1 and g["Lean"] == 1                                    # was A == 2 on 0b27bf41
+    rec = {r["forecast_id"]: r for r in results_public.recent(rows, league="nba")}
+    assert rec[f1.forecast_id]["grade"] == "Lean" and rec[f1.forecast_id]["grade_why"] == board_view.CALFB_WHY
+    assert rec[f1.forecast_id]["p_side"] == 0.7
+    assert rec[f2.forecast_id]["grade"] == "A" and "grade_why" not in rec[f2.forecast_id]
+    # the board's own letter for the same chance + marker (quote_x) is the record's
+    x, _ = board_view.quote_x("nba", "points", 0.70, 0.30, None, 20.5, None, calfb=fb)
+    assert x["gr"] == rec[f1.forecast_id]["grade"] == "Lean"
+
+
+def test_snapshot_cal_index_writes_the_record_mark_end_to_end(tmp_path, monkeypatch):
+    """guard_row -> write_cal_index -> shown.db marks: what the board marks is what the record reads."""
+    from sports.model import shown
+    fcs = {"f1": {"forecast_id": "f1", "model_version": "sm-1", "kind": "scout", "p_over": 0.30, "p_under": 0.70,
+                  "p_push": 0.0, "projection_mean": 18.0, "line": 24.5, "forecast_at": "2026-12-02T12:00:00Z"},
+           "f2": {"forecast_id": "f2", "model_version": "sm-1", "kind": "scout", "p_over": 1.2, "p_under": -0.2,
+                  "p_push": 0.0, "projection_mean": 18.0, "line": 24.5, "forecast_at": "2026-12-02T12:00:00Z"}}
+    _write(_weights({"nba:points": dict(LIVE_NFL)}))
+    q1, q2 = _q("r1"), dict(_q("r2"), forecast_id="f2")
+    row = _row([q1, q2])
+    snapshots.guard_row("nba", row, fcs, {"lines": {}}, "T")
+    s = snapshots.write_cal_index(tmp_path / "nba", {"league": "nba", "built_at": "T"}, [dict(row, kalshi_near=[])])
+    assert s["shown_new"] == 1 and s["shown_cf_new"] == 1
+    assert shown.fallback_many(["f1", "f2"]) == {"f1": "identity-fallback:unrecorded"}
+    # f2 (out-of-range raw chance): sg-2 holds it (no side, no letter) - nothing to mark, nothing written
+    assert q2["x"].get("b") and "cfb" not in q2["x"]
+
+
+def test_gradecheck_as_shown_letters_follow_cf1(monkeypatch):
+    def row(fid, league, stat, po, pm=None, value=30.0):
+        return {"fid": fid, "league": league, "stat": stat, "po": po, "pu": 1 - po, "pp": 0.0, "mean": None,
+                "line": 24.5, "value": value, "status": "win" if (value > 24.5) == (po > 0.5) else "loss",
+                "pm": pm, "event": "e1", "variant": None, "l10": None, "iv": None, "platform": "underdog",
+                "forecast_at": "2026-11-20T18:00:00Z", "start_utc": "2026-11-21T01:00:00Z", "home": None}
+    rows = [row("a", "nfl", "pass_yds", 0.99), row("b", "nfl", "pass_yds", 0.75, pm=0.6),
+            row("c", "nfl", "rec_yds", 0.75), row("d", "nba", "points", 0.75), row("e", "nfl", "pass_yds", 0.52)]
+    info = {"identity_fallback": {"nfl:pass_yds": {"S": "unrecorded"}}, "on_flag": ["nfl:pass_yds", "nba:points"]}
+    plain = gc.score_rows([dict(r) for r in rows], {})
+    got = gc.score_rows([dict(r) for r in rows], {}, cf1=info)
+    L = {r["fid"]: r for r in got}
+    assert [r["letter"] for r in plain] == ["A", "A", "A", "A", "Lean"]
+    assert L["a"]["letter"] == "Lean" and L["a"]["letter_raw"] == "A" and L["a"]["cf1"] == "identity-fallback:unrecorded"
+    assert L["b"]["letter"] == "A" and "cf1" not in L["b"]           # M mode (market chance) is fitted: unchanged
+    assert L["c"]["letter"] == "A" and L["d"]["letter"] == "A"       # other markets unchanged
+    assert L["e"]["letter"] == "Lean" and "letter_raw" not in L["e"] and L["e"]["cf1"]    # already Lean: marked only
+    for k in ("lean", "p_lean", "hit", "shown", "po_s", "pu_s", "cf2", "sg_ratio"):        # nothing else moves
+        assert [r.get(k) for r in got] == [r.get(k) for r in plain], k
+    rep = gc.league_report(got, "nfl", {})
+    assert rep["counts"]["cf1_letter_to_lean"] == 1
+    ab = {x: rep["letter"][x]["n"] for x in ("A", "Lean")}
+    assert ab == {"A": 3, "Lean": 2} and rep["letter_all_leans"]["A"]["n"] == 4      # all leans: band letter
+    assert rep["letter"]["AB"]["n"] == 3                                               # A9 5 input: was 4
+    # ac-2 labelled rows and a call without cf1 are never touched
+    assert gc.score_rows([dict(rows[0])], {}, labels={"a": "ac-2"}, cf1=info)[0]["letter"] == "A"
+
+
+def test_gradecheck_run_passes_the_cal_info_to_scoring():
+    """run() hands cal_walk_q's info to score_rows on the cal-mi path only (pc-1 prints its own chance: no cf-1)."""
+    import inspect
+    src = inspect.getsource(gc.run)
+    assert "score_rows(rows, cal_q, labels=labels, cf1=cal_info)" in src
+    assert 'score_rows(rows, cal_q, label="pc-1")' in src
+
+
+def test_tracked_pick_records_the_fallback_not_a_calibration(monkeypatch):
+    from sports import picks, store
+    from sports.tests import slip_world as w
+    con = store.connect()
+    try:
+        monkeypatch.setattr(picks, "clock", lambda: w.NOW)
+        legs = w.world(con, [("h1", "T1", 1, "over", 0.61)])
+        rid, f = legs["h1"]
+        item = {"platform": "underdog", "record_id": rid, "side": "over", "forecast_id": f.forecast_id,
+                "shown": {"p_over": f.p_over, "p_under": f.p_under, "p_push": f.p_push}, "surface": "board"}
+        ca = {"po": f.p_over, "pu": f.p_under, "pp": f.p_push, "raw": [f.p_over, f.p_under, f.p_push],
+              "v": "cal-mi-1:abc", "mode": "S", "src": "file", "f": f.forecast_id}
+        monkeypatch.setattr(picks, "cal_quote", lambda lg, r, fid: dict(ca))
+        a = picks.check(con, dict(item))
+        assert a["displayed_source"] == "cal-mi-1" and a["calibration"] == {"v": "cal-mi-1:abc", "mode": "S",
+                                                                            "raw": ca["raw"]}
+        monkeypatch.setattr(picks, "cal_quote", lambda lg, r, fid: dict(ca, calfb="identity-fallback:diverged"))
+        b = picks.check(con, dict(item))
+        assert b["displayed_source"] == "scout_forecast"                 # members read "Grader forecast"
+        assert b["calibration"] == {"v": "cal-mi-1:abc", "mode": "S", "raw": ca["raw"],
+                                    "calfb": "identity-fallback:diverged"}
+        assert b["displayed"] == a["displayed"]                         # the chance recorded is the one shown
+        assert list(a) == list(b)                                       # same keys, same order
+    finally:
+        con.close()

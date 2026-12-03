@@ -1465,10 +1465,19 @@ def write_cal_index(root, base_meta, board_rows):
     items = [(q["cal"].get("f"), r.get("stat"), q.get("line"), q["cal"]) for r in board_rows
              for q in (r.get("quotes") or []) if q.get("cal") and q.get("forecast_id")
              and q["cal"].get("f") == q.get("forecast_id")]
-    if items:
+    # cf-1: a quote shown as a calibration-fallback Lean with no cal dict (invalid calibration inputs on a cal-mi ON
+    # market) is marked on its own forecast too, so the record shows the board's Lean (identity fallbacks ride on items)
+    cf_marks = [(q.get("forecast_id"), r.get("stat"), (q.get("x") or {}).get("cfb")) for r in board_rows
+                for q in (r.get("quotes") or []) if q.get("forecast_id") and not q.get("cal")
+                and (q.get("x") or {}).get("cfb")]
+    if items or cf_marks:
         try:
             from .model import shown
-            summary["shown_new"] = shown.record(base_meta.get("league"), items, base_meta.get("built_at") or now_utc())
+            cfs = {}
+            summary["shown_new"] = shown.record(base_meta.get("league"), items, base_meta.get("built_at") or now_utc(),
+                                                marks=cf_marks, stats=cfs)
+            if cfs.get("cf_new"):
+                summary["shown_cf_new"] = cfs["cf_new"]
         except Exception as e:                          # noqa: BLE001
             summary["shown_error"] = f"{type(e).__name__}: {str(e)[:120]}"
     _write(root / "cal.json", {**base_meta, **summary, "quotes_by_record": idx})
