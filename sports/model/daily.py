@@ -214,15 +214,20 @@ def autofit(p, day, state, log=print):
     lines = []
     for k, d in dec.items():
         r = rep[k]
+        wp = obj["params"].get(k) or {}
         lines.append({"date": day, "at": at, "market": k, "n": r.get("scored"), "props": r.get("props"),
                       "games": r.get("games"), "days": r.get("days"), "verdict": r.get("verdict"), "why": r.get("why"),
                       "passed": d["passed"], "on_before": d["before"], "on_after": d["on"],
-                      "fails_in_a_row": d["fails"], "before_source": prev_src, "sha": obj["sha"]})
+                      "fails_in_a_row": d["fails"], "before_source": prev_src, "sha": obj["sha"],
+                      # cf-1: what the written parameters are (fitted / prior / identity fallback + why) per mode
+                      "status": wp.get("status"), "prov_M": wp.get("prov_M"), "prov_S": wp.get("prov_S")})
     p["cal_log"].parent.mkdir(parents=True, exist_ok=True)
     with open(p["cal_log"], "a", encoding="utf-8") as f:
         for x in lines:
             f.write(json.dumps(x, separators=(",", ":"), default=float) + "\n")
-    return {"sha": obj["sha"], "rows": len(rows), "on": sorted(k for k, d in dec.items() if d["on"]),
+    sl = cal.status_lists(obj["params"])                # cf-1: "on" = calibrated in every mode; fallbacks apart
+    return {"sha": obj["sha"], "rows": len(rows), "on": sl["on"], "identity_fallback": sl["identity_fallback"],
+            "on_flag": sorted(k for k, d in dec.items() if d["on"]),
             "switched_on": sorted(k for k, d in dec.items() if d["on"] and not d["before"]),
             "switched_off": sorted(k for k, d in dec.items() if d["before"] and not d["on"]),
             "held_on_after_fail": sorted(k for k, d in dec.items() if d["on"] and not d["passed"]),
@@ -242,6 +247,7 @@ def headline(res):
                                for g in ("A", "B", "C", "Lean", "AB") if g in lt},
                    "first_day": rep.get("first_day"), "last_day": rep.get("last_day"),
                    "cal_mi_on": ((rep.get("cal_mi") or {}).get("on") or []),
+                   "cal_mi_identity_fallback": ((rep.get("cal_mi") or {}).get("identity_fallback") or {}),   # cf-1
                    "chance": "cal-mi walk-forward on markets ON, else raw sm-1 (A9 2)"}
     return out
 
