@@ -599,7 +599,10 @@ def record_of(lg, doc, m, q, view):
                        **(_board_columns(v, line, opp) if workspace_h2h.board_enabled() else {})},
            "market_chance": {"p_over": mkc["po"], "p_under": mkc["pu"], "sources": mkc.get("n")} if mkc else None,
            "state": {"kind": "ok", "reason": None}}
-    if units_all.enabled() and lean and (grade or short == "No grade yet") and not one:
+    # cf-1 (2026-12-03, Codex decision item 2): a Lean the board showed because the stat's calibration has no fitted
+    # parameters (x.cr) carries no stake at all - "Stakes remain 0." - not the ua-1 Lean stake: its chance is the raw
+    # model estimate, so no stake is drawn from it. Every other quote is unchanged.
+    if units_all.enabled() and lean and (grade or short == "No grade yet") and not one and not signal.get("cr"):
         s_ = rec["scout"]
         if rec["offer"][lean]["offered"]:
             # ua-1: the letter's stake (A 1U, B 0.5U, C 0.5U, Lean 0.5U); a side with no published letter yet reads as a Lean
@@ -625,7 +628,9 @@ def record_of(lg, doc, m, q, view):
     # "Behind the grade" (card_grade_inputs.py; server side only, never in the board body): the forecast a line read came from, the
     # hold's own version tag (av-1 / cap-3 ...), the calibration and grade policy the quote names
     for k, v in (("lf", (q.get("lr") or {}).get("f") if sc and not sc.get("fid") else None), ("hv", signal.get("v") if signal.get("b") else None),
-                 ("cal", (q.get("ca") or {}).get("v") if sc else None), ("gp", signal.get("gp"))):
+                 # cf-1: no calibration is named for a quote whose stat's calibration has no fitted parameters (ca.calfb)
+                 ("cal", (q.get("ca") or {}).get("v") if sc and not (q.get("ca") or {}).get("calfb") else None),
+                 ("gp", signal.get("gp"))):
         if v:
             x[k] = v
     return rec, x
