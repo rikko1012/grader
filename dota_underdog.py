@@ -32,8 +32,8 @@ FAILED = "Grader could not read this feed just now"     # workspace_api._feed_st
 
 # The two stats Underdog lists for Dota, by EXACT stat code and label. Kills lands on the stat / period the PrizePicks Dota
 # rows use for Maps 1-2 kills ('MAPS 1-2 Kills', 'Maps 1-2'), so dota_history.attach reads Maps 1 and 2 of each series.
-# Fantasy points: Underdog's Dota scoring cannot be rebuilt from the DLTV fields Scout stores (kills, deaths, assists, hero,
-# GPM, XPM), so it gets the line and no history numbers (HISTORY = False).
+# Fantasy points: Underdog's Dota scoring table is not confirmed (FANTASY_SCORING.md, Codex 2026-12-03), so it gets the line and
+# no history numbers (HISTORY = False); its card says 'History unavailable for this scoring format'.
 STATS = {("kills_on_maps_1_2", "kills on maps 1+2"): ("MAPS 1-2 Kills", "Maps 1-2", True),
          ("fantasy_points_on_games_1_2", "fantasy points in games 1+2"): ("MAPS 1-2 Fantasy Points", "Maps 1-2", False)}
 HISTORY_STATS = {stat for stat, _p, h in STATS.values() if h}
@@ -129,9 +129,18 @@ def _num(v):
     return x if x == x and x not in (float("inf"), float("-inf")) else None
 
 
-def parse(body, now):
+def parse(body, now, adjusted=None):
     """Underdog's Dota body -> line rows for scheduled matches (scheduled_at > now). Only the two exact stats, balanced lines
-    paying 1.0x on every offered side (Underdog's standard line), and only the sides Underdog offers."""
+    paying 1.0x on every offered side (Underdog's standard line), and only the sides Underdog offers.
+
+    adjusted (Codex 2026-12-03 decision 1, for the capture branch claude/dota-capture-1203): pass a list and every line that
+    passes the same filters (id, status None/'active', the two exact stats, a number, a named player with a team, a match not
+    started, at least one offered side) but is NOT the standard line - line_type other than None/'balanced', or an offered side
+    whose multiplier is not 1.0 - is appended to it instead of being dropped. Such a row has the regular row's keys plus
+    'line_type' (Underdog's value as listed), and sides = {'over'|'under': {'multiplier': float or None}}: Underdog's own
+    per-side pick multiplier exactly as listed (None when Underdog lists none; never filled in as 1.0). It is a per-pick
+    multiplier, not an entry payout. The returned list (the default board) never contains these rows, with or without
+    adjusted; without it they are dropped as before."""
     apps = {a.get("id"): a for a in body.get("appearances") or [] if isinstance(a, dict)}
     players = {p.get("id"): p for p in body.get("players") or [] if isinstance(p, dict)}
     games = {g.get("id"): g for g in body.get("games") or [] if isinstance(g, dict)}
@@ -139,7 +148,8 @@ def parse(body, now):
     for ln in body.get("over_under_lines") or []:
         if not isinstance(ln, dict) or not ln.get("id") or ln.get("status") not in (None, "active"):
             continue
-        if ln.get("line_type") not in (None, "balanced"):
+        standard = ln.get("line_type") in (None, "balanced")
+        if not standard and adjusted is None:
             continue                                   # an adjusted line pays differently: not the standard line
         st = (ln.get("over_under") or {}).get("appearance_stat") or {}
         known = STATS.get((str(st.get("stat") or "").lower(), " ".join(str(st.get("display_stat") or "").lower().split())))
@@ -169,9 +179,14 @@ def parse(body, now):
         for o in ln.get("options") or []:
             if isinstance(o, dict) and o.get("choice") in ("higher", "lower") and o.get("status") in (None, "active"):
                 offered["over" if o["choice"] == "higher" else "under"] = _num(o.get("payout_multiplier"))
-        if not offered or any(m is not None and m != 1.0 for m in offered.values()):
-            continue                                   # nothing offered, or a boosted / discounted side: not standard
-        rows.append({"line_id": str(ln["id"]), "match_id": str(app["match_id"]), "player_id": str(app["player_id"]),
-                     "player": name, "team": team, "opponent": opp, "match": f"{away} vs {home}", "start": start, "stat": stat, "period": period,
-                     "line": line, "sides": {s: ({"multiplier": m} if m is not None else {}) for s, m in offered.items()}})
+        if not offered:
+            continue                                   # nothing offered
+        row = {"line_id": str(ln["id"]), "match_id": str(app["match_id"]), "player_id": str(app["player_id"]),
+               "player": name, "team": team, "opponent": opp, "match": f"{away} vs {home}", "start": start, "stat": stat, "period": period,
+               "line": line}
+        if not standard or any(m is not None and m != 1.0 for m in offered.values()):
+            if adjusted is not None:                   # a boosted / discounted side or line: kept apart for capture, never the board
+                adjusted.append({**row, "line_type": ln.get("line_type"), "sides": {s: {"multiplier": m} for s, m in offered.items()}})
+            continue
+        rows.append({**row, "sides": {s: ({"multiplier": m} if m is not None else {}) for s, m in offered.items()}})
     return rows
