@@ -392,25 +392,48 @@ def test_700_members_byte_identical_with_capture_on_and_admin_reads(tmp_path, mo
         for t in ad:
             t.start()
         t0 = time.time()
+        members_done, w_started, w_err, w_win = threading.Event(), threading.Event(), [], []
+
+        def writer():                                      # the forward job's recorder, writing through the member window
+            class O:
+                platform, stat, scope, event_id, player_id, variant = ("underdog", "points", "full_game", "e",
+                                                                       "nba:player:espn:1", "balanced")
+
+                def offered_sides(self):
+                    return ("over", "under")
+            w0 = time.time()
+            w_started.set()
+            try:
+                while True:                                # first pass writes 2,000 links; later passes are unchanged
+                    _write_batches(rec, O)
+                    if members_done.is_set():
+                        break
+            except Exception as e:                         # noqa: BLE001
+                w_err.append(repr(e))
+            w_win.extend([w0, time.time()])
+        wt = threading.Thread(target=writer, daemon=True) if rec is not None else None
+        if wt is not None:
+            wt.start()
+            assert w_started.wait(10)
         try:
+            m0 = time.time()
             with ThreadPoolExecutor(max_workers=700) as ex:
                 fut = list(ex.map(member, range(700)))
-                if rec is not None:
-                    class O:
-                        platform, stat, scope, event_id, player_id, variant = ("underdog", "points", "full_game", "e",
-                                                                               "nba:player:espn:1", "balanced")
-
-                        def offered_sides(self):
-                            return ("over", "under")
-                    _write_batches(rec, O)
+            m1 = time.time()
+            members_done.set()
+            if wt is not None:
+                wt.join(60)
         finally:
+            members_done.set()
             stop.set()
             for t in ad:
                 t.join(10)
         took = time.time() - t0
         monkeypatch.setattr(nba_capture, "page", orig)
         if rec is not None:
-            assert rec.close()["errors"] == 0
+            out = rec.close()
+            assert w_err == [] and out["errors"] == 0 and out["links_written"] == 2000, (w_err, out)
+            assert w_win[0] <= m0 and w_win[1] >= m1          # the writer ran through the whole member window
         assert [c for c, _, _ in fut if c != 200] == [] and took < 60, took
         assert admin_codes and set(admin_codes) == {200}
         assert len(member_page) == len(admin_codes)        # only the admin route reads the capture

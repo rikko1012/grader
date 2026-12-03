@@ -213,7 +213,8 @@ window is thinner than **7 days of capture runs and 50 games with a played actua
   connection, closed per request). Concurrent admin reads never block the writer (WAL; tested with 16 reader threads).
   With the flag off the cost is one env check per run.
   - load700 (`test_700_members_byte_identical_with_capture_on_and_admin_reads`, fixture world): 700 members at once on
-    the member model route while 4 admin threads page the capture and the recorder writes 2,000 links: all 200, no
+    the member model route while 4 admin threads page the capture and the recorder writes (2,000 new links, then
+    unchanged passes) through the whole member window: all 200, no
     member request reads the capture, member bodies byte-identical with the flag on and off.
 
 ## 8. Development results (DEVELOPMENT ONLY: not evidence for any claim)
@@ -279,6 +280,10 @@ Notes:
 - The forward cadence (~30-46 min) means a status change in the last hour before tip can be missed; the run-marker
   rule bounds the gap at 3 h but does not correct for it.
 - The history route returns the player's recent games only (60 in a sample read); enough for the half-lives used.
+- History files are refreshed only while the player is on the board. A player who leaves the board after his last
+  captured game (for example, hurt in that game) can keep that game `pending` in every later pull. Such rows are
+  dropped and counted (`pending`) and are missing for every model alike, so they shrink the sample but do not tilt the
+  comparison. How often this happens is not known before capture runs.
 
 ## 11. Versions
 
