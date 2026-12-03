@@ -132,7 +132,15 @@ def ud_two_stats():
     return body
 
 
-def test_fantasy_card_says_history_is_unavailable_for_its_scoring_format(monkeypatch):
+@pytest.mark.parametrize('card_data', ['0', None])
+def test_fantasy_card_says_history_is_unavailable_for_its_scoring_format(monkeypatch, card_data):
+    """SCOUT_DOTA_CARD_DATA=0: the Underdog fantasy card says HISTORY_UNAVAILABLE (Codex decision 2, the card before
+    dota-cards-1203). On (default): Underdog's scoring is owner-confirmed (dota_history.UD_FANTASY), so no such sentence; these rows
+    carry no last hits, so no series counts (never a guessed or 0 value)."""
+    if card_data is None:
+        monkeypatch.delenv('SCOUT_DOTA_CARD_DATA', raising=False)
+    else:
+        monkeypatch.setenv('SCOUT_DOTA_CARD_DATA', card_data)
     at = datetime.now(timezone.utc) - timedelta(days=2)
     rows = [(11, 1, at, 5, 2, 9, 'Hero', 500, 600, 1, 1, 'Team', 'Opponent'),
             (11, 2, at, 8, 3, 7, 'Hero', 500, 600, 1, 1, 'Team', 'Opponent')]
@@ -145,8 +153,12 @@ def test_fantasy_card_says_history_is_unavailable_for_its_scoring_format(monkeyp
     ud = {r['market']['stat']: r for r in b['records'] if r['offer']['platform'] == 'underdog'}
     st, doc = d.line_doc(None, 'dota', 'underdog', ud['MAPS 1-2 Fantasy Points']['offer']['offer_id'])
     assert st == 200
-    assert doc['history'] == {'series': [], 'tally': None, 'avg': None, 'unavailable': UNAVAILABLE}   # never a guessed or 0 value
-    assert all(ud['MAPS 1-2 Fantasy Points']['history'][k] is None for k in ('l5', 'l10', 'l20', 'avg'))
+    if card_data == '0':
+        assert doc['history'] == {'series': [], 'tally': None, 'avg': None, 'unavailable': UNAVAILABLE}   # never a guessed or 0 value
+        assert all(ud['MAPS 1-2 Fantasy Points']['history'][k] is None for k in ('l5', 'l10', 'l20', 'avg'))
+    else:
+        assert doc['history'] == {'series': [], 'tally': {'n': 0, 'over': 0, 'under': 0, 'push': 0}, 'avg': None}
+        assert ud['MAPS 1-2 Fantasy Points']['history']['avg'] is None
     # a kills row keeps its history and gets no such note (its card is unchanged)
     st, doc = d.line_doc(None, 'dota', 'underdog', ud['MAPS 1-2 Kills']['offer']['offer_id'])
     assert set(doc['history']) == {'series', 'tally', 'avg'} and [g['value'] for g in doc['history']['series']] == [13]

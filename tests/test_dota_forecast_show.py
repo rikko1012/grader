@@ -2,7 +2,7 @@
 
 End to end on the real engine: the capture worker (dota_forecast_worker) forecasts an Underdog offer captured through the board's
 own parse; the member board reads that journal through dota_estimates' in-memory index. Checks: flag off = today's board and
-cards byte for byte (against origin/main 0477ddc8's own modules, vendored); the exact offer revision only; offered sides only;
+cards byte for byte (against origin/main 3a4f4470's own modules, vendored); the exact offer revision only; offered sides only;
 the gradecore Dota policy decides the label (fail closed: no letter, no stake, no pick, slip_ok False, scout fields empty even
 if a cohort were promoted); reasons are the forecast's own consumed inputs with their measured effect; the build never opens
 SQLite; a missing journal is never created. No network, no database."""
@@ -31,7 +31,7 @@ from tests.test_workspace_dota_ud import isolated, join_ud_threads, one_line, ud
 
 EXPLANATION = ("Dota predictions are being evaluated against upcoming match results. "
                "Letter grades and stakes are not available yet.")
-MAIN = Path(__file__).parent / 'fixtures' / 'dota_main_0477ddc8'
+MAIN = Path(__file__).parent / 'fixtures' / 'dota_main_3a4f4470'
 PICK_FIELDS = ('side', 'p_side', 'p_over', 'p_under', 'grade', 'units', 'projection', 'range80', 'p_push')
 
 
@@ -345,11 +345,16 @@ def _run_board(monkeypatch, mod, hist, body, pp_doc, observed, saved, frozen):
         sys.modules['dota_history'], sys.modules['workspace_dota'] = keep
 
 
-def test_flag_off_board_and_cards_are_byte_identical_to_main(monkeypatch, tmp_path):
-    """SCOUT_DOTA_FORECAST_SHOW unset, the capture worker's journal and alias store present: the board body and every card are
-    byte-identical to origin/main 0477ddc8's own workspace_dota + dota_history on the same feeds and the same saved history.
-    (The 12-month / 600-row history window is a deliberate change of the READ, outside this comparison.)"""
+@pytest.mark.parametrize('card_data', [None, '0'])
+def test_flag_off_board_and_cards_are_byte_identical_to_main(monkeypatch, tmp_path, card_data):
+    """SCOUT_DOTA_FORECAST_SHOW unset: the board body and every card are byte-identical to origin/main 3a4f4470's own
+    workspace_dota + dota_history on the same feeds and the same saved history, with main's card data on (its default) and off
+    (SCOUT_DOTA_CARD_DATA=0). dota_history itself is unchanged from main on this branch."""
     monkeypatch.delenv('SCOUT_DOTA_FORECAST_SHOW', raising=False)
+    if card_data is None:
+        monkeypatch.delenv('SCOUT_DOTA_CARD_DATA', raising=False)
+    else:
+        monkeypatch.setenv('SCOUT_DOTA_CARD_DATA', card_data)
     monkeypatch.setenv('SCOUT_DOTA_PP_DIRECT', '0')
     monkeypatch.setenv('DOTA_FORECAST_DIR', str(tmp_path / 'forecast'))
     T = time.time()
@@ -374,4 +379,4 @@ def test_flag_off_board_and_cards_are_byte_identical_to_main(monkeypatch, tmp_pa
     assert len(recs) == 2 and {r['offer']['platform'] for r in recs} == {'prizepicks', 'underdog'}
     assert board_branch == board_main
     assert cards_branch == cards_main and len(cards_main) == 2
-    assert not any('dota_estimate' in r or 'player_data' in json.loads(cards_branch[k]) for r in recs for k in cards_branch)
+    assert not any('dota_estimate' in r for r in recs) and not any('dota' in json.loads(c)[1] for c in cards_branch.values())

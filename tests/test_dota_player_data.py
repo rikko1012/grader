@@ -197,7 +197,6 @@ def db(monkeypatch):
         monkeypatch.setattr(psycopg2, 'connect', box['db'].connect)
         return box['db']
     monkeypatch.setenv('DOTA_READ_DSN', 'dbname=x')
-    monkeypatch.setenv('SCOUT_DOTA_FORECAST_SHOW', '1')     # the year window, early game and lanes are SHOW-flag reads
     return use
 
 
@@ -314,7 +313,6 @@ def test_verified_alias_wins_and_conflicts_stay_unmatched(db, tmp_path, monkeypa
                             ('prizepicks', 'player', 'u-twin', '50', 'proven')])       # other platform: not this key
     before = path.read_bytes()
     monkeypatch.setenv('DOTA_FORECAST_DIR', str(tmp_path))
-    monkeypatch.setenv('SCOUT_DOTA_FORECAST_SHOW', '1')          # aliases are a SHOW-flag feature (off: exact nickname only)
     d = db(players=[(7, 'Player', 1, 1), (50, 'Twin', 1, 1), (51, 'TWIN', 2, 2), (60, 'Gone', 3, 3)],
            history=[row(1, 1, NOW - timedelta(days=1), pid=51), row(1, 2, NOW - timedelta(days=1), pid=51),
                     row(2, 1, NOW - timedelta(days=1), pid=7)])
@@ -383,82 +381,3 @@ def test_history_rows_come_through_a_server_side_cursor_in_chunks(monkeypatch):
     out = dota_history.read([rec(name='Player0')], at=NOW)
     assert seen['named'] == [('dota_card_history', True)] and seen['chunks'] == 4 and seen['closed']
     assert len(out['player0']['rows']) == 5000 and not any('dota.game_players p' in x for x in seen['plain'])
-
-
-def test_alias_store_is_ignored_with_the_show_flag_off(db, tmp_path, monkeypatch):
-    """SCOUT_DOTA_FORECAST_SHOW off (default): the capture worker's alias store never changes member history matching."""
-    path = store(tmp_path, [('underdog', 'player', 'u-twin', '51', 'proven')])
-    before = path.read_bytes()
-    monkeypatch.setenv('DOTA_FORECAST_DIR', str(tmp_path))
-    monkeypatch.delenv('SCOUT_DOTA_FORECAST_SHOW', raising=False)
-    db(players=[(50, 'Twin', 1, 1), (51, 'TWIN', 2, 2)], history=[row(1, 1, NOW - timedelta(days=1), pid=51)])
-    out = dota_history.read([ud_rec('Twin', 'u-twin')], at=NOW)
-    assert out == {} and dota_history.entry_for(ud_rec('Twin', 'u-twin'), out) is None   # colliding name: unmatched, as on main
-    assert path.read_bytes() == before
-
-
-def test_flag_off_reads_main_window_and_no_optional_selects(db, monkeypatch):
-    """SCOUT_DOTA_FORECAST_SHOW off: main's history read (6 months, 300 rows per player), no team early game or lane SELECT."""
-    monkeypatch.delenv('SCOUT_DOTA_FORECAST_SHOW', raising=False)
-    d = db(players=players(3), history=[row(1, 1, NOW - timedelta(days=1), pid=0)])
-    out = dota_history.read([rec(name='Player0'), rec(name='Player1')], at=NOW)
-    hist = [(q, p) for q, p in d.sql if 'dota.game_players p' in q]
-    assert len(hist) == 1 and hist[0][1]['window'] == '6 months' and hist[0][1]['cap'] == 300
-    assert not any('radiant_gold_lead_10 AS gold_lead' in q or 'game_player_lanes l' in q for q, _ in d.sql)
-    assert out['player0']['early_status'] == 'absent' and out['player0']['lane_status'] == 'absent'
-
-
-def test_flag_off_read_and_attach_equal_main(monkeypatch):
-    """SCOUT_DOTA_FORECAST_SHOW off: given the same database, the batched read + attach gives exactly main's records and games
-    (main = the vendored origin/main dota_history, one SELECT per player; here one batched SELECT for every player)."""
-    import copy
-    import importlib.util
-    from pathlib import Path
-    import psycopg2
-    spec = importlib.util.spec_from_file_location('dota_history_main_eq',
-                                                  Path(__file__).parent / 'fixtures' / 'dota_main_0477ddc8' / 'dota_history_main.py')
-    main = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(main)
-    monkeypatch.delenv('SCOUT_DOTA_FORECAST_SHOW', raising=False)
-    monkeypatch.setenv('DOTA_READ_DSN', 'dbname=x')
-    hist = (series_rows(25, pid=7) + series_rows(8, pid=8, start=NOW - timedelta(hours=5), maps=(1, 2, 3))
-            + [row(900, 1, NOW - timedelta(days=2), kills=None, pid=8)])
-    cands = [(7, 'Player', 2, 1), (8, 'Other', 3, 1), (9, 'Twin', 1, 2), (10, 'TWIN', 4, 2)]
-
-    def connect(main_mode):
-        class Cur:
-            def __enter__(s): return s
-            def __exit__(s, *a): pass
-            def execute(s, sql, params=None):
-                if 'FROM dota.players' in sql:
-                    s.out = [c[:3] for c in cands] if main_mode else list(cands)
-                elif 'dota.game_players' in sql and main_mode:
-                    s.out = [r[:13] for r in sorted((r for r in hist if r[-1] == params[0]), key=lambda r: (-r[2].timestamp(), r[1]))]
-                elif 'dota.game_players' in sql:
-                    s.out = sorted((r for r in hist if r[-1] in params['ids']), key=lambda r: (r[-1], -r[2].timestamp(), r[1]))
-                else:
-                    s.out = []
-            def fetchall(s): return s.out
-
-        class Con:
-            def set_session(s, **k): pass
-            def cursor(s, name=None, withhold=False):
-                if name:
-                    raise TypeError('no named cursors')
-                return Cur()
-            def close(s): pass
-        return lambda *a, **k: Con()
-    recs = [rec(stat=s, period=p, name=n, line=ln) for s in ('Kills', 'Assists', 'Deaths', 'Kills + Assists', 'Fantasy Points')
-            for p in ('Map 1', 'Map 3', 'Maps 1-2', 'Maps 1-3') for n in ('Player', 'Other', 'Twin', 'Nobody') for ln in (4.5, 30.5)]
-    monkeypatch.setattr(psycopg2, 'connect', connect(True))
-    saved_main = main.read(recs)
-    monkeypatch.setattr(psycopg2, 'connect', connect(False))
-    saved = dota_history.read(recs, at=NOW)
-    assert set(saved_main) == set(saved) == {'player', 'other'}
-    games = 0
-    for r in recs:
-        a, b = copy.deepcopy(r), copy.deepcopy(r)
-        ga, gb = main.attach(a, saved_main), dota_history.attach(b, saved)
-        assert ga == gb and a == b, (r['player']['name'], r['market'])
-        games += len(ga)
-    assert games > 100

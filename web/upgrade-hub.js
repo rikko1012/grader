@@ -34,7 +34,7 @@ export function mount(C) {
   const MX = R.me.features?.market_edge && typeof R.me.features.market_edge === 'object' ? R.me.features.market_edge : null;
   const $ = id => document.getElementById(id);
   const H = {minGrade:'all',sport:'all', book:'all', q:'', side:'all', sort:'start', stat:'all', league:'all', game:'all', onlyDiff:false, watched:false, freshOnly:false, soonOnly:false, movedOnly:false,
-    expanded:null, detail:null, detailDoc:null, detailState:'idle', detailSeq:0, histN:10, histSide:'over', pickSport:'all', pickStatus:'all',
+    expanded:null, detail:null, detailDoc:null, detailState:'idle', detailSeq:0, histN:10, histSide:'over', dotaAll:false, pickSport:'all', pickStatus:'all',
     page:0, section:'board', loading:false, seq:0, records:[], views:[], watch:[], alerts:[], seen:new Map(), notices:[], saveBusy:false, generating:false, batch:null, batchSaved:false,
     cardTab:'overview', view:'list', studioTab:'slip'};
   H.pendingOpen=null;H.graded=new Set();
@@ -642,23 +642,10 @@ export function mount(C) {
       <p class="h-history-note">Chances are for a decided result with every scoped map played; a push and a void are shown apart.</p>
       <div class="h-stat-groups">${reasons?`<section class="h-stat-group"><h5>What moved this estimate most</h5><ul class="h-dota-reasons">${reasons}</ul><p>Each figure: how far the estimate moves if that one input were at its typical value.</p></section>`:''}${lane}${(e.not_used||[]).length?`<section class="h-stat-group"><h5>Not used in this estimate</h5><p>${(e.not_used||[]).map(esc).join(' · ')}</p></section>`:''}</div></section>`;
   }
-  function dotaPlayerHtml(r,pd,side) {
-    if(!pd)return '';
-    const line=esc(r.offer.line), w=pd.window||{}, t=pd.tallies, a=pd.averages||{}, sh=pd.shares||{}, ea=pd.early||{}, la=pd.lanes||{};
-    const p1=v=>num(v)?`${(v*100).toFixed(1)}%`:'—';
-    const tallies=t?['l5','l10','l20'].map(k=>{const x=t[k];return `<div class="h-tile"><b>${x&&decidedOf(x)?hitFrac(x,side):'—'}</b><span>${k.toUpperCase()} · ${sideWord(side)} ${line}</span><small>${num(a[k])?'Avg '+f1(a[k]):'No results'}${x?.n&&x.n<+k.slice(1)?` · ${x.n} ${x.n===1?'series':'series'}`:''}</small></div>`;}).join(''):'';
-    const unit=pd.scope?.unit?`<p class="h-history-note">Each result is a ${esc(pd.scope.unit)}; ${esc(pd.scope.counted)} counted in the window.</p>`:'';
-    const shares=sh.maps?`<section class="h-stat-group"><h5>Share of team kills</h5><dl><div><dt>Kill share</dt><dd>${p1(sh.kill_share)}</dd></div><div><dt>Assist share <small>of teammates’ kills</small></dt><dd>${p1(sh.assist_share)}</dd></div><div><dt>Kill participation</dt><dd>${p1(sh.kill_participation)}</dd></div></dl><p>Totals over the newest ${esc(sh.maps)} maps with a full scoreboard.</p></section>`:'';
-    const early=ea.status==='ok'?`<section class="h-stat-group"><h5>Team at 10:00</h5><dl>${num(ea.gold_lead_10)?`<div><dt>Gold lead <small>${esc(ea.gold_lead_10_n)} maps</small></dt><dd>${signed(ea.gold_lead_10)}</dd></div>`:''}${num(ea.kills_10)?`<div><dt>Kills <small>${esc(ea.kills_10_n)} maps</small></dt><dd>${f1(ea.kills_10)}</dd></div>`:''}${num(ea.opponent_kills_10)?`<div><dt>Kills conceded <small>${esc(ea.opponent_kills_10_n)} maps</small></dt><dd>${f1(ea.opponent_kills_10)}</dd></div>`:''}</dl><p>Averages from ${esc(ea.oldest||'')} to ${esc(ea.newest||'')}. Not used in the estimate.</p></section>`:'';
-    const lanes=la.status==='ok'&&(la.games||[]).length?`<section class="h-stat-group"><h5>Past lane results</h5><dl>${num(la.avg_gold_diff10)?`<div><dt>Average lane gold at 10:00 <small>${esc(la.gold_diff10_n)} maps</small></dt><dd>${signed(la.avg_gold_diff10)}</dd></div>`:''}${la.games.slice(0,5).map(g=>`<div><dt>${esc(g.date||'')} <small>${esc(LANE_OF[g.lane]||g.lane||'')}${(g.opponents||[]).length?' vs '+esc(g.opponents.join(', ')):''}</small></dt><dd>${num(g.gold_diff10)?signed(g.gold_diff10):'—'}</dd></div>`).join('')}</dl></section>`:'';
-    const games=(pd.games||[]);
-    const table=games.length?`<details class="h-history-table h-dota-games"><summary>Game by game · ${esc(w.maps)} maps, ${esc(w.series)} series${w.games_shown?` (newest ${esc(w.games_shown)} shown)`:''}</summary><div class="h-scroll-x"><table><thead><tr><th>Date</th><th>Opponent</th><th>Map</th><th>Hero</th><th>Role</th><th>K/D/A</th><th>GPM/XPM</th><th>Counts</th></tr></thead><tbody>${games.map(g=>`<tr><td>${esc(g.date||'')}</td><td>${esc(g.opponent||'')}</td><td>${esc(g.map)}</td><td>${esc(g.hero||'—')}</td><td>${esc(g.role||'—')}</td><td>${esc(g.kills)}/${esc(g.deaths)}/${esc(g.assists)}</td><td>${esc(g.gpm??'—')}/${esc(g.xpm??'—')}</td><td>${g.counts_for_scope?'Yes':'—'}</td></tr>`).join('')}</tbody></table></div><p class="h-history-note">Counts = part of a complete ${esc(r.market.period_label||'')} result for this line.</p></details>`:'';
-    return `<section class="h-dota-player"><div class="h-sec-head"><h4>Player data</h4><small>${esc(pd.source||'')} · ${esc(w.span||'')}</small></div>${tallies?`<div class="h-history-summary">${tallies}</div>`:''}${unit}<div class="h-stat-groups">${shares}${early}${lanes}</div>${table}</section>`;
-  }
   function dotaHtml(r,doc,side) {
     const d=doc?.dota;
     if(r.sport!=='dota'||!d)return '';
-    return (d.estimate?dotaEstimateHtml(r,d.estimate,side):`<section class="h-dota-est"><div class="h-sec-head"><h4>Model estimate</h4></div><p class="h-history-note">${esc(d.no_estimate||'')}</p></section>`)+dotaPlayerHtml(r,doc.player_data,side);
+    return (d.estimate?dotaEstimateHtml(r,d.estimate,side):`<section class="h-dota-est"><div class="h-sec-head"><h4>Model estimate</h4></div><p class="h-history-note">${esc(d.no_estimate||'')}</p></section>`);   /* player data: main's dotaDataHtml */
   }
   /* ONE Grader cell: side, chance and the letter (or Lean Over/Under) together. No published side = both chances, no side shown */
   function scoutCell(r) {
@@ -1278,7 +1265,7 @@ export function mount(C) {
     const sd=offFact(r)?.model_side||r.scout.side;      /* os-3: a row with no pick opens on the model's own side and chance */
     /* #24: the card opens on Grader's side even when the app offers only the other one (it opened on the offered side: "Add Over 2.5"
        under a 28.7% chance while the board said Lean Under); decisionHtml then says that side is not offered here */
-    H.expanded=id;H.histN=10;H.histSide=sd==='over'||sd==='under'?sd:r.offer.over.offered?'over':r.offer.under.offered?'under':'over';
+    H.expanded=id;H.histN=10;H.dotaAll=false;H.histSide=sd==='over'||sd==='under'?sd:r.offer.over.offered?'over':r.offer.under.offered?'under':'over';
     $('hub-card').hidden=false;$('u-hub').classList.add('h-card-open');
     $('hub-card').setAttribute('aria-modal',String(!DESKTOP.matches));   /* journey 2026-11-30: on a phone the card covers the board */
     const done=selectDetail(id);
@@ -1363,7 +1350,7 @@ export function mount(C) {
     const mv=C.movesOf?C.movesOf(H.detailDoc):new Map();   /* the move only through movesOf: a same-day rematch gets none */
     const list=(H.detailDoc?.history?.series||[]).filter(g=>num(g.value)).slice(0,H.histN).map(g=>{const m=cm.get(g.date+'|'+g.opponent),k=mv.get(g.date+'|'+g.opponent);return m?{...g,closing:m.closing,...(k?{move:k}:{})}:g;});
     const sorted=list.map(g=>g.value).sort((a,b)=>a-b),mid=Math.floor(sorted.length/2),median=sorted.length?(sorted.length%2?sorted[mid]:(sorted[mid-1]+sorted[mid])/2):null;
-    if(list.length)el.innerHTML=C.chartSvg(list,r.offer.line,H.histSide,Math.max(260,Math.round(el.clientWidth)||560),{median});
+    if(list.length)el.innerHTML=C.chartSvg(list,r.offer.line,H.histSide,Math.max(260,Math.round(el.clientWidth)||560),dotaFP(H.detailDoc?.player_data)?{median,dp:2}:{median});
     const lel=box.querySelector('[data-hub-lh]');
     if(lel&&lh)lel.innerHTML=lhSvg(lh,Math.max(260,Math.round(lel.clientWidth)||560));
   }
@@ -1458,6 +1445,9 @@ export function mount(C) {
      Hedge statuses (day-to-day, questionable) are never shown. Every figure is read from what the card already loaded (the board
      record and its research doc): nothing is fetched, modelled or graded here. ---- */
   const f1 = v => String(Math.round(v*10)/10);
+  /* dota-cards-1203: a past result / average on an Underdog fantasy-point card always has 2 decimals (totals move in 0.02 steps, so
+     "70.5" could read as a push at line 70.5); every other card keeps f1 */
+  const resF = doc => dotaFP(doc?.player_data)?dotaFP2:f1;
   const ctxRows = doc => (doc?.context?.rows||[]).filter(f=>f&&f.label&&f.value!=null&&f.value!=='');
   const ctxRow = (doc,label) => ctxRows(doc).find(f=>f.label===label);
   const ctxVal = (doc,label) => ctxRow(doc,label)?.value;
@@ -1524,7 +1514,7 @@ export function mount(C) {
     const ten=all.slice(0,10);
     if(ten.length>=3&&Number.isFinite(line)){
       const avg=ten.reduce((a,g)=>a+g.value,0)/ten.length, srt=ten.map(g=>g.value).sort((a,b)=>a-b), m=Math.floor(srt.length/2), med=srt.length%2?srt[m]:(srt[m-1]+srt[m])/2;
-      const text=`Averaged <b>${f1(avg)}</b>, median <b>${f1(med)}</b> over the last ${ten.length} · line ${esc(r.offer.line)}`;
+      const F=resF(doc), text=`Averaged <b>${F(avg)}</b>, median <b>${F(med)}</b> over the last ${ten.length} · line ${esc(r.offer.line)}`;
       if(toward(avg)&&toward(med))add(text,1);
       else if(away(avg)&&away(med))add(text,-1);
       else add(`${text} <small>(the two do not agree on a side)</small>`,0);
@@ -1626,15 +1616,15 @@ export function mount(C) {
     const line=Number(r.offer.line), games=(H.detailDoc?.history?.series||[]).filter(g=>num(g.value)).slice(0,20);
     /* #31: the empty message only when there really is no log; the board's saved counts ("Went Under in 3 of the last 10") are one */
     if(Number.isFinite(line)&&!games.length&&H.detailState!=='loading'&&!hltvOnly(r)&&Object.values(C.tallies(r)||{}).some(t=>t&&t.n>0))return '';
-    if(!Number.isFinite(line)||!games.length)return '<p class="h-history-note h-insight-empty">'+(H.detailState==='loading'?'Loading current-line insights…':'No comparable game log for this exact stat and period. Check the Stats tab for available context.')+'</p>';
+    if(!Number.isFinite(line)||!games.length)return '<p class="h-history-note h-insight-empty">'+(H.detailState==='loading'?'Loading current-line insights…':dotaNoSeries(H.detailDoc)||'No comparable game log for this exact stat and period. Check the Stats tab for available context.')+'</p>';
     const ten=games.slice(0,10), values=ten.map(g=>g.value), over=values.filter(x=>x>line).length, under=values.filter(x=>x<line).length, pushes=values.length-over-under;
     const avg=values.reduce((a,b)=>a+b,0)/values.length, sorted=[...values].sort((a,b)=>a-b), middle=Math.floor(values.length/2), median=values.length%2?sorted[middle]:(sorted[middle-1]+sorted[middle])/2;
     const last5=values.slice(0,5), previous5=values.slice(5,10), mean=xs=>xs.reduce((a,b)=>a+b,0)/xs.length;
     const tile=(label,value,sub)=>`<div><span>${label}</span><b>${value}</b><small>${sub}</small></div>`;
     const streakSide=values[0]>line?'Over':values[0]<line?'Under':'Push';let streak=0;
     for(const value of values){if((value>line?'Over':value<line?'Under':'Push')!==streakSide)break;streak++;}
-    const trend=previous5.length===5?`Last 5 average <b>${f1(mean(last5))}</b> vs <b>${f1(mean(previous5))}</b> in the previous 5.`:'';
-    return `<div class="h-insight-stats" aria-label="Key stats at the current line">${tile('Over '+esc(line),values.length-pushes?over+'/'+(values.length-pushes):'—','Last '+values.length+' results'+(pushes?', '+(values.length-pushes)+' decided':''))}${tile('Under '+esc(line),values.length-pushes?under+'/'+(values.length-pushes):'—',pushes+' '+(pushes===1?'push':'pushes')+' kept separate')}${tile('Average / median',f1(avg)+' / '+f1(median),esc(r.history?.scope_label||r.market.period_label))}${tile('Recent range',f1(sorted[0])+'–'+f1(sorted[sorted.length-1]),'Observed results, not a forecast')}</div><details class="h-insight-more"><summary>More supporting stats</summary><p>${trend}</p><p>Average result was <b>${f1(Math.abs(avg-line))}</b> ${avg>=line?'above':'below'} today’s line. Latest sequence: <b>${streak} ${streakSide}${streak>1?' results':' result'}</b> at this line.</p><small>${r.research_only&&r.history?.scope!==r.market.period?'Regulation-time history for this stat; check the app’s settlement period.':'Uses the same stat and period as this prop.'} Historical counts are not a predicted chance; a streak does not make the next result due.</small></details>`;
+    const F=resF(H.detailDoc), trend=previous5.length===5?`Last 5 average <b>${F(mean(last5))}</b> vs <b>${F(mean(previous5))}</b> in the previous 5.`:'';
+    return `<div class="h-insight-stats" aria-label="Key stats at the current line">${tile('Over '+esc(line),values.length-pushes?over+'/'+(values.length-pushes):'—','Last '+values.length+' results'+(pushes?', '+(values.length-pushes)+' decided':''))}${tile('Under '+esc(line),values.length-pushes?under+'/'+(values.length-pushes):'—',pushes+' '+(pushes===1?'push':'pushes')+' kept separate')}${tile('Average / median',F(avg)+' / '+F(median),esc(r.history?.scope_label||r.market.period_label))}${tile('Recent range',F(sorted[0])+'–'+F(sorted[sorted.length-1]),'Observed results, not a forecast')}</div><details class="h-insight-more"><summary>More supporting stats</summary><p>${trend}</p><p>Average result was <b>${F(Math.abs(avg-line))}</b> ${avg>=line?'above':'below'} today’s line. Latest sequence: <b>${streak} ${streakSide}${streak>1?' results':' result'}</b> at this line.</p><small>${r.research_only&&r.history?.scope!==r.market.period?'Regulation-time history for this stat; check the app’s settlement period.':'Uses the same stat and period as this prop.'} Historical counts are not a predicted chance; a streak does not make the next result due.</small></details>`;
   }
   function whyHtml(r) {
     const f=whyFacts(r), {lean,side,graded}=f, Side=sideWord(side);
@@ -1651,18 +1641,82 @@ export function mount(C) {
       ${H.detailState==='loading'?'<p class="h-history-note">Loading the rest of this player’s research…</p>':''}
       ${graded?'<p class="h-why-key"><span><i class="h-why-dot is-used"></i>Used in the grade</span><span><i class="h-why-dot"></i>Not used in the grade</span></p>':''}</section>`;
   }
+  /* dota-cards-1203 (SCOUT_DOTA_CARD_DATA, server default on): the player's DLTV data on a Dota card, drawn only from doc.player_data
+     (no key = the card as before). Recent games (newest 10, then Show all), the L5/L10/L20 averages on the hit tiles, kill share and
+     assist participation, past lane results and the team's early game. An Underdog fantasy-point line (scope.stat 'fantasy_points',
+     the owner-confirmed Underdog scoring computed by the server) also lists each game's last hits and fantasy points; a PrizePicks
+     fantasy-point line has no games, tallies or shares (its history is the server's own sentence). The team block comes only when
+     its newest game is recent. A block that is not 'ok' is not drawn and no status word is ever shown. Past results only: nothing
+     here is a forecast, a grade or a stake. */
+  const DOTA_LANE={safe:'Safe lane',mid:'Mid lane',off:'Off lane'}, DOTA_EARLY_DAYS=45;
+  const dotaD1=v=>(Math.round(v*10)/10).toFixed(1);
+  const dotaSigned=v=>num(v)?(Math.round(v)>0?'+':Math.round(v)<0?'−':'')+Math.abs(Math.round(v)).toLocaleString('en-US'):'—';
+  const dotaDay=d=>{const t=Date.parse(String(d||'')+'T00:00:00Z');return Number.isFinite(t)?t:null;};
+  const dotaDate=d=>{const t=dotaDay(d);if(t==null)return '—';const x=new Date(t);return x.toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC',...(x.getUTCFullYear()!==new Date().getUTCFullYear()?{year:'numeric'}:{})});};
+  const dotaText=v=>v==null||v===''?'—':esc(v);
+  const dotaFP=pd=>pd?.scope?.stat==='fantasy_points';
+  const dotaFP2=v=>num(v)?v.toFixed(2):'—';
+  /* a Dota card with per-game rows but no complete series for this line (e.g. no Map 1 + Map 2 pair, or a stat not recorded):
+     one definite sentence, never "the counts above" (there are none) */
+  function dotaNoSeries(doc) {
+    const pd=doc?.player_data, sc=pd?.scope;
+    if(!pd||!Array.isArray(pd.games)||!pd.games.length||(doc?.history?.series||[]).length||!sc?.stat_supported||!Array.isArray(sc.maps)||!sc.maps.length)return '';
+    const span=pd.window?.span, what=sc.maps.length>1?`Maps ${sc.maps.join('-')} series with ${sc.maps.length===2?'both':'all'} maps and every stat recorded`:`Map ${sc.maps[0]} game with the stat recorded`;
+    return `No ${esc(what)}${span?` in the last ${esc(span)}`:''}.`;
+  }
+  function dotaAvg(r,doc,n) {
+    const pd=r.sport==='dota'?doc?.player_data:null, a=pd?.averages?.['l'+n];
+    return num(a)?`<small class="h-dota-avg">Average ${dotaFP(pd)?dotaFP2(a):dotaD1(a)}</small>`:'';
+  }
+  function dotaDataHtml(r,doc) {
+    const pd=doc?.player_data;
+    if(r.sport!=='dota'||!pd||typeof pd!=='object')return '';
+    const out=[], games=Array.isArray(pd.games)?pd.games:[], total=num(pd.games_total)?pd.games_total:games.length;
+    if(games.length){
+      const shown=H.dotaAll?games:games.slice(0,10), unit=pd.scope?.unit, span=pd.window?.span, fp=dotaFP(pd);
+      const kda=g=>[g.kills,g.deaths,g.assists].map(v=>num(v)?v:'—').join('/');
+      /* the map number sits under the date (one column fewer, so an Underdog fantasy card's LH and FP fit at 390 px) */
+      const rows=shown.map(g=>`<tr${g.counts_for_scope?' class="is-counted"':''}><td><span class="h-dota-date">${dotaDate(g.date)}</span>${num(g.map)?`<small class="h-dota-map">Map ${g.map}</small>`:''}</td><td>${dotaText(g.opponent)}</td><td>${dotaText(g.hero)}</td><td class="h-number">${kda(g)}</td>${fp?`<td class="h-number">${num(g.last_hits)?g.last_hits:'—'}</td><td class="h-number h-dota-fp">${dotaFP2(g.fp)}</td>`:''}<td class="h-dota-in">${g.counts_for_scope?'<span aria-hidden="true">✓</span><span class="u-sr">Counted</span>':'<span aria-hidden="true">—</span><span class="u-sr">Not counted</span>'}</td></tr>`).join('');
+      out.push(`<section class="h-h2h h-dota-games" aria-labelledby="hub-dota-games"><div class="h-sec-head"><h4 id="hub-dota-games">Recent games</h4><small>${total.toLocaleString('en-US')} ${total===1?'game':'games'}${span?` · last ${esc(span)}`:''}</small></div>
+        <div class="h-scroll-x"><table class="h-dota-table${fp?' is-fp':''}"><thead><tr><th>Date</th><th>Opponent</th><th>Hero</th><th>K/D/A</th>${fp?'<th><abbr title="Last hits">LH</abbr></th><th><abbr title="Fantasy points">FP</abbr></th>':''}<th><span aria-hidden="true">Line</span><span class="u-sr">Counts for this line</span></th></tr></thead><tbody>${rows}</tbody></table></div>
+        ${games.length>10?`<button class="h-link h-dota-all" data-hub="dota-games" aria-expanded="${H.dotaAll?'true':'false'}">${H.dotaAll?'Show newest 10':total>games.length?`Show newest ${games.length.toLocaleString('en-US')} games`:`Show all ${games.length.toLocaleString('en-US')} games`}</button>`:''}
+        <p class="h-history-note">Newest first${unit?`. ✓ = counted in this line’s ${esc(unit)}`:''}.${fp?' LH = last hits. FP = fantasy points: 3 per kill, 2 per assist, −1 per death, 0.02 per last hit.':''}${total>games.length?` The newest ${games.length} of ${total.toLocaleString('en-US')} games are listed.`:''}</p></section>`);
+    }
+    const sh=pd.shares;
+    if(sh&&num(sh.maps)&&sh.maps>0&&(num(sh.kill_share)||num(sh.assist_share))){
+      out.push(`<section class="h-h2h h-dota-shares"><div class="h-sec-head"><h4>Kill share and assist participation</h4></div><div class="h-mini-tiles">
+        <div><b>${num(sh.kill_share)?pct(sh.kill_share):'—'}</b><span>Kill share · of the team’s kills</span></div>
+        <div><b>${num(sh.assist_share)?pct(sh.assist_share):'—'}</b><span>Assist participation · assists per teammate kill</span></div></div>
+        <p class="h-history-note">Totals over the newest ${sh.maps} ${sh.maps===1?'game':'games'} with a full scoreboard.</p></section>`);
+    }
+    const ln=pd.lanes, lanes=ln&&ln.status==='ok'&&Array.isArray(ln.games)?ln.games:[];
+    if(lanes.length){
+      const rows=lanes.map(g=>`<tr><td>${dotaDate(g.date)}</td><td>${esc(DOTA_LANE[g.lane]||'—')}</td><td>${(g.opponents||[]).filter(Boolean).map(esc).join(', ')||'—'}</td><td class="h-number">${dotaSigned(g.gold_diff10)}</td><td class="h-number">${num(g.lh_10)?g.lh_10:'—'}</td></tr>`).join('');
+      out.push(`<section class="h-h2h h-dota-lanes"><div class="h-sec-head"><h4>Lane results</h4></div>
+        <div class="h-scroll-x"><table class="h-dota-table"><thead><tr><th>Date</th><th>Lane</th><th>Against</th><th>Gold at 10:00</th><th>Last hits</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <p class="h-history-note">Gold difference against the opposing lane at 10:00.${num(ln.avg_gold_diff10)&&num(ln.gold_diff10_n)?` Average <b>${dotaSigned(ln.avg_gold_diff10)}</b> over the newest ${ln.gold_diff10_n} ${ln.gold_diff10_n===1?'lane':'lanes'}.`:''}</p></section>`);
+    }
+    const e=pd.early, newest=dotaDay(e?.newest);
+    if(e&&e.status==='ok'&&newest!=null&&Math.floor(Date.now()/864e5)-newest/864e5<=DOTA_EARLY_DAYS&&(num(e.gold_lead_10)||num(e.kills_10))){
+      out.push(`<section class="h-h2h h-dota-early"><div class="h-sec-head"><h4>Team early game</h4></div><div class="h-mini-tiles">
+        <div><b>${dotaSigned(e.gold_lead_10)}</b><span>Average gold lead at 10:00 · ${e.gold_lead_10_n} ${e.gold_lead_10_n===1?'game':'games'}</span></div>
+        <div><b>${num(e.kills_10)?dotaD1(e.kills_10):'—'}${num(e.opponent_kills_10)?` <em>vs ${dotaD1(e.opponent_kills_10)}</em>`:''}</b><span>Average kills at 10:00 · ${e.kills_10_n} ${e.kills_10_n===1?'game':'games'}</span></div></div>
+        <p class="h-history-note">The team’s newest ${e.maps} ${e.maps===1?'game':'games'} with 10:00 values, ${dotaDate(e.oldest)} to ${dotaDate(e.newest)}.</p></section>`);
+    }
+    return out.join('');
+  }
   function overviewHtml(r) {
     const side=H.histSide, line=r.offer.line, doc=H.detailDoc, moves=C.movesOf?C.movesOf(doc):new Map();   /* SCOUT_LINE_MOVE_NOTES: a bumped past game says so under its row */
     const all=(doc?.history?.series||[]).filter(g=>num(g.value)), series=all.slice(0,H.histN);
     const sorted=series.map(g=>g.value).sort((a,b)=>a-b), mid=Math.floor(sorted.length/2);
-    const median=sorted.length?(sorted.length%2?sorted[mid]:(sorted[mid-1]+sorted[mid])/2):null;
+    const median=sorted.length?(sorted.length%2?sorted[mid]:(sorted[mid-1]+sorted[mid])/2):null, fp2=dotaFP(doc?.player_data);
     const tile=(value,label,extra='',cls='')=>`<div class="h-tile${cls}"><b>${value}</b><span>${label}</span>${extra}</div>`;
     /* card-and-chips 2026-11-06: no result on file at any window (e.g. a Q1 line whose period has no saved results) = no row of
        three dashes; the Why section names the full-game log instead */
     const noTiles=[5,10,20].every(n=>!windowTally(r,all,n)&&!(n!==10&&C.hitsPending(r)));
     const hitTiles=noTiles?'':[5,10,20].map(n=>{
       const t=windowTally(r,all,n), pending=!t&&n!==10&&C.hitsPending(r);
-      return tile(t?hitFrac(t,side):pending?'<i class="h-hit-wait" aria-hidden="true"></i>':'—',`L${n} · ${sideWord(side)} ${esc(line)}`,t&&t.n<n?`<small>${t.n} ${unitWord(r,t.n)}${t.push?` · ${pushNote(t)}`:''}</small>`:t?.push?`<small>${pushNote(t)}</small>`:'',H.histN===n?' is-window':'');
+      return tile(t?hitFrac(t,side):pending?'<i class="h-hit-wait" aria-hidden="true"></i>':'—',`L${n} · ${sideWord(side)} ${esc(line)}`,(t&&t.n<n?`<small>${t.n} ${unitWord(r,t.n)}${t.push?` · ${pushNote(t)}`:''}</small>`:t?.push?`<small>${pushNote(t)}</small>`:'')+dotaAvg(r,doc,n),H.histN===n?' is-window':'');
     }).join('');
     const hh=doc?.h2h, h2hTile=hh?.opponent&&hh.n?tile(hitFrac(hh,side),`H2H vs ${esc(hh.opponent)} · ${sideWord(side)}`,hh.push?`<small>${pushNote(hh)}</small>`:''):'';
     const se=COLS?C.tallies(r).season:null, seasonTile=se?.n?tile(hitFrac(se,side),`Season · ${sideWord(side)} ${esc(line)}`,se.push?`<small>${pushNote(se)}</small>`:''):'';
@@ -1676,15 +1730,16 @@ export function mount(C) {
     const closingTable=cl?.n?`<details class="h-history-table h-closing-table"><summary>L10 vs closing lines${cl.eligible?` (${cl.n} eligible ${cl.n===1?'game':'games'})`:''}${cl.platform_label?` · ${esc(cl.platform_label)}`:''}</summary><div class="h-scroll-x"><table><thead><tr><th>Date</th><th>Opponent</th><th>Result</th><th>Closing line</th><th>At closing</th></tr></thead><tbody>${(cl.games||[]).map(g=>`<tr><td>${esc(g.date)}</td><td>${esc(g.opponent)}</td><td>${esc(g.value)}</td><td>${esc(g.closing)}</td><td class="h-at-${esc(String(g.at).toLowerCase())}">${esc(g.at)}</td></tr>${movedRow(g.move,5)}`).join('')}</tbody></table></div></details>`:'';
     const chart=H.detailState==='loading'?'<p class="h-detail-loading">Loading this player’s saved results…</p>'
       :H.detailState==='error'?''
-      :series.length?`<div class="h-history-chart" data-hub-chart role="img" aria-label="${series.length} past results compared with ${side} ${esc(line)}"></div><div class="h-legend"><span><i class="hit"></i>${sideWord(side)} hit</span><span><i class="miss"></i>Miss</span><span><i class="push"></i>Push</span><span><i class="line"></i>Line ${esc(line)}</span>${median!=null?`<span><i class="median"></i>Median ${esc(Math.round(median*10)/10)}</span>`:''}</div><details class="h-history-table"><summary>View dates and results</summary><div class="h-scroll-x"><table><thead><tr><th>Date</th><th>Opponent</th><th>Result</th><th>At ${esc(line)}</th></tr></thead><tbody>${series.map(g=>`<tr><td>${esc(g.date)}</td><td>${esc(g.opponent)}${matchNote(g)}</td><td>${g.zero_filled?`${esc(g.value)} <small>not listed by the source</small>`:esc(g.value)}</td><td class="h-at-${atLine(g.value,line).toLowerCase()}">${atLine(g.value,line)}</td></tr>${movedRow(moves.get(g.date+'|'+g.opponent),4)}`).join('')}</tbody></table></div></details>`
+      :series.length?`<div class="h-history-chart" data-hub-chart role="img" aria-label="${series.length} past results compared with ${side} ${esc(line)}"></div><div class="h-legend"><span><i class="hit"></i>${sideWord(side)} hit</span><span><i class="miss"></i>Miss</span><span><i class="push"></i>Push</span><span><i class="line"></i>Line ${esc(line)}</span>${median!=null?`<span><i class="median"></i>Median ${esc(fp2?median.toFixed(2):Math.round(median*10)/10)}</span>`:''}</div><details class="h-history-table"><summary>View dates and results</summary><div class="h-scroll-x"><table><thead><tr><th>Date</th><th>Opponent</th><th>Result</th><th>At ${esc(line)}</th></tr></thead><tbody>${series.map(g=>`<tr><td>${esc(g.date)}</td><td>${esc(g.opponent)}${matchNote(g)}</td><td>${g.zero_filled?`${esc(g.value)} <small>not listed by the source</small>`:fp2?g.value.toFixed(2):esc(g.value)}</td><td class="h-at-${atLine(g.value,line).toLowerCase()}">${atLine(g.value,line)}</td></tr>${movedRow(moves.get(g.date+'|'+g.opponent),4)}`).join('')}</tbody></table></div></details>`
       :doc?.history?.unavailable?`<p class="h-detail-loading">${esc(doc.history.unavailable)}</p>`   /* Dota fantasy points (Codex 2026-12-03): the server's own words, no counts */
+      :dotaNoSeries(doc)?`<p class="h-detail-loading">${dotaNoSeries(doc)}</p>`   /* Dota per-game rows below, no complete series: a definite fact */
       :'<p class="h-detail-loading">Game-by-game results are not available for this market. The counts above come from its saved board summary.</p>';
     const lh=doc?.history?.line_history, avgClose=num(lh?.avg_closing_l10)?tile(esc(lh.avg_closing_l10),'Avg closing line',`<small>last ${lh.closing_n_l10} ${lh.closing_eligible?'eligible ':''}${lh.closing_n_l10===1?'game':'games'} · ${esc(lh.closing_platform)}</small>`,' is-closing'):'';
     return `${r.research_only?`<p class="h-history-note">${esc(r.scout.validation.detail)}</p>`:''}${dotaHtml(r,doc,side)}${whyHtml(r)}${PX().grade?PX().grade(r,doc,pxCtx(r)):''}${r.extra?extraOffer(r):''}<div class="h-history-summary">${hitTiles}${h2hTile}${seasonTile}${closingTile}${avgClose}</div>
       <section class="h-history-panel"><div class="h-sec-head"><h4>Last ${series.length||H.histN} results · ${sideWord(side)} ${esc(line)}</h4><div class="h-history-controls"><div class="h-segment" role="group" aria-label="History window">${[5,10,20].map(n=>`<button data-hub="history-window" data-id="${n}" aria-pressed="${H.histN===n}">L${n}</button>`).join('')}</div></div></div>
-        ${series.length?`<p class="h-history-stats"><span>Average <b>${(series.reduce((a,g)=>a+g.value,0)/series.length).toFixed(1)}</b></span>${V2?`<span>Median <b>${median.toFixed(1)}</b></span>`:''}<span>${series.length} ${unitWord(r,series.length)}${series.length<H.histN?' shown':''}</span></p>`:''}
+        ${series.length?`<p class="h-history-stats"><span>Average <b>${(series.reduce((a,g)=>a+g.value,0)/series.length).toFixed(fp2?2:1)}</b></span>${V2?`<span>Median <b>${median.toFixed(fp2?2:1)}</b></span>`:''}<span>${series.length} ${unitWord(r,series.length)}${series.length<H.histN?' shown':''}</span></p>`:''}
         ${chart}<p class="h-history-note">History uses today’s selected line, not the closing lines. Past hit rate is not a predicted chance.</p>${closingTable}</section>
-      ${lineHistHtml(doc?.history?.line_history)}
+      ${dotaDataHtml(r,doc)}${lineHistHtml(doc?.history?.line_history)}
       ${h2hHtml(hh,line,side,moves)}${P('report')&&!r.extra?'<p class="h-report-row"><button class="h-link" data-hub="report-open">Report a problem with this line</button></p>':''}`;
   }
   /* Lines: the card's Compare lines and the old drawer's Books table in one place: every book and line for this prop, its prices,
@@ -2848,7 +2903,7 @@ export function mount(C) {
     'card-close'(){closeCard();},
     'card-tab'(id){if(!CARD_TABS.some(t=>t[0]===id))return;H.cardTab=id;paintDetail();$('hub-card-body').scrollTop=0;$('hub-tab-'+id)?.focus({preventScroll:true});},
     'genie-ask'(q){genieAsk(q);},
-    'detail-line':selectDetail,'detail-retry'(){selectDetail(H.detail);},'history-side'(id){H.histSide=id==='under'?'under':'over';paintDetail();},'history-window'(id){H.histN=Number(id);paintDetail();},
+    'detail-line':selectDetail,'detail-retry'(){selectDetail(H.detail);},'history-side'(id){H.histSide=id==='under'?'under':'over';paintDetail();},'history-window'(id){H.histN=Number(id);paintDetail();},'dota-games'(){H.dotaAll=!H.dotaAll;paintBody();},
     'detail-add-other'(){const r=rec(H.detail);if(!r||r.extra||C.oneSided(r)||!r.scout.side||notOffered(r))return;const o=r.scout.side==='over'?'under':'over';
       if(C.onSlip(r))return revealSlip(r);if(H.detailState!=='ready'||unavailableReason(r)||C.started(r)||!r.offer[o]?.offered||r.offer[r.scout.side]?.offered)return;C.addLeg(r,o);refreshSlip();},
     'add-alt'(id){const r=rec(id),a=offeredAlt(r);if(!a)return;if(C.onSlip(a))return revealSlip(a);C.addLeg(a,nfSide(r));refreshSlip();paintBoard();if(cardOpen())paintDetail();},

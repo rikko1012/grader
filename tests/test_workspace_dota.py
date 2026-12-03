@@ -90,7 +90,6 @@ def test_card_history_reads_a_year_of_games(monkeypatch):
         def cursor(self): return Cur()
         def close(self): pass
     monkeypatch.setenv('DOTA_READ_DSN','dbname=x')
-    monkeypatch.setenv('SCOUT_DOTA_FORECAST_SHOW','1')          # the year window is a SHOW-flag read (off: main's 6 months)
     monkeypatch.setattr(psycopg2,'connect',lambda *a,**k:Con())
     rec={'player':{'name':'Player'}}
     out=dota_history.read([rec])

@@ -74,13 +74,52 @@ def match_players(names, candidates):
 # games of it. HISTORY_ROWS bounds one player's rows (about 100 series x 3 maps a year).
 HISTORY_WINDOW = '12 months'
 HISTORY_ROWS = 600
-# SCOUT_DOTA_FORECAST_SHOW off (the default): main's card history read exactly (6 months, 300 rows per player, no team early
-# game / lane SELECTs), so the member board, card and line_doc stay byte-identical to main with the flag off.
-MAIN_WINDOW = '6 months'
-MAIN_ROWS = 300
+# SCOUT_DOTA_CARD_DATA=0 restores the read exactly as origin/main 0477ddc8 made it: 6 months / 300 rows per player, exact unique
+# nickname only (no alias store), no availability filter in attach(), no capability / early-game / lane SELECTs (and workspace_dota
+# keeps no per-offer entries). tests/test_dota_cards.py runs main's read+attach on the same fake rows to prove it.
+OFF_HISTORY_WINDOW = '6 months'
+OFF_HISTORY_ROWS = 300
+
+
+def card_data_enabled():
+    """SCOUT_DOTA_CARD_DATA (default on). '0' = the Dota card, board tallies and history read exactly as before dota-cards-1203."""
+    return os.environ.get('SCOUT_DOTA_CARD_DATA', '1').strip() != '0'
+
+
 # Every connection is read-only at the server (default_transaction_read_only) as well as in the driver session; the grader
 # never writes schema dota. statement_timeout bounds each SELECT of a board refresh.
 RO_OPTIONS = '-c default_transaction_read_only=on -c statement_timeout=5000'
+
+
+# Underdog Dota fantasy points - OWNER-CONFIRMED scoring (owner message 2026-12-03, "League of Legends & Dota2": Kill 3, Assist 2,
+# Death -1, Creep Score (CS) / Last Hits (LH) 0.02 fantasy points; the same table as Underdog's official esports Pick'em scoring
+# page). The ONE place the formula lives: per map FP = 3*kills + 2*assists - 1*deaths + 0.02*last_hits (dota.game_players
+# .last_hits; denies do NOT count; no bonuses). Underdog lines only: PrizePicks' Dota fantasy scoring is not confirmed, so its
+# fantasy lines keep 'History unavailable for this scoring format' (workspace_dota.history_supported).
+UD_FANTASY = {'kills': 3, 'assists': 2, 'deaths': -1, 'last_hits': 0.02}
+_UD_FANTASY_CENTS = {k: int(round(v * 100)) for k, v in UD_FANTASY.items()}     # exact integer hundredths (300, 200, -100, 2)
+
+
+def ud_fantasy_cents(kills, deaths, assists, last_hits):
+    """One map's Underdog fantasy points in integer hundredths; None when any input is NULL (never zero-filled). Sum these over
+    the scoped maps and divide by 100 once (fantasy_value), so a total equal to the line compares exactly (a push)."""
+    vals = {'kills': kills, 'deaths': deaths, 'assists': assists, 'last_hits': last_hits}
+    if any(v is None for v in vals.values()):
+        return None
+    return sum(_UD_FANTASY_CENTS[k] * int(v) for k, v in vals.items())
+
+
+def fantasy_value(cents):
+    """Integer hundredths -> fantasy points (2 decimals): the float JSON gives for the same decimal (e.g. 6324 -> 63.24)."""
+    return None if cents is None else round(cents / 100, 2)
+
+
+def is_ud_fantasy(record):
+    """An Underdog fantasy-point line (the only fantasy lines with a confirmed scoring table, UD_FANTASY)."""
+    try:
+        return (record['offer']['platform'] == 'underdog' and 'fantasy' in str(record['market']['stat']).casefold())
+    except (KeyError, TypeError):
+        return False
 
 
 class WriteRefused(RuntimeError):
@@ -161,10 +200,6 @@ def alias_store_path():
     return Path(base) / 'aliases.db'
 
 
-def aliases_on():
-    return os.environ.get('SCOUT_DOTA_FORECAST_SHOW') == '1'
-
-
 def verified_aliases(keys):
     """{(platform, platform player id): DLTV player id, or None when the latest event is a conflict / revocation} from the
     grader-owned alias store (dota_identity: append-only alias_events, 'proven' by an exact proof chain or 'owner_confirmed'),
@@ -222,11 +257,14 @@ def read(records, at=None):
     if not dsn or not records:
         return {}
     at = at or datetime.now(timezone.utc)
+    on = card_data_enabled()
+    span, cap = (HISTORY_WINDOW, HISTORY_ROWS) if on else (OFF_HISTORY_WINDOW, OFF_HISTORY_ROWS)
     con = _connect_ro(dsn)
     out = {}
     try:
         with con.cursor() as c:
-            caps = pdata.caps_from(_select(c, pdata.CAPS_SQL))
+            # flag off: no capability SELECT (so no first_seen_at column, no early game, no lanes) - main's two statements' worth
+            caps = pdata.caps_from(_select(c, pdata.CAPS_SQL)) if on else pdata.caps_from(())
             names = {norm_name(r['player']['name']) for r in records}
             # Bounded candidate set; the name comparison itself happens in Python.
             candidates = _select(c, pdata.PLAYERS_SQL)
@@ -235,9 +273,7 @@ def read(records, at=None):
             identities = match_players(names, candidates)
             unique = {name: (*m[0], teams.get(m[0][0])) for name, m in identities.items() if len(m) == 1}
             # Verified stable-id aliases (grader-owned store) take precedence over the name for their records.
-            # Only with SCOUT_DOTA_FORECAST_SHOW=1: with it off the member board matches by exact nickname as before, even when
-            # the capture worker (SCOUT_DOTA_FORECAST_JOB) has written the alias store.
-            aliases = verified_aliases({k for k in map(platform_key, records) if k is not None}) if aliases_on() else {}
+            aliases = verified_aliases({k for k in map(platform_key, records) if k is not None}) if on else {}
             for k, dltv in aliases.items():
                 if dltv is None:
                     out[alias_key(k)] = None                    # conflicted / revoked: unmatched, never by name
@@ -248,8 +284,6 @@ def read(records, at=None):
             if not unique:
                 return out
             ids = sorted({pid for pid, _, _ in unique.values()})
-            show = aliases_on()
-            span, cap = (HISTORY_WINDOW, HISTORY_ROWS) if show else (MAIN_WINDOW, MAIN_ROWS)
             window = dict(at=at, window=span)
             by_pid = _history(con, c, pdata.history_sql(caps), dict(window, ids=ids, cap=cap))
             for name, (pid, role, team) in unique.items():
@@ -258,7 +292,7 @@ def read(records, at=None):
                              'cap': cap, 'team_id': team if team is not None else (rows[0][9] if rows else None),
                              'early_status': 'absent', 'lane_status': 'absent'}
             entries = [e for e in out.values() if e]
-            if show and caps['early']:
+            if caps['early']:
                 teams = sorted({e['team_id'] for e in entries if e['team_id'] is not None})
                 try:
                     early = pdata.early_by_team(_select(c, pdata.EARLY_SQL, dict(window, teams=teams, cap=pdata.EARLY_ROWS))) if teams else {}
@@ -267,7 +301,7 @@ def read(records, at=None):
                 except Exception:
                     for e in entries:
                         e['early_status'] = 'failed'
-            if show and caps['lanes']:
+            if caps['lanes']:
                 try:
                     rows = _select(c, pdata.LANES_SQL, dict(window, ids=ids, per=pdata.LANE_MAPS, cap=pdata.LANE_ROWS + 1))
                     if len(rows) > pdata.LANE_ROWS:
@@ -290,20 +324,30 @@ def attach(record, saved):
     maps = scope_numbers(record['market']['period'])
     stat = record['market']['stat'].casefold()
     columns = (3,5) if 'kills' in stat and 'assists' in stat else ((3,) if 'kills' in stat else (5,) if 'assists' in stat else (4,) if 'deaths' in stat else ())
-    if not entry or not maps or not columns:
+    on = card_data_enabled()
+    fantasy = on and is_ud_fantasy(record)   # Underdog fantasy points: UD_FANTASY over the same maps (never other platforms)
+    if not entry or not maps or not (columns or fantasy):
         return []
     import dota_player_data as pdata
-    ref = pdata.reference(record)
+    ref = pdata.reference(record) if on else None          # flag off: no availability filter (origin/main)
     groups = {}
     for row in entry['rows']:
         if row[1] in maps and pdata.available(row, ref):
             groups.setdefault(row[0],{})[row[1]]=row
     games=[]
     for sid, rows in groups.items():
-        if set(rows) != set(maps) or any(rows[m][col] is None for m in maps for col in columns):
+        if set(rows) != set(maps):
             continue
+        if fantasy:
+            value = pdata.fantasy_total(rows, maps)          # None unless all four inputs are recorded on every scoped map
+            if value is None:
+                continue
+        elif any(rows[m][col] is None for m in maps for col in columns):
+            continue
+        else:
+            value = sum(rows[m][col] for m in maps for col in columns)
         first=rows[maps[0]]
-        games.append({'id':str(sid),'date':first[2].isoformat(),'value':sum(rows[m][col] for m in maps for col in columns),
+        games.append({'id':str(sid),'date':first[2].isoformat(),'value':value,
                       'opponent':first[12] if first[9]==first[10] else first[11], 'source':'DLTV',
                       'heroes':[rows[m][6] for m in maps]})
     games=sorted(games,key=lambda x:x['date'],reverse=True)[:20]
@@ -312,6 +356,8 @@ def attach(record, saved):
     from workspace_expansion import _tally
     record['history'].update({f'l{n}':_tally(games,record['offer']['line'],n) for n in (5,10,20)})
     record['history']['avg']=sum(g['value'] for g in games[:10])/len(games[:10]) if games else None
+    if fantasy and games:
+        record['history']['avg']=round(record['history']['avg'], 2)
     return games
 
 

@@ -1620,12 +1620,22 @@ html[data-upgrade] .h-save.u-dialog form>div>button{flex:none;height:auto;min-he
 .h-gen-markets>p{margin:4px 0 8px;color:#a8b4c5;font-size:12px}
 #hub-generation-markets-list{display:flex;flex-wrap:wrap;gap:6px 14px}
 #hub-generation-markets-list label{display:inline-flex;align-items:center;gap:6px;min-height:32px}
+/* dota-cards-1203: the Dota card player data (web/upgrade-hub.js dotaDataHtml); tables stay inside the card at 390px */
+#u-hub .h-card .h-dota-table td,#u-hub .h-card .h-dota-table th{padding:6px 6px}
+#u-hub .h-card .h-dota-table td{overflow-wrap:anywhere}
+#u-hub .h-card .h-dota-table td.h-number{white-space:nowrap;font-variant-numeric:tabular-nums}
+#u-hub .h-card .h-dota-table td.h-dota-in{text-align:center;color:#93a4b9}
+#u-hub .h-card .h-dota-table tr.is-counted td.h-dota-in{color:#8ab6ff;font-weight:600}
+#u-hub .h-card .h-dota-all{display:inline-flex;align-items:center;margin-top:4px;padding-left:0;min-height:32px}
+#u-hub .h-card .h-dota-table .h-dota-date{display:block;white-space:nowrap}#u-hub .h-card .h-dota-table .h-dota-map{display:block;color:#93a4b9;font-size:11px;white-space:nowrap}
+#u-hub .h-card .h-dota-table abbr{text-decoration:none;cursor:help}
+#u-hub .h-card .h-dota-avg{display:block;color:#93a4b9;font-size:11px}
+@media (max-width:480px){#u-hub .h-card .h-dota-table{font-size:11.5px}#u-hub .h-card .h-dota-table td,#u-hub .h-card .h-dota-table th{padding:5px 4px}}
 
 /* Dota model estimates (SCOUT_DOTA_FORECAST_SHOW): same tiles and stat groups as the rest of the card, one blue accent */
 #u-hub .h-dota-explain{margin:10px 0 0;padding:9px 11px;border-left:2px solid #4b6d99;background:#141a22;font-size:12.5px;line-height:1.5;color:#dbe4ef}
-#u-hub .h-dota-est .h-stat-groups,#u-hub .h-dota-player .h-stat-groups{margin-top:10px}
+#u-hub .h-dota-est .h-stat-groups{margin-top:10px}
 #u-hub .h-dota-reasons li{margin:3px 0}
 #u-hub .h-dota-eff{font:600 11.5px 'DM Mono',monospace;color:#9cc4ff;white-space:nowrap}
 #u-hub .h-dota-eff.down{color:#a1b0c3}
-#u-hub .h-dota-games table{min-width:560px}
 #u-hub .h-dota-cell .h-direction-options b{color:#9cc4ff}

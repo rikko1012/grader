@@ -185,7 +185,8 @@ def _player_data(rec):
 def test_dota_model_estimate_on_the_board_and_the_card(browser, env, monkeypatch, size, journal):
     """SCOUT_DOTA_FORECAST_SHOW=1, a real frozen forecast: the board row shows the offered side's chance with "Model estimate" (no
     letter, no Lean, no stake, no add); the card shows the estimate, the exact explanation, measured reasons, the lane matchup and
-    the player data; no validation numbers anywhere; no horizontal scroll at 390 px or on desktop."""
+    the player data (main's Dota card data, dota-cards-1203); no validation numbers anywhere; no horizontal scroll at 390 px or on
+    desktop."""
     import dota_estimates as est
     import dota_history
     import dota_underdog as du
@@ -223,11 +224,11 @@ def test_dota_model_estimate_on_the_board_and_the_card(browser, env, monkeypatch
         page.locator('.h-player').filter(has_text='11').first.click()
         page.locator('#hub-card-title').wait_for(timeout=10000)
         page.locator('.h-dota-est').first.wait_for(timeout=10000)
-        page.locator('.h-dota-player').first.wait_for(timeout=10000)
+        page.locator('.h-dota-games').first.wait_for(timeout=10000)
         card = page.locator('#hub-card').inner_text()
         assert EXPLANATION in card and 'Model estimate' in card
-        for words in ('What moved this estimate most', 'Lane matchup', 'Lane partner', 'Opposite lane', 'Player data',
-                      'Kill share', 'Assist share', 'Kill participation', 'Team at 10:00', 'Past lane results', 'Game by game',
+        for words in ('What moved this estimate most', 'Lane matchup', 'Lane partner', 'Opposite lane', 'Recent games',
+                      'Kill share and assist participation', 'Lane results', 'Team early game', 'Average',
                       'Not used in this estimate', '80% range'):
             assert words.lower() in card.lower(), words           # group headings are upper-cased by CSS
         for banned in ('undefined', 'NaN', 'Stake', 'Add Over', 'Add Under', 'Lean Over', 'threshold', 'Brier', 'log loss',
@@ -235,14 +236,15 @@ def test_dota_model_estimate_on_the_board_and_the_card(browser, env, monkeypatch
             assert banned.lower() not in card.replace(EXPLANATION, '').lower(), banned   # ('stakes' is in the explanation)
         assert page.locator('#hub-card [data-hub="detail-add"]').count() == 0
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
-        page.locator('.h-dota-games summary').click()
+        page.locator('[data-hub="dota-games"]').first.click()          # Show all games
         page.wait_for_timeout(200)
+        assert page.locator('.h-dota-games tbody tr').count() > 10
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
         shot = __import__('os').environ.get('DOTA_SHOW_SHOTS')
         if shot:                                              # optional review screenshots (never in CI)
             page.locator('#hub-card').screenshot(path=f"{shot}/dota_card_{size['width']}.png")
             page.locator('.h-dota-est').first.screenshot(path=f"{shot}/dota_est_{size['width']}.png")
-            page.locator('.h-dota-player').first.screenshot(path=f"{shot}/dota_player_{size['width']}.png")
+            page.locator('.h-dota-games').first.screenshot(path=f"{shot}/dota_player_{size['width']}.png")
             page.locator('.h-dota-cell').first.screenshot(path=f"{shot}/dota_cell_{size['width']}.png")
     finally:
         c.close()

@@ -32,8 +32,9 @@ FAILED = "Grader could not read this feed just now"     # workspace_api._feed_st
 
 # The two stats Underdog lists for Dota, by EXACT stat code and label. Kills lands on the stat / period the PrizePicks Dota
 # rows use for Maps 1-2 kills ('MAPS 1-2 Kills', 'Maps 1-2'), so dota_history.attach reads Maps 1 and 2 of each series.
-# Fantasy points: Underdog's Dota scoring table is not confirmed (FANTASY_SCORING.md, Codex 2026-12-03), so it gets the line and
-# no history numbers (HISTORY = False); its card says 'History unavailable for this scoring format'.
+# Fantasy points: HISTORY = False here (not a kills stat). Its history comes from the owner-confirmed Underdog scoring
+# (dota_history.UD_FANTASY, owner 2026-12-03) when SCOUT_DOTA_CARD_DATA is on (workspace_dota._ud_part / history_supported);
+# with it off the card says 'History unavailable for this scoring format', as before.
 STATS = {("kills_on_maps_1_2", "kills on maps 1+2"): ("MAPS 1-2 Kills", "Maps 1-2", True),
          ("fantasy_points_on_games_1_2", "fantasy points in games 1+2"): ("MAPS 1-2 Fantasy Points", "Maps 1-2", False)}
 HISTORY_STATS = {stat for stat, _p, h in STATS.values() if h}
