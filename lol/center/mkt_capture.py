@@ -26,7 +26,8 @@ What it does, ONLY when LOL_MKT_CAPTURE=1 (worker process only - python -m lol.c
 - Bounded storage, NEVER deleted (holdout rows must survive): hard caps CAP_PAYLOAD / CAP_LINK rows; at a cap new rows
   are skipped and counted (skipped_cap_payload / skipped_cap_link, visible in the worker's forecast counts). Sizes
   measured in SQLite (2026-12-03, 600 Bo3 payloads with 3 kill lines per game + 4,800 links): payload ~1.25 KB/row,
-  link ~0.28 KB/row, cycle peak ~1.2 MB Python memory. Caps 400k x 1.25 KB + 1M x 0.28 KB = ~0.78 GB at most; expected
+  link ~0.28 KB/row (split inferred from the measured total), cycle peak ~1.2 MB Python memory. Caps 600k x 1.25 KB + 1M x
+  0.28 KB = ~1.03 GB at most; expected
   ~1-3 MB/day while LoL lines are open (Worlds: ~1,300 saved forecasts/day), 0 when none are.
 """
 import json
@@ -39,8 +40,9 @@ from . import store
 
 VERSION = "mkc-1"
 FLAG = "LOL_MKT_CAPTURE"
-CAP_PAYLOAD = 400_000           # rows, never deleted: at the cap new payload rows are skipped and counted
+CAP_PAYLOAD = 600_000           # rows, never deleted: at the cap new payload rows are skipped and counted (~1,900/day x 200 d = 380k)
 CAP_LINK = 1_000_000            # rows, never deleted (2,500 saved forecasts/day x 200-day holdout = 500k, 2x margin)
+MISS_NEAR_MAX = 8               # near-start listings whose names a miss stores (bounded)
 STALE_S = 600                   # a found answer whose feed fetch is older than this = the feed is failing (stale cache)
 BACKOFF_S = (60, 900)           # breaker back-off: first, max (doubles per consecutive failed cycle)
 _BREAKER = {"until": None, "fails": 0}
@@ -254,15 +256,17 @@ def _plan_key(con, k, rec, market, now, counts, t0):
 
 def miss_reason(team, opp, start):
     """For a not-found lookup: open moneyline listings within the match window of the start, and whether either team name
-    appears in one - read from lol/odds' CACHED events only (no fetch). Splits 'no listing' from 'name miss' for the
-    registration gate. None when no cached events."""
+    appears in one - read from lol/odds' CACHED events only (no fetch) - plus the first MISS_NEAR_MAX of those listings'
+    outcome names and start, so a reviewer can tell 'no market for this match' from 'name miss' for the registration gate.
+    None when no cached events."""
     try:
         from .. import odds, teams
         events = (odds._EV or {}).get("data")
         if events is None:
             return None
         want = odds.when(start) if start else None
-        near = team_seen = opp_seen = 0
+        near, names = 0, []
+        team_seen = opp_seen = 0
         for ev in events:
             ml = next((m for m in ev.get("markets") or [] if m.get("sportsMarketType") == "moneyline"), None)
             if not ml or ml.get("closed"):
@@ -272,8 +276,10 @@ def miss_reason(team, opp, start):
                 continue
             near += 1
             outs = odds._jl(ml.get("outcomes")) or []
+            if len(names) < MISS_NEAR_MAX:
+                names.append({"teams": [str(x)[:60] for x in outs[:2]], "start": ml.get("gameStartTime")})
             team_seen |= any(teams.same_team(team, x) for x in outs)
             opp_seen |= bool(opp) and any(teams.same_team(opp, x) for x in outs)
-        return {"open_near_start": near, "team_seen": bool(team_seen), "opp_seen": bool(opp_seen)}
+        return {"open_near_start": near, "team_seen": bool(team_seen), "opp_seen": bool(opp_seen), "near": names}
     except Exception as e:      # noqa: BLE001 - diagnostics only
         return {"error": type(e).__name__}

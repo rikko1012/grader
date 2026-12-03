@@ -239,6 +239,8 @@ def test_a_miss_records_whether_a_listing_was_open_near_the_start(con, monkeypat
     pl = json.loads(con.execute("SELECT payload FROM lol_mkt_capture").fetchone()[0])
     assert pl["found"] is False and pl["miss"]["open_near_start"] >= 1 and pl["miss"]["team_seen"] is True
     assert pl["miss"]["opp_seen"] is False
+    near = pl["miss"]["near"]                                            # the near-start listings' names, for a manual check
+    assert 1 <= len(near) <= mkt_capture.MISS_NEAR_MAX and any("FURIA" in t for x in near for t in x["teams"]) and near[0]["start"]
 
 
 def test_member_board_is_byte_identical_with_the_flag_on_or_off(con, tmp_path, monkeypatch):
@@ -253,7 +255,9 @@ def test_member_board_is_byte_identical_with_the_flag_on_or_off(con, tmp_path, m
         con.commit()
         c = forecast.run(con, db, market=fake_market([]))
         assert c["saved"] == 1 and (("mkc1" in c) == (flag == "1"))
-        boards[flag] = json.dumps(forecast.board(con, now=at), sort_keys=True, default=str)
+        b = forecast.board(con, now=at)
+        assert len(b["rows"]) == 1 and b["rows"][0]["forecast"]["line"]         # a real member row, not an empty board
+        boards[flag] = json.dumps(b, sort_keys=True, default=str)
     assert boards["0"] == boards["1"]
     assert con.execute("SELECT COUNT(*) FROM lol_mkt_capture_link").fetchone()[0] == 1
 
