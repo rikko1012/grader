@@ -133,7 +133,9 @@ class FantasyFormula(Mapping):
 # Hits (LH) 0.02 fantasy points". Identical to the owner's formula (owner message 2026-12-03). The page lists no denies, no
 # bonuses and no rounding rule; it says "Projections are only for the maps listed. In a Maps 1-2 projection, Map 3 does not
 # count", "A player must play in all games/maps stated in their projection to be considered active", and a forfeit voids
-# every pick on the match. It also says help articles are "general information, not the official Terms".
+# every pick on the match. It also says help articles are "general information, not the official Terms". Ties: Underdog's
+# "Tied or voided picks" (https://help.underdogsports.com/en/articles/8974260-tied-or-voided-picks, updated 2026-11-25, fetched
+# 2026-12-03T18:45Z): "In the event of a tied projection, that projection will be voided" (a tie is void, not a push).
 UD_FANTASY = FantasyFormula(
     {'kills': 3, 'assists': 2, 'deaths': -1, 'last_hits': 0.02},
     formula_version='ud-dota-fp-1', platform='underdog', stat='Fantasy Points in Games 1+2',
@@ -141,7 +143,8 @@ UD_FANTASY = FantasyFormula(
     source_title="Pick'em Scoring - Esports (Underdog help centre), section 'League of Legends & Dota2'",
     source_updated='2026-02-25', fetched_at='2026-12-03T17:23:00Z',
     confirmed_by='owner message 2026-12-03 + official help-centre page (same four weights)', confirmed_at='2026-12-03',
-    last_hits_column='dota.game_players.last_hits (denies not counted: the page lists none)')
+    last_hits_column='dota.game_players.last_hits (denies not counted: the page lists none)',
+    tie_rule='void (https://help.underdogsports.com/en/articles/8974260-tied-or-voided-picks, updated 2026-11-25)')
 _UD_FANTASY_CENTS = {k: int(round(v * 100)) for k, v in UD_FANTASY.items()}     # exact integer hundredths (300, 200, -100, 2)
 
 

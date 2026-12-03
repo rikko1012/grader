@@ -3,7 +3,8 @@ and last hits (research / shadow only: never a letter, a stake, a Lean or a slip
 
 Scoring: dota_history.UD_FANTASY (formula_version ud-dota-fp-1, owner + official Underdog help-centre page, identical weights):
 per map FP = 3*kills + 2*assists - 1*deaths + 0.02*last_hits. Totals are kept on an exact integer grid of 2 cents (one unit =
-one last hit = 0.02 FP; one kill = 150 units), so a total equal to the line is an exact push. PrizePicks Dota fantasy scoring is
+one last hit = 0.02 FP; one kill = 150 units), so a total equal to the line is an exact tie (p_push), which Underdog voids
+(help centre articles/8974260: "In the event of a tied projection, that projection will be voided"). PrizePicks Dota fantasy scoring is
 not confirmed: no PrizePicks fantasy line is forecast.
 
 Model (dota-fantasy-1):
@@ -18,7 +19,9 @@ Model (dota-fantasy-1):
   map-to-map dependence. The fantasy total of a group is 3K + 2A - D + 0.02LH summed over its maps; groups are mixed with the
   engine's equal-series weights, then tilted to the mean of the four marginal means (the engine's unbiased-mean rule).
 - independent_pmf() is the comparison baseline only: the same groups, marginals and tilt, with the four stats combined as if
-  independent (product of their per-stat two-map marginals). It is never stored as a forecast.
+  independent (product of their per-stat two-map marginals). Its summary is frozen beside each forecast
+  ('independence_baseline', with the history baseline 'history_baseline') so DOTA-FAN-1's comparators stay computable after a
+  refit; it is never a forecast and never shown.
 Probabilities are conditional on both scoped maps being played (p_void is reported apart, as for the other Dota stats).
 
 Nothing in this module is imported by a member request. The capture worker (dota_forecast_worker) calls it only when
@@ -53,9 +56,11 @@ SETTINGS = {'lh_glm': 'poisson quasi-likelihood ridge, alpha 20, z-scored featur
             'weights': 'equal per series (engine bootstrap)', 'tilt': 'exponential tilt to the sum of marginal means',
             'grid': '2 cents', 'maps': [1, 2]}
 BASE = Path(__file__).resolve().parent
-# gradecore/dota_protocol/FANTASY_EVAL_PROTOCOL.md (DOTA-FAN-1), registered 2026-12-03 before any fantasy forecast existed.
+# gradecore/dota_protocol/FANTASY_EVAL_PROTOCOL.md (DOTA-FAN-1 revision 2), registered 2026-12-03 before any fantasy forecast
+# existed; supersedes revision 1 (sha256 c359510950714d87e1c2f4584145dfa914e24e144bbf4ab562929269cd6d3899).
 PROTOCOL = 'DOTA-FAN-1'
-PROTOCOL_SHA256 = 'c359510950714d87e1c2f4584145dfa914e24e144bbf4ab562929269cd6d3899'
+PROTOCOL_REVISION = 2
+PROTOCOL_SHA256 = '03d96960ac9c8defb6141967ec3ed82197bf448512f00fa85c815fba820b7f88'
 
 
 def enabled():
@@ -99,39 +104,74 @@ def line_cents(line):
     return int(round(float(line) * 100))
 
 
-def observed_result(forecast, games, lh_index):
-    """Outcome of a frozen fantasy forecast from stored DLTV results (research outcome, not a platform settlement record).
+RESCHEDULE_VOID_S = 36 * 3600         # Underdog: a new start more than 36 hours after the original scheduled start voids
 
-    games: map dicts of the forecast's DLTV series (engine shape). lh_index: {(map_id, player_id): last_hits}.
-    void_map_not_played: the finished series provably ended before map 2. dnp_or_standin: a scoped map has a full scoreboard
-    without the player (Underdog: "A player must play in all games/maps stated in their projection to be considered
-    active"). unknown: a stat is missing. A total equal to the line (in cents) is 'push', reported apart."""
-    from dota_projection_candidate import series_length
+
+def _ts(v):
+    from datetime import datetime, timezone
+    t = datetime.fromisoformat(str(v).replace('Z', '+00:00').replace(' ', 'T'))
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def observed_result(forecast, games, lh_index, series):
+    """Outcome of a frozen fantasy forecast from stored DLTV results under Underdog's own void rules (a research outcome, not a
+    platform settlement record). DOTA-FAN-1 section 2.
+
+    games: map dicts of the forecast's DLTV series (engine shape). lh_index: {(map_id, player_id): last_hits}. series: the DLTV
+    series record {'status', 'started_at', 'score1', 'score2', 'map_starts': {number: games.started_at}, optional 'forfeit'}
+    (None: no record yet -> pending). -> None while pending, else a dict with 'result' (over / under / void / None) and
+    'status', checked in this order:
+      void_started_before_made_at  the actual start (map 1's games.started_at, else series.started_at) is at or before made_at
+                                   (Underdog: "Any picks used after the start of a game/event will be graded as a Void");
+      void_rescheduled_36h         the actual start is more than 36 h after the offer's start_utc frozen in the forecast;
+      void_forfeit                 only where the record marks a forfeit (DLTV has no such marker today);
+      unknown_possible_forfeit     the series score counts a scoped map that has no scoreboard (a forfeit or a missing scrape:
+                                   DLTV cannot tell) - never scored;
+      void_map_not_played          the series ended before map 2;
+      dnp_or_standin               a full scoreboard on a scoped map without the player ("must play in all games/maps");
+      unknown                      a stat is missing;
+      void_tie                     the total equals the line to the cent (Underdog: "a tied projection will be voided");
+      observed_stat_only           over / under."""
+    if not series or series.get('status') != 'finished':
+        return None
     sid = str(forecast['dltv']['series_id'])
     pid = str(forecast['dltv']['player_id'])
-    series = [g for g in games if str(g['series_id']) == sid]
-    scoped = {g['number']: g for g in series if g['number'] in MAPS}
+    series_games = [g for g in games if str(g['series_id']) == sid]
+    starts = series.get('map_starts') or {}
+    actual = starts.get(1) or starts.get('1') or series.get('started_at')
+    if actual is None:
+        return {'result': None, 'status': 'unknown', 'reason': 'series_start_unavailable'}
+    if _ts(actual) <= _ts(forecast['made_at']):
+        return {'result': 'void', 'status': 'void_started_before_made_at', 'actual_start': actual}
+    if (_ts(actual) - _ts(forecast['start_utc'])).total_seconds() > RESCHEDULE_VOID_S:
+        return {'result': 'void', 'status': 'void_rescheduled_36h', 'actual_start': actual}
+    if series.get('forfeit') is True:
+        return {'result': 'void', 'status': 'void_forfeit'}
+    scoped = {g['number']: g for g in series_games if g['number'] in MAPS}
+    score = [series.get('score1'), series.get('score2')]
+    played = sum(score) if all(_num(x) for x in score) else None
+    if played is not None and any(m <= played and m not in scoped for m in MAPS):
+        return {'result': None, 'status': 'unknown_possible_forfeit', 'maps_scored': played, 'maps_recorded': sorted(scoped)}
     if set(scoped) != set(MAPS):
-        length = series_length(series)
-        if length is not None and max(MAPS) > length:
-            return {'result': 'void', 'status': 'void_map_not_played', 'maps_played': length}
-        return None
+        if played is not None and played < max(MAPS):
+            return {'result': 'void', 'status': 'void_map_not_played', 'maps_played': played}
+        return {'result': None, 'status': 'unknown', 'reason': 'scoped_map_missing'}
     total = 0
     for m in MAPS:
         g = scoped[m]
         me = [p for p in g['players'] if str(p.get('player_id')) == pid]
         if not me:
-            return {'result': 'void', 'status': 'dnp_or_standin'} if len(g['players']) >= 10 else \
-                {'result': None, 'status': 'unknown'}
+            return {'result': 'void', 'status': 'dnp_or_standin'} if len(g['players']) >= 10 else                 {'result': None, 'status': 'unknown', 'reason': 'partial_scoreboard'}
         p = me[0]
         c = map_cents(p.get('kills'), p.get('assists'), p.get('deaths'), lh_index.get((g['map_id'], p['player_id'])))
         if c is None:
-            return {'result': None, 'status': 'unknown'}
+            return {'result': None, 'status': 'unknown', 'reason': 'stat_missing'}
         total += c
     line = line_cents(forecast['identity']['line'])
-    return {'actual': dota_history.fantasy_value(total), 'actual_cents': total, 'status': 'observed_stat_only',
-            'result': 'over' if total > line else 'under' if total < line else 'push',
-            'formula_version': FORMULA.formula_version}
+    out = {'actual': dota_history.fantasy_value(total), 'actual_cents': total, 'formula_version': FORMULA.formula_version}
+    if total == line:
+        return {**out, 'result': 'void', 'status': 'void_tie'}
+    return {**out, 'result': 'over' if total > line else 'under', 'status': 'observed_stat_only'}
 
 
 # ------------------------------------------------------------------------------------------------------------ last hits
@@ -531,6 +571,35 @@ def fit(history, maps, lh_index, kad_bundle):
     return body
 
 
+HISTORY_MAPS = 10
+HISTORY_SD_FLOOR = 5.0
+
+
+def history_baseline(rows, lh_of, line):
+    """DOTA-FAN-1's diagnostic history comparator, frozen at made_at: the player's fantasy points on the last HISTORY_MAPS maps
+    of rows (History.before: available before made_at, 183 days, own series excluded, most recent first) with all four stats;
+    Normal(mean = 2 x per-map mean, sd = max(sqrt(2) x sample sd, 5)). Continuous: no tie mass."""
+    from statistics import NormalDist
+    pts, ids = [], []
+    for row in rows:
+        c = map_cents(row.get('kills'), row.get('assists'), row.get('deaths'), lh_of(row))
+        if c is None:
+            continue
+        pts.append(c / 100)
+        ids.append(row.get('map_id'))
+        if len(pts) == HISTORY_MAPS:
+            break
+    n = len(pts)
+    if n < 2:
+        return {'n': n, 'map_ids': ids, 'normal_mean': None, 'normal_sd': None, 'p_over': None, 'p_under': None}
+    mean = sum(pts) / n
+    sd = math.sqrt(sum((x - mean) ** 2 for x in pts) / (n - 1))
+    nm, ns = 2 * mean, max(math.sqrt(2) * sd, HISTORY_SD_FLOOR)
+    p_under = NormalDist(nm, ns).cdf(float(line))
+    return {'n': n, 'map_ids': ids, 'per_map_mean': mean, 'per_map_sd': sd, 'normal_mean': nm, 'normal_sd': ns,
+            'p_over': 1 - p_under, 'p_under': p_under}
+
+
 def project(record, fixture, history, kad_bundle, fbundle, as_of, lh_index):
     """One fantasy forecast (the engine project()'s roster and timing checks, then the joint distribution). Raises ValueError
     like the engine when the fixture, roster, history or residual pool is not good enough."""
@@ -578,6 +647,7 @@ def project(record, fixture, history, kad_bundle, fbundle, as_of, lh_index):
     arr, pool_name = pool(fbundle['residual_rows'], as_of, p['role'], fixture['series_id'])
     r = fbundle['lh_model']['nb_size']
     dist, _ = distribution(base3, lh_base, r, arr, record['offer']['line'])
+    ind, _ = distribution(base3, lh_base, r, arr, record['offer']['line'], model='independent')
     played = history.map_played_probability({q['team_id'] for q in players}, fixture.get('best_of'), list(MAPS), as_of,
                                             fixture['series_id'])
     out = {**dist, 'p_void': None if played['p_played'] is None else 1 - played['p_played'], 'void_basis': played,
@@ -585,6 +655,9 @@ def project(record, fixture, history, kad_bundle, fbundle, as_of, lh_index):
            'source_series_id': fixture['series_id'], 'source_player_id': p['player_id'],
            'components': {'per_map_means': {'kills': base3[0], 'assists': base3[1], 'deaths': base3[2], 'last_hits': lh_base},
                           'lh_features': lf, 'lh_nb_size': r},
+           'independence_baseline': {'model': 'independent', **{k: ind[k] for k in
+                                     ('p_over', 'p_under', 'p_push', 'projection', 'median', 'range80')}},
+           'history_baseline': history_baseline(rows, _row_lh(lh_index), record['offer']['line']),
            'residual_series': arr['series_n'], 'residual_pool': pool_name,
            'residual_kind': 'joint_paired_kadlh_two_maps (empirical copula)', 'sides': list(sides),
            'facts': facts, 'release_allowed': False}

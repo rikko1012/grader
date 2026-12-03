@@ -857,22 +857,50 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
                 st['errors']['offer:' + type(e).__name__] += 1
                 st['last_offer_error'] = cap.safe_error(e)
                 _withdraw(st, fcon, s, 'error')
-        import dota_fantasy
-        if dota_fantasy.enabled():
-            # SCOUT_DOTA_FANTASY_FORECAST=1 only: a separate cohort in its own journal (fantasy.db). Off: not even imported data.
+        if fantasy_on():
+            # SCOUT_DOTA_FANTASY_FORECAST=1 only: a separate cohort in its own journal (fantasy.db). Off: dota_fantasy is never
+            # imported, no last hit is read and fantasy.db is never opened. Its errors stay under st['fantasy'] only.
             try:
                 _fantasy_pass(st, listed, resolved, history, selected, maps_by_id, maps_read_at, fixtures_read_at, bundle,
                               version, read_lh_fn, now, now_fn)
             except MemoryError:
                 raise
             except Exception as e:      # the fantasy cohort never stops the existing one
-                st.setdefault('fantasy', {})['failed'] = cap.safe_error(e)
-                st['errors']['fantasy:' + type(e).__name__] += 1
+                fs = _fantasy_st(st)
+                fs['failed'] = cap.safe_error(e)
+                fs['errors']['fantasy:' + type(e).__name__] += 1
     finally:
         fcon.close()
 
 
 # ------------------------------------------------------------------------------------------------------------ fantasy cohort
+
+FANTASY_FLAG = 'SCOUT_DOTA_FANTASY_FORECAST'      # = dota_fantasy.FLAG; kept here so the worker parent never imports the model
+
+
+def fantasy_on():
+    """SCOUT_DOTA_FANTASY_FORECAST=1 (default off), checked before any import of dota_fantasy (which loads numpy): the
+    long-lived worker parent stays exactly as on main."""
+    return os.environ.get(FANTASY_FLAG) == '1'
+
+
+def _fantasy_st(st):
+    fs = st.setdefault('fantasy', {})
+    for k in ('excluded', 'skipped', 'errors'):
+        fs.setdefault(k, Counter())
+    fs.setdefault('written', 0)
+    fs.setdefault('withdrawn', 0)
+    return fs
+
+
+def _fantasy_withdraw(fs, fcon, s, reason):
+    """_withdraw for the fantasy journal, counted under st['fantasy'] only (never the existing cohort's counters)."""
+    try:
+        if withdraw(fcon, s, reason):
+            fs['withdrawn'] += 1
+    except Exception as e:
+        fs['errors']['withdraw:' + type(e).__name__] += 1
+
 
 def fantasy_db():
     """The fantasy cohort's own append-only journal (same schema as forecasts.db; never read by the member display or by
@@ -931,7 +959,7 @@ def load_fantasy_bundle(model_version, artifact_id):
     return b
 
 
-def compact_fantasy(fc, state, resolution, fixture, prov, bundle, fbundle, fversion, lh_read_at):
+def compact_fantasy(fc, state, resolution, fixture, prov, bundle, fbundle, fversion):
     """The frozen fantasy forecast body (dota_prematch_fantasy_forecast_v1): identity with the fantasy model version and the
     formula version, offered sides only, push and void apart, the four marginal means and the dependence rule. Never a letter,
     a stake or a pick."""
@@ -948,8 +976,10 @@ def compact_fantasy(fc, state, resolution, fixture, prov, bundle, fbundle, fvers
     inputs = {'values': {k: v for k, v in fc['facts']['values'].items() if k in keys},
               'lh_features': fc['components']['lh_features'], 'per_map_means': fc['components']['per_map_means'],
               'lineup': sorted([str(p['player_id']), str(p['team_id']), p.get('role')] for p in fixture['players']),
-              'input_map_ids': fc['facts'].get('input_map_ids') or [], 'void_basis': fc.get('void_basis'),
-              'lh_read_at': lh_read_at}
+              'lh_nb_size': fc['components']['lh_nb_size'],
+              'input_map_ids': fc['facts'].get('input_map_ids') or [], 'void_basis': fc.get('void_basis')}
+    # The last-hit read time is provenance (prov['last_hits']['source_read_at']), never an input: a cache refresh with the same
+    # values must not change inputs_digest (it would append a content-identical row every GAP_S).
     doc = {'kind': 'dota_prematch_fantasy_forecast_v1', 'identity': identity, 'identity_key': digest(identity),
            'made_at': fc['made_at'], 'start_utc': state['start_utc'],
            'dltv': {'series_id': fixture['series_id'], 'series_start': fixture['started_at'], 'player_id': resolution['dltv_player_id'],
@@ -962,6 +992,8 @@ def compact_fantasy(fc, state, resolution, fixture, prov, bundle, fbundle, fvers
            'projection': fc['projection'], 'median': fc['median'], 'range80': fc['range80'],
            'base_projection': fc['base_projection'], 'residual_series': fc['residual_series'],
            'residual_pool': fc['residual_pool'], 'residual_kind': fc['residual_kind'], 'dependence': dota_fantasy.SETTINGS,
+           # DOTA-FAN-1 comparators, frozen at made_at (outside inputs: derived from them, never a forecast, never shown)
+           'independence_baseline': fc['independence_baseline'], 'history_baseline': fc['history_baseline'],
            'inputs': inputs, 'inputs_digest': digest(inputs), 'provenance': prov, 'identity_version': identity_version(),
            'release_allowed': False}
     doc['id'] = digest(doc)
@@ -973,10 +1005,7 @@ def _fantasy_pass(st, listed, resolved, history, selected, maps_by_id, maps_read
     """The fantasy cohort (SCOUT_DOTA_FANTASY_FORECAST=1): Underdog 'Fantasy Points in Games 1+2' standard lines, the joint
     K/A/D/LH model (dota_fantasy), frozen forecasts appended to fantasy.db. The existing cohort's rows are never touched."""
     import dota_fantasy
-    fs = st.setdefault('fantasy', {'excluded': Counter(), 'written': 0, 'skipped': Counter()})
-    fs.setdefault('excluded', Counter())
-    fs.setdefault('skipped', Counter())
-    fs.setdefault('written', 0)
+    fs = _fantasy_st(st)
     fversion = dota_fantasy.model_version(version)
     fs['model_version'] = fversion
     todo = []
@@ -1017,7 +1046,7 @@ def _fantasy_pass(st, listed, resolved, history, selected, maps_by_id, maps_read
             r = resolved.get(s['state_id']) or {'status': 'unmatched', 'reason': 'not_resolved'}
             if r['status'] != 'matched':
                 fs['excluded'][f"identity_{r['status']}"] += 1
-                _withdraw(st, fcon, s, f"identity_{r['status']}")
+                _fantasy_withdraw(fs, fcon, s, f"identity_{r['status']}")
                 continue
             fixture = r['fixture']
             made = datetime.now(timezone.utc) if now_fn is None else datetime.fromtimestamp(now_fn(), timezone.utc)
@@ -1033,9 +1062,9 @@ def _fantasy_pass(st, listed, resolved, history, selected, maps_by_id, maps_read
                                      'the engine window (History.before); read before made_at'}
                 if not prov['all_inputs_before_made_at'] or _ts(lh_read_at) > _ts(made_at):
                     fs['excluded']['input_after_made_at'] += 1
-                    _withdraw(st, fcon, s, 'input_after_made_at')
+                    _fantasy_withdraw(fs, fcon, s, 'input_after_made_at')
                     continue
-                doc = compact_fantasy(fc, s, r, fixture, prov, bundle, fbundle, fversion, lh_read_at)
+                doc = compact_fantasy(fc, s, r, fixture, prov, bundle, fbundle, fversion)
                 if datetime.now(timezone.utc) >= _ts(s['start_utc']) and now_fn is None:
                     fs['excluded']['started'] += 1
                     continue
@@ -1046,11 +1075,12 @@ def _fantasy_pass(st, listed, resolved, history, selected, maps_by_id, maps_read
                     fs['skipped'][out] += 1
             except ValueError as e:
                 fs['excluded']['engine:' + str(e)[:60]] += 1
-                _withdraw(st, fcon, s, 'engine')
+                _fantasy_withdraw(fs, fcon, s, 'engine')
             except Exception as e:
-                st['errors']['fantasy_offer:' + type(e).__name__] += 1
+                fs['errors']['fantasy_offer:' + type(e).__name__] += 1
                 fs['last_offer_error'] = cap.safe_error(e)
-                _withdraw(st, fcon, s, 'error')
+                _fantasy_withdraw(fs, fcon, s, 'error')
+        _guard(st, 'fantasy_forecasts')
     finally:
         fcon.close()
 
@@ -1106,13 +1136,13 @@ def status_doc(capture, worker):
 
 
 def _fantasy_status():
-    """Owner status of the fantasy cohort; nothing (the status file unchanged) while SCOUT_DOTA_FANTASY_FORECAST is off."""
-    import dota_fantasy
-    if not dota_fantasy.enabled():
+    """Owner status of the fantasy cohort; nothing (the status file unchanged) while SCOUT_DOTA_FANTASY_FORECAST is off. Never
+    imports dota_fantasy (numpy) in either state: the worker parent calls this every loop."""
+    if not fantasy_on():
         return {}
     con = fantasy_db()
     try:
-        return {'fantasy': {'flag': dota_fantasy.FLAG, 'total': con.execute('SELECT count(*) FROM forecasts').fetchone()[0],
+        return {'fantasy': {'flag': FANTASY_FLAG, 'total': con.execute('SELECT count(*) FROM forecasts').fetchone()[0],
                             'by_model_version': dict(con.execute('SELECT model_version,count(*) FROM forecasts GROUP BY 1').fetchall()),
                             'last_made_at': con.execute('SELECT max(made_at) FROM forecasts').fetchone()[0],
                             'models': con.execute('SELECT count(*) FROM models').fetchone()[0],

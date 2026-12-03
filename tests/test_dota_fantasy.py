@@ -195,16 +195,17 @@ def _fc(line):
     return {'dltv': {'series_id': 900, 'player_id': 11}, 'identity': {'line': line}}
 
 
-def test_observed_result_over_under_push_void_and_unknown():
+def test_observed_result_over_under_tie_void_and_unknown():
     games = _series_games()
     lh = {(7001, 11): 300, (7002, 11): 280}
+    ok = _series(T0 + timedelta(minutes=5))
     # map 1: 15 + 16 - 3 + 6 = 34.00; map 2: 12 + 12 - 2 + 5.6 = 27.60 -> 61.60
-    assert F.observed_result(_fc(61.5), games, lh)['result'] == 'over'
-    assert F.observed_result(_fc(61.7), games, lh)['result'] == 'under'
-    r = F.observed_result(_fc(61.6), games, lh)
-    assert r['result'] == 'push' and r['actual'] == 61.6 and r['actual_cents'] == 6160
-    assert F.observed_result(_fc(61.5), games, {(7001, 11): 300})['status'] == 'unknown'
-    assert F.observed_result(_fc(61.5), _series_games(with_player=False), lh)['status'] == 'dnp_or_standin'
+    assert F.observed_result(_fcs(61.5), games, lh, ok)['result'] == 'over'
+    assert F.observed_result(_fcs(61.7), games, lh, ok)['result'] == 'under'
+    r = F.observed_result(_fcs(61.6), games, lh, ok)
+    assert r['result'] == 'void' and r['status'] == 'void_tie' and r['actual'] == 61.6 and r['actual_cents'] == 6160
+    assert F.observed_result(_fcs(61.5), games, {(7001, 11): 300}, ok)['status'] == 'unknown'
+    assert F.observed_result(_fcs(61.5), _series_games(with_player=False), lh, ok)['status'] == 'dnp_or_standin'
 
 
 # ------------------------------------------------------------------------------------------------------------ worker cohort
@@ -345,7 +346,8 @@ def test_a_fantasy_failure_never_stops_the_existing_cohort(monkeypatch, journal,
     def broken():
         raise RuntimeError('db down')
     st = w.run_pass(read_maps_fn=T.maps, read_fixtures_fn=lambda: [T.fixture()], read_lh_fn=broken)
-    assert st['written'] == 1 and st['fantasy']['failed'].startswith('RuntimeError') and st['errors'] == {'fantasy:RuntimeError': 1}
+    assert st['written'] == 1 and st['fantasy']['failed'].startswith('RuntimeError') and not st['errors']
+    assert st['fantasy']['errors'] == {'fantasy:RuntimeError': 1}
 
 
 def test_upgrade_from_a_journal_written_by_main(monkeypatch, journal, allowed):
@@ -419,3 +421,136 @@ def test_the_web_process_never_imports_the_fantasy_model():
     assert out.stdout.strip().splitlines()[-1] == '[]'
     src = (ROOT / 'server.py').read_text(encoding='utf-8')
     assert 'dota_fantasy' not in src and 'fantasy.db' not in src
+
+
+# ------------------------------------------------------------------------------------------------------------ review 1203 fixes
+
+def test_status_doc_never_imports_the_fantasy_model_or_numpy_in_the_worker_parent(tmp_path):
+    """BLOCKER (review 1203): the long-lived worker parent calls status_doc every loop. Flag off it must stay exactly as on main
+    (no dota_fantasy, no numpy); flag on its status block needs sqlite only, so it never loads the model either."""
+    code = ('import sys, dota_forecast_worker as w\n'
+            'assert "numpy" not in sys.modules\n'
+            'doc = w.status_doc(w.Capture(), {})\n'
+            'print("fantasy" in doc, "dota_fantasy" in sys.modules, "numpy" in sys.modules)\n')
+    for flag, block in (('', 'False'), ('1', 'True')):
+        env = dict(os.environ, DOTA_FORECAST_DIR=str(tmp_path / ('f' + flag)), **{F.FLAG: flag})
+        out = subprocess.run([sys.executable, '-c', code], cwd=str(ROOT), env=env, capture_output=True, text=True, timeout=300)
+        assert out.returncode == 0, out.stderr[-2000:]
+        assert out.stdout.strip().splitlines()[-1] == f'{block} False False', (flag, out.stdout)
+
+
+def test_worker_flag_constant_is_the_model_flag():
+    assert w.FANTASY_FLAG == F.FLAG
+
+
+def test_a_new_last_hit_read_with_the_same_values_appends_nothing(monkeypatch, journal, allowed):
+    """MAJOR (review 1203): the last-hit read time is provenance, not an input. Same values, a fresh read, an hour later
+    (past GAP_S): 'unchanged', one row."""
+    m = T.maps()
+    monkeypatch.setenv(F.FLAG, '1')
+    T.capture([T.state(**FANTASY)])
+    now = datetime.now(timezone.utc) + timedelta(seconds=1)              # made after the listing read
+    monkeypatch.setattr(w, 'now_iso', lambda: (now - timedelta(seconds=30)).isoformat())
+    reads = []
+    first = _run(m, reads, now)
+    assert first['fantasy']['written'] == 1 and reads == [1]
+    later = now + timedelta(seconds=w.GAP_S + 60)
+    monkeypatch.setattr(w, 'MAPS_EVERY', 0)                              # force a new last-hit read ...
+    monkeypatch.setattr(w, 'now_iso', lambda: (later - timedelta(seconds=30)).isoformat())   # ... with a new read time
+    second = _run(m, reads, later)
+    assert reads == [1, 1] and second['fantasy']['lh']['read_at'] != first['fantasy']['lh']['read_at']
+    assert second['fantasy']['written'] == 0 and second['fantasy']['skipped'] == {'unchanged': 1}, second['fantasy']
+    con = w.fantasy_db()
+    try:
+        body = json.loads(con.execute('SELECT body FROM forecasts').fetchone()[0])
+        assert con.execute('SELECT count(*) FROM forecasts').fetchone()[0] == 1
+    finally:
+        con.close()
+    assert 'lh_read_at' not in body['inputs'] and body['provenance']['last_hits']['source_read_at']
+
+
+def test_the_registered_comparators_are_frozen_in_each_forecast(monkeypatch, journal, allowed):
+    """MAJOR (review 1203): DOTA-FAN-1's independence baseline (CI) and history baseline (C1) are frozen in the body at
+    made_at, so they stay computable after the bundle is refit. Recomputed here from the same pool they must agree."""
+    from statistics import NormalDist
+    monkeypatch.setenv(F.FLAG, '1')
+    T.capture([T.state(**FANTASY)])
+    st = _run(T.maps(), [])
+    assert st['fantasy']['written'] == 1
+    con = w.fantasy_db()
+    try:
+        d = json.loads(con.execute('SELECT body FROM forecasts').fetchone()[0])
+    finally:
+        con.close()
+    ind = d['independence_baseline']
+    assert ind['model'] == 'independent' and abs(ind['p_over'] + ind['p_under'] + ind['p_push'] - 1) < 1e-9
+    assert ind['range80'][0] <= ind['median'] <= ind['range80'][1]
+    fb = json.loads((w.cache_dir() / 'fantasy_bundle.json').read_text())
+    pm = d['inputs']['per_map_means']
+    arr, _ = F.pool(fb['residual_rows'], d['made_at'], 1, d['dltv']['series_id'])
+    re, _ = F.distribution([pm['kills'], pm['assists'], pm['deaths']], pm['last_hits'], d['inputs']['lh_nb_size'], arr,
+                           d['identity']['line'], model='independent')
+    for k in ('p_over', 'p_under', 'p_push', 'projection', 'median', 'range80'):
+        assert ind[k] == pytest.approx(re[k], abs=1e-12), k
+    assert ind['p_over'] != pytest.approx(d['p_over'], abs=1e-9)       # a different model, not a copy
+    h = d['history_baseline']
+    assert h['n'] == 10 and h['normal_sd'] >= 5
+    assert h['p_over'] == pytest.approx(1 - NormalDist(h['normal_mean'], h['normal_sd']).cdf(d['identity']['line']), abs=1e-12)
+    for k in ('independence_baseline', 'history_baseline'):
+        assert k not in d['inputs']
+
+
+def _series(start, status='finished', score=(2, 1), forfeit=None, map1=None):
+    out = {'status': status, 'started_at': start.isoformat(), 'score1': score[0], 'score2': score[1],
+           'map_starts': {1: (map1 or start).isoformat()}}
+    if forfeit is not None:
+        out['forfeit'] = forfeit
+    return out
+
+
+T0 = datetime(2026, 12, 5, 12, tzinfo=timezone.utc)
+
+
+def _fcs(line, start=T0, made=T0 - timedelta(hours=2)):
+    return {'dltv': {'series_id': 900, 'player_id': 11}, 'identity': {'line': line}, 'start_utc': start.isoformat(),
+            'made_at': made.isoformat()}
+
+
+def test_observed_result_underdog_void_rules():
+    """MAJOR (review 1203): Underdog voids a start moved more than 36 h, picks made after the game started, a forfeit, a
+    player who misses a scoped map and a tie. A possible forfeit DLTV cannot confirm is unknown, never scored."""
+    games = _series_games()
+    lh = {(7001, 11): 300, (7002, 11): 280}
+    ok = _series(T0 + timedelta(minutes=5))
+    assert F.observed_result(_fcs(61.5), games, lh, ok)['result'] == 'over'
+    assert F.observed_result(_fcs(61.5), games, lh, None) is None                                # no DLTV series record yet
+    assert F.observed_result(_fcs(61.5), games, lh, _series(T0, status='upcoming')) is None      # not finished: pending
+    late = _series(T0, map1=T0 + timedelta(hours=36, minutes=1))
+    assert F.observed_result(_fcs(61.5), games, lh, late) == {'result': 'void', 'status': 'void_rescheduled_36h',
+                                                              'actual_start': late['map_starts'][1]}
+    within = _series(T0, map1=T0 + timedelta(hours=36))
+    assert F.observed_result(_fcs(61.5), games, lh, within)['result'] == 'over'                  # exactly 36 h still grades
+    early = _series(T0 - timedelta(hours=3))
+    assert F.observed_result(_fcs(61.5), games, lh, early)['status'] == 'void_started_before_made_at'
+    assert F.observed_result(_fcs(61.5), games, lh, _series(T0, forfeit=True))['status'] == 'void_forfeit'
+    # score 2-0 but only map 1 has a scoreboard: forfeit or missing scrape, DLTV cannot say -> unknown, never scored
+    r = F.observed_result(_fcs(61.5), games[:1], lh, _series(T0, score=(2, 0)))
+    assert r['result'] is None and r['status'] == 'unknown_possible_forfeit'
+    r = F.observed_result(_fcs(61.5), [], lh, _series(T0, score=(2, 0)))
+    assert r['result'] is None and r['status'] == 'unknown_possible_forfeit'
+    # a BO1-length series (score 1-0): map 2 never existed
+    one = [dict(games[0], best_of=1)]
+    assert F.observed_result(_fcs(61.5), one, lh, _series(T0, score=(1, 0)))['status'] == 'void_map_not_played'
+    tie = F.observed_result(_fcs(61.6), games, lh, ok)
+    assert tie['result'] == 'void' and tie['status'] == 'void_tie' and tie['actual_cents'] == 6160
+    assert F.observed_result(_fcs(61.5), _series_games(with_player=False), lh, ok)['status'] == 'dnp_or_standin'
+
+
+def test_fantasy_errors_never_reach_the_existing_cohort_counters(monkeypatch, journal, allowed):
+    """MINOR (review 1203): a fantasy-only failure is counted under st['fantasy'] only."""
+    monkeypatch.setenv(F.FLAG, '1')
+    T.capture([T.state(), T.state(**FANTASY)])
+    monkeypatch.setattr(F, 'project', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('boom')))
+    st = _run(T.maps(), [])
+    assert st['written'] == 1 and not st['errors'] and 'withdrawn' not in st, st
+    assert st['fantasy']['errors'] == {'fantasy_offer:RuntimeError': 1}

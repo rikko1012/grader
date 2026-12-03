@@ -142,6 +142,13 @@ Finish and test the missing connections rather than adding duplicate screens.
   or off (tests/test_dota_fantasy.py, incl. a journal written by main 925ddfda). The worker reads `game_players.last_hits`
   read-only (cache/lh.json.gz). Prospective check: `gradecore/dota_protocol/FANTASY_EVAL_PROTOCOL.md` (DOTA-FAN-1,
   sha-pinned), Over only for Underdog's Over-only lines, no Under quota. No member display, letter, stake or slip.
+  Review 1203 fixes: the worker parent checks the flag before importing `dota_fantasy` (numpy stays out of the parent, flag
+  on or off; fresh-process test); the last-hit read time is provenance, not an input (no duplicate rows per cache refresh);
+  the independence and history comparators are frozen in each body; Underdog voids (start before `made_at`, start moved
+  more than 36 h, forfeit only where marked, possible forfeit = unknown, tie = void, cited articles/8974260 and 10982174);
+  fantasy errors and withdrawals count under `st['fantasy']` only. DOTA-FAN-1 re-registered as revision 2 (sha
+  03d96960...) before any fantasy forecast. DEV-F1 is development evidence for DEV-1's configuration only; a
+  production-configuration replay (lane A) is required before any fantasy display proposal.
 - **Accuracy and profit are separate.** Calibration says stated chances match results; profit needs results above break-even. Neither proves the other, and each is reported on its own.
 - **Coverage is reported with accuracy.** Every grade change shows the accuracy change and how many letters changed. Fewer grades is not an accuracy gain.
 - **Unknown payouts stay unknown.** Verified official PrizePicks base payout tiers are shown as a reference, not an entry-specific promise. Goblin/demon overrides and live EV/stakes still require the applicable contest payout and validated probabilities.
