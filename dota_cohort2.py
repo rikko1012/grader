@@ -18,9 +18,18 @@ reads it).
 
 Behind SCOUT_DOTA_FORECAST_C2=1 (default off, and only when SCOUT_DOTA_FORECAST_JOB=1). Off: nothing here runs, nothing is
 written, cohort 1 is unchanged byte for byte. On: its own fit child (`python -m dota_cohort2 fit`, longer timeout, own
-memory cap, own fit-state file), its own bundle cache (cache/c2/), its own append-only journal forecasts_c2.db (same schema
-as forecasts.db). Cohort-1 files, cohort-1 readers (dota_estimates, the member board) and the cohort-1 model_version are
-never touched. Every c2 forecast identity carries cohort 'c2' and the c2 model_version. Never a letter, stake or slip.
+memory cap, own fit-state file and lock), its own bundle cache (cache/c2/), its own append-only journal forecasts_c2.db
+(same schema as forecasts.db). Cohort-1 journals, bundles, readers (dota_estimates, the member board) and the cohort-1
+model_version are never touched. One shared file is written: the c2 fit child reads the cohort-1 maps cache
+(cache/maps.json.gz) and, when that copy is older than MAPS_EVERY, refreshes it exactly as a cohort-1 pass does (read-only DB
+session, atomic replace; one child at a time). Every c2 forecast identity carries cohort 'c2' and the c2 model_version.
+Never a letter, stake or slip.
+
+Fit liveness: the c2 fit child holds c2_fit.lock for its whole run and writes fit_state 'running' only while holding it. A
+'running' state whose lock is free (the child died: worker or container restart, OOM kill) or that is older than
+FIT_TIMEOUT + FIT_STALE_MARGIN_S is a counted failure (fit_due), so a restart never stops the c2 refits. A fit that finds the
+learning cycle running is 'deferred' until retry_at (no new child every worker turn). Per UTC day the fit's spawns,
+deferrals, successes, failures, refusals and interruptions are counted in c2_fit_daily.json (status()).
 """
 import hashlib
 import json
@@ -47,8 +56,11 @@ FILES = w.ENGINE_FILES + ('dota_cohort2.py',)
 FIT_EVERY = 24 * 3600          # s: refit (cohort 1 refits every 6 h; the c2 fit builds ~5x the examples)
 FIT_RETRY_S = 60 * 60
 FIT_TIMEOUT = 90 * 60          # s: a c2 fit child still running after this is stopped (counted)
-FIT_RESERVE_MB = 700           # membudget headroom to start the c2 fit child (measured peak in RESULT.md)
-MAX_RSS_MB = 700               # the c2 fit child stops above this resident size
+FIT_STALE_MARGIN_S = 15 * 60   # s: a 'running' fit state older than FIT_TIMEOUT + this is dead even if its lock looks held
+FIT_DEFER_S = 10 * 60          # s: retry after a fit found the learning cycle running (deferred, not a failure)
+FIT_RESERVE_MB = w.FIT_RESERVE_MB   # 600: the worker's established fit admission (no c2-specific raise; RESULT.md memory)
+MAX_RSS_MB = w.MAX_RSS_MB      # 600: the c2 fit child stops above this resident size (the worker's cap)
+DAILY_KEEP = 14                # days of c2 fit counters kept
 NEAR_START_S = 2 * 3600        # no c2 fit child while a listed offer starts within this (cohort-1 passes come first)
 FORECAST_SOFT_BUDGET = w.FORECAST_SOFT_BUDGET
 
@@ -142,6 +154,11 @@ def lean_examples(maps, progress=None, start_from=None):
     for n, game in enumerate(sorted(maps, key=lambda g: timestamp(g['started_at']))):
         if progress and n % 500 == 0:
             progress(n, len(ex))
+        # History.pooled() memoises role / lane windows per (as_of, excluded series) and clears only on add(). Every entry
+        # of an earlier game is keyed to that game's start and series, so it is never read again: dropping it here gives
+        # the same features (a pure cache) and keeps the training pass from holding one window per game (the c2 fit's
+        # peak: 422 MB -> see RESULT.md memory).
+        history._memo.clear()
         if len(game['players']) != 10 or len({p.get('player_id') for p in game['players']}) != 10:
             continue
         if start_from is not None and timestamp(game['started_at']) < start_from:
@@ -180,9 +197,13 @@ def fit_matrix(ex, idx, alpha=20.0):
     filled = np.where(np.isfinite(raw), raw, med)
     scale = np.std(filled, axis=0); scale[scale < 1e-8] = 1
     x = np.column_stack([np.ones(len(raw)), (filled-med)/scale, ~np.isfinite(raw)])
+    del filled
     y = np.array([ex.targets[i] for i in idx], dtype=float)
     if not np.isfinite(y).all() or (y < 0).any():
         raise ValueError('invalid targets')
+    h = hashlib.sha256()
+    h.update(json.dumps(keys).encode()); h.update(np.ascontiguousarray(raw).tobytes()); h.update(y.tobytes())
+    del raw                                            # the digest is taken: the fit reads x only (same numbers, lower peak)
     penalty = np.eye(x.shape[1])*alpha; penalty[0, 0] = 0
     coefficients = np.zeros((x.shape[1], len(STATS)))
     coefficients[0] = np.log(np.maximum(y.mean(axis=0), 1e-6))
@@ -206,8 +227,6 @@ def fit_matrix(ex, idx, alpha=20.0):
             if np.max(np.abs(step*delta)) < 1e-7:
                 break
         coefficients[:, target] = beta
-    h = hashlib.sha256()
-    h.update(json.dumps(keys).encode()); h.update(np.ascontiguousarray(raw).tobytes()); h.update(y.tobytes())
     h.update(json.dumps([[str(ex.meta[i][0]), str(ex.meta[i][3]), ex.meta[i][2]] for i in idx]).encode())
     artifact = {'version': VERSION, 'keys': keys, 'median': med.tolist(), 'scale': scale.tolist(),
                 'coefficients': coefficients.tolist(), 'alpha': alpha,
@@ -253,9 +272,13 @@ def evaluate_lean(ex, alpha=20.0):
 
 def fit_bundle(maps, version=None, progress=None):
     """The c2 bundle: lean examples on match-end timing, evaluate_lean, the holdout residuals."""
+    return bundle_from_examples(lean_examples(timing(maps), progress), version)
+
+
+def bundle_from_examples(ex, version=None):
+    """fit_bundle after the examples are built (run_fit drops the maps first: lower peak, same numbers)."""
     from dota_projection import digest
     version = version or model_version()
-    ex = lean_examples(timing(maps), progress)
     artifact, residuals, report = evaluate_lean(ex)
     artifact['timing'] = 'reconstructed_match_end'
     artifact['cohort'] = COHORT
@@ -321,8 +344,34 @@ def save_bundle(bundle, fit_at, con, timing):
                                                                      json.dumps(body, sort_keys=True, default=str)))
 
 
+def _fit_lock_path():
+    return cap.journal_dir() / 'c2_fit.lock'
+
+
+def fit_lock_free():
+    """True when no process holds c2_fit.lock (the c2 fit child holds it for its whole run)."""
+    fh = w.try_lock(_fit_lock_path())
+    if fh is None:
+        return False
+    w.unlock(fh)
+    return True
+
+
+def running_is_stale(fs, now=None):
+    """A 'running' fit state is dead when its lock is free (the child is gone: worker / container restart, OOM kill, crash;
+    a child writes its final state before it releases the lock) or when it is older than FIT_TIMEOUT + FIT_STALE_MARGIN_S
+    (bounded even if the lock check misleads). Never a pid check: container pids restart low and are reused."""
+    now = time.time() if now is None else now
+    try:
+        started = float(fs.get('started_at'))
+    except (TypeError, ValueError):
+        started = 0.0
+    return now - started > FIT_TIMEOUT + FIT_STALE_MARGIN_S or fit_lock_free()
+
+
 def fit_due(now=None):
-    """-> (due, why). Due when there is no bundle for this model version, it is older than FIT_EVERY, and no failure backoff."""
+    """-> (due, why). Due when there is no bundle for this model version, it is older than FIT_EVERY, no failure backoff and
+    no deferral. A stale 'running' state (running_is_stale) becomes a counted failure here, then backs off like one."""
     now = time.time() if now is None else now
     version = model_version()
     # the small pointer only: the worker loop calls this every turn and never parses the bundle (residual pool) itself
@@ -331,12 +380,42 @@ def fit_due(now=None):
         return False, 'fresh'
     fs = fit_state()
     if fs.get('state') == 'running':
-        return False, 'running'
+        if not running_is_stale(fs, now):
+            return False, 'running'
+        mark_interrupted('stale_running', now)
+        fs = fit_state()
+    if fs.get('state') == 'deferred':
+        if now < float(fs.get('retry_at') or 0):
+            return False, 'deferred'
     if fs.get('state') == 'failed':
         wait = FIT_RETRY_S if fs.get('reason') == 'memory_admission' else min(FIT_EVERY, FIT_RETRY_S * 2 ** max(0, int(fs.get('failures') or 1) - 1))
         if now - float(fs.get('failed_at') or 0) < wait:
             return False, 'backoff'
     return True, 'due'
+
+
+def _daily_path():
+    return cap.journal_dir() / 'c2_fit_daily.json'
+
+
+def count(event, now=None):
+    """One c2 fit event for its UTC day (spawned | deferred | ok | failed | refused | interrupted | timeout). Written by the
+    worker (spawned, interrupted, timeout) or the fit child (the rest), never both at once (one child at a time)."""
+    try:
+        now = time.time() if now is None else now
+        day = datetime.fromtimestamp(now, timezone.utc).strftime('%Y-%m-%d')
+        doc = w._read_json(_daily_path()) or {}
+        doc.setdefault(day, {})
+        doc[day][event] = int(doc[day].get(event) or 0) + 1
+        for d in sorted(doc)[:-DAILY_KEEP]:
+            doc.pop(d, None)
+        w._write_json(_daily_path(), doc)
+    except Exception:
+        pass
+
+
+def daily():
+    return w._read_json(_daily_path()) or {}
 
 
 def quiet_window(now=None):
@@ -356,58 +435,83 @@ def quiet_window(now=None):
     return True
 
 
-def mark_interrupted(reason):
-    """A c2 fit child that died (killed, timed out, crashed) leaves 'running': turn it into a counted failure."""
+def mark_interrupted(reason, now=None):
+    """A c2 fit child that died (killed, timed out, crashed, worker or container restart) leaves 'running': turn it into a
+    counted failure (backoff as any failure)."""
     fs = fit_state()
     if fs.get('state') != 'running':
         return False
-    w._write_json(_state_path(), {'state': 'failed', 'failures': int(fs.get('failures') or 0) + 1, 'failed_at': time.time(),
-                                  'reason': reason})
+    w._write_json(_state_path(), {'state': 'failed', 'failures': int(fs.get('failures') or 0) + 1,
+                                  'failed_at': time.time() if now is None else now, 'reason': reason})
+    count('timeout' if reason == 'timeout_kill' else 'interrupted', now)
     return True
 
 
 def run_fit(read_maps_fn=None):
-    """The c2 fit child (`python -m dota_cohort2 fit`): admission, the learning-cycle lock, the cached 6-month maps (the
-    cohort-1 cache; a DB read only when that copy is stale, read-only session), the lean fit, the bundle. -> status."""
+    """The c2 fit child (`python -m dota_cohort2 fit`): its own lock, admission, the learning-cycle lock, the cached 6-month
+    maps (the cohort-1 cache; a DB read only when that copy is stale, read-only session), the lean fit, the bundle. The maps
+    are dropped once the examples exist (lower peak; same numbers). -> status."""
+    import gc
     t0 = time.time()
     st = {'started_at': now_iso(), 'cohort': COHORT, 'model_version': model_version()}
-    fs = fit_state()
-    failures = int(fs.get('failures') or 0) if fs.get('state') == 'failed' else 0
-    adm = w.admission(FIT_RESERVE_MB)
-    st['admission'] = adm
-    if not adm['allowed']:
-        w._write_json(_state_path(), {'state': 'failed', 'failures': failures, 'failed_at': time.time(), 'reason': 'memory_admission'})
-        st['refused'] = 'memory_admission'
-        return _finish(st, t0)
-    hl = w.try_lock(w.heavy_lock_path())
-    if hl is None:
-        st['deferred'] = 'heavy_child_running'
+    own = w.try_lock(_fit_lock_path())
+    if own is None:
+        st['deferred'] = 'c2_fit_running'          # another c2 fit child holds the lock: its state is its own
         return _finish(st, t0)
     try:
-        w._write_json(_state_path(), {'state': 'running', 'started_at': time.time(), 'failures': failures, 'pid': os.getpid()})
+        fs = fit_state()
+        failures = int(fs.get('failures') or 0) if fs.get('state') in ('failed', 'deferred', 'running') else 0
+        if fs.get('state') == 'running':
+            failures += 1                          # we hold the lock, so that 'running' is a dead child: counted
+        adm = w.admission(FIT_RESERVE_MB)
+        st['admission'] = adm
+        if not adm['allowed']:
+            w._write_json(_state_path(), {'state': 'failed', 'failures': failures, 'failed_at': time.time(), 'reason': 'memory_admission'})
+            st['refused'] = 'memory_admission'
+            count('refused')
+            return _finish(st, t0)
+        hl = w.try_lock(w.heavy_lock_path())
+        if hl is None:
+            w._write_json(_state_path(), {'state': 'deferred', 'failures': failures, 'deferred_at': time.time(),
+                                          'retry_at': time.time() + FIT_DEFER_S, 'reason': 'heavy_child_running'})
+            st['deferred'] = 'heavy_child_running'
+            count('deferred')
+            return _finish(st, t0)
         try:
-            maps, read_at, cached = w.load_maps_cached(force=False, read=read_maps_fn)
-            st['maps'] = {'count': len(maps), 'read_at': read_at, 'from_cache': cached}
-            bundle = fit_bundle(maps, st['model_version'])
-            del maps
-            fit_at = now_iso()
-            rss, peak = w.rss_mb()
-            timing = {'wall_s': round(time.time() - t0, 1), 'rss_mb': rss, 'peak_rss_mb': peak, 'maps': st['maps']['count']}
-            fcon = forecasts_db()
+            w._write_json(_state_path(), {'state': 'running', 'started_at': time.time(), 'failures': failures, 'pid': os.getpid()})
             try:
-                save_bundle(bundle, fit_at, fcon, timing)
-            finally:
-                fcon.close()
-            st['fit'] = {**timing, 'artifact_id': bundle['artifact']['id'], 'examples': bundle['examples'],
-                         'residual_rows': len(bundle['residuals']), 'report': bundle['report']}
-            w._write_json(_state_path(), {'state': 'ok', 'ok_at': time.time(), 'failures': 0, 'artifact_id': bundle['artifact']['id']})
-        except Exception as e:
-            st['error'] = cap.safe_error(e)
-            w._write_json(_state_path(), {'state': 'failed', 'failures': failures + 1, 'failed_at': time.time(),
-                                          'reason': type(e).__name__})
+                maps, read_at, cached = w.load_maps_cached(force=False, read=read_maps_fn)
+                st['maps'] = {'count': len(maps), 'read_at': read_at, 'from_cache': cached}
+                st['rss_after_maps_mb'] = w.rss_mb()[0]
+                ex = lean_examples(timing(maps))
+                st['rss_after_examples_mb'] = w.rss_mb()[0]
+                del maps
+                gc.collect()
+                st['rss_after_drop_maps_mb'] = w.rss_mb()[0]
+                bundle = bundle_from_examples(ex, st['model_version'])
+                del ex
+                fit_at = now_iso()
+                rss, peak = w.rss_mb()
+                timing_ = {'wall_s': round(time.time() - t0, 1), 'rss_mb': rss, 'peak_rss_mb': peak, 'maps': st['maps']['count']}
+                fcon = forecasts_db()
+                try:
+                    save_bundle(bundle, fit_at, fcon, timing_)
+                finally:
+                    fcon.close()
+                st['fit'] = {**timing_, 'artifact_id': bundle['artifact']['id'], 'examples': bundle['examples'],
+                             'residual_rows': len(bundle['residuals']), 'report': bundle['report']}
+                w._write_json(_state_path(), {'state': 'ok', 'ok_at': time.time(), 'failures': 0, 'artifact_id': bundle['artifact']['id']})
+                count('ok')
+            except Exception as e:
+                st['error'] = cap.safe_error(e)
+                w._write_json(_state_path(), {'state': 'failed', 'failures': failures + 1, 'failed_at': time.time(),
+                                              'reason': type(e).__name__})
+                count('failed')
+        finally:
+            w.unlock(hl)
+        return _finish(st, t0)
     finally:
-        w.unlock(hl)
-    return _finish(st, t0)
+        w.unlock(own)                              # released after the final state is written (fit_lock_free reads it so)
 
 
 def _finish(st, t0):
@@ -452,6 +556,9 @@ def compact(forecast, state, resolution, fixture, prov, bundle, slim=False):
     doc['kind'] = 'dota_prematch_forecast_c2_v1'
     doc['cohort'] = COHORT
     doc['provenance'] = {**doc['provenance'], 'timing': 'training and serving: every map at its series ended_at (reconstructed)'}
+    if state.get('platform') == 'underdog':
+        # amendment A1 settlement: Underdog's graded_by for this line as captured (None = not captured -> unknown_rule)
+        doc['graded_by'] = state.get('graded_by')
     doc['id'] = digest(doc)
     return doc
 
@@ -535,18 +642,34 @@ def status():
     except Exception as e:
         f = {'error': cap.safe_error(e)}
     return {'cohort': COHORT, 'model_version': model_version(), 'fit_state': fit_state() or None,
+            'fit_daily': daily(),
             'last_fit': w._read_json(cap.journal_dir() / 'c2_fit_status.json'), 'forecasts': f,
             'bytes': cap.db_bytes(FORECASTS_DB)}
 
 
+WALL_EXIT = 72                         # the c2 fit child's exit code when its own wall clock stops it
+
+
+def start_wall_clock(limit_s=None, exit=os._exit):
+    """The child's own wall-clock stop at FIT_TIMEOUT: a child orphaned by a killed worker has no supervisor to stop it, so
+    it stops itself (its lock is released with the process; the 'running' state is then stale and counted). -> the timer."""
+    import threading
+    t = threading.Timer(FIT_TIMEOUT if limit_s is None else limit_s, lambda: exit(WALL_EXIT))
+    t.daemon = True
+    t.start()
+    return t
+
+
 def entry(argv, oom_path='/proc/self/oom_score_adj'):
-    """`python -m dota_cohort2 fit`: first in line for the OOM killer, a resident-size watcher at MAX_RSS_MB, one c2 fit."""
+    """`python -m dota_cohort2 fit`: first in line for the OOM killer, a resident-size watcher at MAX_RSS_MB, its own wall
+    clock at FIT_TIMEOUT, one c2 fit."""
     if argv != ['fit']:
         raise SystemExit('usage: python -m dota_cohort2 fit')
     w.prefer_oom_kill(oom_path)
     w.MAX_RSS_MB = MAX_RSS_MB            # this child process only: the watcher's cap
     w._CHILD['on'] = True
     w.start_watch()
+    start_wall_clock()
     return run_fit()
 
 

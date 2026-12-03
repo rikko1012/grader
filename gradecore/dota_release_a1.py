@@ -59,11 +59,27 @@ def settle(legs, rows):
             actual_start = R.ts(leg["series_start_at"]) if leg.get("series_start_at") else None
             st, event, rule = dota_settlement.status(leg["platform"], state=leg["state"], actual=leg["actual"], line=leg["line"],
                                                      side=leg["side"], scheduled_start=sched, actual_start=actual_start,
-                                                     absent_maps=r.get("absent_maps"), scoped_maps=r.get("scoped_maps"))
+                                                     absent_maps=r.get("absent_maps"), scoped_maps=r.get("scoped_maps"),
+                                                     graded_by=leg.get("graded_by"))
+        assumed = []
+        if st in ("win", "loss"):
+            assumed = dota_settlement.assumptions(leg["platform"], state=leg["state"], scheduled_start=sched,
+                                                  actual_start=actual_start, maps_beyond_scope=_beyond(leg["scope"], r),
+                                                  graded_by=leg.get("graded_by"))
         out.append({**leg, "status": st if st in ("win", "loss", "void", "pending") else None,
                     "status_a1": st, "settlement_event": event, "rule_basis": (rule or {}).get("basis"),
-                    "cell": cell_key(leg["platform"], leg["stat"], leg["scope"], leg["side"])})
+                    "assumptions": assumed, "cell": cell_key(leg["platform"], leg["stat"], leg["scope"], leg["side"])})
     return out
+
+
+def _beyond(scope, result):
+    """True when the series played a map after the scope's last map (export maps_in_series); None when not known."""
+    try:
+        last = max(int(x) for x in str(scope).split("_")[1:])
+    except ValueError:
+        return None
+    n = result.get("maps_in_series")
+    return None if not isinstance(n, int) else n > last
 
 
 def _counts(legs):
@@ -74,6 +90,10 @@ def _counts(legs):
             k = f"{x['status_a1']}:{x['settlement_event']}:{x.get('rule_basis')}"
             c[k] = c.get(k, 0) + 1
     c["decided"] = c.get("win", 0) + c.get("loss", 0)
+    for x in legs:
+        for a in x.get("assumptions") or []:                 # decided legs graded under a registered assumption
+            c[f"assumption:{a}"] = c.get(f"assumption:{a}", 0) + 1
+    c["decided_on_assumption"] = sum(1 for x in legs if x.get("assumptions"))
     return c
 
 

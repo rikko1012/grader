@@ -273,7 +273,7 @@ T0 = datetime(2026, 12, 5, 11, tzinfo=timezone.utc)
 
 
 def test_settlement_rules_follow_each_platform():
-    st = lambda platform, **k: S.status(platform, **k)[0]
+    st = lambda platform, **k: S.status(platform, **({'graded_by': 'high_score'} if platform == 'underdog' else {}), **k)[0]
     # ties: both platforms void (official)
     assert st('underdog', state='observed', actual=5, line=5, side='over') == 'void'
     assert st('prizepicks', state='observed', actual=5, line=5, side='under') == 'void'
@@ -296,10 +296,11 @@ def test_settlement_rules_follow_each_platform():
     for platform in ('underdog', 'prizepicks'):
         for event, r in S.RULES[platform].items():
             if isinstance(r, dict):
-                assert r['basis'] in (S.OFFICIAL, S.DERIVED, S.UNKNOWN)
+                assert r['basis'] in (S.OFFICIAL, S.DERIVED, S.ASSUMED, S.UNKNOWN)
                 assert (r['outcome'] is None) == (r['basis'] == S.UNKNOWN), (platform, event)
-                assert r['basis'] == S.UNKNOWN or r['url'].startswith('https://'), (platform, event)
-    assert S.RULES['underdog']['graded_by_high_score']['basis'] == S.UNKNOWN
+                assert r['basis'] in (S.UNKNOWN, S.ASSUMED) or r['url'].startswith('https://'), (platform, event)
+    assert S.RULES['underdog']['graded_by_other']['basis'] == S.UNKNOWN
+    assert S.RULES['underdog']['graded_by_baseline']['basis'] == S.ASSUMED
 
 
 def test_protocol_files_match_their_pins():
@@ -330,8 +331,10 @@ def _leg_rows(i, platform, side_offer, actual, made, series, line=4.5, p_over=0.
             'start_at': start.isoformat(), 'event_id': f'e{series}', 'player_id': pid, 'stat': stat, 'scope': scope, 'line': line,
             'offered_sides': side_offer, 'source': 'capture', 'variant': 'standard'}
            for t in (made - timedelta(minutes=5), start - timedelta(minutes=20))]
+    if platform == 'underdog':
+        f['graded_by'] = 'high_score'           # frozen into every c2 Underdog body (dota_cohort2.compact)
     res = {'kind': 'result', 'series_id': series, 'dltv_player_id': i, 'stat': stat, 'scope': scope,
-           'state': 'observed', 'actual': actual, 'scoped_maps': 2, 'absent_maps': 0}
+           'state': 'observed', 'actual': actual, 'scoped_maps': 2, 'absent_maps': 0, 'maps_in_series': 2}
     return [f, *obs, res]
 
 
@@ -427,3 +430,201 @@ def test_policy_gives_a_letter_only_for_the_passed_cell_and_the_owner_flag():
                              cell=('underdog', 'kills', 'maps_1_2'))['letters'] is False
     # cohort-1 artifacts are still checked by the DOTA-REL-1 rules (no cell argument needed)
     assert dota_policy.grade(0.62, 0.33, 0.05, ['over'], 'underdog', w.model_version())['letters'] is False
+
+
+# ------------------------------------------------------------------------------- review 2: fit liveness across restarts
+
+def _write_state(doc):
+    w._write_json(cap.journal_dir() / 'c2_fit_state.json', doc)
+
+
+def test_stale_running_state_from_a_dead_child_never_blocks_the_c2_fit(monkeypatch, journal):  # noqa: F811
+    """Review repro: a 'running' state left by a child killed in a restart (pid gone, 3 days old) must not stop c2 for good."""
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_C2', '1')
+    now = time.time()
+    _write_state({'state': 'running', 'started_at': now - 3 * 86400, 'pid': 999999})
+    assert c2.fit_due(now) == (False, 'backoff')                    # a counted failure, then the ordinary backoff
+    fs = c2.fit_state()
+    assert fs['state'] == 'failed' and fs['reason'] == 'stale_running' and fs['failures'] == 1
+    assert c2.fit_due(now + c2.FIT_RETRY_S + 1) == (True, 'due')
+    assert sum(d.get('interrupted', 0) for d in c2.daily().values()) == 1
+    # a recent 'running' whose child is gone (its lock is free) is just as dead: no pid check, the lock decides
+    _write_state({'state': 'running', 'started_at': now - 60, 'pid': 1, 'failures': 0})
+    assert c2.fit_due(now)[1] == 'backoff' and c2.fit_state()['reason'] == 'stale_running'
+
+
+def test_running_state_with_its_lock_held_is_respected_until_the_hard_limit(monkeypatch, journal):  # noqa: F811
+    now = time.time()
+    _write_state({'state': 'running', 'started_at': now - 60, 'pid': 1})
+    fh = w.try_lock(cap.journal_dir() / 'c2_fit.lock')               # a live (possibly orphaned) child holds it
+    try:
+        assert fh is not None and c2.fit_lock_free() is False
+        assert c2.fit_due(now) == (False, 'running')
+        late = now + c2.FIT_TIMEOUT + c2.FIT_STALE_MARGIN_S + 1   # bounded even when the lock check misleads
+        assert c2.fit_due(late)[1] == 'backoff' and c2.fit_state()['reason'] == 'stale_running'
+    finally:
+        w.unlock(fh)
+
+
+def test_worker_restart_with_a_running_state_spawns_the_c2_fit_again(monkeypatch, journal):  # noqa: F811
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_C2', '1')
+    monkeypatch.setattr(w, 'admission', lambda reserve: {'allowed': True})
+    monkeypatch.setattr(c2, 'FIT_RETRY_S', 0)                        # no backoff wait inside the test
+    _write_state({'state': 'running', 'started_at': time.time() - 600, 'pid': 183, 'failures': 0})   # killed by a deploy
+    spawned = []
+    w.main(sleep=lambda s: None, loops=1, spawn=lambda: None, spawn_c2=lambda: spawned.append(1) or None)
+    assert spawned == [1]
+    assert c2.fit_state()['reason'] == 'stale_running'
+
+
+def test_worker_exit_turns_its_running_c2_fit_into_a_counted_failure(monkeypatch, journal):  # noqa: F811
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_C2', '1')
+    monkeypatch.setattr(w, 'admission', lambda reserve: {'allowed': True})
+
+    class Child:
+        returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def kill(self):
+            self.returncode = -9
+
+        def wait(self, timeout=None):
+            return self.returncode
+
+    def spawn():
+        _write_state({'state': 'running', 'started_at': time.time(), 'pid': 4242, 'failures': 0})   # what the child writes
+        return Child()
+    w.main(sleep=lambda s: None, loops=1, spawn=lambda: None, spawn_c2=spawn)
+    fs = c2.fit_state()
+    assert fs['state'] == 'failed' and fs['reason'] == 'worker_exit' and fs['failures'] == 1
+
+
+def test_c2_fit_holds_its_own_lock_while_running_and_counts_the_day(monkeypatch, journal):  # noqa: F811
+    seen = {}
+    m = maps()
+
+    def read():
+        seen['lock_free'] = c2.fit_lock_free()
+        seen['state'] = c2.fit_state().get('state')
+        return m
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_C2', '1')
+    st = c2.run_fit(read_maps_fn=read)
+    assert st['fit']['artifact_id'] and seen == {'lock_free': False, 'state': 'running'}
+    assert c2.fit_lock_free() is True and c2.fit_state()['state'] == 'ok'
+    assert st['rss_after_drop_maps_mb'] is None or isinstance(st['rss_after_drop_maps_mb'], float)
+    assert sum(d.get('ok', 0) for d in c2.daily().values()) == 1
+    assert c2.status()['fit_daily'] == c2.daily()
+
+
+def test_a_fit_that_finds_the_learning_cycle_running_is_deferred_not_respawned(monkeypatch, journal, heavy_lock):  # noqa: F811
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_C2', '1')
+    monkeypatch.setattr(w, 'admission', lambda reserve: {'allowed': True})
+    fh = w.try_lock(heavy_lock)
+    try:
+        st = c2.run_fit(read_maps_fn=lambda: pytest.fail('no maps read while deferred'))
+    finally:
+        w.unlock(fh)
+    assert st['deferred'] == 'heavy_child_running'
+    fs = c2.fit_state()
+    assert fs['state'] == 'deferred' and fs['retry_at'] > time.time()
+    assert c2.fit_due() == (False, 'deferred')                       # no new child every worker turn
+    assert c2.fit_due(fs['retry_at'] + 1) == (True, 'due')
+    assert sum(d.get('deferred', 0) for d in c2.daily().values()) == 1
+    assert c2.fit_lock_free() is True
+
+
+def test_c2_fit_child_stays_inside_the_worker_memory_caps_and_stops_on_its_own_clock():
+    assert c2.FIT_RESERVE_MB == w.FIT_RESERVE_MB == 600
+    assert c2.MAX_RSS_MB == w.MAX_RSS_MB == 600
+    import threading
+    hit = threading.Event()
+    codes = []
+    c2.start_wall_clock(limit_s=0.05, exit=lambda code: codes.append(code) or hit.set())
+    assert hit.wait(5) and codes == [c2.WALL_EXIT]
+
+
+# ----------------------------------------------------------------------------- review 2: per-platform settlement inputs
+
+UD_DOTA_FIXTURE = ROOT / 'tests' / 'fixtures' / 'underdog_dota_2026-12-03.json'
+MAIN_UD_STATE_IDS = '7370f4f483cc1d7c8ff8a9d9315b550f30a50d6f3f55b5f9d0b251e5afc9498f'   # origin/main 925ddfda on this fixture
+
+
+def test_underdog_graded_by_is_captured_without_changing_any_state_id(journal):  # noqa: F811
+    import dota_underdog as du
+    body = json.loads(UD_DOTA_FIXTURE.read_text(encoding='utf-8'))
+    now = min(datetime.fromisoformat(g['scheduled_at'].replace('Z', '+00:00')).timestamp()
+              for g in body['games'] if g.get('scheduled_at')) - 3600
+    assert cap.extract_ud(body, du.stamp(now), now)[0]['graded_by'] is None     # the trimmed fixture has no graded_by
+    for ln in body['over_under_lines']:                              # as on every line of the saved live feed (Dec 2)
+        ln['over_under']['appearance_stat']['graded_by'] = 'high_score'
+    states = cap.extract_ud(body, du.stamp(now), now)
+    assert len(states) == 212 and {s['graded_by'] for s in states} == {'high_score'}
+    sids = sorted(cap.state_id(s) for s in states)
+    assert hashlib.sha256(json.dumps(sids).encode()).hexdigest() == MAIN_UD_STATE_IDS     # = main's ids: no new revision
+    con = cap.lines_db()
+    cap.record_read(con, 'underdog', datetime.now(timezone.utc).isoformat(), states)
+    stored = [json.loads(b) for (b,) in con.execute('SELECT body FROM offer_states')]
+    con.close()
+    assert len(stored) == 212 and all(b['graded_by'] == 'high_score' for b in stored)
+    # a different grading rule is still recorded (body), and never grades as an ordinary Over (settlement below)
+    body['over_under_lines'][0]['over_under']['appearance_stat']['graded_by'] = 'low_score'
+    other = cap.extract_ud(body, du.stamp(now), now)
+    assert sorted(s['graded_by'] for s in other).count('low_score') == 1
+
+
+def test_c2_underdog_bodies_freeze_graded_by_and_cohort1_bodies_do_not(monkeypatch, journal):  # noqa: F811
+    import dota_release_export as ex
+    _c2_fit(monkeypatch)
+    capture([dict(state(), graded_by='high_score'), state(raw='L7', name='12', pid='uuid-12')])
+    run()
+    one, two = bodies(), bodies('forecasts_c2.db')
+    assert all('graded_by' not in b for b in one)
+    by = {b['identity']['offer_id']: b for b in two}
+    assert by['L1']['graded_by'] == 'high_score' and by['L7']['graded_by'] is None
+    assert ex.worker_forecast_row(by['L1'])['graded_by'] == 'high_score'
+    assert 'graded_by' not in ex.worker_forecast_row(one[0])
+
+
+def test_settlement_registered_assumptions_and_unknown_grading_rules():
+    st = lambda platform, **k: S.status(platform, **k)
+    k = dict(state='observed', actual=6, line=5.5, side='over')
+    assert st('underdog', graded_by='high_score', **k)[0] == 'win'
+    assert st('underdog', graded_by=None, **k)[:2] == ('unknown_rule', 'graded_by_other')       # not captured
+    assert st('underdog', graded_by='low_score', **k)[:2] == ('unknown_rule', 'graded_by_other')
+    assert st('underdog', state='dnp_or_standin', absent_maps=1, scoped_maps=2)[0] == 'void'     # activity rule unchanged
+    assert S.assumptions('underdog', state='observed', graded_by='high_score') == ['graded_by_baseline']
+    assert S.assumptions('prizepicks', state='observed', maps_beyond_scope=True) == ['maps_outside_scope']
+    assert S.assumptions('prizepicks', state='observed', maps_beyond_scope=False) == []
+    assert S.assumptions('prizepicks', state='observed', scheduled_start=T0, actual_start=T0 + timedelta(hours=2)) == \
+        ['late_start_within_12h']
+    assert S.assumptions('prizepicks', state='observed', scheduled_start=T0, actual_start=T0 - timedelta(minutes=5)) == []
+    assert S.assumptions('prizepicks', state='void_map_not_played', maps_beyond_scope=True) == []
+    for p, e in (('prizepicks', 'maps_outside_scope'), ('prizepicks', 'late_start_within_12h'), ('underdog', 'graded_by_baseline')):
+        assert S.rule(p, e)['basis'] == S.ASSUMED and S.rule(p, e)['outcome'] == S.GRADE
+    assert 'esports-delays-postponements' in S.UD_DELAYS
+
+
+def test_a1_counts_legs_resting_on_a_registered_assumption(tmp_path):
+    t0 = NOW - timedelta(days=3)
+    rows = _leg_rows(1, 'prizepicks', ['over', 'under'], 6, t0, 3001)
+    rows[-1]['maps_in_series'] = 3                                   # a Maps 1-2 prop in a series that went to map 3
+    rows += _leg_rows(2, 'prizepicks', ['over', 'under'], 6, t0, 3002)
+    ud = _leg_rows(3, 'underdog', ['over'], 6, t0, 3003)
+    ud[0].pop('graded_by')                                          # an Underdog line whose graded_by was not captured
+    rows += ud
+    rows += _leg_rows(4, 'underdog', ['over'], 6, t0, 3004)
+    legs, _ = dota_release.select(rows)
+    out = {x['forecast_id']: x for x in a1.settle(legs, rows)}
+    assert out['prizepicks-1']['status_a1'] == 'win' and out['prizepicks-1']['assumptions'] == ['maps_outside_scope']
+    assert out['prizepicks-2']['assumptions'] == []
+    assert out['underdog-3']['status_a1'] == 'unknown_rule' and out['underdog-3']['settlement_event'] == 'graded_by_other'
+    assert out['underdog-4']['status_a1'] == 'win' and out['underdog-4']['assumptions'] == ['graded_by_baseline']
+    c = a1._counts(list(out.values()))
+    assert c['assumption:maps_outside_scope'] == 1 and c['assumption:graded_by_baseline'] == 1 and c['decided_on_assumption'] == 2

@@ -188,7 +188,9 @@ def worker_forecast_row(body, made_col=None):
             "identity_tier": dltv.get("tier"), "inputs_ok": inputs_ok, "inputs_reason": why,
             "p_over": body.get("p_over"), "p_under": body.get("p_under"), "p_push": body.get("p_push"),
             "p_void": body.get("p_void"), "c1_mean": c1, "maps": len(maps), "slim": not inputs,
-            "team": {k: team[k] for k in ("p_over", "p_under", "p_push")} if isinstance(team, dict) and "p_over" in team else None}
+            "team": {k: team[k] for k in ("p_over", "p_under", "p_push")} if isinstance(team, dict) and "p_over" in team else None,
+            # amendment A1: the Underdog line's captured graded_by, frozen in c2 bodies only (cohort-1 rows never carry it)
+            **({"graded_by": body["graded_by"]} if "graded_by" in body else {})}
 
 
 def _state_obs(sid, st, observed_at):
@@ -425,6 +427,9 @@ def result_rows(source, legs):
                "best_of": _int(s.get("best_of")), "winner_team_id": g.get("winner_team_id") or None}
               for g in games if str(g["series_id"]) == sid]
         present = {g["number"] for g in sg}
+        # amendment A1 (PrizePicks maps_outside_scope assumption): the highest DLTV map number of the series. Read by
+        # gradecore.dota_release_a1 only.
+        row["maps_in_series"] = max((n for n in present if n is not None), default=None)
         if not all(m in present for m in maps):
             length = series_length(sg)
             out.append({**row, "state": "void_map_not_played" if length is not None and max(maps) > length else "unknown"})

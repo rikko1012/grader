@@ -39,8 +39,8 @@ DISPLAY_MIN, DISPLAY_MAX = 0.001, 0.999     # a member chance is shown between 0
 # forecast needs an intact A1 look artifact for the exact model version whose cell is the forecast's own cell (with the side
 # the shared policy chose) and verdict eligible_for_owner_review, plus the same owner promotion flag. Other cells: withheld.
 PROTOCOL_A1 = "DOTA-REL-1-A1"
-A1_SHA256 = "bb95e05e1df845ffecb92dc93d80ca7b016e4879c2d41647386b5d7411e97105"
-SETTLEMENT_SHA256 = "1f3c94cbf0d31ea6ecc556d8ee4b0cd61a5efbe3996b639fc5b5603d76973afc"
+A1_SHA256 = "99455890e218a2a87afd971190d4510dbf27e975fba8cdb5f4ddbf0632403c27"   # revision 2 (revision 1: bb95e05e...7105)
+SETTLEMENT_SHA256 = "5d80b03646f7f0eb4a9117a379e84f5a7754406438eea524344abd925b7ef3ee"   # with A1 revision 2 (was 1f3c94cb...afc)
 A1_SCHEMA = "dota-release-eval-a1"
 A1_THRESHOLD_IDS = ("A3", "A4", "A5", "A6")
 A1_MINIMUM_IDS = ("M1", "M2", "M3", "M4", "M5")

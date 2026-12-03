@@ -1015,6 +1015,14 @@ def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.g
                 child.kill()
             except Exception:
                 pass
+            if child_kind == 'c2fit':
+                # the c2 fit child stopped with the worker: its 'running' state becomes a counted failure now (a worker
+                # killed before this line is covered by dota_cohort2.fit_due's stale-state rule)
+                try:
+                    child.wait(timeout=10)
+                except Exception:
+                    pass
+                _c2_mark('worker_exit')
         unlock(lock)
     return worker
 
@@ -1047,7 +1055,8 @@ def _c2_maybe_spawn(worker, spawn_c2=None):
     if not adm['allowed']:
         worker['c2_fit_refused'] = worker.get('c2_fit_refused', 0) + 1
         return None
-    worker['c2_fits'] = worker.get('c2_fits', 0) + 1
+    worker['c2_fit_spawns'] = worker.get('c2_fit_spawns', 0) + 1     # spawns, not fits: outcomes are in c2_fit_daily.json
+    dota_cohort2.count('spawned')
     return (spawn_c2 or dota_cohort2.spawn_fit)()
 
 

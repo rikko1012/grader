@@ -162,6 +162,11 @@ def extract_ud(body, seen, now):
                                   'appearance_id': st.get('appearance_id'), 'ud_player_id': app.get('player_id'),
                                   'ud_team_id': app.get('team_id'), 'ud_match_id': app.get('match_id'),
                                   'pickem_stat_id': st.get('pickem_stat_id') or st.get('id')}
+    # Underdog's own appearance_stat.graded_by per line (settlement amendment A1: a value other than the registered baseline
+    # 'high_score' is never graded as an ordinary Over). Stored on the state body as 'graded_by' but left OUT of the state id
+    # (record_read, STATE_ID_EXCLUDED): every state id - and so every cohort-1 revision and forecast - stays what main gave.
+    graded = {str(ln['id']): ((ln.get('over_under') or {}).get('appearance_stat') or {}).get('graded_by')
+              for ln in body.get('over_under_lines') or [] if isinstance(ln, dict) and ln.get('id')}
     adjusted = []
     rows = dota_underdog.parse(body, now, adjusted)
     out = []
@@ -175,6 +180,7 @@ def extract_ud(body, seen, now):
             if row is None:
                 continue
             st = _state(rec, row['line_id'], by_line.get(row['line_id'], {'line_id': row['line_id']}))
+            st['graded_by'] = graded.get(str(row['line_id']))
             if variant == 'adjusted':
                 st.update(variant='adjusted', line_type=row.get('line_type'),
                           sides={s: {'offered': s in row['sides'], 'payout': (row['sides'].get(s) or {}).get('multiplier')}
@@ -185,14 +191,23 @@ def extract_ud(body, seen, now):
 
 # ------------------------------------------------------------------------------------------------------------ writing
 
+STATE_ID_EXCLUDED = ('graded_by',)   # stored in the body, never part of the state id (ids equal main's for every offer)
+
+
+def state_id(s):
+    return digest({k: v for k, v in s.items() if k not in STATE_ID_EXCLUDED})
+
+
 def record_read(con, platform, observed_at, states, state='ok', error=None, prev_digest=None):
-    """Append one source observation and every offer state not seen before. Returns (new states written, set digest)."""
+    """Append one source observation and every offer state not seen before. Returns (new states written, set digest).
+    A state first stored before graded_by was captured keeps its body (append-only): readers treat a missing graded_by as
+    not captured."""
     captured = datetime.now(timezone.utc).isoformat()
     written = 0
     ids = []
     with con:
         for s in states:
-            sid = digest({k: v for k, v in s.items()})
+            sid = state_id(s)
             ids.append(sid)
             cur = con.execute('INSERT OR IGNORE INTO offer_states VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',
                               (sid, s['platform'], s['offer_id'], s['revision'], s['event_id'], s['player_id'], s['stat'],
