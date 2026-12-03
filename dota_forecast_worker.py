@@ -51,9 +51,9 @@ GAP_S = 60 * 60             # s: at most one new forecast per identity per hour 
 NEAR_GAP_S = 20 * 60        # ... every 20 minutes within NEAR_S of the start
 NEAR_S = 2 * 3600
 FORECAST_SOFT_BUDGET = 2 * 1024 ** 3
-PASS_RESERVE_MB = 300       # membudget.worker_headroom reserve to start a projection pass
-FIT_RESERVE_MB = 500        # ... and to fit
-MAX_RSS_MB = 1200           # a pass above this resident size stops (counted), keeping the last bundle
+PASS_RESERVE_MB = 350       # membudget.worker_headroom reserve to start a projection pass (measured 271 MB peak, fresh process)
+FIT_RESERVE_MB = 600        # ... and to fit (measured 433 MB peak on the live 6-month window, 4,451 maps)
+MAX_RSS_MB = 800            # a pass above this resident size stops (counted), keeping the last bundle
 MAP_ROWS_LIMIT = 90000
 FIT_SETTINGS = {'window_days': 183, 'alpha': 20.0, 'map_rows_limit': MAP_ROWS_LIMIT, 'timing': 'timed_maps',
                 'holdout': 'evaluate(): chronological 70/30 series split, residuals from holdout series only',
