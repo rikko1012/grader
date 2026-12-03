@@ -1,0 +1,527 @@
+[
+ {
+  "league": "nba",
+  "line": 20.0,
+  "mk": null,
+  "mu": 20.4,
+  "name": "raw49_over",
+  "platform": "underdog",
+  "po": 0.49,
+  "pp": 0.05,
+  "pu": 0.46,
+  "stat": "points",
+  "x": {
+   "c": 1,
+   "cw": [
+    "no market chance at this line"
+   ],
+   "gp": "sports-gp-1",
+   "gr": "Lean",
+   "ln": "over",
+   "n": 0,
+   "n4": "n4s-1",
+   "pb": true,
+   "pbasis": "excl_push",
+   "pd": 0.5158,
+   "pl": 0.49,
+   "plo": 0.46,
+   "pp": 0.05,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nba",
+  "line": 20.0,
+  "mk": null,
+  "mu": 20.6,
+  "name": "raw48_over_pp10",
+  "platform": "prizepicks",
+  "po": 0.48,
+  "pp": 0.1,
+  "pu": 0.42,
+  "stat": "points",
+  "x": {
+   "c": 1,
+   "cw": [
+    "no market chance at this line"
+   ],
+   "gp": "sports-gp-1",
+   "gr": "Lean",
+   "ln": "over",
+   "n": 0,
+   "n4": "n4s-1",
+   "pb": true,
+   "pbasis": "excl_push",
+   "pd": 0.5333,
+   "pl": 0.48,
+   "plo": 0.42,
+   "pp": 0.1,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nba",
+  "line": 20.0,
+  "mk": null,
+  "mu": 20.4,
+  "name": "pb1_C",
+  "platform": "underdog",
+  "po": 0.52,
+  "pp": 0.05,
+  "pu": 0.43,
+  "stat": "points",
+  "x": {
+   "c": 1,
+   "cw": [
+    "no market chance at this line"
+   ],
+   "gp": "sports-gp-1",
+   "gr": "Lean",
+   "gr0": "C",
+   "ln": "over",
+   "mw": "Shown as Lean: this grade holds only when pushes are excluded",
+   "n": 0,
+   "n4": "n4s-1",
+   "pb": true,
+   "pbasis": "excl_push",
+   "pd": 0.5474,
+   "pl": 0.52,
+   "plo": 0.43,
+   "pp": 0.05,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nba",
+  "line": 20.0,
+  "mk": null,
+  "mu": 20.6,
+  "name": "pb1_C_pp10",
+  "platform": "prizepicks",
+  "po": 0.5,
+  "pp": 0.1,
+  "pu": 0.4,
+  "stat": "points",
+  "x": {
+   "c": 2,
+   "cw": [
+    "Chance excluding pushes >= 55%",
+    "no market chance at this line"
+   ],
+   "gp": "sports-gp-1",
+   "gr": "Lean",
+   "gr0": "C",
+   "ln": "over",
+   "mw": "Shown as Lean: this grade holds only when pushes are excluded",
+   "n": 0,
+   "n4": "n4s-1",
+   "pb": true,
+   "pbasis": "excl_push",
+   "pd": 0.5556,
+   "pl": 0.5,
+   "plo": 0.4,
+   "pp": 0.1,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nba",
+  "line": 20.0,
+  "mk": null,
+  "mu": 22.0,
+  "name": "A_both_bases",
+  "platform": "underdog",
+  "po": 0.66,
+  "pp": 0.04,
+  "pu": 0.3,
+  "stat": "points",
+  "x": {
+   "c": 3,
+   "cw": [
+    "Chance excluding pushes >= 55%",
+    "Chance excluding pushes >= 60%",
+    "no market chance at this line"
+   ],
+   "gp": "sports-gp-1",
+   "gr": "A",
+   "ln": "over",
+   "n": 0,
+   "n4": "n4s-1",
+   "pbasis": "excl_push",
+   "pd": 0.6875,
+   "pl": 0.66,
+   "plo": 0.3,
+   "pp": 0.04,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nba",
+  "line": 20.0,
+  "mk": null,
+  "mu": 20.0,
+  "name": "no_lean_even",
+  "platform": "underdog",
+  "po": 0.47,
+  "pp": 0.06,
+  "pu": 0.47,
+  "stat": "points",
+  "x": {
+   "c": 1,
+   "cw": [
+    "No lean"
+   ],
+   "ln": null,
+   "n": 0,
+   "n4": "n4s-1",
+   "pbasis": "excl_push",
+   "pp": 0.06,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nba",
+  "line": 20.0,
+  "mk": null,
+  "mu": 19.6,
+  "name": "raw49_under",
+  "platform": "underdog",
+  "po": 0.46,
+  "pp": 0.05,
+  "pu": 0.49,
+  "stat": "points",
+  "x": {
+   "c": 1,
+   "cw": [
+    "no market chance at this line"
+   ],
+   "gp": "sports-gp-1",
+   "gr": "Lean",
+   "ln": "under",
+   "n": 0,
+   "n4": "n4s-1",
+   "pb": true,
+   "pbasis": "excl_push",
+   "pd": 0.5158,
+   "pl": 0.49,
+   "plo": 0.46,
+   "pp": 0.05,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nba",
+  "line": 20.0,
+  "mk": null,
+  "mu": 18.0,
+  "name": "under_B",
+  "platform": "prizepicks",
+  "po": 0.3,
+  "pp": 0.1,
+  "pu": 0.6,
+  "stat": "points",
+  "x": {
+   "c": 3,
+   "cw": [
+    "Chance excluding pushes >= 55%",
+    "Chance excluding pushes >= 60%",
+    "no market chance at this line"
+   ],
+   "gp": "sports-gp-1",
+   "gr": "A",
+   "ln": "under",
+   "n": 0,
+   "n4": "n4s-1",
+   "pbasis": "excl_push",
+   "pd": 0.6667,
+   "pl": 0.6,
+   "plo": 0.3,
+   "pp": 0.1,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nba",
+  "line": 20.0,
+  "mk": {
+   "n": 3,
+   "po": 0.45,
+   "pp": 0.1,
+   "pu": 0.45
+  },
+  "mu": 20.4,
+  "name": "raw49_over_mkeven",
+  "platform": "underdog",
+  "po": 0.49,
+  "pp": 0.05,
+  "pu": 0.46,
+  "stat": "points",
+  "x": {
+   "c": 1,
+   "cw": [],
+   "e": 1.579,
+   "g": 1.58,
+   "gp": "sports-gp-1",
+   "gr": "Lean",
+   "ln": "over",
+   "n": 3,
+   "n4": "n4s-1",
+   "pb": true,
+   "pbasis": "excl_push",
+   "pd": 0.5158,
+   "pe": true,
+   "pl": 0.49,
+   "plo": 0.46,
+   "pp": 0.05,
+   "s": 1.579,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nba",
+  "line": 20.0,
+  "mk": {
+   "n": 3,
+   "po": 0.45,
+   "pp": 0.1,
+   "pu": 0.45
+  },
+  "mu": 20.4,
+  "name": "pb1_C_mkeven",
+  "platform": "underdog",
+  "po": 0.52,
+  "pp": 0.05,
+  "pu": 0.43,
+  "stat": "points",
+  "x": {
+   "c": 2,
+   "cw": [
+    "edge >= 3 pts"
+   ],
+   "e": 4.737,
+   "g": 4.74,
+   "gp": "sports-gp-1",
+   "gr": "Lean",
+   "gr0": "C",
+   "ln": "over",
+   "mw": "Shown as Lean: this grade holds only when pushes are excluded",
+   "n": 3,
+   "n4": "n4s-1",
+   "pb": true,
+   "pbasis": "excl_push",
+   "pd": 0.5474,
+   "pe": true,
+   "pl": 0.52,
+   "plo": 0.43,
+   "pp": 0.05,
+   "s": 4.737,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nba",
+  "line": 20.0,
+  "mk": {
+   "n": 3,
+   "po": 0.56,
+   "pp": 0.08,
+   "pu": 0.36
+  },
+  "mu": 21.0,
+  "name": "A_mkover_n4",
+  "platform": "underdog",
+  "po": 0.55,
+  "pp": 0.05,
+  "pu": 0.4,
+  "stat": "points",
+  "x": {
+   "c": 2,
+   "cw": [
+    "Chance excluding pushes >= 55%",
+    "market prices the lean side at least as high (max 2)"
+   ],
+   "e": -2.975,
+   "g": -2.97,
+   "gp": "sports-gp-1",
+   "gr": "Lean",
+   "ln": "over",
+   "n": 3,
+   "n4": "n4s-1",
+   "pbasis": "excl_push",
+   "pd": 0.5789,
+   "pe": false,
+   "pl": 0.55,
+   "plo": 0.4,
+   "pp": 0.05,
+   "s": -402.975,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nba",
+  "line": 20.0,
+  "mk": {
+   "n": 3,
+   "po": 0.36,
+   "pp": 0.08,
+   "pu": 0.56
+  },
+  "mu": 19.6,
+  "name": "raw49_under_mkunder",
+  "platform": "prizepicks",
+  "po": 0.46,
+  "pp": 0.05,
+  "pu": 0.49,
+  "stat": "points",
+  "x": {
+   "c": 1,
+   "cw": [
+    "market prices the lean side at least as high (max 2)"
+   ],
+   "e": -9.291,
+   "g": 9.29,
+   "gp": "sports-gp-1",
+   "gr": "Lean",
+   "ln": "under",
+   "n": 3,
+   "n4": "n4s-1",
+   "pbasis": "excl_push",
+   "pd": 0.5158,
+   "pe": false,
+   "pl": 0.49,
+   "plo": 0.46,
+   "pp": 0.05,
+   "s": -409.291,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nba",
+  "line": 4.0,
+  "mk": {
+   "n": 4,
+   "po": 0.3725,
+   "pp": 0.1783,
+   "pu": 0.4492
+  },
+  "mu": 3.7,
+  "name": "bones_assists",
+  "platform": "prizepicks",
+  "po": 0.3673,
+  "pp": 0.1698,
+  "pu": 0.463,
+  "stat": "assists",
+  "x": {
+   "c": 2,
+   "cw": [
+    "Chance excluding pushes >= 55%"
+   ],
+   "e": 1.103,
+   "g": -1.09,
+   "gp": "sports-gp-1",
+   "gr": "Lean",
+   "gr0": "B",
+   "ln": "under",
+   "mw": "Shown as Lean: this grade holds only when pushes are excluded",
+   "n": 4,
+   "n4": "n4s-1",
+   "pb": true,
+   "pbasis": "excl_push",
+   "pd": 0.5577,
+   "pe": true,
+   "pl": 0.463,
+   "plo": 0.3673,
+   "pp": 0.1698,
+   "s": 1.103,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nba",
+  "line": 20.5,
+  "mk": null,
+  "mu": 21.5,
+  "name": "half_over",
+  "platform": "underdog",
+  "po": 0.56,
+  "pp": 0.0,
+  "pu": 0.44,
+  "stat": "points",
+  "x": {
+   "c": 2,
+   "cw": [
+    "Grader chance >= 55%",
+    "no market chance at this line"
+   ],
+   "gp": "sports-gp-1",
+   "gr": "B",
+   "ln": "over",
+   "n": 0,
+   "n4": "n4s-1",
+   "pbasis": "incl_push",
+   "pl": 0.56,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nba",
+  "line": 20.5,
+  "mk": null,
+  "mu": 19.5,
+  "name": "half_under",
+  "platform": "underdog",
+  "po": 0.45,
+  "pp": 0.0,
+  "pu": 0.55,
+  "stat": "points",
+  "x": {
+   "c": 2,
+   "cw": [
+    "Grader chance >= 55%",
+    "no market chance at this line"
+   ],
+   "gp": "sports-gp-1",
+   "gr": "C",
+   "ln": "under",
+   "n": 0,
+   "n4": "n4s-1",
+   "pbasis": "incl_push",
+   "pl": 0.55,
+   "v": "cf-2"
+  }
+ },
+ {
+  "league": "nfl",
+  "line": 5.0,
+  "mk": null,
+  "mu": 5.4,
+  "name": "nfl_whole_over",
+  "platform": "underdog",
+  "po": 0.49,
+  "pp": 0.11,
+  "pu": 0.4,
+  "stat": "receptions",
+  "x": {
+   "b": "gate",
+   "t": "NFL model not validated - projection only",
+   "v": "vg-1"
+  }
+ },
+ {
+  "league": "nfl",
+  "line": 5.5,
+  "mk": null,
+  "mu": 5.9,
+  "name": "nfl_half_over",
+  "platform": "underdog",
+  "po": 0.58,
+  "pp": 0.0,
+  "pu": 0.42,
+  "stat": "receptions",
+  "x": {
+   "b": "gate",
+   "t": "NFL model not validated - projection only",
+   "v": "vg-1"
+  }
+ }
+]

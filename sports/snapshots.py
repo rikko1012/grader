@@ -1441,7 +1441,8 @@ def as_shown_entries(league, board_rows, forecasts, shown_at):
         for q in r.get("quotes") or ():
             fid, rid, x = q.get("forecast_id"), q.get("record_id"), q.get("x")
             f = forecasts.get(fid or "") or {}
-            if not fid or not rid or not isinstance(x, dict) or f.get("kind") == "market"                     or f.get("p_over") is None or f.get("p_under") is None:
+            if (not fid or not rid or not isinstance(x, dict) or f.get("kind") == "market" or f.get("p_over") is None
+                    or f.get("p_under") is None):
                 continue
             ca = q.get("cal") if (q.get("cal") or {}).get("f") == fid else None
             po, pu = (ca["po"], ca["pu"]) if ca else (f["p_over"], f["p_under"])

@@ -606,12 +606,13 @@
     if (!r) return "";
     return (r.history_through ? "Inputs through " + S.localTime(r.history_through, {month: "short", day: "numeric"}) + " · " : "") + (r.forecast_at ? "Forecast run " + S.localTime(r.forecast_at, {weekday: "short", hour: "numeric", minute: "2-digit"}) : "");
   }
-  function threeChances(po, pu, pp, line, fcId, x) {    // unconditional, at THIS line, whole numbers on cards
+  function threeChances(po, pu, pp, line, fcId, x) {    // at THIS line, whole numbers on cards; on the quote's basis (x)
     function sp(side, label, p) {
       return '<div><span>' + label + '</span><strong class="sw-p ' + side + '"' + (fcId ? ' data-fc="' + esc(fcId) + '" data-fcside="' + side + '"' : "") + ">" + (S.pct0(p) || "") + "</strong></div>";
     }
     // pb-2 (sports/board_view x.pbasis, Codex decision 2026-12-03 A): an "excl_push" quote (NBA whole line) prints Over / Under
-    // excluding pushes - the basis its letter reads - labelled, with the push chance beside them
+    // excluding pushes - the basis its letter reads - labelled, with the push chance beside them; the Grader block and the
+    // live market block of that quote both pass its x, so one card prints one basis (= the board's Grader / Market cells)
     if (x && x.pbasis === "excl_push" && typeof pp === "number" && pp > 0 && pp < 1 && typeof po === "number" && typeof pu === "number")
       return '<div class="sw-chances" data-basis="excl_push" title="Chance excluding pushes">' + sp("over", "Over", po / (1 - pp)) + sp("under", "Under", pu / (1 - pp)) + sp("push", "Push", pp) +
         '</div><div class="sw-small sw-faint" data-basis-label>Chance excluding pushes · push ' + S.pct0(pp) + "</div>";
@@ -678,7 +679,7 @@
     var c = S.marketFor(m.mk, q.r);
     if (S.marketShown(c)) {
       return '<div class="sw-num-block sw-market"><div class="sw-num-label">' + esc(S.marketLabel(c)) + " " + mkSource(m.mk, c) + "</div>" +
-        threeChances(c.po, c.pu, c.pp, q.l, null) + '<div class="sw-small sw-faint">From book prices at line ' + S.line(q.l) + (q.p && (c.used || []).indexOf(q.p) < 0 && S.isBook(q.p) ? ", " + esc(bookName(q.p)) + " itself not counted" : "") + "</div></div>";
+        threeChances(c.po, c.pu, c.pp, q.l, null, q.x) + '<div class="sw-small sw-faint">From book prices at line ' + S.line(q.l) + (q.p && (c.used || []).indexOf(q.p) < 0 && S.isBook(q.p) ? ", " + esc(bookName(q.p)) + " itself not counted" : "") + "</div></div>";
     }
     if (f && S.kindOf(f.m) === "market") {               // a market-only model record (no live consensus to show)
       return '<div class="sw-num-block sw-market"><div class="sw-num-label">Market estimate <span class="sw-faint">' + esc(f.m) + "</span> " + fcSource(q.f, f, q) + "</div>" +
