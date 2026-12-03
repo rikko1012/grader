@@ -26,7 +26,10 @@ def _canon(o):
     return json.loads(json.dumps(o, sort_keys=True, default=str))
 
 
-def _run(lg, tmp_path, monkeypatch):
+def _run(lg, tmp_path, monkeypatch, role_guard=False):
+    # rg-1203 (2026-12-03) is pinned by test_role_guard_changes_only_one_held_quote_in_the_golden below; the cf-1 / n4s-1
+    # goldens were reviewed before it and replay with it off
+    monkeypatch.setenv("SPORTS_ROLE_GUARD", "1" if role_guard else "0")
     pipe.production_containment(monkeypatch)
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / lg)
     cal.reset_cache()
@@ -115,3 +118,20 @@ def test_nfl_outputs_differ_from_main_only_by_the_cf1_marker(tmp_path, monkeypat
     ga = {r["grade"]: r["n"] for r in out["grades"]["rows"]}
     gb = {r["grade"]: r["n"] for r in gold["grades"]["rows"]}
     assert ga["A"] == ga["B"] == ga["C"] == 0 and ga["Lean"] == sum(gb.values())
+
+
+def test_role_guard_changes_only_one_held_quote_in_the_golden(tmp_path, monkeypatch):
+    """rg-1203 on the saved Dec 2 NBA board: exactly one quote changes, and it was already held (cap-3, no side, letter or
+    stake) - only its hold reason moves to role_low (sanity runs before cap-3). Every other key is byte-identical."""
+    gold = BR["golden_nba"]
+    out = _run("nba", tmp_path / "rg", monkeypatch, role_guard=True)
+    assert sorted(out) == sorted(gold)
+    for k in sorted(gold):
+        if k != "quotes":
+            assert out[k] == gold[k], k
+    diffs = [(qo, qg) for mo, mg in zip(out["quotes"], gold["quotes"]) for qo, qg in zip(mo["q"], mg["q"]) if qo != qg]
+    assert len(diffs) == 1
+    qo, qg = diffs[0]
+    assert (qg.get("x") or {}).get("b") == "cap" and not (qg.get("x") or {}).get("ln") and not (qg.get("x") or {}).get("gr")
+    assert qo["x"]["b"] == "role_low" and not qo["x"].get("ln") and not qo["x"].get("gr")
+    assert {k: v for k, v in qo.items() if k != "x"} == {k: v for k, v in qg.items() if k != "x"}
