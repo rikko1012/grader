@@ -1357,7 +1357,7 @@ export function mount(C) {
   function decisionHtml(r) {
     const side=H.histSide, line=r.offer.line, s=r.scout, quotes=C.siblings(r), on=C.onSlip(r);
     const eligible=!r.extra&&!offFact(r)&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&r.offer[side].offered;   /* os-3: a line with no pick is never added */
-    const chance=C.chanceOf(r,side);
+    const chance=C.printedChanceOf(r,side), cnote=C.chanceNote(r);   /* pb-2: the printed chance (excluding pushes on an excl_push record) */
     const pick=C.oneSided(r)||offFact(r)?gradeChip(r):s.side&&side===s.side?gradeChip(r):s.side?`<span class="h-grade-text">Grader side is ${sideWord(s.side)}</span>`:s.hold?holdChip(s):'';
     /* #24: Grader's side is not offered on this app (Over-only demon, PrizePicks one-way lines): no main Add button. The board row
        says "Side" there; the card says plainly which side the app offers, and adding that side is a secondary, labelled action. */
@@ -1369,7 +1369,7 @@ export function mount(C) {
     const opt=q=>`<option value="${esc(key(q))}"${key(q)===key(r)?' selected':''}>${esc(q.offer.platform_label)} ${esc(q.offer.line)}${kindOf(q)?' · '+esc(kindOf(q)):q.market.line_type!=='standard'?' · '+esc(C.lineLabel(q)):''}</option>`;
     return `<label class="h-dec-line"><span>Line</span><select id="hub-card-line" aria-label="Line and book">${quotes.map(opt).join('')}</select></label>
       <div class="h-segment h-side-toggle" role="group" aria-label="Side">${['over','under'].map(sd=>`<button data-hub="history-side" data-id="${sd}" aria-pressed="${side===sd}">${sideWord(sd)}</button>`).join('')}</div>
-      <div class="h-dec-chance"><b title="Forecast chance · ${sideWord(side)} ${esc(line)}">${chance==null?'—':pct(chance)}</b>${pick?`<span class="h-dec-pick">${pick}</span>`:''}${num(s.units)&&s.side===side&&!notOffered(r)&&!C.oneSided(r)&&!r.extra?`<span class="h-dec-stake" title="Grader's stake on this line">Stake ${esc(String(s.units))}U</span>`:''}${s.side===side?belowChip(r):''}</div>
+      <div class="h-dec-chance"><b title="${cnote?esc(cnote):'Forecast chance'} · ${sideWord(side)} ${esc(line)}"${cnote?' data-basis="excl_push"':''}>${chance==null?'—':pct(chance)}</b>${pick?`<span class="h-dec-pick">${pick}</span>`:''}${num(s.units)&&s.side===side&&!notOffered(r)&&!C.oneSided(r)&&!r.extra?`<span class="h-dec-stake" title="Grader's stake on this line">Stake ${esc(String(s.units))}U</span>`:''}${s.side===side?belowChip(r):''}</div>
       <div class="h-dec-proj"><b>${num(s.projection)?esc(s.projection.toFixed(1)):'—'}</b><span>Proj.</span></div>${P('prefs')&&s.side===side&&parOf(r)&&!notOffered(r)?`<small class="h-dec-size">Break-even ${esc(beOdds(parOf(r)))}${sizeText(parOf(r))?` · ${esc(sizingLabel())}: ${esc(sizeText(parOf(r)))}`:''}</small>`:''}
       ${r.research_only&&!r.slip_ok?`<div class="h-dec-act h-dec-view"><small>${s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'Player history · forecast data is still building.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:`<div class="h-dec-act"><button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>${R.me.features?.book_links&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
       ${!r.offer[side].offered&&!against&&!r.extra?.reference_only?'<small class="h-dec-note">This side is not offered on the selected platform.</small>':''}`;
@@ -1429,11 +1429,11 @@ export function mount(C) {
     const recDir=(k,n)=>k*2>n?1:k*2<n?-1:0;
     const stat=esc(r.market.stat_label);
     /* 1. Grader's own number: the projection against the line and the chance on this side. The colour follows the chance */
-    const chance=C.chanceOf(r,side), cdir=num(chance)&&Math.abs(chance-.5)>1e-9?(chance>.5?1:-1):null;
+    const chance=C.printedChanceOf(r,side), cdir=num(chance)&&Math.abs(chance-.5)>1e-9?(chance>.5?1:-1):null, xp=C.chanceNote(r)?', excluding pushes':'';   /* pb-2: the printed basis */
     if(num(s.projection)&&Number.isFinite(line)){
       const gap=s.projection-line;
-      out.scout.push(fact(`Grader projects <b>${f1(s.projection)}</b> ${stat}, ${Math.abs(gap)<0.05?'right on':`<b>${f1(Math.abs(gap))}</b> ${gap>0?'above':'below'}`} the ${esc(r.offer.line)} line${num(chance)?` · <b>${pct(chance)}</b> chance ${Side}`:''}`,true,cdir??(toward(s.projection)?1:away(s.projection)?-1:0)));
-    } else if(num(chance)) out.scout.push(fact(`Grader gives <b>${pct(chance)}</b> chance ${Side} ${esc(r.offer.line)}`,true,cdir??0));
+      out.scout.push(fact(`Grader projects <b>${f1(s.projection)}</b> ${stat}, ${Math.abs(gap)<0.05?'right on':`<b>${f1(Math.abs(gap))}</b> ${gap>0?'above':'below'}`} the ${esc(r.offer.line)} line${num(chance)?` · <b>${pct(chance)}</b> chance ${Side}${xp}`:''}`,true,cdir??(toward(s.projection)?1:away(s.projection)?-1:0)));
+    } else if(num(chance)) out.scout.push(fact(`Grader gives <b>${pct(chance)}</b> chance ${Side} ${esc(r.offer.line)}${xp}`,true,cdir??0));
     /* 2. results at THIS line: L10 first, L5 / L20 / season beside it (the card's own tiles) */
     const all=(doc?.history?.series||[]).filter(g=>num(g.value));
     const w={5:windowTally(r,all,5),10:windowTally(r,all,10),20:windowTally(r,all,20)}, se=C.tallies(r).season;
@@ -1672,7 +1672,7 @@ export function mount(C) {
   function askHtml(r) {
     const side=H.histSide, k=key(r)+'|'+r.offer.revision+'|'+side;
     if(G.key!==k){Object.assign(G,{key:k,ans:null,err:null,busy:false});G.seq++;}
-    const genie=R.me.features?.genie===true, s=r.scout, t=hltvOnly(r)?windowTally(r,(H.detailDoc?.history?.series||[]).filter(g=>num(g.value)),10):C.tallies(r).l10, other=C.siblings(r).filter(x=>x.offer.platform!==r.offer.platform), chance=C.chanceOf(r,side);
+    const genie=R.me.features?.genie===true, s=r.scout, t=hltvOnly(r)?windowTally(r,(H.detailDoc?.history?.series||[]).filter(g=>num(g.value)),10):C.tallies(r).l10, other=C.siblings(r).filter(x=>x.offer.platform!==r.offer.platform), chance=C.printedChanceOf(r,side), xs=r.scout.shown&&C.chanceNote(r)?r.scout.shown:null;
     // SCOUT_\u{1F9DE}_PERSONA (features.genie_persona): a light genie voice in the intro and the answer opener; the checked sentences are unchanged
     const persona=genie&&R.me.features?.genie_persona===true;
     const out=G.busy?'<p class="h-detail-loading">Checking this line’s saved numbers…</p>':G.err?`<p>${esc(G.err)}</p>`:G.ans?(persona&&G.intro?`<p class="h-genie-intro">${esc(G.intro)}</p>`:'')+G.ans.map(x=>`<p>${esc(x)}</p>`).join(''):'';
@@ -1680,7 +1680,7 @@ export function mount(C) {
       <div class="h-ask-sugg" role="group" aria-label="Suggested questions">${SUGGEST.map(x=>`<button type="button" data-hub="genie-ask" data-id="${esc(x)}"${G.busy?' aria-disabled="true"':''}>${esc(x)}</button>`).join('')}</div>
       <div class="h-ask-out" id="hub-ask-out" role="status" aria-live="polite">${out}</div>${G.quota?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}</form>`:'';
     return `${form}<details class="h-guide"${genie?'':' open'}><summary>Grader evidence guide</summary><p class="h-history-note">Answers use this offer's saved forecast and research data only.</p>
-      <h5>What supports this pick?</h5><p>${esc(r.player.name)} has a saved projection of ${num(s.projection)?esc(s.projection.toFixed(1)):'unavailable'} for ${esc(r.market.period_label)} ${esc(r.market.stat_label)}. ${chance==null?'No probability was saved for the selected side.':`The saved chance for ${sideWord(side)} ${esc(r.offer.line)} is ${pct(chance)}.`}${s.hold?' This line has no published grade.':''}</p>
+      <h5>What supports this pick?</h5><p>${esc(r.player.name)} has a saved projection of ${num(s.projection)?esc(s.projection.toFixed(1)):'unavailable'} for ${esc(r.market.period_label)} ${esc(r.market.stat_label)}. ${chance==null?'No probability was saved for the selected side.':`The saved chance for ${sideWord(side)} ${esc(r.offer.line)}${xs?', excluding pushes,':''} is ${pct(chance)}${xs?` (push ${pct(xs.p_push)})`:''}.`}${s.hold?' This line has no published grade.':''}</p>
       <h5>How often did this line hit?</h5><p>${t?.n?`${countOf(t,side)} of ${decidedOf(t)} decided results in the last ${t.n} hit ${sideWord(side)} at today's line of ${esc(r.offer.line)}; ${t.push||0} pushed.`:'Comparable past-game results are not available for this line.'} <button class="h-link" data-hub="card-tab" data-id="overview">See each result</button></p>
       <h5>Is there a better line elsewhere?</h5><p>${other.length?other.slice(0,8).map(x=>`${esc(x.offer.platform_label)} lists ${esc(x.offer.line)} (${esc(x.market.line_type)}), seen ${esc(when(x.offer.seen_at))}.`).join(' '):'No other platform offer is available for this exact event, player, stat and period.'} <button class="h-link" data-hub="card-tab" data-id="lines">Compare lines</button></p>
       <h5>What should I verify before tracking?</h5><p>Confirm ${esc(r.market.period_label)}, the ${esc(r.offer.platform_label)} line and offered side, the start time, and any player context. Grader rechecks the exact revision when you track.${s.stake_reason?' '+esc(s.stake_reason):''} <button class="h-link" data-hub="card-tab" data-id="stats">See saved stats</button></p></details>`;

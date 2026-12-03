@@ -493,7 +493,9 @@
   }
   function sameBlock(r, g) {
     var sc = r.scout || {}, side = sc.side === 'over' || sc.side === 'under' ? sc.side : null;
-    return (g.side || null) === side && near(g.chance, side ? sc.p_side : null) && near(g.projection, sc.projection) && near(g.line, lineNum(r.offer.line));
+    /* pb-2: an excl_push record's grade inputs state the printed chance (scout.shown), as upgrade-cards.js panels() */
+    var d = sc.shown && sc.shown.basis === 'excl_push' && typeof sc.shown.p_side === 'number' ? sc.shown : sc;
+    return (g.side || null) === side && near(g.chance, side ? d.p_side : null) && near(g.projection, sc.projection) && near(g.line, lineNum(r.offer.line));
   }
   var SCOPE_NOTE = {cs2: 'Each series counts once: the total of the line’s maps.', lol: 'Each series counts once: the total of the line’s games.',
     tennis: 'Retired, walkover, abandoned and defaulted matches are left out.', soccer: 'Games the player did not play are left out; a substitute who came on counts.',
