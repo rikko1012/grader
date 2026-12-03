@@ -598,9 +598,11 @@ def record_of(lg, doc, m, q, view):
     side_p = None if not sc or not lean else (sc["po"] if lean == "over" else sc["pu"])
     # n4s-1 / pb-1 (sports/board_view): a shown side with no stake, and the no-push chance an NBA whole line's letter read
     no_stake = None if not (lean and grade) else "no_edge" if signal.get("pe") is False else "push_basis" if signal.get("pb") else None
-    pp_ = sc.get("pp") if sc else None
-    side_np = (round(side_p / (1 - pp_), 4) if side_p is not None and grade and lg in PUSH_COND_LEAGUES and _nn(pp_) and 0 < pp_ < 1
-               else None)
+    # keyed on the SERVER's x.pp (the push chance the letter read; absent on a board built before n4s-1 - then no label),
+    # and only when it is the record's own push chance (x.pp is rounded to 4 dp)
+    pp_, xpp = (sc.get("pp") if sc else None), signal.get("pp")
+    side_np = (round(side_p / (1 - xpp), 4) if side_p is not None and grade and lg in PUSH_COND_LEAGUES and _nn(xpp)
+               and 0 < xpp < 1 and _nn(pp_) and abs(pp_ - xpp) < 5e-5 else None)
     rec = {"sport": lg, "key": ".".join(str(k) for k in (lg, m.get("e"), pkey, m.get("st"), scope, line)),
            "event": {"id": m.get("e"), "id_kind": "canonical", "label": f"{away} at {home}" if away and home else f"{team or lg.upper()} game", "teams": [away, home], "competition": lg.upper(),
                      "best_of": None, "start_utc": ev.get("start_utc"), "lock_utc": ev.get("start_utc"), "status": "started" if ev.get("started") or ev.get("locked") else "scheduled"},

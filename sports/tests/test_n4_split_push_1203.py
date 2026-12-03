@@ -447,3 +447,33 @@ def test_hub_fixture_x_are_the_x_quote_x_gives():
                                              model_pp=0.05)[0]
     assert lit["X_LEAN"] == board_view.quote_x("nba", "points", 0.52, 0.48, 22.0, 20.5, {"po": 0.50, "pu": 0.50, "n": 3},
                                                L10)[0]
+
+
+def test_best_prop_never_features_a_pb1_letter(monkeypatch):
+    monkeypatch.setenv("NBA_BEST_PROP", "1")
+    sides = [{"side": "over", "offered": True}, {"side": "under", "offered": True}]
+    pb = {"record_id": "pb", "platform": "underdog", "line": 20.0, "sides": sides,
+          "x": board_view.quote_x("nba", "points", 0.52, 0.43, 20.4, 20.0, None, L10, model_pp=0.05)[0]}
+    ok = {"record_id": "ok", "platform": "prizepicks", "line": 20.5, "sides": sides, "x": {"ln": "over", "gr": "C", "pl": 0.51}}
+    assert pb["x"]["pb"] is True and pb["x"]["pl"] > ok["x"]["pl"]
+    rows = [{"event_id": "e1", "player_id": "p1", "quotes": [pb, ok]}]
+    assert grade_rules.feature_best("nba", rows) == 1
+    assert "bp" not in pb["x"] and ok["x"]["bp"] == 1
+
+
+def test_classic_slip_pool_leaves_out_a_pb1_leg():
+    """pb-1 in sports/slips/pool._evaluate: a whole-line NBA forecast whose letter exists only if no push is no leg."""
+    from sports import store
+    from sports.tests import slip_world as w
+    c = store.connect()
+    try:
+        got = w.world(c, [("pb", "TOR", 1, "over", 0.52, {"line": 20.0, "_f": {"push": 0.05}}),
+                          ("ok", "BOS", 2, "over", 0.66, {"line": 20.0, "_f": {"push": 0.04}})])
+        assert board_view.push_basis("nba", "points", 0.52, 0.43, None, 20.0, 0.05) is True
+        assert board_view.push_basis("nba", "points", 0.66, 0.30, None, 20.0, 0.04) is False
+        p = pool.build(c, "nba", "underdog", now=w.NOW)
+        assert {leg["player_id"].split(":")[-1] for leg in p["legs"]} == {"ok"}, p["excluded"]
+        assert p["excluded"]["letter reads the chance if no push"] == 1
+        assert got["pb"][0] not in {leg["record_id"] for leg in p["legs"]}
+    finally:
+        c.close()

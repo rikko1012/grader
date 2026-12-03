@@ -175,3 +175,19 @@ console.log(JSON.stringify(JSON.parse(readFileSync(process.argv[2], 'utf8')).map
     assert PB_STAKE_TEXT in text(pb)
     assert "60.0%" in n4 and "Lean Over" in n4 and "Why this letter" not in n4
     assert N4_STAKE_TEXT in text(n4)
+
+
+def test_no_push_chance_is_keyed_on_the_servers_push(monkeypatch):
+    """A board built before n4s-1 (graded whole-line x without pp) never gets an 'if no push' label; nor does an x whose
+    push chance is not the record's own."""
+    import card_grade_inputs as gi
+    import workspace_sports as ws
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
+    old = {k: v for k, v in X_PB.items() if k not in ("pp", "pb", "n4")}        # main-shaped x on a whole line
+    doc, m, q = _ws_whole(old, 0.52, 0.43, 0.05, 20.0, 20.4)
+    rec, _ = ws.record_of("nba", doc, m, q, {})
+    assert "p_side_no_push" not in rec["scout"] and "no_stake" not in rec["scout"]
+    g = gi.sports({"fid": "f1", "st": "points"}, rec, {}, "nba")
+    assert "chance_rule" not in g and "basis" not in g["letter_rule"]
+    doc, m, q = _ws_whole(dict(X_PB, pp=0.07), 0.52, 0.43, 0.05, 20.0, 20.4)
+    assert "p_side_no_push" not in ws.record_of("nba", doc, m, q, {})[0]["scout"]

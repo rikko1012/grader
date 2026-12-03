@@ -266,6 +266,8 @@ def feature_best(league, rows):
             x = q.get("x") or {}
             if x.get("b") or not x.get("ln") or x.get("gr") not in _LETTER_RANK or q.get("platform") not in PICKEM:
                 continue
+            if x.get("pb"):                     # pb-1 (board_view): a letter only on the no-push basis is 0U - never featured
+                continue
             if x["ln"] not in offered_sides(q):
                 continue
             pl = x.get("pl")
