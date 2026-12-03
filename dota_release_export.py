@@ -1,9 +1,13 @@
 """Rows for the DOTA-REL-1 release check (gradecore.dota_release). Sport side; offline; never a member request.
 
-python -m dota_release_export --out rows.jsonl [--journal DOTA_CANDIDATE_JOURNAL] [--export-dir DIR | --db]
+python -m dota_release_export --out rows.jsonl [--forecast-dir DIR] [--journal DOTA_CANDIDATE_JOURNAL] [--export-dir DIR | --db]
 
 Reads, never writes:
-  * the grader's own append-only journal (SQLite; DOTA_CANDIDATE_JOURNAL): frozen forecasts in dota_candidates (the body
+  * the capture-first journal the forecast worker writes (dota_forecast_worker / dota_capture; DATA_DIR/dota/forecast, or
+    DOTA_FORECAST_DIR, or --forecast-dir): frozen forecasts from forecasts.db `forecasts`, and every captured PrizePicks and
+    Underdog offer revision from lines.db (`offer_states` + `reads`: when each revision was listed, and every successful board
+    read, so an absent line in the final hour is a real withdrawal). Opened read-only (sqlite mode=ro, query_only);
+  * the research journal (SQLite; DOTA_CANDIDATE_JOURNAL), when given: frozen forecasts in dota_candidates (the body
     dota_projection_candidate.project() saves) and, when present, the capture lane's offer / board / refusal tables (the
     contract assumed here is listed in CAPTURE_TABLES; a missing table gives zero rows, never an error);
   * PrizePicks line history and stored DLTV results from schema dota: from a frozen export folder (preferred) or a
@@ -140,6 +144,142 @@ def forecast_row(body):
             "p_over": body.get("p_over"), "p_under": body.get("p_under"), "p_push": body.get("p_push"),
             "p_void": body.get("p_void"), "c1_mean": c1, "maps": len(maps),
             "team": {k: team[k] for k in ("p_over", "p_under", "p_push")} if isinstance(team, dict) and "p_over" in team else None}
+
+
+# ------------------------------------------------------------------------------------- capture-first journal (worker)
+def _ro(path):
+    con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    con.execute("PRAGMA query_only=ON")
+    return con
+
+
+def worker_forecast_row(body, made_col=None):
+    """A dota_forecast_worker.compact() body (forecasts.db) -> the gradecore forecast row. Frozen values only: offered sides from
+    the body, the DLTV series / player the identity chain proved, the C1 basis the worker froze (recent_* per map; a slim body
+    has none: c1_mean None), input availability from the worker's provenance (all_inputs_before_made_at) and the listing time."""
+    ident = body.get("identity") or {}
+    stat, scope = stat_key(ident.get("stat") or ""), scope_key(ident.get("scope"))
+    maps = scope_numbers(ident.get("scope") or "") or []
+    if stat is None or scope is None:
+        return None
+    inputs = body.get("inputs") or {}
+    basis = inputs.get("c1_basis") or {}
+    cols = STATS_COLUMNS[stat]
+    recent = [basis.get("recent_" + c) for c in cols]
+    c1 = sum(recent) * len(maps) if inputs and all(isinstance(x, (int, float)) for x in recent) else None
+    team = ((inputs.get("team_layer") or {}).get("forecast"))
+    prov = body.get("provenance") or {}
+    made = body.get("made_at") or made_col
+    seen = (prov.get("offer") or {}).get("listed_at")
+    inputs_ok, why = True, None
+    if prov.get("all_inputs_before_made_at") is not True:
+        inputs_ok, why = False, "worker provenance: an input after made_at"
+    elif not made or not seen or iso(seen) > iso(made):
+        inputs_ok, why = False, "offer listed after made_at"
+    version = ident.get("model_version")
+    dltv = body.get("dltv") or {}
+    return {"kind": "forecast", "source": "forecasts.db", "forecast_id": body["id"], "platform": ident.get("platform") or platform_of(ident),
+            "cohort": version or "unregistered", "cohort_registered": bool(version), "model_version": version or "unregistered",
+            "artifact_id": ident.get("artifact_id"), "offer_id": ident.get("offer_id"), "revision": ident.get("revision"),
+            "event_id": ident.get("event_id"), "player_id": ident.get("player_id"), "stat": stat, "scope": scope,
+            "line": ident.get("line"), "offered_sides": [s for s in ("over", "under") if s in (body.get("offered_sides") or [])],
+            "made_at": iso(made), "start_at": iso(body.get("start_utc")), "offer_observed_at": iso(seen),
+            "series_start_at": None, "series_id": dltv.get("series_id"), "dltv_player_id": dltv.get("player_id"),
+            "identity_tier": dltv.get("tier"), "inputs_ok": inputs_ok, "inputs_reason": why,
+            "p_over": body.get("p_over"), "p_under": body.get("p_under"), "p_push": body.get("p_push"),
+            "p_void": body.get("p_void"), "c1_mean": c1, "maps": len(maps), "slim": not inputs,
+            "team": {k: team[k] for k in ("p_over", "p_under", "p_push")} if isinstance(team, dict) and "p_over" in team else None}
+
+
+def _state_obs(sid, st, observed_at):
+    return {"kind": "observation", "source": "lines.db", "state_id": sid, "platform": st["platform"],
+            "offer_id": str(st["offer_id"]), "revision": st.get("revision"), "observed_at": iso(observed_at),
+            "start_at": iso(st.get("start_utc")), "event_id": st.get("event_id"), "player_id": st.get("player_id"),
+            "stat": stat_of(st.get("stat")), "scope": scope_key(st.get("scope")), "line": float(st["line"]),
+            "offered_sides": [s for s in ("over", "under") if ((st.get("sides") or {}).get(s) or {}).get("offered")],
+            "variant": st.get("variant") or "standard"}
+
+
+def capture_rows(lines_path):
+    """lines.db -> observation + capture rows. Each successful read lists a set of offer states (stored in full only when it
+    changed; a digest-only read refers back to the full set with that digest). Emitted: an observation when a state starts
+    being listed (so 'the line listed at made_at' is the latest observation at or before made_at), the LAST read listing each
+    state inside its final hour (the withdrawn rule), and one capture row per successful read (an absent line was really
+    absent). Failed and 'suspect' reads are outages, never withdrawals: they are not captures."""
+    out, info = [], {"lines": str(lines_path), "reads_ok": 0, "states": 0}
+    if not lines_path or not Path(lines_path).is_file():
+        info["missing"] = True
+        return out, info
+    con = _ro(lines_path)
+    try:
+        if not {"offer_states", "reads"} <= _tables(con):
+            info["missing_tables"] = True
+            return out, info
+        states = {sid: json.loads(body) for sid, body in con.execute("SELECT id, body FROM offer_states")}
+        info["states"] = len(states)
+        current, by_digest, last_in_window = {}, {}, {}
+        for platform, observed_at, state, sd, listed in con.execute(
+                "SELECT platform, observed_at, state, set_digest, listed FROM reads ORDER BY id"):
+            if state != "ok":
+                continue
+            info["reads_ok"] += 1
+            if listed is not None:
+                ids = set(json.loads(listed))
+                by_digest[(platform, sd)] = ids
+            else:
+                ids = by_digest.get((platform, sd))
+                if ids is None:
+                    info["unresolved_reads"] = info.get("unresolved_reads", 0) + 1
+                    continue
+            at = iso(observed_at)
+            out.append({"kind": "capture", "source": "lines.db", "platform": platform, "observed_at": at})
+            prev = current.get(platform, set())
+            t = datetime.fromisoformat(at)
+            for sid in ids:
+                st = states.get(sid)
+                if st is None:
+                    continue
+                if sid not in prev:
+                    out.append(_state_obs(sid, st, at))
+                try:
+                    start = datetime.fromisoformat(iso(st.get("start_utc")))
+                except (TypeError, ValueError):
+                    continue
+                if start.timestamp() - 3600 <= t.timestamp() < start.timestamp():
+                    last_in_window[sid] = at
+            current[platform] = ids
+        for sid, at in last_in_window.items():
+            out.append(_state_obs(sid, states[sid], at))
+    finally:
+        con.close()
+    info["observations"] = sum(r["kind"] == "observation" for r in out)
+    return out, info
+
+
+def worker_rows(forecast_dir):
+    """Forecast rows from forecasts.db and observation / capture rows from lines.db (both read-only; missing = none)."""
+    d = Path(forecast_dir) if forecast_dir else None
+    info = {"forecast_dir": str(d) if d else None, "worker_forecasts": 0, "slim_bodies": 0}
+    out = []
+    fpath = d / "forecasts.db" if d else None
+    if fpath and fpath.is_file():
+        con = _ro(fpath)
+        try:
+            if "forecasts" in _tables(con):
+                for made, body in con.execute("SELECT made_at, body FROM forecasts ORDER BY made_at"):
+                    row = worker_forecast_row(json.loads(body), made)
+                    if row:
+                        out.append(row)
+                        info["worker_forecasts"] += 1
+                        info["slim_bodies"] += bool(row["slim"])
+        finally:
+            con.close()
+    else:
+        info["forecasts_missing"] = True
+    caps, cinfo = capture_rows(d / "lines.db" if d else None)
+    out += caps
+    info["capture"] = cinfo
+    return out, info
 
 
 def offer_seen_row(f):
@@ -279,9 +419,12 @@ def result_rows(source, legs):
         total = 0
         state = "observed"
         for m in maps:
-            p = players.get((sid, m), {}).get(pid)
+            on_map = players.get((sid, m), {})
+            p = on_map.get(pid)
             if p is None:
-                state = "dnp_or_standin"
+                # absent from a complete ten-player map = did not play; a map without its full player rows is a collector /
+                # backfill gap: unknown, never a void (owner rule f: unverified stays unknown)
+                state = "dnp_or_standin" if len(on_map) >= 10 else "unknown"
                 break
             vals = [_int(p.get(c)) for c in STATS_COLUMNS[stat]]
             if any(v is None or v < 0 for v in vals):
@@ -292,8 +435,12 @@ def result_rows(source, legs):
     return out, starts
 
 
-def build(journal, source):
+def build(journal, source, forecast_dir=None):
     rows, info = journal_rows(journal)
+    wrows, winfo = worker_rows(forecast_dir)
+    rows += wrows
+    info["worker"] = winfo
+    info["forecasts"] += winfo["worker_forecasts"]
     rows += snapshot_rows(source)
     forecasts = [r for r in rows if r["kind"] == "forecast"]
     results, starts = result_rows(source, forecasts)
@@ -328,13 +475,18 @@ def main(argv=None):
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True)
     ap.add_argument("--journal", default=os.environ.get("DOTA_CANDIDATE_JOURNAL"))
+    ap.add_argument("--forecast-dir", default=None, help="the worker's journal folder (default: dota_capture.journal_dir())")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--export-dir")
     g.add_argument("--db", action="store_true", help="read-only Postgres session (DOTA_READ_DSN or hltv.dsn())")
     a = ap.parse_args(argv)
     source = ExportSource(a.export_dir) if a.export_dir else DbSource()
     try:
-        rows, info = build(a.journal, source)
+        fdir = a.forecast_dir
+        if fdir is None:
+            import dota_capture
+            fdir = dota_capture.journal_dir()
+        rows, info = build(a.journal, source, fdir)
     finally:
         if isinstance(source, DbSource):
             source.close()

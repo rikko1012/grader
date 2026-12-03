@@ -38,6 +38,13 @@ def leg_rows(i, start, *, platform="prizepicks", side="over", win=True, line=4.5
     return rows
 
 
+@pytest.fixture(autouse=True)
+def wall(monkeypatch):
+    """The synthetic rows sit in the future of the real clock: the runner's wall clock is moved past them (a supplied --now may
+    not be later than the wall clock). Tests that need a wall-clock look set it to their own time."""
+    monkeypatch.setattr(dr, "_wall", lambda: T0 + timedelta(days=400))
+
+
 def strong(n, days=8):
     """n legs, calibrated at 70% on the picked side, half Over / half Under in blocks of ten (7 wins each)."""
     rows = []
@@ -56,6 +63,10 @@ def test_not_evaluable_below_minimum_computes_no_metric(tmp_path):
     assert doc["kind"] == "progress" and not {"pooled", "by", "all_lines_diagnostic", "void"} & set(doc)
     assert [t["id"] for t in doc["thresholds"]] == [1, 2]
     assert doc["progress"]["status_counts_pooled"]["decided"] == 100
+    # no win / loss split before a look (it is the hit rate): counts toward the thresholds only
+    assert not {"win", "loss"} & set(doc["progress"]["status_counts_pooled"])
+    assert all(not {"win", "loss"} & set(v) for v in doc["progress"]["status_counts_by_platform"].values())
+    assert "win" not in json.dumps(s)
     assert dp.status(doc, COHORT, {dp.PROMOTE_ENV: COHORT})["letters"] is False
     assert "Comparison against saved published chances is incomplete" in doc["readiness"]["reasons"]
 
@@ -64,7 +75,8 @@ def test_no_forecast_at_all_is_not_evaluable(tmp_path):
     obs = [r for r in leg_rows(1, T0) if r["kind"] == "observation"]
     s = dr.run(obs, tmp_path, now=iso(T0))
     assert s["verdict"] == dr.NOT_EVALUABLE and s["coverage"]["props_seen_30min_before_start"] == 1
-    assert s["coverage"]["excluded"] == {"no_forecast_job_not_run": 1}
+    assert s["coverage"]["excluded"] == {"no_forecast_saved": 1}
+    assert s["why"] == "no frozen pre-match forecast in the release rows"
 
 
 def test_selects_last_eligible_forecast_30_min_before_start():
@@ -139,9 +151,10 @@ def test_unmatched_identity_is_never_scored():
     assert not legs and excl == {"identity_unmatched": 1}
 
 
-def test_look_passes_then_is_idempotent_and_authorises_only_with_owner_flag(tmp_path):
+def test_look_passes_then_is_idempotent_and_authorises_only_with_owner_flag(tmp_path, monkeypatch):
     rows = strong(700)
-    now = iso(T0 + timedelta(days=9))
+    monkeypatch.setattr(dr, "_wall", lambda: T0 + timedelta(days=9))   # a real (wall-clock) run: only such a look authorises
+    now = None
     s = dr.run(rows, tmp_path, now=now)
     c = s["cohorts"][COHORT]
     assert c["look"] == 1, c["thresholds"]
@@ -205,7 +218,7 @@ def test_coverage_names_why_a_prop_has_no_leg(tmp_path):
          "scope": "maps_1_2", "reason": "identity_unmatched"}]
     s = dr.run(late + fantasy + plain + refused, tmp_path, now=iso(T0))
     assert s["coverage"]["excluded"] == {"no_eligible_forecast_30min_before_start": 1, "unsupported_stat": 1,
-                                         "no_forecast_job_not_run": 1, "identity_unmatched": 1}
+                                         "no_forecast_saved": 1, "identity_unmatched": 1}
 
 
 def test_unregistered_cohort_never_reaches_a_look(tmp_path):
@@ -231,3 +244,62 @@ def test_observation_with_unknown_sides_compares_the_line_only():
     rows[2]["offered_sides"] = None
     legs, excl = dr.select(rows)
     assert len(legs) == 1 and legs[0]["listing"] == "listed"
+
+
+# ------------------------------------------------------------------------------------------- review fixes (dota-grading-1203)
+
+def test_a_clock_alone_never_satisfies_threshold_1(tmp_path):
+    """Gate lens major 2: strong(600, days=2) with --now 30 days later used to pass thresholds 1 and 2 and write an eligible
+    look 1. Days now run to the newest timestamp in the rows, a --now later than the wall clock is refused, and a supplied
+    clock is stamped into the look (dota_policy refuses it)."""
+    rows = strong(600, days=2)
+    c = dr.run(rows, tmp_path, now=iso(T0 + timedelta(days=30)))["cohorts"][COHORT]
+    assert c["verdict"] == dr.NOT_EVALUABLE and c["look"] is None and c["thresholds"][0]["value"] < 3
+    assert not (tmp_path / "looks.json").exists()
+    with pytest.raises(ValueError):
+        dr.run(rows, tmp_path, now=iso(T0 + timedelta(days=500)))
+    s = dr.run(strong(700), tmp_path / "b", now=iso(T0 + timedelta(days=9)))
+    look = json.loads((tmp_path / "b" / s["cohorts"][COHORT]["file"]).read_text())
+    assert look["now_source"] == "supplied" and dp.status(look, COHORT, {dp.PROMOTE_ENV: COHORT})["letters"] is False
+
+
+def test_a_row_without_a_timestamp_is_left_out_and_counted(tmp_path):
+    rows = strong(20, days=1)
+    bad = dict(next(r for r in rows if r["kind"] == "forecast"), forecast_id="bad", start_at=None)
+    s = dr.run(rows + [bad], tmp_path, now=iso(T0 + timedelta(days=2)))
+    assert s["rows_left_out_without_timestamp"] == {"forecast": 1}
+    assert s["cohorts"][COHORT]["progress"]["forecast_snapshots"] == 20
+
+
+def test_a_lost_ledger_never_respends_or_crashes(tmp_path, monkeypatch):
+    rows = strong(700)
+    monkeypatch.setattr(dr, "_wall", lambda: T0 + timedelta(days=9))
+    c = dr.run(rows, tmp_path)["cohorts"][COHORT]
+    assert c["look"] == 1
+    (tmp_path / "looks.json").unlink()                                    # the ledger is lost, look file 1 stays
+    c2 = dr.run(rows, tmp_path)["cohorts"][COHORT]
+    assert c2["look"] == 1 and [x["look"] for x in c2["looks"]] == [1]   # rebuilt from the file, no FileExistsError
+    assert json.loads((tmp_path / "looks.json").read_text())[COHORT][0]["file"] == c["file"]
+    # an edited look file is unreadable evidence: the cohort stops for owner review, no new look is taken
+    p = tmp_path / c["file"]
+    p.write_text(p.read_text().replace('"look": 1', '"look": 1, "x": 1', 1))
+    (tmp_path / "looks.json").unlink()
+    c3 = dr.run(rows, tmp_path)["cohorts"][COHORT]
+    assert c3["verdict"] == dr.NOT_EVALUABLE and "owner review" in c3["why"]
+
+
+def test_revision_and_rescheduled_start_follow_the_capture():
+    rows = leg_rows(1, T0)
+    rows[0]["revision"] = "r1"
+    rows[1]["revision"] = "r2"                                             # the listing at made_at was another revision
+    legs, excl = dr.select(rows)
+    assert legs == [] and excl == {"forecast_line_not_listed_at_made_at": 1}
+    rows = leg_rows(2, T0, made_before=100, final_hour=False)
+    later = T0 + timedelta(hours=3)                                        # rescheduled: the latest capture says 3 h later
+    rows.append({**rows[1], "observed_at": iso(T0 - timedelta(minutes=90)), "start_at": iso(later)})
+    rows.append({**rows[1], "observed_at": iso(later - timedelta(minutes=20)), "start_at": iso(later)})
+    for r in rows:
+        if r["kind"] == "forecast":
+            r["series_start_at"] = iso(later)
+    legs, _ = dr.select(rows)
+    assert len(legs) == 1 and legs[0]["listing"] == "listed"              # the final hour is the NEW start's final hour

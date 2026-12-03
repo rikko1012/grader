@@ -62,9 +62,14 @@ def games(numbers=(1, 2)):
     return [{"map_id": str(100 + n), "series_id": "900", "number": str(n), "winner_team_id": "1"} for n in numbers]
 
 
-def players(kills=(8, 9), absent=()):
-    return [{"map_id": str(100 + n), "player_id": "11", "kills": str(k), "assists": "3", "deaths": "2"}
-            for n, k in zip((1, 2), kills) if n not in absent]
+def players(kills=(8, 9), absent=(), others=False):
+    out = [{"map_id": str(100 + n), "player_id": "11", "kills": str(k), "assists": "3", "deaths": "2"}
+           for n, k in zip((1, 2), kills) if n not in absent]
+    if others:                                   # the other nine players of each map (a complete ten-player map)
+        out += [{"map_id": str(100 + n), "player_id": str(p), "kills": "1", "assists": "1", "deaths": "1"}
+                for n in (1, 2) for p in (12, 13, 14, 15, 21, 22, 23, 24, 25)]
+        out += [{"map_id": str(100 + n), "player_id": "16", "kills": "1", "assists": "1", "deaths": "1"} for n in absent]  # stand-in
+    return out
 
 
 def test_missing_journal_and_tables_give_zero_rows(tmp_path):
@@ -95,10 +100,12 @@ def test_build_end_to_end_with_results_and_start_from_capture(tmp_path):
 
 
 @pytest.mark.parametrize("kw,state", [({"series": series(status="upcoming")}, "pending"),
-                                      ({"absent": (2,)}, "dnp_or_standin")])
+                                      ({"absent": (2,), "others": True}, "dnp_or_standin"),
+                                      # identity lens minor 5: a map without its ten player rows is a data gap, not a void
+                                      ({"absent": (2,)}, "unknown")])
 def test_result_states(tmp_path, kw, state):
     src = export(tmp_path, {"series": [kw.get("series", series())], "games": games(),
-                            "game_players": players(absent=kw.get("absent", ()))})
+                            "game_players": players(absent=kw.get("absent", ()), others=kw.get("others", False))})
     out, _ = X.result_rows(src, [X.forecast_row(body())])
     assert out[0]["state"] == state and out[0]["actual"] is None
 

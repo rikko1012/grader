@@ -1514,6 +1514,7 @@ html[data-upgrade] .h-save.u-dialog form>div>button{flex:none;height:auto;min-he
 #u-hub .h-dota-eff{font:600 11.5px var(--n-mono);color:var(--n-acc-t);white-space:nowrap}
 #u-hub .h-dota-eff.down{color:var(--n-t2)}
 #u-hub .h-dota-cell .h-direction-options b{color:var(--n-acc-t)}
+#u-hub #hub-table .h-dota-cell .h-scout-grade{margin-left:6px}
 /* "Behind the grade" (web/upgrade-cards.js panels().grade; data: card_grade_inputs.py -> /line doc grade_inputs).
  * New-design hub only. Tokens used: --n-bg --n-s1 --n-s2 --n-line --n-line2 --n-t1 --n-t2 --n-t3 --n-acc --n-over --n-under
  * --n-warn --n-font --n-mono. 2px radius, 1px borders, no shadows, no gradients. Numbers: right-aligned, mono, tabular. */

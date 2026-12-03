@@ -152,7 +152,7 @@ def test_the_card_shows_reasons_lane_and_the_exact_explanation(show, monkeypatch
     st, doc = d.line_doc(None, 'dota', 'underdog', r['offer']['offer_id'])
     assert st == 200 and doc['forecast'] is None                 # generic saved-pick readers see nothing
     e = doc['dota']['estimate']
-    assert e['label'] == 'Model estimate' and e['explanation'] == EXPLANATION and doc['dota']['no_estimate'] is None
+    assert e['label'] == 'Model estimate' and e['explanation'] == EXPLANATION and set(doc['dota']) == {'estimate'}
     assert e['letter'] is None and e['stake_units'] == 0.0 and e['slip_ok'] is False and set(e['chances']) == {'over'}
     assert not {'identity', 'model_version', 'policy', 'provenance', 'inputs'} & set(e)   # no validation / internal detail
     assert e['reasons'] and all(set(x) == {'key', 'label', 'value', 'effect'} for x in e['reasons'])
@@ -197,10 +197,12 @@ def test_only_the_exact_offer_revision_gets_the_forecast(show, monkeypatch):
     moved['over_under_lines'][0]['stat_value'] = '5.5'           # the line moved: a new revision, no forecast for it yet
     b = build_with(monkeypatch, moved, index)
     r = [x for x in b['records'] if x['player']['name'] == '11'][0]
-    assert 'dota_estimate' not in r and r['scout']['hold']['reason'] == d.NO_ESTIMATE
+    # no estimate: the row and the card stay main's (no 'No model estimate' status label: owner rule, hide rather than label)
+    plain = [x for x in build_with(monkeypatch, moved, {})['records'] if x['player']['name'] == '11'][0]
+    assert 'dota_estimate' not in r and r['scout']['hold'] == plain['scout']['hold']
     assert r['scout']['hold']['short'] == 'Line available'
     st, doc = d.line_doc(None, 'dota', 'underdog', r['offer']['offer_id'])
-    assert doc['dota'] == {'estimate': None, 'no_estimate': d.NO_ESTIMATE}
+    assert 'dota' not in doc and 'No model estimate' not in json.dumps(doc)
     # same line, but the app now offers the Under too: a new revision (sides are part of it), so no forecast yet
     sided = copy.deepcopy(show['body'])
     sided['over_under_lines'][0]['options'].append({'choice': 'lower', 'status': 'active', 'payout_multiplier': '1.0'})
@@ -276,7 +278,7 @@ def test_the_board_build_never_opens_sqlite_and_a_missing_journal_is_never_creat
 def test_background_loader_never_reads_on_the_callers_thread(show, monkeypatch):
     seen = []
     real = est.load
-    monkeypatch.setattr(est, 'load', lambda path, now=None: (seen.append(__import__('threading').current_thread().name), real(path, now))[1])
+    monkeypatch.setattr(est, 'load', lambda path, now=None, **k: (seen.append(__import__('threading').current_thread().name), real(path, now, **k))[1])
     index, loading = est.current()
     assert index == {} and loading is True                      # first call: empty, a load started in the background
     for t in __import__('threading').enumerate():
@@ -380,3 +382,146 @@ def test_flag_off_board_and_cards_are_byte_identical_to_main(monkeypatch, tmp_pa
     assert board_branch == board_main
     assert cards_branch == cards_main and len(cards_main) == 2
     assert not any('dota_estimate' in r for r in recs) and not any('dota' in json.loads(c)[1] for c in cards_branch.values())
+
+
+# ------------------------------------------------------------------------------------------- review fixes (dota-grading-1203)
+
+def test_a_card_whose_history_player_differs_from_the_forecast_player_shows_neither(show, monkeypatch):
+    """Identity lens major 2: the forecast's DLTV player comes from the worker's proof chain, the card's history from the
+    nickname / alias entry. When both are known and differ, the estimate is not shown (board and card) and the card's player
+    data is withheld; the owner status counts it."""
+    index = loaded_index(show)
+    view = next(iter(index.values()))
+    assert view['identity']['dltv_player_id'] == '11'                 # carried for this check (never in the member JSON)
+    b = build_with(monkeypatch, show['body'], index)
+    r = [x for x in b['records'] if x['player']['name'] == '11'][0]
+    assert r['dota_estimate']
+    st, doc = d.line_doc(None, 'dota', 'underdog', r['offer']['offer_id'])
+    assert 'dltv_player_id' not in json.dumps(doc) and doc['dota']['estimate']
+    # the card's history entry is another DLTV player with the same nickname
+    snap = d._SNAP
+    key = ('underdog', r['offer']['offer_id'])
+    monkeypatch.setitem(snap['player_src'], key, {dota_history.norm_name('11'): {'id': 99, 'role': 1, 'rows': []}})
+    before = est.status()['identity_conflicts']
+    st, doc = d.line_doc(None, 'dota', 'underdog', r['offer']['offer_id'])
+    assert st == 200 and 'dota' not in doc and doc.get('player_data') is None
+    assert est.status()['identity_conflicts'] == before + 1
+    # the board: a row whose attached history player differs gets no estimate
+    rows = board_rows(show['body'])
+    for x in rows:
+        x['player']['source_id'] = '99'
+    monkeypatch.setattr(est, 'current', lambda now=None: (index, False))
+    d._apply_estimates(rows)
+    assert not any('dota_estimate' in x for x in rows)
+    for x in rows:
+        x['player']['source_id'] = x['player']['name']                # the same player: shown
+    d._apply_estimates(rows)
+    assert all('dota_estimate' in x for x in rows)
+
+
+def test_reasons_are_computed_once_per_forecast_across_reloads(show):
+    cache = {}
+    index, stats = est.load(show['dir'] / 'forecasts.db', cache=cache)
+    assert stats['reasons_computed'] == 2 and len(cache) == 2
+    again, stats2 = est.load(show['dir'] / 'forecasts.db', cache=cache)
+    assert stats2['reasons_computed'] == 0 and again == index         # a frozen forecast's reasons never change
+
+
+def test_reasons_cost_is_linear_in_the_artifact_keys(show, monkeypatch):
+    """Request-path lens major 1: one reload used to recompute all keys for every key (O(keys^2), ~4.5 ms a forecast with the
+    production 77-key artifact). Each reason is now one subtraction from the full log mean."""
+    con = sqlite3.connect(str(show['dir'] / 'forecasts.db'))
+    body = json.loads(con.execute('SELECT body FROM forecasts').fetchone()[0])
+    art = json.loads(con.execute('SELECT body FROM models').fetchone()[0])['artifact']
+    con.close()
+    calls = [0]
+    real = est._num
+
+    def counting(v):
+        calls[0] += 1
+        return real(v)
+    monkeypatch.setattr(est, '_num', counting)
+    est.reasons(body, art, 'kills', 2)
+    assert calls[0] <= 3 * len(art['keys']) + 20, (calls[0], len(art['keys']))
+
+
+def test_the_reload_query_never_scans_the_whole_forecasts_table(show):
+    con = sqlite3.connect(str(show['dir'] / 'forecasts.db'))
+    plan = ' | '.join(str(r[-1]) for r in con.execute('EXPLAIN QUERY PLAN ' + est.QUERY, ('2026-01-01', '2026-01-01')))
+    con.close()
+    assert 'SCAN f ' not in plan + ' ' and 'SCAN forecasts' not in plan and 'forecasts_start' in plan, plan
+    assert 'SEARCH f USING INDEX forecasts_offer' in plan, plan
+
+
+def test_reason_labels_name_the_real_window_group_and_unit():
+    """Leakage lens minor 1: lane inputs were labelled 'Last 40 maps' / 'Opponent team'. Every key of the 12-month artifact
+    (cost_retro.json) gets a label from its own group and window."""
+    keys = ['hero_comfort_assists', 'hero_sample', 'lane_h2h_games', 'lane_opponent_gpm', 'lane_partner_won', 'opponent_allowed_kills',
+            'opponent_lane_strength_gold', 'opponent_lane_strength_xp', 'opponent_role_sample', 'opponent_won', 'player_assist_share',
+            'player_deaths_10', 'player_expected_lane_rate', 'player_kill_share', 'player_kills', 'player_kills_10',
+            'player_lane_observed_maps', 'player_lane_strength_gold', 'player_lane_strength_xp', 'player_lh_10', 'pred_lane_gold_diff10',
+            'pred_lane_xp_diff10', 'recent_kills', 'role', 'role_kills', 'same_role_opponent_xpm', 'sample_maps', 'team_won']
+    labels = {k: est.describe(k, 3.0, 12)[0] for k in keys}
+    assert all('Last 40 maps' not in v for v in labels.values()), labels
+    assert labels['player_lh_10'] == 'Expected-lane maps: last hits at 10:00'
+    assert labels['player_lane_strength_gold'].startswith('Own lane (player and lane partners)')
+    assert labels['opponent_lane_strength_gold'].startswith('Opposite-lane players') and 'Opponent team' not in labels['opponent_lane_strength_xp']
+    assert labels['player_kills'] == 'Last 12 maps: kills a map' and labels['recent_kills'] == 'Last 10 maps: kills a map'
+    assert est.describe('player_kills', 3.0, 300)[0] == 'Last 40 maps: kills a map'
+    assert est.describe('player_kills', 3.0, None)[0] == 'Last 40 maps or fewer: kills a map'
+    assert labels['opponent_won'].startswith('Opponent team') and labels['team_won'].startswith('Own team')
+    assert est.describe('player_kill_share', 0.25, 12)[1] == '25%'
+
+
+def test_member_chances_stay_between_0_1_and_99_9_percent(show, monkeypatch):
+    """UI lens minor 5: a bootstrap giving 1.0 / 0.0 showed 'Over 100.0% / Under 0.0%'. Display only: the policy's letter path
+    and the release scoring keep the unclamped value."""
+    assert dota_policy.display_chance(1.0) == 0.999 and dota_policy.display_chance(0.0) == 0.001
+    assert dota_policy.display_chance(0.42) == 0.42
+    g = dota_policy.grade(1.0, 0.0, 0.0, ['over', 'under'], 'underdog', 'mv')
+    assert g['chances'] == {'over': 1.0, 'under': 0.0}                # the policy itself is unchanged
+    real = dota_policy.grade
+    monkeypatch.setattr(dota_policy, 'grade', lambda po, pu, pp, *a, **k: real(1.0, 0.0, 0.0, *a, **k))
+    index, _ = est.load(show['dir'] / 'forecasts.db')
+    two = [v for v in index.values() if set(v['chances']) == {'over', 'under'}][0]
+    assert two['chances'] == {'over': 0.999, 'under': 0.001}
+
+
+def test_the_card_request_never_opens_sqlite(show, monkeypatch):
+    """Request-path lens major 2 (mutation MB2 was not caught): a card request with SHOW on reads memory only."""
+    monkeypatch.delenv('DOTA_CANDIDATE_JOURNAL', raising=False)
+    index = loaded_index(show)
+    b = build_with(monkeypatch, show['body'], index)
+
+    def no_sqlite(*a, **k):
+        raise AssertionError('a card request opened SQLite')
+    monkeypatch.setattr(sqlite3, 'connect', no_sqlite)
+    for r in b['records']:
+        st, doc = d.line_doc(None, 'dota', r['offer']['platform'], r['offer']['offer_id'])
+        assert st == 200 and doc['dota']['estimate']
+
+
+def test_the_web_process_never_imports_the_engine_or_numpy(show):
+    """Request-path lens: the loader, the gate and a board + card build import neither numpy nor the engine (a fresh process:
+    pytest itself has imported them)."""
+    import os
+    import subprocess
+    code = r'''
+import json, sys, os
+import dota_estimates as est, workspace_dota as d
+from pathlib import Path
+index, stats = est.load(Path(sys.argv[1]) / 'forecasts.db')
+assert stats['indexed'] == 2 and stats['errors'] == 0, stats
+rec = {'offer': {'platform': 'underdog', 'offer_id': 'x', 'revision': 'y', 'line': 1.5, 'over': {'offered': True}},
+       'event': {'id': 'e', 'start_utc': '2099-01-01T00:00:00+00:00'}, 'player': {'id': 'p', 'source_id': '1'},
+       'market': {'stat': 'Kills', 'period': 'Maps 1-2'}, 'scout': {'hold': {}}}
+est.current = lambda now=None: (index, False)
+d._apply_estimates([rec])
+bad = sorted(m for m in sys.modules if m == 'numpy' or (m.startswith('dota_projection') and m != 'dota_projection_public'))
+print(json.dumps(bad))
+'''
+    env = dict(os.environ, SCOUT_DOTA_FORECAST_SHOW='1', DOTA_FORECAST_DIR=str(show['dir']))
+    out = subprocess.run([sys.executable, '-c', code, str(show['dir'])], cwd=str(Path(__file__).resolve().parents[1]),
+                         env=env, capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert json.loads(out.stdout.strip().splitlines()[-1]) == []

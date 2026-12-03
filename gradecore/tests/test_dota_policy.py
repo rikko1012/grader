@@ -15,7 +15,7 @@ COHORT = "cohort-" + MV
 
 def passing_artifact(model_version=MV, **over):
     doc = {"schema": dp.ARTIFACT_SCHEMA, "kind": "look", "protocol": dp.PROTOCOL, "protocol_sha256": dp.PROTOCOL_SHA256,
-           "cohort": {"id": COHORT, "model_version": model_version}, "verdict": dp.ELIGIBLE, "look": 1,
+           "cohort": {"id": COHORT, "model_version": model_version}, "verdict": dp.ELIGIBLE, "look": 1, "now_source": "wall_clock",
            "thresholds": [{"id": i, "rule": "r", "value": 1, "pass": True} for i in range(1, 7)]}
     doc.update(over)
     doc["digest"] = dp.body_digest(doc)
@@ -134,3 +134,11 @@ def test_cluster_ci_default_is_bit_identical_and_level_widens():
         assert lo <= _old_cluster_ci(v, grp)[1] and hi >= _old_cluster_ci(v, grp)[2]
     with pytest.raises(ValueError):
         scorecard.cluster_ci([1, 2], ["a", "b"], level=1.0)
+
+
+def test_a_look_evaluated_with_a_supplied_clock_never_authorises():
+    """Gate lens major 2: `gradecore dota-release --now` could satisfy threshold 1 and write an eligible look."""
+    assert g(passing_artifact(), ENV_ON)["letters"] is True
+    for src in ("supplied", None):
+        art = passing_artifact(now_source=src)
+        assert g(art, ENV_ON)["letters"] is False and "evaluated with a supplied clock" in g(art, ENV_ON)["withheld"]

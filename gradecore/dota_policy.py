@@ -2,8 +2,8 @@
 
 A Dota letter / stake / slip eligibility exists ONLY when BOTH hold:
   1. a release-evaluation artifact (gradecore.dota_release, protocol DOTA-REL-1, EVAL_PROTOCOL.md sha256 below) for the
-     EXACT model version of the forecast, intact (its digest re-checks), whose verdict is "eligible_for_owner_review"
-     and whose threshold table passes every row; and
+     EXACT model version of the forecast, intact (its digest re-checks), evaluated on the wall clock (never a supplied
+     --now), whose verdict is "eligible_for_owner_review" and whose threshold table passes every row; and
   2. the owner's explicit promotion flag names that same cohort: SCOUT_DOTA_GRADES_PROMOTED=<cohort id>. "1", "true" or
      any other value is not a promotion. Promotion is the owner's decision; nothing here sets the flag.
 Anything else (no artifact, a corrupt or edited file, another model version, a failed or not-yet-evaluable verdict, the
@@ -33,6 +33,7 @@ MEMBER_LABEL = "Model estimate"
 CARD_EXPLANATION = ("Dota predictions are being evaluated against upcoming match results. "
                     "Letter grades and stakes are not available yet.")
 CHECK_S = 30.0
+DISPLAY_MIN, DISPLAY_MAX = 0.001, 0.999     # a member chance is shown between 0.1% and 99.9% (never 0% / 100%)
 
 _cache = {"key": None, "doc": None, "t": 0.0}
 
@@ -57,6 +58,8 @@ def artifact_problems(doc, model_version):
             out.append("artifact digest does not match its contents")
     except (TypeError, ValueError):
         out.append("artifact digest does not match its contents")
+    if doc.get("now_source") != "wall_clock":
+        out.append("evaluated with a supplied clock")
     cohort = doc.get("cohort") or {}
     if not model_version or cohort.get("model_version") != model_version:
         out.append("evaluated model version differs from the forecast's")
@@ -103,6 +106,11 @@ def load(path):
             doc = None
     _cache.update(key=key, doc=doc if isinstance(doc, dict) else None, t=now)
     return _cache["doc"]
+
+
+def display_chance(p):
+    """The chance a member sees (0.1%..99.9%). Display only: release scoring and the letter path use the unclamped value."""
+    return min(DISPLAY_MAX, max(DISPLAY_MIN, float(p)))
 
 
 def _decided(p_over, p_under, p_push):

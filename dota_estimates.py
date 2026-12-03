@@ -35,7 +35,8 @@ ROLE_NAMES = {1: 'Carry', 2: 'Mid', 3: 'Offlane', 4: 'Soft support', 5: 'Hard su
 LANE_NAMES = {'safe': 'Safe lane', 'mid': 'Mid lane', 'off': 'Off lane'}
 
 _LOCK = threading.Lock()
-_S = {'key': None, 'checked': 0.0, 'busy': 0.0, 'gen': 0, 'index': {}, 'loaded_at': None, 'stats': {}, 'error': None}
+_S = {'key': None, 'checked': 0.0, 'busy': 0.0, 'gen': 0, 'index': {}, 'loaded_at': None, 'stats': {}, 'error': None,
+      'reasons': {}, 'conflicts': 0}
 
 
 def show_enabled():
@@ -44,7 +45,8 @@ def show_enabled():
 
 def reset():
     with _LOCK:
-        _S.update(key=None, checked=0.0, busy=0.0, gen=_S['gen'] + 1, index={}, loaded_at=None, stats={}, error=None)
+        _S.update(key=None, checked=0.0, busy=0.0, gen=_S['gen'] + 1, index={}, loaded_at=None, stats={}, error=None,
+                  reasons={}, conflicts=0)
 
 
 def journal_path():
@@ -100,21 +102,36 @@ def stat_key(label):
 
 def _means(artifact, values, override=None):
     """Per-map means of the three stats (dota_projection_fit.predict_map, pure Python): log mu = c0 + sum coef * z + sum coef * missing."""
+    logs, _ = _logs(artifact, values)
+    if override is not None:
+        i = artifact['keys'].index(override)
+        v = values.get(override)
+        if _num(v):                                            # this input at its training median (z = 0, not missing)
+            z = (v - artifact['median'][i]) / artifact['scale'][i]
+            logs = [logs[c] - artifact['coefficients'][1 + i][c] * z for c in range(len(STATS))]
+        else:                                                  # missing: its missing term is replaced by z = 0
+            k = len(artifact['keys'])
+            logs = [logs[c] - artifact['coefficients'][1 + k + i][c] for c in range(len(STATS))]
+    return [math.exp(x) for x in logs]
+
+
+def _logs(artifact, values):
+    """(log means per stat, per-key z) in one pass over the keys: O(keys)."""
     keys, med, scale, coef = artifact['keys'], artifact['median'], artifact['scale'], artifact['coefficients']
     k = len(keys)
-    out = []
-    for c in range(len(STATS)):
-        log = coef[0][c]
-        for i, key in enumerate(keys):
-            if override is not None and key == override:
-                continue                                       # this input at its training median (z = 0, not missing)
-            v = values.get(key)
-            if _num(v):
-                log += coef[1 + i][c] * ((v - med[i]) / scale[i])
-            else:
-                log += coef[1 + k + i][c]
-        out.append(math.exp(log))
-    return out
+    logs = [coef[0][c] for c in range(len(STATS))]
+    zs = {}
+    for i, key in enumerate(keys):
+        v = values.get(key)
+        if _num(v):
+            z = (v - med[i]) / scale[i]
+            zs[key] = (i, z)
+            for c in range(len(STATS)):
+                logs[c] += coef[1 + i][c] * z
+        else:
+            for c in range(len(STATS)):
+                logs[c] += coef[1 + k + i][c]
+    return logs, zs
 
 
 def _metric_text(metric, v):
@@ -142,19 +159,38 @@ METRICS = {'kills': 'kills a map', 'assists': 'assists a map', 'deaths': 'deaths
 PREFIXES = (('same_role_opponent_', 'Opposing player in the same position'), ('lane_opponent_', 'Expected lane opponents'),
             ('lane_partner_', 'Expected lane partner'), ('opponent_allowed_', 'Opponent allows this position'),
             ('opponent_role_', 'Opponent vs this position'), ('opponent_', 'Opponent team'), ('team_', 'Own team'),
-            ('recent_', 'Last 10 maps'), ('hero_comfort_', 'Recent heroes, comfort'), ('hero_', 'This hero'),
-            ('role_', 'Players in this position'), ('player_', 'Last 40 maps'))
+            ('recent_', 'Recent maps'), ('hero_comfort_', 'Recent heroes, comfort'), ('hero_', 'This hero'),
+            ('role_', 'Players in this position'), ('player_', 'Player history'))
 SPECIAL = {'sample_maps': ('Maps in player history', 'sample_maps'), 'role': ('Position', 'role'),
            'lane_h2h_games': ('Past lanes against these opponents', 'games'),
            'player_lane_observed_maps': ('Maps with lane data', 'observed_maps'),
            'player_expected_lane_rate': ('Plays the expected lane', 'expected_lane_rate'),
            'pred_lane_gold_diff10': ('Predicted lane gold difference at 10:00', 'gold_diff'),
            'pred_lane_xp_diff10': ('Predicted lane XP difference at 10:00', 'gold_diff'),
+           # lane inputs (dota_projection.History.lane_features): their own windows and groups, never 'Last N maps'
+           'player_lh_10': ('Expected-lane maps: last hits at 10:00', 'count10'),
+           'player_kills_10': ('Expected-lane maps: kills by 10:00', 'count10'),
+           'player_deaths_10': ('Expected-lane maps: deaths by 10:00', 'count10'),
+           'player_lane_strength_gold': ('Own lane (player and lane partners): gold at 10:00 vs typical', 'gold_diff'),
+           'player_lane_strength_xp': ('Own lane (player and lane partners): XP at 10:00 vs typical', 'gold_diff'),
+           'opponent_lane_strength_gold': ('Opposite-lane players: gold at 10:00 vs typical', 'gold_diff'),
+           'opponent_lane_strength_xp': ('Opposite-lane players: XP at 10:00 vs typical', 'gold_diff'),
            'hero_sample': ('Maps on this hero', 'sample')}
+PLAYER_MAPS = 40                # History.features: the player's own rows, newest 40 (dota_projection.History.before default)
+RECENT_MAPS = 10                # recent_*: the newest 10 of those
 
 
-def describe(key, v):
-    """(label, value text) of one engine input in plain words."""
+def _window(prefix, n_hist):
+    """'Last N maps' with the real count (fewer when the player has fewer maps in the window)."""
+    cap = RECENT_MAPS if prefix == 'recent_' else PLAYER_MAPS
+    n = min(cap, int(n_hist)) if _num(n_hist) else None
+    if n is None:
+        return f'Last {cap} maps or fewer'
+    return f'Last {n} map' if n == 1 else f'Last {n} maps'
+
+
+def describe(key, v, n_hist=None):
+    """(label, value text) of one engine input in plain words. n_hist: the forecast's own sample_maps (the real window)."""
     if key in SPECIAL:
         label, metric = SPECIAL[key]
         if metric == 'role':
@@ -165,6 +201,8 @@ def describe(key, v):
     for prefix, head in PREFIXES:
         if key.startswith(prefix):
             metric = key[len(prefix):]
+            if prefix in ('player_', 'recent_'):
+                head = _window(prefix, n_hist)
             return f'{head}: {METRICS.get(metric, metric.replace("_", " "))}', _metric_text(metric, v)
     return key.replace('_', ' ').capitalize(), _metric_text(key, v)
 
@@ -179,21 +217,20 @@ def reasons(body, artifact, stat, n_maps):
     if artifact.get('id') != (body.get('identity') or {}).get('artifact_id'):
         return []
     try:
-        full = _means(artifact, inputs)
-        mean = sum(full[c] for c in cols) * n_maps
+        logs, zs = _logs(artifact, inputs)
+        mean = sum(math.exp(logs[c]) for c in cols) * n_maps
         base = body.get('base_projection')
         if not _num(base) or abs(mean - base) > 1e-6 * max(1.0, abs(base)):
             return []
-        out = []
-        for key in artifact['keys']:
-            v = inputs.get(key)
-            if not _num(v):
-                continue                                      # missing for this forecast: never a reason
-            alt = _means(artifact, inputs, override=key)
-            delta = mean - sum(alt[c] for c in cols) * n_maps
+        coef, out = artifact['coefficients'], []
+        n_hist = inputs.get('sample_maps')
+        for key, (i, z) in zs.items():                        # inputs missing for this forecast are never reasons
+            # that ONE input at its training median: its own term leaves the log mean, every other term stays (O(keys) total)
+            alt = sum(math.exp(logs[c] - coef[1 + i][c] * z) for c in cols) * n_maps
+            delta = mean - alt
             if abs(delta) < REASON_MIN:
                 continue
-            label, text = describe(key, v)
+            label, text = describe(key, inputs[key], n_hist)
             out.append({'key': key, 'label': label, 'value': text, 'effect': round(delta, 2)})
     except (KeyError, IndexError, TypeError, ValueError, OverflowError, ZeroDivisionError):
         return []
@@ -234,10 +271,17 @@ def decide(body, ledger, memo):
 
 # ------------------------------------------------------------------------------------------------------------ loader
 
-QUERY = '''SELECT f.body FROM forecasts f JOIN (
-    SELECT platform, offer_id, revision, max(made_at) AS m FROM forecasts WHERE start_utc >= ? GROUP BY platform, offer_id, revision
-) l ON f.platform = l.platform AND f.offer_id = l.offer_id AND f.revision = l.revision AND f.made_at = l.m'''
-
+# The latest forecast per offer revision, among forecasts whose frozen start is within the window: the window is read through
+# the forecasts_start index and each latest row through forecasts_offer, so the append-only table is never scanned whole.
+QUERY = '''SELECT f.id, f.made_at, f.body FROM forecasts f JOIN (
+    SELECT platform, offer_id, revision, max(made_at) AS m FROM forecasts INDEXED BY forecasts_start WHERE start_utc >= ?
+    GROUP BY platform, offer_id, revision
+) l ON f.platform = l.platform AND f.offer_id = l.offer_id AND f.revision = l.revision AND f.made_at = l.m
+WHERE f.start_utc >= ?'''
+# dota_forecast_worker writes an append-only 'withdrawn' mark when a pass no longer forecasts an offer it forecast before
+# (identity no longer proven, an input after made_at, an engine refusal): the display hides any forecast older than the mark.
+WITHDRAWN_QUERY = '''SELECT platform, offer_id, revision, max(at) FROM withdrawals WHERE start_utc >= ?
+GROUP BY platform, offer_id, revision'''
 
 NOT_USED_WORDS = {'patch (game_meta)': 'Game patch', 'odds / prematch odds': 'Betting odds',
                   'DLTV 10:00 gold lead and kills': 'Team gold and kills at 10:00', 'draft': 'Draft',
@@ -254,14 +298,14 @@ def _ts(v):
     return datetime.fromisoformat(str(v).replace('Z', '+00:00')).astimezone(timezone.utc)
 
 
-def _view(body, facts, artifact, decision):
+def _view(body, facts, artifact, decision, reasons_list):
     """The member view of one forecast: whitelisted fields only (no provenance, no residual counts, no release fields)."""
     from gradecore import dota_policy
     ident = body['identity']
-    stat = stat_key(ident.get('stat'))
     maps = scope_maps(ident.get('scope'))
     sides = [s for s in ('over', 'under') if s in (body.get('offered_sides') or [])]
-    chances = {s: decision['chances'][s] for s in sides if _num((decision.get('chances') or {}).get(s))}
+    chances = {s: dota_policy.display_chance(decision['chances'][s]) for s in sides
+               if _num((decision.get('chances') or {}).get(s))}
     lane = None
     if isinstance(facts, dict):
         lf = facts.get('lane_forecast') or {}
@@ -271,7 +315,10 @@ def _view(body, facts, artifact, decision):
                 'pred_gold_diff10': lf.get('pred_gold_diff10'), 'sd_gold_diff10': lf.get('sd_gold_diff10'),
                 'h2h_games': lf.get('h2h_games'), 'past': facts.get('past_lanes') or [],
                 'gold_diff_consumed': bool((facts.get('consumed') or {}).get('pred_lane_gold_diff10'))}
-    return {'identity': {k: ident.get(k) for k in ('platform', 'offer_key', 'revision', 'event_id', 'player_id', 'stat', 'scope', 'line')},
+    dltv = (body.get('dltv') or {}).get('player_id')
+    identity = {k: ident.get(k) for k in ('platform', 'offer_key', 'revision', 'event_id', 'player_id', 'stat', 'scope', 'line')}
+    identity['dltv_player_id'] = None if dltv in (None, '') else str(dltv)      # the DLTV player the worker's proof chain named
+    return {'identity': identity,
             'model_version': ident.get('model_version'), 'made_at': body.get('made_at'), 'start_utc': body.get('start_utc'),
             # a promoted decision's letter label is not wired to members (module doc): the withheld label and explanation stay
             'label': dota_policy.MEMBER_LABEL if decision.get('letters') else decision['label'],
@@ -280,15 +327,20 @@ def _view(body, facts, artifact, decision):
             'policy': decision.get('policy'),
             'projection': body.get('projection'), 'median': body.get('median'), 'range80': body.get('range80'),
             'p_push': body.get('p_push'), 'p_void': body.get('p_void'), 'maps': maps,
-            'reasons': reasons(body, artifact, stat, len(maps)) if artifact else [],
+            'reasons': reasons_list,
             'not_used': not_used(body),
             'lane': lane}
 
 
-def load(path, now=None):
-    """-> (index, stats). index: (platform, offer_key, revision) -> member view of the latest forecast for that revision."""
+def load(path, now=None, cache=None):
+    """-> (index, stats). index: (platform, offer_key, revision) -> member view of the latest forecast for that revision, unless
+    the worker withdrew that revision after it. cache: forecast id -> reasons, carried across reloads (a forecast is frozen, so its
+    reasons never change; only new forecasts are computed). The frozen start is NOT a filter here: a rescheduled match keeps its
+    forecast, and estimate_for checks the row's CURRENT start."""
     now = datetime.now(timezone.utc) if now is None else now
-    stats = {'rows': 0, 'indexed': 0, 'errors': 0, 'reasons': 0, 'lane': 0, 'policy_letters': 0}
+    cache = {} if cache is None else cache
+    stats = {'rows': 0, 'indexed': 0, 'errors': 0, 'reasons': 0, 'lane': 0, 'policy_letters': 0, 'withdrawn': 0,
+             'reasons_computed': 0}
     if not path.is_file():
         stats['missing'] = True
         return {}, stats
@@ -296,10 +348,23 @@ def load(path, now=None):
     try:
         con.execute('PRAGMA query_only=ON')
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        # start_utc is an ISO text with the platform's offset: compare a date two days back (any offset is within it), exact below
+        # start_utc is an ISO text with the platform's offset: compare a date two days back (any offset is within it)
         since = (now - timedelta(days=2)).date().isoformat()
-        bodies = [json.loads(b) for (b,) in con.execute(QUERY, (since,))]
-        stats['rows'] = len(bodies)
+        rows = con.execute(QUERY, (since, since)).fetchall()
+        withdrawn = {}
+        if 'withdrawals' in tables:
+            for platform, offer_id, revision, at in con.execute(WITHDRAWN_QUERY, (since,)):
+                withdrawn[(platform, offer_id, revision)] = at
+        bodies = []
+        for fid, made, b in rows:
+            body = json.loads(b)
+            ident = body.get('identity') or {}
+            at = withdrawn.get((ident.get('platform'), ident.get('offer_id'), ident.get('revision')))
+            if at is not None and _ts(at) > _ts(made):
+                stats['withdrawn'] += 1
+                continue
+            bodies.append(body)
+        stats['rows'] = len(rows)
         ids = sorted({(b.get('identity') or {}).get('artifact_id') for b in bodies} - {None})
         arts = {}
         for aid in ids:
@@ -316,21 +381,29 @@ def load(path, now=None):
                     facts[fid] = json.loads(fb)
     finally:
         con.close()
-    ledger, memo, index = _ledger(), {}, {}
+    ledger, memo, index, keep = _ledger(), {}, {}, {}
     for b in bodies:
         try:
             ident = b['identity']
-            if _ts(b['start_utc']) <= now:
-                continue
             decision = decide(b, ledger, memo)
             # a promoted cohort is counted for the owner only: member letters / stakes / slips are not wired (module doc)
             stats['policy_letters'] += bool(decision.get('letters'))
-            view = _view(b, facts.get(b.get('id')), arts.get(ident.get('artifact_id')), decision)
+            fid = b.get('id')
+            if fid in cache:
+                rs = cache[fid]
+            else:
+                art = arts.get(ident.get('artifact_id'))
+                rs = reasons(b, art, stat_key(ident.get('stat')), len(scope_maps(ident.get('scope')))) if art else []
+                stats['reasons_computed'] += 1
+            keep[fid] = rs
+            view = _view(b, facts.get(fid), arts.get(ident.get('artifact_id')), decision, rs)
             index[(ident['platform'], ident['offer_key'], ident['revision'])] = view
             stats['reasons'] += bool(view['reasons'])
             stats['lane'] += bool(view['lane'])
         except Exception:
             stats['errors'] += 1
+    cache.clear()
+    cache.update(keep)                  # only the forecasts still indexed: the cache never outgrows the two-day window
     stats['indexed'] = len(index)
     return index, stats
 
@@ -343,10 +416,12 @@ def _refresh(gen):
             same = key == _S['key']
         if same:
             return
-        index, stats = load(path)
+        with _LOCK:
+            cache = dict(_S['reasons'])
+        index, stats = load(path, cache=cache)
         with _LOCK:
             if gen == _S['gen']:
-                _S.update(key=key, index=index, stats=stats, loaded_at=time.time(), error=None)
+                _S.update(key=key, index=index, stats=stats, loaded_at=time.time(), error=None, reasons=cache)
     except Exception as e:
         with _LOCK:
             if gen == _S['gen']:
@@ -378,12 +453,20 @@ def current(now=None):
 
 def status():
     with _LOCK:
-        return {'loaded_at': _S['loaded_at'], 'stats': dict(_S['stats']), 'error': _S['error'], 'indexed': len(_S['index'])}
+        return {'loaded_at': _S['loaded_at'], 'stats': dict(_S['stats']), 'error': _S['error'], 'indexed': len(_S['index']),
+                'identity_conflicts': _S['conflicts']}
 
 
-def estimate_for(rec, index):
+def count_conflict():
+    """An estimate withheld because the card's DLTV player differs from the forecast's (owner status only)."""
+    with _LOCK:
+        _S['conflicts'] += 1
+
+
+def estimate_for(rec, index, now=None):
     """The member view for one board row, or None: the exact offer revision and the same event / player / stat / scope / line,
-    the row not stale, at least one offered side with a chance. Only the row's offered sides keep a chance."""
+    the row not stale, its match not started (the row's CURRENT start: a reschedule moves it), the forecast made before that
+    start, at least one offered side with a chance. Only the row's offered sides keep a chance."""
     if not index or rec.get('stale'):
         return None
     o = rec['offer']
@@ -397,13 +480,26 @@ def estimate_for(rec, index):
     try:
         if float(ident.get('line')) != float(o['line']):
             return None
-    except (TypeError, ValueError):
+        start = _ts(rec['event']['start_utc'])
+        now = datetime.now(timezone.utc) if now is None else now
+        if start <= now or _ts(view['made_at']) >= start:
+            return None
+    except (TypeError, ValueError, KeyError):
         return None
     offered = [s for s in ('over', 'under') if (o.get(s) or {}).get('offered')]
     chances = {s: p for s, p in view['chances'].items() if s in offered}
     if not chances:
         return None
     return {**view, 'chances': chances, 'offered_sides': [s for s in view['offered_sides'] if s in offered]}
+
+
+def identity_conflict(est, dltv_id):
+    """True when the card's DLTV player (dltv_id: the row's history entry) is known and is not the player the forecast was
+    made for. Then neither the estimate nor that player data is shown on the card."""
+    if est is None or dltv_id in (None, ''):
+        return False
+    mine = (est.get('identity') or {}).get('dltv_player_id')
+    return mine is not None and str(dltv_id) != str(mine)
 
 
 def board_block(est):

@@ -25,9 +25,13 @@ from tests.test_workspace_all_sports import env, API  # noqa: F401
 from tests.test_workspace_dota import feed
 from tests.test_workspace_dota_ud import shifted
 
-ART = {'id': 'art-load', 'version': 'dota-lane-2', 'keys': ['player_kills', 'recent_kills'], 'median': [6.0, 6.0],
-       'scale': [2.0, 2.0], 'coefficients': [[1.7, 1.2, 1.5], [0.10, 0.0, 0.0], [0.15, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+# The production artifact's 77 keys (cost_job.json, 6-month fit): the loader's real per-forecast cost (request-path lens major 1
+# measured 4.5 ms a forecast with O(keys^2) reasons; a 2-key artifact hid it).
+KEYS = ['hero_comfort_assists', 'hero_comfort_kills', 'hero_sample', 'lane_h2h_games', 'lane_opponent_assists_per_min', 'lane_opponent_coverage', 'lane_opponent_deaths_per_min', 'lane_opponent_gpm', 'lane_opponent_kills_per_min', 'lane_opponent_won', 'lane_opponent_xpm', 'lane_partner_assists_per_min', 'lane_partner_coverage', 'lane_partner_deaths_per_min', 'lane_partner_gpm', 'lane_partner_kills_per_min', 'lane_partner_won', 'lane_partner_xpm', 'opponent_allowed_assists', 'opponent_allowed_deaths', 'opponent_allowed_kills', 'opponent_duration', 'opponent_opponent_kills', 'opponent_role_sample', 'opponent_team_kills', 'opponent_won', 'player_assist_share', 'player_assists', 'player_assists_per_min', 'player_damage', 'player_death_share', 'player_deaths', 'player_deaths_per_min', 'player_duration', 'player_gpm', 'player_kill_participation', 'player_kill_share', 'player_kills', 'player_kills_per_min', 'player_lane_observed_maps', 'player_opponent_kills', 'player_team_kills', 'player_won', 'player_xpm', 'recent_assists', 'recent_deaths', 'recent_kills', 'role', 'role_assist_share', 'role_assists', 'role_assists_per_min', 'role_damage', 'role_death_share', 'role_deaths', 'role_deaths_per_min', 'role_duration', 'role_gpm', 'role_kill_participation', 'role_kill_share', 'role_kills', 'role_kills_per_min', 'role_opponent_kills', 'role_team_kills', 'role_won', 'role_xpm', 'same_role_opponent_assists_per_min', 'same_role_opponent_coverage', 'same_role_opponent_deaths_per_min', 'same_role_opponent_gpm', 'same_role_opponent_kills_per_min', 'same_role_opponent_won', 'same_role_opponent_xpm', 'sample_maps', 'team_duration', 'team_opponent_kills', 'team_team_kills', 'team_won']
+ART = {'id': 'art-load', 'version': 'dota-lane-2', 'keys': KEYS, 'median': [1.0] * len(KEYS), 'scale': [2.0] * len(KEYS),
+       'coefficients': [[1.7, 1.2, 1.5]] + [[0.02 * ((i % 5) - 2), 0.01, 0.0] for i in range(len(KEYS))] + [[0.0, 0.0, 0.0]] * len(KEYS),
        'trained_through': '2026-11-01T00:00:00+00:00', 'training_series': []}
+INDEXED = 400                   # revisions in the two-day window (the review's ~400-revision measurement)
 MV = 'dota-lane-2+loadtest'
 
 
@@ -38,7 +42,7 @@ def big_queue(monkeypatch):
 
 
 def body_for(rec, made_at, bump=0.0):
-    vals = {'player_kills': 6.5 + bump, 'recent_kills': 7.0}
+    vals = {k: 1.0 + (i % 7) * 0.5 + bump for i, k in enumerate(KEYS)}
     base = sum(est._means(ART, vals)[c] for c in (0,)) * 2
     p_over = 0.55 + bump / 100
     ident = {'platform': rec['offer']['platform'], 'offer_id': rec['offer']['offer_id'], 'offer_key': rec['offer']['offer_id'],
@@ -78,13 +82,17 @@ def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, mon
     made = datetime.now(timezone.utc) - timedelta(minutes=30)
     for r in ud:
         assert w.write_forecast(con, body_for(r, made.isoformat()), now=time.time()) == 'written'
+    for i in range(INDEXED - len(ud)):                         # older revisions of the same offers: indexed, never on the board
+        r = ud[i % len(ud)]
+        old = {**r, 'offer': {**r['offer'], 'revision': f'old-{i}'}}
+        assert w.write_forecast(con, body_for(old, made.isoformat()), now=time.time()) == 'written'
     con.close()
     # who opens the journal: only the loader thread
     opened = []
     real_connect = sqlite3.connect
 
     def spy(path, *a, **k):
-        if 'forecasts.db' in str(path) and 'mode=ro' in str(path):
+        if 'forecasts.db' in str(path):                        # any mode: a plain (read-write) open on a member path counts too
             opened.append(threading.current_thread().name)
         return real_connect(path, *a, **k)
     monkeypatch.setattr(sqlite3, "connect", spy)
@@ -143,7 +151,7 @@ def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, mon
                     d = json.loads(body)
                     e = (d.get("dota") or {}).get("estimate")
                     if "Fantasy" in d["record"]["market"]["stat"]:
-                        ok = 200 if e is None and d["dota"]["no_estimate"] else 597
+                        ok = 200 if e is None and "dota" not in d else 597
                     else:
                         ok = 200 if e and set(e["chances"]) == {"over"} and e["letter"] is None else 599
                 out.append(ok)
@@ -151,7 +159,7 @@ def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, mon
             h.close()
         return out
     opened.clear()
-    threads = [threading.Thread(target=swing, daemon=True), threading.Thread(target=writer, daemon=True)]
+    threads = [threading.Thread(target=swing, daemon=True), threading.Thread(target=writer, daemon=True, name='journal-writer')]
     t1 = time.time()
     for t in threads:
         t.start()
@@ -165,12 +173,15 @@ def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, mon
         for t in threads:
             t.join(5)
     took = time.time() - t1
-    loads = len(opened)
+    loads = opened.count('dota-estimates')
     print(f"\nload700 dota estimates: {dict((k, codes.count(k)) for k in set(codes))} offers {len(ud)} journal writes {writes[0]} "
           f"journal loads {loads} took {took:.1f}s")
     assert codes and set(codes) == {200}, {k: codes.count(k) for k in set(codes)}
     assert writes[0] > 0 and loads >= 1                         # the journal did change and was re-read during the run
-    assert set(opened) <= {"dota-estimates"}, set(opened)       # never a member request thread, never the board build
+    assert set(opened) <= {"dota-estimates", "journal-writer"}, set(opened)   # never a member request thread, never the board build
+    st_est = est.status()
+    assert st_est['indexed'] >= INDEXED, st_est                # the full window was indexed under load
+    assert st_est['stats']['reasons_computed'] <= writes[0] + 5, st_est   # a reload computes only the new forecasts' reasons
     assert loads <= took / est.CHECK_S + 3, (loads, took)       # at most one load per check interval
     assert took < 55, took
     workspace_api.reset()

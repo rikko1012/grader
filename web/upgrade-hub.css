@@ -1639,3 +1639,4 @@ html[data-upgrade] .h-save.u-dialog form>div>button{flex:none;height:auto;min-he
 #u-hub .h-dota-eff{font:600 11.5px 'DM Mono',monospace;color:#9cc4ff;white-space:nowrap}
 #u-hub .h-dota-eff.down{color:#a1b0c3}
 #u-hub .h-dota-cell .h-direction-options b{color:#9cc4ff}
+#u-hub #hub-table .h-dota-cell .h-scout-grade{margin-left:6px}   /* the shared gap:0 rule would glue the label to the chance */

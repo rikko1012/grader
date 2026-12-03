@@ -21,7 +21,8 @@ the LAST eligible forecast made at least 30 minutes before start; withdrawn when
 offered sides only; picked side = policy.grade_offer's choice; scored chance = P(side) / (P(over) + P(under)); pushes and
 each void kind kept apart; match key = DLTV series id. Before thresholds 1 and 2 are both met, NO metric is computed:
 the report holds counts, days and coverage only. A look is taken once per crossing (look 1 at the first run meeting 1 and 2,
-then every 250 more decided legs, at most 4); re-running at the same count never spends a look.
+then every 250 more decided legs, at most 4); re-running at the same count never spends a look. The clock is the wall clock (a supplied one is stamped and never
+authorises letters); threshold 1 counts days only up to the newest timestamp in the rows.
 """
 import hashlib
 import json
@@ -68,8 +69,11 @@ def _sides(r):
 
 def _same_listing(obs, f):
     """The observation lists the forecast's line (and its sides, when the observation states them: a source that cannot
-    say which sides were offered is compared on the line only)."""
+    say which sides were offered is compared on the line only). When both carry an offer revision (the capture journal and
+    the worker's forecasts do), the revision must be the one the forecast was made for (EVAL_PROTOCOL section 1)."""
     if float(obs["line"]) != float(f["line"]):
+        return False
+    if obs.get("revision") and f.get("revision") and str(obs["revision"]) != str(f["revision"]):
         return False
     return obs.get("offered_sides") is None or _sides(obs) == _sides(f)
 
@@ -159,7 +163,8 @@ def select_detail(rows):
                 reasons[why] = reasons.get(why, 0) + 1
             else:
                 ok.append(f)
-        start = ts(fs[0]["start_at"])
+        # the latest observed scheduled start of the prop (a reschedule moves it); without an observation, the newest forecast's
+        start = ts(o[-1]["start_at"]) if o and o[-1].get("start_at") else ts(max(fs, key=lambda f: ts(f["made_at"]))["start_at"])
         early = [f for f in ok if ts(f["made_at"]) <= start - SELECT_BEFORE]
         if not early:
             why = "no_eligible_forecast_30min_before_start" if ok else (max(reasons, key=reasons.get) if reasons else "none")
@@ -232,6 +237,13 @@ def settle(legs, rows):
 
 
 # --------------------------------------------------------------------------------------------------- metrics
+def _progress_counts(legs):
+    """Counts shown before a look: no win / loss split (it gives the hit rate; EVAL_PROTOCOL section 8: no metric before the
+    first look). 'decided' = win + loss."""
+    c = _counts(legs)
+    return {k: v for k, v in c.items() if k not in ("win", "loss")}
+
+
 def _counts(legs):
     keys = ("win", "loss", "push", *VOID_STATES, "pending", "unknown", "withdrawn", "no_capture_in_final_hour")
     c = {k: 0 for k in keys}
@@ -299,9 +311,12 @@ def _group(legs, *keys):
     return g
 
 
-def thresholds(pool, first_made, now):
-    """The protocol's six rows. pool = the pooled (deduplicated) settled legs of the cohort, oldest first."""
-    days = (now - first_made).total_seconds() / 86400 if first_made else 0.0
+def thresholds(pool, first_made, now, evidence_until=None):
+    """The protocol's six rows. pool = the pooled (deduplicated) settled legs of the cohort, oldest first. Days run from the
+    cohort's first forecast to the newest timestamp the rows themselves carry (evidence_until), never past the run's clock:
+    a clock alone cannot satisfy threshold 1."""
+    until = min(now, evidence_until) if evidence_until else now
+    days = max(0.0, (until - first_made).total_seconds() / 86400) if first_made else 0.0
     d = [x for x in pool if x["status"] in ("win", "loss")]
     rows = [{"id": 1, "rule": f">= {MIN_DAYS} days since the cohort's first captured forecast", "value": round(days, 2),
              "pass": days >= MIN_DAYS},
@@ -362,7 +377,7 @@ def coverage(rows, legs, reasons=None):
             g["selected"] += 1
         else:
             why = (refusals.get(key) or (reasons or {}).get(key) or
-                   ("unsupported_stat" if key[3] in (None, "fantasy_points") else "no_forecast_job_not_run"))
+                   ("unsupported_stat" if key[3] in (None, "fantasy_points") else "no_forecast_saved"))
             out["excluded"][why] = out["excluded"].get(why, 0) + 1
     return out
 
@@ -393,7 +408,18 @@ def _finalise(doc):
     return doc
 
 
-def evaluate_cohort(rows, cohort, now, looks):
+def _evidence_until(rows):
+    """The newest timestamp the rows carry (forecast made_at, observation / capture observed_at)."""
+    out = None
+    for r in rows:
+        v = r.get("made_at") if r.get("kind") == "forecast" else r.get("observed_at") if r.get("kind") in ("observation", "capture") else None
+        if v:
+            t = ts(v)
+            out = t if out is None or t > out else out
+    return out
+
+
+def evaluate_cohort(rows, cohort, now, looks, now_source="wall_clock"):
     """-> (doc, new_look or None). looks = the ledger's earlier looks for this cohort (oldest first)."""
     legs_all, excl = select([r for r in rows if r.get("kind") != "forecast" or r.get("cohort") == cohort])
     settled = settle(legs_all, rows)
@@ -401,15 +427,15 @@ def evaluate_cohort(rows, cohort, now, looks):
     fs = [r for r in rows if r.get("kind") == "forecast" and r.get("cohort") == cohort]
     first = min((ts(r["made_at"]) for r in fs), default=None)
     model_version = fs[0].get("model_version") if fs else None
-    trows, d = thresholds(pool, first, now)
+    trows, d = thresholds(pool, first, now, _evidence_until(rows))
     progress = {"forecast_snapshots": len(fs), "distinct_props_with_forecast": len({prop_key(r) for r in fs}),
                 "selected_legs": len(settled), "pooled_legs": len(pool),
-                "status_counts_by_platform": {k: _counts(v) for k, v in sorted(_group(settled, "platform").items())},
-                "status_counts_pooled": _counts(pool), "selection_exclusions": excl,
+                "status_counts_by_platform": {k: _progress_counts(v) for k, v in sorted(_group(settled, "platform").items())},
+                "status_counts_pooled": _progress_counts(pool), "selection_exclusions": excl,
                 "first_forecast_at": first.isoformat() if first else None,
                 "days_elapsed": trows[0]["value"], "decided_toward_500": trows[1]["value"]}
     doc = {"schema": SCHEMA, "kind": "progress", "protocol": PROTOCOL, "protocol_sha256": PROTOCOL_SHA256,
-           "cohort": {"id": cohort, "model_version": model_version}, "generated_at": now.isoformat(),
+           "cohort": {"id": cohort, "model_version": model_version}, "generated_at": now.isoformat(), "now_source": now_source,
            "progress": progress, "development_note": DEVELOPMENT_NOTE, "release_allowed": False,
            "note": "Owner tools only. A passing look makes letters eligible for owner review; promotion is the owner's decision."}
     readiness_hist = {"historical_gate_pass": False, "baseline_stage": "none: Dota has no saved published chances",
@@ -454,30 +480,101 @@ def evaluate_cohort(rows, cohort, now, looks):
     return _finalise(doc), {"look": look, "decided": len(d), "at": now.isoformat(), "verdict": verdict}
 
 
+def _wall():
+    return datetime.now(timezone.utc)
+
+
+CLOCK_SLACK = timedelta(minutes=1)
+
+
+def _valid(r):
+    """A forecast / observation / capture row whose timestamps parse (with a timezone). Others are left out and counted."""
+    try:
+        if r.get("kind") == "forecast":
+            ts(r["made_at"]), ts(r["start_at"])
+            if r.get("series_start_at"):
+                ts(r["series_start_at"])
+        elif r.get("kind") in ("observation", "capture"):
+            ts(r["observed_at"])
+            if r.get("kind") == "observation":
+                ts(r["start_at"])
+        return True
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _look_files(out, safe):
+    """Look files already on disk for a cohort, digest-checked: {look number: ledger entry}. The ledger is rebuilt from them, so
+    a lost or stale looks.json never re-spends a look and never hits an existing file."""
+    found = {}
+    for path in out.glob(f"dota_release_eval_{safe}_*.json"):
+        tail = path.stem[len(f"dota_release_eval_{safe}_"):]
+        if not tail.isdigit():
+            continue
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            doc = None
+        ok = isinstance(doc, dict) and doc.get("digest") == body_digest(doc) and doc.get("look") == int(tail)
+        found[int(tail)] = {"look": int(tail), "decided": (doc or {}).get("thresholds", [{}, {}])[1].get("value") if ok else None,
+                            "at": (doc or {}).get("generated_at") if ok else None, "verdict": (doc or {}).get("verdict") if ok else "unreadable",
+                            "file": path.name, "digest": (doc or {}).get("digest") if ok else None, "rebuilt": True}
+    return found
+
+
 def run(rows, out_dir, now=None):
-    """Evaluate every cohort in rows; write progress / look files and latest.json to out_dir. -> summary."""
-    now = ts(now) if now else datetime.now(timezone.utc)
+    """Evaluate every cohort in rows; write progress / look files and latest.json to out_dir. -> summary.
+
+    The clock is the wall clock. A supplied `now` (tests, a re-run of a past day) may not be later than the wall clock, is
+    stamped now_source='supplied' into every document, and gradecore.dota_policy never accepts such a look."""
+    wall = _wall()
+    if now:
+        now, now_source = ts(now), "supplied"
+        if now > wall + CLOCK_SLACK:
+            raise ValueError("--now is later than the wall clock")
+    else:
+        now, now_source = wall, "wall_clock"
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
+    bad = {}
+    for r in rows:
+        if not _valid(r):
+            bad[r.get("kind") or "row"] = bad.get(r.get("kind") or "row", 0) + 1
+    rows = [r for r in rows if _valid(r)]
     ledger_path = out / "looks.json"
     ledger = _ledger(ledger_path)
     cohorts = sorted({r.get("cohort") for r in rows if r.get("kind") == "forecast" and r.get("cohort")})
     obs_legs, _, reasons = select_detail(rows)
     summary = {"schema": SCHEMA + "-summary", "protocol": PROTOCOL, "protocol_sha256": PROTOCOL_SHA256,
-               "generated_at": now.isoformat(), "coverage": coverage(rows, obs_legs, reasons), "cohorts": {},
+               "generated_at": now.isoformat(), "now_source": now_source, "coverage": coverage(rows, obs_legs, reasons),
+               "cohorts": {}, "rows_left_out_without_timestamp": bad,
                "development_note": DEVELOPMENT_NOTE, "release_allowed": False}
     if not cohorts:
         summary["verdict"] = NOT_EVALUABLE
-        summary["why"] = "no frozen pre-match forecast has been captured yet"
+        summary["why"] = "no frozen pre-match forecast in the release rows"
     for c in cohorts:
-        doc, look = evaluate_cohort(rows, c, now, list(ledger.get(c) or []))
         safe = "".join(ch if ch.isalnum() or ch in "-_." else "_" for ch in c)[:80]
+        files = _look_files(out, safe)
+        known = {int(x["look"]): x for x in (ledger.get(c) or []) if isinstance(x, dict) and str(x.get("look", "")).isdigit()}
+        for n, entry in files.items():
+            known.setdefault(n, entry)          # a look file the ledger lost still counts (never re-spent, never overwritten)
+        looks = [known[n] for n in sorted(known)]
+        if [x["look"] for x in looks] != list(range(1, len(looks) + 1)) or any(
+                x.get("verdict") == "unreadable" or not isinstance(x.get("decided"), int) for x in looks):
+            summary["cohorts"][c] = {"verdict": NOT_EVALUABLE, "why": "look ledger has gaps or an unreadable look file; owner "
+                                     "review needed", "look": None, "looks": looks}
+            continue
+        doc, look = evaluate_cohort(rows, c, now, looks, now_source)
         if look:
             path = out / f"dota_release_eval_{safe}_{look['look']}.json"
             _write_once(path, doc)
-            ledger.setdefault(c, []).append({**look, "file": path.name, "digest": doc["digest"]})
+            looks.append({**look, "file": path.name, "digest": doc["digest"]})
+            ledger[c] = looks
             _atomic(ledger_path, ledger)
         else:
+            if looks != (ledger.get(c) or []):
+                ledger[c] = looks
+                _atomic(ledger_path, ledger)
             path = out / f"dota_release_eval_{safe}_progress.json"
             _atomic(path, doc)
         summary["cohorts"][c] = {"verdict": doc["verdict"], "why": doc.get("why"), "look": doc.get("look"), "file": path.name,
