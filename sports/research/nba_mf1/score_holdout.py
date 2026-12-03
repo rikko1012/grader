@@ -369,8 +369,8 @@ def build_rows(b, after=None, until=None, fp=None):
         why = run_check(runs, r)
         if why:
             _bump(drop, why); continue
-        pst = hs.get(r["player_id"])
-        if r["player_id"] not in H:
+        pst = hs.get(r["player_id"])                     # this pull's status wins over a file from an earlier pull
+        if pst == "error" or pst == 404 or r["player_id"] not in H:
             _bump(drop, "history_not_found_404" if pst == 404 else
                   ("history_pull_error" if pst == "error" else "history_missing")); continue
         f = features(H, r)
@@ -666,11 +666,10 @@ def score(bundle, final=False, rerun=False, now=None, receipt_dir=None, out_dir=
             raise Refused(f"one scoring look already taken ({rp}); a re-run needs --rerun and the same bundle")
         if rec["bundle_sha256"] != b["_sha"]:
             raise Refused("re-run refused: a different bundle than the one the scoring look used")
-    rows = [r for r in rows if ts(r["start"]) <= cutoff]
-    drop2 = dict(drop)
+    rows, drop = build_rows(b, after=REGISTERED_AT, until=iso(cutoff))   # coverage counted on the scored window only
     out["cutoff"], out["underpowered"] = iso(cutoff), underpowered
     out["final_counts"] = counts(rows)
-    out["dropped"] = drop2
+    out["dropped"] = drop
     out["b0_rows_with_proj_mean_pmf_code"] = sum(r["proj_mean_pmf"] for r in rows)
     out["out_share_unknown_rows"] = sum(r["f"]["tout"] is None for r in rows)
     res = _metrics(rows, fp)

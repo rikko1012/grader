@@ -194,6 +194,18 @@ def test_missing_history_is_counted_by_reason(sh, tmp_path, monkeypatch):
     assert drop["history_not_found_404"] == 12 and all(r["player"] != "nba:player:espn:3" for r in rows)
 
 
+def test_pull_error_with_stale_history_file_is_not_pending(sh, tmp_path):
+    """A history file left by an earlier pull + an error in this pull: counted as a pull error, never as pending."""
+    b = tmp_path / "b"
+    _world(b)
+    pm = json.loads((b / "pull_meta.json").read_text())
+    pm["hist_status"]["nba:player:espn:3"] = "error"
+    (b / "pull_meta.json").write_text(json.dumps(pm))
+    sh.seal(b, b / "bundle.json.gz")
+    rows, drop = sh.build_rows(sh.load_bundle(b / "bundle.json.gz"))
+    assert drop["history_pull_error"] == 12 and "pending" not in drop
+
+
 # ------------------------------------------------------------------------------------------------ major 3
 def test_no_peeking_before_the_derived_cutoff(sh, tmp_path, monkeypatch):
     bundle = _bundle(sh, tmp_path, pulled_days=8)            # first check (day 7) + 48 h not yet in the bundle
@@ -215,6 +227,8 @@ def test_cutoff_is_first_check_meeting_minimums_and_excludes_later_games(sh, tmp
     assert out["verdict_primary_MF1_vs_B0"]["verdict"].startswith("no demonstrated") or \
         out["verdict_primary_MF1_vs_B0"]["verdict"].startswith("demonstrated")
     assert out["results"]["all"]["side_calibration_payout"]["by_platform"]["underdog"] > 0
+    assert "game_after_end" in out["dropped"] and out["dropped"]["game_after_end"] == 32   # days 9-10: outside the window
+    assert sum(v for k, v in out["dropped"].items() if k.startswith("pending")) == 0
 
 
 def test_counts_only_without_final(sh, tmp_path, monkeypatch):

@@ -279,8 +279,8 @@ Notes:
 
 ## 11. Versions
 
-- `score_holdout.py` sha256 (LF-normalised, = the git blob content):
-  `4bafebb7300d52490d13a22f698af5694f1e8490dfb12e1eac59c2be13655ba3` (draft, unregistered). At registration only the
+- `score_holdout.py` sha256 (LF-normalised = the git blob content; a raw `sha256sum` of a CRLF checkout differs):
+  `e311112308f3b4284827696d150eb979bd7c9ec0b4046e895a30eba2e1bbeeea` (draft, unregistered). At registration only the
   `REGISTERED_AT` and `FROZEN_PARAMS_SHA` lines change; record the new sha here. Every result prints `scorer_sha256`.
 - Draft before the review: sha `790235f4a822aaf0819595d74611d9acf6942a3e3893efd254b0af8b94892f66` (superseded; kept as
   `logs/model_1203/nba/score_holdout.draft_790235f4.py`).
