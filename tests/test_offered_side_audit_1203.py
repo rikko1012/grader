@@ -101,6 +101,10 @@ def test_v3_lean_only_never_names_a_lean_on_a_side_the_app_does_not_offer(path):
 
 def test_sports_page_table_and_compare_show_no_letter_on_a_side_the_book_does_not_offer():
     badge = _js_fn("web/sports/table.js", r"function leanBadge\(r\) \{.*?\n  \}")
+    # the real no-stake helpers leanBadge calls since #110 (main), so the shipped function runs as on the page
+    badge = (_js_fn("web/sports/table.js", r"var NO_STAKE_TEXT = \{.*?\};") +
+             _js_fn("web/sports/table.js", r"function noStakeKind\(r\) \{[^\n]*\}") +
+             _js_fn("web/sports/table.js", r"function noStakeNote\(r\) \{.*?\n  \}") + badge)
     lean = _js_fn("web/sports/compare.js", r"function leanHtml\(r\) \{.*?\n  \}")
     labels = (ROOT / "web" / "sports" / "labels.js").as_posix()
     stubs = ("const root={SportsLabels:require(%s)};const esc=s=>String(s);const edgeText=e=>String(e);"
