@@ -147,3 +147,10 @@ def test_db_source_forces_a_read_only_session(monkeypatch):
     assert seen["session"] == {"readonly": True}
     assert all("INSERT" not in q.upper() and "UPDATE" not in q.upper() and "DELETE" not in q.upper()
                for q in X.DbSource.QUERIES.values())
+
+
+def test_adjusted_odds_snapshot_sides_are_unknown(tmp_path):
+    adj = snapshot()
+    raw = json.loads(adj["raw"]); raw["attributes"] = {"adjusted_odds": True}; adj["raw"] = json.dumps(raw)
+    rows = X.snapshot_rows(export(tmp_path, {"prop_line_snapshots": [snapshot(), adj]}))
+    assert [r["offered_sides"] for r in rows] == [["over", "under"], None]

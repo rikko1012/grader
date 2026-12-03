@@ -220,11 +220,15 @@ def snapshot_rows(source):
         player = r.get("pp_player_id") or ((rel.get("new_player") or {}).get("data") or {}).get("id")
         if not game or not player or r.get("line") in (None, ""):
             continue
+        # A standard line lists both sides (prizepicks.directions; owner rule Oct 18 / Dec 1). An adjusted-odds or goblin /
+        # demon line's sides are not in the snapshot: unknown (None), compared on the line only.
+        attrs = raw.get("attributes") or {}
+        standard = (r.get("odds_type") or "standard") == "standard" and not attrs.get("adjusted_odds")
         out.append({"kind": "observation", "source": "dota.prop_line_snapshots", "platform": "prizepicks",
                     "offer_id": str(r.get("projection_id")), "revision": None, "observed_at": iso(r.get("observed_at")),
                     "start_at": iso(r.get("start_time")), "event_id": "pp-" + str(game), "player_id": "pp-" + str(player),
                     "stat": stat_of(r.get("stat_type")), "scope": scope_key(r.get("period")), "line": float(r["line"]),
-                    "offered_sides": ["over", "under"], "variant": r.get("odds_type") or "standard"})
+                    "offered_sides": ["over", "under"] if standard else None, "variant": r.get("odds_type") or "standard"})
     return out
 
 

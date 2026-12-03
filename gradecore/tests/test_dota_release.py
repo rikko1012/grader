@@ -22,6 +22,7 @@ def leg_rows(i, start, *, platform="prizepicks", side="over", win=True, line=4.5
     series = series or f"s{i}"
     key = dict(platform=platform, event_id=f"e{i}", player_id=player or f"pl{i}", stat="kills", scope="maps_1_2")
     f = {"kind": "forecast", "forecast_id": f"f{i}-{platform}-{made_before}", "cohort": COHORT, "model_version": COHORT,
+         "cohort_registered": True,
          **key, "offer_id": f"o{i}", "revision": "r", "line": line, "offered_sides": list(sides), "made_at": iso(made),
          "start_at": iso(start), "series_start_at": iso(start), "series_id": series, "dltv_player_id": dltv_player or f"d{i}",
          "inputs_ok": True, "p_over": po, "p_under": pu, "p_push": 0.0, "p_void": 0.05, "c1_mean": 4.67, "maps": 2,
@@ -205,3 +206,28 @@ def test_coverage_names_why_a_prop_has_no_leg(tmp_path):
     s = dr.run(late + fantasy + plain + refused, tmp_path, now=iso(T0))
     assert s["coverage"]["excluded"] == {"no_eligible_forecast_30min_before_start": 1, "unsupported_stat": 1,
                                          "no_forecast_job_not_run": 1, "identity_unmatched": 1}
+
+
+def test_unregistered_cohort_never_reaches_a_look(tmp_path):
+    rows = [dict(r, cohort_registered=False) if r["kind"] == "forecast" else r for r in strong(700)]
+    c = dr.run(rows, tmp_path, now=iso(T0 + timedelta(days=9)))["cohorts"][COHORT]
+    assert c["verdict"] == dr.NOT_EVALUABLE and c["look"] is None and "registered model version" in c["why"]
+    assert not (tmp_path / "looks.json").exists()
+
+
+def test_threshold_3_fails_when_any_decided_leg_lacks_c1(tmp_path):
+    rows = strong(700)
+    first = next(r for r in rows if r["kind"] == "forecast")
+    first["c1_mean"] = None
+    c = dr.run(rows, tmp_path, now=iso(T0 + timedelta(days=9)))["cohorts"][COHORT]
+    t3 = next(t for t in c["thresholds"] if t["id"] == 3)
+    assert t3["pass"] is False and t3["value"]["legs_with_c1"] == 699 and t3["value"]["decided_legs"] == 700
+    assert c["verdict"] == dr.NOT_PASSED
+
+
+def test_observation_with_unknown_sides_compares_the_line_only():
+    rows = leg_rows(1, T0)
+    rows[1]["offered_sides"] = None
+    rows[2]["offered_sides"] = None
+    legs, excl = dr.select(rows)
+    assert len(legs) == 1 and legs[0]["listing"] == "listed"

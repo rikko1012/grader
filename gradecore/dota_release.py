@@ -66,8 +66,12 @@ def _sides(r):
     return tuple(s for s in ("over", "under") if s in (r.get("offered_sides") or ()))
 
 
-def _listing(r):
-    return (float(r["line"]), _sides(r))
+def _same_listing(obs, f):
+    """The observation lists the forecast's line (and its sides, when the observation states them: a source that cannot
+    say which sides were offered is compared on the line only)."""
+    if float(obs["line"]) != float(f["line"]):
+        return False
+    return obs.get("offered_sides") is None or _sides(obs) == _sides(f)
 
 
 def decided_chances(p_over, p_under):
@@ -125,7 +129,7 @@ def _ineligible(f, obs):
     listed = [o for o in obs if ts(o["observed_at"]) <= made]
     if not listed:
         return "offer_not_captured_before_forecast"
-    if _listing(listed[-1]) != _listing(f):
+    if not _same_listing(listed[-1], f):
         return "forecast_line_not_listed_at_made_at"
     return None
 
@@ -164,7 +168,7 @@ def select_detail(rows):
             continue
         sel = max(early, key=lambda f: (ts(f["made_at"]), f["forecast_id"]))
         window = [x for x in o if start - WITHDRAWN_WINDOW <= ts(x["observed_at"]) < start]
-        if any(_listing(x) == _listing(sel) for x in window):
+        if any(_same_listing(x, sel) for x in window):
             listing = "listed"
         elif window or any(start - WITHDRAWN_WINDOW <= t < start for t in caps.get(sel["platform"], ())):
             listing = "withdrawn"
@@ -310,8 +314,11 @@ def full_thresholds(rows, d):
     m = metrics(d)
     c1 = m.get("c1") or {}
     ci = c1.get("ci9875")
+    full = c1.get("n", 0) == len(d)
     rows.append({"id": 3, "rule": "log-loss difference engine minus C1: upper bound of the match-clustered 98.75% "
-                                  "interval below 0", "value": ci, "pass": bool(ci) and ci[1] < 0})
+                                  "interval below 0, on every decided leg (each needs a frozen C1 chance)",
+                 "value": {"ci9875": ci, "legs_with_c1": c1.get("n", 0), "decided_legs": len(d)},
+                 "pass": full and bool(ci) and ci[1] < 0})
     bins = (m["score"].get("reliability") or [])
     worst = max((abs(b["gap"]) for b in bins), default=None)
     rows.append({"id": 4, "rule": "every 5-point bin of the picked population within 3 points", "value": worst,
@@ -407,6 +414,13 @@ def evaluate_cohort(rows, cohort, now, looks):
            "note": "Owner tools only. A passing look makes letters eligible for owner review; promotion is the owner's decision."}
     readiness_hist = {"historical_gate_pass": False, "baseline_stage": "none: Dota has no saved published chances",
                       "candidate": {"reliability": []}}
+    unregistered = sum(1 for r in fs if r.get("cohort_registered") is not True)
+    if unregistered:
+        # EVAL_PROTOCOL section 6: a cohort is one registered model version (engine code + fit settings). Forecasts without
+        # one could mix engine revisions, so they never reach a look.
+        doc.update(verdict=NOT_EVALUABLE, look=None, thresholds=trows,
+                   why=f"{unregistered} forecast(s) carry no registered model version; cohort not evaluable")
+        return _finalise(doc), None
     if not (trows[0]["pass"] and trows[1]["pass"]):
         doc.update(verdict=NOT_EVALUABLE, look=None, thresholds=trows,
                    readiness=release.readiness(readiness_hist, {"started_at": progress["first_forecast_at"],
@@ -466,7 +480,7 @@ def run(rows, out_dir, now=None):
         else:
             path = out / f"dota_release_eval_{safe}_progress.json"
             _atomic(path, doc)
-        summary["cohorts"][c] = {"verdict": doc["verdict"], "look": doc.get("look"), "file": path.name,
+        summary["cohorts"][c] = {"verdict": doc["verdict"], "why": doc.get("why"), "look": doc.get("look"), "file": path.name,
                                  "model_version": doc["cohort"]["model_version"], "progress": doc["progress"],
                                  "thresholds": [{k: t[k] for k in ("id", "rule", "value", "pass")} for t in doc["thresholds"]],
                                  "looks": ledger.get(c) or [],
