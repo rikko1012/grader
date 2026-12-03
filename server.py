@@ -5819,6 +5819,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, {"status": perf_shadow.status(),
                                        "page": picklog.shadow_page(after_id=num("after") or 0, cutoff_id=num("cutoff"),
                                                                    limit=num("limit"), inputs=q.get("inputs") == "1")})
+            if u.path == "/admin/cr1_capture.json" and self.authed(q.get("token")):
+                # cr-1 capture (cr1_capture.py, flag CS2_CR1_CAPTURE): bounded keyset page of its own store, read-only
+                import cr1_capture
+                num = lambda k: int(q[k]) if (q.get(k) or "").isdigit() else None
+                return self.send(200, cr1_capture.page(after_id=num("after") or 0, limit=num("limit")))
             if u.path == "/admin/picks.json" and self.authed(q.get("token")):
                 # bounded keyset pages (2026-10-26 audit: the whole pick log, factors included, in one response); page
                 # with ?after=<next_after>&cutoff=<cutoff_id> until done

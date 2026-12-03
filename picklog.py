@@ -528,6 +528,13 @@ def pick_row(res, verdict, test=False):
         row["_vm2"] = vm2.inputs_of(res, g, gi, match_id=(row.get("_vm1") or {}).get("match_id"))
     except Exception:
         row["_vm2"] = None
+    try:   # cr-1 capture (cr1_capture.py; flag CS2_CR1_CAPTURE, default OFF): board rows only, own store - never a grade input
+        import cr1_capture
+        cin = cr1_capture.inputs_of(res, g, gi, row["test"])
+        if cin is not None:
+            row["_cr1"] = cin
+    except Exception:
+        pass
     return row
 
 
@@ -601,6 +608,29 @@ def _vm2_prefetch(vm2_in):
         return {"in": vm2_in, "pre": {"error": f"{type(e).__name__}"}}
 
 
+def _cr1_prefetch(cr1_in):
+    """cr-1 capture's rank read for one row, BEFORE the pick-log lock is taken. None when the row carries no cr-1 inputs
+    (flag off / not a board row). Never raises."""
+    if cr1_in is None:
+        return None
+    try:
+        import cr1_capture
+        return cr1_capture.prefetch(cr1_in)
+    except Exception:              # noqa: BLE001
+        return None
+
+
+def _cr1_save(extra, logged_at):
+    """After the pick-log lock: store the cr-1 capture of the forecast row this write appended and committed. Never raises."""
+    if extra.get("cr1") is None or extra.get("_cr1_fid") is None or not extra.get("_cr1_done"):
+        return
+    try:
+        import cr1_capture
+        cr1_capture.save(extra["_cr1_fid"], extra.get("_cr1_pid"), logged_at, extra["cr1"])
+    except Exception:              # noqa: BLE001
+        pass
+
+
 def _unchanged(last, row, extra):
     """The new grade repeats the last stored forecast: same line, side, grade, stake, model version, odds source, odds
     policy and market input (odds_sig), chance within 0.01 and projection within 0.2. mapping_rev is recorded, not
@@ -646,6 +676,8 @@ def _forecast(con, pid, row, kind, gi=None, extra=None):
                  row.get("sample_maps"), row.get("model_version"), _shadow(row, extra.get("vm1"), extra.get("vm2")), gi, extra.get("probs_raw"), extra.get("data_rev"),
                  extra.get("odds_source"), extra.get("odds_policy"), extra.get("mapping_rev"), extra.get("odds_sig"),
                  extra.get("git_commit"), extra.get("quote")))
+    if extra.get("cr1") is not None:     # cr-1 capture: the id of the forecast row just appended (saved after the lock)
+        extra["_cr1_fid"], extra["_cr1_pid"] = con.execute("SELECT last_insert_rowid()").fetchone()[0], pid
     if os.getenv('SCOUT_GRADECORE_SHADOW', '0') == '1':
         from gradecore.capture import capture
         capture(con, 'cs2', row, extra, con.execute('SELECT last_insert_rowid()').fetchone()[0])
@@ -757,10 +789,20 @@ def write_row(row):
     pstart = row.pop("_platform_start", None)       # the platform's listed start - schedule_obs only
     vm1_in = row.pop("_vm1", None)                  # vm-1 shadow inputs - forecasts.shadow only
     vm2_x = _vm2_prefetch(row.pop("_vm2", None))    # vm-2 shadow inputs + its HLTV reads (outside the lock) - forecasts.shadow only
+    cr1_x = _cr1_prefetch(row.pop("_cr1", None))    # cr-1 capture inputs + its rank read (outside the lock) - cr1_capture.db only
     extra = {"vm1": vm1_in, "vm2": vm2_x, "probs_raw": row.pop("_probs", None), "data_rev": data_revision(), "odds_source": row.pop("_odds_src", None),
              "odds_sig": row.pop("_odds_sig", None), "odds_policy": row.pop("_odds_policy", None),
              "mapping_rev": row.pop("_mapping_rev", None), "quote": row.pop("_quote", None),
              "git_commit": os.environ.get("RENDER_GIT_COMMIT") or None}    # the deployed commit (Render sets it)
+    if cr1_x is not None:
+        extra["cr1"] = cr1_x
+    try:
+        return _write_locked(row, gi, fh, pstart, extra)
+    finally:
+        _cr1_save(extra, row.get("logged_at"))
+
+
+def _write_locked(row, gi, fh, pstart, extra):
     key, test = row["key"], row["test"]
     with _LOCK:
         con = _db()
@@ -786,6 +828,7 @@ def write_row(row):
                             (bw, int(bool(test)), bw, bw, row.get("book"), bw, row.get("market_id"), bw, row.get("market_key"),
                              cur["id"]))
                 con.commit()
+                extra["_cr1_done"] = True
                 return cur["id"]
             row["on_board"] = 1 if int(test or 0) == 2 else 0
             cols = ", ".join(row)
@@ -796,6 +839,7 @@ def write_row(row):
             if _before_start(row, {"match_start": row.get("match_start")}):
                 _shadow_forecast(con, pid, row, fh, extra.get("git_commit"))
             con.commit()
+            extra["_cr1_done"] = True
             return pid
         finally:
             con.close()
