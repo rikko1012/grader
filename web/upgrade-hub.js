@@ -659,11 +659,23 @@ export function mount(C) {
     return cell((app?app.text+' · ':'')+bt,(app?app.title+'. ':'')+btitle);
   }
   /* the real alternatives for this prop (other books, other lines) as one small button; the detail is in its tooltip and the card's Lines tab */
+  /* Dota (dota-ud-1203): a PrizePicks and an Underdog row are grouped only with exact proof, which the apps' ids do not give, so a
+     player on both apps sits in two rows. A row then never says '<book> only' when the other app lists the same nickname, stat and
+     period (Python's norm_name: NFKC + casefold + trim; upper-then-lower is JS's nearest casefold). Indexed once per board read. */
+  const XAPP=new WeakMap(), xName=s=>String(s||'').normalize('NFKC').toUpperCase().toLowerCase().trim();
+  function otherAppLists(r) {
+    if(r.sport!=='dota')return false;
+    const recs=R.boards[r.sport]?.recs;if(!recs)return false;
+    let m=XAPP.get(recs);
+    if(!m){m=new Map();for(const x of recs.values()){const k=[xName(x.player.name),x.market.stat,x.market.period].join('|');if(!m.has(k))m.set(k,new Set());m.get(k).add(x.offer.platform);}XAPP.set(recs,m);}
+    const s=m.get([xName(r.player.name),r.market.stat,r.market.period].join('|'));
+    return !!s&&[...s].some(p=>p!==r.offer.platform);
+  }
   function compareCell(r) {
     const all=C.siblings(r), others=all.filter(x=>key(x)!==key(r));
     const lines=[...new Set(all.map(x=>x.offer.line))].sort((a,b)=>a-b), books=new Set(all.map(x=>x.offer.platform));
     let main, sub, full;
-    if(!others.length) { main=`${BOOK_SHORT[r.offer.platform]||r.offer.platform_label} only`; sub=priceSummary(r); full=`${r.offer.platform_label} only · ${sub}`; }
+    if(!others.length) { const only=otherAppLists(r)?'':' only'; main=`${BOOK_SHORT[r.offer.platform]||r.offer.platform_label}${only}`; sub=priceSummary(r); full=`${r.offer.platform_label}${only} · ${sub}`; }
     else {
       main=lines.length>1?`${lines.length} lines`:`${books.size} books`;
       sub=lines.length>1?`${lines[0]}–${lines[lines.length-1]}`:`at ${lines[0]}`;
