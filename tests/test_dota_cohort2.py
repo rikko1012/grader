@@ -556,14 +556,19 @@ UD_DOTA_FIXTURE = ROOT / 'tests' / 'fixtures' / 'underdog_dota_2026-12-03.json'
 MAIN_UD_STATE_IDS = '7370f4f483cc1d7c8ff8a9d9315b550f30a50d6f3f55b5f9d0b251e5afc9498f'   # origin/main 925ddfda on this fixture
 
 
-def test_underdog_graded_by_is_captured_without_changing_any_state_id(journal):  # noqa: F811
+def test_underdog_graded_by_is_captured_without_changing_any_state_id(monkeypatch, journal):  # noqa: F811
     import dota_underdog as du
     body = json.loads(UD_DOTA_FIXTURE.read_text(encoding='utf-8'))
     now = min(datetime.fromisoformat(g['scheduled_at'].replace('Z', '+00:00')).timestamp()
               for g in body['games'] if g.get('scheduled_at')) - 3600
-    assert cap.extract_ud(body, du.stamp(now), now)[0]['graded_by'] is None     # the trimmed fixture has no graded_by
     for ln in body['over_under_lines']:                              # as on every line of the saved live feed (Dec 2)
         ln['over_under']['appearance_stat']['graded_by'] = 'high_score'
+    # flag off (the production default): the stored state bodies are exactly main's, no graded_by key
+    monkeypatch.delenv('SCOUT_DOTA_FORECAST_C2', raising=False)
+    off = cap.extract_ud(body, du.stamp(now), now)
+    assert all('graded_by' not in s for s in off)
+    assert hashlib.sha256(json.dumps(sorted(cap.state_id(s) for s in off)).encode()).hexdigest() == MAIN_UD_STATE_IDS
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_C2', '1')
     states = cap.extract_ud(body, du.stamp(now), now)
     assert len(states) == 212 and {s['graded_by'] for s in states} == {'high_score'}
     sids = sorted(cap.state_id(s) for s in states)
@@ -585,7 +590,7 @@ def test_c2_underdog_bodies_freeze_graded_by_and_cohort1_bodies_do_not(monkeypat
     capture([dict(state(), graded_by='high_score'), state(raw='L7', name='12', pid='uuid-12')])
     run()
     one, two = bodies(), bodies('forecasts_c2.db')
-    assert all('graded_by' not in b for b in one)
+    assert all('graded_by' not in json.dumps(b) for b in one)       # nowhere in a cohort-1 body (provenance included)
     by = {b['identity']['offer_id']: b for b in two}
     assert by['L1']['graded_by'] == 'high_score' and by['L7']['graded_by'] is None
     assert ex.worker_forecast_row(by['L1'])['graded_by'] == 'high_score'

@@ -143,7 +143,7 @@ Finish and test the missing connections rather than adding duplicate screens.
   offered side, coverage minimums registered before any c2 result, Over-only Underdog cells evaluated on their own (no Under
   quota), per-platform settlement in `gradecore/dota_settlement.py` (sources and read dates; unpublished PrizePicks esports
   rules = `unknown_rule`, never a win/loss/void; two PrizePicks gaps and Underdog's `graded_by: high_score` are explicit
-  `registered_assumption`s counted per cell; Underdog `graded_by` is captured outside the state id). Cohort 1 keeps EVAL_PROTOCOL.md unchanged. Development replay evidence:
+  `registered_assumption`s counted per cell; Underdog `graded_by` is captured, only with C2 on, outside the state id). Cohort 1 keeps EVAL_PROTOCOL.md unchanged. Development replay evidence:
   `cs2_scout_ops/logs/dota_cohort_1203/RESULT.md`.
 - **Accuracy and profit are separate.** Calibration says stated chances match results; profit needs results above break-even. Neither proves the other, and each is reported on its own.
 - **Coverage is reported with accuracy.** Every grade change shows the accuracy change and how many letters changed. Fewer grades is not an accuracy gain.
