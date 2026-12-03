@@ -233,7 +233,7 @@ def _ud_part(now):
         kills = [r for r in rows if r['market']['stat'] in dota_underdog.HISTORY_STATS]
         saved, reading = _ud_saved(kills, b['at'], now) if kills else ({}, False)
         _SHORT[0] = reading
-        # Fantasy points: no history numbers (Underdog's Dota scoring is not computable from the stored DLTV fields)
+        # Fantasy points: no history numbers (no confirmed Underdog Dota scoring formula; see history_supported)
         histories = {r['offer']['offer_id']: dota_history.attach(r, saved) for r in kills}
         _player_src(rows, saved)
         if feed['state'] != 'ok':
@@ -316,6 +316,17 @@ def snapshot(srv, sport):
         return None
 
 
+# Codex 2026-12-03 decision 2: a fantasy-point line (PrizePicks or Underdog) has no history Scout can compute - neither app's Dota
+# fantasy scoring table is confirmed, and dota_history.read does not select every field one may use (ops logs
+# codex_1203d/dota-small/FANTASY_SCORING.md). Its card says so in these words instead of the saved-summary sentence; no number is
+# guessed or zero-filled. Every other line's card is unchanged.
+HISTORY_UNAVAILABLE = 'History unavailable for this scoring format'
+
+
+def history_supported(rec):
+    return 'fantasy' not in str(rec['market']['stat']).casefold()
+
+
 def _book_row(rec, rid):
     return {**rec['offer'],'row_id':rid,'key':rec['key'],'line_type':'standard','scout_side':None,'p_side':None,'grade':None}
 
@@ -325,6 +336,9 @@ def line_doc(srv, sport, book, rid):
     if not rec or time.time()-_SNAP['at'] > 120:
         return 404, {'error':'offer_unavailable'}
     games = _SNAP.get('histories',{}).get(rid,[])
+    history = {'series':games,'tally':rec['history']['l10'],'avg':rec['history']['avg']}
+    if not history_supported(rec):
+        history = {'series':[],'tally':None,'avg':None,'unavailable':HISTORY_UNAVAILABLE}
     from dota_projection_public import context
     lane_rows = context(rec)
     for item in _SNAP.get('lane_contexts',[]):
@@ -341,7 +355,7 @@ def line_doc(srv, sport, book, rid):
         player_data = dota_history.card(rec, _SNAP.get('player_src', {}).get((book, rid)))
     except Exception:
         player_data = None
-    return 200, {'record':rec,'forecast':None,'player_data':player_data,'history':{'series':games,'tally':rec['history']['l10'],'avg':rec['history']['avg']},
+    return 200, {'record':rec,'forecast':None,'player_data':player_data,'history':history,
                  'context':{'rows':[{'label':'Source','value':SOURCE.get(book, book),'group':'Line'},
                                     {'label':'Period','value':rec['market']['period_label'],'group':'Line'}] + lane_rows},
                  'books':[_book_row(rec, rid)] + others,
