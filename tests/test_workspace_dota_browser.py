@@ -222,9 +222,10 @@ def test_dota_model_estimate_on_the_board_and_the_card(browser, env, monkeypatch
         assert page.locator('.h-dota-cell').count() >= 1
         assert 'Under ' not in page.locator('tr').filter(has_text='11').first.locator('.h-dota-cell').inner_text()   # Over-only line
         # the chance and the "Model estimate" label never touch (the shared gap:0 rule glued them at 390 px)
-        gap = page.evaluate('''() => { const c = document.querySelector('.h-dota-cell'); const a = c.querySelector('.h-direction-options span:last-child').getBoundingClientRect();
-            const b = c.querySelector('.h-scout-grade').getBoundingClientRect(); return b.top >= a.bottom - 1 ? 99 : b.left - a.right; }''')
-        assert gap >= 3, gap
+        gaps = page.evaluate('''() => [...document.querySelectorAll('.h-dota-cell')].filter(c => c.getBoundingClientRect().width > 0).map(c => {
+            const a = c.querySelector('.h-direction-options').getBoundingClientRect(), b = c.querySelector('.h-scout-grade').getBoundingClientRect();
+            return {gap: b.top >= a.bottom - 1 ? 99 : b.left - a.right, text: c.innerText}; })''')
+        assert gaps and all(g['gap'] >= 3 for g in gaps), gaps          # every visible cell (a hidden one measures nothing)
         # board and card agree: the PROJ column shows the estimate's average, as the card does
         proj = page.locator('tr').filter(has_text='11').first.locator('.h-c-proj')
         if proj.count():
