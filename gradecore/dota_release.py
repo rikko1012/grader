@@ -131,13 +131,20 @@ def _ineligible(f, obs):
 
 
 def select(rows):
-    """-> (legs, exclusions{reason: n}, snapshots{...}). One leg per distinct prop with an eligible forecast."""
+    """-> (legs, exclusions{reason: n}). One leg per distinct prop with an eligible forecast."""
+    legs, excl, _ = select_detail(rows)
+    return legs, excl
+
+
+def select_detail(rows):
+    """select() plus {prop key: why no leg} for the props that had forecasts but no scorable one."""
     obs, caps = _observations(rows), _captures(rows)
     forecasts = {}
     for r in rows:
         if r.get("kind") == "forecast":
             forecasts.setdefault(prop_key(r), []).append(r)
     legs, excl = [], {}
+    why_by_prop = {}
     for key, fs in sorted(forecasts.items()):
         o = obs.get(key, [])
         reasons = {}
@@ -153,6 +160,7 @@ def select(rows):
         if not early:
             why = "no_eligible_forecast_30min_before_start" if ok else (max(reasons, key=reasons.get) if reasons else "none")
             excl[why] = excl.get(why, 0) + 1
+            why_by_prop[key] = why
             continue
         sel = max(early, key=lambda f: (ts(f["made_at"]), f["forecast_id"]))
         window = [x for x in o if start - WITHDRAWN_WINDOW <= ts(x["observed_at"]) < start]
@@ -163,7 +171,7 @@ def select(rows):
         else:
             listing = "no_capture_in_final_hour"
         legs.append({**sel, "listing": listing, "snapshots": len(fs)})
-    return legs, excl
+    return legs, excl, why_by_prop
 
 
 def pooled(legs):
@@ -325,7 +333,7 @@ def full_thresholds(rows, d):
     return m, ct
 
 
-def coverage(rows, legs):
+def coverage(rows, legs, reasons=None):
     """Distinct offered props seen >= 30 min before start vs props with a selected forecast; exclusion reasons."""
     obs = _observations(rows)
     refusals = {}
@@ -346,7 +354,8 @@ def coverage(rows, legs):
             out["with_selected_forecast"] += 1
             g["selected"] += 1
         else:
-            why = refusals.get(key) or "no_forecast_job_not_run"
+            why = (refusals.get(key) or (reasons or {}).get(key) or
+                   ("unsupported_stat" if key[3] in (None, "fantasy_points") else "no_forecast_job_not_run"))
             out["excluded"][why] = out["excluded"].get(why, 0) + 1
     return out
 
@@ -439,9 +448,9 @@ def run(rows, out_dir, now=None):
     ledger_path = out / "looks.json"
     ledger = _ledger(ledger_path)
     cohorts = sorted({r.get("cohort") for r in rows if r.get("kind") == "forecast" and r.get("cohort")})
-    obs_legs, _ = select(rows)
+    obs_legs, _, reasons = select_detail(rows)
     summary = {"schema": SCHEMA + "-summary", "protocol": PROTOCOL, "protocol_sha256": PROTOCOL_SHA256,
-               "generated_at": now.isoformat(), "coverage": coverage(rows, obs_legs), "cohorts": {},
+               "generated_at": now.isoformat(), "coverage": coverage(rows, obs_legs, reasons), "cohorts": {},
                "development_note": DEVELOPMENT_NOTE, "release_allowed": False}
     if not cohorts:
         summary["verdict"] = NOT_EVALUABLE

@@ -192,3 +192,16 @@ def test_cohorts_are_never_pooled(tmp_path):
     s = dr.run(a + b, tmp_path, now=iso(T0 + timedelta(days=2)))
     assert set(s["cohorts"]) == {COHORT, "other"}
     assert all(c["progress"]["forecast_snapshots"] == 20 for c in s["cohorts"].values())
+
+
+def test_coverage_names_why_a_prop_has_no_leg(tmp_path):
+    late = leg_rows(1, T0, made_before=10)                                 # listed 2 h out, forecast only 10 min before
+    late.append({**late[1], "observed_at": iso(T0 - timedelta(hours=2))})
+    fantasy = [dict(r, stat="fantasy_points") for r in leg_rows(2, T0) if r["kind"] == "observation"]
+    plain = [r for r in leg_rows(3, T0) if r["kind"] == "observation"]
+    refused = [r for r in leg_rows(4, T0) if r["kind"] == "observation"] + [
+        {"kind": "refusal", "platform": "prizepicks", "event_id": "e4", "player_id": "pl4", "stat": "kills",
+         "scope": "maps_1_2", "reason": "identity_unmatched"}]
+    s = dr.run(late + fantasy + plain + refused, tmp_path, now=iso(T0))
+    assert s["coverage"]["excluded"] == {"no_eligible_forecast_30min_before_start": 1, "unsupported_stat": 1,
+                                         "no_forecast_job_not_run": 1, "identity_unmatched": 1}

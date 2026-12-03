@@ -85,6 +85,18 @@ Finish and test the missing connections rather than adding duplicate screens.
 ## Written decisions
 
 - Dota (2026-12-02): `dota_projection_candidate.py` is an isolated research boundary using SavedProjection and assess. It never writes existing forecasts or publishes letters/stakes. Candidate source/model/result records are append-only in a grader-owned local SQLite research store (DOTA_CANDIDATE_JOURNAL); the grader is read-only on the collector's `dota` schema. `Offer.offered_sides` (default None = both, unchanged for every other sport) limits `assess` to the sides the platform offers. Remaining: verified pre-match roster coverage, prospective calibration and release evaluation; no member-grade promotion is enabled.
+- Dota release gate (2026-12-03, branch claude/dota-grading-1203-eval): `gradecore/dota_policy.py` registers dota-gp-1,
+  fail closed. No Dota letter, stake or slip eligibility, label "Model estimate", until BOTH a DOTA-REL-1 look artifact
+  (`gradecore/dota_release.py`, EVAL_PROTOCOL.md sha256 4e73480b...) for the exact model version passes all six thresholds
+  AND the owner sets `SCOUT_DOTA_GRADES_PROMOTED=<that cohort id>`. With both, letters / stakes come from the unchanged
+  `policy.grade_offer`. The four live sports never read it; `GRADE_POLICY_VERSION` stays gp-3 (it is stamped into every
+  Grade and every shadow-capture key, so a bump would change four-sport output for a change that alters none of it).
+  `scorecard.cluster_ci` gained `level` (default bit-identical) for the protocol's 98.75% interval. Rows come from
+  `python -m dota_release_export` (read-only); `python -m gradecore dota-release` writes owner-only progress / look files,
+  shown on /admin/diagnostics from the saved file. First run 2026-12-03: not evaluable yet (0 frozen forecasts; 10 of 10
+  PrizePicks props seen 30+ min before start had none). DEV-1 (historical, development only) never enters this gate.
+  Remaining: the capture lane's journal tables (contract assumed in `dota_release_export.CAPTURE_TABLES`), a registered
+  model version on each forecast (today's bodies are `dota-lane-2+unregistered`), a scheduled daily run, ct-3 after a pass.
 - **Accuracy and profit are separate.** Calibration says stated chances match results; profit needs results above break-even. Neither proves the other, and each is reported on its own.
 - **Coverage is reported with accuracy.** Every grade change shows the accuracy change and how many letters changed. Fewer grades is not an accuracy gain.
 - **Unknown payouts stay unknown.** Verified official PrizePicks base payout tiers are shown as a reference, not an entry-specific promise. Goblin/demon overrides and live EV/stakes still require the applicable contest payout and validated probabilities.
