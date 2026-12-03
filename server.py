@@ -5718,6 +5718,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, memprof(q.get("action") or "report"))
             if u.path == "/admin/lol" and self.authed(q.get("token")):    # admin LoL board / match tables / cards (not released)
                 return self.send(200, (WEB / "lol_admin.html").read_bytes(), "text/html; charset=utf-8")
+            if u.path == "/admin/dota/capture.json" and self.authed(q.get("token")):
+                # owner tools: Dota line capture / forecast worker health (counts and timings only; never on member pages)
+                return self.send(200, __import__("dota_forecast_worker").admin_status(), headers={"Cache-Control": "no-store"})
             if (u.path == "/admin/lol.json" or u.path.startswith("/admin/lol/")) and self.authed(q.get("token")):
                 return self.send(200, lol_center_admin(u.path, q))     # LoL data center (backend only, not released)
             if (u.path in ("/admin/learning", "/admin/learning.json") or u.path.startswith("/admin/learning/")) and self.authed(q.get("token")):
@@ -7284,6 +7287,10 @@ if __name__ == "__main__":
     # Dota PrizePicks: the grader's own partner-API read on its own timer (dota_pp_direct): board + line history stay current
     # with nobody on the Dota board. Reads only while SCOUT_DOTA_ENABLED=1 and SCOUT_DOTA_PP_DIRECT is on.
     threading.Thread(target=__import__("dota_pp_direct").poll_forever, daemon=True, name="dota-pp-direct-poll").start()
+    # Dota line capture + frozen pre-match forecasts: one supervised low-priority worker process (dota_forecast_worker), never
+    # on a member request. SCOUT_DOTA_FORECAST_JOB=1 only; off = no thread, no process, no read, no write.
+    if os.environ.get("SCOUT_DOTA_FORECAST_JOB") == "1":
+        threading.Thread(target=__import__("dota_forecast_worker").supervise, daemon=True, name="dota-forecast").start()
     import cs2_holds
     if cs2_holds.namesake_refuse():                   # audit 2026-11-28 CS2_NAMESAKE_REFUSE=1 (default off)
         cs2_holds.install_namesake_refusal()

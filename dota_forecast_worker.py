@@ -1,0 +1,958 @@
+"""dota_forecast_worker.py - Dota line capture + frozen pre-match forecasts, in a low-priority process of its own.
+
+SCOUT_DOTA_FORECAST_JOB=1 (default off). server.py then starts supervise() in a thread, which keeps ONE worker process running
+(python -m dota_forecast_worker, `nice -n 15` / BELOW_NORMAL priority, MALLOC_ARENA_MAX=2), as lol_center_supervise does for
+the LoL worker. With the flag off nothing is started, nothing is read and nothing is written. Nothing here runs in the web
+process or on a member request; member pages never read these files (owner tools only: /admin/dota/capture.json).
+
+Process safety on the near-limit web container (review e870e096): the worker and its pass child set oom_score_adj OOM_SCORE
+(first in line for the kernel OOM killer, never the web process; children inherit it); the pass child adds `nice -n 5`
+(effective nice 19) and a resident-size watcher (MAX_RSS_MB, polled every WATCH_S, inside the fit too). One worker per disk
+(worker.lock), one pass at a time (pass.lock, so an orphaned pass blocks a duplicate), the worker exits when server.py is gone
+and stops its child on the way out. The fit holds the learning cycle's own lock (learning.cycle.lock, server.py) while it
+runs, so the two heavy children are never admitted together; a running learning cycle defers the fit (no failure). A fit
+that dies (OOM kill, timeout kill, crash) leaves a 'running' marker that the next pass or the worker turns into a failure,
+retried after FIT_RETRY_S doubling up to FIT_EVERY. lpf-1 (LoL) children are not locked against: they answer 'busy' with no
+forecasts when locked out, so the Dota fit never holds their lock.
+
+The worker loop (light, always on):
+- capture: every new PrizePicks board the web process's own reader saved, and one Underdog read every UD_EVERY, appended to
+  the line journal (dota_capture). Capture never waits on, or depends on, the database, the fit or identity.
+- every PASS_EVERY it starts one short-lived child (`python -m dota_forecast_worker pass`), after a memory admission check:
+  refit the existing engine when the bundle is older than FIT_EVERY (or the engine code changed), reload the DLTV maps when
+  the cached copy is older than MAPS_EVERY, resolve identities (dota_identity), project every listed, matched, supported offer
+  with the existing engine (dota_projection_candidate.project), and append frozen forecasts.
+The fit holds ~400 MB for ~4 minutes (FACTS 2026-12-03 F, 6-month window); it runs only in that child, never in this loop.
+
+Journal (DATA_DIR/dota/forecast/, SQLite, append-only via triggers): lines.db (dota_capture), aliases.db (dota_identity),
+forecasts.db (forecasts + model artifacts). Caches (overwritten, not evidence): cache/maps.json.gz, cache/bundle_<id>.json.
+Storage: no per-run source dumps (a digest only), one bundle file per artifact (current + previous kept), forecasts written only
+when the identity is new or its inputs changed (rate-limited), compact bodies; past the soft budget bodies get slimmer and a
+counter rises. Capture and forecasting never stop for storage.
+
+Model version = dota_projection.VERSION + sha256 of the engine source files, the source of every other function that shapes a
+stored number (dota_history.scope_numbers / norm_name; this module's to_record, to_fixture, compact, stat_supported) and the
+fit settings (EVAL_PROTOCOL s6: a code or settings change starts a new cohort automatically). identity_version (sha256 of
+dota_identity.py) is stored in each body beside it.
+"""
+import inspect
+import gzip
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import traceback
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+
+import dota_capture as cap
+
+CAPTURE_EVERY = 60          # s: check for a new saved PrizePicks board (the web reader saves one every 2 min)
+UD_EVERY = 300              # s: one Underdog read (dota_underdog.REFRESH)
+PASS_EVERY = 300            # s: one forecast pass
+PASS_TIMEOUT = 30 * 60      # s: a pass still running after this is stopped (counted)
+FIT_EVERY = 6 * 3600        # s: refit the engine
+FIT_RETRY_S = 30 * 60       # s: wait after a memory-refused fit; after a failed / killed one, doubling per failure up to FIT_EVERY
+MAPS_EVERY = 30 * 60        # s: reload the DLTV maps (cached copy otherwise)
+MAPS_MAX_AGE = 24 * 3600    # s: a cached copy older than this is not used
+LISTED_MAX_AGE = 15 * 60    # s: an offer is current only when its platform's latest successful read is this young
+GAP_S = 60 * 60             # s: at most one new forecast per identity per hour when its inputs changed ...
+NEAR_GAP_S = 20 * 60        # ... every 20 minutes within NEAR_S of the start
+NEAR_S = 2 * 3600
+FORECAST_SOFT_BUDGET = 2 * 1024 ** 3
+PASS_RESERVE_MB = 350       # membudget.worker_headroom reserve to start a projection pass (measured 271 MB peak, fresh process)
+FIT_RESERVE_MB = 600        # ... and to fit (measured 433 MB peak on the live 6-month window, 4,451 maps)
+MAX_RSS_MB = FIT_RESERVE_MB  # the pass child stops above this resident size (the most admission ever checked), last bundle kept
+WATCH_S = 1.0               # s: the pass child's resident-size poll (also during the fit)
+WATCH_EXIT = 71             # the pass child's exit code when the watcher stops it
+OOM_SCORE = 1000            # oom_score_adj of the worker and its pass child (LoL worker 900, lpf-1 child 1000)
+MAP_ROWS_LIMIT = 90000
+FIT_SETTINGS = {'window_days': 183, 'alpha': 20.0, 'map_rows_limit': MAP_ROWS_LIMIT, 'timing': 'timed_maps',
+                'holdout': 'evaluate(): chronological 70/30 series split, residuals from holdout series only',
+                'hero': 'pre-draft (confirmed heroes stripped before features)'}
+ENGINE_FILES = ('dota_projection.py', 'dota_projection_fit.py', 'dota_projection_team.py', 'dota_projection_candidate.py',
+                'dota_projection_data.py', 'dota_projection_job.py')     # timed_maps (job) shapes the fit and History
+NOT_CONSUMED = ['patch (game_meta)', 'odds / prematch odds', 'DLTV 10:00 gold lead and kills', 'draft', 'rankings', 'event tier',
+                'confirmed hero', 'lineup stand-in flag (recorded, not a model input)']
+BASE = Path(__file__).resolve().parent
+
+
+def enabled():
+    return cap.enabled()
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _ts(value):
+    return datetime.fromisoformat(str(value).replace('Z', '+00:00')).astimezone(timezone.utc)
+
+
+NUMBER_FUNCTIONS = (('dota_history', 'scope_numbers'), ('dota_history', 'norm_name'), ('dota_forecast_worker', 'to_record'),
+                    ('dota_forecast_worker', 'to_fixture'), ('dota_forecast_worker', 'compact'),
+                    ('dota_forecast_worker', 'stat_supported'))
+
+
+def _source(module, name):
+    """Source text of module.name (this module's own functions from globals(): the same text under `python -m`)."""
+    import importlib
+    fn = globals()[name] if module == 'dota_forecast_worker' else getattr(importlib.import_module(module), name)
+    try:
+        return inspect.getsource(fn)
+    except (OSError, TypeError):
+        return repr(fn)
+
+
+def model_version():
+    h = hashlib.sha256()
+    for name in ENGINE_FILES:
+        h.update(name.encode())
+        h.update((BASE / name).read_bytes().replace(b'\r\n', b'\n'))
+    for module, name in NUMBER_FUNCTIONS:          # functions outside the engine files that set a stored number
+        h.update(f'{module}.{name}'.encode())
+        h.update(_source(module, name).replace('\r\n', '\n').encode())
+    h.update(json.dumps(FIT_SETTINGS, sort_keys=True).encode())
+    from dota_projection import VERSION
+    return f'{VERSION}+{h.hexdigest()[:12]}'
+
+
+def identity_version():
+    return 'id-' + hashlib.sha256((BASE / 'dota_identity.py').read_bytes().replace(b'\r\n', b'\n')).hexdigest()[:12]
+
+
+def rss_mb():
+    try:
+        with open('/proc/self/status') as f:
+            vals = dict(l.split(':', 1) for l in f if ':' in l)
+        return round(int(vals['VmRSS'].split()[0]) / 1024, 1), round(int(vals['VmHWM'].split()[0]) / 1024, 1)
+    except (OSError, KeyError, ValueError):
+        try:
+            import psutil
+            m = psutil.Process().memory_info()
+            return round(m.rss / 1e6, 1), round(getattr(m, 'peak_wset', m.rss) / 1e6, 1)
+        except Exception:
+            return None, None
+
+
+def _write_json(path, doc):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f'.{os.getpid()}.part')
+    tmp.write_text(json.dumps(doc, indent=1, sort_keys=True, default=str), encoding='utf-8')
+    os.replace(tmp, path)
+
+
+def _read_json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+
+
+# ------------------------------------------------------------------------------------------------------------ process safety
+
+def try_lock(path):
+    """Non-blocking exclusive OS file lock (server._learning_os_lock's pattern: flock on POSIX, msvcrt on Windows).
+    -> the open file (closing it releases the lock, as does the process ending) or None when another holder has it."""
+    path = Path(path)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fh = open(path, 'a+b')
+    except OSError:
+        return None
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fh
+    except OSError:
+        fh.close()
+        return None
+
+
+def unlock(fh):
+    if fh is None:
+        return
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
+    finally:
+        fh.close()
+
+
+def heavy_lock_path():
+    """The learning cycle's own OS lock (server._learning_os_lock): held by the Dota fit, so learning and the fit never run
+    together. DOTA_HEAVY_LOCK overrides the path (tests)."""
+    if os.environ.get('DOTA_HEAVY_LOCK'):
+        return Path(os.environ['DOTA_HEAVY_LOCK'])
+    import learning
+    return Path(learning.DB_PATH).with_name('learning.cycle.lock')
+
+
+def prefer_oom_kill(path='/proc/self/oom_score_adj', score=None):
+    """First in line for the kernel OOM killer (lol/center/worker._prefer_oom_kill): if the container reaches its limit the
+    kernel ends this process, not the web process members are on. An unprivileged process may raise its own score; children
+    inherit it. Called only from the process entry (never inside pytest). No-op off Linux -> False."""
+    try:
+        with open(path, 'w') as f:
+            f.write(str(OOM_SCORE if score is None else score))
+        return True
+    except OSError:
+        return False
+
+
+def watch_once(rss=None, exit=os._exit):
+    """One resident-size check of the pass child: above MAX_RSS_MB the child records it and exits at once (WATCH_EXIT), the
+    fit marker stays 'running' and becomes a failure with backoff. -> True when it stopped."""
+    now_rss, _ = (rss or rss_mb)()
+    if now_rss is not None and now_rss > MAX_RSS_MB:
+        try:
+            _write_json(cap.journal_dir() / 'pass_watch.json', {'at': now_iso(), 'rss_mb': now_rss, 'cap_mb': MAX_RSS_MB})
+        except Exception:
+            pass
+        exit(WATCH_EXIT)
+        return True
+    return False
+
+
+def start_watch():
+    """The pass child's watcher thread (process entry only): polls every WATCH_S, also while the fit runs."""
+    import threading
+
+    def loop():
+        while not watch_once():
+            time.sleep(WATCH_S)
+    threading.Thread(target=loop, daemon=True, name='dota-rss-watch').start()
+
+
+def _child_env():
+    env = dict(os.environ)
+    env.setdefault('MALLOC_ARENA_MAX', '2')          # fewer glibc arenas: freed memory goes back (LoL worker / sports jobs)
+    return env
+
+
+# ------------------------------------------------------------------------------------------------------------ fit marker
+
+def _fit_state_path():
+    return cache_dir() / 'fit_state.json'
+
+
+def fit_state():
+    """{'state': 'running'|'failed'|'ok', 'failures', ...}; the old {'failed_at', 'reason'} form reads as one failure."""
+    fs = _read_json(_fit_state_path()) or {}
+    if fs and 'state' not in fs:
+        fs = {'state': 'failed', 'failures': 1, 'failed_at': fs.get('failed_at', 0), 'reason': fs.get('reason')}
+    return fs
+
+
+def fit_backoff_s(failures):
+    return min(FIT_EVERY, FIT_RETRY_S * 2 ** max(0, int(failures) - 1))
+
+
+def _mark_fit_interrupted(reason):
+    """An unfinished fit marker ('running') becomes a failure (one more failure, doubling backoff). Any other state is left
+    alone, so a pass that died outside the fit never blocks fits."""
+    fs = fit_state()
+    if fs.get('state') != 'running':
+        return False
+    _write_json(_fit_state_path(), {'state': 'failed', 'failures': int(fs.get('failures') or 0) + 1, 'failed_at': time.time(),
+                                    'started_at': fs.get('started_at'), 'reason': reason})
+    return True
+
+
+# ------------------------------------------------------------------------------------------------------------ capture
+
+class Capture:
+    """The worker's capture state: last PrizePicks board captured, last Underdog read, last listed-set digests."""
+
+    def __init__(self):
+        self.pp_seen = None
+        self.ud_at = 0.0
+        self.errors = Counter()
+        self.last_error = None
+        self.written = Counter()
+
+    def pp_board(self):
+        import dota_pp_direct
+        if dota_pp_direct.enabled():
+            return dota_pp_direct.load_saved(dota_pp_direct.KEEP_S)
+        import dota_history
+        con = cap.ro_connect()
+        try:
+            with con.cursor() as c:
+                c.execute("SELECT value FROM dota.scraper_state WHERE key='prizepicks_board_v1'")
+                row = c.fetchone()
+        finally:
+            con.close()
+        try:
+            return dota_history.unpack_board(row[0] if row else None, datetime.now(timezone.utc), dota_pp_direct.KEEP_S)
+        except ValueError:
+            return None
+
+    def once(self, now=None):
+        now = time.time() if now is None else now
+        con = cap.lines_db()
+        try:
+            try:
+                saved = self.pp_board()
+                if saved and saved[1] != self.pp_seen:
+                    states = cap.extract_pp(saved[0], now)
+                    n, _ = cap.record_read(con, 'prizepicks', saved[1], states, prev_digest=cap.last_digest(con, 'prizepicks'))
+                    self.written['prizepicks'] += n
+                    self.pp_seen = saved[1]
+            except Exception as e:          # an outage row (never a withdrawal); Underdog is still read below
+                self.errors['prizepicks'] += 1
+                self.last_error = cap.safe_error(e)
+                cap.record_read(con, 'prizepicks', now_iso(), [], state='failed', error=type(e).__name__)
+            import dota_underdog
+            if dota_underdog.enabled() and now - self.ud_at >= UD_EVERY:
+                self.ud_at = now
+                seen = dota_underdog.stamp(time.time())
+                try:
+                    body = dota_underdog._fetch()
+                    states = cap.extract_ud(body, seen, time.time())
+                    n, _ = cap.record_read(con, 'underdog', seen, states, state=cap.read_state(con, 'underdog', states),
+                                           prev_digest=cap.last_digest(con, 'underdog'))
+                    self.written['underdog'] += n
+                except Exception as e:      # an outage row: never read as a withdrawal
+                    self.errors['underdog'] += 1
+                    self.last_error = cap.safe_error(e)
+                    cap.record_read(con, 'underdog', seen, [], state='failed', error=type(e).__name__)
+        finally:
+            con.close()
+
+
+# ------------------------------------------------------------------------------------------------------------ forecast pass
+
+FORECAST_SCHEMA = '''
+CREATE TABLE IF NOT EXISTS forecasts(id TEXT PRIMARY KEY, identity_key TEXT NOT NULL, inputs_digest TEXT NOT NULL,
+    made_at TEXT NOT NULL, start_utc TEXT NOT NULL, platform TEXT NOT NULL, offer_id TEXT NOT NULL, revision TEXT NOT NULL,
+    stat TEXT NOT NULL, scope TEXT NOT NULL, line REAL NOT NULL, model_version TEXT NOT NULL, artifact_id TEXT NOT NULL,
+    series_id TEXT, dltv_player_id TEXT, body TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS forecasts_identity ON forecasts(identity_key, made_at);
+CREATE INDEX IF NOT EXISTS forecasts_start ON forecasts(start_utc);
+CREATE TABLE IF NOT EXISTS models(artifact_id TEXT PRIMARY KEY, model_version TEXT NOT NULL, fit_at TEXT NOT NULL, body TEXT NOT NULL);
+''' + cap.APPEND_ONLY.format(t='forecasts') + cap.APPEND_ONLY.format(t='models')
+
+
+def forecasts_db():
+    return cap.connect('forecasts.db', FORECAST_SCHEMA)
+
+
+def cache_dir():
+    d = cap.journal_dir() / 'cache'
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def load_maps_cached(force=False, read=None):
+    """(maps, read_at, from_cache). DB read (read-only session) when the cache is older than MAPS_EVERY or force."""
+    path = cache_dir() / 'maps.json.gz'
+    cached = None
+    try:
+        with gzip.open(path, 'rt', encoding='utf-8') as f:
+            cached = json.load(f)
+    except (OSError, ValueError, EOFError):
+        cached = None
+    age = time.time() - _ts(cached['read_at']).timestamp() if cached else None
+    if cached and not force and age < MAPS_EVERY:
+        return cached['maps'], cached['read_at'], True
+    try:
+        maps = (read or read_maps)()
+    except Exception:
+        if cached and age < MAPS_MAX_AGE:
+            return cached['maps'], cached['read_at'], True
+        raise
+    read_at = now_iso()
+    tmp = path.with_name(path.name + f'.{os.getpid()}.part')
+    with gzip.open(tmp, 'wt', encoding='utf-8') as f:
+        json.dump({'read_at': read_at, 'maps': maps}, f)
+    os.replace(tmp, path)
+    return maps, read_at, False
+
+
+def read_maps():
+    """The engine's own 6-month export (dota_projection_data.export_maps) over a forced read-only session."""
+    from psycopg2.extras import RealDictCursor
+    from dota_projection_data import export_maps
+    con = cap.ro_connect()
+    try:
+        with con.cursor(cursor_factory=RealDictCursor) as cur:
+            return export_maps(cur, MAP_ROWS_LIMIT)
+    finally:
+        con.close()
+
+
+def load_bundle():
+    pointer = _read_json(cache_dir() / 'bundle_current.json')
+    if not pointer:
+        return None
+    bundle = _read_json(cache_dir() / pointer['file'])
+    if not bundle or bundle.get('artifact', {}).get('id') != pointer['artifact_id']:
+        return None
+    bundle['fit_at'] = pointer['fit_at']
+    return bundle
+
+
+def fit_bundle(maps, version):
+    """The job path's fit (dota_projection_job.timed_maps + training_examples + evaluate). evaluate() gets an empty line list,
+    so its line report scores nothing (no synthetic lines) - only the artifact and the holdout residuals are used here."""
+    from dota_projection import training_examples, digest
+    from dota_projection_fit import evaluate
+    from dota_projection_job import timed_maps, verified_share
+    selected, verified = timed_maps(maps)
+    examples = training_examples(selected)
+    artifact, residuals, report = evaluate(examples, [])
+    artifact['timing_verified'] = verified
+    artifact['timing_verified_share'] = verified_share(maps)
+    artifact['id'] = digest({k: v for k, v in artifact.items() if k != 'id'})
+    return {'artifact': artifact, 'residuals': residuals, 'model_version': version,
+            'report': {k: report[k] for k in ('train_series', 'test_series', 'boundary', 'metrics')},
+            'examples': len(examples), 'residuals_digest': digest(residuals)}
+
+
+def save_bundle(bundle, fit_at, con, timing):
+    d = cache_dir()
+    aid = bundle['artifact']['id']
+    name = f'bundle_{aid[:24]}.json'
+    _write_json(d / name, {k: v for k, v in bundle.items() if k != 'fit_at'})
+    prev = _read_json(d / 'bundle_current.json')
+    _write_json(d / 'bundle_current.json', {'artifact_id': aid, 'file': name, 'fit_at': fit_at,
+                                            'model_version': bundle['model_version']})
+    keep = {name, prev['file'] if prev else None}
+    for p in d.glob('bundle_*.json'):
+        if p.name not in keep and p.name != 'bundle_current.json':
+            try:
+                p.unlink()                  # cache files only; the artifact itself stays in forecasts.db models
+            except OSError:
+                pass
+    art = {k: v for k, v in bundle['artifact'].items()}
+    body = {'artifact': art, 'model_version': bundle['model_version'], 'report': bundle['report'], 'examples': bundle['examples'],
+            'residuals_digest': bundle['residuals_digest'], 'residual_rows': len(bundle['residuals']), 'fit': timing,
+            'fit_settings': FIT_SETTINGS}
+    with con:
+        con.execute('INSERT OR IGNORE INTO models VALUES(?,?,?,?)', (aid, bundle['model_version'], fit_at,
+                                                                     json.dumps(body, sort_keys=True, default=str)))
+
+
+def stat_supported(stat):
+    from dota_projection_candidate import stat_key
+    return stat_key(stat) is not None
+
+
+def to_record(state, resolution):
+    """A board-shaped record for project(): the captured state, and the DLTV player the identity chain proved."""
+    sides = state['sides']
+    return {'sport': 'dota', 'key': '|'.join([state['event_id'], state['player_id'], state['stat'], state['scope'], str(state['line'])]),
+            'event': {'id': state['event_id'], 'start_utc': state['start_utc'], 'teams': state.get('teams')},
+            'player': {'id': state['player_id'], 'name': state['player'], 'team': state['team'],
+                       'source_id': str(resolution['dltv_player_id'])},
+            'market': {'stat': state['stat'], 'period': state['scope']},
+            'offer': {'platform': state['platform'], 'offer_id': state['offer_key'], 'platform_offer_id': state['offer_id'],
+                      'revision': state['revision'], 'line': state['line'], 'seen_at': state.get('listed_at'),
+                      'over': {'offered': sides['over']['offered']}, 'under': {'offered': sides['under']['offered']}}}
+
+
+def to_fixture(f):
+    return {'series_id': f['series_id'], 'started_at': f['started_at'], 'observed_at': f['observed_at'],
+            'best_of': f['best_of'], 'players': [{k: p[k] for k in ('player_id', 'nickname', 'team_id', 'role')} for p in f['players']]}
+
+
+def provenance(forecast, state, resolution, fixture, maps_by_id, maps_read_at, fixtures_read_at, bundle, made_at):
+    """Per-input availability. The live proof is the read time (each source read before made_at); the stored row times say
+    how well each row's own availability is established (first_seen_at verified vs reconstructed from the match end)."""
+    pid = str(resolution['dltv_player_id'])
+    ids = forecast['facts'].get('input_map_ids') or []
+    rows = [maps_by_id[m] for m in ids if m in maps_by_id]
+    verified = sum(bool(g.get('timing_verified')) for g in rows)
+    avail = [max(_ts(g['ended_at']), _ts(g['observed_at'])) for g in rows]
+    lanes = [g.get('lanes_available') for g in rows if str(pid) in {str(k) for k in (g.get('lanes') or {})} and g.get('lanes_available')]
+    return {
+        'offer': {'state_id': state['state_id'], 'first_seen_at': state['first_seen_at'], 'listed_at': state['listed_at'],
+                  'source': {'prizepicks': "grader's PrizePicks partner-API board (dota_pp_direct snapshot)",
+                             'underdog': 'Underdog public feed read by this worker'}.get(state['platform'])},
+        'player_history': {'maps': len(ids), 'latest_available_at': max(avail).isoformat() if avail else None,
+                           'first_seen_at_verified': verified, 'reconstructed_from_match_end_unverified': len(rows) - verified,
+                           'source_read_at': maps_read_at, 'rule': 'History.before: available < made_at, 183 days'},
+        'lanes': {'player_lane_maps': len(lanes), 'latest_fetched_at': max(lanes) if lanes else None,
+                  'rule': 'game_player_lanes.fetched_at < made_at (own availability per field; 10:00 chart columns not read)'},
+        'roster': {'source': fixture.get('roster_source'), 'available_at': fixture['observed_at'], 'basis': fixture.get('roster_basis'),
+                   'source_read_at': fixtures_read_at,
+                   'stand_ins': sorted(str(p['player_id']) for p in fixture['players'] if p.get('stand_in'))},
+        'model': {'artifact_id': bundle['artifact']['id'], 'trained_through': bundle['artifact']['trained_through'],
+                  'fit_at': bundle.get('fit_at'), 'model_version': bundle['model_version']},
+        'hero': 'pre_draft_expectation (no hero is consumed; confirmed drafts are not read)',
+        'not_consumed': NOT_CONSUMED,
+        'all_inputs_before_made_at': bool(all(a < _ts(made_at) for a in avail) and _ts(fixture['observed_at']) <= _ts(made_at)
+                                          and all(_ts(x) < _ts(made_at) for x in lanes)
+                                          and _ts(maps_read_at) <= _ts(made_at) and _ts(state['listed_at']) <= _ts(made_at)),
+    }
+
+
+def compact(forecast, state, resolution, fixture, prov, bundle, slim=False):
+    """The frozen forecast body: identity (owner addendum e), probabilities (push and void separate, offered sides only),
+    the inputs the artifact actually consumed, provenance. Never a letter, a stake or a pick."""
+    from dota_projection import digest
+    keys = set(bundle['artifact']['keys'])
+    facts = forecast['facts']
+    values = {k: v for k, v in facts['values'].items() if k in keys}
+    sides = [s for s in ('over', 'under') if state['sides'][s]['offered']]
+    decided = forecast['p_over'] + forecast['p_under']
+    identity = {'platform': state['platform'], 'offer_id': state['offer_id'], 'offer_key': state['offer_key'],
+                'revision': state['revision'], 'player_id': state['player_id'], 'platform_player_key': resolution['platform_player_key'],
+                'event_id': state['event_id'], 'stat': state['stat'], 'scope': state['scope'], 'line': state['line'],
+                'model_version': bundle['model_version'], 'artifact_id': bundle['artifact']['id']}
+    team = facts.get('team_layer') or {}
+    team = {k: team[k] for k in ('means', 'size', 'forecast', 'unavailable') if k in team}
+    inputs = {'values': values, 'team_layer': team,
+              'c1_basis': {k: facts['values'].get(k) for k in ('recent_kills', 'recent_assists', 'recent_deaths', 'sample_maps')},
+              'lineup': sorted([str(p['player_id']), str(p['team_id']), p.get('role')] for p in fixture['players']),
+              'input_map_ids': facts.get('input_map_ids') or [], 'void_basis': forecast.get('void_basis')}
+    inputs_digest = digest(inputs)
+    doc = {'kind': 'dota_prematch_forecast_v1', 'identity': identity, 'identity_key': digest(identity), 'made_at': forecast['made_at'],
+           'start_utc': state['start_utc'],
+           'dltv': {'series_id': fixture['series_id'], 'series_start': fixture['started_at'], 'player_id': resolution['dltv_player_id'],
+                    'team_id': resolution['dltv_team_id'], 'tier': resolution.get('tier'), 'team_basis': resolution.get('team_basis'),
+                    'match': resolution.get('reason'), 'stand_in': resolution.get('stand_in')},
+           'offered_sides': sides,
+           'p_over': forecast['p_over'], 'p_under': forecast['p_under'], 'p_push': forecast['p_push'],
+           'probabilities': 'conditional_on_all_scoped_maps_played', 'p_void': forecast.get('p_void'),
+           'side_chance': {s: (forecast['p_' + s] / decided if decided > 0 else None) for s in sides},
+           'projection': forecast['projection'], 'median': forecast.get('median'), 'range80': forecast.get('range80'),
+           'base_projection': forecast.get('base_projection'), 'residual_series': forecast.get('residual_series'),
+           'residual_pool': forecast.get('residual_pool'), 'residual_kind': forecast.get('residual_kind'),
+           'inputs_digest': inputs_digest, 'provenance': prov, 'identity_version': identity_version(), 'release_allowed': False}
+    if not slim:
+        doc['inputs'] = inputs
+        doc['lane_matchup'] = {k: facts['lane_matchup'].get(k) for k in ('lane', 'opposing_lane', 'basis')}
+    doc['id'] = digest(doc)
+    return doc
+
+
+def write_forecast(con, doc, now=None):
+    """Append unless the identity already has a forecast with the same inputs, or one younger than its gap. -> reason / 'written'."""
+    now = time.time() if now is None else now
+    row = con.execute('SELECT made_at,inputs_digest FROM forecasts WHERE identity_key=? ORDER BY made_at DESC LIMIT 1',
+                      (doc['identity_key'],)).fetchone()
+    if row and row[1] == doc['inputs_digest']:
+        return 'unchanged'
+    gap = NEAR_GAP_S if _ts(doc['start_utc']).timestamp() - now <= NEAR_S else GAP_S
+    if row and now - _ts(row[0]).timestamp() < gap:
+        return 'recent'
+    i = doc['identity']
+    with con:
+        con.execute('INSERT OR IGNORE INTO forecasts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    (doc['id'], doc['identity_key'], doc['inputs_digest'], doc['made_at'], doc['start_utc'], i['platform'],
+                     i['offer_id'], i['revision'], i['stat'], i['scope'], float(i['line']), i['model_version'], i['artifact_id'],
+                     str(doc['dltv']['series_id']), str(doc['dltv']['player_id']), json.dumps(doc, sort_keys=True, allow_nan=False)))
+    return 'written'
+
+
+def admission(reserve):
+    import membudget
+    return membudget.worker_headroom(membudget.process_memory(), reserve_mb=reserve)
+
+
+def run_pass(read_maps_fn=None, read_fixtures_fn=None, now_fn=None):
+    """One forecast pass (the child process). Returns the pass status (also written to pass_status.json). Holds pass.lock for
+    its whole run: a second pass (an orphan left by a restarted worker, or a duplicate) is refused, never run beside it."""
+    t0 = time.time()
+    st = {'started_at': now_iso(), 'excluded': Counter(), 'written': 0, 'skipped': Counter(), 'errors': Counter(),
+          'model_version': None}
+    lock = try_lock(cap.journal_dir() / 'pass.lock')
+    if lock is None:
+        st['refused'] = 'pass_running'
+        return json.loads(json.dumps(st, default=lambda x: dict(x) if isinstance(x, Counter) else str(x)))
+    try:
+        # holding pass.lock no other pass runs, so a 'running' fit marker is a fit that died: one more failure, backoff
+        if _mark_fit_interrupted('interrupted'):
+            st['fit_interrupted_before'] = True
+        try:
+            _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn)
+        except Exception as e:
+            st['failed'] = cap.safe_error(e)
+            st['errors'][type(e).__name__] += 1
+        st['wall_s'] = round(time.time() - t0, 1)
+        st['rss_mb'], st['peak_rss_mb'] = rss_mb()
+        st['finished_at'] = now_iso()
+        st = json.loads(json.dumps(st, default=lambda x: dict(x) if isinstance(x, Counter) else str(x)))
+        _write_json(cap.journal_dir() / 'pass_status.json', st)
+        return st
+    finally:
+        unlock(lock)
+
+
+_CHILD = {'on': False}          # set by entry(): the resident-size guard stops only the real pass child, never pytest
+
+
+def _guard(st, step):
+    rss, peak = rss_mb()
+    st.setdefault('memory', {})[step] = {'rss_mb': rss, 'peak_rss_mb': peak}
+    if _CHILD['on'] and rss is not None and rss > MAX_RSS_MB:
+        raise MemoryError(f'resident {rss} MB above {MAX_RSS_MB} MB after {step}')
+
+
+def _listed(st, now_fn):
+    """The offers both platforms list now (latest successful read at most LISTED_MAX_AGE old), not yet started."""
+    lcon = cap.lines_db()
+    try:
+        listed = []
+        for platform in ('prizepicks', 'underdog'):
+            at, rows = cap.listed_now(lcon, platform, LISTED_MAX_AGE)
+            st.setdefault('listed', {})[platform] = {'read_at': at, 'offers': len(rows)}
+            listed += rows
+    finally:
+        lcon.close()
+    now = time.time() if now_fn is None else now_fn()
+    return [s for s in listed if _ts(s['start_utc']).timestamp() > now], now
+
+
+def _fit(st, fs, version, fcon, read_maps_fn):
+    """Admitted fit under the learning cycle's lock, with a 'running' marker before the forced export (a kill leaves it).
+    -> (bundle or None, (maps, read_at, cached) or None)."""
+    path = _fit_state_path()
+    failures = int(fs.get('failures') or 0) if fs.get('state') == 'failed' else 0
+    fadm = admission(FIT_RESERVE_MB)
+    st['fit_admission'] = fadm
+    if not fadm['allowed']:                     # memory pressure: a fixed retry, never counted as a failure
+        _write_json(path, {'state': 'failed', 'failures': failures, 'failed_at': time.time(), 'reason': 'memory_admission'})
+        return None, None
+    hl = try_lock(heavy_lock_path())
+    if hl is None:                              # a learning cycle is running: try again next pass (no failure)
+        st['fit_deferred'] = 'heavy_child_running'
+        return None, None
+    loaded = None
+    try:
+        _write_json(path, {'state': 'running', 'started_at': time.time(), 'failures': failures, 'pid': os.getpid()})
+        t = time.time()
+        try:
+            loaded = load_maps_cached(force=True, read=read_maps_fn)
+            maps = loaded[0]
+            st['maps'] = {'count': len(maps), 'read_at': loaded[1], 'from_cache': loaded[2]}
+            _guard(st, 'maps')
+            fresh = fit_bundle(maps, version)
+            fit_at = now_iso()
+            rss, peak = rss_mb()
+            timing = {'wall_s': round(time.time() - t, 1), 'rss_mb': rss, 'peak_rss_mb': peak, 'maps': len(maps)}
+            save_bundle(fresh, fit_at, fcon, timing)
+            fresh['fit_at'] = fit_at
+            st['fit'] = {**timing, 'artifact_id': fresh['artifact']['id'], 'examples': fresh['examples']}
+            _write_json(path, {'state': 'ok', 'ok_at': time.time(), 'failures': 0, 'artifact_id': fresh['artifact']['id']})
+            return fresh, loaded
+        except Exception as e:                  # keep forecasting on the last bundle (MemoryError: the pass stops)
+            st['fit_error'] = cap.safe_error(e)
+            st['errors']['fit:' + type(e).__name__] += 1
+            _write_json(path, {'state': 'failed', 'failures': failures + 1, 'failed_at': time.time(), 'reason': type(e).__name__})
+            if isinstance(e, MemoryError):
+                raise
+            return None, loaded
+    finally:
+        unlock(hl)
+
+
+def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn):
+    from dota_projection import History
+    from dota_projection_candidate import project
+    from dota_projection_job import timed_maps
+    import dota_identity
+    adm = admission(PASS_RESERVE_MB)
+    st['admission'] = adm
+    if not adm['allowed']:
+        st['refused'] = 'memory_admission'
+        return
+    version = model_version()
+    st['model_version'] = version
+    fcon = forecasts_db()
+    try:
+        bundle = load_bundle()
+        due = (bundle is None or bundle.get('model_version') != version
+               or time.time() - _ts(bundle['fit_at']).timestamp() >= FIT_EVERY)
+        fs = fit_state()
+        if due and fs.get('state') == 'failed':
+            wait = FIT_RETRY_S if fs.get('reason') == 'memory_admission' else fit_backoff_s(fs.get('failures') or 1)
+            if time.time() - float(fs.get('failed_at') or 0) < wait:
+                due = False                     # retried after the backoff, not every pass
+                st['fit_backoff'] = {'failures': fs.get('failures'), 'reason': fs.get('reason'), 'wait_s': wait}
+        listed, now = _listed(st, now_fn)
+        if not listed and not due:
+            st['idle'] = True                   # nothing listed and no fit due: the maps are not even loaded
+            return
+        loaded = None
+        if due:
+            fresh, loaded = _fit(st, fs, version, fcon, read_maps_fn)
+            bundle = fresh or bundle
+            _guard(st, 'fit')
+        if bundle is None or bundle.get('model_version') != version:
+            st['refused'] = 'no_bundle_for_this_model_version'
+            return
+        st['artifact_id'] = bundle['artifact']['id']
+        if not listed:
+            return
+        if loaded is None:
+            # the database export is forced only for an admitted fit; otherwise the cached copy (re-read after MAPS_EVERY)
+            loaded = load_maps_cached(force=False, read=read_maps_fn)
+            st['maps'] = {'count': len(loaded[0]), 'read_at': loaded[1], 'from_cache': loaded[2]}
+            _guard(st, 'maps')
+        maps, maps_read_at, _ = loaded
+        if read_fixtures_fn is None:
+            con = cap.ro_connect()
+            try:
+                fixtures = dota_identity.load_fixtures(con)
+            finally:
+                con.close()
+        else:
+            fixtures = read_fixtures_fn()
+        fixtures_read_at = now_iso()
+        acon = dota_identity.aliases_db()
+        try:
+            resolved = dota_identity.resolve(listed, fixtures, acon)
+        finally:
+            acon.close()
+        st['identity'] = dota_identity.summary(resolved)
+        selected, _ = timed_maps(maps)
+        maps_by_id = {g['map_id']: g for g in selected}
+        history = History(selected)
+        _guard(st, 'history')
+        slim = cap.db_bytes('forecasts.db') > FORECAST_SOFT_BUDGET
+        st['slim_bodies'] = slim
+        for s in listed:
+            if s.get('variant', 'standard') != 'standard':
+                st['excluded']['adjusted_line_not_forecast'] += 1
+                continue
+            if not stat_supported(s['stat']):
+                st['excluded']['unsupported_stat'] += 1
+                continue
+            r = resolved.get(s['state_id']) or {'status': 'unmatched', 'reason': 'not_resolved'}
+            if r['status'] != 'matched':
+                st['excluded'][f"identity_{r['status']}"] += 1
+                continue
+            fixture = r['fixture']
+            made = datetime.now(timezone.utc) if now_fn is None else datetime.fromtimestamp(now_fn(), timezone.utc)
+            made_at = made.isoformat()
+            if not (made < _ts(s['start_utc']) and made < _ts(fixture['started_at'])
+                    and (fixture.get('series_started_at') is None or made < _ts(fixture['series_started_at']))):
+                st['excluded']['started'] += 1
+                continue
+            try:
+                forecast = project(to_record(s, r), to_fixture(fixture), history, bundle, made_at)
+                prov = provenance(forecast, s, r, fixture, maps_by_id, maps_read_at, fixtures_read_at, bundle, made_at)
+                if not prov['all_inputs_before_made_at']:
+                    st['excluded']['input_after_made_at'] += 1
+                    continue
+                doc = compact(forecast, s, r, fixture, prov, bundle, slim)
+                if datetime.now(timezone.utc) >= _ts(s['start_utc']) and now_fn is None:
+                    st['excluded']['started'] += 1
+                    continue
+                out = write_forecast(fcon, doc, now)
+                if out == 'written':
+                    st['written'] += 1
+                else:
+                    st['skipped'][out] += 1
+            except ValueError as e:
+                st['excluded']['engine:' + str(e)[:60]] += 1
+            except Exception as e:          # one offer's failure never stops the others (counted by type)
+                st['errors']['offer:' + type(e).__name__] += 1
+                st['last_offer_error'] = cap.safe_error(e)
+    finally:
+        fcon.close()
+
+
+# ------------------------------------------------------------------------------------------------------------ worker loop
+
+def _spawn_pass():
+    cmd = [sys.executable, '-m', 'dota_forecast_worker', 'pass']
+    if os.name == 'posix' and shutil.which('nice'):
+        cmd = ['nice', '-n', '5'] + cmd                 # on top of the worker's nice 15: effective 19 (the lowest)
+    log = cap.journal_dir() / 'pass.log'
+    log.parent.mkdir(parents=True, exist_ok=True)
+    if log.exists() and log.stat().st_size > 2_000_000:
+        log.replace(log.with_suffix('.log.1'))
+    fh = open(log, 'ab')
+    try:
+        return subprocess.Popen(cmd, cwd=str(BASE), stdout=subprocess.DEVNULL, stderr=fh, env=_child_env(),
+                                creationflags=getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0) if os.name == 'nt' else 0)
+    finally:
+        fh.close()
+
+
+def status_doc(capture, worker):
+    lcon = cap.lines_db()
+    try:
+        lines = cap.counts(lcon)
+    finally:
+        lcon.close()
+    fcon = forecasts_db()
+    try:
+        f = {'total': fcon.execute('SELECT count(*) FROM forecasts').fetchone()[0],
+             'by_platform': dict(fcon.execute('SELECT platform,count(*) FROM forecasts GROUP BY platform').fetchall()),
+             'last_made_at': fcon.execute('SELECT max(made_at) FROM forecasts').fetchone()[0],
+             'models': fcon.execute('SELECT count(*) FROM models').fetchone()[0]}
+    finally:
+        fcon.close()
+    import dota_identity
+    acon = dota_identity.aliases_db()
+    try:
+        aliases = dict(acon.execute('SELECT event,count(*) FROM alias_events GROUP BY event').fetchall())
+    finally:
+        acon.close()
+    return {'updated_at': now_iso(), 'release_allowed': False, 'lines': lines,
+            'capture': {'written_this_run': dict(capture.written), 'errors': dict(capture.errors), 'last_error': capture.last_error,
+                        'pp_board_seen': capture.pp_seen},
+            'forecasts': f, 'alias_events': aliases, 'last_pass': _read_json(cap.journal_dir() / 'pass_status.json'),
+            'fit_state': fit_state() or None, 'pass_watch': _read_json(cap.journal_dir() / 'pass_watch.json'),
+            'worker': worker,
+            'bytes': {n: cap.db_bytes(n) for n in ('lines.db', 'forecasts.db', 'aliases.db')},
+            'budget': {n: {'bytes': cap.db_bytes(n), 'soft_budget': b, 'over': cap.db_bytes(n) > b}
+                       for n, b in (('lines.db', cap.LINES_SOFT_BUDGET), ('forecasts.db', FORECAST_SOFT_BUDGET))}}
+
+
+def main(sleep=time.sleep, loops=None, clock=time.time, spawn=None, getppid=os.getppid, check_parent=None):
+    """The worker process. Capture every CAPTURE_EVERY, one pass child at a time every PASS_EVERY. One worker per disk
+    (worker.lock, taken only once the flag is on); exits when server.py is gone (POSIX parent change) and always stops its
+    running pass child on the way out. -> the worker status (tests)."""
+    spawn = spawn or _spawn_pass
+    check_parent = os.name == 'posix' if check_parent is None else check_parent
+    parent = getppid()
+    capture = Capture()
+    worker = {'started_at': now_iso(), 'passes': 0, 'pass_timeouts': 0, 'pass_refused': 0, 'pid': os.getpid()}
+    child, child_at, last_pass = None, 0.0, 0.0
+    lock = None
+    n = 0
+    try:
+        while loops is None or n < loops:
+            n += 1
+            if not enabled():
+                sleep(CAPTURE_EVERY)
+                continue
+            if lock is None:
+                lock = try_lock(cap.journal_dir() / 'worker.lock')
+                if lock is None:
+                    return {'exit': 'another_worker_running'}
+            if check_parent and getppid() != parent:
+                worker['exit'] = 'parent_gone'
+                break
+            try:
+                capture.once()
+            except Exception as e:
+                capture.errors['capture'] += 1
+                capture.last_error = cap.safe_error(e)
+            now = clock()
+            if child is not None and child.poll() is not None:
+                worker['last_pass_exit'] = child.returncode
+                if child.returncode != 0 and _mark_fit_interrupted(f'pass_exit_{child.returncode}'):
+                    worker['fit_interrupted'] = worker.get('fit_interrupted', 0) + 1
+                child = None
+            if child is not None and now - child_at > PASS_TIMEOUT:
+                child.kill()
+                try:
+                    child.wait(timeout=10)
+                except Exception:
+                    pass
+                worker['pass_timeouts'] += 1
+                if _mark_fit_interrupted('pass_timeout_kill'):
+                    worker['fit_interrupted'] = worker.get('fit_interrupted', 0) + 1
+                child = None
+            if child is None and now - last_pass >= PASS_EVERY:
+                try:
+                    adm = admission(PASS_RESERVE_MB)
+                    if adm['allowed']:
+                        child, child_at, last_pass = spawn(), now, now
+                        worker['passes'] += 1
+                    else:
+                        worker['pass_refused'] += 1
+                        last_pass = now
+                    worker['admission'] = adm
+                except Exception as e:
+                    worker['spawn_error'] = cap.safe_error(e)
+                    last_pass = now
+            try:
+                _write_json(cap.journal_dir() / 'status.json', status_doc(capture, worker))
+            except Exception as e:
+                capture.last_error = cap.safe_error(e)
+            sleep(CAPTURE_EVERY)
+    finally:
+        if child is not None and child.poll() is None:
+            try:
+                child.kill()
+            except Exception:
+                pass
+        unlock(lock)
+    return worker
+
+
+SUP = {'proc': None, 'starts': 0, 'started_at': None, 'last_exit': None}
+
+
+def supervise(sleep=time.sleep, popen=subprocess.Popen):
+    """server.py thread (started only when SCOUT_DOTA_FORECAST_JOB=1): keep one worker process running at low priority, with
+    backoff (1 min doubling to 30 min, reset after an hour up) - the lol_center_supervise pattern."""
+    if not enabled():
+        return
+    sleep(int(os.environ.get('DOTA_FORECAST_START_DELAY', '120')))
+    backoff = 60
+    while enabled():
+        cmd = [sys.executable, '-m', 'dota_forecast_worker']
+        if os.name == 'posix' and shutil.which('nice'):
+            cmd = ['nice', '-n', '15'] + cmd
+        t0 = time.time()
+        try:
+            d = cap.journal_dir()
+            d.mkdir(parents=True, exist_ok=True)
+            log = d / 'worker.log'
+            if log.exists() and log.stat().st_size > 5_000_000:
+                log.replace(log.with_suffix('.log.1'))
+            with open(log, 'ab') as fh:
+                SUP['proc'] = popen(cmd, cwd=str(BASE), stdout=subprocess.DEVNULL, stderr=fh, env=_child_env(),
+                                    creationflags=getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0) if os.name == 'nt' else 0)
+                SUP['starts'] += 1
+                SUP['started_at'] = now_iso()
+                SUP['proc'].wait()
+            SUP['last_exit'] = {'at': now_iso(), 'code': SUP['proc'].returncode}
+        except Exception as e:
+            SUP['last_exit'] = {'at': now_iso(), 'error': cap.safe_error(e)}
+        backoff = 60 if time.time() - t0 > 3600 else min(1800, backoff * 2)
+        sleep(backoff)
+
+
+def admin_status():
+    """Owner tools only (/admin/dota/capture.json): the worker's status file and the supervisor's process state. Counts and
+    timings only; no secrets, no bodies, no member-facing verdict."""
+    p = SUP.get('proc')
+    return {'enabled': enabled(), 'flag': cap.FLAG,
+            'supervisor': {'running': bool(p and p.poll() is None), 'starts': SUP['starts'], 'started_at': SUP['started_at'],
+                           'last_exit': SUP['last_exit']},
+            'status': _read_json(cap.journal_dir() / 'status.json') or {'note': 'not written yet'}}
+
+
+def entry(argv, oom_path='/proc/self/oom_score_adj'):
+    """Process entry (`python -m dota_forecast_worker [pass]`): first in line for the OOM killer, then the worker loop, or
+    (pass) the resident-size watcher + one pass. The only place process-wide settings are made (never inside pytest)."""
+    prefer_oom_kill(oom_path)
+    if argv == ['pass']:
+        _CHILD['on'] = True
+        start_watch()
+        return run_pass()
+    return main()
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['pass']:
+        print(json.dumps(entry(['pass']), indent=1, default=str))
+    else:
+        try:
+            entry([])
+        except Exception:
+            traceback.print_exc()
+            raise
