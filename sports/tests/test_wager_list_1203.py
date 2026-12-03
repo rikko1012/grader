@@ -1,26 +1,195 @@
-"""wl-1 (2026-12-03): a list-shaped allowed_wager_types reads like the string with the same meaning.
-Found by the offered-side e2e tests (claude/offered-side-e2e-1203): expansion_offers.prizepicks raised TypeError on a list
-(the whole soccer / tennis PrizePicks read failed) and adapters.pp_offers quarantined a standard NBA/NFL list line as
-unknown while sports/lines.pp_parse read it as both sides."""
+"""wl-1 (2026-12-03, Codex decision G): every allowed_wager_types SHAPE x PrizePicks VARIANT through the full sports path.
+One rule, sports/pp_wager.py, read by all three sports PrizePicks readers:
+  standard (also promo / flash, and NBA / NFL lines without odds_type)  -> both sides whatever the field says
+                                                                           (owner 2026-10-18 + 2026-12-01)
+  goblin / demon  known sides -> the feed's sides; field absent -> More only; unrecognised -> no side (left out / quarantined)
+Paths followed past the parsers:
+  soccer / tennis: body -> expansion_offers.prizepicks -> expansion_board.save -> expansion_board.board -> make_forecast
+  NBA / NFL:       body -> adapters.pp_offers -> worker._store_offers -> store.offers -> snapshots.offer_view ->
+                   snapshots.compact_quote, and sports/lines.pp_parse on the same body (the two must agree).
+Found by the offered-side e2e tests (PR #108): a list raised TypeError in the soccer / tennis read, a list on an NBA / NFL
+standard line was quarantined while sports/lines.pp_parse read it two-sided, NBA / NFL gave a goblin / demon WITHOUT the
+field an Under (More-only variant), and sports/lines.pp_parse read a goblin / demon 'under' as Over. Players and numbers
+are TEST FIXTURES; the NBA / NFL body is the saved real pp_nba.json with one projection's fields set."""
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
 import pytest
 
-from sports import adapters, expansion_offers
+from sports import adapters, config, expansion_offers, lines, pp_wager, snapshots, store, worker
+from sports import expansion_board as board, expansion_forecasts as model
+from sports.contracts import utc
+from sports.tests import helpers as h
+from sports.tests import test_offered_side_e2e_sports as e2e
+
+MISSING = object()
+SHAPES = {"over": "over", "under": "under", "under_or_over": "under_or_over", "list_over": ["over"],
+          "list_under": ["under"], "list_both": ["over", "under"], "null": None, "missing": MISSING,
+          "list_bogus": ["bogus"], "bogus": "bogus", "list_empty": []}
+KNOWN = {"over": ("over",), "under": ("under",), "under_or_over": ("over", "under"), "list_over": ("over",),
+         "list_under": ("under",), "list_both": ("over", "under")}
+BOTH = ("over", "under")
 
 
-@pytest.mark.parametrize("mod", [adapters, expansion_offers])
-@pytest.mark.parametrize("raw,want", [
-    (None, None), ("over", "over"), ("under_or_over", "under_or_over"),
-    (["over"], "over"), (["under"], "under"), (["over", "under"], "under_or_over"), (["Under", "Over"], "under_or_over"),
-    (("over",), "over"), (["under_or_over"], "under_or_over"),
+def expected(shape, variant):
+    """The rule: the sides offered, or None = left out / quarantined."""
+    if variant in ("standard", "promo", "flash"):
+        return BOTH
+    if shape in KNOWN:
+        return KNOWN[shape]
+    return ("over",) if shape in ("null", "missing") else None
+
+
+def _set(attrs, shape, variant):
+    attrs.pop("allowed_wager_types", None)
+    if SHAPES[shape] is not MISSING:
+        attrs["allowed_wager_types"] = SHAPES[shape]
+    attrs["odds_type"] = variant if variant in ("goblin", "demon") else "standard"
+    attrs["adjusted_odds"] = variant in ("goblin", "demon")
+    attrs["is_promo"] = variant == "promo"
+    attrs["flash_sale_line_score"] = 3.5 if variant == "flash" else None
+
+
+# ---------------------------------------------------------------- the rule itself
+
+@pytest.mark.parametrize("raw,kind,toks", [
+    (None, "absent", None), ("over", "known", {"over"}), ("under", "known", {"under"}),
+    ("under_or_over", "known", {"over", "under"}), ("over_or_under", "known", {"over", "under"}),
+    ("Under_Or_Over", "known", {"over", "under"}), (["over"], "known", {"over"}), (("under",), "known", {"under"}),
+    (["Over", "under"], "known", {"over", "under"}), (["under_or_over"], "known", {"over", "under"}),
+    ("bogus", "unrecognised", None), ("over_or_bogus", "unrecognised", None), ("", "unrecognised", None),
+    ([], "unrecognised", None), (["bogus"], "unrecognised", None), (["over", "bogus"], "unrecognised", None),
+    ([None], "unrecognised", None), ({"over": 1}, "unrecognised", None), (3, "unrecognised", None),
 ])
-def test_known_shapes_map_to_the_string(mod, raw, want):
-    assert mod._pp_wager(raw) == want
+def test_classify(raw, kind, toks):
+    k, t = pp_wager.classify(raw)
+    assert k == kind and (t == toks if toks is not None else t is None)
+    assert pp_wager.classify() == ("absent", None)
 
 
-@pytest.mark.parametrize("mod", [adapters, expansion_offers])
-@pytest.mark.parametrize("raw", [[], ["bogus"], ["over", "bogus"], {"over": 1}, 3])
-def test_anything_else_is_an_unknown_string_never_a_list(mod, raw):
-    out = mod._pp_wager(raw)
-    assert isinstance(out, str) and out.startswith("unknown:")
-    assert out not in (None, "over", "under", "under_or_over")
-    hash(out)                                             # the dict lookup in expansion_offers can no longer raise
+@pytest.mark.parametrize("shape", list(SHAPES))
+@pytest.mark.parametrize("variant", ["standard", "goblin", "demon"])
+def test_sides_rule(shape, variant):
+    a = {}
+    _set(a, shape, variant)
+    assert pp_wager.from_attributes(a, a["odds_type"]) == expected(shape, variant)
+
+
+@pytest.mark.parametrize("shape", list(SHAPES))
+def test_unknown_odds_type_never_gets_a_side_the_feed_did_not_state(shape):
+    assert pp_wager.sides(None if SHAPES[shape] is MISSING else SHAPES[shape], "boost") == KNOWN.get(shape)
+
+
+# ---------------------------------------------------------------- soccer / tennis: parser -> board -> forecast
+
+def _exp_body(sport, shape, variant):
+    start = utc(datetime.now(timezone.utc) + timedelta(hours=6))
+    body = e2e._exp_body(sport, start, None)
+    _set(body["data"][0]["attributes"], shape, variant)
+    return body
+
+
+@pytest.mark.parametrize("sport", ["soccer", "tennis"])
+@pytest.mark.parametrize("shape", list(SHAPES))
+@pytest.mark.parametrize("variant", ["standard", "goblin", "demon"])
+def test_soccer_tennis_full_path(sport, shape, variant, monkeypatch, tmp_path):
+    for k in ('SOCCER_HALF_THIN_GUARD', 'TENNIS_HISTORY_DEPTH', 'SOCCER_GA_PRIOR', 'TENNIS_POP_SHRINK',
+              'TENNIS_THIN_LEAN_CAP', 'SOCCER_FM_ZERO_FILL', 'SOCCER_SA_INPUTS', 'TENNIS_UD_CHANCE_LETTER'):
+        monkeypatch.delenv(k, raising=False)
+    want = expected(shape, variant)
+    now = utc(datetime.now(timezone.utc).replace(microsecond=0))
+    parsed = expansion_offers.prizepicks(_exp_body(sport, shape, variant), sport, now)    # never raises on any shape
+    if want is None:
+        assert parsed == []                                       # no side can be stated: left out, never given one
+        return
+    assert len(parsed) == 1 and tuple(parsed[0]["sides"]) == want and parsed[0]["variant"] == variant
+    monkeypatch.setenv(f'SCOUT_{sport.upper()}_ENABLED', '1')
+    monkeypatch.setattr(board, 'root', lambda _: tmp_path)
+    board.save(sport, parsed, {'prizepicks': {'ok': True, 'checked_at': now, 'offers': 1}}, now, tmp_path)
+    status, data = board.board(SimpleNamespace(query={'sport': sport}))
+    assert status == 200 and len(data['offers']) == 1
+    offer = data['offers'][0]
+    assert tuple(offer['sides']) == want                          # the offers the publisher reads
+    f, reason = model.make_forecast(offer, e2e._facts(sport, offer, now), now)
+    assert reason is None and f is not None and f['grade']
+    assert f['side'] in want                                      # the graded side is always an offered side
+    if want == BOTH:                                              # two-sided: the model's own higher-chance side (Under)
+        assert f['side'] == 'under'
+
+
+@pytest.mark.parametrize("shape", list(SHAPES))
+@pytest.mark.parametrize("variant", ["promo", "flash"])
+def test_soccer_promo_and_flash_lines_stay_out_on_every_shape(shape, variant):
+    now = utc(datetime.now(timezone.utc))
+    assert expansion_offers.prizepicks(_exp_body("soccer", shape, variant), "soccer", now) == []
+
+
+# ---------------------------------------------------------------- NBA / NFL: adapter -> store -> board quote; lines archive
+
+def _nba_body(league, shape, variant):
+    body = e2e._pp_body(league, "over")
+    p, = [x for x in body["data"] if x["id"] == e2e.REAL_STD_OVER]
+    _set(p["attributes"], shape, variant)
+    return body
+
+
+@pytest.fixture
+def db(tmp_path):
+    d = store.connect(tmp_path / "wl1.db")
+    yield d
+    d.close()
+
+
+@pytest.mark.parametrize("league", ["nba", "nfl"])
+@pytest.mark.parametrize("shape", list(SHAPES))
+@pytest.mark.parametrize("variant", ["standard", "goblin", "demon", "promo", "flash"])
+def test_nba_nfl_full_path_and_lines_archive_agree(league, shape, variant, db):
+    want = expected(shape, variant)
+    oid = f"pp:{e2e.REAL_STD_OVER}"
+    lg = config.league(league)
+    b = adapters.pp_offers(_nba_body(league, shape, variant), lg, h.T0, None)
+    mine = [r for r in b.records if r.offer_id == oid]
+    held = [q for q in b.quarantine if q.get("source_key") == e2e.REAL_STD_OVER]
+    archived = [r for r in lines.pp_parse(_nba_body(league, shape, variant), lg) if r["offer_id"] == oid]
+    if want is None:
+        assert not mine and len(held) == 1 and held[0]["reason"] == "unknown_wager_types"
+        assert not archived                                       # the lines archive leaves the same line out
+        return
+    assert len(mine) == 1 and not held and mine[0].offered_sides() == want
+    assert mine[0].promotional == (variant in ("promo", "flash"))
+    worker._store_offers(db, "prizepicks", league, b, h.T0, True)
+    cur = [(rid, o) for rid, o in store.offers(db, league=league) if o.offer_id == oid]
+    assert len(cur) == 1
+    rid, o = cur[0]
+    assert o.offered_sides() == want
+    q = snapshots.offer_view(rid, o, {"revision": 1})
+    assert {s["side"]: s["offered"] for s in q["sides"]} == {"over": "over" in want, "under": "under" in want}
+    cq = snapshots.compact_quote(dict(q, last_seen_at=h.T0))
+    assert cq["o"] == [int("over" in want), int("under" in want)]
+    if variant in ("promo", "flash"):
+        assert not archived                                       # the lines archive keeps no promotional line (unchanged)
+    else:
+        assert len(archived) == 1
+        assert (archived[0]["sides"]["over"]["offered"], archived[0]["sides"]["under"]["offered"]) == \
+            ("over" in want, "under" in want)
+
+
+def test_unrecognised_value_on_a_standard_line_is_kept_verbatim():
+    """A standard line is two-sided whatever the field says; the value we did not recognise is kept in extras (extras never
+    create a revision) so it can be found later."""
+    b = adapters.pp_offers(_nba_body("nba", "bogus", "standard"), config.league("nba"), h.T0, None)
+    o, = [r for r in b.records if r.offer_id == f"pp:{e2e.REAL_STD_OVER}"]
+    assert o.offered_sides() == BOTH and dict(o.extras)["pp_allowed_wager_types"] == '"bogus"'
+    plain = adapters.pp_offers(_nba_body("nba", "over", "standard"), config.league("nba"), h.T0, None)
+    o2, = [r for r in plain.records if r.offer_id == f"pp:{e2e.REAL_STD_OVER}"]
+    assert "pp_allowed_wager_types" not in dict(o2.extras)
+
+
+def test_unknown_odds_type_without_the_field_is_quarantined_not_given_sides():
+    body = _nba_body("nba", "null", "standard")
+    p, = [x for x in body["data"] if x["id"] == e2e.REAL_STD_OVER]
+    p["attributes"]["odds_type"] = "boost"
+    b = adapters.pp_offers(body, config.league("nba"), h.T0, None)
+    held = [q for q in b.quarantine if q.get("source_key") == e2e.REAL_STD_OVER]
+    assert [q["reason"] for q in held] == ["sides_not_stated"]
+    assert not [r for r in lines.pp_parse(body, config.league("nba")) if r["offer_id"] == f"pp:{e2e.REAL_STD_OVER}"]

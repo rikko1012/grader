@@ -3,7 +3,8 @@
 PrizePicks - partner-api.prizepicks.com/projections?league_id=<pp> (the partner API the CS2 and LoL readers use; the app
              host api.prizepicks.com shows a CAPTCHA and is never used). Kept: Single Stat, Full game, pre-game,
              non-promotional, one player (combo players and "(Combo)" stats left out). odds_type standard / goblin /
-             demon; allowed_wager_types "over" = More only, "under_or_over" or missing = both sides.
+             demon. Sides (sports/pp_wager.py, shared with adapters.pp_offers): standard = both sides whatever
+             allowed_wager_types says; goblin / demon = the feed's sides, More only when the field is missing.
 Underdog   - api.underdogfantasy.com/v1/over_under_lines?sport_id=<ud> (public). Each side's payout_multiplier is the
              documented individual-pick payout modifier (help article 13780101), never a probability. A side not listed
              is NOT OFFERED (not a 50/50).
@@ -16,7 +17,7 @@ forecast can later be checked against a line that was really offered.
 import json
 from datetime import datetime, timezone
 
-from . import cache, config, markets, names, net
+from . import cache, config, markets, names, net, pp_wager
 
 PP_URL = "https://partner-api.prizepicks.com/projections"
 PP_HEADERS = {"Origin": "https://app.prizepicks.com", "Referer": "https://app.prizepicks.com/",
@@ -60,16 +61,20 @@ def pp_parse(body, lg):
         game = inc.get(("game", rid("game")), {})
         teams = ((game.get("metadata") or {}).get("game_info") or {}).get("teams") or {}
         away, home = (teams.get("away") or {}).get("abbreviation"), (teams.get("home") or {}).get("abbreviation")
-        wager = a.get("allowed_wager_types")
+        # wl-1 (2026-12-03): the same rule as adapters.pp_offers (sports/pp_wager.py) - a standard line offers both sides
+        # whatever allowed_wager_types says (owner 2026-12-01); goblin / demon keep the feed's sides (More only when the
+        # field is absent); no side can be stated -> left out (adapters.pp_offers quarantines the same line)
+        offered = pp_wager.sides(a.get("allowed_wager_types"), a.get("odds_type") or "standard")
+        if offered is None:
+            continue
         name = player.get("display_name") or player.get("name")
         out.append({"platform": "prizepicks", "league": lg["key"], "offer_id": f"pp:{p.get('id')}", "player": name,
                     "player_key": names.key(name), "team": player.get("team"), "position": player.get("position"),
                     "game": f"{away} @ {home}" if away and home else a.get("description"),
                     "start": utc_iso(a.get("start_time") or game.get("start_time")), "market": mk, "stat": stat,
                     "line": float(a["line_score"]), "odds_type": a.get("odds_type") or "standard",
-                    "sides": {"over": {"offered": True, "multiplier": None},
-                              "under": {"offered": (a.get("odds_type") or "standard") == "standard"     # owner 2026-12-01
-                                        or wager in (None, "under_or_over"), "multiplier": None}},
+                    "sides": {"over": {"offered": "over" in offered, "multiplier": None},
+                              "under": {"offered": "under" in offered, "multiplier": None}},
                     "updated_at": utc_iso(a.get("updated_at"))})
     return out
 

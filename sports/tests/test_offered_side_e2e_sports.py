@@ -6,8 +6,8 @@ allowed_wager_types 'over' offers both sides. Followed past the parsers:
   chance, never a forced Over at the Over's low chance (D2 soccer 'forced Over' reproducer v_forced_over.py).
 - NBA / NFL: body -> adapters.pp_offers -> worker._store_offers -> store.offers (current revision) -> snapshots.offer_view
   -> snapshots.compact_quote: the board quote's "o" flags are [1, 1]; sports/lines.pp_parse (the lines archive) agrees.
-Goblin / demon lines keep the feed's sides (negative controls). The list shape ['over'] is NOT read by the sports parsers
-(xfail strict: see the two xfail tests; the 3 saved repo fixture bodies never send a list). Every player and number is a TEST FIXTURE
+Goblin / demon lines keep the feed's sides (negative controls). The list shape ['over'] reads like the string (wl-1,
+sports/pp_wager.py; the two list tests were strict xfails before it; every shape x variant: test_wager_list_1203). Every player and number is a TEST FIXTURE
 except the saved NBA body (sports/tests/fixtures/pp_nba.json, a real 'over' standard line)."""
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -94,12 +94,8 @@ def test_goblin_over_only_keeps_the_feeds_side(sport, monkeypatch, tmp_path):
     assert reason is None and f['side'] == 'over' and f['p_side'] < 0.5
 
 
-@pytest.mark.xfail(strict=True, raises=TypeError,
-                   reason="expansion_offers.prizepicks looks allowed_wager_types up in a dict: a list value (['over']) raises "
-                          "TypeError (unhashable) and the whole soccer / tennis PrizePicks read fails. The 3 saved repo fixture "
-                          "bodies (57 projections) send a string or null, never a list; prizepicks._wager_tokens documents a "
-                          "list as possible; CS2 / LoL parsers accept both shapes.")
 def test_list_shaped_wager_on_a_standard_soccer_line_reads_both_sides():
+    """Was a strict xfail (TypeError: a list is unhashable in the old dict lookup) until wl-1."""
     start = utc(datetime.now(timezone.utc) + timedelta(hours=6))
     rows = offers.prizepicks(_exp_body('soccer', start, ['over']), 'soccer', utc(datetime.now(timezone.utc)))
     assert len(rows) == 1 and set(rows[0]['sides']) == {'over', 'under'}
@@ -158,13 +154,10 @@ def test_goblin_demon_over_only_keep_the_feeds_side(league, ot, db):
     assert row["sides"]["under"]["offered"] is False
 
 
-@pytest.mark.xfail(strict=True,
-                   reason="adapters.pp_offers compares allowed_wager_types with string values only: a list value (['over']) "
-                          "on a standard NBA/NFL line is quarantined as unknown_wager_types (the line is dropped, not "
-                          "two-sided). sports/lines.pp_parse reads it as both sides. The 3 saved repo fixture bodies (57 "
-                          "projections) never send a list. d5f5338b keeps unknown field values excluded: whether a list "
-                          "counts as unknown is an owner call.")
 def test_list_shaped_wager_on_a_standard_nba_line_is_kept_two_sided():
+    """Was a strict xfail (quarantined as unknown_wager_types) until wl-1; sports/lines.pp_parse agrees."""
     b = adapters.pp_offers(_pp_body("nba", ["over"]), config.league("nba"), h.T0, None)
     mine = [r for r in b.records if r.offer_id == f"pp:{REAL_STD_OVER}"]
     assert len(mine) == 1 and mine[0].offered_sides() == ("over", "under")
+    row, = [r for r in lines.pp_parse(_pp_body("nba", ["over"]), config.league("nba")) if r["offer_id"] == f"pp:{REAL_STD_OVER}"]
+    assert row["sides"]["over"]["offered"] is True and row["sides"]["under"]["offered"] is True
