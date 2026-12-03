@@ -133,6 +133,23 @@ def parse_underdog(body):
     return out
 
 
+def wager_kind(raw):
+    """allowed_wager_types -> 'absent' (null / no field), 'known' (every token 'over' / 'under': a string split on '_or_' /
+    ',' or a list of such strings) or 'unrecognised' (an unknown token, an empty list, another type). The same reading as
+    the CS2 prizepicks.wager_kind and sports/pp_wager.classify (wl-1 fix 2026-12-03); LoL imports neither."""
+    if raw is None:
+        return "absent"
+    items = [raw] if isinstance(raw, str) else list(raw) if isinstance(raw, (list, tuple, set, frozenset)) else None
+    if not items:
+        return "unrecognised"
+    for x in items:
+        if not isinstance(x, str):
+            return "unrecognised"
+        if any(t.strip() not in ("over", "under") for t in x.lower().replace(",", "_or_").split("_or_")):
+            return "unrecognised"
+    return "known"
+
+
 def pp_sides(wagers, odds_type, adjusted):
     """Sides PrizePicks offers (same rule as the CS2 prizepicks.directions): a standard / promo line offers both sides
     whatever allowed_wager_types says (owner 2026-10-18 and 2026-12-01: the app takes Less on lines the feed marks 'over');
@@ -169,7 +186,12 @@ def parse_prizepicks(body):
         if a.get("is_promo") and ot == "standard":
             ot = "promo"
         wagers = a.get("allowed_wager_types")
-        wagers = [wagers] if isinstance(wagers, str) else list(wagers or [])
+        if (ot in ("goblin", "demon") or a.get("adjusted_odds")) and wager_kind(wagers) == "unrecognised":
+            # wl-1 fix (2026-12-03, Codex G "no fabricated sides"): a goblin / demon (adjusted-odds) line whose
+            # allowed_wager_types cannot be read has no side Scout can state - left out (CS2 and the sports readers too);
+            # an ABSENT field keeps More offered, Less not confirmed (pp_sides)
+            continue
+        wagers = [wagers] if isinstance(wagers, str) else list(wagers) if isinstance(wagers, (list, tuple)) else []
         dur = (linked(p, "duration").get("attributes") or {}).get("name")
         opp = re.sub(r"\s+maps?\s*\d+(?:\s*[-+]\s*\d+)*\s*$", "", str(a.get("description") or ""), flags=re.I).strip() or None
         try:

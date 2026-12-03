@@ -115,10 +115,29 @@ def _plain(text):
     return "".join(c for c in t if not unicodedata.combining(c)).strip()
 
 
+def wager_kind(raw):
+    """allowed_wager_types -> 'absent' (null / no field), 'known' (every token 'over' / 'under': a string split on '_or_' /
+    ',' or a list of such strings) or 'unrecognised' (an unknown token, an empty list, another type). The same reading as
+    sports/pp_wager.classify (wl-1 fix 2026-12-03); CS2 must not import sports, so it is written out here."""
+    if raw is None:
+        return "absent"
+    items = [raw] if isinstance(raw, str) else list(raw) if isinstance(raw, (list, tuple, set, frozenset)) else None
+    if not items:
+        return "unrecognised"
+    for x in items:
+        if not isinstance(x, str):
+            return "unrecognised"
+        if any(t.strip() not in ("over", "under") for t in x.lower().replace(",", "_or_").split("_or_")):
+            return "unrecognised"
+    return "known"
+
+
 def _wager_tokens(wagers):
     """allowed_wager_types as a set of sides: the feed sends a string ('over', 'under_or_over') or a list."""
     if isinstance(wagers, str):
         wagers = [wagers]
+    elif not isinstance(wagers, (list, tuple, set, frozenset)):
+        wagers = []
     out = set()
     for x in wagers or []:
         for tok in str(x).lower().replace(",", "_or_").split("_or_"):
@@ -232,14 +251,20 @@ def parse_direct(body, seen):
         if a.get("is_promo") and ot == "standard":
             ot = "promo"
         wagers = a.get("allowed_wager_types")
-        wagers = {wagers} if isinstance(wagers, str) else set(wagers or [])
+        adjusted = bool(a.get("adjusted_odds"))
+        if (ot in ("goblin", "demon") or adjusted) and wager_kind(wagers) == "unrecognised":
+            # wl-1 fix (2026-12-03, Codex G "no fabricated sides"): a goblin / demon (adjusted-odds) line whose
+            # allowed_wager_types cannot be read ('bogus', ['bogus'], [], ['over', 'bogus']) has no side Scout can state -
+            # left out, as the sports readers do (sports/pp_wager.py). An ABSENT field keeps More (directions()).
+            continue
+        wagers = _wager_tokens(wagers)
         try:
             start = datetime.fromisoformat(str(a.get("start_time")).replace("Z", "+00:00")).astimezone(timezone.utc)
         except ValueError:
             start = None
         out.append({"line_id": str(p.get("id", "")), "player": name, "team": team, "opponent": opp, "start_time": start,
                     "market": market, "maps": maps, "line": line, "odds_type": ot,
-                    **verified_sides(str(p.get("id", "")), line, directions(wagers, ot, bool(a.get("adjusted_odds"))),
+                    **verified_sides(str(p.get("id", "")), line, directions(wagers, ot, adjusted),
                                      status=a.get("status"), start=start, live=bool(a.get("is_live"))),
                     "stat": stat, "updated_at": seen, "open_line": None, "prev_line": None, "move": None, "moves": None,
                     "moved_at": None, "first_seen": None, "other_line": None})

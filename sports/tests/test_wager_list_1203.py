@@ -25,9 +25,10 @@ from sports.tests import test_offered_side_e2e_sports as e2e
 MISSING = object()
 SHAPES = {"over": "over", "under": "under", "under_or_over": "under_or_over", "list_over": ["over"],
           "list_under": ["under"], "list_both": ["over", "under"], "null": None, "missing": MISSING,
-          "list_bogus": ["bogus"], "bogus": "bogus", "list_empty": []}
+          "list_bogus": ["bogus"], "bogus": "bogus", "list_empty": [], "list_over_bogus": ["over", "bogus"],
+          "comma_both": "over,under"}
 KNOWN = {"over": ("over",), "under": ("under",), "under_or_over": ("over", "under"), "list_over": ("over",),
-         "list_under": ("under",), "list_both": ("over", "under")}
+         "list_under": ("under",), "list_both": ("over", "under"), "comma_both": ("over", "under")}
 BOTH = ("over", "under")
 
 
@@ -117,11 +118,42 @@ def test_soccer_tennis_full_path(sport, shape, variant, monkeypatch, tmp_path):
         assert f['side'] == 'under'
 
 
+@pytest.mark.parametrize("sport", ["soccer", "tennis"])
 @pytest.mark.parametrize("shape", list(SHAPES))
 @pytest.mark.parametrize("variant", ["promo", "flash"])
-def test_soccer_promo_and_flash_lines_stay_out_on_every_shape(shape, variant):
+def test_soccer_promo_and_flash_lines_stay_out_on_every_shape(sport, shape, variant):
     now = utc(datetime.now(timezone.utc))
-    assert expansion_offers.prizepicks(_exp_body("soccer", shape, variant), "soccer", now) == []
+    assert expansion_offers.prizepicks(_exp_body(sport, shape, variant), sport, now) == []
+
+
+@pytest.mark.parametrize("sport", ["soccer", "tennis"])
+@pytest.mark.parametrize("shape", list(SHAPES))
+def test_soccer_tennis_missing_odds_type_is_not_read_as_standard(sport, shape):
+    """Accepted difference (wl-1 review 2026-12-03, recorded in SHAPES.md): the soccer / tennis reader does NOT read a
+    missing odds_type as standard (NBA / NFL, CS2 and LoL do) - such a line gets the feed's sides when known, otherwise it
+    is left out, and its variant stays 'unknown'. No saved real body omits odds_type."""
+    now = utc(datetime.now(timezone.utc))
+    body = _exp_body(sport, shape, "standard")
+    body["data"][0]["attributes"].pop("odds_type")
+    parsed = expansion_offers.prizepicks(body, sport, now)
+    want = KNOWN.get(shape)
+    if want is None:
+        assert parsed == []
+    else:
+        assert len(parsed) == 1 and tuple(parsed[0]["sides"]) == want and parsed[0]["variant"] == "unknown"
+
+
+@pytest.mark.parametrize("sport", ["soccer", "tennis"])
+@pytest.mark.parametrize("shape", list(SHAPES))
+def test_soccer_tennis_adjusted_standard_line_is_two_sided(sport, shape):
+    """standard + adjusted_odds=true (13 EPL, 6 tennis, 1 soccer rows in the 2026-11-20 bodies): both sides - the sports
+    rule reads odds_type only. CS2 / the LoL center read adjusted_odds as goblin / demon: an owner-pending divergence
+    pinned in tests/test_wager_shapes_cs2_1203 and lol/tests/test_wager_shapes_lol_1203."""
+    now = utc(datetime.now(timezone.utc))
+    body = _exp_body(sport, shape, "standard")
+    body["data"][0]["attributes"]["adjusted_odds"] = True
+    parsed = expansion_offers.prizepicks(body, sport, now)
+    assert len(parsed) == 1 and tuple(parsed[0]["sides"]) == BOTH
 
 
 # ---------------------------------------------------------------- NBA / NFL: adapter -> store -> board quote; lines archive
@@ -193,3 +225,35 @@ def test_unknown_odds_type_without_the_field_is_quarantined_not_given_sides():
     held = [q for q in b.quarantine if q.get("source_key") == e2e.REAL_STD_OVER]
     assert [q["reason"] for q in held] == ["sides_not_stated"]
     assert not [r for r in lines.pp_parse(body, config.league("nba")) if r["offer_id"] == f"pp:{e2e.REAL_STD_OVER}"]
+
+
+@pytest.mark.parametrize("league", ["nba", "nfl"])
+@pytest.mark.parametrize("shape", list(SHAPES))
+@pytest.mark.parametrize("adjusted", [False, True])
+def test_nba_nfl_missing_odds_type_reads_as_standard_in_both_readers(league, shape, adjusted):
+    """NBA / NFL: a projection with no odds_type is a standard line in BOTH readers (adapters.pp_offers and
+    sports/lines.pp_parse: `odds_type or "standard"`) - both sides whatever allowed_wager_types / adjusted_odds say. The
+    wl-1 review mutation (dropping the fallback in both readers) survived every earlier test."""
+    lg = config.league(league)
+    oid = f"pp:{e2e.REAL_STD_OVER}"
+    body = _nba_body(league, shape, "standard")
+    p, = [x for x in body["data"] if x["id"] == e2e.REAL_STD_OVER]
+    p["attributes"].pop("odds_type")
+    p["attributes"]["adjusted_odds"] = adjusted
+    b = adapters.pp_offers(body, lg, h.T0, None)
+    mine = [r for r in b.records if r.offer_id == oid]
+    assert len(mine) == 1 and mine[0].offered_sides() == BOTH
+    assert not [q for q in b.quarantine if q.get("source_key") == e2e.REAL_STD_OVER]
+    archived = [r for r in lines.pp_parse(body, lg) if r["offer_id"] == oid]
+    assert len(archived) == 1 and archived[0]["odds_type"] == "standard"
+    assert (archived[0]["sides"]["over"]["offered"], archived[0]["sides"]["under"]["offered"]) == (True, True)
+
+
+def test_classify_matches_the_shared_table():
+    """The same table every PrizePicks reader is tested against (CS2 prizepicks.wager_kind, the LoL center and scout)."""
+    import json
+    from pathlib import Path
+    table = json.loads((Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "pp_wager_kind_1203.json")
+                       .read_text(encoding="utf-8"))["cases"]
+    for raw, kind in table:
+        assert pp_wager.classify(raw)[0] == kind, raw

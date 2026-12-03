@@ -57,6 +57,21 @@ def pp_market(stat):
     return (prop, scope) if prop and scope else (None, None)
 
 
+def _wager_kind(raw):
+    """allowed_wager_types -> 'absent' / 'known' / 'unrecognised': the same reading as lol.center.markets.wager_kind
+    (written out here - the scout reader imports nothing from the center)."""
+    if raw is None:
+        return "absent"
+    items = [raw] if isinstance(raw, str) else list(raw) if isinstance(raw, (list, tuple)) else None
+    if not items:
+        return "unrecognised"
+    for x in items:
+        if not isinstance(x, str) or any(t.strip() not in ("over", "under")
+                                         for t in x.lower().replace(",", "_or_").split("_or_")):
+            return "unrecognised"
+    return "known"
+
+
 def pp_parse(body):
     inc = {(i.get("type"), i.get("id")): i.get("attributes") or {} for i in body.get("included") or []}
     rows = []
@@ -72,14 +87,19 @@ def pp_parse(body):
             continue
         ot = a.get("odds_type") or "standard"
         allowed = a.get("allowed_wager_types")
-        if isinstance(allowed, str):
-            allowed = [allowed]
-        toks = {tok for x in (allowed or []) for tok in str(x).lower().split("_or_")} if isinstance(allowed, list) else None
+        kind = _wager_kind(allowed)
         if ot in ("standard", "promo"):                     # owner 2026-12-01: the app takes both sides on a standard line
             under = over = True
+        elif kind == "unrecognised":
+            # wl-1 fix (2026-12-03, Codex G "no fabricated sides"): a goblin / demon whose allowed_wager_types cannot be
+            # read has no side Scout can state - left out, as the LoL center, CS2 and sports readers do
+            continue
+        elif kind == "absent":
+            over, under = True, False                       # More only, the convention for a field the feed did not send
         else:
-            under = ("under" in toks) if toks is not None else False
-            over = ("over" in toks) if toks is not None else True
+            toks = {t.strip() for x in ([allowed] if isinstance(allowed, str) else allowed)
+                    for t in x.lower().replace(",", "_or_").split("_or_")}
+            over, under = "over" in toks, "under" in toks
         opp = re.sub(r"\s+maps?\s*\d(?:\s*[-+&]\s*\d)*\s*$", "", str(a.get("description") or ""), flags=re.I).strip()
         rows.append({"id": f"pp:{p.get('id')}", "book": "prizepicks", "player": pl.get("display_name") or pl.get("name"),
                      "team": pl.get("team"), "opponent": opp or None, "position": pl.get("position"),

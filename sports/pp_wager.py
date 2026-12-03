@@ -12,9 +12,13 @@ sends a string or nothing - the list shape is read the same way so a format swit
   standard     BOTH sides whatever the field says (owner 2026-10-18 + 2026-12-01 "Not offered - yes it is offered": the app
                takes Less on standard lines the feed marks 'over'; a provider convention, not a guess)
   goblin/demon the feed's sides when known (some ARE two-sided: pp_nba.json has 6 goblin / demon 'under_or_over' rows);
-               absent -> More only, the convention for a field the feed did not send (2026-11-20 raw bodies - soccer /
-               tennis / other leagues, no NBA or NFL file: 9,031 of 9,038 goblin / demon rows listed 'over', 7 sent
-               nothing); unrecognised -> no side (the line is left out / quarantined, never given a side)
+               absent -> More only, the convention for a field the feed did not send (2026-11-20 raw2 bodies - soccer /
+               tennis / other leagues: 9,031 of 9,038 goblin / demon rows listed 'over', 7 sent nothing; the 2026-11-20
+               v3_images_1120 NBA / NFL bodies: 119 + 18 of 9,774 goblin / demon rows sent nothing - the 136 of them
+               adapters.pp_offers keeps are all on stats Scout does not map - while 1,077 listed 'under_or_over');
+               unrecognised -> no side (the line is left out /
+               quarantined, never given a side). adjusted_odds is NOT read: a standard line with adjusted_odds=true is
+               two-sided here (CS2 / the LoL center read it as goblin / demon - owner-pending, SHAPES.md).
   other variant (an odds_type that is not standard / goblin / demon): the feed's sides when known, otherwise no side.
 No module imports here: sports must not import CS2 / LoL modules (test_sports_isolation)."""
 
