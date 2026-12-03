@@ -509,6 +509,9 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn):
         slim = cap.db_bytes('forecasts.db') > FORECAST_SOFT_BUDGET
         st['slim_bodies'] = slim
         for s in listed:
+            if s.get('variant', 'standard') != 'standard':
+                st['excluded']['adjusted_line_not_forecast'] += 1
+                continue
             if not stat_supported(s['stat']):
                 st['excluded']['unsupported_stat'] += 1
                 continue

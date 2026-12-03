@@ -135,3 +135,15 @@ def test_safe_error_never_carries_a_dsn():
     e = RuntimeError('could not connect to postgresql://u:secretpw@db.host/x password=hunter2 host=db.internal')
     msg = cap.safe_error(e)
     assert 'secretpw' not in msg and 'hunter2' not in msg and 'db.internal' not in msg and msg.startswith('RuntimeError')
+
+
+def test_adjusted_underdog_lines_are_captured_apart_never_as_standard():
+    import dota_underdog as du
+    from tests.test_workspace_dota_ud import one_line
+    now = time.time()
+    states = cap.extract_ud(one_line(mult='1.5'), du.stamp(now), now)
+    assert len(states) == 1 and states[0]['variant'] == 'adjusted'
+    assert states[0]['sides']['over'] == {'offered': True, 'payout': 1.5} and not states[0]['sides']['under']['offered']
+    std = cap.extract_ud(one_line(), du.stamp(now), now)
+    assert std[0]['variant'] == 'standard' and std[0]['sides']['over'] == {'offered': True, 'payout': 1.0}
+    assert d.ud_normalize(du.parse(one_line(mult='1.5'), now), du.stamp(now)) == []      # the board never shows it

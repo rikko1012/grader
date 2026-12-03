@@ -116,7 +116,7 @@ def _state(rec, raw_id, ids):
             'player': rec['player']['name'], 'team': rec['player']['team'], 'opponent': rec['player']['opponent'],
             'teams': rec['event']['teams'], 'match': rec['event']['label'], 'start_utc': rec['event']['start_utc'],
             'stat': rec['market']['stat'], 'scope': rec['market']['period'], 'line': rec['offer']['line'],
-            'sides': _sides(rec), 'ids': ids}
+            'sides': _sides(rec), 'ids': ids, 'variant': 'standard'}
 
 
 def extract_pp(body, now):
@@ -156,14 +156,24 @@ def extract_ud(body, seen, now):
                                   'appearance_id': st.get('appearance_id'), 'ud_player_id': app.get('player_id'),
                                   'ud_team_id': app.get('team_id'), 'ud_match_id': app.get('match_id'),
                                   'pickem_stat_id': st.get('pickem_stat_id') or st.get('id')}
-    rows = dota_underdog.parse(body, now)
-    keyed = {_contract_id(r['line_id']): r['line_id'] for r in rows}
+    adjusted = []
+    rows = dota_underdog.parse(body, now, adjusted)
     out = []
-    for rec in workspace_dota.ud_normalize(rows, seen):
-        rid = keyed.get(rec['offer']['offer_id'])
-        if rid is None:
-            continue
-        out.append(_state(rec, rid, by_line.get(rid, {'line_id': rid})))
+    # Standard lines are the member board's rows. Adjusted lines (a line_type other than balanced, or a side paying other than
+    # 1.0x; Codex 2026-12-03 decision 1) never reach the board; they are captured apart, variant 'adjusted', with Underdog's
+    # own per-side multipliers and line_type, and are not forecast.
+    for group, variant in ((rows, 'standard'), (adjusted, 'adjusted')):
+        keyed = {_contract_id(r['line_id']): r for r in group}
+        for rec in workspace_dota.ud_normalize(group, seen):
+            row = keyed.get(rec['offer']['offer_id'])
+            if row is None:
+                continue
+            st = _state(rec, row['line_id'], by_line.get(row['line_id'], {'line_id': row['line_id']}))
+            if variant == 'adjusted':
+                st.update(variant='adjusted', line_type=row.get('line_type'),
+                          sides={s: {'offered': s in row['sides'], 'payout': (row['sides'].get(s) or {}).get('multiplier')}
+                                 for s in ('over', 'under')})
+            out.append(st)
     return out
 
 

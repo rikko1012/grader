@@ -357,3 +357,11 @@ def test_admin_status_has_no_secrets(monkeypatch, journal):
     assert 'supersecret' not in doc and 'db.example' not in doc
     s = w.admin_status()['status']
     assert s['forecasts']['total'] == 1 and s['lines']['underdog']['revisions'] == 1 and s['release_allowed'] is False
+
+
+def test_adjusted_lines_are_captured_but_not_forecast():
+    s = dict(state(), variant='adjusted', line_type='balanced')
+    s['sides'] = {'over': {'offered': True, 'payout': 1.5}, 'under': {'offered': False, 'payout': None}}
+    capture([s])
+    st = run()
+    assert st['written'] == 0 and st['excluded'] == {'adjusted_line_not_forecast': 1}
