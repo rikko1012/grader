@@ -165,13 +165,14 @@ def as_shown_at_track(league, rid, side, displayed, grade_shown, offered, now_s_
     pw, pl_ = (po, pu) if side == "over" else (pu, po)
     m = grade_rules.marks(league).get(rid) or {} if rid else {}
     mine = m.get("ln") in (None, side)
-    reason = ("cf" if m.get("cr") and mine else "pe" if m.get("pe") is False and mine else "pb" if m.get("pb") and mine
-              else None)
+    rc = m.get("cr") == board_view.RC_VERSION          # rc-1 rides the cf-1 channel; recorded under its own name
+    reason = ("rc" if rc and mine else "cf" if m.get("cr") and mine else "pe" if m.get("pe") is False and mine
+              else "pb" if m.get("pb") and mine else None)
     versions = {k: v for k, v in (("as", "sh-2"), ("grade", GRADE_RULE if grade_shown else None),
                                   ("conf", board_view.CONF_VERSION), ("cal", cal_v),
                                   ("pbasis", board_view.PBASIS_VERSION if league in board_view.PUSH_COND_LEAGUES else None),
                                   ("n4", m.get("n4") if mine else None), ("pb", board_view.PB_VERSION if reason == "pb" else None),
-                                  ("cf", m.get("cr") if mine else None)) if v}
+                                  ("rc" if rc else "cf", m.get("cr") if mine else None)) if v}
     return {"side": side, "grade": grade_shown, "basis": board_view.PBASIS_EXCL if excl else board_view.PBASIS_INCL,
             "chance": round(pw / (1.0 - pp), 6) if excl else pw, "p_win": pw, "p_loss": pl_, "p_push": pp,
             "offered": list(offered), "reason": reason, "versions": versions, "shown_at": now_s_}

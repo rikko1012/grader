@@ -1426,9 +1426,12 @@ def write_grade_marks(root, base_meta, board_rows):
     out = {"quotes": len(marks), "mvlean": sum(1 for v in marks.values() if v.get("mr")),
            "side_held": sum(1 for v in marks.values() if v.get("b") == "side"),
            "featured": sum(1 for v in marks.values() if v.get("bp"))}
-    nfb = sum(1 for v in marks.values() if v.get("cr"))
+    nfb = sum(1 for v in marks.values() if v.get("cr") and v.get("cr") != board_view.RC_VERSION)
     if nfb:                                              # cf-1: calibration-fallback Leans (key absent when none)
         out["cal_fallback"] = nfb
+    nrc = sum(1 for v in marks.values() if v.get("cr") == board_view.RC_VERSION)
+    if nrc:                                              # rc-1 (SCOUT_ROLE_CHANGE_GUARD): role-change Leans (absent when none)
+        out["role_change"] = nrc
     return out
 
 
@@ -1455,12 +1458,14 @@ def as_shown_entries(league, board_rows, forecasts, shown_at):
             grade = x.get("gr") if side else None
             basis = x.get("pbasis") or board_view.PBASIS_INCL
             sides = {s_.get("side"): s_ for s_ in q.get("sides") or ()}
-            reason = ("cf" if x.get("cr") else "pe" if x.get("pe") is False else "pb" if x.get("pb")
+            rc = x.get("cr") == board_view.RC_VERSION        # rc-1 rides the cf-1 channel; recorded under its own name
+            reason = ("rc" if rc else "cf" if x.get("cr") else "pe" if x.get("pe") is False else "pb" if x.get("pb")
                       else ("hold:" + str(x["b"])) if held else None)
             versions = {k: v for k, v in (("as", shown.AS_VERSION), ("conf", None if held else x.get("v")),
                                           ("hold", x.get("v") if held else None), ("n4", x.get("n4")),
                                           ("pbasis", board_view.PBASIS_VERSION if x.get("pbasis") else None),
-                                          ("pb", board_view.PB_VERSION if x.get("pb") else None), ("cf", x.get("cr")),
+                                          ("pb", board_view.PB_VERSION if x.get("pb") else None),
+                                          ("rc" if rc else "cf", x.get("cr")),
                                           ("cal", (ca or {}).get("v")), ("gp", x.get("gp"))) if v}
             out.append({"forecast_id": fid, "record_id": rid, "platform": q.get("platform"), "league": league,
                         "stat": r.get("stat"), "line": q.get("line"), "source": "board", "side": side, "grade": grade,
@@ -1472,7 +1477,7 @@ def as_shown_entries(league, board_rows, forecasts, shown_at):
                         "offered": [bool((sides.get("over") or {}).get("offered")),
                                     bool((sides.get("under") or {}).get("offered"))],
                         "reason": reason, "versions": versions,
-                        "detail": {k: x[k] for k in ("gr0", "mw", "pe", "pb", "cr", "cfb", "mr", "bp", "b", "hs") if k in x}
+                        "detail": {k: x[k] for k in ("gr0", "mw", "pe", "pb", "cr", "cfb", "mr", "bp", "b", "hs", "rcp") if k in x}
                         or None, "shown_at": shown_at})
     return out
 

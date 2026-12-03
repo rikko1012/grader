@@ -738,6 +738,54 @@ def mark_cal_unfitted(x, why):
     return True
 
 
+# rc-1 role-change guard (SCOUT_ROLE_CHANGE_GUARD, default OFF; owner Dec 3 "Why am I seeing 99% hit rate props"). An NFL
+# quote whose lean side's RAW conditional chance (the forecast's own chance, side / (P(Over) + P(Under)), read before any
+# display calibration) is in [RC_T, CERTAIN_P) sits where the player's history-only sm-1 distribution puts under 10% on
+# the other side: the book line implies a role his history does not contain (backup QB starting, depth receiver / TE
+# promoted, back returning to RB2). Such a quote keeps its side, projection and chance; its letter becomes Lean (gr0 keeps
+# the letter, mw the tooltip, rcp the trigger chance) through the cf-1 channel x["cr"] = RC_VERSION, so every surface
+# treats it as cf-1 does: 0U ("Stakes remain 0."), never a slip / Auto-build leg, the board's own Lean on tracked picks,
+# no chance band on the card. Rows >= CERTAIN_P stay held by sg-2 "certain"; a cf-1 Lean keeps its own reason.
+# Pre-registered walk-forward: sports/research/RC1_PREREG.md (frozen 906f4891); RC_T = the rule's selection on all
+# decided NFL props. Result 2026-12-03 (logs nfl_role_change_1203/wf_results.json): FAILED P1 (lettered hit rate -0.007
+# pt, CI [-0.19, +0.16]); the demoted rows hit 16-13 like the rest of the board, so it is containment, not accuracy.
+# NFL only: NBA >= 0.90 props went 38-6 (negative check). Off = every quote byte-identical to before.
+RC_VERSION = "rc-1"
+RC_T = 0.90
+RC_LEAGUES = frozenset({"nfl"})
+RC_FLAG = "SCOUT_ROLE_CHANGE_GUARD"
+RC_WHY = "Shown as Lean: the line is far outside this player's game history, which points to a role change"
+
+
+def role_change_on(league):
+    """True when SCOUT_ROLE_CHANGE_GUARD is on and the league is in RC_LEAGUES (NFL)."""
+    import os
+    return league in RC_LEAGUES and os.environ.get(RC_FLAG, "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def role_change_chance(lean, raw):
+    """The lean side's chance conditional on no push from the forecast's own (po, pu), or None."""
+    if lean not in ("over", "under") or not raw or len(raw) < 2 or not (_num(raw[0]) and _num(raw[1])):
+        return None
+    d = float(raw[0]) + float(raw[1])
+    if d <= 0:
+        return None
+    return float(raw[0] if lean == "over" else raw[1]) / d
+
+
+def mark_role_change(x, p_side):
+    """Apply rc-1 to one quote's signal x in place: an A / B / C letter -> Lean (side, chance, projection kept). -> True
+    when a letter was demoted. A held quote, one with no side or no letter, or a cf-1 Lean is left as it is."""
+    if not x or x.get("b") or not x.get("ln") or x.get("cr") or x.get("gr") not in ("A", "B", "C"):
+        return False
+    x["gr0"] = x["gr"]
+    x["gr"] = "Lean"
+    x["cr"] = RC_VERSION
+    x["rcp"] = round(float(p_side), 4)
+    x["mw"] = RC_WHY
+    return True
+
+
 HELD_SIDE_VERSION = "hs-1"
 
 
@@ -792,6 +840,10 @@ def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, vi
         sig["gp"] = GRADE_POLICY
         if calfb:                                      # cf-1: not a calibrated chance -> no letter (Lean), side kept
             mark_cal_unfitted(sig, calfb)
+        if role_change_on(league):                     # rc-1 (default OFF): line implies a role outside the history
+            p_rc = role_change_chance(sig["ln"], raw or (po, pu))
+            if p_rc is not None and RC_T - 1e-12 <= p_rc < CERTAIN_P:
+                mark_role_change(sig, p_rc)
     if gate:                                           # failed-gate market, letters released: lean + grade only
         for k in ("e", "s", "g"):                      # (A9 5: edges, confidence and rank stay withheld); the
             sig.pop(k, None)                           # "model not validated" wording shows only while contained

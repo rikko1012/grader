@@ -147,7 +147,7 @@ def fallback_many(fids):
 #
 #   shown_as(seq PK, forecast_id, record_id, platform, league, stat, line, kind 'first' | 'correction', source 'board',
 #            side, grade, chance, basis 'excl_push' | 'incl_push', p_win, p_loss, p_push, p_over, p_under,
-#            offered (JSON [over, under]), reason ('cf' | 'pe' | 'pb' | 'hold:<code>' | NULL), versions (JSON),
+#            offered (JSON [over, under]), reason ('cf' | 'rc' | 'pe' | 'pb' | 'hold:<code>' | NULL), versions (JSON),
 #            detail (JSON: gr0, mw, pe, pb, cr, n4, b), why (a correction's reason), corrects (seq), shown_at, written_at)
 #
 # side / grade / chance = the lean, letter and printed chance of the quote as served (chance on `basis`: excluding pushes
