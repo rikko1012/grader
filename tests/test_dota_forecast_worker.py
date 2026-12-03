@@ -365,3 +365,15 @@ def test_adjusted_lines_are_captured_but_not_forecast():
     capture([s])
     st = run()
     assert st['written'] == 0 and st['excluded'] == {'adjusted_line_not_forecast': 1}
+
+
+def test_refused_fit_never_forces_a_database_export_and_backs_off(monkeypatch):
+    reads = []
+    monkeypatch.setattr(w, 'admission', lambda reserve: {'allowed': reserve < w.FIT_RESERVE_MB, 'reason': 'x'})
+    capture([state()])
+    m = maps()
+    st = w.run_pass(read_maps_fn=lambda: reads.append(1) or m, read_fixtures_fn=lambda: [fixture()])
+    assert st['refused'] == 'no_bundle_for_this_model_version' and st['fit_admission']['allowed'] is False
+    assert reads == [1]                         # no cache yet: one plain read (not forced)
+    st = w.run_pass(read_maps_fn=lambda: reads.append(1) or m, read_fixtures_fn=lambda: [fixture()])
+    assert reads == [1] and st.get('fit_backoff') is True and st['maps']['from_cache'] is True

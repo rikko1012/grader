@@ -43,6 +43,7 @@ UD_EVERY = 300              # s: one Underdog read (dota_underdog.REFRESH)
 PASS_EVERY = 300            # s: one forecast pass
 PASS_TIMEOUT = 30 * 60      # s: a pass still running after this is stopped (counted)
 FIT_EVERY = 6 * 3600        # s: refit the engine
+FIT_RETRY_S = 30 * 60       # s: wait after a failed or memory-refused fit
 MAPS_EVERY = 30 * 60        # s: reload the DLTV maps (cached copy otherwise)
 MAPS_MAX_AGE = 24 * 3600    # s: a cached copy older than this is not used
 LISTED_MAX_AGE = 15 * 60    # s: an offer is current only when its platform's latest successful read is this young
@@ -58,7 +59,7 @@ FIT_SETTINGS = {'window_days': 183, 'alpha': 20.0, 'map_rows_limit': MAP_ROWS_LI
                 'holdout': 'evaluate(): chronological 70/30 series split, residuals from holdout series only',
                 'hero': 'pre-draft (confirmed heroes stripped before features)'}
 ENGINE_FILES = ('dota_projection.py', 'dota_projection_fit.py', 'dota_projection_team.py', 'dota_projection_candidate.py',
-                'dota_projection_data.py')
+                'dota_projection_data.py', 'dota_projection_job.py')     # timed_maps (job) shapes the fit and History
 NOT_CONSUMED = ['patch (game_meta)', 'odds / prematch odds', 'DLTV 10:00 gold lead and kills', 'draft', 'rankings', 'event tier',
                 'confirmed hero', 'lineup stand-in flag (recorded, not a model input)']
 BASE = Path(__file__).resolve().parent
@@ -147,13 +148,11 @@ class Capture:
         now = time.time() if now is None else now
         con = cap.lines_db()
         try:
-            slim = cap.db_bytes('lines.db') > cap.LINES_SOFT_BUDGET
             try:
                 saved = self.pp_board()
                 if saved and saved[1] != self.pp_seen:
                     states = cap.extract_pp(saved[0], now)
-                    n, _ = cap.record_read(con, 'prizepicks', saved[1], states, prev_digest=cap.last_digest(con, 'prizepicks'),
-                                           slim=slim)
+                    n, _ = cap.record_read(con, 'prizepicks', saved[1], states, prev_digest=cap.last_digest(con, 'prizepicks'))
                     self.written['prizepicks'] += n
                     self.pp_seen = saved[1]
             except Exception as e:
@@ -166,7 +165,7 @@ class Capture:
                 try:
                     body = dota_underdog._fetch()
                     states = cap.extract_ud(body, seen, time.time())
-                    n, _ = cap.record_read(con, 'underdog', seen, states, prev_digest=cap.last_digest(con, 'underdog'), slim=slim)
+                    n, _ = cap.record_read(con, 'underdog', seen, states, prev_digest=cap.last_digest(con, 'underdog'))
                     self.written['underdog'] += n
                 except Exception as e:      # an outage row: never read as a withdrawal
                     self.errors['underdog'] += 1
@@ -449,12 +448,21 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn):
         bundle = load_bundle()
         due = (bundle is None or bundle.get('model_version') != version
                or time.time() - _ts(bundle['fit_at']).timestamp() >= FIT_EVERY)
-        maps, maps_read_at, cached = load_maps_cached(force=due, read=read_maps_fn)
-        st['maps'] = {'count': len(maps), 'read_at': maps_read_at, 'from_cache': cached}
-        _guard(st, 'maps')
+        fit_state = _read_json(cache_dir() / 'fit_state.json') or {}
+        if due and time.time() - fit_state.get('failed_at', 0) < FIT_RETRY_S:
+            due = False                     # a failed or refused fit is retried after FIT_RETRY_S, not every pass
+            st['fit_backoff'] = True
+        fadm = None
         if due:
             fadm = admission(FIT_RESERVE_MB)
             st['fit_admission'] = fadm
+            if not fadm['allowed']:
+                _write_json(cache_dir() / 'fit_state.json', {'failed_at': time.time(), 'reason': 'memory_admission'})
+        # the database export is forced only for an admitted fit; otherwise the cached copy (re-read after MAPS_EVERY)
+        maps, maps_read_at, cached = load_maps_cached(force=bool(fadm and fadm['allowed']), read=read_maps_fn)
+        st['maps'] = {'count': len(maps), 'read_at': maps_read_at, 'from_cache': cached}
+        _guard(st, 'maps')
+        if fadm is not None:
             if fadm['allowed']:
                 t = time.time()
                 try:
@@ -469,6 +477,7 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn):
                 except Exception as e:      # keep forecasting on the last bundle
                     st['fit_error'] = cap.safe_error(e)
                     st['errors']['fit:' + type(e).__name__] += 1
+                    _write_json(cache_dir() / 'fit_state.json', {'failed_at': time.time(), 'reason': type(e).__name__})
             _guard(st, 'fit')
         if bundle is None or bundle.get('model_version') != version:
             st['refused'] = 'no_bundle_for_this_model_version'

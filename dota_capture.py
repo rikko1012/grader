@@ -26,7 +26,7 @@ from pathlib import Path
 
 FLAG = 'SCOUT_DOTA_FORECAST_JOB'
 RO_OPTIONS = '-c default_transaction_read_only=on -c statement_timeout=60000'
-LINES_SOFT_BUDGET = 1024 * 1024 * 1024      # past this, reads keep only digests (revisions are always written)
+LINES_SOFT_BUDGET = 1024 * 1024 * 1024      # past this the owner status flags it; capture never stops or thins out
 
 
 def enabled():
@@ -179,7 +179,7 @@ def extract_ud(body, seen, now):
 
 # ------------------------------------------------------------------------------------------------------------ writing
 
-def record_read(con, platform, observed_at, states, state='ok', error=None, prev_digest=None, slim=False):
+def record_read(con, platform, observed_at, states, state='ok', error=None, prev_digest=None):
     """Append one source observation and every offer state not seen before. Returns (new states written, set digest)."""
     captured = datetime.now(timezone.utc).isoformat()
     written = 0
@@ -195,7 +195,8 @@ def record_read(con, platform, observed_at, states, state='ok', error=None, prev
             written += cur.rowcount
         ids = sorted(ids)
         set_digest = digest(ids) if state == 'ok' else None
-        listed = json.dumps(ids) if state == 'ok' and set_digest != prev_digest and not slim else None
+        # the full set is stored whenever it changed (never skipped for storage: forecasting and the withdrawn rule need it)
+        listed = json.dumps(ids) if state == 'ok' and set_digest != prev_digest else None
         con.execute('INSERT INTO reads(platform,observed_at,captured_at,state,n,set_digest,listed,error) VALUES(?,?,?,?,?,?,?,?)',
                     (platform, observed_at, captured, state, len(ids), set_digest, listed, error))
     return written, set_digest

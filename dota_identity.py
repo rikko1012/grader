@@ -13,8 +13,8 @@ Proof chain for one platform offer (all names compared after dota_history.norm_n
      re-checked against that side's lineup in that series. Without an alias: exactly one lineup player of that side whose
      current nickname equals the platform name ('current_nickname'); else exactly one whose past DLTV nicknames include it
      ('dltv_name_history'). Name similarity never matches.
-Ambiguous at any step = unmatched, counted, never guessed. Disagreement between an alias and the name chain, an alias player
-missing from the lineup, or two platform players mapping to one DLTV player = unmatched + a 'conflict' event.
+Ambiguous at any step = unmatched, counted, never guessed. A name chain that proves a DIFFERENT DLTV player than the stored alias, or two platform players mapping to one DLTV player = unmatched + a 'conflict' event. An aliased player who is
+simply absent from this lineup (benched, stand-in) is unmatched for that offer only; the alias is kept.
 """
 import json
 from collections import Counter, defaultdict
@@ -254,10 +254,15 @@ def resolve(states, fixtures, con=None):
             continue
         if alias:
             hit = [p for p in lineup if str(p['player_id']) == str(alias['dltv_id'])]
-            if len(hit) != 1 or (by_name is not None and str(by_name['player_id']) != str(alias['dltv_id'])):
-                out[sid] = {**base, 'status': 'conflict', 'reason': 'alias_disagrees_with_lineup'}
-                pending.append(('conflict', s, key, alias['dltv_id'], {'series_id': f['series_id'], 'reason': 'alias_disagrees_with_lineup',
-                                                                        'name_match': None if by_name is None else by_name['player_id']}))
+            if by_name is not None and str(by_name['player_id']) != str(alias['dltv_id']):
+                # positive contradiction: the name chain proves a DIFFERENT DLTV player for this stable id
+                out[sid] = {**base, 'status': 'conflict', 'reason': 'alias_disagrees_with_name_chain'}
+                pending.append(('conflict', s, key, alias['dltv_id'], {'series_id': f['series_id'], 'reason': 'alias_disagrees_with_name_chain',
+                                                                        'name_match': by_name['player_id']}))
+                continue
+            if len(hit) != 1:
+                # the aliased player is simply not in this lineup (benched, stand-in day): unmatched this time, alias kept
+                out[sid] = {**base, 'status': 'unmatched', 'reason': 'alias_player_not_in_lineup'}
                 continue
             out[sid] = {**base, 'status': 'matched', 'reason': 'stable_id_alias', 'tier': 'alias:' + alias['event'],
                         'dltv_player_id': hit[0]['player_id'], 'stand_in': hit[0].get('stand_in')}

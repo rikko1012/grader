@@ -95,13 +95,22 @@ def test_stable_id_alias_used_first_and_rechecked_against_the_lineup():
     # the platform renamed the player: the proven stable id still finds him in this series' lineup
     r = di.resolve([state('T0pson', event='ud-2', sid='x')], [fixture(200)], con)['x']
     assert r['status'] == 'matched' and r['reason'] == 'stable_id_alias' and r['dltv_player_id'] == 102
-    # the alias player is not in the next lineup: unmatched, conflict recorded, never guessed by name afterwards
+    # the alias player is simply absent from the next lineup (benched / stand-in day): unmatched, the alias is KEPT
     f = fixture(300)
-    f['players'][1]['player_id'] = 99
+    f['players'][1].update(player_id=99, nickname='standin', current_nickname='standin', past_nicknames=['standin'], stand_in=True)
     r = di.resolve([state('Topson', event='ud-3', sid='y')], [f], con)['y']
-    assert r['status'] == 'conflict'
-    assert con.execute("SELECT event FROM alias_events ORDER BY id DESC LIMIT 1").fetchone()[0] == 'conflict'
+    assert r['status'] == 'unmatched' and r['reason'] == 'alias_player_not_in_lineup'
+    assert con.execute("SELECT count(*) FROM alias_events WHERE event='conflict'").fetchone()[0] == 0
     r = di.resolve([state('Topson', event='ud-4', sid='z')], [fixture(400)], con)['z']
+    assert r['status'] == 'matched' and r['reason'] == 'stable_id_alias'
+    # the name chain positively proves a DIFFERENT DLTV player for this stable id: conflict, never guessed afterwards
+    g = fixture(500)
+    g['players'][1]['nickname'] = g['players'][1]['current_nickname'] = 'someone'
+    g['players'][2]['nickname'] = g['players'][2]['current_nickname'] = 'Topson'
+    r = di.resolve([state('Topson', event='ud-5', sid='c')], [g], con)['c']
+    assert r['status'] == 'conflict' and r['reason'] == 'alias_disagrees_with_name_chain'
+    assert con.execute("SELECT event FROM alias_events ORDER BY id DESC LIMIT 1").fetchone()[0] == 'conflict'
+    r = di.resolve([state('Topson', event='ud-6', sid='q')], [fixture(600)], con)['q']
     assert r['status'] == 'conflict' and r['reason'] == 'alias_conflicted_or_revoked'
 
 

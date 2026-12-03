@@ -147,3 +147,16 @@ def test_adjusted_underdog_lines_are_captured_apart_never_as_standard():
     std = cap.extract_ud(one_line(), du.stamp(now), now)
     assert std[0]['variant'] == 'standard' and std[0]['sides']['over'] == {'offered': True, 'payout': 1.0}
     assert d.ud_normalize(du.parse(one_line(mult='1.5'), now), du.stamp(now)) == []      # the board never shows it
+
+
+def test_changed_sets_are_always_stored_even_past_the_budget(monkeypatch):
+    monkeypatch.setattr(cap, 'LINES_SOFT_BUDGET', -1)
+    con = cap.lines_db()
+    seen = cap.datetime.now(cap.timezone.utc).isoformat()
+    body = feed()
+    _, d1 = cap.record_read(con, 'prizepicks', seen, cap.extract_pp(body, time.time()))
+    body['data'][0]['attributes']['line_score'] = 17.5
+    cap.record_read(con, 'prizepicks', seen, cap.extract_pp(body, time.time()), prev_digest=d1)
+    assert con.execute('SELECT count(*) FROM reads WHERE listed IS NOT NULL').fetchone()[0] == 2
+    assert [s['line'] for s in cap.listed_now(con, 'prizepicks', 600)[1]] == [17.5]
+    con.close()
