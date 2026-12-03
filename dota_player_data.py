@@ -25,8 +25,9 @@ ROLE_NAMES = {1: 'Carry', 2: 'Mid', 3: 'Offlane', 4: 'Soft support', 5: 'Hard su
 SHARE_MAPS = 40          # newest full-scoreboard maps for the ratio-of-totals shares (the engine's player window size)
 EARLY_MAPS = 20          # newest maps with a 10:00 value for the team early-game tendency
 LANE_GAMES = 10          # newest past lane results shown on a card
+LANE_MAPS = 20           # newest maps with lane data read per player (the lane average's window; ~10 rows a map)
 EARLY_ROWS = 60          # rows read per team (>= EARLY_MAPS; a map can lack one of the values)
-LANE_ROWS = 40000        # whole-board lane read budget (game_player_lanes rows); over it the lane block is 'over_budget'
+LANE_ROWS = 40000        # whole-board safety budget (players x LANE_MAPS x 10 rows stays under it for ~150 players)
 
 EARLY_COLUMNS = ('radiant_gold_lead_10', 'radiant_kills_10', 'dire_kills_10')
 SEEN_COLUMNS = (('games', 'first_seen_at'), ('game_players', 'first_seen_at'))
@@ -117,13 +118,17 @@ EARLY_SQL = '''SELECT team_id,map_id,ended_at,radiant,gold_lead,radiant_kills_10
           AND (g.radiant_gold_lead_10 IS NOT NULL OR g.radiant_kills_10 IS NOT NULL OR g.dire_kills_10 IS NOT NULL)) x) y
     WHERE rn <= %(cap)s ORDER BY team_id,ended_at DESC,number'''
 
-LANES_SQL = '''SELECT l.map_id,l.player_id,l.lane,l.lane_role,l.is_roaming,l.gold_10,l.xp_10,l.lh_10,l.kills_10,l.deaths_10,
+LANES_SQL = '''WITH pm AS (SELECT DISTINCT map_id FROM (
+        SELECT l2.map_id, row_number() OVER (PARTITION BY l2.player_id ORDER BY s2.ended_at DESC,l2.map_id DESC) AS rn
+        FROM dota.game_player_lanes l2 JOIN dota.games g2 ON g2.map_id=l2.map_id
+        JOIN dota.series s2 ON s2.series_id=g2.series_id
+        WHERE l2.player_id = ANY(%(ids)s) AND s2.status='finished'
+          AND s2.ended_at < %(at)s AND s2.ended_at >= %(at)s - %(window)s::interval) x WHERE x.rn <= %(per)s)
+    SELECT l.map_id,l.player_id,l.lane,l.lane_role,l.is_roaming,l.gold_10,l.xp_10,l.lh_10,l.kills_10,l.deaths_10,
         l.fetched_at,q.team_id,q.nickname,q.role,s.ended_at,g.series_id,g.number
-    FROM dota.game_player_lanes l JOIN dota.games g ON g.map_id=l.map_id
+    FROM dota.game_player_lanes l JOIN pm ON pm.map_id=l.map_id JOIN dota.games g ON g.map_id=l.map_id
     JOIN dota.series s ON s.series_id=g.series_id
     LEFT JOIN dota.game_players q ON q.map_id=l.map_id AND q.player_id=l.player_id
-    WHERE l.map_id IN (SELECT l2.map_id FROM dota.game_player_lanes l2 WHERE l2.player_id = ANY(%(ids)s))
-      AND s.status='finished' AND s.ended_at < %(at)s AND s.ended_at >= %(at)s - %(window)s::interval
     ORDER BY s.ended_at DESC,l.map_id LIMIT %(cap)s'''
 
 LANE_COLS = ('map_id', 'player_id', 'lane', 'lane_role', 'is_roaming', 'gold_10', 'xp_10', 'lh_10', 'kills_10', 'deaths_10',
@@ -137,10 +142,12 @@ def _intern(v):
 
 
 def compact(rows):
-    """History rows -> {player_id: [tuple, ...]} newest first; repeated strings interned (one year x ~100 players stays small)."""
-    out = {}
+    """History rows (any iterable, consumed once) -> {player_id: [tuple, ...]} newest first. Repeated strings are interned and
+    equal timestamps share one object (a series' end time repeats on every map of every player), so a year x ~100 players
+    stays small; fed in chunks (dota_history._select_iter) the raw rows never sit in memory twice."""
+    out, stamps = {}, {}
     for r in rows:
-        r = tuple(_intern(v) for v in r)
+        r = tuple(_intern(v) if not isinstance(v, datetime) else stamps.setdefault(v, v) for v in r)
         out.setdefault(r[PLAYER_ID] if len(r) > PLAYER_ID else None, []).append(r)
     return out
 
@@ -281,6 +288,7 @@ def lanes_summary(results, ref):
     use = [r for r in results if ref is None or (r['ended_at'] and r['ended_at'] < ref and r['available'] < ref)]
     diffs = [r['gold_diff10'] for r in use if r['gold_diff10'] is not None]
     return {'status': 'ok' if use else 'no_data', 'n': len(use), 'gold_diff10_n': len(diffs),
+            'window': f'newest {LANE_MAPS} maps with lane data in the history window',
             'avg_gold_diff10': sum(diffs) / len(diffs) if diffs else None,
             'games': [{k: v for k, v in r.items() if k not in ('ended_at', 'available')} for r in use[:LANE_GAMES]]}
 

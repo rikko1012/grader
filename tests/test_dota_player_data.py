@@ -329,3 +329,55 @@ def test_verified_alias_wins_and_conflicts_stay_unmatched(db, tmp_path, monkeypa
     assert dota_history.card(recs[0], out)['scope']['counted'] == 1
     assert dota_history.card(recs[1], out) is None
     assert path.read_bytes() == before                            # opened read-only
+
+
+def test_lane_read_is_bounded_per_player(db):
+    """Lanes: newest LANE_MAPS maps per player (not every map of a backfilled year); the card's average states that window."""
+    d = db(players=players(3), lanes=lane_map(1))
+    out = dota_history.read([rec(name=f'Player{i}') for i in range(3)], at=NOW)
+    sql, params = [x for x in d.sql if 'game_player_lanes l' in x[0]][0]
+    assert params['per'] == pdata.LANE_MAPS and 'PARTITION BY l2.player_id' in sql and 'x.rn <= %(per)s' in sql
+    assert params['cap'] == pdata.LANE_ROWS + 1 and pdata.LANE_MAPS * 10 * 150 < pdata.LANE_ROWS
+    res, _ = pdata.lane_results(lane_map(1), [7])
+    many = [dict(res[7][0], ended_at=NOW - timedelta(days=k + 1), available=NOW - timedelta(days=k)) for k in range(300)]
+    s = pdata.lanes_summary(many, START)
+    assert len(s['games']) == pdata.LANE_GAMES and str(pdata.LANE_MAPS) in s['window']
+    assert all(e['lane_status'] == 'ok' for e in out.values())
+
+
+def test_history_rows_come_through_a_server_side_cursor_in_chunks(monkeypatch):
+    """The year of every player is read with a named WITH HOLD cursor in fetchmany chunks (never one client-side result)."""
+    import psycopg2
+    seen = {'named': [], 'chunks': 0, 'plain': []}
+    hist = [row(1, n % 2 + 1, NOW - timedelta(days=1 + n), pid=0) for n in range(5000)]
+
+    class Plain:
+        def __enter__(s): return s
+        def __exit__(s, *a): pass
+        def execute(s, sql, params=None):
+            seen['plain'].append(sql)
+            s.out = [('column', 'games.first_seen_at')] if 'information_schema' in sql else players(1) if 'FROM dota.players' in sql else []
+        def fetchall(s): return s.out
+
+    class Named:
+        itersize = None
+        def execute(s, sql, params=None): s.rows = list(hist); assert 'dota.game_players p' in sql
+        def fetchmany(s, size):
+            seen['chunks'] += 1
+            out, s.rows = s.rows[:size], s.rows[size:]
+            return out
+        def close(s): seen['closed'] = True
+
+    class Con:
+        def set_session(s, **k): pass
+        def cursor(s, name=None, withhold=False):
+            if name:
+                seen['named'].append((name, withhold))
+                return Named()
+            return Plain()
+        def close(s): pass
+    monkeypatch.setenv('DOTA_READ_DSN', 'dbname=x')
+    monkeypatch.setattr(psycopg2, 'connect', lambda *a, **k: Con())
+    out = dota_history.read([rec(name='Player0')], at=NOW)
+    assert seen['named'] == [('dota_card_history', True)] and seen['chunks'] == 4 and seen['closed']
+    assert len(out['player0']['rows']) == 5000 and not any('dota.game_players p' in x for x in seen['plain'])
