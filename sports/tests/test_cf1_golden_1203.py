@@ -2,17 +2,23 @@
 by construction"). The served pipeline (sports/tests/cf1_golden_pipeline.py: guard_row -> calibrated / cal_unfitted ->
 quote_x -> compact_quote, grade marks, cal index + shown.db, gradecheck as-shown letters, the record's Grades / recent)
 runs on a subset of the saved Dec 2 boards with the reconstructed live cal-mi weights; the golden is main's output on the
-same inputs under the same test environment (sports/tests/fixtures/cf1_golden_a11d011d.json). NBA must match main byte
-for byte; NFL may differ only on the pass_yds identity-fallback quotes, and only by the cf-1 marker / Lean. The workspace
-record + card half is tests/test_cf1_golden_records_1203.py."""
+same inputs under the same test environment (sports/tests/fixtures/cf1_golden_a11d011d.json). NFL may differ only on the
+pass_yds identity-fallback quotes, and only by the cf-1 marker / Lean. The workspace record + card half is
+tests/test_cf1_golden_records_1203.py.
+
+NBA after #110 (n4s-1 / pb-2, review 2026-12-03 step 1): main's golden is kept unchanged; the branch's NBA output must equal
+a regenerated, reviewed branch golden byte for byte (sports/tests/fixtures/n4push_golden_nba_branch.json), and the main ->
+branch diff must be exactly the reviewed key classes recorded beside it (repairs_1203b/n4push GOLDEN_DIFF.md)."""
 import json
 from pathlib import Path
 
 from sports import board_view, config
 from sports.model import cal
 from sports.tests import cf1_golden_pipeline as pipe
+from sports.tests import golden_diff
 
 FIX = json.loads((Path(__file__).resolve().parent / "fixtures" / "cf1_golden_a11d011d.json").read_text(encoding="utf-8"))
+BR = json.loads((Path(__file__).resolve().parent / "fixtures" / "n4push_golden_nba_branch.json").read_text(encoding="utf-8"))
 FB = "identity-fallback:unrecorded"
 
 
@@ -39,11 +45,29 @@ def test_fixture_covers_letters_modes_and_line_reads():
     assert FIX["main_sha"] == "a11d011d3be3ddbc15faeae4403e5c66800020dc"
 
 
-def test_nba_served_outputs_are_byte_identical_to_main(tmp_path, monkeypatch):
-    out, gold = _run("nba", tmp_path, monkeypatch), FIX["golden"]["nba"]
+def test_nba_served_outputs_are_byte_identical_to_the_reviewed_branch_golden(tmp_path, monkeypatch):
+    out, gold = _run("nba", tmp_path, monkeypatch), BR["golden_nba"]
+    assert BR["main_sha"] == FIX["main_sha"] and BR["base_fixture"] == "cf1_golden_a11d011d.json"
     assert sorted(out) == sorted(gold)
     for k in sorted(gold):
         assert out[k] == gold[k], k
+
+
+def test_nba_main_to_branch_diff_is_exactly_the_reviewed_key_classes(tmp_path, monkeypatch):
+    """Every way the branch's NBA output differs from main's golden is one of the reviewed classes, with the reviewed count:
+    n4s-1 (x.n4 / x.pe on every graded side), x.pbasis on every NBA signal, the three cap-3 Leans restored by n4s-1 (main held
+    them as 'No lean'), and their grade marks. Nothing else moves; main's grades / recent / gradecheck / shown are equal."""
+    out = _run("nba", tmp_path, monkeypatch)
+    got = golden_diff.classes(FIX["golden"]["nba"], out)
+    assert got == BR["diff_classes_nba"]
+    allowed = {".grade_marks.quotes", ".quotes[].q[].x.b", ".quotes[].q[].x.c", ".quotes[].q[].x.cw", ".quotes[].q[].x.e",
+               ".quotes[].q[].x.g", ".quotes[].q[].x.gp", ".quotes[].q[].x.gr", ".quotes[].q[].x.ln", ".quotes[].q[].x.n",
+               ".quotes[].q[].x.n4", ".quotes[].q[].x.pbasis", ".quotes[].q[].x.pe", ".quotes[].q[].x.pl",
+               ".quotes[].q[].x.s", ".quotes[].q[].x.t", ".quotes[].q[].x.v"}
+    assert {p for p, *_ in got if not p.startswith(".marks.")} <= allowed
+    for k in ("grades", "recent", "gradecheck", "shown", "cal_quotes"):
+        assert out[k] == FIX["golden"]["nba"][k], k
+    assert {v for p, k, v, n in got if p == ".quotes[].q[].x.pbasis"} == {'"incl_push"'}     # this subset: half lines only
 
 
 def test_nfl_outputs_differ_from_main_only_by_the_cf1_marker(tmp_path, monkeypatch):
