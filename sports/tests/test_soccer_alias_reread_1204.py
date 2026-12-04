@@ -143,3 +143,37 @@ def test_owed_reread_queues_with_never_read_finals_newest_first_after_identity_r
                '5868991': fm_detail(5868991, (8371, 'Osasuna', 0), (8305, 'Getafe', 0), '2026-11-20T20:00:00Z')}
     _, calls, _ = run(tmp_path, [alias, new, fresh], rows, details)
     assert [c.rstrip('/').split('/')[-1] for c in calls if '/match/' in c] == ['5868990', '5868115']
+
+
+def test_request_budget_ending_mid_queue_leaves_the_rest_owed_and_unstamped(tmp_path):
+    """The phase budget stops a run by raising StopIteration from its get (expansion_collect.run gate(): 6 requests per
+    run). Owed finals not yet requested keep no marker and their old stamp, and the next run reads them."""
+    opp = [(BARCA, (8634, 'Barcelona'), '2026-10-31T20:00:00Z', 5868115, '401882822'),
+           (OSASUNA, (8371, 'Osasuna'), '2026-11-08T15:15:00Z', 5868130, '401882830'),
+           (GETAFE, (8305, 'Getafe'), '2026-11-22T17:30:00Z', 5868150, '401882850')]
+    matches, rows, details = [], [], {}
+    for espn, fm, start, mid, eid in opp:
+        matches.append(espn_match(eid=eid, home=espn, start=start, score=(1.0, 1.0)))
+        rows.append(fm_row(mid, fm, start=start))
+        details[str(mid)] = fm_detail(mid, (fm[0], fm[1], 1), (9866, 'Deportivo Alavés', 1), start)
+    old = stamp(1)
+    (tmp_path / 'detail-history-state.json').write_text(json.dumps({m['event_id']: old for m in matches}))
+    calls = []
+
+    def get(url, params, page=None):
+        if len(calls) >= 2:                     # league page + one detail, then the phase budget is spent
+            raise StopIteration
+        calls.append(url)
+        if '/match/' in url:
+            return details[url.rstrip('/').split('/')[-1]]
+        return {'leagues': [{'primaryId': 87, 'matches': rows}]}
+    with pytest.raises(StopIteration):
+        detail.collect_details({'esp.1': {m['event_id']: m for m in matches}}, get, lambda feed, comp: None, tmp_path)
+    marks = json.loads((tmp_path / detail.ALIAS_RECHECKS).read_text())
+    newest = matches[2]['event_id']                                    # newest first
+    assert marks == {newest: detail.ALIAS_REREAD}
+    state = json.loads((tmp_path / 'detail-history-state.json').read_text())
+    assert state[matches[0]['event_id']] == old and state[matches[1]['event_id']] == old
+    _, calls2, stored = run(tmp_path, matches, rows, details)
+    assert sorted(c.rstrip('/').split('/')[-1] for c in calls2 if '/match/' in c) == ['5868115', '5868130']
+    assert len(json.loads((tmp_path / detail.ALIAS_RECHECKS).read_text())) == 3 and stored
