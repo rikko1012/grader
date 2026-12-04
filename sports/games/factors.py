@@ -285,12 +285,18 @@ def _game_lines(db, league, event_id, team_id, home_id, away_id, as_of, out, mis
             out["kalshi_team_total"] = tt                  # NBA team totals: Kalshi is the only ladder that has them
 
 
+STARTED_SAME_GAME_H = 12          # rs-1204: no team plays two games 12 h apart
+
+
 def _rest(data, team_id, start, started=None):
     """started (rs-1204): start of the team's newest started game the store does not hold as a result yet (in
-    progress / just ended) - counted as a previous game when it is before `start`."""
+    progress / just ended) - counted as a previous game when it is before `start`. A held game within
+    STARTED_SAME_GAME_H of it is the same game (the game store's start and the canonical event's start come from two
+    ESPN reads and may differ slightly) and is never counted twice."""
     s = dt(start)
     prev = [dt(g["start"]) for g in data.games.values() if team_id in (g["home_id"], g["away_id"]) and dt(g["start"]) < s]
-    if started and dt(started) < s and dt(started) not in prev:
+    if started and dt(started) < s and not any(abs((dt(started) - t).total_seconds()) < STARTED_SAME_GAME_H * 3600
+                                               for t in prev):
         prev.append(dt(started))
     if not prev:
         return None, 0

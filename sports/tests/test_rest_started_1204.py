@@ -154,6 +154,9 @@ def test_engine_rest_counts_the_started_game():
     assert days == pytest.approx(2.0) and n4 == 2
     days, n4 = gfactors._rest(D, "18", CARD, LAST_FINAL)                         # already held: not counted twice
     assert days == pytest.approx(4.0) and n4 == 1
+    # the game store's start of the same game may differ slightly from the canonical event's: still one game
+    days, n4 = gfactors._rest(D, "18", CARD, "2026-01-18T00:10:00Z")
+    assert days == pytest.approx(4.0) and n4 == 1
 
 
 # ------------------------------------------------------------------- review fixes (2026-12-04, second commit)
@@ -224,6 +227,12 @@ def test_started_game_off_the_slate_counts_until_its_box_score_is_collected(tmp_
     assert ctx["rest_days"]["value"] == 1.0 and ctx["rest_days"]["from"] == "2026-10-22T23:00:00Z"
     assert ctx["back_to_back"]["value"] is True
     assert wanted["team_started"] == "2026-10-22T23:00:00Z"   # engine: _rest counts it (dedupes once the store has it)
+    # another player's game log of that game is in (logs are re-read per player on a rotation): not the box score yet
+    store.put(con, dataclasses.replace(h.stat(pid="nba:player:espn:8", eid="nba:espn:B2B",
+                                              observed_at="2026-10-23T02:00:00Z"), source=snapshots.HISTORY_SOURCE))
+    con.commit()
+    pl, ctx, wanted = _built_rest(tmp_path / "a2", con, kat)
+    assert ctx["rest_days"]["value"] == 1.0
     # box score collected (he is not in it: absent) -> his own history decides: 10-21 23:30Z -> 10-23 23:00Z
     store.put(con, h.stat(pid="nba:player:espn:9", eid="nba:espn:B2B", observed_at="2026-10-23T03:00:00Z"))
     con.commit()

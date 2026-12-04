@@ -755,15 +755,17 @@ def _event_view(e, tid, teams):
 
 
 def _collected_check(con, now):
-    """rs-1204: event id -> does the store hold any (final) box-score stat of that game, known at `now`. Cached;
-    one indexed existence read per game asked (records_event)."""
+    """rs-1204: event id -> does the store hold the game's ESPN box score (source 'espn', written for the whole box at
+    once by the settlement job; FINAL games only), known at `now`. A player's game-log row (espn_gamelog, re-read per
+    player on a rotation) does not count: one teammate's refreshed log would end the window for players whose own log is
+    not in yet. Cached; one indexed existence read per game asked (records_event)."""
     tbl = "records_all" if "stat" in store.archived_kinds(con) else "records"
     seen = {}
 
     def collected(eid):
         if eid not in seen:
-            seen[eid] = con.execute(f"SELECT 1 FROM {tbl} WHERE kind = 'stat' AND event_id = ? AND known_at <= ? LIMIT 1",
-                                    (eid, now)).fetchone() is not None
+            seen[eid] = con.execute(f"SELECT 1 FROM {tbl} WHERE kind = 'stat' AND event_id = ? AND known_at <= ? "
+                                    "AND source = 'espn' LIMIT 1", (eid, now)).fetchone() is not None
         return seen[eid]
     return collected
 
