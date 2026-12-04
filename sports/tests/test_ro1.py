@@ -1116,3 +1116,23 @@ def test_cursor_never_moves_backwards(tmp_path):
     con = sqlite3.connect(sdb)
     assert con.execute("SELECT as_of, news_hw FROM ro1_cursor").fetchone() == first
     con.close()
+
+
+def test_unstamped_team_game_makes_games_missed_unknown_not_low(tmp_path):
+    """P0 sat out NY's last game (no box row of his) and that game's box was first seen by ro-1 AFTER the as-of: the
+    count would read 0 with a valid observed_at if the game were silently dropped. It is unknown instead, with a
+    timing-unverified note; once the stamp is before the as-of the count is 1."""
+    hcon = _hist(tmp_path)
+    hcon.execute("DELETE FROM nba_pg WHERE game_id = 'nba:espn:9039' AND player_id = ?", (P0,))
+    hcon.commit()
+    news = ro1.News(ro1.news_con(_news(tmp_path / "pgn.db", extra_after=False)), LG)
+    seen = _stamps(hcon, LG)
+    seen["nba:espn:9039"] = "2026-01-31T21:00:30Z"                     # first seen just after AT
+    inputs, missing, unverified, role, _ = ro1.snapshot(LG, news, ro1.Box(hcon, LG, seen=seen), P0, P0, EV, START, AT,
+                                                        "NY")
+    assert inputs["prev_game"]["value"]["game_id"] == "nba:espn:9038"
+    assert "team_games_missed" in missing and "team_games_missed" not in inputs and role["team_games_missed"] is None
+    assert [u["value"]["games"] for u in unverified if u["name"] == "team_games_unstamped"] == [1]
+    assert not [u for u in unverified if u["name"] == "box_unstamped"]   # his own rows are all stamped
+    later = ro1.snapshot(LG, news, ro1.Box(hcon, LG, seen=seen), P0, P0, EV, START, "2026-01-31T21:30:00Z", "NY")
+    assert later[3]["team_games_missed"] == 1 and later[0]["team_games_missed"]["observed_at"] == "2026-01-31T21:00:30Z"

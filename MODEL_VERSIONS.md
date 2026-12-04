@@ -66,7 +66,8 @@
   content sha), `first_seen_at` = the wall clock after the read that first saw it (a corrected box gets a new row; games
   within 3 days are re-hashed each run, older in-place corrections are not detected). A box game counts for an as-of only
   when its current content was first seen at or before it; otherwise it is left out and summarised under `unverified`
-  (`box_unstamped`, timing-unverified). On the first run every box game is stamped then, so box inputs start from the next
+  (`box_unstamped`, timing-unverified); an unstamped final team game in range makes `team_games_missed` unknown
+  (`team_games_unstamped`), never a low count. On the first run every box game is stamped then, so box inputs start from the next
   run; catch-up rows for older `made_at` stay box-unverified. NFL snap share stays timing-unverified and is never a test
   input. `INPUTS_VERSION` ro1-inputs-2.
 - **Incremental / restart-safe:** a (revision, offer) is captured once (UNIQUE (forecast, offer, as_of), INSERT OR IGNORE;
@@ -77,9 +78,11 @@
   (a replaced archive resets it) and moves only forward, at close, in one transaction with its state. Rows commit every
   250 with their `bytes_written` and counter deltas in the same transaction: a hard kill loses at most the open batch, the
   rerun writes exactly the missing rows, a replay writes nothing (subprocess kill test).
-- **Bounds:** per league run `SPORTS_RO1_MAX_S` (default 30 s incl. the ledger / cursor load, shared across markets),
+- **Bounds:** per league run `SPORTS_RO1_MAX_S` (default 30 s shared across markets; the ledger / cursor load at start is
+  charged to it afterwards, bounded itself by games, not time; the cursor save at close is not charged),
   `SPORTS_RO1_RUN_ROWS` (default 20,000) and `SPORTS_RO1_RUN_MB` (default 25) -> `run_capped`; at most 3,000 box games
-  hashed per run, box reads limited to 400 days; total hard cap `SPORTS_RO1_MAX_MB` (default 1000 MB of shadow.db growth
+  hashed per run (measured: first-run bootstrap 1,300 games / 33,800 box rows 0.43 s, 0.6 MB; steady 3 ms; cursor build
+  on a 120k-row archive 0.15 s, advance 25 ms), box reads limited to 400 days; total hard cap `SPORTS_RO1_MAX_MB` (default 1000 MB of shadow.db growth
   over ro-1 rows + ledger, append-only, no retention, reached -> skipped and counted). 16 KB per-snapshot cap, its own
   shadow.db connection with a 2 s lock wait and a dead latch (`lock_skipped`). Any error is skipped and counted; the
   forecast run is unaffected (byte-identity test: capture off / on / on with the snapshot, the ledger, the cursor load or

@@ -70,8 +70,9 @@ transaction; a kill loses at most the open batch (rolled back by SQLite), the ne
 UNIQUE keys, change-only updates), a replay of the same run writes nothing. In-memory totals are reloaded after a
 rollback. The cursor moves only at close, in one transaction with its state rows.
 Bounded:
-  per run  SPORTS_RO1_MAX_S (default 30 s per league run, the ledger / cursor load at start included, split across
-           markets: each market gets the remaining budget / markets left), SPORTS_RO1_RUN_ROWS (default 20,000 rows) and SPORTS_RO1_RUN_MB (default 25 MB of file growth)
+  per run  SPORTS_RO1_MAX_S (default 30 s per league run, split across markets: each market gets the remaining budget
+           / markets left; the ledger / cursor load at start is CHARGED to it afterwards - that load is bounded by
+           MAX_STAMP_GAMES, not by time - and the cursor save at close is not charged), SPORTS_RO1_RUN_ROWS (default 20,000 rows) and SPORTS_RO1_RUN_MB (default 25 MB of file growth)
            per league run, MAX_STAMP_GAMES ledger reads; reached -> the rest is skipped and counted (time_skipped /
            run_capped).
   total    SPORTS_RO1_MAX_MB hard cap (default 1000 MB of FILE growth: counted payload bytes x FILE_OVERHEAD, the measured
@@ -637,9 +638,11 @@ class Box:
         return self._c.get_or(("pg", str(box_pid), at, n), f)
 
     def team_games(self, team, after, at):
-        """[(start_utc, game_id, first_seen_at)] of the team's known and stamped final games with after < start <=
-        cut(at); None when the team key is not in the window's history games at all (a key mismatch is UNKNOWN, never
-        "0 games missed") or `after` is older than the window (cannot be counted)."""
+        """([(start_utc, game_id, first_seen_at)] of the team's known and stamped final games with after < start <=
+        cut(at), [start_utc of such final games with NO stamp at or before `at`]); None when the team key is not in the
+        window's history games at all (a key mismatch is UNKNOWN, never "0 games missed") or `after` is older than the
+        window (cannot be counted). Any unstamped game in range makes a count unknown (the caller's job): dropping it
+        would undercount games missed with a valid-looking observed_at."""
         if self._team_games is None:
             self._team_games = {}
             for gid, st, h, a in self.hcon.execute("SELECT game_id, start_utc, home, away FROM games WHERE league = ? "
@@ -652,13 +655,15 @@ class Box:
         if after is not None and after < self.since:
             return None
         cut = self.cut(at)
-        out = []
+        out, unstamped = [], []
         for st, gid in self._team_games[team]:
             if (after is None or st > after) and st <= cut:
                 fs = self.stamp(gid, at)
                 if fs is not None:
                     out.append((st, gid, fs))
-        return out
+                else:
+                    unstamped.append(st)          # final, but its box not seen by ro-1 by `at` (or not crawled yet)
+        return out, unstamped
 
     def rotation(self, team, at):
         """NBA: ({player_id: mean minutes} over the team's last ROTATION_GAMES known and stamped games (played rows
@@ -697,8 +702,8 @@ def _src(kind, row, source_at=None, why=None):
     return out
 
 
-NO_TIME_DEPTH = "espn depth chart publishes no time"
-NO_TIME_LINEUP = "espn box flags publish no time"
+NO_TIME_DEPTH = "not captured: pgn-1 keeps no source time for depth rows"
+NO_TIME_LINEUP = "not captured: pgn-1 keeps no source time for lineup flags"
 NO_TIME_ABSENT = "absence from a list has no source time (evidence = reads)"
 NO_TIME_DERIVED = "derived from several rows (each keeps its own)"
 
@@ -726,7 +731,7 @@ def snapshot(league, news, box, player_id, box_pid, event_id, start_at, as_of, b
         p = row["p"]
         inputs["injury"] = {"value": {k: p.get(k) for k in ("status", "fantasy_status", "type", "detail", "return_date",
                                                               "espn_date")},
-                            **_src("pgn1:injury", row, p.get("espn_date"), "espn entry has no date")}
+                            **_src("pgn1:injury", row, p.get("espn_date"), "no espn date on this entry")}
         role["injury_out"] = ruled_out(p, start_at)
     elif fresh:
         inputs["injury"] = {"value": "not_listed", "src_kind": "pgn1:injury_list", "news_id": None,
@@ -742,7 +747,7 @@ def snapshot(league, news, box, player_id, box_pid, event_id, start_at, as_of, b
     lu = ev_rows.get(("lineup", str(player_id)))
     if gi:
         inputs["game_injury"] = {"value": {k: gi["p"].get(k) for k in ("status", "type", "detail", "espn_date")},
-                                 **_src("pgn1:game_injury", gi, gi["p"].get("espn_date"), "espn entry has no date")}
+                                 **_src("pgn1:game_injury", gi, gi["p"].get("espn_date"), "no espn date on this entry")}
     elif _fresh(ev_last.get("game_injury"), as_of, EVENT_MAX_AGE_H):
         # a game injury list of THIS event was read (a row or a tombstone) and changed recently, without him. An empty
         # list leaves no archive row at all, so it stays unknown until the pgn-1 read heartbeat (PLAN step 1) exists.
@@ -827,12 +832,21 @@ def snapshot(league, news, box, player_id, box_pid, event_id, start_at, as_of, b
         team = box_team or prev[2]
         inputs["prev_game"] = _box_in({"game_id": prev[0], "team": prev[2]}, [prev], game_id=prev[0],
                                       source_at=prev[1])
-        missed = box.team_games(team, prev[1], as_of) if team else None
-        if missed is not None:
-            inputs["team_games_missed"] = {"value": len(missed), "src_kind": "box:games", "game_id": None,
-                                           "source_at": max(m[0] for m in missed) if missed else prev[1],
-                                           "observed_at": max([m[2] for m in missed] + [prev[-1]])}
-            role["team_games_missed"] = len(missed)
+        tg = box.team_games(team, prev[1], as_of) if team else None
+        if tg is not None:
+            missed, tg_unstamped = tg
+            if tg_unstamped:                             # a count without them would be low: unknown, never a number
+                missing.append("team_games_missed")
+                role["team_games_missed"] = None
+                unverified.append({"name": "team_games_unstamped", "value": {"games": len(tg_unstamped),
+                                                                             "newest_start": max(tg_unstamped)},
+                                   "src_kind": "box:games", "timing": "timing-unverified: final team games with no "
+                                                                      "ro-1 first-seen box stamp at or before as_of"})
+            else:
+                inputs["team_games_missed"] = {"value": len(missed), "src_kind": "box:games", "game_id": None,
+                                               "source_at": max(m[0] for m in missed) if missed else prev[1],
+                                               "observed_at": max([m[2] for m in missed] + [prev[-1]])}
+                role["team_games_missed"] = len(missed)
             changed = [g for g in games if g[2] != team]
             role["team_change"] = bool(changed)
             if changed:
