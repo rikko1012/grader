@@ -32,7 +32,16 @@ assistant.db (checked every 2 s) and exits when the queue is empty - no idle res
 Cadence / cap / budget of every job are environment-overridable: SPORTS_JOB_<NAME>_EVERY_S, SPORTS_JOB_<NAME>_CAP_MB
 (NAME = job name upper-cased, '-' -> '_'), SPORTS_CHILD_BUDGET_MB. Flags are read at service start.
 
-Collector lane (r9-1204, SPORTS_COLLECTOR_LANE, DEFAULT OFF; "1" turns it on, read when the Scheduler is built):
+Collector lane (r9-1204, SPORTS_COLLECTOR_LANE, DEFAULT ON since sched-1204 - shipped off, telemetry first; "0" turns it
+off, read when the Scheduler is built):
+  * sched-1204 flip: the live telemetry R9 asked for confirmed the attribution - 2026-12-04 15:35-16:58Z (aada4683,
+    lane off, 4,954 s) soccer-quotes was deferred excl_hold 687 / drain 2,782 / budget 1,193 ticks (the gates below and
+    nothing else), late_max 97 s. Replayed on the live 2026-12-04 table with yield aging on (6 h, 6 seeds) the lane keeps
+    soccer-quotes' longest gap at 0.8 min (off: 4.6-5.7) and every R9 bound holds (test_collector_lane_1204: model-forward
+    longest wait / lateness, tennis-quotes' gap, declared total <= 1,200 + 144 MB). NOT shown by any replay: the
+    PrizePicks 429 rate at on-time level 2 (R9 section 3 "Risks": up to 1 request per 45 s = the whole fitted IP bucket;
+    the AIMD level, shared holds and 1-h ceiling still govern requests). Watch pp_429.* / coverage.halvings after deploy;
+    rollback SPORTS_COLLECTOR_LANE=0;
   * live 2026-12-04 09:40-10:07Z the soccer-quotes collector (cap 144 MB, measured <= 61.2 MB, runs 2-11 s) waited in
     13 sampled ticks - 1 plain-budget block and 12 behind a waiting model-forward (850 MB) - and ran 92-148 s apart
     instead of every 45 s, which cut PrizePicks soccer keep-alive capacity 4 -> 2 -> 1 at level 2
@@ -68,7 +77,7 @@ Collector lane (r9-1204, SPORTS_COLLECTOR_LANE, DEFAULT OFF; "1" turns it on, re
     with tennis), and reads only the expansion competition stores (expansion_research, read-only). No shared sqlite
     file, lock or output file. CPU: both are nice-10 children, and soccer-quotes is LIGHT, so it already runs beside a
     running model-forward whenever the budget allowed it - the lane adds no new co-run pair.
-  * rollback: SPORTS_COLLECTOR_LANE unset / "0" = admission byte-identical to before (sports/tests/
+  * rollback: SPORTS_COLLECTOR_LANE "0" = admission byte-identical to before (sports/tests/
     test_collector_lane_1204.py). The telemetry below is always on and never changes a decision.
 
 Starvation fixes (sched-1204, each read when the Scheduler is built; rollback = the flag "0"):
@@ -147,9 +156,10 @@ LANE_RANDOM = random.Random()  # r9-1204: the lane jobs' jitter (seeded from the
 
 
 def collector_lane_on(env=None):
-    """SPORTS_COLLECTOR_LANE (r9-1204, DEFAULT OFF): "1" puts lane=True jobs (soccer-quotes) on the collector lane."""
+    """SPORTS_COLLECTOR_LANE (r9-1204; DEFAULT ON since sched-1204): lane=True jobs (soccer-quotes) run on the collector
+    lane; "0" / "false" / "no" / "off" = the normal admission path (rollback)."""
     v = ((os.environ if env is None else env).get("SPORTS_COLLECTOR_LANE") or "").strip().lower()
-    return v in ("1", "true", "yes", "on")
+    return v not in ("0", "false", "no", "off")
 
 
 def _flag_on(name, default, env=None):
@@ -532,7 +542,7 @@ def default_jobs():
             # source that asked us to wait. Tennis keeps the plain back-off: it has no pacing of its own, and each
             # tennis 429 on the shared PrizePicks IP halves soccer's level.
             **({"fail_wait_max_s": 120} if sport == "soccer" else {}),
-            # r9-1204: the collector lane (SPORTS_COLLECTOR_LANE=1, default off) admits soccer-quotes outside the
+            # r9-1204: the collector lane (SPORTS_COLLECTOR_LANE, default on since sched-1204; "0" = off) admits soccer-quotes outside the
             # child budget / exclusive hold; tennis-quotes stays on the normal path (start delays 0.1-0.2 s live)
             **({"lane": True} if sport == "soccer" else {}),
             locks=(f"{sport}-quotes",))

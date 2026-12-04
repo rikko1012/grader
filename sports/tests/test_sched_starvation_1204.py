@@ -155,3 +155,29 @@ def test_every_other_job_stays_within_bounds(runs):
     gap = lambda rr, n: statistics.mean(r["max_gap"][n] for r in rr.values())
     for n in BOARDS:
         assert gap(on, n) <= gap(off, n) + 300, (table, n, gap(on, n) / 60, gap(off, n) / 60)
+
+
+# ------------------------------------------------------- the collector lane default (sched-1204 flip) on this table
+def test_lane_on_vs_off_with_yield_aging_holds_the_r9_bounds_on_the_live_1204_table(mp):
+    """SPORTS_COLLECTOR_LANE default ON (sched-1204): on the live 2026-12-04 table with yield aging on, lane ON vs OFF
+    keeps test_collector_lane_1204's bounds - model-forward mean longest wait <= +120 s and worst <= +300 s, its worst
+    lateness <= +300 s, per seed at most one start fewer; tennis-quotes' worst gap <= +150 s - while soccer-quotes runs on
+    time (<= 51 s gaps) and the declared total stays <= 1,200 + 144 MB."""
+    import random as stdlib_random
+    res = {}
+    for lane in (False, True):
+        for s in SEEDS:
+            mp.setattr(scheduler, "LANE_RANDOM", stdlib_random.Random(s))
+            res[lane, s] = _replay(mp, True, s, "worst", lane=lane)
+    wait = lambda r: r["waits"]["model-forward"]
+    late = lambda r: r["jobs"]["model-forward"]["late_max_s"]
+    off, on = [res[False, s] for s in SEEDS], [res[True, s] for s in SEEDS]
+    assert statistics.mean(map(wait, on)) <= statistics.mean(map(wait, off)) + 120
+    assert max(map(wait, on)) <= max(map(wait, off)) + 300
+    assert max(map(late, on)) <= max(map(late, off)) + 300
+    assert max(r["max_gap"]["tennis-quotes"] for r in on) <= max(r["max_gap"]["tennis-quotes"] for r in off) + 150
+    for a, b in zip(off, on):
+        assert len(b["starts"]["model-forward"]) >= len(a["starts"]["model-forward"]) - 1
+        assert b["max_gap"]["soccer-quotes"] <= 51 < a["max_gap"]["soccer-quotes"]
+        assert b["stats"]["peak_declared_mb"] <= 1200 + 144 and b["stats"]["peak_reserved_mb"] <= 1200
+        assert b["reserved_ok"] and b["heavy_ok"]

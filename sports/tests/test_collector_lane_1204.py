@@ -1,4 +1,4 @@
-"""r9-1204: the collector lane for soccer-quotes (SPORTS_COLLECTOR_LANE, DEFAULT OFF) and the always-on admission
+"""r9-1204: the collector lane for soccer-quotes (SPORTS_COLLECTOR_LANE; DEFAULT ON since sched-1204, "0" = off) and the always-on admission
 telemetry (deferred_by per gate, late_s / late_max_s, stats.lane_reserved_mb).
 
 The 13 block states are the queued soccer-quotes samples of 2026-12-04 09:40-10:07Z (live ops every 20 s on c2c02a2),
@@ -17,7 +17,7 @@ soccer-quotes not running; over a timeline the other jobs run exactly as if socc
 NOT the flag-off timeline (soccer's 144 MB no longer holds anyone back), so on-vs-off over a timeline is BOUNDED here
 (model-forward's longest wait / lateness, tennis-quotes' gap), not pinned.
 
-Every test pins SPORTS_COLLECTOR_LANE itself, so the file passes with the variable unset or =1 outside."""
+Every test pins SPORTS_COLLECTOR_LANE itself ("1" / "0"), so the file passes with the variable unset, =1 or =0 outside."""
 import json
 import random as stdlib_random
 import sys
@@ -86,7 +86,7 @@ def _env(monkeypatch, lane):
     if lane:
         monkeypatch.setenv("SPORTS_COLLECTOR_LANE", "1")
     else:
-        monkeypatch.delenv("SPORTS_COLLECTOR_LANE", raising=False)
+        monkeypatch.setenv("SPORTS_COLLECTOR_LANE", "0")
 
 
 def _patch(monkeypatch, rss=10.0):
@@ -508,7 +508,7 @@ def _small(monkeypatch, jobs, budget=1200, max_heavy=2, lane=False):
     if lane:
         monkeypatch.setenv("SPORTS_COLLECTOR_LANE", "1")
     else:
-        monkeypatch.delenv("SPORTS_COLLECTOR_LANE", raising=False)
+        monkeypatch.setenv("SPORTS_COLLECTOR_LANE", "0")
     monkeypatch.delenv("SPORTS_JOB_EXCL_DRAIN_S", raising=False)
     monkeypatch.setenv("SPORTS_API", "1")
     _patch(monkeypatch, rss=1.0)
@@ -651,9 +651,10 @@ def test_ops_state_is_additive_and_copies_the_counters(monkeypatch):
     assert scheduler.JOBS["soccer-quotes"]["deferred_by"]["budget"] == 0
 
 
-def test_the_flag_reads_1_as_on_and_defaults_off(monkeypatch):
-    assert scheduler.collector_lane_on({}) is False
+def test_the_flag_defaults_on_and_reads_0_as_off(monkeypatch):
+    assert scheduler.collector_lane_on({}) is True                         # sched-1204: default on
     assert scheduler.collector_lane_on({"SPORTS_COLLECTOR_LANE": "0"}) is False
+    assert scheduler.collector_lane_on({"SPORTS_COLLECTOR_LANE": "off"}) is False
     assert scheduler.collector_lane_on({"SPORTS_COLLECTOR_LANE": "1"}) is True
     clock = [T]
     sch = _prod(monkeypatch, False, clock)
