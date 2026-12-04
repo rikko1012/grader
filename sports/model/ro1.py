@@ -445,9 +445,15 @@ def save_cursor(con, ncon, league, as_of, base):
         return False
     if base is not None and _dt(as_of) < _dt(base.as_of):
         return False
+    cur = con.execute("SELECT as_of, news_hw, hw_observed_at FROM ro1_cursor WHERE league = ?", (league,)).fetchone()
+    if cur is not None and cur[1]:
+        # a stored mark that fails load_cursor's own check (a replaced / rebuilt pgn-1 archive: ids restart) is no cursor
+        # at all - rebuilt below from this archive from id 0, never compared with it
+        m = ncon.execute("SELECT observed_at FROM news WHERE id = ?", (cur[1],)).fetchone()
+        if m is None or m[0] != cur[2]:
+            cur = base = None
     hw_from = base.hw if base is not None else 0
     hw, hwo = _mark(ncon, hw_from, as_of)
-    cur = con.execute("SELECT as_of, news_hw FROM ro1_cursor WHERE league = ?", (league,)).fetchone()
     if cur is not None and (base is None or (cur[0], cur[1]) != (base.as_of, base.hw)):
         stored_at = _dt(cur[0])
         if stored_at is None or stored_at > _dt(as_of) or (cur[1] or 0) > hw:

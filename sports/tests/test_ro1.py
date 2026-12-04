@@ -1234,3 +1234,34 @@ def test_a_start_up_failure_is_reported_not_silent(tmp_path, monkeypatch):
     assert out["enabled"] is True and out["error"] == "PermissionError: denied" and out["errors"] == 1
     monkeypatch.setenv("SPORTS_SHADOW_RO1", "0")
     assert forward._ro1_recorder(None, "nba", AT, "x") is None                 # off stays None (no report)
+
+
+def test_cursor_rebuilds_when_a_large_archive_is_replaced_by_a_smaller_one(tmp_path):
+    """A replaced pgn-1 archive restarts its ids: the stored mark (from the old, larger archive) fails load_cursor's check
+    and must not be read as a newer cursor by the save's stale check - the cursor is rebuilt from the new archive at close
+    (cursor_stale 0), not skipped every run until the new archive outgrows the old mark."""
+    hcon = _hist(tmp_path)
+    p = tmp_path / "pgn.db"
+    _news(p)
+    c = core.connect(p)
+    for i in range(40):                                               # make the old archive's mark large
+        core.observe(c, "sports", LG, "depth", f"team:{LG}:BOS{i}", {(f"nba:player:espn:x{i}", ""): {"team": "BOS", "pos": "C",
+                                                                                                  "depth": 1}},
+                     observed_at="2026-01-20T10:00:00Z", full=True)
+    c.close()
+    sdb = tmp_path / "s.db"
+    ro1.Recorder(LG, hcon, "2026-01-31T23:30:00Z", "s", path=sdb, news_path=p).close()
+    old_hw = sqlite3.connect(sdb).execute("SELECT news_hw FROM ro1_cursor").fetchone()[0]
+    p.unlink()
+    for suf in ("-wal", "-shm"):
+        (tmp_path / f"pgn.db{suf}").unlink(missing_ok=True)
+    _lineup_news(p)                                                    # a smaller rebuilt archive: ids restart
+    new_max = sqlite3.connect(p).execute("SELECT MAX(id) FROM news").fetchone()[0]
+    assert new_max < old_hw
+    out = ro1.Recorder(LG, hcon, "2026-01-31T21:30:00Z", "s", path=sdb, news_path=p).close()
+    assert out["cursor_reset"] == 1 and out["cursor_stale"] == 0 and out["errors"] == 0
+    con = ro1.db(sdb)
+    base, reset = ro1.load_cursor(con, ro1.news_con(p), LG)
+    assert reset is False and base.as_of == "2026-01-31T21:30:00Z" and base.hw <= new_max     # rebuilt from the new archive
+    assert not con.execute("SELECT 1 FROM ro1_cursor_rows WHERE news_id > ?", (new_max,)).fetchall()
+    con.close()

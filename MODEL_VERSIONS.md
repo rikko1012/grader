@@ -45,7 +45,7 @@
   any of its cards - this DOES change unheld NFL cards (chart + unquoted rungs), not only board rows. NBA role holds are
   high probability alone (`logs/combined_1204/NBA_EXTREMES.md`: 0 defects, market at the rung within -6.9/+4.1 points), so
   an NBA prop's unheld cards keep their chart and every rung except the withheld lines (round 2 had dropped them on 67 NBA
-  props / 210 unheld rows on the 04:47Z board). `SPORTS_CW_ALL_HELD=0` = cw-1204's round-1 scope exactly (exact card parity
+  props / 210 unheld rows on the 04:47Z board - the reviewer's count, not re-derived here). `SPORTS_CW_ALL_HELD=0` = cw-1204's round-1 scope exactly (exact card parity
   needs `SCOUT_CW_ALL_HELD=0` too). Preview r2b: held rows printing a chance 518 -> 0 (NFL), 405 -> 0 (NBA); unheld BOARD rows
   changed 0; history blocks changed 0.
 - **combined-1204 review:** an Auto-build batch leg whose line became held after generation is refused in the batch status
@@ -100,7 +100,8 @@
   pgn-1's MAX(id) before looking for the first late row at or below it (a row committed between the two reads can no
   longer become the mark) and the state-row query also requires observed_at <= as_of; the cursor save runs under
   BEGIN IMMEDIATE and re-reads the stored cursor - an older overlapping run (manual `fwd run` beside the scheduled one)
-  is skipped and counted `cursor_stale`, never moving the cursor back; a start-up failure is reported in
+  is skipped and counted `cursor_stale`, never moving the cursor back (a stored mark that no longer exists in a replaced pgn-1 archive is no cursor: rebuilt, not
+  counted stale); a start-up failure is reported in
   `ro1_capture` (`error`), no longer indistinguishable from switched off. Any error is skipped and counted; the
   forecast run is unaffected (byte-identity test: capture off / on / on with the snapshot, the ledger, the cursor load or
   the cursor save raising).
