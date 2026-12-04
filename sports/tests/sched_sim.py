@@ -90,6 +90,7 @@ def prod_env(extra=None):
     env = {"SPORTS_MEMORY_MB": "2048", "SPORTS_CHILD_BUDGET_MB": "1200", "SPORTS_LEAGUES": "nba nfl",
            "SPORTS_API": "1", "SPORTS_INGEST": "1", "SPORTS_FORECAST": "1", "SPORTS_TRAIN": "", "SPORTS_ASSISTANT": "",
            "SPORTS_MAX_HEAVY": "", "SPORTS_HEAVY_SLOTS": "", "SPORTS_BOOKS_JOB": "1",
+           "SPORTS_ARCHIVE_VERIFY_BUDGET_S": "",      # sched-capacity-1204: pinned off unless a replay sets it
            # heavy-1118: soccer / tennis pinned off (the Nov 9 replays had none; the runner's env no longer leaks in);
            # LIVE_1118_ENV turns them on as live
            "SCOUT_SOCCER_ENABLED": "", "SCOUT_TENNIS_ENABLED": ""}
@@ -166,6 +167,10 @@ def simulate(mod, hours=6.0, tick_s=1.0, run_s=None, rc=None, env=None, jobs_hoo
                 if "--budget-s" in argv:        # the scorecards stop at the budget; the ledger (~200 s) follows,
                     # unless it is its own job (settlepost-1120: results-ledger)
                     d = min(fsp, float(argv[argv.index("--budget-s") + 1]) + (0 if "results-ledger" in J else LEDGER_S))
+            if name == "archive-verify":        # sched-capacity-1204: a bounded slice ends at its budget
+                argv = list(spec["argv"])
+                if "--time-budget-s" in argv:
+                    d = min(d, float(argv[argv.index("--time-budget-s") + 1]))
             code = rc.get(name, 0)
             code = code(k) if callable(code) else code
             return FakeChild(clock, d, code)

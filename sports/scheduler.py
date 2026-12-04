@@ -124,7 +124,36 @@ Starvation fixes (sched-1204, each read when the Scheduler is built; rollback = 
     go first and every other heavy job waits for the 1-h starve rule. What would change it is capacity, not order: a
     third heavy slot (SPORTS_MAX_HEAVY=3, env: replay settle-post 0.7 -> 1.7 starts/h, sheets / prebuilt / ingest-nba
     better - but on 1 CPU run times would stretch, which the replay cannot show), shorter settle runs, results-public /
-    archive-verify ending before their 900 / 1,800 s kills (today each run is wasted slot time).
+    archive-verify ending before their 900 / 1,800 s kills (today each run is wasted slot time; archive-verify: see
+    "Bounded archive-verify" below - a one-off per boot / day, it does not change this steady shortfall).
+
+Bounded archive-verify (sched-capacity-1204, SPORTS_ARCHIVE_VERIFY_BUDGET_S, DEFAULT OFF - unset / "0" = the argv and
+admission exactly as before; "300" appends --time-budget-s 300 to the archive-verify argv and changes NOTHING else in the
+scheduler: no admission rule reads it, sports/tests/test_sched_capacity_1204.py):
+  * live 2026-12-04 (ops 22:06-22:14Z, 7cdff8fa): archive-verify's three recorded runs were 1,800.0 / 1,800.2 / 1,800.1 s,
+    all killed at timeout_s. sports.archive verify re-read all ~3,430 files with no budget or resume and stamped
+    verified_at only after a clean full pass, so verification never completed while each run held 'canonical' (every
+    store writer: ingest-nba / -nfl / -kalshi, settle, history, archive) and 'archive' for 30 min. every_s 86,400 is not
+    persisted, so it falls due 29 s after every boot and turns 'starved' (urgent) at 3,600 s overdue (live at 22:10Z:
+    0 starts, due+3,316 s) - every deploy is followed ~1-1.6 h later by that 30-min block;
+  * with the flag, each run verifies one slice: files ordered by verified_at (never verified first, then the oldest),
+    each good file stamped on its own (committed every 25 files, so a kill keeps the progress), no new file after the
+    budget; a bad file is never stamped and still exits 1. Cadence unchanged (one slice per boot / day): a 6-h slice
+    cadence replayed MIXED over 24 h (ui-snapshots-nfl +3.4, prebuilt +1.4, model-report +9.3 min) - not proposed;
+  * replay (6 h, seeds 1118 / 2-12, yield aging + lane on, LIVE_1204 tables, the child runs the 300 s slice; mean over
+    seeds, worst lateness, flag off -> on): longest-run table ingest-nba 47.1 -> 28.6, ingest-nfl 46.9 -> 30.3, settle
+    36.2 -> 27.6, history 80.6 -> 66.9, model-report 127.4 -> 107.9, settle-post 96.6 -> 89.1, model-forward 27.9 ->
+    27.4 min, every board build better; typical table ingest-nba 39.6 -> 25.8, ingest-nfl 43.3 -> 25.9, settle 39.9 ->
+    25.8, history 62.6 -> 43.9, model-forward 24.4 -> 21.3 min, boards better - but model-report 99.6 -> 112.7 (its
+    longest gap 150.7 -> 136.6 min, starts 2.3 -> 2.5) and settle-post 58.4 -> 64.2 min worse there: the settle /
+    ingest turns that come back sooner take model-daily / a slot first. Over the +5 min bound, all non-member:
+    grades-daily's longest gap +5.0 min (longest-run table), settle-post (typical, 2 x bound as in sched-1204) and
+    model-report (typical). Member-facing (board builds, prebuilt, every urgent_after_s job): no mean worse on either
+    table. Memory unchanged (caps / budget / slots; peak_declared 1,338 <= 1,200 + 144 MB);
+  * NOT shown: whether a real 300-s slice (setup + file reads) fits 300 s - the per-file read rate is unmeasured
+    (archive-verify's cap 216 MB vs all-time peak 67.8 MB); the 24-h one-slice-a-day replay; and it does NOT explain the
+    22:04Z reading (archive-verify had 0 starts then) or change the steady heavy-slot / canonical shortfall above. The
+    gain is one 30-min canonical block per boot / day turned into ~5 min. Rollback SPORTS_ARCHIVE_VERIFY_BUDGET_S=0.
 
 Telemetry (always on, additive, r9-1204): per job deferred_by {gate: ticks} - once per tick while the job is due and not
 started, keyed by the gate that held it (DEFER_GATES) - late_s (last start minus its scheduled start) and late_max_s
@@ -192,6 +221,17 @@ def yield_aging_on(env=None):
     """SPORTS_SCHED_YIELD_AGING (sched-1204, default ON): a yield expires once the yielding job AND the due job it
     yields to have both waited SPORTS_JOB_YIELD_MAX_S. "0" = the plain yield as before."""
     return _flag_on("SPORTS_SCHED_YIELD_AGING", True, env)
+
+
+def archive_verify_budget_s(env=None):
+    """SPORTS_ARCHIVE_VERIFY_BUDGET_S (sched-capacity-1204, default OFF): a positive whole number of seconds appends
+    `--time-budget-s <v>` to the archive-verify argv (one bounded slice per run, sports/archive.py verify). Unset, "",
+    "0", a negative value or garbage = 0 = the full pass, argv exactly as before (rollback)."""
+    v = ((os.environ if env is None else env).get("SPORTS_ARCHIVE_VERIFY_BUDGET_S") or "").strip()
+    try:
+        return max(0, int(v))
+    except ValueError:
+        return 0
 
 
 def _env_num(name, default, cast=float):
@@ -536,7 +576,15 @@ def default_jobs():
                         flag="SPORTS_INGEST", cap_mb=200, cls=HEAVY, prio=6,
                         starve_after_s=ARCHIVE_STARVE_S,      # heavy-1118: not the global hour
                         locks=("canonical", "archive")),      # 140 MB (80k rows)
-        "archive-verify": dict(argv=_py("-m", "sports.archive", "verify"), every_s=86400, timeout_s=1800,
+        # sched-capacity-1204: live 2026-12-04 every run was killed at its 1,800 s timeout (1,800.0 / 1,800.2 / 1,800.1 s;
+        # ~3,430 files, no budget or resume, verified_at only after a clean full pass) - 30 min of 'canonical' + 'archive'
+        # a day (and ~1-1.6 h after every deploy: every_s is not persisted, so it is due 29 s after boot and 'starved' at
+        # 3,600 s overdue) for nothing. SPORTS_ARCHIVE_VERIFY_BUDGET_S > 0 (default off) makes each run one bounded
+        # slice (oldest-verified files first, stamped per file); see the module docstring "Bounded archive-verify"
+        "archive-verify": dict(argv=_py("-m", "sports.archive", "verify",
+                                        *(("--time-budget-s", str(archive_verify_budget_s()))
+                                          if archive_verify_budget_s() else ())),
+                               every_s=86400, timeout_s=1800,
                                flag="SPORTS_INGEST", cap_mb=120, cls=HEAVY, prio=8, locks=("canonical", "archive")),
     }
     # Separate opt-in collectors and stores; never feed an existing sport's model.

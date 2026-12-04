@@ -27,6 +27,7 @@ the hot window - an offer not seen for 72 h is not current; this is what keeps t
 
     python -m sports.archive pass [--time-budget-s 600] # one bounded pass (the scheduler runs it every 6 h)
     python -m sports.archive verify                    # re-read every listed file (daily)
+    python -m sports.archive verify --time-budget-s 300 # sched-capacity-1204: one bounded slice, oldest-verified first
     python -m sports.archive stats                     # sizes / counts (read-only)
 """
 from __future__ import annotations
@@ -1268,27 +1269,51 @@ def _drain(con, now, deadline, max_parts, out, prog, do_part, save, stage, state
     return stopped
 
 
-def verify(con=None, adir=None):
+VERIFY_COMMIT_EVERY = 25        # sliced verify: per-file stamps are committed in batches (a kill keeps the progress)
+
+
+def _verify_one(con, base, fid, name, rows, sha):
+    """None when the file matches the manifest (rows, sha256, index count), else the 'bad' entry."""
+    try:
+        n, d, _ = _read_file(base / name)
+        idx = con.execute("SELECT COUNT(*) FROM archive_rows WHERE file = ?", (fid,)).fetchone()[0] + (
+            con.execute("SELECT COUNT(*) FROM arch_revs r JOIN arch_segs g ON g.id = r.seg WHERE g.file = ?",
+                        (fid,)).fetchone()[0] if _has2(con) else 0)
+        if n != rows or d != sha or idx != rows:
+            return {"file": name, "rows": [rows, n, idx], "sha_ok": d == sha}
+    except OSError as e:
+        return {"file": name, "error": str(e)[:200]}
+    return None
+
+
+def verify(con=None, adir=None, time_budget_s=None):
     """Re-read every manifest-listed file: rows, sha256 and the archive_rows count per file must match. adir: the
-    store's archive directory (default: the NBA / NFL store's; a soccer / tennis store passes its own)."""
+    store's archive directory (default: the NBA / NFL store's; a soccer / tennis store passes its own).
+
+    time_budget_s None / 0 (the default): the full pass - every file, verified_at stamped on ALL files only when none
+    is bad (as before). time_budget_s > 0 (sched-capacity-1204, the scheduler passes it when
+    SPORTS_ARCHIVE_VERIFY_BUDGET_S is set): one bounded SLICE - files in order of verified_at (never verified first,
+    then the oldest), then id; each file that matches gets its OWN verified_at (committed every VERIFY_COMMIT_EVERY
+    files, so a kill keeps the progress); a bad file is never stamped (it keeps its last good stamp, so it stays near the
+    front and is re-reported by the next slice); no new file starts once the budget (from entry) is spent. Successive
+    slices rotate through the whole manifest. Live 2026-12-04: the full pass was killed at its 1,800 s timeout 3 runs of
+    3 (~3,430 files), so it never stamped anything while holding the 'canonical' lock for 30 min."""
     from . import store
+    t0 = time.monotonic()
     own = con is None
     con = con or store.connect()
     base = Path(adir) if adir is not None else archive_dir()
     out = {"files": 0, "rows": 0, "bad": []}
+    sliced = bool(time_budget_s) and time_budget_s > 0
     try:
         if not _has_tables(con):
             return out
+        if sliced:
+            return _verify_slice(con, base, out, t0 + float(time_budget_s), time_budget_s)
         for fid, name, rows, sha in con.execute("SELECT id, file, rows, sha256 FROM archive_files").fetchall():
-            try:
-                n, d, _ = _read_file(base / name)
-                idx = con.execute("SELECT COUNT(*) FROM archive_rows WHERE file = ?", (fid,)).fetchone()[0] + (
-                    con.execute("SELECT COUNT(*) FROM arch_revs r JOIN arch_segs g ON g.id = r.seg WHERE g.file = ?",
-                                (fid,)).fetchone()[0] if _has2(con) else 0)
-                if n != rows or d != sha or idx != rows:
-                    out["bad"].append({"file": name, "rows": [rows, n, idx], "sha_ok": d == sha})
-            except OSError as e:
-                out["bad"].append({"file": name, "error": str(e)[:200]})
+            b = _verify_one(con, base, fid, name, rows, sha)
+            if b is not None:
+                out["bad"].append(b)
             out["files"] += 1
             out["rows"] += rows
         if not out["bad"]:
@@ -1298,6 +1323,36 @@ def verify(con=None, adir=None):
     finally:
         if own:
             con.close()
+    return out
+
+
+def _verify_slice(con, base, out, deadline, budget_s):
+    files = con.execute("SELECT id, file, rows, sha256 FROM archive_files "
+                        "ORDER BY verified_at IS NOT NULL, verified_at, id").fetchall()
+    out.update(budget_s=budget_s, total_files=len(files), stamped=0, stopped="done")
+    unsaved = 0
+    try:
+        for fid, name, rows, sha in files:
+            if time.monotonic() >= deadline:
+                out["stopped"] = "time budget"
+                break
+            b = _verify_one(con, base, fid, name, rows, sha)
+            out["files"] += 1
+            out["rows"] += rows
+            if b is not None:
+                out["bad"].append(b)
+                continue
+            con.execute("UPDATE archive_files SET verified_at = ? WHERE id = ?",
+                        (datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), fid))
+            out["stamped"] += 1
+            unsaved += 1
+            if unsaved >= VERIFY_COMMIT_EVERY:
+                con.commit()
+                unsaved = 0
+    finally:
+        if unsaved:
+            con.commit()
+    out["remaining"] = len(files) - out["files"]
     return out
 
 
@@ -1317,14 +1372,15 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="python -m sports.archive")
     p.add_argument("cmd", choices=("pass", "verify", "stats"))
     p.add_argument("--max-parts", type=int, default=None)
-    p.add_argument("--time-budget-s", type=int, default=1200)
+    # pass: default 1200 s; verify: no value = the full pass (sched-capacity-1204 slices only when given and > 0)
+    p.add_argument("--time-budget-s", type=int, default=None)
     a = p.parse_args(argv)
     from . import flags, store
     if a.cmd == "pass":
         flags.require("SPORTS_INGEST")
-        out = run_pass(max_parts=a.max_parts, time_budget_s=a.time_budget_s)
+        out = run_pass(max_parts=a.max_parts, time_budget_s=1200 if a.time_budget_s is None else a.time_budget_s)
     elif a.cmd == "verify":
-        out = verify()
+        out = verify(time_budget_s=a.time_budget_s)
     else:
         with store.opened(read_only=True) as con:
             out = stats(con)
