@@ -53,9 +53,10 @@ def test_hold_rules():
     assert av.hold(inj(KAT, "suspended", "x"), desig("SUSP"), GAME) == "av_suspended"
     assert av.hold(out, desig("PUP-R", "2026-11-22"), GAME) == "av_out"
     assert av.hold(out, desig("RESERVE-EX", "2026-11-29"), GAME) == "av_out"
-    # not a ruling: NFL early-week "Out" with fantasyStatus QUESTIONABLE / DOUBTFUL / GTD, IR designated to return,
-    # and ESPN's bare "Out" with no designation or return date (live 2026-11-11: a QB already named Sunday's starter)
-    for fs in ("QUESTIONABLE", "DOUBTFUL", "PROBABLE", "GTD", "IR-R", None, ""):
+    # not a ruling: NFL early-week "Out" with fantasyStatus QUESTIONABLE / DOUBTFUL, IR designated to return,
+    # and ESPN's bare "Out" with no designation or return date (live 2026-11-11: a QB already named Sunday's starter).
+    # Out + GTD with a return date after the game holds since av-1204 (test_availability_out_game_1204.py)
+    for fs in ("QUESTIONABLE", "DOUBTFUL", "PROBABLE", "IR-R", None, ""):
         assert av.hold(out, desig(fs), GAME) is None, fs
     assert av.hold(out, desig(None, None), GAME) is None
     assert av.hold(out, desig(rd=None), GAME) is None                             # no return date: no ruling
@@ -179,7 +180,7 @@ def test_build_holds_an_out_player_and_changes_nothing_else(tmp_path, monkeypatc
     monkeypatch.setenv("SPORTS_NEWS_DB", str(tmp_path / "none.db"))              # no archive: designation unknown
     _, pf0, man0, _ = _build(con, tmp_path / "a")
     assert all((q.get("x") or {}).get("v") != "av-1" for q in _quotes(pf0))       # missing data never holds
-    assert pf0["injury"]["status"] == "out"
+    assert pf0["injury"] is None                    # av-1204: not held for this game -> not shown as Out for it
     _news(tmp_path, monkeypatch, {KAT: desig(date="2026-10-23T18:00Z"), MATE: desig("QUESTIONABLE",
                                                                                    date="2026-10-23T17:00Z")})
     _, pf, man, san = _build(con, tmp_path / "b")

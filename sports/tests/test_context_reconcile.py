@@ -145,8 +145,9 @@ def test_flag_on_reconciles_the_forecast_player_teammates_and_opponents_with_bot
     ev = got["slate"]["events"][0]["context_check"]
     assert ev["event_id"] == "nba:espn:1" and list(ev["by_forecast_at"]) == [F]
     assert "role" not in ev["by_forecast_at"][F]["changes"][0]                           # the game view has no role
-    # the board's own injury entry (unchanged rule) shows the new status
-    assert pf["injury"]["status"] == "out"
+    # the board's own injury entry: no ESPN designation archived for this entry -> not held, so not shown as Out for the
+    # game (av-1204: the card and the grade never disagree); SPORTS_AVAIL_DATES_1204=0 shows it (av-1)
+    assert pf["injury"] is None
 
 
 def test_no_change_since_the_forecast_says_unchanged(tmp_path, monkeypatch):
