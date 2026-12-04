@@ -116,6 +116,12 @@ MIGRATIONS = [
         "CREATE INDEX IF NOT EXISTS records_current_stat ON records "
         "(kind, league, stat, source, source_key, revision, platform) WHERE late = 0",
     ]),
+    (9, [
+        # fc-confirm-1204: the last forward run that re-made a stored forecast from the SAME inputs (put() "unchanged").
+        # NULL = never re-confirmed (readers fall back to the forecast's own forecast_at). The forecast record, its
+        # forecast_at and its content hash are never touched: an as-shown forecast stays exactly as it was saved.
+        "ALTER TABLE forecast_keys ADD COLUMN confirmed_at TEXT",
+    ]),
 ]
 # the newest sighting of a stored row - records_offer_seen holds its three plain columns, so the expression is read
 # from the index on every SQLite version (an expression index is only covering on newer SQLite; CI's was not)
@@ -175,7 +181,11 @@ def migrate(con):
                 if n <= level:
                     continue
                 for st in stmts:
-                    con.execute(st)
+                    try:
+                        con.execute(st)
+                    except sqlite3.OperationalError as e:   # ADD COLUMN guard: a column already present is kept as is
+                        if not (st.lstrip().lower().startswith("alter table") and "duplicate column" in str(e).lower()):
+                            raise
                 con.execute("INSERT OR REPLACE INTO meta (k, v) VALUES ('schema_level', ?)", (str(n),))
                 level = n
             if _meta(con, "revision_unique") is None:
@@ -389,6 +399,12 @@ def _put(con, rec, known_at):
         fkey = forecast_key(rec)
         ex = con.execute("SELECT forecast_id FROM forecast_keys WHERE input_key = ?", (fkey,)).fetchone()
         if ex:                                 # the same forecast, made again from unchanged inputs: nothing written
+            # fc-confirm-1204: ... except the time of this re-confirmation on the input key (monotonic: a replayed or
+            # out-of-order run never moves it back). The stored forecast, its forecast_at and hash stay as first saved.
+            at = getattr(rec, "forecast_at", None)
+            if at:
+                con.execute("UPDATE forecast_keys SET confirmed_at = ? WHERE input_key = ? "
+                            "AND (confirmed_at IS NULL OR confirmed_at < ?)", (at, fkey, at))
             return {"status": "unchanged", "record_id": ex[0], "revision": 1}
         clash = con.execute("SELECT 1 FROM records WHERE kind='forecast' AND source='forecast' AND source_key=?",
                             (rec.forecast_id,)).fetchone()
@@ -443,6 +459,26 @@ def forecast_key(fc) -> str:
     d.pop("forecast_at", None)
     return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
                                      default=str).encode("utf-8")).hexdigest()[:32]
+
+
+def confirmed_at(con, fc, as_of=None):
+    """fc-confirm-1204: the last time a forward run re-made this exact forecast from the same inputs, or None (never
+    re-confirmed, a store from before migration 9, a key that indexes another forecast, a time after as_of, or a time
+    not later than the forecast's own forecast_at). Read only; never raises.
+    Only the LATEST confirmation is kept (one column, no per-run history: a row per forecast per run would grow the store
+    every 30 min). A read as of a past time before that latest confirmation therefore sees None - main's rule (newest
+    forecast_at) - not an earlier confirmation; production reads are as of now (snapshots / pool / record builds)."""
+    try:
+        r = con.execute("SELECT forecast_id, confirmed_at FROM forecast_keys WHERE input_key = ?",
+                        (forecast_key(fc),)).fetchone()
+    except Exception:                                   # noqa: BLE001 - no column / table yet: the made time stands
+        return None
+    if not r or r[0] != fc.forecast_id or not r[1]:
+        return None
+    c = str(r[1])
+    if (as_of and c > as_of) or c <= (fc.forecast_at or ""):
+        return None
+    return c
 
 
 def backfill_forecast_keys(con) -> dict:

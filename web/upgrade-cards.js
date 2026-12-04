@@ -230,7 +230,9 @@ export function panels(X) {
     out.push(sec('sp-factors', 'Every factor', factorTable(fRows, true) + note('Used = an input this forecast was computed from. Weight 0 = shown for context: a factor moves grades only after a chronological test.'), true));
     if (fc) {
       let h = kv([['Projected', num(fc.mean) ? `<b>${n(fc.mean, 1)}</b>` : null], ['80% range', Array.isArray(fc.interval) ? `${esc(fc.interval[0])}–${esc(fc.interval[1])}${fc.median != null ? ` · median ${esc(fc.median)}` : ''}` : null],
-        ['Projected at', fc.at ? esc(when(fc.at)) : null]]);
+        ['Projected at', fc.at ? esc(when(fc.at)) : null],
+        /* fc-confirm-1204: the last forward run that re-made this forecast from the same inputs (only when later) */
+        ['Re-checked with the same inputs', fc.confirmed_at && Date.parse(fc.confirmed_at) > Date.parse(fc.at || '') ? esc(when(fc.confirmed_at)) : null]]);
       const bins = (det?.bins || []).filter(b => b[2] > 0.0005);
       if (bins.length) {
         const mx = Math.max(...bins.map(b => b[2]));

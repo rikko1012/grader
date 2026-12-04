@@ -381,10 +381,10 @@ def scout_at(q, fc):
     f = fc.get(q.get("f") or "")
     sc = None
     if f and not _market_kind(f.get("m")) and _nn(f.get("po")) and _nn(f.get("pu")):
-        sc = {"po": f["po"], "pu": f["pu"], "pp": f.get("pp") or 0.0, "mu": f.get("mu"), "iv": f.get("iv"), "model": f.get("m"), "fid": q.get("f"), "at": f.get("at"), "md": f.get("md")}
+        sc = {"po": f["po"], "pu": f["pu"], "pp": f.get("pp") or 0.0, "mu": f.get("mu"), "iv": f.get("iv"), "model": f.get("m"), "fid": q.get("f"), "at": f.get("at"), "md": f.get("md"), "rc": f.get("rc")}
     elif q.get("lr") and _nn(q["lr"].get("po")) and _nn(q["lr"].get("pu")):
         lr, s = q["lr"], fc.get(q["lr"].get("f") or "") or {}
-        sc = {"po": lr["po"], "pu": lr["pu"], "pp": lr.get("pp") or 0.0, "mu": s.get("mu"), "iv": s.get("iv"), "model": s.get("m") or "sm-1", "fid": None, "at": s.get("at"), "md": s.get("md")}
+        sc = {"po": lr["po"], "pu": lr["pu"], "pp": lr.get("pp") or 0.0, "mu": s.get("mu"), "iv": s.get("iv"), "model": s.get("m") or "sm-1", "fid": None, "at": s.get("at"), "md": s.get("md"), "rc": s.get("rc")}
     ca = q.get("ca")
     if sc and ca and _nn(ca.get("po")) and _nn(ca.get("pu")):
         sc.update(po=ca["po"], pu=ca["pu"], pp=ca["pp"] if _nn(ca.get("pp")) else sc["pp"])
@@ -639,6 +639,10 @@ def record_of(lg, doc, m, q, view):
         rec["scout"]["chance_basis"] = PBASIS_EXCL if excl else PBASIS_INCL
     if shown:
         rec["scout"]["shown"] = shown
+    if sc and sc.get("rc") and sc.get("at") and str(sc["rc"]) > str(sc["at"]):
+        # fc-confirm-1204: the last forward run that re-made this forecast from the same inputs (forecast_at stays the
+        # time it was first made, as saved). Absent = never re-confirmed.
+        rec["scout"]["confirmed_at"] = sc["rc"]
     # cf-1 (2026-12-03, Codex decision item 2): a Lean the board showed because the stat's calibration has no fitted
     # parameters (x.cr) carries no stake at all - "Stakes remain 0." - not the ua-1 Lean stake: its chance is the raw
     # model estimate, so no stake is drawn from it. Every other quote is unchanged.
@@ -1242,6 +1246,7 @@ def _q(q):
 def _fc(f):
     d = f.get("detail") or {}
     return {"line": f.get("line"), "mean": f.get("projection_mean"), "at": f.get("forecast_at"), "model": f.get("model_version"), "reasons": list(f.get("reason_codes") or [])[:12],
+            **({"confirmed_at": f["confirmed_at"]} if f.get("confirmed_at") else {}),     # fc-confirm-1204
             **{k: f[s] for k, s in (("artifact", "artifact_version"), ("calibration", "calibration_version"), ("grade_policy", "grade_policy_version")) if f.get(s)},
             "contributions": [{"label": c.get("label") or c.get("feature"), "value": c.get("value")} for c in f.get("contributions") or []][:20],
             "interval": d.get("interval"), "median": d.get("median"),
@@ -1368,6 +1373,8 @@ def line_doc(srv, lg, book, rid):
     same, other = x.get("books") or ([], [])
     mk = rec.get("market_chance")
     forecast = {"id": x["fid"], "logged_at": x["at"], "model_version": x["model"], "p_saved": None} if x["fid"] else None
+    if forecast and rec["scout"].get("confirmed_at"):   # fc-confirm-1204: re-checked with the same inputs at
+        forecast["confirmed_at"] = rec["scout"]["confirmed_at"]
     tally = rec["history"]["l10"]
     avg = round(sum(s["value"] for s in series[:10]) / len(series[:10]), 1) if series else None
     hist_out = {"tally": tally, "avg": avg, "series": series[:20] if series else None}
