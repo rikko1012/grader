@@ -187,7 +187,11 @@ def test_build_and_pool_routes_drop_a_leg_marked_after_the_cached_pool(routes, _
     assert code == 200 and b1["slips"]
     assert not any(l["record_id"] == routes["g1"][0] for s in b1["slips"] for l in s["legs"])
     assert b1["snapshot_id"] != b0["snapshot_id"] and b1["excluded"].get("chance withheld on this held line") == 1
-    code, pv = _route("/api/sports/slips/pool", {"league": "nba", "platform": "underdog"})
+    req = web.Request(path="/api/sports/slips/pool", method="GET", query={"league": "nba", "platform": "underdog"},
+                      body=b"", member="m_test", role="member")          # the pool route is GET-only (web.py ROUTES)
+    code, raw, _ = web.dispatch(req)
+    pv = json.loads(raw)
+    assert code == 200, pv
     assert pv["eligible"] == 2 and pv["excluded"].get("chance withheld on this held line") == 1
     assert routes["g1"][0] not in {l["record_id"] for l in pv["legs"]}
     monkeypatch.setenv("SPORTS_SLIP_WITHHELD_LEGS", "0")                       # rollback: main's cached pool exactly
