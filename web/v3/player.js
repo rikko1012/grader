@@ -1054,7 +1054,7 @@
       };
       if (b) {
         var fin = isFinite(parseFloat(b.textContent));
-        if (L2) {
+        if (L2 && r.sport !== 'dota' && !r.dota_estimate) {   /* the Dota strip keeps its owner-approved "Model estimate" caption */
           lab('v3p-cl', 'Grader chance (model estimate)', b, true);
           lab('v3p-me', fin ? esc((word ? word + ' ' : '') + (r.offer.line != null ? r.offer.line : '')) : r.scout && r.scout.chance_withheld ? 'Grader shows no chance on this line.' : '', b, false);
         } else {
