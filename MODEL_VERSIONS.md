@@ -20,6 +20,38 @@
   estimate when tracked" (`workspace_store.RECEIPT_CHANCE_LABEL`, My Picks on the hub / v3 / preview workspace and the
   classic sports My picks). No withhold code reads or rewrites a stored receipt.
 
+## fm-team-1204 — FotMob team-name join repaired for Bayern München / Mainz 05 / Hamburger SV / 1. FC Köln (data repair, combined-1204 accuracy pass; NO model tag change, NOT deployed)
+
+- **Defect (confirmed, data):** `sports/expansion_soccer_detail.resolve_match` joins a FotMob match to the ESPN match only
+  when each FotMob team name equals ESPN's name / short_name / abbreviation (or a `TEAM_ALIASES` entry). FotMob 9823
+  'Bayern München', 9905 'Mainz 05', 9790 'Hamburger SV' and 8722 '1. FC Köln' equal none of ESPN 132 'Bayern Munich',
+  2950 'Mainz', 127 'Hamburg SV', 122 'FC Cologne', so EVERY match of these clubs was skipped and stamped checked: neither
+  side got FotMob rows (passes, crosses, dribbles, tackles, clearances, minutes, touches, xG/xA, chances created and the
+  fantasy components). Live cards 2026-12-04: Olise and Kim 0 FotMob games (Olise 10 ESPN games); the Paderborn FotMob
+  series (Obermair / Marino / Scheller, 9 games) lacks exactly ESPN 401884755 (v HSV, 10-24) and 401884812 (at Mainz,
+  08-29), which Noll's ESPN series has. Not a high-probability judgement: a missing-games identity defect.
+- **Fix:** four exact, FotMob-id-keyed `TEAM_ALIASES` entries (id AND listed name must both match). Each checked against one
+  fixture in both feeds (FotMob listing + matchDetails header from `soccer_grades_1120/stats/raw/fotmob`, ESPN from the
+  audit_1121 cache): Mainz 1-2 Bayern 2026-11-07 14:30Z (ESPN 401884740 / FotMob 5881220); Mainz 0-0 Paderborn 08-29
+  13:30Z (401884812 / 5881149); Paderborn 1-0 HSV 10-24 13:30Z (401884755 / 5881203); Köln 3-2 Hoffenheim 08-29 13:30Z
+  (401884810 / 5881147). Every other gate is unchanged (same competition, kick-off within 2 h, both sides distinct ESPN
+  participants, unique match, final score equal, exact roster name). No fuzzy matching, no threshold, no cap. The 9823
+  alias also joins Bayern's `uefa.champions` details (a sg-scope forecast input; UCL ESPN name is also 'Bayern Munich',
+  2026-10-21 Arsenal v Bayern: ESPN 401915312 / FotMob 6106238). Other clubs whose names differ (predicted in esp.1 / ita.1
+  / fra.1 / usa.1 / mex.1 / aus.1 / UCL: Bodø/Glimt, Viking, Inter, ...) are NOT aliased here: each needs its own fixture
+  check.
+- **Backfill / grade effect (expected, not measured: FotMob is not fetched locally):** no store rewrite. The skipped matches
+  were stamped checked, so they come due again on the collector's existing 24 h rotation (one FotMob date per run, within
+  the 100-day state window) and are then joined; rows are appended (observations are new revisions, raw forecasts and
+  as-shown receipts untouched). ir-1 declares no ramp (ger.1 already has FotMob rows). Rows that move: FotMob-stat and
+  fantasy rows of players of these four clubs and of their opponents in those matches (live 2026-12-04: Olise passes 59.5 /
+  crosses 5.5 / dribbles 6 / fantasy 29.5 and Kim fantasy 9.5 / clearances 4.5, all elig-1 Lean today; Obermair / Marino /
+  Scheller 9 -> up to 11 games), and Bayern UCL FotMob rows. While a player has 1-4 FotMob games against 5+ stored games,
+  hc-1 holds him (Lean 0U); from 5 games the model letter applies.
+- **Rollback:** code revert of the four entries (no env flag). FotMob rows already stored for those matches stay in the store
+  after a revert (they are correct rows of the right match); they are not deleted by a revert.
+- **Tests:** `sports/tests/test_soccer_detail_team_alias_1204.py` (fails on the previous code: 6 of 16).
+
 ## ue-1204 / cw-1204 / cw-1204b — NFL / NBA held rows show no unsupported percentage (lane A2 nfl-contain-1204; branch claude/nfl-contain-1204; containment, NO model tag change, NOT deployed)
 
 - **Why:** live 2026-12-03: backup QBs on a starter's line printed 86-93% Unders that books price near 50% (Shedeur Sanders

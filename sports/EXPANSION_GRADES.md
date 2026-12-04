@@ -183,6 +183,15 @@ Challenger / WTA 125 use the tour prior untested. Evidence: `cs2_scout_ops/logs/
   PrizePicks request level is rate-limit bound and unchanged).
 
 
+## FotMob team-name aliases (fm-team-1204, data repair)
+
+The FotMob match join (`sports/expansion_soccer_detail.resolve_match`) needs each FotMob team name to equal an ESPN name,
+short name or abbreviation, or an exact FotMob-id-keyed `TEAM_ALIASES` entry. Bayern München (9823), Mainz 05 (9905),
+Hamburger SV (9790) and 1. FC Köln (8722) matched nothing, so their matches (both sides) had no FotMob rows. They are now
+aliased to ESPN 'Bayern Munich' / 'Mainz' / 'Hamburg SV' / 'FC Cologne', each verified on one fixture in both feeds (ids in
+the code and in MODEL_VERSIONS.md "fm-team-1204"). The score and exact-roster checks still apply. The missing matches are
+re-read on the collector's daily rotation; until a player has 5 FotMob games, hc-1 holds his FotMob-stat rows.
+
 ## Eligibility holds (expansion-elig-1204, containment, not tested model changes)
 
 A soccer / tennis letter needs matched, complete player history. Registered in MODEL_VERSIONS.md ("elig-1 / hc-1 / ir-1 /

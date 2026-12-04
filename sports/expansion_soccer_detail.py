@@ -15,7 +15,20 @@ from . import net
 # Source team name verified against the Nov 2 fixture in both feeds.
 TEAM_ALIASES = {109705: ('RB Bragantino', 'Red Bull Bragantino', 'Bragantino'),
                 # 2026-11-22 19:00Z, 4-2 vs Remo: ESPN 401841318 / FotMob 5103721.
-                10273: ('Athletico Paranaense', 'Athletico-PR')}
+                10273: ('Athletico Paranaense', 'Athletico-PR'),
+                # fm-team-1204: ger.1 FotMob names that equal none of ESPN's name / short_name / abbreviation, so every
+                # match of these clubs was skipped (no FotMob row for either side). Each: FotMob id + exact listing AND
+                # matchDetails header name, ESPN exact name, one fixture checked in both feeds (same kick-off, score).
+                # 2026-11-07 14:30Z Mainz 1-2 Bayern: ESPN 401884740 / FotMob 5881220 (also UCL 2026-10-21 Arsenal 2-2
+                # Bayern: ESPN 401915312 / FotMob 6106238, kick-off and names checked; parse_detail still checks the
+                # score). ESPN team 132 is 'Bayern Munich' in both competitions.
+                9823: ('Bayern München', 'Bayern Munich'),
+                # 2026-08-29 13:30Z Mainz 0-0 Paderborn: ESPN 401884812 / FotMob 5881149 (ESPN team 2950).
+                9905: ('Mainz 05', 'Mainz'),
+                # 2026-10-24 13:30Z Paderborn 1-0 HSV: ESPN 401884755 / FotMob 5881203 (ESPN team 127).
+                9790: ('Hamburger SV', 'Hamburg SV'),
+                # 2026-08-29 13:30Z Köln 3-2 Hoffenheim: ESPN 401884810 / FotMob 5881147 (ESPN team 122).
+                8722: ('1. FC Köln', 'FC Cologne')}
 # Verified 2026-11-24 from both current team rosters: same birth date and shirt.
 # IDs are source-specific; a match still needs exact teams, time, final score,
 # and the mapped ESPN player on that team's match roster. No fuzzy names.
