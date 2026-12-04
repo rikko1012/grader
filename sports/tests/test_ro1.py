@@ -736,3 +736,21 @@ def test_step0_audit_is_read_only_counts_only(tmp_path, monkeypatch, fitted):
     assert g["n"] == 1 and g["with_lineup_prestart"] == 1 and g["starter_filled_prestart"] == 1
     assert g["first_lineup_lead_min"]["q50"] == 50.0
     assert ro1.audit(data_dir=d, news_path=tmp_path / "none.db")["news_archive"] is False
+
+
+def test_audit_stops_over_its_memory_cap_with_a_partial_result_and_writes_nothing(tmp_path, monkeypatch, fitted):
+    import hashlib
+    news = _news(tmp_path / "pgn.db")
+    _world(tmp_path, monkeypatch, "on", "1", news, fitted)
+    d = tmp_path / "on"
+    files = [news, d / "canonical.db", d / "model" / "forecasts.db"]
+    before = [hashlib.sha256(f.read_bytes()).hexdigest() for f in files]
+    monkeypatch.setattr(ro1, "_rss_mb", lambda: 10_000.0)          # /proc is absent locally: force the stop
+    res = ro1.audit(data_dir=d, news_path=news, since="2026-01-01T00:00:00Z", leagues=("nba",), max_mb=400)
+    nba = res["leagues"]["nba"]
+    assert nba["stopped_over_memory"] == {"rss_mb": 10_000.0, "props_done": 0} and nba["props"]["n"] == 0
+    assert nba["truncated"] is False and nba["identities"] == 2
+    monkeypatch.setattr(ro1, "_rss_mb", lambda: 50.0)              # under the cap: runs, but cut at 1 identity
+    cut = ro1.audit(data_dir=d, news_path=news, since="2026-01-01T00:00:00Z", leagues=("nba",), max_props=1)
+    assert cut["leagues"]["nba"]["truncated"] is True and cut["leagues"]["nba"]["props"]["n"] == 1
+    assert [hashlib.sha256(f.read_bytes()).hexdigest() for f in files] == before          # nothing written

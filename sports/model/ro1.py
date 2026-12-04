@@ -758,9 +758,11 @@ class Recorder:
         job's forecasts.db (saved inputs; read only here) to confirm an unchanged forecast is still the served one.
         Reads only; writes only ro1_* tables. Never raises."""
         if not items:
+            self.markets_done += 1                       # an empty market leaves its share to the later ones
             return 0
         if self.dead:
             self.counts["lock_skipped" if self.dead == "lock" else "time_skipped"] += len(items)
+            self.markets_done += 1
             return 0
         t = _clock()
         left = max_seconds() - self.spent
@@ -1011,6 +1013,8 @@ def audit(data_dir=None, news_path=None, since="2026-11-05T00:00:00Z", leagues=L
                         side = None
                     last[ident] = (rid, fat, side is not None)
                 L["identities"] = len(last)
+                # explicit: a cut population covers only the FIRST-SEEN identities (oldest weeks), never the whole span
+                L["truncated"] = len(last) > max_props
                 starts = {e.event_id: e.start_utc for _, e in store.events(scon, lg)}
                 news = News(ncon, lg)
                 ev_cache, games = {}, {}
