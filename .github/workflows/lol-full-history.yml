@@ -127,6 +127,29 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # Keep narrow-phone overlap and touch-target regressions in the release gate.
+  # Separate job: do not push either existing browser suite over its time budget.
+  member-browser-tests-mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Phone overlap, ladders and touch targets (isolated fixtures)
+        run: python -m pytest tests/test_ui_next_mobile_overlap_browser.py -q -p no:cacheprovider --junitxml=test-results/browser-mobile.xml
+      - name: Preserve test results even when checks fail
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-mobile-test-results-${{ github.run_attempt }}
+          path: test-results/browser-mobile.xml
+          if-no-files-found: warn
+          retention-days: 14
+
   full-history:
     if: github.event_name == 'workflow_dispatch'
     needs: offline-tests
