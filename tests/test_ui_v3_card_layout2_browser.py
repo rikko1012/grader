@@ -394,3 +394,40 @@ def test_layout2_loading_error_and_missing_image(browser, env, monkeypatch, size
         assert not p.errors, p.errors
     finally:
         c.close()
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_layout2_soccer_and_tennis(browser, env, expansion, monkeypatch, size):  # noqa: F811
+    """soccer and tennis cards (view-only, fixture game logs) under layout 2: chart from the game log, the log itself and the Stats tab kept"""
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    c = context(browser, env, size)
+    c.add_init_script("try{localStorage.setItem('scout-theme','dark');localStorage.setItem('scout-card-layout','2')}catch(e){}")
+    p = c.new_page()
+    p.errors = []
+    p.on("pageerror", lambda e: p.errors.append(str(e)))
+    try:
+        p.goto(env.url + "/#scout/board?sport=soccer")
+        for sport, label in (("soccer", "Shots"), ("tennis", "Aces")):
+            if sport == "tennis":
+                p.locator('#hub-sports [data-id="tennis"]').click()
+                p.wait_for_function("document.querySelector('#hub-rows').textContent.includes('Aces')")
+            p.wait_for_selector("#hub-rows .h-player", timeout=30000)
+            p.locator("#hub-rows .h-player").first.click()
+            p.wait_for_selector("#hub-detail.v3p-l2 > .v3p-top2 .v3p-c2:not(.is-loading)", timeout=20000)
+            for sel in ("#hub-card-title", "#hub-decision", "#hub-detail .h-card-tabs", "#hub-detail .v3p-match", "#hub-detail .v3p-c2"):
+                assert vis(p, sel), (sport, sel)
+            assert p.locator("#hub-detail .v3p-c2__bar").count() > 0
+            assert "Opponent 0" in p.locator("#hub-detail").inner_text()                # the game log stays (the dates table)
+            assert p.locator("#hub-detail [data-hub=detail-add]").count() == 0           # view-only stays view-only
+            assert p.locator("#hub-detail .v3p-map2").count() == 0
+            shot(p, f"l2-{sport}-{size['width']}-dark-a")
+            tab(p, "stats")
+            assert ("Minutes" if sport == "soccer" else "Double Faults") in p.locator("#hub-detail").inner_text()
+            assert vis(p, "#hub-detail > .v3p-res2")
+            tab(p, "overview")
+            no_h_scroll(p)
+            p.locator('#hub-detail [data-hub=card-close]').first.click()
+            p.wait_for_function("document.getElementById('hub-card').hidden")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
