@@ -20,6 +20,9 @@ export function mount(C) {
   const isExtra = b => !!EXTRA && EXTRA.some(x => x.id === b);
   // SCOUT_BACKGROUND_ALERTS: "Alert me" is delivered by the server job; without it the page-only feature is "Live highlight"
   const BG = R.me.features?.background_alerts === true;
+  // ml-1204 (sports/member_labels.py): no hedge / status placeholders on member pages; /me sends old_member_labels only when
+  // SCOUT_MEMBER_LABELS_1204=0 / SPORTS_MEMBER_LABELS_1204=0 (rollback: the old wording)
+  const OLD_LABELS = R.me.features?.old_member_labels === true;
   const ALERT_WORD = BG ? 'Alerts' : 'Live highlight';
   /* 4.16 board parity (SCOUT_PARITY_*, each default off; borrowed from Upside / Outlier). Every number is the server's
      (gradecore/parity.py: EV = p / break-even - 1, the verified break-even, the band, the hit-rate key and the display sizes).
@@ -669,7 +672,7 @@ export function mount(C) {
     /* os-3: no Grader side, one side priced, the model's own chances favour the other: the model's real estimate, never the offered side's chance */
     if(offFact(r))return `<div class="h-scout h-scout-nf" aria-label="${esc(offFact(r).label||'')}"><div class="h-direction-options"><span>Model: ${sideWord(nfSide(r))}${s.chance_withheld?'':` <b>${pct(nfP(r))}</b>`}</span><span class="h-one-side">${esc(offFact(r).text)}</span></div>${s.hold?`<div class="h-scout-grade">${holdChip(s)}</div>`:''}</div>`;
     const oo=r.offer.over?.offered!==false,uo=r.offer.under?.offered!==false,one=oo!==uo,d=disp(s);
-    return `<div class="h-scout"><div class="h-direction-options" aria-label="${one?'Model probability for the offered side':'Model probabilities for both sides'}">${both?(one?`<span>${oo?'Over':'Under'} ${chanceSpan(s,oo?d.p_over:d.p_under,'b')}</span><span class="h-one-side">${oo?'Over':'Under'} only</span>`:`<span>Over ${chanceSpan(s,d.p_over,'b')}</span><span>Under ${chanceSpan(s,d.p_under,'b')}</span>`):s.hold?.short?'':'<span>Forecast pending</span>'}</div>${s.hold?`<div class="h-scout-grade">${holdChip(s)}</div>`:''}</div>`;
+    return `<div class="h-scout"><div class="h-direction-options" aria-label="${one?'Model probability for the offered side':'Model probabilities for both sides'}">${both?(one?`<span>${oo?'Over':'Under'} ${chanceSpan(s,oo?d.p_over:d.p_under,'b')}</span><span class="h-one-side">${oo?'Over':'Under'} only</span>`:`<span>Over ${chanceSpan(s,d.p_over,'b')}</span><span>Under ${chanceSpan(s,d.p_under,'b')}</span>`):s.hold?.short||!OLD_LABELS?'':/* ml-1204 legacy */'<span>Forecast pending</span>'/* /ml-1204 legacy */}</div>${s.hold?`<div class="h-scout-grade">${holdChip(s)}</div>`:''}</div>`;
   }
   const reportedOdds = r => (r.offer.reported_prices||[]).map(n=>n>0?'+'+n:String(n)).join(' / ');
   function priceSummary(q) {

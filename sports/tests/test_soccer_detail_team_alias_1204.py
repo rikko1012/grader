@@ -112,9 +112,11 @@ def test_existing_aliases_unchanged():
 
 
 @pytest.mark.parametrize('hours_ago,read', [(25, True), (1, False)])
-def test_backfill_a_match_skipped_earlier_is_read_on_its_daily_recheck(tmp_path, hours_ago, read):
+def test_backfill_a_match_skipped_earlier_is_read_on_its_daily_recheck(tmp_path, hours_ago, read, monkeypatch):
     """A match the old rule skipped was stamped checked; it is due again after 86400 s (the existing rotation), and then the
-    alias joins it. Inside the 24 h it is not requested again."""
+    alias joins it. Inside the 24 h it is not requested again. (fx1204-soccer: that is the SOCCER_FM_TEAM_REREAD=0 rollback;
+    with the flag on, an aliased club's final is re-read once at once - sports/tests/test_soccer_alias_reread_1204.py.)"""
+    monkeypatch.setenv('SOCCER_FM_TEAM_REREAD', '0')
     match = espn_match()
     stamp = (datetime.now(timezone.utc) - timedelta(hours=hours_ago)).strftime('%Y-%m-%dT%H:%M:%SZ')
     (tmp_path / 'detail-history-state.json').write_text(json.dumps({match['event_id']: stamp}))

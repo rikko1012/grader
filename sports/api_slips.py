@@ -16,6 +16,7 @@ records go to the bounded slip spool (sports/slips/log.py), loaded by the worker
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 
@@ -119,6 +120,49 @@ def _pool(league, platform, policy="member"):
     return web.cached(("slips_pool", league, platform, policy), load, ttl=POOL_TTL)
 
 
+# swl-1204 (owner 2026-12-04: no unsupported percentage on held rows, Auto-build included): the member pool is cached / prebuilt
+# (rebuilt every 600 s, served up to 1,200 s old - web.SNAPSHOTS), while the board re-stamps its withholding marks every
+# snapshot. A leg whose record id the board marked AFTER the pool was built is dropped at serve time, exactly as the next pool
+# build drops it (pool._evaluate's reason), so Build never picks it and no joint chance / payout / expected return multiplies
+# its chance in; the pool's counts name it. One scan per pool snapshot per WH_TTL (single flight); a pool with no newly
+# marked leg is served as the same object (byte-identical answers). SPORTS_SLIP_WITHHELD_LEGS=0 rolls back.
+WITHHELD_REASON = "chance withheld on this held line"      # = pool._evaluate's refusal text
+WH_TTL = 15
+
+
+def _drop_marked(p, marked):
+    keep, remap = [], {}
+    for i, l in enumerate(p["legs"]):
+        if l["record_id"] in marked:
+            continue
+        remap[i] = len(keep)
+        keep.append(l)
+    state = {}
+    for oid, st in p["state"].items():
+        li = st[poolmod.ST_LEG]
+        if li >= 0 and li not in remap:
+            state[oid] = st[:poolmod.ST_ELIGIBLE] + (False, WITHHELD_REASON, -1)
+        elif li >= 0:
+            state[oid] = st[:poolmod.ST_LEG] + (remap[li],)
+        else:
+            state[oid] = st
+    ex = dict(p["excluded"])
+    ex[WITHHELD_REASON] = ex.get(WITHHELD_REASON, 0) + len(p["legs"]) - len(keep)
+    tag = hashlib.sha256("|".join(sorted(marked)).encode()).hexdigest()[:8]
+    return dict(p, legs=keep, state=state, excluded=ex, snapshot_id=f"{p['snapshot_id']}-w{tag}")
+
+
+def _member_pool(league, platform):
+    p = _pool(league, platform)
+    if not validate.withheld_legs_on():
+        return p
+
+    def load():
+        marked = frozenset(l["record_id"] for l in p["legs"] if validate.chance_marked(league, l["record_id"]))
+        return _drop_marked(p, marked) if marked else p
+    return web.cached(("slips_pool_wh", league, platform, p["snapshot_id"]), load, ttl=WH_TTL)
+
+
 def public_schedule(s):
     return None if s is None else {k: v for k, v in s.items() if k != "internal"}
 
@@ -153,7 +197,7 @@ def _build(q, policy):
     if isinstance(settings, str):
         settings = json.loads(settings)
     st = builder.normalize(settings, platform)            # SettingsError (ValueError) -> 400
-    pool = _pool(league, platform, policy)
+    pool = _member_pool(league, platform) if policy == "member" else _pool(league, platform, policy)
     key = ("slips_build", pool["snapshot_id"], policy, json.dumps(st, sort_keys=True, default=str))
 
     def load():
@@ -190,7 +234,7 @@ def rules_view(req):
 def pool_view(req):
     q = _args(req)
     league, platform = _ctx(q)
-    p = _pool(league, platform)
+    p = _member_pool(league, platform)
     legs = [builder.leg_view(l, MEMBER_LEG_FIELDS) for l in p["legs"]]
     return 200, {"league": league, "platform": platform, "snapshot_at": p["snapshot_at"], "snapshot_id": p["snapshot_id"],
                  "policy_version": p["policy_version"], "offers": p["offers"], "eligible": len(legs), "legs": legs,
@@ -249,7 +293,7 @@ def validate_view(req):
     q = _args(req)
     slip = _slip_in(q)
     mode = q.get("mode") or "load"
-    p = _pool(slip["league"], slip["platform"])
+    p = _member_pool(slip["league"], slip["platform"])
     res = validate.check(slip, p, mode=mode, offer_lookup=_offer_lookup,
                          live_current=_live_current if mode == "copy" else None)
     log.spool("copied" if mode == "copy" else "loaded",

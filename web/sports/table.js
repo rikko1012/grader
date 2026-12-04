@@ -138,7 +138,7 @@
     var r = {key: m.k, pid: m.pid, player: m.n, team: m.tm, pos: m.pos, ro: m.ro, stat: m.st, event: m.e,
              start: m.ev && m.ev.start_utc, line: q.l, book: q.p, rid: q.r, offered: q.o, scout: sc, lean: lean,
              pLean: null, market: mkc, mLean: null, edge: null, gapPts: null, gap: false,
-             fresh: S.fresh(q.t, now), hit: hitAt(ctx.view, m.k, q.l), version: VERSION,
+             fresh: S.fresh(q.t, now), seenAt: q.t, hit: hitAt(ctx.view, m.k, q.l), version: VERSION,
              held: held ? held.t : null, heldCode: held ? held.b : null};
     // cw-1204 (sports/board_view.withhold_mark): a held quote whose estimate is unsupported carries q.x.wh - its Grader
     // chance is printed nowhere (board, sheets, Compare read r.scout / r.shown); the projection stays
@@ -159,6 +159,8 @@
     // the frozen 15-minute rule. Shown in the Market cell as a stale fallback; never a lean, edge, gap or sort input.
     var fb = m.mk && m.mk.fb;
     r.marketFallback = !mkc && fb && fb.n > 0 && nn(fb.po) && fb.l === q.l ? fb : null;
+    // ml-1204: a fallback whose oldest price is past the po-1204 30-minute limit (or of unknown age) is not shown (display only)
+    if (r.marketFallback && !S.oldLabels() && !(nn(fb.age) && fb.age <= S.KALSHI_MAX_S)) r.marketFallback = null;
     if (sc && lean) { var cs0 = sideChances(sc, lg); r.pLean = lean === "over" ? cs0.po : cs0.pu; }   // pb-2: the printed basis
     if (sc && !held && pushCond(lg, sc)) r.pushP = sc.pp;          // pb-2: this row prints chances excluding pushes
     if (sc && mkc && !held) {
@@ -371,6 +373,12 @@
     var k = noStakeKind(r);
     return k ? '<span class="sw-tb-note" data-nostake="' + k + '" title="' + esc(NO_STAKE_TEXT[k]) + '">No stake</span>' : "";
   }
+  // ml-1204 (sports/member_labels.py): a line last observed more than 15 min ago carries its plain age, never a hedge label;
+  // the confidence cap that reads r.fresh is unchanged.
+  function staleLineNote(r) {
+    if (S.oldLabels()) return /* ml-1204 legacy */'<span class="sw-tb-note warn">not re-confirmed</span>'/* /ml-1204 legacy */;
+    return r.seenAt ? '<span class="sw-tb-note">checked ' + esc(S.age(r.seenAt)) + "</span>" : "";
+  }
   function rowHtml(r, opts, extra) {
     var sc = r.scout, mk = r.market, B = opts.B, lg = opts.lg;
     var stat = (B.stats && B.stats[r.stat]) || r.stat;
@@ -379,7 +387,7 @@
       '<td class="sw-tb-stat" data-label="Stat"><a href="' + esc(opts.href(r.m, r.q)) + '">' + esc(stat) + "</a>" + (root.SportsCompare ? root.SportsCompare.rowButton(r) : "") + "</td>" +   // HOOK (compare)
       '<td class="sw-tb-line num" data-label="Line"><b>' + S.line(r.line) + '</b> <span class="sw-tb-book">' + esc(opts.bookName(r.book)) + "</span>" +
         (r.ud ? ' <a class="sw-tb-note sw-udopen" href="' + esc(r.ud) + '" target="_blank" rel="noopener noreferrer">Open in Underdog</a>' : "") +
-        (r.nBooks > 1 ? '<span class="sw-tb-note">' + r.nBooks + " books</span>" : "") + (!r.fresh ? '<span class="sw-tb-note warn">not re-confirmed</span>' : "") + "</td>" +
+        (r.nBooks > 1 ? '<span class="sw-tb-note">' + r.nBooks + " books</span>" : "") + (!r.fresh ? staleLineNote(r) : "") + "</td>" +
       '<td class="sw-tb-leanc" data-label="Lean">' + leanBadge(r) + (r.gap ? '<span class="sw-tb-gap" title="Grader and the market differ by ' + Math.abs(r.gapPts).toFixed(1) + ' points at this line' + (r.pushCond ? " excluding pushes" : "") + '">Model vs market gap</span>' : "") + "</td>" +
       '<td class="sw-tb-scout num" data-label="Grader">' + (sc ? '<span class="sw-tb-mu"' + (sc.via === "forecast" ? ' data-fc="' + esc(sc.fid) + '" data-fcside="mean"' : "") + ">" + (sc.mu !== null ? S.num(sc.mu, 1) : "—") + "</span> " +
         graderChances(r, sc) : "—") + "</td>" +

@@ -6,7 +6,8 @@ thread ever executes sports work (owner brief 2; foundation measured +51% esport
 Serves sports/web.py's ROUTES. Every route needs a verified st1 token (sports/authtoken.py) minted by the esports
 server after ITS server-side paid-member check; the token arrives as "Authorization: Bearer ..." (browser, CORS) or from
 the esports gateway (proxy mode). The only unauthenticated path is GET /api/sports/health (no data). Admin ops:
-GET /api/sports/admin/ops (token role admin, or X-Admin-Token == ADMIN_TOKEN).
+GET /api/sports/admin/ops (token role admin, or X-Admin-Token == ADMIN_TOKEN). Same auth: GET /api/sports/admin/ro1_summary
+(ro-1 shadow recorder counts; SPORTS_OPS_RO1_SUMMARY=0 removes it). Every other admin path needs a token of role admin.
 
 Resource limits (environment, defaults):
   SPORTS_SERVICE_THREADS   32    concurrent requests; beyond that a request waits SPORTS_SERVICE_QUEUE_MS (200 ms)
@@ -703,6 +704,102 @@ def ops_with_alerts():
     return o
 
 
+# ------------------------------------------------------------------------------------ ro-1 summary for ops (fx1204)
+# GET /api/sports/admin/ro1_summary: the ro-1 shadow recorder's COUNTS ONLY (rows recorded, last write, size vs the
+# SPORTS_RO1_MAX_MB budget, per league), with the SAME auth as /admin/ops (X-Admin-Token == ADMIN_TOKEN, or a token of
+# role admin). The recorder module itself is never imported here (its isolation test allows only the forward hook):
+# shadow.db is read directly, read-only (mode=ro), with a short lock wait and a progress-handler time budget. Every
+# per-league count runs on an index (ro1_inputs_event / ro1_box_seen_game cover league + rowid), the answer is cached
+# RO1_SUMMARY_TTL_S with single-flight (700 simultaneous callers = one read), and a failed read is never cached.
+# No grade, chance, stake, board or member page reads this. Rollback: SPORTS_OPS_RO1_SUMMARY=0 -> the route is 404.
+RO1_SUMMARY_PATH = "/api/sports/admin/ro1_summary"
+RO1_SUMMARY_TTL_S = 60
+RO1_SUMMARY_BUDGET_S = 4.0
+_OFF_WORDS = ("0", "false", "no", "off")
+
+
+def ro1_summary_on():
+    return os.environ.get("SPORTS_OPS_RO1_SUMMARY", "1").strip().lower() not in _OFF_WORDS
+
+
+def _ro1_summary_read(path=None):
+    from pathlib import Path
+    import sqlite3
+    from . import config
+    p = Path(path) if path else config.DATA_DIR / "model" / "shadow.db"
+    try:
+        budget = int(float(os.environ.get("SPORTS_RO1_MAX_MB", "1000")) * 1_000_000)
+    except ValueError:
+        budget = None
+    out = {"schema": "ro1-summary-1", "recorder_switch_on":
+           os.environ.get("SPORTS_SHADOW_RO1", "1").strip().lower() not in _OFF_WORDS,
+           "read_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "cache_ttl_s": RO1_SUMMARY_TTL_S,
+           "budget_bytes": budget, "leagues": {}}
+    files = {}
+    for suffix in ("", "-wal"):
+        try:
+            files["shadow.db" + suffix] = (p.parent / (p.name + suffix)).stat().st_size
+        except OSError:
+            pass
+    out["file_bytes"] = files
+    if "shadow.db" not in files:
+        out["state"] = "no_shadow_db"
+        return out
+    con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.5, check_same_thread=False)
+    deadline = time.monotonic() + RO1_SUMMARY_BUDGET_S
+    con.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10000)
+    try:
+        con.execute("PRAGMA busy_timeout = 500")
+        names = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE name LIKE 'ro1%'")}
+        if "ro1_inputs" not in names:
+            out["state"] = "no_ro1_tables"
+            return out
+        leagues = out["leagues"]
+
+        def at(table, col, rid):
+            r = con.execute(f"SELECT {col} FROM {table} WHERE id = ?", (rid,)).fetchone() if rid else None
+            return r[0] if r else None
+
+        for lg, n, ev, lo, hi in con.execute("SELECT league, COUNT(*), COUNT(DISTINCT event_id), MIN(id), MAX(id) "
+                                             "FROM ro1_inputs GROUP BY league"):
+            leagues[lg] = {"rows": n, "events": ev, "first_recorded_at": at("ro1_inputs", "recorded_at", lo),
+                           "last_recorded_at": at("ro1_inputs", "recorded_at", hi),
+                           "last_as_of": at("ro1_inputs", "as_of", hi)}
+        if "ro1_box_seen" in names:
+            for lg, n, hi in con.execute("SELECT league, COUNT(*), MAX(id) FROM ro1_box_seen GROUP BY league"):
+                leagues.setdefault(lg, {})["box_ledger_rows"] = n
+                leagues[lg]["box_ledger_last_seen_at"] = at("ro1_box_seen", "first_seen_at", hi)
+        if "ro1_cursor" in names:
+            for lg, as_of, upd in con.execute("SELECT league, as_of, updated_at FROM ro1_cursor LIMIT 16"):
+                leagues.setdefault(lg, {})["cursor"] = {"as_of": as_of, "updated_at": upd}
+        out["rows_total"] = sum(v.get("rows", 0) for v in leagues.values())
+        out["snapshots_total"] = con.execute("SELECT COUNT(*) FROM ro1_snapshots").fetchone()[0] \
+            if "ro1_snapshots" in names else None
+        meta = {}
+        if "ro1_meta" in names:
+            for k, v in con.execute("SELECT k, v FROM ro1_meta ORDER BY k LIMIT 64"):
+                meta[str(k)[:64]] = int(v) if str(v).lstrip("-").isdigit() else str(v)[:64]
+        out["counters"] = meta
+        written = meta.get("bytes_written") if isinstance(meta.get("bytes_written"), int) else None
+        out["bytes_written_total"] = written
+        out["budget_used_share"] = round(written / budget, 4) if written is not None and budget else None
+        out["state"] = "ok"
+        return out
+    finally:
+        con.close()
+
+
+def ro1_summary():
+    """(code, body) for the ops route. A failed or interrupted read answers 503 and is not cached (the next call
+    re-reads); a held single-flight answers 503 sports_busy."""
+    try:
+        return 200, web.cached(("ops_ro1_summary",), _ro1_summary_read, ttl=RO1_SUMMARY_TTL_S)
+    except web.Busy:
+        return 503, {"error": "sports_busy"}
+    except Exception as e:                              # noqa: BLE001 - lock / budget / damaged file: say so, no 500
+        return 503, {"error": "ro1_summary_unavailable", "why": type(e).__name__}
+
+
 # ------------------------------------------------------------------------------------------------------- handler
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"                       # keep-alive (browsers, the gateway pool)
@@ -855,6 +952,11 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/api/sports/admin/ops":
             if ops_admin or (claims and claims["role"] == "admin"):
                 return self._send(200, ops_with_alerts(), headers=cors)
+            return self._send(403, {"error": "admin_only"}, headers=cors)
+        if u.path == RO1_SUMMARY_PATH and method == "GET" and ro1_summary_on():   # same auth as /admin/ops
+            if ops_admin or (claims and claims["role"] == "admin"):
+                code, data = ro1_summary()
+                return self._send(code, data, headers=cors)
             return self._send(403, {"error": "admin_only"}, headers=cors)
         if claims is None and web.public_open(u.path, method):     # PUBLIC_WHEN flag on: no token needed
             claims = {"sub": None, "role": None}

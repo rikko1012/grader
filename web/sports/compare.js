@@ -22,7 +22,10 @@
   var S = root.SportsStats || (typeof require !== "undefined" ? require("./stats.js") : null);
   var RULE = "cmp-1", MAX = 6, LS = "scout.sports.compare.v1";
   var RULE_TEXT = "Better line = the highest edge (Grader chance minus market chance at that line, in points) on the side Grader leans. " +
-    "Only props with a lean, a positive edge and that side offered qualify; ties go to the higher Grader chance, then the higher confidence. Research only - not a return estimate.";
+    "Only props with a lean, a positive edge and that side offered qualify; ties go to the higher Grader chance, then the higher confidence.";
+  // ml-1204 (sports/member_labels.py): the member page prints the plain rule above - no hedge sentence, no internal rule tag.
+  var RULE_TEXT_OLD = /* ml-1204 legacy */RULE_TEXT.replace(/\.$/, ". Research only - not a return estimate.")/* /ml-1204 legacy */;
+  function ruleLine() { return S.oldLabels() ? /* ml-1204 legacy */esc(RULE_TEXT_OLD) + " (" + RULE + ")"/* /ml-1204 legacy */ : esc(RULE_TEXT); }
   var BOOK_RULE = "Same player and stat on several books: for Over the lowest line is better, for Under the highest; Grader chances at each line come from the same saved distribution.";
   var SAME_GAME = "Same game - results are related";
   var STD = /^(standard|balanced|main|ladder_rung)$/;
@@ -178,7 +181,7 @@
     return {rows: rows, changed: changed};
   }
 
-  var api = {RULE: RULE, MAX: MAX, LS: LS, RULE_TEXT: RULE_TEXT, BOOK_RULE: BOOK_RULE, SAME_GAME: SAME_GAME, sideBySide: sideBySide, printed: printed,
+  var api = {RULE: RULE, MAX: MAX, LS: LS, RULE_TEXT: RULE_TEXT, ruleLine: ruleLine, BOOK_RULE: BOOK_RULE, SAME_GAME: SAME_GAME, sideBySide: sideBySide, printed: printed,
              offerIdOf: offerIdOf, itemFromBoard: itemFromBoard, itemFromPlayer: itemFromPlayer, same: same, has: has,
              add: add, remove: remove, shareItem: shareItem, shareString: shareString, parseShare: parseShare,
              indexBoard: indexBoard, resolve: resolve, noPickReason: noPickReason, rank: rank, sameGame: sameGame,
@@ -296,7 +299,7 @@
     var mkTxt = mk && !r.held ? (s && !r.notValidated ? side(s) + " " + S.pct(r.mLean) : "O " + S.pct(mk.po) + " · U " + S.pct(mk.pu)) + ' <span class="sw-faint">(' + mk.n + (mk.n === 1 ? " book" : " books") + ")</span>" : "—";
     var proj = sc && nn(sc.mu) ? "<b>" + S.num(sc.mu, 1) + "</b>" + (sc.iv && nn(sc.iv[0]) && nn(sc.iv[1]) ? ' <span class="sw-faint">80% range ' + S.num(sc.iv[0], 1) + "–" + S.num(sc.iv[1], 1) + "</span>" : "") : "—";
     var fcAge = sc && sc.at ? "forecast " + S.age(sc.at, now) + (sc.rc ? " · re-checked " + S.age(sc.rc, now) + " with the same inputs" : "") : "";   // fc-confirm-1204
-    var fresh = "line checked " + S.age(r.q.t, now) + (r.fresh ? "" : ' · <span class="sw-cmp-warn">not re-confirmed</span>') + (fcAge ? " · " + esc(fcAge) : "");
+    var fresh = "line checked " + S.age(r.q.t, now) + (r.fresh || !S.oldLabels() ? "" : /* ml-1204 legacy */' · <span class="sw-cmp-warn">not re-confirmed</span>'/* /ml-1204 legacy */) + (fcAge ? " · " + esc(fcAge) : "");
     var acts = "";
     var H = root.SportsPicks;
     if (H && H.renderActions && r.book !== "kalshi") {
@@ -345,7 +348,7 @@
       h += '<p class="sw-banner warn sw-cmp-sgw" role="note"><b>' + SAME_GAME + "</b> (" + esc(g.matchup) + "): " + esc(g.rows.map(function (r) { return r.player + " " + statName(B, r); }).join(", ")) +
         ". One game drives all of them, so they tend to win or lose together. Grader does not combine their chances.</p>";
     });
-    return h + '<p class="sw-cmp-rule sw-small sw-faint">' + esc(RULE_TEXT) + " (" + RULE + ")</p></section>";
+    return h + '<p class="sw-cmp-rule sw-small sw-faint">' + ruleLine() + "</p></section>";
   }
   function booksHtml(B, rows, now) {                    // same player + stat across books
     var seen = {}, out = "";

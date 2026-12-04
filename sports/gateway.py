@@ -311,7 +311,13 @@ def handle_get(path, raw_query, query, member, allowed, admin, headers):
         if got is None:
             return _j(404, {"error": "not found"})
         _bump("pages")
-        return 200, got[0], got[1], {"Cache-Control": "private, no-cache"}
+        body = got[0]
+        if got[1].startswith("text/html"):              # ml-1204 rollback switch (flag ON: the same bytes, untouched)
+            if any((os.environ.get(k) or "").strip().lower() in ("0", "false", "off", "no")
+                   for k in ("SPORTS_MEMBER_LABELS_1204", "SCOUT_MEMBER_LABELS_1204")):
+                from . import member_labels             # rollback only: the default never imports it into the esports process
+                body = member_labels.mark_html(body)
+        return 200, body, got[1], {"Cache-Control": "private, no-cache"}
     if path == "/api/sports/token":
         return _token(member, allowed, admin, headers)
     if path == "/api/sports/whoami":
