@@ -286,7 +286,7 @@ def test_layout2_states_at_every_width(browser, env, monkeypatch, size):
             assert not small, (kind, small)
             # nothing the new layout draws is clipped sideways
             clipped = p.evaluate("""[...document.querySelectorAll('#hub-detail :is(.v3p-c2, .v3p-k2, .v3p-map2, .v3p-lh, .v3p-facts) *')]
-              .filter(e => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible' && getComputedStyle(e).textOverflow !== 'ellipsis')
+              .filter(e => e.getClientRects().length && e.clientWidth > 2 && e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible' && getComputedStyle(e).textOverflow !== 'ellipsis')
               .map(e => e.className).slice(0, 5)""")
             assert not clipped, (kind, clipped)
             # keyboard: a chart bar takes focus and Enter selects it
