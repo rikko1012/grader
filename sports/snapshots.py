@@ -58,6 +58,7 @@ FAMILY = {"nba": "basketball", "nfl": "football"}
 LEAGUES = ("nba", "nfl")
 SLATE_DAYS = {"nba": 2, "nfl": 8}                  # how far ahead the slate looks (US dates)
 STARTED_KEEP_H = 4                                 # a started game stays on the slate this long (shown as started)
+STARTED_REST_LOOKBACK_D = 14                       # rs-1204: a started game off the slate still counts for rest (until collected)
 LADDER_TOL = 0.005                                 # distribution must reproduce the stored chance within 0.5 points
 MAX_GAMES = 60
 # display preference when several models forecast one offer: Grader's own model first (owner 2026-10-24: a projection
@@ -731,16 +732,43 @@ def factors(fam, games, next_event, teams_out, team_started=None):
     return {"stats": out, "context": ctx, "not_held": NOT_HELD[fam]}
 
 
-def _team_started(events, tid, next_ev, games, now):
-    """rs-1204: start of the team's newest started slate game (in progress / ended within STARTED_KEEP_H) before the
-    card's next game that the player's history does not hold yet. None with SPORTS_REST_STARTED_1204=0."""
+def _team_started(events, tid, next_ev, games, now, older=(), collected=None):
+    """rs-1204: start of the team's newest started game before the card's next game that the player's history does not
+    hold yet: a slate game (in progress / ended within STARTED_KEEP_H) or an `older` started game that left the slate.
+    A game whose box score the store already holds (collected(event_id) true) never counts: the player's own history
+    decides then (he played it -> his row; absent from it -> his own last game). None with SPORTS_REST_STARTED_1204=0."""
     if not started_games.on() or not next_ev or tid is None:
         return None
-    return started_games.started_before([x[1] for x in events.values()], tid, next_ev["start_utc"], now,
-                                        skip={g["event_id"] for g in games})
+    cand = [x[1] for x in events.values()] + list(older)
+    skip = {g["event_id"] for g in games}
+    if collected is not None:
+        skip |= {e.event_id for e in cand if tid in (e.home_team_id, e.away_team_id) and e.event_id not in skip
+                 and started_games.started(e, now) and e.start_utc < next_ev["start_utc"] and collected(e.event_id)}
+    return started_games.started_before(cand, tid, next_ev["start_utc"], now, skip=skip)
 
 
-def _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root=None):
+def _event_view(e, tid, teams):
+    """A player file's view of one game: start, home / away for the player's team, opponent (next_event's shape)."""
+    return {"event_id": e.event_id, "start_utc": e.start_utc, "home": None if tid is None else tid == e.home_team_id,
+            "opponent": _team_view(teams, e.away_team_id if tid == e.home_team_id else e.home_team_id)
+            if tid in (e.home_team_id, e.away_team_id) else None}
+
+
+def _collected_check(con, now):
+    """rs-1204: event id -> does the store hold any (final) box-score stat of that game, known at `now`. Cached;
+    one indexed existence read per game asked (records_event)."""
+    tbl = "records_all" if "stat" in store.archived_kinds(con) else "records"
+    seen = {}
+
+    def collected(eid):
+        if eid not in seen:
+            seen[eid] = con.execute(f"SELECT 1 FROM {tbl} WHERE kind = 'stat' AND event_id = ? AND known_at <= ? LIMIT 1",
+                                    (eid, now)).fetchone() is not None
+        return seen[eid]
+    return collected
+
+
+def _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root=None, older=()):
     """Factor-engine context per board player (sports/player_context.py). The engine's league load does not fit this
     3-minute job once the game store holds whole seasons (measured 319 MB RSS vs its 250 MB cap with 1,724 games), so
     by default this build only WRITES what it wants (<league>/context_wanted.json) and EMBEDS the latest result of the
@@ -762,7 +790,7 @@ def _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root
                        "event_id": e.event_id, "start_utc": e.start_utc, "home": tid == e.home_team_id,
                        "stats": sorted({r["stat"] for r in rows if r["event_id"] == e.event_id and r["scope"] == "full_game"})}
         if started_games.on():                           # rs-1204: started games the engine's history does not hold yet
-            started = [x[1] for x in events.values()]
+            started = [x[1] for x in events.values()] + list(older)     # older: off the slate (_rest dedupes held ones)
             wanted[pid]["team_started"] = started_games.started_before(started, tid, e.start_utc, now)
             wanted[pid]["opp_started"] = started_games.started_before(started, opp, e.start_utc, now)
     if root is not None and os.environ.get("SPORTS_CONTEXT_INLINE", "").strip().lower() not in ("1", "true", "yes"):
@@ -792,12 +820,21 @@ def build(con, league, now=None, base=None, history=True, results=True):
     horizon = (parse_utc(now) + timedelta(days=SLATE_DAYS[league])).strftime("%Y-%m-%dT%H:%M:%SZ")
     keep = (parse_utc(now) - timedelta(hours=STARTED_KEEP_H)).strftime("%Y-%m-%dT%H:%M:%SZ")
     events = {}
+    # rs-1204: started games that have left the slate (start before `keep`) - the rest of the next game counts them until
+    # their box score is collected (engine: until its game store holds them). Small: <= LOOKBACK days of one league.
+    rest_from = ((parse_utc(now) - timedelta(days=STARTED_REST_LOOKBACK_D)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                 if started_games.on() else None)
+    started_older = []
     for rid, e, meta in _latest(con, "event", "league = ?", [league], now):
+        if (rest_from is not None and e.start_source == "espn" and e.start_utc and rest_from <= e.start_utc < keep
+                and started_games.started(e, now)):
+            started_older.append(e)
         if e.start_source != "espn" or not e.start_utc or e.start_utc < keep or e.start_utc > horizon:
             continue
         if e.status in ("cancelled",):
             continue
         events[e.event_id] = (rid, e, meta)
+    collected = _collected_check(con, now)               # rs-1204: Overview rest stops counting a game once collected
     # offers on these games. BOUNDED to the slate's events (fresh 2026-10-24): the former league-wide decode of every
     # current offer + every forecast + every offer revision grew with the store and pushed this job over its cap
     # (production 2026-10-25 01:00Z: killed_over_cap 254 > 250 MB six times in a row -> the board stopped refreshing).
@@ -1141,7 +1178,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
     # players
     n_players = n_featured = 0
     pl_dir, hi_dir = root / "players", root / "history"
-    ctx_by_pid, ctx_summary = _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root)
+    ctx_by_pid, ctx_summary = _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root,
+                                              older=started_older)
     manifest["player_context"] = ctx_summary
     sanity_log = []
     # av-1: ESPN's own designation of each listed entry + the NFL game-day inactive list (read-only, once; availability.py)
@@ -1160,10 +1198,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
         if evs_p:
             e = events[started_games.next_unstarted(evs_p, {x: events[x][1] for x in evs_p}, now)][1]   # rs-1204
             tid = cur_team.get(pid)
-            next_ev = {"event_id": e.event_id, "start_utc": e.start_utc,
-                       "home": None if tid is None else tid == e.home_team_id,
-                       "opponent": _team_view(teams, e.away_team_id if tid == e.home_team_id else e.home_team_id)
-                       if tid in (e.home_team_id, e.away_team_id) else None}
+            next_ev = _event_view(e, tid, teams)
         games = player_games(con, league, pid, now, teams, ev_cache) if history else []
         opp_ids = {}                                     # tonight's opponent per row: the board's H2H column (display only)
         for r in rows:
@@ -1212,11 +1247,14 @@ def build(con, league, now=None, base=None, history=True, results=True):
             "team": _team_view(teams, tid) if tid else None, "injury": injuries.get(pid), "next_event": next_ev,
             "markets": rows, "forecast_detail": fdetail,
             "forecasts": {fid: forecasts[fid] for fid in fdetail if fid in forecasts},
-            "factors": dict(factors(fam, games, next_ev, mates_out, _team_started(events, tid, next_ev, games, now)),
+            "factors": dict(factors(fam, games, next_ev, mates_out,
+                                    _team_started(events, tid, next_ev, games, now, started_older, collected)),
                             engine=ctx_by_pid.get(pid),
                             not_held=[x["factor"] for x in (ctx_by_pid.get(pid) or {}).get("not_held", [])]
                             or NOT_HELD[fam]),
             "history": {"games": len(games), "sources": sorted({s for g in games for s in g["source"]})}}
+        if started_games.on() and evs_p:                 # rs-1204: every listed game's own start / opponent - a slip leg
+            pfile["events"] = {x: _event_view(events[x][1], tid, teams) for x in evs_p}   # carries its quote's game
         if ctx_check is not None and next_ev and next_ev["event_id"] in ev_times:
             pblk = context_reconcile.Checker.player_block(_cc_event(next_ev["event_id"]), pid, tid)
             if pblk:

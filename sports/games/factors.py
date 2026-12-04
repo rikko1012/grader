@@ -494,7 +494,7 @@ def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min):
 
 # -------------------------------------------------------------------------------------------------------- football
 
-def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing):
+def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing, team_started=None):
     g = data.player_games(ath)
     if not g:
         missing["tgt_share_season"] = "no games played in the window"
@@ -578,7 +578,7 @@ def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing):
         if mine and per:
             out["opp_pos_allowed"] = _r(_shrink(_mean(mine) / _mean(list(per.values())), len(mine),
                                                 SHRINK_K["football"]), 3)
-    days, _ = _rest(data, str(team_id), start)
+    days, _ = _rest(data, str(team_id), start, team_started)     # rs-1204: same rest as rest_days below
     if days is not None:
         out["short_week"] = days < 6
         out["off_bye"] = days >= 10
@@ -698,7 +698,7 @@ def compute(db, data, athlete_id, team_id, opp_id, event_id, start, market, home
         out["rest_days"], out["b2b"], out["games_last4d"] = _r(days, 2), days is not None and days < 1.5, n4
         out["opp_rest_days"] = _r(od, 2)
     else:
-        _nfl(db, data, athlete_id, team_id, opp_id, start, market, out, missing)
+        _nfl(db, data, athlete_id, team_id, opp_id, start, market, out, missing, team_started)
         days, _ = _rest(data, team_id, start, team_started)
         out["rest_days"] = _r(days, 2)
         _weather(db, league, event_id, data.as_of, out, missing)
