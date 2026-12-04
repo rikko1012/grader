@@ -72,6 +72,15 @@ def test_limit_is_the_existing_sportsbook_constant():
     assert board_view.PRICE_AGE_VERSION == "po-1204"
 
 
+def test_hub_copies_match_sports():
+    """Sports' half of the hub == Sports check (workspace_sports keeps copies; tests/test_price_age_hold_hub_1204.py
+    test_hub_constants_match_sports holds the hub to these same literals - tests/ never imports sports)."""
+    assert (board_view.PRICE_AGE_CODE, board_view.PRICE_AGE_VERSION, board_view.PRICE_CLAMP_S) == ("price_old", "po-1204", 300)
+    assert board_view.PRICE_AGE_TEXT == TEXT
+    assert board_view.price_max_age_s() == float(board_view.PRICE_MAX_AGE_S) == float(market_tools.EV_STALE_S) == 1800.0
+    assert set(board_view.N4_SPLIT_LEAGUES) == {"nba"}
+
+
 def test_old_book_price_is_held_and_pickem_is_untouched():
     x, log, _, _ = _x()
     assert x["bk"] == {"b": "price_old", "t": TEXT, "v": "po-1204"}          # NFL: no hs (as every NFL hold)

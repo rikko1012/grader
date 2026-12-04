@@ -720,12 +720,13 @@ def price_age_hold_on():
     return os.environ.get("SPORTS_PRICE_AGE_HOLD_1204", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+# = gradecore.market_tools.EV_STALE_S (sports/tests/test_price_age_hold_1204.py keeps them equal). A local copy because
+# this display module is not a gradecore boundary (gradecore/tests/test_core.py lists the files that may import it).
+PRICE_MAX_AGE_S = 30 * 60
+
+
 def price_max_age_s():
-    try:
-        from gradecore.market_tools import EV_STALE_S
-    except ImportError:                                 # never breaks a build; = EV_STALE_S (a test keeps them equal)
-        EV_STALE_S = 30 * 60
-    return float(EV_STALE_S)
+    return float(PRICE_MAX_AGE_S)
 
 
 PRICE_AGE_TEXT = f"Held: this price was last checked more than {int(price_max_age_s() // 60)} minutes ago"

@@ -61,13 +61,18 @@ def test_other_holds_and_the_rollback_keep_main_chance_output(monkeypatch):
     assert rec["scout"]["p_over"] == 0.3367 and x["po"] == 0.3367 and "wh" not in x and "chance_withheld" not in rec["scout"]
 
 
+# The hub's copies of Sports' po-1204 values. tests/ never imports sports (sports/tests/test_sports_isolation.py), so the
+# hub == Sports check is two halves against the same literals: this one (hub) and sports/tests/test_price_age_hold_1204.py
+# test_hub_copies_match_sports (Sports' board_view), both also equal to gradecore.market_tools.EV_STALE_S.
+PO_SHARED = {"code": "price_old", "version": "po-1204", "clamp_s": 300, "hs_leagues": {"nba"}}
+
+
 def test_hub_constants_match_sports():
     from gradecore.market_tools import EV_STALE_S
-    from sports import board_view as bv
-    assert (ws.PRICE_AGE_CODE, ws.PRICE_AGE_VERSION, ws.PRICE_CLAMP_S) == (bv.PRICE_AGE_CODE, bv.PRICE_AGE_VERSION, bv.PRICE_CLAMP_S)
-    assert ws.PRICE_AGE_TEXT == bv.PRICE_AGE_TEXT == TEXT
-    assert ws.price_max_age_s() == bv.price_max_age_s() == EV_STALE_S
-    assert set(ws.PRICE_HS_LEAGUES) == set(bv.N4_SPLIT_LEAGUES)
+    assert (ws.PRICE_AGE_CODE, ws.PRICE_AGE_VERSION, ws.PRICE_CLAMP_S) == (PO_SHARED["code"], PO_SHARED["version"], PO_SHARED["clamp_s"])
+    assert ws.PRICE_AGE_TEXT == TEXT
+    assert ws.price_max_age_s() == float(ws.PRICE_MAX_AGE_S) == EV_STALE_S == 1800.0
+    assert set(ws.PRICE_HS_LEAGUES) == PO_SHARED["hs_leagues"]
 
 
 NOW = datetime(2026, 12, 4, 7, 0, 0, tzinfo=timezone.utc)

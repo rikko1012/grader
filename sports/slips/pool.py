@@ -432,7 +432,9 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
     early, start = _early(rid, o, platform, events, seen, now, now_s)
     if early:
         return early, None
-    f, why = _pick_forecast(fby.get(rid, []), policy, confirmed)
+    # fc-confirm-1204: confirmed only when the switch is on, so a call with it off is main's call exactly
+    f, why = (_pick_forecast(fby.get(rid, []), policy) if confirmed is None
+              else _pick_forecast(fby.get(rid, []), policy, confirmed=confirmed))
     if f is None:
         return why, None
     if abs(f.line - o.line) > 1e-9 or f.stat != o.stat or f.player_id != o.player_id:
