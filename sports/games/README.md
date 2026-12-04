@@ -1,7 +1,7 @@
 # Sports game data and factors (sports/games)
 
 Every NBA / NFL game's box score and play-by-play, and the pre-game context and markets around it, collected into our
-own store by the scheduled worker. A versioned factor contract (`sports-factors/1`) is computed from that store. No
+own store by the scheduled worker. A versioned factor contract (`sports-factors/2`) is computed from that store. No
 browser, nothing a member does calls a provider, and it is isolated from CS2 and LoL. **Production stays off.**
 
 ## Sources: each stat from one place
@@ -90,12 +90,15 @@ and `games-backfill nfl --season 2025 2026`. It stops at the first run of unplay
   seasons**. The committed table is fitted on the 2025 season only (285 games, through 2026-02-09T03:22Z). League
   average EPA per play (+0.03) and the team order are sanity checks, not proof of calibration.
 
-## Factor contract `sports-factors/1` (`contract.py`, `factors.py`)
+## Factor contract `sports-factors/2` (`contract.py`, `factors.py`)
+/2 (2026-12-04): `teammates_out` lists definite outs only (Out / Injured Reserve / Suspension), vacated minutes /
+usage use current-season games; under /1 the injury snapshot stored every athlete id as "None", so /1 teammate values
+never joined a box score.
 `python sports_scout.py factors-contract nba` prints the registry: every factor on the owner's list with its group,
 label, **one** source, status (`collected` / `derived` / `proxy` / `unavailable`) and how it is computed.
 `python sports_scout.py factors nba "Jalen Brunson" points` prints one payload:
 ```
-{"contract": "sports-factors/1", "as_of", "league", "event_id", "athlete_id", "team_id", "opp_id", "market",
+{"contract": "sports-factors/2", "as_of", "league", "event_id", "athlete_id", "team_id", "opp_id", "market",
  "factors": {key: value}, "missing": {key: reason}}
 ```
 **No look-ahead:**

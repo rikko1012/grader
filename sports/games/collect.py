@@ -339,12 +339,18 @@ def _rosters(db, lg, now):
 
 
 def _injuries(db, lg, now):
+    from ..pregame_news import _ath_id          # the archive's id rule (athlete.id, else /id/<n>/ in the links)
     body = canonical._espn_injuries_raw(lg)     # the canonical worker's cached injury read: no second request
     rows = []
     for t in body.get("injuries") or []:
         for i in t.get("injuries") or []:
             a, d = i.get("athlete") or {}, i.get("details") or {}
-            rows.append({"team_id": str(t.get("id")), "team": t.get("displayName"), "athlete_id": str(a.get("id")),
+            # ESPN's league report carries no athlete.id - only the profile link. An entry with no id cannot be joined
+            # to a box score, so it is not stored (never the string "None") - same rule as adapters.espn_injuries.
+            aid = _ath_id(a)
+            if not aid:
+                continue
+            rows.append({"team_id": str(t.get("id")), "team": t.get("displayName"), "athlete_id": aid,
                          "player": a.get("displayName"), "status": i.get("status"), "date": i.get("date"),
                          "type": d.get("type"), "detail": d.get("detail"), "side": d.get("side"),
                          "return": d.get("returnDate")})

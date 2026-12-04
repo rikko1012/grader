@@ -1,4 +1,4 @@
-"""Player-page context factors from the factor engine (sports/games/factors.py, contract sports-factors/1), built in
+"""Player-page context factors from the factor engine (sports/games/factors.py, contract sports-factors/2), built in
 the WORKER inside the snapshot build (sports/snapshots.build) - never in the web process.
 
 One LeagueData load per board (the engine's own rule), one factors.compute per (player, stat) on the board. The engine

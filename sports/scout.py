@@ -371,7 +371,7 @@ def cmd_games_derive(a):
 
 
 def cmd_factors(a):
-    """One player's factor payload for his next game (contract sports-factors/1)."""
+    """One player's factor payload for his next game (contract sports-factors/2)."""
     from .games import attach as games_attach
     lg = config.league(a.league)
     row = {"player_key": names.key(a.player), "team": a.team, "market": a.market,

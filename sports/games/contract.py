@@ -1,10 +1,10 @@
-"""The factor data contract, version "sports-factors/1": every factor on the owner's NBA / NFL list, the ONE source each
+"""The factor data contract, version "sports-factors/2": every factor on the owner's NBA / NFL list, the ONE source each
 is taken from, and how. Other code (this branch's board and log, or a separate Grader implementation) reads factors by
 these keys and checks CONTRACT before using them; a changed meaning gets a new key or a new contract version, never a
 silent edit.
 
 A factors payload (factors.compute) is:
-  {"contract": "sports-factors/1", "as_of": ISO time (only games that STARTED before it are used),
+  {"contract": "sports-factors/2", "as_of": ISO time (only games that STARTED before it are used),
    "league", "event_id" (ESPN), "athlete_id" (ESPN), "player_key", "team_id", "opp_id",
    "factors": {key: number | string | bool | None}, "missing": [keys with no value and why: {key: reason}]}
 Ratios are 0-1 unless the unit says "%" or "per 100" etc. Windows: L3 / L5 / L10 = last N games the player played,
@@ -19,7 +19,10 @@ source we hold has it (the reason names what would). Every stat comes from exact
 never recomputed from play-by-play, and game lines are not duplicated across feeds.
 """
 
-CONTRACT = "sports-factors/1"
+# /2 (2026-12-04): teammates_out = definite outs only (Out / Injured Reserve / Suspension; /1 also listed Doubtful), NBA
+# names every definite out and vacated_min / vacated_usage use current-season games only; the injury snapshot's athlete
+# ids are real ESPN ids (under /1 every stored id was "None", so /1 teammate values never joined a box score)
+CONTRACT = "sports-factors/2"
 
 BOX = "ESPN box score"
 PBP = "ESPN play-by-play (derived)"
@@ -90,9 +93,11 @@ _NBA = [
     ("home", "Role & rest", "Home game", SCHED, "collected", ""),
     ("starter_rate_l10", "Role & rest", "Started, share of L10", BOX, "derived", ""),
     ("started_last", "Role & rest", "Started the last game", BOX, "collected", ""),
-    ("teammates_out", "Role & rest", "Teammates Out / Doubtful", INJ, "collected", "latest report before as_of"),
-    ("vacated_min", "Role & rest", "Minutes per game of teammates out", BOX, "derived", "their season minutes"),
-    ("vacated_usage", "Role & rest", "Team usage share of teammates out", BOX, "derived", "their season usage share"),
+    ("teammates_out", "Role & rest", "Teammates out", INJ, "collected",
+     "Out / Injured Reserve / Suspension, latest report before as_of"),
+    ("vacated_min", "Role & rest", "Minutes per game of teammates out", BOX, "derived", "their current-season minutes"),
+    ("vacated_usage", "Role & rest", "Team usage share of teammates out", BOX, "derived",
+     "their current-season usage share"),
     ("with_without_delta", "Role & rest", "Stat per 36 without the top teammate out minus with", BOX, "derived",
      "games he DNP'd (box) vs played, current + prior season, >= 3 games without"),
     ("rotation_depth", "Role & rest", "Coaching rotation: players averaging 12+ min L10", BOX, "proxy",
@@ -163,7 +168,8 @@ _NFL = [
     ("rest_days", "Environment", "Days since the team's last game", SCHED, "derived", ""),
     ("short_week", "Environment", "Short week (< 6 days)", SCHED, "derived", ""),
     ("off_bye", "Environment", "Off a bye (10+ days)", SCHED, "derived", ""),
-    ("teammates_out", "Environment", "Teammates Out / Doubtful", INJ, "collected", ""),
+    ("teammates_out", "Environment", "Teammates out", INJ, "collected",
+     "Out / Injured Reserve / Suspension, latest report before as_of"),
     ("vacated_tgt_share", "Environment", "Target share of teammates out", BOX, "derived", ""),
     ("team_epa_play", "Efficiency", "Team offensive EPA per play, season", PBP, "derived", ""),
     ("team_success", "Efficiency", "Team offensive success rate", PBP, "derived", ""),

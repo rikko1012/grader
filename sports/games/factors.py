@@ -1,4 +1,4 @@
-"""Factors for a player's upcoming game, by the contract in contract.py ("sports-factors/1"), computed from the game
+"""Factors for a player's upcoming game, by the contract in contract.py ("sports-factors/2"), computed from the game
 store only - no provider is called here. No look-ahead: a game's result is used only if the game ENDED before `as_of`
 (stored last-play time), snapshots (lines, injuries, ratings, weather, prop lines) only if observed before it, and
 EPA-based factors only when the frozen expected-points table was trained on games that all ended before it.
@@ -293,10 +293,23 @@ def _rest(data, team_id, start):
     return (s - max(prev)).total_seconds() / 86400, sum(1 for t in prev if t >= s - timedelta(days=4))
 
 
+# the card's definite-out statuses (card_grade_inputs.DEFINITE_OUT, ESPN's raw spelling): Questionable / Doubtful /
+# Day-To-Day are not outs and never listed (no-hedge rule)
+DEFINITE_OUT = ("out", "injured reserve", "suspension", "suspended")
+
+
 def _injuries(db, league, team_id, as_of):
+    """One team's definite outs in the newest league report before as_of -> list, or None when no report is held or
+    the held report is one written before the collector fix of 2026-12-04 (every athlete_id stored as "None"): its
+    rows cannot be joined, so nothing is claimed from it (not "none") until the next injuries pass replaces it."""
     inj, _ = _snapshot(db, league, "league", "injuries", as_of)
-    return [i for i in inj or [] if str(i.get("team_id")) == str(team_id)
-            and (i.get("status") or "").lower() in ("out", "doubtful")]
+    if inj is None:
+        return None
+    ok = [i for i in inj if str(i.get("athlete_id") or "").isdigit()]
+    if inj and not ok:
+        return None
+    return [i for i in ok if str(i.get("team_id")) == str(team_id)
+            and (i.get("status") or "").strip().lower() in DEFINITE_OUT]
 
 
 def _power(db, league, team_id, as_of):
@@ -449,23 +462,27 @@ def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min):
     out_list = _injuries(db, data.lg["key"], team_id, data.as_of)
     names_, vac_min, vac_use, top = [], 0.0, 0.0, None
     tm = [r for r in data.by_team.get(str(team_id), []) if r["season"] >= data.season - 1]
-    for i in out_list:
+    for i in out_list or []:
         aid = str(i.get("athlete_id"))
         if aid == str(ath):
             continue
-        r = [x for x in tm if x["athlete_id"] == aid and x.get("played") == 1]
+        names_.append(i.get("player"))          # every definite out, as on the card's Overview list
+        # vacated = their CURRENT-season minutes / usage (contract: "their season minutes"); a player out all season
+        # (or with last season's games only) vacates nothing this season
+        r = [x for x in tm if x["athlete_id"] == aid and x.get("played") == 1 and x["season"] == data.season]
         if not r:
             continue
-        names_.append(i.get("player"))
         mpg = _mean([x["min"] for x in r]) or 0
         vac_min += mpg
         vac_use += (_div(S(r, "used"), S(r, "tm_used_on")) or 0) * mpg / 48   # share of the team's 48 minutes
         if top is None or mpg > top[1]:
             top = (aid, mpg)
-    out["teammates_out"] = ", ".join(n for n in names_ if n) or ("none" if _snapshot(
-        db, data.lg["key"], "league", "injuries", data.as_of)[0] is not None else None)
-    out["vacated_min"] = _r(vac_min, 1)
-    out["vacated_usage"] = _r(vac_use, 3)
+    if out_list is None:                        # no usable report: nothing is claimed (rows left out, not 0 / "none")
+        missing["teammates_out"] = "no injury report with player ids before as_of"
+    else:
+        out["teammates_out"] = ", ".join(n for n in names_ if n) or "none"
+        out["vacated_min"] = _r(vac_min, 1)
+        out["vacated_usage"] = _r(vac_use, 3)
     if top:
         mate = {x["event_id"]: x.get("played") for x in tm if x["athlete_id"] == top[0]}
         me = [r for r in data.player_games(ath) if r["season"] >= data.season - 1 and r.get("min")]
@@ -478,7 +495,7 @@ def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min):
         else:
             missing["with_without_delta"] = f"fewer than 3 games with and without the top teammate out ({len(wo)})"
     else:
-        missing["with_without_delta"] = "no teammate listed Out / Doubtful"
+        missing["with_without_delta"] = "no teammate listed Out"
     if ewm_min is not None:
         proj = ewm_min
         if out.get("role_change") and abs(out["role_change"]) >= 4:
@@ -578,9 +595,12 @@ def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing):
     if days is not None:
         out["short_week"] = days < 6
         out["off_bye"] = days >= 10
-    out_list = [i for i in _injuries(db, data.lg["key"], team_id, data.as_of) if str(i.get("athlete_id")) != str(ath)]
-    out["teammates_out"] = ", ".join(i.get("player") or "" for i in out_list) or ("none" if _snapshot(
-        db, data.lg["key"], "league", "injuries", data.as_of)[0] is not None else None)
+    out_list = _injuries(db, data.lg["key"], team_id, data.as_of)
+    if out_list is None:                        # no usable report: nothing is claimed (rows left out, not 0 / "none")
+        missing["teammates_out"] = "no injury report with player ids before as_of"
+        return
+    out_list = [i for i in out_list if str(i.get("athlete_id")) != str(ath)]
+    out["teammates_out"] = ", ".join(i.get("player") or "" for i in out_list) or "none"
     tm = [r for r in data.by_team.get(str(team_id), []) if r["season"] == data.season]
     vac = 0.0
     for i in out_list:

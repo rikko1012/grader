@@ -219,7 +219,7 @@ export function panels(X) {
     const out = [], ln = Number(r.offer.line), stat = esc(r.market.stat_label), games = S.games || [], opp = S.next_opp || r.player.opponent || '';
     const fc = S.forecast, det = S.detail;
     /* every factor: the forecast's own inputs (used) and the matchup engine's values (weight 0) */
-    const eng = (S.engine?.rows || []).filter(x => x.label && x.value != null && !(typeof x.value === 'string' && HEDGE.test(x.value)));
+    const eng = (S.engine?.rows || []).filter(x => x.label && !HEDGE.test(x.label) && x.value != null && !(typeof x.value === 'string' && HEDGE.test(x.value)));
     const val = v => typeof v === 'boolean' ? (v ? 'Yes' : 'No') : num(v) ? n(v, Math.abs(v) < 10 ? 2 : 1) : esc(String(v));
     const fRows = [...(fc?.inputs || []).filter(x => x.label && x.value != null).map(x => [esc(x.label), val(x.value), true]),
       ...eng.map(x => [`${esc(x.label)}${x.n ? ` <small>n=${esc(x.n)}</small>` : ''}`, val(x.value), 0])];
