@@ -1302,7 +1302,8 @@
     var p = poolOf(r, doc, id);
     if (!p) return '';
     var by = {}, order = [];
-    p.games.forEach(function (g) { if (!by[g.name]) { by[g.name] = []; order.push(g.name); } by[g.name].push(g); });
+    var seen = {};   /* two spellings of one character are one chip (the first spelling seen names it) */
+    p.games.forEach(function (g) { var k = window.ScoutArt ? window.ScoutArt.key(p.kind, g.name) : g.name; if (!seen[k]) { seen[k] = g.name; by[g.name] = []; order.push(g.name); } by[seen[k]].push(g); });
     order.sort(function (a, b) { return by[b].length - by[a].length; });
     var sel = POOLSEL[id] && by[POOLSEL[id]] ? POOLSEL[id] : null;
     var cnt = function (n) { return n + (p.kind === 'hero' ? (n === 1 ? ' map' : ' maps') : (n === 1 ? ' game' : ' games')); };
@@ -1365,10 +1366,11 @@
     var sel = CHSEL[id] != null && CHSEL[id] < n ? CHSEL[id] : -1;   /* no bar picked until the member taps one */
     var state = function (v) { return line == null ? '' : v === line ? 'is-push' : side ? ((side === 'over' ? v > line : v < line) ? 'is-hit' : 'is-miss') : v > line ? 'is-over' : 'is-under'; };
     var word = function (v) { return line == null ? '' : v === line ? 'Push at ' + line : (v > line ? 'Over ' : 'Under ') + line + ' by ' + raw(Math.abs(v - line)); };
-    var pick = r.sport === 'lol' ? POOLSEL[id] : null;
-    if (pick && !list.some(function (g) { return (g.champs || []).indexOf(pick) >= 0; })) pick = null;
+    var pick = r.sport === 'lol' && POOLSEL[id] && window.ScoutArt ? window.ScoutArt.key('champ', POOLSEL[id]) : null;
+    var hasPick = function (g) { return (g.champs || []).some(function (c) { return c && window.ScoutArt.key('champ', c) === pick; }); };
+    if (pick && !list.some(hasPick)) pick = null;
     var bars = list.map(function (g, i) {
-      return '<button type="button" class="v3p-c2__bar ' + state(g.value) + (pick ? ((g.champs || []).indexOf(pick) >= 0 ? ' is-pool' : ' is-off') : '') + '" data-v3p-bar="' + i + '" aria-pressed="' + (i === sel) + '" style="--h:' + Math.max(3, g.value / hi * 100).toFixed(1) + '%"'
+      return '<button type="button" class="v3p-c2__bar ' + state(g.value) + (pick ? (hasPick(g) ? ' is-pool' : ' is-off') : '') + '" data-v3p-bar="' + i + '" aria-pressed="' + (i === sel) + '" style="--h:' + Math.max(3, g.value / hi * 100).toFixed(1) + '%"'
         + ' aria-label="' + esc([shortDate(g.date), g.opponent ? 'vs ' + g.opponent : '', raw(g.value) + ' ' + stat, word(g.value)].filter(Boolean).join(', ')) + '"><b class="sc-num">' + esc(raw(g.value)) + '</b><i></i><small>' + esc(shortDate(g.date)) + '</small></button>';
     }).reverse().join('');
     var t = line != null ? split(list, line) : null, avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length, med = median(vals);

@@ -13,7 +13,8 @@ from tests.test_workspace_all_sports import env  # noqa: F401
 
 N = 700
 PATHS = (("/v3/font/inter-latin.woff2", "font/woff2"), ("/v3/font/manrope-latin.woff2", "font/woff2"),
-         ("/v3/photo/map-mirage-320.webp", "image/webp"), ("/v3/photo/map-inferno-640.webp", "image/webp"))
+         ("/v3/photo/map-mirage-320.webp", "image/webp"), ("/v3/photo/map-inferno-640.webp", "image/webp"),
+         ("/v3/photo/champ-ahri.webp", "image/webp"), ("/v3/photo/hero-antimage.webp", "image/webp"))
 
 
 @pytest.fixture
@@ -51,7 +52,8 @@ def test_700_members_get_fonts_and_map_photos(big_queue, env, monkeypatch):
         c.request("GET", PATHS[0][0], headers={"Cookie": f"{whop_auth.COOKIE}=good-x", "If-None-Match": etag})
         r = c.getresponse(); r.read()
         assert r.status == 304
-        for bad in ("/v3/font/evil.woff2", "/v3/photo/map-evil-320.webp", "/v3/photo/manifest.json", "/v3/font/LICENSE.txt"):
+        for bad in ("/v3/font/evil.woff2", "/v3/photo/map-evil-320.webp", "/v3/photo/manifest.json", "/v3/font/LICENSE.txt", "/v3/photo/art-manifest.json",
+                    "/v3/photo/champ-evil.webp", "/v3/photo/art-manifest.webp"):
             c.request("GET", bad, headers={"Cookie": f"{whop_auth.COOKIE}=good-x"})
             r = c.getresponse(); r.read()
             assert r.status != 200, bad

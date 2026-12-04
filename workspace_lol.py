@@ -116,9 +116,12 @@ def read_series(con, pids):
     since = (datetime.now(timezone.utc) - timedelta(days=HISTORY_DAYS)).strftime("%Y-%m-%d")
     out, names = {}, {}
     for pid in pids:
-        rows = con.execute(
-            "SELECT p.sid, p.game_n, p.start_utc, p.kills, p.deaths, p.assists, p.cs, p.champion, p.opp_tid, s.best_of, s.status, s.ff, g.remake, g.ff AS gff FROM c_player_games p "
-            "JOIN c_series s ON s.sid = p.sid LEFT JOIN c_games g ON g.gid = p.gid WHERE p.pid = ? AND p.start_utc >= ? ORDER BY p.start_utc DESC LIMIT ?", (pid, since, HISTORY_GAMES)).fetchall()
+        sql = ("SELECT p.sid, p.game_n, p.start_utc, p.kills, p.deaths, p.assists, p.cs, p.champion, p.opp_tid, s.best_of, s.status, s.ff, g.remake, g.ff AS gff FROM c_player_games p "
+            "JOIN c_series s ON s.sid = p.sid LEFT JOIN c_games g ON g.gid = p.gid WHERE p.pid = ? AND p.start_utc >= ? ORDER BY p.start_utc DESC LIMIT ?")
+        try:
+            rows = con.execute(sql, (pid, since, HISTORY_GAMES)).fetchall()
+        except sqlite3.OperationalError:               # cl-6: a database without the champion column still gives the series (no art)
+            rows = con.execute(sql.replace("p.champion,", "NULL AS champion,"), (pid, since, HISTORY_GAMES)).fetchall()
         by, order = {}, []
         for r in rows:
             if r["status"] != "complete" or r["ff"] or r["gff"] or r["remake"]:
@@ -138,7 +141,7 @@ def read_series(con, pids):
     return out
 
 
-def series_values(series, stat, scope, best_of=None):
+def series_values(series, stat, scope, best_of=None, champs=False):
     """Newest-first values of this stat on these maps: every game in scope that was played, the way a line settles. A best-of-one has
     no Maps 1-2, and Maps 1-3 needs a series that could reach three games. best_of = the LINE's series length: on a best-of-5 line games
     1-3 are always played, so only past series where all three were played count (a best-of-3 that ended 2-0 is a 2-game total and is
@@ -162,9 +165,9 @@ def series_values(series, stat, scope, best_of=None):
             continue
         total = sum(vals)
         out.append({"date": s["date"], "opponent": s.get("opponent") or "", "value": round(total, 2) if stat == "fantasy_points" else total, "values": vals, "maps": [f"Game {n}" for n in sorted(games)]})
-        champs = [games[n].get("champion") or None for n in sorted(games)]
-        if any(champs):                                 # cl-6: the champion he played in each counted game (display only, never read by a grade)
-            out[-1]["champs"] = champs
+        played = [games[n].get("champion") or None for n in sorted(games)] if champs else ()
+        if any(played):                                 # cl-6, the card's line doc only: the champion he played in each counted game
+            out[-1]["champs"] = played                  # (display only; the board, the books view and every tally never ask for it)
     return out
 
 
@@ -618,7 +621,7 @@ def line_doc(srv, book, rid):
     if x is None:
         return 404, {"error": "not found"}
     rec = json.loads(x["rec"])
-    values = series_values(_SNAP["series"].get(x["pid"]), x["stat"], x["scope"], _bo((rec.get("event") or {}).get("best_of")))
+    values = series_values(_SNAP["series"].get(x["pid"]), x["stat"], x["scope"], _bo((rec.get("event") or {}).get("best_of")), champs=True)
     books = []
     for bk, i in _SNAP["props"].get((x["eid"], x["pkey"], x["stat"], x["period"]), []):
         o = _SNAP["index"].get((bk, i))
