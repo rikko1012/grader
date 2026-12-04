@@ -1429,6 +1429,14 @@ def _limited(h, srv, bucket, member, limit):
     return True
 
 
+def _member_labels_on():
+    """ml-1204 (sports/member_labels.py, default ON): member pages print no hedge / status placeholders. Off (either flag = 0) the
+    /me features carry old_member_labels so the hub prints the old wording; ON the /me answer is unchanged. Same rule as
+    sports.member_labels.on() (root modules never import sports/ - sports/tests/test_sports_isolation.py)."""
+    return not any((os.environ.get(k) or "").strip().lower() in ("0", "false", "off", "no")
+                   for k in ("SPORTS_MEMBER_LABELS_1204", "SCOUT_MEMBER_LABELS_1204"))
+
+
 def _reviews_page_on():
     import reviews
     return reviews.page_on()
@@ -1445,6 +1453,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1',
                                      **({"reviews": True} if _reviews_page_on() else {}),
                                      "background_alerts": bool(workspace_alerts.configured()),
+                                     **({"old_member_labels": True} if not _member_labels_on() else {}),   # ml-1204 rollback only
                                      "market_tools": os.getenv('SCOUT_MARKET_TOOLS')=='1', "book_links": bool(srv.PP_OPEN_LINK),
                                      **({"ui_tokens": True} if os.getenv('SCOUT_UI_TOKENS', '').strip() == '1' else {}),
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),

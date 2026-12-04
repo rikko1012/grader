@@ -452,7 +452,8 @@ def handle(path, query, allowed, admin, member=None):
     if path == "/sports":
         if not flags.on("SPORTS_UI"):
             return _json(404, {"error": "not found"})
-        return 200, page(), "text/html; charset=utf-8"
+        from . import member_labels                     # ml-1204 rollback switch (flag ON: the same bytes)
+        return 200, member_labels.mark_html(page()), "text/html; charset=utf-8"
     if not flags.on("SPORTS_API"):
         return _json(404, {"error": "not found"})
     key, entry, _ = match(path)

@@ -190,6 +190,13 @@
   function usableBooks(mk, now) { return mk && mk.bk ? mk.bk.filter(function (b) { return bookUsable(b, now); }) : []; }
   function hiddenBooks(mk, now) { return mk && mk.bk ? mk.bk.filter(function (b) { return !bookUsable(b, now); }) : []; }
   function marketShown(c) { return !!(c && c.n > 0); }
+  // ml-1204 (sports/member_labels.py): no hedge / status labels on member pages. The server marks <html data-ml="0"> only when
+  // SPORTS_MEMBER_LABELS_1204=0 / SCOUT_MEMBER_LABELS_1204=0 (rollback: the old wording); unmarked = the fixed wording.
+  function oldLabels() {
+    try { return typeof document !== "undefined" && document.documentElement.getAttribute("data-ml") === "0"; } catch (e) { return false; }
+  }
+  var KALSHI_MAX_S = 1800;                // po-1204 price-age limit (30 min): a Kalshi rung observed longer ago is left out
+  function rungShown(k, now) { var a = ageSeconds(k && k.last_seen_at, now); return oldLabels() || (a !== null && a <= KALSHI_MAX_S); }
   function pct0(p) {                      // board table / cards / market lines: the SAME 0.1% text as pct() (audit
     if (p === null || p === undefined || !isFinite(p)) return null;   // 2026-10-26: one quote, one number on every surface)
     return pct(p);
@@ -311,7 +318,7 @@
              BOOKS: BOOKS, matchesFilters: matchesFilters, bookName: bookName, marketFor: marketFor,
              marketLabel: marketLabel, bookPrice: bookPrice, bookChance: bookChance, bookStatus: bookStatus,
              KINDS: KINDS, STALE_S: STALE_S, isBook: isBook, fresh: fresh, quoteHasPrice: quoteHasPrice,
-             quoteShown: quoteShown, bookUsable: bookUsable, usableBooks: usableBooks, hiddenBooks: hiddenBooks,
+             quoteShown: quoteShown, oldLabels: oldLabels, rungShown: rungShown, KALSHI_MAX_S: KALSHI_MAX_S, bookUsable: bookUsable, usableBooks: usableBooks, hiddenBooks: hiddenBooks,
              marketShown: marketShown, plural: plural, modelSource: modelSource, pct0: pct0, kindOf: kindOf,
              kindLabel: kindLabel, KIND_LABEL: KIND_LABEL, wholeLine: wholeLine, validationText: validationText,
              validationState: validationState, GATE_N: GATE_N, GATE_RULE: GATE_RULE, int: int,

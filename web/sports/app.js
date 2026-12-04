@@ -265,9 +265,11 @@
       var old = Object.keys(manifest.platforms || {}).filter(function (p) {
         var a = S.ageSeconds(manifest.platforms[p].last_observed_at); return a !== null && a > STALE_QUOTE_S;
       });
-      if (old.length && !(built !== null && built > STALE_SNAPSHOT_S)) {
-        out.push('<div class="sw-banner warn">Not observed in the last 30 min: ' + old.map(function (p) {
-          return esc(bookName(p)) + " (" + esc(S.age(manifest.platforms[p].last_observed_at)) + ")"; }).join(", ") + ".</div>");
+      // ml-1204: no "not observed" banner on member pages - each book price past its age limit is already left out per quote
+      // (S.quoteShown / S.usableBooks, Kalshi rungs S.rungShown); the footer keeps the plain "observed N ago" facts
+      if (old.length && !(built !== null && built > STALE_SNAPSHOT_S) && S.oldLabels()) {
+        /* ml-1204 legacy */out.push('<div class="sw-banner warn">Not observed in the last 30 min: ' + old.map(function (p) {
+          return esc(bookName(p)) + " (" + esc(S.age(manifest.platforms[p].last_observed_at)) + ")"; }).join(", ") + ".</div>");/* /ml-1204 legacy */
       }
     }
     banner.innerHTML = out.join("");
@@ -471,7 +473,7 @@
           var c = e.coverage, plat = Object.keys(c.by_platform || {}).filter(function (p) { return c.by_platform[p] > 0; }).sort().map(function (p) { return esc(bookName(p)) + " " + S.int(c.by_platform[p]); }).join(" · ");
             return '<article class="sw-game" aria-label="' + esc(matchup(e)) + '"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">' +
               '<a class="sw-gamelink" href="#/game/' + encodeURIComponent(e.event_id) + '">' + esc(teamAbbr(e.away)) + " @ " + esc(teamAbbr(e.home)) + "</a>" +
-              (e.status && e.status !== "scheduled" ? '<span class="sw-tag live">' + esc(L.eventStatus(e.status)) + "</span>" : e.started ? '<span class="sw-tag live">Started</span>' : "") + "</div>" +
+              (e.status && e.status !== "scheduled" && L.eventStatus(e.status) ? '<span class="sw-tag live">' + esc(L.eventStatus(e.status)) + "</span>" : e.started ? '<span class="sw-tag live">Started</span>' : "") + "</div>" +
               '<div class="sw-muted sw-small">' + esc(e.away.name || "") + " at " + esc(e.home.name || "") + "</div>" +
               "<div><b>" + esc(S.localTime(e.start_utc)) + "</b></div>" +
               gameLines(e) +
@@ -726,7 +728,7 @@
         '<a class="sw-line" href="' + marketHref(m, q) + '"><span class="sw-k">Line</span> ' + S.line(q.l) +
         ' <span>' + esc(B.stats[m.st] || m.st) + ' · ' + esc(bookName(q.p)) + '</span></a></div>' +
         scoutBlock(m, q, f, B) + marketBlock(m, q, f, B) +
-        (!S.fresh(q.t, Date.now()) ? '<div class="sw-small sw-stale" role="note">Line not re-confirmed by ' + esc(bookName(q.p)) + " for " + esc(S.age(q.t).replace(/ ago$/, "")) + "</div>" : "") +
+        (!S.fresh(q.t, Date.now()) && S.oldLabels() ? /* ml-1204 legacy */'<div class="sw-small sw-stale" role="note">Line not re-confirmed by ' + esc(bookName(q.p)) + " for " + esc(S.age(q.t).replace(/ ago$/, "")) + "</div>"/* /ml-1204 legacy */ : "") +   // ml-1204: "Observed N ago" below is the fact
         '<div class="sw-offer-meta">' + esc(offeredText(q.o)) + priceText(q) + ' · Observed ' + esc(S.age(q.t)) +
         (q.v !== 'standard' && q.v !== 'balanced' && q.v !== 'one_sided' ? ' · ' + esc(q.v) : '') +
         (q.m ? ' · Multipliers O ' + S.mult(q.m[0]) + ' / U ' + S.mult(q.m[1]) : '') + '</div>' +
@@ -940,7 +942,7 @@
       var gl = gameLines(e), tc = teamContext(e);
       main.innerHTML = '<p class="sw-crumbs"><a href="#/slate?lg=' + state.lg + '">Slate</a> › Match context</p>' +
         '<div class="sw-eyebrow">' + state.lg.toUpperCase() + ' · Match context</div><h1 class="sw-h1">' + esc(e.away.name || teamAbbr(e.away)) + " at " + esc(e.home.name || teamAbbr(e.home)) + "</h1>" +
-        '<p class="sw-sub"><b>' + esc(S.localTime(e.start_utc)) + "</b> · " + esc(L.eventStatus(e.status)) + (e.reschedules.length ? " · rescheduled " + e.reschedules.length + "x" : "") + "</p>" +
+        '<p class="sw-sub"><b>' + esc(S.localTime(e.start_utc)) + "</b>" + (L.eventStatus(e.status) ? " · " + esc(L.eventStatus(e.status)) : "") + (e.reschedules.length ? " · rescheduled " + e.reschedules.length + "x" : "") + "</p>" +
         (gl || tc ? '<section class="sw-panel" aria-labelledby="sw-tc-h"><h2 id="sw-tc-h">Game and team context</h2>' + gl + tc + "</section>" : "") +
         '<section class="sw-panel" aria-labelledby="sw-inj-h"><h2 id="sw-inj-h">Injury report</h2><div class="sw-grid2">' + injList(e.away) + injList(e.home) + "</div></section>" +
         (e.context_check ? Object.keys(e.context_check.by_forecast_at || {}).sort().reverse().map(function (at, i) {
@@ -1120,6 +1122,7 @@
           h += factorsSection(state.lg, m, fc);
         }
         var rungs = m.kalshi.filter(function (k) {      // a rung with no YES bid and no ask has no price: not listed
+          if (!S.rungShown(k, Date.now())) return false;   // ml-1204: a rung observed more than 30 min ago (po-1204 limit) is left out
           var s = k.sides && k.sides[0]; return s && ((s.bid !== null && s.bid !== undefined) || (s.ask !== null && s.ask !== undefined));
         });
         if (rungs.length) {
@@ -1155,7 +1158,7 @@
               (chanceWithheld(q) ? WITHHELD_HTML : '<div class="sw-sides">' + ["over", "under", "push"].map(function (k) { return '<div class="sw-side"><span class="sw-k sw-small sw-faint">' + (k === "push" ? "Push" : (k === "over" ? "Over " : "Under ") + S.line(q.line)) + '</span><div class="sw-v sw-p ' + k + '">' + S.pct((q.cal || lr)["p" + k[0]]) + "</div></div>"; }).join("") + "</div>") + gradeLine(q) + slipButtons(q, null) + "</section>";
           }
           return h + '<p class="sw-muted">Projection unavailable: ' + esc(q.no_fc || (mk.capability !== "supported" ? (mk.capability_reason || "market not supported by the Grader model") :
-            q.gradable ? "no Grader forecast for this line in the last run" : (q.not_gradable_because || []).map(L.gateReason).join("; "))) + "</p>" + slipButtons(q, null) + "</section>";
+            q.gradable ? "no Grader forecast for this line in the last run" : ((q.not_gradable_because || []).map(L.gateReason).filter(Boolean).join("; ") || "Not settled by Grader"))) + "</p>" + slipButtons(q, null) + "</section>";
         }
         var n = S.forecastNumbers(fc, q.cal && q.cal.f === fc.forecast_id ? q.cal : null), wh = chanceWithheld(q);
         var sides = {}; q.sides.forEach(function (s) { sides[s.side] = s; });
