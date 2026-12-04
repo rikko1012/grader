@@ -179,7 +179,7 @@ def test_iter_offers_by_stat_unchanged_by_the_index(db):
 
 
 def test_migration_8_is_additive_and_applied(db):
-    assert store._level(db) == 8
+    assert store._level(db) == store.MIGRATIONS[-1][0] >= 8      # applied (fc-confirm-1204 added migration 9 after it)
     names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
     assert {"records_offer_seen", "records_current_stat"} <= names
     for st in dict(store.MIGRATIONS)[8]:
