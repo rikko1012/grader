@@ -9,7 +9,8 @@ leg, and an Auto-build generate. Crowd 1 starts from empty caches (every board b
 ("cards") reads only the 3 cards with every player file cached and every card body dropped: line_doc in full for 2,100 cards.
 
 Tree-agnostic: the same file times origin/main on the same rows (cs2_scout_ops/logs/combined_1204/LOAD700.md); LOAD700_BASELINE=1
-skips the branch-only checks (main prints the chances it never withheld), LOAD700_OUT=<path> writes the timings as JSON."""
+skips the branch-only checks (main prints the chances it never withheld), LOAD700_OUT=<path> writes the timings as JSON,
+LOAD700_RECHECK_LAST=1 moves the recheck after generate (the coupling check in LOAD700.md)."""
 import http.client
 import json
 import os
@@ -89,16 +90,24 @@ def _one(c, port, method, path, body, cookie):
     return errs[-1], 0.0, b"", None, errs
 
 
+def _rss():
+    """(rss bytes, peak working set bytes) of this process; (0, 0) where psutil is not installed (CI's requirements-test.txt
+    has no psutil: the timings and checks still run, only the memory numbers are absent)."""
+    try:
+        import psutil
+    except ImportError:
+        return 0, 0
+    mi = psutil.Process().memory_info()
+    return mi.rss, getattr(mi, "peak_wset", 0)
+
+
 def _rss_sampler(stop, out):
-    import psutil
-    p = psutil.Process()
     while not stop.is_set():
-        out[0] = max(out[0], p.memory_info().rss)
+        out[0] = max(out[0], _rss()[0])
         time.sleep(0.02)
 
 
 def test_700_members_on_held_withheld_elig_and_one_sided_rows(big_queue, env, monkeypatch):
-    import psutil
     for k in list(os.environ):
         if k.startswith("EXPANSION_") or k in FLAGS:
             monkeypatch.delenv(k, raising=False)            # the shipped defaults of both trees
@@ -148,13 +157,16 @@ def test_700_members_on_held_withheld_elig_and_one_sided_rows(big_queue, env, mo
         bk_a, id_a = cards["nba"][(i * 7) % len(cards["nba"])]
         bk_f, id_f = cards["nfl"][(i * 11) % len(cards["nfl"])]
         legs = [leg(wh_nba[i % len(wh_nba)]), leg(free_nba[i % len(free_nba)])]
-        return [("board_nba", "GET", "board?sport=nba", None), ("board_nfl", "GET", "board?sport=nfl", None),
+        out = [("board_nba", "GET", "board?sport=nba", None), ("board_nfl", "GET", "board?sport=nfl", None),
                 ("board_soccer", "GET", "board?sport=soccer", None), ("board_tennis", "GET", "board?sport=tennis", None),
                 ("card_nba", "GET", f"line?sport=nba&book={bk_a}&id={id_a}", None),
                 ("card_nfl", "GET", f"line?sport=nfl&book={bk_f}&id={id_f}", None),
                 ("card_exp", "GET", f"line?sport={sp_e}&book={bk_e}&id={id_e}", None),
                 ("recheck", "POST", "recheck", {"legs": legs, "entry_types": {}}),
                 ("generate", "GET", "generate?platform=prizepicks&type=power&slips=3&picks=2&sports=nba,nfl", None)]
+        if os.environ.get("LOAD700_RECHECK_LAST") == "1":     # coupling check: recheck after generate (cards stay at 4:7)
+            out.append(out.pop(7))
+        return out
 
     def member(i, phase):
         out, harness, c, info = [], [], None, Counter()
@@ -185,7 +197,6 @@ def test_700_members_on_held_withheld_elig_and_one_sided_rows(big_queue, env, mo
             for k in [k for k in server._RESULTS if isinstance(k, tuple) and "ws_line" in k]:
                 del server._RESULTS[k]
 
-    proc = psutil.Process()
     keep = ("grade", "side", "p_side", "units", "chance_withheld", "hold", "offer_fact")
     result = {"members": N, "fixture_build_s": round(fx_s, 2), "counts": counts, "phases": {},
               "samples": {sp: [[r["player"]["name"], r["offer"]["platform"], r["offer"]["line"],
@@ -195,7 +206,7 @@ def test_700_members_on_held_withheld_elig_and_one_sided_rows(big_queue, env, mo
             reset()
         if phase == "cards":
             warm_players_drop_cards()
-        stop, peak = threading.Event(), [proc.memory_info().rss]
+        stop, peak = threading.Event(), [_rss()[0]]
         rss0 = peak[0]
         th = threading.Thread(target=_rss_sampler, args=(stop, peak), daemon=True)
         th.start()
@@ -220,8 +231,7 @@ def test_700_members_on_held_withheld_elig_and_one_sided_rows(big_queue, env, mo
                                    "harness_errors": dict(harness),
                                    "card_detail": {"|".join(k): v for k, v in sorted(info.items())},
                                    "rss_mb_start": round(rss0 / 2**20, 1), "rss_mb_peak": round(peak[0] / 2**20, 1)}
-    mi = proc.memory_info()
-    result["peak_wset_mb"] = round(getattr(mi, "peak_wset", 0) / 2**20, 1)
+    result["peak_wset_mb"] = round(_rss()[1] / 2**20, 1)
     if os.environ.get("LOAD700_OUT"):
         with open(os.environ["LOAD700_OUT"], "w", encoding="utf-8") as f:
             json.dump(result, f, indent=1)
@@ -231,13 +241,15 @@ def test_700_members_on_held_withheld_elig_and_one_sided_rows(big_queue, env, mo
         assert v["non_200"] == 0, (phase, v["codes"])
         assert v["wall_s"] < 240, (phase, v["wall_s"])
     cd = result["phases"]["cards"]["card_detail"]
-    assert cd.get("card_nba|ladder", 0) > N // 2 and cd.get("card_nfl|ladder", 0) > N // 2, cd   # the ladder path really ran
+    for c in ("card_nba", "card_nfl"):      # the player-file path really ran (a withheld record's own card: ladder [] by design)
+        assert cd.get(c + "|ladder", 0) + cd.get(c + "|detail_empty", 0) > N // 2, cd
     if baseline:
         return
     # ---- branch checks: the rows the change touches are really on the board (the timing is not of an empty path)
     for sp in ("nba", "nfl", "soccer", "tennis"):
         assert counts[sp]["withheld"] > 0 and counts[sp]["withheld_printing"] == 0, (sp, counts[sp])
     assert all(counts[sp]["one_sided_fact"] > 0 for sp in counts), counts
+    assert cd.get("card_nba|detail_empty", 0) > 0 and cd.get("card_nfl|detail_empty", 0) > 0, cd   # withheld cards: no ladder
     # a role-held prop (kind 2: rg-1203 on its BetRivers line): the PrizePicks sibling's card keeps only unheld quoted rungs
     sib = next(r for r in boards["nba"] if r["player"]["name"] == "NBA Player 0002" and r["offer"]["platform"] == "prizepicks")
     st, _, raw, c, _ = _one(None, env.port, "GET", f"line?sport=nba&book=prizepicks&id={sib['offer']['offer_id']}", None,
