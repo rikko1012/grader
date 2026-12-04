@@ -250,6 +250,7 @@ def test_lines_fetch_reports_429s_without_changing_the_answer_or_the_exception(t
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
     monkeypatch.setenv('SCOUT_SOCCER_ENABLED', '1')
     monkeypatch.delenv('SCOUT_SOCCER_PP_LEAGUES', raising=False)
+    monkeypatch.setenv('SPORTS_PP_SHARED_HOLDS', '0')     # lines-holds-1204: the rollback path = this read exactly as before
     monkeypatch.setattr(net, 'backoff', lambda attempt, **k: 0)
     monkeypatch.setattr(net, '_GAPS', {}, raising=False)
     monkeypatch.setattr(net, 'DEFAULT_GAP', 0)

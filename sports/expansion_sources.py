@@ -219,3 +219,99 @@ def get_text(sport, url, max_bytes=2_000_000, **kwargs):
             raise ValueError('response too large')
         return r.content.decode('utf-8-sig', errors='replace')
     return _held(sport, url, send)
+
+
+COOL_S = 60                     # lines-holds-1204: a PrizePicks 429 with NO Retry-After (any consumer, any process)
+                                # pauses the NBA / NFL read this long - the soccer job's COOL_S for another consumer
+
+
+def _pp_shared_until(path, host):
+    """Epoch seconds before which the NBA / NFL read must not send to `host`, from the shared store, else 0.0:
+    the shared Retry-After hold (copied into this process's net hold too) and, for PrizePicks with the 429 log on,
+    the latest 429 logged WITHOUT a Retry-After by any consumer (soccer, tennis, nba_nfl - another ingest process
+    included) + COOL_S. A 429 that carried a Retry-After is governed by its hold only. Fails open: a missing / locked /
+    broken store = no hold. The connection is closed before the caller sleeps."""
+    if path is None:
+        return 0.0
+    until = 0.0
+    try:
+        with closing(sqlite3.connect(path, timeout=3)) as con, con:
+            con.execute('CREATE TABLE IF NOT EXISTS holds (host TEXT PRIMARY KEY, until REAL NOT NULL)')
+            row = con.execute('SELECT until FROM holds WHERE host=?', (host,)).fetchone()
+            if row and row[0]:
+                net.hold(host, row[0])
+                until = float(row[0])
+            if host == PP_HOST and _events_on():
+                _events_table(con)
+                last = con.execute('SELECT MAX(at) FROM pp_events WHERE at > ? AND until IS NULL',
+                                   (time.time() - COOL_S,)).fetchone()
+                if last and last[0]:
+                    until = max(until, float(last[0]) + COOL_S)
+    except (sqlite3.Error, OSError, TypeError, ValueError):
+        return 0.0
+    return until
+
+
+def pp_consumer_read(consumer, url, send, budget=None, not_before=0.0):
+    """lines-holds-1204 (R9): one PrizePicks request of a consumer OUTSIDE the expansion jobs (the NBA / NFL lines ingest)
+    through the same shared request holds and cross-process pacing as soccer and tennis, recorded under `consumer`.
+    Order: the shared hold / 429 pause (and the caller's own `not_before`) is checked first: one still in force is
+    WAITED OUT when it fits budget[0] (seconds left for this read's waits; default net.MAX_SLEEP_S, as net._request and
+    the soccer / tennis _held), else the read fails at once with HttpError(held=True): no request, no pace slot, no 429
+    event. Then the shared 3 s pace, then the hold is read AGAIN (one written while this read waited for its slot is
+    honoured the same way), then send(). This process's PrizePicks hold (a Retry-After the answer set) is copied to the
+    shared holds right after the send, and the 429s it drew are logged under `consumer`. Nothing is written to the
+    shared holds except a real Retry-After, so the soccer / tennis jobs behave exactly as before.
+    Fails open: a missing / locked / broken holds db never stops or changes the request, and never raises anything but
+    what send() raises (or held for a hold actually read). Only the PrizePicks host's hold is shared."""
+    host = urlsplit(url).hostname
+    budget = budget if budget is not None else [net.MAX_SLEEP_S]
+    try:
+        path = _path('soccer')                  # the one shared holds db (record_429 / pp_events live here too)
+    except (OSError, ValueError):
+        path = None
+    for _ in range(3):                          # bounded: hold -> pace -> hold again (a hold that keeps appearing)
+        for _ in range(3):
+            until = max(_pp_shared_until(path, host), net.holds().get(host, 0.0), float(not_before or 0.0))
+            remaining = until - time.time()
+            if remaining <= 0:
+                break
+            if remaining > budget[0]:
+                raise net.HttpError(429, url, '', not_before=until, held=True)
+            time.sleep(remaining + 0.05)        # in full, plus a margin: never send a moment early
+            budget[0] -= remaining + 0.05
+        else:
+            raise net.HttpError(429, url, '', not_before=until, held=True)
+        if path is None or not pace_gap_s(host):
+            break
+        try:
+            con = sqlite3.connect(path, timeout=10, isolation_level=None)
+            try:
+                _pace(con, host)
+            finally:
+                con.close()
+        except (sqlite3.Error, OSError):
+            break
+        until = max(_pp_shared_until(path, host), net.holds().get(host, 0.0))
+        if until <= time.time():
+            break
+    else:
+        raise net.HttpError(429, url, '', not_before=until, held=True)
+    before = net.count_429(urlsplit(url).netloc)
+    try:
+        return send()
+    finally:
+        mine = net.holds().get(host)
+        if path is not None and mine:
+            try:
+                with closing(sqlite3.connect(path, timeout=3)) as con, con:
+                    con.execute('CREATE TABLE IF NOT EXISTS holds (host TEXT PRIMARY KEY, until REAL NOT NULL)')
+                    con.execute('INSERT INTO holds(host,until) VALUES(?,?) ON CONFLICT(host) DO UPDATE SET '
+                                'until=max(holds.until,excluded.until)', (host, mine))
+            except (sqlite3.Error, OSError):
+                pass
+        if host == PP_HOST:
+            try:
+                record_429(consumer, net.count_429(urlsplit(url).netloc) - before)
+            except Exception:                   # noqa: BLE001 - reporting never replaces the answer or its exception
+                pass
