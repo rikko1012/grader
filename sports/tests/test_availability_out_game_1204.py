@@ -3,8 +3,10 @@
 Live case (2026-12-04): ESPN listed a player Out (status Out, fantasyStatus GTD, return date 12-05, entry for the 12-03
 game); his 12-06 00:30Z game (12-05 in New York) kept letters and stakes while his card said Out. Rule now:
   - Out + GTD + return date AFTER the game's US date -> held (no chance / letter / stake / leg) and shown Out;
-  - return date on / before the game's US date (expected back) -> not held, and NOT shown Out for that game;
-  - the slate keeps ESPN's dated report as read (not a card; its player count must stay true);
+  - a ruling (or Out + GTD) with no return date -> held and shown Out;
+  - return date on / before the game's US date (expected back) -> not held, and NOT shown Out for that game (card,
+    board tag, teammates list, slate / match context of that game);
+  - ESPN's designation for the entry unknown (archive unreadable, not yet archived) -> not held, shown as av-1;
   - Questionable / Doubtful / Day-to-day records never hold and are never turned into Out; NFL Out + QUESTIONABLE /
     DOUBTFUL and no designation still never hold, so they are not shown Out either.
 SPORTS_AVAIL_DATES_1204=0 restores av-1 exactly. Every name in the fixtures is a TEST FIXTURE."""
@@ -57,13 +59,25 @@ def test_out_with_a_non_ruling_designation_is_never_held_nor_shown_out(fs):
     assert av.shown_out(_live(), d, LIVE_GAME) is False
 
 
-def test_gtd_without_a_return_date_or_designation_is_not_held_nor_shown_out():
-    assert av.hold(_live(), dict(LIVE_DESIG, return_date=None), LIVE_GAME) is None
-    assert av.shown_out(_live(), dict(LIVE_DESIG, return_date=None), LIVE_GAME) is False
-    assert av.hold(_live(), None, LIVE_GAME) is None                      # designation unknown: never held
-    assert av.shown_out(_live(), None, LIVE_GAME) is False                # ... so not shown Out against a grade
+@pytest.mark.parametrize("st,fs", [("out", "OUT"), ("out", "GTD"), ("injured_reserve", "IR"), ("suspended", "SUSP")])
+def test_a_ruling_with_no_return_date_is_held_and_shown_out(st, fs, monkeypatch):
+    rec = inj(KAT, st, LIVE_REC["at"], as_of=LIVE_REC["as_of"])
+    d = dict(LIVE_DESIG, fantasy_status=fs, return_date=None)            # nothing says he is back before the game
+    assert av.hold(rec, d, LIVE_GAME) == f"av_{st}"
+    assert av.shown_out(rec, d, LIVE_GAME) is True
+    monkeypatch.setenv("SPORTS_AVAIL_DATES_1204", "0")                    # av-1: no return date was never held
+    assert av.hold(rec, d, LIVE_GAME) is None and av.shown_out(rec, d, LIVE_GAME) is True
+
+
+def test_unknown_designation_is_not_held_and_stays_shown():
+    # missing data never holds - and never removes a listed fact (archive unreadable, not yet archived, older entry)
+    assert av.hold(_live(), None, LIVE_GAME) is None
+    assert av.shown_out(_live(), None, LIVE_GAME) is True
     other = dict(LIVE_DESIG, espn_date="2026-11-30T18:05Z", return_date="2026-12-20")   # an older ESPN entry
-    assert av.hold(_live(), other, LIVE_GAME) is None and av.shown_out(_live(), other, LIVE_GAME) is False
+    assert av.hold(_live(), other, LIVE_GAME) is None and av.shown_out(_live(), other, LIVE_GAME) is True
+    # a bare Out ESPN sends with no designation for this same entry is known: not a ruling, not shown Out
+    bare = dict(LIVE_DESIG, fantasy_status=None, return_date=None)
+    assert av.hold(_live(), bare, LIVE_GAME) is None and av.shown_out(_live(), bare, LIVE_GAME) is False
 
 
 @pytest.mark.parametrize("st", ["questionable", "doubtful", "day_to_day", "probable"])
@@ -103,6 +117,10 @@ def _setup(tmp_path, monkeypatch, kat_rd, mate_rd, kat_fs="GTD", mate_fs="GTD"):
     return con, rid
 
 
+def _slate_inj(base_dir):
+    return {i["player_id"] for e in _slate(base_dir)["events"] for i in e["injuries"]}
+
+
 def _mates(pf):
     return [i["player_id"] for c in pf["factors"]["context"] if c["key"] == "teammates_out" for i in c["items"]]
 
@@ -117,13 +135,13 @@ def test_build_expected_back_keeps_the_grade_and_shows_no_out(tmp_path, monkeypa
     assert not [k for k in san["keys"] if k[0] == rid and k[2] == "av_out"]
     assert pf["injury"] is None                                                     # card: no Out label
     assert KAT not in board["injuries"]                                             # board tag: none
-    # the slate is ESPN's dated report as read (its count must stay true): unchanged
-    assert {i["player_id"] for e in _slate(tmp_path / "b")["events"] for i in e["injuries"]} == {KAT, MATE}
+    assert _slate_inj(tmp_path / "b") == set()                                      # slate / match context: none
     assert _mates(pf) == []                                                         # teammates list: no Out
     # rollback: av-1 exactly - not held, every listed record shown
     monkeypatch.setenv("SPORTS_AVAIL_DATES_1204", "0")
     board0, pf0, man0, _ = base._build(con, tmp_path / "c")
     assert pf0["injury"]["status"] == "out" and KAT in board0["injuries"] and _mates(pf0) == [MATE]
+    assert _slate_inj(tmp_path / "c") == {KAT, MATE}
     assert man0["availability"]["held_rows"] == {}
     assert [q.get("x") for q in base._quotes(pf0)] == [q.get("x") for q in qs]      # same signal either way
     con.close()
@@ -138,7 +156,7 @@ def test_build_out_for_the_game_is_held_and_shown_out(tmp_path, monkeypatch):
     assert man["availability"]["held_rows"] == {"av_out": 1}
     assert [k for k in san["keys"] if k[0] == rid][0][2] == "av_out"
     assert pf["injury"]["status"] == "out" and board["injuries"][KAT]["status"] == "out"
-    assert {i["player_id"] for e in _slate(tmp_path / "b")["events"] for i in e["injuries"]} == {KAT, MATE}
+    assert _slate_inj(tmp_path / "b") == {KAT, MATE}
     assert _mates(pf) == [MATE]
     # rollback: GTD is not a ruling under av-1 -> not held, Out still shown (the old disagreement, exactly)
     monkeypatch.setenv("SPORTS_AVAIL_DATES_1204", "0")
@@ -165,4 +183,39 @@ def test_build_questionable_record_is_unchanged(tmp_path, monkeypatch):
     board, pf, man, _ = base._build(con, tmp_path / "b")
     assert pf["injury"]["status"] == "questionable" and man["availability"]["held_rows"] == {}
     assert all((q.get("x") or {}).get("v") != "av-1" for q in base._quotes(pf))
+    con.close()
+
+
+def test_build_unreadable_archive_shows_what_av1_shows(tmp_path, monkeypatch):
+    con = store.connect()
+    base._world(con)
+    store.put(con, inj(KAT, "out", "2026-10-23T20:30:00Z"))
+    store.put(con, inj(MATE, "out", "2026-10-23T20:30:00Z", as_of="2026-10-23T17:00:00Z"))
+    monkeypatch.setenv("SPORTS_NEWS_DB", str(tmp_path / "none.db"))              # archive missing: designation unknown
+    board, pf, man, _ = base._build(con, tmp_path / "b")
+    monkeypatch.setenv("SPORTS_AVAIL_DATES_1204", "0")
+    board0, pf0, man0, _ = base._build(con, tmp_path / "c")
+    assert pf["injury"] == pf0["injury"] and pf["injury"]["status"] == "out"
+    assert board["injuries"] == board0["injuries"] and KAT in board["injuries"]
+    assert _mates(pf) == _mates(pf0) == [MATE]
+    assert _slate_inj(tmp_path / "b") == _slate_inj(tmp_path / "c") == {KAT, MATE}
+    assert man["availability"]["held_rows"] == man0["availability"]["held_rows"] == {}
+    assert [q.get("x") for q in base._quotes(pf)] == [q.get("x") for q in base._quotes(pf0)]
+    con.close()
+
+
+def test_build_nfl_shaped_non_rulings_are_neither_held_nor_shown_out(tmp_path, monkeypatch):
+    # ESPN's NFL report shapes on the same build path (the rule is league-free): early-week Out + QUESTIONABLE and IR
+    # designated to return (IR-R) with return dates after the game - not rulings (av-1), so not held and not listed Out
+    con = store.connect()
+    base._world(con)
+    store.put(con, inj(KAT, "out", "2026-10-23T20:30:00Z"))
+    store.put(con, inj(MATE, "injured_reserve", "2026-10-23T20:30:00Z", as_of="2026-10-23T17:00:00Z"))
+    base._news(tmp_path, monkeypatch, {KAT: desig("QUESTIONABLE", "2026-10-26"),
+                                       MATE: desig("IR-R", "2026-11-02", "2026-10-23T17:00Z")})
+    board, pf, man, _ = base._build(con, tmp_path / "b")
+    assert man["availability"]["held_rows"] == {}
+    assert all((q.get("x") or {}).get("v") != "av-1" for q in base._quotes(pf))
+    assert pf["injury"] is None and KAT not in board["injuries"] and _mates(pf) == []
+    assert _slate_inj(tmp_path / "b") == set()
     con.close()

@@ -1020,8 +1020,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
             return ctx_check.event_block(eid_, tp, ev_times.get(eid_, ()), _cc_name, cur_team,
                                          lambda t_: team_abbr(league, teams[t_].abbr) if t_ in teams else None)
     # av-1: ESPN's own designation of each listed entry + the NFL game-day inactive list (read-only, once; availability.py),
-    # read before the board meta so the board, the cards and the holds all judge a game by the same rule (av-1204); the
-    # slate keeps ESPN's dated report as read (its count and "no player on the report" line must stay true)
+    # read before the slate and the board meta so the slate, the board, the cards and the holds all judge a game by the
+    # same rule (av-1204)
     av_early = availability.designations(league, [eid for eid, (_, e, _) in events.items()
                                                   if e.start_utc > now]) if inj_cur else ({}, {})
     av_ev_of = defaultdict(set)                             # player -> the events of his board rows
@@ -1053,7 +1053,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
         inj = []
         for tid in (e.away_team_id, e.home_team_id):
             for pid in sorted(team_players.get(tid, ())):
-                if pid in injuries:
+                if pid in injuries and inj_shown(pid, eid):     # av-1204: not listed Out for a game ESPN expects him back
                     p = all_inj_players.get(pid) or players.get(pid)
                     inj.append({"player_id": pid, "player": p.name if p else pid, "team_id": tid,
                                 "team": (teams.get(tid).abbr if teams.get(tid) else None), **injuries[pid]})

@@ -24,12 +24,14 @@ Questionable / Doubtful / Probable / Day-to-day never hold a line.
 av-1204 (repair 2026-12-04, SPORTS_AVAIL_DATES_1204, default ON; =0 restores av-1 exactly): the card and the grade never
 disagree about a game.
   hold     + ESPN status Out with fantasyStatus GTD and a return date AFTER the game's US date (NBA: "ruled out for
-           Wednesday", ESPN expects him back after this game) holds like a ruling. GTD on a return date on / before the
-           game's date (expected back) never holds; NFL Out + QUESTIONABLE / DOUBTFUL, IR-R and no designation still never
-           hold (av-1's live-checked false outs).
-  display  a listed Out / IR / suspended record is shown for a game only when ruling() holds that game (shown_out); a
-           player ESPN expects back by the game, or whose designation is not a ruling or unknown, is shown with no Out
-           label for it (no hedge wording added: the record is simply not listed for that game).
+           Wednesday", ESPN expects him back after this game) holds like a ruling; + a ruling (or Out + GTD) with NO
+           return date holds (nothing says he is back before the game). A return date on / before the game's date
+           (expected back) never holds; NFL Out + QUESTIONABLE / DOUBTFUL, IR-R and no designation still never hold
+           (av-1's live-checked false outs).
+  display  a listed Out / IR / suspended record whose ESPN designation for that same entry is known is shown for a game
+           only when ruling() holds that game (shown_out): a player ESPN expects back by the game, or whose designation
+           is not a ruling, is not listed for that game (card, board tag, teammates list, slate / match context of that
+           game; no hedge wording added). Designation unknown (archive unreadable or not yet archived): shown as av-1.
 """
 from __future__ import annotations
 
@@ -143,19 +145,29 @@ def ruling(rec, desig, start_utc, inactive=None):
         return None                                     # av-1204: Out + GTD counts, judged on the return date below
     rd = str(desig.get("return_date") or "").strip()[:10]
     day = _local_date(start_utc)
-    if not rd or day is None or day >= rd:
-        return None                                     # no return date, or ESPN expects him back by this game
+    if day is None:
+        return None
+    if not rd:                                          # av-1: a ruling with no return date never held; av-1204: nothing
+        return f"av_{rec.status}" if dates_on() else None   # says he is back before this game -> held
+    if day >= rd:
+        return None                                     # ESPN expects him back by this game
     return f"av_{rec.status}"
 
 
 def shown_out(rec, desig, start_utc, inactive=None):
     """av-1204 display rule for one listed record and one game: False = the record must not be shown as Out / IR /
-    suspended for this game (ruling() does not hold the game: ESPN expects him back by then, or the designation is not
-    a ruling or unknown). Records of any other status pass through (their display has its own no-hedge filter).
+    suspended for this game: ESPN's own designation for that same entry is known and ruling() does not hold the game
+    (ESPN expects him back by then, or the designation is not a ruling: NFL early-week Out + QUESTIONABLE / DOUBTFUL,
+    IR-R, a bare Out). Designation unknown -> shown (av-1). Records of any other status pass through (their display has
+    its own no-hedge filter).
     SPORTS_AVAIL_DATES_1204=0 -> always True (av-1: every listed record shown)."""
     if not dates_on() or rec is None or getattr(rec, "status", None) not in HOLD_STATUSES:
         return True
-    return ruling(rec, desig, start_utc, inactive) is not None
+    if ruling(rec, desig, start_utc, inactive) is not None:
+        return True
+    # ESPN's designation for THIS entry unknown (archive unreadable / not yet archived / an older entry): the listed fact
+    # stays shown exactly as av-1 (transient rule: a missing read never changes what members see)
+    return not (isinstance(desig, dict) and _same_entry(desig.get("espn_date"), getattr(rec, "as_of", None)))
 
 
 def x_of(code):
