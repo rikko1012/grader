@@ -393,7 +393,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     rec2 = _nflv2_recorder(scon, hcon, league, forecast_at, up, rec)           # sm-nfl-2 SHADOW (REGISTER A6 6)
     rec3 = _sn1_recorder(league, forecast_at)                                  # sn-1 SHADOW (REGISTER A11 2)
     rec4 = _nrm1_recorder(league, forecast_at)                                 # nrm-1 SHADOW (REGISTER A12 2)
-    rec5 = _ro1_recorder(hcon, league, forecast_at, art["sha"])                # ro-1 input CAPTURE (proposed A15)
+    rec5 = _ro1_recorder(hcon, league, forecast_at, art["sha"], len(art["markets"]))   # ro-1 CAPTURE (proposed A15)
     tw = _tw1(league, art["sha"])                                             # tw-1 per-market layer (REGISTER A7 8)
     f12 = (nflfix.F12Recorder(forecast_at) if league == "nfl" and (nflfix.f12_on() or nflfix.rush1_on())
            else None)                                                         # F12 / rush-1 SHADOW log (both off)
@@ -549,7 +549,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         if rec4 is not None:
             rec4.market(mk, df, hl, rowpos, sh_items, events, base_of, pmf_of)
         if rec5 is not None:
-            rec5.market(scon, mk, ro1_items, events)
+            rec5.market(scon, mk, ro1_items, events, icon)   # icon read only: is the revision still the served one
         log({"league": league, "market": mk, "written": out["written"]})
     if league == "nba" and capabilities.nba_stats8_markets():
         try:                                     # NBA_STATS8=1 only: nba8-1 for the passed stats; never breaks sm-1
@@ -824,7 +824,7 @@ def _nrm1_recorder(league, forecast_at):
         return None
 
 
-def _ro1_recorder(hcon, league, forecast_at, sm1_sha):
+def _ro1_recorder(hcon, league, forecast_at, sm1_sha, n_markets=None):
     """The ro-1 pregame-input CAPTURE recorder for NBA / NFL (sports/model/ro1.py), or None (other league /
     SPORTS_SHADOW_RO1=0 / any error - sm-1 is never affected). Writes ro1_* tables of shadow.db only."""
     if league not in ("nba", "nfl"):
@@ -833,7 +833,7 @@ def _ro1_recorder(hcon, league, forecast_at, sm1_sha):
         from . import ro1
         if not ro1.enabled():
             return None
-        return ro1.Recorder(league, hcon, forecast_at, sm1_sha)
+        return ro1.Recorder(league, hcon, forecast_at, sm1_sha, n_markets=n_markets)
     except Exception:                                    # noqa: BLE001
         return None
 
