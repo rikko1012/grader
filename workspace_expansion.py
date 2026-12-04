@@ -179,6 +179,7 @@ ELIG_ZERO_REASON = 'Stake 0U · no player games in the model'
 ELIG_COVERAGE_REASON = 'Stake 0U · under 5 player games in the model'
 # = sports.expansion_elig PASSED_TIER / RATIO_* and expansion_forecasts.MIN_GAMES (pinned equal by the same test)
 ELIG_PASSED_TIER = 'passed'
+ELIG_FAILED_TIER = 'failed'
 ELIG_MIN_GAMES = 5
 RATIO_P_MIN, RATIO_LOW, RATIO_HIGH, RATIO_MIN_LINE = 0.85, 0.5, 2.0, 1.0
 TT_CAP_VERSION = 'tt-cap-1'                              # = sports.expansion_forecasts.TENNIS_CAP_VERSION (default OFF there)
@@ -230,8 +231,10 @@ def elig_hold(f):
     """The held kind of a stored forecast, or None. Pure: the flags act in _record.
       'zero'     no player game used, or held by elig-1;
       'coverage' held by hc-1;
-      'failed'   held by elig-1f (or tt-cap-1), or any line on a 1-4-game thin model whose tier never passed;
-      'ratio'    held by xrg-1, or any line printing >= 85% with the projection over 2x / under half the line.
+      'failed'   held by elig-1f (or tt-cap-1), or any line on a 1-4-game thin model whose tier failed its registered test
+                 (close / untested / missing too only with EXPANSION_ELIG_UNPASSED_THIN=1, default OFF);
+      'ratio'    held by xrg-1, or any line printing >= 85% with the projection over 2x / under half the line (only with
+                 EXPANSION_RATIO_GUARD=1, default OFF since the combined-1204 policy pass).
     The pure conditions also name a carried letter from before round 2 (elig-1d shows it as Lean) and a policy Lean (ecw-1
     withholds its chance) - PREREG_ADDENDUM_3 section 4. 'failed' / 'ratio' follow the rule's own variable on this service
     (EXPANSION_ELIG_FAILED_THIN / EXPANSION_RATIO_GUARD, units_all), so each rule rolls back alone: =0 on both services."""
@@ -249,7 +252,10 @@ def elig_hold(f):
     if cap == ELIG_HOLD_VERSIONS[3] and ratio_on:
         return 'ratio'
     tier = _thin_few(f)
-    if failed_on and tier is not None and tier != ELIG_PASSED_TIER:
+    if failed_on and tier is not None and (tier == ELIG_FAILED_TIER or
+                                           (tier != ELIG_PASSED_TIER and units_all.elig_unpassed_thin_on())):
+        # combined-1204 policy pass: only a tier that FAILED its registered test is held by default; close / untested / missing
+        # only with EXPANSION_ELIG_UNPASSED_THIN=1 (default OFF, no tested basis)
         return 'failed'
     if ratio_on and ratio_extreme(f):
         return 'ratio'

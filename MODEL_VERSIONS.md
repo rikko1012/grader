@@ -5,6 +5,13 @@
 - **Containment (display / eligibility only, no model tag change):** ue-1204, cw-1204, cw-1204b (NFL / NBA, below) and
   elig-1 / hc-1 / ir-1 / elig-1s / elig-1d / elig-1f / xrg-1 / elig-1p / elig-1c / ecw-1 (soccer / tennis, below). They hold
   or hide printed numbers; none changes a projection, a stored forecast, a calibration or a chance any model computes.
+- **Policy pass (owner correction 3, 2026-12-04; evidence per rule: `cs2_scout_ops/logs/combined_1204/POLICY_EVIDENCE.md`):**
+  every hold / stake / letter rule is classed as (i) a confirmed data defect (0 matched games, coverage gap, incomplete read,
+  ingestion ramp, gated identity link), (ii) a model-validity rule backed by a registered result (ue-1204's P0-P2; a thin
+  tier that FAILED its registered walk-forward; the registered 0U stake rules), or (iii) no tested basis. Class (iii) ships
+  DEFAULT OFF with the code kept: **xrg-1** (`EXPANSION_RATIO_GUARD`, now default 0 on both services) and elig-1f's
+  close / untested / missing-tier arm (**`EXPANSION_ELIG_UNPASSED_THIN`**, new, default 0 on both services). Display
+  withholding on rows held by live rules (cw-1204 / cw-1204b / ecw-1) stays on.
 - **Projection progress:** none in this release. ro-1 (below) is a shadow capture of role / lineup / injury inputs for a later
   pre-registered challenger (A15 draft); it changes no member output. The NFL / NBA / soccer / tennis projections and the
   >= 85% band misses are still open projection work.
@@ -92,13 +99,20 @@
   00:15Z: tennis 0 letters move; soccer 26 Leans 0.5U -> 0U (elig-1s only).
 - **Round 2 (definitions: `PREREG_ADDENDUM_3.md`, sha256 d839fd93…, written before any round-2 code change):**
   - `elig-1f` `EXPANSION_ELIG_FAILED_THIN` (sports worker AND esports web, default ON, rollback `=0` on BOTH services: the web reads the same variable, so a carried letter is not held there either): a thin row with 1-4 player games whose
-    walk-forward tier never passed (failed / close / untested; every tennis thin path) -> Lean 0U (`lean_cap` keeps letter,
-    games, tier). After elig-1 / hc-1. Live examples: Shuai Zhang A+ 3U on 2 matches, Cizek, Naw, Talan Lopatic.
-  - `xrg-1` `EXPANSION_RATIO_GUARD` (sports worker AND esports web, default ON, rollback `=0` on BOTH services): a letter at p_side >= 0.85 with the projection
+    walk-forward tier FAILED its registered test (thin-1 saves; thin-2 tackles / clearances; every tennis thin-t1 / thin-t2
+    stat; thin components shots_assisted / cards / fantasy_outfield / fantasy_tennis / fantasy_goalie) -> Lean 0U
+    (`lean_cap` keeps letter, games, tier). After elig-1 / hc-1. Live examples: Shuai Zhang A+ 3U on 2 matches, Cizek, Naw,
+    Talan Lopatic. **combined-1204 policy pass:** the 'close' (thin-2 passes / crosses), 'untested' (thin first_half_goals)
+    and missing-tier arm has no failed test behind it and is default OFF (`EXPANSION_ELIG_UNPASSED_THIN=1` on both services
+    turns it on; a proposal needing its own registered test).
+  - `xrg-1` `EXPANSION_RATIO_GUARD` (sports worker AND esports web, **default OFF since the combined-1204 policy pass: no
+    tested basis**, `=1` on BOTH services turns it on): a letter at p_side >= 0.85 with the projection
     over 2x the line (Over) or under half of it (Under), line >= 1 (extreme_check / rg-1203 constants) -> Lean 0U. Ratio-specific
     settled evidence is 4 rows (inconclusive); the hold rests on the owner's extreme-chance gate and the >= 85% band missing at
     real lines (tennis 63% hit vs 90% printed, soccer 70% vs 93%; `r2/band_evidence.json`). Live: Mina Hodzic BP UD 1.5 Over
-    86.9% A+ (6 matches, proj 3.75), Karim Adeyemi shots PP 3.5 Under 86.3% A+ (15 games, proj 1.5).
+    86.9% A+ (6 matches, proj 3.75), Karim Adeyemi shots PP 3.5 Under 86.3% A+ (15 games, proj 1.5). Neither row has a
+    confirmed data or model defect (both on the count model with 5+ matched games), so by default they print as on main and
+    extreme_check flags them (owner call).
   - `elig-1p` `EXPANSION_ELIG_PASSED_STAKE` (web, default ON, rollback `=0` = ua-1 table stake): a 1-4-game thin letter whose
     tier passed (synthetic lines only) keeps letter and chance at its registered stake rule's 0U. Live: Miguel Rodriguez A 2U -> A 0U.
   - `ecw-1` `EXPANSION_CHANCE_WITHHOLD` (web, default ON, rollback `=0`): a held soccer / tennis line (no player games, hc-1,
@@ -120,7 +134,8 @@
   walk-forward-passed tier (synthetic lines only) is held by elig-1; (3) the >= 85% band (all paths) misses at real lines
   by ~25 points in both sports: a projection / calibration fix, not built here.
 - **Per-rule rollback (each pinned by a test, the others stay as they are):** elig-1f = `EXPANSION_ELIG_FAILED_THIN=0` on the
-  sports worker AND the esports web; xrg-1 = `EXPANSION_RATIO_GUARD=0` on both; elig-1p = `EXPANSION_ELIG_PASSED_STAKE=0` (web);
+  sports worker AND the esports web; xrg-1 = default OFF (`EXPANSION_RATIO_GUARD=1` on both turns it on); elig-1f's
+  unpassed arm = default OFF (`EXPANSION_ELIG_UNPASSED_THIN=1` on both); elig-1p = `EXPANSION_ELIG_PASSED_STAKE=0` (web);
   ecw-1 = `EXPANSION_CHANCE_WITHHOLD=0` (web: every held kind shows its chance again); elig-1c =
   `EXPANSION_ELIG_COMPONENT_STAKE=0` (web).
 - **Full rollback to main's display:** `EXPANSION_ELIG_1=0`, `EXPANSION_COVERAGE_HOLD=0`, `EXPANSION_INGEST_RAMP=0` (sports

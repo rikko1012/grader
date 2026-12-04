@@ -24,7 +24,10 @@ from sports.tests.test_expansion_stats_1120 import GOLDEN, facts_with
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = 'a3c58dafe89ec1cccaa66465395fbaf926131232'   # origin/main this lane branched from
 KING = 'soccer:player:espn:409541'
-HOLD_FLAGS = ('EXPANSION_ELIG_1', 'EXPANSION_COVERAGE_HOLD', 'EXPANSION_ELIG_FAILED_THIN', 'EXPANSION_RATIO_GUARD')
+HOLD_FLAGS = ('EXPANSION_ELIG_1', 'EXPANSION_COVERAGE_HOLD', 'EXPANSION_ELIG_FAILED_THIN', 'EXPANSION_RATIO_GUARD',
+              'EXPANSION_ELIG_UNPASSED_THIN')
+# combined-1204 policy pass (cs2_scout_ops/logs/combined_1204/POLICY_EVIDENCE.md): the rules with no tested basis ship default OFF
+DEFAULT_OFF_FLAGS = ('EXPANSION_RATIO_GUARD', 'EXPANSION_ELIG_UNPASSED_THIN')
 FLAGS = (*HOLD_FLAGS, 'SOCCER_FM_LINK_1203', 'TENNIS_THIN_LEAN_CAP', 'SOCCER_SA_INPUTS',
          'SOCCER_XCOMP_HISTORY', 'SOCCER_PRIOR_SHRINK', 'TENNIS_HISTORY_DEPTH', 'TENNIS_UD_CHANCE_LETTER', 'SOCCER_GA_PRIOR',
          'TENNIS_POP_SHRINK', 'SOCCER_FM_ZERO_FILL')
@@ -51,8 +54,10 @@ def off(monkeypatch):
 
 
 def on(monkeypatch):
+    """Every hold rule ON, including the default-OFF proposals (xrg-1, elig-1f's unpassed arm), so each rule's own behaviour stays
+    tested; the shipped defaults are pinned separately (test_defaults_hold_only_rules_with_a_tested_basis)."""
     for k in HOLD_FLAGS:
-        monkeypatch.delenv(k, raising=False)
+        monkeypatch.setenv(k, '1')
 
 
 def _stamp(i):
@@ -532,6 +537,28 @@ def test_flags_off_ids_pinned_without_git(monkeypatch):
     assert {k for k in now_on if now_on[k] != OFF_IDS[k]} == set(EXPECTED_ON_DIFF)
 
 
+# combined-1204 policy pass: rules with no tested basis ship default OFF (xrg-1; elig-1f's close / untested / missing arm)
+EXPECTED_DEFAULT_DIFF = {k: v for k, v in EXPECTED_ON_DIFF.items()
+                         if k not in ('hodzic_shape', 'soccer_shots_ratio_under', 'soccer_passes_3_close')}
+
+
+def test_defaults_hold_only_rules_with_a_tested_basis(monkeypatch):
+    """No env at all (the shipped state): elig-1 / hc-1 / elig-1f (failed tiers) hold; xrg-1 and the unpassed arm do not."""
+    assert (elig.zero_on(), elig.coverage_on(), elig.failed_on(), elig.ratio_on(), elig.unpassed_on()) == (
+        True, True, True, False, False)
+    main = _main_model()
+    moved = {}
+    for name, (offer, facts) in replay_cases().items():
+        new, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+        old, _ = main.make_forecast(offer, copy.deepcopy(facts), NOW)
+        if new != old:
+            moved[name] = new['lean_cap']['version']
+    assert moved == EXPECTED_DEFAULT_DIFF
+    got = {name: model.make_forecast(o, copy.deepcopy(f), NOW)[0]['id'] for name, (o, f) in replay_cases().items()}
+    for name in ('hodzic_shape', 'soccer_shots_ratio_under', 'soccer_passes_3_close'):
+        assert got[name] == OFF_IDS[name], name                     # byte-identical to main by default
+
+
 def test_gated_link_does_not_flap_when_a_new_espn_appearance_is_not_read_yet():
     """B1 read cursor (PREREG_ADDENDUM_2 section 4, review finding): after a complete re-read, a new ESPN appearance the
     detail collector has not read yet is lag (excluded), so the link stays complete - no Lean-and-back flap. Once read
@@ -889,7 +916,9 @@ def test_elig1f_thin_rows_with_1_to_4_games_whose_tier_never_passed_carry_no_let
 
 
 def test_elig1f_component_untested_and_failed_tiers_and_tennis_thin_t1(monkeypatch):
-    """The component paths and thin-t1 read the same thin_model.tier (untested first_half_goals is 'never passed')."""
+    """The component paths and thin-t1 read the same thin_model.tier (untested first_half_goals is 'never passed': held only with
+    the unpassed arm on, EXPANSION_ELIG_UNPASSED_THIN=1; the default is pinned below)."""
+    on(monkeypatch)
     assert stats.THIN_COMPONENT['first_half_goals']['tier'] == 'untested'
     assert stats.THIN_COMPONENT['fantasy_outfield']['tier'] == 'failed'
     fitted = {'thin_model': {'version': 'thin-2', 'games': 2, 'tier': 'untested'}, 'component_model': 'first_half_goals'}
@@ -900,6 +929,18 @@ def test_elig1f_component_untested_and_failed_tiers_and_tennis_thin_t1(monkeypat
                      {'thin_model': {'games': 5, 'tier': 'failed'}}, {'sample': 3},
                      {'thin_model': {'games': 2, 'tier': 'failed'}, 'doubles_model': {}}):
         assert not elig.failed_thin(not_held, model.MIN_GAMES)
+
+
+def test_elig1f_default_holds_only_a_failed_tier(monkeypatch):
+    """combined-1204 policy pass: by default only a tier that FAILED its registered walk-forward test is held; close / untested /
+    missing tiers have no failed test behind them and stay as main (EXPANSION_ELIG_UNPASSED_THIN default OFF)."""
+    assert not elig.unpassed_on() and elig.failed_on()
+    assert elig.failed_thin({'thin_model': {'version': 'thin-t1', 'games': 3, 'tier': 'failed'}}, model.MIN_GAMES)
+    for shape in ({'thin_model': {'games': 2, 'tier': 'untested'}}, {'thin_model': {'games': 1, 'tier': 'close'}},
+                  {'thin_model': {'games': 4}}, {'thin_model': {'games': 3, 'tier': 'passed'}}):
+        assert not elig.failed_thin(shape, model.MIN_GAMES), shape
+    monkeypatch.setenv('EXPANSION_ELIG_UNPASSED_THIN', '1')
+    assert elig.failed_thin({'thin_model': {'games': 1, 'tier': 'close'}}, model.MIN_GAMES)
 
 
 def test_passed_tier_thin_letter_is_kept_by_the_forecast(monkeypatch):
@@ -968,7 +1009,8 @@ def test_carry_declines_a_failed_tier_or_ratio_letter_on_and_off_the_board(monke
     assert elig.carry_ok(stored, None, inputs, model.MIN_GAMES)                # a passed-tier letter is carried
 
 
-def test_web_mirrors_the_round2_constants():
+def test_web_mirrors_the_round2_constants(monkeypatch):
+    on(monkeypatch)
     wx = _wx()
     assert wx.ELIG_HOLD_VERSIONS == elig.HOLD_VERSIONS
     assert (wx.RATIO_P_MIN, wx.RATIO_LOW, wx.RATIO_HIGH, wx.RATIO_MIN_LINE) == (
@@ -990,6 +1032,14 @@ def test_web_mirrors_the_round2_constants():
               {'thin_model': {'games': 1, 'tier': 'close'}}, {'thin_model': {'games': 2, 'tier': 'untested'}})
     for s in shapes:
         assert (wx.elig_hold(dict(s, grade='A')) == 'failed') is elig.failed_thin(s, model.MIN_GAMES), s
+    for k in DEFAULT_OFF_FLAGS:                      # the shipped defaults: the two mirrors still agree on every shape
+        monkeypatch.delenv(k)
+    for s in shapes:
+        assert (wx.elig_hold(dict(s, grade='A')) == 'failed') is elig.failed_thin(s, model.MIN_GAMES), s
+    for name, (offer, facts) in ROUND2_CASES().items():
+        f, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+        kind = {'elig-1f': 'failed', 'xrg-1': 'ratio'}.get((f.get('lean_cap') or {}).get('version'))
+        assert wx.elig_hold(f) == kind, name
 
 
 def test_ir1_declaration_strips_nothing_that_existed_and_borrowed_rows_only_get_fewer(tmp_path):

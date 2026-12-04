@@ -48,7 +48,8 @@ def key():
     return (("ua", enabled()) + offer_sides.key() + (() if elig_zero_stake_on() else (("e1s", False),)) +
             (() if elig_display_on() else (("e1d", False),)) + (() if elig_passed_stake_on() else (("e1p", False),)) +
             (() if expansion_chance_withhold_on() else (("ecw", False),)) +
-            (() if elig_failed_thin_on() else (("e1f", False),)) + (() if ratio_guard_on() else (("xrg", False),)) +
+            (() if elig_failed_thin_on() else (("e1f", False),)) + ((("xrg", True),) if ratio_guard_on() else ()) +
+            ((("e1u", True),) if elig_unpassed_thin_on() else ()) +
             (() if elig_component_stake_on() else (("e1c", False),)))
 
 
@@ -64,7 +65,7 @@ def elig_zero_stake_on():
 
 def elig_failed_thin_on():
     """elig-1f on the member page (= the worker's sports.expansion_elig.failed_on, same variable): a 1-4-game thin line whose
-    tier never passed is a held line here too (Lean, 0U, no chance), including a letter carried from before the release.
+    tier failed its registered walk-forward test (any tier not passed with EXPANSION_ELIG_UNPASSED_THIN=1) is a held line here too (Lean, 0U, no chance), including a letter carried from before the release.
     Default ON. Rollback of elig-1f = EXPANSION_ELIG_FAILED_THIN=0 on BOTH services (worker: the forecast keeps its letter;
     web: such a line is no longer treated as held)."""
     return os.environ.get("EXPANSION_ELIG_FAILED_THIN", "1").strip().lower() not in ("0", "false", "off", "no")
@@ -72,9 +73,15 @@ def elig_failed_thin_on():
 
 def ratio_guard_on():
     """xrg-1 on the member page (= the worker's sports.expansion_elig.ratio_on, same variable): a >= 85% line with the
-    projection over 2x / under half the line is a held line here too. Default ON. Rollback of xrg-1 =
-    EXPANSION_RATIO_GUARD=0 on BOTH services."""
-    return os.environ.get("EXPANSION_RATIO_GUARD", "1").strip().lower() not in ("0", "false", "off", "no")
+    projection over 2x / under half the line is a held line here too. Default OFF since the combined-1204 policy pass (no
+    tested basis: cs2_scout_ops/logs/combined_1204/POLICY_EVIDENCE.md); EXPANSION_RATIO_GUARD=1 on BOTH services turns it on."""
+    return os.environ.get("EXPANSION_RATIO_GUARD", "0").strip().lower() not in ("0", "false", "off", "no")
+
+
+def elig_unpassed_thin_on():
+    """elig-1f's 'close' / 'untested' / missing-tier arm (= the worker's sports.expansion_elig.unpassed_on, same variable).
+    Default OFF (no failed registered test behind it); EXPANSION_ELIG_UNPASSED_THIN=1 on BOTH services turns it on."""
+    return os.environ.get("EXPANSION_ELIG_UNPASSED_THIN", "0").strip().lower() not in ("0", "false", "off", "no")
 
 
 ELIG_PASSED_VERSION = "elig-1p"

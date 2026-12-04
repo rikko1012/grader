@@ -23,7 +23,12 @@ from tests.test_upgrade_browser import env  # noqa: F401 (fixture the expansion 
 
 
 WEB_FLAGS = ('EXPANSION_ELIG_ZERO_STAKE', 'EXPANSION_ELIG_DISPLAY', 'EXPANSION_ELIG_PASSED_STAKE', 'EXPANSION_CHANCE_WITHHOLD',
-             'EXPANSION_ELIG_FAILED_THIN', 'EXPANSION_RATIO_GUARD', 'EXPANSION_ELIG_COMPONENT_STAKE')      # the last two: the worker's rule variables, read here too
+             'EXPANSION_ELIG_FAILED_THIN', 'EXPANSION_RATIO_GUARD', 'EXPANSION_ELIG_COMPONENT_STAKE',
+             'EXPANSION_ELIG_UNPASSED_THIN')      # FAILED_THIN / RATIO_GUARD / UNPASSED_THIN: the worker's rule variables, read here too
+# combined-1204 policy pass (cs2_scout_ops/logs/combined_1204/POLICY_EVIDENCE.md): no tested basis -> shipped default OFF. The rule
+# tests below run with them ON (autouse) so each rule's own behaviour stays tested; the shipped defaults are pinned by
+# test_web_defaults_hold_only_rules_with_a_tested_basis.
+DEFAULT_OFF_FLAGS = ('EXPANSION_RATIO_GUARD', 'EXPANSION_ELIG_UNPASSED_THIN')
 
 
 @pytest.fixture(autouse=True)
@@ -31,6 +36,8 @@ def _flags(monkeypatch):
     for k in (*WEB_FLAGS, 'SCOUT_UNITS_ALL', 'SCOUT_SIDE_FACTS',
               'SCOUT_ONESIDED_STAKE_RULE', 'SOCCER_FM_LINK_1203', 'SOCCER_XCOMP_HISTORY'):
         monkeypatch.delenv(k, raising=False)
+    for k in DEFAULT_OFF_FLAGS:
+        monkeypatch.setenv(k, '1')
 
 
 def both_off(monkeypatch):
@@ -40,7 +47,7 @@ def both_off(monkeypatch):
 
 def all_on(monkeypatch):
     for k in WEB_FLAGS:
-        monkeypatch.delenv(k, raising=False)
+        monkeypatch.setenv(k, '1')
 
 
 def setup(sport='soccer', **f):
@@ -169,9 +176,11 @@ def test_board_and_card_show_the_same_letter_stake_and_reason(expansion, monkeyp
     assert rec['scout']['units'] == (0.0 if not flags else 0.5)
 
 
-def test_flags_join_the_body_cache_key_only_when_off(monkeypatch):
+def test_flags_join_the_body_cache_key_only_when_away_from_their_default(monkeypatch):
+    for k in WEB_FLAGS:                                   # the shipped defaults
+        monkeypatch.delenv(k, raising=False)
     base = units_all.key()
-    assert not any(isinstance(x, tuple) and x and x[0] in ('e1s', 'e1d', 'e1p', 'ecw', 'e1f', 'xrg') for x in base)
+    assert not any(isinstance(x, tuple) and x and x[0] in ('e1s', 'e1d', 'e1p', 'ecw', 'e1f', 'xrg', 'e1u', 'e1c') for x in base)
     monkeypatch.setenv('EXPANSION_ELIG_ZERO_STAKE', '0')
     assert units_all.key() == base + (('e1s', False),)
     monkeypatch.setenv('EXPANSION_ELIG_DISPLAY', '0')
@@ -180,15 +189,19 @@ def test_flags_join_the_body_cache_key_only_when_off(monkeypatch):
     monkeypatch.setenv('EXPANSION_CHANCE_WITHHOLD', '0')
     assert units_all.key() == base + (('e1s', False), ('e1d', False), ('e1p', False), ('ecw', False))
     monkeypatch.setenv('EXPANSION_ELIG_FAILED_THIN', '0')
-    monkeypatch.setenv('EXPANSION_RATIO_GUARD', '0')
+    assert units_all.key() == base + (('e1s', False), ('e1d', False), ('e1p', False), ('ecw', False), ('e1f', False))
+    monkeypatch.setenv('EXPANSION_RATIO_GUARD', '1')                    # default OFF since the combined-1204 policy pass
+    monkeypatch.setenv('EXPANSION_ELIG_UNPASSED_THIN', '1')
     assert units_all.key() == base + (('e1s', False), ('e1d', False), ('e1p', False), ('ecw', False), ('e1f', False),
-                                      ('xrg', False))
+                                      ('xrg', True), ('e1u', True))
     monkeypatch.setenv('EXPANSION_ELIG_COMPONENT_STAKE', '0')          # elig-1c (PREREG_ADDENDUM_4 section 2)
     assert units_all.key() == base + (('e1s', False), ('e1d', False), ('e1p', False), ('ecw', False), ('e1f', False),
-                                      ('xrg', False), ('e1c', False))
+                                      ('xrg', True), ('e1u', True), ('e1c', False))
     for k in WEB_FLAGS:
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv('EXPANSION_ELIG_COMPONENT_STAKE', '0')
+    assert units_all.key() == base + (('e1c', False),)
+    monkeypatch.setenv('EXPANSION_RATIO_GUARD', '0')                    # explicitly at its default: the key reads as before
     assert units_all.key() == base + (('e1c', False),)
 
 
@@ -502,6 +515,30 @@ def test_withheld_line_leaks_no_chance_on_board_card_or_receipt(expansion, monke
     text = json.dumps([rec, card, receipt], ensure_ascii=False)
     assert not [t for t in _chance_texts(f) if t in text], [t for t in _chance_texts(f) if t in text]
     assert rec['scout']['projection'] is not None and rec['offer']['line'] == offer['line']   # line and stats stay
+
+
+# combined-1204 policy pass: the shipped defaults (no env) move exactly the ON diff minus the ratio shapes (xrg-1 default OFF)
+RATIO_SHAPES = ('xrg1_held', 'ratio_policy_lean', 'ratio_carried_letter', 'os_own_ratio')
+
+
+def test_web_defaults_hold_only_rules_with_a_tested_basis(monkeypatch):
+    main = _main_wx()
+    inputs = _inputs()
+    for k in WEB_FLAGS:
+        monkeypatch.delenv(k, raising=False)
+    assert not units_all.ratio_guard_on() and not units_all.elig_unpassed_thin_on() and units_all.elig_failed_thin_on()
+    dflt, ref = _records(wx, inputs), _records(main, inputs)
+    moved = {n for n in dflt if dflt[n] != ref[n]}
+    assert moved == {n for n in EXPECTED_WEB_DIFF if not any(n.endswith('_' + r) for r in RATIO_SHAPES)}
+    for sport in ('soccer', 'tennis'):
+        for r in RATIO_SHAPES:
+            assert dflt[f'{sport}_{r}'] == ref[f'{sport}_{r}'], r       # a ratio line reads exactly as on main by default
+    # elig-1f's unpassed arm: a close / untested / missing tier on 1-4 games is not held by default, a failed tier is
+    for tier, held in (('failed', 'failed'), ('close', None), ('untested', None), (None, None), ('passed', None)):
+        thin = {'games': 2, **({'tier': tier} if tier else {})}
+        assert wx.elig_hold({'grade': 'A', 'thin_model': thin}) == held, tier
+    monkeypatch.setenv('EXPANSION_ELIG_UNPASSED_THIN', '1')
+    assert wx.elig_hold({'grade': 'A', 'thin_model': {'games': 2, 'tier': 'close'}}) == 'failed'
 
 
 # each rule's own rollback on the member page (the worker side is pinned in sports/tests/test_expansion_elig_1204.py):

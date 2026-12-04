@@ -195,8 +195,9 @@ elig-1s / elig-1d"); frozen definitions in `cs2_scout_ops/logs/expansion_elig_12
 | ir-1 | `EXPANSION_INGEST_RAMP` (ON) | a source still reading a competition's backlog (collector-declared) is left out of research |
 | elig-1s | `EXPANSION_ELIG_ZERO_STAKE` (ON) | held / 0-game rows 0U (ua-1 Lean 0.5U when =0; owner call) |
 | elig-1d | `EXPANSION_ELIG_DISPLAY` (ON) | carried pre-elig letters on held lines shown as Lean; held rows state the model sample |
-| elig-1f | `EXPANSION_ELIG_FAILED_THIN` (ON; worker and web, rollback =0 on both) | thin row, 1-4 player games, walk-forward tier never passed (failed / close / untested) -> Lean 0U |
-| xrg-1 | `EXPANSION_RATIO_GUARD` (ON; worker and web, rollback =0 on both) | a letter at >= 85% with the projection over 2x / under half the line (line >= 1) -> Lean 0U |
+| elig-1f | `EXPANSION_ELIG_FAILED_THIN` (ON; worker and web, rollback =0 on both) | thin row, 1-4 player games, walk-forward tier FAILED its registered test -> Lean 0U |
+| elig-1f (unpassed arm) | `EXPANSION_ELIG_UNPASSED_THIN` (OFF; worker and web, =1 on both) | the same for a close / untested / missing tier - no tested basis, a proposal (combined-1204 POLICY_EVIDENCE.md) |
+| xrg-1 | `EXPANSION_RATIO_GUARD` (OFF since combined-1204; worker and web, =1 on both) | a letter at >= 85% with the projection over 2x / under half the line (line >= 1) -> Lean 0U - no tested basis, a proposal |
 | elig-1p | `EXPANSION_ELIG_PASSED_STAKE` (ON) | 1-4-game thin letter or Lean of a passed tier: letter and chance kept, stake 0U (owner call vs ua-1) |
 | elig-1c | `EXPANSION_ELIG_COMPONENT_STAKE` (ON) | component model (not thin, not doubles) whose walk-forward tier is failed / close / untested: letter and chance kept, stake 0U "new model" (owner call vs ua-1) |
 | ecw-1 | `EXPANSION_CHANCE_WITHHOLD` (ON) | held lines show no chance (board, card, comparisons, receipts), cannot be tracked, and name their hold |

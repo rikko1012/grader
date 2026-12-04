@@ -241,8 +241,10 @@ def test_frozen_files_untouched():
     # -> byte-identical to 435caf9a (sports/tests/test_expansion_elig_1204.py replays main and pins the ON diff).
     # caa867f3 (expansion-elig-1204 round 2, PREREG_ADDENDUM_3): expansion_elig.py adds elig-1f (EXPANSION_ELIG_FAILED_THIN) and
     # xrg-1 (EXPANSION_RATIO_GUARD) after elig-1 / hc-1; all four forecast flags =0 -> byte-identical to 435caf9a again.
+    # 1d1c76b2 (combined-1204 policy pass, POLICY_EVIDENCE.md): xrg-1 default OFF and elig-1f's close / untested / missing-tier
+    # arm behind EXPANSION_ELIG_UNPASSED_THIN (default OFF) - rules with no tested basis; failed tiers still held.
     reviewed = {"sports/expansion_forecasts.py": "fcb0fd5ed95dbd7b92717cd8f72d0386dce922ca",
-                "sports/expansion_elig.py": "caa867f3581bc9b702477989a0cae5888a9f92c1"}
+                "sports/expansion_elig.py": "1d1c76b202aca6c4686aa99512f934f85c74f244"}
     changed = [p for p in out.stdout.split() if p]
     for p in list(changed):
         blob = subprocess.run(["git", "rev-parse", "HEAD:" + p], cwd=root, capture_output=True, text=True).stdout.strip()

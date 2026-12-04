@@ -11,9 +11,14 @@ plan is in that folder (INVESTIGATION.md section 5).
   elig-1  EXPANSION_ELIG_1           default ON (containment), rollback =0
   hc-1    EXPANSION_COVERAGE_HOLD    default ON (containment), rollback =0
   elig-1f EXPANSION_ELIG_FAILED_THIN default ON (containment), rollback =0 - a thin row with 1-4 player games whose walk-forward
-          tier never passed (failed / close / untested) carries no letter (PREREG_ADDENDUM_3 section 1)
-  xrg-1   EXPANSION_RATIO_GUARD      default ON (containment), rollback =0 - a letter printed at >= 85% whose projection is over
-          2x the line (Over) or under half of it (Under), line >= 1 (extreme_check / rg-1203 constants; PREREG_ADDENDUM_3 s.3)
+          tier FAILED its registered test (thin1 / thin2 / thin_t1 / thin_t2 walk-forward, holdout 2026-09-01..11-19) carries no
+          letter (PREREG_ADDENDUM_3 section 1)
+          EXPANSION_ELIG_UNPASSED_THIN default OFF (combined-1204 policy pass: no tested basis) - the same hold for the tiers that
+          did not fail: 'close', 'untested' or a missing tier. A proposal; it needs its own registered test before it is on.
+  xrg-1   EXPANSION_RATIO_GUARD      default OFF (combined-1204 policy pass: no tested basis - 4 settled ratio rows, 3 at
+          p >= .85, all hit; the band evidence is not ratio-specific) - a letter printed at >= 85% whose projection is over
+          2x the line (Over) or under half of it (Under), line >= 1 (extreme_check / rg-1203 constants; PREREG_ADDENDUM_3 s.3).
+          A proposal: =1 turns it on; it needs a registered test (cs2_scout_ops/logs/combined_1204/POLICY_EVIDENCE.md).
 
 Called from expansion_forecasts.make_forecast after its own caps (thin-3, tt-cap-1, doubles-1), so a row those already
 took to Lean keeps its bytes and id, and from expansion_forecasts.publish's carry paths (carry_ok). The member stake layer
@@ -28,6 +33,7 @@ FAILED_VERSION = 'elig-1f'
 RATIO_VERSION = 'xrg-1'
 HOLD_VERSIONS = (ZERO_VERSION, COVERAGE_VERSION, FAILED_VERSION, RATIO_VERSION)
 PASSED_TIER = 'passed'
+FAILED_TIER = 'failed'
 # xrg-1: extreme_check.py rule (a) / sports board_view rg-1203 constants (not tuned here)
 RATIO_P_MIN, RATIO_LOW, RATIO_HIGH, RATIO_MIN_LINE = 0.85, 0.5, 2.0, 1.0
 LEAN = 'Lean'
@@ -39,8 +45,8 @@ FAILED_REASON = 'Lean: under 5 player games in the model at this stat and the fe
 RATIO_REASON = 'Lean: printed chance of 85% or more with the projection over twice or under half the line.'
 
 
-def _on(name):
-    return os.environ.get(name, '1').strip().lower() not in ('0', 'false', 'off', 'no')
+def _on(name, default='1'):
+    return os.environ.get(name, default).strip().lower() not in ('0', 'false', 'off', 'no')
 
 
 def zero_on():
@@ -55,17 +61,24 @@ def failed_on():
     return _on('EXPANSION_ELIG_FAILED_THIN')
 
 
+def unpassed_on():
+    """elig-1f's 'close' / 'untested' / missing-tier arm: default OFF (no failed registered test behind it)."""
+    return _on('EXPANSION_ELIG_UNPASSED_THIN', '0')
+
+
 def ratio_on():
-    return _on('EXPANSION_RATIO_GUARD')
+    """xrg-1: default OFF (no tested basis; combined-1204 POLICY_EVIDENCE.md). EXPANSION_RATIO_GUARD=1 turns it on."""
+    return _on('EXPANSION_RATIO_GUARD', '0')
 
 
 def failed_thin(fitted, min_games=5):
-    """elig-1f: a thin, non-doubles row with 1 to min_games-1 player games whose walk-forward tier is not 'passed'
-    (failed, close, untested or missing: never passed)."""
+    """elig-1f: a thin, non-doubles row with 1 to min_games-1 player games whose walk-forward tier FAILED its registered test;
+    with EXPANSION_ELIG_UNPASSED_THIN=1 (default OFF) also any other tier that is not 'passed' (close, untested or missing)."""
     thin = (fitted or {}).get('thin_model') or {}
     games = thin.get('games')
+    tier = thin.get('tier')
     return (bool(thin) and (fitted or {}).get('doubles_model') is None and isinstance(games, int) and not isinstance(games, bool)
-            and 1 <= games < min_games and thin.get('tier') != PASSED_TIER)
+            and 1 <= games < min_games and (tier == FAILED_TIER or (tier != PASSED_TIER and unpassed_on())))
 
 
 def ratio_extreme(result):
