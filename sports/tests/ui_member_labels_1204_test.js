@@ -63,6 +63,20 @@ ML = "0"; assert.strictEqual(S.rungShown({last_seen_at: iso(3 * 3600)}, NOW), tr
 assert.strictEqual(S.quoteShown({p: "kalshi", t: iso(20 * 60), k: [0.4, 0.42]}, NOW), false);
 assert.strictEqual(S.quoteShown({p: "kalshi", t: iso(5 * 60), k: [0.4, 0.42]}, NOW), true);
 
+// ------------------------------------------------------------------ "older book prices" fallback: shown only inside 30 min
+const fbOf = function (age) {
+  const mm = Object.assign({}, m, {k: "kf" + age, mk: {l: 20.5, hp: "prizepicks", c: null, bk: [], at: {}, fb: {po: 0.58, pu: 0.42, n: 2, l: 20.5, books: ["a", "b"], age: age}}});
+  return R.propRow(mm, mm.q[0], {fc: fc, view: view, now: NOW});
+};
+assert.ok(fbOf(1500).marketFallback);
+assert.ok(fbOf(1800).marketFallback);
+assert.strictEqual(fbOf(1801).marketFallback, null);
+assert.strictEqual(fbOf(null).marketFallback, null);
+["lean", "pLean", "edge", "market", "mLean", "gap", "gapPts", "sortKey", "conf"].forEach(function (k) {
+  assert.deepStrictEqual(fbOf(1500)[k], fbOf(7200)[k], k + " must not change with the fallback");
+});
+ML = "0"; assert.ok(fbOf(7200).marketFallback); ML = null;                                  // rollback: shown as before
+
 // ------------------------------------------------------------------ slip pool reason: a plain age fact
 assert.strictEqual(L.slipReason("price not fresh: 31 min"), "Line last checked more than 25 min ago");
 ML = "0"; assert.strictEqual(L.slipReason("price not fresh: 31 min"), "Line not re-confirmed in the last 25 min"); ML = null;

@@ -159,6 +159,8 @@
     // the frozen 15-minute rule. Shown in the Market cell as a stale fallback; never a lean, edge, gap or sort input.
     var fb = m.mk && m.mk.fb;
     r.marketFallback = !mkc && fb && fb.n > 0 && nn(fb.po) && fb.l === q.l ? fb : null;
+    // ml-1204: a fallback whose oldest price is past the po-1204 30-minute limit (or of unknown age) is not shown (display only)
+    if (r.marketFallback && !S.oldLabels() && !(nn(fb.age) && fb.age <= S.KALSHI_MAX_S)) r.marketFallback = null;
     if (sc && lean) { var cs0 = sideChances(sc, lg); r.pLean = lean === "over" ? cs0.po : cs0.pu; }   // pb-2: the printed basis
     if (sc && !held && pushCond(lg, sc)) r.pushP = sc.pp;          // pb-2: this row prints chances excluding pushes
     if (sc && mkc && !held) {
