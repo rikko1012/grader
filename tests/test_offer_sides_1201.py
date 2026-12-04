@@ -236,7 +236,11 @@ def test_frozen_files_untouched():
     # XCOMP_PASSED_TARGETS empty, PRIOR_SHRINK_LAMBDA None; 53/53 live soccer rows reproduced with identical forecast ids).
     # 458646c8: expansion-elig-1204 - a 6-line hook in make_forecast calling sports/expansion_elig.apply (elig-1 / hc-1
     # containment holds, EXPANSION_ELIG_1 / EXPANSION_COVERAGE_HOLD; both =0 -> byte-identical to 435caf9a's output).
-    reviewed = {"sports/expansion_forecasts.py": "458646c873cb0620ad3f0d36c29613df679124aa"}
+    # fcb0fd5e / f071c6a0 (expansion-elig-1204 review fixes): publish carry declines letters the holds take (carry_ok);
+    # expansion_elig.py frozen with the model (B2 stored-input count, B3 incomplete research facts). Both forecast flags =0
+    # -> byte-identical to 435caf9a (sports/tests/test_expansion_elig_1204.py replays main and pins the ON diff).
+    reviewed = {"sports/expansion_forecasts.py": "fcb0fd5ed95dbd7b92717cd8f72d0386dce922ca",
+                "sports/expansion_elig.py": "f071c6a0d1e50d61ba8c0c030fa3ac0e4f2027b4"}
     changed = [p for p in out.stdout.split() if p]
     for p in list(changed):
         blob = subprocess.run(["git", "rev-parse", "HEAD:" + p], cwd=root, capture_output=True, text=True).stdout.strip()
