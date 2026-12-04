@@ -391,6 +391,10 @@ def alerts(o):
         if not isinstance(row, dict) or not row.get("enabled"):
             continue
         rep = row.get("report") or {}
+        if (rep.get("forecasts") or {}).get("reason") == "storage_full":
+            out.append({"level": "warn", "code": "expansion_capture_storage_full",
+                        "detail": {"sport": sport, "at": rep.get("at"),
+                                   "saved": (rep.get("forecasts") or {}).get("saved", 0)}})
         errs = {k: (rep.get(k) or {}).get("error") for k in ("published_model", "published_reviews", "reviews", "forecasts")
                 if isinstance(rep.get(k), dict) and (rep.get(k) or {}).get("error")}
         for k, v in ((rep.get("upkeep") or {}).items() if isinstance(rep.get("upkeep"), dict) else ()):
