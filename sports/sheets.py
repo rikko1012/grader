@@ -154,6 +154,8 @@ def sheet_markets(player_file, history_games, platform, events, now):
             vr.update(board_view.h2h_season_lines(row["stat"], [q["line"] for q in lines], history_games, opp))
         lg =(row.get("event_id") or "").split(":", 1)[0]
         nv = board_view.contain_reason(lg, row["stat"])
+        full = {q.get("record_id"): q for q in lines if q.get("record_id")}      # bd-1204: the line's own quote
+        allq = (row.get("quotes") or []) + (row.get("alternates") or [])
         for cq in qs:                                 # the board's row signal on the sheet's own line reads (cf-2)
             own = forecasts.get(cq.get("f") or "")
             if cq.get("x") or not (cq.get("lr") or (own or {}).get("kind") in ("scout", "informed")):
@@ -174,6 +176,9 @@ def sheet_markets(player_file, history_games, platform, events, now):
                 cq["ca"] = ca
                 po, pu = ca["po"], ca["pu"]
             # sg-2: raw chance for the degenerate check; the history rules only when the player's history was read
+            tq = full.get(cq.get("r"))
+            bx = (board_view.exact_line_books(tq, allq, now, lg)        # bd-1204 reads the exact-line book price
+                  if tq is not None and board_view.books_hold_wants(lg, (po, pu) + raw) else None)
             cq["x"], _ = board_view.quote_x(lg, row["stat"], po, pu, src.get("projection_mean"), ln, mkc,
                                             list(l10[:4]) if l10 else None, (src.get("detail") or {}).get("interval"),
                                             raw=raw, view=vr if history_games is not None else None, now=now,
@@ -182,7 +187,7 @@ def sheet_markets(player_file, history_games, platform, events, now):
                                             # ue-1204 / cw-1204: the source forecast's model and reason codes (the
                                             # sheet's quotes are one platform: no exact-line book text, the static one)
                                             model=src.get("model_version") or "sm-1",
-                                            reason_codes=src.get("reason_codes"))
+                                            reason_codes=src.get("reason_codes"), books=bx)
         markets_out.append({**({"nv": nv} if nv else {}), "k": row["key"], "e": row["event_id"], "pid": row["player_id"],
                             "n": row.get("player"),
                             "pos": row.get("position"), **({"ro": row["role"]} if row.get("role") else {}), "tm": row.get("team"), "tid": row.get("team_id"),

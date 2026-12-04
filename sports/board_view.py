@@ -276,6 +276,49 @@ def unsupported_text(books=None, side=None):
     return UE_TEXT
 
 
+# bd-1204 books-disagree hold (owner 2026-12-04 "find the issues fix them"; evidence logs/rg2_1204 in cs2_scout_ops).
+# Live 2026-12-04 21:20Z: Devin Singletary rush_yds 47.5 Under printed A 1U at 88.7% on PrizePicks + Underdog while the
+# exact-line books priced Under at 50% - rg-1203 missed it by 0.11 yd (projection 23.86 vs half the line 23.75) and held
+# only the 49.5 lines. Settled NFL PP/UD history (Nov 6-27, mc-1 consensus at the line, the mb-1 evidence feed): rows with a
+# Grader chance >= ROLE_P whose books priced the SAME side <= MAX_SIDE_MARKET went 30-31 one per prop (hit 0.492, game-
+# clustered 95% CI 0.349-0.639, 24 games) against a mean stated 0.906; the last revision before kickoff 12-11 (0.522).
+# Such a quote is held (no side, letter, stake or leg; cw-1204b then prints no chance): Grader's top chance >= ROLE_P and
+# exact_line_books (qualifying paired sportsbook prices at this exact line, other feed families, fresh, settlement read)
+# prices that side at <= MAX_SIDE_MARKET. No new constant (ROLE_P = rg-1203's, MAX_SIDE_MARKET = cap-3's). No price -> no
+# hold (an exclusion is never read as agreement or disagreement). Evaluated after ue-1204, so an existing hold keeps its
+# code. NFL only (the evidence is NFL). SPORTS_BOOKS_HOLD=0 rolls it back (read per call).
+BD_VERSION = "bd-1204"
+BD_CODE = "books_disagree"
+BD_LEAGUES = ("nfl",)
+BD_TEXT = "Held: books price this side far below Grader's chance"
+SANITY_TEXT[BD_CODE] = BD_TEXT                   # pool.guard_reason / picks read held codes through SANITY_TEXT
+
+
+def books_hold_on():
+    return _env_on("SPORTS_BOOKS_HOLD")
+
+
+def books_hold_wants(league, chances=()):
+    """True when bd-1204 could fire on this quote (switch on, NFL, top chance >= ROLE_P): the caller then reads
+    exact_line_books for it (only then - the read walks the row's quotes)."""
+    if league not in BD_LEAGUES or not books_hold_on():
+        return False
+    top = _top_chance(chances)
+    return top is not None and top >= ROLE_P - 1e-12
+
+
+def books_disagree(league, po, pu, books, chances=()):
+    """bd-1204 -> (code, side, books' chance of that side) or None. side = Grader's top side on the shown chance (po / pu);
+    books = exact_line_books of this quote (None or an exclusion -> None)."""
+    if not books_hold_wants(league, chances) or not books or not books.get("n") or not (_num(po) and _num(pu)):
+        return None
+    side = "over" if po >= pu else "under"
+    bp = books.get("p_" + side)
+    if not _num(bp) or bp > MAX_SIDE_MARKET + 1e-12:
+        return None
+    return BD_CODE, side, bp
+
+
 def withhold_mark(league, x, model, reason_codes, chances, mu, line):
     """cw-1204 / cw-1204b: stamp x["wh"] in place on a HELD quote (any x["b"]). "cw-1204" when its estimate is unsupported
     (round-1 condition: NFL, OVP at >= ROLE_P or rg-1203's role condition); else "cw-1204b" for every other held NFL / NBA
@@ -1147,8 +1190,8 @@ def _held_side(hold, league, sig):
 
 def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, view=None, now=None, platform=None,
             own_po=None, model_pp=None, calfb=None, model=None, reason_codes=None, books=None):
-    """quote_x_base (gate, sg-2 / rg-1203 sanity, cap-3, cf-2 signal), then ue-1204 LAST on a quote nothing else holds,
-    then cw-1204's withholding mark on a held quote. model / reason_codes = the view's model and its source forecast's
+    """quote_x_base (gate, sg-2 / rg-1203 sanity, cap-3, cf-2 signal), then ue-1204 on a quote nothing else holds, then
+    bd-1204 (books = exact_line_books; None -> it cannot fire), then cw-1204's withholding mark on a held quote. model / reason_codes = the view's model and its source forecast's
     reason codes (None: neither rule can fire, so the result is quote_x_base's exactly); books = exact_line_books of this
     quote (member text only). -> (x, code): code = the sanity code, or "unsupported" (so guard_row logs it)."""
     x, code = quote_x_base(league, stat, po, pu, mu, line, mkc, l10, iv, raw=raw, view=view, now=now, platform=platform,
@@ -1159,6 +1202,11 @@ def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, vi
         if ue:
             side = "over" if (po or 0) >= (pu or 0) else "under"
             x, code = _held_side({"b": ue, "t": unsupported_text(books, side), "v": UE_VERSION}, league, x), ue
+    if not x.get("b"):
+        bd = books_disagree(league, po, pu, books, chances)
+        if bd:                                         # bd-1204: books price Grader's extreme side near even
+            x, code = _held_side({"b": bd[0], "t": UE_BOOKS_TEXT.format(side=bd[1].capitalize(), p=int(round(100 * bd[2]))),
+                                  "v": BD_VERSION}, league, x), bd[0]
     withhold_mark(league, x, model, reason_codes, chances, mu, line)
     return x, code
 

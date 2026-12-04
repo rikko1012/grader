@@ -1557,7 +1557,8 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
             counts["view_forecast_missing"] = counts.get("view_forecast_missing", 0) + 1
         codes = (src or {}).get("reason_codes")          # ue-1204 / cw-1204: the source forecast's reason codes
         bx = (board_view.exact_line_books(q, (row.get("quotes") or []) + (row.get("alternates") or []), now, league)
-              if board_view.unsupported_check(league, model, codes, (po, pu) + raw) else None)   # report + text only
+              if board_view.unsupported_check(league, model, codes, (po, pu) + raw)      # ue-1204: report + text
+              or board_view.books_hold_wants(league, (po, pu) + raw) else None)         # bd-1204: the hold reads it
         x, code = board_view.quote_x(league, row["stat"], po, pu, mu, line, mkc, l10, iv, raw=raw, view=view_row,
                                      now=now, platform=q.get("platform"), own_po=board_view.own_chance(q),
                                      model_pp=model_pp, calfb=calfb, model=model, reason_codes=codes, books=bx)
@@ -1584,9 +1585,10 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
                         "p_under": pu, "lean": board_view.lean_of(*board_view.side_chances(league, po, pu, model_pp), mu, line), "l10": l10, "model": model,
                         "forecast_id": fid, "via": "forecast" if q.get("forecast_id") == fid else "line_read",
                         "reason": code, "rule": availability.VERSION if avail else board_view.UE_VERSION
-                        if code == board_view.UE_CODE else board_view.PRICE_AGE_VERSION
+                        if code == board_view.UE_CODE else board_view.BD_VERSION
+                        if code == board_view.BD_CODE else board_view.PRICE_AGE_VERSION
                         if code == board_view.PRICE_AGE_CODE else board_view.SANITY_VERSION,
-                        **({"books": bx} if bx and code == board_view.UE_CODE else {})})
+                        **({"books": bx} if bx and code in (board_view.UE_CODE, board_view.BD_CODE) else {})})
     return out
 
 

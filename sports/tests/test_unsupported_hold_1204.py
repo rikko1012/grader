@@ -26,6 +26,9 @@ def _flags(monkeypatch):
     # this file pins cw-1204's ROUND-1 scope: cw-1204b (every held NFL / NBA quote, SPORTS_CW_ALL_HELD, Amendment 2) is OFF
     # here, so its goldens replay unchanged; sports/tests/test_cw_all_held_1204b.py pins cw-1204b's diff against them
     monkeypatch.setenv("SPORTS_CW_ALL_HELD", "0")
+    # bd-1204 (books-disagree hold, later the same day) is OFF here too: its own diff against these goldens is pinned in
+    # sports/tests/test_books_hold_1204.py
+    monkeypatch.setenv("SPORTS_BOOKS_HOLD", "0")
     monkeypatch.delenv("SPORTS_CONTAIN_NFL", raising=False)
 
 

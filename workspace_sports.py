@@ -532,6 +532,8 @@ HOLD_SHORT = {"cap": "Priced far from even", "gate": "Letters switched off", "ra
               # ue-1204 (sports/board_view.unsupported_check): the model's own tag - this player's recent games are outside the
               # population it was fitted and tested on, and its chance is extreme
               "unsupported": "Outside tested range",
+              # bd-1204 (sports/board_view.books_disagree): the books price Grader's extreme side at 65% or less at this line
+              "books_disagree": "Books disagree",
               # po-1204 (sports/board_view.price_age_hold): the book's price is older than the too-old limit (30 min)
               "price_old": "Price too old"}
 
