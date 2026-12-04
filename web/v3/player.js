@@ -1368,7 +1368,7 @@
   function chart2Html(r, doc, st, id) {
     var title = '<h4>Recent results</h4>';
     if (!doc) return '<section class="v3p-c2 is-loading" aria-busy="true" aria-label="Recent results">' + title + '<div class="v3p-c2__skel"></div></section>';
-    var all = series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), stat = r.market.stat_label || '', per = r.market.period_label || '';
+    var all = series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), stat = L3 ? stat3(r) : r.market.stat_label || '', per = L3 ? per3(r) : r.market.period_label || '';
     var sub = '<p class="v3p-c2__ctx">' + esc([stat, per].filter(Boolean).join(', ')) + '</p>';
     if (!all.length) {
       var why = doc.history && typeof doc.history.unavailable === 'string' ? doc.history.unavailable : 'No completed ' + unitOf(r, 2) + ' of ' + (stat || 'this stat') + (per ? ', ' + per : '') + ' on file.';
@@ -1464,9 +1464,15 @@
   var T3 = {}, SAID = {}, FOLD3 = false;
   /* the head of the selection: the side and line the member is looking at, the stat and period, and how old the price is. The hub's own
      select, side toggle, chance, grade, stake and action follow it unchanged (their text and disabled states are the hub's). */
+  /* a feed that names the period inside the stat ("MAPS 1-2 Kills" + "MAPS 1-2", live Dota 2026-12-04): the period is said once, in sentence case */
+  function per3(r) { return String(r.market.period_label || '').replace(/^MAPS?\b/, function (m) { return m.charAt(0) + m.slice(1).toLowerCase(); }); }
+  function stat3(r) {
+    var st = String(r.market.stat_label || ''), p = String(r.market.period_label || ''), i = p ? st.toLowerCase().indexOf(p.toLowerCase()) : -1;
+    return i < 0 ? st : (st.slice(0, i) + st.slice(i + p.length)).replace(/^[\s·,\-]+|[\s·,\-]+$/g, '') || st;
+  }
   function sel3Html(r, st) {
     var side = st && st.side ? st.side : '', line = r.offer.line;
-    return '<p class="v3p-sel3__eb">Selected line</p><h4 class="sc-num">' + esc((side ? side + ' ' : '') + (line != null ? line : '')) + '</h4><p class="v3p-sel3__mk">' + esc([r.market.stat_label, r.market.period_label].filter(Boolean).join(' · ')) + '</p>';
+    return '<p class="v3p-sel3__eb">Selected line</p><h4 class="sc-num">' + esc((side ? side + ' ' : '') + (line != null ? line : '')) + '</h4><p class="v3p-sel3__mk">' + esc([stat3(r), per3(r)].filter(Boolean).join(' · ')) + '</p>';
   }
   /* projection against the line on one labelled scale, then the book-implied chance, fenced off: a market price, not the estimate */
   function cmp3Html(r, doc, st) {
