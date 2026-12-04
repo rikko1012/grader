@@ -55,9 +55,29 @@ def drop_gated_fotmob(games, player_id):
     component 'sources' part) are dropped - before the link no FotMob row ever joined him. Anything else: unchanged."""
     if player_id not in GATED_PLAYERS or gated_links_on() or not games:
         return games
+    return strip_fotmob(games)
+
+
+def strip_fotmob(games):
+    """games without any row that reads FotMob (count 'source' or a component 'sources' part)."""
     def fotmob(g):
         return g.get('source') == 'fotmob' or 'fotmob:' in str(g.get('sources') or '')
     return [g for g in games if not fotmob(g)]
+
+
+GATED_COMPLETE_VERSION = 'hc-1'
+GATED_WINDOW = 20
+
+
+def gated_link_complete(espn_events, fotmob_events):
+    """hc-1 B1: a gated link (SOCCER_FM_LINK_1203=1) feeds the forecast only once its re-read is complete: every one of the
+    player's newest GATED_WINDOW ESPN appearances ({event_id: date}) has a FotMob row (a set of event ids). Partial
+    re-reads (the one-date-per-run ramp) never reach the forecast: the player stays on his FotMob-less history until then.
+    -> {'version', 'complete', 'espn', 'fotmob'}; no ESPN appearance = not complete (no FotMob row can join him then)."""
+    newest = sorted(espn_events, key=lambda e: espn_events[e], reverse=True)[:GATED_WINDOW]
+    covered = [e for e in newest if e in fotmob_events]
+    return {'version': GATED_COMPLETE_VERSION, 'complete': bool(newest) and len(covered) == len(newest),
+            'espn': len(newest), 'fotmob': len(covered)}
 
 
 IDENTITY_REPAIR = 'identity-1124-v1'

@@ -42,9 +42,20 @@ def enabled():
 
 def key():
     """The flag's part of a cache key (any body this layer changes). os-3 (offer_sides: unavailable sides / one-sided offers) works
-    on the same bodies, so its switches join here - only when set away from their defaults (the key reads as before otherwise)."""
+    on the same bodies, so its switches join here - only when set away from their defaults (the key reads as before otherwise).
+    elig-1s (soccer / tennis held rows at 0U) joins the same way: nothing at its default."""
     import offer_sides
-    return ("ua", enabled()) + offer_sides.key()
+    return ("ua", enabled()) + offer_sides.key() + (() if elig_zero_stake_on() else (("e1s", False),))
+
+
+ELIG_ZERO_VERSION = "elig-1s"
+
+
+def elig_zero_stake_on():
+    """elig-1s (expansion-elig-1204): soccer / tennis rows whose model used no player game, or that elig-1 / hc-1 held at Lean,
+    show a 0U stake (not the Lean floor). Default ON as a containment hold (binding mandate "Lean, 0U"; it overrides ua-1's
+    "Leans 0.5U" for these rows only - an open owner call). EXPANSION_ELIG_ZERO_STAKE=0 restores ua-1 exactly."""
+    return os.environ.get("EXPANSION_ELIG_ZERO_STAKE", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def table_units(letter, table=ESPORTS):

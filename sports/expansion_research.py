@@ -21,6 +21,38 @@ def key(offer):
         separators=(',', ':')).encode()).hexdigest()[:32]
 
 
+def _gated_links_on():
+    from .expansion_soccer_detail import gated_links_on
+    return gated_links_on()
+
+
+def _gated_players():
+    from .expansion_soccer_detail import GATED_PLAYERS
+    return GATED_PLAYERS
+
+
+def gated_link_games(history, path, player, before, games):
+    """hc-1 B1 (SOCCER_FM_LINK_1203=1 only, GATED_LINKS players only): -> (games, gated_link record). The player's FotMob rows
+    stay in his research games only once every one of his newest 20 ESPN appearances (an ESPN shots / fouls row in this
+    competition's store) has a FotMob minutes row; until then they are dropped, exactly as with the link off, so a
+    part-way re-read never reaches the forecast or the card. A failed check is an incomplete one (fail-closed, gated
+    players only)."""
+    from .expansion_soccer_detail import gated_link_complete, strip_fotmob
+    try:
+        sig = history._file_signature(path)
+        espn = {}
+        for stat in ('shots', 'fouls'):
+            for g in history._history(str(path), sig, player, stat, 'regulation', before, 20):
+                if g.get('source') == 'espn':
+                    espn[g['event_id']] = g['date']
+        fotmob = {g['event_id'] for g in history._history(str(path), sig, player, 'minutes', 'regulation', before, 2000)
+                  if g.get('source') == 'fotmob'}
+        mark = gated_link_complete(espn, fotmob)
+    except Exception:                                    # noqa: BLE001 - any failure keeps the link out of the forecast
+        mark = {'version': 'hc-1', 'complete': False, 'espn': None, 'fotmob': None, 'error': 'check_failed'}
+    return (games if mark['complete'] else strip_fotmob(games)), mark
+
+
 @lru_cache(maxsize=2)
 def _read(path, stamp, size):
     return json.loads(Path(path).read_text(encoding='utf-8'))
@@ -311,6 +343,8 @@ def _publish(sport, budget_s=20, results_at=None):
                     sig_cache[name] += '|fmz1'          # fm-zero-1: flipping the flag re-reads carried entries at once
                 if sport == 'tennis' and history.tennis_history_depth_on():
                     sig_cache[name] += '|thd1'          # th-depth-1: same
+                if sport == 'soccer' and _gated_links_on():
+                    sig_cache[name] += '|hc1'           # hc-1 B1: the link flag on re-reads carried entries at once
             except (OSError, KeyError, ValueError):
                 sig_cache[name] = None
         return sig_cache[name]
@@ -460,6 +494,10 @@ def _publish(sport, budget_s=20, results_at=None):
                                                            catalogs, history)
                         if foreign:
                             entry['games'] = enriched = with_borrowed(enriched, foreign)
+                if sport == 'soccer' and _gated_links_on() and identity['player_id'] in _gated_players():
+                    entry['games'], entry['gated_link'] = gated_link_games(history, path, identity['player_id'], before,
+                                                                           entry['games'])
+                    enriched = entry['games']
                 if deep:
                     entry['games'], extra = enriched[:20], enriched[20:]    # the member-visible list stays the newest 20
                 match = next((m for m in matches if m['event_id'] == identity['event_id']), {})

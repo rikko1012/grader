@@ -130,6 +130,9 @@ def member_stake_reason(f, saved_games=None, shown=None):
 def _stake_reason_0(f, saved_games=None):
     if f.get('letter_basis') == 'chance_payout_unknown':
         return 'Stake 0U · payout not published'
+    if f.get('thin_model') and units_all.elig_zero_stake_on() and isinstance(_model_games(f), int) and _model_games(f) < 5:
+        # elig-1s: "under 5" from the model's own sample (the card log can hold weight-0 games the model never read)
+        return 'Stake 0U · under 5 past matches' if f.get('sport') == 'tennis' else 'Stake 0U · under 5 past games'
     if f.get('thin_model') and (saved_games is None or saved_games < 5):
         return 'Stake 0U · under 5 past matches' if f.get('sport') == 'tennis' else 'Stake 0U · under 5 past games'
     if f.get('thin_model'):
@@ -156,6 +159,32 @@ def _ua_pick(offer, f):
         except (KeyError, TypeError, ValueError):
             return False
     return True
+
+
+# elig-1s (expansion-elig-1204): the member stake of a line held by the forecast's elig-1 / hc-1, or whose model used no player
+# game. = sports.expansion_elig.HOLD_VERSIONS (sports/tests/test_expansion_elig_1204.py pins them equal; no sports/ import here).
+ELIG_HOLD_VERSIONS = ('elig-1', 'hc-1')
+ELIG_ZERO_REASON = 'Stake 0U · no player games in the model'
+ELIG_COVERAGE_REASON = 'Stake 0U · under 5 player games in the model'
+
+
+def _model_games(f):
+    """The player games the forecast used: thin_model.games on a thin line, else sample."""
+    thin = f.get('thin_model') or {}
+    g = thin.get('games') if thin else f.get('sample')
+    return g if isinstance(g, int) and not isinstance(g, bool) else None
+
+
+def elig_hold(f):
+    """elig-1s: 'zero' (no player game used, or held by elig-1), 'coverage' (held by hc-1), or None. None with the flag off."""
+    if not f or not units_all.elig_zero_stake_on():
+        return None
+    cap = (f.get('lean_cap') or {}).get('version')
+    if cap == 'elig-1' or _model_games(f) == 0:
+        return 'zero'
+    if cap == 'hc-1':
+        return 'coverage'
+    return None
 
 
 # The web process never imports sports/ (server isolation: sports/tests/test_isolation_server.py), so the two forecast-side
@@ -245,6 +274,15 @@ def _record(o, research, forecast=None):
                 # no pick to stake (as CS2 / LoL): Grader's side is not offered, or the line offers one side only and the model's
                 # chance on it is under 50% (its side is the one not offered). No stake is drawn - never '0U' words
                 record['scout'].update(units=None, stake_reason=None)
+        held = elig_hold(f) if f['grade'] else None
+        if held:
+            # elig-1s (EXPANSION_ELIG_ZERO_STAKE, default ON): Lean at 0U with a definite fact - never the Lean floor. A carried
+            # publication from before elig-1 that still holds a letter on a no-player-games line is shown as the Lean it now is.
+            upd = {'grade': 'Lean'} if held == 'zero' and f['grade'] != 'Lean' else {}
+            if record['scout']['units'] is not None:
+                upd.update(units=0.0,
+                           stake_reason=ELIG_ZERO_REASON if held == 'zero' else ELIG_COVERAGE_REASON)
+            record['scout'].update(upd)
         record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
                              f.get('component_model') not in _unsettled_components() and
                              not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))

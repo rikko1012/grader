@@ -705,6 +705,12 @@ def make_forecast(offer, facts, now):
         # matches ran longer than the tune window, so the prior leans Under) - same rule as thin-3: letter capped at Lean
         result.update(grade=policy.LEAN, lean_cap={'version': LEAN_CAP_VERSION, 'model_letter': result['grade']},
                       grade_reason=[*result['grade_reason'], 'Lean: population model missed its test.'])
+    # elig-1 / hc-1 (expansion-elig-1204, containment holds, cs2_scout_ops/logs/expansion_elig_1204/PREREG.md): a letter
+    # on a line that used no player game, or under MIN_GAMES while the player has MIN_GAMES+ stored games (a source not
+    # read yet), goes to Lean at 0U; side and chance unchanged. Rows the caps above took to Lean keep bytes and ids.
+    # Rollback EXPANSION_ELIG_1=0 / EXPANSION_COVERAGE_HOLD=0 (byte-identical to the previous release).
+    from . import expansion_elig
+    result = expansion_elig.apply(result, fitted, facts, forecast_inputs(), MIN_GAMES)
     result['id'] = digest({k:v for k,v in result.items() if k != 'made_at'})
     return result, None
 
