@@ -749,8 +749,8 @@ def test_fotmob_detail_collector_declares_the_ramp_before_the_first_row_is_persi
         {'id': 44, 'home': b['header']['teams'][0], 'away': b['header']['teams'][1], 'status': b['header']['status']}]}]}
     seen = []
 
-    def get(url, params):
-        return b if 'matchDetails' in url else listing
+    def get(url, params, page=None):         # R7 fm-pages-1204 (merged from main): public pages, /match/<id> + league fixtures
+        return b if '/match/' in url else listing
 
     def persist(feed, comp):
         seen.append(ingest.load(tmp_path).get(f'{comp}|fotmob'))
@@ -763,7 +763,7 @@ def test_fotmob_detail_collector_declares_the_ramp_before_the_first_row_is_persi
     other.mkdir()
     (other / 'detail-history-state.json').write_text(json.dumps({m['event_id']: '2026-11-16T00:00:00Z'}))
     m2 = dict(m, event_id='soccer:espn:bra.1:2:2')
-    detail.collect_details({'bra.1': {'x': m, 'y': m2}}, lambda u, p: {'leagues': []}, lambda *a: True, other)
+    detail.collect_details({'bra.1': {'x': m, 'y': m2}}, lambda u, p, page=None: {'leagues': []}, lambda *a: True, other)
     assert not (other / ingest.FILE).exists()                                         # read before: no ramp
 
 
@@ -885,7 +885,7 @@ def test_a_lost_or_corrupt_collector_state_never_declares_a_ramp_on_a_store_the_
     for state in (None, '{not json'):
         if state is not None:
             (directory / 'detail-history-state.json').write_text(state)
-        detail.collect_details({'bra.1': {'x': m}}, lambda u, p: {'leagues': []}, lambda *a: True, directory)
+        detail.collect_details({'bra.1': {'x': m}}, lambda u, p, page=None: {'leagues': []}, lambda *a: True, directory)
         assert 'bra.1|fotmob' not in ingest.load(directory)
     assert ingest.stored_rows(data, 'bra.1', 'fotmob') and not ingest.stored_rows(data, 'bra.1', 'thescore')
     assert not ingest.stored_rows(data, 'esp.1', 'fotmob')                       # no store yet: a brand-new league

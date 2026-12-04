@@ -121,9 +121,9 @@ def test_backfill_a_match_skipped_earlier_is_read_on_its_daily_recheck(tmp_path,
     listing = {'leagues': [{'ccode': 'GER', 'name': 'Bundesliga', 'primaryId': 54, 'matches': [fotmob_row()]}]}
     calls, stored = [], []
 
-    def get(url, params):
+    def get(url, params, page=None):         # R7 fm-pages-1204 (merged from main): league fixtures page + /match/<id>
         calls.append(url)
-        return fotmob_detail() if 'matchDetails' in url else listing
+        return fotmob_detail() if '/match/' in url else listing
     errors = detail.collect_details({'ger.1': {'x': match}}, get, lambda feed, comp: stored.extend(feed.records), tmp_path)
     assert errors == []
     assert bool(stored) is read and len(calls) == (2 if read else 0)
