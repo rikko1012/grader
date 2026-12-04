@@ -155,6 +155,35 @@ def repair_match(match):
     ids = {v[0] for v in active_links().values()}
     return (any(p.get('id') in ids for p in match.get('players', [])) or
             any(p.get('id') == 'soccer:team:espn:3458' for p in match.get('participants', [])))
+
+
+# fm-team-1204 re-read (fx1204-soccer, SOCCER_FM_TEAM_REREAD, default ON; 0 = the previous rotation exactly). The
+# fm-team-1204 TEAM_ALIASES entries only joined a club's FotMob rows when the daily rotation re-read each skipped final, so
+# a final stamped (skipped) shortly before the alias shipped waited up to 24 h: live 2026-12-04 15:25Z Angel Perez (Alavés)
+# was still 'No player games' with an Espanyol v Alavés 20:00Z kick-off. Each final of an aliased club (ESPN ids below,
+# the ones verified in the TEAM_ALIASES comments) is re-read ONCE, queued with the never-read finals of its tier (newest
+# first) and after the identity repairs. Only the read ORDER changes: the same request budget, the same identity gates,
+# no stamp is cleared, and a club without an alias is never re-read early. Marker file: detail-alias-rechecks.json.
+ALIAS_REREAD = 'fm-team-1204-v1'
+ALIAS_REREAD_TEAMS = frozenset('soccer:team:espn:' + t for t in (
+    '96',     # Alavés            <- FotMob 9866 'Deportivo Alavés'
+    '90',     # Deportivo         <- FotMob 9783 'Deportivo A Coruña'
+    '132',    # Bayern Munich     <- FotMob 9823 'Bayern München'
+    '2950',   # Mainz             <- FotMob 9905 'Mainz 05'
+    '127',    # Hamburg SV        <- FotMob 9790 'Hamburger SV'
+    '122',    # FC Cologne        <- FotMob 8722 '1. FC Köln'
+))
+ALIAS_RECHECKS = 'detail-alias-rechecks.json'
+
+
+def alias_reread_on():
+    import os
+    return os.environ.get('SOCCER_FM_TEAM_REREAD', '1') != '0'
+
+
+def alias_match(match):
+    """A final of a club whose FotMob join came from an fm-team-1204 alias (flag on)."""
+    return alias_reread_on() and any(p.get('id') in ALIAS_REREAD_TEAMS for p in match.get('participants') or [])
 # FotMob league id (listing primaryId; matchDetails parentLeagueId, = leagueId for a plain league) -> ESPN slug.
 # Keyed by id since 2026-11-18: (country, name) broke on group / stage names ("K-League 1 Final Group A") and on
 # renames ("Major League Soccer" in the listing, "MLS" in allLeagues). Every id checked against FotMob allLeagues
@@ -322,6 +351,33 @@ def collect_details(catalogs,get,persist,directory,recent=None):
     def attempted(match):
         if needs_repair(match):
             repaired[match['event_id']] = {'version': IDENTITY_REPAIR, 'attempted': now_utc()}
+        if needs_alias(match):
+            realias[match['event_id']] = {'version': ALIAS_REREAD, 'attempted': now_utc()}
+
+    alias_on = alias_reread_on()
+    alias_path = directory / ALIAS_RECHECKS
+    realias = {}
+    if alias_on:
+        try:
+            realias = json.loads(alias_path.read_text(encoding='utf-8'))
+            if not isinstance(realias, dict):
+                realias = {}
+        except (OSError, ValueError):
+            realias = {}
+
+    def needs_alias(match):
+        """fm-team-1204 re-read still owed: never done, or its last unmatched / failed try is a day old (as needs_repair)."""
+        if not alias_on or not alias_match(match):
+            return False
+        previous = realias.get(match['event_id'])
+        if previous == ALIAS_REREAD:
+            return False
+        if isinstance(previous, dict) and previous.get('version') == ALIAS_REREAD:
+            try:
+                return (now-parse_utc(previous['attempted'])).total_seconds() >= 86400
+            except (KeyError, ValueError, TypeError):
+                pass
+        return True
 
     # A detail requires an ESPN match roster and final score before any fetch.
     available=[m for rows in catalogs.values() for m in rows.values()
@@ -344,12 +400,13 @@ def collect_details(catalogs,get,persist,directory,recent=None):
         return errors + ['ingest_' + type(e).__name__]
     due=[m for m in available if not state.get(m['event_id']) or
          (now-parse_utc(state[m['event_id']])).total_seconds()>=86400 or
-         needs_repair(m)]
+         needs_repair(m) or needs_alias(m)]
     # The original six (forecast inputs) first, so a newer league's backlog never takes their date slot; with only
-    # the six (recent={}) this is the 53dad0b order exactly.
+    # the six (recent={}) this is the 53dad0b order exactly. An owed fm-team-1204 re-read queues as never read (flag off:
+    # needs_alias is always False, so this is the previous order exactly).
     due.sort(key=lambda m:(m['competition'] not in ORIGINAL,
              not needs_repair(m),
-             '' if needs_repair(m) else state.get(m['event_id']) or '',
+             '' if needs_repair(m) or needs_alias(m) else state.get(m['event_id']) or '',
              -parse_utc(m['start']).timestamp()))
     try:
         # One date per batch prevents broad league discovery from consuming the
@@ -413,6 +470,8 @@ def collect_details(catalogs,get,persist,directory,recent=None):
                 attempted(match)
                 if repair_match(match) and feed.records and accepted is not False:
                     repaired[match['event_id']] = IDENTITY_REPAIR
+                if alias_on and alias_match(match) and feed.records and accepted is not False:
+                    realias[match['event_id']] = ALIAS_REREAD
                 state[match['event_id']]=now_utc()
             except (net.HttpError,ValueError,OSError) as e:
                 attempted(match)
@@ -428,6 +487,11 @@ def collect_details(catalogs,get,persist,directory,recent=None):
             pass
         available_ids = {m['event_id'] for m in available}
         atomic_json(repair_path, {k:v for k,v in repaired.items() if k in available_ids})
+        if alias_on:
+            try:
+                atomic_json(alias_path, {k:v for k,v in realias.items() if k in available_ids})
+            except (OSError, ValueError, TypeError):
+                pass                                         # an owed re-read is simply tried again next run
         try:
             atomic_json(unlinked_path, trim_unlinked(unlinked, now))
         except (OSError, ValueError, TypeError):
