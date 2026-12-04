@@ -177,3 +177,19 @@ def test_store_reader_ignores_a_key_that_indexes_another_forecast(con):
     store.put(con, _fc(rid, o, T3))
     other = replace(a, forecast_id="fc-other")             # same input key, a different stored id (pre-backfill duplicate)
     assert store.confirmed_at(con, other) is None
+
+
+def _pool_leg_forecast(c, o):
+    from sports.slips import pool
+    st = pool.offer_state(pool.build(c, "nba", "prizepicks", now=sw.NOW, policy="research"), o.offer_id)
+    assert st is not None and st[5] is not None, st
+    return st[5]["forecast_id"]
+
+
+def test_slip_pool_leg_carries_the_forecast_the_board_attaches(con, monkeypatch):
+    monkeypatch.delenv("SPORTS_FC_CONFIRMED_1204", raising=False)
+    rid, a, b = _flap(con)
+    o = store.get(con, rid)
+    assert _pool_leg_forecast(con, o) == a.forecast_id
+    monkeypatch.setenv("SPORTS_FC_CONFIRMED_1204", "0")
+    assert _pool_leg_forecast(con, o) == b.forecast_id                            # switch off: newest forecast_at
