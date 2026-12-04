@@ -29,7 +29,13 @@ TEAM_ALIASES = {109705: ('RB Bragantino', 'Red Bull Bragantino', 'Bragantino'),
                 # 2026-10-24 13:30Z Paderborn 1-0 HSV: ESPN 401884755 / FotMob 5881203 (ESPN team 127).
                 9790: ('Hamburger SV', 'Hamburg SV'),
                 # 2026-08-29 13:30Z Köln 3-2 Hoffenheim: ESPN 401884810 / FotMob 5881147 (ESPN team 122).
-                8722: ('1. FC Köln', 'FC Cologne')}
+                8722: ('1. FC Köln', 'FC Cologne'),
+                # fm-team-1204 esp.1 (trace wf_7968dfbe-5c2): same defect for 2 of the 20 LaLiga clubs. Names also checked
+                # on main's R7 league page (/leagues/87/fixtures) and /match/<id> page header, 2026-12-04: identical.
+                # 2026-10-31 20:00Z Barcelona 6-1 Alavés: ESPN 401882822 / FotMob 5868115 (ESPN team 96, 'Alavés' / ALA).
+                9866: ('Deportivo Alavés', 'Alavés'),
+                # 2026-11-02 20:00Z Deportivo 2-1 Osasuna: ESPN 401882824 / FotMob 5868113 (ESPN team 90, 'Deportivo' / DEP).
+                9783: ('Deportivo A Coruña', 'Deportivo')}
 # Verified 2026-11-24 from both current team rosters: same birth date and shirt.
 # IDs are source-specific; a match still needs exact teams, time, final score,
 # and the mapped ESPN player on that team's match roster. No fuzzy names.

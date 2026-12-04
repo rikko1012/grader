@@ -72,6 +72,21 @@
   prior at 0U). Same identity standard (competition, kick-off, both sides, exact squad name); expected, not measured.
 - **Tests:** `sports/tests/test_soccer_detail_team_alias_1204.py` (fails on the previous code: 6 of 16; plus the
   `_fotmob_team` case, 17 tests).
+- **esp.1 extension (2026-12-04, trace wf_7968dfbe-5c2, confirmed data defect):** FotMob 9866 'Deportivo Alavés' (ESPN 96
+  'Alavés' / ALA) and 9783 'Deportivo A Coruña' (ESPN 90 'Deportivo' / DEP) equal no ESPN name either, so every match of
+  these 2 of the 20 LaLiga clubs was skipped (live: Ángel Pérez attempted_dribbles U3.0 97.6% / shots_assisted U1.5 91.2%
+  came from the 0-game role prior while his unjoined FotMob history sits at the line; this branch already holds both rows).
+  Two entries in the same style, each checked in both feeds (same kick-off, same score): Barcelona 6-1 Alavés 2026-10-31
+  20:00Z (ESPN 401882822 / FotMob 5868115) and Deportivo 2-1 Osasuna 2026-11-02 20:00Z (ESPN 401882824 / FotMob 5868113),
+  from the raw FotMob listing + matchDetails and the ESPN summary cache. Last season's API listing spelled the club
+  'Deportivo Alaves' (no accent); that spelling is NOT listed (not on the current page; the exact-name gate keeps it out).
+- **R7 page names (acceptance blocker 5, closed):** main's R7 reads `/leagues/<id>/fixtures` pages (`expansion_fotmob`; the
+  bare URL 308-redirects to `/fixtures/<slug>`, which requests follows). Fetched live 2026-12-04 and run through
+  `extract_league` / `extract_match`: the page `name` of all six aliased clubs (9823 'Bayern München', 9905 'Mainz 05',
+  9790 'Hamburger SV', 8722 '1. FC Köln', 9866 'Deportivo Alavés', 9783 'Deportivo A Coruña') equals the alias spelling,
+  in the league page rows and in the `/match/<id>` page header (5881220, 5868115, 5868113); all six verified fixtures
+  appear on the pages with the same kick-off and score. No extra spelling needed. Tests +8 (25 in the file); 4 of the
+  esp.1/page tests fail on the previous table.
 
 ## ue-1204 / cw-1204 / cw-1204b — NFL / NBA held rows show no unsupported percentage (lane A2 nfl-contain-1204; branch claude/nfl-contain-1204; containment, NO model tag change, NOT deployed)
 

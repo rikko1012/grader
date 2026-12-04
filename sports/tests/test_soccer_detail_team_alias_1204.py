@@ -147,3 +147,72 @@ def test_squad_team_lookup_finds_both_aliased_clubs_in_their_fixture():
     other = {'leagues': [{'primaryId': 54, 'matches': [fotmob_row(away=(1, 'Bayern München'))]}]}
     assert squads._fotmob_team(other, 'ger.1', match, match['participants'][1]) is None           # name under another id
 
+
+
+# fm-team-1204 esp.1 (trace wf_7968dfbe-5c2): FotMob 9866 'Deportivo Alavés' / 9783 'Deportivo A Coruña' vs ESPN 96 'Alavés'
+# and 90 'Deportivo'. Names below are the real feeds' (FotMob API listing, matchDetails header, R7 league page
+# /leagues/87/fixtures and /match/<id> page header - all four identical, 2026-12-04; ESPN summaries 401882822 / 401882824).
+ALAVES = team('96', 'Alavés', 'Alavés', 'ALA')
+DEPORTIVO = team('90', 'Deportivo', 'Deportivo', 'DEP')
+
+
+@pytest.mark.parametrize('fm_home,fm_away,espn_home,espn_away,start', [
+    ((8634, 'Barcelona'), (9866, 'Deportivo Alavés'), team('83', 'Barcelona', 'Barcelona', 'BAR'), ALAVES,
+     '2026-10-31T20:00:00Z'),                                 # page utcTime has no millis; ESPN 401882822 / FotMob 5868115
+    ((9783, 'Deportivo A Coruña'), (8371, 'Osasuna'), DEPORTIVO, team('97', 'Osasuna', 'Osasuna', 'OSA'),
+     '2026-11-02T20:00:00.000Z'),                             # listing utcTime; ESPN 401882824 / FotMob 5868113
+])
+def test_esp1_aliases_resolve_their_verified_fixture(fm_home, fm_away, espn_home, espn_away, start):
+    match = {'competition': 'esp.1', 'start': start[:19] + 'Z', 'participants': [espn_home, espn_away]}
+    found = detail.resolve_match(fotmob_row(fm_home, fm_away, start), 'esp.1', [match])
+    assert found and [p['id'] for p in found[1]] == [espn_home['id'], espn_away['id']]
+
+
+@pytest.mark.parametrize('side,change', [('away', 'other_id'), ('away', 'unaccented'), ('home', 'other_id')])
+def test_esp1_aliases_need_exact_id_and_listed_name(side, change):
+    rows = {'away': ((8634, 'Barcelona'), (9866, 'Deportivo Alavés'), ALAVES, '2026-10-31T20:00:00Z'),
+            'home': ((9783, 'Deportivo A Coruña'), (8371, 'Osasuna'), DEPORTIVO, '2026-11-02T20:00:00Z')}
+    home, away, espn_side, start = rows[side]
+    row = fotmob_row(home, away, start)
+    if change == 'other_id':
+        row[side]['id'] = 1
+    if change == 'unaccented':
+        row[side]['name'] = 'Deportivo Alaves'      # last season's API spelling: not verified on the page, not listed
+    other = team('83', 'Barcelona', 'Barcelona', 'BAR') if side == 'away' else team('97', 'Osasuna', 'Osasuna', 'OSA')
+    parts = [other, espn_side] if side == 'away' else [espn_side, other]
+    assert detail.resolve_match(row, 'esp.1', [{'competition': 'esp.1', 'start': start, 'participants': parts}]) is None
+
+
+def test_esp1_aliases_do_not_cross_match_each_other():
+    """'Deportivo' (ESPN 90) is one of 9783's names only; FotMob 9866 'Deportivo Alavés' never resolves to it."""
+    row = fotmob_row((9866, 'Deportivo Alavés'), (8371, 'Osasuna'), '2026-11-02T20:00:00Z')
+    match = {'competition': 'esp.1', 'start': '2026-11-02T20:00:00Z',
+             'participants': [DEPORTIVO, team('97', 'Osasuna', 'Osasuna', 'OSA')]}
+    assert detail.resolve_match(row, 'esp.1', [match]) is None
+
+
+def test_all_six_alias_names_equal_the_r7_page_spelling():
+    """R7 (fm-pages-1204) reads league pages; expansion_fotmob._side only converts the string id. The listed names are the
+    page's (checked live 2026-12-04 on /leagues/54 and /leagues/87 fixtures), so a page row with a string id still joins."""
+    from sports import expansion_fotmob as fm
+    page = {'9823': 'Bayern München', '9905': 'Mainz 05', '9790': 'Hamburger SV', '8722': '1. FC Köln',
+            '9866': 'Deportivo Alavés', '9783': 'Deportivo A Coruña'}
+    for tid, name in page.items():
+        side = fm._side({'id': tid, 'name': name, 'shortName': name})
+        assert side['name'] in detail.TEAM_ALIASES[side['id']]
+
+
+def test_esp1_parse_detail_end_to_end_on_the_alaves_match():
+    espn = {'event_id': 'soccer:espn:esp.1:401882822:401882822', 'competition': 'esp.1', 'start': '2026-10-31T20:00:00Z',
+            'status': 'final', 'scores': {'soccer:team:espn:83': 6.0, ALAVES['id']: 1.0},
+            'participants': [team('83', 'Barcelona', 'Barcelona', 'BAR'), deepcopy(ALAVES)],
+            'players': [{'id': 'soccer:player:espn:1', 'name': 'Ángel Pérez', 'team_id': ALAVES['id']}]}
+    status = {'utcTime': '2026-10-31T20:00:00.000Z', 'finished': True, 'reason': {'longKey': 'finished'}}
+    body = {'general': {'matchId': 5868115, 'leagueId': 87, 'parentLeagueId': 87, 'finished': True},
+            'header': {'status': status, 'teams': [{'id': 8634, 'name': 'Barcelona', 'score': 6},
+                                                   {'id': 9866, 'name': 'Deportivo Alavés', 'score': 1}]},
+            'content': {'playerStats': {'7': {'id': 7, 'name': 'Ángel Pérez', 'teamId': 9866,
+                                              'stats': [{'stats': {'minutes_played': {'key': 'minutes_played',
+                                                                                      'stat': {'value': 90}}}}]}}}}
+    records = detail.parse_detail(body, 'esp.1', [espn], NOW).records
+    assert [(r.participant_id, r.stat, r.value) for r in records] == [('soccer:player:espn:1', 'minutes', 90)]
