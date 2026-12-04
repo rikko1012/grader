@@ -352,7 +352,7 @@ def test_flag_off_board_and_cards_are_byte_identical_to_main(monkeypatch, tmp_pa
     """SCOUT_DOTA_FORECAST_SHOW unset: the board body and every card are byte-identical to origin/main 3a4f4470's own
     workspace_dota + dota_history on the same feeds and the same saved history, with main's card data on (its default) and off
     (SCOUT_DOTA_CARD_DATA=0). dota_history itself is unchanged from main on this branch."""
-    monkeypatch.delenv('SCOUT_DOTA_FORECAST_SHOW', raising=False)
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_SHOW', '0')
     if card_data is None:
         monkeypatch.delenv('SCOUT_DOTA_CARD_DATA', raising=False)
     else:
@@ -546,3 +546,15 @@ print(json.dumps(bad))
                          cwd=str(Path(__file__).resolve().parents[1]), env=env, capture_output=True, text=True, timeout=120)
     assert out.returncode == 0, out.stderr[-2000:]
     assert json.loads(out.stdout.strip().splitlines()[-1]) == []
+
+
+def test_show_flag_defaults_on_and_zero_rolls_back(monkeypatch):
+    """Owner 2026-12-04: Dota projections show by default ("keep units at 0"); SCOUT_DOTA_FORECAST_SHOW=0 is the rollback."""
+    import dota_estimates
+    monkeypatch.delenv('SCOUT_DOTA_FORECAST_SHOW', raising=False)
+    assert dota_estimates.show_enabled()
+    for off in ('0', 'false', 'off', 'no', ' 0 '):
+        monkeypatch.setenv('SCOUT_DOTA_FORECAST_SHOW', off)
+        assert not dota_estimates.show_enabled()
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_SHOW', '1')
+    assert dota_estimates.show_enabled()
