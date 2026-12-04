@@ -303,6 +303,9 @@ Rules now (scheduling only; no grade, chance, stake, projection or settlement ch
   expected run - so the settle-post rule above still holds with the flag on. Replay: model-report about every 3 h
   (not hourly); settle unchanged; settle-post's longest gap up to ~+3-7 min (model-report shares model-daily). Watch
   `scheduler.jobs.model-report.starts` / `deferred_by.yield` and `settle.late_max_s` after deploy.
+- sched-1204 collector lane (`SPORTS_COLLECTOR_LANE`, default ON since sched-1204; rollback `0`): soccer-quotes runs in
+  its own lane outside the 1,200 MB budget (+144 MB declared). Watch `pp_429.*.last_24h`, `coverage.halvings`,
+  `stats.peak_declared_mb` <= 1,344, `oom_kill` 0 and service RSS < 400 MB; set `0` on marked 429 growth.
 Trade-off (replay over the FULL 6 h incl. the boot / after-deploy hour, median / worst of the longest start-to-start
 gap over 8 jitter seeds, `python scripts/sim_sports_scheduler.py --ref c31637d --seeds 8`; "long" = settle-post
 900 s, grades-daily 1,200 s, archive 1,500 s; cold = first deploy with no run-times file):
