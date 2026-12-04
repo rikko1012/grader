@@ -484,17 +484,17 @@ def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min):
         if aid == str(ath):
             continue
         names_.append(i.get("player"))          # every definite out, as on the card's Overview list
-        # vacated = their CURRENT-season minutes / usage, and only for a teammate who played in one of the team's last
-        # 3 games: a player out all season, or out for weeks, vacates nothing new (the player's recent minutes already
-        # reflect his absence)
         r = [x for x in tm if x["athlete_id"] == aid and x.get("played") == 1 and x["season"] == data.season]
-        if not r or not any(x["event_id"] in recent for x in r):
+        if not r:                               # out all season (or last season's games only): nothing this season
             continue
         mpg = _mean([x["min"] for x in r]) or 0
-        vac_min += mpg
-        vac_use += (_div(S(r, "used"), S(r, "tm_used_on")) or 0) * mpg / 48   # share of the team's 48 minutes
-        if top is None or mpg > top[1]:
+        if top is None or mpg > top[1]:         # with / without: any out with current-season games (unchanged)
             top = (aid, mpg)
+        # vacated = their CURRENT-season minutes / usage, only for a teammate who played in one of the team's last 3
+        # games: one out for weeks vacates nothing new (the player's recent minutes already reflect his absence)
+        if any(x["event_id"] in recent for x in r):
+            vac_min += mpg
+            vac_use += (_div(S(r, "used"), S(r, "tm_used_on")) or 0) * mpg / 48   # share of the team's 48 minutes
     if out_list is None:                        # no usable report: nothing is claimed (rows left out, not 0 / "none")
         missing["teammates_out"] = "no injury report with player ids before as_of"
     else:
@@ -515,7 +515,7 @@ def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min):
     elif out_list is None:
         missing["with_without_delta"] = "no injury report with player ids before as_of"
     else:
-        missing["with_without_delta"] = "no teammate out who played in the team's last 3 games"
+        missing["with_without_delta"] = "no teammate out with games this season"
     if ewm_min is not None:
         proj = ewm_min
         if out.get("role_change") and abs(out["role_change"]) >= 4:
@@ -626,7 +626,7 @@ def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing):
     vac = 0.0
     for i in out_list:
         r = [x for x in tm if x["athlete_id"] == str(i.get("athlete_id"))]
-        if r and any(x["event_id"] in recent for x in r) and S(r, "tm_targets"):
+        if r and any(x["event_id"] in recent and x.get("played") == 1 for x in r) and S(r, "tm_targets"):
             vac += S(r, "targets") / S(r, "tm_targets")
     out["vacated_tgt_share"] = _r(vac, 3)
 

@@ -115,7 +115,8 @@ def test_nba_out_for_weeks_is_named_but_vacates_nothing(gdb, nba, monkeypatch):
     f = pay["factors"]
     assert f["teammates_out"] == "Donovan Mitchell"
     assert f["vacated_min"] == 0.0 and f["vacated_usage"] == 0.0
-    assert pay["missing"]["with_without_delta"] == "no teammate out who played in the team's last 3 games"
+    # the with / without comparison still uses him (his absent games are real): only the vacated sums need recency
+    assert pay["missing"].get("with_without_delta") != "no teammate out with games this season"
 
 
 def test_nba_player_is_never_his_own_teammate_out(gdb, nba, monkeypatch):
