@@ -224,7 +224,8 @@ def test_frozen_files_untouched():
     root = Path(__file__).resolve().parents[1]
     frozen = ["sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "scope.py", "hltv_store.py", "market_odds.py", "thunderpick.py",
               "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py", "cm1.py", "cm2.py", "cm2_model.json", "platform_rules.py",
-              "grader.py", "learning.py", "picklog.py", "sports/expansion_forecasts.py", "closing_lines.py", "gradecore/policy.py"]
+              "grader.py", "learning.py", "picklog.py", "sports/expansion_forecasts.py", "closing_lines.py", "gradecore/policy.py",
+              "sports/expansion_elig.py"]   # expansion-elig-1204: make_forecast / publish call its holds (frozen with the model)
     base = subprocess.run(["git", "merge-base", "HEAD", "origin/main"], cwd=root, capture_output=True, text=True)
     if base.returncode != 0:
         pytest.skip("no origin/main in this checkout")
@@ -233,7 +234,15 @@ def test_frozen_files_untouched():
     # A reviewed change to a frozen file passes only while the file is byte-for-byte the reviewed blob; any further edit fails.
     # sports/expansion_forecasts.py 435caf9a: PR #122 soccer-history-1203 (xc-1 / fl-1203 / ps-1, all default OFF;
     # XCOMP_PASSED_TARGETS empty, PRIOR_SHRINK_LAMBDA None; 53/53 live soccer rows reproduced with identical forecast ids).
-    reviewed = {"sports/expansion_forecasts.py": "435caf9a3b49219bf3ba9af3a10b16aef05b7cc5"}
+    # 458646c8: expansion-elig-1204 - a 6-line hook in make_forecast calling sports/expansion_elig.apply (elig-1 / hc-1
+    # containment holds, EXPANSION_ELIG_1 / EXPANSION_COVERAGE_HOLD; both =0 -> byte-identical to 435caf9a's output).
+    # fcb0fd5e / f071c6a0 (expansion-elig-1204 review fixes): publish carry declines letters the holds take (carry_ok);
+    # expansion_elig.py frozen with the model (B2 stored-input count, B3 incomplete research facts). Both forecast flags =0
+    # -> byte-identical to 435caf9a (sports/tests/test_expansion_elig_1204.py replays main and pins the ON diff).
+    # caa867f3 (expansion-elig-1204 round 2, PREREG_ADDENDUM_3): expansion_elig.py adds elig-1f (EXPANSION_ELIG_FAILED_THIN) and
+    # xrg-1 (EXPANSION_RATIO_GUARD) after elig-1 / hc-1; all four forecast flags =0 -> byte-identical to 435caf9a again.
+    reviewed = {"sports/expansion_forecasts.py": "fcb0fd5ed95dbd7b92717cd8f72d0386dce922ca",
+                "sports/expansion_elig.py": "caa867f3581bc9b702477989a0cae5888a9f92c1"}
     changed = [p for p in out.stdout.split() if p]
     for p in list(changed):
         blob = subprocess.run(["git", "rev-parse", "HEAD:" + p], cwd=root, capture_output=True, text=True).stdout.strip()

@@ -1,5 +1,71 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## elig-1 / hc-1 / ir-1 / elig-1s / elig-1d / elig-1f / xrg-1 / elig-1p / ecw-1 — no letter or stake without matched, complete player history on soccer / tennis (lane B expansion-elig-1204; branch claude/expansion-elig-1204; containment holds, NO model tag change, NOT deployed)
+
+- **Why:** Codex mandate 2026-12-03: Clara Burel showed A+ 3U on 0 matched games (TENNIS_THIN_LEAN_CAP off). No
+  thin-history eligibility band has been chronologically tested at real lines, so the mandate minimum applies: 0 matched
+  history -> Lean 0U; partial ingestion never yields a letter or stake. Frozen definitions (written before any live row was
+  matched): `cs2_scout_ops/logs/expansion_elig_1204/PREREG.md` + `PREREG_ADDENDUM_1.md` + `PREREG_ADDENDUM_2.md`.
+  None is a tested result; the chronological test plan (bands 0 / 1-4 / 5-9 / 10-20, real offered lines, match-clustered
+  CIs, >= 300 props and 60 matches per band) is INVESTIGATION.md section 5. No side or chance changes; no 50% replacement.
+- **Forecast side (sports worker; `sports/expansion_elig.py`, frozen with `sports/expansion_forecasts.py`):**
+  - `elig-1` `EXPANSION_ELIG_1` (default ON, rollback `=0`): a letter on a line whose model used no player game -> Lean 0U
+    (`lean_cap.model_letter` keeps the model letter). Doubles rows (always 0 player games) included.
+  - `hc-1` `EXPANSION_COVERAGE_HOLD` (default ON, rollback `=0`): a thin row (< 5 games) whose offered stat has < 5 stored
+    input rows before the format filters while the player has 5+ stored appearances (B2), or whose research stat-facts read
+    was cut / errored (B3, fail-closed; entries written before this release are judged by B2 alone) -> Lean 0U. B1: a
+    gated identity link (`SOCCER_FM_LINK_1203`, OFF) feeds the forecast and card only after a complete re-read judged
+    against the detail collector's read cursor (`gated-link-since.json`).
+  - `ir-1` `EXPANSION_INGEST_RAMP` (default ON, rollback `=0`): collector-declared ingestion ramps (`ingest-ramps.json`,
+    written before the first row of a ramp persists): a FotMob league or a newer ESPN competition's summaries the collector
+    never read before AND whose store holds no stat row of that source (a lost collector state never declares one); research leaves that source's rows out (games and card stat facts) until the backlog is read. A ramp has no time bound (it ends when the collector has read every known final).
+  - Publish carry (budget cut / off-board) declines a previous letter the holds would now take (`carry_declined`,
+    `carry_off_board_declined`); stored forecasts are never rewritten.
+- **Member layer (esports web service):**
+  - `elig-1s` `EXPANSION_ELIG_ZERO_STAKE` (default ON, rollback `=0` = ua-1's Lean 0.5U): held / 0-game rows show 0U with
+    "Stake 0U · no player games/matches in the model" or "under 5 player games/matches in the model".
+  - `elig-1d` `EXPANSION_ELIG_DISPLAY` (default ON, rollback `=0`): a carried pre-elig letter on a 0-game line shows Lean on
+    board and card; held rows state the model's own sample. Records the layer acted on carry `scout.elig`
+    (version + stored letter), copied into new receipt payloads.
+- **Preview (offline, saved boards; `PREVIEW.md`):** see the lane's FINAL.md for per-rule counts. Fresh boards 12-04
+  00:15Z: tennis 0 letters move; soccer 26 Leans 0.5U -> 0U (elig-1s only).
+- **Round 2 (definitions: `PREREG_ADDENDUM_3.md`, sha256 d839fd93…, written before any round-2 code change):**
+  - `elig-1f` `EXPANSION_ELIG_FAILED_THIN` (sports worker AND esports web, default ON, rollback `=0` on BOTH services: the web reads the same variable, so a carried letter is not held there either): a thin row with 1-4 player games whose
+    walk-forward tier never passed (failed / close / untested; every tennis thin path) -> Lean 0U (`lean_cap` keeps letter,
+    games, tier). After elig-1 / hc-1. Live examples: Shuai Zhang A+ 3U on 2 matches, Cizek, Naw, Talan Lopatic.
+  - `xrg-1` `EXPANSION_RATIO_GUARD` (sports worker AND esports web, default ON, rollback `=0` on BOTH services): a letter at p_side >= 0.85 with the projection
+    over 2x the line (Over) or under half of it (Under), line >= 1 (extreme_check / rg-1203 constants) -> Lean 0U. Ratio-specific
+    settled evidence is 4 rows (inconclusive); the hold rests on the owner's extreme-chance gate and the >= 85% band missing at
+    real lines (tennis 63% hit vs 90% printed, soccer 70% vs 93%; `r2/band_evidence.json`). Live: Mina Hodzic BP UD 1.5 Over
+    86.9% A+ (6 matches, proj 3.75), Karim Adeyemi shots PP 3.5 Under 86.3% A+ (15 games, proj 1.5).
+  - `elig-1p` `EXPANSION_ELIG_PASSED_STAKE` (web, default ON, rollback `=0` = ua-1 table stake): a 1-4-game thin letter whose
+    tier passed (synthetic lines only) keeps letter and chance at its registered stake rule's 0U. Live: Miguel Rodriguez A 2U -> A 0U.
+  - `ecw-1` `EXPANSION_CHANCE_WITHHOLD` (web, default ON, rollback `=0`): a held soccer / tennis line (no player games, hc-1,
+    elig-1f / failed-tier thin, xrg-1 / ratio) shows no chance on board, card, comparisons, receipts; it cannot be tracked;
+    the row names its hold (`hold.short`). Same record contract as lane A2's cw-1204 (`chance_withheld`); A2's JS renders it.
+- **Round 2 review fixes (definitions: `PREREG_ADDENDUM_4.md`, sha256 792393bf…, written before these code changes):**
+  - `elig-1c` `EXPANSION_ELIG_COMPONENT_STAKE` (web, default ON, rollback `=0` = ua-1 table stake): a soccer / tennis
+    component-model line (not thin, not doubles) whose walk-forward tier is present and failed / close / untested shows its
+    stored 0U with main's own text ("Stake 0U · new model"); letter and chance stay. Without it a passed thin tier showed 0U
+    (elig-1p) while a failed component tier showed 3U. Live 02:08Z: Angel Fortuno fantasy_goalie A+ 3U (7 games, failed),
+    Joan Garcia A 2U, Alvaro Valles B+ 1U, Leandro Cabrera fantasy_outfield B+ 1U (close), Teodora Kostovic fantasy_tennis
+    A- 1.5U. Count-model lines (no tier) are untouched.
+  - `elig-1p` now covers a passed-tier thin Lean too (0.5U -> 0U); `tt-cap-1` held rows follow `EXPANSION_ELIG_FAILED_THIN` on
+    the web; ecw-1 withholds AFTER os-3 (a held one-sided line keeps its os-3 kind / actionable; `offer_fact.model_p`, the
+    percent in its label / `validation.detail` and a payout_cover stake text are scrubbed); a withheld Lean reads
+    "Lean <Side> · <hold>" (Genie, upgrade.js verdictText), never "Research estimate" / "No grade:".
+- **Open owner / orchestrator calls:** (1) elig-1s / elig-1p / elig-1c 0U vs ua-1 "Every prop, Leans 0.5U"; (2) doubles
+  walk-forward-passed tier (synthetic lines only) is held by elig-1; (3) the >= 85% band (all paths) misses at real lines
+  by ~25 points in both sports: a projection / calibration fix, not built here.
+- **Per-rule rollback (each pinned by a test, the others stay as they are):** elig-1f = `EXPANSION_ELIG_FAILED_THIN=0` on the
+  sports worker AND the esports web; xrg-1 = `EXPANSION_RATIO_GUARD=0` on both; elig-1p = `EXPANSION_ELIG_PASSED_STAKE=0` (web);
+  ecw-1 = `EXPANSION_CHANCE_WITHHOLD=0` (web: every held kind shows its chance again); elig-1c =
+  `EXPANSION_ELIG_COMPONENT_STAKE=0` (web).
+- **Full rollback to main's display:** `EXPANSION_ELIG_1=0`, `EXPANSION_COVERAGE_HOLD=0`, `EXPANSION_INGEST_RAMP=0` (sports
+  worker), `EXPANSION_ELIG_FAILED_THIN=0`, `EXPANSION_RATIO_GUARD=0` (BOTH services), `EXPANSION_ELIG_ZERO_STAKE=0`,
+  `EXPANSION_ELIG_DISPLAY=0`, `EXPANSION_ELIG_PASSED_STAKE=0`, `EXPANSION_CHANCE_WITHHOLD=0`, `EXPANSION_ELIG_COMPONENT_STAKE=0`
+  (esports web).
+
 ## os-3 — unavailable sides and one-sided offers (owner 2026-12-01 item 4; branch claude/sides-1201; display / serving layer, NO model tag change)
 
 - **Why:** live 93950673 showed a one-sided tennis line as "Lean Over" at 11.8% with an Add button (sports/expansion_forecasts

@@ -251,6 +251,8 @@ def _zero_game_forecast(doc):
 
 def test_zero_game_lettered_card_and_drawer_doc(expansion, monkeypatch):
     monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
+    monkeypatch.setenv("EXPANSION_ELIG_DISPLAY", "0")
+    monkeypatch.setenv("EXPANSION_ELIG_ZERO_STAKE", "0")   # elig-1s / elig-1d rollback: a lettered 0-game soccer fixture predates thin-3 / elig-1 (held twin: tests/test_expansion_elig_1204_web.py)
     import server
     adapter.reset()
     offer, f = _zero_game_forecast(expansion['soccer'])

@@ -705,6 +705,12 @@ def make_forecast(offer, facts, now):
         # matches ran longer than the tune window, so the prior leans Under) - same rule as thin-3: letter capped at Lean
         result.update(grade=policy.LEAN, lean_cap={'version': LEAN_CAP_VERSION, 'model_letter': result['grade']},
                       grade_reason=[*result['grade_reason'], 'Lean: population model missed its test.'])
+    # elig-1 / hc-1 (expansion-elig-1204, containment holds, cs2_scout_ops/logs/expansion_elig_1204/PREREG.md): a letter
+    # on a line that used no player game, or under MIN_GAMES while the player has MIN_GAMES+ stored games (a source not
+    # read yet), goes to Lean at 0U; side and chance unchanged. Rows the caps above took to Lean keep bytes and ids.
+    # Rollback EXPANSION_ELIG_1=0 / EXPANSION_COVERAGE_HOLD=0 (byte-identical to the previous release).
+    from . import expansion_elig
+    result = expansion_elig.apply(result, fitted, facts, forecast_inputs(), MIN_GAMES)
     result['id'] = digest({k:v for k,v in result.items() if k != 'made_at'})
     return result, None
 
@@ -803,6 +809,12 @@ def publish(sport, now=None, budget_s=8):
         # back; carry_declined counts the letters the old rule would have republished.
         would = [k for k in previous if k in eligible and k not in current]
         kept = {k: previous[k] for k in would if k not in reached}
+        # elig-1 / hc-1 (expansion-elig-1204, PREREG_ADDENDUM_2 section 5): never carry a letter the holds would now take
+        # to Lean (judged on the stored entry with the offer's current research entry); both flags =0: main's carry
+        from . import expansion_elig
+        by_key = {offer_key(o): o for o in board['offers']}
+        kept = {k: v for k, v in kept.items() if expansion_elig.carry_ok(
+            v, facts.get(research.key(by_key[k])) if k in by_key else None, forecast_inputs(), MIN_GAMES)}
         current.update(kept)
         counts['carried'] = len(kept)
         if len(would) > len(kept):
@@ -814,8 +826,13 @@ def publish(sport, now=None, budget_s=8):
     # never given its old letter back), not started, into the bytes fit_publication left (never evicting a current entry),
     # soonest start first. attach() still serves only keys of offers on the board it answers for; the key encodes the
     # offer revision, so a moved line never matches.
-    off = carry_off_board(previous, current, eligible, now,
+    from . import expansion_elig
+    held_off = {k for k, v in previous.items() if not expansion_elig.carry_ok(v, None, forecast_inputs(), MIN_GAMES)}
+    off = carry_off_board({k: v for k, v in previous.items() if k not in held_off}, current, eligible, now,
                           live_offers={(o.get('platform'), str(o.get('offer_id'))) for o in board['offers']})
+    declined_off = len(held_off - set(current) - eligible)
+    if declined_off:
+        counts['carry_off_board_declined'] = declined_off   # elig-1 (addendum 2 section 5): a 0-game letter is never carried
     if off:
         counts['carried_off_board'] = len(off)
         current = {**current, **off}

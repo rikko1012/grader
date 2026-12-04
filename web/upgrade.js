@@ -271,6 +271,7 @@
     if (s.offer_fact && s.offer_fact.actionable === false) return s.offer_fact.label || s.offer_fact.text;     /* os-3: no pick on this line */
     if (!sd) return "No lean";
     if (s.side && sd !== s.side) return `Grader side is ${cap(s.side)}`;
+    if (s.chance_withheld && s.grade) return `${s.grade} ${cap(sd)}${s.hold && s.hold.short ? ` · ${s.hold.short}` : ""}`;     /* ecw-1: a held soccer / tennis Lean names its hold (= workspace_genie._verdict) */
     if (s.hold) return s.hold.short ? `No grade: ${s.hold.short}` : `Research estimate ${cap(sd)}`;     /* sports rows name why (owner 2026-11-12) */
     if (s.line_chance) return `Grader's chance at this line: ${cap(sd)}`;      /* another book's line, read from the saved distribution: no letter */
     if (s.grade) return `${s.grade} ${cap(sd)}`;      /* NBA / NFL letters are released (ct-1b, owner 2026-11-08): no research tag */

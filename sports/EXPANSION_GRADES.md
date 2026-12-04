@@ -181,3 +181,24 @@ Challenger / WTA 125 use the tour prior untested. Evidence: `cs2_scout_ops/logs/
   stored doubles fixtures (the ESPN / 365Scores collectors read singles), so they get no identity and no letter.
   Lines on a PrizePicks league tab that was not re-read within 300 s are hidden by the member freshness rule (the
   PrizePicks request level is rate-limit bound and unchanged).
+
+
+## Eligibility holds (expansion-elig-1204, containment, not tested model changes)
+
+A soccer / tennis letter needs matched, complete player history. Registered in MODEL_VERSIONS.md ("elig-1 / hc-1 / ir-1 /
+elig-1s / elig-1d"); frozen definitions in `cs2_scout_ops/logs/expansion_elig_1204/PREREG*.md`.
+
+| Tag | Flag (default) | Rule |
+|---|---|---|
+| elig-1 | `EXPANSION_ELIG_1` (ON) | 0 player games in the model -> Lean 0U (model letter kept in `lean_cap`) |
+| hc-1 | `EXPANSION_COVERAGE_HOLD` (ON) | thin row with < 5 stored input rows while the player has 5+ stored games, or an incomplete stat-facts read -> Lean 0U; gated links only after a complete re-read |
+| ir-1 | `EXPANSION_INGEST_RAMP` (ON) | a source still reading a competition's backlog (collector-declared) is left out of research |
+| elig-1s | `EXPANSION_ELIG_ZERO_STAKE` (ON) | held / 0-game rows 0U (ua-1 Lean 0.5U when =0; owner call) |
+| elig-1d | `EXPANSION_ELIG_DISPLAY` (ON) | carried pre-elig letters on held lines shown as Lean; held rows state the model sample |
+| elig-1f | `EXPANSION_ELIG_FAILED_THIN` (ON; worker and web, rollback =0 on both) | thin row, 1-4 player games, walk-forward tier never passed (failed / close / untested) -> Lean 0U |
+| xrg-1 | `EXPANSION_RATIO_GUARD` (ON; worker and web, rollback =0 on both) | a letter at >= 85% with the projection over 2x / under half the line (line >= 1) -> Lean 0U |
+| elig-1p | `EXPANSION_ELIG_PASSED_STAKE` (ON) | 1-4-game thin letter or Lean of a passed tier: letter and chance kept, stake 0U (owner call vs ua-1) |
+| elig-1c | `EXPANSION_ELIG_COMPONENT_STAKE` (ON) | component model (not thin, not doubles) whose walk-forward tier is failed / close / untested: letter and chance kept, stake 0U "new model" (owner call vs ua-1) |
+| ecw-1 | `EXPANSION_CHANCE_WITHHOLD` (ON) | held lines show no chance (board, card, comparisons, receipts), cannot be tracked, and name their hold |
+
+Thin rows with 1-4 games of a PASSED tier keep the model letter at 0U (elig-1p); no thin row's letter is a tested stake.
