@@ -174,12 +174,23 @@ def role_guard_on():
 
 def role_check(mu, line, chances=()):
     """rg-1203 -> "role_low" / "role_high" / None: an extreme chance on a line far from the player's own projection."""
-    if mu is None or line is None or not role_guard_on():
+    if not role_guard_on():
+        return None
+    return _role_code(mu, line, chances)
+
+
+def _top_chance(chances):
+    return max((c for c in chances if isinstance(c, (int, float)) and not isinstance(c, bool)), default=None)
+
+
+def _role_code(mu, line, chances=()):
+    """rg-1203's condition with no switch read (cw-1204 reads it too)."""
+    if mu is None or line is None:
         return None
     line = float(line)
     if line < ROLE_MIN_LINE:
         return None
-    top = max((c for c in chances if isinstance(c, (int, float)) and not isinstance(c, bool)), default=None)
+    top = _top_chance(chances)
     if top is None or top < ROLE_P - 1e-12:
         return None
     if mu < ROLE_LOW * line:
@@ -187,6 +198,298 @@ def role_check(mu, line, chances=()):
     if mu > ROLE_HIGH * line:
         return "role_high"
     return None
+
+
+# ue-1204 "unsupported estimate" hold (pre-registered: C:/Users/tikic/cs2_scout_ops/logs/nfl_contain_1204/PREREG.md,
+# sha256 d53d9ec2...). sm-1 tags a forecast "outside_validated_population" when its player row is outside model.eligible -
+# the population sm-1 was fitted and validated on (NFL: prior_n >= 3; pass_yds QB with l6 pass attempts >= 15; rush
+# l6 carries >= 6; else l6 targets >= 3). Backup QBs on a starter's line sit there and print 86-93% Unders that books
+# price near 50%. History (snap_1128 + week 12, one per prop, OVP reconstructed 873/873 against stored codes): NFL rows
+# at [0.85, 0.999) with the tag went 91-85, hit 0.517 (game-clustered 95% CI 0.439-0.592) against a mean stated 0.921.
+# Such a quote is held (no side, letter, stake or leg) - evaluated LAST, after the vg-1 gate, every sg-2 / rg-1203 code
+# and cap-3, so a quote an existing rule holds keeps its code. NFL sm-1 only; no constant is new (ROLE_P = rg-1203's).
+# SPORTS_UNSUPPORTED_HOLD=0 rolls it back (read per call).
+UE_VERSION = "ue-1204"
+UE_CODE = "unsupported"
+UE_LEAGUES = ("nfl",)
+UE_MODELS = ("sm-1",)
+OVP_CODE = "outside_validated_population"
+UE_TEXT = "Held: the model rates this player outside the range it was tested on"
+UE_BOOKS_TEXT = "Held: books price this side near {p}%"
+SANITY_TEXT[UE_CODE] = UE_TEXT                   # pool.guard_reason / picks read held codes through SANITY_TEXT
+
+# cw-1204 chance withholding: an NFL quote that is HELD (any x.b) and whose estimate is unsupported - the model's own OVP
+# tag at >= ROLE_P, or rg-1203's role condition - carries x["wh"]; the member hub then shows no chance for it (record,
+# index, os-3 label, card ladder). Raw forecasts, q.x numbers, sanity.json and as-shown entries are unchanged.
+# SPORTS_CHANCE_WITHHOLD=0 rolls it back (read per call); the hub's reader has its own SCOUT_CHANCE_WITHHOLD.
+CW_VERSION = "cw-1204"
+CW_LEAGUES = ("nfl",)
+# cw-1204b (owner 2026-12-04, logs/nfl_contain_1204/AMENDMENT.md Amendment 2 - a DISPLAY rule, not a re-cut of the frozen
+# ue-1204 hold): "Remove unsupported percentages from held rows everywhere" - EVERY held quote (any x.b: sg-2 / rg-1203 /
+# cap-3 / vg-1 gate / os-2 side / av-1 / ue-1204) of an NFL or NBA board carries the mark, so no member surface prints a
+# chance on it; an unheld quote keeps its chance. A quote cw-1204's own condition covers keeps x.wh = "cw-1204"; every other
+# held quote gets "cw-1204b" (as-shown entries record which scope was shown). Also: a market row with a quote held by
+# ue-1204 or rg-1203's role codes prints no ladder rung at a line no unheld quote offers (drop_withheld_rungs keep=).
+# SPORTS_CW_ALL_HELD=0 rolls back to cw-1204's round-1 scope exactly (read per call); SPORTS_CHANCE_WITHHOLD=0 = no mark.
+CWB_VERSION = "cw-1204b"
+CWB_LEAGUES = ("nfl", "nba")
+ROW_UNSUPPORTED_CODES = (UE_CODE, "role_low", "role_high")
+
+
+def _env_on(name):
+    import os
+    return os.environ.get(name, "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def unsupported_hold_on():
+    return _env_on("SPORTS_UNSUPPORTED_HOLD")
+
+
+def chance_withhold_on():
+    return _env_on("SPORTS_CHANCE_WITHHOLD")
+
+
+def cw_all_held_on():
+    return _env_on("SPORTS_CW_ALL_HELD")
+
+
+def _ovp_extreme(model, reason_codes, chances):
+    if model not in UE_MODELS or OVP_CODE not in (reason_codes or ()):
+        return False
+    top = _top_chance(chances)
+    return top is not None and top >= ROLE_P - 1e-12
+
+
+def unsupported_check(league, model, reason_codes, chances=()):
+    """ue-1204 -> "unsupported" / None (the caller applies it only to a quote no earlier rule holds)."""
+    if league not in UE_LEAGUES or not unsupported_hold_on():
+        return None
+    return UE_CODE if _ovp_extreme(model, reason_codes, chances) else None
+
+
+def unsupported_text(books=None, side=None):
+    """The hold's member text: the books' own price of the model's favoured side when an exact-line qualifying price
+    exists (exact_line_books), else the static text. Never a role claim."""
+    p = (books or {}).get("p_" + side) if side in ("over", "under") else None
+    if _num(p):
+        return UE_BOOKS_TEXT.format(p=int(round(100 * p)))
+    return UE_TEXT
+
+
+def withhold_mark(league, x, model, reason_codes, chances, mu, line):
+    """cw-1204 / cw-1204b: stamp x["wh"] in place on a HELD quote (any x["b"]). "cw-1204" when its estimate is unsupported
+    (round-1 condition: NFL, OVP at >= ROLE_P or rg-1203's role condition); else "cw-1204b" for every other held NFL / NBA
+    quote (SPORTS_CW_ALL_HELD, default on). Idempotent: an existing mark is re-derived, never widened twice. -> x."""
+    if not x or not x.get("b") or not chance_withhold_on():
+        return x
+    if league in CW_LEAGUES and (_ovp_extreme(model, reason_codes, chances) or _role_code(mu, line, chances)):
+        x["wh"] = CW_VERSION
+    elif league in CWB_LEAGUES and cw_all_held_on():
+        x["wh"] = CWB_VERSION
+    return x
+
+
+def withheld_at_track(league, model, reason_codes, chances, mu, line, held_code=None, marked=None):
+    """cw-1204 at tracking time (sports/picks.track - the classic page's Track / slip legs carry the forecast's chance):
+    True when the board would mark this quote withheld - switch on, and either a rule that holds it by itself fires
+    (ue-1204, rg-1203 role; NFL), or the last snapshot held it (held_code from sanity.json) while its estimate is unsupported
+    (NFL), or (cw-1204b) the last snapshot held it at all / stamped its mark (marked = grade_rules.withheld: the record id's
+    x.wh from grade_marks.json, which also covers cap-3 / gate / os-2 holds sanity.json does not log)."""
+    if not chance_withhold_on():
+        return False
+    if league in CWB_LEAGUES and cw_all_held_on() and (held_code or marked):
+        return True
+    if league not in CW_LEAGUES:
+        return False
+    if marked == CW_VERSION:
+        return True
+    if unsupported_check(league, model, reason_codes, chances) or role_check(mu, line, chances):
+        return True
+    return bool(held_code) and bool(_ovp_extreme(model, reason_codes, chances) or _role_code(mu, line, chances))
+
+
+def _line6(q):
+    try:
+        return round(float(q["line"]), 6)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _row_quotes(row):
+    return (row.get("quotes") or []) + (row.get("kalshi") or []) + (row.get("alternates") or [])
+
+
+def free_lines(row):
+    """cw-1204b review (2026-12-04): {line} of this market row's quotes that PRINT a Grader chance - a Grader view (x) and
+    no hold (no x.b). A quote with no x (one-sided cap-2, no forecast / line read) prints no chance, so it never counts."""
+    out = set()
+    for q in _row_quotes(row):
+        x = q.get("x")
+        if x and not x.get("b"):
+            out.add(_line6(q))
+    out.discard(None)
+    return out
+
+
+def withheld_lines(row):
+    """cw-1204: {line (rounded to 1e-6)} of this market row's quotes that carry the withholding mark - the card ladder of
+    every forecast of the row drops these rungs, so a sibling line's card never prints a withheld line's chance.
+    cw-1204b review (SPORTS_CW_ALL_HELD on): minus the lines an UNHELD quote of the row prints a chance at (free_lines) -
+    that rung is the unheld quote's own valid chance (e.g. a cap-3 book beside an unheld book at the same line); the held
+    quote's own card shows no ladder at all (app.js / line_doc), so its line never reaches its own card."""
+    out = set()
+    for q in _row_quotes(row):
+        if (q.get("x") or {}).get("wh"):
+            out.add(_line6(q))
+    out.discard(None)
+    if out and chance_withhold_on() and cw_all_held_on():
+        out -= free_lines(row)
+    return out
+
+
+def unheld_lines_if_unsupported(row):
+    """cw-1204b: None, or - when a quote of this market row is held by ue-1204 or an rg-1203 role code (the model's estimate
+    for this player and stat is unsupported, not only one line's price) - {line} of the row's quotes that PRINT a Grader
+    chance (free_lines: x, no hold). The card ladder of such a row keeps only those rungs - a rung at any other line would
+    print the same unsupported distribution's chance - and its distribution chart is withheld (snapshots.build "pmf": None;
+    the chart's bins add up to the withheld chances). NFL / NBA, both switches on."""
+    if not chance_withhold_on() or not cw_all_held_on():
+        return None
+    qs = _row_quotes(row)
+    if not any((q.get("x") or {}).get("b") in ROW_UNSUPPORTED_CODES and (q.get("x") or {}).get("wh") for q in qs):
+        return None
+    return free_lines(row)          # review 2026-12-04: only quotes that print a chance (x, no hold) - never a no-x quote
+
+
+def drop_withheld_rungs(ladder_rows, lines, keep=None):
+    """cw-1204: (the ladder without its rungs at `lines` (withheld_lines) - and, cw-1204b, when `keep` is a set
+    (unheld_lines_if_unsupported), without every rung whose line is not in it - how many were dropped)."""
+    if not ladder_rows or (not lines and keep is None):
+        return ladder_rows, 0
+    kept = [r for r in ladder_rows if round(float(r["line"]), 6) not in (lines or ())
+            and (keep is None or round(float(r["line"]), 6) in keep)]
+    return kept, len(ladder_rows) - len(kept)
+
+
+# Basis (a) of the Codex mandate, REPORT ONLY (no history exists to back a threshold): the books' own price of this
+# exact line. Same event / player / stat / period (one row), the SAME line, variant "standard" only (PREREG 3), open; a
+# paired decimal over/under price de-vigged on its own pair; observed within FRESH_S (last_seen_at, CLAMP_S
+# re-confirmation clamp; a time more than CLAMP_S in the future is unreadable, never fresh); one vote per feed family
+# (BetRivers and Unibet AU are one Kambi feed; a relay "x:book" is the book it relays); never the target's own family;
+# exchanges and pick'em boards are not paired prices.
+# Push / settlement basis (Codex mandate 2a; review 2026-12-04, logs/nfl_contain_1204/AMENDMENT.md - report only, no hold
+# reads it): a whole-number line is excluded (a book refunds the push, so its de-vigged pair is not the chance printed on
+# the line), and so is a book whose own settlement rule for this league was not read (gradecore.book_rules.confirmed:
+# Unibet AU, PointsBet AU, DraftKings ...). A missing / stale / one-sided / unconfirmed price is an exclusion, never zero
+# disagreement.
+BOOK_FAMILY = {"betrivers": "kambi", "unibet_au": "kambi"}
+FRESH_S, CLAMP_S = 900, 300
+BOOK_EXCL_ORDER = ("stale", "one_sided", "settlement_unconfirmed", "own_family_only", "exchange_only")
+# PREREG 3 "standard only" = the member's "standard" line type (workspace_sports.line_type_of): a book stores its
+# standard line as "main" (sports/books/bridge.py: market_type standard -> main), a pick'em board as "standard" /
+# "balanced". "ladder_rung" (Bovada alternates, exchange rungs), "alternate", goblin / demon and one-sided are not it.
+STANDARD_VARIANTS = ("standard", "balanced", "main")
+
+
+def _base_platform(platform):
+    """'oddsapi:fanduel' -> 'fanduel' (= gradecore.book_rules.base_book)."""
+    return str(platform or "").split(":")[-1].lower()
+
+
+def family_of(platform):
+    p = _base_platform(platform)
+    return BOOK_FAMILY.get(p, p)
+
+
+def _age_s(seen, now):
+    from datetime import datetime, timezone
+
+    def p(s):
+        t = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    try:
+        a = (p(now) - p(seen)).total_seconds()
+    except (TypeError, ValueError):
+        return None
+    if a < -CLAMP_S:
+        return None                                     # "seen" beyond the clamp in the future: unreadable, never fresh
+    return 0.0 if a < 0 else a
+
+
+def _settles_known(platform, league):
+    """Was this book's own player-prop settlement rule for this league read (sit-out + overtime known)?"""
+    if not league:
+        return False
+    from gradecore import book_rules
+    return book_rules.confirmed(_base_platform(platform), league)
+
+
+def exact_line_books(target, quotes, now, league=None):
+    """-> {"n": families, "p_over", "p_under", "families": {family: p_over}} from qualifying prices at the target's own
+    line, or {"excl": reason}: no_exact_line_price / whole_line / exchange_only / one_sided / settlement_unconfirmed /
+    stale / own_family_only. league = the settlement table's sport key (None: no book counts as confirmed)."""
+    from . import capabilities
+    try:
+        line = float(target.get("line"))
+    except (TypeError, ValueError):
+        return {"excl": "no_exact_line_price"}
+    if abs(line - round(line)) < 1e-9:
+        return {"excl": "whole_line"}                   # push basis differs (refund vs the printed chance)
+    own = family_of(target.get("platform"))
+    seen_any, why = False, []
+    fam = {}
+    for q in quotes or ():
+        if q is target or q.get("record_id") == target.get("record_id") and q.get("record_id"):
+            continue
+        try:
+            if abs(float(q.get("line")) - line) > 1e-9:
+                continue
+        except (TypeError, ValueError):
+            continue
+        if q.get("promotional") or capabilities.variant_of(q) not in STANDARD_VARIANTS \
+                or (q.get("availability") or "open") != "open":
+            continue                                    # same market only: the standard line (PREREG 3)
+        seen_any = True
+        plat = q.get("platform")
+        sd = {s.get("side"): s for s in q.get("sides") or ()}
+        if is_pickem(plat) or any((s or {}).get("price_format") == "exchange_yes_no" for s in sd.values()):
+            why.append("exchange_only")
+            continue
+        o, u = sd.get("over") or {}, sd.get("under") or {}
+        if not (o.get("offered") and u.get("offered") and o.get("price_format") == "decimal"
+                and u.get("price_format") == "decimal" and _num(o.get("price")) and _num(u.get("price"))
+                and o["price"] > 1 and u["price"] > 1):
+            why.append("one_sided")
+            continue
+        age = _age_s(q.get("last_seen_at") or q.get("observed_at"), now)
+        if age is None or age > FRESH_S:
+            why.append("stale")
+            continue
+        if not _settles_known(plat, league):
+            why.append("settlement_unconfirmed")
+            continue
+        f = family_of(plat)
+        if f == own:
+            why.append("own_family_only")
+            continue
+        io, iu = 1.0 / o["price"], 1.0 / u["price"]
+        fam.setdefault(f, []).append(io / (io + iu))
+    if not fam:
+        if not seen_any:
+            return {"excl": "no_exact_line_price"}
+        for r in BOOK_EXCL_ORDER:
+            if r in why:
+                return {"excl": r}
+        return {"excl": "no_exact_line_price"}
+
+    def lo(p):
+        p = min(max(p, 1e-6), 1 - 1e-6)
+        return math.log(p / (1 - p))
+    per = {f: sum(v) / len(v) for f, v in sorted(fam.items())}
+    m = sum(lo(p) for p in per.values()) / len(per)
+    po = 1.0 / (1.0 + math.exp(-m))
+    return {"n": len(per), "p_over": round(po, 4), "p_under": round(1 - po, 4),
+            "families": {f: round(p, 4) for f, p in per.items()}}
 
 
 def lean_of(po, pu, mu, line):
@@ -788,7 +1091,25 @@ def _held_side(hold, league, sig):
 
 
 def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, view=None, now=None, platform=None,
-            own_po=None, model_pp=None, calfb=None):
+            own_po=None, model_pp=None, calfb=None, model=None, reason_codes=None, books=None):
+    """quote_x_base (gate, sg-2 / rg-1203 sanity, cap-3, cf-2 signal), then ue-1204 LAST on a quote nothing else holds,
+    then cw-1204's withholding mark on a held quote. model / reason_codes = the view's model and its source forecast's
+    reason codes (None: neither rule can fire, so the result is quote_x_base's exactly); books = exact_line_books of this
+    quote (member text only). -> (x, code): code = the sanity code, or "unsupported" (so guard_row logs it)."""
+    x, code = quote_x_base(league, stat, po, pu, mu, line, mkc, l10, iv, raw=raw, view=view, now=now, platform=platform,
+                           own_po=own_po, model_pp=model_pp, calfb=calfb)
+    chances = (po, pu) + tuple(raw or ())
+    if not x.get("b"):
+        ue = unsupported_check(league, model, reason_codes, chances)
+        if ue:
+            side = "over" if (po or 0) >= (pu or 0) else "under"
+            x, code = _held_side({"b": ue, "t": unsupported_text(books, side), "v": UE_VERSION}, league, x), ue
+    withhold_mark(league, x, model, reason_codes, chances, mu, line)
+    return x, code
+
+
+def quote_x_base(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, view=None, now=None, platform=None,
+                 own_po=None, model_pp=None, calfb=None):
     """The q.x a snapshot / sheet quote carries: a hold {"b", "t", "v"} (vg-1 gate, then sg-2 sanity, then cap-3 near-even
     price), else the cf-2 signal. raw = the uncalibrated (po, pu) when cal-mi changed the shown chance; view = the bv-1
     row summary (its "to10" dates the newest game with the stat); now = snapshot time; platform = the quote's platform and

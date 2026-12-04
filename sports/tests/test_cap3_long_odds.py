@@ -21,7 +21,8 @@ def held(side):
     """The cap-3 hold of an NBA quote. hs-1 (review 2026-12-03, Codex C "preserve the inspectable side"): an NBA hold keeps
     the side it holds as x["hs"] - inspectable only, never a lean (no x["ln"], no letter, stake or leg). NFL holds carry no
     hs (pinned in test_as_shown_1203 / test_cf1_golden_1203)."""
-    return {"b": "cap", "t": TEXT, "v": "cap-3", "hs": side}
+    # cw-1204b (Amendment 2, 2026-12-04): every held NBA / NFL quote also carries the withholding mark x["wh"]
+    return {"b": "cap", "t": TEXT, "v": "cap-3", "hs": side, "wh": "cw-1204b"}
 
 
 @pytest.fixture(autouse=True)

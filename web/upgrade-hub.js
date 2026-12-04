@@ -41,7 +41,7 @@ export function mount(C) {
   /* A6 (audit 2026-11-05): one sort for every sport, from the Sort menu or a column header. Default: Edge where the Edge column
      exists, else start time. The member's choice is remembered on their account (and on this device until it syncs). */
   const HAS_EDGE=!!COLS||P('edge');
-  const SORTS=[...(HAS_EDGE?[['edge','Edge vs break-even']]:[]),...(MX?[['medge','Market edge']]:[]),['chance','Grader chance'],['start','Start time'],['l5','L5 hit rate'],['l10','L10 hit rate'],['l20','L20 hit rate'],
+  const SORTS=[...(HAS_EDGE?[['edge','Edge vs break-even']]:[]),...(MX?[['medge','Market edge']]:[]),['chance','Grader chance (model estimate)'],['start','Start time'],['l5','L5 hit rate'],['l10','L10 hit rate'],['l20','L20 hit rate'],
     ...(COLS?[['h2h','H2H hit rate'],['season','Season hit rate']]:[]),['line','Line'],['player','Player name'],...(P('hit_sort')?[['hit','Hit rate vs break-even']]:[])];
   const SORT_KEYS=SORTS.map(x=>x[0]);
   const DEFAULT_SORT=HAS_EDGE?'edge':'start';
@@ -217,9 +217,11 @@ export function mount(C) {
      the raw chance (C.chanceOf) on an excl_push record. */
   if(typeof C.printedChanceOf!=='function')C.printedChanceOf=(r,side)=>{const d=disp(r&&r.scout);return d&&(side==='under'?d.p_under:side==='over'?d.p_over:null);};
   if(typeof C.chanceNote!=='function')C.chanceNote=r=>r&&r.scout?pushTip(r.scout):'';
-  const chanceSpan=(s,p,tag='span',cls='')=>{const t=pushTip(s);return `<${tag}${cls?` class="${cls}"`:''}${t?` title="${esc(t)}" aria-label="${esc(pct(p)+', '+t)}" data-basis="excl_push"`:''}>${pct(p)}</${tag}>`;};
+  /* lab (caption audit 2026-12-04, Codex mandate 1: labels that name the model's predicted probability say 'Grader chance (model
+     estimate)'; L5 / L10 history labels keep their own words): the row's big chance carries no visible caption on phones, so its accessible name says what it is */
+  const chanceSpan=(s,p,tag='span',cls='',lab='')=>{const t=pushTip(s);return `<${tag}${cls?` class="${cls}"`:''}${t?` title="${esc(t)}" aria-label="${esc((lab?lab+' ':'')+pct(p)+', '+t)}" data-basis="excl_push"`:lab?` aria-label="${esc(lab+' '+pct(p))}"`:''}>${pct(p)}</${tag}>`;};
   /* the break-even texts name the number they compare: the raw win chance (a push is not a win), never printed beside a letter */
-  const beChance=r=>{const s=r.scout,d=disp(s);return d!==s?`Grader's win chance, counting a push (${pct(d.p_push)}) as no win,`:`Grader chance ${pct(s.p_side)}`;};
+  const beChance=r=>{const s=r.scout,d=disp(s);return d!==s?`Grader's win chance, counting a push (${pct(d.p_push)}) as no win,`:`Grader chance (model estimate) ${pct(s.p_side)}`;};
   /* the value a row sorts on: Grader's chance on its side; a window's hit rate for Grader's side (no side: empty, sorted last); the line */
   const WINDOWS=new Set(['l5','l10','l20','h2h','season']);
   function sortValue(r,k) {
@@ -517,7 +519,7 @@ export function mount(C) {
   function belowChip(r) {
     const b=belowBreakEven(r);if(!b)return '';
     const sh=r.scout.shown,ex=!!(sh&&sh.basis==='excl_push'&&num(sh.p_push));   /* pb-2: = disp(r.scout)!==r.scout, inline (self-contained block) */
-    const t=ex?`Counting a push (${pct(sh.p_push)}) as no win, Grader's win chance is under the ${num(b.be)?pct(b.be)+' ':''}break-even of a ${b.entry}`:`Grader's chance ${pct(r.scout.p_side)} is under the ${num(b.be)?pct(b.be)+' ':''}break-even of a ${b.entry}`;
+    const t=ex?`Counting a push (${pct(sh.p_push)}) as no win, Grader's win chance is under the ${num(b.be)?pct(b.be)+' ':''}break-even of a ${b.entry}`:`Grader chance (model estimate) ${pct(r.scout.p_side)} is under the ${num(b.be)?pct(b.be)+' ':''}break-even of a ${b.entry}`;
     return `<small class="h-below" title="${esc(t)}" aria-label="${esc(t)}">Below break‑even</small>`;
   }
   /* ---- SCOUT_MARKET_EDGE: display of the server's numbers only ---- */
@@ -661,7 +663,7 @@ export function mount(C) {
     if(r.extra&&!s.side&&!(num(s.p_over)&&num(s.p_under)))return '';
     if(C.oneSided(r)) return `<div class="h-scout"><div class="h-direction-options" title="${esc(C.oneSidedNote(r))}"><span class="h-one-sided">${esc(C.oneSided(r))}</span></div></div>`;
     if(s.side&&notOffered(r)){const a=offeredAlt(r),ms=nfSide(r),mdl=offFact(r)?.kind==='model_side_not_offered';return `<div class="h-scout h-scout-nf"${mdl?` aria-label="${esc(offFact(r).label||'')}"`:''}><div class="h-direction ${ms}"><b>${mdl?'Model: ':''}${ms==='over'?'↗ Over':'↘ Under'}</b><span>${pct(nfP(r))}</span></div><div class="h-scout-grade">${gradeChip(r)}</div>${a?`<small class="h-alt-note">${esc(altText({side:ms,r:a}))}</small>`:''}</div>`;}
-    if(s.side) return `<div class="h-scout"><div class="h-direction ${s.side}"><b>${s.side==='over'?'↗ Over':'↘ Under'}</b>${chanceSpan(s,disp(s).p_side)}</div><div class="h-scout-grade">${gradeChip(r)}${P('ev_band')&&!(P('edge')&&H.showEdge)?bandChip(r):''}</div>${H.showEdge?(NEXT?belowChip(r).replace('class="h-below"','class="h-below h-below-alt"'):''):belowChip(r)}</div>`;   /* UI_NEXT: where the redesign hides the Edge column (phone, card open, narrow desktop) the Grader cell carries the same chip; CSS shows one of the two */
+    if(s.side) return `<div class="h-scout"><div class="h-direction ${s.side}"><b>${s.side==='over'?'↗ Over':'↘ Under'}</b>${chanceSpan(s,disp(s).p_side,'span','','Grader chance (model estimate)')}</div><div class="h-scout-grade">${gradeChip(r)}${P('ev_band')&&!(P('edge')&&H.showEdge)?bandChip(r):''}</div>${H.showEdge?(NEXT?belowChip(r).replace('class="h-below"','class="h-below h-below-alt"'):''):belowChip(r)}</div>`;   /* UI_NEXT: where the redesign hides the Edge column (phone, card open, narrow desktop) the Grader cell carries the same chip; CSS shows one of the two */
     const both=num(s.p_over)&&num(s.p_under);
     /* H16: a line its app offers on one side only shows that side's chance, as the card does ("Over only") */
     /* os-3: no Grader side, one side priced, the model's own chances favour the other: the model's real estimate, never the offered side's chance */
@@ -853,7 +855,7 @@ export function mount(C) {
   const sortState = k => H.sortBy===k?(H.sortDir==='asc'?'ascending':'descending'):'none';
   const sortBtn = (k,label,extra='') => `<button class="h-th-sort" data-hub="sort-col" data-id="${k}" data-sort="${sortState(k)}" aria-label="Sort by ${esc(sortName(k))}${H.sortBy===k?`, now ${H.sortDir==='asc'?'low to high':'high to low'}`:''}"><span class="h-th-l">${label}</span>${extra}</button>`;
   function headHtml(showEdge) {
-    return `<tr><th class="h-c-watch"><span class="u-sr">Watch</span></th><th class="h-c-player" aria-sort="${sortState('player')}">${sortBtn('player','Player')}</th><th class="h-c-market">Market</th><th class="h-c-line" aria-sort="${sortState('line')}">${sortBtn('line','Line')}</th><th class="h-c-proj">Proj.</th><th class="h-c-scout" aria-sort="${sortState('chance')}">${sortBtn('chance','Grader')}</th>`
+    return `<tr><th class="h-c-watch"><span class="u-sr">Watch</span></th><th class="h-c-player" aria-sort="${sortState('player')}">${sortBtn('player','Player')}</th><th class="h-c-market">Market</th><th class="h-c-line" aria-sort="${sortState('line')}">${sortBtn('line','Line')}</th><th class="h-c-proj">Proj.</th><th class="h-c-scout" title="Grader chance (model estimate) and grade" aria-sort="${sortState('chance')}">${sortBtn('chance','Grader')}</th>`
       +`<th class="h-c-hits"><span class="h-strip h-strip-head">${STRIP.map(([w,l])=>`<i class="h-strip-th" title="${esc(STRIP_TITLE[w])}">${sortBtn(w,l)}</i>`).join('')}</span></th>`
       +(showEdge?`<th class="h-c-edge" title="${esc(EDGE_WHY())}" aria-sort="${sortState('edge')}">${sortBtn('edge','Edge',' <small>vs break-even</small>')}</th>`:'')
       +(MX?`<th class="h-c-medge" title="${esc(MX_WHY())}" aria-sort="${sortState('medge')}">${sortBtn('medge','Market edge',' <small>books vs break-even</small>')}</th>`:'')
@@ -1429,7 +1431,7 @@ export function mount(C) {
     const opt=q=>`<option value="${esc(key(q))}"${key(q)===key(r)?' selected':''}>${esc(q.offer.platform_label)} ${esc(q.offer.line)}${kindOf(q)?' · '+esc(kindOf(q)):q.market.line_type!=='standard'?' · '+esc(C.lineLabel(q)):''}</option>`;
     return `<label class="h-dec-line"><span>Line</span><select id="hub-card-line" aria-label="Line and book">${quotes.map(opt).join('')}</select></label>
       <div class="h-segment h-side-toggle" role="group" aria-label="Side">${['over','under'].map(sd=>`<button data-hub="history-side" data-id="${sd}" aria-pressed="${side===sd}">${sideWord(sd)}</button>`).join('')}</div>
-      <div class="h-dec-chance"><b title="${cnote?esc(cnote):'Forecast chance'} · ${sideWord(side)} ${esc(line)}"${cnote?' data-basis="excl_push"':''}>${chance==null?'—':pct(chance)}</b>${pick?`<span class="h-dec-pick">${pick}</span>`:''}${num(s.units)&&s.side===side&&!notOffered(r)&&!C.oneSided(r)&&!r.extra?`<span class="h-dec-stake" title="Grader's stake on this line">Stake ${esc(String(s.units))}U</span>`:''}${s.side===side?belowChip(r):''}</div>
+      <div class="h-dec-chance"><b title="${cnote?esc(cnote):'Grader chance (model estimate)'} · ${sideWord(side)} ${esc(line)}"${cnote?' data-basis="excl_push"':''}>${chance==null?'—':pct(chance)}</b>${pick?`<span class="h-dec-pick">${pick}</span>`:''}${num(s.units)&&s.side===side&&!notOffered(r)&&!C.oneSided(r)&&!r.extra?`<span class="h-dec-stake" title="Grader's stake on this line">Stake ${esc(String(s.units))}U</span>`:''}${s.side===side?belowChip(r):''}</div>
       <div class="h-dec-proj"><b>${num(s.projection)?esc(s.projection.toFixed(1)):num(de?.projection)?esc(de.projection.toFixed(1)):'—'}</b><span>Proj.</span></div>${P('prefs')&&s.side===side&&parOf(r)&&!notOffered(r)?`<small class="h-dec-size">Break-even ${esc(beOdds(parOf(r)))}${sizeText(parOf(r))?` · ${esc(sizingLabel())}: ${esc(sizeText(parOf(r)))}`:''}</small>`:''}
       ${r.research_only&&!r.slip_ok?`<div class="h-dec-act h-dec-view"><small>${de?'View only.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'Player history · forecast data is still building.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:`<div class="h-dec-act"><button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>${R.me.features?.book_links&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
       ${!r.offer[side].offered&&!against&&!r.extra?.reference_only?'<small class="h-dec-note">This side is not offered on the selected platform.</small>':''}`;
@@ -1809,7 +1811,7 @@ export function mount(C) {
       <div class="h-ask-sugg" role="group" aria-label="Suggested questions">${SUGGEST.map(x=>`<button type="button" data-hub="genie-ask" data-id="${esc(x)}"${G.busy?' aria-disabled="true"':''}>${esc(x)}</button>`).join('')}</div>
       <div class="h-ask-out" id="hub-ask-out" role="status" aria-live="polite">${out}</div>${G.quota?`<p class="h-history-note">${Number(G.quota.remaining_questions)} of ${Number(G.quota.questions_limit)} questions left today.</p>`:''}</form>`:'';
     return `${form}<details class="h-guide"${genie?'':' open'}><summary>Grader evidence guide</summary><p class="h-history-note">Answers use this offer's saved forecast and research data only.</p>
-      <h5>What supports this pick?</h5><p>${esc(r.player.name)} has a saved projection of ${num(s.projection)?esc(s.projection.toFixed(1)):'unavailable'} for ${esc(r.market.period_label)} ${esc(r.market.stat_label)}. ${chance==null?'No probability was saved for the selected side.':`The saved chance for ${sideWord(side)} ${esc(r.offer.line)}${xs?', excluding pushes,':''} is ${pct(chance)}${xs?` (push ${pct(xs.p_push)})`:''}.`}${s.hold?' This line has no published grade.':''}</p>
+      <h5>What supports this pick?</h5><p>${esc(r.player.name)} has a saved projection of ${num(s.projection)?esc(s.projection.toFixed(1)):'unavailable'} for ${esc(r.market.period_label)} ${esc(r.market.stat_label)}. ${s.chance_withheld?'Grader shows no chance on this line.':chance==null?'No probability was saved for the selected side.':`The saved chance for ${sideWord(side)} ${esc(r.offer.line)}${xs?', excluding pushes,':''} is ${pct(chance)}${xs?` (push ${pct(xs.p_push)})`:''}.`}${s.hold?' This line has no published grade.':''}</p>
       <h5>How often did this line hit?</h5><p>${t?.n?`${countOf(t,side)} of ${decidedOf(t)} decided results in the last ${t.n} hit ${sideWord(side)} at today's line of ${esc(r.offer.line)}; ${t.push||0} pushed.`:'Comparable past-game results are not available for this line.'} <button class="h-link" data-hub="card-tab" data-id="overview">See each result</button></p>
       <h5>Is there a better line elsewhere?</h5><p>${other.length?other.slice(0,8).map(x=>`${esc(x.offer.platform_label)} lists ${esc(x.offer.line)} (${esc(x.market.line_type)}), seen ${esc(when(x.offer.seen_at))}.`).join(' '):'No other platform offer is available for this exact event, player, stat and period.'} <button class="h-link" data-hub="card-tab" data-id="lines">Compare lines</button></p>
       <h5>What should I verify before tracking?</h5><p>Confirm ${esc(r.market.period_label)}, the ${esc(r.offer.platform_label)} line and offered side, the start time, and any player context. Grader rechecks the exact revision when you track.${s.stake_reason?' '+esc(s.stake_reason):''} <button class="h-link" data-hub="card-tab" data-id="stats">See saved stats</button></p></details>`;
@@ -2581,8 +2583,8 @@ export function mount(C) {
     }
     if(model.length){
       model.sort((a,b)=>b.per_100-a.per_100);
-      body+=`<section class="h-pc-section" aria-label="Priced with Grader's chance"><h3>Priced with Grader's chance</h3><p>Grader's model chance against the book's price, kept apart from prices rated by other books. No bet slip is made from these.</p>`
-        +`<ol class="h-pc-list h-pc-ev h-pc-model${f.dense?' is-compact':''}">${mtHead(['Pick','Book &amp; price','Grader chance vs needed','Expected per $100','Checked'])}${model.map(x=>mtEvRow(x,false,true)).join('')}</ol></section>`;
+      body+=`<section class="h-pc-section" aria-label="Priced with Grader chance (model estimate)"><h3>Priced with Grader chance (model estimate)</h3><p>Grader's model chance against the book's price, kept apart from prices rated by other books. No bet slip is made from these.</p>`
+        +`<ol class="h-pc-list h-pc-ev h-pc-model${f.dense?' is-compact':''}">${mtHead(['Pick','Book &amp; price','Grader chance (model estimate) vs needed','Expected per $100','Checked'])}${model.map(x=>mtEvRow(x,false,true)).join('')}</ol></section>`;
     }
     if(evImpossible&&mode==='all'&&!ev.length&&body.indexOf('h-empty-title')<0)body+=evWhy;
     if(comparisons.length)body+=mtCompareMarkets(comparisons,f);

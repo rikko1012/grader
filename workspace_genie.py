@@ -232,6 +232,9 @@ def _say(topic, doc, side, q):
             return [f"No projection was saved for {name} {stat}."]
         return [f"{name} has a saved projection of {_tenth(s['projection'])} {stat} against a line of {line}."]
     if topic == "chance":
+        if s.get("chance_withheld"):                   # cw-1204: the line is held and its chance is not shown
+            h = s.get("hold") or {}
+            return ["Grader shows no chance on this line."] + ([f"{h['reason']}."] if h.get("reason") else [])
         if not _num(p):
             return [f"No chance was saved for {_cap(side)} {line}."]
         out = [f"The saved chance for {_cap(side)} {line} is {_pct(p)}."]

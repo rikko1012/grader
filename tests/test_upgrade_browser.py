@@ -1,6 +1,7 @@
 """The upgraded CS2, LoL and Sports pages in a real browser against a local server.Handler with fixture data: the original pages keep
 every tool, and the upgrade adds rows, the drawer, the account slip tray and Results on top. Skipped where Playwright or Chromium is
 missing. Nothing here reaches a network or production data. UPGRADE_SHOTS=<folder> keeps screenshots of every page at both sizes."""
+import re
 import json
 import os
 import threading
@@ -212,7 +213,7 @@ def test_cs2_drawer_history_forecast_books_context_then_track_to_receipt(ctx, en
     p.wait_for_selector("#u-drawer[open] .u-tiles")
     p.wait_for_selector("#u-drawer .u-chart svg", timeout=15000)
     body = p.locator("#u-drawer").inner_text()
-    assert "vargo" in body and "L5" in body and "L10" in body and "L20" in body and "Forecast chance" in body
+    assert "vargo" in body and "L5" in body and "L10" in body and "L20" in body and "Grader chance (model estimate)" in body
     assert p.locator("#cardpop").is_hidden()            # the drawer sits beside the card, it does not open it
     shot(p, "cs2-drawer")
     p.locator("#u-drawer .u-tabs [data-id=books]").click()
@@ -371,7 +372,7 @@ def test_lol_row_opens_its_card_and_research_opens_the_drawer(ctx, env):
     r.locator(".u-res-btn").click()
     p.wait_for_selector("#u-drawer[open] .u-tiles")
     p.wait_for_function("!document.querySelector('#u-drawer .u-skel')", timeout=15000)
-    assert "Forecast chance" in p.locator("#u-drawer").inner_text()
+    assert "Grader chance (model estimate)" in p.locator("#u-drawer").inner_text()   # caption audit 2026-12-04
     shot(p, "lol-drawer")
     p.locator("#u-drawer [data-u=pclose]").click()
     r.locator(".u-who").click()
@@ -419,8 +420,8 @@ def test_sports_board_keeps_its_table_and_adds_books_and_research(ctx, env):
     p.wait_for_selector("#u-drawer[open] .u-tiles")
     p.wait_for_function("!document.querySelector('#u-drawer .u-skel')", timeout=15000)
     text = p.locator("#u-drawer").inner_text()
-    assert "No grade" in text and "Forecast chance" in text                 # the plain reason, not a status label (2026-11-12)
-    assert "Grade" not in p.locator("#u-drawer .u-forecast").inner_text()
+    assert "No grade" in text and "Grader chance (model estimate)" in text                 # the plain reason, not a status label (2026-11-12)
+    assert not re.search(r"Grade", p.locator("#u-drawer .u-forecast").inner_text())   # "Grader chance (model estimate)" is the caption
     shot(p, "sports-drawer")
     assert not p.errors
 
