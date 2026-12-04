@@ -183,6 +183,13 @@ def test_flags_join_the_body_cache_key_only_when_off(monkeypatch):
     monkeypatch.setenv('EXPANSION_RATIO_GUARD', '0')
     assert units_all.key() == base + (('e1s', False), ('e1d', False), ('e1p', False), ('ecw', False), ('e1f', False),
                                       ('xrg', False))
+    monkeypatch.setenv('EXPANSION_ELIG_COMPONENT_STAKE', '0')          # elig-1c (PREREG_ADDENDUM_4 section 2)
+    assert units_all.key() == base + (('e1s', False), ('e1d', False), ('e1p', False), ('ecw', False), ('e1f', False),
+                                      ('xrg', False), ('e1c', False))
+    for k in WEB_FLAGS:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv('EXPANSION_ELIG_COMPONENT_STAKE', '0')
+    assert units_all.key() == base + (('e1c', False),)
 
 
 def test_member_wording_has_no_status_or_hedge_words():
@@ -261,6 +268,10 @@ def shapes():
         out[f'{sport}_component_untested_lean'] = (sport, comp('first_half_goals', 'untested', grade='Lean'))
         out[f'{sport}_component_passed_letter'] = (sport, comp('first_half_goals', 'passed', grade='A'))
         out[f'{sport}_component_no_tier_letter'] = (sport, comp('fantasy_goalie', None, grade='A'))
+        # outside elig-1c's scope: a failed tier without a component model, and a thin component model (5+ games: no hold)
+        out[f'{sport}_tier_no_component_letter'] = (sport, dict(sample=9, stake_tier='failed', grade='A'))
+        out[f'{sport}_component_thin_6_letter'] = (sport, comp('fantasy_goalie', 'failed', grade='A', thin_model={
+            'version': 'thin-2', 'games': 6, 'tier': 'failed'}))
         out[f'{sport}_ttcap_held'] = (sport, failed(2, grade='Lean', lean_cap={'version': 'tt-cap-1', 'model_letter': 'A'}))
         # one-sided held lines (Over only offered); push 0.1 so the printed chances are renormalised
         os_ = lambda po, pu, **k: dict(p_over=po, p_under=pu, p_push=round(1 - po - pu, 10), p_side=po / (po + pu),
@@ -317,7 +328,8 @@ for _sport in ('soccer', 'tennis'):
         f'{_sport}_no_pick': {'elig', 'offer_fact'} | _WITHHELD,
     })
 WEB_ON_MAIN_EQUAL = {f'{s}_{n}' for s in ('soccer', 'tennis')
-                     for n in ('ordinary', 'near_ratio_letter', 'component_passed_letter', 'component_no_tier_letter')}
+                     for n in ('ordinary', 'near_ratio_letter', 'component_passed_letter', 'component_no_tier_letter',
+                               'tier_no_component_letter', 'component_thin_6_letter')}
 NOT_ACTIONABLE = ('no_pick', 'os_other')
 
 
