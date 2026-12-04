@@ -116,7 +116,11 @@ MOVED = {
     "control:card-tab:overview": '#hub-detail .v3p-tabs3 [data-v3p-tab="results"]', "control:card-tab:lines": '#hub-detail .v3p-tabs3 [data-v3p-tab="lines"]',
     "control:card-tab:stats": '#hub-detail .v3p-tabs3 [data-v3p-tab="stats"]', "control:card-tab:ask": '#hub-detail .v3p-tabs3 [data-v3p-tab="ask"]',
     "control:history-n": "#hub-detail .v3p-c2__seg [data-v3p-n]",                 # L5 / L10 / L20 on the results chart
+    # cl-9: the hub's own results panel no longer repeats under Evidence; the Results chart answers each part of it
+    "control:history-window": "#hub-detail .v3p-c2__seg [data-v3p-n]",
+    "fold:View dates and results": "#hub-detail .v3p-c2 details.v3p-c2__tbl > summary",
 }
+MOVED_PREFIX = {"section:Last # ": "#hub-detail .v3p-c2 h4"}                       # 'Last N results / games · side line' = 'Recent results'
 
 
 def signatures(p, tabs, click):
@@ -150,8 +154,9 @@ def test_layout3_keeps_every_feature(browser, env, monkeypatch, size):
             after = signatures(p, names, tab3)
             lost, moved = [], []
             for s in sorted(before[sport] - after):
-                if s in MOVED and p.locator(MOVED[s]).count() > 0:
-                    moved.append({"feature": s, "now": MOVED[s]})
+                now = MOVED.get(s) or next((v for k, v in MOVED_PREFIX.items() if s.startswith(k)), None)
+                if now and p.locator(now).count() > 0:
+                    moved.append({"feature": s, "now": now})
                 else:
                     lost.append(s)
             report[sport] = {"kept": len(before[sport] & after), "moved": moved, "lost": lost, "tabs": names}
