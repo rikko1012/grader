@@ -696,6 +696,67 @@ def price_cap(platform, lean, own_po=None, mkc=None):
     return {"b": "cap", "t": CAP_TEXT, "v": CAP_VERSION}
 
 
+# po-1204 price-age hold (owner 2026-11-14: "a price too old to use is excluded"; repair R3 2026-12-04). A sportsbook /
+# exchange quote (any non-pick'em platform) whose price Grader last observed (last_seen_at) more than PRICE_MAX_AGE_S
+# before the build is held: no side, letter, stake or leg - like cap-3 / sg-2 (hs-1 keeps the NBA side inspectable).
+# Live 2026-12-04: FanDuel / BetRivers / Unibet AU quotes on DAL at SEA (a game 72-168 h out, read 12-hourly by
+# books/schedule.py) were 3-12 h old and still carried A-C letters and stakes - no grading path read a quote's own age.
+# The limit is the existing sportsbook one (gradecore.market_tools.EV_STALE_S, 30 min: Tools +EV / Best price never price
+# an older quote); no new constant. An unreadable time, or one more than PRICE_CLAMP_S in the future, is never fresh.
+# Evaluated LAST (after av-1, os-2): a quote an existing rule holds keeps its code. Pick'em quotes are never held here
+# (their feeds are read every 2 min; the slip pool keeps its own STALE_S). SPORTS_PRICE_AGE_HOLD_1204=0 rolls it back.
+PRICE_AGE_VERSION = "po-1204"
+PRICE_AGE_CODE = "price_old"
+PRICE_CLAMP_S = 300
+
+
+def price_age_hold_on():
+    import os
+    return os.environ.get("SPORTS_PRICE_AGE_HOLD_1204", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def price_max_age_s():
+    try:
+        from gradecore.market_tools import EV_STALE_S
+    except ImportError:                                 # never breaks a build; = EV_STALE_S (a test keeps them equal)
+        EV_STALE_S = 30 * 60
+    return float(EV_STALE_S)
+
+
+PRICE_AGE_TEXT = f"Held: this price was last checked more than {int(price_max_age_s() // 60)} minutes ago"
+SANITY_TEXT[PRICE_AGE_CODE] = PRICE_AGE_TEXT    # pool.guard_reason / picks read held codes through SANITY_TEXT
+
+
+def price_age_s(seen, now):
+    """Seconds from `seen` (a quote's last_seen_at) to `now` (ISO strings), 0 for a time up to PRICE_CLAMP_S ahead, or None
+    (missing / unreadable / further in the future)."""
+    from datetime import datetime, timezone
+
+    def p(s):
+        t = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    if not seen or not now:
+        return None
+    try:
+        a = (p(now) - p(seen)).total_seconds()
+    except (TypeError, ValueError):
+        return None
+    if a < -PRICE_CLAMP_S:
+        return None
+    return max(0.0, a)
+
+
+def price_age_hold(league, x, platform, seen, now):
+    """po-1204 -> (x, code): x replaced by the price-age hold (code PRICE_AGE_CODE) when this non-pick'em quote's price is
+    older than price_max_age_s() at `now` and nothing holds it yet; else (x, None) unchanged. Switch off: always unchanged."""
+    if not isinstance(x, dict) or x.get("b") or not platform or is_pickem(platform) or not price_age_hold_on():
+        return x, None
+    a = price_age_s(seen, now)
+    if a is not None and a <= price_max_age_s():
+        return x, None
+    return _held_side({"b": PRICE_AGE_CODE, "t": PRICE_AGE_TEXT, "v": PRICE_AGE_VERSION}, league, x), PRICE_AGE_CODE
+
+
 # ------------------------------------------------------------------------------- cal-mi-1 (REGISTER A8) displayed chance
 CAL_MODELS = ("sm-1",)                                 # mi-1 already uses the market; market-only views never change
 

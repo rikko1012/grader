@@ -528,7 +528,9 @@ HOLD_SHORT = {"cap": "Priced far from even", "gate": "Letters switched off", "ra
               "role_high": "Projection far above line", "av_out": "Ruled out", "av_injured_reserve": "Injured reserve",
               "av_suspended": "Suspended", "av_inactive": "Inactive",
               # os-2 (grade_rules.side_hold): PrizePicks does not list Grader's side on this line (sweep 2026-11-23: was a bare "No grade")
-              "side": "Side not offered"}
+              "side": "Side not offered",
+              # po-1204 (sports/board_view.price_age_hold): the book's price is older than the too-old limit (30 min)
+              "price_old": "Price too old"}
 
 
 def no_forecast(nf, stat_label):
