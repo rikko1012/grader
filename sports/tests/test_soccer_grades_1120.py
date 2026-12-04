@@ -43,7 +43,10 @@ def test_low_chance_alt_line_is_a_lean_never_a_band():
         assert f['grade'] == policy.LEAN
 
 
-def test_one_sided_line_grades_the_offered_side_with_its_own_chance():
+def test_one_sided_line_grades_the_offered_side_with_its_own_chance(monkeypatch):
+    # xrg-1 (PREREG_ADDENDUM_3, default ON) holds the two-sided Under (projection 3.35 < half of 8.5 at 98.9%); pinned off
+    # so the test keeps checking decision 1 (xrg-1 is covered in sports/tests/test_expansion_elig_1204.py)
+    monkeypatch.setenv('EXPANSION_RATIO_GUARD', '0')
     # decision 1 (2026-11-20): never a letter for a side the line does not offer - the offered side, its own chance
     offer, facts = fixture()
     offer.update(line=8.5, sides={'over': {}})
@@ -663,7 +666,10 @@ def test_zero_game_component_thin_letter_is_capped_at_lean():
     assert f['grade'] == policy.LEAN and f['lean_cap']['version'] == model.LEAN_CAP_VERSION
 
 
-def test_lean_cap_never_touches_one_game_or_more_or_tennis():
+def test_lean_cap_never_touches_one_game_or_more_or_tennis(monkeypatch):
+    # elig-1f (PREREG_ADDENDUM_3, default ON) holds the 1-game passes row (tier close); pinned off so the test keeps
+    # checking the thin-3 0-game cap alone (elig-1f is covered in sports/tests/test_expansion_elig_1204.py)
+    monkeypatch.setenv('EXPANSION_ELIG_FAILED_THIN', '0')
     offer, facts = facts_with([30], [['fotmob', 'passes_attempted']])
     offer.update(stat='passes_attempted', line=52.5, role='Defender')
     f, _ = model.make_forecast(offer, facts, NOW)

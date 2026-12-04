@@ -158,6 +158,9 @@ def _thin_tennis():
 
 
 def test_tennis_thin_letters_capped_at_lean_only_with_the_flag(monkeypatch):
+    # elig-1f (PREREG_ADDENDUM_3, default ON) holds this 3-match failed-tier row by itself; pinned off here so the test
+    # keeps checking tt-cap-1 alone (elig-1f is covered in sports/tests/test_expansion_elig_1204.py)
+    monkeypatch.setenv('EXPANSION_ELIG_FAILED_THIN', '0')
     offer, facts = _thin_tennis()
     d, _ = model.make_forecast(offer, facts, NOW)            # default OFF: main's letter, no lean_cap key
     assert 'lean_cap' not in d and d['grade'] not in (None, policy.LEAN)
