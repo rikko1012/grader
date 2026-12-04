@@ -728,7 +728,7 @@ def test_run_cost_is_bounded(tmp_path, fitted):
     assert out2["unchanged_inputs"] == 6000 and out2["written"] == {"revision": 0, "update": 0}
     # incremental: the steady state never rescans the archive - cursor state + rows above its mark only
     assert out2["cursor"] == {"used": True, "full_reads": 0, "delta_reads": 2}
-    assert not [q for q in scans2 if "event = ''" in q and "id > 0 " not in q and "observed_at <= ?" in q]
+    assert not [q for q in scans2 if "event = ''" in q and "observed_at <=" in q]   # (trace SQL is expanded)
     assert out2["errors"] == 0 and out2["superseded_link"] == 0 and out2["time_skipped"] == 0
     assert peak2 < 50_000_000 and out2["spent_s"] < 30
     print(json.dumps({"offers": 6000, "players": 300, "archive_rows": 120000 + 600,
@@ -1019,10 +1019,13 @@ def _diff_runs(tmp_path, monkeypatch, cursor):
     sdb = tmp_path / f"s{int(cursor)}.db"
     steps = [
         ("2026-01-31T21:00:00Z", None),
-        ("2026-01-31T23:00:00Z", lambda c: core.observe(c, "sports", LG, "injury", f"league:{LG}", {
+        ("2026-01-31T23:00:00Z", lambda c: (core.observe(c, "sports", LG, "injury", f"league:{LG}", {
             (P1, ""): {"status": "Out", "fantasy_status": "OUT", "return_date": "2026-02-10"},
             (P2, ""): {"status": "Out", "fantasy_status": "OUT", "return_date": "2026-02-10"}},
-            observed_at="2026-01-31T22:00:00Z", full=True)),
+            observed_at="2026-01-31T22:00:00Z", full=True),
+            core.observe(c, "sports", LG, "injury", f"league:{LG}", {     # already in the archive, observed AFTER
+                (P1, ""): {"status": "Out", "fantasy_status": "OUT", "return_date": "2026-02-20"}},   # the next 2 runs
+                observed_at="2026-02-01T13:00:00Z", full=False))),
         ("2026-02-01T12:00:00Z", lambda c: core.observe(c, "sports", LG, "depth", f"team:{LG}:NY", {
             (P0, ""): {"team": "NY", "pos": "PG", "depth": 1}, (P2, ""): {"team": "NY", "pos": "PG", "depth": 2}},
             observed_at="2026-02-01T11:00:00Z", full=True)),
@@ -1065,6 +1068,9 @@ def test_cursor_and_full_read_write_identical_rows(tmp_path, monkeypatch):
     assert caps.count("revision") == 2 and caps.count("update") >= 6, caps   # the script really moves the inputs
     roles = [(r["player_id"], r["as_of"], r["role"]["injury_out"]) for r in on if r["player_id"] == P0]
     assert (P0, "2026-02-02T23:00:00Z", None) in roles                   # freshness expiry seen without a new row
+    p1 = {r["as_of"]: [m["desig"]["return_date"] for m in r["inputs"]["teammates_out"]["value"]["out"]
+                       if m["player_id"] == P1] for r in on if r["player_id"] == P0 and "teammates_out" in r["inputs"]}
+    assert p1["2026-02-01T12:00:00Z"] == ["2026-02-10"] and p1["2026-02-02T23:00:00Z"] == ["2026-02-20"]
     assert any(r["role"]["higher_rank_out"] is True for r in on if r["player_id"] == P0)
     assert all(not x["used"] for x in off_reads) and all(x["delta_reads"] == 0 for x in off_reads)
     assert not on_reads[0]["used"] and all(x["used"] and x["full_reads"] == 0 and x["delta_reads"] > 0
