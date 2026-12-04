@@ -285,9 +285,19 @@ def _game_lines(db, league, event_id, team_id, home_id, away_id, as_of, out, mis
             out["kalshi_team_total"] = tt                  # NBA team totals: Kalshi is the only ladder that has them
 
 
-def _rest(data, team_id, start):
+STARTED_SAME_GAME_H = 12          # rs-1204: no team plays two games 12 h apart
+
+
+def _rest(data, team_id, start, started=None):
+    """started (rs-1204): start of the team's newest started game the store does not hold as a result yet (in
+    progress / just ended) - counted as a previous game when it is before `start`. A held game within
+    STARTED_SAME_GAME_H of it is the same game (the game store's start and the canonical event's start come from two
+    ESPN reads and may differ slightly) and is never counted twice."""
     s = dt(start)
     prev = [dt(g["start"]) for g in data.games.values() if team_id in (g["home_id"], g["away_id"]) and dt(g["start"]) < s]
+    if started and dt(started) < s and not any(abs((dt(started) - t).total_seconds()) < STARTED_SAME_GAME_H * 3600
+                                               for t in prev):
+        prev.append(dt(started))
     if not prev:
         return None, 0
     return (s - max(prev)).total_seconds() / 86400, sum(1 for t in prev if t >= s - timedelta(days=4))
@@ -527,7 +537,7 @@ def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min):
 
 # -------------------------------------------------------------------------------------------------------- football
 
-def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing):
+def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing, team_started=None):
     g = data.player_games(ath)
     if not g:
         missing["tgt_share_season"] = "no games played in the window"
@@ -611,7 +621,7 @@ def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing):
         if mine and per:
             out["opp_pos_allowed"] = _r(_shrink(_mean(mine) / _mean(list(per.values())), len(mine),
                                                 SHRINK_K["football"]), 3)
-    days, _ = _rest(data, str(team_id), start)
+    days, _ = _rest(data, str(team_id), start, team_started)     # rs-1204: same rest as rest_days below
     if days is not None:
         out["short_week"] = days < 6
         out["off_bye"] = days >= 10
@@ -715,7 +725,8 @@ def _weather(db, league, event_id, as_of, out, missing):
 
 # ------------------------------------------------------------------------------------------------------- payload
 
-def compute(db, data, athlete_id, team_id, opp_id, event_id, start, market, home=None):
+def compute(db, data, athlete_id, team_id, opp_id, event_id, start, market, home=None, team_started=None,
+            opp_started=None):
     league = data.lg["key"]
     team_id, opp_id = str(team_id), str(opp_id)
     out, missing = {}, {}
@@ -729,13 +740,13 @@ def compute(db, data, athlete_id, team_id, opp_id, event_id, start, market, home
     elif data.lg["family"] == "basketball":
         ewm = _nba(data, athlete_id, team_id, opp_id, start, market, out, missing)
         _nba_teammates(db, data, athlete_id, team_id, market, out, missing, ewm)
-        days, n4 = _rest(data, team_id, start)
-        od, _ = _rest(data, opp_id, start)
+        days, n4 = _rest(data, team_id, start, team_started)
+        od, _ = _rest(data, opp_id, start, opp_started)
         out["rest_days"], out["b2b"], out["games_last4d"] = _r(days, 2), days is not None and days < 1.5, n4
         out["opp_rest_days"] = _r(od, 2)
     else:
-        _nfl(db, data, athlete_id, team_id, opp_id, start, market, out, missing)
-        days, _ = _rest(data, team_id, start)
+        _nfl(db, data, athlete_id, team_id, opp_id, start, market, out, missing, team_started)
+        days, _ = _rest(data, team_id, start, team_started)
         out["rest_days"] = _r(days, 2)
         _weather(db, league, event_id, data.as_of, out, missing)
     if data.games:
