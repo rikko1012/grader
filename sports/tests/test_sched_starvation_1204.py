@@ -2,7 +2,7 @@
 
 Live 2026-12-04 16:58Z (aada4683, uptime 4,954 s): model-report had 0 starts in 82 min and was deferred ONLY by 'yield'
 (19,516 ticks): it yields to settle / settle-post / history, and those sat queued themselves (settle-post 'yield'
-9,868 behind settle, history ~30 min queued), so the yield never ended. At 19:35Z (uptime 9,614 s): 1 start, late_max
+9,868 behind settle, history ~30 min queued), so the yield never ended. At uptime 9,614 s: 1 start, late_max
 6,439 s, 'yield' 25,282 ticks.
 
 The rule: a yield expires once the yielding job AND the due job it yields to have both waited SPORTS_JOB_YIELD_MAX_S

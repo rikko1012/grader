@@ -300,7 +300,7 @@ Rules now (scheduling only; no grade, chance, stake, projection or settlement ch
   job it yields to have both waited 600 s (live 2026-12-04: model-report 0-1 starts in 82 min - 2.7 h, deferred only by
   `yield`). It does NOT expire for a yielder whose longest recent run exceeds 600 s, nor while a member-facing job
   (`urgent_after_s`) that the yielder yields to or shares a store lock with is due or falls due within the yielder's
-  expected run - so the settle-post rule above still holds with the flag on. Replay: model-report about every 3 h
+  expected run - so the settle-post rule above still holds with the flag on (settle is member-facing on Standard only). Replay: model-report about every 3 h
   (not hourly); settle unchanged; settle-post's longest gap up to ~+3-7 min (model-report shares model-daily). Watch
   `scheduler.jobs.model-report.starts` / `deferred_by.yield` and `settle.late_max_s` after deploy.
 - sched-1204 collector lane (`SPORTS_COLLECTOR_LANE`, default ON since sched-1204; rollback `0`): soccer-quotes runs in
