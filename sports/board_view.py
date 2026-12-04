@@ -423,8 +423,8 @@ def _settles_known(platform, league):
     """Was this book's own player-prop settlement rule for this league read (sit-out + overtime known)?"""
     if not league:
         return False
-    from gradecore import book_rules
-    return book_rules.confirmed(_base_platform(platform), league)
+    from .market_tools import settlement_confirmed    # board_view never imports gradecore (gradecore/tests/test_core.py)
+    return settlement_confirmed(_base_platform(platform), league)
 
 
 def exact_line_books(target, quotes, now, league=None):
