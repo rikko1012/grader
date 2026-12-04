@@ -395,3 +395,28 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .h-at-u{color:var(--c-under)
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__seg button{min-height:40px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__sum{gap:2px 22px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__sum>div+div::before{content:none}
+/* ---- cl-9: the hub's own blocks under Evidence, flat (no box in a box, no small print); the results tiles + chart live on Results */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body>:is(.h-history-summary,.h-history-panel){display:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body>:is(.h-why,.h-gi){background:none;border:0;border-radius:0;box-shadow:none;padding:0;margin:0 0 28px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body>.h-gi{padding-top:24px;border-top:1px solid var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body .h-why>.h-eyebrow{display:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body :is(.h-why,.h-gi) h4{font:700 20px/1.25 var(--c-head);letter-spacing:-.01em;color:var(--c-text);text-transform:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body .h-gi-head{padding:0 0 8px;border:0;background:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body .h-insight-stats{background:none;border:0;border-radius:0;padding:0;margin:12px 0 4px;border-top:1px solid var(--c-line);border-bottom:1px solid var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body .h-insight-stats>div{padding:12px 12px 12px 0;border-color:var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body .h-insight-stats :is(span,small),html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body :is(.h-why-key,.h-gi-note,.h-insight-more summary,.h-insight-more small){font-size:13px;line-height:1.4;text-transform:none;letter-spacing:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body .h-why-sub{font:600 15px/1.3 var(--c-body);color:var(--c-text);text-transform:none;letter-spacing:0;margin-top:16px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body .h-gi-note{background:none;padding:8px 0;margin:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body .h-gi-table{font-size:14px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body .h-gi-table :is(th,td):first-child{padding-left:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body .h-gi-table :is(th,td):last-child{padding-right:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body .h-gi-table caption{padding-left:0;text-align:left;font:600 15px/1.3 var(--c-body);color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body .h-insight-stats{border-left:0;border-right:0}
+/* ---- cl-9: Ask and Stats, flat */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body>.h-ask{background:none;border:0;border-radius:0;box-shadow:none;padding:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body>.h-ask button{font-size:14px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body :is(.h-history-note,.h-fx-wrap small,.h-stat-library small){font-size:13px;line-height:1.4}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-stat-group{background:none;border-radius:0;padding:12px 0 4px;border-top:1px solid var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-stat-group :is(h5,h6,header,summary,strong):first-child{text-transform:none;letter-spacing:0;font:600 15px/1.3 var(--c-body);color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-stat-group :is(dt,dd,span,b,td,th){font-size:14px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-res3 :is(.sc-tile,.v3p-tile,[class*="tile"]){background:none;box-shadow:none}
