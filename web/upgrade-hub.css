@@ -1478,7 +1478,8 @@ html[data-upgrade] .h-save.u-dialog form>div>button{flex:none;height:auto;min-he
 #u-hub .h-fx-dist i.is-push{background:#9c8f5a}
 #u-hub .h-fx-more{margin-top:8px}
 #u-hub .h-fx-more>summary{min-height:32px;cursor:pointer;font-size:12px;color:#9fb6d6}
-.h-odds{min-width:0;margin:0 0 16px}
+/* Section spacing must not leak into the board's inline odds labels. */
+section.h-odds{min-width:0;margin:0 0 16px}
 #u-hub .h-odds-table th[scope=row]{font-weight:600;color:#c9d9ed;white-space:nowrap}
 #u-hub .h-odds-table td{white-space:nowrap;font-family:'DM Mono',monospace}
 #u-hub .h-odds-table td.is-best{background:#16301f;box-shadow:inset 0 0 0 1px #2f6b47}

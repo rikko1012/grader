@@ -10,6 +10,7 @@ import json
 import math
 import re
 
+from . import pp_wager
 from .contracts import utc
 
 PP_MARKETS = {
@@ -154,20 +155,19 @@ def prizepicks(body, sport, observed_at, league=None):
                     # type (13 of 13 rows, 2026-11-20); the sg-stats component model grades it
                     not (a.get("projection_type") == "Fantasy Score" and stat == "fantasy_tennis"))):
             continue
-        allowed = a.get("allowed_wager_types")
-        sides = {"over": ["over"], "under": ["under"], "under_or_over": ["over", "under"]}.get(allowed)
-        if a.get("odds_type") == "standard" and allowed in (None, "over", "under", "under_or_over"):
-            # owner 2026-12-01 ("Not offered - yes it is offered"): the app takes both sides on a standard line whatever
-            # allowed_wager_types says
-            sides = ["over", "under"]
-        elif allowed is None and a.get("odds_type") == "standard":
-            sides = ["over", "under"]                  # sports/lines.py rule: missing = both sides (standard lines)
-        elif allowed is None and a.get("odds_type") in ("demon", "goblin"):
-            # soccer-grades-1120: PrizePicks demons / goblins are More-only - every one of the 9,031 demon / goblin rows
-            # that listed the field on 2026-11-20 (raw2 bodies) read "over"; the 7 without it get that side.
-            sides = ["over"]
+        # wl-1 (2026-12-03) + Codex decision 5: one rule with the NBA / NFL readers (sports/pp_wager.py). An unknown or
+        # conflicting allowed_wager_types is quarantined on every variant (counted + logged, no side - never invented).
+        # Standard with the field absent / over / under: both sides (owner 2026-12-01 "Not offered - yes it is offered").
+        # Goblin / demon: the feed's sides; without the field More only (soccer-grades-1120: every one of the 9,031
+        # demon / goblin rows that listed the field on 2026-11-20 read "over"; the 7 without it get that side). No field on
+        # any other odds_type (here a missing odds_type is not read as standard) gets no side: left out.
+        raw_wager = a.get("allowed_wager_types")
+        sides = pp_wager.sides(raw_wager, a.get("odds_type"))
         if not sides:
-            continue                                   # demon / goblin without the field: side unknown, left out
+            kind = pp_wager.classify(raw_wager)[0]
+            if kind in pp_wager.UNREADABLE:
+                pp_wager.quarantine("expansion_offers", kind, raw_wager, p.get("id"))
+            continue
         teams = ((game.get("metadata") or {}).get("game_info") or {}).get("teams") or {}
         away, home = (teams.get("away") or {}).get("abbreviation"), (teams.get("home") or {}).get("abbreviation")
         extra = {}
