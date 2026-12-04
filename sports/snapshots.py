@@ -600,7 +600,8 @@ def confirmed_select_on():
     """fc-confirm-1204 (SPORTS_FC_CONFIRMED_1204, default ON): a forecast's freshness is its LAST confirmation - the newer
     of its forecast_at and the last forward run that re-made it from the same inputs (store.confirmed_at) - so the
     forecast the latest run produced is the one attached (an A -> B -> A input flap keeps A, not the superseded B).
-    "0" = newest forecast_at, exactly as before. The display of the re-check time does not depend on this switch."""
+    "0" = main exactly: newest forecast_at, no re-check time attached (no forecasts "confirmed_at" / board "rc", so the
+    classic board's 24 h stale-input cap reads forecast_at again) and no store write of it (store._put)."""
     return os.environ.get("SPORTS_FC_CONFIRMED_1204", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
@@ -935,8 +936,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
     fc_objs = {hit[0].forecast_id: hit[0] for hit in best.values()}     # the decoded forecasts the files need
     if by_conf:
         confirmed = {f: c for f, c in confirmed.items() if f in fc_objs}
-    else:                                                   # switch off: the selection is main's; the time is still shown
-        confirmed = {f: c for f, c in ((f, store.confirmed_at(con, x, now)) for f, x in fc_objs.items()) if c}
+    else:                                                   # switch off: main exactly - no re-check time anywhere (the
+        confirmed = {}                                      # board's rc fed table.js's stale-input cap; integration 12-04)
     del best, revs
     from .model.fwd import league_stale
     stale_hold = league_stale(league, now)                  # sh-1 (default off): forward forecasts hours old

@@ -36,6 +36,7 @@ Reads from the web process use connect(read_only=True) (mode=ro): the web never 
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import zlib
@@ -401,7 +402,8 @@ def _put(con, rec, known_at):
         if ex:                                 # the same forecast, made again from unchanged inputs: nothing written
             # fc-confirm-1204: ... except the time of this re-confirmation on the input key (monotonic: a replayed or
             # out-of-order run never moves it back). The stored forecast, its forecast_at and hash stay as first saved.
-            at = getattr(rec, "forecast_at", None)
+            # SPORTS_FC_CONFIRMED_1204=0: main exactly - nothing written (snapshots.confirmed_select_on, same switch)
+            at = getattr(rec, "forecast_at", None) if os.environ.get("SPORTS_FC_CONFIRMED_1204", "1").strip().lower()                 not in ("0", "false", "off", "no") else None
             if at:
                 con.execute("UPDATE forecast_keys SET confirmed_at = ? WHERE input_key = ? "
                             "AND (confirmed_at IS NULL OR confirmed_at < ?)", (at, fkey, at))

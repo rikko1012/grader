@@ -252,15 +252,19 @@ def test_pool_flap_within_the_model_main_picks_keeps_the_reconfirmed_forecast(co
     assert _leg_forecast(con, o, policy) == b.forecast_id                          # main exactly
 
 
-def test_switch_off_still_carries_the_recheck_time_of_the_attached_forecast(con, monkeypatch, tmp_path):
-    monkeypatch.setenv("SPORTS_FC_CONFIRMED_1204", "0")
+def test_switch_off_restores_main_no_recheck_time_and_no_store_write(con, monkeypatch, tmp_path):
+    """Integration 2026-12-04: =0 is main exactly. The board's rc fed the classic board's 24 h stale-input cap
+    (table.js lastRun), so with the switch off no re-check time is attached anywhere and none is written."""
     o, rid = _offer(con)
     a = _fc(rid, o, T1)
     store.put(con, a)
-    assert store.put(con, _fc(rid, o, T3))["status"] == "unchanged"
+    assert store.put(con, _fc(rid, o, T2))["status"] == "unchanged"          # switch on: written
+    monkeypatch.setenv("SPORTS_FC_CONFIRMED_1204", "0")
+    assert store.put(con, _fc(rid, o, T3))["status"] == "unchanged"          # switch off: nothing written
+    assert con.execute("SELECT confirmed_at FROM forecast_keys").fetchone()[0] == T2
     q, fc = _board(con, tmp_path / "s")
-    assert q[rid] == a.forecast_id and fc[a.forecast_id]["at"] == T1 and fc[a.forecast_id]["rc"] == T3
-    assert _player_forecasts(tmp_path / "s")[a.forecast_id]["confirmed_at"] == T3
+    assert q[rid] == a.forecast_id and fc[a.forecast_id]["at"] == T1 and "rc" not in fc[a.forecast_id]
+    assert "confirmed_at" not in _player_forecasts(tmp_path / "s")[a.forecast_id]
 
 
 class _Src(Exception):
