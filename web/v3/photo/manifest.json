@@ -1,0 +1,175 @@
+{
+ "_about": "Images used on the player cards. Owner authorisation 2026-12-03 (card redesign): CS2 map tiles = Valve official map images.",
+ "items": [
+  {
+   "id": "map-dust2",
+   "identity": "Counter-Strike 2 map de_dust2 (official loading-screen screenshot)",
+   "source": "CS2 game files, app 730, PatchVersion 1.42.0.1, pak01_dir.vpk: panorama/images/map_icons/screenshots/1080p/de_dust2_png.vtex_c",
+   "decoder": "ValveResourceFormat Source2Viewer-CLI 21.2 (official GitHub release, sha256 baf2c34a...41ba)",
+   "owner": "Valve Corporation",
+   "basis": "owner authorisation 2026-12-03: Valve official map images",
+   "files": [
+    "map-dust2-640.webp",
+    "map-dust2-320.webp"
+   ],
+   "original_px": [
+    1920,
+    1080
+   ],
+   "sha256_640": "921fc1f24a9fa0ce68914123035d6cc215fb5fe1bab9e2cbae00bf14d1cb30dc"
+  },
+  {
+   "id": "map-mirage",
+   "identity": "Counter-Strike 2 map de_mirage (official loading-screen screenshot)",
+   "source": "CS2 game files, app 730, PatchVersion 1.42.0.1, pak01_dir.vpk: panorama/images/map_icons/screenshots/1080p/de_mirage_png.vtex_c",
+   "decoder": "ValveResourceFormat Source2Viewer-CLI 21.2 (official GitHub release, sha256 baf2c34a...41ba)",
+   "owner": "Valve Corporation",
+   "basis": "owner authorisation 2026-12-03: Valve official map images",
+   "files": [
+    "map-mirage-640.webp",
+    "map-mirage-320.webp"
+   ],
+   "original_px": [
+    1920,
+    1080
+   ],
+   "sha256_640": "881fd0f554092209578ad2bd72769d0e9fdb33be66604a7cf5decc3c8d769254"
+  },
+  {
+   "id": "map-inferno",
+   "identity": "Counter-Strike 2 map de_inferno (official loading-screen screenshot)",
+   "source": "CS2 game files, app 730, PatchVersion 1.42.0.1, pak01_dir.vpk: panorama/images/map_icons/screenshots/1080p/de_inferno_png.vtex_c",
+   "decoder": "ValveResourceFormat Source2Viewer-CLI 21.2 (official GitHub release, sha256 baf2c34a...41ba)",
+   "owner": "Valve Corporation",
+   "basis": "owner authorisation 2026-12-03: Valve official map images",
+   "files": [
+    "map-inferno-640.webp",
+    "map-inferno-320.webp"
+   ],
+   "original_px": [
+    1920,
+    1080
+   ],
+   "sha256_640": "d547fe7c4e316cba9c03f1b1b71a5dafdef8c611b1411708a069dab8a3e70f40"
+  },
+  {
+   "id": "map-nuke",
+   "identity": "Counter-Strike 2 map de_nuke (official loading-screen screenshot)",
+   "source": "CS2 game files, app 730, PatchVersion 1.42.0.1, pak01_dir.vpk: panorama/images/map_icons/screenshots/1080p/de_nuke_png.vtex_c",
+   "decoder": "ValveResourceFormat Source2Viewer-CLI 21.2 (official GitHub release, sha256 baf2c34a...41ba)",
+   "owner": "Valve Corporation",
+   "basis": "owner authorisation 2026-12-03: Valve official map images",
+   "files": [
+    "map-nuke-640.webp",
+    "map-nuke-320.webp"
+   ],
+   "original_px": [
+    1920,
+    1080
+   ],
+   "sha256_640": "4136ad93b7d1d26cde8a1e7d7a5126f5f308a2e32efbdb19de57bbb368ff134e"
+  },
+  {
+   "id": "map-ancient",
+   "identity": "Counter-Strike 2 map de_ancient (official loading-screen screenshot)",
+   "source": "CS2 game files, app 730, PatchVersion 1.42.0.1, pak01_dir.vpk: panorama/images/map_icons/screenshots/1080p/de_ancient_png.vtex_c",
+   "decoder": "ValveResourceFormat Source2Viewer-CLI 21.2 (official GitHub release, sha256 baf2c34a...41ba)",
+   "owner": "Valve Corporation",
+   "basis": "owner authorisation 2026-12-03: Valve official map images",
+   "files": [
+    "map-ancient-640.webp",
+    "map-ancient-320.webp"
+   ],
+   "original_px": [
+    1920,
+    1080
+   ],
+   "sha256_640": "3dc7ebfe5369d90a22de4e881acd1add40611adf54796e526a69df460924ed53"
+  },
+  {
+   "id": "map-anubis",
+   "identity": "Counter-Strike 2 map de_anubis (official loading-screen screenshot)",
+   "source": "CS2 game files, app 730, PatchVersion 1.42.0.1, pak01_dir.vpk: panorama/images/map_icons/screenshots/1080p/de_anubis_png.vtex_c",
+   "decoder": "ValveResourceFormat Source2Viewer-CLI 21.2 (official GitHub release, sha256 baf2c34a...41ba)",
+   "owner": "Valve Corporation",
+   "basis": "owner authorisation 2026-12-03: Valve official map images",
+   "files": [
+    "map-anubis-640.webp",
+    "map-anubis-320.webp"
+   ],
+   "original_px": [
+    1920,
+    1080
+   ],
+   "sha256_640": "aa23fe7ddd1f3e0f5bb5fc500d622f44affea11d8a01600c8cfb4feebb445ab2"
+  },
+  {
+   "id": "map-train",
+   "identity": "Counter-Strike 2 map de_train (official loading-screen screenshot)",
+   "source": "CS2 game files, app 730, PatchVersion 1.42.0.1, pak01_dir.vpk: panorama/images/map_icons/screenshots/1080p/de_train_png.vtex_c",
+   "decoder": "ValveResourceFormat Source2Viewer-CLI 21.2 (official GitHub release, sha256 baf2c34a...41ba)",
+   "owner": "Valve Corporation",
+   "basis": "owner authorisation 2026-12-03: Valve official map images",
+   "files": [
+    "map-train-640.webp",
+    "map-train-320.webp"
+   ],
+   "original_px": [
+    1920,
+    1080
+   ],
+   "sha256_640": "0a670b46cf3c098494cd692b91a47e6d537281aa3c68330db851e0b73b9f7930"
+  },
+  {
+   "id": "map-overpass",
+   "identity": "Counter-Strike 2 map de_overpass (official loading-screen screenshot)",
+   "source": "CS2 game files, app 730, PatchVersion 1.42.0.1, pak01_dir.vpk: panorama/images/map_icons/screenshots/1080p/de_overpass_png.vtex_c",
+   "decoder": "ValveResourceFormat Source2Viewer-CLI 21.2 (official GitHub release, sha256 baf2c34a...41ba)",
+   "owner": "Valve Corporation",
+   "basis": "owner authorisation 2026-12-03: Valve official map images",
+   "files": [
+    "map-overpass-640.webp",
+    "map-overpass-320.webp"
+   ],
+   "original_px": [
+    1920,
+    1080
+   ],
+   "sha256_640": "57a495a9352961f143d6856e5891de8f96e6988e854be07d7b37b40e7578e72b"
+  },
+  {
+   "id": "map-cache",
+   "identity": "Counter-Strike 2 map de_cache (official loading-screen screenshot)",
+   "source": "CS2 game files, app 730, PatchVersion 1.42.0.1, pak01_dir.vpk: panorama/images/map_icons/screenshots/1080p/de_cache_png.vtex_c",
+   "decoder": "ValveResourceFormat Source2Viewer-CLI 21.2 (official GitHub release, sha256 baf2c34a...41ba)",
+   "owner": "Valve Corporation",
+   "basis": "owner authorisation 2026-12-03: Valve official map images",
+   "files": [
+    "map-cache-640.webp",
+    "map-cache-320.webp"
+   ],
+   "original_px": [
+    1920,
+    1080
+   ],
+   "sha256_640": "7770a362b41e07cffbd22c534c9779259e5e2adae8b0b5c7aac716c7a06ee9d7"
+  },
+  {
+   "id": "map-vertigo",
+   "identity": "Counter-Strike 2 map de_vertigo (official loading-screen screenshot)",
+   "source": "CS2 game files, app 730, PatchVersion 1.42.0.1, pak01_dir.vpk: panorama/images/map_icons/screenshots/1080p/de_vertigo_png.vtex_c",
+   "decoder": "ValveResourceFormat Source2Viewer-CLI 21.2 (official GitHub release, sha256 baf2c34a...41ba)",
+   "owner": "Valve Corporation",
+   "basis": "owner authorisation 2026-12-03: Valve official map images",
+   "files": [
+    "map-vertigo-640.webp",
+    "map-vertigo-320.webp"
+   ],
+   "original_px": [
+    1920,
+    1080
+   ],
+   "sha256_640": "2dc8c49df06645b75b742fda479d3de1e1521cbab5f03157d9ac387df9857908"
+  }
+ ]
+}

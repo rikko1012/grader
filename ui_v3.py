@@ -32,7 +32,7 @@ BUNDLES = {
     "landing.css": ("tokens.css", "components.css", "shell.css", "landing.css"),
     "landing.js": ("shell.js", "landing.js"),
 }
-CTYPE = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
+CTYPE = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".webp": "image/webp"}
 # Pages: name -> (bundle stem, default sport accent). The names are the ones server.py passes (upgrade_page's names + two public pages).
 PAGES = {"cs2": ("member", "cs2"), "lol": ("member", "lol"), "sports": ("member", "nba"), "sports-results": ("member", "nba"),
          "record": ("record", "cs2"), "landing": ("landing", "cs2")}
@@ -40,7 +40,10 @@ ART = frozenset(("dust2", "mirage", "inferno", "nuke", "ancient", "anubis", "tra
                  "tennis-hard", "tennis-clay", "tennis-grass", "tennis-indoor", "rift-blue", "rift-red"))
 # cl-1 (2026-12-03): the player card's two self-hosted fonts (web/v3/font, SIL OFL 1.1, LICENSE.txt beside them). Fixed names only.
 FONT = frozenset(("inter-latin", "inter-latin-ext", "manrope-latin", "manrope-latin-ext"))
-ROUTE = re.compile(r"^/v3/(?:(member|record|landing)\.(css|js)|art/([a-z0-9-]{1,24})\.svg|font/([a-z0-9-]{1,24})\.woff2)$")
+# cl-4 (2026-12-03): CS2 map photos on the card's map tiles (web/v3/photo, manifest.json beside them records source and basis).
+PHOTO = frozenset(f"map-{m}-{w}" for m in ("dust2", "mirage", "inferno", "nuke", "ancient", "anubis", "train", "overpass", "cache", "vertigo")
+                  for w in (320, 640))
+ROUTE = re.compile(r"^/v3/(?:(member|record|landing)\.(css|js)|art/([a-z0-9-]{1,24})\.svg|font/([a-z0-9-]{1,24})\.woff2|photo/([a-z0-9-]{1,32})\.webp)$")
 NEXT_SWITCH = b"const ck=document.cookie,NEXT="          # the UI_NEXT head script (server.upgrade_page): v3 pages never take the redesign
 
 _LOCK = threading.Lock()
@@ -88,6 +91,11 @@ def route(path):
         if name not in ART:
             return None
         return _file(V3 / "art" / (name + ".svg")), CTYPE[".svg"], ("v3", "art", name)
+    if m.group(5):
+        name = m.group(5)
+        if name not in PHOTO:
+            return None
+        return _file(V3 / "photo" / (name + ".webp")), CTYPE[".webp"], ("v3", "photo", name)
     if m.group(4):
         name = m.group(4)
         if name not in FONT:

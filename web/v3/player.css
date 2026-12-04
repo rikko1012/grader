@@ -533,9 +533,13 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-k2 small{grid-column:2;font:400 
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-maps-head{align-items:baseline;flex-wrap:wrap;gap:2px 10px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-maps-head .sc-muted{font-size:13px;line-height:1.4}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-mapcards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2{position:relative;display:grid;grid-template-rows:auto auto 1fr;gap:6px;min-width:0;min-height:132px;padding:12px;border:0;border-radius:var(--v3p-r);background:var(--sc-s1);box-shadow:var(--sc-ring);color:var(--sc-text);text-align:left;cursor:pointer;overflow:hidden}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__art{position:absolute;inset:0;opacity:.9;pointer-events:none}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__art::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,11,19,.50) 0%,rgba(8,11,19,.78) 55%,rgba(8,11,19,.94) 100%)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2{position:relative;display:grid;grid-template-rows:auto auto 1fr;gap:6px;min-width:0;min-height:148px;padding:12px;border:0;border-radius:var(--v3p-r);background:var(--sc-s1);box-shadow:var(--sc-ring);color:var(--sc-text);text-align:left;cursor:pointer;overflow:hidden}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__art{position:absolute;inset:0;opacity:.9;pointer-events:none;background:var(--sc-s2)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__art.is-photo{opacity:1}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2.is-empty .v3p-map2__art img{filter:grayscale(1)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2:not(.is-empty):hover .v3p-map2__art img{transform:scale(1.03)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__art img{transition:transform .25s cubic-bezier(.2,.7,.2,1)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__art::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,11,19,.58) 0%,rgba(8,11,19,.34) 32%,rgba(8,11,19,.78) 64%,rgba(8,11,19,.95) 100%)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__art :is(svg,img){display:block;width:100%;height:100%;object-fit:cover}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2{color:#F4F6FA}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2 :is(.v3p-map2__val small,.v3p-map2__meta small){color:rgba(233,236,242,.78)}
@@ -547,7 +551,9 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2>:not(.v3p-map2__art){positi
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2 .v3p-mapname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 15px/1.2 var(--v3p-head)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__pick{flex:none;padding:3px 8px;border-radius:999px;font:600 12px/1.2 var(--sc-font);color:var(--sc-muted);box-shadow:inset 0 0 0 1px var(--sc-edge)}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2.is-on{box-shadow:inset 0 0 0 2px var(--v3p-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2.is-on{box-shadow:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2.is-on::before{content:"";position:absolute;inset:0;z-index:2;border:2px solid var(--v3p-blue);border-radius:inherit;pointer-events:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2:not(.is-on) .v3p-map2__pick{color:#fff;background:rgba(8,11,19,.62);box-shadow:inset 0 0 0 1px rgba(255,255,255,.28)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2.is-on .v3p-map2__pick{color:var(--v3p-blue-ink);background:var(--v3p-blue);box-shadow:none}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__val{display:flex;align-items:baseline;gap:6px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__val b{font:600 24px/1.05 var(--sc-font)}
@@ -594,4 +600,4 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-dock .sc-dock__ctx{font-size:14p
   /* the sticky line panel carries the action: no second bar on a wide card */
   html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.v3p-dock{display:none!important}
 }
-@media (prefers-reduced-motion:reduce){html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar i{transition:none}html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__skel{animation:none}}
+@media (prefers-reduced-motion:reduce){html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__art img{transition:none;transform:none!important}html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar i{transition:none}html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__skel{animation:none}}

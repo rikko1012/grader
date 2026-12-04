@@ -717,7 +717,8 @@
         var dlt = num(mv) && num(bv) ? mv - bv : null;
         return '<button type="button" class="v3p-map2' + (on >= 0 ? ' is-on' : '') + (has ? '' : ' is-empty') + '" data-v3p-map="' + esc(m.key) + '" aria-pressed="' + (on >= 0) + '"' + (has ? '' : ' disabled') + (a ? ' style="--h:' + (V.HUE[a] || 210) + '"' : '')
           + ' aria-label="' + esc(m.name + (has ? ', ' + fx(mv, 1) + (hsP ? ' headshots' : ' kills') + ' a map over ' + m.n + (m.n === 1 ? ' map' : ' maps') + (on >= 0 ? ', picked to combine' : ', pick to combine') : ', no HLTV maps in the last 12 months')) + '">'
-          + '<span class="v3p-map2__art" data-v3p-art="' + esc(a) + '" aria-hidden="true"></span>'
+          + (PHOTO[m.key] ? '<span class="v3p-map2__art is-photo" aria-hidden="true"><img src="/v3/photo/map-' + m.key + '-320.webp" srcset="/v3/photo/map-' + m.key + '-320.webp 320w, /v3/photo/map-' + m.key + '-640.webp 640w" sizes="(min-width:1024px) 240px, 46vw" width="320" height="180" alt="" loading="lazy" decoding="async"></span>'
+            : '<span class="v3p-map2__art" data-v3p-art="' + esc(a) + '" aria-hidden="true"></span>')
           + '<span class="v3p-map2__top"><b class="v3p-mapname">' + esc(m.name) + '</b><span class="v3p-map2__pick" aria-hidden="true">' + (on >= 0 ? 'Picked ' + (on + 1) : has ? 'Pick' : '') + '</span></span>'
           + '<span class="v3p-map2__val"><b class="sc-num">' + (has ? esc(fx(mv, 1)) : '—') + '</b><small>' + (hsP ? 'headshots' : 'kills') + ' a map</small></span>'
           + '<span class="v3p-map2__meta"><small>' + (has ? m.n + (m.n === 1 ? ' map' : ' maps') : 'No maps on file') + (dlt != null && has ? ' · ' + delta(dlt, 1) + ' vs all maps' : '') + '</small>' + ch + sub + '</span></button>';
@@ -1268,6 +1269,10 @@
     } catch (e) { return false; }
   })();
   var CHN = {}, CHSEL = {};
+  /* cl-4: maps with an official photo on file (web/v3/photo/manifest.json); a map without one keeps the drawn art, and a photo that
+     fails to load is removed so the tile falls back to its plain surface */
+  var PHOTO = {dust2: 1, mirage: 1, inferno: 1, nuke: 1, ancient: 1, anubis: 1, train: 1, overpass: 1, cache: 1, vertigo: 1};
+  document.addEventListener('error', function (e) { var t = e.target; if (t && t.tagName === 'IMG' && t.closest && t.closest('.v3p-map2__art')) t.remove(); }, true);
   function sideOf(r, st) {
     var s = st && st.side ? String(st.side).toLowerCase() : '';
     if (s !== 'over' && s !== 'under') s = r.scout && r.scout.side;
