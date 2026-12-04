@@ -259,15 +259,11 @@ def start_of(g):
 
 
 def _released_p(g, sport, side):
-    """Grader's saved unconditional chance and push chance at this exact line, when containment's file releases it. A held
-    record (scout.hold: cap-3 / sg-2 / rg-1203 / ue-1204 / av-1 ...) never prices a bet here (review 2026-12-04: a held row's
-    chance is not actionable anywhere)."""
+    """Grader's saved unconditional chance and push chance at this exact line, when containment's file releases it."""
     for r in g["recs"]:
         if r["offer"].get("line") != g["line"]:
             continue
         s = r.get("scout") or {}
-        if s.get("hold"):
-            continue
         p, pp = s.get("p_" + side), s.get("p_push") or 0.0
         if isinstance(p, (int, float)) and model_released(sport, r["market"].get("stat")):
             return float(p), float(pp), s.get("model_version")

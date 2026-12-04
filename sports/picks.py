@@ -318,6 +318,12 @@ def check(con, item, now=None):
         for k, v in shown.items():
             if v is not None and abs(v - rec_p[k]) > DISPLAY_TOL:
                 raise Refused("display_mismatch", "The chance shown differs from Grader's record - refresh")
+        from . import board_view
+        if board_view.withheld_at_track(o.league, fc.model_version, getattr(fc, "reason_codes", None),
+                                        (rec_p["p_over"], rec_p["p_under"], fc.p_over, fc.p_under),
+                                        fc.projection_mean, float(o.line), held_quote(o.league, rid, fc.forecast_id)):
+            # cw-1204 (= the hub's check_leg): no chance is shown on this held line, so none is frozen into a pick
+            raise Refused("chance_withheld", "Grader shows no chance on this line, so it cannot be tracked")
         displayed = rec_p
     else:
         if any(v is not None for v in shown.values()):

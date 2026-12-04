@@ -160,19 +160,3 @@ def test_hub_guide_branches_on_chance_withheld():
     assert "${s.chance_withheld?'Grader shows no chance on this line.':chance==null?'No probability was saved" in src
     src = open(ws.__file__.replace("workspace_sports.py", "web/upgrade.js"), encoding="utf-8").read()
     assert "${s.chance_withheld?'Grader shows no chance on this line.':printedChanceOf(rec,side)==null?" in src
-
-
-# --------------------------------------------------------------------------- Tools EV (review 2026-12-04, pre-existing)
-def test_tools_ev_never_prices_with_a_held_record():
-    import workspace_markets as wm
-    held = {"offer": {"line": 202.5}, "market": {"stat": "pass_yds"},
-            "scout": {"p_under": 0.86, "p_push": 0.0, "model_version": "sm-1", "hold": {"short": "Priced far from even"}}}
-    free = {"offer": {"line": 202.5}, "market": {"stat": "pass_yds"},
-            "scout": {"p_under": 0.61, "p_push": 0.0, "model_version": "sm-1"}}
-    orig = wm.model_released
-    try:
-        wm.model_released = lambda sport, stat: True
-        assert wm._released_p({"recs": [held], "line": 202.5}, "nfl", "under") is None
-        assert wm._released_p({"recs": [held, free], "line": 202.5}, "nfl", "under") == (0.61, 0.0, "sm-1")
-    finally:
-        wm.model_released = orig

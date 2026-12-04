@@ -432,4 +432,69 @@ def test_classic_pages_print_no_withheld_chance():
     assert app.count("chanceWithheld(q) ? WITHHELD_HTML") == 3             # scout block (forecast + line read), line read
     assert "function chanceWithheld(q) { return window.SportsRows.chanceWithheld(q); }" in app   # the predicate tested above
     assert "wh = chanceWithheld(q);" in app
+    pk = (web / "picks.js").read_text(encoding="utf-8")        # Track / slip actions (player card and board cards)
+    assert ("if (root.SportsRows && root.SportsRows.chanceWithheld(q)) return actions({}, {over: WITHHELD_WHY, "
+            "under: WITHHELD_WHY}, {compact: true});") in pk
     assert "h += wh ? WITHHELD_HTML" in app and 'var chart = wh ? ""' in app and "if (!wh && det && det.ladder" in app
+
+
+# ------------------------------------------- tracking a withheld line (classic page Track / slip legs; = hub check_leg)
+def test_withheld_at_track_mirrors_the_board_mark(monkeypatch):
+    pipe.production_containment(monkeypatch)
+    ch = (0.12, 0.88, 0.12, 0.88)
+    assert bv.withheld_at_track("nfl", "sm-1", OVP, ch, 115.9, 202.5) is True           # ue-1204 holds it by itself
+    assert bv.withheld_at_track("nfl", "sm-1", IN, (0.01, 0.99), 60.0, 164.5) is True   # rg-1203 role condition
+    assert bv.withheld_at_track("nfl", "sm-1", IN, ch, 115.9, 202.5) is False           # supported estimate
+    assert bv.withheld_at_track("nfl", "sm-1", OVP, (0.2, 0.8), 115.9, 202.5) is False  # under 0.85
+    assert bv.withheld_at_track("nba", "sm-1", OVP, ch, 115.9, 202.5) is False          # NFL only
+    monkeypatch.setenv("SPORTS_UNSUPPORTED_HOLD", "0")                                  # ue off: only a logged hold marks
+    assert bv.withheld_at_track("nfl", "sm-1", OVP, ch, 115.9, 202.5) is False
+    assert bv.withheld_at_track("nfl", "sm-1", OVP, ch, 115.9, 202.5, held_code="cap") is True
+    monkeypatch.setenv("SPORTS_CHANCE_WITHHOLD", "0")
+    assert bv.withheld_at_track("nfl", "sm-1", OVP, ch, 115.9, 202.5, held_code="cap") is False
+
+
+def test_track_refuses_a_withheld_line(monkeypatch):
+    """sports/picks.track on a real store: an OVP forecast at 0.88 on an NFL-ruled line is refused with chance_withheld;
+    the same line with an in-population forecast is recorded. (The fixture world is NBA-shaped; the NFL-only scope lists are
+    pointed at its league for this test.)"""
+    import json as _json
+    from sports import store, web
+    from sports.contracts.schema import Forecast
+    from sports.tests import slip_world as w
+    pipe.production_containment(monkeypatch)
+    monkeypatch.setattr(bv, "UE_LEAGUES", ("nba",))
+    monkeypatch.setattr(bv, "CW_LEAGUES", ("nba",))
+    monkeypatch.setattr(web, "_CACHE", {})
+    from sports import picks
+    monkeypatch.setattr(picks, "clock", lambda: w.NOW)
+    con = store.connect()
+    try:
+        store.put(con, w.ev(1))
+        out = {}
+        for pid, codes in (("ovp1", tuple(OVP)), ("in1", tuple(IN))):
+            o = w.offer(pid, "T1", 1)
+            rid = store.put(con, o)["record_id"]
+            f0 = w.forecast(rid, o, side="under", p=0.88, model="sm-1")
+            f = Forecast.build(**{k: v for k, v in f0.__dict__.items() if k != "forecast_id"} | {"reason_codes": codes,
+                                                                                                  "projection_mean": 14.0})
+            store.put(con, f)
+            out[pid] = (rid, f)
+
+        def track(pid):
+            rid, f = out[pid]
+            item = {"platform": "underdog", "record_id": rid, "side": "under", "forecast_id": f.forecast_id,
+                    "shown": {"p_over": f.p_over, "p_under": f.p_under, "p_push": f.p_push}, "surface": "card"}
+            code, body, _ = web.dispatch(web.Request(path="/api/sports/picks/track", method="POST", query={},
+                                                     body=_json.dumps({"picks": [item]}).encode(), member="m1",
+                                                     role="member"))
+            assert code == 200
+            return _json.loads(body)["results"][0]
+        r = track("ovp1")
+        assert r.get("code") == "chance_withheld" and not r.get("ok"), r
+        assert track("in1").get("ok") is True
+        monkeypatch.setenv("SPORTS_CHANCE_WITHHOLD", "0")
+        assert track("ovp1").get("ok") is True
+    finally:
+        picks.drain()
+        con.close()

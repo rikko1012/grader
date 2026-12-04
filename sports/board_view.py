@@ -271,6 +271,17 @@ def withhold_mark(league, x, model, reason_codes, chances, mu, line):
     return x
 
 
+def withheld_at_track(league, model, reason_codes, chances, mu, line, held_code=None):
+    """cw-1204 at tracking time (sports/picks.track - the classic page's Track / slip legs carry the forecast's chance):
+    True when the board would mark this quote withheld - NFL, switch on, and either a rule that holds it by itself fires
+    (ue-1204, rg-1203 role) or the last snapshot held it (held_code from sanity.json) while its estimate is unsupported."""
+    if league not in CW_LEAGUES or not chance_withhold_on():
+        return False
+    if unsupported_check(league, model, reason_codes, chances) or role_check(mu, line, chances):
+        return True
+    return bool(held_code) and bool(_ovp_extreme(model, reason_codes, chances) or _role_code(mu, line, chances))
+
+
 def withheld_lines(row):
     """cw-1204: {line (rounded to 1e-6)} of this market row's quotes that carry the withholding mark - the card ladder of
     every forecast of the row drops these rungs, so a sibling line's card never prints a withheld line's chance."""
