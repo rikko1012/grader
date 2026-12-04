@@ -934,3 +934,16 @@ html[data-ui=next] #u-hub .h-dec-stake{display:inline-flex;align-items:center;ma
 /* Dota player cards (2026-12-03): Show all keeps a 32px tap target; per-window averages under the L5/L10/L20 tiles */
 html[data-ui=next] #u-hub .h-card .h-dota-all{min-height:32px}
 html[data-ui=next] #u-hub .h-card .h-tile .h-dota-avg{font-size:11px}
+
+/* Narrow phones: preserve every ladder column without horizontal overflow. */
+@media(max-width:320px){
+ html[data-ui=next] #u-hub .h-ladder-table :is(th,td){padding-left:3px;padding-right:3px}
+ html[data-ui=next] #u-hub .h-ladder-table .h-ld-act{padding-left:6px;padding-right:6px}
+}
+
+
+@media(max-width:600px){
+ html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table:not(.h-by-player)>tbody>tr[data-record]:has(.h-long-name){grid-template-areas:'player player lines add' 'market line scout add';grid-template-columns:minmax(0,1fr) 56px 80px 44px;padding-top:2px;padding-bottom:2px}
+ html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table:not(.h-by-player)>tbody>tr[data-record]>.h-long-name .h-player{margin:0;padding:0;min-height:44px}
+ html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-long-name .h-player b{font-size:14px;line-height:1.15}
+}
