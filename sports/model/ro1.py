@@ -38,7 +38,7 @@ Storage: <SPORTS_DATA_DIR>/model/shadow.db
 Bounded:
   disk     change-only writes, per-snapshot JSON cap (MAX_SNAPSHOT_BYTES), SPORTS_RO1_MAX_MB budget (default 1000 MB of
            FILE growth: counted payload bytes x FILE_OVERHEAD, the measured index + page overhead pinned by
-           test_run_cost_is_bounded). ~0.9 KB of file per offer row x ~11k NBA + ~0.5k NFL sm-1 revisions a day (median,
+           test_run_cost_is_bounded). ~0.8 KB of file per offer row x ~11k NBA + ~0.5k NFL sm-1 revisions a day (median,
            Nov 5-28) plus change-only update rows is ~11-13 MB a day, so roughly 2.5 months; reached -> rows skipped and
            counted, nothing deleted.
   time     SPORTS_RO1_MAX_S per league run (default 30 s; steady state measured ~3-5 s per 6,000 offers), split across
