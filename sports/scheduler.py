@@ -42,15 +42,21 @@ Collector lane (r9-1204, SPORTS_COLLECTOR_LANE, DEFAULT OFF; "1" turns it on, re
     the scheduler is not stopping (stop_ev, or the service draining for a restart). The child budget, the exclusive hold /
     drain, held / _may_pass and yields do not apply to it;
   * its DECLARED cap is invisible to every other job's admission: left out of reserved() (so _fits / the budget sum of
-    every other job, the exclusive job's own fit and peak_reserved_mb) and of the "beside" sum of the exclusive-hold check.
-    A lane child is never in _blocking / _left_s (it is LIGHT, so "beside"). So no other job's admission changes in any
-    state, model-forward's included; the lane adds at most its cap (144 MB) of declared reservation outside the child
-    budget, reported as stats.lane_reserved_mb. Per state nothing else changes. Over a timeline the other jobs run
-    exactly as if soccer-quotes were not in the table (replay-tested; its jitter has its own generator, LANE_RANDOM),
-    which is not the flag-off timeline: its 144 MB no longer holds anyone back, so individual starts move - in the
-    jitter-free 6 h live replay model-forward's starts moved -124..+559 s (mean lateness +48..+56 s; mixed in sign over
-    jittered seeds), and settle-post's first start after a deploy flips between ~40 and ~80 min on some seeds in all
-    three worlds (flag off, soccer absent, lane on);
+    every other job, the exclusive job's own fit and "alone" check, and peak_reserved_mb) and of the "beside" sum of the
+    exclusive-hold check. A lane child is never in _blocking / _left_s (it is LIGHT, so "beside"). It is invisible to
+    MEMORY arithmetic only: a serial_group job is never a lane job, and a lane child's locks still gate the lane;
+  * WHAT IS GUARANTEED, stated exactly (review 2026-12-04):
+      - PER STATE: for any given set of running children and queue, every other job's decision (model-forward's
+        included) with the lane ON equals its decision with the lane OFF and the lane child not running;
+      - OVER A TIMELINE: the other jobs run exactly as if soccer-quotes were not in the job table at all (replay-tested;
+        its jitter has its own generator, LANE_RANDOM). That is NOT the flag-off timeline: with the lane off soccer's
+        144 MB holds other jobs back, so once it is invisible individual starts move both ways. In the 6 h live replay
+        model-forward's starts moved -124..+559 s jitter-free, and its longest wait over seeds 1118 / 2-8 / 0 went
+        889-1285 s off vs 877-1394 s on (mean ~1075 vs ~1064 s: mixed in sign, no consistent direction); tennis-quotes'
+        longest gap 257-364 s off vs 258-451 s on. test_collector_lane_1204 bounds these distributions (it does not
+        claim identity), and settle-post's first start after a deploy flips between ~40 and ~80 min on some seeds in
+        all three worlds (flag off, soccer absent, lane on);
+      - the declared total stays <= child budget + the lane caps (1,200 + 144 MB): stats.peak_declared_mb;
   * everything else is unchanged for the lane child: it stays in self.running, so its RSS counts in the children's total
     (peak_children_rss_mb), it is killed over its cap and at its timeout, it gets the same fail_wait / fail_wait_max_s
     back-off, jitter and 30 s minimum interval, and never runs twice at once (due() skips a running job). There is no
@@ -59,14 +65,16 @@ Collector lane (r9-1204, SPORTS_COLLECTOR_LANE, DEFAULT OFF; "1" turns it on, re
   * model-forward's exclusivity is about MEMORY and the canonical store: model-forward writes canonical.db
     (store.opened, forecast_keys), model/fwd/history.db and model/api/*.json; soccer-quotes writes only under
     expansion/soccer (quotes.db, board.json, its archive) and expansion/request-holds.db (the PrizePicks holds shared
-    with tennis), and reads only the expansion competition stores (expansion_research, read-only). No shared sqlite file, lock or output file. CPU: both are nice-10 children, and soccer-quotes is LIGHT,
-    so it already runs beside a running model-forward whenever the budget allowed it - the lane adds no new co-run pair.
+    with tennis), and reads only the expansion competition stores (expansion_research, read-only). No shared sqlite
+    file, lock or output file. CPU: both are nice-10 children, and soccer-quotes is LIGHT, so it already runs beside a
+    running model-forward whenever the budget allowed it - the lane adds no new co-run pair.
   * rollback: SPORTS_COLLECTOR_LANE unset / "0" = admission byte-identical to before (sports/tests/
     test_collector_lane_1204.py). The telemetry below is always on and never changes a decision.
 
 Telemetry (always on, additive, r9-1204): per job deferred_by {gate: ticks} - once per tick while the job is due and not
 started, keyed by the gate that held it (DEFER_GATES) - late_s (last start minus its scheduled start) and late_max_s
-(since process start); stats.lane_reserved_mb and stats.collector_lane. All in state() -> /api/sports/admin/ops.
+(since process start); stats.lane_reserved_mb, stats.peak_declared_mb (peak of reserved() + lane_reserved(); equals
+peak_reserved_mb with the lane off) and stats.collector_lane. All in state() -> /api/sports/admin/ops.
 """
 from __future__ import annotations
 
@@ -87,7 +95,8 @@ _LOCK = threading.Lock()
 JOBS = {}                     # name -> state (ops / alerts / tests)
 STATS = {"started": 0, "over_cap_kills": 0, "timeouts": 0, "deferred_ticks": 0, "peak_reserved_mb": 0,
          "peak_children_rss_mb": 0.0, "recent_timeouts": [],
-         "lane_reserved_mb": 0, "collector_lane": 0}     # r9-1204 (additive): lane caps running now; 1 = lane on
+         "lane_reserved_mb": 0, "collector_lane": 0,     # r9-1204 (additive): lane caps running now; 1 = lane on
+         "peak_declared_mb": 0}     # r9-1204 (additive): peak of reserved() + lane_reserved() (= peak_reserved_mb when off)
 # r9-1204: why a due job did not start on a tick (JOBS[name]["deferred_by"]). The names follow the gates in tick() / _fits:
 #   yield              _yield_blocked: a job in its yields_to is due (settle-post -> settle)
 #   excl_hold          behind an exclusive job that is waiting (sorted ahead and did not fit), before its drain
@@ -697,8 +706,11 @@ class Scheduler:
         self.history = []                               # (t, event, name, detail) - bounded, for tests / ops
         # r9-1204 collector lane (module docstring): the lane jobs, empty while SPORTS_COLLECTOR_LANE is off
         self.lane_on = collector_lane_on()
-        # (LIGHT only: a heavy / exclusive job in the lane would hold store locks / slots other jobs check)
-        self.lane = frozenset(n for n, s in self.specs.items() if s.get("lane") and s["cls"] == LIGHT)             if self.lane_on else frozenset()
+        # (LIGHT only: a heavy / exclusive job in the lane would hold store locks / slots other jobs check; and never a
+        # serial_group job - a serial group is a correctness lock, not memory, so it is never made invisible)
+        self.lane = (frozenset(n for n, s in self.specs.items()
+                               if s.get("lane") and s["cls"] == LIGHT and not s.get("serial_group"))
+                     if self.lane_on else frozenset())
         with _LOCK:
             STATS["collector_lane"] = 1 if self.lane_on else 0
             STATS["lane_reserved_mb"] = 0
@@ -806,7 +818,7 @@ class Scheduler:
         # Explicit cross-class serialization for isolated history writers and their
         # learning readers. Existing jobs have no serial_group and are unchanged.
         group = spec.get("serial_group")
-        if group and any(self.specs[n].get("serial_group") == group for n in self.running if n not in self.lane):
+        if group and any(self.specs[n].get("serial_group") == group for n in self.running):
             return "serial_group"
         others = [n for n in self.running if not self._beside(self.specs[n])]
         if any(self.specs[n]["cls"] == EXCLUSIVE for n in self.running) and not self._beside(spec):
@@ -1018,6 +1030,9 @@ class Scheduler:
             STATS["started"] += 1
             STATS["peak_reserved_mb"] = max(STATS["peak_reserved_mb"], self.reserved())
             STATS["lane_reserved_mb"] = self.lane_reserved()
+            # r9-1204 telemetry (never read by admission): the whole declared total, lane included - at most the child
+            # budget + the lane caps (1,200 + 144 MB on Standard); with the lane off it equals peak_reserved_mb
+            STATS["peak_declared_mb"] = max(STATS.get("peak_declared_mb") or 0, self.reserved() + self.lane_reserved())
         self._event("start", name, {"reserved_mb": self.reserved()})
 
     def _finish(self, name, rc, ran):
