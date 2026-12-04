@@ -70,8 +70,8 @@ transaction; a kill loses at most the open batch (rolled back by SQLite), the ne
 UNIQUE keys, change-only updates), a replay of the same run writes nothing. In-memory totals are reloaded after a
 rollback. The cursor moves only at close, in one transaction with its state rows.
 Bounded:
-  per run  SPORTS_RO1_MAX_S (default 30 s per league run, split across markets: each market gets the remaining budget /
-           markets left), SPORTS_RO1_RUN_ROWS (default 20,000 rows) and SPORTS_RO1_RUN_MB (default 25 MB of file growth)
+  per run  SPORTS_RO1_MAX_S (default 30 s per league run, the ledger / cursor load at start included, split across
+           markets: each market gets the remaining budget / markets left), SPORTS_RO1_RUN_ROWS (default 20,000 rows) and SPORTS_RO1_RUN_MB (default 25 MB of file growth)
            per league run, MAX_STAMP_GAMES ledger reads; reached -> the rest is skipped and counted (time_skipped /
            run_capped).
   total    SPORTS_RO1_MAX_MB hard cap (default 1000 MB of FILE growth: counted payload bytes x FILE_OVERHEAD, the measured
@@ -964,6 +964,7 @@ class Recorder:
     """One per NBA / NFL forecast_league call; market() after sm-1 stored that market's forecasts."""
 
     def __init__(self, league, hcon, forecast_at, sm1_sha, path=None, news_path=None, n_markets=None):
+        t0 = _clock()
         self.league, self.forecast_at, self.sm1_sha = league, forecast_at, sm1_sha
         self.written = {"revision": 0, "update": 0}
         self.counts = {k: 0 for k in COUNTERS}
@@ -1015,6 +1016,8 @@ class Recorder:
         self.box = Box(hcon, league, seen=seen, since=since)
         self._snap = _Lru(4096)
         self._made = {}
+        self.init_s = _clock() - t0
+        self.spent += self.init_s                            # the ledger / cursor load count against the run budget
 
     def _snapshot(self, o, box_pid, box_team, event_id, start_at, as_of):
         def f():
@@ -1253,6 +1256,7 @@ class Recorder:
         return {"model_version": VERSION, "inputs_version": INPUTS_VERSION, "enabled": enabled(),
                 "news_archive": self.ncon is not None, "written": dict(self.written), **self.counts,
                 "dead": self.dead, "skipped": self.skipped, "spent_s": round(self.spent, 3),
+                "init_s": round(self.init_s, 3),
                 "bytes_written_total": self._bytes, "budget_bytes": max_bytes(), "run_rows": self._run_rows,
                 "run_bytes": self._run_bytes, "cursor": {"used": self.base is not None,
                                                          "full_reads": self.news.full_reads,

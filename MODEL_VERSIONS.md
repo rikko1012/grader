@@ -53,17 +53,37 @@
 ## ro-1 — role / lineup / injury input capture, SHADOW only (lane D1 ro1-capture-1204; branch claude/ro1-capture-1204; NO model tag change, NO member output, NOT deployed)
 
 - **What:** `sports/model/ro1.py`, called from the model-forward job, records for each NBA / NFL sm-1 forecast revision the
-  role, depth, teammate-absence, game-injury and lineup inputs as they were known at the forecast's `made_at` - each with
-  its source row and source timestamp (`observed_at`) and the as-of time. News that arrives after `made_at` is written as a
-  later `update` row at that run's as-of, never backdated (write-time check: every observed_at and read time <= as_of <
-  event start, else the row is not written). A missing input is UNKNOWN, never 0 / healthy. NFL snap share is
-  timing-unverified (no first-fetch stamp) and is never a test input. Append-only, change-only rows (restart-safe: snapshots keyed by
-  content sha and inputs UNIQUE (forecast, offer, as_of), both INSERT OR IGNORE); a superseded revision is never linked. Inputs for a later
-  pre-registered challenger (`cs2_scout_ops/logs/role_model_1204/A15_DRAFT.md`), not a challenger itself.
-- **Bounds (owner correction 4: bounded, incremental, restart-safe):** `SPORTS_RO1_MAX_S` (default 30 s per league run,
-  shared across markets), `SPORTS_RO1_MAX_MB` (default 1000 MB of shadow.db rows), 16 KB per-snapshot cap, its own shadow.db
-  connection with a 2 s lock wait and a dead latch (`lock_skipped`), counters flushed to `ro1_meta` at close. Any error is
-  skipped and counted; the forecast run is unaffected (byte-identity test: capture off / on / on with the snapshot raising).
+  role, depth, teammate-absence, game-injury and lineup inputs as they were known at the forecast's `made_at`, each with its
+  source row, the as-of time and TWO times: `source_at` (the source's own time - ESPN's injury entry date, the box game's
+  start; null with `source_at_why` when the source publishes none) and `observed_at` (when OUR collector first had that
+  content: the pgn-1 row's observed_at, or for box rows the ro-1 box ledger's first sight). Availability is `observed_at`
+  only - never the source date, never the game date. News that arrives after `made_at` is written as a later `update` row
+  at that run's as-of, never backdated (write-time check: every observed_at and read time <= as_of < event start, else the
+  row is not written). A missing input is UNKNOWN, never 0 / healthy. Inputs for a later pre-registered challenger
+  (`cs2_scout_ops/logs/role_model_1204/A15_DRAFT.md`), not a challenger itself.
+- **Box timing (combined-1204 fix 3, owner correction 4):** history.db keeps no first-fetch time (re-reads rewrite
+  `games.observed_at` / `raw.fetched_at`), so ro-1 keeps its own append-only ledger `ro1_box_seen`: one row per (game, box
+  content sha), `first_seen_at` = the wall clock after the read that first saw it (a corrected box gets a new row; games
+  within 3 days are re-hashed each run, older in-place corrections are not detected). A box game counts for an as-of only
+  when its current content was first seen at or before it; otherwise it is left out and summarised under `unverified`
+  (`box_unstamped`, timing-unverified). On the first run every box game is stamped then, so box inputs start from the next
+  run; catch-up rows for older `made_at` stay box-unverified. NFL snap share stays timing-unverified and is never a test
+  input. `INPUTS_VERSION` ro1-inputs-2.
+- **Incremental / restart-safe:** a (revision, offer) is captured once (UNIQUE (forecast, offer, as_of), INSERT OR IGNORE;
+  update rows change-only). The league injury list and depth charts are read from a per-league cursor (`ro1_cursor` +
+  state rows: pgn-1 news id mark, its as-of, newest league-level row per subject) plus only the rows above the mark - no
+  archive rescans for any as-of at or after the cursor; older as-of values use the full point-in-time read
+  (`SPORTS_RO1_CURSOR=0` forces it; a differential test pins identical rows). The mark is checked against pgn-1 at load
+  (a replaced archive resets it) and moves only forward, at close, in one transaction with its state. Rows commit every
+  250 with their `bytes_written` and counter deltas in the same transaction: a hard kill loses at most the open batch, the
+  rerun writes exactly the missing rows, a replay writes nothing (subprocess kill test).
+- **Bounds:** per league run `SPORTS_RO1_MAX_S` (default 30 s incl. the ledger / cursor load, shared across markets),
+  `SPORTS_RO1_RUN_ROWS` (default 20,000) and `SPORTS_RO1_RUN_MB` (default 25) -> `run_capped`; at most 3,000 box games
+  hashed per run, box reads limited to 400 days; total hard cap `SPORTS_RO1_MAX_MB` (default 1000 MB of shadow.db growth
+  over ro-1 rows + ledger, append-only, no retention, reached -> skipped and counted). 16 KB per-snapshot cap, its own
+  shadow.db connection with a 2 s lock wait and a dead latch (`lock_skipped`). Any error is skipped and counted; the
+  forecast run is unaffected (byte-identity test: capture off / on / on with the snapshot, the ledger, the cursor load or
+  the cursor save raising).
 - **Switch:** `SPORTS_SHADOW_RO1` (default ON, capture only; `=0` stops the capture). No grade, chance, stake, board, card or
   member page reads the ro-1 tables. Step-0 per-prop coverage is not yet measured (needs deploy, then
   `python -m sports.model.ro1 audit`).
