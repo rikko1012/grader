@@ -31,6 +31,11 @@ def _gated_players():
     return GATED_PLAYERS
 
 
+def _coverage_on():
+    from .expansion_elig import coverage_on
+    return coverage_on()
+
+
 def gated_check_applies(sport, player):
     """hc-1 B1 runs for a GATED_LINKS player while SOCCER_FM_LINK_1203=1, unless EXPANSION_COVERAGE_HOLD=0 (hc-1 rollback)."""
     from .expansion_elig import coverage_on
@@ -349,8 +354,8 @@ def _publish(sport, budget_s=20, results_at=None):
                     sig_cache[name] += '|fmz1'          # fm-zero-1: flipping the flag re-reads carried entries at once
                 if sport == 'tennis' and history.tennis_history_depth_on():
                     sig_cache[name] += '|thd1'          # th-depth-1: same
-                if sport == 'soccer' and _gated_links_on():
-                    sig_cache[name] += '|hc1'           # hc-1 B1: the link flag on re-reads carried entries at once
+                if sport == 'soccer' and _gated_links_on() and _coverage_on():
+                    sig_cache[name] += '|hc1'           # hc-1 B1: turning it on or off re-reads carried entries at once
             except (OSError, KeyError, ValueError):
                 sig_cache[name] = None
         return sig_cache[name]

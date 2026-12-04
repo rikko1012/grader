@@ -391,3 +391,80 @@ def test_research_keeps_a_gated_players_fotmob_rows_only_after_a_complete_reread
 def boards_module():
     from sports import expansion_board
     return expansion_board
+
+
+# flags-OFF forecast ids of replay_cases() (computed against main a3c58daf's frozen file; pinned so a checkout without that
+# commit - shallow CI - still checks the OFF path byte for byte)
+OFF_IDS = {
+    'golden': 'ed69ca7b58557eff00c2c8af692e18deb07ba36a22597530b385ab8f9a49c89c',
+    'tennis_count': '9a8cf6b9c19cc6ca73e8e1496a8ccc3740fea3e3a309c0e9c49c6bf7eec5bcfb',
+    'zero_fantasy_tennis_21.5': 'd0d9a73a5efd6cf845361949e68204f4a17d91b67c77d25968f08e063dbdf257',
+    'zero_breakpoints_won_2.5': 'e1a60dc22ff5b93c887d57e775e1521099d86d20e180ff84cb771ce36f758683',
+    'zero_breakpoints_won_4.5': '804fcfcce2d7e7bf730e5d92a75c27cd8bc58d43a6dba2ac8a39ca4d47fc4a11',
+    'zero_t1': '39ec34659732b8ebf3165f4f4a57a804fb9519a925a800d6db67df89878a6354',
+    'thin_bp_2': '2e4cd525a1af65df12d3ea5019056171cd305e863e07b20ec91a4aa07269e95f',
+    'thin_bp_2_new': '2e4cd525a1af65df12d3ea5019056171cd305e863e07b20ec91a4aa07269e95f',
+    'soccer_zero': 'cb271c1695032c8e8242849790d086762e55110c7c120635155e6c0c6cb3089a',
+    'soccer_fm_3': 'edb67ec297637ce0ad5935efa799e5f86766e9d04fa1be4c87b838f4cf63bdd2',
+    'doubles_sets_played': '19cbc0741e03fcaf7225cb15e83498b9756600ddfce5d18477333a7d5269003f',
+    'doubles_games_played': 'af99f7617c40d0fb8a0b9ad981feaa3528cac79446f4980c9e5919fb51f8f01f',
+}
+
+
+def test_flags_off_ids_pinned_without_git(monkeypatch):
+    off(monkeypatch)
+    got = {name: model.make_forecast(o, copy.deepcopy(f), NOW)[0]['id'] for name, (o, f) in replay_cases().items()}
+    assert got == OFF_IDS
+    monkeypatch.delenv('EXPANSION_ELIG_1')
+    monkeypatch.delenv('EXPANSION_COVERAGE_HOLD')
+    on = {name: model.make_forecast(o, copy.deepcopy(f), NOW)[0]['id'] for name, (o, f) in replay_cases().items()}
+    assert {k for k in on if on[k] != OFF_IDS[k]} == set(EXPECTED_ON_DIFF)
+
+
+def test_gated_link_flaps_back_when_a_new_espn_appearance_lacks_its_fotmob_row():
+    """Pinned behaviour (a condition for turning SOCCER_FM_LINK_1203 on, owner call): after a complete re-read, a new ESPN
+    appearance whose FotMob row is not read yet makes the link incomplete again, so his FotMob rows leave the forecast until it
+    is read (one detail run). No lag allowance is built (it would need a pre-registered addendum)."""
+    espn = {f'e{i}': _stamp(i + 1) for i in range(20)}
+    fotmob = set(espn)
+    assert detail.gated_link_complete(espn, fotmob)['complete']
+    espn['new'] = _stamp(0)
+    assert detail.gated_link_complete(espn, fotmob) == {'version': 'hc-1', 'complete': False, 'espn': 20, 'fotmob': 19}
+
+
+def test_research_stat_facts_feed_the_coverage_hold_end_to_end(tmp_path, monkeypatch):
+    """B2 through research.publish on an ordinary (not gated) player: FotMob read 3 of his 6 ESPN matches. The saved entry's
+    stat facts carry his ESPN shots count in the shape base_appearances reads, and the forecast is held."""
+    from contextlib import closing
+    from sports import store
+    from sports.contracts import StatObservation
+    from sports.expansion import isolated_database
+    from sports.expansion_history import _history
+    from sports.tests.test_soccer_history_1203 import PID, RNOW, _soccer_research_root
+    _soccer_research_root(tmp_path, monkeypatch, 'ita.1')
+    with closing(store.connect(isolated_database(tmp_path, 'ita.1'))) as c:
+        rows = []
+        for i in range(3):
+            known = f'2026-11-{20 + i:02}T23:00:00Z'
+            eid = f'soccer:espn:ita.1:{700 + i}:{700 + i}'
+            for stat, v in (('minutes', 90), ('passes_attempted', 60)):
+                rows.append(StatObservation(eid, 'soccer', PID, 'player', 'regulation', 'no', stat, 'count', v, 'played',
+                                            'fotmob', f'fm{i}', True, known, known))
+        assert not store.put_many(c, rows).get('quarantined', 0)
+    from sports import expansion_board
+    board = expansion_board.board(None)[1]
+    offer = dict(board['offers'][0], stat='passes_attempted', line=20.5)
+    monkeypatch.setattr(expansion_board, 'board', lambda req: (200, {'offers': [offer]}))
+    _history.cache_clear()
+    research.publish('soccer')
+    entry = research.saved('soccer')['players'][research.key(offer)]
+    assert 'gated_link' not in entry and len(entry['games']) == 3
+    assert {'stat': 'shots', 'games': 6} in [{k: s[k] for k in ('stat', 'games')} for s in entry['stats']]
+    assert elig.base_appearances(entry, model.forecast_inputs()) == 6
+    off(monkeypatch)
+    before, _ = model.make_forecast(offer, copy.deepcopy(entry), RNOW)
+    monkeypatch.delenv('EXPANSION_COVERAGE_HOLD')
+    f, _ = model.make_forecast(offer, copy.deepcopy(entry), RNOW)
+    assert before['thin_model']['games'] == 3 and before['grade'] not in (None, policy.LEAN)
+    assert f['grade'] == policy.LEAN and f['lean_cap'] == {'version': 'hc-1', 'model_letter': before['grade'], 'games': 3,
+                                                           'base_games': 6}
