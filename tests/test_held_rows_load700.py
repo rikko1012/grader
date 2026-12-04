@@ -5,7 +5,8 @@ every request, the card's withheld_lines_of / ladder / bins filter, check_leg on
 
 Each member keeps one keep-alive connection and reads, in order: the NBA, NFL, soccer and tennis boards, one NBA, one NFL and one
 expansion card (spread over every record id, so the per-line cache cannot collapse them), a recheck of a withheld + an unheld NBA
-leg, and an Auto-build generate. Crowd 1 starts from empty caches (every board build, every card), crowd 2 reads warm.
+leg, and an Auto-build generate. Crowd 1 starts from empty caches (every board build, every card), crowd 2 reads warm. Crowd 3
+("cards") reads only the 3 cards with every player file cached and every card body dropped: line_doc in full for 2,100 cards.
 
 Tree-agnostic: the same file times origin/main on the same rows (cs2_scout_ops/logs/combined_1204/LOAD700.md); LOAD700_BASELINE=1
 skips the branch-only checks (main prints the chances it never withheld), LOAD700_OUT=<path> writes the timings as JSON."""
@@ -51,15 +52,22 @@ def _summary(rows):
     return out
 
 
+CONNECT = []          # TCP connect seconds (the OS accept backlog: SYN retries at ~1 s / 2 s), kept apart from request latency
+
+
 def _one(c, port, method, path, body, cookie):
     """-> (status or harness error name, seconds, body bytes, connection). A refused / reset client socket is the harness's
-    (client OS) error, reconnected and retried, never counted as a server answer."""
+    (client OS) error, reconnected and retried, never counted as a server answer. The seconds are request -> response on an
+    open connection; the connect itself goes to CONNECT."""
     errs = []
     for k in range(8):
-        t0 = time.perf_counter()
         try:
             if c is None:
                 c = http.client.HTTPConnection("127.0.0.1", port, timeout=180)
+                t0 = time.perf_counter()
+                c.connect()
+                CONNECT.append(time.perf_counter() - t0)
+            t0 = time.perf_counter()
             h = {"Cookie": cookie}
             if body is not None:
                 h["Content-Type"] = "application/json"
@@ -149,44 +157,68 @@ def test_700_members_on_held_withheld_elig_and_one_sided_rows(big_queue, env, mo
                 ("generate", "GET", "generate?platform=prizepicks&type=power&slips=3&picks=2&sports=nba,nfl", None)]
 
     def member(i, phase):
-        out, harness, c = [], [], None
+        out, harness, c, info = [], [], None, Counter()
         cookie = f"{whop_auth.COOKIE}=good-m{i}"
-        for name, method, path, body in plan(i):
+        for name, method, path, body in (plan(i)[4:7] if phase == "cards" else plan(i)):
             if body is not None:
                 body = json.dumps(dict(body, idem=f"key-{phase}{i:06d}-load")).encode()
             st, dt, raw, c, errs = _one(c, env.port, method, path, body, cookie)
             harness += errs
             out.append((name, st, dt))
+            if name in ("card_nba", "card_nfl") and st == 200:      # did the card carry the player file's ladder (real work)?
+                det = (json.loads(raw).get("sports_card") or {}).get("detail")
+                info[(name, "ladder" if det and det.get("ladder") else "detail_empty" if det else "no_detail")] += 1
         c and c.close()
-        return out, harness
+        return out, harness, info
+
+    def warm_players_drop_cards():
+        """cards phase: every card's player files cached (as in steady production), every card body dropped, so 700 members
+        x 3 cards run line_doc in full (the withheld_lines_of / ladder / bins filter) instead of reading a cached body."""
+        def one(i):
+            c = None
+            for _, method, path, _ in plan(i)[4:7]:
+                st, _, _, c, _ = _one(c, env.port, method, path, None, f"{whop_auth.COOKIE}=good-warm{i % 50}")
+            c and c.close()
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            list(ex.map(one, range(N)))
+        with server._RG:
+            for k in [k for k in server._RESULTS if isinstance(k, tuple) and "ws_line" in k]:
+                del server._RESULTS[k]
 
     proc = psutil.Process()
     keep = ("grade", "side", "p_side", "units", "chance_withheld", "hold", "offer_fact")
     result = {"members": N, "fixture_build_s": round(fx_s, 2), "counts": counts, "phases": {},
               "samples": {sp: [[r["player"]["name"], r["offer"]["platform"], r["offer"]["line"],
                                 {k: (r.get("scout") or {}).get(k) for k in keep}] for r in boards[sp][:24]] for sp in boards}}
-    for phase in ("cold", "warm"):
+    for phase in ("cold", "warm", "cards"):
         if phase == "cold":
             reset()
+        if phase == "cards":
+            warm_players_drop_cards()
         stop, peak = threading.Event(), [proc.memory_info().rss]
         rss0 = peak[0]
         th = threading.Thread(target=_rss_sampler, args=(stop, peak), daemon=True)
         th.start()
         t0 = time.time()
+        CONNECT.clear()
         with ThreadPoolExecutor(max_workers=N) as ex:
             res = list(ex.map(lambda i: member(i, phase), range(N)))
         took = time.time() - t0
         stop.set(); th.join()
-        rows = [r for out, _ in res for r in out]
-        harness = Counter(e for _, h in res for e in h)
+        rows = [r for out, _, _ in res for r in out]
+        harness = Counter(e for _, h, _ in res for e in h)
+        info = sum((x for _, _, x in res), Counter())
         codes = defaultdict(Counter)
         for name, st, _ in rows:
             codes[name][str(st)] += 1
+        cn = sorted(CONNECT)
         result["phases"][phase] = {"wall_s": round(took, 2), "latency_s": _summary(rows),
+                                   "connect_s": {"n": len(cn), "p50": _pct(cn, .5), "p95": _pct(cn, .95), "p99": _pct(cn, .99)},
                                    "codes": {k: dict(v) for k, v in codes.items()},
                                    "server_errors": sum(1 for _, st, _ in rows if isinstance(st, int) and st >= 500),
                                    "non_200": sum(1 for _, st, _ in rows if st != 200),
                                    "harness_errors": dict(harness),
+                                   "card_detail": {"|".join(k): v for k, v in sorted(info.items())},
                                    "rss_mb_start": round(rss0 / 2**20, 1), "rss_mb_peak": round(peak[0] / 2**20, 1)}
     mi = proc.memory_info()
     result["peak_wset_mb"] = round(getattr(mi, "peak_wset", 0) / 2**20, 1)
@@ -198,6 +230,8 @@ def test_700_members_on_held_withheld_elig_and_one_sided_rows(big_queue, env, mo
     for phase, v in result["phases"].items():
         assert v["non_200"] == 0, (phase, v["codes"])
         assert v["wall_s"] < 240, (phase, v["wall_s"])
+    cd = result["phases"]["cards"]["card_detail"]
+    assert cd.get("card_nba|ladder", 0) > N // 2 and cd.get("card_nfl|ladder", 0) > N // 2, cd   # the ladder path really ran
     if baseline:
         return
     # ---- branch checks: the rows the change touches are really on the board (the timing is not of an empty path)
