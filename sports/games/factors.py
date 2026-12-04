@@ -484,8 +484,19 @@ def _nba(data, ath, team_id, opp_id, start, market, out, missing):
     return ewm
 
 
-def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min):
-    out_list = _injuries(db, data.lg["key"], team_id, data.as_of)
+def _not_listed(out_list, not_out):
+    """R1 x av-1204 (integration 2026-12-04): drop the teammates the card's Overview list does not show Out for THIS game
+    (snapshots: availability.shown_out - ESPN expects him back by the game, or his designation is not a ruling), so the
+    engine's 'Teammates out' row, its vacated minutes / usage / targets and with / without name the same players as the
+    Overview row. not_out = ESPN athlete ids from the snapshot build (empty with SPORTS_AVAIL_DATES_1204=0). None stays None."""
+    if out_list is None or not not_out:
+        return out_list
+    skip = {str(a) for a in not_out}
+    return [i for i in out_list if str(i.get("athlete_id")) not in skip]
+
+
+def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min, not_out=None):
+    out_list = _not_listed(_injuries(db, data.lg["key"], team_id, data.as_of), not_out)
     names_, vac_min, vac_use, top = [], 0.0, 0.0, None
     tm = [r for r in data.by_team.get(str(team_id), []) if r["season"] >= data.season - 1]
     recent = _recent_team_events(data, team_id)
@@ -537,7 +548,7 @@ def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min):
 
 # -------------------------------------------------------------------------------------------------------- football
 
-def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing, team_started=None):
+def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing, team_started=None, not_out=None):
     g = data.player_games(ath)
     if not g:
         missing["tgt_share_season"] = "no games played in the window"
@@ -625,7 +636,7 @@ def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing, team_start
     if days is not None:
         out["short_week"] = days < 6
         out["off_bye"] = days >= 10
-    out_list = _injuries(db, data.lg["key"], team_id, data.as_of)
+    out_list = _not_listed(_injuries(db, data.lg["key"], team_id, data.as_of), not_out)
     if out_list is None:                        # no usable report: nothing is claimed (rows left out, not 0 / "none")
         missing["teammates_out"] = "no injury report with player ids before as_of"
         return
@@ -726,7 +737,8 @@ def _weather(db, league, event_id, as_of, out, missing):
 # ------------------------------------------------------------------------------------------------------- payload
 
 def compute(db, data, athlete_id, team_id, opp_id, event_id, start, market, home=None, team_started=None,
-            opp_started=None):
+            opp_started=None, not_out=None):
+    """not_out: ESPN athlete ids of teammates the card does not list Out for this game (see _not_listed); None = all."""
     league = data.lg["key"]
     team_id, opp_id = str(team_id), str(opp_id)
     out, missing = {}, {}
@@ -739,13 +751,13 @@ def compute(db, data, athlete_id, team_id, opp_id, event_id, start, market, home
         missing["*"] = "no stored game whose result was in before as_of"
     elif data.lg["family"] == "basketball":
         ewm = _nba(data, athlete_id, team_id, opp_id, start, market, out, missing)
-        _nba_teammates(db, data, athlete_id, team_id, market, out, missing, ewm)
+        _nba_teammates(db, data, athlete_id, team_id, market, out, missing, ewm, not_out)
         days, n4 = _rest(data, team_id, start, team_started)
         od, _ = _rest(data, opp_id, start, opp_started)
         out["rest_days"], out["b2b"], out["games_last4d"] = _r(days, 2), days is not None and days < 1.5, n4
         out["opp_rest_days"] = _r(od, 2)
     else:
-        _nfl(db, data, athlete_id, team_id, opp_id, start, market, out, missing, team_started)
+        _nfl(db, data, athlete_id, team_id, opp_id, start, market, out, missing, team_started, not_out)
         days, _ = _rest(data, team_id, start, team_started)
         out["rest_days"] = _r(days, 2)
         _weather(db, league, event_id, data.as_of, out, missing)

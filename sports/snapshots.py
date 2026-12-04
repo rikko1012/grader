@@ -791,7 +791,22 @@ def _collected_check(con, now):
     return collected
 
 
-def _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root=None, older=()):
+# R1 x av-1204 (integration 2026-12-04): the engine rows that name / count teammates out. A section computed with another
+# not-listed set than the board's current one (a context-job result from before the board's injury read changed, or
+# from before this rule) would name a player the Overview row leaves out, so these rows are left out until it catches up.
+ENGINE_MATE_KEYS = ("teammates_out", "vacated_min", "vacated_usage", "vacated_tgt_share", "with_without_delta")
+
+
+def engine_matches_overview(sec, not_out):
+    """sec: one player's engine section; not_out: the ESPN ids the board does not list Out for his game (sorted list,
+    [] / None = none). -> sec unchanged when it was computed with that same set, else a copy without ENGINE_MATE_KEYS rows."""
+    if not isinstance(sec, dict) or sorted(sec.get("not_out") or ()) == sorted(not_out or ()):
+        return sec
+    return dict(sec, by_stat={st: [r for r in rows or () if r.get("key") not in ENGINE_MATE_KEYS]
+                              for st, rows in (sec.get("by_stat") or {}).items()})
+
+
+def _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root=None, older=(), not_out_of=None):
     """Factor-engine context per board player (sports/player_context.py). The engine's league load does not fit this
     3-minute job once the game store holds whole seasons (measured 319 MB RSS vs its 250 MB cap with 1,724 games), so
     by default this build only WRITES what it wants (<league>/context_wanted.json) and EMBEDS the latest result of the
@@ -812,6 +827,9 @@ def _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root
         wanted[pid] = {"team_id": tid, "opp_id": opp,
                        "event_id": e.event_id, "start_utc": e.start_utc, "home": tid == e.home_team_id,
                        "stats": sorted({r["stat"] for r in rows if r["event_id"] == e.event_id and r["scope"] == "full_game"})}
+        no = not_out_of(pid, tid, e.event_id) if not_out_of is not None else None
+        if no:                                           # R1 x av-1204: absent when every listed teammate is shown
+            wanted[pid]["not_out"] = no
         if started_games.on():                           # rs-1204: started games the engine's history does not hold yet
             started = [x[1] for x in events.values()] + list(older)     # older: off the slate (_rest dedupes held ones)
             wanted[pid]["team_started"] = started_games.started_before(started, tid, e.start_utc, now)
@@ -1236,8 +1254,18 @@ def build(con, league, now=None, base=None, history=True, results=True):
     # players
     n_players = n_featured = 0
     pl_dir, hi_dir = root / "players", root / "history"
+    not_out = {}                                         # R1 x av-1204: pid -> teammates the Overview row leaves out
+
+    def _not_out_of(pid_, tid_, eid_):
+        """ESPN ids of this player's teammates listed Out / IR / suspended that the card's Overview row does not show for
+        this game (inj_shown, the same rule as mates_out below). [] with SPORTS_AVAIL_DATES_1204=0 (shown_out is True)."""
+        ids = sorted(m.rsplit(":", 1)[-1] for m in team_players.get(tid_, ())
+                     if m != pid_ and m in injuries and not inj_shown(m, eid_))
+        if ids:
+            not_out[pid_] = ids
+        return ids
     ctx_by_pid, ctx_summary = _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root,
-                                              older=started_older)
+                                              older=started_older, not_out_of=_not_out_of)
     manifest["player_context"] = ctx_summary
     sanity_log = []
     # av-1: ESPN's own designation of each listed entry + the NFL game-day inactive list (read-only, once; availability.py)
@@ -1306,7 +1334,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
             "forecasts": {fid: forecasts[fid] for fid in fdetail if fid in forecasts},
             "factors": dict(factors(fam, games, next_ev, mates_out,
                                     _team_started(events, tid, next_ev, games, now, started_older, collected)),
-                            engine=ctx_by_pid.get(pid),
+                            engine=engine_matches_overview(ctx_by_pid.get(pid), not_out.get(pid)),
                             not_held=[x["factor"] for x in (ctx_by_pid.get(pid) or {}).get("not_held", [])]
                             or NOT_HELD[fam]),
             "history": {"games": len(games), "sources": sorted({s for g in games for s in g["source"]})}}

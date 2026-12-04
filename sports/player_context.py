@@ -126,12 +126,16 @@ def build(league, fam, now, wanted, hist_path=None):
         ath = _tail(pid)
         sec = {"label": CONTEXT_LABEL, "contract": None, "as_of": now, "by_stat": {}, "missing": {},
                "not_held": [{"factor": f, "reason": r} for f, r in NOT_HELD[fam]]}
+        not_out = sorted(str(a) for a in w.get("not_out") or ())
+        if not_out:                                  # R1 x av-1204: the set this section was computed with (snapshots
+            sec["not_out"] = not_out                 # compares it with the board's current one before embedding)
         if data is not None and w.get("event_id") and w.get("team_id") and w.get("opp_id"):
             for stat in w.get("stats") or ():
                 try:
                     pay = factors.compute(db, data, ath, _tail(w["team_id"]), _tail(w["opp_id"]), _tail(w["event_id"]),
                                           w["start_utc"], stat, home=w.get("home"),
-                                          team_started=w.get("team_started"), opp_started=w.get("opp_started"))
+                                          team_started=w.get("team_started"), opp_started=w.get("opp_started"),
+                                          not_out=not_out)
                 except Exception as e:                           # noqa: BLE001 - one player never stops the board
                     sec["missing"][stat] = {"*": f"engine error: {type(e).__name__}"}
                     continue
