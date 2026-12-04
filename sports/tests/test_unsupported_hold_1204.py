@@ -501,3 +501,19 @@ def test_track_refuses_a_withheld_line(monkeypatch):
     finally:
         picks.drain()
         con.close()
+
+
+@pytest.mark.parametrize("seen,expected", [
+    ("2026-12-04T11:45:00Z", 900.0), ("2026-12-04T11:44:59Z", 901.0), ("2026-12-04T12:00:00Z", 0.0),
+    ("2026-12-04T12:05:00Z", 0.0), ("2026-12-04T12:05:01Z", None),         # 300 s clamp: up to 5 min ahead reads as 0
+    ("2026-12-04T11:45:00", 900.0), ("2026-12-04T13:45:00+02:00", 900.0),   # naive = UTC; offsets honoured
+    ("", None), (None, None), ("not a time", None), (0, None),
+])
+def test_one_price_age_parser_for_books_text_and_po_hold(seen, expected):
+    """Collapse (1): ue-1204's books text read a private _age_s (CLAMP_S) and po-1204 reads price_age_s (PRICE_CLAMP_S) -
+    same parsing, same 300 s clamp. One parser now; these are the old _age_s results, unchanged. FRESH_S (900, books
+    text) and the po-1204 limit (30 min = EV_STALE_S) stay separate."""
+    from sports import board_view as bv
+    assert not hasattr(bv, "_age_s") and bv.PRICE_CLAMP_S == bv.CLAMP_S == 300
+    assert bv.FRESH_S == 900 and bv.PRICE_MAX_AGE_S == 30 * 60
+    assert bv.price_age_s(seen, "2026-12-04T12:00:00Z") == expected

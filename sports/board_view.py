@@ -404,21 +404,6 @@ def family_of(platform):
     return BOOK_FAMILY.get(p, p)
 
 
-def _age_s(seen, now):
-    from datetime import datetime, timezone
-
-    def p(s):
-        t = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
-        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
-    try:
-        a = (p(now) - p(seen)).total_seconds()
-    except (TypeError, ValueError):
-        return None
-    if a < -CLAMP_S:
-        return None                                     # "seen" beyond the clamp in the future: unreadable, never fresh
-    return 0.0 if a < 0 else a
-
-
 def _settles_known(platform, league):
     """Was this book's own player-prop settlement rule for this league read (sit-out + overtime known)?"""
     if not league:
@@ -464,7 +449,7 @@ def exact_line_books(target, quotes, now, league=None):
                 and o["price"] > 1 and u["price"] > 1):
             why.append("one_sided")
             continue
-        age = _age_s(q.get("last_seen_at") or q.get("observed_at"), now)
+        age = price_age_s(q.get("last_seen_at") or q.get("observed_at"), now)   # the one price-age parser (po-1204)
         if age is None or age > FRESH_S:
             why.append("stale")
             continue
@@ -1013,12 +998,12 @@ def price_cap(platform, lean, own_po=None, mkc=None):
 # (their feeds are read every 2 min; the slip pool keeps its own STALE_S). SPORTS_PRICE_AGE_HOLD_1204=0 rolls it back.
 # Not sports/model/market.MAX_AGE_S (15 min): that is the frozen mc-1 filter for which quotes may count as a SOURCE of a
 # market consensus (and claude/combined-1204's FRESH_S for ue-1204's report-only books text); this hold is the owner's "too
-# old to use" rule, whose existing limit is EV_STALE_S. On a rebase onto combined-1204, price_age_s and its _age_s are the
-# same function (same parsing, same 300 s clamp): keep one. The hub re-applies this hold at serve time (workspace_sports
+# old to use" rule, whose existing limit is EV_STALE_S. price_age_s is the ONE price-age parser in this module: ue-1204's
+# report-only books text (FRESH_S) reads it too, with the same 300 s clamp (PRICE_CLAMP_S is CLAMP_S). The hub re-applies this hold at serve time (workspace_sports
 # price_age_hub), because it serves a Sports board for as long as that board is current.
 PRICE_AGE_VERSION = "po-1204"
 PRICE_AGE_CODE = "price_old"
-PRICE_CLAMP_S = 300
+PRICE_CLAMP_S = CLAMP_S                 # 300 s: one re-confirmation clamp for every price age in this module
 
 
 def price_age_hold_on():
