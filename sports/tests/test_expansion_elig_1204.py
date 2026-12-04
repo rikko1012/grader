@@ -30,6 +30,15 @@ FLAGS = (*HOLD_FLAGS, 'SOCCER_FM_LINK_1203', 'TENNIS_THIN_LEAN_CAP', 'SOCCER_SA_
          'TENNIS_POP_SHRINK', 'SOCCER_FM_ZERO_FILL')
 
 
+def _wx():
+    """The esports web's workspace_expansion, loaded by path in the test only (sports never imports an esports module:
+    test_sports_isolation; same pattern as test_line_moves' closing_lines parity check). Mirror checks only."""
+    spec = importlib.util.spec_from_file_location('_wx_parity_elig_1204', ROOT / 'workspace_expansion.py')
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 @pytest.fixture(autouse=True)
 def _flags(monkeypatch):
     for k in FLAGS:
@@ -928,7 +937,7 @@ def test_xrg1_ratio_guard_holds_extreme_far_from_line_letters_both_sides(monkeyp
 def test_xrg1_boundaries_are_the_extreme_check_constants(p, proj, line, side, held):
     f = {'p_side': p, 'projection': proj, 'line': line, 'side': side}
     assert elig.ratio_extreme(f) is held
-    import workspace_expansion as wx
+    wx = _wx()
     assert wx.ratio_extreme(f) is held                    # the web mirror agrees on every boundary
 
 
@@ -960,7 +969,7 @@ def test_carry_declines_a_failed_tier_or_ratio_letter_on_and_off_the_board(monke
 
 
 def test_web_mirrors_the_round2_constants():
-    import workspace_expansion as wx
+    wx = _wx()
     assert wx.ELIG_HOLD_VERSIONS == elig.HOLD_VERSIONS
     assert (wx.RATIO_P_MIN, wx.RATIO_LOW, wx.RATIO_HIGH, wx.RATIO_MIN_LINE) == (
         elig.RATIO_P_MIN, elig.RATIO_LOW, elig.RATIO_HIGH, elig.RATIO_MIN_LINE)
