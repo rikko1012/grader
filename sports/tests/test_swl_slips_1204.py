@@ -156,6 +156,61 @@ def test_validate_route_answers_withheld_read_only(con, _flags, monkeypatch):
     assert code == 200 and r["withheld"] == [0] and r["joint"] is None and r["current"][0] is None
 
 
+def _route(path, body):
+    req = web.Request(path=path, method="POST", query={}, body=json.dumps(body).encode(), member="m_test", role="member")
+    code, raw, _ = web.dispatch(req)
+    return code, json.loads(raw)
+
+
+@pytest.fixture
+def routes(con, monkeypatch):
+    from sports import api_slips
+    monkeypatch.setattr(api_slips, "WH_TTL", 0)          # live: a new mark is honoured within 15 s; here at once
+    monkeypatch.setattr(web, "_CACHE", {})
+    monkeypatch.setattr(log, "_SEEN", {})
+    real = pool.build
+    monkeypatch.setattr(pool, "build", lambda c, lg, pf, now=None, policy="member", **kw: real(c, lg, pf, now=w.NOW,
+                                                                                                policy=policy, **kw))
+    return _world(con)
+
+
+BUILD = {"league": "nba", "platform": "underdog", "settings": {"sides": "both", "sizes": {2: 3}}}
+
+
+def test_build_and_pool_routes_drop_a_leg_marked_after_the_cached_pool(routes, _flags, monkeypatch):
+    """The member pool is cached / prebuilt (up to 1,200 s old); a line the board marks after it was built must not be a
+    Build leg (its p_win would print and enter the joint chance / expected return). Served from the SAME cached pool."""
+    code, b0 = _route("/api/sports/slips/build", BUILD)
+    assert code == 200 and any(l["record_id"] == routes["g1"][0] for s in b0["slips"] for l in s["legs"])
+    _mark(_flags, routes["g1"][0])
+    code, b1 = _route("/api/sports/slips/build", BUILD)
+    assert code == 200 and b1["slips"]
+    assert not any(l["record_id"] == routes["g1"][0] for s in b1["slips"] for l in s["legs"])
+    assert b1["snapshot_id"] != b0["snapshot_id"] and b1["excluded"].get("chance withheld on this held line") == 1
+    code, pv = _route("/api/sports/slips/pool", {"league": "nba", "platform": "underdog"})
+    assert pv["eligible"] == 2 and pv["excluded"].get("chance withheld on this held line") == 1
+    assert routes["g1"][0] not in {l["record_id"] for l in pv["legs"]}
+    monkeypatch.setenv("SPORTS_SLIP_WITHHELD_LEGS", "0")                       # rollback: main's cached pool exactly
+    code, b2 = _route("/api/sports/slips/build", BUILD)
+    assert b2 == b0
+
+
+def test_unmarked_pool_is_served_as_the_same_object(routes, _flags):
+    from sports import api_slips
+    p = api_slips._pool("nba", "underdog")
+    assert api_slips._member_pool("nba", "underdog") is p                     # nothing marked: byte-identical answers
+    _mark(_flags, routes["g2"][0])
+    q = api_slips._member_pool("nba", "underdog")
+    assert q is not p and [l["record_id"] for l in q["legs"]] == [l["record_id"] for l in p["legs"] if l["record_id"] != routes["g2"][0]]
+    st = {oid: s for oid, s in q["state"].items()}
+    for oid, s in p["state"].items():                                         # every other offer keeps its leg (re-indexed)
+        if s[pool.ST_LEG] >= 0 and p["legs"][s[pool.ST_LEG]]["record_id"] != routes["g2"][0]:
+            assert q["legs"][st[oid][pool.ST_LEG]] is p["legs"][s[pool.ST_LEG]]
+        elif s[pool.ST_LEG] >= 0:
+            assert st[oid][3:] == (False, "chance withheld on this held line", -1)
+    assert len(p["legs"]) == 3                                                # the cached pool itself is never changed
+
+
 # ------------------------------------------------------------------------------------------------ client: slips.js
 JS = r"""
 const fs = require("fs");
