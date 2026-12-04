@@ -140,13 +140,15 @@ jobs:
       - run: pip install -r requirements-test.txt playwright==1.63.0
       - run: python -m playwright install --with-deps chromium
       - name: Phone overlap, ladders and touch targets (isolated fixtures)
+        env:
+          FIX_SHOTS: test-results/mobile-screenshots
         run: python -m pytest tests/test_ui_next_mobile_overlap_browser.py -q -p no:cacheprovider --junitxml=test-results/browser-mobile.xml
       - name: Preserve test results even when checks fail
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: browser-mobile-test-results-${{ github.run_attempt }}
-          path: test-results/browser-mobile.xml
+          path: test-results/
           if-no-files-found: warn
           retention-days: 14
 
