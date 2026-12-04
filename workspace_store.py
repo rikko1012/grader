@@ -769,12 +769,18 @@ def _settled_text(s, first):
     return text if first else f"Correction added. {text}"
 
 
+# combined-1204 fix 1c (owner correction 2): a receipt keeps the chance stored when it was tracked, explicitly labelled as such.
+# Withholding (cw-1204 / ecw-1) applies to CURRENT recommendations only; nothing here reads the live board, so a line held
+# since keeps the estimate its member saw.
+RECEIPT_CHANCE_LABEL = "Model estimate when tracked"
+
+
 def receipt_view(r, revisions):
     """A receipt as the member reads it: the frozen fields, then the latest settlement, then every step in order."""
     p = json.loads(r["payload"])
     side = SIDE.get(r["side"], r["side"])
     chance = p.get("displayed_p")
-    tracked = f"Tracked {side} {_num(r['line'])}" + (f" at {chance * 100:.1f}%" if chance is not None else "")
+    tracked = f"Tracked {side} {_num(r['line'])}" + (f" · {RECEIPT_CHANCE_LABEL} {chance * 100:.1f}%" if chance is not None else "")
     timeline = [{"at": r["tracked_at"], "kind": "tracked", "text": tracked}]
     for s in revisions:
         first = s["revision"] == 1
@@ -785,7 +791,8 @@ def receipt_view(r, revisions):
                 line=r["line"], line_type=r["line_type"], pick_id=r["pick_id"], forecast_id=r["forecast_id"], match_slug=r["match_slug"],
                 offer_revision=r["offer_rev"], row_id=r["row_id"], model_version=r["model_version"], tracked_at=r["tracked_at"],
                 start_utc=r["start_utc"], status=status, final=None if status == "pending" else revisions[-1]["actual"],
-                corrected=len(revisions) > 1, timeline=timeline, nick=r["nick"], prop=r["prop"], scope=r["scope"])
+                corrected=len(revisions) > 1, timeline=timeline, nick=r["nick"], prop=r["prop"], scope=r["scope"],
+                chance_label=RECEIPT_CHANCE_LABEL)
 
 
 def _counts(views):

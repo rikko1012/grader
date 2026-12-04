@@ -33,7 +33,7 @@ def test_sg2_degenerate_projection_is_a_research_estimate_with_its_reason():
     """sg-2 (2026-11-05): a floor / degenerate / thin-history hold reaches the member board as a Research estimate with
     the reason, no letter, no stake - even though the published row carries a 100% chance."""
     for code, text in (('floor', "Held: projection is at the model's floor (no usable inputs)"),
-                       ('certain', 'Held: the forecast puts 100% on one side (degenerate distribution)'),
+                       ('certain', 'Held: the forecast puts all its weight on one side (degenerate distribution)'),
                        ('thin', 'Held: fewer than 3 games with this stat')):
         q={'p':'underdog','r':'offer:underdog:9','l':1.5,'o':[1,1],'f':'f1','x':{'b':code,'t':text,'v':'sg-2'}}
         m={'k':'event|player|rec|full_game','e':'event','pid':'player','n':'Travis Hunter','st':'rec','mk':None}

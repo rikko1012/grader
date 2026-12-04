@@ -347,6 +347,55 @@ def marks(league):
     return d
 
 
+_WH = {}
+
+
+def withheld(league, rid):
+    """cw-1204 / cw-1204b: the withholding mark (x.wh) the league's last snapshot stamped on this record id (grade_marks.json
+    "withheld", write_grade_marks), or None. Cached like marks(); a missing / unreadable file -> None. Tracked picks and the
+    slip pool read it, so a held quote whose hold sanity.json does not log (cap-3, gate, os-2) is refused as well."""
+    import json
+    import time
+    if not rid:
+        return None
+    now = time.time()
+    c = _WH.get(league)
+    if c is None or now - c[0] > MARKS_CHECK_S:
+        try:
+            from .snapshots import snap_root
+            p = snap_root() / league / "grade_marks.json"
+            mt = p.stat().st_mtime_ns
+        except (OSError, ValueError):
+            mt, p = None, None
+        if mt is None:
+            c = (now, None, {})
+        elif c is not None and c[1] == mt:
+            c = (now, mt, c[2])
+        else:
+            try:
+                d = json.loads(p.read_text(encoding="utf-8")).get("withheld") or {}
+                d = d if isinstance(d, dict) else {}
+            except (OSError, ValueError, AttributeError):
+                d = {}
+            c = (now, mt, d)
+        _WH[league] = c
+    return c[2].get(rid)
+
+
+def withheld_of(rows):
+    """{record_id: x.wh} for every quote (quotes, Kalshi rows / the board's kalshi_near, alternates) carrying the cw-1204 /
+    cw-1204b mark. A board row's counts ("alternates": n) are skipped: only lists of quotes are read."""
+    out = {}
+    for r in rows:
+        for k in ("quotes", "kalshi", "kalshi_near", "alternates"):
+            v = r.get(k)
+            for q in v if isinstance(v, list) else ():
+                wh = (q.get("x") or {}).get("wh")
+                if wh and q.get("record_id"):
+                    out[q["record_id"]] = wh
+    return out
+
+
 def letter_for(league, rid, side, letter):
     """The board's own letter for this record id and side: None when the board held the side (os-2), 'Lean' when
     mvlean-1 or cf-1 (calibration fallback) demoted it or n4s-1 found no positive edge on that side, else the letter

@@ -264,6 +264,10 @@ def test_model_forward_writes_identical_forecasts_with_and_without_the_new_index
         if isinstance(x, list):
             return [strip(v) for v in x]
         return x
+    # ro-1 capture (shadow.db only) is change-only into the ONE shadow.db both runs share: the second run finds its rows
+    # already written, so only its own counters differ (test_ro1 pins forecasts + board with the capture off and on)
+    for o in (out_new, out_old):
+        o["leagues"]["nba"].pop("shadow_ro1", None)
     lg_new, lg_old = strip(out_new["leagues"]["nba"]), strip(out_old["leagues"]["nba"])
     assert lg_new == lg_old and sum(lg_new["written"].values()) == len(new_rows)
     old.close()

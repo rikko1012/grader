@@ -12,6 +12,7 @@
   var GATE_N = 300;                                    // sports/model/learning.py forward gate F: >= 300 settled props
   var St = root.SportsStats || (typeof require !== "undefined" ? require("./stats.js") : null);
   function validationState(n) { return St.validationState(n, GATE_N); }   // "1,566 settled (minimum 300) · under review"
+  var WITHHELD_WHY = "Grader shows no chance on this line, so it cannot be tracked";
   var HELP = "Add to slip builds a draft you can copy in Slip Studio. Track pick records this pick now, at this exact line (stake 0).";
   var RESULT_WORD = {win: "Won", loss: "Lost", push: "Push", "void": "Void", unresolved: "Not settled yet"};
 
@@ -223,7 +224,7 @@
       '<div class="sw-small sw-muted">' + esc(r.detail) + "</div>" + moveHtml(p) + "</div></div>" +
       '<dl class="sw-mp-dl"><div><dt>Recorded line</dt><dd>' + esc(side + " " + line(p.line)) + "</dd></div>" +
       "<div><dt>Tracked</dt><dd>" + esc(trackedText(p.tracked_at)) + "</dd></div>" +
-      "<div><dt>Chance shown</dt><dd>" + esc(c.chance) + ' <span class="sw-faint">(' + esc(c.source) + ")</span></dd></div>" +
+      "<div><dt>Model estimate when tracked</dt><dd>" + esc(c.chance) + ' <span class="sw-faint">(' + esc(c.source) + ")</span></dd></div>" +
       "<div><dt>Grade when tracked</dt><dd>" + (p.grade_shown && Lb() ? Lb().gradeHtml(p.grade_shown, p.side, null) : "—") + "</dd></div>" +
       "<div><dt>Stake</dt><dd>0</dd></div></dl>" +
       // ct-1b (owner 2026-11-08): NBA / NFL letters are released - the model's validation state ("Projection only -
@@ -321,6 +322,8 @@
   function renderActions(c) {
     var A = app(), lg = (A && A.state && A.state.lg) || "nba", m = c.market, q = c.quote, f = c.forecast, legs = {}, why = {};
     if (!q) return "";
+    // cw-1204: a held line whose chance is withheld is never tracked or put on a slip (= the server's chance_withheld refusal)
+    if (root.SportsRows && root.SportsRows.chanceWithheld(q)) return actions({}, {over: WITHHELD_WHY, under: WITHHELD_WHY}, {compact: true});
     if (c.player) {                                    // player card
       var P = c.player, ge = legEvent(P, m, q), sides = {};
       if (q.platform === "kalshi") return "";

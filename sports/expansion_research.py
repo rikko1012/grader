@@ -21,6 +21,56 @@ def key(offer):
         separators=(',', ':')).encode()).hexdigest()[:32]
 
 
+class _KeepPrevious(Exception):
+    """hc-1 B3: the stat-facts read was cut by the run deadline and the offer has a previous entry - keep that one."""
+
+
+def _gated_links_on():
+    from .expansion_soccer_detail import gated_links_on
+    return gated_links_on()
+
+
+def _gated_players():
+    from .expansion_soccer_detail import GATED_PLAYERS
+    return GATED_PLAYERS
+
+
+def _coverage_on():
+    from .expansion_elig import coverage_on
+    return coverage_on()
+
+
+def gated_check_applies(sport, player):
+    """hc-1 B1 runs for a GATED_LINKS player while SOCCER_FM_LINK_1203=1, unless EXPANSION_COVERAGE_HOLD=0 (hc-1 rollback)."""
+    from .expansion_elig import coverage_on
+    return sport == 'soccer' and _gated_links_on() and player in _gated_players() and coverage_on()
+
+
+def gated_link_games(history, path, player, before, games, cursor=None):
+    """hc-1 B1 (SOCCER_FM_LINK_1203=1 only, GATED_LINKS players only): -> (games, gated_link record). The player's FotMob rows
+    stay in his research games only once his re-read is complete against the detail collector's read cursor
+    (expansion_soccer_detail.gated_link_complete: every considered ESPN appearance re-read under the link has a FotMob
+    minutes row; appearances FotMob has not read yet since the link went on are lag, not a gap); until then they are
+    dropped, exactly as with the link off, so a part-way re-read never reaches the forecast or the card. cursor: (since,
+    detail read times), read from the soccer directory when None. A failed check is an incomplete one (fail-closed, gated
+    players only)."""
+    from .expansion_soccer_detail import gated_link_complete, load_gated_cursor, strip_fotmob
+    try:
+        since, read_at = cursor if cursor is not None else load_gated_cursor(boards.root('soccer'))
+        sig = history._file_signature(path)
+        espn = {}
+        for stat in ('shots', 'fouls'):
+            for g in history._history(str(path), sig, player, stat, 'regulation', before, 20):
+                if g.get('source') == 'espn':
+                    espn[g['event_id']] = g['date']
+        fotmob = {g['event_id'] for g in history._history(str(path), sig, player, 'minutes', 'regulation', before, 2000)
+                  if g.get('source') == 'fotmob'}
+        mark = gated_link_complete(espn, fotmob, since, read_at, before)
+    except Exception:                                    # noqa: BLE001 - any failure keeps the link out of the forecast
+        mark = {'version': 'hc-1', 'complete': False, 'espn': None, 'fotmob': None, 'error': 'check_failed'}
+    return (games if mark['complete'] else strip_fotmob(games)), mark
+
+
 @lru_cache(maxsize=2)
 def _read(path, stamp, size):
     return json.loads(Path(path).read_text(encoding='utf-8'))
@@ -234,7 +284,8 @@ def _fresh(entry, now_ts, recheck_s=None):
     """sg-fair: True for an entry that resolved its identity, read without an error and was checked less than
     RECHECK_S ago (an unresolved or failed entry is cheap and retried every run)."""
     from .contracts import parse_utc
-    if not entry.get('identity') or entry.get('error') or not entry.get('checked_at'):
+    if (not entry.get('identity') or entry.get('error') or entry.get('stats_complete') is False   # hc-1 B3: retried every run
+            or not entry.get('checked_at')):
         return False
     try:
         age = now_ts - parse_utc(entry['checked_at']).timestamp()
@@ -292,6 +343,8 @@ def _publish(sport, budget_s=20, results_at=None):
     except (OSError, ValueError):
         old_sigs = {}
     new_sigs, sig_cache = {}, {}
+    from . import expansion_ingest as ingest
+    ramps = ingest.load(root) if ingest.on() else None   # ir-1: collector-declared ramps (None: rollback, rows as before)
 
     def input_sig(identity, pair):
         if not identity:
@@ -311,6 +364,11 @@ def _publish(sport, budget_s=20, results_at=None):
                     sig_cache[name] += '|fmz1'          # fm-zero-1: flipping the flag re-reads carried entries at once
                 if sport == 'tennis' and history.tennis_history_depth_on():
                     sig_cache[name] += '|thd1'          # th-depth-1: same
+                if sport == 'soccer' and _gated_links_on() and _coverage_on():
+                    sig_cache[name] += '|hc1'           # hc-1 B1: turning it on or off re-reads carried entries at once
+                if ramps is not None and ingest.incomplete(ramps, name):
+                    # ir-1: an open ramp's sources; its completion (or the rollback) re-reads carried entries at once
+                    sig_cache[name] += '|ir1:' + ','.join(sorted(ingest.incomplete(ramps, name)))
             except (OSError, KeyError, ValueError):
                 sig_cache[name] = None
         return sig_cache[name]
@@ -460,6 +518,15 @@ def _publish(sport, budget_s=20, results_at=None):
                                                            catalogs, history)
                         if foreign:
                             entry['games'] = enriched = with_borrowed(enriched, foreign)
+                if gated_check_applies(sport, identity['player_id']):
+                    entry['games'], entry['gated_link'] = gated_link_games(history, path, identity['player_id'], before,
+                                                                           entry['games'])
+                    enriched = entry['games']
+                ramping = ingest.incomplete(ramps, comp) if ramps is not None else frozenset()
+                if ramping:
+                    # ir-1: a source still reading this competition's backlog is left out (games, extra rows, stat facts)
+                    entry['games'] = enriched = ingest.strip(entry['games'], ramping)
+                    entry['ingest_ramp'] = sorted(ramping)
                 if deep:
                     entry['games'], extra = enriched[:20], enriched[20:]    # the member-visible list stays the newest 20
                 match = next((m for m in matches if m['event_id'] == identity['event_id']), {})
@@ -505,22 +572,47 @@ def _publish(sport, budget_s=20, results_at=None):
                                                       'group':'Match', 'source':fact.source, 'known_at':fact.known_at})
                     elif fact.kind == 'role' and fact.detail:
                         entry['role'] = fact.detail
-                fk = (comp, identity['player_id'], scope)
+                # hc-1 B1 (card) / ir-1: rows a gated player's incomplete link or an open ramp leaves out of the games are
+                # left out of the stat facts too; the cache key carries what was left out
+                drop = set(ramping)
+                if (entry.get('gated_link') or {}).get('complete') is False:
+                    drop.add('fotmob')
+                fk = (comp, identity['player_id'], scope, frozenset(drop))
                 if fk not in fact_cache:
                     with closing(history.store.connect(path, read_only=True)) as con:
                         stats = sorted({r['stat'] for r in history.store._latest_rows(con, 'stat',
                             'player_id=?', [identity['player_id']], before, 2000)})
-                    facts = []
+                    facts, cut = [], False
                     for stat in stats[:40]:
                         if time.monotonic() >= deadline:
+                            cut = True
                             break
                         past_games = history._history(str(path), history._file_signature(path), identity['player_id'], stat, scope, before)
+                        past_games = ingest.strip(past_games, drop)
                         if past_games:
                             n = min(10, len(past_games))
                             facts.append({'stat': stat, 'average': sum(g['value'] for g in past_games[:n])/n,
                                           'games': n, 'scope': scope})
-                    fact_cache[fk] = facts
-                entry['stats'] = fact_cache[fk]
+                    if cut and _coverage_on():
+                        # hc-1 B3 (PREREG_ADDENDUM_2 section 2): a cut read is never cached and never saved as complete;
+                        # the previous entry is kept when there is one (as the run-level deadline does)
+                        if k in previous:
+                            raise _KeepPrevious()
+                        entry['stats'], entry['stats_complete'] = facts, False
+                    else:
+                        fact_cache[fk] = facts
+                if fk in fact_cache:
+                    entry['stats'] = fact_cache[fk]
+                    if _coverage_on():
+                        entry['stats_complete'] = True
+            except _KeepPrevious:
+                players[k] = previous[k]
+                if k in old_sigs:
+                    new_sigs[k] = old_sigs[k]
+                else:
+                    new_sigs.pop(k, None)
+                spent[group] += time.monotonic() - started
+                continue
             except (OSError, ValueError, history.sqlite3.Error):
                 entry['error'] = 'history_unavailable'
         if component == 'first_half_goals' and entry['games']:

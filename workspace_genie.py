@@ -163,6 +163,10 @@ def _verdict(rec, side):
         return "No lean"
     if s.get("side") and sd != s.get("side"):
         return f"Grader side is {_cap(s['side'])}"
+    if s.get("chance_withheld") and s.get("grade"):
+        # ecw-1 (soccer / tennis held line, PREREG_ADDENDUM_4 section 5): its Lean and the hold, never "Research estimate"
+        h = (s.get("hold") or {}).get("short")
+        return f"{s['grade']} {_cap(sd)}" + (f" · {h}" if h else "")
     if s.get("hold"):
         return f"Research estimate {_cap(sd)}"
     if s.get("line_chance"):                     # another book's line, read from the saved distribution: no letter
@@ -232,6 +236,11 @@ def _say(topic, doc, side, q):
             return [f"No projection was saved for {name} {stat}."]
         return [f"{name} has a saved projection of {_tenth(s['projection'])} {stat} against a line of {line}."]
     if topic == "chance":
+        if s.get("chance_withheld"):                   # cw-1204: the line is held and its chance is not shown
+            h = s.get("hold") or {}
+            # combined-1204 fix 1b: NFL / NBA hold reasons already end in "." (no ".." on 406 rows)
+            why = str(h.get("reason") or "").strip().rstrip(".").rstrip()
+            return ["Grader shows no chance on this line."] + ([f"{why}."] if why else [])
         if not _num(p):
             return [f"No chance was saved for {_cap(side)} {line}."]
         out = [f"The saved chance for {_cap(side)} {line} is {_pct(p)}."]

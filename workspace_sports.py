@@ -529,8 +529,53 @@ HOLD_SHORT = {"cap": "Priced far from even", "gate": "Letters switched off", "ra
               "av_suspended": "Suspended", "av_inactive": "Inactive",
               # os-2 (grade_rules.side_hold): PrizePicks does not list Grader's side on this line (sweep 2026-11-23: was a bare "No grade")
               "side": "Side not offered",
+              # ue-1204 (sports/board_view.unsupported_check): the model's own tag - this player's recent games are outside the
+              # population it was fitted and tested on, and its chance is extreme
+              "unsupported": "Outside tested range",
               # po-1204 (sports/board_view.price_age_hold): the book's price is older than the too-old limit (30 min)
               "price_old": "Price too old"}
+
+
+def chance_withhold_on():
+    """cw-1204 reader (SCOUT_CHANCE_WITHHOLD, default on; "0" rolls the hub side back). Keyed on the marker Sports stamps
+    (q.x.wh), never on a code list here: the two services deploy and roll back separately."""
+    return os.environ.get("SCOUT_CHANCE_WITHHOLD", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+WITHHELD_STAKE = "No stake: Grader shows no chance on this line"      # = workspace_expansion.WITHHELD_STAKE
+
+
+def withhold_record(rec, x=None):
+    """cw-1204: a held quote whose estimate Sports marked unsupported (q.x.wh) shows no chance anywhere a member reads it:
+    the record's P(Over) / P(Under) / side chance / printed basis and the index entry's chances are cleared. combined-1204
+    fix 1a (= workspace_expansion.withhold_record, ecw-1): runs AFTER os-3 (offer_sides.apply), so the line keeps the os-3
+    kind / actionable / "Only X offered" fact it has with the flag off, and every chance os-3 printed is scrubbed:
+    offer_fact.model_p, the percent in offer_fact.label (and its copy at the head of validation.detail), and a payout_cover
+    stake text. The forecast store, the sports snapshot, as-shown entries and tracked receipts keep every number."""
+    s_ = rec["scout"]
+    s_.update(p_side=None, p_over=None, p_under=None, p_push=None, chance_withheld=True)
+    s_.pop("shown", None)
+    s_.pop("chance_basis", None)
+    if x is not None:
+        x.update(po=None, pu=None, pp=None, wh=1)
+    fact = s_.get("offer_fact")
+    if not isinstance(fact, dict):
+        return
+    fact = s_["offer_fact"] = dict(fact)
+    fact.pop("model_p", None)
+    old = fact.get("label")
+    if old is not None:
+        ms, text = fact.get("model_side"), str(fact.get("text") or "")
+        new = (f"Model: {offer_sides.WORD[ms]} · {text[:1].lower()}{text[1:]}" if ms in offer_sides.WORD and text
+               else text or None)
+        fact["label"] = new
+        v = s_.get("validation")
+        if isinstance(v, dict) and str(v.get("detail") or "").startswith(old):
+            s_["validation"] = dict(v, detail=(new or "") + str(v["detail"])[len(old):])
+    if "stake" in fact:
+        if s_.get("stake_reason") == fact["stake"]:
+            s_["stake_reason"] = WITHHELD_STAKE
+        fact["stake"] = WITHHELD_STAKE
 
 
 def no_forecast(nf, stat_label):
@@ -668,14 +713,16 @@ def record_of(lg, doc, m, q, view):
             s_.update(units=None, stake_reason=None)
             s_["validation"] = dict(s_["validation"], detail="Grader grade.")
     po_held = signal.get("b") == PRICE_AGE_CODE and price_age_hub_on()
-    if po_held:
-        # po-1204: a quote held for a too-old price prints no chance either (record + index below); the forecast store, the
-        # sports snapshot and as-shown entries keep every number. (= claude/combined-1204's withhold_record for its x.wh
-        # marks: on that rebase the two collapse into one; this covers the hub's own po-1204 holds, which carry no x.wh.)
-        rec["scout"].update(p_side=None, p_over=None, p_under=None, p_push=None, chance_withheld=True)
-        rec["scout"].pop("shown", None)
-        rec["scout"].pop("chance_basis", None)
+    # cw-1204 (Sports' marker x.wh) or po-1204 (combined-1204 merge of main's repairs-main-1204: a quote held for a too-old
+    # price - by Sports, or by the hub's own price-age recheck, which stamps no x.wh - prints no chance either). One print
+    # path: withhold_record below (record + os-3 label / detail / stake) and the index line; the forecast store, the sports
+    # snapshot and as-shown entries keep every number.
+    wh = (held is not None and bool(signal.get("wh")) and chance_withhold_on()) or po_held
     offer_sides.apply(rec)      # os-3 (owner 2026-12-01): an unavailable side is never actionable; grader values untouched
+    if wh:
+        # combined-1204 fix 1a: withheld AFTER os-3 (= workspace_expansion's ecw-1), so a held line keeps the os-3 kind /
+        # actionable / "Only X offered" fact it has with the flag off; withhold_record scrubs every chance os-3 printed
+        withhold_record(rec)
     if signal.get("bp") and grade in ("A", "B", "C"):
         # bp-1 (NBA_BEST_PROP, display only): Sports marked this quote the player's featured best prop. The key is absent
         # otherwise, so with the flag off the record is main's exactly.
@@ -685,8 +732,8 @@ def record_of(lg, doc, m, q, view):
          "lean": lean, "start": ev.get("start_utc"), "started": bool(ev.get("started") or ev.get("locked")), "e": m.get("e"), "pid": m.get("pid"), "name": m.get("n") or "", "team": team, "st": m.get("st"),
          "scope": scope, "rev": rec["offer"]["revision"], "read_rev": rec["scout"]["read_rev"], "rid": rid, "pkey": pkey, "variant":q.get('v'),
          "line_type": rec["market"]["line_type"], "oid": oid}
-    if po_held:
-        x.update(po=None, pu=None, pp=None, wh=1)          # po-1204: the index carries no chance either (combined-1204's mark)
+    if wh:
+        x.update(po=None, pu=None, pp=None, wh=1)          # cw-1204 / po-1204: the index carries no chance either (check_leg / payload)
     # "Behind the grade" (card_grade_inputs.py; server side only, never in the board body): the forecast a line read came from, the
     # hold's own version tag (av-1 / cap-3 ...), the calibration and grade policy the quote names
     for k, v in (("lf", (q.get("lr") or {}).get("f") if sc and not sc.get("fid") else None), ("hv", signal.get("v") if signal.get("b") else None),
@@ -1139,6 +1186,8 @@ def check_leg(srv, leg, lg, now):
         problems.append(_pr(1, "not_gradable", "Grader cannot settle this line."))
     if not x["fid"]:
         problems.append(_pr(2, "no_forecast", "No saved forecast for this line, so it cannot be tracked."))
+    elif x.get("wh"):                            # cw-1204: no chance is shown on this held line, so none can be frozen into a pick
+        problems.append(_pr(2, "no_forecast", "Grader shows no chance on this line, so it cannot be tracked."))
     else:
         shown_p, now_p = leg.get("shown_p"), x["po"] if side == "over" else x["pu"]
         if leg.get("read_rev") != x["read_rev"] or shown_p is None or abs(shown_p - now_p) > DISPLAY_MAX_GAP:
@@ -1430,6 +1479,53 @@ def context_of(x, player, lg):
     return {"rows": rows[:200]}
 
 
+def _line6(v):
+    try:
+        return round(float(v), 6)
+    except (TypeError, ValueError):
+        return None
+
+
+# cw-1204b (owner 2026-12-04): the hold versions that say the model's estimate for this player and stat is unsupported (not
+# only one line's price) - ue-1204 and rg-1203's role codes (= sports/board_view.ROW_UNSUPPORTED_CODES' versions)
+ROW_UNSUPPORTED_HV = ("ue-1204", "rg-1203")
+# combined-1204 review (owner correction 3): the row-wide sub-rule (keep only unheld quoted rungs, drop the chart) is NFL only
+# (= sports/board_view.CW_LEAGUES, where ue-1204 has a registered result); NBA role holds are high probability alone
+# (logs/combined_1204/NBA_EXTREMES.md), so an NBA prop's unheld cards keep their chart and ladder (minus withheld lines).
+ROW_UNSUPPORTED_LEAGUES = ("nfl",)
+
+
+def cw_all_held_on():
+    """cw-1204b hub reader (SCOUT_CW_ALL_HELD, default on; "0" = round 1's card-ladder fallback exactly). The marks themselves
+    come from Sports (SPORTS_CW_ALL_HELD); this switch only gates the hub's unquoted-rung fallback in line_doc."""
+    return os.environ.get("SCOUT_CW_ALL_HELD", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def withheld_lines_of(snap, x, keep_out=None, lg=None):
+    """cw-1204: {line} of this prop's records (every book, same event / player / stat / period) whose chance is withheld.
+    keep_out (a list, optional, cw-1204b): gets one item - None, or when a record of an NFL prop (lg) is withheld under
+    ue-1204 / a role hold, the {line} of the prop's records that PRINT a chance (the card ladder keeps only those rungs).
+    cw-1204b review (2026-12-04, SCOUT_CW_ALL_HELD on): a "free" line is one a record prints a chance at (not withheld, a
+    chance in the index - never a record with no forecast / line read); a withheld line that is also free is NOT dropped (its
+    rung is the unheld record's own valid chance; the withheld record's own card shows no ladder at all)."""
+    out, free, unsupported = set(), set(), False
+    for bk, i in snap["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []):
+        o = snap["index"].get((bk, i))
+        if o is None:
+            continue
+        if o.get("wh"):
+            out.add(_line6(o.get("l")))
+            unsupported = unsupported or o.get("hv") in ROW_UNSUPPORTED_HV
+        elif o.get("po") is not None or o.get("pu") is not None:
+            free.add(_line6(o.get("l")))
+    out.discard(None)
+    free.discard(None)
+    on = cw_all_held_on()
+    if keep_out is not None:
+        keep_out.append(free if unsupported and on and lg in ROW_UNSUPPORTED_LEAGUES else None)
+    return out - free if on else out
+
+
 def line_doc(srv, lg, book, rid):
     snap = _SNAP[lg]
     x = snap["index"].get((book, rid))
@@ -1474,11 +1570,24 @@ def line_doc(srv, lg, book, rid):
                  "context": context_of(x, player, lg), "sports_card": sports_card(x, hist, player, lg),
                  "market": {"available": True, "p_over": mk["p_over"], "p_under": mk["p_under"], "source": f"{mk['sources']} market sources at this line"} if mk else {"available": False, "reason": "No market price at this exact line."}}
     if x.get("wh") and isinstance(doc.get("sports_card"), dict) and doc["sports_card"].get("detail"):
-        # po-1204 (integration 2026-12-04, = claude/combined-1204's cw-1204 rule): the forecast's ladder ("At another line",
-        # the held line marked "this forecast") and distribution chart are chances too - withheld on a line whose record
-        # and index print none (a new dict: the cached player file is not touched). x.wh is set only while
-        # SCOUT_PRICE_AGE_HOLD_1204 is on, so =0 serves main's card.
-        doc["sports_card"] = dict(doc["sports_card"], detail={"bins": [], "ladder": [], "ladder_withheld": "po-1204"})
+        # cw-1204 / po-1204: the forecast's ladder and distribution chart are chances too - withheld on this held line (a new
+        # dict: the cached player file is not touched). x.wh covers the po-1204 price_old holds too (record_of above)
+        doc["sports_card"] = dict(doc["sports_card"], detail={"bins": [], "ladder": [], "ladder_withheld":
+                                                                   PRICE_AGE_VERSION if x.get("hv") == PRICE_AGE_VERSION else "cw-1204"})
+    elif isinstance(doc.get("sports_card"), dict) and isinstance(doc["sports_card"].get("detail"), dict):
+        # cw-1204 (review 2026-12-04): a sibling line's card ladder reads the same distribution - its rung at a withheld line of
+        # this prop is dropped too (Sports drops it when it builds the ladder; this covers a player file built before that)
+        keep = []
+        wl = withheld_lines_of(snap, x, keep, lg)
+        keep = keep[0]                               # cw-1204b: an NFL ue-1204 / role-held prop keeps only unheld quoted rungs
+        det = doc["sports_card"]["detail"]
+        if (wl or keep is not None) and det.get("ladder"):
+            doc["sports_card"] = dict(doc["sports_card"], detail=dict(det, ladder=[
+                r for r in det["ladder"] if _line6(r.get("line")) not in wl and (keep is None or _line6(r.get("line")) in keep)]))
+        if keep is not None and doc["sports_card"]["detail"].get("bins"):
+            # cw-1204b review (2026-12-04): the distribution chart of a ue-1204 / role-held prop is withheld on every card
+            # (its bins add up to the withheld chances; covers a player file built before Sports dropped it)
+            doc["sports_card"] = dict(doc["sports_card"], detail=dict(doc["sports_card"]["detail"], bins=[]))
     lvu = line_vs_usual(x, player)                  # lu-1 (weight 0): absent when Sports sent no usual line for this exact line
     if lvu:
         doc["line_vs_usual"] = lvu

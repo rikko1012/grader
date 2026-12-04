@@ -1,0 +1,3532 @@
+{
+ "about": "ue-1204 / cw-1204 NFL replay inputs: the live hub board of 2026-12-03T23:38:39Z, the three backup QBs' pass_yds markets (every platform; exchange bid = ask - 0.02, the hub shows asks only), their forecasts' served chances and projections with the real reason codes of their card docs (outside_validated_population). golden_a3c58daf = sports/tests/ue1204_replay.run on origin/main a3c58daf (rg-1203 live).",
+ "forecasts": {
+  "fc-00a40ebbc87a721016af3165": {
+   "detail": {
+    "interval": [
+     -1,
+     207
+    ]
+   },
+   "forecast_at": "2026-12-03T23:14:18Z",
+   "forecast_id": "fc-00a40ebbc87a721016af3165",
+   "kind": "scout",
+   "line": 149.5,
+   "model_version": "sm-1",
+   "p_over": 0.3195,
+   "p_push": 0.0,
+   "p_under": 0.6805,
+   "projection_mean": 110.965844,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-0775cef938b395ae9d20bbc3": {
+   "detail": {
+    "interval": [
+     -1,
+     217
+    ]
+   },
+   "forecast_at": "2026-12-02T23:47:03Z",
+   "forecast_id": "fc-0775cef938b395ae9d20bbc3",
+   "kind": "scout",
+   "line": 324.5,
+   "model_version": "sm-1",
+   "p_over": 0.005,
+   "p_push": 0.0,
+   "p_under": 0.995,
+   "projection_mean": 115.88414,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-0ec15639a235f5c9f88831ec": {
+   "detail": {
+    "interval": [
+     -1,
+     217
+    ]
+   },
+   "forecast_at": "2026-12-02T23:47:03Z",
+   "forecast_id": "fc-0ec15639a235f5c9f88831ec",
+   "kind": "scout",
+   "line": 202.5,
+   "model_version": "sm-1",
+   "p_over": 0.139206,
+   "p_push": 0.0,
+   "p_under": 0.860794,
+   "projection_mean": 115.88414,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-177521d85f36ac67c4639183": {
+   "detail": {
+    "interval": [
+     -1,
+     207
+    ]
+   },
+   "forecast_at": "2026-12-03T23:14:18Z",
+   "forecast_id": "fc-177521d85f36ac67c4639183",
+   "kind": "scout",
+   "line": 203.5,
+   "model_version": "sm-1",
+   "p_over": 0.1195,
+   "p_push": 0.0,
+   "p_under": 0.8805,
+   "projection_mean": 110.965844,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-183d3a03102defbf4547ca6f": {
+   "detail": {
+    "interval": [
+     -1,
+     178
+    ]
+   },
+   "forecast_at": "2026-12-03T03:30:17Z",
+   "forecast_id": "fc-183d3a03102defbf4547ca6f",
+   "kind": "scout",
+   "line": 174.5,
+   "model_version": "sm-1",
+   "p_over": 0.1153,
+   "p_push": 0.0,
+   "p_under": 0.8847,
+   "projection_mean": 94.902051,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-18a74c7a2d4408c4be694731": {
+   "detail": {
+    "interval": [
+     -1,
+     217
+    ]
+   },
+   "forecast_at": "2026-12-02T23:47:03Z",
+   "forecast_id": "fc-18a74c7a2d4408c4be694731",
+   "kind": "scout",
+   "line": 274.5,
+   "model_version": "sm-1",
+   "p_over": 0.035,
+   "p_push": 0.0,
+   "p_under": 0.965,
+   "projection_mean": 115.88414,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-1ca8ca9075fa0a24c7925bca": {
+   "detail": {
+    "interval": [
+     -1,
+     217
+    ]
+   },
+   "forecast_at": "2026-12-02T23:47:03Z",
+   "forecast_id": "fc-1ca8ca9075fa0a24c7925bca",
+   "kind": "scout",
+   "line": 249.5,
+   "model_version": "sm-1",
+   "p_over": 0.0542,
+   "p_push": 0.0,
+   "p_under": 0.9458,
+   "projection_mean": 115.88414,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-1e186bba2d12339053e077db": {
+   "detail": {
+    "interval": [
+     -1,
+     207
+    ]
+   },
+   "forecast_at": "2026-12-03T22:32:56Z",
+   "forecast_id": "fc-1e186bba2d12339053e077db",
+   "kind": "scout",
+   "line": 200.5,
+   "model_version": "sm-1",
+   "p_over": 0.12,
+   "p_push": 0.0,
+   "p_under": 0.88,
+   "projection_mean": 110.965844,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-20c886434f2f7586d1782e35": {
+   "detail": {
+    "interval": [
+     -1,
+     178
+    ]
+   },
+   "forecast_at": "2026-12-03T03:30:17Z",
+   "forecast_id": "fc-20c886434f2f7586d1782e35",
+   "kind": "scout",
+   "line": 99.5,
+   "model_version": "sm-1",
+   "p_over": 0.495,
+   "p_push": 0.0,
+   "p_under": 0.505,
+   "projection_mean": 94.902051,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-3739d71608f9a5c26cd0c748": {
+   "detail": {
+    "interval": [
+     -1,
+     207
+    ]
+   },
+   "forecast_at": "2026-12-03T23:14:18Z",
+   "forecast_id": "fc-3739d71608f9a5c26cd0c748",
+   "kind": "scout",
+   "line": 199.5,
+   "model_version": "sm-1",
+   "p_over": 0.12,
+   "p_push": 0.0,
+   "p_under": 0.88,
+   "projection_mean": 110.965844,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-3a509644f3d8256580589ee3": {
+   "detail": {
+    "interval": [
+     -1,
+     207
+    ]
+   },
+   "forecast_at": "2026-12-03T23:14:18Z",
+   "forecast_id": "fc-3a509644f3d8256580589ee3",
+   "kind": "scout",
+   "line": 199.5,
+   "model_version": "sm-1",
+   "p_over": 0.12,
+   "p_push": 0.0,
+   "p_under": 0.88,
+   "projection_mean": 110.965844,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-45d7125c01b5007914c05fb1": {
+   "detail": {
+    "interval": [
+     -1,
+     178
+    ]
+   },
+   "forecast_at": "2026-12-03T03:30:17Z",
+   "forecast_id": "fc-45d7125c01b5007914c05fb1",
+   "kind": "scout",
+   "line": 169.5,
+   "model_version": "sm-1",
+   "p_over": 0.1253,
+   "p_push": 0.0,
+   "p_under": 0.8747,
+   "projection_mean": 94.902051,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-4a82f45522b7eead68e1e5bd": {
+   "detail": {
+    "interval": [
+     -1,
+     217
+    ]
+   },
+   "forecast_at": "2026-12-02T23:47:03Z",
+   "forecast_id": "fc-4a82f45522b7eead68e1e5bd",
+   "kind": "scout",
+   "line": 207.5,
+   "model_version": "sm-1",
+   "p_over": 0.1242,
+   "p_push": 0.0,
+   "p_under": 0.8758,
+   "projection_mean": 115.88414,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-4faafca78542c57fa506f190": {
+   "detail": {
+    "interval": [
+     -1,
+     217
+    ]
+   },
+   "forecast_at": "2026-12-02T23:47:03Z",
+   "forecast_id": "fc-4faafca78542c57fa506f190",
+   "kind": "scout",
+   "line": 149.5,
+   "model_version": "sm-1",
+   "p_over": 0.3634,
+   "p_push": 0.0,
+   "p_under": 0.6366,
+   "projection_mean": 115.88414,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-5bc9651bbadaa6c24e1ee479": {
+   "detail": {
+    "interval": [
+     -1,
+     207
+    ]
+   },
+   "forecast_at": "2026-12-03T23:14:18Z",
+   "forecast_id": "fc-5bc9651bbadaa6c24e1ee479",
+   "kind": "scout",
+   "line": 199.5,
+   "model_version": "sm-1",
+   "p_over": 0.12,
+   "p_push": 0.0,
+   "p_under": 0.88,
+   "projection_mean": 110.965844,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-5c4a83df4b6866a4d4a7a608": {
+   "detail": {
+    "interval": [
+     -1,
+     178
+    ]
+   },
+   "forecast_at": "2026-12-03T03:30:17Z",
+   "forecast_id": "fc-5c4a83df4b6866a4d4a7a608",
+   "kind": "scout",
+   "line": 164.5,
+   "model_version": "sm-1",
+   "p_over": 0.145,
+   "p_push": 0.0,
+   "p_under": 0.855,
+   "projection_mean": 94.902051,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-62835d5e629b706531f88536": {
+   "detail": {
+    "interval": [
+     -1,
+     207
+    ]
+   },
+   "forecast_at": "2026-12-03T23:14:18Z",
+   "forecast_id": "fc-62835d5e629b706531f88536",
+   "kind": "scout",
+   "line": 203.5,
+   "model_version": "sm-1",
+   "p_over": 0.1195,
+   "p_push": 0.0,
+   "p_under": 0.8805,
+   "projection_mean": 110.965844,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-7114bcc171b2b38b0e70b2f2": {
+   "detail": {
+    "interval": [
+     -1,
+     178
+    ]
+   },
+   "forecast_at": "2026-12-03T03:30:17Z",
+   "forecast_id": "fc-7114bcc171b2b38b0e70b2f2",
+   "kind": "scout",
+   "line": 172.5,
+   "model_version": "sm-1",
+   "p_over": 0.12,
+   "p_push": 0.0,
+   "p_under": 0.88,
+   "projection_mean": 94.902051,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-791bea30fea75056a8117891": {
+   "detail": {
+    "interval": [
+     -1,
+     178
+    ]
+   },
+   "forecast_at": "2026-12-03T03:30:17Z",
+   "forecast_id": "fc-791bea30fea75056a8117891",
+   "kind": "scout",
+   "line": 274.5,
+   "model_version": "sm-1",
+   "p_over": 0.005,
+   "p_push": 0.0,
+   "p_under": 0.995,
+   "projection_mean": 94.902051,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-7f72051352b11137bceb0977": {
+   "detail": {
+    "interval": [
+     -1,
+     207
+    ]
+   },
+   "forecast_at": "2026-12-03T23:14:18Z",
+   "forecast_id": "fc-7f72051352b11137bceb0977",
+   "kind": "scout",
+   "line": 274.5,
+   "model_version": "sm-1",
+   "p_over": 0.02,
+   "p_push": 0.0,
+   "p_under": 0.98,
+   "projection_mean": 110.965844,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-7f75016fcfb0b8ee689f0938": {
+   "detail": {
+    "interval": [
+     -1,
+     217
+    ]
+   },
+   "forecast_at": "2026-12-02T23:47:03Z",
+   "forecast_id": "fc-7f75016fcfb0b8ee689f0938",
+   "kind": "scout",
+   "line": 202.5,
+   "model_version": "sm-1",
+   "p_over": 0.139206,
+   "p_push": 0.0,
+   "p_under": 0.860794,
+   "projection_mean": 115.88414,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-80163cb67fe129c941fdfa4c": {
+   "detail": {
+    "interval": [
+     -1,
+     178
+    ]
+   },
+   "forecast_at": "2026-12-03T03:30:17Z",
+   "forecast_id": "fc-80163cb67fe129c941fdfa4c",
+   "kind": "scout",
+   "line": 172.5,
+   "model_version": "sm-1",
+   "p_over": 0.12,
+   "p_push": 0.0,
+   "p_under": 0.88,
+   "projection_mean": 94.902051,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-8eb7aba5e56d21a6c93a9922": {
+   "detail": {
+    "interval": [
+     -1,
+     207
+    ]
+   },
+   "forecast_at": "2026-12-03T23:14:18Z",
+   "forecast_id": "fc-8eb7aba5e56d21a6c93a9922",
+   "kind": "scout",
+   "line": 224.5,
+   "model_version": "sm-1",
+   "p_over": 0.065,
+   "p_push": 0.0,
+   "p_under": 0.935,
+   "projection_mean": 110.965844,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-9c172f1f6023dbbec839940a": {
+   "detail": {
+    "interval": [
+     -1,
+     178
+    ]
+   },
+   "forecast_at": "2026-12-03T03:30:17Z",
+   "forecast_id": "fc-9c172f1f6023dbbec839940a",
+   "kind": "scout",
+   "line": 149.5,
+   "model_version": "sm-1",
+   "p_over": 0.2003,
+   "p_push": 0.0,
+   "p_under": 0.7997,
+   "projection_mean": 94.902051,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-a384d321aaab45ecf0c3750f": {
+   "detail": {
+    "interval": [
+     -1,
+     217
+    ]
+   },
+   "forecast_at": "2026-12-02T23:47:03Z",
+   "forecast_id": "fc-a384d321aaab45ecf0c3750f",
+   "kind": "scout",
+   "line": 199.5,
+   "model_version": "sm-1",
+   "p_over": 0.145,
+   "p_push": 0.0,
+   "p_under": 0.855,
+   "projection_mean": 115.88414,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-aa35b0d992ec84f872805a8f": {
+   "detail": {
+    "interval": [
+     -1,
+     217
+    ]
+   },
+   "forecast_at": "2026-12-02T23:47:03Z",
+   "forecast_id": "fc-aa35b0d992ec84f872805a8f",
+   "kind": "scout",
+   "line": 202.5,
+   "model_version": "sm-1",
+   "p_over": 0.139206,
+   "p_push": 0.0,
+   "p_under": 0.860794,
+   "projection_mean": 115.88414,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-b348c4f3bade3824355c9616": {
+   "detail": {
+    "interval": [
+     -1,
+     178
+    ]
+   },
+   "forecast_at": "2026-12-02T07:39:33Z",
+   "forecast_id": "fc-b348c4f3bade3824355c9616",
+   "kind": "scout",
+   "line": 166.5,
+   "model_version": "sm-1",
+   "p_over": 0.135255,
+   "p_push": 0.0,
+   "p_under": 0.864745,
+   "projection_mean": 94.902051,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-b8bc71745e195f2ae389c59d": {
+   "detail": {
+    "interval": [
+     -1,
+     178
+    ]
+   },
+   "forecast_at": "2026-12-03T03:30:17Z",
+   "forecast_id": "fc-b8bc71745e195f2ae389c59d",
+   "kind": "scout",
+   "line": 164.5,
+   "model_version": "sm-1",
+   "p_over": 0.145,
+   "p_push": 0.0,
+   "p_under": 0.855,
+   "projection_mean": 94.902051,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-be8ce607e842a929c868a300": {
+   "detail": {
+    "interval": [
+     -1,
+     178
+    ]
+   },
+   "forecast_at": "2026-12-03T03:30:17Z",
+   "forecast_id": "fc-be8ce607e842a929c868a300",
+   "kind": "scout",
+   "line": 124.5,
+   "model_version": "sm-1",
+   "p_over": 0.3408,
+   "p_push": 0.0,
+   "p_under": 0.6592,
+   "projection_mean": 94.902051,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-c382598f5f24d38ce978fad5": {
+   "detail": {
+    "interval": [
+     -1,
+     217
+    ]
+   },
+   "forecast_at": "2026-12-02T22:09:54Z",
+   "forecast_id": "fc-c382598f5f24d38ce978fad5",
+   "kind": "scout",
+   "line": 201.5,
+   "model_version": "sm-1",
+   "p_over": 0.144206,
+   "p_push": 0.0,
+   "p_under": 0.855794,
+   "projection_mean": 115.88414,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-c64a4e44f57ba451e0b95927": {
+   "detail": {
+    "interval": [
+     -1,
+     178
+    ]
+   },
+   "forecast_at": "2026-12-03T03:30:17Z",
+   "forecast_id": "fc-c64a4e44f57ba451e0b95927",
+   "kind": "scout",
+   "line": 199.5,
+   "model_version": "sm-1",
+   "p_over": 0.06,
+   "p_push": 0.0,
+   "p_under": 0.94,
+   "projection_mean": 94.902051,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-c93e635fccf63d21634faee1": {
+   "detail": {
+    "interval": [
+     -1,
+     207
+    ]
+   },
+   "forecast_at": "2026-12-03T23:14:18Z",
+   "forecast_id": "fc-c93e635fccf63d21634faee1",
+   "kind": "scout",
+   "line": 299.5,
+   "model_version": "sm-1",
+   "p_over": 0.01,
+   "p_push": 0.0,
+   "p_under": 0.99,
+   "projection_mean": 110.965844,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-d437e0aab6a6a21f0f982e69": {
+   "detail": {
+    "interval": [
+     -1,
+     207
+    ]
+   },
+   "forecast_at": "2026-12-03T23:14:18Z",
+   "forecast_id": "fc-d437e0aab6a6a21f0f982e69",
+   "kind": "scout",
+   "line": 174.5,
+   "model_version": "sm-1",
+   "p_over": 0.2,
+   "p_push": 0.0,
+   "p_under": 0.8,
+   "projection_mean": 110.965844,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-dadeb3fcaf381bbb108c2928": {
+   "detail": {
+    "interval": [
+     -1,
+     217
+    ]
+   },
+   "forecast_at": "2026-12-02T23:47:03Z",
+   "forecast_id": "fc-dadeb3fcaf381bbb108c2928",
+   "kind": "scout",
+   "line": 174.5,
+   "model_version": "sm-1",
+   "p_over": 0.2292,
+   "p_push": 0.0,
+   "p_under": 0.7708,
+   "projection_mean": 115.88414,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-e4795eb3412837f1a0f5d682": {
+   "detail": {
+    "interval": [
+     -1,
+     207
+    ]
+   },
+   "forecast_at": "2026-12-03T23:14:18Z",
+   "forecast_id": "fc-e4795eb3412837f1a0f5d682",
+   "kind": "scout",
+   "line": 249.5,
+   "model_version": "sm-1",
+   "p_over": 0.04,
+   "p_push": 0.0,
+   "p_under": 0.96,
+   "projection_mean": 110.965844,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-e6c384e71ce8de5523e3d21a": {
+   "detail": {
+    "interval": [
+     -1,
+     217
+    ]
+   },
+   "forecast_at": "2026-12-02T23:47:03Z",
+   "forecast_id": "fc-e6c384e71ce8de5523e3d21a",
+   "kind": "scout",
+   "line": 207.5,
+   "model_version": "sm-1",
+   "p_over": 0.1242,
+   "p_push": 0.0,
+   "p_under": 0.8758,
+   "projection_mean": 115.88414,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-e6f39ff8dc46f945ce094128": {
+   "detail": {
+    "interval": [
+     -1,
+     217
+    ]
+   },
+   "forecast_at": "2026-12-02T23:47:03Z",
+   "forecast_id": "fc-e6f39ff8dc46f945ce094128",
+   "kind": "scout",
+   "line": 299.5,
+   "model_version": "sm-1",
+   "p_over": 0.015,
+   "p_push": 0.0,
+   "p_under": 0.985,
+   "projection_mean": 115.88414,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-ec4728c692afd668628e48fb": {
+   "detail": {
+    "interval": [
+     -1,
+     207
+    ]
+   },
+   "forecast_at": "2026-12-03T22:32:56Z",
+   "forecast_id": "fc-ec4728c692afd668628e48fb",
+   "kind": "scout",
+   "line": 200.5,
+   "model_version": "sm-1",
+   "p_over": 0.12,
+   "p_push": 0.0,
+   "p_under": 0.88,
+   "projection_mean": 110.965844,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  },
+  "fc-f369f3326276eb4d9035790f": {
+   "detail": {
+    "interval": [
+     -1,
+     217
+    ]
+   },
+   "forecast_at": "2026-12-02T23:47:03Z",
+   "forecast_id": "fc-f369f3326276eb4d9035790f",
+   "kind": "scout",
+   "line": 224.5,
+   "model_version": "sm-1",
+   "p_over": 0.07,
+   "p_push": 0.0,
+   "p_under": 0.93,
+   "projection_mean": 115.88414,
+   "reason_codes": [
+    "statistical_only",
+    "deterministic_quadrature",
+    "outside_validated_population",
+    "gp:unvalidated",
+    "gp_band:A"
+   ]
+  }
+ },
+ "golden_a3c58daf": {
+  "logs": [
+   {
+    "at": "2026-12-03T23:38:39Z",
+    "event_id": "nfl:espn:401873097",
+    "forecast_id": "fc-1ca8ca9075fa0a24c7925bca",
+    "key": "nfl:espn:401873097|nfl:player:espn:4432762|pass_yds|full_game",
+    "l10": null,
+    "lean": "under",
+    "line": 249.5,
+    "model": "sm-1",
+    "p_over": 0.0542,
+    "p_under": 0.9458,
+    "platform": "polymarket",
+    "player": "Shedeur Sanders",
+    "player_id": "nfl:player:espn:4432762",
+    "projection": 115.88414,
+    "reason": "role_low",
+    "record_id": "offer:s-a02d0f005620034cc0e70a45",
+    "rule": "sg-2",
+    "stat": "pass_yds",
+    "via": "forecast"
+   },
+   {
+    "at": "2026-12-03T23:38:39Z",
+    "event_id": "nfl:espn:401873097",
+    "forecast_id": "fc-18a74c7a2d4408c4be694731",
+    "key": "nfl:espn:401873097|nfl:player:espn:4432762|pass_yds|full_game",
+    "l10": null,
+    "lean": "under",
+    "line": 274.5,
+    "model": "sm-1",
+    "p_over": 0.035,
+    "p_under": 0.965,
+    "platform": "polymarket",
+    "player": "Shedeur Sanders",
+    "player_id": "nfl:player:espn:4432762",
+    "projection": 115.88414,
+    "reason": "role_low",
+    "record_id": "offer:s-fadc3dfd71d43b613fcbbcdf",
+    "rule": "sg-2",
+    "stat": "pass_yds",
+    "via": "forecast"
+   },
+   {
+    "at": "2026-12-03T23:38:39Z",
+    "event_id": "nfl:espn:401873097",
+    "forecast_id": "fc-e6f39ff8dc46f945ce094128",
+    "key": "nfl:espn:401873097|nfl:player:espn:4432762|pass_yds|full_game",
+    "l10": null,
+    "lean": "under",
+    "line": 299.5,
+    "model": "sm-1",
+    "p_over": 0.015,
+    "p_under": 0.985,
+    "platform": "polymarket",
+    "player": "Shedeur Sanders",
+    "player_id": "nfl:player:espn:4432762",
+    "projection": 115.88414,
+    "reason": "role_low",
+    "record_id": "offer:s-7b8dfcd9e936e80eea33bd09",
+    "rule": "sg-2",
+    "stat": "pass_yds",
+    "via": "forecast"
+   },
+   {
+    "at": "2026-12-03T23:38:39Z",
+    "event_id": "nfl:espn:401873097",
+    "forecast_id": "fc-0775cef938b395ae9d20bbc3",
+    "key": "nfl:espn:401873097|nfl:player:espn:4432762|pass_yds|full_game",
+    "l10": null,
+    "lean": "under",
+    "line": 324.5,
+    "model": "sm-1",
+    "p_over": 0.005,
+    "p_under": 0.995,
+    "platform": "polymarket",
+    "player": "Shedeur Sanders",
+    "player_id": "nfl:player:espn:4432762",
+    "projection": 115.88414,
+    "reason": "role_low",
+    "record_id": "offer:s-f6ecc0a46a5a7980ac88b240",
+    "rule": "sg-2",
+    "stat": "pass_yds",
+    "via": "forecast"
+   },
+   {
+    "at": "2026-12-03T23:38:39Z",
+    "event_id": "nfl:espn:401873099",
+    "forecast_id": "fc-8eb7aba5e56d21a6c93a9922",
+    "key": "nfl:espn:401873099|nfl:player:espn:4426339|pass_yds|full_game",
+    "l10": null,
+    "lean": "under",
+    "line": 224.5,
+    "model": "sm-1",
+    "p_over": 0.065,
+    "p_under": 0.935,
+    "platform": "polymarket",
+    "player": "Spencer Rattler",
+    "player_id": "nfl:player:espn:4426339",
+    "projection": 110.965844,
+    "reason": "role_low",
+    "record_id": "offer:s-a3ecb20ff98cacd6f9a240c2",
+    "rule": "sg-2",
+    "stat": "pass_yds",
+    "via": "forecast"
+   },
+   {
+    "at": "2026-12-03T23:38:39Z",
+    "event_id": "nfl:espn:401873099",
+    "forecast_id": "fc-e4795eb3412837f1a0f5d682",
+    "key": "nfl:espn:401873099|nfl:player:espn:4426339|pass_yds|full_game",
+    "l10": null,
+    "lean": "under",
+    "line": 249.5,
+    "model": "sm-1",
+    "p_over": 0.04,
+    "p_under": 0.96,
+    "platform": "polymarket",
+    "player": "Spencer Rattler",
+    "player_id": "nfl:player:espn:4426339",
+    "projection": 110.965844,
+    "reason": "role_low",
+    "record_id": "offer:s-01aa15647a1211a3f5ccbb59",
+    "rule": "sg-2",
+    "stat": "pass_yds",
+    "via": "forecast"
+   },
+   {
+    "at": "2026-12-03T23:38:39Z",
+    "event_id": "nfl:espn:401873099",
+    "forecast_id": "fc-7f72051352b11137bceb0977",
+    "key": "nfl:espn:401873099|nfl:player:espn:4426339|pass_yds|full_game",
+    "l10": null,
+    "lean": "under",
+    "line": 274.5,
+    "model": "sm-1",
+    "p_over": 0.02,
+    "p_under": 0.98,
+    "platform": "polymarket",
+    "player": "Spencer Rattler",
+    "player_id": "nfl:player:espn:4426339",
+    "projection": 110.965844,
+    "reason": "role_low",
+    "record_id": "offer:s-b4fb044e69efe57a1168358c",
+    "rule": "sg-2",
+    "stat": "pass_yds",
+    "via": "forecast"
+   },
+   {
+    "at": "2026-12-03T23:38:39Z",
+    "event_id": "nfl:espn:401873099",
+    "forecast_id": "fc-c93e635fccf63d21634faee1",
+    "key": "nfl:espn:401873099|nfl:player:espn:4426339|pass_yds|full_game",
+    "l10": null,
+    "lean": "under",
+    "line": 299.5,
+    "model": "sm-1",
+    "p_over": 0.01,
+    "p_under": 0.99,
+    "platform": "polymarket",
+    "player": "Spencer Rattler",
+    "player_id": "nfl:player:espn:4426339",
+    "projection": 110.965844,
+    "reason": "role_low",
+    "record_id": "offer:s-41bad9fb494eef9b3699b56b",
+    "rule": "sg-2",
+    "stat": "pass_yds",
+    "via": "forecast"
+   },
+   {
+    "at": "2026-12-03T23:38:39Z",
+    "event_id": "nfl:espn:401873105",
+    "forecast_id": "fc-c64a4e44f57ba451e0b95927",
+    "key": "nfl:espn:401873105|nfl:player:espn:4240391|pass_yds|full_game",
+    "l10": null,
+    "lean": "under",
+    "line": 199.5,
+    "model": "sm-1",
+    "p_over": 0.06,
+    "p_under": 0.94,
+    "platform": "polymarket",
+    "player": "Tommy DeVito",
+    "player_id": "nfl:player:espn:4240391",
+    "projection": 94.902051,
+    "reason": "role_low",
+    "record_id": "offer:s-856fb0f0cad9b37a57e9d48e",
+    "rule": "sg-2",
+    "stat": "pass_yds",
+    "via": "forecast"
+   },
+   {
+    "at": "2026-12-03T23:38:39Z",
+    "event_id": "nfl:espn:401873105",
+    "forecast_id": "fc-791bea30fea75056a8117891",
+    "key": "nfl:espn:401873105|nfl:player:espn:4240391|pass_yds|full_game",
+    "l10": null,
+    "lean": "under",
+    "line": 274.5,
+    "model": "sm-1",
+    "p_over": 0.005,
+    "p_under": 0.995,
+    "platform": "polymarket",
+    "player": "Tommy DeVito",
+    "player_id": "nfl:player:espn:4240391",
+    "projection": 94.902051,
+    "reason": "role_low",
+    "record_id": "offer:s-0111830e9db18890ceb5641a",
+    "rule": "sg-2",
+    "stat": "pass_yds",
+    "via": "forecast"
+   }
+  ],
+  "quotes": [
+   [
+    {
+     "d": [
+      1.88,
+      1.86
+     ],
+     "f": "fc-4a82f45522b7eead68e1e5bd",
+     "g": 1,
+     "l": 207.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "betrivers",
+     "r": "offer:s-df6eef6e8a6fe4b845952ee1",
+     "su": null,
+     "t": "2026-12-03T23:34:17Z",
+     "v": "main",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.8758,
+      "v": "cf-2"
+     }
+    },
+    {
+     "d": [
+      1.87,
+      1.87
+     ],
+     "f": "fc-0ec15639a235f5c9f88831ec",
+     "g": 1,
+     "l": 202.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "bovada",
+     "r": "offer:s-c6c3091b1aa7d6090aa52330",
+     "su": null,
+     "t": "2026-12-03T23:35:41Z",
+     "v": "main",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.8608,
+      "v": "cf-2"
+     }
+    },
+    {
+     "d": [
+      1.877193,
+      1.877193
+     ],
+     "f": "fc-7f75016fcfb0b8ee689f0938",
+     "g": 1,
+     "l": 202.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "fanduel",
+     "r": "offer:s-173b1565a94582983b163716",
+     "su": null,
+     "t": "2026-12-03T23:34:32Z",
+     "v": "main",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.8608,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": null,
+     "g": 1,
+     "l": 124.5,
+     "o": [
+      0,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-8bec64385b3f80b3f10e81f6",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung"
+    },
+    {
+     "f": "fc-4faafca78542c57fa506f190",
+     "g": 1,
+     "k": [
+      0.8,
+      0.82
+     ],
+     "l": 149.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-f68606880825713927ce0a2e",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.6366,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-dadeb3fcaf381bbb108c2928",
+     "g": 1,
+     "k": [
+      0.67,
+      0.69
+     ],
+     "l": 174.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-d52ddcbd49caf00e2d11de6a",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.7708,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-a384d321aaab45ecf0c3750f",
+     "g": 1,
+     "k": [
+      0.51,
+      0.53
+     ],
+     "l": 199.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-a7c9138bced0e6e728c3e5e3",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.855,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-f369f3326276eb4d9035790f",
+     "g": 1,
+     "k": [
+      0.38,
+      0.4
+     ],
+     "l": 224.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "polymarket",
+     "r": "offer:s-696dc13acbe62fbcee11ce74",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.93,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-1ca8ca9075fa0a24c7925bca",
+     "g": 1,
+     "k": [
+      0.27,
+      0.29
+     ],
+     "l": 249.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "polymarket",
+     "r": "offer:s-a02d0f005620034cc0e70a45",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "b": "role_low",
+      "t": "Held: the line is more than double the projection",
+      "v": "rg-1203"
+     }
+    },
+    {
+     "f": "fc-18a74c7a2d4408c4be694731",
+     "g": 1,
+     "k": [
+      0.5,
+      0.52
+     ],
+     "l": 274.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-fadc3dfd71d43b613fcbbcdf",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "b": "role_low",
+      "t": "Held: the line is more than double the projection",
+      "v": "rg-1203"
+     }
+    },
+    {
+     "f": "fc-e6f39ff8dc46f945ce094128",
+     "g": 1,
+     "k": [
+      0.5,
+      0.52
+     ],
+     "l": 299.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-7b8dfcd9e936e80eea33bd09",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "b": "role_low",
+      "t": "Held: the line is more than double the projection",
+      "v": "rg-1203"
+     }
+    },
+    {
+     "f": "fc-0775cef938b395ae9d20bbc3",
+     "g": 1,
+     "k": [
+      0.5,
+      0.52
+     ],
+     "l": 324.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-f6ecc0a46a5a7980ac88b240",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "b": "role_low",
+      "t": "Held: the line is more than double the projection",
+      "v": "rg-1203"
+     }
+    },
+    {
+     "f": "fc-aa35b0d992ec84f872805a8f",
+     "g": 1,
+     "l": 202.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "prizepicks",
+     "r": "offer:s-773903ae6aa9863013c12c51",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "standard",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.8608,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-c382598f5f24d38ce978fad5",
+     "g": 1,
+     "l": 201.5,
+     "m": [
+      1.0,
+      1.0
+     ],
+     "o": [
+      1,
+      1
+     ],
+     "p": "underdog",
+     "r": "offer:s-ab4dbfee34018d80a5cc0abe",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "standard",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.8558,
+      "v": "cf-2"
+     }
+    },
+    {
+     "d": [
+      1.89,
+      1.87
+     ],
+     "f": "fc-e6c384e71ce8de5523e3d21a",
+     "g": 1,
+     "l": 207.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "unibet_au",
+     "r": "offer:s-4e350206c51abe0275e58417",
+     "su": null,
+     "t": "2026-12-03T23:36:15Z",
+     "v": "main",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.8758,
+      "v": "cf-2"
+     }
+    }
+   ],
+   [
+    {
+     "d": [
+      1.84,
+      1.83
+     ],
+     "f": "fc-62835d5e629b706531f88536",
+     "g": 1,
+     "l": 203.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "betrivers",
+     "r": "offer:s-afdb572a153327bada5732b1",
+     "su": null,
+     "t": "2026-12-03T23:34:21Z",
+     "v": "main",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.8805,
+      "v": "cf-2"
+     }
+    },
+    {
+     "d": [
+      1.87,
+      1.87
+     ],
+     "f": "fc-3739d71608f9a5c26cd0c748",
+     "g": 1,
+     "l": 199.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "bovada",
+     "r": "offer:s-5d3fd308f6eb0dc36f63d157",
+     "su": null,
+     "t": "2026-12-03T23:35:40Z",
+     "v": "main",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.88,
+      "v": "cf-2"
+     }
+    },
+    {
+     "d": [
+      1.877193,
+      1.877193
+     ],
+     "f": "fc-ec4728c692afd668628e48fb",
+     "g": 1,
+     "l": 200.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "fanduel",
+     "r": "offer:s-a8ab11b02c03194202cd1498",
+     "su": null,
+     "t": "2026-12-03T23:34:38Z",
+     "v": "main",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.88,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": null,
+     "g": 1,
+     "l": 99.5,
+     "o": [
+      0,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-d4779494747d41b4fd3e5b94",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung"
+    },
+    {
+     "f": null,
+     "g": 1,
+     "l": 124.5,
+     "o": [
+      0,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-5933a2924ce20bdcd38a2dc4",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung"
+    },
+    {
+     "f": "fc-00a40ebbc87a721016af3165",
+     "g": 1,
+     "k": [
+      0.8,
+      0.82
+     ],
+     "l": 149.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-f1427f59ec3abf2216533449",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.6805,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-d437e0aab6a6a21f0f982e69",
+     "g": 1,
+     "k": [
+      0.68,
+      0.7
+     ],
+     "l": 174.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "polymarket",
+     "r": "offer:s-a0605f803cc3c547e1cc575b",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.8,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-5bc9651bbadaa6c24e1ee479",
+     "g": 1,
+     "k": [
+      0.54,
+      0.56
+     ],
+     "l": 199.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-bcc371d2bcdbec9b73d8af31",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.88,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-8eb7aba5e56d21a6c93a9922",
+     "g": 1,
+     "k": [
+      0.39,
+      0.41
+     ],
+     "l": 224.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "polymarket",
+     "r": "offer:s-a3ecb20ff98cacd6f9a240c2",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "b": "role_low",
+      "t": "Held: the line is more than double the projection",
+      "v": "rg-1203"
+     }
+    },
+    {
+     "f": "fc-e4795eb3412837f1a0f5d682",
+     "g": 1,
+     "k": [
+      0.5,
+      0.52
+     ],
+     "l": 249.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-01aa15647a1211a3f5ccbb59",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "b": "role_low",
+      "t": "Held: the line is more than double the projection",
+      "v": "rg-1203"
+     }
+    },
+    {
+     "f": "fc-7f72051352b11137bceb0977",
+     "g": 1,
+     "k": [
+      0.19,
+      0.21
+     ],
+     "l": 274.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-b4fb044e69efe57a1168358c",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "b": "role_low",
+      "t": "Held: the line is more than double the projection",
+      "v": "rg-1203"
+     }
+    },
+    {
+     "f": "fc-c93e635fccf63d21634faee1",
+     "g": 1,
+     "k": [
+      0.15,
+      0.17
+     ],
+     "l": 299.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-41bad9fb494eef9b3699b56b",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "b": "role_low",
+      "t": "Held: the line is more than double the projection",
+      "v": "rg-1203"
+     }
+    },
+    {
+     "f": "fc-3a509644f3d8256580589ee3",
+     "g": 1,
+     "l": 199.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "prizepicks",
+     "r": "offer:s-7f479afa3a95adb1e3289fff",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "standard",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.88,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-1e186bba2d12339053e077db",
+     "g": 1,
+     "l": 200.5,
+     "m": [
+      1.0,
+      1.0
+     ],
+     "o": [
+      1,
+      1
+     ],
+     "p": "underdog",
+     "r": "offer:s-8513acb683b693818f98ffbf",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "standard",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.88,
+      "v": "cf-2"
+     }
+    },
+    {
+     "d": [
+      1.84,
+      1.83
+     ],
+     "f": "fc-177521d85f36ac67c4639183",
+     "g": 1,
+     "l": 203.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "unibet_au",
+     "r": "offer:s-fdc00e4694dcf226e8954db7",
+     "su": null,
+     "t": "2026-12-03T23:36:21Z",
+     "v": "main",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.8805,
+      "v": "cf-2"
+     }
+    }
+   ],
+   [
+    {
+     "d": [
+      1.86,
+      1.88
+     ],
+     "f": "fc-7114bcc171b2b38b0e70b2f2",
+     "g": 1,
+     "l": 172.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "betrivers",
+     "r": "offer:s-1a1212dbee745917abdd8e9e",
+     "su": null,
+     "t": "2026-12-03T23:34:56Z",
+     "v": "main",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.88,
+      "v": "cf-2"
+     }
+    },
+    {
+     "d": [
+      1.87,
+      1.87
+     ],
+     "f": "fc-45d7125c01b5007914c05fb1",
+     "g": 1,
+     "l": 169.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "bovada",
+     "r": "offer:s-de5aa8066e7101fc3f399480",
+     "su": null,
+     "t": "2026-12-03T23:35:46Z",
+     "v": "main",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.8747,
+      "v": "cf-2"
+     }
+    },
+    {
+     "d": [
+      1.877193,
+      1.877193
+     ],
+     "f": "fc-5c4a83df4b6866a4d4a7a608",
+     "g": 1,
+     "l": 164.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "fanduel",
+     "r": "offer:s-c5d8e70d87deb09cc699dd34",
+     "su": null,
+     "t": "2026-12-03T23:35:07Z",
+     "v": "main",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.855,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-20c886434f2f7586d1782e35",
+     "g": 1,
+     "k": [
+      0.9,
+      0.92
+     ],
+     "l": 99.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "polymarket",
+     "r": "offer:s-7d31d7496b297c001e646708",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "Lean",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.505,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-be8ce607e842a929c868a300",
+     "g": 1,
+     "k": [
+      0.75,
+      0.77
+     ],
+     "l": 124.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "polymarket",
+     "r": "offer:s-593a1600797ed869472591c8",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.6592,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-9c172f1f6023dbbec839940a",
+     "g": 1,
+     "k": [
+      0.63,
+      0.65
+     ],
+     "l": 149.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-ea830eb35dd5e3f0222e84fb",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.7997,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-183d3a03102defbf4547ca6f",
+     "g": 1,
+     "k": [
+      0.5,
+      0.52
+     ],
+     "l": 174.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-5ded397790bd06b3b620c077",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.8847,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-c64a4e44f57ba451e0b95927",
+     "g": 1,
+     "k": [
+      0.34,
+      0.36
+     ],
+     "l": 199.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-856fb0f0cad9b37a57e9d48e",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "b": "role_low",
+      "t": "Held: the line is more than double the projection",
+      "v": "rg-1203"
+     }
+    },
+    {
+     "f": null,
+     "g": 1,
+     "l": 224.5,
+     "o": [
+      0,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-5f17936c86a075b2ddc1a21f",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung"
+    },
+    {
+     "f": null,
+     "g": 1,
+     "l": 249.5,
+     "o": [
+      0,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-69dd99c91d6c1ad8b910112c",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung"
+    },
+    {
+     "f": "fc-791bea30fea75056a8117891",
+     "g": 1,
+     "k": [
+      0.1,
+      0.12
+     ],
+     "l": 274.5,
+     "o": [
+      1,
+      0
+     ],
+     "p": "polymarket",
+     "r": "offer:s-0111830e9db18890ceb5641a",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "ladder_rung",
+     "x": {
+      "b": "role_low",
+      "t": "Held: the line is more than double the projection",
+      "v": "rg-1203"
+     }
+    },
+    {
+     "f": "fc-b348c4f3bade3824355c9616",
+     "g": 1,
+     "l": 166.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "prizepicks",
+     "r": "offer:s-0f97ec688548ea3a3687d297",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "standard",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.8647,
+      "v": "cf-2"
+     }
+    },
+    {
+     "f": "fc-b8bc71745e195f2ae389c59d",
+     "g": 1,
+     "l": 164.5,
+     "m": [
+      1.0,
+      1.0
+     ],
+     "o": [
+      1,
+      1
+     ],
+     "p": "underdog",
+     "r": "offer:s-4333167d96534d24e2b16ec7",
+     "su": null,
+     "t": "2026-12-03T23:33:50Z",
+     "v": "standard",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.855,
+      "v": "cf-2"
+     }
+    },
+    {
+     "d": [
+      1.87,
+      1.89
+     ],
+     "f": "fc-80163cb67fe129c941fdfa4c",
+     "g": 1,
+     "l": 172.5,
+     "o": [
+      1,
+      1
+     ],
+     "p": "unibet_au",
+     "r": "offer:s-b484c460c3134e46490444df",
+     "su": null,
+     "t": "2026-12-03T23:36:31Z",
+     "v": "main",
+     "x": {
+      "c": null,
+      "cw": [],
+      "gp": "sports-gp-1",
+      "gr": "A",
+      "ln": "under",
+      "n": 0,
+      "pl": 0.88,
+      "v": "cf-2"
+     }
+    }
+   ]
+  ]
+ },
+ "league": "nfl",
+ "now": "2026-12-03T23:38:39Z",
+ "rows": [
+  {
+   "alternates": [],
+   "event_id": "nfl:espn:401873097",
+   "kalshi": [],
+   "key": "nfl:espn:401873097|nfl:player:espn:4432762|pass_yds|full_game",
+   "market": null,
+   "player": "Shedeur Sanders",
+   "player_id": "nfl:player:espn:4432762",
+   "quotes": [
+    {
+     "availability": "open",
+     "forecast_id": "fc-4a82f45522b7eead68e1e5bd",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:34:17Z",
+     "line": 207.5,
+     "observed_at": "2026-12-03T23:34:17Z",
+     "platform": "betrivers",
+     "promotional": false,
+     "record_id": "offer:s-df6eef6e8a6fe4b845952ee1",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.88,
+       "price_format": "decimal",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.86,
+       "price_format": "decimal",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "main"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-0ec15639a235f5c9f88831ec",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:35:41Z",
+     "line": 202.5,
+     "observed_at": "2026-12-03T23:35:41Z",
+     "platform": "bovada",
+     "promotional": false,
+     "record_id": "offer:s-c6c3091b1aa7d6090aa52330",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.87,
+       "price_format": "decimal",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.87,
+       "price_format": "decimal",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "main"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-7f75016fcfb0b8ee689f0938",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:34:32Z",
+     "line": 202.5,
+     "observed_at": "2026-12-03T23:34:32Z",
+     "platform": "fanduel",
+     "promotional": false,
+     "record_id": "offer:s-173b1565a94582983b163716",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.877193,
+       "price_format": "decimal",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.877193,
+       "price_format": "decimal",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "main"
+    },
+    {
+     "availability": "open",
+     "forecast_id": null,
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 124.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-8bec64385b3f80b3f10e81f6",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-4faafca78542c57fa506f190",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 149.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-f68606880825713927ce0a2e",
+     "sides": [
+      {
+       "ask": 0.82,
+       "bid": 0.8,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-dadeb3fcaf381bbb108c2928",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 174.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-d52ddcbd49caf00e2d11de6a",
+     "sides": [
+      {
+       "ask": 0.69,
+       "bid": 0.67,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-a384d321aaab45ecf0c3750f",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 199.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-a7c9138bced0e6e728c3e5e3",
+     "sides": [
+      {
+       "ask": 0.53,
+       "bid": 0.51,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-f369f3326276eb4d9035790f",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 224.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-696dc13acbe62fbcee11ce74",
+     "sides": [
+      {
+       "ask": 0.4,
+       "bid": 0.38,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "ask": 0.71,
+       "bid": 0.69,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-1ca8ca9075fa0a24c7925bca",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 249.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-a02d0f005620034cc0e70a45",
+     "sides": [
+      {
+       "ask": 0.29,
+       "bid": 0.27,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "ask": 0.81,
+       "bid": 0.79,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-18a74c7a2d4408c4be694731",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 274.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-fadc3dfd71d43b613fcbbcdf",
+     "sides": [
+      {
+       "ask": 0.52,
+       "bid": 0.5,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-e6f39ff8dc46f945ce094128",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 299.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-7b8dfcd9e936e80eea33bd09",
+     "sides": [
+      {
+       "ask": 0.52,
+       "bid": 0.5,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-0775cef938b395ae9d20bbc3",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 324.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-f6ecc0a46a5a7980ac88b240",
+     "sides": [
+      {
+       "ask": 0.52,
+       "bid": 0.5,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-aa35b0d992ec84f872805a8f",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 202.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "prizepicks",
+     "promotional": false,
+     "record_id": "offer:s-773903ae6aa9863013c12c51",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "standard"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-c382598f5f24d38ce978fad5",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 201.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "underdog",
+     "promotional": false,
+     "record_id": "offer:s-ab4dbfee34018d80a5cc0abe",
+     "sides": [
+      {
+       "multiplier": 1.0,
+       "offered": true,
+       "side": "over"
+      },
+      {
+       "multiplier": 1.0,
+       "offered": true,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "standard"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-e6c384e71ce8de5523e3d21a",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:36:15Z",
+     "line": 207.5,
+     "observed_at": "2026-12-03T23:36:15Z",
+     "platform": "unibet_au",
+     "promotional": false,
+     "record_id": "offer:s-4e350206c51abe0275e58417",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.89,
+       "price_format": "decimal",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.87,
+       "price_format": "decimal",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "main"
+    }
+   ],
+   "stat": "pass_yds"
+  },
+  {
+   "alternates": [],
+   "event_id": "nfl:espn:401873099",
+   "kalshi": [],
+   "key": "nfl:espn:401873099|nfl:player:espn:4426339|pass_yds|full_game",
+   "market": null,
+   "player": "Spencer Rattler",
+   "player_id": "nfl:player:espn:4426339",
+   "quotes": [
+    {
+     "availability": "open",
+     "forecast_id": "fc-62835d5e629b706531f88536",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:34:21Z",
+     "line": 203.5,
+     "observed_at": "2026-12-03T23:34:21Z",
+     "platform": "betrivers",
+     "promotional": false,
+     "record_id": "offer:s-afdb572a153327bada5732b1",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.84,
+       "price_format": "decimal",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.83,
+       "price_format": "decimal",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "main"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-3739d71608f9a5c26cd0c748",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:35:40Z",
+     "line": 199.5,
+     "observed_at": "2026-12-03T23:35:40Z",
+     "platform": "bovada",
+     "promotional": false,
+     "record_id": "offer:s-5d3fd308f6eb0dc36f63d157",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.87,
+       "price_format": "decimal",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.87,
+       "price_format": "decimal",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "main"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-ec4728c692afd668628e48fb",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:34:38Z",
+     "line": 200.5,
+     "observed_at": "2026-12-03T23:34:38Z",
+     "platform": "fanduel",
+     "promotional": false,
+     "record_id": "offer:s-a8ab11b02c03194202cd1498",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.877193,
+       "price_format": "decimal",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.877193,
+       "price_format": "decimal",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "main"
+    },
+    {
+     "availability": "open",
+     "forecast_id": null,
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 99.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-d4779494747d41b4fd3e5b94",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": null,
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 124.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-5933a2924ce20bdcd38a2dc4",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-00a40ebbc87a721016af3165",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 149.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-f1427f59ec3abf2216533449",
+     "sides": [
+      {
+       "ask": 0.82,
+       "bid": 0.8,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-d437e0aab6a6a21f0f982e69",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 174.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-a0605f803cc3c547e1cc575b",
+     "sides": [
+      {
+       "ask": 0.7,
+       "bid": 0.68,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "ask": 0.44,
+       "bid": 0.42,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-5bc9651bbadaa6c24e1ee479",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 199.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-bcc371d2bcdbec9b73d8af31",
+     "sides": [
+      {
+       "ask": 0.56,
+       "bid": 0.54,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-8eb7aba5e56d21a6c93a9922",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 224.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-a3ecb20ff98cacd6f9a240c2",
+     "sides": [
+      {
+       "ask": 0.41,
+       "bid": 0.39,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "ask": 0.7,
+       "bid": 0.68,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-e4795eb3412837f1a0f5d682",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 249.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-01aa15647a1211a3f5ccbb59",
+     "sides": [
+      {
+       "ask": 0.52,
+       "bid": 0.5,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-7f72051352b11137bceb0977",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 274.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-b4fb044e69efe57a1168358c",
+     "sides": [
+      {
+       "ask": 0.21,
+       "bid": 0.19,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-c93e635fccf63d21634faee1",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 299.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-41bad9fb494eef9b3699b56b",
+     "sides": [
+      {
+       "ask": 0.17,
+       "bid": 0.15,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-3a509644f3d8256580589ee3",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 199.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "prizepicks",
+     "promotional": false,
+     "record_id": "offer:s-7f479afa3a95adb1e3289fff",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "standard"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-1e186bba2d12339053e077db",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 200.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "underdog",
+     "promotional": false,
+     "record_id": "offer:s-8513acb683b693818f98ffbf",
+     "sides": [
+      {
+       "multiplier": 1.0,
+       "offered": true,
+       "side": "over"
+      },
+      {
+       "multiplier": 1.0,
+       "offered": true,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "standard"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-177521d85f36ac67c4639183",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:36:21Z",
+     "line": 203.5,
+     "observed_at": "2026-12-03T23:36:21Z",
+     "platform": "unibet_au",
+     "promotional": false,
+     "record_id": "offer:s-fdc00e4694dcf226e8954db7",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.84,
+       "price_format": "decimal",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.83,
+       "price_format": "decimal",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "main"
+    }
+   ],
+   "stat": "pass_yds"
+  },
+  {
+   "alternates": [],
+   "event_id": "nfl:espn:401873105",
+   "kalshi": [],
+   "key": "nfl:espn:401873105|nfl:player:espn:4240391|pass_yds|full_game",
+   "market": null,
+   "player": "Tommy DeVito",
+   "player_id": "nfl:player:espn:4240391",
+   "quotes": [
+    {
+     "availability": "open",
+     "forecast_id": "fc-7114bcc171b2b38b0e70b2f2",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:34:56Z",
+     "line": 172.5,
+     "observed_at": "2026-12-03T23:34:56Z",
+     "platform": "betrivers",
+     "promotional": false,
+     "record_id": "offer:s-1a1212dbee745917abdd8e9e",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.86,
+       "price_format": "decimal",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.88,
+       "price_format": "decimal",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "main"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-45d7125c01b5007914c05fb1",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:35:46Z",
+     "line": 169.5,
+     "observed_at": "2026-12-03T23:35:46Z",
+     "platform": "bovada",
+     "promotional": false,
+     "record_id": "offer:s-de5aa8066e7101fc3f399480",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.87,
+       "price_format": "decimal",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.87,
+       "price_format": "decimal",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "main"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-5c4a83df4b6866a4d4a7a608",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:35:07Z",
+     "line": 164.5,
+     "observed_at": "2026-12-03T23:35:07Z",
+     "platform": "fanduel",
+     "promotional": false,
+     "record_id": "offer:s-c5d8e70d87deb09cc699dd34",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.877193,
+       "price_format": "decimal",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.877193,
+       "price_format": "decimal",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "main"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-20c886434f2f7586d1782e35",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 99.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-7d31d7496b297c001e646708",
+     "sides": [
+      {
+       "ask": 0.92,
+       "bid": 0.9,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "ask": 0.24,
+       "bid": 0.22,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-be8ce607e842a929c868a300",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 124.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-593a1600797ed869472591c8",
+     "sides": [
+      {
+       "ask": 0.77,
+       "bid": 0.75,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "ask": 0.35,
+       "bid": 0.33,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-9c172f1f6023dbbec839940a",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 149.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-ea830eb35dd5e3f0222e84fb",
+     "sides": [
+      {
+       "ask": 0.65,
+       "bid": 0.63,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-183d3a03102defbf4547ca6f",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 174.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-5ded397790bd06b3b620c077",
+     "sides": [
+      {
+       "ask": 0.52,
+       "bid": 0.5,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-c64a4e44f57ba451e0b95927",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 199.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-856fb0f0cad9b37a57e9d48e",
+     "sides": [
+      {
+       "ask": 0.36,
+       "bid": 0.34,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": null,
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 224.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-5f17936c86a075b2ddc1a21f",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": null,
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 249.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-69dd99c91d6c1ad8b910112c",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-791bea30fea75056a8117891",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 274.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "polymarket",
+     "promotional": false,
+     "record_id": "offer:s-0111830e9db18890ceb5641a",
+     "sides": [
+      {
+       "ask": 0.12,
+       "bid": 0.1,
+       "multiplier": null,
+       "offered": true,
+       "price_format": "exchange_yes_no",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": false,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "ladder_rung"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-b348c4f3bade3824355c9616",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 166.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "prizepicks",
+     "promotional": false,
+     "record_id": "offer:s-0f97ec688548ea3a3687d297",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "standard"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-b8bc71745e195f2ae389c59d",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:33:50Z",
+     "line": 164.5,
+     "observed_at": "2026-12-03T23:33:50Z",
+     "platform": "underdog",
+     "promotional": false,
+     "record_id": "offer:s-4333167d96534d24e2b16ec7",
+     "sides": [
+      {
+       "multiplier": 1.0,
+       "offered": true,
+       "side": "over"
+      },
+      {
+       "multiplier": 1.0,
+       "offered": true,
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "standard"
+    },
+    {
+     "availability": "open",
+     "forecast_id": "fc-80163cb67fe129c941fdfa4c",
+     "gradable": true,
+     "last_seen_at": "2026-12-03T23:36:31Z",
+     "line": 172.5,
+     "observed_at": "2026-12-03T23:36:31Z",
+     "platform": "unibet_au",
+     "promotional": false,
+     "record_id": "offer:s-b484c460c3134e46490444df",
+     "sides": [
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.87,
+       "price_format": "decimal",
+       "side": "over"
+      },
+      {
+       "multiplier": null,
+       "offered": true,
+       "price": 1.89,
+       "price_format": "decimal",
+       "side": "under"
+      }
+     ],
+     "source_updated_at": null,
+     "variant": "main"
+    }
+   ],
+   "stat": "pass_yds"
+  }
+ ]
+}

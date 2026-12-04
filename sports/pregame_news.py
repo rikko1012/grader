@@ -3,7 +3,8 @@ starting within SPORTS_NEWS_GAME_H hours - the game summary's injury list and st
 to <SPORTS_DATA_DIR>/pregame_news.db with the time each was observed. Research input, with ONE exception: the av-1
 availability hold (sports/availability.py, 2026-11-09) reads ESPN's designation of each listed injury entry
 (fantasyStatus / returnDate) and the NFL game-day lineup flags, read-only, to hold the lines of players ruled out.
-No grade, chance, forecast or projection reads it.
+No grade, chance, forecast or projection reads it. ro-1 input CAPTURE (sports/model/ro1.py, 2026-12-04) reads it
+read-only from the forward job into shadow.db only (research rows linked to the live sm-1 revision, never shown).
 
 Sources are the reads the service already makes, through the same caches:
   injury report  worker._espn_injuries_raw (30-min cache shared with ingest / games)   -> kind injury  (scope league)

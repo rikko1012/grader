@@ -389,8 +389,11 @@ def guard_reason(f, league, rid=None, held=(), chances=()):
         return "model not validated for this market: projection only"     # contained (A9a 4) or failed gate
     # ct-1b (owner 2026-11-08): an owner-released league's failed-gate markets are legs like any other (stakes stay 0)
     side = f.chosen_side
-    code = board_view.sanity_check(f.projection_mean, f.line, side if side in ("over", "under") else None,
-                                   chances=(getattr(f, "p_over", None), getattr(f, "p_under", None)) + tuple(chances))
+    allc = (getattr(f, "p_over", None), getattr(f, "p_under", None)) + tuple(chances)
+    code = board_view.sanity_check(f.projection_mean, f.line, side if side in ("over", "under") else None, chances=allc)
+    # ue-1204: re-checked here from the forecast itself (model + its own reason codes + the chances), so a leg is refused
+    # even when the board's sanity.json is unreadable or predates this forecast (no market or history input needed)
+    code = code or board_view.unsupported_check(league, f.model_version, getattr(f, "reason_codes", None), allc)
     if code is None and (rid, f.forecast_id) in held:
         code = (held.get((rid, f.forecast_id)) if isinstance(held, dict) else None) or "l10_contra"
         if code not in board_view.SANITY_TEXT:
@@ -460,6 +463,11 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
         g = guard_reason(f, o.league, rid, held, (po, pu))
         if g:
             return g, None
+        wh = grade_rules.withheld(o.league, rid) if board_view.chance_withhold_on() else None
+        if wh and (wh == board_view.CW_VERSION or board_view.cw_all_held_on()):
+            # cw-1204 / cw-1204b: the board shows no chance -> no leg (SPORTS_CW_ALL_HELD=0 at once refuses only round 1's
+            # marks, before the next snapshot rewrites grade_marks.json - = picks.check's withheld_at_track)
+            return "chance withheld on this held line", None
     q = o.side(side)
     if q is None or not q.offered:
         return "chosen side not offered", None

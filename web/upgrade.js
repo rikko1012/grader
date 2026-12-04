@@ -271,6 +271,7 @@
     if (s.offer_fact && s.offer_fact.actionable === false) return s.offer_fact.label || s.offer_fact.text;     /* os-3: no pick on this line */
     if (!sd) return "No lean";
     if (s.side && sd !== s.side) return `Grader side is ${cap(s.side)}`;
+    if (s.chance_withheld && s.grade) return `${s.grade} ${cap(sd)}${s.hold && s.hold.short ? ` · ${s.hold.short}` : ""}`;     /* ecw-1: a held soccer / tennis Lean names its hold (= workspace_genie._verdict) */
     if (s.hold) return s.hold.short ? `No grade: ${s.hold.short}` : `Research estimate ${cap(sd)}`;     /* sports rows name why (owner 2026-11-12) */
     if (s.line_chance) return `Grader's chance at this line: ${cap(sd)}`;      /* another book's line, read from the saved distribution: no letter */
     if (s.grade) return `${s.grade} ${cap(sd)}`;      /* NBA / NFL letters are released (ct-1b, owner 2026-11-08): no research tag */
@@ -605,7 +606,12 @@
         const row = r && r.event.id === l.event_id ? r : null, got = chk && !chk.transport && chk.legs && chk.legs[l.id];
         let st = "unknown", from = null, to = null;
         const rowAt = row ? Date.parse(row.event.lock_utc || row.event.start_utc || "") : NaN;      /* the row's start by the SERVER's clock too */
+        /* combined-1204 review: a leg whose live record withholds its chance (held since generation) is refused here, before
+           any recheck: the slip reads needs_recheck and the hub / EV cards print no chance for it (owner: no unsupported
+           percentage on held rows, Auto-build included). The held line keeps its line and the hold reason. */
+        const held = !!(row && row.scout && row.scout.chance_withheld);
         if ((Number.isFinite(t) && t <= now) || (row && (row.event.status === "started" || (Number.isFinite(rowAt) && rowAt <= now))) || (got && got.state === "started")) st = "started";
+        else if (held) st = "refused";
         else if (got && got.state === "retry") st = "unknown";      /* the server could not check this leg: nothing is claimed either way */
         else if (got) { st = got.state; from = got.from; to = got.to; }
         else if (row) {
@@ -617,7 +623,7 @@
         if (!Number.isFinite(t)) untimed++; else if (t > now) next = Math.min(next, t);
         const text = st === "started" ? "Started" : st === "withdrawn" ? "No longer on the board" : st === "side" ? `${cap(l.side)} no longer offered`
           : st === "moved" ? (from != null && to != null ? `Line moved ${from} → ${to}` : (got && got.state === "moved" && got.text) || "Offer changed since generation")
-          : st === "refused" ? ((got && got.text) || "Did not pass recheck") : st === "unchanged" ? "Unchanged since generation" : "";
+          : st === "refused" ? (held ? ((row.scout.hold && (row.scout.hold.reason || row.scout.hold.short)) || "Grader shows no chance on this line") : (got && got.text) || "Did not pass recheck") : st === "unchanged" ? "Unchanged since generation" : "";
         legsOut[l.id] = sl.legs[l.id] = { state: st, text, from, to };
         if (st === "started") { nStarted++; sl.started++; } else if (st !== "unchanged" && st !== "unknown") changed++;
       }
@@ -925,8 +931,16 @@
      display copy (shown_d, excl_push legs only), else the saved raw chance */
   function legPrinted(l) {
     const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), now = r && r.event.id === l.event_id ? chanceOf(r, l.side) : null;
+    /* combined-1204 fix 1c: a draft (untracked) leg is a current surface - its line held since it was added prints no chance
+       (not the saved one); tracking it is refused (check_leg). Tracked receipts keep theirs ("Model estimate when tracked"). */
+    if (r && r.event.id === l.event_id && r.scout && r.scout.chance_withheld) return null;
     if (isNum(now) && isNum(l.shown_p) && Math.abs(now - l.shown_p) < 1e-9) return printedChanceOf(r, l.side);
     return isNum(l.shown_d) ? l.shown_d : l.shown_p;
+  }
+  /* combined-1204 fix 1c: the draft leg's line is held now (its live record withholds the chance) */
+  function legWithheld(l) {
+    const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id));
+    return !!(r && r.event.id === l.event_id && r.scout && r.scout.chance_withheld);
   }
   function legLabel(l) {
     const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id));
@@ -938,7 +952,7 @@
     const evText = leg2 ? "" : legEv && c && c.ok && legEv.index === position - 1 && Number(legEv.line) === Number(l.line) ? ` · <span class="u-leg-ev">Pick EV ${pct(legEv.ev)}</span>` : "";
     const below = leg2 && leg2.below, need2 = below ? `<p class="u-below">Below the ${pct(leg2.need)} each leg needs</p>` : "";
     const problems = c && !c.ok ? `<div class="u-problems">${c.problems.map((p) => `<p>${esc(p.text)}${p.swap ? ` <button class="u-btn" type="button" data-u="swap" data-id="${esc(l.id)}">Use current offer</button>` : ""}${p.retry ? ` <button class="u-btn" type="button" data-u="check">Check again</button>` : ""}</p>`).join("")}</div>` : "";
-    const label = legLabel(l), against = /^(?:Grader|Scout) side/.test(label), read = against ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
+    const label = legLabel(l), against = /^(?:Grader|Scout) side/.test(label), read = against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
     const notes = legNotes(l), adv = T.advice && T.advice.sig === sig() ? T.advice.legs[l.id] : null, rep = adv && adv.replacement;
     const noteHtml = notes.length ? `<div class="u-leg-notes">${notes.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` : "";
     const advHtml = adv && (adv.band || rep) ? `<p class="u-leg-advice">${adv.band ? esc(adv.band) + "." : ""}${rep ? ` ${adv.in_pool ? "Ranks higher here" : "Best replacement"}: ${esc(rep.player)} ${cap(rep.side)} ${esc(rep.line)} ${esc(rep.stat_label)}, ${esc(rep.period_label)} · ${pct(rep.p)}<button class="u-btn" type="button" data-u="replace" data-id="${esc(l.id)}">Swap in</button>` : ""}</p>` : "";
@@ -1014,7 +1028,7 @@
   function receiptHtml(r) {
     const st = r.status, open = T.openPick === r.id, scoutSide = cap(r.scout_side || ""), against = r.scout_side && r.side !== r.scout_side;
     const read = `${r.grade || r.hold || (r.research ? "Research estimate" : "Lean")} ${scoutSide}`.trim();
-    const kv = [["Chance you saw", r.displayed_p == null ? "None saved for this side" : pct(r.displayed_p)], ["Grader read", read],
+    const kv = [[r.chance_label || "Model estimate when tracked", r.displayed_p == null ? "None saved for this side" : pct(r.displayed_p)], ["Grader read", read],
       ...("units_model" in r && r.units != null && scoutSide ? [["Grader stake", `${r.units}U on ${scoutSide}`]] : []),   /* ua-1 receipts: the stake shown when tracked */
       ...(against ? [["Your side", `${cap(r.side)}, against Grader`]] : []),
       ["Projection", r.projection == null ? "--" : tenth(r.projection)], ["Book", r.platform_label], ["Tracked", when(r.tracked_at)], ["Receipt", r.id]];
@@ -1130,7 +1144,7 @@
     const tile = (v, l, cls) => `<div${cls ? ` class="${cls}"` : ""}><b>${v}</b><span>${esc(l)}</span></div>`;
     const windows = [5, 10, 20].map((n) => [n, tallyOf(rec, n)]).filter(([, t]) => t);
     const hits = windows.length ? windows.map(([n, t]) => tile(`${side === "under" ? t.under : t.over}/${t.n}`, `L${n}, ${cap(side)}`)).join("") : tile("--", "No past results at this line");
-    return `<div class="u-tiles">${hits}${tile(printedChanceOf(rec, side) != null ? pct(printedChanceOf(rec, side)) : "--", shownBasis(rec) ? `Chance excluding pushes, ${cap(side)} (push ${pct(shownBasis(rec).p_push)})` : `Forecast chance, ${cap(side)}`, "gold")}${m != null ? tile(pct(m), `Market chance, ${cap(side)}`) : ""}${tile(s.projection != null ? esc(tenth(s.projection)) : "--", "Projection")}${rec.history.avg != null ? tile(esc(rec.history.avg), "Recent average") : ""}</div>`;
+    return `<div class="u-tiles">${hits}${tile(printedChanceOf(rec, side) != null ? pct(printedChanceOf(rec, side)) : "--", shownBasis(rec) ? `Chance excluding pushes, ${cap(side)} (push ${pct(shownBasis(rec).p_push)})` : `Grader chance (model estimate), ${cap(side)}`, "gold")}${m != null ? tile(pct(m), `Market chance, ${cap(side)}`) : ""}${tile(s.projection != null ? esc(tenth(s.projection)) : "--", "Projection")}${rec.history.avg != null ? tile(esc(rec.history.avg), "Recent average") : ""}</div>`;
   }
   function chartHtml(rec, side, full) {
     const res = seriesOf(), t = tallies(rec).l10;
@@ -1157,7 +1171,7 @@
   function forecastHtml(rec, side) {
     const s = rec.scout, p = printedChanceOf(rec, side), val = s.validation || {}, off = s.side && side !== s.side && p == null;
     const stake = (!s.hold || "units_model" in s) && s.units > 0 ? ` · Stake ${esc(s.units)}U` : '';   /* ua-1: a side with no letter yet shows its Lean stake */
-    return `<div class="u-forecast"><div class="u-fc-num">${off ? "--" : pct(p)}</div><div><p>${off ? `Grader saved a chance for ${cap(s.side)} only` : `Forecast chance of ${cap(side)} ${esc(rec.offer.line)}`}${!off && chanceNote(rec) ? ` <small>${esc(chanceNote(rec))}</small>` : ""}</p><p><b>${esc(verdictText(rec, side))}</b>${stake}</p></div></div>${s.range80 ? `<p class="u-dim">80% range ${esc(s.range80[0])} to ${esc(s.range80[1])}</p>` : ""}${val.detail || s.stake_reason ? `<details class="u-det"><summary>Grade methodology</summary><p>${esc(val.detail || s.stake_reason)}</p></details>` : ""}`;
+    return `<div class="u-forecast"><div class="u-fc-num">${off ? "--" : pct(p)}</div><div><p>${off ? `Grader saved a chance for ${cap(s.side)} only` : `Grader chance (model estimate) of ${cap(side)} ${esc(rec.offer.line)}`}${!off && chanceNote(rec) ? ` <small>${esc(chanceNote(rec))}</small>` : ""}</p><p><b>${esc(verdictText(rec, side))}</b>${stake}</p></div></div>${s.range80 ? `<p class="u-dim">80% range ${esc(s.range80[0])} to ${esc(s.range80[1])}</p>` : ""}${val.detail || s.stake_reason ? `<details class="u-det"><summary>Grade methodology</summary><p>${esc(val.detail || s.stake_reason)}</p></details>` : ""}`;
   }
   function sidesHtml(rec, side) {
     const b = (sd) => {
@@ -1233,7 +1247,7 @@
   function genieHtml(rec) {
     const doc=P.doc, s=rec.scout, side=P.side, t=tallyOf(rec,10), list=siblings(rec), other=list.filter(r=>r.offer.platform!==rec.offer.platform);
     return `${R.me?.features?.genie ? askHtml(rec) : ""}<div class="u-genie"><span class="u-tag">Grader evidence guide</span><h3>What would you like to check?</h3><p class="u-dim">Answers use this offer's saved forecast and research data. No invented stats, web guesses or new predictions.</p>
-      <details class="u-det" open><summary>What supports this pick?</summary><p>${esc(rec.player.name)} has a saved projection of ${s.projection==null?'unavailable':esc(tenth(s.projection))} for ${esc(rec.market.period_label)} ${esc(rec.market.stat_label)}. ${printedChanceOf(rec,side)==null?'No probability was saved for the selected side.':`The saved chance for ${cap(side)} ${esc(rec.offer.line)}${shownBasis(rec)?', excluding pushes,':''} is ${pct(printedChanceOf(rec,side))}${shownBasis(rec)?` (push ${pct(shownBasis(rec).p_push)})`:''}.`} ${s.hold?'This is a research estimate; the validation gate has not released official grades.':''}</p>${doc&&doc.forecast?`<p class="u-dim">Forecast ${esc(doc.forecast.id||'ID unavailable')} · model ${esc(doc.forecast.model_version||s.model_version||'unavailable')}</p>`:''}</details>
+      <details class="u-det" open><summary>What supports this pick?</summary><p>${esc(rec.player.name)} has a saved projection of ${s.projection==null?'unavailable':esc(tenth(s.projection))} for ${esc(rec.market.period_label)} ${esc(rec.market.stat_label)}. ${s.chance_withheld?'Grader shows no chance on this line.':printedChanceOf(rec,side)==null?'No probability was saved for the selected side.':`The saved chance for ${cap(side)} ${esc(rec.offer.line)}${shownBasis(rec)?', excluding pushes,':''} is ${pct(printedChanceOf(rec,side))}${shownBasis(rec)?` (push ${pct(shownBasis(rec).p_push)})`:''}.`} ${s.hold&&s.hold.reason?esc(String(s.hold.reason).replace(/[.\s]+$/,''))+'.':''}</p>${doc&&doc.forecast?`<p class="u-dim">Forecast ${esc(doc.forecast.id||'ID unavailable')} · model ${esc(doc.forecast.model_version||s.model_version||'unavailable')}</p>`:''}</details>
       <details class="u-det"><summary>How often did this line hit?</summary><p>${t?`${side==='under'?t.under:t.over} of the last ${t.n} comparable results hit ${cap(side)} at today's line of ${esc(rec.offer.line)}; ${t.push||0} pushed. This is historical frequency, not a forecast.`:'Comparable past-game results are not available for this line.'}</p><button class="u-link" data-u="ptab" data-id="history">Inspect each result</button></details>
       <details class="u-det"><summary>Is there a better line elsewhere?</summary><p>${other.length?other.slice(0,8).map(r=>`${esc(r.offer.platform_label)} lists ${esc(r.offer.line)} (${esc(r.market.line_type)}), seen ${esc(when(r.offer.seen_at))}.`).join(' '):'No other platform offer is available for this exact event, player, stat and period.'}</p><p class="u-dim">Different lines and payout types are not interchangeable. Compare the actual offer before adding it.</p><button class="u-link" data-u="ptab" data-id="books">Compare sources</button></details>
       <details class="u-det"><summary>What should I verify before tracking?</summary><p>Confirm ${esc(rec.market.period_label)}, the ${esc(rec.offer.platform_label)} line and offered side, the start time, and any player context. Grader rechecks the exact revision when you track. ${esc(s.stake_reason||'Saved probabilities can be wrong; the performance record shows their measured accuracy.')}</p><button class="u-link" data-u="ptab" data-id="context">View saved context</button></details></div>`;
@@ -1462,7 +1476,7 @@
         if (head && !head.dataset.u) {
           head.dataset.u = "1";
           head.setAttribute("aria-hidden", "false");
-          head.innerHTML = "<span>Grade</span><span>Player</span><span>Market</span><span>Line</span><span>Proj</span><span>Pick · chance</span><span>Hit rate</span><span>Books</span><span>Stake</span><span></span>";
+          head.innerHTML = "<span>Grade</span><span>Player</span><span>Market</span><span>Line</span><span>Proj</span><span title=\"Pick · Grader chance (model estimate)\">Pick · chance</span><span>Hit rate</span><span>Books</span><span>Stake</span><span></span>";
         }
         const groups = new Map();
         [...list.querySelectorAll(".brow2.crow[data-bl]")].forEach((el) => {
@@ -1540,7 +1554,7 @@
   function lolRows() {
     const shown = rows().slice(0, visibleLimit), groups = new Map();
     shown.forEach((x) => { const k = [matchKey(x), x.player, x.stat, x.scope].join("|"); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); });
-    const head = '<div class="u-row u-head"><span>Grade</span><span>Player</span><span>Market</span><span>Line</span><span>Proj</span><span>Pick · chance</span><span>Hit rate</span><span>Books</span><span>Stake</span><span></span></div>';
+    const head = '<div class="u-row u-head"><span>Grade</span><span>Player</span><span>Market</span><span>Line</span><span>Proj</span><span title="Pick · Grader chance (model estimate)">Pick · chance</span><span>Hit rate</span><span>Books</span><span>Stake</span><span></span></div>';
     return `<div class="u-rows">${head}${[...groups.entries()].map(([k, g]) => {
       const id = "u-alt-" + hash(k), open = ALTS.has(k), more = g.length - 1;
       return lolRow(g[0], false, more ? altButton(k, id, more, open) : "") + (more ? `<div class="u-alts" id="${id}"${open ? "" : " hidden"}>${g.slice(1).map((x) => lolRow(x, true)).join("")}</div>` : "");
@@ -1749,7 +1763,7 @@
       await window.scoutStylesReady;
       const hub = await import("/upgrade/hub.js");
       HUB = hub.mount({ api, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, chartSvg, addLeg, makeLeg, generateBatch, batchStatus, serverNow, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        research, researchDoc, chartSvg, addLeg, makeLeg, generateBatch, batchStatus, legWithheld, serverNow, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     await loadState();

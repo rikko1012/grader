@@ -258,12 +258,23 @@ def start_of(g):
     return wb._ts(ev.get("lock_utc") or ev.get("start_utc"))
 
 
+def _own_withheld(g, book):
+    """cw-1204 / cw-1204b: True when this book's OWN record at the group's line has its chance withheld (a held quote - e.g.
+    cap-3 on that book's price): Tools EV then never prices that book's quote with a Grader chance."""
+    return any(r["offer"].get("line") == g["line"] and r["offer"].get("platform") == book
+               and (r.get("scout") or {}).get("chance_withheld") for r in g["recs"])
+
+
 def _released_p(g, sport, side):
-    """Grader's saved unconditional chance and push chance at this exact line, when containment's file releases it."""
+    """Grader's saved unconditional chance and push chance at this exact line, when containment's file releases it.
+    cw-1204 / cw-1204b (owner 2026-12-04): a record whose chance the board withholds (scout.chance_withheld - Sports' x.wh
+    marker on a HELD quote, never the hub's generic "no grade" hold) never prices a bet."""
     for r in g["recs"]:
         if r["offer"].get("line") != g["line"]:
             continue
         s = r.get("scout") or {}
+        if s.get("chance_withheld"):
+            continue
         p, pp = s.get("p_" + side), s.get("p_push") or 0.0
         if isinstance(p, (int, float)) and model_released(sport, r["market"].get("stat")):
             return float(p), float(pp), s.get("model_version")
@@ -475,7 +486,7 @@ def sheet(srv, sport, now):
                 price = q[side]
                 if not price:
                     continue
-                rel = _released_p(g, sport, side)
+                rel = None if _own_withheld(g, q["book"]) else _released_p(g, sport, side)
                 if rel:
                     possible["ev"] = True
                     p, pp, mv = rel

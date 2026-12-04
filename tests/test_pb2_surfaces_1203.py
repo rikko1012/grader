@@ -156,7 +156,7 @@ def test_hub_prints_scout_chances_only_through_the_row_basis():
         assert ":`Grader" in line[m.end():], g                            # the raw print is the incl_push branch
     assert "const disp=s=>s&&s.shown&&s.shown.basis==='excl_push'&&num(s.shown.p_push)?s.shown:s;" in hub
     assert "const sh=r.scout.shown,ex=!!(sh&&sh.basis==='excl_push'&&num(sh.p_push));" in hub          # belowChip: the same test
-    assert hub.count("chanceSpan(s,disp(s).p_side)") == 1 and "chanceSpan(s,d.p_side,'b','h-ld-p')" in hub
+    assert hub.count("chanceSpan(s,disp(s).p_side,'span','','Grader chance (model estimate)')") == 1 and "chanceSpan(s,d.p_side,'b','h-ld-p')" in hub
     assert "if(k==='chance'){const d=disp(r.scout);return num(d.p_side)?d.p_side:null;}" in hub
 
 
@@ -233,7 +233,7 @@ console.log(JSON.stringify({de: H.edgeValue(excl), ce: H.belowChip(excl), di: H.
     o = json.loads(r.stdout.strip().splitlines()[-1])
     assert abs(o["de"] - (0.52 - 0.5425) * 100) < 1e-9 and abs(o["di"] - (0.53 - 0.5425) * 100) < 1e-9   # raw maths
     assert "Counting a push (5.0%) as no win" in o["ce"] and "52.0%" not in o["ce"] and "54.7%" not in o["ce"]
-    assert "Grader's chance 53.0% is under the 54.3% break-even" in o["ci"]
+    assert "Grader chance (model estimate) 53.0% is under the 54.3% break-even" in o["ci"]   # caption audit 2026-12-04
 
 
 def test_no_stake_exclusion_holds_even_if_a_letter_reaches_a_0u_record(monkeypatch):

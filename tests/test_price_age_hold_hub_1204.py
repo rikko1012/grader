@@ -233,3 +233,59 @@ def test_held_line_card_prints_no_chance_in_the_grader_projection_panel(feed, mo
     ws._build(None, "nfl")
     st, doc = ws.line_doc(None, "nfl", *key)
     assert doc["sports_card"]["detail"]["ladder"][1]["p_under"] == 0.66 and doc["record"]["scout"]["p_over"] == 0.34
+
+
+# ----------------------------------------------- combined-1204 merge ask 2: price_old ladder rung on a sibling PP / UD card
+SIB_LADDER = [{"line": ln, "p_over": po, "p_under": round(1 - po, 6), "p_push": 0.0, "stored": ln == 6.5}
+              for ln, po in ((6.5, 0.45), (7.5, 0.3367), (8.5, 0.22))]
+
+
+def _sibling_card(monkeypatch, opened):
+    """FanDuel 7.5 held price_old (po-1204) through the REAL record_of; PrizePicks 6.5 and Underdog 8.5 unheld siblings of
+    the same prop. The player file holds one forecast ladder with rungs at all three lines."""
+    rec, x = _rec({"b": "price_old", "t": TEXT, "v": "po-1204"})
+    fd = dict(x, rec=json.dumps(rec), fid="f1", books=([], []), pid="nfl:player:espn:4432762")
+
+    def sib(book, rid, line):
+        r = {"player": {"opponent": "DAL"}, "history": {"l10": None}, "market_chance": None,
+             "offer": {"platform_label": book, "over": {}, "under": {}, "seen_at": "2026-12-04T01:27:34Z"},
+             "scout": {"p_side": 0.55, "grade": "Lean"}, "key": f"k-{rid}"}
+        return dict({k: fd[k] for k in ("e", "pkey", "st", "scope", "pid")}, rec=json.dumps(r), l=line, fid="f1",
+                    books=([], []), at=None, model="sm-1", lean="under", po=0.45, pu=0.55, pp=0.0)
+    recs = {("fanduel", fd["rid"]): fd, ("prizepicks", "pp-65"): sib("prizepicks", "pp-65", 6.5),
+            ("underdog", "ud-85"): sib("underdog", "ud-85", 8.5)}
+    monkeypatch.setitem(ws._SNAP, "nfl", {"index": recs, "props": {(fd["e"], fd["pkey"], fd["st"], fd["scope"]): list(recs)}})
+    player = {"markets": [], "forecasts": {"f1": {"line": 6.5}},
+              "details": {"f1": {"bins": [[6, 1, 0.2]], "ladder": [dict(r) for r in SIB_LADDER]}}}
+    monkeypatch.setattr(ws, "_player", lambda srv, lg, pid, path: None if path.endswith("history") else player)
+    st, doc = ws.line_doc(object(), "nfl", *opened)
+    assert st == 200
+    return rec, fd, doc
+
+
+@pytest.mark.parametrize("cw_all,cw", [("1", "1"), ("0", "1"), ("1", "0"), ("0", "0")])
+@pytest.mark.parametrize("opened", [("prizepicks", "pp-65"), ("underdog", "ud-85")])
+def test_price_old_line_rung_is_dropped_on_sibling_pickem_cards(monkeypatch, cw_all, cw, opened):
+    """withheld_lines_of reads the index mark record_of stamps on a price_old hold (one print path: withhold_record), so a
+    sibling PP / UD card never prints the held line's chance as a ladder rung - with the cw-1204b reader off
+    (SCOUT_CW_ALL_HELD=0) and with cw-1204 off (SCOUT_CHANCE_WITHHOLD=0) too: the price_old withholding is main's po-1204
+    rule, never a printed %."""
+    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_CW_ALL_HELD", cw_all)
+    monkeypatch.setenv("SCOUT_CHANCE_WITHHOLD", cw)
+    rec, fd, doc = _sibling_card(monkeypatch, opened)
+    s = rec["scout"]
+    assert s["p_over"] is None and s["p_under"] is None and s["p_side"] is None and s["chance_withheld"] is True
+    assert fd["wh"] == 1 and fd["po"] is None and fd["pu"] is None and fd["hv"] == "po-1204"
+    assert ws.withheld_lines_of(ws._SNAP["nfl"], fd) == {7.5}
+    assert [r["line"] for r in doc["sports_card"]["detail"]["ladder"]] == [6.5, 8.5]
+    assert "0.3367" not in json.dumps(doc["sports_card"]) and "0.6633" not in json.dumps(doc["sports_card"])
+    st, own = ws.line_doc(object(), "nfl", "fanduel", fd["rid"])        # the held line's own card: no ladder, no chart
+    assert own["sports_card"]["detail"] == {"bins": [], "ladder": [], "ladder_withheld": "po-1204"}
+
+
+def test_price_old_rung_rollback_is_mains_card(monkeypatch):
+    monkeypatch.setenv("SCOUT_PRICE_AGE_HOLD_1204", "0")
+    rec, fd, doc = _sibling_card(monkeypatch, ("prizepicks", "pp-65"))
+    assert rec["scout"]["p_over"] == 0.3367 and "wh" not in fd
+    assert [r["line"] for r in doc["sports_card"]["detail"]["ladder"]] == [6.5, 7.5, 8.5]

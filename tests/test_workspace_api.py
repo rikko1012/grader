@@ -635,7 +635,7 @@ def test_track_freezes_what_the_member_saw_and_never_touches_the_pick_log(env):
     r = next(x for x in mine["receipts"] if x["player"] == "vargo")
     x = env.by("vargo")
     assert r["displayed_p"] == x["p"] and r["grade"] == "B" and r["units"] == x["units"] and r["forecast_p"] == x["p"] and r["status"] == "pending"
-    assert r["model_version"] == MODEL and r["timeline"][0]["text"] == "Tracked Over 38.5 at 61.2%"
+    assert r["model_version"] == MODEL and r["timeline"][0]["text"] == "Tracked Over 38.5 · Model estimate when tracked 61.2%"
     assert sqlite3.connect(picklog.DB).execute("SELECT COUNT(*), SUM(id) FROM picks").fetchone() == before
 
 

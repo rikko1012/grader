@@ -181,3 +181,35 @@ Challenger / WTA 125 use the tour prior untested. Evidence: `cs2_scout_ops/logs/
   stored doubles fixtures (the ESPN / 365Scores collectors read singles), so they get no identity and no letter.
   Lines on a PrizePicks league tab that was not re-read within 300 s are hidden by the member freshness rule (the
   PrizePicks request level is rate-limit bound and unchanged).
+
+
+## FotMob team-name aliases (fm-team-1204, data repair)
+
+The FotMob match join (`sports/expansion_soccer_detail.resolve_match`) needs each FotMob team name to equal an ESPN name,
+short name or abbreviation, or an exact FotMob-id-keyed `TEAM_ALIASES` entry. Bayern München (9823), Mainz 05 (9905),
+Hamburger SV (9790) and 1. FC Köln (8722) matched nothing, so their matches (both sides) had no FotMob rows. They are now
+aliased to ESPN 'Bayern Munich' / 'Mainz' / 'Hamburg SV' / 'FC Cologne', each verified on one fixture in both feeds (ids in
+the code and in MODEL_VERSIONS.md "fm-team-1204"). The score and exact-roster checks still apply. The missing matches are
+re-read on the collector's daily rotation (not prioritised). Meanwhile a player with 0 FotMob games is held by elig-1
+and one with 1-4 FotMob games against 5+ stored games by hc-1; from 5 games the model letter applies.
+
+## Eligibility holds (expansion-elig-1204, containment, not tested model changes)
+
+A soccer / tennis letter needs matched, complete player history. Registered in MODEL_VERSIONS.md ("elig-1 / hc-1 / ir-1 /
+elig-1s / elig-1d"); frozen definitions in `cs2_scout_ops/logs/expansion_elig_1204/PREREG*.md`.
+
+| Tag | Flag (default) | Rule |
+|---|---|---|
+| elig-1 | `EXPANSION_ELIG_1` (ON) | 0 player games in the model -> Lean 0U (model letter kept in `lean_cap`) |
+| hc-1 | `EXPANSION_COVERAGE_HOLD` (ON) | thin row with < 5 stored input rows while the player has 5+ stored games, or an incomplete stat-facts read -> Lean 0U; gated links only after a complete re-read |
+| ir-1 | `EXPANSION_INGEST_RAMP` (ON) | a source still reading a competition's backlog (collector-declared) is left out of research |
+| elig-1s | `EXPANSION_ELIG_ZERO_STAKE` (ON) | held / 0-game rows 0U (ua-1 Lean 0.5U when =0; owner call) |
+| elig-1d | `EXPANSION_ELIG_DISPLAY` (ON) | carried pre-elig letters on held lines shown as Lean; held rows state the model sample |
+| elig-1f | `EXPANSION_ELIG_FAILED_THIN` (ON; worker and web, rollback =0 on both) | thin row, 1-4 player games, walk-forward tier FAILED its registered test -> Lean 0U |
+| elig-1f (unpassed arm) | `EXPANSION_ELIG_UNPASSED_THIN` (OFF; worker and web, =1 on both) | the same for a close / untested / missing tier - no tested basis, a proposal (combined-1204 POLICY_EVIDENCE.md) |
+| xrg-1 | `EXPANSION_RATIO_GUARD` (OFF since combined-1204; worker and web, =1 on both) | a letter at >= 85% with the projection over 2x / under half the line (line >= 1) -> Lean 0U - no tested basis, a proposal |
+| elig-1p | `EXPANSION_ELIG_PASSED_STAKE` (ON) | 1-4-game thin letter or Lean of a passed tier: letter and chance kept, stake 0U (owner call vs ua-1) |
+| elig-1c | `EXPANSION_ELIG_COMPONENT_STAKE` (ON) | component model (not thin, not doubles) whose walk-forward tier is failed / close / untested: letter and chance kept, stake 0U "new model" (owner call vs ua-1) |
+| ecw-1 | `EXPANSION_CHANCE_WITHHOLD` (ON) | held lines show no chance (board, card, comparisons, receipts), cannot be tracked, and name their hold |
+
+Thin rows with 1-4 games of a PASSED tier keep the model letter at 0U (elig-1p); no thin row's letter is a tested stake.

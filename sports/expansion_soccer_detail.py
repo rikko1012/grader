@@ -16,7 +16,26 @@ from . import net
 # Source team name verified against the Nov 2 fixture in both feeds.
 TEAM_ALIASES = {109705: ('RB Bragantino', 'Red Bull Bragantino', 'Bragantino'),
                 # 2026-11-22 19:00Z, 4-2 vs Remo: ESPN 401841318 / FotMob 5103721.
-                10273: ('Athletico Paranaense', 'Athletico-PR')}
+                10273: ('Athletico Paranaense', 'Athletico-PR'),
+                # fm-team-1204: ger.1 FotMob names that equal none of ESPN's name / short_name / abbreviation, so every
+                # match of these clubs was skipped (no FotMob row for either side). Each: FotMob id + exact listing AND
+                # matchDetails header name, ESPN exact name, one fixture checked in both feeds (same kick-off, score).
+                # 2026-11-07 14:30Z Mainz 1-2 Bayern: ESPN 401884740 / FotMob 5881220 (also UCL 2026-10-21 Arsenal 2-2
+                # Bayern: ESPN 401915312 / FotMob 6106238, kick-off and names checked; parse_detail still checks the
+                # score). ESPN team 132 is 'Bayern Munich' in both competitions.
+                9823: ('Bayern München', 'Bayern Munich'),
+                # 2026-08-29 13:30Z Mainz 0-0 Paderborn: ESPN 401884812 / FotMob 5881149 (ESPN team 2950).
+                9905: ('Mainz 05', 'Mainz'),
+                # 2026-10-24 13:30Z Paderborn 1-0 HSV: ESPN 401884755 / FotMob 5881203 (ESPN team 127).
+                9790: ('Hamburger SV', 'Hamburg SV'),
+                # 2026-08-29 13:30Z Köln 3-2 Hoffenheim: ESPN 401884810 / FotMob 5881147 (ESPN team 122).
+                8722: ('1. FC Köln', 'FC Cologne'),
+                # fm-team-1204 esp.1 (trace wf_7968dfbe-5c2): same defect for 2 of the 20 LaLiga clubs. Names also checked
+                # on main's R7 league page (/leagues/87/fixtures) and /match/<id> page header, 2026-12-04: identical.
+                # 2026-10-31 20:00Z Barcelona 6-1 Alavés: ESPN 401882822 / FotMob 5868115 (ESPN team 96, 'Alavés' / ALA).
+                9866: ('Deportivo Alavés', 'Alavés'),
+                # 2026-11-02 20:00Z Deportivo 2-1 Osasuna: ESPN 401882824 / FotMob 5868113 (ESPN team 90, 'Deportivo' / DEP).
+                9783: ('Deportivo A Coruña', 'Deportivo')}
 # Verified 2026-11-24 from both current team rosters: same birth date and shirt.
 # IDs are source-specific; a match still needs exact teams, time, final score,
 # and the mapped ESPN player on that team's match roster. No fuzzy names.
@@ -56,9 +75,76 @@ def drop_gated_fotmob(games, player_id):
     component 'sources' part) are dropped - before the link no FotMob row ever joined him. Anything else: unchanged."""
     if player_id not in GATED_PLAYERS or gated_links_on() or not games:
         return games
+    return strip_fotmob(games)
+
+
+def strip_fotmob(games):
+    """games without any row that reads FotMob (count 'source' or a component 'sources' part)."""
     def fotmob(g):
         return g.get('source') == 'fotmob' or 'fotmob:' in str(g.get('sources') or '')
     return [g for g in games if not fotmob(g)]
+
+
+GATED_COMPLETE_VERSION = 'hc-1'
+GATED_WINDOW = 20
+GATED_HORIZON_DAYS = 95          # the detail state keeps 100 days: an older appearance can never show it was re-read
+GATED_SINCE = 'gated-link-since.json'
+
+
+def write_gated_since(directory, link_on, now):
+    """hc-1 B1 read cursor (PREREG_ADDENDUM_2 section 4): the first detail run with SOCCER_FM_LINK_1203=1 records `since`
+    BEFORE any detail of that run is persisted; a run with the link off records it off, so switching it on again restarts
+    `since`. A detail read at or after `since` was read under the link."""
+    from .expansion_history import atomic_json
+    path = directory / GATED_SINCE
+    try:
+        cur = json.loads(path.read_text(encoding='utf-8'))
+        cur = cur if isinstance(cur, dict) else {}
+    except (OSError, ValueError):
+        cur = {}
+    if link_on and not (cur.get('on') and cur.get('since')):
+        atomic_json(path, {'version': GATED_COMPLETE_VERSION, 'on': True, 'since': now})
+    elif not link_on and cur.get('on'):
+        atomic_json(path, {'version': GATED_COMPLETE_VERSION, 'on': False})
+
+
+def load_gated_cursor(directory):
+    """-> (since or None, {event_id: last detail read}) for hc-1 B1; (None, {}) when the link was never recorded on."""
+    try:
+        mark = json.loads((directory / GATED_SINCE).read_text(encoding='utf-8'))
+        since = mark.get('since') if isinstance(mark, dict) and mark.get('on') else None
+    except (OSError, ValueError):
+        since = None
+    if not since:
+        return None, {}
+    state = json.loads((directory / 'detail-history-state.json').read_text(encoding='utf-8'))
+    return since, (state if isinstance(state, dict) else {})
+
+
+def gated_link_complete(espn_events, fotmob_events, since=None, read_at=None, now=None):
+    """hc-1 B1: a gated link (SOCCER_FM_LINK_1203=1) feeds the forecast only once its re-read is complete, judged against
+    the detail collector's own read cursor. Considered: the player's newest GATED_WINDOW ESPN appearances ({event_id:
+    date}) of the last GATED_HORIZON_DAYS. An appearance whose detail was read at or after `since` (read_at: the detail
+    state) must have a FotMob row (fotmob_events); one not read since `since` is lag when it was played after `since`
+    (excluded: FotMob has not had its read yet - no flap) and a not-yet-re-read gap otherwise. No `since` (link never
+    recorded on): never complete. -> {'version', 'complete', 'espn', 'fotmob', 'lag'}"""
+    from .contracts import parse_utc
+    read_at = read_at or {}
+    newest = sorted(espn_events, key=lambda e: espn_events[e], reverse=True)[:GATED_WINDOW]
+    if now is not None:
+        floor = parse_utc(now).timestamp() - GATED_HORIZON_DAYS * 86400
+        newest = [e for e in newest if parse_utc(espn_events[e]).timestamp() >= floor]
+    considered, covered, lag = [], 0, 0
+    for e in newest:
+        read = read_at.get(e)
+        under = bool(since and read and parse_utc(read) >= parse_utc(since))
+        if not under and since and parse_utc(espn_events[e]) > parse_utc(since):
+            lag += 1
+            continue
+        considered.append(e)
+        covered += bool(under and e in fotmob_events)
+    return {'version': GATED_COMPLETE_VERSION, 'complete': bool(since) and bool(considered) and covered == len(considered),
+            'espn': len(considered), 'fotmob': covered, 'lag': lag}
 
 
 IDENTITY_REPAIR = 'identity-1124-v1'
@@ -242,6 +328,20 @@ def collect_details(catalogs,get,persist,directory,recent=None):
                if m.get('competition') in LEAGUES.values() and
                (recent is None or m['competition'] in ORIGINAL or m['competition'] in recent) and
                m.get('status')=='final' and m.get('scores') and m.get('players')]
+    # hc-1 B1 read cursor and ir-1 ramp declarations (expansion-elig-1204, PREREG_ADDENDUM_2 sections 3-4): both written
+    # BEFORE any detail of this run is persisted; a failed declaration write stops the run (nothing persisted, state kept)
+    from . import expansion_ingest as ingest
+    def fotmob_finals():
+        out = {}
+        for m in available:
+            total, done = out.get(m['competition'], (0, 0))
+            out[m['competition']] = (total + 1, done + bool(state.get(m['event_id'])))
+        return out
+    try:
+        write_gated_since(directory, gated_links_on(), now_utc())
+        ingest.collector_pass(directory, fotmob_finals(), 'fotmob', now_utc())
+    except (OSError, ValueError, TypeError) as e:
+        return errors + ['ingest_' + type(e).__name__]
     due=[m for m in available if not state.get(m['event_id']) or
          (now-parse_utc(state[m['event_id']])).total_seconds()>=86400 or
          needs_repair(m)]
@@ -322,6 +422,10 @@ def collect_details(catalogs,get,persist,directory,recent=None):
         errors.append(net.error_label(e))
     finally:
         atomic_json(path,{k:v for k,v in state.items() if (now-parse_utc(v)).total_seconds()<100*86400})
+        try:
+            ingest.settle_pass(directory, fotmob_finals(), 'fotmob', now_utc())   # ir-1: latch finished ramps
+        except (OSError, ValueError, TypeError):
+            pass
         available_ids = {m['event_id'] for m in available}
         atomic_json(repair_path, {k:v for k,v in repaired.items() if k in available_ids})
         try:

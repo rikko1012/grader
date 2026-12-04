@@ -291,7 +291,7 @@
       '<div class="sw-cmp-sub">' + esc([teamTag(r, lg), r.ro || r.pos].filter(Boolean).join(" · ")) + " · " + '<a href="#/game/' + encodeURIComponent(r.event) + '">' + esc(m.matchup || "") + "</a> · " +
         esc(S.localTime(r.start, {weekday: "short", hour: "numeric", minute: "2-digit"})) + (sg ? ' <span class="sw-cmp-sg">Same game</span>' : "") + "</div>";
     var sh = printed(r) || {}, ex = sh.ex;   // pb-2: excluding pushes, push beside
-    var scoutTxt = sc ? (s ? '<b class="sw-p ' + s + '" data-cmp-p="' + (s === "over" ? sh.po : sh.pu) + '"' + (ex ? ' data-basis="excl_push"' : "") + ">" + side(s) + " " + S.pct(s === "over" ? sh.po : sh.pu) + "</b> " : "") +
+    var scoutTxt = sc && !r.chanceWithheld ? (s ? '<b class="sw-p ' + s + '" data-cmp-p="' + (s === "over" ? sh.po : sh.pu) + '"' + (ex ? ' data-basis="excl_push"' : "") + ">" + side(s) + " " + S.pct(s === "over" ? sh.po : sh.pu) + "</b> " : "") +
       '<span class="sw-faint">' + (ex ? "Chance excluding pushes: " : "") + "O " + S.pct(sh.po) + " · U " + S.pct(sh.pu) + (sh.pp > 0.0005 ? " · Push " + S.pct(sh.pp) : "") + "</span>" : "—";
     var mkTxt = mk && !r.held ? (s && !r.notValidated ? side(s) + " " + S.pct(r.mLean) : "O " + S.pct(mk.po) + " · U " + S.pct(mk.pu)) + ' <span class="sw-faint">(' + mk.n + (mk.n === 1 ? " book" : " books") + ")</span>" : "—";
     var proj = sc && nn(sc.mu) ? "<b>" + S.num(sc.mu, 1) + "</b>" + (sc.iv && nn(sc.iv[0]) && nn(sc.iv[1]) ? ' <span class="sw-faint">80% range ' + S.num(sc.iv[0], 1) + "–" + S.num(sc.iv[1], 1) + "</span>" : "") : "—";

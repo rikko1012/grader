@@ -81,9 +81,14 @@ def test_hub_copies_match_sports():
     assert set(board_view.N4_SPLIT_LEAGUES) == {"nba"}
 
 
-def test_old_book_price_is_held_and_pickem_is_untouched():
+@pytest.mark.parametrize("cw", ["1", "0"])
+def test_old_book_price_is_held_and_pickem_is_untouched(cw, monkeypatch):
+    # combined-1204 merge: cw-1204b (SPORTS_CW_ALL_HELD, default on) also stamps "wh" on every held NFL / NBA quote, a
+    # price_old hold included (the hub withholds it either way); SPORTS_CHANCE_WITHHOLD=0 gives main's po-1204 stamp exactly.
+    monkeypatch.setenv("SPORTS_CHANCE_WITHHOLD", cw)
     x, log, _, _ = _x()
-    assert x["bk"] == {"b": "price_old", "t": TEXT, "v": "po-1204"}          # NFL: no hs (as every NFL hold)
+    assert x["bk"] == {"b": "price_old", "t": TEXT, "v": "po-1204",          # NFL: no hs (as every NFL hold)
+                       **({"wh": "cw-1204b"} if cw == "1" else {})}
     for k in ("ln", "gr", "e", "g"):
         assert k not in x["bk"]
     assert x["pp"].get("ln") == "under" and x["pp"].get("gr") in ("A", "B", "C") and "b" not in x["pp"]
