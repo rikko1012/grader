@@ -193,3 +193,149 @@ def test_slip_pool_leg_carries_the_forecast_the_board_attaches(con, monkeypatch)
     assert _pool_leg_forecast(con, o) == a.forecast_id
     monkeypatch.setenv("SPORTS_FC_CONFIRMED_1204", "0")
     assert _pool_leg_forecast(con, o) == b.forecast_id                            # switch off: newest forecast_at
+
+
+# ------------------------------------------------------------------------------- review round 2 (2026-12-04)
+def _leg_forecast(c, o, policy):
+    from sports.slips import pool
+    st = pool.offer_state(pool.build(c, "nba", "prizepicks", now=sw.NOW, policy=policy), o.offer_id)
+    return (st[5] or {}).get("forecast_id") if st else None
+
+
+def _graded(rid, o, at, p, model):
+    return sw.forecast(rid, o, p=p, model=model, research_only=False, grade="B", stake=1.0, forecast_at=at)
+
+
+@pytest.mark.parametrize("flag", ["1", "0"])
+@pytest.mark.parametrize("policy", ["member", "research"])
+def test_pool_reconfirmation_never_promotes_one_model_over_another(con, monkeypatch, flag, policy):
+    """Default pool (SPORTS_POOL_BOARD_MODEL off) takes the newest forecast across models: a re-confirmed sm-1 (made T1,
+    re-run T3) must not outrank a market forecast made at T2 - the leg's model stays main's, with the switch on or off."""
+    monkeypatch.delenv("SPORTS_POOL_BOARD_MODEL", raising=False)
+    monkeypatch.setenv("SPORTS_FC_CONFIRMED_1204", flag)
+    o, rid = _offer(con)
+    s1, mk = _graded(rid, o, T1, 0.62, "sm-1"), _graded(rid, o, T2, 0.45, "mkt-fanduel")
+    store.put(con, s1)
+    store.put(con, mk)
+    assert store.put(con, _graded(rid, o, T3, 0.62, "sm-1"))["status"] == "unchanged"
+    assert _leg_forecast(con, o, policy) == mk.forecast_id
+
+
+@pytest.mark.parametrize("policy", ["member", "research"])
+def test_pool_flap_within_the_model_main_picks_keeps_the_reconfirmed_forecast(con, monkeypatch, policy):
+    monkeypatch.delenv("SPORTS_POOL_BOARD_MODEL", raising=False)
+    o, rid = _offer(con)
+    a, mk, b = (_graded(rid, o, T1, 0.62, "sm-1"), _graded(rid, o, "2026-10-23T20:00:30Z", 0.45, "mkt-fanduel"),
+                _graded(rid, o, T2, 0.55, "sm-1"))
+    for f in (a, mk, b):
+        store.put(con, f)
+    assert store.put(con, _graded(rid, o, T3, 0.62, "sm-1"))["status"] == "unchanged"
+    monkeypatch.delenv("SPORTS_FC_CONFIRMED_1204", raising=False)
+    assert _leg_forecast(con, o, policy) == a.forecast_id                          # sm-1 (main's model), its latest run
+    monkeypatch.setenv("SPORTS_FC_CONFIRMED_1204", "0")
+    assert _leg_forecast(con, o, policy) == b.forecast_id                          # main exactly
+
+
+def test_switch_off_still_carries_the_recheck_time_of_the_attached_forecast(con, monkeypatch, tmp_path):
+    monkeypatch.setenv("SPORTS_FC_CONFIRMED_1204", "0")
+    o, rid = _offer(con)
+    a = _fc(rid, o, T1)
+    store.put(con, a)
+    assert store.put(con, _fc(rid, o, T3))["status"] == "unchanged"
+    q, fc = _board(con, tmp_path / "s")
+    assert q[rid] == a.forecast_id and fc[a.forecast_id]["at"] == T1 and fc[a.forecast_id]["rc"] == T3
+    assert _player_forecasts(tmp_path / "s")[a.forecast_id]["confirmed_at"] == T3
+
+
+class _Src(Exception):
+    pass
+
+
+@pytest.mark.parametrize("flag,want", [("1", "fa"), ("0", "fb")])
+def test_sheet_line_read_source_follows_the_board_rule(monkeypatch, flag, want):
+    from sports import sheets
+    monkeypatch.setenv("SPORTS_FC_CONFIRMED_1204", flag)
+
+    def stop(src, *a):
+        raise _Src(src)
+    monkeypatch.setattr(sheets, "_reader", stop)
+    pf = {"forecasts": {"fa": {"forecast_id": "fa", "kind": "scout", "forecast_at": T1, "confirmed_at": T3},
+                        "fb": {"forecast_id": "fb", "kind": "scout", "forecast_at": T2}},
+          "markets": [{"event_id": "e1", "key": "k|full_game",
+                       "quotes": [{"platform": "prizepicks", "forecast_id": "fa", "line": 20.5},
+                                  {"platform": "underdog", "forecast_id": "fb", "line": 20.5}]}]}
+    with pytest.raises(_Src) as got:
+        sheets.sheet_markets(pf, None, "prizepicks", {"e1": {"start_utc": "2026-10-24T23:00:00Z"}}, NOW)
+    assert got.value.args[0] == want
+
+
+# ---- public record: the forecast the board attached is the one scored (A -> B -> A keeps A)
+def _settled_flap(con):
+    from sports import settlement
+    from sports.tests import helpers as h
+    eid = "nba:espn:1"
+    ev = h.event(eid=eid, start="2026-10-23T23:00:00Z", status="final")
+    store.put(con, ev)
+    o = h.offer(oid="pp:1", event_id=eid, listed_start_utc="2026-10-23T23:00:00Z")
+    orid = store.put(con, o)["record_id"]
+    kw = dict(event_id=eid, line=20.5, offer_snapshot_ids=(orid,), model_version="sm-1", chosen_side="over", p_push=0.0)
+    a = h.forecast(forecast_at=T1, p_over=0.6, p_under=0.4, p_over_given_no_push=0.6, p_under_given_no_push=0.4,
+                   projection_mean=22.0, **kw)
+    b = h.forecast(forecast_at=T2, p_over=0.4, p_under=0.6, p_over_given_no_push=0.4, p_under_given_no_push=0.6,
+                   projection_mean=19.0, **kw)
+    store.put(con, a)
+    store.put(con, b)
+    a3 = h.forecast(forecast_at=T3, p_over=0.6, p_under=0.4, p_over_given_no_push=0.6, p_under_given_no_push=0.4,
+                    projection_mean=22.0, **kw)
+    assert store.put(con, a3)["status"] == "unchanged"
+    settlement.record(con, settlement.settle_offer(o, {"pts": h.stat(value=25.0, eid=eid)}, ev, "2026-10-24T03:00:00Z"))
+    return a, b
+
+
+@pytest.mark.parametrize("flag", ["1", "0"])
+def test_public_record_scores_the_forecast_the_board_attached(monkeypatch, flag):
+    from sports import results_public as rp
+    monkeypatch.setenv("SPORTS_FC_CONFIRMED_1204", flag)
+    with store.opened() as c:
+        a, b = _settled_flap(c)
+        rows = rp.rows_for(c, "nba")
+    by = {r["forecast_id"]: r for r in rows}
+    assert by[a.forecast_id]["lean"] == "over" and by[b.forecast_id]["lean"] == "under"           # both scoreable leans
+    assert set(by) == {a.forecast_id, b.forecast_id} and by[a.forecast_id]["forecast_at"] == T1   # made time kept
+    want = a if flag == "1" else b
+    assert by[a.forecast_id].get("confirmed_at") == (T3 if flag == "1" else None)
+    assert [r["forecast_id"] for r in rp.representative(rows)] == [want.forecast_id]
+    assert [r["forecast_id"] for r in rp.recent(rows, league="nba")] == [want.forecast_id]
+    newest = {}
+    for r in rows:
+        rp._hh_newest_add(newest, r)
+    assert [r["forecast_id"] for r in newest.values()] == [want.forecast_id]
+
+
+@pytest.mark.parametrize("latest", ["0", "1"])
+def test_record_spill_build_equals_the_list_rules_with_reconfirmed_rows(monkeypatch, latest):
+    """The streamed (SQL spill) build and the list functions choose the same rows when some rows carry confirmed_at."""
+    import random
+
+    from sports import results_public as rp
+    from sports.tests import ref_results_public_ecfa81a as rp_ref
+    from sports.tests.test_sports_jobs_1108 import _built, _hand_rows
+    monkeypatch.setenv("SPORTS_LATEST_LINE", latest)
+    monkeypatch.setenv("NBA_MVLEAN1", "0")
+    rows = _hand_rows(5)
+    rng = random.Random(11)
+    for r in rows:
+        if rng.random() < 0.4:                            # re-run later with the same inputs (some past the newer rev)
+            r["confirmed_at"] = f"2026-11-01T0{rng.choice([1, 2, 3, 4])}:30:00Z"
+    monkeypatch.setattr(rp, "settlement_chunks", lambda con, lg: iter([[1], [2]] if lg == "nba" else []))
+    halves = iter([rows[:70], rows[70:]])
+    monkeypatch.setattr(rp, "_rows_from", lambda con, lg, setts: next(halves))
+    monkeypatch.setattr(rp_ref, "rows_for", lambda con, lg: list(rows) if lg == "nba" else [])
+    for name in ("representative", "recent", "head_to_head", "grades"):
+        monkeypatch.setattr(rp_ref, name, getattr(rp, name))
+    new = _built(None, monkeypatch, old=False)
+    old = _built(None, monkeypatch, old=True)
+    assert new == old
+    stripped = [{k: v for k, v in r.items() if k != "confirmed_at"} for r in rows]
+    ids = (lambda rs: sorted(r["forecast_id"] for r in rp.representative(rs)))
+    assert ids(rows) != ids(stripped)                                         # the confirmations do move choices

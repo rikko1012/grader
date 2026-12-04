@@ -123,7 +123,10 @@ def sheet_markets(player_file, history_games, platform, events, now):
             continue
         scout = [fid for fid in {q.get("forecast_id") for q in row.get("quotes") or []} - {None}
                  if forecasts.get(fid, {}).get("kind") in ("scout", "informed")]
-        src = max(scout, key=lambda x: forecasts[x].get("forecast_at") or "") if scout else None
+        src = None                                    # = snapshots.scout_line_reads (fc-confirm-1204: last confirmation)
+        for fid in scout:
+            if src is None or snapshots._fresher(forecasts[fid], forecasts[src]):
+                src = fid
         read = _reader(src, forecasts, fdetail) if src else None
         qs = []
         for q in lines:

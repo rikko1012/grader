@@ -464,7 +464,10 @@ def forecast_key(fc) -> str:
 def confirmed_at(con, fc, as_of=None):
     """fc-confirm-1204: the last time a forward run re-made this exact forecast from the same inputs, or None (never
     re-confirmed, a store from before migration 9, a key that indexes another forecast, a time after as_of, or a time
-    not later than the forecast's own forecast_at). Read only; never raises."""
+    not later than the forecast's own forecast_at). Read only; never raises.
+    Only the LATEST confirmation is kept (one column, no per-run history: a row per forecast per run would grow the store
+    every 30 min). A read as of a past time before that latest confirmation therefore sees None - main's rule (newest
+    forecast_at) - not an earlier confirmation; production reads are as of now (snapshots / pool / record builds)."""
     try:
         r = con.execute("SELECT forecast_id, confirmed_at FROM forecast_keys WHERE input_key = ?",
                         (forecast_key(fc),)).fetchone()

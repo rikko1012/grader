@@ -193,7 +193,11 @@ def _pick_forecast(fs, policy, confirmed=None):
     if policy == "member" and board_model_on():
         f = _board_choice(cand, confirmed)
         return (f, None) if f is not None else (None, "no Grader forecast for this exact line")
-    cand.sort(key=lambda f: (_fresh(f, confirmed), f.model_version, f.forecast_id), reverse=True)
+    cand.sort(key=lambda f: (f.forecast_at, f.model_version, f.forecast_id), reverse=True)
+    if confirmed:                                       # fc-confirm-1204: main's rule picks the MODEL (a re-confirmation
+        mv = cand[0].model_version                      # never promotes one model over another); within it, the newest
+        return max((f for f in cand if f.model_version == mv),             # by last confirmation (A -> B -> A keeps A)
+                   key=lambda f: (_fresh(f, confirmed), f.forecast_id)), None
     return cand[0], None
 
 
