@@ -286,3 +286,28 @@ def test_picks_check_and_pool_read_the_persisted_mark():
     src = inspect.getsource(pool._evaluate)
     assert 'if board_view.chance_withhold_on() and grade_rules.withheld(o.league, rid):' in src
     assert src.index("grade_rules.withheld(o.league, rid)") > src.index("g = guard_reason(")
+
+
+def test_pool_refuses_the_record_id_the_build_marked(tmp_path, monkeypatch):
+    """Behaviour, end to end on the key: the record id the build writes into grade_marks.json "withheld" (a board quote's
+    record_id = store.put's record_id) is the id the slip pool reads - that leg is refused, the unmarked one stays."""
+    from sports import store
+    from sports.slips import pool
+    from sports.tests import slip_world as w
+    con = store.connect()
+    try:
+        legs = w.world(con, [("g1", "H1", 1, "over", 0.62), ("g2", "H2", 2, "over", 0.62)])
+        root = tmp_path / "snaps"
+        (root / "nba").mkdir(parents=True)
+        rows = [{"quotes": [{"record_id": legs["g1"][0], "x": {"b": "cap", "wh": "cw-1204b"}},
+                            {"record_id": legs["g2"][0], "x": {"v": "cf-2", "ln": "over"}}]}]
+        snapshots.write_grade_marks(root / "nba", {"league": "nba"}, rows)
+        monkeypatch.setattr(snapshots, "snap_root", lambda: root)
+        monkeypatch.setattr(grade_rules, "_WH", {})
+        p = pool.build(con, "nba", "underdog", now=w.NOW)
+        assert {l["player_id"].split(":")[-1] for l in p["legs"]} == {"g2"}
+        assert p["excluded"].get("chance withheld on this held line") == 1
+        monkeypatch.setenv("SPORTS_CHANCE_WITHHOLD", "0")                  # rollback: the leg is back
+        assert {l["player_id"].split(":")[-1] for l in pool.build(con, "nba", "underdog", now=w.NOW)["legs"]} == {"g1", "g2"}
+    finally:
+        con.close()
