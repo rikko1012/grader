@@ -156,7 +156,7 @@ def test_hub_prints_scout_chances_only_through_the_row_basis():
         assert ":`Grader" in line[m.end():], g                            # the raw print is the incl_push branch
     assert "const disp=s=>s&&s.shown&&s.shown.basis==='excl_push'&&num(s.shown.p_push)?s.shown:s;" in hub
     assert "const sh=r.scout.shown,ex=!!(sh&&sh.basis==='excl_push'&&num(sh.p_push));" in hub          # belowChip: the same test
-    assert hub.count("chanceSpan(s,disp(s).p_side)") == 1 and "chanceSpan(s,d.p_side,'b','h-ld-p')" in hub
+    assert hub.count("chanceSpan(s,disp(s).p_side,'span','','Grader chance (model estimate)')") == 1 and "chanceSpan(s,d.p_side,'b','h-ld-p')" in hub
     assert "if(k==='chance'){const d=disp(r.scout);return num(d.p_side)?d.p_side:null;}" in hub
 
 
