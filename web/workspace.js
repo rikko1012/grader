@@ -993,7 +993,9 @@
   }
   function secDetails(rec) {
     const ln = lineOf(rec).doc, f = ln && ln.forecast;
-    const kv = [["Model", rec.scout.model_version || "--"], ["Forecast saved", f && f.logged_at ? when(f.logged_at) : rec.scout.forecast_at ? when(rec.scout.forecast_at) : "--"], ...(f && f.p_saved != null ? [["Saved chance", pct(f.p_saved)]] : [])];
+    const made = f && f.logged_at || rec.scout.forecast_at, re = f && f.confirmed_at || rec.scout.confirmed_at;   /* fc-confirm-1204 */
+    const kv = [["Model", rec.scout.model_version || "--"], ["Forecast saved", f && f.logged_at ? when(f.logged_at) : rec.scout.forecast_at ? when(rec.scout.forecast_at) : "--"],
+      ...(re && made && Date.parse(re) > Date.parse(made) ? [["Re-checked with the same inputs", when(re)]] : []), ...(f && f.p_saved != null ? [["Saved chance", pct(f.p_saved)]] : [])];
     return `<details class="tbl details"><summary>Details</summary><dl class="kv">${kv.map(([k, val]) => `<div><dt>${k}</dt><dd>${esc(val)}</dd></div>`).join("")}</dl></details>`;
   }
   function priceCell(o, side) { return priceText(o, side) || (o.offer[side].offered ? esc(lineLabel(o)) : "Not offered"); }

@@ -510,7 +510,9 @@
       if (s.matching && !every) cells.push(cell('matching', 'Matching ' + unitOf(r, 2), s.matching.n, 'Same stat and period since ' + s.matching.since));
     }
     var fAt = f.logged_at || f.made_at || (r.scout && r.scout.forecast_at);
-    if (s.model) cells.push(cell('model', 'Model sample', s.model.n + ' ' + s.model.unit, fAt && age(fAt) ? 'Forecast saved ' + age(fAt) : 'The count the forecast used'));
+    /* fc-confirm-1204: the forecast's made time, and the last run that re-made it from the same inputs (when later) */
+    var cAt = f.confirmed_at || (r.scout && r.scout.confirmed_at), reAt = cAt && Date.parse(cAt) > Date.parse(fAt || '') ? age(cAt) : '';
+    if (s.model) cells.push(cell('model', 'Model sample', s.model.n + ' ' + s.model.unit, fAt && age(fAt) ? 'Forecast made ' + age(fAt) + (reAt ? ' · re-checked ' + reAt + ' with the same inputs' : '') : 'The count the forecast used'));
     if (s.latest) cells.push(cell('latest', 'Latest result', s.latest, ''));
     if (!cells.length) return '';
     var inp = inputsOf(r, doc);

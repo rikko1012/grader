@@ -527,7 +527,9 @@ def ladder_lines(line, stat_shape, book_lines):
 
 
 # -------------------------------------------------------------------------------------------------------- views
-def forecast_view(fc, offer_rid, for_revision=None):
+def forecast_view(fc, offer_rid, for_revision=None, confirmed_at=None):
+    """confirmed_at (fc-confirm-1204): the last forward run that re-made this forecast from the same inputs (None =
+    never re-confirmed). forecast_at stays the time the forecast was first made."""
     return {"forecast_id": fc.forecast_id, "model_version": fc.model_version, "artifact_version": fc.artifact_version,
             "data_version": fc.data_version, "calibration_version": fc.calibration_version,
             "grade_policy_version": fc.grade_policy_version, "forecast_at": fc.forecast_at, "league": fc.league,
@@ -540,7 +542,7 @@ def forecast_view(fc, offer_rid, for_revision=None):
             "research_only": fc.research_only, "offer_record_id": offer_rid, "for_revision": for_revision,
             "offer_snapshot_ids": list(fc.offer_snapshot_ids), "input_snapshot_ids": list(fc.input_snapshot_ids),
             "distribution": [list(x) for x in fc.distribution], "seed": fc.seed,
-            "contributions": None}
+            "contributions": None, **({"confirmed_at": confirmed_at} if confirmed_at else {})}
 
 
 FRESHNESS_RULE = ("a quote's age is measured from Grader's own last observation (last_seen_at) - the source's update "
@@ -592,13 +594,32 @@ def _live_attached(fcs, o):
     return [x for x in fcs if x[0].model_version != capabilities.NBA_STATS8_VERSION or ok]
 
 
-def _choose(fcs):
-    """Latest forecast per model, then by display preference."""
+def confirmed_select_on():
+    """fc-confirm-1204 (SPORTS_FC_CONFIRMED_1204, default ON): a forecast's freshness is its LAST confirmation - the newer
+    of its forecast_at and the last forward run that re-made it from the same inputs (store.confirmed_at) - so the
+    forecast the latest run produced is the one attached (an A -> B -> A input flap keeps A, not the superseded B).
+    "0" = newest forecast_at, exactly as before. The display of the re-check time does not depend on this switch."""
+    return os.environ.get("SPORTS_FC_CONFIRMED_1204", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def fresh_key(forecast_at, confirmed_at=None):
+    """Sort key of a forecast's freshness: (last confirmation, forecast_at). confirmed_at None = never re-confirmed."""
+    return (max(forecast_at or "", confirmed_at or ""), forecast_at or "")
+
+
+def _choose(fcs, confirmed=None):
+    """Latest forecast per model, then by display preference. confirmed = {forecast_id: confirmed_at} (fc-confirm-1204):
+    latest by fresh_key; None = latest by forecast_at (as before)."""
     pref = models_pref()
     best = {}
     for fc, rid, rev in fcs:
         cur = best.get(fc.model_version)
-        if cur is None or fc.forecast_at > cur[0].forecast_at:
+        if confirmed is None:
+            newer = cur is None or fc.forecast_at > cur[0].forecast_at
+        else:
+            newer = cur is None or fresh_key(fc.forecast_at, confirmed.get(fc.forecast_id)) > \
+                fresh_key(cur[0].forecast_at, confirmed.get(cur[0].forecast_id))
+        if newer:
             best[fc.model_version] = (fc, rid, rev)
     ranked = sorted(best.values(), key=lambda x: (pref.index(x[0].model_version) if x[0].model_version in pref
                                                    else len(pref), not (not x[0].research_only), x[0].model_version))
@@ -797,8 +818,11 @@ def build(con, league, now=None, base=None, history=True, results=True):
     best = {}
     same_who = attach_identity_on()                         # ai-1 (default off): older revision = same game + player
     opens = grade_rules.OpenLines()                         # mvlean-1: first sm-1 line per (game, player, stat, platform)
+    by_conf = confirmed_select_on()                         # fc-confirm-1204: newest by last confirmation
+    confirmed = {}                                          # forecast_id -> confirmed_at (re-confirmed ones only)
     for fc in _all_forecasts(con, league, now, ev_ids):
         opens.add(fc)
+        looked = not by_conf
         for orid in fc.offer_snapshot_ids:
             if orid in by_rid:
                 hit = (fc, orid, None)
@@ -817,12 +841,26 @@ def build(con, league, now=None, base=None, history=True, results=True):
                     continue                                # re-linked offer: the old forecast is another player's
                 hit = (fc, crid, r[2])
             k = (hit[1], fc.model_version)
-            if k not in best or fc.forecast_at > best[k][0].forecast_at:
+            if not looked:                                  # once per forecast, only for one that attaches somewhere
+                looked = True
+                c = store.confirmed_at(con, fc, now)
+                if c:
+                    confirmed[fc.forecast_id] = c
+            if not by_conf:
+                newer = k not in best or fc.forecast_at > best[k][0].forecast_at
+            else:
+                newer = k not in best or fresh_key(fc.forecast_at, confirmed.get(fc.forecast_id)) > \
+                    fresh_key(best[k][0].forecast_at, confirmed.get(best[k][0].forecast_id))
+            if newer:
                 best[k] = hit
     attached = defaultdict(list)
     for (crid, _mv), hit in best.items():
         attached[crid].append(hit)
     fc_objs = {hit[0].forecast_id: hit[0] for hit in best.values()}     # the decoded forecasts the files need
+    if by_conf:
+        confirmed = {f: c for f, c in confirmed.items() if f in fc_objs}
+    else:                                                   # switch off: the selection is main's; the time is still shown
+        confirmed = {f: c for f, c in ((f, store.confirmed_at(con, x, now)) for f, x in fc_objs.items()) if c}
     del best, revs
     from .model.fwd import league_stale
     stale_hold = league_stale(league, now)                  # sh-1 (default off): forward forecasts hours old
@@ -913,13 +951,14 @@ def build(con, league, now=None, base=None, history=True, results=True):
         # owner 2026-11-06: a one-sided line (Over only / Under only) is shown with no forecast - a forecast saved for
         # it before cap-2 is never attached, so it shows no Grader chance, grade, letter or stake
         # NBA_STATS8 unset (default) / 0: a stored nba8-1 forecast is never attached; on: only to its own tested offer
-        ch = None if capabilities.is_one_sided(o) else _choose(_live_attached(attached.get(rid, []), o))
+        ch = None if capabilities.is_one_sided(o) else _choose(_live_attached(attached.get(rid, []), o),
+                                                                confirmed if by_conf else None)
         if ch:
             fc, frid, frev = ch[0]
             v["forecast_id"] = fc.forecast_id
             v["other_models"] = [x[0].forecast_id for x in ch[1:]]
             for fcx, frx, rvx in ch:
-                forecasts[fcx.forecast_id] = forecast_view(fcx, frx, rvx)
+                forecasts[fcx.forecast_id] = forecast_view(fcx, frx, rvx, confirmed.get(fcx.forecast_id))
         if o.promotional:
             row["promotional"].append(v)
         elif o.platform == "kalshi":
@@ -1637,6 +1676,8 @@ def compact_forecasts(forecasts, rows):
         out[fid] = {"m": f["model_version"], "mu": f["projection_mean"], "po": f["p_over"], "pu": f["p_under"],
                     "pp": f["p_push"], "at": f["forecast_at"], "ro": 1 if f["research_only"] else 0,
                     "rv": f["for_revision"], "ln": f["line"], "k": f.get("kind")}
+        if f.get("confirmed_at"):                       # fc-confirm-1204: re-made from the same inputs at (absent = never)
+            out[fid]["rc"] = f["confirmed_at"]
         d = f.get("detail") or {}
         if d.get("interval"):
             out[fid].update(md=d.get("median"), iv=d["interval"])
@@ -1669,6 +1710,13 @@ def forward_run(league):
     return out
 
 
+def _fresher(f, g):
+    """Forecast view f is newer than g: by last confirmation (fc-confirm-1204), else by forecast_at (switch off)."""
+    if confirmed_select_on():
+        return fresh_key(f["forecast_at"], f.get("confirmed_at")) > fresh_key(g["forecast_at"], g.get("confirmed_at"))
+    return f["forecast_at"] > g["forecast_at"]
+
+
 def same_line_forecasts(row, forecasts):
     """N10 (owner re-audit 2026-10-24): every book quoting the SAME line of the same market shows the same Grader
     forecast. Forecasts are made for the target pick'em offers (forward run), so a sportsbook quote (FanDuel 3.5) had
@@ -1683,7 +1731,7 @@ def same_line_forecasts(row, forecasts):
         # nba8-1 (NBA_STATS8) is never shared: it was tested on PrizePicks standard / Underdog balanced only
         if f and kind(f.get("model_version")) in ("scout", "informed") and                 f.get("model_version") != capabilities.NBA_STATS8_VERSION:
             k = round(float(q["line"]), 3)
-            if k not in by_line or f["forecast_at"] > forecasts[by_line[k]]["forecast_at"]:
+            if k not in by_line or _fresher(f, forecasts[by_line[k]]):
                 by_line[k] = f["forecast_id"]
     n = 0
     for q in row.get("quotes") or []:
@@ -1704,7 +1752,7 @@ def scout_line_reads(row, forecasts):
     for q in row["quotes"]:
         f = forecasts.get(q.get("forecast_id") or "")
         if f and f.get("kind") == "scout" and (f.get("detail") or {}).get("pmf") and                 f.get("model_version") != capabilities.NBA_STATS8_VERSION:     # nba8-1: its own tested offer only
-            if src is None or f["forecast_at"] > src["forecast_at"]:
+            if src is None or _fresher(f, src):
                 src = f
     if src is None:
         return
