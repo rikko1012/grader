@@ -317,6 +317,16 @@ def _rows_from(con, league, setts):
             for s in ss:
                 if s not in by_fc[fid]:
                     by_fc[fid].append(s)
+    # The public record already excludes other leagues and quarter/half scopes.
+    # Apply that existing rule BEFORE reading three as-shown histories for those
+    # forecasts. Keep all eligible revisions, sides and original record order.
+    for fid in list(by_fc):
+        fc = fcs.get(fid) or store.get(con, fid)
+        if (fc is None or getattr(fc, "league", league) != league
+                or (getattr(fc, "scope", "full_game") or "full_game") != "full_game"):
+            del by_fc[fid]
+        else:
+            fcs[fid] = fc
     rows = []
     try:                                                # A9a 6: the chance members saw (cal-mi ON), raw kept
         from .model import shown as _shown
