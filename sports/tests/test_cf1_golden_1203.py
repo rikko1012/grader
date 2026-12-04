@@ -26,13 +26,16 @@ def _canon(o):
     return json.loads(json.dumps(o, sort_keys=True, default=str))
 
 
-def _run(lg, tmp_path, monkeypatch, role_guard=False, ue=False):
+def _run(lg, tmp_path, monkeypatch, role_guard=False, ue=False, cwb=False):
     # rg-1203 (2026-12-03) is pinned by test_role_guard_changes_only_one_held_quote_in_the_golden below; the cf-1 / n4s-1
     # goldens were reviewed before it and replay with it off. ue-1204 / cw-1204 (2026-12-04) likewise: pinned by
     # test_ue1204_cw1204_on_the_saved_boards below (and sports/tests/test_unsupported_hold_1204.py on the live QB rows)
     monkeypatch.setenv("SPORTS_ROLE_GUARD", "1" if role_guard else "0")
     monkeypatch.setenv("SPORTS_UNSUPPORTED_HOLD", "1" if ue else "0")
     monkeypatch.setenv("SPORTS_CHANCE_WITHHOLD", "1" if ue else "0")
+    # cw-1204b (Amendment 2, 2026-12-04: every held NFL / NBA quote) replays OFF here; pinned by
+    # sports/tests/test_cw_all_held_1204b.py::test_cw1204b_on_the_saved_boards
+    monkeypatch.setenv("SPORTS_CW_ALL_HELD", "1" if cwb else "0")
     pipe.production_containment(monkeypatch)
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / lg)
     cal.reset_cache()

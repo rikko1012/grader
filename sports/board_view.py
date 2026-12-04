@@ -224,6 +224,16 @@ SANITY_TEXT[UE_CODE] = UE_TEXT                   # pool.guard_reason / picks rea
 # SPORTS_CHANCE_WITHHOLD=0 rolls it back (read per call); the hub's reader has its own SCOUT_CHANCE_WITHHOLD.
 CW_VERSION = "cw-1204"
 CW_LEAGUES = ("nfl",)
+# cw-1204b (owner 2026-12-04, logs/nfl_contain_1204/AMENDMENT.md Amendment 2 - a DISPLAY rule, not a re-cut of the frozen
+# ue-1204 hold): "Remove unsupported percentages from held rows everywhere" - EVERY held quote (any x.b: sg-2 / rg-1203 /
+# cap-3 / vg-1 gate / os-2 side / av-1 / ue-1204) of an NFL or NBA board carries the mark, so no member surface prints a
+# chance on it; an unheld quote keeps its chance. A quote cw-1204's own condition covers keeps x.wh = "cw-1204"; every other
+# held quote gets "cw-1204b" (as-shown entries record which scope was shown). Also: a market row with a quote held by
+# ue-1204 or rg-1203's role codes prints no ladder rung at a line no unheld quote offers (drop_withheld_rungs keep=).
+# SPORTS_CW_ALL_HELD=0 rolls back to cw-1204's round-1 scope exactly (read per call); SPORTS_CHANCE_WITHHOLD=0 = no mark.
+CWB_VERSION = "cw-1204b"
+CWB_LEAGUES = ("nfl", "nba")
+ROW_UNSUPPORTED_CODES = (UE_CODE, "role_low", "role_high")
 
 
 def _env_on(name):
@@ -237,6 +247,10 @@ def unsupported_hold_on():
 
 def chance_withhold_on():
     return _env_on("SPORTS_CHANCE_WITHHOLD")
+
+
+def cw_all_held_on():
+    return _env_on("SPORTS_CW_ALL_HELD")
 
 
 def _ovp_extreme(model, reason_codes, chances):
@@ -263,20 +277,32 @@ def unsupported_text(books=None, side=None):
 
 
 def withhold_mark(league, x, model, reason_codes, chances, mu, line):
-    """cw-1204: stamp x["wh"] in place on a HELD quote whose estimate is unsupported. -> x."""
-    if not x or not x.get("b") or league not in CW_LEAGUES or not chance_withhold_on():
+    """cw-1204 / cw-1204b: stamp x["wh"] in place on a HELD quote (any x["b"]). "cw-1204" when its estimate is unsupported
+    (round-1 condition: NFL, OVP at >= ROLE_P or rg-1203's role condition); else "cw-1204b" for every other held NFL / NBA
+    quote (SPORTS_CW_ALL_HELD, default on). Idempotent: an existing mark is re-derived, never widened twice. -> x."""
+    if not x or not x.get("b") or not chance_withhold_on():
         return x
-    if _ovp_extreme(model, reason_codes, chances) or _role_code(mu, line, chances):
+    if league in CW_LEAGUES and (_ovp_extreme(model, reason_codes, chances) or _role_code(mu, line, chances)):
         x["wh"] = CW_VERSION
+    elif league in CWB_LEAGUES and cw_all_held_on():
+        x["wh"] = CWB_VERSION
     return x
 
 
-def withheld_at_track(league, model, reason_codes, chances, mu, line, held_code=None):
+def withheld_at_track(league, model, reason_codes, chances, mu, line, held_code=None, marked=None):
     """cw-1204 at tracking time (sports/picks.track - the classic page's Track / slip legs carry the forecast's chance):
-    True when the board would mark this quote withheld - NFL, switch on, and either a rule that holds it by itself fires
-    (ue-1204, rg-1203 role) or the last snapshot held it (held_code from sanity.json) while its estimate is unsupported."""
-    if league not in CW_LEAGUES or not chance_withhold_on():
+    True when the board would mark this quote withheld - switch on, and either a rule that holds it by itself fires
+    (ue-1204, rg-1203 role; NFL), or the last snapshot held it (held_code from sanity.json) while its estimate is unsupported
+    (NFL), or (cw-1204b) the last snapshot held it at all / stamped its mark (marked = grade_rules.withheld: the record id's
+    x.wh from grade_marks.json, which also covers cap-3 / gate / os-2 holds sanity.json does not log)."""
+    if not chance_withhold_on():
         return False
+    if league in CWB_LEAGUES and cw_all_held_on() and (held_code or marked):
+        return True
+    if league not in CW_LEAGUES:
+        return False
+    if marked == CW_VERSION:
+        return True
     if unsupported_check(league, model, reason_codes, chances) or role_check(mu, line, chances):
         return True
     return bool(held_code) and bool(_ovp_extreme(model, reason_codes, chances) or _role_code(mu, line, chances))
@@ -295,11 +321,33 @@ def withheld_lines(row):
     return out
 
 
-def drop_withheld_rungs(ladder_rows, lines):
-    """cw-1204: (the ladder without its rungs at `lines` (withheld_lines), how many were dropped)."""
-    if not ladder_rows or not lines:
+def unheld_lines_if_unsupported(row):
+    """cw-1204b: None, or - when a quote of this market row is held by ue-1204 or an rg-1203 role code (the model's estimate
+    for this player and stat is unsupported, not only one line's price) - {line} of the row's quotes that are NOT held. The
+    card ladder of such a row keeps only those rungs: a rung at an unquoted line would print the same unsupported
+    distribution's chance. NFL / NBA, both switches on."""
+    if not chance_withhold_on() or not cw_all_held_on():
+        return None
+    qs = (row.get("quotes") or []) + (row.get("kalshi") or []) + (row.get("alternates") or [])
+    if not any((q.get("x") or {}).get("b") in ROW_UNSUPPORTED_CODES and (q.get("x") or {}).get("wh") for q in qs):
+        return None
+    out = set()
+    for q in qs:
+        if not (q.get("x") or {}).get("b"):
+            try:
+                out.add(round(float(q["line"]), 6))
+            except (KeyError, TypeError, ValueError):
+                continue
+    return out
+
+
+def drop_withheld_rungs(ladder_rows, lines, keep=None):
+    """cw-1204: (the ladder without its rungs at `lines` (withheld_lines) - and, cw-1204b, when `keep` is a set
+    (unheld_lines_if_unsupported), without every rung whose line is not in it - how many were dropped)."""
+    if not ladder_rows or (not lines and keep is None):
         return ladder_rows, 0
-    kept = [r for r in ladder_rows if round(float(r["line"]), 6) not in lines]
+    kept = [r for r in ladder_rows if round(float(r["line"]), 6) not in (lines or ())
+            and (keep is None or round(float(r["line"]), 6) in keep)]
     return kept, len(ladder_rows) - len(kept)
 
 

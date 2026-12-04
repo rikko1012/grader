@@ -23,6 +23,9 @@ FLAGS = ("SPORTS_UNSUPPORTED_HOLD", "SPORTS_CHANCE_WITHHOLD", "SPORTS_ROLE_GUARD
 def _flags(monkeypatch):
     for k in FLAGS:
         monkeypatch.delenv(k, raising=False)
+    # this file pins cw-1204's ROUND-1 scope: cw-1204b (every held NFL / NBA quote, SPORTS_CW_ALL_HELD, Amendment 2) is OFF
+    # here, so its goldens replay unchanged; sports/tests/test_cw_all_held_1204b.py pins cw-1204b's diff against them
+    monkeypatch.setenv("SPORTS_CW_ALL_HELD", "0")
     monkeypatch.delenv("SPORTS_CONTAIN_NFL", raising=False)
 
 
@@ -403,7 +406,7 @@ def test_build_drops_withheld_rungs_where_it_writes_the_ladder():
     src = inspect.getsource(snapshots.build)
     i = src.index("lad, why = ladder(fc, ladder_lines(")
     j = src.index('fdetail[fid] = {"ladder": lad')
-    assert "board_view.drop_withheld_rungs(lad, wl)" in src[i:j] and "wl = board_view.withheld_lines(r)" in src[:i]
+    assert "board_view.drop_withheld_rungs(lad, wl, keep)" in src[i:j] and "wl = board_view.withheld_lines(r)" in src[:i]
 
 
 # --------------------------------------------------------------------- as-shown records the mark (new entries only)

@@ -434,6 +434,8 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
         g = guard_reason(f, o.league, rid, held, (po, pu))
         if g:
             return g, None
+        if board_view.chance_withhold_on() and grade_rules.withheld(o.league, rid):
+            return "chance withheld on this held line", None   # cw-1204 / cw-1204b: the board shows no chance -> no leg
     q = o.side(side)
     if q is None or not q.offered:
         return "chosen side not offered", None

@@ -1126,6 +1126,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
     manifest["player_context"] = ctx_summary
     sanity_log = []
     ue_counts = {"view_forecast_missing": 0, "ladder_rungs_withheld": 0}     # ue-1204 / cw-1204 manifest counts
+    wh_all = {}                                          # cw-1204b: {record_id: x.wh} over full rows (board rows drop alternates)
     # av-1: ESPN's own designation of each listed entry + the NFL game-day inactive list (read-only, once; availability.py)
     av_desig, av_lineup = availability.designations(league, [eid for eid, (_, e, _) in events.items()
                                                              if e.start_utc > now]) if inj_cur else ({}, {})
@@ -1165,6 +1166,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
                             counts=ue_counts)
             if events[r["event_id"]][1].start_utc > now:      # the admin log lists games still on the board
                 sanity_log.extend(log)
+        wh_all.update(grade_rules.withheld_of(rows))     # cw-1204b: every marked record id, alternates included
         # bp-1 (display only): this player's featured best prop per game, before the player file is written, so the
         # card and the board carry the same mark (the rows are the board's own row objects)
         n_featured += grade_rules.feature_best(league, rows)
@@ -1180,6 +1182,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
             # cw-1204: a line whose quote carries the withholding mark shows no chance - nor does its rung on any card
             # ladder of this market (the sibling lines' cards read the same distribution)
             wl = board_view.withheld_lines(r)
+            keep = board_view.unheld_lines_if_unsupported(r)   # cw-1204b: ue-1204 / role-held row -> unheld quoted rungs only
             for q in r["quotes"] + r["alternates"]:
                 fid = q.get("forecast_id")
                 if not fid or fid in fdetail:
@@ -1191,7 +1194,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
                 saved = ((forecasts.get(fid) or {}).get("detail") or {}).get("pmf")
                 if lad is None and saved:                    # sm-1 / mi-1: the forecast's own saved PMF
                     lad, why, chart = pmf_ladder(fc, saved, ladder_lines(fc.line, spec["shape"], book_lines)), None,                         pmf_chart(saved)
-                lad, n_wh = board_view.drop_withheld_rungs(lad, wl)
+                lad, n_wh = board_view.drop_withheld_rungs(lad, wl, keep)
                 ue_counts["ladder_rungs_withheld"] += n_wh
                 fdetail[fid] = {"ladder": lad, "ladder_withheld": why, "pmf": chart}
         pfile = {
@@ -1227,7 +1230,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
                                "gp_side_fix": grade_rules.side_fix_on(),
                                "best_prop": {"version": grade_rules.BEST_VERSION, "on": grade_rules.best_prop_on(league),
                                              "featured": n_featured}}
-    manifest["grade_rules"]["marks"] = write_grade_marks(root, base_meta, board_rows)
+    manifest["grade_rules"]["marks"] = write_grade_marks(root, base_meta, board_rows, withheld=wh_all)
     # board files AFTER the player pass: each quote carries its guard result (x) computed with the player's history
     prim = [r for r in board_rows if r["primary"]]
     sec = [r for r in board_rows if not r["primary"]]
@@ -1411,11 +1414,13 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
                                      model_pp=model_pp, calfb=calfb, model=model, reason_codes=codes, books=bx)
         if avail:                                        # av-1: ruled out / inactive - no side, letter, stake or leg
             x, code = availability.x_of(avail), avail
-            board_view.withhold_mark(league, x, model, codes, (po, pu) + raw, mu, line)     # cw-1204 (held + unsupported)
         else:
             x = grade_rules.side_hold(q, x) or x         # os-2 (SPORTS_PP_SIDE_HOLD): no letter on a side PP does not list
             grade_rules.mark_quote(league, row, q, x, opens,    # mvlean-1 (NBA, default off): moved toward Grader's side
                                    (forecasts.get(fid or "") or {}).get("forecast_at"))   # -> Lean (same test as the record)
+        # cw-1204 / cw-1204b: the mark is stamped on the FINAL x - after av-1 and os-2 replace it - so every held quote
+        # (any x.b) carries it (quote_x's own mark is re-derived here; idempotent)
+        board_view.withhold_mark(league, x, model, codes, (po, pu) + raw, mu, line)
         q["x"] = x
         if code:
             out.append({"at": now, "event_id": row["event_id"], "key": row["key"], "player": row.get("player"),
@@ -1433,18 +1438,22 @@ SANITY_MAX = 3000
 SANITY_LOG_MAX_BYTES = 8 * 1024 * 1024
 
 
-def write_grade_marks(root, base_meta, board_rows):
+def write_grade_marks(root, base_meta, board_rows, withheld=None):
     """<root>/grade_marks.json = {record_id: {gr, bp, mr, b, ln, cr}} for every pick'em quote a grade_rules rule touched
     (mvlean-1 Lean, os-2 side hold, bp-1 featured, cf-1 calibration fallback Lean) - read by the slip pool and tracked picks so they carry the board's
     own letter. -> manifest summary."""
     marks = grade_rules.marks_of(board_rows)
+    # cw-1204b: every marked record id - picks.check + the slip pool refuse these (SPORTS_CW_ALL_HELD=0: round-1 file exactly)
+    wh = ({**grade_rules.withheld_of(board_rows), **(withheld or {})}) if board_view.cw_all_held_on() else {}
     try:
-        _write(root / "grade_marks.json", {**base_meta, "marks": marks})
+        _write(root / "grade_marks.json", {**base_meta, "marks": marks, **({"withheld": wh} if wh else {})})
     except OSError as e:                                 # never breaks the snapshot
         return {"error": type(e).__name__}
     out = {"quotes": len(marks), "mvlean": sum(1 for v in marks.values() if v.get("mr")),
            "side_held": sum(1 for v in marks.values() if v.get("b") == "side"),
            "featured": sum(1 for v in marks.values() if v.get("bp"))}
+    if wh:                                               # key absent when nothing is withheld (flags off: main's summary)
+        out["withheld"] = len(wh)
     nfb = sum(1 for v in marks.values() if v.get("cr"))
     if nfb:                                              # cf-1: calibration-fallback Leans (key absent when none)
         out["cal_fallback"] = nfb

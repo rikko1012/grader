@@ -1,0 +1,275 @@
+"""cw-1204b (owner 2026-12-04, logs/nfl_contain_1204/AMENDMENT.md Amendment 2): EVERY held quote (any x.b) of an NFL or NBA
+board carries the withholding mark, so no member surface prints a chance on it; unheld quotes keep theirs. A quote cw-1204's
+round-1 condition covers keeps x.wh = "cw-1204"; every other held NFL / NBA quote gets "cw-1204b". A market row with a quote
+held by ue-1204 / an rg-1203 role code prints no ladder rung at a line no unheld quote offers. SPORTS_CW_ALL_HELD=0 rolls
+back to the round-1 scope exactly (sports/tests/test_unsupported_hold_1204.py and test_cf1_golden_1203.py replay with it
+OFF); this file pins the diff with it ON."""
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+from sports import board_view as bv
+from sports import grade_rules, snapshots
+from sports.tests import cf1_golden_pipeline as pipe
+from sports.tests import ue1204_replay
+
+HERE = Path(__file__).resolve().parent
+FIX = json.loads((HERE / "fixtures" / "ue1204_nfl_rows.json").read_text(encoding="utf-8"))
+OVP = ["statistical_only", "deterministic_quadrature", "outside_validated_population", "gp:unvalidated", "gp_band:A"]
+IN = ["statistical_only", "deterministic_quadrature", "gp:unvalidated", "gp_band:A"]
+FLAGS = ("SPORTS_UNSUPPORTED_HOLD", "SPORTS_CHANCE_WITHHOLD", "SPORTS_ROLE_GUARD", "SPORTS_CW_ALL_HELD")
+HOLD_CODES = ("cap", "gate", "ratio_low", "ratio_high", "l10_contra", "floor", "certain", "thin", "stale", "small_low",
+              "role_low", "role_high", "av_out", "av_injured_reserve", "av_suspended", "av_inactive", "side", "unsupported")
+
+
+@pytest.fixture(autouse=True)
+def _flags(monkeypatch):
+    for k in FLAGS:
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.delenv("SPORTS_CONTAIN_NFL", raising=False)
+    monkeypatch.setattr(grade_rules, "_WH", {})
+
+
+def _held(code):
+    return {"b": code, "t": "Held: t", "v": "v"}
+
+
+# ------------------------------------------------------------------------------------------------ the mark itself
+def test_every_hold_code_is_marked_on_nfl_and_nba():
+    for lg in ("nfl", "nba"):
+        for code in HOLD_CODES:
+            x = bv.withhold_mark(lg, _held(code), "sm-1", IN, (0.3, 0.7), 150.0, 202.5)   # supported estimate, any hold
+            assert x["wh"] == "cw-1204b", (lg, code)
+
+
+def test_round1_condition_keeps_its_own_tag():
+    assert bv.withhold_mark("nfl", _held("cap"), "sm-1", OVP, (0.1, 0.9), 150.0, 202.5)["wh"] == "cw-1204"
+    assert bv.withhold_mark("nfl", _held("cap"), "sm-1", IN, (0.01, 0.99), 60.0, 164.5)["wh"] == "cw-1204"
+    # NBA never had the round-1 condition: its role holds are cw-1204b
+    assert bv.withhold_mark("nba", _held("role_low"), "sm-1", IN, (0.01, 0.99), 6.0, 24.5)["wh"] == "cw-1204b"
+
+
+def test_unheld_quotes_and_other_leagues_are_never_marked():
+    for lg in ("nfl", "nba"):
+        x = bv.withhold_mark(lg, {"v": "cf-2", "ln": "under", "gr": "A", "pl": 0.9}, "sm-1", OVP, (0.1, 0.9), 60.0, 202.5)
+        assert "wh" not in x
+    for lg in ("cs2", "lol", "soccer", "tennis", "dota", "wnba", "ncaab"):
+        assert "wh" not in bv.withhold_mark(lg, _held("cap"), "sm-1", OVP, (0.1, 0.9), 60.0, 202.5), lg
+    assert bv.withhold_mark("nfl", {}, "sm-1", OVP, (0.1, 0.9), 60.0, 202.5) == {}
+
+
+def test_rollbacks(monkeypatch):
+    monkeypatch.setenv("SPORTS_CW_ALL_HELD", "0")                     # round-1 scope exactly
+    assert "wh" not in bv.withhold_mark("nfl", _held("cap"), "sm-1", IN, (0.3, 0.7), 150.0, 202.5)
+    assert "wh" not in bv.withhold_mark("nba", _held("role_low"), "sm-1", IN, (0.01, 0.99), 6.0, 24.5)
+    assert bv.withhold_mark("nfl", _held("cap"), "sm-1", OVP, (0.1, 0.9), 150.0, 202.5)["wh"] == "cw-1204"
+    monkeypatch.setenv("SPORTS_CW_ALL_HELD", "1")
+    monkeypatch.setenv("SPORTS_CHANCE_WITHHOLD", "0")                 # no mark at all
+    assert "wh" not in bv.withhold_mark("nfl", _held("cap"), "sm-1", OVP, (0.1, 0.9), 150.0, 202.5)
+    assert "wh" not in bv.withhold_mark("nba", _held("cap"), "sm-1", IN, (0.3, 0.7), 15.0, 24.5)
+
+
+def test_quote_x_marks_every_base_hold(monkeypatch):
+    pipe.production_containment(monkeypatch)
+    x, code = bv.quote_x("nba", "points", 0.0005, 0.9995, 20.0, 24.5, None, platform="prizepicks")   # sg-2 certain
+    assert code == "certain" and x["wh"] == "cw-1204b"
+    x, _ = bv.quote_x("nba", "points", 0.13, 0.87, 18.0, 24.5, None, platform="betrivers")          # cap-3 (no own price)
+    assert x["b"] == "cap" and x["wh"] == "cw-1204b"
+    x, _ = bv.quote_x("nba", "points", 0.45, 0.55, 23.0, 24.5, None, platform="prizepicks")         # unheld
+    assert not x.get("b") and "wh" not in x
+
+
+# ---------------------------------------------------------- the served path: guard_row stamps the FINAL x (os-2, av-1)
+def _in_population(fix):
+    """The fixture with every forecast's reason codes made in-population (no OVP tag): ue-1204 and cw-1204's round-1
+    condition cannot fire, so every hold left (cap-3 on the books' lines, sg-2 ...) is one only cw-1204b marks."""
+    f = copy.deepcopy(fix)
+    for v in f["forecasts"].values():
+        v["reason_codes"] = list(IN)
+    return f
+
+
+def _guard(monkeypatch, fix=FIX, **kw):
+    pipe.production_containment(monkeypatch)
+    rows = copy.deepcopy(fix["rows"])
+    fcs = copy.deepcopy(fix["forecasts"])
+    for r in rows:
+        snapshots.guard_row(fix["league"], r, fcs, None, fix["now"], **kw)
+    return rows
+
+
+def _qs(rows):
+    return [q for r in rows for q in (r.get("quotes") or []) + (r.get("kalshi") or []) + (r.get("alternates") or [])]
+
+
+def test_served_marks_equal_the_held_set_and_unheld_quotes_are_byte_identical(monkeypatch):
+    """On the live backup-QB rows: with cw-1204b ON the set of marked quotes is EXACTLY the set with x.b, and every unheld
+    quote's x is byte-identical to the switch-off output (the only diff is the mark on held quotes)."""
+    n_held = n_b = 0
+    pairs = []
+    for fix, kw in ((FIX, {}), (_in_population(FIX), {}), (_in_population(FIX), {"avail": "av_out"})):
+        monkeypatch.delenv("SPORTS_CW_ALL_HELD", raising=False)
+        on = _guard(monkeypatch, fix, **kw)
+        monkeypatch.setenv("SPORTS_CW_ALL_HELD", "0")
+        off = _guard(monkeypatch, fix, **kw)
+        pairs += [(a, b) for a, b in zip(_qs(on), _qs(off)) if snapshots.scout_view(a, fix["forecasts"]) is not None]
+    for a, b in pairs:
+        xa, xb = a.get("x") or {}, b.get("x") or {}
+        assert bool(xa.get("b")) == bool(xa.get("wh")), (a["platform"], a["line"], xa)
+        if not xa.get("b"):
+            assert xa == xb
+            continue
+        n_held += 1
+        if xb.get("wh"):
+            assert xa == xb and xa["wh"] == "cw-1204"                     # round-1 mark kept as it was
+        else:
+            assert xa == dict(xb, wh="cw-1204b")
+            n_b += 1
+    assert n_held >= 40 and n_b >= 10
+
+
+def test_side_hold_replacing_x_is_marked(monkeypatch):
+    """os-2 replaces x after quote_x; the mark is stamped on the final x."""
+    monkeypatch.setattr(grade_rules, "side_hold",
+                        lambda q, x: {"b": "side", "t": "Side not offered", "v": "os-2"} if q.get("platform") == "prizepicks"
+                        and x and x.get("ln") else None)
+    monkeypatch.setenv("SPORTS_UNSUPPORTED_HOLD", "0")                 # let PP quotes keep a side for os-2 to replace
+    monkeypatch.setenv("SPORTS_ROLE_GUARD", "0")
+    rows = _guard(monkeypatch, _in_population(FIX))
+    side = [q for q in _qs(rows) if (q.get("x") or {}).get("b") == "side"]
+    assert side and all(q["x"]["wh"] == "cw-1204b" for q in side)
+
+
+def test_av1_hold_is_marked(monkeypatch):
+    fix = _in_population(FIX)
+    rows = _guard(monkeypatch, fix, avail="av_out")
+    held = [q for q in _qs(rows) if q.get("x")]
+    assert held and all(q["x"]["b"] == "av_out" for q in held)
+    with_fc = [q for q in held if snapshots.scout_view(q, fix["forecasts"]) is not None]
+    assert with_fc and all(q["x"]["wh"] in ("cw-1204", "cw-1204b") for q in with_fc)   # role-condition rows keep cw-1204
+    assert sum(q["x"]["wh"] == "cw-1204b" for q in with_fc) >= 10
+    # a quote with no Grader view has no chance to withhold: av-1's hold as main writes it (nothing to mark)
+    assert all("wh" not in q["x"] for q in held if q not in with_fc)
+
+
+def test_replay_diff_is_only_the_mark(monkeypatch):
+    """The served replay (guard_row -> compact_quote) with cw-1204b ON vs OFF on the in-population variant of the live
+    rows: the logs are identical and each changed quote differs ONLY by x.wh = "cw-1204b" on a held quote."""
+    pipe.production_containment(monkeypatch)
+    monkeypatch.setattr(grade_rules, "side_hold",                    # os-2 on every PrizePicks / Underdog side: held
+                        lambda q, x: {"b": "side", "t": "Side not offered", "v": "os-2"}
+                        if q.get("platform") in ("prizepicks", "underdog") and x and x.get("ln") else None)
+    monkeypatch.setenv("SPORTS_CW_ALL_HELD", "0")
+    # (the round-1 goldens themselves replay in test_unsupported_hold_1204.py, whose fixture pins SPORTS_CW_ALL_HELD=0)
+    a = ue1204_replay.run(_in_population(FIX))
+    monkeypatch.setenv("SPORTS_CW_ALL_HELD", "1")
+    b = ue1204_replay.run(_in_population(FIX))
+    assert a["logs"] == b["logs"]                                       # sanity log / holds: no code moves
+    diff = 0
+    for ra, rb in zip(a["quotes"], b["quotes"]):
+        for qa, qb in zip(ra, rb):
+            if qa != qb:
+                assert {k: v for k, v in qa.items() if k != "x"} == {k: v for k, v in qb.items() if k != "x"}
+                assert qb["x"] == dict(qa["x"], wh="cw-1204b")
+                diff += 1
+    assert diff >= 1
+
+
+# ------------------------------------------------------------------- saved Dec 2 boards (cf-1 golden harness), diff pinned
+def test_cw1204b_on_the_saved_boards(tmp_path, monkeypatch):
+    from sports.tests import test_cf1_golden_1203 as g
+    for lg in ("nba", "nfl"):
+        base = g._run(lg, tmp_path / (lg + "a"), monkeypatch, role_guard=True, ue=True)
+        on = g._run(lg, tmp_path / (lg + "b"), monkeypatch, role_guard=True, ue=True, cwb=True)
+        marked, held = 0, 0
+        for mo, mb in zip(on["quotes"], base["quotes"]):
+            for qo, qb in zip(mo["q"] + mo["kn"], mb["q"] + mb["kn"]):
+                xo, xb = qo.get("x") or {}, qb.get("x") or {}
+                assert {k: v for k, v in qo.items() if k != "x"} == {k: v for k, v in qb.items() if k != "x"}
+                if xb.get("b"):
+                    held += 1
+                    assert xo == (xb if xb.get("wh") else dict(xb, wh="cw-1204b")), lg
+                    marked += not xb.get("wh")
+                else:
+                    assert xo == xb, lg
+        assert held >= 1 and (marked >= 1 if lg == "nba" else held == 1 and marked == 0), lg   # NFL: its 1 hold is round-1
+        for k in sorted(base):
+            if k == "quotes":
+                continue
+            if k == "grade_marks":
+                assert on[k] == dict(base[k], withheld=held), lg          # the file / summary lists every marked quote
+                continue
+            assert on[k] == base[k], (lg, k)                               # marks, cal, shown, gradecheck, record unchanged
+
+
+# ------------------------------------------------------------------------- ladder: ue-1204 / role rows keep unheld rungs only
+def test_unsupported_row_keeps_only_unheld_quoted_rungs():
+    row = {"quotes": [{"line": 202.5, "x": {"b": "unsupported", "wh": "cw-1204"}}, {"line": 174.5, "x": {"v": "cf-2"}},
+                      {"line": 199.5, "x": {"b": "cap", "wh": "cw-1204b"}}],
+           "alternates": [{"line": 149.5, "x": {"v": "cf-2", "ln": "under"}}]}
+    keep = bv.unheld_lines_if_unsupported(row)
+    assert keep == {174.5, 149.5}
+    lad = [{"line": ln, "p_over": 0.1} for ln in (140.5, 149.5, 174.5, 190.5, 199.5, 202.5, 220.5)]
+    kept, n = bv.drop_withheld_rungs(lad, bv.withheld_lines(row), keep)
+    assert [r["line"] for r in kept] == [149.5, 174.5] and n == 5
+
+
+def test_rows_without_ue_or_role_holds_keep_unquoted_rungs(monkeypatch):
+    row = {"quotes": [{"line": 199.5, "x": {"b": "cap", "wh": "cw-1204b"}}, {"line": 174.5, "x": {"v": "cf-2"}}]}
+    assert bv.unheld_lines_if_unsupported(row) is None
+    lad = [{"line": ln, "p_over": 0.1} for ln in (150.5, 174.5, 199.5)]
+    assert [r["line"] for r in bv.drop_withheld_rungs(lad, bv.withheld_lines(row), None)[0]] == [150.5, 174.5]
+    role = {"quotes": [{"line": 24.5, "x": {"b": "role_low", "wh": "cw-1204b"}}, {"line": 9.5, "x": {"v": "cf-2"}}]}
+    assert bv.unheld_lines_if_unsupported(role) == {9.5}
+    monkeypatch.setenv("SPORTS_CW_ALL_HELD", "0")                     # rollback: round-1 drop (withheld lines only)
+    assert bv.unheld_lines_if_unsupported(role) is None
+    assert bv.drop_withheld_rungs(lad, set(), None) == (lad, 0)
+
+
+# ------------------------------------------------------------------- persisted marks: tracked picks + slip pool
+def test_grade_marks_file_carries_the_marks_and_withheld_reads_them(tmp_path, monkeypatch):
+    rows = [{"quotes": [{"record_id": "r1", "platform": "betrivers", "x": {"b": "cap", "wh": "cw-1204b"}},
+                        {"record_id": "r2", "platform": "prizepicks", "x": {"v": "cf-2", "ln": "under"}}],
+             "alternates": [{"record_id": "r3", "x": {"b": "l10_contra", "wh": "cw-1204b"}}],
+             "kalshi": [{"record_id": "r4", "x": {"b": "unsupported", "wh": "cw-1204"}}]}]
+    root = tmp_path / "snaps"
+    (root / "nba").mkdir(parents=True)
+    out = snapshots.write_grade_marks(root / "nba", {"league": "nba"}, rows)
+    assert out["withheld"] == 3
+    d = json.loads((root / "nba" / "grade_marks.json").read_text(encoding="utf-8"))
+    assert d["withheld"] == {"r1": "cw-1204b", "r3": "cw-1204b", "r4": "cw-1204"} and d["marks"] == {}
+    monkeypatch.setattr(snapshots, "snap_root", lambda: root)
+    assert grade_rules.withheld("nba", "r1") == "cw-1204b" and grade_rules.withheld("nba", "r2") is None
+    assert grade_rules.withheld("nfl", "r1") is None                   # no file for this league
+    # nothing marked: main's file / summary exactly
+    out = snapshots.write_grade_marks(root / "nba", {"league": "nba"}, [{"quotes": [rows[0]["quotes"][1]]}])
+    assert "withheld" not in out
+    assert "withheld" not in json.loads((root / "nba" / "grade_marks.json").read_text(encoding="utf-8"))
+
+
+def test_withheld_at_track_refuses_every_held_nfl_nba_quote(monkeypatch):
+    ch = (0.4, 0.6, 0.4, 0.6)                                            # a supported, ordinary chance
+    for lg in ("nfl", "nba"):
+        assert bv.withheld_at_track(lg, "sm-1", IN, ch, 20.0, 24.5) is False
+        assert bv.withheld_at_track(lg, "sm-1", IN, ch, 20.0, 24.5, held_code="l10_contra") is True
+        assert bv.withheld_at_track(lg, "sm-1", IN, ch, 20.0, 24.5, marked="cw-1204b") is True   # cap / gate / os-2
+    assert bv.withheld_at_track("cs2", "sm-1", IN, ch, 20.0, 24.5, marked="cw-1204b") is False
+    monkeypatch.setenv("SPORTS_CW_ALL_HELD", "0")
+    assert bv.withheld_at_track("nba", "sm-1", IN, ch, 20.0, 24.5, marked="cw-1204b") is False
+    assert bv.withheld_at_track("nfl", "sm-1", IN, ch, 20.0, 24.5, marked="cw-1204") is True
+    monkeypatch.setenv("SPORTS_CHANCE_WITHHOLD", "0")
+    assert bv.withheld_at_track("nfl", "sm-1", IN, ch, 20.0, 24.5, marked="cw-1204") is False
+
+
+def test_picks_check_and_pool_read_the_persisted_mark():
+    """Source pins: picks.check passes grade_rules.withheld to withheld_at_track; the pool refuses a marked record id
+    (behaviour of both pieces is tested above / in test_unsupported_hold_1204 test_track_refuses_a_withheld_line)."""
+    import inspect
+    from sports import picks
+    from sports.slips import pool
+    assert "grade_rules.withheld(o.league, rid)" in inspect.getsource(picks.check)
+    src = inspect.getsource(pool._evaluate)
+    assert 'if board_view.chance_withhold_on() and grade_rules.withheld(o.league, rid):' in src
+    assert src.index("grade_rules.withheld(o.league, rid)") > src.index("g = guard_reason(")

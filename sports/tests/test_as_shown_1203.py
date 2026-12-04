@@ -315,8 +315,17 @@ def test_tracked_pick_writes_its_as_shown_block_on_the_shown_basis(monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------ board JS (pb-2 A)
-def test_grid_fixture_is_what_quote_x_serves():
-    assert json.loads(GRID_FIX.read_text(encoding="utf-8")) == json.loads(json.dumps(pb2_grid.build()))
+def test_grid_fixture_is_what_quote_x_serves(monkeypatch):
+    # the grid is the pb-2 era's quote_x: cw-1204b (Amendment 2, SPORTS_CW_ALL_HELD) OFF reproduces it exactly; ON, the only
+    # difference is the withholding mark on its held entries (the hub tests read the grid unmarked = an unheld row's view)
+    monkeypatch.setenv("SPORTS_CW_ALL_HELD", "0")
+    fix = json.loads(GRID_FIX.read_text(encoding="utf-8"))
+    assert fix == json.loads(json.dumps(pb2_grid.build()))
+    monkeypatch.setenv("SPORTS_CW_ALL_HELD", "1")
+    on = json.loads(json.dumps(pb2_grid.build()))
+    assert len(on) == len(fix) and any(c["x"].get("b") for c in fix)
+    for a, b in zip(on, fix):
+        assert a == (dict(b, x=dict(b["x"], wh="cw-1204b")) if b["x"].get("b") and b["league"] in ("nfl", "nba") else b)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
@@ -389,11 +398,13 @@ def test_restored_side_holds_stay_inspectable_and_their_wording_claims_nothing()
     mk = {"po": 0.64, "pu": 0.36, "pp": 0.0, "n": 3}
     x, code = board_view.quote_x("nba", "points", 0.60, 0.40, 22.0, 20.5, mk, [0, 10, 0, 10], platform="underdog")
     # hs-1 (review 2026-12-03): the hold keeps the side it holds as x["hs"] - inspectable, never a lean (no x["ln"])
+    # cw-1204b (Amendment 2, 2026-12-04): a held NBA / NFL quote carries the withholding mark
     assert code == "l10_contra" and x == {"b": "l10_contra", "t": board_view.SANITY_TEXT["l10_contra"], "v": "sg-2",
-                                          "hs": "over"}
+                                          "hs": "over", "wh": "cw-1204b"}
     xc, cc = board_view.quote_x("nba", "points", 0.30, 0.70, 18.0, 20.5, {"po": 0.20, "pu": 0.80, "pp": 0.0, "n": 3},
                                 [5, 10, 5, 10], platform="fanduel", own_po=0.20)
-    assert cc is None and xc == {"b": "cap", "t": board_view.CAP_TEXT, "v": board_view.CAP_VERSION, "hs": "under"}
+    assert cc is None and xc == {"b": "cap", "t": board_view.CAP_TEXT, "v": board_view.CAP_VERSION, "hs": "under",
+                                 "wh": "cw-1204b"}
     # NFL: #109's x exactly (no hs; its served x is pinned byte for byte by test_cf1_golden_1203's NFL test)
     assert board_view._held_side({"b": "cap"}, "nfl", {"ln": "over"}) == {"b": "cap"}
     assert board_view._held_side({"b": "cap"}, "nba", {"ln": None}) == {"b": "cap"}
@@ -404,7 +415,8 @@ def test_restored_side_holds_stay_inspectable_and_their_wording_claims_nothing()
                                     {"f1": _fc("f1", 0.60, 0.40, 0.0), "f2": _fc("f2", 0.30, 0.70, 0.0)}, "T")
     # scored as shown with no side (side / grade None), the held side and the reason both inspectable in the row
     assert [(e["reason"], e["side"], e["grade"], e["detail"]) for e in es] == [
-        ("hold:l10_contra", None, None, {"b": "l10_contra", "hs": "over"}), ("hold:cap", None, None, {"b": "cap", "hs": "under"})]
+        ("hold:l10_contra", None, None, {"b": "l10_contra", "hs": "over", "wh": "cw-1204b"}),     # + cw-1204b mark (Amendment 2)
+        ("hold:cap", None, None, {"b": "cap", "hs": "under", "wh": "cw-1204b"})]
     texts = [board_view.N4_STAKE_TEXT, board_view.PB_STAKE_TEXT, board_view.PB_WHY, board_view.CAP_TEXT,
              board_view.SANITY_TEXT["l10_contra"], board_view.CHANCE_EXCL_LABEL,
              "market prices the lean side at least as high (max 2)"]

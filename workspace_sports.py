@@ -1381,14 +1381,35 @@ def _line6(v):
         return None
 
 
-def withheld_lines_of(snap, x):
-    """cw-1204: {line} of this prop's records (every book, same event / player / stat / period) whose chance is withheld."""
-    out = set()
+# cw-1204b (owner 2026-12-04): the hold versions that say the model's estimate for this player and stat is unsupported (not
+# only one line's price) - ue-1204 and rg-1203's role codes (= sports/board_view.ROW_UNSUPPORTED_CODES' versions)
+ROW_UNSUPPORTED_HV = ("ue-1204", "rg-1203")
+
+
+def cw_all_held_on():
+    """cw-1204b hub reader (SCOUT_CW_ALL_HELD, default on; "0" = round 1's card-ladder fallback exactly). The marks themselves
+    come from Sports (SPORTS_CW_ALL_HELD); this switch only gates the hub's unquoted-rung fallback in line_doc."""
+    return os.environ.get("SCOUT_CW_ALL_HELD", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def withheld_lines_of(snap, x, keep_out=None):
+    """cw-1204: {line} of this prop's records (every book, same event / player / stat / period) whose chance is withheld.
+    keep_out (a list, optional, cw-1204b): gets one item - None, or when a record of the prop is withheld under ue-1204 /
+    a role hold, the {line} of the prop's records that are NOT withheld (the card ladder keeps only those rungs)."""
+    out, free, unsupported = set(), set(), False
     for bk, i in snap["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []):
         o = snap["index"].get((bk, i))
-        if o is not None and o.get("wh"):
+        if o is None:
+            continue
+        if o.get("wh"):
             out.add(_line6(o.get("l")))
+            unsupported = unsupported or o.get("hv") in ROW_UNSUPPORTED_HV
+        else:
+            free.add(_line6(o.get("l")))
     out.discard(None)
+    free.discard(None)
+    if keep_out is not None:
+        keep_out.append(free - out if unsupported and cw_all_held_on() else None)
     return out
 
 
@@ -1440,10 +1461,13 @@ def line_doc(srv, lg, book, rid):
     elif isinstance(doc.get("sports_card"), dict) and isinstance(doc["sports_card"].get("detail"), dict):
         # cw-1204 (review 2026-12-04): a sibling line's card ladder reads the same distribution - its rung at a withheld line of
         # this prop is dropped too (Sports drops it when it builds the ladder; this covers a player file built before that)
-        wl = withheld_lines_of(snap, x)
+        keep = []
+        wl = withheld_lines_of(snap, x, keep)
+        keep = keep[0]                               # cw-1204b: a ue-1204 / role-held prop keeps only unheld quoted rungs
         det = doc["sports_card"]["detail"]
-        if wl and det.get("ladder"):
-            doc["sports_card"] = dict(doc["sports_card"], detail=dict(det, ladder=[r for r in det["ladder"] if _line6(r.get("line")) not in wl]))
+        if (wl or keep is not None) and det.get("ladder"):
+            doc["sports_card"] = dict(doc["sports_card"], detail=dict(det, ladder=[
+                r for r in det["ladder"] if _line6(r.get("line")) not in wl and (keep is None or _line6(r.get("line")) in keep)]))
     lvu = line_vs_usual(x, player)                  # lu-1 (weight 0): absent when Sports sent no usual line for this exact line
     if lvu:
         doc["line_vs_usual"] = lvu

@@ -104,7 +104,8 @@ def test_guard_row_holds_every_quote_keeps_chances_and_logs_the_line():
     assert base["quotes"][0]["x"].get("ln") == "over" and "x" not in base["quotes"][2]
     row = _row("points", "nba:espn:9", json.loads(json.dumps(quotes)))
     log = snapshots.guard_row("nba", row, fcs, None, "T", avail="av_out")
-    assert [q["x"] for q in row["quotes"]] == [av.x_of("av_out")] * 3
+    # cw-1204b (Amendment 2): a held quote with a Grader view carries the withholding mark; r6 (no view, no chance) does not
+    assert [q["x"] for q in row["quotes"]] == [dict(av.x_of("av_out"), wh="cw-1204b")] * 2 + [av.x_of("av_out")]
     assert [(e["record_id"], e["forecast_id"], e["reason"], e["rule"]) for e in log] == [
         ("r4", "f2", "av_out", "av-1"), ("r5", "f2", "av_out", "av-1"), ("r6", None, "av_out", "av-1")]
     assert log[0]["p_over"] == 0.62 and log[0]["projection"] == 26.0                    # chances unchanged
@@ -184,7 +185,8 @@ def test_build_holds_an_out_player_and_changes_nothing_else(tmp_path, monkeypatc
                                                                                    date="2026-10-23T17:00Z")})
     _, pf, man, san = _build(con, tmp_path / "b")
     qs = _quotes(pf)
-    assert qs and all(q["x"] == av.x_of("av_out") for q in qs)
+    assert qs and all({k: v for k, v in q["x"].items() if k != "wh"} == av.x_of("av_out") for q in qs)
+    assert all(q["x"].get("wh") == "cw-1204b" for q in qs if q.get("forecast_id") or q.get("line_read"))   # cw-1204b
     assert [k for k in san["keys"] if k[0] == rid][0][2] == "av_out"
     assert man["availability"]["held_rows"] == {"av_out": 1} and man["availability"]["listed"] == 2
     # projection, chances and forecasts are the same as without the hold
