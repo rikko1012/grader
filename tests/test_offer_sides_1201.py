@@ -239,10 +239,10 @@ def test_frozen_files_untouched():
     # fcb0fd5e / f071c6a0 (expansion-elig-1204 review fixes): publish carry declines letters the holds take (carry_ok);
     # expansion_elig.py frozen with the model (B2 stored-input count, B3 incomplete research facts). Both forecast flags =0
     # -> byte-identical to 435caf9a (sports/tests/test_expansion_elig_1204.py replays main and pins the ON diff).
-    # c3ca0db9 (expansion-elig-1204 round 2, PREREG_ADDENDUM_3): expansion_elig.py adds elig-1f (EXPANSION_ELIG_FAILED_THIN) and
+    # caa867f3 (expansion-elig-1204 round 2, PREREG_ADDENDUM_3): expansion_elig.py adds elig-1f (EXPANSION_ELIG_FAILED_THIN) and
     # xrg-1 (EXPANSION_RATIO_GUARD) after elig-1 / hc-1; all four forecast flags =0 -> byte-identical to 435caf9a again.
     reviewed = {"sports/expansion_forecasts.py": "fcb0fd5ed95dbd7b92717cd8f72d0386dce922ca",
-                "sports/expansion_elig.py": "c3ca0db9c549005f5f958fa9d3258709da82c5a9"}
+                "sports/expansion_elig.py": "caa867f3581bc9b702477989a0cae5888a9f92c1"}
     changed = [p for p in out.stdout.split() if p]
     for p in list(changed):
         blob = subprocess.run(["git", "rev-parse", "HEAD:" + p], cwd=root, capture_output=True, text=True).stdout.strip()

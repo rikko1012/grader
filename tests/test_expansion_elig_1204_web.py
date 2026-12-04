@@ -110,18 +110,23 @@ def test_as_shown_marker_on_the_record_and_new_receipts(monkeypatch):
     plain Lean forecast. The record carries scout.elig (layer + stored letter); payload() copies it on Grader's side."""
     offer, research, f = setup('tennis', **BUREL)
     rec = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
-    assert rec['scout']['elig'] == {'version': 'elig-1d+elig-1s', 'model_letter': 'A+'}
+    assert rec['scout']['elig'] == {'version': 'ecw-1+elig-1d+elig-1s', 'model_letter': 'A+'}   # round 2: + ecw-1
     x = {'rec': rec}
     p = wx.payload(x, {'side': rec['scout']['side']}, {})
     assert p['grade'] == 'Lean' and p['forecast_grade'] == 'Lean' and p['elig'] == rec['scout']['elig']
     other = 'over' if rec['scout']['side'] == 'under' else 'under'
     assert 'elig' not in wx.payload(x, {'side': other}, {})
     monkeypatch.setenv('EXPANSION_ELIG_ZERO_STAKE', '0')
+    assert wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))['scout']['elig']['version'] == 'ecw-1+elig-1d'
+    monkeypatch.setenv('EXPANSION_CHANCE_WITHHOLD', '0')
     assert wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))['scout']['elig']['version'] == 'elig-1d'
     monkeypatch.delenv('EXPANSION_ELIG_ZERO_STAKE')
     offer, research, f = setup(**ZERO_SOCCER)
     assert wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))['scout']['elig'] == {
         'version': 'elig-1s', 'model_letter': 'Lean'}
+    monkeypatch.delenv('EXPANSION_CHANCE_WITHHOLD')
+    assert wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))['scout']['elig'] == {
+        'version': 'ecw-1+elig-1s', 'model_letter': 'Lean'}
     both_off(monkeypatch)
     rec = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
     assert 'elig' not in rec['scout'] and 'elig' not in wx.payload({'rec': rec}, {'side': rec['scout']['side']}, {})
@@ -273,9 +278,11 @@ for _sport in ('soccer', 'tennis'):
         f'{_sport}_xrg1_held': {'units', 'stake_reason', 'elig'} | _WITHHELD,
         f'{_sport}_ratio_policy_lean': {'units', 'stake_reason', 'elig'} | _WITHHELD,
         f'{_sport}_ratio_carried_letter': {'grade', 'units', 'stake_reason', 'elig'} | _WITHHELD,
+        # a 0-game line whose side is not offered (no stake drawn): no chance either, so os-3's fact carries no model_p
+        f'{_sport}_no_pick': {'elig', 'offer_fact'} | _WITHHELD,
     })
-WEB_ON_MAIN_EQUAL = {'soccer_ordinary', 'tennis_ordinary', 'soccer_thin_lean_3', 'tennis_thin_lean_3', 'soccer_no_pick',
-                     'tennis_no_pick', 'soccer_near_ratio_letter', 'tennis_near_ratio_letter'}
+WEB_ON_MAIN_EQUAL = {'soccer_ordinary', 'tennis_ordinary', 'soccer_thin_lean_3', 'tennis_thin_lean_3',
+                     'soccer_near_ratio_letter', 'tennis_near_ratio_letter'}
 
 
 def test_web_flags_off_replay_equals_main_and_on_diff_is_pinned(monkeypatch):
@@ -297,7 +304,7 @@ def test_web_flags_off_replay_equals_main_and_on_diff_is_pinned(monkeypatch):
     assert set(on) - set(moved) == WEB_ON_MAIN_EQUAL
     for name in EXPECTED_WEB_DIFF:
         sc = on[name]['scout']
-        assert sc['units'] == 0.0
+        assert sc['units'] == (None if 'no_pick' in name else 0.0)
         if 'thin_letter_3' in name:                       # elig-1p: the passed tier keeps its letter and chance
             assert sc['grade'] == off[name]['scout']['grade'] and sc['p_side'] == off[name]['scout']['p_side']
             assert sc['elig']['version'] == 'elig-1p'

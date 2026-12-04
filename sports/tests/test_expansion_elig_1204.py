@@ -172,10 +172,13 @@ def test_every_partial_snapshot_below_min_games_is_lean_whatever_the_flags_of_el
             assert f['grade'] in (policy.LEAN, None) and f['units'] == 0.0
 
 
-def test_coverage_hold_keeps_a_genuinely_new_players_letter_and_fails_closed_on_incomplete_facts():
-    # a genuinely new player whose complete facts show 3 stored matches keeps the model letter (elig-1f is not built)
+def test_coverage_hold_keeps_a_genuinely_new_players_letter_and_fails_closed_on_incomplete_facts(monkeypatch):
+    # hc-1 alone (round 2's elig-1f off): a genuinely new player whose complete facts show 3 stored matches is not a coverage
+    # gap and keeps the model letter; with elig-1f on (default) the failed-tier thin letter is elig-1f's, never hc-1's
     offer, facts = tennis('breakpoints_won', 2.5, values=[5, 6], stats_facts=[{'stat': 'games_played', 'games': 3}])
     facts['stats_complete'] = True
+    assert model.make_forecast(offer, copy.deepcopy(facts), NOW)[0]['lean_cap']['version'] == 'elig-1f'
+    monkeypatch.setenv('EXPANSION_ELIG_FAILED_THIN', '0')
     f, _ = model.make_forecast(offer, facts, NOW)
     assert f['grade'] not in (None, policy.LEAN) and 'lean_cap' not in f
     # B3 (PREREG_ADDENDUM_2 section 2): a deadline-cut read (stats_complete False, facts None / [] / partial) or an errored
@@ -189,7 +192,7 @@ def test_coverage_hold_keeps_a_genuinely_new_players_letter_and_fails_closed_on_
             assert f['lean_cap'] == {'version': 'hc-1', 'model_letter': f['lean_cap']['model_letter'], 'games': 2,
                                      'base_games': None, 'facts': 'incomplete'}
             assert f['grade_reason'][-1] == elig.INCOMPLETE_REASON
-    # legacy entries (written before this release: no stats_complete key) are judged by B2 alone
+    # legacy entries (written before this release: no stats_complete key) are judged by B2 alone (elig-1f still off here)
     for stats_facts in (None, []):
         offer, facts = tennis('breakpoints_won', 2.5, values=[5, 6], stats_facts=stats_facts)
         f, _ = model.make_forecast(offer, facts, NOW)
@@ -397,7 +400,9 @@ EXPECTED_ON_DIFF = {   # case -> lean_cap version the flags-ON forecast carries 
     'zero_t1': 'elig-1', 'thin_bp_2': 'hc-1', 'soccer_fm_3': 'hc-1', 'doubles_sets_played': 'elig-1', 'thin_bp_cut': 'hc-1',
     # round 2: thin_bp_2_new (2 matches, 3 stored - not a coverage gap) is now an elig-1f failed-tier row
     'thin_bp_2_new': 'elig-1f', 'soccer_saves_2': 'elig-1f', 'soccer_passes_3_close': 'elig-1f', 'tennis_aces_2': 'elig-1f',
-    'hodzic_shape': 'xrg-1', 'soccer_shots_ratio_under': 'xrg-1'}
+    'hodzic_shape': 'xrg-1', 'soccer_shots_ratio_under': 'xrg-1',
+    # 14 stored matches, 2 on clay: never hc-1 (addendum 2 s.1), but its forecast is the failed thin-t2 prior on 2 matches
+    'thin_bp_surface': 'elig-1f'}
 
 
 def test_flags_off_replay_is_byte_identical_to_main_and_on_diff_is_pinned(monkeypatch):
@@ -849,7 +854,7 @@ FAILED_CASES = {   # name -> (offer, facts, tier): a thin row with 1-4 player ga
     'soccer thin-1 saves (failed)': (*soccer('saves', 1.5, values=[4, 5], role='Goalkeeper'), 'failed'),
     'soccer thin-2 tackles (failed)': (*soccer('tackles', 0.5, values=[3, 4], source='fotmob'), 'failed'),
     'soccer thin-2 passes (close)': (*soccer('passes_attempted', 30.5, values=[60, 62, 58], source='fotmob'), 'close'),
-    'tennis thin-t2 aces (failed)': (*tennis('aces', 1.5, values=[8, 9], comp='atp'), 'failed'),
+    'tennis thin-t2 aces (failed)': (*tennis('aces', 4.5, values=[8, 9], comp='atp'), 'failed'),
     'tennis thin-t2 break points (failed)': (*tennis('breakpoints_won', 2.5, values=[5, 6],
                                                     stats_facts=[{'stat': 'games_played', 'games': 3}]), 'failed'),
 }

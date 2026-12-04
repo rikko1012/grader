@@ -208,7 +208,7 @@ def _thin_few(f):
     """(tier) of a thin, non-doubles line with 1-4 player games, else None."""
     thin = f.get('thin_model') or {}
     g = thin.get('games')
-    if (not thin or f.get('doubles_model') or not isinstance(g, int) or isinstance(g, bool)
+    if (not thin or f.get('doubles_model') is not None or not isinstance(g, int) or isinstance(g, bool)
             or not 1 <= g < ELIG_MIN_GAMES):
         return None
     return thin.get('tier') or 'missing'

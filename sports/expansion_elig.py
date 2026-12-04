@@ -64,7 +64,7 @@ def failed_thin(fitted, min_games=5):
     (failed, close, untested or missing: never passed)."""
     thin = (fitted or {}).get('thin_model') or {}
     games = thin.get('games')
-    return (bool(thin) and not (fitted or {}).get('doubles_model') and isinstance(games, int) and not isinstance(games, bool)
+    return (bool(thin) and (fitted or {}).get('doubles_model') is None and isinstance(games, int) and not isinstance(games, bool)
             and 1 <= games < min_games and thin.get('tier') != PASSED_TIER)
 
 
