@@ -507,9 +507,16 @@ def test_phone_rows_keep_the_card_button_and_the_stat_name_beside_a_long_scout_c
         c.close()
 
 
-LINK = """() => {const e=document.querySelector('.h-ev-link'), r=e.getBoundingClientRect(), s=getComputedStyle(e);
+# Measured only at rest, in one task: the page's first board read (and the 30 s poll) sets .h-refresh[aria-busy=true], which spins the
+# button (h-spin, a rotate transform) and getBoundingClientRect() returns the ROTATED box - CI run 47350990033 read 36.03 for the 40x32
+# refresh about 6 degrees into a turn while its layout height stayed 32. So: no refresh busy, fonts settled, and the same reading on two
+# polls in a row; the idle check and the measurement share one call, so a load starting in between cannot slip in.
+LINK = """() => {if (document.fonts && document.fonts.status !== 'loaded') return null;
+  if ([...document.querySelectorAll('#u-hub .h-refresh')].some(b => b.getAttribute('aria-busy') === 'true')) { window.__evBox = null; return null; }
+  const e=document.querySelector('.h-ev-link'), r=e.getBoundingClientRect(), s=getComputedStyle(e);
   const o=[...document.querySelectorAll('#u-hub .h-toolbar :is(.h-filter-toggle,.h-refresh)')].filter(x=>x.offsetParent).map(x=>x.getBoundingClientRect().height);
-  return {h: r.height, w: r.width, right: r.right, left: r.left, vw: innerWidth, text: e.textContent.trim(), border: s.borderTopStyle, others: o}}"""
+  const box={h: r.height, w: r.width, right: r.right, left: r.left, vw: innerWidth, text: e.textContent.trim(), border: s.borderTopStyle, others: o};
+  const key=JSON.stringify(box), same=window.__evBox === key; window.__evBox = key; return same ? box : null}"""
 
 
 @pytest.mark.parametrize('size', [DESK, PHONE], ids=['desktop', 'phone'])
@@ -524,7 +531,7 @@ def test_best_prices_link_is_styled_sized_fits_and_opens_ev(browser, env, ev_on,
         # phones under 600px keep EV inside the Filters sheet (owner 2026-11-12 phone simplification, 91eb9284): open it there
         link = in_sheet(p, '.h-ev-link')
         link.wait_for(state='visible', timeout=10000)
-        box = p.evaluate(LINK)
+        box = p.wait_for_function(LINK, timeout=30000).json_value()
         need = 44 if size['width'] <= 1100 else 30
         assert box['h'] >= need - 0.5 and box['w'] >= 40 and box['left'] >= 0 and box['right'] <= box['vw'], box
         assert box['others'] and all(abs(h - box['h']) <= 0.5 for h in box['others']), box       # the same height as Filters / Refresh
