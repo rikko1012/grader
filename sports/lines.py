@@ -16,6 +16,8 @@ read at; it never changes a chance. load() also appends what changed (new / move
 forecast can later be checked against a line that was really offered.
 """
 import json
+import os
+import time
 from datetime import datetime, timezone
 
 from . import cache, config, markets, names, net, pp_wager
@@ -131,13 +133,53 @@ def ud_parse(body, lg):
 PP_HOST = "partner-api.prizepicks.com"
 
 
+def shared_holds_on():
+    """SPORTS_PP_SHARED_HOLDS (lines-holds-1204, R9; default ON, rollback =0). ON: the NBA / NFL PrizePicks read goes
+    through the shared request holds + cross-process 3 s pace the soccer and tennis jobs use (expansion_sources.
+    pp_consumer_read), never re-sends into a 429 (one wait only for an explicit Retry-After of at most PP_RA_WAIT_S) and
+    after a 429 with no Retry-After sends no PrizePicks request from this process for PP_429_COOL_S. 0: exactly the
+    read before (net's 3 tries, 429s reported to the shared log afterwards)."""
+    return os.environ.get("SPORTS_PP_SHARED_HOLDS", "1") != "0"
+
+
+PP_TRIES = 3                # attempts for a 5xx / dropped connection (as before); a 429 is never re-sent blindly
+PP_RA_WAIT_S = 15           # a 429 / 503 whose Retry-After is at most this is waited out once, then read again
+PP_429_COOL_S = 60          # a 429 with no Retry-After: no PrizePicks request from this process for this long
+                            # (the soccer job's COOL_S for another consumer's 429)
+_PP_COOL = [0.0]            # epoch seconds; this process only (the ingest's league threads), never a shared hold
+
+
 def _fetch_pp(lg):
-    before = net.count_429(PP_HOST)
-    try:
-        return net.get_json(PP_URL, params={"league_id": lg["pp"], "per_page": 1000, "single_stat": "true",
-                                            "game_mode": "pickem"}, headers=PP_HEADERS, timeout=60)
-    finally:
-        _report_pp_429(before)
+    params = {"league_id": lg["pp"], "per_page": 1000, "single_stat": "true", "game_mode": "pickem"}
+    if not shared_holds_on():
+        before = net.count_429(PP_HOST)
+        try:
+            return net.get_json(PP_URL, params=params, headers=PP_HEADERS, timeout=60)
+        finally:
+            _report_pp_429(before)
+    from .expansion_sources import pp_consumer_read
+    waited = False
+    for attempt in range(PP_TRIES):
+        if _PP_COOL[0] > time.time():
+            raise net.HttpError(429, PP_URL, "", not_before=_PP_COOL[0], held=True)
+        try:
+            return pp_consumer_read("nba_nfl", PP_URL, lambda: net.get_json(PP_URL, params=params, headers=PP_HEADERS,
+                                                                             timeout=60, tries=1))
+        except net.HttpError as e:
+            if e.held:
+                raise                                    # a hold in force: nothing was sent, the last lines stay
+            if e.status == 429 or (e.status == 503 and e.not_before):
+                wait = (e.not_before - time.time()) if e.not_before else None
+                if wait is not None and wait <= PP_RA_WAIT_S and not waited and attempt + 1 < PP_TRIES:
+                    waited = True
+                    time.sleep(max(0.0, wait) + 0.05)    # the source's own Retry-After, in full, then one more read
+                    continue
+                if e.status == 429 and not e.not_before:
+                    _PP_COOL[0] = max(_PP_COOL[0], time.time() + PP_429_COOL_S)
+                raise
+            if (e.status is not None and e.status not in net.RETRY_STATUS) or attempt + 1 >= PP_TRIES:
+                raise
+        time.sleep(net.backoff(attempt))                 # 5xx / dropped connection: as net's own retry pause
 
 
 def _report_pp_429(before):

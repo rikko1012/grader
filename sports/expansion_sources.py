@@ -219,3 +219,57 @@ def get_text(sport, url, max_bytes=2_000_000, **kwargs):
             raise ValueError('response too large')
         return r.content.decode('utf-8-sig', errors='replace')
     return _held(sport, url, send)
+
+
+def pp_consumer_read(consumer, url, send):
+    """lines-holds-1204 (R9): one PrizePicks request of a consumer OUTSIDE the expansion jobs (the NBA / NFL lines ingest)
+    through the same shared request holds and cross-process pacing as soccer and tennis, recorded under `consumer`.
+    Order: the shared hold is loaded first - a hold still in force fails at once with HttpError(held=True): no request,
+    no pace slot, no 429 event; then the shared 3 s pace; then send(). This process's PrizePicks hold (a Retry-After the
+    answer set) is copied to the shared holds right after the send, and the 429s it drew are logged under `consumer`.
+    Fails open: a missing / locked / broken holds db never stops or changes the request, and never raises anything but
+    what send() raises. Only the PrizePicks host's hold is shared (never another host this process holds)."""
+    host = urlsplit(url).hostname
+    try:
+        path = _path('soccer')                  # the one shared holds db (record_429 / pp_events live here too)
+    except (OSError, ValueError):
+        path = None
+    if path is not None:
+        try:
+            with closing(sqlite3.connect(path, timeout=3)) as con, con:
+                con.execute('CREATE TABLE IF NOT EXISTS holds (host TEXT PRIMARY KEY, until REAL NOT NULL)')
+                row = con.execute('SELECT until FROM holds WHERE host=?', (host,)).fetchone()
+            if row:
+                net.hold(host, row[0])
+        except (sqlite3.Error, OSError, TypeError, ValueError):
+            pass
+    until = net.holds().get(host)
+    if until:
+        raise net.HttpError(429, url, '', not_before=until, held=True)
+    if path is not None and pace_gap_s(host):
+        try:
+            con = sqlite3.connect(path, timeout=10, isolation_level=None)
+            try:
+                _pace(con, host)
+            finally:
+                con.close()
+        except (sqlite3.Error, OSError):
+            pass
+    before = net.count_429(urlsplit(url).netloc)
+    try:
+        return send()
+    finally:
+        mine = net.holds().get(host)
+        if path is not None and mine:
+            try:
+                with closing(sqlite3.connect(path, timeout=3)) as con, con:
+                    con.execute('CREATE TABLE IF NOT EXISTS holds (host TEXT PRIMARY KEY, until REAL NOT NULL)')
+                    con.execute('INSERT INTO holds(host,until) VALUES(?,?) ON CONFLICT(host) DO UPDATE SET '
+                                'until=max(holds.until,excluded.until)', (host, mine))
+            except (sqlite3.Error, OSError):
+                pass
+        if host == PP_HOST:
+            try:
+                record_429(consumer, net.count_429(urlsplit(url).netloc) - before)
+            except Exception:                   # noqa: BLE001 - reporting never replaces the answer or its exception
+                pass
