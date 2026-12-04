@@ -393,6 +393,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     rec2 = _nflv2_recorder(scon, hcon, league, forecast_at, up, rec)           # sm-nfl-2 SHADOW (REGISTER A6 6)
     rec3 = _sn1_recorder(league, forecast_at)                                  # sn-1 SHADOW (REGISTER A11 2)
     rec4 = _nrm1_recorder(league, forecast_at)                                 # nrm-1 SHADOW (REGISTER A12 2)
+    rec5 = _ro1_recorder(hcon, league, forecast_at, art["sha"], len(art["markets"]))   # ro-1 CAPTURE (proposed A15)
     tw = _tw1(league, art["sha"])                                             # tw-1 per-market layer (REGISTER A7 8)
     f12 = (nflfix.F12Recorder(forecast_at) if league == "nfl" and (nflfix.f12_on() or nflfix.rush1_on())
            else None)                                                         # F12 / rush-1 SHADOW log (both off)
@@ -402,7 +403,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     targets = _target_slate_by_market(scon, league, (key[0] for key in idmap), art["markets"])
     cur_hl, df = None, None
     for mk in _ordered(league, art["markets"]):
-        sh_items, sm1_probs = [], {}
+        sh_items, sm1_probs, ro1_items = [], {}, []
         am = art["markets"][mk]
         hl = tuple(am["half_lives"])
         if hl != cur_hl:
@@ -524,6 +525,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                     # the mc-1 consensus written in this same run is the saved market quote of the shadow (flag on only)
                     mc = next((w[1] for w in written if w[0] == market.VERSION_CONSENSUS), None)
                     capture(scon, 'sports', fcx, o, events[o.event_id].start_utc if o.event_id in events else None, mc)
+                if name == "sm-1" and rec5 is not None:   # ro-1 capture: the exact live revision (read-only link)
+                    ro1_items.append((rid, o, gk, urow["team"], res["record_id"], res["status"], fcx))
                 if res["status"] == "inserted":
                     icon.execute("INSERT OR IGNORE INTO inputs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                  (fcx.forecast_id, name, league, mk, rid, art["sha"], forecast_at,
@@ -545,6 +548,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             rec3.market(mk, df, hl, rowpos, sh_items, events, base_of, pmf_of)
         if rec4 is not None:
             rec4.market(mk, df, hl, rowpos, sh_items, events, base_of, pmf_of)
+        if rec5 is not None:
+            rec5.market(scon, mk, ro1_items, events, icon)   # icon read only: is the revision still the served one
         log({"league": league, "market": mk, "written": out["written"]})
     if league == "nba" and capabilities.nba_stats8_markets():
         try:                                     # NBA_STATS8=1 only: nba8-1 for the passed stats; never breaks sm-1
@@ -568,6 +573,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         out["shadow_sn1"] = rec3.close()
     if rec4 is not None:
         out["shadow_nrm1"] = rec4.close()
+    if rec5 is not None:
+        out["shadow_ro1"] = rec5.close()
     return out
 
 
@@ -813,6 +820,20 @@ def _nrm1_recorder(league, forecast_at):
             return None
         art = nrm1.load()
         return nrm1.Recorder(forecast_at, art=art) if art is not None else None
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _ro1_recorder(hcon, league, forecast_at, sm1_sha, n_markets=None):
+    """The ro-1 pregame-input CAPTURE recorder for NBA / NFL (sports/model/ro1.py), or None (other league /
+    SPORTS_SHADOW_RO1=0 / any error - sm-1 is never affected). Writes ro1_* tables of shadow.db only."""
+    if league not in ("nba", "nfl"):
+        return None
+    try:
+        from . import ro1
+        if not ro1.enabled():
+            return None
+        return ro1.Recorder(league, hcon, forecast_at, sm1_sha, n_markets=n_markets)
     except Exception:                                    # noqa: BLE001
         return None
 

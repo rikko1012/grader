@@ -569,7 +569,8 @@ def _summary(out):
             "snapshot": out.get("snapshot"), "peak_rss_mb": out.get("peak_rss_mb"), "training": out["training"],
             "sm2_shadow": {k: r.get("shadow") for k, r in out["leagues"].items()}, "sm2_l2": out.get("sm2_l2"),
             "nflv2_shadow": (out["leagues"].get("nfl") or {}).get("shadow_nflv2"), "nflv2_h2": out.get("nflv2_h2"),
-            "sn1_shadow": (out["leagues"].get("nfl") or {}).get("shadow_sn1"), "sn1_heldout": out.get("sn1_heldout")}
+            "sn1_shadow": (out["leagues"].get("nfl") or {}).get("shadow_sn1"), "sn1_heldout": out.get("sn1_heldout"),
+            "ro1_capture": {k: r.get("shadow_ro1") for k, r in out["leagues"].items() if r.get("shadow_ro1")}}
 
 
 def main(argv=None):
