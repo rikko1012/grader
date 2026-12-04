@@ -53,10 +53,22 @@ def _hist(tmp_path):
     return model_hist(tmp_path)
 
 
+def _stamps(hcon, lg, lag_h=5):
+    """A fixture ledger: every final game's box first seen lag_h hours after its start (what ro1_box_seen would hold had
+    the recorder run then). Box reads count a game only through such a stamp, never through its start time."""
+    from datetime import timedelta
+    return {gid: ro1._iso(ro1._dt(st) + timedelta(hours=lag_h)) for gid, st in
+            hcon.execute("SELECT game_id, start_utc FROM games WHERE league = ? AND status = 'final'", (lg,))}
+
+
+def _box(hcon, lg, **kw):
+    return ro1.Box(hcon, lg, seen=_stamps(hcon, lg, **kw))
+
+
 def test_snapshot_is_point_in_time_and_missing_is_unknown(tmp_path):
     hcon = _hist(tmp_path)
     ncon = ro1.news_con(_news(tmp_path / "pgn.db"))
-    news, box = ro1.News(ncon, LG), ro1.Box(hcon, LG)
+    news, box = ro1.News(ncon, LG), _box(hcon, LG)
     inputs, missing, unverified, role, reads = ro1.snapshot(LG, news, box, P0, P0, EV, START, AT, "NY")
     # injury as of AT = GTD, never the 22:00 Out; change-only archive: observed_at = the LAST CHANGE (15:00), not the
     # 18:00 re-read that found it unchanged (age = time since the entry last changed)
@@ -116,7 +128,7 @@ def test_nfl_snapshot_box_inputs_and_unverified_snaps(tmp_path):
                   ("nfl:player:espn:8", ""): {"team": "KC", "pos": "WR", "depth": 2}},
                  observed_at="2026-10-01T00:00:00Z", full=True)
     pg.close()
-    news, box = ro1.News(ro1.news_con(tmp_path / "pgn.db"), "nfl"), ro1.Box(hcon, "nfl")
+    news, box = ro1.News(ro1.news_con(tmp_path / "pgn.db"), "nfl"), _box(hcon, "nfl", lag_h=7)
     at, start = "2026-10-25T12:00:00Z", "2026-10-25T17:00:00Z"
     inputs, missing, unverified, role, reads = ro1.snapshot("nfl", news, box, "nfl:player:espn:9", "G1", "nfl:espn:77",
                                                             start, at, "KC")
@@ -130,7 +142,7 @@ def test_nfl_snapshot_box_inputs_and_unverified_snaps(tmp_path):
     assert {"injury", "lineup", "game_injury"} <= set(missing)               # no archive rows: unknown
     assert ro1.check_times(inputs, at, start, reads) is None
     # a game that ended less than KNOWN_AFTER_H (6 h) before the as-of is not known yet
-    early = ro1.snapshot("nfl", news, ro1.Box(hcon, "nfl"), "nfl:player:espn:9", "G1", "nfl:espn:77", start,
+    early = ro1.snapshot("nfl", news, _box(hcon, "nfl", lag_h=7), "nfl:player:espn:9", "G1", "nfl:espn:77", start,
                          "2026-10-11T19:00:00Z", "KC")
     assert early[0]["prev_game"]["value"]["game_id"] == "g4"                  # g5 (Oct 11 17:00) not yet known
 
@@ -138,7 +150,7 @@ def test_nfl_snapshot_box_inputs_and_unverified_snaps(tmp_path):
 def test_stale_list_is_not_evidence_of_not_listed(tmp_path):
     hcon = _hist(tmp_path)
     ncon = ro1.news_con(_news(tmp_path / "pgn.db", extra_after=False))
-    news, box = ro1.News(ncon, LG), ro1.Box(hcon, LG)
+    news, box = ro1.News(ncon, LG), _box(hcon, LG)
     far = "2026-02-05T21:00:00Z"                                      # list unchanged for > 24 h
     inputs, missing, _, role, _ = ro1.snapshot(LG, news, box, "nba:player:espn:5", "nba:player:espn:5", EV,
                                             "2026-02-06T00:00:00Z", far, "NY")
@@ -254,7 +266,7 @@ def test_unrelated_list_change_writes_no_rows(tmp_path):
     assert rec.market(scon, "points", [item[:5] + ("unchanged", _fc("2026-01-31T21:30:00Z"))], _events(), icon) == 0
     out = rec.close()
     assert out["unchanged_inputs"] == 1 and out["written"] == {"revision": 0, "update": 0}
-    snap = ro1.snapshot(LG, ro1.News(ro1.news_con(news), LG), ro1.Box(hcon, LG), P0, P0, EV, START,
+    snap = ro1.snapshot(LG, ro1.News(ro1.news_con(news), LG), _box(hcon, LG), P0, P0, EV, START,
                         "2026-01-31T21:30:00Z", "NY")
     assert snap[4]["injury_list_last_change_at"] == "2026-01-31T21:15:00Z"     # the read moved; the inputs did not
     # an archived live revision (no known_at in the hot store) is counted, never guessed
@@ -358,7 +370,7 @@ def _lineup_news(path):
 def test_active_lineup_row_never_turns_a_teammate_unknown_and_starter_only_row_is_not_active(tmp_path):
     hcon = _hist(tmp_path)
     news_p = _lineup_news(tmp_path / "pgn.db")
-    news, box = ro1.News(ro1.news_con(news_p), LG), ro1.Box(hcon, LG)
+    news, box = ro1.News(ro1.news_con(news_p), LG), _box(hcon, LG)
     inputs, missing, _, role, reads = ro1.snapshot(LG, news, box, P0, P0, EV, START, AT, "NY")
     mate = inputs["higher_rank_teammates"]["value"][0]
     # P2: no injury entry on a fresh list + an active lineup row -> not out (was unknown), raw flags kept
@@ -390,7 +402,7 @@ def test_active_lineup_row_never_turns_a_teammate_unknown_and_starter_only_row_i
 
 def test_unknown_team_key_is_unknown_never_zero_games_missed(tmp_path):
     hcon = _hist(tmp_path)
-    news, box = ro1.News(ro1.news_con(_news(tmp_path / "pgn.db", extra_after=False)), LG), ro1.Box(hcon, LG)
+    news, box = ro1.News(ro1.news_con(_news(tmp_path / "pgn.db", extra_after=False)), LG), _box(hcon, LG)
     inputs, missing, _, role, _ = ro1.snapshot(LG, news, box, P0, P0, EV, START, AT, "NYK")   # canonical abbr mismatch
     assert "team_games_missed" in missing and "team_games_missed" not in inputs and "team_change" not in inputs
     assert role["team_games_missed"] is None and role["team_change"] is None
@@ -677,11 +689,13 @@ def test_run_cost_is_bounded(tmp_path, fitted):
     scans = []
     rec.ncon.set_trace_callback(lambda q: scans.append(q) if "event = ''" in q else None)
     rec.market(None, "points", items("inserted", AT), events)
+    in_market = len(scans)
     out = rec.close()
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
     assert out["written"]["revision"] == 6000 and out["errors"] == 0 and out["time_skipped"] == 0
-    assert len(scans) <= 2                                             # league list + league depth: one scan each
+    assert in_market <= 2                                              # league list + league depth: one scan each
+    assert out["cursor"]["used"] is False and len(scans) - in_market == 2   # close: the cursor's one-time build
     assert peak < 50_000_000 and out["spent_s"] < 30
     con = sqlite3.connect(tmp_path / "cost.db")
     assert con.execute("SELECT COUNT(*) FROM ro1_snapshots").fetchone()[0] == 300     # one per player, shared
@@ -700,11 +714,16 @@ def test_run_cost_is_bounded(tmp_path, fitted):
     icon.executemany("INSERT INTO inputs VALUES (?, 'sm-1', ?, ?)", [(f"fc-{i}", f"r{i}", AT) for i in range(6000)])
     tracemalloc.start()
     rec = ro1.Recorder(LG, fitted, later, "s", path=tmp_path / "cost.db", news_path=news)
+    scans2 = []
+    rec.ncon.set_trace_callback(lambda q: scans2.append(q) if "GROUP BY" in q else None)
     rec.market(scon, "points", items("unchanged", later), events, icon)
     out2 = rec.close()
     peak2 = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
     assert out2["unchanged_inputs"] == 6000 and out2["written"] == {"revision": 0, "update": 0}
+    # incremental: the steady state never rescans the archive - cursor state + rows above its mark only
+    assert out2["cursor"] == {"used": True, "full_reads": 0, "delta_reads": 2}
+    assert not [q for q in scans2 if "event = ''" in q and "id > 0 " not in q and "observed_at <= ?" in q]
     assert out2["errors"] == 0 and out2["superseded_link"] == 0 and out2["time_skipped"] == 0
     assert peak2 < 50_000_000 and out2["spent_s"] < 30
     print(json.dumps({"offers": 6000, "players": 300, "archive_rows": 120000 + 600,
