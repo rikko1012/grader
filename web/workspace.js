@@ -1139,7 +1139,7 @@
     const st = r.status, open = S.openPick === r.id;
     const scoutSide = cap(r.scout_side || ""), against = r.scout_side && r.side !== r.scout_side;      /* Grader's grade and stake belong to Grader's side, never to the member's */
     const read = r.research ? `${r.hold || "Research estimate"} ${scoutSide}`.trim() : `${r.grade || "Lean"} ${scoutSide}`.trim();
-    const kv = [["Sport", D.sports[r.sport] || r.sport], ["Chance you saw", r.displayed_p == null ? "None saved for this side" : pct(r.displayed_p)], ["Grader read", read],
+    const kv = [["Sport", D.sports[r.sport] || r.sport], [r.chance_label || "Model estimate when tracked", r.displayed_p == null ? "None saved for this side" : pct(r.displayed_p)], ["Grader read", read],
       ...(r.research && !("units_model" in r) ? [] : [["Grader stake", `${r.units == null ? 0 : r.units}U${scoutSide ? ` on ${scoutSide}` : ""}`]]), ...(against ? [["Your side", `${cap(r.side)}, against Grader`]] : []),
       ["Projection", r.projection == null ? "--" : tenth(r.projection)], ["Book", r.platform_label]];
     const saved = r.forecast_p == null || r.research ? [] : [["Saved forecast", `${r.forecast_grade === "LEAN" || !r.forecast_grade ? "Lean" : r.forecast_grade} ${scoutSide} ${pct(r.forecast_p)}, ${r.forecast_units == null ? 0 : r.forecast_units}U`]];

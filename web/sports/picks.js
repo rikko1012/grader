@@ -218,7 +218,7 @@
       '<div class="sw-small sw-muted">' + esc(r.detail) + "</div>" + moveHtml(p) + "</div></div>" +
       '<dl class="sw-mp-dl"><div><dt>Recorded line</dt><dd>' + esc(side + " " + line(p.line)) + "</dd></div>" +
       "<div><dt>Tracked</dt><dd>" + esc(trackedText(p.tracked_at)) + "</dd></div>" +
-      "<div><dt>Chance shown</dt><dd>" + esc(c.chance) + ' <span class="sw-faint">(' + esc(c.source) + ")</span></dd></div>" +
+      "<div><dt>Model estimate when tracked</dt><dd>" + esc(c.chance) + ' <span class="sw-faint">(' + esc(c.source) + ")</span></dd></div>" +
       "<div><dt>Grade when tracked</dt><dd>" + (p.grade_shown && Lb() ? Lb().gradeHtml(p.grade_shown, p.side, null) : "—") + "</dd></div>" +
       "<div><dt>Stake</dt><dd>0</dd></div></dl>" +
       // ct-1b (owner 2026-11-08): NBA / NFL letters are released - the model's validation state ("Projection only -

@@ -207,7 +207,7 @@ def test_no_hedge_text_for_released_leagues_in_member_pages():
     labels = (web / "sports" / "labels.js").read_text(encoding="utf-8")
     assert 'var GRADE_TAG = "Grader grade";' in labels and "Research grade" not in labels
     for f in ("sports/picks.js", "sports/slips.js", "sports/results_public.js", "upgrade-hub.js", "sports/app.js",
-              "sports/labels.js"):
+              "sports/labels.js", "upgrade.js"):          # upgrade.js: combined-1204 fix 1b (the card guide's hedge sentence)
         s = (web / f).read_text(encoding="utf-8")
         for bad in ('"NFL model not validated"', "Research grade", "grades are not validated", "Research letters",
                     "Grades are research letters", "grades are research grades", "<b>Research estimates.</b>",

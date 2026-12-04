@@ -926,8 +926,16 @@
      display copy (shown_d, excl_push legs only), else the saved raw chance */
   function legPrinted(l) {
     const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), now = r && r.event.id === l.event_id ? chanceOf(r, l.side) : null;
+    /* combined-1204 fix 1c: a draft (untracked) leg is a current surface - its line held since it was added prints no chance
+       (not the saved one); tracking it is refused (check_leg). Tracked receipts keep theirs ("Model estimate when tracked"). */
+    if (r && r.event.id === l.event_id && r.scout && r.scout.chance_withheld) return null;
     if (isNum(now) && isNum(l.shown_p) && Math.abs(now - l.shown_p) < 1e-9) return printedChanceOf(r, l.side);
     return isNum(l.shown_d) ? l.shown_d : l.shown_p;
+  }
+  /* combined-1204 fix 1c: the draft leg's line is held now (its live record withholds the chance) */
+  function legWithheld(l) {
+    const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id));
+    return !!(r && r.event.id === l.event_id && r.scout && r.scout.chance_withheld);
   }
   function legLabel(l) {
     const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id));
@@ -939,7 +947,7 @@
     const evText = leg2 ? "" : legEv && c && c.ok && legEv.index === position - 1 && Number(legEv.line) === Number(l.line) ? ` · <span class="u-leg-ev">Pick EV ${pct(legEv.ev)}</span>` : "";
     const below = leg2 && leg2.below, need2 = below ? `<p class="u-below">Below the ${pct(leg2.need)} each leg needs</p>` : "";
     const problems = c && !c.ok ? `<div class="u-problems">${c.problems.map((p) => `<p>${esc(p.text)}${p.swap ? ` <button class="u-btn" type="button" data-u="swap" data-id="${esc(l.id)}">Use current offer</button>` : ""}${p.retry ? ` <button class="u-btn" type="button" data-u="check">Check again</button>` : ""}</p>`).join("")}</div>` : "";
-    const label = legLabel(l), against = /^(?:Grader|Scout) side/.test(label), read = against ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
+    const label = legLabel(l), against = /^(?:Grader|Scout) side/.test(label), read = against || legWithheld(l) ? esc(label) : `${esc(label)} ${pct(legPrinted(l))}`;
     const notes = legNotes(l), adv = T.advice && T.advice.sig === sig() ? T.advice.legs[l.id] : null, rep = adv && adv.replacement;
     const noteHtml = notes.length ? `<div class="u-leg-notes">${notes.map((t) => `<p>${esc(t)}</p>`).join("")}</div>` : "";
     const advHtml = adv && (adv.band || rep) ? `<p class="u-leg-advice">${adv.band ? esc(adv.band) + "." : ""}${rep ? ` ${adv.in_pool ? "Ranks higher here" : "Best replacement"}: ${esc(rep.player)} ${cap(rep.side)} ${esc(rep.line)} ${esc(rep.stat_label)}, ${esc(rep.period_label)} · ${pct(rep.p)}<button class="u-btn" type="button" data-u="replace" data-id="${esc(l.id)}">Swap in</button>` : ""}</p>` : "";
@@ -1015,7 +1023,7 @@
   function receiptHtml(r) {
     const st = r.status, open = T.openPick === r.id, scoutSide = cap(r.scout_side || ""), against = r.scout_side && r.side !== r.scout_side;
     const read = `${r.grade || r.hold || (r.research ? "Research estimate" : "Lean")} ${scoutSide}`.trim();
-    const kv = [["Chance you saw", r.displayed_p == null ? "None saved for this side" : pct(r.displayed_p)], ["Grader read", read],
+    const kv = [[r.chance_label || "Model estimate when tracked", r.displayed_p == null ? "None saved for this side" : pct(r.displayed_p)], ["Grader read", read],
       ...("units_model" in r && r.units != null && scoutSide ? [["Grader stake", `${r.units}U on ${scoutSide}`]] : []),   /* ua-1 receipts: the stake shown when tracked */
       ...(against ? [["Your side", `${cap(r.side)}, against Grader`]] : []),
       ["Projection", r.projection == null ? "--" : tenth(r.projection)], ["Book", r.platform_label], ["Tracked", when(r.tracked_at)], ["Receipt", r.id]];
@@ -1234,7 +1242,7 @@
   function genieHtml(rec) {
     const doc=P.doc, s=rec.scout, side=P.side, t=tallyOf(rec,10), list=siblings(rec), other=list.filter(r=>r.offer.platform!==rec.offer.platform);
     return `${R.me?.features?.genie ? askHtml(rec) : ""}<div class="u-genie"><span class="u-tag">Grader evidence guide</span><h3>What would you like to check?</h3><p class="u-dim">Answers use this offer's saved forecast and research data. No invented stats, web guesses or new predictions.</p>
-      <details class="u-det" open><summary>What supports this pick?</summary><p>${esc(rec.player.name)} has a saved projection of ${s.projection==null?'unavailable':esc(tenth(s.projection))} for ${esc(rec.market.period_label)} ${esc(rec.market.stat_label)}. ${s.chance_withheld?'Grader shows no chance on this line.':printedChanceOf(rec,side)==null?'No probability was saved for the selected side.':`The saved chance for ${cap(side)} ${esc(rec.offer.line)}${shownBasis(rec)?', excluding pushes,':''} is ${pct(printedChanceOf(rec,side))}${shownBasis(rec)?` (push ${pct(shownBasis(rec).p_push)})`:''}.`} ${s.hold?'This is a research estimate; the validation gate has not released official grades.':''}</p>${doc&&doc.forecast?`<p class="u-dim">Forecast ${esc(doc.forecast.id||'ID unavailable')} · model ${esc(doc.forecast.model_version||s.model_version||'unavailable')}</p>`:''}</details>
+      <details class="u-det" open><summary>What supports this pick?</summary><p>${esc(rec.player.name)} has a saved projection of ${s.projection==null?'unavailable':esc(tenth(s.projection))} for ${esc(rec.market.period_label)} ${esc(rec.market.stat_label)}. ${s.chance_withheld?'Grader shows no chance on this line.':printedChanceOf(rec,side)==null?'No probability was saved for the selected side.':`The saved chance for ${cap(side)} ${esc(rec.offer.line)}${shownBasis(rec)?', excluding pushes,':''} is ${pct(printedChanceOf(rec,side))}${shownBasis(rec)?` (push ${pct(shownBasis(rec).p_push)})`:''}.`} ${s.hold&&s.hold.reason?esc(String(s.hold.reason).replace(/[.\s]+$/,''))+'.':''}</p>${doc&&doc.forecast?`<p class="u-dim">Forecast ${esc(doc.forecast.id||'ID unavailable')} · model ${esc(doc.forecast.model_version||s.model_version||'unavailable')}</p>`:''}</details>
       <details class="u-det"><summary>How often did this line hit?</summary><p>${t?`${side==='under'?t.under:t.over} of the last ${t.n} comparable results hit ${cap(side)} at today's line of ${esc(rec.offer.line)}; ${t.push||0} pushed. This is historical frequency, not a forecast.`:'Comparable past-game results are not available for this line.'}</p><button class="u-link" data-u="ptab" data-id="history">Inspect each result</button></details>
       <details class="u-det"><summary>Is there a better line elsewhere?</summary><p>${other.length?other.slice(0,8).map(r=>`${esc(r.offer.platform_label)} lists ${esc(r.offer.line)} (${esc(r.market.line_type)}), seen ${esc(when(r.offer.seen_at))}.`).join(' '):'No other platform offer is available for this exact event, player, stat and period.'}</p><p class="u-dim">Different lines and payout types are not interchangeable. Compare the actual offer before adding it.</p><button class="u-link" data-u="ptab" data-id="books">Compare sources</button></details>
       <details class="u-det"><summary>What should I verify before tracking?</summary><p>Confirm ${esc(rec.market.period_label)}, the ${esc(rec.offer.platform_label)} line and offered side, the start time, and any player context. Grader rechecks the exact revision when you track. ${esc(s.stake_reason||'Saved probabilities can be wrong; the performance record shows their measured accuracy.')}</p><button class="u-link" data-u="ptab" data-id="context">View saved context</button></details></div>`;

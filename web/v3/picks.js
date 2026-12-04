@@ -6,7 +6,7 @@
 
    What it adds (display only; the hub keeps painting its own sections, this file decorates after each paint):
    - My picks: the server's own record (the same /api/upgrade/mine doc and record object the tray's Record tab shows: hit, miss,
-     push, void, pending, hit rate, rule, scope) as tiles + a tick strip + key; "Chance you saw" beside each receipt's status (the
+     push, void, pending, hit rate, rule, scope) as tiles + a tick strip + key; "Model estimate when tracked" (combined-1204, owner correction 2) beside each receipt's status (the
      receipt's saved displayed_p, "\u2014" when none was saved); pills that mirror and press the hub's own Sport / Status selects.
      The doc is read once when the section shows receipts the last read did not cover (the server answers it from its per-member
      cache), never on a timer.
@@ -171,7 +171,7 @@
       if (!m) return;
       var s = document.createElement('small');
       s.className = 'v3c-saw';
-      s.textContent = 'Chance you saw ' + (num(m.displayed_p) ? pct(m.displayed_p) : '\u2014');
+      s.textContent = (m.chance_label || 'Model estimate when tracked') + ' ' + (num(m.displayed_p) ? pct(m.displayed_p) : '\u2014');
       r.st.insertAdjacentElement('afterend', s);
     });
   }

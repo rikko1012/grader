@@ -275,7 +275,7 @@ def test_slip_tray_recheck_track_receipt_record(ctx, env):
     assert "vargo" in p.locator("#u-tray").inner_text() and "Pending" in p.locator("#u-tray").inner_text()
     shot(p, "cs2-receipts")
     p.locator("#u-tray .u-pick button").first.click()
-    assert "Chance you saw" in p.locator("#u-tray").inner_text()
+    assert "Model estimate when tracked" in p.locator("#u-tray").inner_text()
     p.locator("#u-tray-tabs [data-id=record]").click()
     assert "Hit, miss, push" in p.locator("#u-tray").inner_text()
     assert not p.errors

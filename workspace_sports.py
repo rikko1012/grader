@@ -540,16 +540,40 @@ def chance_withhold_on():
     return os.environ.get("SCOUT_CHANCE_WITHHOLD", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
+WITHHELD_STAKE = "No stake: Grader shows no chance on this line"      # = workspace_expansion.WITHHELD_STAKE
+
+
 def withhold_record(rec, x=None):
     """cw-1204: a held quote whose estimate Sports marked unsupported (q.x.wh) shows no chance anywhere a member reads it:
-    the record's P(Over) / P(Under) / side chance / printed basis and the index entry's chances are cleared (before os-3 reads
-    them, so no 'Model: x%' label either). The forecast store, the sports snapshot and as-shown entries keep every number."""
+    the record's P(Over) / P(Under) / side chance / printed basis and the index entry's chances are cleared. combined-1204
+    fix 1a (= workspace_expansion.withhold_record, ecw-1): runs AFTER os-3 (offer_sides.apply), so the line keeps the os-3
+    kind / actionable / "Only X offered" fact it has with the flag off, and every chance os-3 printed is scrubbed:
+    offer_fact.model_p, the percent in offer_fact.label (and its copy at the head of validation.detail), and a payout_cover
+    stake text. The forecast store, the sports snapshot, as-shown entries and tracked receipts keep every number."""
     s_ = rec["scout"]
     s_.update(p_side=None, p_over=None, p_under=None, p_push=None, chance_withheld=True)
     s_.pop("shown", None)
     s_.pop("chance_basis", None)
     if x is not None:
         x.update(po=None, pu=None, pp=None, wh=1)
+    fact = s_.get("offer_fact")
+    if not isinstance(fact, dict):
+        return
+    fact = s_["offer_fact"] = dict(fact)
+    fact.pop("model_p", None)
+    old = fact.get("label")
+    if old is not None:
+        ms, text = fact.get("model_side"), str(fact.get("text") or "")
+        new = (f"Model: {offer_sides.WORD[ms]} · {text[:1].lower()}{text[1:]}" if ms in offer_sides.WORD and text
+               else text or None)
+        fact["label"] = new
+        v = s_.get("validation")
+        if isinstance(v, dict) and str(v.get("detail") or "").startswith(old):
+            s_["validation"] = dict(v, detail=(new or "") + str(v["detail"])[len(old):])
+    if "stake" in fact:
+        if s_.get("stake_reason") == fact["stake"]:
+            s_["stake_reason"] = WITHHELD_STAKE
+        fact["stake"] = WITHHELD_STAKE
 
 
 def no_forecast(nf, stat_label):
@@ -683,9 +707,11 @@ def record_of(lg, doc, m, q, view):
             s_.update(units=None, stake_reason=None)
             s_["validation"] = dict(s_["validation"], detail="Grader grade.")
     wh = held is not None and bool(signal.get("wh")) and chance_withhold_on()     # cw-1204 (Sports' marker)
-    if wh:
-        withhold_record(rec)
     offer_sides.apply(rec)      # os-3 (owner 2026-12-01): an unavailable side is never actionable; grader values untouched
+    if wh:
+        # combined-1204 fix 1a: withheld AFTER os-3 (= workspace_expansion's ecw-1), so a held line keeps the os-3 kind /
+        # actionable / "Only X offered" fact it has with the flag off; withhold_record scrubs every chance os-3 printed
+        withhold_record(rec)
     if signal.get("bp") and grade in ("A", "B", "C"):
         # bp-1 (NBA_BEST_PROP, display only): Sports marked this quote the player's featured best prop. The key is absent
         # otherwise, so with the flag off the record is main's exactly.

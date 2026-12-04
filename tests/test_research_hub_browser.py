@@ -446,7 +446,7 @@ def test_tracked_picks_have_a_page_with_sport_status_filters_and_receipts(ctx,en
     p.wait_for_selector('#hub-picks-body .u-pick')
     assert p.locator('#hub-picks-body .u-pick').count()==2
     p.locator('#hub-picks-body .u-pick button').first.click()
-    assert 'Chance you saw' in p.locator('#hub-picks-body').inner_text()
+    assert 'Model estimate when tracked' in p.locator('#hub-picks-body').inner_text()
     p.locator('#hub-pick-status').select_option('hit')
     assert 'No picks in this view' in p.locator('#hub-picks-body').inner_text()
     p.locator('#hub-pick-status').select_option('all')

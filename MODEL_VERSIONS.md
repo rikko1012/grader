@@ -1,5 +1,66 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## combined-1204 status — containment vs projection (branch claude/combined-1204; NOT deployed)
+
+- **Containment (display / eligibility only, no model tag change):** ue-1204, cw-1204, cw-1204b (NFL / NBA, below) and
+  elig-1 / hc-1 / ir-1 / elig-1s / elig-1d / elig-1f / xrg-1 / elig-1p / elig-1c / ecw-1 (soccer / tennis, below). They hold
+  or hide printed numbers; none changes a projection, a stored forecast, a calibration or a chance any model computes.
+- **Projection progress:** none in this release. ro-1 (below) is a shadow capture of role / lineup / injury inputs for a later
+  pre-registered challenger (A15 draft); it changes no member output. The NFL / NBA / soccer / tennis projections and the
+  >= 85% band misses are still open projection work.
+- **Receipts (owner correction 2, 2026-12-04):** withholding applies to CURRENT recommendations only (board, cards, Compare,
+  alerts, Auto-build, draft slip legs). A tracked receipt keeps the chance stored when it was tracked, shown as "Model
+  estimate when tracked" (`workspace_store.RECEIPT_CHANCE_LABEL`, My Picks on the hub / v3 / preview workspace and the
+  classic sports My picks). No withhold code reads or rewrites a stored receipt.
+
+## ue-1204 / cw-1204 / cw-1204b — NFL / NBA held rows show no unsupported percentage (lane A2 nfl-contain-1204; branch claude/nfl-contain-1204; containment, NO model tag change, NOT deployed)
+
+- **Why:** live 2026-12-03: backup QBs on a starter's line printed 86-93% Unders that books price near 50% (Shedeur Sanders
+  pass_yds 202.5 Under 86.1%, Tommy DeVito rush_att 3.5). Owner 2026-12-04: "Remove unsupported percentages from held rows
+  everywhere" (board, cards, comparisons, alerts, Auto-build); keep line, stats and the hold reason; valid chances on
+  unaffected rows and L5 / L10 hit-rate labels stay. Definitions: `cs2_scout_ops/logs/nfl_contain_1204/PREREG.md`
+  (sha256 d53d9ec2…) + `AMENDMENT.md` (Amendments 1, 2, 2a).
+- **`ue-1204` (Sports service, `sports/board_view.unsupported_check`; `SPORTS_UNSUPPORTED_HOLD`, default ON, rollback `=0`):**
+  an NFL sm-1 forecast tagged `outside_validated_population` with a chance >= ROLE_P (rg-1203's constant) is HELD (no side,
+  letter, stake or leg), evaluated last so an existing hold keeps its code. Evidence (snap_1128 + week 12, one per prop): 91-85,
+  hit 0.517 (game-clustered 95% CI 0.439-0.592) against a mean stated 0.921. A confirmed model defect (outside the fitted
+  population), not a probability cap. Preview r2b: 25 new NFL holds (3 staked removed), 0 NBA.
+- **`cw-1204` (Sports `SPORTS_CHANCE_WITHHOLD` + hub `SCOUT_CHANCE_WITHHOLD`, both default ON, rollback `=0`):** a held NFL quote
+  whose estimate is unsupported (ue-1204 or rg-1203's role condition) carries `x.wh`; the hub record, index entry, card ladder
+  rung and distribution chart print no chance; tracking and slip-pool legs are refused (`chance_withheld`).
+- **`cw-1204b` (Sports `SPORTS_CW_ALL_HELD` + hub `SCOUT_CW_ALL_HELD`, both default ON):** every HELD NFL / NBA quote (any
+  hold: sg-2 / rg-1203 / cap-3 / vg-1 gate / os-2 side / av-1 / ue-1204) carries the mark; a ue-1204 / role-held prop keeps
+  only the ladder rungs an unheld quote prints. `SPORTS_CW_ALL_HELD=0` = cw-1204's round-1 scope exactly (exact card parity
+  needs `SCOUT_CW_ALL_HELD=0` too). Preview r2b: held rows printing a chance 518 -> 0 (NFL), 405 -> 0 (NBA); unheld rows
+  changed 0; history blocks changed 0.
+- **combined-1204 fix 1a:** the hub withholds AFTER os-3 (`offer_sides.apply`), as ecw-1 does: a held one-sided line keeps the
+  os-3 kind / actionable / "Only X offered" fact it has with the flag off; `offer_fact.model_p`, the percent in its label and
+  in `validation.detail`, and a payout_cover stake text are scrubbed. Before the fix (r2b boards) 139 NFL + 19 NBA no-side
+  held rows lost the "Only X offered" fact; 0 became actionable. Fix 1b: the card guides print the hold reason in place of
+  the "research estimate / validation gate" and "no published grade" sentences; the Genie no longer prints "..".
+- **Rollback:** Sports `SPORTS_UNSUPPORTED_HOLD=0 SPORTS_CHANCE_WITHHOLD=0 SPORTS_CW_ALL_HELD=0`; hub
+  `SCOUT_CHANCE_WITHHOLD=0 SCOUT_CW_ALL_HELD=0`. Deploy the Sports service and the esports web together.
+- **Not solved here:** the NFL / NBA projections themselves; QB rush_att rows stay held (owner, no exemption); the
+  role-weighted QB rush_att challenger is unbuilt.
+
+## ro-1 — role / lineup / injury input capture, SHADOW only (lane D1 ro1-capture-1204; branch claude/ro1-capture-1204; NO model tag change, NO member output, NOT deployed)
+
+- **What:** `sports/model/ro1.py`, called from the model-forward job, records for each NBA / NFL sm-1 forecast revision the
+  role, depth, teammate-absence, game-injury and lineup inputs as they were known at the forecast's `made_at` - each with
+  its source row and source timestamp (`observed_at`) and the as-of time. News that arrives after `made_at` is written as a
+  later `update` row at that run's as-of, never backdated (write-time check: every observed_at and read time <= as_of <
+  event start, else the row is not written). A missing input is UNKNOWN, never 0 / healthy. NFL snap share is
+  timing-unverified (no first-fetch stamp) and is never a test input. Append-only, change-only rows (restart-safe: snapshots keyed by
+  content sha and inputs UNIQUE (forecast, offer, as_of), both INSERT OR IGNORE); a superseded revision is never linked. Inputs for a later
+  pre-registered challenger (`cs2_scout_ops/logs/role_model_1204/A15_DRAFT.md`), not a challenger itself.
+- **Bounds (owner correction 4: bounded, incremental, restart-safe):** `SPORTS_RO1_MAX_S` (default 30 s per league run,
+  shared across markets), `SPORTS_RO1_MAX_MB` (default 1000 MB of shadow.db rows), 16 KB per-snapshot cap, its own shadow.db
+  connection with a 2 s lock wait and a dead latch (`lock_skipped`), counters flushed to `ro1_meta` at close. Any error is
+  skipped and counted; the forecast run is unaffected (byte-identity test: capture off / on / on with the snapshot raising).
+- **Switch:** `SPORTS_SHADOW_RO1` (default ON, capture only; `=0` stops the capture). No grade, chance, stake, board, card or
+  member page reads the ro-1 tables. Step-0 per-prop coverage is not yet measured (needs deploy, then
+  `python -m sports.model.ro1 audit`).
+
 ## elig-1 / hc-1 / ir-1 / elig-1s / elig-1d / elig-1f / xrg-1 / elig-1p / ecw-1 — no letter or stake without matched, complete player history on soccer / tennis (lane B expansion-elig-1204; branch claude/expansion-elig-1204; containment holds, NO model tag change, NOT deployed)
 
 - **Why:** Codex mandate 2026-12-03: Clara Burel showed A+ 3U on 0 matched games (TENNIS_THIN_LEAN_CAP off). No
@@ -41,7 +102,8 @@
   - `elig-1p` `EXPANSION_ELIG_PASSED_STAKE` (web, default ON, rollback `=0` = ua-1 table stake): a 1-4-game thin letter whose
     tier passed (synthetic lines only) keeps letter and chance at its registered stake rule's 0U. Live: Miguel Rodriguez A 2U -> A 0U.
   - `ecw-1` `EXPANSION_CHANCE_WITHHOLD` (web, default ON, rollback `=0`): a held soccer / tennis line (no player games, hc-1,
-    elig-1f / failed-tier thin, xrg-1 / ratio) shows no chance on board, card, comparisons, receipts; it cannot be tracked;
+    elig-1f / failed-tier thin, xrg-1 / ratio) shows no chance on board, card, comparisons; it cannot be tracked (receipts
+    tracked before the hold keep their stored chance, "Model estimate when tracked");
     the row names its hold (`hold.short`). Same record contract as lane A2's cw-1204 (`chance_withheld`); A2's JS renders it.
 - **Round 2 review fixes (definitions: `PREREG_ADDENDUM_4.md`, sha256 792393bf…, written before these code changes):**
   - `elig-1c` `EXPANSION_ELIG_COMPONENT_STAKE` (web, default ON, rollback `=0` = ua-1 table stake): a soccer / tennis
