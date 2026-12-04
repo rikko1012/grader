@@ -17,7 +17,8 @@ Admin endpoints (all behind the admin token; an unauthenticated call is a 403 be
   E3 POST /admin/storage/comparison_trim                     {archived_bytes, sha256, lines, inode, dry_run}: dry run unless
                                                              dry_run is exactly false. Refuses (409) on any hash / line count /
                                                              inode / size / boundary mismatch; keeps every byte after the cut
-  E4 GET  /admin/storage/ml_tables                           pages / payload per table + index (dbstat), rows, schema (10 min cache)
+  E4 GET  /admin/storage/ml_tables                           pages / payload per table + index, rows, schema (10 min cache);
+                                                             large stores return 202 while one background read runs: poll
   E5 GET  /admin/storage/ml_rows?table=&after=&upto=&limit=  one page of canonical rows (rowid order, <= 20,000 rows and <= 8 MiB)
   E6 GET  /admin/storage/ml_digest?table=&after=&upto=       count + sha256 of the same canonical lines over a rowid range
   E7 GET  /admin/storage/disk_detail                         each top-level file of /data and /data/.cache with its size
@@ -73,6 +74,8 @@ TRIM_FREE_MARGIN = 64 * MIB         # a cut needs free disk >= tail + this
 BOUNDARY_SCAN_MAX = 64 * MIB        # the cut-point search looks back at most this far for a newline
 TABLES_TTL_S = 600
 TABLES_TIME_S = 5.0                 # admin diagnostics must not hold a request for a full-store scan
+TABLES_BACKGROUND_S = 60.0          # large-store reads run outside the HTTP request, single-flight
+TABLES_BACKGROUND_BYTES = 256 * MIB
 LIVE_NAME = "comparison_snapshots.jsonl"
 ARCHIVE_SUB = "comparison_archive"
 MANIFEST_NAME = "manifest.jsonl"
@@ -88,6 +91,8 @@ ML_MUTABLE = ("ml_meta",)           # no update / delete trigger: exported whole
 _IO_LOCK = threading.Lock()         # one bounded read at a time (E1/E2/E4/E5/E6, and the cuts' prefix hash)
 _MAINT_LOCK = threading.Lock()      # one cut at a time (E3 + rotation)
 _TABLES = {"at": 0.0, "body": None}
+_TABLE_JOB_LOCK = threading.Lock()
+_TABLE_JOB = {"running": False, "at": 0.0, "result": None}
 STATS = {"digests": 0, "ranges": 0, "busy": 0, "trims": 0, "trim_refused": 0, "rotations": 0, "rotation_skips": {},
          "rotation_last": None, "rotation_error": None, "voided": 0}
 _THREAD = {"t": None}
@@ -914,20 +919,61 @@ def _row_extent(con, table):
                        f"(SELECT max(rowid) FROM {table})").fetchone()
 
 
-def ml_tables(q):
+def _background_ml_tables(q):
+    """One bounded read, never one worker per poll. Failures are retained for 30s.
+
+    A refresh joins the current job; polling a finished job returns its result.
+    No database connection or read lock is retained after the worker returns.
+    """
+    with _TABLE_JOB_LOCK:
+        if _TABLE_JOB["running"]:
+            return 202, {"complete": False, "status": "running", "retry_after_s": 2}
+        if _TABLE_JOB["result"] and time.time() - _TABLE_JOB["at"] < 30:
+            return _TABLE_JOB["result"]
+        _TABLE_JOB.update(running=True, result=None)
+
+        def run():
+            try:
+                result = ml_tables({"refresh": "1"}, _background=True)
+            except Exception as exc:
+                result = (500, {"complete": False, "error": type(exc).__name__})
+            with _TABLE_JOB_LOCK:
+                _TABLE_JOB.update(running=False, at=time.time(), result=result)
+
+        try:
+            threading.Thread(target=run, name="storage-report", daemon=True).start()
+        except Exception:
+            _TABLE_JOB.update(running=False, result=None)
+            raise
+    return 202, {"complete": False, "status": "running", "retry_after_s": 2}
+
+
+def ml_tables(q, *, _background=False):
     """E4. (status, dict): page / payload split per table + index (dbstat when compiled in), rows + rowid range per
     table, the freelist, the WAL size and the schema. Cached TABLES_TTL_S (refresh=1 re-reads)."""
     if _TABLES["body"] and time.time() - _TABLES["at"] < TABLES_TTL_S and q.get("refresh") != "1":
         return 200, dict(_TABLES["body"], cached=True)
+    if not _background:
+        db, _ = ml_paths()
+        if q.get("background") == "1" or (db.exists() and db.stat().st_size >= TABLES_BACKGROUND_BYTES):
+            return _background_ml_tables(q)
     if not _IO_LOCK.acquire(blocking=False):
         return _busy()
     try:
         t0 = time.time()
-        deadline = time.monotonic() + TABLES_TIME_S
+        deadline = time.monotonic() + (TABLES_BACKGROUND_S if _background else TABLES_TIME_S)
+        stage = "open"
         db, _ = ml_paths()
         con = _ml_ro()
+        # SQLite's fast Count opcode can run a long time between VM callbacks.
+        # An independent interrupt also bounds that read; join before closing.
+        interrupt = threading.Timer(max(0, deadline - time.monotonic()), con.interrupt)
+        interrupt.daemon = True
+        interrupt.start()
         try:
             con.execute("PRAGMA busy_timeout=100")
+            con.execute("PRAGMA cache_size=-2048")
+            con.execute("BEGIN")                 # all counts and page totals describe one read snapshot
             con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
             out = {"db_bytes": db.stat().st_size, "page_size": con.execute("PRAGMA page_size").fetchone()[0],
                    "page_count": con.execute("PRAGMA page_count").fetchone()[0],
@@ -940,11 +986,13 @@ def ml_tables(q):
             out["tables"] = {}
             for t in ML_TABLES:
                 if t in names:
+                    stage = "count:" + t
                     if time.monotonic() >= deadline:
                         raise TimeoutError("storage diagnostic budget exceeded")
                     c, lo, hi = _row_extent(con, t)
                     out["tables"][t] = {"rows": c, "min_rowid": lo, "max_rowid": hi}
             try:
+                stage = "pages"
                 out["dbstat"] = _page_totals(con, deadline)
             except sqlite3.Error as e:
                 if time.monotonic() >= deadline:
@@ -952,18 +1000,21 @@ def ml_tables(q):
                 out["dbstat"] = None
                 out["dbstat_error"] = str(e)[:120]
         finally:
+            interrupt.cancel()
+            interrupt.join()
             con.close()
         out["took_s"] = round(time.time() - t0, 2)
+        out["complete"] = True
         out["checked_at"] = _now_iso()
         _TABLES.update(at=time.time(), body=out)
         return 200, out
     except Refused as r:
         return r.code, r.body
     except TimeoutError:
-        return 503, {"error": "Storage diagnostic time budget exceeded", "complete": False}
+        return 503, {"error": "Storage diagnostic time budget exceeded", "complete": False, "stage": stage}
     except sqlite3.Error as e:
         if time.monotonic() >= deadline:
-            return 503, {"error": "Storage diagnostic time budget exceeded", "complete": False}
+            return 503, {"error": "Storage diagnostic time budget exceeded", "complete": False, "stage": stage}
         return 500, {"error": f"{type(e).__name__}: {str(e)[:200]}"}
     finally:
         _IO_LOCK.release()
