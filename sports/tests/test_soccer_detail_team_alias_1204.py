@@ -129,3 +129,21 @@ def test_backfill_a_match_skipped_earlier_is_read_on_its_daily_recheck(tmp_path,
     assert bool(stored) is read and len(calls) == (2 if read else 0)
     if read:
         assert {r.participant_id for r in stored} == {OLISE}
+
+
+def test_squad_team_lookup_finds_both_aliased_clubs_in_their_fixture():
+    """Final review nit 5: expansion_squads._fotmob_team (sg-squads, FotMob squad links for offered players ESPN's roster
+    leaves out) joins the fixture through resolve_match, so the aliases also give these clubs their FotMob team id there.
+    Mainz 05 v Bayern München: neither FotMob name equals an ESPN name, so the old code (and its one-exact-side fallback)
+    returned None for both. Same gates: other league / other minute / unaliased id -> None."""
+    from sports import expansion_squads as squads
+    match = espn_match()
+    listing = {'leagues': [{'primaryId': 54, 'matches': [fotmob_row()]}]}
+    assert squads._fotmob_team(listing, 'ger.1', match, match['participants'][0]) == 9905
+    assert squads._fotmob_team(listing, 'ger.1', match, match['participants'][1]) == 9823
+    assert squads._fotmob_team(listing, 'ita.1', match, match['participants'][1]) is None          # other league: never
+    late = dict(match, start='2026-11-07T17:30:00Z')
+    assert squads._fotmob_team(listing, 'ger.1', late, match['participants'][1]) is None          # 3 h later: no fixture
+    other = {'leagues': [{'primaryId': 54, 'matches': [fotmob_row(away=(1, 'Bayern München'))]}]}
+    assert squads._fotmob_team(other, 'ger.1', match, match['participants'][1]) is None           # name under another id
+

@@ -65,7 +65,13 @@
   yields Olise's 13 FotMob stats (passes 64, crosses 13, dribbles 13).
 - **Rollback:** code revert of the four entries (no env flag). FotMob rows already stored for those matches stay in the store
   after a revert (they are correct rows of the right match); they are not deleted by a revert.
-- **Tests:** `sports/tests/test_soccer_detail_team_alias_1204.py` (fails on the previous code: 6 of 16).
+- **Also affects sg-squads (final review nit 5):** `sports/expansion_squads._fotmob_team` joins the fixture through
+  `resolve_match`, so for these four clubs it now returns their FotMob team id (e.g. Mainz v Bayern, where neither FotMob
+  name matched and the one-exact-side fallback could not apply). Effect: an offered player of these clubs that ESPN's
+  roster leaves out can now get a FotMob squad link (`fotmob_squad_shirt_dob` -> ESPN id, or `fotmob_squad` -> population
+  prior at 0U). Same identity standard (competition, kick-off, both sides, exact squad name); expected, not measured.
+- **Tests:** `sports/tests/test_soccer_detail_team_alias_1204.py` (fails on the previous code: 6 of 16; plus the
+  `_fotmob_team` case, 17 tests).
 
 ## ue-1204 / cw-1204 / cw-1204b — NFL / NBA held rows show no unsupported percentage (lane A2 nfl-contain-1204; branch claude/nfl-contain-1204; containment, NO model tag change, NOT deployed)
 
