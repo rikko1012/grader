@@ -94,6 +94,8 @@ def test_every_hold_has_a_short_plain_reason():
     assert record({'b':'gate'})['hold']['short']=='Letters switched off'
     for code in ('l10_contra','ratio_low','thin','av_inactive'):
         assert record({'b':code,'t':'x'})['hold']['short']==ws.HOLD_SHORT[code]
+    # bd-1204 (sports/board_view.books_disagree, default off): the books price Grader's extreme side at 65% or less
+    assert record({'b':'books_disagree','t':'Held: books price Under near 50%','v':'bd-1204'})['hold']['short']=='Books disagree'
 
 
 def test_exchange_rows_carry_their_own_price_per_side():

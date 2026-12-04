@@ -84,16 +84,15 @@ def test_existing_holds_keep_their_code():
     assert code == "unsupported" and x["v"] == "ue-1204"
 
 
-def test_slip_and_hub_read_the_code():
+def test_slip_reads_the_code():
     from sports.slips import pool
-    import workspace_sports as ws
 
     class F:
         forecast_id, model_version, stat, projection_mean, line, chosen_side = "f1", "sm-1", "rush_yds", 23.86, 47.5, "under"
         p_over, p_under, reason_codes = 0.113, 0.887, IN
     assert pool.guard_reason(F(), "nfl", rid="r1", held={("r1", "f1"): "books_disagree"}) == \
         "held by the sanity guard: " + bv.BD_TEXT[6:]
-    assert ws.HOLD_SHORT["books_disagree"] == "Books disagree"
+    # the hub's short label is pinned in tests/test_sports_hold_reasons.py (sports/ never imports the hub)
 
 
 def test_exact_line_books_feeds_the_hold():
