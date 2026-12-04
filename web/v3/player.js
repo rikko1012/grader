@@ -955,7 +955,7 @@
   var LINE_TYPE = {standard: 'Standard line', goblin: 'Goblin line', demon: 'Demon line'};
   function lineHeadHtml(r) {
     if (r.offer.line == null) return '';
-    return '<small>' + esc((r.market.stat_label || '') + (r.market.period_label ? ', ' + r.market.period_label : '')) + '</small><b class="sc-num">' + esc(r.offer.line) + '</b>';
+    return '<small>' + esc((r.market.stat_label || '') + (r.market.period_label ? ', ' + r.market.period_label : '')) + '</small><b class="sc-num"' + (L2 && String(r.offer.line).length >= 5 ? ' data-long' : '') + '>' + esc(r.offer.line) + '</b>';
   }
   function lineMetaHtml(r) {
     var book = esc(bookAge(r.offer));
@@ -1299,7 +1299,7 @@
     var title = '<h4>Recent results</h4>';
     if (!doc) return '<section class="v3p-c2 is-loading" aria-busy="true" aria-label="Recent results">' + title + '<div class="v3p-c2__skel"></div></section>';
     var all = series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), stat = r.market.stat_label || '', per = r.market.period_label || '';
-    var sub = '<p class="v3p-c2__ctx">' + esc([stat, per].filter(Boolean).join(', ')) + (line != null ? ' · line <b class="sc-num">' + esc(line) + '</b>' : '') + '</p>';
+    var sub = '<p class="v3p-c2__ctx">' + esc([stat, per].filter(Boolean).join(', ')) + '</p>';
     if (!all.length) {
       var why = doc.history && typeof doc.history.unavailable === 'string' ? doc.history.unavailable : 'No completed ' + unitOf(r, 2) + ' of ' + (stat || 'this stat') + (per ? ', ' + per : '') + ' on file.';
       return '<section class="v3p-c2 is-empty" aria-label="Recent results"><header><div>' + title + sub + '</div></header><p class="v3p-c2__none">' + esc(why) + '</p></section>';
@@ -1307,7 +1307,7 @@
     var w = chartN(id, all), n = w.n, sizes = w.sizes;
     var list = all.slice(0, n), vals = list.map(function (g) { return g.value; });
     var hi = niceTop(Math.max.apply(null, vals.concat(line != null ? [line] : [])) * 1.08);
-    var sel = Math.min(CHSEL[id] != null ? CHSEL[id] : 0, n - 1);
+    var sel = CHSEL[id] != null && CHSEL[id] < n ? CHSEL[id] : -1;   /* no bar picked until the member taps one */
     var state = function (v) { return line == null ? '' : v === line ? 'is-push' : side ? ((side === 'over' ? v > line : v < line) ? 'is-hit' : 'is-miss') : v > line ? 'is-over' : 'is-under'; };
     var word = function (v) { return line == null ? '' : v === line ? 'Push at ' + line : (v > line ? 'Over ' : 'Under ') + line + ' by ' + raw(Math.abs(v - line)); };
     var bars = list.map(function (g, i) {
@@ -1315,32 +1315,34 @@
         + ' aria-label="' + esc([shortDate(g.date), g.opponent ? 'vs ' + g.opponent : '', raw(g.value) + ' ' + stat, word(g.value)].filter(Boolean).join(', ')) + '"><b class="sc-num">' + esc(raw(g.value)) + '</b><i></i><small>' + esc(shortDate(g.date)) + '</small></button>';
     }).reverse().join('');
     var t = line != null ? split(list, line) : null, avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length, med = median(vals);
+    var dp = vals.some(function (v) { return Math.abs(v * 10 - Math.round(v * 10)) > 1e-9; }) ? 2 : 1;
+    var kpi = function (label, v) { return '<div><small>' + esc(label) + '</small><b class="sc-num">' + v + '</b></div>'; };
     var sum = [];
     if (t) {
-      if (side) sum.push('<span><b class="sc-num">' + (t.dec ? (side === 'over' ? t.over : t.under) + ' of ' + t.dec : '—') + '</b> ' + cap1(side) + ' ' + esc(line) + '</span>');
-      else sum.push('<span><b class="sc-num">' + t.over + '</b> Over</span>', '<span><b class="sc-num">' + t.under + '</b> Under</span>');
-      if (t.push) sum.push('<span><b class="sc-num">' + t.push + '</b> ' + (t.push === 1 ? 'push' : 'pushes') + ', not counted</span>');
+      if (side) sum.push(kpi(cap1(side) + ' ' + line, t.dec ? (side === 'over' ? t.over : t.under) + ' of ' + t.dec : '—'));
+      else sum.push(kpi('Over ' + line, String(t.over)), kpi('Under ' + line, String(t.under)));
+      if (t.push) sum.push(kpi(t.push === 1 ? 'Push, not counted' : 'Pushes, not counted', String(t.push)));
     }
-    sum.push('<span>Average <b class="sc-num">' + esc(raw(avg)) + '</b></span>', '<span>Median <b class="sc-num">' + esc(raw(med)) + '</b></span>');
-    var short = [5, 10, 20].indexOf(n) < 0 ? ' · every result on file' : '';
-    var g = list[sel], sc = state(g.value);
-    var maps = (g.maps || []).map(function (m, i) { return g.values && g.values[i] != null ? mapName(m) + ' ' + raw(g.values[i]) : mapName(m); }).filter(Boolean);
-    var cell = function (k, v) { return v ? '<div><dt>' + esc(k) + '</dt><dd>' + v + '</dd></div>' : ''; };
-    var detail = '<dl class="v3p-c2__detail" aria-live="polite">'
-      + cell('Date', esc(shortDate(g.date) || String(g.date || '')))
-      + cell('Opponent', g.opponent ? esc(g.opponent) : '')
-      + cell('Result', '<b class="sc-num">' + esc(raw(g.value)) + '</b> ' + esc(stat) + (word(g.value) ? ' <span class="v3p-c2__st ' + sc + '">' + esc(word(g.value)) + '</span>' : ''))
-      + cell('Period', esc(per))
-      + cell(maps.length === 1 ? 'Map' : 'Maps', maps.length ? esc(maps.join(' · ')) : '')
-      + '</dl>';
+    sum.push(kpi('Average', esc(fx(avg, dp))), kpi('Median', esc(raw(med))));
+    var short = [5, 10, 20].indexOf(n) < 0 ? ', every result on file' : '';
+    var detail;
+    if (sel < 0) detail = '<div class="v3p-c2__detail is-hint" aria-live="polite"><p>Tap a bar to see that ' + esc(unitOf(r, 1)) + '.</p></div>';
+    else {
+      var g = list[sel], sc = state(g.value);
+      var maps = (g.maps || []).map(function (m, i) { return g.values && g.values[i] != null ? mapName(m) + ' ' + raw(g.values[i]) : mapName(m); }).filter(Boolean);
+      detail = '<div class="v3p-c2__detail" aria-live="polite"><p class="v3p-c2__who"><b>' + esc(shortDate(g.date) || String(g.date || '')) + '</b>' + (g.opponent ? ' vs ' + esc(g.opponent) : '') + '</p>'
+        + '<p class="v3p-c2__res"><b class="sc-num">' + esc(raw(g.value)) + '</b> ' + esc(stat) + (word(g.value) ? ' <span class="v3p-c2__st ' + sc + '">' + esc(word(g.value)) + '</span>' : '') + '</p>'
+        + '<p class="v3p-c2__more">' + esc([per].concat(maps).filter(Boolean).join(' · ')) + '</p></div>';
+    }
     var seg = sizes.length > 1 ? '<div class="v3p-c2__seg" role="group" aria-label="Results shown">' + sizes.map(function (s) { return '<button type="button" data-v3p-n="' + s + '" aria-pressed="' + (Math.min(s, all.length) === n) + '">L' + s + '</button>'; }).join('') + '</div>' : '';
     var leg = function (c, label) { return '<span><i class="' + c + '"></i>' + esc(label) + '</span>'; };
     var legend = line == null ? '' : (side ? leg('is-hit', cap1(side) + ' ' + line) + leg('is-miss', (side === 'over' ? 'Under ' : 'Over ') + line) : leg('is-over', 'Over ' + line) + leg('is-under', 'Under ' + line)) + (t && t.push ? leg('is-push', 'Push') : '');
     var axis = '<div class="v3p-c2__axis" aria-hidden="true"><span style="--y:100%">' + esc(raw(hi)) + '</span><span style="--y:50%">' + esc(raw(hi / 2)) + '</span><span style="--y:0%">0</span></div>';
     return '<section class="v3p-c2" aria-label="Recent results against the line">'
       + '<header><div>' + title + sub + '</div>' + seg + '</header>'
-      + '<p class="v3p-c2__sum"><span>Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '</span>' + sum.join('') + '</p>'
-      + '<div class="v3p-c2__plot"' + (line != null ? ' style="--ln:' + (line / hi * 100).toFixed(1) + '%"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">Line ' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars" data-n="' + n + '">' + bars + '</div></div>'
+      + '<div class="v3p-c2__sum" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
+      + '<div class="v3p-c2__plot"' + (line != null ? ' style="--ln:' + (line / hi * 100).toFixed(1) + '%"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars" data-n="' + n + '">' + bars + '</div></div>'
+      + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + '</p>'
       + detail + '<p class="v3p-c2__foot"><span class="v3p-c2__legend">' + legend + '</span><span>Past results at today’s line. A past hit rate is not a predicted chance.</span></p></section>';
   }
   /* cl-2: what the results say. One finding that supports the side, one that works against it, one thing that is context or could
@@ -1356,10 +1358,10 @@
       cand.push({d: side ? (side === 'under' ? t.under - t.over : t.over - t.under) : 0,
         html: 'Over in <b class="sc-num">' + t.over + '</b>, Under in <b class="sc-num">' + t.under + '</b>' + (t.push ? ', push in <b class="sc-num">' + t.push + '</b>' : '') + ' at ' + esc(line) + '.', smp: 'Last ' + t.n + ' ' + unit(t.n)});
       var avg = win.reduce(function (a, g) { return a + g.value; }, 0) / win.length, gap = avg - line;
-      cand.push({d: Math.abs(gap) < 1e-9 ? 0 : gap * up, html: 'Average <b class="sc-num">' + esc(raw(avg)) + '</b>, <b class="sc-num">' + esc(raw(Math.abs(gap))) + '</b> ' + (gap > 0 ? 'above' : gap < 0 ? 'below' : 'at') + ' the ' + esc(line) + ' line.', smp: 'Last ' + win.length + ' ' + unit(win.length)});
+      cand.push({d: Math.abs(gap) < 1e-9 ? 0 : gap * up, html: 'Average <b class="sc-num">' + esc(fx(avg, 1)) + '</b>, <b class="sc-num">' + esc(fx(Math.abs(gap), 1)) + '</b> ' + (gap > 0 ? 'above' : gap < 0 ? 'below' : 'at') + ' the ' + esc(line) + ' line.', smp: 'Last ' + win.length + ' ' + unit(win.length)});
       if (all.length >= 10) {
         var a5 = all.slice(0, 5).reduce(function (a, g) { return a + g.value; }, 0) / 5, b5 = all.slice(5, 10).reduce(function (a, g) { return a + g.value; }, 0) / 5;
-        cand.push({d: Math.abs(a5 - b5) < 1e-9 ? 0 : (a5 - b5) * up, html: 'Last 5 average <b class="sc-num">' + esc(raw(a5)) + '</b>, the 5 before <b class="sc-num">' + esc(raw(b5)) + '</b>.', smp: 'Last 10 ' + unit(10)});
+        cand.push({d: Math.abs(a5 - b5) < 1e-9 ? 0 : (a5 - b5) * up, html: 'Last 5 average <b class="sc-num">' + esc(fx(a5, 1)) + '</b>, the 5 before <b class="sc-num">' + esc(fx(b5, 1)) + '</b>.', smp: 'Last 10 ' + unit(10)});
       }
       var hh = doc.h2h;
       if (hh && hh.opponent && num(hh.n) && hh.n > 0 && num(hh.over) && num(hh.under))
