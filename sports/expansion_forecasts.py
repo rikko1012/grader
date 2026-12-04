@@ -929,6 +929,8 @@ def compact(sport, now=None, budget_s=4, days=SLIM_AFTER_DAYS):
             out['rows'] += res['rows']
             out['parts'] += 1
         out['archived'] = xa.stats(c)
+    out['reclaim'] = xa.reclaim_space(boards.root(sport)/'forecasts.db', MAX_BYTES,
+                                    budget_s=max(0, budget_s-(time.monotonic()-t0)))
     out['seconds'] = round(time.monotonic()-t0, 2)
     return out
 

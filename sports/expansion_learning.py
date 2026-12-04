@@ -168,6 +168,8 @@ def compact(sport, now=None, budget_s=4, days=SLIM_AFTER_DAYS):
             out['rows'] += res['rows']
             out['parts'] += 1
         out['archived'] = xa.stats(c)
+    out['reclaim'] = xa.reclaim_space(boards.root(sport)/'learning.db', MAX_BYTES,
+                                    budget_s=max(0, budget_s-(time.monotonic()-t0)))
     out['seconds'] = round(time.monotonic()-t0, 2)
     return out
 
@@ -304,7 +306,9 @@ def cycle(sport,now=None,budget_s=20):
                else {'state':'forecast_disabled'})
     settled=_step(fc.settle, sport, now, budget_s=budget_s/6)
     upkeep={'forecasts': _step(fc.compact, sport, now, budget_s=budget_s/10),
-            'learning': _step(compact, sport, now, budget_s=budget_s/10)}
+            # Page repacking took 2.17s on the live 100 MB tennis store. Keep it
+            # within the existing cycle deadline, with room beyond archive reads.
+            'learning': _step(compact, sport, now, budget_s=min(budget_s/4, max(0, deadline-time.monotonic())))}
     if sport == 'tennis':
         # Codex F (2026-12-03): appended record corrections (relinked offers, two-store identity links), read by
         # expansion_settle.record only - never a forecast input. At most one run per RUN_EVERY_S.

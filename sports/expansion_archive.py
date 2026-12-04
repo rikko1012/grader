@@ -27,6 +27,7 @@ import lzma
 import os
 import shutil
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -59,7 +60,7 @@ def live_bytes(path):
     if not path.exists():
         return extra
     try:
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)
+        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
         try:
             pc = con.execute("PRAGMA page_count").fetchone()[0]
             fl = con.execute("PRAGMA freelist_count").fetchone()[0]
@@ -72,6 +73,48 @@ def live_bytes(path):
             return path.stat().st_size + extra
         except OSError:
             return extra
+
+
+def reclaim_space(path, cap_bytes, budget_s=2):
+    """Bounded background-only repack of fragmented pages; never delete records.
+
+    Slimming payloads leaves unused space *inside* occupied pages. Freelist-only
+    accounting cannot reclaim it. SQLite VACUUM atomically repacks those pages;
+    interruption or a busy writer leaves the original database intact.
+    """
+    path = Path(path)
+    if not path.exists() or budget_s <= 0:
+        return {'state': 'not_due'}
+    before = live_bytes(path)
+    if before < cap_bytes * .8:
+        return {'state': 'not_due', 'before_bytes': before}
+    # VACUUM needs room for its temporary database and journal, not just its output.
+    if shutil.disk_usage(path.parent).free < max(DISK_FLOOR_MB * 1048576, 3 * path.stat().st_size):
+        return {'state': 'disk_floor', 'before_bytes': before}
+    deadline = time.monotonic() + budget_s
+    c = None
+    result = {'state': 'unchanged', 'before_bytes': before}
+    try:
+        c = sqlite3.connect(path, timeout=min(.1, budget_s))
+        c.execute('PRAGMA temp_store=FILE')
+        c.execute('PRAGMA cache_size=-2048')
+        c.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
+        # A completed WAL can itself make the cap look full. Never wait on readers.
+        c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
+        total, unused = c.execute('SELECT coalesce(sum(pgsize),0), coalesce(sum(unused),0) FROM dbstat').fetchone()
+        result['unused_bytes'] = unused
+        if total and unused >= total * .2 and live_bytes(path) >= cap_bytes * .8:
+            c.execute('VACUUM')
+            result['state'] = 'repacked'
+        c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
+    except sqlite3.Error as e:
+        result.update(state='deferred', error=str(e)[:160])
+    finally:
+        if c is not None:
+            c.set_progress_handler(None, 0)
+            c.close()
+    result['after_bytes'] = live_bytes(path)
+    return result
 
 
 def _fsync(path):
