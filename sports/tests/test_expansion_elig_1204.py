@@ -971,6 +971,13 @@ def test_web_mirrors_the_round2_constants():
         kind = {'elig-1f': 'failed', 'xrg-1': 'ratio'}.get((f.get('lean_cap') or {}).get('version'))
         assert wx.elig_hold(f) == kind, name
         assert wx.elig_passed(f) is (name == 'soccer_sot_3_passed'), name
+    # the web's pure tier rule = failed_thin on the edge shapes too (a doubles row is never thin-held, even an empty doubles_model)
+    shapes = ({'thin_model': {'games': 3, 'tier': 'passed'}}, {'thin_model': {'games': 5, 'tier': 'failed'}},
+              {'thin_model': {'games': 2, 'tier': 'failed'}, 'doubles_model': {}}, {'thin_model': {'games': 4}},
+              {'thin_model': {'games': 2, 'tier': 'failed'}, 'doubles_model': {'tier': 'failed'}},
+              {'thin_model': {'games': 1, 'tier': 'close'}}, {'thin_model': {'games': 2, 'tier': 'untested'}})
+    for s in shapes:
+        assert (wx.elig_hold(dict(s, grade='A')) == 'failed') is elig.failed_thin(s, model.MIN_GAMES), s
 
 
 def test_ir1_declaration_strips_nothing_that_existed_and_borrowed_rows_only_get_fewer(tmp_path):
