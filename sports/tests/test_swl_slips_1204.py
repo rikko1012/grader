@@ -126,6 +126,17 @@ def test_rollbacks_and_unmarked_answers_are_unchanged(con, _flags, monkeypatch):
     assert validate.check(slip, p0, "copy", now=w.NOW)["withheld"] == [0]
 
 
+def test_a_pool_and_slip_naming_no_league_never_break_the_check():
+    """A pool / slip without a league (older callers, test pools) reads no mark file and answers as main."""
+    p = {"platform": "underdog", "snapshot_at": "t", "snapshot_id": "ps-1", "legs": [],
+         "state": {"ud:x": ("offer:ud:x:r1", 1, 20.5, False, "started / locked", -1)}}
+    slip = {"platform": "underdog", "entry_type": "standard", "legs": [
+        {"platform": "underdog", "offer_id": "ud:x", "record_id": "offer:ud:x:r1", "side": "over", "line": 20.5,
+         "start_utc": "2099-01-01T00:00:00Z", "team": "T1"}]}
+    r = validate.check(slip, p, mode="copy", now=w.NOW)
+    assert "withheld" not in r and not r["ok"]
+
+
 def test_validate_route_answers_withheld_read_only(con, _flags, monkeypatch):
     """Step 5 proof on the member route (web.dispatch, read-only store pool): the answer names the leg."""
     monkeypatch.setattr(web, "_CACHE", {})

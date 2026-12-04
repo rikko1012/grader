@@ -86,8 +86,8 @@ def chance_marked(league, rid):
     """True when the board's last snapshot marked this record id withheld, under the slip pool's own switches
     (pool._evaluate: SPORTS_CHANCE_WITHHOLD, and SPORTS_CW_ALL_HELD for a cw-1204b mark)."""
     from .. import board_view, grade_rules
-    if not rid or not board_view.chance_withhold_on():
-        return False
+    if not rid or league not in ("nba", "nfl") or not board_view.chance_withhold_on():
+        return False                                     # a pool / slip naming no league: no mark file to read
     wh = grade_rules.withheld(league, rid)
     return bool(wh) and (wh == board_view.CW_VERSION or board_view.cw_all_held_on())
 
