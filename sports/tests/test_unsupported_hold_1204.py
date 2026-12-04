@@ -249,3 +249,185 @@ def test_slip_pool_and_tracked_picks_read_the_logged_code(monkeypatch):
                         projection_mean=115.9, line=202.5, p_over=0.3, p_under=0.7)
     why = pool.guard_reason(f, "nfl", rid="r-1", held={("r-1", "fc-1"): "unsupported"})
     assert why == "held by the sanity guard: " + bv.UE_TEXT[6:]
+
+
+# ------------------------------------------------------------- review 2026-12-04: each switch alone, exact diffs vs main
+def _diff(out, gold):
+    ue, wh_only = [], []
+    for qo_row, qg_row in zip(out["quotes"], gold["quotes"]):
+        for qo, qg in zip(qo_row, qg_row):
+            if qo != qg:
+                assert {k: v for k, v in qo.items() if k != "x"} == {k: v for k, v in qg.items() if k != "x"}
+                (ue if qo["x"].get("b") == "unsupported" and not qg["x"].get("b") else wh_only).append((qo, qg))
+    return ue, wh_only
+
+
+def test_hold_alone_holds_the_22_and_marks_nothing(monkeypatch, tmp_path):
+    out, gold = _replay(monkeypatch, tmp_path, "1", "0"), FIX["golden_a3c58daf"]
+    ue, other = _diff(out, gold)
+    assert len(ue) == 22 and other == []
+    assert all(set(qo["x"]) == {"b", "t", "v"} and qo["x"]["v"] == "ue-1204" for qo, _ in ue)   # no wh without cw
+    assert [l for l in out["logs"] if l["reason"] != "unsupported"] == gold["logs"]
+    assert sum(1 for l in out["logs"] if l["reason"] == "unsupported") == 22
+
+
+def test_withholding_alone_marks_the_10_role_holds_and_holds_nothing(monkeypatch, tmp_path):
+    out, gold = _replay(monkeypatch, tmp_path, "0", "1"), FIX["golden_a3c58daf"]
+    ue, marked = _diff(out, gold)
+    assert ue == [] and len(marked) == 10
+    assert all(qo["x"] == dict(qg["x"], wh="cw-1204") and qg["x"]["b"] == "role_low" for qo, qg in marked)
+    assert out["logs"] == gold["logs"]
+
+
+# ------------------------------------------------------------------------- av-1 + an unsupported estimate
+def test_av1_hold_also_carries_the_withholding_mark(monkeypatch, tmp_path):
+    import copy
+    from sports import snapshots
+    pipe.production_containment(monkeypatch)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "nfl")
+    row = copy.deepcopy(FIX["rows"][0])                                  # Shedeur Sanders pass_yds
+    fcs = copy.deepcopy(FIX["forecasts"])
+    log = snapshots.guard_row("nfl", row, fcs, None, FIX["now"], avail="av_out")
+    marked = unmarked = 0
+    for q in row["quotes"]:
+        if "x" not in q:
+            continue
+        assert q["x"]["b"] == "av_out"
+        f = fcs.get(q.get("forecast_id") or "")
+        top = max(f["p_over"], f["p_under"]) if f else 0
+        ovp = f and bv.OVP_CODE in (f.get("reason_codes") or ())
+        if ovp and top >= bv.ROLE_P:
+            assert q["x"]["wh"] == "cw-1204"
+            marked += 1
+        elif "wh" in q["x"]:
+            assert bv._role_code(f["projection_mean"], q["line"], (f["p_over"], f["p_under"]))
+        else:
+            unmarked += 1
+    assert marked >= 6 and unmarked >= 1 and all(l["reason"] == "av_out" for l in log)
+    monkeypatch.setenv("SPORTS_CHANCE_WITHHOLD", "0")
+    row = copy.deepcopy(FIX["rows"][0])
+    snapshots.guard_row("nfl", row, copy.deepcopy(FIX["forecasts"]), None, FIX["now"], avail="av_out")
+    assert not any("wh" in (q.get("x") or {}) for q in row["quotes"])
+
+
+# ------------------------------------------------- line reads and alternates (SYNTHETIC quotes on the live Sanders row)
+def _synthetic_row(src_fid, lr_f):
+    import copy
+    row = copy.deepcopy(FIX["rows"][0])
+    pp = next(q for q in row["quotes"] if q["platform"] == "prizepicks")
+    f = FIX["forecasts"][src_fid]
+    lr = {"platform": "polymarket", "record_id": "SYNTH-lr", "line": 197.5, "variant": "ladder_rung", "availability": "open",
+          "last_seen_at": FIX["now"], "promotional": False, "gradable": True,
+          # priced near even, as the live Polymarket rungs were (a long-odds price would be cap-3's hold first)
+          "sides": [{"side": "over", "offered": True, "price_format": "exchange_yes_no", "bid": 0.47, "ask": 0.49},
+                    {"side": "under", "offered": True, "price_format": "exchange_yes_no", "bid": 0.51, "ask": 0.53}],
+          "line_read": {"f": lr_f, "po": 0.12, "pu": 0.88, "pp": 0.0, "ln": f["line"]}}
+    alt = dict(copy.deepcopy(pp), record_id="SYNTH-alt", variant="alternate")
+    row["quotes"].append(lr)
+    row["alternates"] = [alt]
+    return row
+
+
+def test_line_read_and_alternate_quotes_are_held_and_marked(monkeypatch, tmp_path):
+    from sports import snapshots
+    pipe.production_containment(monkeypatch)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "nfl")
+    pp = next(q for q in FIX["rows"][0]["quotes"] if q["platform"] == "prizepicks")
+    src = pp["forecast_id"]
+    assert bv.OVP_CODE in FIX["forecasts"][src]["reason_codes"]
+    row, counts = _synthetic_row(src, src), {}
+    log = snapshots.guard_row("nfl", row, FIX["forecasts"], None, FIX["now"], counts=counts)
+    lr = next(q for q in row["quotes"] if q["record_id"] == "SYNTH-lr")
+    alt = row["alternates"][0]
+    for q in (lr, alt):
+        assert q["x"]["b"] == "unsupported" and q["x"]["v"] == "ue-1204" and q["x"]["wh"] == "cw-1204", q["record_id"]
+    assert {l["record_id"] for l in log if l["reason"] == "unsupported"} >= {"SYNTH-lr", "SYNTH-alt"}
+    assert next(l for l in log if l["record_id"] == "SYNTH-lr")["via"] == "line_read"
+    assert counts.get("view_forecast_missing", 0) == 0
+    # the line read's source forecast is missing: no reason codes can be read -> no ue hold, and it is COUNTED (fail-open
+    # reported in the manifest, never silent)
+    row, counts = _synthetic_row(src, "fc-SYNTH-missing"), {}
+    snapshots.guard_row("nfl", row, FIX["forecasts"], None, FIX["now"], counts=counts)
+    lr = next(q for q in row["quotes"] if q["record_id"] == "SYNTH-lr")
+    assert (lr.get("x") or {}).get("b") != "unsupported" and counts["view_forecast_missing"] == 1
+
+
+# -------------------------------------------------- slip pool / tracked picks without a readable sanity.json
+def _fc_obj(codes, pu=0.88):
+    from types import SimpleNamespace
+    return SimpleNamespace(forecast_id="fc-1", model_version="sm-1", stat="pass_yds", chosen_side="under",
+                           projection_mean=115.9, line=202.5, p_over=round(1 - pu, 6), p_under=pu, p_push=0.0,
+                           reason_codes=tuple(codes))
+
+
+def test_slip_pool_refuses_the_leg_with_no_sanity_file(monkeypatch):
+    from sports.slips import pool
+    pipe.production_containment(monkeypatch)
+    why = pool.guard_reason(_fc_obj(OVP), "nfl", rid="r-1", held={}, chances=(0.12, 0.88))
+    assert why == "held by the sanity guard: " + bv.UE_TEXT[6:]
+    assert pool.guard_reason(_fc_obj(IN), "nfl", rid="r-1", held={}, chances=(0.12, 0.88)) is None   # in population
+    assert pool.guard_reason(_fc_obj(OVP, 0.8), "nfl", rid="r-1", held={}, chances=(0.2, 0.8)) is None   # under 0.85
+    monkeypatch.setenv("SPORTS_UNSUPPORTED_HOLD", "0")
+    assert pool.guard_reason(_fc_obj(OVP), "nfl", rid="r-1", held={}, chances=(0.12, 0.88)) is None   # rollback
+
+
+def test_tracked_pick_gets_no_letter_with_no_sanity_file(monkeypatch):
+    from sports import picks
+    pipe.production_containment(monkeypatch)
+    probs = {"p_over": 0.12, "p_under": 0.88, "p_push": 0.0}
+    assert picks.research_grade(_fc_obj(OVP), "under", "nfl", probs, None) is None
+    assert picks.research_grade(_fc_obj(IN), "under", "nfl", probs, None) is not None     # the control letters
+    monkeypatch.setenv("SPORTS_UNSUPPORTED_HOLD", "0")
+    assert picks.research_grade(_fc_obj(OVP), "under", "nfl", probs, None) is not None
+
+
+# --------------------------------------------------------------- card ladders on the Sports side (review 2026-12-04)
+def test_withheld_rungs_are_dropped_from_every_ladder_of_the_row():
+    row = {"quotes": [{"line": 202.5, "x": {"b": "unsupported", "wh": "cw-1204"}}, {"line": 174.5, "x": {"v": "cf-2"}},
+                      {"line": 199.5, "x": {"b": "cap"}}],
+           "kalshi": [{"line": 200.5, "x": {"b": "role_low", "wh": "cw-1204"}}],
+           "alternates": [{"line": 207.5, "x": {"b": "unsupported", "wh": "cw-1204"}}]}
+    wl = bv.withheld_lines(row)
+    assert wl == {202.5, 200.5, 207.5}
+    lad = [{"line": ln, "p_over": 0.1, "p_under": 0.9} for ln in (174.5, 199.5, 200.5, 202.5, 207.5)]
+    kept, n = bv.drop_withheld_rungs(lad, wl)
+    assert [r["line"] for r in kept] == [174.5, 199.5] and n == 3
+    assert bv.drop_withheld_rungs(lad, set()) == (lad, 0) and bv.drop_withheld_rungs(None, wl) == (None, 0)
+
+
+def test_build_drops_withheld_rungs_where_it_writes_the_ladder():
+    """The snapshot build applies the drop where forecast_detail's ladder is written (source pin: the build's loop is not
+    reachable without a full NFL world; the drop itself is tested above)."""
+    import inspect
+    from sports import snapshots
+    src = inspect.getsource(snapshots.build)
+    i = src.index("lad, why = ladder(fc, ladder_lines(")
+    j = src.index('fdetail[fid] = {"ladder": lad')
+    assert "board_view.drop_withheld_rungs(lad, wl)" in src[i:j] and "wl = board_view.withheld_lines(r)" in src[:i]
+
+
+# --------------------------------------------------------------------- as-shown records the mark (new entries only)
+def test_as_shown_entry_records_the_withholding_mark():
+    from sports import snapshots
+    f = {"forecast_id": "f1", "p_over": 0.139, "p_under": 0.861, "p_push": 0.0}
+    q = {"forecast_id": "f1", "record_id": "r1", "platform": "prizepicks", "line": 202.5,
+         "sides": [{"side": "over", "offered": True}, {"side": "under", "offered": True}],
+         "x": {"b": "unsupported", "t": bv.UE_TEXT, "v": "ue-1204", "wh": "cw-1204"}}
+    e = snapshots.as_shown_entries("nfl", [{"stat": "pass_yds", "quotes": [q]}], {"f1": f}, "T")[0]
+    assert e["detail"]["wh"] == "cw-1204" and e["versions"]["cw"] == "cw-1204" and e["reason"] == "hold:unsupported"
+    assert e["p_over"] == 0.139 and e["p_under"] == 0.861 and e["side"] is None and e["chance"] is None
+    q2 = dict(q, x={"b": "cap", "t": "t", "v": "cap-3"})
+    e2 = snapshots.as_shown_entries("nfl", [{"stat": "pass_yds", "quotes": [q2]}], {"f1": f}, "T")[0]
+    assert "wh" not in (e2["detail"] or {}) and "cw" not in e2["versions"]
+
+
+# ------------------------------------------------------------------ classic SPORTS_UI pages (node, review 2026-12-04)
+def test_classic_pages_print_no_withheld_chance():
+    import subprocess
+    here = Path(__file__).resolve().parent
+    web = here.parents[1] / "web" / "sports"
+    r = subprocess.run(["node", str(here / "cw1204_classic_test.js"), str(web)], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and "ok cw1204 classic" in r.stdout, r.stdout + r.stderr
+    app = (web / "app.js").read_text(encoding="utf-8")
+    assert app.count("chanceWithheld(q) ? WITHHELD_HTML") == 3             # scout block (forecast + line read), line read
+    assert "h += wh ? WITHHELD_HTML" in app and 'var chart = wh ? ""' in app and "if (!wh && det && det.ladder" in app

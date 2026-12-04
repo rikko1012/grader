@@ -92,3 +92,87 @@ def test_tracking_a_withheld_line_is_refused_without_printing_a_chance(monkeypat
     texts = " ".join(p.get("text") or p.get("message") or json.dumps(p) for p in res["problems"])
     assert "cannot be tracked" in texts and "%" not in texts
     assert res["current"]["p_side"] is None and res["_ev"]["p"] is None
+
+
+# ------------------------------------------------------------------------ card ladders (review 2026-12-04, line_doc)
+LADDER = [{"line": ln, "p_over": po, "p_under": round(1 - po, 6), "p_push": 0.0, "stored": ln == 174.5}
+          for ln, po in ((174.5, 0.229), (199.5, 0.123), (202.5, 0.139), (207.5, 0.11))]
+
+
+def _card(monkeypatch, wh_lines, opened=("polymarket", "pm-1745"), opened_wh=False):
+    """A stubbed hub snapshot: one prop with records at 174.5 (Polymarket, unheld) and 199.5 / 202.5 / 207.5; `wh_lines`
+    carry the withholding mark in the index. The cached player file holds ONE forecast ladder (the 174.5 forecast's)."""
+    def ix(book, rid, line, wh):
+        rec = {"player": {"opponent": "DAL"}, "history": {"l10": None}, "market_chance": None,
+               "offer": {"platform_label": book, "over": {}, "under": {}, "seen_at": "2026-12-03T23:38:00Z"},
+               "scout": {"p_side": None, "grade": None}, "key": f"k-{rid}"}
+        return dict({"rec": json.dumps(rec), "st": "pass_yds", "scope": "full_game", "pid": "nfl:player:espn:4432762",
+                     "l": line, "e": "ev", "pkey": "pk", "fid": "f1745", "books": ([], []), "at": None, "model": "sm-1",
+                     "lean": None}, **({"wh": 1} if wh else {}))
+    recs = {("polymarket", "pm-1745"): ix("polymarket", "pm-1745", 174.5, opened_wh),
+            ("polymarket", "pm-1995"): ix("polymarket", "pm-1995", 199.5, 199.5 in wh_lines),
+            ("prizepicks", "pp-2025"): ix("prizepicks", "pp-2025", 202.5, 202.5 in wh_lines),
+            ("betrivers", "br-2075"): ix("betrivers", "br-2075", 207.5, 207.5 in wh_lines)}
+    monkeypatch.setitem(ws._SNAP, "nfl", {"index": recs, "props": {("ev", "pk", "pass_yds", "full_game"): list(recs)}})
+    player = {"markets": [], "forecasts": {"f1745": {"line": 174.5}},
+              "details": {"f1745": {"bins": [[100, 10, 0.2]], "ladder": [dict(r) for r in LADDER]}}}
+    monkeypatch.setattr(ws, "_player", lambda srv, lg, pid, path: None if path.endswith("history") else player)
+    st, doc = ws.line_doc(object(), "nfl", *opened)
+    assert st == 200
+    return doc
+
+
+def test_sibling_card_ladder_drops_withheld_rungs(monkeypatch):
+    doc = _card(monkeypatch, {199.5, 202.5, 207.5})
+    det = doc["sports_card"]["detail"]
+    assert [r["line"] for r in det["ladder"]] == [174.5]                 # only the unheld line's own rung is printed
+    assert det["bins"] == [[100, 10, 0.2]]                               # the chart of an unheld line stays
+
+
+def test_sibling_card_ladder_unchanged_without_marks_or_switch(monkeypatch):
+    doc = _card(monkeypatch, set())
+    assert doc["sports_card"]["detail"]["ladder"] == LADDER             # nothing withheld: byte-identical ladder
+    # the index carries wh only when the hub switch is on (record_of); with no mark nothing is dropped
+    doc = _card(monkeypatch, {202.5})
+    assert [r["line"] for r in doc["sports_card"]["detail"]["ladder"]] == [174.5, 199.5, 207.5]
+
+
+def test_opened_withheld_line_card_has_no_ladder_or_chart(monkeypatch):
+    doc = _card(monkeypatch, {202.5}, opened=("prizepicks", "pp-2025"))
+    assert doc["sports_card"]["detail"] == {"bins": [], "ladder": [], "ladder_withheld": "cw-1204"}
+    doc = _card(monkeypatch, set(), opened=("polymarket", "pm-1745"), opened_wh=True)
+    assert doc["sports_card"]["detail"] == {"bins": [], "ladder": [], "ladder_withheld": "cw-1204"}
+
+
+# --------------------------------------------------------------------------- guide / Genie text (review 2026-12-04)
+def test_genie_never_says_no_chance_was_saved_on_a_withheld_line():
+    import workspace_genie as g
+    rec, _ = _rec(dict(UE, wh="cw-1204"))
+    out = g._say("chance", {"record": rec}, "under", "what is the chance")
+    assert out[0] == "Grader shows no chance on this line." and not any("No chance was saved" in s for s in out)
+    assert not any("%" in s for s in out)
+    plain, _ = _rec(ROLE)
+    assert g._say("chance", {"record": plain}, "under", "chance")[0].startswith("The saved chance for Under 202.5 is 86.1%")
+
+
+def test_hub_guide_branches_on_chance_withheld():
+    src = open(ws.__file__.replace("workspace_sports.py", "web/upgrade-hub.js"), encoding="utf-8").read()
+    assert "${s.chance_withheld?'Grader shows no chance on this line.':chance==null?'No probability was saved" in src
+    src = open(ws.__file__.replace("workspace_sports.py", "web/upgrade.js"), encoding="utf-8").read()
+    assert "${s.chance_withheld?'Grader shows no chance on this line.':printedChanceOf(rec,side)==null?" in src
+
+
+# --------------------------------------------------------------------------- Tools EV (review 2026-12-04, pre-existing)
+def test_tools_ev_never_prices_with_a_held_record():
+    import workspace_markets as wm
+    held = {"offer": {"line": 202.5}, "market": {"stat": "pass_yds"},
+            "scout": {"p_under": 0.86, "p_push": 0.0, "model_version": "sm-1", "hold": {"short": "Priced far from even"}}}
+    free = {"offer": {"line": 202.5}, "market": {"stat": "pass_yds"},
+            "scout": {"p_under": 0.61, "p_push": 0.0, "model_version": "sm-1"}}
+    orig = wm.model_released
+    try:
+        wm.model_released = lambda sport, stat: True
+        assert wm._released_p({"recs": [held], "line": 202.5}, "nfl", "under") is None
+        assert wm._released_p({"recs": [held, free], "line": 202.5}, "nfl", "under") == (0.61, 0.0, "sm-1")
+    finally:
+        wm.model_released = orig
