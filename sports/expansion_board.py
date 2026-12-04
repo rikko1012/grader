@@ -731,11 +731,12 @@ def pp_recover_on():
 #     kick-off - Serie A's 22 lines held the slot while La Liga's 64 were dark).
 #   - OPT-IN (SCOUT_SOCCER_PP_BEST_EXTRA=1, default off since the R8 review): the one slot past the measured capacity that
 #     the priority tab already had (fix-1130 review) goes to the best league of the nominal kept set when no priority tab
-#     needs it. It spends credit the order leaves unspent: in the shared-IP replay +19% soccer requests, soccer's own 429s
-#     10 -> 15 per 5.8 h, and at 67 s gaps tab 82 on 99.3% -> 95.6% - a cost on the shared IP, so it is off by default.
+#     needs it. It spends credit the order leaves unspent: in the shared-IP replay (live gaps, EPL 54 h away) member lines
+#     52.1 -> 91.1, but soccer requests 100 -> 160 and 429s per 5.8 h soccer 14 -> 20, NBA / NFL ingest 22 -> 33 - a cost
+#     on the shared IP (owner call), so it is off by default.
 # Budget: keeping all five live sources with unstarted lines inside their 300 s needs one soccer request every 36-44 s; the
 # limit fitted to this IP's calls (ppsoccer-1119: a bucket of 2, one token per 45 s, for the WHOLE IP; Render's not measured,
-# the live 06:26Z own 429 at level 3 agrees) leaves soccer about one per 75 s next to tennis and the NBA / NFL ingest. Full
+# the live 06:26Z own 429 at level 3 agrees) leaves soccer about one per 90 s next to tennis (180 s) and the NBA (300 s) / NFL (600 s) ingest. Full
 # coverage at the live 67-110 s run gaps is out of reach for any order; these changes spend the level's own requests on more
 # member lines (replay: sports/tests/test_pp_soccer_coverage_r8_1204.py, which also shows full coverage at 45 s runs).
 # SCOUT_SOCCER_PP_KEPT_LINES=0: all R8 changes off, the previous order exactly.
