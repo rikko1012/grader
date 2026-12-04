@@ -1471,6 +1471,12 @@ def line_doc(srv, lg, book, rid):
                  "h2h": card_h2h(hist, x["st"], rec["player"]["opponent"], x.get("oid"), x["l"]) if series else None,
                  "context": context_of(x, player, lg), "sports_card": sports_card(x, hist, player, lg),
                  "market": {"available": True, "p_over": mk["p_over"], "p_under": mk["p_under"], "source": f"{mk['sources']} market sources at this line"} if mk else {"available": False, "reason": "No market price at this exact line."}}
+    if x.get("wh") and isinstance(doc.get("sports_card"), dict) and doc["sports_card"].get("detail"):
+        # po-1204 (integration 2026-12-04, = claude/combined-1204's cw-1204 rule): the forecast's ladder ("At another line",
+        # the held line marked "this forecast") and distribution chart are chances too - withheld on a line whose record
+        # and index print none (a new dict: the cached player file is not touched). x.wh is set only while
+        # SCOUT_PRICE_AGE_HOLD_1204 is on, so =0 serves main's card.
+        doc["sports_card"] = dict(doc["sports_card"], detail={"bins": [], "ladder": [], "ladder_withheld": "po-1204"})
     lvu = line_vs_usual(x, player)                  # lu-1 (weight 0): absent when Sports sent no usual line for this exact line
     if lvu:
         doc["line_vs_usual"] = lvu

@@ -195,3 +195,30 @@ def test_700_members_after_the_crossing_share_one_rebuild(feed, monkeypatch):
     assert builds[0] == 2                                       # one shared rebuild for 700 members
     assert sum(1 for part, e in feed.reads[n:] if part == "primary") == 1
     assert all(s is not None and _fanduel(s["body"])["scout"]["grade"] is None for s in snaps)
+
+
+def test_held_line_card_prints_no_chance_in_the_grader_projection_panel(feed, monkeypatch):
+    """Integration 2026-12-04: the card's 'Grader projection' panel (forecast ladder 'At another line' with the held line
+    marked 'this forecast', and the outcome distribution) printed the chance the record withholds."""
+    fid = "fc-dddddddd00000001"
+    player = {"forecasts": {fid: {"line": 7.5, "mean": 6.9}},
+              "details": {fid: {"bins": [[6, 1, 0.2], [8, 1, 0.3]],
+                                "ladder": [{"line": 6.5, "p_over": 0.45, "p_under": 0.55, "p_push": 0, "stored": False},
+                                           {"line": 7.5, "p_over": 0.34, "p_under": 0.66, "p_push": 0, "stored": True}]}}}
+    monkeypatch.setattr(ws, "_player", lambda srv, lg, pid, path: copy.deepcopy(player) if path.endswith("player") else None)
+    ws._build(None, "nfl")
+    key = next(k for k in ws._SNAP["nfl"]["index"] if k[0] == "fanduel")
+    st, doc = ws.line_doc(None, "nfl", *key)
+    assert st == 200 and doc["sports_card"]["detail"]["ladder"][1]["p_under"] == 0.66     # fresh price: shown
+    time.sleep(3.9)
+    ws._build(None, "nfl")
+    st, doc = ws.line_doc(None, "nfl", *key)
+    assert st == 200 and doc["record"]["scout"]["p_over"] is None
+    assert doc["sports_card"]["detail"] == {"bins": [], "ladder": [], "ladder_withheld": "po-1204"}
+    assert doc["sports_card"]["forecast"] == {"line": 7.5, "mean": 6.9}                  # the projection itself stays
+    assert player["details"][fid]["ladder"][1]["p_under"] == 0.66                        # cached file untouched
+    monkeypatch.setenv("SCOUT_PRICE_AGE_HOLD_1204", "0")                                 # rollback: main's card
+    ws._SNAP["nfl"]["price_due"], ws._SNAP["nfl"]["ua"] = None, None                     # (read in full again)
+    ws._build(None, "nfl")
+    st, doc = ws.line_doc(None, "nfl", *key)
+    assert doc["sports_card"]["detail"]["ladder"][1]["p_under"] == 0.66 and doc["record"]["scout"]["p_over"] == 0.34
