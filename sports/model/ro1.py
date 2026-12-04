@@ -870,11 +870,14 @@ def snapshot(league, news, box, player_id, box_pid, event_id, start_at, as_of, b
             else:
                 missing.append("snap_share")
                 role["snap_shift_unverified"] = None
-    else:
-        missing += ["prev_game", "team_games_missed"]
+    else:                                                # every box-derived input unknown (listed, never omitted)
+        missing += ["prev_game", "team_games_missed"] + (["starter_prev", "min_recent"] if league == "nba"
+                                                         else ["snap_share"])
         role["team_games_missed"] = role["team_change"] = None
         if league == "nba":
             role["starter_prev"] = None
+        else:
+            role["snap_shift_unverified"] = None
     # --- NBA rotation teammates listed Out (minutes share)
     if league == "nba":
         team = box_team or (prev[2] if prev else None)

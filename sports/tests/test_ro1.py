@@ -575,9 +575,9 @@ def _world(tmp_path, monkeypatch, name, flag, news_path, hcon, raise_in=None):
     monkeypatch.setenv("SPORTS_SHADOW_RO1", flag)
     monkeypatch.setenv("SPORTS_NEWS_DB", str(news_path))
     monkeypatch.setattr(snapshots, "now_utc", lambda: "2026-01-31T22:40:00Z")   # built_at is wall clock otherwise
-    if raise_in:
-        monkeypatch.setattr(ro1, raise_in, lambda *a, **k: 1 / 0)
-    with store.opened(d / "canonical.db") as scon:
+    with monkeypatch.context() as m, store.opened(d / "canonical.db") as scon:
+        if raise_in:                                  # this world only: the next world runs unpatched
+            m.setattr(ro1, raise_in, lambda *a, **k: 1 / 0)
         _store_world(scon)
         res = forward.forecast_league(scon, hcon, "nba", AT, log=lambda *x: None)
         res2 = forward.forecast_league(scon, hcon, "nba", "2026-01-31T22:30:00Z", log=lambda *x: None)
@@ -620,6 +620,11 @@ def test_forecasts_and_board_are_byte_identical_with_capture_off_and_on(tmp_path
     off = _world(tmp_path, monkeypatch, "off", "0", news, fitted)
     on = _world(tmp_path, monkeypatch, "on", "1", news, fitted)
     boom = _world(tmp_path, monkeypatch, "boom", "1", news, fitted, raise_in="snapshot")
+    # the ledger and the cursor raising: counted, the recorder carries on, the forecasts and board never move
+    booms = [_world(tmp_path, monkeypatch, f"boom_{f}", "1", news, fitted, raise_in=f)
+             for f in ("stamp_box", "load_cursor", "save_cursor")]
+    for b in booms:
+        assert b["res"]["shadow_ro1"]["errors"] >= 1 and b["ro1"], b["res"]["shadow_ro1"]
     assert off["res"]["written"].get("sm-1") == 2                     # the world forecasts something
     assert any(k.endswith(".json") and b"fc-" in v for k, v in off["files"].items())   # the board shows that forecast
     assert on["ro1"], "the flag-on run must actually write ro-1 rows, or this test proves nothing"
@@ -628,7 +633,7 @@ def test_forecasts_and_board_are_byte_identical_with_capture_off_and_on(tmp_path
     assert len(linked) == 2 and linked <= {f[0] for f in on["fcs"]}  # the exact stored sm-1 revisions
     assert off["ro1"] == [] and "shadow_ro1" not in off["res"]
     assert boom["res"]["shadow_ro1"]["errors"] >= 1 and boom["ro1"] == []
-    for w in (on, boom):
+    for w in [on, boom] + booms:
         assert w["fcs"] == off["fcs"]                                  # forecast ids, payloads, revisions, times
         assert w["inputs"] == off["inputs"]                            # saved model inputs
         assert w["files"] == off["files"]                              # every served board file, byte for byte
@@ -773,3 +778,315 @@ def test_audit_stops_over_its_memory_cap_with_a_partial_result_and_writes_nothin
     cut = ro1.audit(data_dir=d, news_path=news, since="2026-01-01T00:00:00Z", leagues=("nba",), max_props=1)
     assert cut["leagues"]["nba"]["truncated"] is True and cut["leagues"]["nba"]["props"]["n"] == 1
     assert [hashlib.sha256(f.read_bytes()).hexdigest() for f in files] == before          # nothing written
+
+
+# ------------------------------------------------------------- owner correction 4: timestamps, cursor, restart, caps
+def _clock_at(monkeypatch, t):
+    """The ledger's wall clock (its stamp time AFTER the read) pinned for a test."""
+    monkeypatch.setattr(ro1, "_now", lambda: t)
+
+
+def test_box_rows_are_never_backdated_to_the_game_date(tmp_path, monkeypatch):
+    """history.db keeps no first-fetch time. A box game counts for an as-of only through the ro-1 ledger's first sight
+    of its content: the catch-up revision row (as of an old made_at) gets NO box input although the rows sit in
+    history.db and every game started weeks earlier; the next run's update row has them, observed_at = the stamp,
+    source_at = the game start."""
+    hcon = _hist(tmp_path)
+    news = _news(tmp_path / "pgn.db", extra_after=False)
+    sdb = tmp_path / "shadow.db"
+    item = ("rid1", _offer(), ("g", P0), "NY", "fc-1", "inserted", _fc(AT))
+    _clock_at(monkeypatch, "2026-01-31T21:00:40Z")                   # this run's reads happen after its forecast_at
+    rec = ro1.Recorder(LG, hcon, AT, "smsha", path=sdb, news_path=news)
+    assert rec.market(None, "points", [item], _events()) == 1
+    out = rec.close()
+    assert out["box_stamped"] == 40 and out["box_ledger_games"] == 40
+    r0 = ro1.rows(sdb)[0]
+    assert {"prev_game", "team_games_missed", "starter_prev", "min_recent", "teammates_out"} <= set(r0["missing"])
+    assert not {"prev_game", "team_games_missed", "min_recent", "starter_prev"} & set(r0["inputs"])
+    note = [u for u in r0["unverified"] if u["name"] == "box_unstamped"]
+    assert note and note[0]["value"]["games"] > 0 and "timing-unverified" in note[0]["timing"]
+    assert r0["role"]["team_games_missed"] is None and r0["role"]["starter_prev"] is None
+    # next run: the same live revision, stamps now before the as-of -> one update row with the box inputs
+    _clock_at(monkeypatch, "2026-01-31T21:30:40Z")
+    scon, icon = _stores()
+    rec = ro1.Recorder(LG, hcon, "2026-01-31T21:30:00Z", "smsha", path=sdb, news_path=news)
+    assert rec.market(scon, "points", [item[:5] + ("unchanged", _fc("2026-01-31T21:30:00Z"))], _events(), icon) == 1
+    assert rec.close()["box_stamped"] == 0                             # content unchanged: no new stamp
+    r1 = ro1.rows(sdb)[1]
+    assert r1["capture"] == "update" and r1["as_of"] == "2026-01-31T21:30:00Z"
+    pg = r1["inputs"]["prev_game"]
+    assert pg["observed_at"] == "2026-01-31T21:00:40Z"                # first sight, never the game date
+    assert pg["source_at"] == "2026-01-18T00:00:00Z" and pg["source_at"] != pg["observed_at"]
+    assert r1["inputs"]["min_recent"]["observed_at"] == "2026-01-31T21:00:40Z"
+    assert r1["inputs"]["teammates_out"]["observed_at"] == "2026-01-31T21:00:40Z"   # its rotation games' stamp
+    assert r1["role"]["team_games_missed"] == 0 and not [u for u in r1["unverified"] if u["name"] == "box_unstamped"]
+    assert ro1.check_times(r1["inputs"], r1["as_of"], START) is None
+    con = sqlite3.connect(sdb)
+    for sql in ("UPDATE ro1_box_seen SET first_seen_at = '2000-01-01T00:00:00Z'", "DELETE FROM ro1_box_seen"):
+        with pytest.raises(sqlite3.DatabaseError, match="append-only"):
+            con.execute(sql)
+    con.close()
+
+
+def test_a_corrected_box_gets_a_new_stamp_and_is_unverified_before_it(tmp_path, monkeypatch):
+    """A re-parsed / corrected box (history.db rewrites in place) is NEW content: a new ledger row at the later read; an
+    as-of between the two sights cannot use the game (its current content was not in our store yet)."""
+    hcon = _hist(tmp_path)
+    sdb = tmp_path / "s.db"
+    monkeypatch.setattr(ro1, "RESTAMP_DAYS", 100000)                   # the fixture games count as recent
+    con = ro1.db(sdb)
+    _clock_at(monkeypatch, "2026-01-20T00:00:00Z")
+    seen, st = ro1.stamp_box(con, hcon, LG, "2025-01-01T00:00:00Z")
+    assert st["stamped"] == 40 and seen["nba:espn:9039"] == "2026-01-20T00:00:00Z"
+    assert ro1.stamp_box(con, hcon, LG, "2025-01-01T00:00:00Z")[1]["stamped"] == 0      # unchanged: nothing new
+    hcon.execute("UPDATE nba_pg SET min = 40 WHERE game_id = 'nba:espn:9039' AND player_id = ?", (P0,))
+    _clock_at(monkeypatch, "2026-01-31T20:00:00Z")
+    seen, st = ro1.stamp_box(con, hcon, LG, "2025-01-01T00:00:00Z")
+    assert st["stamped"] == 1 and seen["nba:espn:9039"] == "2026-01-31T20:00:00Z"
+    assert con.execute("SELECT COUNT(*) FROM ro1_box_seen WHERE game_id = 'nba:espn:9039'").fetchone()[0] == 2
+    con.close()
+    news = ro1.News(ro1.news_con(_news(tmp_path / "pgn.db", extra_after=False)), LG)
+    box = ro1.Box(hcon, LG, seen=seen)
+    before = ro1.snapshot(LG, news, box, P0, P0, EV, START, "2026-01-31T19:00:00Z", "NY")
+    assert before[0]["prev_game"]["value"]["game_id"] == "nba:espn:9038"   # 9039's current content: not yet seen
+    assert [u["value"]["games"] for u in before[2] if u["name"] == "box_unstamped"] == [1]
+    after = ro1.snapshot(LG, news, box, P0, P0, EV, START, AT, "NY")
+    assert after[0]["prev_game"]["value"]["game_id"] == "nba:espn:9039"
+    assert after[0]["prev_game"]["observed_at"] == "2026-01-31T20:00:00Z"
+
+
+def test_source_time_is_kept_but_availability_is_our_first_observation(tmp_path):
+    """ESPN dates an entry (source_at) before the forecast, but our collector first read it after: the entry is NOT
+    available at the forecast (no backdating); at a later as-of it is, with both times stored side by side."""
+    p = _news(tmp_path / "pgn.db", extra_after=False)
+    con = core.connect(p)
+    core.observe(con, "sports", LG, "injury", f"league:{LG}",
+                 {(P1, ""): {"name": "P1", "status": "Out", "fantasy_status": "OUT", "return_date": "2026-02-10"},
+                  (P0, ""): {"name": "P0", "status": "Out", "fantasy_status": "OUT", "return_date": "2026-02-10",
+                             "espn_date": "2026-01-30T10:00Z"}},
+                 observed_at="2026-01-31T22:00:00Z", full=True)
+    core.observe(con, "sports", LG, "game_injury", f"event:{LG}:1",
+                 {(P0, "1"): {"status": "Out", "type": "Knee", "espn_date": "2026-01-31T09:00Z"}},
+                 observed_at="2026-01-31T22:05:00Z", start_at=START, full=True)
+    con.close()
+    hcon = _hist(tmp_path)
+    news, box = ro1.News(ro1.news_con(p), LG), _box(hcon, LG)
+    early = ro1.snapshot(LG, news, box, P0, P0, EV, START, AT, "NY")
+    assert early[0]["injury"]["value"]["fantasy_status"] == "GTD" and early[3]["injury_out"] is False
+    assert early[0]["injury"]["source_at"] is None and early[0]["injury"]["source_at_why"]
+    assert "game_injury" in early[1]
+    late = ro1.snapshot(LG, news, box, P0, P0, EV, START, "2026-01-31T22:30:00Z", "NY")
+    inj, gi = late[0]["injury"], late[0]["game_injury"]
+    assert inj["source_at"] == "2026-01-30T10:00Z" and inj["observed_at"] == "2026-01-31T22:00:00Z"
+    assert gi["source_at"] == "2026-01-31T09:00Z" and gi["observed_at"] == "2026-01-31T22:05:00Z"
+    assert late[3]["injury_out"] is True
+    for name, v in late[0].items():                                     # every input names both times
+        assert "source_at" in v and "observed_at" in v, name
+        assert v["source_at"] is not None or v.get("source_at_why"), name
+    # availability is observed_at alone: a source time after the as-of never rejects, an observation after it always does
+    assert ro1.check_times({"x": {"observed_at": "2026-01-31T20:00:00Z", "source_at": "2026-02-05T00:00:00Z"}},
+                           AT, START) is None
+    assert ro1.check_times({"x": {"observed_at": "2026-01-31T21:00:01Z", "source_at": "2026-01-01T00:00:00Z"}},
+                           AT, START) == "x"
+
+
+_KILL_SCRIPT = r'''
+import os, sys
+from types import SimpleNamespace
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from sports.model import ro1
+from sports.tests import test_ro1 as T
+tmp, kill_after = Path(sys.argv[2]), int(sys.argv[3])
+hcon = T._hist(tmp / "h")
+ro1.BATCH_ROWS = 3
+real, calls = ro1.Recorder._write, {"n": 0}
+def write(self, *a, **k):
+    calls["n"] += 1
+    if calls["n"] > kill_after:
+        os._exit(9)                       # a hard kill mid-batch: no rollback, no close, no flush
+    return real(self, *a, **k)
+ro1.Recorder._write = write
+rec = ro1.Recorder(T.LG, hcon, T.AT, "s", path=tmp / "shadow.db", news_path=tmp / "pgn.db")
+rec.market(None, "points", T._kill_items(), T._events())
+rec.close()
+'''
+
+
+def _kill_items():
+    return [(f"rid{i}", _offer(f"pp:{i}"), ("g", P0), "NY", f"fc-{i}", "inserted", _fc(AT)) for i in range(10)]
+
+
+def test_killed_mid_run_leaves_no_partial_rows_and_a_rerun_converges(tmp_path):
+    """A hard kill (os._exit) after 8 of 10 writes, batches of 3: only the two committed batches (6 rows) exist, each
+    with its snapshot and its bytes in ro1_meta; the cursor never moved; the rerun writes exactly the 4 missing rows
+    (no duplicate); a replay of the same run writes nothing."""
+    import subprocess
+    import sys
+    from pathlib import Path as _P
+    root = _P(__file__).resolve().parents[2]
+    (tmp_path / "h").mkdir()
+    _news(tmp_path / "pgn.db")
+    script = tmp_path / "kill.py"
+    script.write_text(_KILL_SCRIPT, encoding="utf-8")
+    r = subprocess.run([sys.executable, str(script), str(root), str(tmp_path), "8"], cwd=str(root),
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 9, r.stderr[-2000:]
+    sdb = tmp_path / "shadow.db"
+    con = sqlite3.connect(sdb)
+    assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert con.execute("SELECT COUNT(*) FROM ro1_inputs").fetchone()[0] == 6
+    assert con.execute("SELECT COUNT(*) FROM ro1_inputs i LEFT JOIN ro1_snapshots s ON s.inputs_sha = i.inputs_sha "
+                       "WHERE s.inputs_sha IS NULL").fetchone()[0] == 0
+    killed_bytes = int(dict(con.execute("SELECT k, v FROM ro1_meta").fetchall())["bytes_written"])
+    assert killed_bytes > 0 and con.execute("SELECT COUNT(*) FROM ro1_cursor").fetchone()[0] == 0
+    stamps = con.execute("SELECT COUNT(*) FROM ro1_box_seen").fetchone()[0]
+    assert stamps == 40                                                # its own committed transaction at start
+    con.close()
+    hcon = datasets.connect(tmp_path / "h" / "history.db")             # the killed run's history, unchanged
+    rec = ro1.Recorder(LG, hcon, AT, "s", path=sdb, news_path=tmp_path / "pgn.db")
+    assert rec.market(None, "points", _kill_items(), _events()) == 4
+    out = rec.close()
+    assert out["written"] == {"revision": 4, "update": 0} and out["box_stamped"] == 0
+    con = sqlite3.connect(sdb)
+    n, distinct = con.execute("SELECT COUNT(*), COUNT(DISTINCT sm1_forecast_id || offer_key || as_of) FROM "
+                              "ro1_inputs").fetchone()
+    assert n == distinct == 10
+    assert con.execute("SELECT COUNT(*) FROM ro1_cursor").fetchone()[0] == 1
+    con.close()
+    rec = ro1.Recorder(LG, hcon, AT, "s", path=sdb, news_path=tmp_path / "pgn.db")   # the same run replayed
+    assert rec.market(None, "points", _kill_items(), _events()) == 0
+    rec.close()
+    assert len(ro1.rows(sdb)) == 10
+
+
+def test_rollback_restores_the_in_memory_totals(tmp_path, monkeypatch):
+    """A lock in the middle of a batch: the open batch is rolled back AND the in-memory written / bytes totals come back
+    to what the database holds (they used to stay incremented)."""
+    hcon = _hist(tmp_path)
+    news = _news(tmp_path / "pgn.db")
+    sdb = tmp_path / "s.db"
+    monkeypatch.setattr(ro1, "BATCH_ROWS", 3)
+    rec = ro1.Recorder(LG, hcon, AT, "s", path=sdb, news_path=news)
+    real, calls = ro1.Recorder._write, {"n": 0}
+
+    def write(self, *a, **k):
+        calls["n"] += 1
+        if calls["n"] == 5:
+            raise sqlite3.OperationalError("database is locked")
+        return real(self, *a, **k)
+    monkeypatch.setattr(ro1.Recorder, "_write", write)
+    n = rec.market(None, "points", _kill_items(), _events())
+    db_bytes = ro1._meta(rec.con, "bytes_written")
+    out = rec.close()
+    assert out["dead"] == "lock" and n == 3 and out["written"] == {"revision": 3, "update": 0}
+    assert out["bytes_written_total"] == db_bytes and len(ro1.rows(sdb)) == 3
+
+
+def test_per_run_row_and_byte_caps_are_hit_and_counted(tmp_path, monkeypatch):
+    hcon = _hist(tmp_path)
+    news = _news(tmp_path / "pgn.db")
+    monkeypatch.setenv("SPORTS_RO1_RUN_ROWS", "2")
+    rec = ro1.Recorder(LG, hcon, AT, "s", path=tmp_path / "a.db", news_path=news)
+    assert rec.market(None, "points", _kill_items(), _events()) == 2
+    out = rec.close()
+    assert out["run_capped"] == 8 and out["run_rows"] == 2
+    meta = dict(sqlite3.connect(tmp_path / "a.db").execute("SELECT k, v FROM ro1_meta").fetchall())
+    assert meta["run_capped"] == "8"
+    monkeypatch.delenv("SPORTS_RO1_RUN_ROWS")
+    monkeypatch.setenv("SPORTS_RO1_RUN_MB", "0.000001")                  # 1 byte: the first row passes, then capped
+    rec = ro1.Recorder(LG, hcon, AT, "s", path=tmp_path / "b.db", news_path=news)
+    assert rec.market(None, "points", _kill_items(), _events()) == 1
+    out = rec.close()
+    assert out["run_capped"] == 9 and out["run_bytes"] > 1
+    # a new run starts a new per-run allowance (the total cap SPORTS_RO1_MAX_MB is the cross-run bound)
+    rec = ro1.Recorder(LG, hcon, AT, "s", path=tmp_path / "b.db", news_path=news)
+    assert rec.market(None, "points", _kill_items(), _events()) == 1
+    rec.close()
+
+
+def _diff_runs(tmp_path, monkeypatch, cursor):
+    """A scripted week of archive changes, ro-1 run after each, cursor on or off. Covers: a teammate ruled out, a depth
+    change, a list going stale (freshness expiry, no new row at all), a tombstone, a row inserted AFTER the cursor was
+    saved with an observed_at BEFORE it (late writer), and a later event."""
+    monkeypatch.setenv("SPORTS_RO1_CURSOR", "1" if cursor else "0")
+    _clock_at(monkeypatch, "2026-01-20T00:00:00Z")
+    hcon = _hist(tmp_path)
+    p = tmp_path / "pgn.db"
+    _lineup_news(p)
+    start = "2026-02-04T00:00:00Z"
+    events = {EV: SimpleNamespace(start_utc=start)}
+    sdb = tmp_path / f"s{int(cursor)}.db"
+    steps = [
+        ("2026-01-31T21:00:00Z", None),
+        ("2026-01-31T23:00:00Z", lambda c: core.observe(c, "sports", LG, "injury", f"league:{LG}", {
+            (P1, ""): {"status": "Out", "fantasy_status": "OUT", "return_date": "2026-02-10"},
+            (P2, ""): {"status": "Out", "fantasy_status": "OUT", "return_date": "2026-02-10"}},
+            observed_at="2026-01-31T22:00:00Z", full=True)),
+        ("2026-02-01T12:00:00Z", lambda c: core.observe(c, "sports", LG, "depth", f"team:{LG}:NY", {
+            (P0, ""): {"team": "NY", "pos": "PG", "depth": 1}, (P2, ""): {"team": "NY", "pos": "PG", "depth": 2}},
+            observed_at="2026-02-01T11:00:00Z", full=True)),
+        ("2026-02-02T23:00:00Z", None),                              # list unchanged > 24 h: stale, no new row
+        ("2026-02-03T01:00:00Z", lambda c: core.observe(c, "sports", LG, "injury", f"league:{LG}", {
+            (P2, ""): {"status": "Out", "fantasy_status": "OUT", "return_date": "2026-02-10"}},
+            observed_at="2026-02-03T00:30:00Z", full=True)),         # P1 tombstoned, list fresh again
+        ("2026-02-03T03:00:00Z", lambda c: core.observe(c, "sports", LG, "injury", f"league:{LG}", {
+            (P0, ""): {"status": "Day-To-Day", "fantasy_status": "GTD"}},
+            observed_at="2026-02-03T00:45:00Z", full=False)),        # late writer: observed before the saved cursor
+    ]
+    reads = []
+    for i, (at, change) in enumerate(steps):
+        if change:
+            c = core.connect(p)
+            change(c)
+            c.close()
+        status = "inserted" if i == 0 else "unchanged"
+        scon, icon = _stores()
+        rec = ro1.Recorder(LG, hcon, at, "s", path=sdb, news_path=p)
+        items = [("rid1", _offer(), ("g", P0), "NY", "fc-1", status, _fc(at)),
+                 ("rid2", SimpleNamespace(platform="underdog", offer_id="u:2", event_id=EV, player_id=P2,
+                                          stat="points", line=9.5), ("g", P2), "NY", "fc-2", status, _fc(at))]
+        icon.execute("INSERT INTO inputs VALUES ('fc-2', 'sm-1', 'rid2', ?)", (AT,))
+        scon.execute("INSERT INTO records VALUES ('fc-2', ?)", (AT,))
+        rec.market(scon, "points", items, events, icon)
+        reads.append(rec.close()["cursor"])
+    keep = ("league", "event_id", "player_id", "offer_key", "sm1_forecast_id", "made_at", "as_of", "capture",
+            "inputs_sha", "inputs", "missing", "unverified", "role", "reads")
+    return [{k: r[k] for k in keep} for r in ro1.rows(sdb)], reads
+
+
+def test_cursor_and_full_read_write_identical_rows(tmp_path, monkeypatch):
+    (tmp_path / "on").mkdir()
+    (tmp_path / "off").mkdir()
+    on, on_reads = _diff_runs(tmp_path / "on", monkeypatch, True)
+    off, off_reads = _diff_runs(tmp_path / "off", monkeypatch, False)
+    assert on == off
+    caps = [r["capture"] for r in on]
+    assert caps.count("revision") == 2 and caps.count("update") >= 6, caps   # the script really moves the inputs
+    roles = [(r["player_id"], r["as_of"], r["role"]["injury_out"]) for r in on if r["player_id"] == P0]
+    assert (P0, "2026-02-02T23:00:00Z", None) in roles                   # freshness expiry seen without a new row
+    assert any(r["role"]["higher_rank_out"] is True for r in on if r["player_id"] == P0)
+    assert all(not x["used"] for x in off_reads) and all(x["delta_reads"] == 0 for x in off_reads)
+    assert not on_reads[0]["used"] and all(x["used"] and x["full_reads"] == 0 and x["delta_reads"] > 0
+                                           for x in on_reads[1:])
+
+
+def test_cursor_resets_when_the_archive_is_replaced(tmp_path, monkeypatch):
+    hcon = _hist(tmp_path)
+    p = _news(tmp_path / "pgn.db", extra_after=False)
+    sdb = tmp_path / "s.db"
+    rec = ro1.Recorder(LG, hcon, AT, "s", path=sdb, news_path=p)
+    rec.close()
+    assert sqlite3.connect(sdb).execute("SELECT news_hw FROM ro1_cursor").fetchone()[0] > 0
+    p.unlink()
+    for suf in ("-wal", "-shm"):
+        (tmp_path / f"pgn.db{suf}").unlink(missing_ok=True)
+    _lineup_news(p)                                                    # a rebuilt archive: ids restart
+    rec = ro1.Recorder(LG, hcon, "2026-01-31T21:30:00Z", "s", path=sdb, news_path=p)
+    out = rec.close()
+    assert out["cursor_reset"] == 1 and out["cursor"]["used"] is False
+    con = ro1.db(sdb)
+    base, reset = ro1.load_cursor(con, ro1.news_con(p), LG)
+    assert reset is False and base.as_of == "2026-01-31T21:30:00Z"     # rebuilt from the new archive at close
+    assert set(base.rows["injury"]) == {(f"league:{LG}", P1)}
+    con.close()
