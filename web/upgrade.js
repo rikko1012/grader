@@ -1130,7 +1130,7 @@
     const tile = (v, l, cls) => `<div${cls ? ` class="${cls}"` : ""}><b>${v}</b><span>${esc(l)}</span></div>`;
     const windows = [5, 10, 20].map((n) => [n, tallyOf(rec, n)]).filter(([, t]) => t);
     const hits = windows.length ? windows.map(([n, t]) => tile(`${side === "under" ? t.under : t.over}/${t.n}`, `L${n}, ${cap(side)}`)).join("") : tile("--", "No past results at this line");
-    return `<div class="u-tiles">${hits}${tile(printedChanceOf(rec, side) != null ? pct(printedChanceOf(rec, side)) : "--", shownBasis(rec) ? `Chance excluding pushes, ${cap(side)} (push ${pct(shownBasis(rec).p_push)})` : `Forecast chance, ${cap(side)}`, "gold")}${m != null ? tile(pct(m), `Market chance, ${cap(side)}`) : ""}${tile(s.projection != null ? esc(tenth(s.projection)) : "--", "Projection")}${rec.history.avg != null ? tile(esc(rec.history.avg), "Recent average") : ""}</div>`;
+    return `<div class="u-tiles">${hits}${tile(printedChanceOf(rec, side) != null ? pct(printedChanceOf(rec, side)) : "--", shownBasis(rec) ? `Chance excluding pushes, ${cap(side)} (push ${pct(shownBasis(rec).p_push)})` : `Grader chance (model estimate), ${cap(side)}`, "gold")}${m != null ? tile(pct(m), `Market chance, ${cap(side)}`) : ""}${tile(s.projection != null ? esc(tenth(s.projection)) : "--", "Projection")}${rec.history.avg != null ? tile(esc(rec.history.avg), "Recent average") : ""}</div>`;
   }
   function chartHtml(rec, side, full) {
     const res = seriesOf(), t = tallies(rec).l10;
@@ -1157,7 +1157,7 @@
   function forecastHtml(rec, side) {
     const s = rec.scout, p = printedChanceOf(rec, side), val = s.validation || {}, off = s.side && side !== s.side && p == null;
     const stake = (!s.hold || "units_model" in s) && s.units > 0 ? ` · Stake ${esc(s.units)}U` : '';   /* ua-1: a side with no letter yet shows its Lean stake */
-    return `<div class="u-forecast"><div class="u-fc-num">${off ? "--" : pct(p)}</div><div><p>${off ? `Grader saved a chance for ${cap(s.side)} only` : `Forecast chance of ${cap(side)} ${esc(rec.offer.line)}`}${!off && chanceNote(rec) ? ` <small>${esc(chanceNote(rec))}</small>` : ""}</p><p><b>${esc(verdictText(rec, side))}</b>${stake}</p></div></div>${s.range80 ? `<p class="u-dim">80% range ${esc(s.range80[0])} to ${esc(s.range80[1])}</p>` : ""}${val.detail || s.stake_reason ? `<details class="u-det"><summary>Grade methodology</summary><p>${esc(val.detail || s.stake_reason)}</p></details>` : ""}`;
+    return `<div class="u-forecast"><div class="u-fc-num">${off ? "--" : pct(p)}</div><div><p>${off ? `Grader saved a chance for ${cap(s.side)} only` : `Grader chance (model estimate) of ${cap(side)} ${esc(rec.offer.line)}`}${!off && chanceNote(rec) ? ` <small>${esc(chanceNote(rec))}</small>` : ""}</p><p><b>${esc(verdictText(rec, side))}</b>${stake}</p></div></div>${s.range80 ? `<p class="u-dim">80% range ${esc(s.range80[0])} to ${esc(s.range80[1])}</p>` : ""}${val.detail || s.stake_reason ? `<details class="u-det"><summary>Grade methodology</summary><p>${esc(val.detail || s.stake_reason)}</p></details>` : ""}`;
   }
   function sidesHtml(rec, side) {
     const b = (sd) => {
