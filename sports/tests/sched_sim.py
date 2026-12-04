@@ -42,6 +42,23 @@ LIVE_1118_RUN_S = {
 }
 LIVE_1118_ENV = {"SPORTS_JOB_SETTLE_CAP_MB": "600", "SCOUT_SOCCER_ENABLED": "1", "SCOUT_TENNIS_ENABLED": "1"}
 LIVE_1118_CADENCE = {"gameday:nfl": 600.0}
+# sched-1204: live 2026-12-04 16:58Z (aada4683, uptime 4,954 s, api/sports/admin/ops scheduler.jobs.*.recent_ran_s).
+# LIVE_1204_RUN_S = the LONGEST of each job's three recent runs (results-public / archive-verify run into their 900 /
+# 1,800 s kills), LIVE_1204_TYPICAL_RUN_S = the median. Cadence as live: NBA game day 300 s, NFL 600 s (every_s).
+LIVE_1204_RUN_S = {
+    "prebuilt": 340, "ui-snapshots-nba": 70, "ui-snapshots-nfl": 123, "sheets": 271, "results-public": 900,
+    "mapping-audit": 82, "ingest-nba": 92, "ingest-nfl": 128, "books": 52, "ingest-kalshi": 110, "settle": 632,
+    "settle-post": 88, "results-ledger": 1282, "player-context": 73, "games-backfill": 19, "grades-daily": 2,
+    "model-forward": 370, "model-report": 129, "history": 106, "archive": 145, "archive-verify": 1800,
+    "soccer-quotes": 15, "tennis-quotes": 5, "soccer-history": 106, "tennis-history": 79, "soccer-learning": 23,
+    "tennis-learning": 14, "slips-ingest": 1, "picks-ingest": 2, "pregame-news": 4, "picks-settle": 1, "slips-settle": 5,
+}
+LIVE_1204_TYPICAL_RUN_S = dict(LIVE_1204_RUN_S, **{
+    "prebuilt": 338, "ui-snapshots-nba": 66, "ui-snapshots-nfl": 113, "sheets": 20, "results-public": 834,
+    "mapping-audit": 59, "ingest-nfl": 118, "books": 3, "ingest-kalshi": 99, "settle": 523, "settle-post": 71,
+    "results-ledger": 1014, "player-context": 53, "history": 64, "model-forward": 353, "model-report": 114,
+    "archive": 105})
+LIVE_1204_CADENCE = {"gameday:nba": 300.0, "gameday:nfl": 600.0}
 FIRST_SETTLE_POST_S = 2400.5          # the first run (no marks) - longer than its timeout
 LEDGER_S = 200                        # results ledger, both leagues (settle_stages 2026-11-07: 263.5 - 64.3 s)
 FIXED_CADENCE = {"gameday:nba": 180.0, "gameday:nfl": 300.0, "kalshi": 3600.0, "books": 60.0}

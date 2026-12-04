@@ -32,7 +32,16 @@ assistant.db (checked every 2 s) and exits when the queue is empty - no idle res
 Cadence / cap / budget of every job are environment-overridable: SPORTS_JOB_<NAME>_EVERY_S, SPORTS_JOB_<NAME>_CAP_MB
 (NAME = job name upper-cased, '-' -> '_'), SPORTS_CHILD_BUDGET_MB. Flags are read at service start.
 
-Collector lane (r9-1204, SPORTS_COLLECTOR_LANE, DEFAULT OFF; "1" turns it on, read when the Scheduler is built):
+Collector lane (r9-1204, SPORTS_COLLECTOR_LANE, DEFAULT ON since sched-1204 - shipped off, telemetry first; "0" turns it
+off, read when the Scheduler is built):
+  * sched-1204 flip: the live telemetry R9 asked for confirmed the attribution - 2026-12-04 15:35-16:58Z (aada4683,
+    lane off, 4,954 s) soccer-quotes was deferred excl_hold 687 / drain 2,782 / budget 1,193 ticks (the gates below and
+    nothing else), late_max 97 s. Replayed on the live 2026-12-04 table with yield aging on (6 h, 6 seeds) the lane keeps
+    soccer-quotes' longest gap <= 51 s (off: 4.6-5.7 min) and every R9 bound holds (test_collector_lane_1204: model-forward
+    longest wait / lateness, tennis-quotes' gap, declared total <= 1,200 + 144 MB). NOT shown by any replay: the
+    PrizePicks 429 rate at on-time level 2 (R9 section 3 "Risks": up to 1 request per 45 s = the whole fitted IP bucket;
+    the AIMD level, shared holds and 1-h ceiling still govern requests). Watch pp_429.* / coverage.halvings after deploy;
+    rollback SPORTS_COLLECTOR_LANE=0;
   * live 2026-12-04 09:40-10:07Z the soccer-quotes collector (cap 144 MB, measured <= 61.2 MB, runs 2-11 s) waited in
     13 sampled ticks - 1 plain-budget block and 12 behind a waiting model-forward (850 MB) - and ran 92-148 s apart
     instead of every 45 s, which cut PrizePicks soccer keep-alive capacity 4 -> 2 -> 1 at level 2
@@ -68,8 +77,54 @@ Collector lane (r9-1204, SPORTS_COLLECTOR_LANE, DEFAULT OFF; "1" turns it on, re
     with tennis), and reads only the expansion competition stores (expansion_research, read-only). No shared sqlite
     file, lock or output file. CPU: both are nice-10 children, and soccer-quotes is LIGHT, so it already runs beside a
     running model-forward whenever the budget allowed it - the lane adds no new co-run pair.
-  * rollback: SPORTS_COLLECTOR_LANE unset / "0" = admission byte-identical to before (sports/tests/
+  * rollback: SPORTS_COLLECTOR_LANE "0" = admission byte-identical to before (sports/tests/
     test_collector_lane_1204.py). The telemetry below is always on and never changes a decision.
+
+Starvation fixes (sched-1204, each read when the Scheduler is built; rollback = the flag "0"):
+  * yield aging - SPORTS_SCHED_YIELD_AGING, DEFAULT ON (SPORTS_JOB_YIELD_MAX_S, 600 s; 0 = plain yield). Live
+    2026-12-04 16:58Z (aada4683, uptime 4,954 s): model-report 0 starts in 82 min, deferred ONLY by 'yield' (19,516
+    ticks); at uptime 9,614 s: 1 start, late_max 6,439 s, 'yield' 25,282 - it yields to settle / settle-post /
+    history, which sat queued themselves, so the yield never ended. Now a yield expires once the yielding job AND the
+    due job it yields to have both waited yield_max_s: that job is held by something else (a slot, a lock, the
+    drain), and yielding to it only starved the yielder. A job that just fell due still goes first. Two guards (review
+    2026-12-04) keep the aged turn out of member-facing time: (1) a yielder whose longest recent run exceeds
+    yield_max_s keeps the plain yield; (2) an aged yield never starts while a member-facing job (urgent_after_s) that
+    the yielder yields to or shares a store lock with is due or falls due within the yielder's expected run (longest
+    recent run; its timeout before the first). So settle-post still never takes model-daily while settle is due, and
+    settle waits at most for a settle-post / model-report run that started before it fell due - as with the flag off.
+    Replay (sports/tests/test_sched_starvation_1204.py; sched_sim.LIVE_1204_RUN_S longest / _TYPICAL_RUN_S median
+    recent runs, 6 h, collector lane ON, 12 seeds 1118 / 2-12): model-report 6 -> 24 starts on the longest-run table
+    (0-2 -> exactly 2 per seed: about every 3 h, NOT hourly; longest gap mean 311 -> 180 min), 25 -> 28 on the typical
+    one. Every other job within +5 min of flag OFF (mean over seeds of worst lateness and of longest gap; settle 35.6
+    -> 36.2 / 50.6 -> 51.1 min) except settle-post, whose model-daily turns model-report now shares (longest gap 107.1
+    -> 109.9 min over 12 seeds, 103.1 -> 109.6 over the test's 6; the test bounds it at +10). settle-post gains nothing:
+    it waits behind settle on model-daily - capacity, see below. Stress (settle-post 660 s, model-report 900 s):
+    identical to flag OFF. Not changed: the first 83 min after a deploy (model-report 0 starts either way - both jobs
+    must first wait 600 s, then settle's turns come first). Without the guards (the first sched-1204 rule) the replay
+    gave settle-post +13-28 starts but settle +5-7 min mean worst lateness, at the stress run times settle 51.0 -> 64.8
+    min worst and the board builds ~+10 min longest gap, and the NFL board +5.5 min on the longest-run table: that time
+    came from member-facing work. Confirmed once on fresh seeds 13-24 (not used to choose the rule): model-report 2 per
+    seed, settle within 0.4 min, settle-post longest gap +1.5 / +6.1 min (longest / typical table); one more job over
+    +5 min there - grades-daily on the longest-run table (mean worst lateness 31.3 -> 39.9, longest gap 60.9 -> 70.3
+    min; on seeds 1118 / 2-12 +0.8 / +0.2). On Starter settle has no urgent_after_s, so guard (2) does not cover it there
+    (production runs Standard). With every new flag "0" the replay's starts are identical to aada4683's
+    scheduler (both run tables, seeds 1118 / 2 / 3, lane on and off).
+  * Evaluated on the same replay (seeds 1118 / 2 / 3) and NOT shipped: an exclusive guard (a run longer than 300 /
+    600 s does not start while model-forward is due or falls due before it ends) - model-forward worst lateness 29.8 ->
+    35.9 min, board-build longest gaps 28-31 -> 47-56 min: the held long jobs went 'starved' and then took the urgent
+    turns; a shorter drain (SPORTS_JOB_EXCL_DRAIN_S 120 / 300, an env already) - model-forward 27.7 -> 21 min mean
+    lateness but board builds' longest gap 28-31 -> 41-43 min and ingest-nba 47 -> 62 min: a trade, not a fix;
+    right-sized declared caps - 'budget' is not a top gate of any starved heavy job (heavy_slot / drain / held are).
+  * Capacity (why the heavy jobs still wait - no ordering rule tried here changed it ON THIS REPLAY): at live cadence and the 2026-12-04 run
+    times the heavy jobs ask for 4.7-5.9 heavy slots (board builds every 60 s alone ~2.0; the rest 2.7-3.9) against 2
+    slots minus model-forward's exclusive ~20% (353-370 s per 1,800 s) = ~1.6; the "canonical" store lock alone is asked
+    for 1.2-1.4x its time (settle 523-632 s per 900 s = 58-70% of it, + ingest-nba / -nfl / history / Kalshi / archive).
+    Replayed, heavy slots are busy ~94% of the non-exclusive time (the replay is optimistic: it shows 'drain' for 18-29%
+    of the first 83 min for ui-snapshots-nba / ingest-nba, live showed 34-36%). So member-urgent jobs (board builds, settle, ingest)
+    go first and every other heavy job waits for the 1-h starve rule. What would change it is capacity, not order: a
+    third heavy slot (SPORTS_MAX_HEAVY=3, env: replay settle-post 0.7 -> 1.7 starts/h, sheets / prebuilt / ingest-nba
+    better - but on 1 CPU run times would stretch, which the replay cannot show), shorter settle runs, results-public /
+    archive-verify ending before their 900 / 1,800 s kills (today each run is wasted slot time).
 
 Telemetry (always on, additive, r9-1204): per job deferred_by {gate: ticks} - once per tick while the job is due and not
 started, keyed by the gate that held it (DEFER_GATES) - late_s (last start minus its scheduled start) and late_max_s
@@ -117,9 +172,26 @@ LANE_RANDOM = random.Random()  # r9-1204: the lane jobs' jitter (seeded from the
 
 
 def collector_lane_on(env=None):
-    """SPORTS_COLLECTOR_LANE (r9-1204, DEFAULT OFF): "1" puts lane=True jobs (soccer-quotes) on the collector lane."""
+    """SPORTS_COLLECTOR_LANE (r9-1204; DEFAULT ON since sched-1204): lane=True jobs (soccer-quotes) run on the collector
+    lane; "0" / "false" / "no" / "off" = the normal admission path (rollback)."""
     v = ((os.environ if env is None else env).get("SPORTS_COLLECTOR_LANE") or "").strip().lower()
-    return v in ("1", "true", "yes", "on")
+    return v not in ("0", "false", "no", "off")
+
+
+def _flag_on(name, default, env=None):
+    """An on/off env flag: "1"/"true"/"yes"/"on" = on, "0"/"false"/"no"/"off" = off, unset / anything else = default."""
+    v = ((os.environ if env is None else env).get(name) or "").strip().lower()
+    if v in ("1", "true", "yes", "on"):
+        return True
+    if v in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def yield_aging_on(env=None):
+    """SPORTS_SCHED_YIELD_AGING (sched-1204, default ON): a yield expires once the yielding job AND the due job it
+    yields to have both waited SPORTS_JOB_YIELD_MAX_S. "0" = the plain yield as before."""
+    return _flag_on("SPORTS_SCHED_YIELD_AGING", True, env)
 
 
 def _env_num(name, default, cast=float):
@@ -366,8 +438,10 @@ def default_jobs():
         # job while settle-post ran - and it runs most of the time
         # stall 2026-11-09: its first production run held model-daily (and so settle) for the whole 2,400 s kill. Now
         # the scorecards stop between events after --budget-s (their per-event marks keep the progress; the next run
-        # resumes), the ledger follows, and the job never starts while settle is due (yields_to) - settle waits at most
-        # one bounded settle-post run (~budget + ledger, kill at timeout_s)
+        # resumes), the ledger follows, and the job never starts while settle is due (yields_to; with
+        # SPORTS_SCHED_YIELD_AGING the aged yield still never expires into a due member-facing job that shares a lock -
+        # settle is member-facing (urgent_after_s) on Standard only) -
+        # settle waits at most one bounded settle-post run (~budget + ledger, kill at timeout_s)
         # settle-post 2026-11-20: the run went 1,085 -> 1,214 s -> its 1,500 s kill (learning 943 s, 343 s past a budget
         # only checked between events, then the ledger's 430-650 s). Now the scorecards alone, the budget checked per
         # forecast (+ a 60 s statement backstop; the shadow scorecard keeps the last 15% as its own slice), so a run ends
@@ -486,7 +560,7 @@ def default_jobs():
             # source that asked us to wait. Tennis keeps the plain back-off: it has no pacing of its own, and each
             # tennis 429 on the shared PrizePicks IP halves soccer's level.
             **({"fail_wait_max_s": 120} if sport == "soccer" else {}),
-            # r9-1204: the collector lane (SPORTS_COLLECTOR_LANE=1, default off) admits soccer-quotes outside the
+            # r9-1204: the collector lane (SPORTS_COLLECTOR_LANE, default on since sched-1204; "0" = off) admits soccer-quotes outside the
             # child budget / exclusive hold; tennis-quotes stays on the normal path (start delays 0.1-0.2 s live)
             **({"lane": True} if sport == "soccer" else {}),
             locks=(f"{sport}-quotes",))
@@ -700,6 +774,9 @@ class Scheduler:
         # stall 2026-11-09 (sports/RUNBOOK.md "Bounded waits"): 0 disables either rule
         self.drain_s = _env_num("SPORTS_JOB_EXCL_DRAIN_S", 600.0)
         self.starve_s = _env_num("SPORTS_JOB_STARVE_S", 3600.0)
+        # sched-1204 (module docstring "Starvation fixes"): each behind its own flag, read when the Scheduler is built
+        self.yield_aging = yield_aging_on()
+        self.yield_max_s = _env_num("SPORTS_JOB_YIELD_MAX_S", 600.0)
         self.triggers = triggers or TRIGGERS
         self.running = {}                               # name -> (Popen, start_t)
         self.stop_ev = threading.Event()
@@ -928,9 +1005,49 @@ class Scheduler:
                 return True
         return self._ends_first(name, self._blocking(held))
 
-    def _yield_blocked(self, name, waiting):
-        """`name` gives way to a due job in its yields_to (settle-post -> settle: they share the model-daily lock)."""
-        return any(y in waiting for y in self.specs[name].get("yields_to") or ())
+    def _overdue(self, name, t):
+        ns = JOBS[name]["next_start"]
+        return 0.0 if ns is None else max(0.0, t - ns)
+
+    def _yield_blocked(self, name, waiting, t=None):
+        """`name` gives way to a due job in its yields_to (settle-post -> settle: they share the model-daily lock).
+        sched-1204 yield aging (SPORTS_SCHED_YIELD_AGING, default on): not to a due job that has itself waited
+        yield_max_s once `name` has waited as long too - that job is held by something else (a slot, a lock, a drain),
+        so the yield only starved `name` (live 2026-12-04: model-report 0 starts in 80 min, deferred only by 'yield',
+        while settle-post / history sat queued). A job that just fell due still gets the slot first; an aged yield
+        never expires for a long-running yielder or into a member-facing job's turn (below)."""
+        ys = [y for y in (self.specs[name].get("yields_to") or ()) if y in waiting]
+        if not ys:
+            return False
+        if not (self.yield_aging and self.yield_max_s):
+            return True
+        t = self.now() if t is None else t
+        if self._overdue(name, t) < self.yield_max_s:
+            return True
+        if any(self._overdue(y, t) < self.yield_max_s for y in ys):
+            return True
+        # review 2026-12-04: the aged yield takes no time from member-facing work. (1) A yielder whose longest recent
+        # run exceeds yield_max_s keeps the plain yield (stress replay: model-report at its 900 s timeout cost the board
+        # builds ~10 min of longest gap). (2) It never starts while a member-facing job (urgent_after_s) that it yields
+        # to or shares a store lock with is due or falls due within its expected run (longest recent run, its timeout
+        # before the first): settle-post / model-report hold model-daily, which settle needs (replay: without this
+        # settle's mean worst lateness +5-7 min on the longest-run table) - so settle-post still never takes the lock
+        # while settle is due, and settle waits at most a run that started before it fell due, as before.
+        rec = JOBS[name].get("recent_ran_s")
+        if rec and max(rec) > self.yield_max_s:
+            return True
+        est = max(rec) if rec else float(self.specs[name].get("timeout_s") or 0.0)
+        mine = set(self.specs[name].get("locks") or ())
+        for m, sp in self.specs.items():
+            st = JOBS.get(m) or {}
+            if m == name or m in self.running or not sp.get("urgent_after_s") or not st.get("enabled"):
+                continue
+            if m not in ys and not mine & set(sp.get("locks") or ()):
+                continue
+            ns = st.get("next_start")
+            if ns is not None and ns <= t + est:
+                return True
+        return False
 
     def every(self, name):
         """The job's current interval: its game-day cadence when it has one (cached 30 s), else every_s."""
@@ -1129,8 +1246,10 @@ class Scheduler:
                     JOBS[name]["queued_since"] = t
                 self._deferred(name, gate)
                 continue
-            if self._yield_blocked(name, waiting):
-                # e.g. settle-post (shares model-daily with settle) never takes the lock while settle is due
+            if self._yield_blocked(name, waiting, t):
+                # e.g. settle-post (shares model-daily with settle) never takes the lock while settle is due (an aged
+                # yield, SPORTS_SCHED_YIELD_AGING, never expires into a due / soon-due member-facing job either: settle
+                # on Standard, where it has urgent_after_s)
                 if JOBS[name]["queued_since"] is None:
                     JOBS[name]["queued_since"] = t
                 self._deferred(name, "yield")
