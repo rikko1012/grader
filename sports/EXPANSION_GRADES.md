@@ -190,7 +190,8 @@ short name or abbreviation, or an exact FotMob-id-keyed `TEAM_ALIASES` entry. Ba
 Hamburger SV (9790) and 1. FC Köln (8722) matched nothing, so their matches (both sides) had no FotMob rows. They are now
 aliased to ESPN 'Bayern Munich' / 'Mainz' / 'Hamburg SV' / 'FC Cologne', each verified on one fixture in both feeds (ids in
 the code and in MODEL_VERSIONS.md "fm-team-1204"). The score and exact-roster checks still apply. The missing matches are
-re-read on the collector's daily rotation; until a player has 5 FotMob games, hc-1 holds his FotMob-stat rows.
+re-read on the collector's daily rotation (not prioritised). Meanwhile a player with 0 FotMob games is held by elig-1
+and one with 1-4 FotMob games against 5+ stored games by hc-1; from 5 games the model letter applies.
 
 ## Eligibility holds (expansion-elig-1204, containment, not tested model changes)
 

@@ -41,13 +41,20 @@
   / fra.1 / usa.1 / mex.1 / aus.1 / UCL: Bodø/Glimt, Viking, Inter, ...) are NOT aliased here: each needs its own fixture
   check.
 - **Backfill / grade effect (expected, not measured: FotMob is not fetched locally):** no store rewrite. The skipped matches
-  were stamped checked, so they come due again on the collector's existing 24 h rotation (one FotMob date per run, within
-  the 100-day state window) and are then joined; rows are appended (observations are new revisions, raw forecasts and
-  as-shown receipts untouched). ir-1 declares no ramp (ger.1 already has FotMob rows). Rows that move: FotMob-stat and
-  fantasy rows of players of these four clubs and of their opponents in those matches (live 2026-12-04: Olise passes 59.5 /
-  crosses 5.5 / dribbles 6 / fantasy 29.5 and Kim fantasy 9.5 / clearances 4.5, all elig-1 Lean today; Obermair / Marino /
-  Scheller 9 -> up to 11 games), and Bayern UCL FotMob rows. While a player has 1-4 FotMob games against 5+ stored games,
-  hc-1 holds him (Lean 0U); from 5 games the model letter applies.
+  were stamped checked, so they come due again on the collector's existing 24 h recheck (one FotMob date per run; the
+  state file keeps stamps 100 days). The backfill is NOT prioritised: unlike the Athletico alias (c26429f5), these clubs
+  are not added to `repair_match`, so they wait their turn in the ordinary rotation. Rows are appended as new
+  observations; raw forecasts and as-shown receipts are untouched. ir-1 declares no ramp (ger.1 already has FotMob rows).
+  Rows that move: FotMob-stat and fantasy rows of players of these four clubs and of their opponents in those matches. Live
+  main 2026-12-04: Olise passes 59.5 / crosses 5.5 / dribbles 6 / fantasy 29.5 and Kim fantasy 9.5 / clearances 4.5 print
+  Lean 0.5U "under 5 past games" (0 games, no hold on live); on this branch those 0-game rows are elig-1 holds. Obermair /
+  Marino / Scheller go from 9 to up to 11 games. Bayern `uefa.champions` details join only where the opponent's FotMob name
+  also resolves (e.g. not Bodø/Glimt or Viking until those are verified). During the backfill a player with 1-4 FotMob
+  games against 5+ stored games is held by hc-1 (Lean 0U); a player refilled to 5-9 games gets the model letter from that
+  partial history (no hold applies there). Acceptance check after deploy: Obermair's FotMob series gains ESPN 401884755
+  and 401884812. No frozen-file pin changed (`sports/expansion_soccer_detail.py` is not pinned). Replay check: the real
+  FotMob listing rows and matchDetails headers of the four fixtures (raw files) all resolve, and the real 5881220 detail
+  yields Olise's 13 FotMob stats (passes 64, crosses 13, dribbles 13).
 - **Rollback:** code revert of the four entries (no env flag). FotMob rows already stored for those matches stay in the store
   after a revert (they are correct rows of the right match); they are not deleted by a revert.
 - **Tests:** `sports/tests/test_soccer_detail_team_alias_1204.py` (fails on the previous code: 6 of 16).
