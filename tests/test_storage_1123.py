@@ -36,6 +36,7 @@ def data(monkeypatch, tmp_path):
     monkeypatch.setattr(comparison, "SEED_BYTES", 2048)
     monkeypatch.setattr(so, "TRIM_FREE_MARGIN", 0)
     monkeypatch.setattr(so, "_TABLES", {"at": 0.0, "body": None})
+    monkeypatch.setattr(so, "_TABLE_JOB", {"running": False, "at": 0.0, "result": None})
     monkeypatch.setattr(so, "STATS", {"digests": 0, "ranges": 0, "busy": 0, "trims": 0, "trim_refused": 0, "rotations": 0,
                                       "rotation_skips": {}, "rotation_last": None, "rotation_error": None, "voided": 0})
     monkeypatch.delenv("COMPARISON_ROTATION", raising=False)
@@ -510,6 +511,75 @@ def test_ml_tables_deadline_does_not_cache_or_hold_lock(data, monkeypatch):
     assert so.ml_tables({})[1]["tables"]["ml_quotes"]["rows"] == 50
 
 
+def test_large_report_polls_one_background_reader_and_returns_exact_result(data, monkeypatch):
+    _ml_store(data, n=50)
+    expected = so.ml_tables({})[1]
+    monkeypatch.setattr(so, "_TABLES", {"at": 0.0, "body": None})
+    monkeypatch.setattr(so, "TABLES_BACKGROUND_BYTES", 1)
+    entered, release = threading.Event(), threading.Event()
+    original = so._row_extent
+    calls = []
+    def delayed(con, table):
+        calls.append(table)
+        if table == "ml_quotes":
+            entered.set()
+            assert release.wait(5)
+        return original(con, table)
+    monkeypatch.setattr(so, "_row_extent", delayed)
+    try:
+        assert so.ml_tables({})[0] == 202
+        assert entered.wait(2)
+        for _ in range(20):
+            code, body = so.ml_tables({"refresh": "1"})
+            assert code == 202 and body["complete"] is False
+        assert calls == ["ml_quotes"]
+    finally:
+        release.set()
+    until = time.monotonic() + 5
+    while so._TABLE_JOB["running"] and time.monotonic() < until:
+        time.sleep(.01)
+    code, body = so.ml_tables({})
+    assert code == 200 and body["complete"] is True
+    assert body["tables"] == expected["tables"]
+    assert body["dbstat"] == expected["dbstat"]
+    assert len(calls) == len(expected["tables"])
+    assert so._IO_LOCK.acquire(False)
+    so._IO_LOCK.release()
+
+
+def test_background_report_failure_is_not_cached_as_complete_or_restarted_by_poll(data, monkeypatch):
+    _ml_store(data, n=50)
+    monkeypatch.setattr(so, "TABLES_BACKGROUND_S", -1)
+    assert so.ml_tables({"background": "1"})[0] == 202
+    until = time.monotonic() + 5
+    while so._TABLE_JOB["running"] and time.monotonic() < until:
+        time.sleep(.01)
+    for _ in range(4):
+        code, body = so.ml_tables({"background": "1", "refresh": "1"})
+        assert code == 503 and body["complete"] is False
+        assert not so._TABLE_JOB["running"]
+    assert not so._TABLES["body"]
+    assert so._IO_LOCK.acquire(False)
+    so._IO_LOCK.release()
+
+
+def test_background_deadline_interrupts_sql_even_without_progress_callback(data, monkeypatch):
+    _ml_store(data, n=50)
+    monkeypatch.setattr(so, "TABLES_BACKGROUND_S", .05)
+    def long_read(con, table):
+        con.set_progress_handler(None, 0)
+        return con.execute("WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL "
+                           "SELECT n+1 FROM nums WHERE n<100000000) SELECT count(*),min(n),max(n) FROM nums").fetchone()
+    monkeypatch.setattr(so, "_row_extent", long_read)
+    start = time.monotonic()
+    code, body = so.ml_tables({}, _background=True)
+    assert code == 503 and body["stage"] == "count:ml_quotes"
+    assert time.monotonic() - start < 3
+    assert not so._TABLES["body"]
+    assert so._IO_LOCK.acquire(False)
+    so._IO_LOCK.release()
+
+
 def test_page_totals_checks_deadline_between_virtual_pages(monkeypatch):
     # A virtual-table scan need not reach SQLite's progress callback between pages.
     class Cursor:
@@ -584,7 +654,7 @@ def test_every_storage_route_needs_the_admin_token(http_srv, data):
     p = write_live(data, blob)
     _ml_store(data, n=5)
     for path in ("/admin/storage/file_digest?name=comparison_snapshots.jsonl", "/admin/storage/file_range?name=comparison_snapshots.jsonl&offset=0&length=10",
-                 "/admin/storage/ml_tables", "/admin/storage/ml_rows?table=ml_quotes", "/admin/storage/ml_digest?table=ml_quotes&upto=5",
+                 "/admin/storage/ml_tables", "/admin/storage/ml_tables?background=1", "/admin/storage/ml_rows?table=ml_quotes", "/admin/storage/ml_digest?table=ml_quotes&upto=5",
                  "/admin/storage/disk_detail", "/admin/storage/status", "/admin/storage/nope", "/admin/storage/file_digest?name=comparison_snapshots.jsonl&token=wrong"):
         st, body, _ = call(http_srv, "GET", path, token=False)
         assert st == 403, (path, st)
