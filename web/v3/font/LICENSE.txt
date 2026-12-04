@@ -1,0 +1,8 @@
+Fonts in this folder (self-hosted, unmodified subsets as published by Google Fonts, fetched 2026-12-03):
+
+  Inter    - Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter)
+  Manrope  - Copyright 2018 The Manrope Project Authors (https://github.com/sharanda/manrope)
+
+Both are licensed under the SIL Open Font License, Version 1.1 (https://openfontlicense.org).
+The OFL permits use, embedding, bundling and redistribution, including on commercial websites, provided the fonts
+are not sold by themselves and this copyright and licence notice travels with them. Reserved font names: none declared.

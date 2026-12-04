@@ -64,7 +64,7 @@ def test_layout2_order_chart_and_tabs(browser, env, monkeypatch, size, theme):
             name = f"l2-{sport}-{size['width']}-{theme}"
             p.wait_for_selector("#hub-detail.v3p-l2 > .v3p-top2")
             if sport == "cs2":
-                p.wait_for_selector("#hub-detail .v3p-map")
+                p.wait_for_selector("#hub-detail .v3p-map2")
             got = order(p)
             want = ["h-card-head", "v3p-lead", "hub-decision", "v3p-top2", "h-card-tabs"]
             idx = [got.index(w) for w in want]
