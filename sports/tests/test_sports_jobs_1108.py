@@ -834,7 +834,8 @@ def test_links_through_archived_offers_read_no_archive_file_and_match(monkeypatc
         assert links and decodes == []
         with monkeypatch.context() as m:                    # the full-row lookup it replaces decodes archive files
             m.setattr(archive.FILES, "rows", lambda *a, **k: decodes.append(1) or real(*a, **k))
-            m.setattr(archive, "identity_by_record_id", lambda c, rid: store.row_meta(c, rid))
+            m.setattr(archive, "identities_by_record_id",
+                      lambda c, ids: {rid: row for rid in ids if (row := store.row_meta(c, rid)) is not None})
             assert snapshots.settled_forecast_links(con, setts)[0] == links
         assert decodes
         after = _built(con, monkeypatch, old=False)

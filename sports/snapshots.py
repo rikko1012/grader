@@ -2085,11 +2085,10 @@ def settled_forecast_links(con, setts):
             for r in con.execute(f"SELECT record_id, source, source_key FROM records WHERE record_id IN "
                                  f"({','.join('?' * len(chunk))})", chunk):
                 ident[r["record_id"]] = (r["source"], r["source_key"])
-        for orid in orids:
-            if orid not in ident:                       # archived offer revision (sports/archive.py): metadata only,
-                m = store._archive().identity_by_record_id(con, orid)     # no archive file decoded (2026-11-08)
-                if m and m["kind"] == "offer":
-                    ident[orid] = (m["source"], m["source_key"])
+        missing = (orid for orid in orids if orid not in ident)
+        for orid, m in store._archive().identities_by_record_id(con, missing).items():
+            if m["kind"] == "offer":                    # metadata only; no archive file is decoded
+                ident[orid] = (m["source"], m["source_key"])
         for fid, fc in dec:
             for orid in fc.offer_snapshot_ids or ():
                 k = ident.get(orid)
