@@ -233,7 +233,9 @@ def test_frozen_files_untouched():
     # A reviewed change to a frozen file passes only while the file is byte-for-byte the reviewed blob; any further edit fails.
     # sports/expansion_forecasts.py 435caf9a: PR #122 soccer-history-1203 (xc-1 / fl-1203 / ps-1, all default OFF;
     # XCOMP_PASSED_TARGETS empty, PRIOR_SHRINK_LAMBDA None; 53/53 live soccer rows reproduced with identical forecast ids).
-    reviewed = {"sports/expansion_forecasts.py": "435caf9a3b49219bf3ba9af3a10b16aef05b7cc5"}
+    # 458646c8: expansion-elig-1204 - a 6-line hook in make_forecast calling sports/expansion_elig.apply (elig-1 / hc-1
+    # containment holds, EXPANSION_ELIG_1 / EXPANSION_COVERAGE_HOLD; both =0 -> byte-identical to 435caf9a's output).
+    reviewed = {"sports/expansion_forecasts.py": "458646c873cb0620ad3f0d36c29613df679124aa"}
     changed = [p for p in out.stdout.split() if p]
     for p in list(changed):
         blob = subprocess.run(["git", "rev-parse", "HEAD:" + p], cwd=root, capture_output=True, text=True).stdout.strip()

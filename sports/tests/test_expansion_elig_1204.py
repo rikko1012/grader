@@ -1,0 +1,344 @@
+"""expansion-elig-1204 (lane B): elig-1 / hc-1 containment holds on soccer / tennis forecasts.
+
+Fixtures reproduce the live rows of 2026-12-03 00:35Z (cs2_scout_ops/logs/expansion_elig_1204/): Clara Burel fantasy U21.5
+85.1% A+, Hodzic / Rencheli break points O2.5 71.9% A, Dodin / Cherubini break points U4.5 64.1% A-, all with 0 matched games.
+Frozen definitions: cs2_scout_ops/logs/expansion_elig_1204/PREREG.md.
+"""
+import ast
+import copy
+import importlib.util
+import subprocess
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from gradecore import policy
+
+from sports import expansion_doubles as doubles, expansion_elig as elig, expansion_forecasts as model
+from sports import expansion_research as research, expansion_soccer_detail as detail, expansion_stats as stats
+from sports.tests.test_expansion_doubles_1120 import _fixtures as doubles_fixtures, _offer as doubles_offer
+from sports.tests.test_expansion_forecasts import fixture, NOW
+from sports.tests.test_expansion_soccer_detail import fixture as detail_fixture
+from sports.tests.test_expansion_stats_1120 import GOLDEN, facts_with
+
+ROOT = Path(__file__).resolve().parents[2]
+MAIN = 'a3c58dafe89ec1cccaa66465395fbaf926131232'   # origin/main this lane branched from
+KING = 'soccer:player:espn:409541'
+FLAGS = ('EXPANSION_ELIG_1', 'EXPANSION_COVERAGE_HOLD', 'SOCCER_FM_LINK_1203', 'TENNIS_THIN_LEAN_CAP', 'SOCCER_SA_INPUTS',
+         'SOCCER_XCOMP_HISTORY', 'SOCCER_PRIOR_SHRINK', 'TENNIS_HISTORY_DEPTH', 'TENNIS_UD_CHANCE_LETTER', 'SOCCER_GA_PRIOR',
+         'TENNIS_POP_SHRINK', 'SOCCER_FM_ZERO_FILL')
+
+
+@pytest.fixture(autouse=True)
+def _flags(monkeypatch):
+    for k in FLAGS:
+        monkeypatch.delenv(k, raising=False)
+
+
+def off(monkeypatch):
+    monkeypatch.setenv('EXPANSION_ELIG_1', '0')
+    monkeypatch.setenv('EXPANSION_COVERAGE_HOLD', '0')
+
+
+def _stamp(i):
+    return (datetime(2026, 11, 16, tzinfo=timezone.utc) - timedelta(days=i)).isoformat()
+
+
+def tennis(stat, line, values=(), comp='wta', src='thescore', scope='full_game', stats_facts=None):
+    offer, facts = fixture('tennis')
+    offer.update(stat=stat, scope=scope, line=line)
+    facts['identity']['competition'] = comp
+    facts.update(scope=scope, context={'best_of': 3})
+    facts['games'] = [{'event_id': f't:old:{i}', 'date': _stamp(i), 'known_at': _stamp(i), 'value': v, 'source': src,
+                       'best_of': 3} for i, v in enumerate(values)]
+    if stat == 'fantasy_tennis':
+        for g in facts['games']:
+            g['sources'] = stats.pack_sources([[src, 'points_won']])
+    if stats_facts is not None:
+        facts['stats'] = stats_facts
+    return offer, facts
+
+
+def soccer(stat, line, values=(), source='espn', comp='eng.1', stats_facts=None, player='soccer:player:1', role='Forward'):
+    offer, facts = fixture()
+    offer.update(stat=stat, line=line, role=role)
+    facts['identity'].update(competition=comp, player_id=player)
+    facts['games'] = [{'event_id': f'soccer:old:{i}', 'date': _stamp(i), 'known_at': _stamp(i), 'value': v,
+                       'source': source} for i, v in enumerate(values)]
+    if stats_facts is not None:
+        facts['stats'] = stats_facts
+    return offer, facts
+
+
+BASE_WTA = [{'stat': 'games_played', 'average': 21.0, 'games': 10, 'scope': 'full_game'}]   # 14 ESPN matches (capped 10)
+BASE_ENG = [{'stat': 'shots', 'average': 1.2, 'games': 10, 'scope': 'regulation'}]
+
+
+# ---------------------------------------------------------------- elig-1: no player game -> Lean, 0U
+
+LIVE_ZERO = [   # (stat, line, live letter at 00:35Z, side, chance) - the exact shown rows
+    ('fantasy_tennis', 21.5, 'A+', 'under', 0.851),       # Clara Burel (PrizePicks)
+    ('breakpoints_won', 2.5, 'A', 'over', 0.719),         # Mina Hodzic, Abigail Rencheli (PP + UD)
+    ('breakpoints_won', 4.5, 'A-', 'under', 0.641),       # Oceane Dodin, Diletta Cherubini
+]
+
+
+@pytest.mark.parametrize('stat,line,letter,side,chance', LIVE_ZERO)
+def test_live_zero_history_tennis_letters_become_lean_0u_side_and_chance_unchanged(monkeypatch, stat, line, letter, side,
+                                                                                   chance):
+    offer, facts = tennis(stat, line)
+    off(monkeypatch)
+    before, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+    assert (before['grade'], before['side'], round(before['p_side'], 3)) == (letter, side, chance)   # the live row
+    assert before['thin_model']['games'] == 0 and before['sample'] == 0 and 'lean_cap' not in before
+    monkeypatch.delenv('EXPANSION_ELIG_1')
+    after, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+    assert after['grade'] == policy.LEAN and after['units'] == 0.0
+    assert after['lean_cap'] == {'version': 'elig-1', 'model_letter': letter}
+    assert after['grade_reason'] == [*before['grade_reason'], elig.ZERO_REASON]
+    changed = {k for k in after.keys() | before.keys() if after.get(k) != before.get(k)}
+    assert changed == {'grade', 'lean_cap', 'grade_reason', 'id'}         # never the side, chance or projection
+
+
+def test_tennis_thin_t1_zero_games_and_doubles_passed_tier_are_held():
+    offer, facts = tennis('games_won', 3.5, comp='atp_challenger', scope='set1')
+    f, _ = model.make_forecast(offer, facts, NOW)
+    assert f['thin_model']['version'] == 'thin-t1' and f['grade'] == policy.LEAN
+    assert f['lean_cap'] == {'version': 'elig-1', 'model_letter': 'A+'}
+    fx = doubles_fixtures()
+    o = doubles_offer(stat='sets_played', line=2.5)
+    o['platform'] = 'underdog'
+    d, _ = model.make_forecast(o, doubles.facts(o, fx, NOW), NOW)
+    assert d['stake_tier'] == 'passed' and d['grade'] == policy.LEAN and d['units'] == 0.0
+    assert d['lean_cap'] == {'version': 'elig-1', 'model_letter': 'B'}
+
+
+def test_failed_doubles_and_soccer_zero_rows_keep_their_bytes_and_ids(monkeypatch):
+    """thin-3 / doubles-1 already took these to Lean: elig-1 never touches them (no new marker, same ids)."""
+    cases = [soccer('shots', 0.5), soccer('passes_attempted', 20.5, source='fotmob'),
+             facts_with([], [['espn', 'goals'], ['fotmob', 'minutes']])]
+    cases[2][0].update(stat='fantasy_outfield', line=3.5)
+    fx = doubles_fixtures()
+    for line in (18.5, 24.5):
+        o = doubles_offer(line=line)
+        cases.append((o, doubles.facts(o, fx, NOW)))
+    for offer, facts in cases:
+        on, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+        off(monkeypatch)
+        was, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+        monkeypatch.delenv('EXPANSION_ELIG_1')
+        monkeypatch.delenv('EXPANSION_COVERAGE_HOLD')
+        assert on == was and on['id'] == was['id']
+        assert (on.get('lean_cap') or {}).get('version') != 'elig-1'
+    assert any((model.make_forecast(o, copy.deepcopy(f), NOW)[0].get('lean_cap') or {}).get('version') ==
+               model.LEAN_CAP_VERSION for o, f in cases)          # the fixture really holds a thin-3 / doubles-1 cap
+
+
+def test_count_model_rows_are_untouched_golden():
+    offer, facts = fixture()
+    f, _ = model.make_forecast(offer, facts, NOW)
+    assert model.encode({k: v for k, v in f.items() if k != 'inputs'}) == model.encode(GOLDEN)
+
+
+# ---------------------------------------------------------------- hc-1 B2: coverage gap on a thin row
+
+def test_partial_source_coverage_thin_row_cannot_carry_a_letter_or_stake(monkeypatch):
+    """Mandate: a partial / incomplete history snapshot (theScore read 2 of the player's 10+ stored matches) never yields a
+    letter or a stake. Shuai Zhang fantasy 22.0 U A+ 3U on 2 matches (23:54Z) is this shape."""
+    offer, facts = tennis('breakpoints_won', 2.5, values=[5, 6], stats_facts=BASE_WTA)
+    off(monkeypatch)
+    before, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+    assert before['thin_model']['games'] == 2 and before['grade'] not in (None, policy.LEAN)
+    monkeypatch.delenv('EXPANSION_COVERAGE_HOLD')
+    f, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+    assert f['grade'] == policy.LEAN and f['units'] == 0.0
+    assert f['lean_cap'] == {'version': 'hc-1', 'model_letter': before['grade'], 'games': 2, 'base_games': 10}
+    assert (f['side'], f['p_side'], f['projection']) == (before['side'], before['p_side'], before['projection'])
+
+
+@pytest.mark.parametrize('kept', [0, 1, 2, 3, 4])
+def test_every_partial_snapshot_below_min_games_is_lean_whatever_the_flags_of_elig1(monkeypatch, kept):
+    for elig1 in ('1', '0'):
+        monkeypatch.setenv('EXPANSION_ELIG_1', elig1)
+        for line in (1.5, 2.5, 3.5, 4.5, 5.5):
+            offer, facts = tennis('breakpoints_won', line, values=[6] * kept, stats_facts=BASE_WTA)
+            f, _ = model.make_forecast(offer, facts, NOW)
+            assert f['grade'] in (policy.LEAN, None) and f['units'] == 0.0
+
+
+def test_coverage_hold_needs_real_base_history_fail_open_otherwise():
+    # a genuinely new player (3 stored matches), no stat facts (errored / deadline entry), a weight-0 store (ksa.1)
+    for stats_facts in ([{'stat': 'games_played', 'games': 3}], None, []):
+        offer, facts = tennis('breakpoints_won', 2.5, values=[5, 6], stats_facts=stats_facts)
+        f, _ = model.make_forecast(offer, facts, NOW)
+        assert f['grade'] not in (None, policy.LEAN) and 'lean_cap' not in f
+    offer, facts = soccer('shots', 0.5, values=[2, 1, 3], comp='ksa.1',
+                          stats_facts=[{'stat': 'shots', 'games': 10}, {'stat': 'minutes', 'games': 10}])
+    assert elig.base_appearances(facts, model.forecast_inputs()) == 0
+
+
+def test_soccer_fotmob_ramp_one_to_four_games_is_held(monkeypatch):
+    """King-type ramp on any player: FotMob read 3 of his matches while ESPN holds 10+ -> Lean, 0U."""
+    offer, facts = soccer('passes_attempted', 30.5, values=[60, 62, 58], source='fotmob', stats_facts=BASE_ENG)
+    off(monkeypatch)
+    before, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+    assert before['thin_model']['version'] == 'thin-2' and before['grade'] not in (None, policy.LEAN)
+    monkeypatch.delenv('EXPANSION_COVERAGE_HOLD')
+    f, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+    assert f['grade'] == policy.LEAN and f['lean_cap']['version'] == 'hc-1' and f['units'] == 0.0
+
+
+# ---------------------------------------------------------------- hc-1 B1: a gated link switches on in one step
+
+class FakeHistory:
+    """research's history module surface gated_link_games reads: ESPN shots / fouls rows and FotMob minutes rows."""
+
+    def __init__(self, espn_n, fotmob_n):
+        self.espn = [{'event_id': f'e{i}', 'date': _stamp(i), 'source': 'espn'} for i in range(espn_n)]
+        self.fotmob = [{'event_id': f'e{i}', 'date': _stamp(i), 'source': 'fotmob'} for i in range(fotmob_n)]
+
+    def _file_signature(self, path):
+        return 'sig'
+
+    def _history(self, path, sig, player, stat, scope, before, limit=20):
+        rows = self.fotmob if stat == 'minutes' else self.espn
+        return rows[:limit]
+
+
+def king_games(n):
+    return [{'event_id': f'e{i}', 'date': _stamp(i), 'known_at': _stamp(i), 'value': 45, 'source': 'fotmob'}
+            for i in range(n)]
+
+
+@pytest.mark.parametrize('read', [1, 3, 5, 8, 19])
+def test_king_stepwise_ingestion_never_shows_a_letter_or_stake_until_complete(monkeypatch, read):
+    monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
+    games, mark = research.gated_link_games(FakeHistory(42, read), 'p', KING, NOW, king_games(read))
+    assert mark == {'version': 'hc-1', 'complete': False, 'espn': 20, 'fotmob': read} and games == []
+    offer, facts = soccer('passes_attempted', 30.5, source='fotmob', player=KING, stats_facts=BASE_ENG)
+    facts['games'] = games
+    f, _ = model.make_forecast(offer, facts, NOW)
+    assert f['grade'] == policy.LEAN and f['units'] == 0.0 and f['sample'] == 0      # his 0-game Lean, as link off
+
+
+def test_king_complete_reread_feeds_every_row(monkeypatch):
+    monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
+    games, mark = research.gated_link_games(FakeHistory(42, 42), 'p', KING, NOW, king_games(20))
+    assert mark['complete'] and len(games) == 20
+    offer, facts = soccer('passes_attempted', 30.5, source='fotmob', player=KING)
+    facts['games'] = games
+    assert model.make_forecast(offer, facts, NOW)[0]['sample'] == 20
+
+
+def test_gated_check_failure_is_fail_closed_and_other_players_never_checked(monkeypatch):
+    class Broken(FakeHistory):
+        def _history(self, *a, **k):
+            raise OSError('locked')
+    games, mark = research.gated_link_games(Broken(0, 0), 'p', KING, NOW, king_games(8))
+    assert games == [] and mark['complete'] is False and mark['error'] == 'check_failed'
+    assert not detail.gated_link_complete({}, set())['complete']          # no ESPN appearance: nothing can be complete
+    monkeypatch.delenv('SOCCER_FM_LINK_1203', raising=False)
+    assert not research._gated_links_on() and KING in research._gated_players()
+
+
+# ---------------------------------------------------------------- identity: the Khaleej namesake
+
+def _ksa_detail(fotmob_id):
+    match, body = detail_fixture()
+    match.update(competition='ksa.1', event_id='soccer:espn:ksa.1:1:1')
+    match['players'][0].update(id='soccer:player:espn:141188', name='Joshua King')          # Khaleej, ESPN "Attacker"
+    body['general'].update(leagueId=536, parentLeagueId=536)
+    body['content']['playerStats']['1'].update(id=fotmob_id, name='Joshua King')
+    return match, body
+
+
+def test_khaleej_joshua_king_never_binds_to_fulham_josh_king(monkeypatch):
+    monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
+    for fotmob_id in (555001, 1422593):        # his own FotMob id, or even the gated link's id on a Khaleej row
+        match, body = _ksa_detail(fotmob_id)
+        records = detail.parse_detail(body, 'ksa.1', [match], NOW).records
+        assert records and {r.participant_id for r in records} == {'soccer:player:espn:141188'}
+    match, body = detail_fixture()             # an eng.1 match whose ESPN roster has no 409541: the link cannot bind
+    match.update(competition='eng.1', event_id='soccer:espn:eng.1:9:9')
+    match['players'][0].update(id='soccer:player:espn:141188', name='Josh Kingsley')
+    body['general'].update(leagueId=47, parentLeagueId=47)
+    body['content']['playerStats']['1'].update(id=1422593, name='Joshua King')
+    assert not detail.parse_detail(body, 'eng.1', [match], NOW).records
+
+
+# ---------------------------------------------------------------- errored research entries (pinned as they are)
+
+def test_errored_entries_no_event_refused_event_with_error_forecasts_on_complete_games():
+    offer, facts = tennis('breakpoints_won', 2.5)
+    facts.update(event={}, error='history_unavailable')
+    assert model.make_forecast(offer, facts, NOW) == (None, 'canonical_event_not_scheduled')
+    offer, facts = fixture()
+    facts['error'] = 'history_unavailable'                  # the failure after event: the games read are complete
+    f, _ = model.make_forecast(offer, facts, NOW)
+    assert f['sample'] == 10 and f['grade'] == GOLDEN['grade']
+
+
+# ---------------------------------------------------------------- flags OFF: byte-identical to main's frozen file
+
+def _main_model():
+    out = subprocess.run(['git', 'show', MAIN + ':sports/expansion_forecasts.py'], cwd=ROOT, capture_output=True)
+    if out.returncode != 0:
+        pytest.skip('main commit not in this checkout')
+    spec = importlib.util.spec_from_loader('sports._expansion_forecasts_main_a3c58daf', loader=None)
+    mod = importlib.util.module_from_spec(spec)
+    mod.__package__ = 'sports'
+    exec(compile(out.stdout.decode('utf-8'), 'expansion_forecasts@a3c58daf', 'exec'), mod.__dict__)
+    return mod
+
+
+def replay_cases():
+    fx = doubles_fixtures()
+    cases = {'golden': fixture(), 'tennis_count': fixture('tennis')}
+    for stat, line, *_ in LIVE_ZERO:
+        cases[f'zero_{stat}_{line}'] = tennis(stat, line)
+    cases['zero_t1'] = tennis('games_won', 3.5, comp='atp_challenger', scope='set1')
+    cases['thin_bp_2'] = tennis('breakpoints_won', 2.5, values=[5, 6], stats_facts=BASE_WTA)
+    cases['thin_bp_2_new'] = tennis('breakpoints_won', 2.5, values=[5, 6], stats_facts=[{'stat': 'games_played', 'games': 3}])
+    cases['soccer_zero'] = soccer('shots', 0.5)
+    cases['soccer_fm_3'] = soccer('passes_attempted', 30.5, values=[60, 62, 58], source='fotmob', stats_facts=BASE_ENG)
+    for stat, line in (('sets_played', 2.5), ('games_played', 18.5)):
+        o = doubles_offer(stat=stat, line=line)
+        o['platform'] = 'underdog'
+        cases[f'doubles_{stat}'] = (o, doubles.facts(o, fx, NOW))
+    return cases
+
+
+EXPECTED_ON_DIFF = {   # case -> lean_cap version the flags-ON forecast carries (every other case: identical to main)
+    'zero_fantasy_tennis_21.5': 'elig-1', 'zero_breakpoints_won_2.5': 'elig-1', 'zero_breakpoints_won_4.5': 'elig-1',
+    'zero_t1': 'elig-1', 'thin_bp_2': 'hc-1', 'soccer_fm_3': 'hc-1', 'doubles_sets_played': 'elig-1'}
+
+
+def test_flags_off_replay_is_byte_identical_to_main_and_on_diff_is_pinned(monkeypatch):
+    main = _main_model()
+    cases = replay_cases()
+    off(monkeypatch)
+    for name, (offer, facts) in cases.items():
+        assert model.make_forecast(offer, copy.deepcopy(facts), NOW) == main.make_forecast(offer, copy.deepcopy(facts), NOW), name
+    monkeypatch.delenv('EXPANSION_ELIG_1')
+    monkeypatch.delenv('EXPANSION_COVERAGE_HOLD')
+    moved = {}
+    for name, (offer, facts) in cases.items():
+        new, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+        old, _ = main.make_forecast(offer, copy.deepcopy(facts), NOW)
+        if new != old:
+            moved[name] = new['lean_cap']['version']
+            assert new['grade'] == policy.LEAN and new['lean_cap']['model_letter'] == old['grade']
+            assert {k for k in new.keys() | old.keys() if new.get(k) != old.get(k)} <= {'grade', 'lean_cap', 'grade_reason', 'id'}
+    assert moved == EXPECTED_ON_DIFF
+
+
+# ---------------------------------------------------------------- web mirror
+
+def test_web_stake_layer_mirrors_the_hold_versions():
+    src = (ROOT / 'workspace_expansion.py').read_text(encoding='utf-8')
+    found = {}
+    for node in ast.parse(src).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            if node.targets[0].id == 'ELIG_HOLD_VERSIONS':
+                found = ast.literal_eval(node.value)
+    assert found == elig.HOLD_VERSIONS
