@@ -479,7 +479,7 @@
               (plat ? '<div class="sw-kv sw-small">' + plat + "</div>" : '<div class="sw-kv sw-small sw-faint">' + (e.started ? "No open lines" : "Books have not posted props yet") + "</div>") +
               (e.injuries.length ? '<details class="sw-more"><summary>' + S.plural(e.injuries.length, "player") + " on the injury report</summary><ul class=\"sw-list\">" + e.injuries.map(function (i) {
                 return "<li>" + esc(i.player) + " (" + esc(L.teamTag(i.team, state.lg)) + ") " + injuryHtml(i) + (i.as_of ? ' <span class="sw-faint sw-small">as of ' + esc(S.shortDate(i.as_of)) + "</span>" : "") + "</li>";
-              }).join("") + "</ul></details>" : '<div class="sw-faint sw-small">No player of either team on the ESPN injury report.</div>') +
+              }).join("") + "</ul></details>" : '<div class="sw-faint sw-small">No player of either team on the ESPN injury report for this game.</div>') +
               '<div class="sw-actions"><a class="sw-btn sw-btn-sm" href="#/board?lg=' + state.lg + '&ev=' + encodeURIComponent(e.event_id) + '">Props for this game</a><a class="sw-btn sw-btn-sm" href="#/game/' + encodeURIComponent(e.event_id) + '">Match context</a></div>' +
               '<details class="sw-more sw-gdetails"><summary>Details</summary><p class="sw-small sw-faint">Start from ' + esc(e.start_source || "the schedule") + " · checked " + esc(S.age(e.observed_at)) +
               ((e.reschedules || []).length ? " · rescheduled " + e.reschedules.length + "x" : "") + " " + src({title: "Game record", "event record": e.record_id, "start (UTC)": e.start_utc, "start source": e.start_source, status: L.eventStatus(e.status), "observed by Grader": S.localTime(e.observed_at), reschedules: (e.reschedules || []).map(function (r) { return r.from_utc + " -> " + r.to_utc; })}) + "</p></details></article>";
@@ -930,7 +930,7 @@
         var xs = byTeam[t.team_id] || [];
         return '<div><h3>' + esc(t.name || t.abbr) + "</h3>" + (xs.length ? '<ul class="sw-list">' + xs.map(function (i) {
           return "<li>" + esc(i.player) + " " + injuryHtml(i) + (i.as_of ? ' <span class="sw-faint sw-small">as of ' + esc(S.shortDate(i.as_of)) + "</span>" : "") + "</li>";
-        }).join("") + "</ul>" : '<p class="sw-faint sw-small">No player on the ESPN injury report.</p>') + "</div>";
+        }).join("") + "</ul>" : '<p class="sw-faint sw-small">No player on the ESPN injury report for this game.</p>') + "</div>";
       }
       var c = e.coverage;
       var gl = gameLines(e), tc = teamContext(e);

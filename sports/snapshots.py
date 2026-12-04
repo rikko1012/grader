@@ -1116,6 +1116,23 @@ def build(con, league, now=None, base=None, history=True, results=True):
             tp = {t_: sorted(team_players.get(t_, ())) for t_ in (e_.away_team_id, e_.home_team_id)}
             return ctx_check.event_block(eid_, tp, ev_times.get(eid_, ()), _cc_name, cur_team,
                                          lambda t_: team_abbr(league, teams[t_].abbr) if t_ in teams else None)
+    # av-1: ESPN's own designation of each listed entry + the NFL game-day inactive list (read-only, once; availability.py),
+    # read before the slate and the board meta so the slate, the board, the cards and the holds all judge a game by the
+    # same rule (av-1204)
+    av_early = availability.designations(league, [eid for eid, (_, e, _) in events.items()
+                                                  if e.start_utc > now]) if inj_cur else ({}, {})
+    av_ev_of = defaultdict(set)                             # player -> the events of his board rows
+
+    def inj_shown(sid, eid):
+        """av-1204: a listed Out / IR / suspended record is shown for this game only when the av-1 rule holds the game."""
+        return availability.shown_out(inj_cur.get(sid), av_early[0].get(sid), events[eid][1].start_utc,
+                                      av_early[1].get((sid, str(eid).rsplit(":", 1)[-1])))
+    for r in markets_rows.values():
+        av_ev_of[r["player_id"]].add(r["event_id"])
+
+    def own_inj(pid):
+        """The player's own record when it reads the same for every game of his board rows, else None (av-1204)."""
+        return injuries.get(pid) if all(inj_shown(pid, eid) for eid in av_ev_of.get(pid, ())) else None
     # slate
     slate = []
     glines = game_lines.game_lines(league, {eid: e for eid, (_, e, _) in events.items()})
@@ -1133,7 +1150,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
         inj = []
         for tid in (e.away_team_id, e.home_team_id):
             for pid in sorted(team_players.get(tid, ())):
-                if pid in injuries:
+                if pid in injuries and inj_shown(pid, eid):     # av-1204: not listed Out for a game ESPN expects him back
                     p = all_inj_players.get(pid) or players.get(pid)
                     inj.append({"player_id": pid, "player": p.name if p else pid, "team_id": tid,
                                 "team": (teams.get(tid).abbr if teams.get(tid) else None), **injuries[pid]})
@@ -1206,7 +1223,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
                                    "away": _team_view(teams, e.away_team_id), "started": e.start_utc <= now,
                                    "locked": _locked(e, now), "status_label": status_label(e, now)}
                              for eid, (_, e, _) in events.items()},
-                  "injuries": {pid: injuries[pid] for pid in pids if pid in injuries},
+                  "injuries": {pid: injuries[pid] for pid in pids if pid in injuries and own_inj(pid)},
                   "format": "compact quotes: r record id, p platform, l line, v variant, o offered [over, under], "
                             "m multipliers [over, under], k Kalshi YES [bid, ask], t last seen, su source updated, "
                             "g gradable, f forecast id; fc forecasts: m model, mu mean, po/pu/pp chances, at time, "
@@ -1224,8 +1241,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
     manifest["player_context"] = ctx_summary
     sanity_log = []
     # av-1: ESPN's own designation of each listed entry + the NFL game-day inactive list (read-only, once; availability.py)
-    av_desig, av_lineup = availability.designations(league, [eid for eid, (_, e, _) in events.items()
-                                                             if e.start_utc > now]) if inj_cur else ({}, {})
+    av_desig, av_lineup = av_early                       # read once, before the slate (av-1204)
     av_held = {}
     lu = _line_usual_pass(league, now, events, teams, cur_team, team_players, inj_cur, av_desig, av_lineup,
                           all_inj_players, players, markets_rows, forecasts)
@@ -1264,7 +1280,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
         tid = cur_team.get(pid)
         mates_out = []
         for mate in sorted(team_players.get(tid, ())):
-            if mate != pid and mate in injuries:
+            if mate != pid and mate in injuries and (next_ev is None or inj_shown(mate, next_ev["event_id"])):
                 mp = all_inj_players.get(mate) or players.get(mate)
                 mates_out.append({"player_id": mate, "player": mp.name if mp else mate, **injuries[mate]})
         fdetail = {}
@@ -1285,7 +1301,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
         pfile = {
             **base_meta, "player_id": pid, "player": p.name if p else (rows[0]["player"] if rows else pid),
             "position": p.position if p else None, "role": roles_.get(pid), "player_record_id": None, "status": p.status if p else None,
-            "team": _team_view(teams, tid) if tid else None, "injury": injuries.get(pid), "next_event": next_ev,
+            "team": _team_view(teams, tid) if tid else None, "injury": own_inj(pid), "next_event": next_ev,
             "markets": rows, "forecast_detail": fdetail,
             "forecasts": {fid: forecasts[fid] for fid in fdetail if fid in forecasts},
             "factors": dict(factors(fam, games, next_ev, mates_out,

@@ -20,6 +20,18 @@ Hold rules (all must hold; anything missing = no hold):
   inactive NFL official game-day list (pregame_news lineup, ~90 min before kickoff): newest flag active is False or
            didNotPlay is True for this player and this game.
 Questionable / Doubtful / Probable / Day-to-day never hold a line.
+
+av-1204 (repair 2026-12-04, SPORTS_AVAIL_DATES_1204, default ON; =0 restores av-1 exactly): the card and the grade never
+disagree about a game.
+  hold     + ESPN status Out with fantasyStatus GTD and a return date AFTER the game's US date (NBA: "ruled out for
+           Wednesday", ESPN expects him back after this game) holds like a ruling; + a ruling (or Out + GTD) with NO
+           return date holds (nothing says he is back before the game). A return date on / before the game's date
+           (expected back) never holds; NFL Out + QUESTIONABLE / DOUBTFUL, IR-R and no designation still never hold
+           (av-1's live-checked false outs).
+  display  a listed Out / IR / suspended record whose ESPN designation for that same entry is known is shown for a game
+           only when ruling() holds that game (shown_out): a player ESPN expects back by the game, or whose designation
+           is not a ruling, is not listed for that game (card, board tag, teammates list, slate / match context of that
+           game; no hedge wording added). Designation unknown (archive unreadable or not yet archived): shown as av-1.
 """
 from __future__ import annotations
 
@@ -60,6 +72,11 @@ def _iso(t):
 def on():
     """SPORTS_AVAIL_HOLD=0 = rollback (no hold; display expiry and the corrected inputs stay)."""
     return os.environ.get("SPORTS_AVAIL_HOLD", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def dates_on():
+    """SPORTS_AVAIL_DATES_1204=0 = rollback of av-1204 (GTD outs not held; every listed Out shown, as av-1)."""
+    return os.environ.get("SPORTS_AVAIL_DATES_1204", "1").strip().lower() not in ("0", "false", "no", "off")
 
 
 def seen_at(meta_last_seen, observed_at, cap=None):
@@ -124,13 +141,33 @@ def ruling(rec, desig, start_utc, inactive=None):
     if not isinstance(desig, dict) or not _same_entry(desig.get("espn_date"), rec.as_of):
         return None                                     # ESPN's designation for THIS entry unknown: no hold
     fs = str(desig.get("fantasy_status") or "").strip().upper()
-    if not (fs in RULED or fs.startswith("RESERVE")):
-        return None
+    if not (fs in RULED or fs.startswith("RESERVE") or (fs == "GTD" and rec.status == "out" and dates_on())):
+        return None                                     # av-1204: Out + GTD counts, judged on the return date below
     rd = str(desig.get("return_date") or "").strip()[:10]
     day = _local_date(start_utc)
-    if not rd or day is None or day >= rd:
-        return None                                     # no return date, or ESPN expects him back by this game
+    if day is None:
+        return None
+    if not rd:                                          # av-1: a ruling with no return date never held; av-1204: nothing
+        return f"av_{rec.status}" if dates_on() else None   # says he is back before this game -> held
+    if day >= rd:
+        return None                                     # ESPN expects him back by this game
     return f"av_{rec.status}"
+
+
+def shown_out(rec, desig, start_utc, inactive=None):
+    """av-1204 display rule for one listed record and one game: False = the record must not be shown as Out / IR /
+    suspended for this game: ESPN's own designation for that same entry is known and ruling() does not hold the game
+    (ESPN expects him back by then, or the designation is not a ruling: NFL early-week Out + QUESTIONABLE / DOUBTFUL,
+    IR-R, a bare Out). Designation unknown -> shown (av-1). Records of any other status pass through (their display has
+    its own no-hedge filter).
+    SPORTS_AVAIL_DATES_1204=0 -> always True (av-1: every listed record shown)."""
+    if not dates_on() or rec is None or getattr(rec, "status", None) not in HOLD_STATUSES:
+        return True
+    if ruling(rec, desig, start_utc, inactive) is not None:
+        return True
+    # ESPN's designation for THIS entry unknown (archive unreadable / not yet archived / an older entry): the listed fact
+    # stays shown exactly as av-1 (transient rule: a missing read never changes what members see)
+    return not (isinstance(desig, dict) and _same_entry(desig.get("espn_date"), getattr(rec, "as_of", None)))
 
 
 def x_of(code):
