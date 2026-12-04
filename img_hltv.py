@@ -40,6 +40,7 @@ import img_cache as ic
 SPORT = "cs2"
 PAGES_PER_RUN = 3
 IDS_PER_RUN = 12
+RUN_BUDGET_S = 20.0            # wall-clock cap of each half of a run (lookups, then pages): the warmer serves every sport
 RUN_GAP_S = 10
 FAIL_GAP_S = 60
 ID_TTL = 86400                 # nick + team -> HLTV id: asked again daily (roster moves); the old answer serves meanwhile
@@ -72,8 +73,11 @@ def _norm(s):
 
 
 def _trim(d):
+    """Over the cap: the oldest quarter goes (insertion order), never everything (a full wipe blanked every stored picture until
+    each id was looked up again, and read as a definite 'none' for the ids in hand)."""
     if len(d) > MAX_KEEP:
-        d.clear()
+        for k in list(d)[:len(d) - MAX_KEEP * 3 // 4]:
+            d.pop(k, None)
 
 
 # ---------------------------------------------------------------------------------------------------------------- request side
@@ -261,12 +265,18 @@ def _resolve_some(todo):
     try:
         with con.cursor() as cur:
             import hltv
+            t0 = time.monotonic()
             for ident, (kind, nick, team_name) in todo:
+                if time.monotonic() - t0 > RUN_BUDGET_S:
+                    break                              # out of time: the rest stay queued for the next run
                 try:
                     out.append((ident, _resolve(cur, kind, nick, team_name)))
                 except Exception as e:                 # noqa: BLE001
                     if hltv.is_transient(e):
-                        raise                          # the database: nothing cached, the whole batch waits
+                        if not out:
+                            raise                      # the database itself: nothing cached, the batch waits
+                        out.append((ident, None))      # one slow name: the answers before it are kept, it alone goes to the back
+                        break
                     out.append((ident, (None, None, ())))   # this one name cannot be looked up: a definite no (NONE_TTL)
     finally:
         con.close()
@@ -353,7 +363,14 @@ def run():
                     if ident in _WANT:
                         _WANT.move_to_end(ident)
             raise
-        for ident, (hid, tid, mids) in answers:
+        for ident, ans in answers:
+            if ans is None:                             # failed on its own: nothing cached, asked again after the others
+                STATS["failed"] += 1
+                with _LOCK:
+                    if ident in _WANT:
+                        _WANT.move_to_end(ident)
+                continue
+            hid, tid, mids = ans
             with _LOCK:
                 _WANT.pop(ident, None)
                 _trim(_IDENT); _trim(_MATCHES); _trim(_PTEAM)
@@ -366,7 +383,10 @@ def run():
                         _PTEAM[hid] = tid
     if changed:
         ic.bump()                                       # an id is known now: its stored file (kept over a restart) can be listed
+    t0 = time.monotonic()
     for _ in range(PAGES_PER_RUN):
+        if time.monotonic() - t0 > RUN_BUDGET_S:
+            break                                       # one run never holds the warmer thread longer than this
         with _LOCK:
             k = next(iter(_NEED), None)
             left = [m for m in (_MATCHES.get(k) or ()) if m not in _NEED[k]] if k else []

@@ -99,8 +99,8 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3 button{flex:0 0 auto;min-h
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3 button:hover{color:var(--c-text)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3 button[aria-selected="true"]{color:var(--c-text);font-weight:600;border-bottom-color:var(--c-text)}
 /* one view at a time */
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-top2,.v3p-pool2,.v3p-evfull3,.v3p-res3,.v3p-maps,.v3p-tmh),html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body{display:none;padding:0;border:0;border-radius:0;background:none;box-shadow:none;margin-top:24px}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="results"]>:is(.v3p-top2,.v3p-pool2),html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="maps"]>:is(.v3p-maps,.v3p-tmh),html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>.v3p-evfull3,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="stats"]>.v3p-res3,html[data-ui-v3] #u-hub #hub-detail.v3p-l3:not([data-v3tab="results"]):not([data-v3tab="maps"]):not([data-v3tab="evidence"])>#hub-card-body{display:block}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-top2,.v3p-game3,.v3p-pool2,.v3p-evfull3,.v3p-res3,.v3p-maps,.v3p-tmh),html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body{display:none;padding:0;border:0;border-radius:0;background:none;box-shadow:none;margin-top:24px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="results"]>:is(.v3p-top2,.v3p-game3.is-inline),html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="game"]>:is(.v3p-game3,.v3p-pool2),html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="maps"]>:is(.v3p-maps,.v3p-tmh),html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>.v3p-evfull3,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="stats"]>.v3p-res3,html[data-ui-v3] #u-hub #hub-detail.v3p-l3:not([data-v3tab="results"]):not([data-v3tab="maps"]):not([data-v3tab="evidence"])>#hub-card-body{display:block}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body{margin-top:28px;padding-top:24px;border-top:1px solid var(--c-line)}
 /* ---- shared section type */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(.v3p-c2,.v3p-ev3,.v3p-m3,.v3p-pool) :is(h4){font:700 20px/1.25 var(--c-head);letter-spacing:-.01em;color:var(--c-text);text-transform:none}
@@ -277,7 +277,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-dock-add:disabled{background:non
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision{grid-column:1;grid-row:span 12;position:sticky;top:16px;margin-right:0;padding:22px;border-radius:16px;max-height:calc(100vh - 96px);overflow:auto}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-sel3 h4{font-size:30px}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance>b{font-size:44px}
-  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-tabs3,.v3p-top2,.v3p-pool2,.v3p-evfull3,.v3p-res3,.v3p-maps,.v3p-tmh,#hub-card-body){grid-column:2;margin-left:0}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-tabs3,.v3p-top2,.v3p-game3,.v3p-pool2,.v3p-evfull3,.v3p-res3,.v3p-maps,.v3p-tmh,#hub-card-body){grid-column:2;margin-left:0}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tabs3{margin-top:0;padding:0}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock{display:none}
 }
@@ -294,3 +294,104 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(.v3p-m3)>header{flex-wrap:wrap}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-fold3>summary{display:none}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.v3p-cmp3{margin-top:16px}
 }
+
+/* ---- cl-8: the per-game layer (profile strip, value vs opportunity, the game's own panels on the game tab) */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="game"]>#hub-card-body>*{display:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="game"]>#hub-card-body>:is(.h-fx-wrap,.h-dota-lanes,.h-dota-early){display:block}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="game"]>#hub-card-body>.h-fx-wrap{margin:0;padding:0;border:0;background:none;box-shadow:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="game"]>#hub-card-body>.h-fx-wrap>*{display:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="game"]>#hub-card-body>.h-fx-wrap>details.h-fx:is([data-fx="cs2-hltv"],[data-fx="cs2-env"],[data-fx="cs2-rank-band"],[data-fx="cs2-mates"],[data-fx="lol-model"],[data-fx="sp-usage"],[data-fx="sp-splits"],[data-fx="sp-matchup"]){display:block}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="game"]>.v3p-pool2 .v3p-pool,html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-game3 .v3p-o3{margin-top:28px;padding-top:24px;border-top:1px solid var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-game3.is-inline{margin-top:28px;padding-top:24px;border-top:1px solid var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(.v3p-g3,.v3p-o3) h4{font:700 20px/1.25 var(--c-head);letter-spacing:-.01em;color:var(--c-text);text-transform:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3>header p{font:400 14px/1.4 var(--c-body);color:var(--c-muted);margin-top:2px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-g3__facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:20px 24px;margin-top:16px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-g3__facts>div{min-width:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-g3__facts dt{font:400 13px/1.3 var(--c-body);color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-g3__facts dd{display:grid;gap:2px;margin-top:4px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-g3__facts b{font:700 22px/1.2 var(--c-head);color:var(--c-text);letter-spacing:-.01em;overflow-wrap:anywhere}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-g3__facts small{font:400 12px/1.35 var(--c-body);color:var(--c-faint)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__plot{--o3-up:112px;--o3-dn:64px;position:relative;margin-top:20px;padding-left:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__cols{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:6px;padding-right:56px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__col{display:grid;grid-template-rows:16px var(--o3-up) var(--o3-dn) 16px 20px;justify-items:center;min-width:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__n{font:400 12px/16px var(--c-body);color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__up,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__dn{display:flex;width:100%;max-width:44px;min-width:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__up{align-items:flex-end;border-bottom:1px solid var(--c-line2)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__dn{align-items:flex-start;padding-top:1px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__up i,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__dn i{display:block;width:100%;min-height:3px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__up i{border-radius:4px 4px 0 0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__dn i{border-radius:0 0 4px 4px;background:var(--c-line2)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__bar.is-over,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__key .is-over::before{background:var(--c-over)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__bar.is-under,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__key .is-under::before{background:repeating-linear-gradient(135deg,var(--c-under) 0 3px,transparent 3px 7px);box-shadow:inset 0 0 0 1.5px var(--c-under)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__bar.is-push{box-shadow:inset 0 0 0 1.5px var(--c-push)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__bar:not(.is-over):not(.is-under):not(.is-push){background:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__col small{font:400 12px/20px var(--c-body);color:var(--c-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__line{position:absolute;left:0;right:0;border-top:1px dashed var(--c-text);opacity:.7;pointer-events:none;margin-bottom:20px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__line em{position:absolute;right:0;top:-9px;font:600 12px/18px var(--c-body);font-style:normal;color:var(--c-text);background:var(--c-bg);padding-left:6px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__lab{display:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__key{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:12px;font:400 13px/1.3 var(--c-body);color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__key span{display:inline-flex;align-items:center;gap:6px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__key span::before{content:"";width:12px;height:12px;border-radius:3px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__key .is-part::before{background:var(--c-line2)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__note{font:400 13px/1.4 var(--c-body);color:var(--c-faint);margin-top:12px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-scroll3{overflow-x:auto}
+/* the hub's own panels, flat on the page (game tab and Stats) */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body details.h-fx{margin:28px 0 0;padding:24px 0 0;border:0;border-top:1px solid var(--c-line);border-radius:0;background:none;box-shadow:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body details.h-fx>summary{font:700 18px/1.3 var(--c-head);color:var(--c-text);letter-spacing:-.01em;text-transform:none;padding:0;min-height:32px;cursor:pointer}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body details.h-fx>summary small{font:400 13px/1.3 var(--c-body);color:var(--c-muted);text-transform:none;letter-spacing:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body details.h-fx>.h-fx-body{padding:12px 0 0;font:400 14px/1.5 var(--c-body);color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body :is(.h-dota-shares,.h-dota-lanes,.h-dota-early,.h-dota-games){margin:28px 0 0;padding:24px 0 0;border:0;border-top:1px solid var(--c-line);border-radius:0;background:none;box-shadow:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body :is(.h-dota-shares,.h-dota-lanes,.h-dota-early,.h-dota-games) h4{font:700 18px/1.3 var(--c-head);color:var(--c-text);letter-spacing:-.01em;text-transform:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3>header{display:block;margin:0;padding:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .h-dec-chance.is-nochance{display:block!important}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .h-dec-chance.is-nochance>:is(.v3p-cl,b,.v3p-me:empty,.v3p-gl,.v3p-sk,.v3p-nog){display:none!important}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .h-dec-chance.is-nochance>.v3p-me{display:block!important;font:400 14px/1.45 var(--c-body)!important;color:var(--c-muted)!important;margin:0 0 4px!important}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .h-dec-chance.is-nochance .h-dec-pick,html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .h-dec-chance.is-nochance .h-dec-pick *{font:600 15px/1.4 var(--c-body)!important;color:var(--c-text)!important;white-space:normal!important;text-align:left}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision:has(.h-dec-chance.is-nochance)>.h-dec-proj{display:none!important}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-mini-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:20px 24px;margin-top:16px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-mini-tiles>div{padding:0;border:0;border-radius:0;background:none;box-shadow:none;display:grid;gap:4px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-mini-tiles b{font:700 22px/1.2 var(--c-head);color:var(--c-text);letter-spacing:-.01em}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-mini-tiles b em{font:400 13px/1 var(--c-body);font-style:normal;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-mini-tiles span{font:400 13px/1.35 var(--c-body);color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-history-note{font:400 13px/1.4 var(--c-body);color:var(--c-faint);margin-top:12px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-fx-body :is(dl,table,ul,li,p,td,th,dt,dd){font-size:14px;line-height:1.45;font-family:var(--c-body);letter-spacing:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-fx-body small{font-size:12px;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-fx-body .h-fx-lab{font:600 14px/1.4 var(--c-body);text-transform:none;letter-spacing:0;color:var(--c-text);margin:20px 0 6px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-fx-body th{font-weight:400;color:var(--c-muted);text-transform:none;letter-spacing:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-fx-body :is(dt){color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-fx-body .h-history-note,html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-fx-body .h-fx-note{font-size:13px;color:var(--c-faint)}
+/* date labels never collide: thinned by bar count and card width (the newest bar always keeps its date; a picked bar shows its own) */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar small{overflow:visible}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars.is-many .v3p-c2__bar:nth-last-child(even) small{visibility:hidden}
+@container v3card (max-width:559px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars.is-some .v3p-c2__bar:nth-last-child(even) small,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars.is-many .v3p-c2__bar:not(:nth-last-child(4n+1)) small{visibility:hidden}
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars:has([aria-pressed="true"]) .v3p-c2__bar:not([aria-pressed="true"]) small{visibility:hidden}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars .v3p-c2__bar[aria-pressed="true"] small{visibility:visible}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .h-dec-chance.is-void{display:none!important}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-fx-body ul{padding-left:18px;margin:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-fx-body .h-fx-spark{height:56px;gap:3px;margin-top:4px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-fx-body .h-fx-spark i{background:var(--c-line2);border-radius:2px 2px 0 0}
+/* exact-pair series history: flat, close to the selected-map research */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .v3p-tmh-in{padding:0;border:0;border-radius:0;background:none;box-shadow:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .v3p-maps-head{display:block;margin:0 0 8px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .v3p-maps-head h4{font:700 20px/1.25 var(--c-head);letter-spacing:-.01em;color:var(--c-text);text-transform:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .v3p-maps-head .sc-muted{display:block;font:400 14px/1.4 var(--c-body);color:var(--c-muted);margin-top:2px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .v3p-tmh-note{font:400 14px/1.45 var(--c-body);color:var(--c-muted);margin-top:4px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .v3p-tablewrap{overflow-x:auto;margin-top:16px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh table{width:100%;border-collapse:collapse;font:400 14px/1.4 var(--c-body)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh th{font-weight:400;color:var(--c-muted);text-align:left;padding:8px 8px 8px 0;border-bottom:1px solid var(--c-line2);text-transform:none;letter-spacing:0;white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh td{padding:10px 8px 10px 0;border-bottom:1px solid var(--c-line);vertical-align:top;color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh :is(th,td).sc-num{text-align:right;padding-right:0;padding-left:8px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh td small{display:block;font:400 12px/1.3 var(--c-body);color:var(--c-faint)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .v3p-tmh-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:16px 24px;margin-top:20px;padding:0;border:0;background:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .v3p-tmh-stats>div{display:grid;gap:2px;padding:0;border:0;background:none;min-width:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .v3p-tmh-stats span{font:400 13px/1.3 var(--c-body);color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .v3p-tmh-stats b{font:700 22px/1.2 var(--c-head);color:var(--c-text);letter-spacing:-.01em}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .v3p-tmh-stats small{font:400 12px/1.35 var(--c-body);color:var(--c-faint)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .sc-src{font:400 13px/1.45 var(--c-body);color:var(--c-faint);margin-top:12px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .h-at-o{color:var(--c-over)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tmh .h-at-u{color:var(--c-under)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__seg button{min-height:40px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__sum{gap:2px 22px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__sum>div+div::before{content:none}

@@ -433,3 +433,46 @@ def test_cs2_routes_take_numeric_hltv_ids_only(cache):
     assert not ic.register(("t", "cs2", "800"), [f"{CDN}/teamlogo/BetaKey00001.svg?s=1"])     # SVG: nothing to fetch
     assert "img-cdn.hltv.org" in ic.ALLOWED_HOSTS and "www.hltv.org" not in ic.ALLOWED_HOSTS
     assert not any("bo3" in h for h in ic.ALLOWED_HOSTS)
+
+
+def test_trim_drops_the_oldest_quarter_never_everything(monkeypatch):
+    monkeypatch.setattr(ih, "MAX_KEEP", 8)
+    d = {i: i for i in range(9)}
+    ih._trim(d)
+    assert list(d) == [3, 4, 5, 6, 7, 8]                                  # newest kept: a stored picture is not blanked by the cap
+    ih._trim(d)
+    assert len(d) == 6
+
+
+def test_one_slow_name_keeps_the_answers_before_it(monkeypatch):
+    """review 2026-12-04: a transient failure on one name threw away the whole batch, so 12 or fewer waiting names never resolved"""
+    ih.reset()
+    calls = []
+
+    class Cur:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    class Con:
+        def cursor(self): return Cur()
+        def close(self): pass
+
+    def resolve(cur, kind, nick, team):
+        calls.append(nick)
+        if nick == "slow":
+            raise TimeoutError("statement timeout")
+        return (len(calls), 7, (1,))
+    import hltv
+    monkeypatch.setattr(ih, "_connect", lambda: Con())
+    monkeypatch.setattr(ih, "_resolve", resolve)
+    monkeypatch.setattr(hltv, "is_transient", lambda e: isinstance(e, TimeoutError))
+    for n in ("a", "slow", "b"):
+        ih.player(n, "Alpha")
+    ih._NEXT[0] = 0.0
+    ih.run_due()
+    idents = list(ih._IDENT)
+    assert len(idents) == 1 and ih.STATS["failed"] >= 1                   # "a" is kept; "slow" cached nothing
+    assert [k[1] for k in ih._WANT] == ["b", "slow"] or [raw[1] for raw in ih._WANT.values()] == ["b", "slow"]   # it alone went to the back
+    ih._NEXT[0] = 0.0
+    ih.run_due()
+    assert len(ih._IDENT) == 2                                            # "b" got through behind it
