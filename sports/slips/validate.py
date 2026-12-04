@@ -68,6 +68,30 @@ def pp_link(legs):
     return PP_BOARD + "?projections=" + quote(",".join(toks), safe="-,.")
 
 
+# swl-1204 (owner 2026-12-04: "remove unsupported percentages from held rows everywhere ... Auto-build"): a Slip Studio
+# draft keeps the chance it was added with in the member's browser (localStorage). When that line is held since (its
+# current record id carries the cw-1204 / cw-1204b mark the board stamps - the same mark and switches the slip pool
+# refuses on), the check answer names the leg in "withheld" (leg indices; the key is present only when a leg is marked),
+# the leg is never a current leg (so no joint chance, payout or copy includes it) and the page prints no chance for it.
+# Rows of unmarked legs are unchanged. SPORTS_SLIP_WITHHELD_LEGS=0 rolls back (read per call).
+WITHHELD_FLAG = "SPORTS_SLIP_WITHHELD_LEGS"
+WITHHELD_TEXT = "Grader shows no chance on this line"
+
+
+def withheld_legs_on(env=None):
+    return str((os.environ if env is None else env).get(WITHHELD_FLAG, "1")).strip().lower() not in ("0", "false", "off", "no")
+
+
+def chance_marked(league, rid):
+    """True when the board's last snapshot marked this record id withheld, under the slip pool's own switches
+    (pool._evaluate: SPORTS_CHANCE_WITHHOLD, and SPORTS_CW_ALL_HELD for a cw-1204b mark)."""
+    from .. import board_view, grade_rules
+    if not rid or not board_view.chance_withhold_on():
+        return False
+    wh = grade_rules.withheld(league, rid)
+    return bool(wh) and (wh == board_view.CW_VERSION or board_view.cw_all_held_on())
+
+
 def payout_key(schedule):
     raw = json.dumps([schedule.get("platform"), schedule.get("entry_type"), schedule.get("picks"),
                       schedule.get("member"), schedule.get("figures_shown")], sort_keys=True, default=str)
@@ -133,6 +157,8 @@ def check(slip, pool, mode="load", now=None, offer_lookup=None, live_current=Non
     if len(plats) > 1:
         problems.append({"leg": None, "code": "platforms", "text": "One platform per slip - these picks are on " +
                          " and ".join(sorted(rules.LABEL.get(p, str(p)) for p in plats if p))})
+    wh_on, withheld = withheld_legs_on(), []
+    league = pool.get("league") or slip.get("league")
     for i, leg in enumerate(legs_in):
         lab = _label(leg)
         st = poolmod.offer_state(pool, leg.get("offer_id")) if leg.get("platform") == pool["platform"] else None
@@ -146,6 +172,12 @@ def check(slip, pool, mode="load", now=None, offer_lookup=None, live_current=Non
             current.append(None)
             continue
         rid, _rev, line, eligible, reason, cur = st
+        if wh_on and chance_marked(league, rid):
+            withheld.append(i)
+            if eligible:
+                # swl-1204: the pool snapshot (<= POOL_TTL old) predates the mark - the leg is refused here as the next
+                # pool will refuse it (pool._evaluate's text), so no joint chance / payout / copy carries its chance
+                eligible, reason, cur = False, "chance withheld on this held line", None
         if rid != leg.get("record_id"):
             o = offer_lookup(leg.get("platform"), leg.get("offer_id")) if offer_lookup else None
             for c in (_changes(leg, o) if o is not None else _changes_slim(leg, line)):
@@ -181,6 +213,8 @@ def check(slip, pool, mode="load", now=None, offer_lookup=None, live_current=Non
            "snapshot_at": pool["snapshot_at"], "snapshot_id": pool["snapshot_id"], "problems": problems,
            "current": current, "payout": sched, "payout_key": payout_key(sched) if sched else None,
            "joint": joint.joint(legs_now) if sched else None, "entry_check": entry}
+    if withheld:
+        out["withheld"] = withheld                       # swl-1204: present only when a leg is marked
     if ok and mode == "copy":
         out["copy_text"] = copy_text(platform, entry_type, legs_now)
         if open_link_on():

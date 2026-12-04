@@ -149,6 +149,35 @@
   /* ---------------------------------------------------------------- pool */
   var L = window.SportsLabels || { slipReason: function (x) { return x; }, statOf: function (l) { return l.stat_label || l.stat; } };
   var RESEARCH_TEXT = "Research estimates; stakes 0";
+  /* swl-1204 (owner 2026-12-04: no unsupported percentage on held rows, Auto-build included). The server check names the
+     legs whose line is held since they were added ("withheld": indices of the legs it was sent; absent with
+     SPORTS_SLIP_WITHHELD_LEGS=0). Such a draft leg keeps its line and pick but loses the chance it was saved with (this
+     browser's copy only - the forecast and any tracked pick keep theirs), so no reload prints it again; a later check that
+     passes the leg gives it the current chance back. Suggestions on screen holding such a line print no chance for it, and
+     their all-hit chance / expected return (which multiply it in) are not shown. */
+  var WITHHELD_TEXT = "Grader shows no chance on this line";
+  var CHANCE_KEYS = ["p_win", "p_loss", "p_push", "p_shown", "chance_basis", "research_grade"];
+  var whOffers = {};
+  function applyWithheld(d, r, sent) {                // -> true when the draft changed; d is changed in place
+    var marked = {}, changed = false;
+    (r && Array.isArray(r.withheld) ? r.withheld : []).forEach(function (i) { if (sent[i] != null) marked[sent[i]] = 1; });
+    (d.legs || []).forEach(function (l) {
+      if (!l || l.custom) return;
+      if (marked[l.offer_id]) {
+        CHANCE_KEYS.forEach(function (k) { if (k in l) { delete l[k]; changed = true; } });
+        if (!l.chance_withheld) { l.chance_withheld = true; changed = true; }
+        return;
+      }
+      var i = sent.indexOf(l.offer_id), c = i >= 0 && r && r.current ? r.current[i] : null;
+      if (l.chance_withheld && c && c.offer_id === l.offer_id && c.side === l.side) {
+        delete l.chance_withheld;
+        CHANCE_KEYS.forEach(function (k) { if (c[k] != null) l[k] = c[k]; });
+        changed = true;
+      }
+    });
+    return changed;
+  }
+  function slipWithheld(s) { return (s.legs || []).some(function (l) { return !!whOffers[l.offer_id]; }); }
   function researchBanner(show) {                     // owner choice (sp-2): research legs allowed, always labelled
     var b = $("ss-research");
     if (!b) return;
@@ -220,11 +249,12 @@
       '<span class="ss-pick"><span class="ss-side-' + l.side + '">' + esc(sideText(platform, l.side)) + "</span> " +
       '<span class="ss-num">' + esc(l.line) + "</span>" + (l.platform === "underdog" && l.multiplier != null && Math.abs(l.multiplier - 1) > 1e-9 ? ' <span class="ss-tag ss-mult" title="Underdog payout multiplier for this pick">' + esc(mult2(l.multiplier)) + "</span>" : "") + "</span>" +
       '<span class="ss-meta">' + esc(L.statOf(l)) + " - " + esc(l.event_ref || "") + " - " + esc(when(l.start_utc)) +
-      (l.custom ? " - no Grader chance for a line that is not offered" : l.chance_basis === "excl_push" && l.p_shown != null   // pb-2: the board's basis
+      (l.custom ? " - no Grader chance for a line that is not offered" : l.chance_withheld ? " - " + WITHHELD_TEXT   // swl-1204: held line, no chance
+        : l.chance_basis === "excl_push" && l.p_shown != null   // pb-2: the board's basis
         ? ' - Chance excluding pushes <span class="ss-num">' + pct(l.p_shown) + "</span> (push " + pct(l.p_push) + ")"
         : l.p_win != null ? ' - Grader chance <span class="ss-num">' + pct(l.p_win) + "</span>" + (l.p_push ? " (push " + pct(l.p_push) + ")" : "") : "") +
       (l.custom ? ' <span class="ss-tag ss-hyp">custom line - hypothetical</span>' : "") +
-      (!l.custom && l.research_grade && L.gradeHtml ? " " + L.gradeHtml(l.research_grade, l.side, null) : "") +
+      (!l.custom && !l.chance_withheld && l.research_grade && L.gradeHtml ? " " + L.gradeHtml(l.research_grade, l.side, null) : "") +
       (l.research_only ? ' <span class="ss-tag ss-research" title="' + esc(RESEARCH_TEXT) + '">Research estimate · stake 0</span>' : "") + "</span>" + (extra || "") + "</li>";
   }
   function payoutList(p) {
@@ -267,10 +297,12 @@
     if (!b.slips.length) h += '<p class="ss-empty">No slip meets the rules with the current picks.</p>';
     else h += rankingNote(b);
     h += '<div class="ss-cards">' + b.slips.map(function (s, i) {
+      var wh = slipWithheld(s);                         // swl-1204: a line held since this build prints no chance
       return '<article class="ss-card" aria-label="Suggestion ' + (i + 1) + '"><div class="ss-card-h"><strong><span class="ss-rank">#' + (s.rank || i + 1) + "</span> " + s.size + "-pick " + esc(s.entry_type) + "</strong>" +
         '<button class="ss-btn ss-small" type="button" data-use="' + i + '">Use this slip</button></div>' +
-        '<ul class="ss-legs">' + s.legs.map(function (l) { return legRow(s.platform, l); }).join("") + "</ul>" +
-        returnText(s.expected_return, s.platform) + jointText(s.joint) + payoutList(s.payout) + "</article>";
+        '<ul class="ss-legs">' + s.legs.map(function (l) { return legRow(s.platform, whOffers[l.offer_id] ? Object.assign({}, l, { chance_withheld: true }) : l); }).join("") + "</ul>" +
+        (wh ? '<p class="ss-joint" data-withheld="swl-1204">All picks hit: not given<small>' + esc(WITHHELD_TEXT) + " for a pick in this slip.</small></p>"
+          : returnText(s.expected_return, s.platform) + jointText(s.joint)) + payoutList(s.payout) + "</article>";
     }).join("") + "</div>";
     var anyRes = b.slips.some(function (s) { return s.legs.some(function (l) { return l.research_only; }); });
     if (anyRes) h = '<p class="ss-banner ss-warnmsg" role="note"><strong>' + esc(RESEARCH_TEXT) + ".</strong> Picks tagged Research estimate carry stake 0.</p>" + h;
@@ -281,7 +313,13 @@
   function useSlip(i) {
     var s = lastBatch.slips[i], d = getDraft();
     if (d.legs.length && !window.confirm("Replace your current slip?")) return;
-    setDraft({ legs: s.legs, entry_type: s.entry_type, payout_key: s.payout_key, slip_id: s.slip_id, batch_id: lastBatch.batch_id, builder_version: lastBatch.builder_version });
+    var legs = s.legs.map(function (l) {                // swl-1204: a line known held since this build keeps no chance
+      if (!whOffers[l.offer_id]) return l;
+      var c = Object.assign({}, l, { chance_withheld: true });
+      CHANCE_KEYS.forEach(function (k) { delete c[k]; });
+      return c;
+    });
+    setDraft({ legs: legs, entry_type: s.entry_type, payout_key: s.payout_key, slip_id: s.slip_id, batch_id: lastBatch.batch_id, builder_version: lastBatch.builder_version });
     check("load");
   }
 
@@ -326,12 +364,17 @@
     var d = getDraft(), box = $("ss-check");
     if (!d.legs.length) return null;
     box.innerHTML = '<p class="ss-note">Checking with the server...</p>';
-    var n = ++SEQ.check, key = draftKey();
+    var n = ++SEQ.check, key = draftKey(), sent = d.legs.map(function (l) { return l.offer_id; });
     try {
       var r = await api("/api/sports/slips/validate", { mode: mode, slip: slipPayload(d) });
       if (stale("check", n, key, box)) return null;  // never a check of another draft (takeCurrent reads lastCheck)
       lastCheck = r;
       if (r.ok && r.payout_key && !d.payout_key) { d.payout_key = r.payout_key; store(draftKey(), d); }
+      // swl-1204: legs whose line is held since they were added lose their saved chance (draft + suggestions on screen)
+      var wd = getDraft(), was = JSON.stringify(whOffers), wl = Array.isArray(r.withheld) ? r.withheld : [];
+      sent.forEach(function (o, i) { if (wl.indexOf(i) >= 0) whOffers[o] = 1; else delete whOffers[o]; });
+      if (applyWithheld(wd, r, sent)) store(draftKey(), wd);
+      if (lastBatch && JSON.stringify(whOffers) !== was && $("ss-results")) renderBatch(lastBatch);
       var h = r.ok ? '<p class="ss-okmsg">Every pick checked at ' + esc(when(r.checked_at)) + " (prices as of " + esc(ago(r.snapshot_at)) + ").</p>"
         : '<p role="alert"><strong>This slip changed - rebuild or reconfirm the marked picks.</strong></p><ul class="ss-problems">' +
           r.problems.filter(function (p) { return p.leg == null; }).map(function (p) { return "<li>" + esc(humanProblem(p.text)) + "</li>"; }).join("") + "</ul>";
