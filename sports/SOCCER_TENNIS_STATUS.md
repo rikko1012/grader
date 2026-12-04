@@ -184,8 +184,11 @@ MLS and Serie A props missing). The soccer quotes job now reads every mapped tab
     clean runs with no 429 from ANY PrizePicks consumer; at most what re-reads every source every 180 s
     (`max_level` = ceil(sources / 2): 9 sources -> 5) and `SCOUT_SOCCER_PP_MAX_LEVEL` (default 5; 1 = rollback lever).
   - Any 429 - soccer, tennis (logged by `expansion_sources._held`) or the NBA / NFL lines fetch
-    (`lines._fetch_pp` reports its 429s and its Retry-After hold to `request-holds.db`; its own request, retries,
-    answer and lines are unchanged) - halves the level at once (one halving a run); the level that drew it is not
+    (`lines._fetch_pp`; since lines-holds-1204, `SPORTS_PP_SHARED_HOLDS` default ON, it reads through
+    `expansion_sources.pp_consumer_read`: the shared holds first - a hold in force = no request -, the shared 3 s pace,
+    one send, its 429s logged as `nba_nfl`, a 429 never re-sent except once after an explicit Retry-After <= 15 s, a
+    429 with no Retry-After = no PrizePicks read from that process for 60 s; =0 = its old 3-try read) - halves the
+    level at once (one halving a run); the level that drew it is not
     tried again for `SCOUT_SOCCER_PP_CEILING_S` (3600 s). Another consumer's 429 in the last 60 s skips the run; a
     Retry-After hold (any consumer) means no request at all. Waiting out a hold / cool-off / back-off never counts as
     clean time. Two own 429s within 15 min still back off to tab 82 only, every 180 s, for
