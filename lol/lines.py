@@ -57,6 +57,43 @@ def pp_market(stat):
     return (prop, scope) if prop and scope else (None, None)
 
 
+def _wager_kind(raw):
+    """allowed_wager_types -> 'absent' / 'known' / 'unknown' / 'conflicting': the same reading as
+    lol.center.markets.wager_kind (written out here - the scout reader imports nothing from the center)."""
+    if raw is None:
+        return "absent"
+    items = [raw] if isinstance(raw, str) else list(raw) if isinstance(raw, (list, tuple)) else None
+    if items is None:
+        return "unknown"
+    toks, bad = set(), False
+    for x in items:
+        if not isinstance(x, str):
+            bad = True
+            continue
+        for t in x.lower().replace(",", "_or_").split("_or_"):
+            if t.strip() in ("over", "under"):
+                toks.add(t.strip())
+            else:
+                bad = True
+    if bad or not toks:
+        return "conflicting" if toks else "unknown"
+    return "known"
+
+
+WAGER_QUARANTINE = {}            # reason -> PrizePicks lines quarantined (no side) since the process started
+_WAGER_LOGGED = set()
+
+
+def _quarantine_wager(kind, raw, pid):
+    """Codex decision 5: count one line whose allowed_wager_types is unknown / conflicting and log the first per value."""
+    why = f"{kind}_wager_types"
+    WAGER_QUARANTINE[why] = WAGER_QUARANTINE.get(why, 0) + 1
+    shown = repr(raw)[:80]
+    if (why, shown) not in _WAGER_LOGGED and len(_WAGER_LOGGED) < 200:
+        _WAGER_LOGGED.add((why, shown))
+        print(f"[lol scout] PrizePicks line {pid} quarantined ({why}), no side: allowed_wager_types={shown}", flush=True)
+
+
 def pp_parse(body):
     inc = {(i.get("type"), i.get("id")): i.get("attributes") or {} for i in body.get("included") or []}
     rows = []
@@ -72,14 +109,20 @@ def pp_parse(body):
             continue
         ot = a.get("odds_type") or "standard"
         allowed = a.get("allowed_wager_types")
-        if isinstance(allowed, str):
-            allowed = [allowed]
-        toks = {tok for x in (allowed or []) for tok in str(x).lower().split("_or_")} if isinstance(allowed, list) else None
+        kind = _wager_kind(allowed)
+        if kind in ("unknown", "conflicting"):
+            # Codex decision 5 (2026-12-03): a value Scout cannot read has no side it can state on ANY variant -
+            # quarantined (counted + logged, no row), as the LoL center, CS2 and sports readers do
+            _quarantine_wager(kind, allowed, p.get("id"))
+            continue
         if ot in ("standard", "promo"):                     # owner 2026-12-01: the app takes both sides on a standard line
             under = over = True
+        elif kind == "absent":
+            over, under = True, False                       # More only, the convention for a field the feed did not send
         else:
-            under = ("under" in toks) if toks is not None else False
-            over = ("over" in toks) if toks is not None else True
+            toks = {t.strip() for x in ([allowed] if isinstance(allowed, str) else allowed)
+                    for t in x.lower().replace(",", "_or_").split("_or_")}
+            over, under = "over" in toks, "under" in toks
         opp = re.sub(r"\s+maps?\s*\d(?:\s*[-+&]\s*\d)*\s*$", "", str(a.get("description") or ""), flags=re.I).strip()
         rows.append({"id": f"pp:{p.get('id')}", "book": "prizepicks", "player": pl.get("display_name") or pl.get("name"),
                      "team": pl.get("team"), "opponent": opp or None, "position": pl.get("position"),

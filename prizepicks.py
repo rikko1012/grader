@@ -115,10 +115,52 @@ def _plain(text):
     return "".join(c for c in t if not unicodedata.combining(c)).strip()
 
 
+def wager_kind(raw):
+    """allowed_wager_types -> 'absent' (null / no field), 'known' (every token 'over' / 'under': a string split on '_or_' /
+    ',' or a list of such strings), 'unknown' (no over / under token at all: an unknown token, '', an empty list, another
+    type) or 'conflicting' (over / under mixed with anything else: ['over', 'bogus'], 'over_or_bogus'). The same reading
+    as sports/pp_wager.classify (Codex decision 5, 2026-12-03); CS2 must not import sports, so it is written out here."""
+    if raw is None:
+        return "absent"
+    items = [raw] if isinstance(raw, str) else list(raw) if isinstance(raw, (list, tuple, set, frozenset)) else None
+    if items is None:
+        return "unknown"
+    toks, bad = set(), False
+    for x in items:
+        if not isinstance(x, str):
+            bad = True
+            continue
+        for t in x.lower().replace(",", "_or_").split("_or_"):
+            if t.strip() in ("over", "under"):
+                toks.add(t.strip())
+            else:
+                bad = True
+    if bad or not toks:
+        return "conflicting" if toks else "unknown"
+    return "known"
+
+
+WAGER_QUARANTINE = {}            # reason -> PrizePicks lines quarantined (no side) since the process started
+_WAGER_LOGGED = set()
+
+
+def _quarantine_wager(kind, raw, pid):
+    """Codex decision 5: count one line whose allowed_wager_types is unknown / conflicting and log the first per value
+    (bounded, like 'stat not graded'). The line gets no row and no side."""
+    why = f"{kind}_wager_types"
+    WAGER_QUARANTINE[why] = WAGER_QUARANTINE.get(why, 0) + 1
+    shown = repr(raw)[:80]
+    if (why, shown) not in _WAGER_LOGGED and len(_WAGER_LOGGED) < 200:
+        _WAGER_LOGGED.add((why, shown))
+        print(f"[prizepicks] line {pid} quarantined ({why}), no side: allowed_wager_types={shown}", flush=True)
+
+
 def _wager_tokens(wagers):
     """allowed_wager_types as a set of sides: the feed sends a string ('over', 'under_or_over') or a list."""
     if isinstance(wagers, str):
         wagers = [wagers]
+    elif not isinstance(wagers, (list, tuple, set, frozenset)):
+        wagers = []
     out = set()
     for x in wagers or []:
         for tok in str(x).lower().replace(",", "_or_").split("_or_"):
@@ -129,9 +171,10 @@ def _wager_tokens(wagers):
 
 def directions(wagers, odds_type, adjusted=False):
     """Which sides PrizePicks offers for one line.
-    Standard / promo line: BOTH sides, whatever allowed_wager_types says. The owner opened these lines in the PrizePicks app
-    (2026-10-18, again 2026-12-01: "Not offered - yes it is offered") - the partner feed marks many esports standard lines
-    'over' while the app takes Less on them, so the field is not trusted on a standard line (kept in direction_basis).
+    Standard / promo line: BOTH sides when the field is absent or names over / under. The owner opened these lines in the
+    PrizePicks app (2026-10-18, again 2026-12-01: "Not offered - yes it is offered") - the partner feed marks many esports
+    standard lines 'over' while the app takes Less on them (kept in direction_basis). An unknown / conflicting value never
+    reaches here: parse_direct quarantines that line (Codex decision 5).
     Goblin / demon (adjusted odds): the feed's sides when sent ('under' listed -> Less offered); otherwise More offered and
     Less not confirmed. higher / lower = 1.0 when offered, None otherwise; direction_basis says why."""
     w = _wager_tokens(wagers)
@@ -203,7 +246,7 @@ def parse_direct(body, seen):
         ref = ((res.get("relationships") or {}).get(rel) or {}).get("data")
         return included.get((ref.get("type"), str(ref.get("id"))), {}) if isinstance(ref, dict) else {}
 
-    out = []
+    out, held = [], 0
     for p in body.get("data") or []:
         a = p.get("attributes") or {}
         if (a.get("status") or "pre_game") != "pre_game":
@@ -232,21 +275,31 @@ def parse_direct(body, seen):
         if a.get("is_promo") and ot == "standard":
             ot = "promo"
         wagers = a.get("allowed_wager_types")
-        wagers = {wagers} if isinstance(wagers, str) else set(wagers or [])
+        adjusted = bool(a.get("adjusted_odds"))
+        kind = wager_kind(wagers)
+        if kind in ("unknown", "conflicting"):
+            # Codex decision 5 (2026-12-03): an allowed_wager_types Scout cannot read ('bogus', [], 3, ['over', 'bogus'])
+            # has no side it can state on ANY variant - quarantined (counted + logged, no row), as the sports and LoL
+            # readers do. Standard lines with the field absent or over / under keep both sides (directions()).
+            _quarantine_wager(kind, wagers, p.get("id"))
+            held += 1
+            continue
+        wagers = _wager_tokens(wagers)
         try:
             start = datetime.fromisoformat(str(a.get("start_time")).replace("Z", "+00:00")).astimezone(timezone.utc)
         except ValueError:
             start = None
         out.append({"line_id": str(p.get("id", "")), "player": name, "team": team, "opponent": opp, "start_time": start,
                     "market": market, "maps": maps, "line": line, "odds_type": ot,
-                    **verified_sides(str(p.get("id", "")), line, directions(wagers, ot, bool(a.get("adjusted_odds"))),
+                    **verified_sides(str(p.get("id", "")), line, directions(wagers, ot, adjusted),
                                      status=a.get("status"), start=start, live=bool(a.get("is_live"))),
                     "stat": stat, "updated_at": seen, "open_line": None, "prev_line": None, "move": None, "moves": None,
                     "moved_at": None, "first_seen": None, "other_line": None})
     singles = sum(1 for p in body.get("data") or [] if ((p.get("attributes") or {}).get("status") or "pre_game") == "pre_game"
                   and not ((linked(p, "new_player").get("attributes") or {}).get("combo")))
     if singles and not out:
-        raise ValueError(f"{singles} PrizePicks lines but none could be read - did the response format change?")
+        raise ValueError(f"{singles} PrizePicks lines but none could be read ({held} quarantined: allowed_wager_types "
+                         f"unknown / conflicting) - did the response format change?")
     return out
 
 
