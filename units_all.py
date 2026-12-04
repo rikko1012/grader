@@ -45,7 +45,8 @@ def key():
     on the same bodies, so its switches join here - only when set away from their defaults (the key reads as before otherwise).
     elig-1s (soccer / tennis held rows at 0U) joins the same way: nothing at its default."""
     import offer_sides
-    return ("ua", enabled()) + offer_sides.key() + (() if elig_zero_stake_on() else (("e1s", False),))
+    return (("ua", enabled()) + offer_sides.key() + (() if elig_zero_stake_on() else (("e1s", False),)) +
+            (() if elig_display_on() else (("e1d", False),)))
 
 
 ELIG_ZERO_VERSION = "elig-1s"
@@ -240,3 +241,10 @@ def mark_html(body):
             _MARK_MEMO.clear()
         _MARK_MEMO[id(body)] = (body, out)
         return out
+
+
+def elig_display_on():
+    """elig-1d (expansion-elig-1204): on a soccer / tennis line whose model used no player game, a carried pre-elig letter is shown as
+    Lean and the stake reason states the model's own sample. Default ON (containment). Independent of elig-1s (the 0U choice), so
+    "Leans 0.5U" can be restored with EXPANSION_ELIG_ZERO_STAKE=0 alone. EXPANSION_ELIG_DISPLAY=0 restores main's display."""
+    return os.environ.get("EXPANSION_ELIG_DISPLAY", "1").strip().lower() not in ("0", "false", "off", "no")

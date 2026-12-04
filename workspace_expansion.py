@@ -130,9 +130,11 @@ def member_stake_reason(f, saved_games=None, shown=None):
 def _stake_reason_0(f, saved_games=None):
     if f.get('letter_basis') == 'chance_payout_unknown':
         return 'Stake 0U · payout not published'
-    if f.get('thin_model') and units_all.elig_zero_stake_on() and isinstance(_model_games(f), int) and _model_games(f) < 5:
-        # elig-1s: "under 5" from the model's own sample (the card log can hold weight-0 games the model never read)
-        return 'Stake 0U · under 5 past matches' if f.get('sport') == 'tennis' else 'Stake 0U · under 5 past games'
+    if (f.get('thin_model') and saved_games is not None and saved_games >= 5 and units_all.elig_display_on() and
+            isinstance(_model_games(f), int) and _model_games(f) < 5):
+        # elig-1d: the card log holds 5+ games the model did not read (weight-0 store, other format): the fact is the model's
+        # own sample, never "new model" (13 ksa.1 rows said "new model" beside "Model estimate from 0 completed games")
+        return elig_reason('zero' if _model_games(f) == 0 else 'coverage', f.get('sport'))
     if f.get('thin_model') and (saved_games is None or saved_games < 5):
         return 'Stake 0U · under 5 past matches' if f.get('sport') == 'tennis' else 'Stake 0U · under 5 past games'
     if f.get('thin_model'):
@@ -161,11 +163,21 @@ def _ua_pick(offer, f):
     return True
 
 
-# elig-1s (expansion-elig-1204): the member stake of a line held by the forecast's elig-1 / hc-1, or whose model used no player
-# game. = sports.expansion_elig.HOLD_VERSIONS (sports/tests/test_expansion_elig_1204.py pins them equal; no sports/ import here).
+# expansion-elig-1204 member layer for lines the forecast held (elig-1 / hc-1) or whose model used no player game:
+#   elig-1s (units_all.elig_zero_stake_on, EXPANSION_ELIG_ZERO_STAKE): the stake is 0U, not the ua-1 Lean floor;
+#   elig-1d (units_all.elig_display_on, EXPANSION_ELIG_DISPLAY): a carried pre-elig letter on a no-player-games line is shown as
+#            Lean, and the stake reason states the model's own sample - independent of the 0U choice.
+# = sports.expansion_elig.HOLD_VERSIONS (sports/tests/test_expansion_elig_1204.py pins them equal; no sports/ import here).
 ELIG_HOLD_VERSIONS = ('elig-1', 'hc-1')
 ELIG_ZERO_REASON = 'Stake 0U · no player games in the model'
 ELIG_COVERAGE_REASON = 'Stake 0U · under 5 player games in the model'
+
+
+def elig_reason(kind, sport, units=0.0):
+    """The member stake fact of a held / no-player-games line: 'zero' or 'coverage', tennis counts matches."""
+    unit = 'matches' if sport == 'tennis' else 'games'
+    fact = f'no player {unit} in the model' if kind == 'zero' else f'under 5 player {unit} in the model'
+    return f'Stake {units:g}U · {fact}'
 
 
 def _model_games(f):
@@ -176,8 +188,8 @@ def _model_games(f):
 
 
 def elig_hold(f):
-    """elig-1s: 'zero' (no player game used, or held by elig-1), 'coverage' (held by hc-1), or None. None with the flag off."""
-    if not f or not units_all.elig_zero_stake_on():
+    """'zero' (no player game used, or held by elig-1), 'coverage' (held by hc-1), or None. Pure: the flags act in _record."""
+    if not f:
         return None
     cap = (f.get('lean_cap') or {}).get('version')
     if cap == 'elig-1' or _model_games(f) == 0:
@@ -276,13 +288,18 @@ def _record(o, research, forecast=None):
                 record['scout'].update(units=None, stake_reason=None)
         held = elig_hold(f) if f['grade'] else None
         if held:
-            # elig-1s (EXPANSION_ELIG_ZERO_STAKE, default ON): Lean at 0U with a definite fact - never the Lean floor. A carried
-            # publication from before elig-1 that still holds a letter on a no-player-games line is shown as the Lean it now is.
-            upd = {'grade': 'Lean'} if held == 'zero' and f['grade'] != 'Lean' else {}
+            # elig-1d (EXPANSION_ELIG_DISPLAY, default ON): a carried publication from before elig-1 that still holds a letter on a
+            # no-player-games line is shown as the Lean it now is. elig-1s (EXPANSION_ELIG_ZERO_STAKE, default ON): held lines are
+            # 0U with a definite fact, never the Lean floor; off, the Lean floor (ua-1) with the same fact.
+            guard = held == 'zero' and f['grade'] != 'Lean' and units_all.elig_display_on()
+            if guard:
+                record['scout']['grade'] = 'Lean'
             if record['scout']['units'] is not None:
-                upd.update(units=0.0,
-                           stake_reason=ELIG_ZERO_REASON if held == 'zero' else ELIG_COVERAGE_REASON)
-            record['scout'].update(upd)
+                if units_all.elig_zero_stake_on():
+                    record['scout'].update(units=0.0, stake_reason=elig_reason(held, o['sport']))
+                elif guard and units_all.enabled():
+                    u_ = units_all.shown(f.get('units'), 'Lean')
+                    record['scout'].update(units=u_, stake_reason=elig_reason(held, o['sport'], u_))
         record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
                              f.get('component_model') not in _unsettled_components() and
                              not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))
@@ -486,7 +503,10 @@ def line_doc(srv, sport, book, rid):
     mt = card_sample.matching(games)                    # ar-1130: the research list is the whole read (newest first, 20 at most)
     if mt:
         hist['matching'] = mt
-    doc = {'record': r, 'forecast': member_forecast(x.get('forecast')), 'history': hist, 'context': {'rows': context}, 'books': books,
+    fc = member_forecast(x.get('forecast'))
+    if fc and fc.get('grade') and r['scout'].get('grade') == 'Lean' and elig_hold(x.get('forecast')) == 'zero':
+        fc['grade'] = 'Lean'        # elig-1d: the card states the letter the board shows (a carried pre-elig letter is a Lean)
+    doc = {'record': r, 'forecast': fc, 'history': hist, 'context': {'rows': context}, 'books': books,
         'market_books': {'same': [], 'other': []}, 'h2h': None,
         'market': {'available': False, 'reason': 'No verified price for this exact player market.'}}
     if x.get('lu'):
