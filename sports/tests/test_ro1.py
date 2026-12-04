@@ -24,7 +24,7 @@ def _news(path, extra_after=True):
     rows observed AFTER the forecast time that must never be used."""
     con = core.connect(path)
     core.observe(con, "sports", LG, "injury", f"league:{LG}",
-                 {(P1, ""): {"name": "P1", "status": "Out", "fantasy_status": "OUT", "type": "Knee"},
+                 {(P1, ""): {"name": "P1", "status": "Out", "fantasy_status": "OUT", "type": "Knee", "return_date": "2026-02-10"},
                   (P0, ""): {"name": "P0", "status": "Day-To-Day", "fantasy_status": "GTD", "type": "Ankle"}},
                  observed_at="2026-01-31T15:00:00Z", full=True)
     core.observe(con, "sports", LG, "depth", f"team:{LG}:NY",
@@ -32,14 +32,14 @@ def _news(path, extra_after=True):
                   (P0, ""): {"team": "NY", "pos": "PG", "depth": 2, "role": None}},
                  observed_at="2026-01-20T10:00:00Z", full=True)
     core.observe(con, "sports", LG, "injury", f"league:{LG}",
-                 {(P1, ""): {"name": "P1", "status": "Out", "fantasy_status": "OUT", "type": "Knee"},
+                 {(P1, ""): {"name": "P1", "status": "Out", "fantasy_status": "OUT", "type": "Knee", "return_date": "2026-02-10"},
                   (P0, ""): {"name": "P0", "status": "Day-To-Day", "fantasy_status": "GTD", "type": "Ankle"},
-                  (P2, ""): {"name": "P2", "status": "Out", "fantasy_status": "OUT", "type": "Illness"}},
+                  (P2, ""): {"name": "P2", "status": "Out", "fantasy_status": "OUT", "type": "Illness", "return_date": "2026-02-10"}},
                  observed_at="2026-01-31T18:00:00Z", full=True)
     if extra_after:                                   # after AT: P0 ruled Out, lineup says P0 inactive
         core.observe(con, "sports", LG, "injury", f"league:{LG}",
-                     {(P1, ""): {"name": "P1", "status": "Out", "fantasy_status": "OUT"},
-                      (P0, ""): {"name": "P0", "status": "Out", "fantasy_status": "OUT"}},
+                     {(P1, ""): {"name": "P1", "status": "Out", "fantasy_status": "OUT", "type": "Knee", "return_date": "2026-02-10"},
+                      (P0, ""): {"name": "P0", "status": "Out", "fantasy_status": "OUT", "return_date": "2026-02-10"}},
                      observed_at="2026-01-31T22:00:00Z", full=True)
         core.observe(con, "sports", LG, "lineup", f"event:{LG}:1",
                      {(P0, "1"): {"starter": False, "active": False, "did_not_play": True}},
@@ -57,7 +57,7 @@ def test_snapshot_is_point_in_time_and_missing_is_unknown(tmp_path):
     hcon = _hist(tmp_path)
     ncon = ro1.news_con(_news(tmp_path / "pgn.db"))
     news, box = ro1.News(ncon, LG), ro1.Box(hcon, LG)
-    inputs, missing, unverified, role = ro1.snapshot(LG, news, box, P0, P0, EV, START, AT, "NY")
+    inputs, missing, unverified, role, reads = ro1.snapshot(LG, news, box, P0, P0, EV, START, AT, "NY")
     # injury as of AT = GTD, never the 22:00 Out; change-only archive: observed_at = the LAST CHANGE (15:00), not the
     # 18:00 re-read that found it unchanged (age = time since the entry last changed)
     assert inputs["injury"]["value"]["fantasy_status"] == "GTD" and inputs["injury"]["observed_at"] == "2026-01-31T15:00:00Z"
@@ -73,7 +73,8 @@ def test_snapshot_is_point_in_time_and_missing_is_unknown(tmp_path):
     assert inputs["prev_game"]["value"]["team"] == "NY" and role["team_games_missed"] == 0
     assert 0 < role["teammates_out_share"] < 1
     assert {o["player_id"] for o in inputs["teammates_out"]["value"]["out"]} == {P1, P2}
-    assert ro1.check_times(inputs, AT, START) is None
+    assert ro1.check_times(inputs, AT, START, reads) is None
+    assert reads["injury_list_last_change_at"] == "2026-01-31T18:00:00Z" and reads["event_last_change_at"] is None
     assert unverified == []                                           # NBA: no snap inputs
     # a later as-of sees the later rows (Out, inactive)
     later = ro1.snapshot(LG, news, box, P0, P0, EV, START, "2026-01-31T23:20:00Z", "NY")
@@ -117,8 +118,8 @@ def test_nfl_snapshot_box_inputs_and_unverified_snaps(tmp_path):
     pg.close()
     news, box = ro1.News(ro1.news_con(tmp_path / "pgn.db"), "nfl"), ro1.Box(hcon, "nfl")
     at, start = "2026-10-25T12:00:00Z", "2026-10-25T17:00:00Z"
-    inputs, missing, unverified, role = ro1.snapshot("nfl", news, box, "nfl:player:espn:9", "G1", "nfl:espn:77",
-                                                     start, at, "KC")
+    inputs, missing, unverified, role, reads = ro1.snapshot("nfl", news, box, "nfl:player:espn:9", "G1", "nfl:espn:77",
+                                                            start, at, "KC")
     assert role["team_games_missed"] == 1 and inputs["prev_game"]["value"]["team"] == "KC"
     assert role["team_change"] is True and inputs["team_change"]["value"]["from"] == "LV"
     assert role["depth_rank"] == 1 and role["higher_rank_out"] is False     # nobody ranked above him: none out
@@ -127,7 +128,7 @@ def test_nfl_snapshot_box_inputs_and_unverified_snaps(tmp_path):
     assert "snap_share" not in inputs and unverified[0]["name"] == "snap_share"
     assert "timing-unverified" in unverified[0]["timing"] and role["snap_shift_unverified"] < 0
     assert {"injury", "lineup", "game_injury"} <= set(missing)               # no archive rows: unknown
-    assert ro1.check_times(inputs, at, start) is None
+    assert ro1.check_times(inputs, at, start, reads) is None
     # a game that ended less than KNOWN_AFTER_H (6 h) before the as-of is not known yet
     early = ro1.snapshot("nfl", news, ro1.Box(hcon, "nfl"), "nfl:player:espn:9", "G1", "nfl:espn:77", start,
                          "2026-10-11T19:00:00Z", "KC")
@@ -139,11 +140,12 @@ def test_stale_list_is_not_evidence_of_not_listed(tmp_path):
     ncon = ro1.news_con(_news(tmp_path / "pgn.db", extra_after=False))
     news, box = ro1.News(ncon, LG), ro1.Box(hcon, LG)
     far = "2026-02-05T21:00:00Z"                                      # list unchanged for > 24 h
-    inputs, missing, _, role = ro1.snapshot(LG, news, box, "nba:player:espn:5", "nba:player:espn:5", EV,
+    inputs, missing, _, role, _ = ro1.snapshot(LG, news, box, "nba:player:espn:5", "nba:player:espn:5", EV,
                                             "2026-02-06T00:00:00Z", far, "NY")
     assert "injury" in missing and role["injury_out"] is None
     fresh = ro1.snapshot(LG, news, box, "nba:player:espn:5", "nba:player:espn:5", EV, START, AT, "NY")
     assert fresh[0]["injury"]["value"] == "not_listed" and fresh[3]["injury_out"] is False
+    assert fresh[0]["injury"]["observed_at"] is None and fresh[4]["injury_list_last_change_at"] <= AT   # read time unhashed
     ncon.close()
 
 
@@ -155,12 +157,19 @@ def test_write_time_check_rejects_any_input_after_as_of():
     nested = {"teammates_out": {"value": [{"observed_at": "2026-01-31T22:00:00Z"}], "observed_at": None}}
     assert ro1.check_times(nested, AT, START) == "teammates_out"
     assert ro1.check_times(ok, START, START) == "as_of_not_before_start"
+    assert ro1.check_times(ok, AT, START, {"injury_list_last_change_at": "2026-01-31T21:05:00Z"}) ==         "injury_list_last_change_at"
 
 
-def test_is_out_reads_raw_designations():
-    assert ro1.is_out("Out") and ro1.is_out("OUT") and ro1.is_out("Injured Reserve") and ro1.is_out("IR")
-    assert ro1.is_out("Questionable") is False and ro1.is_out("GTD") is False and ro1.is_out("Doubtful") is False
-    assert ro1.is_out(None) is None and ro1.is_out("") is None
+def test_ruled_out_is_the_av1_designation_rule():
+    g = "2026-02-01T00:00:00Z"                                         # US date 2026-01-31
+    assert ro1.ruled_out({"status": "Out", "fantasy_status": "OUT", "return_date": "2026-02-10"}, g) is True
+    assert ro1.ruled_out({"status": "Out", "fantasy_status": "IR", "return_date": "2026-03-01"}, g) is True
+    assert ro1.ruled_out({"status": "Out", "fantasy_status": "OUT", "return_date": "2026-01-31"}, g) is False  # back
+    assert ro1.ruled_out({"status": "Out", "fantasy_status": "QUESTIONABLE"}, g) is False   # NFL early-week "Out"
+    assert ro1.ruled_out({"status": "Out", "fantasy_status": "IR-R", "return_date": "2026-03-01"}, g) is False
+    assert ro1.ruled_out({"status": "Out"}, g) is None                 # bare "Out", no designation: not a ruling
+    assert ro1.ruled_out({"status": "Out", "fantasy_status": "OUT"}, g) is None          # no return date: unknown
+    assert ro1.ruled_out(None, g, {"active": False}) is True and ro1.ruled_out(None, g) is None
 
 
 class _Fc(SimpleNamespace):
@@ -211,6 +220,53 @@ def test_recorder_revision_then_change_only_updates_append_only(tmp_path, monkey
         with pytest.raises(sqlite3.DatabaseError, match="append-only"):
             con.execute(sql)
     con.close()
+
+
+def test_unrelated_list_change_writes_no_rows(tmp_path):
+    """Change-only must survive a busy league report: an entry of a player on ANOTHER team changes (the league list's
+    last-change time moves) -> no new row for P0. The read time sits in the row's `reads`, outside the hashed inputs."""
+    hcon = _hist(tmp_path)
+    news = _news(tmp_path / "pgn.db", extra_after=False)
+    sdb = tmp_path / "shadow.db"
+    item = ("rid1", _offer(), ("g", P0), "NY", "fc-1", "inserted", _fc(AT))
+    rec = ro1.Recorder(LG, hcon, AT, "smsha", path=sdb, news_path=news)
+    assert rec.market(None, "points", [item], _events()) == 1
+    rec.close()
+    con = core.connect(news)
+    core.observe(con, "sports", LG, "injury", f"league:{LG}",
+                 {("nba:player:espn:105", ""): {"name": "B5", "status": "Day-To-Day", "fantasy_status": "GTD"}},
+                 observed_at="2026-01-31T21:15:00Z", full=False)
+    con.close()
+    scon = sqlite3.connect(":memory:")
+    scon.execute("CREATE TABLE records (record_id TEXT, known_at TEXT)")
+    scon.execute("INSERT INTO records VALUES ('fc-1', ?)", (AT,))
+    rec = ro1.Recorder(LG, hcon, "2026-01-31T21:30:00Z", "smsha", path=sdb, news_path=news)
+    assert rec.market(scon, "points", [item[:5] + ("unchanged", _fc("2026-01-31T21:30:00Z"))], _events()) == 0
+    out = rec.close()
+    assert out["unchanged_inputs"] == 1 and out["written"] == {"revision": 0, "update": 0}
+    snap = ro1.snapshot(LG, ro1.News(ro1.news_con(news), LG), ro1.Box(hcon, LG), P0, P0, EV, START,
+                        "2026-01-31T21:30:00Z", "NY")
+    assert snap[4]["injury_list_last_change_at"] == "2026-01-31T21:15:00Z"     # the read moved; the inputs did not
+    # an archived live revision (no known_at in the hot store) is counted, never guessed
+    rec = ro1.Recorder(LG, hcon, "2026-01-31T21:30:00Z", "smsha", path=sdb, news_path=news)
+    rec.market(scon, "points", [("r", _offer("pp:9"), ("g", P0), "NY", "fc-gone", "unchanged", _fc(AT))], _events())
+    assert rec.close()["no_made_at"] == 1
+
+
+def test_traded_player_keeps_his_new_team_depth_row(tmp_path):
+    con = core.connect(tmp_path / "pgn.db")
+    core.observe(con, "sports", LG, "depth", f"team:{LG}:NY", {(P0, ""): {"team": "NY", "pos": "PG", "depth": 2}},
+                 observed_at="2026-01-20T10:00:00Z", full=True)
+    core.observe(con, "sports", LG, "depth", f"team:{LG}:BOS", {(P0, ""): {"team": "BOS", "pos": "SG", "depth": 1}},
+                 observed_at="2026-01-25T10:00:00Z", full=True)
+    core.observe(con, "sports", LG, "depth", f"team:{LG}:NY", {(P2, ""): {"team": "NY", "pos": "PG", "depth": 1}},
+                 observed_at="2026-01-26T10:00:00Z", full=True)          # NY drops him later: a tombstone in NY
+    con.close()
+    news = ro1.News(ro1.news_con(tmp_path / "pgn.db"), LG)
+    d = news.depth_of(P0, "2026-01-27T00:00:00Z")
+    assert d["p"]["team"] == "BOS" and d["scope"] == f"team:{LG}:BOS"
+    assert news.depth_of(P0, "2026-01-21T00:00:00Z")["p"]["team"] == "NY"
+    assert news.depth_of(P0, "2026-01-19T00:00:00Z") is None
 
 
 def test_unchanged_revision_first_seen_late_is_recorded_as_of_its_own_made_at(tmp_path):
@@ -365,24 +421,50 @@ def test_forecasts_and_board_are_byte_identical_with_capture_off_and_on(tmp_path
             assert w["res"][k] == off["res"][k] and w["res2"][k] == off["res2"][k], k
 
 
+def _slate_news(path, n_players=300, n_teams=30):
+    con = core.connect(path)
+    teams = [f"T{t}" for t in range(n_teams)]
+    core.observe(con, "sports", LG, "injury", f"league:{LG}",
+                 {(f"nba:player:espn:{1000 + i}", ""): {"status": "Out" if i % 3 else "Day-To-Day",
+                                                       "fantasy_status": "OUT" if i % 3 else "GTD",
+                                                       "return_date": "2026-02-10"} for i in range(0, n_players, 2)},
+                 observed_at="2026-01-31T18:00:00Z", full=True)
+    for t, abbr in enumerate(teams):
+        core.observe(con, "sports", LG, "depth", f"team:{LG}:{abbr}",
+                     {(f"nba:player:espn:{1000 + t * 10 + k}", ""): {"team": abbr, "pos": "PG" if k < 5 else "SG",
+                                                                   "depth": k % 5 + 1} for k in range(10)},
+                     observed_at="2026-01-20T10:00:00Z", full=True)
+    con.close()
+    return path
+
+
 def test_run_cost_is_bounded(tmp_path, fitted):
-    """Measured cost of one recorder pass over 400 offers (40 players x 10 offers): time and peak Python memory."""
-    news = _news(tmp_path / "pgn.db")
-    items = [(f"r{i}", SimpleNamespace(platform="prizepicks", offer_id=f"pp:{i}", event_id=EV,
-                                       player_id=f"nba:player:espn:{i % 8}", stat="points", line=10.5 + i % 10),
-              ("g", f"nba:player:espn:{i % 8}"), "NY", f"fc-{i}", "inserted", _fc(AT)) for i in range(400)]
+    """Measured cost of one recorder pass on a realistic slate: 300 players on 15 games, 20 offers each (6,000 offers):
+    time, peak Python memory, and that the league list is read once (no cache thrash)."""
+    news = _slate_news(tmp_path / "pgn.db")
+    events = {f"nba:espn:{g}": SimpleNamespace(start_utc=START) for g in range(15)}
+    items = [(f"r{i}", SimpleNamespace(platform="prizepicks" if i % 2 else "underdog", offer_id=f"pp:{i}",
+                                       event_id=f"nba:espn:{(i % 300) // 20}",
+                                       player_id=f"nba:player:espn:{1000 + i % 300}", stat="points",
+                                       line=10.5 + i % 7),
+              ("g", f"nba:player:espn:{1000 + i % 300}"), "NY", f"fc-{i}", "inserted", _fc(AT)) for i in range(6000)]
     tracemalloc.start()
     rec = ro1.Recorder(LG, fitted, AT, "s", path=tmp_path / "cost.db", news_path=news)
-    rec.market(None, "points", items, _events())
+    league_reads = []
+    rec.ncon.set_trace_callback(lambda q: league_reads.append(q) if "scope = ?" in q and "'injury'" in q else None)
+    rec.market(None, "points", items, events)
     out = rec.close()
     peak = tracemalloc.get_traced_memory()[1]
     tracemalloc.stop()
-    assert out["written"]["revision"] == 400 and out["errors"] == 0
-    assert peak < 20_000_000 and out["spent_s"] < 20
+    assert out["written"]["revision"] == 6000 and out["errors"] == 0 and out["time_skipped"] == 0
+    assert len(league_reads) <= 2                                      # one list read per as-of time (rows + last)
+    assert peak < 50_000_000 and out["spent_s"] < 30
     snaps = sqlite3.connect(tmp_path / "cost.db").execute("SELECT COUNT(*) FROM ro1_snapshots").fetchone()[0]
-    assert snaps == 8                                                  # one snapshot per player, shared by offers
-    print(json.dumps({"offers": 400, "spent_s": out["spent_s"], "peak_py_mb": round(peak / 1e6, 2),
-                      "bytes_written": out["bytes_written_total"]}))
+    assert snaps == 300                                                # one snapshot per player, shared by offers
+    size = (tmp_path / "cost.db").stat().st_size
+    print(json.dumps({"offers": 6000, "players": 300, "spent_s": out["spent_s"], "peak_py_mb": round(peak / 1e6, 2),
+                      "bytes_counted": out["bytes_written_total"], "db_file_bytes": size,
+                      "file_bytes_per_offer_row": round(size / 6000)}))
 
 
 def test_step0_audit_is_read_only_counts_only(tmp_path, monkeypatch, fitted):

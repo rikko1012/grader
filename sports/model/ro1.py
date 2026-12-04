@@ -21,16 +21,19 @@ Capture kinds (both point-in-time):
 
 It changes NOTHING else: no forecast, grade, chance, stake, board, card or member page reads these tables (ro1 is never
 imported outside this module and forward.py's shadow hook; test_ro1 pins the board bytes with the switch off and on).
-ro1_chances / artifact_sha stay NULL: there is no frozen ro-1 artifact, so every row written now is DEVELOPMENT data
-(PLAN 6.6); the A15 test clock starts only at the first row written by a frozen, registered artifact.
+ro1_chances / artifact_sha are NULL on every row and are never filled later (append-only): there is no frozen ro-1
+artifact, so every row written now is DEVELOPMENT data (PLAN 6.6). A frozen artifact's chances will go to a separate
+append-only table keyed by (ro1_inputs.id, artifact_sha), defined with the A15 freeze; the A15 test clock starts only at
+the first row scored by that frozen, registered artifact.
 
 Storage: <SPORTS_DATA_DIR>/model/shadow.db
   ro1_snapshots  one row per distinct player input content (sha), append-only
   ro1_inputs     one row per (live revision, offer, as_of) that changed, append-only (UPDATE / DELETE abort by trigger)
   ro1_meta       counters (bytes written, budget / leak / time skips)
 Bounded: change-only writes, per-snapshot JSON cap, SPORTS_RO1_MAX_MB byte budget (default 1000 = ~1% of the 105 GB
-service disk; at ~23k NBA + ~1k NFL sm-1 revisions a day, measured Nov 5-28, that is roughly 3 months; reached -> rows
-skipped and counted, nothing deleted), SPORTS_RO1_MAX_S time budget per league run (default 60 s), bounded per-run caches.
+service disk; ~0.7 KB per offer row on disk (test_run_cost_is_bounded) x ~11k NBA + ~0.5k NFL sm-1 revisions a day
+(median, Nov 5-28) plus change-only update rows is ~10 MB a day, so roughly 3 months; reached -> rows skipped and
+counted, nothing deleted), SPORTS_RO1_MAX_S time budget per league run (default 60 s), bounded per-run caches.
 Off switch SPORTS_SHADOW_RO1=0 (default on: capture only, no member or grading effect). Any error -> skipped and
 counted; the sm-1 forecast is never affected.
 
@@ -57,7 +60,6 @@ MAX_SNAPSHOT_BYTES = 6000
 MAX_TEAMMATES = 12
 LIST_MAX_AGE_H = 24          # a league injury list unchanged for longer than this is not evidence of "not listed"
 ROTATION_GAMES = 10          # NBA rotation = players in the team's last 10 final games
-OUT_WORDS = ("out", "injured reserve", "ir", "suspension", "suspended", "pup", "nfi")
 _OFF = ("0", "false", "no", "off")
 
 
@@ -107,12 +109,31 @@ def _raw_event(event_id):
     return str(event_id or "").rsplit(":", 1)[-1]
 
 
-def is_out(status):
-    """Raw ESPN status / designation text -> True (ruled out), False (listed, not out), None (no text)."""
-    if not status:
+def ruled_out(payload, start_at=None, lineup=None):
+    """The av-1 designation rule (sports/availability.py RULED, the same definite bar as the live hold), on one archived
+    entry: True = ESPN ruled him out of this game (lineup inactive / did not play, or a RULED fantasyStatus with a return
+    date after the game day); False = listed with a designation that is not a ruling (QUESTIONABLE, DOUBTFUL, GTD,
+    IR-R ...) or ruled but expected back by this game; None = no designation (a bare "Out" is not a ruling) - unknown."""
+    from .. import availability as av
+    if isinstance(lineup, dict) and (lineup.get("active") is False or lineup.get("did_not_play") is True):
+        return True
+    if not isinstance(payload, dict):
         return None
-    s = str(status).strip().lower()
-    return any(s == w or s.startswith(w + " ") or s.startswith(w + "-") for w in OUT_WORDS)
+    fs = str(payload.get("fantasy_status") or "").strip().upper()
+    if not fs:
+        return None
+    if not (fs in av.RULED or fs.startswith("RESERVE")):
+        return False
+    rd = str(payload.get("return_date") or "").strip()[:10]
+    day = av._local_date(start_at) if start_at else None
+    if not rd or day is None:
+        return None
+    return day < rd
+
+
+def _desig(p):
+    """The raw ESPN fields of one entry kept with every derived out/not-out call (so a wrong call is re-derivable)."""
+    return {k: (p or {}).get(k) for k in ("status", "fantasy_status", "return_date", "espn_date")}
 
 
 # ----------------------------------------------------------------------------------------------------------- schema
@@ -126,7 +147,7 @@ CREATE TABLE IF NOT EXISTS ro1_inputs (id INTEGER PRIMARY KEY AUTOINCREMENT, lea
   sm1_forecast_id TEXT NOT NULL, made_at TEXT NOT NULL, as_of TEXT NOT NULL, capture TEXT NOT NULL,
   recorded_at TEXT NOT NULL, inputs_sha TEXT NOT NULL, r_flags TEXT NOT NULL, guard_live TEXT,
   base_chances TEXT NOT NULL, ro1_chances TEXT, model_version TEXT NOT NULL, inputs_version TEXT NOT NULL,
-  artifact_sha TEXT, sm1_sha TEXT NOT NULL, UNIQUE (sm1_forecast_id, offer_key, as_of));
+  artifact_sha TEXT, sm1_sha TEXT NOT NULL, reads TEXT, UNIQUE (sm1_forecast_id, offer_key, as_of));
 CREATE INDEX IF NOT EXISTS ro1_inputs_event ON ro1_inputs (league, event_id);
 CREATE TRIGGER IF NOT EXISTS ro1_inputs_no_update BEFORE UPDATE ON ro1_inputs
   BEGIN SELECT RAISE(ABORT, 'ro1_inputs is append-only'); END;
@@ -174,19 +195,27 @@ def news_con(path=None):
 
 
 # ------------------------------------------------------------------------------------------------------ pgn-1 reads
+class _Lru(dict):
+    def __init__(self, cap):
+        super().__init__()
+        self.cap = cap
+
+    def get_or(self, key, fn):
+        if key not in self:
+            if len(self) >= self.cap:
+                self.pop(next(iter(self)))
+            self[key] = fn()
+        return self[key]
+
+
 class News:
-    """Point-in-time reads of the pgn-1 archive with small per-run caches (keyed by as-of time)."""
+    """Point-in-time reads of the pgn-1 archive. Separate bounded caches per read kind (one league list per as-of time,
+    one row set per event / team chart and as-of time); per-player reads are not cached (the recorder caches the whole
+    player snapshot)."""
 
-    def __init__(self, con, league, cache_max=64):
-        self.con, self.league, self.cache_max = con, league, cache_max
-        self._c = {}
-
-    def _cached(self, key, fn):
-        if key not in self._c:
-            if len(self._c) >= self.cache_max:
-                self._c.pop(next(iter(self._c)))
-            self._c[key] = fn()
-        return self._c[key]
+    def __init__(self, con, league):
+        self.con, self.league = con, league
+        self._inj, self._ev, self._td = _Lru(8), _Lru(256), _Lru(256)
 
     def _latest(self, where, args, at):
         """{(subject, event): row} newest row per subject (and event) observed at or before `at`; tombstones dropped."""
@@ -208,12 +237,13 @@ class News:
         """(league injury list as of `at` {player: row}, newest observed_at of any row of that list <= at)."""
         def f():
             scope = f"league:{self.league}"
-            rows = {k[0]: v for k, v in self._latest("kind = 'injury' AND scope = ? AND event = ''", [scope],
+            rows = {k[0]: v for k, v in self._latest("event = '' AND kind = 'injury' AND scope = ?", [scope],
                                                      at).items()}
-            last = self.con.execute("SELECT MAX(observed_at) FROM news WHERE sport = 'sports' AND kind = 'injury' AND "
-                                    "scope = ? AND observed_at <= ?", (scope, at)).fetchone()[0] if self.con else None
+            last = self.con.execute("SELECT MAX(observed_at) FROM news WHERE sport = 'sports' AND event = '' AND "
+                                    "kind = 'injury' AND scope = ? AND observed_at <= ?",
+                                    (scope, at)).fetchone()[0] if self.con else None
             return rows, last
-        return self._cached(("inj", at), f)
+        return self._inj.get_or(at, f)
 
     def event_rows(self, event_id, at):
         """({(kind, player): row} game_injury + lineup rows of one event as of `at`, newest observed_at of them)."""
@@ -222,33 +252,35 @@ class News:
         def f():
             rows = {}
             for kind in ("game_injury", "lineup"):
-                for (subj, _), v in self._latest("kind = ? AND event = ?", [kind, raw], at).items():
+                for (subj, _), v in self._latest("event = ? AND kind = ?", [raw, kind], at).items():
                     rows[(kind, subj)] = v
             last = self.con.execute("SELECT MAX(observed_at) FROM news WHERE sport = 'sports' AND event = ? AND "
                                     "kind IN ('game_injury', 'lineup') AND observed_at <= ?",
                                     (raw, at)).fetchone()[0] if self.con else None
             return rows, last
-        return self._cached(("ev", raw, at), f)
+        return self._ev.get_or((raw, at), f)
 
     def depth_of(self, player_id, at):
-        """The player's newest depth row (any team scope) observed at or before `at`, or None."""
-        def f():
-            if self.con is None:
-                return None
-            r = self.con.execute("SELECT id, scope, observed_at, payload FROM news WHERE sport = 'sports' AND "
-                                 "subject = ? AND kind = 'depth' AND observed_at <= ? ORDER BY observed_at DESC, id DESC "
-                                 "LIMIT 1", (str(player_id), at)).fetchone()
-            if not r:
-                return None
-            p = json.loads(r[3])
-            if not isinstance(p, dict) or p.get("absent"):
-                return {"news_id": r[0], "scope": r[1], "observed_at": r[2], "p": None}
-            return {"news_id": r[0], "scope": r[1], "observed_at": r[2], "p": p}
-        return self._cached(("dp", str(player_id), at), f)
+        """The player's current depth row as of `at`: the newest row per team chart (scope), tombstones dropped, then
+        the most recently observed of those (a traded player's old-team tombstone never hides his new-team row)."""
+        if self.con is None:
+            return None
+        best = None
+        for r in self.con.execute("SELECT id, scope, observed_at, payload FROM news WHERE id IN (SELECT MAX(id) FROM news "
+                                  "WHERE sport = 'sports' AND subject = ? AND kind = 'depth' AND observed_at <= ? "
+                                  "GROUP BY scope)", (str(player_id), at)):
+            try:
+                p = json.loads(r[3])
+            except ValueError:
+                continue
+            if isinstance(p, dict) and not p.get("absent") and (best is None or (r[2], r[0]) > (best["observed_at"],
+                                                                                              best["news_id"])):
+                best = {"news_id": r[0], "scope": r[1], "observed_at": r[2], "p": p}
+        return best
 
     def team_depth(self, scope, at):
-        return self._cached(("td", scope, at), lambda: {k[0]: v for k, v in self._latest(
-            "kind = 'depth' AND scope = ? AND event = ''", [scope], at).items()})
+        return self._td.get_or((scope, at), lambda: {k[0]: v for k, v in self._latest(
+            "event = '' AND kind = 'depth' AND scope = ?", [scope], at).items()})
 
 
 # --------------------------------------------------------------------------------------------------- box history
@@ -326,20 +358,24 @@ def _src(kind, row):
 
 
 def snapshot(league, news, box, player_id, box_pid, event_id, start_at, as_of, box_team=None):
-    """The point-in-time role inputs of one (player, event) as of `as_of`. -> (inputs, missing, unverified, role).
-    inputs = {name: {value, src_kind, news_id | game_id, observed_at}}; no age (derived at read: as_of - observed_at)."""
+    """The point-in-time role inputs of one (player, event) as of `as_of`.
+    -> (inputs, missing, unverified, role, reads). inputs = {name: {value, src_kind, news_id | game_id, observed_at}};
+    no age (derived at read: as_of - observed_at). `reads` = the newest change of the league injury list / of this
+    event's game reads as of as_of: the evidence behind every "not_listed" value. It is kept OUT of the hashed snapshot
+    (stored per row), so a change to an unrelated player's entry never rewrites every player's inputs."""
     inputs, missing, unverified, role = {}, [], [], {}
     # --- league injury report entry
     inj, list_last = news.injuries(as_of)
+    fresh = bool(list_last and _dt(list_last) >= _dt(as_of) - timedelta(hours=LIST_MAX_AGE_H))
     row = inj.get(str(player_id))
     if row:
         p = row["p"]
         inputs["injury"] = {"value": {k: p.get(k) for k in ("status", "fantasy_status", "type", "detail", "return_date",
                                                               "espn_date")}, **_src("pgn1:injury", row)}
-        role["injury_out"] = is_out(p.get("fantasy_status") or p.get("status"))
-    elif list_last and _dt(list_last) >= _dt(as_of) - timedelta(hours=LIST_MAX_AGE_H):
+        role["injury_out"] = ruled_out(p, start_at)
+    elif fresh:
         inputs["injury"] = {"value": "not_listed", "src_kind": "pgn1:injury_list", "news_id": None,
-                            "observed_at": list_last}
+                            "observed_at": None, "evidence": "reads.injury_list_last_change_at"}
         role["injury_out"] = False
     else:
         missing.append("injury")
@@ -353,7 +389,7 @@ def snapshot(league, news, box, player_id, box_pid, event_id, start_at, as_of, b
                                  **_src("pgn1:game_injury", gi)}
     elif ev_last:
         inputs["game_injury"] = {"value": "not_listed", "src_kind": "pgn1:event_read", "news_id": None,
-                                 "observed_at": ev_last}
+                                 "observed_at": None, "evidence": "reads.event_last_change_at"}
     else:
         missing.append("game_injury")
     if lu:
@@ -402,20 +438,15 @@ def snapshot(league, news, box, player_id, box_pid, event_id, start_at, as_of, b
                 continue
             ti = inj.get(subj)
             tl = ev_rows.get(("lineup", subj))
-            out = None
-            if tl and ((tl["p"].get("active") is False) or tl["p"].get("did_not_play")):
-                out = True
-            elif ti is not None:
-                out = is_out(ti["p"].get("fantasy_status") or ti["p"].get("status"))
-            elif list_last and _dt(list_last) >= _dt(as_of) - timedelta(hours=LIST_MAX_AGE_H):
-                out = False
-            by_list = list_last if (ti is None and tl is None and out is False) else None   # "not listed" evidence
+            out = ruled_out(ti["p"] if ti else None, start_at, tl["p"] if tl else None)
+            if out is None and ti is None and tl is None and fresh:
+                out = False                                     # not on a fresh list (evidence: reads)
             mates.append({"player_id": subj, "depth": tp.get("depth"), "depth_news_id": tr["news_id"],
-                          "status": ti["p"].get("status") if ti else None,
+                          "desig": _desig(ti["p"]) if ti else None,
                           "status_news_id": ti["news_id"] if ti else None,
                           "lineup_news_id": tl["news_id"] if tl else None, "out": out,
                           "observed_at": max(x for x in (tr["observed_at"], (ti or {}).get("observed_at"),
-                                                         (tl or {}).get("observed_at"), by_list) if x)})
+                                                         (tl or {}).get("observed_at")) if x)})
         mates = sorted(mates, key=lambda m: (m["depth"] if isinstance(m["depth"], (int, float)) else 99,
                                              m["player_id"]))[:MAX_TEAMMATES]
         inputs["higher_rank_teammates"] = {"value": mates, "src_kind": "pgn1:depth+injury+lineup", "news_id": None,
@@ -480,46 +511,50 @@ def snapshot(league, news, box, player_id, box_pid, event_id, start_at, as_of, b
         rot, gids = box.rotation(team, as_of) if team else ({}, [])
         if rot:
             total = sum(rot.values())
-            outs, unknown = [], 0.0
-            fresh = bool(list_last and _dt(list_last) >= _dt(as_of) - timedelta(hours=LIST_MAX_AGE_H))
+            outs, unknown, unk = [], 0.0, []
             for pid, m in sorted(rot.items(), key=lambda x: (-x[1], x[0])):
                 if pid == str(box_pid) or m <= 0:
                     continue
                 ti = inj.get(pid)
                 tl = ev_rows.get(("lineup", pid))
-                o = None
-                if tl and ((tl["p"].get("active") is False) or tl["p"].get("did_not_play")):
-                    o = True
-                elif ti is not None:
-                    o = is_out(ti["p"].get("fantasy_status") or ti["p"].get("status"))
-                elif fresh:
-                    o = False
+                o = ruled_out(ti["p"] if ti else None, start_at, tl["p"] if tl else None)
+                if o is None and ti is None and tl is None and fresh:
+                    o = False                                   # not on a fresh list (evidence: reads)
                 if o is None:
                     unknown += m
+                    if ti is not None:                          # listed without a ruling: kept raw
+                        unk.append({"player_id": pid, "min": round(m, 3), "desig": _desig(ti["p"]),
+                                    "status_news_id": ti["news_id"], "observed_at": ti["observed_at"]})
                 elif o:
-                    outs.append({"player_id": pid, "min": round(m, 3), "status_news_id": ti["news_id"] if ti else None,
+                    outs.append({"player_id": pid, "min": round(m, 3), "desig": _desig(ti["p"]) if ti else None,
+                                 "status_news_id": ti["news_id"] if ti else None,
                                  "lineup_news_id": tl["news_id"] if tl else None,
                                  "observed_at": max(x for x in ((ti or {}).get("observed_at"),
                                                                 (tl or {}).get("observed_at")) if x)})
             share = round(sum(o["min"] for o in outs) / total, 4) if total > 0 else None
-            inputs["teammates_out"] = {"value": {"out": outs[:MAX_TEAMMATES], "out_min_share": share,
+            inputs["teammates_out"] = {"value": {"out": outs[:MAX_TEAMMATES], "unknown": unk[:MAX_TEAMMATES],
+                                                 "out_min_share": share,
                                                  "unknown_min_share": round(unknown / total, 4) if total else None,
-                                                 "rotation_games": len(gids)},
+                                                 "rotation_games": len(gids), "list_fresh": fresh},
                                        "src_kind": "pgn1:injury+lineup x box:minutes", "news_id": None,
-                                       "observed_at": max([o["observed_at"] for o in outs] +
-                                                          ([list_last] if list_last else []), default=None)}
-            role["teammates_out_share"] = share if unknown == 0 or fresh else None
+                                       "observed_at": max([o["observed_at"] for o in outs + unk], default=None)}
+            role["teammates_out_share"] = share if unknown == 0 else None     # any unknown status -> unknown share
         else:
             missing.append("teammates_out")
             role["teammates_out_share"] = None
-    return inputs, sorted(set(missing)), unverified, role
+    reads = {"injury_list_last_change_at": list_last, "event_last_change_at": ev_last}
+    return inputs, sorted(set(missing)), unverified, role, reads
 
 
-def check_times(inputs, as_of, start_at):
-    """The write-time leakage check (PLAN 5): every observed_at <= as_of < start_at. -> None or the failing name."""
+def check_times(inputs, as_of, start_at, reads=None):
+    """The write-time leakage check (PLAN 5): every observed_at (and every read time behind a "not_listed") <= as_of <
+    start_at. -> None or the failing name."""
     a, s = _dt(as_of), _dt(start_at)
     if a is None or s is None or not a < s:
         return "as_of_not_before_start"
+    for name, t in (reads or {}).items():
+        if t is not None and (_dt(t) is None or _dt(t) > a):
+            return name
     for name, v in inputs.items():
         ob = v.get("observed_at")
         if ob is not None and (_dt(ob) is None or _dt(ob) > a):
@@ -553,7 +588,7 @@ class Recorder:
         self.league, self.forecast_at, self.sm1_sha = league, forecast_at, sm1_sha
         self.written = {"revision": 0, "update": 0}
         self.counts = {"unchanged_inputs": 0, "leak_rejected": 0, "budget_skipped": 0, "time_skipped": 0,
-                       "errors": 0, "snapshot_too_big": 0}
+                       "errors": 0, "snapshot_too_big": 0, "no_made_at": 0}
         self.skipped = {}
         self.t0 = time.monotonic()
         self.spent = 0.0
@@ -571,12 +606,12 @@ class Recorder:
         if key not in self._snap:
             if len(self._snap) >= 4096:
                 self._snap.pop(next(iter(self._snap)))
-            inputs, missing, unverified, role = snapshot(self.league, self.news, self.box, o.player_id, box_pid,
-                                                         event_id, start_at, as_of, box_team)
+            inputs, missing, unverified, role, reads = snapshot(self.league, self.news, self.box, o.player_id,
+                                                                box_pid, event_id, start_at, as_of, box_team)
             body = {"schema": INPUTS_VERSION, "league": self.league, "event_id": event_id, "player_id": o.player_id,
                     "inputs": inputs, "missing": missing, "unverified": unverified, "role": role}
-            sha = _sha(body)[:32]
-            self._snap[key] = (sha, body, check_times(inputs, as_of, start_at))
+            sha = _sha(body)[:32]                          # reads (list freshness times) deliberately not hashed
+            self._snap[key] = (sha, body, check_times(inputs, as_of, start_at, reads), reads)
         return self._snap[key]
 
     def _made_at(self, scon, fid, status, fc):
@@ -588,7 +623,7 @@ class Recorder:
         return self._made[fid]
 
     def _write(self, o, rid, fid, made_at, as_of, capture, start_at, team, snap, fc):
-        sha, body, _ = snap
+        sha, body, _, reads = snap
         enc = {k: json.dumps(body[k], sort_keys=True, separators=(",", ":"), default=str)
                for k in ("inputs", "missing", "unverified", "role")}
         size = sum(len(v) for v in enc.values())
@@ -611,12 +646,13 @@ class Recorder:
         row = (self.league, o.event_id, start_at, o.player_id, team, o.stat, f"{o.platform}:{o.offer_id}",
                o.platform, float(o.line), rid, fid, made_at, as_of, capture, _now(), sha,
                json.dumps(r_flags, sort_keys=True), json.dumps(guard, sort_keys=True) if guard else None,
-               json.dumps(base, sort_keys=True, default=float), None, VERSION, INPUTS_VERSION, None, self.sm1_sha)
+               json.dumps(base, sort_keys=True, default=float), None, VERSION, INPUTS_VERSION, None, self.sm1_sha,
+               json.dumps(reads, sort_keys=True))
         m = self.con.execute("INSERT OR IGNORE INTO ro1_inputs (league, event_id, start_at, player_id, team, stat, "
                              "offer_key, platform, line, offer_revision, sm1_forecast_id, made_at, as_of, capture, "
                              "recorded_at, inputs_sha, r_flags, guard_live, base_chances, ro1_chances, model_version, "
-                             "inputs_version, artifact_sha, sm1_sha) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,"
-                             "?,?,?)", row).rowcount
+                             "inputs_version, artifact_sha, sm1_sha, reads) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,"
+                             "?,?,?,?,?)", row).rowcount
         added = (sum(len(v) for v in enc.values()) if n else 0) + (sum(len(str(x)) for x in row) if m else 0)
         self._bytes += added
         _bump(self.con, "bytes_written", added)
@@ -643,7 +679,10 @@ class Recorder:
                     ev = events.get(o.event_id)
                     start_at = ev.start_utc if ev else None
                     made_at = self._made_at(scon, fid, status, fc)
-                    if _dt(start_at) is None or _dt(made_at) is None or _dt(made_at) >= _dt(start_at):
+                    if _dt(made_at) is None:
+                        self.counts["no_made_at"] += 1             # live revision not in the hot store (archived)
+                        continue
+                    if _dt(start_at) is None or _dt(made_at) >= _dt(start_at):
                         continue
                     last = self.con.execute("SELECT inputs_sha FROM ro1_inputs WHERE sm1_forecast_id = ? AND "
                                             "offer_key = ? ORDER BY id DESC LIMIT 1",
@@ -714,11 +753,15 @@ def rows(path=None, league=None, limit=1000):
             d = dict(r)
             inp = json.loads(d["inputs"])
             a = _dt(d["as_of"])
+            reads = json.loads(d["reads"]) if d.get("reads") else {}
             for v in inp.values():
-                if isinstance(v, dict) and v.get("observed_at") and _dt(v["observed_at"]):
-                    v["age_s"] = int((a - _dt(v["observed_at"])).total_seconds())
+                if not isinstance(v, dict):
+                    continue
+                ob = v.get("observed_at") or reads.get(str(v.get("evidence") or "").split(".", 1)[-1])
+                if ob and _dt(ob):
+                    v["age_s"] = int((a - _dt(ob)).total_seconds())
             d["inputs"] = inp
-            for k in ("missing", "unverified", "role", "r_flags", "guard_live", "base_chances"):
+            for k in ("missing", "unverified", "role", "r_flags", "guard_live", "base_chances", "reads"):
                 d[k] = json.loads(d[k]) if d.get(k) else None
             out.append(d)
         return out
@@ -878,12 +921,14 @@ def audit(data_dir=None, news_path=None, since="2026-11-05T00:00:00Z", leagues=L
             prev = {}
             for subj, obs, payload in chg:
                 try:
-                    st = (json.loads(payload) or {}).get("fantasy_status") or (json.loads(payload) or {}).get("status")
+                    st = str((json.loads(payload) or {}).get("fantasy_status") or "").strip().upper()
                 except ValueError:
                     continue
+                from .. import availability as av
+                ruled = st in av.RULED or st.startswith("RESERVE")
                 was = prev.get(subj)
-                prev[subj] = st
-                if was is None or is_out(st) == is_out(was) or not is_out(st):
+                prev[subj] = ruled
+                if was is None or was or not ruled:              # only a change INTO a ruling designation
                     continue
                 d = ncon.execute("SELECT observed_at FROM news WHERE sport = 'sports' AND subject = ? AND kind = "
                                  "'depth' AND observed_at > ? ORDER BY observed_at LIMIT 1", (subj, obs)).fetchone()
