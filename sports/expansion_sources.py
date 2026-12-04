@@ -278,8 +278,8 @@ def pp_consumer_read(consumer, url, send, budget=None, not_before=0.0):
                 break
             if remaining > budget[0]:
                 raise net.HttpError(429, url, '', not_before=until, held=True)
-            time.sleep(remaining)
-            budget[0] -= remaining
+            time.sleep(remaining + 0.05)        # in full, plus a margin: never send a moment early
+            budget[0] -= remaining + 0.05
         else:
             raise net.HttpError(429, url, '', not_before=until, held=True)
         if path is None or not pace_gap_s(host):
