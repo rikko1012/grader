@@ -81,6 +81,8 @@ def reclaim_space(path, cap_bytes, budget_s=2):
     Slimming payloads leaves unused space *inside* occupied pages. Freelist-only
     accounting cannot reclaim it. SQLite VACUUM atomically repacks those pages;
     interruption or a busy writer leaves the original database intact.
+    Only learning.compact calls this: its review ordering uses INTEGER PRIMARY
+    KEY. Do not use on forecasts/quotes: their implicit rowids carry meaning.
     """
     path = Path(path)
     if not path.exists() or budget_s <= 0:
