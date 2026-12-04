@@ -434,8 +434,11 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
         g = guard_reason(f, o.league, rid, held, (po, pu))
         if g:
             return g, None
-        if board_view.chance_withhold_on() and grade_rules.withheld(o.league, rid):
-            return "chance withheld on this held line", None   # cw-1204 / cw-1204b: the board shows no chance -> no leg
+        wh = grade_rules.withheld(o.league, rid) if board_view.chance_withhold_on() else None
+        if wh and (wh == board_view.CW_VERSION or board_view.cw_all_held_on()):
+            # cw-1204 / cw-1204b: the board shows no chance -> no leg (SPORTS_CW_ALL_HELD=0 at once refuses only round 1's
+            # marks, before the next snapshot rewrites grade_marks.json - = picks.check's withheld_at_track)
+            return "chance withheld on this held line", None
     q = o.side(side)
     if q is None or not q.offered:
         return "chosen side not offered", None

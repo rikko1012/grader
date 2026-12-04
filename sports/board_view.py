@@ -308,37 +308,57 @@ def withheld_at_track(league, model, reason_codes, chances, mu, line, held_code=
     return bool(held_code) and bool(_ovp_extreme(model, reason_codes, chances) or _role_code(mu, line, chances))
 
 
+def _line6(q):
+    try:
+        return round(float(q["line"]), 6)
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _row_quotes(row):
+    return (row.get("quotes") or []) + (row.get("kalshi") or []) + (row.get("alternates") or [])
+
+
+def free_lines(row):
+    """cw-1204b review (2026-12-04): {line} of this market row's quotes that PRINT a Grader chance - a Grader view (x) and
+    no hold (no x.b). A quote with no x (one-sided cap-2, no forecast / line read) prints no chance, so it never counts."""
+    out = set()
+    for q in _row_quotes(row):
+        x = q.get("x")
+        if x and not x.get("b"):
+            out.add(_line6(q))
+    out.discard(None)
+    return out
+
+
 def withheld_lines(row):
     """cw-1204: {line (rounded to 1e-6)} of this market row's quotes that carry the withholding mark - the card ladder of
-    every forecast of the row drops these rungs, so a sibling line's card never prints a withheld line's chance."""
+    every forecast of the row drops these rungs, so a sibling line's card never prints a withheld line's chance.
+    cw-1204b review (SPORTS_CW_ALL_HELD on): minus the lines an UNHELD quote of the row prints a chance at (free_lines) -
+    that rung is the unheld quote's own valid chance (e.g. a cap-3 book beside an unheld book at the same line); the held
+    quote's own card shows no ladder at all (app.js / line_doc), so its line never reaches its own card."""
     out = set()
-    for q in (row.get("quotes") or []) + (row.get("kalshi") or []) + (row.get("alternates") or []):
+    for q in _row_quotes(row):
         if (q.get("x") or {}).get("wh"):
-            try:
-                out.add(round(float(q["line"]), 6))
-            except (KeyError, TypeError, ValueError):
-                continue
+            out.add(_line6(q))
+    out.discard(None)
+    if out and chance_withhold_on() and cw_all_held_on():
+        out -= free_lines(row)
     return out
 
 
 def unheld_lines_if_unsupported(row):
     """cw-1204b: None, or - when a quote of this market row is held by ue-1204 or an rg-1203 role code (the model's estimate
-    for this player and stat is unsupported, not only one line's price) - {line} of the row's quotes that are NOT held. The
-    card ladder of such a row keeps only those rungs: a rung at an unquoted line would print the same unsupported
-    distribution's chance. NFL / NBA, both switches on."""
+    for this player and stat is unsupported, not only one line's price) - {line} of the row's quotes that PRINT a Grader
+    chance (free_lines: x, no hold). The card ladder of such a row keeps only those rungs - a rung at any other line would
+    print the same unsupported distribution's chance - and its distribution chart is withheld (snapshots.build "pmf": None;
+    the chart's bins add up to the withheld chances). NFL / NBA, both switches on."""
     if not chance_withhold_on() or not cw_all_held_on():
         return None
-    qs = (row.get("quotes") or []) + (row.get("kalshi") or []) + (row.get("alternates") or [])
+    qs = _row_quotes(row)
     if not any((q.get("x") or {}).get("b") in ROW_UNSUPPORTED_CODES and (q.get("x") or {}).get("wh") for q in qs):
         return None
-    out = set()
-    for q in qs:
-        if not (q.get("x") or {}).get("b"):
-            try:
-                out.add(round(float(q["line"]), 6))
-            except (KeyError, TypeError, ValueError):
-                continue
-    return out
+    return free_lines(row)          # review 2026-12-04: only quotes that print a chance (x, no hold) - never a no-x quote
 
 
 def drop_withheld_rungs(ladder_rows, lines, keep=None):

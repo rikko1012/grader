@@ -157,26 +157,32 @@ LADDER = [{"line": ln, "p_over": po, "p_under": round(1 - po, 6), "p_push": 0.0}
           for ln, po in ((14.5, 0.6), (19.5, 0.3), (22.5, 0.2), (24.5, 0.1), (27.5, 0.05))]
 
 
-def _card(monkeypatch, entries, opened):
-    """entries: [(book, rid, line, wh, hv)]; the cached player file holds one ladder (the opened forecast's)."""
-    def ix(book, rid, line, wh, hv):
+def _card(monkeypatch, entries, opened, full=False):
+    """entries: [(book, rid, line, wh, hv[, has_chance])]; the cached player file holds one ladder (the opened forecast's).
+    An unwithheld entry prints a chance (po / pu in the index) unless has_chance is False (no forecast / line read)."""
+    def ix(book, rid, line, wh, hv, has_chance=True):
         rec = {"player": {"opponent": "BOS"}, "history": {"l10": None}, "market_chance": None,
                "offer": {"platform_label": book, "over": {}, "under": {}, "seen_at": "2026-12-04T00:00:00Z"},
                "scout": {"p_side": None, "grade": None}, "key": f"k-{rid}"}
         d = {"rec": json.dumps(rec), "st": "points", "scope": "full_game", "pid": "nba:player:espn:1", "l": line, "e": "ev",
              "pkey": "pk", "fid": "f1", "books": ([], []), "at": None, "model": "sm-1", "lean": None}
+        d["po"] = d["pu"] = None
         if wh:
             d["wh"] = 1
+        elif has_chance:
+            d["po"], d["pu"] = 0.4, 0.6
         if hv:
             d["hv"] = hv
         return d
-    recs = {(b, r): ix(b, r, ln, wh, hv) for b, r, ln, wh, hv in entries}
+    recs = {(e[0], e[1]): ix(*e) for e in entries}
     monkeypatch.setitem(ws._SNAP, "nba", {"index": recs, "props": {("ev", "pk", "points", "full_game"): list(recs)}})
     player = {"markets": [], "forecasts": {"f1": {"line": 14.5}},
               "details": {"f1": {"bins": [[10, 5, 0.2]], "ladder": copy.deepcopy(LADDER)}}}
     monkeypatch.setattr(ws, "_player", lambda srv, lg, pid, path: None if path.endswith("history") else player)
     st, doc = ws.line_doc(object(), "nba", *opened)
     assert st == 200
+    if full:
+        return doc["sports_card"]["detail"]
     return [r["line"] for r in doc["sports_card"]["detail"]["ladder"]]
 
 
@@ -195,3 +201,50 @@ def test_other_held_prop_keeps_unquoted_rungs(monkeypatch):
     assert _card(monkeypatch, e, ("prizepicks", "pp-145")) == [14.5, 19.5, 22.5, 27.5]   # only the withheld line goes
     e = [("prizepicks", "pp-145", 14.5, False, None), ("betrivers", "br-245", 24.5, False, None)]
     assert _card(monkeypatch, e, ("prizepicks", "pp-145")) == [r["line"] for r in LADDER]
+
+
+# ------------------------------------------------------------------------- review fixes (2026-12-04, round 2 reviews)
+def test_role_held_prop_withholds_the_distribution_chart_on_sibling_cards(monkeypatch):
+    """The bins of a ue-1204 / role-held prop's distribution add up to the withheld chances: no sibling card draws them (a
+    player file built before Sports dropped its PMF). A prop held only by other codes keeps its chart."""
+    e = [("prizepicks", "pp-145", 14.5, False, None), ("betrivers", "br-245", 24.5, True, "ue-1204")]
+    assert _card(monkeypatch, e, ("prizepicks", "pp-145"), full=True)["bins"] == []
+    e[1] = ("betrivers", "br-245", 24.5, True, "cap-3")
+    assert _card(monkeypatch, e, ("prizepicks", "pp-145"), full=True)["bins"] == [[10, 5, 0.2]]
+    e[1] = ("betrivers", "br-245", 24.5, True, "ue-1204")
+    monkeypatch.setenv("SCOUT_CW_ALL_HELD", "0")                        # hub rollback: round 1 (chart kept)
+    assert _card(monkeypatch, e, ("prizepicks", "pp-145"), full=True)["bins"] == [[10, 5, 0.2]]
+
+
+def test_records_that_print_no_chance_never_keep_a_rung(monkeypatch):
+    """Free lines are lines a record PRINTS a chance at: a record with no forecast / line read (no po / pu in the index, e.g.
+    a one-sided line) does not keep its rung on a ue-1204 / role-held prop."""
+    e = [("prizepicks", "pp-145", 14.5, False, None), ("betrivers", "br-245", 24.5, True, "rg-1203"),
+         ("underdog", "ud-225", 22.5, False, None, False), ("fanduel", "fd-275", 27.5, False, None, False)]
+    assert _card(monkeypatch, e, ("prizepicks", "pp-145")) == [14.5]
+
+
+def test_a_withheld_line_an_unheld_record_also_prints_keeps_its_rung(monkeypatch):
+    """cap-3 on one book beside an unheld book at the SAME line: the rung is the unheld record's own valid chance and stays on
+    every sibling card; a line only withheld records offer is dropped. SCOUT_CW_ALL_HELD=0: round 1's drop exactly."""
+    e = [("prizepicks", "pp-145", 14.5, False, None), ("betrivers", "br-245", 24.5, True, "cap-3"),
+         ("fanduel", "fd-245", 24.5, False, None), ("draftkings", "dk-275", 27.5, True, "sg-2")]
+    assert _card(monkeypatch, e, ("prizepicks", "pp-145")) == [14.5, 19.5, 22.5, 24.5]
+    # on a role-held prop the shared line is kept as well (an unheld record prints it); unquoted lines are not
+    e[1] = ("betrivers", "br-245", 24.5, True, "rg-1203")
+    assert _card(monkeypatch, e, ("prizepicks", "pp-145")) == [14.5, 24.5]
+    monkeypatch.setenv("SCOUT_CW_ALL_HELD", "0")
+    assert _card(monkeypatch, e, ("prizepicks", "pp-145")) == [14.5, 19.5, 22.5]
+    # the withheld record's own card shows no ladder at all (so its line never reaches its own card)
+    assert _card(monkeypatch, e, ("betrivers", "br-245")) == []
+
+
+def test_av1_record_with_no_grader_view_renders_its_hold_and_no_chance():
+    """Sports now marks an av-1 hold on a quote with no Grader view (review 2026-12-04): the hub record keeps the hold reason,
+    prints no chance and does not error."""
+    c = dict(GRID[0], x={"b": "av_out", "t": "Ruled out (ESPN injury report)", "v": "av-1", "wh": "cw-1204b"})
+    d, m, q = _doc(c)
+    q = {k: v for k, v in q.items() if k != "f"}                        # no forecast, no line read
+    rec, x = ws.record_of(c["league"], d, m, q, {})
+    assert _pcts(rec["scout"]) == [] and x["po"] is None and x["pu"] is None
+    assert (rec["scout"].get("hold") or {}).get("reason") or (rec["scout"].get("hold") or {}).get("short")

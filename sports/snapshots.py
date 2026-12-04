@@ -1196,7 +1196,9 @@ def build(con, league, now=None, base=None, history=True, results=True):
                     lad, why, chart = pmf_ladder(fc, saved, ladder_lines(fc.line, spec["shape"], book_lines)), None,                         pmf_chart(saved)
                 lad, n_wh = board_view.drop_withheld_rungs(lad, wl, keep)
                 ue_counts["ladder_rungs_withheld"] += n_wh
-                fdetail[fid] = {"ladder": lad, "ladder_withheld": why, "pmf": chart}
+                # cw-1204b review (2026-12-04): on a ue-1204 / role-held row the distribution chart is withheld too - its
+                # bins are the unsupported distribution's chances (the sheet reader uses the forecast's own saved PMF, not this)
+                fdetail[fid] = {"ladder": lad, "ladder_withheld": why, "pmf": chart if keep is None else None}
         pfile = {
             **base_meta, "player_id": pid, "player": p.name if p else (rows[0]["player"] if rows else pid),
             "position": p.position if p else None, "role": roles_.get(pid), "player_record_id": None, "status": p.status if p else None,
@@ -1382,6 +1384,9 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
         if sv is None:
             if avail:
                 q["x"] = availability.x_of(avail)
+                # cw-1204b review (2026-12-04): marked too - the classic sheet may add a line read to this quote (an alternate
+                # with no forecast); a held, marked quote prints none (no chance here, so the mark changes nothing else)
+                board_view.withhold_mark(league, q["x"], None, None, (), None, None)
                 if q.get("record_id"):
                     out.append({"at": now, "event_id": row["event_id"], "key": row["key"], "player": row.get("player"),
                                 "player_id": row["player_id"], "stat": row["stat"], "platform": q.get("platform"),
@@ -1419,8 +1424,10 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
             grade_rules.mark_quote(league, row, q, x, opens,    # mvlean-1 (NBA, default off): moved toward Grader's side
                                    (forecasts.get(fid or "") or {}).get("forecast_at"))   # -> Lean (same test as the record)
         # cw-1204 / cw-1204b: the mark is stamped on the FINAL x - after av-1 and os-2 replace it - so every held quote
-        # (any x.b) carries it (quote_x's own mark is re-derived here; idempotent)
-        board_view.withhold_mark(league, x, model, codes, (po, pu) + raw, mu, line)
+        # (any x.b) carries it (quote_x's own mark is re-derived here; idempotent). SPORTS_CW_ALL_HELD=0: only av-1 is
+        # re-stamped, exactly as round 1 (an os-2 side hold then carries no mark, as before)
+        if avail or board_view.cw_all_held_on():
+            board_view.withhold_mark(league, x, model, codes, (po, pu) + raw, mu, line)
         q["x"] = x
         if code:
             out.append({"at": now, "event_id": row["event_id"], "key": row["key"], "player": row.get("player"),

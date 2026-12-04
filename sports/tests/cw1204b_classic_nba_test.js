@@ -55,4 +55,30 @@ lines.forEach(function (x) {
   else ok(x.po === null && x.pu === null, "book lines: held " + x.rid + " has no chance " + JSON.stringify(x));
 });
 ok(lines.some(function (x) { return x.rid !== "r4"; }), "a held book line is listed " + JSON.stringify(lines.map(function (x) { return x.rid; })));
+// review 2026-12-04: an av-1 (ruled out) player's alternate with no forecast of its own - the sheet gives it a line read (lr)
+// from the market's distribution; guard_row now marks its av-1 hold, so the classic board / sheet print no chance for it
+const avq = {r: "r5", p: "prizepicks", l: 20.5, v: "goblin", o: [1, 0], t: t, g: 0,
+             lr: {f: "f1", ln: 14.5, po: 0.12, pu: 0.88, pp: 0, via: "pmf"}, x: {b: "av_out", t: "Ruled out", v: "av-1", wh: "cw-1204b"}};
+ok(T.chanceWithheld(avq) === true, "av-1 predicate");
+const ra = T.propRow(m, avq, {fc: fc, view: {}, now: now});
+ok(ra.chanceWithheld === true && ra.held === "Ruled out", "av-1 row keeps its hold " + JSON.stringify(ra));
+ok(ra.scout === null || (ra.scout.po === null && ra.scout.pu === null), "av-1 chances cleared " + JSON.stringify(ra.scout));
+const ah = T.graderChances(ra, ra.scout);
+ok(String(ah).indexOf("%") < 0 && String(ah).indexOf("NaN") < 0, "av-1 board cell " + ah);
+const DA = {league: "nba", events: D.events, fc: fc, view: {},
+            markets: [{k: m.k, e: "e1", pid: "p1", n: "Bench Guard", st: "points", sl: "Points", q: [avq]}]};
+const ar = SH.buildRows(DA, now);
+ok(ar.length === 1, "one av-1 sheet row " + ar.length);
+ar.forEach(function (row) {
+  ["over", "under"].forEach(function (s) {
+    const c = SH.chanceCell(row, s);
+    ok(c.p === null && c.txt === "—", "av-1 sheet " + s + " prints no chance " + JSON.stringify(c));
+  });
+});
+// the same quote WITHOUT the mark (round 2 before the review fix) printed the line read's chance - the gap this closes
+const unmarked = JSON.parse(JSON.stringify(avq)); delete unmarked.x.wh;
+const ru = T.propRow(m, unmarked, {fc: fc, view: {}, now: now});
+ok(!ru.chanceWithheld && ru.scout && ru.scout.pu === 0.88, "unmarked av-1 alternate would print " + JSON.stringify(ru.scout));
+const cu = SH.chanceCell(SH.buildRows({league: "nba", events: D.events, fc: fc, view: {}, markets: [{k: m.k, e: "e1", pid: "p1", n: "Bench Guard", st: "points", sl: "Points", q: [unmarked]}]}, now)[0], "under");
+ok(cu.p !== null, "unmarked av-1 sheet cell would print " + JSON.stringify(cu));
 console.log("ok cw1204b classic nba");

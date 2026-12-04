@@ -150,8 +150,8 @@ def test_av1_hold_is_marked(monkeypatch):
     with_fc = [q for q in held if snapshots.scout_view(q, fix["forecasts"]) is not None]
     assert with_fc and all(q["x"]["wh"] in ("cw-1204", "cw-1204b") for q in with_fc)   # role-condition rows keep cw-1204
     assert sum(q["x"]["wh"] == "cw-1204b" for q in with_fc) >= 10
-    # a quote with no Grader view has no chance to withhold: av-1's hold as main writes it (nothing to mark)
-    assert all("wh" not in q["x"] for q in held if q not in with_fc)
+    # review 2026-12-04: a quote with no Grader view is marked too (the classic sheet may add a line read to it)
+    assert all(q["x"].get("wh") == "cw-1204b" for q in held if q not in with_fc)
 
 
 def test_replay_diff_is_only_the_mark(monkeypatch):
@@ -284,7 +284,8 @@ def test_picks_check_and_pool_read_the_persisted_mark():
     from sports.slips import pool
     assert "grade_rules.withheld(o.league, rid)" in inspect.getsource(picks.check)
     src = inspect.getsource(pool._evaluate)
-    assert 'if board_view.chance_withhold_on() and grade_rules.withheld(o.league, rid):' in src
+    assert 'wh = grade_rules.withheld(o.league, rid) if board_view.chance_withhold_on() else None' in src
+    assert 'if wh and (wh == board_view.CW_VERSION or board_view.cw_all_held_on()):' in src
     assert src.index("grade_rules.withheld(o.league, rid)") > src.index("g = guard_reason(")
 
 
@@ -323,3 +324,138 @@ def test_classic_pages_print_no_chance_on_held_nba_rows():
     r = subprocess.run(["node", str(here / "cw1204b_classic_nba_test.js"), str(web)], capture_output=True, text=True,
                        timeout=60)
     assert r.returncode == 0 and "ok cw1204b classic nba" in r.stdout, r.stdout + r.stderr
+
+
+# ------------------------------------------------------------------------- review fixes (2026-12-04, round 2 reviews)
+def test_free_lines_count_only_quotes_that_print_a_chance():
+    """A line is free only when a quote there has a Grader view and no hold; a no-x quote (no forecast / line read) and a
+    one-sided cap-2 alternate (no x) print nothing, so their rungs are not kept on a ue-1204 / role-held row."""
+    row = {"quotes": [{"line": 3.5, "x": {"b": "unsupported", "wh": "cw-1204"}},          # held-only line
+                      {"line": 2.5, "x": {"v": "cf-2", "ln": "under"}},                     # unheld with a chance
+                      {"line": 5.5}],                                                       # no x: no chance printed
+           "alternates": [{"line": 1.5, "one_sided": True}]}                                # one-sided: no x
+    assert bv.free_lines(row) == {2.5}
+    assert bv.unheld_lines_if_unsupported(row) == {2.5}
+    lad = [{"line": ln, "p_over": 0.2} for ln in (0.5, 1.5, 2.5, 3.5, 4.5, 5.5)]
+    kept, n = bv.drop_withheld_rungs(lad, bv.withheld_lines(row), bv.unheld_lines_if_unsupported(row))
+    assert [r["line"] for r in kept] == [2.5] and n == 5
+
+
+def test_a_withheld_line_an_unheld_quote_also_prints_keeps_its_rung(monkeypatch):
+    """cap-3 on one book beside an unheld book at the SAME line: the rung is the unheld quote's own valid chance - kept on every
+    sibling card (the held quote's own card shows no ladder at all). A line only held quotes offer is still dropped."""
+    row = {"quotes": [{"line": 24.5, "x": {"b": "cap", "wh": "cw-1204b"}}, {"line": 24.5, "x": {"v": "cf-2", "ln": "over"}},
+                      {"line": 26.5, "x": {"b": "l10_contra", "wh": "cw-1204b"}}, {"line": 22.5, "x": {"v": "cf-2"}}]}
+    assert bv.withheld_lines(row) == {26.5}
+    lad = [{"line": ln, "p_over": 0.4} for ln in (22.5, 24.5, 26.5)]
+    assert [r["line"] for r in bv.drop_withheld_rungs(lad, bv.withheld_lines(row))[0]] == [22.5, 24.5]
+    monkeypatch.setenv("SPORTS_CW_ALL_HELD", "0")                       # rollback: round 1's drop (every marked line)
+    assert bv.withheld_lines(row) == {24.5, 26.5}
+
+
+def test_build_withholds_the_distribution_chart_on_unsupported_rows():
+    """Source pin (the build loop needs a full NFL world): with a keep set (ue-1204 / role-held row) the forecast detail
+    carries no PMF chart - its bins add up to the withheld chances; other rows keep it."""
+    import inspect
+    src = inspect.getsource(snapshots.build)
+    assert '"pmf": chart if keep is None else None}' in src
+
+
+def _guard_world(monkeypatch, quote_x, side):
+    monkeypatch.setattr(snapshots, "scout_view", lambda q, fcs: (0.12, 0.88, 1.2, "sm-1", "f1", None))
+    monkeypatch.setattr(bv, "quote_x", lambda *a, **k: (dict(quote_x), None))
+    monkeypatch.setattr(bv, "calibrated", lambda *a, **k: None)
+    monkeypatch.setattr(bv, "cal_unfitted", lambda *a, **k: None)
+    monkeypatch.setattr(bv, "market_at", lambda *a, **k: None)
+    monkeypatch.setattr(grade_rules, "side_hold", lambda q, x: dict(side) if side else None)
+    monkeypatch.setattr(grade_rules, "mark_quote", lambda *a, **k: None)
+    row = {"event_id": "nfl:e1", "key": "k", "player": "P", "player_id": "nfl:p", "stat": "rush_att", "market": None,
+           "quotes": [{"platform": "prizepicks", "record_id": "r1", "line": 3.5, "forecast_id": "f1"}]}
+    snapshots.guard_row("nfl", row, {"f1": {"forecast_id": "f1", "reason_codes": IN}}, None, "T")
+    return row["quotes"][0]["x"]
+
+
+def test_os2_side_hold_mark_follows_the_all_held_switch(monkeypatch):
+    """The final re-stamp (after os-2 replaces x) runs only with SPORTS_CW_ALL_HELD on (or av-1): with it off, an os-2 side
+    hold carries no mark - round 1 exactly - even where round 1's own condition (rg-1203 role: mu 1.2 vs line 3.5) holds."""
+    side = {"b": "side", "t": "Side not offered", "v": "os-2"}
+    assert _guard_world(monkeypatch, {"v": "cf-2", "ln": "under"}, side)["wh"] == "cw-1204"
+    monkeypatch.setenv("SPORTS_CW_ALL_HELD", "0")
+    assert "wh" not in _guard_world(monkeypatch, {"v": "cf-2", "ln": "under"}, side)
+
+
+def test_av1_quote_with_no_grader_view_is_marked_and_rollback_restores_round1(monkeypatch):
+    fcs = {}
+    row = {"event_id": "nba:e1", "key": "k", "player": "P", "player_id": "nba:p", "stat": "points", "market": None,
+           "quotes": [{"platform": "prizepicks", "record_id": "r9", "line": 20.5}]}
+    snapshots.guard_row("nba", row, fcs, None, "T", avail="av_out")
+    assert row["quotes"][0]["x"]["wh"] == "cw-1204b" and row["quotes"][0]["x"]["b"] == "av_out"
+    assert grade_rules.withheld_of([row]) == {"r9": "cw-1204b"}         # persisted: pool / tracked picks refuse it
+    monkeypatch.setenv("SPORTS_CW_ALL_HELD", "0")
+    row["quotes"][0].pop("x")
+    snapshots.guard_row("nba", row, fcs, None, "T", avail="av_out")
+    assert "wh" not in row["quotes"][0]["x"]
+    row["event_id"], row["quotes"][0]["x"] = "nfl:e1", None
+    snapshots.guard_row("nfl", row, fcs, None, "T", avail="av_out")     # NFL, no view: round 1's condition cannot fire
+    assert "wh" not in row["quotes"][0]["x"]
+
+
+def test_pool_rollback_refuses_only_round1_marks_at_once(tmp_path, monkeypatch):
+    """SPORTS_CW_ALL_HELD=0 takes effect at once in the pool (before the next snapshot rewrites grade_marks.json): a cw-1204b
+    mark no longer refuses the leg, a round-1 cw-1204 mark still does (= picks.check's withheld_at_track)."""
+    from sports import store
+    from sports.slips import pool
+    from sports.tests import slip_world as w
+    con = store.connect()
+    try:
+        legs = w.world(con, [("g1", "H1", 1, "over", 0.62), ("g2", "H2", 2, "over", 0.62)])
+        root = tmp_path / "snaps"
+        (root / "nba").mkdir(parents=True)
+        rows = [{"quotes": [{"record_id": legs["g1"][0], "x": {"b": "cap", "wh": "cw-1204b"}},
+                            {"record_id": legs["g2"][0], "x": {"b": "cap", "wh": "cw-1204"}}]}]
+        snapshots.write_grade_marks(root / "nba", {"league": "nba"}, rows)
+        monkeypatch.setattr(snapshots, "snap_root", lambda: root)
+        monkeypatch.setattr(grade_rules, "_WH", {})
+        assert pool.build(con, "nba", "underdog", now=w.NOW)["legs"] == []
+        monkeypatch.setenv("SPORTS_CW_ALL_HELD", "0")
+        assert {l["player_id"].split(":")[-1] for l in pool.build(con, "nba", "underdog", now=w.NOW)["legs"]} == {"g1"}
+    finally:
+        con.close()
+
+
+def test_picks_check_passes_the_persisted_mark(monkeypatch):
+    """Behaviour of picks.check's `marked` argument on a real store: an ordinary supported NBA quote with no sanity hold is
+    tracked; once grade_marks.json lists its record id (grade_rules.withheld) as cw-1204b - a cap-3 / gate / os-2 hold
+    sanity.json never logs - tracking is refused with chance_withheld."""
+    import json as _json
+    from sports import picks, store, web
+    from sports.contracts.schema import Forecast
+    from sports.tests import slip_world as w
+    pipe.production_containment(monkeypatch)
+    monkeypatch.setattr(web, "_CACHE", {})
+    monkeypatch.setattr(picks, "clock", lambda: w.NOW)
+    con = store.connect()
+    try:
+        store.put(con, w.ev(1))
+        o = w.offer("in1", "T1", 1)
+        rid = store.put(con, o)["record_id"]
+        f0 = w.forecast(rid, o, side="under", p=0.62, model="sm-1")
+        f = Forecast.build(**{k: v for k, v in f0.__dict__.items() if k != "forecast_id"} | {"reason_codes": tuple(IN),
+                                                                                              "projection_mean": 14.0})
+        store.put(con, f)
+
+        def track():
+            item = {"platform": "underdog", "record_id": rid, "side": "under", "forecast_id": f.forecast_id,
+                    "shown": {"p_over": f.p_over, "p_under": f.p_under, "p_push": f.p_push}, "surface": "card"}
+            code, body, _ = web.dispatch(web.Request(path="/api/sports/picks/track", method="POST", query={},
+                                                     body=_json.dumps({"picks": [item]}).encode(), member="m1",
+                                                     role="member"))
+            assert code == 200
+            return _json.loads(body)["results"][0]
+        monkeypatch.setattr(grade_rules, "withheld", lambda lg, r: None)
+        assert track().get("ok") is True
+        monkeypatch.setattr(grade_rules, "withheld", lambda lg, r: "cw-1204b" if r == rid else None)
+        got = track()
+        assert got.get("code") == "chance_withheld" and not got.get("ok"), got
+    finally:
+        con.close()

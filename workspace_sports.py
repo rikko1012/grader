@@ -1395,7 +1395,10 @@ def cw_all_held_on():
 def withheld_lines_of(snap, x, keep_out=None):
     """cw-1204: {line} of this prop's records (every book, same event / player / stat / period) whose chance is withheld.
     keep_out (a list, optional, cw-1204b): gets one item - None, or when a record of the prop is withheld under ue-1204 /
-    a role hold, the {line} of the prop's records that are NOT withheld (the card ladder keeps only those rungs)."""
+    a role hold, the {line} of the prop's records that PRINT a chance (the card ladder keeps only those rungs).
+    cw-1204b review (2026-12-04, SCOUT_CW_ALL_HELD on): a "free" line is one a record prints a chance at (not withheld, a
+    chance in the index - never a record with no forecast / line read); a withheld line that is also free is NOT dropped (its
+    rung is the unheld record's own valid chance; the withheld record's own card shows no ladder at all)."""
     out, free, unsupported = set(), set(), False
     for bk, i in snap["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []):
         o = snap["index"].get((bk, i))
@@ -1404,13 +1407,14 @@ def withheld_lines_of(snap, x, keep_out=None):
         if o.get("wh"):
             out.add(_line6(o.get("l")))
             unsupported = unsupported or o.get("hv") in ROW_UNSUPPORTED_HV
-        else:
+        elif o.get("po") is not None or o.get("pu") is not None:
             free.add(_line6(o.get("l")))
     out.discard(None)
     free.discard(None)
+    on = cw_all_held_on()
     if keep_out is not None:
-        keep_out.append(free - out if unsupported and cw_all_held_on() else None)
-    return out
+        keep_out.append(free if unsupported and on else None)
+    return out - free if on else out
 
 
 def line_doc(srv, lg, book, rid):
@@ -1468,6 +1472,10 @@ def line_doc(srv, lg, book, rid):
         if (wl or keep is not None) and det.get("ladder"):
             doc["sports_card"] = dict(doc["sports_card"], detail=dict(det, ladder=[
                 r for r in det["ladder"] if _line6(r.get("line")) not in wl and (keep is None or _line6(r.get("line")) in keep)]))
+        if keep is not None and doc["sports_card"]["detail"].get("bins"):
+            # cw-1204b review (2026-12-04): the distribution chart of a ue-1204 / role-held prop is withheld on every card
+            # (its bins add up to the withheld chances; covers a player file built before Sports dropped it)
+            doc["sports_card"] = dict(doc["sports_card"], detail=dict(doc["sports_card"]["detail"], bins=[]))
     lvu = line_vs_usual(x, player)                  # lu-1 (weight 0): absent when Sports sent no usual line for this exact line
     if lvu:
         doc["line_vs_usual"] = lvu
