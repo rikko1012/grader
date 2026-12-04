@@ -92,7 +92,7 @@ def test_decision_strip_prints_the_board_rows_chance_never_a_raw_sub_50_beside_a
                 excl_sub50 += 1
                 assert "%.1f%%" % (s["p_side"] * 100) not in o["dec"], (c["name"], o["dec"])
         else:
-            assert title.startswith("Forecast chance · "), c["name"]
+            assert title.startswith("Grader chance (model estimate) · "), c["name"]   # caption audit 2026-12-04
     assert seen >= 12 and excl_sub50 >= 4                                    # the reviewer's rows: raw < 50%, lettered
 
 

@@ -233,7 +233,7 @@ console.log(JSON.stringify({de: H.edgeValue(excl), ce: H.belowChip(excl), di: H.
     o = json.loads(r.stdout.strip().splitlines()[-1])
     assert abs(o["de"] - (0.52 - 0.5425) * 100) < 1e-9 and abs(o["di"] - (0.53 - 0.5425) * 100) < 1e-9   # raw maths
     assert "Counting a push (5.0%) as no win" in o["ce"] and "52.0%" not in o["ce"] and "54.7%" not in o["ce"]
-    assert "Grader's chance 53.0% is under the 54.3% break-even" in o["ci"]
+    assert "Grader chance (model estimate) 53.0% is under the 54.3% break-even" in o["ci"]   # caption audit 2026-12-04
 
 
 def test_no_stake_exclusion_holds_even_if_a_letter_reaches_a_0u_record(monkeypatch):

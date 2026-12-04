@@ -1390,11 +1390,15 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None):
             q["cal"] = ca
             po, pu = ca["po"], ca["pu"]
         model_pp = (ca or {}).get("pp", vpp)              # = mb-1's model_pp (push chance at this line)
+        codes = (forecasts.get(fid or "") or {}).get("reason_codes")      # ue-1204 / cw-1204: the source forecast's
+        bx = (board_view.exact_line_books(q, (row.get("quotes") or []) + (row.get("alternates") or []), now)
+              if board_view.unsupported_check(league, model, codes, (po, pu) + raw) else None)   # report + text only
         x, code = board_view.quote_x(league, row["stat"], po, pu, mu, line, mkc, l10, iv, raw=raw, view=view_row,
                                      now=now, platform=q.get("platform"), own_po=board_view.own_chance(q),
-                                     model_pp=model_pp, calfb=calfb)
+                                     model_pp=model_pp, calfb=calfb, model=model, reason_codes=codes, books=bx)
         if avail:                                        # av-1: ruled out / inactive - no side, letter, stake or leg
             x, code = availability.x_of(avail), avail
+            board_view.withhold_mark(league, x, model, codes, (po, pu) + raw, mu, line)     # cw-1204 (held + unsupported)
         else:
             x = grade_rules.side_hold(q, x) or x         # os-2 (SPORTS_PP_SIDE_HOLD): no letter on a side PP does not list
             grade_rules.mark_quote(league, row, q, x, opens,    # mvlean-1 (NBA, default off): moved toward Grader's side
@@ -1406,7 +1410,9 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None):
                         "record_id": q.get("record_id"), "line": line, "projection": mu, "p_over": po,
                         "p_under": pu, "lean": board_view.lean_of(*board_view.side_chances(league, po, pu, model_pp), mu, line), "l10": l10, "model": model,
                         "forecast_id": fid, "via": "forecast" if q.get("forecast_id") == fid else "line_read",
-                        "reason": code, "rule": availability.VERSION if avail else board_view.SANITY_VERSION})
+                        "reason": code, "rule": availability.VERSION if avail else board_view.UE_VERSION
+                        if code == board_view.UE_CODE else board_view.SANITY_VERSION,
+                        **({"books": bx} if bx and code == board_view.UE_CODE else {})})
     return out
 
 

@@ -230,7 +230,7 @@
     var html = '<span class="sc-lg-long">' + V.esc(labels.join(' · ')) + ': games that went Grader’s side at this line</span>' +
       '<span class="sc-lg-short">Hit rate on Grader’s side, this line</span>' +
       '<span class="sc-key"><i class="g" aria-hidden="true"></i>60%+ <i aria-hidden="true"></i>40–59% <i class="p" aria-hidden="true"></i>under 40%</span>' +
-      (et ? '<span class="sc-lg-edge" title="' + V.esc(et) + '">Edge: ' + V.esc(et.replace(/^(?:Grader|Scout) chance/, 'Grader’s chance')) + '</span>' : '');
+      (et ? '<span class="sc-lg-edge" title="' + V.esc(et) + '">Edge: ' + V.esc(et.replace(/^(?:Grader|Scout) chance/, 'Grader chance (model estimate)')) + '</span>' : '');
     if (!lg) {
       lg = document.createElement('p');
       lg.id = 'sc-bd-legend';

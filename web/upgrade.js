@@ -1462,7 +1462,7 @@
         if (head && !head.dataset.u) {
           head.dataset.u = "1";
           head.setAttribute("aria-hidden", "false");
-          head.innerHTML = "<span>Grade</span><span>Player</span><span>Market</span><span>Line</span><span>Proj</span><span>Pick · chance</span><span>Hit rate</span><span>Books</span><span>Stake</span><span></span>";
+          head.innerHTML = "<span>Grade</span><span>Player</span><span>Market</span><span>Line</span><span>Proj</span><span title=\"Pick · Grader chance (model estimate)\">Pick · chance</span><span>Hit rate</span><span>Books</span><span>Stake</span><span></span>";
         }
         const groups = new Map();
         [...list.querySelectorAll(".brow2.crow[data-bl]")].forEach((el) => {
@@ -1540,7 +1540,7 @@
   function lolRows() {
     const shown = rows().slice(0, visibleLimit), groups = new Map();
     shown.forEach((x) => { const k = [matchKey(x), x.player, x.stat, x.scope].join("|"); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); });
-    const head = '<div class="u-row u-head"><span>Grade</span><span>Player</span><span>Market</span><span>Line</span><span>Proj</span><span>Pick · chance</span><span>Hit rate</span><span>Books</span><span>Stake</span><span></span></div>';
+    const head = '<div class="u-row u-head"><span>Grade</span><span>Player</span><span>Market</span><span>Line</span><span>Proj</span><span title="Pick · Grader chance (model estimate)">Pick · chance</span><span>Hit rate</span><span>Books</span><span>Stake</span><span></span></div>';
     return `<div class="u-rows">${head}${[...groups.entries()].map(([k, g]) => {
       const id = "u-alt-" + hash(k), open = ALTS.has(k), more = g.length - 1;
       return lolRow(g[0], false, more ? altButton(k, id, more, open) : "") + (more ? `<div class="u-alts" id="${id}"${open ? "" : " hidden"}>${g.slice(1).map((x) => lolRow(x, true)).join("")}</div>` : "");
