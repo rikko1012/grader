@@ -92,6 +92,8 @@ def _cs2(rec, memo):
     """-> (headshot url, team logo url, opponent logo url) for one CS2 record, "" where not ready. Exact HLTV ids, resolved in
     the background (img_hltv): memory only here. One lookup per player / team per build (a board has several rows a player)."""
     import img_hltv
+    if not img_hltv.on():                              # SCOUT_IMG_HLTV=0: no lookup is queued, no CS2 picture is listed
+        return "", "", ""
     pl = rec.get("player") or {}
 
     def listed(kind, hid):

@@ -29,6 +29,7 @@ Bounded (production memory sits at its limit):
     a picture (tried once, never read again for that id), not a failure.
 """
 import html as _html
+import os
 import re
 import threading
 import time
@@ -419,8 +420,15 @@ def run():
                     _NEED.move_to_end(k)
 
 
+def on():
+    """Rollback switch: SCOUT_IMG_HLTV=0 stops every HLTV lookup and lists no CS2 picture (the monogram again). Default on."""
+    return os.environ.get("SCOUT_IMG_HLTV", "1") != "0"
+
+
 def run_due():
     """The warmer's hook (img_cache.STEPS): at most one run every RUN_GAP_S; a failure waits FAIL_GAP_S and caches nothing."""
+    if not on():
+        return
     now = time.time()
     if now < _NEXT[0]:
         return

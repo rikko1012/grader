@@ -476,3 +476,16 @@ def test_one_slow_name_keeps_the_answers_before_it(monkeypatch):
     ih._NEXT[0] = 0.0
     ih.run_due()
     assert len(ih._IDENT) == 2                                            # "b" got through behind it
+
+
+def test_rollback_switch_stops_lookups_and_lists_nothing(monkeypatch):
+    """SCOUT_IMG_HLTV=0: the warmer's step never opens the database and a CS2 record lists no picture and queues no lookup."""
+    ih.reset()
+    monkeypatch.setenv("SCOUT_IMG_HLTV", "0")
+    monkeypatch.setattr(ih, "_connect", lambda: pytest.fail("no lookup while the switch is off"))
+    ih._WANT[("t", "x")] = ("t", "x", "")
+    ih.run_due()
+    ih._WANT.clear()
+    assert ix._cs2({"player": {"name": "vargo", "team": "Alpha", "opponent": "Beta"}}, {}) == ("", "", "")
+    assert not ih._WANT
+    ih.reset()

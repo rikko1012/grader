@@ -59,3 +59,54 @@ def test_700_members_get_fonts_and_map_photos(big_queue, env, monkeypatch):
             assert r.status != 200, bad
     finally:
         c.close()
+
+
+def test_700_members_get_cs2_hltv_pictures(big_queue, env, monkeypatch, tmp_path):
+    """2026-12-04: the CS2 picture routes under 700 at once - the board's picture list, a stored player photo and both team logos
+    (200, exact bytes), then 304 on the ETag, 404 for an id with no stored file and for a token that is not a number. Stored
+    files only: no upstream call and no database on a member's request."""
+    import json
+    import img_cache as ic
+    from tests.test_ui_v3_faces_browser import seed_cs2_hltv
+    for k in ("SCOUT_UPGRADE", "SCOUT_UI_V3", "SCOUT_V3_FACES"):
+        monkeypatch.setenv(k, "1")
+    from tests import test_ui_v3_faces_browser as fb
+    for k in fb.FLAGS:
+        monkeypatch.setenv(k, "1")
+    monkeypatch.setattr(whop_auth, "cookie_valid", lambda v: bool(v and v.startswith("good-")))
+    seed_cs2_hltv(monkeypatch, tmp_path, "vargo")
+    monkeypatch.setattr(ic, "_http_get", lambda url: pytest.fail("a member request never calls upstream: " + url))
+    paths = ("/img/index/cs2.json", "/img/p/cs2/990101.webp", "/img/t/cs2/990700.webp", "/img/t/cs2/990800.webp")
+    want = {p: hashlib.sha256(ic.answer(p)[1]).hexdigest() for p in paths[1:]}
+
+    def member(i):
+        path = paths[i % len(paths)]
+        c = http.client.HTTPConnection("127.0.0.1", env.port, timeout=120)
+        try:
+            c.request("GET", path, headers={"Cookie": f"{whop_auth.COOKIE}=good-m{i}"})
+            r = c.getresponse()
+            raw = r.read()
+            return path, r.status, r.getheader("Content-Type"), raw, r.getheader("ETag")
+        finally:
+            c.close()
+
+    with ThreadPoolExecutor(N) as ex:
+        res = list(ex.map(member, range(N)))
+    assert all(s == 200 for _, s, _, _, _ in res), sorted({s for _, s, _, _, _ in res})
+    for path, _, ctype, raw, etag in res:
+        if path.endswith(".json"):
+            assert json.loads(raw)["p"], path
+        else:
+            assert ctype == "image/webp" and hashlib.sha256(raw).hexdigest() == want[path] and etag, (path, ctype)
+    c = http.client.HTTPConnection("127.0.0.1", env.port, timeout=30)
+    try:
+        etag = next(e for p, _, _, _, e in res if p == paths[1])
+        c.request("GET", paths[1], headers={"Cookie": f"{whop_auth.COOKIE}=good-x", "If-None-Match": etag})
+        r = c.getresponse(); r.read()
+        assert r.status == 304
+        for bad in ("/img/p/cs2/990999.webp", "/img/p/cs2/abc.webp", "/img/t/cs2/../x.webp"):
+            c.request("GET", bad, headers={"Cookie": f"{whop_auth.COOKIE}=good-x"})
+            r = c.getresponse(); r.read()
+            assert r.status == 404, (bad, r.status)
+    finally:
+        c.close()
