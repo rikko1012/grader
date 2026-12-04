@@ -310,3 +310,87 @@ def test_layout2_states_at_every_width(browser, env, monkeypatch, size):
         assert not p.errors, p.errors
     finally:
         c.close()
+
+
+# ---------------------------------------------------------------- cl-5: loading, error, missing image, old price, unavailable side
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_layout2_loading_error_and_missing_image(browser, env, monkeypatch, size):
+    import json as _json, datetime as _dt
+    setup(env, monkeypatch, "dark")
+    c, p = l2_page(browser, env, size, "dark")
+    w = size["width"]
+
+    def pick(sport, q):
+        p.locator(f'#hub-sports [data-id={sport}]').click()
+        p.wait_for_function(f"[...document.querySelectorAll('#hub-rows tr[data-record]')].length && [...document.querySelectorAll('#hub-rows tr[data-record]')].every(r => r.dataset.record.startsWith('{sport}|'))")
+        search(p, q)
+        p.wait_for_timeout(300)
+        p.locator('#hub-rows tr[data-record] .h-player').first.click()
+    try:
+        # loading: the line doc is held back; the chart's place is a skeleton, then the chart takes exactly that place
+        gate = {"go": False}
+
+        def slow(route):
+            for _ in range(100):
+                if gate["go"]:
+                    break
+                p.wait_for_timeout(100)
+            route.continue_()
+        p.route("**/api/upgrade/line?*", slow)
+        pick("nba", WANT["nba"][0])
+        p.wait_for_selector("#hub-detail > .v3p-top2 .v3p-c2.is-loading", timeout=15000)
+        skel = p.evaluate("document.querySelector('#hub-detail .v3p-c2__skel').getBoundingClientRect().height")
+        assert skel >= 150, skel
+        shot(p, f"state-loading-nba-{w}")
+        gate["go"] = True
+        p.wait_for_selector("#hub-detail .v3p-c2:not(.is-loading) .v3p-c2__bar", timeout=20000)
+        p.unroute("**/api/upgrade/line?*")
+        close(p)
+        # error: research unavailable = the hub's own warning with Retry; no skeleton left spinning, no made-up chart
+        p.route("**/api/upgrade/line?*", lambda route: route.fulfill(status=500, body="{}", content_type="application/json"))
+        p.reload()
+        p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
+        p.wait_for_function("document.querySelector('#hub-sports').textContent.includes('NFL')")
+        pick("nfl", WANT["nfl"][0])
+        p.wait_for_selector("#hub-detail .h-warning [data-hub=detail-retry]", timeout=20000)
+        p.wait_for_timeout(400)
+        assert p.locator("#hub-detail .v3p-c2.is-loading").count() == 0 and p.locator("#hub-detail .v3p-c2__bar").count() == 0
+        shot(p, f"state-error-nfl-{w}")
+        p.unroute("**/api/upgrade/line?*")
+        close(p)
+        # missing image: a map photo that cannot load leaves a readable tile (no broken-image icon), and picking still works
+        p.route("**/v3/photo/*", lambda route: route.abort())
+
+        def old_price(route):
+            resp = route.fetch()
+            doc = resp.json()
+            if isinstance(doc.get("record"), dict) and isinstance(doc["record"].get("offer"), dict):
+                doc["record"]["offer"]["seen_at"] = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            route.fulfill(response=resp, body=_json.dumps(doc), headers={**resp.headers, "content-type": "application/json"})
+        p.route("**/api/upgrade/line?*", old_price)
+        p.reload()
+        p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
+        p.wait_for_function("document.querySelector('#hub-sports').textContent.includes('NFL')")
+        pick("cs2", WANT["cs2"][0])
+        p.wait_for_selector("#hub-detail .v3p-map2", timeout=20000)
+        p.wait_for_timeout(600)
+        assert p.locator("#hub-detail .v3p-map2__art img").count() == 0                 # failed photos are removed, never left broken
+        assert p.locator("#hub-detail .v3p-map2 .v3p-mapname").first.is_visible()
+        tile = p.locator("#hub-detail .v3p-map2:not([disabled]):not(.is-on)").first
+        tile.scroll_into_view_if_needed()
+        tile.click()
+        assert p.locator("#hub-detail .v3p-map2.is-on").count() == 2                    # a third pick replaces the first
+        # an old price says how old it is (the book's own check time), in the line panel
+        assert "h ago" in p.locator("#hub-decision .v3p-lmeta").inner_text()
+        shot(p, f"state-missing-image-cs2-{w}")
+        # the side the member did not pick stays selectable; Add always names the side and line it would add
+        p.evaluate("document.getElementById('hub-detail').scrollTop = 0")
+        p.locator("#hub-decision .h-side-toggle button[data-id=under]").click()
+        p.wait_for_timeout(300)
+        add = p.locator("#hub-decision [data-hub=detail-add]")
+        if add.count():
+            assert "Under" in add.inner_text()
+        no_h_scroll(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()

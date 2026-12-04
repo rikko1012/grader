@@ -1092,7 +1092,8 @@
     if (L2) {
       var hub = document.querySelector('#hub-decision [data-hub="detail-add"]'), note = document.querySelector('#hub-decision .h-dec-act small, #hub-decision > .h-dec-note');
       var on = hub && /\bis-on\b/.test(hub.className);
-      if (hub) return '<div class="sc-dock__ctx">' + who + '<small>' + esc(bookAge(r.offer)) + '</small></div>' + slip + '<button type="button" class="v3p-dock-add' + (on ? ' is-on' : '') + '" data-v3p="add"' + (hub.disabled ? ' disabled' : '') + '>' + esc(on ? 'On slip ✓' : hub.textContent.trim()) + '</button>';
+      var why = hub && hub.disabled && !on && note && note.textContent.trim() ? note.textContent.trim() : '';
+      if (hub) return '<div class="sc-dock__ctx">' + who + '<small' + (why ? ' class="v3p-dock-why"' : '') + '>' + esc(why || bookAge(r.offer)) + '</small></div>' + slip + '<button type="button" class="v3p-dock-add' + (on ? ' is-on' : '') + '" data-v3p="add"' + (hub.disabled ? ' disabled' : '') + '>' + esc(on ? 'On slip ✓' : hub.textContent.trim()) + '</button>';
       return '<div class="sc-dock__ctx">' + who + (note && note.textContent.trim() ? '<small class="v3p-dock-why">' + esc(note.textContent.trim()) + '</small>' : '') + '</div>' + slip;
     }
     return '<div class="sc-dock__ctx">' + who + (sub ? '<small data-v3p-combo>' + esc(sub) + '</small>' : '') + '</div>' + slip;
@@ -1411,6 +1412,12 @@
     var id = box.dataset.id, r = doc ? doc.record : null;
     /* a record missing a part (no event / player / market block) still gets the v3 blocks, with dashes, never a thrown paint */
     if (r && !(r.event && r.player && r.market && r.offer)) r = Object.assign({}, r, {event: r.event || {}, player: r.player || {}, market: r.market || {}, offer: r.offer || {}});
+    if (!r && L2 && box.querySelector('#hub-card-body .h-detail-loading') && !box.querySelector('#hub-card-body .h-warning')) {
+      /* loading: the chart's place is held by a skeleton of the same height, so nothing jumps when the results arrive */
+      box.classList.add('v3p-l2');
+      put(box, 'v3p-top2', chart2Html(null, null, null, id), box.querySelector(':scope > #hub-decision') || head);
+      drop(box, 'v3p-res2'); drop(box, 'v3p-lead'); drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); drop(box, 'v3p-dock'); return;
+    }
     if (!r) { drop(box, 'v3p-top2'); drop(box, 'v3p-res2'); drop(box, 'v3p-lead'); drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); drop(box, 'v3p-dock'); return; }
     try { V.setSport(r.sport); } catch (e) { /* accent only */ }
     /* sports with no headshot get the approved initial avatar beside the hub's own name (added beside, nothing replaced) */
