@@ -233,7 +233,8 @@ def elig_hold(f):
       'failed'   held by elig-1f (or tt-cap-1), or any line on a 1-4-game thin model whose tier never passed;
       'ratio'    held by xrg-1, or any line printing >= 85% with the projection over 2x / under half the line.
     The pure conditions also name a carried letter from before round 2 (elig-1d shows it as Lean) and a policy Lean (ecw-1
-    withholds its chance) - PREREG_ADDENDUM_3 section 4."""
+    withholds its chance) - PREREG_ADDENDUM_3 section 4. 'failed' / 'ratio' follow the rule's own variable on this service
+    (EXPANSION_ELIG_FAILED_THIN / EXPANSION_RATIO_GUARD, units_all), so each rule rolls back alone: =0 on both services."""
     if not f:
         return None
     cap = (f.get('lean_cap') or {}).get('version')
@@ -241,14 +242,15 @@ def elig_hold(f):
         return 'zero'
     if cap == ELIG_HOLD_VERSIONS[1]:
         return 'coverage'
-    if cap in (ELIG_HOLD_VERSIONS[2], TT_CAP_VERSION):
+    failed_on, ratio_on = units_all.elig_failed_thin_on(), units_all.ratio_guard_on()
+    if cap == TT_CAP_VERSION or (cap == ELIG_HOLD_VERSIONS[2] and failed_on):
         return 'failed'
-    if cap == ELIG_HOLD_VERSIONS[3]:
+    if cap == ELIG_HOLD_VERSIONS[3] and ratio_on:
         return 'ratio'
     tier = _thin_few(f)
-    if tier is not None and tier != ELIG_PASSED_TIER:
+    if failed_on and tier is not None and tier != ELIG_PASSED_TIER:
         return 'failed'
-    if ratio_extreme(f):
+    if ratio_on and ratio_extreme(f):
         return 'ratio'
     return None
 

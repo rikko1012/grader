@@ -30,10 +30,10 @@
 - **Preview (offline, saved boards; `PREVIEW.md`):** see the lane's FINAL.md for per-rule counts. Fresh boards 12-04
   00:15Z: tennis 0 letters move; soccer 26 Leans 0.5U -> 0U (elig-1s only).
 - **Round 2 (definitions: `PREREG_ADDENDUM_3.md`, sha256 d839fd93…, written before any round-2 code change):**
-  - `elig-1f` `EXPANSION_ELIG_FAILED_THIN` (sports worker, default ON, rollback `=0`): a thin row with 1-4 player games whose
+  - `elig-1f` `EXPANSION_ELIG_FAILED_THIN` (sports worker AND esports web, default ON, rollback `=0` on BOTH services: the web reads the same variable, so a carried letter is not held there either): a thin row with 1-4 player games whose
     walk-forward tier never passed (failed / close / untested; every tennis thin path) -> Lean 0U (`lean_cap` keeps letter,
     games, tier). After elig-1 / hc-1. Live examples: Shuai Zhang A+ 3U on 2 matches, Cizek, Naw, Talan Lopatic.
-  - `xrg-1` `EXPANSION_RATIO_GUARD` (sports worker, default ON, rollback `=0`): a letter at p_side >= 0.85 with the projection
+  - `xrg-1` `EXPANSION_RATIO_GUARD` (sports worker AND esports web, default ON, rollback `=0` on BOTH services): a letter at p_side >= 0.85 with the projection
     over 2x the line (Over) or under half of it (Under), line >= 1 (extreme_check / rg-1203 constants) -> Lean 0U. Ratio-specific
     settled evidence is 4 rows (inconclusive); the hold rests on the owner's extreme-chance gate and the >= 85% band missing at
     real lines (tennis 63% hit vs 90% printed, soccer 70% vs 93%; `r2/band_evidence.json`). Live: Mina Hodzic BP UD 1.5 Over
@@ -46,10 +46,12 @@
 - **Open owner / orchestrator calls:** (1) elig-1s 0U and elig-1p 0U vs ua-1 "Every prop, Leans 0.5U"; (2) doubles
   walk-forward-passed tier (synthetic lines only) is held by elig-1; (3) the >= 85% band (all paths) misses at real lines
   by ~25 points in both sports: a projection / calibration fix, not built here.
-- **Full rollback to main's display:** `EXPANSION_ELIG_1=0`, `EXPANSION_COVERAGE_HOLD=0`, `EXPANSION_ELIG_FAILED_THIN=0`,
-  `EXPANSION_RATIO_GUARD=0` (sports worker), `EXPANSION_ELIG_ZERO_STAKE=0`, `EXPANSION_ELIG_DISPLAY=0`,
-  `EXPANSION_ELIG_PASSED_STAKE=0`, `EXPANSION_CHANCE_WITHHOLD=0` (esports web), plus `EXPANSION_INGEST_RAMP=0` (sports worker)
-  for research rows.
+- **Per-rule rollback (each pinned by a test, the others stay as they are):** elig-1f = `EXPANSION_ELIG_FAILED_THIN=0` on the
+  sports worker AND the esports web; xrg-1 = `EXPANSION_RATIO_GUARD=0` on both; elig-1p = `EXPANSION_ELIG_PASSED_STAKE=0` (web);
+  ecw-1 = `EXPANSION_CHANCE_WITHHOLD=0` (web: every held kind shows its chance again).
+- **Full rollback to main's display:** `EXPANSION_ELIG_1=0`, `EXPANSION_COVERAGE_HOLD=0`, `EXPANSION_INGEST_RAMP=0` (sports
+  worker), `EXPANSION_ELIG_FAILED_THIN=0`, `EXPANSION_RATIO_GUARD=0` (BOTH services), `EXPANSION_ELIG_ZERO_STAKE=0`,
+  `EXPANSION_ELIG_DISPLAY=0`, `EXPANSION_ELIG_PASSED_STAKE=0`, `EXPANSION_CHANCE_WITHHOLD=0` (esports web).
 
 ## os-3 — unavailable sides and one-sided offers (owner 2026-12-01 item 4; branch claude/sides-1201; display / serving layer, NO model tag change)
 

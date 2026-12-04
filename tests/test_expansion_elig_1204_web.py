@@ -18,7 +18,8 @@ from tests.test_expansion_main_board import adapter, expansion, forecast_fixture
 from tests.test_upgrade_browser import env  # noqa: F401 (fixture the expansion fixture needs)
 
 
-WEB_FLAGS = ('EXPANSION_ELIG_ZERO_STAKE', 'EXPANSION_ELIG_DISPLAY', 'EXPANSION_ELIG_PASSED_STAKE', 'EXPANSION_CHANCE_WITHHOLD')
+WEB_FLAGS = ('EXPANSION_ELIG_ZERO_STAKE', 'EXPANSION_ELIG_DISPLAY', 'EXPANSION_ELIG_PASSED_STAKE', 'EXPANSION_CHANCE_WITHHOLD',
+             'EXPANSION_ELIG_FAILED_THIN', 'EXPANSION_RATIO_GUARD')      # the last two: the worker's rule variables, read here too
 
 
 @pytest.fixture(autouse=True)
@@ -166,7 +167,7 @@ def test_board_and_card_show_the_same_letter_stake_and_reason(expansion, monkeyp
 
 def test_flags_join_the_body_cache_key_only_when_off(monkeypatch):
     base = units_all.key()
-    assert not any(isinstance(x, tuple) and x and x[0] in ('e1s', 'e1d', 'e1p', 'ecw') for x in base)
+    assert not any(isinstance(x, tuple) and x and x[0] in ('e1s', 'e1d', 'e1p', 'ecw', 'e1f', 'xrg') for x in base)
     monkeypatch.setenv('EXPANSION_ELIG_ZERO_STAKE', '0')
     assert units_all.key() == base + (('e1s', False),)
     monkeypatch.setenv('EXPANSION_ELIG_DISPLAY', '0')
@@ -174,6 +175,10 @@ def test_flags_join_the_body_cache_key_only_when_off(monkeypatch):
     monkeypatch.setenv('EXPANSION_ELIG_PASSED_STAKE', '0')
     monkeypatch.setenv('EXPANSION_CHANCE_WITHHOLD', '0')
     assert units_all.key() == base + (('e1s', False), ('e1d', False), ('e1p', False), ('ecw', False))
+    monkeypatch.setenv('EXPANSION_ELIG_FAILED_THIN', '0')
+    monkeypatch.setenv('EXPANSION_RATIO_GUARD', '0')
+    assert units_all.key() == base + (('e1s', False), ('e1d', False), ('e1p', False), ('ecw', False), ('e1f', False),
+                                      ('xrg', False))
 
 
 def test_member_wording_has_no_status_or_hedge_words():
@@ -391,3 +396,94 @@ def test_auto_build_excludes_withheld_and_held_rows():
     from datetime import datetime, timezone
     why = slip_quality.exclusion(rec, datetime(2026, 1, 1, tzinfo=timezone.utc), None, True)
     assert why is not None and why != 'invalid'           # never a leg ('chance' / 'grade' / earlier gates)
+
+
+_CHANCE_KEYS = {'p_side', 'p_over', 'p_under', 'p_push', 'model_p', 'displayed_p', 'shown_p', 'p_shown', 'chance', 'model_chance',
+                'chance_basis', 'shown', 'ev', 'edge'}
+
+
+def _chance_leaks(obj, path=''):
+    """Every chance-bearing key holding a value, anywhere in a member payload."""
+    out = []
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in _CHANCE_KEYS and v is not None:
+                out.append(f'{path}.{k}={v!r}')
+            out += _chance_leaks(v, f'{path}.{k}')
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            out += _chance_leaks(v, f'{path}[{i}]')
+    return out
+
+
+def _chance_texts(f):
+    """The stored chances in the forms a member page could print them (decimal and percent)."""
+    push = f.get('p_push') or 0.0
+    vals = {f['p_side'], f['p_over'] / (1 - push), f['p_under'] / (1 - push)}
+    out = set()
+    for v in vals:
+        out |= {f'{v:.4f}', f'{v:.3f}', f'{100 * v:.1f}%', f'{100 * v:.0f}%', f'{100 * v:.1f} %'}
+    return out
+
+
+@pytest.mark.parametrize('shape', ['xrg1_hodzic', 'zero_burel', 'elig1f_failed_2'])
+def test_withheld_line_leaks_no_chance_on_board_card_or_receipt(expansion, monkeypatch, shape):  # noqa: F811
+    """Owner 2026-12-04: no unsupported percentage on a held row anywhere a member reads it. The board body, the card (record,
+    forecast block, books list) and the receipt payload carry no chance-bearing value and no stored chance as text."""
+    import server
+    extra = {'xrg1_hodzic': dict(grade='Lean', sample=6, lean_cap={'version': 'xrg-1', 'model_letter': 'A+', 'projection': 3.75,
+                                                                  'line': 1.5}),
+             'zero_burel': BUREL,
+             'elig1f_failed_2': dict(grade='A+', sample=2, thin_model={'version': 'thin-t2', 'games': 2, 'tier': 'failed'},
+                                     stake_tier='failed')}[shape]
+    doc = expansion['tennis']
+    offer = doc['offers'][0]
+    research = doc['research'][adapter._key(offer)]
+    f = dict(forecast_fixture(offer, research), units=0.0, **extra)
+    doc.setdefault('forecasts', {})[forecast_key(offer)] = f
+    adapter.reset()
+    body = json.loads(adapter.snapshot(server, 'tennis')['body'])
+    rec = next(r for r in body['records'] if r['player']['name'] == offer['player'] and r['market']['period'] == 'full_game')
+    assert rec['scout']['chance_withheld'] is True and rec['scout']['hold']['short']
+    st, card = adapter.line_doc(server, 'tennis', 'prizepicks', rec['offer']['offer_id'])
+    assert st == 200
+    receipt = wx.payload({'rec': rec}, {'side': rec['scout']['side'], 'line': offer['line'], 'shown_p': None}, {})
+    own_books = [b for b in card['books'] if b.get('row_id') == rec['offer']['offer_id']]
+    for name, part in (('board', rec), ('card.record', card['record']), ('card.forecast', card['forecast']),
+                       ('card.books', own_books), ('receipt', receipt)):
+        assert not _chance_leaks(part), (name, _chance_leaks(part))
+    text = json.dumps([rec, card, receipt], ensure_ascii=False)
+    assert not [t for t in _chance_texts(f) if t in text], [t for t in _chance_texts(f) if t in text]
+    assert rec['scout']['projection'] is not None and rec['offer']['line'] == offer['line']   # line and stats stay
+
+
+# each rule's own rollback on the member page (the worker side is pinned in sports/tests/test_expansion_elig_1204.py):
+# flag -> (the shapes the member page shows as main again, the shapes that stay held / changed exactly as with every flag on)
+ROLLBACK_SHAPES = {
+    'EXPANSION_ELIG_FAILED_THIN': ({'carried_failed_letter_2', 'failed_lean_2', 'elig1f_held'},
+                                   {'carried_zero_letter', 'hc1_held', 'xrg1_held', 'ratio_carried_letter', 'thin_letter_3'}),
+    'EXPANSION_RATIO_GUARD': ({'xrg1_held', 'ratio_policy_lean', 'ratio_carried_letter'},
+                              {'carried_zero_letter', 'hc1_held', 'carried_failed_letter_2', 'elig1f_held', 'thin_letter_3'}),
+    'EXPANSION_ELIG_PASSED_STAKE': ({'thin_letter_3'},
+                                    {'carried_zero_letter', 'carried_failed_letter_2', 'xrg1_held', 'ratio_policy_lean'}),
+}
+
+
+@pytest.mark.parametrize('flag', sorted(ROLLBACK_SHAPES))
+def test_each_round2_rule_rolls_back_alone_on_the_member_page(monkeypatch, flag):
+    """One rule's variable =0 (the others at their defaults): that rule's rows read exactly as on main; every other held row
+    stays exactly as with every flag on. A worker forecast made with the flag off carries no lean_cap: the shapes cover it
+    (carried_failed_letter_2 / ratio_carried_letter are such forecasts)."""
+    main = _main_wx()
+    inputs = _inputs()
+    all_on(monkeypatch)
+    on = _records(wx, inputs)
+    monkeypatch.setenv(flag, '0')
+    one_off = _records(wx, inputs)
+    ref = _records(main, inputs)
+    back, kept = ROLLBACK_SHAPES[flag]
+    for sport in ('soccer', 'tennis'):
+        for s in back:
+            assert one_off[f'{sport}_{s}'] == ref[f'{sport}_{s}'], (flag, sport, s)
+        for s in kept:
+            assert one_off[f'{sport}_{s}'] == on[f'{sport}_{s}'], (flag, sport, s)

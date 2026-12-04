@@ -47,7 +47,8 @@ def key():
     import offer_sides
     return (("ua", enabled()) + offer_sides.key() + (() if elig_zero_stake_on() else (("e1s", False),)) +
             (() if elig_display_on() else (("e1d", False),)) + (() if elig_passed_stake_on() else (("e1p", False),)) +
-            (() if expansion_chance_withhold_on() else (("ecw", False),)))
+            (() if expansion_chance_withhold_on() else (("ecw", False),)) +
+            (() if elig_failed_thin_on() else (("e1f", False),)) + (() if ratio_guard_on() else (("xrg", False),)))
 
 
 ELIG_ZERO_VERSION = "elig-1s"
@@ -58,6 +59,21 @@ def elig_zero_stake_on():
     show a 0U stake (not the Lean floor). Default ON as a containment hold (binding mandate "Lean, 0U"; it overrides ua-1's
     "Leans 0.5U" for these rows only - an open owner call). EXPANSION_ELIG_ZERO_STAKE=0 restores ua-1 exactly."""
     return os.environ.get("EXPANSION_ELIG_ZERO_STAKE", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def elig_failed_thin_on():
+    """elig-1f on the member page (= the worker's sports.expansion_elig.failed_on, same variable): a 1-4-game thin line whose
+    tier never passed is a held line here too (Lean, 0U, no chance), including a letter carried from before the release.
+    Default ON. Rollback of elig-1f = EXPANSION_ELIG_FAILED_THIN=0 on BOTH services (worker: the forecast keeps its letter;
+    web: such a line is no longer treated as held)."""
+    return os.environ.get("EXPANSION_ELIG_FAILED_THIN", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def ratio_guard_on():
+    """xrg-1 on the member page (= the worker's sports.expansion_elig.ratio_on, same variable): a >= 85% line with the
+    projection over 2x / under half the line is a held line here too. Default ON. Rollback of xrg-1 =
+    EXPANSION_RATIO_GUARD=0 on BOTH services."""
+    return os.environ.get("EXPANSION_RATIO_GUARD", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 ELIG_PASSED_VERSION = "elig-1p"
