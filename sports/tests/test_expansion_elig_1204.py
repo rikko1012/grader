@@ -530,39 +530,57 @@ def boards_module():
     return expansion_board
 
 
-# flags-OFF forecast ids of replay_cases() (computed against main a3c58daf's frozen file; pinned so a checkout without that
-# commit - shallow CI - still checks the OFF path byte for byte)
+def _rounded(x):
+    """Floats to 10 significant digits: the pinned fingerprints must not depend on the platform's libm (math.lgamma differs
+    in the last bit between Windows and Linux, which changed exact sha256 ids in CI on 2026-12-04)."""
+    if isinstance(x, float):
+        return float(f'{x:.10g}')
+    if isinstance(x, dict):
+        return {k: _rounded(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_rounded(v) for v in x]
+    return x
+
+
+def _fp(fc):
+    """Forecast fingerprint: model.digest of the forecast without id / made_at, floats rounded (see _rounded). Exact
+    byte-identity with main's frozen file is checked by test_defaults_hold_only_rules_with_a_tested_basis where git has it."""
+    return model.digest(_rounded({k: v for k, v in fc.items() if k not in ('id', 'made_at')}))
+
+
+# flags-OFF forecast fingerprints (_fp) of replay_cases() (exact ids were computed against main a3c58daf's frozen file; pinned
+# as rounded fingerprints so a checkout without that commit - shallow Linux CI - still checks the OFF path, libm-independent)
 OFF_IDS = {
-    'golden': 'ed69ca7b58557eff00c2c8af692e18deb07ba36a22597530b385ab8f9a49c89c',
-    'tennis_count': '9a8cf6b9c19cc6ca73e8e1496a8ccc3740fea3e3a309c0e9c49c6bf7eec5bcfb',
-    'zero_fantasy_tennis_21.5': 'd0d9a73a5efd6cf845361949e68204f4a17d91b67c77d25968f08e063dbdf257',
-    'zero_breakpoints_won_2.5': 'e1a60dc22ff5b93c887d57e775e1521099d86d20e180ff84cb771ce36f758683',
-    'zero_breakpoints_won_4.5': '804fcfcce2d7e7bf730e5d92a75c27cd8bc58d43a6dba2ac8a39ca4d47fc4a11',
-    'zero_t1': '39ec34659732b8ebf3165f4f4a57a804fb9519a925a800d6db67df89878a6354',
-    'thin_bp_2': '2e4cd525a1af65df12d3ea5019056171cd305e863e07b20ec91a4aa07269e95f',
-    'thin_bp_2_new': '2e4cd525a1af65df12d3ea5019056171cd305e863e07b20ec91a4aa07269e95f',
-    'soccer_zero': 'cb271c1695032c8e8242849790d086762e55110c7c120635155e6c0c6cb3089a',
-    'soccer_fm_3': 'edb67ec297637ce0ad5935efa799e5f86766e9d04fa1be4c87b838f4cf63bdd2',
-    'doubles_sets_played': '19cbc0741e03fcaf7225cb15e83498b9756600ddfce5d18477333a7d5269003f',
+    'golden': 'e0c8f802a522c0328d0ef9b1f505f53cd6dbe68baddc7a98799341281426f64b',
+    'tennis_count': 'e927697a6002b4799ec625d9bfcb9099b7e12428cfd9ca9a3ff8ec67786d4605',
+    'zero_fantasy_tennis_21.5': '6454bce7826bc19b9f0a54d0e9be9f048f85d139fd5c84536c9485cbf398a306',
+    'zero_breakpoints_won_2.5': '5956701d818d6d31a203a1f9f8903fa9b77ee9d3a26a7b89a09146fb59ef8e3b',
+    'zero_breakpoints_won_4.5': '954cb2ecf3a9c7e8e45d84e2caf69fc70950c88e305cc34a948eead3fbd595ad',
+    'zero_t1': '52eb87934548973de82fec65e1785dd995bba34efd895da34fd66c7103756b15',
+    'thin_bp_2': 'a22b7c2737bf0cb649b844ef4675f010790ff467369073270c9058573eb940f8',
+    'thin_bp_2_new': 'a22b7c2737bf0cb649b844ef4675f010790ff467369073270c9058573eb940f8',
+    'soccer_zero': '3e631bd9eafa686c82a41d311cdf127a81b249ff0964454c7d387643d080e762',
+    'soccer_fm_3': '76fcbc740a94fe0c84ccf77000385c3b0548b515c821c56b8877350447c32a1d',
+    'doubles_sets_played': '1882989cae32e52151245958995423b32f2a545642b7ef98f24b96fe1f546db9',
     'doubles_games_played': 'af99f7617c40d0fb8a0b9ad981feaa3528cac79446f4980c9e5919fb51f8f01f',
-    'thin_bp_surface': 'b97aa13911df649ee8263b522babcdb588acc7ba8af547fe487d89ef4c4f3a28',
-    'thin_bp_cut': '2e4cd525a1af65df12d3ea5019056171cd305e863e07b20ec91a4aa07269e95f',     # = thin_bp_2 (facts keys never enter ids)
+    'thin_bp_surface': 'c683fa231f1ab9212f8223c59c09a13d5a4cc8ad6a62535c42d53a9744e56bd5',
+    'thin_bp_cut': 'a22b7c2737bf0cb649b844ef4675f010790ff467369073270c9058573eb940f8',     # = thin_bp_2 (facts keys never enter ids)
     # round 2 cases (flags off = main a3c58daf, checked with git show when this pin was written)
-    'soccer_saves_2': 'ad84e972e421590b1c3842859c6d5f534e39d89ec1e4f0008ea252d8542d8ea4',
-    'soccer_sot_3_passed': 'b84e9a9298d6c97c6a0dba93f52b3797d35991576075a0bd987738d1329d6438',
-    'soccer_passes_3_close': 'edb67ec297637ce0ad5935efa799e5f86766e9d04fa1be4c87b838f4cf63bdd2',   # = soccer_fm_3 (facts keys)
-    'tennis_aces_2': '04bc51ac0a07366ebdd52b4bce678f8818f52ee71556d391b43cea5bfa8f7735',
-    'hodzic_shape': '99ac4908f9153e50f3ae44fa5a5e8689c874e00b2753bbdeefe86b335ad0cf47',
-    'soccer_shots_ratio_under': '93eca76aada4a7b7501117181eafd4c7bbd2093ec4c01e501338ea2dad8587e8',
+    'soccer_saves_2': '1a4f0226f5218aaf19627aade46f5623d25a849fe12879c18bca01a32363bf4a',
+    'soccer_sot_3_passed': '27c5e2406e26b336b0ac44812c7e45a2b0aa03be0b65c583ea9bb5f75caff45f',
+    'soccer_passes_3_close': '76fcbc740a94fe0c84ccf77000385c3b0548b515c821c56b8877350447c32a1d',   # = soccer_fm_3 (facts keys)
+    'tennis_aces_2': '0efc67ff8229269680c91dd881177d4ce3ffcce93edd9c6536fa0a65d5481330',
+    'hodzic_shape': 'ff5a732e7902e4a447585e7539e1a9fdc572f73360cc89ad6e4e05b6ee52ed9f',
+    'soccer_shots_ratio_under': '0eb5bd33b7d8313415019f9ef0a9f5d76478d53e5a8aa92a36bad16377b15e93',
 }
 
 
 def test_flags_off_ids_pinned_without_git(monkeypatch):
     off(monkeypatch)
-    got = {name: model.make_forecast(o, copy.deepcopy(f), NOW)[0]['id'] for name, (o, f) in replay_cases().items()}
+    got = {name: _fp(model.make_forecast(o, copy.deepcopy(f), NOW)[0]) for name, (o, f) in replay_cases().items()}
     assert got == OFF_IDS
     on(monkeypatch)
-    now_on = {name: model.make_forecast(o, copy.deepcopy(f), NOW)[0]['id'] for name, (o, f) in replay_cases().items()}
+    now_on = {name: _fp(model.make_forecast(o, copy.deepcopy(f), NOW)[0]) for name, (o, f) in replay_cases().items()}
     assert {k for k in now_on if now_on[k] != OFF_IDS[k]} == set(EXPECTED_ON_DIFF)
 
 
@@ -582,7 +600,7 @@ def test_defaults_hold_only_rules_with_a_tested_basis(monkeypatch):
         if new != old:
             moved[name] = new['lean_cap']['version']
     assert moved == EXPECTED_DEFAULT_DIFF
-    got = {name: model.make_forecast(o, copy.deepcopy(f), NOW)[0]['id'] for name, (o, f) in replay_cases().items()}
+    got = {name: _fp(model.make_forecast(o, copy.deepcopy(f), NOW)[0]) for name, (o, f) in replay_cases().items()}
     for name in DEFAULT_OFF_CASES:
         assert got[name] == OFF_IDS[name], name                     # byte-identical to main by default
 
