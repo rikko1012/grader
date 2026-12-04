@@ -13,6 +13,7 @@ files and never this module or server.py. Memoised per body object / file versio
 page build it once; send_shared keys its ETag + gzip by body identity)."""
 import hashlib
 import hmac
+import json
 import os
 import re
 import threading
@@ -26,7 +27,7 @@ PREVIEW = "/preview/v3"                      # owner only: ?off=1 clears; /previ
 # Bundles: served at /v3/<name>. Order matters (tokens, then components, then the shell, then the page groups).
 BUNDLES = {
     "member.css": ("tokens.css", "components.css", "shell.css", "board.css", "slips.css", "picks.css", "player.css", "account.css", "views.css", "faces.css"),
-    "member.js": ("shell.js", "board.js", "slips.js", "picks.js", "player.js", "account.js", "views.js", "faces.js"),
+    "member.js": ("shell.js", "board.js", "slips.js", "picks.js", "art.js", "player.js", "account.js", "views.js", "faces.js"),
     "record.css": ("tokens.css", "components.css", "shell.css", "record.css"),
     "record.js": ("shell.js", "record.js"),
     "landing.css": ("tokens.css", "components.css", "shell.css", "landing.css"),
@@ -43,6 +44,16 @@ FONT = frozenset(("inter-latin", "inter-latin-ext", "manrope-latin", "manrope-la
 # cl-4 (2026-12-03): CS2 map photos on the card's map tiles (web/v3/photo, manifest.json beside them records source and basis).
 PHOTO = frozenset(f"map-{m}-{w}" for m in ("dust2", "mirage", "inferno", "nuke", "ancient", "anubis", "train", "overpass", "cache", "vertigo")
                   for w in (320, 640))
+# cl-6: official champion squares (Riot Data Dragon) and Dota hero images (Valve), small local WebP, listed in photo/art-manifest.json.
+def _art_names():
+    try:
+        m = json.loads((V3 / "photo" / "art-manifest.json").read_text(encoding="utf-8"))
+        return frozenset([f"champ-{k}" for k in m["lol"]["items"]] + [f"hero-{k}" for k in m["dota"]["items"]])
+    except Exception:                                  # no manifest: no art routes, the cards show names alone
+        return frozenset()
+
+
+PHOTO = PHOTO | _art_names()
 ROUTE = re.compile(r"^/v3/(?:(member|record|landing)\.(css|js)|art/([a-z0-9-]{1,24})\.svg|font/([a-z0-9-]{1,24})\.woff2|photo/([a-z0-9-]{1,32})\.webp)$")
 NEXT_SWITCH = b"const ck=document.cookie,NEXT="          # the UI_NEXT head script (server.upgrade_page): v3 pages never take the redesign
 

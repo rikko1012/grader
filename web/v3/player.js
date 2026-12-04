@@ -1273,7 +1273,56 @@
   /* cl-4: maps with an official photo on file (web/v3/photo/manifest.json); a map without one keeps the drawn art, and a photo that
      fails to load is removed so the tile falls back to its plain surface */
   var PHOTO = {dust2: 1, mirage: 1, inferno: 1, nuke: 1, ancient: 1, anubis: 1, train: 1, overpass: 1, cache: 1, vertigo: 1};
-  document.addEventListener('error', function (e) { var t = e.target; if (t && t.tagName === 'IMG' && t.closest && t.closest('.v3p-map2__art')) t.remove(); }, true);
+  document.addEventListener('error', function (e) { var t = e.target; if (t && t.tagName === 'IMG' && t.closest && (t.closest('.v3p-map2__art') || t.closest('.v3p-art'))) t.remove(); }, true);
+  /* cl-6: official champion (LoL) / hero (Dota 2) art beside what he PLAYED. A name with no picture on file shows its initials; a
+     picture is never guessed. Everything here is past games: nothing says what will be drafted tonight. */
+  var POOLSEL = {};
+  function artHtml(kind, name, cls) {
+    var src = window.ScoutArt && name ? window.ScoutArt.src(kind, name) : null, w = kind === 'hero' ? 64 : 48, h = kind === 'hero' ? 36 : 48;
+    var ini = String(name || '?').replace(/[^A-Za-z0-9 ]/g, '').split(/\s+/).map(function (x) { return x.charAt(0); }).join('').slice(0, 2).toUpperCase() || '?';
+    return '<span class="v3p-art v3p-art--' + kind + (cls ? ' ' + cls : '') + '" aria-hidden="true"><em>' + esc(ini) + '</em>' + (src ? '<img src="' + src + '" width="' + w + '" height="' + h + '" alt="" loading="lazy" decoding="async">' : '') + '</span>';
+  }
+  /* {kind, unit, games: [{name, value, k, d, a}], span} of the games the pool strip counts: LoL = the games of the series the chart shows;
+     Dota = the newest per-game rows the card already lists */
+  function poolOf(r, doc, id) {
+    if (!doc) return null;
+    if (r.sport === 'lol') {
+      var all = series(doc), list = all.slice(0, chartN(id, all).n), games = [];
+      list.forEach(function (g, si) { (g.champs || []).forEach(function (c, i) { if (c) games.push({name: c, value: g.values ? g.values[i] : null, si: si}); }); });
+      return games.length ? {kind: 'champ', word: 'Champions', games: games, span: 'last ' + list.length + ' ' + unitOf(r, list.length), stat: r.market.stat_label || ''} : null;
+    }
+    if (r.sport === 'dota') {
+      var pd = doc.player_data, rows = pd && Array.isArray(pd.games) ? pd.games.slice(0, 20) : [];
+      var gs = rows.filter(function (g) { return g && g.hero; }).map(function (g) { return {name: g.hero, k: g.kills, d: g.deaths, a: g.assists}; });
+      return gs.length ? {kind: 'hero', word: 'Heroes', games: gs, span: 'last ' + gs.length + ' ' + (gs.length === 1 ? 'map' : 'maps')} : null;
+    }
+    return null;
+  }
+  function poolHtml(r, doc, id) {
+    var p = poolOf(r, doc, id);
+    if (!p) return '';
+    var by = {}, order = [];
+    p.games.forEach(function (g) { if (!by[g.name]) { by[g.name] = []; order.push(g.name); } by[g.name].push(g); });
+    order.sort(function (a, b) { return by[b].length - by[a].length; });
+    var sel = POOLSEL[id] && by[POOLSEL[id]] ? POOLSEL[id] : null;
+    var cnt = function (n) { return n + (p.kind === 'hero' ? (n === 1 ? ' map' : ' maps') : (n === 1 ? ' game' : ' games')); };
+    var mean = function (xs) { xs = xs.filter(num); return xs.length ? xs.reduce(function (a, b) { return a + b; }, 0) / xs.length : null; };
+    var chips = order.map(function (nm) {
+      var n = by[nm].length;
+      return '<button type="button" class="v3p-pool__chip" data-v3p-pool="' + esc(nm) + '" aria-pressed="' + (nm === sel) + '" aria-label="' + esc(nm + ', ' + cnt(n)) + '">'
+        + artHtml(p.kind, nm) + '<span><b>' + esc(nm) + '</b><small class="sc-num">' + cnt(n) + '</small></span></button>';
+    }).join('');
+    var note;
+    if (sel) {
+      var gs = by[sel], n = gs.length, bits = [cnt(n) + ' in the ' + p.span];
+      if (p.kind === 'champ') { var m = mean(gs.map(function (g) { return g.value; })); if (m != null) bits.push('average ' + fx(m, 1) + ' ' + p.stat + ' a game'); }
+      else { var k = mean(gs.map(function (g) { return g.k; })), d = mean(gs.map(function (g) { return g.d; })), a = mean(gs.map(function (g) { return g.a; })); if (k != null && d != null && a != null) bits.push('average K/D/A ' + fx(k, 1) + ' / ' + fx(d, 1) + ' / ' + fx(a, 1)); }
+      note = '<p class="v3p-pool__note" aria-live="polite"><b>' + esc(sel) + '</b> ' + esc(bits.join(', ')) + '.' + (p.kind === 'champ' ? ' The chart marks those series.' : '') + '</p>';
+    } else note = '<p class="v3p-pool__note" aria-live="polite">Tap one to see his numbers on it.</p>';
+    return '<section class="v3p-pool" aria-label="' + esc(p.word + ' played') + '"><header><h4>' + esc(p.word) + ' played</h4><p>' + esc(cap1(p.span)) + '. Past games only: the draft is set when the game starts.</p></header>'
+      + '<div class="v3p-pool__strip">' + chips + '</div>' + note + '</section>';
+  }
+
   function sideOf(r, st) {
     var s = st && st.side ? String(st.side).toLowerCase() : '';
     if (s !== 'over' && s !== 'under') s = r.scout && r.scout.side;
@@ -1316,8 +1365,10 @@
     var sel = CHSEL[id] != null && CHSEL[id] < n ? CHSEL[id] : -1;   /* no bar picked until the member taps one */
     var state = function (v) { return line == null ? '' : v === line ? 'is-push' : side ? ((side === 'over' ? v > line : v < line) ? 'is-hit' : 'is-miss') : v > line ? 'is-over' : 'is-under'; };
     var word = function (v) { return line == null ? '' : v === line ? 'Push at ' + line : (v > line ? 'Over ' : 'Under ') + line + ' by ' + raw(Math.abs(v - line)); };
+    var pick = r.sport === 'lol' ? POOLSEL[id] : null;
+    if (pick && !list.some(function (g) { return (g.champs || []).indexOf(pick) >= 0; })) pick = null;
     var bars = list.map(function (g, i) {
-      return '<button type="button" class="v3p-c2__bar ' + state(g.value) + '" data-v3p-bar="' + i + '" aria-pressed="' + (i === sel) + '" style="--h:' + Math.max(3, g.value / hi * 100).toFixed(1) + '%"'
+      return '<button type="button" class="v3p-c2__bar ' + state(g.value) + (pick ? ((g.champs || []).indexOf(pick) >= 0 ? ' is-pool' : ' is-off') : '') + '" data-v3p-bar="' + i + '" aria-pressed="' + (i === sel) + '" style="--h:' + Math.max(3, g.value / hi * 100).toFixed(1) + '%"'
         + ' aria-label="' + esc([shortDate(g.date), g.opponent ? 'vs ' + g.opponent : '', raw(g.value) + ' ' + stat, word(g.value)].filter(Boolean).join(', ')) + '"><b class="sc-num">' + esc(raw(g.value)) + '</b><i></i><small>' + esc(shortDate(g.date)) + '</small></button>';
     }).reverse().join('');
     var t = line != null ? split(list, line) : null, avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length, med = median(vals);
@@ -1338,7 +1389,9 @@
       var maps = (g.maps || []).map(function (m, i) { return g.values && g.values[i] != null ? mapName(m) + ' ' + raw(g.values[i]) : mapName(m); }).filter(Boolean);
       detail = '<div class="v3p-c2__detail" aria-live="polite"><p class="v3p-c2__who"><b>' + esc(shortDate(g.date) || String(g.date || '')) + '</b>' + (g.opponent ? ' vs ' + esc(g.opponent) : '') + '</p>'
         + '<p class="v3p-c2__res"><b class="sc-num">' + esc(raw(g.value)) + '</b> ' + esc(stat) + (word(g.value) ? ' <span class="v3p-c2__st ' + sc + '">' + esc(word(g.value)) + '</span>' : '') + '</p>'
-        + '<p class="v3p-c2__more">' + esc([per].concat(maps).filter(Boolean).join(' · ')) + '</p></div>';
+        + (g.champs && g.champs.some(Boolean)
+          ? '<p class="v3p-c2__more">' + esc(per) + '</p><ul class="v3p-c2__games">' + (g.maps || []).map(function (m, i) { var c = g.champs[i]; return '<li>' + (c ? artHtml('champ', c, 'is-sm') : '') + '<span><small>' + esc(mapName(m)) + '</small><b>' + esc(c || '—') + '</b></span>' + (g.values && g.values[i] != null ? '<i class="sc-num">' + esc(raw(g.values[i])) + '</i>' : '') + '</li>'; }).join('') + '</ul></div>'
+          : '<p class="v3p-c2__more">' + esc([per].concat(maps).filter(Boolean).join(' · ')) + '</p></div>');
     }
     var seg = sizes.length > 1 ? '<div class="v3p-c2__seg" role="group" aria-label="Results shown">' + sizes.map(function (s) { return '<button type="button" data-v3p-n="' + s + '" aria-pressed="' + (Math.min(s, all.length) === n) + '">L' + s + '</button>'; }).join('') + '</div>' : '';
     var leg = function (c, label) { return '<span><i class="' + c + '"></i>' + esc(label) + '</span>'; };
@@ -1394,6 +1447,8 @@
     var lead = put(box, 'v3p-lead', matchHtml(r, doc) + metaHtml(r, doc), head);
     var dec = box.querySelector(':scope > #hub-decision'), tabs = box.querySelector(':scope > .h-card-tabs');
     put(box, 'v3p-top2', chart2Html(r, doc, st, id) + key2Html(r, doc, st, id), dec || lead);
+    var ph = poolHtml(r, doc, id);
+    if (ph) put(box, 'v3p-pool2', ph, box.querySelector(':scope > .v3p-top2')); else drop(box, 'v3p-pool2');
     var anchor = tabs || box.lastElementChild;
     var grid = doc ? (r.sport === 'cs2' ? cs2Grid(r, doc) : genericGrid(r, doc)) : '';
     anchor = put(box, 'v3p-res2', grid + summaryHtml(r, doc), anchor);
@@ -1501,7 +1556,7 @@
 
   /* ---------------------------------------------------------------- events: map picks, clear, slip */
   function onClick(e) {
-    var t = e.target.closest && e.target.closest('[data-v3p-map],[data-v3p],[data-v3p-n],[data-v3p-bar]');
+    var t = e.target.closest && e.target.closest('[data-v3p-map],[data-v3p],[data-v3p-n],[data-v3p-bar],[data-v3p-pool]');
     /* the hub's own History window buttons: the chart above follows them */
     var hwb = e.target.closest && e.target.closest('#hub-detail [data-hub="history-window"]');
     if (hwb && L2) { var hid2 = document.getElementById('hub-detail').dataset.id; if (hid2) { CHN[hid2] = +hwb.getAttribute('data-id'); CHSEL[hid2] = 0; } }
@@ -1514,6 +1569,11 @@
       if (hw && hw.getAttribute('aria-pressed') !== 'true') hw.click();
       paint();
       var nn = box.querySelector('[data-v3p-n="' + CHN[id] + '"]'); if (nn) nn.focus({preventScroll: true});
+      return;
+    }
+    if (t.hasAttribute('data-v3p-pool')) {
+      var pk = t.getAttribute('data-v3p-pool'); POOLSEL[id] = POOLSEL[id] === pk ? null : pk; paint();
+      var np = box.querySelector('[data-v3p-pool="' + (window.CSS && CSS.escape ? CSS.escape(pk) : pk) + '"]'); if (np) np.focus({preventScroll: true});
       return;
     }
     if (t.hasAttribute('data-v3p-bar')) {

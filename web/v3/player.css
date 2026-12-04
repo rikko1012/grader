@@ -579,9 +579,10 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-dock .sc-dock__ctx{font-size:14p
   html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .h-card-head h3{font-size:30px}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l2.h-card{grid-template-columns:minmax(320px,.72fr) minmax(0,1.6fr)}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.h-decision{grid-row:span 8;margin-top:16px}
-  html[data-ui-v3] #u-hub #hub-detail.v3p-l2>:is(.v3p-top2,.v3p-res2,.v3p-maps,.v3p-tmh){grid-column:2}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2>:is(.v3p-top2,.v3p-pool2,.v3p-res2,.v3p-maps,.v3p-tmh){grid-column:2}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l2>:is(.v3p-res2,.v3p-maps,.v3p-tmh){padding-left:0;padding-right:0}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.v3p-top2{margin:16px 0 0}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.v3p-pool2{margin:12px 0 0}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.h-card-tabs{margin-top:12px}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.v3p-maps{grid-template-columns:minmax(0,1fr);padding-top:16px}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pooled{margin-top:0}
@@ -601,3 +602,36 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-dock .sc-dock__ctx{font-size:14p
   html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.v3p-dock{display:none!important}
 }
 @media (prefers-reduced-motion:reduce){html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__art img{transition:none;transform:none!important}html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar i{transition:none}html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__skel{animation:none}}
+
+/* cl-6: champions / heroes he played (official art, small local WebP). Initials sit under the picture, so a missing picture is a
+   neutral tile of the same size: nothing jumps. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.v3p-pool2{margin:12px var(--sc-gutter) 0;padding:14px 14px 12px;border-radius:var(--v3p-r);background:var(--sc-s1);box-shadow:var(--sc-ring)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool header{display:grid;gap:2px;margin:0 0 10px;padding:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool h4{margin:0;font:700 16px/1.25 var(--v3p-head);color:var(--sc-text);letter-spacing:-.01em}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool header p{margin:0;font:400 13px/1.4 var(--sc-font);color:var(--sc-faint)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__strip{display:flex;gap:8px;margin:0 -14px;padding:2px 14px 6px;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:thin}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__chip{flex:0 0 auto;display:flex;align-items:center;gap:10px;min-height:56px;padding:4px 14px 4px 4px;border:0;border-radius:12px;background:var(--sc-s2);color:var(--sc-text);font:inherit;text-align:left;cursor:pointer;scroll-snap-align:start;box-shadow:inset 0 0 0 1px transparent;transition:box-shadow .14s ease,background .14s ease}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__chip:hover{box-shadow:inset 0 0 0 1px var(--sc-edge)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__chip:active{transform:translateY(1px)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__chip:focus-visible{outline:2px solid var(--v3p-blue);outline-offset:2px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__chip[aria-pressed="true"]{box-shadow:inset 0 0 0 2px var(--v3p-blue);background:color-mix(in srgb,var(--v3p-blue) 12%,var(--sc-s2))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__chip>span:last-child{display:grid;gap:1px;min-width:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__chip b{font:600 14px/1.2 var(--sc-font);white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__chip small{font:400 12px/1.2 var(--sc-font);color:var(--sc-muted);font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__note{margin:8px 0 0;font:400 13px/1.45 var(--sc-font);color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__note b{font-weight:600;color:var(--sc-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-art{position:relative;flex:0 0 auto;display:grid;place-items:center;width:48px;height:48px;border-radius:9px;overflow:hidden;background:var(--sc-s3,var(--sc-edge));color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-art--hero{width:64px;height:36px;border-radius:7px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-art.is-sm{width:32px;height:32px;border-radius:7px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-art em{font:600 12px/1 var(--sc-font);font-style:normal;letter-spacing:.02em}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar.is-off i{opacity:.28}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar.is-pool i{box-shadow:0 0 0 2px var(--v3p-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__games{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 14px;margin:6px 0 0;padding:0;list-style:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__games li{display:flex;align-items:center;gap:8px;min-width:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__games li>span:not(.v3p-art){display:grid;gap:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__games small{font:400 11px/1.2 var(--sc-font);color:var(--sc-faint)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__games b{font:600 13px/1.25 var(--sc-font)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__games i{font:600 14px/1 var(--sc-font);font-style:normal;color:var(--sc-text);font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__chip{transition:none}html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__chip:active{transform:none}}
+@container v3card (min-width:900px){ html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.v3p-pool2{margin:12px 0 0} }

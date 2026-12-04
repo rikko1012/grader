@@ -1,0 +1,2220 @@
+{
+ "dota": {
+  "alias": {
+   "1": "antimage",
+   "10": "morphling",
+   "100": "tusk",
+   "101": "skywrathmage",
+   "102": "abaddon",
+   "103": "eldertitan",
+   "104": "legioncommander",
+   "105": "techies",
+   "106": "emberspirit",
+   "107": "earthspirit",
+   "108": "abyssalunderlord",
+   "109": "terrorblade",
+   "11": "nevermore",
+   "110": "phoenix",
+   "111": "oracle",
+   "112": "winterwyvern",
+   "113": "arcwarden",
+   "114": "monkeyking",
+   "119": "darkwillow",
+   "12": "phantomlancer",
+   "120": "pangolier",
+   "121": "grimstroke",
+   "123": "hoodwink",
+   "126": "voidspirit",
+   "128": "snapfire",
+   "129": "mars",
+   "13": "puck",
+   "131": "ringmaster",
+   "135": "dawnbreaker",
+   "136": "marci",
+   "137": "primalbeast",
+   "138": "muerta",
+   "14": "pudge",
+   "145": "kez",
+   "15": "razor",
+   "155": "largo",
+   "16": "sandking",
+   "17": "stormspirit",
+   "18": "sven",
+   "19": "tiny",
+   "2": "axe",
+   "20": "vengefulspirit",
+   "21": "windrunner",
+   "22": "zuus",
+   "23": "kunkka",
+   "25": "lina",
+   "26": "lion",
+   "27": "shadowshaman",
+   "28": "slardar",
+   "29": "tidehunter",
+   "3": "bane",
+   "30": "witchdoctor",
+   "31": "lich",
+   "32": "riki",
+   "33": "enigma",
+   "34": "tinker",
+   "35": "sniper",
+   "36": "necrolyte",
+   "37": "warlock",
+   "38": "beastmaster",
+   "39": "queenofpain",
+   "4": "bloodseeker",
+   "40": "venomancer",
+   "41": "facelessvoid",
+   "42": "skeletonking",
+   "43": "deathprophet",
+   "44": "phantomassassin",
+   "45": "pugna",
+   "46": "templarassassin",
+   "47": "viper",
+   "48": "luna",
+   "49": "dragonknight",
+   "5": "crystalmaiden",
+   "50": "dazzle",
+   "51": "rattletrap",
+   "52": "leshrac",
+   "53": "furion",
+   "54": "lifestealer",
+   "55": "darkseer",
+   "56": "clinkz",
+   "57": "omniknight",
+   "58": "enchantress",
+   "59": "huskar",
+   "6": "drowranger",
+   "60": "nightstalker",
+   "61": "broodmother",
+   "62": "bountyhunter",
+   "63": "weaver",
+   "64": "jakiro",
+   "65": "batrider",
+   "66": "chen",
+   "67": "spectre",
+   "68": "ancientapparition",
+   "69": "doombringer",
+   "7": "earthshaker",
+   "70": "ursa",
+   "71": "spiritbreaker",
+   "72": "gyrocopter",
+   "73": "alchemist",
+   "74": "invoker",
+   "75": "silencer",
+   "76": "obsidiandestroyer",
+   "77": "lycan",
+   "78": "brewmaster",
+   "79": "shadowdemon",
+   "8": "juggernaut",
+   "80": "lonedruid",
+   "81": "chaosknight",
+   "82": "meepo",
+   "83": "treant",
+   "84": "ogremagi",
+   "85": "undying",
+   "86": "rubick",
+   "87": "disruptor",
+   "88": "nyxassassin",
+   "89": "nagasiren",
+   "9": "mirana",
+   "90": "keeperofthelight",
+   "91": "wisp",
+   "92": "visage",
+   "93": "slark",
+   "94": "medusa",
+   "95": "trollwarlord",
+   "96": "centaur",
+   "97": "magnataur",
+   "98": "shredder",
+   "99": "bristleback",
+   "abaddon": "abaddon",
+   "abyssalunderlord": "abyssalunderlord",
+   "alchemist": "alchemist",
+   "ancientapparition": "ancientapparition",
+   "antimage": "antimage",
+   "arcwarden": "arcwarden",
+   "axe": "axe",
+   "bane": "bane",
+   "batrider": "batrider",
+   "beastmaster": "beastmaster",
+   "bloodseeker": "bloodseeker",
+   "bountyhunter": "bountyhunter",
+   "brewmaster": "brewmaster",
+   "bristleback": "bristleback",
+   "broodmother": "broodmother",
+   "centaur": "centaur",
+   "centaurwarrunner": "centaur",
+   "chaosknight": "chaosknight",
+   "chen": "chen",
+   "clinkz": "clinkz",
+   "clockwerk": "rattletrap",
+   "crystalmaiden": "crystalmaiden",
+   "darkseer": "darkseer",
+   "darkwillow": "darkwillow",
+   "dawnbreaker": "dawnbreaker",
+   "dazzle": "dazzle",
+   "deathprophet": "deathprophet",
+   "disruptor": "disruptor",
+   "doom": "doombringer",
+   "doombringer": "doombringer",
+   "dragonknight": "dragonknight",
+   "drowranger": "drowranger",
+   "earthshaker": "earthshaker",
+   "earthspirit": "earthspirit",
+   "eldertitan": "eldertitan",
+   "emberspirit": "emberspirit",
+   "enchantress": "enchantress",
+   "enigma": "enigma",
+   "facelessvoid": "facelessvoid",
+   "furion": "furion",
+   "grimstroke": "grimstroke",
+   "gyrocopter": "gyrocopter",
+   "hoodwink": "hoodwink",
+   "huskar": "huskar",
+   "invoker": "invoker",
+   "io": "wisp",
+   "jakiro": "jakiro",
+   "juggernaut": "juggernaut",
+   "keeperofthelight": "keeperofthelight",
+   "kez": "kez",
+   "kunkka": "kunkka",
+   "largo": "largo",
+   "legioncommander": "legioncommander",
+   "leshrac": "leshrac",
+   "lich": "lich",
+   "lifestealer": "lifestealer",
+   "lina": "lina",
+   "lion": "lion",
+   "lonedruid": "lonedruid",
+   "luna": "luna",
+   "lycan": "lycan",
+   "magnataur": "magnataur",
+   "magnus": "magnataur",
+   "marci": "marci",
+   "mars": "mars",
+   "medusa": "medusa",
+   "meepo": "meepo",
+   "mirana": "mirana",
+   "monkeyking": "monkeyking",
+   "morphling": "morphling",
+   "muerta": "muerta",
+   "nagasiren": "nagasiren",
+   "naturesprophet": "furion",
+   "necrolyte": "necrolyte",
+   "necrophos": "necrolyte",
+   "nevermore": "nevermore",
+   "nightstalker": "nightstalker",
+   "npcdotaheroabaddon": "abaddon",
+   "npcdotaheroabyssalunderlord": "abyssalunderlord",
+   "npcdotaheroalchemist": "alchemist",
+   "npcdotaheroancientapparition": "ancientapparition",
+   "npcdotaheroantimage": "antimage",
+   "npcdotaheroarcwarden": "arcwarden",
+   "npcdotaheroaxe": "axe",
+   "npcdotaherobane": "bane",
+   "npcdotaherobatrider": "batrider",
+   "npcdotaherobeastmaster": "beastmaster",
+   "npcdotaherobloodseeker": "bloodseeker",
+   "npcdotaherobountyhunter": "bountyhunter",
+   "npcdotaherobrewmaster": "brewmaster",
+   "npcdotaherobristleback": "bristleback",
+   "npcdotaherobroodmother": "broodmother",
+   "npcdotaherocentaur": "centaur",
+   "npcdotaherochaosknight": "chaosknight",
+   "npcdotaherochen": "chen",
+   "npcdotaheroclinkz": "clinkz",
+   "npcdotaherocrystalmaiden": "crystalmaiden",
+   "npcdotaherodarkseer": "darkseer",
+   "npcdotaherodarkwillow": "darkwillow",
+   "npcdotaherodawnbreaker": "dawnbreaker",
+   "npcdotaherodazzle": "dazzle",
+   "npcdotaherodeathprophet": "deathprophet",
+   "npcdotaherodisruptor": "disruptor",
+   "npcdotaherodoombringer": "doombringer",
+   "npcdotaherodragonknight": "dragonknight",
+   "npcdotaherodrowranger": "drowranger",
+   "npcdotaheroearthshaker": "earthshaker",
+   "npcdotaheroearthspirit": "earthspirit",
+   "npcdotaheroeldertitan": "eldertitan",
+   "npcdotaheroemberspirit": "emberspirit",
+   "npcdotaheroenchantress": "enchantress",
+   "npcdotaheroenigma": "enigma",
+   "npcdotaherofacelessvoid": "facelessvoid",
+   "npcdotaherofurion": "furion",
+   "npcdotaherogrimstroke": "grimstroke",
+   "npcdotaherogyrocopter": "gyrocopter",
+   "npcdotaherohoodwink": "hoodwink",
+   "npcdotaherohuskar": "huskar",
+   "npcdotaheroinvoker": "invoker",
+   "npcdotaherojakiro": "jakiro",
+   "npcdotaherojuggernaut": "juggernaut",
+   "npcdotaherokeeperofthelight": "keeperofthelight",
+   "npcdotaherokez": "kez",
+   "npcdotaherokunkka": "kunkka",
+   "npcdotaherolargo": "largo",
+   "npcdotaherolegioncommander": "legioncommander",
+   "npcdotaheroleshrac": "leshrac",
+   "npcdotaherolich": "lich",
+   "npcdotaherolifestealer": "lifestealer",
+   "npcdotaherolina": "lina",
+   "npcdotaherolion": "lion",
+   "npcdotaherolonedruid": "lonedruid",
+   "npcdotaheroluna": "luna",
+   "npcdotaherolycan": "lycan",
+   "npcdotaheromagnataur": "magnataur",
+   "npcdotaheromarci": "marci",
+   "npcdotaheromars": "mars",
+   "npcdotaheromedusa": "medusa",
+   "npcdotaheromeepo": "meepo",
+   "npcdotaheromirana": "mirana",
+   "npcdotaheromonkeyking": "monkeyking",
+   "npcdotaheromorphling": "morphling",
+   "npcdotaheromuerta": "muerta",
+   "npcdotaheronagasiren": "nagasiren",
+   "npcdotaheronecrolyte": "necrolyte",
+   "npcdotaheronevermore": "nevermore",
+   "npcdotaheronightstalker": "nightstalker",
+   "npcdotaheronyxassassin": "nyxassassin",
+   "npcdotaheroobsidiandestroyer": "obsidiandestroyer",
+   "npcdotaheroogremagi": "ogremagi",
+   "npcdotaheroomniknight": "omniknight",
+   "npcdotaherooracle": "oracle",
+   "npcdotaheropangolier": "pangolier",
+   "npcdotaherophantomassassin": "phantomassassin",
+   "npcdotaherophantomlancer": "phantomlancer",
+   "npcdotaherophoenix": "phoenix",
+   "npcdotaheroprimalbeast": "primalbeast",
+   "npcdotaheropuck": "puck",
+   "npcdotaheropudge": "pudge",
+   "npcdotaheropugna": "pugna",
+   "npcdotaheroqueenofpain": "queenofpain",
+   "npcdotaherorattletrap": "rattletrap",
+   "npcdotaherorazor": "razor",
+   "npcdotaheroriki": "riki",
+   "npcdotaheroringmaster": "ringmaster",
+   "npcdotaherorubick": "rubick",
+   "npcdotaherosandking": "sandking",
+   "npcdotaheroshadowdemon": "shadowdemon",
+   "npcdotaheroshadowshaman": "shadowshaman",
+   "npcdotaheroshredder": "shredder",
+   "npcdotaherosilencer": "silencer",
+   "npcdotaheroskeletonking": "skeletonking",
+   "npcdotaheroskywrathmage": "skywrathmage",
+   "npcdotaheroslardar": "slardar",
+   "npcdotaheroslark": "slark",
+   "npcdotaherosnapfire": "snapfire",
+   "npcdotaherosniper": "sniper",
+   "npcdotaherospectre": "spectre",
+   "npcdotaherospiritbreaker": "spiritbreaker",
+   "npcdotaherostormspirit": "stormspirit",
+   "npcdotaherosven": "sven",
+   "npcdotaherotechies": "techies",
+   "npcdotaherotemplarassassin": "templarassassin",
+   "npcdotaheroterrorblade": "terrorblade",
+   "npcdotaherotidehunter": "tidehunter",
+   "npcdotaherotinker": "tinker",
+   "npcdotaherotiny": "tiny",
+   "npcdotaherotreant": "treant",
+   "npcdotaherotrollwarlord": "trollwarlord",
+   "npcdotaherotusk": "tusk",
+   "npcdotaheroundying": "undying",
+   "npcdotaheroursa": "ursa",
+   "npcdotaherovengefulspirit": "vengefulspirit",
+   "npcdotaherovenomancer": "venomancer",
+   "npcdotaheroviper": "viper",
+   "npcdotaherovisage": "visage",
+   "npcdotaherovoidspirit": "voidspirit",
+   "npcdotaherowarlock": "warlock",
+   "npcdotaheroweaver": "weaver",
+   "npcdotaherowindrunner": "windrunner",
+   "npcdotaherowinterwyvern": "winterwyvern",
+   "npcdotaherowisp": "wisp",
+   "npcdotaherowitchdoctor": "witchdoctor",
+   "npcdotaherozuus": "zuus",
+   "nyxassassin": "nyxassassin",
+   "obsidiandestroyer": "obsidiandestroyer",
+   "ogremagi": "ogremagi",
+   "omniknight": "omniknight",
+   "oracle": "oracle",
+   "outworlddestroyer": "obsidiandestroyer",
+   "pangolier": "pangolier",
+   "phantomassassin": "phantomassassin",
+   "phantomlancer": "phantomlancer",
+   "phoenix": "phoenix",
+   "primalbeast": "primalbeast",
+   "puck": "puck",
+   "pudge": "pudge",
+   "pugna": "pugna",
+   "queenofpain": "queenofpain",
+   "rattletrap": "rattletrap",
+   "razor": "razor",
+   "riki": "riki",
+   "ringmaster": "ringmaster",
+   "rubick": "rubick",
+   "sandking": "sandking",
+   "shadowdemon": "shadowdemon",
+   "shadowfiend": "nevermore",
+   "shadowshaman": "shadowshaman",
+   "shredder": "shredder",
+   "silencer": "silencer",
+   "skeletonking": "skeletonking",
+   "skywrathmage": "skywrathmage",
+   "slardar": "slardar",
+   "slark": "slark",
+   "snapfire": "snapfire",
+   "sniper": "sniper",
+   "spectre": "spectre",
+   "spiritbreaker": "spiritbreaker",
+   "stormspirit": "stormspirit",
+   "sven": "sven",
+   "techies": "techies",
+   "templarassassin": "templarassassin",
+   "terrorblade": "terrorblade",
+   "tidehunter": "tidehunter",
+   "timbersaw": "shredder",
+   "tinker": "tinker",
+   "tiny": "tiny",
+   "treant": "treant",
+   "treantprotector": "treant",
+   "trollwarlord": "trollwarlord",
+   "tusk": "tusk",
+   "underlord": "abyssalunderlord",
+   "undying": "undying",
+   "ursa": "ursa",
+   "vengefulspirit": "vengefulspirit",
+   "venomancer": "venomancer",
+   "viper": "viper",
+   "visage": "visage",
+   "voidspirit": "voidspirit",
+   "warlock": "warlock",
+   "weaver": "weaver",
+   "windranger": "windrunner",
+   "windrunner": "windrunner",
+   "winterwyvern": "winterwyvern",
+   "wisp": "wisp",
+   "witchdoctor": "witchdoctor",
+   "wraithking": "skeletonking",
+   "zeus": "zuus",
+   "zuus": "zuus"
+  },
+  "basis": "owner authorisation 2026-12-03: official game art",
+  "items": {
+   "abaddon": {
+    "id": 102,
+    "name": "Abaddon",
+    "sha256": "b476c159e9c1d06a52b17c08ce0ca7a3a6656e74a39a3ce091ef235fa1b37676",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/abaddon.png"
+   },
+   "abyssalunderlord": {
+    "id": 108,
+    "name": "Underlord",
+    "sha256": "72958f227ab44bea0f5fec68d0a0c9bca745b4fc830cb48135374c2a1a777026",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/abyssal_underlord.png"
+   },
+   "alchemist": {
+    "id": 73,
+    "name": "Alchemist",
+    "sha256": "f9c407d10e43814001682899717e54a048da500cd9a1662768fee53d63c08315",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/alchemist.png"
+   },
+   "ancientapparition": {
+    "id": 68,
+    "name": "Ancient Apparition",
+    "sha256": "ad2d6965032a47862b7dfa63cf0b73907e0b94f7e0ac8064db91c3a6fe5ac040",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/ancient_apparition.png"
+   },
+   "antimage": {
+    "id": 1,
+    "name": "Anti-Mage",
+    "sha256": "d4dd9caea941d483f510de1ac762f93c2e1cb6a4e1fb4e4be43b1f3533d6c563",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/antimage.png"
+   },
+   "arcwarden": {
+    "id": 113,
+    "name": "Arc Warden",
+    "sha256": "35ddd443214d9a914d05d59b2697853b42a50127d77a6e7dd59732e912de63c5",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/arc_warden.png"
+   },
+   "axe": {
+    "id": 2,
+    "name": "Axe",
+    "sha256": "6a3aaf0c4d5f119fd3fb0d6d0d1d46ce1492be5f8f1a461aa0f1c56528d68a79",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/axe.png"
+   },
+   "bane": {
+    "id": 3,
+    "name": "Bane",
+    "sha256": "71f993f92acae5248afe454ee5d8d685965b2d32b2ab77b57f00af8598eaa0b6",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/bane.png"
+   },
+   "batrider": {
+    "id": 65,
+    "name": "Batrider",
+    "sha256": "59efee6798b47630302628b286c8113fb6569eb038fe1df4b6d443220788cf96",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/batrider.png"
+   },
+   "beastmaster": {
+    "id": 38,
+    "name": "Beastmaster",
+    "sha256": "496d5d72cf9950a4676d33e05c7bb3fed952da7ae81f1e26f5acb534d6c15b7d",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/beastmaster.png"
+   },
+   "bloodseeker": {
+    "id": 4,
+    "name": "Bloodseeker",
+    "sha256": "ed719d7dc2b394c66b7c01724fee3e7fbbf2e490443bd429e3ceb535afe73627",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/bloodseeker.png"
+   },
+   "bountyhunter": {
+    "id": 62,
+    "name": "Bounty Hunter",
+    "sha256": "8bd7d1fe38a65768fed1296458cc318cac2e825ef862913b7bda87490ddfa490",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/bounty_hunter.png"
+   },
+   "brewmaster": {
+    "id": 78,
+    "name": "Brewmaster",
+    "sha256": "a3baf1b0246062cbe6389310bff44c276d4195883d9c24e1acb3e0d9d35e3fba",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/brewmaster.png"
+   },
+   "bristleback": {
+    "id": 99,
+    "name": "Bristleback",
+    "sha256": "eadf170f0c9c486ba44b1c9c62994afc77d642fbfe727e575839f835a2b54f5e",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/bristleback.png"
+   },
+   "broodmother": {
+    "id": 61,
+    "name": "Broodmother",
+    "sha256": "80cf7f358267eaf40710034c21bb78e7caa09886665a682f7fdc665a9e05c27e",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/broodmother.png"
+   },
+   "centaur": {
+    "id": 96,
+    "name": "Centaur Warrunner",
+    "sha256": "e15caf8ff6394cdf11ff6b7358aa95da57f3f13d578d529d3e752be0c0806edc",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/centaur.png"
+   },
+   "chaosknight": {
+    "id": 81,
+    "name": "Chaos Knight",
+    "sha256": "619cd41992cbf0e346dc5ca22301fee7a0e4dee02534adce127d8b4c3343f88c",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/chaos_knight.png"
+   },
+   "chen": {
+    "id": 66,
+    "name": "Chen",
+    "sha256": "ad2d96898194ccdde5d2707208f5d625b792e7fcba1747aa27b945892e75e618",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/chen.png"
+   },
+   "clinkz": {
+    "id": 56,
+    "name": "Clinkz",
+    "sha256": "686d42242c5725c7edb5ba225f375c9c99e8b6b20f49ca020515fa22a6198fe9",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/clinkz.png"
+   },
+   "crystalmaiden": {
+    "id": 5,
+    "name": "Crystal Maiden",
+    "sha256": "e8b126371492676bd2385be969571f49189baf502a62d84c8aca7f09072fb37e",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/crystal_maiden.png"
+   },
+   "darkseer": {
+    "id": 55,
+    "name": "Dark Seer",
+    "sha256": "95df4e354c9da93d41bd455084102fb9d46ccfd10043fb185b061ada27fbee91",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/dark_seer.png"
+   },
+   "darkwillow": {
+    "id": 119,
+    "name": "Dark Willow",
+    "sha256": "72a4dfd5b559c7f942049783bf1862d0764ce3f5148d5a68caa88d2fff5659a3",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/dark_willow.png"
+   },
+   "dawnbreaker": {
+    "id": 135,
+    "name": "Dawnbreaker",
+    "sha256": "f03af64fc590126539bc4bede543d6faa899f55879ff5ced5f66b4c2584ef9e9",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/dawnbreaker.png"
+   },
+   "dazzle": {
+    "id": 50,
+    "name": "Dazzle",
+    "sha256": "6aaaf490deda9f1ee706d31d6f3d2e83c92f63d0af23c80db1012bd97816f469",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/dazzle.png"
+   },
+   "deathprophet": {
+    "id": 43,
+    "name": "Death Prophet",
+    "sha256": "c44e923828f75a450b6fc4e4be08f0c155e86c2ca050adeb71983f143858d680",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/death_prophet.png"
+   },
+   "disruptor": {
+    "id": 87,
+    "name": "Disruptor",
+    "sha256": "a587a9a96779a617f79ea0535878fcb0939260afe3351c053d5aea50f6e086d9",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/disruptor.png"
+   },
+   "doombringer": {
+    "id": 69,
+    "name": "Doom",
+    "sha256": "a16a61f2e5dad37fa036b51b82aa71c1d2777b848f97da30614e0a6ea5234458",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/doom_bringer.png"
+   },
+   "dragonknight": {
+    "id": 49,
+    "name": "Dragon Knight",
+    "sha256": "631eb4fc83cb5923dfe2f8c0b1a1a05d90fe7271ee0a323bfbf9d727633406c1",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/dragon_knight.png"
+   },
+   "drowranger": {
+    "id": 6,
+    "name": "Drow Ranger",
+    "sha256": "3d7ac4bb71ac1ed052627687232b8362147babb4bb0689e9c50b029f9cb62391",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/drow_ranger.png"
+   },
+   "earthshaker": {
+    "id": 7,
+    "name": "Earthshaker",
+    "sha256": "3cb25dd527180a7305b979c863bc2902bd7b98792ed3ae3def034a21f4c16824",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/earthshaker.png"
+   },
+   "earthspirit": {
+    "id": 107,
+    "name": "Earth Spirit",
+    "sha256": "eb971284a1e58c8125c82e1d2596c9710f769d6ee8ad271b85b1bb627a4207c5",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/earth_spirit.png"
+   },
+   "eldertitan": {
+    "id": 103,
+    "name": "Elder Titan",
+    "sha256": "d9e71feb11a8b75b2e632c00663d13773cbf220faa5713b76440b2cb580585e9",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/elder_titan.png"
+   },
+   "emberspirit": {
+    "id": 106,
+    "name": "Ember Spirit",
+    "sha256": "5a8c6d0ee720bd58f85f966bd71f826dd7369a64adbfe79171ad79c8649d5f3b",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/ember_spirit.png"
+   },
+   "enchantress": {
+    "id": 58,
+    "name": "Enchantress",
+    "sha256": "a66a8bebb7213625f65284175be225e78a8b1d52f4a2bc3a2275136cd9341729",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/enchantress.png"
+   },
+   "enigma": {
+    "id": 33,
+    "name": "Enigma",
+    "sha256": "7e4b81eac1cd1e39998a686aa2429c56fcfdcd6f71a5d830939386cb29698e67",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/enigma.png"
+   },
+   "facelessvoid": {
+    "id": 41,
+    "name": "Faceless Void",
+    "sha256": "82a08602b947a970064a90eec9d2e240cdd939b9596180b02ecf459b56153c6f",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/faceless_void.png"
+   },
+   "furion": {
+    "id": 53,
+    "name": "Nature's Prophet",
+    "sha256": "50476af62fabd6f6968c2f69cea4f59d66fd84a8a814a81448e6bd49c12aa53a",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/furion.png"
+   },
+   "grimstroke": {
+    "id": 121,
+    "name": "Grimstroke",
+    "sha256": "f9e4e923d8c78568d042c1fa0aa2925ddcd191c1ed2b01719aaf1c52b3adee7a",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/grimstroke.png"
+   },
+   "gyrocopter": {
+    "id": 72,
+    "name": "Gyrocopter",
+    "sha256": "6626b8ed3a603dda373ae2115448ff2290e028bf2cd3137dff25e9306985630e",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/gyrocopter.png"
+   },
+   "hoodwink": {
+    "id": 123,
+    "name": "Hoodwink",
+    "sha256": "3d40af5b6be8e032bc85210a1bfe16c55228065d24fd4aac25f9d865a4072aa2",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/hoodwink.png"
+   },
+   "huskar": {
+    "id": 59,
+    "name": "Huskar",
+    "sha256": "ff999f09b108910fd76810efc77c7bdae6b0a0dea6f66a73f0a7ccc71b714c90",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/huskar.png"
+   },
+   "invoker": {
+    "id": 74,
+    "name": "Invoker",
+    "sha256": "202bd1ade77d6074e4028e52d4dbf13159ac32432b9172237e3729efe6051819",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/invoker.png"
+   },
+   "jakiro": {
+    "id": 64,
+    "name": "Jakiro",
+    "sha256": "4aec88495963b08072342c87be6550c0a0549a96a545355198139065e846ed2c",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/jakiro.png"
+   },
+   "juggernaut": {
+    "id": 8,
+    "name": "Juggernaut",
+    "sha256": "de5fe05a4843c5fa4a38a93b01e673243598f776e43c374343d7279c5c8038c4",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/juggernaut.png"
+   },
+   "keeperofthelight": {
+    "id": 90,
+    "name": "Keeper of the Light",
+    "sha256": "e83ed7fdf04acdae23e0bd1983b60a861bcb54fe564e398dc286827d1c82d136",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/keeper_of_the_light.png"
+   },
+   "kez": {
+    "id": 145,
+    "name": "Kez",
+    "sha256": "643c569b91b3d2144f67329d37a63dcb4604168b5670776588f96a79d6be0e78",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/kez.png"
+   },
+   "kunkka": {
+    "id": 23,
+    "name": "Kunkka",
+    "sha256": "935747520e4112ae8a0b5c67a61cc85ecef08fdc123f8f38c864e7f947f47fb0",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/kunkka.png"
+   },
+   "largo": {
+    "id": 155,
+    "name": "Largo",
+    "sha256": "98b3c6d2cdbb9a773eb23cc5282643fa23754ec54001b2ff82c65385be4f3d53",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/largo.png"
+   },
+   "legioncommander": {
+    "id": 104,
+    "name": "Legion Commander",
+    "sha256": "e265ee200d37901b0e88601fba136aa81ca4f0bc77adb5de59243adc92e9e6b1",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/legion_commander.png"
+   },
+   "leshrac": {
+    "id": 52,
+    "name": "Leshrac",
+    "sha256": "6153bba7754b18f83a6eb760b7b001f42d836bb817ba8596dfc88687625634c0",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/leshrac.png"
+   },
+   "lich": {
+    "id": 31,
+    "name": "Lich",
+    "sha256": "1eaf8d3978d8bc6f3737deb9b1752c07bf692ee1db26a817cb2023b49043f59a",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/lich.png"
+   },
+   "lifestealer": {
+    "id": 54,
+    "name": "Lifestealer",
+    "sha256": "45a4078e647b5376a09ffda169cc2cd32722c2f4f90dd91a1be3fd2490ba8109",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/life_stealer.png"
+   },
+   "lina": {
+    "id": 25,
+    "name": "Lina",
+    "sha256": "d2d8a228f7d909f4bcc88c9d1d143177e99bd0ceb707ae16a7fd3dcb1c275357",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/lina.png"
+   },
+   "lion": {
+    "id": 26,
+    "name": "Lion",
+    "sha256": "67f5cb2ff5b64e4f952d654e809aecdc2648cc7a5eb8491047c71a417f32bb28",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/lion.png"
+   },
+   "lonedruid": {
+    "id": 80,
+    "name": "Lone Druid",
+    "sha256": "d8f41d54512ef98c2c289bac3388375cc6beb96a790770cefe390e31f3eb50d9",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/lone_druid.png"
+   },
+   "luna": {
+    "id": 48,
+    "name": "Luna",
+    "sha256": "d8d757be5547e30a6e8520e9a9c671451eb7ffe31adff05d0ca3a7eaa71a0406",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/luna.png"
+   },
+   "lycan": {
+    "id": 77,
+    "name": "Lycan",
+    "sha256": "8952740d6d9a0a8bbe47b764058f5092a8b016092f76bd8e58fc833cff9dc9d9",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/lycan.png"
+   },
+   "magnataur": {
+    "id": 97,
+    "name": "Magnus",
+    "sha256": "01e919cb353ffa704f1f73f6f0b4ea504ac47cf85de24b6db1c8fbeb2555aecd",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/magnataur.png"
+   },
+   "marci": {
+    "id": 136,
+    "name": "Marci",
+    "sha256": "9db849b7317652b948e8e66539b0103079a2b4e78d4cc4d03808c204155b64a1",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/marci.png"
+   },
+   "mars": {
+    "id": 129,
+    "name": "Mars",
+    "sha256": "451d7c4f4be91bd1c56f9178380272056cb66dcff26da2e2b2320d42b5b8b686",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/mars.png"
+   },
+   "medusa": {
+    "id": 94,
+    "name": "Medusa",
+    "sha256": "0772867dcc085832d9802b4b531bb333d2eb906b9d595783f6a976c733d0cba4",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/medusa.png"
+   },
+   "meepo": {
+    "id": 82,
+    "name": "Meepo",
+    "sha256": "12330fccdb126668bfd1b4abb6786921feba9be406a0f1c715fa2407e80c36f2",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/meepo.png"
+   },
+   "mirana": {
+    "id": 9,
+    "name": "Mirana",
+    "sha256": "94933fe4cfaf2797493cad8ce7c8fa8ae513f6cd6a98b4bf1ad9b06f49b12200",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/mirana.png"
+   },
+   "monkeyking": {
+    "id": 114,
+    "name": "Monkey King",
+    "sha256": "592602a57cf0c9c08b03641c00c3312e5199fc90bc8e26aca4dd240a8b42c50a",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/monkey_king.png"
+   },
+   "morphling": {
+    "id": 10,
+    "name": "Morphling",
+    "sha256": "da6ce8b912f6d0d72224ff6f4174100f56dab87c467dc597b8b1fb354126e9d8",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/morphling.png"
+   },
+   "muerta": {
+    "id": 138,
+    "name": "Muerta",
+    "sha256": "25846ce14ec75de799b1219eb01dc6d7235e7b3083d8ba062b39ce5f86f35cb1",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/muerta.png"
+   },
+   "nagasiren": {
+    "id": 89,
+    "name": "Naga Siren",
+    "sha256": "8d52b39376c7447ad149fdb443752bd29019166c10a0f7df3171b07df63ae388",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/naga_siren.png"
+   },
+   "necrolyte": {
+    "id": 36,
+    "name": "Necrophos",
+    "sha256": "ddda783ed672dc62927c09926d478779d6771122874eacb1cce074e604dea35d",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/necrolyte.png"
+   },
+   "nevermore": {
+    "id": 11,
+    "name": "Shadow Fiend",
+    "sha256": "9d4053e33b9ca63bef9fdd14cae3d11cf8e71faecba0b6ff633cb73dc16f66d6",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/nevermore.png"
+   },
+   "nightstalker": {
+    "id": 60,
+    "name": "Night Stalker",
+    "sha256": "6f23dc0b7469d7e0d3d9ff29da07241620bc0b5969d3454b520dc14e97ba577a",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/night_stalker.png"
+   },
+   "nyxassassin": {
+    "id": 88,
+    "name": "Nyx Assassin",
+    "sha256": "c2d5cb0e20afd5a12809971af15eb11652f0dc6e1364a7495deab4f89d23413b",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/nyx_assassin.png"
+   },
+   "obsidiandestroyer": {
+    "id": 76,
+    "name": "Outworld Destroyer",
+    "sha256": "d36b7d4a28181a7ba8a20c36100c6388be0e1822043b9ff82fb68c157f9e119e",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/obsidian_destroyer.png"
+   },
+   "ogremagi": {
+    "id": 84,
+    "name": "Ogre Magi",
+    "sha256": "995d601ce0b3bb4f04dbeb5af5a01a88809d4a3ba683d5d8aa3c567471f2b5a3",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/ogre_magi.png"
+   },
+   "omniknight": {
+    "id": 57,
+    "name": "Omniknight",
+    "sha256": "cb5f46ad04e3c3153609f85e54f32e5aab849e70ae56ccf7d54ecfe3799f0009",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/omniknight.png"
+   },
+   "oracle": {
+    "id": 111,
+    "name": "Oracle",
+    "sha256": "ee9b0fdd6ee29bcd5fa7dd2a23f83c8bc0188c67053326eb33fd77945d3ceb06",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/oracle.png"
+   },
+   "pangolier": {
+    "id": 120,
+    "name": "Pangolier",
+    "sha256": "4c2e3899f14746723949ccaae28994c330b78705cca4922627439f2981d3ced1",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/pangolier.png"
+   },
+   "phantomassassin": {
+    "id": 44,
+    "name": "Phantom Assassin",
+    "sha256": "9368e1e39de0eb4f6dd360fecb94fd90162bd053cfa58fa43a581c73302e1e66",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/phantom_assassin.png"
+   },
+   "phantomlancer": {
+    "id": 12,
+    "name": "Phantom Lancer",
+    "sha256": "c07fd6993f0fd6923532c35dff73718fc918135040a024effa375834f45a3e74",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/phantom_lancer.png"
+   },
+   "phoenix": {
+    "id": 110,
+    "name": "Phoenix",
+    "sha256": "fc1a2bd2dd1dd075339fc0ff8491a6a1dd27ec1fdc2138e76fd0adf8ffd2043c",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/phoenix.png"
+   },
+   "primalbeast": {
+    "id": 137,
+    "name": "Primal Beast",
+    "sha256": "e54f207e2556054f973870fbe69328a0eca210906bb9086bc7aef5a4915d021b",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/primal_beast.png"
+   },
+   "puck": {
+    "id": 13,
+    "name": "Puck",
+    "sha256": "7d2c7c8cb0210e559cc1a49c21b48a5129ba6890842907aeddc3e23d86ed6fae",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/puck.png"
+   },
+   "pudge": {
+    "id": 14,
+    "name": "Pudge",
+    "sha256": "b71c185f4ceefcd326322e255d3fc6713729be595483f0fc3b5693ba67a7254f",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/pudge.png"
+   },
+   "pugna": {
+    "id": 45,
+    "name": "Pugna",
+    "sha256": "7a15aebc56bfb65f2ba3bb75dcecee8aa9813669b303705a72e24623c257687a",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/pugna.png"
+   },
+   "queenofpain": {
+    "id": 39,
+    "name": "Queen of Pain",
+    "sha256": "c10777a76797253025a8a121b481deb65f5e762ed63b228a668e52901d802e63",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/queenofpain.png"
+   },
+   "rattletrap": {
+    "id": 51,
+    "name": "Clockwerk",
+    "sha256": "bb3f412c0a5686446fcd69ca8fd604357128286a0ca42e59b99a23eaa30f5f81",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/rattletrap.png"
+   },
+   "razor": {
+    "id": 15,
+    "name": "Razor",
+    "sha256": "5ec5887b6e49cd56ebe6f45d30c7b9a870bae327b78683d1a26ae1b2ec57073e",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/razor.png"
+   },
+   "riki": {
+    "id": 32,
+    "name": "Riki",
+    "sha256": "58bb74cf833afcbd25fb845586879788e164c7ecf0691274f203637710536933",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/riki.png"
+   },
+   "ringmaster": {
+    "id": 131,
+    "name": "Ringmaster",
+    "sha256": "47e411f01175b34b364fd3b26a478b1918f1cbb009d026aaf3db3d3908dad071",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/ringmaster.png"
+   },
+   "rubick": {
+    "id": 86,
+    "name": "Rubick",
+    "sha256": "71948f631b493d268a1c4d00552d0d5d77f186ff271da2c82f10c1918aeda9dc",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/rubick.png"
+   },
+   "sandking": {
+    "id": 16,
+    "name": "Sand King",
+    "sha256": "12b3c579e50373c6efeb33e63a456ec0d6f737078db40ef08ffe3abd33d94fdc",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/sand_king.png"
+   },
+   "shadowdemon": {
+    "id": 79,
+    "name": "Shadow Demon",
+    "sha256": "d853508276a4ad27f37034108dfdd47b3666432ddd5d1c30d707eff269dd37dc",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/shadow_demon.png"
+   },
+   "shadowshaman": {
+    "id": 27,
+    "name": "Shadow Shaman",
+    "sha256": "191f45a0de7f2552aab23b5870ccd718587d9ef1301ef989ab5b2b640820bdac",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/shadow_shaman.png"
+   },
+   "shredder": {
+    "id": 98,
+    "name": "Timbersaw",
+    "sha256": "6f787762b3807b21d12e9a57e9e1a9031edf80cbffa628cc3d5e1ef7fd6715a9",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/shredder.png"
+   },
+   "silencer": {
+    "id": 75,
+    "name": "Silencer",
+    "sha256": "63eaa8358e9863220f3eb79de862568ad5ae48b484ff37ff508c314d30dc1332",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/silencer.png"
+   },
+   "skeletonking": {
+    "id": 42,
+    "name": "Wraith King",
+    "sha256": "0d24bea833ecbf0e1407113159181708ea297c3f76b18934d41b5e850d57cd4c",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/skeleton_king.png"
+   },
+   "skywrathmage": {
+    "id": 101,
+    "name": "Skywrath Mage",
+    "sha256": "0777b338f0e801f81ea07c995b3db4f93d8f73d65e58c623d4d3ce7e3c66f6a8",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/skywrath_mage.png"
+   },
+   "slardar": {
+    "id": 28,
+    "name": "Slardar",
+    "sha256": "c59c912df0a590217ccd32f3997ac9aa819efe32057396931701bb1eee37d87c",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/slardar.png"
+   },
+   "slark": {
+    "id": 93,
+    "name": "Slark",
+    "sha256": "764f261bff35177d073c373260dbd9139f277676f5093507fa416b6d9251d922",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/slark.png"
+   },
+   "snapfire": {
+    "id": 128,
+    "name": "Snapfire",
+    "sha256": "604564b9812facaff222ac916a890d41149941d03f0ae79349dbcb1caaa6148a",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/snapfire.png"
+   },
+   "sniper": {
+    "id": 35,
+    "name": "Sniper",
+    "sha256": "56335c47a51cf9cd164e809b181f85ad03cb03d4674b29ad2d1042848809dc6b",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/sniper.png"
+   },
+   "spectre": {
+    "id": 67,
+    "name": "Spectre",
+    "sha256": "8ff744ed97cc2c841a81a94be68789776738299649e58c15e91536c148dffc4f",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/spectre.png"
+   },
+   "spiritbreaker": {
+    "id": 71,
+    "name": "Spirit Breaker",
+    "sha256": "ee6ed87a335dea854e88d1fc27b6fc1f175aa61cfd8c32977dc908c892ef14c5",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/spirit_breaker.png"
+   },
+   "stormspirit": {
+    "id": 17,
+    "name": "Storm Spirit",
+    "sha256": "9f7c1f4d4c6d73740042dc55182c39456ffded64a80dc4deed53f05bb60fc73a",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/storm_spirit.png"
+   },
+   "sven": {
+    "id": 18,
+    "name": "Sven",
+    "sha256": "eaa9ff2efeaf3bbee8c2d3a30dea86984c972809a77e621721ee1ece804e1b56",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/sven.png"
+   },
+   "techies": {
+    "id": 105,
+    "name": "Techies",
+    "sha256": "e19d1bdf5adc68b9ab104d32dc110c0f1b0308519ecd038ab8f77cc2f8365c3c",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/techies.png"
+   },
+   "templarassassin": {
+    "id": 46,
+    "name": "Templar Assassin",
+    "sha256": "8eeb73be2c73da5a42896d505c0abfb6f1c169ef1913777bf9d1f7d6002d60c0",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/templar_assassin.png"
+   },
+   "terrorblade": {
+    "id": 109,
+    "name": "Terrorblade",
+    "sha256": "1b3872579882c64e55cb06e313008bb62e6d285f74d8f9f638077ca3359982de",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/terrorblade.png"
+   },
+   "tidehunter": {
+    "id": 29,
+    "name": "Tidehunter",
+    "sha256": "4702b8c24d9f1f3dae802c4ec3ccb6cdad6162d81ecd4630c69acda6bfc7dced",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/tidehunter.png"
+   },
+   "tinker": {
+    "id": 34,
+    "name": "Tinker",
+    "sha256": "c03b3b8638f58ac859f03a7e0523d1c933f70605acf32cdc1b6ac4e1c5c82f7d",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/tinker.png"
+   },
+   "tiny": {
+    "id": 19,
+    "name": "Tiny",
+    "sha256": "d02dddbca4a3636e1061fc298bbd0936a86ef85f60855852c653de06e62702d4",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/tiny.png"
+   },
+   "treant": {
+    "id": 83,
+    "name": "Treant Protector",
+    "sha256": "1e67c687a9eb795cfa7e091a8034148ab1ffc7ccf6d6d349f81b5dcd5e103b3b",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/treant.png"
+   },
+   "trollwarlord": {
+    "id": 95,
+    "name": "Troll Warlord",
+    "sha256": "6dee0cd224fcc35adb4bf18841536d61642c2959c881b856ca35411a12f75fda",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/troll_warlord.png"
+   },
+   "tusk": {
+    "id": 100,
+    "name": "Tusk",
+    "sha256": "26e561c6d9bcc9e2cffd86a6b07717da4472f25116dab4a181fbbab7653d3847",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/tusk.png"
+   },
+   "undying": {
+    "id": 85,
+    "name": "Undying",
+    "sha256": "beeae63600ee351e5f7f8f41650ebfb028a64118c08cb357835176f0c27a8177",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/undying.png"
+   },
+   "ursa": {
+    "id": 70,
+    "name": "Ursa",
+    "sha256": "b2f828221884bd6c4bd0bd1881029ca69a8f04074001e3c0da9a6ae4a2b51de6",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/ursa.png"
+   },
+   "vengefulspirit": {
+    "id": 20,
+    "name": "Vengeful Spirit",
+    "sha256": "6a0faf44d04103d31e05c1c1214f2547df84a3f614b35d08edbf4015d78bdf78",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/vengefulspirit.png"
+   },
+   "venomancer": {
+    "id": 40,
+    "name": "Venomancer",
+    "sha256": "0a71f96d45f4fe6fab2f7b8e338dd22ecb4a2e650be5cfeb47b87bca34a383dc",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/venomancer.png"
+   },
+   "viper": {
+    "id": 47,
+    "name": "Viper",
+    "sha256": "6019a4c92302a37eb529a9250dfd83330d7ebd9d837a128a3ff88af06e3e5864",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/viper.png"
+   },
+   "visage": {
+    "id": 92,
+    "name": "Visage",
+    "sha256": "aeeb3b943d4f25897ae143f9e1e0c95314d62a5a56beca965bb9b22a0aef4baa",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/visage.png"
+   },
+   "voidspirit": {
+    "id": 126,
+    "name": "Void Spirit",
+    "sha256": "31499f02357d6879093c4f4c76dbc476555d7a7c9f413c7761a0ed8a4bae2ef8",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/void_spirit.png"
+   },
+   "warlock": {
+    "id": 37,
+    "name": "Warlock",
+    "sha256": "cea3223521e879f9829df462e34db1fcabf28b4237ce3d426f4ada1d05326ba8",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/warlock.png"
+   },
+   "weaver": {
+    "id": 63,
+    "name": "Weaver",
+    "sha256": "f1c7f9752f9e4b1a10f57db163f63e7cc1e49b281390225da6b021de30ea614c",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/weaver.png"
+   },
+   "windrunner": {
+    "id": 21,
+    "name": "Windranger",
+    "sha256": "32c799b250a71f6b54e34ea68ec1eb0d7fbaca6da0a55aeae05c608bdf19fb39",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/windrunner.png"
+   },
+   "winterwyvern": {
+    "id": 112,
+    "name": "Winter Wyvern",
+    "sha256": "9918dd73cccfd1b29f3058f5fb479ced17c4b288b6a3e05a75e0b5d8631655ea",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/winter_wyvern.png"
+   },
+   "wisp": {
+    "id": 91,
+    "name": "Io",
+    "sha256": "288a7cae5da628e313a7b38af597b4690d31b87b1b0740d8978cc910f7ed01b9",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/wisp.png"
+   },
+   "witchdoctor": {
+    "id": 30,
+    "name": "Witch Doctor",
+    "sha256": "ed237bdf6ca19ba4d1f82e209f083208bdb9b7fcb42604f34af65193e0b39f25",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/witch_doctor.png"
+   },
+   "zuus": {
+    "id": 22,
+    "name": "Zeus",
+    "sha256": "541545bf26717edc9069267f87f09ce721e9e07de60641ef0942ce1ca5ed86af",
+    "url": "https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/heroes/zuus.png"
+   }
+  },
+  "owner": "Valve",
+  "source": "Valve dota2.com hero images"
+ },
+ "lol": {
+  "alias": {
+   "aatrox": "aatrox",
+   "ahri": "ahri",
+   "akali": "akali",
+   "akshan": "akshan",
+   "alistar": "alistar",
+   "ambessa": "ambessa",
+   "amumu": "amumu",
+   "anivia": "anivia",
+   "annie": "annie",
+   "aphelios": "aphelios",
+   "ashe": "ashe",
+   "aurelionsol": "aurelionsol",
+   "aurora": "aurora",
+   "azir": "azir",
+   "bard": "bard",
+   "belveth": "belveth",
+   "blitzcrank": "blitzcrank",
+   "brand": "brand",
+   "braum": "braum",
+   "briar": "briar",
+   "caitlyn": "caitlyn",
+   "camille": "camille",
+   "cassiopeia": "cassiopeia",
+   "chogath": "chogath",
+   "corki": "corki",
+   "darius": "darius",
+   "diana": "diana",
+   "draven": "draven",
+   "drmundo": "drmundo",
+   "ekko": "ekko",
+   "elise": "elise",
+   "evelynn": "evelynn",
+   "ezreal": "ezreal",
+   "fiddlesticks": "fiddlesticks",
+   "fiora": "fiora",
+   "fizz": "fizz",
+   "galio": "galio",
+   "gangplank": "gangplank",
+   "garen": "garen",
+   "gnar": "gnar",
+   "gragas": "gragas",
+   "graves": "graves",
+   "gwen": "gwen",
+   "hecarim": "hecarim",
+   "heimerdinger": "heimerdinger",
+   "hwei": "hwei",
+   "illaoi": "illaoi",
+   "irelia": "irelia",
+   "ivern": "ivern",
+   "janna": "janna",
+   "jarvaniv": "jarvaniv",
+   "jax": "jax",
+   "jayce": "jayce",
+   "jhin": "jhin",
+   "jinx": "jinx",
+   "kaisa": "kaisa",
+   "kalista": "kalista",
+   "karma": "karma",
+   "karthus": "karthus",
+   "kassadin": "kassadin",
+   "katarina": "katarina",
+   "kayle": "kayle",
+   "kayn": "kayn",
+   "kennen": "kennen",
+   "khazix": "khazix",
+   "kindred": "kindred",
+   "kled": "kled",
+   "kogmaw": "kogmaw",
+   "ksante": "ksante",
+   "leblanc": "leblanc",
+   "leesin": "leesin",
+   "leona": "leona",
+   "lillia": "lillia",
+   "lissandra": "lissandra",
+   "locke": "locke",
+   "lucian": "lucian",
+   "lulu": "lulu",
+   "lux": "lux",
+   "malphite": "malphite",
+   "malzahar": "malzahar",
+   "maokai": "maokai",
+   "masteryi": "masteryi",
+   "mel": "mel",
+   "milio": "milio",
+   "missfortune": "missfortune",
+   "monkeyking": "monkeyking",
+   "mordekaiser": "mordekaiser",
+   "morgana": "morgana",
+   "naafiri": "naafiri",
+   "nami": "nami",
+   "nasus": "nasus",
+   "nautilus": "nautilus",
+   "neeko": "neeko",
+   "nidalee": "nidalee",
+   "nilah": "nilah",
+   "nocturne": "nocturne",
+   "nunu": "nunu",
+   "nunuwillump": "nunu",
+   "olaf": "olaf",
+   "orianna": "orianna",
+   "ornn": "ornn",
+   "pantheon": "pantheon",
+   "poppy": "poppy",
+   "pyke": "pyke",
+   "qiyana": "qiyana",
+   "quinn": "quinn",
+   "rakan": "rakan",
+   "rammus": "rammus",
+   "reksai": "reksai",
+   "rell": "rell",
+   "renata": "renata",
+   "renataglasc": "renata",
+   "renekton": "renekton",
+   "rengar": "rengar",
+   "riven": "riven",
+   "rumble": "rumble",
+   "ryze": "ryze",
+   "samira": "samira",
+   "sejuani": "sejuani",
+   "senna": "senna",
+   "seraphine": "seraphine",
+   "sett": "sett",
+   "shaco": "shaco",
+   "shen": "shen",
+   "shyvana": "shyvana",
+   "singed": "singed",
+   "sion": "sion",
+   "sivir": "sivir",
+   "skarner": "skarner",
+   "smolder": "smolder",
+   "sona": "sona",
+   "soraka": "soraka",
+   "swain": "swain",
+   "sylas": "sylas",
+   "syndra": "syndra",
+   "tahmkench": "tahmkench",
+   "taliyah": "taliyah",
+   "talon": "talon",
+   "taric": "taric",
+   "teemo": "teemo",
+   "thresh": "thresh",
+   "tristana": "tristana",
+   "trundle": "trundle",
+   "tryndamere": "tryndamere",
+   "twistedfate": "twistedfate",
+   "twitch": "twitch",
+   "udyr": "udyr",
+   "urgot": "urgot",
+   "varus": "varus",
+   "vayne": "vayne",
+   "veigar": "veigar",
+   "velkoz": "velkoz",
+   "vex": "vex",
+   "vi": "vi",
+   "viego": "viego",
+   "viktor": "viktor",
+   "vladimir": "vladimir",
+   "volibear": "volibear",
+   "warwick": "warwick",
+   "wukong": "monkeyking",
+   "xayah": "xayah",
+   "xerath": "xerath",
+   "xinzhao": "xinzhao",
+   "yasuo": "yasuo",
+   "yone": "yone",
+   "yorick": "yorick",
+   "yunara": "yunara",
+   "yuumi": "yuumi",
+   "zaahen": "zaahen",
+   "zac": "zac",
+   "zed": "zed",
+   "zeri": "zeri",
+   "ziggs": "ziggs",
+   "zilean": "zilean",
+   "zoe": "zoe",
+   "zyra": "zyra"
+  },
+  "basis": "owner authorisation 2026-12-03: official game art",
+  "items": {
+   "aatrox": {
+    "name": "Aatrox",
+    "sha256": "8fe4629aeaa2d177980e7b9a099f9222f05d4f69607ddd0465fae75bcd21d448",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Aatrox.png"
+   },
+   "ahri": {
+    "name": "Ahri",
+    "sha256": "34767f265342d77a15c279def73844647c131cfe0e88e905467b147f007094d7",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Ahri.png"
+   },
+   "akali": {
+    "name": "Akali",
+    "sha256": "032ebdd6968081c74cd39685f98c45f8b9c885929a7716aa631db629073a74af",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Akali.png"
+   },
+   "akshan": {
+    "name": "Akshan",
+    "sha256": "d692bb2723794d15a0adb15ff9ef2d23670e54e8fca84f3a2a9a6b33d43abfa6",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Akshan.png"
+   },
+   "alistar": {
+    "name": "Alistar",
+    "sha256": "3c98910e42d6eccf5a2f225f26e99de7c4df9d17e213245d14e8fe011e1bfc43",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Alistar.png"
+   },
+   "ambessa": {
+    "name": "Ambessa",
+    "sha256": "e1e76c4e5882ca209c18a2ebddf5a506cceae17fecbd55e3d8d36d47642e1222",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Ambessa.png"
+   },
+   "amumu": {
+    "name": "Amumu",
+    "sha256": "f321d28b01f2b3c0d21b02af5cdfbcfa8266640676c9e15f78f5d91a2cc3a2aa",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Amumu.png"
+   },
+   "anivia": {
+    "name": "Anivia",
+    "sha256": "d060521843075275bb6c3f17ceb39b9943f641e6f5386d12a4f7b37d7551ded5",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Anivia.png"
+   },
+   "annie": {
+    "name": "Annie",
+    "sha256": "707ec7cd012e3a88c939ba3268202e036bf6da2c358abaa8424664876602073e",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Annie.png"
+   },
+   "aphelios": {
+    "name": "Aphelios",
+    "sha256": "42c6e5556f64de62c752bcedebdfe26458f6312c16add82e281c93a548e344c3",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Aphelios.png"
+   },
+   "ashe": {
+    "name": "Ashe",
+    "sha256": "05332b170744b250499e1b4e6acd1f011d56cfd7618e6aaaf812a131686e4609",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Ashe.png"
+   },
+   "aurelionsol": {
+    "name": "Aurelion Sol",
+    "sha256": "35c9ed1cfccc933a492666e9e29c6c8ac80714c2514bf6490bdd6265ab275ec8",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/AurelionSol.png"
+   },
+   "aurora": {
+    "name": "Aurora",
+    "sha256": "5f026b64e38ca57b38b2100ec45f0ca43e3016505677708087d52b101976c031",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Aurora.png"
+   },
+   "azir": {
+    "name": "Azir",
+    "sha256": "cd2dfeaaa344495ea0e8ed5b3074e5fbc7546c092c4495aac693aae92ca6b4f2",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Azir.png"
+   },
+   "bard": {
+    "name": "Bard",
+    "sha256": "dc24acb11235fe91b53e51090bb7a192b194151561d0c411ea9e1db0319c4b20",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Bard.png"
+   },
+   "belveth": {
+    "name": "Bel'Veth",
+    "sha256": "b07ee4d08bd719fcce12784266d1a35203c59f979557cf3403198f07d81cbda2",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Belveth.png"
+   },
+   "blitzcrank": {
+    "name": "Blitzcrank",
+    "sha256": "4c52ec0da53cae094eaa4a248d87f89bdcc1353da9df058b6dcf417dd645ec0a",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Blitzcrank.png"
+   },
+   "brand": {
+    "name": "Brand",
+    "sha256": "efa619bb9b69c2651023483e4efa27b5ea30a78f01fcc32eab93adb1d2db09ca",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Brand.png"
+   },
+   "braum": {
+    "name": "Braum",
+    "sha256": "140cab493b551250609fc7da26ee4981767b2f42323927b0a05d35cf1fd870e0",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Braum.png"
+   },
+   "briar": {
+    "name": "Briar",
+    "sha256": "fb8a837394b16046c197d2701acae701221e73a135631532ca29cead4a57df0e",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Briar.png"
+   },
+   "caitlyn": {
+    "name": "Caitlyn",
+    "sha256": "cfbb6c52faeb6da0f9e1ee088564f5c38b4841937638963f19bcfbbabda511ca",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Caitlyn.png"
+   },
+   "camille": {
+    "name": "Camille",
+    "sha256": "f78b0b46431e3046bcd562c18f186f827faac1c4f9790c887948ed216e833d09",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Camille.png"
+   },
+   "cassiopeia": {
+    "name": "Cassiopeia",
+    "sha256": "9e041c9a403ebdac88f2693b9c93f5c47409c0a4bb0a7af50e6388a412f45989",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Cassiopeia.png"
+   },
+   "chogath": {
+    "name": "Cho'Gath",
+    "sha256": "af2f753cdb47873a9cf9652aa1d522856d472b3a6afbd2c06250d9b5be442f24",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Chogath.png"
+   },
+   "corki": {
+    "name": "Corki",
+    "sha256": "9534fff6058b4b8e7bb778b852fb8230740e8b63e0a54696cc9ffd2ec4cbba7e",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Corki.png"
+   },
+   "darius": {
+    "name": "Darius",
+    "sha256": "4336afbd2eb0db119f42ea547a507cf4d756c1c22160bd9f393f54f8e652ec5c",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Darius.png"
+   },
+   "diana": {
+    "name": "Diana",
+    "sha256": "06bcf80f245282c3dfdd304bab24f63ca3ae07221dcb654f494f4ee743edee99",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Diana.png"
+   },
+   "draven": {
+    "name": "Draven",
+    "sha256": "e495220d08e7c1175a85921f2aeb806f75789e6e2d0a74ac5ee52ac9f3293231",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Draven.png"
+   },
+   "drmundo": {
+    "name": "Dr. Mundo",
+    "sha256": "716bf77d30485490a5f5e441f7e10a5335d18856ea83156d8b6316766060d909",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/DrMundo.png"
+   },
+   "ekko": {
+    "name": "Ekko",
+    "sha256": "522434bd66301d589e666b090e456f715aa6aebb59eaeaf110ea4865546f34f7",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Ekko.png"
+   },
+   "elise": {
+    "name": "Elise",
+    "sha256": "ed66cf9e3492ec9aedbf32a034f4d3127a351e3d92be4f81f4c4fbb8a530c0ef",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Elise.png"
+   },
+   "evelynn": {
+    "name": "Evelynn",
+    "sha256": "f2e4932a5fb139a4f465439d6bc011f5e841bd281b2a77cbf272296e7d4fc482",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Evelynn.png"
+   },
+   "ezreal": {
+    "name": "Ezreal",
+    "sha256": "49cb4ecd901c4b69472d91fb44fa391f07cebdaaafa3541404213b19131b91b6",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Ezreal.png"
+   },
+   "fiddlesticks": {
+    "name": "Fiddlesticks",
+    "sha256": "d3421f7e969c5d5814c25d26b2d1f3905bac4d5eeef465a8382a06c0e3b1f953",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Fiddlesticks.png"
+   },
+   "fiora": {
+    "name": "Fiora",
+    "sha256": "ed9b621df833b9a3bf9596170c963c9a4a2a9af8aec926f1367e9e4f9008c189",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Fiora.png"
+   },
+   "fizz": {
+    "name": "Fizz",
+    "sha256": "64e82e3c0ce441d3816d76a78a5839a9eaf5bf9e559a04c337a0a515adc5d7df",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Fizz.png"
+   },
+   "galio": {
+    "name": "Galio",
+    "sha256": "f95858b1f558f3584d91a92d0c1482cf4bbf6af85e99330d772eb34f86e60e6c",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Galio.png"
+   },
+   "gangplank": {
+    "name": "Gangplank",
+    "sha256": "594350324aafe971d5dd81bdea17aa3b2fa9d3a4e519999ce378e40db93ab577",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Gangplank.png"
+   },
+   "garen": {
+    "name": "Garen",
+    "sha256": "d14472b7dec9b46e6229733059f9a7a0beb4eff7750dd633e12f8a3add0b0b92",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Garen.png"
+   },
+   "gnar": {
+    "name": "Gnar",
+    "sha256": "96e3e10b477f2aa6b88e5badf1b0c03b2722673b7ec2c399520ee1f7aa86eaf7",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Gnar.png"
+   },
+   "gragas": {
+    "name": "Gragas",
+    "sha256": "29593b4043afe4aa5ab79b2e0e096d3430b89daba43ff457e53fac08dda47d30",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Gragas.png"
+   },
+   "graves": {
+    "name": "Graves",
+    "sha256": "e2527986a000a26ce5438e22addb8b482d0ad2dc5c950371d651d41e50fcae1c",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Graves.png"
+   },
+   "gwen": {
+    "name": "Gwen",
+    "sha256": "9d62561bc8f9a17280139d1514d3accb7be2cd196d67bfd3849b3c2d2e7e4d67",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Gwen.png"
+   },
+   "hecarim": {
+    "name": "Hecarim",
+    "sha256": "32dd6580f6d7487d28a47b703300785d0d3161262ee38b937f58ed220b79565b",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Hecarim.png"
+   },
+   "heimerdinger": {
+    "name": "Heimerdinger",
+    "sha256": "bf17a552828fcfc6148b5ebfcf64d0f5221e85dc379cc5f087bb4aec70c76ba6",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Heimerdinger.png"
+   },
+   "hwei": {
+    "name": "Hwei",
+    "sha256": "b364539f217aa23287bb1fe9c58639dec97d3866dc9731d68e916b9a54e2eaa5",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Hwei.png"
+   },
+   "illaoi": {
+    "name": "Illaoi",
+    "sha256": "936b1a4ed7cbb81f121822e43b4f2b4eabb75862fb144801831eb1c146dfce1d",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Illaoi.png"
+   },
+   "irelia": {
+    "name": "Irelia",
+    "sha256": "a90d7dc3fffae1cf9952f8d5dad2b4ac80a052f1d94dc8c8073d7a96e5660db2",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Irelia.png"
+   },
+   "ivern": {
+    "name": "Ivern",
+    "sha256": "564d4dcb3fadc0eeb5331660590f8ce76b0338052703c93da4eaae2de2219f77",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Ivern.png"
+   },
+   "janna": {
+    "name": "Janna",
+    "sha256": "b1caa7d9f708b4e47c2e5811366c41a4a8502c4b82937082149abf9de2860740",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Janna.png"
+   },
+   "jarvaniv": {
+    "name": "Jarvan IV",
+    "sha256": "2307770cde4cfd43aa8239889fe4b298c455ca6a73b2379941d5baa8e039909b",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/JarvanIV.png"
+   },
+   "jax": {
+    "name": "Jax",
+    "sha256": "f34c7dcfd426463a3c0d703410ac9e06a0c97c741126094b24b502926b15d0b1",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Jax.png"
+   },
+   "jayce": {
+    "name": "Jayce",
+    "sha256": "83af94fc89fc87294727e780c9bac157b147a8a2ff6e9703b7d66cc1280517a8",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Jayce.png"
+   },
+   "jhin": {
+    "name": "Jhin",
+    "sha256": "0f6b69a257111a8b4e36db9fd0630b2a94a6b5228a92be66b25242f9aab99489",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Jhin.png"
+   },
+   "jinx": {
+    "name": "Jinx",
+    "sha256": "f762d751b4fb1ec2e238bac8ce18571a961bf659d5f6a2082c41cb0e74ab94db",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Jinx.png"
+   },
+   "kaisa": {
+    "name": "Kai'Sa",
+    "sha256": "c9f2ea3f553319ffc08e0f96f30c2df61169f60a8c261486a6dcaeb521c42776",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Kaisa.png"
+   },
+   "kalista": {
+    "name": "Kalista",
+    "sha256": "8dda9b8c44767e4e96c881ad8be83c266483b1ef95d649c73febc2f11f7f9548",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Kalista.png"
+   },
+   "karma": {
+    "name": "Karma",
+    "sha256": "e90d217ea10945e0ee14f6a60e0acbde4193ede9c0fceb6d7560333ef57edfd6",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Karma.png"
+   },
+   "karthus": {
+    "name": "Karthus",
+    "sha256": "7382343e92b9fb69349f599318aa53d71bedfe54ba5611e219de8a7def268b9c",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Karthus.png"
+   },
+   "kassadin": {
+    "name": "Kassadin",
+    "sha256": "331f86bc460e99b448bc8d77c6a8e196d75747650e402a256dd96ca3365b4672",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Kassadin.png"
+   },
+   "katarina": {
+    "name": "Katarina",
+    "sha256": "4778700b3713d1c0f850698b11f2f51a5418de7ed6544c6cc66d13f6c42819a2",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Katarina.png"
+   },
+   "kayle": {
+    "name": "Kayle",
+    "sha256": "687c5668a08ba1c31c1a8606213e6e62ba0648ed7a1acb9d5a1d50d296275f82",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Kayle.png"
+   },
+   "kayn": {
+    "name": "Kayn",
+    "sha256": "3667b9b6715bc32ba7c4aa4c94650ef732e7e8203ce6e2f2eccae26c60959734",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Kayn.png"
+   },
+   "kennen": {
+    "name": "Kennen",
+    "sha256": "4d3e324e696c31bbaa894e1942994c67c19417871dd90a808da9b95e500d0a52",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Kennen.png"
+   },
+   "khazix": {
+    "name": "Kha'Zix",
+    "sha256": "a6c0bf79774d5dbd95fd6db48cf104c5ec38d5b076f118b1961a7dfe3214e791",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Khazix.png"
+   },
+   "kindred": {
+    "name": "Kindred",
+    "sha256": "678983b8dc0b748180ce1788e68c209966d836375ebf35b6506d9cf8255ef5fd",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Kindred.png"
+   },
+   "kled": {
+    "name": "Kled",
+    "sha256": "97ba789860b4e1206d8557c155e932c619d64407704d4a1d4b92e5f503a185bd",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Kled.png"
+   },
+   "kogmaw": {
+    "name": "Kog'Maw",
+    "sha256": "9e70fb0d66153f41f8b1df9cf39025943933fc789924794c3214554584332305",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/KogMaw.png"
+   },
+   "ksante": {
+    "name": "K'Sante",
+    "sha256": "6ae49653cbbc7acd7d0fd2069f9ef38ed0c5ed166e6c22e82b1f4fcfed2f81cc",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/KSante.png"
+   },
+   "leblanc": {
+    "name": "LeBlanc",
+    "sha256": "7ea2a7136670bdc700582f6a210a05787fb8ea0a2138ab20d693e62bc472385a",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Leblanc.png"
+   },
+   "leesin": {
+    "name": "Lee Sin",
+    "sha256": "11762c39b51263a91d159b808775e59ed2540db70fcd27e25933bf2e4ddf7040",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/LeeSin.png"
+   },
+   "leona": {
+    "name": "Leona",
+    "sha256": "a8bb6780a2f0939033bdd8ef4a8e5cebdd1be6bce900d4ce821c1fcf2c6d9a98",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Leona.png"
+   },
+   "lillia": {
+    "name": "Lillia",
+    "sha256": "080ecf869e5f4393e4366b21202f976bb1f6b917f924e43f0609c4df70e5712a",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Lillia.png"
+   },
+   "lissandra": {
+    "name": "Lissandra",
+    "sha256": "afbb4f4308613b58afebd149e8f0b6bb5010f320114b72b6d6917057ebfd67d1",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Lissandra.png"
+   },
+   "locke": {
+    "name": "Locke",
+    "sha256": "d653c08b1307fb854321bfb240d7ddeb94e4d61021d1039a12f1ca2c2ecb60e8",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Locke.png"
+   },
+   "lucian": {
+    "name": "Lucian",
+    "sha256": "7df7475c735eb8ff0d85df99892c8f7878a2cf059325b7086f02b941c5b4a1a5",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Lucian.png"
+   },
+   "lulu": {
+    "name": "Lulu",
+    "sha256": "a6617020950f730f9b14c373c61c9db80a692027adb4d3463c7f0e11c4a5ab7d",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Lulu.png"
+   },
+   "lux": {
+    "name": "Lux",
+    "sha256": "8c21da61be168063532e02fc0db5a021832f27d1622ced3c392923661916ba17",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Lux.png"
+   },
+   "malphite": {
+    "name": "Malphite",
+    "sha256": "8a89a7547329c97a2abcb2d7673269d2dea3e570068af5ba28c85c8a72d421a3",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Malphite.png"
+   },
+   "malzahar": {
+    "name": "Malzahar",
+    "sha256": "a39608f85e8a55301b9869118edac5f9c725db7af72078370f840c9464cb3c49",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Malzahar.png"
+   },
+   "maokai": {
+    "name": "Maokai",
+    "sha256": "e1b3dd3af74271d18ebd8f3c835e0e235692efc7084023201ecf9d6b75bdff28",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Maokai.png"
+   },
+   "masteryi": {
+    "name": "Master Yi",
+    "sha256": "22e57613b7225c9a033f3b6c526405208b511e70e0e9ca370b4a17631d814c81",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/MasterYi.png"
+   },
+   "mel": {
+    "name": "Mel",
+    "sha256": "c2c072e81c52c2e6070dae3da968e9e28403e9946354408d6e4185aee608ff0c",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Mel.png"
+   },
+   "milio": {
+    "name": "Milio",
+    "sha256": "30d2d4067370fdb1bbd12f3ff701cd6a372e169ff0a10a35b9d49de6e4d46b59",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Milio.png"
+   },
+   "missfortune": {
+    "name": "Miss Fortune",
+    "sha256": "981ad098bed6235baa7f632c339adf01e8908b883e70601b21bc2c97e44d90a0",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/MissFortune.png"
+   },
+   "monkeyking": {
+    "name": "Wukong",
+    "sha256": "b80619c9843afeafbc91566404187d3ecc45410515da82910660c927df6b2083",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/MonkeyKing.png"
+   },
+   "mordekaiser": {
+    "name": "Mordekaiser",
+    "sha256": "5f0da9820c8e9d28a10b6749185183b0b9e612b2b5fa109951228bc9c7ca33dd",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Mordekaiser.png"
+   },
+   "morgana": {
+    "name": "Morgana",
+    "sha256": "464bf14b51af99e8cae4c0d10c58f27db421698f21a1016024fd37fea17ef8d2",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Morgana.png"
+   },
+   "naafiri": {
+    "name": "Naafiri",
+    "sha256": "28a0f9c2845fb76af9305d2f96d1b632b12f2194235790a40f37fc0dfb4f88d3",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Naafiri.png"
+   },
+   "nami": {
+    "name": "Nami",
+    "sha256": "3c8039ca3cc0d061fa3963305e8d3d01bb43a20f28945a78887fafa1c9f96d08",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Nami.png"
+   },
+   "nasus": {
+    "name": "Nasus",
+    "sha256": "e52f973ee6dfec75553c2fc43584f9946aabb184d018579b30af5e628af26ad1",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Nasus.png"
+   },
+   "nautilus": {
+    "name": "Nautilus",
+    "sha256": "c0a3adfb00e23692a89defd4db054cd73a40e4bd8aadf4365ce9180366811363",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Nautilus.png"
+   },
+   "neeko": {
+    "name": "Neeko",
+    "sha256": "214c1d0b5ecd6a99fa61bf3e77dbe7be94a7be42d804ee1de039f36f5392f39b",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Neeko.png"
+   },
+   "nidalee": {
+    "name": "Nidalee",
+    "sha256": "88a71abd29d307cef8ec349c9a19741d019c7e5b5722c31301681c0d62375ffd",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Nidalee.png"
+   },
+   "nilah": {
+    "name": "Nilah",
+    "sha256": "e1c1229c3bdfe57174a2294e4d8dcc15bf82a3e30d12e4d086eb14946026e445",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Nilah.png"
+   },
+   "nocturne": {
+    "name": "Nocturne",
+    "sha256": "23f85278d5951f7e5575dbe2c74b5dc0073437394cd73427be21ecd86d2b441e",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Nocturne.png"
+   },
+   "nunu": {
+    "name": "Nunu & Willump",
+    "sha256": "125542d05ca7f6c708d1a57685eae0a96d8a9d254119b37a5471ac12f8e4b1de",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Nunu.png"
+   },
+   "olaf": {
+    "name": "Olaf",
+    "sha256": "6b22f22de6a337c12c6826bbaf9f13e7ec79a14bb049bbb6e318c1047ef59e13",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Olaf.png"
+   },
+   "orianna": {
+    "name": "Orianna",
+    "sha256": "d77d1f7b89488ad6fcd71546422171c3df90ff298e713eed9af09855ebb0344d",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Orianna.png"
+   },
+   "ornn": {
+    "name": "Ornn",
+    "sha256": "ad4d02bb97183d7d75c61233ed2e81f8df8a5f4d8a1d1769a68d94b04f7c0b14",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Ornn.png"
+   },
+   "pantheon": {
+    "name": "Pantheon",
+    "sha256": "3844c8ddd2bfe000d91f5055bec854180b96fe09b861c40e512a0b749a04b84c",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Pantheon.png"
+   },
+   "poppy": {
+    "name": "Poppy",
+    "sha256": "811f2ca4dffe3fb1bb325f90217793ac037846ec9ce3a9fce7ed72486f93ce24",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Poppy.png"
+   },
+   "pyke": {
+    "name": "Pyke",
+    "sha256": "473333a38858e20a96d81a7880630c9d75dbb62a70c50f63637309b735de8dae",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Pyke.png"
+   },
+   "qiyana": {
+    "name": "Qiyana",
+    "sha256": "d331ce62746a73bced12d97b80e4b233f464122868f0eb8508db2da3a2c5291e",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Qiyana.png"
+   },
+   "quinn": {
+    "name": "Quinn",
+    "sha256": "141061796c55e33229cd68187043eaa271d5c79e670268d4d7f30b107b685fb5",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Quinn.png"
+   },
+   "rakan": {
+    "name": "Rakan",
+    "sha256": "74187d1215dd2c393fd07653f69bb981c5e95868c1918ec5ba897d8a008cd25e",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Rakan.png"
+   },
+   "rammus": {
+    "name": "Rammus",
+    "sha256": "b44349f6dcc2dfa84be7cbed41166fd71ed07033b0850cb382b60c654f51cd67",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Rammus.png"
+   },
+   "reksai": {
+    "name": "Rek'Sai",
+    "sha256": "dbdaa92b86cf74e1d8abd0fbe8b2d5288b17e7730a8d6c1fcb490385b6f170d0",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/RekSai.png"
+   },
+   "rell": {
+    "name": "Rell",
+    "sha256": "7b28eb56cbe842d7eb7cdbacdb7136f5794e8bd4985290749d674c0c482990f7",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Rell.png"
+   },
+   "renata": {
+    "name": "Renata Glasc",
+    "sha256": "b60e6368589f9b82da8abd5429e5e89cd380c279beee5b2ccb707a8473836147",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Renata.png"
+   },
+   "renekton": {
+    "name": "Renekton",
+    "sha256": "a8f8d29b5837539e8eca58803cfb45ff7a58f5ffc5f81c6686f111f275c79f05",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Renekton.png"
+   },
+   "rengar": {
+    "name": "Rengar",
+    "sha256": "ea8b0ffedec6ca7f305ccef855b011017ae7305dfc81ed6d4f05bce585cbae92",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Rengar.png"
+   },
+   "riven": {
+    "name": "Riven",
+    "sha256": "b3a468d3a229a59ffe679ce0eed791c5e827271aa38fd61c5cb19d75a4d56a0c",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Riven.png"
+   },
+   "rumble": {
+    "name": "Rumble",
+    "sha256": "9d33aed3b1e9b4e56a23994729a61acc5ea6b258ccf2dbfe58aca8fca8258565",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Rumble.png"
+   },
+   "ryze": {
+    "name": "Ryze",
+    "sha256": "09fa4f14828d7de3c4a235b47b6161e214938a3da52f159d7383438726978652",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Ryze.png"
+   },
+   "samira": {
+    "name": "Samira",
+    "sha256": "42c4cd3eea3146b583e6e0bea31a2980917ed36735e5007af1b75b5ad3ed54ca",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Samira.png"
+   },
+   "sejuani": {
+    "name": "Sejuani",
+    "sha256": "3074d61b8d98c8d3c48154190bfd4834e77f394796ddd8cec38462d6ea2bfd17",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Sejuani.png"
+   },
+   "senna": {
+    "name": "Senna",
+    "sha256": "5294c85ac4870f3559e34b752f90b9c8f0b41f8188a3dbac8500d3027c3dd155",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Senna.png"
+   },
+   "seraphine": {
+    "name": "Seraphine",
+    "sha256": "3b83f2e8f3b784f2e89f92652c2829f8ecca62da473e4a3054dab272bcd021fa",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Seraphine.png"
+   },
+   "sett": {
+    "name": "Sett",
+    "sha256": "d32b713fdee0d3e6738cbef244c0468d71afa386e01bca851ce15acc34420cfe",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Sett.png"
+   },
+   "shaco": {
+    "name": "Shaco",
+    "sha256": "ae172e5145785a5ff1320c1db1bc2e33a08081723e1df966a702e9a1776b1fe2",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Shaco.png"
+   },
+   "shen": {
+    "name": "Shen",
+    "sha256": "a1fc495da5b88cbf2063f80b56a77d94637272af0063f8618b4a1bee525eaeca",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Shen.png"
+   },
+   "shyvana": {
+    "name": "Shyvana",
+    "sha256": "a9923cfde3c71102ee2859da995053d9e5cd3ea1b5e5ddeab4434333e510a153",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Shyvana.png"
+   },
+   "singed": {
+    "name": "Singed",
+    "sha256": "377bb6fecb08ce9216d30e029dcb209d1064a9975024906b19357f94118cba44",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Singed.png"
+   },
+   "sion": {
+    "name": "Sion",
+    "sha256": "ce50c98da75b1ce930d1e626f066497446ac132aecf28a70dbdc1a73c3cdd8f1",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Sion.png"
+   },
+   "sivir": {
+    "name": "Sivir",
+    "sha256": "b82212deafd532ae0daa0531ef518f17efb81239fc190436b44a8d787527f514",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Sivir.png"
+   },
+   "skarner": {
+    "name": "Skarner",
+    "sha256": "87bf96c7e5bfdf12d95b49e37cc89227e39c82e9f41bb2bb68949f64ae0957fc",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Skarner.png"
+   },
+   "smolder": {
+    "name": "Smolder",
+    "sha256": "3f01219b35518ab7b34f89bdb2623dc8a5f6e3080299c41098642d1e0926851f",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Smolder.png"
+   },
+   "sona": {
+    "name": "Sona",
+    "sha256": "ee46a7a03e7a090f95575131fa049d069074b5e575967ed218d8edeeaf6148cf",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Sona.png"
+   },
+   "soraka": {
+    "name": "Soraka",
+    "sha256": "ef6ca3a62ac2b188034e08f2ce9474d0e8d4fb1a7f3d60ece4e28b28a8cfed00",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Soraka.png"
+   },
+   "swain": {
+    "name": "Swain",
+    "sha256": "28e7f608192ed311d4b9f54d63a7813cca82353dd82d64e65941eeb08622cd06",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Swain.png"
+   },
+   "sylas": {
+    "name": "Sylas",
+    "sha256": "f7c72c06951f20038c078420878164ee5ce807e74f3b63293dec1cfaf5ab1176",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Sylas.png"
+   },
+   "syndra": {
+    "name": "Syndra",
+    "sha256": "cbf766cdfd8e2b6ecba056ff8611c90198b313ab085ae81dac2ba0f88919e843",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Syndra.png"
+   },
+   "tahmkench": {
+    "name": "Tahm Kench",
+    "sha256": "b870031586bbb71ff42498414f7ca89f2bc2e228ac4366b247ed96eab9c1f8a1",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/TahmKench.png"
+   },
+   "taliyah": {
+    "name": "Taliyah",
+    "sha256": "445046fad693421d96ac78f8793b9834263650121f3d98bca479963a20a744cb",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Taliyah.png"
+   },
+   "talon": {
+    "name": "Talon",
+    "sha256": "9322506fa6c52d2e78e5bdf477807ed6925d27484c51838e0dec6b68f5153ee2",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Talon.png"
+   },
+   "taric": {
+    "name": "Taric",
+    "sha256": "fdc129490bda7afed8ec7cbb6fee0fa994c62dde50f570214a084474fc77ce37",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Taric.png"
+   },
+   "teemo": {
+    "name": "Teemo",
+    "sha256": "e71af02b5f2763a51d6ca097202326ae2b4387b3c4916ca4cfed8a88c09f9b1c",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Teemo.png"
+   },
+   "thresh": {
+    "name": "Thresh",
+    "sha256": "f2c949ec3ea2ea5d871b55efc113c5827536f9bc2eee24e0b5bce3e62cf90b1a",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Thresh.png"
+   },
+   "tristana": {
+    "name": "Tristana",
+    "sha256": "5eb031b033b8e9da38fc2211d793358f32125f059ceefc2cf25cb344939b253b",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Tristana.png"
+   },
+   "trundle": {
+    "name": "Trundle",
+    "sha256": "29e7797f24b2db5de5db3a36c0f615bb921224c503d98786233147b0740ef454",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Trundle.png"
+   },
+   "tryndamere": {
+    "name": "Tryndamere",
+    "sha256": "f037711c27ebd2251c1e43769d481556997787950e10c6cb4d00b16e043ab710",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Tryndamere.png"
+   },
+   "twistedfate": {
+    "name": "Twisted Fate",
+    "sha256": "22bf6ea22d648cc4d5547009bc1216688afeac2ba64ca519875a5adddc7f00e7",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/TwistedFate.png"
+   },
+   "twitch": {
+    "name": "Twitch",
+    "sha256": "181b62d4ec036e2a2f751391b2162d4d7910402b41a3d75dad04b304686ed960",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Twitch.png"
+   },
+   "udyr": {
+    "name": "Udyr",
+    "sha256": "bfaf4e09621e1b47157b87ab49be1767df76df0d7a8596869f572135ba7d1f0d",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Udyr.png"
+   },
+   "urgot": {
+    "name": "Urgot",
+    "sha256": "9f420c8314d696cc1cdb1ff6c1ad69578220d9e77f03aa51eb955fe74d472959",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Urgot.png"
+   },
+   "varus": {
+    "name": "Varus",
+    "sha256": "0d8dba728daaf4cd37fd9cc3293311d4c5d441c80004c27c851c34380d5a4b7b",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Varus.png"
+   },
+   "vayne": {
+    "name": "Vayne",
+    "sha256": "13361bdf65a54d892ce852676188af0c9ecfa1be286e105ec077662ebb8f5f36",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Vayne.png"
+   },
+   "veigar": {
+    "name": "Veigar",
+    "sha256": "f86ad6224e2e1e46084842a5dbaedc8c696e57a06e8b08b83f500ab83f509b9b",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Veigar.png"
+   },
+   "velkoz": {
+    "name": "Vel'Koz",
+    "sha256": "4f706ce2946aced747edcf0c8970ecccf9f6a44a6612b8ed4e62b2b4313b0c5b",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Velkoz.png"
+   },
+   "vex": {
+    "name": "Vex",
+    "sha256": "060c05a03afc8a069962578a1d83bd81b30db615329318d86580cab5fc4d4369",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Vex.png"
+   },
+   "vi": {
+    "name": "Vi",
+    "sha256": "1a4610c00355035e815034112ec3c38aacd7301cec0a1491d4ae688d3256261b",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Vi.png"
+   },
+   "viego": {
+    "name": "Viego",
+    "sha256": "cc962d5c48f5d23f0d10c3e1404caa6e13b70984528bd70bf83e1dd6474d5310",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Viego.png"
+   },
+   "viktor": {
+    "name": "Viktor",
+    "sha256": "6fa9bc2f8f6dd70709cac6496d9e85cded01af654c5f93e43135c6c5db93eef9",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Viktor.png"
+   },
+   "vladimir": {
+    "name": "Vladimir",
+    "sha256": "130ccdd0b502579ff41559ba73ef80e99498dfa2048ba01eb2ab0a376e9e55e4",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Vladimir.png"
+   },
+   "volibear": {
+    "name": "Volibear",
+    "sha256": "f05f757e4d1c8bfc3f95591e823387534795868d27a9f161810131486274e1c2",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Volibear.png"
+   },
+   "warwick": {
+    "name": "Warwick",
+    "sha256": "6b8a706d85a5e748a3f81afb71bc71d232c43e647480d994f3b7f0ab946cd947",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Warwick.png"
+   },
+   "xayah": {
+    "name": "Xayah",
+    "sha256": "ada20d1fc20e192ae43abb0acefbcc67e4c0b532c709066ad68be3d2578d7d00",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Xayah.png"
+   },
+   "xerath": {
+    "name": "Xerath",
+    "sha256": "da8a3841d59655c9c27253c4a8608eecd8f689a165cc080d9cbf102987a2dcb9",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Xerath.png"
+   },
+   "xinzhao": {
+    "name": "Xin Zhao",
+    "sha256": "d844e3aa3b6a714325bb6f6c9d8edb1e0e823a96aeba01b48fa01130ada11ac6",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/XinZhao.png"
+   },
+   "yasuo": {
+    "name": "Yasuo",
+    "sha256": "fe564bad0012bac50184f72817d5b49f7f1713f7f55902ecb439d62726713d8a",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Yasuo.png"
+   },
+   "yone": {
+    "name": "Yone",
+    "sha256": "2956f5225980759a2c54279741866ddcc6c3d5f0528a26e99c98ffc2ce9fc2ee",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Yone.png"
+   },
+   "yorick": {
+    "name": "Yorick",
+    "sha256": "325989f461dae3633495cfacd539e262ac9d03748ab3bb97c1317d0ba6b516db",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Yorick.png"
+   },
+   "yunara": {
+    "name": "Yunara",
+    "sha256": "3a0c302af2aafd731f0917e10950f5da91b2f7a89ed188bdfa89619e0e668cbd",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Yunara.png"
+   },
+   "yuumi": {
+    "name": "Yuumi",
+    "sha256": "953af0826586ef383258f70e703bfb1bf425e5eeb3b1e26c2ed04e26ddd272f6",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Yuumi.png"
+   },
+   "zaahen": {
+    "name": "Zaahen",
+    "sha256": "fa0249b89dc6971232f2886c059d0392ceb9e25c29903bce65d285527e6d94ba",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Zaahen.png"
+   },
+   "zac": {
+    "name": "Zac",
+    "sha256": "8eed1b344cbb4786d008179898ddd6ece8e3c885f0125b7241db538621a32c32",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Zac.png"
+   },
+   "zed": {
+    "name": "Zed",
+    "sha256": "6305a32b0efb900087cdcf7e8742c24866f333098ddbbb6be47b015956e6f64f",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Zed.png"
+   },
+   "zeri": {
+    "name": "Zeri",
+    "sha256": "362da4c45389a2c28a2ad537496ee3c2959fd9cf4f22725520017b2676264f6f",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Zeri.png"
+   },
+   "ziggs": {
+    "name": "Ziggs",
+    "sha256": "9ee81147633eca816919dccf92afdb1da8fdfd1fec7c86a8c286636fdfdbdfb2",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Ziggs.png"
+   },
+   "zilean": {
+    "name": "Zilean",
+    "sha256": "3fc2e7f3adbb5b5ade3c642249fd0ea6aca36386a131ff389d810b78f835de0b",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Zilean.png"
+   },
+   "zoe": {
+    "name": "Zoe",
+    "sha256": "dca575fe9b01f983b3a05454190791f7ff8a266ff5bb8de9d97713e5c3a59f01",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Zoe.png"
+   },
+   "zyra": {
+    "name": "Zyra",
+    "sha256": "0160ee9816088199faa71b00f42a6162ae15a22330bd26066a3d455c001ad4c4",
+    "url": "https://ddragon.leagueoflegends.com/cdn/16.23.1/img/champion/Zyra.png"
+   }
+  },
+  "owner": "Riot Games",
+  "source": "Riot Games Data Dragon",
+  "version": "16.23.1"
+ }
+}

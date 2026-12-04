@@ -171,5 +171,29 @@
    ],
    "sha256_640": "2dc8c49df06645b75b742fda479d3de1e1521cbab5f03157d9ac387df9857908"
   }
+ ],
+ "dynamic": [
+  {
+   "id": "cs2-player-photo",
+   "kind": "CS2 player headshot (fetched at run time, not a file in this folder)",
+   "source_host": "img-cdn.hltv.org",
+   "source": "HLTV player body shot (/playerbodyshot/<key>.png, 200 x 200 signed URL) read from the lineup block of a match page the HLTV scraper stored (raw_pages)",
+   "identity": "exact HLTV player id: the one player of that exact nick with recent maps for the board row's exact HLTV team id, and the photo must sit in that team's lineup on the page (img_hltv.py); no name-only match, placeholder / shared art refused",
+   "owner": "HLTV.org and the respective photographers / teams",
+   "basis": "owner authorisation 2026-12-03: HLTV photos and logos",
+   "cache": "<data dir>/.cache/img/p/cs2/<HLTV player id>.webp (img_cache.py; SCOUT_IMG_DIR overrides), served same-origin at /img/p/cs2/<HLTV player id>.webp",
+   "sizes": "160 x 160 WEBP (q84), ~3-5 KB each; refreshed after 7 days; whole cache capped at 20,000 files / 200 MB"
+  },
+  {
+   "id": "cs2-team-logo",
+   "kind": "CS2 team logo (fetched at run time, not a file in this folder)",
+   "source_host": "img-cdn.hltv.org",
+   "source": "HLTV team logo (/teamlogo/<key>.png, 200 px then 100 px signed URL) read from the <a href=\"/team/<id>/...\"> link of a stored match page; SVG logos are skipped (monogram stays), the inverted night variant is skipped",
+   "identity": "exact HLTV team id (hltv.canonical_team_id of the board row's team / opponent name: exact name, verified alias or org-affix variant; ambiguous = none)",
+   "owner": "the respective teams (via HLTV.org)",
+   "basis": "owner authorisation 2026-12-03: HLTV photos and logos",
+   "cache": "<data dir>/.cache/img/t/cs2/<HLTV team id>.webp (img_cache.py; SCOUT_IMG_DIR overrides), served same-origin at /img/t/cs2/<HLTV team id>.webp",
+   "sizes": "128 x 128 WEBP on a round disc (q84), ~2.5-4.5 KB each; refreshed after 7 days; same cache caps"
+  }
  ]
 }

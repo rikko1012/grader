@@ -117,7 +117,7 @@ def read_series(con, pids):
     out, names = {}, {}
     for pid in pids:
         rows = con.execute(
-            "SELECT p.sid, p.game_n, p.start_utc, p.kills, p.deaths, p.assists, p.cs, p.opp_tid, s.best_of, s.status, s.ff, g.remake, g.ff AS gff FROM c_player_games p "
+            "SELECT p.sid, p.game_n, p.start_utc, p.kills, p.deaths, p.assists, p.cs, p.champion, p.opp_tid, s.best_of, s.status, s.ff, g.remake, g.ff AS gff FROM c_player_games p "
             "JOIN c_series s ON s.sid = p.sid LEFT JOIN c_games g ON g.gid = p.gid WHERE p.pid = ? AND p.start_utc >= ? ORDER BY p.start_utc DESC LIMIT ?", (pid, since, HISTORY_GAMES)).fetchall()
         by, order = {}, []
         for r in rows:
@@ -126,7 +126,7 @@ def read_series(con, pids):
             if r["sid"] not in by:
                 by[r["sid"]] = {"date": str(r["start_utc"])[:10], "opp": r["opp_tid"], "best_of": r["best_of"], "games": {}}
                 order.append(r["sid"])
-            by[r["sid"]]["games"][r["game_n"]] = {k: r[k] for k in ("kills", "deaths", "assists", "cs")}
+            by[r["sid"]]["games"][r["game_n"]] = {k: r[k] for k in ("kills", "deaths", "assists", "cs", "champion")}   # champion: card display only (cl-6)
         ser = [by[s] for s in order[:SERIES_KEEP]]
         for s in ser:
             o = s.pop("opp")
@@ -162,6 +162,9 @@ def series_values(series, stat, scope, best_of=None):
             continue
         total = sum(vals)
         out.append({"date": s["date"], "opponent": s.get("opponent") or "", "value": round(total, 2) if stat == "fantasy_points" else total, "values": vals, "maps": [f"Game {n}" for n in sorted(games)]})
+        champs = [games[n].get("champion") or None for n in sorted(games)]
+        if any(champs):                                 # cl-6: the champion he played in each counted game (display only, never read by a grade)
+            out[-1]["champs"] = champs
     return out
 
 
