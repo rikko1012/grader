@@ -1,0 +1,213 @@
+"""combined-1204 FIX 4: 700 members at once on boards that carry held / withheld / elig / one-sided rows (the request-path work the
+branch added: workspace_sports.record_of + withhold_record, workspace_expansion._record + withhold_record, units_all.key() on
+every request, the card's withheld_lines_of / ladder / bins filter, check_leg on a withheld leg). Fixture: tests/held_load_fixture
+(NBA + NFL 560 markets x 3 books each, soccer + tennis 400 offers each; LABELLED TEST FIXTURES, no network, local servers only).
+
+Each member keeps one keep-alive connection and reads, in order: the NBA, NFL, soccer and tennis boards, one NBA, one NFL and one
+expansion card (spread over every record id, so the per-line cache cannot collapse them), a recheck of a withheld + an unheld NBA
+leg, and an Auto-build generate. Crowd 1 starts from empty caches (every board build, every card), crowd 2 reads warm.
+
+Tree-agnostic: the same file times origin/main on the same rows (cs2_scout_ops/logs/combined_1204/LOAD700.md); LOAD700_BASELINE=1
+skips the branch-only checks (main prints the chances it never withheld), LOAD700_OUT=<path> writes the timings as JSON."""
+import http.client
+import json
+import os
+import threading
+import time
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+import server
+import whop_auth
+import workspace_api
+import workspace_expansion as adapter
+import workspace_sports
+from tests import held_load_fixture as hf
+from tests.test_workspace_all_sports import env, API  # noqa: F401 (fixture)
+from tests.workspace_other_fixture import leg
+
+N = int(os.environ.get("LOAD700_MEMBERS", "700"))
+FLAGS = ("SCOUT_CHANCE_WITHHOLD", "SCOUT_CW_ALL_HELD", "SCOUT_UNITS_ALL", "SCOUT_SIDE_FACTS", "SCOUT_ONESIDED_STAKE_RULE")
+
+
+@pytest.fixture
+def big_queue(monkeypatch):
+    """As the running server sets it (server.py __main__): hundreds of connections may wait to be accepted."""
+    from http.server import ThreadingHTTPServer
+    monkeypatch.setattr(ThreadingHTTPServer, "request_queue_size", 2048)
+
+
+def _pct(v, q):
+    return round(v[min(len(v) - 1, int(len(v) * q))], 4) if v else None
+
+
+def _summary(rows):
+    out = {}
+    for name in sorted({r[0] for r in rows}) + ["ALL"]:
+        v = sorted(r[2] for r in rows if (name == "ALL" or r[0] == name) and isinstance(r[1], int))
+        out[name] = {"n": len(v), "p50": _pct(v, .5), "p95": _pct(v, .95), "p99": _pct(v, .99), "max": round(v[-1], 4) if v else None}
+    return out
+
+
+def _one(c, port, method, path, body, cookie):
+    """-> (status or harness error name, seconds, body bytes, connection). A refused / reset client socket is the harness's
+    (client OS) error, reconnected and retried, never counted as a server answer."""
+    errs = []
+    for k in range(8):
+        t0 = time.perf_counter()
+        try:
+            if c is None:
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=180)
+            h = {"Cookie": cookie}
+            if body is not None:
+                h["Content-Type"] = "application/json"
+            c.request(method, API + path, body=body, headers=h)
+            r = c.getresponse()
+            raw = r.read()
+            dt = time.perf_counter() - t0
+            if r.will_close:
+                c.close()
+                c = None
+            return r.status, dt, raw, c, errs
+        except (ConnectionError, OSError, http.client.HTTPException) as e:   # noqa: PERF203
+            errs.append(type(e).__name__ + (f":{e.winerror}" if getattr(e, "winerror", None) else ""))
+            try:
+                c and c.close()
+            finally:
+                c = None
+            time.sleep(min(2.0, 0.25 * (k + 1)))
+    return errs[-1], 0.0, b"", None, errs
+
+
+def _rss_sampler(stop, out):
+    import psutil
+    p = psutil.Process()
+    while not stop.is_set():
+        out[0] = max(out[0], p.memory_info().rss)
+        time.sleep(0.02)
+
+
+def test_700_members_on_held_withheld_elig_and_one_sided_rows(big_queue, env, monkeypatch):
+    import psutil
+    for k in list(os.environ):
+        if k.startswith("EXPANSION_") or k in FLAGS:
+            monkeypatch.delenv(k, raising=False)            # the shipped defaults of both trees
+    for k in ("SCOUT_UPGRADE", "SPORTS_UI", "SCOUT_SOCCER_ENABLED", "SCOUT_TENNIS_ENABLED", "UI_NEXT"):
+        monkeypatch.setenv(k, "1")
+    baseline = os.environ.get("LOAD700_BASELINE") == "1"
+    t_fx = time.time()
+    for lg, n in (("nba", 560), ("nfl", 560)):
+        board, players, hist = hf.sports_board(lg, n)
+        env.sports.boards[lg] = board
+        env.sports.players.update(players)
+        env.sports.history.update(hist)
+    docs = {s: hf.expansion_doc(s, 400, adapter._key) for s in ("soccer", "tennis")}
+    original = workspace_sports.call
+
+    def call(srv, path, query=None, **kwargs):
+        if path == "/api/sports/expansion/board":
+            return docs[query["sport"]], None
+        return original(srv, path, query, **kwargs)
+    monkeypatch.setattr(workspace_sports, "call", call)
+    fx_s = time.time() - t_fx
+
+    def reset():
+        workspace_api.reset(); workspace_sports.reset(); adapter.reset(); server._RESULTS.clear()
+
+    # ---- one member reads every board first: the record ids, the counts, the branch checks
+    reset()
+    boards, counts = {}, {}
+    for sp in ("nba", "nfl", "soccer", "tennis"):
+        st, _, raw, c, _ = _one(None, env.port, "GET", f"board?sport={sp}", None, f"{whop_auth.COOKIE}=good-probe")
+        c and c.close()
+        assert st == 200, (sp, st, raw[:200])
+        recs = json.loads(raw)["records"]
+        boards[sp] = recs
+        counts[sp] = {"records": len(recs), "withheld": hf.withheld_count(recs), "withheld_printing": hf.chance_leaks(recs),
+                      "held": sum(1 for r in recs if (r.get("scout") or {}).get("hold")),
+                      "one_sided_fact": hf.one_sided_facts(recs)}
+    cards = {sp: [(r["offer"]["platform"], str(r["offer"]["offer_id"])) for r in boards[sp]] for sp in boards}
+    exp_cards = [("soccer", b, i) for b, i in cards["soccer"]] + [("tennis", b, i) for b, i in cards["tennis"]]
+    wh_nba = [r for r in boards["nba"] if (r.get("scout") or {}).get("chance_withheld")] or \
+        [r for r in boards["nba"] if (r.get("scout") or {}).get("hold")]
+    free_nba = [r for r in boards["nba"] if (r.get("scout") or {}).get("p_side") is not None and not r["scout"].get("hold")]
+    assert wh_nba and free_nba
+
+    def plan(i):
+        sp_e, bk_e, id_e = exp_cards[i % len(exp_cards)]
+        bk_a, id_a = cards["nba"][(i * 7) % len(cards["nba"])]
+        bk_f, id_f = cards["nfl"][(i * 11) % len(cards["nfl"])]
+        legs = [leg(wh_nba[i % len(wh_nba)]), leg(free_nba[i % len(free_nba)])]
+        return [("board_nba", "GET", "board?sport=nba", None), ("board_nfl", "GET", "board?sport=nfl", None),
+                ("board_soccer", "GET", "board?sport=soccer", None), ("board_tennis", "GET", "board?sport=tennis", None),
+                ("card_nba", "GET", f"line?sport=nba&book={bk_a}&id={id_a}", None),
+                ("card_nfl", "GET", f"line?sport=nfl&book={bk_f}&id={id_f}", None),
+                ("card_exp", "GET", f"line?sport={sp_e}&book={bk_e}&id={id_e}", None),
+                ("recheck", "POST", "recheck", {"legs": legs, "entry_types": {}}),
+                ("generate", "GET", "generate?platform=prizepicks&type=power&slips=3&picks=2&sports=nba,nfl", None)]
+
+    def member(i, phase):
+        out, harness, c = [], [], None
+        cookie = f"{whop_auth.COOKIE}=good-m{i}"
+        for name, method, path, body in plan(i):
+            if body is not None:
+                body = json.dumps(dict(body, idem=f"key-{phase}{i:06d}-load")).encode()
+            st, dt, raw, c, errs = _one(c, env.port, method, path, body, cookie)
+            harness += errs
+            out.append((name, st, dt))
+        c and c.close()
+        return out, harness
+
+    proc = psutil.Process()
+    keep = ("grade", "side", "p_side", "units", "chance_withheld", "hold", "offer_fact")
+    result = {"members": N, "fixture_build_s": round(fx_s, 2), "counts": counts, "phases": {},
+              "samples": {sp: [[r["player"]["name"], r["offer"]["platform"], r["offer"]["line"],
+                                {k: (r.get("scout") or {}).get(k) for k in keep}] for r in boards[sp][:24]] for sp in boards}}
+    for phase in ("cold", "warm"):
+        if phase == "cold":
+            reset()
+        stop, peak = threading.Event(), [proc.memory_info().rss]
+        rss0 = peak[0]
+        th = threading.Thread(target=_rss_sampler, args=(stop, peak), daemon=True)
+        th.start()
+        t0 = time.time()
+        with ThreadPoolExecutor(max_workers=N) as ex:
+            res = list(ex.map(lambda i: member(i, phase), range(N)))
+        took = time.time() - t0
+        stop.set(); th.join()
+        rows = [r for out, _ in res for r in out]
+        harness = Counter(e for _, h in res for e in h)
+        codes = defaultdict(Counter)
+        for name, st, _ in rows:
+            codes[name][str(st)] += 1
+        result["phases"][phase] = {"wall_s": round(took, 2), "latency_s": _summary(rows),
+                                   "codes": {k: dict(v) for k, v in codes.items()},
+                                   "server_errors": sum(1 for _, st, _ in rows if isinstance(st, int) and st >= 500),
+                                   "non_200": sum(1 for _, st, _ in rows if st != 200),
+                                   "harness_errors": dict(harness),
+                                   "rss_mb_start": round(rss0 / 2**20, 1), "rss_mb_peak": round(peak[0] / 2**20, 1)}
+    mi = proc.memory_info()
+    result["peak_wset_mb"] = round(getattr(mi, "peak_wset", 0) / 2**20, 1)
+    if os.environ.get("LOAD700_OUT"):
+        with open(os.environ["LOAD700_OUT"], "w", encoding="utf-8") as f:
+            json.dump(result, f, indent=1)
+    print(json.dumps({p: {"wall_s": v["wall_s"], "ALL": v["latency_s"]["ALL"], "non_200": v["non_200"]}
+                      for p, v in result["phases"].items()}))
+    for phase, v in result["phases"].items():
+        assert v["non_200"] == 0, (phase, v["codes"])
+        assert v["wall_s"] < 240, (phase, v["wall_s"])
+    if baseline:
+        return
+    # ---- branch checks: the rows the change touches are really on the board (the timing is not of an empty path)
+    for sp in ("nba", "nfl", "soccer", "tennis"):
+        assert counts[sp]["withheld"] > 0 and counts[sp]["withheld_printing"] == 0, (sp, counts[sp])
+    assert all(counts[sp]["one_sided_fact"] > 0 for sp in counts), counts
+    # a role-held prop (kind 2: rg-1203 on its BetRivers line): the PrizePicks sibling's card keeps only unheld quoted rungs
+    sib = next(r for r in boards["nba"] if r["player"]["name"] == "NBA Player 0002" and r["offer"]["platform"] == "prizepicks")
+    st, _, raw, c, _ = _one(None, env.port, "GET", f"line?sport=nba&book=prizepicks&id={sib['offer']['offer_id']}", None,
+                            f"{whop_auth.COOKIE}=good-probe")
+    c and c.close()
+    det = json.loads(raw)["sports_card"]["detail"]
+    assert st == 200 and [r["line"] for r in det["ladder"]] == [sib["offer"]["line"]] and det["bins"] == [], det
