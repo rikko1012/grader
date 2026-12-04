@@ -705,6 +705,11 @@ def price_cap(platform, lean, own_po=None, mkc=None):
 # an older quote); no new constant. An unreadable time, or one more than PRICE_CLAMP_S in the future, is never fresh.
 # Evaluated LAST (after av-1, os-2): a quote an existing rule holds keeps its code. Pick'em quotes are never held here
 # (their feeds are read every 2 min; the slip pool keeps its own STALE_S). SPORTS_PRICE_AGE_HOLD_1204=0 rolls it back.
+# Not sports/model/market.MAX_AGE_S (15 min): that is the frozen mc-1 filter for which quotes may count as a SOURCE of a
+# market consensus (and claude/combined-1204's FRESH_S for ue-1204's report-only books text); this hold is the owner's "too
+# old to use" rule, whose existing limit is EV_STALE_S. On a rebase onto combined-1204, price_age_s and its _age_s are the
+# same function (same parsing, same 300 s clamp): keep one. The hub re-applies this hold at serve time (workspace_sports
+# price_age_hub), because it serves a Sports board for as long as that board is current.
 PRICE_AGE_VERSION = "po-1204"
 PRICE_AGE_CODE = "price_old"
 PRICE_CLAMP_S = 300
