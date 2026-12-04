@@ -719,29 +719,34 @@ def pp_recover_on():
 # repairs-1204 R8 (live ops 2026-12-04 06:19-06:45Z: 7 sources with member lines, capacity 1-2, kept [82] / [82, Serie A];
 # EPL - the priority tab, /leagues listing 3,598 projections - last read 2026-12-03 19:56:08Z, four minutes before its
 # 20:00 kick-off; MLS last read 2026-12-02 22:48Z). Three changes to WHICH sources are read; the pace is unchanged (level,
-# credit, spacing, back-off, cool-off, the 170 s floor and MAX_AGE), though credit that went unspent is now spent:
+# credit, spacing, back-off, cool-off, the 170 s floor and MAX_AGE; only the opt-in third spends credit that went unspent):
 #   - a stale tab: a known tab with no line on the board whose last known kick-off has passed, last attempted at least
 #     DISCOVERY_S ago, while /leagues still lists it. Its rows all started and left the board, so it ranked last ("~") and was
 #     never read again - its new matchday never reached the board. Its lines are unknown again: like a never-read tab, a
-#     priority tab (EPL) counts as kicking off soon (read as a kept source), any other takes spare credit only.
+#     priority tab (EPL) counts as kicking off soon (read as a kept source), any other takes spare credit only. A refresh read
+#     only learns the new matchday: its rows reach the board only for a priority tab kicking off inside PRIORITY_H (kept from
+#     the next run on); any other's wait for its next read as a kept source (R8 review: no one-window flash, no not_reread).
 #   - the kept slots go, after the priority tabs and the leagues the last run held that are still on the board (no swap of a
 #     held league that is on), to the leagues kicking off inside PRIORITY_H with the most member lines (was: the soonest
 #     kick-off - Serie A's 22 lines held the slot while La Liga's 64 were dark).
-#   - the one slot past the measured capacity that the priority tab already had (fix-1130 review) goes to the best league of
-#     the nominal kept set when no priority tab needs it: at 104 s gaps capacity was 1 (kept [82]) and tab 82 is due every
-#     second run, so every other run's request went unspent. Read in kept order only, after sources whose rows leave sooner.
-# Budget: keeping all five live sources with unstarted lines needs one soccer request every 36-44 s, above what the shared IP
-# sustains - full coverage is out of reach; these changes only spend the level's own requests on more member lines (replay:
-# sports/tests/test_pp_soccer_coverage_r8_1204.py).
-# SCOUT_SOCCER_PP_KEPT_LINES=0: all three off, the previous order exactly; SCOUT_SOCCER_PP_BEST_EXTRA=0: the third alone off.
+#   - OPT-IN (SCOUT_SOCCER_PP_BEST_EXTRA=1, default off since the R8 review): the one slot past the measured capacity that
+#     the priority tab already had (fix-1130 review) goes to the best league of the nominal kept set when no priority tab
+#     needs it. It spends credit the order leaves unspent: in the shared-IP replay +19% soccer requests, soccer's own 429s
+#     10 -> 15 per 5.8 h, and at 67 s gaps tab 82 on 99.3% -> 95.6% - a cost on the shared IP, so it is off by default.
+# Budget: keeping all five live sources with unstarted lines inside their 300 s needs one soccer request every 36-44 s; the
+# limit fitted to this IP's calls (ppsoccer-1119: a bucket of 2, one token per 45 s, for the WHOLE IP; Render's not measured,
+# the live 06:26Z own 429 at level 3 agrees) leaves soccer about one per 75 s next to tennis and the NBA / NFL ingest. Full
+# coverage at the live 67-110 s run gaps is out of reach for any order; these changes spend the level's own requests on more
+# member lines (replay: sports/tests/test_pp_soccer_coverage_r8_1204.py, which also shows full coverage at 45 s runs).
+# SCOUT_SOCCER_PP_KEPT_LINES=0: all R8 changes off, the previous order exactly.
 def pp_kept_lines_on():
     return pp_keepalive_on() and os.environ.get("SCOUT_SOCCER_PP_KEPT_LINES", "1") != "0"
 
 
 def pp_best_extra_on():
-    """R8 third change alone (it spends credit the previous order left unspent, so more soccer requests reach the shared
-    IP - up to the level's own rate): SCOUT_SOCCER_PP_BEST_EXTRA=0 turns it off and keeps the other two."""
-    return pp_kept_lines_on() and os.environ.get("SCOUT_SOCCER_PP_BEST_EXTRA", "1") != "0"
+    """R8 third change, opt-in (SCOUT_SOCCER_PP_BEST_EXTRA=1; default off since the R8 review): it spends credit the order
+    leaves unspent, so more soccer requests reach the shared IP (up to the level's own rate)."""
+    return pp_kept_lines_on() and os.environ.get("SCOUT_SOCCER_PP_BEST_EXTRA", "0") == "1"
 
 
 def _std_on(rows):
@@ -988,6 +993,7 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
     hard_cap = os.environ.get("SCOUT_SOCCER_PP_MAX_CALLS")
     calls, stopped, run_errors, roles = 0, None, {}, {}
     unconfirmed = set()                                # soccer-collapse-1201: tabs whose answer this run was a cut answer
+    refresh_ids, refreshed = set(), []                 # R8 review: stale tabs at this run's start / read as refresh only
     constrained, halved = None, None
     now = now_utc()
     # soccer-board-1125: the last run ended INSIDE a tab read (memory cap, timeout, restart): the marker it left names
@@ -1124,6 +1130,16 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
                          std=sum(1 for r in found if r.get("variant") == "standard"),
                          first_start=starts[0] if starts else None, seen=picked["seen"],
                          alt_seen=picked["alt_seen"], alt_kept=picked["alt_kept"], fails=0)
+            entry.pop("refresh_only_at", None)
+            if lid in refresh_ids and not (lid in prio_ids and starts and 0 <= (_age_s(observed, starts[0]) or -1)
+                                           <= _env_num("SCOUT_SOCCER_PP_PRIORITY_H", PRIORITY_H) * 3600):
+                # R8 review: a stale tab's refresh read only learns its new matchday (first_start, member-line count). Its
+                # rows are not carried to the board: no slot holds the tab, so they would be on for one 300 s window and
+                # leave as not_reread (a flash). It comes on at its next read as a kept source. Exception: a priority tab
+                # kicking off inside PRIORITY_H is kept from the next run on (rank first, or the slot past capacity).
+                entry["rows"] = []
+                entry["refresh_only_at"] = observed
+                refreshed.append(lid)
             if cut:
                 # soccer-collapse-1201: a 200 answer far under what this tab had and what /leagues lists is taken whole, as
                 # before - lines it leaves out are never kept on the board (withdrawn offers are never kept actionable) and
@@ -1478,6 +1494,8 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
             return None
         return max([82] + others, key=lambda lid: (member(lid), lid == 82))
 
+    refresh_ids = {lid for lid in use if stale(lid)}  # R8 review: taken before any read moves attempt_at
+
     # 1. coverage requests
     steady = False                                 # a normal run: no back-off / cool-off / hold / 429 (the next run may carry)
     if backoff_left > 0:
@@ -1666,6 +1684,7 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
                            "last_growth": aimd.get("last_growth"), "last_halving": aimd.get("last_halving"),
                            "halvings": aimd.get("halvings") or 0},
               "keepalive": {"on": ka_on, "capacity": cap_k, "kept": kept, "priority_held": [l for l in order if l not in kept] if ka_on else [], "run_gap_s": run_gap,
+                            "refresh_only": refreshed,
                             "credit_carry": pp_credit_carry_on()},
               "priority": {"tabs": prio_ids, "streak": streak, "max_streak": max_streak,
                            "window_h": _env_num("SCOUT_SOCCER_PP_PRIORITY_H", PRIORITY_H),
