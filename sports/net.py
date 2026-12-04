@@ -212,15 +212,30 @@ def get_json(url, params=None, headers=None, **kw):
     return get(url, params=params, headers=headers, **kw).json()
 
 
+class PageError(ValueError):
+    """A page answered (200) but its document could not be read (R7 review, 2026-12-04): a changed page layout, a 200
+    challenge / interstitial page, a wrong document. `reason` is a short fixed code (no-data, bad-json, id-mismatch,
+    no-fixtures, too-large, shape); a ValueError subclass, so every caller that caught the bare ValueError still does."""
+    def __init__(self, url, reason):
+        super().__init__(f"page {reason} from {urlsplit(url or '').netloc}")
+        self.url, self.reason = url, reason
+
+
+def _url_class(url):
+    import re
+    parts = urlsplit(url or '')
+    return (parts.netloc + re.sub(r'\d+', '{id}', parts.path or ''))[:80]
+
+
 def error_label(e):
     """Ops label of a failed source read (R7, 2026-12-04): a bare 'HttpError' never said which request failed or how.
     HttpError -> 'HttpError:<status>:<host><path>' with digit runs in the path as {id} and no query (bounded, no ids or
     parameters logged); status 'held' for a Retry-After hold (nothing sent), 'conn' for a dropped connection / timeout.
+    PageError -> 'PageError:<reason>:<host><path>' (a page that answered but could not be read).
     Any other exception -> its type name, as before."""
+    if isinstance(e, PageError):
+        return f"PageError:{e.reason}:{_url_class(e.url)}"
     if not isinstance(e, HttpError):
         return type(e).__name__
-    import re
-    parts = urlsplit(e.url or '')
     status = 'held' if e.held else ('conn' if e.status is None else str(e.status))
-    where = parts.netloc + re.sub(r'\d+', '{id}', parts.path or '')
-    return f"HttpError:{status}:{where[:80]}"
+    return f"HttpError:{status}:{_url_class(e.url)}"

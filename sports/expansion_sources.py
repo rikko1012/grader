@@ -203,7 +203,10 @@ def get_page(sport, url, extract, max_bytes=6_000_000, **kwargs):
     """R7 fm-pages-1204: a public HTML page through the same shared holds -> extract(html). Only the extracted slice is
     returned (the page text is dropped here); an answer over max_bytes fails as ValueError, never a partial page."""
     def send():
-        r = net.get(url, max_bytes=max_bytes, headers={'Accept': 'text/html'}, **kwargs)
+        try:
+            r = net.get(url, max_bytes=max_bytes, headers={'Accept': 'text/html'}, **kwargs)
+        except ValueError as e:                      # net.get's 'response too large' (the only ValueError it raises)
+            raise net.PageError(url, 'too-large') from e
         return extract(r.content.decode('utf-8', errors='replace'))
     return _held(sport, url, send)
 

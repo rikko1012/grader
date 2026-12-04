@@ -159,7 +159,7 @@ def test_squads_reads_the_league_and_team_pages(tmp_path):
     wrong = {'/leagues/47/fixtures': 'league_47.html', '/teams/8586/squad': 'team_8650.html'}
     out = squads.collect({'eng.1': {}}, serve(calls, pages=wrong), tmp_path, [match])
     assert calls == ['https://www.fotmob.com/leagues/47/fixtures', 'https://www.fotmob.com/teams/8586/squad']
-    assert out['errors'] == ['ValueError'] and out['linked'] == 0   # Liverpool's page is not team 8586: never used
+    assert out['errors'] == ['PageError:id-mismatch:www.fotmob.com/teams/{id}/squad'] and out['linked'] == 0   # not 8586
     spurs = page('team_8650.html').replace('"team-8650"', '"team-8586"').replace('"id": 8650', '"id": 8586')
     roster = 'https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/teams/367/roster'
     docs = {roster: {'team': {'id': '367'}, 'athletes': [{'id': '99', 'displayName': 'Alisson', 'jersey': '1',
@@ -237,3 +237,113 @@ def test_get_page_keeps_only_the_extracted_slice_and_passes_the_page_cap_to_net(
                            lambda html: fm.extract_team(html, 8650), timeout=5, tries=1)
     assert doc['details']['id'] == 8650 and sent[0]['max_bytes'] == fm.PAGE_MAX_BYTES
     assert sent[0]['headers'] == {'Accept': 'text/html'}
+
+
+# --- R7 review fixes (2026-12-04) ---------------------------------------------------------------------------------
+
+def test_error_label_names_a_page_that_answered_but_could_not_be_read():
+    assert net.error_label(net.PageError('https://www.fotmob.com/teams/8650/squad?x=1', 'no-data')) == \
+        'PageError:no-data:www.fotmob.com/teams/{id}/squad'
+    assert isinstance(net.PageError('https://a.test/', 'shape'), ValueError)   # every existing ValueError catch holds
+
+
+@pytest.mark.parametrize('html,reason', [('<html>Just a moment...</html>', 'no-data'),
+                                         ('<script id="__NEXT_DATA__">{bad</script>', 'bad-json'),
+                                         ('<script id="__NEXT_DATA__">{"props":{"pageProps":{"details":{"id":48}}}}'
+                                          '</script>', 'id-mismatch'),
+                                         ('<script id="__NEXT_DATA__">{"props":{"pageProps":{"details":{"id":47}}}}'
+                                          '</script>', 'no-fixtures')])
+def test_a_200_page_that_cannot_be_read_is_labelled_with_its_reason_and_url_class(tmp_path, html, reason):
+    (tmp_path / 'detail-history-state.json').write_text(json.dumps({'older': '2026-11-17T00:00:00Z'}))
+    errors = detail.collect_details({'eng.1': {'e': espn_match()}}, serve([], pages={'/leagues/47/fixtures': html}),
+                                    lambda *a: None, tmp_path, recent={})
+    assert errors == [f'PageError:{reason}:www.fotmob.com/leagues/{{id}}/fixtures']
+    assert json.loads((tmp_path / 'detail-history-state.json').read_text()) == {'older': '2026-11-17T00:00:00Z'}
+
+
+def test_get_page_over_the_cap_is_a_labelled_page_error(monkeypatch, tmp_path):
+    from sports import expansion_sources as sources
+    monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
+
+    def too_large(url, **kw):
+        raise ValueError('response too large')
+    monkeypatch.setattr(net, 'get', too_large)
+    with pytest.raises(net.PageError) as e:
+        sources.get_page('soccer', 'https://www.fotmob.com/leagues/47/fixtures', lambda html: html, timeout=5, tries=1)
+    assert net.error_label(e.value) == 'PageError:too-large:www.fotmob.com/leagues/{id}/fixtures'
+
+
+def _two_team_offers(tmp_path):
+    """Spurs v Fulham (FotMob 8586 v 9879, on the league page): two Spurs players, then one Fulham player."""
+    match = _offers_setup(tmp_path, [])
+    match.update(start='2026-12-03T20:00:00Z')
+    offers = [{'sport': 'soccer', 'platform': 'prizepicks', 'start': match['start'], 'teams': ['Tottenham', 'Fulham'],
+               'team': team, 'player': n, 'stat': 'passes_attempted', 'scope': 'full_game',
+               'competition_code': 'eng.1'}
+              for team, n in (('Tottenham', 'Spurs One'), ('Tottenham', 'Spurs Two'), ('Fulham', 'Alisson Becker'))]
+    (tmp_path / 'board.json').write_text(json.dumps({'offers': offers}), encoding='utf-8')
+    return match
+
+
+def test_squads_one_bad_team_page_skips_that_team_only(tmp_path):
+    """A page of the wrong team (identity mismatch) is about that team: its other players are not asked again this
+    pass (no repeat request), but the next team's players still get their FotMob lookup."""
+    match = _two_team_offers(tmp_path)
+    fulham = page('team_8650.html').replace('"team-8650"', '"team-9879"').replace('"id": 8650', '"id": 9879')
+    roster = 'https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/teams/370/roster'
+    calls = []
+    out = squads.collect({'eng.1': {}}, serve(calls, pages={'/leagues/47/fixtures': 'league_47.html',
+                                                             '/teams/8586/squad': 'team_8650.html',
+                                                             '/teams/9879/squad': fulham},
+                                              json_docs={roster: {'team': {'id': '370'}, 'athletes': []}}),
+                         tmp_path, [match])
+    assert calls == ['https://www.fotmob.com/leagues/47/fixtures', 'https://www.fotmob.com/teams/8586/squad',
+                     'https://www.fotmob.com/teams/9879/squad', roster]
+    assert out['errors'] == ['PageError:id-mismatch:www.fotmob.com/teams/{id}/squad']
+    assert out['checked'] == 3 and out['linked'] == 1
+    doc = json.loads((tmp_path / squads.PATH).read_text(encoding='utf-8'))
+    assert list(doc['links']) == [squads.key('eng.1', FUL, 'Alisson Becker')]
+    assert doc['links'][squads.key('eng.1', FUL, 'Alisson Becker')]['basis'] == 'fotmob_squad'
+    assert doc['misses'] == {}                                       # the failed team is never cached as a miss
+
+
+@pytest.mark.parametrize('failure', ['<html>Just a moment...</html>', 403, 429, 503, None])
+def test_squads_an_outage_on_a_team_page_stops_fotmob_for_the_pass(tmp_path, failure):
+    match = _two_team_offers(tmp_path)
+    calls = []
+    base = serve(calls, pages={'/leagues/47/fixtures': 'league_47.html', '/teams/8586/squad':
+                               failure if isinstance(failure, str) else 'team_8650.html'})
+
+    def get(url, params, timeout=10, page=None):
+        if url.endswith('/teams/8586/squad') and not isinstance(failure, str):
+            calls.append(url)
+            raise net.HttpError(failure, url, '')
+        return base(url, params, timeout, page)
+    out = squads.collect({'eng.1': {}}, get, tmp_path, [match])
+    assert calls == ['https://www.fotmob.com/leagues/47/fixtures', 'https://www.fotmob.com/teams/8586/squad']
+    assert len(out['errors']) == 1 and out['linked'] == 0
+    assert squads.fotmob_outage(net.HttpError(404, 'https://x.test/')) is False
+    assert squads.fotmob_outage(net.PageError('https://x.test/', 'id-mismatch')) is False
+
+
+def test_detail_stamps_this_competitions_finals_from_before_the_pages_season(tmp_path):
+    """The league page lists the current season only (first fixture here moved to 2026-08-15): last season's due finals
+    of the fetched competition cannot be on it and wait a day in the same run, instead of costing one run each, every
+    day. Another competition's old final, and this competition's in-season unmatched final of another date, stay due."""
+    m = espn_match()
+    old = espn_match(event_id='soccer:espn:eng.1:2:2', start='2025-05-01T14:00:00Z')
+    later = espn_match(event_id='soccer:espn:eng.1:3:3', start='2026-11-20T14:00:00Z')    # in season, not on the page
+    other = dict(espn_match(event_id='soccer:espn:esp.1:9:9', start='2025-05-01T14:00:00Z'), competition='esp.1')
+    season = page('league_47.html').replace('2026-12-05T12:30:00Z', '2026-08-15T12:30:00Z')
+    calls, stored = [], []
+    detail.collect_details({'eng.1': {'e': m, 'o': old, 'l': later}, 'esp.1': {'x': other}},
+                           serve(calls, pages={'/leagues/47/fixtures': season, '/match/5795544': 'match_5795544.html'}),
+                           lambda feed, comp: stored.extend(feed.records), tmp_path, recent={})
+    assert calls == ['https://www.fotmob.com/leagues/47/fixtures', 'https://www.fotmob.com/match/5795544']
+    state = json.loads((tmp_path / 'detail-history-state.json').read_text())
+    assert m['event_id'] in state and old['event_id'] in state
+    assert later['event_id'] not in state and other['event_id'] not in state
+    assert {r.event_id for r in stored} == {m['event_id']}             # nothing stored for a match that was not read
+    assert fm.first_fixture_day(fm.extract_league(season, 47)) == '2026-08-15'
+    assert fm.first_fixture_day(fm.extract_league(page('league_47.html'), 47)) == '2026-12-03'
+    assert fm.first_fixture_day({'leagues': [{'matches': [{'status': {}}]}]}) is None

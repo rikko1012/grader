@@ -184,6 +184,17 @@ def espn_by_shirt_dob(roster_doc, team_id, shirt, dob):
     return {'id': f"soccer:player:espn:{a['id']}", 'name': a.get('displayName'), 'team_id': team_id}
 
 
+def fotmob_outage(e):
+    """R7 review: a FotMob failure that is not about one league / team / player - access refused (401/403), rate limit
+    (429), server error (5xx), a dropped connection, a Retry-After hold, or a 200 page without any document (a
+    challenge / interstitial page). It stops FotMob requests for the rest of the pass; anything else (a 404, a page of
+    another team, an odd squad row) skips only that league / team / player."""
+    from . import net
+    if isinstance(e, net.HttpError):
+        return bool(e.held or e.status is None or e.status in (401, 403, 429) or e.status >= 500)
+    return isinstance(e, net.PageError) and e.reason in ('no-data', 'bad-json')
+
+
 def collect(catalogs, get, directory, matches, now=None, fotmob=True):
     """Write links for unresolved offered players. `get(url, params)` is the phase's capped GET (raises StopIteration
     at its cap). fotmob=False (FotMob switched off): the stored-roster step only, no request. -> {'errors': [...],
@@ -200,7 +211,8 @@ def collect(catalogs, get, directory, matches, now=None, fotmob=True):
     links, misses = dict(doc.get('links') or {}), dict(doc.get('misses') or {})
     out = {'errors': [], 'linked': 0, 'checked': 0}
     listings, squads, rosters = {}, {}, {}
-    fotmob_down = []                                   # this pass only: the FotMob read that failed (label)
+    fotmob_down = []                                   # this pass only: the FotMob outage that stopped FotMob (label)
+    failed = set()                                     # this pass only: ('league', comp) / ('team', id) reads that failed
 
     def age(stamp_):
         try:
@@ -229,13 +241,21 @@ def collect(catalogs, get, directory, matches, now=None, fotmob=True):
                 if league_id is None:
                     continue                                       # no verified FotMob league: no FotMob step
                 if competition not in listings:
+                    if ('league', competition) in failed:
+                        continue                                   # failed this pass: not asked again until next pass
+                    step = ('league', competition)
                     listings[competition] = expansion_fotmob.league(get, league_id)
+                step = 'fotmob'
                 fm_team = _fotmob_team(listings[competition], competition, match, team)
                 if fm_team is None:
                     misses[k] = stamp                              # the fixture is not in FotMob's season fixtures
                     continue
                 if fm_team not in squads:
+                    if ('team', fm_team) in failed:
+                        continue
+                    step = ('team', fm_team)
                     squads[fm_team] = expansion_fotmob.team(get, fm_team)
+                step = 'fotmob'
                 member = squad_member(squads[fm_team], name)
                 if member is None:
                     misses[k] = stamp                              # no (or no unique) exact name in the squad
@@ -258,8 +278,10 @@ def collect(catalogs, get, directory, matches, now=None, fotmob=True):
                 misses.pop(k, None)
             except (net.HttpError, ValueError, OSError, KeyError, TypeError, AttributeError) as e:
                 out['errors'].append(net.error_label(e))             # a failed read is never cached
-                if step == 'fotmob':
-                    fotmob_down.append(out['errors'][-1])          # no more FotMob requests this pass
+                if step != 'espn' and fotmob_outage(e):
+                    fotmob_down.append(out['errors'][-1])          # FotMob refuses / is down: no more FotMob this pass
+                elif isinstance(step, tuple):
+                    failed.add(step)                               # one league / team page: the other players go on
     except StopIteration:
         pass
     finally:

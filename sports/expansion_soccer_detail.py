@@ -274,8 +274,12 @@ def collect_details(catalogs,get,persist,directory,recent=None):
         # Unmatched identities wait one day; request-budget interruption leaves
         # unrequested mapped details pending rather than falsely checked. Only the fetched competition's matches of
         # that date: another league's match was not looked up, so it is never stamped as read.
+        # R7 review: the page covers the current season only - a due final of this competition dated before its first
+        # fixture cannot be on it, so it waits one day like an unmatched one (not a run per stale date, every day).
+        season=expansion_fotmob.first_fixture_day(body)
         for match in due:
-            if match['start'][:10]==day and match['competition']==comp and match['event_id'] not in matched:
+            if match['competition']==comp and match['event_id'] not in matched and (
+                    match['start'][:10]==day or (season and match['start'][:10]<season)):
                 state[match['event_id']]=now_utc()
                 attempted(match)
         for row,competition,match in pending:
