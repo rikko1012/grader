@@ -23,8 +23,10 @@ Bounded (production memory sits at its limit):
     live has no lineup block, so the next older one is tried on a later turn - at most PAGE_TRIES pages per id, then "none"),
     refused over MAX_GZ_BYTES, inflated with a MAX_PAGE_BYTES cap, scanned as bytes (no decoded copy) and dropped before
     the next one; raw_pages is never scanned;
-  - a database failure (unreachable, busy, the breaker, no DSN) caches NOTHING: the want stays queued and the next run is
-    FAIL_GAP_S later. Only a definite answer is remembered (found: ID_TTL / URL_TTL; definitely none: NONE_TTL).
+  - a database failure (unreachable, busy, the breaker, no DSN) caches NOTHING: the want stays queued (moved to the back, so
+    one item that keeps failing never blocks the others) and the next run is FAIL_GAP_S later. Only a definite answer is
+    remembered (found: ID_TTL / URL_TTL; definitely none: NONE_TTL). A stored page that is not valid gzip is a page without
+    a picture (tried once, never read again for that id), not a failure.
 """
 import html as _html
 import re
@@ -210,9 +212,12 @@ def extract(page):
 
 
 def inflate(gz):
-    """gzip bytes -> page bytes, or None when it would pass MAX_PAGE_BYTES (never a bigger allocation)."""
-    d = zlib.decompressobj(31)
-    out = d.decompress(gz, MAX_PAGE_BYTES)
+    """gzip bytes -> page bytes, or None when it would pass MAX_PAGE_BYTES (never a bigger allocation) or is not gzip."""
+    try:
+        d = zlib.decompressobj(31)
+        out = d.decompress(gz, MAX_PAGE_BYTES)
+    except zlib.error:                                 # a damaged row: a page with no picture, never a retry loop
+        return None
     return None if d.unconsumed_tail else out
 
 
@@ -255,8 +260,14 @@ def _resolve_some(todo):
     con = _connect()
     try:
         with con.cursor() as cur:
+            import hltv
             for ident, (kind, nick, team_name) in todo:
-                out.append((ident, _resolve(cur, kind, nick, team_name)))
+                try:
+                    out.append((ident, _resolve(cur, kind, nick, team_name)))
+                except Exception as e:                 # noqa: BLE001
+                    if hltv.is_transient(e):
+                        raise                          # the database: nothing cached, the whole batch waits
+                    out.append((ident, (None, None, ())))   # this one name cannot be looked up: a definite no (NONE_TTL)
     finally:
         con.close()
     return out
@@ -334,7 +345,15 @@ def run():
     with _LOCK:
         todo = list(_WANT.items())[:IDS_PER_RUN]
     if todo:
-        for ident, (hid, tid, mids) in _resolve_some(todo):
+        try:
+            answers = _resolve_some(todo)
+        except Exception:
+            with _LOCK:                                 # these wait at the back: the next run starts with other names
+                for ident, _raw in todo:
+                    if ident in _WANT:
+                        _WANT.move_to_end(ident)
+            raise
+        for ident, (hid, tid, mids) in answers:
             with _LOCK:
                 _WANT.pop(ident, None)
                 _trim(_IDENT); _trim(_MATCHES); _trim(_PTEAM)
@@ -353,7 +372,13 @@ def run():
             left = [m for m in (_MATCHES.get(k) or ()) if m not in _NEED[k]] if k else []
         if k is None:
             break
-        mid, page = _page(left)                         # a failure raises here: the need stays, nothing cached
+        try:
+            mid, page = _page(left)                     # a failure raises here: the need stays, nothing cached
+        except Exception:
+            with _LOCK:
+                if k in _NEED:
+                    _NEED.move_to_end(k)                # ... at the back: the next run starts with another id
+            raise
         if mid is not None:
             STATS["pages"] += 1
         if page is not None:

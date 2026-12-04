@@ -60,14 +60,8 @@ def _candidates(sport, rec, extra):
     tname = pl.get("team") or ""
     if sport not in ic.SPORTS:                         # LoL: no picture source (monogram)
         pass
-    elif sport == "cs2":                               # exact HLTV ids, resolved in the background (img_hltv): memory only here
-        import img_hltv
-        hid = img_hltv.player(pl.get("name"), tname)
-        if hid:
-            pkey, purls = ("p", "cs2", str(hid)), list(img_hltv.art("p", hid))
-        tid = img_hltv.team(tname)
-        if tid:
-            tkey, turls = ("t", "cs2", str(tid)), list(img_hltv.art("t", tid))
+    elif sport == "cs2":                               # exact HLTV ids: _cs2() (build() never comes here for CS2)
+        pass
     elif sport in ("nba", "nfl"):
         m = ESPN_ID.match(pid)
         if m and m.group(1) == sport:
@@ -94,6 +88,38 @@ def _candidates(sport, rec, extra):
     return (pkey, purls), (tkey, turls, tname)
 
 
+def _cs2(rec, memo):
+    """-> (headshot url, team logo url, opponent logo url) for one CS2 record, "" where not ready. Exact HLTV ids, resolved in
+    the background (img_hltv): memory only here. One lookup per player / team per build (a board has several rows a player)."""
+    import img_hltv
+    pl = rec.get("player") or {}
+
+    def listed(kind, hid):
+        key = (kind, "cs2", str(hid))
+        if key not in memo:
+            urls = img_hltv.art(kind, hid)
+            if urls:
+                ic.register(key, urls)
+            meta = ic.ready(key)                       # a stored file is listed while its URL is not known again yet (a restart)
+            memo[key] = ic.url_path(key, meta[0]) if meta else ""
+        return memo[key]
+
+    def team_logo(name):
+        name = str(name or "").strip()
+        k = ("team", name)
+        if k not in memo:
+            tid = img_hltv.team(name) if name else None
+            memo[k] = listed("t", tid) if tid else ""
+        return memo[k]
+
+    name, tname = str(pl.get("name") or "").strip(), str(pl.get("team") or "").strip()
+    k = ("player", name, tname)
+    if k not in memo:
+        hid = img_hltv.player(name, tname) if name and tname else None
+        memo[k] = listed("p", hid) if hid else ""
+    return memo[k], team_logo(tname), team_logo(pl.get("opponent"))
+
+
 def _expansion_extra(snap, recs):
     """soccer / tennis: the PrizePicks player id and ESPN team id behind each record (from the offer index the snapshot keeps),
     and the per-player PrizePicks picture map the sports service sends (workspace_expansion keeps it as snap['images'])."""
@@ -116,38 +142,36 @@ def build(srv, sport):
     if body is None:
         return None, EMPTY
     extra = _expansion_extra(snap, recs) if sport in ("soccer", "tennis") else None
-    p, tn, names = {}, {}, {}
+    p, tn, names, memo = {}, {}, {}, {}
     for r in recs:
         pl = r.get("player") or {}
-        (pkey, purls), (tkey, turls, tname) = _candidates(sport, r, extra)
         pid, name = str(pl.get("id") or ""), str(pl.get("name") or "").strip()
         img = logo = ""
-        cs2 = sport == "cs2"                           # CS2: a stored file is listed while its URL is not known again yet (a restart)
-        if pkey and (purls or cs2):
-            if purls:
-                ic.register(pkey, purls)
+        if sport == "cs2":
+            tname, opp = str(pl.get("team") or "").strip(), str(pl.get("opponent") or "").strip()
+            img, logo, opp_logo = _cs2(r, memo)
+            if logo and tname:
+                tn.setdefault(tname, set()).add(logo)
+            if opp_logo and opp:                       # the card's match strip names the opponent too: its logo by exact id
+                tn.setdefault(opp, set()).add(opp_logo)
+            if pid and (img or logo):
+                p[pid] = [img, logo, tname]
+            if name:
+                names.setdefault(name, set()).add(pid or ("?" + name))
+            continue
+        (pkey, purls), (tkey, turls, tname) = _candidates(sport, r, extra)
+        if pkey and purls:
+            ic.register(pkey, purls)
             meta = ic.ready(pkey)
             if meta:
                 img = ic.url_path(pkey, meta[0])
-        if tkey and (turls or cs2):
-            if turls:
-                ic.register(tkey, turls)
+        if tkey and turls:
+            ic.register(tkey, turls)
             meta = ic.ready(tkey)
             if meta:
                 logo = ic.url_path(tkey, meta[0])
                 if tname:
                     tn.setdefault(tname, set()).add(logo)
-        opp = str(pl.get("opponent") or "").strip() if cs2 else ""
-        if opp:                                        # the card's match strip names the opponent too: its logo by exact id
-            import img_hltv
-            oid = img_hltv.team(opp)
-            if oid:
-                okey, ourls = ("t", "cs2", str(oid)), img_hltv.art("t", oid)
-                if ourls:
-                    ic.register(okey, ourls)
-                meta = ic.ready(okey)
-                if meta:
-                    tn.setdefault(opp, set()).add(ic.url_path(okey, meta[0]))
         if pid and (img or logo):
             p[pid] = [img, logo, tname]
         if name:

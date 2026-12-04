@@ -434,6 +434,8 @@ def test_v3_cs2_exact_hltv_id_shows_photo_on_row_card_and_team_logos(browser, en
         rows = p.evaluate("""[...document.querySelectorAll('#hub-rows td.h-c-player')].map(td => [td.querySelector('.h-player b').textContent.trim(),
             td.querySelector('.u-face .v3f-img') && td.querySelector('.u-face .v3f-img').getAttribute('src')])""")
         assert rows and all((src or "").startswith("/img/p/cs2/990101.webp?v=") == (name == "vargo") for name, src in rows), rows
+        no_h_scroll(p)
+        shot(p, f"board-cs2-hltv-{size['width']}")
         open_card(p, "cs2", "vargo")
         p.wait_for_selector("#hub-detail .h-card-head > .v3f .v3f-img.is-in", timeout=15000)
         src = p.evaluate("document.querySelector('#hub-detail .h-card-head > .v3f .v3f-img').getAttribute('src')")

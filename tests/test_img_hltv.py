@@ -270,6 +270,82 @@ def test_database_failure_caches_nothing_and_is_retried(cache, monkeypatch):
     assert ih.art("p", 101) and ("p", "cs2", "101") in ic._SRC           # the next good run finds it
 
 
+def test_one_item_that_keeps_failing_never_blocks_the_others(cache, monkeypatch):
+    # 101 is resolved for team 900, so the other page (which lists him under 700) can never answer for him
+    db = Db({("p", "one", "alpha"): (101, 900, (5,)), ("p", "six", "beta"): (201, 800, (6,))}, {5: page(), 6: page()})
+
+    def page_or_fail(mids):
+        if 5 in mids:
+            raise ConnectionError("this row times out every time")
+        return db.page(mids)
+    monkeypatch.setattr(ih, "_resolve_some", db.resolve_some)
+    monkeypatch.setattr(ih, "_page", page_or_fail)
+    ih.player("One", "Alpha"); ih.player("Six", "Beta"); ih.run()
+    ih.art("p", 101); ih.art("p", 201)                                   # 101 (the failing page) is first in line
+    for _ in range(2):
+        ih._NEXT[0] = 0.0
+        ih.run_due()
+    assert ih.STATS["failed"] >= 1 and ih.art("p", 201) and ("p", "cs2", "201") in ic._SRC   # the one behind it still got through
+    assert ("p", 101) in ih._NEED and ("p", 101) not in ih._ART          # and the failing one is still wanted, nothing cached
+    # identity lookups: a batch that fails goes to the back, the names behind it are asked next
+    ih.reset()
+    seen = []
+
+    def resolve_or_fail(todo):
+        seen.append([raw[1] for _i, raw in todo])
+        if any(raw[1] == "bad0" for _i, raw in todo):
+            raise ConnectionError("down")
+        return db.resolve_some(todo)
+    monkeypatch.setattr(ih, "_resolve_some", resolve_or_fail)
+    monkeypatch.setattr(ih, "IDS_PER_RUN", 2)
+    for n in ("bad0", "bad1", "One"):
+        ih.player(n, "Alpha")
+    for _ in range(2):
+        ih._NEXT[0] = 0.0
+        ih.run_due()
+    assert seen == [["bad0", "bad1"], ["One", "bad0"]] and not ih._IDENT  # rotated; a failed batch remembers nothing
+
+
+def test_damaged_page_row_is_a_page_without_a_picture_not_a_retry_loop(cache, monkeypatch):
+    assert ih.inflate(b"this is not gzip at all") is None and ih.inflate(gzip.compress(b"ok")) == b"ok"
+    db = Db({("p", "one", "alpha"): (101, 700, (9, 5))}, {9: ih.inflate(b"not gzip"), 5: page()})   # 9: damaged -> None
+    use(monkeypatch, db)
+    monkeypatch.setattr(ih, "PAGES_PER_RUN", 1)
+    ih.player("One", "Alpha"); ih.run(); ih.art("p", 101)
+    ih.run(); ih.run()
+    assert db.read == [9, 5] and ih.art("p", 101)                        # tried once, then the older good page
+
+
+def test_a_name_that_cannot_be_looked_up_is_a_definite_no_for_that_name_only(monkeypatch):
+    import hltv
+
+    class Con:
+        def cursor(self):
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def close(self):
+            pass
+
+    def resolve(cur, kind, nick, team_name):
+        if nick == "odd":
+            raise ValueError("bad input for this one name")
+        if nick == "down":
+            raise hltv.Unavailable("pool busy")
+        return 101, 700, (5,)
+    monkeypatch.setattr(ih, "_connect", lambda: Con())
+    monkeypatch.setattr(ih, "_resolve", resolve)
+    got = ih._resolve_some([(("p", "odd", "a"), ("p", "odd", "A")), (("p", "one", "a"), ("p", "One", "A"))])
+    assert got == [(("p", "odd", "a"), (None, None, ())), (("p", "one", "a"), (101, 700, (5,)))]
+    with pytest.raises(hltv.Unavailable):                                # the database itself: the whole batch waits
+        ih._resolve_some([(("p", "down", "a"), ("p", "down", "A"))])
+
+
 def test_no_dsn_is_transient_not_a_cached_no(tmp_path, monkeypatch):
     monkeypatch.delenv("HLTV_DB_DSN", raising=False)
     monkeypatch.delenv("HLTV_DATABASE_URL", raising=False)
