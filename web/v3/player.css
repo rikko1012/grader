@@ -441,6 +441,20 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .h-dec-add{min-height:48px;border-rad
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .h-dec-add.is-on{background:transparent!important;color:var(--sc-text)!important;box-shadow:inset 0 0 0 1.5px var(--v3p-blue)!important}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .h-dec-add:disabled{background:var(--sc-s2)!important;color:var(--sc-faint)!important;box-shadow:var(--sc-ring)!important}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .h-dec-act small,html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .h-dec-note{font-size:13px;line-height:1.45;color:var(--sc-muted)}
+/* cl-4 the selection panel, compact (owner 2026-12-03): the line is said once, in the book picker and on the Over / Under buttons,
+   never again in display type beside the picker; the picker takes the full row so nothing can overlap it; held reasons wrap */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-line{gap:10px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-line>.v3p-lh{grid-column:1/-1}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-line>.v3p-lh b{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-line>.v3p-lh small{font:600 15px/1.3 var(--sc-font);color:var(--sc-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-line>.v3p-lh+.h-dec-line{grid-column:1/-1}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-line>.v3p-lmeta{margin-top:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-line .h-dec-chance>b{font-size:30px;line-height:1.1}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-line .v3p-sk b{font-size:22px;line-height:1.2}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-line :is(.v3p-facts,.v3p-hits)>div{padding-top:10px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-facts b{font-size:17px;line-height:1.3}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-line .h-side-toggle button{min-height:44px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .h-dec-chance :is(.h-hold-why,.h-grade-text){white-space:normal!important;overflow:visible!important;text-overflow:clip!important;max-width:none!important}
 /* the chart (cl-3, owner 2026-12-03 "charts look terrible"): quiet grid, slim rounded bars, the line as one thin rule with its
    number at the right, three figures above, one tooltip-style row below. Hit = solid blue, miss = grey with a hatch, push = dotted
    outline: the state never rests on colour alone. */
@@ -519,8 +533,15 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-k2 small{grid-column:2;font:400 
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-maps-head{align-items:baseline;flex-wrap:wrap;gap:2px 10px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-maps-head .sc-muted{font-size:13px;line-height:1.4}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-mapcards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2{position:relative;display:grid;grid-template-rows:auto auto 1fr;gap:6px;min-width:0;min-height:112px;padding:12px;border:0;border-radius:var(--v3p-r);background:var(--sc-s1);box-shadow:var(--sc-ring);color:var(--sc-text);text-align:left;cursor:pointer;overflow:hidden}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__art{position:absolute;inset:0;opacity:.16;pointer-events:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2{position:relative;display:grid;grid-template-rows:auto auto 1fr;gap:6px;min-width:0;min-height:132px;padding:12px;border:0;border-radius:var(--v3p-r);background:var(--sc-s1);box-shadow:var(--sc-ring);color:var(--sc-text);text-align:left;cursor:pointer;overflow:hidden}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__art{position:absolute;inset:0;opacity:.9;pointer-events:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__art::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,11,19,.50) 0%,rgba(8,11,19,.78) 55%,rgba(8,11,19,.94) 100%)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__art :is(svg,img){display:block;width:100%;height:100%;object-fit:cover}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2{color:#F4F6FA}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2 :is(.v3p-map2__val small,.v3p-map2__meta small){color:rgba(233,236,242,.78)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2 .v3p-map2__meta small b{color:#fff}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2:not(.is-on):not(.is-empty):hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--v3p-blue) 60%,transparent)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2{transition:box-shadow .15s}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__art svg{width:100%;height:100%;object-fit:cover}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2>:not(.v3p-map2__art){position:relative}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-map2__top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
@@ -544,8 +565,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-dock .v3p-dock-slip{min-height:4
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-dock .v3p-dock-why{white-space:normal!important;overflow:visible!important;font-size:13px;line-height:1.4}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-dock .sc-dock__ctx{font-size:14px}
 @media (max-width:1023px){
-  html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-line .h-dec-chance>b{font-size:34px}
-  html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-lh b{font-size:40px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2{padding-bottom:calc(88px + env(safe-area-inset-bottom))}
 }
 @media (max-width:359px){ html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-mapcards{grid-template-columns:minmax(0,1fr)} }
 @container v3card (min-width:900px){

@@ -988,7 +988,7 @@
     /* polish2: the cell is always there (mock 10); a record with no market chance (CS2 board records carry none) reads — */
     /* cl-2: this figure is the books' two prices at this line with the margin removed (workspace_api._market: Underdog's decimal
        prices, never the pick'em payout modifier). It is a book-implied chance, said so, with its source in the server's own words */
-    if (L2) out.push(mc ? tile('Book-implied chance', esc(mc.v), mc.full || mc.src) : tile('Book-implied chance', '—', 'No two-sided book price at this line'));
+    if (L2) out.push(mc ? tile('Book-implied', esc(mc.v), mc.full || mc.src) : tile('Book-implied', '—', 'No two-sided book price at this line'));
     else out.push(mc ? tile('Market chance', esc(mc.v), mc.src) : tile('Market chance', '—', ''));
     return out.join('');
   }
@@ -1030,7 +1030,7 @@
     addIn(dec, 'v3p-lh', lineHeadHtml(r), sel, true);
     addIn(dec, 'v3p-lmeta', lineMetaHtml(r), sel, false);
     var act = dec.querySelector(':scope > .h-dec-act');
-    addIn(dec, 'v3p-facts', factsHtml(r, doc, st), act, true);
+    addIn(dec, 'v3p-facts', factsHtml(r, doc, st), act, !L2);   /* layout 2: the Add button sits right under chance / grade / stake; projection, gap and the book-implied chance follow it */
     addIn(dec, 'v3p-hits', L2 ? '' : hitsHtml(r, doc, st), null);   /* layout 2: the chart's L5 / L10 / L20 and the Overview's tiles carry these once */
     var ch = dec.querySelector(':scope > .h-dec-chance'), side = st && st.side ? st.side.toLowerCase() : '';
     if (ch) {
