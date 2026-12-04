@@ -1096,3 +1096,23 @@ def test_cursor_resets_when_the_archive_is_replaced(tmp_path, monkeypatch):
     assert reset is False and base.as_of == "2026-01-31T21:30:00Z"     # rebuilt from the new archive at close
     assert set(base.rows["injury"]) == {(f"league:{LG}", P1)}
     con.close()
+
+
+def test_cursor_never_moves_backwards(tmp_path):
+    """A rerun with an OLDER forecast_at (manual replay) must not rewrite the cursor: the mark was computed for the later
+    as-of, so pairing it with the earlier one would admit rows observed after that earlier time."""
+    hcon = _hist(tmp_path)
+    p = _news(tmp_path / "pgn.db")                                    # rows observed at 22:00 and 23:10 too
+    sdb = tmp_path / "s.db"
+    ro1.Recorder(LG, hcon, "2026-01-31T23:30:00Z", "s", path=sdb, news_path=p).close()
+    con = sqlite3.connect(sdb)
+    first = con.execute("SELECT as_of, news_hw FROM ro1_cursor").fetchone()
+    con.close()
+    rec = ro1.Recorder(LG, hcon, AT, "s", path=sdb, news_path=p)
+    assert rec.base.as_of == "2026-01-31T23:30:00Z"
+    snap = ro1.snapshot(LG, rec.news, rec.box, P0, P0, EV, START, AT, "NY")
+    assert snap[3]["injury_out"] is False and rec.news.full_reads >= 1      # older as-of: full read, never the delta
+    rec.close()
+    con = sqlite3.connect(sdb)
+    assert con.execute("SELECT as_of, news_hw FROM ro1_cursor").fetchone() == first
+    con.close()
