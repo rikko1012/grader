@@ -24,7 +24,9 @@ def test_member_forecast_keeps_only_the_allow_list():
     assert adapter.member_forecast(None) is None and adapter.member_forecast({}) == {}
 
 
-def test_soccer_line_doc_sends_no_admin_text(expansion):  # noqa: F811
+def test_soccer_line_doc_sends_no_admin_text(expansion, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("EXPANSION_ELIG_DISPLAY", "0")      # elig-1d rollback: a lettered 0-game soccer fixture predates thin-3 / elig-1
+    monkeypatch.setenv("EXPANSION_ELIG_ZERO_STAKE", "0")   # (held twin: tests/test_expansion_elig_1204_web.py board-vs-card test)
     import server
     adapter.reset()
     offer, f = _zero_game_forecast(expansion["soccer"])
