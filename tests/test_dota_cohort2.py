@@ -187,6 +187,7 @@ def test_upgrade_from_a_journal_written_by_main(monkeypatch, journal):  # noqa: 
 
 
 def test_main_loop_spawns_the_c2_fit_only_when_due_quiet_and_admitted(monkeypatch, journal):  # noqa: F811
+    monkeypatch.setenv("SCOUT_DOTA_UD", "0")   # offline: Capture.once must not read the live Underdog feed (a real match <2 h away defers the c2 fit; CI 2026-12-04)
     monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
     monkeypatch.setenv('SCOUT_DOTA_FORECAST_C2', '1')
     monkeypatch.setattr(w, 'admission', lambda reserve: {'allowed': True})
@@ -468,6 +469,7 @@ def test_running_state_with_its_lock_held_is_respected_until_the_hard_limit(monk
 
 
 def test_worker_restart_with_a_running_state_spawns_the_c2_fit_again(monkeypatch, journal):  # noqa: F811
+    monkeypatch.setenv("SCOUT_DOTA_UD", "0")   # offline: Capture.once must not read the live Underdog feed (a real match <2 h away defers the c2 fit; CI 2026-12-04)
     monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
     monkeypatch.setenv('SCOUT_DOTA_FORECAST_C2', '1')
     monkeypatch.setattr(w, 'admission', lambda reserve: {'allowed': True})
@@ -480,6 +482,7 @@ def test_worker_restart_with_a_running_state_spawns_the_c2_fit_again(monkeypatch
 
 
 def test_worker_exit_turns_its_running_c2_fit_into_a_counted_failure(monkeypatch, journal):  # noqa: F811
+    monkeypatch.setenv("SCOUT_DOTA_UD", "0")   # offline: Capture.once must not read the live Underdog feed (a real match <2 h away defers the c2 fit; CI 2026-12-04)
     monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
     monkeypatch.setenv('SCOUT_DOTA_FORECAST_C2', '1')
     monkeypatch.setattr(w, 'admission', lambda reserve: {'allowed': True})
