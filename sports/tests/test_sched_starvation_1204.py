@@ -9,8 +9,8 @@ The rule: a yield expires once the yielding job AND the due job it yields to hav
 job that just fell due still gets the slot first (test_scheduler_yield_urgency unchanged).
 
 Replays (sched_sim LIVE_1204_RUN_S = longest recent run per job, LIVE_1204_TYPICAL_RUN_S = median; 6 h): flag OFF
-reproduces the live 0 model-report starts; ON model-report runs and settle-post runs more often, while every other job
-stays inside the bounds below. What it does NOT do: the heavy lane is oversubscribed (see the module docstring
+reproduces the live 0 model-report starts; ON model-report runs (2-4 times in 6 h - NOT hourly) and settle-post runs
+more often, while every other job stays inside the bounds below. What it does NOT do: the heavy lane is oversubscribed (see the module docstring
 "Capacity"), so jobs that are not urgent still wait for the 1-h starve rule; no ordering rule changes that."""
 import statistics
 
@@ -125,7 +125,7 @@ def test_settle_post_still_never_runs_beside_settle(monkeypatch):
 
 
 # ---------------------------------------------------------------------------------- replays on the live job table
-def test_flag_off_reproduces_the_live_starvation_and_on_ends_it(runs):
+def test_flag_off_reproduces_the_live_starvation_and_on_lets_model_report_run(runs):
     table, off, on = runs
     for s in SEEDS:
         if table == "worst":

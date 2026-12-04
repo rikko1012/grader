@@ -92,7 +92,10 @@ Starvation fixes (sched-1204, each read when the Scheduler is built; rollback = 
     seeds 1118 / 2-6): model-report 0 -> 2-3 starts (typical 1-2 -> 3-4), settle-post 3-5 -> 5-8 (typical 5-7 ->
     10-11); the test bounds every other job against flag OFF (per seed >= one start fewer; worst lateness / mean longest
     gap + 5 min). Starts move both ways: worst seed ui-snapshots-nfl longest gap 30.9 -> 39.2 min on the longest-run
-    table, 34.2 -> 26.7 min on the typical one. With every new flag "0"
+    table, 34.2 -> 26.7 min on the typical one. First 83 min after a deploy (the live window; 6 seeds x 2 tables):
+    settle-post's first start 34-41 min or none -> 14-22 min; model-report's 0 starts -> 1 start in 9 of 12 runs (first
+    at 48-68 min; with the lane on 11 of 12, 48-81 min). It is NOT hourly: once its yield ends model-report is a prio-7
+    job in a full lane and waits like the others below. With every new flag "0"
     the replay's starts are identical to aada4683's scheduler (checked on both run tables, lane on and off).
   * Evaluated on the same replay (seeds 1118 / 2 / 3) and NOT shipped: an exclusive guard (a run longer than 300 /
     600 s does not start while model-forward is due or falls due before it ends) - model-forward worst lateness 29.8 ->
@@ -100,11 +103,12 @@ Starvation fixes (sched-1204, each read when the Scheduler is built; rollback = 
     turns; a shorter drain (SPORTS_JOB_EXCL_DRAIN_S 120 / 300, an env already) - model-forward 27.7 -> 21 min mean
     lateness but board builds' longest gap 28-31 -> 41-43 min and ingest-nba 47 -> 62 min: a trade, not a fix;
     right-sized declared caps - 'budget' is not a top gate of any starved heavy job (heavy_slot / drain / held are).
-  * Capacity (why the heavy jobs still wait - no admission ORDER changes it): at live cadence and the 2026-12-04 run
+  * Capacity (why the heavy jobs still wait - no ordering rule tried here changed it ON THIS REPLAY): at live cadence and the 2026-12-04 run
     times the heavy jobs ask for 4.7-5.9 heavy slots (board builds every 60 s alone ~2.0; the rest 2.7-3.9) against 2
     slots minus model-forward's exclusive ~20% (353-370 s per 1,800 s) = ~1.6; the "canonical" store lock alone is asked
     for 1.2-1.4x its time (settle 523-632 s per 900 s = 58-70% of it, + ingest-nba / -nfl / history / Kalshi / archive).
-    Replayed, heavy slots are busy ~94% of the non-exclusive time. So member-urgent jobs (board builds, settle, ingest)
+    Replayed, heavy slots are busy ~94% of the non-exclusive time (the replay is optimistic: it shows 'drain' for 18-29%
+    of the first 83 min for ui-snapshots-nba / ingest-nba, live showed 34-36%). So member-urgent jobs (board builds, settle, ingest)
     go first and every other heavy job waits for the 1-h starve rule. What would change it is capacity, not order: a
     third heavy slot (SPORTS_MAX_HEAVY=3, env: replay settle-post 0.7 -> 1.7 starts/h, sheets / prebuilt / ingest-nba
     better - but on 1 CPU run times would stretch, which the replay cannot show), shorter settle runs, results-public /
