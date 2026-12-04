@@ -31,6 +31,12 @@ def _gated_players():
     return GATED_PLAYERS
 
 
+def gated_check_applies(sport, player):
+    """hc-1 B1 runs for a GATED_LINKS player while SOCCER_FM_LINK_1203=1, unless EXPANSION_COVERAGE_HOLD=0 (hc-1 rollback)."""
+    from .expansion_elig import coverage_on
+    return sport == 'soccer' and _gated_links_on() and player in _gated_players() and coverage_on()
+
+
 def gated_link_games(history, path, player, before, games):
     """hc-1 B1 (SOCCER_FM_LINK_1203=1 only, GATED_LINKS players only): -> (games, gated_link record). The player's FotMob rows
     stay in his research games only once every one of his newest 20 ESPN appearances (an ESPN shots / fouls row in this
@@ -494,7 +500,7 @@ def _publish(sport, budget_s=20, results_at=None):
                                                            catalogs, history)
                         if foreign:
                             entry['games'] = enriched = with_borrowed(enriched, foreign)
-                if sport == 'soccer' and _gated_links_on() and identity['player_id'] in _gated_players():
+                if gated_check_applies(sport, identity['player_id']):
                     entry['games'], entry['gated_link'] = gated_link_games(history, path, identity['player_id'], before,
                                                                            entry['games'])
                     enriched = entry['games']

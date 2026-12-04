@@ -238,7 +238,12 @@ def test_gated_check_failure_is_fail_closed_and_other_players_never_checked(monk
     assert games == [] and mark['complete'] is False and mark['error'] == 'check_failed'
     assert not detail.gated_link_complete({}, set())['complete']          # no ESPN appearance: nothing can be complete
     monkeypatch.delenv('SOCCER_FM_LINK_1203', raising=False)
-    assert not research._gated_links_on() and KING in research._gated_players()
+    assert not research.gated_check_applies('soccer', KING)              # link off: nothing to check (main's path)
+    monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
+    assert research.gated_check_applies('soccer', KING)
+    assert not research.gated_check_applies('soccer', 'soccer:player:espn:1') and not research.gated_check_applies('tennis', KING)
+    monkeypatch.setenv('EXPANSION_COVERAGE_HOLD', '0')                  # hc-1 rollback also turns B1 off
+    assert not research.gated_check_applies('soccer', KING)
 
 
 # ---------------------------------------------------------------- identity: the Khaleej namesake
@@ -342,3 +347,47 @@ def test_web_stake_layer_mirrors_the_hold_versions():
             if node.targets[0].id == 'ELIG_HOLD_VERSIONS':
                 found = ast.literal_eval(node.value)
     assert found == elig.HOLD_VERSIONS
+
+
+# ---------------------------------------------------------------- B1 end to end through research.publish
+
+@pytest.mark.parametrize('read', [3, 6])
+def test_research_keeps_a_gated_players_fotmob_rows_only_after_a_complete_reread(tmp_path, monkeypatch, read):
+    import json
+    from contextlib import closing
+    from sports import store
+    from sports.contracts import StatObservation
+    from sports.expansion import isolated_database
+    from sports.expansion_history import _history
+    from sports.tests.test_soccer_history_1203 import PID, RNOW, _soccer_research_root
+    root, offer = _soccer_research_root(tmp_path, monkeypatch, 'ita.1')
+    with closing(store.connect(isolated_database(tmp_path, 'ita.1'))) as c:
+        rows = []
+        for i in range(read):                                  # FotMob re-read reached `read` of his 6 ESPN appearances
+            day = 20 + i
+            known = f'2026-11-{day:02}T23:00:00Z'
+            eid = f'soccer:espn:ita.1:{700 + i}:{700 + i}'
+            for stat, v in (('minutes', 90), ('passes_attempted', 60)):
+                rows.append(StatObservation(eid, 'soccer', PID, 'player', 'regulation', 'no', stat, 'count', v, 'played',
+                                            'fotmob', f'fm{i}', True, known, known))
+        assert not store.put_many(c, rows).get('quarantined', 0)
+    offer = dict(offer, stat='passes_attempted', line=40.5)
+    monkeypatch.setattr(boards_module(), 'board', lambda req: (200, {'offers': [offer]}))
+    monkeypatch.setattr(research, '_gated_players', lambda: frozenset({PID}))
+    monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
+    _history.cache_clear()
+    research.publish('soccer')
+    entry = research.saved('soccer')['players'][research.key(offer)]
+    assert entry['gated_link'] == {'version': 'hc-1', 'complete': read == 6, 'espn': 6, 'fotmob': read}
+    assert len(entry['games']) == (6 if read == 6 else 0)
+    assert '|hc1' in json.loads((root / 'research-carry.json').read_text())[research.key(offer)]
+    f, _ = model.make_forecast(offer, entry, RNOW)
+    if read < 6:
+        assert f['sample'] == 0 and f['grade'] in (policy.LEAN, None)
+    else:
+        assert f['sample'] == 6
+
+
+def boards_module():
+    from sports import expansion_board
+    return expansion_board
