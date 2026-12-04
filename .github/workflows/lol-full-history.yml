@@ -131,7 +131,7 @@ jobs:
   # Separate job: do not push either existing browser suite over its time budget.
   member-browser-tests-mobile:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -142,7 +142,7 @@ jobs:
       - name: Phone overlap, ladders and touch targets (isolated fixtures)
         env:
           FIX_SHOTS: test-results/mobile-screenshots
-        run: python -m pytest tests/test_ui_next_mobile_overlap_browser.py -q -p no:cacheprovider --junitxml=test-results/browser-mobile.xml
+        run: python -m pytest tests/test_ui_next_mobile_overlap_browser.py tests/test_ui_v3_card_layout3_browser.py tests/test_ui_v3_faces_browser.py tests/test_ui_v3_card_assets_load700.py -q -p no:cacheprovider --junitxml=test-results/browser-mobile.xml
       - name: Preserve test results even when checks fail
         if: always()
         uses: actions/upload-artifact@v4

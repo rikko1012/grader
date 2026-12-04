@@ -1274,11 +1274,12 @@
          grid and the sample counts on Stats
      A withheld chance (scout.chance_withheld, cw-1204) prints "Grader shows no chance on this line." and never a number. */
   var LAY = (function () {
+    var DEF = /^[123]$/.test(String(window.scoutCardDefault || '')) ? String(window.scoutCardDefault) : '1';   /* the server's default (ui_v3.head, SCOUT_CARD_LAYOUT); ?card=N still picks per browser */
     try {
       var q = /[?&]card=([123])\b/.exec(location.search);
       if (q) localStorage.setItem('scout-card-layout', q[1]);
-      return localStorage.getItem('scout-card-layout') || '1';
-    } catch (e) { return '1'; }
+      return localStorage.getItem('scout-card-layout') || DEF;
+    } catch (e) { return DEF; }
   })();
   /* cl-7 (owner 2026-12-03, "structural redesign"): layout 3 = selection rail + one research view at a time. It shares layout 2's data
      helpers (LX) and none of its styles (class v3p-l3, web/v3/player3.css). Off by default: ?card=3. */
@@ -1703,6 +1704,7 @@
     else if (ht !== 'overview') cur = ht;
     else if (cur !== 'results' && cur !== 'maps' && cur !== 'evidence') cur = 'results';
     T3[id] = cur; box.dataset.v3tab = cur; box.dataset.v3sport = r.sport || '';
+    box.dataset.v3side = sideOf(r, st) || '';        /* chart colours: green = went the side on screen, red = missed it (owner 2026-12-04) */
     var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g), dec || lead);
     var anchor = put(box, 'v3p-top2', chart2Html(r, doc, st, id) + ev3Html(r, doc, st, id, true), tabs);
     var gh = prof3Html(r, doc) + opp3Html(r, doc);
