@@ -109,3 +109,27 @@ def test_build_rollback_leaves_the_engine_as_r1(tmp_path, monkeypatch):
     _, pf, _, _ = base._build(con, tmp_path / "c")
     assert _mates(pf) == [MATE] and "not_out" not in _wanted(snapshots.snap_root(tmp_path / "c") / "nba")[KAT]
     con.close()
+
+
+def test_context_job_passes_the_set_to_the_engine_and_stamps_the_section(gdb, nba, monkeypatch):
+    from sports import player_context
+    _collect(gdb, monkeypatch, NBA, _body(CLE, [_entry("3908809", "Donovan Mitchell", "Out")]))
+
+    class Keep:                                                   # build() closes its store; the fixture owns it
+        def __getattr__(self, k):
+            return getattr(gdb, k)
+
+        def close(self):
+            pass
+    monkeypatch.setattr(player_context, "_games_db", lambda: Keep())
+    w = {"team_id": f"nba:team:espn:{CLE}", "opp_id": f"nba:team:espn:{nba['home_id']}", "event_id": "nba:espn:next",
+         "start_utc": "2025-10-24T23:00:00Z", "home": False, "stats": ["rebounds"]}
+    pid = "nba:player:espn:4066328"
+
+    def mates(sec):
+        return {r["key"]: r["value"] for r in sec["by_stat"]["rebounds"] if r["key"] in snapshots.ENGINE_MATE_KEYS}
+    full, _ = player_context.build("nba", "basketball", "2025-10-23T02:00:00Z", {pid: w})
+    left, _ = player_context.build("nba", "basketball", "2025-10-23T02:00:00Z", {pid: dict(w, not_out=["3908809"])})
+    assert "not_out" not in full[pid] and "Donovan Mitchell" in mates(full[pid])["teammates_out"]
+    assert left[pid]["not_out"] == ["3908809"] and mates(left[pid])["teammates_out"] == "none"
+    assert mates(left[pid])["vacated_min"] == 0

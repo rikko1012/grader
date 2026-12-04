@@ -217,6 +217,12 @@ def test_held_line_card_prints_no_chance_in_the_grader_projection_panel(feed, mo
     assert doc["sports_card"]["detail"] == {"bins": [], "ladder": [], "ladder_withheld": "po-1204"}
     assert doc["sports_card"]["forecast"] == {"line": 7.5, "mean": 6.9}                  # the projection itself stays
     assert player["details"][fid]["ladder"][1]["p_under"] == 0.66                        # cached file untouched
+    # nothing else on the held card prints the withheld chance (Behind the grade, context, books, forecast)
+    assert "grade_inputs" in doc
+    fd = [b_ for b_ in doc["books"] if b_["platform"] == "fanduel"]
+    blob = json.dumps({k: doc.get(k) for k in ("record", "forecast", "grade_inputs", "context", "sports_card")} | {"fd": fd})
+    for v in ("0.34", "0.66", "34%", "66%", "34.0", "66.0", "33.7", "66.3"):
+        assert v not in blob, v
     monkeypatch.setenv("SCOUT_PRICE_AGE_HOLD_1204", "0")                                 # rollback: main's card
     ws._SNAP["nfl"]["price_due"], ws._SNAP["nfl"]["ua"] = None, None                     # (read in full again)
     ws._build(None, "nfl")
