@@ -136,17 +136,18 @@ PP_HOST = "partner-api.prizepicks.com"
 def shared_holds_on():
     """SPORTS_PP_SHARED_HOLDS (lines-holds-1204, R9; default ON, rollback =0). ON: the NBA / NFL PrizePicks read goes
     through the shared request holds + cross-process 3 s pace the soccer and tennis jobs use (expansion_sources.
-    pp_consumer_read), never re-sends into a 429 (one wait only for an explicit Retry-After of at most PP_RA_WAIT_S) and
-    after a 429 with no Retry-After sends no PrizePicks request from this process for PP_429_COOL_S. 0: exactly the
-    read before (net's 3 tries, 429s reported to the shared log afterwards)."""
+    pp_consumer_read): a hold or 429 pause in force is waited out when it fits the read's PP_WAIT_S budget (else the
+    read is skipped this cycle, nothing sent); a 429 is never re-sent blindly - at most ONE more read, only after its
+    Retry-After (or, with none, the PP_429_COOL_S pause every PrizePicks consumer shares through the 429 log) has run out
+    inside the budget. 0: exactly the read before (net's 3 tries, 429s reported to the shared log afterwards)."""
     return os.environ.get("SPORTS_PP_SHARED_HOLDS", "1") != "0"
 
 
 PP_TRIES = 3                # attempts for a 5xx / dropped connection (as before); a 429 is never re-sent blindly
-PP_RA_WAIT_S = 15           # a 429 / 503 whose Retry-After is at most this is waited out once, then read again
-PP_429_COOL_S = 60          # a 429 with no Retry-After: no PrizePicks request from this process for this long
-                            # (the soccer job's COOL_S for another consumer's 429)
-_PP_COOL = [0.0]            # epoch seconds; this process only (the ingest's league threads), never a shared hold
+PP_WAIT_S = net.MAX_SLEEP_S  # the most one read sleeps for holds / 429 pauses (net._request's and soccer's own budget)
+PP_429_COOL_S = 60          # a 429 with no Retry-After: no PrizePicks request for this long (shared through the 429
+                            # log = expansion_sources.COOL_S, the soccer job's pause for another consumer's 429)
+_PP_COOL = [0.0]            # epoch seconds; this process's copy of that pause (used when the shared log is off / broken)
 
 
 def _fetch_pp(lg):
@@ -158,25 +159,25 @@ def _fetch_pp(lg):
         finally:
             _report_pp_429(before)
     from .expansion_sources import pp_consumer_read
-    waited = False
+    budget = [PP_WAIT_S]    # one wait budget for the whole read, every hold / pause / Retry-After shares it
+    rate_limited = False    # a 429 (or 503 + Retry-After) already drawn in this read: a second one ends it
     for attempt in range(PP_TRIES):
-        if _PP_COOL[0] > time.time():
-            raise net.HttpError(429, PP_URL, "", not_before=_PP_COOL[0], held=True)
         try:
             return pp_consumer_read("nba_nfl", PP_URL, lambda: net.get_json(PP_URL, params=params, headers=PP_HEADERS,
-                                                                             timeout=60, tries=1))
+                                                                             timeout=60, tries=1),
+                                    budget=budget, not_before=_PP_COOL[0])
         except net.HttpError as e:
             if e.held:
-                raise                                    # a hold in force: nothing was sent, the last lines stay
+                raise                                    # a hold longer than the budget: nothing sent, last lines stay
             if e.status == 429 or (e.status == 503 and e.not_before):
-                wait = (e.not_before - time.time()) if e.not_before else None
-                if wait is not None and wait <= PP_RA_WAIT_S and not waited and attempt + 1 < PP_TRIES:
-                    waited = True
-                    time.sleep(max(0.0, wait) + 0.05)    # the source's own Retry-After, in full, then one more read
-                    continue
-                if e.status == 429 and not e.not_before:
-                    _PP_COOL[0] = max(_PP_COOL[0], time.time() + PP_429_COOL_S)
-                raise
+                until = e.not_before
+                if until is None:                        # no Retry-After: the shared 60 s pause (this process's copy)
+                    until = time.time() + PP_429_COOL_S
+                    _PP_COOL[0] = max(_PP_COOL[0], until)
+                if rate_limited or attempt + 1 >= PP_TRIES or until - time.time() > budget[0]:
+                    raise                                # the real 429, never re-sent into
+                rate_limited = True
+                continue                                 # the next pp_consumer_read waits the hold / pause out in full
             if (e.status is not None and e.status not in net.RETRY_STATUS) or attempt + 1 >= PP_TRIES:
                 raise
         time.sleep(net.backoff(attempt))                 # 5xx / dropped connection: as net's own retry pause

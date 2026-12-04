@@ -185,9 +185,14 @@ MLS and Serie A props missing). The soccer quotes job now reads every mapped tab
     (`max_level` = ceil(sources / 2): 9 sources -> 5) and `SCOUT_SOCCER_PP_MAX_LEVEL` (default 5; 1 = rollback lever).
   - Any 429 - soccer, tennis (logged by `expansion_sources._held`) or the NBA / NFL lines fetch
     (`lines._fetch_pp`; since lines-holds-1204, `SPORTS_PP_SHARED_HOLDS` default ON, it reads through
-    `expansion_sources.pp_consumer_read`: the shared holds first - a hold in force = no request -, the shared 3 s pace,
-    one send, its 429s logged as `nba_nfl`, a 429 never re-sent except once after an explicit Retry-After <= 15 s, a
-    429 with no Retry-After = no PrizePicks read from that process for 60 s; =0 = its old 3-try read) - halves the
+    `expansion_sources.pp_consumer_read`: the shared hold AND any consumer's 429 with no Retry-After in the last 60 s
+    (read from the 429 log, so it carries between the ingest-nba / ingest-nfl processes) are waited out when they fit
+    the read's 60 s budget, else the read is skipped that cycle with no request; then the shared 3 s pace, the hold
+    read again, one send, its 429s logged as `nba_nfl`; a 429 is re-sent at most once, only after its Retry-After (or
+    the 60 s pause) has run out inside the budget; nothing but a real Retry-After is written to the shared holds, so
+    soccer / tennis behave as before; =0 = its old 3-try read). A skipped PrizePicks cycle keeps the stored lines and
+    grades, but rows last seen over 25 min ago leave the slip pool and Track (`slips/pool.py` / `picks.py` STALE_S)
+    until the next good read - halves the
     level at once (one halving a run); the level that drew it is not
     tried again for `SCOUT_SOCCER_PP_CEILING_S` (3600 s). Another consumer's 429 in the last 60 s skips the run; a
     Retry-After hold (any consumer) means no request at all. Waiting out a hold / cool-off / back-off never counts as
