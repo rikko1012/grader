@@ -19,7 +19,16 @@ FLAGS = ("SPORTS_BOOKS_HOLD", "SPORTS_UNSUPPORTED_HOLD", "SPORTS_CHANCE_WITHHOLD
 def _flags(monkeypatch):
     for k in FLAGS:
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("SPORTS_BOOKS_HOLD", "1")        # shipped default OFF (sample bar); these tests pin the rule itself
     pipe.production_containment(monkeypatch)
+
+
+def test_shipped_default_is_off(monkeypatch):
+    monkeypatch.delenv("SPORTS_BOOKS_HOLD", raising=False)
+    assert bv.books_hold_on() is False and bv.books_hold_wants("nfl", (0.1, 0.9)) is False
+    off, code = _qx(0.113, 0.887, 23.86, 47.5)
+    base, _ = _qx(0.113, 0.887, 23.86, 47.5, books=None)
+    assert code is None and off == base
 
 
 def _qx(po, pu, mu, line, lg="nfl", stat="rush_yds", codes=IN, books=BOOKS50, platform="prizepicks"):

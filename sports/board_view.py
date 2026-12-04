@@ -286,7 +286,12 @@ def unsupported_text(books=None, side=None):
 # exact_line_books (qualifying paired sportsbook prices at this exact line, other feed families, fresh, settlement read)
 # prices that side at <= MAX_SIDE_MARKET. No new constant (ROLE_P = rg-1203's, MAX_SIDE_MARKET = cap-3's). No price -> no
 # hold (an exclusion is never read as agreement or disagreement). Evaluated after ue-1204, so an existing hold keeps its
-# code. NFL only (the evidence is NFL). SPORTS_BOOKS_HOLD=0 rolls it back (read per call).
+# code. NFL only (the evidence is NFL).
+# DEFAULT OFF (SPORTS_BOOKS_HOLD=1 turns it on, read per call). The 30-31 above is mostly rows ue-1204 already holds
+# (OVP 23-24); the rows bd-1204 ADDS (not OVP) went 7-7 (0.500, CI 0.231-0.769, 12 games) against 0.878 stated - CI upper
+# under ROLE_P, but 14 decided props fail ue-1204's own sample bar (PREREG 4.3 P0: >= 20 across >= 8 games), so by that
+# rule it ships off. History is mc-1 consensus at the line (the mb-1 feed), not exact-line paired prices. Re-score on
+# settled weeks 13+ (cs2_scout_ops/logs/rg2_1204/recut.py) before turning it on.
 BD_VERSION = "bd-1204"
 BD_CODE = "books_disagree"
 BD_LEAGUES = ("nfl",)
@@ -295,7 +300,8 @@ SANITY_TEXT[BD_CODE] = BD_TEXT                   # pool.guard_reason / picks rea
 
 
 def books_hold_on():
-    return _env_on("SPORTS_BOOKS_HOLD")
+    import os
+    return os.environ.get("SPORTS_BOOKS_HOLD", "0").strip().lower() in ("1", "true", "on", "yes")
 
 
 def books_hold_wants(league, chances=()):
