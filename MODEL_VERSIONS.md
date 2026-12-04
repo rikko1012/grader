@@ -18,7 +18,7 @@
     against the detail collector's read cursor (`gated-link-since.json`).
   - `ir-1` `EXPANSION_INGEST_RAMP` (default ON, rollback `=0`): collector-declared ingestion ramps (`ingest-ramps.json`,
     written before the first row of a ramp persists): a FotMob league or a newer ESPN competition's summaries the collector
-    never read before; research leaves that source's rows out (games and card stat facts) until the backlog is read.
+    never read before AND whose store holds no stat row of that source (a lost collector state never declares one); research leaves that source's rows out (games and card stat facts) until the backlog is read. A ramp has no time bound (it ends when the collector has read every known final).
   - Publish carry (budget cut / off-board) declines a previous letter the holds would now take (`carry_declined`,
     `carry_off_board_declined`); stored forecasts are never rewritten.
 - **Member layer (esports web service):**
