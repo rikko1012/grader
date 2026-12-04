@@ -1,5 +1,41 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## elig-1 / hc-1 / ir-1 / elig-1s / elig-1d — no letter or stake without matched, complete player history on soccer / tennis (lane B expansion-elig-1204; branch claude/expansion-elig-1204; containment holds, NO model tag change, NOT deployed)
+
+- **Why:** Codex mandate 2026-12-03: Clara Burel showed A+ 3U on 0 matched games (TENNIS_THIN_LEAN_CAP off). No
+  thin-history eligibility band has been chronologically tested at real lines, so the mandate minimum applies: 0 matched
+  history -> Lean 0U; partial ingestion never yields a letter or stake. Frozen definitions (written before any live row was
+  matched): `cs2_scout_ops/logs/expansion_elig_1204/PREREG.md` + `PREREG_ADDENDUM_1.md` + `PREREG_ADDENDUM_2.md`.
+  None is a tested result; the chronological test plan (bands 0 / 1-4 / 5-9 / 10-20, real offered lines, match-clustered
+  CIs, >= 300 props and 60 matches per band) is INVESTIGATION.md section 5. No side or chance changes; no 50% replacement.
+- **Forecast side (sports worker; `sports/expansion_elig.py`, frozen with `sports/expansion_forecasts.py`):**
+  - `elig-1` `EXPANSION_ELIG_1` (default ON, rollback `=0`): a letter on a line whose model used no player game -> Lean 0U
+    (`lean_cap.model_letter` keeps the model letter). Doubles rows (always 0 player games) included.
+  - `hc-1` `EXPANSION_COVERAGE_HOLD` (default ON, rollback `=0`): a thin row (< 5 games) whose offered stat has < 5 stored
+    input rows before the format filters while the player has 5+ stored appearances (B2), or whose research stat-facts read
+    was cut / errored (B3, fail-closed; entries written before this release are judged by B2 alone) -> Lean 0U. B1: a
+    gated identity link (`SOCCER_FM_LINK_1203`, OFF) feeds the forecast and card only after a complete re-read judged
+    against the detail collector's read cursor (`gated-link-since.json`).
+  - `ir-1` `EXPANSION_INGEST_RAMP` (default ON, rollback `=0`): collector-declared ingestion ramps (`ingest-ramps.json`,
+    written before the first row of a ramp persists): a FotMob league or a newer ESPN competition's summaries the collector
+    never read before; research leaves that source's rows out (games and card stat facts) until the backlog is read.
+  - Publish carry (budget cut / off-board) declines a previous letter the holds would now take (`carry_declined`,
+    `carry_off_board_declined`); stored forecasts are never rewritten.
+- **Member layer (esports web service):**
+  - `elig-1s` `EXPANSION_ELIG_ZERO_STAKE` (default ON, rollback `=0` = ua-1's Lean 0.5U): held / 0-game rows show 0U with
+    "Stake 0U · no player games/matches in the model" or "under 5 player games/matches in the model".
+  - `elig-1d` `EXPANSION_ELIG_DISPLAY` (default ON, rollback `=0`): a carried pre-elig letter on a 0-game line shows Lean on
+    board and card; held rows state the model's own sample. Records the layer acted on carry `scout.elig`
+    (version + stored letter), copied into new receipt payloads.
+- **Preview (offline, saved boards; `PREVIEW.md`):** see the lane's FINAL.md for per-rule counts. Fresh boards 12-04
+  00:15Z: tennis 0 letters move; soccer 26 Leans 0.5U -> 0U (elig-1s only).
+- **Open owner / orchestrator calls:** (1) elig-1s 0U vs ua-1 "Every prop, Leans 0.5U"; (2) elig-1f (cap 1-4-game thin
+  letters: Shuai Zhang A+ 3U on 2 matches, Cizek, Naw, Talan Lopatic; soccer Miguel Rodriguez A 2U on 3 games) not built;
+  (3) doubles walk-forward-passed tier (synthetic lines only) is held by elig-1.
+- **Full rollback to main's display:** all four of `EXPANSION_ELIG_1=0`, `EXPANSION_COVERAGE_HOLD=0` (sports worker),
+  `EXPANSION_ELIG_ZERO_STAKE=0`, `EXPANSION_ELIG_DISPLAY=0` (esports web), plus `EXPANSION_INGEST_RAMP=0` (sports worker)
+  for research rows.
+
 ## os-3 — unavailable sides and one-sided offers (owner 2026-12-01 item 4; branch claude/sides-1201; display / serving layer, NO model tag change)
 
 - **Why:** live 93950673 showed a one-sided tennis line as "Lean Over" at 11.8% with an Add button (sports/expansion_forecasts

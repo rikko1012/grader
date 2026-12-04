@@ -74,17 +74,46 @@ def test_carried_pre_elig_letter_on_no_player_games_is_lean_whatever_the_stake_c
     assert shown(offer, research, f) == ('A+', 3.0, 'Stake 3U · new model')             # the live 00:35Z row (main)
 
 
-def test_thin_reason_reads_the_model_sample_when_the_card_log_is_longer(monkeypatch):
+def test_model_sample_wording_only_on_held_or_no_player_games_rows(monkeypatch):
+    """elig-1d's wording (PREREG_ADDENDUM_2 section 6, review nit): a STAKED thin row with 1-4 model games keeps main's
+    wording; a held hc-1 row whose card log is longer states the model's own sample."""
     offer, research, f = setup(grade='A-', sample=3, thin_model={'version': 'thin-1', 'games': 3, 'tier': 'passed'},
                                stake_tier='passed')
     assert len(research['games']) >= 5                    # the card log holds 20 games, the model read 3
-    assert shown(offer, research, f) == ('A-', 1.5, 'Stake 1.5U · under 5 player games in the model')
-    monkeypatch.setenv('EXPANSION_ELIG_DISPLAY', '0')
-    assert shown(offer, research, f) == ('A-', 1.5, 'Stake 1.5U · new model')
-    offer, research, f = setup(grade='A-', sample=3, thin_model={'version': 'thin-1', 'games': 3, 'tier': 'passed'})
-    research = dict(research, games=research['games'][:3])  # card log under 5: main's wording either way
+    on = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
+    assert (on['scout']['grade'], on['scout']['units'], on['scout']['stake_reason']) == ('A-', 1.5, 'Stake 1.5U · new model')
+    assert 'elig' not in on['scout']
+    both_off(monkeypatch)
+    assert wx._record(offer, copy.deepcopy(research), copy.deepcopy(f)) == on
+    monkeypatch.delenv('EXPANSION_ELIG_ZERO_STAKE')
     monkeypatch.delenv('EXPANSION_ELIG_DISPLAY')
-    assert shown(offer, research, f)[2] == 'Stake 1.5U · under 5 past games'
+    offer, research, f = setup(grade='Lean', sample=3, lean_cap={'version': 'hc-1', 'model_letter': 'A-'},
+                               thin_model={'version': 'thin-1', 'games': 3, 'tier': 'passed'}, stake_tier='passed')
+    assert shown(offer, research, f) == ('Lean', 0.0, 'Stake 0U · under 5 player games in the model')
+    research = dict(research, games=research['games'][:3])  # card log under 5: the same held fact
+    assert shown(offer, research, f) == ('Lean', 0.0, 'Stake 0U · under 5 player games in the model')
+
+
+def test_as_shown_marker_on_the_record_and_new_receipts(monkeypatch):
+    """Review finding: receipts made under elig-1s / elig-1d must be separable, and a guarded carried A+ must not read as a
+    plain Lean forecast. The record carries scout.elig (layer + stored letter); payload() copies it on Grader's side."""
+    offer, research, f = setup('tennis', **BUREL)
+    rec = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
+    assert rec['scout']['elig'] == {'version': 'elig-1d+elig-1s', 'model_letter': 'A+'}
+    x = {'rec': rec}
+    p = wx.payload(x, {'side': rec['scout']['side']}, {})
+    assert p['grade'] == 'Lean' and p['forecast_grade'] == 'Lean' and p['elig'] == rec['scout']['elig']
+    other = 'over' if rec['scout']['side'] == 'under' else 'under'
+    assert 'elig' not in wx.payload(x, {'side': other}, {})
+    monkeypatch.setenv('EXPANSION_ELIG_ZERO_STAKE', '0')
+    assert wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))['scout']['elig']['version'] == 'elig-1d'
+    monkeypatch.delenv('EXPANSION_ELIG_ZERO_STAKE')
+    offer, research, f = setup(**ZERO_SOCCER)
+    assert wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))['scout']['elig'] == {
+        'version': 'elig-1s', 'model_letter': 'Lean'}
+    both_off(monkeypatch)
+    rec = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
+    assert 'elig' not in rec['scout'] and 'elig' not in wx.payload({'rec': rec}, {'side': rec['scout']['side']}, {})
 
 
 def test_ordinary_rows_and_no_pick_rows_are_untouched(monkeypatch):
@@ -136,3 +165,87 @@ def test_member_wording_has_no_status_or_hedge_words():
         low = text.lower()
         assert text.startswith('Stake ') and ' · ' in text and 'in the model' in low
         assert not any(w in low for w in ('pending', 'not yet', 'unsure', 'maybe', 'no bet', 'updating', 'waiting', 'test'))
+
+
+# ---------------------------------------------------------------- goldens replay: both web flags OFF = main a3c58daf exactly
+
+MAIN = 'a3c58dafe89ec1cccaa66465395fbaf926131232'
+
+
+def _main_wx():
+    import importlib.util
+    import subprocess
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    out = subprocess.run(['git', 'show', MAIN + ':workspace_expansion.py'], cwd=root, capture_output=True)
+    if out.returncode != 0:
+        pytest.skip('main commit not in this checkout')
+    spec = importlib.util.spec_from_loader('_workspace_expansion_main_a3c58daf', loader=None)
+    mod = importlib.util.module_from_spec(spec)
+    exec(compile(out.stdout.decode('utf-8'), 'workspace_expansion@a3c58daf', 'exec'), mod.__dict__)
+    return mod
+
+
+def shapes():
+    """Every forecast shape the member layer can meet on a soccer / tennis board."""
+    thin = lambda n, **k: dict(sample=n, thin_model={'version': 'thin-1', 'games': n, 'tier': 'passed'}, stake_tier='passed', **k)
+    out = {}
+    for sport in ('soccer', 'tennis'):
+        out[f'{sport}_ordinary'] = (sport, dict(grade='A', sample=20))
+        out[f'{sport}_thin3_zero_lean'] = (sport, ZERO_SOCCER)
+        out[f'{sport}_carried_zero_letter'] = (sport, BUREL)
+        out[f'{sport}_elig1_held'] = (sport, dict(thin(0), grade='Lean', lean_cap={'version': 'elig-1', 'model_letter': 'A'}))
+        out[f'{sport}_hc1_held'] = (sport, dict(thin(2), grade='Lean', lean_cap={'version': 'hc-1', 'model_letter': 'A-'}))
+        out[f'{sport}_thin_letter_3'] = (sport, dict(thin(3), grade='A-'))
+        out[f'{sport}_thin_lean_3'] = (sport, dict(thin(3), grade='Lean'))
+        out[f'{sport}_no_pick'] = (sport, dict(ZERO_SOCCER, side='under', p_side=.3, _one_sided=True))
+    return out
+
+
+def _inputs():
+    """(offer, research, forecast) per shape, built once (the fixtures stamp the clock) and replayed through each module."""
+    got = {}
+    for name, (sport, f) in shapes().items():
+        offer, research, forecast = setup(sport, **{k: v for k, v in f.items() if k != '_one_sided'})
+        if f.get('_one_sided'):
+            offer = dict(offer, sides={'over': {}})
+        got[name] = (offer, research, forecast)
+    return got
+
+
+def _records(mod, inputs):
+    return {name: mod._record(o, copy.deepcopy(r), copy.deepcopy(f)) for name, (o, r, f) in inputs.items()}
+
+
+# both flags ON (defaults): exactly these records change, and only these scout fields
+EXPECTED_WEB_DIFF = {
+    'soccer_thin3_zero_lean': {'units', 'stake_reason', 'elig'},
+    'soccer_carried_zero_letter': {'grade', 'units', 'stake_reason', 'elig'},
+    'soccer_elig1_held': {'units', 'stake_reason', 'elig'},
+    'soccer_hc1_held': {'units', 'stake_reason', 'elig'},
+    'tennis_thin3_zero_lean': {'units', 'stake_reason', 'elig'},
+    'tennis_carried_zero_letter': {'grade', 'units', 'stake_reason', 'elig'},
+    'tennis_elig1_held': {'units', 'stake_reason', 'elig'},
+    'tennis_hc1_held': {'units', 'stake_reason', 'elig'},
+}
+
+
+def test_web_flags_off_replay_equals_main_and_on_diff_is_pinned(monkeypatch):
+    main = _main_wx()
+    inputs = _inputs()
+    both_off(monkeypatch)
+    off = _records(wx, inputs)
+    assert off == _records(main, inputs)
+    monkeypatch.delenv('EXPANSION_ELIG_ZERO_STAKE')
+    monkeypatch.delenv('EXPANSION_ELIG_DISPLAY')
+    on = _records(wx, inputs)
+    moved = {}
+    for name in on:
+        if on[name] != off[name]:
+            assert {k for k in on[name] if k != 'scout'} == {k for k in off[name] if k != 'scout'}
+            assert all(on[name][k] == off[name][k] for k in on[name] if k != 'scout'), name
+            a, b = on[name]['scout'], off[name]['scout']
+            moved[name] = {k for k in a.keys() | b.keys() if a.get(k) != b.get(k)}
+    assert moved == EXPECTED_WEB_DIFF
+    for name in EXPECTED_WEB_DIFF:
+        assert on[name]['scout']['grade'] == 'Lean' and on[name]['scout']['units'] == 0.0

@@ -224,7 +224,8 @@ def test_frozen_files_untouched():
     root = Path(__file__).resolve().parents[1]
     frozen = ["sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "scope.py", "hltv_store.py", "market_odds.py", "thunderpick.py",
               "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py", "cm1.py", "cm2.py", "cm2_model.json", "platform_rules.py",
-              "grader.py", "learning.py", "picklog.py", "sports/expansion_forecasts.py", "closing_lines.py", "gradecore/policy.py"]
+              "grader.py", "learning.py", "picklog.py", "sports/expansion_forecasts.py", "closing_lines.py", "gradecore/policy.py",
+              "sports/expansion_elig.py"]   # expansion-elig-1204: make_forecast / publish call its holds (frozen with the model)
     base = subprocess.run(["git", "merge-base", "HEAD", "origin/main"], cwd=root, capture_output=True, text=True)
     if base.returncode != 0:
         pytest.skip("no origin/main in this checkout")

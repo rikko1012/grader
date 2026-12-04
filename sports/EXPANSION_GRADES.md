@@ -181,3 +181,19 @@ Challenger / WTA 125 use the tour prior untested. Evidence: `cs2_scout_ops/logs/
   stored doubles fixtures (the ESPN / 365Scores collectors read singles), so they get no identity and no letter.
   Lines on a PrizePicks league tab that was not re-read within 300 s are hidden by the member freshness rule (the
   PrizePicks request level is rate-limit bound and unchanged).
+
+
+## Eligibility holds (expansion-elig-1204, containment, not tested model changes)
+
+A soccer / tennis letter needs matched, complete player history. Registered in MODEL_VERSIONS.md ("elig-1 / hc-1 / ir-1 /
+elig-1s / elig-1d"); frozen definitions in `cs2_scout_ops/logs/expansion_elig_1204/PREREG*.md`.
+
+| Tag | Flag (default) | Rule |
+|---|---|---|
+| elig-1 | `EXPANSION_ELIG_1` (ON) | 0 player games in the model -> Lean 0U (model letter kept in `lean_cap`) |
+| hc-1 | `EXPANSION_COVERAGE_HOLD` (ON) | thin row with < 5 stored input rows while the player has 5+ stored games, or an incomplete stat-facts read -> Lean 0U; gated links only after a complete re-read |
+| ir-1 | `EXPANSION_INGEST_RAMP` (ON) | a source still reading a competition's backlog (collector-declared) is left out of research |
+| elig-1s | `EXPANSION_ELIG_ZERO_STAKE` (ON) | held / 0-game rows 0U (ua-1 Lean 0.5U when =0; owner call) |
+| elig-1d | `EXPANSION_ELIG_DISPLAY` (ON) | carried pre-elig 0-game letters shown as Lean; held rows state the model sample |
+
+Thin rows with 1-4 games and complete history keep the model letter (elig-1f, not built: owner call).

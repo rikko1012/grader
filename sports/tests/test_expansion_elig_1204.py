@@ -166,15 +166,58 @@ def test_every_partial_snapshot_below_min_games_is_lean_whatever_the_flags_of_el
             assert f['grade'] in (policy.LEAN, None) and f['units'] == 0.0
 
 
-def test_coverage_hold_needs_real_base_history_fail_open_otherwise():
-    # a genuinely new player (3 stored matches), no stat facts (errored / deadline entry), a weight-0 store (ksa.1)
-    for stats_facts in ([{'stat': 'games_played', 'games': 3}], None, []):
+def test_coverage_hold_keeps_a_genuinely_new_players_letter_and_fails_closed_on_incomplete_facts():
+    # a genuinely new player whose complete facts show 3 stored matches keeps the model letter (elig-1f is not built)
+    offer, facts = tennis('breakpoints_won', 2.5, values=[5, 6], stats_facts=[{'stat': 'games_played', 'games': 3}])
+    facts['stats_complete'] = True
+    f, _ = model.make_forecast(offer, facts, NOW)
+    assert f['grade'] not in (None, policy.LEAN) and 'lean_cap' not in f
+    # B3 (PREREG_ADDENDUM_2 section 2): a deadline-cut read (stats_complete False, facts None / [] / partial) or an errored
+    # entry never yields a letter on a thin row
+    for stats_facts in (None, [], [{'stat': 'aces', 'games': 2}]):
+        for marker in ({'stats_complete': False}, {'error': 'history_unavailable'}):
+            offer, facts = tennis('breakpoints_won', 2.5, values=[5, 6], stats_facts=stats_facts)
+            facts.update(marker)
+            f, _ = model.make_forecast(offer, facts, NOW)
+            assert f['grade'] == policy.LEAN and f['units'] == 0.0
+            assert f['lean_cap'] == {'version': 'hc-1', 'model_letter': f['lean_cap']['model_letter'], 'games': 2,
+                                     'base_games': None, 'facts': 'incomplete'}
+            assert f['grade_reason'][-1] == elig.INCOMPLETE_REASON
+    # legacy entries (written before this release: no stats_complete key) are judged by B2 alone
+    for stats_facts in (None, []):
         offer, facts = tennis('breakpoints_won', 2.5, values=[5, 6], stats_facts=stats_facts)
         f, _ = model.make_forecast(offer, facts, NOW)
         assert f['grade'] not in (None, policy.LEAN) and 'lean_cap' not in f
+    # a count row (5+ games) is never touched by B3
+    offer, facts = fixture()
+    facts['stats_complete'] = False
+    assert model.make_forecast(offer, facts, NOW)[0]['grade'] == GOLDEN['grade']
     offer, facts = soccer('shots', 0.5, values=[2, 1, 3], comp='ksa.1',
                           stats_facts=[{'stat': 'shots', 'games': 10}, {'stat': 'minutes', 'games': 10}])
     assert elig.base_appearances(facts, model.forecast_inputs()) == 0
+
+
+def test_a_format_thin_row_with_5_plus_stored_input_rows_is_not_a_coverage_gap(monkeypatch):
+    """B2 narrowed (PREREG_ADDENDUM_2 section 1, review finding): 14 stored break-point matches, 2 of them on clay, at a clay
+    fixture - thin only because of the surface filter, so hc-1 never holds it (main's letter)."""
+    offer, facts = tennis('breakpoints_won', 2.5, values=[5, 6] + [4] * 12, stats_facts=BASE_WTA)
+    facts['context'] = {'best_of': 3, 'surface': 'clay'}
+    for i, g in enumerate(facts['games']):
+        g['surface'] = 'clay' if i < 2 else 'hard'
+    assert elig.stored_input_rows(facts, 'breakpoints_won', model.forecast_inputs()) == 14
+    off(monkeypatch)
+    before, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+    assert before['thin_model']['games'] == 2 and before['grade'] not in (None, policy.LEAN)
+    monkeypatch.delenv('EXPANSION_ELIG_1')
+    monkeypatch.delenv('EXPANSION_COVERAGE_HOLD')
+    f, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+    assert f == before
+    # the same player with only his 2 clay rows stored IS a coverage gap (base 10)
+    offer, facts = tennis('breakpoints_won', 2.5, values=[5, 6], stats_facts=BASE_WTA)
+    facts['context'] = {'best_of': 3, 'surface': 'clay'}
+    for g in facts['games']:
+        g['surface'] = 'clay'
+    assert model.make_forecast(offer, facts, NOW)[0]['lean_cap']['version'] == 'hc-1'
 
 
 def test_soccer_fotmob_ramp_one_to_four_games_is_held(monkeypatch):
@@ -210,11 +253,19 @@ def king_games(n):
             for i in range(n)]
 
 
+SINCE = '2026-11-17T00:00:00Z'          # the first detail run with the link on (after every FakeHistory appearance)
+
+
+def cursor(read):
+    """(since, detail read times): the detail collector re-read the newest `read` appearances under the link."""
+    return SINCE, {f'e{i}': '2026-11-17T06:00:00Z' for i in range(read)}
+
+
 @pytest.mark.parametrize('read', [1, 3, 5, 8, 19])
 def test_king_stepwise_ingestion_never_shows_a_letter_or_stake_until_complete(monkeypatch, read):
     monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
-    games, mark = research.gated_link_games(FakeHistory(42, read), 'p', KING, NOW, king_games(read))
-    assert mark == {'version': 'hc-1', 'complete': False, 'espn': 20, 'fotmob': read} and games == []
+    games, mark = research.gated_link_games(FakeHistory(42, read), 'p', KING, NOW, king_games(read), cursor(read))
+    assert mark == {'version': 'hc-1', 'complete': False, 'espn': 20, 'fotmob': read, 'lag': 0} and games == []
     offer, facts = soccer('passes_attempted', 30.5, source='fotmob', player=KING, stats_facts=BASE_ENG)
     facts['games'] = games
     f, _ = model.make_forecast(offer, facts, NOW)
@@ -223,7 +274,7 @@ def test_king_stepwise_ingestion_never_shows_a_letter_or_stake_until_complete(mo
 
 def test_king_complete_reread_feeds_every_row(monkeypatch):
     monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
-    games, mark = research.gated_link_games(FakeHistory(42, 42), 'p', KING, NOW, king_games(20))
+    games, mark = research.gated_link_games(FakeHistory(42, 42), 'p', KING, NOW, king_games(20), cursor(42))
     assert mark['complete'] and len(games) == 20
     offer, facts = soccer('passes_attempted', 30.5, source='fotmob', player=KING)
     facts['games'] = games
@@ -234,9 +285,13 @@ def test_gated_check_failure_is_fail_closed_and_other_players_never_checked(monk
     class Broken(FakeHistory):
         def _history(self, *a, **k):
             raise OSError('locked')
-    games, mark = research.gated_link_games(Broken(0, 0), 'p', KING, NOW, king_games(8))
+    games, mark = research.gated_link_games(Broken(0, 0), 'p', KING, NOW, king_games(8), cursor(8))
     assert games == [] and mark['complete'] is False and mark['error'] == 'check_failed'
-    assert not detail.gated_link_complete({}, set())['complete']          # no ESPN appearance: nothing can be complete
+    assert not detail.gated_link_complete({}, set(), SINCE, {})['complete']    # no ESPN appearance: nothing can be complete
+    espn = {f'e{i}': _stamp(i) for i in range(20)}
+    assert not detail.gated_link_complete(espn, set(espn), None, {})['complete']   # no read cursor (link never recorded on)
+    games, mark = research.gated_link_games(FakeHistory(42, 42), 'p', KING, NOW, king_games(8), (None, {}))
+    assert games == [] and not mark['complete']
     monkeypatch.delenv('SOCCER_FM_LINK_1203', raising=False)
     assert not research.gated_check_applies('soccer', KING)              # link off: nothing to check (main's path)
     monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
@@ -306,6 +361,14 @@ def replay_cases():
     cases['thin_bp_2_new'] = tennis('breakpoints_won', 2.5, values=[5, 6], stats_facts=[{'stat': 'games_played', 'games': 3}])
     cases['soccer_zero'] = soccer('shots', 0.5)
     cases['soccer_fm_3'] = soccer('passes_attempted', 30.5, values=[60, 62, 58], source='fotmob', stats_facts=BASE_ENG)
+    o, f = tennis('breakpoints_won', 2.5, values=[5, 6] + [4] * 12, stats_facts=BASE_WTA)
+    f['context'] = {'best_of': 3, 'surface': 'clay'}
+    for i, g in enumerate(f['games']):
+        g['surface'] = 'clay' if i < 2 else 'hard'
+    cases['thin_bp_surface'] = (o, f)
+    o, f = tennis('breakpoints_won', 2.5, values=[5, 6], stats_facts=[{'stat': 'aces', 'games': 2}])
+    f['stats_complete'] = False
+    cases['thin_bp_cut'] = (o, f)
     for stat, line in (('sets_played', 2.5), ('games_played', 18.5)):
         o = doubles_offer(stat=stat, line=line)
         o['platform'] = 'underdog'
@@ -315,7 +378,7 @@ def replay_cases():
 
 EXPECTED_ON_DIFF = {   # case -> lean_cap version the flags-ON forecast carries (every other case: identical to main)
     'zero_fantasy_tennis_21.5': 'elig-1', 'zero_breakpoints_won_2.5': 'elig-1', 'zero_breakpoints_won_4.5': 'elig-1',
-    'zero_t1': 'elig-1', 'thin_bp_2': 'hc-1', 'soccer_fm_3': 'hc-1', 'doubles_sets_played': 'elig-1'}
+    'zero_t1': 'elig-1', 'thin_bp_2': 'hc-1', 'soccer_fm_3': 'hc-1', 'doubles_sets_played': 'elig-1', 'thin_bp_cut': 'hc-1'}
 
 
 def test_flags_off_replay_is_byte_identical_to_main_and_on_diff_is_pinned(monkeypatch):
@@ -375,11 +438,17 @@ def test_research_keeps_a_gated_players_fotmob_rows_only_after_a_complete_reread
     monkeypatch.setattr(boards_module(), 'board', lambda req: (200, {'offers': [offer]}))
     monkeypatch.setattr(research, '_gated_players', lambda: frozenset({PID}))
     monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
+    # the detail collector's read cursor: the link went on after all 6 appearances; `read` of them were re-read under it
+    (root / 'gated-link-since.json').write_text(json.dumps({'version': 'hc-1', 'on': True, 'since': '2026-11-30T00:00:00Z'}))
+    (root / 'detail-history-state.json').write_text(json.dumps(
+        {f'soccer:espn:ita.1:{700 + i}:{700 + i}': '2026-11-30T06:00:00Z' for i in range(read)}))
     _history.cache_clear()
     research.publish('soccer')
     entry = research.saved('soccer')['players'][research.key(offer)]
-    assert entry['gated_link'] == {'version': 'hc-1', 'complete': read == 6, 'espn': 6, 'fotmob': read}
+    assert entry['gated_link'] == {'version': 'hc-1', 'complete': read == 6, 'espn': 6, 'fotmob': read, 'lag': 0}
     assert len(entry['games']) == (6 if read == 6 else 0)
+    fm_stats = {s['stat'] for s in entry['stats']} & {'minutes', 'passes_attempted'}
+    assert fm_stats == (set() if read < 6 else {'minutes', 'passes_attempted'})   # the card never shows the part-way re-read
     assert '|hc1' in json.loads((root / 'research-carry.json').read_text())[research.key(offer)]
     f, _ = model.make_forecast(offer, entry, RNOW)
     if read < 6:
@@ -408,6 +477,8 @@ OFF_IDS = {
     'soccer_fm_3': 'edb67ec297637ce0ad5935efa799e5f86766e9d04fa1be4c87b838f4cf63bdd2',
     'doubles_sets_played': '19cbc0741e03fcaf7225cb15e83498b9756600ddfce5d18477333a7d5269003f',
     'doubles_games_played': 'af99f7617c40d0fb8a0b9ad981feaa3528cac79446f4980c9e5919fb51f8f01f',
+    'thin_bp_surface': 'b97aa13911df649ee8263b522babcdb588acc7ba8af547fe487d89ef4c4f3a28',
+    'thin_bp_cut': '2e4cd525a1af65df12d3ea5019056171cd305e863e07b20ec91a4aa07269e95f',     # = thin_bp_2 (facts keys never enter ids)
 }
 
 
@@ -421,15 +492,44 @@ def test_flags_off_ids_pinned_without_git(monkeypatch):
     assert {k for k in on if on[k] != OFF_IDS[k]} == set(EXPECTED_ON_DIFF)
 
 
-def test_gated_link_flaps_back_when_a_new_espn_appearance_lacks_its_fotmob_row():
-    """Pinned behaviour (a condition for turning SOCCER_FM_LINK_1203 on, owner call): after a complete re-read, a new ESPN
-    appearance whose FotMob row is not read yet makes the link incomplete again, so his FotMob rows leave the forecast until it
-    is read (one detail run). No lag allowance is built (it would need a pre-registered addendum)."""
+def test_gated_link_does_not_flap_when_a_new_espn_appearance_is_not_read_yet():
+    """B1 read cursor (PREREG_ADDENDUM_2 section 4, review finding): after a complete re-read, a new ESPN appearance the
+    detail collector has not read yet is lag (excluded), so the link stays complete - no Lean-and-back flap. Once read
+    under the link it must have its FotMob row; a read appearance without one is a gap (stable, fail-closed)."""
     espn = {f'e{i}': _stamp(i + 1) for i in range(20)}
+    read_at = {e: '2026-11-17T06:00:00Z' for e in espn}
     fotmob = set(espn)
-    assert detail.gated_link_complete(espn, fotmob)['complete']
-    espn['new'] = _stamp(0)
-    assert detail.gated_link_complete(espn, fotmob) == {'version': 'hc-1', 'complete': False, 'espn': 20, 'fotmob': 19}
+    assert detail.gated_link_complete(espn, fotmob, SINCE, read_at, NOW)['complete']
+    espn['new'] = '2026-11-17T15:00:00Z'                                  # played after `since`, not read by FotMob yet
+    mark = detail.gated_link_complete(espn, fotmob, SINCE, read_at, NOW)
+    assert mark == {'version': 'hc-1', 'complete': True, 'espn': 19, 'fotmob': 19, 'lag': 1}
+    read_at['new'] = '2026-11-17T20:00:00Z'                               # read under the link, no FotMob row for him
+    assert not detail.gated_link_complete(espn, fotmob, SINCE, read_at, NOW)['complete']
+    fotmob.add('new')
+    assert detail.gated_link_complete(espn, fotmob, SINCE, read_at, NOW)['complete']
+
+
+def test_gated_link_reread_oldest_first_or_newest_first_is_never_complete_part_way():
+    """The re-read order does not matter: an appearance played before `since` and not re-read since is a gap."""
+    espn = {f'e{i}': _stamp(i + 1) for i in range(20)}
+    for part in (list(espn)[:3], list(espn)[-3:]):
+        read_at = {e: '2026-11-17T06:00:00Z' for e in part}
+        mark = detail.gated_link_complete(espn, set(part), SINCE, read_at, NOW)
+        assert mark['complete'] is False and mark['espn'] == 20 and mark['fotmob'] == 3
+    old = {e: '2026-11-10T06:00:00Z' for e in espn}                      # read before the link went on: not under it
+    assert not detail.gated_link_complete(espn, set(espn), SINCE, old, NOW)['complete']
+
+
+def test_gated_since_marker_restarts_when_the_link_is_switched_off_and_on(tmp_path):
+    import json
+    detail.write_gated_since(tmp_path, True, '2026-11-17T00:00:00Z')
+    detail.write_gated_since(tmp_path, True, '2026-11-18T00:00:00Z')    # still on: `since` is kept
+    assert json.loads((tmp_path / detail.GATED_SINCE).read_text())['since'] == '2026-11-17T00:00:00Z'
+    detail.write_gated_since(tmp_path, False, '2026-11-19T00:00:00Z')
+    assert detail.load_gated_cursor(tmp_path) == (None, {})
+    (tmp_path / 'detail-history-state.json').write_text('{"e1": "2026-11-20T01:00:00Z"}')
+    detail.write_gated_since(tmp_path, True, '2026-11-20T00:00:00Z')
+    assert detail.load_gated_cursor(tmp_path) == ('2026-11-20T00:00:00Z', {'e1': '2026-11-20T01:00:00Z'})
 
 
 def test_research_stat_facts_feed_the_coverage_hold_end_to_end(tmp_path, monkeypatch):
@@ -468,3 +568,205 @@ def test_research_stat_facts_feed_the_coverage_hold_end_to_end(tmp_path, monkeyp
     assert before['thin_model']['games'] == 3 and before['grade'] not in (None, policy.LEAN)
     assert f['grade'] == policy.LEAN and f['lean_cap'] == {'version': 'hc-1', 'model_letter': before['grade'], 'games': 3,
                                                            'base_games': 6}
+
+
+# ---------------------------------------------------------------- hc-1 B3 end to end: a deadline cut inside the stat facts
+
+def test_research_deadline_cut_inside_the_stat_facts_never_yields_a_letter(tmp_path, monkeypatch):
+    """Review finding (both reviewers): research cut its stat-facts loop at the run deadline and saved the truncated list
+    as if complete, so the same thin row flapped Lean -> A+ with research timing. Now a cut entry is saved with
+    stats_complete False (no previous entry) and the forecast holds the thin row at Lean 0U."""
+    from contextlib import closing
+    from sports import expansion_board, expansion_history, store
+    from sports.contracts import StatObservation
+    from sports.expansion import isolated_database
+    from sports.tests.test_soccer_history_1203 import PID, RNOW, _soccer_research_root
+    _soccer_research_root(tmp_path, monkeypatch, 'ita.1')
+    with closing(store.connect(isolated_database(tmp_path, 'ita.1'))) as c:
+        rows = []
+        for i in range(3):
+            known = f'2026-11-{20 + i:02}T23:00:00Z'
+            eid = f'soccer:espn:ita.1:{700 + i}:{700 + i}'
+            for stat, v in (('minutes', 90), ('passes_attempted', 60)):
+                rows.append(StatObservation(eid, 'soccer', PID, 'player', 'regulation', 'no', stat, 'count', v, 'played',
+                                            'fotmob', f'fm{i}', True, known, known))
+        assert not store.put_many(c, rows).get('quarantined', 0)
+    board = expansion_board.board(None)[1]
+    offer = dict(board['offers'][0], stat='passes_attempted', line=20.5)
+    monkeypatch.setattr(expansion_board, 'board', lambda req: (200, {'offers': [offer]}))
+    expansion_history._history.cache_clear()
+    real, clock = expansion_history._history, {'cut': False, 't': 0.0}
+
+    def history_then_cut(path, sig, player, stat, scope, before, *rest):
+        import sys
+        if sys._getframe(1).f_code.co_name == '_publish' and not rest:   # research's stat-facts loop: cut after one stat
+            clock['cut'] = True
+        return real(path, sig, player, stat, scope, before, *rest)
+
+    def monotonic():
+        clock['t'] += 0.001
+        return clock['t'] + (1e9 if clock['cut'] else 0.0)
+    monkeypatch.setattr(expansion_history, '_history', history_then_cut)
+    import types
+    monkeypatch.setattr(research, 'time', types.SimpleNamespace(monotonic=monotonic))
+    research.publish('soccer')
+    entry = research.saved('soccer')['players'][research.key(offer)]
+    assert entry['stats_complete'] is False and len(entry['stats']) == 1      # 'minutes' read, 'passes_attempted' / 'shots' cut
+    assert elig.base_appearances(entry, model.forecast_inputs()) < model.MIN_GAMES   # B2 alone would have given the letter
+    off(monkeypatch)
+    before, _ = model.make_forecast(offer, copy.deepcopy(entry), RNOW)
+    monkeypatch.delenv('EXPANSION_COVERAGE_HOLD')
+    monkeypatch.delenv('EXPANSION_ELIG_1')
+    f, _ = model.make_forecast(offer, copy.deepcopy(entry), RNOW)
+    assert before['thin_model']['games'] == 3 and before['grade'] not in (None, policy.LEAN)
+    assert f['grade'] == policy.LEAN and f['units'] == 0.0 and f['lean_cap']['facts'] == 'incomplete'
+
+
+# ---------------------------------------------------------------- ir-1: collector-declared ingestion ramps
+
+def test_ingest_ramp_declare_settle_and_strip():
+    from sports import expansion_ingest as ingest
+    ramps = {}
+    assert not ingest.declare(ramps, 'aus.1', 'fotmob', 40, 3, NOW)        # the source read some of it before: no ramp
+    assert not ingest.declare(ramps, 'aus.1', 'fotmob', 0, 0, NOW)         # nothing to read
+    assert ingest.declare(ramps, 'aus.1', 'fotmob', 40, 0, NOW)
+    assert not ingest.declare(ramps, 'aus.1', 'fotmob', 40, 0, NOW)        # never re-declared
+    assert ingest.incomplete(ramps, 'aus.1') == {'fotmob'} and ingest.incomplete(ramps, 'eng.1') == frozenset()
+    ingest.settle(ramps, 'aus.1', 'fotmob', 41, 40, NOW)
+    assert ingest.incomplete(ramps, 'aus.1') == {'fotmob'}
+    ingest.settle(ramps, 'aus.1', 'fotmob', 41, 41, NOW)
+    assert ingest.incomplete(ramps, 'aus.1') == frozenset() and ramps['aus.1|fotmob']['complete'] is True
+    ingest.settle(ramps, 'aus.1', 'fotmob', 50, 41, NOW)                    # latched
+    assert ramps['aus.1|fotmob']['complete'] is True
+    games = [{'source': 'espn'}, {'source': 'fotmob'}, {'sources': stats.pack_sources([['fotmob', 'minutes']])},
+             {'sources': stats.pack_sources([['espn', 'goals']])}]
+    assert ingest.strip(games, {'fotmob'}) == [games[0], games[3]]
+    assert ingest.strip(games, frozenset()) is games
+
+
+def test_fotmob_detail_collector_declares_the_ramp_before_the_first_row_is_persisted(tmp_path):
+    """The marker is on disk before persist sees the first detail of a league the collector never read, and it latches
+    complete once every final of that league is processed. A league read before is never declared."""
+    import json
+    from sports import expansion_ingest as ingest
+    m, b = detail_fixture()
+    listing = {'leagues': [{'ccode': 'BRA', 'name': 'Série A', 'primaryId': 268, 'matches': [
+        {'id': 44, 'home': b['header']['teams'][0], 'away': b['header']['teams'][1], 'status': b['header']['status']}]}]}
+    seen = []
+
+    def get(url, params):
+        return b if 'matchDetails' in url else listing
+
+    def persist(feed, comp):
+        seen.append(ingest.load(tmp_path).get(f'{comp}|fotmob'))
+        return True
+    b['general']['matchId'] = 44
+    detail.collect_details({'bra.1': {'x': m}}, get, persist, tmp_path)
+    assert seen and seen[0]['version'] == 'ir-1' and seen[0]['complete'] is False     # declared before the first persist
+    assert json.loads((tmp_path / ingest.FILE).read_text())['bra.1|fotmob']['complete'] is True   # 1 of 1 read: latched
+    other = tmp_path / 'other'
+    other.mkdir()
+    (other / 'detail-history-state.json').write_text(json.dumps({m['event_id']: '2026-11-16T00:00:00Z'}))
+    m2 = dict(m, event_id='soccer:espn:bra.1:2:2')
+    detail.collect_details({'bra.1': {'x': m, 'y': m2}}, lambda u, p: {'leagues': []}, lambda *a: True, other)
+    assert not (other / ingest.FILE).exists()                                         # read before: no ramp
+
+
+def test_newer_competition_espn_summary_ramp_counts():
+    from sports import expansion_history
+    catalogs = {'aus.1': {'a': {'competition': 'aus.1', 'status': 'final'},
+                          'b': {'competition': 'aus.1', 'status': 'final', 'summary_attempt_at': NOW},
+                          'c': {'competition': 'aus.1', 'status': 'scheduled'}},
+                'eng.1': {'d': {'competition': 'eng.1', 'status': 'final'}},
+                'jpn.1': {'e': {'competition': 'jpn.1', 'status': 'final'}}}
+    assert expansion_history.newer_summary_finals(catalogs, {'aus.1': NOW}) == {'aus.1': (2, 1)}
+
+
+def test_research_leaves_an_open_ramps_rows_out_of_games_and_card_facts(tmp_path, monkeypatch):
+    """ir-1 end to end: FotMob is still reading ita.1's backlog (declared, incomplete) -> the player's FotMob rows are left
+    out of research games AND stat facts (the forecast is his 0-game Lean); complete or rollback -> as before."""
+    import json
+    from contextlib import closing
+    from sports import expansion_board, store
+    from sports.contracts import StatObservation
+    from sports.expansion import isolated_database
+    from sports.expansion_history import _history
+    from sports.tests.test_soccer_history_1203 import PID, RNOW, _soccer_research_root
+    root, _ = _soccer_research_root(tmp_path, monkeypatch, 'ita.1')
+    with closing(store.connect(isolated_database(tmp_path, 'ita.1'))) as c:
+        rows = []
+        for i in range(6):
+            known = f'2026-11-{20 + i:02}T23:00:00Z'
+            eid = f'soccer:espn:ita.1:{700 + i}:{700 + i}'
+            for stat, v in (('minutes', 90), ('passes_attempted', 60)):
+                rows.append(StatObservation(eid, 'soccer', PID, 'player', 'regulation', 'no', stat, 'count', v, 'played',
+                                            'fotmob', f'fm{i}', True, known, known))
+        assert not store.put_many(c, rows).get('quarantined', 0)
+    board = expansion_board.board(None)[1]
+    offer = dict(board['offers'][0], stat='passes_attempted', line=40.5)
+    monkeypatch.setattr(expansion_board, 'board', lambda req: (200, {'offers': [offer]}))
+    out = {}
+    for state in ('open', 'complete', 'rollback'):
+        (root / 'ingest-ramps.json').write_text(json.dumps(
+            {'ita.1|fotmob': {'version': 'ir-1', 'began': RNOW, 'complete': state == 'complete'}}))
+        if state == 'rollback':
+            monkeypatch.setenv('EXPANSION_INGEST_RAMP', '0')
+        (root / 'research.json').unlink(missing_ok=True)
+        _history.cache_clear()
+        research.publish('soccer')
+        out[state] = research.saved('soccer')['players'][research.key(offer)]
+    assert out['open']['ingest_ramp'] == ['fotmob'] and out['open']['games'] == []
+    assert not {s['stat'] for s in out['open']['stats']} & {'minutes', 'passes_attempted'}
+    f, _ = model.make_forecast(offer, out['open'], RNOW)
+    assert f['sample'] == 0 and f['grade'] in (policy.LEAN, None)
+    for state in ('complete', 'rollback'):
+        assert 'ingest_ramp' not in out[state] and len(out[state]['games']) == 6
+        assert {'minutes', 'passes_attempted'} <= {s['stat'] for s in out[state]['stats']}
+        assert model.make_forecast(offer, out[state], RNOW)[0]['sample'] == 6
+
+
+# ---------------------------------------------------------------- carry never republishes a held letter
+
+def test_budget_and_off_board_carry_never_republish_a_letter_the_holds_take(tmp_path, monkeypatch):
+    """Review finding: a budget-cut run (and an off-board carry) republished the previous publication verbatim, so a
+    pre-elig 0-game A+ (Burel) came back. Now carry_ok declines it; the stored forecast is never rewritten. Flags off:
+    main's carry."""
+    import json
+    from sports import expansion_board as board
+    from sports.tests.test_publish_carry_f1_1123 import _clock
+    monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
+    offer, facts = fixture()
+    a = dict(offer, offer_id='A', start='2026-11-18T18:00:00Z')
+    k = dict(offer, offer_id='K', start='2026-11-18T19:00:00Z')
+    gone = dict(offer, offer_id='G', start='2026-11-18T20:00:00Z')
+    monkeypatch.setattr(board, 'board', lambda req: (200, {'offers': [a, k, gone]}))
+    monkeypatch.setattr(research, 'saved', lambda sport: {'players': {research.key(o): facts for o in (a, k, gone)}})
+    model.publish('soccer', '2026-11-17T23:00:00Z')
+    path = tmp_path / 'soccer' / 'forecasts.json'
+    doc = json.loads(path.read_text(encoding='utf-8'))
+    pre = {}
+    for o in (k, gone):                                   # make K and G pre-elig 0-game letters (Burel's shape)
+        key = model.offer_key(o)
+        pre[key] = dict(doc['forecasts'][key], grade='A+', sample=0, thin_model={'version': 'thin-t2', 'games': 0})
+        doc['forecasts'][key] = pre[key]
+    path.write_text(json.dumps(doc), encoding='utf-8')
+    monkeypatch.setattr(board, 'board', lambda req: (200, {'offers': [a, k]}))      # G off the board, K not reached
+    for flags, carried in (('1', False), ('0', True)):
+        monkeypatch.setenv('EXPANSION_ELIG_1', flags)
+        monkeypatch.setenv('EXPANSION_COVERAGE_HOLD', flags)
+        doc['forecasts'].update(pre)
+        path.write_text(json.dumps(doc), encoding='utf-8')
+        _clock(monkeypatch, [0, 0, 100])                  # only A is processed
+        out = model.publish('soccer', '2026-11-17T23:01:00Z', budget_s=5)
+        pub = json.loads(path.read_text(encoding='utf-8'))['forecasts']
+        assert (model.offer_key(k) in pub) is carried and (model.offer_key(gone) in pub) is carried
+        if carried:
+            assert pub[model.offer_key(k)] == pre[model.offer_key(k)]               # main: carried verbatim
+        else:
+            assert out['pending']['carry_declined'] == 1 and out['pending']['carry_off_board_declined'] == 1
+    assert elig.carry_ok(dict(pre[model.offer_key(k)], grade='Lean'), None, model.forecast_inputs(), model.MIN_GAMES)
+
+
+def test_elig_module_is_frozen_with_the_model():
+    src = (ROOT / 'tests' / 'test_offer_sides_1201.py').read_text(encoding='utf-8')
+    assert '"sports/expansion_elig.py"' in src

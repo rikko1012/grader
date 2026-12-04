@@ -130,11 +130,13 @@ def member_stake_reason(f, saved_games=None, shown=None):
 def _stake_reason_0(f, saved_games=None):
     if f.get('letter_basis') == 'chance_payout_unknown':
         return 'Stake 0U · payout not published'
-    if (f.get('thin_model') and saved_games is not None and saved_games >= 5 and units_all.elig_display_on() and
-            isinstance(_model_games(f), int) and _model_games(f) < 5):
-        # elig-1d: the card log holds 5+ games the model did not read (weight-0 store, other format): the fact is the model's
-        # own sample, never "new model" (13 ksa.1 rows said "new model" beside "Model estimate from 0 completed games")
-        return elig_reason('zero' if _model_games(f) == 0 else 'coverage', f.get('sport'))
+    held = elig_hold(f)
+    if f.get('thin_model') and saved_games is not None and saved_games >= 5 and units_all.elig_display_on() and held:
+        # elig-1d: a held / no-player-games line whose card log holds 5+ games the model did not read (weight-0 store, other
+        # format): the fact is the model's own sample, never "new model" (13 ksa.1 rows said "new model" beside "Model
+        # estimate from 0 completed games"). Only rows elig_hold() names (PREREG_ADDENDUM_2 section 6): a staked thin row with
+        # 1-4 model games keeps main's wording.
+        return elig_reason(held, f.get('sport'))
     if f.get('thin_model') and (saved_games is None or saved_games < 5):
         return 'Stake 0U · under 5 past matches' if f.get('sport') == 'tennis' else 'Stake 0U · under 5 past games'
     if f.get('thin_model'):
@@ -192,11 +194,14 @@ def elig_hold(f):
     if not f:
         return None
     cap = (f.get('lean_cap') or {}).get('version')
-    if cap == 'elig-1' or _model_games(f) == 0:
+    if cap == ELIG_HOLD_VERSIONS[0] or _model_games(f) == 0:
         return 'zero'
-    if cap == 'hc-1':
+    if cap == ELIG_HOLD_VERSIONS[1]:
         return 'coverage'
     return None
+
+
+ELIG_DISPLAY_VERSION = 'elig-1d'                          # = units_all.ELIG_ZERO_VERSION's display twin (EXPANSION_ELIG_DISPLAY)
 
 
 # The web process never imports sports/ (server isolation: sports/tests/test_isolation_server.py), so the two forecast-side
@@ -292,14 +297,22 @@ def _record(o, research, forecast=None):
             # no-player-games line is shown as the Lean it now is. elig-1s (EXPANSION_ELIG_ZERO_STAKE, default ON): held lines are
             # 0U with a definite fact, never the Lean floor; off, the Lean floor (ua-1) with the same fact.
             guard = held == 'zero' and f['grade'] != 'Lean' and units_all.elig_display_on()
+            acted = []
             if guard:
                 record['scout']['grade'] = 'Lean'
+                acted.append(ELIG_DISPLAY_VERSION)
             if record['scout']['units'] is not None:
                 if units_all.elig_zero_stake_on():
+                    if (record['scout']['units'], record['scout'].get('stake_reason')) != (0.0, elig_reason(held, o['sport'])):
+                        acted.append(units_all.ELIG_ZERO_VERSION)
                     record['scout'].update(units=0.0, stake_reason=elig_reason(held, o['sport']))
                 elif guard and units_all.enabled():
                     u_ = units_all.shown(f.get('units'), 'Lean')
                     record['scout'].update(units=u_, stake_reason=elig_reason(held, o['sport'], u_))
+            if acted:
+                # as-shown marker (PREREG_ADDENDUM_2 section 6): which member layer acted and the stored forecast's letter, so
+                # receipts made under elig-1s / elig-1d are separable later; rows the layer leaves alone carry nothing new
+                record['scout']['elig'] = {'version': '+'.join(sorted(set(acted))), 'model_letter': f['grade']}
         record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
                              f.get('component_model') not in _unsettled_components() and
                              not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))
@@ -614,7 +627,10 @@ def payload(x, leg, e):
             **({'units': sc.get('units'), 'units_model': sc['units_model']} if grade and 'units_model' in sc else {}),
             'research': True, 'hold': None, 'projection': sc.get('projection'), 'forecast_p': p, 'forecast_at': sc.get('forecast_at'),
             'forecast_grade': grade, 'forecast_units': 0 if grade else None, 'l10': r['history']['l10'], 'feed_at': r['offer']['seen_at'],
-            'rules_version': e.get('rules_version'), 'entry_type': e.get('entry_type')}
+            'rules_version': e.get('rules_version'), 'entry_type': e.get('entry_type'),
+            # elig-1s / elig-1d (expansion-elig-1204): forecast_grade stays the letter shown (as CS2's held 'LEAN'); the marker
+            # names the layer and the stored forecast's own letter, so forecast_id and the receipt never disagree unseen
+            **({'elig': dict(sc['elig'])} if on and isinstance(sc.get('elig'), dict) else {})}
 
 
 def receipt_fields(x, leg, sport, res, e):
