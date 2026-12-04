@@ -133,6 +133,9 @@
 - **Open owner / orchestrator calls:** (1) elig-1s / elig-1p / elig-1c 0U vs ua-1 "Every prop, Leans 0.5U"; (2) doubles
   walk-forward-passed tier (synthetic lines only) is held by elig-1; (3) the >= 85% band (all paths) misses at real lines
   by ~25 points in both sports: a projection / calibration fix, not built here.
+  (4) combined-1204 policy pass: with elig-1f's unpassed arm OFF, a 1-4-game `close` / `untested` thin row is neither held
+  nor elig-1p, so it shows ua-1's table stake (as on main) while passed thin tiers (elig-1p) and close component tiers (elig-1c)
+  show 0U; (5) xrg-1 OFF: Hodzic / Adeyemi-type ratio picks print as on main and extreme_check flags them (exit 1).
 - **Per-rule rollback (each pinned by a test, the others stay as they are):** elig-1f = `EXPANSION_ELIG_FAILED_THIN=0` on the
   sports worker AND the esports web; xrg-1 = default OFF (`EXPANSION_RATIO_GUARD=1` on both turns it on); elig-1f's
   unpassed arm = default OFF (`EXPANSION_ELIG_UNPASSED_THIN=1` on both); elig-1p = `EXPANSION_ELIG_PASSED_STAKE=0` (web);
