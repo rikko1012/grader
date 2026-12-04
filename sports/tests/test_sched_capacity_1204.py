@@ -224,9 +224,10 @@ def _fake_clock(monkeypatch, per_file_s):
     clk = [1000.0]
     real = archive._verify_one
 
-    def one(*a):
+    def one(con, *a):
+        assert not con.in_transaction           # no write lock held across a file read (stamps are batched)
         clk[0] += per_file_s
-        return real(*a)
+        return real(con, *a)
     monkeypatch.setattr(archive, "time", types.SimpleNamespace(monotonic=lambda: clk[0], time=lambda: clk[0]))
     monkeypatch.setattr(archive, "_verify_one", one)
     return clk

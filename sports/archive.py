@@ -1330,7 +1330,15 @@ def _verify_slice(con, base, out, deadline, budget_s):
     files = con.execute("SELECT id, file, rows, sha256 FROM archive_files "
                         "ORDER BY verified_at IS NOT NULL, verified_at, id").fetchall()
     out.update(budget_s=budget_s, total_files=len(files), stamped=0, stopped="done")
-    unsaved = 0
+    good = []           # (stamp, id) buffered: the store connection opens a write transaction on the first UPDATE, so
+    # stamps are written in one short executemany + commit - the write lock is never held across file reads
+
+    def flush():
+        if good:
+            con.executemany("UPDATE archive_files SET verified_at = ? WHERE id = ?", good)
+            con.commit()
+            out["stamped"] += len(good)
+            good.clear()
     try:
         for fid, name, rows, sha in files:
             if time.monotonic() >= deadline:
@@ -1342,16 +1350,11 @@ def _verify_slice(con, base, out, deadline, budget_s):
             if b is not None:
                 out["bad"].append(b)
                 continue
-            con.execute("UPDATE archive_files SET verified_at = ? WHERE id = ?",
-                        (datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), fid))
-            out["stamped"] += 1
-            unsaved += 1
-            if unsaved >= VERIFY_COMMIT_EVERY:
-                con.commit()
-                unsaved = 0
+            good.append((datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), fid))
+            if len(good) >= VERIFY_COMMIT_EVERY:
+                flush()
     finally:
-        if unsaved:
-            con.commit()
+        flush()
     out["remaining"] = len(files) - out["files"]
     return out
 

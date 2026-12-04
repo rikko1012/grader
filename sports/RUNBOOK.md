@@ -303,6 +303,12 @@ Rules now (scheduling only; no grade, chance, stake, projection or settlement ch
   expected run - so the settle-post rule above still holds with the flag on (settle is member-facing on Standard only). Replay: model-report about every 3 h
   (not hourly); settle unchanged; settle-post's longest gap up to ~+3-7 min (model-report shares model-daily). Watch
   `scheduler.jobs.model-report.starts` / `deferred_by.yield` and `settle.late_max_s` after deploy.
+- sched-capacity-1204 bounded archive-verify (`SPORTS_ARCHIVE_VERIFY_BUDGET_S`, default OFF; unset / `0` = the full
+  pass, argv and admission exactly as before): `300` appends `--time-budget-s 300` to archive-verify - one slice per
+  run, oldest-verified files first, stamped per file. Live 2026-12-04 the full pass hit its 1,800 s kill 3 of 3 runs,
+  holding `canonical` 30 min. Replay: ingest / settle / history ~8-19 min earlier at worst after a boot, boards not
+  later; typical table model-report / settle-post later. A real slice fitting 300 s is unmeasured: after setting it,
+  watch `scheduler.jobs.archive-verify.recent_ran_s` (<= ~300 s, exit 0) and the run output's `remaining`.
 - sched-1204 collector lane (`SPORTS_COLLECTOR_LANE`, default ON since sched-1204; rollback `0`): soccer-quotes runs in
   its own lane outside the 1,200 MB budget (+144 MB declared). Watch `pp_429.*.last_24h`, `coverage.halvings`,
   `stats.peak_declared_mb` <= 1,344, `oom_kill` 0 and service RSS < 400 MB; set `0` on marked 429 growth.
