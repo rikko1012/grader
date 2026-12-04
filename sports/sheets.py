@@ -366,10 +366,32 @@ def main(argv=None):
                 out["without"] = {lg: st.run(f"without:{lg}", lambda lg=lg: without.build_if_stale(con, lg, force=a.force))
                                   for lg in a.leagues}
             if a.only == "results" or (a.only is None and not a.skip_results):
-                out["results"] = st.run("results", lambda: results_public.build_if_stale(con, force=a.force))
+                out["results"] = st.run("results", lambda: _public_results(con, force=a.force))
     st.done()
     print(json.dumps(out, indent=1, default=str))
     return out
+
+
+def _public_results(con, force=False):
+    """Locate a slow background rebuild without changing its budget or scoring.
+
+    The scheduler already kills this isolated job after 900s. Stack-only output
+    every two minutes identifies the actual read/calculation blocking it; it
+    never includes row values, credentials, or a database export.
+    """
+    import faulthandler
+    from . import results_public
+    armed = False
+    try:
+        try:
+            faulthandler.dump_traceback_later(120, repeat=True)
+            armed = True
+        except (RuntimeError, ValueError, OSError):
+            pass  # Some embedded/test stderr streams have no file descriptor.
+        return results_public.build_if_stale(con, force=force)
+    finally:
+        if armed:
+            faulthandler.cancel_dump_traceback_later()
 
 
 if __name__ == "__main__":

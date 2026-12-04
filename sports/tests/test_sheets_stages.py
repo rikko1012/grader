@@ -2,6 +2,7 @@
 import json
 
 from sports import sheets
+import pytest
 
 
 def test_steps_are_on_disk_before_the_step_ends(tmp_path):
@@ -31,3 +32,36 @@ def test_a_finished_run_survives_the_next_killed_one(tmp_path):
     st2._save("sheets:nba", False)
     d = json.loads(p.read_text(encoding="utf-8"))
     assert d["last_ok"]["finished"] is True and d["current"]["finished"] is False
+
+
+@pytest.mark.parametrize('fails', [False, True])
+def test_public_results_watchdog_always_cancels(monkeypatch, fails):
+    import faulthandler
+    from sports import results_public
+    calls = []
+    con = object()
+    monkeypatch.setattr(faulthandler, 'dump_traceback_later', lambda *a, **k: calls.append((a, k)))
+    monkeypatch.setattr(faulthandler, 'cancel_dump_traceback_later', lambda: calls.append('cancel'))
+    def build(got, force=False):
+        assert got is con and force is True
+        if fails:
+            raise RuntimeError('read failed')
+        return {'ok': True, 'bytes': 123}
+    monkeypatch.setattr(results_public, 'build_if_stale', build)
+    if fails:
+        with pytest.raises(RuntimeError, match='read failed'):
+            sheets._public_results(con, force=True)
+    else:
+        assert sheets._public_results(con, force=True) == {'ok': True, 'bytes': 123}
+    assert calls == [((120,), {'repeat': True}), 'cancel']
+
+
+def test_public_results_without_stderr_descriptor_still_runs(monkeypatch):
+    import faulthandler
+    from sports import results_public
+    def unsupported(*a, **k):
+        raise OSError('no file descriptor')
+    monkeypatch.setattr(faulthandler, 'dump_traceback_later', unsupported)
+    monkeypatch.setattr(faulthandler, 'cancel_dump_traceback_later', lambda: pytest.fail('not armed'))
+    monkeypatch.setattr(results_public, 'build_if_stale', lambda con, force: {'ok': True})
+    assert sheets._public_results(None) == {'ok': True}

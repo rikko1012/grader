@@ -470,6 +470,25 @@ def test_ml_mutable_table_is_exported_whole_and_blobs_refuse(data):
     assert st == 500 and "BLOB" in out["error"]
 
 
+def test_row_extent_keeps_exact_counts_without_a_row_by_row_aggregate():
+    import sqlite3
+    with sqlite3.connect(":memory:") as con:
+        con.execute("CREATE TABLE ml_quotes (value TEXT)")
+        assert tuple(so._row_extent(con, "ml_quotes")) == (0, None, None)
+        con.executemany("INSERT INTO ml_quotes (rowid,value) VALUES (?,?)",
+                        ((i * 3 - 100, "stored quote") for i in range(20000)))
+        expected = tuple(con.execute("SELECT count(*),min(rowid),max(rowid) FROM ml_quotes").fetchone())
+        # Independent of machine speed: the old aggregate exceeds this VM budget.
+        con.set_progress_handler(lambda: 1, 1500)
+        assert tuple(so._row_extent(con, "ml_quotes")) == expected
+        with pytest.raises(sqlite3.OperationalError, match="interrupted"):
+            con.execute("SELECT count(*),min(rowid),max(rowid) FROM ml_quotes").fetchone()
+        con.set_progress_handler(None, 0)
+        assert con.execute("SELECT count(*) FROM ml_quotes").fetchone()[0] == 20000
+        with pytest.raises(ValueError, match="unknown moneyline table"):
+            so._row_extent(con, "sqlite_master")
+
+
 def test_ml_tables_measures_the_store(data):
     _ml_store(data, n=50)
     st, d = so.ml_tables({})
