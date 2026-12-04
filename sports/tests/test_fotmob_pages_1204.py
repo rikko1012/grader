@@ -225,7 +225,7 @@ def test_phase_never_retries_a_401_and_labels_it(monkeypatch, tmp_path):
     assert out['fotmob']['errors'] == ['HttpError:401:www.fotmob.com/leagues/{id}/fixtures']
 
 
-def test_get_page_keeps_only_the_extracted_slice_and_refuses_an_oversized_page(monkeypatch, tmp_path):
+def test_get_page_keeps_only_the_extracted_slice_and_passes_the_page_cap_to_net(monkeypatch, tmp_path):
     from sports import expansion_sources as sources
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
 
