@@ -311,3 +311,15 @@ def test_pool_refuses_the_record_id_the_build_marked(tmp_path, monkeypatch):
         assert {l["player_id"].split(":")[-1] for l in pool.build(con, "nba", "underdog", now=w.NOW)["legs"]} == {"g1", "g2"}
     finally:
         con.close()
+
+
+@pytest.mark.skipif(__import__("shutil").which("node") is None, reason="node not installed")
+def test_classic_pages_print_no_chance_on_held_nba_rows():
+    """cw-1204b on the classic SPORTS_UI board table, sheets and Compare for NBA: cap-3 on a whole line with an hs-1 held
+    side, an rg-1203 role hold and an sg-2 l10 hold (all marked) print no chance; an unheld NBA quote keeps its chances."""
+    import subprocess
+    here = Path(__file__).resolve().parent
+    web = here.parents[1] / "web" / "sports"
+    r = subprocess.run(["node", str(here / "cw1204b_classic_nba_test.js"), str(web)], capture_output=True, text=True,
+                       timeout=60)
+    assert r.returncode == 0 and "ok cw1204b classic nba" in r.stdout, r.stdout + r.stderr

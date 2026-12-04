@@ -1,0 +1,58 @@
+// cw-1204b classic SPORTS_UI pages on NBA (round 2, 2026-12-04): every held NBA quote carries q.x.wh = "cw-1204b" - also an
+// hs-1 held side (x.hs) on a WHOLE line (push mass, excl-push basis) and an rg-1203 role hold - and the board table, sheets
+// and Compare print no Grader chance for it; an unheld NBA quote keeps its chances.
+// node sports/tests/cw1204b_classic_nba_test.js <abs web/sports>. Every name / number here is a TEST FIXTURE.
+const dir = process.argv[2];
+global.SportsStats = require(dir + "/stats.js");
+global.SportsLabels = require(dir + "/labels.js");
+const T = require(dir + "/table.js");
+global.SportsRows = T;
+const SH = require(dir + "/sheets.js");
+const C = require(dir + "/compare.js");
+function ok(c, m) { if (!c) { console.error("FAIL " + m); process.exit(1); } }
+
+const now = Date.now(), t = new Date(now).toISOString();
+const fc = {f1: {id: "f1", m: "sm-1", po: 0.10, pu: 0.84, pp: 0.06, mu: 14.2, at: t}};
+const m = {k: "e1|p1|points|full_game", e: "e1", pid: "p1", n: "Bench Guard", st: "points", ev: {start_utc: "2099-01-01T00:00:00Z"}};
+const CAP = "Held: priced far from even", ROLE = "Held: the line is more than double the projection";
+const held = [
+  {r: "r1", p: "betrivers", l: 24, v: "standard", o: [1, 1], t: t, g: 0, f: "f1", x: {b: "cap", t: CAP, v: "cap-3", hs: "under", wh: "cw-1204b"}},
+  {r: "r2", p: "prizepicks", l: 24.5, v: "standard", o: [1, 1], t: t, g: 0, f: "f1", x: {b: "role_low", t: ROLE, v: "rg-1203", hs: "under", wh: "cw-1204b"}},
+  {r: "r3", p: "underdog", l: 23.5, v: "standard", o: [1, 1], t: t, g: 0, f: "f1", x: {b: "l10_contra", t: "Held: last-10 results contradict the lean", v: "sg-2", wh: "cw-1204b"}}];
+const free = {r: "r4", p: "fanduel", l: 13.5, v: "standard", o: [1, 1], t: t, g: 0, f: "f1", x: {v: "cf-2", ln: "under", pl: 0.84, e: 0, s: 0, gr: null, c: 1}};
+
+held.forEach(function (q) {
+  ok(T.chanceWithheld(q) === true, "predicate " + q.r);
+  const r = T.propRow(m, q, {fc: fc, view: {}, now: now});
+  ok(r.chanceWithheld === true && r.held === q.x.t && r.heldCode === q.x.b, "held row keeps the hold " + JSON.stringify(r));
+  ok(r.scout.po === null && r.scout.pu === null && r.scout.pp === null && r.scout.mu === 14.2, "chances cleared " + JSON.stringify(r.scout));
+  ok(r.shown === null && !r.lean && r.pLean === null, "no basis / side " + JSON.stringify(r));
+  const html = T.graderChances(r, r.scout);
+  ok(html.indexOf("%") < 0 && html.indexOf("NaN") < 0 && html.indexOf("null") < 0, "board cell " + q.r + ": " + html);
+  const p = C.printed(r);
+  ok(p && p.po === null && p.pu === null, "Compare printed " + q.r + " " + JSON.stringify(p));
+  const s = C.sideBySide([r])[0];
+  ok(s.po === null && s.pu === null, "Compare side-by-side " + q.r + " " + JSON.stringify(s));
+});
+const D = {league: "nba", events: {e1: {s: "2099-01-01T00:00:00Z", a: "BOS", h: "NYK"}}, fc: fc, view: {},
+           markets: [{k: m.k, e: "e1", pid: "p1", n: "Bench Guard", st: "points", sl: "Points", q: held.concat([free])}]};
+const rows = SH.buildRows(D, now);
+ok(rows.length === 4, "four sheet rows " + rows.length);
+rows.forEach(function (row) {
+  const isFree = row.rid === "r4" || (row.book === "fanduel");
+  ["over", "under"].forEach(function (s) {
+    const c = SH.chanceCell(row, s);
+    if (isFree) ok(c.p !== null && c.txt.indexOf("%") > 0, "unheld sheet " + s + " keeps its chance " + JSON.stringify(c));
+    else ok(c.p === null && c.txt === "—", "held sheet " + s + " prints no chance " + JSON.stringify(c));
+  });
+});
+const rf = T.propRow(m, free, {fc: fc, view: {}, now: now});
+ok(!rf.chanceWithheld && rf.scout.pu === 0.84, "unheld NBA quote keeps its chances " + JSON.stringify(rf.scout));
+const bl = C.bookLines({k: m.k, e: "e1", pid: "p1", n: "Bench Guard", st: "points", ev: m.ev, q: held.concat([free])}, {fc: fc, view: {}, now: now});
+const lines = (bl.lines || bl).filter ? (bl.lines || bl) : [];
+lines.forEach(function (x) {
+  if (x.rid === "r4") ok(x.pu === 0.84, "book lines: unheld keeps " + JSON.stringify(x));
+  else ok(x.po === null && x.pu === null, "book lines: held " + x.rid + " has no chance " + JSON.stringify(x));
+});
+ok(lines.some(function (x) { return x.rid !== "r4"; }), "a held book line is listed " + JSON.stringify(lines.map(function (x) { return x.rid; })));
+console.log("ok cw1204b classic nba");
