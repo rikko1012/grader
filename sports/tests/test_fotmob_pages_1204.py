@@ -347,3 +347,47 @@ def test_detail_stamps_this_competitions_finals_from_before_the_pages_season(tmp
     assert fm.first_fixture_day(fm.extract_league(season, 47)) == '2026-08-15'
     assert fm.first_fixture_day(fm.extract_league(page('league_47.html'), 47)) == '2026-12-03'
     assert fm.first_fixture_day({'leagues': [{'matches': [{'status': {}}]}]}) is None
+
+
+def _two_leagues():
+    m = espn_match()                                                             # eng.1, its page is served
+    other = dict(espn_match(event_id='soccer:espn:esp.1:9:9', start='2026-12-04T20:00:00Z'), competition='esp.1')
+    return m, other                                                              # esp.1 is newer: due[0]
+
+
+@pytest.mark.parametrize('bad', [None, '<html><script id="__NEXT_DATA__">{"props":{"pageProps":{}}}</script></html>'])
+def test_one_leagues_failing_page_never_holds_the_other_leagues_finals(tmp_path, bad):
+    """Integration 2026-12-04: esp.1's page answers 404 (or a page without its fixtures) every pass; eng.1's final is
+    still read in the same pass, and esp.1's final is never stamped (first again next pass)."""
+    m, other = _two_leagues()
+    calls, stored = [], []
+    pages = {'/leagues/47/fixtures': 'league_47.html', '/match/5795544': 'match_5795544.html'}
+    if bad:
+        pages['/leagues/87/fixtures'] = bad
+    errors = detail.collect_details({'eng.1': {'e': m}, 'esp.1': {'o': other}}, serve(calls, pages=pages),
+                                    lambda feed, comp: stored.extend(feed.records), tmp_path, recent={})
+    assert calls == ['https://www.fotmob.com/leagues/87/fixtures', 'https://www.fotmob.com/leagues/47/fixtures',
+                     'https://www.fotmob.com/match/5795544']
+    assert len(errors) == 1 and errors[0].endswith('www.fotmob.com/leagues/{id}/fixtures')
+    assert stored and {r.event_id for r in stored} == {m['event_id']}
+    state = json.loads((tmp_path / 'detail-history-state.json').read_text())
+    assert m['event_id'] in state and other['event_id'] not in state
+
+
+def test_a_fotmob_outage_on_the_first_league_page_still_stops_the_pass(tmp_path):
+    m, other = _two_leagues()
+    calls = []
+    errors = detail.collect_details({'eng.1': {'e': m}, 'esp.1': {'o': other}}, serve(calls, fail=401),
+                                    lambda *a: None, tmp_path, recent={})
+    assert calls == ['https://www.fotmob.com/leagues/87/fixtures'] and errors == [
+        'HttpError:401:www.fotmob.com/leagues/{id}/fixtures']
+    assert json.loads((tmp_path / 'detail-history-state.json').read_text()) == {}
+
+
+def test_league_page_tries_are_capped(tmp_path, monkeypatch):
+    monkeypatch.setattr(detail, 'LEAGUE_PAGE_TRIES', 1)
+    m, other = _two_leagues()
+    calls = []
+    detail.collect_details({'eng.1': {'e': m}, 'esp.1': {'o': other}}, serve(calls), lambda *a: None, tmp_path,
+                           recent={})
+    assert calls == ['https://www.fotmob.com/leagues/87/fixtures']

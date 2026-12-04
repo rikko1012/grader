@@ -197,6 +197,9 @@ def parse_detail(body, competition, matches, observed_at):
     return out
 
 
+LEAGUE_PAGE_TRIES = 3   # league pages one detail pass may read when a competition's page fails (one more request each)
+
+
 def collect_details(catalogs,get,persist,directory,recent=None):
     """recent: competitions with an offer in the last 30 days (beyond the original six); None = all mapped;
     {} = the original six only (53dad0b's collection: the run with every research phase switched off)."""
@@ -255,8 +258,25 @@ def collect_details(catalogs,get,persist,directory,recent=None):
         # R7 fm-pages-1204: one competition's season fixtures page replaces the per-date listing (the API's only
         # by-date view answers 401); the batch is still due[0]'s date, now within due[0]'s competition only.
         from . import expansion_fotmob
-        day,comp=due[0]['start'][:10],due[0]['competition']
-        body=expansion_fotmob.league(get,expansion_fotmob.league_id(comp))
+        from .expansion_squads import fotmob_outage
+        # Integration 2026-12-04: one competition's page failing (404, a page of the wrong document) no longer holds every
+        # final queued behind it - the next due competition's page is read in the same pass (at most LEAGUE_PAGE_TRIES
+        # pages). A FotMob outage (401/403/429/5xx, a page with no document) still stops the pass. Nothing is stamped
+        # for a failed page (transient rule): that competition is first again next pass.
+        body,failed=None,set()
+        for cand in due:
+            comp=cand['competition']
+            if comp in failed:continue
+            if len(failed)>=LEAGUE_PAGE_TRIES:break
+            day=cand['start'][:10]
+            try:
+                body=expansion_fotmob.league(get,expansion_fotmob.league_id(comp))
+                break
+            except (net.HttpError,ValueError,OSError) as e:
+                if fotmob_outage(e) or isinstance(e,OSError):raise
+                errors.append(net.error_label(e))
+                failed.add(comp)
+        if body is None:return errors
         pending=[]
         for league in body.get('leagues') or []:
             competition=league_of_listing(league)
