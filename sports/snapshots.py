@@ -1438,6 +1438,10 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None):
             x = grade_rules.side_hold(q, x) or x         # os-2 (SPORTS_PP_SIDE_HOLD): no letter on a side PP does not list
             grade_rules.mark_quote(league, row, q, x, opens,    # mvlean-1 (NBA, default off): moved toward Grader's side
                                    (forecasts.get(fid or "") or {}).get("forecast_at"))   # -> Lean (same test as the record)
+            # po-1204 (R3): a sportsbook / exchange price older than the too-old limit is held LAST (an existing hold keeps
+            # its code); logged like sg-2 so tracked picks (held_quote) refuse it too
+            x, pcode = board_view.price_age_hold(league, x, q.get("platform"), q.get("last_seen_at") or q.get("observed_at"), now)
+            code = pcode or code
         q["x"] = x
         if code:
             out.append({"at": now, "event_id": row["event_id"], "key": row["key"], "player": row.get("player"),
@@ -1445,7 +1449,8 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None):
                         "record_id": q.get("record_id"), "line": line, "projection": mu, "p_over": po,
                         "p_under": pu, "lean": board_view.lean_of(*board_view.side_chances(league, po, pu, model_pp), mu, line), "l10": l10, "model": model,
                         "forecast_id": fid, "via": "forecast" if q.get("forecast_id") == fid else "line_read",
-                        "reason": code, "rule": availability.VERSION if avail else board_view.SANITY_VERSION})
+                        "reason": code, "rule": availability.VERSION if avail else board_view.PRICE_AGE_VERSION
+                        if code == board_view.PRICE_AGE_CODE else board_view.SANITY_VERSION})
     return out
 
 

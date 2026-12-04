@@ -1,0 +1,197 @@
+"""po-1204 (repair R3): a sportsbook quote Sports held for a too-old price (q.x b "price_old") reaches the hub record as a
+plain fact - no side, letter, stake or p_side, short "Price too old" - exactly like the other held rows."""
+import workspace_sports as ws
+
+TEXT = "Held: this price was last checked more than 30 minutes ago"
+
+
+def _rec(x, p="fanduel", lg="nfl"):
+    q = {"p": p, "r": "offer:fd1", "l": 7.5, "o": [1, 1], "d": [2.10, 1.684932], "f": "f1", "t": "2026-12-04T01:27:34Z", "x": x}
+    m = {"k": "nfl:e1|p1|rec|full_game", "e": "nfl:e1", "pid": "p1", "n": "CeeDee Lamb", "st": "rec", "mk": None}
+    doc = {"fc": {"f1": {"m": "sm-1", "po": 0.3367, "pu": 0.6633, "pp": 0, "mu": 6.92}}}
+    return ws.record_of(lg, doc, m, q, {})
+
+
+def test_price_age_hold_reaches_the_hub_with_no_letter_or_stake(monkeypatch):
+    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    rec, x = _rec({"b": "price_old", "t": TEXT, "v": "po-1204"})
+    s = rec["scout"]
+    assert s["side"] is None and s["grade"] is None and s["p_side"] is None and s["units"] is None and x["lean"] is None
+    assert s["hold"] == {"label": ws.HOLD_LABEL, "reason": TEXT, "short": "Price too old"}
+    assert x["hv"] == "po-1204"
+    for bad in ("may ", "might", "unsure", "unconfirmed", "updating", "doubtful", "no bet"):
+        assert bad not in (s["hold"]["reason"] + s["hold"]["short"]).lower(), bad
+
+
+def test_same_quote_unheld_keeps_its_letter_and_stake(monkeypatch):
+    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    rec, x = _rec({"v": "cf-2", "ln": "under", "gr": "A", "gp": "sports-gp-1"})
+    assert rec["scout"]["grade"] == "A" and rec["scout"]["units"] == 1.0 and x["lean"] == "under"
+
+
+# ------------------------------------------------------------------- R3 review 2026-12-04: chance, hub re-check, forced rebuild
+import copy
+import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from tests.workspace_other_fixture import event, forecast, iso, market, quote, soon
+
+SIGNAL_A = {"v": "cf-2", "ln": "under", "gr": "A", "gp": "sports-gp-1"}
+
+
+def test_price_age_hold_prints_no_chance_on_the_record_or_the_index(monkeypatch):
+    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    rec, x = _rec({"b": "price_old", "t": TEXT, "v": "po-1204"})
+    s = rec["scout"]
+    assert s["p_over"] is None and s["p_under"] is None and s["p_push"] is None and s["p_side"] is None
+    assert "shown" not in s and "chance_basis" not in s and s["chance_withheld"] is True
+    assert x["po"] is None and x["pu"] is None and x["pp"] is None and x["wh"] == 1
+
+
+def test_other_holds_and_the_rollback_keep_main_chance_output(monkeypatch):
+    rec, x = _rec({"b": "cap", "t": "Held: priced far from even", "v": "cap-3"})
+    assert rec["scout"]["p_over"] == 0.3367 and x["po"] == 0.3367 and "chance_withheld" not in rec["scout"]
+    monkeypatch.setenv("SCOUT_PRICE_AGE_HOLD_1204", "0")
+    rec, x = _rec({"b": "price_old", "t": TEXT, "v": "po-1204"})
+    assert rec["scout"]["p_over"] == 0.3367 and x["po"] == 0.3367 and "wh" not in x and "chance_withheld" not in rec["scout"]
+
+
+def test_hub_constants_match_sports():
+    from gradecore.market_tools import EV_STALE_S
+    from sports import board_view as bv
+    assert (ws.PRICE_AGE_CODE, ws.PRICE_AGE_VERSION, ws.PRICE_CLAMP_S) == (bv.PRICE_AGE_CODE, bv.PRICE_AGE_VERSION, bv.PRICE_CLAMP_S)
+    assert ws.PRICE_AGE_TEXT == bv.PRICE_AGE_TEXT == TEXT
+    assert ws.price_max_age_s() == bv.price_max_age_s() == EV_STALE_S
+    assert set(ws.PRICE_HS_LEAGUES) == set(bv.N4_SPLIT_LEAGUES)
+
+
+NOW = datetime(2026, 12, 4, 7, 0, 0, tzinfo=timezone.utc)
+
+
+def _q(p="fanduel", age_s=0.0, x=SIGNAL_A, t=None):
+    return {"p": p, "r": "offer:" + p, "l": 7.5, "t": t if t is not None else iso(NOW - timedelta(seconds=age_s)), "x": dict(x) if x else x}
+
+
+def test_hub_hold_follows_the_limit_at_its_own_clock():
+    lim = ws.price_max_age_s()
+    q = _q(age_s=lim)                                        # exactly at the limit: still fresh, due when it crosses
+    q2, due = ws.price_age_hub("nfl", q, NOW)
+    assert q2 is q and due == NOW.timestamp()
+    for bad in (_q(age_s=lim + 1), _q(t="not a time"), _q(t=""), _q(t=iso(NOW + timedelta(seconds=ws.PRICE_CLAMP_S + 1)))):
+        before = copy.deepcopy(bad)
+        q2, due = ws.price_age_hub("nfl", bad, NOW)
+        assert q2["x"] == {"b": "price_old", "t": TEXT, "v": "po-1204"} and due is None
+        assert bad == before                                 # the board's own quote is never changed
+    q2, _ = ws.price_age_hub("nfl", _q(t=iso(NOW + timedelta(seconds=ws.PRICE_CLAMP_S))), NOW)
+    assert "b" not in q2["x"]                                # inside the clock-skew clamp: fresh
+    q2, _ = ws.price_age_hub("nba", _q(age_s=lim + 1), NOW)
+    assert q2["x"]["hs"] == "under" and "ln" not in q2["x"]  # hs-1: NBA keeps the side inspectable, never a lean
+
+
+@pytest.mark.parametrize("q", [_q(p="prizepicks", age_s=99999), _q(p="underdog", age_s=99999), _q(age_s=99999, x=None),
+                               _q(age_s=99999, x={"b": "cap", "t": "x", "v": "cap-3"})])
+def test_hub_hold_leaves_pickem_no_view_and_held_quotes_alone(q):
+    assert ws.price_age_hub("nfl", q, NOW) == (q, None)
+
+
+# ---- the forced re-read: a board served from the hub's snapshot is re-checked when a price crosses the limit
+
+class Feed:
+    """The sports board parts; a read with the current etag answers 304 (the board itself never changes here)."""
+
+    def __init__(self):
+        s = soon(30)
+        now = datetime.now(timezone.utc)
+        fc = {"fc-dddddddd00000001": forecast(0.34, 0.66, 6.9, line=7.5), "fc-dddddddd00000002": forecast(0.34, 0.66, 6.9, line=7.5)}
+        book = quote("fanduel", "fd:1", 7.5, "fc-dddddddd00000001", decimal=[2.1, 1.68], x=dict(SIGNAL_A), t=iso(now))
+        pick = quote("prizepicks", "pp:1", 7.5, "fc-dddddddd00000002", x=dict(SIGNAL_A))
+        m = market("nfl", "nfl:espn:9", "nfl:player:espn:901", "Cee Lamb", "WR", "DAL", "nfl:team:espn:DAL", "rec", [pick, book])
+        self.primary = {"version": "ui-snap-1", "league": "nfl", "built_at": iso(now), "as_of": iso(now), "part": "primary",
+                        "secondary_markets": 0, "stats": {"rec": "Receptions"}, "models": [], "events": {"nfl:espn:9": event("SEA", "DAL", s, "nfl")},
+                        "injuries": {}, "markets": [m], "fc": fc}
+        self.view = {"version": "ui-snap-1", "league": "nfl", "part": "view", "rule": "bv-1", "rows": {}}
+        self.more = {"version": "ui-snap-1", "part": "secondary", "markets": [], "fc": {}}
+        self.reads, self.lock = [], threading.Lock()
+
+    def __call__(self, srv, path, query=None, etag=None, timeout=None):
+        part = (query or {}).get("part") or "primary"
+        with self.lock:
+            self.reads.append((part, etag))
+        tag = '"%s-1"' % part
+        if etag == tag:
+            return ws._NOT_MODIFIED, tag
+        return copy.deepcopy(getattr(self, part)), tag
+
+
+@pytest.fixture
+def feed(monkeypatch):
+    ws.reset()
+    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    f = Feed()
+    monkeypatch.setattr(ws, "call", f)
+    monkeypatch.setattr(ws, "price_max_age_s", lambda: 3.0)     # a 3 s limit so the test can cross it
+    monkeypatch.setattr(ws, "PRICE_RECHECK_S", 0)
+    yield f
+    ws.reset()
+
+
+def _fanduel(body):
+    return next(r for r in json.loads(body)["records"] if r["offer"]["platform"] == "fanduel")
+
+
+def test_a_served_board_holds_a_book_price_once_it_crosses_the_limit(feed):
+    st, body = ws._build(None, "nfl")
+    r = _fanduel(body)
+    assert r["scout"]["grade"] == "A" and r["scout"]["units"] and r["scout"]["p_over"] == 0.34
+    time.sleep(0.2)
+    st, again = ws._build(None, "nfl")                          # before the due time: the 304 keeps the same body
+    assert again is body and feed.reads[-2][1] is not None
+    time.sleep(3.9)
+    n = len(feed.reads)
+    st, body2 = ws._build(None, "nfl")
+    assert ("primary", None) in feed.reads[n:]                  # the crossing forced a full read (no etag)
+    r = _fanduel(body2)
+    s = r["scout"]
+    assert s["side"] is None and s["grade"] is None and s["units"] is None and s["p_side"] is None and s["p_over"] is None
+    assert s["hold"]["short"] == "Price too old"
+    pp = next(x for x in json.loads(body2)["records"] if x["offer"]["platform"] == "prizepicks")
+    assert pp["scout"]["grade"] == "A" and pp["scout"]["p_over"] == 0.34      # pick'em never held for age
+    assert ws._SNAP["nfl"]["price_due"] is None                 # nothing fresh left to watch: no further forced reads
+
+
+def test_rollback_reads_by_etag_and_keeps_the_letter(feed, monkeypatch):
+    monkeypatch.setenv("SCOUT_PRICE_AGE_HOLD_1204", "0")
+    st, body = ws._build(None, "nfl")
+    assert ws._SNAP["nfl"].get("price_due") is None
+    time.sleep(3.9)
+    n = len(feed.reads)
+    st, body2 = ws._build(None, "nfl")
+    assert body2 is body and all(e is not None for _, e in feed.reads[n:n + 1])
+    assert _fanduel(body2)["scout"]["grade"] == "A"
+
+
+def test_700_members_after_the_crossing_share_one_rebuild(feed, monkeypatch):
+    import server
+    builds, lock, real = [0], threading.Lock(), ws._build
+
+    def counted(srv, lg):
+        with lock:
+            builds[0] += 1
+        time.sleep(0.05)
+        return real(srv, lg)
+    monkeypatch.setattr(ws, "_build", counted)
+    ws.snapshot(server, "nfl")
+    assert builds[0] == 1
+    time.sleep(3.9)
+    server._RESULTS.clear()                                     # the BOARD_TTL window has passed (shared() keeps answers for it)
+    n = len(feed.reads)
+    with ThreadPoolExecutor(64) as ex:
+        snaps = list(ex.map(lambda _: ws.snapshot(server, "nfl"), range(700)))
+    assert builds[0] == 2                                       # one shared rebuild for 700 members
+    assert sum(1 for part, e in feed.reads[n:] if part == "primary") == 1
+    assert all(s is not None and _fanduel(s["body"])["scout"]["grade"] is None for s in snaps)

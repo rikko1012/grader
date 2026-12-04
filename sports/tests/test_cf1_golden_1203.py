@@ -26,10 +26,12 @@ def _canon(o):
     return json.loads(json.dumps(o, sort_keys=True, default=str))
 
 
-def _run(lg, tmp_path, monkeypatch, role_guard=False):
+def _run(lg, tmp_path, monkeypatch, role_guard=False, price_age=False):
     # rg-1203 (2026-12-03) is pinned by test_role_guard_changes_only_one_held_quote_in_the_golden below; the cf-1 / n4s-1
-    # goldens were reviewed before it and replay with it off
+    # goldens were reviewed before it and replay with it off. po-1204 (R3, 2026-12-04) likewise: pinned by
+    # test_price_age_hold_changes_only_old_non_pickem_quotes below
     monkeypatch.setenv("SPORTS_ROLE_GUARD", "1" if role_guard else "0")
+    monkeypatch.setenv("SPORTS_PRICE_AGE_HOLD_1204", "1" if price_age else "0")
     pipe.production_containment(monkeypatch)
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / lg)
     cal.reset_cache()
@@ -135,3 +137,36 @@ def test_role_guard_changes_only_one_held_quote_in_the_golden(tmp_path, monkeypa
     assert (qg.get("x") or {}).get("b") == "cap" and not (qg.get("x") or {}).get("ln") and not (qg.get("x") or {}).get("gr")
     assert qo["x"]["b"] == "role_low" and not qo["x"].get("ln") and not qo["x"].get("gr")
     assert {k: v for k, v in qo.items() if k != "x"} == {k: v for k, v in qg.items() if k != "x"}
+
+
+def _age(seen, now):
+    return board_view.price_age_s(seen, now)
+
+
+def test_price_age_hold_changes_only_old_non_pickem_quotes(tmp_path, monkeypatch):
+    """po-1204 (R3) on the saved Dec 2 boards: a quote changes only when it is a non-pick'em price last seen more than
+    EV_STALE_S before the board was built and nothing held it yet - and it changes only to the price-age hold (no side,
+    letter, stake or leg; NBA keeps hs-1's inspectable side). Every other quote and key is byte-identical."""
+    lim = board_view.price_max_age_s()
+    for lg in ("nba", "nfl"):
+        off = _run(lg, tmp_path / ("off_" + lg), monkeypatch)
+        on = _run(lg, tmp_path / ("on_" + lg), monkeypatch, price_age=True)
+        now = FIX["boards"][lg]["built_at"]
+        changed = 0
+        for mo, mf in zip(on["quotes"], off["quotes"]):
+            for qo, qf in zip(mo["q"] + mo["kn"], mf["q"] + mf["kn"]):
+                assert {k: v for k, v in qo.items() if k != "x"} == {k: v for k, v in qf.items() if k != "x"}
+                xf = qf.get("x") or {}
+                old = not board_view.is_pickem(qf["p"]) and (_age(qf["t"], now) is None or _age(qf["t"], now) > lim)
+                if not old or not qf.get("x") or xf.get("b"):
+                    assert qo == qf
+                    continue
+                want = {"b": "price_old", "t": board_view.PRICE_AGE_TEXT, "v": "po-1204"}
+                if lg == "nba" and xf.get("ln"):
+                    want["hs"] = xf["ln"]
+                assert qo["x"] == want
+                changed += 1
+        for k in ("shown", "cal_quotes"):
+            assert on[k] == off[k], k
+        if changed == 0:
+            assert on == off

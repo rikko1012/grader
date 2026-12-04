@@ -528,7 +528,9 @@ HOLD_SHORT = {"cap": "Priced far from even", "gate": "Letters switched off", "ra
               "role_high": "Projection far above line", "av_out": "Ruled out", "av_injured_reserve": "Injured reserve",
               "av_suspended": "Suspended", "av_inactive": "Inactive",
               # os-2 (grade_rules.side_hold): PrizePicks does not list Grader's side on this line (sweep 2026-11-23: was a bare "No grade")
-              "side": "Side not offered"}
+              "side": "Side not offered",
+              # po-1204 (sports/board_view.price_age_hold): the book's price is older than the too-old limit (30 min)
+              "price_old": "Price too old"}
 
 
 def no_forecast(nf, stat_label):
@@ -665,6 +667,14 @@ def record_of(lg, doc, m, q, view):
             # never 'Stakes remain 0' words beside it
             s_.update(units=None, stake_reason=None)
             s_["validation"] = dict(s_["validation"], detail="Grader grade.")
+    po_held = signal.get("b") == PRICE_AGE_CODE and price_age_hub_on()
+    if po_held:
+        # po-1204: a quote held for a too-old price prints no chance either (record + index below); the forecast store, the
+        # sports snapshot and as-shown entries keep every number. (= claude/combined-1204's withhold_record for its x.wh
+        # marks: on that rebase the two collapse into one; this covers the hub's own po-1204 holds, which carry no x.wh.)
+        rec["scout"].update(p_side=None, p_over=None, p_under=None, p_push=None, chance_withheld=True)
+        rec["scout"].pop("shown", None)
+        rec["scout"].pop("chance_basis", None)
     offer_sides.apply(rec)      # os-3 (owner 2026-12-01): an unavailable side is never actionable; grader values untouched
     if signal.get("bp") and grade in ("A", "B", "C"):
         # bp-1 (NBA_BEST_PROP, display only): Sports marked this quote the player's featured best prop. The key is absent
@@ -675,6 +685,8 @@ def record_of(lg, doc, m, q, view):
          "lean": lean, "start": ev.get("start_utc"), "started": bool(ev.get("started") or ev.get("locked")), "e": m.get("e"), "pid": m.get("pid"), "name": m.get("n") or "", "team": team, "st": m.get("st"),
          "scope": scope, "rev": rec["offer"]["revision"], "read_rev": rec["scout"]["read_rev"], "rid": rid, "pkey": pkey, "variant":q.get('v'),
          "line_type": rec["market"]["line_type"], "oid": oid}
+    if po_held:
+        x.update(po=None, pu=None, pp=None, wh=1)          # po-1204: the index carries no chance either (combined-1204's mark)
     # "Behind the grade" (card_grade_inputs.py; server side only, never in the board body): the forecast a line read came from, the
     # hold's own version tag (av-1 / cap-3 ...), the calibration and grade policy the quote names
     for k, v in (("lf", (q.get("lr") or {}).get("f") if sc and not sc.get("fid") else None), ("hv", signal.get("v") if signal.get("b") else None),
@@ -721,6 +733,65 @@ def _ts(s):
     except ValueError:
         return None
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+# po-1204 hub re-check (repair R3 review 2026-12-04). Sports holds a sportsbook / exchange quote whose price is older than the
+# too-old limit when IT builds its board (sports/board_view.price_age_hold), but this hub serves that board for as long as it
+# is current (seen live: an NFL board built 06:51Z still served at 07:02Z; _feeds / _keep_last accept up to STALE_S), so a
+# 29-min price could carry a letter and stake for about another half hour. Each hub build therefore re-applies the same hold
+# at its own clock (q.t = the quote's last_seen_at) to every unheld non-pick'em quote, and the snapshot remembers when the
+# next such quote crosses the limit: a build at or past that time reads the board in full again (the `aging` path), so
+# no member sees a lettered / staked book price older than the limit + PRICE_RECHECK_S (+ BOARD_TTL). Same code, text,
+# version and limit as Sports (a test keeps them equal); pick'em quotes are never held here. SCOUT_PRICE_AGE_HOLD_1204=0:
+# no hub hold, no chance clearing, no forced rebuild - main's hub exactly.
+PRICE_AGE_CODE, PRICE_AGE_VERSION = "price_old", "po-1204"      # = sports/board_view.PRICE_AGE_CODE / PRICE_AGE_VERSION
+PRICE_CLAMP_S = 300                     # = sports/board_view.PRICE_CLAMP_S: a time further ahead than this is unreadable
+PRICE_RECHECK_S = 60                    # forced full re-reads for price age are at least this far apart (one per league)
+PRICE_HS_LEAGUES = ("nba",)             # = sports/board_view.N4_SPLIT_LEAGUES: hs-1 keeps the held NBA side inspectable
+
+
+def price_age_hub_on():
+    return os.environ.get("SCOUT_PRICE_AGE_HOLD_1204", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def price_max_age_s():
+    try:
+        from gradecore.market_tools import EV_STALE_S
+    except ImportError:                                 # never breaks a build; = EV_STALE_S (a test keeps them equal)
+        EV_STALE_S = 30 * 60
+    return float(EV_STALE_S)
+
+
+PRICE_AGE_TEXT = f"Held: this price was last checked more than {int(price_max_age_s() // 60)} minutes ago"
+
+
+def price_age_hub(lg, q, now):
+    """-> (q, or a copy of q whose x is the po-1204 hold when its price is older than price_max_age_s() at `now` (a datetime),
+    the epoch second this still-fresh quote crosses the limit or None). Only a non-pick'em quote with a Grader view and no
+    hold yet; the hold is Sports' own shape ({"b", "t", "v"}, hs on NBA). q itself is never changed."""
+    x = q.get("x")
+    if not isinstance(x, dict) or x.get("b") or str(q.get("p") or "").split(":", 1)[0] in PICKEM or not q.get("p"):
+        return q, None
+    t, lim = _ts(q.get("t")), price_max_age_s()
+    a = None if t is None else (now - t).total_seconds()
+    if a is not None and -PRICE_CLAMP_S <= a <= lim:
+        return q, t.timestamp() + lim
+    hold = {"b": PRICE_AGE_CODE, "t": PRICE_AGE_TEXT, "v": PRICE_AGE_VERSION}
+    if lg in PRICE_HS_LEAGUES and x.get("ln") in ("over", "under"):
+        hold["hs"] = x["ln"]
+    return dict(q, x=hold), None
+
+
+def _price_age_pass(lg, cands, now):
+    """po-1204 over a build's candidates, in place (a held quote is a copy). -> when the next forced re-read is due, or None."""
+    due = None
+    for i, (d, m, q) in enumerate(cands):
+        q2, dq = price_age_hub(lg, q, now)
+        if q2 is not q:
+            cands[i] = (d, m, q2)
+        elif dq is not None and (due is None or dq < due):
+            due = dq
+    return None if due is None else max(due, now.timestamp() + PRICE_RECHECK_S)
 
 
 def _part(srv, lg, part, etag):
@@ -925,6 +996,8 @@ def _build(srv, lg):
     s = _SNAP[lg]
     aging = any(f["state"] == "ok" for f in s["feeds"].values()) and all(f["state"] != "ok" for f in _feeds(s["as_of"], list(s["feeds"])).values())
     aging = aging or (s["body"] is not None and s.get("ua") != units_all.key())     # ua-1 toggled: every part read again
+    # po-1204: a quote on the served board has crossed the price-age limit since that build - read in full and hold it now
+    aging = aging or (s["body"] is not None and s.get("price_due") is not None and price_age_hub_on() and time.time() >= s["price_due"])
     head, tag = call(srv, "/api/sports/board", {"league": lg, "part": "primary"}, etag=None if aging else s["etags"].get("primary"))    # an unchanged file that aged out is rebuilt to say so
     if head is _NOT_MODIFIED and s["body"] is not None:
         v_doc, v_tag = _part(srv, lg, "view", s["etags"].get("view"))
@@ -949,6 +1022,7 @@ def _build(srv, lg):
     now = datetime.now(timezone.utc)
     now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     cands, seen = _candidates(head, more)
+    price_due = _price_age_pass(lg, cands, now) if price_age_hub_on() else None     # po-1204, before the cap ranks rows
     keep, omitted = _select(cands)
     shared_books = {}                               # one (same, other) per market and line: every platform's quote at that line reads it
     for i, (d, m, q) in enumerate(cands):
@@ -974,6 +1048,7 @@ def _build(srv, lg):
     _prune_moves(lg, now)
     if _keep_last(s, counts):
         s["at"] = time.time()                       # the etags stay the last good build's: the next build reads every part again
+        # po-1204: the kept body's price_due stays as it was - while it is kept every build reads every part anyway (old etags)
         return 200, s["body"]
     as_of = head.get("as_of") or head.get("built_at")
     feeds = _feeds(as_of, [p for p in PICKEM if p in platforms])
@@ -985,7 +1060,7 @@ def _build(srv, lg):
     if s["body"] == body:
         body = s["body"]
     _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
-                     ua=units_all.key(),
+                     ua=units_all.key(), price_due=price_due,
                      etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts, omitted=omitted,
                      parts={k: _pack(s, k, d, at) for k, d, at in (("view", v_doc, v_at), ("more", more, m_at)) if d is not None})
     return 200, body
