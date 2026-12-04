@@ -295,6 +295,14 @@ Rules now (scheduling only; no grade, chance, stake, projection or settlement ch
   stops its scorecards between events (per-event marks keep the progress; shadow's closing mark is not advanced), then
   the ledger runs; timeout 1,500 s. Its first production run held model-daily - and so settle - for the whole 2,400 s
   kill; that kill lost no scorecard work (marks commit per event) but the ledger never ran.
+- sched-1204 yield aging (`SPORTS_SCHED_YIELD_AGING`, default ON; rollback `0` = the plain yield; limit
+  `SPORTS_JOB_YIELD_MAX_S`, 600 s, `0` also restores the plain yield): a yield expires once the yielding job and the due
+  job it yields to have both waited 600 s (live 2026-12-04: model-report 0-1 starts in 82 min - 2.7 h, deferred only by
+  `yield`). It does NOT expire for a yielder whose longest recent run exceeds 600 s, nor while a member-facing job
+  (`urgent_after_s`) that the yielder yields to or shares a store lock with is due or falls due within the yielder's
+  expected run - so the settle-post rule above still holds with the flag on. Replay: model-report about every 3 h
+  (not hourly); settle unchanged; settle-post's longest gap up to ~+3-7 min (model-report shares model-daily). Watch
+  `scheduler.jobs.model-report.starts` / `deferred_by.yield` and `settle.late_max_s` after deploy.
 Trade-off (replay over the FULL 6 h incl. the boot / after-deploy hour, median / worst of the longest start-to-start
 gap over 8 jitter seeds, `python scripts/sim_sports_scheduler.py --ref c31637d --seeds 8`; "long" = settle-post
 900 s, grades-daily 1,200 s, archive 1,500 s; cold = first deploy with no run-times file):
