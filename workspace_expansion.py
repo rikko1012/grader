@@ -165,20 +165,35 @@ def _ua_pick(offer, f):
     return True
 
 
-# expansion-elig-1204 member layer for lines the forecast held (elig-1 / hc-1) or whose model used no player game:
+# expansion-elig-1204 member layer for lines the forecast held (elig-1 / hc-1 / elig-1f / xrg-1) or whose model used no player game:
 #   elig-1s (units_all.elig_zero_stake_on, EXPANSION_ELIG_ZERO_STAKE): the stake is 0U, not the ua-1 Lean floor;
 #   elig-1d (units_all.elig_display_on, EXPANSION_ELIG_DISPLAY): a carried pre-elig letter on a no-player-games line is shown as
-#            Lean, and the stake reason states the model's own sample - independent of the 0U choice.
+#            Lean, and the stake reason states the model's own sample - independent of the 0U choice;
+#   ecw-1   (units_all.expansion_chance_withhold_on, EXPANSION_CHANCE_WITHHOLD, round 2): a held line shows no chance anywhere a
+#            member reads it (lane A2's cw-1204 record contract) and names its hold in a few plain words;
+#   elig-1p (units_all.elig_passed_stake_on, EXPANSION_ELIG_PASSED_STAKE, round 2): a letter on a 1-4-game thin line whose tier
+#            passed keeps its letter and chance at the tested stake rule's 0U.
 # = sports.expansion_elig.HOLD_VERSIONS (sports/tests/test_expansion_elig_1204.py pins them equal; no sports/ import here).
-ELIG_HOLD_VERSIONS = ('elig-1', 'hc-1')
+ELIG_HOLD_VERSIONS = ('elig-1', 'hc-1', 'elig-1f', 'xrg-1')
 ELIG_ZERO_REASON = 'Stake 0U · no player games in the model'
 ELIG_COVERAGE_REASON = 'Stake 0U · under 5 player games in the model'
+# = sports.expansion_elig PASSED_TIER / RATIO_* and expansion_forecasts.MIN_GAMES (pinned equal by the same test)
+ELIG_PASSED_TIER = 'passed'
+ELIG_MIN_GAMES = 5
+RATIO_P_MIN, RATIO_LOW, RATIO_HIGH, RATIO_MIN_LINE = 0.85, 0.5, 2.0, 1.0
+TT_CAP_VERSION = 'tt-cap-1'                              # = sports.expansion_forecasts.TENNIS_CAP_VERSION (default OFF there)
 
 
 def elig_reason(kind, sport, units=0.0):
-    """The member stake fact of a held / no-player-games line: 'zero' or 'coverage', tennis counts matches."""
+    """The member stake fact of a held / no-player-games line: 'zero', 'coverage', 'failed', 'passed' or 'ratio'; tennis counts
+    matches."""
     unit = 'matches' if sport == 'tennis' else 'games'
-    fact = f'no player {unit} in the model' if kind == 'zero' else f'under 5 player {unit} in the model'
+    if kind == 'ratio':
+        fact = 'projection far from the line'
+    elif kind == 'zero':
+        fact = f'no player {unit} in the model'
+    else:
+        fact = f'under 5 player {unit} in the model'
     return f'Stake {units:g}U · {fact}'
 
 
@@ -189,8 +204,36 @@ def _model_games(f):
     return g if isinstance(g, int) and not isinstance(g, bool) else None
 
 
+def _thin_few(f):
+    """(tier) of a thin, non-doubles line with 1-4 player games, else None."""
+    thin = f.get('thin_model') or {}
+    g = thin.get('games')
+    if (not thin or f.get('doubles_model') or not isinstance(g, int) or isinstance(g, bool)
+            or not 1 <= g < ELIG_MIN_GAMES):
+        return None
+    return thin.get('tier') or 'missing'
+
+
+def ratio_extreme(f):
+    """= sports.expansion_elig.ratio_extreme: a printed side chance >= 85% with the projection over 2x the line (Over) or under
+    half of it (Under), line >= 1."""
+    try:
+        p, proj, line, side = float(f['p_side']), float(f['projection']), float(f['line']), f['side']
+    except (KeyError, TypeError, ValueError):
+        return False
+    if p < RATIO_P_MIN or line < RATIO_MIN_LINE:
+        return False
+    return (side == 'over' and proj > RATIO_HIGH * line) or (side == 'under' and proj < RATIO_LOW * line)
+
+
 def elig_hold(f):
-    """'zero' (no player game used, or held by elig-1), 'coverage' (held by hc-1), or None. Pure: the flags act in _record."""
+    """The held kind of a stored forecast, or None. Pure: the flags act in _record.
+      'zero'     no player game used, or held by elig-1;
+      'coverage' held by hc-1;
+      'failed'   held by elig-1f (or tt-cap-1), or any line on a 1-4-game thin model whose tier never passed;
+      'ratio'    held by xrg-1, or any line printing >= 85% with the projection over 2x / under half the line.
+    The pure conditions also name a carried letter from before round 2 (elig-1d shows it as Lean) and a policy Lean (ecw-1
+    withholds its chance) - PREREG_ADDENDUM_3 section 4."""
     if not f:
         return None
     cap = (f.get('lean_cap') or {}).get('version')
@@ -198,7 +241,53 @@ def elig_hold(f):
         return 'zero'
     if cap == ELIG_HOLD_VERSIONS[1]:
         return 'coverage'
+    if cap in (ELIG_HOLD_VERSIONS[2], TT_CAP_VERSION):
+        return 'failed'
+    if cap == ELIG_HOLD_VERSIONS[3]:
+        return 'ratio'
+    tier = _thin_few(f)
+    if tier is not None and tier != ELIG_PASSED_TIER:
+        return 'failed'
+    if ratio_extreme(f):
+        return 'ratio'
     return None
+
+
+def elig_passed(f):
+    """elig-1p: a letter on a 1-4-game thin line whose walk-forward tier passed (no hold)."""
+    return bool(f) and f.get('grade') not in (None, 'Lean') and not f.get('lean_cap') and _thin_few(f) == ELIG_PASSED_TIER
+
+
+def hold_of(kind, f, sport):
+    """ecw-1: the hold a withheld line names on the row (short) and the card (reason). Definite facts only."""
+    unit = 'matches' if sport == 'tennis' else 'games'
+    if kind == 'ratio':
+        over = f.get('side') == 'over'
+        try:
+            proj, line = f'{float(f["projection"]):.1f}', f'{float(f["line"]):g}'
+        except (KeyError, TypeError, ValueError):
+            proj = line = None
+        short = 'Projection far above line' if over else 'Projection far below line'
+        rel = 'more than twice' if over else 'under half'
+        what = f"Grader's projection {proj} is {rel} the line {line}" if proj else f"Grader's projection is {rel} the line"
+        return {'short': short, 'reason': f'{what}, so Grader shows no chance on this line.'}
+    if kind == 'zero':
+        return {'short': f'No player {unit}', 'reason': f"The model used none of this player's past {unit} at this stat, so "
+                                                         'Grader shows no chance on this line.'}
+    if kind == 'coverage':
+        return {'short': f'Under 5 player {unit}', 'reason': f"The model used under 5 of this player's past {unit} at this stat "
+                                                              'while more are stored, so Grader shows no chance on this line.'}
+    return {'short': f'Under 5 player {unit}', 'reason': f"The model used under 5 of this player's past {unit} at this stat, so "
+                                                          'Grader shows no chance on this line.'}
+
+
+def withhold_record(rec, hold):
+    """ecw-1 (= workspace_sports.withhold_record's record contract, lane A2 cw-1204): no chance on the record; the forecast store,
+    as-shown records and logged receipts keep every number."""
+    s_ = rec['scout']
+    s_.update(p_side=None, p_over=None, p_under=None, p_push=None, chance_withheld=True, hold=hold)
+    s_.pop('shown', None)
+    s_.pop('chance_basis', None)
 
 
 ELIG_DISPLAY_VERSION = 'elig-1d'                          # = units_all.ELIG_ZERO_VERSION's display twin (EXPANSION_ELIG_DISPLAY)
@@ -296,7 +385,8 @@ def _record(o, research, forecast=None):
             # elig-1d (EXPANSION_ELIG_DISPLAY, default ON): a carried publication from before elig-1 that still holds a letter on a
             # no-player-games line is shown as the Lean it now is. elig-1s (EXPANSION_ELIG_ZERO_STAKE, default ON): held lines are
             # 0U with a definite fact, never the Lean floor; off, the Lean floor (ua-1) with the same fact.
-            guard = held == 'zero' and f['grade'] != 'Lean' and units_all.elig_display_on()
+            # Round 2: the same guard for a carried letter the worker's elig-1f / xrg-1 would now hold ('failed', 'ratio').
+            guard = held != 'coverage' and f['grade'] != 'Lean' and units_all.elig_display_on()
             acted = []
             if guard:
                 record['scout']['grade'] = 'Lean'
@@ -309,10 +399,20 @@ def _record(o, research, forecast=None):
                 elif guard and units_all.enabled():
                     u_ = units_all.shown(f.get('units'), 'Lean')
                     record['scout'].update(units=u_, stake_reason=elig_reason(held, o['sport'], u_))
+            if units_all.expansion_chance_withhold_on():
+                # ecw-1 (round 2, PREREG_ADDENDUM_3 section 4): a held line shows no chance and names its hold
+                withhold_record(record, hold_of(held, f, o['sport']))
+                acted.append(units_all.EXPANSION_WITHHOLD_VERSION)
             if acted:
                 # as-shown marker (PREREG_ADDENDUM_2 section 6): which member layer acted and the stored forecast's letter, so
                 # receipts made under elig-1s / elig-1d are separable later; rows the layer leaves alone carry nothing new
                 record['scout']['elig'] = {'version': '+'.join(sorted(set(acted))), 'model_letter': f['grade']}
+        elif (elig_passed(f) and record['scout']['units'] is not None and units_all.enabled() and
+              units_all.elig_passed_stake_on()):
+            # elig-1p (round 2, PREREG_ADDENDUM_3 section 2): the passed tier's tested stake rule is 0U until settled real lines;
+            # the letter and chance stay
+            record['scout'].update(units=0.0, stake_reason=elig_reason('passed', o['sport']))
+            record['scout']['elig'] = {'version': units_all.ELIG_PASSED_VERSION, 'model_letter': f['grade']}
         record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
                              f.get('component_model') not in _unsettled_components() and
                              not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))
@@ -517,8 +617,10 @@ def line_doc(srv, sport, book, rid):
     if mt:
         hist['matching'] = mt
     fc = member_forecast(x.get('forecast'))
-    if fc and fc.get('grade') and r['scout'].get('grade') == 'Lean' and elig_hold(x.get('forecast')) == 'zero':
+    if fc and fc.get('grade') and r['scout'].get('grade') == 'Lean' and elig_hold(x.get('forecast')) in ('zero', 'failed', 'ratio'):
         fc['grade'] = 'Lean'        # elig-1d: the card states the letter the board shows (a carried pre-elig letter is a Lean)
+    if fc and r['scout'].get('chance_withheld'):
+        fc.pop('p_side', None)      # ecw-1: the card prints no chance where the board withholds it
     doc = {'record': r, 'forecast': fc, 'history': hist, 'context': {'rows': context}, 'books': books,
         'market_books': {'same': [], 'other': []}, 'h2h': None,
         'market': {'available': False, 'reason': 'No verified price for this exact player market.'}}
@@ -586,7 +688,10 @@ def check_leg(srv, leg, sport, now):
         only = 'Over only' if o['over']['offered'] else 'Under only'
         problems.append(_pr(1, 'not_gradable', f'{only}: Grader grades lines that offer both sides.'))
     now_p = _side_p(r, side)
-    if not f or sc.get('read_rev') in (None, 'history-only') or now_p is None:
+    if sc.get('chance_withheld'):
+        # ecw-1 (= the hub's cw-1204 refusal): a held line whose chance is withheld is never tracked or put on a slip
+        problems.append(_pr(2, 'chance_withheld', 'Grader shows no chance on this line, so it cannot be tracked.'))
+    elif not f or sc.get('read_rev') in (None, 'history-only') or now_p is None:
         problems.append(_pr(2, 'no_forecast', 'No saved forecast for this line, so it cannot be tracked.'))
     elif not r.get('slip_ok'):
         problems.append(_pr(1, 'not_gradable', 'Grader does not settle this stat on slips.'

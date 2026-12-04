@@ -1,6 +1,6 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
-## elig-1 / hc-1 / ir-1 / elig-1s / elig-1d — no letter or stake without matched, complete player history on soccer / tennis (lane B expansion-elig-1204; branch claude/expansion-elig-1204; containment holds, NO model tag change, NOT deployed)
+## elig-1 / hc-1 / ir-1 / elig-1s / elig-1d / elig-1f / xrg-1 / elig-1p / ecw-1 — no letter or stake without matched, complete player history on soccer / tennis (lane B expansion-elig-1204; branch claude/expansion-elig-1204; containment holds, NO model tag change, NOT deployed)
 
 - **Why:** Codex mandate 2026-12-03: Clara Burel showed A+ 3U on 0 matched games (TENNIS_THIN_LEAN_CAP off). No
   thin-history eligibility band has been chronologically tested at real lines, so the mandate minimum applies: 0 matched
@@ -29,11 +29,26 @@
     (version + stored letter), copied into new receipt payloads.
 - **Preview (offline, saved boards; `PREVIEW.md`):** see the lane's FINAL.md for per-rule counts. Fresh boards 12-04
   00:15Z: tennis 0 letters move; soccer 26 Leans 0.5U -> 0U (elig-1s only).
-- **Open owner / orchestrator calls:** (1) elig-1s 0U vs ua-1 "Every prop, Leans 0.5U"; (2) elig-1f (cap 1-4-game thin
-  letters: Shuai Zhang A+ 3U on 2 matches, Cizek, Naw, Talan Lopatic; soccer Miguel Rodriguez A 2U on 3 games) not built;
-  (3) doubles walk-forward-passed tier (synthetic lines only) is held by elig-1.
-- **Full rollback to main's display:** all four of `EXPANSION_ELIG_1=0`, `EXPANSION_COVERAGE_HOLD=0` (sports worker),
-  `EXPANSION_ELIG_ZERO_STAKE=0`, `EXPANSION_ELIG_DISPLAY=0` (esports web), plus `EXPANSION_INGEST_RAMP=0` (sports worker)
+- **Round 2 (definitions: `PREREG_ADDENDUM_3.md`, sha256 d839fd93…, written before any round-2 code change):**
+  - `elig-1f` `EXPANSION_ELIG_FAILED_THIN` (sports worker, default ON, rollback `=0`): a thin row with 1-4 player games whose
+    walk-forward tier never passed (failed / close / untested; every tennis thin path) -> Lean 0U (`lean_cap` keeps letter,
+    games, tier). After elig-1 / hc-1. Live examples: Shuai Zhang A+ 3U on 2 matches, Cizek, Naw, Talan Lopatic.
+  - `xrg-1` `EXPANSION_RATIO_GUARD` (sports worker, default ON, rollback `=0`): a letter at p_side >= 0.85 with the projection
+    over 2x the line (Over) or under half of it (Under), line >= 1 (extreme_check / rg-1203 constants) -> Lean 0U. Ratio-specific
+    settled evidence is 4 rows (inconclusive); the hold rests on the owner's extreme-chance gate and the >= 85% band missing at
+    real lines (tennis 63% hit vs 90% printed, soccer 70% vs 93%; `r2/band_evidence.json`). Live: Mina Hodzic BP UD 1.5 Over
+    86.9% A+ (6 matches, proj 3.75), Karim Adeyemi shots PP 3.5 Under 86.3% A+ (15 games, proj 1.5).
+  - `elig-1p` `EXPANSION_ELIG_PASSED_STAKE` (web, default ON, rollback `=0` = ua-1 table stake): a 1-4-game thin letter whose
+    tier passed (synthetic lines only) keeps letter and chance at its registered stake rule's 0U. Live: Miguel Rodriguez A 2U -> A 0U.
+  - `ecw-1` `EXPANSION_CHANCE_WITHHOLD` (web, default ON, rollback `=0`): a held soccer / tennis line (no player games, hc-1,
+    elig-1f / failed-tier thin, xrg-1 / ratio) shows no chance on board, card, comparisons, receipts; it cannot be tracked;
+    the row names its hold (`hold.short`). Same record contract as lane A2's cw-1204 (`chance_withheld`); A2's JS renders it.
+- **Open owner / orchestrator calls:** (1) elig-1s 0U and elig-1p 0U vs ua-1 "Every prop, Leans 0.5U"; (2) doubles
+  walk-forward-passed tier (synthetic lines only) is held by elig-1; (3) the >= 85% band (all paths) misses at real lines
+  by ~25 points in both sports: a projection / calibration fix, not built here.
+- **Full rollback to main's display:** `EXPANSION_ELIG_1=0`, `EXPANSION_COVERAGE_HOLD=0`, `EXPANSION_ELIG_FAILED_THIN=0`,
+  `EXPANSION_RATIO_GUARD=0` (sports worker), `EXPANSION_ELIG_ZERO_STAKE=0`, `EXPANSION_ELIG_DISPLAY=0`,
+  `EXPANSION_ELIG_PASSED_STAKE=0`, `EXPANSION_CHANCE_WITHHOLD=0` (esports web), plus `EXPANSION_INGEST_RAMP=0` (sports worker)
   for research rows.
 
 ## os-3 — unavailable sides and one-sided offers (owner 2026-12-01 item 4; branch claude/sides-1201; display / serving layer, NO model tag change)

@@ -24,7 +24,8 @@ from sports.tests.test_expansion_stats_1120 import GOLDEN, facts_with
 ROOT = Path(__file__).resolve().parents[2]
 MAIN = 'a3c58dafe89ec1cccaa66465395fbaf926131232'   # origin/main this lane branched from
 KING = 'soccer:player:espn:409541'
-FLAGS = ('EXPANSION_ELIG_1', 'EXPANSION_COVERAGE_HOLD', 'SOCCER_FM_LINK_1203', 'TENNIS_THIN_LEAN_CAP', 'SOCCER_SA_INPUTS',
+HOLD_FLAGS = ('EXPANSION_ELIG_1', 'EXPANSION_COVERAGE_HOLD', 'EXPANSION_ELIG_FAILED_THIN', 'EXPANSION_RATIO_GUARD')
+FLAGS = (*HOLD_FLAGS, 'SOCCER_FM_LINK_1203', 'TENNIS_THIN_LEAN_CAP', 'SOCCER_SA_INPUTS',
          'SOCCER_XCOMP_HISTORY', 'SOCCER_PRIOR_SHRINK', 'TENNIS_HISTORY_DEPTH', 'TENNIS_UD_CHANCE_LETTER', 'SOCCER_GA_PRIOR',
          'TENNIS_POP_SHRINK', 'SOCCER_FM_ZERO_FILL')
 
@@ -36,8 +37,13 @@ def _flags(monkeypatch):
 
 
 def off(monkeypatch):
-    monkeypatch.setenv('EXPANSION_ELIG_1', '0')
-    monkeypatch.setenv('EXPANSION_COVERAGE_HOLD', '0')
+    for k in HOLD_FLAGS:
+        monkeypatch.setenv(k, '0')
+
+
+def on(monkeypatch):
+    for k in HOLD_FLAGS:
+        monkeypatch.delenv(k, raising=False)
 
 
 def _stamp(i):
@@ -373,12 +379,25 @@ def replay_cases():
         o = doubles_offer(stat=stat, line=line)
         o['platform'] = 'underdog'
         cases[f'doubles_{stat}'] = (o, doubles.facts(o, fx, NOW))
+    cases.update(ROUND2_CASES())
     return cases
+
+
+def ROUND2_CASES():   # noqa: N802 - round 2 (PREREG_ADDENDUM_3): elig-1f tiers, a passed tier, xrg-1 both sides
+    return {'soccer_saves_2': soccer('saves', 1.5, values=[4, 5], role='Goalkeeper'),          # thin-1 failed
+            'soccer_sot_3_passed': soccer('shots_on_target', 0.5, values=[0, 0, 0], role='Defender'),   # thin-1 passed
+            'soccer_passes_3_close': soccer('passes_attempted', 30.5, values=[60, 62, 58], source='fotmob'),   # thin-2 close
+            'tennis_aces_2': tennis('aces', 1.5, values=[8, 9], comp='atp'),                   # thin-t2 failed
+            'hodzic_shape': tennis('breakpoints_won', 1.5, values=[4, 3, 5, 4, 3, 4]),        # count, 6 matches, Over
+            'soccer_shots_ratio_under': soccer('shots', 3.5, values=[1, 0, 2, 1, 1, 0, 2, 1])}   # count, Under
 
 
 EXPECTED_ON_DIFF = {   # case -> lean_cap version the flags-ON forecast carries (every other case: identical to main)
     'zero_fantasy_tennis_21.5': 'elig-1', 'zero_breakpoints_won_2.5': 'elig-1', 'zero_breakpoints_won_4.5': 'elig-1',
-    'zero_t1': 'elig-1', 'thin_bp_2': 'hc-1', 'soccer_fm_3': 'hc-1', 'doubles_sets_played': 'elig-1', 'thin_bp_cut': 'hc-1'}
+    'zero_t1': 'elig-1', 'thin_bp_2': 'hc-1', 'soccer_fm_3': 'hc-1', 'doubles_sets_played': 'elig-1', 'thin_bp_cut': 'hc-1',
+    # round 2: thin_bp_2_new (2 matches, 3 stored - not a coverage gap) is now an elig-1f failed-tier row
+    'thin_bp_2_new': 'elig-1f', 'soccer_saves_2': 'elig-1f', 'soccer_passes_3_close': 'elig-1f', 'tennis_aces_2': 'elig-1f',
+    'hodzic_shape': 'xrg-1', 'soccer_shots_ratio_under': 'xrg-1'}
 
 
 def test_flags_off_replay_is_byte_identical_to_main_and_on_diff_is_pinned(monkeypatch):
@@ -387,8 +406,7 @@ def test_flags_off_replay_is_byte_identical_to_main_and_on_diff_is_pinned(monkey
     off(monkeypatch)
     for name, (offer, facts) in cases.items():
         assert model.make_forecast(offer, copy.deepcopy(facts), NOW) == main.make_forecast(offer, copy.deepcopy(facts), NOW), name
-    monkeypatch.delenv('EXPANSION_ELIG_1')
-    monkeypatch.delenv('EXPANSION_COVERAGE_HOLD')
+    on(monkeypatch)
     moved = {}
     for name, (offer, facts) in cases.items():
         new, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
@@ -396,7 +414,9 @@ def test_flags_off_replay_is_byte_identical_to_main_and_on_diff_is_pinned(monkey
         if new != old:
             moved[name] = new['lean_cap']['version']
             assert new['grade'] == policy.LEAN and new['lean_cap']['model_letter'] == old['grade']
-            assert {k for k in new.keys() | old.keys() if new.get(k) != old.get(k)} <= {'grade', 'lean_cap', 'grade_reason', 'id'}
+            # xrg-1 on a count row also sets the stored units None -> 0.0 (the thin rows already hold 0.0)
+            allowed = {'grade', 'lean_cap', 'grade_reason', 'id'} | ({'units'} if moved[name] == 'xrg-1' else set())
+            assert {k for k in new.keys() | old.keys() if new.get(k) != old.get(k)} <= allowed, name
     assert moved == EXPECTED_ON_DIFF
 
 
@@ -479,6 +499,13 @@ OFF_IDS = {
     'doubles_games_played': 'af99f7617c40d0fb8a0b9ad981feaa3528cac79446f4980c9e5919fb51f8f01f',
     'thin_bp_surface': 'b97aa13911df649ee8263b522babcdb588acc7ba8af547fe487d89ef4c4f3a28',
     'thin_bp_cut': '2e4cd525a1af65df12d3ea5019056171cd305e863e07b20ec91a4aa07269e95f',     # = thin_bp_2 (facts keys never enter ids)
+    # round 2 cases (flags off = main a3c58daf, checked with git show when this pin was written)
+    'soccer_saves_2': 'ad84e972e421590b1c3842859c6d5f534e39d89ec1e4f0008ea252d8542d8ea4',
+    'soccer_sot_3_passed': 'b84e9a9298d6c97c6a0dba93f52b3797d35991576075a0bd987738d1329d6438',
+    'soccer_passes_3_close': 'edb67ec297637ce0ad5935efa799e5f86766e9d04fa1be4c87b838f4cf63bdd2',   # = soccer_fm_3 (facts keys)
+    'tennis_aces_2': '04bc51ac0a07366ebdd52b4bce678f8818f52ee71556d391b43cea5bfa8f7735',
+    'hodzic_shape': '99ac4908f9153e50f3ae44fa5a5e8689c874e00b2753bbdeefe86b335ad0cf47',
+    'soccer_shots_ratio_under': '93eca76aada4a7b7501117181eafd4c7bbd2093ec4c01e501338ea2dad8587e8',
 }
 
 
@@ -486,10 +513,9 @@ def test_flags_off_ids_pinned_without_git(monkeypatch):
     off(monkeypatch)
     got = {name: model.make_forecast(o, copy.deepcopy(f), NOW)[0]['id'] for name, (o, f) in replay_cases().items()}
     assert got == OFF_IDS
-    monkeypatch.delenv('EXPANSION_ELIG_1')
-    monkeypatch.delenv('EXPANSION_COVERAGE_HOLD')
-    on = {name: model.make_forecast(o, copy.deepcopy(f), NOW)[0]['id'] for name, (o, f) in replay_cases().items()}
-    assert {k for k in on if on[k] != OFF_IDS[k]} == set(EXPECTED_ON_DIFF)
+    on(monkeypatch)
+    now_on = {name: model.make_forecast(o, copy.deepcopy(f), NOW)[0]['id'] for name, (o, f) in replay_cases().items()}
+    assert {k for k in now_on if now_on[k] != OFF_IDS[k]} == set(EXPECTED_ON_DIFF)
 
 
 def test_gated_link_does_not_flap_when_a_new_espn_appearance_is_not_read_yet():
@@ -815,3 +841,153 @@ def test_a_cut_entry_is_retried_every_run():
     entry = {'identity': {'competition': 'eng.1'}, 'checked_at': '2026-11-17T22:59:00Z', 'stats_complete': False}
     now = datetime(2026, 11, 17, 23, tzinfo=timezone.utc).timestamp()
     assert not research._fresh(entry, now) and research._fresh(dict(entry, stats_complete=True), now)
+
+
+# ---------------------------------------------------------------- round 2 (PREREG_ADDENDUM_3): elig-1f, xrg-1, mirrors, ir-1
+
+FAILED_CASES = {   # name -> (offer, facts, tier): a thin row with 1-4 player games whose walk-forward tier never passed
+    'soccer thin-1 saves (failed)': (*soccer('saves', 1.5, values=[4, 5], role='Goalkeeper'), 'failed'),
+    'soccer thin-2 tackles (failed)': (*soccer('tackles', 0.5, values=[3, 4], source='fotmob'), 'failed'),
+    'soccer thin-2 passes (close)': (*soccer('passes_attempted', 30.5, values=[60, 62, 58], source='fotmob'), 'close'),
+    'tennis thin-t2 aces (failed)': (*tennis('aces', 1.5, values=[8, 9], comp='atp'), 'failed'),
+    'tennis thin-t2 break points (failed)': (*tennis('breakpoints_won', 2.5, values=[5, 6],
+                                                    stats_facts=[{'stat': 'games_played', 'games': 3}]), 'failed'),
+}
+
+
+@pytest.mark.parametrize('name', sorted(FAILED_CASES))
+def test_elig1f_thin_rows_with_1_to_4_games_whose_tier_never_passed_carry_no_letter(monkeypatch, name):
+    offer, facts, tier = FAILED_CASES[name]
+    off(monkeypatch)
+    before, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+    assert before['grade'] not in (None, policy.LEAN) and 1 <= before['thin_model']['games'] <= 4     # a live-shape letter
+    assert before['thin_model']['tier'] == tier
+    on(monkeypatch)
+    after, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+    assert (after['grade'], after['units']) == (policy.LEAN, 0.0)
+    assert after['lean_cap'] == {'version': 'elig-1f', 'model_letter': before['grade'],
+                                 'games': before['thin_model']['games'], 'tier': tier}
+    assert after['grade_reason'] == [*before['grade_reason'], elig.FAILED_REASON]
+    for k in ('side', 'p_side', 'p_over', 'p_under', 'p_push', 'projection', 'sample'):
+        assert after[k] == before[k]                       # containment: never the side, chance or projection
+    monkeypatch.setenv('EXPANSION_ELIG_FAILED_THIN', '0')
+    assert model.make_forecast(offer, copy.deepcopy(facts), NOW)[0] == before   # its own rollback alone
+
+
+def test_elig1f_component_untested_and_failed_tiers_and_tennis_thin_t1(monkeypatch):
+    """The component paths and thin-t1 read the same thin_model.tier (untested first_half_goals is 'never passed')."""
+    assert stats.THIN_COMPONENT['first_half_goals']['tier'] == 'untested'
+    assert stats.THIN_COMPONENT['fantasy_outfield']['tier'] == 'failed'
+    fitted = {'thin_model': {'version': 'thin-2', 'games': 2, 'tier': 'untested'}, 'component_model': 'first_half_goals'}
+    assert elig.failed_thin(fitted, model.MIN_GAMES)
+    assert elig.failed_thin({'thin_model': {'version': 'thin-t1', 'games': 3, 'tier': 'failed'}}, model.MIN_GAMES)
+    assert elig.failed_thin({'thin_model': {'version': 'thin-1', 'games': 4}}, model.MIN_GAMES)     # no tier = never passed
+    for not_held in ({'thin_model': {'games': 3, 'tier': 'passed'}}, {'thin_model': {'games': 0, 'tier': 'failed'}},
+                     {'thin_model': {'games': 5, 'tier': 'failed'}}, {'sample': 3},
+                     {'thin_model': {'games': 2, 'tier': 'failed'}, 'doubles_model': {}}):
+        assert not elig.failed_thin(not_held, model.MIN_GAMES)
+
+
+def test_passed_tier_thin_letter_is_kept_by_the_forecast(monkeypatch):
+    """Miguel Rodriguez shape (thin-1 shots on target, passed on synthetic lines, 3 games): the forecast keeps its letter and its
+    stored 0U ("stakes wait for settled real lines"); only the member stake layer (elig-1p) shows 0U."""
+    offer, facts = soccer('shots_on_target', 0.5, values=[0, 0, 0], role='Defender')
+    f, _ = model.make_forecast(offer, facts, NOW)
+    assert f['thin_model']['tier'] == 'passed' and f['thin_model']['games'] == 3
+    assert f['grade'] not in (None, policy.LEAN) and 'lean_cap' not in f
+    assert f['units'] == 0.0 and f['stake_reason'] == model.THIN_REASONS['passed']
+
+
+def test_xrg1_ratio_guard_holds_extreme_far_from_line_letters_both_sides(monkeypatch):
+    for name, side in (('hodzic_shape', 'over'), ('soccer_shots_ratio_under', 'under')):
+        offer, facts = ROUND2_CASES()[name]
+        off(monkeypatch)
+        before, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+        assert before['side'] == side and before['p_side'] >= 0.85 and before['sample'] >= 5 and not before.get('thin_model')
+        ratio = before['projection'] / before['line']
+        assert ratio > 2 if side == 'over' else ratio < 0.5
+        on(monkeypatch)
+        after, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+        assert (after['grade'], after['units']) == (policy.LEAN, 0.0)
+        assert after['lean_cap'] == {'version': 'xrg-1', 'model_letter': before['grade'], 'projection': before['projection'],
+                                     'line': before['line']}
+        assert after['p_side'] == before['p_side'] and after['projection'] == before['projection']
+        monkeypatch.setenv('EXPANSION_RATIO_GUARD', '0')
+        assert model.make_forecast(offer, copy.deepcopy(facts), NOW)[0] == before
+
+
+@pytest.mark.parametrize('p,proj,line,side,held', [
+    (0.85, 3.01, 1.5, 'over', True), (0.8499, 3.5, 1.5, 'over', False), (0.9, 3.0, 1.5, 'over', False),   # > 2x, not >=
+    (0.9, 0.74, 1.5, 'under', True), (0.9, 0.75, 1.5, 'under', False), (0.95, 0.1, 0.5, 'under', False),   # line >= 1
+    (0.95, 0.4, 1.0, 'under', True), (0.95, 9.0, 1.5, 'under', False), (0.95, None, 1.5, 'over', False)])
+def test_xrg1_boundaries_are_the_extreme_check_constants(p, proj, line, side, held):
+    f = {'p_side': p, 'projection': proj, 'line': line, 'side': side}
+    assert elig.ratio_extreme(f) is held
+    import workspace_expansion as wx
+    assert wx.ratio_extreme(f) is held                    # the web mirror agrees on every boundary
+
+
+def test_round2_holds_run_after_step4_so_step4_rows_keep_their_bytes(monkeypatch):
+    """A 0-game row is elig-1's and a coverage gap is hc-1's whatever the round-2 flags say (same bytes / ids as step 4)."""
+    for name in ('zero_fantasy_tennis_21.5', 'thin_bp_2', 'soccer_fm_3', 'thin_bp_cut'):
+        offer, facts = replay_cases()[name]
+        on(monkeypatch)
+        a, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+        monkeypatch.setenv('EXPANSION_ELIG_FAILED_THIN', '0')
+        monkeypatch.setenv('EXPANSION_RATIO_GUARD', '0')
+        b, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+        assert a == b and a['lean_cap']['version'] == EXPECTED_ON_DIFF[name]
+
+
+def test_carry_declines_a_failed_tier_or_ratio_letter_on_and_off_the_board(monkeypatch):
+    inputs = model.forecast_inputs()
+    for name in ('soccer_saves_2', 'hodzic_shape'):
+        offer, facts = ROUND2_CASES()[name]
+        off(monkeypatch)
+        stored, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)      # a pre-round-2 publication with its letter
+        assert elig.carry_ok(stored, None, inputs, model.MIN_GAMES)            # flags off: main's carry
+        on(monkeypatch)
+        assert not elig.carry_ok(stored, None, inputs, model.MIN_GAMES)        # off the board (no research entry)
+        assert not elig.carry_ok(stored, facts, inputs, model.MIN_GAMES)       # on the board
+    offer, facts = ROUND2_CASES()['soccer_sot_3_passed']
+    stored, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+    assert elig.carry_ok(stored, None, inputs, model.MIN_GAMES)                # a passed-tier letter is carried
+
+
+def test_web_mirrors_the_round2_constants():
+    import workspace_expansion as wx
+    assert wx.ELIG_HOLD_VERSIONS == elig.HOLD_VERSIONS
+    assert (wx.RATIO_P_MIN, wx.RATIO_LOW, wx.RATIO_HIGH, wx.RATIO_MIN_LINE) == (
+        elig.RATIO_P_MIN, elig.RATIO_LOW, elig.RATIO_HIGH, elig.RATIO_MIN_LINE)
+    assert wx.ELIG_PASSED_TIER == elig.PASSED_TIER and wx.ELIG_MIN_GAMES == model.MIN_GAMES
+    assert wx.TT_CAP_VERSION == model.TENNIS_CAP_VERSION
+    for name, (offer, facts) in ROUND2_CASES().items():   # the web's held kind = the worker's hold on the same stored forecast
+        f, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
+        kind = {'elig-1f': 'failed', 'xrg-1': 'ratio'}.get((f.get('lean_cap') or {}).get('version'))
+        assert wx.elig_hold(f) == kind, name
+        assert wx.elig_passed(f) is (name == 'soccer_sot_3_passed'), name
+
+
+def test_ir1_declaration_strips_nothing_that_existed_and_borrowed_rows_only_get_fewer(tmp_path):
+    """ir-1 pre-ship invariant (FINAL step 4 blocker 7): a ramp is declared only for a store holding no stat row of that source,
+    so at declaration the strip removes nothing research read from that store. strip() filters by source across the list: a
+    row borrowed from another competition (xc-1, inactive: XCOMP_PASSED_TARGETS is empty) of the ramping source is dropped
+    too - only ever fewer games (toward Lean), never a letter."""
+    import sqlite3
+    from sports import expansion_ingest as ingest
+    root = tmp_path / 'exp'
+    store = root / 'soccer' / 'eng.1'
+    store.mkdir(parents=True)
+    con = sqlite3.connect(store / 'canonical.db')
+    con.execute("CREATE TABLE records (kind TEXT, source TEXT)")
+    con.execute("INSERT INTO records VALUES ('stat', 'espn')")
+    con.commit()
+    con.close()
+    sport_dir = root / 'soccer'
+    assert ingest.collector_pass(sport_dir, {'eng.1': (40, 0)}, 'fotmob', '2026-12-04T03:00:00Z') == {'eng.1'}
+    assert not ingest.collector_pass(sport_dir, {'eng.1': (40, 0)}, 'espn', '2026-12-04T03:00:00Z')   # espn rows exist
+    native = [{'event_id': f'e{i}', 'source': 'espn', 'value': 1} for i in range(6)]
+    assert ingest.strip(native, ingest.incomplete(ingest.load(sport_dir), 'eng.1')) == native   # nothing that existed
+    borrowed = native + [{'event_id': 'x1', 'source': 'fotmob', 'competition': 'esp.1', 'value': 9}]
+    assert ingest.strip(borrowed, frozenset({'fotmob'})) == native
+    assert model.XCOMP_PASSED_TARGETS == frozenset()

@@ -46,7 +46,8 @@ def key():
     elig-1s (soccer / tennis held rows at 0U) joins the same way: nothing at its default."""
     import offer_sides
     return (("ua", enabled()) + offer_sides.key() + (() if elig_zero_stake_on() else (("e1s", False),)) +
-            (() if elig_display_on() else (("e1d", False),)))
+            (() if elig_display_on() else (("e1d", False),)) + (() if elig_passed_stake_on() else (("e1p", False),)) +
+            (() if expansion_chance_withhold_on() else (("ecw", False),)))
 
 
 ELIG_ZERO_VERSION = "elig-1s"
@@ -57,6 +58,24 @@ def elig_zero_stake_on():
     show a 0U stake (not the Lean floor). Default ON as a containment hold (binding mandate "Lean, 0U"; it overrides ua-1's
     "Leans 0.5U" for these rows only - an open owner call). EXPANSION_ELIG_ZERO_STAKE=0 restores ua-1 exactly."""
     return os.environ.get("EXPANSION_ELIG_ZERO_STAKE", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+ELIG_PASSED_VERSION = "elig-1p"
+EXPANSION_WITHHOLD_VERSION = "ecw-1"
+
+
+def elig_passed_stake_on():
+    """elig-1p (expansion-elig-1204 round 2, PREREG_ADDENDUM_3 section 2): a soccer / tennis letter on a thin line with 1-4 player
+    games whose walk-forward tier passed (synthetic lines only) keeps its letter and shows the tested stake rule's 0U ("stakes
+    wait for settled real lines"), not ua-1's table stake. Default ON; EXPANSION_ELIG_PASSED_STAKE=0 restores ua-1 for these rows."""
+    return os.environ.get("EXPANSION_ELIG_PASSED_STAKE", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def expansion_chance_withhold_on():
+    """ecw-1 (expansion-elig-1204 round 2, PREREG_ADDENDUM_3 section 4): a held soccer / tennis line (no player games, coverage
+    gap, a few-games model that never passed its test, or a >= 85% chance with the projection over 2x / under half the line)
+    shows no chance anywhere a member reads it. Default ON; EXPANSION_CHANCE_WITHHOLD=0 shows the chances again."""
+    return os.environ.get("EXPANSION_CHANCE_WITHHOLD", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def table_units(letter, table=ESPORTS):

@@ -194,6 +194,10 @@ elig-1s / elig-1d"); frozen definitions in `cs2_scout_ops/logs/expansion_elig_12
 | hc-1 | `EXPANSION_COVERAGE_HOLD` (ON) | thin row with < 5 stored input rows while the player has 5+ stored games, or an incomplete stat-facts read -> Lean 0U; gated links only after a complete re-read |
 | ir-1 | `EXPANSION_INGEST_RAMP` (ON) | a source still reading a competition's backlog (collector-declared) is left out of research |
 | elig-1s | `EXPANSION_ELIG_ZERO_STAKE` (ON) | held / 0-game rows 0U (ua-1 Lean 0.5U when =0; owner call) |
-| elig-1d | `EXPANSION_ELIG_DISPLAY` (ON) | carried pre-elig 0-game letters shown as Lean; held rows state the model sample |
+| elig-1d | `EXPANSION_ELIG_DISPLAY` (ON) | carried pre-elig letters on held lines shown as Lean; held rows state the model sample |
+| elig-1f | `EXPANSION_ELIG_FAILED_THIN` (ON) | thin row, 1-4 player games, walk-forward tier never passed (failed / close / untested) -> Lean 0U |
+| xrg-1 | `EXPANSION_RATIO_GUARD` (ON) | a letter at >= 85% with the projection over 2x / under half the line (line >= 1) -> Lean 0U |
+| elig-1p | `EXPANSION_ELIG_PASSED_STAKE` (ON) | 1-4-game thin letter of a passed tier: letter and chance kept, stake 0U (owner call vs ua-1) |
+| ecw-1 | `EXPANSION_CHANCE_WITHHOLD` (ON) | held lines show no chance (board, card, comparisons, receipts), cannot be tracked, and name their hold |
 
-Thin rows with 1-4 games and complete history keep the model letter (elig-1f, not built: owner call).
+Thin rows with 1-4 games of a PASSED tier keep the model letter at 0U (elig-1p); no thin row's letter is a tested stake.

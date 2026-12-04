@@ -10,6 +10,10 @@ plan is in that folder (INVESTIGATION.md section 5).
 
   elig-1  EXPANSION_ELIG_1           default ON (containment), rollback =0
   hc-1    EXPANSION_COVERAGE_HOLD    default ON (containment), rollback =0
+  elig-1f EXPANSION_ELIG_FAILED_THIN default ON (containment), rollback =0 - a thin row with 1-4 player games whose walk-forward
+          tier never passed (failed / close / untested) carries no letter (PREREG_ADDENDUM_3 section 1)
+  xrg-1   EXPANSION_RATIO_GUARD      default ON (containment), rollback =0 - a letter printed at >= 85% whose projection is over
+          2x the line (Over) or under half of it (Under), line >= 1 (extreme_check / rg-1203 constants; PREREG_ADDENDUM_3 s.3)
 
 Called from expansion_forecasts.make_forecast after its own caps (thin-3, tt-cap-1, doubles-1), so a row those already
 took to Lean keeps its bytes and id, and from expansion_forecasts.publish's carry paths (carry_ok). The member stake layer
@@ -20,12 +24,19 @@ import os
 
 ZERO_VERSION = 'elig-1'
 COVERAGE_VERSION = 'hc-1'
-HOLD_VERSIONS = (ZERO_VERSION, COVERAGE_VERSION)
+FAILED_VERSION = 'elig-1f'
+RATIO_VERSION = 'xrg-1'
+HOLD_VERSIONS = (ZERO_VERSION, COVERAGE_VERSION, FAILED_VERSION, RATIO_VERSION)
+PASSED_TIER = 'passed'
+# xrg-1: extreme_check.py rule (a) / sports board_view rg-1203 constants (not tuned here)
+RATIO_P_MIN, RATIO_LOW, RATIO_HIGH, RATIO_MIN_LINE = 0.85, 0.5, 2.0, 1.0
 LEAN = 'Lean'
 SOURCES = ('espn', 'fotmob', 'thescore', '365scores')
 ZERO_REASON = 'Lean: no player games in the model at this stat.'
 COVERAGE_REASON = 'Lean: under 5 player games in the model at this stat while the player has 5 or more stored games.'
 INCOMPLETE_REASON = 'Lean: under 5 player games in the model at this stat; the player history read was not complete.'
+FAILED_REASON = 'Lean: under 5 player games in the model at this stat and the few-games model did not pass its walk-forward test.'
+RATIO_REASON = 'Lean: printed chance of 85% or more with the projection over twice or under half the line.'
 
 
 def _on(name):
@@ -38,6 +49,34 @@ def zero_on():
 
 def coverage_on():
     return _on('EXPANSION_COVERAGE_HOLD')
+
+
+def failed_on():
+    return _on('EXPANSION_ELIG_FAILED_THIN')
+
+
+def ratio_on():
+    return _on('EXPANSION_RATIO_GUARD')
+
+
+def failed_thin(fitted, min_games=5):
+    """elig-1f: a thin, non-doubles row with 1 to min_games-1 player games whose walk-forward tier is not 'passed'
+    (failed, close, untested or missing: never passed)."""
+    thin = (fitted or {}).get('thin_model') or {}
+    games = thin.get('games')
+    return (bool(thin) and not (fitted or {}).get('doubles_model') and isinstance(games, int) and not isinstance(games, bool)
+            and 1 <= games < min_games and thin.get('tier') != PASSED_TIER)
+
+
+def ratio_extreme(result):
+    """xrg-1: the printed side chance is >= 85% and the projection is over 2x the line (Over) / under half of it (Under)."""
+    try:
+        p, proj, line, side = float(result['p_side']), float(result['projection']), float(result['line']), result['side']
+    except (KeyError, TypeError, ValueError):
+        return False
+    if p < RATIO_P_MIN or line < RATIO_MIN_LINE:
+        return False
+    return (side == 'over' and proj > RATIO_HIGH * line) or (side == 'under' and proj < RATIO_LOW * line)
 
 
 def zero_history(fitted):
@@ -88,8 +127,8 @@ def _held(result, cap, reason):
             'grade_reason': [*result.get('grade_reason', []), reason]}
 
 
-def apply(result, fitted, facts, inputs, min_games):
-    """The held forecast dict (a new dict) or `result` itself when no hold applies."""
+def _apply_step4(result, fitted, facts, inputs, min_games):
+    """elig-1 / hc-1 exactly as step 4 (PREREG.md, PREREG_ADDENDUM_2.md)."""
     grade = result.get('grade')
     if grade in (None, LEAN):
         return result
@@ -109,11 +148,30 @@ def apply(result, fitted, facts, inputs, min_games):
     return result
 
 
+def apply(result, fitted, facts, inputs, min_games):
+    """The held forecast dict (a new dict) or `result` itself when no hold applies. elig-1, hc-1 (step 4, unchanged), then
+    elig-1f and xrg-1 (round 2) on a row still lettered: rows the step-4 holds take keep their bytes and ids."""
+    out = _apply_step4(result, fitted, facts, inputs, min_games)
+    grade = out.get('grade')
+    if grade in (None, LEAN):
+        return out
+    if failed_on() and failed_thin(fitted, min_games):
+        thin = fitted['thin_model']
+        return _held(out, {'version': FAILED_VERSION, 'model_letter': grade, 'games': thin['games'],
+                           'tier': thin.get('tier')}, FAILED_REASON)
+    if ratio_on() and ratio_extreme(out):
+        return _held(out, {'version': RATIO_VERSION, 'model_letter': grade, 'projection': out.get('projection'),
+                           'line': out.get('line')}, RATIO_REASON)
+    return out
+
+
 def carry_ok(entry, facts, inputs, min_games):
     """Addendum 2 section 5: may publish() carry this previous publication? False when it holds a letter the holds above
     would now take to Lean (facts: the offer's current research entry, or None when the offer is not on the board - then
-    only elig-1 can decline it). Both flags off: always True (main's carry)."""
-    if not isinstance(entry, dict) or entry.get('grade') in (None, LEAN) or not (zero_on() or coverage_on()):
+    elig-1, elig-1f and xrg-1 can decline it from the stored entry alone). Every flag off: always True (main's carry)."""
+    if (not isinstance(entry, dict) or entry.get('grade') in (None, LEAN) or
+            not (zero_on() or coverage_on() or failed_on() or ratio_on())):
         return True
-    probe = {'grade': entry['grade'], 'stat': entry.get('stat'), 'grade_reason': []}
+    probe = {'grade': entry['grade'], 'stat': entry.get('stat'), 'grade_reason': [],
+             **{k: entry.get(k) for k in ('p_side', 'projection', 'line', 'side')}}
     return apply(probe, entry, facts if isinstance(facts, dict) else None, inputs, min_games)['grade'] == entry['grade']

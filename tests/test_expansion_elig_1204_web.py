@@ -2,7 +2,10 @@
   elig-1s  EXPANSION_ELIG_ZERO_STAKE  0U, never the ua-1 Lean floor (=0: the Lean floor, owner's "Leans 0.5U")
   elig-1d  EXPANSION_ELIG_DISPLAY     a carried pre-elig letter on a no-player-games line is shown as Lean on board AND card; the
                                       stake reason states the model's own sample. Independent of elig-1s.
-Both =0: main's display exactly. Root tests (the web process never imports sports/); the hold-version mirror is pinned in
+Round 2 (PREREG_ADDENDUM_3):
+  ecw-1    EXPANSION_CHANCE_WITHHOLD  a held line shows no chance (lane A2's cw-1204 record contract) and names its hold
+  elig-1p  EXPANSION_ELIG_PASSED_STAKE a 1-4-game passed-tier letter keeps letter + chance at the tested 0U
+All four =0: main's display exactly. Root tests (the web process never imports sports/); the hold-version mirror is pinned in
 sports/tests/test_expansion_elig_1204.py."""
 import copy
 import json
@@ -15,16 +18,24 @@ from tests.test_expansion_main_board import adapter, expansion, forecast_fixture
 from tests.test_upgrade_browser import env  # noqa: F401 (fixture the expansion fixture needs)
 
 
+WEB_FLAGS = ('EXPANSION_ELIG_ZERO_STAKE', 'EXPANSION_ELIG_DISPLAY', 'EXPANSION_ELIG_PASSED_STAKE', 'EXPANSION_CHANCE_WITHHOLD')
+
+
 @pytest.fixture(autouse=True)
 def _flags(monkeypatch):
-    for k in ('EXPANSION_ELIG_ZERO_STAKE', 'EXPANSION_ELIG_DISPLAY', 'SCOUT_UNITS_ALL', 'SCOUT_SIDE_FACTS',
+    for k in (*WEB_FLAGS, 'SCOUT_UNITS_ALL', 'SCOUT_SIDE_FACTS',
               'SCOUT_ONESIDED_STAKE_RULE', 'SOCCER_FM_LINK_1203', 'SOCCER_XCOMP_HISTORY'):
         monkeypatch.delenv(k, raising=False)
 
 
 def both_off(monkeypatch):
-    monkeypatch.setenv('EXPANSION_ELIG_ZERO_STAKE', '0')
-    monkeypatch.setenv('EXPANSION_ELIG_DISPLAY', '0')
+    for k in WEB_FLAGS:                                   # every web flag of this lane off: main's display
+        monkeypatch.setenv(k, '0')
+
+
+def all_on(monkeypatch):
+    for k in WEB_FLAGS:
+        monkeypatch.delenv(k, raising=False)
 
 
 def setup(sport='soccer', **f):
@@ -80,13 +91,13 @@ def test_model_sample_wording_only_on_held_or_no_player_games_rows(monkeypatch):
     offer, research, f = setup(grade='A-', sample=3, thin_model={'version': 'thin-1', 'games': 3, 'tier': 'passed'},
                                stake_tier='passed')
     assert len(research['games']) >= 5                    # the card log holds 20 games, the model read 3
+    monkeypatch.setenv('EXPANSION_ELIG_PASSED_STAKE', '0')         # round 2's elig-1p off: step 4's wording check
     on = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
     assert (on['scout']['grade'], on['scout']['units'], on['scout']['stake_reason']) == ('A-', 1.5, 'Stake 1.5U · new model')
     assert 'elig' not in on['scout']
     both_off(monkeypatch)
     assert wx._record(offer, copy.deepcopy(research), copy.deepcopy(f)) == on
-    monkeypatch.delenv('EXPANSION_ELIG_ZERO_STAKE')
-    monkeypatch.delenv('EXPANSION_ELIG_DISPLAY')
+    all_on(monkeypatch)
     offer, research, f = setup(grade='Lean', sample=3, lean_cap={'version': 'hc-1', 'model_letter': 'A-'},
                                thin_model={'version': 'thin-1', 'games': 3, 'tier': 'passed'}, stake_tier='passed')
     assert shown(offer, research, f) == ('Lean', 0.0, 'Stake 0U · under 5 player games in the model')
@@ -121,8 +132,7 @@ def test_ordinary_rows_and_no_pick_rows_are_untouched(monkeypatch):
     on = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
     both_off(monkeypatch)
     assert wx._record(offer, copy.deepcopy(research), copy.deepcopy(f)) == on
-    monkeypatch.delenv('EXPANSION_ELIG_ZERO_STAKE')
-    monkeypatch.delenv('EXPANSION_ELIG_DISPLAY')
+    all_on(monkeypatch)
     offer, research, f = setup(**ZERO_SOCCER)
     offer = dict(offer, sides={'over': {}})               # one-sided, the model's side is not offered: no stake drawn
     f = dict(f, side='under', p_side=.3)
@@ -151,20 +161,34 @@ def test_board_and_card_show_the_same_letter_stake_and_reason(expansion, monkeyp
 
 def test_flags_join_the_body_cache_key_only_when_off(monkeypatch):
     base = units_all.key()
-    assert not any(isinstance(x, tuple) and x and x[0] in ('e1s', 'e1d') for x in base)
+    assert not any(isinstance(x, tuple) and x and x[0] in ('e1s', 'e1d', 'e1p', 'ecw') for x in base)
     monkeypatch.setenv('EXPANSION_ELIG_ZERO_STAKE', '0')
     assert units_all.key() == base + (('e1s', False),)
     monkeypatch.setenv('EXPANSION_ELIG_DISPLAY', '0')
     assert units_all.key() == base + (('e1s', False), ('e1d', False))
+    monkeypatch.setenv('EXPANSION_ELIG_PASSED_STAKE', '0')
+    monkeypatch.setenv('EXPANSION_CHANCE_WITHHOLD', '0')
+    assert units_all.key() == base + (('e1s', False), ('e1d', False), ('e1p', False), ('ecw', False))
 
 
 def test_member_wording_has_no_status_or_hedge_words():
-    texts = [wx.ELIG_ZERO_REASON, wx.ELIG_COVERAGE_REASON] + [wx.elig_reason(k, s, u) for k in ('zero', 'coverage')
+    kinds = ('zero', 'coverage', 'failed', 'passed', 'ratio')
+    texts = [wx.ELIG_ZERO_REASON, wx.ELIG_COVERAGE_REASON] + [wx.elig_reason(k, s, u) for k in kinds
                                                               for s in ('soccer', 'tennis') for u in (0.0, 0.5)]
     for text in texts:
         low = text.lower()
-        assert text.startswith('Stake ') and ' · ' in text and 'in the model' in low
-        assert not any(w in low for w in ('pending', 'not yet', 'unsure', 'maybe', 'no bet', 'updating', 'waiting', 'test'))
+        assert text.startswith('Stake ') and ' · ' in text and ('in the model' in low or 'far from the line' in low)
+    holds = [wx.hold_of(k, {'side': side, 'projection': 3.75, 'line': 1.5}, s) for k in ('zero', 'coverage', 'failed', 'ratio')
+             for s in ('soccer', 'tennis') for side in ('over', 'under')]
+    texts += [h['short'] for h in holds] + [h['reason'] for h in holds]
+    for text in texts:
+        low = text.lower()
+        assert not any(w in low for w in ('pending', 'not yet', 'unsure', 'maybe', 'no bet', 'updating', 'waiting', 'test',
+                                          'unconfirmed', 'might', 'may '))
+    assert wx.hold_of('ratio', {'side': 'over', 'projection': 3.7499, 'line': 1.5}, 'tennis') == {
+        'short': 'Projection far above line',
+        'reason': "Grader's projection 3.7 is more than twice the line 1.5, so Grader shows no chance on this line."}
+    assert wx.hold_of('zero', {}, 'tennis')['short'] == 'No player matches'
 
 
 # ---------------------------------------------------------------- goldens replay: both web flags OFF = main a3c58daf exactly
@@ -199,6 +223,22 @@ def shapes():
         out[f'{sport}_thin_letter_3'] = (sport, dict(thin(3), grade='A-'))
         out[f'{sport}_thin_lean_3'] = (sport, dict(thin(3), grade='Lean'))
         out[f'{sport}_no_pick'] = (sport, dict(ZERO_SOCCER, side='under', p_side=.3, _one_sided=True))
+        # round 2 (PREREG_ADDENDUM_3)
+        failed = lambda n, **k: dict(sample=n, thin_model={'version': 'thin-t2', 'games': n, 'tier': 'failed'},
+                                     stake_tier='failed', **k)
+        out[f'{sport}_carried_failed_letter_2'] = (sport, failed(2, grade='A+'))
+        out[f'{sport}_failed_lean_2'] = (sport, failed(2, grade='Lean'))
+        out[f'{sport}_elig1f_held'] = (sport, failed(2, grade='Lean', lean_cap={'version': 'elig-1f', 'model_letter': 'A+',
+                                                                               'games': 2, 'tier': 'failed'}))
+        out[f'{sport}_xrg1_held'] = (sport, dict(grade='Lean', sample=6, side='over', p_side=.869, projection=3.75, line=1.5,
+                                                 lean_cap={'version': 'xrg-1', 'model_letter': 'A+', 'projection': 3.75,
+                                                           'line': 1.5}))
+        out[f'{sport}_ratio_policy_lean'] = (sport, dict(grade='Lean', sample=15, side='over', p_side=.9, projection=3.75,
+                                                         line=1.5))
+        out[f'{sport}_ratio_carried_letter'] = (sport, dict(grade='A+', sample=6, side='over', p_side=.869, projection=3.75,
+                                                            line=1.5))
+        out[f'{sport}_near_ratio_letter'] = (sport, dict(grade='A+', sample=6, side='over', p_side=.849, projection=3.75,
+                                                         line=1.5))
     return out
 
 
@@ -217,17 +257,25 @@ def _records(mod, inputs):
     return {name: mod._record(o, copy.deepcopy(r), copy.deepcopy(f)) for name, (o, r, f) in inputs.items()}
 
 
-# both flags ON (defaults): exactly these records change, and only these scout fields
-EXPECTED_WEB_DIFF = {
-    'soccer_thin3_zero_lean': {'units', 'stake_reason', 'elig'},
-    'soccer_carried_zero_letter': {'grade', 'units', 'stake_reason', 'elig'},
-    'soccer_elig1_held': {'units', 'stake_reason', 'elig'},
-    'soccer_hc1_held': {'units', 'stake_reason', 'elig'},
-    'tennis_thin3_zero_lean': {'units', 'stake_reason', 'elig'},
-    'tennis_carried_zero_letter': {'grade', 'units', 'stake_reason', 'elig'},
-    'tennis_elig1_held': {'units', 'stake_reason', 'elig'},
-    'tennis_hc1_held': {'units', 'stake_reason', 'elig'},
-}
+# every flag ON (defaults): exactly these records change, and only these scout fields
+_WITHHELD = {'p_side', 'p_over', 'p_under', 'p_push', 'chance_withheld', 'hold'}      # ecw-1
+EXPECTED_WEB_DIFF = {}
+for _sport in ('soccer', 'tennis'):
+    EXPECTED_WEB_DIFF.update({
+        f'{_sport}_thin3_zero_lean': {'units', 'stake_reason', 'elig'} | _WITHHELD,
+        f'{_sport}_carried_zero_letter': {'grade', 'units', 'stake_reason', 'elig'} | _WITHHELD,
+        f'{_sport}_elig1_held': {'units', 'stake_reason', 'elig'} | _WITHHELD,
+        f'{_sport}_hc1_held': {'units', 'stake_reason', 'elig'} | _WITHHELD,
+        f'{_sport}_thin_letter_3': {'units', 'stake_reason', 'elig'},                  # elig-1p: letter + chance kept, 0U
+        f'{_sport}_carried_failed_letter_2': {'grade', 'units', 'stake_reason', 'elig'} | _WITHHELD,
+        f'{_sport}_failed_lean_2': {'units', 'stake_reason', 'elig'} | _WITHHELD,
+        f'{_sport}_elig1f_held': {'units', 'stake_reason', 'elig'} | _WITHHELD,
+        f'{_sport}_xrg1_held': {'units', 'stake_reason', 'elig'} | _WITHHELD,
+        f'{_sport}_ratio_policy_lean': {'units', 'stake_reason', 'elig'} | _WITHHELD,
+        f'{_sport}_ratio_carried_letter': {'grade', 'units', 'stake_reason', 'elig'} | _WITHHELD,
+    })
+WEB_ON_MAIN_EQUAL = {'soccer_ordinary', 'tennis_ordinary', 'soccer_thin_lean_3', 'tennis_thin_lean_3', 'soccer_no_pick',
+                     'tennis_no_pick', 'soccer_near_ratio_letter', 'tennis_near_ratio_letter'}
 
 
 def test_web_flags_off_replay_equals_main_and_on_diff_is_pinned(monkeypatch):
@@ -236,8 +284,7 @@ def test_web_flags_off_replay_equals_main_and_on_diff_is_pinned(monkeypatch):
     both_off(monkeypatch)
     off = _records(wx, inputs)
     assert off == _records(main, inputs)
-    monkeypatch.delenv('EXPANSION_ELIG_ZERO_STAKE')
-    monkeypatch.delenv('EXPANSION_ELIG_DISPLAY')
+    all_on(monkeypatch)
     on = _records(wx, inputs)
     moved = {}
     for name in on:
@@ -247,5 +294,93 @@ def test_web_flags_off_replay_equals_main_and_on_diff_is_pinned(monkeypatch):
             a, b = on[name]['scout'], off[name]['scout']
             moved[name] = {k for k in a.keys() | b.keys() if a.get(k) != b.get(k)}
     assert moved == EXPECTED_WEB_DIFF
+    assert set(on) - set(moved) == WEB_ON_MAIN_EQUAL
     for name in EXPECTED_WEB_DIFF:
-        assert on[name]['scout']['grade'] == 'Lean' and on[name]['scout']['units'] == 0.0
+        sc = on[name]['scout']
+        assert sc['units'] == 0.0
+        if 'thin_letter_3' in name:                       # elig-1p: the passed tier keeps its letter and chance
+            assert sc['grade'] == off[name]['scout']['grade'] and sc['p_side'] == off[name]['scout']['p_side']
+            assert sc['elig']['version'] == 'elig-1p'
+        else:                                             # held: Lean, no chance anywhere, a hold that names why
+            assert sc['grade'] == 'Lean' and sc['chance_withheld'] is True
+            assert all(sc[k] is None for k in ('p_side', 'p_over', 'p_under', 'p_push')) and sc['hold']['short']
+            assert sc['projection'] == off[name]['scout']['projection'] and sc['side'] == off[name]['scout']['side']
+            assert 'ecw-1' in sc['elig']['version']
+
+
+# ---------------------------------------------------------------- round 2 member layer (PREREG_ADDENDUM_3 sections 2, 4)
+
+RODRIGUEZ = dict(grade='A', sample=3, thin_model={'version': 'thin-1', 'games': 3, 'tier': 'passed'}, stake_tier='passed')
+
+
+def test_passed_tier_thin_letter_keeps_letter_and_chance_at_the_tested_0u(monkeypatch):
+    offer, research, f = setup(**RODRIGUEZ)               # Miguel Rodriguez esp.1 SoT U0.5 A 2U on 3 games (ua-1 table)
+    rec = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))['scout']
+    assert (rec['grade'], rec['units'], rec['stake_reason']) == ('A', 0.0, 'Stake 0U · under 5 player games in the model')
+    assert rec['p_side'] == f['p_side'] and not rec.get('chance_withheld') and not rec.get('hold')
+    assert rec['elig'] == {'version': 'elig-1p', 'model_letter': 'A'}
+    monkeypatch.setenv('EXPANSION_ELIG_PASSED_STAKE', '0')               # ua-1's table stake back
+    assert shown(offer, research, f)[:2] == ('A', 2.0)
+
+
+def test_held_tennis_hodzic_shape_shows_no_chance_but_keeps_line_projection_and_history(monkeypatch):
+    offer, research, f = setup('tennis', grade='Lean', sample=6, side='over', p_side=.869, projection=3.75, line=1.5,
+                               lean_cap={'version': 'xrg-1', 'model_letter': 'A+', 'projection': 3.75, 'line': 1.5})
+    rec = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
+    sc = rec['scout']
+    assert sc['chance_withheld'] is True and sc['p_side'] is None and sc['p_over'] is None and sc['p_under'] is None
+    assert sc['hold']['short'] == 'Projection far above line' and sc['grade'] == 'Lean' and sc['side'] == 'over'
+    assert sc['projection'] == 3.75 and rec['offer']['line'] == offer['line'] and rec['history']['l20']
+    assert (sc['units'], sc['stake_reason']) == (0.0, 'Stake 0U · projection far from the line')
+    monkeypatch.setenv('EXPANSION_CHANCE_WITHHOLD', '0')                  # ecw-1 alone back: the chance shows again
+    sc = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))['scout']
+    assert sc['p_side'] == f['p_side'] and 'chance_withheld' not in sc and sc['hold'] is None and sc['units'] == 0.0
+
+
+def test_withheld_line_is_never_tracked_and_receipts_carry_no_chance(monkeypatch):
+    import time
+    from datetime import datetime, timezone
+    offer, research, f = setup('tennis', **BUREL)
+    rec = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
+    assert rec['scout']['chance_withheld'] is True
+    key = (offer['platform'], rec['offer']['offer_id'])
+    snap = {'index': {key: {'rec': rec, 'forecast': f, 'offer': offer, 'research': research}}, 'pending': set(),
+            'feeds': {offer['platform']: {'state': 'ok'}}, 'at': time.time()}
+    monkeypatch.setattr(wx, 'snapshot', lambda srv, sport: snap)
+    leg = {'book': offer['platform'], 'row_id': rec['offer']['offer_id'], 'side': rec['scout']['side'], 'line': offer['line'],
+           'rev': offer['revision'], 'read_rev': rec['scout']['read_rev'], 'shown_p': f['p_side']}
+    out = wx.check_leg(None, leg, 'tennis', datetime.now(timezone.utc))
+    assert out['ok'] is False and 'chance_withheld' in [p['code'] for p in out['problems']]
+    assert wx.payload({'rec': rec}, leg, {})['displayed_p'] is None
+
+
+def test_card_drops_the_chance_of_a_withheld_line_and_board_equals_card(expansion, monkeypatch):  # noqa: F811
+    import server
+    doc = expansion['tennis']
+    offer = doc['offers'][0]
+    research = doc['research'][adapter._key(offer)]
+    doc.setdefault('forecasts', {})[forecast_key(offer)] = dict(forecast_fixture(offer, research), units=0.0, **BUREL)
+    adapter.reset()
+    snap = adapter.snapshot(server, 'tennis')
+    rec = next(r for r in json.loads(snap['body'])['records'] if r['player']['name'] == offer['player'] and
+               r['market']['period'] == 'full_game')
+    assert rec['scout']['chance_withheld'] is True and rec['scout']['p_side'] is None
+    st, card = adapter.line_doc(server, 'tennis', 'prizepicks', rec['offer']['offer_id'])
+    assert st == 200 and 'p_side' not in card['forecast'] and card['record']['scout'] == rec['scout']
+    assert card['forecast']['projection'] == rec['scout']['projection']   # the projection and stats stay
+    monkeypatch.setenv('EXPANSION_CHANCE_WITHHOLD', '0')
+    adapter.reset()
+    snap = adapter.snapshot(server, 'tennis')
+    rec = next(r for r in json.loads(snap['body'])['records'] if r['player']['name'] == offer['player'] and
+               r['market']['period'] == 'full_game')
+    st, card = adapter.line_doc(server, 'tennis', 'prizepicks', rec['offer']['offer_id'])
+    assert rec['scout']['p_side'] is not None and card['forecast']['p_side'] == rec['scout']['p_side']
+
+
+def test_auto_build_excludes_withheld_and_held_rows():
+    import slip_quality
+    offer, research, f = setup('tennis', **BUREL)
+    rec = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
+    from datetime import datetime, timezone
+    why = slip_quality.exclusion(rec, datetime(2026, 1, 1, tzinfo=timezone.utc), None, True)
+    assert why is not None and why != 'invalid'           # never a leg ('chance' / 'grade' / earlier gates)
