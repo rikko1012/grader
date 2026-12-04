@@ -317,13 +317,13 @@ def test_unlinked_fotmob_players_are_listed_for_verified_links(tmp_path):
     body['content']['playerStats']['1']['name'] = 'Unknown Name'
     listing = {'leagues': [{'primaryId': 268, 'matches': [{'id': 44, 'home': body['header']['teams'][0],
                'away': body['header']['teams'][1], 'status': body['header']['status']}]}]}
-    detail.collect_details({'bra.1': {'one': match}}, lambda url, p: body if 'matchDetails' in url else listing,
+    detail.collect_details({'bra.1': {'one': match}}, lambda url, p, page=None: body if '/match/' in url else listing,
                            lambda *a: True, tmp_path)
     saved = json.loads((tmp_path / detail.UNLINKED).read_text())
     assert saved == {}                                      # no FotMob id: nothing to link by
     body['content']['playerStats']['1']['id'] = 777
     detail.collect_details({'bra.1': {'one': dict(match, event_id='two')}},
-                           lambda url, p: body if 'matchDetails' in url else listing, lambda *a: True, tmp_path)
+                           lambda url, p, page=None: body if '/match/' in url else listing, lambda *a: True, tmp_path)
     saved = json.loads((tmp_path / detail.UNLINKED).read_text())
     assert saved['777']['name'] == 'Unknown Name' and saved['777']['competition'] == 'bra.1'
     assert detail.trim_unlinked({'1422593': {'last_seen': NOW}}, datetime(2026, 11, 18, tzinfo=timezone.utc)) == {}
@@ -345,7 +345,7 @@ def test_king_link_off_never_rereads_or_marks_his_matches(tmp_path, monkeypatch)
     # off must leave his matches unmarked, or turning the flag on later would never re-read them
     monkeypatch.delenv('SOCCER_FM_LINK_1203', raising=False)
     asked = []
-    detail.collect_details(king_repair_setup(tmp_path), lambda url, p: asked.append(p) or {'leagues': []},
+    detail.collect_details(king_repair_setup(tmp_path), lambda url, p, page=None: asked.append(p) or {'leagues': []},
                            lambda *a: True, tmp_path)
     assert asked == []
     assert json.loads((tmp_path / 'detail-identity-rechecks.json').read_text()) == {'bidu': detail.IDENTITY_REPAIR}
@@ -354,7 +354,7 @@ def test_king_link_off_never_rereads_or_marks_his_matches(tmp_path, monkeypatch)
 def test_king_link_rereads_only_his_matches_never_repaired_brazil_ones(tmp_path, monkeypatch):
     monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
     asked = []
-    detail.collect_details(king_repair_setup(tmp_path), lambda url, p: asked.append(p) or {'leagues': []},
+    detail.collect_details(king_repair_setup(tmp_path), lambda url, p, page=None: asked.append(p) or {'leagues': []},
                            lambda *a: True, tmp_path)
     assert len(asked) == 1                                  # one date read: the King match is due, nothing else is
     saved = json.loads((tmp_path / 'detail-identity-rechecks.json').read_text())

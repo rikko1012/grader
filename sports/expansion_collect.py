@@ -94,7 +94,7 @@ def _phase(name, sport, catalogs, persist, directory, get, get_text):
 
 def run(sport, catalogs, persist, directory, deadline):
     """-> {phase: {'requests', 'ok', 'rows', 'seconds', 'state', 'errors', ...}}; never raises for a source."""
-    from .expansion_sources import get_json, get_text
+    from .expansion_sources import get_json, get_page, get_text
     out = {}
     for name, max_requests, max_seconds in PHASES[sport]:
         info = {'requests': 0, 'ok': 0, 'rows': 0, 'errors': [], 'state': 'ok'}
@@ -119,9 +119,14 @@ def run(sport, catalogs, persist, directory, deadline):
             info['requests'] += 1
             return max(1.0, min(15.0, end - time.monotonic()))
 
-        def get(url, params, timeout=10):
+        def get(url, params, timeout=10, page=None):
+            # page (R7 fm-pages-1204): a public HTML page read through the same cap / holds -> page(html)
+            def read():
+                if page is not None:
+                    return get_page(sport, url, page, params=params, timeout=min(timeout, gate()), tries=1)
+                return get_json(sport, url, params=params, timeout=min(timeout, gate()), tries=1)
             try:
-                body = get_json(sport, url, params=params, timeout=min(timeout, gate()), tries=1)
+                body = read()
             except net.HttpError as error:
                 # One transient retry, charged against the SAME phase request/time
                 # budget. Never retry access denials or bypass a provider hold.
@@ -129,7 +134,7 @@ def run(sport, catalogs, persist, directory, deadline):
                         or error.not_before is not None or info['requests'] >= max_requests
                         or end - time.monotonic() < 3):
                     raise
-                body = get_json(sport, url, params=params, timeout=min(timeout, gate()), tries=1)
+                body = read()
             info['ok'] += 1
             return body
 
@@ -149,7 +154,7 @@ def run(sport, catalogs, persist, directory, deadline):
         except StopIteration:
             info['state'] = 'budget'
         except (net.HttpError, ValueError, OSError, sqlite3.Error) as e:
-            info['errors'].append(type(e).__name__)
+            info['errors'].append(net.error_label(e))
             info['state'] = 'failed'
         info['seconds'] = round(time.monotonic() - began, 1)
     return out

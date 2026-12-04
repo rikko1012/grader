@@ -1,4 +1,5 @@
-"""Soccer-only detailed stats from FotMob's public /api/data JSON feed.
+"""Soccer-only detailed stats from FotMob (R7 2026-12-04: its /api/data JSON answers 401 to unsigned requests, so the
+same documents are read from its public pages - expansion_fotmob).
 
 Ordinary requests only; no signed-header generation or browser collection.
 Identity requires exact competition, both teams, time, final score and a unique
@@ -251,8 +252,11 @@ def collect_details(catalogs,get,persist,directory,recent=None):
         # One date per batch prevents broad league discovery from consuming the
         # entire request allowance; pending matches resume on the next run.
         if not due:return errors
-        day=due[0]['start'][:10]
-        body=get('https://www.fotmob.com/api/data/matches',{'date':day.replace('-','')})
+        # R7 fm-pages-1204: one competition's season fixtures page replaces the per-date listing (the API's only
+        # by-date view answers 401); the batch is still due[0]'s date, now within due[0]'s competition only.
+        from . import expansion_fotmob
+        day,comp=due[0]['start'][:10],due[0]['competition']
+        body=expansion_fotmob.league(get,expansion_fotmob.league_id(comp))
         pending=[]
         for league in body.get('leagues') or []:
             competition=league_of_listing(league)
@@ -262,19 +266,25 @@ def collect_details(catalogs,get,persist,directory,recent=None):
                 if not identity or not str(row.get('id','')).isdigit():continue
                 match,_=identity
                 pending.append((row,competition,match))
-        # Research never takes a graded slot: within the date the original six (forecast inputs) are requested first.
-        # Stable sort, so with only the six (recent={}) the order is FotMob's listing order exactly as at 53dad0b.
-        pending.sort(key=lambda p:p[1] not in ORIGINAL)
+        # The page holds the competition's whole season, so every due match of it can resolve: requested in `due` order
+        # (never read first, newest first), unrequested ones stay pending for the next run.
+        rank={m['event_id']:i for i,m in enumerate(due)}
+        pending.sort(key=lambda p:rank[p[2]['event_id']])
         matched={m['event_id'] for _,_,m in pending}
         # Unmatched identities wait one day; request-budget interruption leaves
-        # unrequested mapped details pending rather than falsely checked.
+        # unrequested mapped details pending rather than falsely checked. Only the fetched competition's matches of
+        # that date: another league's match was not looked up, so it is never stamped as read.
+        # R7 review: the page covers the current season only - a due final of this competition dated before its first
+        # fixture cannot be on it, so it waits one day like an unmatched one (not a run per stale date, every day).
+        season=expansion_fotmob.first_fixture_day(body)
         for match in due:
-            if match['start'][:10]==day and match['event_id'] not in matched:
+            if match['competition']==comp and match['event_id'] not in matched and (
+                    match['start'][:10]==day or (season and match['start'][:10]<season)):
                 state[match['event_id']]=now_utc()
                 attempted(match)
         for row,competition,match in pending:
             try:
-                detail=get('https://www.fotmob.com/api/data/matchDetails',{'matchId':row['id']})
+                detail=expansion_fotmob.match_details(get,row['id'])
                 if str((detail.get('general') or {}).get('matchId'))!=str(row['id']):
                     raise ValueError('soccer detail identity mismatch')
                 feed=parse_detail(detail,competition,[match],now_utc())
@@ -287,9 +297,9 @@ def collect_details(catalogs,get,persist,directory,recent=None):
             except (net.HttpError,ValueError,OSError) as e:
                 attempted(match)
                 state[match['event_id']]=now_utc()
-                errors.append(type(e).__name__)
+                errors.append(net.error_label(e))
     except (net.HttpError,ValueError,OSError) as e:
-        errors.append(type(e).__name__)
+        errors.append(net.error_label(e))
     finally:
         atomic_json(path,{k:v for k,v in state.items() if (now-parse_utc(v)).total_seconds()<100*86400})
         available_ids = {m['event_id'] for m in available}
