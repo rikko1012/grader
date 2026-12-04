@@ -38,7 +38,7 @@ def test_engine_values_per_stat_with_source_and_label(nba_store):
     out, summ = player_context.build("nba", "basketball", "2025-10-23T02:00:00Z", _wanted(gm, allen))
     sec = out[f"nba:player:espn:{allen}"]
     assert summ["computed"] == 2 and sec["label"] == player_context.CONTEXT_LABEL
-    assert sec["contract"] == "sports-factors/1" and sec["as_of"].startswith("2025-10-23T02:00")
+    assert sec["contract"] == "sports-factors/2" and sec["as_of"].startswith("2025-10-23T02:00")
     rows = {r["key"]: r for r in sec["by_stat"]["rebounds"]}
     assert rows["min_l5"]["value"] == 28.0 and rows["min_l5"]["source"] == "ESPN box score"
     assert all(set(r) >= {"key", "label", "group", "value", "source", "status"} for r in rows.values())

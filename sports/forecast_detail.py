@@ -24,7 +24,9 @@ from . import config
 MARKET_MODELS = ("mc-1", "sharp-1", "sharp-2")
 BASE_FIELDS = {
     "nba": [("ew_min", "Expected minutes (recent weighted)", 1), ("prior_n", "Earlier games in sample", 0),
-            ("absent_share", "Teammates out (share of team minutes)", 2), ("starter_lag", "Started previous game", 0),
+            # absent_share counts only rotation players (20+ expected min, played in the team's last 3 games:
+            # sports/model/featurize.py), so it is not the card's full "Teammates out" list
+            ("absent_share", "Rotation teammates out (share of team minutes)", 2), ("starter_lag", "Started previous game", 0),
             ("rest_days", "Rest days", 1)],
     "nfl": [("prior_n", "Earlier games in sample", 0), ("ew_offense_pct", "Snap share (recent weighted)", 2),
             ("ew_target_share", "Target share (recent weighted)", 2), ("ew_targets", "Targets per game (weighted)", 1),
