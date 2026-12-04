@@ -1369,7 +1369,7 @@ html[data-upgrade] .h-save.u-dialog form>div>button{flex:none;height:auto;min-he
 #u-hub .h-fx-dist i.is-push{background:var(--n-warn-fill)}
 #u-hub .h-fx-more{margin-top:8px}
 #u-hub .h-fx-more>summary{min-height:32px;cursor:pointer;font-size:12px;color:var(--n-t2)}
-.h-odds{min-width:0;margin:0 0 16px}
+section.h-odds{min-width:0;margin:0 0 16px}
 #u-hub .h-odds-table th[scope=row]{font-weight:600;color:var(--n-acc-t);white-space:nowrap}
 #u-hub .h-odds-table td{white-space:nowrap;font-family:var(--n-mono)}
 #u-hub .h-odds-table td.is-best{background:var(--n-over-bg);box-shadow:inset 0 0 0 1px var(--n-over-line2)}

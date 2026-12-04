@@ -231,6 +231,8 @@ def test_every_ladder_fits_a_narrow_phone(browser, live, width):
                 fix_shot(p, f"ladder-{path.strip('/') or 'cs2'}-{width}-{i}") if i == 0 else None
                 wide = p.evaluate("""()=>[...document.querySelectorAll('tr.h-ladder-row .h-ladder')].map(l=>{const b=l.getBoundingClientRect();
                     return {sw:l.scrollWidth,cw:l.clientWidth,acts:[...l.querySelectorAll('.h-ld-act')].map(a=>a.getBoundingClientRect()).filter(a=>a.width&&(a.right>b.right+1||a.left<b.left-1)).length}})""")
+                if not all(x["sw"] <= x["cw"] + 1 and x["acts"] == 0 for x in wide):
+                    fix_shot(p, f"ladder-failed-{path.strip('/') or 'cs2'}-{width}-{i}")
                 assert all(x["sw"] <= x["cw"] + 1 and x["acts"] == 0 for x in wide), (path, width, i, wide)
                 clean(p, "tr.h-ladder-row", (path, width, i, "ladder"))
                 p.locator("#hub-rows [data-hub=ladder][aria-expanded=true]").first.click()

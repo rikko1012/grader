@@ -50,8 +50,11 @@ from __future__ import annotations
 import itertools
 import json
 import random
+import sys
 import time
+from array import array
 from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
 
 from . import grade_rules, snapshots, store
@@ -108,17 +111,42 @@ def cluster_ci(items, stat, reps=1000, seed=7):
     return _ci_end(vals, reps)
 
 
+@lru_cache(maxsize=1)
+def _bootstrap_draws(n, reps, seed):
+    """Reuse the identical RNG stream, never statistics or observations.
+
+    One bounded packed buffer (2 MB payload, under 5 MB during replacement); larger
+    cohorts retain the original streaming path. No Python-int matrix is kept.
+    """
+    if n * reps * array('I').itemsize > 2_000_000:
+        return None
+    rng = random.Random(seed)
+    return array('I', (rng.randrange(n) for _ in range(n * reps)))
+
+
+def _bootstrap_samples(n, reps, seed):
+    # None requests fresh entropy; bytearray is a valid Random seed but is not hashable.
+    key = bytes(seed) if isinstance(seed, bytearray) else seed
+    draws = None if seed is None else _bootstrap_draws(n, reps, key)
+    if draws is None:
+        rng = random.Random(seed)
+        for _ in range(reps):
+            yield [rng.randrange(n) for _ in range(n)]
+    else:
+        view = memoryview(draws)
+        for i in range(reps):
+            yield view[i * n:(i + 1) * n]
+
+
 def ci_mean(per, reps=1000, seed=7):
     """cluster_ci of a mean from per-game value lists (games in sorted key order, None values already left out)."""
     n = len(per)
     if n < 2:
         return None
-    rng = random.Random(seed)
     vals = []
     lens = [len(v) for v in per]
     chain = itertools.chain.from_iterable
-    for _ in range(reps):
-        pick = [rng.randrange(n) for _k in range(n)]
+    for pick in _bootstrap_samples(n, reps, seed):
         cnt = sum(lens[i] for i in pick)
         if cnt:
             vals.append(sum(chain([per[i] for i in pick])) / cnt)
@@ -130,12 +158,11 @@ def ci_ratio(per, reps=1000, seed=7):
     n = len(per)
     if n < 2:
         return None
-    rng = random.Random(seed)
     vals = []
-    for _ in range(reps):
+    for pick in _bootstrap_samples(n, reps, seed):
         a = b = 0
-        for _k in range(n):
-            pa, pb = per[rng.randrange(n)]
+        for index in pick:
+            pa, pb = per[index]
             a += pa
             b += pb
         if b:
@@ -821,7 +848,23 @@ def build(con, now=None, base=None):
 
 def _league(con, lg, now):
     """One league's results block (was the body of build's loop, which kept the previous league's rows alive)."""
-    return league_block(con, lg, now, (r for setts in settlement_chunks(con, lg) for r in _rows_from(con, lg, setts)))
+    return _timed(lg, 'league', lambda: league_block(
+        con, lg, now, (r for setts in settlement_chunks(con, lg) for r in _rows_from(con, lg, setts))))
+
+
+def _timed(league, stage, fn):
+    """Small worker-log markers survive an external timeout; no member data."""
+    started = time.monotonic()
+    print(json.dumps({'job': 'results-public', 'league': league, 'stage': stage, 'state': 'start'}),
+          file=sys.stderr, flush=True)
+    state = 'error'
+    try:
+        result = fn()
+        state = 'done'
+        return result
+    finally:
+        print(json.dumps({'job': 'results-public', 'league': league, 'stage': stage, 'state': state,
+                          'seconds': round(time.monotonic() - started, 3)}), file=sys.stderr, flush=True)
 
 
 # Streamed build (2026-11-08 review: the in-memory reduction still kept one row per (game, player, stat, model, line) of
@@ -872,7 +915,7 @@ def league_block(con, lg, now, rows):
     with spill.Spill("results-public") as sp:
         for ddl in _SPILL_SCHEMA:
             sp.execute(ddl)
-        raw = _spill_rows(sp, rows)
+        raw = _timed(lg, 'read-and-spill', lambda: _spill_rows(sp, rows))
         # rp-2 steps 2-3 (_rep_order): newest first, then a stable sort on (source rank, closeness), ties on the forecast
         # id, then the key's arrival; the first row per (game, player, stat, model) is its representative
         # SPORTS_LATEST_LINE: only a line that is some book's latest (_current_set) can be the representative
@@ -902,7 +945,8 @@ def league_block(con, lg, now, rows):
             if len(batch_opp) >= _SPILL_BATCH:
                 _flush_reps(sp, batch_opp, batch_own, batch_lines)
         _flush_reps(sp, batch_opp, batch_own, batch_lines)
-        models = {mv: dict(models[mv].result(), research_only=research[mv]) for mv in sorted(models)}
+        models = _timed(lg, 'model-summaries', lambda: {
+            mv: dict(models[mv].result(), research_only=research[mv]) for mv in sorted(models)})
         # rp-2 step 4 (one_per_prop): the best-ranked model per (game, player, stat), the first on a tie, in the order
         # the props first appear among the representatives
         props = _ordered(sp, "opp", "SELECT id FROM (SELECT pos AS id, MIN(pos) OVER (PARTITION BY k3) AS first, "
@@ -933,8 +977,8 @@ def league_block(con, lg, now, rows):
             if len(batch_cal) >= _SPILL_BATCH:
                 _flush_rows(sp, batch_rec, batch_cal)
         _flush_rows(sp, batch_rec, batch_cal)
-        s = total.result()
-        stats = {st: stats[st].result() for st in sorted(stats)}
+        s = _timed(lg, 'total-summary', total.result)
+        stats = _timed(lg, 'stat-summaries', lambda: {st: stats[st].result() for st in sorted(stats)})
         # recent(): newest Grader forecast per (game, player, stat, line) among the settled leans (first on a tie), newest
         # settled first; recent() on those RECENT_N rows gives the list it gives on every row
         rec_rows = [spill.unpack(b) for (b,) in _ordered(
@@ -947,7 +991,7 @@ def league_block(con, lg, now, rows):
                                 now, "Settlement date · US Central", "America/Chicago")
         hh = HeadToHead()
         _feed_head_to_head(sp, hh)
-        hh_rows = hh.result()
+        hh_rows = _timed(lg, 'head-to-head-summary', hh.result)
     try:
         names = snapshots.player_names(con, {r["player_id"] for r in rec if r.get("player_id")}, now)
     except Exception:                                   # noqa: BLE001 - names are a nicety; ids stay
