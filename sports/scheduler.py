@@ -45,7 +45,12 @@ Collector lane (r9-1204, SPORTS_COLLECTOR_LANE, DEFAULT OFF; "1" turns it on, re
     every other job, the exclusive job's own fit and peak_reserved_mb) and of the "beside" sum of the exclusive-hold check.
     A lane child is never in _blocking / _left_s (it is LIGHT, so "beside"). So no other job's admission changes in any
     state, model-forward's included; the lane adds at most its cap (144 MB) of declared reservation outside the child
-    budget, reported as stats.lane_reserved_mb;
+    budget, reported as stats.lane_reserved_mb. Per state nothing else changes. Over a timeline the other jobs run
+    exactly as if soccer-quotes were not in the table (replay-tested; its jitter has its own generator, LANE_RANDOM),
+    which is not the flag-off timeline: its 144 MB no longer holds anyone back, so individual starts move - in the
+    jitter-free 6 h live replay model-forward's starts moved -124..+559 s (mean lateness +48..+56 s; mixed in sign over
+    jittered seeds), and settle-post's first start after a deploy flips between ~40 and ~80 min on some seeds in all
+    three worlds (flag off, soccer absent, lane on);
   * everything else is unchanged for the lane child: it stays in self.running, so its RSS counts in the children's total
     (peak_children_rss_mb), it is killed over its cap and at its timeout, it gets the same fail_wait / fail_wait_max_s
     back-off, jitter and 30 s minimum interval, and never runs twice at once (due() skips a running job). There is no
@@ -54,7 +59,7 @@ Collector lane (r9-1204, SPORTS_COLLECTOR_LANE, DEFAULT OFF; "1" turns it on, re
   * model-forward's exclusivity is about MEMORY and the canonical store: model-forward writes canonical.db
     (store.opened, forecast_keys), model/fwd/history.db and model/api/*.json; soccer-quotes writes only under
     expansion/soccer (quotes.db, board.json, its archive) and expansion/request-holds.db (the PrizePicks holds shared
-    with tennis). No shared sqlite file, lock or output file. CPU: both are nice-10 children, and soccer-quotes is LIGHT,
+    with tennis), and reads only the expansion competition stores (expansion_research, read-only). No shared sqlite file, lock or output file. CPU: both are nice-10 children, and soccer-quotes is LIGHT,
     so it already runs beside a running model-forward whenever the budget allowed it - the lane adds no new co-run pair.
   * rollback: SPORTS_COLLECTOR_LANE unset / "0" = admission byte-identical to before (sports/tests/
     test_collector_lane_1204.py). The telemetry below is always on and never changes a decision.
@@ -97,6 +102,9 @@ STATS = {"started": 0, "over_cap_kills": 0, "timeouts": 0, "deferred_ticks": 0, 
 #   lane_busy, stopping  (lane jobs only) another lane child runs / a running job holds its lock; the scheduler stops
 DEFER_GATES = ("yield", "excl_hold", "drain", "held", "serial_group", "exclusive_running", "excl_waits", "heavy_slot",
                "lock", "budget", "lane_busy", "stopping")
+
+
+LANE_RANDOM = random.Random()  # r9-1204: the lane jobs' jitter (seeded from the OS, never from the shared generator)
 
 
 def collector_lane_on(env=None):
@@ -664,6 +672,9 @@ def cadence_every(cadence, now_ts, snap_root=None):
 
 # ---------------------------------------------------------------------------------------------------- scheduler
 class Scheduler:
+    lane = frozenset()          # r9-1204: the collector-lane jobs (set in __init__; empty = lane off)
+    lane_on = False
+
     def __init__(self, jobs=None, budget=None, now=time.time, tick_s=TICK_S, triggers=None, aging_s=None,
                  snap_root=None, max_heavy_n=None, runs_path=None):
         self.specs = jobs if jobs is not None else default_jobs()
@@ -1024,10 +1035,13 @@ class Scheduler:
             wait = 2.0 if rc == 0 else min(900.0, 30.0 * (2 ** min(st["failures_in_a_row"], 5)))
         else:
             every = self.every(name)
+            # r9-1204: a lane job jitters from its own generator, so it takes no draw from the one every other job
+            # uses - with the lane on, the other jobs run exactly as if it were not in the table (same 0.9-1.1 range)
+            rnd = LANE_RANDOM if name in self.lane else random
             if spec.get("cadence"):                     # a cadence is start to start and never jitters later
-                wait = max(1.0, every - ran) * (0.95 + random.random() * 0.05)
+                wait = max(1.0, every - ran) * (0.95 + rnd.random() * 0.05)
             else:
-                wait = max(1.0, every - ran) * (0.9 + random.random() * 0.2)
+                wait = max(1.0, every - ran) * (0.9 + rnd.random() * 0.2)
             if rc != 0:
                 back = min(6 * 3600.0, every * (2 ** min(st["failures_in_a_row"], 4)))
                 if spec.get("fail_wait_max_s"):         # soccer-board-1125: a job whose output goes stale sooner than

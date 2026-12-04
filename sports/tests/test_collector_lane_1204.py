@@ -83,6 +83,7 @@ def _patch(monkeypatch, rss=10.0):
     monkeypatch.setattr(scheduler, "spawn", lambda spec: FakeProc())
     monkeypatch.setattr(scheduler, "cadence_every", lambda cad, t, root=None: 60.0)
     monkeypatch.setattr(scheduler, "random", types.SimpleNamespace(random=lambda: 0.5))   # jitter x1.0
+    monkeypatch.setattr(scheduler, "LANE_RANDOM", types.SimpleNamespace(random=lambda: 0.5))
     monkeypatch.setattr(scheduler, "_service_draining", lambda: False)
 
 
@@ -249,21 +250,25 @@ def test_the_r9_episode_model_forward_starts_at_the_same_time_and_soccer_keeps_i
     assert scheduler.JOBS["soccer-quotes"]["late_max_s"] <= 0.25 + 1e-9
 
 
-def test_full_replay_with_the_lane_on_every_other_job_runs_as_if_soccer_quotes_did_not_exist(monkeypatch):
-    """6 h on the 2026-11-18 live run times (jitter fixed at x1.0, so no random draw couples the jobs): with the lane ON,
-    every non-lane job starts at exactly the times it starts when soccer-quotes is not in the table at all."""
+@pytest.mark.parametrize("seed", [1118, 2])
+def test_full_replay_with_the_lane_on_every_other_job_runs_as_if_soccer_quotes_did_not_exist(monkeypatch, seed):
+    """6 h on the 2026-11-18 live run times with the real (seeded) jitter: with the lane ON, every non-lane job starts at
+    exactly the times it starts when soccer-quotes is not in the table at all - the lane child takes no admission room
+    and no draw from the shared jitter generator (it has its own, LANE_RANDOM)."""
+    import random as stdlib_random
+
     def run(lane, drop):
         _env(monkeypatch, lane)
-        monkeypatch.setattr(scheduler, "random", types.SimpleNamespace(random=lambda: 0.5))
         monkeypatch.setattr(scheduler, "_service_draining", lambda: False)
+        monkeypatch.setattr(scheduler, "LANE_RANDOM", stdlib_random.Random(seed))
         hook = (lambda J: {k: v for k, v in J.items() if k != "soccer-quotes"}) if drop else None
-        return sim.simulate(scheduler, hours=6, seed=1118, env=sim.LIVE_1118_ENV, run_s=sim.LIVE_1118_RUN_S,
+        return sim.simulate(scheduler, hours=6, seed=seed, env=sim.LIVE_1118_ENV, run_s=sim.LIVE_1118_RUN_S,
                             cadence=sim.LIVE_1118_CADENCE, warm=True, jobs_hook=hook)
     on, absent = run(True, False), run(False, True)
     others = lambda r: {k: v for k, v in r["starts"].items() if k != "soccer-quotes"}
     assert others(on) == others(absent)
     assert on["reserved_ok"] and on["heavy_ok"]
-    assert on["max_gap"]["soccer-quotes"] <= 46                             # 45 s cadence, 1 s ticks
+    assert on["max_gap"]["soccer-quotes"] <= 51                             # 45 s x jitter <= 1.1 (40 s wait), 1 s ticks
     assert on["jobs"]["soccer-quotes"]["late_max_s"] <= 1.0 + 1e-9
     starts = on["starts"]["soccer-quotes"]
     ends = [t for t, _c in on["ends"]["soccer-quotes"]]
