@@ -104,6 +104,13 @@ def test_rendered_hub_panels_print_no_percent_or_nan_on_a_withheld_row(tmp_path)
     harness), on every NBA / NFL held + marked record: no '%', no 'NaN', no 'undefined' anywhere."""
     from tests.test_pb2_hub_render_1203 import HARNESS, ROOT
     recs = [_rec(c)[0] for c in _held_cases()]
+    # combined-1204 fix 1a: withheld AFTER os-3 - one-sided held lines now carry an os-3 fact ("Only X offered") beside the
+    # withheld chance; rendered too (decision strip / Why facts / tray with a fact present and no chance)
+    for o in ([1, 0], [0, 1]):
+        for c in _held_cases():
+            doc, m, q = _doc(c)
+            recs.append(ws.record_of(c["league"], doc, m, dict(q, o=o), {})[0])
+    assert sum(1 for r in recs if r["scout"].get("offer_fact") and r["scout"].get("chance_withheld")) >= 20
     data = tmp_path / "recs.json"
     data.write_text(json.dumps(recs), encoding="utf-8")
     js = tmp_path / "hub.js"
