@@ -919,12 +919,15 @@ def collect(sport, max_requests=16, max_seconds=150):
 
     request_limit = [max_requests]
 
-    def get(url, params, timeout=10):
-        from .expansion_sources import get_json
+    def get(url, params, timeout=10, page=None):
+        from .expansion_sources import get_json, get_page
         if counts['requests'] >= request_limit[0] or time.monotonic() >= main_deadline or stopping():
             raise StopIteration
         counts['requests'] += 1
-        body = get_json(sport, url, params=params, timeout=timeout, tries=1, max_bytes=HISTORY_MAX_BYTES)
+        if page is not None:      # R7 fm-pages-1204: FotMob public page (graded_inline, research all off) -> page(html)
+            body = get_page(sport, url, page, params=params, timeout=timeout, tries=1)
+        else:
+            body = get_json(sport, url, params=params, timeout=timeout, tries=1, max_bytes=HISTORY_MAX_BYTES)
         counts['ok_requests'] += 1
         return body
 

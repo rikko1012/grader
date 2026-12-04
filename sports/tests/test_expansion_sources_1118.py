@@ -33,7 +33,7 @@ def test_a_failing_source_never_stops_the_next_one(monkeypatch, tmp_path):
     monkeypatch.setattr(phases, '_phase', fake)
     monkeypatch.setattr(phases, 'PHASES', {'soccer': (('a', 3, 30), ('b', 2, 30))})
     out = phases.run('soccer', {}, lambda *a: True, tmp_path, time.monotonic() + 60)
-    assert out['a']['state'] == 'failed' and out['a']['errors'] == ['HttpError']
+    assert out['a']['state'] == 'failed' and out['a']['errors'] == ['HttpError:503:example.test']
     assert out['b']['state'] == 'ok' and out['b']['detail'] == {'file': 'E0'}
 
 
@@ -85,13 +85,13 @@ def test_a_mapped_new_league_is_detailed_only_while_offered(tmp_path):
     b['general'].update(leagueId=61, parentLeagueId=61)
     dates = []
 
-    def get(url, params):
-        dates.append(params.get('date'))
+    def get(url, params, page=None):
+        dates.append(url)
         return {'leagues': []}
     fotmob.collect_details({'por.1': {'m': m}}, get, lambda *a: None, tmp_path, recent={})
     assert dates == []                                   # not offered recently: no request
     fotmob.collect_details({'por.1': {'m': m}}, get, lambda *a: None, tmp_path, recent={'por.1': 'x'})
-    assert dates == ['20261102']
+    assert dates == ['https://www.fotmob.com/leagues/61/fixtures']
     rows = fotmob.parse_detail(b, 'por.1', [m], '2026-11-17T12:00:00Z').records
     assert rows and {r.source for r in rows} == {'fotmob'}
 
@@ -103,8 +103,8 @@ def test_a_group_stage_listing_resolves_by_its_parent_id(tmp_path):
                                          'status': b['header']['status']}]}]}
     stored = []
 
-    def get(url, params):
-        return b if 'matchDetails' in url else listing
+    def get(url, params, page=None):
+        return b if '/match/' in url else listing
     fotmob.collect_details({'bra.1': {'x': m}}, get, lambda feed, comp: stored.extend(feed.records), tmp_path)
     assert stored and all(r.event_id == m['event_id'] for r in stored)
 
@@ -113,10 +113,10 @@ def test_a_503_keeps_the_detail_state(tmp_path):
     m, _b = fotmob_fixture()
     (tmp_path / 'detail-history-state.json').write_text(json.dumps({'older': '2026-11-17T00:00:00Z'}))
 
-    def get(url, params):
+    def get(url, params, page=None):
         raise net.HttpError(503, url, '')
     errors = fotmob.collect_details({'bra.1': {'x': m}}, get, lambda *a: None, tmp_path)
-    assert errors == ['HttpError']
+    assert errors == ['HttpError:503:www.fotmob.com/leagues/{id}/fixtures']
     assert 'older' in json.loads((tmp_path / 'detail-history-state.json').read_text())
 
 

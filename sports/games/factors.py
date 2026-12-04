@@ -1,4 +1,4 @@
-"""Factors for a player's upcoming game, by the contract in contract.py ("sports-factors/1"), computed from the game
+"""Factors for a player's upcoming game, by the contract in contract.py ("sports-factors/2"), computed from the game
 store only - no provider is called here. No look-ahead: a game's result is used only if the game ENDED before `as_of`
 (stored last-play time), snapshots (lines, injuries, ratings, weather, prop lines) only if observed before it, and
 EPA-based factors only when the frozen expected-points table was trained on games that all ended before it.
@@ -285,18 +285,57 @@ def _game_lines(db, league, event_id, team_id, home_id, away_id, as_of, out, mis
             out["kalshi_team_total"] = tt                  # NBA team totals: Kalshi is the only ladder that has them
 
 
-def _rest(data, team_id, start):
+STARTED_SAME_GAME_H = 12          # rs-1204: no team plays two games 12 h apart
+
+
+def _rest(data, team_id, start, started=None):
+    """started (rs-1204): start of the team's newest started game the store does not hold as a result yet (in
+    progress / just ended) - counted as a previous game when it is before `start`. A held game within
+    STARTED_SAME_GAME_H of it is the same game (the game store's start and the canonical event's start come from two
+    ESPN reads and may differ slightly) and is never counted twice."""
     s = dt(start)
     prev = [dt(g["start"]) for g in data.games.values() if team_id in (g["home_id"], g["away_id"]) and dt(g["start"]) < s]
+    if started and dt(started) < s and not any(abs((dt(started) - t).total_seconds()) < STARTED_SAME_GAME_H * 3600
+                                               for t in prev):
+        prev.append(dt(started))
     if not prev:
         return None, 0
     return (s - max(prev)).total_seconds() / 86400, sum(1 for t in prev if t >= s - timedelta(days=4))
 
 
+# the card's definite-out statuses (card_grade_inputs.DEFINITE_OUT, ESPN's raw spelling): Questionable / Doubtful /
+# Day-To-Day are not outs and never listed (no-hedge rule)
+DEFINITE_OUT = ("out", "injured reserve", "suspension", "suspended")
+
+
+RECENT_TEAM_GAMES = 3                           # "recently played" = in one of the team's last 3 games (the sm-1 rule)
+
+
+def _recent_team_events(data, team_id):
+    """event_ids of the team's last RECENT_TEAM_GAMES games held before as_of (from its box-score player rows, which
+    LeagueData keeps in start order - not the team tables, which can lack a game): a teammate out who played in none of
+    them has been out a while, so his minutes / targets are not counted as vacated (teammates_out still names him)."""
+    seen = []
+    for r in reversed(data.by_team.get(str(team_id), [])):
+        if r["event_id"] not in seen:
+            seen.append(r["event_id"])
+            if len(seen) == RECENT_TEAM_GAMES:
+                break
+    return set(seen)
+
+
 def _injuries(db, league, team_id, as_of):
+    """One team's definite outs in the newest league report before as_of -> list, or None when no report is held or
+    the held report is one written before the collector fix of 2026-12-04 (every athlete_id stored as "None"): its
+    rows cannot be joined, so nothing is claimed from it (not "none") until the next injuries pass replaces it."""
     inj, _ = _snapshot(db, league, "league", "injuries", as_of)
-    return [i for i in inj or [] if str(i.get("team_id")) == str(team_id)
-            and (i.get("status") or "").lower() in ("out", "doubtful")]
+    if inj is None:
+        return None
+    ok = [i for i in inj if str(i.get("athlete_id") or "").isdigit()]
+    if inj and not ok:
+        return None
+    return [i for i in ok if str(i.get("team_id")) == str(team_id)
+            and (i.get("status") or "").strip().lower() in DEFINITE_OUT]
 
 
 def _power(db, league, team_id, as_of):
@@ -445,27 +484,44 @@ def _nba(data, ath, team_id, opp_id, start, market, out, missing):
     return ewm
 
 
-def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min):
-    out_list = _injuries(db, data.lg["key"], team_id, data.as_of)
+def _not_listed(out_list, not_out):
+    """R1 x av-1204 (integration 2026-12-04): drop the teammates the card's Overview list does not show Out for THIS game
+    (snapshots: availability.shown_out - ESPN expects him back by the game, or his designation is not a ruling), so the
+    engine's 'Teammates out' row, its vacated minutes / usage / targets and with / without name the same players as the
+    Overview row. not_out = ESPN athlete ids from the snapshot build (empty with SPORTS_AVAIL_DATES_1204=0). None stays None."""
+    if out_list is None or not not_out:
+        return out_list
+    skip = {str(a) for a in not_out}
+    return [i for i in out_list if str(i.get("athlete_id")) not in skip]
+
+
+def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min, not_out=None):
+    out_list = _not_listed(_injuries(db, data.lg["key"], team_id, data.as_of), not_out)
     names_, vac_min, vac_use, top = [], 0.0, 0.0, None
     tm = [r for r in data.by_team.get(str(team_id), []) if r["season"] >= data.season - 1]
-    for i in out_list:
+    recent = _recent_team_events(data, team_id)
+    for i in out_list or []:
         aid = str(i.get("athlete_id"))
         if aid == str(ath):
             continue
-        r = [x for x in tm if x["athlete_id"] == aid and x.get("played") == 1]
-        if not r:
+        names_.append(i.get("player"))          # every definite out, as on the card's Overview list
+        r = [x for x in tm if x["athlete_id"] == aid and x.get("played") == 1 and x["season"] == data.season]
+        if not r:                               # out all season (or last season's games only): nothing this season
             continue
-        names_.append(i.get("player"))
         mpg = _mean([x["min"] for x in r]) or 0
-        vac_min += mpg
-        vac_use += (_div(S(r, "used"), S(r, "tm_used_on")) or 0) * mpg / 48   # share of the team's 48 minutes
-        if top is None or mpg > top[1]:
+        if top is None or mpg > top[1]:         # with / without: any out with current-season games (unchanged)
             top = (aid, mpg)
-    out["teammates_out"] = ", ".join(n for n in names_ if n) or ("none" if _snapshot(
-        db, data.lg["key"], "league", "injuries", data.as_of)[0] is not None else None)
-    out["vacated_min"] = _r(vac_min, 1)
-    out["vacated_usage"] = _r(vac_use, 3)
+        # vacated = their CURRENT-season minutes / usage, only for a teammate who played in one of the team's last 3
+        # games: one out for weeks vacates nothing new (the player's recent minutes already reflect his absence)
+        if any(x["event_id"] in recent for x in r):
+            vac_min += mpg
+            vac_use += (_div(S(r, "used"), S(r, "tm_used_on")) or 0) * mpg / 48   # share of the team's 48 minutes
+    if out_list is None:                        # no usable report: nothing is claimed (rows left out, not 0 / "none")
+        missing["teammates_out"] = "no injury report with player ids before as_of"
+    else:
+        out["teammates_out"] = ", ".join(n for n in names_ if n) or "none"
+        out["vacated_min"] = _r(vac_min, 1)
+        out["vacated_usage"] = _r(vac_use, 3)
     if top:
         mate = {x["event_id"]: x.get("played") for x in tm if x["athlete_id"] == top[0]}
         me = [r for r in data.player_games(ath) if r["season"] >= data.season - 1 and r.get("min")]
@@ -477,8 +533,10 @@ def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min):
             out["with_without_delta"] = _r(_mean(wo) - _mean(w), 2)
         else:
             missing["with_without_delta"] = f"fewer than 3 games with and without the top teammate out ({len(wo)})"
+    elif out_list is None:
+        missing["with_without_delta"] = "no injury report with player ids before as_of"
     else:
-        missing["with_without_delta"] = "no teammate listed Out / Doubtful"
+        missing["with_without_delta"] = "no teammate out with games this season"
     if ewm_min is not None:
         proj = ewm_min
         if out.get("role_change") and abs(out["role_change"]) >= 4:
@@ -490,7 +548,7 @@ def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min):
 
 # -------------------------------------------------------------------------------------------------------- football
 
-def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing):
+def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing, team_started=None, not_out=None):
     g = data.player_games(ath)
     if not g:
         missing["tgt_share_season"] = "no games played in the window"
@@ -574,18 +632,22 @@ def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing):
         if mine and per:
             out["opp_pos_allowed"] = _r(_shrink(_mean(mine) / _mean(list(per.values())), len(mine),
                                                 SHRINK_K["football"]), 3)
-    days, _ = _rest(data, str(team_id), start)
+    days, _ = _rest(data, str(team_id), start, team_started)     # rs-1204: same rest as rest_days below
     if days is not None:
         out["short_week"] = days < 6
         out["off_bye"] = days >= 10
-    out_list = [i for i in _injuries(db, data.lg["key"], team_id, data.as_of) if str(i.get("athlete_id")) != str(ath)]
-    out["teammates_out"] = ", ".join(i.get("player") or "" for i in out_list) or ("none" if _snapshot(
-        db, data.lg["key"], "league", "injuries", data.as_of)[0] is not None else None)
+    out_list = _not_listed(_injuries(db, data.lg["key"], team_id, data.as_of), not_out)
+    if out_list is None:                        # no usable report: nothing is claimed (rows left out, not 0 / "none")
+        missing["teammates_out"] = "no injury report with player ids before as_of"
+        return
+    out_list = [i for i in out_list if str(i.get("athlete_id")) != str(ath)]
+    out["teammates_out"] = ", ".join(i.get("player") or "" for i in out_list) or "none"
     tm = [r for r in data.by_team.get(str(team_id), []) if r["season"] == data.season]
+    recent = _recent_team_events(data, team_id)
     vac = 0.0
     for i in out_list:
         r = [x for x in tm if x["athlete_id"] == str(i.get("athlete_id"))]
-        if r and S(r, "tm_targets"):
+        if r and any(x["event_id"] in recent and x.get("played") == 1 for x in r) and S(r, "tm_targets"):
             vac += S(r, "targets") / S(r, "tm_targets")
     out["vacated_tgt_share"] = _r(vac, 3)
 
@@ -674,7 +736,9 @@ def _weather(db, league, event_id, as_of, out, missing):
 
 # ------------------------------------------------------------------------------------------------------- payload
 
-def compute(db, data, athlete_id, team_id, opp_id, event_id, start, market, home=None):
+def compute(db, data, athlete_id, team_id, opp_id, event_id, start, market, home=None, team_started=None,
+            opp_started=None, not_out=None):
+    """not_out: ESPN athlete ids of teammates the card does not list Out for this game (see _not_listed); None = all."""
     league = data.lg["key"]
     team_id, opp_id = str(team_id), str(opp_id)
     out, missing = {}, {}
@@ -687,14 +751,14 @@ def compute(db, data, athlete_id, team_id, opp_id, event_id, start, market, home
         missing["*"] = "no stored game whose result was in before as_of"
     elif data.lg["family"] == "basketball":
         ewm = _nba(data, athlete_id, team_id, opp_id, start, market, out, missing)
-        _nba_teammates(db, data, athlete_id, team_id, market, out, missing, ewm)
-        days, n4 = _rest(data, team_id, start)
-        od, _ = _rest(data, opp_id, start)
+        _nba_teammates(db, data, athlete_id, team_id, market, out, missing, ewm, not_out)
+        days, n4 = _rest(data, team_id, start, team_started)
+        od, _ = _rest(data, opp_id, start, opp_started)
         out["rest_days"], out["b2b"], out["games_last4d"] = _r(days, 2), days is not None and days < 1.5, n4
         out["opp_rest_days"] = _r(od, 2)
     else:
-        _nfl(db, data, athlete_id, team_id, opp_id, start, market, out, missing)
-        days, _ = _rest(data, team_id, start)
+        _nfl(db, data, athlete_id, team_id, opp_id, start, market, out, missing, team_started, not_out)
+        days, _ = _rest(data, team_id, start, team_started)
         out["rest_days"] = _r(days, 2)
         _weather(db, league, event_id, data.as_of, out, missing)
     if data.games:

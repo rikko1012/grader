@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import capabilities, config, identity, store
+from .. import capabilities, config, identity, started_games, store
 from ..contracts import ContractError, Forecast, now_utc, parse_utc
 from . import (GRADE_POLICY_VERSION, MARKET_INFORMED_VERSION, MODEL_VERSION, STAKE_POLICY_VERSION, datasets, dists,
                featurize, grade_policy, market, model, nflfix, study)
@@ -181,6 +181,8 @@ def upcoming_rows(scon, hcon, league, now):
         for r in hcon.execute("SELECT gsis_id, espn_id FROM nfl_ids WHERE espn_id IS NOT NULL AND espn_id != ''"):
             gsis.setdefault(str(r["espn_id"]), []).append(r["gsis_id"])
     pos = upcoming_positions(hcon, league)
+    # rs-1204: newest STARTED game per team (in progress / final not yet in the history) -> rest of the next game
+    last_started = started_games.last_started_by_team(events.values(), now) if started_games.on() else None
     rows, idmap, skipped = {}, {}, {}
     # Historical offers cannot create an upcoming player row. Read the current
     # revision for upcoming events, without a history-size-dependent row cap.
@@ -219,6 +221,9 @@ def upcoming_rows(scon, hcon, league, now):
             continue
         rows[key] = {"game_id": gid, "player_id": pid, "team": team, "opp": opp, "home": home,
                      "start_utc": ev.start_utc, "position": pos.get(pid, ""), **extra}
+        if last_started is not None:                   # rs-1204 (keys absent with SPORTS_REST_STARTED_1204=0)
+            rows[key]["prev_started_utc"] = last_started.get(team_id)
+            rows[key]["opp_prev_started_utc"] = last_started.get(opp_id)
         idmap[key] = pid
     return list(rows.values()), idmap, skipped
 

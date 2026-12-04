@@ -1618,7 +1618,7 @@ export function mount(C) {
     const line=Number(r.offer.line), games=(H.detailDoc?.history?.series||[]).filter(g=>num(g.value)).slice(0,20);
     /* #31: the empty message only when there really is no log; the board's saved counts ("Went Under in 3 of the last 10") are one */
     if(Number.isFinite(line)&&!games.length&&H.detailState!=='loading'&&!hltvOnly(r)&&Object.values(C.tallies(r)||{}).some(t=>t&&t.n>0))return '';
-    if(!Number.isFinite(line)||!games.length)return '<p class="h-history-note h-insight-empty">'+(H.detailState==='loading'?'Loading current-line insights…':dotaNoSeries(H.detailDoc)||'No comparable game log for this exact stat and period. Check the Stats tab for available context.')+'</p>';
+    if(!Number.isFinite(line)||!games.length)return '<p class="h-history-note h-insight-empty">'+(H.detailState==='loading'?'Loading current-line insights…':dotaNoSeries(H.detailDoc)||(dotaNoData(r,H.detailDoc)?'This card lists no past games for this player.':'No comparable game log for this exact stat and period. Check the Stats tab for available context.'))+'</p>';
     const ten=games.slice(0,10), values=ten.map(g=>g.value), over=values.filter(x=>x>line).length, under=values.filter(x=>x<line).length, pushes=values.length-over-under;
     const avg=values.reduce((a,b)=>a+b,0)/values.length, sorted=[...values].sort((a,b)=>a-b), middle=Math.floor(values.length/2), median=values.length%2?sorted[middle]:(sorted[middle-1]+sorted[middle])/2;
     const last5=values.slice(0,5), previous5=values.slice(5,10), mean=xs=>xs.reduce((a,b)=>a+b,0)/xs.length;
@@ -1666,6 +1666,9 @@ export function mount(C) {
     const span=pd.window?.span, what=sc.maps.length>1?`Maps ${sc.maps.join('-')} series with ${sc.maps.length===2?'both':'all'} maps and every stat recorded`:`Map ${sc.maps[0]} game with the stat recorded`;
     return `No ${esc(what)}${span?` in the last ${esc(span)}`:''}.`;
   }
+  /* r6-1204: a Dota card whose doc carries player_data:null (card data on, no DLTV player data for this offer) and no series:
+     definite text about this card only (no pointer to an empty Stats tab, no "counts above"). Key absent = flag off = old text. */
+  const dotaNoData=(r,doc)=>r.sport==='dota'&&!!doc&&typeof doc==='object'&&'player_data' in doc&&doc.player_data==null&&!(doc.history?.series||[]).length;
   function dotaAvg(r,doc,n) {
     const pd=r.sport==='dota'?doc?.player_data:null, a=pd?.averages?.['l'+n];
     return num(a)?`<small class="h-dota-avg">Average ${dotaFP(pd)?dotaFP2(a):dotaD1(a)}</small>`:'';
@@ -1735,6 +1738,7 @@ export function mount(C) {
       :series.length?`<div class="h-history-chart" data-hub-chart role="img" aria-label="${series.length} past results compared with ${side} ${esc(line)}"></div><div class="h-legend"><span><i class="hit"></i>${sideWord(side)} hit</span><span><i class="miss"></i>Miss</span><span><i class="push"></i>Push</span><span><i class="line"></i>Line ${esc(line)}</span>${median!=null?`<span><i class="median"></i>Median ${esc(fp2?median.toFixed(2):Math.round(median*10)/10)}</span>`:''}</div><details class="h-history-table"><summary>View dates and results</summary><div class="h-scroll-x"><table><thead><tr><th>Date</th><th>Opponent</th><th>Result</th><th>At ${esc(line)}</th></tr></thead><tbody>${series.map(g=>`<tr><td>${esc(g.date)}</td><td>${esc(g.opponent)}${matchNote(g)}</td><td>${g.zero_filled?`${esc(g.value)} <small>not listed by the source</small>`:fp2?g.value.toFixed(2):esc(g.value)}</td><td class="h-at-${atLine(g.value,line).toLowerCase()}">${atLine(g.value,line)}</td></tr>${movedRow(moves.get(g.date+'|'+g.opponent),4)}`).join('')}</tbody></table></div></details>`
       :doc?.history?.unavailable?`<p class="h-detail-loading">${esc(doc.history.unavailable)}</p>`   /* Dota fantasy points (Codex 2026-12-03): the server's own words, no counts */
       :dotaNoSeries(doc)?`<p class="h-detail-loading">${dotaNoSeries(doc)}</p>`   /* Dota per-game rows below, no complete series: a definite fact */
+      :dotaNoData(r,doc)?'<p class="h-detail-loading">No past results to chart for this line.</p>'   /* r6-1204: no tiles are drawn above, so never "the counts above" */
       :'<p class="h-detail-loading">Game-by-game results are not available for this market. The counts above come from its saved board summary.</p>';
     const lh=doc?.history?.line_history, avgClose=num(lh?.avg_closing_l10)?tile(esc(lh.avg_closing_l10),'Avg closing line',`<small>last ${lh.closing_n_l10} ${lh.closing_eligible?'eligible ':''}${lh.closing_n_l10===1?'game':'games'} · ${esc(lh.closing_platform)}</small>`,' is-closing'):'';
     return `${r.research_only&&!doc?.dota?.estimate?`<p class="h-history-note">${esc(r.scout.validation.detail)}</p>`:''}${dotaHtml(r,doc,side)}${whyHtml(r)}${PX().grade?PX().grade(r,doc,pxCtx(r)):''}${r.extra?extraOffer(r):''}<div class="h-history-summary">${hitTiles}${h2hTile}${seasonTile}${closingTile}${avgClose}</div>
@@ -1791,7 +1795,9 @@ export function mount(C) {
     const doc=H.detailDoc, all=(doc?.history?.series||[]).filter(g=>num(g.value));
     const full=['nba','nfl'].includes(r.sport)&&r.player.id!=null?`<p class="h-full-research"><a href="${esc(`/sports?view=classic#/player/${encodeURIComponent(r.player.id)}?lg=${r.sport}&stat=${encodeURIComponent(r.market.stat)}`)}" target="_blank" rel="noopener">Full player research ↗</a></p>`:'';
     if(H.detailState==='loading')return full+'<p class="h-detail-loading">Loading this player’s saved stats…</p>';
-    const body=PX().factors(r,doc)+statsHtml(r,doc,all)+(r.sport==='cs2'?mapChancesHtml(doc?.map_chances):'');
+    /* r6-1204: a Dota card's Stats tab draws the same DLTV player data as Overview (dotaDataHtml: the year's games, shares, lanes,
+       team early game; '' without player_data or on another sport, so those Stats tabs are unchanged) */
+    const body=PX().factors(r,doc)+dotaDataHtml(r,doc)+statsHtml(r,doc,all)+(r.sport==='cs2'?mapChancesHtml(doc?.map_chances):'');
     return full+(body||'<p class="h-detail-loading">No saved stats are on file for this player and market.</p>');
   }
   /* Ask: the Genie (SCOUT_GENIE) answers one question about this line from its own payload, every number checked by the server;

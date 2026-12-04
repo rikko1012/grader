@@ -479,7 +479,7 @@
               (plat ? '<div class="sw-kv sw-small">' + plat + "</div>" : '<div class="sw-kv sw-small sw-faint">' + (e.started ? "No open lines" : "Books have not posted props yet") + "</div>") +
               (e.injuries.length ? '<details class="sw-more"><summary>' + S.plural(e.injuries.length, "player") + " on the injury report</summary><ul class=\"sw-list\">" + e.injuries.map(function (i) {
                 return "<li>" + esc(i.player) + " (" + esc(L.teamTag(i.team, state.lg)) + ") " + injuryHtml(i) + (i.as_of ? ' <span class="sw-faint sw-small">as of ' + esc(S.shortDate(i.as_of)) + "</span>" : "") + "</li>";
-              }).join("") + "</ul></details>" : '<div class="sw-faint sw-small">No player of either team on the ESPN injury report.</div>') +
+              }).join("") + "</ul></details>" : '<div class="sw-faint sw-small">No player of either team on the ESPN injury report for this game.</div>') +
               '<div class="sw-actions"><a class="sw-btn sw-btn-sm" href="#/board?lg=' + state.lg + '&ev=' + encodeURIComponent(e.event_id) + '">Props for this game</a><a class="sw-btn sw-btn-sm" href="#/game/' + encodeURIComponent(e.event_id) + '">Match context</a></div>' +
               '<details class="sw-more sw-gdetails"><summary>Details</summary><p class="sw-small sw-faint">Start from ' + esc(e.start_source || "the schedule") + " · checked " + esc(S.age(e.observed_at)) +
               ((e.reschedules || []).length ? " · rescheduled " + e.reschedules.length + "x" : "") + " " + src({title: "Game record", "event record": e.record_id, "start (UTC)": e.start_utc, "start source": e.start_source, status: L.eventStatus(e.status), "observed by Grader": S.localTime(e.observed_at), reschedules: (e.reschedules || []).map(function (r) { return r.from_utc + " -> " + r.to_utc; })}) + "</p></details></article>";
@@ -934,7 +934,7 @@
         var xs = byTeam[t.team_id] || [];
         return '<div><h3>' + esc(t.name || t.abbr) + "</h3>" + (xs.length ? '<ul class="sw-list">' + xs.map(function (i) {
           return "<li>" + esc(i.player) + " " + injuryHtml(i) + (i.as_of ? ' <span class="sw-faint sw-small">as of ' + esc(S.shortDate(i.as_of)) + "</span>" : "") + "</li>";
-        }).join("") + "</ul>" : '<p class="sw-faint sw-small">No player on the ESPN injury report.</p>') + "</div>";
+        }).join("") + "</ul>" : '<p class="sw-faint sw-small">No player on the ESPN injury report for this game.</p>') + "</div>";
       }
       var c = e.coverage;
       var gl = gameLines(e), tc = teamContext(e);
@@ -1167,7 +1167,7 @@
         var dt = fc.detail || {};
         h += '<div class="sw-big"><div><span class="sw-k">Projected</span><span class="sw-v" data-fc="' + esc(n.id) + '" data-fcside="mean">' + (fc.projection_mean !== null && fc.projection_mean !== undefined ? n.mean : "unavailable") + "</span></div>" +
           (dt.interval ? '<div class="sw-small sw-muted">80% range ' + dt.interval[0] + "–" + dt.interval[1] + (dt.median !== undefined ? " · median " + dt.median : "") + "</div>" : "") +
-          '<div class="sw-small sw-muted">Projected ' + esc(S.localTime(fc.forecast_at)) + (man && man.forecast_run && man.forecast_run.history_through ? " · games through " + esc(S.localTime(man.forecast_run.history_through, {month: "short", day: "numeric"})) : "") + "</div>" +
+          '<div class="sw-small sw-muted">Projected ' + esc(S.localTime(fc.forecast_at)) + (fc.confirmed_at && fc.confirmed_at > fc.forecast_at ? " · re-checked " + esc(S.localTime(fc.confirmed_at)) + " with the same inputs" : "") + (man && man.forecast_run && man.forecast_run.history_through ? " · games through " + esc(S.localTime(man.forecast_run.history_through, {month: "short", day: "numeric"})) : "") + "</div>" +
           '<details class="sw-more sw-fcdetails"><summary>Details</summary><p class="sw-small sw-faint">Model ' + esc(fc.model_version) + " " + fcSource(fc.forecast_id, fc, {r: q.record_id}) + "</p></details>" +
           '<div class="sw-small sw-faint">Stake 0 · ' + esc(settledText(model ? model.settled : 0)) + "</div>" + gradeLine(q) + "</div>";
         h += wh ? WITHHELD_HTML : '<div class="sw-sides">' + sideBox("over", "Over " + S.line(fc.line), n.over) + sideBox("under", "Under " + S.line(fc.line), n.under) + sideBox("push", "Push", n.push) + "</div>";
@@ -1311,9 +1311,12 @@
         return h;
       }
 
-      function engineContext(E, mk) {                // factor-engine values (sports-factors/1), descriptive only
+      function engineContext(E, mk) {                // factor-engine values (sports-factors/2), descriptive only
         if (!E) return "";
-        var rows = (E.by_stat || {})[mk.stat] || [];
+        // no status hedge in a label or a value (a player file built before the sports-factors/2 relabel still says
+        // "Teammates Out / Doubtful" until the next player-context rebuild): that row is left out
+        var HEDGE = /\b(questionable|doubtful|probable|day[-_ ]to[-_ ]day|unconfirmed|uncertain|not validated)\b/i;
+        var rows = ((E.by_stat || {})[mk.stat] || []).filter(function (r) { return !HEDGE.test(String(r.label || "")) && !(typeof r.value === "string" && HEDGE.test(r.value)); });
         if (!rows.length) return E.why_none ? '<p class="sw-faint sw-small">Matchup context: ' + esc(E.why_none) + ".</p>" : "";
         var groups = {}, order = [];
         rows.forEach(function (r) { if (!groups[r.group]) { groups[r.group] = []; order.push(r.group); } groups[r.group].push(r); });

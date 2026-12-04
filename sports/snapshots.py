@@ -48,6 +48,7 @@ from pathlib import Path
 from . import (availability, board_view, cache, capabilities, config, context_reconcile, fair, flags, forecast_detail, game_lines,
                grade_rules, identity, market_view, markets, role_display, scout_chance, store)
 from .names import team_abbr
+from . import started_games
 from .contracts import (ContractError, Event, Membership, SourceId, StatObservation, from_dict, now_utc, parse_utc,
                         utc)
 
@@ -57,6 +58,7 @@ FAMILY = {"nba": "basketball", "nfl": "football"}
 LEAGUES = ("nba", "nfl")
 SLATE_DAYS = {"nba": 2, "nfl": 8}                  # how far ahead the slate looks (US dates)
 STARTED_KEEP_H = 4                                 # a started game stays on the slate this long (shown as started)
+STARTED_REST_LOOKBACK_D = 14                       # rs-1204: a started game off the slate still counts for rest (until collected)
 LADDER_TOL = 0.005                                 # distribution must reproduce the stored chance within 0.5 points
 MAX_GAMES = 60
 # display preference when several models forecast one offer: Grader's own model first (owner 2026-10-24: a projection
@@ -527,7 +529,9 @@ def ladder_lines(line, stat_shape, book_lines):
 
 
 # -------------------------------------------------------------------------------------------------------- views
-def forecast_view(fc, offer_rid, for_revision=None):
+def forecast_view(fc, offer_rid, for_revision=None, confirmed_at=None):
+    """confirmed_at (fc-confirm-1204): the last forward run that re-made this forecast from the same inputs (None =
+    never re-confirmed). forecast_at stays the time the forecast was first made."""
     return {"forecast_id": fc.forecast_id, "model_version": fc.model_version, "artifact_version": fc.artifact_version,
             "data_version": fc.data_version, "calibration_version": fc.calibration_version,
             "grade_policy_version": fc.grade_policy_version, "forecast_at": fc.forecast_at, "league": fc.league,
@@ -540,7 +544,7 @@ def forecast_view(fc, offer_rid, for_revision=None):
             "research_only": fc.research_only, "offer_record_id": offer_rid, "for_revision": for_revision,
             "offer_snapshot_ids": list(fc.offer_snapshot_ids), "input_snapshot_ids": list(fc.input_snapshot_ids),
             "distribution": [list(x) for x in fc.distribution], "seed": fc.seed,
-            "contributions": None}
+            "contributions": None, **({"confirmed_at": confirmed_at} if confirmed_at else {})}
 
 
 FRESHNESS_RULE = ("a quote's age is measured from Grader's own last observation (last_seen_at) - the source's update "
@@ -592,13 +596,33 @@ def _live_attached(fcs, o):
     return [x for x in fcs if x[0].model_version != capabilities.NBA_STATS8_VERSION or ok]
 
 
-def _choose(fcs):
-    """Latest forecast per model, then by display preference."""
+def confirmed_select_on():
+    """fc-confirm-1204 (SPORTS_FC_CONFIRMED_1204, default ON): a forecast's freshness is its LAST confirmation - the newer
+    of its forecast_at and the last forward run that re-made it from the same inputs (store.confirmed_at) - so the
+    forecast the latest run produced is the one attached (an A -> B -> A input flap keeps A, not the superseded B).
+    "0" = main exactly: newest forecast_at, no re-check time attached (no forecasts "confirmed_at" / board "rc", so the
+    classic board's 24 h stale-input cap reads forecast_at again) and no store write of it (store._put)."""
+    return os.environ.get("SPORTS_FC_CONFIRMED_1204", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def fresh_key(forecast_at, confirmed_at=None):
+    """Sort key of a forecast's freshness: (last confirmation, forecast_at). confirmed_at None = never re-confirmed."""
+    return (max(forecast_at or "", confirmed_at or ""), forecast_at or "")
+
+
+def _choose(fcs, confirmed=None):
+    """Latest forecast per model, then by display preference. confirmed = {forecast_id: confirmed_at} (fc-confirm-1204):
+    latest by fresh_key; None = latest by forecast_at (as before)."""
     pref = models_pref()
     best = {}
     for fc, rid, rev in fcs:
         cur = best.get(fc.model_version)
-        if cur is None or fc.forecast_at > cur[0].forecast_at:
+        if confirmed is None:
+            newer = cur is None or fc.forecast_at > cur[0].forecast_at
+        else:
+            newer = cur is None or fresh_key(fc.forecast_at, confirmed.get(fc.forecast_id)) > \
+                fresh_key(cur[0].forecast_at, confirmed.get(cur[0].forecast_id))
+        if newer:
             best[fc.model_version] = (fc, rid, rev)
     ranked = sorted(best.values(), key=lambda x: (pref.index(x[0].model_version) if x[0].model_version in pref
                                                    else len(pref), not (not x[0].research_only), x[0].model_version))
@@ -691,8 +715,10 @@ def _mean(xs):
     return sum(xs) / len(xs) if xs else None
 
 
-def factors(fam, games, next_event, teams_out):
-    """Owner-list factors Grader can compute from what it holds, each with its sample size and window."""
+def factors(fam, games, next_event, teams_out, team_started=None):
+    """Owner-list factors Grader can compute from what it holds, each with its sample size and window. team_started
+    (rs-1204): start of the team's newest STARTED game before next_event that is not in `games` yet (in progress / just
+    ended) - it is the most recent game for rest / back-to-back when it is later than the last game played."""
     played = [g for g in games if g["participation"] == "played"]
     out = []
     for part, label in FACTOR_PARTS[fam]:
@@ -713,6 +739,8 @@ def factors(fam, games, next_event, teams_out):
     ctx = []
     if next_event and played:
         last = played[0]["start_utc"]
+        if team_started and team_started > last:
+            last = team_started
         rest = (parse_utc(next_event["start_utc"]) - parse_utc(last)).total_seconds() / 86400.0
         ctx.append({"key": "rest_days", "label": "Days since last game", "value": _r(rest, 1),
                     "from": last, "to": next_event["start_utc"]})
@@ -726,7 +754,60 @@ def factors(fam, games, next_event, teams_out):
     return {"stats": out, "context": ctx, "not_held": NOT_HELD[fam]}
 
 
-def _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root=None):
+def _team_started(events, tid, next_ev, games, now, older=(), collected=None):
+    """rs-1204: start of the team's newest started game before the card's next game that the player's history does not
+    hold yet: a slate game (in progress / ended within STARTED_KEEP_H) or an `older` started game that left the slate.
+    A game whose box score the store already holds (collected(event_id) true) never counts: the player's own history
+    decides then (he played it -> his row; absent from it -> his own last game). None with SPORTS_REST_STARTED_1204=0."""
+    if not started_games.on() or not next_ev or tid is None:
+        return None
+    cand = [x[1] for x in events.values()] + list(older)
+    skip = {g["event_id"] for g in games}
+    if collected is not None:
+        skip |= {e.event_id for e in cand if tid in (e.home_team_id, e.away_team_id) and e.event_id not in skip
+                 and started_games.started(e, now) and e.start_utc < next_ev["start_utc"] and collected(e.event_id)}
+    return started_games.started_before(cand, tid, next_ev["start_utc"], now, skip=skip)
+
+
+def _event_view(e, tid, teams):
+    """A player file's view of one game: start, home / away for the player's team, opponent (next_event's shape)."""
+    return {"event_id": e.event_id, "start_utc": e.start_utc, "home": None if tid is None else tid == e.home_team_id,
+            "opponent": _team_view(teams, e.away_team_id if tid == e.home_team_id else e.home_team_id)
+            if tid in (e.home_team_id, e.away_team_id) else None}
+
+
+def _collected_check(con, now):
+    """rs-1204: event id -> does the store hold the game's ESPN box score (source 'espn', written for the whole box at
+    once by the settlement job; FINAL games only), known at `now`. A player's game-log row (espn_gamelog, re-read per
+    player on a rotation) does not count: one teammate's refreshed log would end the window for players whose own log is
+    not in yet. Cached; one indexed existence read per game asked (records_event)."""
+    tbl = "records_all" if "stat" in store.archived_kinds(con) else "records"
+    seen = {}
+
+    def collected(eid):
+        if eid not in seen:
+            seen[eid] = con.execute(f"SELECT 1 FROM {tbl} WHERE kind = 'stat' AND event_id = ? AND known_at <= ? "
+                                    "AND source = 'espn' LIMIT 1", (eid, now)).fetchone() is not None
+        return seen[eid]
+    return collected
+
+
+# R1 x av-1204 (integration 2026-12-04): the engine rows that name / count teammates out. A section computed with another
+# not-listed set than the board's current one (a context-job result from before the board's injury read changed, or
+# from before this rule) would name a player the Overview row leaves out, so these rows are left out until it catches up.
+ENGINE_MATE_KEYS = ("teammates_out", "vacated_min", "vacated_usage", "vacated_tgt_share", "with_without_delta")
+
+
+def engine_matches_overview(sec, not_out):
+    """sec: one player's engine section; not_out: the ESPN ids the board does not list Out for his game (sorted list,
+    [] / None = none). -> sec unchanged when it was computed with that same set, else a copy without ENGINE_MATE_KEYS rows."""
+    if not isinstance(sec, dict) or sorted(sec.get("not_out") or ()) == sorted(not_out or ()):
+        return sec
+    return dict(sec, by_stat={st: [r for r in rows or () if r.get("key") not in ENGINE_MATE_KEYS]
+                              for st, rows in (sec.get("by_stat") or {}).items()})
+
+
+def _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root=None, older=(), not_out_of=None):
     """Factor-engine context per board player (sports/player_context.py). The engine's league load does not fit this
     3-minute job once the game store holds whole seasons (measured 319 MB RSS vs its 250 MB cap with 1,724 games), so
     by default this build only WRITES what it wants (<league>/context_wanted.json) and EMBEDS the latest result of the
@@ -740,12 +821,20 @@ def _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root
         tid = cur_team.get(pid)
         if not evs or tid is None:
             continue
-        e = events[evs[0]][1]
+        e = events[started_games.next_unstarted(evs, {x: events[x][1] for x in evs}, now)][1]    # rs-1204
         if tid not in (e.home_team_id, e.away_team_id):
             continue
-        wanted[pid] = {"team_id": tid, "opp_id": e.away_team_id if tid == e.home_team_id else e.home_team_id,
+        opp = e.away_team_id if tid == e.home_team_id else e.home_team_id
+        wanted[pid] = {"team_id": tid, "opp_id": opp,
                        "event_id": e.event_id, "start_utc": e.start_utc, "home": tid == e.home_team_id,
                        "stats": sorted({r["stat"] for r in rows if r["event_id"] == e.event_id and r["scope"] == "full_game"})}
+        no = not_out_of(pid, tid, e.event_id) if not_out_of is not None else None
+        if no:                                           # R1 x av-1204: absent when every listed teammate is shown
+            wanted[pid]["not_out"] = no
+        if started_games.on():                           # rs-1204: started games the engine's history does not hold yet
+            started = [x[1] for x in events.values()] + list(older)     # older: off the slate (_rest dedupes held ones)
+            wanted[pid]["team_started"] = started_games.started_before(started, tid, e.start_utc, now)
+            wanted[pid]["opp_started"] = started_games.started_before(started, opp, e.start_utc, now)
     if root is not None and os.environ.get("SPORTS_CONTEXT_INLINE", "").strip().lower() not in ("1", "true", "yes"):
         _write(root / "context_wanted.json", {"as_of": now, "wanted": wanted})
         return player_context.read_result(root, now, set(wanted))
@@ -773,12 +862,21 @@ def build(con, league, now=None, base=None, history=True, results=True):
     horizon = (parse_utc(now) + timedelta(days=SLATE_DAYS[league])).strftime("%Y-%m-%dT%H:%M:%SZ")
     keep = (parse_utc(now) - timedelta(hours=STARTED_KEEP_H)).strftime("%Y-%m-%dT%H:%M:%SZ")
     events = {}
+    # rs-1204: started games that have left the slate (start before `keep`) - the rest of the next game counts them until
+    # their box score is collected (engine: until its game store holds them). Small: <= LOOKBACK days of one league.
+    rest_from = ((parse_utc(now) - timedelta(days=STARTED_REST_LOOKBACK_D)).strftime("%Y-%m-%dT%H:%M:%SZ")
+                 if started_games.on() else None)
+    started_older = []
     for rid, e, meta in _latest(con, "event", "league = ?", [league], now):
+        if (rest_from is not None and e.start_source == "espn" and e.start_utc and rest_from <= e.start_utc < keep
+                and started_games.started(e, now)):
+            started_older.append(e)
         if e.start_source != "espn" or not e.start_utc or e.start_utc < keep or e.start_utc > horizon:
             continue
         if e.status in ("cancelled",):
             continue
         events[e.event_id] = (rid, e, meta)
+    collected = _collected_check(con, now)               # rs-1204: Overview rest stops counting a game once collected
     # offers on these games. BOUNDED to the slate's events (fresh 2026-10-24): the former league-wide decode of every
     # current offer + every forecast + every offer revision grew with the store and pushed this job over its cap
     # (production 2026-10-25 01:00Z: killed_over_cap 254 > 250 MB six times in a row -> the board stopped refreshing).
@@ -797,8 +895,11 @@ def build(con, league, now=None, base=None, history=True, results=True):
     best = {}
     same_who = attach_identity_on()                         # ai-1 (default off): older revision = same game + player
     opens = grade_rules.OpenLines()                         # mvlean-1: first sm-1 line per (game, player, stat, platform)
+    by_conf = confirmed_select_on()                         # fc-confirm-1204: newest by last confirmation
+    confirmed = {}                                          # forecast_id -> confirmed_at (re-confirmed ones only)
     for fc in _all_forecasts(con, league, now, ev_ids):
         opens.add(fc)
+        looked = not by_conf
         for orid in fc.offer_snapshot_ids:
             if orid in by_rid:
                 hit = (fc, orid, None)
@@ -817,12 +918,26 @@ def build(con, league, now=None, base=None, history=True, results=True):
                     continue                                # re-linked offer: the old forecast is another player's
                 hit = (fc, crid, r[2])
             k = (hit[1], fc.model_version)
-            if k not in best or fc.forecast_at > best[k][0].forecast_at:
+            if not looked:                                  # once per forecast, only for one that attaches somewhere
+                looked = True
+                c = store.confirmed_at(con, fc, now)
+                if c:
+                    confirmed[fc.forecast_id] = c
+            if not by_conf:
+                newer = k not in best or fc.forecast_at > best[k][0].forecast_at
+            else:
+                newer = k not in best or fresh_key(fc.forecast_at, confirmed.get(fc.forecast_id)) > \
+                    fresh_key(best[k][0].forecast_at, confirmed.get(best[k][0].forecast_id))
+            if newer:
                 best[k] = hit
     attached = defaultdict(list)
     for (crid, _mv), hit in best.items():
         attached[crid].append(hit)
     fc_objs = {hit[0].forecast_id: hit[0] for hit in best.values()}     # the decoded forecasts the files need
+    if by_conf:
+        confirmed = {f: c for f, c in confirmed.items() if f in fc_objs}
+    else:                                                   # switch off: main exactly - no re-check time anywhere (the
+        confirmed = {}                                      # board's rc fed table.js's stale-input cap; integration 12-04)
     del best, revs
     from .model.fwd import league_stale
     stale_hold = league_stale(league, now)                  # sh-1 (default off): forward forecasts hours old
@@ -913,13 +1028,14 @@ def build(con, league, now=None, base=None, history=True, results=True):
         # owner 2026-11-06: a one-sided line (Over only / Under only) is shown with no forecast - a forecast saved for
         # it before cap-2 is never attached, so it shows no Grader chance, grade, letter or stake
         # NBA_STATS8 unset (default) / 0: a stored nba8-1 forecast is never attached; on: only to its own tested offer
-        ch = None if capabilities.is_one_sided(o) else _choose(_live_attached(attached.get(rid, []), o))
+        ch = None if capabilities.is_one_sided(o) else _choose(_live_attached(attached.get(rid, []), o),
+                                                                confirmed if by_conf else None)
         if ch:
             fc, frid, frev = ch[0]
             v["forecast_id"] = fc.forecast_id
             v["other_models"] = [x[0].forecast_id for x in ch[1:]]
             for fcx, frx, rvx in ch:
-                forecasts[fcx.forecast_id] = forecast_view(fcx, frx, rvx)
+                forecasts[fcx.forecast_id] = forecast_view(fcx, frx, rvx, confirmed.get(fcx.forecast_id))
         if o.promotional:
             row["promotional"].append(v)
         elif o.platform == "kalshi":
@@ -1019,6 +1135,23 @@ def build(con, league, now=None, base=None, history=True, results=True):
             tp = {t_: sorted(team_players.get(t_, ())) for t_ in (e_.away_team_id, e_.home_team_id)}
             return ctx_check.event_block(eid_, tp, ev_times.get(eid_, ()), _cc_name, cur_team,
                                          lambda t_: team_abbr(league, teams[t_].abbr) if t_ in teams else None)
+    # av-1: ESPN's own designation of each listed entry + the NFL game-day inactive list (read-only, once; availability.py),
+    # read before the slate and the board meta so the slate, the board, the cards and the holds all judge a game by the
+    # same rule (av-1204)
+    av_early = availability.designations(league, [eid for eid, (_, e, _) in events.items()
+                                                  if e.start_utc > now]) if inj_cur else ({}, {})
+    av_ev_of = defaultdict(set)                             # player -> the events of his board rows
+
+    def inj_shown(sid, eid):
+        """av-1204: a listed Out / IR / suspended record is shown for this game only when the av-1 rule holds the game."""
+        return availability.shown_out(inj_cur.get(sid), av_early[0].get(sid), events[eid][1].start_utc,
+                                      av_early[1].get((sid, str(eid).rsplit(":", 1)[-1])))
+    for r in markets_rows.values():
+        av_ev_of[r["player_id"]].add(r["event_id"])
+
+    def own_inj(pid):
+        """The player's own record when it reads the same for every game of his board rows, else None (av-1204)."""
+        return injuries.get(pid) if all(inj_shown(pid, eid) for eid in av_ev_of.get(pid, ())) else None
     # slate
     slate = []
     glines = game_lines.game_lines(league, {eid: e for eid, (_, e, _) in events.items()})
@@ -1036,7 +1169,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
         inj = []
         for tid in (e.away_team_id, e.home_team_id):
             for pid in sorted(team_players.get(tid, ())):
-                if pid in injuries:
+                if pid in injuries and inj_shown(pid, eid):     # av-1204: not listed Out for a game ESPN expects him back
                     p = all_inj_players.get(pid) or players.get(pid)
                     inj.append({"player_id": pid, "player": p.name if p else pid, "team_id": tid,
                                 "team": (teams.get(tid).abbr if teams.get(tid) else None), **injuries[pid]})
@@ -1109,7 +1242,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
                                    "away": _team_view(teams, e.away_team_id), "started": e.start_utc <= now,
                                    "locked": _locked(e, now), "status_label": status_label(e, now)}
                              for eid, (_, e, _) in events.items()},
-                  "injuries": {pid: injuries[pid] for pid in pids if pid in injuries},
+                  "injuries": {pid: injuries[pid] for pid in pids if pid in injuries and own_inj(pid)},
                   "format": "compact quotes: r record id, p platform, l line, v variant, o offered [over, under], "
                             "m multipliers [over, under], k Kalshi YES [bid, ask], t last seen, su source updated, "
                             "g gradable, f forecast id; fc forecasts: m model, mu mean, po/pu/pp chances, at time, "
@@ -1122,14 +1255,24 @@ def build(con, league, now=None, base=None, history=True, results=True):
     # players
     n_players = n_featured = 0
     pl_dir, hi_dir = root / "players", root / "history"
-    ctx_by_pid, ctx_summary = _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root)
+    not_out = {}                                         # R1 x av-1204: pid -> teammates the Overview row leaves out
+
+    def _not_out_of(pid_, tid_, eid_):
+        """ESPN ids of this player's teammates listed Out / IR / suspended that the card's Overview row does not show for
+        this game (inj_shown, the same rule as mates_out below). [] with SPORTS_AVAIL_DATES_1204=0 (shown_out is True)."""
+        ids = sorted(m.rsplit(":", 1)[-1] for m in team_players.get(tid_, ())
+                     if m != pid_ and m in injuries and not inj_shown(m, eid_))
+        if ids:
+            not_out[pid_] = ids
+        return ids
+    ctx_by_pid, ctx_summary = _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root,
+                                              older=started_older, not_out_of=_not_out_of)
     manifest["player_context"] = ctx_summary
     sanity_log = []
     ue_counts = {"view_forecast_missing": 0, "ladder_rungs_withheld": 0}     # ue-1204 / cw-1204 manifest counts
     wh_all = {}                                          # cw-1204b: {record_id: x.wh} over full rows (board rows drop alternates)
     # av-1: ESPN's own designation of each listed entry + the NFL game-day inactive list (read-only, once; availability.py)
-    av_desig, av_lineup = availability.designations(league, [eid for eid, (_, e, _) in events.items()
-                                                             if e.start_utc > now]) if inj_cur else ({}, {})
+    av_desig, av_lineup = av_early                       # read once, before the slate (av-1204)
     av_held = {}
     lu = _line_usual_pass(league, now, events, teams, cur_team, team_players, inj_cur, av_desig, av_lineup,
                           all_inj_players, players, markets_rows, forecasts)
@@ -1141,12 +1284,9 @@ def build(con, league, now=None, base=None, history=True, results=True):
         evs_p = sorted({r["event_id"] for r in rows}, key=lambda x: events[x][1].start_utc)
         next_ev = None
         if evs_p:
-            e = events[evs_p[0]][1]
+            e = events[started_games.next_unstarted(evs_p, {x: events[x][1] for x in evs_p}, now)][1]   # rs-1204
             tid = cur_team.get(pid)
-            next_ev = {"event_id": e.event_id, "start_utc": e.start_utc,
-                       "home": None if tid is None else tid == e.home_team_id,
-                       "opponent": _team_view(teams, e.away_team_id if tid == e.home_team_id else e.home_team_id)
-                       if tid in (e.home_team_id, e.away_team_id) else None}
+            next_ev = _event_view(e, tid, teams)
         games = player_games(con, league, pid, now, teams, ev_cache) if history else []
         opp_ids = {}                                     # tonight's opponent per row: the board's H2H column (display only)
         for r in rows:
@@ -1173,7 +1313,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
         tid = cur_team.get(pid)
         mates_out = []
         for mate in sorted(team_players.get(tid, ())):
-            if mate != pid and mate in injuries:
+            if mate != pid and mate in injuries and (next_ev is None or inj_shown(mate, next_ev["event_id"])):
                 mp = all_inj_players.get(mate) or players.get(mate)
                 mates_out.append({"player_id": mate, "player": mp.name if mp else mate, **injuries[mate]})
         fdetail = {}
@@ -1202,13 +1342,17 @@ def build(con, league, now=None, base=None, history=True, results=True):
         pfile = {
             **base_meta, "player_id": pid, "player": p.name if p else (rows[0]["player"] if rows else pid),
             "position": p.position if p else None, "role": roles_.get(pid), "player_record_id": None, "status": p.status if p else None,
-            "team": _team_view(teams, tid) if tid else None, "injury": injuries.get(pid), "next_event": next_ev,
+            "team": _team_view(teams, tid) if tid else None, "injury": own_inj(pid), "next_event": next_ev,
             "markets": rows, "forecast_detail": fdetail,
             "forecasts": {fid: forecasts[fid] for fid in fdetail if fid in forecasts},
-            "factors": dict(factors(fam, games, next_ev, mates_out), engine=ctx_by_pid.get(pid),
+            "factors": dict(factors(fam, games, next_ev, mates_out,
+                                    _team_started(events, tid, next_ev, games, now, started_older, collected)),
+                            engine=engine_matches_overview(ctx_by_pid.get(pid), not_out.get(pid)),
                             not_held=[x["factor"] for x in (ctx_by_pid.get(pid) or {}).get("not_held", [])]
                             or NOT_HELD[fam]),
             "history": {"games": len(games), "sources": sorted({s for g in games for s in g["source"]})}}
+        if started_games.on() and evs_p:                 # rs-1204: every listed game's own start / opponent - a slip leg
+            pfile["events"] = {x: _event_view(events[x][1], tid, teams) for x in evs_p}   # carries its quote's game
         if ctx_check is not None and next_ev and next_ev["event_id"] in ev_times:
             pblk = context_reconcile.Checker.player_block(_cc_event(next_ev["event_id"]), pid, tid)
             if pblk:
@@ -1423,6 +1567,10 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
             x = grade_rules.side_hold(q, x) or x         # os-2 (SPORTS_PP_SIDE_HOLD): no letter on a side PP does not list
             grade_rules.mark_quote(league, row, q, x, opens,    # mvlean-1 (NBA, default off): moved toward Grader's side
                                    (forecasts.get(fid or "") or {}).get("forecast_at"))   # -> Lean (same test as the record)
+            # po-1204 (R3): a sportsbook / exchange price older than the too-old limit is held LAST (an existing hold keeps
+            # its code); logged like sg-2 so tracked picks (held_quote) refuse it too
+            x, pcode = board_view.price_age_hold(league, x, q.get("platform"), q.get("last_seen_at") or q.get("observed_at"), now)
+            code = pcode or code
         # cw-1204 / cw-1204b: the mark is stamped on the FINAL x - after av-1 and os-2 replace it - so every held quote
         # (any x.b) carries it (quote_x's own mark is re-derived here; idempotent). SPORTS_CW_ALL_HELD=0: only av-1 is
         # re-stamped, exactly as round 1 (an os-2 side hold then carries no mark, as before)
@@ -1436,7 +1584,8 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
                         "p_under": pu, "lean": board_view.lean_of(*board_view.side_chances(league, po, pu, model_pp), mu, line), "l10": l10, "model": model,
                         "forecast_id": fid, "via": "forecast" if q.get("forecast_id") == fid else "line_read",
                         "reason": code, "rule": availability.VERSION if avail else board_view.UE_VERSION
-                        if code == board_view.UE_CODE else board_view.SANITY_VERSION,
+                        if code == board_view.UE_CODE else board_view.PRICE_AGE_VERSION
+                        if code == board_view.PRICE_AGE_CODE else board_view.SANITY_VERSION,
                         **({"books": bx} if bx and code == board_view.UE_CODE else {})})
     return out
 
@@ -1672,6 +1821,8 @@ def compact_forecasts(forecasts, rows):
         out[fid] = {"m": f["model_version"], "mu": f["projection_mean"], "po": f["p_over"], "pu": f["p_under"],
                     "pp": f["p_push"], "at": f["forecast_at"], "ro": 1 if f["research_only"] else 0,
                     "rv": f["for_revision"], "ln": f["line"], "k": f.get("kind")}
+        if f.get("confirmed_at"):                       # fc-confirm-1204: re-made from the same inputs at (absent = never)
+            out[fid]["rc"] = f["confirmed_at"]
         d = f.get("detail") or {}
         if d.get("interval"):
             out[fid].update(md=d.get("median"), iv=d["interval"])
@@ -1704,6 +1855,24 @@ def forward_run(league):
     return out
 
 
+def newest_view(views):
+    """The newest of these forecast views (first on a tie), or None. Main's rule (newest forecast_at) picks the MODEL;
+    fc-confirm-1204 (switch on) then takes, within that model, the newest by last confirmation (fresh_key) - so a
+    re-confirmed forecast never outranks another model's newer one, and an A -> B -> A flap keeps A."""
+    best = None
+    for f in views:
+        if best is None or f["forecast_at"] > best["forecast_at"]:
+            best = f
+    if best is None or not confirmed_select_on():
+        return best
+    out = None
+    for f in views:
+        if f.get("model_version") == best.get("model_version") and (out is None or fresh_key(
+                f["forecast_at"], f.get("confirmed_at")) > fresh_key(out["forecast_at"], out.get("confirmed_at"))):
+            out = f
+    return out
+
+
 def same_line_forecasts(row, forecasts):
     """N10 (owner re-audit 2026-10-24): every book quoting the SAME line of the same market shows the same Grader
     forecast. Forecasts are made for the target pick'em offers (forward run), so a sportsbook quote (FanDuel 3.5) had
@@ -1712,14 +1881,13 @@ def same_line_forecasts(row, forecasts):
     distribution, the same chances - marked fc_via = "same_line" (the forecast record still names the offer it was
     made for). Newest forecast first. -> number of quotes joined."""
     from .forecast_detail import kind
-    by_line = {}
+    cands = {}
     for q in row.get("quotes") or []:
         f = forecasts.get(q.get("forecast_id") or "")
         # nba8-1 (NBA_STATS8) is never shared: it was tested on PrizePicks standard / Underdog balanced only
         if f and kind(f.get("model_version")) in ("scout", "informed") and                 f.get("model_version") != capabilities.NBA_STATS8_VERSION:
-            k = round(float(q["line"]), 3)
-            if k not in by_line or f["forecast_at"] > forecasts[by_line[k]]["forecast_at"]:
-                by_line[k] = f["forecast_id"]
+            cands.setdefault(round(float(q["line"]), 3), []).append(f)
+    by_line = {k: newest_view(fs)["forecast_id"] for k, fs in cands.items()}
     n = 0
     for q in row.get("quotes") or []:
         if q.get("forecast_id") or capabilities.is_one_sided(q):    # owner 2026-11-06: one-sided lines stay ungraded
@@ -1735,12 +1903,12 @@ def scout_line_reads(row, forecasts):
     """A pick'em line with no forecast of its own, in a market that HAS a Grader (sm-1 / mi-1) forecast at another
     line: the SAME saved distribution read at this line (no new projection - inputs unchanged). Marked `line_read`
     with the source forecast id, never stored as a forecast."""
-    src = None
+    cands = []
     for q in row["quotes"]:
         f = forecasts.get(q.get("forecast_id") or "")
         if f and f.get("kind") == "scout" and (f.get("detail") or {}).get("pmf") and                 f.get("model_version") != capabilities.NBA_STATS8_VERSION:     # nba8-1: its own tested offer only
-            if src is None or f["forecast_at"] > src["forecast_at"]:
-                src = f
+            cands.append(f)
+    src = newest_view(cands)
     if src is None:
         return
     lo, pmf = src["detail"]["pmf"]

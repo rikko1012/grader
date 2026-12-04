@@ -138,6 +138,30 @@ def _team_upcoming(tg, league, as_of, up_keys, upcoming):
     return concat(tg, up).sort("team", "ts")
 
 
+def _started_rest(tg, tgs, upcoming):
+    """rs-1204 (sports/started_games.py): an UPCOMING team row's rest counts the team's newest STARTED game (in progress,
+    or final but not yet known to the history) when it is later than the previous game in the frame. The upcoming rows
+    carry it as prev_started_utc / opp_prev_started_utc (forward.upcoming_rows; absent with SPORTS_REST_STARTED_1204=0,
+    then nothing changes). History rows are never touched."""
+    started = {}
+    for r in upcoming or ():
+        for team, k in ((r.get("team"), "prev_started_utc"), (r.get("opp"), "opp_prev_started_utc")):
+            if r.get(k):
+                started[(r["game_id"], team)] = r[k]
+    if not started:
+        return
+    keys = list(started)
+    ix = lookup(key_of(np.array([k[0] for k in keys], dtype=object), np.array([k[1] for k in keys], dtype=object)),
+                key_of(tg["game_id"], tg["team"]))
+    st = epoch([started[k] for k in keys])
+    prev = gshift(tg["ts"], tgs, 1)
+    rest = np.array(tg["rest_days"], dtype=float)
+    for j, i in enumerate(ix):
+        if i >= 0 and st[j] < tg["ts"][i] and (np.isnan(prev[i]) or st[j] > prev[i]):
+            rest[i] = (tg["ts"][i] - st[j]) / 86400
+    tg["rest_days"] = rest
+
+
 def nba_frame(con, h_min=5, h_rate=20, upcoming=None, as_of=None, absences=None, with_lags=True):
     """absences: {(game_id, team): [player_id, ...] | None} for UPCOMING games - the players the injury report lists
     as Out (forward source: ESPN injury report in the store). None / missing = no report -> unknown (NaN)."""
@@ -162,6 +186,7 @@ def nba_frame(con, h_min=5, h_rate=20, upcoming=None, as_of=None, absences=None,
     tg["pace"] = poss * 48 / min48
     tg["pace_l10"] = roll_prior(tg["pace"], tgs, 10, 3)
     tg["rest_days"] = (tg["ts"] - gshift(tg["ts"], tgs, 1)) / 86400
+    _started_rest(tg, tgs, upcoming)
     absent = _team_absence(pg, tg, tgs, absences or {}, {k[0] for k in up_keys})
     tg["absent_share"] = absent
     tg["absent_share_lag"] = gshift(absent, tgs, 1)
@@ -404,6 +429,7 @@ def nfl_frame(con, h_opp=4, upcoming=None, as_of=None, with_lags=True):
         tg["npass_l6"] = roll_prior(tg["neutral_pass"], tgs, 6, 2, "sum") / roll_prior(tg["neutral_plays"], tgs, 6, 2,
                                                                                            "sum")
     tg["rest_days"] = (tg["ts"] - gshift(tg["ts"], tgs, 1)) / 86400
+    _started_rest(tg, tgs, upcoming)
     tkey = key_of(tg["game_id"], tg["team"])
     # main passer per team-game; QB change (same-game fact) is only used LAGGED
     qb = {}

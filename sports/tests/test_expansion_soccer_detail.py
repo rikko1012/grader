@@ -47,15 +47,17 @@ def test_unmatched_date_does_not_starve_older_history(tmp_path):
     older=dict(m,event_id='older',start='2026-11-14T23:00:00Z')
     unsupported=dict(m,event_id='unsupported',competition='chn.1',start='2026-11-16T23:00:00Z')
     catalogs={'bra.1':{'m':m,'old':older},'chn.1':{'u':unsupported}};dates=[]
-    def get(url,params):dates.append(params['date']);return {'leagues':[]}
+    def get(url,params,page=None):dates.append(url);return {'leagues':[]}
     for _ in range(2):collect_details(catalogs,get,lambda *a:None,tmp_path)
-    assert dates==['20261115','20261114']
+    # R7 fm-pages-1204: the league's fixtures page each run; the unmatched date waits, the older one is read next
+    assert dates==['https://www.fotmob.com/leagues/268/fixtures']*2
+    assert set(json.loads((tmp_path/'detail-history-state.json').read_text()))=={m['event_id'],'older'}
 
 def test_request_budget_does_not_mark_unrequested_detail_complete(tmp_path):
     m,b=fixture();listing={'leagues':[{'ccode':'BRA','name':'Série A','primaryId':268,'matches':[
         {'id':44,'home':b['header']['teams'][0],'away':b['header']['teams'][1],'status':b['header']['status']}]}]}
-    def get(url,params):
-        if 'matchDetails' in url:raise StopIteration
+    def get(url,params,page=None):
+        if '/match/' in url:raise StopIteration
         return listing
     with pytest.raises(StopIteration):collect_details({'bra.1':{'x':m}},get,lambda *a:None,tmp_path)
     assert json.loads((tmp_path/'detail-history-state.json').read_text())=={}
@@ -84,15 +86,17 @@ def test_same_day_new_league_listed_first_never_displaces_an_original_six_match(
     class Cap(Exception):
         pass
 
-    def get(url, params):
+    def get(url, params, page=None):
         if len(asked) >= 6:
             raise Cap()
-        asked.append(params)
-        return listing if 'date' in params else {'general': {'matchId': params['matchId']}}
+        asked.append(url)
+        return listing if '/leagues/' in url else {'general': {'matchId': url.rsplit('/', 1)[1]}}
 
     try:
         fm.collect_details(catalogs, get, lambda *a: None, tmp_path, recent={'eng.2': 'x'})
     except Cap:
         pass
-    details = [p['matchId'] for p in asked if 'matchId' in p]
+    # R7 fm-pages-1204: one league page per run - the original six's league (eng.1) is the one read
+    assert asked[0] == 'https://www.fotmob.com/leagues/47/fixtures'
+    details = [u.rsplit('/', 1)[1] for u in asked if '/match/' in u]
     assert details[0] == '1'

@@ -161,18 +161,43 @@ def _forecasts_by_offer(con, league, now, event_ids=None, want=None):
     return by
 
 
-def _pick_forecast(fs, policy):
+def _confirmed(con, fby, now_s):
+    """fc-confirm-1204: {forecast_id: confirmed_at} of the pool's forecasts (store.confirmed_at), so a leg carries the
+    forecast the board attaches (snapshots: newest LAST confirmation). None when SPORTS_FC_CONFIRMED_1204=0 (as before)."""
+    from .. import snapshots
+    if not snapshots.confirmed_select_on():
+        return None
+    out = {}
+    for fs in fby.values():
+        for f in fs:
+            if f.forecast_id not in out:
+                out[f.forecast_id] = store.confirmed_at(con, f, now_s)
+    return {k: v for k, v in out.items() if v}
+
+
+def _fresh(f, confirmed):
+    if confirmed is None:
+        return f.forecast_at
+    from ..snapshots import fresh_key
+    return fresh_key(f.forecast_at, confirmed.get(f.forecast_id))
+
+
+def _pick_forecast(fs, policy, confirmed=None):
     """member (sp-2): the newest non-research forecast, else the newest research-only one (a labelled research leg).
-    research (admin): the newest forecast of any kind."""
+    research (admin): the newest forecast of any kind. confirmed (fc-confirm-1204): newest by last confirmation."""
     if not fs:
         return None, "no forecast for this exact line"
     cand = list(fs)
     if policy == "member" and any(not f.research_only for f in cand):
         cand = [f for f in cand if not f.research_only]
     if policy == "member" and board_model_on():
-        f = _board_choice(cand)
+        f = _board_choice(cand, confirmed)
         return (f, None) if f is not None else (None, "no Grader forecast for this exact line")
     cand.sort(key=lambda f: (f.forecast_at, f.model_version, f.forecast_id), reverse=True)
+    if confirmed:                                       # fc-confirm-1204: main's rule picks the MODEL (a re-confirmation
+        mv = cand[0].model_version                      # never promotes one model over another); within it, the newest
+        return max((f for f in cand if f.model_version == mv),             # by last confirmation (A -> B -> A keeps A)
+                   key=lambda f: (_fresh(f, confirmed), f.forecast_id)), None
     return cand[0], None
 
 
@@ -187,13 +212,13 @@ def board_model_on():
     return os.environ.get("SPORTS_POOL_BOARD_MODEL", "").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _board_choice(cand):
+def _board_choice(cand, confirmed=None):
     from .. import snapshots
     from ..forecast_detail import kind
     newest = {}
-    for f in sorted(cand, key=lambda f: (f.forecast_at, f.forecast_id), reverse=True):
+    for f in sorted(cand, key=lambda f: (_fresh(f, confirmed), f.forecast_id), reverse=True):
         newest.setdefault(f.model_version, f)
-    f = snapshots._choose([(f, None, None) for f in newest.values()])[0][0]
+    f = snapshots._choose([(f, None, None) for f in newest.values()], confirmed)[0][0]
     return None if kind(f.model_version) == "market" else f
 
 
@@ -281,8 +306,9 @@ def build(con, league, platform, now=None, policy="member", market_at=None, cal_
         if league_stale(league, now_s):                 # sh-1 (default off): the board shows no letter -> no leg
             fby = {}
     held = _sanity_held(league) if policy == "member" else set()
+    conf = _confirmed(con, fby, now_s)                  # fc-confirm-1204: the board's freshness rule (None = switch off)
     for i, rid, o, rev in keep:
-        reason, leg = _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at, held, cal_at)
+        reason, leg = _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at, held, cal_at, conf)
         rows[i] = (o.offer_id, rid, rev, o.line, reason, leg)
     keep.clear()                                        # the kept offers and forecasts are garbage now
     fby = None
@@ -404,11 +430,14 @@ def _early(rid, o, platform, events, seen, now, now_s):
     return None, start
 
 
-def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at=None, held=(), cal_at=None):
+def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at=None, held=(), cal_at=None,
+              confirmed=None):
     early, start = _early(rid, o, platform, events, seen, now, now_s)
     if early:
         return early, None
-    f, why = _pick_forecast(fby.get(rid, []), policy)
+    # fc-confirm-1204: confirmed only when the switch is on, so a call with it off is main's call exactly
+    f, why = (_pick_forecast(fby.get(rid, []), policy) if confirmed is None
+              else _pick_forecast(fby.get(rid, []), policy, confirmed=confirmed))
     if f is None:
         return why, None
     if abs(f.line - o.line) > 1e-9 or f.stat != o.stat or f.player_id != o.player_id:
