@@ -5,8 +5,9 @@ Display only, behind SCOUT_UI_V3 (server.py answers /img/* only when _v3_on(); o
 How a picture reaches a card:
   1. img_index.py reads a sport's CURRENT board snapshot (the same bytes members already get) and registers, for each exact id on
      it, the upstream URL(s) it may come from: ESPN athlete / team id (NBA, NFL, soccer, tennis), the PrizePicks
-     player id (soccer, tennis). CS2 and LoL have no pictures (monograms): BO3.gg is not a source (owner 2026-11-20) and the
-     HLTV scraper DB stores no picture URLs. Never a name match, never a URL from a request.
+     player id (soccer, tennis), the exact HLTV player / team id (CS2, owner 2026-12-03 "HLTV photos and logos": img_hltv.py
+     finds the signed img-cdn.hltv.org URL in a match page the HLTV scraper stored - in the background, never on a request).
+     LoL has no pictures (monograms). BO3.gg is not a source (owner 2026-11-20). Never a name match, never a URL from a request.
   2. One background thread (the warmer) fetches each registered key once, re-encodes it small (WEBP, 160 px headshot / 128 px
      logo, Pillow) and writes it atomically under .cache/img. Paced per host, https only, exact host allowlist, no redirects,
      byte and pixel caps, short timeouts. Misses are remembered (404: 6 h, other failures: 10 min).
@@ -26,16 +27,20 @@ from collections import OrderedDict
 from pathlib import Path
 from urllib.parse import quote, urlsplit, urlunsplit
 
-# owner 2026-11-20 ("stop using BO3.gg, we have HLTV"): no BO3.gg host. The HLTV scraper DB carries no picture URLs, so CS2 has none.
-ALLOWED_HOSTS = frozenset(("a.espncdn.com", "static.prizepicks.com"))
-# known "no real picture" art: a URL carrying one of these is treated as no image (the sampler's list, 2026-11-20)
-PLACEHOLDER_MARKS = ("placeholder.png", "player_avatar.png", "default_headshot", "/images/teams/", "jersey")
-SPORTS = ("nba", "nfl", "soccer", "tennis")            # CS2 / LoL: monograms (no route, no list, nothing stored or served)
+# owner 2026-11-20 ("stop using BO3.gg, we have HLTV"): no BO3.gg host. owner 2026-12-03 ("HLTV photos and logos"): HLTV's image
+# CDN, for CS2 only, by exact HLTV id (img_hltv.py). www.hltv.org itself is NOT a host (its /img/static art is placeholders).
+ALLOWED_HOSTS = frozenset(("a.espncdn.com", "static.prizepicks.com", "img-cdn.hltv.org"))
+# known "no real picture" art: a URL carrying one of these is treated as no image (the sampler's list, 2026-11-20; HLTV's
+# silhouette, 2026-12-03)
+PLACEHOLDER_MARKS = ("placeholder.png", "player_avatar.png", "default_headshot", "/images/teams/", "jersey",
+                     "player_silhouette", "/img/static/player", "blankplayer")
+SPORTS = ("nba", "nfl", "soccer", "tennis", "cs2")     # LoL: monograms (no route, no list, nothing stored or served)
+NUMERIC_TOKEN = frozenset(("cs2",))                    # CS2 tokens are the numeric HLTV player / team ids, nothing else
 KINDS = ("p", "t")                         # p = player headshot, t = team logo
 SIZE = {"p": 160, "t": 128}                # output box (2x the largest card avatar / badge)
 TOKEN_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
-ROUTE = re.compile(r"^/img/(p|t)/(nba|nfl|soccer|tennis)/([a-z0-9][a-z0-9_-]{0,47})\.webp$")
-INDEX_ROUTE = re.compile(r"^/img/index/(nba|nfl|soccer|tennis)\.json$")
+ROUTE = re.compile(r"^/img/(p|t)/(nba|nfl|soccer|tennis|cs2)/([a-z0-9][a-z0-9_-]{0,47})\.webp$")   # + key_ok (CS2: digits only)
+INDEX_ROUTE = re.compile(r"^/img/index/(nba|nfl|soccer|tennis|cs2)\.json$")
 
 MAX_FETCH_BYTES = 4_000_000                # upstream answer cap (BO3.gg team art is ~60 KB, ESPN headshots ~260 KB)
 # decoded-size cap, checked from the header before any pixel is decoded (every format; see the JPEG note below). 2048 x 2048
@@ -115,6 +120,8 @@ def safe_url(url):
     low = u.lower()
     if any(m in low for m in PLACEHOLDER_MARKS):
         return None
+    if s.path.lower().endswith((".svg", ".svgz")):     # third-party SVG is never fetched or served (HLTV team marks can be SVG)
+        return None
     path = quote(s.path, safe="/%-._~")
     query = quote(s.query, safe="=&%-._~/")
     return urlunsplit(("https", s.hostname, path, query, ""))
@@ -155,12 +162,16 @@ _VERSION = [0]                             # bumps when a picture becomes ready 
 _PUBLISHED = [0, 0.0]                      # the version img_index sees, and when it was last moved (version(): coalesced)
 VERSION_GAP_S = 30                         # while the warmer is working through its queue, the lists move at most this often
 _WARMER = [None]
+STEPS = []                                 # bounded background steps the warmer calls between fetches (img_hltv.run_due: which
+                                           # HLTV URL belongs to which exact id). Each paces and caps itself; never on a request.
 _SCANNED = [False]
 STATS = {"fetched": 0, "stored": 0, "missed": 0, "failed": 0, "served": 0, "served_304": 0, "not_ready": 0, "refused": 0}
 
 
 def key_ok(kind, sport, token):
-    return kind in KINDS and sport in SPORTS and isinstance(token, str) and bool(TOKEN_RE.match(token))
+    if not (kind in KINDS and sport in SPORTS and isinstance(token, str) and bool(TOKEN_RE.match(token))):
+        return False
+    return sport not in NUMERIC_TOKEN or (token.isascii() and token.isdigit() and len(token) <= 9 and token[0] != "0")
 
 
 def path_of(key):
@@ -529,6 +540,11 @@ def _loop():
     last_prune = 0.0
     while True:
         try:
+            for step in list(STEPS):
+                try:
+                    step()
+                except Exception:                      # noqa: BLE001 - discovery is optional: the monogram stays
+                    pass
             now = time.time()
             k = _next()
             if k is None:
@@ -624,6 +640,8 @@ def answer(path, if_none_match=None):
     if not m:
         return None
     key = (m.group(1), m.group(2), m.group(3))
+    if not key_ok(*key):                               # CS2: a non-numeric token is not a picture route at all
+        return None
     got = read(key)
     if got is None:
         STATS["not_ready"] += 1

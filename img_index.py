@@ -1,8 +1,11 @@
 """Which pictures belong to which board player, by EXACT ids only (v3 cards; img_cache.py stores and serves the files).
 
 Per sport, from the board snapshot members already get (read only; nothing in the board payload changes):
-  cs2     none: monogram, no logo. Owner 2026-11-20 "stop using BO3.gg, we have HLTV": no BO3.gg picture, and the HLTV
-          scraper DB (players: playerid, name; teams: teamid, name, country) stores no picture URLs. No route, no list.
+  cs2     HLTV photo / logo by the exact HLTV player / team id (owner 2026-12-03 "HLTV photos and logos"; never BO3.gg, owner
+          2026-11-20). The board record carries a BO3.gg player id and team names only, so img_hltv.py resolves nick + team to
+          the one HLTV player with recent maps for that HLTV team id (stricter than the projection's lookup) and reads the
+          signed URL from a stored match page - in the warmer thread. Here: memory only. "p" stays keyed by the record's own
+          player.id (what the card's line doc carries); the picture file is named by the HLTV id. Both teams' logos.
   nba/nfl player.id "nba:player:espn:<id>" -> the ESPN headshot; player.team_abbr (the ESPN abbreviation) -> the ESPN logo.
   soccer  ESPN headshot only for a resolved "soccer:player:espn:<id>"; then the PrizePicks picture for the offer's own
   tennis  PrizePicks player id (the sports service sends a per-player map, placeholders and shared art already removed).
@@ -31,10 +34,14 @@ _MEMO = {}                                 # sport -> (body id, picture version,
 
 
 # ---------------------------------------------------------------------------------------------------------------- per sport
+def _snap(srv, sport):
+    import workspace_api
+    return workspace_api.snapshot(srv) if sport == "cs2" else workspace_api._adapter(sport).snapshot(srv, sport)
+
+
 def _records(srv, sport):
     """-> (body object, records list, offer index or None) from the sport's current snapshot, or (None, [], None)."""
-    import workspace_api
-    snap = workspace_api._adapter(sport).snapshot(srv, sport)
+    snap = _snap(srv, sport)
     if not snap or not snap.get("body"):
         return None, [], None
     body = snap["body"]
@@ -51,8 +58,16 @@ def _candidates(sport, rec, extra):
     pid = str(pl.get("id") or "")
     pkey = purls = tkey = turls = None
     tname = pl.get("team") or ""
-    if sport not in ic.SPORTS:                         # CS2 / LoL: no picture source (monogram)
+    if sport not in ic.SPORTS:                         # LoL: no picture source (monogram)
         pass
+    elif sport == "cs2":                               # exact HLTV ids, resolved in the background (img_hltv): memory only here
+        import img_hltv
+        hid = img_hltv.player(pl.get("name"), tname)
+        if hid:
+            pkey, purls = ("p", "cs2", str(hid)), list(img_hltv.art("p", hid))
+        tid = img_hltv.team(tname)
+        if tid:
+            tkey, turls = ("t", "cs2", str(tid)), list(img_hltv.art("t", tid))
     elif sport in ("nba", "nfl"):
         m = ESPN_ID.match(pid)
         if m and m.group(1) == sport:
@@ -107,18 +122,32 @@ def build(srv, sport):
         (pkey, purls), (tkey, turls, tname) = _candidates(sport, r, extra)
         pid, name = str(pl.get("id") or ""), str(pl.get("name") or "").strip()
         img = logo = ""
-        if pkey and purls:
-            ic.register(pkey, purls)
+        cs2 = sport == "cs2"                           # CS2: a stored file is listed while its URL is not known again yet (a restart)
+        if pkey and (purls or cs2):
+            if purls:
+                ic.register(pkey, purls)
             meta = ic.ready(pkey)
             if meta:
                 img = ic.url_path(pkey, meta[0])
-        if tkey and turls:
-            ic.register(tkey, turls)
+        if tkey and (turls or cs2):
+            if turls:
+                ic.register(tkey, turls)
             meta = ic.ready(tkey)
             if meta:
                 logo = ic.url_path(tkey, meta[0])
                 if tname:
                     tn.setdefault(tname, set()).add(logo)
+        opp = str(pl.get("opponent") or "").strip() if cs2 else ""
+        if opp:                                        # the card's match strip names the opponent too: its logo by exact id
+            import img_hltv
+            oid = img_hltv.team(opp)
+            if oid:
+                okey, ourls = ("t", "cs2", str(oid)), img_hltv.art("t", oid)
+                if ourls:
+                    ic.register(okey, ourls)
+                meta = ic.ready(okey)
+                if meta:
+                    tn.setdefault(opp, set()).add(ic.url_path(okey, meta[0]))
         if pid and (img or logo):
             p[pid] = [img, logo, tname]
         if name:
@@ -131,8 +160,7 @@ def build(srv, sport):
 def _body_id(srv, sport):
     """id() of the sport's current board body without parsing it (None when there is none)."""
     try:
-        import workspace_api
-        snap = workspace_api._adapter(sport).snapshot(srv, sport)
+        snap = _snap(srv, sport)
         return id(snap["body"]) if snap and snap.get("body") else None
     except Exception:                                  # noqa: BLE001
         return None

@@ -231,15 +231,16 @@ def test_answer_never_calls_upstream(cache, monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------ exact-id indexes
-def test_cs2_has_no_picture_source():
-    """Owner 2026-11-20 "stop using BO3.gg, we have HLTV": no BO3.gg host, no CS2 sport, no BO3.gg reader left; the HLTV scraper
-    DB stores no picture URLs, so CS2 cards keep the monogram."""
-    assert "files.bo3.gg" not in ic.ALLOWED_HOSTS and "cs2" not in ic.SPORTS
+def test_cs2_pictures_are_hltv_only_never_bo3():
+    """Owner 2026-11-20 "stop using BO3.gg, we have HLTV": no BO3.gg host, no BO3.gg reader. Owner 2026-12-03 "HLTV photos and
+    logos": CS2 pictures come from HLTV's image CDN by the exact numeric HLTV id (tests/test_img_hltv.py); LoL has none."""
+    assert not any("bo3" in h for h in ic.ALLOWED_HOSTS) and "img-cdn.hltv.org" in ic.ALLOWED_HOSTS
+    assert "cs2" in ic.SPORTS and "lol" not in ic.SPORTS
     assert not any(hasattr(ix, n) for n in ("bo3_scan", "bo3_player", "bo3_team", "_bo3_take", "_BO3"))
-    assert ic.ROUTE.match("/img/p/cs2/1.webp") is None and ic.ROUTE.match("/img/t/cs2/7.webp") is None
-    assert ic.INDEX_ROUTE.match("/img/index/cs2.json") is None
-    assert ic.answer("/img/p/cs2/1.webp") is None                      # not a picture route: the unknown-route answer
-    assert ix.index(None, "cs2") is None and ix.index(None, "lol") is None
+    assert ic.ROUTE.match("/img/p/cs2/1.webp") and ic.ROUTE.match("/img/t/cs2/7.webp") and ic.INDEX_ROUTE.match("/img/index/cs2.json")
+    assert ic.answer("/img/p/cs2/abc.webp") is None                    # CS2 tokens are numeric HLTV ids: anything else is no route
+    assert ic.ROUTE.match("/img/p/lol/1.webp") is None and ic.INDEX_ROUTE.match("/img/index/lol.json") is None
+    assert ic.answer("/img/p/lol/1.webp") is None and ix.index(None, "lol") is None
 
 
 def _rec(sport, pid, name, team="", abbr=None, oid="o1"):
@@ -267,12 +268,19 @@ def test_index_lists_ready_pictures_by_exact_id_and_unique_name(cache, monkeypat
     assert out["tn"]["LAL"].startswith("/img/t/nba/lal.webp") and out["tn"]["BKN"].startswith("/img/t/nba/bkn.webp")
 
 
-def test_cs2_records_register_nothing(cache, monkeypatch):
+def test_cs2_records_register_nothing_until_an_exact_hltv_id_is_known(cache, monkeypatch):
+    """The CS2 record carries a BO3.gg player id and team names: neither is ever a picture key. Until the background step has
+    resolved the exact HLTV id (img_hltv.py) the list is empty, and building it never opens the database."""
+    import img_hltv
+    img_hltv.reset()
+    monkeypatch.setattr(img_hltv, "_connect", lambda: pytest.fail("a list build opened the HLTV database"))
     recs = [_rec("cs2", 1, "one", "Team Seven"), _rec("cs2", 2, "two", "Eight")]
     body = json.dumps({"records": recs}).encode()
     monkeypatch.setattr(ix, "_records", lambda srv, sport: (body, json.loads(body)["records"], {"body": body}))
     out = json.loads(ix.build(None, "cs2")[1])
     assert not ic._SRC and out == {"p": {}, "n": {}, "tn": {}}
+    assert not any(k[2] in ("1", "2") for k in ic._SRC)                # the BO3.gg id is never a picture token
+    img_hltv.reset()
 
 
 def test_soccer_uses_espn_then_the_prizepicks_picture_of_the_exact_offer_player(cache, monkeypatch):
@@ -313,7 +321,7 @@ def test_img_routes_are_unknown_with_v3_off_and_gated_with_it_on(env, monkeypatc
     assert st == 200 and h["Content-Type"] == "image/webp" and "immutable" in h["Cache-Control"] and "Content-Encoding" not in h
     assert get(env.base, "/img/p/nba/1.webp", None, {"If-None-Match": h["ETag"]})[0] == 304
     assert get(env.base, "/img/p/nba/99.webp")[0] == 404
-    for path in ("/img/index/cs2.json", "/img/p/cs2/1.webp", "/img/t/cs2/7.webp"):   # CS2 has no pictures: no such route
+    for path in ("/img/index/lol.json", "/img/p/lol/1.webp", "/img/p/cs2/abc.webp"):   # LoL: no pictures; CS2: numeric HLTV ids only
         for who in ("good-u1", None):
             assert get(env.base, path, who)[:2] == unknown[:2], (path, who)
     assert get(env.base, "/img/index/nba.json")[0] == 403              # the board's player list: members only

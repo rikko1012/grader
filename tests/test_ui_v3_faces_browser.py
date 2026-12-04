@@ -4,8 +4,10 @@ upstream is a stub (synthetic pictures; V3_IMG_SAMPLES=<folder> of saved real fi
 What it checks, SCOUT_UI_V3=1, 390x844 and 1280, dark and light:
 - NBA / NFL / soccer / tennis board rows, the player card hero + match strip and slip legs show the same-origin picture of the
   exact board player (/img/...), never a third-party host; the team mark sits on its own disc;
-- CS2 has no pictures (owner 2026-11-20 "stop using BO3.gg, we have HLTV"; the HLTV data stores no picture URLs): CS2 rows, the
-  CS2 card and CS2 My picks rows keep the hub's monogram, and no CS2 picture or picture list is ever asked for;
+- CS2 (owner 2026-12-03 "HLTV photos and logos", never BO3.gg): a CS2 picture is listed only for an exact HLTV id the server
+  resolved (tests/test_img_hltv.py). This fixture has no HLTV database, so nothing is resolved: CS2 rows, the CS2 card and CS2
+  My picks rows keep the hub's monogram and no CS2 picture file is ever asked for (the CS2 list may be read; it is empty).
+  With an HLTV id resolved, the CS2 row, card hero and match strip show the same-origin HLTV picture;
 - a picture that fails to load is removed; nothing else on the card moves: no sideways scroll, no script error.
 Flag off: no picture request and no faces node. V3_FACES_SHOTS=<folder> keeps screenshots."""
 import hashlib
@@ -52,7 +54,7 @@ def _synthetic(kind, url):
 
 def _stub_get(url):
     assert "bo3.gg" not in url, url                    # never a BO3.gg picture
-    kind = "t" if "/teamlogos/" in url else "p"
+    kind = "t" if "/teamlogos/" in url or "/teamlogo/" in url else "p"
     sport = next((s for s in ("nba", "nfl", "soccer", "tennis") if f"/{s}/" in url), "soccer")
     if "static.prizepicks.com" in url:
         sport = "tennis" if "/tennis/" in url else "soccer"
@@ -74,8 +76,11 @@ def seed_pictures(monkeypatch, tmp_path, sports=("nba", "nfl")):
     monkeypatch.setenv("SCOUT_IMG_WARM", "0")
     monkeypatch.setattr(ic, "HOST_GAP_S", 0)
     monkeypatch.setattr(ic, "_http_get", _stub_get)
+    import img_hltv
+    monkeypatch.setattr(img_hltv, "_connect", lambda: pytest.fail("the fixture has no HLTV database"))
     ic.reset()
     ix.reset()
+    img_hltv.reset()
     warm(sports)
     assert not any(k[1] == "cs2" for k in ic._SRC)
 
@@ -102,9 +107,10 @@ def same_origin_only(p):
 
 
 def no_cs2_pictures(p, scope):
-    """CS2: no picture node, no CS2 picture or list request, never a BO3.gg image."""
+    """CS2 with no exact HLTV id resolved: no picture node, no CS2 picture file request (the empty list may be read), never a
+    BO3.gg image."""
     assert p.evaluate(f"!document.querySelector('{scope} .v3f-img, {scope} .v3f-badge, {scope} .v3f-team, {scope} [data-v3f]')")
-    assert not [u for u in getattr(p, "img_requests", []) if "/cs2" in u], p.img_requests
+    assert not [u for u in getattr(p, "img_requests", []) if "/cs2/" in u], p.img_requests
     assert p.evaluate(f"![...document.querySelectorAll('{scope} img')].some(i => /bo3\\.gg/.test(i.src))")
 
 
@@ -161,7 +167,7 @@ def test_v3_board_rows_cs2_monogram_nba_exact_picture(browser, env, monkeypatch,
         no_h_scroll(p)
         shot(p, f"board-nba-{size['width']}-{theme}")
         assert not p.errors, p.errors
-        assert all(re.search(r"/img/(index/(nba|nfl|soccer|tennis)\.json|[pt]/(nba|nfl|soccer|tennis)/)", u) for u in p.img_requests), p.img_requests
+        assert all(re.search(r"/img/(index/(nba|nfl|soccer|tennis|cs2)\.json|[pt]/(nba|nfl|soccer|tennis)/)", u) for u in p.img_requests), p.img_requests
     finally:
         c.close()
 
@@ -383,7 +389,64 @@ def test_v3_no_face_across_sports_lol_cs2_rows_card_and_autobuild_legs(browser, 
         p.wait_for_selector('#hub-detail .h-card-head', timeout=20000)
         p.wait_for_timeout(2500)                       # the LoL card's own loads (its saved results may stay loading here)
         assert p.evaluate("!document.querySelector('#hub-detail .h-card-head .v3f-img')"), "LoL card shows an NBA face"
-        assert not [u for u in p.img_requests if "/cs2" in u], p.img_requests
+        assert not [u for u in p.img_requests if "/cs2/" in u], p.img_requests
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def seed_cs2_hltv(monkeypatch, tmp_path, nick):
+    """One CS2 fixture player as production would have him after the background step: nick + team resolved to an exact HLTV
+    player id (SYNTHETIC ids and URLs, stubbed upstream), his team and the opponent resolved to HLTV team ids."""
+    import time
+    import img_hltv
+    seed_pictures(monkeypatch, tmp_path, sports=())
+    rec = next(r for r in ix._records(server, "cs2")[1] if (r.get("player") or {}).get("name") == nick)
+    pl = rec["player"]
+    assert pl.get("id") and pl.get("team") and pl.get("opponent"), pl
+    far = time.time() + 3600
+    cdn = "https://img-cdn.hltv.org"
+    img_hltv._IDENT[("p", img_hltv._norm(nick), img_hltv._norm(pl["team"]))] = (990101, 990700, far)
+    img_hltv._IDENT[("t", img_hltv._norm(pl["team"]))] = (990700, 990700, far)
+    img_hltv._IDENT[("t", img_hltv._norm(pl["opponent"]))] = (990800, 990800, far)
+    img_hltv._ART[("p", 990101)] = ((f"{cdn}/playerbodyshot/FixtureKey0101.png?w=200&s=f1",), far)
+    img_hltv._ART[("t", 990700)] = ((f"{cdn}/teamlogo/FixtureKey0700.png?w=200&s=f2",), far)
+    img_hltv._ART[("t", 990800)] = ((f"{cdn}/teamlogo/FixtureKey0800.png?w=200&s=f3",), far)
+    warm(("cs2",))
+    out = json.loads(ix.build(server, "cs2")[1])
+    assert out["p"][str(pl["id"])][0].startswith("/img/p/cs2/990101.webp?v="), out
+    return pl
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_v3_cs2_exact_hltv_id_shows_photo_on_row_card_and_team_logos(browser, env, monkeypatch, tmp_path, size):
+    """Owner 2026-12-03 "HLTV photos and logos": the CS2 player whose exact HLTV id is resolved shows the same-origin picture
+    named by that HLTV id on his board row and card hero, and the match strip's two team names get their HLTV logos; every other
+    CS2 player keeps the monogram (no name guess); nothing is asked from a third-party host."""
+    card_setup(env, monkeypatch, "dark")
+    pl = seed_cs2_hltv(monkeypatch, tmp_path, "vargo")
+    c, p = card_page(browser, env, size, "dark")
+    track_img(p)
+    try:
+        p.locator("#hub-sports [data-id=cs2]").click()
+        p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].every(r => r.dataset.record.startsWith('cs2|'))")
+        p.wait_for_selector("#hub-rows .u-face .v3f-img", state="attached", timeout=15000)
+        rows = p.evaluate("""[...document.querySelectorAll('#hub-rows td.h-c-player')].map(td => [td.querySelector('.h-player b').textContent.trim(),
+            td.querySelector('.u-face .v3f-img') && td.querySelector('.u-face .v3f-img').getAttribute('src')])""")
+        assert rows and all((src or "").startswith("/img/p/cs2/990101.webp?v=") == (name == "vargo") for name, src in rows), rows
+        open_card(p, "cs2", "vargo")
+        p.wait_for_selector("#hub-detail .h-card-head > .v3f .v3f-img.is-in", timeout=15000)
+        src = p.evaluate("document.querySelector('#hub-detail .h-card-head > .v3f .v3f-img').getAttribute('src')")
+        assert src.startswith("/img/p/cs2/990101.webp?v="), src
+        if p.locator("#hub-detail .sc-matchup__team").count():
+            p.wait_for_selector("#hub-detail .sc-matchup__team > .v3f-team.is-in", state="attached", timeout=15000)
+            logos = p.evaluate("[...document.querySelectorAll('#hub-detail .sc-matchup__team > .v3f-team')].map(i => i.getAttribute('src'))")
+            assert sorted(s.split("?")[0] for s in logos) == ["/img/t/cs2/990700.webp", "/img/t/cs2/990800.webp"], logos
+        same_origin_only(p)
+        assert p.evaluate("![...document.querySelectorAll('img')].some(i => /hltv\\.org|bo3\\.gg/.test(i.src))")
+        no_h_scroll(p)
+        shot(p, f"card-cs2-hltv-{size['width']}")
+        assert all("/img/index/" in u or re.search(r"/img/[pt]/cs2/\d+\.webp", u) for u in p.img_requests if "cs2" in u), p.img_requests
         assert not p.errors, p.errors
     finally:
         c.close()
