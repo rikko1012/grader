@@ -130,7 +130,8 @@ def build(league, fam, now, wanted, hist_path=None):
             for stat in w.get("stats") or ():
                 try:
                     pay = factors.compute(db, data, ath, _tail(w["team_id"]), _tail(w["opp_id"]), _tail(w["event_id"]),
-                                          w["start_utc"], stat, home=w.get("home"))
+                                          w["start_utc"], stat, home=w.get("home"),
+                                          team_started=w.get("team_started"), opp_started=w.get("opp_started"))
                 except Exception as e:                           # noqa: BLE001 - one player never stops the board
                     sec["missing"][stat] = {"*": f"engine error: {type(e).__name__}"}
                     continue

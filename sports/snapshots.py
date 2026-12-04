@@ -48,6 +48,7 @@ from pathlib import Path
 from . import (availability, board_view, cache, capabilities, config, context_reconcile, fair, flags, forecast_detail, game_lines,
                grade_rules, identity, market_view, markets, role_display, scout_chance, store)
 from .names import team_abbr
+from . import started_games
 from .contracts import (ContractError, Event, Membership, SourceId, StatObservation, from_dict, now_utc, parse_utc,
                         utc)
 
@@ -691,8 +692,10 @@ def _mean(xs):
     return sum(xs) / len(xs) if xs else None
 
 
-def factors(fam, games, next_event, teams_out):
-    """Owner-list factors Grader can compute from what it holds, each with its sample size and window."""
+def factors(fam, games, next_event, teams_out, team_started=None):
+    """Owner-list factors Grader can compute from what it holds, each with its sample size and window. team_started
+    (rs-1204): start of the team's newest STARTED game before next_event that is not in `games` yet (in progress / just
+    ended) - it is the most recent game for rest / back-to-back when it is later than the last game played."""
     played = [g for g in games if g["participation"] == "played"]
     out = []
     for part, label in FACTOR_PARTS[fam]:
@@ -713,6 +716,8 @@ def factors(fam, games, next_event, teams_out):
     ctx = []
     if next_event and played:
         last = played[0]["start_utc"]
+        if team_started and team_started > last:
+            last = team_started
         rest = (parse_utc(next_event["start_utc"]) - parse_utc(last)).total_seconds() / 86400.0
         ctx.append({"key": "rest_days", "label": "Days since last game", "value": _r(rest, 1),
                     "from": last, "to": next_event["start_utc"]})
@@ -724,6 +729,15 @@ def factors(fam, games, next_event, teams_out):
     ctx.append({"key": "teammates_out", "label": "Teammates on the injury report", "value": len(teams_out),
                 "items": teams_out})
     return {"stats": out, "context": ctx, "not_held": NOT_HELD[fam]}
+
+
+def _team_started(events, tid, next_ev, games, now):
+    """rs-1204: start of the team's newest started slate game (in progress / ended within STARTED_KEEP_H) before the
+    card's next game that the player's history does not hold yet. None with SPORTS_REST_STARTED_1204=0."""
+    if not started_games.on() or not next_ev or tid is None:
+        return None
+    return started_games.started_before([x[1] for x in events.values()], tid, next_ev["start_utc"], now,
+                                        skip={g["event_id"] for g in games})
 
 
 def _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root=None):
@@ -740,12 +754,17 @@ def _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root
         tid = cur_team.get(pid)
         if not evs or tid is None:
             continue
-        e = events[evs[0]][1]
+        e = events[started_games.next_unstarted(evs, {x: events[x][1] for x in evs}, now)][1]    # rs-1204
         if tid not in (e.home_team_id, e.away_team_id):
             continue
-        wanted[pid] = {"team_id": tid, "opp_id": e.away_team_id if tid == e.home_team_id else e.home_team_id,
+        opp = e.away_team_id if tid == e.home_team_id else e.home_team_id
+        wanted[pid] = {"team_id": tid, "opp_id": opp,
                        "event_id": e.event_id, "start_utc": e.start_utc, "home": tid == e.home_team_id,
                        "stats": sorted({r["stat"] for r in rows if r["event_id"] == e.event_id and r["scope"] == "full_game"})}
+        if started_games.on():                           # rs-1204: started games the engine's history does not hold yet
+            started = [x[1] for x in events.values()]
+            wanted[pid]["team_started"] = started_games.started_before(started, tid, e.start_utc, now)
+            wanted[pid]["opp_started"] = started_games.started_before(started, opp, e.start_utc, now)
     if root is not None and os.environ.get("SPORTS_CONTEXT_INLINE", "").strip().lower() not in ("1", "true", "yes"):
         _write(root / "context_wanted.json", {"as_of": now, "wanted": wanted})
         return player_context.read_result(root, now, set(wanted))
@@ -1139,7 +1158,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
         evs_p = sorted({r["event_id"] for r in rows}, key=lambda x: events[x][1].start_utc)
         next_ev = None
         if evs_p:
-            e = events[evs_p[0]][1]
+            e = events[started_games.next_unstarted(evs_p, {x: events[x][1] for x in evs_p}, now)][1]   # rs-1204
             tid = cur_team.get(pid)
             next_ev = {"event_id": e.event_id, "start_utc": e.start_utc,
                        "home": None if tid is None else tid == e.home_team_id,
@@ -1193,7 +1212,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
             "team": _team_view(teams, tid) if tid else None, "injury": injuries.get(pid), "next_event": next_ev,
             "markets": rows, "forecast_detail": fdetail,
             "forecasts": {fid: forecasts[fid] for fid in fdetail if fid in forecasts},
-            "factors": dict(factors(fam, games, next_ev, mates_out), engine=ctx_by_pid.get(pid),
+            "factors": dict(factors(fam, games, next_ev, mates_out, _team_started(events, tid, next_ev, games, now)),
+                            engine=ctx_by_pid.get(pid),
                             not_held=[x["factor"] for x in (ctx_by_pid.get(pid) or {}).get("not_held", [])]
                             or NOT_HELD[fam]),
             "history": {"games": len(games), "sources": sorted({s for g in games for s in g["source"]})}}
