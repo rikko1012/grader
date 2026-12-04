@@ -733,9 +733,15 @@ def pp_recover_on():
 # Budget: keeping all five live sources with unstarted lines needs one soccer request every 36-44 s, above what the shared IP
 # sustains - full coverage is out of reach; these changes only spend the level's own requests on more member lines (replay:
 # sports/tests/test_pp_soccer_coverage_r8_1204.py).
-# SCOUT_SOCCER_PP_KEPT_LINES=0: all three off, the previous order exactly.
+# SCOUT_SOCCER_PP_KEPT_LINES=0: all three off, the previous order exactly; SCOUT_SOCCER_PP_BEST_EXTRA=0: the third alone off.
 def pp_kept_lines_on():
     return pp_keepalive_on() and os.environ.get("SCOUT_SOCCER_PP_KEPT_LINES", "1") != "0"
+
+
+def pp_best_extra_on():
+    """R8 third change alone (it spends credit the previous order left unspent, so more soccer requests reach the shared
+    IP - up to the level's own rate): SCOUT_SOCCER_PP_BEST_EXTRA=0 turns it off and keeps the other two."""
+    return pp_kept_lines_on() and os.environ.get("SCOUT_SOCCER_PP_BEST_EXTRA", "1") != "0"
 
 
 def _std_on(rows):
@@ -1364,7 +1370,7 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
         # live gaps). At the nominal spacing nothing changes; other leagues the level cannot keep on are never flashed on.
         nominal = [82] + sorted((lid for lid in use if known(lid)), key=rank)[:max(0, keep_capacity(level, every) - 1)]
         extra = [lid for lid in nominal if lid not in kept and lid in prio_ids and soon(lid) and not failing(lid)]
-        if lines_on and not extra:
+        if lines_on and not extra and pp_best_extra_on():
             # R8: with no priority tab in it, that one slot goes to the best league of the nominal kept set (live 06:19Z:
             # capacity 1 at 104 s gaps, kept [82]; tab 82 is due every second run, so every other run's request went unspent
             # while five leagues with member lines were dark). It is read only as the priority tab is: in kept order, after

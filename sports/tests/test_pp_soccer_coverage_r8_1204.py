@@ -8,10 +8,15 @@ last ("~") and was never read again. collapse.rows_lost rate_limited 7,934 / not
 
 Budget arithmetic: keeping all five sources with unstarted lines inside their 300 s needs one request every
 (300 - run gap - 15) / 5 = 36-44 s from soccer alone - above what the shared IP sustains (soccer's own 429 at level 3). The
-repair cannot cover every league; it changes WHICH sources the same requests keep on the board:
+repair cannot cover every league; it changes WHICH sources the level's requests keep on the board:
   - a stale tab (its known kick-offs passed, no line on the board, /leagues still lists it) has unknown lines again: the
     priority tab is read as a kept source, any other tab takes spare credit only;
-  - kept slots after the priority tabs and the incumbents on the board go to the leagues with the most member lines.
+  - kept slots after the priority tabs and the incumbents on the board go to the leagues with the most member lines;
+  - (SCOUT_SOCCER_PP_BEST_EXTRA) the one slot past the measured capacity goes to the best league when no priority tab
+    needs it. This one SPENDS MORE REQUESTS: credit the previous order left unspent (kept [82], tab 82 due every second
+    run), still never past the level's own rate. The two others alone keep the request count (test at 67 s gaps).
+Tab 82's ~1.4 % off-time in these replays is the existing two-source schedule under the assumed limiter: the previous order
+with EPL fresh (not stale) shows the same (control below).
 
 The simulation below is deterministic: fake clock, the live run gaps, another consumer's 429 every 16 min (90 per 24 h),
 and own 429s from an assumed limiter (a soccer request draws a 429 when soccer already sent LIMIT_N in the last LIMIT_S).
@@ -40,9 +45,10 @@ def _at(hours):
 LIVE_TABS = [(82, 'SOCCER', 55, 6.67), (531, 'La Liga', 64, 14.0), (535, 'Ligue 1', 45, 13.75), (534, 'Serie A', 22, 13.75),
              (533, 'Bundesliga', 17, 13.5), (14, 'EPL', 35, 30.0)]
 NAMES = {lid: name for lid, name, _n, _h in LIVE_TABS}
+NAMES[6] = 'MLS'
 
 
-def live_shape(env, epl_hours=30.0):
+def live_shape(env, epl_hours=30.0, epl_fresh=False, mls_stale=False):
     env['clock'].t = datetime.fromisoformat(T0.replace('Z', '+00:00'))
     env['tabs'] = {}
     for lid, name, n, hours in LIVE_TABS:
@@ -56,6 +62,13 @@ def live_shape(env, epl_hours=30.0):
     # the live state file at 06:20Z: every league known from its last good read (none of them on the board now), EPL's last
     # read 2026-12-03 19:56:09Z with 35 member lines and a 20:00Z kick-off - long started
     per = {'14': _known('2026-12-03T19:56:09Z', 35, '2026-12-03T20:00:00Z')}
+    if epl_fresh:                       # control: EPL's last read already knew this matchday (not stale)
+        per['14'] = _known('2026-12-04T06:10:00Z', 35, _at(epl_hours))
+    if mls_stale:                       # a stale tab that is NOT a priority tab (MLS as live: last read 2026-12-02 22:48Z)
+        env['tabs'][6] = pp_tab(6, 'MLS', [(f'6x{i}', f'p6x{i}', 'Shots', 0.5 + i % 4, 'standard') for i in range(52)],
+                                start=_at(20.0))
+        env['listed'][6] = ('MLS', 780, 'soccer', None)
+        per['6'] = _known('2026-12-02T22:48:09Z', 52, '2026-12-03T00:00:00Z')
     for lid, ok_at in ((531, '2026-12-04T05:01:08Z'), (535, '2026-12-04T05:30:25Z'), (534, '2026-12-04T06:07:22Z'),
                        (533, '2026-12-04T06:14:54Z')):
         _l, _name, n, hours = next(x for x in LIVE_TABS if x[0] == lid)
@@ -103,15 +116,16 @@ def limiter(env, monkeypatch):
     return log
 
 
-def simulate(env, monkeypatch, flag, runs=120, epl_hours=30.0):
+def simulate(env, monkeypatch, flag, runs=120, epl_hours=30.0, gaps=GAPS, extra='1', epl_fresh=False, mls_stale=False):
     """-> {'seconds': {name: member-line-seconds on the board}, 'on': {name: share of time with lines}, requests, 429s}."""
     monkeypatch.setenv('SCOUT_SOCCER_PP_KEPT_LINES', flag)
+    monkeypatch.setenv('SCOUT_SOCCER_PP_BEST_EXTRA', extra)
     monkeypatch.setenv('SCOUT_SOCCER_PP_GROW_S', '600')
-    live_shape(env, epl_hours)
+    live_shape(env, epl_hours, epl_fresh=epl_fresh, mls_stale=mls_stale)
     log = limiter(env, monkeypatch)
     secs, on, total, samples = Counter(), Counter(), 0, 0
     for i in range(runs):
-        step = GAPS[i % len(GAPS)]
+        step = gaps[i % len(gaps)]
         env['calls'].clear()
         snap = board.collect('soccer')
         built = datetime.fromisoformat(snap['built_at'].replace('Z', '+00:00'))
@@ -145,27 +159,33 @@ def test_budget_arithmetic_full_coverage_is_out_of_reach():
     assert board.keep_capacity(1, 45, 67) == 2
 
 
-def _both(env, monkeypatch, epl_hours):
-    before = simulate(env, monkeypatch, '0', epl_hours=epl_hours)
+def _both(env, monkeypatch, epl_hours, **kw):
+    before = simulate(env, monkeypatch, '0', epl_hours=epl_hours, **kw)
     for p in env['dir'].iterdir():
         p.unlink()
-    after = simulate(env, monkeypatch, '1', epl_hours=epl_hours)
+    after = simulate(env, monkeypatch, '1', epl_hours=epl_hours, **kw)
     print('R8 before', json.dumps(before))
     print('R8 after ', json.dumps(after))
-    # the same pacing decides how many: never past level 1 (one request per 90 s, the lowest level AIMD allows); the previous
-    # order left credit unspent (kept [82], tab 82 due every second run) while five leagues with member lines were dark
+    # never past level 1 (one request per 90 s, the lowest level AIMD allows)
     assert after['requests'] <= after['total_s'] / board.LEVEL_UNIT_S
     assert after['own_429'] <= before['own_429'] + 1
-    assert before['on'].get('EPL', 0) == 0 and before['on'].get('La Liga', 0) == 0      # the live picture
-    assert after['on']['SOCCER'] >= 0.97
     return before, after
+
+
+def _reset(env):
+    for p in env['dir'].iterdir():
+        p.unlink()
 
 
 def test_live_pattern_epl_matchday_inside_48_h(env, monkeypatch):
     """EPL (stale since 2026-12-03 20:00Z) kicks off inside PRIORITY_H: read at once as the priority tab, then kept on."""
     before, after = _both(env, monkeypatch, 30.0)
+    assert before['on'].get('EPL', 0) == 0 and before['on'].get('La Liga', 0) == 0      # the live picture
     assert after['on']['EPL'] >= 0.9
     assert after['lines_avg'] >= 1.5 * before['lines_avg']          # 55.9 -> 87.9 member lines on average
+    _reset(env)
+    control = simulate(env, monkeypatch, '0', epl_hours=30.0, epl_fresh=True)   # previous order, EPL not stale
+    assert after['on']['SOCCER'] >= control['on']['SOCCER']         # tab 82's off-time is the existing schedule's
 
 
 def test_live_pattern_epl_matchday_beyond_48_h(env, monkeypatch):
@@ -177,11 +197,43 @@ def test_live_pattern_epl_matchday_beyond_48_h(env, monkeypatch):
     assert st['per']['14']['first_start'] == _at(54.0)
     assert after['on']['La Liga'] >= 0.9
     assert after['lines_avg'] >= 2 * before['lines_avg']            # 55.9 -> 116.2
+    assert after['on']['SOCCER'] >= 0.98
+
+
+@pytest.mark.parametrize('extra', ['1', '0'])
+def test_at_capacity_two_the_same_requests_keep_more_lines(env, monkeypatch, extra):
+    """Runs 67 s apart (measured capacity 2, the live 06:45Z state): stale EPL + kept slots by member lines, with or without
+    the extra slot, send exactly the requests of the previous order and keep more member lines on (74.0 -> 101.8 / 104.2)."""
+    monkeypatch.setenv('SCOUT_SOCCER_PP_BEST_EXTRA', extra)
+    before = simulate(env, monkeypatch, '0', gaps=[67])
+    _reset(env)
+    after = simulate(env, monkeypatch, '1', gaps=[67], extra=extra)
+    print('R8 67s before', json.dumps(before))
+    print('R8 67s after ', json.dumps(after))
+    assert after['requests'] <= before['requests'] + 1
+    assert after['own_429'] <= before['own_429']
+    assert after['lines_avg'] >= 1.3 * before['lines_avg']
+    assert after['on']['EPL'] >= 0.9 and after['on']['SOCCER'] >= before['on']['SOCCER']
+
+
+def test_a_stale_tab_that_is_not_a_priority_tab_is_refreshed_with_spare_credit(env, monkeypatch):
+    """MLS as live (last read 2026-12-02 22:48Z, kick-off passed, still listed): the previous order never read it again;
+    now spare credit refreshes it and its new kick-off is known, without holding a slot."""
+    before = simulate(env, monkeypatch, '0', epl_hours=54.0, mls_stale=True)
+    assert before['reads'].get('MLS', 0) == 0
+    _reset(env)
+    after = simulate(env, monkeypatch, '1', epl_hours=54.0, mls_stale=True)
+    assert after['reads'].get('MLS', 0) >= 1
+    st = json.loads((env['dir'] / board.PP_STATE).read_text(encoding='utf-8'))
+    assert st['per']['6']['first_start'] == _at(20.0)
 
 
 def test_kill_switch_keeps_the_previous_order(env, monkeypatch):
     monkeypatch.setenv('SCOUT_SOCCER_PP_KEPT_LINES', '0')
-    assert board.pp_kept_lines_on() is False
+    assert board.pp_kept_lines_on() is False and board.pp_best_extra_on() is False
+    monkeypatch.setenv('SCOUT_SOCCER_PP_KEPT_LINES', '1')
+    monkeypatch.setenv('SCOUT_SOCCER_PP_BEST_EXTRA', '0')
+    assert board.pp_kept_lines_on() is True and board.pp_best_extra_on() is False
     monkeypatch.setenv('SCOUT_SOCCER_PP_KEPT_LINES', '1')
     monkeypatch.setenv('SCOUT_SOCCER_PP_KEEPALIVE', '0')
     assert board.pp_kept_lines_on() is False
