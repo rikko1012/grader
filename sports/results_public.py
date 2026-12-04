@@ -421,7 +421,7 @@ def _plat_keys(r):
 def _latest_add(latest, r):
     """SPORTS_LATEST_LINE: {(game, player, stat, model, platform): {line: newest forecast_at}} - a book's latest line is
     the line of its newest forecast (several lines at that same newest time are all current)."""
-    ln, fa = round(float(r["line"]), 3), _fa(r)
+    ln, fa = round(float(r["line"]), 3), _last_run(r)  # lines one run re-made together are all current
     for kp in _plat_keys(r):
         d = latest.setdefault(kp, {})
         if fa > d.get(ln, ""):
@@ -439,12 +439,20 @@ def _current_set(latest):
     return out
 
 
-def _fa(r):
-    """fc-confirm-1204: a row's freshness = its last confirmation (snapshots.fresh_key) - the later of the made time and
-    the last forward run that re-made it from the same inputs - so the record keeps the forecast the board attached (an
-    A -> B -> A flap scores A). Rows carry confirmed_at only with SPORTS_FC_CONFIRMED_1204 on: off = forecast_at exactly."""
+def _last_run(r):
+    """fc-confirm-1204: the later of a row's made time and the last forward run that re-made it from the same inputs."""
     fa, c = r.get("forecast_at") or "", r.get("confirmed_at") or ""
     return c if c > fa else fa
+
+
+def _fa(r):
+    """fc-confirm-1204: a row's sortable freshness = snapshots.fresh_key as one string, "<last run>|<made time>" - so the
+    record keeps the forecast the board attached (an A -> B -> A flap scores A), and forecasts one run re-made together
+    still rank by their made time, as before. Rows carry confirmed_at only with SPORTS_FC_CONFIRMED_1204 on; with none,
+    the order is forecast_at's exactly (same-format UTC stamps; a row with no time stays lowest)."""
+    fa = r.get("forecast_at") or ""
+    last = _last_run(r)
+    return f"{last}|{fa}" if last else ""
 
 
 def _rep_key(r):
@@ -974,7 +982,7 @@ def _spill_rows(sp, rows):
         rep_b.append((repr(k), n, _fa(r), r["forecast_id"], _source_rank(r), _closeness(r),
                       repr(k[:4]), blob, k[4]))
         for kp in _plat_keys(r):
-            lat_b.append((repr(kp), repr(k[:4]), k[4], _fa(r)))
+            lat_b.append((repr(kp), repr(k[:4]), k[4], _last_run(r)))
         for ok in _open_keys(r):
             lat_b.append(("opn", repr(ok), r.get("forecast_at") or "", r["forecast_id"], float(r["line"])))
         hk = _hh_key(r)

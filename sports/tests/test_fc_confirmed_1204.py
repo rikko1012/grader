@@ -154,12 +154,28 @@ def test_a_forecast_never_re_confirmed_carries_no_recheck_time(con, monkeypatch,
 
 
 def test_same_line_borrow_follows_the_last_confirmation(monkeypatch):
-    a = {"forecast_id": "fa", "forecast_at": T1, "confirmed_at": T3}
-    b = {"forecast_id": "fb", "forecast_at": T2}
+    a = {"forecast_id": "fa", "model_version": "sm-1", "forecast_at": T1, "confirmed_at": T3}
+    b = {"forecast_id": "fb", "model_version": "sm-1", "forecast_at": T2}
     monkeypatch.delenv("SPORTS_FC_CONFIRMED_1204", raising=False)
-    assert snapshots._fresher(a, b) and not snapshots._fresher(b, a)
+    assert snapshots.newest_view([a, b]) is a and snapshots.newest_view([b, a]) is a
     monkeypatch.setenv("SPORTS_FC_CONFIRMED_1204", "0")
-    assert snapshots._fresher(b, a) and not snapshots._fresher(a, b)
+    assert snapshots.newest_view([a, b]) is b and snapshots.newest_view([b, a]) is b
+    assert snapshots.newest_view([]) is None
+
+
+@pytest.mark.parametrize("flag", ["1", "0"])
+def test_borrow_and_line_reads_never_promote_a_reconfirmed_model_over_a_newer_one(monkeypatch, flag):
+    """A re-confirmed sm-1 (made T1, re-run T3) and an informed forecast made T2 at the same line: main's pick (the
+    newer model) stays, on the same-line borrow and the sheet / board line-read source alike."""
+    monkeypatch.setenv("SPORTS_FC_CONFIRMED_1204", flag)
+    s1 = {"forecast_id": "fs", "model_version": "sm-1", "kind": "scout", "forecast_at": T1, "confirmed_at": T3}
+    mi = {"forecast_id": "fm", "model_version": "mi-1", "kind": "informed", "forecast_at": T2}
+    s1b = {"forecast_id": "fs2", "model_version": "sm-1", "kind": "scout", "forecast_at": "2026-10-23T20:00:30Z"}
+    assert snapshots.newest_view([s1, mi]) is mi and snapshots.newest_view([mi, s1]) is mi
+    assert snapshots.newest_view([s1, s1b]) is (s1 if flag == "1" else s1b)
+    row = {"quotes": [{"line": 20.5, "forecast_id": "fs"}, {"line": 20.5, "forecast_id": "fm"},
+                      {"line": 20.5, "forecast_id": None, "gradable": True}]}
+    assert snapshots.same_line_forecasts(row, {"fs": s1, "fm": mi}) == 1 and row["quotes"][2]["forecast_id"] == "fm"
 
 
 def test_choose_without_a_confirmation_map_is_the_old_rule():
@@ -339,3 +355,43 @@ def test_record_spill_build_equals_the_list_rules_with_reconfirmed_rows(monkeypa
     stripped = [{k: v for k, v in r.items() if k != "confirmed_at"} for r in rows]
     ids = (lambda rs: sorted(r["forecast_id"] for r in rp.representative(rs)))
     assert ids(rows) != ids(stripped)                                         # the confirmations do move choices
+
+
+def test_record_rows_one_run_re_made_together_keep_main_order(monkeypatch):
+    """Every forecast the last pre-game run re-made shares that run's time: the record then ranks them by made time
+    (= snapshots.fresh_key), i.e. exactly main's choices - list and spill builds equal the unpatched ecfa81a build."""
+    from sports import results_public as rp
+    from sports.tests import ref_results_public_ecfa81a as rp_ref
+    from sports.tests.test_sports_jobs_1108 import _built, _hand_rows
+    monkeypatch.setenv("SPORTS_LATEST_LINE", "0")
+    monkeypatch.setenv("NBA_MVLEAN1", "0")
+    rows = _hand_rows(3)
+    plain = [dict(r) for r in rows]
+    for r in rows:
+        r["confirmed_at"] = "2026-11-01T09:30:00Z"       # later than every made time in the hand rows
+    monkeypatch.setattr(rp, "settlement_chunks", lambda con, lg: iter([[1], [2]] if lg == "nba" else []))
+    halves = iter([rows[:70], rows[70:]])
+    monkeypatch.setattr(rp, "_rows_from", lambda con, lg, setts: next(halves))
+    monkeypatch.setattr(rp_ref, "rows_for", lambda con, lg: list(plain) if lg == "nba" else [])
+    assert _built(None, monkeypatch, old=False) == _built(None, monkeypatch, old=True)
+    ids = (lambda rs: sorted(r["forecast_id"] for r in rs))
+    assert ids(rp.representative(rows)) == ids(rp_ref.representative(plain))
+    assert ids(rp.recent(rows, league="nba")) == ids(rp_ref.recent(plain, league="nba"))
+    new, old = {}, {}
+    for r in rows:
+        rp._hh_newest_add(new, r)
+    for r in plain:
+        rp._hh_newest_add(old, r)
+    assert ids(new.values()) == ids(old.values())
+
+
+def test_record_same_run_tie_goes_to_the_newer_made_forecast():
+    from sports import results_public as rp
+    base = dict(event_id="nba:1", player_id="p", stat="points", model="sm-1", line=20.5, platforms=["prizepicks"],
+                mean=22.0, status="settled", outcome="over", lean="over", lean_result="win", settled_at=T4,
+                p_over=0.6, p_under=0.4, research_only=True)
+    old = dict(base, forecast_id="fc-z-old", forecast_at=T1, confirmed_at=T3)
+    new = dict(base, forecast_id="fc-a-new", forecast_at=T2, confirmed_at=T3)
+    for order in ([old, new], [new, old]):
+        assert [r["forecast_id"] for r in rp.representative(order)] == ["fc-a-new"]
+        assert [r["forecast_id"] for r in rp.recent(order, league="nba")] == ["fc-a-new"]

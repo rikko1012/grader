@@ -1710,11 +1710,22 @@ def forward_run(league):
     return out
 
 
-def _fresher(f, g):
-    """Forecast view f is newer than g: by last confirmation (fc-confirm-1204), else by forecast_at (switch off)."""
-    if confirmed_select_on():
-        return fresh_key(f["forecast_at"], f.get("confirmed_at")) > fresh_key(g["forecast_at"], g.get("confirmed_at"))
-    return f["forecast_at"] > g["forecast_at"]
+def newest_view(views):
+    """The newest of these forecast views (first on a tie), or None. Main's rule (newest forecast_at) picks the MODEL;
+    fc-confirm-1204 (switch on) then takes, within that model, the newest by last confirmation (fresh_key) - so a
+    re-confirmed forecast never outranks another model's newer one, and an A -> B -> A flap keeps A."""
+    best = None
+    for f in views:
+        if best is None or f["forecast_at"] > best["forecast_at"]:
+            best = f
+    if best is None or not confirmed_select_on():
+        return best
+    out = None
+    for f in views:
+        if f.get("model_version") == best.get("model_version") and (out is None or fresh_key(
+                f["forecast_at"], f.get("confirmed_at")) > fresh_key(out["forecast_at"], out.get("confirmed_at"))):
+            out = f
+    return out
 
 
 def same_line_forecasts(row, forecasts):
@@ -1725,14 +1736,13 @@ def same_line_forecasts(row, forecasts):
     distribution, the same chances - marked fc_via = "same_line" (the forecast record still names the offer it was
     made for). Newest forecast first. -> number of quotes joined."""
     from .forecast_detail import kind
-    by_line = {}
+    cands = {}
     for q in row.get("quotes") or []:
         f = forecasts.get(q.get("forecast_id") or "")
         # nba8-1 (NBA_STATS8) is never shared: it was tested on PrizePicks standard / Underdog balanced only
         if f and kind(f.get("model_version")) in ("scout", "informed") and                 f.get("model_version") != capabilities.NBA_STATS8_VERSION:
-            k = round(float(q["line"]), 3)
-            if k not in by_line or _fresher(f, forecasts[by_line[k]]):
-                by_line[k] = f["forecast_id"]
+            cands.setdefault(round(float(q["line"]), 3), []).append(f)
+    by_line = {k: newest_view(fs)["forecast_id"] for k, fs in cands.items()}
     n = 0
     for q in row.get("quotes") or []:
         if q.get("forecast_id") or capabilities.is_one_sided(q):    # owner 2026-11-06: one-sided lines stay ungraded
@@ -1748,12 +1758,12 @@ def scout_line_reads(row, forecasts):
     """A pick'em line with no forecast of its own, in a market that HAS a Grader (sm-1 / mi-1) forecast at another
     line: the SAME saved distribution read at this line (no new projection - inputs unchanged). Marked `line_read`
     with the source forecast id, never stored as a forecast."""
-    src = None
+    cands = []
     for q in row["quotes"]:
         f = forecasts.get(q.get("forecast_id") or "")
         if f and f.get("kind") == "scout" and (f.get("detail") or {}).get("pmf") and                 f.get("model_version") != capabilities.NBA_STATS8_VERSION:     # nba8-1: its own tested offer only
-            if src is None or _fresher(f, src):
-                src = f
+            cands.append(f)
+    src = newest_view(cands)
     if src is None:
         return
     lo, pmf = src["detail"]["pmf"]
