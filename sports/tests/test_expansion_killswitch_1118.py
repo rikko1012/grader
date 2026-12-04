@@ -303,6 +303,17 @@ def test_only_the_graded_switch_stops_graded_collection(monkeypatch, tmp_path):
     assert not any('fotmob' in u for u, _ in calls) and not _graded(stored)
 
 
+def test_fotmob_pages_rollback_stops_every_soccer_fotmob_read_and_leaves_tennis(monkeypatch, tmp_path):
+    """R7 rollback (integration 2026-12-04): SCOUT_FOTMOB_PAGES_1204=0 = live main's soccer FotMob output (its API reads
+    all answered 401: nothing stored) - in the phase run and the 53dad0b inline run alike; tennis graded inputs unchanged."""
+    for env in ({'SCOUT_FOTMOB_PAGES_1204': '0'}, {'SCOUT_FOTMOB_PAGES_1204': '0', 'SCOUT_EXPANSION_SOURCES': '0'}):
+        world, calls, stored, out = _run(monkeypatch, tmp_path / str(len(env)), 'soccer', env)
+        assert not any('fotmob' in u for u, _ in calls) and not _graded(stored)
+        assert out['sources'].get('fotmob', {'state': 'off'})['state'] == 'off'
+    world, calls, stored, out = _run(monkeypatch, tmp_path / 't', 'tennis', {'SCOUT_FOTMOB_PAGES_1204': '0'})
+    assert {'aces', 'bp_chances', 'first_serve_in_pct'} <= {r[2] for r in _graded(stored)}
+
+
 def test_all_off_gives_espn_the_whole_window(monkeypatch, tmp_path):
     """No reserve when nothing would use it: a slow ESPN day keeps requesting until the 150 s deadline."""
     from sports import expansion_collect as phases, expansion_history as history
