@@ -228,6 +228,19 @@ def test_rows_without_ue_or_role_holds_keep_unquoted_rungs(monkeypatch):
     assert bv.drop_withheld_rungs(lad, set(), None) == (lad, 0)
 
 
+def test_build_passes_the_row_keep_set_to_the_ladder_drop():
+    """Source pin (the build's loop needs a full NFL world): the per-row keep set comes from unheld_lines_if_unsupported(r)
+    and reaches drop_withheld_rungs - a build that dropped it (keep = None) would print unquoted rungs on ue / role rows."""
+    import inspect
+    from sports import snapshots
+    src = inspect.getsource(snapshots.build)
+    i = src.index("wl = board_view.withheld_lines(r)")
+    j = src.index("board_view.drop_withheld_rungs(lad, wl, keep)")
+    seg = src[i:j]
+    assert "keep = board_view.unheld_lines_if_unsupported(r)" in seg
+    assert seg.count("keep =") == 1                                   # nothing reassigns it before the drop
+
+
 # ------------------------------------------------------------------- persisted marks: tracked picks + slip pool
 def test_grade_marks_file_carries_the_marks_and_withheld_reads_them(tmp_path, monkeypatch):
     rows = [{"quotes": [{"record_id": "r1", "platform": "betrivers", "x": {"b": "cap", "wh": "cw-1204b"}},
