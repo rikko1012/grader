@@ -133,6 +133,13 @@
              pLean: null, market: mkc, mLean: null, edge: null, gapPts: null, gap: false,
              fresh: S.fresh(q.t, now), hit: hitAt(ctx.view, m.k, q.l), version: VERSION,
              held: held ? held.t : null, heldCode: held ? held.b : null};
+    // cw-1204 (sports/board_view.withhold_mark): a held quote whose estimate is unsupported carries q.x.wh - its Grader
+    // chance is printed nowhere (board, sheets, Compare read r.scout / r.shown); the projection stays
+    if (held && q.x && q.x.wh && sc) {
+      sc = r.scout = {po: null, pu: null, pp: null, mu: sc.mu, iv: sc.iv, model: sc.model, fid: sc.fid, at: sc.at, via: sc.via,
+                      vs: sc.vs, srcLine: sc.srcLine, withheld: q.x.wh};
+      r.chanceWithheld = true;
+    }
     if (q.p === "underdog" && typeof q.ud === "string" && UD_LINK_RE.test(q.ud)) r.ud = q.ud;
     if (q.v) r.variant = q.v;   // bug #49: the quote's variant, so SportsCompare.rowButton's guard runs on the board table too
     // owner 2026-11-06 (cap-2): a line that lists one side is labelled by it and never graded (the server sends no
@@ -191,7 +198,7 @@
     r.leanOffered = lean ? !!(q.o && q.o[lean === "over" ? 0 : 1]) : null;
     // pb-2: the chances every surface PRINTS for this row (board Grader cell, sheets, Compare): excluding pushes on an
     // excl_push row (r.pushP = the push chance, printed beside them), else the row's chances as given. r.scout keeps the raw.
-    r.shown = !r.scout ? null : nn(r.pushP) ? {po: sc.po / (1 - r.pushP), pu: sc.pu / (1 - r.pushP), pp: r.pushP, basis: "excl_push"}
+    r.shown = !r.scout || r.chanceWithheld ? null : nn(r.pushP) ? {po: sc.po / (1 - r.pushP), pu: sc.pu / (1 - r.pushP), pp: r.pushP, basis: "excl_push"}
       : {po: sc.po, pu: sc.pu, pp: sc.pp, basis: "incl_push"};
     r.conf = held || r.notValidated || r.oneSided ? null : X ? serverConf(X, r, now) : confidence(r, now);
     return r;
@@ -346,6 +353,7 @@
   }
   // pb-2: the Grader cell's O / U on the row's basis - excluding pushes on an excl_push row, labelled, the push chance beside
   function graderChances(r, sc) {
+    if (r.chanceWithheld) return '<span class="sw-tb-note" data-withheld="cw-1204" title="Grader shows no chance on this line">—</span>';
     if (!nn(r.pushP) || !r.shown) return '<span class="sw-p over">O ' + S.pct0(sc.po) + '</span> <span class="sw-p under">U ' + S.pct0(sc.pu) + "</span>";
     var t = CHANCE_EXCL_LABEL + " · push " + S.pct0(r.pushP);
     return '<span class="sw-p over" title="' + esc(t) + '" data-basis="excl_push">O ' + S.pct0(r.shown.po) + '</span> <span class="sw-p under" title="' + esc(t) + '" data-basis="excl_push">U ' + S.pct0(r.shown.pu) + "</span>" +

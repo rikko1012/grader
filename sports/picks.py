@@ -142,6 +142,9 @@ def research_grade(fc, side, league, probs=None, rid=None):
         return None
     if board_view.sanity_check(fc.projection_mean, line, side, chances=(po, pu, fc.p_over, fc.p_under)) is not None:
         return None
+    if board_view.unsupported_check(league, fc.model_version, getattr(fc, "reason_codes", None),
+                                    (po, pu, fc.p_over, fc.p_under)):
+        return None                                     # ue-1204, re-checked from the forecast (no sanity.json needed)
     if rid is not None and held_quote(league, rid, fc.forecast_id):
         return None
     from . import grade_rules                           # mvlean-1 / os-2: the letter the board showed on this quote

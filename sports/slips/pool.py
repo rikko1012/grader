@@ -363,8 +363,11 @@ def guard_reason(f, league, rid=None, held=(), chances=()):
         return "model not validated for this market: projection only"     # contained (A9a 4) or failed gate
     # ct-1b (owner 2026-11-08): an owner-released league's failed-gate markets are legs like any other (stakes stay 0)
     side = f.chosen_side
-    code = board_view.sanity_check(f.projection_mean, f.line, side if side in ("over", "under") else None,
-                                   chances=(getattr(f, "p_over", None), getattr(f, "p_under", None)) + tuple(chances))
+    allc = (getattr(f, "p_over", None), getattr(f, "p_under", None)) + tuple(chances)
+    code = board_view.sanity_check(f.projection_mean, f.line, side if side in ("over", "under") else None, chances=allc)
+    # ue-1204: re-checked here from the forecast itself (model + its own reason codes + the chances), so a leg is refused
+    # even when the board's sanity.json is unreadable or predates this forecast (no market or history input needed)
+    code = code or board_view.unsupported_check(league, f.model_version, getattr(f, "reason_codes", None), allc)
     if code is None and (rid, f.forecast_id) in held:
         code = (held.get((rid, f.forecast_id)) if isinstance(held, dict) else None) or "l10_contra"
         if code not in board_view.SANITY_TEXT:

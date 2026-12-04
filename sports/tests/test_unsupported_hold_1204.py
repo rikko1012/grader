@@ -32,14 +32,14 @@ def _qx(po, pu, mu, line, lg="nfl", model="sm-1", codes=OVP, platform="prizepick
 
 
 # ------------------------------------------------------------------------------------------------ the rule itself
-def test_live_backup_qb_rows_are_held_unsupported():
+def test_live_backup_qb_rows_are_held_unsupported(monkeypatch):
+    pipe.production_containment(monkeypatch)              # the shipped containment: NFL pass_yds is not gated
     for name, po, mu, line in (("Shedeur Sanders PP", 0.139206, 115.88414, 202.5),
                                ("Tommy DeVito FanDuel", 0.145, 94.9, 164.5),
                                ("Spencer Rattler PP", 0.12, 111.0, 199.5)):
         assert bv.role_check(mu, line, (po, 1 - po)) is None, name              # rg-1203 misses them (ratio 0.52-0.57)
         x, code = _qx(po, 1 - po, mu, line)
-        if x.get("b") == "gate":
-            return
+        assert x.get("b") != "gate", name
         assert code == "unsupported" and x["b"] == "unsupported" and x["v"] == "ue-1204", name
         assert x["t"] == bv.UE_TEXT and x["wh"] == "cw-1204", name
         assert "ln" not in x and "gr" not in x and "e" not in x, name             # no side, letter, edge, stake or leg
@@ -65,11 +65,11 @@ def test_scope_is_nfl_sm1_only():
     assert code is None and x.get("b") != "unsupported" and "wh" not in x
 
 
-def test_no_lean_needed():
+def test_no_lean_needed(monkeypatch):
+    pipe.production_containment(monkeypatch)
     """A leanless row (the mean on the other side of the line) prints both chances: it is held as well."""
     x, code = _qx(0.1, 0.9, 210.0, 202.5)                      # Under 90% but the mean is above the line: no lean
-    if x.get("b") == "gate":
-        return
+    assert x.get("b") != "gate"
     assert code == "unsupported" and x["b"] == "unsupported"
 
 
@@ -93,9 +93,9 @@ def test_no_inputs_means_the_base_result():
 
 
 def test_older_codes_keep_their_code(monkeypatch):
+    pipe.production_containment(monkeypatch)
     x, code = _qx(0.01, 0.99, 60.6, 164.5)                     # rg-1203 role_low wins
-    if x.get("b") == "gate":
-        return
+    assert x.get("b") != "gate"
     assert code == "role_low" and x["b"] == "role_low" and x["v"] == "rg-1203" and x["wh"] == "cw-1204"
     x, code = _qx(0.0005, 0.9995, 120.0, 202.5)                # sg-2 certain wins
     assert code == "certain" and x["b"] == "certain" and x["wh"] == "cw-1204"
@@ -106,7 +106,8 @@ def test_older_codes_keep_their_code(monkeypatch):
     assert x == {"b": "cap", "t": bv.CAP_TEXT, "v": bv.CAP_VERSION}
 
 
-def test_member_text_states_numbers_and_never_a_role():
+def test_member_text_states_numbers_and_never_a_role(monkeypatch):
+    pipe.production_containment(monkeypatch)
     for t in (bv.UE_TEXT, bv.unsupported_text({"p_over": 0.48, "p_under": 0.52}, "under")):
         assert t.startswith("Held: ") and not any(w in t.lower() for w in ("role", "starter", "backup", "changed",
                                                                           "unsure", "maybe", "might", "probably"))
@@ -114,8 +115,8 @@ def test_member_text_states_numbers_and_never_a_role():
     assert bv.unsupported_text({"excl": "stale"}, "under") == bv.UE_TEXT
     assert bv.SANITY_TEXT["unsupported"] == bv.UE_TEXT               # pool / picks read held codes through SANITY_TEXT
     x, _ = _qx(0.139, 0.861, 115.9, 202.5, books={"n": 2, "p_over": 0.4762, "p_under": 0.5238})
-    if x.get("b") != "gate":
-        assert x["t"] == "Held: books price this side near 52%"
+    assert x.get("b") != "gate"
+    assert x["t"] == "Held: books price this side near 52%"
 
 
 # ---------------------------------------------------------------------------- cw-1204 withholding mark
@@ -142,25 +143,40 @@ def _bq(p, line, po=1.9, pu=1.9, seen="2026-12-03T23:35:00Z", over=True, under=T
 
 def test_exact_line_books_rules():
     t = {"platform": "prizepicks", "record_id": "pp", "line": 202.5}
-    assert bv.exact_line_books(t, [], NOW) == {"excl": "no_exact_line_price"}                  # missing is not 0
-    assert bv.exact_line_books(t, [_bq("fanduel", 201.5)], NOW) == {"excl": "no_exact_line_price"}   # another line
-    assert bv.exact_line_books(t, [_bq("fanduel", 202.5, under=False)], NOW) == {"excl": "one_sided"}
-    assert bv.exact_line_books(t, [_bq("fanduel", 202.5, seen="2026-12-03T23:20:00Z")], NOW) == {"excl": "stale"}
-    ok = bv.exact_line_books(t, [_bq("fanduel", 202.5, seen="2026-12-03T23:40:00Z")], NOW)       # 300 s clamp: fresh
+    eb = lambda qs, tg=t: bv.exact_line_books(tg, qs, NOW, "nfl")
+    assert eb([]) == {"excl": "no_exact_line_price"}                                            # missing is not 0
+    assert eb([_bq("fanduel", 201.5)]) == {"excl": "no_exact_line_price"}                       # another line
+    assert eb([_bq("fanduel", 202.5, under=False)]) == {"excl": "one_sided"}
+    assert eb([_bq("fanduel", 202.5, seen="2026-12-03T23:20:00Z")]) == {"excl": "stale"}
+    ok = eb([_bq("fanduel", 202.5, seen="2026-12-03T23:40:00Z")])                               # 300 s clamp: fresh
     assert ok["n"] == 1 and ok["p_over"] == 0.5
+    # review 2026-12-04: a time beyond the clamp in the future is unreadable (never fresh)
+    assert eb([_bq("fanduel", 202.5, seen="2026-12-03T23:50:00Z")]) == {"excl": "stale"}
     pm = {"platform": "polymarket", "record_id": "pm", "line": 202.5, "variant": "ladder_rung", "availability": "open",
           "last_seen_at": NOW, "sides": [{"side": "over", "offered": True, "price_format": "exchange_yes_no",
                                           "bid": 0.5, "ask": 0.52}, {"side": "under", "offered": False}]}
-    assert bv.exact_line_books(t, [pm], NOW) == {"excl": "exchange_only"}                       # not a paired price
+    assert eb([pm]) == {"excl": "no_exact_line_price"}                  # a ladder rung is not the standard line
+    pm["variant"] = "main"
+    assert eb([pm]) == {"excl": "exchange_only"}                        # not a paired price
     ud = {"platform": "underdog", "record_id": "ud", "line": 202.5, "variant": "standard", "availability": "open",
           "last_seen_at": NOW, "sides": [{"side": "over", "offered": True}, {"side": "under", "offered": True}]}
-    assert bv.exact_line_books(t, [ud], NOW) == {"excl": "exchange_only"}                       # a pick'em board
-    k = bv.exact_line_books(t, [_bq("betrivers", 202.5, 2.0, 1.8), _bq("unibet_au", 202.5, 2.0, 1.8)], NOW)
+    assert eb([ud]) == {"excl": "exchange_only"}                                               # a pick'em board
+    k = eb([_bq("betrivers", 202.5, 2.0, 1.8), _bq("unibet_au", 202.5, 2.0, 1.8)])
     assert k["n"] == 1 and list(k["families"]) == ["kambi"]                                     # one Kambi feed, once
     own = {"platform": "betrivers", "record_id": "br", "line": 202.5}
-    assert bv.exact_line_books(own, [_bq("unibet_au", 202.5)], NOW) == {"excl": "own_family_only"}   # no self-confirm
-    two = bv.exact_line_books(t, [_bq("fanduel", 202.5, 1.8, 2.0), _bq("bovada", 202.5, 2.0, 1.8)], NOW)
+    assert eb([_bq("unibet_au", 202.5)], own) == {"excl": "own_family_only"}                   # no self-confirm
+    two = eb([_bq("fanduel", 202.5, 1.8, 2.0), _bq("bovada", 202.5, 2.0, 1.8)])
     assert two["n"] == 2 and abs(two["p_over"] - 0.5) < 1e-9
+    # review 2026-12-04 (standard line, push / settlement basis; AMENDMENT.md)
+    assert eb([_bq("bovada", 202.5, variant="ladder_rung")]) == {"excl": "no_exact_line_price"}   # Bovada alternate
+    assert eb([_bq("fanduel", 202.5, variant="alternate")]) == {"excl": "no_exact_line_price"}
+    assert eb([_bq("draftkings", 202.5)]) == {"excl": "settlement_unconfirmed"}               # rule not read
+    assert bv.exact_line_books(t, [_bq("bovada", 202.5)], NOW, "nba") == {"excl": "settlement_unconfirmed"}
+    assert bv.exact_line_books(t, [_bq("fanduel", 202.5)], NOW) == {"excl": "settlement_unconfirmed"}   # no league
+    whole = {"platform": "prizepicks", "record_id": "pp", "line": 202.0}
+    assert eb([_bq("fanduel", 202.0)], whole) == {"excl": "whole_line"}                        # push basis differs
+    relay = {"platform": "oddsapi:fanduel", "record_id": "rl", "line": 202.5}
+    assert eb([_bq("fanduel", 202.5)], relay) == {"excl": "own_family_only"}                   # a relay is its book
 
 
 # ------------------------------------------------------------------------- the served path on the live rows (golden)
@@ -218,7 +234,8 @@ def test_flags_on_changes_exactly_the_pinned_quotes(monkeypatch, tmp_path):
     assert len(new) == 22 and {l["rule"] for l in new} == {"ue-1204"}
     assert sum(1 for l in new if "n" in l["books"]) == len(nums)            # the numeric text <=> a qualifying price
     assert {l["books"].get("excl") for l in new if "excl" in l["books"]} <= {"no_exact_line_price", "own_family_only",
-                                                                           "stale", "one_sided", "exchange_only"}
+                                                                           "stale", "one_sided", "exchange_only",
+                                                                           "settlement_unconfirmed", "whole_line"}
     assert all(("n" in l["books"]) or ("excl" in l["books"]) for l in new)
 
 

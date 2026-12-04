@@ -1374,6 +1374,24 @@ def context_of(x, player, lg):
     return {"rows": rows[:200]}
 
 
+def _line6(v):
+    try:
+        return round(float(v), 6)
+    except (TypeError, ValueError):
+        return None
+
+
+def withheld_lines_of(snap, x):
+    """cw-1204: {line} of this prop's records (every book, same event / player / stat / period) whose chance is withheld."""
+    out = set()
+    for bk, i in snap["props"].get((x["e"], x["pkey"], x["st"], x["scope"]), []):
+        o = snap["index"].get((bk, i))
+        if o is not None and o.get("wh"):
+            out.add(_line6(o.get("l")))
+    out.discard(None)
+    return out
+
+
 def line_doc(srv, lg, book, rid):
     snap = _SNAP[lg]
     x = snap["index"].get((book, rid))
@@ -1419,6 +1437,13 @@ def line_doc(srv, lg, book, rid):
         # cw-1204: the forecast's ladder and distribution chart are chances too - withheld on this held line (a new dict: the
         # cached player file is not touched)
         doc["sports_card"] = dict(doc["sports_card"], detail={"bins": [], "ladder": [], "ladder_withheld": "cw-1204"})
+    elif isinstance(doc.get("sports_card"), dict) and isinstance(doc["sports_card"].get("detail"), dict):
+        # cw-1204 (review 2026-12-04): a sibling line's card ladder reads the same distribution - its rung at a withheld line of
+        # this prop is dropped too (Sports drops it when it builds the ladder; this covers a player file built before that)
+        wl = withheld_lines_of(snap, x)
+        det = doc["sports_card"]["detail"]
+        if wl and det.get("ladder"):
+            doc["sports_card"] = dict(doc["sports_card"], detail=dict(det, ladder=[r for r in det["ladder"] if _line6(r.get("line")) not in wl]))
     lvu = line_vs_usual(x, player)                  # lu-1 (weight 0): absent when Sports sent no usual line for this exact line
     if lvu:
         doc["line_vs_usual"] = lvu

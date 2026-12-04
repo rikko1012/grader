@@ -1125,6 +1125,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
     ctx_by_pid, ctx_summary = _engine_context(league, fam, now, pids, markets_rows, events, cur_team, root)
     manifest["player_context"] = ctx_summary
     sanity_log = []
+    ue_counts = {"view_forecast_missing": 0, "ladder_rungs_withheld": 0}     # ue-1204 / cw-1204 manifest counts
     # av-1: ESPN's own designation of each listed entry + the NFL game-day inactive list (read-only, once; availability.py)
     av_desig, av_lineup = availability.designations(league, [eid for eid, (_, e, _) in events.items()
                                                              if e.start_utc > now]) if inj_cur else ({}, {})
@@ -1160,7 +1161,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
                                    av_lineup.get((pid, str(r["event_id"]).rsplit(":", 1)[-1])))
             if av:
                 av_held[av] = av_held.get(av, 0) + 1
-            log = guard_row(league, r, forecasts, vrows.get(r["key"]) if history else None, now, avail=av, opens=opens)
+            log = guard_row(league, r, forecasts, vrows.get(r["key"]) if history else None, now, avail=av, opens=opens,
+                            counts=ue_counts)
             if events[r["event_id"]][1].start_utc > now:      # the admin log lists games still on the board
                 sanity_log.extend(log)
         # bp-1 (display only): this player's featured best prop per game, before the player file is written, so the
@@ -1175,6 +1177,9 @@ def build(con, league, now=None, base=None, history=True, results=True):
         fdetail = {}
         for r in rows:
             book_lines = [q["line"] for q in r["quotes"] + r["alternates"]]
+            # cw-1204: a line whose quote carries the withholding mark shows no chance - nor does its rung on any card
+            # ladder of this market (the sibling lines' cards read the same distribution)
+            wl = board_view.withheld_lines(r)
             for q in r["quotes"] + r["alternates"]:
                 fid = q.get("forecast_id")
                 if not fid or fid in fdetail:
@@ -1186,6 +1191,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
                 saved = ((forecasts.get(fid) or {}).get("detail") or {}).get("pmf")
                 if lad is None and saved:                    # sm-1 / mi-1: the forecast's own saved PMF
                     lad, why, chart = pmf_ladder(fc, saved, ladder_lines(fc.line, spec["shape"], book_lines)), None,                         pmf_chart(saved)
+                lad, n_wh = board_view.drop_withheld_rungs(lad, wl)
+                ue_counts["ladder_rungs_withheld"] += n_wh
                 fdetail[fid] = {"ladder": lad, "ladder_withheld": why, "pmf": chart}
         pfile = {
             **base_meta, "player_id": pid, "player": p.name if p else (rows[0]["player"] if rows else pid),
@@ -1244,6 +1251,8 @@ def build(con, league, now=None, base=None, history=True, results=True):
             stage_s.append(["line_usual_pass_s", lu_s])
         manifest["line_usual"] = lu_doc
     manifest["sanity"] = write_sanity(root, sanity_log, base_meta, board_rows)
+    manifest["unsupported_hold"] = {"rule": board_view.UE_VERSION, "on": board_view.unsupported_hold_on(),
+                                    "cw": board_view.CW_VERSION, "cw_on": board_view.chance_withhold_on(), **ue_counts}
     manifest["cal_mi"] = write_cal_index(root, base_meta, board_rows)
     if results:
         sizes["results"] = _write(root / "results.json", {**res_obj, **base_meta})
@@ -1355,13 +1364,14 @@ def _view_push(q, forecasts, fid):
     return (q.get("line_read") or {}).get("pp") or 0.0
 
 
-def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None):
+def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, counts=None):
     """Row signal for every quote of one market row with a Grader view (sports/board_view.quote_x): q["x"] = a hold
     {"b", "t", "v"} (vg-1 gate / sg-1 sanity: no lean, edge, confidence or edge rank anywhere - board, sheets, slip
     pool) or the cf-2 signal {"ln", "pl", "e", "g", "c", "cw", "s", "n", "v"}. -> sanity log entries (sg-1 holds with
     their inputs; vg-1 holds are only counted). avail = the av-1 hold code (sports/availability.py) of this player for
     this game: EVERY quote of the row is held (chances and the forecast stay as they are) and logged, so slips and
-    tracked picks leave it out."""
+    tracked picks leave it out. counts (optional dict): "view_forecast_missing" += quotes whose Grader view names a
+    source forecast absent from `forecasts` (ue-1204 cannot read its reason codes there: reported, never silent)."""
     out = []
     for q in (row.get("quotes") or []) + (row.get("kalshi") or []) + (row.get("alternates") or []):
         q.pop("x", None)
@@ -1390,8 +1400,11 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None):
             q["cal"] = ca
             po, pu = ca["po"], ca["pu"]
         model_pp = (ca or {}).get("pp", vpp)              # = mb-1's model_pp (push chance at this line)
-        codes = (forecasts.get(fid or "") or {}).get("reason_codes")      # ue-1204 / cw-1204: the source forecast's
-        bx = (board_view.exact_line_books(q, (row.get("quotes") or []) + (row.get("alternates") or []), now)
+        src = forecasts.get(fid or "")
+        if src is None and counts is not None:
+            counts["view_forecast_missing"] = counts.get("view_forecast_missing", 0) + 1
+        codes = (src or {}).get("reason_codes")          # ue-1204 / cw-1204: the source forecast's reason codes
+        bx = (board_view.exact_line_books(q, (row.get("quotes") or []) + (row.get("alternates") or []), now, league)
               if board_view.unsupported_check(league, model, codes, (po, pu) + raw) else None)   # report + text only
         x, code = board_view.quote_x(league, row["stat"], po, pu, mu, line, mkc, l10, iv, raw=raw, view=view_row,
                                      now=now, platform=q.get("platform"), own_po=board_view.own_chance(q),
@@ -1467,7 +1480,7 @@ def as_shown_entries(league, board_rows, forecasts, shown_at):
                                           ("hold", x.get("v") if held else None), ("n4", x.get("n4")),
                                           ("pbasis", board_view.PBASIS_VERSION if x.get("pbasis") else None),
                                           ("pb", board_view.PB_VERSION if x.get("pb") else None), ("cf", x.get("cr")),
-                                          ("cal", (ca or {}).get("v")), ("gp", x.get("gp"))) if v}
+                                          ("cal", (ca or {}).get("v")), ("gp", x.get("gp")), ("cw", x.get("wh"))) if v}
             out.append({"forecast_id": fid, "record_id": rid, "platform": q.get("platform"), "league": league,
                         "stat": r.get("stat"), "line": q.get("line"), "source": "board", "side": side, "grade": grade,
                         "chance": (x.get("pd") if x.get("pd") is not None else x.get("pl")) if side else None,
@@ -1478,7 +1491,7 @@ def as_shown_entries(league, board_rows, forecasts, shown_at):
                         "offered": [bool((sides.get("over") or {}).get("offered")),
                                     bool((sides.get("under") or {}).get("offered"))],
                         "reason": reason, "versions": versions,
-                        "detail": {k: x[k] for k in ("gr0", "mw", "pe", "pb", "cr", "cfb", "mr", "bp", "b", "hs") if k in x}
+                        "detail": {k: x[k] for k in ("gr0", "mw", "pe", "pb", "cr", "cfb", "mr", "bp", "b", "hs", "wh") if k in x}
                         or None, "shown_at": shown_at})
     return out
 

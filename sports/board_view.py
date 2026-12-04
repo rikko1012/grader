@@ -271,17 +271,54 @@ def withhold_mark(league, x, model, reason_codes, chances, mu, line):
     return x
 
 
+def withheld_lines(row):
+    """cw-1204: {line (rounded to 1e-6)} of this market row's quotes that carry the withholding mark - the card ladder of
+    every forecast of the row drops these rungs, so a sibling line's card never prints a withheld line's chance."""
+    out = set()
+    for q in (row.get("quotes") or []) + (row.get("kalshi") or []) + (row.get("alternates") or []):
+        if (q.get("x") or {}).get("wh"):
+            try:
+                out.add(round(float(q["line"]), 6))
+            except (KeyError, TypeError, ValueError):
+                continue
+    return out
+
+
+def drop_withheld_rungs(ladder_rows, lines):
+    """cw-1204: (the ladder without its rungs at `lines` (withheld_lines), how many were dropped)."""
+    if not ladder_rows or not lines:
+        return ladder_rows, 0
+    kept = [r for r in ladder_rows if round(float(r["line"]), 6) not in lines]
+    return kept, len(ladder_rows) - len(kept)
+
+
 # Basis (a) of the Codex mandate, REPORT ONLY (no history exists to back a threshold): the books' own price of this
-# exact line. Same event / player / stat / period (one row), the SAME line, standard variant, open; a paired decimal
-# over/under price de-vigged on its own pair; observed within FRESH_S (last_seen_at, CLAMP_S re-confirmation clamp);
-# one vote per feed family (BetRivers and Unibet AU are one Kambi feed); never the target's own family; exchanges and
-# pick'em boards are not paired prices. A missing / stale / one-sided price is an exclusion, never zero disagreement.
+# exact line. Same event / player / stat / period (one row), the SAME line, variant "standard" only (PREREG 3), open; a
+# paired decimal over/under price de-vigged on its own pair; observed within FRESH_S (last_seen_at, CLAMP_S
+# re-confirmation clamp; a time more than CLAMP_S in the future is unreadable, never fresh); one vote per feed family
+# (BetRivers and Unibet AU are one Kambi feed; a relay "x:book" is the book it relays); never the target's own family;
+# exchanges and pick'em boards are not paired prices.
+# Push / settlement basis (Codex mandate 2a; review 2026-12-04, logs/nfl_contain_1204/AMENDMENT.md - report only, no hold
+# reads it): a whole-number line is excluded (a book refunds the push, so its de-vigged pair is not the chance printed on
+# the line), and so is a book whose own settlement rule for this league was not read (gradecore.book_rules.confirmed:
+# Unibet AU, PointsBet AU, DraftKings ...). A missing / stale / one-sided / unconfirmed price is an exclusion, never zero
+# disagreement.
 BOOK_FAMILY = {"betrivers": "kambi", "unibet_au": "kambi"}
 FRESH_S, CLAMP_S = 900, 300
+BOOK_EXCL_ORDER = ("stale", "one_sided", "settlement_unconfirmed", "own_family_only", "exchange_only")
+# PREREG 3 "standard only" = the member's "standard" line type (workspace_sports.line_type_of): a book stores its
+# standard line as "main" (sports/books/bridge.py: market_type standard -> main), a pick'em board as "standard" /
+# "balanced". "ladder_rung" (Bovada alternates, exchange rungs), "alternate", goblin / demon and one-sided are not it.
+STANDARD_VARIANTS = ("standard", "balanced", "main")
+
+
+def _base_platform(platform):
+    """'oddsapi:fanduel' -> 'fanduel' (= gradecore.book_rules.base_book)."""
+    return str(platform or "").split(":")[-1].lower()
 
 
 def family_of(platform):
-    p = str(platform or "").split(":", 1)[0]
+    p = _base_platform(platform)
     return BOOK_FAMILY.get(p, p)
 
 
@@ -295,17 +332,30 @@ def _age_s(seen, now):
         a = (p(now) - p(seen)).total_seconds()
     except (TypeError, ValueError):
         return None
-    return 0.0 if -CLAMP_S <= a < 0 else a
+    if a < -CLAMP_S:
+        return None                                     # "seen" beyond the clamp in the future: unreadable, never fresh
+    return 0.0 if a < 0 else a
 
 
-def exact_line_books(target, quotes, now):
+def _settles_known(platform, league):
+    """Was this book's own player-prop settlement rule for this league read (sit-out + overtime known)?"""
+    if not league:
+        return False
+    from gradecore import book_rules
+    return book_rules.confirmed(_base_platform(platform), league)
+
+
+def exact_line_books(target, quotes, now, league=None):
     """-> {"n": families, "p_over", "p_under", "families": {family: p_over}} from qualifying prices at the target's own
-    line, or {"excl": reason}: no_exact_line_price / exchange_only / one_sided / stale / own_family_only."""
+    line, or {"excl": reason}: no_exact_line_price / whole_line / exchange_only / one_sided / settlement_unconfirmed /
+    stale / own_family_only. league = the settlement table's sport key (None: no book counts as confirmed)."""
     from . import capabilities
     try:
         line = float(target.get("line"))
     except (TypeError, ValueError):
         return {"excl": "no_exact_line_price"}
+    if abs(line - round(line)) < 1e-9:
+        return {"excl": "whole_line"}                   # push basis differs (refund vs the printed chance)
     own = family_of(target.get("platform"))
     seen_any, why = False, []
     fam = {}
@@ -317,9 +367,9 @@ def exact_line_books(target, quotes, now):
                 continue
         except (TypeError, ValueError):
             continue
-        if q.get("promotional") or capabilities.variant_of(q) not in capabilities.ORDINARY_VARIANTS \
-                or capabilities.is_one_sided(q) or (q.get("availability") or "open") != "open":
-            continue                                    # same market only (capabilities.compatible's variant rule)
+        if q.get("promotional") or capabilities.variant_of(q) not in STANDARD_VARIANTS \
+                or (q.get("availability") or "open") != "open":
+            continue                                    # same market only: the standard line (PREREG 3)
         seen_any = True
         plat = q.get("platform")
         sd = {s.get("side"): s for s in q.get("sides") or ()}
@@ -336,6 +386,9 @@ def exact_line_books(target, quotes, now):
         if age is None or age > FRESH_S:
             why.append("stale")
             continue
+        if not _settles_known(plat, league):
+            why.append("settlement_unconfirmed")
+            continue
         f = family_of(plat)
         if f == own:
             why.append("own_family_only")
@@ -345,7 +398,7 @@ def exact_line_books(target, quotes, now):
     if not fam:
         if not seen_any:
             return {"excl": "no_exact_line_price"}
-        for r in ("stale", "one_sided", "own_family_only", "exchange_only"):
+        for r in BOOK_EXCL_ORDER:
             if r in why:
                 return {"excl": r}
         return {"excl": "no_exact_line_price"}
