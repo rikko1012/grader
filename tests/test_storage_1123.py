@@ -470,6 +470,25 @@ def test_ml_mutable_table_is_exported_whole_and_blobs_refuse(data):
     assert st == 500 and "BLOB" in out["error"]
 
 
+def test_row_extent_keeps_exact_counts_without_a_row_by_row_aggregate():
+    import sqlite3
+    with sqlite3.connect(":memory:") as con:
+        con.execute("CREATE TABLE ml_quotes (value TEXT)")
+        assert tuple(so._row_extent(con, "ml_quotes")) == (0, None, None)
+        con.executemany("INSERT INTO ml_quotes (rowid,value) VALUES (?,?)",
+                        ((i * 3 - 100, "stored quote") for i in range(20000)))
+        expected = tuple(con.execute("SELECT count(*),min(rowid),max(rowid) FROM ml_quotes").fetchone())
+        # Independent of machine speed: the old aggregate exceeds this VM budget.
+        con.set_progress_handler(lambda: 1, 1500)
+        assert tuple(so._row_extent(con, "ml_quotes")) == expected
+        with pytest.raises(sqlite3.OperationalError, match="interrupted"):
+            con.execute("SELECT count(*),min(rowid),max(rowid) FROM ml_quotes").fetchone()
+        con.set_progress_handler(None, 0)
+        assert con.execute("SELECT count(*) FROM ml_quotes").fetchone()[0] == 20000
+        with pytest.raises(ValueError, match="unknown moneyline table"):
+            so._row_extent(con, "sqlite_master")
+
+
 def test_ml_tables_measures_the_store(data):
     _ml_store(data, n=50)
     st, d = so.ml_tables({})
@@ -477,6 +496,57 @@ def test_ml_tables_measures_the_store(data):
     assert any(s["name"] == "ml_quotes" for s in d["schema"]) and d["page_count"] > 0
     assert d["dbstat"] is None or any(r["name"] == "ml_quotes" for r in d["dbstat"])
     assert so.ml_tables({})[1].get("cached") is True
+
+
+def test_ml_tables_deadline_does_not_cache_or_hold_lock(data, monkeypatch):
+    _ml_store(data, n=50)
+    monkeypatch.setattr(so, "TABLES_TIME_S", -1)
+    code, body = so.ml_tables({"refresh": "1"})
+    assert code == 503 and body["complete"] is False
+    assert not so._TABLES["body"]
+    assert so._IO_LOCK.acquire(blocking=False)
+    so._IO_LOCK.release()
+    monkeypatch.setattr(so, "TABLES_TIME_S", 5)
+    assert so.ml_tables({})[1]["tables"]["ml_quotes"]["rows"] == 50
+
+
+def test_page_totals_checks_deadline_between_virtual_pages(monkeypatch):
+    # A virtual-table scan need not reach SQLite's progress callback between pages.
+    class Cursor:
+        calls = 0
+        closed = False
+        def fetchone(self):
+            self.calls += 1
+            return ("ml_quotes", 100, 20, 4096)
+        def close(self):
+            self.closed = True
+    cur = Cursor()
+    class Connection:
+        def execute(self, sql):
+            assert "GROUP BY" not in sql and "ORDER BY" not in sql
+            return cur
+    clock = iter([0, 0, 6])
+    from types import SimpleNamespace
+    monkeypatch.setattr(so, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    with pytest.raises(TimeoutError):
+        so._page_totals(Connection(), 5)
+    assert cur.calls == 1 and cur.closed
+
+
+def test_page_totals_matches_sql_aggregate():
+    import sqlite3
+    con = sqlite3.connect(":memory:")
+    try:
+        con.execute("CREATE TABLE samples (id INTEGER PRIMARY KEY, body TEXT)")
+        con.executemany("INSERT INTO samples(body) VALUES (?)", [("x" * 3000,)] * 40)
+        try:
+            expected = list(con.execute("SELECT name,count(*),sum(payload),sum(unused),sum(pgsize) FROM dbstat GROUP BY name"))
+        except sqlite3.OperationalError:
+            pytest.skip("SQLite build lacks dbstat")
+        actual = so._page_totals(con, so.time.monotonic() + 5)
+        assert sorted(tuple(r[k] for k in ("name", "pages", "payload", "unused", "bytes")) for r in actual) == sorted(expected)
+    finally:
+        con.close()
 
 
 # ---------------------------------------------------------------- HTTP: admin only, never gzipped, 700 at once
@@ -661,3 +731,19 @@ def test_audit1128_db_tables_reports_sizes_read_only(data, monkeypatch):
     assert db.read_bytes() == before
     assert so.db_tables({"name": "../etc/passwd"})[0] == 400
     assert so.db_tables({"name": "picks.db"})[1].get("cached") is True
+
+
+def test_db_tables_deadline_preserves_data_and_does_not_cache(data, monkeypatch):
+    import sqlite3
+    monkeypatch.setattr(so, "_DBT", {})
+    db = data / "picks.db"
+    with sqlite3.connect(db) as con:
+        con.execute("CREATE TABLE records (value TEXT)")
+        con.execute("INSERT INTO records VALUES ('keep me')")
+    before = db.read_bytes()
+    monkeypatch.setattr(so, "DB_TABLES_TIME_S", -1)
+    code, body = so.db_tables({"name": "picks.db"})
+    assert code == 503 and body["complete"] is False
+    assert so._DBT == {} and db.read_bytes() == before
+    assert so._IO_LOCK.acquire(blocking=False)
+    so._IO_LOCK.release()

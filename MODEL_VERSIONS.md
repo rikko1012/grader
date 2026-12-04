@@ -1,5 +1,272 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## combined-1204 status — containment vs projection (branch claude/combined-1204; NOT deployed)
+
+- **Containment (display / eligibility only, no model tag change):** ue-1204, cw-1204, cw-1204b (NFL / NBA, below) and
+  elig-1 / hc-1 / ir-1 / elig-1s / elig-1d / elig-1f / xrg-1 / elig-1p / elig-1c / ecw-1 (soccer / tennis, below). They hold
+  or hide printed numbers; none changes a projection, a stored forecast, a calibration or a chance any model computes.
+- **Policy pass (owner correction 3, 2026-12-04; evidence per rule: `cs2_scout_ops/logs/combined_1204/POLICY_EVIDENCE.md`):**
+  every hold / stake / letter rule is classed as (i) a confirmed data defect (0 matched games, coverage gap, incomplete read,
+  ingestion ramp, gated identity link), (ii) a model-validity rule backed by a registered result (ue-1204's P0-P2; a thin
+  tier that FAILED its registered walk-forward; the registered 0U stake rules), or (iii) no tested basis. Class (iii) ships
+  DEFAULT OFF with the code kept: **xrg-1** (`EXPANSION_RATIO_GUARD`, now default 0 on both services) and elig-1f's
+  close / untested / missing-tier arm (**`EXPANSION_ELIG_UNPASSED_THIN`**, new, default 0 on both services). Display
+  withholding on rows held by live rules (cw-1204 / cw-1204b / ecw-1) stays on.
+- **Projection progress:** none in this release. ro-1 (below) is a shadow capture of role / lineup / injury inputs for a later
+  pre-registered challenger (A15 draft); it changes no member output. The NFL / NBA / soccer / tennis projections and the
+  >= 85% band misses are still open projection work.
+- **Receipts (owner correction 2, 2026-12-04):** withholding applies to CURRENT recommendations only (board, cards, Compare,
+  alerts, Auto-build, draft slip legs). A tracked receipt keeps the chance stored when it was tracked, shown as "Model
+  estimate when tracked" (`workspace_store.RECEIPT_CHANCE_LABEL`, My Picks on the hub / v3 / preview workspace and the
+  classic sports My picks). No withhold code reads or rewrites a stored receipt.
+- **Hold reason text, 'certain' (sg-2 code, final review finding 4):** a withheld row prints its hold reason (the card's
+  "Grader shows no chance on this line." + reason, the hold chip tooltip). sg-2's `certain` reason read "Held: the forecast
+  puts 100% on one side (degenerate distribution)" - the model's own chance in the text. It now reads "Held: the forecast
+  puts all its weight on one side (degenerate distribution)" (`sports/board_view.SANITY_TEXT`). Text only: the hold code,
+  the rule (`CERTAIN_P`), the stored forecast and stored receipts are unchanged. The only percents left in Sports hold
+  reasons are rule thresholds (ratio_low / small_low "under 25% of the line") and ue-1204's book price ("books price Over
+  near N%"); `sports/tests/test_sanity_sg2.py` pins that. extreme_check's withheld-text scan no longer exempts a hold
+  reason that is not one of those (ops edit, backup `extreme_check.py.bak_1204_final`).
+
+## fm-team-1204 — FotMob team-name join repaired for Bayern München / Mainz 05 / Hamburger SV / 1. FC Köln (data repair, combined-1204 accuracy pass; NO model tag change, NOT deployed)
+
+- **Defect (confirmed, data):** `sports/expansion_soccer_detail.resolve_match` joins a FotMob match to the ESPN match only
+  when each FotMob team name equals ESPN's name / short_name / abbreviation (or a `TEAM_ALIASES` entry). FotMob 9823
+  'Bayern München', 9905 'Mainz 05', 9790 'Hamburger SV' and 8722 '1. FC Köln' equal none of ESPN 132 'Bayern Munich',
+  2950 'Mainz', 127 'Hamburg SV', 122 'FC Cologne', so EVERY match of these clubs was skipped and stamped checked: neither
+  side got FotMob rows (passes, crosses, dribbles, tackles, clearances, minutes, touches, xG/xA, chances created and the
+  fantasy components). Live cards 2026-12-04: Olise and Kim 0 FotMob games (Olise 10 ESPN games); the Paderborn FotMob
+  series (Obermair / Marino / Scheller, 9 games) lacks exactly ESPN 401884755 (v HSV, 10-24) and 401884812 (at Mainz,
+  08-29), which Noll's ESPN series has. Not a high-probability judgement: a missing-games identity defect.
+- **Fix:** four exact, FotMob-id-keyed `TEAM_ALIASES` entries (id AND listed name must both match). Each checked against one
+  fixture in both feeds (FotMob listing + matchDetails header from `soccer_grades_1120/stats/raw/fotmob`, ESPN from the
+  audit_1121 cache): Mainz 1-2 Bayern 2026-11-07 14:30Z (ESPN 401884740 / FotMob 5881220); Mainz 0-0 Paderborn 08-29
+  13:30Z (401884812 / 5881149); Paderborn 1-0 HSV 10-24 13:30Z (401884755 / 5881203); Köln 3-2 Hoffenheim 08-29 13:30Z
+  (401884810 / 5881147). Every other gate is unchanged (same competition, kick-off within 2 h, both sides distinct ESPN
+  participants, unique match, final score equal, exact roster name). No fuzzy matching, no threshold, no cap. The 9823
+  alias also joins Bayern's `uefa.champions` details (a sg-scope forecast input; UCL ESPN name is also 'Bayern Munich',
+  2026-10-21 Arsenal v Bayern: ESPN 401915312 / FotMob 6106238). Other clubs whose names differ (predicted in esp.1 / ita.1
+  / fra.1 / usa.1 / mex.1 / aus.1 / UCL: Bodø/Glimt, Viking, Inter, ...) are NOT aliased here: each needs its own fixture
+  check.
+- **Backfill / grade effect (expected, not measured: FotMob is not fetched locally):** no store rewrite. The skipped matches
+  were stamped checked, so they come due again on the collector's existing 24 h recheck (one FotMob date per run; the
+  state file keeps stamps 100 days). The backfill is NOT prioritised: unlike the Athletico alias (c26429f5), these clubs
+  are not added to `repair_match`, so they wait their turn in the ordinary rotation. Rows are appended as new
+  observations; raw forecasts and as-shown receipts are untouched. ir-1 declares no ramp (ger.1 already has FotMob rows).
+  Rows that move: FotMob-stat and fantasy rows of players of these four clubs and of their opponents in those matches. Live
+  main 2026-12-04: Olise passes 59.5 / crosses 5.5 / dribbles 6 / fantasy 29.5 and Kim fantasy 9.5 / clearances 4.5 print
+  Lean 0.5U "under 5 past games" (0 games, no hold on live); on this branch those 0-game rows are elig-1 holds. Obermair /
+  Marino / Scheller go from 9 to up to 11 games. Bayern `uefa.champions` details join only where the opponent's FotMob name
+  also resolves (e.g. not Bodø/Glimt or Viking until those are verified). During the backfill a player with 1-4 FotMob
+  games against 5+ stored games is held by hc-1 (Lean 0U); a player refilled to 5-9 games gets the model letter from that
+  partial history (no hold applies there). Acceptance check after deploy: Obermair's FotMob series gains ESPN 401884755
+  and 401884812. No frozen-file pin changed (`sports/expansion_soccer_detail.py` is not pinned). Replay check: the real
+  FotMob listing rows and matchDetails headers of the four fixtures (raw files) all resolve, and the real 5881220 detail
+  yields Olise's 13 FotMob stats (passes 64, crosses 13, dribbles 13).
+- **Rollback:** code revert of the four entries (no env flag). FotMob rows already stored for those matches stay in the store
+  after a revert (they are correct rows of the right match); they are not deleted by a revert.
+- **Also affects sg-squads (final review nit 5):** `sports/expansion_squads._fotmob_team` joins the fixture through
+  `resolve_match`, so for these four clubs it now returns their FotMob team id (e.g. Mainz v Bayern, where neither FotMob
+  name matched and the one-exact-side fallback could not apply). Effect: an offered player of these clubs that ESPN's
+  roster leaves out can now get a FotMob squad link (`fotmob_squad_shirt_dob` -> ESPN id, or `fotmob_squad` -> population
+  prior at 0U). Same identity standard (competition, kick-off, both sides, exact squad name); expected, not measured.
+- **Tests:** `sports/tests/test_soccer_detail_team_alias_1204.py` (fails on the previous code: 6 of 16; plus the
+  `_fotmob_team` case, 17 tests).
+- **esp.1 extension (2026-12-04, trace wf_7968dfbe-5c2, confirmed data defect):** FotMob 9866 'Deportivo Alavés' (ESPN 96
+  'Alavés' / ALA) and 9783 'Deportivo A Coruña' (ESPN 90 'Deportivo' / DEP) equal no ESPN name either, so every match of
+  these 2 of the 20 LaLiga clubs was skipped (live: Ángel Pérez attempted_dribbles U3.0 97.6% / shots_assisted U1.5 91.2%
+  came from the 0-game role prior while his unjoined FotMob history sits at the line; this branch already holds both rows).
+  Two entries in the same style, each checked in both feeds (same kick-off, same score): Barcelona 6-1 Alavés 2026-10-31
+  20:00Z (ESPN 401882822 / FotMob 5868115) and Deportivo 2-1 Osasuna 2026-11-02 20:00Z (ESPN 401882824 / FotMob 5868113),
+  from the raw FotMob listing + matchDetails and the ESPN summary cache. Last season's API listing spelled the club
+  'Deportivo Alaves' (no accent); that spelling is NOT listed (not on the current page; the exact-name gate keeps it out).
+- **R7 page names (acceptance blocker 5, closed):** main's R7 reads `/leagues/<id>/fixtures` pages (`expansion_fotmob`; the
+  bare URL 308-redirects to `/fixtures/<slug>`, which requests follows). Fetched live 2026-12-04 and run through
+  `extract_league` / `extract_match`: the page `name` of all six aliased clubs (9823 'Bayern München', 9905 'Mainz 05',
+  9790 'Hamburger SV', 8722 '1. FC Köln', 9866 'Deportivo Alavés', 9783 'Deportivo A Coruña') equals the alias spelling,
+  in the league page rows and in the `/match/<id>` page header (5881220, 5868115, 5868113); all six verified fixtures
+  appear on the pages with the same kick-off and score. No extra spelling needed. Tests +8 (25 in the file); 4 of the
+  esp.1/page tests fail on the previous table.
+
+## ue-1204 / cw-1204 / cw-1204b — NFL / NBA held rows show no unsupported percentage (lane A2 nfl-contain-1204; branch claude/nfl-contain-1204; containment, NO model tag change, NOT deployed)
+
+- **Why:** live 2026-12-03: backup QBs on a starter's line printed 86-93% Unders that books price near 50% (Shedeur Sanders
+  pass_yds 202.5 Under 86.1%, Tommy DeVito rush_att 3.5). Owner 2026-12-04: "Remove unsupported percentages from held rows
+  everywhere" (board, cards, comparisons, alerts, Auto-build); keep line, stats and the hold reason; valid chances on
+  unaffected rows and L5 / L10 hit-rate labels stay. Definitions: `cs2_scout_ops/logs/nfl_contain_1204/PREREG.md`
+  (sha256 d53d9ec2…) + `AMENDMENT.md` (Amendments 1, 2, 2a).
+- **`ue-1204` (Sports service, `sports/board_view.unsupported_check`; `SPORTS_UNSUPPORTED_HOLD`, default ON, rollback `=0`):**
+  an NFL sm-1 forecast tagged `outside_validated_population` with a chance >= ROLE_P (rg-1203's constant) is HELD (no side,
+  letter, stake or leg), evaluated last so an existing hold keeps its code. Evidence (snap_1128 + week 12, one per prop): 91-85,
+  hit 0.517 (game-clustered 95% CI 0.439-0.592) against a mean stated 0.921: the pre-registered rule P0-P2 passed. Class
+  (ii) by registration, not a probability cap. Caveat (POLICY_EVIDENCE.md): the non-OVP control at >= .85 also misses (31-20,
+  0.608, CI 0.484-0.729), so the OVP tag does not isolate the defect - the >= .85 NFL band misses with or without it.
+  Member text (combined-1204 review): "Held: books price <Over|Under> near N%" names the side (a held row has no scout.side;
+  it read "this side"). Preview r2b: 25 new NFL holds (3 staked removed), 0 NBA.
+- **`cw-1204` (Sports `SPORTS_CHANCE_WITHHOLD` + hub `SCOUT_CHANCE_WITHHOLD`, both default ON, rollback `=0`):** a held NFL quote
+  whose estimate is unsupported (ue-1204 or rg-1203's role condition) carries `x.wh`; the hub record, index entry, card ladder
+  rung and distribution chart print no chance; tracking and slip-pool legs are refused (`chance_withheld`).
+- **`cw-1204b` (Sports `SPORTS_CW_ALL_HELD` + hub `SCOUT_CW_ALL_HELD`, both default ON):** every HELD NFL / NBA quote (any
+  hold: sg-2 / rg-1203 / cap-3 / vg-1 gate / os-2 side / av-1 / ue-1204) carries the mark (per quote: its line prints no
+  chance on any board row or card ladder). Row-wide sub-rule, **NFL only** (combined-1204 review, owner correction 3): an NFL
+  prop with a ue-1204 / role-held quote keeps only the ladder rungs an unheld quote prints and shows no distribution chart on
+  any of its cards - this DOES change unheld NFL cards (chart + unquoted rungs), not only board rows. NBA role holds are
+  high probability alone (`logs/combined_1204/NBA_EXTREMES.md`: 0 defects, market at the rung within -6.9/+4.1 points), so
+  an NBA prop's unheld cards keep their chart and every rung except the withheld lines (round 2 had dropped them on 67 NBA
+  props / 210 unheld rows on the 04:47Z board - the reviewer's count, not re-derived here). `SPORTS_CW_ALL_HELD=0` = cw-1204's round-1 scope exactly (exact card parity
+  needs `SCOUT_CW_ALL_HELD=0` too). Preview r2b: held rows printing a chance 518 -> 0 (NFL), 405 -> 0 (NBA); unheld BOARD rows
+  changed 0; history blocks changed 0.
+- **combined-1204 review:** an Auto-build batch leg whose line became held after generation is refused in the batch status
+  (the slip needs a recheck; the leg shows the hold reason), and the hub / EV generated cards print no chance for it and no
+  all-hit chance / expected return for its slip; sided withheld rows (soccer / tennis Leans keep their side) print no chance
+  element (no "--"); the preview workspace's draft leg reads the live hold.
+- **combined-1204 fix 1a:** the hub withholds AFTER os-3 (`offer_sides.apply`), as ecw-1 does: a held one-sided line keeps the
+  os-3 kind / actionable / "Only X offered" fact it has with the flag off; `offer_fact.model_p`, the percent in its label and
+  in `validation.detail`, and a payout_cover stake text are scrubbed. Before the fix (r2b boards) 139 NFL + 19 NBA no-side
+  held rows lost the "Only X offered" fact; 0 became actionable. Fix 1b: the card guides print the hold reason in place of
+  the "research estimate / validation gate" and "no published grade" sentences; the Genie no longer prints "..".
+- **Rollback:** Sports `SPORTS_UNSUPPORTED_HOLD=0 SPORTS_CHANCE_WITHHOLD=0 SPORTS_CW_ALL_HELD=0`; hub
+  `SCOUT_CHANCE_WITHHOLD=0 SCOUT_CW_ALL_HELD=0`. Deploy the Sports service and the esports web together.
+- **Not solved here:** the NFL / NBA projections themselves; QB rush_att rows stay held (owner, no exemption); the
+  role-weighted QB rush_att challenger is unbuilt.
+
+## ro-1 — role / lineup / injury input capture, SHADOW only (lane D1 ro1-capture-1204; branch claude/ro1-capture-1204; NO model tag change, NO member output, NOT deployed)
+
+- **What:** `sports/model/ro1.py`, called from the model-forward job, records for each NBA / NFL sm-1 forecast revision the
+  role, depth, teammate-absence, game-injury and lineup inputs as they were known at the forecast's `made_at`, each with its
+  source row, the as-of time and TWO times: `source_at` (the source's own time - ESPN's injury entry date, the box game's
+  start; null with `source_at_why` when the source publishes none) and `observed_at` (when OUR collector first had that
+  content: the pgn-1 row's observed_at, or for box rows the ro-1 box ledger's first sight). Availability is `observed_at`
+  only - never the source date, never the game date. News that arrives after `made_at` is written as a later `update` row
+  at that run's as-of, never backdated (write-time check: every observed_at and read time <= as_of < event start, else the
+  row is not written). A missing input is UNKNOWN, never 0 / healthy. Inputs for a later pre-registered challenger
+  (`cs2_scout_ops/logs/role_model_1204/A15_DRAFT.md`), not a challenger itself.
+- **Box timing (combined-1204 fix 3, owner correction 4):** history.db keeps no first-fetch time (re-reads rewrite
+  `games.observed_at` / `raw.fetched_at`), so ro-1 keeps its own append-only ledger `ro1_box_seen`: one row per (game, box
+  content sha), `first_seen_at` = the wall clock after the read that first saw it (a corrected box gets a new row; games
+  within 3 days are re-hashed each run, older in-place corrections are not detected). A box game counts for an as-of only
+  when its current content was first seen at or before it; otherwise it is left out and summarised under `unverified`
+  (`box_unstamped`, timing-unverified); an unstamped final team game in range makes `team_games_missed` unknown
+  (`team_games_unstamped`), never a low count. On the first run every box game is stamped then, so box inputs start from the next
+  run; catch-up rows for older `made_at` stay box-unverified. NFL snap share stays timing-unverified and is never a test
+  input. `INPUTS_VERSION` ro1-inputs-2.
+- **Incremental / restart-safe:** a (revision, offer) is captured once (UNIQUE (forecast, offer, as_of), INSERT OR IGNORE;
+  update rows change-only). The league injury list and depth charts are read from a per-league cursor (`ro1_cursor` +
+  state rows: pgn-1 news id mark, its as-of, newest league-level row per subject) plus only the rows above the mark - no
+  archive rescans for any as-of at or after the cursor; older as-of values use the full point-in-time read
+  (`SPORTS_RO1_CURSOR=0` forces it; a differential test pins identical rows). The mark is checked against pgn-1 at load
+  (a replaced archive resets it) and moves only forward, at close, in one transaction with its state. Rows commit every
+  250 with their `bytes_written` and counter deltas in the same transaction: a hard kill loses at most the open batch, the
+  rerun writes exactly the missing rows, a replay writes nothing (subprocess kill test).
+- **Bounds:** per league run `SPORTS_RO1_MAX_S` (default 30 s shared across markets; the ledger / cursor load at start is
+  charged to it afterwards, bounded itself by games, not time; the cursor save at close is not charged),
+  `SPORTS_RO1_RUN_ROWS` (default 20,000) and `SPORTS_RO1_RUN_MB` (default 25) -> `run_capped`; at most 3,000 box games
+  hashed per run (measured: first-run bootstrap 1,300 games / 33,800 box rows 0.43 s, 0.6 MB; steady 3 ms; cursor build
+  on a 120k-row archive 0.15 s, advance 25 ms), box reads limited to 400 days; total hard cap `SPORTS_RO1_MAX_MB` (default 1000 MB of shadow.db growth
+  over ro-1 rows + ledger, append-only, no retention, reached -> skipped and counted). 16 KB per-snapshot cap, its own
+  shadow.db connection with a 2 s lock wait and a dead latch (`lock_skipped`). combined-1204 review: the mark reads
+  pgn-1's MAX(id) before looking for the first late row at or below it (a row committed between the two reads can no
+  longer become the mark) and the state-row query also requires observed_at <= as_of; the cursor save runs under
+  BEGIN IMMEDIATE and re-reads the stored cursor - an older overlapping run (manual `fwd run` beside the scheduled one)
+  is skipped and counted `cursor_stale`, never moving the cursor back (a stored mark that no longer exists in a replaced pgn-1 archive is no cursor: rebuilt, not
+  counted stale); a start-up failure is reported in
+  `ro1_capture` (`error`), no longer indistinguishable from switched off. Any error is skipped and counted; the
+  forecast run is unaffected (byte-identity test: capture off / on / on with the snapshot, the ledger, the cursor load or
+  the cursor save raising).
+- **Switch:** `SPORTS_SHADOW_RO1` (default ON, capture only; `=0` stops the capture). No grade, chance, stake, board, card or
+  member page reads the ro-1 tables. Step-0 per-prop coverage is not yet measured (needs deploy, then
+  `python -m sports.model.ro1 audit`).
+
+## elig-1 / hc-1 / ir-1 / elig-1s / elig-1d / elig-1f / xrg-1 / elig-1p / ecw-1 — no letter or stake without matched, complete player history on soccer / tennis (lane B expansion-elig-1204; branch claude/expansion-elig-1204; containment holds, NO model tag change, NOT deployed)
+
+- **Why:** Codex mandate 2026-12-03: Clara Burel showed A+ 3U on 0 matched games (TENNIS_THIN_LEAN_CAP off). No
+  thin-history eligibility band has been chronologically tested at real lines, so the mandate minimum applies: 0 matched
+  history -> Lean 0U; partial ingestion never yields a letter or stake. Frozen definitions (written before any live row was
+  matched): `cs2_scout_ops/logs/expansion_elig_1204/PREREG.md` + `PREREG_ADDENDUM_1.md` + `PREREG_ADDENDUM_2.md`.
+  None is a tested result; the chronological test plan (bands 0 / 1-4 / 5-9 / 10-20, real offered lines, match-clustered
+  CIs, >= 300 props and 60 matches per band) is INVESTIGATION.md section 5. No side or chance changes; no 50% replacement.
+- **Forecast side (sports worker; `sports/expansion_elig.py`, frozen with `sports/expansion_forecasts.py`):**
+  - `elig-1` `EXPANSION_ELIG_1` (default ON, rollback `=0`): a letter on a line whose model used no player game -> Lean 0U
+    (`lean_cap.model_letter` keeps the model letter). Doubles rows (always 0 player games) included, EXCEPT (combined-1204
+    review) a doubles row whose population tier PASSED its walk-forward (`sets_played`, `wta|1 games_played`): 0 games is by
+    design there (no pair input), not a data defect, so it keeps its letter, chance and ua-1 stake as on main.
+    `EXPANSION_ELIG_DOUBLES_ZERO=1` on BOTH services holds it again (default OFF, opt-in).
+  - `hc-1` `EXPANSION_COVERAGE_HOLD` (default ON, rollback `=0`): a thin row (< 5 games) whose offered stat has < 5 stored
+    input rows before the format filters while the player has 5+ stored appearances (B2), or whose research stat-facts read
+    was cut / errored (B3, fail-closed; entries written before this release are judged by B2 alone) -> Lean 0U. B1: a
+    gated identity link (`SOCCER_FM_LINK_1203`, OFF) feeds the forecast and card only after a complete re-read judged
+    against the detail collector's read cursor (`gated-link-since.json`).
+  - `ir-1` `EXPANSION_INGEST_RAMP` (default ON, rollback `=0`): collector-declared ingestion ramps (`ingest-ramps.json`,
+    written before the first row of a ramp persists): a FotMob league or a newer ESPN competition's summaries the collector
+    never read before AND whose store holds no stat row of that source (a lost collector state never declares one); research leaves that source's rows out (games and card stat facts) until the backlog is read. A ramp has no time bound (it ends when the collector has read every known final).
+  - Publish carry (budget cut / off-board) declines a previous letter the holds would now take (`carry_declined`,
+    `carry_off_board_declined`); stored forecasts are never rewritten.
+- **Member layer (esports web service):**
+  - `elig-1s` `EXPANSION_ELIG_ZERO_STAKE` (default ON, rollback `=0` = ua-1's Lean 0.5U): held / 0-game rows show 0U with
+    "Stake 0U · no player games/matches in the model" or "under 5 player games/matches in the model".
+  - `elig-1d` `EXPANSION_ELIG_DISPLAY` (default ON, rollback `=0`): a carried pre-elig letter on a 0-game line shows Lean on
+    board and card; held rows state the model's own sample. Records the layer acted on carry `scout.elig`
+    (version + stored letter), copied into new receipt payloads.
+- **Preview (offline, saved boards; `PREVIEW.md`):** see the lane's FINAL.md for per-rule counts. Fresh boards 12-04
+  00:15Z: tennis 0 letters move; soccer 26 Leans 0.5U -> 0U (elig-1s only).
+- **Round 2 (definitions: `PREREG_ADDENDUM_3.md`, sha256 d839fd93…, written before any round-2 code change):**
+  - `elig-1f` `EXPANSION_ELIG_FAILED_THIN` (sports worker AND esports web, default ON, rollback `=0` on BOTH services: the web reads the same variable, so a carried letter is not held there either): a thin row with 1-4 player games whose
+    walk-forward tier FAILED its registered test (thin-1 saves; thin-2 tackles / clearances; every tennis thin-t1 / thin-t2
+    stat; thin components shots_assisted / cards / fantasy_outfield / fantasy_tennis / fantasy_goalie) -> Lean 0U
+    (`lean_cap` keeps letter, games, tier). After elig-1 / hc-1. Live examples: Shuai Zhang A+ 3U on 2 matches, Cizek, Naw,
+    Talan Lopatic. **combined-1204 policy pass:** the 'close' (thin-2 passes / crosses), 'untested' (thin first_half_goals)
+    and missing-tier arm has no failed test behind it and is default OFF (`EXPANSION_ELIG_UNPASSED_THIN=1` on both services
+    turns it on; a proposal needing its own registered test).
+  - `xrg-1` `EXPANSION_RATIO_GUARD` (sports worker AND esports web, **default OFF since the combined-1204 policy pass: no
+    tested basis**, `=1` on BOTH services turns it on): a letter at p_side >= 0.85 with the projection
+    over 2x the line (Over) or under half of it (Under), line >= 1 (extreme_check / rg-1203 constants) -> Lean 0U. Ratio-specific
+    settled evidence is 4 rows (inconclusive); the hold rests on the owner's extreme-chance gate and the >= 85% band missing at
+    real lines (tennis 63% hit vs 90% printed, soccer 70% vs 93%; `r2/band_evidence.json`). Live: Mina Hodzic BP UD 1.5 Over
+    86.9% A+ (6 matches, proj 3.75), Karim Adeyemi shots PP 3.5 Under 86.3% A+ (15 games, proj 1.5). Neither row has a
+    confirmed data or model defect (both on the count model with 5+ matched games), so by default they print as on main and
+    extreme_check flags them (owner call).
+  - `elig-1p` `EXPANSION_ELIG_PASSED_STAKE` (web, default ON, rollback `=0` = ua-1 table stake): a 1-4-game thin letter whose
+    tier passed (synthetic lines only) keeps letter and chance at its registered stake rule's 0U. Live: Miguel Rodriguez A 2U -> A 0U.
+    **combined-1204 review:** also the 1-4-game thin tiers that did not fail ('close', 'untested'), whose registered stake
+    rule is 0U too (`THIN_REASONS`, stored on the forecast): with elig-1f's unpassed arm OFF they had shown ua-1's table stake
+    (a less-validated row staked above a passed one). Letter, chance and member text ("Stake 0U · under 5 player games in the
+    model") as for passed; a missing tier is untouched.
+  - `ecw-1` `EXPANSION_CHANCE_WITHHOLD` (web, default ON, rollback `=0`): a held soccer / tennis line (no player games, hc-1,
+    elig-1f / failed-tier thin, xrg-1 / ratio) shows no chance on board, card, comparisons; it cannot be tracked (receipts
+    tracked before the hold keep their stored chance, "Model estimate when tracked");
+    the row names its hold (`hold.short`). Same record contract as lane A2's cw-1204 (`chance_withheld`); A2's JS renders it.
+- **Round 2 review fixes (definitions: `PREREG_ADDENDUM_4.md`, sha256 792393bf…, written before these code changes):**
+  - `elig-1c` `EXPANSION_ELIG_COMPONENT_STAKE` (web, default ON, rollback `=0` = ua-1 table stake): a soccer / tennis
+    component-model line (not thin, not doubles) whose walk-forward tier is present and failed / close / untested shows its
+    stored 0U with main's own text ("Stake 0U · new model"); letter and chance stay. Without it a passed thin tier showed 0U
+    (elig-1p) while a failed component tier showed 3U. Live 02:08Z: Angel Fortuno fantasy_goalie A+ 3U (7 games, failed),
+    Joan Garcia A 2U, Alvaro Valles B+ 1U, Leandro Cabrera fantasy_outfield B+ 1U (close), Teodora Kostovic fantasy_tennis
+    A- 1.5U. Count-model lines (no tier) are untouched.
+  - `elig-1p` now covers a passed-tier thin Lean too (0.5U -> 0U); `tt-cap-1` held rows follow `EXPANSION_ELIG_FAILED_THIN` on
+    the web; ecw-1 withholds AFTER os-3 (a held one-sided line keeps its os-3 kind / actionable; `offer_fact.model_p`, the
+    percent in its label / `validation.detail` and a payout_cover stake text are scrubbed); a withheld Lean reads
+    "Lean <Side> · <hold>" (Genie, upgrade.js verdictText), never "Research estimate" / "No grade:".
+- **Open owner / orchestrator calls:** (1) elig-1s / elig-1p / elig-1c 0U vs ua-1 "Every prop, Leans 0.5U"; (2) doubles
+  walk-forward-passed tier (synthetic lines only) is held by elig-1; (3) the >= 85% band (all paths) misses at real lines
+  by ~25 points in both sports: a projection / calibration fix, not built here.
+  (4) combined-1204 policy pass: with elig-1f's unpassed arm OFF, a 1-4-game `close` / `untested` thin row is neither held
+  nor elig-1p, so it shows ua-1's table stake (as on main) while passed thin tiers (elig-1p) and close component tiers (elig-1c)
+  show 0U - RESOLVED in the combined-1204 review (elig-1p covers close / untested at their registered 0U; rows staked on main
+  move to 0U, an owner-visible change); (5) xrg-1 OFF: Hodzic / Adeyemi-type ratio picks print as on main and extreme_check
+  flags them (exit 1) - still an owner call (turn xrg-1 on, or accept the gate failing on such rows); the ship gate was not
+  loosened. Item (2) RESOLVED: doubles passed tiers keep their letter by default (`EXPANSION_ELIG_DOUBLES_ZERO`, OFF).
+  The default-OFF switches (`EXPANSION_RATIO_GUARD`, `EXPANSION_ELIG_UNPASSED_THIN`, `EXPANSION_ELIG_DOUBLES_ZERO`) are
+  opt-in on both services: only 1 / true / on / yes turns one on (a blank value used to turn it ON).
+- **Per-rule rollback (each pinned by a test, the others stay as they are):** elig-1f = `EXPANSION_ELIG_FAILED_THIN=0` on the
+  sports worker AND the esports web; xrg-1 = default OFF (`EXPANSION_RATIO_GUARD=1` on both turns it on); elig-1f's
+  unpassed arm = default OFF (`EXPANSION_ELIG_UNPASSED_THIN=1` on both); elig-1p = `EXPANSION_ELIG_PASSED_STAKE=0` (web);
+  ecw-1 = `EXPANSION_CHANCE_WITHHOLD=0` (web: every held kind shows its chance again); elig-1c =
+  `EXPANSION_ELIG_COMPONENT_STAKE=0` (web).
+- **Full rollback to main's display:** `EXPANSION_ELIG_1=0`, `EXPANSION_COVERAGE_HOLD=0`, `EXPANSION_INGEST_RAMP=0` (sports
+  worker), `EXPANSION_ELIG_FAILED_THIN=0`, `EXPANSION_RATIO_GUARD=0` (BOTH services), `EXPANSION_ELIG_ZERO_STAKE=0`,
+  `EXPANSION_ELIG_DISPLAY=0`, `EXPANSION_ELIG_PASSED_STAKE=0`, `EXPANSION_CHANCE_WITHHOLD=0`, `EXPANSION_ELIG_COMPONENT_STAKE=0`
+  (esports web).
+
 ## os-3 — unavailable sides and one-sided offers (owner 2026-12-01 item 4; branch claude/sides-1201; display / serving layer, NO model tag change)
 
 - **Why:** live 93950673 showed a one-sided tennis line as "Lean Over" at 11.8% with an Add button (sports/expansion_forecasts

@@ -46,6 +46,15 @@ def graded_enabled():
     return os.environ.get('SCOUT_EXPANSION_GRADED_SOURCES', '1') != '0'
 
 
+def fotmob_pages_on():
+    """R7 fm-pages-1204 rollback (SCOUT_FOTMOB_PAGES_1204=0, default on; soccer only): no FotMob read at all - neither the
+    detail collector (graded six leagues + research) nor the squads phase's FotMob links (stored rosters still link).
+    Live main's FotMob reads all answered 401 and stored nothing, so this is main's soccer FotMob output; tennis and the
+    other phases are untouched (SCOUT_EXPANSION_GRADED_SOURCES stays the cross-sport graded switch)."""
+    import os
+    return os.environ.get('SCOUT_FOTMOB_PAGES_1204', '1').strip().lower() not in ('0', 'false', 'off', 'no')
+
+
 GRADED = {'soccer': 'fotmob', 'tennis': 'thescore'}   # the phase whose collector also gathers graded inputs
 
 
@@ -60,6 +69,8 @@ def graded_inline(sport, catalogs, get, persist, directory):
     if not graded_enabled():
         return []
     if sport == 'soccer':
+        if not fotmob_pages_on():
+            return []
         from .expansion_soccer_detail import collect_details
         return collect_details(catalogs, get, persist, directory, recent={})
     from .expansion_tennis import collect_details
@@ -85,7 +96,8 @@ def _phase(name, sport, catalogs, persist, directory, get, get_text):
         earliest = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M:%SZ')
         current = [m for rows in catalogs.values() for m in rows.values() if (m.get('start') or '') >= earliest]
         # FotMob requests only while FotMob itself is on (graded switch and its research switch); else stored rosters
-        return collect(catalogs, get, directory, current, fotmob=graded_enabled() and enabled('fotmob'))
+        return collect(catalogs, get, directory, current,
+                       fotmob=graded_enabled() and enabled('fotmob') and fotmob_pages_on())
     if name == 'exchanges':
         from .expansion_exchanges import collect
         return collect(sport, get, directory, catalogs, offered(directory) if sport == 'soccer' else None)
@@ -94,13 +106,16 @@ def _phase(name, sport, catalogs, persist, directory, get, get_text):
 
 def run(sport, catalogs, persist, directory, deadline):
     """-> {phase: {'requests', 'ok', 'rows', 'seconds', 'state', 'errors', ...}}; never raises for a source."""
-    from .expansion_sources import get_json, get_text
+    from .expansion_sources import get_json, get_page, get_text
     out = {}
     for name, max_requests, max_seconds in PHASES[sport]:
         info = {'requests': 0, 'ok': 0, 'rows': 0, 'errors': [], 'state': 'ok'}
         out[name] = info
         if name == GRADED[sport] and not graded_enabled():
             info['state'] = 'off'          # one shared queue: the graded switch stops the whole collector
+            continue
+        if name == 'fotmob' and not fotmob_pages_on():
+            info['state'] = 'off'          # R7 rollback: no FotMob page read (soccer only)
             continue
         if not enabled(name):
             if name != GRADED[sport]:
@@ -119,9 +134,14 @@ def run(sport, catalogs, persist, directory, deadline):
             info['requests'] += 1
             return max(1.0, min(15.0, end - time.monotonic()))
 
-        def get(url, params, timeout=10):
+        def get(url, params, timeout=10, page=None):
+            # page (R7 fm-pages-1204): a public HTML page read through the same cap / holds -> page(html)
+            def read():
+                if page is not None:
+                    return get_page(sport, url, page, params=params, timeout=min(timeout, gate()), tries=1)
+                return get_json(sport, url, params=params, timeout=min(timeout, gate()), tries=1)
             try:
-                body = get_json(sport, url, params=params, timeout=min(timeout, gate()), tries=1)
+                body = read()
             except net.HttpError as error:
                 # One transient retry, charged against the SAME phase request/time
                 # budget. Never retry access denials or bypass a provider hold.
@@ -129,7 +149,7 @@ def run(sport, catalogs, persist, directory, deadline):
                         or error.not_before is not None or info['requests'] >= max_requests
                         or end - time.monotonic() < 3):
                     raise
-                body = get_json(sport, url, params=params, timeout=min(timeout, gate()), tries=1)
+                body = read()
             info['ok'] += 1
             return body
 
@@ -149,7 +169,7 @@ def run(sport, catalogs, persist, directory, deadline):
         except StopIteration:
             info['state'] = 'budget'
         except (net.HttpError, ValueError, OSError, sqlite3.Error) as e:
-            info['errors'].append(type(e).__name__)
+            info['errors'].append(net.error_label(e))
             info['state'] = 'failed'
         info['seconds'] = round(time.monotonic() - began, 1)
     return out

@@ -1,4 +1,4 @@
-"""Member-side reader of the frozen Dota pre-match forecasts (SCOUT_DOTA_FORECAST_SHOW, default off).
+"""Member-side reader of the frozen Dota pre-match forecasts (SCOUT_DOTA_FORECAST_SHOW, default ON since 2026-12-04; =0 hides them).
 
 The forecast worker (dota_forecast_worker, SCOUT_DOTA_FORECAST_JOB) writes append-only forecasts to
 DATA_DIR/dota/forecast/forecasts.db. This module only READS that file (sqlite mode=ro; it never creates the folder or the
@@ -40,7 +40,9 @@ _S = {'key': None, 'checked': 0.0, 'busy': 0.0, 'gen': 0, 'index': {}, 'loaded_a
 
 
 def show_enabled():
-    return os.environ.get(SHOW_FLAG) == '1'
+    # owner 2026-12-04: "show the projections ... just keep units at 0" - on unless SCOUT_DOTA_FORECAST_SHOW=0 (rollback).
+    # Estimates only: no letter, stake, pick or slip leg (scout fields stay empty, slip_ok False - see workspace_dota).
+    return os.environ.get(SHOW_FLAG, '1').strip().lower() not in ('0', 'false', 'off', 'no')
 
 
 def reset():

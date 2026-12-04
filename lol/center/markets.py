@@ -133,9 +133,49 @@ def parse_underdog(body):
     return out
 
 
+def wager_kind(raw):
+    """allowed_wager_types -> 'absent' (null / no field), 'known' (every token 'over' / 'under': a string split on '_or_' /
+    ',' or a list of such strings), 'unknown' (no over / under token at all: an unknown token, '', an empty list, another
+    type) or 'conflicting' (over / under mixed with anything else). The same reading as the CS2 prizepicks.wager_kind and
+    sports/pp_wager.classify (Codex decision 5, 2026-12-03); LoL imports neither."""
+    if raw is None:
+        return "absent"
+    items = [raw] if isinstance(raw, str) else list(raw) if isinstance(raw, (list, tuple, set, frozenset)) else None
+    if items is None:
+        return "unknown"
+    toks, bad = set(), False
+    for x in items:
+        if not isinstance(x, str):
+            bad = True
+            continue
+        for t in x.lower().replace(",", "_or_").split("_or_"):
+            if t.strip() in ("over", "under"):
+                toks.add(t.strip())
+            else:
+                bad = True
+    if bad or not toks:
+        return "conflicting" if toks else "unknown"
+    return "known"
+
+
+WAGER_QUARANTINE = {}            # reason -> PrizePicks lines quarantined (no side) since the process started
+_WAGER_LOGGED = set()
+
+
+def _quarantine_wager(kind, raw, pid):
+    """Codex decision 5: count one line whose allowed_wager_types is unknown / conflicting and log the first per value."""
+    why = f"{kind}_wager_types"
+    WAGER_QUARANTINE[why] = WAGER_QUARANTINE.get(why, 0) + 1
+    shown = repr(raw)[:80]
+    if (why, shown) not in _WAGER_LOGGED and len(_WAGER_LOGGED) < 200:
+        _WAGER_LOGGED.add((why, shown))
+        print(f"[lol center] PrizePicks line {pid} quarantined ({why}), no side: allowed_wager_types={shown}", flush=True)
+
+
 def pp_sides(wagers, odds_type, adjusted):
-    """Sides PrizePicks offers (same rule as the CS2 prizepicks.directions): a standard / promo line offers both sides
-    whatever allowed_wager_types says (owner 2026-10-18 and 2026-12-01: the app takes Less on lines the feed marks 'over');
+    """Sides PrizePicks offers (same rule as the CS2 prizepicks.directions): a standard / promo line offers both sides when
+    the field is absent or names over / under (owner 2026-10-18 and 2026-12-01: the app takes Less on lines the feed marks
+    'over'; an unknown / conflicting value is quarantined by parse_prizepicks before this, Codex decision 5);
     a goblin / demon (adjusted odds) line follows the feed when sent, else More offered and Less not confirmed."""
     if isinstance(wagers, str):
         wagers = [wagers]
@@ -169,7 +209,14 @@ def parse_prizepicks(body):
         if a.get("is_promo") and ot == "standard":
             ot = "promo"
         wagers = a.get("allowed_wager_types")
-        wagers = [wagers] if isinstance(wagers, str) else list(wagers or [])
+        kind = wager_kind(wagers)
+        if kind in ("unknown", "conflicting"):
+            # Codex decision 5 (2026-12-03): a value Scout cannot read has no side it can state on ANY variant -
+            # quarantined (counted + logged, no quote / forecast / slip leg), as CS2 and the sports readers do. Standard
+            # lines with the field absent or over / under keep both sides (pp_sides)
+            _quarantine_wager(kind, wagers, p.get("id"))
+            continue
+        wagers = [wagers] if isinstance(wagers, str) else list(wagers) if isinstance(wagers, (list, tuple)) else []
         dur = (linked(p, "duration").get("attributes") or {}).get("name")
         opp = re.sub(r"\s+maps?\s*\d+(?:\s*[-+]\s*\d+)*\s*$", "", str(a.get("description") or ""), flags=re.I).strip() or None
         try:

@@ -73,7 +73,7 @@ def test_committed_seed_contains_both_leagues_with_the_owner_run_numbers(monkeyp
     assert nba["hit"] < nba["stated"] - gc.CONTAIN_TOL
     # NBA is contained on the board with the existing contained-league wording, like NFL
     x, _ = board_view.quote_x("nba", "points", 0.62, 0.38, 25.0, 20.5, {"po": 0.55, "pu": 0.45, "n": 3}, L10)
-    assert x == {"b": "gate", "t": "NBA model not validated - projection only", "v": "vg-1"}
+    assert x == {"b": "gate", "t": "NBA model not validated - projection only", "v": "vg-1", "wh": "cw-1204b"}   # cw-1204b
     assert board_view.contain_reason("nfl", "rec_yds") == "NFL model not validated - projection only"
 
 

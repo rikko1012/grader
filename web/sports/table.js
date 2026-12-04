@@ -44,15 +44,19 @@
   function scoutRaw(q, fcmap) {
     var f = q.f ? fcmap[q.f] : null;
     if (f && S.kindOf(f.m) !== "market" && nn(f.po) && nn(f.pu))
-      return {po: f.po, pu: f.pu, pp: f.pp || 0, mu: nn(f.mu) ? f.mu : null, iv: f.iv || null, model: f.m, fid: f.id || q.f,
-              at: f.at, via: "forecast", vs: f.vs || null};
+      return withRc({po: f.po, pu: f.pu, pp: f.pp || 0, mu: nn(f.mu) ? f.mu : null, iv: f.iv || null, model: f.m, fid: f.id || q.f,
+              at: f.at, via: "forecast", vs: f.vs || null}, f);
     if (q.lr && nn(q.lr.po) && nn(q.lr.pu)) {
       var s = fcmap[q.lr.f] || {};
-      return {po: q.lr.po, pu: q.lr.pu, pp: q.lr.pp || 0, mu: nn(s.mu) ? s.mu : null, iv: s.iv || null, model: s.m || "sm-1",
-              fid: q.lr.f, at: s.at || null, via: "line_read", vs: s.vs || null, srcLine: q.lr.ln};
+      return withRc({po: q.lr.po, pu: q.lr.pu, pp: q.lr.pp || 0, mu: nn(s.mu) ? s.mu : null, iv: s.iv || null, model: s.m || "sm-1",
+              fid: q.lr.f, at: s.at || null, via: "line_read", vs: s.vs || null, srcLine: q.lr.ln}, s);
     }
     return null;
   }
+  // fc-confirm-1204: rc = the last forward run that re-made the forecast from the same inputs (compact board "rc"; only
+  // when later than its made time). lastRun = the forecast's freshness: that re-check, else the made time
+  function withRc(sc, f) { if (f && f.rc && sc.at && Date.parse(f.rc) > Date.parse(sc.at)) sc.rc = f.rc; return sc; }
+  function lastRun(sc) { return sc ? sc.rc || sc.at || null : null; }
   // market chance at THIS line for this offer (never another line's number)
   function marketAt(mk, q) {
     if (!mk) return null;
@@ -89,7 +93,7 @@
      no Grader chance -> null; no lean -> 1; else 1 + one step for each threshold met:
        P(lean) >= 55%, P(lean) >= 60%, edge >= +3 pts, edge >= +6 pts (edge steps need a market chance);
      then caps (lowest applies): edge < 0 -> 2; thin history (< 10 played games in L10) -> 2; stale inputs (forecast
-     older than 24 h, or the line not re-confirmed within 15 min) -> 2; wide distribution (80% range wider than 1.5x
+     last made or re-checked with the same inputs more than 24 h ago, or the line not re-confirmed within 15 min) -> 2; wide distribution (80% range wider than 1.5x
      the line) -> 3; model vs market gap >= 10 pts -> 3. */
   function confidence(r, now) {
     if (!r.scout) return null;
@@ -104,7 +108,7 @@
     function cap(n, txt) { if (s > n) { s = n; } why.push(txt + " (max " + n + ")"); }
     if (nn(r.edge) && r.edge < 0) cap(2, "market prices the lean side higher");
     if (!r.hit || r.hit.l10.n < THIN_N) cap(2, "thin history");
-    var fcAge = r.scout.at ? S.ageSeconds(r.scout.at, now) : null;
+    var fcAge = lastRun(r.scout) ? S.ageSeconds(lastRun(r.scout), now) : null;   // fc-confirm-1204: last run, not made time
     if ((fcAge !== null && fcAge > STALE_FC_S) || !r.fresh) cap(2, "stale inputs");
     if (r.scout.iv && nn(r.scout.iv[0]) && nn(r.scout.iv[1]) && (r.scout.iv[1] - r.scout.iv[0]) > WIDE_REL * Math.max(Math.abs(r.line), 1)) cap(3, "wide distribution");
     if (r.gap) cap(3, "model vs market gap");
@@ -114,7 +118,7 @@
   function serverConf(X, r, now) {
     var s = X.c, why = (X.cw || []).slice();
     if (!r.lean) return {score: 1, why: why.length ? why : ["No lean"], version: X.v};
-    var fcAge = r.scout && r.scout.at ? S.ageSeconds(r.scout.at, now) : null;
+    var fcAge = lastRun(r.scout) ? S.ageSeconds(lastRun(r.scout), now) : null;   // fc-confirm-1204 (= cf-1)
     if ((fcAge !== null && fcAge > STALE_FC_S) || !r.fresh) { s = Math.min(s, 2); why.push("stale inputs (max 2)"); }
     return {score: s, why: why, version: X.v};
   }
@@ -122,6 +126,9 @@
   // sent only when the switch is on; the page draws only the exact pattern). No pre-fill - the member taps Higher / Lower.
   var UD_LINK_RE = /^https:\/\/underdogfantasy\.onelink\.me\/vgwg\?af_force_deeplink=true&af_dp=underdogfantasy%3A%2F%2Fmarket-details%2F[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(&af_web_dp=https%3A%2F%2Fapp\.underdogsports\.com%2Fpick-em%2Fhigher-lower%2Fall%2Ffeatured%3Fmatch_id%3D[0-9]{1,12}%26match_type%3DGame)?$/;
   // ONE board row for market m (decoded board row: m.ev set) and its offer q. ctx = {fc, view, now}
+  // cw-1204 (sports/board_view.withhold_mark): a HELD quote whose estimate is unsupported carries q.x.wh - no classic page
+  // prints its Grader chance (board / sheets / Compare via propRow, the player page via SportsRows.chanceWithheld)
+  function chanceWithheld(q) { return !!(q && q.x && q.x.b && q.x.wh); }
   function propRow(m, q, ctx) {
     var now = ctx.now || Date.now(), sc = scoutAt(q, ctx.fc || {}), mkc = marketAt(m.mk, q);
     // server guards (sports/board_view.py vg-1 gate / sg-1 sanity): a held row shows its projection + chances only -
@@ -133,6 +140,13 @@
              pLean: null, market: mkc, mLean: null, edge: null, gapPts: null, gap: false,
              fresh: S.fresh(q.t, now), hit: hitAt(ctx.view, m.k, q.l), version: VERSION,
              held: held ? held.t : null, heldCode: held ? held.b : null};
+    // cw-1204 (sports/board_view.withhold_mark): a held quote whose estimate is unsupported carries q.x.wh - its Grader
+    // chance is printed nowhere (board, sheets, Compare read r.scout / r.shown); the projection stays
+    if (held && chanceWithheld(q) && sc) {
+      sc = r.scout = {po: null, pu: null, pp: null, mu: sc.mu, iv: sc.iv, model: sc.model, fid: sc.fid, at: sc.at, via: sc.via,
+                      vs: sc.vs, srcLine: sc.srcLine, withheld: q.x.wh};
+      r.chanceWithheld = true;
+    }
     if (q.p === "underdog" && typeof q.ud === "string" && UD_LINK_RE.test(q.ud)) r.ud = q.ud;
     if (q.v) r.variant = q.v;   // bug #49: the quote's variant, so SportsCompare.rowButton's guard runs on the board table too
     // owner 2026-11-06 (cap-2): a line that lists one side is labelled by it and never graded (the server sends no
@@ -191,7 +205,7 @@
     r.leanOffered = lean ? !!(q.o && q.o[lean === "over" ? 0 : 1]) : null;
     // pb-2: the chances every surface PRINTS for this row (board Grader cell, sheets, Compare): excluding pushes on an
     // excl_push row (r.pushP = the push chance, printed beside them), else the row's chances as given. r.scout keeps the raw.
-    r.shown = !r.scout ? null : nn(r.pushP) ? {po: sc.po / (1 - r.pushP), pu: sc.pu / (1 - r.pushP), pp: r.pushP, basis: "excl_push"}
+    r.shown = !r.scout || r.chanceWithheld ? null : nn(r.pushP) ? {po: sc.po / (1 - r.pushP), pu: sc.pu / (1 - r.pushP), pp: r.pushP, basis: "excl_push"}
       : {po: sc.po, pu: sc.pu, pp: sc.pp, basis: "incl_push"};
     r.conf = held || r.notValidated || r.oneSided ? null : X ? serverConf(X, r, now) : confidence(r, now);
     return r;
@@ -278,7 +292,7 @@
   function logoUrl(lg, abbr) { return abbr && /^[A-Za-z]{2,4}$/.test(abbr) ? "https://a.espncdn.com/i/teamlogos/" + lg + "/500/" + abbr.toLowerCase() + ".png" : null; }
 
   var api = {VERSION: VERSION, CONF_VERSION: CONF_VERSION, GAP_PTS: GAP_PTS, scoutAt: scoutAt, marketAt: marketAt,
-             leanOf: leanOf, sideChances: sideChances, noStakeKind: noStakeKind, NO_STAKE_TEXT: NO_STAKE_TEXT, CHANCE_EXCL_LABEL: CHANCE_EXCL_LABEL, graderChances: graderChances, leanWithMarket: leanWithMarket, hitAt: hitAt, confidence: confidence, propRow: propRow, hitRate: hitRate,
+             leanOf: leanOf, sideChances: sideChances, noStakeKind: noStakeKind, NO_STAKE_TEXT: NO_STAKE_TEXT, CHANCE_EXCL_LABEL: CHANCE_EXCL_LABEL, graderChances: graderChances, leanWithMarket: leanWithMarket, chanceWithheld: chanceWithheld, hitAt: hitAt, confidence: confidence, propRow: propRow, hitRate: hitRate,
              primaryQuote: primaryQuote, started: started, SORTS: SORTS, sortRows: sortRows, effectiveSort: effectiveSort, groupRows: groupRows,
              edgeText: edgeText, hitText: hitText, seasonLabel: seasonLabel, headshotUrl: headshotUrl, logoUrl: logoUrl,
              espnId: espnId};
@@ -346,6 +360,7 @@
   }
   // pb-2: the Grader cell's O / U on the row's basis - excluding pushes on an excl_push row, labelled, the push chance beside
   function graderChances(r, sc) {
+    if (r.chanceWithheld) return '<span class="sw-tb-note" data-withheld="cw-1204" title="Grader shows no chance on this line">—</span>';
     if (!nn(r.pushP) || !r.shown) return '<span class="sw-p over">O ' + S.pct0(sc.po) + '</span> <span class="sw-p under">U ' + S.pct0(sc.pu) + "</span>";
     var t = CHANCE_EXCL_LABEL + " · push " + S.pct0(r.pushP);
     return '<span class="sw-p over" title="' + esc(t) + '" data-basis="excl_push">O ' + S.pct0(r.shown.po) + '</span> <span class="sw-p under" title="' + esc(t) + '" data-basis="excl_push">U ' + S.pct0(r.shown.pu) + "</span>" +

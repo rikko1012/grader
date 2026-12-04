@@ -53,12 +53,14 @@ def test_hold_rules():
     assert av.hold(inj(KAT, "suspended", "x"), desig("SUSP"), GAME) == "av_suspended"
     assert av.hold(out, desig("PUP-R", "2026-11-22"), GAME) == "av_out"
     assert av.hold(out, desig("RESERVE-EX", "2026-11-29"), GAME) == "av_out"
-    # not a ruling: NFL early-week "Out" with fantasyStatus QUESTIONABLE / DOUBTFUL / GTD, IR designated to return,
-    # and ESPN's bare "Out" with no designation or return date (live 2026-11-11: a QB already named Sunday's starter)
-    for fs in ("QUESTIONABLE", "DOUBTFUL", "PROBABLE", "GTD", "IR-R", None, ""):
+    # not a ruling: NFL early-week "Out" with fantasyStatus QUESTIONABLE / DOUBTFUL, IR designated to return,
+    # and ESPN's bare "Out" with no designation or return date (live 2026-11-11: a QB already named Sunday's starter).
+    # Out + GTD with a return date after the game holds since av-1204 (test_availability_out_game_1204.py)
+    for fs in ("QUESTIONABLE", "DOUBTFUL", "PROBABLE", "IR-R", None, ""):
         assert av.hold(out, desig(fs), GAME) is None, fs
     assert av.hold(out, desig(None, None), GAME) is None
-    assert av.hold(out, desig(rd=None), GAME) is None                             # no return date: no ruling
+    # a ruling with no return date: av-1 never held it; av-1204 holds it (nothing says he is back before the game)
+    assert av.hold(out, desig(rd=None), GAME) == "av_out"
     # ESPN expects him back for this game (return date = the game's US date; 23:00Z is still the 23rd in New York)
     assert av.hold(out, desig(rd="2026-10-23"), GAME) is None
     assert av.hold(out, desig(rd="2026-10-23"), "2026-10-24T02:30:00Z") is None    # 22:30 ET on the 23rd
@@ -104,7 +106,9 @@ def test_guard_row_holds_every_quote_keeps_chances_and_logs_the_line():
     assert base["quotes"][0]["x"].get("ln") == "over" and "x" not in base["quotes"][2]
     row = _row("points", "nba:espn:9", json.loads(json.dumps(quotes)))
     log = snapshots.guard_row("nba", row, fcs, None, "T", avail="av_out")
-    assert [q["x"] for q in row["quotes"]] == [av.x_of("av_out")] * 3
+    # cw-1204b (Amendment 2): every held quote carries the withholding mark - r6 too (review 2026-12-04: no Grader view on the
+    # board, but the classic sheet may add a line read to it; marked, it prints none)
+    assert [q["x"] for q in row["quotes"]] == [dict(av.x_of("av_out"), wh="cw-1204b")] * 3
     assert [(e["record_id"], e["forecast_id"], e["reason"], e["rule"]) for e in log] == [
         ("r4", "f2", "av_out", "av-1"), ("r5", "f2", "av_out", "av-1"), ("r6", None, "av_out", "av-1")]
     assert log[0]["p_over"] == 0.62 and log[0]["projection"] == 26.0                    # chances unchanged
@@ -179,12 +183,13 @@ def test_build_holds_an_out_player_and_changes_nothing_else(tmp_path, monkeypatc
     monkeypatch.setenv("SPORTS_NEWS_DB", str(tmp_path / "none.db"))              # no archive: designation unknown
     _, pf0, man0, _ = _build(con, tmp_path / "a")
     assert all((q.get("x") or {}).get("v") != "av-1" for q in _quotes(pf0))       # missing data never holds
-    assert pf0["injury"]["status"] == "out"
+    assert pf0["injury"]["status"] == "out"         # designation unknown: the listed fact stays shown (av-1204 too)
     _news(tmp_path, monkeypatch, {KAT: desig(date="2026-10-23T18:00Z"), MATE: desig("QUESTIONABLE",
                                                                                    date="2026-10-23T17:00Z")})
     _, pf, man, san = _build(con, tmp_path / "b")
     qs = _quotes(pf)
-    assert qs and all(q["x"] == av.x_of("av_out") for q in qs)
+    assert qs and all({k: v for k, v in q["x"].items() if k != "wh"} == av.x_of("av_out") for q in qs)
+    assert all(q["x"].get("wh") == "cw-1204b" for q in qs if q.get("forecast_id") or q.get("line_read"))   # cw-1204b
     assert [k for k in san["keys"] if k[0] == rid][0][2] == "av_out"
     assert man["availability"]["held_rows"] == {"av_out": 1} and man["availability"]["listed"] == 2
     # projection, chances and forecasts are the same as without the hold

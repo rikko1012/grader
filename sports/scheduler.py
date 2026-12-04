@@ -31,6 +31,50 @@ assistant.db (checked every 2 s) and exits when the queue is empty - no idle res
 
 Cadence / cap / budget of every job are environment-overridable: SPORTS_JOB_<NAME>_EVERY_S, SPORTS_JOB_<NAME>_CAP_MB
 (NAME = job name upper-cased, '-' -> '_'), SPORTS_CHILD_BUDGET_MB. Flags are read at service start.
+
+Collector lane (r9-1204, SPORTS_COLLECTOR_LANE, DEFAULT OFF; "1" turns it on, read when the Scheduler is built):
+  * live 2026-12-04 09:40-10:07Z the soccer-quotes collector (cap 144 MB, measured <= 61.2 MB, runs 2-11 s) waited in
+    13 sampled ticks - 1 plain-budget block and 12 behind a waiting model-forward (850 MB) - and ran 92-148 s apart
+    instead of every 45 s, which cut PrizePicks soccer keep-alive capacity 4 -> 2 -> 1 at level 2
+    (cs2_scout_ops/logs/r9_1204/R9_FINDINGS.md section 1B);
+  * with the lane ON, a job whose spec says lane=True (soccer-quotes only; tennis-quotes stays on the normal path) is
+    admitted on its own path: when due it starts iff no other lane child runs, no running job holds one of its locks and
+    the scheduler is not stopping (stop_ev, or the service draining for a restart). The child budget, the exclusive hold /
+    drain, held / _may_pass and yields do not apply to it;
+  * its DECLARED cap is invisible to every other job's admission: left out of reserved() (so _fits / the budget sum of
+    every other job, the exclusive job's own fit and "alone" check, and peak_reserved_mb) and of the "beside" sum of the
+    exclusive-hold check. A lane child is never in _blocking / _left_s (it is LIGHT, so "beside"). It is invisible to
+    MEMORY arithmetic only: a serial_group job is never a lane job, and a lane child's locks still gate the lane;
+  * WHAT IS GUARANTEED, stated exactly (review 2026-12-04):
+      - PER STATE: for any given set of running children and queue, every other job's decision (model-forward's
+        included) with the lane ON equals its decision with the lane OFF and the lane child not running;
+      - OVER A TIMELINE: the other jobs run exactly as if soccer-quotes were not in the job table at all (replay-tested;
+        its jitter has its own generator, LANE_RANDOM). That is NOT the flag-off timeline: with the lane off soccer's
+        144 MB holds other jobs back, so once it is invisible individual starts move both ways. In the 6 h live replay
+        model-forward's starts moved -124..+559 s jitter-free, and its longest wait over seeds 1118 / 2-8 / 0 went
+        889-1285 s off vs 877-1394 s on (mean ~1075 vs ~1064 s: mixed in sign, no consistent direction); tennis-quotes'
+        longest gap 257-364 s off vs 258-451 s on. test_collector_lane_1204 bounds these distributions (it does not
+        claim identity), and settle-post's first start after a deploy flips between ~40 and ~80 min on some seeds in
+        all three worlds (flag off, soccer absent, lane on);
+      - the declared total stays <= child budget + the lane caps (1,200 + 144 MB): stats.peak_declared_mb;
+  * everything else is unchanged for the lane child: it stays in self.running, so its RSS counts in the children's total
+    (peak_children_rss_mb), it is killed over its cap and at its timeout, it gets the same fail_wait / fail_wait_max_s
+    back-off, jitter and 30 s minimum interval, and never runs twice at once (due() skips a running job). There is no
+    measured-memory (cgroup / RSS) emergency path in this scheduler besides that per-child cap kill; the service's own
+    RSS watchdog (service.py rss_over_max) drains the whole process, and the lane does not start while it drains;
+  * model-forward's exclusivity is about MEMORY and the canonical store: model-forward writes canonical.db
+    (store.opened, forecast_keys), model/fwd/history.db and model/api/*.json; soccer-quotes writes only under
+    expansion/soccer (quotes.db, board.json, its archive) and expansion/request-holds.db (the PrizePicks holds shared
+    with tennis), and reads only the expansion competition stores (expansion_research, read-only). No shared sqlite
+    file, lock or output file. CPU: both are nice-10 children, and soccer-quotes is LIGHT, so it already runs beside a
+    running model-forward whenever the budget allowed it - the lane adds no new co-run pair.
+  * rollback: SPORTS_COLLECTOR_LANE unset / "0" = admission byte-identical to before (sports/tests/
+    test_collector_lane_1204.py). The telemetry below is always on and never changes a decision.
+
+Telemetry (always on, additive, r9-1204): per job deferred_by {gate: ticks} - once per tick while the job is due and not
+started, keyed by the gate that held it (DEFER_GATES) - late_s (last start minus its scheduled start) and late_max_s
+(since process start); stats.lane_reserved_mb, stats.peak_declared_mb (peak of reserved() + lane_reserved(); equals
+peak_reserved_mb with the lane off) and stats.collector_lane. All in state() -> /api/sports/admin/ops.
 """
 from __future__ import annotations
 
@@ -50,7 +94,32 @@ RECENT_RUNS = 3                                     # run times kept per job for
 _LOCK = threading.Lock()
 JOBS = {}                     # name -> state (ops / alerts / tests)
 STATS = {"started": 0, "over_cap_kills": 0, "timeouts": 0, "deferred_ticks": 0, "peak_reserved_mb": 0,
-         "peak_children_rss_mb": 0.0, "recent_timeouts": []}
+         "peak_children_rss_mb": 0.0, "recent_timeouts": [],
+         "lane_reserved_mb": 0, "collector_lane": 0,     # r9-1204 (additive): lane caps running now; 1 = lane on
+         "peak_declared_mb": 0}     # r9-1204 (additive): peak of reserved() + lane_reserved() (= peak_reserved_mb when off)
+# r9-1204: why a due job did not start on a tick (JOBS[name]["deferred_by"]). The names follow the gates in tick() / _fits:
+#   yield              _yield_blocked: a job in its yields_to is due (settle-post -> settle)
+#   excl_hold          behind an exclusive job that is waiting (sorted ahead and did not fit), before its drain
+#   drain              behind an exclusive job that has waited SPORTS_JOB_EXCL_DRAIN_S (_draining)
+#   held               an urgent job waits for a slot and this one may not pass it (_may_pass)
+#   serial_group       a job of its serial_group runs
+#   exclusive_running  an exclusive job runs and this job may not run beside it
+#   excl_waits         (an exclusive job) other non-beside jobs still run
+#   heavy_slot         every heavy slot is taken (max_heavy)
+#   lock               a heavy job it may not pair with runs (shared store lock / same league / no locks declared)
+#   budget             reserved caps + its cap > the child budget
+#   lane_busy, stopping  (lane jobs only) another lane child runs / a running job holds its lock; the scheduler stops
+DEFER_GATES = ("yield", "excl_hold", "drain", "held", "serial_group", "exclusive_running", "excl_waits", "heavy_slot",
+               "lock", "budget", "lane_busy", "stopping")
+
+
+LANE_RANDOM = random.Random()  # r9-1204: the lane jobs' jitter (seeded from the OS, never from the shared generator)
+
+
+def collector_lane_on(env=None):
+    """SPORTS_COLLECTOR_LANE (r9-1204, DEFAULT OFF): "1" puts lane=True jobs (soccer-quotes) on the collector lane."""
+    v = ((os.environ if env is None else env).get("SPORTS_COLLECTOR_LANE") or "").strip().lower()
+    return v in ("1", "true", "yes", "on")
 
 
 def _env_num(name, default, cast=float):
@@ -417,6 +486,9 @@ def default_jobs():
             # source that asked us to wait. Tennis keeps the plain back-off: it has no pacing of its own, and each
             # tennis 429 on the shared PrizePicks IP halves soccer's level.
             **({"fail_wait_max_s": 120} if sport == "soccer" else {}),
+            # r9-1204: the collector lane (SPORTS_COLLECTOR_LANE=1, default off) admits soccer-quotes outside the
+            # child budget / exclusive hold; tennis-quotes stays on the normal path (start delays 0.1-0.2 s live)
+            **({"lane": True} if sport == "soccer" else {}),
             locks=(f"{sport}-quotes",))
         # Independent, bounded history stores (measured <60 MB including member
         # research publication). Do not starve cards behind long NBA/NFL fits.
@@ -609,6 +681,9 @@ def cadence_every(cadence, now_ts, snap_root=None):
 
 # ---------------------------------------------------------------------------------------------------- scheduler
 class Scheduler:
+    lane = frozenset()          # r9-1204: the collector-lane jobs (set in __init__; empty = lane off)
+    lane_on = False
+
     def __init__(self, jobs=None, budget=None, now=time.time, tick_s=TICK_S, triggers=None, aging_s=None,
                  snap_root=None, max_heavy_n=None, runs_path=None):
         self.specs = jobs if jobs is not None else default_jobs()
@@ -629,6 +704,16 @@ class Scheduler:
         self.running = {}                               # name -> (Popen, start_t)
         self.stop_ev = threading.Event()
         self.history = []                               # (t, event, name, detail) - bounded, for tests / ops
+        # r9-1204 collector lane (module docstring): the lane jobs, empty while SPORTS_COLLECTOR_LANE is off
+        self.lane_on = collector_lane_on()
+        # (LIGHT only: a heavy / exclusive job in the lane would hold store locks / slots other jobs check; and never a
+        # serial_group job - a serial group is a correctness lock, not memory, so it is never made invisible)
+        self.lane = (frozenset(n for n, s in self.specs.items()
+                               if s.get("lane") and s["cls"] == LIGHT and not s.get("serial_group"))
+                     if self.lane_on else frozenset())
+        with _LOCK:
+            STATS["collector_lane"] = 1 if self.lane_on else 0
+            STATS["lane_reserved_mb"] = 0
         t = self.now()
         for name, spec in self.specs.items():
             enabled = _job_on(spec["flag"])
@@ -641,7 +726,10 @@ class Scheduler:
                           "next_start": (t + spec.get("first_s", 5 + 3 * spec["prio"])) if spec["every_s"] is not None
                           else None,
                           "queued_since": None,
-                          "recent_ran_s": []}           # last RECENT_RUNS run times (s), any exit: the fill-in rule
+                          "recent_ran_s": [],           # last RECENT_RUNS run times (s), any exit: the fill-in rule
+                          # r9-1204 telemetry (additive, never read by admission)
+                          "lane": name in self.lane, "deferred_by": {g: 0 for g in DEFER_GATES},
+                          "late_s": None, "late_max_s": None}
         self._load_runs()
 
     # -- recent run times (the fill-in rule, review 2026-11-09) ----------------------------------------------------
@@ -677,7 +765,31 @@ class Scheduler:
 
     # -- admission ----------------------------------------------------------------------------------------------
     def reserved(self):
-        return sum(self.specs[n]["cap_mb"] for n in self.running)
+        """Declared caps of the running children that count against the budget: every one except a collector-lane
+        child (r9-1204; with the lane off self.lane is empty, so this is every running child as before)."""
+        return sum(self.specs[n]["cap_mb"] for n in self.running if n not in self.lane)
+
+    def lane_reserved(self):
+        """Declared caps of the running collector-lane children (0 with the lane off): outside the child budget."""
+        return sum(self.specs[n]["cap_mb"] for n in self.running if n in self.lane)
+
+    def _note_lane(self):
+        with _LOCK:
+            STATS["lane_reserved_mb"] = self.lane_reserved()
+
+    def _lane_gate(self, name):
+        """None when the collector-lane job `name` may start now, else the gate: 'stopping' (the scheduler stops - a
+        deploy's SIGTERM - or the service drains for an RSS restart), 'lane_busy' (another lane child runs, or a running
+        job holds one of its locks). due() never lists a running job, so the job itself never runs twice."""
+        if self.stop_ev.is_set() or _service_draining():
+            return "stopping"
+        locks = set(self.specs[name].get("locks") or ())
+        for n in self.running:
+            if n == name:
+                return "lane_busy"
+            if n in self.lane or (locks and locks & set(self.specs[n].get("locks") or ())):
+                return "lane_busy"
+        return None
 
     @staticmethod
     def _pairable(a, b):
@@ -697,22 +809,33 @@ class Scheduler:
         return bool(spec.get("beside_exclusive")) or spec["cls"] == LIGHT
 
     def _fits(self, name):
+        return self._fit_gate(name) is None
+
+    def _fit_gate(self, name):
+        """None when `name` fits now, else the gate that stops it (DEFER_GATES; r9-1204: _fits is this is None, the
+        checks and their order unchanged)."""
         spec = self.specs[name]
         # Explicit cross-class serialization for isolated history writers and their
         # learning readers. Existing jobs have no serial_group and are unchanged.
         group = spec.get("serial_group")
         if group and any(self.specs[n].get("serial_group") == group for n in self.running):
-            return False
+            return "serial_group"
         others = [n for n in self.running if not self._beside(self.specs[n])]
         if any(self.specs[n]["cls"] == EXCLUSIVE for n in self.running) and not self._beside(spec):
-            return False
+            return "exclusive_running"
         if spec["cls"] == EXCLUSIVE:
-            return not others and (not self.running or self.reserved() + spec["cap_mb"] <= self.budget)
+            if others:
+                return "excl_waits"
+            # alone it may start whatever its cap; a lane child neither counts as "running" here nor in reserved()
+            alone = not any(n not in self.lane for n in self.running)
+            return None if (alone or self.reserved() + spec["cap_mb"] <= self.budget) else "budget"
         if spec["cls"] == HEAVY:
             heavy = [self.specs[n] for n in self.running if self.specs[n]["cls"] == HEAVY]
-            if len(heavy) >= self.max_heavy or not all(self._pairable(spec, h) for h in heavy):
-                return False
-        return self.reserved() + spec["cap_mb"] <= self.budget
+            if len(heavy) >= self.max_heavy:
+                return "heavy_slot"
+            if not all(self._pairable(spec, h) for h in heavy):
+                return "lock"
+        return None if self.reserved() + spec["cap_mb"] <= self.budget else "budget"
 
     def _urgent(self, name, t):
         """A member-facing job overdue past its urgent_after_s: ahead of everything, however aged the others are.
@@ -876,6 +999,13 @@ class Scheduler:
         out.sort(key=priorities.__getitem__)
         return out
 
+    @staticmethod
+    def _deferred(name, gate):
+        """r9-1204 telemetry: one count per tick for a due job that did not start, under the gate that held it."""
+        d = JOBS[name].setdefault("deferred_by", {})
+        with _LOCK:
+            d[gate] = d.get(gate, 0) + 1
+
     def _event(self, ev, name, detail=None):
         self.history.append((round(self.now(), 3), ev, name, detail))
         if len(self.history) > 2000:
@@ -890,12 +1020,19 @@ class Scheduler:
             self._finish(name, f"spawn failed: {e}", 0.0)
             return
         t = self.now()
+        # r9-1204 telemetry: how late this start is against its scheduled start (on-demand jobs: since first queued)
+        ns = st["next_start"] if spec["every_s"] is not None else st["queued_since"]
+        late = round(max(0.0, t - ns), 3) if ns is not None else 0.0
         self.running[name] = (p, t)
         st.update(pid=p.pid, starts=st["starts"] + 1, last_start=t, queued_since=None, rss_mb=None,
-                  last_peak_rss_mb=0.0)
+                  last_peak_rss_mb=0.0, late_s=late, late_max_s=max(late, st.get("late_max_s") or 0.0))
         with _LOCK:
             STATS["started"] += 1
             STATS["peak_reserved_mb"] = max(STATS["peak_reserved_mb"], self.reserved())
+            STATS["lane_reserved_mb"] = self.lane_reserved()
+            # r9-1204 telemetry (never read by admission): the whole declared total, lane included - at most the child
+            # budget + the lane caps (1,200 + 144 MB on Standard); with the lane off it equals peak_reserved_mb
+            STATS["peak_declared_mb"] = max(STATS.get("peak_declared_mb") or 0, self.reserved() + self.lane_reserved())
         self._event("start", name, {"reserved_mb": self.reserved()})
 
     def _finish(self, name, rc, ran):
@@ -913,10 +1050,13 @@ class Scheduler:
             wait = 2.0 if rc == 0 else min(900.0, 30.0 * (2 ** min(st["failures_in_a_row"], 5)))
         else:
             every = self.every(name)
+            # r9-1204: a lane job jitters from its own generator, so it takes no draw from the one every other job
+            # uses - with the lane on, the other jobs run exactly as if it were not in the table (same 0.9-1.1 range)
+            rnd = LANE_RANDOM if name in self.lane else random
             if spec.get("cadence"):                     # a cadence is start to start and never jitters later
-                wait = max(1.0, every - ran) * (0.95 + random.random() * 0.05)
+                wait = max(1.0, every - ran) * (0.95 + rnd.random() * 0.05)
             else:
-                wait = max(1.0, every - ran) * (0.9 + random.random() * 0.2)
+                wait = max(1.0, every - ran) * (0.9 + rnd.random() * 0.2)
             if rc != 0:
                 back = min(6 * 3600.0, every * (2 ** min(st["failures_in_a_row"], 4)))
                 if spec.get("fail_wait_max_s"):         # soccer-board-1125: a job whose output goes stale sooner than
@@ -967,24 +1107,40 @@ class Scheduler:
             self._finish(name, rc, t - t0)
         with _LOCK:
             STATS["peak_children_rss_mb"] = round(max(STATS["peak_children_rss_mb"], total), 1)
+            STATS["lane_reserved_mb"] = self.lane_reserved()
         held = None                                     # an urgent job waiting for a slot
         due = self.due()
         waiting = set(due)
         # an exclusive job waiting for everything else to finish; one that has waited drain_s holds every start from
         # the top of the queue (urgent ones too), not only the starts after it
         excl = self._draining(due, t)
+        excl_gate = "drain" if excl is not None else None   # r9-1204 telemetry: which hold (never read by admission)
         for name in due:
             spec = self.specs[name]
+            if name in self.lane:
+                # r9-1204 collector lane (SPORTS_COLLECTOR_LANE=1; empty when off): its own lock / lane slot and the
+                # scheduler's stop only - no budget, exclusive hold, drain, held / _may_pass or yield. It never sets
+                # held / excl and never counts in deferred_ticks, so no other job's admission sees it
+                gate = self._lane_gate(name)
+                if gate is None:
+                    self.start(name)
+                    continue
+                if JOBS[name]["queued_since"] is None:
+                    JOBS[name]["queued_since"] = t
+                self._deferred(name, gate)
+                continue
             if self._yield_blocked(name, waiting):
                 # e.g. settle-post (shares model-daily with settle) never takes the lock while settle is due
                 if JOBS[name]["queued_since"] is None:
                     JOBS[name]["queued_since"] = t
+                self._deferred(name, "yield")
                 continue
             if excl is not None and name != excl:
                 # behind a waiting exclusive job only a job that may run beside it (books, the light jobs) may start,
                 # and only if the exclusive job still fits beside every such job once the others (which it waits for
                 # anyway) are done - so neither ever starves the other
-                beside = sum(self.specs[n]["cap_mb"] for n in self.running if self._beside(self.specs[n]))
+                beside = sum(self.specs[n]["cap_mb"] for n in self.running
+                             if self._beside(self.specs[n]) and n not in self.lane)     # r9-1204: lane left out
                 if self._beside(spec) and self._fits(name) and \
                         beside + spec["cap_mb"] + self.specs[excl]["cap_mb"] <= self.budget:
                     self.start(name)
@@ -998,17 +1154,24 @@ class Scheduler:
                     continue
                 if JOBS[name]["queued_since"] is None:
                     JOBS[name]["queued_since"] = t
+                # telemetry: a beside job that does not fit names its own gate; otherwise the hold itself
+                fg = self._fit_gate(name) if self._beside(spec) else None
+                self._deferred(name, fg or excl_gate or "excl_hold")
                 continue
-            if (held is None or self._may_pass(name, held)) and self._fits(name):
+            may_pass = held is None or self._may_pass(name, held)
+            fg = self._fit_gate(name) if may_pass else None
+            if may_pass and fg is None:
                 self.start(name)
                 continue
             if JOBS[name]["queued_since"] is None:
                 JOBS[name]["queued_since"] = t
+            self._deferred(name, "held" if not may_pass else fg)
             with _LOCK:
                 STATS["deferred_ticks"] += 1
             if self.specs[name]["cls"] == EXCLUSIVE:
                 if excl is None:
                     excl = name                         # hold everything behind a waiting exclusive job (no starvation)
+                    excl_gate = "excl_hold"
                 continue
             if held is None and name in self._due_urgent:
                 held = name                             # nothing may take the slot it is waiting for
@@ -1045,10 +1208,40 @@ class Scheduler:
             self.running.pop(name, None)
             out[name] = "stopped" if rc is None else f"stopped (exit {rc})"
             self._finish(name, out[name], 0.0)          # 0.0: a cut run never enters recent_ran_s (fill-in rule)
+        self._note_lane()
         return out
 
     def stop(self):
         self.stop_ev.set()
+
+
+def _service_draining():
+    """True while the sports service drains for a restart (service.py _STATE["draining"]: SIGTERM, or its RSS over the
+    self-restart ceiling). Read from the already-loaded module only - the scheduler never imports the service - so
+    in tests / the replay (no service module loaded) it is False. Production runs `python -m sports.service`, so the
+    live module is __main__ (its __spec__.name is sports.service); an imported sports.service is checked too."""
+    try:
+        for key in ("__main__", "sports.service"):
+            mod = sys.modules.get(key)
+            if mod is None:
+                continue
+            spec = getattr(mod, "__spec__", None)
+            if key == "__main__" and getattr(spec, "name", None) != "sports.service":
+                continue
+            st = getattr(mod, "_STATE", None)
+            if isinstance(st, dict) and st.get("draining"):
+                return True
+    except Exception:                                   # noqa: BLE001 - never stops the scheduler
+        pass
+    return False
+
+
+def _job_copy(v):
+    d = dict(v)
+    if isinstance(d.get("deferred_by"), dict):          # r9-1204: the scheduler thread updates it in place
+        with _LOCK:
+            d["deferred_by"] = dict(d["deferred_by"])
+    return d
 
 
 def state():
@@ -1056,4 +1249,5 @@ def state():
         s = dict(STATS)
     mem = memory_mb()
     return {"budget_mb": budget_mb(mem), "memory_mb": mem, "memory_source": memory_source(),
-            "cap_scale": round(cap_scale(mem), 3), "max_heavy": max_heavy(mem), "stats": s, "jobs": {k: dict(v) for k, v in JOBS.items()}}
+            "cap_scale": round(cap_scale(mem), 3), "max_heavy": max_heavy(mem), "stats": s,
+            "jobs": {k: _job_copy(v) for k, v in JOBS.items()}}

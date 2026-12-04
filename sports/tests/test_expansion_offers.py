@@ -30,10 +30,19 @@ def test_real_side_and_unknown_price_preserved():
 
 @pytest.mark.parametrize('field,value',[('line_score',None),('line_score',True),('line_score',float('nan')),
     ('start_time','2026-11-17T11:59:59Z'),('start_time','2026-11-18T12:00:00'),
-    ('allowed_wager_types','unknown'),('is_live',True),('is_promo',True),('flash_sale_line_score',1.5)])
+    ('is_live',True),('is_promo',True),('flash_sale_line_score',1.5)])
 def test_invalid_or_non_pregame_offer_excluded(field,value):
     b=pp();b['data'][0]['attributes'][field]=value
     assert offers.prizepicks(b,'soccer',NOW)==[]
+
+
+def test_unknown_wager_value_quarantined_on_goblin_and_on_standard():
+    # Codex decision 5 (2026-12-03): an unknown / conflicting allowed_wager_types gets no side on ANY variant - the line is
+    # quarantined (sports/pp_wager.py), never read two-sided on a standard line (d5f5338b: unknown field values excluded)
+    for ot in ('goblin', 'standard'):
+        for v in ('unknown', ['over', 'unknown']):
+            b=pp();b['data'][0]['attributes'].update(allowed_wager_types=v,odds_type=ot)
+            assert offers.prizepicks(b,'soccer',NOW)==[], (ot, v)
 
 
 def test_other_sport_and_unknown_period_excluded():

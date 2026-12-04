@@ -66,7 +66,9 @@ def test_quote_x_hunter_row_is_held_without_a_letter():
     x, code = board_view.quote_x("nba", "points", 0.0, 1.0, 0.05, 1.5, None, HUNTER_L10, [0, 0])
     # hs-1 (review 2026-12-03): an NBA hold keeps the side it holds (here the 0.0 / 1.0 Under) as x["hs"] - inspectable
     # only: no x["ln"], no letter, stake or leg. NFL holds carry no hs (test_as_shown_1203).
-    assert code == "floor" and x == {"b": "floor", "t": board_view.SANITY_TEXT["floor"], "v": "sg-2", "hs": "under"}
+    # cw-1204b (Amendment 2, 2026-12-04): a held NBA / NFL quote carries the withholding mark
+    assert code == "floor" and x == {"b": "floor", "t": board_view.SANITY_TEXT["floor"], "v": "sg-2", "hs": "under",
+                                     "wh": "cw-1204b"}
     assert "ln" not in x and "gr" not in x
 
 
@@ -182,3 +184,16 @@ def test_tracked_pick_never_records_a_letter_for_a_held_quote(tmp_path, monkeypa
     assert picks.held_quote("nba", "r9", "h") == "thin"
     assert picks.research_grade(fc, "over", "nba", rid="r9") is None
     assert picks.research_grade(fc, "over", "nba", rid="r8") == "A"
+
+
+def test_no_sports_hold_reason_states_the_models_chance():
+    """combined-1204 final review (finding 4): a withheld row prints its hold reason ("Grader shows no chance on this line."
+    + reason, hold chip tooltip), so a reason must never state the model's chance. The only percents left are the rule
+    thresholds of ratio_low / small_low ("under 25% of the line") and ue-1204's book price ("books price Over near 52%")."""
+    import re
+    from sports import board_view as bv     # a sports test: tests/ must never import sports (test_sports_isolation)
+    pct = re.compile(r'\d\s*%')
+    assert not pct.search(bv.SANITY_TEXT['certain'])
+    assert {c for c, t in bv.SANITY_TEXT.items() if pct.search(t)} == {'ratio_low', 'small_low'}
+    assert pct.search(bv.UE_BOOKS_TEXT.format(side='Over', p=52))      # a book price, named as one
+

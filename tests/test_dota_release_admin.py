@@ -46,7 +46,7 @@ def test_estimate_loader_status_is_in_owner_tools_only(monkeypatch):
     """The identity-conflict count (an estimate withheld because the card's DLTV player differs) reaches /admin/diagnostics.json;
     memory only; off with the SHOW flag."""
     import dota_estimates as est
-    monkeypatch.delenv("SCOUT_DOTA_FORECAST_SHOW", raising=False)
+    monkeypatch.setenv("SCOUT_DOTA_FORECAST_SHOW", "0")
     assert server.dota_estimates_status() is None
     monkeypatch.setenv("SCOUT_DOTA_FORECAST_SHOW", "1")
     est.reset()

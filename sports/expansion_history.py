@@ -602,6 +602,20 @@ def mark_offered(directory, competitions):
     return seen
 
 
+def newer_summary_finals(catalogs, recent):
+    """ir-1: {competition: (finals in the catalog, finals whose ESPN summary was read or attempted)} for the newer
+    (non-base) competitions summarised now (an offer in the last 30 days) - the ESPN summary ramp's progress."""
+    out = {}
+    for rows in catalogs.values():
+        for m in rows.values():
+            comp = m.get('competition')
+            if comp in BASE_COMPETITIONS or comp not in recent or m.get('status') != 'final':
+                continue
+            total, done = out.get(comp, (0, 0))
+            out[comp] = (total + 1, done + bool(m.get('summary_checked_at') or m.get('summary_attempt_at')))
+    return out
+
+
 def offered(directory):
     """{competition: last offered at} within OFFERED_DAYS. A missing / unreadable file = nothing recent."""
     try:
@@ -905,12 +919,15 @@ def collect(sport, max_requests=16, max_seconds=150):
 
     request_limit = [max_requests]
 
-    def get(url, params, timeout=10):
-        from .expansion_sources import get_json
+    def get(url, params, timeout=10, page=None):
+        from .expansion_sources import get_json, get_page
         if counts['requests'] >= request_limit[0] or time.monotonic() >= main_deadline or stopping():
             raise StopIteration
         counts['requests'] += 1
-        body = get_json(sport, url, params=params, timeout=timeout, tries=1, max_bytes=HISTORY_MAX_BYTES)
+        if page is not None:      # R7 fm-pages-1204: FotMob public page (graded_inline, research all off) -> page(html)
+            body = get_page(sport, url, page, params=params, timeout=timeout, tries=1)
+        else:
+            body = get_json(sport, url, params=params, timeout=timeout, tries=1, max_bytes=HISTORY_MAX_BYTES)
         counts['ok_requests'] += 1
         return body
 
@@ -1051,6 +1068,11 @@ def collect(sport, max_requests=16, max_seconds=150):
         checkpoint()
         if sport == 'soccer':
             slate = {}
+            # ir-1 (expansion-elig-1204, PREREG_ADDENDUM_2 section 3): a newer competition whose summaries were never read
+            # is declared an ESPN ramp BEFORE any of its summaries is persisted; a failed declaration write skips the run's
+            # soccer summaries (nothing persisted without the marker)
+            from . import expansion_ingest
+            expansion_ingest.collector_pass(directory, newer_summary_finals(catalogs, offered(directory)), 'espn', now_utc())
             counts['errors'].extend(collect_soccer_teams(catalogs, get, persist, directory, 'base', slate=slate))
 
             def summaries(base_slots, new_slots, deficit_slots=0):
@@ -1110,6 +1132,11 @@ def collect(sport, max_requests=16, max_seconds=150):
                 request_limit[0] = max_requests + DEFICIT_REQUESTS + (counts['requests'] - used)   # sg-scope: newer competitions only
                 counts['errors'].extend(collect_soccer_teams(catalogs, get, persist, directory, 'new', slate=slate))
                 summaries(0, 2, DEFICIT_SLOTS)
+                try:                                        # ir-1: latch the newer competitions whose backlog is read
+                    expansion_ingest.settle_pass(directory, newer_summary_finals(catalogs, offered(directory)), 'espn',
+                                                 now_utc())
+                except (OSError, ValueError, TypeError):
+                    pass
             else:
                 counts['errors'].extend(graded_inline(sport, catalogs, get, persist, directory))
         else:

@@ -20,9 +20,14 @@ not link while their fixture matched exactly. Bases, in order, each deterministi
                          (Lean; expansion_forecasts thin-3 cap). Never guessed onto an ESPN id.
 Nothing else links: a missing or ambiguous name, a team that does not match, or a failed request writes no link (a
 failed request is never cached; a definite 'not in the squad' waits NEG_S before it is asked again).
+
+R7 fm-pages-1204: FotMob's /api/data JSON answers 401 to unsigned requests, so the fixture's FotMob team comes from the
+competition's season fixtures page and the squad from the team's squad page (expansion_fotmob, same documents). A failed
+FotMob read stops FotMob requests for the rest of the pass (one error per pass, not one per unresolved player); it is
+still never cached, so the next pass asks again.
 """
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .contracts import parse_utc
@@ -179,6 +184,17 @@ def espn_by_shirt_dob(roster_doc, team_id, shirt, dob):
     return {'id': f"soccer:player:espn:{a['id']}", 'name': a.get('displayName'), 'team_id': team_id}
 
 
+def fotmob_outage(e):
+    """R7 review: a FotMob failure that is not about one league / team / player - access refused (401/403), rate limit
+    (429), server error (5xx), a dropped connection, a Retry-After hold, or a 200 page without any document (a
+    challenge / interstitial page). It stops FotMob requests for the rest of the pass; anything else (a 404, a page of
+    another team, an odd squad row) skips only that league / team / player."""
+    from . import net
+    if isinstance(e, net.HttpError):
+        return bool(e.held or e.status is None or e.status in (401, 403, 429) or e.status >= 500)
+    return isinstance(e, net.PageError) and e.reason in ('no-data', 'bad-json')
+
+
 def collect(catalogs, get, directory, matches, now=None, fotmob=True):
     """Write links for unresolved offered players. `get(url, params)` is the phase's capped GET (raises StopIteration
     at its cap). fotmob=False (FotMob switched off): the stored-roster step only, no request. -> {'errors': [...],
@@ -195,6 +211,8 @@ def collect(catalogs, get, directory, matches, now=None, fotmob=True):
     links, misses = dict(doc.get('links') or {}), dict(doc.get('misses') or {})
     out = {'errors': [], 'linked': 0, 'checked': 0}
     listings, squads, rosters = {}, {}, {}
+    fotmob_down = []                                   # this pass only: the FotMob outage that stopped FotMob (label)
+    failed = set()                                     # this pass only: ('league', comp) / ('team', id) reads that failed
 
     def age(stamp_):
         try:
@@ -214,28 +232,36 @@ def collect(catalogs, get, directory, matches, now=None, fotmob=True):
                 out['linked'] += 1
                 misses.pop(k, None)
                 continue
-            if not fotmob:
+            if not fotmob or fotmob_down:
                 continue
+            step = 'fotmob'
             try:
-                # FotMob's day listing follows its own clock: the UTC date first, then the day before
-                fm_team = None
-                for back in (0, 1):
-                    day = (parse_utc(match['start']) - timedelta(days=back)).strftime('%Y%m%d')
-                    if day not in listings:
-                        listings[day] = get('https://www.fotmob.com/api/data/matches', {'date': day})
-                    fm_team = _fotmob_team(listings[day], competition, match, team)
-                    if fm_team is not None:
-                        break
+                from . import expansion_fotmob
+                league_id = expansion_fotmob.league_id(competition)
+                if league_id is None:
+                    continue                                       # no verified FotMob league: no FotMob step
+                if competition not in listings:
+                    if ('league', competition) in failed:
+                        continue                                   # failed this pass: not asked again until next pass
+                    step = ('league', competition)
+                    listings[competition] = expansion_fotmob.league(get, league_id)
+                step = 'fotmob'
+                fm_team = _fotmob_team(listings[competition], competition, match, team)
                 if fm_team is None:
-                    misses[k] = stamp                              # the fixture is not in FotMob's listing that day
+                    misses[k] = stamp                              # the fixture is not in FotMob's season fixtures
                     continue
                 if fm_team not in squads:
-                    squads[fm_team] = get('https://www.fotmob.com/api/data/teams', {'id': fm_team})
+                    if ('team', fm_team) in failed:
+                        continue
+                    step = ('team', fm_team)
+                    squads[fm_team] = expansion_fotmob.team(get, fm_team)
+                step = 'fotmob'
                 member = squad_member(squads[fm_team], name)
                 if member is None:
                     misses[k] = stamp                              # no (or no unique) exact name in the squad
                     continue
                 tid = team['id'].split(':')[-1]
+                step = 'espn'
                 if tid not in rosters:
                     rosters[tid] = get(f'https://site.api.espn.com/apis/site/v2/sports/soccer/{competition}/teams/'
                                        f'{tid}/roster', {})
@@ -251,7 +277,11 @@ def collect(catalogs, get, directory, matches, now=None, fotmob=True):
                 out['linked'] += 1
                 misses.pop(k, None)
             except (net.HttpError, ValueError, OSError, KeyError, TypeError, AttributeError) as e:
-                out['errors'].append(type(e).__name__)               # a failed read is never cached
+                out['errors'].append(net.error_label(e))             # a failed read is never cached
+                if step != 'espn' and fotmob_outage(e):
+                    fotmob_down.append(out['errors'][-1])          # FotMob refuses / is down: no more FotMob this pass
+                elif isinstance(step, tuple):
+                    failed.add(step)                               # one league / team page: the other players go on
     except StopIteration:
         pass
     finally:

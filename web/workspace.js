@@ -639,7 +639,7 @@
   /* ---- render: board ---- */
   function renderHead() {
     const sortBtn = (k, label) => `<button type="button" class="hd-sort" aria-pressed="${S.f.sort === k}" ${act("sort", k)}>${label}${S.f.sort === k ? ICON.down : ""}</button>`;
-    keepFocus(() => { $("board-head").innerHTML = `<span class="h-player">${sortBtn("start", "Start")}${sortBtn("player", "Player")}</span><span>Line</span><span>${sortBtn("chance", "Grader")}</span><span>Hit rate</span><span class="h-pp">PrizePicks</span><span class="h-ud">Underdog</span><span class="h-other">Other books</span><span></span>`; });
+    keepFocus(() => { $("board-head").innerHTML = `<span class="h-player">${sortBtn("start", "Start")}${sortBtn("player", "Player")}</span><span>Line</span><span title="Grader chance (model estimate)">${sortBtn("chance", "Grader")}</span><span>Hit rate</span><span class="h-pp">PrizePicks</span><span class="h-ud">Underdog</span><span class="h-other">Other books</span><span></span>`; });
   }
   function hitCell(n, t, side) {
     const hits = side === "under" ? t.under : t.over, decided = t.n - t.push, rate = decided ? hits / decided : 0;
@@ -790,7 +790,10 @@
     const c = phase === "fresh" ? S.check.legs[l.id] : null;
     const problems = c && !c.ok ? `<div class="problems">${c.problems.map((p) => `<p class="problem">${esc(p.text)}${p.swap ? `<br><button class="btn" type="button" ${act("swap-leg", l.id)}>Use current offer</button>` : ""}${p.retry ? `<br><button class="btn" type="button" ${act("check-now")}>Check again</button>` : ""}</p>`).join("")}</div>` : "";
     const against = /^(?:Grader|Scout) side/.test(l.shown_label);
-    const read = against ? esc(l.shown_label) : `${esc(l.shown_label)} ${pct(l.shown_p)}`;
+    /* combined-1204 review: a draft leg whose line is held now (its live record withholds the chance) prints no chance */
+    const live = findOffer(l.book, l.row_id), held = !!(live && live.event.id === l.event_id && live.scout && live.scout.chance_withheld);
+    const read = held ? esc(cap(l.side) + (live.scout.hold && live.scout.hold.short ? " · " + live.scout.hold.short : ""))
+      : against ? esc(l.shown_label) : `${esc(l.shown_label)} ${pct(l.shown_p)}`;
     return `<div class="leg${c && !c.ok ? " bad" : ""}">
       <span class="leg-name">${esc(l.player)}<span class="s-tag">${esc(D.sports[l.sport])}</span></span>
       <span class="leg-pick">${cap(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}</span>
@@ -993,7 +996,9 @@
   }
   function secDetails(rec) {
     const ln = lineOf(rec).doc, f = ln && ln.forecast;
-    const kv = [["Model", rec.scout.model_version || "--"], ["Forecast saved", f && f.logged_at ? when(f.logged_at) : rec.scout.forecast_at ? when(rec.scout.forecast_at) : "--"], ...(f && f.p_saved != null ? [["Saved chance", pct(f.p_saved)]] : [])];
+    const made = f && f.logged_at || rec.scout.forecast_at, re = f && f.confirmed_at || rec.scout.confirmed_at;   /* fc-confirm-1204 */
+    const kv = [["Model", rec.scout.model_version || "--"], ["Forecast saved", f && f.logged_at ? when(f.logged_at) : rec.scout.forecast_at ? when(rec.scout.forecast_at) : "--"],
+      ...(re && made && Date.parse(re) > Date.parse(made) ? [["Re-checked with the same inputs", when(re)]] : []), ...(f && f.p_saved != null ? [["Saved chance", pct(f.p_saved)]] : [])];
     return `<details class="tbl details"><summary>Details</summary><dl class="kv">${kv.map(([k, val]) => `<div><dt>${k}</dt><dd>${esc(val)}</dd></div>`).join("")}</dl></details>`;
   }
   function priceCell(o, side) { return priceText(o, side) || (o.offer[side].offered ? esc(lineLabel(o)) : "Not offered"); }
@@ -1139,7 +1144,7 @@
     const st = r.status, open = S.openPick === r.id;
     const scoutSide = cap(r.scout_side || ""), against = r.scout_side && r.side !== r.scout_side;      /* Grader's grade and stake belong to Grader's side, never to the member's */
     const read = r.research ? `${r.hold || "Research estimate"} ${scoutSide}`.trim() : `${r.grade || "Lean"} ${scoutSide}`.trim();
-    const kv = [["Sport", D.sports[r.sport] || r.sport], ["Chance you saw", r.displayed_p == null ? "None saved for this side" : pct(r.displayed_p)], ["Grader read", read],
+    const kv = [["Sport", D.sports[r.sport] || r.sport], [r.chance_label || "Model estimate when tracked", r.displayed_p == null ? "None saved for this side" : pct(r.displayed_p)], ["Grader read", read],
       ...(r.research && !("units_model" in r) ? [] : [["Grader stake", `${r.units == null ? 0 : r.units}U${scoutSide ? ` on ${scoutSide}` : ""}`]]), ...(against ? [["Your side", `${cap(r.side)}, against Grader`]] : []),
       ["Projection", r.projection == null ? "--" : tenth(r.projection)], ["Book", r.platform_label]];
     const saved = r.forecast_p == null || r.research ? [] : [["Saved forecast", `${r.forecast_grade === "LEAN" || !r.forecast_grade ? "Lean" : r.forecast_grade} ${scoutSide} ${pct(r.forecast_p)}, ${r.forecast_units == null ? 0 : r.forecast_units}U`]];

@@ -307,3 +307,105 @@ def test_flag_off_is_the_card_before_this_release(browser, env, monkeypatch, siz
         assert 'L10' in page.locator('#hub-card').inner_text()                     # the card as before: hit tiles from the history
     finally:
         c.close()
+
+
+def stats_tab(page):
+    """Click the card's Stats tab and wait for its body (the tabs paint one body at a time)."""
+    page.locator('#hub-card [data-hub="card-tab"][data-id="stats"]').first.click()
+    page.wait_for_function("document.querySelector('#hub-tab-stats')?.getAttribute('aria-selected')==='true'", timeout=5000)
+    page.locator('#hub-card .h-stat-library').wait_for(timeout=5000)
+    return page.locator('#hub-card')
+
+
+def line_doc(r):
+    st, doc = dota.line_doc(None, 'dota', r['offer']['platform'], r['offer']['offer_id'])
+    assert st == 200
+    return doc
+
+
+@pytest.mark.parametrize('ui', ['current', 'next'])
+@pytest.mark.parametrize('size', [DESK, PHONE])
+def test_stats_tab_draws_the_dota_player_data(browser, env, monkeypatch, size, ui):
+    """r6-1204: the Stats tab of a matched Dota card draws the same DLTV player data as Overview (the year's games with Show all,
+    kill share / assist participation, lane results, team early game) with the payload's numbers; Overview is unchanged."""
+    monkeypatch.delenv('SCOUT_DOTA_CARD_DATA', raising=False)
+    records = board(monkeypatch, long_names(entry(series=20, early_days=3)))
+    kills = next(r for r in records if 'Kills' in r['market']['stat'] and r['offer']['platform'] == 'prizepicks')
+    pd = line_doc(kills)['player_data']
+    c, page = open_card(browser, env, size, ui, 'Kills')
+    try:
+        overview = page.locator('#hub-card .h-dota-games').inner_html()
+        card = stats_tab(page)
+        for sel in ('.h-dota-games', '.h-dota-shares', '.h-dota-lanes', '.h-dota-early'):
+            assert card.locator(sel).count() == 1, sel
+        assert card.locator('.h-history-panel').count() == 0                     # the Stats body, not Overview
+        assert card.locator('.h-dota-games').inner_html() == overview             # one builder, the same table
+        sh = card.locator('.h-dota-shares').inner_text()
+        assert f"{pd['shares']['kill_share'] * 100:.1f}%" in sh and f"{pd['shares']['assist_share'] * 100:.1f}%" in sh, sh
+        assert f"newest {pd['shares']['maps']} games" in sh, sh
+        assert '60 games' in card.locator('.h-dota-games .h-sec-head').inner_text() and 'last 12 months' in card.locator('.h-dota-games .h-sec-head').inner_text()
+        assert card.locator('.h-dota-games tbody tr').count() == 10
+        lane = card.locator('.h-dota-lanes tbody tr').first.inner_text().casefold()
+        assert 'safe lane' in lane and '+1,200' in lane
+        fits(page)
+        card.locator('[data-hub="dota-games"]').click()                            # Show all works on the Stats tab too
+        page.wait_for_function("document.querySelectorAll('#hub-card .h-dota-games tbody tr').length===60", timeout=5000)
+        assert page.locator('#hub-tab-stats').get_attribute('aria-selected') == 'true'
+        fits(page)
+        clean(card.inner_text())
+        assert card.locator('[data-hub="detail-add"], [data-hub="detail-add-other"], .h-grade-tag').count() == 0
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize('size', [DESK, PHONE])
+def test_stats_tab_hides_old_team_early_game(browser, env, monkeypatch, size):
+    monkeypatch.delenv('SCOUT_DOTA_CARD_DATA', raising=False)
+    board(monkeypatch, entry(series=4, early_days=60))
+    c, page = open_card(browser, env, size, 'current', 'Kills')
+    try:
+        card = stats_tab(page)
+        assert card.locator('.h-dota-games').count() == 1 and card.locator('.h-dota-early').count() == 0
+        assert 'team early game' not in card.inner_text().casefold()
+        clean(card.inner_text())
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize('ui', ['current', 'next'])
+@pytest.mark.parametrize('size', [DESK, PHONE])
+def test_unmatched_player_card_states_what_is_on_the_card(browser, env, monkeypatch, size, ui):
+    """r6-1204: no DLTV player data for the offer (player_data null, no series): Overview says what is true of this card - never
+    'Check the Stats tab' (it has no player data) or 'the counts above' (no tiles are drawn) - and the Stats tab has no Dota node."""
+    monkeypatch.delenv('SCOUT_DOTA_CARD_DATA', raising=False)
+    records = board(monkeypatch, None)
+    kills = next(r for r in records if 'Kills' in r['market']['stat'] and r['offer']['platform'] == 'prizepicks')
+    doc = line_doc(kills)
+    assert 'player_data' in doc and doc['player_data'] is None and not doc['history']['series']
+    c, page = open_card(browser, env, size, ui, 'Kills')
+    try:
+        text = page.locator('#hub-card').inner_text()
+        assert 'Check the Stats tab' not in text and 'counts above' not in text and 'saved board summary' not in text, text[:900]
+        assert 'No past results to chart for this line.' in text
+        assert 'This card lists no past games for this player.' in text
+        clean(text)
+        card = stats_tab(page)
+        assert page.locator(DOTA_NODES).count() == 0
+        clean(card.inner_text())
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize('size', [DESK])
+def test_flag_off_keeps_the_old_stats_tab_and_sentences(browser, env, monkeypatch, size):
+    monkeypatch.setenv('SCOUT_DOTA_CARD_DATA', '0')
+    board(monkeypatch, None)
+    c, page = open_card(browser, env, size, 'current', 'Kills')
+    try:
+        text = page.locator('#hub-card').inner_text()
+        assert 'The counts above come from its saved board summary.' in text
+        assert 'This card lists no past games' not in text and 'No past results to chart' not in text
+        stats_tab(page)
+        assert page.locator(DOTA_NODES).count() == 0
+    finally:
+        c.close()

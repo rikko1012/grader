@@ -118,7 +118,7 @@ def test_tracked_picks_page_filters_by_sport_and_outcome_and_opens_receipts(ctx,
     p.wait_for_selector('#hub-picks-body .u-pick')
     assert p.locator('#hub-picks-body .u-pick').count() == 2
     p.locator('#hub-picks-body .u-pick button').first.click()
-    assert 'CHANCE YOU SAW' in up(p.locator('#hub-picks-body').inner_text())
+    assert 'MODEL ESTIMATE WHEN TRACKED' in up(p.locator('#hub-picks-body').inner_text())   # receipts keep the chance members saw (owner 2026-12-04)
     p.locator('#hub-pick-status').select_option('hit')
     assert 'No picks in this view' in p.locator('#hub-picks-body').text_content()
     assert p.locator('#hub-picks-body .u-pick').count() == 0

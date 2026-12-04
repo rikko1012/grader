@@ -291,11 +291,11 @@
       '<div class="sw-cmp-sub">' + esc([teamTag(r, lg), r.ro || r.pos].filter(Boolean).join(" · ")) + " · " + '<a href="#/game/' + encodeURIComponent(r.event) + '">' + esc(m.matchup || "") + "</a> · " +
         esc(S.localTime(r.start, {weekday: "short", hour: "numeric", minute: "2-digit"})) + (sg ? ' <span class="sw-cmp-sg">Same game</span>' : "") + "</div>";
     var sh = printed(r) || {}, ex = sh.ex;   // pb-2: excluding pushes, push beside
-    var scoutTxt = sc ? (s ? '<b class="sw-p ' + s + '" data-cmp-p="' + (s === "over" ? sh.po : sh.pu) + '"' + (ex ? ' data-basis="excl_push"' : "") + ">" + side(s) + " " + S.pct(s === "over" ? sh.po : sh.pu) + "</b> " : "") +
+    var scoutTxt = sc && !r.chanceWithheld ? (s ? '<b class="sw-p ' + s + '" data-cmp-p="' + (s === "over" ? sh.po : sh.pu) + '"' + (ex ? ' data-basis="excl_push"' : "") + ">" + side(s) + " " + S.pct(s === "over" ? sh.po : sh.pu) + "</b> " : "") +
       '<span class="sw-faint">' + (ex ? "Chance excluding pushes: " : "") + "O " + S.pct(sh.po) + " · U " + S.pct(sh.pu) + (sh.pp > 0.0005 ? " · Push " + S.pct(sh.pp) : "") + "</span>" : "—";
     var mkTxt = mk && !r.held ? (s && !r.notValidated ? side(s) + " " + S.pct(r.mLean) : "O " + S.pct(mk.po) + " · U " + S.pct(mk.pu)) + ' <span class="sw-faint">(' + mk.n + (mk.n === 1 ? " book" : " books") + ")</span>" : "—";
     var proj = sc && nn(sc.mu) ? "<b>" + S.num(sc.mu, 1) + "</b>" + (sc.iv && nn(sc.iv[0]) && nn(sc.iv[1]) ? ' <span class="sw-faint">80% range ' + S.num(sc.iv[0], 1) + "–" + S.num(sc.iv[1], 1) + "</span>" : "") : "—";
-    var fcAge = sc && sc.at ? "forecast " + S.age(sc.at, now) : "";
+    var fcAge = sc && sc.at ? "forecast " + S.age(sc.at, now) + (sc.rc ? " · re-checked " + S.age(sc.rc, now) + " with the same inputs" : "") : "";   // fc-confirm-1204
     var fresh = "line checked " + S.age(r.q.t, now) + (r.fresh ? "" : ' · <span class="sw-cmp-warn">not re-confirmed</span>') + (fcAge ? " · " + esc(fcAge) : "");
     var acts = "";
     var H = root.SportsPicks;
@@ -309,7 +309,7 @@
       field("Grader chance at " + S.line(r.line), scoutTxt) +
       field("Market chance", mkTxt) +
       field("Edge (pts)", '<b data-cmp-edge="' + (nn(r.edge) ? r.edge.toFixed(4) : "") + '" class="' + (nn(r.edge) && r.edge > 0 ? "sw-cmp-pos" : "") + '">' + (r.notValidated || r.held ? "—" : R.edgeText(r.edge)) + "</b>") +
-      field("Confidence", r.conf ? "<b>" + r.conf.score + '</b><span class="sw-faint">/5</span> <span class="sw-cmp-research" title="' + esc(r.conf.why.join("; ")) + '">Research</span>' : "—") +
+      field("Confidence", r.conf && r.conf.score != null ? "<b>" + r.conf.score + '</b><span class="sw-faint">/5</span> <span class="sw-cmp-research" title="' + esc(r.conf.why.join("; ")) + '">Research</span>' : "—") +
       field("L10 at this line", hit(r.hit && r.hit.l10)) +
       field("L5 at this line", hit(r.hit && r.hit.l5)) +
       field("Projection", proj) +
@@ -335,7 +335,7 @@
       var b = res.best;
       h += '<p class="sw-cmp-best" data-best="' + esc(b.rid) + '"><b>' + esc(propTitle(B, b)) + "</b> · edge <b>" + R.edgeText(b.edge) + " pts</b> · Grader " + S.pct(b.pLean) +
         (b.grade && root.SportsLabels ? " · " + root.SportsLabels.gradeHtml(b.grade, b.lean, b.notValidated) : "") + "</p>";
-      if (res.ranked.length > 1) h += '<ol class="sw-cmp-order">' + res.ranked.map(function (r) { return "<li>" + esc(propTitle(B, r)) + " · " + R.edgeText(r.edge) + " pts · Grader " + S.pct(r.pLean) + (r.conf ? " · confidence " + r.conf.score + "/5" : "") + "</li>"; }).join("") + "</ol>";
+      if (res.ranked.length > 1) h += '<ol class="sw-cmp-order">' + res.ranked.map(function (r) { return "<li>" + esc(propTitle(B, r)) + " · " + R.edgeText(r.edge) + " pts · Grader " + S.pct(r.pLean) + (r.conf && r.conf.score != null ? " · confidence " + r.conf.score + "/5" : "") + "</li>"; }).join("") + "</ol>";
     } else {
       h += '<p class="sw-cmp-best none" data-best="">No compared prop qualifies yet.</p>';
     }

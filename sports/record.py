@@ -72,7 +72,7 @@ def _dt(s):
 
 
 def _factors_json(payload):
-    """The factor values the row had (contract sports-factors/1), logged beside the chance - never part of it."""
+    """The factor values the row had (contract sports-factors/1 / /2), logged beside the chance - never part of it."""
     if not payload:
         return None
     from .games.attach import compact

@@ -118,7 +118,7 @@ def test_my_picks_v3_keeps_every_field(browser, env, monkeypatch, size, theme):
         shot(p, f"picks-{size['width']}-{theme}-top")
         # chance you saw, from the saved receipt, beside each status (never a 0 for a missing one)
         saw = p.locator(f"{sec} .u-pick .v3c-saw").all_inner_texts()
-        assert len(saw) == 6 and all(s.startswith("Chance you saw ") for s in saw)
+        assert len(saw) == 6 and all(s.startswith("Model estimate when tracked ") for s in saw)
         assert not any(s.endswith(" 0%") or s.endswith(" 0.0%") for s in saw)
         # pills mirror the selects and press them
         pills = p.locator(f"{sec} .v3c-pills[data-for=hub-pick-status] button")
@@ -133,7 +133,7 @@ def test_my_picks_v3_keeps_every_field(browser, env, monkeypatch, size, theme):
         p.locator(f"{sec} .u-pick button[data-u=pick]").first.click()
         p.wait_for_selector(f"{sec} .u-pick-body .u-kv")
         kv = p.locator(f"{sec} .u-pick-body .u-kv").inner_text()
-        for k in ("Chance you saw", "Grader read", "Projection", "Book", "Tracked", "Receipt"):
+        for k in ("Model estimate when tracked", "Grader read", "Projection", "Book", "Tracked", "Receipt"):
             assert k in kv, k
         assert p.locator(f"{sec} .u-pick-body .u-time li").count() >= 1
         # the light / dark ground is the v3 one, and the page clears the phone bottom bar

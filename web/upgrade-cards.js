@@ -219,7 +219,7 @@ export function panels(X) {
     const out = [], ln = Number(r.offer.line), stat = esc(r.market.stat_label), games = S.games || [], opp = S.next_opp || r.player.opponent || '';
     const fc = S.forecast, det = S.detail;
     /* every factor: the forecast's own inputs (used) and the matchup engine's values (weight 0) */
-    const eng = (S.engine?.rows || []).filter(x => x.label && x.value != null && !(typeof x.value === 'string' && HEDGE.test(x.value)));
+    const eng = (S.engine?.rows || []).filter(x => x.label && !HEDGE.test(x.label) && x.value != null && !(typeof x.value === 'string' && HEDGE.test(x.value)));
     const val = v => typeof v === 'boolean' ? (v ? 'Yes' : 'No') : num(v) ? n(v, Math.abs(v) < 10 ? 2 : 1) : esc(String(v));
     const fRows = [...(fc?.inputs || []).filter(x => x.label && x.value != null).map(x => [esc(x.label), val(x.value), true]),
       ...eng.map(x => [`${esc(x.label)}${x.n ? ` <small>n=${esc(x.n)}</small>` : ''}`, val(x.value), 0])];
@@ -230,7 +230,9 @@ export function panels(X) {
     out.push(sec('sp-factors', 'Every factor', factorTable(fRows, true) + note('Used = an input this forecast was computed from. Weight 0 = shown for context: a factor moves grades only after a chronological test.'), true));
     if (fc) {
       let h = kv([['Projected', num(fc.mean) ? `<b>${n(fc.mean, 1)}</b>` : null], ['80% range', Array.isArray(fc.interval) ? `${esc(fc.interval[0])}–${esc(fc.interval[1])}${fc.median != null ? ` · median ${esc(fc.median)}` : ''}` : null],
-        ['Projected at', fc.at ? esc(when(fc.at)) : null]]);
+        ['Projected at', fc.at ? esc(when(fc.at)) : null],
+        /* fc-confirm-1204: the last forward run that re-made this forecast from the same inputs (only when later) */
+        ['Re-checked with the same inputs', fc.confirmed_at && Date.parse(fc.confirmed_at) > Date.parse(fc.at || '') ? esc(when(fc.confirmed_at)) : null]]);
       const bins = (det?.bins || []).filter(b => b[2] > 0.0005);
       if (bins.length) {
         const mx = Math.max(...bins.map(b => b[2]));

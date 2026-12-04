@@ -479,7 +479,7 @@
               (plat ? '<div class="sw-kv sw-small">' + plat + "</div>" : '<div class="sw-kv sw-small sw-faint">' + (e.started ? "No open lines" : "Books have not posted props yet") + "</div>") +
               (e.injuries.length ? '<details class="sw-more"><summary>' + S.plural(e.injuries.length, "player") + " on the injury report</summary><ul class=\"sw-list\">" + e.injuries.map(function (i) {
                 return "<li>" + esc(i.player) + " (" + esc(L.teamTag(i.team, state.lg)) + ") " + injuryHtml(i) + (i.as_of ? ' <span class="sw-faint sw-small">as of ' + esc(S.shortDate(i.as_of)) + "</span>" : "") + "</li>";
-              }).join("") + "</ul></details>" : '<div class="sw-faint sw-small">No player of either team on the ESPN injury report.</div>') +
+              }).join("") + "</ul></details>" : '<div class="sw-faint sw-small">No player of either team on the ESPN injury report for this game.</div>') +
               '<div class="sw-actions"><a class="sw-btn sw-btn-sm" href="#/board?lg=' + state.lg + '&ev=' + encodeURIComponent(e.event_id) + '">Props for this game</a><a class="sw-btn sw-btn-sm" href="#/game/' + encodeURIComponent(e.event_id) + '">Match context</a></div>' +
               '<details class="sw-more sw-gdetails"><summary>Details</summary><p class="sw-small sw-faint">Start from ' + esc(e.start_source || "the schedule") + " · checked " + esc(S.age(e.observed_at)) +
               ((e.reschedules || []).length ? " · rescheduled " + e.reschedules.length + "x" : "") + " " + src({title: "Game record", "event record": e.record_id, "start (UTC)": e.start_utc, "start source": e.start_source, status: L.eventStatus(e.status), "observed by Grader": S.localTime(e.observed_at), reschedules: (e.reschedules || []).map(function (r) { return r.from_utc + " -> " + r.to_utc; })}) + "</p></details></article>";
@@ -653,6 +653,10 @@
     return '<p class="sw-grade-banner" data-grade-banner data-league="' + esc(lg || "") + '">' + esc(L.GRADE_TAG) + " · " + esc(L.GRADE_BANDS) +
       (ua ? " · stakes A 1U · B 0.5U · C 0.5U · Lean 0.5U" + (lg === "nba" ? " · 0U where the market prices the side at least as high, or where the grade holds only when pushes are excluded · whole-number lines show the chance excluding pushes" : "") + "</p>" : " · stakes 0</p>");
   }
+  // cw-1204 (sports/board_view.withhold_mark): a HELD quote whose estimate is unsupported carries q.x.wh - no surface
+  // prints its Grader chance (the forecast keeps it). The market block is the books' own number and is not affected.
+  function chanceWithheld(q) { return window.SportsRows.chanceWithheld(q); }
+  var WITHHELD_HTML = '<div class="sw-chances" data-withheld="cw-1204"><p class="sw-small">Grader shows no chance on this line.</p></div>';
   function scoutBlock(m, q, f, B) {                     // Grader's own projection (sm-1) or mi-1, labelled
     if (q.v === "one_sided")                            // owner 2026-11-06 (cap-2): labelled by its side, never graded
       return '<div class="sw-num-block sw-scout" data-onesided><div class="sw-num-label">' + (q.o && q.o[0] ? "Over only" : "Under only") +
@@ -662,14 +666,14 @@
       return '<div class="sw-num-block sw-scout"><div class="sw-num-label">' + esc(S.kindLabel(f.m)) + "</div>" +
         '<div class="sw-proj">' + (f.mu !== null && f.mu !== undefined ? 'Projected: <b data-fc="' + esc(f.id) + '" data-fcside="mean">' + S.num(f.mu, 1) + "</b> " + esc(stat) +
           (f.iv ? ' <span class="sw-faint">· 80% range ' + f.iv[0] + "–" + f.iv[1] + "</span>" : "") : '<span class="sw-faint">Projection unavailable: this record stores chances only</span>') + "</div>" +
-        (q.ca && q.ca.f === q.f ? threeChances(q.ca.po, q.ca.pu, q.ca.pp, q.l, f.id, q.x) : threeChances(f.po, f.pu, f.pp, q.l, f.id, q.x)) + gradeLine(q) +
+        (chanceWithheld(q) ? WITHHELD_HTML : q.ca && q.ca.f === q.f ? threeChances(q.ca.po, q.ca.pu, q.ca.pp, q.l, f.id, q.x) : threeChances(f.po, f.pu, f.pp, q.l, f.id, q.x)) + gradeLine(q) +
         techDetails([esc(f.m) + " · " + esc(settledText(settledOf(B, f.m))), runLine(B) ? esc(runLine(B)) : ""], fcSource(q.f, f, q)) + "</div>";
     }
     if (q.lr) {
       var src0 = B.fc[q.lr.f];
       return '<div class="sw-num-block sw-scout"><div class="sw-num-label">Grader model</div>' +
         (src0 && src0.mu !== null && src0.mu !== undefined ? '<div class="sw-proj">Projected: <b>' + S.num(src0.mu, 1) + "</b> " + esc(stat) + (src0.iv ? ' <span class="sw-faint">· 80% range ' + src0.iv[0] + "–" + src0.iv[1] + "</span>" : "") + "</div>" : "") +
-        (q.ca ? threeChances(q.ca.po, q.ca.pu, q.ca.pp, q.l, null, q.x) : threeChances(q.lr.po, q.lr.pu, q.lr.pp, q.l, null, q.x)) + gradeLine(q) +
+        (chanceWithheld(q) ? WITHHELD_HTML : q.ca ? threeChances(q.ca.po, q.ca.pu, q.ca.pp, q.l, null, q.x) : threeChances(q.lr.po, q.lr.pu, q.lr.pp, q.l, null, q.x)) + gradeLine(q) +
         techDetails(["sm-1 · read at this line from the forecast at " + S.line(q.lr.ln), esc(settledText(settledOf(B, "sm-1")))], src0 ? fcSource(q.lr.f, src0, q) : "") + "</div>";
     }
     if (q.nf) return '<div class="sw-num-block sw-scout"><div class="sw-num-label">Grader model</div><p class="sw-small">Projection unavailable: ' + esc(q.nf) + "</p></div>";
@@ -930,7 +934,7 @@
         var xs = byTeam[t.team_id] || [];
         return '<div><h3>' + esc(t.name || t.abbr) + "</h3>" + (xs.length ? '<ul class="sw-list">' + xs.map(function (i) {
           return "<li>" + esc(i.player) + " " + injuryHtml(i) + (i.as_of ? ' <span class="sw-faint sw-small">as of ' + esc(S.shortDate(i.as_of)) + "</span>" : "") + "</li>";
-        }).join("") + "</ul>" : '<p class="sw-faint sw-small">No player on the ESPN injury report.</p>') + "</div>";
+        }).join("") + "</ul>" : '<p class="sw-faint sw-small">No player on the ESPN injury report for this game.</p>') + "</div>";
       }
       var c = e.coverage;
       var gl = gameLines(e), tc = teamContext(e);
@@ -1105,7 +1109,8 @@
           return '<button type="button" class="sw-qcard" data-q="' + esc(q.record_id) + '" aria-pressed="' + on + '">' + book(q.platform) +
             '<span><span class="sw-line">' + S.line(q.line) + "</span>" + (capVariant(q.variant) ? ' <span class="sw-tag alt">' + esc(q.variant) + "</span>" : "") + "</span>" +
             '<span class="sw-offered">' + offeredText([sides.over && sides.over.offered ? 1 : 0, sides.under && sides.under.offered ? 1 : 0]) + "</span>" +
-            (n ? '<span class="sw-small">O <b class="sw-p over" data-fc="' + esc(n.id) + '" data-fcside="over">' + n.over + '</b> · U <b class="sw-p under" data-fc="' + esc(n.id) + '" data-fcside="under">' + n.under + "</b></span>" : '<span class="sw-small sw-faint">' + (q.gradable ? "No Grader projection yet" : esc(L.gateReason((q.not_gradable_because || [])[0] || "") || "Not settled by Grader")) + "</span>") + "</button>";
+            (n && chanceWithheld(q) ? '<span class="sw-small sw-faint" data-withheld="cw-1204">No Grader chance on this line</span>' :   // cw-1204: a held line's tile prints no chance (owner 2026-12-04)
+             n ? '<span class="sw-small">O <b class="sw-p over" data-fc="' + esc(n.id) + '" data-fcside="over">' + n.over + '</b> · U <b class="sw-p under" data-fc="' + esc(n.id) + '" data-fcside="under">' + n.under + "</b></span>" : '<span class="sw-small sw-faint">' + (q.gradable ? "No Grader projection yet" : esc(L.gateReason((q.not_gradable_because || [])[0] || "") || "Not settled by Grader")) + "</span>") + "</button>";
         }).join("") + '</div><button type="button" class="sw-stripbtn next" data-strip="1" aria-label="More lines" hidden>›</button></div>';
         h += '<div class="sw-grid2" style="margin-top:12px"><div>' + (m.scope && m.scope !== "full_game" ? '<section class="sw-state">Period-specific history is unavailable for ' + esc(m.scope.replace(/_/g, " ")) + '. Full-game totals are not compared with this line.</section>' : historyPanel(m, ln, sel)) + '<div id="sw-without"></div></div><div>' + forecastPanel(fc, det, sel, m) + "</div></div>";
         h += contextCheckHtml(P.context_check, fc && fc.forecast_at, "Injury report since this projection", "sw-cc-h");
@@ -1147,12 +1152,12 @@
           if (lr) {
             return h + '<p class="sw-small sw-muted">Read at this line from the Grader forecast at ' + S.line(lr.ln) + " (same distribution, same inputs)" + (lsrc ? " " + fcSource(lr.f, lsrc, {r: q.record_id}) : "") + "</p>" +
               (lsrc && lsrc.projection_mean !== null ? '<div class="sw-big"><div><span class="sw-k">Projected</span><span class="sw-v">' + S.num(lsrc.projection_mean, 1) + "</span></div>" + (lsrc.detail && lsrc.detail.interval ? '<div class="sw-small sw-muted">80% range ' + lsrc.detail.interval[0] + "–" + lsrc.detail.interval[1] + "</div>" : "") + "</div>" : "") +
-              '<div class="sw-sides">' + ["over", "under", "push"].map(function (k) { return '<div class="sw-side"><span class="sw-k sw-small sw-faint">' + (k === "push" ? "Push" : (k === "over" ? "Over " : "Under ") + S.line(q.line)) + '</span><div class="sw-v sw-p ' + k + '">' + S.pct((q.cal || lr)["p" + k[0]]) + "</div></div>"; }).join("") + "</div>" + gradeLine(q) + slipButtons(q, null) + "</section>";
+              (chanceWithheld(q) ? WITHHELD_HTML : '<div class="sw-sides">' + ["over", "under", "push"].map(function (k) { return '<div class="sw-side"><span class="sw-k sw-small sw-faint">' + (k === "push" ? "Push" : (k === "over" ? "Over " : "Under ") + S.line(q.line)) + '</span><div class="sw-v sw-p ' + k + '">' + S.pct((q.cal || lr)["p" + k[0]]) + "</div></div>"; }).join("") + "</div>") + gradeLine(q) + slipButtons(q, null) + "</section>";
           }
           return h + '<p class="sw-muted">Projection unavailable: ' + esc(q.no_fc || (mk.capability !== "supported" ? (mk.capability_reason || "market not supported by the Grader model") :
             q.gradable ? "no Grader forecast for this line in the last run" : (q.not_gradable_because || []).map(L.gateReason).join("; "))) + "</p>" + slipButtons(q, null) + "</section>";
         }
-        var n = S.forecastNumbers(fc, q.cal && q.cal.f === fc.forecast_id ? q.cal : null);
+        var n = S.forecastNumbers(fc, q.cal && q.cal.f === fc.forecast_id ? q.cal : null), wh = chanceWithheld(q);
         var sides = {}; q.sides.forEach(function (s) { sides[s.side] = s; });
         function sideBox(name, label, val) {
           var offered = name === "push" ? true : !!(sides[name] && sides[name].offered);
@@ -1163,19 +1168,19 @@
         var dt = fc.detail || {};
         h += '<div class="sw-big"><div><span class="sw-k">Projected</span><span class="sw-v" data-fc="' + esc(n.id) + '" data-fcside="mean">' + (fc.projection_mean !== null && fc.projection_mean !== undefined ? n.mean : "unavailable") + "</span></div>" +
           (dt.interval ? '<div class="sw-small sw-muted">80% range ' + dt.interval[0] + "–" + dt.interval[1] + (dt.median !== undefined ? " · median " + dt.median : "") + "</div>" : "") +
-          '<div class="sw-small sw-muted">Projected ' + esc(S.localTime(fc.forecast_at)) + (man && man.forecast_run && man.forecast_run.history_through ? " · games through " + esc(S.localTime(man.forecast_run.history_through, {month: "short", day: "numeric"})) : "") + "</div>" +
+          '<div class="sw-small sw-muted">Projected ' + esc(S.localTime(fc.forecast_at)) + (fc.confirmed_at && fc.confirmed_at > fc.forecast_at ? " · re-checked " + esc(S.localTime(fc.confirmed_at)) + " with the same inputs" : "") + (man && man.forecast_run && man.forecast_run.history_through ? " · games through " + esc(S.localTime(man.forecast_run.history_through, {month: "short", day: "numeric"})) : "") + "</div>" +
           '<details class="sw-more sw-fcdetails"><summary>Details</summary><p class="sw-small sw-faint">Model ' + esc(fc.model_version) + " " + fcSource(fc.forecast_id, fc, {r: q.record_id}) + "</p></details>" +
           '<div class="sw-small sw-faint">Stake 0 · ' + esc(settledText(model ? model.settled : 0)) + "</div>" + gradeLine(q) + "</div>";
-        h += '<div class="sw-sides">' + sideBox("over", "Over " + S.line(fc.line), n.over) + sideBox("under", "Under " + S.line(fc.line), n.under) + sideBox("push", "Push", n.push) + "</div>";
+        h += wh ? WITHHELD_HTML : '<div class="sw-sides">' + sideBox("over", "Over " + S.line(fc.line), n.over) + sideBox("under", "Under " + S.line(fc.line), n.under) + sideBox("push", "Push", n.push) + "</div>";
         h += slipButtons(q, fc);
-        var chart = svgDist(det, fc, fc.line);
+        var chart = wh ? "" : svgDist(det, fc, fc.line);     // cw-1204: the distribution is the withheld chance too
         // a forecast without stored distribution parameters shows neither section (no empty "not drawn" boxes)
         if (chart) {
           h += '<h3 style="margin-top:14px">Outcome distribution</h3>' + chart + '<div class="sw-legend"><span><span class="sw-dot" style="background:var(--over)"></span>Over ' + S.line(fc.line) + '</span><span><span class="sw-dot" style="background:var(--under)"></span>Under</span>' + (n.hasPush ? '<span><span class="sw-dot" style="background:var(--push)"></span>Push</span>' : "") + "</div>" +
             '<details class="sw-more"><summary>Distribution as a table</summary><div class="sw-scroll"><table class="sw-mini"><thead><tr><th>Value</th><th class="num">Chance</th></tr></thead><tbody>' +
             det.pmf.bins.filter(function (b) { return b[2] >= 0.005; }).map(function (b) { return "<tr><td>" + b[0] + (b[1] > 1 ? "–" + (b[0] + b[1] - 1) : "") + '</td><td class="num">' + S.pct(b[2]) + "</td></tr>"; }).join("") + "</tbody></table></div></details>";
         }
-        if (det && det.ladder && det.ladder.length) {
+        if (!wh && det && det.ladder && det.ladder.length) {
           h += '<h3 style="margin-top:14px">At another line</h3><div class="sw-scroll"><table class="sw-mini"><caption class="sw-sr">Grader chances at other lines from the same distribution</caption><thead><tr><th>Line</th><th class="num">Over</th><th class="num">Under</th><th class="num">Push</th><th><span class="sw-sr">Use for history</span></th></tr></thead><tbody>' +
             det.ladder.map(function (r) {
               var cur = r.line === (ps.customLine !== undefined && ps.customLine !== null ? ps.customLine : fc.line);
@@ -1307,9 +1312,12 @@
         return h;
       }
 
-      function engineContext(E, mk) {                // factor-engine values (sports-factors/1), descriptive only
+      function engineContext(E, mk) {                // factor-engine values (sports-factors/2), descriptive only
         if (!E) return "";
-        var rows = (E.by_stat || {})[mk.stat] || [];
+        // no status hedge in a label or a value (a player file built before the sports-factors/2 relabel still says
+        // "Teammates Out / Doubtful" until the next player-context rebuild): that row is left out
+        var HEDGE = /\b(questionable|doubtful|probable|day[-_ ]to[-_ ]day|unconfirmed|uncertain|not validated)\b/i;
+        var rows = ((E.by_stat || {})[mk.stat] || []).filter(function (r) { return !HEDGE.test(String(r.label || "")) && !(typeof r.value === "string" && HEDGE.test(r.value)); });
         if (!rows.length) return E.why_none ? '<p class="sw-faint sw-small">Matchup context: ' + esc(E.why_none) + ".</p>" : "";
         var groups = {}, order = [];
         rows.forEach(function (r) { if (!groups[r.group]) { groups[r.group] = []; order.push(r.group); } groups[r.group].push(r); });

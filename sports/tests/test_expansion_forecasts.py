@@ -51,7 +51,10 @@ def test_integer_push_is_separate_and_chance_conditional():
     assert f['p_side']==pytest.approx(f['p_'+f['side']]/(1-f['p_push']))
 
 
-def test_only_offered_side_unknown_payout_not_invented():
+def test_only_offered_side_unknown_payout_not_invented(monkeypatch):
+    # xrg-1 (PREREG_ADDENDUM_3, default ON) holds this row (projection 3.35 < half of 8.5 at 98.9%); pinned off so the test
+    # keeps checking the unknown-payout letter path (xrg-1 is covered in sports/tests/test_expansion_elig_1204.py)
+    monkeypatch.setenv('EXPANSION_RATIO_GUARD', '0')
     offer,facts=fixture();offer.update(sides={'under':{}},variant='goblin',line=8.5)
     f,_=model.make_forecast(offer,facts,NOW)
     # soccer-grades-1120: the letter of the model chance at 0U; the payout is still never invented (no EV / stake)

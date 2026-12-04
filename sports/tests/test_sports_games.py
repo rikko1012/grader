@@ -232,7 +232,7 @@ def test_contract_is_complete_and_single_sourced():
         assert contract.ON_ROW <= set(reg)
     nba = contract.REGISTRY["nba"]
     assert nba["reb_per_live_miss_proxy"]["status"] == "proxy" and nba["rebound_chances"]["status"] == "unavailable"
-    assert contract.CONTRACT == "sports-factors/1"
+    assert contract.CONTRACT == "sports-factors/2"
 
 
 def test_factors_use_only_results_known_before_as_of(gdb, nba_game):

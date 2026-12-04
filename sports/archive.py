@@ -424,6 +424,79 @@ def identity_by_record_id(con, record_id):
     return con.execute("SELECT kind, source, source_key FROM records_meta_all WHERE rid = ?", (rid,)).fetchone()
 
 
+def identities_by_record_id(con, record_ids):
+    """Exact archived identities in bounded batches, without decoding archive files.
+
+    Match the scalar reader's precedence: ordinary v1, ordinary v2, explicit
+    v1 record id, then explicit v2 record id. Each normal head is confirmed by
+    the archive indexes; parsing an id alone never establishes an identity.
+    """
+    if not _has_tables(con):
+        return {}
+    has2 = _has2(con)
+    out = {}
+    ids = list(dict.fromkeys(r for r in record_ids if r))
+    for start in range(0, len(ids), 100):
+        batch = ids[start:start + 100]
+        candidates = []
+        for pos, rid in enumerate(batch):
+            parts = str(rid).rsplit(':', 2)
+            if len(parts) != 3 or not parts[1].startswith('r') or not parts[1][1:].isdigit():
+                continue
+            for rank, head in enumerate(_heads(parts[0])):
+                candidates.append((pos, rank, *head, int(parts[1][1:]), parts[2]))
+        # A colon-rich source may have many possible heads. Bound those too,
+        # staying below SQLite's conservative 999-bind limit.
+        for version in (1, 2) if has2 else (1,):
+            for offset in range(0, len(candidates), 100):
+                rows = candidates[offset:offset + 100]
+                if version == 2:
+                    numeric = []
+                    for row in rows:
+                        try:
+                            value = int(row[-1], 16)
+                        except ValueError:
+                            continue
+                        numeric.append((*row[:-1], value))
+                    rows = numeric
+                if not rows:
+                    continue
+                values = ','.join('(?,?,?,?,?,?,?)' for _ in rows)
+                prefix = 'WITH wanted(pos,rank,kind,source,skey,revision,hash) AS (VALUES ' + values + ') '
+                if version == 1:
+                    query = ("SELECT w.pos,w.rank,dk.v,ds.v,a.source_key FROM wanted w "
+                             "JOIN archive_dims dk ON dk.v=w.kind JOIN archive_dims ds ON ds.v=w.source "
+                             "JOIN archive_rows a ON a.source=ds.id AND a.source_key=w.skey "
+                             "AND a.revision=w.revision AND a.kind=dk.id AND a.h10=w.hash "
+                             "WHERE a.rid_text IS NULL ORDER BY w.pos,w.rank")
+                else:
+                    query = ("SELECT w.pos,w.rank,dk.v,ds.v,g.source_key FROM wanted w "
+                             "JOIN archive_dims dk ON dk.v=w.kind JOIN archive_dims ds ON ds.v=w.source "
+                             "JOIN arch_segs g ON g.source=ds.id AND g.source_key=w.skey AND g.kind=dk.id "
+                             "JOIN arch_revs r ON r.seg=g.id AND r.revision=w.revision AND r.h=w.hash "
+                             "LEFT JOIN arch_text t ON t.rid=r.rid WHERE t.record_id IS NULL "
+                             "ORDER BY w.pos,w.rank")
+                for pos, rank, kind, source, skey in con.execute(prefix + query, [x for row in rows for x in row]):
+                    out.setdefault(batch[pos], {'kind': kind, 'source': source, 'source_key': skey})
+        for version in (1, 2) if has2 else (1,):
+            missing = [rid for rid in batch if rid not in out]
+            if not missing:
+                break
+            marks = ','.join('?' for _ in missing)
+            if version == 1:
+                query = ("SELECT a.rid_text,dk.v,ds.v,a.source_key FROM archive_rows a "
+                         "JOIN archive_dims dk ON dk.id=a.kind JOIN archive_dims ds ON ds.id=a.source "
+                         f"WHERE a.rid_text IN ({marks})")
+            else:
+                query = ("SELECT t.record_id,dk.v,ds.v,g.source_key FROM arch_text t "
+                         "JOIN arch_revs r ON r.rid=t.rid JOIN arch_segs g ON g.id=r.seg "
+                         "JOIN archive_dims dk ON dk.id=g.kind JOIN archive_dims ds ON ds.id=g.source "
+                         f"WHERE t.record_id IN ({marks})")
+            for rid, kind, source, skey in con.execute(query, missing):
+                out.setdefault(rid, {'kind': kind, 'source': source, 'source_key': skey})
+    return out
+
+
 def _archived_rid(con, record_id):
     if not record_id or not _has_tables(con):
         return None

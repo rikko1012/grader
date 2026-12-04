@@ -9,6 +9,14 @@ from itertools import combinations
 from .contracts import parse_utc
 
 
+def settlement_confirmed(book, league):
+    """gradecore.book_rules.confirmed(book, league): was this book's own player-prop settlement rule for this league read?
+    The pricing boundary sports/board_view (ue-1204 exact-line book evidence) asks through, so board_view itself never
+    imports gradecore (gradecore/tests/test_core.py lists the files that may). Lazy import, as build()."""
+    from gradecore import book_rules
+    return book_rules.confirmed(book, league)
+
+
 def build(items, now, validated=None, rules=None, limit=20000):
     from gradecore.market_tools import Quote, compare_pair, expected_value
     validated=validated or {};rules=rules or {}

@@ -153,6 +153,7 @@ def test_a_pass_refused_for_memory_runs_before_the_c2_fit(monkeypatch, journal):
     """Cohort-1 passes come first: a pass refused for memory keeps its place, so when headroom returns the next spawn is
     that pass (at its 300 s retry), not the c2 fit (which could hold the single child slot for up to FIT_TIMEOUT). The c2
     fit starts once that pass has finished."""
+    monkeypatch.setenv("SCOUT_DOTA_UD", "0")   # offline: Capture.once must not read the live Underdog feed (a real match <2 h away defers the c2 fit; CI 2026-12-04)
     monkeypatch.setenv('SCOUT_DOTA_FORECAST_JOB', '1')
     monkeypatch.setenv(C2_FLAG, '1')
     monkeypatch.delenv(F.FLAG, raising=False)

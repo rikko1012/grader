@@ -12,6 +12,7 @@
   var GATE_N = 300;                                    // sports/model/learning.py forward gate F: >= 300 settled props
   var St = root.SportsStats || (typeof require !== "undefined" ? require("./stats.js") : null);
   function validationState(n) { return St.validationState(n, GATE_N); }   // "1,566 settled (minimum 300) · under review"
+  var WITHHELD_WHY = "Grader shows no chance on this line, so it cannot be tracked";
   var HELP = "Add to slip builds a draft you can copy in Slip Studio. Track pick records this pick now, at this exact line (stake 0).";
   var RESULT_WORD = {win: "Won", loss: "Lost", push: "Push", "void": "Void", unresolved: "Not settled yet"};
 
@@ -91,6 +92,12 @@
       return {league: k, current: k === lg, wlp: recordLine(r), hit: r.hit_rate, decided: r.decided || 0, open: r.open || 0, voided: r["void"] || 0};
     });
   }
+  function legEvent(P, m, q) {                        // rs-1204: a player-card leg carries its OWN game's start / opponent
+    var ne = P && P.next_event, id = m && m.event_id;   // (next_event is the next game not started - not every quote's game)
+    var ev = (P && P.events && id && P.events[id]) || (ne && id && ne.event_id === id ? ne : null);
+    return {start_utc: ev ? ev.start_utc : ((q && q.listed_start_utc) || null),
+            event_ref: ev && ev.opponent ? (ev.home ? "vs " : "@ ") + ev.opponent.abbr : null};
+  }
   function onlyLeague(ps, lg) {                        // defence in depth: the list never mixes leagues or shows test rows
     return (ps || []).filter(function (p) { return (!lg || !p.league || p.league === lg) && !p.test; });
   }
@@ -104,7 +111,7 @@
 
   var api = {GATE_N: GATE_N, HELP: HELP, sideChoices: sideChoices, preselect: preselect, tabOf: tabOf, summary: summary,
              trackedText: trackedText, chanceText: chanceText, resultText: resultText, moveText: moveText, validationLines: validationLines,
-             records: records, recordLine: recordLine, onlyLeague: onlyLeague};
+             records: records, recordLine: recordLine, onlyLeague: onlyLeague, legEvent: legEvent};
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
 
   // ------------------------------------------------------------------------------------------- card actions
@@ -217,7 +224,7 @@
       '<div class="sw-small sw-muted">' + esc(r.detail) + "</div>" + moveHtml(p) + "</div></div>" +
       '<dl class="sw-mp-dl"><div><dt>Recorded line</dt><dd>' + esc(side + " " + line(p.line)) + "</dd></div>" +
       "<div><dt>Tracked</dt><dd>" + esc(trackedText(p.tracked_at)) + "</dd></div>" +
-      "<div><dt>Chance shown</dt><dd>" + esc(c.chance) + ' <span class="sw-faint">(' + esc(c.source) + ")</span></dd></div>" +
+      "<div><dt>Model estimate when tracked</dt><dd>" + esc(c.chance) + ' <span class="sw-faint">(' + esc(c.source) + ")</span></dd></div>" +
       "<div><dt>Grade when tracked</dt><dd>" + (p.grade_shown && Lb() ? Lb().gradeHtml(p.grade_shown, p.side, null) : "—") + "</dd></div>" +
       "<div><dt>Stake</dt><dd>0</dd></div></dl>" +
       // ct-1b (owner 2026-11-08): NBA / NFL letters are released - the model's validation state ("Projection only -
@@ -315,8 +322,10 @@
   function renderActions(c) {
     var A = app(), lg = (A && A.state && A.state.lg) || "nba", m = c.market, q = c.quote, f = c.forecast, legs = {}, why = {};
     if (!q) return "";
+    // cw-1204: a held line whose chance is withheld is never tracked or put on a slip (= the server's chance_withheld refusal)
+    if (root.SportsRows && root.SportsRows.chanceWithheld(q)) return actions({}, {over: WITHHELD_WHY, under: WITHHELD_WHY}, {compact: true});
     if (c.player) {                                    // player card
-      var P = c.player, ne = P.next_event, sides = {};
+      var P = c.player, ge = legEvent(P, m, q), sides = {};
       if (q.platform === "kalshi") return "";
       (q.sides || []).forEach(function (x) { sides[x.side] = x; });
       if (q.variant === "one_sided") return oneSidedHtml(!!(sides.over && sides.over.offered));   // owner 2026-11-06 (cap-2)
@@ -324,9 +333,8 @@
         if (!(sides[x] && sides[x].offered)) { why[x] = (x === "over" ? "Over" : "Under") + " is not offered on " + bookName(q.platform); return; }
         legs[x] = makeLeg({platform: q.platform, record_id: q.record_id, forecast_id: f ? f.forecast_id : q.forecast_id,
           forecast: f, cal: q.cal || q.ca, side: x, grade: gradeOf(q, x), grade_nv: q.x && q.x.nv, line: q.line, variant: q.variant, multiplier: sides[x].multiplier,
-          start_utc: ne ? ne.start_utc : q.listed_start_utc, player_id: P.player_id, player: P.player, team: m.team,
-          stat: m.stat, stat_label: m.stat_label, event_id: m.event_id,
-          event_ref: ne && ne.opponent ? (ne.home ? "vs " : "@ ") + ne.opponent.abbr : null}, lg);
+          start_utc: ge.start_utc, player_id: P.player_id, player: P.player, team: m.team,
+          stat: m.stat, stat_label: m.stat_label, event_id: m.event_id, event_ref: ge.event_ref}, lg);
       });
       return actions(legs, why);
     }

@@ -100,4 +100,7 @@ def test_no_member_surface_imports_the_archive():
     readers = sorted(f.name for f in root.glob("*.py") if f.name not in ("pregame_news.py", "scheduler.py")
                      and "pregame_news" in f.read_text(encoding="utf-8"))
     assert readers == ["availability.py"], readers
-    assert not [f.name for f in (root / "model").glob("*.py") if "pregame_news" in f.read_text(encoding="utf-8")]
+    # ro-1 input CAPTURE (2026-12-04, plan role_model_1204 step 3): the one model module that reads the archive, read-only,
+    # into shadow.db only; no forecast / grade / board reads it and only forward.py's shadow hook imports it
+    # (sports/tests/test_ro1.py pins the forecasts and the board byte-identical with it off and on)
+    assert [f.name for f in (root / "model").glob("*.py") if "pregame_news" in f.read_text(encoding="utf-8")] == ["ro1.py"]

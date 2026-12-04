@@ -179,7 +179,7 @@ def test_iter_offers_by_stat_unchanged_by_the_index(db):
 
 
 def test_migration_8_is_additive_and_applied(db):
-    assert store._level(db) == 8
+    assert store._level(db) == store.MIGRATIONS[-1][0] >= 8      # applied (fc-confirm-1204 added migration 9 after it)
     names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'index'")}
     assert {"records_offer_seen", "records_current_stat"} <= names
     for st in dict(store.MIGRATIONS)[8]:
@@ -264,6 +264,10 @@ def test_model_forward_writes_identical_forecasts_with_and_without_the_new_index
         if isinstance(x, list):
             return [strip(v) for v in x]
         return x
+    # ro-1 capture (shadow.db only) is change-only into the ONE shadow.db both runs share: the second run finds its rows
+    # already written, so only its own counters differ (test_ro1 pins forecasts + board with the capture off and on)
+    for o in (out_new, out_old):
+        o["leagues"]["nba"].pop("shadow_ro1", None)
     lg_new, lg_old = strip(out_new["leagues"]["nba"]), strip(out_old["leagues"]["nba"])
     assert lg_new == lg_old and sum(lg_new["written"].values()) == len(new_rows)
     old.close()

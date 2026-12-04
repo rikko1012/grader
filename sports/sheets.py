@@ -123,7 +123,8 @@ def sheet_markets(player_file, history_games, platform, events, now):
             continue
         scout = [fid for fid in {q.get("forecast_id") for q in row.get("quotes") or []} - {None}
                  if forecasts.get(fid, {}).get("kind") in ("scout", "informed")]
-        src = max(scout, key=lambda x: forecasts[x].get("forecast_at") or "") if scout else None
+        src = snapshots.newest_view([forecasts[x] for x in scout])     # = snapshots.scout_line_reads (fc-confirm-1204)
+        src = src["forecast_id"] if src else None
         read = _reader(src, forecasts, fdetail) if src else None
         qs = []
         for q in lines:
@@ -177,7 +178,11 @@ def sheet_markets(player_file, history_games, platform, events, now):
                                             list(l10[:4]) if l10 else None, (src.get("detail") or {}).get("interval"),
                                             raw=raw, view=vr if history_games is not None else None, now=now,
                                             platform=cq.get("p"), own_po=board_view.own_chance(cq),
-                                            model_pp=(ca or {}).get("pp", pp or 0.0), calfb=calfb)
+                                            model_pp=(ca or {}).get("pp", pp or 0.0), calfb=calfb,
+                                            # ue-1204 / cw-1204: the source forecast's model and reason codes (the
+                                            # sheet's quotes are one platform: no exact-line book text, the static one)
+                                            model=src.get("model_version") or "sm-1",
+                                            reason_codes=src.get("reason_codes"))
         markets_out.append({**({"nv": nv} if nv else {}), "k": row["key"], "e": row["event_id"], "pid": row["player_id"],
                             "n": row.get("player"),
                             "pos": row.get("position"), **({"ro": row["role"]} if row.get("role") else {}), "tm": row.get("team"), "tid": row.get("team_id"),
@@ -365,10 +370,32 @@ def main(argv=None):
                 out["without"] = {lg: st.run(f"without:{lg}", lambda lg=lg: without.build_if_stale(con, lg, force=a.force))
                                   for lg in a.leagues}
             if a.only == "results" or (a.only is None and not a.skip_results):
-                out["results"] = st.run("results", lambda: results_public.build_if_stale(con, force=a.force))
+                out["results"] = st.run("results", lambda: _public_results(con, force=a.force))
     st.done()
     print(json.dumps(out, indent=1, default=str))
     return out
+
+
+def _public_results(con, force=False):
+    """Locate a slow background rebuild without changing its budget or scoring.
+
+    The scheduler already kills this isolated job after 900s. Stack-only output
+    every two minutes identifies the actual read/calculation blocking it; it
+    never includes row values, credentials, or a database export.
+    """
+    import faulthandler
+    from . import results_public
+    armed = False
+    try:
+        try:
+            faulthandler.dump_traceback_later(120, repeat=True)
+            armed = True
+        except (RuntimeError, ValueError, OSError):
+            pass  # Some embedded/test stderr streams have no file descriptor.
+        return results_public.build_if_stale(con, force=force)
+    finally:
+        if armed:
+            faulthandler.cancel_dump_traceback_later()
 
 
 if __name__ == "__main__":

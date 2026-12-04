@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import capabilities, config, identity, store
+from .. import capabilities, config, identity, started_games, store
 from ..contracts import ContractError, Forecast, now_utc, parse_utc
 from . import (GRADE_POLICY_VERSION, MARKET_INFORMED_VERSION, MODEL_VERSION, STAKE_POLICY_VERSION, datasets, dists,
                featurize, grade_policy, market, model, nflfix, study)
@@ -181,6 +181,8 @@ def upcoming_rows(scon, hcon, league, now):
         for r in hcon.execute("SELECT gsis_id, espn_id FROM nfl_ids WHERE espn_id IS NOT NULL AND espn_id != ''"):
             gsis.setdefault(str(r["espn_id"]), []).append(r["gsis_id"])
     pos = upcoming_positions(hcon, league)
+    # rs-1204: newest STARTED game per team (in progress / final not yet in the history) -> rest of the next game
+    last_started = started_games.last_started_by_team(events.values(), now) if started_games.on() else None
     rows, idmap, skipped = {}, {}, {}
     # Historical offers cannot create an upcoming player row. Read the current
     # revision for upcoming events, without a history-size-dependent row cap.
@@ -219,6 +221,9 @@ def upcoming_rows(scon, hcon, league, now):
             continue
         rows[key] = {"game_id": gid, "player_id": pid, "team": team, "opp": opp, "home": home,
                      "start_utc": ev.start_utc, "position": pos.get(pid, ""), **extra}
+        if last_started is not None:                   # rs-1204 (keys absent with SPORTS_REST_STARTED_1204=0)
+            rows[key]["prev_started_utc"] = last_started.get(team_id)
+            rows[key]["opp_prev_started_utc"] = last_started.get(opp_id)
         idmap[key] = pid
     return list(rows.values()), idmap, skipped
 
@@ -393,6 +398,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     rec2 = _nflv2_recorder(scon, hcon, league, forecast_at, up, rec)           # sm-nfl-2 SHADOW (REGISTER A6 6)
     rec3 = _sn1_recorder(league, forecast_at)                                  # sn-1 SHADOW (REGISTER A11 2)
     rec4 = _nrm1_recorder(league, forecast_at)                                 # nrm-1 SHADOW (REGISTER A12 2)
+    rec5 = _ro1_recorder(hcon, league, forecast_at, art["sha"], len(art["markets"]))   # ro-1 CAPTURE (proposed A15)
     tw = _tw1(league, art["sha"])                                             # tw-1 per-market layer (REGISTER A7 8)
     f12 = (nflfix.F12Recorder(forecast_at) if league == "nfl" and (nflfix.f12_on() or nflfix.rush1_on())
            else None)                                                         # F12 / rush-1 SHADOW log (both off)
@@ -402,7 +408,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     targets = _target_slate_by_market(scon, league, (key[0] for key in idmap), art["markets"])
     cur_hl, df = None, None
     for mk in _ordered(league, art["markets"]):
-        sh_items, sm1_probs = [], {}
+        sh_items, sm1_probs, ro1_items = [], {}, []
         am = art["markets"][mk]
         hl = tuple(am["half_lives"])
         if hl != cur_hl:
@@ -524,6 +530,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                     # the mc-1 consensus written in this same run is the saved market quote of the shadow (flag on only)
                     mc = next((w[1] for w in written if w[0] == market.VERSION_CONSENSUS), None)
                     capture(scon, 'sports', fcx, o, events[o.event_id].start_utc if o.event_id in events else None, mc)
+                if name == "sm-1" and rec5 is not None:   # ro-1 capture: the exact live revision (read-only link)
+                    ro1_items.append((rid, o, gk, urow["team"], res["record_id"], res["status"], fcx))
                 if res["status"] == "inserted":
                     icon.execute("INSERT OR IGNORE INTO inputs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                  (fcx.forecast_id, name, league, mk, rid, art["sha"], forecast_at,
@@ -545,6 +553,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             rec3.market(mk, df, hl, rowpos, sh_items, events, base_of, pmf_of)
         if rec4 is not None:
             rec4.market(mk, df, hl, rowpos, sh_items, events, base_of, pmf_of)
+        if rec5 is not None:
+            rec5.market(scon, mk, ro1_items, events, icon)   # icon read only: is the revision still the served one
         log({"league": league, "market": mk, "written": out["written"]})
     if league == "nba" and capabilities.nba_stats8_markets():
         try:                                     # NBA_STATS8=1 only: nba8-1 for the passed stats; never breaks sm-1
@@ -568,6 +578,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         out["shadow_sn1"] = rec3.close()
     if rec4 is not None:
         out["shadow_nrm1"] = rec4.close()
+    if rec5 is not None:
+        out["shadow_ro1"] = rec5.close()
     return out
 
 
@@ -815,6 +827,35 @@ def _nrm1_recorder(league, forecast_at):
         return nrm1.Recorder(forecast_at, art=art) if art is not None else None
     except Exception:                                    # noqa: BLE001
         return None
+
+
+class _Ro1Failed:
+    """ro-1 could not start this run (shadow.db lock / permissions / pgn-1 open ...): captures nothing, but close() reports
+    the error so fwd's ro1_capture shows 'failing' apart from 'switched off' (combined-1204 review). sm-1 is unaffected."""
+
+    def __init__(self, error):
+        self.error = error
+
+    def market(self, *a, **k):
+        return 0
+
+    def close(self):
+        return {"model_version": "ro-1", "enabled": True, "error": self.error, "errors": 1}
+
+
+def _ro1_recorder(hcon, league, forecast_at, sm1_sha, n_markets=None):
+    """The ro-1 pregame-input CAPTURE recorder for NBA / NFL (sports/model/ro1.py); None for another league or with
+    SPORTS_SHADOW_RO1=0; on a start-up error a _Ro1Failed stub that captures nothing and reports the error at close (sm-1 is
+    never affected). Writes ro1_* tables of shadow.db only."""
+    if league not in ("nba", "nfl"):
+        return None
+    try:
+        from . import ro1
+        if not ro1.enabled():
+            return None
+        return ro1.Recorder(league, hcon, forecast_at, sm1_sha, n_markets=n_markets)
+    except Exception as e:                               # noqa: BLE001
+        return _Ro1Failed(f"{type(e).__name__}: {str(e)[:160]}")
 
 
 def _shadow_recorder(scon, hcon, league, forecast_at, absences, up):

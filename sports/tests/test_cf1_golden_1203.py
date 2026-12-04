@@ -26,10 +26,18 @@ def _canon(o):
     return json.loads(json.dumps(o, sort_keys=True, default=str))
 
 
-def _run(lg, tmp_path, monkeypatch, role_guard=False):
+def _run(lg, tmp_path, monkeypatch, role_guard=False, ue=False, cwb=False, price_age=False):
     # rg-1203 (2026-12-03) is pinned by test_role_guard_changes_only_one_held_quote_in_the_golden below; the cf-1 / n4s-1
-    # goldens were reviewed before it and replay with it off
+    # goldens were reviewed before it and replay with it off. ue-1204 / cw-1204 (2026-12-04) likewise: pinned by
+    # test_ue1204_cw1204_on_the_saved_boards below (and sports/tests/test_unsupported_hold_1204.py on the live QB rows)
     monkeypatch.setenv("SPORTS_ROLE_GUARD", "1" if role_guard else "0")
+    monkeypatch.setenv("SPORTS_UNSUPPORTED_HOLD", "1" if ue else "0")
+    monkeypatch.setenv("SPORTS_CHANCE_WITHHOLD", "1" if ue else "0")
+    # cw-1204b (Amendment 2, 2026-12-04: every held NFL / NBA quote) replays OFF here; pinned by
+    # sports/tests/test_cw_all_held_1204b.py::test_cw1204b_on_the_saved_boards
+    monkeypatch.setenv("SPORTS_CW_ALL_HELD", "1" if cwb else "0")
+    # po-1204 (R3, 2026-12-04) likewise: pinned by test_price_age_hold_changes_only_old_non_pickem_quotes below
+    monkeypatch.setenv("SPORTS_PRICE_AGE_HOLD_1204", "1" if price_age else "0")
     pipe.production_containment(monkeypatch)
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / lg)
     cal.reset_cache()
@@ -135,3 +143,60 @@ def test_role_guard_changes_only_one_held_quote_in_the_golden(tmp_path, monkeypa
     assert (qg.get("x") or {}).get("b") == "cap" and not (qg.get("x") or {}).get("ln") and not (qg.get("x") or {}).get("gr")
     assert qo["x"]["b"] == "role_low" and not qo["x"].get("ln") and not qo["x"].get("gr")
     assert {k: v for k, v in qo.items() if k != "x"} == {k: v for k, v in qg.items() if k != "x"}
+
+
+def test_ue1204_cw1204_on_the_saved_boards(tmp_path, monkeypatch):
+    """ue-1204 / cw-1204 on (with rg-1203) on the saved Dec 2 boards: NBA is byte-identical to its rg-1203 run (both rules
+    are NFL only). These boards carry no forecast reason codes, so ue-1204 cannot fire; on NFL the only change is cw-1204's
+    mark x.wh on quotes that are already held and meet rg-1203's role condition at >= 0.85."""
+    nba_rg = _run("nba", tmp_path / "a", monkeypatch, role_guard=True)
+    assert _run("nba", tmp_path / "b", monkeypatch, role_guard=True, ue=True) == nba_rg
+    nfl_rg = _run("nfl", tmp_path / "c", monkeypatch, role_guard=True)
+    nfl_on = _run("nfl", tmp_path / "d", monkeypatch, role_guard=True, ue=True)
+    for k in sorted(nfl_rg):
+        if k != "quotes":
+            assert nfl_on[k] == nfl_rg[k], k
+    marked = 0
+    for mo, mg in zip(nfl_on["quotes"], nfl_rg["quotes"]):
+        for qo, qg in zip(mo["q"] + mo["kn"], mg["q"] + mg["kn"]):
+            if qo == qg:
+                assert "wh" not in (qo.get("x") or {})
+                continue
+            assert {k: v for k, v in qo.items() if k != "x"} == {k: v for k, v in qg.items() if k != "x"}
+            assert qg["x"].get("b") and qo["x"] == dict(qg["x"], wh="cw-1204")
+            marked += 1
+    held = sum(1 for m in nfl_rg["quotes"] for q in m["q"] + m["kn"] if (q.get("x") or {}).get("b"))
+    assert held == 1 and marked == 1                    # the board's one held quote is an rg-1203 role_low: it is marked
+
+
+def _age(seen, now):
+    return board_view.price_age_s(seen, now)
+
+
+def test_price_age_hold_changes_only_old_non_pickem_quotes(tmp_path, monkeypatch):
+    """po-1204 (R3) on the saved Dec 2 boards: a quote changes only when it is a non-pick'em price last seen more than
+    EV_STALE_S before the board was built and nothing held it yet - and it changes only to the price-age hold (no side,
+    letter, stake or leg; NBA keeps hs-1's inspectable side). Every other quote and key is byte-identical."""
+    lim = board_view.price_max_age_s()
+    for lg in ("nba", "nfl"):
+        off = _run(lg, tmp_path / ("off_" + lg), monkeypatch)
+        on = _run(lg, tmp_path / ("on_" + lg), monkeypatch, price_age=True)
+        now = FIX["boards"][lg]["built_at"]
+        changed = 0
+        for mo, mf in zip(on["quotes"], off["quotes"]):
+            for qo, qf in zip(mo["q"] + mo["kn"], mf["q"] + mf["kn"]):
+                assert {k: v for k, v in qo.items() if k != "x"} == {k: v for k, v in qf.items() if k != "x"}
+                xf = qf.get("x") or {}
+                old = not board_view.is_pickem(qf["p"]) and (_age(qf["t"], now) is None or _age(qf["t"], now) > lim)
+                if not old or not qf.get("x") or xf.get("b"):
+                    assert qo == qf
+                    continue
+                want = {"b": "price_old", "t": board_view.PRICE_AGE_TEXT, "v": "po-1204"}
+                if lg == "nba" and xf.get("ln"):
+                    want["hs"] = xf["ln"]
+                assert qo["x"] == want
+                changed += 1
+        for k in ("shown", "cal_quotes"):
+            assert on[k] == off[k], k
+        if changed == 0:
+            assert on == off

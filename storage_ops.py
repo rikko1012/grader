@@ -72,6 +72,7 @@ DIGEST_TIME_S = 120.0               # E6: one call stops after this long and say
 TRIM_FREE_MARGIN = 64 * MIB         # a cut needs free disk >= tail + this
 BOUNDARY_SCAN_MAX = 64 * MIB        # the cut-point search looks back at most this far for a newline
 TABLES_TTL_S = 600
+TABLES_TIME_S = 5.0                 # admin diagnostics must not hold a request for a full-store scan
 LIVE_NAME = "comparison_snapshots.jsonl"
 ARCHIVE_SUB = "comparison_archive"
 MANIFEST_NAME = "manifest.jsonl"
@@ -875,6 +876,44 @@ def ml_digest(q):
         _IO_LOCK.release()
 
 
+def _page_totals(con, deadline):
+    """Stream dbstat pages: SQL GROUP BY may scan the whole virtual table before yielding.
+
+    Check between pages as well as SQLite instructions; never publish partial totals.
+    Memory is proportional to schema objects, not database pages.
+    """
+    if time.monotonic() >= deadline:
+        raise TimeoutError("storage diagnostic budget exceeded")
+    totals = {}
+    cur = con.execute("SELECT name, payload, unused, pgsize FROM dbstat")
+    try:
+        while True:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("storage diagnostic budget exceeded")
+            row = cur.fetchone()
+            if row is None:
+                break
+            name, payload, unused, size = row
+            entry = totals.setdefault(name, dict(name=name, pages=0, payload=0, unused=0, bytes=0))
+            entry["pages"] += 1
+            entry["payload"] += payload
+            entry["unused"] += unused
+            entry["bytes"] += size
+    finally:
+        cur.close()
+    return sorted(totals.values(), key=lambda x: x["bytes"], reverse=True)
+
+
+def _row_extent(con, table):
+    # Keep one read snapshot, but allow SQLite's Count and endpoint-seek paths.
+    # A combined count/min/max aggregate walks every row, including wide records.
+    if table not in ML_TABLES:
+        raise ValueError("unknown moneyline table")
+    return con.execute(f"SELECT (SELECT count(*) FROM {table}), "
+                       f"(SELECT min(rowid) FROM {table}), "
+                       f"(SELECT max(rowid) FROM {table})").fetchone()
+
+
 def ml_tables(q):
     """E4. (status, dict): page / payload split per table + index (dbstat when compiled in), rows + rowid range per
     table, the freelist, the WAL size and the schema. Cached TABLES_TTL_S (refresh=1 re-reads)."""
@@ -884,9 +923,12 @@ def ml_tables(q):
         return _busy()
     try:
         t0 = time.time()
+        deadline = time.monotonic() + TABLES_TIME_S
         db, _ = ml_paths()
         con = _ml_ro()
         try:
+            con.execute("PRAGMA busy_timeout=100")
+            con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
             out = {"db_bytes": db.stat().st_size, "page_size": con.execute("PRAGMA page_size").fetchone()[0],
                    "page_count": con.execute("PRAGMA page_count").fetchone()[0],
                    "freelist_count": con.execute("PRAGMA freelist_count").fetchone()[0]}
@@ -898,18 +940,17 @@ def ml_tables(q):
             out["tables"] = {}
             for t in ML_TABLES:
                 if t in names:
-                    c, lo, hi = con.execute(f"SELECT count(*), min(rowid), max(rowid) FROM {t}").fetchone()
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("storage diagnostic budget exceeded")
+                    c, lo, hi = _row_extent(con, t)
                     out["tables"][t] = {"rows": c, "min_rowid": lo, "max_rowid": hi}
             try:
-                out["dbstat"] = [dict(zip(("name", "pages", "payload", "unused", "bytes"), r)) for r in con.execute(
-                    "SELECT name, count(*), sum(payload), sum(unused), sum(pgsize) FROM dbstat GROUP BY name ORDER BY sum(pgsize) DESC")]
+                out["dbstat"] = _page_totals(con, deadline)
             except sqlite3.Error as e:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("storage diagnostic budget exceeded") from e
                 out["dbstat"] = None
                 out["dbstat_error"] = str(e)[:120]
-                if "ml_forecasts" in names:
-                    cols = [r[1] for r in con.execute("PRAGMA table_info(ml_forecasts)")]
-                    expr = " + ".join(f"coalesce(length({c}), 0)" for c in cols)
-                    out["ml_forecasts_payload_bytes"] = con.execute(f"SELECT sum({expr}) FROM ml_forecasts").fetchone()[0]
         finally:
             con.close()
         out["took_s"] = round(time.time() - t0, 2)
@@ -918,7 +959,11 @@ def ml_tables(q):
         return 200, out
     except Refused as r:
         return r.code, r.body
+    except TimeoutError:
+        return 503, {"error": "Storage diagnostic time budget exceeded", "complete": False}
     except sqlite3.Error as e:
+        if time.monotonic() >= deadline:
+            return 503, {"error": "Storage diagnostic time budget exceeded", "complete": False}
         return 500, {"error": f"{type(e).__name__}: {str(e)[:200]}"}
     finally:
         _IO_LOCK.release()
@@ -928,7 +973,7 @@ def ml_tables(q):
 DB_TABLES_NAMES = ("picks.db", ".cache/learning.db", ".cache/thunderpick.db", ".cache/cache.db", ".cache/hltv_store.db",
                    ".cache/slip_studio.db")
 DB_TABLES_TTL_S = 1800
-DB_TABLES_TIME_S = 90.0
+DB_TABLES_TIME_S = 5.0
 _DBT = {}
 
 
@@ -949,9 +994,10 @@ def db_tables(q):
     if not _IO_LOCK.acquire(blocking=False):
         return _busy()
     t0 = time.time()
+    deadline = time.monotonic() + DB_TABLES_TIME_S
     try:
-        con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=5)
-        con.set_progress_handler(lambda: 1 if time.time() - t0 > DB_TABLES_TIME_S else 0, 100000)
+        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.1)
+        con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
         try:
             ps = con.execute("PRAGMA page_size").fetchone()[0]
             out = {"name": name, "db_bytes": path.stat().st_size, "page_size": ps,
@@ -961,9 +1007,10 @@ def db_tables(q):
             wal = path.with_name(path.name + "-wal")
             out["wal_bytes"] = wal.stat().st_size if wal.exists() else 0
             try:
-                out["dbstat"] = [dict(zip(("name", "pages", "payload", "unused", "bytes"), r)) for r in con.execute(
-                    "SELECT name, count(*), sum(payload), sum(unused), sum(pgsize) FROM dbstat GROUP BY name ORDER BY sum(pgsize) DESC")]
+                out["dbstat"] = _page_totals(con, deadline)
             except sqlite3.Error as e:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("storage diagnostic budget exceeded") from e
                 out["dbstat"] = None
                 out["dbstat_error"] = str(e)[:120]
         finally:
@@ -972,7 +1019,11 @@ def db_tables(q):
         out["checked_at"] = _now_iso()
         _DBT[name] = {"at": time.time(), "body": out}
         return 200, out
+    except TimeoutError:
+        return 503, {"error": "Storage diagnostic time budget exceeded", "complete": False}
     except sqlite3.Error as e:
+        if time.monotonic() >= deadline:
+            return 503, {"error": "Storage diagnostic time budget exceeded", "complete": False}
         return 500, {"error": f"{type(e).__name__}: {str(e)[:200]}"}
     finally:
         _IO_LOCK.release()
