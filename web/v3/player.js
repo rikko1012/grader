@@ -1031,8 +1031,10 @@
     addIn(dec, 'v3p-lh', lineHeadHtml(r), sel, true);
     addIn(dec, 'v3p-lmeta', lineMetaHtml(r), sel, false);
     var act = dec.querySelector(':scope > .h-dec-act');
-    addIn(dec, 'v3p-facts', factsHtml(r, doc, st), act, !L2);   /* layout 2: the Add button sits right under chance / grade / stake; projection, gap and the book-implied chance follow it */
-    addIn(dec, 'v3p-hits', L2 ? '' : hitsHtml(r, doc, st), null);   /* layout 2: the chart's L5 / L10 / L20 and the Overview's tiles carry these once */
+    addIn(dec, 'v3p-facts', L3 ? '' : factsHtml(r, doc, st), act, !L2);
+    addIn(dec, 'v3p-cmp3', L3 ? cmp3Html(r, doc, st) : '', act, false);
+    addIn(dec, 'v3p-sel3', L3 ? sel3Html(r, st) : '', dec.firstElementChild && !dec.firstElementChild.classList.contains('v3p-sel3') ? dec.firstElementChild : null, true);   /* layout 2: the Add button sits right under chance / grade / stake; projection, gap and the book-implied chance follow it */
+    addIn(dec, 'v3p-hits', LX ? '' : hitsHtml(r, doc, st), null);   /* layout 2: the chart's L5 / L10 / L20 and the Overview's tiles carry these once */
     var ch = dec.querySelector(':scope > .h-dec-chance'), side = st && st.side ? st.side.toLowerCase() : '';
     if (ch) {
       var lean = leanOnly(r) && r.scout.side === side;
@@ -1055,7 +1057,10 @@
       };
       if (b) {
         var fin = isFinite(parseFloat(b.textContent));
-        if (L2 && r.sport !== 'dota' && !r.dota_estimate) {   /* the Dota strip keeps its owner-approved "Model estimate" caption */
+        if (L3 && r.sport !== 'dota' && !r.dota_estimate) {
+          lab('v3p-cl', 'Grader estimate', b, true);
+          lab('v3p-me', fin ? esc('chance of ' + (word ? word + ' ' : '') + (r.offer.line != null ? r.offer.line : '')) : r.scout && r.scout.chance_withheld ? 'Grader shows no chance on this line.' : '', b, false);
+        } else if (L2 && r.sport !== 'dota' && !r.dota_estimate) {   /* the Dota strip keeps its owner-approved "Model estimate" caption */
           lab('v3p-cl', 'Grader chance (model estimate)', b, true);
           lab('v3p-me', fin ? esc((word ? word + ' ' : '') + (r.offer.line != null ? r.offer.line : '')) : r.scout && r.scout.chance_withheld ? 'Grader shows no chance on this line.' : '', b, false);
         } else {
@@ -1089,7 +1094,7 @@
     if (r.sport === 'cs2' && doc) { var pool = mapPool(r, doc); if (pool.state === 'ok') sub = comboText(r, pool, (SEL[k] || []).filter(function (x) { return pool.by[x] && pool.by[x].n > 0; })); }
     if (!sub) sub = bookAge(r.offer);
     var slip = '<button type="button" class="sc-btn v3p-dock-slip" data-v3p="slip">Slip</button>';
-    if (L2) {
+    if (LX) {
       var hub = document.querySelector('#hub-decision [data-hub="detail-add"]'), note = document.querySelector('#hub-decision .h-dec-act small, #hub-decision > .h-dec-note');
       var on = hub && /\bis-on\b/.test(hub.className);
       var why = hub && hub.disabled && !on && note && note.textContent.trim() ? note.textContent.trim() : '';
@@ -1262,13 +1267,16 @@
        5 the hub's tabs; under them the research the lead used to carry: CS2 maps + combine + two-map history on Overview, the stat
          grid and the sample counts on Stats
      A withheld chance (scout.chance_withheld, cw-1204) prints "Grader shows no chance on this line." and never a number. */
-  var L2 = (function () {
+  var LAY = (function () {
     try {
-      var q = /[?&]card=([12])\b/.exec(location.search);
+      var q = /[?&]card=([123])\b/.exec(location.search);
       if (q) localStorage.setItem('scout-card-layout', q[1]);
-      return localStorage.getItem('scout-card-layout') === '2';
-    } catch (e) { return false; }
+      return localStorage.getItem('scout-card-layout') || '1';
+    } catch (e) { return '1'; }
   })();
+  /* cl-7 (owner 2026-12-03, "structural redesign"): layout 3 = selection rail + one research view at a time. It shares layout 2's data
+     helpers (LX) and none of its styles (class v3p-l3, web/v3/player3.css). Off by default: ?card=3. */
+  var L2 = LAY === '2', L3 = LAY === '3', LX = L2 || L3;
   var CHN = {}, CHSEL = {};
   /* cl-4: maps with an official photo on file (web/v3/photo/manifest.json); a map without one keeps the drawn art, and a photo that
      fails to load is removed so the tile falls back to its plain surface */
@@ -1364,7 +1372,7 @@
     var list = all.slice(0, n), vals = list.map(function (g) { return g.value; });
     var hi = niceTop(Math.max.apply(null, vals.concat(line != null ? [line] : [])) * 1.08);
     var sel = CHSEL[id] != null && CHSEL[id] < n ? CHSEL[id] : -1;   /* no bar picked until the member taps one */
-    var state = function (v) { return line == null ? '' : v === line ? 'is-push' : side ? ((side === 'over' ? v > line : v < line) ? 'is-hit' : 'is-miss') : v > line ? 'is-over' : 'is-under'; };
+    var state = function (v) { return line == null ? '' : v === line ? 'is-push' : L3 ? (v > line ? 'is-over' : 'is-under') : side ? ((side === 'over' ? v > line : v < line) ? 'is-hit' : 'is-miss') : v > line ? 'is-over' : 'is-under'; };
     var word = function (v) { return line == null ? '' : v === line ? 'Push at ' + line : (v > line ? 'Over ' : 'Under ') + line + ' by ' + raw(Math.abs(v - line)); };
     var pick = r.sport === 'lol' && POOLSEL[id] && window.ScoutArt ? window.ScoutArt.key('champ', POOLSEL[id]) : null;
     var hasPick = function (g) { return (g.champs || []).some(function (c) { return c && window.ScoutArt.key('champ', c) === pick; }); };
@@ -1397,14 +1405,16 @@
     }
     var seg = sizes.length > 1 ? '<div class="v3p-c2__seg" role="group" aria-label="Results shown">' + sizes.map(function (s) { return '<button type="button" data-v3p-n="' + s + '" aria-pressed="' + (Math.min(s, all.length) === n) + '">L' + s + '</button>'; }).join('') + '</div>' : '';
     var leg = function (c, label) { return '<span><i class="' + c + '"></i>' + esc(label) + '</span>'; };
-    var legend = line == null ? '' : (side ? leg('is-hit', cap1(side) + ' ' + line) + leg('is-miss', (side === 'over' ? 'Under ' : 'Over ') + line) : leg('is-over', 'Over ' + line) + leg('is-under', 'Under ' + line)) + (t && t.push ? leg('is-push', 'Push') : '');
+    var legend = line == null ? '' : L3 ? leg('is-over', 'Over ' + line) + leg('is-under', 'Under ' + line) + (t && t.push ? leg('is-push', 'Push') : '') : (side ? leg('is-hit', cap1(side) + ' ' + line) + leg('is-miss', (side === 'over' ? 'Under ' : 'Over ') + line) : leg('is-over', 'Over ' + line) + leg('is-under', 'Under ' + line)) + (t && t.push ? leg('is-push', 'Push') : '');
     var axis = '<div class="v3p-c2__axis" aria-hidden="true"><span style="--y:100%">' + esc(raw(hi)) + '</span><span style="--y:50%">' + esc(raw(hi / 2)) + '</span><span style="--y:0%">0</span></div>';
     return '<section class="v3p-c2" aria-label="Recent results against the line">'
       + '<header><div>' + title + sub + '</div>' + seg + '</header>'
       + '<div class="v3p-c2__sum" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
       + '<div class="v3p-c2__plot"' + (line != null ? ' style="--ln:' + (line / hi * 100).toFixed(1) + '%"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars" data-n="' + n + '">' + bars + '</div></div>'
       + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + '</p>'
-      + detail + '<p class="v3p-c2__foot"><span class="v3p-c2__legend">' + legend + '</span><span>Past results at today’s line. A past hit rate is not a predicted chance.</span></p></section>';
+      + detail + (L3 ? '<details class="v3p-c2__tbl"><summary>View as a table</summary><div class="v3p-c2__scroll"><table><thead><tr><th>Date</th><th>Opponent</th><th>' + esc(per || 'Period') + '</th><th class="r">' + esc(stat) + '</th><th class="r">Result</th></tr></thead><tbody>'
+        + list.map(function (g) { return '<tr><td>' + esc(shortDate(g.date) || '') + '</td><td>' + esc(g.opponent || '—') + '</td><td>' + esc((g.maps || []).map(mapName).join(', ') || '—') + '</td><td class="r sc-num">' + esc(raw(g.value)) + '</td><td class="r">' + esc(line == null ? '—' : g.value === line ? 'Push' : g.value > line ? 'Over' : 'Under') + '</td></tr>'; }).join('') + '</tbody></table></div></details>' : '')
+      + '<p class="v3p-c2__foot"><span class="v3p-c2__legend">' + legend + '</span><span>Past results at today’s line. A past hit rate is not a predicted chance.</span></p></section>';
   }
   /* cl-2: what the results say. One finding that supports the side, one that works against it, one thing that is context or could
      change the read. Each says its sample. The projection, the chance and the letter are in the line panel once and are not repeated
@@ -1444,6 +1454,141 @@
     if (!done && r.offer.moved_from != null && line != null) { item('is-ctx', 'Line moved', 'This line opened at <b class="sc-num">' + esc(r.offer.moved_from) + '</b> and is now <b class="sc-num">' + esc(line) + '</b>.', bookAge(r.offer)); done = true; }
     return out.length ? '<section class="v3p-k2" aria-label="What the results say"><h4>What the results say</h4><ul>' + out.join('') + '</ul></section>' : '';
   }
+  /* ================================================================ cl-7: layout 3 */
+  var T3 = {}, SAID = {}, FOLD3 = false;
+  /* the head of the selection: the side and line the member is looking at, the stat and period, and how old the price is. The hub's own
+     select, side toggle, chance, grade, stake and action follow it unchanged (their text and disabled states are the hub's). */
+  function sel3Html(r, st) {
+    var side = st && st.side ? st.side : '', line = r.offer.line;
+    return '<p class="v3p-sel3__eb">Selected line</p><h4 class="sc-num">' + esc((side ? side + ' ' : '') + (line != null ? line : '')) + '</h4><p class="v3p-sel3__mk">' + esc([r.market.stat_label, r.market.period_label].filter(Boolean).join(' · ')) + '</p>';
+  }
+  /* projection against the line on one labelled scale, then the book-implied chance, fenced off: a market price, not the estimate */
+  function cmp3Html(r, doc, st) {
+    var side = st && st.side ? st.side.toLowerCase() : '', proj = r.scout && r.scout.projection, ln = lineNum(r.offer.line), out = '';
+    if (num(proj) && ln != null) {
+      var gap = Math.round((proj - ln) * 10) / 10, span = Math.max(Math.abs(gap) * 2.4, ln * 0.12, 1), lo = Math.min(proj, ln) - span / 2, hi = Math.max(proj, ln) + span / 2;
+      var x = function (v) { return ((v - lo) / (hi - lo) * 100).toFixed(1); };
+      out += '<p class="v3p-cmp3__t"><b class="sc-num">' + esc(proj.toFixed(1)) + '</b> projected · ' + (gap === 0 ? 'at the ' + esc(ln) + ' line' : '<b class="sc-num">' + esc(Math.abs(gap).toFixed(1)) + '</b> ' + (gap > 0 ? 'above' : 'below') + ' the ' + esc(ln) + ' line') + '</p>'
+        + '<div class="v3p-scale3" role="img" aria-label="' + esc('Line ' + ln + ', projection ' + proj.toFixed(1)) + '"><span class="v3p-scale3__ax"></span><span class="v3p-scale3__gap" style="left:' + x(Math.min(proj, ln)) + '%;width:' + (Math.abs(proj - ln) / (hi - lo) * 100).toFixed(1) + '%"></span>'
+        + '<span class="v3p-scale3__m is-line" style="left:' + x(ln) + '%">Line ' + esc(ln) + '</span><span class="v3p-scale3__m is-proj" style="left:' + x(proj) + '%">Projection ' + esc(proj.toFixed(1)) + '</span></div>';
+    }
+    var mc = marketChance(r, doc, side);
+    if (mc) out += '<div class="v3p-mkt3"><b class="sc-num">' + esc(mc.v) + '</b><span>Book-implied chance' + (side ? ' of ' + esc(cap1(side)) : '') + '</span><small>' + esc((mc.full || mc.src) + ' · a market price, not the Grader’s estimate') + '</small></div>';
+    if (!out) return '';
+    var sumr = [num(proj) ? '<b class="sc-num">' + esc(proj.toFixed(1)) + '</b> projected' : '', mc ? 'book-implied <b class="sc-num">' + esc(mc.v) + '</b>' : ''].filter(Boolean).join(' · ');
+    return '<details class="v3p-fold3"' + (FOLD3 || !window.matchMedia || !window.matchMedia('(max-width:899px)').matches ? ' open' : '') + '><summary data-v3p-fold><span>' + sumr + '</span></summary>' + out + '</details>';
+  }
+  function tabs3Html(box, r, cur) {
+    var hubTabs = [].slice.call(box.querySelectorAll(':scope > .h-card-tabs [data-hub="card-tab"]')).map(function (b) { return [b.getAttribute('data-id'), b.textContent.trim()]; }).filter(function (t) { return t[0] && t[0] !== 'overview'; });
+    var list = [['results', 'Results']].concat(r.sport === 'cs2' ? [['maps', 'Maps']] : [], [['evidence', 'Evidence']], hubTabs);
+    return '<div class="v3p-tabs3__in" role="tablist" aria-label="Research">' + list.map(function (t) { return '<button type="button" role="tab" data-v3p-tab="' + esc(t[0]) + '" aria-selected="' + (t[0] === cur) + '">' + esc(t[1]) + '</button>'; }).join('') + '</div>';
+  }
+  /* evidence: what supports the side, what works against it, and context. Every item says its sample and whether it moved the grade. */
+  function ev3Html(r, doc, st, id, brief) {
+    if (!doc) return '';
+    var all = series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), sc = r.scout || {}, up = side === 'under' ? -1 : 1;
+    var unit = function (n) { return unitOf(r, n); }, cand = [], ctx = [], RES = 'Research · not in the grade';
+    if (all.length && line != null) {
+      var n = chartN(id, all).n, win = all.slice(0, n), t = split(win, line);
+      cand.push({d: side ? (side === 'under' ? t.under - t.over : t.over - t.under) : 0, html: 'Over ' + esc(line) + ' in <b class="sc-num">' + t.over + ' of ' + t.dec + '</b>' + (t.push ? ' (' + t.push + (t.push === 1 ? ' push' : ' pushes') + ' not counted)' : '') + '.', smp: 'Last ' + t.n + ' ' + unit(t.n), tag: RES});
+      var avg = win.reduce(function (a, g) { return a + g.value; }, 0) / win.length, gap = avg - line;
+      cand.push({d: Math.abs(gap) < 1e-9 ? 0 : gap * up, html: 'Average <b class="sc-num">' + esc(fx(avg, 1)) + '</b>, ' + esc(fx(Math.abs(gap), 1)) + ' ' + (gap > 0 ? 'above' : gap < 0 ? 'below' : 'at') + ' the ' + esc(line) + ' line.', smp: 'Last ' + win.length + ' ' + unit(win.length), tag: RES});
+      if (all.length >= 10) {
+        var a5 = all.slice(0, 5).reduce(function (a, g) { return a + g.value; }, 0) / 5, b5 = all.slice(5, 10).reduce(function (a, g) { return a + g.value; }, 0) / 5;
+        if (Math.abs(a5 - b5) >= 0.05) cand.push({d: (a5 - b5) * up, html: 'Last 5 average <b class="sc-num">' + esc(fx(a5, 1)) + '</b>, the 5 before that <b class="sc-num">' + esc(fx(b5, 1)) + '</b>.', smp: 'Last 10 ' + unit(10), tag: RES});
+      }
+      var hh = doc.h2h;
+      if (hh && hh.opponent && num(hh.n) && hh.n > 0 && num(hh.over) && num(hh.under))
+        cand.push({d: side ? (side === 'under' ? hh.under - hh.over : hh.over - hh.under) : 0, html: 'Against ' + esc(hh.opponent) + ': Over in <b class="sc-num">' + hh.over + '</b>, Under in <b class="sc-num">' + hh.under + '</b> at ' + esc(line) + '.', smp: hh.n + ' head-to-head ' + unit(hh.n), tag: RES});
+    }
+    if (r.sport === 'cs2') {
+      var pool = mapPool(r, doc), sel = pool.state === 'ok' ? defaultPick(id, pool).filter(function (x) { return pool.by[x] && pool.by[x].n > 0; }) : [], p = pool.state === 'ok' ? pooled(r, pool, sel) : null;
+      if (p && p.dv != null) cand.push({d: Math.abs(p.dv) < 1e-9 ? 0 : p.dv * up, html: 'On ' + esc(p.names) + ' he averages <b class="sc-num">' + esc(fx(p.v, 1)) + '</b> ' + (p.stat === 'hs' ? 'headshots' : 'kills') + ' a map, ' + esc(fx(Math.abs(p.dv), 1)) + ' ' + (p.dv > 0 ? 'above' : 'below') + ' the line’s pace of ' + esc(p.pace.text) + '.', smp: p.n + ' HLTV maps, last 12 months', tag: RES});
+    }
+    if (sc.chance_withheld) ctx.push({html: 'Grader shows no chance on this line.' + (sc.hold && sc.hold.short ? ' ' + esc(sc.hold.short) + '.' : ''), smp: '', tag: ''});
+    if (r.offer.moved_from != null && line != null) ctx.push({html: 'This line opened at <b class="sc-num">' + esc(r.offer.moved_from) + '</b> and is now <b class="sc-num">' + esc(line) + '</b>.', smp: bookAge(r.offer), tag: ''});
+    var sup = side ? cand.filter(function (c) { return c.d > 0; }) : [], ag = side ? cand.filter(function (c) { return c.d < 0; }) : [];
+    ctx = (side ? cand.filter(function (c) { return c.d === 0; }) : cand).concat(ctx);
+    sup.sort(function (a, b) { return 0; });
+    var S = cap1(side || '');
+    var grp = function (cls, title, items) {
+      if (!items.length) return '';
+      if (brief) items = items.slice(0, 1);
+      return '<div class="v3p-ev3__g ' + cls + '"><h5><i aria-hidden="true"></i>' + esc(title) + '</h5><ul>' + items.map(function (e) { return '<li><p>' + e.html + '</p>' + (e.smp || e.tag ? '<small>' + (e.smp ? '<span>' + esc(e.smp) + '</span>' : '') + (e.tag ? '<span class="v3p-tag3">' + esc(e.tag) + '</span>' : '') + '</small>' : '') + '</li>'; }).join('') + '</ul></div>';
+    };
+    var body = grp('is-for', 'Supports ' + S, sup) + grp('is-against', 'Works against ' + S, ag) + grp('is-ctx', 'Context', ctx);
+    if (!body) return '';
+    var used = num(sc.projection) && line != null && !sc.chance_withheld && r.sport !== 'dota' ? '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">Used in the grade</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line. The items above are past results and research.</p>' : '';
+    return '<section class="v3p-ev3" aria-label="Evidence"><header><h4>Evidence</h4><p>' + (side ? 'What the record says about ' + esc(S + ' ' + line) + '.' : 'What the record says at this line.') + '</p></header>' + body + used
+      + (brief ? '<button type="button" class="v3p-more3" data-v3p-tab="evidence">All evidence and model inputs</button>' : '') + '</section>';
+  }
+  /* the CS2 map tiles: the photo stays clear, the facts sit under it. Historical average and its sample, the veto estimate, a confirmed
+     position and the member's own pick are five separate lines of plain words. */
+  function maps3Html(r, doc, k) {
+    var pool = mapPool(r, doc);
+    if (pool.state === 'skip') return '';
+    var head = '<header><div><h4>Maps</h4><p>Pick up to two maps to study. HLTV, last 12 months.</p></div><span class="v3p-tag3">Research only</span></header>';
+    if (pool.state !== 'ok') return '<section class="v3p-m3">' + head + hmState(hltvMaps(r)) + '</section>';
+    var sel = defaultPick(k, pool).filter(function (x) { return pool.by[x] && pool.by[x].n > 0; });
+    var inv = r.scout && r.scout.side === 'under', base = pool.base, hsP = isHsProp(r), word = hsP ? 'headshots' : 'kills';
+    var per = String(r.market.period_label || '').replace(/^(Maps?)\s+/i, function (a, w) { return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() + ' '; });
+    var tiles = pool.list.map(function (m) {
+      var on = sel.indexOf(m.key), has = m.n > 0, mv = hsP ? (m.t && m.t.hs_maps ? m.t.hs / m.t.hs_maps : null) : R.kpm(m.t), a = V.mapArt(m.key);
+      var veto = pool.veto ? (m.inP != null ? 'Veto estimate · ' + fx(m.inP, 0) + '% in ' + per : '') : (m.chance != null ? 'HLTV map chance · ' + fx(+m.chance, 0) + '%' : '');
+      var conf = m.conf ? 'Confirmed: ' + (m.conf.slot || 'in this series') + (m.conf.by ? ' · ' + m.conf.by + ' pick' : '') : '';
+      return '<button type="button" class="v3p-t3' + (has ? '' : ' is-empty') + '" data-v3p-map="' + esc(m.key) + '" aria-pressed="' + (on >= 0) + '"' + (has ? '' : ' disabled')
+        + ' aria-label="' + esc(m.name + (has ? ', ' + fx(mv, 1) + ' ' + word + ' a map over ' + m.n + (m.n === 1 ? ' map' : ' maps') + (on >= 0 ? ', Pick ' + (on + 1) + ', press to remove' : ', press to pick') : ', none of his maps here in the last 12 months')) + '">'
+        + '<span class="v3p-t3__img v3p-map2__art" aria-hidden="true"' + (PHOTO[m.key] ? '' : ' data-v3p-art="' + esc(a) + '"') + '>' + (PHOTO[m.key] ? '<img src="/v3/photo/map-' + m.key + '-320.webp" srcset="/v3/photo/map-' + m.key + '-320.webp 320w, /v3/photo/map-' + m.key + '-640.webp 640w" sizes="(min-width:1024px) 220px, 46vw" width="320" height="180" alt="" loading="lazy" decoding="async">' : '') + '<i class="v3p-t3__ck">' + (on >= 0 ? '✓' : '') + '</i></span>'
+        + '<span class="v3p-t3__nm"><b class="v3p-mapname">' + esc(m.name) + '</b>' + (on >= 0 ? '<em>Pick ' + (on + 1) + '</em>' : '') + '</span>'
+        + '<span class="v3p-t3__st">' + (has ? '<b class="sc-num">' + esc(fx(mv, 1)) + '</b> ' + word + ' a map · ' + m.n + (m.n === 1 ? ' map' : ' maps') : 'None of his maps here in 12 months') + '</span>'
+        + (veto ? '<span class="v3p-t3__vt">' + esc(veto) + '</span>' : '') + (conf ? '<span class="v3p-t3__vt">' + esc(conf) + '</span>' : '') + '</button>';
+    }).join('');
+    var said = SAID[k] || (sel.length === 2 ? 'Two maps picked. Picking a third replaces Pick 1.' : sel.length === 1 ? 'One map picked. Pick one more to combine them.' : 'Pick two maps to combine them.');
+    var miss = (pool.missing || []).length ? '<p class="v3p-miss">' + esc(pool.missing.join(', ') + (pool.missing.length === 1 ? ' is confirmed for ' : ' are confirmed for ') + per + (pool.missing.length === 1 ? ' and has' : ' and have') + ' no HLTV maps of his in the last 12 months, so no combined number includes it.') + '</p>' : '';
+    var pair = '', p = pooled(r, pool, sel);
+    if (p && p.v != null) {
+      var proj = r.scout && r.scout.projection;
+      pair = '<div class="v3p-pair3"><h5>' + esc(p.names) + ' <span>— selected-map research</span></h5><p class="v3p-note3">Research context from HLTV, last 12 months. It does not change the Grader’s estimate, grade or stake.</p>';
+      if (p.paceV != null) {
+        var lo = Math.min(p.v, p.paceV), hi = Math.max(p.v, p.paceV), pad = Math.max((hi - lo) * 1.2, 2), a0 = Math.floor(lo - pad), a1 = Math.ceil(hi + pad), X = function (v) { return ((v - a0) / (a1 - a0) * 100).toFixed(1); };
+        var ticks = [a0, Math.round((a0 + a1) / 2), a1];
+        pair += '<div class="v3p-ps3" role="img" aria-label="' + esc('Average ' + fx(p.v, 1) + ' ' + word + ' a map against a line pace of ' + p.pace.text) + '"><span class="v3p-ps3__ax"></span>' + ticks.map(function (t) { return '<span class="v3p-ps3__tk sc-num" style="left:' + X(t) + '%">' + t + '</span>'; }).join('')
+          + '<span class="v3p-ps3__d" style="left:' + X(lo) + '%;width:' + ((hi - lo) / (a1 - a0) * 100).toFixed(1) + '%"></span><span class="v3p-ps3__m is-avg" style="left:' + X(p.v) + '%"><b class="sc-num">' + esc(fx(p.v, 1)) + '</b>his average</span><span class="v3p-ps3__m is-pace" style="left:' + X(p.paceV) + '%">line pace ' + esc(p.pace.text) + '</span></div>';
+      }
+      pair += '<div class="v3p-q3"><div><small>Average on these maps</small><b class="sc-num">' + esc(fx(p.v, 1)) + ' a map</b><p>Pooled over ' + p.n + ' individual maps (exact ' + esc(p.value.text) + ').</p></div>'
+        + (p.paceV != null ? '<div><small>Line pace</small><b class="sc-num">' + esc(p.pace.text) + ' a map</b><p>What a ' + esc(r.offer.line) + ' ' + esc(per) + ' line needs. His average is ' + esc(fx(Math.abs(p.dv), 1)) + ' ' + (p.dv > 0 ? 'above' : p.dv < 0 ? 'below' : 'at') + ' it.</p></div>' : '')
+        + (num(proj) ? '<div><small>Grader projection, ' + esc(per) + '</small><b class="sc-num">' + esc(proj.toFixed(1)) + '</b><p>The model’s own number for this match. It is not built from the map averages shown here.</p></div>' : '') + '</div>'
+        + '<dl class="v3p-kv3"><div><dt>Kills per round</dt><dd class="sc-num">' + fx(p.kpr, 2) + '</dd></div><div><dt>Headshot %</dt><dd class="sc-num">' + pctText(p.hs) + '</dd></div><div><dt>K/D</dt><dd class="sc-num">' + fx(p.kd, 2) + '</dd></div><div><dt>Rating</dt><dd class="sc-num">' + fx(p.rating, 2) + '</dd></div></dl></div>';
+    }
+    return '<section class="v3p-m3" aria-label="Maps">' + head + miss + '<div class="v3p-tiles3">' + tiles + '</div><p class="v3p-live3" aria-live="polite">' + esc(said) + '</p>'
+      + '<button type="button" class="v3p-clear" data-v3p="clear"' + (sel.length ? '' : ' disabled') + '>Clear maps</button>' + pair
+      + detailTable(pool) + outsideHtml(pool, inv) + '</section>';
+  }
+  function paint3(box, r, doc, st, id, head) {
+    drop(box, 'v3p-res2');
+    var lead = put(box, 'v3p-lead', matchHtml(r, doc) + metaHtml(r, doc), head);
+    var dec = box.querySelector(':scope > #hub-decision'), hubTabs = box.querySelector(':scope > .h-card-tabs');
+    var cur = T3[id] || 'results';
+    if (cur === 'maps' && r.sport !== 'cs2') cur = 'results';
+    /* the hub moved to one of its own tabs (a deep link, a keyboard shortcut): follow it */
+    var ht = box.dataset.tab;
+    if (ht && ht !== 'overview') cur = ht; else if (cur !== 'results' && cur !== 'maps' && cur !== 'evidence') cur = 'results';
+    T3[id] = cur; box.dataset.v3tab = cur;
+    var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur), dec || lead);
+    var anchor = put(box, 'v3p-top2', chart2Html(r, doc, st, id) + ev3Html(r, doc, st, id, true), tabs);
+    var ph = poolHtml(r, doc, id);
+    if (ph) anchor = put(box, 'v3p-pool2', ph, anchor); else drop(box, 'v3p-pool2');
+    var ev = ev3Html(r, doc, st, id, false);
+    if (ev) anchor = put(box, 'v3p-evfull3', ev, anchor); else drop(box, 'v3p-evfull3');
+    var grid = doc ? (r.sport === 'cs2' ? cs2Grid(r, doc) : genericGrid(r, doc)) : '';
+    anchor = put(box, 'v3p-res3', grid + summaryHtml(r, doc), anchor);
+    if (r.sport === 'cs2') {
+      var mh = maps3Html(r, doc, id);
+      if (mh) { anchor = put(box, 'v3p-maps', mh, anchor); mountArts(anchor); } else drop(box, 'v3p-maps');
+      var th = mh ? tmhHtml(r, doc, id) : '';
+      if (th) put(box, 'v3p-tmh', th, anchor); else drop(box, 'v3p-tmh');
+    } else { drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); }
+  }
   function paint2(box, r, doc, st, id, head) {
     drop(box, 'v3p-tmh');
     var lead = put(box, 'v3p-lead', matchHtml(r, doc) + metaHtml(r, doc), head);
@@ -1469,9 +1614,9 @@
     var id = box.dataset.id, r = doc ? doc.record : null;
     /* a record missing a part (no event / player / market block) still gets the v3 blocks, with dashes, never a thrown paint */
     if (r && !(r.event && r.player && r.market && r.offer)) r = Object.assign({}, r, {event: r.event || {}, player: r.player || {}, market: r.market || {}, offer: r.offer || {}});
-    if (!r && L2 && box.querySelector('#hub-card-body .h-detail-loading') && !box.querySelector('#hub-card-body .h-warning')) {
+    if (!r && LX && box.querySelector('#hub-card-body .h-detail-loading') && !box.querySelector('#hub-card-body .h-warning')) {
       /* loading: the chart's place is held by a skeleton of the same height, so nothing jumps when the results arrive */
-      box.classList.add('v3p-l2');
+      box.classList.add(L3 ? 'v3p-l3' : 'v3p-l2');
       put(box, 'v3p-top2', chart2Html(null, null, null, id), box.querySelector(':scope > #hub-decision') || head);
       drop(box, 'v3p-res2'); drop(box, 'v3p-lead'); drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); drop(box, 'v3p-dock'); return;
     }
@@ -1500,8 +1645,9 @@
       fitName(h3);
     }
     var st = strip();
-    box.classList.toggle('v3p-l2', L2);
-    if (L2) paint2(box, r, doc, st, id, head);
+    box.classList.toggle('v3p-l2', L2); box.classList.toggle('v3p-l3', L3);
+    if (L3) paint3(box, r, doc, st, id, head);
+    else if (L2) paint2(box, r, doc, st, id, head);
     else {
       var lead = put(box, 'v3p-lead', leadHtml(r, doc, st), head);
       var anchor = lead;
@@ -1558,10 +1704,10 @@
 
   /* ---------------------------------------------------------------- events: map picks, clear, slip */
   function onClick(e) {
-    var t = e.target.closest && e.target.closest('[data-v3p-map],[data-v3p],[data-v3p-n],[data-v3p-bar],[data-v3p-pool]');
+    var t = e.target.closest && e.target.closest('[data-v3p-map],[data-v3p],[data-v3p-n],[data-v3p-bar],[data-v3p-pool],[data-v3p-tab],[data-v3p-fold]');
     /* the hub's own History window buttons: the chart above follows them */
     var hwb = e.target.closest && e.target.closest('#hub-detail [data-hub="history-window"]');
-    if (hwb && L2) { var hid2 = document.getElementById('hub-detail').dataset.id; if (hid2) { CHN[hid2] = +hwb.getAttribute('data-id'); CHSEL[hid2] = 0; } }
+    if (hwb && LX) { var hid2 = document.getElementById('hub-detail').dataset.id; if (hid2) { CHN[hid2] = +hwb.getAttribute('data-id'); CHSEL[hid2] = 0; } }
     if (!t || !t.closest('#hub-detail')) return;
     var box = document.getElementById('hub-detail'), id = box && box.dataset.id;
     if (!id) return;
@@ -1571,6 +1717,16 @@
       if (hw && hw.getAttribute('aria-pressed') !== 'true') hw.click();
       paint();
       var nn = box.querySelector('[data-v3p-n="' + CHN[id] + '"]'); if (nn) nn.focus({preventScroll: true});
+      return;
+    }
+    if (t.hasAttribute('data-v3p-fold')) { e.preventDefault(); FOLD3 = !t.parentNode.open; paint(); return; }
+    if (t.hasAttribute('data-v3p-tab')) {
+      var tb = t.getAttribute('data-v3p-tab'), own = tb === 'results' || tb === 'maps' || tb === 'evidence', hubTab = own ? 'overview' : tb;
+      T3[id] = tb;
+      var hb = box.querySelector(':scope > .h-card-tabs [data-hub="card-tab"][data-id="' + hubTab + '"]');
+      if (hb && box.dataset.tab !== hubTab) hb.click();
+      paint();
+      var nt = box.querySelector('[data-v3p-tab="' + tb + '"]'); if (nt) nt.focus({preventScroll: true});
       return;
     }
     if (t.hasAttribute('data-v3p-pool')) {
@@ -1585,7 +1741,9 @@
     }
     if (t.hasAttribute('data-v3p-map')) {
       var k = t.getAttribute('data-v3p-map'), sel = (SEL[id] || []).slice(), i = sel.indexOf(k);
-      if (i >= 0) sel.splice(i, 1); else { sel.push(k); if (sel.length > 2) sel.shift(); }
+      var mnm = function (x) { var b = box.querySelector('[data-v3p-map="' + (window.CSS && CSS.escape ? CSS.escape(x) : x) + '"] .v3p-mapname'); return b ? b.textContent : x; };
+      if (i >= 0) { SAID[id] = mnm(k) + ' removed.'; sel.splice(i, 1); }
+      else { sel.push(k); var gone = sel.length > 2 ? sel.shift() : null; SAID[id] = mnm(k) + ' added as Pick ' + sel.length + '.' + (gone ? ' ' + mnm(gone) + ' was removed; ' + mnm(sel[0]) + ' is now Pick 1.' : ''); }
       SEL[id] = sel; CHOSEN[id] = true;
       paint();
       var again = box.querySelector('[data-v3p-map="' + (window.CSS && CSS.escape ? CSS.escape(k) : k) + '"]');
