@@ -68,6 +68,28 @@ assert.strictEqual(L.slipReason("price not fresh: 31 min"), "Line last checked m
 ML = "0"; assert.strictEqual(L.slipReason("price not fresh: 31 min"), "Line not re-confirmed in the last 25 min"); ML = null;
 assert.strictEqual(L.slipReason("no grade"), "No grade yet");                                       // other reasons unchanged
 
+// ------------------------------------------------------------------ "unknown" states: no label (not a fact), definite states unchanged
+assert.strictEqual(L.eventStatus("unknown"), "");
+assert.strictEqual(L.eventStatus("in_progress"), "Game in progress");
+assert.strictEqual(L.variant("unknown"), "");
+assert.strictEqual(L.variant("goblin"), "Goblin");
+assert.strictEqual(L.availability("unknown"), "");
+assert.strictEqual(L.availability("removed"), "Taken down by the book");
+assert.strictEqual(L.participation("unknown"), "");
+assert.strictEqual(L.participation("did_not_play"), "Did not play");
+assert.strictEqual(L.gateReason("offer unknown"), "");
+assert.strictEqual(L.slipReason("game unknown"), "Game status not published");
+assert.strictEqual(L.slipReason("game in_progress"), "Game in progress");
+assert.strictEqual(L.slipReason("team unknown"), "No team on record (two-team rule can't be checked)");
+ML = "0";
+assert.strictEqual(L.eventStatus("unknown"), "Status not confirmed");
+assert.strictEqual(L.variant("unknown"), "Line type not confirmed");
+assert.strictEqual(L.availability("unknown"), "Not confirmed");
+assert.strictEqual(L.participation("unknown"), "Not confirmed");
+assert.strictEqual(L.slipReason("game unknown"), "Status not confirmed");
+assert.strictEqual(L.slipReason("team unknown"), "Team not confirmed (two-team rule can't be checked)");
+ML = null;
+
 // ------------------------------------------------------------------ Compare: the plain rule, no hedge, no internal tag
 assert.ok(!/Research only|not a return estimate|cmp-1/.test(C.RULE_TEXT), C.RULE_TEXT);
 assert.ok(!/Research only|not a return estimate|\(cmp-1\)/.test(C.ruleLine()), C.ruleLine());

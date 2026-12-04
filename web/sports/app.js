@@ -473,7 +473,7 @@
           var c = e.coverage, plat = Object.keys(c.by_platform || {}).filter(function (p) { return c.by_platform[p] > 0; }).sort().map(function (p) { return esc(bookName(p)) + " " + S.int(c.by_platform[p]); }).join(" · ");
             return '<article class="sw-game" aria-label="' + esc(matchup(e)) + '"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">' +
               '<a class="sw-gamelink" href="#/game/' + encodeURIComponent(e.event_id) + '">' + esc(teamAbbr(e.away)) + " @ " + esc(teamAbbr(e.home)) + "</a>" +
-              (e.status && e.status !== "scheduled" ? '<span class="sw-tag live">' + esc(L.eventStatus(e.status)) + "</span>" : e.started ? '<span class="sw-tag live">Started</span>' : "") + "</div>" +
+              (e.status && e.status !== "scheduled" && L.eventStatus(e.status) ? '<span class="sw-tag live">' + esc(L.eventStatus(e.status)) + "</span>" : e.started ? '<span class="sw-tag live">Started</span>' : "") + "</div>" +
               '<div class="sw-muted sw-small">' + esc(e.away.name || "") + " at " + esc(e.home.name || "") + "</div>" +
               "<div><b>" + esc(S.localTime(e.start_utc)) + "</b></div>" +
               gameLines(e) +
@@ -942,7 +942,7 @@
       var gl = gameLines(e), tc = teamContext(e);
       main.innerHTML = '<p class="sw-crumbs"><a href="#/slate?lg=' + state.lg + '">Slate</a> › Match context</p>' +
         '<div class="sw-eyebrow">' + state.lg.toUpperCase() + ' · Match context</div><h1 class="sw-h1">' + esc(e.away.name || teamAbbr(e.away)) + " at " + esc(e.home.name || teamAbbr(e.home)) + "</h1>" +
-        '<p class="sw-sub"><b>' + esc(S.localTime(e.start_utc)) + "</b> · " + esc(L.eventStatus(e.status)) + (e.reschedules.length ? " · rescheduled " + e.reschedules.length + "x" : "") + "</p>" +
+        '<p class="sw-sub"><b>' + esc(S.localTime(e.start_utc)) + "</b>" + (L.eventStatus(e.status) ? " · " + esc(L.eventStatus(e.status)) : "") + (e.reschedules.length ? " · rescheduled " + e.reschedules.length + "x" : "") + "</p>" +
         (gl || tc ? '<section class="sw-panel" aria-labelledby="sw-tc-h"><h2 id="sw-tc-h">Game and team context</h2>' + gl + tc + "</section>" : "") +
         '<section class="sw-panel" aria-labelledby="sw-inj-h"><h2 id="sw-inj-h">Injury report</h2><div class="sw-grid2">' + injList(e.away) + injList(e.home) + "</div></section>" +
         (e.context_check ? Object.keys(e.context_check.by_forecast_at || {}).sort().reverse().map(function (at, i) {
@@ -1158,7 +1158,7 @@
               (chanceWithheld(q) ? WITHHELD_HTML : '<div class="sw-sides">' + ["over", "under", "push"].map(function (k) { return '<div class="sw-side"><span class="sw-k sw-small sw-faint">' + (k === "push" ? "Push" : (k === "over" ? "Over " : "Under ") + S.line(q.line)) + '</span><div class="sw-v sw-p ' + k + '">' + S.pct((q.cal || lr)["p" + k[0]]) + "</div></div>"; }).join("") + "</div>") + gradeLine(q) + slipButtons(q, null) + "</section>";
           }
           return h + '<p class="sw-muted">Projection unavailable: ' + esc(q.no_fc || (mk.capability !== "supported" ? (mk.capability_reason || "market not supported by the Grader model") :
-            q.gradable ? "no Grader forecast for this line in the last run" : (q.not_gradable_because || []).map(L.gateReason).join("; "))) + "</p>" + slipButtons(q, null) + "</section>";
+            q.gradable ? "no Grader forecast for this line in the last run" : (q.not_gradable_because || []).map(L.gateReason).filter(Boolean).join("; "))) + "</p>" + slipButtons(q, null) + "</section>";
         }
         var n = S.forecastNumbers(fc, q.cal && q.cal.f === fc.forecast_id ? q.cal : null), wh = chanceWithheld(q);
         var sides = {}; q.sides.forEach(function (s) { sides[s.side] = s; });

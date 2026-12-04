@@ -5,11 +5,11 @@
 (function (root) {
   "use strict";
   var EVENT_STATUS = {scheduled: "Scheduled", in_progress: "Game in progress", final: "Final", postponed: "Postponed",
-                      cancelled: "Cancelled", canceled: "Cancelled", suspended: "Suspended", unknown: "Status not confirmed"};
-  var AVAILABILITY = {open: "Open", suspended: "Suspended by the book", removed: "Taken down by the book", unknown: "Not confirmed"};
+                      cancelled: "Cancelled", canceled: "Cancelled", suspended: "Suspended", unknown: /* ml-1204 legacy */"Status not confirmed"/* /ml-1204 legacy */};
+  var AVAILABILITY = {open: "Open", suspended: "Suspended by the book", removed: "Taken down by the book", unknown: /* ml-1204 legacy */"Not confirmed"/* /ml-1204 legacy */};
   var VARIANT = {standard: "Standard", balanced: "Standard", main: "Standard", goblin: "Goblin", demon: "Demon",
-                 alternate: "Alternate", ladder_rung: "Kalshi rung", unknown: "Line type not confirmed"};
-  var PARTICIPATION = {played: "Played", did_not_play: "Did not play", inactive: "Inactive", unknown: "Not confirmed"};
+                 alternate: "Alternate", ladder_rung: "Kalshi rung", unknown: /* ml-1204 legacy */"Line type not confirmed"/* /ml-1204 legacy */};
+  var PARTICIPATION = {played: "Played", did_not_play: "Did not play", inactive: "Inactive", unknown: /* ml-1204 legacy */"Not confirmed"/* /ml-1204 legacy */};
   // Slip pool exclusions (sports/slips/pool.py _evaluate; counted by the text before ":")
   var SLIP_REASON = {
     "not a pick'em platform": "Not a pick'em app",
@@ -24,7 +24,7 @@
     "chosen side not offered": "Grader's side isn't offered on this line",
     "no grade": "No grade yet",
     "held stake (0U)": "Held: stake 0 under the grade rules",
-    "team unknown": "Team not confirmed (two-team rule can't be checked)",
+    "team unknown": "No team on record (two-team rule can't be checked)",
     "zero chance": "Grader gives this side no chance",
     "market prices Grader's side higher": "No lean: the market prices Grader's side higher"
   };
@@ -81,9 +81,12 @@
   }
   function cap(s) { s = String(s); return s.charAt(0).toUpperCase() + s.slice(1); }
   function words(code) { return cap(String(code).replace(/_/g, " ")); }
-  function eventStatus(s) { if (!s) return ""; var k = String(s).toLowerCase(); return EVENT_STATUS[k] || words(k); }
+  function eventStatus(s) { if (!s) return ""; var k = String(s).toLowerCase(); return unknownHidden(k) ? "" : EVENT_STATUS[k] || words(k); }
   // ml-1204 (sports/member_labels.py): plain age facts, no hedge wording; <html data-ml="0"> (flag off) = the old wording
-  var SLIP_REASON_OLD = {"price not fresh": /* ml-1204 legacy */"Line not re-confirmed in the last 25 min"/* /ml-1204 legacy */};
+  var SLIP_REASON_OLD = {"price not fresh": /* ml-1204 legacy */"Line not re-confirmed in the last 25 min"/* /ml-1204 legacy */,
+                         "team unknown": /* ml-1204 legacy */"Team not confirmed (two-team rule can't be checked)"/* /ml-1204 legacy */};
+  // an "unknown" status / offer state / line type / participation is not a fact: no label at all (callers skip "")
+  function unknownHidden(k) { return k === "unknown" && !oldLabels(); }
   function oldLabels() {
     try { return typeof document !== "undefined" && document.documentElement.getAttribute("data-ml") === "0"; } catch (e) { return false; }
   }
@@ -93,12 +96,12 @@
     if (SLIP_REASON_OLD[head] && oldLabels()) return SLIP_REASON_OLD[head];
     if (SLIP_REASON[head]) return SLIP_REASON[head];
     var g = /^game (\w+)$/.exec(head);                  // "game in_progress" / "game postponed"
-    if (g) return eventStatus(g[1]);
+    if (g) return eventStatus(g[1]) || "Game status not published";   // ml-1204: an unknown status gets no hedge label
     return words(head);
   }
-  function variant(v) { return v ? (VARIANT[v] || words(v)) : ""; }
-  function availability(v) { return v ? (AVAILABILITY[v] || words(v)) : ""; }
-  function participation(v) { return v ? (PARTICIPATION[v] || words(v)) : ""; }
+  function variant(v) { return v && !unknownHidden(v) ? (VARIANT[v] || words(v)) : ""; }
+  function availability(v) { return v && !unknownHidden(v) ? (AVAILABILITY[v] || words(v)) : ""; }
+  function participation(v) { return v && !unknownHidden(v) ? (PARTICIPATION[v] || words(v)) : ""; }
   // "not gradable" reasons from capabilities.gate (offer-level, one sentence each)
   function gateReason(t) {
     if (!t) return "";

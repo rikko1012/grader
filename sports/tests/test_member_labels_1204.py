@@ -24,7 +24,8 @@ BANNED = ('"HLTV unreachable"', '"HLTV out of date"', "HLTV is missing his recen
           "lineup unclear", "– provisional", "Model: not validated yet",
           # Dec 4 (combined-1204 live check)
           "re-confirmed", "Not observed in the last", "Research only - not a return estimate", "not a return estimate",
-          "(cmp-1)", "Forecast pending")
+          "(cmp-1)", "Forecast pending", "Status not confirmed", "Line type not confirmed", "Team not confirmed",
+          '"Not confirmed"')
 LEGACY = re.compile(r"/\* ml-1204 legacy \*/.*?/\* /ml-1204 legacy \*/", re.S)
 
 
@@ -62,7 +63,7 @@ def test_rollback_text_only_runs_behind_the_flag():
         seen += len(blocks)
         assert "oldLabels()" in text or "OLD_LABELS" in text, path.name
         assert text.count("/* ml-1204 legacy */") == text.count("/* /ml-1204 legacy */"), path.name
-    assert seen >= 7
+    assert seen >= 12
 
 
 def test_server_rendered_sports_member_text_has_no_banned_label():
