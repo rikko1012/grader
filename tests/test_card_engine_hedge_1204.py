@@ -38,3 +38,19 @@ def test_engine_rows_with_a_hedge_label_are_left_out(tmp_path):
     html = json.loads(out.stdout)
     assert "Teammates out" in html and "Damian Lillard" in html and "31.4" in html
     assert "Doubtful" not in html and "Old Name" not in html and "Questionable" not in html
+
+
+def test_hub_context_drops_engine_rows_with_a_hedge_label():
+    """workspace_sports.context_of (the hub line doc's context rows) reads engine rows from the stored player file: one
+    built before the relabel still says "Teammates Out / Doubtful" - that row is left out, the definite rows stay."""
+    import workspace_sports
+    x = {"rec": json.dumps({"player": {"opponent": "BKN"}})}
+    player = {"engine": {"rows": [
+        {"key": "teammates_out", "label": "Teammates Out / Doubtful", "value": "Old Name"},
+        {"key": "teammates_out", "label": "Teammates out", "value": "Damian Lillard"},
+        {"key": "vacated_min", "label": "Minutes per game of teammates out", "value": 31.4},
+    ]}}
+    rows = workspace_sports.context_of(x, player, "nba")["rows"]
+    eng = [(r["label"], r["value"]) for r in rows if r["group"] == workspace_sports.ENGINE_GROUP]
+    assert eng == [("Teammates out", "Damian Lillard"), ("Minutes per game of teammates out", 31.4)]
+    assert "Doubtful" not in json.dumps(rows)

@@ -92,7 +92,7 @@ and `games-backfill nfl --season 2025 2026`. It stops at the first run of unplay
 
 ## Factor contract `sports-factors/2` (`contract.py`, `factors.py`)
 /2 (2026-12-04): `teammates_out` lists definite outs only (Out / Injured Reserve / Suspension), vacated minutes /
-usage use current-season games; under /1 the injury snapshot stored every athlete id as "None", so /1 teammate values
+usage / target share count only outs who played in one of the team's last 3 games, from their current-season games; under /1 the injury snapshot stored every athlete id as "None", so /1 teammate values
 never joined a box score.
 `python sports_scout.py factors-contract nba` prints the registry: every factor on the owner's list with its group,
 label, **one** source, status (`collected` / `derived` / `proxy` / `unavailable`) and how it is computed.

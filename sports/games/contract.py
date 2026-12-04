@@ -20,8 +20,9 @@ never recomputed from play-by-play, and game lines are not duplicated across fee
 """
 
 # /2 (2026-12-04): teammates_out = definite outs only (Out / Injured Reserve / Suspension; /1 also listed Doubtful), NBA
-# names every definite out and vacated_min / vacated_usage use current-season games only; the injury snapshot's athlete
-# ids are real ESPN ids (under /1 every stored id was "None", so /1 teammate values never joined a box score)
+# names every definite out; vacated_min / vacated_usage / vacated_tgt_share count only outs who played in one of the
+# team's last 3 games, from their current-season games; the injury snapshot's athlete ids are real ESPN ids (under /1
+# every stored id was "None", so /1 teammate values never joined a box score)
 CONTRACT = "sports-factors/2"
 
 BOX = "ESPN box score"
@@ -95,9 +96,10 @@ _NBA = [
     ("started_last", "Role & rest", "Started the last game", BOX, "collected", ""),
     ("teammates_out", "Role & rest", "Teammates out", INJ, "collected",
      "Out / Injured Reserve / Suspension, latest report before as_of"),
-    ("vacated_min", "Role & rest", "Minutes per game of teammates out", BOX, "derived", "their current-season minutes"),
+    ("vacated_min", "Role & rest", "Minutes per game of teammates out", BOX, "derived",
+     "outs who played in one of the team's last 3 games: their current-season minutes"),
     ("vacated_usage", "Role & rest", "Team usage share of teammates out", BOX, "derived",
-     "their current-season usage share"),
+     "outs who played in one of the team's last 3 games: their current-season usage share"),
     ("with_without_delta", "Role & rest", "Stat per 36 without the top teammate out minus with", BOX, "derived",
      "games he DNP'd (box) vs played, current + prior season, >= 3 games without"),
     ("rotation_depth", "Role & rest", "Coaching rotation: players averaging 12+ min L10", BOX, "proxy",
@@ -170,7 +172,8 @@ _NFL = [
     ("off_bye", "Environment", "Off a bye (10+ days)", SCHED, "derived", ""),
     ("teammates_out", "Environment", "Teammates out", INJ, "collected",
      "Out / Injured Reserve / Suspension, latest report before as_of"),
-    ("vacated_tgt_share", "Environment", "Target share of teammates out", BOX, "derived", ""),
+    ("vacated_tgt_share", "Environment", "Target share of teammates out", BOX, "derived",
+     "outs who played in one of the team's last 3 games: their current-season target share"),
     ("team_epa_play", "Efficiency", "Team offensive EPA per play, season", PBP, "derived", ""),
     ("team_success", "Efficiency", "Team offensive success rate", PBP, "derived", ""),
     ("team_explosive", "Efficiency", "Team explosive-play rate", PBP, "derived", "rush 10+, pass 20+"),

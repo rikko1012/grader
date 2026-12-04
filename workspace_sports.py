@@ -1341,7 +1341,9 @@ def context_of(x, player, lg):
     # the factor engine's rows are context (sports/player_context.py: weight 0, the Grader model does not use them): their heading
     # says so, never "Model inputs" (grading-factor rule, card-and-chips 2026-11-06)
     for r in ((player or {}).get("engine") or {}).get("rows") or []:
-        if r.get("label") and r.get("value") is not None:
+        # no status hedge in an engine label (a player file built before sports-factors/2 still says "Teammates Out /
+        # Doubtful" until the next player-context rebuild): that row is left out (no-unsure-labels)
+        if r.get("label") and r.get("value") is not None and not card_grade_inputs.HEDGE.search(str(r["label"])):
             add(r.get("label"), r.get("value"), ENGINE_GROUP)
     return {"rows": rows[:200]}
 

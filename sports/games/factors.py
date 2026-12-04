@@ -298,6 +298,22 @@ def _rest(data, team_id, start):
 DEFINITE_OUT = ("out", "injured reserve", "suspension", "suspended")
 
 
+RECENT_TEAM_GAMES = 3                           # "recently played" = in one of the team's last 3 games (the sm-1 rule)
+
+
+def _recent_team_events(data, team_id):
+    """event_ids of the team's last RECENT_TEAM_GAMES games held before as_of (from its box-score player rows, which
+    LeagueData keeps in start order - not the team tables, which can lack a game): a teammate out who played in none of
+    them has been out a while, so his minutes / targets are not counted as vacated (teammates_out still names him)."""
+    seen = []
+    for r in reversed(data.by_team.get(str(team_id), [])):
+        if r["event_id"] not in seen:
+            seen.append(r["event_id"])
+            if len(seen) == RECENT_TEAM_GAMES:
+                break
+    return set(seen)
+
+
 def _injuries(db, league, team_id, as_of):
     """One team's definite outs in the newest league report before as_of -> list, or None when no report is held or
     the held report is one written before the collector fix of 2026-12-04 (every athlete_id stored as "None"): its
@@ -462,15 +478,17 @@ def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min):
     out_list = _injuries(db, data.lg["key"], team_id, data.as_of)
     names_, vac_min, vac_use, top = [], 0.0, 0.0, None
     tm = [r for r in data.by_team.get(str(team_id), []) if r["season"] >= data.season - 1]
+    recent = _recent_team_events(data, team_id)
     for i in out_list or []:
         aid = str(i.get("athlete_id"))
         if aid == str(ath):
             continue
         names_.append(i.get("player"))          # every definite out, as on the card's Overview list
-        # vacated = their CURRENT-season minutes / usage (contract: "their season minutes"); a player out all season
-        # (or with last season's games only) vacates nothing this season
+        # vacated = their CURRENT-season minutes / usage, and only for a teammate who played in one of the team's last
+        # 3 games: a player out all season, or out for weeks, vacates nothing new (the player's recent minutes already
+        # reflect his absence)
         r = [x for x in tm if x["athlete_id"] == aid and x.get("played") == 1 and x["season"] == data.season]
-        if not r:
+        if not r or not any(x["event_id"] in recent for x in r):
             continue
         mpg = _mean([x["min"] for x in r]) or 0
         vac_min += mpg
@@ -494,8 +512,10 @@ def _nba_teammates(db, data, ath, team_id, market, out, missing, ewm_min):
             out["with_without_delta"] = _r(_mean(wo) - _mean(w), 2)
         else:
             missing["with_without_delta"] = f"fewer than 3 games with and without the top teammate out ({len(wo)})"
+    elif out_list is None:
+        missing["with_without_delta"] = "no injury report with player ids before as_of"
     else:
-        missing["with_without_delta"] = "no teammate listed Out"
+        missing["with_without_delta"] = "no teammate out who played in the team's last 3 games"
     if ewm_min is not None:
         proj = ewm_min
         if out.get("role_change") and abs(out["role_change"]) >= 4:
@@ -602,10 +622,11 @@ def _nfl(db, data, ath, team_id, opp_id, start, market, out, missing):
     out_list = [i for i in out_list if str(i.get("athlete_id")) != str(ath)]
     out["teammates_out"] = ", ".join(i.get("player") or "" for i in out_list) or "none"
     tm = [r for r in data.by_team.get(str(team_id), []) if r["season"] == data.season]
+    recent = _recent_team_events(data, team_id)
     vac = 0.0
     for i in out_list:
         r = [x for x in tm if x["athlete_id"] == str(i.get("athlete_id"))]
-        if r and S(r, "tm_targets"):
+        if r and any(x["event_id"] in recent for x in r) and S(r, "tm_targets"):
             vac += S(r, "targets") / S(r, "tm_targets")
     out["vacated_tgt_share"] = _r(vac, 3)
 

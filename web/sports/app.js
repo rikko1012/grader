@@ -1307,9 +1307,12 @@
         return h;
       }
 
-      function engineContext(E, mk) {                // factor-engine values (sports-factors/1), descriptive only
+      function engineContext(E, mk) {                // factor-engine values (sports-factors/2), descriptive only
         if (!E) return "";
-        var rows = (E.by_stat || {})[mk.stat] || [];
+        // no status hedge in a label or a value (a player file built before the sports-factors/2 relabel still says
+        // "Teammates Out / Doubtful" until the next player-context rebuild): that row is left out
+        var HEDGE = /\b(questionable|doubtful|probable|day[-_ ]to[-_ ]day|unconfirmed|uncertain|not validated)\b/i;
+        var rows = ((E.by_stat || {})[mk.stat] || []).filter(function (r) { return !HEDGE.test(String(r.label || "")) && !(typeof r.value === "string" && HEDGE.test(r.value)); });
         if (!rows.length) return E.why_none ? '<p class="sw-faint sw-small">Matchup context: ' + esc(E.why_none) + ".</p>" : "";
         var groups = {}, order = [];
         rows.forEach(function (r) { if (!groups[r.group]) { groups[r.group] = []; order.push(r.group); } groups[r.group].push(r); });

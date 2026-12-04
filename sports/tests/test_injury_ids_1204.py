@@ -64,6 +64,17 @@ def _collect(gdb, monkeypatch, lg, body, now=NOW):
     return factors._snapshot(gdb, lg["key"], "league", "injuries", datetime(2030, 1, 1, tzinfo=timezone.utc))[0]
 
 
+def _out_for_weeks(data, team, aid):
+    """The fixture holds one game: make it the out player's last game and give the team 3 later games (box rows of a
+    teammate), so he played in none of the team's last 3."""
+    rows = data.by_team[team]
+    mate = next(r for r in rows if r["athlete_id"] != aid)
+    later = [dict(mate, event_id=f"later-{k}", start=f"2099-01-0{k}T00:00Z") for k in (1, 2, 3)]
+    data.by_team[team] = rows + later
+    assert aid not in {r["athlete_id"] for r in data.by_team[team]
+                       if r["event_id"] in factors._recent_team_events(data, team)}
+
+
 def test_collector_takes_the_id_from_the_profile_link_and_never_stores_none(gdb, monkeypatch):
     rows = _collect(gdb, monkeypatch, NBA, _body(CLE, [_entry("3908809", "Donovan Mitchell", "Out"),
                                                        _entry(None, "No Link Guy", "Out")]))
@@ -93,6 +104,20 @@ def test_nba_names_every_definite_out_and_vacates_current_season_minutes(gdb, nb
     assert "Donovan Mitchell" in f2["teammates_out"] and f2["vacated_min"] == 0.0
 
 
+def test_nba_out_for_weeks_is_named_but_vacates_nothing(gdb, nba, monkeypatch):
+    """A definite out who played in none of the team's last 3 games is still named (as on the Overview), but his minutes
+    are not vacated: the player's recent minutes already reflect that absence (review 2026-12-04, Krejci last 11-05)."""
+    _collect(gdb, monkeypatch, NBA, _body(CLE, [_entry("3908809", "Donovan Mitchell", "Out")]))
+    data = factors.LeagueData(gdb, "nba", AFTER_NBA)
+    _out_for_weeks(data, CLE, "3908809")
+    pay = factors.compute(gdb, data, "4066328", CLE, nba["home_id"], "next", "2025-10-24T23:00:00Z", "rebounds",
+                          home=False)
+    f = pay["factors"]
+    assert f["teammates_out"] == "Donovan Mitchell"
+    assert f["vacated_min"] == 0.0 and f["vacated_usage"] == 0.0
+    assert pay["missing"]["with_without_delta"] == "no teammate out who played in the team's last 3 games"
+
+
 def test_nba_player_is_never_his_own_teammate_out(gdb, nba, monkeypatch):
     _collect(gdb, monkeypatch, NBA, _body(CLE, [_entry("4066328", "Jarrett Allen", "Out")]))
     data = factors.LeagueData(gdb, "nba", AFTER_NBA)
@@ -112,6 +137,15 @@ def test_nfl_self_exclusion_and_vacated_target_share(gdb, nfl, monkeypatch):
     assert f["vacated_tgt_share"] == round(11 / 41, 3)
 
 
+def test_nfl_out_for_weeks_vacates_no_target_share(gdb, nfl, monkeypatch):
+    _collect(gdb, monkeypatch, NFL, _body(JAX, [_entry("4432620", "Receiver Eleven", "Injured Reserve")]))
+    data = factors.LeagueData(gdb, "nfl", datetime(2026, 10, 20, tzinfo=timezone.utc))
+    _out_for_weeks(data, JAX, "4432620")
+    f = factors.compute(gdb, data, "4360310", JAX, nfl["away_id"], "x", "2026-10-25T17:00:00Z", "pass_yds",
+                        home=True)["factors"]
+    assert f["teammates_out"] == "Receiver Eleven" and f["vacated_tgt_share"] == 0.0
+
+
 def test_a_report_stored_before_the_fix_claims_nothing(gdb, nba, monkeypatch):
     """Rows written before 2026-12-04 hold athlete_id "None": read without error, and neither "none" nor 0.0 is shown
     from them (the next 30-minute injuries pass replaces the snapshot; old rows are never rewritten)."""
@@ -123,6 +157,8 @@ def test_a_report_stored_before_the_fix_claims_nothing(gdb, nba, monkeypatch):
     for k in ("teammates_out", "vacated_min", "vacated_usage"):
         assert k not in pay["factors"], k
     assert "teammates_out" in pay["missing"]
+    # no reason claims that nobody is out when the report cannot be read
+    assert not [r for r in pay["missing"].values() if "no teammate" in str(r).lower()]
     # an empty report (nobody listed anywhere) is still a definite "none"
     store.save_snapshot(gdb, "nba", "league", "injuries", "espn", [], now=datetime(2025, 10, 23, 1, 45, tzinfo=timezone.utc))
     data = factors.LeagueData(gdb, "nba", AFTER_NBA)
