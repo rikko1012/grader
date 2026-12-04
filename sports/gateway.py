@@ -33,7 +33,6 @@ import time
 from pathlib import Path
 
 from . import authtoken
-from . import member_labels
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 ASSET_DIR = WEB_DIR / "sports"
@@ -314,7 +313,10 @@ def handle_get(path, raw_query, query, member, allowed, admin, headers):
         _bump("pages")
         body = got[0]
         if got[1].startswith("text/html"):              # ml-1204 rollback switch (flag ON: the same bytes, untouched)
-            body = member_labels.mark_html(body)
+            if any((os.environ.get(k) or "").strip().lower() in ("0", "false", "off", "no")
+                   for k in ("SPORTS_MEMBER_LABELS_1204", "SCOUT_MEMBER_LABELS_1204")):
+                from . import member_labels             # rollback only: the default never imports it into the esports process
+                body = member_labels.mark_html(body)
         return 200, body, got[1], {"Cache-Control": "private, no-cache"}
     if path == "/api/sports/token":
         return _token(member, allowed, admin, headers)
