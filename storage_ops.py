@@ -904,6 +904,16 @@ def _page_totals(con, deadline):
     return sorted(totals.values(), key=lambda x: x["bytes"], reverse=True)
 
 
+def _row_extent(con, table):
+    # Keep one read snapshot, but allow SQLite's Count and endpoint-seek paths.
+    # A combined count/min/max aggregate walks every row, including wide records.
+    if table not in ML_TABLES:
+        raise ValueError("unknown moneyline table")
+    return con.execute(f"SELECT (SELECT count(*) FROM {table}), "
+                       f"(SELECT min(rowid) FROM {table}), "
+                       f"(SELECT max(rowid) FROM {table})").fetchone()
+
+
 def ml_tables(q):
     """E4. (status, dict): page / payload split per table + index (dbstat when compiled in), rows + rowid range per
     table, the freelist, the WAL size and the schema. Cached TABLES_TTL_S (refresh=1 re-reads)."""
@@ -932,7 +942,7 @@ def ml_tables(q):
                 if t in names:
                     if time.monotonic() >= deadline:
                         raise TimeoutError("storage diagnostic budget exceeded")
-                    c, lo, hi = con.execute(f"SELECT count(*), min(rowid), max(rowid) FROM {t}").fetchone()
+                    c, lo, hi = _row_extent(con, t)
                     out["tables"][t] = {"rows": c, "min_rowid": lo, "max_rowid": hi}
             try:
                 out["dbstat"] = _page_totals(con, deadline)
