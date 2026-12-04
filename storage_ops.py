@@ -74,7 +74,7 @@ TRIM_FREE_MARGIN = 64 * MIB         # a cut needs free disk >= tail + this
 BOUNDARY_SCAN_MAX = 64 * MIB        # the cut-point search looks back at most this far for a newline
 TABLES_TTL_S = 600
 TABLES_TIME_S = 5.0                 # admin diagnostics must not hold a request for a full-store scan
-TABLES_BACKGROUND_S = 60.0          # large-store reads run outside the HTTP request, single-flight
+TABLES_BACKGROUND_S = 360.0         # full production report previously measured 295s; never an HTTP wait
 TABLES_BACKGROUND_BYTES = 256 * MIB
 LIVE_NAME = "comparison_snapshots.jsonl"
 ARCHIVE_SUB = "comparison_archive"
