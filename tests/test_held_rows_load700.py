@@ -250,10 +250,19 @@ def test_700_members_on_held_withheld_elig_and_one_sided_rows(big_queue, env, mo
         assert counts[sp]["withheld"] > 0 and counts[sp]["withheld_printing"] == 0, (sp, counts[sp])
     assert all(counts[sp]["one_sided_fact"] > 0 for sp in counts), counts
     assert cd.get("card_nba|detail_empty", 0) > 0 and cd.get("card_nfl|detail_empty", 0) > 0, cd   # withheld cards: no ladder
-    # a role-held prop (kind 2: rg-1203 on its BetRivers line): the PrizePicks sibling's card keeps only unheld quoted rungs
+    # a role-held NFL prop (kind 2: rg-1203 on its BetRivers line): the PrizePicks sibling's card keeps only unheld quoted rungs
+    sib = next(r for r in boards["nfl"] if r["player"]["name"] == "NFL Player 0002" and r["offer"]["platform"] == "prizepicks")
+    st, _, raw, c, _ = _one(None, env.port, "GET", f"line?sport=nfl&book=prizepicks&id={sib['offer']['offer_id']}", None,
+                            f"{whop_auth.COOKIE}=good-probe")
+    c and c.close()
+    det = json.loads(raw)["sports_card"]["detail"]
+    assert st == 200 and [r["line"] for r in det["ladder"]] == [sib["offer"]["line"]] and det["bins"] == [], det
+    # combined-1204 review: the row-wide sub-rule is NFL only - an NBA role-held prop's sibling keeps its chart and every rung
+    # except the withheld line (the BetRivers alt line)
     sib = next(r for r in boards["nba"] if r["player"]["name"] == "NBA Player 0002" and r["offer"]["platform"] == "prizepicks")
     st, _, raw, c, _ = _one(None, env.port, "GET", f"line?sport=nba&book=prizepicks&id={sib['offer']['offer_id']}", None,
                             f"{whop_auth.COOKIE}=good-probe")
     c and c.close()
     det = json.loads(raw)["sports_card"]["detail"]
-    assert st == 200 and [r["line"] for r in det["ladder"]] == [sib["offer"]["line"]] and det["bins"] == [], det
+    base = sib["offer"]["line"]
+    assert st == 200 and [r["line"] for r in det["ladder"]] == [base - 2, base, base + 3] and len(det["bins"]) == 20, det

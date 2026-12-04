@@ -1182,7 +1182,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
             # cw-1204: a line whose quote carries the withholding mark shows no chance - nor does its rung on any card
             # ladder of this market (the sibling lines' cards read the same distribution)
             wl = board_view.withheld_lines(r)
-            keep = board_view.unheld_lines_if_unsupported(r)   # cw-1204b: ue-1204 / role-held row -> unheld quoted rungs only
+            keep = board_view.unheld_lines_if_unsupported(r, league)   # cw-1204b: NFL ue-1204 / role-held row -> unheld quoted rungs only
             for q in r["quotes"] + r["alternates"]:
                 fid = q.get("forecast_id")
                 if not fid or fid in fdetail:

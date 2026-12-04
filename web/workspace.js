@@ -790,7 +790,10 @@
     const c = phase === "fresh" ? S.check.legs[l.id] : null;
     const problems = c && !c.ok ? `<div class="problems">${c.problems.map((p) => `<p class="problem">${esc(p.text)}${p.swap ? `<br><button class="btn" type="button" ${act("swap-leg", l.id)}>Use current offer</button>` : ""}${p.retry ? `<br><button class="btn" type="button" ${act("check-now")}>Check again</button>` : ""}</p>`).join("")}</div>` : "";
     const against = /^(?:Grader|Scout) side/.test(l.shown_label);
-    const read = against ? esc(l.shown_label) : `${esc(l.shown_label)} ${pct(l.shown_p)}`;
+    /* combined-1204 review: a draft leg whose line is held now (its live record withholds the chance) prints no chance */
+    const live = findOffer(l.book, l.row_id), held = !!(live && live.event.id === l.event_id && live.scout && live.scout.chance_withheld);
+    const read = held ? esc(cap(l.side) + (live.scout.hold && live.scout.hold.short ? " · " + live.scout.hold.short : ""))
+      : against ? esc(l.shown_label) : `${esc(l.shown_label)} ${pct(l.shown_p)}`;
     return `<div class="leg${c && !c.ok ? " bad" : ""}">
       <span class="leg-name">${esc(l.player)}<span class="s-tag">${esc(D.sports[l.sport])}</span></span>
       <span class="leg-pick">${cap(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}</span>

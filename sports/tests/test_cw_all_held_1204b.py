@@ -209,7 +209,7 @@ def test_unsupported_row_keeps_only_unheld_quoted_rungs():
     row = {"quotes": [{"line": 202.5, "x": {"b": "unsupported", "wh": "cw-1204"}}, {"line": 174.5, "x": {"v": "cf-2"}},
                       {"line": 199.5, "x": {"b": "cap", "wh": "cw-1204b"}}],
            "alternates": [{"line": 149.5, "x": {"v": "cf-2", "ln": "under"}}]}
-    keep = bv.unheld_lines_if_unsupported(row)
+    keep = bv.unheld_lines_if_unsupported(row, "nfl")
     assert keep == {174.5, 149.5}
     lad = [{"line": ln, "p_over": 0.1} for ln in (140.5, 149.5, 174.5, 190.5, 199.5, 202.5, 220.5)]
     kept, n = bv.drop_withheld_rungs(lad, bv.withheld_lines(row), keep)
@@ -218,14 +218,26 @@ def test_unsupported_row_keeps_only_unheld_quoted_rungs():
 
 def test_rows_without_ue_or_role_holds_keep_unquoted_rungs(monkeypatch):
     row = {"quotes": [{"line": 199.5, "x": {"b": "cap", "wh": "cw-1204b"}}, {"line": 174.5, "x": {"v": "cf-2"}}]}
-    assert bv.unheld_lines_if_unsupported(row) is None
+    assert bv.unheld_lines_if_unsupported(row, "nfl") is None
     lad = [{"line": ln, "p_over": 0.1} for ln in (150.5, 174.5, 199.5)]
     assert [r["line"] for r in bv.drop_withheld_rungs(lad, bv.withheld_lines(row), None)[0]] == [150.5, 174.5]
     role = {"quotes": [{"line": 24.5, "x": {"b": "role_low", "wh": "cw-1204b"}}, {"line": 9.5, "x": {"v": "cf-2"}}]}
-    assert bv.unheld_lines_if_unsupported(role) == {9.5}
+    assert bv.unheld_lines_if_unsupported(role, "nfl") == {9.5}
     monkeypatch.setenv("SPORTS_CW_ALL_HELD", "0")                     # rollback: round-1 drop (withheld lines only)
-    assert bv.unheld_lines_if_unsupported(role) is None
+    assert bv.unheld_lines_if_unsupported(role, "nfl") is None
     assert bv.drop_withheld_rungs(lad, set(), None) == (lad, 0)
+
+
+def test_row_wide_sub_rule_is_nfl_only():
+    """combined-1204 review (owner correction 3): NBA role holds are high probability alone (NBA_EXTREMES.md: 0 defects), so
+    an NBA row with a role-held / ue-marked quote keeps every rung except its withheld lines and its chart (keep None)."""
+    for b in ("role_low", "role_high", "unsupported"):
+        row = {"quotes": [{"line": 24.5, "x": {"b": b, "wh": "cw-1204b"}}, {"line": 9.5, "x": {"v": "cf-2"}}]}
+        assert bv.unheld_lines_if_unsupported(row, "nba") is None
+        assert bv.unheld_lines_if_unsupported(row, "nfl") == {9.5}
+        lad = [{"line": ln, "p_over": 0.1} for ln in (7.5, 9.5, 12.5, 24.5)]
+        kept, n = bv.drop_withheld_rungs(lad, bv.withheld_lines(row), bv.unheld_lines_if_unsupported(row, "nba"))
+        assert [r["line"] for r in kept] == [7.5, 9.5, 12.5] and n == 1
 
 
 def test_build_passes_the_row_keep_set_to_the_ladder_drop():
@@ -237,7 +249,7 @@ def test_build_passes_the_row_keep_set_to_the_ladder_drop():
     i = src.index("wl = board_view.withheld_lines(r)")
     j = src.index("board_view.drop_withheld_rungs(lad, wl, keep)")
     seg = src[i:j]
-    assert "keep = board_view.unheld_lines_if_unsupported(r)" in seg
+    assert "keep = board_view.unheld_lines_if_unsupported(r, league)" in seg
     assert seg.count("keep =") == 1                                   # nothing reassigns it before the drop
 
 
@@ -335,9 +347,9 @@ def test_free_lines_count_only_quotes_that_print_a_chance():
                       {"line": 5.5}],                                                       # no x: no chance printed
            "alternates": [{"line": 1.5, "one_sided": True}]}                                # one-sided: no x
     assert bv.free_lines(row) == {2.5}
-    assert bv.unheld_lines_if_unsupported(row) == {2.5}
+    assert bv.unheld_lines_if_unsupported(row, "nfl") == {2.5}
     lad = [{"line": ln, "p_over": 0.2} for ln in (0.5, 1.5, 2.5, 3.5, 4.5, 5.5)]
-    kept, n = bv.drop_withheld_rungs(lad, bv.withheld_lines(row), bv.unheld_lines_if_unsupported(row))
+    kept, n = bv.drop_withheld_rungs(lad, bv.withheld_lines(row), bv.unheld_lines_if_unsupported(row, "nfl"))
     assert [r["line"] for r in kept] == [2.5] and n == 5
 
 

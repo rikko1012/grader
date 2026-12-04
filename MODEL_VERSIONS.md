@@ -30,16 +30,28 @@
 - **`ue-1204` (Sports service, `sports/board_view.unsupported_check`; `SPORTS_UNSUPPORTED_HOLD`, default ON, rollback `=0`):**
   an NFL sm-1 forecast tagged `outside_validated_population` with a chance >= ROLE_P (rg-1203's constant) is HELD (no side,
   letter, stake or leg), evaluated last so an existing hold keeps its code. Evidence (snap_1128 + week 12, one per prop): 91-85,
-  hit 0.517 (game-clustered 95% CI 0.439-0.592) against a mean stated 0.921. A confirmed model defect (outside the fitted
-  population), not a probability cap. Preview r2b: 25 new NFL holds (3 staked removed), 0 NBA.
+  hit 0.517 (game-clustered 95% CI 0.439-0.592) against a mean stated 0.921: the pre-registered rule P0-P2 passed. Class
+  (ii) by registration, not a probability cap. Caveat (POLICY_EVIDENCE.md): the non-OVP control at >= .85 also misses (31-20,
+  0.608, CI 0.484-0.729), so the OVP tag does not isolate the defect - the >= .85 NFL band misses with or without it.
+  Member text (combined-1204 review): "Held: books price <Over|Under> near N%" names the side (a held row has no scout.side;
+  it read "this side"). Preview r2b: 25 new NFL holds (3 staked removed), 0 NBA.
 - **`cw-1204` (Sports `SPORTS_CHANCE_WITHHOLD` + hub `SCOUT_CHANCE_WITHHOLD`, both default ON, rollback `=0`):** a held NFL quote
   whose estimate is unsupported (ue-1204 or rg-1203's role condition) carries `x.wh`; the hub record, index entry, card ladder
   rung and distribution chart print no chance; tracking and slip-pool legs are refused (`chance_withheld`).
 - **`cw-1204b` (Sports `SPORTS_CW_ALL_HELD` + hub `SCOUT_CW_ALL_HELD`, both default ON):** every HELD NFL / NBA quote (any
-  hold: sg-2 / rg-1203 / cap-3 / vg-1 gate / os-2 side / av-1 / ue-1204) carries the mark; a ue-1204 / role-held prop keeps
-  only the ladder rungs an unheld quote prints. `SPORTS_CW_ALL_HELD=0` = cw-1204's round-1 scope exactly (exact card parity
-  needs `SCOUT_CW_ALL_HELD=0` too). Preview r2b: held rows printing a chance 518 -> 0 (NFL), 405 -> 0 (NBA); unheld rows
+  hold: sg-2 / rg-1203 / cap-3 / vg-1 gate / os-2 side / av-1 / ue-1204) carries the mark (per quote: its line prints no
+  chance on any board row or card ladder). Row-wide sub-rule, **NFL only** (combined-1204 review, owner correction 3): an NFL
+  prop with a ue-1204 / role-held quote keeps only the ladder rungs an unheld quote prints and shows no distribution chart on
+  any of its cards - this DOES change unheld NFL cards (chart + unquoted rungs), not only board rows. NBA role holds are
+  high probability alone (`logs/combined_1204/NBA_EXTREMES.md`: 0 defects, market at the rung within -6.9/+4.1 points), so
+  an NBA prop's unheld cards keep their chart and every rung except the withheld lines (round 2 had dropped them on 67 NBA
+  props / 210 unheld rows on the 04:47Z board). `SPORTS_CW_ALL_HELD=0` = cw-1204's round-1 scope exactly (exact card parity
+  needs `SCOUT_CW_ALL_HELD=0` too). Preview r2b: held rows printing a chance 518 -> 0 (NFL), 405 -> 0 (NBA); unheld BOARD rows
   changed 0; history blocks changed 0.
+- **combined-1204 review:** an Auto-build batch leg whose line became held after generation is refused in the batch status
+  (the slip needs a recheck; the leg shows the hold reason), and the hub / EV generated cards print no chance for it and no
+  all-hit chance / expected return for its slip; sided withheld rows (soccer / tennis Leans keep their side) print no chance
+  element (no "--"); the preview workspace's draft leg reads the live hold.
 - **combined-1204 fix 1a:** the hub withholds AFTER os-3 (`offer_sides.apply`), as ecw-1 does: a held one-sided line keeps the
   os-3 kind / actionable / "Only X offered" fact it has with the flag off; `offer_fact.model_p`, the percent in its label and
   in `validation.detail`, and a payout_cover stake text are scrubbed. Before the fix (r2b boards) 139 NFL + 19 NBA no-side
@@ -84,7 +96,12 @@
   hashed per run (measured: first-run bootstrap 1,300 games / 33,800 box rows 0.43 s, 0.6 MB; steady 3 ms; cursor build
   on a 120k-row archive 0.15 s, advance 25 ms), box reads limited to 400 days; total hard cap `SPORTS_RO1_MAX_MB` (default 1000 MB of shadow.db growth
   over ro-1 rows + ledger, append-only, no retention, reached -> skipped and counted). 16 KB per-snapshot cap, its own
-  shadow.db connection with a 2 s lock wait and a dead latch (`lock_skipped`). Any error is skipped and counted; the
+  shadow.db connection with a 2 s lock wait and a dead latch (`lock_skipped`). combined-1204 review: the mark reads
+  pgn-1's MAX(id) before looking for the first late row at or below it (a row committed between the two reads can no
+  longer become the mark) and the state-row query also requires observed_at <= as_of; the cursor save runs under
+  BEGIN IMMEDIATE and re-reads the stored cursor - an older overlapping run (manual `fwd run` beside the scheduled one)
+  is skipped and counted `cursor_stale`, never moving the cursor back; a start-up failure is reported in
+  `ro1_capture` (`error`), no longer indistinguishable from switched off. Any error is skipped and counted; the
   forecast run is unaffected (byte-identity test: capture off / on / on with the snapshot, the ledger, the cursor load or
   the cursor save raising).
 - **Switch:** `SPORTS_SHADOW_RO1` (default ON, capture only; `=0` stops the capture). No grade, chance, stake, board, card or
@@ -101,7 +118,10 @@
   CIs, >= 300 props and 60 matches per band) is INVESTIGATION.md section 5. No side or chance changes; no 50% replacement.
 - **Forecast side (sports worker; `sports/expansion_elig.py`, frozen with `sports/expansion_forecasts.py`):**
   - `elig-1` `EXPANSION_ELIG_1` (default ON, rollback `=0`): a letter on a line whose model used no player game -> Lean 0U
-    (`lean_cap.model_letter` keeps the model letter). Doubles rows (always 0 player games) included.
+    (`lean_cap.model_letter` keeps the model letter). Doubles rows (always 0 player games) included, EXCEPT (combined-1204
+    review) a doubles row whose population tier PASSED its walk-forward (`sets_played`, `wta|1 games_played`): 0 games is by
+    design there (no pair input), not a data defect, so it keeps its letter, chance and ua-1 stake as on main.
+    `EXPANSION_ELIG_DOUBLES_ZERO=1` on BOTH services holds it again (default OFF, opt-in).
   - `hc-1` `EXPANSION_COVERAGE_HOLD` (default ON, rollback `=0`): a thin row (< 5 games) whose offered stat has < 5 stored
     input rows before the format filters while the player has 5+ stored appearances (B2), or whose research stat-facts read
     was cut / errored (B3, fail-closed; entries written before this release are judged by B2 alone) -> Lean 0U. B1: a
@@ -138,6 +158,10 @@
     extreme_check flags them (owner call).
   - `elig-1p` `EXPANSION_ELIG_PASSED_STAKE` (web, default ON, rollback `=0` = ua-1 table stake): a 1-4-game thin letter whose
     tier passed (synthetic lines only) keeps letter and chance at its registered stake rule's 0U. Live: Miguel Rodriguez A 2U -> A 0U.
+    **combined-1204 review:** also the 1-4-game thin tiers that did not fail ('close', 'untested'), whose registered stake
+    rule is 0U too (`THIN_REASONS`, stored on the forecast): with elig-1f's unpassed arm OFF they had shown ua-1's table stake
+    (a less-validated row staked above a passed one). Letter, chance and member text ("Stake 0U · under 5 player games in the
+    model") as for passed; a missing tier is untouched.
   - `ecw-1` `EXPANSION_CHANCE_WITHHOLD` (web, default ON, rollback `=0`): a held soccer / tennis line (no player games, hc-1,
     elig-1f / failed-tier thin, xrg-1 / ratio) shows no chance on board, card, comparisons; it cannot be tracked (receipts
     tracked before the hold keep their stored chance, "Model estimate when tracked");
@@ -158,7 +182,12 @@
   by ~25 points in both sports: a projection / calibration fix, not built here.
   (4) combined-1204 policy pass: with elig-1f's unpassed arm OFF, a 1-4-game `close` / `untested` thin row is neither held
   nor elig-1p, so it shows ua-1's table stake (as on main) while passed thin tiers (elig-1p) and close component tiers (elig-1c)
-  show 0U; (5) xrg-1 OFF: Hodzic / Adeyemi-type ratio picks print as on main and extreme_check flags them (exit 1).
+  show 0U - RESOLVED in the combined-1204 review (elig-1p covers close / untested at their registered 0U; rows staked on main
+  move to 0U, an owner-visible change); (5) xrg-1 OFF: Hodzic / Adeyemi-type ratio picks print as on main and extreme_check
+  flags them (exit 1) - still an owner call (turn xrg-1 on, or accept the gate failing on such rows); the ship gate was not
+  loosened. Item (2) RESOLVED: doubles passed tiers keep their letter by default (`EXPANSION_ELIG_DOUBLES_ZERO`, OFF).
+  The default-OFF switches (`EXPANSION_RATIO_GUARD`, `EXPANSION_ELIG_UNPASSED_THIN`, `EXPANSION_ELIG_DOUBLES_ZERO`) are
+  opt-in on both services: only 1 / true / on / yes turns one on (a blank value used to turn it ON).
 - **Per-rule rollback (each pinned by a test, the others stay as they are):** elig-1f = `EXPANSION_ELIG_FAILED_THIN=0` on the
   sports worker AND the esports web; xrg-1 = default OFF (`EXPANSION_RATIO_GUARD=1` on both turns it on); elig-1f's
   unpassed arm = default OFF (`EXPANSION_ELIG_UNPASSED_THIN=1` on both); elig-1p = `EXPANSION_ELIG_PASSED_STAKE=0` (web);

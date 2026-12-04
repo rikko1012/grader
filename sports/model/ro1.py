@@ -126,7 +126,7 @@ BOX_EXTRA = 20               # extra newest rows fetched so unstamped newest gam
 _OFF = ("0", "false", "no", "off")
 COUNTERS = ("unchanged_inputs", "leak_rejected", "budget_skipped", "time_skipped", "lock_skipped", "errors",
             "snapshot_too_big", "no_made_at", "superseded_link", "link_unverified", "team_key_unknown", "run_capped",
-            "box_stamped", "box_stamp_capped", "cursor_reset")
+            "box_stamped", "box_stamp_capped", "cursor_reset", "cursor_stale")
 
 
 _clock = time.monotonic       # one seam for the budget tests
@@ -424,29 +424,43 @@ def load_cursor(con, ncon, league):
 def _mark(ncon, hw_from, as_of):
     """The new high-water mark for `as_of`: the largest id such that every row up to it was observed at or before as_of
     (rows written later with an earlier observed_at land above it and are read as delta next time)."""
-    first_late = ncon.execute("SELECT MIN(id) FROM news WHERE id > ? AND observed_at > ?", (hw_from, as_of)).fetchone()[0]
-    hw = (first_late - 1) if first_late is not None else (ncon.execute("SELECT MAX(id) FROM news").fetchone()[0] or 0)
+    # combined-1204 review: MAX(id) FIRST, then the first late row at or below it. Each autocommit SELECT has its own WAL
+    # snapshot, so a pgn-1 row committed between the two reads (observed after as_of) would otherwise become the mark.
+    mx = ncon.execute("SELECT MAX(id) FROM news").fetchone()[0] or 0
+    first_late = ncon.execute("SELECT MIN(id) FROM news WHERE id > ? AND id <= ? AND observed_at > ?",
+                              (hw_from, mx, as_of)).fetchone()[0]
+    hw = (first_late - 1) if first_late is not None else mx
     hw = max(hw, hw_from)
     obs = ncon.execute("SELECT observed_at FROM news WHERE id = ?", (hw,)).fetchone() if hw else None
     return hw, (obs[0] if obs else None)
 
 
 def save_cursor(con, ncon, league, as_of, base):
-    """Advance the league's cursor to `as_of` (state rows + mark in the caller's transaction; never moves backwards)."""
+    """Advance the league's cursor to `as_of` (state rows + mark in the caller's transaction; never moves backwards).
+    The caller holds shadow.db's write lock (Recorder._flush opens BEGIN IMMEDIATE), so the stored cursor re-read here is
+    the current one: when another run (e.g. a manual `fwd run` beside the scheduled one) saved a newer cursor after this
+    one loaded its base, nothing is written and "stale" is returned (counted cursor_stale) - an older run never moves the
+    cursor back under the newer run's state rows. -> True (saved) / False (off / older than its own base) / "stale"."""
     if ncon is None or not cursor_on() or _dt(as_of) is None:
         return False
     if base is not None and _dt(as_of) < _dt(base.as_of):
         return False
     hw_from = base.hw if base is not None else 0
     hw, hwo = _mark(ncon, hw_from, as_of)
+    cur = con.execute("SELECT as_of, news_hw FROM ro1_cursor WHERE league = ?", (league,)).fetchone()
+    if cur is not None and (base is None or (cur[0], cur[1]) != (base.as_of, base.hw)):
+        stored_at = _dt(cur[0])
+        if stored_at is None or stored_at > _dt(as_of) or (cur[1] or 0) > hw:
+            return "stale"
     if base is None:
         con.execute("DELETE FROM ro1_cursor_rows WHERE league = ?", (league,))
     up = []
     for kind in LEAGUE_KINDS:
         where, args = _league_filter(kind, league)
-        q = (f"SELECT MAX(id) FROM news WHERE sport = 'sports' AND {where} AND id > ? AND id <= ? GROUP BY scope, "
-             f"subject")
-        ids = [r[0] for r in ncon.execute(q, args + [hw_from, hw])]
+        # observed_at <= as_of: a second guard (every row up to hw is observed by as_of by construction of the mark)
+        q = (f"SELECT MAX(id) FROM news WHERE sport = 'sports' AND {where} AND id > ? AND id <= ? AND observed_at <= ? "
+             f"GROUP BY scope, subject")
+        ids = [r[0] for r in ncon.execute(q, args + [hw_from, hw, as_of])]
         for i in range(0, len(ids), 500):
             part = ids[i:i + 500]
             up += [(league, k, sc, su, nid, ev, obs, pay) for nid, su, ev, k, sc, obs, pay in ncon.execute(
@@ -1246,9 +1260,12 @@ class Recorder:
         """The remaining counters + the cursor advance, ONE short transaction (BUSY_MS lock wait at most). The cursor
         moves only here: killed before this, it stays where it was (still consistent with its state rows)."""
         try:
-            self._flush_counts()
             if self.dead != "lock":
-                save_cursor(self.con, self.ncon, self.league, self.forecast_at, self.base)
+                if not self.con.in_transaction:
+                    self.con.execute("BEGIN IMMEDIATE")  # the write lock BEFORE save_cursor re-reads the stored cursor
+                if save_cursor(self.con, self.ncon, self.league, self.forecast_at, self.base) == "stale":
+                    self.counts["cursor_stale"] += 1
+            self._flush_counts()
             self.con.commit()
             self._flushed = dict(self.counts)
         except Exception as e:                                    # noqa: BLE001 - counters / cursor are best effort

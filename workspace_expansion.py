@@ -241,7 +241,9 @@ def elig_hold(f):
     if not f:
         return None
     cap = (f.get('lean_cap') or {}).get('version')
-    if cap == ELIG_HOLD_VERSIONS[0] or _model_games(f) == 0:
+    if cap == ELIG_HOLD_VERSIONS[0] or (_model_games(f) == 0 and (units_all.elig_doubles_zero_on() or not _doubles_passed(f))):
+        # combined-1204 review: a doubles row whose population tier PASSED (0 player games by design) is not held by default
+        # (= sports.expansion_elig.doubles_passed / doubles_zero_on, EXPANSION_ELIG_DOUBLES_ZERO, default OFF)
         return 'zero'
     if cap == ELIG_HOLD_VERSIONS[1]:
         return 'coverage'
@@ -262,10 +264,23 @@ def elig_hold(f):
     return None
 
 
+def _doubles_passed(f):
+    """= sports.expansion_elig.doubles_passed: a doubles population row whose walk-forward tier passed."""
+    return bool(f.get('doubles_model')) and f.get('stake_tier') == ELIG_PASSED_TIER
+
+
+# combined-1204 review: the thin tiers elig-1p shows at their stored 0U - passed, and the tiers that did not fail ('close',
+# 'untested'). Each has a registered 0U stake rule (sports.expansion_forecasts.THIN_REASONS, stored on the forecast), so a
+# thin row that did not fail is never staked above one whose tier passed. 'failed' is elig-1f's hold; a missing tier is
+# untouched (no registered rule).
+ELIG_PASSED_STAKE_TIERS = (ELIG_PASSED_TIER, 'close', 'untested')
+
+
 def elig_passed(f):
-    """elig-1p: a letter or Lean on a 1-4-game thin line whose walk-forward tier passed (no hold). PREREG_ADDENDUM_4 section 3:
-    a Lean too (addendum 3 required a letter, so the same tier's Lean kept ua-1's 0.5U while its letters showed 0U)."""
-    return bool(f) and f.get('grade') is not None and not f.get('lean_cap') and _thin_few(f) == ELIG_PASSED_TIER
+    """elig-1p: a letter or Lean on a 1-4-game thin line whose walk-forward tier passed, or is 'close' / 'untested' (no hold;
+    combined-1204 review). PREREG_ADDENDUM_4 section 3: a Lean too (addendum 3 required a letter, so the same tier's Lean kept
+    ua-1's 0.5U while its letters showed 0U)."""
+    return bool(f) and f.get('grade') is not None and not f.get('lean_cap') and _thin_few(f) in ELIG_PASSED_STAKE_TIERS
 
 
 COMPONENT_UNPASSED = ('failed', 'close', 'untested')      # = sports/expansion_stats.STAKE_REASONS keys other than 'passed'

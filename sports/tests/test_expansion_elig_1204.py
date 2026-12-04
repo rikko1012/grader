@@ -25,9 +25,11 @@ ROOT = Path(__file__).resolve().parents[2]
 MAIN = 'a3c58dafe89ec1cccaa66465395fbaf926131232'   # origin/main this lane branched from
 KING = 'soccer:player:espn:409541'
 HOLD_FLAGS = ('EXPANSION_ELIG_1', 'EXPANSION_COVERAGE_HOLD', 'EXPANSION_ELIG_FAILED_THIN', 'EXPANSION_RATIO_GUARD',
-              'EXPANSION_ELIG_UNPASSED_THIN')
+              'EXPANSION_ELIG_UNPASSED_THIN', 'EXPANSION_ELIG_DOUBLES_ZERO')
 # combined-1204 policy pass (cs2_scout_ops/logs/combined_1204/POLICY_EVIDENCE.md): the rules with no tested basis ship default OFF
-DEFAULT_OFF_FLAGS = ('EXPANSION_RATIO_GUARD', 'EXPANSION_ELIG_UNPASSED_THIN')
+# combined-1204 review: elig-1's hold on a doubles PASSED tier (0 player games by design) is default OFF too
+DEFAULT_OFF_FLAGS = ('EXPANSION_RATIO_GUARD', 'EXPANSION_ELIG_UNPASSED_THIN', 'EXPANSION_ELIG_DOUBLES_ZERO')
+DEFAULT_OFF_CASES = ('hodzic_shape', 'soccer_shots_ratio_under', 'soccer_passes_3_close', 'doubles_sets_played')
 FLAGS = (*HOLD_FLAGS, 'SOCCER_FM_LINK_1203', 'TENNIS_THIN_LEAN_CAP', 'SOCCER_SA_INPUTS',
          'SOCCER_XCOMP_HISTORY', 'SOCCER_PRIOR_SHRINK', 'TENNIS_HISTORY_DEPTH', 'TENNIS_UD_CHANCE_LETTER', 'SOCCER_GA_PRIOR',
          'TENNIS_POP_SHRINK', 'SOCCER_FM_ZERO_FILL')
@@ -120,7 +122,9 @@ def test_live_zero_history_tennis_letters_become_lean_0u_side_and_chance_unchang
     assert changed == {'grade', 'lean_cap', 'grade_reason', 'id'}         # never the side, chance or projection
 
 
-def test_tennis_thin_t1_zero_games_and_doubles_passed_tier_are_held():
+def test_tennis_thin_t1_zero_games_held_and_doubles_passed_tier_keeps_its_letter(monkeypatch):
+    """combined-1204 review: a doubles row has 0 player games by design (no pair input) and its PASSED tier passed its
+    walk-forward, so elig-1 does not hold it by default; EXPANSION_ELIG_DOUBLES_ZERO=1 holds it again (round-2 behaviour)."""
     offer, facts = tennis('games_won', 3.5, comp='atp_challenger', scope='set1')
     f, _ = model.make_forecast(offer, facts, NOW)
     assert f['thin_model']['version'] == 'thin-t1' and f['grade'] == policy.LEAN
@@ -129,8 +133,33 @@ def test_tennis_thin_t1_zero_games_and_doubles_passed_tier_are_held():
     o = doubles_offer(stat='sets_played', line=2.5)
     o['platform'] = 'underdog'
     d, _ = model.make_forecast(o, doubles.facts(o, fx, NOW), NOW)
-    assert d['stake_tier'] == 'passed' and d['grade'] == policy.LEAN and d['units'] == 0.0
-    assert d['lean_cap'] == {'version': 'elig-1', 'model_letter': 'B'}
+    assert d['stake_tier'] == 'passed' and d['grade'] == 'B' and 'lean_cap' not in d
+    assert elig.carry_ok(d, None, set(), 5)                                   # a carried passed doubles letter stays
+    for v in ('', ' ', '0'):                                                  # opt-in only: blank / 0 stay OFF
+        monkeypatch.setenv('EXPANSION_ELIG_DOUBLES_ZERO', v)
+        assert model.make_forecast(o, doubles.facts(o, fx, NOW), NOW)[0]['grade'] == 'B'
+    monkeypatch.setenv('EXPANSION_ELIG_DOUBLES_ZERO', '1')
+    h, _ = model.make_forecast(o, doubles.facts(o, fx, NOW), NOW)
+    assert h['grade'] == policy.LEAN and h['units'] == 0.0
+    assert h['lean_cap'] == {'version': 'elig-1', 'model_letter': 'B'}
+    assert not elig.carry_ok(d, None, set(), 5)
+
+
+def test_default_off_switches_are_opt_in(monkeypatch):
+    """xrg-1 / elig-1f's unpassed arm / the doubles zero hold (worker side): an empty or blank value leaves the rule OFF (it
+    used to turn it ON: 'value not in (0, false, off, no)'). The web mirror: tests/test_expansion_elig_1204_web.py."""
+    names = {'EXPANSION_RATIO_GUARD': elig.ratio_on, 'EXPANSION_ELIG_UNPASSED_THIN': elig.unpassed_on,
+             'EXPANSION_ELIG_DOUBLES_ZERO': elig.doubles_zero_on}
+    for n, fn in names.items():
+        monkeypatch.delenv(n, raising=False)
+        assert fn() is False
+        for v in ('', '  ', '0', 'off', 'no', 'false'):
+            monkeypatch.setenv(n, v)
+            assert fn() is False, (n, v)
+        for v in ('1', 'true', 'ON', ' yes '):
+            monkeypatch.setenv(n, v)
+            assert fn() is True, (n, v)
+        monkeypatch.delenv(n)
 
 
 def test_failed_doubles_and_soccer_zero_rows_keep_their_bytes_and_ids(monkeypatch):
@@ -538,14 +567,13 @@ def test_flags_off_ids_pinned_without_git(monkeypatch):
 
 
 # combined-1204 policy pass: rules with no tested basis ship default OFF (xrg-1; elig-1f's close / untested / missing arm)
-EXPECTED_DEFAULT_DIFF = {k: v for k, v in EXPECTED_ON_DIFF.items()
-                         if k not in ('hodzic_shape', 'soccer_shots_ratio_under', 'soccer_passes_3_close')}
+EXPECTED_DEFAULT_DIFF = {k: v for k, v in EXPECTED_ON_DIFF.items() if k not in DEFAULT_OFF_CASES}
 
 
 def test_defaults_hold_only_rules_with_a_tested_basis(monkeypatch):
     """No env at all (the shipped state): elig-1 / hc-1 / elig-1f (failed tiers) hold; xrg-1 and the unpassed arm do not."""
-    assert (elig.zero_on(), elig.coverage_on(), elig.failed_on(), elig.ratio_on(), elig.unpassed_on()) == (
-        True, True, True, False, False)
+    assert (elig.zero_on(), elig.coverage_on(), elig.failed_on(), elig.ratio_on(), elig.unpassed_on(),
+            elig.doubles_zero_on()) == (True, True, True, False, False, False)
     main = _main_model()
     moved = {}
     for name, (offer, facts) in replay_cases().items():
@@ -555,7 +583,7 @@ def test_defaults_hold_only_rules_with_a_tested_basis(monkeypatch):
             moved[name] = new['lean_cap']['version']
     assert moved == EXPECTED_DEFAULT_DIFF
     got = {name: model.make_forecast(o, copy.deepcopy(f), NOW)[0]['id'] for name, (o, f) in replay_cases().items()}
-    for name in ('hodzic_shape', 'soccer_shots_ratio_under', 'soccer_passes_3_close'):
+    for name in DEFAULT_OFF_CASES:
         assert got[name] == OFF_IDS[name], name                     # byte-identical to main by default
 
 

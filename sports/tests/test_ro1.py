@@ -728,7 +728,8 @@ def test_run_cost_is_bounded(tmp_path, fitted):
     assert out2["unchanged_inputs"] == 6000 and out2["written"] == {"revision": 0, "update": 0}
     # incremental: the steady state never rescans the archive - cursor state + rows above its mark only
     assert out2["cursor"] == {"used": True, "full_reads": 0, "delta_reads": 2}
-    assert not [q for q in scans2 if "event = ''" in q and "observed_at <=" in q]   # (trace SQL is expanded)
+    # (trace SQL is expanded; the cursor save's id-range query - rows above the old mark only - is not a rescan)
+    assert not [q for q in scans2 if "event = ''" in q and "observed_at <=" in q and " AND id > " not in q]
     assert out2["errors"] == 0 and out2["superseded_link"] == 0 and out2["time_skipped"] == 0
     assert peak2 < 50_000_000 and out2["spent_s"] < 30
     print(json.dumps({"offers": 6000, "players": 300, "archive_rows": 120000 + 600,
@@ -1136,3 +1137,100 @@ def test_unstamped_team_game_makes_games_missed_unknown_not_low(tmp_path):
     assert not [u for u in unverified if u["name"] == "box_unstamped"]   # his own rows are all stamped
     later = ro1.snapshot(LG, news, ro1.Box(hcon, LG, seen=seen), P0, P0, EV, START, "2026-01-31T21:30:00Z", "NY")
     assert later[3]["team_games_missed"] == 1 and later[0]["team_games_missed"]["observed_at"] == "2026-01-31T21:00:30Z"
+
+
+# ------------------------------------------------------------------------- combined-1204 review (2026-12-04)
+class _InjectAfterMin:
+    """A pgn-1 connection whose first MIN(id) query lets a writer commit right after it answers (what pgn-1, a LIGHT job
+    beside model-forward, can do between two autocommit SELECTs: each has its own WAL snapshot)."""
+
+    class _Rows:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def fetchone(self):
+            return self.rows[0] if self.rows else None
+
+        def __iter__(self):
+            return iter(self.rows)
+
+    def __init__(self, con, write):
+        self.con, self.write, self.done = con, write, False
+
+    def execute(self, sql, *a):
+        cur = self.con.execute(sql, *a)
+        if "MIN(id)" in sql and not self.done:
+            rows = cur.fetchall()
+            self.done = True
+            self.write()
+            return self._Rows(rows)
+        return cur
+
+    def __getattr__(self, k):
+        return getattr(self.con, k)
+
+
+def test_cursor_mark_ignores_a_row_committed_between_its_two_reads(tmp_path):
+    """A depth change observed AFTER the as-of, committed between _mark's reads, must not become the mark: the cursor's
+    state rows would then carry post-as-of depth (undetectable: league_depth keeps no change time). MAX(id) is read first,
+    the first late row is looked for at or below it, and the state-row query also requires observed_at <= as_of."""
+    p = _news(tmp_path / "pgn.db", extra_after=False)              # every row observed at or before AT
+    base_max = sqlite3.connect(p).execute("SELECT MAX(id) FROM news").fetchone()[0]
+
+    def late():
+        c = core.connect(p)
+        core.observe(c, "sports", LG, "depth", f"team:{LG}:NY", {(P2, ""): {"team": "NY", "pos": "PG", "depth": 1}},
+                     observed_at="2026-01-31T22:30:00Z", full=True)          # P0 dropped from the chart AFTER AT
+        c.close()
+
+    ncon = _InjectAfterMin(ro1.news_con(p), late)
+    hw, _ = ro1._mark(ncon, 0, AT)
+    assert hw == base_max
+    assert sqlite3.connect(p).execute("SELECT MAX(id) FROM news").fetchone()[0] > base_max   # the late row is there
+    con = ro1.db(tmp_path / "s.db")
+    con.execute("BEGIN IMMEDIATE")
+    assert ro1.save_cursor(con, ro1.news_con(p), LG, AT, None) is True
+    con.commit()
+    assert con.execute("SELECT news_hw FROM ro1_cursor").fetchone()[0] == base_max
+    assert not con.execute("SELECT 1 FROM ro1_cursor_rows WHERE observed_at > ?", (AT,)).fetchall()
+    base, _ = ro1.load_cursor(con, ro1.news_con(p), LG)
+    full = ro1.News(ro1.news_con(p), LG).team_depth(f"team:{LG}:NY", AT)
+    assert ro1.News(ro1.news_con(p), LG, base).team_depth(f"team:{LG}:NY", AT) == full
+    assert P0 in json.dumps(full, default=str)                        # the read at AT still lists P0 (depth 2)
+    con.close()
+
+
+def test_overlapping_runs_never_move_the_cursor_back(tmp_path):
+    """Two model-forward runs overlap (a manual `fwd run` beside the scheduled one): both load the same cursor, the NEWER one
+    closes first. The older one must not rewrite the cursor to its as-of under the newer run's state rows: it is skipped
+    and counted (cursor_stale); its counters are still flushed."""
+    hcon = _hist(tmp_path)
+    p = _news(tmp_path / "pgn.db")                                    # rows observed at 22:00 and 23:10 too
+    sdb = tmp_path / "s.db"
+    ro1.Recorder(LG, hcon, "2026-01-31T16:00:00Z", "s", path=sdb, news_path=p).close()        # C0
+    a = ro1.Recorder(LG, hcon, AT, "s", path=sdb, news_path=p)                                  # F1 = 21:00
+    b = ro1.Recorder(LG, hcon, "2026-01-31T23:30:00Z", "s", path=sdb, news_path=p)            # F2 = 23:30
+    assert a.base.as_of == b.base.as_of == "2026-01-31T16:00:00Z"
+    assert b.close()["cursor_stale"] == 0
+    con = sqlite3.connect(sdb)
+    newer = con.execute("SELECT as_of, news_hw FROM ro1_cursor").fetchone()
+    con.close()
+    out = a.close()
+    assert out["cursor_stale"] == 1 and out["errors"] == 0
+    con = sqlite3.connect(sdb)
+    assert con.execute("SELECT as_of, news_hw FROM ro1_cursor").fetchone() == newer == ("2026-01-31T23:30:00Z", newer[1])
+    assert dict(con.execute("SELECT k, v FROM ro1_meta").fetchall()).get("cursor_stale") == "1"
+    assert not con.execute("SELECT 1 FROM ro1_cursor_rows WHERE observed_at > ?", (newer[0],)).fetchall()
+    con.close()
+
+
+def test_a_start_up_failure_is_reported_not_silent(tmp_path, monkeypatch):
+    """ro-1 failing to start (shadow.db lock / permissions) used to return None - the same as switched off - so fwd's
+    ro1_capture could not show it. Now the recorder is a stub that captures nothing and reports the error at close."""
+    monkeypatch.setattr(ro1, "db", lambda *a, **k: (_ for _ in ()).throw(PermissionError("denied")))
+    rec = forward._ro1_recorder(None, "nba", AT, "x")
+    assert rec is not None and rec.market(None, "points", [], {}) == 0
+    out = rec.close()
+    assert out["enabled"] is True and out["error"] == "PermissionError: denied" and out["errors"] == 1
+    monkeypatch.setenv("SPORTS_SHADOW_RO1", "0")
+    assert forward._ro1_recorder(None, "nba", AT, "x") is None                 # off stays None (no report)

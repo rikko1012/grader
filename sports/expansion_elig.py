@@ -19,6 +19,9 @@ plan is in that folder (INVESTIGATION.md section 5).
           p >= .85, all hit; the band evidence is not ratio-specific) - a letter printed at >= 85% whose projection is over
           2x the line (Over) or under half of it (Under), line >= 1 (extreme_check / rg-1203 constants; PREREG_ADDENDUM_3 s.3).
           A proposal: =1 turns it on; it needs a registered test (cs2_scout_ops/logs/combined_1204/POLICY_EVIDENCE.md).
+          EXPANSION_ELIG_DOUBLES_ZERO default OFF (combined-1204 review): elig-1 skips a doubles row whose population tier PASSED
+          its walk-forward (0 player games by design, not a data defect); =1 on both services holds it again.
+          The default-OFF switches are opt-in: only 1 / true / on / yes turns them on (an empty value stays OFF).
 
 Called from expansion_forecasts.make_forecast after its own caps (thin-3, tt-cap-1, doubles-1), so a row those already
 took to Lean keeps its bytes and id, and from expansion_forecasts.publish's carry paths (carry_ok). The member stake layer
@@ -49,6 +52,11 @@ def _on(name, default='1'):
     return os.environ.get(name, default).strip().lower() not in ('0', 'false', 'off', 'no')
 
 
+def _opt_in(name):
+    """A default-OFF switch: on only for an explicit 1 / true / on / yes (an empty or blank value stays OFF)."""
+    return os.environ.get(name, '').strip().lower() in ('1', 'true', 'on', 'yes')
+
+
 def zero_on():
     return _on('EXPANSION_ELIG_1')
 
@@ -63,12 +71,24 @@ def failed_on():
 
 def unpassed_on():
     """elig-1f's 'close' / 'untested' / missing-tier arm: default OFF (no failed registered test behind it)."""
-    return _on('EXPANSION_ELIG_UNPASSED_THIN', '0')
+    return _opt_in('EXPANSION_ELIG_UNPASSED_THIN')
 
 
 def ratio_on():
     """xrg-1: default OFF (no tested basis; combined-1204 POLICY_EVIDENCE.md). EXPANSION_RATIO_GUARD=1 turns it on."""
-    return _on('EXPANSION_RATIO_GUARD', '0')
+    return _opt_in('EXPANSION_RATIO_GUARD')
+
+
+def doubles_zero_on():
+    """elig-1 on a doubles row whose population tier PASSED its walk-forward: default OFF (combined-1204 review). Doubles rows
+    carry 0 player games by design (no pair input), so 0 games is not a data defect there and the tier passed its test
+    (POLICY_EVIDENCE.md). EXPANSION_ELIG_DOUBLES_ZERO=1 on BOTH services holds them again."""
+    return _opt_in('EXPANSION_ELIG_DOUBLES_ZERO')
+
+
+def doubles_passed(fitted):
+    """A doubles population row whose walk-forward tier passed (no player input by design)."""
+    return bool((fitted or {}).get('doubles_model')) and (fitted or {}).get('stake_tier') == PASSED_TIER
 
 
 def failed_thin(fitted, min_games=5):
@@ -145,7 +165,7 @@ def _apply_step4(result, fitted, facts, inputs, min_games):
     grade = result.get('grade')
     if grade in (None, LEAN):
         return result
-    if zero_on() and zero_history(fitted):
+    if zero_on() and zero_history(fitted) and (doubles_zero_on() or not doubles_passed(fitted)):
         return _held(result, {'version': ZERO_VERSION, 'model_letter': grade}, ZERO_REASON)
     thin = fitted.get('thin_model') or {}
     if not (coverage_on() and thin and not fitted.get('doubles_model') and isinstance(thin.get('games'), int) and

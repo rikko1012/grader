@@ -49,7 +49,7 @@ def key():
             (() if elig_display_on() else (("e1d", False),)) + (() if elig_passed_stake_on() else (("e1p", False),)) +
             (() if expansion_chance_withhold_on() else (("ecw", False),)) +
             (() if elig_failed_thin_on() else (("e1f", False),)) + ((("xrg", True),) if ratio_guard_on() else ()) +
-            ((("e1u", True),) if elig_unpassed_thin_on() else ()) +
+            ((("e1u", True),) if elig_unpassed_thin_on() else ()) + ((("e1dz", True),) if elig_doubles_zero_on() else ()) +
             (() if elig_component_stake_on() else (("e1c", False),)))
 
 
@@ -75,13 +75,26 @@ def ratio_guard_on():
     """xrg-1 on the member page (= the worker's sports.expansion_elig.ratio_on, same variable): a >= 85% line with the
     projection over 2x / under half the line is a held line here too. Default OFF since the combined-1204 policy pass (no
     tested basis: cs2_scout_ops/logs/combined_1204/POLICY_EVIDENCE.md); EXPANSION_RATIO_GUARD=1 on BOTH services turns it on."""
-    return os.environ.get("EXPANSION_RATIO_GUARD", "0").strip().lower() not in ("0", "false", "off", "no")
+    return _opt_in("EXPANSION_RATIO_GUARD")
 
 
 def elig_unpassed_thin_on():
     """elig-1f's 'close' / 'untested' / missing-tier arm (= the worker's sports.expansion_elig.unpassed_on, same variable).
     Default OFF (no failed registered test behind it); EXPANSION_ELIG_UNPASSED_THIN=1 on BOTH services turns it on."""
-    return os.environ.get("EXPANSION_ELIG_UNPASSED_THIN", "0").strip().lower() not in ("0", "false", "off", "no")
+    return _opt_in("EXPANSION_ELIG_UNPASSED_THIN")
+
+
+def elig_doubles_zero_on():
+    """elig-1's hold on a tennis DOUBLES row whose population tier PASSED its walk-forward (= the worker's
+    sports.expansion_elig.doubles_zero_on, same variable). Doubles rows have 0 player games by design (the population model
+    takes no pair input), so 0 games is not a data defect there; default OFF since the combined-1204 review (the row keeps its
+    letter, chance and stake as on main). EXPANSION_ELIG_DOUBLES_ZERO=1 on BOTH services holds them again."""
+    return _opt_in("EXPANSION_ELIG_DOUBLES_ZERO")
+
+
+def _opt_in(name):
+    """A default-OFF switch: on only for an explicit 1 / true / on / yes (an empty or blank value stays OFF)."""
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "on", "yes")
 
 
 ELIG_PASSED_VERSION = "elig-1p"

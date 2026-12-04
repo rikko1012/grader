@@ -606,7 +606,12 @@
         const row = r && r.event.id === l.event_id ? r : null, got = chk && !chk.transport && chk.legs && chk.legs[l.id];
         let st = "unknown", from = null, to = null;
         const rowAt = row ? Date.parse(row.event.lock_utc || row.event.start_utc || "") : NaN;      /* the row's start by the SERVER's clock too */
+        /* combined-1204 review: a leg whose live record withholds its chance (held since generation) is refused here, before
+           any recheck: the slip reads needs_recheck and the hub / EV cards print no chance for it (owner: no unsupported
+           percentage on held rows, Auto-build included). The held line keeps its line and the hold reason. */
+        const held = !!(row && row.scout && row.scout.chance_withheld);
         if ((Number.isFinite(t) && t <= now) || (row && (row.event.status === "started" || (Number.isFinite(rowAt) && rowAt <= now))) || (got && got.state === "started")) st = "started";
+        else if (held) st = "refused";
         else if (got && got.state === "retry") st = "unknown";      /* the server could not check this leg: nothing is claimed either way */
         else if (got) { st = got.state; from = got.from; to = got.to; }
         else if (row) {
@@ -618,7 +623,7 @@
         if (!Number.isFinite(t)) untimed++; else if (t > now) next = Math.min(next, t);
         const text = st === "started" ? "Started" : st === "withdrawn" ? "No longer on the board" : st === "side" ? `${cap(l.side)} no longer offered`
           : st === "moved" ? (from != null && to != null ? `Line moved ${from} → ${to}` : (got && got.state === "moved" && got.text) || "Offer changed since generation")
-          : st === "refused" ? ((got && got.text) || "Did not pass recheck") : st === "unchanged" ? "Unchanged since generation" : "";
+          : st === "refused" ? (held ? ((row.scout.hold && (row.scout.hold.reason || row.scout.hold.short)) || "Grader shows no chance on this line") : (got && got.text) || "Did not pass recheck") : st === "unchanged" ? "Unchanged since generation" : "";
         legsOut[l.id] = sl.legs[l.id] = { state: st, text, from, to };
         if (st === "started") { nStarted++; sl.started++; } else if (st !== "unchanged" && st !== "unknown") changed++;
       }
@@ -1758,7 +1763,7 @@
       await window.scoutStylesReady;
       const hub = await import("/upgrade/hub.js");
       HUB = hub.mount({ api, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, chartSvg, addLeg, makeLeg, generateBatch, batchStatus, serverNow, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        research, researchDoc, chartSvg, addLeg, makeLeg, generateBatch, batchStatus, legWithheld, serverNow, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     await loadState();

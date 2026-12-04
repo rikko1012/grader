@@ -114,12 +114,12 @@ def test_member_text_states_numbers_and_never_a_role(monkeypatch):
     for t in (bv.UE_TEXT, bv.unsupported_text({"p_over": 0.48, "p_under": 0.52}, "under")):
         assert t.startswith("Held: ") and not any(w in t.lower() for w in ("role", "starter", "backup", "changed",
                                                                           "unsure", "maybe", "might", "probably"))
-    assert bv.unsupported_text({"p_over": 0.4762, "p_under": 0.5238}, "under") == "Held: books price this side near 52%"
+    assert bv.unsupported_text({"p_over": 0.4762, "p_under": 0.5238}, "under") == "Held: books price Under near 52%"
     assert bv.unsupported_text({"excl": "stale"}, "under") == bv.UE_TEXT
     assert bv.SANITY_TEXT["unsupported"] == bv.UE_TEXT               # pool / picks read held codes through SANITY_TEXT
     x, _ = _qx(0.139, 0.861, 115.9, 202.5, books={"n": 2, "p_over": 0.4762, "p_under": 0.5238})
     assert x.get("b") != "gate"
-    assert x["t"] == "Held: books price this side near 52%"
+    assert x["t"] == "Held: books price Under near 52%"
 
 
 # ---------------------------------------------------------------------------- cw-1204 withholding mark
@@ -218,7 +218,7 @@ def test_flags_on_changes_exactly_the_pinned_quotes(monkeypatch, tmp_path):
             else:                                              # a cf-2 side / letter -> the ue-1204 hold
                 assert xg.get("ln") and top >= bv.ROLE_P
                 assert set(xo) == {"b", "t", "v", "wh"} and xo["b"] == "unsupported" and xo["v"] == "ue-1204"
-                assert xo["t"] == bv.UE_TEXT or xo["t"].startswith("Held: books price this side near ")
+                assert xo["t"] == bv.UE_TEXT or xo["t"].startswith(("Held: books price Over near ", "Held: books price Under near "))
                 ue.append((qo["p"], qo["l"], xg["gr"], xo["t"]))
     # every quote at >= 0.85 that main showed with a side is now held; nothing below it moved
     # (reviewed list: C:/Users/tikic/cs2_scout_ops/logs/nfl_contain_1204/fixture_diff.txt)
@@ -229,7 +229,7 @@ def test_flags_on_changes_exactly_the_pinned_quotes(monkeypatch, tmp_path):
                                          "unibet_au"]
     assert {g for *_, g, _ in ue} == {"A"}     # without cf-1's identity-fallback weights main letters every one of them A
     nums = sorted(t for *_, t in ue if t != bv.UE_TEXT)
-    assert nums and all(t.startswith("Held: books price this side near ") for t in nums)
+    assert nums and all(t.startswith(("Held: books price Over near ", "Held: books price Under near ")) for t in nums)
     # logs: main's role entries unchanged, one ue-1204 entry per new hold with its exact-line book summary
     role = [l for l in out["logs"] if l["reason"] != "unsupported"]
     assert role == gold["logs"]

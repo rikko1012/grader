@@ -215,7 +215,7 @@ UE_LEAGUES = ("nfl",)
 UE_MODELS = ("sm-1",)
 OVP_CODE = "outside_validated_population"
 UE_TEXT = "Held: the model rates this player outside the range it was tested on"
-UE_BOOKS_TEXT = "Held: books price this side near {p}%"
+UE_BOOKS_TEXT = "Held: books price {side} near {p}%"   # combined-1204 review: names the side (a held row has no scout.side)
 SANITY_TEXT[UE_CODE] = UE_TEXT                   # pool.guard_reason / picks read held codes through SANITY_TEXT
 
 # cw-1204 chance withholding: an NFL quote that is HELD (any x.b) and whose estimate is unsupported - the model's own OVP
@@ -272,7 +272,7 @@ def unsupported_text(books=None, side=None):
     exists (exact_line_books), else the static text. Never a role claim."""
     p = (books or {}).get("p_" + side) if side in ("over", "under") else None
     if _num(p):
-        return UE_BOOKS_TEXT.format(p=int(round(100 * p)))
+        return UE_BOOKS_TEXT.format(side=side.capitalize(), p=int(round(100 * p)))
     return UE_TEXT
 
 
@@ -347,13 +347,16 @@ def withheld_lines(row):
     return out
 
 
-def unheld_lines_if_unsupported(row):
+def unheld_lines_if_unsupported(row, league):
     """cw-1204b: None, or - when a quote of this market row is held by ue-1204 or an rg-1203 role code (the model's estimate
     for this player and stat is unsupported, not only one line's price) - {line} of the row's quotes that PRINT a Grader
     chance (free_lines: x, no hold). The card ladder of such a row keeps only those rungs - a rung at any other line would
     print the same unsupported distribution's chance - and its distribution chart is withheld (snapshots.build "pmf": None;
-    the chart's bins add up to the withheld chances). NFL / NBA, both switches on."""
-    if not chance_withhold_on() or not cw_all_held_on():
+    the chart's bins add up to the withheld chances). Both switches on.
+    combined-1204 review (owner correction 3): NFL only (CW_LEAGUES, where ue-1204 has a registered result). NBA role holds
+    are high probability alone (logs/combined_1204/NBA_EXTREMES.md: 0 defects, market at the rung within -6.9/+4.1 points),
+    so an NBA prop's unheld cards keep their chart and every rung except the withheld lines (per-quote withholding stays)."""
+    if league not in CW_LEAGUES or not chance_withhold_on() or not cw_all_held_on():
         return None
     qs = _row_quotes(row)
     if not any((q.get("x") or {}).get("b") in ROW_UNSUPPORTED_CODES and (q.get("x") or {}).get("wh") for q in qs):

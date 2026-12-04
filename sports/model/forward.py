@@ -824,9 +824,24 @@ def _nrm1_recorder(league, forecast_at):
         return None
 
 
+class _Ro1Failed:
+    """ro-1 could not start this run (shadow.db lock / permissions / pgn-1 open ...): captures nothing, but close() reports
+    the error so fwd's ro1_capture shows 'failing' apart from 'switched off' (combined-1204 review). sm-1 is unaffected."""
+
+    def __init__(self, error):
+        self.error = error
+
+    def market(self, *a, **k):
+        return 0
+
+    def close(self):
+        return {"model_version": "ro-1", "enabled": True, "error": self.error, "errors": 1}
+
+
 def _ro1_recorder(hcon, league, forecast_at, sm1_sha, n_markets=None):
-    """The ro-1 pregame-input CAPTURE recorder for NBA / NFL (sports/model/ro1.py), or None (other league /
-    SPORTS_SHADOW_RO1=0 / any error - sm-1 is never affected). Writes ro1_* tables of shadow.db only."""
+    """The ro-1 pregame-input CAPTURE recorder for NBA / NFL (sports/model/ro1.py); None for another league or with
+    SPORTS_SHADOW_RO1=0; on a start-up error a _Ro1Failed stub that captures nothing and reports the error at close (sm-1 is
+    never affected). Writes ro1_* tables of shadow.db only."""
     if league not in ("nba", "nfl"):
         return None
     try:
@@ -834,8 +849,8 @@ def _ro1_recorder(hcon, league, forecast_at, sm1_sha, n_markets=None):
         if not ro1.enabled():
             return None
         return ro1.Recorder(league, hcon, forecast_at, sm1_sha, n_markets=n_markets)
-    except Exception:                                    # noqa: BLE001
-        return None
+    except Exception as e:                               # noqa: BLE001
+        return _Ro1Failed(f"{type(e).__name__}: {str(e)[:160]}")
 
 
 def _shadow_recorder(scon, hcon, league, forecast_at, absences, up):

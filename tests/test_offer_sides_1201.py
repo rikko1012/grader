@@ -243,8 +243,10 @@ def test_frozen_files_untouched():
     # xrg-1 (EXPANSION_RATIO_GUARD) after elig-1 / hc-1; all four forecast flags =0 -> byte-identical to 435caf9a again.
     # 1d1c76b2 (combined-1204 policy pass, POLICY_EVIDENCE.md): xrg-1 default OFF and elig-1f's close / untested / missing-tier
     # arm behind EXPANSION_ELIG_UNPASSED_THIN (default OFF) - rules with no tested basis; failed tiers still held.
+    # a93eb42b (combined-1204 review): elig-1 skips a doubles PASSED tier unless EXPANSION_ELIG_DOUBLES_ZERO=1 (default OFF, 0
+    # games by design), and the default-OFF switches are opt-in (a blank value stays OFF).
     reviewed = {"sports/expansion_forecasts.py": "fcb0fd5ed95dbd7b92717cd8f72d0386dce922ca",
-                "sports/expansion_elig.py": "1d1c76b202aca6c4686aa99512f934f85c74f244"}
+                "sports/expansion_elig.py": "a93eb42b79365472e30e9cbd8f8183adba14266e"}
     changed = [p for p in out.stdout.split() if p]
     for p in list(changed):
         blob = subprocess.run(["git", "rev-parse", "HEAD:" + p], cwd=root, capture_output=True, text=True).stdout.strip()

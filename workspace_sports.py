@@ -1410,6 +1410,10 @@ def _line6(v):
 # cw-1204b (owner 2026-12-04): the hold versions that say the model's estimate for this player and stat is unsupported (not
 # only one line's price) - ue-1204 and rg-1203's role codes (= sports/board_view.ROW_UNSUPPORTED_CODES' versions)
 ROW_UNSUPPORTED_HV = ("ue-1204", "rg-1203")
+# combined-1204 review (owner correction 3): the row-wide sub-rule (keep only unheld quoted rungs, drop the chart) is NFL only
+# (= sports/board_view.CW_LEAGUES, where ue-1204 has a registered result); NBA role holds are high probability alone
+# (logs/combined_1204/NBA_EXTREMES.md), so an NBA prop's unheld cards keep their chart and ladder (minus withheld lines).
+ROW_UNSUPPORTED_LEAGUES = ("nfl",)
 
 
 def cw_all_held_on():
@@ -1418,10 +1422,10 @@ def cw_all_held_on():
     return os.environ.get("SCOUT_CW_ALL_HELD", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
-def withheld_lines_of(snap, x, keep_out=None):
+def withheld_lines_of(snap, x, keep_out=None, lg=None):
     """cw-1204: {line} of this prop's records (every book, same event / player / stat / period) whose chance is withheld.
-    keep_out (a list, optional, cw-1204b): gets one item - None, or when a record of the prop is withheld under ue-1204 /
-    a role hold, the {line} of the prop's records that PRINT a chance (the card ladder keeps only those rungs).
+    keep_out (a list, optional, cw-1204b): gets one item - None, or when a record of an NFL prop (lg) is withheld under
+    ue-1204 / a role hold, the {line} of the prop's records that PRINT a chance (the card ladder keeps only those rungs).
     cw-1204b review (2026-12-04, SCOUT_CW_ALL_HELD on): a "free" line is one a record prints a chance at (not withheld, a
     chance in the index - never a record with no forecast / line read); a withheld line that is also free is NOT dropped (its
     rung is the unheld record's own valid chance; the withheld record's own card shows no ladder at all)."""
@@ -1439,7 +1443,7 @@ def withheld_lines_of(snap, x, keep_out=None):
     free.discard(None)
     on = cw_all_held_on()
     if keep_out is not None:
-        keep_out.append(free if unsupported and on else None)
+        keep_out.append(free if unsupported and on and lg in ROW_UNSUPPORTED_LEAGUES else None)
     return out - free if on else out
 
 
@@ -1492,8 +1496,8 @@ def line_doc(srv, lg, book, rid):
         # cw-1204 (review 2026-12-04): a sibling line's card ladder reads the same distribution - its rung at a withheld line of
         # this prop is dropped too (Sports drops it when it builds the ladder; this covers a player file built before that)
         keep = []
-        wl = withheld_lines_of(snap, x, keep)
-        keep = keep[0]                               # cw-1204b: a ue-1204 / role-held prop keeps only unheld quoted rungs
+        wl = withheld_lines_of(snap, x, keep, lg)
+        keep = keep[0]                               # cw-1204b: an NFL ue-1204 / role-held prop keeps only unheld quoted rungs
         det = doc["sports_card"]["detail"]
         if (wl or keep is not None) and det.get("ladder"):
             doc["sports_card"] = dict(doc["sports_card"], detail=dict(det, ladder=[

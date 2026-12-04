@@ -648,3 +648,58 @@ def test_withheld_lean_reads_lean_and_its_hold_never_research_estimate_or_no_gra
     assert i_w < i_h and '${s.grade} ${cap(sd)}' in body[i_w:i_h] and '` · ${s.hold.short}`' in body[i_w:i_h]
     plain = wx._record(*setup('tennis', grade='A', sample=20))
     assert workspace_genie._verdict(plain, plain['scout']['side']) == f"A {plain['scout']['side'].title()}"
+
+
+# ---------------------------------------------------------------- combined-1204 review (2026-12-04)
+
+@pytest.mark.parametrize('tier', ('close', 'untested'))
+def test_close_and_untested_thin_letters_show_their_registered_0u_at_defaults(monkeypatch, tier):
+    """With elig-1f's unpassed arm OFF (default), a 1-4-game thin row whose tier is 'close' / 'untested' is not held; it used to
+    keep ua-1's table stake (A 2U) while a PASSED tier showed 0U - a less-validated row staked above a validated one. Both
+    tiers carry a registered 0U stake rule (expansion_forecasts.THIN_REASONS, stored on the forecast): elig-1p shows it, the
+    letter and chance stay. A missing tier is untouched; EXPANSION_ELIG_PASSED_STAKE=0 restores ua-1."""
+    for k in DEFAULT_OFF_FLAGS:
+        monkeypatch.delenv(k, raising=False)
+    offer, research, f = setup(**dict(RODRIGUEZ, thin_model={'version': 'thin-2', 'games': 3, 'tier': tier}, stake_tier=tier))
+    rec = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))['scout']
+    assert (rec['grade'], rec['units'], rec['stake_reason']) == ('A', 0.0, 'Stake 0U · under 5 player games in the model')
+    assert rec['p_side'] == f['p_side'] and not rec.get('chance_withheld') and not rec.get('hold')
+    assert rec['elig'] == {'version': 'elig-1p', 'model_letter': 'A'}
+    missing = dict(RODRIGUEZ, thin_model={'version': 'thin-2', 'games': 3})
+    missing.pop('stake_tier')
+    o2, r2, f2 = setup(**missing)
+    assert shown(o2, r2, f2)[:2] == ('A', 2.0)                            # missing tier: ua-1 as on main
+    monkeypatch.setenv('EXPANSION_ELIG_PASSED_STAKE', '0')
+    assert shown(offer, research, f)[:2] == ('A', 2.0)
+    monkeypatch.setenv('EXPANSION_ELIG_PASSED_STAKE', '1')
+    monkeypatch.setenv('EXPANSION_ELIG_UNPASSED_THIN', '1')               # the arm on: held (Lean 0U, no chance)
+    rec = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))['scout']
+    assert rec['grade'] == 'Lean' and rec['units'] == 0.0 and rec.get('chance_withheld')
+
+
+def test_doubles_passed_tier_is_not_held_on_the_member_page_by_default(monkeypatch):
+    """= the worker's doubles_passed: 0 player games by design is not a data defect; EXPANSION_ELIG_DOUBLES_ZERO=1 holds it."""
+    d = {'grade': 'B', 'sample': 0, 'doubles_model': {'version': 'doubles-1', 'tier': 'passed'},
+         'thin_model': {'version': 'doubles-1', 'games': 0, 'tier': 'passed'}, 'stake_tier': 'passed'}
+    assert wx.elig_hold(d) is None
+    assert wx.elig_hold(dict(d, stake_tier='untested', doubles_model={'tier': 'untested'})) == 'zero'
+    monkeypatch.setenv('EXPANSION_ELIG_DOUBLES_ZERO', '1')
+    assert wx.elig_hold(d) == 'zero'
+    monkeypatch.setenv('EXPANSION_ELIG_DOUBLES_ZERO', '')
+    assert wx.elig_hold(d) is None
+
+
+def test_web_default_off_switches_are_opt_in(monkeypatch):
+    """A blank value leaves xrg-1 / the unpassed arm / the doubles hold OFF on the web too, and units_all.key() unchanged."""
+    names = {'EXPANSION_RATIO_GUARD': units_all.ratio_guard_on, 'EXPANSION_ELIG_UNPASSED_THIN': units_all.elig_unpassed_thin_on,
+             'EXPANSION_ELIG_DOUBLES_ZERO': units_all.elig_doubles_zero_on}
+    for n in names:
+        monkeypatch.delenv(n, raising=False)
+    base = units_all.key()
+    for n, fn in names.items():
+        for v in ('', '  ', '0', 'off'):
+            monkeypatch.setenv(n, v)
+            assert fn() is False and units_all.key() == base, (n, v)
+        monkeypatch.setenv(n, 'yes')
+        assert fn() is True and units_all.key() != base, n
+        monkeypatch.delenv(n)
