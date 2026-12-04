@@ -132,9 +132,18 @@ def bundle(name):
         return out
 
 
+def card_layout():
+    """The player card layout members get by default (owner 2026-12-04 "Deploy the update"): 3 = selection rail + one research
+    view. Rollback SCOUT_CARD_LAYOUT=1 (the earlier card, byte-identical head). A browser's own ?card=N choice still wins."""
+    v = (os.environ.get("SCOUT_CARD_LAYOUT") or "3").strip()
+    return v if v in ("1", "2", "3") else "3"
+
+
 def head(name):
     stem, sport = PAGES[name]
+    lay = card_layout()
     return (b'<script>(function(){var r=document.documentElement,t=null;window.scoutV3=true;'
+            + (b"window.scoutCardDefault='" + lay.encode() + b"';" if lay != "1" else b"") +
             b"try{t=localStorage.getItem('scout-theme');}catch(e){}if(t==='light'||t==='dark')r.dataset.theme=t;})();</script>"
             b'<link rel="stylesheet" href="/v3/' + stem.encode() + b'.css">'), sport, stem
 
@@ -153,7 +162,7 @@ def page(body, name):
     """The v3 copy of a page's bytes (already upgraded or not). Memoised per body OBJECT, as upgrade_page is (and per sport list on
     the landing page, two env reads)."""
     sp = sports_on() if name == "landing" else ""
-    key = (id(body), name, sp)
+    key = (id(body), name, sp, card_layout())
     hit = _PAGE.get(key)
     if hit is not None and hit[0] is body:
         return hit[1]

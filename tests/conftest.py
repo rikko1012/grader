@@ -140,3 +140,10 @@ def quiet_landing_v3(monkeypatch):
         time.sleep(0.01)
     assert not landing_v3._BUILDER["busy"], "landing_v3 background builder still running after 30 s"
     landing_v3.reset()
+
+
+@pytest.fixture(autouse=True)
+def card_layout_one(monkeypatch):
+    """The member default is card layout 3 since 2026-12-04 (ui_v3.card_layout). The suites written against the earlier card keep
+    running on it through the rollback switch; tests/test_ui_v3_card_layout3_browser.py covers layout 3 and the default itself."""
+    monkeypatch.setenv("SCOUT_CARD_LAYOUT", "1")

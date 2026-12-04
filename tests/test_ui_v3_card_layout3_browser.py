@@ -86,7 +86,35 @@ def clean(p):
     assert not p.errors, p.errors
 
 
-# ---------------------------------------------------------------- off by default
+# ---------------------------------------------------------------- the default and its rollback
+def test_layout3_is_the_member_default_and_env_1_is_the_rollback(browser, env, monkeypatch):
+    """Owner 2026-12-04 "Deploy the update": with no switch set and nothing stored in the browser a card opens in layout 3;
+    SCOUT_CARD_LAYOUT=1 sends the earlier head byte for byte; ?card=1 still picks the earlier card for one browser."""
+    import ui_v3
+    monkeypatch.setenv("SCOUT_CARD_LAYOUT", "1")
+    old = ui_v3.head("cs2")[0]
+    assert b"scoutCardDefault" not in old
+    monkeypatch.delenv("SCOUT_CARD_LAYOUT")
+    assert ui_v3.card_layout() == "3" and ui_v3.head("cs2")[0] == old.replace(b"window.scoutV3=true;", b"window.scoutV3=true;window.scoutCardDefault='3';")
+    monkeypatch.setenv("SCOUT_CARD_LAYOUT", "9")
+    assert ui_v3.card_layout() == "3"
+    monkeypatch.delenv("SCOUT_CARD_LAYOUT")
+    setup(env, monkeypatch, "dark")
+    monkeypatch.delenv("SCOUT_CARD_LAYOUT", raising=False)
+    c, p = page(browser, env, DESK, "dark")
+    try:
+        assert p.evaluate("localStorage.getItem('scout-card-layout')") is None
+        open3(p, "cs2", WANT["cs2"][0])
+        assert p.locator("#hub-detail.v3p-l3 .v3p-tabs3").count() == 1
+        clean(p)
+        p.goto(env.url + "/?card=1#all-sports")
+        p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
+        open_card(p, "cs2", WANT["cs2"][0])
+        assert p.locator("#hub-detail.v3p-l3").count() == 0
+    finally:
+        c.close()
+
+
 def test_layout3_is_off_by_default(browser, env, monkeypatch):
     setup(env, monkeypatch, "dark")
     c, p = page(browser, env, DESK, "dark")
@@ -529,6 +557,14 @@ def test_layout3_cs2_interactions(browser, env, monkeypatch, size):
         p.wait_for_timeout(400)
         assert text(p, "#hub-decision .v3p-sel3 h4") != side0
         assert p.locator("#hub-detail .v3p-c2__bar.is-over").count() == over
+        # owner 2026-12-04: red = a miss, green = went the side on screen (the classes still name the result)
+        side = text(p, "#hub-decision .v3p-sel3 h4").split()[0].lower()
+        assert p.evaluate("document.querySelector('#hub-detail').dataset.v3side") == side
+        hue = p.evaluate("""(() => { const h = s => { const e = document.querySelector('#hub-detail .v3p-c2__bar.' + s + ' i'); if (!e) return null;
+            const m = /rgba?\((\d+), (\d+), (\d+)/.exec(getComputedStyle(e).boxShadow + ' ' + getComputedStyle(e).backgroundImage + ' ' + getComputedStyle(e).backgroundColor);
+            return m ? (+m[1] > +m[2] ? 'red' : 'green') : null; }; return {over: h('is-over'), under: h('is-under')}; })()""")
+        hit, miss = ("over", "under") if side == "over" else ("under", "over")
+        assert hue[hit] in ("green", None) and hue[miss] in ("red", None) and (hue[hit] or hue[miss]), (side, hue)
         add = p.locator("#hub-decision [data-hub=detail-add]")
         if add.count():
             assert text(p, "#hub-decision .v3p-sel3 h4").split()[0] in add.inner_text()   # Add names the side it would add

@@ -4,10 +4,10 @@
 @font-face{font-family:"Inter";font-style:normal;font-weight:100 900;font-display:swap;src:url(/v3/font/inter-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
 @font-face{font-family:"Manrope";font-style:normal;font-weight:200 800;font-display:swap;src:url(/v3/font/manrope-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2190-2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:"Manrope";font-style:normal;font-weight:200 800;font-display:swap;src:url(/v3/font/manrope-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3{--c-bg:#0c0e11;--c-raise:#15181d;--c-line:rgba(255,255,255,.09);--c-line2:rgba(255,255,255,.17);--c-text:#f3f5f7;--c-muted:#a3abb6;--c-faint:#7b8490;--c-blue:#4aa8ff;--c-blue-ink:#06121f;--c-over:#3ecf9a;--c-under:#e2a53f;--c-push:#8a93a0;
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3{--c-bg:#0c0e11;--c-raise:#15181d;--c-line:rgba(255,255,255,.09);--c-line2:rgba(255,255,255,.17);--c-text:#f3f5f7;--c-muted:#a3abb6;--c-faint:#7b8490;--c-blue:#4aa8ff;--c-blue-ink:#06121f;--c-over:#3ecf9a;--c-under:#e2a53f;--c-push:#8a93a0;--c-miss:#f0616d;
   --c-head:"Manrope","Inter",system-ui,sans-serif;--c-body:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;--c-gut:16px;
   background:var(--c-bg);color:var(--c-text);font:400 15px/1.5 var(--c-body);font-feature-settings:normal;letter-spacing:0;padding-bottom:120px}
-html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3{--c-bg:#f6f7f9;--c-raise:#fff;--c-line:rgba(12,16,22,.1);--c-line2:rgba(12,16,22,.22);--c-text:#11151b;--c-muted:#4d5663;--c-faint:#69727e;--c-blue:#0b6fd6;--c-blue-ink:#fff;--c-over:#0f8f62;--c-under:#a86a08;--c-push:#6f7884}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3{--c-bg:#f6f7f9;--c-raise:#fff;--c-line:rgba(12,16,22,.1);--c-line2:rgba(12,16,22,.22);--c-text:#11151b;--c-muted:#4d5663;--c-faint:#69727e;--c-blue:#0b6fd6;--c-blue-ink:#fff;--c-over:#0f8f62;--c-under:#a86a08;--c-push:#6f7884;--c-miss:#c9303e}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(h3,h4,h5,p,ul,ol,dl,dd,dt){margin:0;padding:0}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-num{font-family:var(--c-body);font-variant-numeric:tabular-nums}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :focus-visible{outline:2px solid var(--c-blue);outline-offset:2px}
@@ -135,7 +135,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar b{font:400 12px/1 var(--
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar i{display:block;height:calc((100% - 26px) * var(--h) / 100%);min-height:3px;border-radius:4px 4px 0 0;transition:opacity .14s ease}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar small{height:26px;display:grid;place-items:center;font:400 12px/1 var(--c-body);color:var(--c-faint);white-space:nowrap}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar.is-over i,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__legend i.is-over{background:var(--c-over)}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar.is-under i,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__legend i.is-under{background:repeating-linear-gradient(135deg,var(--c-under) 0 3px,transparent 3px 7px);box-shadow:inset 0 0 0 1.5px var(--c-under)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar.is-under i,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__legend i.is-under{background:repeating-linear-gradient(135deg,var(--c-miss) 0 3px,transparent 3px 7px);box-shadow:inset 0 0 0 1.5px var(--c-miss)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar.is-push i,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__legend i.is-push{background:none;box-shadow:inset 0 0 0 1.5px var(--c-push)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars:has([aria-pressed="true"]) .v3p-c2__bar:not([aria-pressed="true"]) i{opacity:.35}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar.is-off i{opacity:.25}
@@ -150,7 +150,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__detail p{font:inherit;color:
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__detail b{font-weight:600;color:var(--c-text)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__res b{font-size:18px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__st{margin-left:8px;font-size:13px;color:var(--c-muted)}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__st.is-over{color:var(--c-over)}html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__st.is-under{color:var(--c-under)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__st.is-over{color:var(--c-over)}html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__st.is-under{color:var(--c-miss)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__more{flex:1 1 100%;font-size:13px;color:var(--c-faint)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__more:empty{display:none}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__games{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px 16px;list-style:none;margin-top:6px}
@@ -322,7 +322,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__up i,html[data-ui-v3] #u-hub
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__up i{border-radius:4px 4px 0 0}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__dn i{border-radius:0 0 4px 4px;background:var(--c-line2)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__bar.is-over,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__key .is-over::before{background:var(--c-over)}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__bar.is-under,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__key .is-under::before{background:repeating-linear-gradient(135deg,var(--c-under) 0 3px,transparent 3px 7px);box-shadow:inset 0 0 0 1.5px var(--c-under)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__bar.is-under,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__key .is-under::before{background:repeating-linear-gradient(135deg,var(--c-miss) 0 3px,transparent 3px 7px);box-shadow:inset 0 0 0 1.5px var(--c-miss)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__bar.is-push{box-shadow:inset 0 0 0 1.5px var(--c-push)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__bar:not(.is-over):not(.is-under):not(.is-push){background:var(--c-blue)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-o3__col small{font:400 12px/20px var(--c-body);color:var(--c-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
@@ -425,3 +425,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.h-player-markets{grid-column:1/-1;ma
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.h-player-markets button{border-radius:10px;font:500 14px/1.25 var(--c-body);background:none;box-shadow:inset 0 0 0 1px var(--c-line2);color:var(--c-muted)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.h-player-markets button small{font-size:12px;color:var(--c-faint)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.h-player-markets button[aria-pressed=true]{background:var(--c-raise);color:var(--c-text);box-shadow:inset 0 0 0 1px var(--c-text)}
+/* ---- owner 2026-12-04: red = a miss. With Under on screen the colours follow the side: Under results solid green, Over results hatched red */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__bar.is-under i,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__legend i.is-under,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-o3__bar.is-under,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-o3__key .is-under::before{background:var(--c-over);box-shadow:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__bar.is-over i,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__legend i.is-over,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-o3__bar.is-over,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-o3__key .is-over::before{background:repeating-linear-gradient(135deg,var(--c-miss) 0 3px,transparent 3px 7px);box-shadow:inset 0 0 0 1.5px var(--c-miss)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__st.is-under{color:var(--c-over)}html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__st.is-over{color:var(--c-miss)}
