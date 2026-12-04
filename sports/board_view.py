@@ -301,7 +301,7 @@ def _age_s(seen, now):
 def exact_line_books(target, quotes, now):
     """-> {"n": families, "p_over", "p_under", "families": {family: p_over}} from qualifying prices at the target's own
     line, or {"excl": reason}: no_exact_line_price / exchange_only / one_sided / stale / own_family_only."""
-    import math
+    from . import capabilities
     try:
         line = float(target.get("line"))
     except (TypeError, ValueError):
@@ -317,9 +317,9 @@ def exact_line_books(target, quotes, now):
                 continue
         except (TypeError, ValueError):
             continue
-        if q.get("promotional") or (q.get("variant") or "standard") != "standard" \
-                or (q.get("availability") or "open") != "open":
-            continue
+        if q.get("promotional") or capabilities.variant_of(q) not in capabilities.ORDINARY_VARIANTS \
+                or capabilities.is_one_sided(q) or (q.get("availability") or "open") != "open":
+            continue                                    # same market only (capabilities.compatible's variant rule)
         seen_any = True
         plat = q.get("platform")
         sd = {s.get("side"): s for s in q.get("sides") or ()}
