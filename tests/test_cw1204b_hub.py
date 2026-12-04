@@ -14,7 +14,7 @@ import workspace_sports as ws
 from tests.test_pb2_surfaces_1203 import GRID, _doc
 
 HOLDS = {"cap": "Held: priced far from even", "l10_contra": "Held: last-10 results contradict the lean",
-         "role_low": "Held: the line is more than double the projection", "certain": "Held: the forecast puts 100% on one side",
+         "role_low": "Held: the line is more than double the projection", "certain": "Held: the forecast puts all its weight on one side",
          "side": "Side not offered", "av_out": "Ruled out", "gate": "", "unsupported": "Held: t", "ratio_low": "Held: t"}
 CHANCE_KEYS = ("p_side", "p_over", "p_under", "p_push", "po", "pu", "pp", "model_p", "pd", "pl")
 

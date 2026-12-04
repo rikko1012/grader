@@ -33,7 +33,7 @@ def test_sg2_degenerate_projection_is_a_research_estimate_with_its_reason():
     """sg-2 (2026-11-05): a floor / degenerate / thin-history hold reaches the member board as a Research estimate with
     the reason, no letter, no stake - even though the published row carries a 100% chance."""
     for code, text in (('floor', "Held: projection is at the model's floor (no usable inputs)"),
-                       ('certain', 'Held: the forecast puts 100% on one side (degenerate distribution)'),
+                       ('certain', 'Held: the forecast puts all its weight on one side (degenerate distribution)'),
                        ('thin', 'Held: fewer than 3 games with this stat')):
         q={'p':'underdog','r':'offer:underdog:9','l':1.5,'o':[1,1],'f':'f1','x':{'b':code,'t':text,'v':'sg-2'}}
         m={'k':'event|player|rec|full_game','e':'event','pid':'player','n':'Travis Hunter','st':'rec','mk':None}
@@ -122,3 +122,15 @@ def test_role_guard_holds_read_as_projection_far_from_line():
     """rg-1203: the role-change hold uses the same short reasons as the other projection-vs-line holds."""
     assert record({'b':'role_low','t':'x'})['hold']['short']=='Projection far below line'
     assert record({'b':'role_high','t':'x'})['hold']['short']=='Projection far above line'
+
+
+def test_no_sports_hold_reason_states_the_models_chance():
+    """combined-1204 final review (finding 4): a withheld row prints its hold reason ("Grader shows no chance on this line."
+    + reason, hold chip tooltip), so a reason must never state the model's chance. The only percents left are the rule
+    thresholds of ratio_low / small_low ("under 25% of the line") and ue-1204's book price ("books price Over near 52%")."""
+    import re
+    from sports import board_view as bv
+    pct = re.compile(r'\d\s*%')
+    assert not pct.search(bv.SANITY_TEXT['certain'])
+    assert {c for c, t in bv.SANITY_TEXT.items() if pct.search(t)} == {'ratio_low', 'small_low'}
+    assert pct.search(bv.UE_BOOKS_TEXT.format(side='Over', p=52))      # a book price, named as one

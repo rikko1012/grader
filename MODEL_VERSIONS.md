@@ -19,6 +19,14 @@
   alerts, Auto-build, draft slip legs). A tracked receipt keeps the chance stored when it was tracked, shown as "Model
   estimate when tracked" (`workspace_store.RECEIPT_CHANCE_LABEL`, My Picks on the hub / v3 / preview workspace and the
   classic sports My picks). No withhold code reads or rewrites a stored receipt.
+- **Hold reason text, 'certain' (sg-2 code, final review finding 4):** a withheld row prints its hold reason (the card's
+  "Grader shows no chance on this line." + reason, the hold chip tooltip). sg-2's `certain` reason read "Held: the forecast
+  puts 100% on one side (degenerate distribution)" - the model's own chance in the text. It now reads "Held: the forecast
+  puts all its weight on one side (degenerate distribution)" (`sports/board_view.SANITY_TEXT`). Text only: the hold code,
+  the rule (`CERTAIN_P`), the stored forecast and stored receipts are unchanged. The only percents left in Sports hold
+  reasons are rule thresholds (ratio_low / small_low "under 25% of the line") and ue-1204's book price ("books price Over
+  near N%"); `tests/test_sports_hold_reasons.py` pins that. extreme_check's withheld-text scan no longer exempts a hold
+  reason that is not one of those (ops edit, backup `extreme_check.py.bak_1204_final`).
 
 ## fm-team-1204 — FotMob team-name join repaired for Bayern München / Mainz 05 / Hamburger SV / 1. FC Köln (data repair, combined-1204 accuracy pass; NO model tag change, NOT deployed)
 
