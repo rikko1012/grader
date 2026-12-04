@@ -122,6 +122,9 @@
   // sent only when the switch is on; the page draws only the exact pattern). No pre-fill - the member taps Higher / Lower.
   var UD_LINK_RE = /^https:\/\/underdogfantasy\.onelink\.me\/vgwg\?af_force_deeplink=true&af_dp=underdogfantasy%3A%2F%2Fmarket-details%2F[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(&af_web_dp=https%3A%2F%2Fapp\.underdogsports\.com%2Fpick-em%2Fhigher-lower%2Fall%2Ffeatured%3Fmatch_id%3D[0-9]{1,12}%26match_type%3DGame)?$/;
   // ONE board row for market m (decoded board row: m.ev set) and its offer q. ctx = {fc, view, now}
+  // cw-1204 (sports/board_view.withhold_mark): a HELD quote whose estimate is unsupported carries q.x.wh - no classic page
+  // prints its Grader chance (board / sheets / Compare via propRow, the player page via SportsRows.chanceWithheld)
+  function chanceWithheld(q) { return !!(q && q.x && q.x.b && q.x.wh); }
   function propRow(m, q, ctx) {
     var now = ctx.now || Date.now(), sc = scoutAt(q, ctx.fc || {}), mkc = marketAt(m.mk, q);
     // server guards (sports/board_view.py vg-1 gate / sg-1 sanity): a held row shows its projection + chances only -
@@ -135,7 +138,7 @@
              held: held ? held.t : null, heldCode: held ? held.b : null};
     // cw-1204 (sports/board_view.withhold_mark): a held quote whose estimate is unsupported carries q.x.wh - its Grader
     // chance is printed nowhere (board, sheets, Compare read r.scout / r.shown); the projection stays
-    if (held && q.x && q.x.wh && sc) {
+    if (held && chanceWithheld(q) && sc) {
       sc = r.scout = {po: null, pu: null, pp: null, mu: sc.mu, iv: sc.iv, model: sc.model, fid: sc.fid, at: sc.at, via: sc.via,
                       vs: sc.vs, srcLine: sc.srcLine, withheld: q.x.wh};
       r.chanceWithheld = true;
@@ -285,7 +288,7 @@
   function logoUrl(lg, abbr) { return abbr && /^[A-Za-z]{2,4}$/.test(abbr) ? "https://a.espncdn.com/i/teamlogos/" + lg + "/500/" + abbr.toLowerCase() + ".png" : null; }
 
   var api = {VERSION: VERSION, CONF_VERSION: CONF_VERSION, GAP_PTS: GAP_PTS, scoutAt: scoutAt, marketAt: marketAt,
-             leanOf: leanOf, sideChances: sideChances, noStakeKind: noStakeKind, NO_STAKE_TEXT: NO_STAKE_TEXT, CHANCE_EXCL_LABEL: CHANCE_EXCL_LABEL, graderChances: graderChances, leanWithMarket: leanWithMarket, hitAt: hitAt, confidence: confidence, propRow: propRow, hitRate: hitRate,
+             leanOf: leanOf, sideChances: sideChances, noStakeKind: noStakeKind, NO_STAKE_TEXT: NO_STAKE_TEXT, CHANCE_EXCL_LABEL: CHANCE_EXCL_LABEL, graderChances: graderChances, leanWithMarket: leanWithMarket, chanceWithheld: chanceWithheld, hitAt: hitAt, confidence: confidence, propRow: propRow, hitRate: hitRate,
              primaryQuote: primaryQuote, started: started, SORTS: SORTS, sortRows: sortRows, effectiveSort: effectiveSort, groupRows: groupRows,
              edgeText: edgeText, hitText: hitText, seasonLabel: seasonLabel, headshotUrl: headshotUrl, logoUrl: logoUrl,
              espnId: espnId};

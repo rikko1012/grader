@@ -655,7 +655,7 @@
   }
   // cw-1204 (sports/board_view.withhold_mark): a HELD quote whose estimate is unsupported carries q.x.wh - no surface
   // prints its Grader chance (the forecast keeps it). The market block is the books' own number and is not affected.
-  function chanceWithheld(q) { return !!(q && q.x && q.x.b && q.x.wh); }
+  function chanceWithheld(q) { return window.SportsRows.chanceWithheld(q); }
   var WITHHELD_HTML = '<div class="sw-chances" data-withheld="cw-1204"><p class="sw-small">Grader shows no chance on this line.</p></div>';
   function scoutBlock(m, q, f, B) {                     // Grader's own projection (sm-1) or mi-1, labelled
     if (q.v === "one_sided")                            // owner 2026-11-06 (cap-2): labelled by its side, never graded

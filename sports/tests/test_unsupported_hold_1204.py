@@ -430,4 +430,6 @@ def test_classic_pages_print_no_withheld_chance():
     assert r.returncode == 0 and "ok cw1204 classic" in r.stdout, r.stdout + r.stderr
     app = (web / "app.js").read_text(encoding="utf-8")
     assert app.count("chanceWithheld(q) ? WITHHELD_HTML") == 3             # scout block (forecast + line read), line read
+    assert "function chanceWithheld(q) { return window.SportsRows.chanceWithheld(q); }" in app   # the predicate tested above
+    assert "wh = chanceWithheld(q);" in app
     assert "h += wh ? WITHHELD_HTML" in app and 'var chart = wh ? ""' in app and "if (!wh && det && det.ladder" in app

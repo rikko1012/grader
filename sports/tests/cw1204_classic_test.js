@@ -23,6 +23,9 @@ const cap = {r: "r2", p: "underdog", l: 200.5, v: "standard", o: [1, 1], t: t, g
 const unheld = {r: "r3", p: "underdog", l: 170.5, v: "standard", o: [1, 1], t: t, g: 0, f: "f1",
                 x: {v: "cf-2", ln: "under", pl: 0.92, e: 0, s: 0, gr: null, c: 1, wh: "cw-1204"}};
 
+// the one predicate (the player page app.js delegates to it): held AND marked
+ok(T.chanceWithheld(wh) === true && T.chanceWithheld(cap) === false && T.chanceWithheld(unheld) === false &&
+   T.chanceWithheld({x: {wh: "cw-1204"}}) === false && T.chanceWithheld(null) === false, "chanceWithheld predicate");
 let r = T.propRow(m, wh, {fc: fc, view: {}, now: now});
 ok(r.chanceWithheld === true && r.held === UE && r.heldCode === "unsupported", "withheld row keeps the hold text " + JSON.stringify(r));
 ok(r.scout && r.scout.po === null && r.scout.pu === null && r.scout.mu === 115.9, "chances cleared, projection kept " + JSON.stringify(r.scout));
