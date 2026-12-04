@@ -26,6 +26,7 @@ import math
 import re
 from dataclasses import MISSING, asdict, dataclass, fields
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import ClassVar, Optional
 
 SCHEMA_VERSION = "sc-1"
@@ -99,6 +100,14 @@ def _freeze(v):
     return v
 
 
+@lru_cache(maxsize=64)
+def _decode_fields(cls):
+    """Immutable dataclass layout, not record contents. Bound custom subclasses too."""
+    names = frozenset(f.name for f in fields(cls))
+    nested = tuple(name for owner, name in _NESTED if owner == cls.__name__ and name in names)
+    return names, nested
+
+
 @dataclass(frozen=True)
 class _Record:
     KIND: ClassVar[str] = ""
@@ -111,12 +120,12 @@ class _Record:
 
     @classmethod
     def from_dict(cls, d: dict):
-        names = {f.name for f in fields(cls)}
+        names, nested = _decode_fields(cls)
         kw = {k: _freeze(v) for k, v in d.items() if k in names}
-        for f in fields(cls):                      # nested dataclasses (SideQuote, Alias, ...) from plain dicts
-            sub = _NESTED.get((cls.__name__, f.name))
-            if sub and kw.get(f.name) is not None:
-                kw[f.name] = tuple(x if isinstance(x, sub) else sub(**x) for x in kw[f.name])
+        for name in nested:                       # nested dataclasses (SideQuote, Alias, ...) from plain dicts
+            sub = _NESTED.get((cls.__name__, name))
+            if sub and kw.get(name) is not None:
+                kw[name] = tuple(x if isinstance(x, sub) else sub(**x) for x in kw[name])
         return cls(**kw)
 
     def hash_payload(self) -> dict:
