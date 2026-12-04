@@ -726,7 +726,7 @@
       + (pool.list.some(function (m) { return m.inP == null && !m.inPer; }) ? ' (— = outside the veto’s shortlist for an open slot)' : ''));
     else if (pool.list.some(function (m) { return m.chance != null; })) src.push('map chance: HLTV simulated vetoes');
     var miss = (pool.missing || []).length ? '<p class="v3p-miss">' + esc(pool.missing.join(', ') + (pool.missing.length === 1 ? ' is confirmed for ' : ' are confirmed for ') + per + (pool.missing.length === 1 ? ' and has' : ' and have') + ' no HLTV maps of his in the last 12 months, so no combined number includes it.') + '</p>' : '';
-    return '<div class="v3p-maps-list"><div class="v3p-maps-head"><h4>Maps</h4><span class="sc-muted">' + (sel.length === 2 ? '2 maps combined · a third pick replaces the first' : sel.length === 1 ? '1 of 2 picked' : 'Pick 2 to combine') + '</span></div>' + miss + cards
+    return '<div class="v3p-maps-list"><div class="v3p-maps-head"><h4>Maps</h4><span class="sc-muted">' + (sel.length === 2 ? '2 maps combined · a third pick replaces the first' : sel.length === 1 ? '1 of 2 picked' : 'Pick 2 to combine') + '</span></div>' + miss + '<div class="v3p-mapcards">' + cards + '</div>'
       + '<p class="sc-src">' + esc(src.join(' · ')) + '</p>' + detailTable(pool) + outsideHtml(pool, inv) + '</div>' + pooledHtml(r, doc, pool, sel);
   }
   /* the combined numbers: the two maps' totals summed, then divided (HLTV maths); exact on the integers, half-up at display */
@@ -1221,6 +1221,119 @@
   function refitSoon() { if (!fitQ) fitQ = requestAnimationFrame(refit); }
   window.addEventListener('resize', refitSoon, {passive: true});
   try { if (document.fonts) { document.fonts.addEventListener('loadingdone', refitSoon); document.fonts.ready.then(refitSoon); } } catch (e) { /* no font events: the size set at paint stays */ }
+  /* ---------------------------------------------------------------- cl-1 card layout 2 (owner 2026-12-03 card audit; display only)
+     "Better organization, not more boxes." Off by default: ?card=2 turns it on for this browser (localStorage 'scout-card-layout'),
+     ?card=1 turns it off. Nothing about the pick is worked out here and no request is added. With it on, the card reads top to bottom:
+       1 identity + match (the head and the match strip, compact)
+       2 the selected prop: the hub's own decision strip (line, book, side, chance, letter, stake, projection, Add) — the ONE summary;
+         the v3 pick summary that mirrored it is not drawn
+       3 the results chart: his recent results against the line on screen, L5 / L10 / L20, each bar a result (tap = date, opponent,
+         per-map numbers). Past results at today's line: the caption says a past hit rate is not a predicted chance
+       4 three facts with fixed definitions (never chosen for strength): Grader's number against the line, the last-10 split on both
+         sides, and the maps / recent-form context. Each is tagged Supports / Against / Context for the side on screen
+       5 the hub's tabs; under them the research the lead used to carry: CS2 maps + combine + two-map history on Overview, the stat
+         grid and the sample counts on Stats
+     A withheld chance (scout.chance_withheld, cw-1204) prints "Grader shows no chance on this line." and never a number. */
+  var L2 = (function () {
+    try {
+      var q = /[?&]card=([12])\b/.exec(location.search);
+      if (q) localStorage.setItem('scout-card-layout', q[1]);
+      return localStorage.getItem('scout-card-layout') === '2';
+    } catch (e) { return false; }
+  })();
+  var CHN = {}, CHSEL = {};
+  function sideOf(r, st) {
+    var s = st && st.side ? String(st.side).toLowerCase() : '';
+    if (s !== 'over' && s !== 'under') s = r.scout && r.scout.side;
+    return s === 'over' || s === 'under' ? s : null;
+  }
+  var cap1 = function (s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; };
+  var shortDate = function (s) { var m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(s || '')); return m ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+m[2] - 1] + ' ' + (+m[3]) : ''; };
+  function split(list, line) {
+    var o = 0, u = 0, p = 0;
+    list.forEach(function (g) { if (g.value > line) o++; else if (g.value < line) u++; else p++; });
+    return {n: list.length, over: o, under: u, push: p, dec: o + u};
+  }
+  function median(xs) { var s = xs.slice().sort(function (a, b) { return a - b; }), m = Math.floor(s.length / 2); return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : null; }
+  function chart2Html(r, doc, st, id) {
+    var title = '<h4>Recent results</h4>';
+    if (!doc) return '<section class="v3p-c2 is-loading" aria-busy="true" aria-label="Recent results">' + title + '<div class="v3p-c2__skel"></div></section>';
+    var all = series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), stat = r.market.stat_label || '';
+    if (!all.length) return '<section class="v3p-c2 is-empty" aria-label="Recent results">' + title + '<p class="v3p-c2__none">No completed ' + esc(unitOf(r, 2)) + ' of ' + esc(stat || 'this stat') + (r.market.period_label ? ', ' + esc(r.market.period_label) : '') + ' on file.</p></section>';
+    var sizes = [5, 10, 20].filter(function (n, i, a) { return i === 0 || all.length > a[i - 1]; });
+    var want = CHN[id] || 10, n = Math.min(sizes.indexOf(want) >= 0 ? want : sizes[sizes.length - 1], all.length);
+    var list = all.slice(0, n), vals = list.map(function (g) { return g.value; });
+    var hi = Math.max.apply(null, vals.concat(line != null ? [line] : [])) * 1.12 || 1;
+    var sel = Math.min(CHSEL[id] != null ? CHSEL[id] : 0, n - 1);
+    var state = function (v) { return line == null ? '' : v === line ? 'is-push' : side ? ((side === 'over' ? v > line : v < line) ? 'is-hit' : 'is-miss') : v > line ? 'is-over' : 'is-under'; };
+    var word = function (v) { return line == null ? '' : v === line ? 'Push at ' + line : (v > line ? 'Over ' : 'Under ') + line + ' by ' + raw(Math.abs(v - line)); };
+    var bars = list.map(function (g, i) {
+      return '<button type="button" class="v3p-c2__bar ' + state(g.value) + '" data-v3p-bar="' + i + '" aria-pressed="' + (i === sel) + '" style="--h:' + Math.max(4, g.value / hi * 100).toFixed(1) + '%"'
+        + ' aria-label="' + esc([shortDate(g.date), g.opponent ? 'vs ' + g.opponent : '', raw(g.value) + ' ' + stat, word(g.value)].filter(Boolean).join(', ')) + '"><b class="sc-num">' + esc(raw(g.value)) + '</b><i></i><small>' + esc(shortDate(g.date)) + '</small></button>';
+    }).reverse().join('');
+    var t = line != null ? split(list, line) : null, avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length, med = median(vals);
+    var sum = [];
+    if (t) {
+      if (side) sum.push('<b class="sc-num">' + (t.dec ? (side === 'over' ? t.over : t.under) + '/' + t.dec : '—') + '</b> ' + cap1(side) + ' ' + esc(line));
+      else sum.push('<b class="sc-num">' + t.over + '</b> Over · <b class="sc-num">' + t.under + '</b> Under');
+      if (t.push) sum.push('<b class="sc-num">' + t.push + '</b> ' + (t.push === 1 ? 'push' : 'pushes') + ' apart');
+    }
+    sum.push('Average <b class="sc-num">' + esc(raw(avg)) + '</b>', 'Median <b class="sc-num">' + esc(raw(med)) + '</b>');
+    var g = list[sel], per = (g.maps || []).map(function (m, i) { return g.values && g.values[i] != null ? mapName(m) + ' ' + raw(g.values[i]) : ''; }).filter(Boolean).join(' + ');
+    var detail = '<p class="v3p-c2__detail" aria-live="polite"><b>' + esc(shortDate(g.date) || '—') + '</b>' + (g.opponent ? ' vs ' + esc(g.opponent) : '') + ' · <b class="sc-num">' + esc(raw(g.value)) + '</b> ' + esc(stat)
+      + (word(g.value) ? ' · <span class="' + state(g.value) + '">' + esc(word(g.value)) + '</span>' : '') + (per ? '<small>' + esc(per) + '</small>' : '') + '</p>';
+    var seg = sizes.length > 1 ? '<div class="v3p-c2__seg" role="group" aria-label="Results shown">' + sizes.map(function (s) { return '<button type="button" data-v3p-n="' + s + '" aria-pressed="' + (Math.min(s, all.length) === n) + '">L' + s + '</button>'; }).join('') + '</div>' : '';
+    var legend = line == null ? '' : side ? '<span><i class="is-hit"></i>' + cap1(side) + '</span><span><i class="is-miss"></i>' + (side === 'over' ? 'Under' : 'Over') + '</span>' : '<span><i class="is-over"></i>Over</span><span><i class="is-under"></i>Under</span>';
+    return '<section class="v3p-c2" aria-label="Recent results against the line">'
+      + '<header>' + title + seg + '</header>'
+      + '<p class="v3p-c2__sum">' + ['Last ' + n + ' ' + esc(unitOf(r, n))].concat(sum).join('<span aria-hidden="true"> · </span>') + '</p>'
+      + '<div class="v3p-c2__plot"' + (line != null ? ' style="--ln:' + (line / hi * 100).toFixed(1) + '%"' : '') + '>' + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars" data-n="' + n + '">' + bars + '</div></div>'
+      + detail + '<p class="v3p-c2__foot"><span class="v3p-c2__legend">' + legend + '</span><span>Past results at today’s line. A past hit rate is not a predicted chance.</span></p></section>';
+  }
+  function key2Html(r, doc, st, id) {
+    if (!doc) return '';
+    var all = series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), sc = r.scout || {}, out = [];
+    var tag = function (d) { return !side || !d ? ['is-ctx', 'Context'] : d > 0 ? ['is-for', 'Supports ' + cap1(side)] : ['is-against', 'Against ' + cap1(side)]; };
+    var fact = function (d, html) { var t = tag(d); out.push('<li class="' + t[0] + '"><span class="v3p-k2__tag">' + esc(t[1]) + '</span><p>' + html + '</p></li>'); };
+    var up = side === 'under' ? -1 : 1;
+    /* 1. Grader's own number against the line (never a chance here: the strip above carries it once) */
+    if (sc.chance_withheld) fact(0, 'Grader shows no chance on this line.' + (sc.hold && sc.hold.short ? ' ' + esc(sc.hold.short) + '.' : ''));
+    else if (num(sc.projection) && line != null) {
+      var gap = sc.projection - line;
+      fact(Math.abs(gap) < 1e-9 ? 0 : gap * up, 'Grader projects <b class="sc-num">' + esc(fx(sc.projection, 1)) + '</b>, <b class="sc-num">' + esc(fx(Math.abs(gap), 1)) + '</b> ' + (gap > 0 ? 'above' : gap < 0 ? 'below' : 'at') + ' the ' + esc(line) + ' line.');
+    }
+    /* 2. the last-10 split, both sides said */
+    if (all.length && line != null) {
+      var ten = all.slice(0, 10), t = split(ten, line), mine = side === 'under' ? t.under : t.over, other = side === 'under' ? t.over : t.under;
+      fact(side ? mine - other : 0, 'Over in <b class="sc-num">' + t.over + '</b>, Under in <b class="sc-num">' + t.under + '</b> of the last ' + t.n + ' ' + esc(unitOf(r, t.n)) + (t.push ? ' (' + t.push + (t.push === 1 ? ' push' : ' pushes') + ')' : '') + ' at ' + esc(line) + '.');
+    }
+    /* 3. opportunity: CS2 = the two maps picked below against the line's pace; other sports = the last 5 against the 5 before */
+    var done = false;
+    if (r.sport === 'cs2') {
+      var pool = mapPool(r, doc), sel = pool.state === 'ok' ? defaultPick(id, pool).filter(function (x) { return pool.by[x] && pool.by[x].n > 0; }) : [], p = pool.state === 'ok' ? pooled(r, pool, sel) : null;
+      if (p && p.delta) { fact(p.dv * up, esc(p.names) + ': <b class="sc-num">' + p.value.text + '</b> ' + (p.stat === 'hs' ? 'headshots' : 'kills') + ' a map on HLTV, <b class="sc-num">' + signed(p.delta) + '</b> against the line’s pace of ' + p.pace.text + '.'); done = true; }
+    }
+    if (!done && all.length >= 10) {
+      var a5 = all.slice(0, 5).reduce(function (a, g) { return a + g.value; }, 0) / 5, b5 = all.slice(5, 10).reduce(function (a, g) { return a + g.value; }, 0) / 5;
+      fact(Math.abs(a5 - b5) < 1e-9 ? 0 : (a5 - b5) * up, 'Last 5 average <b class="sc-num">' + esc(raw(a5)) + '</b>, the 5 before <b class="sc-num">' + esc(raw(b5)) + '</b>.');
+    }
+    return out.length ? '<section class="v3p-k2" aria-label="Three things to know"><ul>' + out.join('') + '</ul></section>' : '';
+  }
+  function paint2(box, r, doc, st, id, head) {
+    drop(box, 'v3p-tmh');
+    var lead = put(box, 'v3p-lead', matchHtml(r, doc) + metaHtml(r, doc), head);
+    var dec = box.querySelector(':scope > #hub-decision'), tabs = box.querySelector(':scope > .h-card-tabs');
+    put(box, 'v3p-top2', chart2Html(r, doc, st, id) + key2Html(r, doc, st, id), dec || lead);
+    var anchor = tabs || box.lastElementChild;
+    var grid = doc ? (r.sport === 'cs2' ? cs2Grid(r, doc) : genericGrid(r, doc)) : '';
+    anchor = put(box, 'v3p-res2', grid + summaryHtml(r, doc), anchor);
+    if (r.sport === 'cs2') {
+      var mh = mapsHtml(r, doc, id);
+      if (mh) { anchor = put(box, 'v3p-maps', mh, anchor); mountArts(anchor); } else drop(box, 'v3p-maps');
+      var th = mh ? tmhHtml(r, doc, id) : '';
+      if (th) put(box, 'v3p-tmh', th, anchor); else drop(box, 'v3p-tmh');
+    } else { drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); }
+  }
   function paint() {
     var cur = current();
     if (!cur) return;
@@ -1229,7 +1342,7 @@
     var id = box.dataset.id, r = doc ? doc.record : null;
     /* a record missing a part (no event / player / market block) still gets the v3 blocks, with dashes, never a thrown paint */
     if (r && !(r.event && r.player && r.market && r.offer)) r = Object.assign({}, r, {event: r.event || {}, player: r.player || {}, market: r.market || {}, offer: r.offer || {}});
-    if (!r) { drop(box, 'v3p-lead'); drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); drop(box, 'v3p-dock'); return; }
+    if (!r) { drop(box, 'v3p-top2'); drop(box, 'v3p-res2'); drop(box, 'v3p-lead'); drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); drop(box, 'v3p-dock'); return; }
     try { V.setSport(r.sport); } catch (e) { /* accent only */ }
     /* sports with no headshot get the approved initial avatar beside the hub's own name (added beside, nothing replaced) */
     if (!head.querySelector(':scope > .u-face, :scope > .v3p-avatar')) {
@@ -1254,14 +1367,18 @@
       fitName(h3);
     }
     var st = strip();
-    var lead = put(box, 'v3p-lead', leadHtml(r, doc, st), head);
-    var anchor = lead;
-    if (r.sport === 'cs2') {
-      var mh = mapsHtml(r, doc, id);
-      if (mh) { anchor = put(box, 'v3p-maps', mh, lead); mountArts(anchor); } else drop(box, 'v3p-maps');
-      var th = mh ? tmhHtml(r, doc, id) : '';
-      if (th) anchor = put(box, 'v3p-tmh', th, anchor); else drop(box, 'v3p-tmh');
-    } else { drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); }
+    box.classList.toggle('v3p-l2', L2);
+    if (L2) paint2(box, r, doc, st, id, head);
+    else {
+      var lead = put(box, 'v3p-lead', leadHtml(r, doc, st), head);
+      var anchor = lead;
+      if (r.sport === 'cs2') {
+        var mh = mapsHtml(r, doc, id);
+        if (mh) { anchor = put(box, 'v3p-maps', mh, lead); mountArts(anchor); } else drop(box, 'v3p-maps');
+        var th = mh ? tmhHtml(r, doc, id) : '';
+        if (th) anchor = put(box, 'v3p-tmh', th, anchor); else drop(box, 'v3p-tmh');
+      } else { drop(box, 'v3p-maps'); drop(box, 'v3p-tmh'); }
+    }
     try { paintLine(box, r, doc, st); } catch (e) { /* the hub's own strip stays as it is */ }
     if (r.sport === 'cs2') { try { hideBo3(box); } catch (e) { /* the hub's panels stay as they are */ } }
     if (r.sport === 'cs2') { try { h2hCore(box, r, doc); } catch (e) { /* the hub's own H2H section stays as it is */ } }
@@ -1308,10 +1425,16 @@
 
   /* ---------------------------------------------------------------- events: map picks, clear, slip */
   function onClick(e) {
-    var t = e.target.closest && e.target.closest('[data-v3p-map],[data-v3p]');
+    var t = e.target.closest && e.target.closest('[data-v3p-map],[data-v3p],[data-v3p-n],[data-v3p-bar]');
     if (!t || !t.closest('#hub-detail')) return;
     var box = document.getElementById('hub-detail'), id = box && box.dataset.id;
     if (!id) return;
+    if (t.hasAttribute('data-v3p-n')) { CHN[id] = +t.getAttribute('data-v3p-n'); CHSEL[id] = 0; paint(); return; }
+    if (t.hasAttribute('data-v3p-bar')) {
+      var bi = +t.getAttribute('data-v3p-bar'); CHSEL[id] = bi; paint();
+      var nb = box.querySelector('[data-v3p-bar="' + bi + '"]'); if (nb) nb.focus({preventScroll: true});
+      return;
+    }
     if (t.hasAttribute('data-v3p-map')) {
       var k = t.getAttribute('data-v3p-map'), sel = (SEL[id] || []).slice(), i = sel.indexOf(k);
       if (i >= 0) sel.splice(i, 1); else { sel.push(k); if (sel.length > 2) sel.shift(); }

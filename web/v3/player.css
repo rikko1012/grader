@@ -404,3 +404,84 @@ html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td.h-at-push{color:var(--sc-ne
 /* r5b: a Maps 1-2 row with the pair at other map positions: research context, no result ('—' + screen-reader text) */
 html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td.h-at-ctx{color:var(--sc-muted);font-weight:500}
 @media (max-width:599px){html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable thead th.sc-num{white-space:normal}}
+
+/* ------------------------------------------------------------------ cl-1 card layout 2 (player.js "cl-1"; ?card=2, off by default)
+   The map cards' wrapper is display:contents everywhere, so the layout without the flag is unchanged. */
+html[data-ui-v3] #u-hub #hub-detail .v3p-mapcards{display:contents}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.h-card-head{padding-top:10px;padding-bottom:8px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .h-card-head>.u-face,html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .h-card-head>.v3p-avatar{--face:44px;width:44px;height:44px;flex-basis:44px;font-size:18px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .h-card-head h3{font-size:24px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.v3p-lead{gap:8px;padding-bottom:4px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.v3p-top2{position:relative;display:grid;gap:12px;padding:12px var(--sc-gutter) 4px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2:not([data-tab="stats"])>.v3p-res2{display:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.v3p-res2{position:relative;display:grid;gap:12px;padding:12px var(--sc-gutter) 0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2:not([data-tab="overview"])>:is(.v3p-maps,.v3p-tmh){display:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2{display:grid;gap:10px;padding:14px 14px 12px;border-radius:var(--sc-r-lg);background:color-mix(in srgb,var(--sc-s1) 88%,transparent);box-shadow:var(--sc-ring)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2>header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0;padding:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2 h4{margin:0;padding:0;font:600 15px/1.2 var(--sc-font);color:var(--sc-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__sub{font:500 12px/1.2 var(--sc-font);color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__seg{display:inline-flex;margin-left:auto;padding:2px;border-radius:999px;box-shadow:inset 0 0 0 1px var(--sc-edge)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__seg button{min-width:44px;min-height:32px;padding:0 10px;border:0;border-radius:999px;background:none;font:600 12px/1 var(--sc-font);color:var(--sc-muted);cursor:pointer}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__seg button[aria-pressed="true"]{color:var(--sc-text);background:color-mix(in srgb,var(--sc-accent-fill) 16%,transparent);box-shadow:inset 0 0 0 1px var(--sc-sel-edge)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__sum{margin:0;font:500 13px/1.4 var(--sc-font);color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__sum b{font-weight:600;color:var(--sc-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__plot{position:relative;height:148px;margin:14px 0 20px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bars{position:absolute;inset:0;display:flex;align-items:stretch;gap:5px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bars[data-n="20"]{gap:3px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar{position:relative;flex:1 1 0;min-width:0;padding:0;border:0;background:none;cursor:pointer;color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar i{position:absolute;left:0;right:0;bottom:0;height:var(--h);border-radius:4px 4px 1px 1px;background:color-mix(in srgb,var(--sc-text) 20%,transparent);transition:height var(--sc-med,.24s) var(--sc-ease,ease),background-color var(--sc-fast,.12s)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar:is(.is-hit,.is-over) i{background:var(--sc-accent)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar.is-push i{background:var(--sc-near)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar b{position:absolute;left:-4px;right:-4px;bottom:calc(var(--h) + 3px);text-align:center;font:600 11px/1 var(--sc-font);color:var(--sc-text-2,var(--sc-muted))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar small{position:absolute;left:-8px;right:-8px;top:calc(100% + 5px);text-align:center;white-space:nowrap;font:500 10px/1 var(--sc-font);color:var(--sc-faint)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bars:not([data-n="5"]) .v3p-c2__bar:not([aria-pressed="true"]) small{visibility:hidden}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bars[data-n="20"] .v3p-c2__bar:not([aria-pressed="true"]) b{visibility:hidden}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar[aria-pressed="true"] i{box-shadow:0 0 0 2px var(--sc-bg),0 0 0 3px var(--sc-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar[aria-pressed="true"] :is(b,small){color:var(--sc-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px;border-radius:4px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__line{position:absolute;left:0;right:0;bottom:var(--ln);z-index:1;border-top:1px dashed color-mix(in srgb,var(--sc-text) 55%,transparent);pointer-events:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__line em{position:absolute;right:0;bottom:3px;padding:2px 5px;border-radius:4px;font:600 11px/1 var(--sc-font);font-style:normal;color:var(--sc-text);background:var(--sc-s2,var(--sc-s1));box-shadow:var(--sc-ring)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__detail{margin:0;font:500 13px/1.45 var(--sc-font);color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__detail b{font-weight:600;color:var(--sc-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__detail small{display:block;font-size:12px;color:var(--sc-faint)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__detail :is(.is-hit,.is-over){color:var(--sc-accent)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__detail .is-push{color:var(--sc-near)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__foot{display:flex;flex-wrap:wrap;gap:4px 14px;margin:0;font:500 11px/1.4 var(--sc-font);color:var(--sc-faint)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__legend{display:inline-flex;gap:12px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__legend span{display:inline-flex;align-items:center;gap:5px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__legend i{width:8px;height:8px;border-radius:2px;background:color-mix(in srgb,var(--sc-text) 20%,transparent)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__legend i:is(.is-hit,.is-over){background:var(--sc-accent)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__none{margin:0;font:500 13px/1.45 var(--sc-font);color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__skel{height:148px;border-radius:var(--sc-r-md);background:linear-gradient(90deg,color-mix(in srgb,var(--sc-text) 5%,transparent),color-mix(in srgb,var(--sc-text) 9%,transparent),color-mix(in srgb,var(--sc-text) 5%,transparent));background-size:200% 100%;animation:v3p-c2-skel 1.4s linear infinite}
+@keyframes v3p-c2-skel{to{background-position:-200% 0}}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-k2 ul{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-k2 li{display:grid;gap:3px;padding:10px 12px 11px 14px;border-radius:var(--sc-r-md);background:color-mix(in srgb,var(--sc-s1) 88%,transparent);box-shadow:var(--sc-ring),inset 3px 0 0 var(--sc-edge)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-k2 li.is-for{box-shadow:var(--sc-ring),inset 3px 0 0 var(--sc-good)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-k2 li.is-against{box-shadow:var(--sc-ring),inset 3px 0 0 var(--sc-poor)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-k2__tag{font:600 11px/1.2 var(--sc-font);letter-spacing:.02em;color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-k2 li.is-for .v3p-k2__tag{color:var(--sc-good)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-k2 li.is-against .v3p-k2__tag{color:var(--sc-poor)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-k2 p{margin:0;font:500 13px/1.45 var(--sc-font);color:var(--sc-text-2,var(--sc-text))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-k2 p b{font-weight:600;color:var(--sc-text)}
+@media (max-width:1023px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-mapcards{display:flex;gap:8px;margin:0 calc(-1*var(--sc-gutter));padding:2px var(--sc-gutter) 6px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-mapcards::-webkit-scrollbar{display:none}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-mapcards>.v3p-map{flex:0 0 86%;scroll-snap-align:start}
+}
+@container v3card (min-width:900px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .h-card-head>.u-face,html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .h-card-head>.v3p-avatar{--face:56px;width:56px;height:56px;flex-basis:56px;font-size:22px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .h-card-head h3{font-size:30px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2.h-card{grid-template-columns:minmax(320px,.78fr) minmax(0,1.6fr)}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.h-decision{grid-row:span 8;margin-top:16px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2>:is(.v3p-top2,.v3p-res2,.v3p-maps,.v3p-tmh){grid-column:2;padding-left:0;padding-right:0}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.v3p-top2{padding-top:16px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.h-card-tabs{margin-top:12px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.v3p-maps{grid-template-columns:minmax(0,1fr);padding-top:16px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pooled{margin-top:0}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-k2 ul{grid-template-columns:repeat(3,minmax(0,1fr))}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__plot{height:190px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bars:not([data-n="5"]) .v3p-c2__bar:not([aria-pressed="true"]) small{visibility:visible}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bars[data-n="20"] .v3p-c2__bar:not([aria-pressed="true"]) b{visibility:visible}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bars[data-n="20"] .v3p-c2__bar small{font-size:9px}
+}
+@media (prefers-reduced-motion:reduce){html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__bar i{transition:none}html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__skel{animation:none}}
