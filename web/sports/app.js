@@ -265,9 +265,11 @@
       var old = Object.keys(manifest.platforms || {}).filter(function (p) {
         var a = S.ageSeconds(manifest.platforms[p].last_observed_at); return a !== null && a > STALE_QUOTE_S;
       });
-      if (old.length && !(built !== null && built > STALE_SNAPSHOT_S)) {
-        out.push('<div class="sw-banner warn">Not observed in the last 30 min: ' + old.map(function (p) {
-          return esc(bookName(p)) + " (" + esc(S.age(manifest.platforms[p].last_observed_at)) + ")"; }).join(", ") + ".</div>");
+      // ml-1204: no "not observed" banner on member pages - each book price past its age limit is already left out per quote
+      // (S.quoteShown / S.usableBooks, Kalshi rungs S.rungShown); the footer keeps the plain "observed N ago" facts
+      if (old.length && !(built !== null && built > STALE_SNAPSHOT_S) && S.oldLabels()) {
+        /* ml-1204 legacy */out.push('<div class="sw-banner warn">Not observed in the last 30 min: ' + old.map(function (p) {
+          return esc(bookName(p)) + " (" + esc(S.age(manifest.platforms[p].last_observed_at)) + ")"; }).join(", ") + ".</div>");/* /ml-1204 legacy */
       }
     }
     banner.innerHTML = out.join("");
@@ -726,7 +728,7 @@
         '<a class="sw-line" href="' + marketHref(m, q) + '"><span class="sw-k">Line</span> ' + S.line(q.l) +
         ' <span>' + esc(B.stats[m.st] || m.st) + ' · ' + esc(bookName(q.p)) + '</span></a></div>' +
         scoutBlock(m, q, f, B) + marketBlock(m, q, f, B) +
-        (!S.fresh(q.t, Date.now()) ? '<div class="sw-small sw-stale" role="note">Line not re-confirmed by ' + esc(bookName(q.p)) + " for " + esc(S.age(q.t).replace(/ ago$/, "")) + "</div>" : "") +
+        (!S.fresh(q.t, Date.now()) && S.oldLabels() ? /* ml-1204 legacy */'<div class="sw-small sw-stale" role="note">Line not re-confirmed by ' + esc(bookName(q.p)) + " for " + esc(S.age(q.t).replace(/ ago$/, "")) + "</div>"/* /ml-1204 legacy */ : "") +   // ml-1204: "Observed N ago" below is the fact
         '<div class="sw-offer-meta">' + esc(offeredText(q.o)) + priceText(q) + ' · Observed ' + esc(S.age(q.t)) +
         (q.v !== 'standard' && q.v !== 'balanced' && q.v !== 'one_sided' ? ' · ' + esc(q.v) : '') +
         (q.m ? ' · Multipliers O ' + S.mult(q.m[0]) + ' / U ' + S.mult(q.m[1]) : '') + '</div>' +
@@ -1120,6 +1122,7 @@
           h += factorsSection(state.lg, m, fc);
         }
         var rungs = m.kalshi.filter(function (k) {      // a rung with no YES bid and no ask has no price: not listed
+          if (!S.rungShown(k, Date.now())) return false;   // ml-1204: a rung observed more than 30 min ago (po-1204 limit) is left out
           var s = k.sides && k.sides[0]; return s && ((s.bid !== null && s.bid !== undefined) || (s.ask !== null && s.ask !== undefined));
         });
         if (rungs.length) {

@@ -16,7 +16,7 @@
     "not gradable": "Grader can't settle this prop (combo, alternate or unsupported line)",
     "start unknown": "Start time not published",
     "started / locked": "Game started - locked",
-    "price not fresh": "Line not re-confirmed in the last 25 min",
+    "price not fresh": "Line last checked more than 25 min ago",
     "research forecast only": "Research estimate only",
     "no forecast for this exact line": "No Grader projection for this exact line yet",
     "forecast is for another line": "Line moved since the projection",
@@ -82,9 +82,15 @@
   function cap(s) { s = String(s); return s.charAt(0).toUpperCase() + s.slice(1); }
   function words(code) { return cap(String(code).replace(/_/g, " ")); }
   function eventStatus(s) { if (!s) return ""; var k = String(s).toLowerCase(); return EVENT_STATUS[k] || words(k); }
+  // ml-1204 (sports/member_labels.py): plain age facts, no hedge wording; <html data-ml="0"> (flag off) = the old wording
+  var SLIP_REASON_OLD = {"price not fresh": /* ml-1204 legacy */"Line not re-confirmed in the last 25 min"/* /ml-1204 legacy */};
+  function oldLabels() {
+    try { return typeof document !== "undefined" && document.documentElement.getAttribute("data-ml") === "0"; } catch (e) { return false; }
+  }
   function slipReason(code) {
     if (!code) return "";
     var c = String(code), head = c.split(":")[0].trim();
+    if (SLIP_REASON_OLD[head] && oldLabels()) return SLIP_REASON_OLD[head];
     if (SLIP_REASON[head]) return SLIP_REASON[head];
     var g = /^game (\w+)$/.exec(head);                  // "game in_progress" / "game postponed"
     if (g) return eventStatus(g[1]);
