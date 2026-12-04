@@ -66,6 +66,8 @@ def test_generated_cards_print_no_chance_for_a_withheld_leg_and_no_slip_chance()
     assert "slips.filter(s=>!s.legs.some(l=>C.legWithheld&&C.legWithheld(l))).map(s=>s.all_hit)" in hub
     assert "${C.legWithheld&&C.legWithheld(l)?'':`<small>Grader ${pct(l.shown_p)} at generation</small>`}" in ev
     assert ev.count("pct(l.shown_p)") == 1
+    # the EV module only sees what the hub's paint context hands it: without this the EV guard above is a no-op
+    assert "useGenerated:C.useGenerated,legWithheld:C.legWithheld,addLeg" in hub
 
 
 CELL_JS = r"""
