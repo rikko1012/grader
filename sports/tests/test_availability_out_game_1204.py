@@ -4,6 +4,7 @@ Live case (2026-12-04): ESPN listed a player Out (status Out, fantasyStatus GTD,
 game); his 12-06 00:30Z game (12-05 in New York) kept letters and stakes while his card said Out. Rule now:
   - Out + GTD + return date AFTER the game's US date -> held (no chance / letter / stake / leg) and shown Out;
   - return date on / before the game's US date (expected back) -> not held, and NOT shown Out for that game;
+  - the slate keeps ESPN's dated report as read (not a card; its player count must stay true);
   - Questionable / Doubtful / Day-to-day records never hold and are never turned into Out; NFL Out + QUESTIONABLE /
     DOUBTFUL and no designation still never hold, so they are not shown Out either.
 SPORTS_AVAIL_DATES_1204=0 restores av-1 exactly. Every name in the fixtures is a TEST FIXTURE."""
@@ -116,7 +117,8 @@ def test_build_expected_back_keeps_the_grade_and_shows_no_out(tmp_path, monkeypa
     assert not [k for k in san["keys"] if k[0] == rid and k[2] == "av_out"]
     assert pf["injury"] is None                                                     # card: no Out label
     assert KAT not in board["injuries"]                                             # board tag: none
-    assert all(i["player_id"] not in (KAT, MATE) for e in _slate(tmp_path / "b")["events"] for i in e["injuries"])
+    # the slate is ESPN's dated report as read (its count must stay true): unchanged
+    assert {i["player_id"] for e in _slate(tmp_path / "b")["events"] for i in e["injuries"]} == {KAT, MATE}
     assert _mates(pf) == []                                                         # teammates list: no Out
     # rollback: av-1 exactly - not held, every listed record shown
     monkeypatch.setenv("SPORTS_AVAIL_DATES_1204", "0")
