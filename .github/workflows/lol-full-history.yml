@@ -85,7 +85,7 @@ jobs:
 
   member-browser-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 20  # the browser suite grew past 10 min on 2026-11-05 (job cancelled at the limit, no failing test)
+    timeout-minutes: 30  # 2026-12-04: playwright install alone took 9 min twice (cancelled at 20, no failing test); was 20 - # the browser suite grew past 10 min on 2026-11-05 (job cancelled at the limit, no failing test)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
