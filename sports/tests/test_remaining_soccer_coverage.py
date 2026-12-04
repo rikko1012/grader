@@ -71,9 +71,9 @@ def test_identity_repair_retries_recently_checked_match_once_without_erasing_his
     listing = {'leagues':[{'primaryId':268,'matches':[{'id':44,'home':body['header']['teams'][0],
                'away':body['header']['teams'][1],'status':body['header']['status']}]}]}
     calls = []
-    def get(url, params):
+    def get(url, params, page=None):
         calls.append(params)
-        return body if 'matchDetails' in url else listing
+        return body if '/match/' in url else listing
     detail.collect_details({'bra.1':{'one':match}}, get, lambda feed, comp: stored.extend(feed.records), tmp_path)
     assert stored and len(calls) == 2
     assert json.loads((tmp_path/'detail-identity-rechecks.json').read_text())[match['event_id']] == detail.IDENTITY_REPAIR
@@ -86,7 +86,7 @@ def test_unmatched_repair_obeys_retry_cooldown(tmp_path):
     target, _, canonical_name = detail.PLAYER_LINKS['1130833']
     match['players'][0].update(id=target, name=canonical_name)
     calls = []
-    def get(url, params):
+    def get(url, params, page=None):
         calls.append(params)
         return {'leagues': []}
     for _ in range(2):

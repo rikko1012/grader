@@ -210,3 +210,17 @@ def _request(url, params, headers, timeout, tries, ok, send):
 
 def get_json(url, params=None, headers=None, **kw):
     return get(url, params=params, headers=headers, **kw).json()
+
+
+def error_label(e):
+    """Ops label of a failed source read (R7, 2026-12-04): a bare 'HttpError' never said which request failed or how.
+    HttpError -> 'HttpError:<status>:<host><path>' with digit runs in the path as {id} and no query (bounded, no ids or
+    parameters logged); status 'held' for a Retry-After hold (nothing sent), 'conn' for a dropped connection / timeout.
+    Any other exception -> its type name, as before."""
+    if not isinstance(e, HttpError):
+        return type(e).__name__
+    import re
+    parts = urlsplit(e.url or '')
+    status = 'held' if e.held else ('conn' if e.status is None else str(e.status))
+    where = parts.netloc + re.sub(r'\d+', '{id}', parts.path or '')
+    return f"HttpError:{status}:{where[:80]}"

@@ -149,6 +149,31 @@ def fake_transport(world, calls):
     return get_json
 
 
+def fake_pages(world, calls):
+    """R7 fm-pages-1204: FotMob's public pages (its /api/data JSON answers 401) for get_page(sport, url, extract, ...):
+    the same documents fake_transport serves for the API, wrapped as the pages embed them; records (url, params)."""
+    d1 = _fotmob_detail(world['fot'], 268, 'Santos', 'Example', 'Test Player', 11)
+    d2 = _fotmob_detail(world['fot2'], 48, 'Leeds', 'Other', 'Second Player', 21)
+
+    def html(props):
+        return ('<script id="__NEXT_DATA__" type="application/json">' +
+                json.dumps({'props': {'pageProps': props}}) + '</script>')
+
+    def get_page(sport, url, extract, params=None, **kw):
+        calls.append((url, dict(params or {})))
+        league = re.search(r'/leagues/(\d+)/fixtures$', url)
+        if league:
+            rows = [{'id': str(mid), 'home': d['header']['teams'][0], 'away': d['header']['teams'][1],
+                     'status': d['header']['status']}
+                    for d, lid, mid in ((d1, 268, 44), (d2, 48, 45)) if lid == int(league[1])]
+            return extract(html({'details': {'id': int(league[1])}, 'fixtures': {'allMatches': rows}}))
+        match = re.search(r'/match/(\d+)$', url)
+        if match:
+            return extract(html(d1 if match[1] == '44' else d2))
+        raise ValueError('no page')
+    return get_page
+
+
 def normalized_plan(calls, now):
     """Dates -> day offsets; ESPN scoreboard 'limit' dropped (the one known difference: 1000 since 70ac109, 53dad0b
     sent 200 - a truncation fix on the same request, not an extra one)."""
@@ -179,8 +204,10 @@ EXPECTED_53DAD0B_SOCCER = [
     ["https://site.api.espn.com/apis/site/v2/sports/soccer/bra.1/summary", {"event": "11"}],
     ["https://site.api.espn.com/apis/site/v2/sports/soccer/bra.1/summary", {"event": "12"}],
     ["https://site.api.espn.com/apis/site/v2/sports/soccer/bra.1/summary", {"event": "900"}],
-    ["https://www.fotmob.com/api/data/matches", {"date": "D-3"}],
-    ["https://www.fotmob.com/api/data/matchDetails", {"matchId": "44"}],
+    # R7 fm-pages-1204: 53dad0b asked FotMob's date listing + matchDetails JSON here; that API now answers 401, so the
+    # same two reads go to the league's fixtures page and the match page (same documents, same position in the plan)
+    ["https://www.fotmob.com/leagues/268/fixtures", {}],
+    ["https://www.fotmob.com/match/44", {}],
 ]
 EXPECTED_53DAD0B_TENNIS = [
     # 53dad0b asked one range D-1-D+2 here. ESPN answers a tennis date range with no events (checked live
@@ -212,6 +239,7 @@ def _run(monkeypatch, tmp_path, sport, env=None):
     world = build_world(tmp_path)
     calls, stored = [], []
     monkeypatch.setattr('sports.expansion_sources.get_json', fake_transport(world, calls))
+    monkeypatch.setattr('sports.expansion_sources.get_page', fake_pages(world, calls))
     monkeypatch.setattr('sports.expansion_sources.get_text', lambda *a, **k: (_ for _ in ()).throw(ValueError('no csv')))
     monkeypatch.setattr('sports.expansion_research.publish', lambda *a, **k: {})
     real = history.store.put_many

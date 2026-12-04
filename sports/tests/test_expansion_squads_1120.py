@@ -105,10 +105,10 @@ def test_collect_writes_links_by_basis_and_never_caches_a_failed_read(tmp_path):
     match, offers = _mx_setup(tmp_path)
     calls = []
     responses = {
-        'https://www.fotmob.com/api/data/matches': _listing(),
-        ('https://www.fotmob.com/api/data/teams', 7807): _squad(
+        'https://www.fotmob.com/leagues/230/fixtures': _listing(),       # R7 fm-pages-1204: the pages' documents
+        'https://www.fotmob.com/teams/7807/squad': _squad(
             {'id': 430764, 'name': 'Rubén González', 'shirtNumber': 28, 'dateOfBirth': '1994-01-27'}),
-        ('https://www.fotmob.com/api/data/teams', 6578): _squad(
+        'https://www.fotmob.com/teams/6578/squad': _squad(
             {'id': 1125498, 'name': 'Jeremy Márquez', 'shirtNumber': 16, 'dateOfBirth': '2000-06-21'}),
         'https://site.api.espn.com/apis/site/v2/sports/soccer/mex.1/teams/219/roster': {'team': {'id': '219'}, 'athletes': [
             {'id': '131697', 'displayName': 'Fernando Gonzalez', 'jersey': '28', 'dateOfBirth': '1994-01-27T08:00Z'}]},
@@ -116,9 +116,9 @@ def test_collect_writes_links_by_basis_and_never_caches_a_failed_read(tmp_path):
             {'id': '285862', 'displayName': 'Ángel Márquez', 'jersey': '16', 'dateOfBirth': '2000-06-22T07:00Z'}]},
     }
 
-    def get(url, params):
+    def get(url, params, page=None):
         calls.append((url, params))
-        return responses[(url, params['id'])] if 'teams' in url and 'fotmob' in url else responses[url]
+        return responses[url]
     out = squads.collect({'mex.1': {}}, get, tmp_path, [match])
     doc = json.loads((tmp_path / squads.PATH).read_text(encoding='utf-8'))
     ruben = doc['links'][squads.key('mex.1', GDL, 'Rubén González')]
@@ -140,7 +140,7 @@ def test_collect_failed_request_writes_no_link_and_no_miss(tmp_path):
     from sports import net
     match, _ = _mx_setup(tmp_path)
 
-    def get(url, params):
+    def get(url, params, page=None):
         raise net.HttpError(503, url)
     out = squads.collect({'mex.1': {}}, get, tmp_path, [match])
     doc = json.loads((tmp_path / squads.PATH).read_text(encoding='utf-8'))
@@ -150,7 +150,7 @@ def test_collect_failed_request_writes_no_link_and_no_miss(tmp_path):
 def test_collect_stops_at_the_phase_cap_and_keeps_what_it_has(tmp_path):
     match, _ = _mx_setup(tmp_path)
 
-    def get(url, params):
+    def get(url, params, page=None):
         raise StopIteration
     squads.collect({'mex.1': {}}, get, tmp_path, [match])
     assert json.loads((tmp_path / squads.PATH).read_text(encoding='utf-8'))['links'] == {}
@@ -184,7 +184,7 @@ def test_fotmob_switched_off_means_stored_rosters_only_and_no_request(tmp_path):
     match, _ = _mx_setup(tmp_path)
     calls = []
 
-    def get(url, params):
+    def get(url, params, page=None):
         calls.append(url)
         raise AssertionError('no request while FotMob is off')
     out = squads.collect({'mex.1': {}}, get, tmp_path, [match], fotmob=False)
