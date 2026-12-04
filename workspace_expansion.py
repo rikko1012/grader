@@ -243,7 +243,8 @@ def elig_hold(f):
     if cap == ELIG_HOLD_VERSIONS[1]:
         return 'coverage'
     failed_on, ratio_on = units_all.elig_failed_thin_on(), units_all.ratio_guard_on()
-    if cap == TT_CAP_VERSION or (cap == ELIG_HOLD_VERSIONS[2] and failed_on):
+    if cap in (TT_CAP_VERSION, ELIG_HOLD_VERSIONS[2]) and failed_on:
+        # PREREG_ADDENDUM_4 section 4: tt-cap-1 follows elig-1f's variable too (=0: the line reads as on main)
         return 'failed'
     if cap == ELIG_HOLD_VERSIONS[3] and ratio_on:
         return 'ratio'
@@ -256,8 +257,19 @@ def elig_hold(f):
 
 
 def elig_passed(f):
-    """elig-1p: a letter on a 1-4-game thin line whose walk-forward tier passed (no hold)."""
-    return bool(f) and f.get('grade') not in (None, 'Lean') and not f.get('lean_cap') and _thin_few(f) == ELIG_PASSED_TIER
+    """elig-1p: a letter or Lean on a 1-4-game thin line whose walk-forward tier passed (no hold). PREREG_ADDENDUM_4 section 3:
+    a Lean too (addendum 3 required a letter, so the same tier's Lean kept ua-1's 0.5U while its letters showed 0U)."""
+    return bool(f) and f.get('grade') is not None and not f.get('lean_cap') and _thin_few(f) == ELIG_PASSED_TIER
+
+
+COMPONENT_UNPASSED = ('failed', 'close', 'untested')      # = sports/expansion_stats.STAKE_REASONS keys other than 'passed'
+
+
+def elig_component(f):
+    """elig-1c (PREREG_ADDENDUM_4 section 2): a graded component-model line (not thin, not doubles) whose walk-forward tier is
+    PRESENT and failed / close / untested. A missing tier is not 'not passed' (count-model lines carry none)."""
+    return (bool(f) and f.get('grade') is not None and bool(f.get('component_model')) and not f.get('thin_model') and
+            f.get('doubles_model') is None and f.get('stake_tier') in COMPONENT_UNPASSED)
 
 
 def hold_of(kind, f, sport):
@@ -272,24 +284,47 @@ def hold_of(kind, f, sport):
         short = 'Projection far above line' if over else 'Projection far below line'
         rel = 'more than twice' if over else 'under half'
         what = f"Grader's projection {proj} is {rel} the line {line}" if proj else f"Grader's projection is {rel} the line"
-        return {'short': short, 'reason': f'{what}, so Grader shows no chance on this line.'}
+        return {'short': short, 'reason': f'{what}, so Grader shows no chance on this line'}
     if kind == 'zero':
         return {'short': f'No player {unit}', 'reason': f"The model used none of this player's past {unit} at this stat, so "
-                                                         'Grader shows no chance on this line.'}
+                                                         'Grader shows no chance on this line'}
     if kind == 'coverage':
         return {'short': f'Under 5 player {unit}', 'reason': f"The model used under 5 of this player's past {unit} at this stat "
-                                                              'while more are stored, so Grader shows no chance on this line.'}
+                                                              'while more are stored, so Grader shows no chance on this line'}
     return {'short': f'Under 5 player {unit}', 'reason': f"The model used under 5 of this player's past {unit} at this stat, so "
-                                                          'Grader shows no chance on this line.'}
+                                                          'Grader shows no chance on this line'}
+
+
+WITHHELD_STAKE = 'No stake: Grader shows no chance on this line'
 
 
 def withhold_record(rec, hold):
     """ecw-1 (= workspace_sports.withhold_record's record contract, lane A2 cw-1204): no chance on the record; the forecast store,
-    as-shown records and logged receipts keep every number."""
+    as-shown records and logged receipts keep every number. PREREG_ADDENDUM_4 section 1: runs AFTER os-3 (offer_sides.apply), so
+    the line keeps the os-3 kind / actionable it has with the flag off, and scrubs every chance os-3 printed: offer_fact.model_p,
+    the percent in offer_fact.label (and its copy at the head of validation.detail), and a payout_cover stake text."""
     s_ = rec['scout']
     s_.update(p_side=None, p_over=None, p_under=None, p_push=None, chance_withheld=True, hold=hold)
     s_.pop('shown', None)
     s_.pop('chance_basis', None)
+    fact = s_.get('offer_fact')
+    if not isinstance(fact, dict):
+        return
+    fact = s_['offer_fact'] = dict(fact)
+    fact.pop('model_p', None)
+    old = fact.get('label')
+    if old is not None:
+        ms, text = fact.get('model_side'), str(fact.get('text') or '')
+        new = (f"Model: {offer_sides.WORD[ms]} · {text[:1].lower()}{text[1:]}" if ms in offer_sides.WORD and text
+               else text or None)
+        fact['label'] = new
+        v = s_.get('validation')
+        if isinstance(v, dict) and str(v.get('detail') or '').startswith(old):
+            s_['validation'] = dict(v, detail=(new or '') + str(v['detail'])[len(old):])
+    if 'stake' in fact:
+        if s_.get('stake_reason') == fact['stake']:
+            s_['stake_reason'] = WITHHELD_STAKE
+        fact['stake'] = WITHHELD_STAKE
 
 
 ELIG_DISPLAY_VERSION = 'elig-1d'                          # = units_all.ELIG_ZERO_VERSION's display twin (EXPANSION_ELIG_DISPLAY)
@@ -383,6 +418,7 @@ def _record(o, research, forecast=None):
                 # chance on it is under 50% (its side is the one not offered). No stake is drawn - never '0U' words
                 record['scout'].update(units=None, stake_reason=None)
         held = elig_hold(f) if f['grade'] else None
+        hold_doc = None
         if held:
             # elig-1d (EXPANSION_ELIG_DISPLAY, default ON): a carried publication from before elig-1 that still holds a letter on a
             # no-player-games line is shown as the Lean it now is. elig-1s (EXPANSION_ELIG_ZERO_STAKE, default ON): held lines are
@@ -402,8 +438,9 @@ def _record(o, research, forecast=None):
                     u_ = units_all.shown(f.get('units'), 'Lean')
                     record['scout'].update(units=u_, stake_reason=elig_reason(held, o['sport'], u_))
             if units_all.expansion_chance_withhold_on():
-                # ecw-1 (round 2, PREREG_ADDENDUM_3 section 4): a held line shows no chance and names its hold
-                withhold_record(record, hold_of(held, f, o['sport']))
+                # ecw-1 (round 2, PREREG_ADDENDUM_3 section 4): a held line shows no chance and names its hold - withheld after
+                # os-3 below (PREREG_ADDENDUM_4 section 1)
+                hold_doc = hold_of(held, f, o['sport'])
                 acted.append(units_all.EXPANSION_WITHHOLD_VERSION)
             if acted:
                 # as-shown marker (PREREG_ADDENDUM_2 section 6): which member layer acted and the stored forecast's letter, so
@@ -415,10 +452,20 @@ def _record(o, research, forecast=None):
             # the letter and chance stay
             record['scout'].update(units=0.0, stake_reason=elig_reason('passed', o['sport']))
             record['scout']['elig'] = {'version': units_all.ELIG_PASSED_VERSION, 'model_letter': f['grade']}
+        elif (elig_component(f) and record['scout']['units'] is not None and units_all.enabled() and
+              units_all.elig_component_stake_on()):
+            # elig-1c (PREREG_ADDENDUM_4 section 2): a component model whose walk-forward tier did not pass shows its stored 0U with
+            # main's own stake text (not ua-1's table stake); the letter and chance stay
+            new = (0.0, member_stake_reason(f, len(games)))
+            if (record['scout']['units'], record['scout'].get('stake_reason')) != new:
+                record['scout'].update(units=new[0], stake_reason=new[1])
+                record['scout']['elig'] = {'version': units_all.ELIG_COMPONENT_VERSION, 'model_letter': f['grade']}
         record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
                              f.get('component_model') not in _unsettled_components() and
                              not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))
         offer_sides.apply(record)       # os-3: an unavailable side is never actionable (grader values untouched)
+        if hold_doc is not None:
+            withhold_record(record, hold_doc)   # ecw-1 after os-3: same kind / actionable as with the flag off, chances scrubbed
     return record
 
 

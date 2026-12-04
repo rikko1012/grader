@@ -48,7 +48,8 @@ def key():
     return (("ua", enabled()) + offer_sides.key() + (() if elig_zero_stake_on() else (("e1s", False),)) +
             (() if elig_display_on() else (("e1d", False),)) + (() if elig_passed_stake_on() else (("e1p", False),)) +
             (() if expansion_chance_withhold_on() else (("ecw", False),)) +
-            (() if elig_failed_thin_on() else (("e1f", False),)) + (() if ratio_guard_on() else (("xrg", False),)))
+            (() if elig_failed_thin_on() else (("e1f", False),)) + (() if ratio_guard_on() else (("xrg", False),)) +
+            (() if elig_component_stake_on() else (("e1c", False),)))
 
 
 ELIG_ZERO_VERSION = "elig-1s"
@@ -85,6 +86,16 @@ def elig_passed_stake_on():
     games whose walk-forward tier passed (synthetic lines only) keeps its letter and shows the tested stake rule's 0U ("stakes
     wait for settled real lines"), not ua-1's table stake. Default ON; EXPANSION_ELIG_PASSED_STAKE=0 restores ua-1 for these rows."""
     return os.environ.get("EXPANSION_ELIG_PASSED_STAKE", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+ELIG_COMPONENT_VERSION = "elig-1c"
+
+
+def elig_component_stake_on():
+    """elig-1c (expansion-elig-1204, PREREG_ADDENDUM_4 section 2): a soccer / tennis component-model line (not thin, not doubles)
+    whose walk-forward tier is failed / close / untested shows its stored 0U (main's own stake text), not ua-1's table stake; the
+    letter and chance stay. Default ON; EXPANSION_ELIG_COMPONENT_STAKE=0 restores ua-1 for these rows."""
+    return os.environ.get("EXPANSION_ELIG_COMPONENT_STAKE", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def expansion_chance_withhold_on():

@@ -4,7 +4,11 @@
                                       stake reason states the model's own sample. Independent of elig-1s.
 Round 2 (PREREG_ADDENDUM_3):
   ecw-1    EXPANSION_CHANCE_WITHHOLD  a held line shows no chance (lane A2's cw-1204 record contract) and names its hold
-  elig-1p  EXPANSION_ELIG_PASSED_STAKE a 1-4-game passed-tier letter keeps letter + chance at the tested 0U
+  elig-1p  EXPANSION_ELIG_PASSED_STAKE a 1-4-game passed-tier letter keeps letter + chance at the tested 0U (addendum 4: a Lean too)
+Round 2 review fixes (PREREG_ADDENDUM_4):
+  elig-1c  EXPANSION_ELIG_COMPONENT_STAKE a component model whose tier did not pass shows its stored 0U (letter + chance kept)
+  ecw-1 withholds AFTER os-3 (same kind / actionable as off; offer_fact / detail / stake texts scrubbed); tt-cap-1 follows
+  EXPANSION_ELIG_FAILED_THIN; a withheld Lean reads 'Lean <Side> · <hold>' (genie / upgrade.js verdictText).
 All four =0: main's display exactly. Root tests (the web process never imports sports/); the hold-version mirror is pinned in
 sports/tests/test_expansion_elig_1204.py."""
 import copy
@@ -19,7 +23,7 @@ from tests.test_upgrade_browser import env  # noqa: F401 (fixture the expansion 
 
 
 WEB_FLAGS = ('EXPANSION_ELIG_ZERO_STAKE', 'EXPANSION_ELIG_DISPLAY', 'EXPANSION_ELIG_PASSED_STAKE', 'EXPANSION_CHANCE_WITHHOLD',
-             'EXPANSION_ELIG_FAILED_THIN', 'EXPANSION_RATIO_GUARD')      # the last two: the worker's rule variables, read here too
+             'EXPANSION_ELIG_FAILED_THIN', 'EXPANSION_RATIO_GUARD', 'EXPANSION_ELIG_COMPONENT_STAKE')      # the last two: the worker's rule variables, read here too
 
 
 @pytest.fixture(autouse=True)
@@ -197,7 +201,8 @@ def test_member_wording_has_no_status_or_hedge_words():
                                           'unconfirmed', 'might', 'may '))
     assert wx.hold_of('ratio', {'side': 'over', 'projection': 3.7499, 'line': 1.5}, 'tennis') == {
         'short': 'Projection far above line',
-        'reason': "Grader's projection 3.7 is more than twice the line 1.5, so Grader shows no chance on this line."}
+        'reason': "Grader's projection 3.7 is more than twice the line 1.5, so Grader shows no chance on this line"}
+    assert not any(h['reason'].endswith('.') for h in holds)      # lane A2's Genie appends the period
     assert wx.hold_of('zero', {}, 'tennis')['short'] == 'No player matches'
 
 
@@ -249,6 +254,20 @@ def shapes():
                                                             line=1.5))
         out[f'{sport}_near_ratio_letter'] = (sport, dict(grade='A+', sample=6, side='over', p_side=.849, projection=3.75,
                                                          line=1.5))
+        # review fixes (PREREG_ADDENDUM_4)
+        comp = lambda model, tier, **k: dict(sample=9, component_model=model, **({'stake_tier': tier} if tier else {}), **k)
+        out[f'{sport}_component_failed_letter'] = (sport, comp('fantasy_goalie', 'failed', grade='A+'))
+        out[f'{sport}_component_close_letter'] = (sport, comp('fantasy_outfield', 'close', grade='B+'))
+        out[f'{sport}_component_untested_lean'] = (sport, comp('first_half_goals', 'untested', grade='Lean'))
+        out[f'{sport}_component_passed_letter'] = (sport, comp('first_half_goals', 'passed', grade='A'))
+        out[f'{sport}_component_no_tier_letter'] = (sport, comp('fantasy_goalie', None, grade='A'))
+        out[f'{sport}_ttcap_held'] = (sport, failed(2, grade='Lean', lean_cap={'version': 'tt-cap-1', 'model_letter': 'A'}))
+        # one-sided held lines (Over only offered); push 0.1 so the printed chances are renormalised
+        os_ = lambda po, pu, **k: dict(p_over=po, p_under=pu, p_push=round(1 - po - pu, 10), p_side=po / (po + pu),
+                                       side='over', _offer_only='over', **k)
+        out[f'{sport}_os_other_zero'] = (sport, dict(ZERO_SOCCER, **os_(.3, .6)))
+        out[f'{sport}_os_other_failed'] = (sport, failed(2, grade='A+', **os_(.3, .6)))
+        out[f'{sport}_os_own_ratio'] = (sport, dict(grade='A+', sample=6, projection=3.75, line=1.5, **os_(.81, .09)))
     return out
 
 
@@ -256,9 +275,11 @@ def _inputs():
     """(offer, research, forecast) per shape, built once (the fixtures stamp the clock) and replayed through each module."""
     got = {}
     for name, (sport, f) in shapes().items():
-        offer, research, forecast = setup(sport, **{k: v for k, v in f.items() if k != '_one_sided'})
+        offer, research, forecast = setup(sport, **{k: v for k, v in f.items() if k not in ('_one_sided', '_offer_only')})
         if f.get('_one_sided'):
             offer = dict(offer, sides={'over': {}})
+        if f.get('_offer_only'):
+            offer = dict(offer, sides={f['_offer_only']: {}})
         got[name] = (offer, research, forecast)
     return got
 
@@ -277,6 +298,15 @@ for _sport in ('soccer', 'tennis'):
         f'{_sport}_elig1_held': {'units', 'stake_reason', 'elig'} | _WITHHELD,
         f'{_sport}_hc1_held': {'units', 'stake_reason', 'elig'} | _WITHHELD,
         f'{_sport}_thin_letter_3': {'units', 'stake_reason', 'elig'},                  # elig-1p: letter + chance kept, 0U
+        f'{_sport}_thin_lean_3': {'units', 'stake_reason', 'elig'},                    # elig-1p (addendum 4): a Lean too
+        f'{_sport}_component_failed_letter': {'units', 'stake_reason', 'elig'},        # elig-1c: letter + chance kept, 0U
+        f'{_sport}_component_close_letter': {'units', 'stake_reason', 'elig'},
+        f'{_sport}_component_untested_lean': {'units', 'stake_reason', 'elig'},
+        f'{_sport}_ttcap_held': {'units', 'stake_reason', 'elig'} | _WITHHELD,
+        # held one-sided lines: os-3's kind / actionable unchanged (not actionable: no stake either way); the chances scrubbed
+        f'{_sport}_os_other_zero': {'elig', 'offer_fact', 'validation'} | _WITHHELD,
+        f'{_sport}_os_other_failed': {'grade', 'elig', 'offer_fact', 'validation'} | _WITHHELD,
+        f'{_sport}_os_own_ratio': {'grade', 'units', 'stake_reason', 'elig'} | _WITHHELD,
         f'{_sport}_carried_failed_letter_2': {'grade', 'units', 'stake_reason', 'elig'} | _WITHHELD,
         f'{_sport}_failed_lean_2': {'units', 'stake_reason', 'elig'} | _WITHHELD,
         f'{_sport}_elig1f_held': {'units', 'stake_reason', 'elig'} | _WITHHELD,
@@ -286,8 +316,9 @@ for _sport in ('soccer', 'tennis'):
         # a 0-game line whose side is not offered (no stake drawn): no chance either, so os-3's fact carries no model_p
         f'{_sport}_no_pick': {'elig', 'offer_fact'} | _WITHHELD,
     })
-WEB_ON_MAIN_EQUAL = {'soccer_ordinary', 'tennis_ordinary', 'soccer_thin_lean_3', 'tennis_thin_lean_3',
-                     'soccer_near_ratio_letter', 'tennis_near_ratio_letter'}
+WEB_ON_MAIN_EQUAL = {f'{s}_{n}' for s in ('soccer', 'tennis')
+                     for n in ('ordinary', 'near_ratio_letter', 'component_passed_letter', 'component_no_tier_letter')}
+NOT_ACTIONABLE = ('no_pick', 'os_other')
 
 
 def test_web_flags_off_replay_equals_main_and_on_diff_is_pinned(monkeypatch):
@@ -309,10 +340,14 @@ def test_web_flags_off_replay_equals_main_and_on_diff_is_pinned(monkeypatch):
     assert set(on) - set(moved) == WEB_ON_MAIN_EQUAL
     for name in EXPECTED_WEB_DIFF:
         sc = on[name]['scout']
-        assert sc['units'] == (None if 'no_pick' in name else 0.0)
-        if 'thin_letter_3' in name:                       # elig-1p: the passed tier keeps its letter and chance
+        assert sc['units'] == (None if any(n in name for n in NOT_ACTIONABLE) else 0.0)
+        if 'thin_letter_3' in name or 'thin_lean_3' in name:   # elig-1p: the passed tier keeps its letter and chance
             assert sc['grade'] == off[name]['scout']['grade'] and sc['p_side'] == off[name]['scout']['p_side']
             assert sc['elig']['version'] == 'elig-1p'
+        elif 'component_' in name:                        # elig-1c: letter and chance kept, main's own stake text at 0U
+            assert sc['grade'] == off[name]['scout']['grade'] and sc['p_side'] == off[name]['scout']['p_side']
+            assert sc['elig'] == {'version': 'elig-1c', 'model_letter': off[name]['scout']['grade']}
+            assert sc['stake_reason'] == 'Stake 0U · new model' and sc.get('hold') is None
         else:                                             # held: Lean, no chance anywhere, a hold that names why
             assert sc['grade'] == 'Lean' and sc['chance_withheld'] is True
             assert all(sc[k] is None for k in ('p_side', 'p_over', 'p_under', 'p_push')) and sc['hold']['short']
@@ -460,12 +495,18 @@ def test_withheld_line_leaks_no_chance_on_board_card_or_receipt(expansion, monke
 # each rule's own rollback on the member page (the worker side is pinned in sports/tests/test_expansion_elig_1204.py):
 # flag -> (the shapes the member page shows as main again, the shapes that stay held / changed exactly as with every flag on)
 ROLLBACK_SHAPES = {
-    'EXPANSION_ELIG_FAILED_THIN': ({'carried_failed_letter_2', 'failed_lean_2', 'elig1f_held'},
-                                   {'carried_zero_letter', 'hc1_held', 'xrg1_held', 'ratio_carried_letter', 'thin_letter_3'}),
-    'EXPANSION_RATIO_GUARD': ({'xrg1_held', 'ratio_policy_lean', 'ratio_carried_letter'},
-                              {'carried_zero_letter', 'hc1_held', 'carried_failed_letter_2', 'elig1f_held', 'thin_letter_3'}),
-    'EXPANSION_ELIG_PASSED_STAKE': ({'thin_letter_3'},
-                                    {'carried_zero_letter', 'carried_failed_letter_2', 'xrg1_held', 'ratio_policy_lean'}),
+    'EXPANSION_ELIG_FAILED_THIN': ({'carried_failed_letter_2', 'failed_lean_2', 'elig1f_held', 'ttcap_held', 'os_other_failed'},
+                                   {'carried_zero_letter', 'hc1_held', 'xrg1_held', 'ratio_carried_letter', 'thin_letter_3',
+                                    'component_failed_letter', 'os_other_zero', 'os_own_ratio'}),
+    'EXPANSION_RATIO_GUARD': ({'xrg1_held', 'ratio_policy_lean', 'ratio_carried_letter', 'os_own_ratio'},
+                              {'carried_zero_letter', 'hc1_held', 'carried_failed_letter_2', 'elig1f_held', 'thin_letter_3',
+                               'ttcap_held', 'component_close_letter', 'os_other_failed'}),
+    'EXPANSION_ELIG_PASSED_STAKE': ({'thin_letter_3', 'thin_lean_3'},
+                                    {'carried_zero_letter', 'carried_failed_letter_2', 'xrg1_held', 'ratio_policy_lean',
+                                     'component_failed_letter'}),
+    'EXPANSION_ELIG_COMPONENT_STAKE': ({'component_failed_letter', 'component_close_letter', 'component_untested_lean'},
+                                       {'thin_letter_3', 'thin_lean_3', 'carried_failed_letter_2', 'xrg1_held', 'ttcap_held',
+                                        'os_other_zero'}),
 }
 
 
@@ -487,3 +528,74 @@ def test_each_round2_rule_rolls_back_alone_on_the_member_page(monkeypatch, flag)
             assert one_off[f'{sport}_{s}'] == ref[f'{sport}_{s}'], (flag, sport, s)
         for s in kept:
             assert one_off[f'{sport}_{s}'] == on[f'{sport}_{s}'], (flag, sport, s)
+
+
+# ---------------------------------------------------------------- round 2 review fixes (PREREG_ADDENDUM_4 sections 1, 5)
+
+import re  # noqa: E402
+
+_PCT = re.compile(r'\d+(?:\.\d+)?\s?%')
+
+
+@pytest.mark.parametrize('shape', ['os_other_zero', 'os_other_failed', 'os_own_ratio'])
+@pytest.mark.parametrize('sport', ['soccer', 'tennis'])
+def test_withheld_one_sided_line_keeps_its_os3_kind_and_prints_no_percent(monkeypatch, sport, shape):
+    """Review finding (both reviews): ecw-1 ran before os-3, so a held one-sided line whose model favours the side the app does
+    not list flipped from model_side_not_offered (not actionable) to one_sided (actionable) - an alert or pick on a line with no
+    pick. Now os-3 classifies first: kind / actionable equal with the flag on and off, and nothing in scout prints a percent."""
+    import workspace_alerts
+    offer, research, f = _inputs()[f'{sport}_{shape}']
+    rec_on = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
+    monkeypatch.setenv('EXPANSION_CHANCE_WITHHOLD', '0')
+    rec_off = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
+    on, off = rec_on['scout'], rec_off['scout']
+    assert on['chance_withheld'] is True and off.get('chance_withheld') is None
+    assert (on['offer_fact']['kind'], on['offer_fact']['actionable']) == (off['offer_fact']['kind'], off['offer_fact']['actionable'])
+    assert workspace_alerts.actionable(rec_on) is workspace_alerts.actionable(rec_off)
+    if shape.startswith('os_other'):
+        assert on['offer_fact']['kind'] == 'model_side_not_offered' and workspace_alerts.actionable(rec_on) is False
+        assert on['units'] is None and on['stake_reason'] is None
+        assert on['offer_fact']['label'] == 'Model: Under · only Over offered' and 'model_p' not in on['offer_fact']
+        assert on['validation']['detail'].startswith('Model: Under · only Over offered. ')
+        assert _PCT.search(off['offer_fact']['label'])            # the flag-off label carried the renormalised chance
+    else:
+        assert on['offer_fact']['kind'] == 'one_sided' and workspace_alerts.actionable(rec_on) is True
+    assert not _PCT.search(json.dumps(on, ensure_ascii=False)), _PCT.findall(json.dumps(on, ensure_ascii=False))
+    assert not _chance_leaks(on)
+
+
+def test_withheld_one_sided_stake_rule_text_names_no_chance(monkeypatch):
+    """SCOUT_ONESIDED_STAKE_RULE=1 (default OFF): payout_cover's text names the chance ("No stake: 52.0% is under the ...").
+    On a withheld line the text says Grader shows no chance instead; the break-even is the book's, not Grader's."""
+    monkeypatch.setenv('SCOUT_ONESIDED_STAKE_RULE', '1')
+    offer, research, f = setup('tennis', sample=2, grade='Lean', thin_model={'version': 'thin-t2', 'games': 2, 'tier': 'failed'},
+                               stake_tier='failed', p_over=.52, p_under=.48, p_push=0, p_side=.52, side='over')
+    offer = dict(offer, platform='underdog', sides={'over': {}})
+    monkeypatch.setenv('EXPANSION_CHANCE_WITHHOLD', '0')
+    off = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))['scout']
+    assert '52.0%' in off['stake_reason'] and off['offer_fact']['stake'] == off['stake_reason']
+    monkeypatch.delenv('EXPANSION_CHANCE_WITHHOLD')
+    on = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))['scout']
+    assert on['stake_reason'] == on['offer_fact']['stake'] == wx.WITHHELD_STAKE and on['units'] is None
+    assert not _PCT.search(json.dumps(on, ensure_ascii=False))
+
+
+def test_withheld_lean_reads_lean_and_its_hold_never_research_estimate_or_no_grade():
+    """Review finding: scout.hold on a graded Lean made the Genie say 'Research estimate Over' and upgrade.js 'No grade: ...'.
+    A withheld record that keeps a grade reads 'Lean <Side> · <hold short>' in both (the same words)."""
+    import workspace_genie
+    offer, research, f = setup('tennis', **BUREL)
+    rec = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
+    side = rec['scout']['side']
+    v = workspace_genie._verdict(rec, side)
+    assert v == f"Lean {side.title()} · No player matches"
+    assert not any(w in v for w in ('Research estimate', 'validation gate', 'No grade'))
+    assert workspace_genie._read(rec, side) == f"Grader's read is {v}."
+    from pathlib import Path
+    js = (Path(__file__).resolve().parents[1] / 'web' / 'upgrade.js').read_text(encoding='utf-8')
+    body = js[js.index('function verdictText(rec, side)'):]
+    body = body[:body.index('\n  }\n') + 4]
+    i_w, i_h = body.index('s.chance_withheld && s.grade'), body.index('if (s.hold)')
+    assert i_w < i_h and '${s.grade} ${cap(sd)}' in body[i_w:i_h] and '` · ${s.hold.short}`' in body[i_w:i_h]
+    plain = wx._record(*setup('tennis', grade='A', sample=20))
+    assert workspace_genie._verdict(plain, plain['scout']['side']) == f"A {plain['scout']['side'].title()}"

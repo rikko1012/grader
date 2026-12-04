@@ -966,6 +966,9 @@ def test_web_mirrors_the_round2_constants():
         elig.RATIO_P_MIN, elig.RATIO_LOW, elig.RATIO_HIGH, elig.RATIO_MIN_LINE)
     assert wx.ELIG_PASSED_TIER == elig.PASSED_TIER and wx.ELIG_MIN_GAMES == model.MIN_GAMES
     assert wx.TT_CAP_VERSION == model.TENNIS_CAP_VERSION
+    # elig-1c (PREREG_ADDENDUM_4 section 2): the tiers it acts on = the component stake reasons other than 'passed'
+    assert set(wx.COMPONENT_UNPASSED) == set(stats.STAKE_REASONS) - {elig.PASSED_TIER}
+    assert set(stats.STAKE_TIERS.values()) <= set(stats.STAKE_REASONS)
     for name, (offer, facts) in ROUND2_CASES().items():   # the web's held kind = the worker's hold on the same stored forecast
         f, _ = model.make_forecast(offer, copy.deepcopy(facts), NOW)
         kind = {'elig-1f': 'failed', 'xrg-1': 'ratio'}.get((f.get('lean_cap') or {}).get('version'))

@@ -43,15 +43,28 @@
   - `ecw-1` `EXPANSION_CHANCE_WITHHOLD` (web, default ON, rollback `=0`): a held soccer / tennis line (no player games, hc-1,
     elig-1f / failed-tier thin, xrg-1 / ratio) shows no chance on board, card, comparisons, receipts; it cannot be tracked;
     the row names its hold (`hold.short`). Same record contract as lane A2's cw-1204 (`chance_withheld`); A2's JS renders it.
-- **Open owner / orchestrator calls:** (1) elig-1s 0U and elig-1p 0U vs ua-1 "Every prop, Leans 0.5U"; (2) doubles
+- **Round 2 review fixes (definitions: `PREREG_ADDENDUM_4.md`, sha256 792393bf…, written before these code changes):**
+  - `elig-1c` `EXPANSION_ELIG_COMPONENT_STAKE` (web, default ON, rollback `=0` = ua-1 table stake): a soccer / tennis
+    component-model line (not thin, not doubles) whose walk-forward tier is present and failed / close / untested shows its
+    stored 0U with main's own text ("Stake 0U · new model"); letter and chance stay. Without it a passed thin tier showed 0U
+    (elig-1p) while a failed component tier showed 3U. Live 02:08Z: Angel Fortuno fantasy_goalie A+ 3U (7 games, failed),
+    Joan Garcia A 2U, Alvaro Valles B+ 1U, Leandro Cabrera fantasy_outfield B+ 1U (close), Teodora Kostovic fantasy_tennis
+    A- 1.5U. Count-model lines (no tier) are untouched.
+  - `elig-1p` now covers a passed-tier thin Lean too (0.5U -> 0U); `tt-cap-1` held rows follow `EXPANSION_ELIG_FAILED_THIN` on
+    the web; ecw-1 withholds AFTER os-3 (a held one-sided line keeps its os-3 kind / actionable; `offer_fact.model_p`, the
+    percent in its label / `validation.detail` and a payout_cover stake text are scrubbed); a withheld Lean reads
+    "Lean <Side> · <hold>" (Genie, upgrade.js verdictText), never "Research estimate" / "No grade:".
+- **Open owner / orchestrator calls:** (1) elig-1s / elig-1p / elig-1c 0U vs ua-1 "Every prop, Leans 0.5U"; (2) doubles
   walk-forward-passed tier (synthetic lines only) is held by elig-1; (3) the >= 85% band (all paths) misses at real lines
   by ~25 points in both sports: a projection / calibration fix, not built here.
 - **Per-rule rollback (each pinned by a test, the others stay as they are):** elig-1f = `EXPANSION_ELIG_FAILED_THIN=0` on the
   sports worker AND the esports web; xrg-1 = `EXPANSION_RATIO_GUARD=0` on both; elig-1p = `EXPANSION_ELIG_PASSED_STAKE=0` (web);
-  ecw-1 = `EXPANSION_CHANCE_WITHHOLD=0` (web: every held kind shows its chance again).
+  ecw-1 = `EXPANSION_CHANCE_WITHHOLD=0` (web: every held kind shows its chance again); elig-1c =
+  `EXPANSION_ELIG_COMPONENT_STAKE=0` (web).
 - **Full rollback to main's display:** `EXPANSION_ELIG_1=0`, `EXPANSION_COVERAGE_HOLD=0`, `EXPANSION_INGEST_RAMP=0` (sports
   worker), `EXPANSION_ELIG_FAILED_THIN=0`, `EXPANSION_RATIO_GUARD=0` (BOTH services), `EXPANSION_ELIG_ZERO_STAKE=0`,
-  `EXPANSION_ELIG_DISPLAY=0`, `EXPANSION_ELIG_PASSED_STAKE=0`, `EXPANSION_CHANCE_WITHHOLD=0` (esports web).
+  `EXPANSION_ELIG_DISPLAY=0`, `EXPANSION_ELIG_PASSED_STAKE=0`, `EXPANSION_CHANCE_WITHHOLD=0`, `EXPANSION_ELIG_COMPONENT_STAKE=0`
+  (esports web).
 
 ## os-3 — unavailable sides and one-sided offers (owner 2026-12-01 item 4; branch claude/sides-1201; display / serving layer, NO model tag change)
 
