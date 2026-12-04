@@ -331,7 +331,6 @@ def _rows_from(con, league, setts):
     # build, which keeps the last results file - never a record silently re-scored on today's rule
     asm = _shown.as_shown_many(by_fc)
     os_cache = {}
-    by_conf = snapshots.confirmed_select_on()           # fc-confirm-1204: the board's freshness rule (off = main's rows)
     for fid, ss in by_fc.items():
         fc = fcs.get(fid) or store.get(con, fid)
         if fc is None or getattr(fc, "league", league) != league:
@@ -361,9 +360,6 @@ def _rows_from(con, league, setts):
              "status": "void" if void else ("settled" if outcome else "unresolved"), "outcome": outcome,
              "error": (actual - fc.projection_mean) if (outcome and actual is not None and fc.projection_mean is not None)
              else None}
-        c = store.confirmed_at(con, fc) if by_conf else None
-        if c:                                           # fc-confirm-1204: re-made from the same inputs at (pre-game: the
-            r["confirmed_at"] = c                       # forward run never re-makes a started game's forecast)
         sh = seen.get(fid)
         if sh is not None:                              # score the displayed chance; the record's raw chance kept
             r["raw"] = [fc.p_over, fc.p_under, fc.p_push]
@@ -448,7 +444,7 @@ def _plat_keys(r):
 def _latest_add(latest, r):
     """SPORTS_LATEST_LINE: {(game, player, stat, model, platform): {line: newest forecast_at}} - a book's latest line is
     the line of its newest forecast (several lines at that same newest time are all current)."""
-    ln, fa = round(float(r["line"]), 3), _last_run(r)  # lines one run re-made together are all current
+    ln, fa = round(float(r["line"]), 3), r.get("forecast_at") or ""
     for kp in _plat_keys(r):
         d = latest.setdefault(kp, {})
         if fa > d.get(ln, ""):
@@ -466,22 +462,6 @@ def _current_set(latest):
     return out
 
 
-def _last_run(r):
-    """fc-confirm-1204: the later of a row's made time and the last forward run that re-made it from the same inputs."""
-    fa, c = r.get("forecast_at") or "", r.get("confirmed_at") or ""
-    return c if c > fa else fa
-
-
-def _fa(r):
-    """fc-confirm-1204: a row's sortable freshness = snapshots.fresh_key as one string, "<last run>|<made time>" - so the
-    record keeps the forecast the board attached (an A -> B -> A flap scores A), and forecasts one run re-made together
-    still rank by their made time, as before. Rows carry confirmed_at only with SPORTS_FC_CONFIRMED_1204 on; with none,
-    the order is forecast_at's exactly (same-format UTC stamps; a row with no time stays lowest)."""
-    fa = r.get("forecast_at") or ""
-    last = _last_run(r)
-    return f"{last}|{fa}" if last else ""
-
-
 def _rep_key(r):
     return (r["event_id"], r["player_id"], r["stat"], r.get("model"), round(float(r["line"]), 3))
 
@@ -489,13 +469,14 @@ def _rep_key(r):
 def _rep_newest_add(newest, r):
     """rp-2 step 1, one row at a time: the newest forecast per (game, player, stat, model, line)."""
     k = _rep_key(r)
-    if k not in newest or (_fa(r), r["forecast_id"]) > (_fa(newest[k]), newest[k]["forecast_id"]):
+    if k not in newest or ((r.get("forecast_at") or ""), r["forecast_id"]) > \
+            ((newest[k].get("forecast_at") or ""), newest[k]["forecast_id"]):
         newest[k] = r
 
 
 def _rep_select(newest):
     """rp-2 steps 2-3 over step 1's {key: row}."""
-    return _rep_order([(r["forecast_id"], _fa(r), (_source_rank(r), _closeness(r)), k[:4], r)
+    return _rep_order([(r["forecast_id"], r.get("forecast_at") or "", (_source_rank(r), _closeness(r)), k[:4], r)
                        for k, r in newest.items()])
 
 
@@ -785,7 +766,7 @@ def recent(rows, names=None, n=RECENT_N, league=None):
         if r["status"] != "settled" or not r["lean"]:
             continue
         k = (r["event_id"], r["player_id"], r["stat"], round(float(r["line"]), 3))
-        if k not in best or _fa(r) > _fa(best[k]):
+        if k not in best or (r.get("forecast_at") or "") > (best[k].get("forecast_at") or ""):
             best[k] = r
     out = []
     for r in sorted(best.values(), key=lambda x: (x.get("settled_at") or "", x["forecast_id"]), reverse=True)[:n]:
@@ -973,7 +954,7 @@ def league_block(con, lg, now, rows):
             batch_cal.append((pos, r.get("settled_at"), r.get("lean_result")))
             if r["status"] == "settled" and r["lean"]:
                 batch_rec.append((pos, repr((r["event_id"], r["player_id"], r["stat"], round(float(r["line"]), 3))),
-                                  _fa(r), r.get("settled_at") or "", r["forecast_id"], blob))
+                                  r.get("forecast_at") or "", r.get("settled_at") or "", r["forecast_id"], blob))
             if len(batch_cal) >= _SPILL_BATCH:
                 _flush_rows(sp, batch_rec, batch_cal)
         _flush_rows(sp, batch_rec, batch_cal)
@@ -1023,16 +1004,16 @@ def _spill_rows(sp, rows):
             games.add(r["event_id"])
         blob = spill.pack(r)
         k = _rep_key(r)
-        rep_b.append((repr(k), n, _fa(r), r["forecast_id"], _source_rank(r), _closeness(r),
+        rep_b.append((repr(k), n, r.get("forecast_at") or "", r["forecast_id"], _source_rank(r), _closeness(r),
                       repr(k[:4]), blob, k[4]))
         for kp in _plat_keys(r):
-            lat_b.append((repr(kp), repr(k[:4]), k[4], _last_run(r)))
+            lat_b.append((repr(kp), repr(k[:4]), k[4], r.get("forecast_at") or ""))
         for ok in _open_keys(r):
             lat_b.append(("opn", repr(ok), r.get("forecast_at") or "", r["forecast_id"], float(r["line"])))
         hk = _hh_key(r)
         if hk is not None:
             ev, pid, st, ln, mv = hk
-            hh_b.append((repr(hk), n, _fa(r), repr((ev, pid, st, ln)),
+            hh_b.append((repr(hk), n, r.get("forecast_at") or "", repr((ev, pid, st, ln)),
                          repr((ev, pid, st, r.get("model") or r.get("model_version") or "")), ln,
                          1 if _is_market(mv) else 0, blob))
         if len(rep_b) >= _SPILL_BATCH:
@@ -1179,7 +1160,7 @@ def _hh_newest_add(newest, r):
     k = _hh_key(r)
     if k is None:
         return
-    if k not in newest or _fa(r) > _fa(newest[k]):
+    if k not in newest or (r.get("forecast_at") or "") > (newest[k].get("forecast_at") or ""):
         newest[k] = r
 
 

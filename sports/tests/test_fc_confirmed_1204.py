@@ -313,89 +313,18 @@ def _settled_flap(con):
 
 
 @pytest.mark.parametrize("flag", ["1", "0"])
-def test_public_record_scores_the_forecast_the_board_attached(monkeypatch, flag):
+def test_public_record_keeps_mains_rule_and_reads_no_confirmations(monkeypatch, flag):
+    """Release 2026-12-04: the public record (results_public) is NOT part of fc-confirm-1204. Its rows carry no
+    confirmed_at and it keeps main's newest-made-forecast rule under either switch state - the job already runs near its
+    900 s limit (Codex owns its optimisation), so no per-forecast confirmed_at read is added there, and no settled record is
+    re-scored on a new rule."""
     from sports import results_public as rp
     monkeypatch.setenv("SPORTS_FC_CONFIRMED_1204", flag)
     with store.opened() as c:
         a, b = _settled_flap(c)
         rows = rp.rows_for(c, "nba")
     by = {r["forecast_id"]: r for r in rows}
-    assert by[a.forecast_id]["lean"] == "over" and by[b.forecast_id]["lean"] == "under"           # both scoreable leans
-    assert set(by) == {a.forecast_id, b.forecast_id} and by[a.forecast_id]["forecast_at"] == T1   # made time kept
-    want = a if flag == "1" else b
-    assert by[a.forecast_id].get("confirmed_at") == (T3 if flag == "1" else None)
-    assert [r["forecast_id"] for r in rp.representative(rows)] == [want.forecast_id]
-    assert [r["forecast_id"] for r in rp.recent(rows, league="nba")] == [want.forecast_id]
-    newest = {}
-    for r in rows:
-        rp._hh_newest_add(newest, r)
-    assert [r["forecast_id"] for r in newest.values()] == [want.forecast_id]
-
-
-@pytest.mark.parametrize("latest", ["0", "1"])
-def test_record_spill_build_equals_the_list_rules_with_reconfirmed_rows(monkeypatch, latest):
-    """The streamed (SQL spill) build and the list functions choose the same rows when some rows carry confirmed_at."""
-    import random
-
-    from sports import results_public as rp
-    from sports.tests import ref_results_public_ecfa81a as rp_ref
-    from sports.tests.test_sports_jobs_1108 import _built, _hand_rows
-    monkeypatch.setenv("SPORTS_LATEST_LINE", latest)
-    monkeypatch.setenv("NBA_MVLEAN1", "0")
-    rows = _hand_rows(5)
-    rng = random.Random(11)
-    for r in rows:
-        if rng.random() < 0.4:                            # re-run later with the same inputs (some past the newer rev)
-            r["confirmed_at"] = f"2026-11-01T0{rng.choice([1, 2, 3, 4])}:30:00Z"
-    monkeypatch.setattr(rp, "settlement_chunks", lambda con, lg: iter([[1], [2]] if lg == "nba" else []))
-    halves = iter([rows[:70], rows[70:]])
-    monkeypatch.setattr(rp, "_rows_from", lambda con, lg, setts: next(halves))
-    monkeypatch.setattr(rp_ref, "rows_for", lambda con, lg: list(rows) if lg == "nba" else [])
-    for name in ("representative", "recent", "head_to_head", "grades"):
-        monkeypatch.setattr(rp_ref, name, getattr(rp, name))
-    new = _built(None, monkeypatch, old=False)
-    old = _built(None, monkeypatch, old=True)
-    assert new == old
-    stripped = [{k: v for k, v in r.items() if k != "confirmed_at"} for r in rows]
-    ids = (lambda rs: sorted(r["forecast_id"] for r in rp.representative(rs)))
-    assert ids(rows) != ids(stripped)                                         # the confirmations do move choices
-
-
-def test_record_rows_one_run_re_made_together_keep_main_order(monkeypatch):
-    """Every forecast the last pre-game run re-made shares that run's time: the record then ranks them by made time
-    (= snapshots.fresh_key), i.e. exactly main's choices - list and spill builds equal the unpatched ecfa81a build."""
-    from sports import results_public as rp
-    from sports.tests import ref_results_public_ecfa81a as rp_ref
-    from sports.tests.test_sports_jobs_1108 import _built, _hand_rows
-    monkeypatch.setenv("SPORTS_LATEST_LINE", "0")
-    monkeypatch.setenv("NBA_MVLEAN1", "0")
-    rows = _hand_rows(3)
-    plain = [dict(r) for r in rows]
-    for r in rows:
-        r["confirmed_at"] = "2026-11-01T09:30:00Z"       # later than every made time in the hand rows
-    monkeypatch.setattr(rp, "settlement_chunks", lambda con, lg: iter([[1], [2]] if lg == "nba" else []))
-    halves = iter([rows[:70], rows[70:]])
-    monkeypatch.setattr(rp, "_rows_from", lambda con, lg, setts: next(halves))
-    monkeypatch.setattr(rp_ref, "rows_for", lambda con, lg: list(plain) if lg == "nba" else [])
-    assert _built(None, monkeypatch, old=False) == _built(None, monkeypatch, old=True)
-    ids = (lambda rs: sorted(r["forecast_id"] for r in rs))
-    assert ids(rp.representative(rows)) == ids(rp_ref.representative(plain))
-    assert ids(rp.recent(rows, league="nba")) == ids(rp_ref.recent(plain, league="nba"))
-    new, old = {}, {}
-    for r in rows:
-        rp._hh_newest_add(new, r)
-    for r in plain:
-        rp._hh_newest_add(old, r)
-    assert ids(new.values()) == ids(old.values())
-
-
-def test_record_same_run_tie_goes_to_the_newer_made_forecast():
-    from sports import results_public as rp
-    base = dict(event_id="nba:1", player_id="p", stat="points", model="sm-1", line=20.5, platforms=["prizepicks"],
-                mean=22.0, status="settled", outcome="over", lean="over", lean_result="win", settled_at=T4,
-                p_over=0.6, p_under=0.4, research_only=True)
-    old = dict(base, forecast_id="fc-z-old", forecast_at=T1, confirmed_at=T3)
-    new = dict(base, forecast_id="fc-a-new", forecast_at=T2, confirmed_at=T3)
-    for order in ([old, new], [new, old]):
-        assert [r["forecast_id"] for r in rp.representative(order)] == ["fc-a-new"]
-        assert [r["forecast_id"] for r in rp.recent(order, league="nba")] == ["fc-a-new"]
+    assert set(by) == {a.forecast_id, b.forecast_id}
+    assert all("confirmed_at" not in r for r in rows)
+    assert [r["forecast_id"] for r in rp.representative(rows)] == [b.forecast_id]
+    assert [r["forecast_id"] for r in rp.recent(rows, league="nba")] == [b.forecast_id]
