@@ -770,3 +770,48 @@ def test_budget_and_off_board_carry_never_republish_a_letter_the_holds_take(tmp_
 def test_elig_module_is_frozen_with_the_model():
     src = (ROOT / 'tests' / 'test_offer_sides_1201.py').read_text(encoding='utf-8')
     assert '"sports/expansion_elig.py"' in src
+
+
+def test_a_lost_or_corrupt_collector_state_never_declares_a_ramp_on_a_store_the_source_already_read(tmp_path):
+    """Review (advisor): a missing / unreadable detail-history-state.json reads as 'nothing processed'. Without the store
+    check every league would be declared and FotMob rows stripped board-wide for days (a transient changing grades). The
+    store's own rows decide: a store holding FotMob stat rows is never a new ramp; an unreadable store is not either."""
+    from contextlib import closing
+    from sports import expansion_ingest as ingest, store
+    from sports.contracts import StatObservation
+    from sports.expansion import isolated_database
+    data = tmp_path / 'data'
+    directory = data / 'soccer'
+    directory.mkdir(parents=True)
+    m, b = detail_fixture()
+    with closing(store.connect(isolated_database(data, 'bra.1'))) as c:
+        store.put_many(c, [StatObservation('soccer:espn:bra.1:0:0', 'soccer', 'soccer:player:1', 'player', 'regulation',
+                                           'no', 'minutes', 'count', 90, 'played', 'fotmob', 'fm0', True, NOW, NOW)])
+    for state in (None, '{not json'):
+        if state is not None:
+            (directory / 'detail-history-state.json').write_text(state)
+        detail.collect_details({'bra.1': {'x': m}}, lambda u, p: {'leagues': []}, lambda *a: True, directory)
+        assert 'bra.1|fotmob' not in ingest.load(directory)
+    assert ingest.stored_rows(data, 'bra.1', 'fotmob') and not ingest.stored_rows(data, 'bra.1', 'thescore')
+    assert not ingest.stored_rows(data, 'esp.1', 'fotmob')                       # no store yet: a brand-new league
+    (data / 'soccer' / 'eng.1').mkdir(parents=True)
+    (data / 'soccer' / 'eng.1' / 'canonical.db').write_bytes(b'not a database')
+    assert ingest.stored_rows(data, 'eng.1', 'fotmob')                           # unreadable: never declares
+    assert ingest.collector_pass(directory, {'eng.1': (10, 0), 'esp.1': (10, 0)}, 'fotmob', NOW) == {'esp.1'}
+
+
+def test_espn_summary_ramp_is_declared_before_any_soccer_summary_or_roster_persist():
+    """Source-position pin of the ESPN hook (the whole history collector is not runnable offline): in the soccer block the
+    ir-1 declaration runs before the first roster / summary collection, and settle runs after the newer-competition pass."""
+    src = (ROOT / 'sports' / 'expansion_history.py').read_text(encoding='utf-8')
+    block = src[src.index("        if sport == 'soccer':\n            slate = {}") if "\r\n" not in src else
+                src.index("        if sport == 'soccer':\r\n            slate = {}"):]
+    declare = block.index("expansion_ingest.collector_pass(directory, newer_summary_finals(catalogs, offered(directory)), 'espn'")
+    assert declare < block.index("collect_soccer_teams(") < block.index("summaries(6, 0)")
+    assert block.index("summaries(0, 2, DEFICIT_SLOTS)") < block.index("expansion_ingest.settle_pass(directory, newer_summary_finals(")
+
+
+def test_a_cut_entry_is_retried_every_run():
+    entry = {'identity': {'competition': 'eng.1'}, 'checked_at': '2026-11-17T22:59:00Z', 'stats_complete': False}
+    now = datetime(2026, 11, 17, 23, tzinfo=timezone.utc).timestamp()
+    assert not research._fresh(entry, now) and research._fresh(dict(entry, stats_complete=True), now)

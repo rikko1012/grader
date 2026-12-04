@@ -284,7 +284,8 @@ def _fresh(entry, now_ts, recheck_s=None):
     """sg-fair: True for an entry that resolved its identity, read without an error and was checked less than
     RECHECK_S ago (an unresolved or failed entry is cheap and retried every run)."""
     from .contracts import parse_utc
-    if not entry.get('identity') or entry.get('error') or not entry.get('checked_at'):
+    if (not entry.get('identity') or entry.get('error') or entry.get('stats_complete') is False   # hc-1 B3: retried every run
+            or not entry.get('checked_at')):
         return False
     try:
         age = now_ts - parse_utc(entry['checked_at']).timestamp()

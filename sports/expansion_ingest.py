@@ -84,13 +84,41 @@ def strip(games, sources):
     return [g for g in games if not reads(g, sources)]
 
 
+def stored_rows(root, competition, source):
+    """Does the competition's store already hold stat rows from `source`? (A source that has rows there has read it
+    before: never a new ramp, whatever a lost / unreadable collector state file says.) A store that does not exist yet:
+    False. Any read failure: True (a transient failure never declares a ramp)."""
+    import sqlite3
+    try:
+        from .expansion import COMPETITIONS
+        sport = COMPETITIONS[competition][0]
+        path = root / sport / competition / 'canonical.db'
+        if not path.exists():
+            return False
+        con = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True, timeout=2)
+        try:
+            tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')")}
+            for table in ('records', 'records_all'):
+                if table in tables and con.execute(f"SELECT 1 FROM {table} WHERE kind = 'stat' AND source = ? LIMIT 1",
+                                                   (source,)).fetchone():
+                    return True
+            return False
+        finally:
+            con.close()
+    except Exception:                                    # noqa: BLE001 - unknown = rows exist (no declaration)
+        return True
+
+
 def collector_pass(directory, competition_finals, source, now):
     """Collector hook. competition_finals: {competition: (total finals known, processed before this run)}. Declares new
-    ramps and saves the file BEFORE the caller persists anything. -> the competitions with an open ramp of `source`."""
+    ramps - the collector processed none of the competition's finals AND its store holds no `source` stat row - and saves
+    the file BEFORE the caller persists anything. -> the competitions with an open ramp of `source`."""
     ramps = load(directory)
     changed = False
     for comp, (total, processed) in competition_finals.items():
-        changed |= declare(ramps, comp, source, total, processed, now)
+        if (_key(comp, source) not in ramps and total > 0 and processed == 0
+                and not stored_rows(directory.parent, comp, source)):
+            changed |= declare(ramps, comp, source, total, processed, now)
     if changed:
         save(directory, ramps)
     return {c for c in competition_finals if source in incomplete(ramps, c)}
