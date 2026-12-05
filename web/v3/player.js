@@ -1794,7 +1794,7 @@
         if (wn.__html !== wh) { wn.innerHTML = wh; wn.__html = wh; }
       } else if (wn) wn.remove();
       if (matchHtml(r, doc)) head.classList.add('v3p-head'); else head.classList.remove('v3p-head');
-      fitName(h3);
+      refitSoon();          /* ct-1204c: fitted on the next frame (before it is drawn), after the card is built: one layout, not two */
     }
     var st = strip();
     box.classList.toggle('v3p-l2', L2); box.classList.toggle('v3p-l3', L3);
@@ -1845,7 +1845,9 @@
       box.addEventListener('scroll', function () { if (!dockQ) dockQ = requestAnimationFrame(dockCheck); }, {passive: true});
       window.addEventListener('scroll', function () { if (!dockQ) dockQ = requestAnimationFrame(dockCheck); }, {passive: true});
     }
-    dockCheck();
+    /* ct-1204c (card speed): on the next frame, not inside the paint - reading the button's position mid-paint forced a full layout
+       of the page on every card paint */
+    if (!dockQ) dockQ = requestAnimationFrame(dockCheck);
   }
   var queued = false;
   function schedule() {
