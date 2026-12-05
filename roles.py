@@ -335,11 +335,12 @@ def igl_role(nick, team_name):
 
 def week_role(nick, team_name, today=None):
     """(True = AWPer / False = rifler, source) from HLTV's last-7-days weapon page (rr-1205), or None: too few kills
-    (RECENT_MIN_KILLS), read more than RECENT_MAX_AGE days ago, or a share between the bands. SCOUT_ROLE_WEEK=0 (read per
-    call) turns it off: roles come from the 90-day stats and Liquipedia again. Never raises."""
+    (RECENT_MIN_KILLS), read more than RECENT_MAX_AGE days ago, or a share between the bands. Only with SCOUT_ROLE_WEEK=1
+    (read per call; default off until the scraper's real 7-day rows are reviewed): otherwise roles come from the 90-day
+    stats and Liquipedia. Never raises."""
     try:
         from datetime import date, timedelta
-        if os.environ.get("SCOUT_ROLE_WEEK", "1").strip() == "0":
+        if os.environ.get("SCOUT_ROLE_WEEK", "0").strip() != "1":
             return None
         h = _hltv(nick, team_name)
         if not h or h.get("week_share") is None or (h.get("week_kills") or 0) < RECENT_MIN_KILLS or not h.get("week_end"):

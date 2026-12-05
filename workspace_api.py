@@ -1326,7 +1326,9 @@ def _line_body_timed(srv, x, tm):
         if o is not None:
             r = record_of(o)
             books.append({"platform": bk, "platform_label": LABEL.get(bk, bk), "row_id": i, "key": r["key"], "line": o.get("line"), "line_type": line_type_of(o),
-                          "over": r["offer"]["over"], "under": r["offer"]["under"], "seen_at": r["offer"]["seen_at"], "scout_side": _side(o), "p_side": o.get("p"),
+                          "over": r["offer"]["over"], "under": r["offer"]["under"], "seen_at": r["offer"]["seen_at"],
+                          # rf-1205: a held role-change headshot line carries no side or chance anywhere in the doc
+                          "scout_side": None if r["scout"].get("hold") else _side(o), "p_side": None if r["scout"].get("hold") else o.get("p"),
                           "grade": r["scout"]["grade"]})
     ctx, saved = {}, {}
     try:
@@ -1337,7 +1339,8 @@ def _line_body_timed(srv, x, tm):
     tm.mark("saved")
     forecast = None
     if fc.get("state") == "ok":
-        forecast = {"id": fc.get("id"), "logged_at": fc.get("logged_at"), "model_version": fc.get("model_version"), "p_saved": fc.get("p_pick")}
+        forecast = {"id": fc.get("id"), "logged_at": fc.get("logged_at"), "model_version": fc.get("model_version"),
+                    "p_saved": None if rec["scout"].get("hold") else fc.get("p_pick")}     # rf-1205: held line, no chance
     ser = _history(srv, x)                             # the chart: only when it reproduces the saved L10
     full = _history(srv, x, full=True)                 # the cached year (one read serves both): H2H and stats
     if full is None and STAT_COL.get(x.get("prop")):   # ct-1204: no year (no free slot / a failed read, here or in the member read

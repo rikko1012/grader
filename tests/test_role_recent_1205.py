@@ -22,7 +22,7 @@ def hrow(team, roles_, share, kills=1800, wshare=None, wkills=None, wend=None):
 def state(monkeypatch):
     monkeypatch.delenv("CS2_ROLE_LABELS", raising=False)
     monkeypatch.delenv("SCOUT_ROLE_FIX", raising=False)
-    monkeypatch.delenv("SCOUT_ROLE_WEEK", raising=False)
+    monkeypatch.setenv("SCOUT_ROLE_WEEK", "1")
     monkeypatch.setitem(roles._HLTV, "rows", {
         "swapawp": [hrow("Testers", ["rifle"], 0.13, wshare=0.36, wkills=150)],      # leen-like: rifler listed, AWPs this week
         "swaprif": [hrow("Testers", ["awp"], 0.29, wshare=0.02, wkills=170)],        # next1me-like: AWPer by 90 days, rifles now
@@ -60,8 +60,12 @@ def test_thin_stale_or_undecided_weeks_fall_back_to_90_days(state, nick):
     assert "90 days to" in roles.awp_role(nick, "Testers")[1]
 
 
-def test_switch_off_restores_90_days_and_liquipedia(state, monkeypatch):
-    monkeypatch.setenv("SCOUT_ROLE_WEEK", "0")
+@pytest.mark.parametrize("val", [None, "0", ""])
+def test_off_by_default_and_off_restores_90_days_and_liquipedia(state, monkeypatch, val):
+    if val is None:
+        monkeypatch.delenv("SCOUT_ROLE_WEEK", raising=False)
+    else:
+        monkeypatch.setenv("SCOUT_ROLE_WEEK", val)
     assert roles.changed_role("swapawp", "Testers") is None and roles.awp_role("swapawp", "Testers")[0] is False
     assert roles.awp_role("swaprif", "Testers")[0] is True and rd.cs2_label("swaprif", "Testers") == "AWPer"
 
@@ -140,3 +144,15 @@ def test_bulk_load_reads_the_week_when_the_scraper_has_it(monkeypatch, has_view)
     else:                                          # an older scraper database: no view, the 90-day rows load as before
         assert "player_awp_recent" not in cur.sql[-1]
         assert row["week_share"] is None
+
+
+
+def test_held_line_card_doc_carries_no_saved_chance():
+    """rf-1205 follow-up: the card doc of a held role-change headshot line (live next1me card on Dec 5 still had
+    forecast.p_saved 0.69 and the books row's scout_side 'under' / p_side 0.69) carries neither"""
+    import inspect
+    import workspace_api
+    src = inspect.getsource(workspace_api._line_body_timed)
+    assert '"p_saved": None if rec["scout"].get("hold") else fc.get("p_pick")' in src
+    assert '"scout_side": None if r["scout"].get("hold") else _side(o)' in src
+    assert '"p_side": None if r["scout"].get("hold") else o.get("p")' in src

@@ -328,7 +328,7 @@
 - **Rollback:** `SCOUT_UNITS_ALL=0` (read per call, joins every cache key it changes): the exact pre-ua-1 output
   (tests/test_units_all_1130.py compares it with origin/main 0ea6178a's own output).
 
-## `5530e875ab` — rr-1205: this week's HLTV weapon stats decide roles first (owner 2026-12-05; branch claude/role-recent-1205)
+## `78646dfa25` — rr-1205: this week's HLTV weapon stats decide roles first (owner 2026-12-05; branch claude/role-recent-1205)
 
 - **Why:** owner: "You need to be reading this week of data". After a fresh read on Dec 5 the 90-day weapon page still had
   next1me at 28.7% AWP kills and leen at 12.9%, three weeks after they swapped (Nov 15): a 90-day window needs months.
@@ -342,8 +342,10 @@
   source reads "Role change: HLTV weapon stats this week: ...". The role tag follows it, and the player's headshot lines show
   no side, chance, letter or projection and are no Auto-build leg (rf-1205's hold, now automatic). The change ends when the
   90-day stats catch up.
-- **Grades:** none move (awp-hs-1 live: the role only changes the hidden Gate A note). Tag `7cea16b4e9` -> `5530e875ab`;
+- **Grades:** none move (awp-hs-1 live: the role only changes the hidden Gate A note). Tag `7cea16b4e9` -> `78646dfa25`;
   exact roles.py edits in tests/role_fix_1205_frozen_edits.json.
+- **Switch:** `SCOUT_ROLE_WEEK` defaults OFF: the rule stays dormant until the scraper's real 7-day rows are read and
+  every flip it would make is reviewed; then `SCOUT_ROLE_WEEK=1`.
 - **Rollback:** Render env `SCOUT_ROLE_WEEK=0` (read per call: this week's stats off, roles from 90 days + Liquipedia;
   `SCOUT_ROLE_FIX=0` separately turns off the confirmed list), or revert the release commit.
 
