@@ -54,7 +54,7 @@ def _model_version(env=None):
     # cm1.py / cm2.py / cm2_model.json added 2026-10-20: cm-2 projects kills Maps 1-2 live (perf-cm2)
     for f in ("grader.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "scope.py", "hltv_store.py",
               "market_odds.py", "thunderpick.py", "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py",
-              "cm1.py", "cm2.py", "cm2_model.json"):
+              "cm1.py", "cm2.py", "cm2_model.json", "cs2_source.py", "hltv_source.py"):
         try:
             h.update((Path(__file__).resolve().parent / f).read_bytes())
         except OSError:
@@ -72,6 +72,7 @@ def _model_version(env=None):
 # every env switch that can move a projection, chance, side, letter or stake on the CS2 path, with its code default
 GRADE_ENV_SWITCHES = (("CM2_LIVE", "1"), ("CM2_HS_LIVE", "1"), ("SR_BO3_1", "1"), ("CS2_AWP_HS_LIFT", "1"),
                       ("BO3_PROJ_SHADOW", "1"),
+                      ("CS2_SOURCE", "hltv"),   # 2026-12-05: the CS2 data client (hltv = HLTV database only; bo3 = rollback)
                       # audit 2026-11-28 switches (default off)
                       ("CM2_MAX_AGE_H", ""), ("CS2_NAMESAKE_REFUSE", "0"), ("CS2_NO_LEGACY", "0"),
                       ("CS2_CAP_UNMAPPED_TEAM", "0"))
@@ -1207,9 +1208,14 @@ def _settle_one(b, map_rows, r, now):
         return 0          # HLTV has the match but not this stat yet (scraped every ~2 h)
     if isinstance(hv, tuple):
         return _set_result(r, hv, now)
-    # fresh list (15 min): a 12-hour-old copy still shows finished matches as upcoming
-    ms = b.player_matches(r["player_id"], pages=1, ttl=0.25).get("results") or []
-    mt = next((m for m in ms if m.get("slug") == r["match_slug"]), None)
+    if getattr(b, "source", "bo3") == "hltv":
+        # HLTV-only data client (2026-12-05, owner: no BO3.gg): a BO3.gg-slug pick settles from HLTV alone (above) - its
+        # stored BO3.gg player id is never read as an HLTV id. Still not on HLTV: the VOID_AFTER_D clock below.
+        mt = None
+    else:
+        # fresh list (15 min): a 12-hour-old copy still shows finished matches as upcoming
+        ms = b.player_matches(r["player_id"], pages=1, ttl=0.25).get("results") or []
+        mt = next((m for m in ms if m.get("slug") == r["match_slug"]), None)
     upd = None
     stat = "headshots" if r["prop"] == "hs" else "kills"
     if mt and mt.get("status") == "finished":
@@ -1423,7 +1429,11 @@ def recheck_bo3_quick(b, map_rows, now=None, apply=True, days=QUICK_RECHECK_D, l
     match slug, maps 1-2 by number). The quick total STANDS (SOURCE_RULE). Equal -> marked full_checked. Different ->
     the result records both totals ("discrepancy") and stays provisional; when the line sits between them the pick is
     held for review ("review": True - the learning ledger does not score it) and logged in settlement_reviews.jsonl.
-    Status / total / hit are never changed here. Returns {"checked", "confirmed", "disagree", "held", "waiting"}."""
+    Status / total / hit are never changed here. Returns {"checked", "confirmed", "disagree", "held", "waiting"}.
+    On the HLTV-only data client nothing is read (BO3.gg is gone; the stored ids are BO3.gg's): {"skipped": ...}."""
+    if getattr(b, "source", "bo3") == "hltv":
+        return {"checked": 0, "confirmed": 0, "disagree": [], "held": 0, "waiting": 0,
+                "skipped": "HLTV-only data client (no BO3.gg full scoreboard to compare with)"}
     now = now or datetime.now(timezone.utc)
     since = (now.astimezone(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
     with _LOCK:
@@ -2166,6 +2176,8 @@ def _bo3_totals(b, map_rows, r):
     """{"quick", "full", "maps"} totals of a Maps 1-2 pick from BO3.gg (the pick's BO3.gg player id, its exact match slug,
     maps 1 and 2 by number, the pick's team on the scoreboard) - or a reason string. Either total may be None."""
     import hltv
+    if getattr(b, "source", "bo3") == "hltv":
+        return "BO3.gg not read (HLTV-only data client)"
     ms = b.player_matches(r["player_id"], pages=3, ttl=1).get("results") or []
     mt = next((m for m in ms if m.get("slug") == r["match_slug"]), None)
     if not mt:

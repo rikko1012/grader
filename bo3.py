@@ -317,8 +317,46 @@ class BO3:
         self.loop.close()
 
     # ------------------------------------------------------------ wrapper methods
-    def search_players(self, q, limit=10):
+    source = "bo3"
+
+    @staticmethod
+    def owns_slug(slug):
+        return bool(slug)
+
+    def search_players(self, q, limit=10, team_hint=None):
         return self._run(self.cs2.search_players(q, limit))
+
+    def search_teams(self, q, limit=5):
+        return self._run(self.cs2.search_teams(q, limit))
+
+    def team_fresh(self, slug, ttl_hours=0.5):
+        return self._run(self.cs2.get_team_data(slug), ttl=ttl_hours)
+
+    def team_name(self, slug):
+        return (self.team(slug) or {}).get("name")
+
+    def tournament(self, slug):
+        return self._run(self.cs2._api._make_request("/tournaments/" + slug, {}))
+
+    def slate_raw(self, hours=36, back_hours=0, statuses=("upcoming", "current")):
+        """Every CS2 match starting in the window (raw BO3.gg rows, cached 30 min). Times are rounded to the hour so every
+        grade in the same half hour shares one cached schedule."""
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        out = []
+        for page in range(4):
+            params = {
+                "scope": "widget-matches", "page[offset]": 100 * page, "page[limit]": 100, "sort": "start_date",
+                "filter[matches.status][in]": ",".join(statuses),
+                "filter[matches.start_date][gt]": (now - timedelta(hours=back_hours)).strftime("%Y-%m-%d %H:00"),
+                "filter[matches.start_date][lt]": (now + timedelta(hours=hours)).strftime("%Y-%m-%d %H:00"),
+                "filter[matches.discipline_id][eq]": 1, "with": "teams,tournament,games",
+            }
+            batch = self._run(self.cs2._api._make_request("/matches", params), ttl=0.5).get("results") or []
+            out += batch
+            if len(batch) < 100 or back_hours:
+                break
+        return out
 
     def player(self, slug):
         return self._run(self.cs2.get_player_details(slug))

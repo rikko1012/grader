@@ -694,6 +694,14 @@ def refresh_known(now=None):
     """BO3.gg matches around now (upcoming / current, started up to LIVE_KEEP_H ago, starting within 4 h): confirmed
     steps per canonical HLTV match id. A failed read keeps the last good copy for KNOWN_KEEP_S."""
     now = now or _now()
+    import cs2_source
+    if cs2_source.is_hltv():
+        # HLTV-only data client (2026-12-05, owner: no BO3.gg): the scraper stores a match's veto once the match is played,
+        # never before it, so there is no source of confirmed pre-match steps - none, rather than BO3.gg's
+        with _LOCK:
+            STATE["known"], STATE["known_at"] = {}, time.time()
+            STATE["known_error"] = "no pre-match veto source (HLTV-only data client)"
+        return
     try:
         import bo3
         import matchid
