@@ -162,7 +162,7 @@ def test_match_table_cell_carries_push_mass_and_identity(monkeypatch):
 
         def close(self):
             pass
-    monkeypatch.setattr(server, "BO3", B)
+    monkeypatch.setattr(server, "CS2Data", B)
     import perf_live
     monkeypatch.setattr(perf_live, "projection", lambda *a: {"lambda": 10.0, "data_quality": "ok"})
     t = next(x for x in server.match_compare("aurora", "vitality", "Aurora", "Vitality", START, "12")["teams"] if x["team"] == "Aurora")

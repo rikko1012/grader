@@ -231,7 +231,7 @@ def test_unexpected_failure_shows_a_reference_not_the_upstream_error(site):
 
         def close(self):
             pass
-    site.setattr(server, "BO3", B)
+    site.setattr(server, "CS2Data", B)
     site.setattr(hltv, "search_players", lambda q, n=8: None)
     h = get("/api/search?q=auditnobody")
     txt = json.dumps(h.body())
@@ -300,7 +300,7 @@ class FakeBO3:
 
 
 def _mc_setup(site, rows, book="underdog"):
-    site.setattr(server, "BO3", FakeBO3)
+    site.setattr(server, "CS2Data", FakeBO3)
     site.setattr(perf_live, "projection", lambda *a, **k: {"error": "no HLTV history"})
     if book == "prizepicks":
         site.setattr(prizepicks, "board", lambda now=None, wait=False: {"state": "ok", "at": time.time(), "rows": rows, "error": None, "source": prizepicks.DIRECT_SOURCE})

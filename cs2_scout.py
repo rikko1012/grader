@@ -1459,9 +1459,10 @@ def _perf_input_once(pb, args, sc):
             no_hltv = True
             out = {"error": f"player {(pb.get('player') or {}).get('nick')!r} has no HLTV maps in the last 420 days",
                    "hltv_player_ids": out.get("hltv_player_ids")}
-        if no_hltv and pb.get("data_source", "bo3") == "bo3":
-            # perf-2-bo3 (live, provisional): the same model on his BO3.gg maps when HLTV has no history (BO3.gg rollback
-            # client only - on the HLTV client his rows ARE HLTV's, so 'no HLTV history' stays an error)
+        if no_hltv:
+            # perf-2-bo3 (live, provisional - sr-bo3-1 0U, sr-bo3-2 shadow only): the same model on his card's maps when the
+            # pinned history (N0) has none. On the HLTV-only client (2026-12-05) those maps are his full HLTV history (the rows
+            # the card shows) instead of BO3.gg's; the route, its version id and its shadow / 0U rules are unchanged
             rows = bo3_perf_rows(pb)
             if rows:
                 import perf
@@ -1471,7 +1472,8 @@ def _perf_input_once(pb, args, sc):
                 lan_ = None if tonight is None else tonight == "lan"
                 pr_ = "hs" if args.prop == "hs" else "kills"
                 bo3 = perf.project(rows, om, lan_, day, sc, pr_, version=perf.VERSION + "-bo3")
-                bo3.update(source="BO3.gg maps (HLTV has no history)", player_maps=len(rows),
+                bo3.update(source=("HLTV maps outside the pinned history (N0)" if pb.get("data_source") == "hltv"
+                                   else "BO3.gg maps (HLTV has no history)"), player_maps=len(rows),
                            hltv_opp_team=tid, hltv_error=out["error"], hltv_player_ids=out.get("hltv_player_ids"),
                            opp_maps=len(om), opp_known=bool(om),
                            g7=perf_live.g7_fields(perf.project(rows, om, lan_, day, sc, pr_,
@@ -3215,7 +3217,7 @@ def finish_line(res, args):
         "performance_model": ((pf_.get("hltv_data") or {}).get("input_revision") or n0_rev if v_.startswith("perf-2") and not v_.endswith("-bo3")
                               else f"cm-2 tables {((pf_.get('cm2_live') or {}).get('tables_sha') or '')[:12]} (full HLTV history); "
                                    f"perf-2 comparison on {(pf_.get('hltv_data') or {}).get('input_revision') or n0_rev}" if v_ == CM2_LIVE_VERSION
-                              else f"player: BO3.gg maps (no HLTV history); opponent: {n0_rev}" if v_.endswith("-bo3")
+                              else f"player: {'full HLTV history (outside N0)' if cs2_source.is_hltv() else 'BO3.gg maps'}; opponent: {n0_rev}" if v_.endswith("-bo3")
                               else "not used (old pipeline)"),
         "last10_h2h_records": "full HLTV tables (repaired history incl. the 2026-10-13 backfill)" + ("" if cs2_source.is_hltv() else " + BO3.gg"),
         "stake_checks": "full HLTV tables (maps played, last map date, AWP share)" + ("" if cs2_source.is_hltv() else " + BO3.gg"),

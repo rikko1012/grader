@@ -642,7 +642,7 @@ def test_c12_every_regrade_rechecks_the_odds(monkeypatch, offline):
     calls = []
     monkeypatch.setattr(market_odds, "recheck", lambda od, **k: calls.append(1) or (od, {"result": "unchanged"}))
     monkeypatch.setattr(cs2_scout, "_CONTEXT", {})
-    monkeypatch.setattr(cs2_scout, "BO3", lambda **k: SimpleNamespace(close=lambda: None, background=k.get("background")))
+    monkeypatch.setattr(cs2_scout, "CS2Data", lambda **k: SimpleNamespace(close=lambda: None, background=k.get("background")))
     monkeypatch.setattr(cs2_scout, "run", _fake_run({"found": False, "provenance": {"query": {"team": "Mine"}}}))
     cs2_scout.grade("tester", 30.5, background=True)       # board: builds the context (re-checked once inside run)
     cs2_scout.grade("tester", 30.5, background=True)       # board: cache hit
@@ -901,7 +901,7 @@ def test_c6_cold_and_warm_grades_are_identical(monkeypatch, offline):
     import market_odds
     monkeypatch.setattr(market_odds, "recheck", lambda od, **k: (od, {"result": "unchanged"}))
     monkeypatch.setattr(cs2_scout, "_CONTEXT", {})
-    monkeypatch.setattr(cs2_scout, "BO3", lambda **k: SimpleNamespace(close=lambda: None, background=k.get("background")))
+    monkeypatch.setattr(cs2_scout, "CS2Data", lambda **k: SimpleNamespace(close=lambda: None, background=k.get("background")))
 
     def run(args, res, b, ttl):
         _fake_run({"found": False, "provenance": {"query": {"team": "Mine"}}})(args, res, b, ttl)

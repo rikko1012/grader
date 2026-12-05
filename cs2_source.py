@@ -1,7 +1,8 @@
 """cs2_source.py - which data client the CS2 grader, settlement, search and preload read.
 
 CS2_SOURCE=hltv (default since 2026-12-05, owner: "get rid of all bo3.gg"): hltv_source.HLTVSource - the owner's own HLTV
-database only; no request to api.bo3.gg is ever made (bo3 / cs2api / aiohttp are not even imported).
+database only; no request to api.bo3.gg is ever made (no BO3.gg client or HTTP session is constructed; the bo3 module is
+still imported elsewhere for its disk-cache helpers DATA_DIR / prune / storage_report).
 CS2_SOURCE=bo3: the old BO3.gg client (bo3.BO3) - rollback only.
 """
 import os

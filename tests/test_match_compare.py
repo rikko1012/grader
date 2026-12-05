@@ -26,7 +26,7 @@ def test_match_compare(monkeypatch):
             return {"aurora": {"players": [{"nickname": n} for n in ("Wicadia", "XANTARES", "woxic", "jottAAA", "MAJ3R")]},
                     "vitality": {"players": [{"nickname": n} for n in ("ZywOo", "apEX", "flameZ", "mezii")] + [{"nickname": "XTQZZZ", "is_coach": True}]}}[slug]
         def close(self): pass
-    monkeypatch.setattr(server, "BO3", B)
+    monkeypatch.setattr(server, "CS2Data", B)
     import perf_live
     monkeypatch.setattr(perf_live, "projection", lambda nick, team, opp, lan, scope, prop, day=None: {"lambda": 20.0 if prop == "kills" else 10.0, "data_quality": "ok"}
                         if nick != "MAJ3R" else {"error": "player not found in HLTV"})
@@ -52,7 +52,7 @@ def test_team_total_uses_the_five_who_play(monkeypatch):
         def team(self, slug):
             return {"players": [{"nickname": n} for n in lineup + ["sub6"]]} if slug == "aurora" else {"players": []}
         def close(self): pass
-    monkeypatch.setattr(server, "BO3", B)
+    monkeypatch.setattr(server, "CS2Data", B)
     import perf_live
     monkeypatch.setattr(perf_live, "projection", lambda *a: {"lambda": 10.0, "data_quality": "ok"})
     t = next(x for x in server.match_compare("aurora", "vit", "Aurora", "Vitality", START, "12")["teams"] if x["team"] == "Aurora")
@@ -70,7 +70,7 @@ def test_benched_players_are_left_out(monkeypatch):
             return {"players": [{"nickname": n, "status": 1} for n in ("XANTARES", "woxic", "Jimpphat", "kyxsan", "Wicadia")]
                     + [{"nickname": "MAJ3R", "status": 2}, {"nickname": "ashhh", "status": 1, "is_coach": True}]}
         def close(self): pass
-    monkeypatch.setattr(server, "BO3", B)
+    monkeypatch.setattr(server, "CS2Data", B)
     import perf_live
     monkeypatch.setattr(perf_live, "projection", lambda *a: {"lambda": 10.0, "data_quality": "ok"})
     t = next(x for x in server.match_compare("aurora-gaming", "vitality", "Aurora", "Vitality", START, "12")["teams"] if x["team"] == "Aurora")
@@ -87,7 +87,7 @@ def test_prizepicks_table_uses_its_standard_lines(monkeypatch):
     class B:
         def team(self, slug): return {"players": [{"nickname": "Wicadia"}]} if slug == "aurora" else {"players": []}
         def close(self): pass
-    monkeypatch.setattr(server, "BO3", B)
+    monkeypatch.setattr(server, "CS2Data", B)
     import perf_live
     monkeypatch.setattr(perf_live, "projection", lambda *a, **k: {"lambda": 10.0, "data_quality": "ok"})
     t = next(x for x in server.match_compare("aurora", "vit", "Aurora", "Vitality", START, "12", "prizepicks")["teams"] if x["team"] == "Aurora")

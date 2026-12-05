@@ -23,7 +23,7 @@ def test_settlement_runs_when_the_slate_read_fails(monkeypatch):
     import server
     calls = []
     monkeypatch.setattr(server.picklog, "settle", lambda b, mr: calls.append(1) or 2)
-    monkeypatch.setattr(server, "BO3", _FakeBO3)
+    monkeypatch.setattr(server, "CS2Data", _FakeBO3)
     monkeypatch.setattr(server, "cleanup", lambda: None)
 
     def bad_slate(*a, **k):
@@ -45,7 +45,7 @@ def test_settlement_runs_when_the_slate_read_fails(monkeypatch):
 
 def test_settle_pass_is_single_flight(monkeypatch):
     import server
-    monkeypatch.setattr(server, "BO3", _FakeBO3)
+    monkeypatch.setattr(server, "CS2Data", _FakeBO3)
     monkeypatch.setattr(server.picklog, "settle", lambda b, mr: 1)
     assert server._SETTLE_LOCK.acquire(blocking=False)
     try:

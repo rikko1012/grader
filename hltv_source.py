@@ -38,6 +38,7 @@ HISTORY_DAYS = 400            # the BO3.gg client's scoreboard horizon (KEEP_GAM
 HOME_SERIES = 5               # a player's own team: the team of the majority of his last 5 series (newest breaks ties)
 HOME_DAYS = 180
 SCHEDULE_MAX_AGE_H = hltv.SCHEDULE_MAX_AGE_H
+STARTED_H = 3                     # a schedule row this many hours past its start, not yet marked live, counts as current
 
 TTL = {"player": 600, "series": 600, "match": 1800, "match_partial": 300, "board": 6 * 3600, "board_partial": 300,
        "team": 1800, "team_series": 600, "teams_idx": 3600, "maps": 6 * 3600, "sched": 300, "events": 3600, "search": 600,
@@ -569,20 +570,30 @@ class HLTVSource:
             if not row[1] or not (_known(row[3]) and _known(row[4])):
                 continue
             t = datetime.fromisoformat(row[1])
-            if row[2] and "current" in statuses or (not row[2] and "upcoming" in statuses and lo < t <= hi):
+            # started up to STARTED_H ago but not yet 'live' in the snapshot: current (hltv._next_match's 3 h rule)
+            started = not row[2] and now - timedelta(hours=STARTED_H) <= t <= now
+            if (row[2] or started) and "current" in statuses:
+                out.append(dict(_upcoming_dict(row), status="current"))
+            elif not row[2] and "upcoming" in statuses and lo < t <= hi:
                 out.append(_upcoming_dict(row))
         return sorted(out, key=lambda m: m["start_date"] or "")
 
     def team_upcoming(self, team_id):
+        """BO3.gg's per-team list: upcoming AND current matches (a started one is 'current'; callers that need a match not
+        yet started - cs2_scout.upcoming_matches - filter on status, as they did on BO3.gg)."""
         if team_id is None:
             return {"results": []}
         now = datetime.now(timezone.utc)
         out = []
         for row in _schedule(self._fresh()):
-            if row[2] or not row[1] or datetime.fromisoformat(row[1]) <= now:
+            if not row[1]:
+                continue
+            t = datetime.fromisoformat(row[1])
+            started = not row[2] and now - timedelta(hours=STARTED_H) <= t <= now
+            if not (row[2] or started or t > now):
                 continue
             if team_id in (resolve_team(row[3]), resolve_team(row[4])):
-                out.append(_upcoming_dict(row))
+                out.append(dict(_upcoming_dict(row), status="current") if row[2] or started else _upcoming_dict(row))
         return {"results": sorted(out, key=lambda m: m["start_date"] or "")}
 
     def todays_matches(self):

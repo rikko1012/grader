@@ -3015,6 +3015,7 @@ def _memory_report():
     learning_module = sys.modules.get("learning")
     out["learning_memory_admission"] = dict(getattr(learning_module, "STATE", {}).get("memory_admission") or {})
     out["caches"] = {"bo3_finished": bo3._MEM.stats(), "bo3_expiring": bo3._TMEM.stats(), "contexts": cs2_scout._CONTEXT.stats(),
+                     "hltv_source": (sys.modules["hltv_source"]._MEM.stats() if "hltv_source" in sys.modules else None),
                      "results": {"entries": len(_RESULTS), "mb": round(_RES_BYTES[0] / 1e6, 1),
                                  "budget_mb": round(RESULTS_MAX_BYTES / 1e6)}}
     return out
@@ -7311,6 +7312,8 @@ def apply_container_cache_limits():
         bo3._MEM.cap_mb(75)
         bo3._TMEM.cap_mb(40)
         cs2_scout._CONTEXT.cap_mb(60)
+        import hltv_source            # the HLTV-only data client's cache (2026-12-05): BO3.gg's caches stay empty on it
+        hltv_source._MEM.cap_mb(75)
 
 
 if __name__ == "__main__":
