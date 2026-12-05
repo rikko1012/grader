@@ -14,8 +14,10 @@ Bound, from the code (one league):
   exposure: a crossed price is served lettered at most PRICE_RECHECK_S + BOARD_TTL + (gap to the next read) + build time.
 SCOUT_PRICE_AGE_HOLD_1204=0: price_due is never set, F = 0, nothing is held for age (main's hub)."""
 import bisect
+import errno
 import hashlib
 import http.client
+import http.server
 import json
 import math
 import threading
@@ -25,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+import server
 import whop_auth
 import workspace_api
 import workspace_sports as ws
@@ -159,25 +162,54 @@ class Probe:
         monkeypatch.setattr(ws, "_build", build)
 
 
-def _read(port, cookie, etag):
-    """(start, end, status, ETag without -gz, connection retries). A new connection per read, as the other load harnesses."""
-    t0, tries = time.time(), 0
+def _pre_send(e):
+    """A connect that failed before any request byte left this client: the Windows accept backlog refused it, or every ephemeral
+    port is in TIME_WAIT (WinError 10048, 11,200 closed connections per run). The server never saw a request."""
+    return isinstance(e, ConnectionRefusedError) or getattr(e, "winerror", None) == 10048 or e.errno in (errno.EADDRINUSE, errno.EADDRNOTAVAIL)
+
+
+def _read(port, cookie, etag, idle_s=None, before_send=None):
+    """(start, end, status, ETag without -gz, pre-send retries, idle retries, client silence s). A new connection per read, as the
+    other load harnesses.
+    The members run in the server's own process (one GIL, one CI runner). A stall of that process between this thread's connect
+    and its send leaves the server's handler reading nothing, and server.Handler.timeout (30 s) closes it with no response:
+    the client sees RemoteDisconnected. A real member's request bytes are in the server's socket before its handler reads, so
+    that timer cannot cut a member who sent. Such a close is retried only when this client was itself silent for >= idle_s
+    (timed from the moment connect returned, so a stall before connect never counts and the silence is never over-stated), and
+    _run checks the server logged at least that many idle closes; a close after a prompt send fails the test."""
+    idle_s = server.Handler.timeout if idle_s is None else idle_s
+    t0, tries, idle, silent = time.time(), 0, 0, 0.0
     while True:
         c = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+        t_conn = t_sent = None
         try:
             h = {"Cookie": cookie, "Accept-Encoding": "gzip"}
             if etag:
                 h["If-None-Match"] = etag
+            try:
+                c.connect()
+            except OSError as e:
+                if not _pre_send(e):
+                    raise
+                tries += 1
+                if tries > 12:
+                    return t0, time.time(), 0, None, tries, idle, silent
+                time.sleep(min(2.0, 0.25 * tries))
+                continue
+            t_conn = time.time()
+            if before_send:
+                before_send(idle)
             c.request("GET", API + "board?sport=nfl", headers=h)
+            t_sent = time.time()
             r = c.getresponse()
             r.read()
             tag = r.getheader("ETag")
-            return t0, time.time(), r.status, (tag[:-4] + '"' if tag and tag.endswith('-gz"') else tag), tries
-        except ConnectionRefusedError:          # the client OS refused before the server saw it (Windows accept backlog full)
-            tries += 1
-            if tries > 12:
-                return t0, time.time(), 0, None, tries
-            time.sleep(min(2.0, 0.25 * tries))
+            return t0, time.time(), r.status, (tag[:-4] + '"' if tag and tag.endswith('-gz"') else tag), tries, idle, silent
+        except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):   # RemoteDisconnected is a ConnectionResetError
+            gap = (t_sent or time.time()) - t_conn
+            if gap < idle_s or idle >= 2:
+                raise                                                             # the server dropped a request it had in hand
+            idle, silent = idle + 1, max(silent, gap)
         finally:
             c.close()
 
@@ -215,6 +247,13 @@ def _run(env, monkeypatch, flag):
     doc, view, meta = nfl_slate(t_fix)
     env.sports.boards["nfl"] = (doc, view)
     probe = Probe(monkeypatch)
+    timed_out, real_log = [], server.Handler.log_error
+
+    def log_error(self, fmt, *a):                           # the server's own record of every idle close (stdlib handle_one_request)
+        if fmt.startswith("Request timed out"):
+            timed_out.append(time.time())
+        real_log(self, fmt, *a)
+    monkeypatch.setattr(server.Handler, "log_error", log_error)
     rss0, rss_peak, stop = _rss(), [_rss() or 0], threading.Event()
 
     def sample():
@@ -227,7 +266,7 @@ def _run(env, monkeypatch, flag):
     sampler.start()
 
     # warm-up: the first build (cold), and proof the crossing rows are lettered, staked and priced before they cross
-    st, _, code, tag0, _ = _read(env.port, f"{whop_auth.COOKIE}=good-m0", None)
+    st, _, code, tag0, *_ = _read(env.port, f"{whop_auth.COOKIE}=good-m0", None)
     assert code == 200, code
     W = probe.builds[0]["t0"]
     first = json.loads(probe.bodies[tag0][0])
@@ -241,10 +280,10 @@ def _run(env, monkeypatch, flag):
         cookie, etag, out = f"{whop_auth.COOKIE}=good-m{i}", None, []
         for k in range(WAVES):
             time.sleep(max(0.0, W + 5 + k * WAVE_S - time.time()))
-            t0, t1, code, tag, tries = _read(env.port, cookie, etag)
+            t0, t1, code, tag, tries, idle, silent = _read(env.port, cookie, etag)
             if code == 200:
                 etag = tag
-            out.append((k, t0, t1, code, tag if code in (200, 304) else None, tries))
+            out.append((k, t0, t1, code, tag if code in (200, 304) else None, tries, idle, silent))
         return out
     with ThreadPoolExecutor(max_workers=N) as ex:
         res = [r for out in ex.map(member, range(N)) for r in out]
@@ -257,6 +296,8 @@ def _run(env, monkeypatch, flag):
     assert set(codes) <= {200, 304}, {c: codes.count(c) for c in set(codes)}
     assert all(r[3] == 200 for r in res if r[0] == 0), "every member's first (unconditional) read is a 200"
     retries = sum(r[5] for r in res)
+    idle_retries, max_silence = sum(r[6] for r in res), max(r[7] for r in res)
+    assert idle_retries <= len(timed_out), (idle_retries, len(timed_out))   # each one is an idle close the server itself logged
 
     # ---- reads from Sports and the derived bound
     builds, calls = probe.builds, probe.calls
@@ -333,7 +374,8 @@ def _run(env, monkeypatch, flag):
     lat_by = {k: v for k, v in lat_by.items() if v}
     forced_ms = [round((b["t1"] - b["t0"]) * 1000) for b in builds if b["forced"]]
     ttl_ms = [round((b["t1"] - b["t0"]) * 1000) for b in builds[1:] if not b["forced"]]
-    out = {"flag": flag, "requests": len(res), "200": codes.count(200), "304": codes.count(304), "retries": retries, "B": B, "bound_B": bound_B,
+    out = {"flag": flag, "requests": len(res), "200": codes.count(200), "304": codes.count(304), "retries": retries,
+           "idle_retries": idle_retries, "max_client_silence_s": round(max_silence, 1), "server_idle_closes": len(timed_out), "B": B, "bound_B": bound_B,
            "F": F, "bound_F": bound_F, "T": round(T, 1), "full_primary": full_primary, "sports_board_calls": len(calls),
            "bodies": len(probe.bodies), "rows": len(meta), "checked": checked, "exposure_s": round(exposure, 1),
            "cold_build_ms": round((builds[0]["t1"] - builds[0]["t0"]) * 1000), "forced_build_ms": forced_ms, "ttl_build_ms": ttl_ms,
@@ -347,6 +389,76 @@ def _run(env, monkeypatch, flag):
 def test_700_members_while_book_prices_cross_the_limit(big_queue, env, monkeypatch):
     out = _run(env, monkeypatch, "1")
     assert out["lat"]["all"][2] < 60000, out["lat"]
+
+
+class _Stub(http.server.BaseHTTPRequestHandler):
+    """The stdlib request loop server.Handler runs on (it overrides no part of it), with a short idle timeout."""
+    protocol_version, timeout, drop, closes = "HTTP/1.1", 0.3, False, []
+
+    def log_message(self, *a):
+        pass
+
+    def log_error(self, fmt, *a):
+        if fmt.startswith("Request timed out"):
+            _Stub.closes.append(time.time())
+
+    def do_GET(self):
+        if _Stub.drop:                                  # a server that drops a request it has read, with no response
+            self.close_connection = True
+            return
+        self.send_response(200)
+        self.send_header("ETag", '"x"')
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+
+@pytest.fixture
+def stub(monkeypatch):
+    monkeypatch.setattr(_Stub, "drop", False)
+    monkeypatch.setattr(_Stub, "closes", [])
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Stub)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv.server_address[1]
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_harness_retries_only_a_client_that_was_silent_past_the_idle_timeout(stub):
+    """The CI failure of 2026-12-04 (run 47433624523): this client connected, then sent nothing for the server's idle timeout;
+    the server logged 'Request timed out' and closed. The read is retried, counted, and matched by the server's own log."""
+    _, _, code, tag, tries, idle, silent = _read(stub, "c=1", None, idle_s=_Stub.timeout,
+                                                 before_send=lambda n: time.sleep(3 * _Stub.timeout) if n == 0 else None)
+    assert (code, tag, tries, idle) == (200, '"x"', 0, 1) and silent >= _Stub.timeout
+    assert len(_Stub.closes) == 1
+
+
+def test_harness_still_fails_when_the_server_drops_a_prompt_request(stub):
+    """A close without a response after a prompt send is a server failure: never retried."""
+    _Stub.drop = True
+    with pytest.raises(ConnectionResetError):          # http.client.RemoteDisconnected
+        _read(stub, "c=1", None, idle_s=_Stub.timeout)
+    assert _Stub.closes == []
+
+
+def test_server_idle_timeout_never_cuts_a_member_who_sent(env, monkeypatch):
+    """The production claim behind the harness rule: server.Handler.timeout only measures a client's silence. A member whose
+    request is in the socket waits on a board build longer than that timeout and still gets the board (no idle close)."""
+    for f in ("SCOUT_UPGRADE", "SPORTS_UI", "SCOUT_BOARD_H2H", "SCOUT_WORKSPACE_V2"):
+        monkeypatch.setenv(f, "1")
+    monkeypatch.setenv("SCOUT_PRICE_AGE_HOLD_1204", "1")
+    workspace_api.reset(); ws.reset()
+    doc, view, _ = nfl_slate(float(int(time.time())))
+    env.sports.boards["nfl"] = (doc, view)
+    monkeypatch.setattr(server.Handler, "timeout", 0.5)
+    closes, real_build, real_log = [], ws._build, server.Handler.log_error
+    monkeypatch.setattr(server.Handler, "log_error",
+                        lambda self, fmt, *a: closes.append(fmt) if fmt.startswith("Request timed out") else real_log(self, fmt, *a))
+    monkeypatch.setattr(ws, "_build", lambda srv, lg: (time.sleep(4 * server.Handler.timeout), real_build(srv, lg))[1])
+    t0, t1, code, tag, tries, idle, _ = _read(env.port, f"{whop_auth.COOKIE}=good-m0", None)
+    assert code == 200 and tag and (tries, idle) == (0, 0) and t1 - t0 >= 4 * server.Handler.timeout, (code, t1 - t0)
+    assert closes == []
 
 
 def test_700_members_rollback_reads_by_etag_only(big_queue, env, monkeypatch):
