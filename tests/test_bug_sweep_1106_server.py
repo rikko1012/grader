@@ -193,13 +193,13 @@ def test_27_search_prefix_shortcut_keeps_the_size_bound(site, monkeypatch):  # n
     import hltv
     monkeypatch.setattr(hltv, "search_players", lambda *a, **k: None)          # HLTV index unavailable
 
-    class _NoNet:                                       # br-1205: never the live BO3.gg (it refuses this tool since Dec 5)
-        def search_players(self, q, limit=10):
+    class _NoNetBO3:                    # BO3.gg answers GitHub runners with 403 since 2026-12-05; the bound is the point
+        def search_players(self, *a, **k):
             return {"results": []}
 
         def close(self):
             pass
-    monkeypatch.setattr(server, "BO3", _NoNet)
+    monkeypatch.setattr(server, "BO3", _NoNetBO3)
     cache = {f"q{i}": (time.time(), b"{}", 0, []) for i in range(20001)}
     cache["zq"] = (time.time(), b'{"results": []}', 1, [{"nick": "zqx1", "name": ""}])
     monkeypatch.setattr(server, "_SEARCH", cache)

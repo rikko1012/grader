@@ -167,7 +167,14 @@
     if (dayKey(d) === dayKey(next)) return "Tomorrow " + clock(iso);
     return d.toLocaleDateString([], { month: "short", day: "numeric" }) + ", " + clock(iso);
   }
-  const shortDate = (iso) => new Date(iso.length === 10 ? iso + "T12:00:00" : iso).toLocaleDateString([], { month: "short", day: "numeric" });
+  /* ct-1204c (card speed): one formatter, kept (toLocaleDateString built a new one per call: ~0.1 ms x every chart date). The
+     same locale and options, so the same text. */
+  let SHORT_FMT = null;
+  const shortDate = (iso) => {
+    const d = new Date(iso.length === 10 ? iso + "T12:00:00" : iso);
+    try { SHORT_FMT = SHORT_FMT || new Intl.DateTimeFormat([], { month: "short", day: "numeric" }); return SHORT_FMT.format(d); }
+    catch (e) { return d.toLocaleDateString([], { month: "short", day: "numeric" }); }
+  };
 
   /* ---- saved records: the workspace board of each sport. One copy per sport, read at most once per BOARD_KEEP ---- */
   const R = {
@@ -1277,6 +1284,9 @@
   /* ct-1204 (card speed): one read per card at a time - a hover / press prefetch and the click that follows share it */
   const LINE_INFLIGHT = {};
   function researchDoc(rec) {
+    try { return researchShared(rec); } catch (e) { return Promise.reject(e); }   /* always a promise, as when it was async */
+  }
+  function researchShared(rec) {
     const k = [rec.sport, rec.offer.platform, rec.offer.offer_id, rec.offer.revision, rec.scout.read_rev].join('|'), had = R.lines[k];
     if (had && Date.now() - had.at < 15000) return Promise.resolve(had.doc);
     if (LINE_INFLIGHT[k]) return LINE_INFLIGHT[k];
