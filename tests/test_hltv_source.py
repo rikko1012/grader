@@ -324,6 +324,19 @@ def test_no_bo3_settlement_and_veto_paths(db, no_bo3):
     assert veto_serve.STATE["known"] == {} and "HLTV-only" in veto_serve.STATE["known_error"]
 
 
+def test_member_wording_names_hltv_not_bo3(monkeypatch):
+    import cs2_scout
+    monkeypatch.setenv("CS2_SOURCE", "hltv")
+    g = {"projection_source": "perf-2", "flags": [], "p_more": 0.3, "units": 0}
+    pf = {"version": "perf-2", "newest_map_day": date(2026, 3, 16).toordinal()}
+    pb = {"recent_maps": [{"date": f"2026-09-{d:02d}", "match_id": d} for d in (1, 5, 9)], "hltv": {"team": "Ground Zero"},
+          "current_team": "Rooster"}
+    cs2_scout._hltv_staleness(g, pf, pb)
+    assert g["flags"][0].startswith("HLTV STALE: the projection's HLTV history ends 2026-03-16")
+    assert not any("BO3" in f for f in g["flags"])
+    assert (g["p_more"], g["units"]) == (0.3, 0)
+
+
 def test_outside_n0_player_keeps_the_fallback_route_on_hltv_rows(monkeypatch):
     """A player the pinned history (N0) does not know got perf-2-bo3 on his BO3.gg maps (sr-bo3-1 0U, sr-bo3-2 shadow
     only). On the HLTV client the same route runs on his card's HLTV rows - never the old pipeline with letters / stakes."""

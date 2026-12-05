@@ -301,7 +301,8 @@ def test_player_numbers_team_variants(monkeypatch):
 
 
 # ---------------------------------------------------------------- 8 / 31. stale HLTV history is flagged (context only)
-def test_stale_hltv_history_is_flagged_not_regraded():
+def test_stale_hltv_history_is_flagged_not_regraded(monkeypatch):
+    monkeypatch.setenv("CS2_SOURCE", "bo3")      # the BO3.gg rollback client's wording (hltv-only-1205)
     g = {"projection_source": "perf-2", "flags": [], "p_more": 0.3, "units": 0}
     pf = {"version": "perf-2", "newest_map_day": date(2026, 3, 16).toordinal()}
     pb = {"recent_maps": [{"date": f"2026-09-{d:02d}", "match_id": d} for d in (1, 5, 9)], "hltv": {"team": "Ground Zero"},

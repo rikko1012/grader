@@ -299,6 +299,7 @@ def test_c3_tonight_comes_from_the_graded_match(monkeypatch):
 
 
 def test_c3_another_match_never_labels_tonight(monkeypatch):
+    monkeypatch.setenv("CS2_SOURCE", "bo3")      # the BO3.gg rollback client's wording (hltv-only-1205)
     now = datetime.now(timezone.utc)
     start = now + timedelta(hours=20)
     # the team's next HLTV match is vs someone else (LAN), and its meeting with tonight's opponent is two days later
@@ -835,6 +836,7 @@ def test_listed_team_is_exact(monkeypatch):
 # ---------------------------------------------------------------- spec 3: a failed HLTV read is never a BO3.gg grade
 @pytest.mark.parametrize("case", ["empty", "timeout", "incomplete", "down", "stored"])
 def test_failed_hltv_series_read_is_transient_empty_is_not(monkeypatch, case):
+    monkeypatch.setenv("CS2_SOURCE", "bo3")      # the BO3.gg rollback client's wording (hltv-only-1205)
     monkeypatch.setattr(hltv, "dsn", lambda: "x")
     monkeypatch.setattr(hltv, "_CACHE", {})
     monkeypatch.setattr(hltv, "_META", {})
