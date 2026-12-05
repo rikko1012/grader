@@ -246,7 +246,11 @@ def test_frozen_files_untouched():
     # a93eb42b (combined-1204 review): elig-1 skips a doubles PASSED tier unless EXPANSION_ELIG_DOUBLES_ZERO=1 (default OFF, 0
     # games by design), and the default-OFF switches are opt-in (a blank value stays OFF).
     reviewed = {"sports/expansion_forecasts.py": "fcb0fd5ed95dbd7b92717cd8f72d0386dce922ca",
-                "sports/expansion_elig.py": "a93eb42b79365472e30e9cbd8f8183adba14266e"}
+                "sports/expansion_elig.py": "a93eb42b79365472e30e9cbd8f8183adba14266e",
+                # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
+                "cs2_scout.py": "c2a4c0a8ec360f8f50e547df2153e595d2c79caf",
+                "bo3.py": "12dfd66443b74b58a08d60566b43721c9b851721",
+                "picklog.py": "879c9cba919ae454813e7b238a42bbb9dbfca6da"}
     changed = [p for p in out.stdout.split() if p]
     for p in list(changed):
         blob = subprocess.run(["git", "rev-parse", "HEAD:" + p], cwd=root, capture_output=True, text=True).stdout.strip()
