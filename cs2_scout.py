@@ -41,7 +41,6 @@ from pathlib import Path
 
 import requests
 
-import bo3
 from bo3 import BO3
 import kvstore
 from faceit_resolve import Resolver
@@ -944,10 +943,7 @@ def upcoming_matches(b, team_id):
     now = datetime.now(timezone.utc).isoformat()
     # BO3.gg's per-team search misses some matches (e.g. a 2nd match the same day), so the full
     # 3-day schedule is merged in
-    try:
-        rows = {m.get("slug"): m for m in (b.team_upcoming(team_id).get("results") or [])}
-    except bo3.Refused:                 # br-1205: BO3.gg refusing, no stored list - HLTV's schedule (run()) supplies the match
-        rows = {}
+    rows = {m.get("slug"): m for m in (b.team_upcoming(team_id).get("results") or [])}
     try:
         for m in _slate_raw(b, 72):
             if team_id in (m.get("team1_id"), m.get("team2_id")):

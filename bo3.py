@@ -211,56 +211,6 @@ def _partial(endpoint, data):
 def _good_for(endpoint, data, ttl):
     return min(ttl, PARTIAL_GAME_TTL) if _partial(endpoint, data) else ttl
 
-
-# br-1205 (refusal bridge, BO3_STALE_ON_REFUSAL, on unless "0"): from ~04:15Z Dec 5 BO3.gg's Cloudflare answers 403 to this
-# tool's honest user agent on every endpoint, so every CS2 grade raised and no line got a grade. While BO3.gg refuses, a
-# read is answered from the copy already on disk when it is at most BO3_STALE_MAX_H hours old (any copy within its normal
-# TTL is served exactly as before); no copy -> Refused. After a refusal the network is not asked again for REFUSAL_BACKOFF_S
-# (one probe then), so a 600-line board never queues hundreds of doomed requests. The user agent stays honest.
-REFUSAL_BACKOFF_S = 300
-
-
-class Refused(Exception):
-    """BO3.gg refused this read (403) and no stored copy young enough was there to answer it."""
-
-
-ACCESS = {"refusals": 0, "stale_served": 0, "no_copy": 0, "last_refusal_at": None, "last_ok_at": None,
-          "backoff_until": 0.0, "oldest_stale_h": None}
-
-
-def stale_on_refusal():
-    return os.environ.get("BO3_STALE_ON_REFUSAL", "1").strip() != "0"
-
-
-def stale_max_h():
-    try:
-        return float(os.environ.get("BO3_STALE_MAX_H", "48"))
-    except ValueError:
-        return 48.0
-
-
-def _refused(e):
-    return "403" in str(e) or "Forbidden" in str(e)
-
-
-def _in_backoff(now=None):
-    return stale_on_refusal() and (now or time.time()) < ACCESS["backoff_until"]
-
-
-def _stale_answer(got, now=None):
-    """The stored copy when BO3.gg refuses and it is young enough, else None (counted)."""
-    if got and (now or time.time()) - got[0] <= stale_max_h() * 3600:
-        ACCESS["stale_served"] += 1
-        age = round(((now or time.time()) - got[0]) / 3600, 1)
-        ACCESS["oldest_stale_h"] = max(ACCESS["oldest_stale_h"] or 0, age)
-        return got[1]
-    ACCESS["no_copy"] += 1
-    return None
-
-
-def access_status():
-    return dict(ACCESS, on=stale_on_refusal(), max_h=stale_max_h(), refusing=_in_backoff())
-
 # One request schedule for the whole process (member look-ups + background pre-loading), so
 # running both never doubles the rate. Members come first: low-priority clients wait while any
 # member look-up is running.
@@ -322,11 +272,6 @@ class BO3:
             else:
                 _tmem_put(key, data, at)
             return data
-        if _in_backoff():                               # br-1205: BO3.gg is refusing - the stored copy, no request
-            data = _stale_answer(got)
-            if data is None:
-                raise Refused(f"BO3.gg refused {endpoint} and no stored copy within {stale_max_h():g} h")
-            return data
         while self.background and _members_active[0] > 0:
             await asyncio.sleep(0.5)                    # a member is waiting - step aside
         # Fair turns: each look-up holds at most 2 places in the shared queue, so a small grade
@@ -340,18 +285,9 @@ class BO3:
                 data = await self._raw(endpoint, params)
                 break
             except Exception as e:
-                if stale_on_refusal() and _refused(e):  # br-1205
-                    ACCESS["refusals"] += 1
-                    ACCESS["last_refusal_at"] = time.time()
-                    ACCESS["backoff_until"] = time.time() + REFUSAL_BACKOFF_S
-                    data = _stale_answer(got)
-                    if data is None:
-                        raise Refused(f"BO3.gg refused {endpoint} and no stored copy within {stale_max_h():g} h") from e
-                    return data
                 if attempt == 2 or not _retryable(e):
                     raise
                 await asyncio.sleep(10 * (attempt + 1))
-        ACCESS["last_ok_at"] = time.time()
         self.requests += 1
         data = slim(endpoint, data)
         kvstore.put(bucket, name, data)                 # a partial scoreboard too: asked again after PARTIAL_GAME_TTL, not per read
