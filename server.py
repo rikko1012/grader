@@ -58,6 +58,8 @@ import plans                    # membership plans shown on the site (display on
 import reviews                  # member reviews (/reviews): its own SQLite file + photo store; never grades
 import ui_v3                    # v3 interface, SCOUT_UI_V3 / owner preview only (web/UI_V3.md); display only, off = nothing changes
 import bo3
+import bo3_bridge
+bo3_bridge.install()                                 # br-1205: refused BO3.gg reads -> stored copies (only used on CS2_SOURCE=bo3 rollback)
 from bo3 import DATA_DIR, prune, storage_report      # the BO3.gg disk cache tools (no network)
 import cs2_source
 CS2Data = cs2_source.client     # the CS2 data client: HLTV database (CS2_SOURCE=hltv, default) / BO3.gg (=bo3, rollback)
@@ -5204,6 +5206,7 @@ def _health_diagnostics():
                                        "whop_signin": {"on": whop_auth.enabled(), "recent_errors": whop_auth.LAST_ERRORS[-3:]},
                                        "memory_mb": memory_mb(), "threads": threading.active_count(),
                                        "hltv": _hltv_status(public=True),
+                                       "bo3_access": bo3_bridge.status(),        # br-1205: refusals / stored copies served
                                        "memory": _memory_report(),
                                        "caches": {"results": len(_RESULTS), "contexts": len(cs2_scout._CONTEXT),
                                                   "scoreboards": len(bo3._MEM), "expiring": len(bo3._TMEM)},
