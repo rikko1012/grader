@@ -199,7 +199,7 @@ def test_27_search_prefix_shortcut_keeps_the_size_bound(site, monkeypatch):  # n
 
         def close(self):
             pass
-    monkeypatch.setattr(server, "BO3", _NoNetBO3)
+    monkeypatch.setattr(server, "CS2Data", lambda **k: _NoNetBO3())
     cache = {f"q{i}": (time.time(), b"{}", 0, []) for i in range(20001)}
     cache["zq"] = (time.time(), b'{"results": []}', 1, [{"nick": "zqx1", "name": ""}])
     monkeypatch.setattr(server, "_SEARCH", cache)
