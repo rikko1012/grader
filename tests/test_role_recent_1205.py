@@ -8,6 +8,7 @@ import pytest
 
 import role_display as rd
 import roles
+from tests.test_audit13_site import get, site  # noqa: F401  (site = the shared server fixture)
 
 TODAY = date.today()
 
@@ -156,3 +157,18 @@ def test_held_line_card_doc_carries_no_saved_chance():
     assert '"p_saved": None if rec["scout"].get("hold") else fc.get("p_pick")' in src
     assert '"scout_side": None if r["scout"].get("hold") else _side(o)' in src
     assert '"p_side": None if r["scout"].get("hold") else o.get("p")' in src
+
+
+def test_admin_role_week_lists_the_real_flips_with_the_switch_off(state, site, monkeypatch):
+    """/admin/role_week.json (admin only, read-only) shows what the week rule would change, even while SCOUT_ROLE_WEEK
+    is off - the review before switching it on"""
+    import server
+    monkeypatch.delenv("SCOUT_ROLE_WEEK", raising=False)
+    monkeypatch.setattr(server, "ADMIN_TOKEN", "tok123")
+    assert get("/admin/role_week.json").code == 404
+    b = get("/admin/role_week.json", headers={"X-Admin-Token": "tok123"}).body()
+    assert b["switch_on"] is False and b["newest_week_end"] == str(TODAY)
+    assert [(f["nick"], f["week"], f["now"]) for f in b["flips"]] == [("swapawp", "AWPer", "Rifler"), ("swaprif", "Rifler", "AWPer")]
+    c = b["counts"]
+    assert (c["flip"], c["agree"], c["thin"], c["stale"], c["between"], c["with_week"]) == (2, 1, 1, 1, 1, 6)
+    assert roles.awp_role("swaprif", "Testers")[0] is True           # the page changes nothing

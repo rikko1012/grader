@@ -6333,6 +6333,43 @@ class Handler(BaseHTTPRequestHandler):
                                            "player_rows": prow, "score_cols": ["match", "map_no", "team", "sideid", "score"], "score_rows": srow})
                 finally:
                     con.close()
+            if u.path == "/admin/role_week.json" and self.authed(q.get("token")):
+                # rr-1205 review (read-only): what HLTV's last-7-days weapon pages say vs the 90-day stats / Liquipedia,
+                # whatever SCOUT_ROLE_WEEK is set to - so the week rule's real flips can be read before it is switched on
+                import roles as _roles
+                from datetime import date as _date, timedelta as _td
+                _roles.refresh_hltv()
+                cut = _date.today() - _td(days=_roles.RECENT_MAX_AGE)
+                cnt = {"players": 0, "with_week": 0, "thin": 0, "stale": 0, "between": 0, "agree": 0, "no_old_role": 0, "flip": 0}
+                flips, ends = [], []
+                for nick, rows in list(_roles._HLTV["rows"].items()):
+                    for r in rows:
+                        cnt["players"] += 1
+                        if r.get("week_share") is None:
+                            continue
+                        cnt["with_week"] += 1
+                        if r.get("week_end"):
+                            ends.append(str(r["week_end"]))
+                        if (r.get("week_kills") or 0) < _roles.RECENT_MIN_KILLS:
+                            cnt["thin"] += 1; continue
+                        if not r.get("week_end") or _date.fromisoformat(str(r["week_end"])) < cut:
+                            cnt["stale"] += 1; continue
+                        sh = r["week_share"]
+                        if _roles.RIFLE_SHARE < sh < _roles.AWP_SHARE:
+                            cnt["between"] += 1; continue
+                        old, src = _roles._sources_role(nick, r.get("team"))
+                        if old is None:
+                            cnt["no_old_role"] += 1; continue
+                        if old == (sh >= _roles.AWP_SHARE):
+                            cnt["agree"] += 1; continue
+                        cnt["flip"] += 1
+                        flips.append({"nick": nick, "team": r.get("team"), "week": "AWPer" if sh >= _roles.AWP_SHARE else "Rifler",
+                                      "week_share": round(sh, 3), "week_kills": r.get("week_kills"), "week_end": str(r.get("week_end")),
+                                      "now": "AWPer" if old else "Rifler", "now_source": src,
+                                      "share_90d": r.get("awp_share"), "kills_90d": r.get("kills")})
+                return self.send(200, {"switch_on": os.environ.get("SCOUT_ROLE_WEEK", "0").strip() == "1", "counts": cnt,
+                                       "newest_week_end": max(ends) if ends else None,
+                                       "flips": sorted(flips, key=lambda f: (f["team"] or "", f["nick"]))})
             if u.path == "/admin/role_snapshots" and self.authed(q.get("token")):
                 import roles as _roles
                 try:
