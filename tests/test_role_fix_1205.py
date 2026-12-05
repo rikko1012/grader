@@ -139,3 +139,27 @@ def test_older_slip_builders_leave_out_his_headshot_lines_too():
     keep = slips._legs([dict(row, awp_src="HLTV weapon stats: 5% of 900 kills with the AWP (90 days to 2026-11-29)")], "2026-12-05T00:00:00Z")
     gone = slips._legs([dict(row, awp_src="Role change on Leo: Rifler since 2026-11-15")], "2026-12-05T00:00:00Z")
     assert sum(len(g) for g in keep) == 1 and gone == []
+
+
+def test_board_shows_no_grade_on_his_headshot_lines():
+    """owner 2026-12-05: "so people don't misconstrue this 13.5 hs under line as a lock" - the record keeps no side, chance,
+    letter, stake or projection; a 'Role change' hold chip says why. His kills lines and other players keep everything."""
+    import slip_quality as sq
+    import workspace_api
+    from tests.test_slip_quality import NOW
+    src = "Role change on Leo: Rifler since 2026-11-15"
+    x = dict(nick="next1me", prop="hs", scope="12", line=13.5, side="Less", p=0.692, proj=11.52, grade="A-", units=0.5,
+             units_model=0.5, stake_reason="recent record disagrees", awp_src=src, team_name="Leo", opp_name="Johnny Speeds")
+    sc = workspace_api.record_of(x)["scout"]
+    assert sc["side"] is None and sc["p_side"] is sc["p_over"] is sc["p_under"] is None
+    assert sc["grade"] is None and sc["units"] == 0.0 and sc["projection"] is None and sc["chance_withheld"] is True
+    assert sc["hold"]["short"] == "Role change" and sc["hold"]["reason"].startswith(src + ". His headshot history")
+    import re
+    assert not re.search(r"\b(questionable|doubtful|probable|unconfirmed|uncertain|may|likely|pending|unknown|yet)\b", sc["hold"]["reason"], re.I)
+    rec = workspace_api.record_of(x)
+    rec["event"]["start_utc"] = rec["event"]["lock_utc"] = "2026-11-04T15:00:00+00:00"
+    assert sq.exclusion(rec, NOW) == "held"
+    kills = workspace_api.record_of(dict(x, prop="kills", line=27.5))["scout"]
+    assert kills["grade"] == "A-" and kills["p_side"] == 0.692 and kills["hold"] is None
+    other = workspace_api.record_of(dict(x, nick="ZywOo", awp_src="HLTV weapon stats: 37% of 967 kills with the AWP"))["scout"]
+    assert other["grade"] == "A-" and other["projection"] == 11.52 and other["hold"] is None

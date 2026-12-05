@@ -542,7 +542,7 @@ def record_of(x):
     l10 = {"over": over, "under": n - over, "push": push, "n": n + push} if n and over is not None else None
     key = ".".join(str(k) for k in ("cs2", eid, _norm(nick), prop, period, x.get("line"))) + ("" if lt == "standard" else "." + lt)
     moved = x.get("open_line") is not None and x.get("open_line") != x.get("line")
-    return offer_sides.apply({"sport": "cs2", "key": key,
+    return role_change_hold(offer_sides.apply({"sport": "cs2", "key": key,
             "event": {"id": eid, "id_kind": kind, "label": " vs ".join(t for t in teams if t), "teams": teams, "competition": x.get("event") or "",
                       "best_of": x.get("bo"), "start_utc": x.get("start"), "lock_utc": x.get("lock_at"), "status": "scheduled"},
             "player": {"id": x.get("player_id"), "key": _norm(nick), "name": nick, "team": x.get("team_name") or x.get("team") or "",
@@ -565,7 +565,29 @@ def record_of(x):
                       "validation": {"kind": "live"}, **({"letter_held": True} if held else {})},
             "history": {"l5": None, "l10": l10, "l20": None, "avg": x.get("l10_avg"), "recent": None}, "market_chance": None,
             "state": {"kind": "ok" if not x.get("unavailable") and not x.get("hltv_retry") else "held",
-                      "reason": x.get("unavailable") if isinstance(x.get("unavailable"), str) else None}})   # os-3: grader values untouched
+                      "reason": x.get("unavailable") if isinstance(x.get("unavailable"), str) else None}}), x)   # os-3: grader values untouched
+
+
+ROLE_CHANGE_SHORT = "Role change"
+
+
+def role_change_hold(rec, x):
+    """rf-1205 (owner 2026-12-05): a CS2 headshot line of a player whose role just changed (roles.role_fix, e.g. next1me AWPer ->
+    rifler) shows no side, chance, letter, stake or projection - his headshot projection still rests on games in his old role
+    (next1me: Under 13.5 at 11.5 while 6 of his last 7 Maps 1-2 went over). Display only: the saved grade and the forecast log
+    are untouched; SCOUT_ROLE_FIX=0 removes the role change and with it this hold."""
+    if not ((rec.get("player") or {}).get("role_change") and (rec.get("market") or {}).get("stat") == "hs"):
+        return rec
+    sc = rec["scout"]
+    for k in ("offer_fact", "p_raw", "units_model", "letter_held"):
+        sc.pop(k, None)
+    src = str(x.get("awp_src") or "").rstrip(".")
+    sc.update(side=None, p_side=None, p_over=None, p_under=None, p_push=None, projection=None, grade=None, units=0.0,
+              stake_reason=None, chance_withheld=True,
+              hold={"label": ROLE_CHANGE_SHORT, "short": ROLE_CHANGE_SHORT,
+                    "reason": f"{src}. His headshot history is mostly from his old role, so Grader gives no headshot grade "
+                              f"until it covers the new one"})
+    return rec
 
 
 def _feed_state(srv, book, payload, failed):
