@@ -56,8 +56,14 @@
     var k = keyOf(d.record);
     if (!DOCS[k]) ORDER.push(k);
     DOCS[k] = d;
-    while (ORDER.length > 24) delete DOCS[ORDER.shift()];
-    schedule();
+    /* ct-1204: hover prefetches add docs while a card is open - the open card's doc is never the one dropped, and a doc for a card
+       that is not on screen repaints nothing */
+    var box = document.getElementById('hub-detail'), open = box && box.dataset.id;
+    while (ORDER.length > 24) {
+      var i = ORDER[0] === open ? 1 : 0;
+      delete DOCS[ORDER.splice(i, 1)[0]];
+    }
+    if (!open || open === k) schedule();
   }
   /* ---------------------------------------------------------------- HLTV only on the CS2 card (owner 2026-11-20, emphatic: "no BO3.gg
      data anywhere on member-page stats - HLTV only"). The CS2 line doc is rewritten before the hub reads it, so every tab the hub
@@ -158,6 +164,16 @@
             return r.clone().json().then(function (d) {
               if (!d || !d.record || d.record.sport !== 'cs2') { keep(d); return r; }
               var hu = hmUrl(d.record, d), e = hu ? hmStart(hu) : null;
+              /* ct-1204 (card speed): for the card that is open, the BO3 list read starts as soon as the HLTV totals say it is on
+                 (tmh 1), not after the card paints; never for a prefetch of a card that is not open */
+              if (e && e.done) e.done.then(function () {
+                try {
+                  var bx = document.getElementById('hub-detail');
+                  if (e.state === 'ok' && e.doc && e.doc.tmh === 1 && bx && bx.dataset.id === keyOf(d.record)) {
+                    var tu = tmUrl(d.record); if (tu && d.record.player) tmStart(tu, tmKey(d.record));
+                  }
+                } catch (x) { /* never in the way */ }
+              });
               var wait = e && e.state === 'loading' ? Promise.race([e.done, new Promise(function (res) { setTimeout(res, HM_WAIT); })]) : Promise.resolve();
               return wait.then(function () {
                 hltvOnly(d, e);

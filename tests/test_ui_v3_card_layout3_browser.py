@@ -95,7 +95,10 @@ def test_layout3_is_the_member_default_and_env_1_is_the_rollback(browser, env, m
     old = ui_v3.head("cs2")[0]
     assert b"scoutCardDefault" not in old
     monkeypatch.delenv("SCOUT_CARD_LAYOUT")
-    assert ui_v3.card_layout() == "3" and ui_v3.head("cs2")[0] == old.replace(b"window.scoutV3=true;", b"window.scoutV3=true;window.scoutCardDefault='3';")
+    # ct-1204: layout 3 also preloads its two card fonts after the stylesheet (tests/test_card_speed_1204.py)
+    pre = (b'<link rel="preload" href="/v3/font/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>'
+           b'<link rel="preload" href="/v3/font/inter-latin.woff2" as="font" type="font/woff2" crossorigin>')
+    assert ui_v3.card_layout() == "3" and ui_v3.head("cs2")[0] == old.replace(b"window.scoutV3=true;", b"window.scoutV3=true;window.scoutCardDefault='3';") + pre
     monkeypatch.setenv("SCOUT_CARD_LAYOUT", "9")
     assert ui_v3.card_layout() == "3"
     monkeypatch.delenv("SCOUT_CARD_LAYOUT")

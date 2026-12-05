@@ -3848,6 +3848,11 @@ def board_forever():
                              warm_fn=lambda x_: __import__("workspace_api").line_usual_inputs(sys.modules[__name__], x_, warm=True))
     except Exception:
         traceback.print_exc()
+    try:                                              # ct-1204 (SCOUT_CARD_WARM): the CS2 cards' HLTV years stay read before members
+        threading.Thread(target=__import__("workspace_api").card_warm_forever, args=(sys.modules[__name__],),  # open them; display only
+                         kwargs={"ready": lambda: WARM_START["finished"]}, name="card-warm", daemon=True).start()
+    except Exception:
+        traceback.print_exc()
     while True:
         try:
             # both platforms' lines, each graded at its own line and market type with the same pipeline (same
@@ -5750,6 +5755,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, admin_coverage.dryrun_page(doc).encode(), "text/html; charset=utf-8", {"Cache-Control": "no-store"})
             if u.path == "/admin/memprof.json" and self.authed(q.get("token")):
                 return self.send(200, memprof(q.get("action") or "report"))
+            if u.path == "/admin/line_timing.json" and self.authed(q.get("token")):   # ct-1204: card build step timings (memory only)
+                return self.send(200, __import__("workspace_api").line_timing(), headers={"Cache-Control": "no-store"})
             if u.path == "/admin/lol" and self.authed(q.get("token")):    # admin LoL board / match tables / cards (not released)
                 return self.send(200, (WEB / "lol_admin.html").read_bytes(), "text/html; charset=utf-8")
             if u.path == "/admin/dota/capture.json" and self.authed(q.get("token")):

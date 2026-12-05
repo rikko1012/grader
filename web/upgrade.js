@@ -1274,9 +1274,19 @@
     const res = seriesOf();
     if (res) box.querySelectorAll("[data-chart]").forEach((el) => { el.innerHTML = chartSvg(res.slice(0, +el.dataset.n), rec.offer.line, side, Math.max(240, Math.round(el.clientWidth))); });
   }
-  async function researchDoc(rec) {
+  /* ct-1204 (card speed): one read per card at a time - a hover / press prefetch and the click that follows share it */
+  const LINE_INFLIGHT = {};
+  function researchDoc(rec) {
     const k = [rec.sport, rec.offer.platform, rec.offer.offer_id, rec.offer.revision, rec.scout.read_rev].join('|'), had = R.lines[k];
-    if (had && Date.now() - had.at < 15000) return had.doc;
+    if (had && Date.now() - had.at < 15000) return Promise.resolve(had.doc);
+    if (LINE_INFLIGHT[k]) return LINE_INFLIGHT[k];
+    const p = researchRead(rec, k);
+    LINE_INFLIGHT[k] = p;
+    const clear = () => { if (LINE_INFLIGHT[k] === p) delete LINE_INFLIGHT[k]; };
+    p.then(clear, clear);
+    return p;
+  }
+  async function researchRead(rec, k) {
     const doc = await api(`line?${rec.sport === "cs2" ? "" : "sport=" + rec.sport + "&"}book=${encodeURIComponent(rec.offer.platform)}&id=${encodeURIComponent(rec.offer.offer_id)}`);
     // A refresh may return a different revision. Never chart/add it as the selected offer.
     const now = doc.record;

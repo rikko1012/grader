@@ -145,7 +145,11 @@ def head(name):
     return (b'<script>(function(){var r=document.documentElement,t=null;window.scoutV3=true;'
             + (b"window.scoutCardDefault='" + lay.encode() + b"';" if lay != "1" else b"") +
             b"try{t=localStorage.getItem('scout-theme');}catch(e){}if(t==='light'||t==='dark')r.dataset.theme=t;})();</script>"
-            b'<link rel="stylesheet" href="/v3/' + stem.encode() + b'.css">'), sport, stem
+            b'<link rel="stylesheet" href="/v3/' + stem.encode() + b'.css">'
+            # ct-1204 (card speed): the layout-3 card's two fonts load with the page, not on the first card open (a late swap re-flows it)
+            + (b'<link rel="preload" href="/v3/font/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>'
+               b'<link rel="preload" href="/v3/font/inter-latin.woff2" as="font" type="font/woff2" crossorigin>'
+               if stem == "member" and lay == "3" else b"")), sport, stem
 
 
 def sports_on():

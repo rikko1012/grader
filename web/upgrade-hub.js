@@ -3171,6 +3171,22 @@ export function mount(C) {
   $('u-hub').addEventListener('change',e=>{if(e.target.id==='hub-card-line'&&rec(e.target.value))selectDetail(e.target.value);});
   $('u-hub').addEventListener('submit',e=>{if(e.target.id==='hub-ask'){e.preventDefault();genieAsk();}});
   $('u-hub').addEventListener('input',e=>{if(e.target.id==='hub-ask-q')G.q=e.target.value;});
+  /* ct-1204 (card speed): read a CS2 row's card before the click lands - after a short mouse hover over the row, and on a press of
+     the control that opens it (a touch press 60 ms long with no scroll, a mouse button down). C.researchDoc shares one read per card,
+     so the click reuses it. Presses on the row's other controls (star, ladder, add) and scrolls read nothing. */
+  {
+    let hoverT=null,pressT=null,press=null;
+    const preId=e=>{const t=e.target?.closest?.('#hub-rows [data-hub]');return t&&t.dataset.hub==='expand'?t.closest('tr[data-record]')?.dataset.record:null;};
+    const pre=id=>{const r=id&&rec(id);if(!r||r.sport!=='cs2'||!r.offer?.offer_id)return;try{C.researchDoc(r).catch(()=>{});}catch(x){/* never in the way */}};
+    const unpress=()=>{clearTimeout(pressT);press=null;};
+    document.addEventListener('pointerover',e=>{if(e.pointerType!=='mouse')return;const id=preId(e);clearTimeout(hoverT);if(id)hoverT=setTimeout(()=>pre(id),120);},{passive:true});
+    document.addEventListener('pointerdown',e=>{const id=preId(e);unpress();if(!id)return;
+      if(e.pointerType==='mouse'){pre(id);return;}
+      press={x:e.clientX,y:e.clientY};pressT=setTimeout(()=>{press=null;pre(id);},60);},{passive:true});
+    document.addEventListener('pointermove',e=>{if(press&&Math.hypot(e.clientX-press.x,e.clientY-press.y)>8)unpress();},{passive:true});
+    document.addEventListener('pointercancel',unpress,{passive:true});
+    document.addEventListener('scroll',unpress,{passive:true,capture:true});
+  }
   document.addEventListener('pointerdown',e=>{if(isOpen()&&openPop()&&!e.target.closest('.h-pop-wrap,#hub-more,#hub-more-toggle'))togglePop(null);});
   let chartWidth=0;window.addEventListener('resize',()=>{const el=document.querySelector('#hub-detail [data-hub-chart]');if(el&&Math.abs(el.clientWidth-chartWidth)>24){chartWidth=el.clientWidth;drawChart();}});
   for(const f of ['q','side','stat','league']) $('hub-'+f).addEventListener(f==='q'?'input':'change',()=>{H[f]=$('hub-'+f).value;H.page=0;paintBoard();});

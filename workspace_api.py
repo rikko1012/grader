@@ -69,6 +69,7 @@ FORECAST_TTL, PENDING_TTL = 20, 2
 PENDING_WINDOW_S = 180                  # a line graded this recently and not in the pick log yet is still being written
 SNAP_MAX_AGE_S = 30                     # a snapshot this old means the rebuild keeps failing: nothing is tracked on it
 LINE_TTL, HISTORY_TTL = 15, 600
+LINE_BUSY_TTL = 2                       # ct-1204: a card doc built with no history slot free
 CONTEXT_KEYS = (("maps_played", "Maps in sample"), ("rating", "Rating"), ("kpr", "Kills per round"),
                 ("kpr_last5", "Kills per round, last 10 matches, Maps 1-2"), ("adr", "Damage per round"), ("kast", "KAST"), ("hs_pct", "Headshot rate"),
                 ("days_since_last_map", "Days since last map"), ("recent_avg", "Recent average, Maps 1-2"), ("recent_median", "Recent median, Maps 1-2"),
@@ -80,6 +81,60 @@ _BEFORE_RE = re.compile(r"^[0-9T:.+\-Z]{10,40}$")
 _HLTV_SLUG_RE = re.compile(r"hltv-(\d+)")
 _FC_SLOTS = threading.BoundedSemaphore(8)
 _HIST_SLOTS = threading.BoundedSemaphore(3)
+# ct-1204 (card speed): how long each step of a CS2 card doc took when it was built (not served from the 15 s cache). Memory only,
+# the last LINE_TIMES_MAX builds; /admin/line_timing.json reports them. Display/diagnostics only: nothing reads it back.
+LINE_TIMES_MAX = 400
+_LINE_TIMES = __import__("collections").deque(maxlen=LINE_TIMES_MAX)
+_LINE_TL = threading.local()                   # this thread's last build record (the encode step is added to its own build)
+
+
+class _Steps:
+    """Step timer for one card build: s.mark("name") closes the step that ran since the last mark."""
+    __slots__ = ("t0", "last", "steps")
+
+    def __init__(self):
+        self.t0 = self.last = time.perf_counter()
+        self.steps = []
+        _LINE_TL.hist_busy, _LINE_TL.hist_wait_ms, _LINE_TL.hist_read_ms = False, None, None
+
+    def mark(self, name):
+        now = time.perf_counter()
+        self.steps.append((name, round((now - self.last) * 1000, 1)))
+        self.last = now
+
+    def done(self, sport):
+        try:
+            rec = {"at": round(time.time(), 1), "sport": sport, "total_ms": round((time.perf_counter() - self.t0) * 1000, 1),
+                   "steps": self.steps, "thread_n": threading.active_count(),
+                   # history: "read" = this build read the HLTV year (slot wait + read ms), "busy" = no slot within 0.5 s,
+                   # "cache" = served from the shared year (or another member's read in flight)
+                   "history": ("busy" if getattr(_LINE_TL, "hist_busy", False) else
+                               "read" if getattr(_LINE_TL, "hist_read_ms", None) is not None else "cache"),
+                   "hist_wait_ms": getattr(_LINE_TL, "hist_wait_ms", None), "hist_read_ms": getattr(_LINE_TL, "hist_read_ms", None)}
+            _LINE_TL.rec = rec
+            _LINE_TIMES.append(rec)
+        except Exception:                              # noqa: BLE001 - diagnostics never break a card
+            pass
+
+
+def line_timing():
+    """/admin/line_timing.json: per-step p50 / p90 / max (ms) of the recent CS2 card builds, plus the slowest 15 builds."""
+    rows = list(_LINE_TIMES)
+    def pct(v, q):
+        v = sorted(v)
+        return v[min(len(v) - 1, int(q * len(v)))] if v else None
+    steps = {}
+    for r in rows:
+        for name, ms in r["steps"]:
+            steps.setdefault(name, []).append(ms)
+    tot = [r["total_ms"] for r in rows]
+    by_hist = {}
+    for r in rows:
+        by_hist.setdefault(r.get("history") or "cache", []).append(r["total_ms"])
+    return {"n": len(rows), "total": {"p50": pct(tot, .5), "p90": pct(tot, .9), "max": max(tot) if tot else None},
+            "by_history": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9)} for k, v in by_hist.items()},
+            "steps": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9), "max": max(v)} for k, v in steps.items()},
+            "slowest": sorted(rows, key=lambda r: -r["total_ms"])[:15], "card_warm": dict(CARD_WARM, on=card_warm_on())}
 _HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "generate": {}, "advice": {}, "report": {}}
 _ST = {"store": None, "test_store": None}
 _ST_LOCK = threading.Lock()
@@ -1057,9 +1112,11 @@ def _peek_shared(srv, key):
     return hit[2]
 
 
-def _history(srv, x, full=False, peek=False):
+def _history(srv, x, full=False, peek=False, warm_age=None):
     """Game-by-game results from the HLTV tables, only when they reproduce the saved L10 tally. Three Postgres slots: a member
-    who cannot get one within 0.5 s sees the saved tally alone. peek=True (with full): the cached year only, no read."""
+    who cannot get one within 0.5 s sees the saved tally alone. peek=True (with full): the cached year only, no read.
+    warm_age (ct-1204 card warm, with full): re-read when the cached year is older than this many seconds; a good answer is then
+    kept the usual HISTORY_TTL from now (same key, same compute)."""
     n, over, push = x.get("l10_n"), x.get("l10_over"), x.get("l10_push") or 0
     if not full and (not n or over is None):
         return None
@@ -1069,8 +1126,12 @@ def _history(srv, x, full=False, peek=False):
         return None
 
     def compute():
+        t_wait = time.perf_counter()
         if not _HIST_SLOTS.acquire(timeout=0.5):
+            _LINE_TL.hist_busy = True                  # ct-1204: this card build got no history read (all slots busy)
             return 200, None, 1
+        t_read = time.perf_counter()
+        _LINE_TL.hist_wait_ms = round((t_read - t_wait) * 1000, 1)
         try:
             since = (date.today() - timedelta(days=365)).isoformat()
             if scope == "123":
@@ -1096,11 +1157,17 @@ def _history(srv, x, full=False, peek=False):
         except Exception:
             return 200, None, 1
         finally:
+            _LINE_TL.hist_read_ms = round((time.perf_counter() - t_read) * 1000, 1)
             _HIST_SLOTS.release()
     line = x.get("line")
     key = ("ws_hist", _norm(nick), _norm(team), prop, scope)
     if peek:                                           # the cached year only (no read): an extra book's board build past its budget
         return _peek_shared(srv, key) if full else None
+    if warm_age is not None and full:
+        def kept():
+            out = compute()
+            return out if len(out) > 2 else (out[0], out[1], HISTORY_TTL)
+        return srv.shared(key, kept, ttl=warm_age)[1]
     doc = srv.shared(key, compute, ttl=HISTORY_TTL)[1]
     if full:
         return doc
@@ -1199,7 +1266,16 @@ def _line_body(srv, book, rid):
     x = _SNAP["index"].get((book, rid))
     if x is None:
         return 404, {"error": "not found"}
+    tm = _Steps()
+    try:
+        return _line_body_timed(srv, x, tm)
+    finally:
+        tm.done("cs2")
+
+
+def _line_body_timed(srv, x, tm):
     fc = forecast_for(srv, x)
+    tm.mark("forecast")
     rec = record_of(x)
     prop_key = (rec["event"]["id"], rec["player"]["key"], x.get("prop"), x.get("scope") or "12")
     books = []
@@ -1216,11 +1292,16 @@ def _line_body(srv, book, rid):
         ctx = _context(srv, fc, saved)
     except Exception:
         ctx = {}
+    tm.mark("saved")
     forecast = None
     if fc.get("state") == "ok":
         forecast = {"id": fc.get("id"), "logged_at": fc.get("logged_at"), "model_version": fc.get("model_version"), "p_saved": fc.get("p_pick")}
     ser = _history(srv, x)                             # the chart: only when it reproduces the saved L10
-    full = _history(srv, x, full=True) or {}           # the cached year (one read serves both): H2H and stats
+    full = _history(srv, x, full=True)                 # the cached year (one read serves both): H2H and stats
+    if full is None and STAT_COL.get(x.get("prop")):   # ct-1204: no year (no free slot / a failed read, here or in the member read
+        _LINE_TL.hist_busy = True                      # this one waited on): the doc is kept 2 s, never a chartless copy for 15
+    full = full or {}
+    tm.mark("history")
     if full.get("stats"):
         ctx = {"rows": full["stats"] + (ctx or {}).get("rows", [])}
     hist = {"tally": rec["history"]["l10"], "avg": rec["history"]["avg"], "series": ser}
@@ -1235,13 +1316,21 @@ def _line_body(srv, book, rid):
     closing = _closing(srv, x, full) if os.environ.get("SCOUT_CLOSING_LINES") == "1" else None
     if closing:
         hist["closing"] = closing                      # SCOUT_CLOSING_LINES: only when a past game has a saved closing line
+    tm.mark("closing")
     if os.environ.get("SCOUT_LINE_HISTORY") == "1":     # lh-1 (workspace_linehist.py): every app's moves + closing markers, display only
         _line_history(srv, x, prop_key, full, hist)
+    tm.mark("line_history")
     card = _cs2_card(x, saved)
+    tm.mark("cs2_card")
+    h2h = _core_h2h(srv, x, rec["player"]["opponent"], x.get("line"), full=full, team_core=True) if full.get("ser") else None
+    tm.mark("h2h")
+    mch = _map_chances(x, saved)
+    tm.mark("map_chances")
     doc = {"record": rec, "forecast": forecast, "history": hist,
-           "h2h": _core_h2h(srv, x, rec["player"]["opponent"], x.get("line"), full=full, team_core=True) if full.get("ser") else None,
-           "books": books, "context": ctx, "market": _market(x), "map_chances": _map_chances(x, saved),
+           "h2h": h2h,
+           "books": books, "context": ctx, "market": _market(x), "map_chances": mch,
            "cs2_card": card, "veto": _veto(x)}
+    tm.mark("veto")
     gin = _grade_inputs(x, rec, saved, card)
     if gin:
         doc["grade_inputs"] = gin               # "Behind the grade" (card_grade_inputs.py): the record's numbers + the saved forecast's inputs
@@ -1257,6 +1346,7 @@ def _line_body(srv, book, rid):
                     card_grade_inputs.attach_line_vs_usual(doc)
             except Exception:
                 doc.pop("line_vs_usual", None)
+    tm.mark("grade_inputs_usual")
     return 200, doc
 
 
@@ -1732,7 +1822,16 @@ def _line_for(srv, sport, book, rid):
 
     def compute():
         st, doc = fn()
-        return st, json.dumps(doc, default=str, separators=(",", ":")).encode()
+        t = time.perf_counter()
+        body = json.dumps(doc, default=str, separators=(",", ":")).encode()
+        rec = getattr(_LINE_TL, "rec", None) if sport == "cs2" else None
+        if rec is not None:                            # ct-1204: the encode step of this thread's own build
+            _LINE_TL.rec = None
+            rec["steps"].append(("encode", round((time.perf_counter() - t) * 1000, 1)))
+            rec["bytes"] = len(body)
+            if rec.get("history") == "busy":           # built while every history slot was busy: kept 2 s, not 15 (the next
+                return st, body, LINE_BUSY_TTL         # open reads the year instead of a chartless copy)
+        return st, body
     return srv.shared(("ws_line", sport, book, rid), compute, ttl=LINE_TTL)
 
 
@@ -3317,3 +3416,89 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         return fn(h, srv, q, member, scratch, who, n)
     except wstore.Busy:
         return h.send(503, {"error": "busy"}, headers={"Retry-After": "2"})
+
+
+# ---------------------------------------------------------------------------------------------------------------- card warm
+# ct-1204 (card speed, SCOUT_CARD_WARM, on unless "0"): the board fills each row's L5/L10 once and keeps it, so the card's shared HLTV
+# year (ws_hist, HISTORY_TTL) expired 10 minutes later and the next member to open that card paid the read (1-2.5 s on live). One
+# background thread re-reads the year of every CS2 board row before it expires, and the roster-core H2H the card adds (daily cache).
+# Same keys, same compute, same TTL as the card's own read: a card shows what it would have shown, sooner. It gives way to members:
+# one read at a time, only while 2+ of the 3 history slots are free, a pause between rows. Display caches only - never a grade input.
+CARD_WARM_EVERY_S = 60          # how often the pass looks for rows whose year is near expiry
+CARD_WARM_AGE_S = 420           # a cached year older than this is re-read (HISTORY_TTL is 600)
+CARD_WARM_PAUSE_S = 0.15        # between two reads
+CARD_WARM = {"passes": 0, "reads": 0, "skipped_busy": 0, "core": 0, "errors": 0, "last_pass_s": None, "last_at": None, "rows": 0}
+
+
+def card_warm_on():
+    return os.environ.get("SCOUT_CARD_WARM", "1") != "0"
+
+
+def _shared_age(srv, key):
+    """Seconds since this shared answer was stored, or None when it is not kept (memory only, no compute)."""
+    try:
+        k = srv.smoke_ns.shared_key(key) if hasattr(srv, "smoke_ns") else key
+        with srv._RG:
+            hit = srv._RESULTS.get(k)
+        return None if not hit else time.time() - hit[0]
+    except Exception:
+        return None
+
+
+def card_warm_pass(srv, now=None, sleep=time.sleep):
+    """One pass over the CS2 board's rows: re-read each distinct year that is missing or older than CARD_WARM_AGE_S. Returns the
+    number of reads. Never raises."""
+    t0 = time.time()
+    reads = 0
+    try:
+        snap = snapshot(srv)
+        rows = list((snap or {}).get("index", {}).values())
+        CARD_WARM["rows"] = len(rows)
+        seen, cores = set(), set()
+        for x in rows:
+            if not card_warm_on():
+                break
+            nick, team, prop, scope = _nick(x), x.get("team_name") or x.get("team"), x.get("prop"), x.get("scope") or "12"
+            if not STAT_COL.get(prop):
+                continue
+            key = ("ws_hist", _norm(nick), _norm(team), prop, scope)
+            if key in seen:
+                continue
+            seen.add(key)
+            age = _shared_age(srv, key)
+            if age is not None and age < CARD_WARM_AGE_S:
+                continue
+            if getattr(_HIST_SLOTS, "_value", 3) < 2:   # members are reading: give way
+                CARD_WARM["skipped_busy"] += 1
+                sleep(1.0)
+                continue
+            full = _history(srv, x, full=True, warm_age=CARD_WARM_AGE_S) or {}   # older than the warm age: read again in place
+            reads += 1
+            CARD_WARM["reads"] += 1
+            opp = x.get("opp_name") or x.get("opponent")
+            ck = (_norm(nick), _norm(team), _norm(opp))
+            if full.get("ser") and opp and ck not in cores:
+                cores.add(ck)
+                try:                                      # the card's team-core block (h2h_core: cached per day) - read once here
+                    import h2h_core
+                    h2h_core.team_core(nick, team, opp)
+                    CARD_WARM["core"] += 1
+                except Exception:                         # noqa: BLE001
+                    pass
+            sleep(CARD_WARM_PAUSE_S)
+    except Exception:                                     # noqa: BLE001 - the next pass tries again
+        CARD_WARM["errors"] += 1
+    CARD_WARM["passes"] += 1
+    CARD_WARM["last_pass_s"] = round(time.time() - t0, 1)
+    CARD_WARM["last_at"] = round(time.time(), 1)
+    return reads
+
+
+def card_warm_forever(srv, ready=lambda: True):
+    """The card-warm thread (server.board_forever starts it). Waits for the start-up grading, then a pass a minute."""
+    while not ready():
+        time.sleep(5)
+    while True:
+        if card_warm_on():
+            card_warm_pass(srv)
+        time.sleep(CARD_WARM_EVERY_S)
