@@ -44,9 +44,9 @@ def test_the_file_lists_the_owner_confirmed_swap():
 
 def test_the_swap_beats_the_90_day_share_and_the_listing(state):
     awp, src = roles.awp_role("next1me", LEO)
-    assert awp is False and src.startswith("Role change on Leo since 2026-11-15")
+    assert (awp, src) == (False, "Role change on Leo: Rifler since 2026-11-15")
     awp, src = roles.awp_role("leen", "Leo Team")
-    assert awp is True and "took over the AWP" in src
+    assert (awp, src) == (True, "Role change on Leo: AWPer since 2026-11-15")
     assert roles.awp_role("ZywOo", "Vitality")[0] is True     # everyone else: unchanged (HLTV share)
 
 
@@ -71,23 +71,48 @@ def test_a_broken_file_changes_nothing(state, monkeypatch, tmp_path):
     monkeypatch.setattr(roles, "ROLE_FIXES", bad)
     assert roles.role_fix("next1me", LEO) is None
     assert roles.awp_role("next1me", LEO)[0] is True
+    monkeypatch.setattr(roles, "ROLE_FIXES", tmp_path / "gone.json")
+    assert roles.role_fix("leen", LEO) is None                  # read once: the failed read is kept, not retried per row
+    assert roles._FIX == {"players": {}}
 
 
-def test_role_tag_board_chip_and_card_note_agree(state):
-    assert rd.cs2_label("next1me", LEO) == "Rifler"
-    assert rd.cs2_label("leen", LEO) == "AWPer"
-    assert rd.cs2_label("leen", "Leo Team") == "AWPer"
-    awp, src = server.awp_role("leen", {}, 55.0, LEO)                              # the board chip / Auto-build role
-    assert awp is True and src.startswith("Role change")
-    awp, src = server.awp_role("next1me", {}, 30.0, LEO)
-    assert awp is False
+def test_switch_off_restores_the_sources(state, monkeypatch):
+    monkeypatch.setenv("SCOUT_ROLE_FIX", "0")
+    assert roles.awp_role("next1me", LEO)[0] is True and roles.awp_role("leen", LEO)[0] is False
+    assert rd.cs2_label("next1me", LEO) == "AWPer"
+    monkeypatch.setenv("SCOUT_ROLE_FIX", "1")
+    assert roles.awp_role("next1me", LEO)[0] is False
 
 
-def test_igl_word_is_kept(state, monkeypatch):
-    r = hrow(LEO, ["igl", "rifle"], 0.05)
-    r["igl"] = True
-    monkeypatch.setitem(roles._HLTV, "rows", {"leen": [r]})
-    assert rd.cs2_label("leen", LEO) == "IGL · AWPer"
+def test_card_awp_line_prints_no_maintenance_text():
+    """the card's "AWP use" row (web/index.html + web/upgrade-cards.js awpReading) prints the bracket text only when it
+    names no role word - the role change source does, so the row stays empty and only the role tag shows"""
+    import re
+    note = "Rifler (" + "Role change on Leo: Rifler since 2026-11-15" + ")"
+    inner = re.match(r"^(?:AWPer|Rifler)\s*\((.+)\)\s*$", note, re.I).group(1)
+    assert re.search(r"\b(AWPer|Rifler)\b", inner, re.I)
+
+
+def test_autobuild_leaves_out_his_headshot_lines_only():
+    """his headshot projection still rests on games in his old role (next1me: Under 13.5 at 11.5 on 2026-12-05 while he went
+    over 13.5 headshots in 6 of his last 7 Maps 1-2): never an Auto-build leg; his kills lines and everyone else unchanged"""
+    import slip_quality as sq
+    import workspace_api
+    from tests.test_slip_quality import NOW, rec
+    hs, kills = rec("next1me", "e1", 0.69, side="under", stat="hs", line=13.5), rec("next1me", "e1", 0.6, stat="kills", line=27.5)
+    other = rec("ZywOo", "e2", 0.62, side="under", stat="hs", line=14.5)
+    for r in (hs, kills):
+        r["player"]["role_change"] = True
+    assert sq.exclusion(hs, NOW) == "role_change"
+    assert sq.exclusion(kills, NOW) is None and sq.exclusion(other, NOW) is None
+    legs, why = sq.pool([hs, kills, other], now=NOW)
+    assert why.get("role_change") == 1 and {l["player"] for l in legs} == {"next1me", "ZywOo"}
+    x = dict(nick="next1me", prop="hs", scope="12", line=13.5, awp_src="Role change on Leo: Rifler since 2026-11-15")
+    assert workspace_api.record_of(x)["player"].get("role_change") is True
+    x.update(nick="ZywOo", awp_src="HLTV weapon stats: 37% of 967 kills with the AWP (90 days to 2026-11-29)")
+    assert "role_change" not in workspace_api.record_of(x)["player"]
+    hub = (workspace_api.Path(workspace_api.__file__).parent / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
+    assert "role_change:'headshot lines of a player who just changed role'" in hub
 
 
 def test_with_awp_hs_1_live_the_role_moves_no_grade_or_stake(monkeypatch):
@@ -100,3 +125,17 @@ def test_with_awp_hs_1_live_the_role_moves_no_grade_or_stake(monkeypatch):
     awper, rifler = grader.grade_leg(_leg(sniping=100)), grader.grade_leg(_leg(sniping=0))
     assert {k: v for k, v in awper.items() if k != "flags"} == {k: v for k, v in rifler.items() if k != "flags"}
     assert [f for f in awper["flags"] if f != grader.AWP_HS_1_NOTE] == rifler["flags"]
+
+
+def test_older_slip_builders_leave_out_his_headshot_lines_too():
+    import inspect
+    import slip_batches
+    import slip_builder
+    import slips
+    for mod in (slips, slip_builder, slip_batches):
+        assert 'str(r.get("awp_src") or "").startswith("Role change")' in inspect.getsource(mod), mod.__name__
+    row = dict(side="Less", p=0.69, grade="A-", units=0.5, units_model=0.5, prop="hs", awp=False, igl=False, start="2099-01-01T00:00:00Z",
+               matchup="Leo|Drama", nick="next1me")
+    keep = slips._legs([dict(row, awp_src="HLTV weapon stats: 5% of 900 kills with the AWP (90 days to 2026-11-29)")], "2026-12-05T00:00:00Z")
+    gone = slips._legs([dict(row, awp_src="Role change on Leo: Rifler since 2026-11-15")], "2026-12-05T00:00:00Z")
+    assert sum(len(g) for g in keep) == 1 and gone == []

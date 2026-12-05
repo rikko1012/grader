@@ -321,6 +321,8 @@ def why_excluded(r, st, model, now):
         role = r.get("awp") if r.get("prop") == "hs" else r.get("igl")
         if role is True:
             return "AWPer HS / IGL kills"
+        if r.get("prop") == "hs" and str(r.get("awp_src") or "").startswith("Role change"):
+            return "role just changed"              # rf-1205: his headshot projection still rests on games in his old role
         if role is not False:
             return "role not confirmed"
         if r.get("prop") == "hs" and r.get("awp_conf") not in ("confirmed", "measured"):

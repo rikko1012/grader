@@ -547,6 +547,7 @@ def record_of(x):
                       "best_of": x.get("bo"), "start_utc": x.get("start"), "lock_utc": x.get("lock_at"), "status": "scheduled"},
             "player": {"id": x.get("player_id"), "key": _norm(nick), "name": nick, "team": x.get("team_name") or x.get("team") or "",
                        "opponent": x.get("opp_name") or x.get("opponent") or "", "role": _role(x), **({"awper": True} if _awper(x) else {}),
+                       **({"role_change": True} if str(x.get("awp_src") or "").startswith("Role change") else {}),
                        **({"aka": aka} if (aka := _team_aka(x, (x.get("team_name") or x.get("team"), x.get("opp_name") or x.get("opponent")))) else {})},
             "market": {"stat": prop, "stat_label": STAT.get(prop, prop), "period": period, "period_label": period_label, "line_type": lt},
             "offer": {"platform": book, "platform_label": LABEL.get(book, book), "offer_id": str(x.get("id")), "revision": offer_rev(x), "revision_kind": "derived",

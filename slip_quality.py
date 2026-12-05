@@ -286,6 +286,8 @@ def exclusion(rec, now, feeds=None, research_ok=False):
         return "degenerate"
     if not slip_team(rec):
         return "team"
+    if sport == "cs2" and (rec.get("market") or {}).get("stat") == "hs" and (rec.get("player") or {}).get("role_change"):
+        return "role_change"                        # rf-1205: his headshot projection still rests on games in his old role
     grade = sc.get("grade")
     if sport == "cs2":
         if (sc.get("validation") or {}).get("kind") != "live" or grade not in CS2_GRADES:

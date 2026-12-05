@@ -47,7 +47,9 @@ def _legs(rows, now_iso):
                 or r.get("unavailable")         # the feed does not offer this side
                 or not units_all.staked(r) or (r.get("start") and r["start"] <= now_iso)    # ua-1: the model's stake
                 # role-sensitive props need a confirmed role: HS only for confirmed non-AWPers, kills only for confirmed non-IGLs
-                or (r.get("prop") == "hs" and r.get("awp") is not False) or (r.get("prop") == "kills" and r.get("igl") is not False)):
+                or (r.get("prop") == "hs" and r.get("awp") is not False) or (r.get("prop") == "kills" and r.get("igl") is not False)
+                # rf-1205: a just-changed role - his headshot projection still rests on games in his old role
+                or (r.get("prop") == "hs" and str(r.get("awp_src") or "").startswith("Role change"))):
             continue
         m = (r.get("matchup") or f"{r.get('team')}|{r.get('opponent')}") + "|" + (r.get("start") or "")
         by.setdefault(m, []).append(dict(r, _m=m, _nick=(r.get("nick") or r.get("player") or "").lower()))

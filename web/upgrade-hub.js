@@ -2034,7 +2034,7 @@ export function mount(C) {
   const STAGE_WORDS={
     readable:{invalid:'that could not be read from the feed'},
     eligible:{held:'with the grade held',contained:'with the letter held',feed:'on a delayed book feed',started:'starting within 2 minutes',side:'where the book does not offer Grader’s side',
-      settle:'that cannot be settled',chance:'with no published chance',degenerate:'with a projection far from the line',team:'with no team on the feed',grade:'graded below the slip cut',
+      settle:'that cannot be settled',chance:'with no published chance',degenerate:'with a projection far from the line',team:'with no team on the feed',grade:'graded below the slip cut',role_change:'headshot lines of a player who just changed role',
       stake:'with no CS2 stake',no_stake:'at 0U on the board',research:'from a sport not ticked',invalid:'that could not be read',platform:'not on a pick’em book',sport:'from an unsupported sport'},
     trackable:{no_forecast:'with no saved forecast to track',settle:'that cannot be settled'},
     fresh:{feed:'from a source not refreshed in the last 2 minutes',stale:'from a source past its refresh limit'},

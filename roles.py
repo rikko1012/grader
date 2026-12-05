@@ -164,20 +164,31 @@ FIX_DAYS = 90
 _FIX = {}
 
 
+def _fixes():
+    """role_overrides.json's players, read once; a missing or broken file = no changes (and is not re-read per call)."""
+    if "players" not in _FIX:
+        try:
+            _FIX["players"] = json.loads(ROLE_FIXES.read_text(encoding="utf-8")).get("players") or {}
+        except (OSError, ValueError, AttributeError):
+            _FIX["players"] = {}
+    return _FIX["players"]
+
+
 def role_fix(nick, team, today=None):
     """(True = AWPer / False = rifler, source text) from role_overrides.json while the change applies, else None.
-    Needs a real board team (an empty / "ex-" team would match any namesake). Never raises."""
+    Needs a real board team (an empty / "ex-" team would match any namesake). SCOUT_ROLE_FIX=0 (read per call) turns it
+    off: roles come from HLTV + Liquipedia again. Never raises."""
     try:
         from datetime import date, timedelta
+        if os.environ.get("SCOUT_ROLE_FIX", "1").strip() == "0":
+            return None
         if not team or not _norm(team) or str(team).strip().lower().startswith("ex-"):
             return None
-        if "players" not in _FIX:
-            _FIX["players"] = json.loads(ROLE_FIXES.read_text(encoding="utf-8")).get("players") or {}
         day = today or date.today()
-        for f in _FIX["players"].get(_norm(nick)) or ():
+        for f in _fixes().get(_norm(nick)) or ():
             since = date.fromisoformat(f["since"])
             if f.get("teams") and _team_ok(team, f["teams"]) and since <= day < since + timedelta(days=FIX_DAYS):
-                return bool(f["awper"]), f"Role change on {f['teams'][0]} since {f['since']}: {f['why']}"
+                return bool(f["awper"]), f"Role change on {f['teams'][0]}: {'AWPer' if f['awper'] else 'Rifler'} since {f['since']}"
     except Exception:
         pass
     return None

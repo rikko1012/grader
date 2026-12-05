@@ -328,28 +328,34 @@
 - **Rollback:** `SCOUT_UNITS_ALL=0` (read per call, joins every cache key it changes): the exact pre-ua-1 output
   (tests/test_units_all_1130.py compares it with origin/main 0ea6178a's own output).
 
-## `db956e4f15` — rf-1205: confirmed role changes first (owner 2026-12-05; branch claude/role-fix-1205)
+## `7cea16b4e9` — rf-1205: confirmed role changes first (owner 2026-12-05; branch claude/role-fix-1205)
 
 - **Why:** owner: "Why is our data not picking up that next1me is now rifler and leen is now awper". Both sources had the
   old roles on 2026-12-05. HLTV's weapon stats (player_awp) cover 90 days: next1me 32% of 1,761 kills with the AWP, leen 9%
-  of 1,754 (window Aug 31 - Nov 29; these two rows were last scraped Nov 29). Liquipedia (player_roles, read Dec 5) still
+  of 1,754 (window Aug 31 - Nov 29). These two rows were last scraped Nov 29, and 621 of 862 players active in the last 7
+  days had weapon rows over 5 days old (scraper refresh, outside this repo). Liquipedia (player_roles, read Dec 5) still
   listed next1me 'awp' and leen 'rifle'. HLTV per-map headshots date the swap to 2026-11-15: leen's share fell from
   ~64% (Nov 4-13) to ~27% (last 8 maps), next1me's rose from ~40% to ~55%.
 - **Change:** `roles.role_fix` reads `role_overrides.json` (confirmed changes) before HLTV's AWP share and Liquipedia. It
   applies only on the listed teams (exact names / hltv.same_team variants), never with an empty or "ex-" team, and only
   for 90 days from `since`, when HLTV's 90-day window holds the new role only. The role tag (role_display.cs2_label), the
-  board chip and Auto-build's AWPer-headshot leg filter (server.awp_role), and the card's AWP line (cs2_scout gate) all
-  read it, so they agree. A missing or broken file changes nothing.
+  board chip (server.awp_role) and the card gate (cs2_scout) all read it, so they agree. Source text
+  "Role change on Leo: Rifler since 2026-11-15"; the card's "AWP use" row prints nothing for it (it names a role word).
+  A missing or broken file = no change, read once.
+- **Auto-build:** a CS2 headshot line of a player with an active role change is never a leg (`slip_quality.exclusion`
+  "role_change"). His headshot projection still rests on games in his old role: on 2026-12-05 next1me's Maps 1-2 headshot
+  line 13.5 was graded Under (projection 11.5, 69%) while he went over 13.5 in 6 of his last 7 Maps 1-2. His kills lines
+  and everyone else are unchanged.
 - **Grades:** none move. The role reaches grading only through Gate A (`d["sniping"]`). With awp-hs-1 live
   (`CS2_AWP_HS_LIFT` on) an AWPer and a rifler on the same line get identical side, chance, letter, projection and units;
-  only the hidden Gate A note differs (tests/test_role_fix_1205.py). The headshot projection itself still comes from his
-  history, which includes his AWP games; that is model work, not part of this change.
+  only the hidden Gate A note differs (tests/test_role_fix_1205.py). The headshot projection mixing roles is model work.
 - **Not an automatic detector:** a recent-headshot rule was checked and rejected. Over the last 8 maps, 22 HLTV-labelled
   AWPers had headshot shares of 46% or more (ZywOo 53%, mdl 56%), so headshots alone cannot tell next1me's swap from an
   AWPer's normal spread.
-- **Tag:** `c1cbd15d33` -> `db956e4f15` (roles.py is hashed). Exact edits: tests/role_fix_1205_frozen_edits.json.
+- **Tag:** `c1cbd15d33` -> `7cea16b4e9` (roles.py is hashed). Exact edits: tests/role_fix_1205_frozen_edits.json.
   role_overrides.json is role data like the Liquipedia cache, not hashed.
-- **Rollback:** revert the release commit, or empty `players` in role_overrides.json (roles back to HLTV + Liquipedia).
+- **Rollback:** Render env `SCOUT_ROLE_FIX=0` (read per call; roles back to HLTV + Liquipedia, the role-change
+  Auto-build rule goes with it), or revert the release commit.
 
 ## `c1cbd15d33` — hltv-only-1205: BO3.gg removed, CS2 reads the HLTV database only (owner order 2026-12-05; branch claude/hltv-only-1205)
 

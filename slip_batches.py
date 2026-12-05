@@ -141,6 +141,8 @@ def eligible(rows, now=None, model=None, controls=CONTROLS):
         role = r.get("awp") if r.get("prop") == "hs" else r.get("igl")
         if role is True:
             out("AWPer HS / IGL kills"); continue
+        if r.get("prop") == "hs" and str(r.get("awp_src") or "").startswith("Role change"):
+            out("role just changed"); continue     # rf-1205: his headshot projection still rests on games in his old role
         if role is not False:
             out("role not confirmed"); continue
         if r.get("prop") == "hs" and r.get("awp_conf") not in ("confirmed", "measured"):
