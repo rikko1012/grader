@@ -5201,6 +5201,7 @@ def _health_diagnostics():
                                        "whop_signin": {"on": whop_auth.enabled(), "recent_errors": whop_auth.LAST_ERRORS[-3:]},
                                        "memory_mb": memory_mb(), "threads": threading.active_count(),
                                        "hltv": _hltv_status(public=True),
+                                       "bo3_access": bo3.access_status(),        # br-1205: refusals / stored copies served
                                        "memory": _memory_report(),
                                        "caches": {"results": len(_RESULTS), "contexts": len(cs2_scout._CONTEXT),
                                                   "scoreboards": len(bo3._MEM), "expiring": len(bo3._TMEM)},
