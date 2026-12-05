@@ -192,6 +192,14 @@ def test_26_post_on_a_kept_alive_handler_does_not_count_idle_time(site):  # noqa
 def test_27_search_prefix_shortcut_keeps_the_size_bound(site, monkeypatch):  # noqa: F811
     import hltv
     monkeypatch.setattr(hltv, "search_players", lambda *a, **k: None)          # HLTV index unavailable
+
+    class _NoNetBO3:                    # BO3.gg answers GitHub runners with 403 since 2026-12-05; the bound is the point
+        def search_players(self, *a, **k):
+            return {"results": []}
+
+        def close(self):
+            pass
+    monkeypatch.setattr(server, "BO3", _NoNetBO3)
     cache = {f"q{i}": (time.time(), b"{}", 0, []) for i in range(20001)}
     cache["zq"] = (time.time(), b'{"results": []}', 1, [{"nick": "zqx1", "name": ""}])
     monkeypatch.setattr(server, "_SEARCH", cache)

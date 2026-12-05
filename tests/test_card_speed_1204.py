@@ -304,3 +304,20 @@ def test_card_warm_keeps_player_maps_fresh_with_the_same_bytes(env, monkeypatch)
     monkeypatch.setattr(workspace_api, "PMAPS_TTL", 120)
     st, after = _get(env.port, path, {"Cookie": f"{whop_auth.COOKIE}=good-m3"})
     assert st == 200 and after == direct
+
+
+def test_client_paint_does_one_layout_and_reads_first():
+    """ct-1204c: the card read starts before the board / card repaint; the dock check and the name fit run on the next frame (one
+    layout per card paint, not one per reader); one kept date formatter; researchDoc is always a promise."""
+    hub = (WEB / "upgrade-hub.js").read_text(encoding="utf-8")
+    i = hub.index("async function selectDetail(id)")
+    body = hub[i:i + 900]
+    assert body.index("const pending=C.researchDoc(r)") < body.index("paintBoard();paintDetail();")
+    pl = (WEB / "v3" / "player.js").read_text(encoding="utf-8")
+    w = pl[pl.index("function watchAdd(box)"):]
+    w = w[:w.index("\n  }\n")]
+    assert "dockCheck();" not in w and "requestAnimationFrame(dockCheck)" in w
+    assert "      fitName(h3);" not in pl and "refitSoon();          /* ct-1204c" in pl
+    up = (WEB / "upgrade.js").read_text(encoding="utf-8")
+    assert "SHORT_FMT = SHORT_FMT || new Intl.DateTimeFormat([], { month: \"short\", day: \"numeric\" })" in up
+    assert "try { return researchShared(rec); } catch (e) { return Promise.reject(e); }" in up

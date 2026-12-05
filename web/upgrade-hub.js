@@ -1294,9 +1294,11 @@ export function mount(C) {
     const r=rec(id), parent=rec(H.expanded);
     if(!r||!parent||!C.siblings(parent).some(x=>key(x)===id))return;
     H.detail=id;H.detailDoc=null;H.detailState='loading';H.detailReload=null;
+    /* ct-1204c (card speed): the read starts before the board and the card repaint, so the network runs while they paint */
+    const pending=C.researchDoc(r);pending.catch(()=>{});
     const seq=++H.detailSeq;paintBoard();paintDetail();
     try {
-      const doc=await C.researchDoc(r);
+      const doc=await pending;
       if(seq!==H.detailSeq)return;
       H.detailDoc=doc;H.detailState='ready';
     } catch(e){if(seq!==H.detailSeq)return;H.detailState='error';}
