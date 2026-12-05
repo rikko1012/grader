@@ -1,0 +1,12 @@
+{
+ "roles.py": [
+  [
+   "_HLTV = {\"at\": 0.0, \"rows\": {}}\n",
+   "_HLTV = {\"at\": 0.0, \"rows\": {}}\n\n# rf-1205 (owner 2026-12-05: \"next1me is now rifler and leen is now awper\"): HLTV's weapon stats cover 90 days and\n# Liquipedia can lag a swap by weeks, so a confirmed role change (role_overrides.json) is used first - team-matched, and\n# only until FIX_DAYS after the change, when the 90-day window holds games in the new role only.\nROLE_FIXES = Path(__file__).with_name(\"role_overrides.json\")\nFIX_DAYS = 90\n_FIX = {}\n\n\ndef role_fix(nick, team, today=None):\n    \"\"\"(True = AWPer / False = rifler, source text) from role_overrides.json while the change applies, else None.\n    Needs a real board team (an empty / \"ex-\" team would match any namesake). Never raises.\"\"\"\n    try:\n        from datetime import date, timedelta\n        if not team or not _norm(team) or str(team).strip().lower().startswith(\"ex-\"):\n            return None\n        if \"players\" not in _FIX:\n            _FIX[\"players\"] = json.loads(ROLE_FIXES.read_text(encoding=\"utf-8\")).get(\"players\") or {}\n        day = today or date.today()\n        for f in _FIX[\"players\"].get(_norm(nick)) or ():\n            since = date.fromisoformat(f[\"since\"])\n            if f.get(\"teams\") and _team_ok(team, f[\"teams\"]) and since <= day < since + timedelta(days=FIX_DAYS):\n                return bool(f[\"awper\"]), f\"Role change on {f['teams'][0]} since {f['since']}: {f['why']}\"\n    except Exception:\n        pass\n    return None\n"
+  ],
+  [
+   "    \"\"\"(True / False / None, source): HLTV AWP share of kills first, then Liquipedia roles.\"\"\"\n    h = _hltv(nick, team_name)\n",
+   "    \"\"\"(True / False / None, source): a confirmed role change first (role_fix), then HLTV AWP share of kills, then\n    Liquipedia roles.\"\"\"\n    fx = role_fix(nick, team_name)\n    if fx is not None:\n        return fx\n    h = _hltv(nick, team_name)\n"
+  ]
+ ]
+}

@@ -1,0 +1,15 @@
+{
+  "about": "Confirmed CS2 role changes (roles.role_fix, rf-1205). Used before HLTV's 90-day AWP share and Liquipedia, only on the listed teams, for 90 days from 'since' (then HLTV's window holds the new role only). Keys are lower-case nicks with only a-z0-9. 'since' = the player's first HLTV match in the new role.",
+  "players": {
+    "next1me": [
+      {"teams": ["Leo", "Leo Team"], "awper": false, "since": "2026-11-15",
+       "confirmed": "owner 2026-12-05",
+       "why": "leen took over the AWP; HLTV's 90-day weapon stats still count next1me's earlier AWP games"}
+    ],
+    "leen": [
+      {"teams": ["Leo", "Leo Team"], "awper": true, "since": "2026-11-15",
+       "confirmed": "owner 2026-12-05",
+       "why": "took over the AWP from next1me; HLTV's 90-day weapon stats still count his earlier rifle games"}
+    ]
+  }
+}

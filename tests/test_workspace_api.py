@@ -1691,12 +1691,15 @@ def test_model_hash_files_are_untouched():
     # hltv-only-1205 (2026-12-05, owner order: BO3.gg removed; model tag c1cbd15d33, MODEL_VERSIONS.md): cs2_scout.py and
     # bo3.py carry exactly the recorded edits (tests/hltv_only_1205_frozen_edits.json) - with them each equals the baseline
     hltv1205 = json.loads((ROOT / "tests" / "hltv_only_1205_frozen_edits.json").read_text(encoding="utf-8"))
-    strict = [f for f in files if f not in ("cs2_scout.py", "bo3.py")]
+    # rf-1205 (2026-12-05, owner: "next1me is now rifler and leen is now awper"; MODEL_VERSIONS.md): roles.py carries exactly
+    # the recorded edits (tests/role_fix_1205_frozen_edits.json: role_fix + its call in awp_role) - with them it equals the baseline
+    rf1205 = json.loads((ROOT / "tests" / "role_fix_1205_frozen_edits.json").read_text(encoding="utf-8"))
+    strict = [f for f in files if f not in ("cs2_scout.py", "bo3.py", "roles.py")]
     assert subprocess.run(["git", "diff", "--exit-code", "--quiet", "4877218", "--", *strict], cwd=ROOT).returncode == 0
-    for name in ("cs2_scout.py", "bo3.py"):
+    for name, edits in (("cs2_scout.py", hltv1205), ("bo3.py", hltv1205), ("roles.py", rf1205)):
         base = subprocess.run(["git", "show", f"4877218:{name}"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
                               check=True).stdout
-        for old_, new_ in hltv1205[name]:
+        for old_, new_ in edits[name]:
             assert base.count(old_) == 1, name
             base = base.replace(old_, new_)
         assert base == (ROOT / name).read_text(encoding="utf-8"), name

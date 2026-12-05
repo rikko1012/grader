@@ -250,7 +250,9 @@ def test_frozen_files_untouched():
                 # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
                 "cs2_scout.py": "c2a4c0a8ec360f8f50e547df2153e595d2c79caf",
                 "bo3.py": "12dfd66443b74b58a08d60566b43721c9b851721",
-                "picklog.py": "879c9cba919ae454813e7b238a42bbb9dbfca6da"}
+                "picklog.py": "879c9cba919ae454813e7b238a42bbb9dbfca6da",
+                # rf-1205 (owner 2026-12-05: confirmed role changes first, role_overrides.json; MODEL_VERSIONS.md)
+                "roles.py": "3876ee953671ce54a43376a5e72ba334cd0f5c23"}
     changed = [p for p in out.stdout.split() if p]
     for p in list(changed):
         blob = subprocess.run(["git", "rev-parse", "HEAD:" + p], cwd=root, capture_output=True, text=True).stdout.strip()

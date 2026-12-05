@@ -218,6 +218,11 @@ def cs2_label(nick, team, own_teams=(), benched=False, stat=None):
             return None
         if listing and listing[1] and not (stat or {}).get("igl") and _igl_contested(nick, used):
             listing = (listing[0], False)             # two or more listed IGLs on this team, none picked: no IGL word
+        for t in dict.fromkeys([team, *(own_teams or ())]):
+            fx = roles.role_fix(nick, t) if _usable_team(t) else None
+            if fx is not None:                        # rf-1205: a confirmed role change beats the lagging listing / stats;
+                igl = bool((stat or {}).get("igl")) or bool(listing and listing[1])   # the IGL word stays as listed
+                return combine((["AWPer" if fx[0] else "Rifler"], igl), None, None)
         share = _share_for(nick, used) if used else None
         return combine(listing, stat, share)
     except Exception:

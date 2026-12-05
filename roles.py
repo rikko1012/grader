@@ -156,6 +156,32 @@ HLTV_TTL = 30 * 60
 AWP_SHARE, RIFLE_SHARE, AWP_MIN_KILLS = 0.25, 0.10, 100   # share of kills with the AWP (90 days)
 _HLTV = {"at": 0.0, "rows": {}}
 
+# rf-1205 (owner 2026-12-05: "next1me is now rifler and leen is now awper"): HLTV's weapon stats cover 90 days and
+# Liquipedia can lag a swap by weeks, so a confirmed role change (role_overrides.json) is used first - team-matched, and
+# only until FIX_DAYS after the change, when the 90-day window holds games in the new role only.
+ROLE_FIXES = Path(__file__).with_name("role_overrides.json")
+FIX_DAYS = 90
+_FIX = {}
+
+
+def role_fix(nick, team, today=None):
+    """(True = AWPer / False = rifler, source text) from role_overrides.json while the change applies, else None.
+    Needs a real board team (an empty / "ex-" team would match any namesake). Never raises."""
+    try:
+        from datetime import date, timedelta
+        if not team or not _norm(team) or str(team).strip().lower().startswith("ex-"):
+            return None
+        if "players" not in _FIX:
+            _FIX["players"] = json.loads(ROLE_FIXES.read_text(encoding="utf-8")).get("players") or {}
+        day = today or date.today()
+        for f in _FIX["players"].get(_norm(nick)) or ():
+            since = date.fromisoformat(f["since"])
+            if f.get("teams") and _team_ok(team, f["teams"]) and since <= day < since + timedelta(days=FIX_DAYS):
+                return bool(f["awper"]), f"Role change on {f['teams'][0]} since {f['since']}: {f['why']}"
+    except Exception:
+        pass
+    return None
+
 
 def refresh_hltv():
     """Bulk-load roles + AWP share from the scraper's database (30-minute cache). Never raises."""
@@ -288,7 +314,11 @@ def igl_role(nick, team_name):
 
 
 def awp_role(nick, team_name):
-    """(True / False / None, source): HLTV AWP share of kills first, then Liquipedia roles."""
+    """(True / False / None, source): a confirmed role change first (role_fix), then HLTV AWP share of kills, then
+    Liquipedia roles."""
+    fx = role_fix(nick, team_name)
+    if fx is not None:
+        return fx
     h = _hltv(nick, team_name)
     if h and h.get("awp_share") is not None and (h.get("kills") or 0) >= AWP_MIN_KILLS:
         sh = h["awp_share"]
