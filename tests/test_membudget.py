@@ -53,7 +53,8 @@ def test_minute_samples_are_bounded_and_track_peaks(monkeypatch):
 def test_memory_report_shape():
     import server
     m = server._memory_report()
-    assert set(m["caches"]) == {"bo3_finished", "bo3_expiring", "contexts", "results"} and "server_rss_mb" in m
+    # hltv_source: the HLTV-only data client's cache (hltv-only-1205; None until the module is imported)
+    assert set(m["caches"]) == {"bo3_finished", "bo3_expiring", "contexts", "results", "hltv_source"} and "server_rss_mb" in m
 
 
 def test_slip_leg_rejected_when_side_not_offered(monkeypatch):
