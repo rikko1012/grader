@@ -154,6 +154,9 @@ def refresh(players):
 # ---- the HLTV scraper's database (read from here, not hltv.py: hltv.py is part of the grader's version tag)
 HLTV_TTL = 30 * 60
 AWP_SHARE, RIFLE_SHARE, AWP_MIN_KILLS = 0.25, 0.10, 100   # share of kills with the AWP (90 days)
+# rr-1205 (owner 2026-12-05: "You need to be reading this week of data"): the scraper's last-7-days weapon page
+# (player_awp_recent) decides first - same share bands, at least RECENT_MIN_KILLS kills, read within RECENT_MAX_AGE days
+RECENT_MIN_KILLS, RECENT_MAX_AGE = 60, 3
 _HLTV = {"at": 0.0, "rows": {}}
 
 # rf-1205 (owner 2026-12-05: "next1me is now rifler and leen is now awper"): HLTV's weapon stats cover 90 days and
@@ -208,19 +211,25 @@ def refresh_hltv():
         con = hltv._connect()
         try:
             with con.cursor() as cur:
+                cur.execute("SELECT to_regclass('player_awp_recent') IS NOT NULL")
+                recent = bool(cur.fetchone()[0])        # rr-1205: the scraper's last-7-days view (older scrapers: none)
                 cur.execute("""SELECT p.name, r.hltv_team, r.wiki_title, r.roles, r.is_igl, r.is_awper, r.team_match,
-                                      r.updated_at, a.kills, a.awp_kills, a.awp_share, a.end_date
+                                      r.updated_at, a.kills, a.awp_kills, a.awp_share, a.end_date, %s
                                FROM players p
                                LEFT JOIN player_roles r USING (playerid)
-                               LEFT JOIN player_awp a USING (playerid)
-                               WHERE r.playerid IS NOT NULL OR a.playerid IS NOT NULL""")
+                               LEFT JOIN player_awp a USING (playerid) %s
+                               WHERE r.playerid IS NOT NULL OR a.playerid IS NOT NULL""" % (
+                    ("w.kills, w.awp_share, w.end_date", "LEFT JOIN player_awp_recent w USING (playerid)") if recent
+                    else ("NULL, NULL, NULL", "")))
                 rows = {}
-                for (name, team, wiki, roles_, igl, awper, tmatch, upd, kills, awpk, share, end) in cur.fetchall():
+                for (name, team, wiki, roles_, igl, awper, tmatch, upd, kills, awpk, share, end, wk, wshare, wend) in cur.fetchall():
                     rows.setdefault(_norm(name), []).append(dict(
                         team=team, wiki=wiki, roles=[x.strip() for x in (roles_ or "").split(",") if x.strip()],
                         igl=igl, awper=awper, team_match=tmatch, updated=str(upd)[:10] if upd else None,
                         kills=kills, awp_kills=awpk, awp_share=float(share) if share is not None else None,
-                        end=str(end) if end else None))
+                        end=str(end) if end else None,
+                        week_kills=wk, week_share=float(wshare) if wshare is not None else None,
+                        week_end=str(wend) if wend else None))
         finally:
             con.close()
         _HLTV.update(rows=rows, at=time.time())
@@ -324,12 +333,55 @@ def igl_role(nick, team_name):
     return None, "unknown - no Liquipedia role listing found"
 
 
-def awp_role(nick, team_name):
-    """(True / False / None, source): a confirmed role change first (role_fix), then HLTV AWP share of kills, then
-    Liquipedia roles."""
+def week_role(nick, team_name, today=None):
+    """(True = AWPer / False = rifler, source) from HLTV's last-7-days weapon page (rr-1205), or None: too few kills
+    (RECENT_MIN_KILLS), read more than RECENT_MAX_AGE days ago, or a share between the bands. SCOUT_ROLE_WEEK=0 (read per
+    call) turns it off: roles come from the 90-day stats and Liquipedia again. Never raises."""
+    try:
+        from datetime import date, timedelta
+        if os.environ.get("SCOUT_ROLE_WEEK", "1").strip() == "0":
+            return None
+        h = _hltv(nick, team_name)
+        if not h or h.get("week_share") is None or (h.get("week_kills") or 0) < RECENT_MIN_KILLS or not h.get("week_end"):
+            return None
+        if date.fromisoformat(h["week_end"]) < (today or date.today()) - timedelta(days=RECENT_MAX_AGE):
+            return None
+        sh = h["week_share"]
+        if RIFLE_SHARE < sh < AWP_SHARE:
+            return None
+        return sh >= AWP_SHARE, f"HLTV weapon stats this week: {sh:.0%} of {h['week_kills']} kills with the AWP (7 days to {h['week_end']})"
+    except Exception:
+        return None
+
+
+def changed_role(nick, team_name):
+    """(True / False, source) when the player's role changed: a confirmed change (role_fix), or this week's HLTV weapon
+    stats naming the other role than the 90-day stats / Liquipedia do (source starts "Role change"). Else None."""
     fx = role_fix(nick, team_name)
     if fx is not None:
         return fx
+    wk = week_role(nick, team_name)
+    if wk is not None:
+        old = _sources_role(nick, team_name)[0]
+        if old is not None and old != wk[0]:
+            return wk[0], "Role change: " + wk[1]
+    return None
+
+
+def awp_role(nick, team_name):
+    """(True / False / None, source): a confirmed role change first (role_fix), then this week's HLTV AWP share
+    (week_role), then the 90-day HLTV AWP share, then Liquipedia roles."""
+    ch = changed_role(nick, team_name)
+    if ch is not None:
+        return ch
+    wk = week_role(nick, team_name)
+    if wk is not None:
+        return wk
+    return _sources_role(nick, team_name)
+
+
+def _sources_role(nick, team_name):
+    """the role before this week's numbers: HLTV 90-day AWP share, then Liquipedia"""
     h = _hltv(nick, team_name)
     if h and h.get("awp_share") is not None and (h.get("kills") or 0) >= AWP_MIN_KILLS:
         sh = h["awp_share"]

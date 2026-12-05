@@ -215,8 +215,8 @@ def cs2_label(nick, team, own_teams=(), benched=False, stat=None):
                 used = t
                 break
         for t in dict.fromkeys([team, *(own_teams or ())]):
-            fx = roles.role_fix(nick, t) if _usable_team(t) else None
-            if fx is not None:                        # rf-1205: a confirmed role change beats the lagging listing / stats
+            fx = roles.changed_role(nick, t) if _usable_team(t) else None
+            if fx is not None:                        # rf-1205 / rr-1205: a role change (confirmed, or this week's HLTV stats) beats the lagging listing / stats
                 igl = bool((stat or {}).get("igl")) or bool(listing and listing[1] and not _igl_contested(nick, used))
                 return combine((["AWPer" if fx[0] else "Rifler"], igl), None, None)   # the IGL word stays as listed
         if not listing and not stat:

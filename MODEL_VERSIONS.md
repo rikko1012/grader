@@ -328,6 +328,25 @@
 - **Rollback:** `SCOUT_UNITS_ALL=0` (read per call, joins every cache key it changes): the exact pre-ua-1 output
   (tests/test_units_all_1130.py compares it with origin/main 0ea6178a's own output).
 
+## `5530e875ab` — rr-1205: this week's HLTV weapon stats decide roles first (owner 2026-12-05; branch claude/role-recent-1205)
+
+- **Why:** owner: "You need to be reading this week of data". After a fresh read on Dec 5 the 90-day weapon page still had
+  next1me at 28.7% AWP kills and leen at 12.9%, three weeks after they swapped (Nov 15): a 90-day window needs months.
+- **Data (scraper rikko1012/hltv-scraper, weapons-recent-1205):** after each player's 90-day weapon page the scraper reads the
+  same page for the last 7 days into `player_weapon_kills_recent` (view `player_awp_recent`). The grader reads the view when
+  it exists (`to_regclass`); an older database loads as before.
+- **Rule (roles.week_role):** this week's share decides first, with the same bands as the 90-day share (>= 25% AWPer,
+  <= 10% rifler), at least 60 kills (about two series) and read within 3 days; otherwise the 90-day share, then Liquipedia.
+  The confirmed list (role_overrides.json) still comes first.
+- **Role change (roles.changed_role):** when this week's role is the other role than the 90-day stats / Liquipedia give, the
+  source reads "Role change: HLTV weapon stats this week: ...". The role tag follows it, and the player's headshot lines show
+  no side, chance, letter or projection and are no Auto-build leg (rf-1205's hold, now automatic). The change ends when the
+  90-day stats catch up.
+- **Grades:** none move (awp-hs-1 live: the role only changes the hidden Gate A note). Tag `7cea16b4e9` -> `5530e875ab`;
+  exact roles.py edits in tests/role_fix_1205_frozen_edits.json.
+- **Rollback:** Render env `SCOUT_ROLE_WEEK=0` (read per call: this week's stats off, roles from 90 days + Liquipedia;
+  `SCOUT_ROLE_FIX=0` separately turns off the confirmed list), or revert the release commit.
+
 ## `7cea16b4e9` — rf-1205: confirmed role changes first (owner 2026-12-05; branch claude/role-fix-1205)
 
 - **Why:** owner: "Why is our data not picking up that next1me is now rifler and leen is now awper". Both sources had the

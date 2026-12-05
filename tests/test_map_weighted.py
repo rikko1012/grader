@@ -29,7 +29,7 @@ from tests.test_audit13_grader import _base, _hs
 ROOT = Path(__file__).resolve().parent.parent
 NOW = tv.NOW
 CAP, START = tv.CAP, tv.START
-FROZEN_TAG = "7cea16b4e9"          # rf-1205 (2026-12-05): confirmed role changes first (roles.role_fix); was c1cbd15d33
+FROZEN_TAG = "5530e875ab"          # rr-1205 (2026-12-05): this week's HLTV weapon stats decide roles first; was 7cea16b4e9
 HASHED = ("grader.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "scope.py", "hltv_store.py",
           "market_odds.py", "thunderpick.py", "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py",
           "cm1.py", "cm2.py", "cm2_model.json", "cs2_source.py", "hltv_source.py")

@@ -1692,7 +1692,7 @@ def test_model_hash_files_are_untouched():
     # bo3.py carry exactly the recorded edits (tests/hltv_only_1205_frozen_edits.json) - with them each equals the baseline
     hltv1205 = json.loads((ROOT / "tests" / "hltv_only_1205_frozen_edits.json").read_text(encoding="utf-8"))
     # rf-1205 (2026-12-05, owner: "next1me is now rifler and leen is now awper"; MODEL_VERSIONS.md): roles.py carries exactly
-    # the recorded edits (tests/role_fix_1205_frozen_edits.json: role_fix + its call in awp_role) - with them it equals the baseline
+    # the recorded edits (tests/role_fix_1205_frozen_edits.json: role_fix, rr-1205 week_role / changed_role, their calls) - with them it equals the baseline
     rf1205 = json.loads((ROOT / "tests" / "role_fix_1205_frozen_edits.json").read_text(encoding="utf-8"))
     strict = [f for f in files if f not in ("cs2_scout.py", "bo3.py", "roles.py")]
     assert subprocess.run(["git", "diff", "--exit-code", "--quiet", "4877218", "--", *strict], cwd=ROOT).returncode == 0
