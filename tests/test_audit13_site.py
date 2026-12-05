@@ -3,6 +3,7 @@ per confirmed finding. Every upstream is a stub - no network, no database."""
 import email.message
 import io
 import json
+import re
 import os
 import sys
 import threading
@@ -234,7 +235,7 @@ def test_unexpected_failure_shows_a_reference_not_the_upstream_error(site):
     site.setattr(server, "BO3", B)
     site.setattr(hltv, "search_players", lambda q, n=8: None)
     h = get("/api/search?q=auditnobody")
-    txt = json.dumps(h.body())
+    txt = re.sub(r"\(ref [^)]*\)", "(ref)", json.dumps(h.body()))  # the random reference id can itself contain "443"
     assert h.code == 503                                             # an unreachable upstream: the page retries it itself
     assert "bo3.gg" not in txt and "443" not in txt and "getaddrinfo" not in txt and "https" not in txt
     assert "(ref " in h.body()["error"] and "try again" in h.body()["error"]

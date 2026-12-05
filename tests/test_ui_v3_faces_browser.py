@@ -225,7 +225,9 @@ def test_v3_slip_legs_show_pictures(browser, env, monkeypatch, tmp_path, size, t
         sel = "#hub-studio-body .u-leg, #hub-slip-content .u-leg"
         p.wait_for_selector(sel, state="attached", timeout=20000)
         p.wait_for_selector(":is(#hub-studio-body,#hub-slip-content) .u-leg .v3f .v3f-img.is-in", state="attached", timeout=15000)
-        assert p.evaluate(f"[...document.querySelectorAll('{sel}')].some(l => l.getBoundingClientRect().width && l.querySelector('.v3f-img'))")
+        # a slow runner lays the slip out a moment after the pictures attach: wait for a drawn leg with its picture
+        p.wait_for_function(f"[...document.querySelectorAll('{sel}')].some(l => l.getBoundingClientRect().width && l.querySelector('.v3f-img'))",
+                            timeout=10000)
         same_origin_only(p)
         no_h_scroll(p)
         shot(p, f"slips-{size['width']}-{theme}")
