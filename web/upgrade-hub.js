@@ -834,12 +834,33 @@ export function mount(C) {
     const r=p.first,watched=H.watch.includes(playerKey(r));
     return `<tr class="h-player-row h-span-row" data-player="${esc(p.key)}"><td colspan="${cols}"><div class="h-player-head">${faceOf(r,24)}<b>${esc(r.player.name)}</b>${rowRole(r)}<span>${esc(r.player.team)}${r.player.opponent?` vs ${esc(r.player.opponent)}`:''} · ${SPORTS[r.sport]}</span><small>${plural(p.props.length,'prop')} · ${plural(p.lines,'line')}</small><button class="h-star" data-hub="watch" data-id="${esc(key(r))}" aria-label="Watch ${esc(r.player.name)}" aria-pressed="${watched}">${watched?'★':'☆'}</button></div></td></tr>`;
   }
+  /* ct-1204d (card speed): a prop group's line keys as the board last drew them, so markOpen can tell a group row its line is open */
+  const LINES_OF=new Map();
+  /* ct-1204d (card speed): opening, switching or closing a card changes only which board row reads open. The rows are marked in
+     place (the full board rebuild took ~100 ms of the click on live, Dec 5); false = the open row is not drawn, so the caller
+     repaints the board as before. Display only. */
+  function markOpen() {
+    const box=$('hub-rows');
+    if(!isOpen()||H.section!=='board'||!box)return true;
+    const want=H.expanded;
+    let found=!want;
+    box.querySelectorAll('tr[data-record]').forEach(tr=>{
+      const k=tr.dataset.id,p=tr.dataset.prop;
+      const open=!!k&&(want===k||H.detail===k||(!!p&&!!H.detail&&(LINES_OF.get(p)||[]).includes(H.detail)));
+      if(open&&want===k)found=true;
+      if(tr.classList.contains('is-expanded')!==open)tr.classList.toggle('is-expanded',open);
+      const b=tr.querySelector('.h-player');if(b&&b.getAttribute('aria-expanded')!==String(open))b.setAttribute('aria-expanded',String(open));
+    });
+    box.querySelectorAll('tr[data-line]').forEach(tr=>{const o=!!H.detail&&tr.dataset.line===H.detail;if(tr.classList.contains('is-open')!==o)tr.classList.toggle('is-open',o);});
+    return found;
+  }
   function paintRowsNext(list,cols,headers) {
     const groups=boardGroups(list),players=byPlayer(groups),units=players?groupPlayers(groups):groups,size=players?PAGE_PLAYERS:PAGE_PROPS,pages=Math.max(1,Math.ceil(units.length/size));
     H.page=Math.min(H.page,pages-1);
     const page=units.slice(H.page*size,(H.page+1)*size);
     let last=null;
-    const prop=(g,inPlayer)=>{g.inPlayer=inPlayer;return row(g.main,null,g)+(openLadders.has(g.key)&&g.total>1?ladderHtml(g,cols):'');};
+    LINES_OF.clear();
+    const prop=(g,inPlayer)=>{g.inPlayer=inPlayer;LINES_OF.set(g.key,g.lines.map(key));return row(g.main,null,g)+(openLadders.has(g.key)&&g.total>1?ladderHtml(g,cols):'');};
     $('hub-rows').innerHTML=page.map(u=>{const r=players?u.first:u.main,gk=gameKey(r),head=headers&&gk!==last?gameRow(r,list,cols):'';last=gk;
       return head+(players?playerRow(u,cols)+u.props.map(g=>prop(g,true)).join(''):prop(u,false));}).join('');
     $('hub-table').classList.toggle('h-by-player',players);
@@ -1285,7 +1306,7 @@ export function mount(C) {
        Closed by moving to another page: the entry stays behind as a plain board entry (Back shows the board) - its card marker is
        cleared, or the next card would find it, add no entry of its own, and Back would leave the card open. */
     if(H.cardPushed){H.cardPushed=false;if(history.state?.hubCard){if(restore){H.popSkip=true;history.back();}else{try{history.replaceState(null,'',location.href);}catch(e){}}}}
-    paintBoard();
+    if(!markOpen())paintBoard();
     if(!restore)return;
     const back=id&&document.querySelector(`#hub-rows .h-player[data-id="${CSS.escape(id)}"]`);
     (back||(H.cardFrom?.isConnected?H.cardFrom:null)||$('hub-q')).focus({preventScroll:true});
@@ -1296,7 +1317,7 @@ export function mount(C) {
     H.detail=id;H.detailDoc=null;H.detailState='loading';H.detailReload=null;
     /* ct-1204c (card speed): the read starts before the board and the card repaint, so the network runs while they paint */
     const pending=C.researchDoc(r);pending.catch(()=>{});
-    const seq=++H.detailSeq;paintBoard();paintDetail();
+    const seq=++H.detailSeq;if(!markOpen())paintBoard();paintDetail();
     try {
       const doc=await pending;
       if(seq!==H.detailSeq)return;

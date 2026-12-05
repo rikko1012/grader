@@ -140,3 +140,35 @@ def test_hover_never_reads_the_bo3_list_and_the_switch_holds(browser, env, monke
             assert _series(p) == []
     finally:
         c.close()
+
+
+def test_open_and_close_mark_rows_without_rebuilding_the_board(browser, env, monkeypatch):  # noqa: F811
+    """ct-1204d: opening, switching and closing a card marks the open row in place (the board's rows are the same elements
+    after) and every row reads open exactly when its card is up - as the full board repaint drew it."""
+    monkeypatch.setenv("SCOUT_CARD_LAYOUT", "3")
+    setup(env, monkeypatch, "dark")
+    c, p = l3_page(browser, env, DESK)
+    errs = []
+    p.on("pageerror", lambda e: errs.append(str(e)))
+    state = """() => [...document.querySelectorAll('#hub-rows tr[data-record]')].map(tr => [tr.dataset.id,
+        tr.classList.contains('is-expanded'), tr.querySelector('.h-player')?.getAttribute('aria-expanded')])"""
+    try:
+        _cs2(p)
+        p.evaluate("window.__rows = [...document.querySelectorAll('#hub-rows tr[data-record]')]")
+        ids = [r[0] for r in p.evaluate(state)]
+        assert len(ids) > 2
+        for k in (0, 2):
+            p.evaluate("k => document.querySelectorAll('#hub-rows tr[data-record] .h-player')[k].click()", k)
+            p.wait_for_function("id => document.querySelector('#hub-detail')?.dataset.id === id", arg=ids[k])
+            ready3(p)
+            for rid, cls, aria in p.evaluate(state):
+                want = rid == ids[k]
+                assert cls == want and aria == str(want).lower(), (rid, cls, aria, ids[k])
+        p.locator('#hub-card [data-hub="card-close"]').first.click()
+        p.wait_for_timeout(200)
+        assert not any(cls or aria == "true" for _, cls, aria in p.evaluate(state))
+        # the same row elements: nothing rebuilt the board on open, switch or close
+        assert p.evaluate("window.__rows.every((tr, i) => tr.isConnected && document.querySelectorAll('#hub-rows tr[data-record]')[i] === tr)")
+        assert not errs, errs
+    finally:
+        c.close()
