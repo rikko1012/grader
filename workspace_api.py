@@ -1225,10 +1225,29 @@ def _market(x):
     return {"available": True, "p_over": round(a / (a + b), 4), "p_under": round(b / (a + b), 4), "source": "Underdog prices, margin removed"}
 
 
-def _saved(srv, fc):
-    """The saved forecast row's grader inputs, shadow record and projection (one bounded read): {} when there is none."""
-    if not fc.get("id") or not _FC_SLOTS.acquire(timeout=1.0):
+SAVED_TTL = 900                         # ct-1204b: a CS2 forecast row is written once (never updated): its parts are kept by id
+
+
+def _saved(srv, fc, warm_age=None):
+    """The saved forecast row's grader inputs, shadow record and projection (one bounded read, shared by id - the row never
+    changes once written): {} when there is none. A busy read (no slot within 1 s) is kept 1 s only. warm_age (card warm): re-read
+    when the kept copy is older than this."""
+    if not fc.get("id"):
         return {}
+    if not hasattr(srv, "shared"):                     # a caller with no shared cache (tools, tests): the one read, as before
+        return _saved_read(srv, fc) or {}
+
+    def compute():
+        out = _saved_read(srv, fc)
+        return (200, {}, 1) if out is None else (200, out, SAVED_TTL)
+    got = srv.shared(("ws_saved", fc["id"]), compute, ttl=SAVED_TTL if warm_age is None else warm_age)[1]
+    return got if isinstance(got, dict) else {}
+
+
+def _saved_read(srv, fc):
+    """One read of the saved forecast row; None when no read slot came free within 1 s."""
+    if not _FC_SLOTS.acquire(timeout=1.0):
+        return None
     try:
         con = srv.picklog._read_db()
         try:
@@ -1855,17 +1874,8 @@ def _v3_request(h):
         return False
 
 
-def get_player_maps(h, srv, q, member, scratch, name):
-    """v3 player card (web/v3/player.js): HLTV per-map raw totals (12 mo / 3 mo) of the board row's player + the current map pool
-    (hltv_maps.card_doc). The player is the row's own (nick / team from the board, never from the request), so the cache holds
-    at most one answer per board row; one shared single flight per row (srv.shared) over hltv_maps' per-player single flight.
-    Display only: HLTV only (owner 2026-11-20), never a grade input. A failed HLTV read is a 503 (kept FAIL_KEEP s), never data."""
-    book, rid = q.get("book"), q.get("id")
-    if (q.get("sport") or "cs2") != "cs2" or book not in BOOKS or not isinstance(rid, str) or not _ID_RE.match(rid):
-        return h.send(404, {"error": "not found"})
-    if snapshot(srv) is None or (book, rid) not in _SNAP["index"]:
-        return h.send(404, {"error": "not found"})
-    x = _SNAP["index"][(book, rid)]
+def _pmaps_job(x):
+    """(shared key, compute) of the player-maps answer for a board row (the card's read and the card warm share both)."""
     nick, team, mid = _nick(x), x.get("team_name") or x.get("team"), x.get("match_id")
 
     def compute():
@@ -1877,8 +1887,23 @@ def get_player_maps(h, srv, q, member, scratch, name):
         if doc.get("state") == "unavailable":
             return 503, json.dumps({"error": "hltv_unavailable"}).encode()
         return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
+    return ("ws_pmaps", _norm(nick), _norm(team), str(mid or "")), compute
+
+
+def get_player_maps(h, srv, q, member, scratch, name):
+    """v3 player card (web/v3/player.js): HLTV per-map raw totals (12 mo / 3 mo) of the board row's player + the current map pool
+    (hltv_maps.card_doc). The player is the row's own (nick / team from the board, never from the request), so the cache holds
+    at most one answer per board row; one shared single flight per row (srv.shared) over hltv_maps' per-player single flight.
+    Display only: HLTV only (owner 2026-11-20), never a grade input. A failed HLTV read is a 503 (kept FAIL_KEEP s), never data."""
+    book, rid = q.get("book"), q.get("id")
+    if (q.get("sport") or "cs2") != "cs2" or book not in BOOKS or not isinstance(rid, str) or not _ID_RE.match(rid):
+        return h.send(404, {"error": "not found"})
+    if snapshot(srv) is None or (book, rid) not in _SNAP["index"]:
+        return h.send(404, {"error": "not found"})
+    x = _SNAP["index"][(book, rid)]
+    key, compute = _pmaps_job(x)
     try:
-        st, body = srv.shared(("ws_pmaps", _norm(nick), _norm(team), str(mid or "")), compute, ttl=PMAPS_TTL)
+        st, body = srv.shared(key, compute, ttl=PMAPS_TTL)
     except Exception:
         return h.send(503, {"error": "hltv_unavailable"}, headers={"Retry-After": "5"})
     if st != 200:
@@ -3427,7 +3452,9 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
 CARD_WARM_EVERY_S = 60          # how often the pass looks for rows whose year is near expiry
 CARD_WARM_AGE_S = 420           # a cached year older than this is re-read (HISTORY_TTL is 600)
 CARD_WARM_PAUSE_S = 0.15        # between two reads
-CARD_WARM = {"passes": 0, "reads": 0, "skipped_busy": 0, "core": 0, "errors": 0, "last_pass_s": None, "last_at": None, "rows": 0}
+CARD_WARM = {"passes": 0, "reads": 0, "skipped_busy": 0, "core": 0, "saved": 0, "closing": 0, "pmaps": 0, "errors": 0, "last_pass_s": None,
+             "last_at": None, "rows": 0}
+SAVED_WARM_AGE_S = 600          # ct-1204b: a kept saved-forecast copy older than this is read again (SAVED_TTL is 900)
 
 
 def card_warm_on():
@@ -3445,48 +3472,140 @@ def _shared_age(srv, key):
         return None
 
 
+def _warm_hist(srv, x, seen, cores, sleep):
+    """The card's HLTV year for this row (and its roster-core H2H), when missing or older than CARD_WARM_AGE_S. 1 = one read."""
+    nick, team, prop, scope = _nick(x), x.get("team_name") or x.get("team"), x.get("prop"), x.get("scope") or "12"
+    if not STAT_COL.get(prop):
+        return 0
+    key = ("ws_hist", _norm(nick), _norm(team), prop, scope)
+    if key in seen:
+        return 0
+    seen.add(key)
+    age = _shared_age(srv, key)
+    if age is not None and age < CARD_WARM_AGE_S:
+        return 0
+    if getattr(_HIST_SLOTS, "_value", 3) < 2:         # members are reading: give way
+        CARD_WARM["skipped_busy"] += 1
+        sleep(1.0)
+        return 0
+    full = _history(srv, x, full=True, warm_age=CARD_WARM_AGE_S) or {}   # older than the warm age: read again in place
+    CARD_WARM["reads"] += 1
+    opp = x.get("opp_name") or x.get("opponent")
+    ck = (_norm(nick), _norm(team), _norm(opp))
+    if full.get("ser") and opp and ck not in cores:
+        cores.add(ck)
+        try:                                          # the card's team-core block (h2h_core: cached per day) - read once here
+            import h2h_core
+            h2h_core.team_core(nick, team, opp)
+            CARD_WARM["core"] += 1
+        except Exception:                             # noqa: BLE001
+            pass
+    sleep(CARD_WARM_PAUSE_S)
+    return 1
+
+
+_WARM_FC = {}                                         # (book, row id) -> (graded_at, forecast id): the saved row to keep warm
+
+
+def _warm_saved(srv, x, sleep):
+    """ct-1204b: the card's saved forecast parts (ws_saved, by forecast id) for this row. The forecast id comes from the card's own
+    forecast_for (its shared 20 s answer) only when the row was regraded since the last pass. 1 = one read."""
+    k = (_book(x), str(x.get("id")))
+    got = _WARM_FC.get(k)
+    if got is None or got[0] != x.get("graded_at"):
+        if getattr(_FC_SLOTS, "_value", 8) < 6:
+            CARD_WARM["skipped_busy"] += 1
+            return 0
+        fc = forecast_for(srv, x) or {}
+        got = _WARM_FC[k] = (x.get("graded_at"), fc.get("id") if fc.get("state") == "ok" else None)
+        sleep(CARD_WARM_PAUSE_S / 3)
+    if not got[1]:
+        return 0
+    age = _shared_age(srv, ("ws_saved", got[1]))
+    if age is not None and age < SAVED_WARM_AGE_S:
+        return 0
+    if getattr(_FC_SLOTS, "_value", 8) < 6:
+        CARD_WARM["skipped_busy"] += 1
+        return 0
+    _saved(srv, {"id": got[1]}, warm_age=SAVED_WARM_AGE_S)
+    CARD_WARM["saved"] += 1
+    sleep(CARD_WARM_PAUSE_S / 3)
+    return 1
+
+
+def _warm_closing(srv, x, seen, sleep):
+    """ct-1204b: the card's closing-line rows (ws_closing, closing_lines.CACHE_TTL) for this row's player / stat / maps / book."""
+    if os.environ.get("SCOUT_CLOSING_LINES") != "1" and os.environ.get("SCOUT_LINE_HISTORY") != "1":
+        return 0
+    try:
+        import closing_lines as cl
+        args = (cl.norm(_nick(x)), x.get("prop"), str(x.get("scope") or "12"), _book(x), line_type_of(x))
+        if args in seen:
+            return 0
+        seen.add(args)
+        warm = max(1, cl.CACHE_TTL - 2 * CARD_WARM_EVERY_S)
+        age = _shared_age(srv, ("ws_closing",) + args)
+        if age is not None and age < warm:
+            return 0
+        srv.shared(("ws_closing",) + args, lambda: (200, cl.rows_for(*args), cl.CACHE_TTL), ttl=warm)
+        CARD_WARM["closing"] += 1
+        sleep(CARD_WARM_PAUSE_S / 3)
+        return 1
+    except Exception:                                 # noqa: BLE001
+        return 0
+
+
+def _warm_pmaps(srv, x, seen, sleep):
+    """ct-1204b: the card's HLTV per-map totals (ws_pmaps, PMAPS_TTL) for this row's player and match, kept fresh. A failed read is
+    never kept as an answer (srv.shared keeps a 503 FAIL_KEEP s only, as for a member)."""
+    try:
+        key, compute = _pmaps_job(x)
+        if key in seen:
+            return 0
+        seen.add(key)
+        warm = max(1, PMAPS_TTL - CARD_WARM_EVERY_S)
+        age = _shared_age(srv, key)
+        if age is not None and age < warm:
+            return 0
+        import hltv_maps
+        if getattr(hltv_maps.SLOTS, "_value", 3) < 2:  # members are reading: give way
+            CARD_WARM["skipped_busy"] += 1
+            return 0
+
+        def kept():
+            out = compute()
+            return out if out[0] != 200 else (out[0], out[1], PMAPS_TTL)
+        srv.shared(key, kept, ttl=warm)
+        CARD_WARM["pmaps"] += 1
+        sleep(CARD_WARM_PAUSE_S / 3)
+        return 1
+    except Exception:                                 # noqa: BLE001
+        return 0
+
+
 def card_warm_pass(srv, now=None, sleep=time.sleep):
-    """One pass over the CS2 board's rows: re-read each distinct year that is missing or older than CARD_WARM_AGE_S. Returns the
-    number of reads. Never raises."""
+    """One pass over the CS2 board's rows: each distinct HLTV year missing or older than CARD_WARM_AGE_S is read again, and (ct-1204b)
+    each row's saved forecast parts and closing-line rows. Returns the number of reads. Never raises."""
     t0 = time.time()
     reads = 0
     try:
         snap = snapshot(srv)
         rows = list((snap or {}).get("index", {}).values())
         CARD_WARM["rows"] = len(rows)
-        seen, cores = set(), set()
+        live = {(_book(x), str(x.get("id"))) for x in rows}
+        for k in [k for k in _WARM_FC if k not in live]:
+            _WARM_FC.pop(k, None)
+        seen, cores, cseen, pseen = set(), set(), set(), set()
         for x in rows:
             if not card_warm_on():
                 break
-            nick, team, prop, scope = _nick(x), x.get("team_name") or x.get("team"), x.get("prop"), x.get("scope") or "12"
-            if not STAT_COL.get(prop):
-                continue
-            key = ("ws_hist", _norm(nick), _norm(team), prop, scope)
-            if key in seen:
-                continue
-            seen.add(key)
-            age = _shared_age(srv, key)
-            if age is not None and age < CARD_WARM_AGE_S:
-                continue
-            if getattr(_HIST_SLOTS, "_value", 3) < 2:   # members are reading: give way
-                CARD_WARM["skipped_busy"] += 1
-                sleep(1.0)
-                continue
-            full = _history(srv, x, full=True, warm_age=CARD_WARM_AGE_S) or {}   # older than the warm age: read again in place
-            reads += 1
-            CARD_WARM["reads"] += 1
-            opp = x.get("opp_name") or x.get("opponent")
-            ck = (_norm(nick), _norm(team), _norm(opp))
-            if full.get("ser") and opp and ck not in cores:
-                cores.add(ck)
-                try:                                      # the card's team-core block (h2h_core: cached per day) - read once here
-                    import h2h_core
-                    h2h_core.team_core(nick, team, opp)
-                    CARD_WARM["core"] += 1
-                except Exception:                         # noqa: BLE001
-                    pass
-            sleep(CARD_WARM_PAUSE_S)
-    except Exception:                                     # noqa: BLE001 - the next pass tries again
+            for step in (lambda: _warm_hist(srv, x, seen, cores, sleep), lambda: _warm_saved(srv, x, sleep),
+                         lambda: _warm_closing(srv, x, cseen, sleep), lambda: _warm_pmaps(srv, x, pseen, sleep)):
+                try:
+                    reads += step()
+                except Exception:                     # noqa: BLE001 - one row never stops the pass
+                    CARD_WARM["errors"] += 1
+    except Exception:                                 # noqa: BLE001 - the next pass tries again
         CARD_WARM["errors"] += 1
     CARD_WARM["passes"] += 1
     CARD_WARM["last_pass_s"] = round(time.time() - t0, 1)

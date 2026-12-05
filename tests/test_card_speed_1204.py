@@ -164,10 +164,13 @@ def test_card_warm_reads_each_year_once_then_keeps_them_fresh(env, monkeypatch):
     workspace_api.snapshot(server)
     keys = {("ws_hist", workspace_api._norm(workspace_api._nick(x)), workspace_api._norm(x.get("team_name") or x.get("team")), x.get("prop"),
              x.get("scope") or "12") for x in workspace_api._SNAP["index"].values() if workspace_api.STAT_COL.get(x.get("prop"))}
-    n = workspace_api.card_warm_pass(server, sleep=lambda s: None)
-    assert n == len(keys) > 0
+    r0 = workspace_api.CARD_WARM["reads"]
+    workspace_api.card_warm_pass(server, sleep=lambda s: None)
+    assert workspace_api.CARD_WARM["reads"] - r0 == len(keys) > 0
     assert all(workspace_api._shared_age(server, k) is not None for k in keys)
-    assert workspace_api.card_warm_pass(server, sleep=lambda s: None) == 0          # all fresh: nothing read
+    r0 = workspace_api.CARD_WARM["reads"]
+    workspace_api.card_warm_pass(server, sleep=lambda s: None)
+    assert workspace_api.CARD_WARM["reads"] == r0                                   # all years fresh: no HLTV read
     # a card opened now is served from the warm year (no read of its own)
     workspace_api._LINE_TIMES.clear()
     with server._RG:
@@ -177,8 +180,9 @@ def test_card_warm_reads_each_year_once_then_keeps_them_fresh(env, monkeypatch):
     assert st == 200 and workspace_api._LINE_TIMES[-1]["history"] == "cache"
     # older than the warm age: read again in place, the cached year never dropped first
     monkeypatch.setattr(workspace_api, "CARD_WARM_AGE_S", 0)
-    before = len(calls)
-    assert workspace_api.card_warm_pass(server, sleep=lambda s: None) == len(keys)
+    before, r0 = len(calls), workspace_api.CARD_WARM["reads"]
+    workspace_api.card_warm_pass(server, sleep=lambda s: None)
+    assert workspace_api.CARD_WARM["reads"] - r0 == len(keys)
     assert len(calls) > before and all(workspace_api._shared_age(server, k) is not None for k in keys)
     # the switch off: nothing read
     monkeypatch.setenv("SCOUT_CARD_WARM", "0")
@@ -198,8 +202,9 @@ def test_card_warm_gives_way_to_members(env, monkeypatch):  # noqa: F811
     workspace_api.snapshot(server)
     held = [workspace_api._HIST_SLOTS.acquire(timeout=1) for _ in range(2)]        # two members reading: one slot left
     try:
-        skipped = workspace_api.CARD_WARM["skipped_busy"]
-        assert workspace_api.card_warm_pass(server, sleep=lambda s: None) == 0
+        skipped, r0 = workspace_api.CARD_WARM["skipped_busy"], workspace_api.CARD_WARM["reads"]
+        workspace_api.card_warm_pass(server, sleep=lambda s: None)
+        assert workspace_api.CARD_WARM["reads"] == r0          # no HLTV read while members hold the slots
         assert workspace_api.CARD_WARM["skipped_busy"] > skipped
     finally:
         for ok in held:
@@ -212,3 +217,90 @@ def test_board_thread_starts_the_card_warm(monkeypatch):
     i = src.index("def board_forever():")
     body = src[i:i + 4000]
     assert 'card_warm_forever' in body and 'name="card-warm", daemon=True' in body and 'WARM_START["finished"]' in body
+
+
+def test_saved_forecast_parts_are_kept_by_id_and_warmed(env, monkeypatch):  # noqa: F811
+    """ct-1204b: the saved forecast row (written once) is read once per id and shared; a busy read is kept 1 s only; the warm pass
+    keeps every board row's copy (and closing rows) fresh without the card reading."""
+    import server
+    with server._RG:
+        server._RESULTS.clear()
+    workspace_api._WARM_FC.clear()
+    reads = []
+    real = workspace_api._saved_read
+    monkeypatch.setattr(workspace_api, "_saved_read", lambda srv, fc: reads.append(fc["id"]) or real(srv, fc))
+    rid = [r["id"] for r in env.rows if r["book"] == "underdog"][0]
+    st, body = _get(env.port, API + f"line?book=underdog&id={rid}", {"Cookie": f"{whop_auth.COOKIE}=good-m1"})
+    assert st == 200
+    doc = json.loads(body)
+    fid = (doc.get("forecast") or {}).get("id")
+    if fid is None:
+        pytest.skip("fixture row has no saved forecast")
+    first = workspace_api._saved(server, {"id": fid})
+    n = len(reads)
+    assert workspace_api._saved(server, {"id": fid}) is first and len(reads) == n       # shared by id, no second read
+    # a busy read is kept 1 s only
+    monkeypatch.setattr(workspace_api, "_saved_read", lambda srv, fc: None)
+    assert workspace_api._saved(server, {"id": 99999991}) == {}
+    assert workspace_api._shared_age(server, ("ws_saved", 99999991)) is not None
+    with server._RG:
+        exp = server._RESULTS[("ws_saved", 99999991)][3]
+    assert exp - time.time() <= 1.01
+    monkeypatch.setattr(workspace_api, "_saved_read", lambda srv, fc: reads.append(fc["id"]) or real(srv, fc))
+    # the warm pass: copies older than SAVED_WARM_AGE_S are read again in place, fresh ones are left
+    s0 = workspace_api.CARD_WARM["saved"]
+    workspace_api.card_warm_pass(server, sleep=lambda s: None)
+    assert workspace_api.CARD_WARM["saved"] - s0 >= 0
+    monkeypatch.setattr(workspace_api, "SAVED_WARM_AGE_S", 0)
+    s1, n1 = workspace_api.CARD_WARM["saved"], len(reads)
+    workspace_api.card_warm_pass(server, sleep=lambda s: None)
+    assert workspace_api.CARD_WARM["saved"] > s1 and len(reads) > n1
+    assert workspace_api._shared_age(server, ("ws_saved", fid)) is not None
+    # the card's bytes are the same with the kept copy
+    with server._RG:
+        for k in [k for k in server._RESULTS if isinstance(k, tuple) and k and k[0] == "ws_line"]:
+            server._RESULTS.pop(k)
+    st2, body2 = _get(env.port, API + f"line?book=underdog&id={rid}", {"Cookie": f"{whop_auth.COOKIE}=good-m2"})
+    d2 = json.loads(body2)
+    assert st2 == 200 and d2.get("grade_inputs") == doc.get("grade_inputs") and d2.get("context") == doc.get("context")
+
+
+def test_card_warm_keeps_player_maps_fresh_with_the_same_bytes(env, monkeypatch):  # noqa: F811
+    """ct-1204b: the warm pass keeps each row's player-maps answer (ws_pmaps) fresh; a member then gets the same bytes the card's
+    own read gives, with no read of its own; a failed HLTV read never replaces a kept answer."""
+    import hltv
+    import hltv_maps
+    import server
+    import hltv_store
+    from tests import hltv_maps_fixture as HF
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    monkeypatch.setattr(hltv, "_CACHE", {})
+    monkeypatch.setattr(hltv, "_META", {})
+    monkeypatch.setattr(hltv, "_FLIGHTS", {})
+    monkeypatch.setattr(hltv_store, "save", lambda *a, **k: None)
+    monkeypatch.setattr(hltv_store, "load", lambda *a, **k: None)
+    loads = []
+    monkeypatch.setattr(hltv_maps, "LOADER", lambda *a: loads.append(a) or HF.loader(*a))
+    with server._RG:
+        server._RESULTS.clear()
+    book, rid = [(r["book"], r["id"]) for r in env.rows if r["book"] == "underdog"][0]
+    path = API.replace("/preview/workspace/api/", "/api/upgrade/") + f"player-maps?sport=cs2&book={book}&id={rid}"
+    st, direct = _get(env.port, path, {"Cookie": f"{whop_auth.COOKIE}=good-m1"})
+    assert st == 200
+    with server._RG:
+        server._RESULTS.clear()
+    workspace_api.snapshot(server)
+    p0 = workspace_api.CARD_WARM["pmaps"]
+    workspace_api.card_warm_pass(server, sleep=lambda s: None)
+    assert workspace_api.CARD_WARM["pmaps"] > p0
+    n = len(loads)
+    st, warm = _get(env.port, path, {"Cookie": f"{whop_auth.COOKIE}=good-m2"})
+    assert st == 200 and warm == direct and len(loads) == n          # served from the warm copy, same bytes
+    # a failing HLTV read during a warm never replaces the kept answer
+    monkeypatch.setattr(hltv, "_CACHE", {})
+    monkeypatch.setattr(hltv_maps, "LOADER", lambda *a: (_ for _ in ()).throw(RuntimeError("down")))
+    monkeypatch.setattr(workspace_api, "PMAPS_TTL", workspace_api.CARD_WARM_EVERY_S + 1)   # every kept answer is "old"
+    workspace_api.card_warm_pass(server, sleep=lambda s: None)
+    monkeypatch.setattr(workspace_api, "PMAPS_TTL", 120)
+    st, after = _get(env.port, path, {"Cookie": f"{whop_auth.COOKIE}=good-m3"})
+    assert st == 200 and after == direct
