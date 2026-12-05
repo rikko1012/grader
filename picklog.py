@@ -749,6 +749,39 @@ def _before_start(row, cur):
     return True
 
 
+LEGACY_JOIN_S = 3 * 3600          # a BO3.gg-era row and an HLTV grade of the same line: starts within 3 h
+
+
+def _adopt_legacy(con, row):
+    """hltv-only-1205 (2026-12-05): the HLTV-only data client keys a pick by HLTV ids (player hltvp-<id>, match hltv-<id>);
+    a line logged before the switch has BO3.gg's slugs in its key. Without this every pick open at the switch would be
+    logged a second time (two rows, counted twice). An HLTV-keyed grade with no row of its own takes over the ONE open
+    BO3.gg-era row of the same line - same player name, prop, line, line type, scope and platform, opponent the same team
+    (hltv.same_team), start within LEGACY_JOIN_S - by moving that row to the HLTV key / ids. None found, or more than
+    one: nothing changes (a new row, as before). Returns the adopted row id or None."""
+    if not str(row.get("slug") or "").startswith("hltvp-") or not row.get("player") or not row.get("opponent"):
+        return None
+    st = _utc_time(row.get("match_start"))
+    if st is None:
+        return None
+    cands = con.execute("SELECT id, opponent, match_start FROM picks WHERE status = 'open' AND lower(player) = lower(?) "
+                        "AND prop = ? AND line = ? AND line_type = ? AND COALESCE(scope, '12') = ? AND COALESCE(book, '') = ? "
+                        "AND COALESCE(slug, '') NOT LIKE 'hltvp-%'",
+                        (row["player"], row["prop"], row["line"], row["line_type"], row.get("scope") or "12",
+                         row.get("book") or "")).fetchall()
+    import hltv
+    hits = []
+    for c in cands:
+        t = _utc_time(c["match_start"])
+        if t is not None and abs((t - st).total_seconds()) <= LEGACY_JOIN_S and hltv.same_team(c["opponent"], row["opponent"]):
+            hits.append(c["id"])
+    if len(hits) != 1:
+        return None
+    con.execute("UPDATE picks SET key = ?, slug = ?, player_id = ?, match_slug = ? WHERE id = ?",
+                (row["key"], row["slug"], row["player_id"], row["match_slug"], hits[0]))
+    return hits[0]
+
+
 def write_row(row):
     if row is None:
         return None
@@ -767,6 +800,8 @@ def write_row(row):
         con = _db()
         try:
             cur = con.execute("SELECT id, test, status, match_start FROM picks WHERE key = ?", (key,)).fetchone()
+            if cur is None and _adopt_legacy(con, row):        # hltv-only-1205: the open BO3.gg-keyed row of this line
+                cur = con.execute("SELECT id, test, status, match_start FROM picks WHERE key = ?", (key,)).fetchone()
             if cur and cur["status"] == "open" and _before_start(row, cur):
                 _forecast(con, cur["id"], row, "update", gi, extra)  # every changed pre-match forecast, timestamped
                 _shadow_forecast(con, cur["id"], row, fh, extra.get("git_commit"))

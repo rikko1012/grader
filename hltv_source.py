@@ -38,7 +38,8 @@ HISTORY_DAYS = 400            # the BO3.gg client's scoreboard horizon (KEEP_GAM
 HOME_SERIES = 5               # a player's own team: the team of the majority of his last 5 series (newest breaks ties)
 HOME_DAYS = 180
 SCHEDULE_MAX_AGE_H = hltv.SCHEDULE_MAX_AGE_H
-STARTED_H = 3                     # a schedule row this many hours past its start, not yet marked live, counts as current
+MOVED_CORE = 3                    # lineup players sharing one other home team that count as this team's core (_roster)
+STARTED_H = 3                    # a schedule row this many hours past its start, not yet marked live, counts as current
 
 TTL = {"player": 600, "series": 600, "match": 1800, "match_partial": 300, "board": 6 * 3600, "board_partial": 300,
        "team": 1800, "team_series": 600, "teams_idx": 3600, "maps": 6 * 3600, "sched": 300, "events": 3600, "search": 600,
@@ -378,9 +379,17 @@ def _roster(tid, fresh=False):
             SELECT DISTINCT ps.playerid, p.name FROM player_stats ps JOIN players p ON p.playerid = ps.playerid
             WHERE ps.matchid = %s AND ps.teamid = %s AND ps.sideid = 0 AND ps.mapid <> 0""", (latest, int(tid))))
         homes = _player_series([r[0] for r in rows], HOME_DAYS, fresh)
+        home_of = {pid: home_team(homes.get(pid) or []) for pid, _ in rows}
+        # a core that moved together (a rebrand / new org: 'THE UNIT' -> 'THE GRIT'): 3+ of this lineup share one other home
+        # team - they are this team's players, not stand-ins (a stand-in is the one whose history differs from the rest)
+        n_from = {}
+        for h in home_of.values():
+            if h is not None and h != int(tid):
+                n_from[h] = n_from.get(h, 0) + 1
+        moved = {h for h, n in n_from.items() if n >= MOVED_CORE}
         out = []
         for pid, nick in sorted(rows, key=lambda r: _norm(r[1])):
-            if home_team(homes.get(pid) or []) != int(tid):
+            if home_of[pid] != int(tid) and home_of[pid] not in moved:
                 continue                     # a stand-in: his own team is another one
             out.append({"id": pid, "slug": player_slug(pid), "nickname": nick, "status": 1, "is_coach": False,
                         "country": {"code": None, "name": None}})
@@ -505,6 +514,8 @@ class HLTVSource:
             raise LookupError(f"no HLTV player {pid}")
         ser = _player_series([pid], HISTORY_DAYS, fresh).get(pid) or []
         tid = home_team(ser)
+        if ser and ser[0][1] != tid and any(x["id"] == pid for x in _roster(ser[0][1], fresh)):
+            tid = ser[0][1]                  # his newest team counts him in its lineup (a core that moved together)
         return {"id": pid, "slug": player_slug(pid), "nickname": name, "team": _team_dict(tid) if tid else {},
                 "joined_team_at": None, "source": SOURCE}
 

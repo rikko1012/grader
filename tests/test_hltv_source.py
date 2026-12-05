@@ -201,6 +201,20 @@ def test_roster_excludes_stand_in(db):
     assert all(x["country"] == {"code": None, "name": None} for x in t["players"])
 
 
+def test_moved_core_is_the_new_teams_roster_not_stand_ins(db, monkeypatch):
+    """A rebrand (THE UNIT -> THE GRIT): the whole lineup's last-5 majority is still the old team. 3+ of the lineup sharing
+    one other home team are this team's core; a single player from elsewhere stays a stand-in."""
+    lineup = [(31, "a"), (32, "b"), (33, "c"), (34, "d"), (35, "sub")]
+    old = lambda pid, team: [(900 + i, team, f"2026-10-0{i}") for i in range(5, 0, -1)]
+    homes = {31: [(1001, 1, "2026-12-03")] + old(31, 7)[:4], 32: [(1001, 1, "2026-12-03")] + old(32, 7)[:4],
+             33: [(1001, 1, "2026-12-03")] + old(33, 7)[:4], 34: [(1001, 1, "2026-12-03")] + old(34, 7)[:4],
+             35: [(1001, 1, "2026-12-03")] + old(35, 8)[:4]}
+    monkeypatch.setattr(hltv_source, "_team_series", lambda tid, fresh=False: [(1001, "2026-12-03")])
+    monkeypatch.setattr(hltv_source, "_player_series", lambda pids, days=0, fresh=False: {p: homes[p] for p in pids})
+    monkeypatch.setattr(hltv_source, "_run", lambda fn: lineup)
+    assert [x["id"] for x in hltv_source._roster(1)] == [31, 32, 33, 34]       # 'sub' (home 8) stays a stand-in
+
+
 def test_matches_for_player(db):
     ms = _client().player_matches(11)["results"]
     assert [m["slug"] for m in ms] == ["hltv-1001", "hltv-1002"]
@@ -322,6 +336,49 @@ def test_no_bo3_settlement_and_veto_paths(db, no_bo3):
     assert picklog._bo3_totals(b, [], {"player_id": 1}) == "BO3.gg not read (HLTV-only data client)"
     veto_serve.refresh_known()
     assert veto_serve.STATE["known"] == {} and "HLTV-only" in veto_serve.STATE["known_error"]
+
+
+def _row(key, slug, pid, match_slug, start, opponent="Natus Vincere", line=27.0, book="prizepicks"):
+    from datetime import timezone as tz
+    return {"key": key, "logged_at": datetime.now(tz.utc).isoformat(timespec="seconds"), "player": "s1ren", "slug": slug,
+            "player_id": pid, "team": "BetBoom", "opponent": opponent, "match_slug": match_slug, "match_start": start,
+            "prop": "kills", "line": line, "line_type": "standard", "scope": "12", "book": book, "test": 2,
+            "status": "open", "pick": "More", "p_more": 0.55, "p_pick": 0.55, "grade": "B-", "units": 0.5, "lambda": 28.0}
+
+
+@pytest.fixture
+def pdb(monkeypatch, tmp_path):
+    import picklog
+    monkeypatch.setattr(picklog, "DB", tmp_path / "picks.db")
+    monkeypatch.setattr(picklog, "_SCHEMA_OK", [False])
+    monkeypatch.setattr(picklog, "data_revision", lambda: None)
+    return picklog
+
+
+def test_switch_adopts_the_open_bo3_era_row_instead_of_a_second_one(pdb):
+    """At the switch every open pick has a BO3.gg key (player / match slugs); the HLTV grade of the same line must update
+    that row - a second row would count the pick twice."""
+    from datetime import timedelta, timezone as tz
+    start = (datetime.now(tz.utc) + timedelta(hours=5)).replace(microsecond=0)
+    old = pdb.write_row(_row("s1ren|kills|27.0|standard|natus-vincere-vs-betboom-team|pp", "s1ren", 29730,
+                             "natus-vincere-vs-betboom-team", start.isoformat()))
+    new = pdb.write_row(_row("hltvp-17497|kills|27.0|standard|hltv-2401068|pp", "hltvp-17497", 17497, "hltv-2401068",
+                             (start + timedelta(minutes=30)).isoformat().replace("+00:00", "Z")))
+    assert new == old
+    con = pdb._db()
+    rows = con.execute("SELECT key, slug, player_id, match_slug, regrades FROM picks").fetchall()
+    assert len(rows) == 1 and rows[0]["slug"] == "hltvp-17497" and rows[0]["match_slug"] == "hltv-2401068"
+    assert rows[0]["player_id"] == 17497 and rows[0]["regrades"] == 1
+    # another line (a bump), another platform or another opponent is never merged
+    assert pdb.write_row(_row("hltvp-17497|kills|27.5|standard|hltv-2401068|pp", "hltvp-17497", 17497, "hltv-2401068",
+                              start.isoformat(), line=27.5)) != old
+    pdb.write_row(_row("s1ren|kills|26.5|standard|x-vs-y", "s1ren", 29730, "x-vs-y", start.isoformat(), line=26.5,
+                       opponent="Vitality", book=None))
+    n0 = con.execute("SELECT count(*) FROM picks").fetchone()[0]
+    pdb.write_row(_row("hltvp-17497|kills|26.5|standard|hltv-9", "hltvp-17497", 17497, "hltv-9", start.isoformat(),
+                       line=26.5, opponent="G2", book=None))
+    assert con.execute("SELECT count(*) FROM picks").fetchone()[0] == n0 + 1
+    con.close()
 
 
 def test_member_wording_names_hltv_not_bo3(monkeypatch):
