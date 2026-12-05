@@ -1170,7 +1170,7 @@ function showGate(state) {
        <div class="perk"><b>Single Prop</b><span>Grade any CS2 player's kills or headshots line (Maps 1–2, Map 1 or Maps 1–3): Over or Under, the chance, a grade from A+ to B– (or Lean) and suggested units.</span></div>
        <div class="perk"><b>Slate</b><span>Paste up to 15 props and grade them all at once, then build a 2–6 pick slip and check every line before you copy.</span></div>
        <div class="perk"><b>Prop Board</b><span>Every Underdog and PrizePicks CS2 line graded ahead of time, best first – or compare both platforms' lines side by side.</span></div></div>
-     <div class="small muted" style="margin-top:8px">Projections from HLTV match data (BO3.gg as backup) – recent form, LAN or online, the opponent; lines from Underdog and PrizePicks.</div>`;
+     <div class="small muted" style="margin-top:8px">Projections from HLTV match data – recent form, LAN or online, the opponent; lines from Underdog and PrizePicks.</div>`;
   $("#f").style.display = "none"; $("#out").innerHTML = ""; g.hidden = false;
   const errCode = new URLSearchParams(location.search).get("signin_error");    // a fixed code (whop_auth.error_code): our own words only
   const ERR = {expired: "Sign-in expired - please try again", whop: "Whop sign-in did not complete - please try again",
@@ -4393,7 +4393,7 @@ function render(d) {
   const maxR = Math.max(...mates.map(m => m.r || 0), 1.2);
   // each number names its own sample (2026-10-10 audit: one header count, 43, sat over windows of 39 / 79 / 124 maps)
   const winLab = esc((o.window || "").replace("last_", "last ").replace(/_/g, " "));
-  h += `<section class="card"><h2>Stats · Maps 1–2 only${o.form_windows_env ? ` · ${o.form_windows_env === "lan" ? "LAN" : "online"} maps only` : ""} · BO3.gg <span class="muted small">· ${!perfGrade(g) ? "these feed the older model's projection" : String(g.projection_source || "").endsWith("-bo3") ? "context – the projection uses his BO3.gg maps round by round" : "context – the projection uses HLTV"}</span></h2>
+  h += `<section class="card"><h2>Stats · Maps 1–2 only${o.form_windows_env ? ` · ${o.form_windows_env === "lan" ? "LAN" : "online"} maps only` : ""} · ${pb.data_source === "hltv" ? "HLTV" : "BO3.gg"} <span class="muted small">· ${!perfGrade(g) ? "these feed the older model's projection" : String(g.projection_source || "").endsWith("-bo3") ? `context – the projection uses his ${pb.data_source === "hltv" ? "HLTV" : "BO3.gg"} maps round by round` : "context – the projection uses HLTV"}</span></h2>
     <div class="stats">
       ${o.form_windows ? ["3m", "6m", "12m"].map(k => o.form_windows[k] ? `<div class="stat"><div class="k">${k} KPR · HS%</div><div class="v">${num(o.form_windows[k].kpr,3)}</div><div class="n">${o.form_windows[k].hs_pct ?? "–"}% HS · ${o.form_windows[k].maps} maps</div></div>` : "").join("") : ""}
       <div class="stat"><div class="k">Rating</div><div class="v">${num(o.rating)}</div><div class="n">${winLab} · ${o.maps_played ?? "–"} maps</div></div>
@@ -4501,7 +4501,7 @@ function render(d) {
   if ((v.units || 0) > 0) flags.push(UA(v) ? "Units follow the grade (A+ 3U down to B- 0.5U, Lean 0.5U) - not a payout-based edge or a proven profit; check the payout before betting"
     : "Units show the model's relative confidence (A+ 3U down to B- 0.5U) - not a payout-based edge or a proven profit; check the payout before betting");
   if (flags.length) h += `<section class="card full"><h2>Notes</h2><ul class="flags">${flags.map(f => `<li>${esc(f)}</li>`).join("")}</ul></section>`;
-  h += `<div class="small muted foot">Data: BO3.gg${oddsFooter(d)} · FACEIT${d.hltv?.found || d.hltv_context?.found ? " · HLTV" : ""}${d.csapi?.found ? " · CS API" : ""}${d.next_match?.source === "pandascore" ? " · PandaScore" : ""}${d.next_match?.source === "hltv" ? " · schedule from HLTV" : ""}${schedFooter(d)}${d.liquipedia ? ` · team from <a href="${esc(d.liquipedia.url)}" target="_blank" rel="noopener">Liquipedia</a> (CC-BY-SA 3.0)` : ""}</div>`;
+  h += `<div class="small muted foot">Data: ${pb.data_source === "hltv" ? "HLTV" : "BO3.gg"}${oddsFooter(d)} · FACEIT${pb.data_source !== "hltv" && (d.hltv?.found || d.hltv_context?.found) ? " · HLTV" : ""}${d.csapi?.found ? " · CS API" : ""}${d.next_match?.source === "pandascore" ? " · PandaScore" : ""}${d.next_match?.source === "hltv" ? " · schedule from HLTV" : ""}${schedFooter(d)}${d.liquipedia ? ` · team from <a href="${esc(d.liquipedia.url)}" target="_blank" rel="noopener">Liquipedia</a> (CC-BY-SA 3.0)` : ""}</div>`;
   const out = $("#out"); out.innerHTML = h;
   // 2026-10-18 release: the headline card, then Overview / History / Match / Markets tabs (cardTabs); the older two-column
   // layout stays for a card without a headline section

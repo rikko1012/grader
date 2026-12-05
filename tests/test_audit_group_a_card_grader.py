@@ -192,7 +192,7 @@ def test_refresh_keeps_a_pandascore_match_it_cannot_see(monkeypatch):
 
         def close(self):
             pass
-    monkeypatch.setattr(cs2_scout, "BO3", B)
+    monkeypatch.setattr(cs2_scout, "CS2Data", B)
     found = {"v": None}
     monkeypatch.setattr(cs2_scout, "run", lambda a, res, b, ttl: res.update(found["v"] or {}))
     key = ("audit27", time.time())

@@ -1688,7 +1688,18 @@ def test_model_hash_files_are_untouched():
              "bo3.py", "roles.py", "polymarket.py", "oddspapi.py", "cm1.py", "cm2.py", "cm2_model.json", "platform_rules.py"]
     if subprocess.run(["git", "cat-file", "-e", "4877218"], cwd=ROOT, capture_output=True).returncode != 0:
         pytest.skip("base commit not in this clone (shallow checkout)")
-    assert subprocess.run(["git", "diff", "--exit-code", "--quiet", "4877218", "--", *files], cwd=ROOT).returncode == 0
+    # hltv-only-1205 (2026-12-05, owner order: BO3.gg removed; model tag c1cbd15d33, MODEL_VERSIONS.md): cs2_scout.py and
+    # bo3.py carry exactly the recorded edits (tests/hltv_only_1205_frozen_edits.json) - with them each equals the baseline
+    hltv1205 = json.loads((ROOT / "tests" / "hltv_only_1205_frozen_edits.json").read_text(encoding="utf-8"))
+    strict = [f for f in files if f not in ("cs2_scout.py", "bo3.py")]
+    assert subprocess.run(["git", "diff", "--exit-code", "--quiet", "4877218", "--", *strict], cwd=ROOT).returncode == 0
+    for name in ("cs2_scout.py", "bo3.py"):
+        base = subprocess.run(["git", "show", f"4877218:{name}"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                              check=True).stdout
+        for old_, new_ in hltv1205[name]:
+            assert base.count(old_) == 1, name
+            base = base.replace(old_, new_)
+        assert base == (ROOT / name).read_text(encoding="utf-8"), name
     # audit 2026-11-28 (settlement / measurement fixes, no grading change): exactly these text edits on picklog.py and
     # learning.py (tests/audit1128_frozen_edits.json) - each applies once; with them learning.py equals the baseline
     audit1128 = json.loads((ROOT / "tests" / "audit1128_frozen_edits.json").read_text(encoding="utf-8"))
@@ -1730,6 +1741,9 @@ def test_model_hash_files_are_untouched():
         assert baseline_picklog.count(old) == 1
         baseline_picklog = baseline_picklog.replace(old, new)
     for old, new in audit1128["picklog.py"]:
+        assert baseline_picklog.count(old) == 1
+        baseline_picklog = baseline_picklog.replace(old, new)
+    for old, new in hltv1205["picklog.py"]:        # hltv-only-1205: CS2_SOURCE switch, legacy-row adoption, HLTV settle
         assert baseline_picklog.count(old) == 1
         baseline_picklog = baseline_picklog.replace(old, new)
     vm2_pick_row = ('try:\n    import vm2\n    row["_vm2"] = vm2.inputs_of(res, g, gi, match_id=(row.get("_vm1") or {}).get("match_id"))\n'

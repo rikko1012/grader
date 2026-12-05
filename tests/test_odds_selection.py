@@ -380,7 +380,7 @@ def test_context_key_follows_the_mapping_revision(monkeypatch, tmp_path):
     f.write_text(json.dumps({"aliases": [{"name": "NIP", "team_id": 4411, "proof": "TEST FIXTURE"}]}), encoding="utf-8")
     monkeypatch.setattr(matchid, "ALIASES_PATH", f)
     calls = []
-    monkeypatch.setattr(cs2_scout, "BO3", lambda **k: SimpleNamespace(close=lambda: None, background=k.get("background")))
+    monkeypatch.setattr(cs2_scout, "CS2Data", lambda **k: SimpleNamespace(close=lambda: None, background=k.get("background")))
     monkeypatch.setattr(cs2_scout, "run", lambda args, res, b, ttl: calls.append(mapping.revision()) or res.update(player_block={}))
     monkeypatch.setattr(cs2_scout, "finish_line", lambda res, args: None)
     monkeypatch.setattr(cs2_scout, "_CONTEXT", {})

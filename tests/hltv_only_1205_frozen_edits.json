@@ -1,0 +1,260 @@
+{
+ "cs2_scout.py": [
+  [
+   "\nfrom bo3 import BO3\nimport kvstore\n",
+   "\nimport cs2_source\nimport kvstore\n"
+  ],
+  [
+   "from polymarket import match_odds, name_match\n\n",
+   "from polymarket import match_odds, name_match\n\nCS2Data = cs2_source.client     # the CS2 data client: HLTV database (CS2_SOURCE=hltv, default) / BO3.gg (=bo3, rollback)\n\n"
+  ],
+  [
+   "                         \"kills\": me.get(\"kills\") or 0, \"deaths\": me.get(\"death\") or 0,\n                         \"assists\": me.get(\"assists\") or 0, \"damage\": me.get(\"damage\") or 0,\n                         \"headshots\": me.get(\"headshots\") or 0,\n                         \"opponent\": me.get(\"enemy_clan_name\"),\n",
+   "                         \"kills\": me.get(\"kills\") or 0, \"deaths\": me.get(\"death\") or 0,\n                         # a stat the scoreboard does not have stays None (HLTV: a map whose stats page is not read yet)\n                         # and leaves the rates' denominators - never a 0 (BO3.gg rows always carry both)\n                         \"assists\": me.get(\"assists\"), \"damage\": me.get(\"damage\") or 0,\n                         \"headshots\": me.get(\"headshots\"),\n                         \"opponent\": me.get(\"enemy_clan_name\"),\n"
+  ],
+  [
+   "                \"hs_pct\": None, \"kast\": None, \"rounds\": 0}\n    return {\"maps_played\": len(rows), \"rounds\": r,\n",
+   "                \"hs_pct\": None, \"kast\": None, \"rounds\": 0}\n    hs_rows = [x for x in rows if x.get(\"headshots\") is not None]       # only maps with headshots recorded\n    hs_k = sum(x[\"kills\"] for x in hs_rows)\n    a_rows = [x for x in rows if x.get(\"assists\") is not None]\n    a_r = sum(x[\"rounds\"] for x in a_rows)\n    return {\"maps_played\": len(rows), \"rounds\": r,\n"
+  ],
+  [
+   "            \"kpr\": round(k / r, 3), \"dpr\": round(sum(x[\"deaths\"] for x in rows) / r, 3),\n            \"apr\": round(sum(x[\"assists\"] for x in rows) / r, 3),\n            \"adr\": round(sum(x[\"damage\"] for x in rows) / r, 1),\n",
+   "            \"kpr\": round(k / r, 3), \"dpr\": round(sum(x[\"deaths\"] for x in rows) / r, 3),\n            \"apr\": round(sum(x[\"assists\"] for x in a_rows) / a_r, 3) if a_r else None,\n            \"adr\": round(sum(x[\"damage\"] for x in rows) / r, 1),\n"
+  ],
+  [
+   "            \"adr\": round(sum(x[\"damage\"] for x in rows) / r, 1),\n            \"hs_pct\": round(100 * sum(x[\"headshots\"] for x in rows) / k, 1) if k else None,\n            \"kast\": round(sum(kast) / len(kast), 1) if kast else None}\n",
+   "            \"adr\": round(sum(x[\"damage\"] for x in rows) / r, 1),\n            \"hs_pct\": round(100 * sum(x[\"headshots\"] for x in hs_rows) / hs_k, 1) if hs_k else None,\n            \"kast\": round(sum(kast) / len(kast), 1) if kast else None}\n"
+  ],
+  [
+   "    s[\"flags\"] = ([f\"Only {s['maps_played']} Map 1-2s even at the widest window - widen SD\"]\n                  if s[\"maps_played\"] else [\"No BO3.gg map data for this player\"])\n    return s, games\n",
+   "    s[\"flags\"] = ([f\"Only {s['maps_played']} Map 1-2s even at the widest window - widen SD\"]\n                  if s[\"maps_played\"] else [f\"No {cs2_source.label()} map data for this player\"])\n    return s, games\n"
+  ],
+  [
+   "            teams[h[\"slug\"]] = ((b.player(h[\"slug\"]).get(\"team\") or {}).get(\"name\") or \"\")\n        except Exception:\n            teams[h[\"slug\"]] = \"\"\n",
+   "            teams[h[\"slug\"]] = ((b.player(h[\"slug\"]).get(\"team\") or {}).get(\"name\") or \"\")\n        except Exception as e:\n            _reraise_transient(e)\n            teams[h[\"slug\"]] = \"\"\n"
+  ],
+  [
+   "\ndef run_player(b, name, args):\n",
+   "\ndef _search(b, name, args):\n    \"\"\"The client's player search; the HLTV client also takes the line's team (a verified alias only for that team).\"\"\"\n    if getattr(b, \"source\", \"bo3\") == \"hltv\":\n        return b.search_players(name, 10, team_hint=getattr(args, \"team_hint\", None)).get(\"results\") or []\n    return b.search_players(name, 10).get(\"results\") or []\n\n\ndef run_player(b, name, args):\n"
+  ],
+  [
+   "def run_player(b, name, args):\n    hits = b.search_players(name, 10).get(\"results\") or []\n    if not hits and re.sub(r\"[\\W_]+$|^[\\W_]+\", \"\", name) != name:   # Underdog's \"m0NESY-\"\n",
+   "def run_player(b, name, args):\n    hits = _search(b, name, args)\n    if not hits and re.sub(r\"[\\W_]+$|^[\\W_]+\", \"\", name) != name:   # Underdog's \"m0NESY-\"\n"
+  ],
+  [
+   "        name = re.sub(r\"[\\W_]+$|^[\\W_]+\", \"\", name)\n        hits = b.search_players(name, 10).get(\"results\") or []\n    if not hits:                                   # typo (\"monesy\"): the real nick from HLTV's player list\n",
+   "        name = re.sub(r\"[\\W_]+$|^[\\W_]+\", \"\", name)\n        hits = _search(b, name, args)\n    if not hits:                                   # typo (\"monesy\"): the real nick from HLTV's player list\n"
+  ],
+  [
+   "            name = real\n            hits = b.search_players(name, 10).get(\"results\") or []\n    if args.bo3_slug:\n        slug = args.bo3_slug\n    elif hits:\n",
+   "            name = real\n            hits = _search(b, name, args)\n    # a slug the client cannot read (a BO3.gg slug from an older link / warm list on the HLTV client): found by name instead -\n    # never another source's id read as this one's\n    own_slug = args.bo3_slug if args.bo3_slug and getattr(b, \"owns_slug\", lambda s: True)(args.bo3_slug) else None\n    if own_slug:\n        slug = own_slug\n    elif hits:\n"
+  ],
+  [
+   "    joined = datetime.fromisoformat(p[\"joined_team_at\"][:10]).date() if p.get(\"joined_team_at\") else None\n    out = {\"player\": {\"id\": p[\"id\"], \"slug\": slug, \"nick\": p.get(\"nickname\")},\n           \"current_team\": team.get(\"name\"), \"team_slug\": team.get(\"slug\"), \"team_id\": team.get(\"id\"),\n",
+   "    joined = datetime.fromisoformat(p[\"joined_team_at\"][:10]).date() if p.get(\"joined_team_at\") else None\n    out = {\"player\": {\"id\": p[\"id\"], \"slug\": slug, \"nick\": p.get(\"nickname\")}, \"data_source\": getattr(b, \"source\", \"bo3\"),\n           \"current_team\": team.get(\"name\"), \"team_slug\": team.get(\"slug\"), \"team_id\": team.get(\"id\"),\n"
+  ],
+  [
+   "                break\n            except Exception:\n                continue\n",
+   "                break\n            except Exception as e:\n                _reraise_transient(e)              # a database blip is not 'no roster' (transient rule)\n                continue\n"
+  ],
+  [
+   "    # 4b (tested 2026-09-28, weight 0): opening kills per round on Maps 1-2 in the window\n    fk = fd = rr_ = trk = 0\n    for g, ps in games:\n",
+   "    # 4b (tested 2026-09-28, weight 0): opening kills per round on Maps 1-2 in the window\n    fk = fd = rr_ = trk = tr_r = 0\n    for g, ps in games:\n"
+  ],
+  [
+   "            fd += me.get(\"first_death\") or 0\n            trk += me.get(\"trade_kills\") or 0\n            rr_ += (g.get(\"winner_clan_score\") or 0) + (g.get(\"loser_clan_score\") or 0)\n    out[\"opening\"] = {\"kills_per_round\": round(fk / rr_, 3) if rr_ else None,\n",
+   "            fd += me.get(\"first_death\") or 0\n            r_ = (g.get(\"winner_clan_score\") or 0) + (g.get(\"loser_clan_score\") or 0)\n            rr_ += r_\n            if me.get(\"trade_kills\") is not None:      # HLTV has no trade KILLS (it records traded deaths): None, never 0\n                trk += me[\"trade_kills\"]\n                tr_r += r_\n    out[\"opening\"] = {\"kills_per_round\": round(fk / rr_, 3) if rr_ else None,\n"
+  ],
+  [
+   "                      \"duel_win\": round(fk / (fk + fd), 3) if fk + fd else None}\n    out[\"trade_pr\"] = round(trk / rr_, 4) if rr_ else None   # 4c: in the grade for kills props\n\n",
+   "                      \"duel_win\": round(fk / (fk + fd), 3) if fk + fd else None}\n    out[\"trade_pr\"] = round(trk / tr_r, 4) if tr_r else None   # 4c: in the grade for kills props (None = not recorded)\n\n"
+  ],
+  [
+   "            out[\"_older_maps\"] = map_rows(b, p[\"id\"], more, lambda mt, g: (g.get(\"number\") or 9) <= 2) if more else []\n        except Exception:\n            out[\"_older_maps\"] = []\n",
+   "            out[\"_older_maps\"] = map_rows(b, p[\"id\"], more, lambda mt, g: (g.get(\"number\") or 9) <= 2) if more else []\n        except Exception as e:\n            _reraise_transient(e)\n            out[\"_older_maps\"] = []\n"
+  ],
+  [
+   "    try:\n        td = b.team(team_slug)\n        roster = [p for p in (td.get(\"players\") or []) if not p.get(\"is_coach\") and p.get(\"status\") != 2]\n    except Exception:\n        return None\n",
+   "    try:\n        if getattr(b, \"source\", \"bo3\") == \"hltv\":\n            # HLTV records no player nationality: the roster can't decide, so only the team's HLTV flag below (no lineup\n            # read for each of up to REGIONAL_MAX_LOOKUPS past opponents)\n            td, roster = {\"name\": b.team_name(team_slug)}, []\n            if not td[\"name\"]:\n                return None\n        else:\n            td = b.team(team_slug)\n            roster = [p for p in (td.get(\"players\") or []) if not p.get(\"is_coach\") and p.get(\"status\") != 2]\n    except Exception as e:\n        _reraise_transient(e)\n        return None\n"
+  ],
+  [
+   "        return {\"id\": None, \"label\": f\"international team ({cname or code})\", \"source\": \"HLTV flag\", \"roster\": codes}\n    return {\"id\": None, \"label\": f\"mixed roster ({'/'.join(codes)})\", \"roster\": codes}\n\n",
+   "        return {\"id\": None, \"label\": f\"international team ({cname or code})\", \"source\": \"HLTV flag\", \"roster\": codes}\n    return {\"id\": None, \"label\": f\"mixed roster ({'/'.join(codes)})\" if codes else \"roster with no country data\", \"roster\": codes}\n\n"
+  ],
+  [
+   "\nPERF_RETRY_WAIT = 1.0\n",
+   "\ndef _reraise_transient(e):\n    \"\"\"Inside a 'can't read it: unknown' fallback: on the HLTV data client a database blip (unreachable / timed out / pool\n    busy) is re-raised instead - the grade fails as transient and the board keeps its last grade, never a grade built on\n    'no roster' / 'not listed' from one failed read. The BO3.gg rollback client keeps its old behaviour.\"\"\"\n    if cs2_source.is_hltv() and _transient_hltv_error(e):\n        raise e\n\n\nPERF_RETRY_WAIT = 1.0\n"
+  ],
+  [
+   "        if no_hltv:\n            # perf-2-bo3 (live, provisional): the same model on his BO3.gg maps when HLTV has no history\n            rows = bo3_perf_rows(pb)\n",
+   "        if no_hltv:\n            # perf-2-bo3 (live, provisional - sr-bo3-1 0U, sr-bo3-2 shadow only): the same model on his card's maps when the\n            # pinned history (N0) has none. On the HLTV-only client (2026-12-05) those maps are his full HLTV history (the rows\n            # the card shows) instead of BO3.gg's; the route, its version id and its shadow / 0U rules are unchanged\n            rows = bo3_perf_rows(pb)\n"
+  ],
+  [
+   "                bo3 = perf.project(rows, om, lan_, day, sc, pr_, version=perf.VERSION + \"-bo3\")\n                bo3.update(source=\"BO3.gg maps (HLTV has no history)\", player_maps=len(rows),\n                           hltv_opp_team=tid, hltv_error=out[\"error\"], hltv_player_ids=out.get(\"hltv_player_ids\"),\n",
+   "                bo3 = perf.project(rows, om, lan_, day, sc, pr_, version=perf.VERSION + \"-bo3\")\n                bo3.update(source=(\"HLTV maps outside the pinned history (N0)\" if pb.get(\"data_source\") == \"hltv\"\n                                   else \"BO3.gg maps (HLTV has no history)\"), player_maps=len(rows),\n                           hltv_opp_team=tid, hltv_error=out[\"error\"], hltv_player_ids=out.get(\"hltv_player_ids\"),\n"
+  ],
+  [
+   "        pass\n    src.setdefault(\"awp\", \"BO3.gg body-shot rate\" if d.get(\"sniping\") is not None else \"unknown\")\n    pf = d.get(\"perf\") if isinstance(d.get(\"perf\"), dict) else {}\n",
+   "        pass\n    src.setdefault(\"awp\", f\"{cs2_source.label()} body-shot rate\" if d.get(\"sniping\") is not None else \"unknown\")\n    pf = d.get(\"perf\") if isinstance(d.get(\"perf\"), dict) else {}\n"
+  ],
+  [
+   "        pb[\"days_since_last_map\"] = d[\"days_since_last_map\"]\n        src[\"rest\"] = \"HLTV\" if b3 is None or days <= b3 else \"BO3.gg (more recent than HLTV's data)\"\n    try:\n",
+   "        pb[\"days_since_last_map\"] = d[\"days_since_last_map\"]\n        src[\"rest\"] = \"HLTV\" if b3 is None or days <= b3 else (\"BO3.gg (more recent than HLTV's data)\" if not cs2_source.is_hltv() else \"HLTV full tables (more recent than the projection's data)\")\n    try:\n"
+  ],
+  [
+   "        d[\"hltv_transient\"] = \"his HLTV numbers could not be read\"\n    src.setdefault(\"sample\", \"BO3.gg\")\n    return d\n",
+   "        d[\"hltv_transient\"] = \"his HLTV numbers could not be read\"\n    src.setdefault(\"sample\", cs2_source.label())\n    return d\n"
+  ],
+  [
+   "def _slate_raw(b, hours=36):\n    \"\"\"Every CS2 match starting in the next `hours` (raw BO3.gg rows, cached 30 min). Times are\n    rounded to the hour so every grade in the same half hour shares one cached schedule.\"\"\"\n    now = datetime.now(timezone.utc)\n    out = []\n    for page in range(4):\n        params = {\n            \"scope\": \"widget-matches\", \"page[offset]\": 100 * page, \"page[limit]\": 100, \"sort\": \"start_date\",\n            \"filter[matches.status][in]\": \"upcoming,current\",\n            \"filter[matches.start_date][gt]\": now.strftime(\"%Y-%m-%d %H:00\"),\n            \"filter[matches.start_date][lt]\": (now + timedelta(hours=hours)).strftime(\"%Y-%m-%d %H:00\"),\n            \"filter[matches.discipline_id][eq]\": 1, \"with\": \"teams,tournament,games\",\n        }\n        batch = b._run(b.cs2._api._make_request(\"/matches\", params), ttl=0.5).get(\"results\") or []\n        out += batch\n        if len(batch) < 100:\n            break\n    return out\n\n",
+   "def _slate_raw(b, hours=36):\n    \"\"\"Every CS2 match starting in the next `hours` (the data client's raw match rows: HLTV's schedule, or BO3.gg's).\"\"\"\n    return b.slate_raw(hours)\n\n"
+  ],
+  [
+   "    res = {\"generated\": date.today().isoformat(), \"command\": args.cmd}\n    b = BO3(ttl_hours=ttl) if args.cmd in (\"player\", \"h2h\", \"faceit\", \"slate\", \"full\") else None\n    try:\n",
+   "    res = {\"generated\": date.today().isoformat(), \"command\": args.cmd}\n    b = CS2Data(ttl_hours=ttl) if args.cmd in (\"player\", \"h2h\", \"faceit\", \"slate\", \"full\") else None\n    try:\n"
+  ],
+  [
+   "    res = {\"generated\": datetime.now(timezone.utc).isoformat(timespec=\"seconds\"), \"command\": \"grade\", \"team_hint\": team_hint}\n    b = BO3(ttl_hours=ttl, background=background)\n    try:\n",
+   "    res = {\"generated\": datetime.now(timezone.utc).isoformat(timespec=\"seconds\"), \"command\": \"grade\", \"team_hint\": team_hint}\n    b = CS2Data(ttl_hours=ttl, background=background)\n    try:\n"
+  ],
+  [
+   "                res = {\"generated\": datetime.now(timezone.utc).isoformat(timespec=\"seconds\"), \"command\": \"grade\"}\n                b = BO3(ttl_hours=ttl, background=True)\n                try:\n",
+   "                res = {\"generated\": datetime.now(timezone.utc).isoformat(timespec=\"seconds\"), \"command\": \"grade\"}\n                b = CS2Data(ttl_hours=ttl, background=True)\n                try:\n"
+  ],
+  [
+   "                try:\n                    hits = b._run(b.cs2.search_teams(lp[\"team\"], 5)).get(\"results\") or []\n                    t = next((t for t in hits if norm(t.get(\"name\")) == norm(lp[\"team\"])), None)\n",
+   "                try:\n                    hits = b.search_teams(lp[\"team\"], 5).get(\"results\") or []\n                    t = next((t for t in hits if norm(t.get(\"name\")) == norm(lp[\"team\"])), None)\n"
+  ],
+  [
+   "                    t = next((t for t in hits if norm(t.get(\"name\")) == norm(lp[\"team\"])), None)\n                except Exception:\n                    t = None\n",
+   "                    t = next((t for t in hits if norm(t.get(\"name\")) == norm(lp[\"team\"])), None)\n                except Exception as e:\n                    _reraise_transient(e)\n                    t = None\n"
+  ],
+  [
+   "                return _lists_active(players, pid) if active else any(x.get(\"id\") == pid for x in players)\n            except Exception:\n                return False\n",
+   "                return _lists_active(players, pid) if active else any(x.get(\"id\") == pid for x in players)\n            except Exception as e:\n                _reraise_transient(e)             # a database blip is not 'not listed' (transient rule: keep the last grade)\n                return False\n"
+  ],
+  [
+   "                                       for r in b.game_players(g[0][\"id\"]))\n            except Exception:\n                return True                       # can't check: keep the team rather than guess\n",
+   "                                       for r in b.game_players(g[0][\"id\"]))\n            except Exception as e:\n                _reraise_transient(e)\n                return True                       # can't check: keep the team rather than guess\n"
+  ],
+  [
+   "                return (b.team(slugs[tid]).get(\"players\") or []) if tid is not None and slugs.get(tid) else None\n            except Exception:\n                return None                           # page unreadable: unknown, never 'not confirmed'\n",
+   "                return (b.team(slugs[tid]).get(\"players\") or []) if tid is not None and slugs.get(tid) else None\n            except Exception as e:\n                _reraise_transient(e)\n                return None                           # page unreadable: unknown, never 'not confirmed'\n"
+  ],
+  [
+   "                # that team's roster lists him: it IS his team - BO3.gg's profile is behind\n                pb[\"team_note\"] = f\"BO3.gg profile still shows {pb.get('current_team')}; {tname}'s roster lists him\"\n                pb[\"current_team\"], pb[\"team_id\"] = tname, tid\n",
+   "                # that team's roster lists him: it IS his team - BO3.gg's profile is behind\n                pb[\"team_note\"] = f\"{cs2_source.label()} profile still shows {pb.get('current_team')}; {tname}'s roster lists him\"\n                pb[\"current_team\"], pb[\"team_id\"] = tname, tid\n"
+  ],
+  [
+   "                # left his profile team, not on the new roster page yet: a move, not a stand-in\n                pb[\"team_note\"] = (f\"Now playing for {tname} (not on its BO3.gg roster page yet); \"\n                                   f\"profile still shows {pb.get('current_team')}\")\n",
+   "                # left his profile team, not on the new roster page yet: a move, not a stand-in\n                pb[\"team_note\"] = (f\"Now playing for {tname} (not on its {cs2_source.label()} roster yet); \"\n                                   f\"profile still shows {pb.get('current_team')}\")\n"
+  ],
+  [
+   "                res[\"match_note\"] = res.get(\"schedule_correction\") or (\n                    f\"Match not on BO3.gg - found on {src}. Maps unknown until the veto: all-maps numbers used.\")\n        if chosen:\n",
+   "                res[\"match_note\"] = res.get(\"schedule_correction\") or (\n                    f\"Match not on {cs2_source.label()} - found on {src}. Maps unknown until the veto: all-maps numbers used.\")\n        if chosen:\n"
+  ],
+  [
+   "                                                            nxt.get(\"opponent\"), pk)\n                if not pb[\"map_prediction\"] and nxt.get(\"team1_id\") and nxt.get(\"team2_id\"):\n                    try:\n",
+   "                                                            nxt.get(\"opponent\"), pk)\n                # the BO3.gg-veto predictor (team2 bans first on BO3.gg's listing) only on the BO3.gg rollback client\n                if (not pb[\"map_prediction\"] and nxt.get(\"team1_id\") and nxt.get(\"team2_id\")\n                        and getattr(b, \"source\", \"bo3\") == \"bo3\"):\n                    try:\n"
+  ],
+  [
+   "        try:\n            hits = [] if opp_id else b._run(b.cs2.search_teams(args.opponent, 5)).get(\"results\") or []\n            exact = [t for t in hits if _same_team(t.get(\"name\"), args.opponent)\n",
+   "        try:\n            hits = [] if opp_id else b.search_teams(args.opponent, 5).get(\"results\") or []\n            exact = [t for t in hits if _same_team(t.get(\"name\"), args.opponent)\n"
+  ],
+  [
+   "            opp_id, opp_slug = opp_id or pick.get(\"id\"), opp_slug or pick.get(\"slug\")\n        except Exception:\n            pass\n        stat = \"headshots\" if args.prop == \"hs\" else \"kills\"\n",
+   "            opp_id, opp_slug = opp_id or pick.get(\"id\"), opp_slug or pick.get(\"slug\")\n        except Exception as e:\n            _reraise_transient(e)\n        stat = \"headshots\" if args.prop == \"hs\" else \"kills\"\n"
+  ],
+  [
+   "            res[\"_opp_roster\"] = active_roster(b.team(opp_slug).get(\"players\")) if opp_slug else None\n        except Exception:\n            res[\"_opp_roster\"] = None\n",
+   "            res[\"_opp_roster\"] = active_roster(b.team(opp_slug).get(\"players\")) if opp_slug else None\n        except Exception as e:\n            _reraise_transient(e)\n            res[\"_opp_roster\"] = None\n"
+  ],
+  [
+   "                        \"stored copy\": \"HLTV, stored copy (database unreachable)\"}[st[\"state\"]] + \\\n            (\"\" if st.get(\"n\") else \": no HLTV series for him - BO3.gg rows\")\n    return st\n",
+   "                        \"stored copy\": \"HLTV, stored copy (database unreachable)\"}[st[\"state\"]] + \\\n            (\"\" if st.get(\"n\") else (\": no HLTV series for him - BO3.gg rows\" if not cs2_source.is_hltv() else \": no HLTV series for him\"))\n    return st\n"
+  ],
+  [
+   "        if len(names) != len(set(names)):\n            quarantine[mid] = \"BO3.gg lists one map twice with different records\"\n            continue\n",
+   "        if len(names) != len(set(names)):\n            quarantine[mid] = f\"{cs2_source.label()} lists one map twice with different records\"\n            continue\n"
+  ],
+  [
+   "    if not r_all or not r_b:\n        return {\"opp_rank\": orank, \"band\": band, \"maps\": 0, \"source\": \"BO3.gg 12 months\"}\n    kpr, kpr_all = sum(k for _, k, r in sim) / r_b, k_all / r_all\n",
+   "    if not r_all or not r_b:\n        return {\"opp_rank\": orank, \"band\": band, \"maps\": 0, \"source\": f\"{cs2_source.label()} 12 months\"}\n    kpr, kpr_all = sum(k for _, k, r in sim) / r_b, k_all / r_all\n"
+  ],
+  [
+   "    return {\"opp_rank\": orank, \"band\": band, \"maps\": len(sim), \"kpr\": round(kpr, 3), \"kpr_all\": round(kpr_all, 3),\n            \"ratio\": round(kpr / kpr_all, 3), \"teams\": sorted({o for o, _, _ in sim})[:8], \"source\": \"BO3.gg 12 months\"}\n\n",
+   "    return {\"opp_rank\": orank, \"band\": band, \"maps\": len(sim), \"kpr\": round(kpr, 3), \"kpr_all\": round(kpr_all, 3),\n            \"ratio\": round(kpr / kpr_all, 3), \"teams\": sorted({o for o, _, _ in sim})[:8], \"source\": f\"{cs2_source.label()} 12 months\"}\n\n"
+  ],
+  [
+   "    hs_pct = round(100 * sum(m[\"headshots\"] for m in hs_rows) / hs_k, 1) if hs_k else None\n    o.update(maps_played=len(m12), kpr=round(k / r, 3), source=\"HLTV (BO3.gg has no maps for him)\")\n    if hs_pct is not None:\n",
+   "    hs_pct = round(100 * sum(m[\"headshots\"] for m in hs_rows) / hs_k, 1) if hs_k else None\n    o.update(maps_played=len(m12), kpr=round(k / r, 3), source=\"HLTV (BO3.gg has no maps for him)\" if not cs2_source.is_hltv() else \"HLTV (last 10 series)\")\n    if hs_pct is not None:\n"
+  ],
+  [
+   "        f\"HLTV STALE: HLTV history ends {ends.isoformat()}{tail} - BO3.gg has {len(newer)} newer matches (to {last}) \"\n        f\"that the projection doesn't include - extra caution\")\n\n",
+   "        f\"HLTV STALE: HLTV history ends {ends.isoformat()}{tail} - BO3.gg has {len(newer)} newer matches (to {last}) \"\n        f\"that the projection doesn't include - extra caution\" if not cs2_source.is_hltv() else\n        f\"HLTV STALE: the projection's HLTV history ends {ends.isoformat()}{tail} - {len(newer)} newer matches (to {last}) \"\n        f\"are not in it - extra caution\")\n\n"
+  ],
+  [
+   "    for mt in matches:\n        slug = (mt.get(\"tournament\") or {}).get(\"slug\")\n",
+   "    for mt in matches:\n        if mt.get(\"env\") in (\"lan\", \"online\"):      # HLTV: the match's own LAN flag (match_overview.lan)\n            out[mt[\"id\"]] = mt[\"env\"]\n            continue\n        if mt.get(\"source\") == \"hltv\":              # HLTV match without a LAN flag: unknown (bo3-env-2), no event guess\n            continue\n        slug = (mt.get(\"tournament\") or {}).get(\"slug\")\n"
+  ],
+  [
+   "def _event_type(b, slug):\n    \"\"\"BO3.gg's tournament type: \"lan\" / \"online\" / None (cached with the API answers).\"\"\"\n    try:\n",
+   "def _event_type(b, slug):\n    \"\"\"The event's type from the data client: \"lan\" / \"online\" / None (HLTV's events list / its matches' LAN flag; BO3.gg's\n    tournament type on the rollback client).\"\"\"\n    try:\n"
+  ],
+  [
+   "    try:\n        t = b._run(b.cs2._api._make_request(\"/tournaments/\" + slug, {}))\n        et = (t.get(\"event_type\") or \"\").lower()\n",
+   "    try:\n        t = b.tournament(slug)\n        et = (t.get(\"event_type\") or \"\").lower()\n"
+  ],
+  [
+   "    if not env.get(\"tonight\") and et:\n        env[\"tonight\"], env[\"source\"] = et, \"BO3.gg event type\"\n        side = env.get(et)\n",
+   "    if not env.get(\"tonight\") and et:\n        env[\"tonight\"], env[\"source\"] = et, f\"{cs2_source.label()} event type\"\n        side = env.get(et)\n"
+  ],
+  [
+   "                                   f\"perf-2 comparison on {(pf_.get('hltv_data') or {}).get('input_revision') or n0_rev}\" if v_ == CM2_LIVE_VERSION\n                              else f\"player: BO3.gg maps (no HLTV history); opponent: {n0_rev}\" if v_.endswith(\"-bo3\")\n                              else \"not used (old pipeline)\"),\n",
+   "                                   f\"perf-2 comparison on {(pf_.get('hltv_data') or {}).get('input_revision') or n0_rev}\" if v_ == CM2_LIVE_VERSION\n                              else f\"player: {'full HLTV history (outside N0)' if cs2_source.is_hltv() else 'BO3.gg maps'}; opponent: {n0_rev}\" if v_.endswith(\"-bo3\")\n                              else \"not used (old pipeline)\"),\n"
+  ],
+  [
+   "                              else \"not used (old pipeline)\"),\n        \"last10_h2h_records\": \"full HLTV tables (repaired history incl. the 2026-10-13 backfill) + BO3.gg\",\n        \"stake_checks\": \"full HLTV tables (maps played, last map date, AWP share) + BO3.gg\",\n        \"settlement_display\": \"full HLTV tables\"}\n",
+   "                              else \"not used (old pipeline)\"),\n        \"last10_h2h_records\": \"full HLTV tables (repaired history incl. the 2026-10-13 backfill)\" + (\"\" if cs2_source.is_hltv() else \" + BO3.gg\"),\n        \"stake_checks\": \"full HLTV tables (maps played, last map date, AWP share)\" + (\"\" if cs2_source.is_hltv() else \" + BO3.gg\"),\n        \"settlement_display\": \"full HLTV tables\"}\n"
+  ]
+ ],
+ "bo3.py": [
+  [
+   "    # ------------------------------------------------------------ wrapper methods\n    def search_players(self, q, limit=10):\n        return self._run(self.cs2.search_players(q, limit))\n",
+   "    # ------------------------------------------------------------ wrapper methods\n    source = \"bo3\"\n\n    @staticmethod\n    def owns_slug(slug):\n        return bool(slug)\n\n    def search_players(self, q, limit=10, team_hint=None):\n        return self._run(self.cs2.search_players(q, limit))\n"
+  ],
+  [
+   "        return self._run(self.cs2.search_players(q, limit))\n\n",
+   "        return self._run(self.cs2.search_players(q, limit))\n\n    def search_teams(self, q, limit=5):\n        return self._run(self.cs2.search_teams(q, limit))\n\n    def team_fresh(self, slug, ttl_hours=0.5):\n        return self._run(self.cs2.get_team_data(slug), ttl=ttl_hours)\n\n    def team_name(self, slug):\n        return (self.team(slug) or {}).get(\"name\")\n\n    def tournament(self, slug):\n        return self._run(self.cs2._api._make_request(\"/tournaments/\" + slug, {}))\n\n    def slate_raw(self, hours=36, back_hours=0, statuses=(\"upcoming\", \"current\")):\n        \"\"\"Every CS2 match starting in the window (raw BO3.gg rows, cached 30 min). Times are rounded to the hour so every\n        grade in the same half hour shares one cached schedule.\"\"\"\n        from datetime import datetime, timedelta, timezone\n        now = datetime.now(timezone.utc)\n        out = []\n        for page in range(4):\n            params = {\n                \"scope\": \"widget-matches\", \"page[offset]\": 100 * page, \"page[limit]\": 100, \"sort\": \"start_date\",\n                \"filter[matches.status][in]\": \",\".join(statuses),\n                \"filter[matches.start_date][gt]\": (now - timedelta(hours=back_hours)).strftime(\"%Y-%m-%d %H:00\"),\n                \"filter[matches.start_date][lt]\": (now + timedelta(hours=hours)).strftime(\"%Y-%m-%d %H:00\"),\n                \"filter[matches.discipline_id][eq]\": 1, \"with\": \"teams,tournament,games\",\n            }\n            batch = self._run(self.cs2._api._make_request(\"/matches\", params), ttl=0.5).get(\"results\") or []\n            out += batch\n            if len(batch) < 100 or back_hours:\n                break\n        return out\n\n"
+  ]
+ ],
+ "picklog.py": [
+  [
+   "              \"market_odds.py\", \"thunderpick.py\", \"pick_verdict.py\", \"bo3.py\", \"roles.py\", \"polymarket.py\", \"oddspapi.py\",\n              \"cm1.py\", \"cm2.py\", \"cm2_model.json\"):\n        try:\n",
+   "              \"market_odds.py\", \"thunderpick.py\", \"pick_verdict.py\", \"bo3.py\", \"roles.py\", \"polymarket.py\", \"oddspapi.py\",\n              \"cm1.py\", \"cm2.py\", \"cm2_model.json\", \"cs2_source.py\", \"hltv_source.py\"):\n        try:\n"
+  ],
+  [
+   "                      (\"BO3_PROJ_SHADOW\", \"1\"),\n                      # audit 2026-11-28 switches (default off)\n",
+   "                      (\"BO3_PROJ_SHADOW\", \"1\"),\n                      (\"CS2_SOURCE\", \"hltv\"),   # 2026-12-05: the CS2 data client (hltv = HLTV database only; bo3 = rollback)\n                      # audit 2026-11-28 switches (default off)\n"
+  ],
+  [
+   "\ndef write_row(row):\n",
+   "\nLEGACY_JOIN_S = 3 * 3600          # a BO3.gg-era row and an HLTV grade of the same line: starts within 3 h\n\n\ndef _adopt_legacy(con, row):\n    \"\"\"hltv-only-1205 (2026-12-05): the HLTV-only data client keys a pick by HLTV ids (player hltvp-<id>, match hltv-<id>);\n    a line logged before the switch has BO3.gg's slugs in its key. Without this every pick open at the switch would be\n    logged a second time (two rows, counted twice). An HLTV-keyed grade with no row of its own takes over the ONE open\n    BO3.gg-era row of the same line - same player name, prop, line, line type, scope and platform, opponent the same team\n    (hltv.same_team), start within LEGACY_JOIN_S - by moving that row to the HLTV key / ids. None found, or more than\n    one: nothing changes (a new row, as before). Returns the adopted row id or None.\"\"\"\n    if not str(row.get(\"slug\") or \"\").startswith(\"hltvp-\") or not row.get(\"player\") or not row.get(\"opponent\"):\n        return None\n    st = _utc_time(row.get(\"match_start\"))\n    if st is None:\n        return None\n    cands = con.execute(\"SELECT id, opponent, match_start FROM picks WHERE status = 'open' AND lower(player) = lower(?) \"\n                        \"AND prop = ? AND line = ? AND line_type = ? AND COALESCE(scope, '12') = ? AND COALESCE(book, '') = ? \"\n                        \"AND COALESCE(slug, '') NOT LIKE 'hltvp-%'\",\n                        (row[\"player\"], row[\"prop\"], row[\"line\"], row[\"line_type\"], row.get(\"scope\") or \"12\",\n                         row.get(\"book\") or \"\")).fetchall()\n    import hltv\n    hits = []\n    for c in cands:\n        t = _utc_time(c[\"match_start\"])\n        if t is not None and abs((t - st).total_seconds()) <= LEGACY_JOIN_S and hltv.same_team(c[\"opponent\"], row[\"opponent\"]):\n            hits.append(c[\"id\"])\n    if len(hits) != 1:\n        return None\n    con.execute(\"UPDATE picks SET key = ?, slug = ?, player_id = ?, match_slug = ? WHERE id = ?\",\n                (row[\"key\"], row[\"slug\"], row[\"player_id\"], row[\"match_slug\"], hits[0]))\n    return hits[0]\n\n\ndef write_row(row):\n"
+  ],
+  [
+   "            cur = con.execute(\"SELECT id, test, status, match_start FROM picks WHERE key = ?\", (key,)).fetchone()\n            if cur and cur[\"status\"] == \"open\" and _before_start(row, cur):\n",
+   "            cur = con.execute(\"SELECT id, test, status, match_start FROM picks WHERE key = ?\", (key,)).fetchone()\n            if cur is None and _adopt_legacy(con, row):        # hltv-only-1205: the open BO3.gg-keyed row of this line\n                cur = con.execute(\"SELECT id, test, status, match_start FROM picks WHERE key = ?\", (key,)).fetchone()\n            if cur and cur[\"status\"] == \"open\" and _before_start(row, cur):\n"
+  ],
+  [
+   "        return _set_result(r, hv, now)\n    # fresh list (15 min): a 12-hour-old copy still shows finished matches as upcoming\n    ms = b.player_matches(r[\"player_id\"], pages=1, ttl=0.25).get(\"results\") or []\n    mt = next((m for m in ms if m.get(\"slug\") == r[\"match_slug\"]), None)\n    upd = None\n",
+   "        return _set_result(r, hv, now)\n    if getattr(b, \"source\", \"bo3\") == \"hltv\":\n        # HLTV-only data client (2026-12-05, owner: no BO3.gg): a BO3.gg-slug pick settles from HLTV alone (above) - its\n        # stored BO3.gg player id is never read as an HLTV id. Still not on HLTV: the VOID_AFTER_D clock below.\n        mt = None\n    else:\n        # fresh list (15 min): a 12-hour-old copy still shows finished matches as upcoming\n        ms = b.player_matches(r[\"player_id\"], pages=1, ttl=0.25).get(\"results\") or []\n        mt = next((m for m in ms if m.get(\"slug\") == r[\"match_slug\"]), None)\n    upd = None\n"
+  ],
+  [
+   "    held for review (\"review\": True - the learning ledger does not score it) and logged in settlement_reviews.jsonl.\n    Status / total / hit are never changed here. Returns {\"checked\", \"confirmed\", \"disagree\", \"held\", \"waiting\"}.\"\"\"\n    now = now or datetime.now(timezone.utc)\n",
+   "    held for review (\"review\": True - the learning ledger does not score it) and logged in settlement_reviews.jsonl.\n    Status / total / hit are never changed here. Returns {\"checked\", \"confirmed\", \"disagree\", \"held\", \"waiting\"}.\n    On the HLTV-only data client nothing is read (BO3.gg is gone; the stored ids are BO3.gg's): {\"skipped\": ...}.\"\"\"\n    if getattr(b, \"source\", \"bo3\") == \"hltv\":\n        return {\"checked\": 0, \"confirmed\": 0, \"disagree\": [], \"held\": 0, \"waiting\": 0,\n                \"skipped\": \"HLTV-only data client (no BO3.gg full scoreboard to compare with)\"}\n    now = now or datetime.now(timezone.utc)\n"
+  ],
+  [
+   "    import hltv\n    ms = b.player_matches(r[\"player_id\"], pages=3, ttl=1).get(\"results\") or []\n",
+   "    import hltv\n    if getattr(b, \"source\", \"bo3\") == \"hltv\":\n        return \"BO3.gg not read (HLTV-only data client)\"\n    ms = b.player_matches(r[\"player_id\"], pages=3, ttl=1).get(\"results\") or []\n"
+  ]
+ ]
+}

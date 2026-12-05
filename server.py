@@ -59,8 +59,10 @@ import reviews                  # member reviews (/reviews): its own SQLite file
 import ui_v3                    # v3 interface, SCOUT_UI_V3 / owner preview only (web/UI_V3.md); display only, off = nothing changes
 import bo3
 import bo3_bridge
-bo3_bridge.install()                                 # br-1205: refused BO3.gg reads -> stored copies (rollback BO3_STALE_ON_REFUSAL=0)
-from bo3 import BO3, DATA_DIR, prune, storage_report
+bo3_bridge.install()                                 # br-1205: refused BO3.gg reads -> stored copies (only used on CS2_SOURCE=bo3 rollback)
+from bo3 import DATA_DIR, prune, storage_report      # the BO3.gg disk cache tools (no network)
+import cs2_source
+CS2Data = cs2_source.client     # the CS2 data client: HLTV database (CS2_SOURCE=hltv, default) / BO3.gg (=bo3, rollback)
 import letter_containment
 letter_containment.configure(DATA_DIR)              # lc-1: CS2 / LoL letter containment state (display only)
 import esports_cal
@@ -790,11 +792,11 @@ def team_page_suspect(td):
 
 
 def team_fresh(b, slug, td):
-    """The team page re-read with a 30-min freshness limit (bo3.py is not edited: its per-read TTL override). The fresh
-    page replaces the cached copy, so the next board regrade's roster check reads it too. A failed read keeps the page
-    already read and is never cached (transient rule)."""
+    """The team page re-read with a 30-min freshness limit (the data client's team_fresh). The fresh page replaces the
+    cached copy, so the next board regrade's roster check reads it too. A failed read keeps the page already read and is
+    never cached (transient rule)."""
     try:
-        got = b._run(b.cs2.get_team_data(slug), ttl=TEAM_FRESH_H)
+        got = b.team_fresh(slug, TEAM_FRESH_H)
         return got if isinstance(got, dict) and got.get("players") is not None else td
     except Exception:
         return td
@@ -817,7 +819,7 @@ def match_compare(team_slug, opp_slug, team, opponent, start, scope="12", book="
             and ({comparison._team_same(r.get("team_name") or r.get("team"), team), comparison._team_same(r.get("team_name") or r.get("team"), opponent)} & {True})]
     # the platform's own listed start(s) of this match (from its graded rows): feed lines carry no match id
     starts = [x for x in {st, *(comparison._ts(r.get("start")) for r in same)} if x]
-    b = BO3()
+    b = CS2Data()
     benched = {}                                    # team -> benched nicks (lower): never in a lineup or a team total
     try:
         rosters = {}
@@ -1651,13 +1653,13 @@ def awp_role(nick, g, hs_pct, team=None):
         return lp, src
     snip = g.get("snip")
     if snip == 100:
-        return True, "BO3.gg: " + (g.get("awp_note") or "AWPer")
+        return True, cs2_source.label() + ": " + (g.get("awp_note") or "AWPer")
     if (nick or "").lower() in KNOWN_AWP:
         return True, "known AWPer list"
     if hs_pct is not None and hs_pct < AWP_BOARD_HS:
         return True, f"HS% {hs_pct:.0f} (3 months) - AWPer range"
     if snip == 0:
-        return False, "BO3.gg: " + (g.get("awp_note") or "rifler")
+        return False, cs2_source.label() + ": " + (g.get("awp_note") or "rifler")
     if hs_pct is not None and hs_pct >= RIFLE_BOARD_HS:
         return False, f"HS% {hs_pct:.0f} (3 months) - rifler range"
     return None, "unknown"
@@ -3015,6 +3017,7 @@ def _memory_report():
     learning_module = sys.modules.get("learning")
     out["learning_memory_admission"] = dict(getattr(learning_module, "STATE", {}).get("memory_admission") or {})
     out["caches"] = {"bo3_finished": bo3._MEM.stats(), "bo3_expiring": bo3._TMEM.stats(), "contexts": cs2_scout._CONTEXT.stats(),
+                     "hltv_source": (sys.modules["hltv_source"]._MEM.stats() if "hltv_source" in sys.modules else None),
                      "results": {"entries": len(_RESULTS), "mb": round(_RES_BYTES[0] / 1e6, 1),
                                  "budget_mb": round(RESULTS_MAX_BYTES / 1e6)}}
     return out
@@ -4128,7 +4131,7 @@ def preload_forever():
     while True:
         cleanup()
         try:
-            b = BO3(background=True)
+            b = CS2Data(background=True)
             try:
                 slate = cs2_scout.slate(b, PRELOAD_HOURS)
                 try:
@@ -4181,7 +4184,7 @@ def settle_pass():
     if not _SETTLE_LOCK.acquire(blocking=False):
         return None
     try:
-        sb = BO3(background=True)
+        sb = CS2Data(background=True)
         try:
             n = picklog.settle(sb, cs2_scout.map_rows)
         finally:
@@ -6249,7 +6252,7 @@ class Handler(BaseHTTPRequestHandler):
                 # settlement path. Dry run unless apply=1; corrections append old + new values to settlement_corrections.jsonl
                 # 2026-10-12 owner review: until=<settled_at ISO> / ids=1,2,3 freeze the cohort; picks HLTV can't verify
                 # are checked against BO3.gg's full scoreboard; summary.line = "N wrong among V verified; U unresolved"
-                sb = BO3(background=True)
+                sb = CS2Data(background=True)
                 try:
                     return self.send(200, picklog.fix_scope_settlements(
                         apply=q.get("apply") == "1", scopes=("12", "1", "123"),
@@ -6419,7 +6422,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, body)
 
         def compute():
-            b = BO3()
+            b = CS2Data()
             try:
                 hits = b.search_players(q, 8).get("results") or []
             finally:
@@ -7312,6 +7315,8 @@ def apply_container_cache_limits():
         bo3._MEM.cap_mb(75)
         bo3._TMEM.cap_mb(40)
         cs2_scout._CONTEXT.cap_mb(60)
+        import hltv_source            # the HLTV-only data client's cache (2026-12-05): BO3.gg's caches stay empty on it
+        hltv_source._MEM.cap_mb(75)
 
 
 if __name__ == "__main__":

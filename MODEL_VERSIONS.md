@@ -328,6 +328,37 @@
 - **Rollback:** `SCOUT_UNITS_ALL=0` (read per call, joins every cache key it changes): the exact pre-ua-1 output
   (tests/test_units_all_1130.py compares it with origin/main 0ea6178a's own output).
 
+## `c1cbd15d33` — hltv-only-1205: BO3.gg removed, CS2 reads the HLTV database only (owner order 2026-12-05; branch claude/hltv-only-1205)
+
+- **Why:** from ~04:15Z Dec 5 BO3.gg's Cloudflare refuses this tool (403 on every endpoint, honest user agent kept).
+  The stored-copy bridge br-1205 (main f8aba457) kept grades up from copies at most 48 h old. The owner ordered
+  BO3.gg removed: "I told you get rid of all bo3.gg".
+- **Change:** a new data client `hltv_source.py` gives the BO3.gg client's methods and dict shapes from the HLTV
+  Postgres database. `cs2_source.py` picks the client (`CS2_SOURCE`, default `hltv`). With it on, the grader,
+  settlement, search and preload build no BO3.gg client or HTTP session. Picks are keyed by HLTV ids
+  (`hltvp-<id>` / `hltv-<id>`). An open BO3.gg-keyed row of the same line is adopted by its HLTV-keyed grade
+  (`picklog._adopt_legacy`), so the switch adds no second row. A BO3.gg-slug pick settles from HLTV alone. A core of
+  3+ players that moved together counts as the new team's roster, so a rebrand is not a stand-in.
+- **Tag:** `042a5339de` -> `c1cbd15d33`. cs2_scout.py, bo3.py, picklog.py and the new cs2_source.py / hltv_source.py
+  are hashed. The exact edits are recorded in tests/hltv_only_1205_frozen_edits.json. `CS2_SOURCE` is a
+  grade-affecting switch, so `CS2_SOURCE=bo3` hashes into its own tag.
+- **Evidence (read-only replay, 40 board picks saved before 04:00Z):**
+  - **Normal rows (26):** the perf-2 projection matched the saved figure 26/26. Replaying the saved inputs with only
+    the data-client fields swapped gave 0 changes in chance, side, letter or stake.
+  - **Field shifts, HLTV minus BO3.gg (mean):** kpr +0.0013, hs_pct +0.03, kast -0.97, adr -0.69, rating -0.0115.
+    These moved no grade here, but kast, adr and rating shift systematically, so they need a hit-rate check at real
+    lines before anything leans on them.
+  - **cm-2 was not in the harness:** its tables are not built locally. Verify cm-2 lambdas on live after deploy.
+  - **Settlement:** 124 settled Dec 4 rows were re-settled through HLTV: 116 identical; 8 stay open to the 3-day void.
+  - **Players with no history in the pinned HLTV snapshot:** they stay on the shadow-only 0U fallback route, which
+    now projects from full HLTV history instead of BO3.gg rows (e.g. Kinatie 28.0 -> 33.8 kills). Split any forward
+    review of that group at Dec 5.
+- **Not available from HLTV (left unknown, never invented):** trade kills, BO3.gg's rating, AWP hit groups, player
+  country, team join date, pre-match vetoes. Fewer than 5 roster players for 8 of 58 board teams turns off a
+  context gate (no stake change seen).
+- **Rollback:** `CS2_SOURCE=bo3` on Render, the old BO3.gg client with the br-1205 bridge. It only works while
+  stored copies are under `BO3_STALE_MAX_H` or BO3.gg answers again.
+
 ## `042a5339de` — awp-hs-1: stakes on AWPer headshot props (owner "yes", 2026-11-11; branch claude/grade-up-1111-cs2; stake rule only, no chance / letter / side / projection change)
 
 - **Change:** Gate A ("AWPer on a headshot prop" -> 0 units) is lifted in `grader.grade_leg`. An AWPer's headshot prop

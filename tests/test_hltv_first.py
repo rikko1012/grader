@@ -24,6 +24,7 @@ def test_hltv_first_gates(monkeypatch):
 
 
 def test_bo3_is_the_backup(monkeypatch):
+    monkeypatch.setenv("CS2_SOURCE", "bo3")      # the BO3.gg rollback client's labels (hltv-only-1205)
     import roles, hltv
     monkeypatch.setattr(roles, "refresh_hltv", lambda: None)
     monkeypatch.setattr(roles, "awp_role", lambda n, t: (None, "unknown"))

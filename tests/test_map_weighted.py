@@ -29,10 +29,10 @@ from tests.test_audit13_grader import _base, _hs
 ROOT = Path(__file__).resolve().parent.parent
 NOW = tv.NOW
 CAP, START = tv.CAP, tv.START
-FROZEN_TAG = "042a5339de"          # awp-hs-1 (2026-11-12): grader.py Gate A lifted; was 3007c59b74
+FROZEN_TAG = "c1cbd15d33"          # hltv-only-1205 (2026-12-05): BO3.gg removed, HLTV-only data client; was 042a5339de
 HASHED = ("grader.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "scope.py", "hltv_store.py",
           "market_odds.py", "thunderpick.py", "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py",
-          "cm1.py", "cm2.py", "cm2_model.json")
+          "cm1.py", "cm2.py", "cm2_model.json", "cs2_source.py", "hltv_source.py")
 
 
 @pytest.fixture

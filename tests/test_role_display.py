@@ -18,8 +18,8 @@ import workspace_api
 
 ROOT = Path(__file__).resolve().parents[1]
 HASHED = ("grader.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "scope.py", "hltv_store.py", "market_odds.py",
-          "thunderpick.py", "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py", "cm1.py", "cm2.py", "cm2_model.json")
-FROZEN_TAG_LF = "042a5339de"          # the model tag over LF text since awp-hs-1 (2026-11-12; 3007c59b74 before it)
+          "thunderpick.py", "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py", "cm1.py", "cm2.py", "cm2_model.json", "cs2_source.py", "hltv_source.py")
+FROZEN_TAG_LF = "c1cbd15d33"          # the model tag over LF text since hltv-only-1205 (2026-12-05; 042a5339de before it)
 
 
 def hrow(team, roles_, igl=False, team_match=True, wiki=None):

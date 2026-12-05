@@ -301,7 +301,8 @@ def test_player_numbers_team_variants(monkeypatch):
 
 
 # ---------------------------------------------------------------- 8 / 31. stale HLTV history is flagged (context only)
-def test_stale_hltv_history_is_flagged_not_regraded():
+def test_stale_hltv_history_is_flagged_not_regraded(monkeypatch):
+    monkeypatch.setenv("CS2_SOURCE", "bo3")      # the BO3.gg rollback client's wording (hltv-only-1205)
     g = {"projection_source": "perf-2", "flags": [], "p_more": 0.3, "units": 0}
     pf = {"version": "perf-2", "newest_map_day": date(2026, 3, 16).toordinal()}
     pb = {"recent_maps": [{"date": f"2026-09-{d:02d}", "match_id": d} for d in (1, 5, 9)], "hltv": {"team": "Ground Zero"},
@@ -357,7 +358,7 @@ def test_match_players_show_pending_lines_and_board_projections(monkeypatch):
 
         def close(self):
             pass
-    monkeypatch.setattr(server, "BO3", B)
+    monkeypatch.setattr(server, "CS2Data", B)
     monkeypatch.setattr(perf_live, "projection", lambda nick, *a, **k: {"lambda": 27.6, "data_quality": "ok", "player_maps": 30}
                         if nick == "damyo" else {"lambda": 26.9, "player_maps": 0, "data_quality": "no history - pro average only"})
     t = next(x for x in server.match_compare("rooster", "lfo", "Rooster", "LFO 8", start, "12")["teams"] if x["team"] == "Rooster")

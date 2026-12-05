@@ -132,6 +132,9 @@ class _B:
             raise self.err
         return self.fresh
 
+    def team_fresh(self, slug, ttl_hours):          # the data client's method (hltv-only-1205: bo3.BO3 and HLTVSource)
+        return self._run(self.cs2.get_team_data(slug), ttl=ttl_hours)
+
 
 def test_team_fresh_reads_with_a_short_ttl_and_keeps_the_page_on_failure():
     old = {"players": [{"nickname": "b", "status": 2}]}

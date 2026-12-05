@@ -124,7 +124,7 @@ def test_search_bo3_fallback_is_rate_limited_but_cached_queries_are_free(site):
         def close(self):
             pass
     site.setattr(hltv, "search_players", lambda q, n=8: None)          # the HLTV index is down
-    site.setattr(server, "BO3", FakeBO3)
+    site.setattr(server, "CS2Data", FakeBO3)
     site.setattr(server, "_SEARCH", {})
     site.setattr(server, "_SEARCH_BO3_HITS", {})
     site.setattr(server, "SEARCH_BO3_PER_MIN", 2)
