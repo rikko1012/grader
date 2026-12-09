@@ -191,9 +191,10 @@ def groups(srv, sport, now):
                                       variant=b.get("variant")))
     subj = None
     for pid in direct_pickem():
-        if not bp.enabled(pid) or bp.providers()[pid].get("price_comparable") is False:
+        if not bp.enabled(pid) or bp.providers()[pid].get("price_comparable") is False or bp.providers()[pid].get("board_only"):
             # Dabble: its per-side number is not what an entry pays (book_providers.json rules.pick_price). Priced as decimal odds
             # it makes every near-fair side look +EV, so it stays out of the +EV feed and the arbitrage sheet entirely.
+            # hs-1: a "board_only" platform (HotStreak: its own tab only) is never in the +EV feed or the arbitrage sheet either.
             continue
         if subj is None:
             subj = wb.subjects(recs)

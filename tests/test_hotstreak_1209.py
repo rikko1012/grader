@@ -308,6 +308,10 @@ def test_poll_reads_games_then_each_leagues_pages_with_only_the_version_header(t
     assert {o["sport"] for o in st["offers"]} == {"nba", "nfl"} and st["skipped"]["market listed twice"] > 0
     assert bp.offers("hotstreak", "nba", NOW + 1) and bp.freshness(st, cfg()["feed"], NOW + 1) == "ok"
     assert bp.poll_hotstreak(tmp_path, now=NOW + 5, fetch=f, sleep=slept.append) is st and len(f.calls) == 4   # rate limit
+    # the poller thread's own path (poll_one) and the admin health rows: JSON-safe with the compact ladders in state
+    bp.poll_one("hotstreak", lambda d: bp.poll_hotstreak(d, now=NOW + 5, fetch=f, sleep=slept.append), tmp_path, now=NOW + 5)
+    h = {x["id"]: x for x in json.loads(json.dumps(bp.health(NOW + 6)))}["hotstreak"]
+    assert h["state"] == "ok" and h["offers"] == len(st["offers"]) and h["by_sport"]["nba"] and h["by_sport"]["nfl"] and st["failures"] == 0
     # the version header is config: a bumped value is sent as it is, no code change
     bp.reset()
     monkeypatch.setitem(cfg()["feed"], "client_version", "9")
@@ -561,3 +565,26 @@ def test_many_members_at_once_share_one_build(env, monkeypatch):
     with ThreadPoolExecutor(max_workers=60) as ex:
         out = list(ex.map(member, range(60)))
     assert all(r == [200, 200] for r in out) and builds[0] == 1, builds
+
+
+# ------------------------------------------------------------------------------------------------------------- +EV / arbitrage
+
+from tests.test_phase4_markets import fake  # noqa: E402,F401
+
+
+def test_never_in_the_ev_feed_or_the_arbitrage_sheet(fake, monkeypatch):  # noqa: F811
+    """board_only: HotStreak's multipliers carry its margin and stay on its own tab - never a +EV row or an arbitrage leg
+    (workspace_markets.groups). Control: the same offer without board_only would be priced there, so this test can fail."""
+    import workspace_markets as wm
+    on(monkeypatch)
+    monkeypatch.setitem(cfg(), "match", None)
+    off = {"provider": "hotstreak", "sport": "nba", "stat": "points", "period": "game", "player": "Nba p1", "player_norm": "nbap1",
+           "team": "A", "team_norm": "a", "line": 20.5, "subject_id": "1", "raw_stat": "1", "game_id": "g",
+           "over": hs_side(1 / 2.6), "under": hs_side(1 / 1.2), "source_at": None, "observed_at": fake}
+    bp.state("hotstreak").update(at=fake, offers=[off])
+    s = wm.sheet(None, "nba", fake)
+    assert not any(x["book"] == "hotstreak" for x in s["ev"])
+    assert "hotstreak" not in json.dumps(s).lower()                          # no row, leg, flag or source names it
+    monkeypatch.setitem(cfg(), "board_only", False)
+    wb.reset()
+    assert any(x["book"] == "hotstreak" for x in wm.sheet(None, "nba", fake)["ev"])
