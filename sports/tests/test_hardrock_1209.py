@@ -229,3 +229,35 @@ def test_exact_line_book_evidence_never_reads_its_rungs():
                    {"side": "under", "offered": True, "price_format": "decimal", "price": 1.8}],
          "last_seen_at": "2026-12-09T17:59:00Z"}
     assert board_view.exact_line_books(target, [q], "2026-12-09T18:00:00Z", "nfl") == {"excl": "no_exact_line_price"}
+
+
+def test_many_rungs_only_the_exact_line_rung_is_counted(monkeypatch):
+    monkeypatch.setitem(SOURCES, "hardrockbet", {"key_env": None, "verified": True, "consensus": False})
+    monkeypatch.setenv("SPORTS_HARDROCK_COUNT", "1")
+    fd = _book("fanduel", "fd:1")
+    rungs = [_book("hardrockbet", f"hr:{x}", line=x, over=o, under=u, variant="ladder_rung")
+             for x, o, u in ((19.5, 1.70, 2.15), (20.5, 1.95, 1.87), (21.5, 2.20, 1.68))]
+    now = "2026-10-23T20:05:00Z"
+
+    def view(line):
+        pp = h.offer(line=line)
+        its = [(f"rid:{o.platform}:{o.offer_id}", o, {"last_seen_at": o.observed_at}) for o in (pp, fd, *rungs)]
+        mv = market_view.row_view([(its[0][0], pp)], its, h.event(), now, "nba", 0.0)
+        return {b["p"]: b for b in mv["bk"]}, mv["c"]
+    by, c = view(20.5)                                              # the 20.5 rung, its own pair's chance
+    assert by["hardrockbet"]["l"] == 20.5 and by["hardrockbet"]["in"] and c["used"] == ["fanduel", "hardrockbet"]
+    assert by["hardrockbet"]["pc"] == pytest.approx((1 / 1.95) / (1 / 1.95 + 1 / 1.87), abs=1e-6)
+    by, c = view(20.0)                                              # no rung at 20.0: shown, never moved and counted
+    assert not by["hardrockbet"]["in"] and by["hardrockbet"]["why"] == "no price at this exact line"
+    assert c["used"] == ["fanduel"] and by["fanduel"]["in"]       # other books keep the mc-1 rule
+
+
+def test_books_verify_never_reads_a_league_the_provider_does_not_read(monkeypatch, tmp_path):
+    from sports.books import providers, store, worker
+    calls = []
+    prov = hr.HardRock()
+    monkeypatch.setattr(prov, "configured", lambda: (True, None))
+    monkeypatch.setattr(prov, "read", lambda db, lg, now=None: calls.append(lg["key"]) or hr.FetchResult())
+    monkeypatch.setitem(providers.PROVIDERS, "hardrockbet", prov)
+    out = worker.verify(store.connect(tmp_path / "books.db", dsn=""), ["hardrockbet"], now=NOW)
+    assert calls == ["nfl"] and "hardrockbet:nba" not in out and out["hardrockbet:nfl"]["games"] == 0

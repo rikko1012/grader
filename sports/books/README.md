@@ -320,6 +320,12 @@ overtime). This integration does not invent bet-placement links or same-game pay
 
 ## Hard Rock Bet (more-books-1209): built, OFF
 
+**Owner call before turning it on - terms of service.** Hard Rock's Ohio Terms of Service (effective 2026-10-23,
+https://www.hardrock.bet/t-cs/ohio, read 2026-12-09) grant a licence "for your personal, non-commercial use only" (Section
+12) and Section 26 "No commercial resale or duplication" says not to "exploit for any commercial purposes, any portion of
+the Content". There is no robots / scraping clause, but showing its prices on a paid board is a commercial use of its
+Content. The code is built and tested; `SPORTS_HARDROCK` stays off until the owner decides.
+
 `hardrock.py` reads Hard Rock Bet's own public sportsbook API (api.hardrocksportsbook.com, the JSON app.hardrock.bet's own
 pages read) with the normal honest client: no login, key, cookie, browser or location override. It answered plain GETs
 from a US address on 2026-12-09; not yet checked from the Render server (run `books-verify --providers hardrockbet` there
@@ -328,7 +334,10 @@ read (redirect loop); hardrock.bet / app.hardrock.bet robots allow the paths use
 
 - **Requests:** the price ladder (`/sportsbook/v1/api/getRootLadder`, 14 KB) then the NFL competition one game per page
   (`/java-graphql/operation/GetEvents?compIds=...&segment=oh&offset=k&limit=1`, ~0.3-1.4 MB a game). 2026-12-09: 16
-  requests, 15 games, 7.8 s, ~15 MB. League read every 5 min (`feed_league`, like Bovada); 1 request / s per host.
+  requests, 15 games, 7.8 s, ~15 MB. League read every 5 min (`feed_league`, like Bovada); 1 request / s per host:
+  ~190 requests and ~180 MB downloaded an hour, ~4.3 GB a day, on the sports service. Pages are offset-paged, so a
+  listing that shifts mid-read can skip a game in one read (13 of 15 once); that game is read again 5 min later and
+  a skipped game's stored lines are never withdrawn (each game is its own complete read).
 - **Prices:** each selection's `rootIdx` indexes the ladder's decimal price. Checked against BetRivers (Kambi) on the same
   game: no-vig Over within 0.04 on all 14 shared lines (median 0.025).
 - **Kept:** NFL full-game player Over/Unders whose market type AND name suffix match (`STATS`): receiving / rushing /
@@ -346,4 +355,7 @@ read (redirect loop); hardrock.bet / app.hardrock.bet robots allow the paths use
   until `SPORTS_HARDROCK_COUNT=1`. Its ladder rungs never enter the exact-line book evidence (bd-1204 / ue-1204 read
   standard lines only), and Hard Rock quotes are never settled or used as model inputs (sports/worker.py, forward.py).
   Coverage on 2026-12-09: 289 of 503 PrizePicks NFL lines and 405 of 683 Underdog NFL lines had a Hard Rock two-sided price
-  at the exact same line.
+  at the exact same line. A flag-on local run (scratch stores, 2026-12-09) linked 13/13 and 15/15 games to ESPN and
+  resolved the player on 5,022 of 5,022 bridged lines. In the market chance (with `SPORTS_HARDROCK_COUNT=1`) a Hard
+  Rock rung counts only at the target's exact line (`market_view.EXACT_LINE_ONLY`); the nearest other rung is shown
+  but never moved to the line.

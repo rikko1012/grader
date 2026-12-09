@@ -120,8 +120,10 @@ def parse_props(e, ev, league, lad, unmapped=None):
         spec = STATS.get(league, {}).get(typ)
         player, sep, suffix = (m.get("name") or "").partition(" - ")
         if spec is None:
-            if unmapped is not None and typ.startswith(SPORT[league] + ":FT:") and typ.endswith("MULTILINE"):
-                unmapped.append(f"{typ}: {suffix or m.get('name')}")
+            u = f"{typ}: {suffix or m.get('name')}"
+            if (unmapped is not None and typ.startswith(SPORT[league] + ":FT:") and typ.endswith("MULTILINE")
+                    and u not in unmapped):
+                unmapped.append(u)
             continue
         status = STATUS.get(m.get("state"))
         if not sep or suffix != spec[0] or not player.strip() or status is None or m.get("displayed") is not True:

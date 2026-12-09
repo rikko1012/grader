@@ -514,7 +514,7 @@ def verify(db, provider_names=None, leagues=LEAGUES, now=None):
                 out[name] = {"skipped": why}
                 continue
             if prov.kind == "feed_league":                       # one guarded read per league
-                for key in leagues:
+                for key in [k for k in leagues if k in prov.leagues]:   # a league the provider never reads: no request
                     lg = config.league(key)
                     fid = store.start_fetch(db, name, key, "league", now=now)
                     res = prov.read(db, lg, now)

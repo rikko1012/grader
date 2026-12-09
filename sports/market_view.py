@@ -69,6 +69,11 @@ def source_status(platform):
 HARDROCK_COUNT_FLAG = "SPORTS_HARDROCK_COUNT"
 
 
+# more-books-1209: books counted only at the target's exact line (Hard Rock lists every rung; the nearest one is shown,
+# but a moved rung is never counted). No effect while SPORTS_HARDROCK is off: no hardrockbet row exists.
+EXACT_LINE_ONLY = ("hardrockbet",)
+
+
 def display_books(env=None):
     """Books besides mc-1's own that the board's market chance counts. Bovada (as on main); Hard Rock Bet only with
     SPORTS_HARDROCK_COUNT=1 (more-books-1209, default off: its rows are then shown with their reason, never counted).
@@ -160,6 +165,8 @@ def book_list(target, items, event, now, dnp):
             qd = dataclasses.replace(q, source_updated_at=None) if q.source_updated_at else q
             p, why = market.quote_prob(qd, event, now, meta.get("last_seen_at"),
                                        dnp if plat == "polymarket" else 0.0, None, display_books=display_books())
+            if p is not None and plat in EXACT_LINE_ONLY and line != target.line:
+                p, why = None, "no price at this exact line"   # more-books-1209: a rung is never moved to the line
         out.append({"p": plat, "l": line, "v": capabilities.variant_of(q), "rid": rid, "kind": r["kind"], "c": r["c"], "over": r["over"],
                     "under": r["under"], "t": seen, "su": meta.get("last_source_updated_at") or q.source_updated_at,
                     "age": _age(now, seen), "in": p is not None, "pc": p, "why": None if p is not None else why})
