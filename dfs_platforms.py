@@ -32,7 +32,7 @@ applied (the CS2 board applies it within PrizePicks / Underdog rows): a same-lin
 Root module; display only: nothing here is logged, settled or written.
 
 dfs-2 (Splash, EPICK; book_providers.json "implied_chance"): each side carries the platform's own implied chance (Splash: its
-published probability; EPICK: 1 / its exchange decimal price). A graded row whose Grader side is priced past cap-3's line (implied
+published probability; EPICK: 1 / its exchange decimal price after ProphetX's fee). A graded row whose Grader side is priced past cap-3's line (implied
 chance above workspace_books.CAP_MAX_SIDE_MARKET, 65%) gets cap-3's hold: no side, letter or stake - the same price hold as
 Sleeper / Dabble (price_held, own_implied reads the config's "implied_chance" for a platform not in PRICE_FIELD)."""
 import copy
@@ -143,11 +143,12 @@ def _offered_side(r):
 def own_implied(pid, r, side):
     """The chance this platform's own per-side number implies for `side`: 1 / Sleeper's payout multiplier, 1 / Dabble's price
     (its pairs sum to about 1.0 in 1/price, book_providers.json rules.pick_price); Splash's published probability; 1 / EPICK's
-    exchange price. None when the side has no number."""
+    exchange price after its fee. None when the side has no number."""
     o = ((r.get("offer") or {}).get(side) or {}) if side in ("over", "under") else {}
     if pid not in PRICE_FIELD:
         # dfs-2: book_providers.json "implied_chance" - "price" = the side's price IS the chance (Splash publishes a probability),
-        # "inverse_price" = 1 / its decimal price (EPICK's ProphetX price). No key or no number: None (the letter stays).
+        # "inverse_price" = 1 / its decimal price (EPICK's ProphetX price after the fee). No key or no number: None (price_held
+        # then keeps the letter, except an EPICK side listed with no after-fee price).
         import book_providers as bp
         how = (bp.providers().get(pid) or {}).get("implied_chance")
         x = o.get("price") if o.get("offered") else None
@@ -165,9 +166,18 @@ def own_implied(pid, r, side):
 def price_held(pid, r):
     """cap-3's rule on this platform's own price (owner rule, 2026-12-09): Grader's side whose own payout implies more than 65%
     (workspace_books.CAP_MAX_SIDE_MARKET) gets no letter and no stake, shown as the sportsbook path's held row
-    (workspace_books.hold_row: "Priced far from even"). At or under 65%, or no number for the side: the letter stays as graded."""
+    (workspace_books.hold_row: "Priced far from even"). At or under 65%, or no number for the side: the letter stays as graded -
+    except an EPICK side listed with no after-fee price, which is held (its payout after the fee is unknown)."""
     import workspace_books
-    m = own_implied(pid, r, (r.get("scout") or {}).get("side"))
+    side = (r.get("scout") or {}).get("side")
+    m = own_implied(pid, r, side)
+    if m is None and side in ("over", "under") and pid not in PRICE_FIELD:
+        # dfs-2 EPICK: a side the exchange lists with no price after its fee (book_providers._after_fee) cannot be shown to pay at
+        # or under 65% (its pre-fee price is only a lower bound), so it is held - never "no number, the letter stays".
+        import book_providers as bp
+        o = (r.get("offer") or {}).get(side) or {}
+        if (bp.providers().get(pid) or {}).get("implied_chance") == "inverse_price" and o.get("offered"):
+            return True
     return m is not None and m > workspace_books.CAP_MAX_SIDE_MARKET + 1e-12
 
 

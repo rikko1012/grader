@@ -1,7 +1,7 @@
 """dfs-2 (owner 2026-12-09, "I need more DFS boards"): Splash and EPICK as their own pick'em board tabs, graded by dfs-1's rules
 (same line = the PrizePicks / Underdog row's side, chance, letter and stake; CS2 at another line = the CS2 re-read; other sports at
 another line ungraded; a side the platform does not list = no letter) plus the 65% hold: Grader's side priced by the platform
-itself above 65% (Splash: its published probability; EPICK: 1 / its exchange price) gets cap-3's hold - no side, letter or stake.
+itself above 65% (Splash: its published probability; EPICK: 1 / its exchange price after the fee) gets cap-3's hold - no side, letter or stake.
 Each platform needs SCOUT_BOOK_<KEY> AND SCOUT_DFS_<KEY>; either off = the platform does not exist (base branch bytes). The rows
 never reach a slip, the +EV / arbitrage sheets, the market-edge column or the Ask tab's other lines. No network: every feed is a
 fake built from samples the 2026-12-09 probe saved (tests/fixtures/dfs_more_1209)."""
@@ -223,14 +223,17 @@ def test_parse_epick_reads_nba_nfl_player_totals_by_exact_suffix_and_side_name()
     by = {(o["player"], o["stat"]): o for o in offers}
     assert {o["sport"] for o in offers} == {"nba", "nfl"} and not any("Obradovic" in o["player"] for o in offers)   # tennis: never read
     h = by[("Tyrese Haliburton", "points")]
-    assert h["line"] == 15.5 and h["over"] == {"offered": True, "payout": None, "price": 1.4444} and h["under"]["price"] == 1.4444
+    # the price AFTER ProphetX's fee (priceFormatsAfterFee 1.4149; the pre-fee priceFormats.decimal is 1.4444)
+    assert h["line"] == 15.5 and h["over"] == {"offered": True, "payout": None, "price": 1.4149} and h["under"]["price"] == 1.4149
     assert h["team"] == "" and h["event_teams"] == ["ind", "was"] and h["event_start"] == datetime(2026, 12, 11, tzinfo=timezone.utc).timestamp()
     k = by[("Karl-Anthony Towns", "rebounds")]
     assert k["over"]["offered"] and k["under"] == {"offered": False, "payout": None, "price": None}   # one side listed
     assert by[("Jalen Brunson", "pra")]["line"] == 36.5 and by[("Jalen Brunson", "ra")]["line"] == 9.5
     d = by[("DeVonta Smith", "rec_yds")]
-    assert d["line"] == 49.5 and d["over"]["price"] == 1.3704 and d["under"]["price"] == 2.42 and d["sport"] == "nfl"
-    assert by[("Saquon Barkley", "rush_yds")]["under"]["price"] == 1.3571
+    assert d["line"] == 49.5 and d["over"]["price"] == 1.3425 and d["under"]["price"] == 2.37 and d["sport"] == "nfl"
+    assert by[("Saquon Barkley", "rush_yds")]["under"]["price"] == 1.33
+    # listed with no after-fee price on the board: still offered, no price (its letter is held, never "no number")
+    assert by[("DeVonta Smith", "rec")]["over"] == {"offered": True, "payout": None, "price": None}
     assert skipped["no price on either side"] == 4 and skipped["unmapped stat: nfl player_to_score_first_touchdown"] == 2
 
 
@@ -266,6 +269,72 @@ def test_poll_epick_one_get_conditional_and_failures(tmp_path, monkeypatch):
     st = bp.poll_epick(tmp_path, now=NOW + 600, fetch=lambda *a, **k: (_ for _ in ()).throw(bp.FetchError("HTTP 503", 503)), sleep=lambda s: None)
     assert st["failures"] == 1 and len(st["offers"]) == n and bp.offers("epick", None, NOW + 600)    # last good read until stale
     assert bp.offers("epick", None, NOW + 300 + 1201) == []
+
+
+def _ev(eid=1, t="NBA"):
+    return {"eventId": eid, "tournamentName": t, "status": "not_started", "scheduled": "2026-12-11T00:00:00Z", "competitors": []}
+
+
+# 200 answers that are not a readable page / board: a failure with backoff (never a raise, never a success with no lines)
+SPLASH_BAD = [b"[]", b"null", b'"Forbidden"', b"{}", json.dumps({"data": "x"}).encode(),
+              json.dumps({"data": [], "included": {"games": 5}}).encode(),
+              json.dumps({"data": [], "included": {"teams": [{"id": [1]}]}}).encode()]
+EPICK_BAD = [b"[]", b"null", b'"Forbidden"', b"{}", json.dumps({"markets": 5}).encode(),
+             json.dumps({"markets": [], "sportEvents": 5}).encode()]
+# 200 boards with a broken part: that part is counted and skipped, the rest read (never a raise)
+SPLASH_PARTLY = [json.dumps({"data": [{"id": "a", "related_props": 5}], "total": 1}).encode()]
+EPICK_PARTLY = [json.dumps({"markets": [{"eventId": 1, "markets": 5}], "sportEvents": [_ev()]}).encode(),
+                json.dumps({"markets": [{"eventId": 1, "markets": []}], "sportEvents": [_ev([1])]}).encode(),
+                json.dumps({"markets": [{"eventId": 1, "markets": []}], "sportEvents": [_ev(1, ["NBA"])]}).encode(),
+                json.dumps({"markets": [{"eventId": [1], "markets": []}], "sportEvents": [_ev()]}).encode()]
+
+
+@pytest.mark.parametrize("pid", ["splash", "epick"])
+def test_a_bad_200_answer_backs_off_and_keeps_the_last_good_lines(tmp_path, monkeypatch, pid):
+    """Review finding (2026-12-09): a 200 that is not a readable page raised out of the poller (AttributeError / TypeError), so
+    on_failure never ran and the poller thread re-read the feed every 5 s (EPICK: ~9.5 MB per read). Now every such answer is a
+    failure: failures counted, backoff set, the next tick makes no request, the last good lines stay until stale."""
+    all_on(monkeypatch)
+    poll = bp.poll_splash if pid == "splash" else bp.poll_epick
+    good = (FX / "splash_nba.json").read_bytes() if pid == "splash" else (FX / "epick_board.json").read_bytes()
+    feed = bp.providers()[pid]["feed"]
+    for body in SPLASH_BAD if pid == "splash" else EPICK_BAD:
+        bp.reset()
+        calls = []
+
+        def fetch(url, etag=None, timeout=None, tries=None, b=body):
+            calls.append(url)
+            return 200, b, 'W/"bad"'
+        st = poll(tmp_path, now=NOW, fetch=fetch, sleep=lambda s: None, clock=lambda: NOW)
+        assert st["failures"] == 1 and st["last_error"].startswith("unreadable answer") and not st["at"], body
+        assert not bp.due(st, feed, NOW + 5) and st["next_at"] >= NOW + feed["poll_s"] and st["backoff_until"] > NOW, body
+        n = len(calls)
+        assert poll(tmp_path, now=NOW + 5, fetch=fetch, sleep=lambda s: None, clock=lambda: NOW + 5) is st and len(calls) == n
+        if pid == "epick":
+            assert st["etag"] is None, body                                       # an unread board's ETag is never kept
+        # after a good read, a bad answer keeps the good lines until stale
+        bp.reset()
+        st = poll(tmp_path, now=NOW, fetch=lambda *a, **k: (200, good, 'W/"g"'), sleep=lambda s: None, clock=lambda: NOW)
+        kept = len(st["offers"])
+        assert kept and st["failures"] == 0
+        st = poll(tmp_path, now=NOW + 400, fetch=fetch, sleep=lambda s: None, clock=lambda: NOW + 400)
+        assert st["failures"] == 1 and len(st["offers"]) == kept and st["at"] == NOW and bp.offers(pid, None, NOW + 400), body
+        if pid == "epick":
+            assert st["etag"] == 'W/"g"', body
+    for body in SPLASH_PARTLY if pid == "splash" else EPICK_PARTLY:
+        bp.reset()
+        st = poll(tmp_path, now=NOW, fetch=lambda *a, b=body, **k: (200, b, None), sleep=lambda s: None, clock=lambda: NOW)
+        assert st["failures"] == 0 and st["at"] == NOW and st["offers"] == [] and st["skipped"], body
+        assert not bp.due(st, feed, NOW + 5), body
+
+
+def test_an_escaped_poller_error_still_backs_off():
+    """The poller thread's backstop (poll_one): if a poller ever raises, the provider still backs off - never a re-read every tick."""
+    def boom(data_dir):
+        raise TypeError("x")
+    bp.poll_one("epick", boom, None, now=NOW)
+    st, feed = bp.state("epick"), bp.providers()["epick"]["feed"]
+    assert st["failures"] == 1 and st["last_error"] == "TypeError" and not bp.due(st, feed, NOW + 5) and st["next_at"] >= NOW + feed["poll_s"]
 
 
 # ------------------------------------------------------------------------------------------------------------- matching
@@ -373,6 +442,34 @@ def test_one_price_hold_for_every_platform_sleeper_and_dabble_as_the_base_branch
     assert dp.own_implied("splash", {"offer": {"over": side(None)}}, "over") is None
 
 
+@pytest.mark.parametrize("sides_rule", [True, False])
+def test_epick_hold_reads_the_price_after_the_fee(monkeypatch, sides_rule):
+    """Review finding (2026-12-09): the hold read EPICK's price BEFORE ProphetX's fee, so a side paying past 65% after the fee kept
+    its letter (Brunson P+R over 29.5: 1.5495 = 64.5% before, 1.5181 = 65.9% after; Taylor receiving yards over 14.5: 1.5435 =
+    64.8% before, 1.5128 = 66.1% after). Both are held now; 1.6993 (58.8%) keeps its letter; a side the board lists with no
+    after-fee price is held too, whether or not the os-3 side rule is on (its pre-fee price is only a lower bound)."""
+    import offer_sides
+    monkeypatch.setattr(offer_sides, "enabled", lambda: sides_rule)
+    by = {(o["player"], o["stat"], o["line"]): o for o in epick_parse()[0]}
+
+    def row(name, stat, line_):
+        o = by[(name, stat, line_)]
+        base = board_rec(name, "NYK", "2026-12-11T00:00:00+00:00", line_, stat=stat, grade="B", units=1.0, p=0.6)
+        return _row(base, "epick", line_, o["over"], o["under"])
+    for name, stat, line_ in (("Jalen Brunson", "pr", 29.5), ("Jonathan Taylor", "rec_yds", 14.5), ("DeVonta Smith", "rec", 2.5)):
+        s = row(name, stat, line_)["scout"]
+        assert s["grade"] is None and s["units"] is None and s["side"] is None, (name, s)
+        assert s["hold"] == {"label": wb.CAP_HOLD_LABEL, "reason": wb.CAP_TEXT}, name
+    assert by[("Jalen Brunson", "pr", 29.5)]["over"]["price"] == 1.5181 and by[("Jonathan Taylor", "rec_yds", 14.5)]["over"]["price"] == 1.5128
+    s = row("Karl-Anthony Towns", "points", 19.5)["scout"]                       # 1 / 1.6993 = 58.8%: graded
+    assert (s["side"], s["grade"], s["units"]) == ("over", "B", 1.0) and not s.get("hold")
+    # Splash: a side with no number still keeps its letter (unchanged); EPICK: listed with no after-fee price = held
+    assert dp.price_held("splash", {"offer": {"over": {"offered": True, "payout": None, "price": None}}, "scout": {"side": "over"}}) is False
+    assert dp.price_held("epick", {"offer": {"over": {"offered": True, "payout": None, "price": None}}, "scout": {"side": "over"}}) is True
+    assert dp.price_held("epick", {"offer": {"over": {"offered": False, "payout": None, "price": None}}, "scout": {"side": "over"}}) is False
+    assert dp.price_held("epick", {"offer": {"over": side(1.6)}, "scout": {"side": None}}) is False
+
+
 # ------------------------------------------------------------------------------------------------------------- HTTP
 
 def _cs2_offer(pid, line_, over, under, now):
@@ -465,3 +562,38 @@ def test_a_held_side_on_the_board_tab_and_its_card(env, monkeypatch):
     st, card = get(env, f"line?sport=cs2&book=splash&id={v['offer']['offer_id']}")
     assert st == 200 and card["record"]["scout"]["grade"] is None
     assert [b for b in card["books"] if b["platform"] == "splash"][0]["grade"] is None
+
+
+def test_many_members_at_once_share_one_build_per_platform_board(env, monkeypatch):
+    """The load700 sequence's dfs-2 part at small N (load700 itself runs in CI with both platforms ON and fed): members opening
+    /me (the hub's line counts) and the Splash / EPICK board tabs at once get 200s from one shared build per (sport, platform)."""
+    import threading
+    import server
+    from concurrent.futures import ThreadPoolExecutor
+    all_on(monkeypatch)
+    now = time.time()
+    for pid in ("splash", "epick"):
+        _cs2_on(monkeypatch, pid)
+    bp.state("splash").update(at=now, offers=_cs2_offer("splash", 38.5, 0.52, 0.48, now))
+    bp.state("epick").update(at=now, offers=_cs2_offer("epick", 38.5, 1.9, 1.9, now))
+    server._RESULTS.clear()
+    wb.reset()
+    builds, lock, real = {}, threading.Lock(), wb.build
+
+    def counted(srv, sport, pid):
+        with lock:
+            builds[(sport, pid)] = builds.get((sport, pid), 0) + 1
+        time.sleep(0.05)                                                           # widen the window where members overlap
+        return real(srv, sport, pid)
+    monkeypatch.setattr(wb, "build", counted)
+
+    def member(i):
+        pid = ("splash", "epick")[i % 2]
+        return [get(env, "me")[0], get(env, f"book-board?sport=cs2&book={pid}")]
+    with ThreadPoolExecutor(max_workers=60) as ex:
+        out = list(ex.map(member, range(60)))
+    assert all(r[0] == 200 and r[1][0] == 200 for r in out)
+    for pid in ("splash", "epick"):
+        assert builds[("cs2", pid)] == 1, builds
+        docs = [r[1][1] for i, r in enumerate(out) if i % 2 == ("splash", "epick").index(pid)]
+        assert all(d["platforms"][pid]["graded"] is True and d["records"][0]["offer"]["slip"] is False for d in docs)

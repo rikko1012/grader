@@ -670,8 +670,12 @@ def parse_splash(doc, now, stats, leagues, seen=None, team_by=None):
         skip("unreadable page")
         return offers, skipped
     inc = doc.get("included") if isinstance(doc.get("included"), dict) else {}
-    games = {g.get("id"): g for g in inc.get("games") or [] if isinstance(g, dict)}
-    teams = {t.get("id"): t for t in inc.get("teams") or [] if isinstance(t, dict)}
+    try:                                     # a games / teams table that is not a list of objects with plain ids = unreadable page
+        games = {g.get("id"): g for g in inc.get("games") or [] if isinstance(g, dict)}
+        teams = {t.get("id"): t for t in inc.get("teams") or [] if isinstance(t, dict)}
+    except (TypeError, AttributeError):
+        skip("unreadable page")
+        return [], skipped
 
     def team_code(sport, tid, alias=None):
         """The board's code for a Splash team, exact, never fuzzy. "alias" = Splash's own code (NBA on 2026-12-09: WAS, NOP,
@@ -689,7 +693,11 @@ def parse_splash(doc, now, stats, leagues, seen=None, team_by=None):
             continue
         if card.get("has_more_related"):
             skip("related props cut short by the feed")
-        for r in [card] + [x for x in card.get("related_props") or [] if isinstance(x, dict)]:
+        rel = card.get("related_props") or []
+        if not isinstance(rel, list):
+            skip("unreadable line")
+            rel = []
+        for r in [card] + [x for x in rel if isinstance(x, dict)]:
             try:
                 pid_ = r.get("id")
                 if not pid_ or pid_ in seen:
@@ -741,7 +749,8 @@ def parse_splash(doc, now, stats, leagues, seen=None, team_by=None):
 
 def poll_splash(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.time):
     """One scheduled Splash poll: each configured league, page by page (max_pages_per_league), inside poll_budget_s.
-    Returns the provider state. Never raises. Holds only the parsed offers (no bodies)."""
+    Returns the provider state. Never raises: a refusal, an unreadable page or any other bad answer is on_failure (backoff; the
+    last good lines stay until stale). Holds only the parsed offers (no bodies)."""
     pid = "splash"
     p = providers()[pid]
     feed, st = p["feed"], state(pid)
@@ -766,6 +775,8 @@ def poll_splash(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
                 doc = _json(raw)
                 del raw
                 o, sk = parse_splash(doc, now, p["stats"], {league: sport}, seen, feed.get("team_by"))
+                if sk.get("unreadable page"):
+                    raise FetchError("unreadable answer")   # never a success with no lines: the last good lines stay until stale
                 offers.extend(o)
                 for k, v in sk.items():
                     skipped[k] = skipped.get(k, 0) + v
@@ -782,6 +793,9 @@ def poll_splash(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
     except ValueError:
         on_failure(st, feed, now, FetchError("unreadable answer"))
         return st
+    except Exception as e:                    # noqa: BLE001 - any other bad answer is a failure with backoff, never a raise
+        on_failure(st, feed, now, FetchError(f"unreadable answer ({type(e).__name__})"))
+        return st
     if len(offers) > feed["max_offers"]:
         skipped["over the row cap"] = len(offers) - feed["max_offers"]
         offers = offers[:feed["max_offers"]]
@@ -797,7 +811,23 @@ def poll_splash(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
 # mapped stat are kept. The player's name is read only by removing the exact per-market suffix the config lists for that market
 # type ("<name> Total Points"); any other form is counted, never guessed. A side is read from the selection's own name
 # ("over 15.5" / "under 15.5", strike equal to the contract's), never from its position. The price is the exchange's decimal
-# price (priceFormats.decimal, before its fee): shown as that price, never in +EV / arbitrage math (price_comparable false).
+# price AFTER its fee (priceFormatsAfterFee, what a winning order is paid; the pre-fee price would put a side paying past 65% under
+# the hold): shown as that price, never in +EV / arbitrage math (price_comparable false). A side listed with no after-fee price
+# keeps no price and its letter is held (dfs_platforms.price_held).
+
+def _after_fee(sel):
+    """A selection's decimal price after ProphetX's fee (priceFormatsAfterFee, else adjustedPriceFormats): what a winning order
+    is paid per 1 staked. None when the board does not give it (the side is then listed with no price)."""
+    for k in ("priceFormatsAfterFee", "adjustedPriceFormats"):
+        f = sel.get(k)
+        try:
+            x = float(f.get("decimal")) if isinstance(f, dict) else None
+        except (TypeError, ValueError):
+            x = None
+        if x is not None and x > 1:
+            return x
+    return None
+
 
 def parse_epick(doc, now, stats, tournaments):
     """The /prophetx/board answer -> (offers, skipped counts). Pure: no network, no clock."""
@@ -805,22 +835,31 @@ def parse_epick(doc, now, stats, tournaments):
 
     def skip(why, n=1):
         skipped[why] = skipped.get(why, 0) + n
-    if not isinstance(doc, dict) or not isinstance(doc.get("markets"), list):
+    if not isinstance(doc, dict) or not isinstance(doc.get("markets"), list) or not isinstance(doc.get("sportEvents") or [], list):
         skip("unreadable board")
         return offers, skipped
     events = {}
     for e in doc.get("sportEvents") or []:
-        if isinstance(e, dict) and e.get("tournamentName") in tournaments and e.get("eventId") is not None:
-            events[e["eventId"]] = e
+        try:                                 # an id or tournament that is not a plain value is counted, never a raise
+            if isinstance(e, dict) and e.get("tournamentName") in tournaments and e.get("eventId") is not None:
+                events[e["eventId"]] = e
+        except TypeError:
+            skip("unreadable event")
     cand, ids = {}, {}
     for grp in doc["markets"]:
-        e = events.get(grp.get("eventId")) if isinstance(grp, dict) else None
+        try:
+            e = events.get(grp.get("eventId")) if isinstance(grp, dict) else None
+        except TypeError:
+            skip("unreadable market group"); continue
         if e is None:
             continue
+        ms = grp.get("markets") or []
+        if not isinstance(ms, list):
+            skip("unreadable market group"); continue
         sport = tournaments[e["tournamentName"]]
         smap = stats.get(sport) or {}
         start = _iso_ts(e.get("scheduled"))
-        for m in grp.get("markets") or []:
+        for m in ms:
             try:
                 if not isinstance(m, dict) or not str(m.get("subType") or "").startswith("player_"):
                     continue
@@ -839,7 +878,7 @@ def parse_epick(doc, now, stats, tournaments):
                     skip("not exactly one line"); continue
                 c = cs[0]
                 line = float(c["strike"])
-                best = {}
+                listed, best = set(), {}
                 for sel in [s for lst in c.get("selections") or [] if isinstance(lst, list) for s in lst if isinstance(s, dict)]:
                     word = str(sel.get("name") or "").split(" ", 1)[0].lower()
                     if word not in ("over", "under") or sel.get("strike") != c["strike"]:
@@ -849,12 +888,16 @@ def parse_epick(doc, now, stats, tournaments):
                         qty = float(sel.get("quantity") or 0)
                     except (TypeError, ValueError):
                         continue
-                    if dec > 1 and qty > 0 and dec > best.get(word, 0):
-                        best[word] = dec
+                    if not (dec > 1 and qty > 0):
+                        continue
+                    listed.add(word)
+                    af = _after_fee(sel)
+                    if af is not None and af > best.get(word, 0):
+                        best[word] = af
 
                 def side(word):
-                    x = best.get(word)
-                    return {"offered": x is not None, "payout": None, "price": round(x, 4) if x is not None else None}
+                    x = best.get(word)       # listed with no after-fee price: offered, price None (dfs_platforms holds its letter)
+                    return {"offered": word in listed, "payout": None, "price": round(x, 4) if x is not None else None}
                 over, under = side("over"), side("under")
                 if not (over["offered"] or under["offered"]):
                     skip("no price on either side"); continue
@@ -881,7 +924,8 @@ def parse_epick(doc, now, stats, tournaments):
 
 
 def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.time):
-    """One scheduled EPICK poll (one GET, conditional on its ETag). Returns the provider state. Never raises."""
+    """One scheduled EPICK poll (one GET, conditional on its ETag). Returns the provider state. Never raises: a refusal, an
+    unreadable board or any other bad answer is on_failure (backoff; the ETag is kept only from a board that parsed)."""
     pid = "epick"
     p = providers()[pid]
     feed, st = p["feed"], state(pid)
@@ -903,6 +947,8 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
             del raw
             offers, skipped = parse_epick(doc, now, p["stats"], feed["tournaments"])
             del doc
+            if skipped.get("unreadable board"):
+                raise FetchError("unreadable answer")   # never a success with no lines (nor its ETag): last good lines stay until stale
             st["etag"] = etag
     except FetchError as e:
         st["etag"] = None if "no copy" in str(e) else st["etag"]
@@ -910,6 +956,9 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
         return st
     except ValueError:
         on_failure(st, feed, now, FetchError("unreadable answer"))
+        return st
+    except Exception as e:                    # noqa: BLE001 - any other bad answer is a failure with backoff, never a raise
+        on_failure(st, feed, now, FetchError(f"unreadable answer ({type(e).__name__})"))
         return st
     if len(offers) > feed["max_offers"]:
         skipped = dict(skipped, **{"over the row cap": len(offers) - feed["max_offers"]})
@@ -932,6 +981,20 @@ def offers(pid, sport=None, now=None):
     return [o for o in st["offers"] if sport is None or o["sport"] == sport]
 
 
+def poll_one(pid, fn, data_dir, now=None):
+    """One poller tick of one provider. The pollers never raise; if one still does, the poller thread never dies on it AND the
+    provider backs off (on_failure), so a bad answer is never re-read on every 5 s tick."""
+    try:
+        fn(data_dir)
+    except Exception as e:                    # noqa: BLE001 - the poller never dies on one bad answer
+        st = state(pid)
+        st["last_error"] = type(e).__name__
+        try:
+            on_failure(st, providers()[pid]["feed"], time.time() if now is None else now, FetchError(type(e).__name__))
+        except Exception:                     # noqa: BLE001 - a provider without backoff settings keeps the error only
+            pass
+
+
 def start(data_dir):
     """Start the one poller thread when any direct provider is on. Idempotent; a no-op with every flag off."""
     if not any(enabled(pid) for pid in POLLERS):
@@ -946,10 +1009,7 @@ def start(data_dir):
             while any(enabled(pid) for pid in POLLERS):
                 for pid, fn in POLLERS.items():
                     if enabled(pid):
-                        try:
-                            fn(_THREAD["dir"])
-                        except Exception as e:          # noqa: BLE001 - the poller never dies on one bad answer
-                            state(pid)["last_error"] = type(e).__name__
+                        poll_one(pid, fn, _THREAD["dir"])
                 time.sleep(5)
         _THREAD["t"] = threading.Thread(target=run, name="book-providers", daemon=True)
         _THREAD["t"].start()
