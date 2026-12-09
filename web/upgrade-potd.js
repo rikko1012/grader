@@ -40,7 +40,7 @@
     '#potd-section[data-sport=tennis]{--pd-acc:#C9E86A}#potd-section[data-sport=lol]{--pd-acc:#D8B46A}#potd-section[data-sport=dota]{--pd-acc:#E8705A}',
     'html[data-theme=light] #potd-section{--pd-acc:#00799A}html[data-theme=light] #potd-section[data-sport=nba]{--pd-acc:#B4500F}html[data-theme=light] #potd-section[data-sport=nfl]{--pd-acc:#0F7A3E}',
     'html[data-theme=light] #potd-section[data-sport=soccer]{--pd-acc:#047857}html[data-theme=light] #potd-section[data-sport=tennis]{--pd-acc:#4D7C0F}html[data-theme=light] #potd-section[data-sport=lol]{--pd-acc:#8A6516}html[data-theme=light] #potd-section[data-sport=dota]{--pd-acc:#B4361F}',
-    '#u-hub.potd-on #hub-tools-section{display:none!important}#u-hub.potd-on #v3-ml-section{display:none!important}',
+    '#u-hub.potd-on #hub-tools-section{display:none!important}#u-hub.potd-on #v3-ml-section{display:none!important}#u-hub.potd-on #hub-center>.h-top{display:none!important}',
     '#potd-section[hidden]{display:none!important}',
     '#potd-section .pd-head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;margin:0 0 16px}',
     '#potd-section .pd-eyebrow{font:600 11px/1 "DM Mono",ui-monospace,monospace;letter-spacing:.14em;text-transform:uppercase;color:var(--pd-acc)}',
@@ -58,10 +58,11 @@
     '#potd-section .pd-face{position:relative;flex:none;width:72px;height:72px;border-radius:50%;display:grid;place-items:center;overflow:hidden;',
     'background:color-mix(in srgb,var(--pd-acc) 22%,var(--pd-bg2));border:2px solid color-mix(in srgb,var(--pd-acc) 55%,transparent);font:600 22px/1 Outfit,system-ui;color:var(--pd-text)}',
     '#potd-section .pd-face img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .2s}#potd-section .pd-face img.is-in{opacity:1}',
-    '#potd-section .pd-who{min-width:0;flex:1}#potd-section .pd-name{font:600 26px/1.1 Outfit,system-ui;letter-spacing:-.02em;margin:0;overflow-wrap:anywhere}',
+    '#potd-section .pd-who{min-width:0;flex:1}#potd-section .pd-name{font:600 26px/1.1 Outfit,system-ui;letter-spacing:-.02em;margin:0;overflow-wrap:anywhere;color:var(--pd-text)}',
     '#potd-section .pd-sub{color:var(--pd-muted);font-size:13px;margin-top:4px}',
     '#potd-section .pd-grade{flex:none;min-width:64px;height:64px;padding:0 10px;border-radius:14px;display:grid;place-items:center;font:600 30px/1 Outfit,system-ui;',
     'color:#05121A;background:linear-gradient(150deg,color-mix(in srgb,var(--pd-acc) 80%,#fff),var(--pd-acc));box-shadow:0 10px 24px -12px var(--pd-acc)}',
+    'html[data-theme=light] #potd-section .pd-grade{color:#fff}',
     '#potd-section .pd-pick{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:22px 0 4px}',
     '#potd-section .pd-side{font:600 44px/1 Outfit,system-ui;letter-spacing:-.03em;color:var(--pd-acc)}',
     '#potd-section .pd-line{font:600 44px/1 Outfit,system-ui;letter-spacing:-.03em;font-variant-numeric:tabular-nums}',
@@ -253,11 +254,13 @@
       var bar = D.querySelector('.sc-v3-bar .sc-nav');
       if (bar) {
         var me = bar.querySelector('[data-potd-nav]'), tools = bar.querySelector('[data-v3-nav="tools"]');
-        if (me) { if (ST.on) me.setAttribute('aria-current', 'page'); else me.removeAttribute('aria-current'); }
+        if (me && ST.on && me.getAttribute('aria-current') !== 'page') me.setAttribute('aria-current', 'page');
+        else if (me && !ST.on && me.hasAttribute('aria-current')) me.removeAttribute('aria-current');
         if (ST.on && tools && tools.getAttribute('aria-current')) tools.removeAttribute('aria-current');
       }
-      D.querySelectorAll('#u-hub .h-sidebar [data-potd-open]').forEach(function (b) { b.setAttribute('aria-current', ST.on ? 'page' : 'false'); });
-      if (ST.on) { var t = D.querySelector('#u-hub .h-sidebar [data-hub="section"][data-id="tools"]'); if (t) t.setAttribute('aria-current', 'false'); }
+      /* set only on a change: an attribute write is a mutation even when the value is the same, and the header observer calls mark() */
+      D.querySelectorAll('#u-hub .h-sidebar [data-potd-open]').forEach(function (b) { var v = ST.on ? 'page' : 'false'; if (b.getAttribute('aria-current') !== v) b.setAttribute('aria-current', v); });
+      if (ST.on) { var t = D.querySelector('#u-hub .h-sidebar [data-hub="section"][data-id="tools"]'); if (t && t.getAttribute('aria-current') !== 'false') t.setAttribute('aria-current', 'false'); }
     } finally { marking = false; }
   }
   function show(on, focus) {
