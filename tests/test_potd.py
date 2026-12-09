@@ -167,7 +167,8 @@ def test_post_text_rules():
     t = potd.post_text(p)
     assert t.startswith("POTD: MarKE Under 29.5 Kills (Maps 1-2)\nMaps: Ancient / Nuke\nGrader: B- · 57.0% model estimate · proj 28.1")
     assert t.endswith(posts.FOOTER) and posts.x_len(t) <= posts.X_LIMIT
-    assert "Read:" not in t                                   # too long for X: the read is left out, never cut mid-thought
+    assert "\nRead: Projection 28.1 against the 29.5 line.\n" in t      # too long for X: the projection half, never cut mid-thought
+    assert "x" * 20 not in t
     p["read"] = "Projection 28.1 against the 29.5 line."
     t = potd.post_text(p)
     assert "Read: Projection 28.1 against the 29.5 line." in t and "hit rate" not in t.lower()
@@ -260,3 +261,17 @@ def test_script_parses_and_says_no_banned_words():
     if node:
         r = subprocess.run([node, "--check", str(ROOT / "web" / "upgrade-potd.js")], capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
+
+
+def test_post_keeps_a_read_with_a_real_long_factor_label_and_the_cards_team_order():
+    r = rec(sport="cs2")
+    r["offer"]["line"] = 12.0
+    r["scout"]["projection"] = 10.94
+    doc = {"grade_inputs": {"factors": [{"label": "Kills per round, adjusted for the opponents he faced", "value": "0.730", "live": True, "effect": 28.56}]}}
+    p = {"player": "junior", "team": "Voca", "opponent": "Marsborne", "matchup": "Marsborne vs Voca", "side": "under", "line": 12.0,
+         "stat_label": "Headshots", "period": "maps12", "period_label": "Maps 1-2", "grade": "B+", "p": 0.632, "projection": 10.94,
+         "read": potd.read_line(r, doc), "maps": None, "start_utc": "2026-12-10T02:00:00+00:00"}
+    t = potd.post_text(p)
+    assert posts.x_len(t) <= posts.X_LIMIT and t.endswith(posts.FOOTER)
+    assert "\nRead: Projection 10.9 against the 12 line" in t
+    assert "Voca vs Marsborne" in t and "Marsborne vs Voca" not in t

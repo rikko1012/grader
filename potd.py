@@ -428,9 +428,13 @@ def post_text(p):
     proj = f" · proj {_fmt(p['projection'])}" if _num(p.get("projection")) else ""
     grader = f"Grader: {p['grade']} · {p['p'] * 100:.1f}% model estimate{proj}"
     read = f"Read: {p['read']}" if p.get("read") else ""
-    who = ", ".join(x for x in (p.get("matchup"), when_ct(p.get("start_utc"))) if x)
+    # too long for X with its biggest input: the projection-against-the-line half alone, never cut mid-thought
+    short = f"Read: {p['read'].split(';', 1)[0].rstrip('.')}." if p.get("read") and ";" in p["read"] else ""
+    game = f"{p['team']} vs {p['opponent']}" if p.get("team") and p.get("opponent") else p.get("matchup")    # the card's order
+    who = ", ".join(x for x in (game, when_ct(p.get("start_utc"))) if x)
     tail = f"{who} (PrizePicks)." if who else ""
-    for parts in ((head, maps, grader, read, tail), (head, maps, grader, tail), (head, maps, grader), (head, grader)):
+    for parts in ((head, maps, grader, read, tail), (head, maps, grader, read), (head, maps, grader, short, tail), (head, maps, grader, short),
+                  (head, maps, grader, tail), (head, maps, grader), (head, grader)):
         t = "\n".join(x for x in parts if x) + "\n" + posts.FOOTER
         if posts.x_len(t) <= posts.X_LIMIT:
             return t
