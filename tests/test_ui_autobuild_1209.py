@@ -63,17 +63,18 @@ def test_generated_slips_never_hold_left_out_rows(pool_env, platform, size):
         assert len({(l["book"], l["row_id"]) for l in s["legs"]}) == size  # one stake per line: no line twice in a slip
 
 
-def test_member_flags_default_off(monkeypatch):
+def test_member_flags_default_on_and_0_rolls_back(monkeypatch):
+    """owner 2026-12-09 "I need everything upgraded": both parts ship ON; =0 is the rollback to the pre-1209 pages"""
     for k in ("SCOUT_BOARD_1209", "SCOUT_AUTOBUILD_1209"):
         monkeypatch.delenv(k, raising=False)
-    assert workspace_api.ui_1209_features() == {}
+    assert workspace_api.ui_1209_features() == {"ui_1209": {"board": True, "autobuild": True}}
     monkeypatch.setenv("SCOUT_BOARD_1209", "0")
-    monkeypatch.setenv("SCOUT_AUTOBUILD_1209", "yes")
+    monkeypatch.setenv("SCOUT_AUTOBUILD_1209", "0")
     assert workspace_api.ui_1209_features() == {}
     monkeypatch.setenv("SCOUT_BOARD_1209", "1")
     assert workspace_api.ui_1209_features() == {"ui_1209": {"board": True}}
-    monkeypatch.setenv("SCOUT_AUTOBUILD_1209", "1")
-    assert workspace_api.ui_1209_features() == {"ui_1209": {"board": True, "autobuild": True}}
+    monkeypatch.setenv("SCOUT_AUTOBUILD_1209", " 0 ")
+    assert workspace_api.ui_1209_features() == {"ui_1209": {"board": True}}
 
 
 def test_me_carries_flags_only_when_on(monkeypatch):

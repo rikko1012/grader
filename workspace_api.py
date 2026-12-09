@@ -1578,14 +1578,14 @@ def _reviews_page_on():
 
 
 def ui_1209_features():
-    """ui-1209 (owner 2026-12-09 "UI upgrades, auto build upgrades"), member display only, each part DEFAULT OFF:
-      SCOUT_BOARD_1209=1      board: one-tap quick filters on the toolbar (the hub's own Minimum grade / Starts within 1h / Line moved /
+    """ui-1209 (owner 2026-12-09 "UI upgrades, auto build upgrades"), member display only, each part ON by default (=0 turns it off):
+      SCOUT_BOARD_1209      board: one-tap quick filters on the toolbar (the hub's own Minimum grade / Starts within 1h / Line moved /
                               Watchlist controls) and a bump chip (the line's move from its opening line) on rows;
-      SCOUT_AUTOBUILD_1209=1  Auto-build: each generated leg shows its board letter, stake and bump; the batch line counts Overs / Unders;
+      SCOUT_AUTOBUILD_1209    Auto-build: each generated leg shows its board letter, stake and bump; the batch line counts Overs / Unders;
                               a short batch offers one-click ways out (fewer picks, the other platform) from the server's own counts;
                               the sport boxes show each sport's current lines.
-    Nothing here changes a chance, side, letter, stake or which legs a batch holds. Unset / anything but 1 = today's pages."""
-    out = {k: True for k, env in (("board", "SCOUT_BOARD_1209"), ("autobuild", "SCOUT_AUTOBUILD_1209")) if os.environ.get(env, "").strip() == "1"}
+    Nothing here changes a chance, side, letter, stake or which legs a batch holds. =0 = the pre-1209 pages (rollback)."""
+    out = {k: True for k, env in (("board", "SCOUT_BOARD_1209"), ("autobuild", "SCOUT_AUTOBUILD_1209")) if os.environ.get(env, "1").strip() != "0"}
     return {"ui_1209": out} if out else {}
 
 
