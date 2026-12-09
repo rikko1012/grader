@@ -54,11 +54,14 @@ def test_sleeper_side_priced_past_65_shows_the_sportsbook_hold(browser, env, sle
         p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].length===2", timeout=20000)
         v = p.locator('#hub-rows tr[data-record]', has_text='vargo').first
         row = v.inner_text()
-        assert 'Priced far from even' in row and f">{ud['grade']}<" not in v.inner_html()
+        # CS2 board reads carry one side's chance only: a held extra-book row's Grader cell is empty, as a cap-3 sportsbook row's
+        # (NBA / NFL reads carry both chances: the cell shows them with "Priced far from even")
+        assert f">{ud['grade']}<" not in v.inner_html() and 'Stake' not in row and 'Lean' not in row
         v.locator('.h-add').click()
         p.wait_for_selector('#hub-card:not([hidden]) #hub-detail .h-extra-detail')
         dec = p.locator('#hub-decision').inner_text()
         assert 'Stake' not in dec and 'null' not in dec and 'undefined' not in dec
+        assert 'Priced far from even' in p.locator('#hub-card').inner_text()
         assert p.locator('#hub-slip-count').inner_text() == '0'
         for w in ('unconfirmed', 'beta', 'pending'):
             assert w not in (row + dec).lower()
