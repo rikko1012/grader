@@ -45,7 +45,7 @@ def test_splash_tab_grades_same_line_rows_and_holds_a_side_priced_past_65(browse
         in_sheet(p, '#hub-platform [data-hub="book"][data-id="splash"]').click(); close_sheet(p)
         p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].length===2", timeout=20000)
         health = p.locator('#hub-health').text_content().lower()
-        assert 'graded with the same model' in health and 'above a 65% chance shows no letter or stake' in health
+        assert 'graded with the same model' in health and 'more than a 65% chance gets no letter or stake' in health
         v = p.locator('#hub-rows tr[data-record]', has_text='vargo').first.inner_text()
         assert ud['vargo']['grade'] and ud['vargo']['grade'] in v
         b = p.locator('#hub-rows tr[data-record]', has_text='brandr').first
