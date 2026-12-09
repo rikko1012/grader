@@ -41,7 +41,7 @@ ENTRY = {"underdog": ("standard", 2, "Underdog standard 2-pick"), "prizepicks": 
 SHORT = {"prizepicks": "PP", "underdog": "UD", "fanduel": "FD", "betrivers": "BR", "kalshi": "Kalshi", "polymarket": "Poly",
          "draftkings": "DK", "betmgm": "MGM", "caesars": "CZR", "pinnacle": "PIN", "fanatics": "FAN", "espnbet": "ESPN",
          "bovada": "BOV", "hardrockbet": "HR", "bet365": "365", "sleeper": "SL", "dabble": "DB",
-         "splash": "SP", "epick": "EP"}
+         "splash": "SP", "epick": "EP", "hotstreak": "HS"}
 ESPORTS_WHY = "Sportsbooks price only the match winner for this game, not player props, so there is no books' chance to compare."
 WHY = {
     "type": "No fixed per-pick payout is published for this line type, so there is nothing to measure it against.",

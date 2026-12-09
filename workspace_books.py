@@ -451,6 +451,13 @@ def build(srv, sport, pid, now=None):
                 miss(why)
                 continue
             cov["matched"] += 1
+            if "ladder" in o:
+                # hs-1 (HotStreak): a ladder of alternate lines per player and stat - the rung at the board's own standard line
+                # (Underdog first, then PrizePicks: _pick_base's order) when HotStreak lists it, else its app's default line
+                std = sorted((r_ for r_ in got if (r_["market"].get("line_type") or "standard") == "standard"), key=_pref)
+                o = bp.ladder_pick(o, [r_["offer"].get("line") for r_ in std])
+                k_ = "ladder_board_line" if o["rung"] == "board" else "ladder_default_line"
+                cov[k_] = cov.get(k_, 0) + 1
             r = derive(pid, label, kind, sport, got, o["line"], o["over"], o["under"], o.get("source_at"), o["observed_at"],
                        (o["subject_id"], o["raw_stat"], o["line"], o["game_id"]), read=read, **({"dfs": dfs} if dfs else {}))
             cov["line_chance"] = cov.get("line_chance", 0) + bool(r["extra"].get("line_chance"))

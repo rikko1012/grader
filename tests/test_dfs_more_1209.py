@@ -88,16 +88,16 @@ def test_each_platform_needs_both_flags_and_the_server_turns_them_on():
 
 def test_blocked_section_is_rechecked_today_with_exact_reasons():
     b = bp.config()["blocked"]
-    assert {"betr", "parlayplay", "boom", "hotstreak", "pick6", "thrive", "fliff", "thrillzz", "rebet", "chalkboard", "ownersbox",
+    assert {"betr", "parlayplay", "boom", "pick6", "thrive", "fliff", "thrillzz", "rebet", "chalkboard", "ownersbox",
             "vivid", "jockmkt", "1v1me", "sportsbattle"} == set(b)
     for pid, x in b.items():
         assert x["label"] and x["status"] in ("blocked", "defunct", "no_board") and x["checked_at"].startswith("2026-12-09"), pid
         assert x["reason"] and x["evidence"] and x["endpoints"] and pid not in bp.providers() and pid not in bp.POLLERS, pid
-    assert any(e["status"] == 426 for e in b["hotstreak"]["endpoints"]) and "X-HS3-Version" in b["hotstreak"]["reason"]
+    assert "hotstreak" not in b and "hotstreak" in bp.providers()           # hs-1: left "blocked" on the owner's partner attestation
     assert any(e["status"] == 401 for e in b["betr"]["endpoints"]) and any(e["status"] == 403 for e in b["parlayplay"]["endpoints"])
     assert any(e["status"] == 403 for e in b["pick6"]["endpoints"]) and any(e["status"] == 403 for e in b["thrive"]["endpoints"])
     rows = {r["id"]: r for r in bp.health(NOW)}
-    assert rows["hotstreak"]["state"] == "blocked" and rows["splash"]["state"] == "off" and rows["epick"]["state"] == "off"
+    assert rows["hotstreak"]["state"] == "off" and rows["splash"]["state"] == "off" and rows["epick"]["state"] == "off"
 
 
 # ------------------------------------------------------------------------------------------------------------- Splash parse
