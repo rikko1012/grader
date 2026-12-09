@@ -36,6 +36,39 @@ def test_bovada_has_no_settlement_rule_so_it_was_settled_unverified_before():
     assert "if settles_here(o)]" in src and '"unibet_au", "pointsbet_au", "hardrockbet"))]' not in src
 
 
+def _q(platform, line, over, under, variant="standard", rid=None):
+    return {"platform": platform, "line": line, "variant": variant, "availability": "open", "record_id": rid or platform,
+            "sides": [{"side": "over", "offered": True, "price_format": "decimal", "price": over},
+                      {"side": "under", "offered": True, "price_format": "decimal", "price": under}],
+            "last_seen_at": "2026-12-09T17:59:00Z"}
+
+
+@pytest.mark.parametrize("variant", ["standard", "main", "ladder_rung"])
+def test_a_one_line_hard_rock_market_is_exact_line_evidence_only_when_counted(monkeypatch, variant):
+    """A Hard Rock market listing one line is stored as a STANDARD quote (hardrock.parse_props), which bd-1204 / ue-1204's
+    exact-line reader would accept. Collected-not-counted: exactly as if it were not stored. Counted: one more family."""
+    monkeypatch.delenv("SPORTS_HARDROCK_COUNT", raising=False)
+    now = "2026-12-09T18:00:00Z"
+    target = {"platform": "prizepicks", "line": 54.5, "record_id": "t"}
+    fd = _q("fanduel", 54.5, 1.91, 1.91)
+    hrq = _q("hardrockbet", 54.5, 1.40, 3.00, variant=variant)
+    for others in ([], [fd]):
+        assert board_view.exact_line_books(target, others + [hrq], now, "nfl") == board_view.exact_line_books(target, others, now, "nfl")
+    x_args = ("nfl", "rush_yds", 0.75, 0.25, 70.0, 54.5, None)
+    books_with = board_view.exact_line_books(target, [fd, hrq], now, "nfl")
+    books_without = board_view.exact_line_books(target, [fd], now, "nfl")
+    for hold in ("0", "1"):                                                    # bd-1204 off (live default) and on
+        monkeypatch.setenv("SPORTS_BOOKS_HOLD", hold)
+        assert board_view.quote_x(*x_args, platform="prizepicks", books=books_with) == \
+            board_view.quote_x(*x_args, platform="prizepicks", books=books_without)
+    monkeypatch.setenv("SPORTS_HARDROCK_COUNT", "1")
+    counted = board_view.exact_line_books(target, [fd, hrq], now, "nfl")
+    if variant == "ladder_rung":
+        assert counted == books_without                                       # rungs never: unchanged rule
+    else:
+        assert counted["n"] == 2 and set(counted["families"]) == {"fanduel", "hardrockbet"}
+
+
 def _book(platform, oid, line=20.5, over=1.80, under=2.05, variant="main"):
     sides = (SideQuote("over", True, "decimal", price=over), SideQuote("under", True, "decimal", price=under))
     return h.offer(platform=platform, oid=oid, line=line, variant=variant, sides=sides, observed_at=h.T0)
