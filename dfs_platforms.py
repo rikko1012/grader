@@ -1,0 +1,132 @@
+"""dfs-1 (owner 2026-12-09, "I need more DFS boards"): Sleeper and Dabble lines graded as their own pick'em platform rows.
+
+One flag per platform, each DEFAULT OFF: SCOUT_DFS_SLEEPER=1, SCOUT_DFS_DABBLE=1 (the provider's own poller flag,
+SCOUT_BOOK_SLEEPER / SCOUT_BOOK_DABBLE, must be on too: no poller, no lines). Off, nothing here runs: workspace_books.derive
+never calls grade(), so the book board and its card are byte-identical to main.
+
+On, the platform's rows on its board tab (the hub's SL / DB button beside PP / UD, workspace_books.build) carry a grade made by
+the SAME live model and letter / stake rules as the PrizePicks / Underdog row of that player, stat and maps - nothing new:
+
+  same line     the board row's own saved read: side, chance, letter AND stake (the pick is identical; one stake per line).
+  other line    CS2 only: the chance at THIS line from the same saved distribution (line_chance.cs2_at, the kills cap and push
+                rule included), the letter from the live CS2 scale on that chance (grader.grade_from_p, gd-1: B- 55% ...
+                A+ 80%, under 55% a Lean), the stake from ua-1's letter table cut by the board row's own stake cap
+                (units_all.shown - the same rule the CS2 board uses for every row whose model stake is not above 0). The model's
+                own stake at this line is not computed (units_model 0.0), so no selection path counts it.
+                A chance outside 0.1% - 99.9% is not graded (the row stays as on main).
+                LoL / NBA / NFL: no chance at another line is computed on this server, so the row stays as it was (no letter).
+  offered side  os-3 (offer_sides.classify), the PrizePicks / Underdog rule: Grader's side not offered on THIS platform's line =
+                no letter, no stake, the fact "Over not offered" (never a letter on a side the app does not list).
+
+gradecore.policy.grade_offer is NOT used for the letter: nothing live grades PrizePicks / Underdog lines with it (its cuts differ
+from the live CS2 / NBA / NFL scales, and gradecore.payouts has no Sleeper or Dabble table, so it returns no letter). Using it
+would grade these rows by a different policy than the PrizePicks / Underdog rows next to them.
+
+Slips: these rows stay off every slip, Auto-build and Studio (offer.slip False, extra kept): gradecore/payouts.py has no Sleeper
+or Dabble payout table (Dabble's All In / Hedge tables are only in book_providers.json). No per-platform same-match exposure cap is
+applied (the CS2 board applies it within PrizePicks / Underdog rows): a same-line row carries that row's capped stake.
+Root module; display only: nothing here is logged, settled or written."""
+import copy
+import os
+
+VERSION = "dfs-1"
+PLATFORMS = ("sleeper", "dabble")
+FLAG = {"sleeper": "SCOUT_DFS_SLEEPER", "dabble": "SCOUT_DFS_DABBLE"}
+_ON = ("1", "true", "on", "yes")
+P_MIN, P_MAX = 0.001, 0.999          # chances are shown 0.1% - 99.9%: a read outside that range is never graded
+
+
+def flag_on(pid):
+    """This platform's grading flag alone (default OFF: only an explicit 1 / true / on / yes)."""
+    f = FLAG.get(pid)
+    return bool(f) and os.environ.get(f, "").strip().lower() in _ON
+
+
+def on(pid):
+    """Graded rows for this platform: its DFS flag AND its poller (book_providers) on."""
+    if not flag_on(pid):
+        return False
+    import book_providers as bp
+    return bp.enabled(pid)
+
+
+def key(pid):
+    """This layer's part of a cache key: () while off, so every key reads exactly as on main."""
+    return (VERSION,) if flag_on(pid) else ()
+
+
+def any_on():
+    return any(flag_on(p) for p in PLATFORMS)
+
+
+def _letter_cs2(p):
+    """The live CS2 letter of a chance (grade_display gd-1: grader.grade_from_p on the chance; under 55% = no letter, a Lean)."""
+    import grade_display
+    from grader import grade_from_p
+    g = grade_from_p(p)
+    return g if g in grade_display.LETTERS else None
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def grade(r, base, same, sport, board_row=None):
+    """In place on one derived extra-book record r (workspace_books.derive, before its lc-1 and cap-3 steps). base = the board
+    record it was read from, same = same exact line. board_row = the CS2 board's saved grade of base (srv.BOARD), for its stake
+    cap. Returns r."""
+    import units_all
+    s, bs = r["scout"], base.get("scout") or {}
+    if same:
+        # the identical pick: the board row's own stake, words and validation, as that row shows them
+        s["units"] = bs.get("units")
+        if "units_model" in bs:
+            s["units_model"] = bs["units_model"]
+        else:
+            s.pop("units_model", None)
+        s["stake_reason"] = bs.get("stake_reason")
+        if "validation" in bs:
+            s["validation"] = copy.deepcopy(bs["validation"])
+    elif sport == "cs2" and s.get("line_chance") and s.get("side") and _num(s.get("p_side")) and P_MIN <= s["p_side"] <= P_MAX:
+        letter = _letter_cs2(s["p_side"])
+        cap = (board_row or {}).get("ua_cap")
+        cap = cap if _num(cap) else None
+        s["grade"] = letter
+        s.pop("line_chance", None)                         # graded now: the row reads as a grade, not "chance at this line"
+        if units_all.enabled():
+            s["units_model"] = 0.0                         # the model's own stake at this line was not computed
+            s["units"] = units_all.shown(0.0, letter, units_all.ESPORTS, cap)
+        else:
+            from grader import units_for_p
+            s["units"] = units_for_p(s["p_side"], cap) if letter else 0.0
+        s["stake_reason"] = None
+        s["validation"] = {"kind": "live"}
+    else:
+        return r                                           # nothing to grade at this line: the row stays as it was
+    _offered_side(r)
+    return r
+
+
+def _offered_side(r):
+    """os-3 on this platform's own offer (offer_sides.classify skips extra-book rows, so it is read here on a copy without the
+    extra block). Grader's side not offered = no letter and no stake: never a pick on a side the app does not list."""
+    import offer_sides
+    s = r["scout"]
+    s.pop("offer_fact", None)                             # a copied fact is about the PrizePicks / Underdog offer, not this one
+    if not offer_sides.enabled():
+        return
+    c = offer_sides.classify({k: v for k, v in r.items() if k != "extra"})
+    if not c:
+        return
+    if not c["actionable"]:
+        s.update(grade=None, units=None, stake_reason=None)
+        if "units_model" in s:
+            s["units_model"] = 0.0
+    s["offer_fact"] = c
+
+
+def mark(r, pid):
+    """The record's extra block says it is a graded platform row (the hub shows its letter and stake; it stays off slips)."""
+    x = r.setdefault("extra", {})
+    x["graded"] = VERSION
+    return r
