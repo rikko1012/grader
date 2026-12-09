@@ -261,3 +261,21 @@ def test_books_verify_never_reads_a_league_the_provider_does_not_read(monkeypatc
     monkeypatch.setitem(providers.PROVIDERS, "hardrockbet", prov)
     out = worker.verify(store.connect(tmp_path / "books.db", dsn=""), ["hardrockbet"], now=NOW)
     assert calls == ["nfl"] and "hardrockbet:nba" not in out and out["hardrockbet:nfl"]["games"] == 0
+
+
+def test_every_target_line_and_the_stale_fallback_follow_the_count_switch(monkeypatch):
+    monkeypatch.setitem(SOURCES, "hardrockbet", {"key_env": None, "verified": True, "consensus": False})
+    fd = _book("fanduel", "fd:1", line=20.5)
+    rungs = [_book("hardrockbet", f"hr:{x}", line=x, over=1.95, under=1.87, variant="ladder_rung") for x in (20.5, 22.5)]
+    pp, ud = h.offer(line=20.5), h.offer(platform="underdog", oid="ud:1", line=21.5)
+    its = [(f"rid:{o.platform}:{o.offer_id}", o, {"last_seen_at": o.observed_at}) for o in (pp, ud, fd, *rungs)]
+    monkeypatch.setenv("SPORTS_HARDROCK_COUNT", "1")
+    mv = market_view.row_view([(its[0][0], pp), (its[1][0], ud)], its, h.event(), "2026-10-23T20:05:00Z", "nba", 0.0)
+    assert mv["c"]["used"] == ["fanduel", "hardrockbet"]              # PrizePicks 20.5: the exact rung counts
+    assert mv["at"][its[1][0]]["used"] == ["fanduel"]                 # Underdog 21.5: no 21.5 rung, none moved there
+    # display-only stale fallback: a collected, not-counted Hard Rock price never enters it
+    books = [{"p": "hardrockbet", "kind": "devig", "c": 0.6, "l": 20.5, "age": 60},
+             {"p": "fanduel", "kind": "devig", "c": 0.5, "l": 20.5, "age": 60}]
+    assert market_view.fallback_at(books, 20.5)["books"] == ["fanduel", "hardrockbet"]
+    monkeypatch.delenv("SPORTS_HARDROCK_COUNT")
+    assert market_view.fallback_at(books, 20.5)["books"] == ["fanduel"]
