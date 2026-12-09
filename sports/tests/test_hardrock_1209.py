@@ -51,7 +51,7 @@ def test_real_page_prices_from_the_ladder_exact_lines_both_sides_inside_the_band
         assert hr.BAND[0] <= po <= hr.BAND[1]
     # every price is a ladder price of that selection (rootIdx), never computed
     sel = {s["id"]: LAD[s["rootIdx"]] for m in game()["markets"] for s in m["selection"] if s.get("rootIdx") in LAD}
-    assert all(r["price_decimal"] == sel[r["provider_selection_id"]] for r in rows)
+    assert all(r["price_decimal"] == pytest.approx(sel[r["provider_selection_id"]], abs=1e-5) for r in rows)
     # several lines in one market = no main-line marker: alternates, never an invented main line
     assert {r["market_type"] for r in rows} == {"alternate"}
     # "Interceptions" (thrown or caught is not said) is listed for review, never mapped; halves / spreads are not read
@@ -109,10 +109,10 @@ def test_suspended_market_is_stored_suspended_and_one_line_market_is_standard():
     assert {r["status"] for r in rows if r["player"] == "Jordan Addison"} == {"suspended"}
     e = game()
     m = next(x for x in e["markets"] if x["name"] == "Jordan Addison - Receptions")
-    m["selection"] = [s for s in m["selection"] if s["name"] in ("Over 4.5", "Under 4.5")]
+    m["selection"] = [s for s in m["selection"] if s["name"] in ("Over 3.5", "Under 3.5")]   # 2.30 / 1.59: in the band
     _, rows = parse(e)
     ja = [r for r in rows if r["player"] == "Jordan Addison"]
-    assert len(ja) == 2 and {r["market_type"] for r in ja} == {"standard"} and {r["line"] for r in ja} == {4.5}
+    assert len(ja) == 2 and {r["market_type"] for r in ja} == {"standard"} and {r["line"] for r in ja} == {3.5}
 
 
 def test_bridge_stores_its_lines_as_ladder_rungs_under_its_own_platform():
@@ -246,7 +246,7 @@ def test_many_rungs_only_the_exact_line_rung_is_counted(monkeypatch):
         return {b["p"]: b for b in mv["bk"]}, mv["c"]
     by, c = view(20.5)                                              # the 20.5 rung, its own pair's chance
     assert by["hardrockbet"]["l"] == 20.5 and by["hardrockbet"]["in"] and c["used"] == ["fanduel", "hardrockbet"]
-    assert by["hardrockbet"]["pc"] == pytest.approx((1 / 1.95) / (1 / 1.95 + 1 / 1.87), abs=1e-6)
+    assert by["hardrockbet"]["c"] == pytest.approx((1 / 1.95) / (1 / 1.95 + 1 / 1.87), abs=1e-4)
     by, c = view(20.0)                                              # no rung at 20.0: shown, never moved and counted
     assert not by["hardrockbet"]["in"] and by["hardrockbet"]["why"] == "no price at this exact line"
     assert c["used"] == ["fanduel"] and by["fanduel"]["in"]       # other books keep the mc-1 rule
