@@ -49,3 +49,16 @@ passes G0, G4, G5, G7. Full numbers: `results_fit.json`, `results_test.json`.
 - Limits: first-grade rows only (not the grade at lock); team identity by team name on the row; candidates defined on 41%
   (SH) / 66% (HK) of rows because every teammate's / the kills line had to be first-graded at or before the scored row; one
   pull; TEST covers 271 matches, so a real effect inside the CIs (about +-1.3 pts for SH) cannot be ruled out.
+
+## Corrections (2026-12-09, appended after review; the text above is kept as first written; verdicts unchanged)
+
+1. **HK gates:** HK fails G3 on BOTH sides (Over 54.71 -> 54.26, Under 53.95 -> 53.94), not "Over lower" only.
+2. **Decomposition line:** "The live side did at least as well as either half alone" overstates it: TT at w 0.5 was +0.11
+   [-0.48, +0.70]. Correct wording: neither half was distinguishable from the live side on TEST.
+3. **SH on FIT:** "the first CS2 kills projection in these rounds to beat the posted line on MAE" was not tested against the
+   line, and w was chosen on that same window. Correct wording: on FIT, SH's MAE point value (6.247) was below live (6.317) and
+   the line (6.275); only the difference vs live has a CI (-0.070 [-0.132, -0.005]).
+4. **TEST window:** untouched for these candidates, but other studies listed for Dec 1-5 (e.g. the Dec 3 prop-separation
+   review, the Dec 4 grade checks) likely read live CS2 outcomes inside Nov 22 - Dec 9 in aggregate. It was not a blind window
+   for the board as a whole. **Round 11 has now read it: the next CS2 projection test must be scored on forward matches only
+   (starts after this commit).**
