@@ -224,7 +224,7 @@ first and last price per offer) is a decision to make before it is needed.
 | `SPORTS_ODDSPAPI_MONTHLY_REQUESTS` | Sports' share of that account per month | 0 = nothing |
 | `SPORTS_ODDSPAPI_CS2_FLOOR` | Requests always left to CS2 on the account | 50 |
 | `SPORTS_DATA_DIR` | Optional storage folder | `<CS2_DATA_DIR>/sports` |
-| `SPORTS_HARDROCK` | The worker's service: `1` collects Hard Rock Bet (NFL) | unset = off, nothing registered |
+| `SPORTS_HARDROCK` | The worker's service: collects Hard Rock Bet (NFL); `0` = off, nothing registered (main's tables) | unset = ON (books-on-1209) |
 | `SPORTS_HARDROCK_STATE` | Hard Rock segment (state) read | `oh` |
 | `SPORTS_HARDROCK_COUNT` | `1` counts Hard Rock in the board's market chance (moves letters: preview first) | unset = shown, not counted |
 
@@ -318,18 +318,19 @@ Rules reviewed: https://www.bovada.lv/help/sports-faq/prop-builder-faq and
 https://www.bovada.lv/help/common-faq/football-betting-rules (full game includes
 overtime). This integration does not invent bet-placement links or same-game payouts.
 
-## Hard Rock Bet (more-books-1209): built, OFF
+## Hard Rock Bet (more-books-1209): collected and shown by default since books-on-1209, NOT counted
 
-**Owner call before turning it on - terms of service.** Hard Rock's Ohio Terms of Service (effective 2026-10-23,
-https://www.hardrock.bet/t-cs/ohio, read 2026-12-09) grant a licence "for your personal, non-commercial use only" (Section
-12) and Section 26 "No commercial resale or duplication" says not to "exploit for any commercial purposes, any portion of
-the Content". There is no robots / scraping clause, but showing its prices on a paid board is a commercial use of its
-Content. The code is built and tested; `SPORTS_HARDROCK` stays off until the owner decides.
+**Owner decision 2026-12-09 (books-on-1209):** "Turn on all these we are partnered with all DFS & sports books" - the
+owner's partner attestation, which answers the terms-of-service question below. `SPORTS_HARDROCK` is now ON unless set to
+`0` (the rollback: nothing registered, main's tables). `SPORTS_HARDROCK_COUNT` stays OFF: counting Hard Rock in the market
+chance moves letters (its preview numbers are in the books-on-1209 pull request). The terms, for the record: Hard Rock's
+Ohio Terms of Service (effective 2026-10-23, https://www.hardrock.bet/t-cs/ohio, read 2026-12-09) grant a licence "for
+your personal, non-commercial use only" (Section 12) and Section 26 "No commercial resale or duplication".
 
 `hardrock.py` reads Hard Rock Bet's own public sportsbook API (api.hardrocksportsbook.com, the JSON app.hardrock.bet's own
 pages read) with the normal honest client: no login, key, cookie, browser or location override. It answered plain GETs
-from a US address on 2026-12-09; not yet checked from the Render server (run `books-verify --providers hardrockbet` there
-with `SPORTS_HARDROCK=1`; a 403 is recorded as refused and never worked around). The API host's robots.txt could not be
+from a US address on 2026-12-09 (again at 22:28Z); not yet checked from the Render server - after deploy run
+`books-verify --providers hardrockbet` there (a 403 is recorded as refused and never worked around). The API host's robots.txt could not be
 read (redirect loop); hardrock.bet / app.hardrock.bet robots allow the paths used.
 
 - **Requests:** the price ladder (`/sportsbook/v1/api/getRootLadder`, 14 KB) then the NFL competition one game per page
@@ -342,7 +343,10 @@ read (redirect loop); hardrock.bet / app.hardrock.bet robots allow the paths use
   game: no-vig Over within 0.04 on all 14 shared lines (median 0.025).
 - **Kept:** NFL full-game player Over/Unders whose market type AND name suffix match (`STATS`): receiving / rushing /
   passing yards, receptions, passing TDs, pass completions, pass attempts. "Interceptions" is not mapped (thrown or caught
-  is not said). NBA: no NBA player props were posted on 2026-12-09, so no NBA type is mapped and NBA is not read.
+  is not said). NBA: no NBA player props were posted when this was built, so no NBA type is mapped and NBA is not read.
+  (Re-read 2026-12-09 22:28Z: Hard Rock now posts NBA multiline player props - e.g. BASKETBALL:FT:PROPPTSMULTILINE,
+  PROPREBMULTILINE, PROPASTMULTILINE, PROP3PMMULTILINE, PROPPPRMULTILINE. Mapping them is a separate change, checked
+  against the live names first.)
 - **Lines:** a Hard Rock market lists every yard / catch line with no main-line marker, so its lines are stored as
   alternates (bridge variant `ladder_rung`, as Bovada) - never an invented main line. Stored only when both sides are
   listed and the pair's own no-vig Over chance is 35-65% (`BAND`): 2026-12-09, 11,328 priced sides (5,664 lines) over 15
@@ -350,10 +354,12 @@ read (redirect loop); hardrock.bet / app.hardrock.bet robots allow the paths use
 - **Family / settlement:** its own family (`gradecore/book_rules.py`; `oddsapi:hardrockbet` is the same book). Ohio house
   rules (read 2026-12-09): no snap / no court time = cancelled, overtime included, push refunded; football special-teams
   stats are not counted.
-- **What it changes:** with `SPORTS_HARDROCK` off nothing is registered (PROVIDERS / BOOKS / ROUTES / SOURCES are
+- **What it changes:** with `SPORTS_HARDROCK=0` nothing is registered (PROVIDERS / BOOKS / ROUTES / SOURCES are
   main's). With it on, Hard Rock rows are stored and shown in every row's book list, but NOT counted in the market chance
   until `SPORTS_HARDROCK_COUNT=1`. Its ladder rungs never enter the exact-line book evidence (bd-1204 / ue-1204 read
-  standard lines only), and Hard Rock quotes are never settled or used as model inputs (sports/worker.py, forward.py).
+  standard lines only), and Hard Rock quotes are never settled or used as model inputs (sports/worker.py settles_here,
+  forward.py). books-on-1209: settles_here reads bridge.DIRECT, so Bovada's quotes (missing from the old hand list, and so
+  settled under "book house rules (unverified)") are no longer settled either; rows already stored stay as they are.
   Coverage on 2026-12-09: 289 of 503 PrizePicks NFL lines and 405 of 683 Underdog NFL lines had a Hard Rock two-sided price
   at the exact same line. A flag-on local run (scratch stores, 2026-12-09) linked 13/13 and 15/15 games to ESPN and
   resolved the player on 5,022 of 5,022 bridged lines. In the market chance (with `SPORTS_HARDROCK_COUNT=1`) a Hard
