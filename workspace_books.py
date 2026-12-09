@@ -311,7 +311,9 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
                   "base": {"platform": base["offer"]["platform"], "offer_id": base["offer"].get("offer_id"), "line": base["offer"].get("line")},
                   "line_chance": bool(chance) and not same,
                   # Dabble: its per-side number is its own unit, never decimal odds (book_providers.json price_note)
-                  "price_comparable": pc.get("price_comparable", True), "price_label": pc.get("price_label")}
+                  "price_comparable": pc.get("price_comparable", True), "price_label": pc.get("price_label"),
+                  # Splash publishes a chance per side, not a price: shown in the site's 0.1% chance format
+                  "price_chance": pc.get("implied_chance") == "price"}
     if dfs is not None:
         import dfs_platforms
         dfs_platforms.mark(r, pid)
@@ -498,6 +500,7 @@ def build(srv, sport, pid, now=None):
            "feed": {"state": feed_state, "at": _iso(feed_at), "stale_after_s": stale_after},
            "platforms": {pid: {"label": label, "short": p.get("short"), "slip": False, "kind": kind,
                                  "price_comparable": p.get("price_comparable", True), "price_label": p.get("price_label"),
+                                 "price_chance": p.get("implied_chance") == "price",
                                  **({"graded": True} if p["source"] == "direct" and _dfs_on(pid) else {})}},
            "records": out if feed_state in ("ok",) or p["source"] != "direct" else [], "coverage": cov}
     return 200, doc

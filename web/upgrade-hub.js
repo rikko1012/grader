@@ -1125,7 +1125,7 @@ export function mount(C) {
   function extraOffer(r) {
     /* DraftKings: the same block as every other book's line (heading "App · line", read age, key-value list), PR #66's facts unchanged */
     if(r.extra?.reference_only)return `<section class="h-extra-detail"><div class="h-sec-head"><h4>${esc(r.offer.platform_label||'DraftKings')} · ${esc(r.offer.reference_kind==='milestone'?(r.offer.line+0.5)+'+':r.offer.line)}</h4><small>Read ${esc(r.offer.seen_at?age(r.offer.seen_at):'—')}</small></div><dl class="h-extra-kv"><div><dt>Reported odds</dt><dd>${esc(reportedOdds(r)||'Odds not supplied')} <small>American, via ESPN</small></dd></div><div><dt>Side of these prices</dt><dd>Not supplied by the feed</dd></div>${r.scout.side?`<div><dt>Grader</dt><dd>${esc(sideWord(r.scout.side))} ${pct(disp(r.scout).p_side)}${pushTip(r.scout)?` <small>${esc(pushTip(r.scout))}</small>`:''}${r.scout.grade?' · '+esc(r.scout.grade):''}${r.extra.same_line_as?` <small>same line and saved chance as ${esc(r.extra.same_line_as)}</small>`:''}</dd></div>`:num(r.scout.p_over)&&num(r.scout.p_under)?`<div><dt>Grader</dt><dd>Over ${pct(disp(r.scout).p_over)} · Under ${pct(disp(r.scout).p_under)}${pushTip(r.scout)?` <small>${esc(pushTip(r.scout))}</small>`:''}</dd></div>`:''}${num(r.scout.projection)?`<div><dt>Projection</dt><dd>${esc(r.scout.projection.toFixed(1))}</dd></div>`:''}</dl><p class="h-history-note">Selection sides are not supplied. These prices are not assigned to Over or Under and cannot be added to a slip.</p></section>`;
-    const o=r.offer,x=r.extra||{},price=sd=>!o[sd]?.offered?'Not offered':x.price_comparable===false?(num(o[sd].price)?esc(x.price_label||'App price')+' '+o[sd].price.toFixed(2)+' <small>(not what an entry pays)</small>':'Listed'):num(o[sd].price)?o[sd].price.toFixed(2)+' decimal':num(o[sd].payout)?o[sd].payout.toFixed(2)+'x pick multiplier':'Price unavailable';
+    const o=r.offer,x=r.extra||{},price=sd=>!o[sd]?.offered?'Not offered':x.price_comparable===false?(num(o[sd].price)?esc(x.price_label||'App price')+' '+(x.price_chance?(o[sd].price*100).toFixed(1)+'%':o[sd].price.toFixed(2))+' <small>(not what an entry pays)</small>':'Listed'):num(o[sd].price)?o[sd].price.toFixed(2)+' decimal':num(o[sd].payout)?o[sd].payout.toFixed(2)+'x pick multiplier':'Price unavailable';
     /* Grader's read: the side and its chance, or both chances; nothing saved at this line = no row (no status sentence) */
     const s=r.scout,d=disp(s),both=num(s.p_over)&&num(s.p_under)?`Over ${pct(d.p_over)} · Under ${pct(d.p_under)}`:null;
     const base=s.side?`${esc(sideWord(s.side))} ${pct(d.p_side)}`:both,said=base?base+(both&&pushTip(s)?` <small>${esc(pushTip(s))}</small>`:''):null;   /* no side, no chances: no row (never the text "null") */
@@ -1817,7 +1817,7 @@ export function mount(C) {
       const o=q.offer[sd];
       if(!o.offered)return 'Not offered';
       const P=C.PLATFORMS[q.offer.platform]||{},kind=P.kind;
-      if(P.price_comparable===false)return num(o.price)?(P.price_label||'App price')+' '+o.price.toFixed(2):'Listed';   /* Dabble: its own unit, never odds */
+      if(P.price_comparable===false)return num(o.price)?(P.price_label||'App price')+' '+(P.price_chance?(o.price*100).toFixed(1)+'%':o.price.toFixed(2)):'Listed';   /* Splash: a chance, 0.1% format */   /* Dabble: its own unit, never odds */
       if(kind==='decimal')return num(o.payout)?o.payout.toFixed(2):'Odds unavailable';
       if(num(o.price))return o.price.toFixed(2);
       if(num(o.payout)&&o.payout!==1)return o.payout.toFixed(2)+'× modifier';

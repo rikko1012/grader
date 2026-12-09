@@ -540,6 +540,8 @@ def test_flags_off_is_the_base_branch_and_flags_on_leave_prizepicks_underdog_unc
         v = doc["records"][0]
         assert v["offer"]["slip"] is False and v["extra"]["graded"] == dp.VERSION
         assert (v["scout"]["side"], v["scout"]["grade"], v["scout"]["units"]) == (ud["side"], ud["grade"], ud["units"])
+        # Splash publishes a chance per side (shown 52.0%), EPICK a price (shown 1.90): the hub formats by price_chance
+        assert v["extra"]["price_chance"] is (pid == "splash") and doc["platforms"][pid]["price_chance"] is (pid == "splash")
     assert '"splash"' not in on["edge"] and '"epick"' not in on["edge"]          # ("prizepicks" contains 'epick')
     board_rec_ = next(r for r in json.loads(workspace_api.snapshot(server)["body"])["records"] if r["player"]["name"] == "vargo")
     assert not any(x["platform"] in ("splash", "epick") for x in wb.prop_lines(server, "cs2", board_rec_))
