@@ -61,3 +61,50 @@ def test_splash_tab_grades_same_line_rows_and_holds_a_side_priced_past_65(browse
         assert not p.errors
     finally:
         c.close()
+
+
+@pytest.fixture
+def epick(monkeypatch):
+    bp.reset(); wb.reset()
+    monkeypatch.setattr(bp, 'start', lambda d: False)
+    for k in ('SCOUT_BOOK_EPICK', 'SCOUT_DFS_EPICK'):
+        monkeypatch.setenv(k, '1')
+    p = bp.providers()['epick']
+    monkeypatch.setitem(p, 'sports', ['cs2', 'nba', 'nfl'])
+    monkeypatch.setitem(p, 'match', None)
+    st = bp.state('epick')
+    # vargo: both sides listed with NO price after ProphetX's fee (held); brandr: after-fee prices near even (graded)
+    v, b = offer('vargo', 'Halcyon', 38.5, None, None, '1'), offer('brandr', 'Norrland', 33.5, 1.9, 1.9, '2')
+    for o in (v, b):
+        o.update(provider='epick', book='epick')
+    st.update(at=time.time(), offers=[v, b])
+    yield st
+    bp.reset()
+
+
+@pytest.mark.parametrize('size', [DESK, PHONE])
+def test_epick_side_listed_without_an_after_fee_price_is_held_and_prints_no_null(browser, env, epick, size):
+    """Review fix (2026-12-09): an EPICK side the exchange lists with no after-fee price is offered with no price - the tab and
+    the card show it as listed, never "null" / "NaN" / "undefined", and its letter is held."""
+    c = context(browser, env, size)
+    try:
+        p = hub(c, env, size)
+        board = p.evaluate("fetch('/api/upgrade/board?sport=cs2').then(r=>r.json())")
+        ud = {r['player']['name']: r['scout'] for r in board['records'] if r['offer']['platform'] == 'underdog'}
+        in_sheet(p, '#hub-platform [data-hub="book"][data-id="epick"]').click(); close_sheet(p)
+        p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].length===2", timeout=20000)
+        rows = p.locator('#hub-rows').inner_text()
+        assert not any(w in rows for w in ('null', 'NaN', 'undefined')), rows
+        v = p.locator('#hub-rows tr[data-record]', has_text='vargo').first
+        if ud['vargo'].get('grade'):
+            assert ud['vargo']['grade'] not in v.inner_text().split('\n')
+        v.locator('.h-add').click()
+        p.wait_for_selector('#hub-card:not([hidden]) #hub-detail .h-extra-detail')
+        card = p.locator('#hub-card').inner_text()
+        assert not any(w in card for w in ('null', 'NaN', 'undefined')), card
+        assert 'Listed' in card and 'Stake' not in p.locator('#hub-decision').inner_text()
+        no_h_scroll(p)
+        shot(p, 'board_epick_unpriced', size)
+        assert not p.errors
+    finally:
+        c.close()
