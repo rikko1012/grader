@@ -1852,6 +1852,7 @@ def _line_shared(h, srv, q):
 def _line_for(srv, sport, book, rid):
     """(status, body bytes) of one line's research doc (shared single flight), or None when it is not on a board now."""
     import book_providers
+    state = ()                                     # lw-1209: the NFL / NBA card's record + withheld-line state (line_state)
     if book not in BOOKS and book in book_providers.providers() and str(rid).startswith("x-"):
         # audit 2026-11-05 A2/B4: an extra book's line (Sleeper, Dabble) opens the board player's research doc at its own line.
         # card-why 2026-11-06: NBA / NFL too; a FanDuel / BetRivers row of the sports board itself (no "x-" id) keeps its own doc
@@ -1875,7 +1876,13 @@ def _line_for(srv, sport, book, rid):
         snap = mod.snapshot(srv, sport)
         if snap is None or (book, rid) not in snap["index"]:
             return None
-        fn = lambda: mod.line_doc(srv, sport, book, rid)
+        if hasattr(mod, "line_state"):
+            # lw-1209 (NFL / NBA): the card key carries the record's revision, hold / withheld mark and the prop's withheld
+            # lines, and the doc is built from that same snapshot - a held line never gets a ladder cached while it was unheld
+            state = (mod.line_state(snap, book, rid, sport),)
+            fn = lambda: mod.line_doc(srv, sport, book, rid, snap=snap)
+        else:
+            fn = lambda: mod.line_doc(srv, sport, book, rid)
 
     def compute():
         st, doc = fn()
@@ -1890,7 +1897,7 @@ def _line_for(srv, sport, book, rid):
                 return st, body, LINE_BUSY_TTL         # open reads the year instead of a chartless copy)
         return st, body
     import dfs_platforms                           # dfs-1 changes an extra book's line doc: its flag joins the key (() while off)
-    return srv.shared(("ws_line", sport, book, rid) + dfs_platforms.key(book), compute, ttl=LINE_TTL)
+    return srv.shared(("ws_line", sport, book, rid) + dfs_platforms.key(book) + state, compute, ttl=LINE_TTL)
 
 
 def get_line(h, srv, q, member, scratch, name):

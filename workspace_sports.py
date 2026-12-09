@@ -1528,8 +1528,22 @@ def withheld_lines_of(snap, x, keep_out=None, lg=None):
     return out - free if on else out
 
 
-def line_doc(srv, lg, book, rid):
-    snap = _SNAP[lg]
+def line_state(snap, book, rid, lg):
+    """lw-1209: what a card's ladder / chart depends on in this snapshot - the opened record's revision, read revision (its
+    hold and chances), withheld mark and hold version, and the prop's withheld lines / kept rungs (withheld_lines_of). It joins
+    the shared card key (workspace_api._line_for), so a card doc cached while the record (or a sibling line) was unheld is
+    never served once the board withholds it, and the reverse; the doc is built from this same snapshot (line_doc snap=)."""
+    x = snap["index"].get((book, rid)) if snap else None
+    if x is None:
+        return None
+    keep = []
+    wl = withheld_lines_of(snap, x, keep, lg)
+    return (x.get("rev"), x.get("read_rev"), bool(x.get("wh")), x.get("hv"), tuple(sorted(wl)),
+            None if keep[0] is None else tuple(sorted(keep[0])))
+
+
+def line_doc(srv, lg, book, rid, snap=None):
+    snap = _SNAP[lg] if snap is None else snap          # lw-1209: the snapshot the shared card key was read from
     x = snap["index"].get((book, rid))
     if x is None:
         return 404, {"error": "not found"}

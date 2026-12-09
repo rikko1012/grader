@@ -217,7 +217,9 @@ export function panels(X) {
     const S = doc?.sports_card;
     if (!S) return [];
     const out = [], ln = Number(r.offer.line), stat = esc(r.market.stat_label), games = S.games || [], opp = S.next_opp || r.player.opponent || '';
-    const fc = S.forecast, det = S.detail;
+    /* lw-1209: a card opened from a withheld row prints no chance - no distribution chart, no ladder - even when the doc it read
+       is newer (the line moved and the moved line is unheld: same offer id) or its own record is withheld */
+    const fc = S.forecast, det = r.scout?.chance_withheld || doc?.record?.scout?.chance_withheld ? null : S.detail;
     /* every factor: the forecast's own inputs (used) and the matchup engine's values (weight 0) */
     const eng = (S.engine?.rows || []).filter(x => x.label && !HEDGE.test(x.label) && x.value != null && !(typeof x.value === 'string' && HEDGE.test(x.value)));
     const val = v => typeof v === 'boolean' ? (v ? 'Yes' : 'No') : num(v) ? n(v, Math.abs(v) < 10 ? 2 : 1) : esc(String(v));
