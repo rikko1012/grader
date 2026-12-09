@@ -160,6 +160,114 @@
       },
       "stats_note": "Only stat keys observed on the live feed (playerProps.stats, 2026-11-05) are mapped, each to a board market that exists. A combo is its stat keys joined with '+' in sorted order (the order the feed lists them). Game 2 esports markets, quarter / half markets, touchdowns, longest-play, kicking, defensive and shooting-split stats have no board market and are counted as unmapped, never guessed."
     },
+    "splash": {
+      "label": "Splash",
+      "short": "SP",
+      "kind": "pickem",
+      "flag": "SCOUT_BOOK_SPLASH",
+      "board_flag": "SCOUT_DFS_SPLASH",
+      "source": "direct",
+      "board_only": true,
+      "sports": ["nba", "nfl"],
+      "match": {"team": "required", "event": "same teams or same start", "start_tolerance_s": 5400,
+                "note": "Splash lists games days ahead: a line joins a board record only when its team (exact: Splash's own code for NBA, which is the board's - WAS, NOP, NYK; market + name through the full-name table for NFL, where Splash says LA / JAC) is that player's board team and its game is the board's match (the same two teams, or a start within start_tolerance_s). Otherwise it is left out and counted."},
+      "price_comparable": false,
+      "price_label": "Splash implied chance",
+      "price_note": "Splash publishes each side's implied probability (pick_config.options[].probability); its entry multiplier is built from these in a peer-to-peer contest. Shown as that chance, never as odds or a pick multiplier, and never in the +EV or arbitrage math.",
+      "implied_chance": "price",
+      "feed": {
+        "props_url": "https://api.splashsports.com/props-service/api/v1/props?league={league}&limit={limit}&offset={offset}",
+        "leagues": {"nba": "nba", "nfl": "nfl"},
+        "team_by": {"nba": "alias", "nfl": "full_name"},
+        "page_size": 40,
+        "max_pages_per_league": 12,
+        "page_gap_s": 1.0,
+        "poll_s": 180,
+        "stale_after_s": 900,
+        "timeout_s": 15,
+        "tries": 2,
+        "backoff_base_s": 60,
+        "backoff_max_s": 1800,
+        "refused_backoff_s": 21600,
+        "max_offers": 6000,
+        "checked_at": "2026-12-09T18:23:51Z",
+        "checked_note": "Plain unauthenticated GETs, honestly identified (1TimeScout UA), no cookies: /props-service/api/v1/props?league=nba|nfl answered 200 from api.splashsports.com behind CloudFront, no challenge. The server caps limit at 40; offset paging works. 'total' counts player cards, not lines; has_more_related=true means a card's related props are cut short (counted). settings returns a state code, so the Render server's address may see a different board. A 403 there is recorded as refused (refused_backoff_s) and never worked around."
+      },
+      "rules": {
+        "pick_price": "per-side implied probability on each line (pick_config.options[].probability); picks above 50% lower the entry multiplier, below 50% raise it, correlated picks lower it. Not a fixed per-pick payout.",
+        "entry_payout": "Peer-to-peer QuickPicks contest, max total multiplier 250x. A perfect entry wins the full displayed payout; with no perfect entry the most correct picks wins and ties split by each entrant's multiplier. Entries are matched with others of the same pick count and fee (group sizes 2-pick 50 ... 6-pick 200).",
+        "min_picks": 2,
+        "max_picks": 6,
+        "push": "a DNP or tie counts 0.5 points; DNP / push / void is never an incorrect pick",
+        "flex": "unknown (not stated by the source)",
+        "sources": [
+          {"url": "https://legal.splashsports.com/legal/splash-sports-quickpicks-rules", "read_at": "2026-12-09"},
+          {"url": "https://intercom.help/splashsports-helpcenter/en/articles/14489289-welcome-to-quickpicks-on-splash-sports", "read_at": "2026-12-09"}
+        ]
+      },
+      "stats": {
+        "nba": {"points": ["points", "game"], "rebounds": ["rebounds", "game"], "assists": ["assists", "game"], "three_points_made": ["threes", "game"],
+                "points_plus_assists_plus_rebounds": ["pra", "game"], "points_plus_rebounds": ["pr", "game"], "points_plus_assists": ["pa", "game"],
+                "blocks": ["blocks", "game"]},
+        "nfl": {"passing_yards": ["pass_yds", "game"], "passing_attempts": ["pass_att", "game"], "completions": ["pass_cmp", "game"],
+                "passing_touchdowns": ["pass_td", "game"], "rushing_yards": ["rush_yds", "game"], "rushing_attempts": ["rush_att", "game"],
+                "receiving_receptions": ["rec", "game"], "receiving_yards": ["rec_yds", "game"], "rushing_plus_receiving_yards": ["rush_rec_yds", "game"]}
+      },
+      "stats_note": "Only types observed on the live feed (2026-12-09) are mapped, each to a board market that exists. 'interceptions' (INT: thrown or defensive not stated), touchdowns, longest-play and kicking types are counted as unmapped, never guessed. NHL / NCAAB / NCAAF are not board sports and are not read."
+    },
+    "epick": {
+      "label": "EPICK",
+      "short": "EP",
+      "kind": "pickem",
+      "flag": "SCOUT_BOOK_EPICK",
+      "board_flag": "SCOUT_DFS_EPICK",
+      "source": "direct",
+      "board_only": true,
+      "sports": ["nba", "nfl"],
+      "match": {"team": "not listed", "event": "same teams or same start", "start_tolerance_s": 5400,
+                "note": "EPICK lists no player team, so a line joins a board record only when its game is the board's match (the same two teams by its own team codes, or a start within start_tolerance_s); two board players of that name in that match are left out and counted."},
+      "price_comparable": false,
+      "price_label": "ProphetX price",
+      "price_note": "An exchange order-book price per side (priceFormats.decimal, before ProphetX's fee). Shown as that price, never in the +EV or arbitrage math.",
+      "implied_chance": "inverse_price",
+      "feed": {
+        "board_url": "https://epick-services.prod.epickfantasy.com/prophetx/board",
+        "tournaments": {"NBA": "nba", "NFL": "nfl"},
+        "poll_s": 300,
+        "stale_after_s": 1200,
+        "timeout_s": 30,
+        "tries": 2,
+        "backoff_base_s": 120,
+        "backoff_max_s": 3600,
+        "refused_backoff_s": 21600,
+        "max_offers": 4000,
+        "checked_at": "2026-12-09T18:26:47Z",
+        "checked_note": "Plain unauthenticated GET, honestly identified, no extra headers: answered 200 (the logged-out web app at app.epickfantasy.com reads it). One ~10 MB JSON per read (every sport and game line), so it is read every poll_s and dropped right after parsing; only NBA / NFL player totals are kept. A 403 is recorded as refused and never worked around."
+      },
+      "rules": {
+        "pick_price": "ProphetX exchange price per side (the cost of a $1 payout); a fee that varies with the odds is charged at order time",
+        "entry_payout": "Not a fixed-multiplier pick'em: a peer-to-peer exchange. A parlay takes one combined price and every leg must win; no cash-out.",
+        "push": "unknown (not stated by the source)",
+        "flex": "none stated (every leg must win)",
+        "sources": [
+          {"url": "https://www.epickfantasy.com/faqs", "read_at": "2026-12-09"}
+        ]
+      },
+      "stats": {
+        "nba": {"player_total_points": [" Total Points", "points", "game"], "player_total_rebounds": [" Total Rebounds", "rebounds", "game"],
+                "player_total_assists": [" Total Assists", "assists", "game"], "player_total_three_pointers_made": [" Total Three Pointers Made", "threes", "game"],
+                "player_total_points_rebounds": [" Total Points & Rebounds", "pr", "game"], "player_total_points_assists": [" Total Points & Assists", "pa", "game"],
+                "player_total_points_rebounds_assists": [" Total Points, Rebounds & Assists", "pra", "game"], "player_total_rebounds_assists": [" Total Rebounds & Assists", "ra", "game"],
+                "player_total_steals": [" Total Steals", "steals", "game"], "player_total_blocks": [" Total Blocks", "blocks", "game"]},
+        "nfl": {"player_total_passing_yards": [" Passing Yards", "pass_yds", "game"], "player_total_passing_attempts": [" Total Passing Attempts", "pass_att", "game"],
+                "player_total_pass_completions": [" Total Pass Completions", "pass_cmp", "game"], "player_total_passing_touchdowns": [" Total Passing Touchdowns", "pass_td", "game"],
+                "player_total_rushing_yards": [" Rushing Yards", "rush_yds", "game"], "player_total_rushing_attempts": [" Total Rushing Attempts", "rush_att", "game"],
+                "player_total_receptions": [" Total Receptions", "rec", "game"], "player_total_receiving_yards": [" Receiving Yards", "rec_yds", "game"],
+                "player_total_rushing_receiving_yards": [" Total Rushing & Receiving Yards", "rush_rec_yds", "game"],
+                "player_total_passing_rushing_yards": [" Total Passing & Rushing Yards", "pass_rush_yds", "game"]}
+      },
+      "stats_note": "Each entry is [the exact market-name suffix after the player's name, board stat, period], all observed on the live board 2026-12-09. Touchdown-scorer, longest-play, double-double, field-goal, kicking, tackle and interception markets are counted as unmapped, never guessed."
+    },
     "fanduel": {
       "label": "FanDuel",
       "short": "FD",
@@ -224,8 +332,20 @@
     "draftkings_betmgm_caesars": "Own sites refuse this server (HTTP 403). Only via The Odds API."
   },
   "blocked": {
-    "betr": {"label": "Betr Picks", "short": "BT", "kind": "pickem", "status": "blocked", "checked_at": "2026-11-05T19:29:05Z", "reason": "Needs a login and a location check. Its only lines feed, POST https://api.fantasy.betr.app/graphql, answered a plain request with HTTP 401 Unauthorized (www-authenticate: Basic). The web app sends a Keycloak bearer token (account.betr.app, realm betr) and a JURISDICTION header, and logged out it stops at /AllowLocation (GeoComply) before any feed request. A login or a chosen jurisdiction is outside the rules, so it is not worked around.", "evidence": "cs2_scout_ops/data/readers/betr/betr_graphql_401_2026-11-05.json", "endpoints": [{"url": "https://api.fantasy.betr.app/graphql", "method": "POST", "status": 401}, {"url": "https://picks.betr.app/", "method": "GET", "status": 200, "note": "app shell; logged out it goes to /AllowLocation"}], "rules": {"entry_payout": "unknown (the terms state no multipliers and point to separate House Rules; entry rules are served to logged-in users only)", "sources": [{"url": "https://www.betr.app/terms-and-conditions/picks", "read_at": "2026-11-05"}]}},
-    "parlayplay": {"label": "ParlayPlay", "short": "PY", "kind": "pickem", "status": "blocked", "checked_at": "2026-11-05T19:28:54Z", "reason": "Refuses this server: GET https://parlayplay.io/api/v1/crossgame/search/?sport=All&league=&includeAlt=true answered HTTP 403 with Cloudflare's 'Sorry, you have been blocked' page (CF-Ray a55e43a4ae4be11c-ORD). A refusal is not worked around.", "evidence": "cs2_scout_ops/data/readers/parlayplay/blocked_evidence_2026-11-05.json", "endpoints": [{"url": "https://parlayplay.io/api/v1/crossgame/search/", "method": "GET", "status": 403}], "rules": {"pick_price": "each projection has its own multiplier (help center); the real per-pick multipliers are unknown without the feed", "entry_payout": "More/Less entries of 2-9 players, multipliers 1.75x to 1,000x, fixed when the entry is submitted; insured entries need every pick between 1.4x and 5x. Fixed tables published by third parties disagree and are not used.", "sources": [{"url": "https://intercom.help/parlayplay/en/articles/10155242-how-do-payouts-work", "read_at": "2026-11-05"}]}},
-    "boom": {"label": "Boom Fantasy", "short": "BM", "kind": "pickem", "status": "blocked", "checked_at": "2026-11-05T19:26:00Z", "reason": "App only: no board endpoint answers without an account. boomfantasy.com redirects to a marketing page with app-store links only; production-api.boomfantasy.com answers /healthz and 404 on every board path tried. The app's paths are not published and finding them would need a logged-in app session.", "evidence": "cs2_scout_ops/data/readers/boom/probe_2026-11-05.json", "endpoints": [{"url": "https://production-api.boomfantasy.com/healthz", "method": "GET", "status": 200}, {"url": "https://production-api.boomfantasy.com/v1/contests", "method": "GET", "status": 404}], "rules": {"pick_price": "each pick carries its own multiplier (e.g. 1.98x); the entry multiplier is their product, up to 500x", "min_picks": 2, "lineup": "2-8 athletes, at least 2 players from different teams", "push": "unknown (not stated by the source)", "flex": "unknown (not stated by the source)", "sources": [{"url": "https://intercom.help/boomsports/en/articles/9945146-pick-em", "read_at": "2026-11-05"}]}}
+    "betr": {"label": "Betr Picks", "short": "BT", "kind": "pickem", "status": "blocked", "checked_at": "2026-12-09T18:21:23Z", "reason": "Re-checked 2026-12-09: still needs a login and a location check. POST https://api.fantasy.betr.app/graphql answered a plain request with HTTP 401 (empty body and the web app's own AllLeaguesUpcomingEvents query alike). The web app sends a Keycloak bearer token (account.betr.app, realm betr), a JURISDICTION header and X-CUSTOM-REGION-CODE; logged out it stops at /AllowLocation (GeoComply). A login or a chosen jurisdiction is outside the rules, so it is not worked around. Unblocks with a partner feed or key from Betr.", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/betr_evidence.json", "endpoints": [{"url": "https://api.fantasy.betr.app/graphql", "method": "POST", "status": 401}, {"url": "https://picks.betr.app/", "method": "GET", "status": 200, "note": "app shell; logged out it goes to /AllowLocation"}], "rules": {"entry_payout": "unknown (the terms state no multipliers and point to separate House Rules; entry rules are served to logged-in users only)", "sources": [{"url": "https://www.betr.app/terms-and-conditions/picks", "read_at": "2026-11-05"}]}, "first_checked_at": "2026-11-05T19:29:05Z"},
+    "parlayplay": {"label": "ParlayPlay", "short": "PY", "kind": "pickem", "status": "blocked", "checked_at": "2026-12-09T18:21:43Z", "reason": "Re-checked 2026-12-09: refuses this server. GET https://parlayplay.io/api/v1/crossgame/search/?sport=All&league=&includeAlt=true answered HTTP 403 with Cloudflare's 'Sorry, you have been blocked' page (CF-Ray a6760408aad6377d-EWR); /api/v1/crossgame/offering/ and /api/v1/explore/ answered 403 'Forbidden'. The same calls answer a logged-out browser, so the refusal is aimed at this client; the app headers in its bundle were not sent. A refusal is not worked around. Unblocks if ParlayPlay allowlists the 1TimeScout user agent or address, or gives a partner key.", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/parlayplay_evidence.json", "endpoints": [{"url": "https://parlayplay.io/api/v1/crossgame/search/", "method": "GET", "status": 403}, {"url": "https://parlayplay.io/api/v1/crossgame/offering/", "method": "GET", "status": 403}, {"url": "https://parlayplay.io/api/v1/explore/", "method": "GET", "status": 403}], "rules": {"pick_price": "each projection has its own multiplier (help center); the real per-pick multipliers are unknown without the feed", "entry_payout": "More/Less entries of 2-9 players, multipliers 1.75x to 1,000x, fixed when the entry is submitted; insured entries need every pick between 1.4x and 5x. Fixed tables published by third parties disagree and are not used.", "sources": [{"url": "https://intercom.help/parlayplay/en/articles/10155242-how-do-payouts-work", "read_at": "2026-12-09"}]}, "first_checked_at": "2026-11-05T19:28:54Z"},
+    "boom": {"label": "Boom Fantasy", "short": "BM", "kind": "pickem", "status": "blocked", "checked_at": "2026-12-09T18:22:57Z", "reason": "Re-checked 2026-12-09: app only, no board endpoint answers without the app. www.boomfantasy.com redirects to the www.playboomsports.com marketing page (store links only); production-api.boomfantasy.com answers /healthz 200 and /v1/contests 404 ('backend NotFound'). Unblocks with a partner feed from Boom.", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/boom_evidence.json", "endpoints": [{"url": "https://production-api.boomfantasy.com/healthz", "method": "GET", "status": 200}, {"url": "https://production-api.boomfantasy.com/v1/contests", "method": "GET", "status": 404}], "rules": {"pick_price": "each pick carries its own multiplier (e.g. 1.98x); the entry multiplier is their product, up to 500x", "min_picks": 2, "lineup": "2-8 athletes, at least 2 players from different teams", "push": "unknown (not stated by the source)", "flex": "unknown (not stated by the source)", "sources": [{"url": "https://intercom.help/boomsports/en/articles/9945146-pick-em", "read_at": "2026-12-09"}]}, "first_checked_at": "2026-11-05T19:26:00Z"},
+    "hotstreak": {"label": "HotStreak", "short": "HS", "kind": "pickem", "status": "blocked", "checked_at": "2026-12-09T18:21:04Z", "reason": "A plain honest GET of its lines feed (https://api3.hotstreak.gg/graphql, operation 'search') answered HTTP 426 'You must download the new app update.' It answers only when the request carries the web client's own version header (X-HS3-Version), the same kind of app header ParlayPlay's refusal was not worked around with, so it is not sent here. Owner call: whether declaring that client version is allowed. Its feed has both sides per line with a per-side multiplier and a ladder of alternate lines (NBA, NFL, NHL, soccer; CS2 listed but off).", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/groupB_evidence/hotstreak_3.txt", "endpoints": [{"url": "https://api3.hotstreak.gg/graphql", "method": "GET", "status": 426}], "rules": {"pick_price": "per-side multiplier per line (1 / the side's probability in the feed)", "entry_payout": "unknown (how leg multipliers combine is not stated); max 500x, up to 8 legs; Flex 'in development', every pick must hit", "sources": [{"url": "https://help.joinbankroll.com/en/articles/11760110-do-you-offer-round-robin-flex-options", "read_at": "2026-12-09"}, {"url": "https://help.joinbankroll.com/en/articles/11759335-pregame-market-faq", "read_at": "2026-12-09"}]}},
+    "pick6": {"label": "DraftKings Pick6", "short": "P6", "kind": "pickem", "status": "blocked", "checked_at": "2026-12-09T18:22:14Z", "reason": "Refuses this server: Akamai answered HTTP 403 'Access Denied' to plain GETs of https://pick6.draftkings.com/, its robots.txt and https://www.draftkings.com/pick6 (as DraftKings' sportsbook sites do). No lines endpoint was seen. A refusal is not worked around.", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/raw/pick6_home.html", "endpoints": [{"url": "https://pick6.draftkings.com/", "method": "GET", "status": 403}, {"url": "https://pick6.draftkings.com/robots.txt", "method": "GET", "status": 403}, {"url": "https://www.draftkings.com/pick6", "method": "GET", "status": 403}], "rules": {"entry_payout": "pooled, tiered prize table per contest; winners in a tier split it (current structure unverified)", "sources": [{"url": "https://dknetwork.draftkings.com/2023/12/15/draftkings-pick6-prizing-details/", "read_at": "2026-12-09"}]}},
+    "thrive": {"label": "ThriveFantasy", "short": "TF", "kind": "pickem", "status": "blocked", "checked_at": "2026-12-09T18:20:48Z", "reason": "Refuses this server and needs a login: https://app.thrivefantasy.com/ and api.thrivefantasy.com (/auth/get-version-number, /houseProp/multipliers) answered HTTP 403 with Cloudflare's 'Sorry, you have been blocked' page (CF-Ray a67605a78bf1fed6-ORD); POST /houseProp/upcomingHouseProps answered 530 (Cloudflare 1016). Logged out the web app shows only a sign-in screen. Not worked around; unblocks with a partner key or allowlisting.", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/thrive_evidence.json", "endpoints": [{"url": "https://app.thrivefantasy.com/", "method": "GET", "status": 403}, {"url": "https://api.thrivefantasy.com/houseProp/multipliers", "method": "GET", "status": 403}, {"url": "https://api.thrivefantasy.com/houseProp/upcomingHouseProps", "method": "POST", "status": 530}], "rules": {"entry_payout": "unknown (landing page: 'earn up to 20.2x')", "sources": [{"url": "https://www.thrivefantasy.com/", "read_at": "2026-12-09"}]}},
+    "fliff": {"label": "Fliff Pick'Em", "short": "FL", "kind": "pickem", "status": "blocked", "checked_at": "2026-12-09T18:29:10Z", "reason": "Location check first: the web app (https://sports.getfliff.com) stops at /#/verify-location before any board, and its API (https://m-c2.app.getfliff.com/fc_mobile_api_public) is a POST RPC keyed by per-device tokens and a state code, with reCAPTCHA on the page (a plain POST without tokens answered 404; GET 405). Choosing a state or minting device tokens would be a workaround, so it is not done. Pick'Em DFS needs identity verification before any entry.", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/groupB_evidence/fliff_5.txt", "endpoints": [{"url": "https://m-c2.app.getfliff.com/fc_mobile_api_public", "method": "POST", "status": 404}, {"url": "https://m-c2.app.getfliff.com/fc_mobile_api_public", "method": "GET", "status": 405}], "rules": {"entry_payout": "peer-to-peer contests with guaranteed prize pools; Max Payout or Flex", "sources": [{"url": "https://www.getfliff.com/pickem", "read_at": "2026-12-09"}, {"url": "https://www.getfliff.com/fliff-pickem-contest-rules", "read_at": "2026-12-09"}]}},
+    "thrillzz": {"label": "Thrillzz", "short": "TZ", "kind": "pickem", "status": "blocked", "checked_at": "2026-12-09T18:25:00Z", "reason": "Needs a login and has no player-prop board: https://api.thrillzz.com/system-config answered HTTP 401 'Access denied. No bearer token provided'; /pickem redirects to sign-in. Its Pick'em is game winner and margin of victory, not player More / Less lines.", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/groupB_evidence/thrillzz_2.txt", "endpoints": [{"url": "https://api.thrillzz.com/system-config?clientSideOnly=true", "method": "GET", "status": 401}], "rules": {"entry_payout": "not player pick'em: points for winner and margin, prize tickets from a pool", "sources": [{"url": "https://thrillzz.com/pickem-rules/", "read_at": "2026-12-09"}]}},
+    "rebet": {"label": "ReBet", "short": "RB", "kind": "pickem", "status": "no_board", "checked_at": "2026-12-09T18:23:50Z", "reason": "No player-prop board reachable logged out: the public product config (200) reports 'pikkem': false and 'predictions': false for the web client; logged out the sportsbook shows game lines only ('Pick slip is available only for registered users'), loaded over WebSocket. The real-money fantasy board is in the app only.", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/groupB_evidence/rebet_2.txt", "endpoints": [{"url": "https://d18egz9kdmewpc.cloudfront.net/platform/v2/config/web/product-configs?product=client_products", "method": "GET", "status": 200, "note": "pikkem false"}], "rules": {"entry_payout": "unknown (contest rules are in the app)", "sources": [{"url": "https://rebet.app/rebet-fantasy-terms-of-use", "read_at": "2026-12-09"}]}},
+    "chalkboard": {"label": "Chalkboard", "short": "CB", "kind": "pickem", "status": "no_board", "checked_at": "2026-12-09T18:19:52Z", "reason": "No public web board: chalkboard.io is a marketing page whose bundles call no API and link only to the App Store and Google Play; app.chalkboard.io does not resolve (DNS). Reading app binaries or traffic is out of scope.", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/raw/chalkboard_home.html", "endpoints": [{"url": "https://www.chalkboard.io/", "method": "GET", "status": 200, "note": "marketing only"}, {"url": "https://app.chalkboard.io/", "method": "GET", "status": null, "note": "DNS getaddrinfo failed"}], "rules": {"pick_price": "each projection carries its own multiplier", "entry_payout": "per-pick multipliers; max contest multiplier 5000x, $40,000 per entry; 2-8 picks; Shield Play can miss up to 2", "sources": [{"url": "https://helps.chalkboard.io/en/articles/7897937-payouts", "read_at": "2026-12-09"}, {"url": "https://helps.chalkboard.io/en/articles/7897668-picks-overview", "read_at": "2026-12-09"}]}},
+    "ownersbox": {"label": "OwnersBox", "short": "OB", "kind": "pickem", "status": "defunct", "checked_at": "2026-12-09T18:19:49Z", "reason": "Shut down: its own notice reads that gameplay operations ended April 2, 2026 (withdrawals closed June 2, 2026). app.ownersbox.com redirects to /wfs and answers 404. There is no board.", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/raw/ownersbox_home.html", "endpoints": [{"url": "https://www.ownersbox.com/", "method": "GET", "status": 200, "note": "shutdown notice"}], "rules": {"sources": [{"url": "https://www.ownersbox.com/", "read_at": "2026-12-09"}]}},
+    "vivid": {"label": "Vivid Picks", "short": "VP", "kind": "pickem", "status": "defunct", "checked_at": "2026-12-09T18:19:36Z", "reason": "No board: https://www.vividpicks.com/ answered 404 (page not found) and https://vividpicks.com/ answered 403 (recorded, not worked around); no web app or API host found. Third-party sources say it shut on July 18, 2025 (not confirmed on a Vivid page).", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/groupB_evidence/vivid_2.txt", "endpoints": [{"url": "https://www.vividpicks.com/", "method": "GET", "status": 404}, {"url": "https://vividpicks.com/", "method": "GET", "status": 403}], "rules": {"sources": [{"url": "https://www.vividpicks.com/", "read_at": "2026-12-09"}]}},
+    "jockmkt": {"label": "Jock MKT", "short": "JM", "kind": "pickem", "status": "defunct", "checked_at": "2026-12-09T18:20:09Z", "reason": "Shut down: www.jockmkt.com redirects to a Splash Sports transfer page reading that Jock MKT games are no longer operational. No board.", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/jockmkt_evidence.json", "endpoints": [{"url": "https://www.jockmkt.com/", "method": "GET", "status": 200, "note": "transfer page"}], "rules": {"sources": [{"url": "https://www.jockmkt.com/", "read_at": "2026-12-09"}]}},
+    "1v1me": {"label": "1v1Me", "short": "1V", "kind": "pickem", "status": "no_board", "checked_at": "2026-12-09T18:19:16Z", "reason": "Not a prop board: an esports staking marketplace for head-to-head matches between individual gamers; no More / Less lines on pro players.", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/1v1me_evidence.json", "endpoints": [{"url": "https://www.1v1me.com/", "method": "GET", "status": 200}], "rules": {"sources": [{"url": "https://www.1v1me.com/", "read_at": "2026-12-09"}]}},
+    "sportsbattle": {"label": "SportsBattle / Dupe", "short": "SB", "kind": "pickem", "status": "no_board", "checked_at": "2026-12-09T18:19:17Z", "reason": "No product found: sportsbattle.com is a parked 'for sale' domain and no app or site named SportsBattle or Dupe with player-prop lines was found.", "evidence": "cs2_scout_ops/logs/dfs_probe_1209/sportsbattle_evidence.json", "endpoints": [{"url": "https://sportsbattle.com/", "method": "GET", "status": 200, "note": "parked domain"}], "rules": {"sources": [{"url": "https://sportsbattle.com/", "read_at": "2026-12-09"}]}}
   }
 }

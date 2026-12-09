@@ -3,11 +3,14 @@
 Config, rules and payouts: book_providers.json (each rule with its source; what no source states stays unknown).
 Flags: one per provider (SCOUT_BOOK_SLEEPER, SCOUT_BOOK_DABBLE, SCOUT_BOOK_FANDUEL, SCOUT_BOOK_BETRIVERS, SCOUT_BOOK_ODDSAPI); the running
 server turns on the ones that need no key (server.DEFAULT_ON), Render "0" turns one off. Apps that refuse this server, need a login or
-a location check, or have no board that answers without an account (Betr, ParlayPlay, Boom) are listed under "blocked" in the config
-with the evidence: no flag, no poller, a "blocked" row on the admin coverage page.
+a location check, or have no board that answers without an account (Betr, ParlayPlay, Boom, HotStreak, Pick6, Thrive, Fliff ...) are
+listed under "blocked" in the config with the evidence: no flag, no poller, a "blocked" row on the admin coverage page.
+dfs-2 (2026-12-09): Splash and EPICK are direct pick'em boards like Sleeper / Dabble; each also needs its board flag
+(SCOUT_DFS_SPLASH / SCOUT_DFS_EPICK, config "board_flag"), and stays on its own board tab only ("board_only": never in the +EV,
+arbitrage or market-edge sheets).
 Off, nothing here runs: no thread, no request, no file.
 
-Direct feeds (Sleeper, Dabble) are polled by one daemon thread, never by a member request, so 700 members at once cost nothing
+Direct feeds (Sleeper, Dabble, Splash, EPICK) are polled by one daemon thread, never by a member request, so 700 members at once cost nothing
 upstream. Each poll:
   - rate limit: no poll before poll_s since the last attempt;
   - conditional GET (If-None-Match): an unchanged answer is a 304 and is not parsed again;
@@ -57,8 +60,12 @@ def providers():
 
 
 def enabled(pid):
+    """The provider's own flag is "1". dfs-2 boards (Splash, EPICK) also need their board flag (config "board_flag",
+    SCOUT_DFS_<KEY>): either one "0" = the provider does not exist on this server (no poller, no tab, no request)."""
     p = providers().get(pid)
-    return bool(p) and os.environ.get(p["flag"], os.environ.get(p.get("default_flag", ""), "0")) == "1"
+    if not p or os.environ.get(p["flag"], os.environ.get(p.get("default_flag", ""), "0")) != "1":
+        return False
+    return not p.get("board_flag") or os.environ.get(p["board_flag"], "0") == "1"
 
 
 def enabled_ids():
@@ -631,7 +638,288 @@ def poll_dabble(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time
     return st
 
 
-POLLERS = {"sleeper": poll_sleeper, "dabble": poll_dabble}
+def _prob(v):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if 0.0 < x < 1.0 else None
+
+
+def _over_budget(feed, clock):
+    t0, budget = clock(), poll_budget_s(feed)
+    return lambda: clock() - t0 > budget                 # wall clock of this poll, never the injected `now`
+
+
+# ----------------------------------------------------------------------------------------------------------- Splash
+# dfs-2 (owner 2026-12-09 "I need more DFS boards"): api.splashsports.com props-service, read without credentials (plain GET,
+# honest UA, 200 behind CloudFront on 2026-12-09). One GET per page of 40 player cards per league (the server caps limit at 40);
+# each card is a prop plus its related_props (same shape). Both sides carry the platform's own implied probability
+# (pick_config.options[].probability), which feeds Splash's peer-to-peer entry multiplier: it is shown as that chance, never as
+# odds or a pick multiplier (price_comparable false), and it decides the 65% hold (dfs_platforms).
+
+def parse_splash(doc, now, stats, leagues, seen=None, team_by=None):
+    """One /v1/props page -> (offers, skipped counts). Pure: no network, no clock. seen = prop ids already read this poll.
+    team_by = {sport: "alias" | "full_name"} (feed config): which exact team code matches that board's codes."""
+    offers, skipped = [], {}
+    seen = set() if seen is None else seen
+
+    def skip(why, n=1):
+        skipped[why] = skipped.get(why, 0) + n
+    if not isinstance(doc, dict) or not isinstance(doc.get("data"), list):
+        skip("unreadable page")
+        return offers, skipped
+    inc = doc.get("included") if isinstance(doc.get("included"), dict) else {}
+    games = {g.get("id"): g for g in inc.get("games") or [] if isinstance(g, dict)}
+    teams = {t.get("id"): t for t in inc.get("teams") or [] if isinstance(t, dict)}
+
+    def team_code(sport, tid, alias=None):
+        """The board's code for a Splash team, exact, never fuzzy. "alias" = Splash's own code (NBA on 2026-12-09: WAS, NOP,
+        NYK - the board's codes); "full_name" = market + name through Dabble's full-name table (NFL: Splash says LA / JAC where
+        the board says LAR / JAX). A name not in the table stays as it is and the line is counted "team does not match"."""
+        t = teams.get(tid) or {}
+        if (team_by or {}).get(sport) == "full_name":
+            full = " ".join(x for x in (t.get("market"), t.get("name")) if isinstance(x, str) and x)
+            if full:
+                return (DABBLE_TEAM_CODES.get(sport) or {}).get(full, full)
+        a = t.get("alias") or alias
+        return a if isinstance(a, str) else ""
+    for card in doc["data"]:
+        if not isinstance(card, dict):
+            continue
+        if card.get("has_more_related"):
+            skip("related props cut short by the feed")
+        for r in [card] + [x for x in card.get("related_props") or [] if isinstance(x, dict)]:
+            try:
+                pid_ = r.get("id")
+                if not pid_ or pid_ in seen:
+                    continue
+                seen.add(pid_)
+                sport = leagues.get(r.get("league"))
+                if sport is None:
+                    skip("league not on the board"); continue
+                g = games.get(r.get("game_id")) or {}
+                start = r.get("game_start")
+                start = float(start) / 1000.0 if isinstance(start, (int, float)) and not isinstance(start, bool) else None
+                if r.get("status") != "active" or g.get("status") != "SCHEDULED" or start is None or start <= now:
+                    skip("not open before the game"); continue
+                mapped = (stats.get(sport) or {}).get(r.get("type"))
+                if not mapped:
+                    skip(f"unmapped stat: {sport} {r.get('type')}"[:60]); continue
+                name = r.get("entity_name")
+                if not isinstance(name, str) or not norm(name):
+                    skip("no player name"); continue
+                opts = {}
+                for o in (r.get("pick_config") or {}).get("options") or []:
+                    d = o.get("direction") if isinstance(o, dict) else None
+                    if d in opts or d not in ("over", "under"):
+                        opts = None
+                        break
+                    opts[d] = _prob(o.get("probability"))
+                if not opts:
+                    skip("sides unreadable"); continue
+
+                def side(d):
+                    p = opts.get(d)
+                    return {"offered": p is not None, "payout": None, "price": round(p, 4) if p is not None else None}
+                over, under = side("over"), side("under")
+                if not (over["offered"] or under["offered"]):
+                    skip("no chance on either side"); continue
+                line = float(r["line"])
+                team = team_code(sport, r.get("team_id"))
+                home, away = g.get("home") or {}, g.get("away") or {}
+                event_teams = sorted({norm(team_code(sport, x.get("id"), x.get("alias"))) for x in (home, away) if isinstance(x, dict)} - {""})
+                offers.append({"provider": "splash", "book": "splash", "sport": sport, "raw_stat": r.get("type"), "stat": mapped[0],
+                               "period": mapped[1], "subject_id": str(r.get("entity_id") or ""), "player": name, "player_norm": norm(name),
+                               "team": team, "team_norm": norm(team), "game_id": str(r.get("game_id") or ""), "line": line,
+                               "over": over, "under": under, "source_at": None, "observed_at": now,
+                               "event_teams": event_teams, "event_start": start})
+            except (TypeError, ValueError, KeyError, AttributeError):
+                skip("unreadable line")
+    return offers, skipped
+
+
+def poll_splash(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.time):
+    """One scheduled Splash poll: each configured league, page by page (max_pages_per_league), inside poll_budget_s.
+    Returns the provider state. Never raises. Holds only the parsed offers (no bodies)."""
+    pid = "splash"
+    p = providers()[pid]
+    feed, st = p["feed"], state(pid)
+    now = clock() if now is None else now
+    if not due(st, feed, now):
+        return st
+    st["attempt_at"] = now
+    over_budget = _over_budget(feed, clock)
+    kw = {"timeout": feed["timeout_s"], "tries": feed["tries"]}
+    offers, skipped, seen, first = [], {}, set(), True
+    try:
+        for league, sport in feed["leagues"].items():
+            offset = 0
+            for page in range(feed["max_pages_per_league"]):
+                if not first:
+                    if over_budget():
+                        raise FetchError("time budget")
+                    sleep(feed["page_gap_s"])
+                first = False
+                st["requests"] += 1
+                _, raw, _ = fetch(feed["props_url"].format(league=league, limit=feed["page_size"], offset=offset), **kw)
+                doc = _json(raw)
+                del raw
+                o, sk = parse_splash(doc, now, p["stats"], {league: sport}, seen, feed.get("team_by"))
+                offers.extend(o)
+                for k, v in sk.items():
+                    skipped[k] = skipped.get(k, 0) + v
+                n, total = len(doc.get("data") or []), doc.get("total")
+                del doc
+                offset += n
+                if not n or not isinstance(total, int) or offset >= total:
+                    break
+            else:
+                skipped[f"over the page cap: {sport}"] = 1
+    except FetchError as e:
+        on_failure(st, feed, now, e)
+        return st
+    except ValueError:
+        on_failure(st, feed, now, FetchError("unreadable answer"))
+        return st
+    if len(offers) > feed["max_offers"]:
+        skipped["over the row cap"] = len(offers) - feed["max_offers"]
+        offers = offers[:feed["max_offers"]]
+    st.update(offers=offers, skipped=skipped, parsed_at=now)
+    on_success(st, feed, now)
+    return st
+
+
+# ------------------------------------------------------------------------------------------------------------ EPICK
+# dfs-2: EPICK's logged-out board (epick-services.prod.epickfantasy.com/prophetx/board, plain GET, honest UA, 200 on 2026-12-09).
+# It is a ProphetX exchange front end: each player-total contract has an order-book price per side. One ~10 MB answer per poll
+# (every sport and game line), so poll_s is long, the body is dropped right after parsing and only NBA / NFL player totals with a
+# mapped stat are kept. The player's name is read only by removing the exact per-market suffix the config lists for that market
+# type ("<name> Total Points"); any other form is counted, never guessed. A side is read from the selection's own name
+# ("over 15.5" / "under 15.5", strike equal to the contract's), never from its position. The price is the exchange's decimal
+# price (priceFormats.decimal, before its fee): shown as that price, never in +EV / arbitrage math (price_comparable false).
+
+def parse_epick(doc, now, stats, tournaments):
+    """The /prophetx/board answer -> (offers, skipped counts). Pure: no network, no clock."""
+    offers, skipped = [], {}
+
+    def skip(why, n=1):
+        skipped[why] = skipped.get(why, 0) + n
+    if not isinstance(doc, dict) or not isinstance(doc.get("markets"), list):
+        skip("unreadable board")
+        return offers, skipped
+    events = {}
+    for e in doc.get("sportEvents") or []:
+        if isinstance(e, dict) and e.get("tournamentName") in tournaments and e.get("eventId") is not None:
+            events[e["eventId"]] = e
+    cand, ids = {}, {}
+    for grp in doc["markets"]:
+        e = events.get(grp.get("eventId")) if isinstance(grp, dict) else None
+        if e is None:
+            continue
+        sport = tournaments[e["tournamentName"]]
+        smap = stats.get(sport) or {}
+        start = _iso_ts(e.get("scheduled"))
+        for m in grp.get("markets") or []:
+            try:
+                if not isinstance(m, dict) or not str(m.get("subType") or "").startswith("player_"):
+                    continue
+                mapped = smap.get(m.get("subType"))
+                if not mapped:
+                    skip(f"unmapped stat: {sport} {m.get('subType')}"[:60]); continue
+                if e.get("status") != "not_started" or start is None or start <= now or m.get("status") != "active":
+                    skip("not open before the game"); continue
+                suffix, stat, period = mapped
+                name = m.get("name")
+                if not isinstance(name, str) or not name.endswith(suffix) or not norm(name[:-len(suffix)]):
+                    skip("player name not in the expected form"); continue
+                name = name[:-len(suffix)].strip()
+                cs = [c for c in m.get("marketContracts") or [] if isinstance(c, dict) and c.get("status") == "active"]
+                if len(cs) != 1:
+                    skip("not exactly one line"); continue
+                c = cs[0]
+                line = float(c["strike"])
+                best = {}
+                for sel in [s for lst in c.get("selections") or [] if isinstance(lst, list) for s in lst if isinstance(s, dict)]:
+                    word = str(sel.get("name") or "").split(" ", 1)[0].lower()
+                    if word not in ("over", "under") or sel.get("strike") != c["strike"]:
+                        continue
+                    try:
+                        dec = float((sel.get("priceFormats") or {}).get("decimal"))
+                        qty = float(sel.get("quantity") or 0)
+                    except (TypeError, ValueError):
+                        continue
+                    if dec > 1 and qty > 0 and dec > best.get(word, 0):
+                        best[word] = dec
+
+                def side(word):
+                    x = best.get(word)
+                    return {"offered": x is not None, "payout": None, "price": round(x, 4) if x is not None else None}
+                over, under = side("over"), side("under")
+                if not (over["offered"] or under["offered"]):
+                    skip("no price on either side"); continue
+                event_teams = sorted({norm(x.get("abbreviation") or "") for x in e.get("competitors") or []
+                                      if isinstance(x, dict)} - {""})
+                o = {"provider": "epick", "book": "epick", "sport": sport, "raw_stat": m.get("subType"), "stat": stat, "period": period,
+                     "subject_id": str(m.get("playerId") or ""), "player": name, "player_norm": norm(name), "team": "", "team_norm": "",
+                     "game_id": str(e.get("eventId")), "line": line, "over": over, "under": under,
+                     "source_at": _iso_ts(c.get("quoteVerifiedAt") or m.get("updatedAt")), "observed_at": now,
+                     "event_teams": event_teams, "event_start": start}
+                cand.setdefault((o["game_id"], o["player_norm"], stat, period), []).append(o)
+                ids.setdefault((o["game_id"], o["player_norm"]), set()).add(o["subject_id"])
+            except (TypeError, ValueError, KeyError, AttributeError):
+                skip("unreadable line")
+    for (gid, pn, _, _), lst in cand.items():
+        if len(ids.get((gid, pn), ())) > 1:
+            skip("two players share this name", len(lst)); continue
+        if len({o["line"] for o in lst}) > 1:
+            skip("two lines for one market", len(lst)); continue
+        offers.append(lst[0])
+        if len(lst) > 1:
+            skip("same line listed twice", len(lst) - 1)
+    return offers, skipped
+
+
+def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.time):
+    """One scheduled EPICK poll (one GET, conditional on its ETag). Returns the provider state. Never raises."""
+    pid = "epick"
+    p = providers()[pid]
+    feed, st = p["feed"], state(pid)
+    now = clock() if now is None else now
+    if not due(st, feed, now):
+        return st
+    st["attempt_at"] = now
+    try:
+        st["requests"] += 1
+        status, raw, etag = fetch(feed["board_url"], etag=st["etag"], timeout=feed["timeout_s"], tries=feed["tries"])
+        st["last_status"] = status
+        if status == 304 and st.get("parsed_at"):
+            st["not_modified"] += 1
+            for o in st["offers"]:
+                o["observed_at"] = now
+            offers, skipped = st["offers"], st["skipped"]
+        else:
+            doc = _json(raw)
+            del raw
+            offers, skipped = parse_epick(doc, now, p["stats"], feed["tournaments"])
+            del doc
+            st["etag"] = etag
+    except FetchError as e:
+        st["etag"] = None if "no copy" in str(e) else st["etag"]
+        on_failure(st, feed, now, e)
+        return st
+    except ValueError:
+        on_failure(st, feed, now, FetchError("unreadable answer"))
+        return st
+    if len(offers) > feed["max_offers"]:
+        skipped = dict(skipped, **{"over the row cap": len(offers) - feed["max_offers"]})
+        offers = offers[:feed["max_offers"]]
+    st.update(offers=offers, skipped=skipped, parsed_at=now)
+    on_success(st, feed, now)
+    return st
+
+
+POLLERS = {"sleeper": poll_sleeper, "dabble": poll_dabble, "splash": poll_splash, "epick": poll_epick}
 
 
 def offers(pid, sport=None, now=None):

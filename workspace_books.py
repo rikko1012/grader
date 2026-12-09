@@ -129,6 +129,15 @@ def match(subj, o, rule=None):
     found = subj.get((o["player_norm"], o["stat"], _per(o["period"])))
     if not found:
         return None, "player not on the board"
+    if rule and rule.get("team") == "not listed":
+        # dfs-2 (EPICK lists no player team): the offer's game must be the board's match; two board players of that name in
+        # that match are left out (never a guess between them)
+        same = [v for v in found.values() if _same_event(v, o, rule.get("start_tolerance_s", 5400))]
+        if not same:
+            return None, "another match"
+        if len(same) > 1:
+            return None, "two board players share this name"
+        return same[0], None
     if rule:
         if not o.get("team_norm"):
             return None, "team missing"
@@ -202,8 +211,7 @@ def cap_held(kind, side, po=None, market=None):
 
 def _cap3(r, kind, over, under, market):
     """Apply cap-3 to one derived record's Grader block in place (display only: the board's saved chances never change)."""
-    s = r["scout"]
-    if not cap_held(kind, s.get("side"), own_po(over, under), market):
+    if not cap_held(kind, r["scout"].get("side"), own_po(over, under), market):
         return
     hold_row(r)
 
@@ -649,8 +657,8 @@ def prop_lines(srv, sport, rec):
     key, out = _prop_key(rec), []
     for pid in bp.enabled_ids():
         p = bp.providers().get(pid) or {}
-        if p.get("source") != "direct" or sport not in (p.get("sports") or ()):
-            continue
+        if p.get("source") != "direct" or sport not in (p.get("sports") or ()) or p.get("board_only"):
+            continue                               # dfs-2 boards (Splash, EPICK) stay on their own tab only
         try:
             st, body = board(srv, sport, pid)
         except Exception:                          # noqa: BLE001 - one book failing never hides the others

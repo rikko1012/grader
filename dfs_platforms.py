@@ -29,13 +29,22 @@ would grade these rows by a different policy than the PrizePicks / Underdog rows
 Slips: these rows stay off every slip, Auto-build and Studio (offer.slip False, extra kept): gradecore/payouts.py has no Sleeper
 or Dabble payout table (Dabble's All In / Hedge tables are only in book_providers.json). No per-platform same-match exposure cap is
 applied (the CS2 board applies it within PrizePicks / Underdog rows): a same-line row carries that row's capped stake.
-Root module; display only: nothing here is logged, settled or written."""
+Root module; display only: nothing here is logged, settled or written.
+
+dfs-2 (Splash, EPICK; book_providers.json "implied_chance"): each side carries the platform's own implied chance (Splash: its
+published probability; EPICK: 1 / its exchange decimal price). A graded row whose Grader side is priced past cap-3's line (implied
+chance above workspace_books.CAP_MAX_SIDE_MARKET, 65%) gets cap-3's hold: no side, letter or stake - the same price hold as
+Sleeper / Dabble (price_held, own_implied reads the config's "implied_chance" for a platform not in PRICE_FIELD)."""
 import copy
 import os
 
 VERSION = "dfs-1"
-PLATFORMS = ("sleeper", "dabble")
-FLAG = {"sleeper": "SCOUT_DFS_SLEEPER", "dabble": "SCOUT_DFS_DABBLE"}
+PLATFORMS = ("sleeper", "dabble", "splash", "epick")
+# dfs-2 (owner 2026-12-09, "I need more DFS boards"): Splash and EPICK boards. Their SCOUT_DFS_<KEY> is also the provider's
+# board_flag (book_providers.enabled): off, the platform does not exist on this server. The running server turns both of each
+# platform's flags on (server.DEFAULT_ON); Render "0" is the rollback. Graded by the same rules as Sleeper / Dabble below, plus
+# the same 65% price hold (price_held).
+FLAG = {"sleeper": "SCOUT_DFS_SLEEPER", "dabble": "SCOUT_DFS_DABBLE", "splash": "SCOUT_DFS_SPLASH", "epick": "SCOUT_DFS_EPICK"}
 _ON = ("1", "true", "on", "yes")
 P_MIN, P_MAX = 0.001, 0.999          # chances are shown 0.1% - 99.9%: a read outside that range is never graded
 HOLD_VERSION = "dfs-1-price"
@@ -133,8 +142,22 @@ def _offered_side(r):
 
 def own_implied(pid, r, side):
     """The chance this platform's own per-side number implies for `side`: 1 / Sleeper's payout multiplier, 1 / Dabble's price
-    (its pairs sum to about 1.0 in 1/price, book_providers.json rules.pick_price). None when the side has no number."""
+    (its pairs sum to about 1.0 in 1/price, book_providers.json rules.pick_price); Splash's published probability; 1 / EPICK's
+    exchange price. None when the side has no number."""
     o = ((r.get("offer") or {}).get(side) or {}) if side in ("over", "under") else {}
+    if pid not in PRICE_FIELD:
+        # dfs-2: book_providers.json "implied_chance" - "price" = the side's price IS the chance (Splash publishes a probability),
+        # "inverse_price" = 1 / its decimal price (EPICK's ProphetX price). No key or no number: None (the letter stays).
+        import book_providers as bp
+        how = (bp.providers().get(pid) or {}).get("implied_chance")
+        x = o.get("price") if o.get("offered") else None
+        if not _num(x):
+            return None
+        if how == "price":
+            return float(x) if 0.0 < x < 1.0 else None
+        if how == "inverse_price":
+            return 1.0 / x if x > 1.0 else None
+        return None
     x = o.get(PRICE_FIELD.get(pid)) if o.get("offered") else None
     return 1.0 / x if _num(x) and x > 0 else None
 
