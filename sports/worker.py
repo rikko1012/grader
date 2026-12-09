@@ -751,7 +751,7 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
             sts = []
             cand = [(rid, o) for rid, o in store.offers(con, event_id=e.event_id, limit=100000)
                     if not (o.player_id is None or o.platform.startswith(("oddsapi", "oddspapi")) or
-                            o.platform in ("fanduel", "betrivers", "unibet_au", "pointsbet_au"))]
+                            o.platform in ("fanduel", "betrivers", "unibet_au", "pointsbet_au", "hardrockbet"))]
             # book prices (above) are market references, never settled offers
             skip_moved = current_revision_on()
             moved = _moved_offers(con, e, cand, out, raise_errors=skip_moved)

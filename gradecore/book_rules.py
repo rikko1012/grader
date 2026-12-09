@@ -57,6 +57,10 @@ FAMILY = {
     # game-books document, never in a board snapshot's book rows - nothing there has a price to read. Its pricing
     # independence is not established here, so it stays in the shared unlisted family; ESPN is a relay of it.
     "draftkings": UNLISTED,
+    # Hard Rock Bet (more-books-1209): read from Hard Rock's own sportsbook API (api.hardrocksportsbook.com,
+    # sports/books/hardrock.py; collector off unless SPORTS_HARDROCK=1). Seminole Hard Rock Digital's in-house platform: no
+    # other ingested book is served from that API, so it is its own family. "oddsapi:hardrockbet" relays this same book.
+    "hardrockbet": "hardrockbet",
 }
 
 # Never a price source for these tools, whatever a feed carries.
@@ -78,6 +82,7 @@ _POLY = "Polymarket market description (sports/books/sources.py RULE_PM, read 20
         "a player who is inactive or does not play resolves No / Under"
 _FD = "https://www.fanduel.com/fanduel-sportsbook-house-rules-oh"
 _RSI = "https://c3-static.kambi.com/terms-and-conditions/com/rsi/retail/il/en_US.html"
+_HR = "https://www.hardrock.bet/oh/house-rules/"
 _UB = "https://a2s.unicdn.net/polopoly_fs/1.2775969.1780319189!/menu/standard/file/Kambi%20T&C%20v2.1a%20-%20AU.pdf"
 SETTLEMENT = {
     # FanDuel - its own "FanDuel Sportsbook House Rules - Ohio" (Effective Date October 29, 2026; Ohio = the state the reader
@@ -134,6 +139,18 @@ SETTLEMENT = {
     **{("pointsbet_au", s): {"dnp": None, "overtime": None, "push": None, "read_at": "2026-11-12",
                              "source": "house rules not readable (support article HTTP 403; no other official copy)"}
        for s in ("nba", "nfl")},
+    # Hard Rock Bet - its own "Hard Rock Bet House Rules: Sports Gaming", Ohio (the rulebook hardrock.bet/oh/house-rules
+    # embeds; page modified 2025-12-26), read 2026-12-09. Section 1 Football: "All football markets are graded 'including
+    # overtime' unless otherwise stated"; Individual Player Props: "Players must be dressed and see field-time for bets to have
+    # action ... Push rules apply"; Regular Season Player Props: "the player is required to play a minimum of one (1) snap
+    # ... Otherwise, markets shall be cancelled" (no snap = void, the apps' rule). Note: "Stats accumulated on Special Teams
+    # plays ... are not counted" (offensive rushing / receiving / passing stats only). Section 3 Basketball: "Markets include
+    # overtime unless otherwise stated"; Individual Player Props: "Players must be dressed and see court-time for bets to have
+    # action ... Push rules apply". The reader imports full-game NFL Over/Unders only (sports/books/hardrock.py).
+    ("hardrockbet", "nfl"): {"dnp": "void", "overtime": "included", "push": "refund", "read_at": "2026-12-09",
+                             "source": _HR + " (Section 1 Football: General Rules, Individual / Regular Season Player Props)"},
+    ("hardrockbet", "nba"): {"dnp": "void", "overtime": "included", "push": "refund", "read_at": "2026-12-09",
+                             "source": _HR + " (Section 3 Basketball: General Rules, Individual Player Props)"},
     # DraftKings: only ESPN-supplied lines without prices (see FAMILY); house rules not read. Unknown = not used.
     **{("draftkings", s): {"dnp": None, "overtime": None, "push": None, "read_at": "2026-11-12",
                            "source": "house rules not read; ESPN-supplied reference lines carry no price"} for s in ("nba", "nfl")},
