@@ -290,6 +290,15 @@ def test_price_hold_never_runs_with_the_flag_off():
     assert s["grade"] == "B+" and s["side"] == "over" and s["hold"] is None and s["units"] is None
 
 
+def test_flags_are_default_on_in_the_running_server_and_zero_rolls_back():
+    import server
+    assert "SCOUT_DFS_SLEEPER" in server.DEFAULT_ON and "SCOUT_DFS_DABBLE" in server.DEFAULT_ON
+    e = {"SCOUT_DFS_DABBLE": "0"}
+    server.apply_default_flags(e)
+    assert e["SCOUT_DFS_SLEEPER"] == "1" and e["SCOUT_DFS_DABBLE"] == "0"
+    assert "SCOUT_BOOK_SLEEPER" in server.DEFAULT_ON and "SCOUT_BOOK_DABBLE" in server.DEFAULT_ON   # the pollers they need
+
+
 def test_flag_on_held_row_and_prizepicks_underdog_bytes_unchanged(env, monkeypatch):
     import server
     import workspace_api

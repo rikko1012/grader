@@ -7311,6 +7311,10 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # Phase 4, no keys needed (owner: "why do i have to turn them on in render")
               "SCOUT_BOOK_SLEEPER", "SCOUT_BOOK_DABBLE", "SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS", "SCOUT_MARKET_TOOLS",
               "SCOUT_GENIE_PERSONA", "SCOUT_ADMIN_COVERAGE",
+              # owner 2026-12-09 "I need more DFS boards" (dfs-1, dfs_platforms.py): Sleeper / Dabble rows graded by the PrizePicks /
+              # Underdog rules on their own board tab, never on a slip; a side its own payout prices past 65% is held (cap-3). Render "0" on
+              # either turns that platform back to view-only rows.
+              "SCOUT_DFS_SLEEPER", "SCOUT_DFS_DABBLE",
               # owner 2026-11-05 "Turn everything on": competitor-spec board fixes, line history, +EV board, slip header v2.
               # SCOUT_PARITY_PREFS = Kelly sizing as a % of bankroll (display only, never a grader stake).
               "SCOUT_PARITY_EDGE", "SCOUT_PARITY_EV_BAND", "SCOUT_PARITY_HIT_SAMPLES", "SCOUT_PARITY_HIT_SORT",
