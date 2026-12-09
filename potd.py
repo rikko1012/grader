@@ -1,0 +1,668 @@
+"""POTD - Pick of the Day, one per sport per Central-time day (owner 2026-12-09: "Add a POTD tab to each sport like how we post
+POTD's on x and TikTok"). Display + a frozen record only: nothing here grades, stakes, logs a forecast or settles anything of its own.
+
+How a POTD is chosen (a FIXED rule, never hand-picked; RULE below is the member wording):
+  1. The sport's own board, as members see it (the workspace snapshot each adapter already keeps): PrizePicks standard lines only
+     (owner 2026-10-20: posts use PrizePicks lines), the board's own side, that side offered now, a letter grade (never Lean or a
+     held / withheld / contained row), a stake above 0 (CS2: the model's own stake, as posts.py / the slip pool read it -
+     units_all.staked; LoL / NBA / NFL / soccer / tennis: the stake members see, since their model stake is 0 by construction and the
+     stake is the letter's - workspace_lol.py, sports-gp-1), a chance under 95% (the slip pool's degenerate guard), and a match that
+     starts on that Central day and has not started.
+  2. Highest model estimate on the board's side first; ties -> earliest start, then forecast id.
+  3. The first candidate in that order that passes the same saved-forecast check a tracked pick passes (workspace_api._check_one: a
+     saved forecast of exactly this line and side, its grade = the board's, the line still offered, not started); for CS2 also
+     posts.drafts (the /admin/post_drafts.json rules: the saved letter is the letter its own estimate earns). At most MAX_CHECKS
+     candidates are checked per pass.
+  4. Chosen once: the first background pass at or after 2 h before that sport's first match of that Central day (or the first pass
+     after it at which a line qualifies), then FROZEN for the day in DATA_DIR/potd.json. It never changes as the board moves; a later
+     line move or pull changes nothing on the card (definite facts only: no "line moved" label).
+
+Outcome: the same settlement a tracked pick uses (CS2: the pick log row through slip_batches.leg_result_from_picks; LoL / NBA / NFL /
+soccer / tennis: that adapter's settle(), the reader the receipt settler uses). Shown once final: W / L / Push / Void. No units, no
+returns, no running record or totals (owner removed the member Results page and hypothetical returns).
+
+Dota: no letters until DOTA-REL-1 passes and no saved-forecast check or settlement reader exists for it, so it has no POTD (and no
+placeholder promising one).
+
+Performance: one daemon thread (forever) does every read and the freeze, every TICK_S; a request only reads the in-memory store
+through a shared cached body (workspace_api.get_potd). Flag SCOUT_POTD (server.DEFAULT_ON); "0" = no route, no script, no thread work."""
+import json
+import os
+import re
+import threading
+import time
+import traceback
+from datetime import datetime, timedelta, timezone
+
+import posts
+
+VERSION = "potd-1"
+SPORTS = ("cs2", "lol", "dota", "nba", "nfl", "soccer", "tennis")
+LABEL = {"cs2": "CS2", "lol": "LoL", "dota": "Dota 2", "nba": "NBA", "nfl": "NFL", "soccer": "Soccer", "tennis": "Tennis"}
+BOOK = "prizepicks"
+LEAD_S = 2 * 3600                  # chosen 2 h before the sport's first match of the day
+START_GAP_S = 120                  # a line starting within 2 minutes is not chosen (slip_quality.LEAD_S)
+DEGENERATE_P = 0.95                # slip_quality.DEGENERATE_P
+MAX_CHECKS = 8                     # saved-forecast checks per sport per pass
+TICK_S = 300
+FIRST_TICK_S = 90
+RECENT_N = 7
+KEEP_N = 30                        # frozen picks kept per sport (bounded store)
+SETTLE_FOR_S = 4 * 86400           # a final result is re-read this long after the start (a corrected settlement follows)
+BODY_TTL = 60
+CHICAGO = "America/Chicago"
+RULE = ("One pick per sport per day: among the graded PrizePicks lines for that day's matches, the highest model estimate on "
+        "Grader's side with a stake, chosen 2 hours before the sport's first match and fixed for the day.")
+BANNED = re.compile(r"hit rate|unconfirmed|not confirmed|unverified|line moved", re.I)
+MODEL_STAKE = ("cs2",)                # sports whose model sets its own stake (the rest stake by the letter)
+
+_LOCK = threading.Lock()
+_STORE = {"loaded": False, "doc": None, "gen": 0}
+STATUS = {"passes": 0, "last_at": None, "errors": 0, "last_error": None, "frozen": 0, "settled": 0, "checks": 0}
+
+
+def enabled():
+    return os.environ.get("SCOUT_POTD", "").strip() == "1"
+
+
+# ------------------------------------------------------------------------------------------------------------ time
+
+def _tz():
+    from zoneinfo import ZoneInfo
+    return ZoneInfo(CHICAGO)          # raises when the zone is missing: no POTD rather than a UTC day
+
+
+def _ts(s):
+    if not s:
+        return None
+    try:
+        t = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def ct_day(t):
+    """'2026-12-09': the Central-time date of an aware datetime."""
+    return t.astimezone(_tz()).date().isoformat()
+
+
+def when_ct(start):
+    return posts._central(start)
+
+
+# ------------------------------------------------------------------------------------------------------------ store
+
+def path():
+    import workspace_api
+    return workspace_api.data_dir() / "potd.json"
+
+
+def _empty():
+    return {"v": 1, "picks": {}, "first": {}}
+
+
+def _load():
+    if _STORE["loaded"]:
+        return _STORE["doc"]
+    doc = _empty()
+    try:
+        d = json.loads(path().read_text(encoding="utf-8"))
+        if isinstance(d, dict) and isinstance(d.get("picks"), dict):
+            doc = {"v": 1, "picks": {k: v for k, v in d["picks"].items() if k in SPORTS and isinstance(v, list)},
+                   "first": d.get("first") if isinstance(d.get("first"), dict) else {}}
+    except FileNotFoundError:
+        pass
+    except Exception:                                  # an unreadable file is kept aside, never overwritten blind
+        traceback.print_exc()
+        try:
+            p = path()
+            p.replace(p.with_suffix(".bad-%d" % int(time.time())))
+        except OSError:
+            pass
+    _STORE.update(loaded=True, doc=doc)
+    return doc
+
+
+def _save(doc):
+    p = path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(doc, separators=(",", ":"), default=str), encoding="utf-8")
+    os.replace(tmp, p)
+    _STORE["gen"] += 1
+
+
+def reset():
+    """Tests: forget the in-memory copy (the file is the truth)."""
+    with _LOCK:
+        _STORE.update(loaded=False, doc=None, gen=_STORE["gen"] + 1)
+
+
+def gen():
+    return _STORE["gen"]
+
+
+def picks(sport):
+    with _LOCK:
+        return [dict(p) for p in (_load()["picks"].get(sport) or [])]
+
+
+def _frozen(doc, sport, day):
+    return next((p for p in doc["picks"].get(sport) or [] if p.get("day") == day), None)
+
+
+def freeze(sport, pick):
+    """Write one POTD for (sport, day) unless that day already has one (first write wins: the day's pick never changes)."""
+    with _LOCK:
+        doc = _load()
+        if _frozen(doc, sport, pick["day"]):
+            return False
+        rows = (doc["picks"].get(sport) or []) + [pick]
+        rows.sort(key=lambda p: p["day"])
+        doc["picks"][sport] = rows[-KEEP_N:]
+        _save(doc)
+        STATUS["frozen"] += 1
+        return True
+
+
+def _update(sport, day, **fields):
+    with _LOCK:
+        doc = _load()
+        p = _frozen(doc, sport, day)
+        if p is None or all(p.get(k) == v for k, v in fields.items()):
+            return False
+        p.update(fields)
+        _save(doc)
+        return True
+
+
+def _first_start(sport, day, seen):
+    """The earliest start seen for this sport's day (kept, so a started match leaving the board never moves the window later)."""
+    with _LOCK:
+        doc = _load()
+        f = doc["first"].setdefault(sport, {})
+        old = f.get(day)
+        if seen is not None and (old is None or seen < old):
+            f[day] = seen
+            for d in sorted(f)[:-6]:                    # bounded: the last few days only
+                f.pop(d, None)
+            _save(doc)
+            return seen
+        return old
+
+
+# ------------------------------------------------------------------------------------------------------------ the board
+
+def _num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and x == x
+
+
+def printed_p(rec):
+    """The chance members see on the board's side (pb-2: an NBA whole line's chance excluding pushes where the board prints it)."""
+    sc = rec.get("scout") or {}
+    sh = sc.get("shown")
+    if isinstance(sh, dict) and sh.get("basis") == "excl_push" and _num(sh.get("p_side")):
+        return sh["p_side"]
+    side = sc.get("side")
+    p = sc.get("p_over") if side == "over" else sc.get("p_under") if side == "under" else None
+    return p if _num(p) else sc.get("p_side") if _num(sc.get("p_side")) else None
+
+
+def raw_p(rec, side):
+    sc = rec.get("scout") or {}
+    return sc.get("p_over") if side == "over" else sc.get("p_under")
+
+
+def _letter(g):
+    return isinstance(g, str) and bool(g) and g.strip().lower() not in ("lean", "held", "no lean")
+
+
+def staked(sport, sc):
+    import units_all
+    if sport in MODEL_STAKE:
+        return units_all.staked(sc)
+    try:
+        return float(sc.get("units") or 0) > 0 and not sc.get("no_stake")
+    except (TypeError, ValueError):
+        return False
+
+
+def exclusion(sport, rec, now, day):
+    """None when this board record can be the sport's POTD for Central day `day`, else the reason it cannot."""
+    sc, offer, m, ev = rec.get("scout") or {}, rec.get("offer") or {}, rec.get("market") or {}, rec.get("event") or {}
+    if offer.get("platform") != BOOK:
+        return "platform"
+    if (m.get("line_type") or "standard") != "standard":
+        return "line_type"
+    if (rec.get("state") or {}).get("kind", "ok") != "ok" or sc.get("hold") or sc.get("letter_held") or sc.get("chance_withheld"):
+        return "held"
+    if rec.get("research_only") and sport == "dota":
+        return "grade"
+    if not _letter(sc.get("grade")):
+        return "grade"
+    if sport == "cs2" and (sc.get("validation") or {}).get("kind") != "live":
+        return "grade"
+    if (sc.get("offer_fact") or {}).get("actionable") is False:
+        return "side"
+    side = sc.get("side")
+    if side not in ("over", "under") or not (offer.get(side) or {}).get("offered"):
+        return "side"
+    if sport in ("soccer", "tennis") and not rec.get("slip_ok"):
+        return "settle"
+    if not staked(sport, sc):
+        return "stake"
+    p = printed_p(rec)
+    if not _num(p) or not 0 < p < DEGENERATE_P:
+        return "chance"
+    start = _ts(ev.get("lock_utc")) or _ts(ev.get("start_utc"))
+    if ev.get("status") == "started" or start is None or (start - now).total_seconds() < START_GAP_S:
+        return "started"
+    if ct_day(start) != day:
+        return "day"
+    return None
+
+
+def board(srv, sport):
+    """(snapshot, [(index key, record)]) of the sport's PrizePicks rows, read from the snapshot the board already keeps."""
+    import workspace_api
+    if sport == "cs2":
+        snap = workspace_api.snapshot(srv)
+    elif sport == "lol":
+        snap = workspace_api._adapter("lol").snapshot(srv)
+    elif sport in ("soccer", "tennis") and os.environ.get(f"SCOUT_{sport.upper()}_ENABLED") != "1":
+        return None, []
+    else:
+        snap = workspace_api._adapter(sport).snapshot(srv, sport)
+    if not snap or not snap.get("index"):
+        return snap, []
+    out = []
+    for (book, rid), x in list(snap["index"].items()):
+        if book != BOOK:
+            continue
+        try:
+            rec = workspace_api.record_of(x) if sport == "cs2" else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        out.append(((book, rid), rec))
+    return snap, out
+
+
+def _fid(sport, srv, x):
+    """The saved forecast id of an index row (the tie-break after start time), or '' when it is not known."""
+    try:
+        if sport == "cs2":
+            import workspace_api
+            return str((workspace_api.forecast_for(srv, x) or {}).get("id") or "")
+        if sport in ("soccer", "tennis"):
+            return str((x.get("forecast") or {}).get("id") or "")
+        return str(x.get("fid") or "")
+    except Exception:
+        return ""
+
+
+def ranked(sport, items, now, day):
+    """Eligible records, best first: highest printed chance, then earliest start (forecast id is applied by choose())."""
+    out = []
+    for key, rec in items:
+        try:
+            if exclusion(sport, rec, now, day) is None:
+                out.append((key, rec))
+        except (KeyError, TypeError, AttributeError, ValueError):
+            continue
+    out.sort(key=lambda kr: (-printed_p(kr[1]), kr[1]["event"].get("lock_utc") or kr[1]["event"].get("start_utc") or "",
+                             str(kr[1]["offer"].get("offer_id"))))
+    return out
+
+
+def leg_of(rec):
+    side = rec["scout"]["side"]
+    return {"id": "potd", "sport": rec["sport"], "book": rec["offer"]["platform"], "row_id": str(rec["offer"]["offer_id"]), "side": side,
+            "line": rec["offer"]["line"], "rev": rec["offer"].get("revision"), "read_rev": rec["scout"].get("read_rev"),
+            "shown_p": raw_p(rec, side), "team": rec["player"].get("team"), "player": rec["player"].get("name"), "event": str(rec["event"]["id"])}
+
+
+def verify(srv, sport, rec, now):
+    """The same saved-forecast check a tracked pick passes -> (ok, check result, CS2 draft or None)."""
+    import workspace_api
+    if sport == "dota" or (sport != "cs2" and not hasattr(workspace_api._adapter(sport), "check_leg")):
+        return False, None, None
+    leg = leg_of(rec)
+    snap = workspace_api.snapshot(srv) if sport == "cs2" else None
+    if sport == "cs2" and snap is None:
+        return False, None, None
+    STATUS["checks"] += 1
+    res = workspace_api._check_one(srv, leg, snap, {}, now, None)
+    if not res or not res.get("ok"):
+        return False, res, None
+    if sport != "cs2":
+        return True, res, None
+    import picklog
+    d = posts.drafts([res["_x"]], BOOK, picklog.DB, now=now)
+    drafts = d.get("drafts") or []
+    if len(drafts) != 1 or drafts[0]["side"] != res["_x"].get("side") or float(drafts[0]["line"]) != float(rec["offer"]["line"]):
+        return False, res, None
+    return True, res, drafts[0]
+
+
+def settle_ref(sport, rec, res):
+    """What the existing settlement reader needs for this exact pick (the same fields Track saves on a receipt)."""
+    import workspace_api
+    x = res["_x"]
+    leg = leg_of(rec)
+    if sport == "cs2":
+        fc = res.get("_fc") or {}
+        return {"kind": "picklog", "pick_id": fc.get("pick_id"), "forecast_id": fc.get("id"), "nick": workspace_api._nick(x),
+                "prop": x.get("prop"), "scope": x.get("scope") or "12", "match_slug": workspace_api._slug_of(x), "line": x.get("line"),
+                "side": "More" if leg["side"] == "over" else "Less"}
+    mod = workspace_api._adapter(sport)
+    f = mod.receipt_fields(x, leg, res, {}) if sport == "lol" else mod.receipt_fields(x, leg, sport, res, {})
+    return {"kind": "reader", "settle_key": f["settle_key"], "ref": f["settle_ref"], "start_utc": f.get("start_utc"),
+            "forecast_id": f.get("forecast_id")}
+
+
+# ------------------------------------------------------------------------------------------------------------ card text
+
+def _fmt(x):
+    if not _num(x):
+        return None
+    return f"{x:g}" if float(x).is_integer() else f"{x:.1f}"
+
+
+def _clean(s):
+    s = re.sub(r"\s+", " ", str(s or "")).strip()
+    return "" if not s or BANNED.search(s) else s
+
+
+def read_line(rec, doc):
+    """One line from the grader's own saved numbers: its projection against the line, and (where the forecast's saved inputs carry
+    effects) the input that moved the projection most. Never a hit rate, a chosen window or an H2H record."""
+    sc, line = rec.get("scout") or {}, rec["offer"].get("line")
+    gi = (doc or {}).get("grade_inputs") if isinstance(doc, dict) else None
+    proj = sc.get("projection")
+    if not _num(proj) and isinstance(gi, dict):
+        proj = gi.get("projection")
+    out = f"Projection {_fmt(proj)} against the {_fmt(line)} line" if _num(proj) and _num(line) else ""
+    best = None
+    for f in ((gi or {}).get("factors") or []) if isinstance(gi, dict) else []:
+        if isinstance(f, dict) and f.get("live") and _num(f.get("effect")) and _clean(f.get("label")):
+            if best is None or abs(f["effect"]) > abs(best["effect"]):
+                best = f
+    if best is not None:
+        val = _clean(best.get("value"))
+        bit = f"biggest input: {_clean(best['label'])}" + (f" ({val})" if val else "")
+        out = f"{out}; {bit}" if out else bit[0].upper() + bit[1:]
+    return (out + ".") if out else None
+
+
+def maps_of(sport, rec, x):
+    """CS2 only: the map names once the veto is confirmed for every map the line counts (Map 1 / Maps 1-2), else None."""
+    if sport != "cs2":
+        return None
+    try:
+        import workspace_api
+        v = workspace_api._veto(x)
+    except Exception:
+        return None
+    if not isinstance(v, dict) or not v.get("confirmed"):
+        return None
+    need = {"map1": ("map1",), "maps12": ("map1", "map2"), "maps13": ("map1", "map2", "map3")}.get(rec["market"].get("period"))
+    if not need:
+        return None
+    by = {c.get("key"): c.get("name") for c in v["confirmed"] if isinstance(c, dict)}
+    names = [by.get(k) for k in need]
+    return names if all(names) else None
+
+
+def stat_words(p):
+    stat = p.get("stat_label") or p.get("stat") or ""
+    per = p.get("period_label") or ""
+    return f"{stat} ({per})" if per and p.get("period") not in ("full_game",) and per.lower() not in ("full game", "full match") else stat
+
+
+def post_text(p):
+    """The X post (the POTD template with posts.py's rules: 'model estimate', never a hit rate, posts.FOOTER, X's 280 weighted)."""
+    side = "Over" if p["side"] == "over" else "Under"
+    head = f"POTD: {p['player']} {side} {_fmt(p['line'])} {stat_words(p)}"
+    maps = f"Maps: {' / '.join(p['maps'])}" if p.get("maps") else ""
+    proj = f" · proj {_fmt(p['projection'])}" if _num(p.get("projection")) else ""
+    grader = f"Grader: {p['grade']} · {p['p'] * 100:.1f}% model estimate{proj}"
+    read = f"Read: {p['read']}" if p.get("read") else ""
+    who = ", ".join(x for x in (p.get("matchup"), when_ct(p.get("start_utc"))) if x)
+    tail = f"{who} (PrizePicks)." if who else ""
+    for parts in ((head, maps, grader, read, tail), (head, maps, grader, tail), (head, maps, grader), (head, grader)):
+        t = "\n".join(x for x in parts if x) + "\n" + posts.FOOTER
+        if posts.x_len(t) <= posts.X_LIMIT:
+            return t
+    return "\n".join((head, grader)) + "\n" + posts.FOOTER
+
+
+def build_pick(srv, sport, day, rec, res, draft, now):
+    import workspace_api
+    x = res["_x"]
+    doc = None
+    try:
+        got = workspace_api._line_for(srv, sport, BOOK, str(rec["offer"]["offer_id"]))
+        if got and got[0] == 200:
+            doc = json.loads(got[1])
+    except Exception:                                  # the read line is optional; the pick is not
+        doc = None
+    sc, side = rec["scout"], rec["scout"]["side"]
+    p = draft["chance"] if draft else printed_p(rec)
+    ref = settle_ref(sport, rec, res)
+    pick = {"v": VERSION, "sport": sport, "day": day, "frozen_at": now.isoformat(timespec="seconds"), "platform": BOOK,
+            "player": rec["player"].get("name"), "player_id": rec["player"].get("id"), "player_key": rec["player"].get("key"),
+            "team": rec["player"].get("team") or "", "opponent": rec["player"].get("opponent") or "", "matchup": rec["event"].get("label") or "",
+            "competition": rec["event"].get("competition_label") or rec["event"].get("competition") or "",
+            "stat": rec["market"].get("stat"), "stat_label": rec["market"].get("stat_label"), "period": rec["market"].get("period"),
+            "period_label": rec["market"].get("period_label"), "line": rec["offer"].get("line"), "side": side,
+            "grade": draft["grade"] if draft else sc.get("grade"), "p": p, "projection": sc.get("projection"),
+            "units": sc.get("units"), "start_utc": rec["event"].get("lock_utc") or rec["event"].get("start_utc"),
+            "offer_id": str(rec["offer"]["offer_id"]), "forecast_id": (draft or {}).get("forecast_id") or ref.get("forecast_id"),
+            "model_version": sc.get("model_version"), "match_id": x.get("match_id") if sport == "cs2" else None,
+            "read": read_line(rec, doc), "maps": maps_of(sport, rec, x), "settle": ref,
+            "result": None, "actual": None, "settled_at": None}
+    pick["post"] = post_text(pick)
+    return pick
+
+
+# ------------------------------------------------------------------------------------------------------------ the pass
+
+def choose(srv, sport, day, now):
+    """The day's POTD for one sport, or None when no line passes (nothing is written here)."""
+    snap, items = board(srv, sport)
+    cands = ranked(sport, items, now, day)
+    if not cands:
+        return None
+    top = cands[:MAX_CHECKS * 2]
+    idx = snap["index"] if snap else {}
+    keyed = [(-printed_p(rec), rec["event"].get("lock_utc") or rec["event"].get("start_utc") or "", _fid(sport, srv, idx.get(key) or {}),
+              str(rec["offer"].get("offer_id")), i) for i, (key, rec) in enumerate(top)]
+    keyed.sort()
+    for *_, i in keyed[:MAX_CHECKS]:
+        rec = top[i][1]
+        ok, res, draft = verify(srv, sport, rec, now)
+        if ok:
+            return build_pick(srv, sport, day, rec, res, draft, now)
+    return None
+
+
+def _days(now):
+    t = now.astimezone(_tz()).date()
+    return [t.isoformat(), (t + timedelta(days=1)).isoformat()]
+
+
+def _first_of(items, day):
+    best = None
+    for _, rec in items:
+        ev = rec.get("event") or {}
+        s = _ts(ev.get("lock_utc")) or _ts(ev.get("start_utc"))
+        if s is not None and ct_day(s) == day and (best is None or s < best):
+            best = s
+    return best
+
+
+def tick_sport(srv, sport, now):
+    if sport == "dota":
+        return                                         # no letters / check / settlement reader yet (DOTA-REL-1)
+    with _LOCK:
+        doc = _load()
+        todo = [d for d in _days(now) if not _frozen(doc, sport, d)]
+    if todo:
+        snap, items = board(srv, sport)
+        for day in todo:
+            first = _first_of(items, day)
+            first_iso = _first_start(sport, day, first.isoformat() if first else None)
+            if not first_iso or now < _ts(first_iso) - timedelta(seconds=LEAD_S):
+                continue
+            pick = choose(srv, sport, day, now)
+            if pick:
+                freeze(sport, pick)
+    refresh_maps(srv, sport, now)
+    settle(srv, sport, now)
+
+
+def refresh_maps(srv, sport, now):
+    """CS2: a frozen pick's Maps line once the veto is confirmed (a definite fact; the pick itself never changes)."""
+    if sport != "cs2":
+        return
+    for p in picks(sport):
+        st = _ts(p.get("start_utc"))
+        if p.get("maps") or not p.get("match_id") or st is None or now >= st:
+            continue
+        x = {"match_id": p["match_id"]}
+        m = maps_of(sport, {"market": {"period": p.get("period")}}, x)
+        if m:
+            q = dict(p, maps=m)
+            _update(sport, p["day"], maps=m, post=post_text(q))
+
+
+def _cs2_results(refs):
+    import picklog
+    import slip_batches
+    ids = sorted({r["pick_id"] for r in refs if r.get("pick_id")})
+    if not ids:
+        return {}
+    rows = []
+    con = picklog._read_db()
+    try:
+        for i in range(0, len(ids), 200):
+            part = ids[i:i + 200]
+            rows += [dict(r) for r in con.execute("SELECT id, player, prop, scope, match_slug, status, actual, settled_at, result FROM picks "
+                                                  f"WHERE id IN ({','.join('?' * len(part))})", part)]
+    finally:
+        con.close()
+    f = slip_batches.leg_result_from_picks(rows)
+    out = {}
+    for r in refs:
+        res = f({"nick": r["nick"], "prop": r["prop"], "scope": r["scope"], "match_slug": r["match_slug"], "line": r["line"], "side": r["side"]})
+        if res:
+            row = next((x for x in rows if x["id"] == r.get("pick_id")), None) or {}
+            out[r["pick_id"]] = {"result": res, "actual": None if res == "void" else row.get("actual"), "settled_at": row.get("settled_at")}
+    return out
+
+
+def settle(srv, sport, now):
+    due = []
+    for p in picks(sport):
+        st = _ts(p.get("start_utc"))
+        if st is None or now < st or (p.get("result") and (now - st).total_seconds() > SETTLE_FOR_S):
+            continue
+        due.append(p)
+    if not due:
+        return
+    import workspace_api
+    if sport == "cs2":
+        got = _cs2_results([p["settle"] for p in due if (p.get("settle") or {}).get("kind") == "picklog"])
+        for p in due:
+            a = got.get((p.get("settle") or {}).get("pick_id"))
+            if a and _update(sport, p["day"], result=a["result"], actual=a["actual"], settled_at=a["settled_at"]):
+                STATUS["settled"] += 1
+        return
+    rows = [{"settle_key": p["settle"]["settle_key"], "sport": sport, "ref": p["settle"]["ref"], "start_utc": p["settle"].get("start_utc") or p.get("start_utc")}
+            for p in due if (p.get("settle") or {}).get("kind") == "reader"]
+    if not rows:
+        return
+    mod = workspace_api._adapter(sport)
+    ans = mod.settle(srv, rows) if sport == "lol" else mod.settle(srv, sport, rows, now=now)
+    for p in due:
+        a = (ans or {}).get(p["settle"]["settle_key"]) if (p.get("settle") or {}).get("kind") == "reader" else None
+        if a and a.get("result"):
+            if _update(sport, p["day"], result=a["result"], actual=None if a["result"] == "void" else a.get("actual"), settled_at=a.get("settled_at")):
+                STATUS["settled"] += 1
+
+
+def tick(srv, now=None):
+    """One background pass over every sport. A failing sport costs that sport this pass only."""
+    if not enabled():
+        return
+    now = now or datetime.now(timezone.utc)
+    try:
+        _tz()
+    except Exception:
+        STATUS["last_error"] = "no America/Chicago time zone"
+        return
+    for sport in SPORTS:
+        try:
+            tick_sport(srv, sport, now)
+        except Exception as e:                         # noqa: BLE001
+            STATUS["errors"] += 1
+            STATUS["last_error"] = f"{sport}: {type(e).__name__}: {str(e)[:160]}"
+            traceback.print_exc()
+    STATUS["passes"] += 1
+    STATUS["last_at"] = now.isoformat(timespec="seconds")
+
+
+def forever(srv, ready=lambda: True, sleep=time.sleep):
+    sleep(FIRST_TICK_S)
+    while True:
+        try:
+            if enabled() and ready():
+                tick(srv)
+        except Exception:
+            traceback.print_exc()
+        sleep(TICK_S)
+
+
+def start(srv, ready=lambda: True):
+    threading.Thread(target=forever, args=(srv,), kwargs={"ready": ready}, daemon=True, name="potd").start()
+
+
+# ------------------------------------------------------------------------------------------------------------ member body
+
+RESULT_WORD = {"hit": "W", "miss": "L", "push": "Push", "void": "Void"}
+
+
+def card(p, owner):
+    """What a member sees of one frozen pick (the values at posting time). The X text only for the owner (Copy post)."""
+    out = {k: p.get(k) for k in ("day", "player", "player_id", "player_key", "team", "opponent", "matchup", "competition", "stat", "stat_label",
+                                 "period", "period_label", "line", "side", "grade", "p", "projection", "start_utc", "read", "maps")}
+    out["stat_words"] = stat_words(p)
+    out["start_ct"] = when_ct(p.get("start_utc"))
+    out["platform_label"] = "PrizePicks"
+    out["result"] = RESULT_WORD.get(p.get("result"))
+    if out["result"] and _num(p.get("actual")):
+        out["actual"] = p["actual"]
+    if owner:
+        out["post"] = p.get("post")
+        out["post_chars"] = posts.x_len(p.get("post") or "")
+    return out
+
+
+def sport_doc(sport, owner, now=None):
+    now = now or datetime.now(timezone.utc)
+    try:
+        today = ct_day(now)
+    except Exception:
+        return {"sport": sport, "label": LABEL[sport], "today": None, "recent": []}
+    rows = picks(sport)
+    cur = [p for p in rows if p.get("day") and p["day"] >= today]
+    main = cur[0] if cur else None
+    past = [p for p in rows if p.get("day") and p["day"] < today][-RECENT_N:][::-1]
+    return {"sport": sport, "label": LABEL[sport], "today": card(main, owner) if main else None,
+            "recent": [card(p, False) for p in past]}
+
+
+def body(sports, owner, now=None):
+    return json.dumps({"v": VERSION, "rule": RULE, "sports": [sport_doc(s, owner, now) for s in sports]},
+                      separators=(",", ":"), default=str).encode()
