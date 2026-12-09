@@ -749,9 +749,16 @@ html[data-ui-v3] #u-hub .sc-bd-skel .sc-sk.c{width:32px;height:32px;border-radiu
    squeezed track to the left, over the meta). Below 360px line 4's controls do not fit beside line 3's shared tracks, so there the
    meta takes its own full line and the controls sit on the line under it, at the right (Compare may use the empty tracks on its left).
    A phone row that also carries a sportsbook's prices (.sc-seen-px) does the same up to 480px: its meta then reads as one line
-   instead of three short ones beside the controls. */
+   instead of three short ones beside the controls. At any card width a row whose one-line footer still does not fit gets the same
+   two lines from board.js (.sc-foot2). */
 @media (max-width:1100px){
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td:is(.h-c-compare,.h-c-watch,.h-c-add){min-width:auto}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td.h-c-market .h-mcell>.h-prop-toggle{min-width:auto!important}
+  /* board.js fitFooters: a row whose one-line footer does not fit (a wide line 3 shares its tracks: "245.5 Standard 238.5") */
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record].sc-foot2{
+    grid-template-areas:"pl pl pl pl sd sd sd sd" "mk mk mk mk mk mk mk mk" "ln ln pj pj pj gr gr gr" "hi hi hi hi hi ed ed ed" "nt nt nt nt nt nt nt nt" "me me me me me me me me" "cp cp cp cp cp mo st ad"!important}
+  html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record].sc-foot2{
+    grid-template-areas:"pl pl pl pl sd sd sd sd" "mk mk mk mk mk mk mk mk" "ln ln pj pj pj gr gr gr" "hi hi hi hi hi ed ed ed" "mx mx mx mx mx mx mx mx" "nt nt nt nt nt nt nt nt" "me me me me me me me me" "cp cp cp cp cp mo st ad"!important}
 }
 @media (max-width:359px){
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record],html[data-ui-v3] #u-hub.h-cols #hub-table>tbody>tr[data-record],

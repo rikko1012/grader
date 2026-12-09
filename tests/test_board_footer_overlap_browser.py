@@ -4,9 +4,9 @@ never draw on top of each other. Live bug 2026-11-29 (b29c5d69, NBA board at 375
 the "5 books" chip.
 
 Every board (CS2, LoL, NBA, NFL, soccer, tennis) at 320 / 360 / 375 / 390 / 414 px, dark and light, against the real Handler with
-fixture data, one page load per board and theme, every width on it. Each width is checked twice: the fixture's own footers, then
-the worst footer live data has (the prices span, a long book name, "5 books", "+52 props", the wider "Side" / "Info" add buttons),
-written as web/v3/board.js and web/upgrade-hub.js write them. No two footer items' drawn boxes may overlap and none may leave the row.
+fixture data, one page load per board and theme, every width on it, three passes (see CHECK): the fixture's own footers; the widest
+controls live data has ("5 books", "+52 props", the wider "Side" / "Info" add buttons) with a wide line 3 and a long book name but no
+prices (the one-line footer); the same with a sportsbook's prices on every row. No two footer items' drawn boxes may overlap and none may leave the row.
 Text is measured per line box (Range.getClientRects), so text that spills out of its own box is caught."""
 import pytest
 
@@ -17,17 +17,31 @@ WIDTHS = (320, 360, 375, 390, 414)
 PAGES = (("cs2", "/#all-sports"), ("lol", "/lol#all-sports"), ("nba", "/sports#/board"), ("nfl", "/sports#/board"),
          ("soccer", "/#all-sports"), ("tennis", "/#all-sports"))
 
-# Worst case footer, written as the board writes it (board.js decorateLine and its prop toggle; upgrade-hub.js compareCell and the add
-# cell's wider "Side" / "Info" buttons), then every row's footer items measured in the same evaluate (no repaint in between). The
-# meta's boxes are its text line boxes (they show any spill past .sc-seen's own box); a control's box is its border box.
-CHECK = r"""(stress) => {
+# Footers as the board writes them (board.js decorateLine and its prop toggle; upgrade-hub.js row(), compareCell and the add cell's
+# wider "Side" / "Info" buttons), then every row's footer items measured in the same evaluate (no repaint in between). mode:
+#   'fixture'   the fixture rows as served;
+#   'controls'  no prices (rows keep the one-line footer up to 480px) with the widest controls and a wide line 3 ("245.5", a line tag
+#               and a moved-from value: line 3 shares its tracks with the footer), a long book name on every other row;
+#   'prices'    the same plus a sportsbook's prices on every row (live: "· Over -108 · Under -122").
+#   'fit'       'controls' with a line wider than live data has ("12345.5"): the one-line footer cannot fit at 360px, so board.js
+#               fitFooters must move those rows to the two-line footer (.sc-foot2). 360px and up (at 320 line 3 alone is too wide).
+# The board's own footer fit then runs (a resize, as on a real repaint), then the boxes are read.
+# The meta's boxes are its text line boxes (they show any spill past .sc-seen's own box); a control's box is its border box.
+CHECK = r"""async (mode) => {
   const rowsAll = [...document.querySelectorAll('#hub-rows>tr[data-record]')];
-  if (stress) rowsAll.forEach((tr, i) => {
+  if (mode !== 'fixture') rowsAll.forEach((tr, i) => {
     const seen = tr.querySelector('.sc-seen');
-    if (seen && !seen.querySelector('.sc-seen-px')) {
+    if (seen) seen.querySelectorAll('.sc-seen-px').forEach(x => x.remove());
+    if (seen && mode === 'prices') {
       const s = document.createElement('span'); s.className = 'sc-seen-px'; s.textContent = ' · Over -108 · Under -122'; seen.appendChild(s);
     }
     if (seen && i % 2) seen.querySelector('b').textContent = 'Thunderpick';
+    const line = tr.querySelector('td.h-c-line>b');
+    if (line) {
+      if (line.firstChild && line.firstChild.nodeType === 3) line.firstChild.textContent = mode === 'fit' ? '12345.5' : '245.5';
+      if (!line.querySelector('em')) { const e = document.createElement('em'); e.className = 'u-lt u-lt-standard'; e.textContent = 'Standard'; line.appendChild(e); }
+      if (!line.querySelector('.sc-was')) { const w = document.createElement('s'); w.className = 'sc-was'; w.textContent = '238.5'; line.appendChild(w); }
+    }
     const cmp = tr.querySelector('td.h-c-compare .h-compare>b'); if (cmp) cmp.textContent = '5 books';
     const cell = tr.querySelector('td.h-c-market .h-mcell');
     if (cell && !cell.querySelector('.h-prop-toggle')) { const t = document.createElement('button'); t.className = 'h-prop-toggle'; cell.appendChild(t); }
@@ -36,7 +50,9 @@ CHECK = r"""(stress) => {
     if (add && i % 3 === 0) { add.className = 'h-add selected'; add.textContent = 'Side'; }
     if (add && i % 3 === 1) { add.className = 'h-add h-add-info'; add.textContent = 'Info'; }
   });
-  void document.body.offsetHeight;
+  // the board re-fits its rows on resize (board.js fitFooters), as it does when it paints them
+  dispatchEvent(new Event('resize'));
+  await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   const shown = e => e && e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
   const textRects = el => { const out = []; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let n; (n = w.nextNode());) { if (!n.textContent.trim() || !shown(n.parentElement)) continue;
@@ -65,7 +81,7 @@ CHECK = r"""(stress) => {
           if (hit(a, b)) bad.push([tr.dataset.record, items[i][0], items[j][0], fmt(a), fmt(b)]);
     }
   });
-  return {rows, withPx, metaLines, bad: bad.slice(0, 8)};
+  return {rows, withPx, metaLines, two: rowsAll.filter(tr => tr.classList.contains('sc-foot2')).length, bad: bad.slice(0, 8)};
 }"""
 
 
@@ -97,17 +113,21 @@ def test_phone_row_footer_items_never_overlap(browser, env, monkeypatch, sport, 
     try:
         assert _to_sport(p, sport), f"no {sport} tab"
         assert p.locator(ROW).count(), f"no {sport} rows"
-        # the fixture's own footers first (no stress), then the worst case, at every phone width
-        for width in WIDTHS:
-            p.set_viewport_size({"width": width, "height": 812})
-            p.wait_for_timeout(150)
-            p.wait_for_function("!document.querySelector('#hub-rows>tr[data-record]:not([data-sc=\"1\"])')")
-            for stress in (False, True):
-                out = p.evaluate(CHECK, stress)
-                assert out["rows"], (width, out)
-                assert not out["bad"], (sport, theme, width, stress, out["bad"])
-            assert out["withPx"] == out["rows"], (width, out)
-            no_h_scroll(p)
+        # the fixture's own footers at every width, then the wide footer without and with prices
+        for mode in ("fixture", "controls", "prices", "fit"):
+            for width in WIDTHS if mode != "fit" else WIDTHS[1:]:
+                p.set_viewport_size({"width": width, "height": 812})
+                p.wait_for_timeout(150)
+                p.wait_for_function("!document.querySelector('#hub-rows>tr[data-record]:not([data-sc=\"1\"])')")
+                out = p.evaluate(CHECK, mode)
+                assert out["rows"], (mode, width, out)
+                assert not out["bad"], (sport, theme, mode, width, out["bad"])
+                assert out["withPx"] == (out["rows"] if mode == "prices" else 0) or mode == "fixture", (mode, width, out)
+                if mode == "fit" and width == 360:
+                    assert out["two"], out                                  # the fit path ran
+                if mode != "fit":
+                    assert not out["two"], (mode, width, out)               # live-sized rows keep the layout CSS gives them
+                no_h_scroll(p)
         assert not p.errors, p.errors
     finally:
         c.close()

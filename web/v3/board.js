@@ -248,6 +248,17 @@
     for (var j = 0; j < all.length; j++) { try { paintStake(all[j]); } catch (e) { /* the hub's own cell stays */ } }
     paintLegend();
     paintMeta();
+    fitFooters();
+  }
+  /* ft-1209: a phone / tablet card whose line 4 (meta beside Compare, +N props, watch, add) cannot fit on one line takes the two-line
+     footer (.sc-foot2: meta, then the controls under it). The controls never shrink below their width (board.css ft-1209), so such
+     a row is wider than itself; rows that fit keep the one-line footer. Clear all, one layout, read all, write all. */
+  function fitFooters() {
+    if (!DESK || DESK.matches) return;
+    var all = document.querySelectorAll('#hub-rows>tr[data-record]'), wide = [];
+    for (var i = 0; i < all.length; i++) all[i].classList.remove('sc-foot2');
+    for (var j = 0; j < all.length; j++) wide.push(all[j].scrollWidth > all[j].clientWidth + 1);
+    for (var k = 0; k < all.length; k++) if (wide[k]) all[k].classList.add('sc-foot2');
   }
 
   /* ---------------------------------------------------------------- phone search: the header's search button opens the hub's own box */
@@ -470,6 +481,9 @@
       var head = $('hub-table') && $('hub-table').tHead;
       if (head) mo.observe(head, {childList: true});
       wireSearch(hub);
+      var fitQ = 0, refit = function () { if (!fitQ) fitQ = requestAnimationFrame(function () { fitQ = 0; try { fitFooters(); } catch (e) { /* one-line footer */ } }); };
+      window.addEventListener('resize', refit);
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
       run();
       return true;
     };
