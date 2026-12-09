@@ -152,6 +152,50 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # Every Playwright test file runs in exactly one browser job or is excluded with a reason (scripts/browser_ci.py). On
+  # 2026-12-09, 99 of 131 browser files were in no job, so their regressions went unseen. Seconds; no browser, no install.
+  browser-ci-coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Every browser test file is in a browser job (or excluded with a reason)
+        run: python scripts/browser_ci.py check
+
+  # The browser files the three jobs above do not list, in parallel shards sized from measured runtimes
+  # (tests/browser_ci_manifest.json). A new browser file goes into the shard with the most room; browser-ci-coverage fails
+  # until it is placed.
+  member-browser-tests-shards:
+    name: member-browser-tests-shard-${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Browser files from tests/browser_ci_manifest.json (isolated fixtures)
+        run: |
+          files=$(python scripts/browser_ci.py files --shard ${{ matrix.shard }})
+          python -m pytest $files -q -p no:cacheprovider -vv -o faulthandler_timeout=90 --junitxml=test-results/browser-shard-${{ matrix.shard }}.xml
+      - name: Preserve test results even when checks fail
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-shard-${{ matrix.shard }}-test-results-${{ github.run_attempt }}
+          path: test-results/
+          if-no-files-found: warn
+          retention-days: 14
+
   full-history:
     if: github.event_name == 'workflow_dispatch'
     needs: offline-tests
