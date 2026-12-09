@@ -457,3 +457,13 @@ Definition, data hash, population, side rule, placebos and pass gates G0-G7: `re
 team total, kills), HK (model's HS share x the book's kills line, headshots); TT (model team total, diagnostic only).
 FIT Oct 20 - Nov 21 (w in {0.5, 1} chosen there), TEST Nov 22 - Dec 9 at real PP / UD lines, first-grade rows, match-clustered
 95% CIs, Holm over 2. Results appended below after the run.
+
+## Round-11 results (run once 2026-12-09 after the freeze commit 68a20b5d; `research/proj_upgrade_2026_12_09/RESULTS.md`)
+
+| Candidate | FIT (Oct 20 - Nov 21, 457 m) | TEST (Nov 22 - Dec 9, 271 m) | Over / Under hit live -> cand (TEST) | Verdict |
+|---|---|---|---|---|
+| SH team share x book team total (kills, w 1) | +0.48 [-0.50, +1.53]; MAE 6.317 -> 6.247 (line 6.275) | **-0.67 [-2.02, +0.56]** on 5,548 rows; MAE 5.738 -> 5.741 | 53.4 -> 52.8 / 54.9 -> 54.1 | **Fails** (G1 G2 G3 G6) |
+| HK HS share x kills line (HS, w 0.5) | +0.22 [-0.36, +0.78] | **-0.22 [-0.90, +0.49]** on 4,649 rows | 54.7 -> 54.3 / 54.0 -> 53.9 | **Fails** (G1 G2 G3 G6) |
+| TT team total (diagnostic) | -0.10 | +0.11 [-0.48, +0.70] (w 1: staked -0.84 [-1.51, -0.20]) | | not eligible |
+
+No candidate demonstrated a reliable improvement; nothing promoted, no flag, no tag change.

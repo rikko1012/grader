@@ -142,6 +142,7 @@ def main(mode):
                 "G6_both_halves_ge_0": all(v >= 0 for v in r["halves_diff_pts"].values()),
                 "G7_beats_placebo": r["diff_pts"] > pl["diff_pts"],
             }
+            gates = {g: bool(v) for g, v in gates.items()}   # post-freeze fix: numpy bool -> JSON (serialization only)
             verdict[k] = {"pass": all(gates.values()), "gates": gates}
         out["verdict"] = verdict
     path = os.path.join(HERE, f"results_{mode}.json")
