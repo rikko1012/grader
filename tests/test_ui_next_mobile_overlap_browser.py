@@ -541,3 +541,63 @@ def test_phone_board_is_simple(browser, many_apps, width, theme):
             assert not p.errors
         finally:
             c.close()
+
+
+# ---- phone-ui-1209: a phone name breaks at a space or after a hyphen, never inside a word (repro Dec 2: 'Karl- / Anthon / y /
+# Anderss / on-'; still on main Dec 9 for names of 24 characters or fewer: 'Antetok / ounmpo', 'Gilgeous / -Alexander' at 320px).
+# Real NBA name shapes on the fixture board: one 13-letter word, hyphenated names of 23-24 characters, a 37-character name and a short
+# 3-word name. A row whose name would break inside a word takes the long-name layout (upgrade-hub.js fitNames); a name that wraps
+# between words pushes the stat line down (78b330ea). Row height is checked against the compact-row bound of test_phone_board_is_simple
+# plus what the name itself adds, measured on the rendered row: in the compact row the stat line sits beside a name's first two
+# lines (the 104px / 124px bound already holds a 2-line name with a PrizePicks tag and a below-break-even note), so each further
+# line adds one line; in the long-name layout the whole name block sits above the stat line.
+REAL_NAMES = {"Reed Lean": "Giannis Antetokounmpo", "Shai Ladder": "Shai Gilgeous-Alexander", "Jay Brown": "Nickeil Alexander-Walker",
+              "Alex Hold": "Jaren Jackson Jr."}           # Karl Anders is already 'Karl-Anthony Andersson-Washington Jr.' (live fixture)
+NAME_ROWS = r"""()=>[...document.querySelectorAll('#hub-rows tr.h-row[data-record]')].filter(r=>r.offsetParent&&r.querySelector('td.h-c-names')).map(r=>{
+ const td=r.querySelector('td.h-c-player'),b=td.querySelector('.h-player b'),split=[],tops=new Set(),rg=document.createRange(),w=document.createTreeWalker(b,NodeFilter.SHOW_TEXT);
+ for(let n=w.nextNode();n;n=w.nextNode()){const re=/[^\s-]+-?/g;for(let m=re.exec(n.data);m;m=re.exec(n.data)){rg.setStart(n,m.index);rg.setEnd(n,m.index+m[0].length);
+  const q=[...rg.getClientRects()];if(q.length>1)split.push(m[0]);q.forEach(x=>tops.add(Math.round(x.top)));}}
+ const rb=r.getBoundingClientRect(),bb=b.getBoundingClientRect(),m=r.querySelector('td.h-c-market .h-mcell').getBoundingClientRect(),lh=parseFloat(getComputedStyle(b).lineHeight);
+ return {name:b.textContent,split,lines:tops.size,lh,nameH:bb.height,row:rb.height,gap:m.top-bb.bottom,top:td.classList.contains('h-long-name')||td.classList.contains('h-name-fit'),
+  fit:td.classList.contains('h-name-fit')};})"""
+
+
+@pytest.mark.parametrize("wide", [False, True], ids=["default-font", "wide-font"])
+@pytest.mark.parametrize("width", (320, 360, 375, 390, 430))
+def test_phone_names_break_between_words(browser, many_apps, width, wide):
+    from tests.test_ui_next_ported_research_roles_browser import WIDE_FONTS
+    for m in many_apps.sports.boards["nba"][0]["markets"]:
+        m["n"] = REAL_NAMES.get(m["n"], m["n"])
+    workspace_api.reset()
+    c = context(browser, many_apps, {"width": width, "height": 780})
+    if wide:
+        c.add_init_script(WIDE_FONTS)
+    try:
+        p = open_page(c, many_apps, "/sports", {"width": width, "height": 780})
+        p.wait_for_selector("#hub-rows tr[data-record] td.h-c-names", timeout=20000)
+        p.wait_for_function("!document.querySelector('#hub-rows .h-hit-wait')", timeout=20000)
+        p.wait_for_timeout(400)
+        fix_shot(p, f"names-{width}-{'wide' if wide else 'default'}", full=True)
+        got = p.evaluate(NAME_ROWS)
+        assert len(got) >= 5 and {r["name"] for r in got} >= set(REAL_NAMES.values()), got
+        assert all(r["split"] == [] for r in got), [(r["name"], r["split"]) for r in got]          # never inside a word
+        assert any(r["fit"] for r in got), got                       # 'Antetokounmpo' needs the long-name layout at every phone width
+        assert all(r["gap"] >= 1 for r in got), [(r["name"], r["gap"]) for r in got]               # the name ends above its stat line
+        base = 124 if width <= 320 else 104
+        for r in got:
+            adds = r["nameH"] if r["top"] else max(0.0, r["nameH"] - 2 * r["lh"])
+            assert 56 <= r["row"] <= base + adds + 1, (width, wide, r)
+        clean(p, "#hub-rows", (width, wide, "names"))
+        if width == 390 and not wide:                                # re-measured on resize: the same rows at 320px, then a desktop
+            p.set_viewport_size({"width": 320, "height": 780})
+            p.wait_for_timeout(300)
+            narrow = p.evaluate(NAME_ROWS)
+            assert all(r["split"] == [] for r in narrow), [(r["name"], r["split"]) for r in narrow]
+            assert sum(r["fit"] for r in narrow) > sum(r["fit"] for r in got), (narrow, got)   # 'Gilgeous-Alexander' moves up at 320px
+            clean(p, "#hub-rows", (320, "resized"))
+            p.set_viewport_size({"width": 1280, "height": 900})
+            p.wait_for_timeout(300)
+            assert p.locator("#hub-rows td.h-name-fit").count() == 0
+        assert not p.errors
+    finally:
+        c.close()

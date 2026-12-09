@@ -1015,9 +1015,35 @@ export function mount(C) {
     $('hub-views').disabled=!H.views.length;
     paintStrip();
     fitGameRows();
+    fitNames();
     keepBoard();
     restoreFocus();
   }
+  /* phone-ui-1209: a phone name breaks at a space or after a hyphen, never inside a word. The compact phone row gives the name the
+     space beside the face, the line and the side (about 60px of text at 320px, 85px at 390px), so one long word ('Antetokounmpo',
+     'Gilgeous-' at 320px) broke inside itself ('Antetok / ounmpo') whatever the name's length: the 24-character rule (9b25b917) reached
+     only the longest names. A row whose name would break inside a word now takes the long-name layout (the name on its own line
+     across the row, upgrade-next.css). It is measured on the drawn compact row, so it holds for any font; a name that wraps between
+     words stays in place and pushes the stat line down (78b330ea). Re-measured on resize and when a web font arrives. Display only. */
+  const PHONE_ROW=matchMedia('(max-width:600px)');
+  function splitsWord(b) {
+    const walk=document.createTreeWalker(b,NodeFilter.SHOW_TEXT),rg=document.createRange();
+    for(let n=walk.nextNode();n;n=walk.nextNode()){const re=/[^\s-]+-?/g;
+      for(let m=re.exec(n.data);m;m=re.exec(n.data)){rg.setStart(n,m.index);rg.setEnd(n,m.index+m[0].length);if(rg.getClientRects().length>1)return true;}}
+    return false;
+  }
+  function fitNames() {
+    if(!NEXT)return;
+    const cells=[...document.querySelectorAll('#hub-rows td.h-c-names')];
+    cells.forEach(td=>td.classList.remove('h-name-fit'));                 // every name is measured in the compact row
+    if(!PHONE_ROW.matches||$('hub-table')?.classList.contains('h-by-player'))return;
+    const fit=cells.filter(td=>!td.classList.contains('h-long-name')&&td.offsetParent&&splitsWord(td.querySelector('.h-player b')||td));
+    fit.forEach(td=>td.classList.add('h-name-fit'));                      // all reads first, then the writes: one layout
+  }
+  let fitNamesQueued=false;
+  const refitNames=()=>{if(fitNamesQueued)return;fitNamesQueued=true;requestAnimationFrame(()=>{fitNamesQueued=false;fitNames();});};
+  window.addEventListener('resize',refitNames);
+  document.fonts?.addEventListener?.('loadingdone',refitNames);
   /* 2026-11-08: a game header row spans only the columns on screen. The desktop hides Edge (1101-1280px), Compare (1101-1180px) or
      Market edge (1281px+ with Edge); counted in the header row's colspan, a hidden column became an empty extra column that took the
      player column's width (on a start-time board names and role tags were cut, at 1101-1280px hidden). Display only; refit on resize. */
