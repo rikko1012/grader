@@ -1,4 +1,6 @@
-"""dfs-1 (owner 2026-12-09): Sleeper / Dabble rows graded as their own pick'em platform rows, SCOUT_DFS_<PLATFORM> default OFF.
+"""dfs-1 (owner 2026-12-09): Sleeper / Dabble rows graded as their own pick'em platform rows, SCOUT_DFS_<PLATFORM> (ON in the
+running server via server.DEFAULT_ON, off in-process unless set; "0" = main). A side the platform's own payout prices past 65% is
+held exactly as cap-3 holds a sportsbook side.
 
 Off = main's code path exactly (the grading pass never runs). On = the same live read, letter and stake as the PrizePicks / Underdog
 row of that player (same line), or the live CS2 letter scale at the chance read from the same saved distribution (other line);
@@ -230,3 +232,76 @@ def test_cache_keys_read_as_main_while_off(monkeypatch):
     monkeypatch.setenv("SCOUT_DFS_SLEEPER", "1")
     wb.board(Srv(), "cs2", "sleeper")
     assert calls[-1] == ("ws_books", "cs2", "sleeper", units_all.key(), dp.VERSION)
+
+
+# ------------------------------------------------------------------------------------------------- price hold (cap-3 rule)
+
+def _held(s):
+    return (s["side"], s["p_side"], s["grade"], s["units"], s["hold"]) == (
+        None, None, None, None, {"label": wb.CAP_HOLD_LABEL, "reason": wb.CAP_TEXT}) and "units_model" not in s
+
+
+def test_sleeper_side_its_own_payout_prices_past_65_loses_letter_and_stake():
+    """Live 2026-12-09: Sleeper NFL Cyrus Allen receptions 0.5 Over, Underdog A, Sleeper pays 1.35x Over / 2.53x Under
+    (1 / 1.35 = 74.1% > 65%): the sportsbook path's held row - no side, letter or stake, 'Priced far from even'."""
+    base = rec(name="cyrus allen", line_=0.5, side="over", p=0.71, grade="A", units=2.0, sport="nfl")
+    pays = ({"offered": True, "payout": 1.35, "price": None}, {"offered": True, "payout": 2.53, "price": None})
+    s = _derive(base, 0.5, *pays, sport="nfl")["scout"]
+    assert _held(s) and s["validation"]["label"] == wb.CAP_HOLD_LABEL and "offer_fact" not in s
+    assert s["projection"] == 40.0                                              # the research numbers stay
+    assert base["scout"]["grade"] == "A" and base["scout"]["units"] == 2.0      # the Underdog row itself is untouched
+
+
+def test_dabble_side_its_own_price_prices_past_65_loses_letter_and_stake():
+    """Live 2026-12-09: Dabble NBA Isaac Okoro threes 0.5 Over, letter B, Dabble prices 1.53 / 2.92 (1 / 1.53 = 65.4% > 65%)."""
+    base = rec(name="isaac okoro", line_=0.5, side="over", p=0.58, grade="B", units=1.0, sport="nba")
+    prices = ({"offered": True, "payout": None, "price": 1.53}, {"offered": True, "payout": None, "price": 2.92})
+    assert _held(_derive(base, 0.5, *prices, sport="nba", pid="dabble")["scout"])
+    # Dabble's number is its price, never Sleeper's payout field (and the reverse)
+    assert dp.own_implied("dabble", {"offer": {"over": prices[0]}}, "over") == pytest.approx(1 / 1.53)
+    assert dp.own_implied("sleeper", {"offer": {"over": prices[0]}}, "over") is None
+
+
+def test_a_side_at_or_under_65_keeps_the_copied_letter_and_stake():
+    base = rec(side="over", p=0.61, grade="B+", units=1.0)
+    for o, u in ((1.8, 1.76), (1 / 0.65, 2.6), (2.53, 1.35)):                    # normal; exactly 65%; the long side of a lopsided pair
+        pays = ({"offered": True, "payout": o, "price": None}, {"offered": True, "payout": u, "price": None})
+        s = _derive(base, 38.5, *pays)["scout"]
+        assert (s["side"], s["p_side"], s["grade"], s["units"], s["hold"]) == ("over", 0.61, "B+", 1.0, None), (o, u)
+    # an Under pick on the 1.35 / 2.53 pair: its own side pays 2.53x (39.5%), so it keeps the letter
+    s = _derive(rec(side="under", p=0.64, grade="B+", units=1.0), 38.5,
+                {"offered": True, "payout": 1.35, "price": None}, {"offered": True, "payout": 2.53, "price": None})["scout"]
+    assert (s["side"], s["grade"], s["units"]) == ("under", "B+", 1.0)
+    # no number for the side (flat-payout pick'em): nothing to hold on
+    s = _derive(base, 38.5, {"offered": True, "payout": None, "price": None}, {"offered": True, "payout": None, "price": None})["scout"]
+    assert (s["grade"], s["units"]) == ("B+", 1.0)
+
+
+def test_price_hold_also_covers_a_cs2_other_line_letter():
+    chance = {"side": "over", "p_side": 0.70, "p_over": 0.70, "p_under": 0.30, "p_push": 0.0}
+    pays = ({"offered": True, "payout": None, "price": 1.4}, {"offered": True, "payout": None, "price": 3.2})
+    assert _held(_derive(rec(), 36.5, *pays, read=lambda b, ln: (chance, None), pid="dabble")["scout"])
+
+
+def test_price_hold_never_runs_with_the_flag_off():
+    """Off: main's view-only line exactly - the copied letter shows (no stake), whatever the platform pays."""
+    pays = ({"offered": True, "payout": 1.35, "price": None}, {"offered": True, "payout": 2.53, "price": None})
+    s = wb.derive("sleeper", "Sleeper", "pickem", "cs2", [rec()], 38.5, *pays, None, 1.0, "k")["scout"]
+    assert s["grade"] == "B+" and s["side"] == "over" and s["hold"] is None and s["units"] is None
+
+
+def test_flag_on_held_row_and_prizepicks_underdog_bytes_unchanged(env, monkeypatch):
+    import server
+    import workspace_api
+    monkeypatch.setenv("SCOUT_BOOK_SLEEPER", "1")
+    now = time.time()
+    feed = _feed(now)
+    feed[0]["over"]["payout"] = feed[0]["under"]["payout"] = 1.35               # both sides priced at 74%: whichever side Grader takes
+    bp.state("sleeper").update(at=now, offers=feed)
+    before = records(env)
+    snap_before = workspace_api.snapshot(server)["body"]
+    monkeypatch.setenv("SCOUT_DFS_SLEEPER", "1")
+    wb.reset()
+    v = _book_board(env)["records"][0]
+    assert _held(v["scout"]) and v["extra"]["graded"] == dp.VERSION
+    assert records(env) == before and workspace_api.snapshot(server)["body"] == snap_before

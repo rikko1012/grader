@@ -1,7 +1,8 @@
 """dfs-1 (owner 2026-12-09, "I need more DFS boards"): Sleeper and Dabble lines graded as their own pick'em platform rows.
 
-One flag per platform, each DEFAULT OFF: SCOUT_DFS_SLEEPER=1, SCOUT_DFS_DABBLE=1 (the provider's own poller flag,
-SCOUT_BOOK_SLEEPER / SCOUT_BOOK_DABBLE, must be on too: no poller, no lines). Off, nothing here runs: workspace_books.derive
+One flag per platform: SCOUT_DFS_SLEEPER, SCOUT_DFS_DABBLE - ON in the running server (server.DEFAULT_ON), "0" on Render turns
+that platform back to main's view-only rows; off unless set anywhere else (tests, imports). The provider's own poller flag,
+SCOUT_BOOK_SLEEPER / SCOUT_BOOK_DABBLE, must be on too: no poller, no lines. Off, nothing here runs: workspace_books.derive
 never calls grade(), so the book board and its card are byte-identical to main.
 
 On, the platform's rows on its board tab (the hub's SL / DB button beside PP / UD, workspace_books.build) carry a grade made by
@@ -17,6 +18,9 @@ the SAME live model and letter / stake rules as the PrizePicks / Underdog row of
                 LoL / NBA / NFL: no chance at another line is computed on this server, so the row stays as it was (no letter).
   offered side  os-3 (offer_sides.classify), the PrizePicks / Underdog rule: Grader's side not offered on THIS platform's line =
                 no letter, no stake, the fact "Over not offered" (never a letter on a side the app does not list).
+  price hold    cap-3, the sportsbook rule (owner rule 2026-12-09): Grader's side whose OWN per-side number implies more than 65%
+                (1 / Sleeper's payout multiplier, 1 / Dabble's price) gets no side, letter or stake - workspace_books.hold_row,
+                the sportsbook path's held row ("Priced far from even"). At or under 65% the letter stays exactly as above.
 
 gradecore.policy.grade_offer is NOT used for the letter: nothing live grades PrizePicks / Underdog lines with it (its cuts differ
 from the live CS2 / NBA / NFL scales, and gradecore.payouts has no Sleeper or Dabble table, so it returns no letter). Using it
@@ -34,6 +38,8 @@ PLATFORMS = ("sleeper", "dabble")
 FLAG = {"sleeper": "SCOUT_DFS_SLEEPER", "dabble": "SCOUT_DFS_DABBLE"}
 _ON = ("1", "true", "on", "yes")
 P_MIN, P_MAX = 0.001, 0.999          # chances are shown 0.1% - 99.9%: a read outside that range is never graded
+HOLD_VERSION = "dfs-1-price"
+PRICE_FIELD = {"sleeper": "payout", "dabble": "price"}   # the per-side number book_providers reads for each platform
 
 
 def flag_on(pid):
@@ -123,6 +129,23 @@ def _offered_side(r):
         if "units_model" in s:
             s["units_model"] = 0.0
     s["offer_fact"] = c
+
+
+def own_implied(pid, r, side):
+    """The chance this platform's own per-side number implies for `side`: 1 / Sleeper's payout multiplier, 1 / Dabble's price
+    (its pairs sum to about 1.0 in 1/price, book_providers.json rules.pick_price). None when the side has no number."""
+    o = ((r.get("offer") or {}).get(side) or {}) if side in ("over", "under") else {}
+    x = o.get(PRICE_FIELD.get(pid)) if o.get("offered") else None
+    return 1.0 / x if _num(x) and x > 0 else None
+
+
+def price_held(pid, r):
+    """cap-3's rule on this platform's own price (owner rule, 2026-12-09): Grader's side whose own payout implies more than 65%
+    (workspace_books.CAP_MAX_SIDE_MARKET) gets no letter and no stake, shown as the sportsbook path's held row
+    (workspace_books.hold_row: "Priced far from even"). At or under 65%, or no number for the side: the letter stays as graded."""
+    import workspace_books
+    m = own_implied(pid, r, (r.get("scout") or {}).get("side"))
+    return m is not None and m > workspace_books.CAP_MAX_SIDE_MARKET + 1e-12
 
 
 def mark(r, pid):

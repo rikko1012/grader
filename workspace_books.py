@@ -205,12 +205,19 @@ def _cap3(r, kind, over, under, market):
     s = r["scout"]
     if not cap_held(kind, s.get("side"), own_po(over, under), market):
         return
+    hold_row(r)
+
+
+def hold_row(r, version=CAP_VERSION):
+    """cap-3's held row, in place: no side, letter or stake; the hold's label and sentence (the hub shows "Priced far from even").
+    Also dfs-1's price hold on a Sleeper / Dabble side (dfs_platforms.price_held)."""
+    s = r["scout"]
     s.pop("letter_held", None)
     s.pop("units_model", None)                  # ua-1: no stake here, so no model stake either
     s.update(side=None, p_side=None, grade=None, units=None, stake_reason=None,
              hold={"label": CAP_HOLD_LABEL, "reason": CAP_TEXT},
              validation={"kind": "research", "label": CAP_HOLD_LABEL, "detail": CAP_TEXT},
-             read_rev="x-" + _sha(s.get("read_rev"), CAP_VERSION)[:16])
+             read_rev="x-" + _sha(s.get("read_rev"), version)[:16])
 
 
 def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed_at, offer_key, read=None, variant=None, dfs=None):
@@ -279,6 +286,11 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
     # cap-3: a sportsbook line priced far from even shows no side or letter (its own prices first; the board's market chance
     # only at the same line it was read at)
     _cap3(r, kind, over, under, base.get("market_chance") if same else None)
+    if dfs is not None:                               # dfs-1: the same hold on a Sleeper / Dabble side its own payout prices past 65%
+        import dfs_platforms
+        if dfs_platforms.price_held(pid, r):
+            r["scout"].pop("offer_fact", None)
+            hold_row(r, dfs_platforms.HOLD_VERSION)
     r["state"] = {"kind": "ok", "reason": None}
     pc = bp.providers().get(pid) or {}
     r["extra"] = {"provider": pid, "kind": kind, "same_line_as": base["offer"]["platform_label"] if same else None,
