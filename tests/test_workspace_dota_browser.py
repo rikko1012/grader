@@ -216,18 +216,20 @@ def test_dota_model_estimate_on_the_board_and_the_card(browser, env, monkeypatch
         page.locator('[data-hub="sport"][data-id="dota"]').click()
         page.locator('.h-player').filter(has_text='11').first.wait_for(timeout=10000)
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+2')
-        row = page.locator('tr').filter(has_text='11').first.inner_text()
+        # player 11's row by its player cell: a bare has_text='11' also matches the match header whenever the start reads 11:xx
+        row11 = page.locator('tr').filter(has=page.locator('.h-player').filter(has_text='11')).first
+        row = row11.inner_text()
         assert 'Model estimate' in row and 'Over' in row and '%' in row
         assert 'Lean' not in row and 'undefined' not in row and 'NaN' not in row
         assert page.locator('.h-dota-cell').count() >= 1
-        assert 'Under ' not in page.locator('tr').filter(has_text='11').first.locator('.h-dota-cell').inner_text()   # Over-only line
+        assert 'Under ' not in row11.locator('.h-dota-cell').inner_text()   # Over-only line
         # the chance and the "Model estimate" label never touch (the shared gap:0 rule glued them at 390 px)
         gaps = page.evaluate('''() => [...document.querySelectorAll('.h-dota-cell')].filter(c => c.getBoundingClientRect().width > 0).map(c => {
             const a = c.querySelector('.h-direction-options').getBoundingClientRect(), b = c.querySelector('.h-scout-grade').getBoundingClientRect();
             return {gap: b.top >= a.bottom - 1 ? 99 : b.left - a.right, text: c.innerText}; })''')
         assert gaps and all(g['gap'] >= 3 for g in gaps), gaps          # every visible cell (a hidden one measures nothing)
         # board and card agree: the PROJ column shows the estimate's average, as the card does
-        proj = page.locator('tr').filter(has_text='11').first.locator('.h-c-proj')
+        proj = row11.locator('.h-c-proj')
         if proj.count():
             assert proj.first.inner_text().strip() not in ('', '—')
         page.locator('.h-player').filter(has_text='11').first.click()

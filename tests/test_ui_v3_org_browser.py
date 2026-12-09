@@ -154,6 +154,8 @@ def test_with_ev_and_arbitrage_off_edge_holds_the_rest(browser, env, monkeypatch
         else:
             p.locator(".sc-v3-bar [data-v3-nav=books]").click()
         p.wait_for_selector("#hub-books-section:not([hidden])")
+        # the Edge strip paints on the next animation frame after the hub changes (shell.js sync -> paintStrip): wait for that paint
+        p.wait_for_function("document.querySelector('.sc-v3-edge')?.getAttribute('data-sig')?.startsWith('books|')")
         pills = [t.strip() for t in p.locator(".sc-v3-edge:not([hidden]) [data-v3-edge]").all_inner_texts()]
         assert pills == ["Lines differ", "Sportsbooks", "Moneylines"], pills
         no_h_scroll(p)
