@@ -486,7 +486,7 @@ export function mount(C) {
   const offFact=r=>r&&r.scout&&r.scout.offer_fact&&r.scout.offer_fact.actionable===false?r.scout.offer_fact:null;
   const nfSide=r=>offFact(r)?.model_side||r.scout.side;
   const nfP=r=>{const f=offFact(r);return f&&num(f.model_p)?f.model_p:disp(r.scout).p_side;};
-  const notOffered=r=>!!r&&NOT_OFFERED_SPORTS.includes(r.sport)&&!r.extra&&!C.oneSided(r)&&(r.scout.side==='over'||r.scout.side==='under')&&(!r.offer[r.scout.side]?.offered||!!offFact(r));
+  const notOffered=r=>!!r&&NOT_OFFERED_SPORTS.includes(r.sport)&&(!r.extra||!!r.extra.graded)&&!C.oneSided(r)&&(r.scout.side==='over'||r.scout.side==='under')&&(!r.offer[r.scout.side]?.offered||!!offFact(r));
   const PICKEM=['prizepicks','underdog'];
   function offeredAlt(r) {
     if(!notOffered(r))return null;
@@ -1104,6 +1104,8 @@ export function mount(C) {
     if(msg)return `<p class="h-extra-state h-warning" role="status">${msg}</p>`;
     if(H.book==='draftkings')return `<details class="h-extra-state"><summary>${label} lines${x?.at?` · read ${esc(age(x.at))}`:''} · view only</summary><p>DraftKings player lines via ESPN, with the American odds ESPN reports. The feed does not say which side each price belongs to, so no price is assigned to Over or Under. Research only: slips stay PrizePicks or Underdog entries.</p></details>`;
     const r=p?.rules||{},src=(r.sources||[]).map(s=>/^https:\/\//.test(s.url)?`<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url.replace(/^https:\/\//,''))}</a>`:esc(s.url)).join(' · ');
+    /* dfs-1 (SCOUT_DFS_<PLATFORM>): the platform's rows are graded by the PrizePicks / Underdog rules; slips stay PrizePicks or Underdog */
+    if(x.graded)return `<details class="h-extra-state"><summary>${label} lines · read ${esc(x.at?age(x.at):'time unavailable')}</summary><p>Graded with the same model, letters and stakes as PrizePicks and Underdog. Where ${label} offers the same line, the row shows that line's side, chance, letter and stake. A CS2 line at another number is graded at Grader's chance for that number. A side whose ${label} price implies more than a 65% chance gets no letter or stake, as on sportsbook lines. Slips and Auto-build stay PrizePicks or Underdog entries.</p>${r.pick_price?`<p>Price: ${esc(r.pick_price)}.</p>`:''}${r.entry_payout?`<p>Entry payout: ${esc(r.entry_payout)}.</p>`:''}${src?`<p>Rules source: ${src}</p>`:''}</details>`;
     return `<details class="h-extra-state"><summary>${label} lines · read ${esc(x.at?age(x.at):'time unavailable')} · view only</summary><p>Where ${label} offers the same line as PrizePicks or Underdog, the row shows Grader's saved side, chance and letter for that line, unchanged. Other lines show the line and price only. Slips stay PrizePicks or Underdog entries.</p>${r.pick_price?`<p>Price: ${esc(r.pick_price)}.</p>`:''}${r.entry_payout?`<p>Entry payout: ${esc(r.entry_payout)}.</p>`:''}${r.flex?`<p>Flex: ${esc(r.flex)}.</p>`:''}${src?`<p>Rules source: ${src}</p>`:''}</details>`;
   }
   async function loadExtra() {
@@ -1116,7 +1118,7 @@ export function mount(C) {
     if(H.book!==b)return;
     const docs=res.filter(x=>x.status==='fulfilled').map(x=>x.value),states=docs.map(d=>d.feed?.state);
     H.extraRecs=docs.flatMap(d=>Array.isArray(d.records)?d.records:[]);
-    H.extraState={book:b,state:!docs.length?'error':states.includes('ok')?'ok':states.find(x=>x&&x!=='not_offered')||'empty',at:docs.map(d=>d.feed?.at).filter(Boolean).sort().pop()||null};
+    H.extraState={book:b,state:!docs.length?'error':states.includes('ok')?'ok':states.find(x=>x&&x!=='not_offered')||'empty',at:docs.map(d=>d.feed?.at).filter(Boolean).sort().pop()||null,...(docs.some(d=>d.platforms?.[b]?.graded)?{graded:true}:{})};   /* dfs-1 */
     paintBoard();
   }
   /* an extra book's line in the full card (audit 2026-11-05 A2/B4): its own prices and Grader's read at this line, above the research */
@@ -1490,7 +1492,7 @@ export function mount(C) {
     const opt=q=>`<option value="${esc(key(q))}"${key(q)===key(r)?' selected':''}>${esc(q.offer.platform_label)} ${esc(q.offer.line)}${kindOf(q)?' · '+esc(kindOf(q)):q.market.line_type!=='standard'?' · '+esc(C.lineLabel(q)):''}</option>`;
     return `<label class="h-dec-line"><span>Line</span><select id="hub-card-line" aria-label="Line and book">${quotes.map(opt).join('')}</select></label>
       <div class="h-segment h-side-toggle" role="group" aria-label="Side">${['over','under'].map(sd=>`<button data-hub="history-side" data-id="${sd}" aria-pressed="${side===sd}">${sideWord(sd)}</button>`).join('')}</div>
-      <div class="h-dec-chance"><b title="${cnote?esc(cnote):'Grader chance (model estimate)'} · ${sideWord(side)} ${esc(line)}"${cnote?' data-basis="excl_push"':''}>${chance==null?'—':pct(chance)}</b>${pick?`<span class="h-dec-pick">${pick}</span>`:''}${num(s.units)&&s.side===side&&!notOffered(r)&&!C.oneSided(r)&&!r.extra?`<span class="h-dec-stake" title="Grader's stake on this line">Stake ${esc(String(s.units))}U</span>`:''}${s.side===side?belowChip(r):''}</div>
+      <div class="h-dec-chance"><b title="${cnote?esc(cnote):'Grader chance (model estimate)'} · ${sideWord(side)} ${esc(line)}"${cnote?' data-basis="excl_push"':''}>${chance==null?'—':pct(chance)}</b>${pick?`<span class="h-dec-pick">${pick}</span>`:''}${num(s.units)&&s.side===side&&!notOffered(r)&&!C.oneSided(r)&&(!r.extra||!!r.extra.graded)?`<span class="h-dec-stake" title="Grader's stake on this line">Stake ${esc(String(s.units))}U</span>`:''}${s.side===side?belowChip(r):''}</div>
       <div class="h-dec-proj"><b>${num(s.projection)?esc(s.projection.toFixed(1)):num(de?.projection)?esc(de.projection.toFixed(1)):'—'}</b><span>Proj.</span></div>${P('prefs')&&s.side===side&&parOf(r)&&!notOffered(r)?`<small class="h-dec-size">Break-even ${esc(beOdds(parOf(r)))}${sizeText(parOf(r))?` · ${esc(sizingLabel())}: ${esc(sizeText(parOf(r)))}`:''}</small>`:''}
       ${r.research_only&&!r.slip_ok?`<div class="h-dec-act h-dec-view"><small>${de?'View only.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'Player history · forecast data is still building.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:`<div class="h-dec-act"><button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>${R.me.features?.book_links&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
       ${!r.offer[side].offered&&!against&&!r.extra?.reference_only?'<small class="h-dec-note">This side is not offered on the selected platform.</small>':''}`;

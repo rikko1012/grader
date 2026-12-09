@@ -1889,7 +1889,8 @@ def _line_for(srv, sport, book, rid):
             if rec.get("history") == "busy":           # built while every history slot was busy: kept 2 s, not 15 (the next
                 return st, body, LINE_BUSY_TTL         # open reads the year instead of a chartless copy)
         return st, body
-    return srv.shared(("ws_line", sport, book, rid), compute, ttl=LINE_TTL)
+    import dfs_platforms                           # dfs-1 changes an extra book's line doc: its flag joins the key (() while off)
+    return srv.shared(("ws_line", sport, book, rid) + dfs_platforms.key(book), compute, ttl=LINE_TTL)
 
 
 def get_line(h, srv, q, member, scratch, name):

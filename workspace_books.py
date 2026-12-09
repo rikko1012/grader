@@ -205,17 +205,26 @@ def _cap3(r, kind, over, under, market):
     s = r["scout"]
     if not cap_held(kind, s.get("side"), own_po(over, under), market):
         return
+    hold_row(r)
+
+
+def hold_row(r, version=CAP_VERSION):
+    """cap-3's held row, in place: no side, letter or stake; the hold's label and sentence (the hub shows "Priced far from even").
+    Also dfs-1's price hold on a Sleeper / Dabble side (dfs_platforms.price_held)."""
+    s = r["scout"]
     s.pop("letter_held", None)
     s.pop("units_model", None)                  # ua-1: no stake here, so no model stake either
     s.update(side=None, p_side=None, grade=None, units=None, stake_reason=None,
              hold={"label": CAP_HOLD_LABEL, "reason": CAP_TEXT},
              validation={"kind": "research", "label": CAP_HOLD_LABEL, "detail": CAP_TEXT},
-             read_rev="x-" + _sha(s.get("read_rev"), CAP_VERSION)[:16])
+             read_rev="x-" + _sha(s.get("read_rev"), version)[:16])
 
 
-def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed_at, offer_key, read=None, variant=None):
+def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed_at, offer_key, read=None, variant=None, dfs=None):
     """One display record for an extra book's line, built from the board's own records of that player and market.
-    read(base record, line) -> (chance at this line or None, history at this line or None): line_chance + the game log."""
+    read(base record, line) -> (chance at this line or None, history at this line or None): line_chance + the game log.
+    dfs (dfs-1, SCOUT_DFS_<PLATFORM>=1 only; None = main's display line exactly): board_row(base record) -> the CS2 board's saved
+    grade of that record or None; the row is then graded as its own pick'em platform row (dfs_platforms.grade)."""
     base, is_same = _pick_base(recs, line, nearest=sport in ("cs2", "lol"))
     if is_same and ((base.get("scout") or {}).get("hold") or {}).get("label") in ONE_SIDED_LABELS:
         is_same = False             # os-1 / cap-2: an "Over only" app line's label is that app's, never copied to another book
@@ -266,6 +275,9 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
     v_ = r["scout"].get("validation")
     if isinstance(v_, dict) and str(v_.get("detail") or "").startswith("Grader grade. Stake from the grade"):
         r["scout"]["validation"] = dict(v_, detail="Grader grade.")   # ua-1: this copy has no stake, so no stake table either
+    if dfs is not None:                               # dfs-1: graded by the live rules of the PrizePicks / Underdog row (flag on only)
+        import dfs_platforms
+        dfs_platforms.grade(r, base, bool(same), sport, dfs(base))
     if sport in ("cs2", "lol") and r["scout"].get("grade"):
         import letter_containment as lc               # lc-1: a held letter is never shown on an extra book's line either
         if lc.contained(sport, m.get("stat")):
@@ -274,6 +286,11 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
     # cap-3: a sportsbook line priced far from even shows no side or letter (its own prices first; the board's market chance
     # only at the same line it was read at)
     _cap3(r, kind, over, under, base.get("market_chance") if same else None)
+    if dfs is not None:                               # dfs-1: the same hold on a Sleeper / Dabble side its own payout prices past 65%
+        import dfs_platforms
+        if dfs_platforms.price_held(pid, r):
+            r["scout"].pop("offer_fact", None)
+            hold_row(r, dfs_platforms.HOLD_VERSION)
     r["state"] = {"kind": "ok", "reason": None}
     pc = bp.providers().get(pid) or {}
     r["extra"] = {"provider": pid, "kind": kind, "same_line_as": base["offer"]["platform_label"] if same else None,
@@ -282,6 +299,9 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
                   "line_chance": bool(chance) and not same,
                   # Dabble: its per-side number is its own unit, never decimal odds (book_providers.json price_note)
                   "price_comparable": pc.get("price_comparable", True), "price_label": pc.get("price_label")}
+    if dfs is not None:
+        import dfs_platforms
+        dfs_platforms.mark(r, pid)
     return r
 
 
@@ -408,6 +428,7 @@ def build(srv, sport, pid, now=None):
         feed_at = st["at"]
         subj = subjects(recs)
         read = reader(srv, sport, s)
+        dfs = _dfs_board_row(srv, sport, s) if _dfs_on(pid) else None
         for o in bp.offers(pid, sport, now):
             cov["offers"] += 1
             got, why = match(subj, o, p.get("match"))
@@ -416,7 +437,7 @@ def build(srv, sport, pid, now=None):
                 continue
             cov["matched"] += 1
             r = derive(pid, label, kind, sport, got, o["line"], o["over"], o["under"], o.get("source_at"), o["observed_at"],
-                       (o["subject_id"], o["raw_stat"], o["line"], o["game_id"]), read=read)
+                       (o["subject_id"], o["raw_stat"], o["line"], o["game_id"]), read=read, **({"dfs": dfs} if dfs else {}))
             cov["line_chance"] = cov.get("line_chance", 0) + bool(r["extra"].get("line_chance"))
             cov["with_history"] = cov.get("with_history", 0) + bool((r.get("history") or {}).get("l5"))
             cov["same_line"] += r["extra"]["same_line_as"] is not None
@@ -463,9 +484,26 @@ def build(srv, sport, pid, now=None):
     doc = {"sport": sport, "book": pid, "label": label, "kind": kind, "rules": p.get("rules") or {},
            "feed": {"state": feed_state, "at": _iso(feed_at), "stale_after_s": stale_after},
            "platforms": {pid: {"label": label, "short": p.get("short"), "slip": False, "kind": kind,
-                                 "price_comparable": p.get("price_comparable", True), "price_label": p.get("price_label")}},
+                                 "price_comparable": p.get("price_comparable", True), "price_label": p.get("price_label"),
+                                 **({"graded": True} if p["source"] == "direct" and _dfs_on(pid) else {})}},
            "records": out if feed_state in ("ok",) or p["source"] != "direct" else [], "coverage": cov}
     return 200, doc
+
+
+def _dfs_on(pid):
+    import dfs_platforms
+    return dfs_platforms.on(pid)
+
+
+def _dfs_board_row(srv, sport, s):
+    """dfs-1: board_row(base record) -> the CS2 board's saved grade of that record (its stake cap), else None."""
+    def board_row(base):
+        if sport != "cs2":
+            return None
+        o = (base or {}).get("offer") or {}
+        x = ((s or {}).get("index") or {}).get((o.get("platform"), str(o.get("offer_id"))))
+        return (getattr(srv, "BOARD", None) or {}).get((x or {}).get("id")) if x else None
+    return board_row
 
 
 # ------------------------------------------------------------------------------------- the game log and the saved distribution
@@ -708,7 +746,9 @@ def line_doc(srv, sport, pid, oid):
     o = rec["offer"]
     doc["books"] = list(doc.get("books") or []) + [{"platform": o["platform"], "platform_label": o["platform_label"], "row_id": o["offer_id"], "key": rec["key"],
                                                     "line": line, "line_type": "standard", "over": o["over"], "under": o["under"], "seen_at": o.get("seen_at"),
-                                                    "scout_side": rec["scout"].get("side"), "p_side": rec["scout"].get("p_side"), "grade": None}]
+                                                    "scout_side": rec["scout"].get("side"), "p_side": rec["scout"].get("p_side"),
+                                                    # dfs-1: a graded platform row's card shows the board row's own letter
+                                                    "grade": rec["scout"].get("grade") if (rec.get("extra") or {}).get("graded") else None}]
     doc["market"] = {"available": False, "reason": f"{o['platform_label']} prices are not used for a market chance."}
     doc["record"] = rec
     doc.pop("grade_inputs", None)                  # "Behind the grade" is the board line's own block: this line has no letter or stake
@@ -742,8 +782,9 @@ def board(srv, sport, pid):
             _note_lines(sport, pid, body, doc)
             _note_props(sport, pid, body, doc)
         return st, body
+    import dfs_platforms
     import units_all
-    return srv.shared(("ws_books", sport, pid, units_all.key()), compute, ttl=TTL)     # ua-1 changes the copied records
+    return srv.shared(("ws_books", sport, pid, units_all.key()) + dfs_platforms.key(pid), compute, ttl=TTL)     # ua-1 / dfs-1 change the copied records
 
 
 def open_lines(srv, sport, pid, now=None):
