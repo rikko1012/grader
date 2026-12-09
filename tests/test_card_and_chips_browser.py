@@ -64,7 +64,7 @@ def rich(env, monkeypatch):
     """the production flags, real-shaped NFL / LoL research, and Sleeper / Dabble lines on CS2, NBA and NFL (no network)"""
     for k in server.DEFAULT_ON:
         monkeypatch.setenv(k, '1')
-    for k in ('SCOUT_BOOK_FANDUEL', 'SCOUT_BOOK_BETRIVERS', 'SCOUT_BOOK_SPLASH', 'SCOUT_DFS_SPLASH', 'SCOUT_BOOK_EPICK', 'SCOUT_DFS_EPICK'):   # dfs-2 boards read the network
+    for k in ('SCOUT_BOOK_FANDUEL', 'SCOUT_BOOK_BETRIVERS', 'SCOUT_BOOK_DRAFTKINGS', 'SCOUT_BOOK_UNIBET_AU', 'SCOUT_BOOK_BOVADA', 'SCOUT_BOOK_HARDROCK', 'SCOUT_BOOK_SPLASH', 'SCOUT_DFS_SPLASH', 'SCOUT_BOOK_EPICK', 'SCOUT_DFS_EPICK'):   # dfs-2 boards read the network
         monkeypatch.delenv(k, raising=False)
     for k in ('SCOUT_BOOK_SLEEPER', 'SCOUT_BOOK_DABBLE'):
         monkeypatch.setenv(k, '1')
