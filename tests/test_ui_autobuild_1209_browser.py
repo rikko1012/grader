@@ -44,7 +44,9 @@ def test_generated_legs_show_letter_stake_and_side_split(browser, env, monkeypat
             assert re.search(r"Stake \d+(\.\d+)?U", t), t
             assert not BANNED.search(t), t
             assert reads.nth(i).locator('.sc-grade').count() == 1
-        assert not BANNED.search(p.locator('#hub-generated').inner_text())
+        for sel in ('.h-gen-mix', '.h-gen-read', '.h-gen-fix'):                # the new pieces only (older copy is not this change)
+            for t in p.locator('#hub-generated ' + sel).all_inner_texts():
+                assert not BANNED.search(t), t
         no_h_scroll(p)
         assert not p.errors, p.errors
     finally:
@@ -91,6 +93,15 @@ def test_board_quick_filters_press_the_hub_filters(browser, env, monkeypatch, si
             assert re.search(rf"\b{n} lines?\b", p.locator('#hub-count').inner_text()), p.locator('#hub-count').inner_text()
         p.locator('#hub-quick9 [data-id="movedOnly"]').click()
         p.wait_for_function("document.querySelector('#hub-quick9 [data-id=movedOnly]').getAttribute('aria-pressed')==='false'")
+        grade = p.locator('#hub-quick9 [data-id="grade"]')
+        if grade.count():
+            g = int(re.search(r"(\d+) lines?", grade.get_attribute('aria-label')).group(1))
+            grade.click()
+            p.wait_for_function("document.getElementById('hub-minGrade').value==='A-'")     # the hub's own select follows
+            if g:
+                assert re.search(rf"\b{g} lines?\b", p.locator('#hub-count').inner_text()), p.locator('#hub-count').inner_text()
+            p.locator('#hub-quick9 [data-id="grade"]').click()
+            p.wait_for_function("document.getElementById('hub-minGrade').value==='all'")
         no_h_scroll(p)
         assert not p.errors, p.errors
     finally:

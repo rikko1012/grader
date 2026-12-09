@@ -2176,7 +2176,7 @@ export function mount(C) {
      The board's own values; nothing when the leg is withheld now, when Grader's side on the board is not the leg's side, or no row is loaded */
   function legRead1209(l,withheld){
     if(!U9A()||withheld)return '';
-    const r=genRec(l);if(!r||r.scout.side!==l.side)return '';
+    const r=genRec(l);if(!r||!r.scout||r.scout.side!==l.side||r.extra||r.scout.hold||offFact(r))return '';   /* the board's own stake guards (v3 stakeOf): no read on reference, held or not-offered rows */
     const s=r.scout, lean=s.letter_held||!s.grade||/^lean$/i.test(String(s.grade).trim()), word=lean?`Lean ${sideWord(l.side)}`:s.grade;
     const chip=`<span class="sc-grade sc-grade--sm${lean?' sc-grade--lean':''}"${!lean&&/^C/.test(s.grade)?' data-tier="c"':''}>${esc(word)}</span>`;
     const stake=num(s.units)?`<small class="h-gen-stake">Stake ${esc(s.units)}U</small>`:'';
