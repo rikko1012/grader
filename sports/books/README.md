@@ -365,3 +365,9 @@ read (redirect loop); hardrock.bet / app.hardrock.bet robots allow the paths use
   resolved the player on 5,022 of 5,022 bridged lines. In the market chance (with `SPORTS_HARDROCK_COUNT=1`) a Hard
   Rock rung counts only at the target's exact line (`market_view.EXACT_LINE_ONLY`); the nearest other rung is shown
   but never moved to the line.
+- **Board size (books-on-1209 review):** a Hard Rock ladder rung is read in its row's book list only
+  (`snapshots.book_list_only`): never a board quote, market-view target, player-file line or card-ladder line, and a
+  market only Hard Rock lists opens no row. As quotes, the 2026-12-09 NFL read (5,907 rungs in 435 markets, 13.6 a
+  market, up to 59) would have added ~2 MB of graded quotes to an NFL board (~2.8 MB primary + more). Now each row gains
+  one book-list entry (fixture: a 60-rung ladder adds 195 bytes to its row). A one-line Hard Rock market is a standard
+  quote like any other book's main line. Bovada's rungs stay quotes, as on main.
