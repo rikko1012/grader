@@ -371,6 +371,8 @@ def _rows_from(con, league, setts):
             r["as_shown"] = {k: a_s.get(k) for k in ("side", "grade", "chance", "basis", "p_push", "reason", "shown_at",
                                                     "record_id", "platform", "corrected")}
             r["as_shown"]["why"] = (a_s.get("detail") or {}).get("mw")
+            if (a_s.get("detail") or {}).get("mr") == grade_rules.MVLEAN_VERSION:   # mvlean-1 showed it as Lean: the
+                r["as_shown"]["mv_gr0"] = a_s["detail"].get("gr0")                # letter before it (admin preview only)
         # a forecast with an as-shown snapshot keeps the side it was shown with (none when it was shown without one); a
         # forecast served before sh-2 keeps today's rule (lean_side) exactly
         side = ((r["as_shown"]["side"] if a_s is not None else lean_side(r)) if outcome else None)
@@ -679,6 +681,18 @@ def grades(rows, league=None):
     return acc.result()
 
 
+def preview_letter(league, r):
+    """The letter Grades.add scores for row r BEFORE mvlean-1 (the first shown grade: the sh-2 as-shown letter, else the
+    rg-1 research letter with cf-1), or None when Grades.add does not score the row. Admin preview only."""
+    from . import board_view
+    if not (r["status"] == "settled" and r["lean"] and not _contained(league, r.get("stat"))):
+        return None
+    if r.get("as_shown") is not None:
+        return r["as_shown"].get("mv_gr0") or r["as_shown"].get("grade")
+    g = board_view.research_grade(r["p_over"] if r["lean"] == "over" else r["p_under"], league, r.get("stat"))
+    return grade_rules.shown_letter(league, r, g, mvlean=False)
+
+
 class Grades:
     """grades() fed one row at a time: W-L-P and per-game win / loss counts per research letter."""
     LETTERS = ("A", "B", "C", "Lean")
@@ -806,8 +820,11 @@ def build(con, now=None, base=None):
     t0 = time.time()
     now = now or now_utc()
     leagues = {}
+    mvp = None
     for lg in snapshots.LEAGUES:                        # one league at a time: its rows are freed before the next
-        leagues[lg] = _league(con, lg, now)
+        if lg == "nba":
+            mvp = _mv_record_preview(now)
+        leagues[lg] = _league(con, lg, now, mvp if lg == "nba" else None)
     doc ={"version": VERSION, "built_at": now_utc(), "as_of": now, "leagues": leagues, "picks": tracked_picks(),
            "grades": "research grades rg-1 (owner 2026-10-25): sports-gp-1 bands of the unrounded lean-side chance - "
                      "A >= 60%, B >= 55.59%, C >= 53.45%, else Lean; research, not validated; stakes 0",
@@ -823,14 +840,50 @@ def build(con, now=None, base=None):
                ("ci", "95% bootstrap over games (1,000 draws, seed 7)"),
                ("calibration", "chance of Over given no push in 10-point bands vs the observed Over share"))}}
     size = snapshots._write(path(base), doc)
+    write_mv_record_preview(mvp, now, base)             # admin-only file beside it; never in results_public.json
     return {"ok": True, "bytes": size, "build_s": round(time.time() - t0, 2),
             **{lg: leagues[lg]["gate"]["text"] for lg in leagues}}
 
 
-def _league(con, lg, now):
+def _league(con, lg, now, mv_preview=None):
     """One league's results block (was the body of build's loop, which kept the previous league's rows alive)."""
     return _timed(lg, 'league', lambda: league_block(
-        con, lg, now, (r for setts in settlement_chunks(con, lg) for r in _rows_from(con, lg, setts))))
+        con, lg, now, (r for setts in settlement_chunks(con, lg) for r in _rows_from(con, lg, setts)),
+        mv_preview=mv_preview))
+
+
+MV_PREVIEW_DAYS = 14
+MV_PREVIEW_FILE = "mvlean_record_preview.json"
+
+
+def mv_preview_path(base=None) -> Path:
+    return snapshots.snap_root(base) / "nba" / MV_PREVIEW_FILE
+
+
+def _mv_record_preview(now):
+    """A grade_rules.RecordPreview over the last MV_PREVIEW_DAYS days of settlements (settled_at >= now - 14 days)."""
+    from datetime import datetime, timedelta, timezone
+    try:
+        t = datetime.fromisoformat(str(now).replace("Z", "+00:00"))
+        t = t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+        since = (t - timedelta(days=MV_PREVIEW_DAYS)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        return None
+    return grade_rules.RecordPreview(since)
+
+
+def write_mv_record_preview(acc, now, base=None):
+    """<snapshots>/nba/mvlean_record_preview.json: the record half of the admin mvlean-1 preview (read by
+    sports/api_mvlean.py). Never breaks the results build. -> bytes or None."""
+    if acc is None:
+        return None
+    try:
+        return snapshots._write(mv_preview_path(base), {
+            "preview_version": grade_rules.PREVIEW_VERSION, "built_at": now_utc(), "as_of": now, "league": "nba",
+            "days": MV_PREVIEW_DAYS, "flag_on": grade_rules.mvlean_on("nba"), "from": grade_rules.mvlean_from(),
+            **acc.result()})
+    except Exception:                                   # noqa: BLE001 - an admin preview never breaks the record
+        return None
 
 
 def _timed(league, stage, fn):
@@ -886,10 +939,11 @@ _HH_UPSERT = ("INSERT INTO hh VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(k) DO UPDATE 
 _SPILL_BATCH = 2000
 
 
-def league_block(con, lg, now, rows):
+def league_block(con, lg, now, rows, mv_preview=None):
     """The league block of results_public.json from a stream of _rows_from rows (in the order the list build read
     them). Same output as the list build: representative / one_per_prop / summarize / calibration / bands / grades /
-    recent / head_to_head over the season's rows."""
+    recent / head_to_head over the season's rows. mv_preview (optional grade_rules.RecordPreview, NBA): fed every row
+    the Grades table scores with its letter before mvlean-1 (admin preview only; the block itself is unchanged)."""
     from gradecore.calendar import daily_record
 
     from . import spill
@@ -950,6 +1004,8 @@ def league_block(con, lg, now, rows):
                 got = sp.execute("SELECT ln FROM opn WHERE k = ?", (repr(oks[0]),)).fetchone() if len(oks) == 1 else None
                 r["mv_open"] = got[0] if got else None
                 blob = spill.pack(r)                    # recent() reads this blob: it carries mv_open too
+            if mv_preview is not None:
+                mv_preview.add(r, preview_letter(lg, r))
             grd.add(r)
             batch_cal.append((pos, r.get("settled_at"), r.get("lean_result")))
             if r["status"] == "settled" and r["lean"]:

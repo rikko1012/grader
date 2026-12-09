@@ -1377,6 +1377,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
                                "best_prop": {"version": grade_rules.BEST_VERSION, "on": grade_rules.best_prop_on(league),
                                              "featured": n_featured}}
     manifest["grade_rules"]["marks"] = write_grade_marks(root, base_meta, board_rows, withheld=wh_all)
+    write_mvlean_preview(root, base_meta, league, board_rows, opens)   # admin-only file; not in the manifest
     # board files AFTER the player pass: each quote carries its guard result (x) computed with the player's history
     prim = [r for r in board_rows if r["primary"]]
     sec = [r for r in board_rows if not r["primary"]]
@@ -1616,6 +1617,27 @@ def write_grade_marks(root, base_meta, board_rows, withheld=None):
     if nfb:                                              # cf-1: calibration-fallback Leans (key absent when none)
         out["cal_fallback"] = nfb
     return out
+
+
+MVLEAN_PREVIEW_FILE = "mvlean_preview.json"
+
+
+def write_mvlean_preview(root, base_meta, league, board_rows, opens):
+    """<root>/mvlean_preview.json (NBA only): what mvlean-1 WOULD show as Lean on this board, whatever NBA_MVLEAN1 is
+    set to (grade_rules.BoardPreview - the rule's own move_toward / mvlean_demotes on this build's OpenLines). Read
+    only by the admin route /api/sports/admin/mvlean_preview (sports/api_mvlean.py); changes no quote. -> summary or
+    None; never breaks the snapshot."""
+    if league != "nba":
+        return None
+    try:
+        acc = grade_rules.BoardPreview(league, opens)
+        acc.add_rows(board_rows)
+        doc = {**base_meta, "preview_version": grade_rules.PREVIEW_VERSION, "flag_on": grade_rules.mvlean_on(league),
+               "from": grade_rules.mvlean_from(), "open_keys": len(opens), **acc.result()}
+        _write(root / MVLEAN_PREVIEW_FILE, doc)
+        return {"lettered": doc["lettered"], "would_lean": doc["would_lean"]}
+    except Exception as e:                              # noqa: BLE001 - an admin preview never breaks a board build
+        return {"error": f"{type(e).__name__}: {str(e)[:120]}"}
 
 
 def as_shown_entries(league, board_rows, forecasts, shown_at):
