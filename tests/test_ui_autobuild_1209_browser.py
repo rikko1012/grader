@@ -22,7 +22,7 @@ def _flags(monkeypatch, on):
         if on:
             monkeypatch.setenv(k, "1")
         else:
-            monkeypatch.delenv(k, raising=False)
+            monkeypatch.setenv(k, "0")          # default is ON since ui-1209-on: =0 is the rollback
 
 
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
