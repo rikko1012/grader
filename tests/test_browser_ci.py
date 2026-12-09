@@ -139,5 +139,30 @@ def test_excluding_an_offline_file_is_refused(tmp_path):
     assert any("not a browser test file" in p for p in bc.check(root))
 
 
+def test_known_failing_tests_are_deselected_in_their_shard_only(tmp_path):
+    root = tree(tmp_path, dict(BASE, **{"tests/test_skips_browser.py": "def test_f():\n    pass\n"}),
+                {"shards": {"1": ["tests/test_base_browser.py"], "2": ["tests/test_skips_browser.py"]}, "excluded": {},
+                 "known_failing": {"tests/test_skips_browser.py::test_f[360-/?view=classic#board]":
+                                   "fails on ubuntu CI run 1 on main abc123: 5 px overflow; log ci_r1/x.xml"}})
+    assert bc.check(root) == []
+    assert bc.shard_args("1", root) == ["tests/test_base_browser.py"]
+    assert bc.shard_args("2", root) == ["tests/test_skips_browser.py", "--deselect",
+                                        "tests/test_skips_browser.py::test_f[360-/?view=classic#board]"]
+    assert bc.shard_args("3", root) is None
+
+
+@pytest.mark.parametrize("nodeid, reason, needle", [
+    ("tests/test_listed_browser.py::test_a", "fails on ubuntu CI run 1, see log", "not a test id in a shard file"),
+    ("tests/test_base_browser.py", "fails on ubuntu CI run 1, see log", "not a test id in a shard file"),
+    ("tests/test_base_browser.py::test_a", "flaky", "no reason"),
+])
+def test_known_failing_needs_a_shard_test_id_and_a_reason(tmp_path, nodeid, reason, needle):
+    """test_listed_browser.py runs in member-browser-tests (a fixed list): a shard cannot deselect there."""
+    root = tree(tmp_path, dict(BASE, **{"tests/test_skips_browser.py": "def test_f():\n    pass\n"}),
+                {"shards": {"1": ["tests/test_base_browser.py"], "2": ["tests/test_skips_browser.py"]},
+                 "excluded": {}, "known_failing": {nodeid: reason}})
+    assert any(needle in p for p in bc.check(root)), bc.check(root)
+
+
 def test_this_checkout_every_browser_file_runs_in_exactly_one_job():
     assert bc.check() == []

@@ -11,7 +11,9 @@ A test file needs a browser job when any of these holds (found statically, no im
   * it imports anything from a module that uses playwright inside a function (a shared fixture or helper);
   * its name ends in _browser.py.
 Each such file must be in exactly one place: an existing browser job's file list, a shard in tests/browser_ci_manifest.json
-(run by the member-browser-tests-shards matrix job), or the manifest's "excluded" map with a reason.
+(run by the member-browser-tests-shards matrix job), or the manifest's "excluded" map with a reason. A single test that fails
+on main and cannot be fixed test-only goes in "known_failing" (test id -> what fails, where seen, log): its shard deselects
+just that test, so the rest of the file keeps running. Nothing is xfailed or loosened.
 
 usage:
   python scripts/browser_ci.py check            exit 1 when a browser file is in no job, twice, stale, or the matrix drifts
@@ -253,7 +255,27 @@ def check(root: Path = ROOT) -> list[str]:
     for sid, files in man.get("shards", {}).items():
         if not files:
             problems.append(f"shard {sid} is empty.")
+    sharded = {f for files in man.get("shards", {}).values() for f in files}
+    for nodeid, reason in man.get("known_failing", {}).items():
+        f = nodeid.split("::", 1)[0]
+        if "::" not in nodeid or f not in sharded:
+            problems.append(f"known_failing {nodeid}: not a test id in a shard file (only shard jobs deselect).")
+        if not isinstance(reason, str) or len(reason.strip()) < 15:
+            problems.append(f"known_failing {nodeid}: no reason (say what fails, where it was seen, and the log).")
     return problems
+
+
+def shard_args(shard: str, root: Path = ROOT) -> list[str] | None:
+    """pytest arguments for one shard: its files, then --deselect for each known-failing test in them (reason in the manifest)."""
+    man = load_manifest(root)
+    files = man.get("shards", {}).get(shard)
+    if not files:
+        return None
+    args = list(files)
+    for nodeid in sorted(man.get("known_failing", {})):
+        if nodeid.split("::", 1)[0] in files:
+            args += ["--deselect", nodeid]
+    return args
 
 
 # ---------------------------------------------------------------- cli
@@ -268,11 +290,15 @@ def main(argv=None) -> int:
     fp.add_argument("--shard", required=True)
     a = ap.parse_args(argv)
     if a.cmd == "files":
-        files = load_manifest().get("shards", {}).get(a.shard)
-        if not files:
+        args = shard_args(a.shard)
+        if not args:
             print(f"no shard {a.shard!r} in {MANIFEST}", file=sys.stderr)
             return 2
-        print(" ".join(files))
+        bad = [x for x in args if any(c.isspace() or c in "'\"$`" for c in x)]
+        if bad:
+            print(f"unsafe test id for the shell: {bad[0]!r}", file=sys.stderr)
+            return 2
+        print(" ".join(args))
         return 0
     if a.cmd == "list":
         found = discover()

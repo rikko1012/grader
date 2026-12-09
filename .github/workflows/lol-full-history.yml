@@ -175,7 +175,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -185,8 +185,10 @@ jobs:
       - run: python -m playwright install --with-deps chromium
       - name: Browser files from tests/browser_ci_manifest.json (isolated fixtures)
         run: |
-          files=$(python scripts/browser_ci.py files --shard ${{ matrix.shard }})
-          python -m pytest $files -q -p no:cacheprovider -vv -o faulthandler_timeout=90 --junitxml=test-results/browser-shard-${{ matrix.shard }}.xml
+          set -f  # test ids carry [ ] ? : split on spaces only, never glob
+          args=$(python scripts/browser_ci.py files --shard ${{ matrix.shard }})
+          echo "pytest $args"
+          python -m pytest $args -q -p no:cacheprovider -vv -o faulthandler_timeout=90 --junitxml=test-results/browser-shard-${{ matrix.shard }}.xml
       - name: Preserve test results even when checks fail
         if: always()
         uses: actions/upload-artifact@v4
