@@ -224,6 +224,9 @@ first and last price per offer) is a decision to make before it is needed.
 | `SPORTS_ODDSPAPI_MONTHLY_REQUESTS` | Sports' share of that account per month | 0 = nothing |
 | `SPORTS_ODDSPAPI_CS2_FLOOR` | Requests always left to CS2 on the account | 50 |
 | `SPORTS_DATA_DIR` | Optional storage folder | `<CS2_DATA_DIR>/sports` |
+| `SPORTS_HARDROCK` | The worker's service: `1` collects Hard Rock Bet (NFL) | unset = off, nothing registered |
+| `SPORTS_HARDROCK_STATE` | Hard Rock segment (state) read | `oh` |
+| `SPORTS_HARDROCK_COUNT` | `1` counts Hard Rock in the board's market chance (moves letters: preview first) | unset = shown, not counted |
 
 ## Verification
 
@@ -314,3 +317,33 @@ no-vig chance. Registered model forecasts do not gain a new source from this cha
 Rules reviewed: https://www.bovada.lv/help/sports-faq/prop-builder-faq and
 https://www.bovada.lv/help/common-faq/football-betting-rules (full game includes
 overtime). This integration does not invent bet-placement links or same-game payouts.
+
+## Hard Rock Bet (more-books-1209): built, OFF
+
+`hardrock.py` reads Hard Rock Bet's own public sportsbook API (api.hardrocksportsbook.com, the JSON app.hardrock.bet's own
+pages read) with the normal honest client: no login, key, cookie, browser or location override. It answered plain GETs
+from a US address on 2026-12-09; not yet checked from the Render server (run `books-verify --providers hardrockbet` there
+with `SPORTS_HARDROCK=1`; a 403 is recorded as refused and never worked around). The API host's robots.txt could not be
+read (redirect loop); hardrock.bet / app.hardrock.bet robots allow the paths used.
+
+- **Requests:** the price ladder (`/sportsbook/v1/api/getRootLadder`, 14 KB) then the NFL competition one game per page
+  (`/java-graphql/operation/GetEvents?compIds=...&segment=oh&offset=k&limit=1`, ~0.3-1.4 MB a game). 2026-12-09: 16
+  requests, 15 games, 7.8 s, ~15 MB. League read every 5 min (`feed_league`, like Bovada); 1 request / s per host.
+- **Prices:** each selection's `rootIdx` indexes the ladder's decimal price. Checked against BetRivers (Kambi) on the same
+  game: no-vig Over within 0.04 on all 14 shared lines (median 0.025).
+- **Kept:** NFL full-game player Over/Unders whose market type AND name suffix match (`STATS`): receiving / rushing /
+  passing yards, receptions, passing TDs, pass completions, pass attempts. "Interceptions" is not mapped (thrown or caught
+  is not said). NBA: no NBA player props were posted on 2026-12-09, so no NBA type is mapped and NBA is not read.
+- **Lines:** a Hard Rock market lists every yard / catch line with no main-line marker, so its lines are stored as
+  alternates (bridge variant `ladder_rung`, as Bovada) - never an invented main line. Stored only when both sides are
+  listed and the pair's own no-vig Over chance is 35-65% (`BAND`): 2026-12-09, 11,328 priced sides (5,664 lines) over 15
+  games, out of ~4,100 sides a game unfiltered. Price churn measured on one game: 4.3% of sides changed in ~1 h.
+- **Family / settlement:** its own family (`gradecore/book_rules.py`; `oddsapi:hardrockbet` is the same book). Ohio house
+  rules (read 2026-12-09): no snap / no court time = cancelled, overtime included, push refunded; football special-teams
+  stats are not counted.
+- **What it changes:** with `SPORTS_HARDROCK` off nothing is registered (PROVIDERS / BOOKS / ROUTES / SOURCES are
+  main's). With it on, Hard Rock rows are stored and shown in every row's book list, but NOT counted in the market chance
+  until `SPORTS_HARDROCK_COUNT=1`. Its ladder rungs never enter the exact-line book evidence (bd-1204 / ue-1204 read
+  standard lines only), and Hard Rock quotes are never settled or used as model inputs (sports/worker.py, forward.py).
+  Coverage on 2026-12-09: 289 of 503 PrizePicks NFL lines and 405 of 683 Underdog NFL lines had a Hard Rock two-sided price
+  at the exact same line.

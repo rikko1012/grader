@@ -77,7 +77,8 @@ class _Lease:
 # unibet_au, pointsbet_au), so they are read first, game by game back to back (their two legs close in age); then
 # Bovada / OddsPapi; the AU books last. Inside a tier the oldest attempted source still goes first (61d8ccb9: an
 # interrupted large batch cannot always lead). No ladder or request count changes: the same games are read, sooner.
-PRIORITY = {"fanduel": 0, "betrivers": 0, "bovada": 1, "oddspapi": 1, "unibet_au": 2, "pointsbet_au": 2}
+PRIORITY = {"fanduel": 0, "betrivers": 0, "bovada": 1, "oddspapi": 1, "hardrockbet": 1, "unibet_au": 2,
+            "pointsbet_au": 2}
 PAIR_TIER = 0                                           # sports.worker.cmd_books: this tier of every league first,
 OTHER_TIERS = tuple(sorted({*PRIORITY.values(), 1} - {PAIR_TIER}))     # then these (1 = any unlisted provider)
 
