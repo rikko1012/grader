@@ -449,3 +449,11 @@ holdout has 87 Map 1 lines, under the testability floor. Map 1 gate after Oct 21
 format (train staked Map 1): BO1 kills 41-58, BO1 HS 22-40, BO3 Map 1 kills 19-37, BO3 Map 1 HS 13-14. The 100-row
 floor is a testability minimum, not a power target. Not used: line_books / side_conflict_across_books (look-ahead). Disclosure: round-1
 holdout aggregate results (F02, F15) were read before this freeze. No grader, flag or member-path change.
+
+## Frozen test definitions - round 11: market-informed split of the kills projection (proj-upgrade-1209, frozen 2026-12-09 BEFORE scoring)
+
+Definition, data hash, population, side rule, placebos and pass gates G0-G7: `research/proj_upgrade_2026_12_09/PREREG.md`
+(scorer `score.py`, loader `pu_data.py`, candidates `cands.py`). Candidates: SH (model's within-team kill share x the book's
+team total, kills), HK (model's HS share x the book's kills line, headshots); TT (model team total, diagnostic only).
+FIT Oct 20 - Nov 21 (w in {0.5, 1} chosen there), TEST Nov 22 - Dec 9 at real PP / UD lines, first-grade rows, match-clustered
+95% CIs, Holm over 2. Results appended below after the run.
