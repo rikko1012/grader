@@ -1577,6 +1577,18 @@ def _reviews_page_on():
     return reviews.page_on()
 
 
+def ui_1209_features():
+    """ui-1209 (owner 2026-12-09 "UI upgrades, auto build upgrades"), member display only, each part ON by default (=0 turns it off):
+      SCOUT_BOARD_1209      board: one-tap quick filters on the toolbar (the hub's own Minimum grade / Starts within 1h / Line moved /
+                              Watchlist controls) and a bump chip (the line's move from its opening line) on rows;
+      SCOUT_AUTOBUILD_1209    Auto-build: each generated leg shows its board letter, stake and bump; the batch line counts Overs / Unders;
+                              a short batch offers one-click ways out (fewer picks, the other platform) from the server's own counts;
+                              the sport boxes show each sport's current lines.
+    Nothing here changes a chance, side, letter, stake or which legs a batch holds. =0 = the pre-1209 pages (rollback)."""
+    out = {k: True for k, env in (("board", "SCOUT_BOARD_1209"), ("autobuild", "SCOUT_AUTOBUILD_1209")) if os.environ.get(env, "1").strip() != "0"}
+    return {"ui_1209": out} if out else {}
+
+
 def get_me(h, srv, q, member, scratch, name):
     import workspace_alerts
     import workspace_market_edge
@@ -1593,7 +1605,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"ui_tokens": True} if os.getenv('SCOUT_UI_TOKENS', '').strip() == '1' else {}),
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),
                                      **({"genie_persona": True} if os.environ.get("SCOUT_GENIE") == "1" and os.environ.get("SCOUT_GENIE_PERSONA") == "1" else {}),
-                                     **_extra_books(), **board_parity.features(),
+                                     **_extra_books(), **board_parity.features(), **ui_1209_features(),
                                      **({"pickem_ev": True} if os.getenv("SCOUT_PICKEM_EV", "").strip() == "1" else {}),
                                      **(workspace_market_edge.features() if workspace_market_edge.enabled() else {}),
                                      **({"board_h2h": _board_columns(srv)} if workspace_h2h.board_enabled() else {})}})
@@ -1877,7 +1889,8 @@ def _line_for(srv, sport, book, rid):
             if rec.get("history") == "busy":           # built while every history slot was busy: kept 2 s, not 15 (the next
                 return st, body, LINE_BUSY_TTL         # open reads the year instead of a chartless copy)
         return st, body
-    return srv.shared(("ws_line", sport, book, rid), compute, ttl=LINE_TTL)
+    import dfs_platforms                           # dfs-1 changes an extra book's line doc: its flag joins the key (() while off)
+    return srv.shared(("ws_line", sport, book, rid) + dfs_platforms.key(book), compute, ttl=LINE_TTL)
 
 
 def get_line(h, srv, q, member, scratch, name):
@@ -2843,18 +2856,28 @@ def _stages(o, stages, _filtered_by_book, before_ev, legs, ev):
     return out
 
 
-def _eligible(o, legs):
-    """What the batch is built from, and what the asked batch needs: {legs, props, matches, need: {legs, matches}}. matches counts like
-    the shortage text: one sport (Underdog, or Single sport) = the sport with the most matches; mixed PrizePicks = all matches."""
-    p, size, count = o["platform"], o["size"], o["count"]
+def _eligible_counts(o, legs, p):
     cands = [l for l in legs if l["book"] == p and sq.line_ok(l, o.get("lines", "all"))]
     by_sport = {}
     for l in cands:
         by_sport.setdefault(l["sport"], set()).add(l["event"])
     one = p == "underdog" or o.get("mix") == "single"
     matches = max((len(v) for v in by_sport.values()), default=0) if one else sum(len(v) for v in by_sport.values())
-    return {"legs": len(cands), "props": len({l["prop"] for l in cands}), "matches": matches,
-            "need": {"legs": size * count if o.get("no_repeat") else size, "matches": 1 if o.get("same_match") else size}}
+    return {"legs": len(cands), "props": len({l["prop"] for l in cands}), "matches": matches}
+
+
+def _eligible(o, legs):
+    """What the batch is built from, and what the asked batch needs: {legs, props, matches, need: {legs, matches}}. matches counts like
+    the shortage text: one sport (Underdog, or Single sport) = the sport with the most matches; mixed PrizePicks = all matches.
+    ui-1209 (dead-end actions): "other" = the same counts for the other pick'em platform from the same pool (the legs of both
+    platforms are already in it, filters applied), so a short batch can offer "Try Underdog" only when that platform has the matches.
+    Counts only: nothing here picks, ranks or changes a leg. O(pool)."""
+    p, size, count = o["platform"], o["size"], o["count"]
+    out = dict(_eligible_counts(o, legs, p), need={"legs": size * count if o.get("no_repeat") else size, "matches": 1 if o.get("same_match") else size})
+    other = next((x for x in sq.PLATFORMS if x != p), None)
+    if other:
+        out["other"] = dict(_eligible_counts(o, legs, other), platform=other)
+    return out
 
 
 def _ranked(legs):

@@ -1,0 +1,520 @@
+{
+ "mode": "test",
+ "raw_sha": "fb9273ce5051504738e0683b87a634115a0722206faf8474882559ffdd33ac10",
+ "results": {
+  "SH": {
+   "key": "SH",
+   "w": 1.0,
+   "graded": 5548,
+   "matches": 271,
+   "covered": 2292,
+   "live_hit": 54.16,
+   "cand_hit": 53.5,
+   "diff_pts": -0.67,
+   "ci95": [
+    -2.02,
+    0.56
+   ],
+   "p_one_sided": 0.848,
+   "live_over": [
+    53.42,
+    2819
+   ],
+   "live_under": [
+    54.93,
+    2729
+   ],
+   "cand_over": [
+    52.84,
+    2744
+   ],
+   "cand_under": [
+    54.14,
+    2804
+   ],
+   "live_over_share": 50.8,
+   "cand_over_share": 49.5,
+   "flips": 741,
+   "flip_to_over": 333,
+   "flips_live_hit": 52.5,
+   "flips_cand_hit": 47.5,
+   "halves_diff_pts": {
+    "H1": 0.14,
+    "H2": -1.17
+   },
+   "staked": {
+    "rows": 2270,
+    "diff_pts": -0.22,
+    "ci95": [
+     -1.49,
+     1.12
+    ]
+   },
+   "mae_covered": {
+    "rows": 2292,
+    "live": 5.738,
+    "cand": 5.741,
+    "line": 5.777,
+    "cand_minus_live": [
+     0.003,
+     -0.073,
+     0.079
+    ]
+   }
+  },
+  "SH_w1": {
+   "key": "SH",
+   "w": 1.0,
+   "graded": 5548,
+   "matches": 271,
+   "covered": 2292,
+   "live_hit": 54.16,
+   "cand_hit": 53.5,
+   "diff_pts": -0.67,
+   "ci95": [
+    -2.02,
+    0.56
+   ],
+   "p_one_sided": 0.848,
+   "live_over": [
+    53.42,
+    2819
+   ],
+   "live_under": [
+    54.93,
+    2729
+   ],
+   "cand_over": [
+    52.84,
+    2744
+   ],
+   "cand_under": [
+    54.14,
+    2804
+   ],
+   "live_over_share": 50.8,
+   "cand_over_share": 49.5,
+   "flips": 741,
+   "flip_to_over": 333,
+   "flips_live_hit": 52.5,
+   "flips_cand_hit": 47.5,
+   "halves_diff_pts": {
+    "H1": 0.14,
+    "H2": -1.17
+   },
+   "staked": {
+    "rows": 2270,
+    "diff_pts": -0.22,
+    "ci95": [
+     -1.49,
+     1.12
+    ]
+   },
+   "mae_covered": {
+    "rows": 2292,
+    "live": 5.738,
+    "cand": 5.741,
+    "line": 5.777,
+    "cand_minus_live": [
+     0.003,
+     -0.073,
+     0.079
+    ]
+   }
+  },
+  "SHp": {
+   "key": "SHp",
+   "w": 1.0,
+   "graded": 5548,
+   "matches": 271,
+   "covered": 2292,
+   "live_hit": 54.16,
+   "cand_hit": 53.05,
+   "diff_pts": -1.12,
+   "ci95": [
+    -2.58,
+    0.32
+   ],
+   "p_one_sided": 0.9385,
+   "live_over": [
+    53.42,
+    2819
+   ],
+   "live_under": [
+    54.93,
+    2729
+   ],
+   "cand_over": [
+    52.42,
+    2711
+   ],
+   "cand_under": [
+    53.65,
+    2837
+   ],
+   "live_over_share": 50.8,
+   "cand_over_share": 48.9,
+   "flips": 986,
+   "flip_to_over": 439,
+   "flips_live_hit": 53.14,
+   "flips_cand_hit": 46.86,
+   "halves_diff_pts": {
+    "H1": -0.09,
+    "H2": -1.75
+   },
+   "staked": {
+    "rows": 2270,
+    "diff_pts": -1.81,
+    "ci95": [
+     -4.1,
+     0.47
+    ]
+   },
+   "mae_covered": {
+    "rows": 2292,
+    "live": 5.738,
+    "cand": 6.18,
+    "line": 5.777,
+    "cand_minus_live": [
+     0.442,
+     0.279,
+     0.61
+    ]
+   }
+  },
+  "HK": {
+   "key": "HK",
+   "w": 0.5,
+   "graded": 4649,
+   "matches": 267,
+   "covered": 3046,
+   "live_hit": 54.31,
+   "cand_hit": 54.1,
+   "diff_pts": -0.22,
+   "ci95": [
+    -0.9,
+    0.49
+   ],
+   "p_one_sided": 0.7445,
+   "live_over": [
+    54.71,
+    2206
+   ],
+   "live_under": [
+    53.95,
+    2443
+   ],
+   "cand_over": [
+    54.26,
+    2324
+   ],
+   "cand_under": [
+    53.94,
+    2325
+   ],
+   "live_over_share": 47.5,
+   "cand_over_share": 50.0,
+   "flips": 234,
+   "flip_to_over": 176,
+   "flips_live_hit": 52.14,
+   "flips_cand_hit": 47.86,
+   "halves_diff_pts": {
+    "H1": 0.56,
+    "H2": -0.7
+   },
+   "staked": {
+    "rows": 1973,
+    "diff_pts": 0.05,
+    "ci95": [
+     -0.41,
+     0.49
+    ]
+   },
+   "mae_covered": {
+    "rows": 3046,
+    "live": 3.735,
+    "cand": 3.733,
+    "line": 3.775,
+    "cand_minus_live": [
+     -0.001,
+     -0.02,
+     0.017
+    ]
+   }
+  },
+  "HK_w1": {
+   "key": "HK",
+   "w": 1.0,
+   "graded": 4649,
+   "matches": 267,
+   "covered": 3046,
+   "live_hit": 54.31,
+   "cand_hit": 53.73,
+   "diff_pts": -0.58,
+   "ci95": [
+    -1.89,
+    0.73
+   ],
+   "p_one_sided": 0.804,
+   "live_over": [
+    54.71,
+    2206
+   ],
+   "live_under": [
+    53.95,
+    2443
+   ],
+   "cand_over": [
+    53.91,
+    2313
+   ],
+   "cand_under": [
+    53.55,
+    2336
+   ],
+   "live_over_share": 47.5,
+   "cand_over_share": 49.8,
+   "flips": 679,
+   "flip_to_over": 393,
+   "flips_live_hit": 51.99,
+   "flips_cand_hit": 48.01,
+   "halves_diff_pts": {
+    "H1": 0.39,
+    "H2": -1.18
+   },
+   "staked": {
+    "rows": 1973,
+    "diff_pts": -0.76,
+    "ci95": [
+     -2.29,
+     0.75
+    ]
+   },
+   "mae_covered": {
+    "rows": 3046,
+    "live": 3.735,
+    "cand": 3.754,
+    "line": 3.775,
+    "cand_minus_live": [
+     0.019,
+     -0.018,
+     0.055
+    ]
+   }
+  },
+  "HKp": {
+   "key": "HKp",
+   "w": 0.5,
+   "graded": 4649,
+   "matches": 267,
+   "covered": 2865,
+   "live_hit": 54.31,
+   "cand_hit": 54.01,
+   "diff_pts": -0.3,
+   "ci95": [
+    -1.03,
+    0.4
+   ],
+   "p_one_sided": 0.796,
+   "live_over": [
+    54.71,
+    2206
+   ],
+   "live_under": [
+    53.95,
+    2443
+   ],
+   "cand_over": [
+    54.25,
+    2284
+   ],
+   "cand_under": [
+    53.78,
+    2365
+   ],
+   "live_over_share": 47.5,
+   "cand_over_share": 49.1,
+   "flips": 228,
+   "flip_to_over": 153,
+   "flips_live_hit": 53.07,
+   "flips_cand_hit": 46.93,
+   "halves_diff_pts": {
+    "H1": 0.34,
+    "H2": -0.7
+   },
+   "staked": {
+    "rows": 1973,
+    "diff_pts": -0.15,
+    "ci95": [
+     -0.62,
+     0.26
+    ]
+   },
+   "mae_covered": {
+    "rows": 2865,
+    "live": 3.748,
+    "cand": 3.757,
+    "line": 3.793,
+    "cand_minus_live": [
+     0.009,
+     -0.007,
+     0.026
+    ]
+   }
+  },
+  "TT": {
+   "key": "TT",
+   "w": 0.5,
+   "graded": 5548,
+   "matches": 271,
+   "covered": 2292,
+   "live_hit": 54.16,
+   "cand_hit": 54.27,
+   "diff_pts": 0.11,
+   "ci95": [
+    -0.48,
+    0.7
+   ],
+   "p_one_sided": 0.3635,
+   "live_over": [
+    53.42,
+    2819
+   ],
+   "live_under": [
+    54.93,
+    2729
+   ],
+   "cand_over": [
+    53.51,
+    2831
+   ],
+   "cand_under": [
+    55.06,
+    2717
+   ],
+   "live_over_share": 50.8,
+   "cand_over_share": 51.0,
+   "flips": 196,
+   "flip_to_over": 104,
+   "flips_live_hit": 48.47,
+   "flips_cand_hit": 51.53,
+   "halves_diff_pts": {
+    "H1": -0.71,
+    "H2": 0.61
+   },
+   "staked": {
+    "rows": 2270,
+    "diff_pts": 0.0,
+    "ci95": [
+     0.0,
+     0.0
+    ]
+   },
+   "mae_covered": {
+    "rows": 2292,
+    "live": 5.738,
+    "cand": 5.743,
+    "line": 5.777,
+    "cand_minus_live": [
+     0.006,
+     -0.016,
+     0.028
+    ]
+   }
+  },
+  "TT_w1": {
+   "key": "TT",
+   "w": 1.0,
+   "graded": 5548,
+   "matches": 271,
+   "covered": 2292,
+   "live_hit": 54.16,
+   "cand_hit": 54.06,
+   "diff_pts": -0.11,
+   "ci95": [
+    -1.01,
+    0.76
+   ],
+   "p_one_sided": 0.5965,
+   "live_over": [
+    53.42,
+    2819
+   ],
+   "live_under": [
+    54.93,
+    2729
+   ],
+   "cand_over": [
+    53.26,
+    2869
+   ],
+   "cand_under": [
+    54.91,
+    2679
+   ],
+   "live_over_share": 50.8,
+   "cand_over_share": 51.7,
+   "flips": 426,
+   "flip_to_over": 238,
+   "flips_live_hit": 50.7,
+   "flips_cand_hit": 49.3,
+   "halves_diff_pts": {
+    "H1": -1.27,
+    "H2": 0.61
+   },
+   "staked": {
+    "rows": 2270,
+    "diff_pts": -0.84,
+    "ci95": [
+     -1.51,
+     -0.2
+    ]
+   },
+   "mae_covered": {
+    "rows": 2292,
+    "live": 5.738,
+    "cand": 5.775,
+    "line": 5.777,
+    "cand_minus_live": [
+     0.037,
+     -0.005,
+     0.081
+    ]
+   }
+  }
+ },
+ "holm_p": {
+  "HK": 1.0,
+  "SH": 1.0
+ },
+ "verdict": {
+  "SH": {
+   "pass": false,
+   "gates": {
+    "G0_fit_diff_gt_0": true,
+    "G1_ci_above_0": false,
+    "G2_holm_p_lt_0.05": false,
+    "G3_over_hit_not_lower": false,
+    "G3_under_hit_not_lower": false,
+    "G4_graded_unchanged": true,
+    "G5_over_share_within_3": true,
+    "G6_both_halves_ge_0": false,
+    "G7_beats_placebo": true
+   }
+  },
+  "HK": {
+   "pass": false,
+   "gates": {
+    "G0_fit_diff_gt_0": true,
+    "G1_ci_above_0": false,
+    "G2_holm_p_lt_0.05": false,
+    "G3_over_hit_not_lower": false,
+    "G3_under_hit_not_lower": false,
+    "G4_graded_unchanged": true,
+    "G5_over_share_within_3": true,
+    "G6_both_halves_ge_0": false,
+    "G7_beats_placebo": true
+   }
+  }
+ }
+}

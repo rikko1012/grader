@@ -96,6 +96,7 @@ ROUTES = {
     "/api/sports/admin/picks": ("sports.api_picks:admin", ADMIN, ("GET",)),
     "/api/sports/admin/books": ("sports.api_books:admin", ADMIN, ("GET",)),
     "/api/sports/admin/sanity": ("sports.api_sanity:admin", ADMIN, ("GET",)),
+    "/api/sports/admin/mvlean_preview": ("sports.api_mvlean:admin", ADMIN, ("GET",)),
     "/api/sports/admin/line_usual": ("sports.api_line_usual:admin", ADMIN, ("GET",)),
     "/api/sports/sheets": ("sports.api_sheets:sheet", MEMBER, ("GET",)),
     "/api/sports/without": ("sports.api_sheets:without_view", MEMBER, ("GET",)),

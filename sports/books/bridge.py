@@ -28,8 +28,11 @@ FEED = {"fanduel": "fanduel sbapi (own public feed, Ohio)", "betrivers": "Kambi 
         "bovada": "Bovada public coupon feed (bovada.lv)",
         "unibet_au": "Unibet Australia public Kambi feed (AU)",
         "pointsbet_au": "PointsBet Australia public feed (AU)",
+        "hardrockbet": "Hard Rock Bet public sportsbook API (own feed, Ohio)",
         "oddspapi": "OddsPapi v4 (documented feed)"}
-DIRECT = ("fanduel", "betrivers", "bovada", "unibet_au", "pointsbet_au")
+DIRECT = ("fanduel", "betrivers", "bovada", "unibet_au", "pointsbet_au", "hardrockbet")
+# a multi-line market of these books has no main-line marker: its lines are ladder rungs, never an invented main line
+RUNG_BOOKS = ("bovada", "hardrockbet")
 
 
 def platform_of(offer):
@@ -73,7 +76,7 @@ def to_offers(offers, lg, event_key, observed_at, resolver=None):
             event_id=event_id, event_ref=o.get("event_name"), player_id=pid, player_name=o["player"],
             player_key=names.key(o["player"]), team=None, stat=o["market"], source_stat=o.get("stat_label") or "",
             scope=PERIOD_SCOPE[o["period"]], line=float(o["line"]), sides=quotes,
-            variant=("ladder_rung" if o["provider"] == "bovada" and o.get("market_type") == "alternate"
+            variant=("ladder_rung" if o["provider"] in RUNG_BOOKS and o.get("market_type") == "alternate"
                      else "main" if o.get("market_type") == "standard" else "alternate"),
             promotional=o.get("market_type") == "promo", availability=status, rule_version=RULE,
             listed_start_utc=o.get("start"), listed_time_kind="start", source_updated_at=upd,

@@ -5765,6 +5765,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, __import__("workspace_api").line_timing(), headers={"Cache-Control": "no-store"})
             if u.path == "/admin/lol" and self.authed(q.get("token")):    # admin LoL board / match tables / cards (not released)
                 return self.send(200, (WEB / "lol_admin.html").read_bytes(), "text/html; charset=utf-8")
+            if u.path == "/admin/dota/release.json" and self.authed(q.get("token")):
+                # dr-1209 owner tools: the release-check run (state, last output) and the saved DOTA-REL-1 summary
+                return self.send(200, {"run": __import__("dota_release_run").status(), "latest": dota_release_status()},
+                                 headers={"Cache-Control": "no-store"})
             if u.path == "/admin/dota/capture.json" and self.authed(q.get("token")):
                 # owner tools: Dota line capture / forecast worker health (counts and timings only; never on member pages)
                 return self.send(200, __import__("dota_forecast_worker").admin_status(), headers={"Cache-Control": "no-store"})
@@ -7139,6 +7143,15 @@ class Handler(BaseHTTPRequestHandler):
                 if n > 4096:
                     self.close_connection = True
             return self.send(200, smoke_ns_purge())
+        if u.path == "/admin/dota/release_run":          # dr-1209: run the DOTA-REL-1 check now (wall clock only, one at a time)
+            if not self.authed(None):                    # X-Admin-Token header only, checked before any body
+                self.close_connection = True
+                return self.send(403, {"error": "forbidden"})
+            if n:
+                self.rfile.read(min(n, 4096))
+                if n > 4096:
+                    self.close_connection = True
+            return self.send(200, __import__("dota_release_run").start())
         if u.path == "/admin/storage/comparison_trim":   # storage-1123 E3: X-Admin-Token header only, checked before the body
             import storage_ops                           # is read; dry run unless the JSON body says "dry_run": false
             if not self.authed(None):
@@ -7311,6 +7324,13 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # Phase 4, no keys needed (owner: "why do i have to turn them on in render")
               "SCOUT_BOOK_SLEEPER", "SCOUT_BOOK_DABBLE", "SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS", "SCOUT_MARKET_TOOLS",
               "SCOUT_GENIE_PERSONA", "SCOUT_ADMIN_COVERAGE",
+              # owner 2026-12-09 "I need more DFS boards" (dfs-1, dfs_platforms.py): Sleeper / Dabble rows graded by the PrizePicks /
+              # Underdog rules on their own board tab, never on a slip; a side its own payout prices past 65% is held (cap-3). Render "0" on
+              # either turns that platform back to view-only rows.
+              "SCOUT_DFS_SLEEPER", "SCOUT_DFS_DABBLE",
+              # owner 2026-12-09 "I need more DFS boards" (dfs-2): the Splash and EPICK boards. Each needs its poller flag AND its
+              # board flag; Render "0" on either is the rollback (that platform then does not exist on this server)
+              "SCOUT_BOOK_SPLASH", "SCOUT_DFS_SPLASH", "SCOUT_BOOK_EPICK", "SCOUT_DFS_EPICK",
               # owner 2026-11-05 "Turn everything on": competitor-spec board fixes, line history, +EV board, slip header v2.
               # SCOUT_PARITY_PREFS = Kelly sizing as a % of bankroll (display only, never a grader stake).
               "SCOUT_PARITY_EDGE", "SCOUT_PARITY_EV_BAND", "SCOUT_PARITY_HIT_SAMPLES", "SCOUT_PARITY_HIT_SORT",

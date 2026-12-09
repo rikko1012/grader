@@ -44,6 +44,8 @@ def roles_env(env, monkeypatch):
     writes it, sports "ro" on the compact rows. brandr / Guigo have no source; brandr carries a stat-read AWP chip."""
     for k in server.DEFAULT_ON:                                  # the flags production runs (as the card tests)
         monkeypatch.setenv(k, "1")
+    for k in ("SCOUT_BOOK_SPLASH", "SCOUT_DFS_SPLASH", "SCOUT_BOOK_EPICK", "SCOUT_DFS_EPICK"):   # dfs-2 boards read the network
+        monkeypatch.delenv(k, raising=False)
     bp.reset(); wb.reset()
     monkeypatch.setattr(bp, "start", lambda d: False)
     for r in env.rows:

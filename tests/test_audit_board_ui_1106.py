@@ -31,7 +31,7 @@ def live(env, monkeypatch):
     """The production flags (server.DEFAULT_ON) and the new board (SCOUT_WORKSPACE_V2); extra books off (they need the network)."""
     for k in server.DEFAULT_ON:
         monkeypatch.setenv(k, "1")
-    for k in ("SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS", "SCOUT_BOOK_SLEEPER", "SCOUT_BOOK_DABBLE"):
+    for k in ("SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS", "SCOUT_BOOK_SLEEPER", "SCOUT_BOOK_DABBLE", "SCOUT_BOOK_SPLASH", "SCOUT_DFS_SPLASH", "SCOUT_BOOK_EPICK", "SCOUT_DFS_EPICK"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("SCOUT_WORKSPACE_V2", "1")
     env.sports.boards.update(boards())

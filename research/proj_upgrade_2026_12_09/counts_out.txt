@@ -1,0 +1,33 @@
+loaded board rows 32233 standard settled 28750
+
+== FIT: rows 18553, matches 457, days 2026-10-20..2026-11-21
+  by prop/scope [(('hs', '1'), 149), (('hs', '12'), 7914), (('hs', '123'), 180), (('kills', '1'), 231), (('kills', '12'), 9871), (('kills', '123'), 208)]
+  by book [('prizepicks', 7153), ('underdog', 11400)]
+  pick == sign(lam-line): 17600 of 18553
+  live Over share 47.2
+  SH   w=0.5: kills rows 10310, covered 4462 (43%), matches 404, flips 489 (to Over 217, to Under 272), staked flips 6
+  SH   w=1.0: kills rows 10310, covered 4462 (43%), matches 404, flips 1422 (to Over 658, to Under 764), staked flips 396
+  TT   w=0.5: kills rows 10310, covered 4462 (43%), matches 404, flips 326 (to Over 202, to Under 124), staked flips 4
+  TT   w=1.0: kills rows 10310, covered 4462 (43%), matches 404, flips 771 (to Over 477, to Under 294), staked flips 82
+  SHp  w=0.5: kills rows 10310, covered 4462 (43%), matches 404, flips 1259 (to Over 611, to Under 648), staked flips 341
+  SHp  w=1.0: kills rows 10310, covered 4462 (43%), matches 404, flips 1860 (to Over 904, to Under 956), staked flips 694
+  HK   w=0.5: hs rows 8243, covered 5333 (65%), matches 451, flips 428 (to Over 286, to Under 142), staked flips 27
+  HK   w=1.0: hs rows 8243, covered 5333 (65%), matches 451, flips 1326 (to Over 712, to Under 614), staked flips 372
+  HKp  w=0.5: hs rows 8243, covered 5007 (61%), matches 447, flips 433 (to Over 274, to Under 159), staked flips 19
+  HKp  w=1.0: hs rows 8243, covered 5007 (61%), matches 447, flips 987 (to Over 524, to Under 463), staked flips 200
+
+== TEST: rows 10197, matches 271, days 2026-11-22..2026-12-09
+  by prop/scope [(('hs', '1'), 624), (('hs', '12'), 3996), (('hs', '123'), 29), (('kills', '1'), 684), (('kills', '12'), 4832), (('kills', '123'), 32)]
+  by book [('prizepicks', 3853), ('underdog', 6344)]
+  pick == sign(lam-line): 9655 of 10197
+  live Over share 49.3
+  SH   w=0.5: kills rows 5548, covered 2292 (41%), matches 241, flips 257 (to Over 123, to Under 134), staked flips 2
+  SH   w=1.0: kills rows 5548, covered 2292 (41%), matches 241, flips 741 (to Over 333, to Under 408), staked flips 183
+  TT   w=0.5: kills rows 5548, covered 2292 (41%), matches 241, flips 196 (to Over 104, to Under 92), staked flips 0
+  TT   w=1.0: kills rows 5548, covered 2292 (41%), matches 241, flips 426 (to Over 238, to Under 188), staked flips 47
+  SHp  w=0.5: kills rows 5548, covered 2292 (41%), matches 241, flips 664 (to Over 309, to Under 355), staked flips 176
+  SHp  w=1.0: kills rows 5548, covered 2292 (41%), matches 241, flips 986 (to Over 439, to Under 547), staked flips 361
+  HK   w=0.5: hs rows 4649, covered 3046 (66%), matches 265, flips 234 (to Over 176, to Under 58), staked flips 19
+  HK   w=1.0: hs rows 4649, covered 3046 (66%), matches 265, flips 679 (to Over 393, to Under 286), staked flips 209
+  HKp  w=0.5: hs rows 4649, covered 2865 (62%), matches 264, flips 228 (to Over 153, to Under 75), staked flips 21
+  HKp  w=1.0: hs rows 4649, covered 2865 (62%), matches 264, flips 545 (to Over 294, to Under 251), staked flips 132

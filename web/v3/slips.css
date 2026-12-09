@@ -471,3 +471,37 @@ html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg>.sb-read>
   html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg>.sb-read>:is(small,.sc-grade,.sb-stake){margin:0}
   html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg>:is(.u-leg-notes,.u-leg-advice,.u-problems,.u-below){order:2}
 }
+/* ------------------------------------------------------------------ ui-1209 (SCOUT_AUTOBUILD_1209, default off): Auto-build reads */
+/* each generated leg: its board letter (or Lean wording), stake and bump, as the board row reads */
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card li .h-gen-read{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:5px 0 1px;font:inherit}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card li .h-gen-read::first-letter{text-transform:none}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card li .h-gen-read .sc-grade{font:600 12.5px/1 var(--sc-font)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card li .h-gen-read .sc-grade--lean{font-weight:500}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card li .h-gen-read .h-gen-stake{color:var(--sc-text)!important;font:500 12.5px/1 var(--sc-font)!important}
+html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card li .h-gen-read .h-bump{text-transform:none}
+/* the batch's side split, its most-used player and the one-click spread */
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-mix{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;margin:0 0 14px;padding:12px 14px;border-radius:var(--sc-r-lg);
+  background:linear-gradient(100deg,color-mix(in srgb,var(--sc-accent) 10%,var(--sc-s1)),var(--sc-s1) 70%);box-shadow:var(--sc-ring)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-sides{display:inline-flex;align-items:center;gap:6px;color:var(--sc-muted);font:400 12.5px/1 var(--sc-font)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-sides b{display:inline-flex;align-items:center;height:26px;padding:0 10px;border-radius:999px;font:600 13px/1 var(--sc-font);font-variant-numeric:tabular-nums;
+  color:var(--sc-text);background:color-mix(in srgb,var(--sc-text) 6%,transparent);box-shadow:inset 0 0 0 1px var(--sc-edge)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-sides b.h-gen-u::before{content:"\25BC";margin-right:5px;font-size:9px;color:var(--sc-accent)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-sides b.h-gen-o::before{content:"\25B2";margin-right:5px;font-size:9px;color:var(--sc-accent)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-top{color:var(--sc-muted);font:400 13px/1.35 var(--sc-font)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-top b{color:var(--sc-text);font-weight:600}
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-act{display:inline-flex;flex-direction:column;align-items:flex-start;gap:3px;min-height:40px;padding:8px 14px;border:0;border-radius:var(--sc-r-md);cursor:pointer;
+  background:var(--sc-cta-bg);color:var(--sc-cta-ink);font:600 13.5px/1.1 var(--sc-font);text-align:left;transition:transform var(--sc-fast) var(--sc-ease)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-act:hover{transform:translateY(-1px)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-act:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px}
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-act small{font:400 11.5px/1.2 var(--sc-font);opacity:.72}
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-mix>.h-gen-act{margin-left:auto}
+/* a short batch: the ways to fill it, from the server's own counts */
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-fix{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 14px 14px}
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-fix-h{width:100%;color:var(--sc-text);font:600 13px/1.3 var(--sc-font)}
+/* each sport box: its open PrizePicks / Underdog lines now */
+html[data-ui-v3] #u-hub #hub-generation-sports .h-gen-n{margin-left:7px;padding-left:7px;border-left:1px solid var(--sc-edge);color:var(--sc-muted);font:500 11.5px/1 var(--sc-font);font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-generation-sports .h-gen-n[data-zero="true"]{color:var(--sc-poor)}
+@media (max-width:640px){
+  html[data-ui-v3] #u-hub #hub-studio-section .h-gen-mix>.h-gen-act{margin-left:0;width:100%}
+  html[data-ui-v3] #u-hub #hub-studio-section .h-gen-fix .h-gen-act{width:100%}
+}
