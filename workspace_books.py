@@ -130,9 +130,14 @@ def match(subj, o, rule=None):
     if not found:
         return None, "player not on the board"
     if rule and rule.get("team") == "not listed":
-        # dfs-2 (EPICK lists no player team): the offer's game must be the board's match; two board players of that name in
-        # that match are left out (never a guess between them)
-        same = [v for v in found.values() if _same_event(v, o, rule.get("start_tolerance_s", 5400))]
+        # dfs-2 (EPICK lists no player team): the board player's team must be one of the offer's game's two teams AND that game
+        # must be the board's match (NFL slates share kickoffs: a start alone never decides); two board players of that name
+        # in that match are left out (never a guess between them)
+        teams = set(o.get("event_teams") or ())
+        in_game = {k: v for k, v in found.items() if k[1] and k[1] in teams}
+        if not in_game:
+            return None, "team not in this game"
+        same = [v for v in in_game.values() if _same_event(v, o, rule.get("start_tolerance_s", 5400))]
         if not same:
             return None, "another match"
         if len(same) > 1:

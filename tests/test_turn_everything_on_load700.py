@@ -44,6 +44,8 @@ def default_on(monkeypatch):
     server.apply_default_flags(env)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
+    for k in ("SCOUT_BOOK_SPLASH", "SCOUT_DFS_SPLASH", "SCOUT_BOOK_EPICK", "SCOUT_DFS_EPICK"):   # dfs-2 boards read the network
+        monkeypatch.delenv(k, raising=False)
     monkeypatch.delenv("SCOUT_LETTER_CONTAINMENT", raising=False)
     workspace_api.reset(); wb.reset(); we._FAIR.clear(); we._LEGS.clear(); lh.reset()
     yield

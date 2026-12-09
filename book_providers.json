@@ -225,7 +225,7 @@
       "board_only": true,
       "sports": ["nba", "nfl"],
       "match": {"team": "not listed", "event": "same teams or same start", "start_tolerance_s": 5400,
-                "note": "EPICK lists no player team, so a line joins a board record only when its game is the board's match (the same two teams by its own team codes, or a start within start_tolerance_s); two board players of that name in that match are left out and counted."},
+                "note": "EPICK lists no player team, so a line joins a board record only when that board player's team is one of the game's two teams (EPICK's own codes: WAS, IND ...) and the game is the board's match (the same two teams, or a start within start_tolerance_s); a start alone never decides. Two board players of that name in that match are left out and counted."},
       "price_comparable": false,
       "price_label": "ProphetX price",
       "price_note": "An exchange order-book price per side (priceFormats.decimal, before ProphetX's fee). Shown as that price, never in the +EV or arbitrage math.",

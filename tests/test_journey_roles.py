@@ -231,6 +231,8 @@ def prod(env, monkeypatch):
     roles(monkeypatch)
     for k in server.DEFAULT_ON:
         monkeypatch.setenv(k, "1")
+    for k in ("SCOUT_BOOK_SPLASH", "SCOUT_DFS_SPLASH", "SCOUT_BOOK_EPICK", "SCOUT_DFS_EPICK"):   # dfs-2 boards read the network
+        monkeypatch.delenv(k, raising=False)
     monkeypatch.delenv("SCOUT_UPGRADE", raising=False)
     monkeypatch.setenv("SPORTS_UI_ALLOW", server.sports_allow_id(OWNER))
     return env

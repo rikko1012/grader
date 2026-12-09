@@ -293,6 +293,9 @@ def test_epick_match_is_the_game_never_a_later_one_or_a_namesake():
     assert wb.match(wb.subjects([later]), h, rule) == (None, "another match")
     twin = board_rec("Tyrese Haliburton", "WAS", "2026-12-11T00:00:00+00:00", 15.5)
     assert wb.match(wb.subjects([today, twin]), h, rule) == (None, "two board players share this name")
+    # a namesake on another team at the same kickoff never copies a read (a start alone never decides)
+    other = board_rec("Tyrese Haliburton", "BOS", "2026-12-11T00:00:00+00:00", 15.5, teams=("BOS", "NYK"))
+    assert wb.match(wb.subjects([other]), h, rule) == (None, "team not in this game")
     # Splash uses Dabble's rule: the board team and the board's game
     s = next(o for o in bp.parse_splash(load("splash_nba.json"), NOW, splash_stats(), {"nba": "nba"})[0] if o["player"] == "Trae Young" and o["stat"] == "points")
     ty = board_rec("Trae Young", "WAS", "2026-12-10T10:00:00+00:00", 16.5)
@@ -386,21 +389,31 @@ def _cs2_on(monkeypatch, pid):
 
 
 def _member_bytes(env):
+    """The PrizePicks / Underdog board records (both routes), /me's features and the CS2 market-edge doc (minus its build time)."""
     import server
+    import workspace_market_edge as wme
     server._RESULTS.clear()
+    wb.reset()
     out = {}
-    for route in ("board", "me", "board?sport=cs2"):
+    for route in ("board", "board?sport=cs2"):
         st, doc = get(env, route)
         assert st == 200, route
-        out[route] = json.dumps(doc, sort_keys=True, default=str)
+        out[route] = json.dumps(doc["records"], sort_keys=True, default=str)
+    st, doc = get(env, "me")
+    assert st == 200
+    out["me"] = json.dumps(doc["features"], sort_keys=True, default=str)
+    st, edge = wme.build(server, "cs2")
+    assert st == 200
+    edge.pop("as_of", None)
+    out["edge"] = json.dumps(edge, sort_keys=True, default=str)
     return out
 
 
 def test_flags_off_is_the_base_branch_and_flags_on_leave_prizepicks_underdog_unchanged(env, monkeypatch):
     import server
     import workspace_api
-    import workspace_market_edge as wme
     now = time.time()
+    monkeypatch.setenv("SCOUT_MARKET_EDGE", "1")
     off = _member_bytes(env)
     snap_off = workspace_api.snapshot(server)["body"]
     for pid in ("splash", "epick"):
@@ -411,17 +424,15 @@ def test_flags_off_is_the_base_branch_and_flags_on_leave_prizepicks_underdog_unc
     assert _member_bytes(env) == off and bp.features() is None
     # everything on, with a live-looking feed on both platforms
     all_on(monkeypatch)
-    monkeypatch.setenv("SCOUT_MARKET_EDGE", "1")
     for pid in ("splash", "epick"):
         _cs2_on(monkeypatch, pid)
     bp.state("splash").update(at=now, offers=_cs2_offer("splash", 38.5, 0.52, 0.48, now))
     bp.state("epick").update(at=now, offers=_cs2_offer("epick", 38.5, 1.9, 1.9, now))
     on = _member_bytes(env)
-    for route in ("board", "board?sport=cs2"):
+    for route in ("board", "board?sport=cs2", "edge"):
         assert on[route] == off[route], route                                     # PrizePicks / Underdog bytes unchanged
     assert workspace_api.snapshot(server)["body"] == snap_off
-    me = json.loads(on["me"])
-    assert [x["id"] for x in me["features"]["extra_books"]] == ["splash", "epick"]
+    assert [x["id"] for x in json.loads(on["me"])["extra_books"]] == ["splash", "epick"]
     # their own tabs: graded rows, never on a slip; the market-edge column and the Ask tab's other lines never list them
     rec_ = records(env)
     ud = rec_[("vargo", "underdog")]["scout"]
@@ -432,12 +443,11 @@ def test_flags_off_is_the_base_branch_and_flags_on_leave_prizepicks_underdog_unc
         v = doc["records"][0]
         assert v["offer"]["slip"] is False and v["extra"]["graded"] == dp.VERSION
         assert (v["scout"]["side"], v["scout"]["grade"], v["scout"]["units"]) == (ud["side"], ud["grade"], ud["units"])
-    st, edge = wme.build(server, "cs2")
-    assert st == 200 and "splash" not in json.dumps(edge) and "epick" not in json.dumps(edge)
+    assert '"splash"' not in on["edge"] and '"epick"' not in on["edge"]          # ("prizepicks" contains 'epick')
     board_rec_ = next(r for r in json.loads(workspace_api.snapshot(server)["body"])["records"] if r["player"]["name"] == "vargo")
     assert not any(x["platform"] in ("splash", "epick") for x in wb.prop_lines(server, "cs2", board_rec_))
     st, doc = get(env, "generate?platform=underdog&type=standard&slips=4&picks=2&sports=cs2")
-    assert st == 200 and "splash" not in json.dumps(doc).lower() and "epick" not in json.dumps(doc).lower()
+    assert st == 200 and '"splash' not in json.dumps(doc).lower() and '"epick' not in json.dumps(doc).lower()
 
 
 def test_a_held_side_on_the_board_tab_and_its_card(env, monkeypatch):
