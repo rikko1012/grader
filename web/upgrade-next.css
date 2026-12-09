@@ -953,7 +953,12 @@ html[data-ui=next] #u-hub .h-card .h-tile .h-dota-avg{font-size:11px}
     competing with the side, chance and grade. The row reserves its space. */
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr.h-row[data-record]:has(>.h-c-scout .h-below-alt){position:relative;padding-bottom:22px}
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-scout .h-below.h-below-alt{position:absolute;bottom:3px;right:58px;white-space:nowrap;width:auto;margin:0;padding:0;border:0}
- html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table:not(.h-by-player)>tbody>tr[data-record]:has(.h-long-name){grid-template-areas:'player player lines add' 'market line scout add';grid-template-columns:minmax(0,1fr) 56px 80px 44px;padding-top:2px;padding-bottom:2px}
- html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table:not(.h-by-player)>tbody>tr[data-record]>.h-c-player.h-nba-nfl .h-player{margin:0;padding:0;min-height:44px}
- html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-long-name .h-player b{font-size:14px;line-height:1.15}
+ /* the long-name layout: names over 24 characters (NBA / NFL) and, on any sport with multi-word names, a name that would break
+    inside a word in the compact row (.h-name-fit, measured after paint by upgrade-hub.js fitNames, phone-ui-1209) */
+ html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table:not(.h-by-player)>tbody>tr[data-record]:has(>.h-c-player:is(.h-long-name,.h-name-fit)){grid-template-areas:'player player lines add' 'market line scout add';grid-template-columns:minmax(0,1fr) 56px 80px 44px;padding-top:2px;padding-bottom:2px}
+ html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table:not(.h-by-player)>tbody>tr[data-record]>.h-c-player:is(.h-nba-nfl,.h-name-fit) .h-player{margin:0;padding:0;min-height:44px}
+ html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>:is(.h-long-name,.h-name-fit) .h-player b{font-size:14px;line-height:1.15}
+ /* ...and its 2px bottom padding (it comes later) dropped the 22px the eligibility note reserves above: 'Below break-even' sat on
+    'No grade yet' at 320px (phone-ui-1209). A long-name row with the note keeps the note's space. */
+ html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table:not(.h-by-player)>tbody>tr.h-row[data-record]:has(>.h-c-player:is(.h-long-name,.h-name-fit)):has(>.h-c-scout .h-below-alt){padding-bottom:22px}
 }
