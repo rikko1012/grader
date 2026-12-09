@@ -187,7 +187,8 @@
     seen.className = 'sc-seen';
     seen.setAttribute('aria-hidden', 'true');   /* the hub's own cell text (kept, visually hidden) stays the accessible copy */
     var c = checked(m[2]), px = [];
-    td.querySelectorAll(':scope>small.h-book-price-summary').forEach(function (x) { px.push(x.textContent.trim()); });
+    /* one price is one unit ("Over -108", a no-break space): the phone meta wraps between prices, never between a side and its number */
+    td.querySelectorAll(':scope>small.h-book-price-summary').forEach(function (x) { px.push(x.textContent.trim().replace(/\s+/g, ' ')); });
     seen.innerHTML = '<b>' + V.esc(label) + '</b>' + (c ? '<i> · </i><span>' + V.esc(c) + '</span>' : '') +
       (px.length ? '<span class="sc-seen-px"> · ' + V.esc(px.join(' · ')) + '</span>' : '');
     b.insertAdjacentElement('afterend', seen);

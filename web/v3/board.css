@@ -732,3 +732,38 @@ html[data-ui-v3] #u-hub .sc-bd-skel .sc-sk.c{width:32px;height:32px;border-radiu
      it was (the extra area lies in the row's own top padding and the gap above the market line). */
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-player{padding-block:12px!important;margin-block:-12px!important}
 }
+
+/* ---- ft-1209 (2026-12-09): phone / tablet card footer never overlaps ---- */
+/* Line 4 holds the meta (book · checked N min ago · a sportsbook's Over -108 · Under -122) beside the controls (Compare "5 books",
+   "+52 props", watch, add). The meta's parts were each nowrap with no break between them, so the whole meta was one unbreakable line
+   that ran out of its area under the controls (live NBA board at 375px, 2026-11-29). It now wraps inside its own area: between its
+   parts first ("checked N min ago" and each price stay whole while they fit; board.js joins a price's side and number with a no-break
+   space), inside a part only when that part alone is wider than the area. Nothing is cut. The grid areas are unchanged, so a row
+   whose meta already fits looks exactly as before; the desktop table (1101px+) is untouched. */
+@media (max-width:1100px){
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td.h-c-line>.sc-seen{min-width:0;max-width:100%;overflow-wrap:anywhere}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .sc-seen>*{white-space:normal!important;overflow-wrap:anywhere}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .sc-seen>span:not(.sc-seen-px){display:inline-block;max-width:100%}
+}
+/* The controls never shrink below their own width (their cells had min-width:0, so on a 320px phone the Compare chip overflowed its
+   squeezed track to the left, over the meta). Below 360px line 4's controls do not fit beside line 3's shared tracks, so there the
+   meta takes its own full line and the controls sit on the line under it, at the right (Compare may use the empty tracks on its left).
+   A phone row that also carries a sportsbook's prices (.sc-seen-px) does the same up to 480px: its meta then reads as one line
+   instead of three short ones beside the controls. */
+@media (max-width:1100px){
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td:is(.h-c-compare,.h-c-watch,.h-c-add){min-width:auto}
+}
+@media (max-width:359px){
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record],html[data-ui-v3] #u-hub.h-cols #hub-table>tbody>tr[data-record],
+  html[data-ui-v3] #u-hub #hub-table.h-has-edge>tbody>tr[data-record],html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record].h-nohits{
+    grid-template-areas:"pl pl pl pl sd sd sd sd" "mk mk mk mk mk mk mk mk" "ln ln pj pj pj gr gr gr" "hi hi hi hi hi ed ed ed" "nt nt nt nt nt nt nt nt" "me me me me me me me me" "cp cp cp cp cp mo st ad"!important}
+  html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record],html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record].h-nohits{
+    grid-template-areas:"pl pl pl pl sd sd sd sd" "mk mk mk mk mk mk mk mk" "ln ln pj pj pj gr gr gr" "hi hi hi hi hi ed ed ed" "mx mx mx mx mx mx mx mx" "nt nt nt nt nt nt nt nt" "me me me me me me me me" "cp cp cp cp cp mo st ad"!important}
+}
+@media (max-width:480px){
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]:has(.sc-seen-px),html[data-ui-v3] #u-hub.h-cols #hub-table>tbody>tr[data-record]:has(.sc-seen-px),
+  html[data-ui-v3] #u-hub #hub-table.h-has-edge>tbody>tr[data-record]:has(.sc-seen-px),html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record].h-nohits:has(.sc-seen-px){
+    grid-template-areas:"pl pl pl pl sd sd sd sd" "mk mk mk mk mk mk mk mk" "ln ln pj pj pj gr gr gr" "hi hi hi hi hi ed ed ed" "nt nt nt nt nt nt nt nt" "me me me me me me me me" "cp cp cp cp cp mo st ad"!important}
+  html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record]:has(.sc-seen-px),html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record].h-nohits:has(.sc-seen-px){
+    grid-template-areas:"pl pl pl pl sd sd sd sd" "mk mk mk mk mk mk mk mk" "ln ln pj pj pj gr gr gr" "hi hi hi hi hi ed ed ed" "mx mx mx mx mx mx mx mx" "nt nt nt nt nt nt nt nt" "me me me me me me me me" "cp cp cp cp cp mo st ad"!important}
+}
