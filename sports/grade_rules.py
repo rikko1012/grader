@@ -169,14 +169,15 @@ def mvlean_demotes(side, line, open_line):
     return mv is not None and mv > MV_THRESHOLD
 
 
-def shown_letter(league, r, letter):
+def shown_letter(league, r, letter, mvlean=True):
     """The letter the board showed for a settled record row r (lean, line, forecast_at, mv_open, model, calfb): 'Lean'
     when cf-1 (r["calfb"]: the board showed this forecast as a calibration-fallback Lean - sports/model/shown.py
     shown_cf, written only for forecasts first shown under cf-1) or mvlean-1 demoted it, else `letter`. The record's
-    Grades table AND its recent list use it, so both match the board."""
+    Grades table AND its recent list use it, so both match the board. mvlean=False: the letter before mvlean-1 (the
+    admin preview's baseline; cf-1 still applies)."""
     if letter in ("A", "B", "C") and r.get("calfb"):
         return "Lean"
-    if letter in ("A", "B", "C") and league == "nba" and (r.get("model") or "sm-1") == "sm-1" \
+    if mvlean and letter in ("A", "B", "C") and league == "nba" and (r.get("model") or "sm-1") == "sm-1" \
             and mvlean_active(league, r.get("forecast_at")) \
             and mvlean_demotes(r.get("lean"), r.get("line"), r.get("mv_open")):
         return "Lean"
@@ -267,6 +268,148 @@ def mark_quote(league, row, q, x, opens, forecast_at=None):
 
 
 _LETTER_RANK = {"A": 0, "B": 1, "C": 2}
+
+
+# ------------------------------------------------------------------------------- mvlean-1 preview (admin, read-only)
+# The owner asked for a board preview before any board-wide grading change. These helpers answer "what would mvlean-1
+# do?" WHATEVER NBA_MVLEAN1 / NBA_MVLEAN1_FROM say: the same guards as mark_quote / shown_letter minus the activation
+# test (mvlean_active), the same move_toward / mvlean_demotes / OpenLines. They never change a quote, letter or record.
+PREVIEW_VERSION = "mvlean-preview-1"
+PREVIEW_EXAMPLES = 50
+
+
+def preview_letter(x):
+    """The letter a quote's signal x carries BEFORE mvlean-1: gr0 when mvlean-1 itself demoted it (x.mr), else gr. (gr0
+    alone is not enough: pb-1 and cf-1 also write it, and their Lean is the letter members see.)"""
+    if not x:
+        return None
+    return x.get("gr0") if x.get("mr") == MVLEAN_VERSION else x.get("gr")
+
+
+def preview_quote(league, row, q, opens):
+    """One board quote under mvlean-1 regardless of the flag: None when the rule cannot act on it (not NBA, held, no side,
+    no A-C letter before the rule, not a pick'em quote); else {"letter", "side", "line", "open", "mv", "demote"} - open /
+    mv None when no sm-1 forecast opened this (event, player, stat, platform) (mark_quote leaves such a quote alone)."""
+    x = q.get("x") or {}
+    if league != "nba" or not x or x.get("b") or not x.get("ln") or q.get("platform") not in PICKEM:
+        return None
+    letter = preview_letter(x)
+    if letter not in _LETTER_RANK:
+        return None
+    op = opens.get(row.get("event_id"), row.get("player_id"), row.get("stat"), q.get("platform")) if opens else None
+    if op is None and x.get("mr") == MVLEAN_VERSION:
+        op = (x.get("mo"), None)                 # the rule already ran (flag on): the open line it used
+    open_line = op[0] if op else None
+    mv = move_toward(x["ln"], q.get("line"), open_line)
+    return {"letter": letter, "side": x["ln"], "line": q.get("line"), "open": open_line,
+            "mv": None if mv is None else round(mv, 3), "demote": mvlean_demotes(x["ln"], q.get("line"), open_line)}
+
+
+def _wlp():
+    return {"n": 0, "wins": 0, "losses": 0, "pushes": 0}
+
+
+def _wlp_add(b, res):
+    b["n"] += 1
+    b["wins"] += res == "win"
+    b["losses"] += res == "loss"
+    b["pushes"] += res == "push"
+
+
+def _wlp_done(b):
+    w, l_ = b["wins"], b["losses"]
+    return dict(b, hit_rate=round(w / (w + l_), 4) if w + l_ else None)
+
+
+class BoardPreview:
+    """Counts of the current board's lettered NBA pick'em quotes that mvlean-1 would show as Lean (preview_quote)."""
+
+    def __init__(self, league, opens):
+        self.league, self.opens = league, opens
+        self.lettered = 0
+        self.no_open = 0
+        self.demoted = 0
+        self.by = {k: {} for k in ("letter", "stat", "platform", "side")}
+        self.examples = []
+
+    def add_rows(self, rows):
+        for r in rows:
+            for q in r.get("quotes") or ():
+                self.add(r, q)
+
+    def add(self, row, q):
+        p = preview_quote(self.league, row, q, self.opens)
+        if p is None:
+            return None
+        self.lettered += 1
+        self.no_open += p["open"] is None
+        keys = {"letter": p["letter"], "stat": row.get("stat"), "platform": q.get("platform"), "side": p["side"]}
+        for dim, k in keys.items():
+            b = self.by[dim].setdefault(str(k), {"lettered": 0, "would_lean": 0})
+            b["lettered"] += 1
+            b["would_lean"] += bool(p["demote"])
+        if p["demote"]:
+            self.demoted += 1
+            self.examples.append({"player": row.get("player"), "player_id": row.get("player_id"),
+                                  "event_id": row.get("event_id"), "stat": row.get("stat"),
+                                  "platform": q.get("platform"), "record_id": q.get("record_id"), "side": p["side"],
+                                  "line": p["line"], "open_line": p["open"], "mv": p["mv"], "letter": p["letter"]})
+        return p
+
+    def result(self):
+        ex = sorted(self.examples, key=lambda e: (-(e["mv"] or 0), str(e["player"]), str(e["stat"]),
+                                                  str(e["platform"]), str(e["record_id"])))
+        return {"rule": MVLEAN_VERSION, "threshold": MV_THRESHOLD,
+                "scope": "board quotes members see now: NBA PrizePicks / Underdog main quotes with a Grader side and an "
+                         "A-C letter before mvlean-1 (held quotes left out)",
+                "lettered": self.lettered, "no_open_line": self.no_open, "would_lean": self.demoted,
+                "would_keep": self.lettered - self.demoted,
+                "would_lean_share": round(self.demoted / self.lettered, 4) if self.lettered else None,
+                "by": {dim: {k: dict(v, kept=v["lettered"] - v["would_lean"]) for k, v in sorted(d.items())}
+                       for dim, d in self.by.items()},
+                "examples": ex[:PREVIEW_EXAMPLES], "examples_total": len(ex)}
+
+
+class RecordPreview:
+    """The settled NBA record (rp-2: one row per game x player x stat, the rows results_public's Grades table scores)
+    under mvlean-1 regardless of the flag: letters it would have demoted and W-L-P of demoted vs kept letters, split by
+    side, inside a settled-at window. Fed the row and its letter before mvlean-1 (the first shown grade)."""
+
+    def __init__(self, since, until=None):
+        self.since, self.until = since, until
+        self.rows = 0
+        self.no_open = 0
+        self.cut = {k: {s: _wlp() for s in ("all", "over", "under")} for k in ("demoted", "kept")}
+        self.by_letter = {g: {"demoted": _wlp(), "kept": _wlp()} for g in _LETTER_RANK}
+
+    def add(self, r, letter):
+        """r = a record row (lean, line, mv_open, lean_result, settled_at, model); letter = its letter before the rule."""
+        if letter not in _LETTER_RANK or (r.get("model") or "sm-1") != "sm-1":
+            return None
+        sa = r.get("settled_at") or ""
+        if sa < self.since or (self.until and sa > self.until):
+            return None
+        side, res = r.get("lean"), r.get("lean_result")
+        self.rows += 1
+        self.no_open += r.get("mv_open") is None
+        k = "demoted" if mvlean_demotes(side, r.get("line"), r.get("mv_open")) else "kept"
+        _wlp_add(self.cut[k]["all"], res)
+        if side in ("over", "under"):
+            _wlp_add(self.cut[k][side], res)
+        _wlp_add(self.by_letter[letter][k], res)
+        return k == "demoted"
+
+    def result(self):
+        return {"rule": MVLEAN_VERSION, "threshold": MV_THRESHOLD, "window": {"settled_from": self.since,
+                                                                              "settled_to": self.until},
+                "scope": "settled NBA record rows (rp-2 one per game x player x stat, the rows the Grades table scores), "
+                         "sm-1 rows with an A-C first shown grade (sh-2 as-shown letter, else the research letter with "
+                         "cf-1); open line = the first sm-1 forecast of the row's single pick'em book",
+                "lettered": self.rows, "no_open_line": self.no_open,
+                "would_demote": self.cut["demoted"]["all"]["n"],
+                "demoted": {s: _wlp_done(b) for s, b in self.cut["demoted"].items()},
+                "kept": {s: _wlp_done(b) for s, b in self.cut["kept"].items()},
+                "by_letter": {g: {k: _wlp_done(b) for k, b in d.items()} for g, d in self.by_letter.items()}}
 
 
 def feature_best(league, rows):
