@@ -62,3 +62,22 @@ passes G0, G4, G5, G7. Full numbers: `results_fit.json`, `results_test.json`.
    review, the Dec 4 grade checks) likely read live CS2 outcomes inside Nov 22 - Dec 9 in aggregate. It was not a blind window
    for the board as a whole. **Round 11 has now read it: the next CS2 projection test must be scored on forward matches only
    (starts after this commit).**
+
+## Round-9 forward review: R2_m1_0u (Map 1 staked -> 0U), scored 2026-12-09
+
+Registered 2026-11-21 (FACTOR_AUDIT round 9: forward review at >= 100 staked Map 1 lines over >= 5 matches). Scorer
+`r2_m1_forward.py` (committed before scoring) runs the FROZEN rule file (sha256 `cabf07b5...` checked against
+`audit_1121/round2/cs2/FREEZE.sha256`) and the frozen round-1/2 judge helpers (`scored`, `pops`, `summ`, `boot_delta`, imported
+unchanged). Forward rows: unit_main rebuilt from this pull (first grade per line, deduped across books), starts Nov 22 - Dec 9
+(after round 9's holdout). Floor met: 533 staked Map 1 lines / 39 matches. Caveat: unit_main is rebuilt from the pick log by
+the same definition, not by the original audit_1121 builder. Since Nov 30 (units on all props) the staked population is
+larger, so this is a different stake regime from the one the rule was found on.
+
+| population | base W-L (hit) | rule W-L (hit) | delta [95% day-clustered] p | match-clustered | Over share | bad days (of 18 counted) | per day |
+|---|---|---|---|---|---|---|---|
+| STAKED (primary) | 2,055-1,532 (57.29%) | 1,819-1,313 (58.08%) | +0.79 [-0.14, +2.36], p 0.13 | [+0.12, +1.53], p 0.02 | 53.5 -> 54.1 | 5 -> 5 | 201.5 -> 174.8 |
+| gated-out Map 1 staked | 236-219 (51.87%) | | | | | | |
+
+**Verdict: does not pass** (gate 1: day-clustered p 0.13, and no fewer bad days; gates 2-3 pass). The match-clustered
+interval is above 0 but it is the secondary cluster in that registration. No change. The Map 1 gate would also collide with
+the Nov 30 owner decision (stakes on every prop), so a future pass would still be an owner call.

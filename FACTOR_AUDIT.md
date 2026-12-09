@@ -467,3 +467,7 @@ FIT Oct 20 - Nov 21 (w in {0.5, 1} chosen there), TEST Nov 22 - Dec 9 at real PP
 | TT team total (diagnostic) | -0.10 | +0.11 [-0.48, +0.70] (w 1: staked -0.84 [-1.51, -0.20]) | | not eligible |
 
 No candidate demonstrated a reliable improvement; nothing promoted, no flag, no tag change.
+
+Round-9 forward review scored the same day (R2_m1_0u, frozen rule + frozen judge, starts Nov 22 - Dec 9, 533 staked Map 1
+lines / 39 matches): staked 57.29% -> 58.08%, +0.79 [-0.14, +2.36] day-clustered, p 0.13; bad days 5 -> 5; gated-out Map 1
+staked 236-219 (51.9%). **Does not pass**; no change. Details in the round-11 RESULTS.md.
