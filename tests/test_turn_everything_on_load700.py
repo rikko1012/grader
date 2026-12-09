@@ -1,7 +1,8 @@
 """700 members at once with the running server's DEFAULT_ON applied (owner 2026-11-05 "Turn everything on": parity board fixes,
 Kelly % prefs, line history, +EV board, slip header v2) and letter containment left OFF: each member opens /me, the CS2 board, the
 +EV board, a card with its line history (line?book=...), Slip Studio's generate (PrizePicks and Underdog, CS2 and LoL), the slip
-adder and a PrizePicks slip recheck. No 5xx, one shared board build per window, one shared generate build per option set, PrizePicks
+adder, a PrizePicks slip recheck and a dfs-2 board tab (Splash or EPICK, both default ON, fed fixture offers: the poller never runs
+here, so a live-looking feed is put in its state). No 5xx, one shared board build per window, one shared generate build per option set, PrizePicks
 payouts on the verified table, CS2 letters exactly as the grader wrote them. Fixture upstreams only.
 
 A refused connect (Windows WinError 10061 when the accept backlog is momentarily full) is retried a few times: it is the client OS
@@ -15,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+import book_providers as bp
 import server
 import whop_auth
 import workspace_api
@@ -23,6 +25,9 @@ import workspace_books as wb
 import workspace_linehist as lh
 from tests.test_workspace_api import env, API, records, pair, idem  # noqa: F401
 from tests.workspace_fixture import leg_of
+from tests.test_dfs_more_1209 import _cs2_offer, _cs2_on
+
+DFS2 = ("splash", "epick")
 
 GEN = [
     "generate?platform=prizepicks&type=power&picks=2&slips=8&sports=cs2",
@@ -44,9 +49,19 @@ def default_on(monkeypatch):
     server.apply_default_flags(env)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
+    for k in ("SCOUT_BOOK_SPLASH", "SCOUT_DFS_SPLASH", "SCOUT_BOOK_EPICK", "SCOUT_DFS_EPICK"):   # dfs-2: production ships these ON
+        assert env.get(k) == "1", k
     monkeypatch.delenv("SCOUT_LETTER_CONTAINMENT", raising=False)
     workspace_api.reset(); wb.reset(); we._FAIR.clear(); we._LEGS.clear(); lh.reset()
+    bp.reset()
+    monkeypatch.setattr(bp, "start", lambda data_dir: False)                      # never a provider request from a test
+    now = time.time()
+    for pid in DFS2:                     # the fixture board is CS2 only: let both list CS2 and give each a fresh one-line feed
+        _cs2_on(monkeypatch, pid)
+    bp.state("splash").update(at=now, offers=_cs2_offer("splash", 38.5, 0.52, 0.48, now))
+    bp.state("epick").update(at=now, offers=_cs2_offer("epick", 38.5, 1.9, 1.9, now))
     yield
+    bp.reset()
 
 
 def _send(port, method, path, headers, body=None, tries=6):
@@ -98,6 +113,15 @@ def test_700_members_at_once_with_everything_on(big_queue, env, default_on, monk
         return real_gen(srv, o)
     monkeypatch.setattr(workspace_api, "_build", counted)
     monkeypatch.setattr(workspace_api, "_generate", counted_gen)
+    xbuilds, real_xb = {}, wb.build
+
+    def counted_xb(srv, sport, pid):
+        with lock:
+            xbuilds[(sport, pid)] = xbuilds.get((sport, pid), 0) + 1
+        return real_xb(srv, sport, pid)
+    monkeypatch.setattr(wb, "build", counted_xb)
+
+    xdocs = {}
 
     def member(i):
         out, ev, gen = [], None, None
@@ -106,6 +130,11 @@ def test_700_members_at_once_with_everything_on(big_queue, env, default_on, monk
         for p in ("me", "board", "pickem-ev", f"line?book=underdog&id={cards[i % len(cards)]}"):
             st, _ = _send(env.port, "GET", API + p, cookie)
             out.append(st)
+        pid = DFS2[i % 2]                                                          # dfs-2 board tab, both platforms
+        st, raw = _send(env.port, "GET", API + f"book-board?sport=cs2&book={pid}", cookie)
+        out.append(st)
+        if st == 200 and i < 2:
+            xdocs[pid] = json.loads(raw)
         st, raw = _send(env.port, "GET", API + GEN[i % len(GEN)], cookie)
         out.append(st)
         if st == 200 and i < len(GEN):
@@ -129,8 +158,13 @@ def test_700_members_at_once_with_everything_on(big_queue, env, default_on, monk
             if gen:
                 docs[gen[0]] = gen[1]
     took = time.time() - t0
-    assert codes.count(200) == len(codes) == 700 * 7, {c: codes.count(c) for c in set(codes)}
+    assert codes.count(200) == len(codes) == 700 * 8, {c: codes.count(c) for c in set(codes)}
     assert builds[0] <= 2, builds
+    for pid in DFS2:                     # one shared build per (sport, platform) per TTL window, never one per member
+        assert 1 <= xbuilds.get(("cs2", pid), 0) <= int(took // wb.TTL) + 2, (pid, xbuilds, took)
+        d = xdocs[pid]
+        assert d["platforms"][pid]["graded"] is True and d["records"] and all(r["offer"]["slip"] is False for r in d["records"])
+        assert d["records"][0]["scout"]["grade"] in {recs[("vargo", b)]["scout"]["grade"] for b in ("underdog", "prizepicks")}   # a board row's own letter
     assert len(gens) == len(GEN) and all(n == 1 for n in gens.values()), gens                # one shared generate build per option set
     assert evs and all((e.get("payout") or {}).get("multiple") == 3.0 for e in evs), evs[:2]     # verified PrizePicks table
     pp2 = docs[0]

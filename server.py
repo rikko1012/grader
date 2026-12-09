@@ -7328,6 +7328,9 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # Underdog rules on their own board tab, never on a slip; a side its own payout prices past 65% is held (cap-3). Render "0" on
               # either turns that platform back to view-only rows.
               "SCOUT_DFS_SLEEPER", "SCOUT_DFS_DABBLE",
+              # owner 2026-12-09 "I need more DFS boards" (dfs-2): the Splash and EPICK boards. Each needs its poller flag AND its
+              # board flag; Render "0" on either is the rollback (that platform then does not exist on this server)
+              "SCOUT_BOOK_SPLASH", "SCOUT_DFS_SPLASH", "SCOUT_BOOK_EPICK", "SCOUT_DFS_EPICK",
               # owner 2026-11-05 "Turn everything on": competitor-spec board fixes, line history, +EV board, slip header v2.
               # SCOUT_PARITY_PREFS = Kelly sizing as a % of bankroll (display only, never a grader stake).
               "SCOUT_PARITY_EDGE", "SCOUT_PARITY_EV_BAND", "SCOUT_PARITY_HIT_SAMPLES", "SCOUT_PARITY_HIT_SORT",

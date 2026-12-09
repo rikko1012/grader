@@ -1,0 +1,519 @@
+{
+ "data": [
+  {
+   "object": "prop",
+   "id": "prop_6b1975619f2406db58b161fdf32fe634",
+   "status": "active",
+   "league": "nba",
+   "type": "assists",
+   "type_display": "Assists",
+   "entity_name": "Trae Young",
+   "entity_id": "0e198280-5e16-441d-b1a9-69fb2a285e89",
+   "game_id": "094e9221-d8e6-41fc-9e95-fb39c9fe0656",
+   "game_start": 1796947200000,
+   "team_id": "ace3596e-2225-4226-965e-96e70182705b",
+   "line": 8.5,
+   "over_probability": 0.52,
+   "under_probability": 0.48,
+   "pick_config": {
+    "options": [
+     {
+      "direction": "over",
+      "direction_display": "More",
+      "probability": 0.52
+     },
+     {
+      "direction": "under",
+      "direction_display": "Less",
+      "probability": 0.48
+     }
+    ]
+   },
+   "use_team_image": false,
+   "related_props": [
+    {
+     "object": "standalone_prop",
+     "id": "prop_6b1975618dd7003648a817877af5c8da",
+     "status": "active",
+     "league": "nba",
+     "type": "points",
+     "type_display": "Points",
+     "entity_name": "Trae Young",
+     "entity_id": "0e198280-5e16-441d-b1a9-69fb2a285e89",
+     "game_id": "094e9221-d8e6-41fc-9e95-fb39c9fe0656",
+     "game_start": 1796947200000,
+     "team_id": "ace3596e-2225-4226-965e-96e70182705b",
+     "line": 16.5,
+     "over_probability": 0.5,
+     "under_probability": 0.5,
+     "pick_config": {
+      "options": [
+       {
+        "direction": "over",
+        "direction_display": "More",
+        "probability": 0.5
+       },
+       {
+        "direction": "under",
+        "direction_display": "Less",
+        "probability": 0.5
+       }
+      ]
+     },
+     "use_team_image": false
+    },
+    {
+     "object": "standalone_prop",
+     "id": "prop_6b1975613aae6b57969957cd2cbce102",
+     "status": "active",
+     "league": "nba",
+     "type": "three_points_made",
+     "type_display": "3-PT Made",
+     "entity_name": "Trae Young",
+     "entity_id": "0e198280-5e16-441d-b1a9-69fb2a285e89",
+     "game_id": "094e9221-d8e6-41fc-9e95-fb39c9fe0656",
+     "game_start": 1796947200000,
+     "team_id": "ace3596e-2225-4226-965e-96e70182705b",
+     "line": 2.5,
+     "over_probability": 0.4,
+     "under_probability": 0.6,
+     "pick_config": {
+      "options": [
+       {
+        "direction": "over",
+        "direction_display": "More",
+        "probability": 0.4
+       },
+       {
+        "direction": "under",
+        "direction_display": "Less",
+        "probability": 0.6
+       }
+      ]
+     },
+     "use_team_image": false
+    }
+   ],
+   "has_more_related": false
+  },
+  {
+   "object": "prop",
+   "id": "prop_6b197561732bee546a3a8fc3e7de6374",
+   "status": "active",
+   "league": "nba",
+   "type": "points",
+   "type_display": "Points",
+   "entity_name": "Anthony Davis",
+   "entity_id": "f198f959-5018-4570-be45-8e03280cc1a1",
+   "game_id": "094e9221-d8e6-41fc-9e95-fb39c9fe0656",
+   "game_start": 1796947200000,
+   "team_id": "ace3596e-2225-4226-965e-96e70182705b",
+   "line": 24.5,
+   "over_probability": 0.5,
+   "under_probability": 0.5,
+   "pick_config": {
+    "options": [
+     {
+      "direction": "over",
+      "direction_display": "More",
+      "probability": 0.5
+     },
+     {
+      "direction": "under",
+      "direction_display": "Less",
+      "probability": 0.5
+     }
+    ]
+   },
+   "use_team_image": false,
+   "related_props": [
+    {
+     "object": "standalone_prop",
+     "id": "prop_6b197561bc02afa67d26ec83872020de",
+     "status": "active",
+     "league": "nba",
+     "type": "rebounds",
+     "type_display": "Rebounds",
+     "entity_name": "Anthony Davis",
+     "entity_id": "f198f959-5018-4570-be45-8e03280cc1a1",
+     "game_id": "094e9221-d8e6-41fc-9e95-fb39c9fe0656",
+     "game_start": 1796947200000,
+     "team_id": "ace3596e-2225-4226-965e-96e70182705b",
+     "line": 11.5,
+     "over_probability": 0.47,
+     "under_probability": 0.53,
+     "pick_config": {
+      "options": [
+       {
+        "direction": "over",
+        "direction_display": "More",
+        "probability": 0.47
+       },
+       {
+        "direction": "under",
+        "direction_display": "Less",
+        "probability": 0.53
+       }
+      ]
+     },
+     "use_team_image": false
+    }
+   ],
+   "has_more_related": false
+  },
+  {
+   "object": "prop",
+   "id": "prop_6b1947aceaa53884258f8a79693bd209",
+   "status": "active",
+   "league": "nba",
+   "type": "three_points_made",
+   "type_display": "3-PT Made",
+   "entity_name": "Michael Porter Jr.",
+   "entity_id": "56c771ea-765e-4ec6-8c2e-cce7698e2935",
+   "game_id": "da1cac51-a80e-477d-95e5-a4de32645dc9",
+   "game_start": 1796949000000,
+   "team_id": "ae1b3964-0c1c-47bb-996f-22151c11ae4f",
+   "line": 3.5,
+   "over_probability": 0.49,
+   "under_probability": 0.51,
+   "pick_config": {
+    "options": [
+     {
+      "direction": "over",
+      "direction_display": "More",
+      "probability": 0.49
+     },
+     {
+      "direction": "under",
+      "direction_display": "Less",
+      "probability": 0.51
+     }
+    ]
+   },
+   "use_team_image": false,
+   "related_props": [
+    {
+     "object": "standalone_prop",
+     "id": "prop_6b1947aca3af4c3cf8a3b9f113dc4f8c",
+     "status": "active",
+     "league": "nba",
+     "type": "points",
+     "type_display": "Points",
+     "entity_name": "Michael Porter Jr.",
+     "entity_id": "56c771ea-765e-4ec6-8c2e-cce7698e2935",
+     "game_id": "da1cac51-a80e-477d-95e5-a4de32645dc9",
+     "game_start": 1796949000000,
+     "team_id": "ae1b3964-0c1c-47bb-996f-22151c11ae4f",
+     "line": 22.5,
+     "over_probability": 0.5,
+     "under_probability": 0.5,
+     "pick_config": {
+      "options": [
+       {
+        "direction": "over",
+        "direction_display": "More",
+        "probability": 0.5
+       },
+       {
+        "direction": "under",
+        "direction_display": "Less",
+        "probability": 0.5
+       }
+      ]
+     },
+     "use_team_image": false
+    },
+    {
+     "object": "standalone_prop",
+     "id": "prop_6b1947acac3700a1507334f3fa7639b1",
+     "status": "active",
+     "league": "nba",
+     "type": "rebounds",
+     "type_display": "Rebounds",
+     "entity_name": "Michael Porter Jr.",
+     "entity_id": "56c771ea-765e-4ec6-8c2e-cce7698e2935",
+     "game_id": "da1cac51-a80e-477d-95e5-a4de32645dc9",
+     "game_start": 1796949000000,
+     "team_id": "ae1b3964-0c1c-47bb-996f-22151c11ae4f",
+     "line": 6.5,
+     "over_probability": 0.48,
+     "under_probability": 0.52,
+     "pick_config": {
+      "options": [
+       {
+        "direction": "over",
+        "direction_display": "More",
+        "probability": 0.48
+       },
+       {
+        "direction": "under",
+        "direction_display": "Less",
+        "probability": 0.52
+       }
+      ]
+     },
+     "use_team_image": false
+    }
+   ],
+   "has_more_related": false
+  },
+  {
+   "object": "prop",
+   "id": "prop_6b1947acff229b008d28bf4b9127ec2b",
+   "status": "active",
+   "league": "nba",
+   "type": "rebounds",
+   "type_display": "Rebounds",
+   "entity_name": "Zion Williamson",
+   "entity_id": "05aa9b3f-232d-4bfe-9fb8-9f3249eb6f04",
+   "game_id": "da1cac51-a80e-477d-95e5-a4de32645dc9",
+   "game_start": 1796949000000,
+   "team_id": "a44ed66f-deaa-4822-a34c-fde71c23369b",
+   "line": 5.5,
+   "over_probability": 0.53,
+   "under_probability": 0.47,
+   "pick_config": {
+    "options": [
+     {
+      "direction": "over",
+      "direction_display": "More",
+      "probability": 0.53
+     },
+     {
+      "direction": "under",
+      "direction_display": "Less",
+      "probability": 0.47
+     }
+    ]
+   },
+   "use_team_image": false,
+   "related_props": [
+    {
+     "object": "standalone_prop",
+     "id": "prop_6b1947aca53b670ff44ee455864d7b94",
+     "status": "active",
+     "league": "nba",
+     "type": "points",
+     "type_display": "Points",
+     "entity_name": "Zion Williamson",
+     "entity_id": "05aa9b3f-232d-4bfe-9fb8-9f3249eb6f04",
+     "game_id": "da1cac51-a80e-477d-95e5-a4de32645dc9",
+     "game_start": 1796949000000,
+     "team_id": "a44ed66f-deaa-4822-a34c-fde71c23369b",
+     "line": 22.5,
+     "over_probability": 0.5,
+     "under_probability": 0.5,
+     "pick_config": {
+      "options": [
+       {
+        "direction": "over",
+        "direction_display": "More",
+        "probability": 0.5
+       },
+       {
+        "direction": "under",
+        "direction_display": "Less",
+        "probability": 0.5
+       }
+      ]
+     },
+     "use_team_image": false
+    }
+   ],
+   "has_more_related": false
+  }
+ ],
+ "included": {
+  "games": [
+   {
+    "id": "da1cac51-a80e-477d-95e5-a4de32645dc9",
+    "name": "New Orleans Pelicans vs Brooklyn Nets",
+    "league": "nba",
+    "start_date": 1796949000000,
+    "status": "SCHEDULED",
+    "home": {
+     "league": "nba",
+     "id": "ae1b3964-0c1c-47bb-996f-22151c11ae4f",
+     "alias": "BKN",
+     "points": 0,
+     "record": {
+      "wins": 7,
+      "losses": 15
+     },
+     "primary_color": "#000000",
+     "icon_url": "https://res.cloudinary.com/splashsports/image/upload/d_static:icons:teams:nba:default.png,e_trim/f_auto,q_auto,c_limit,w_256/v1793302321/static/icons/teams/nba/bkn.png"
+    },
+    "away": {
+     "league": "nba",
+     "id": "a44ed66f-deaa-4822-a34c-fde71c23369b",
+     "alias": "NOP",
+     "points": 0,
+     "record": {
+      "wins": 7,
+      "losses": 17
+     },
+     "primary_color": "#001641",
+     "icon_url": "https://res.cloudinary.com/splashsports/image/upload/d_static:icons:teams:nba:default.png,e_trim/f_auto,q_auto,c_limit,w_256/v1793302324/static/icons/teams/nba/no.png"
+    },
+    "state": {
+     "type": "basketball",
+     "sport": "basketball",
+     "league": "nba",
+     "quarter": 1,
+     "clock": "00:00",
+     "phase": "pregame"
+    }
+   },
+   {
+    "id": "094e9221-d8e6-41fc-9e95-fb39c9fe0656",
+    "name": "Indiana Pacers vs Washington Wizards",
+    "league": "nba",
+    "start_date": 1796947200000,
+    "status": "SCHEDULED",
+    "home": {
+     "league": "nba",
+     "id": "ace3596e-2225-4226-965e-96e70182705b",
+     "alias": "WAS",
+     "points": 0,
+     "record": {
+      "wins": 8,
+      "losses": 15
+     },
+     "primary_color": "#002b5c",
+     "icon_url": "https://res.cloudinary.com/splashsports/image/upload/d_static:icons:teams:nba:default.png,e_trim/f_auto,q_auto,c_limit,w_256/v1793302326/static/icons/teams/nba/was.png"
+    },
+    "away": {
+     "league": "nba",
+     "id": "26e7335e-f11a-41f0-b3db-7d402c023434",
+     "alias": "IND",
+     "points": 0,
+     "record": {
+      "wins": 9,
+      "losses": 14
+     },
+     "primary_color": "#002d62",
+     "icon_url": "https://res.cloudinary.com/splashsports/image/upload/d_static:icons:teams:nba:default.png,e_trim/f_auto,q_auto,c_limit,w_256/v1793302322/static/icons/teams/nba/ind.png"
+    },
+    "state": {
+     "type": "basketball",
+     "sport": "basketball",
+     "league": "nba",
+     "quarter": 1,
+     "clock": "00:00",
+     "phase": "pregame"
+    }
+   }
+  ],
+  "teams": [
+   {
+    "id": "ae1b3964-0c1c-47bb-996f-22151c11ae4f",
+    "name": "Nets",
+    "league": "nba",
+    "alias": "BKN",
+    "market": "Brooklyn",
+    "primary_color": "#000000",
+    "icon_url": "https://res.cloudinary.com/splashsports/image/upload/d_static:icons:teams:nba:default.png,e_trim/f_auto,q_auto,c_limit,w_256/v1793302321/static/icons/teams/nba/bkn.png"
+   },
+   {
+    "id": "26e7335e-f11a-41f0-b3db-7d402c023434",
+    "name": "Pacers",
+    "league": "nba",
+    "alias": "IND",
+    "market": "Indiana",
+    "primary_color": "#002d62",
+    "icon_url": "https://res.cloudinary.com/splashsports/image/upload/d_static:icons:teams:nba:default.png,e_trim/f_auto,q_auto,c_limit,w_256/v1793302322/static/icons/teams/nba/ind.png"
+   },
+   {
+    "id": "a44ed66f-deaa-4822-a34c-fde71c23369b",
+    "name": "Pelicans",
+    "league": "nba",
+    "alias": "NOP",
+    "market": "New Orleans",
+    "primary_color": "#001641",
+    "icon_url": "https://res.cloudinary.com/splashsports/image/upload/d_static:icons:teams:nba:default.png,e_trim/f_auto,q_auto,c_limit,w_256/v1793302324/static/icons/teams/nba/no.png"
+   },
+   {
+    "id": "ace3596e-2225-4226-965e-96e70182705b",
+    "name": "Wizards",
+    "league": "nba",
+    "alias": "WAS",
+    "market": "Washington",
+    "primary_color": "#002b5c",
+    "icon_url": "https://res.cloudinary.com/splashsports/image/upload/d_static:icons:teams:nba:default.png,e_trim/f_auto,q_auto,c_limit,w_256/v1793302326/static/icons/teams/nba/was.png"
+   }
+  ],
+  "entities": [
+   {
+    "id": "f198f959-5018-4570-be45-8e03280cc1a1",
+    "name": "Anthony Davis",
+    "current_team_id": "ace3596e-2225-4226-965e-96e70182705b",
+    "league": "nba",
+    "player_details": {
+     "first_name": "Anthony",
+     "last_name": "Davis",
+     "abbreviated_name": "A.Davis",
+     "status": "ACT",
+     "league": "nba",
+     "position": "PF",
+     "jersey_number": "23"
+    }
+   },
+   {
+    "id": "56c771ea-765e-4ec6-8c2e-cce7698e2935",
+    "name": "Michael Porter Jr.",
+    "current_team_id": "ae1b3964-0c1c-47bb-996f-22151c11ae4f",
+    "league": "nba",
+    "player_details": {
+     "first_name": "Michael",
+     "last_name": "Porter",
+     "abbreviated_name": "M.Porter",
+     "status": "ACT",
+     "league": "nba",
+     "position": "SF",
+     "jersey_number": "17"
+    }
+   },
+   {
+    "id": "0e198280-5e16-441d-b1a9-69fb2a285e89",
+    "name": "Trae Young",
+    "current_team_id": "ace3596e-2225-4226-965e-96e70182705b",
+    "league": "nba",
+    "player_details": {
+     "first_name": "Trae",
+     "last_name": "Young",
+     "abbreviated_name": "T.Young",
+     "status": "ACT",
+     "league": "nba",
+     "position": "PG",
+     "jersey_number": "3"
+    }
+   },
+   {
+    "id": "05aa9b3f-232d-4bfe-9fb8-9f3249eb6f04",
+    "name": "Zion Williamson",
+    "current_team_id": "a44ed66f-deaa-4822-a34c-fde71c23369b",
+    "league": "nba",
+    "player_details": {
+     "first_name": "Zion",
+     "last_name": "Williamson",
+     "abbreviated_name": "Z.Williamson",
+     "status": "ACT",
+     "league": "nba",
+     "position": "PF",
+     "jersey_number": "1"
+    }
+   }
+  ],
+  "leagues": [
+   {
+    "id": "nba",
+    "display_name": "NBA",
+    "icon_url": "https://res.cloudinary.com/splashsports/image/upload/q_auto/f_auto/v1776191534/static/icons/nba.png"
+   }
+  ]
+ },
+ "total": 4,
+ "offset": 0,
+ "limit": 40,
+ "status": "success"
+}

@@ -47,6 +47,8 @@ def test_audit_surfaces_as_owner_and_member(browser, env, size, who, prod, monke
     if prod:                                     # the running server's flag state (server.apply_default_flags runs only as __main__)
         for k in server.DEFAULT_ON:
             monkeypatch.setenv(k, "1")
+        for k in ("SCOUT_BOOK_SPLASH", "SCOUT_DFS_SPLASH", "SCOUT_BOOK_EPICK", "SCOUT_DFS_EPICK"):   # dfs-2 boards read the network
+            monkeypatch.delenv(k, raising=False)
     c = context(browser, env, size, user=who)
     try:
         p = c.new_page()

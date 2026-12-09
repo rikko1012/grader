@@ -1,0 +1,3071 @@
+{
+ "generatedAt": "2026-12-09T18:26:47.847Z",
+ "sportEvents": [
+  {
+   "name": "Gavin Young at Dusan Obradovic",
+   "type": "",
+   "status": "not_started",
+   "eventId": 1704803322,
+   "subType": "",
+   "scheduled": "2026-12-09T10:00:00Z",
+   "sportName": "Tennis",
+   "updatedAt": "2026-12-07T16:46:18.477Z",
+   "competitors": [
+    {
+     "id": 1700073773,
+     "name": "Dusan Obradovic",
+     "side": "home",
+     "country": "",
+     "displayName": "Dusan Obradovic",
+     "abbreviation": "OBRA"
+    },
+    {
+     "id": 1700073341,
+     "name": "Gavin Young",
+     "side": "away",
+     "country": "",
+     "displayName": "Gavin Young",
+     "abbreviation": "YOUN"
+    }
+   ],
+   "displayName": "Gavin Young at Dusan Obradovic",
+   "liveDisabled": false,
+   "tournamentId": 5065,
+   "tournamentName": "ATP Challenger Men Singles"
+  },
+  {
+   "name": "Indiana Pacers at Washington Wizards",
+   "type": "",
+   "status": "not_started",
+   "eventId": 1704804915,
+   "subType": "",
+   "scheduled": "2026-12-11T00:00:00Z",
+   "sportName": "Basketball",
+   "updatedAt": "2026-12-09T12:01:14.341Z",
+   "competitors": [
+    {
+     "id": 1700078340,
+     "name": "Washington Wizards",
+     "side": "home",
+     "country": "",
+     "displayName": "Washington Wizards",
+     "abbreviation": "WAS"
+    },
+    {
+     "id": 1700078323,
+     "name": "Indiana Pacers",
+     "side": "away",
+     "country": "",
+     "displayName": "Indiana Pacers",
+     "abbreviation": "IND"
+    }
+   ],
+   "displayName": "Indiana Pacers at Washington Wizards",
+   "liveDisabled": false,
+   "tournamentId": 132,
+   "tournamentName": "NBA"
+  },
+  {
+   "name": "New York Knicks at Charlotte Hornets",
+   "type": "",
+   "status": "not_started",
+   "eventId": 1704804911,
+   "subType": "",
+   "scheduled": "2026-12-11T00:00:00Z",
+   "sportName": "Basketball",
+   "updatedAt": "2026-12-09T12:01:13.819Z",
+   "competitors": [
+    {
+     "id": 1700078355,
+     "name": "Charlotte Hornets",
+     "side": "home",
+     "country": "",
+     "displayName": "Charlotte Hornets",
+     "abbreviation": "CHA"
+    },
+    {
+     "id": 1700078331,
+     "name": "New York Knicks",
+     "side": "away",
+     "country": "",
+     "displayName": "New York Knicks",
+     "abbreviation": "NYK"
+    }
+   ],
+   "displayName": "New York Knicks at Charlotte Hornets",
+   "liveDisabled": false,
+   "tournamentId": 132,
+   "tournamentName": "NBA"
+  },
+  {
+   "name": "Indianapolis Colts at Philadelphia Eagles",
+   "type": "",
+   "status": "not_started",
+   "eventId": 1700060545,
+   "subType": "",
+   "scheduled": "2026-12-13T18:00:00Z",
+   "sportName": "American Football",
+   "updatedAt": "2026-12-06T18:01:10.963Z",
+   "competitors": [
+    {
+     "id": 1700004939,
+     "name": "Philadelphia Eagles",
+     "side": "home",
+     "country": "",
+     "displayName": "Philadelphia Eagles",
+     "abbreviation": "PHI"
+    },
+    {
+     "id": 1700004960,
+     "name": "Indianapolis Colts",
+     "side": "away",
+     "country": "",
+     "displayName": "Indianapolis Colts",
+     "abbreviation": "IND"
+    }
+   ],
+   "displayName": "Indianapolis Colts at Philadelphia Eagles",
+   "liveDisabled": false,
+   "tournamentId": 31,
+   "tournamentName": "NFL"
+  }
+ ],
+ "markets": [
+  {
+   "eventId": 1704803322,
+   "markets": []
+  },
+  {
+   "eventId": 1704804915,
+   "markets": [
+    {
+     "id": 1700087997,
+     "name": "Tyrese Haliburton Total Points",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_points",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700079092,
+     "updatedAt": "2026-12-09T15:21:05.168Z",
+     "totalFilled": 0,
+     "categoryName": "Points",
+     "totalQuantity": 12,
+     "marketContracts": [
+      {
+       "id": 1700087997,
+       "name": "Fixed total 15.5",
+       "type": "total",
+       "status": "active",
+       "strike": 15.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 15.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 15.5,
+          "marketId": 1700087997,
+          "quantity": 1,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:22.631Z",
+          "contractId": "a481f1d8234ed2b2a2a0ca539d51472f",
+          "displayName": "under 15.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "15.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 15.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 15.5,
+          "marketId": 1700087997,
+          "quantity": 1,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:05:22.631Z",
+          "contractId": "32bf0445b51713896c8e8a97049c38b8",
+          "displayName": "over 15.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "15.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+    },
+    {
+     "id": 1700088031,
+     "name": "Ivica Zubac Total Points",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_points",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078643,
+     "updatedAt": "2026-12-09T15:21:05.168Z",
+     "totalFilled": 0,
+     "categoryName": "Points",
+     "totalQuantity": 12,
+     "marketContracts": [
+      {
+       "id": 1700088031,
+       "name": "Fixed total 12.5",
+       "type": "total",
+       "status": "active",
+       "strike": 12.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 12.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 12.5,
+          "marketId": 1700088031,
+          "quantity": 1,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:22.68Z",
+          "contractId": "b931c9da6163b7c2ad85a6b0d0daee84",
+          "displayName": "under 12.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "12.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 12.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 12.5,
+          "marketId": 1700088031,
+          "quantity": 1,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:05:22.68Z",
+          "contractId": "4d57536e6ecb29225d7f97f0fdd0c432",
+          "displayName": "over 12.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "12.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+    },
+    {
+     "id": 1700088032,
+     "name": "Ivica Zubac Total Rebounds",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_rebounds",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078643,
+     "updatedAt": "2026-12-09T15:21:05.168Z",
+     "totalFilled": 0,
+     "categoryName": "Rebounds",
+     "totalQuantity": 12,
+     "marketContracts": [
+      {
+       "id": 1700088032,
+       "name": "Fixed total 11.5",
+       "type": "total",
+       "status": "active",
+       "strike": 11.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 11.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 11.5,
+          "marketId": 1700088032,
+          "quantity": 1,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:22.68Z",
+          "contractId": "e09ae1598ba21ca10e1cad38aefad76b",
+          "displayName": "under 11.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "11.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 11.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 11.5,
+          "marketId": 1700088032,
+          "quantity": 1,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:05:22.68Z",
+          "contractId": "e7f2d491fd068eed79e00f15086f9859",
+          "displayName": "over 11.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "11.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+    },
+    {
+     "id": 1700088033,
+     "name": "Tyrese Haliburton Total Assists",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_assists",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700079092,
+     "updatedAt": "2026-12-09T15:21:05.168Z",
+     "totalFilled": 0,
+     "categoryName": "Assists",
+     "totalQuantity": 12,
+     "marketContracts": [
+      {
+       "id": 1700088033,
+       "name": "Fixed total 6.5",
+       "type": "total",
+       "status": "active",
+       "strike": 6.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 6.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 6.5,
+          "marketId": 1700088033,
+          "quantity": 1,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:22.631Z",
+          "contractId": "4c894106f93f93150534ea7a1bda19e7",
+          "displayName": "under 6.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "6.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 6.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 6.5,
+          "marketId": 1700088033,
+          "quantity": 1,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:05:22.631Z",
+          "contractId": "b182a96b823d85bb1e59110c738565d1",
+          "displayName": "over 6.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "6.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+    },
+    {
+     "id": 1700100117,
+     "name": "Trae Young Total Points",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_points",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700079060,
+     "updatedAt": "2026-12-09T15:21:05.168Z",
+     "totalFilled": 0,
+     "categoryName": "Points",
+     "totalQuantity": 12,
+     "marketContracts": [
+      {
+       "id": 1700100117,
+       "name": "Fixed total 16.5",
+       "type": "total",
+       "status": "active",
+       "strike": 16.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 16.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 16.5,
+          "marketId": 1700100117,
+          "quantity": 1,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:22.681Z",
+          "contractId": "bc54152afc731dd3b3fa336ee1f2b054",
+          "displayName": "under 16.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "16.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 16.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 16.5,
+          "marketId": 1700100117,
+          "quantity": 1,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:05:23.707Z",
+          "contractId": "61a313542f42dc3ed553e264124a7118",
+          "displayName": "over 16.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "16.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+    },
+    {
+     "id": 1700100119,
+     "name": "AJ Dybantsa Total Points",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_points",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078376,
+     "updatedAt": "2026-12-09T15:21:05.168Z",
+     "totalFilled": 0,
+     "categoryName": "Points",
+     "totalQuantity": 12,
+     "marketContracts": [
+      {
+       "id": 1700100119,
+       "name": "Fixed total 18.5",
+       "type": "total",
+       "status": "active",
+       "strike": 18.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 18.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 18.5,
+          "marketId": 1700100119,
+          "quantity": 1,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:23.707Z",
+          "contractId": "d0aa08d8a8572100129cb121cb304e1e",
+          "displayName": "under 18.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "18.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 18.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 18.5,
+          "marketId": 1700100119,
+          "quantity": 1,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:05:23.707Z",
+          "contractId": "1fc757d12826392aaf5fb4d567eb9a4d",
+          "displayName": "over 18.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "18.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+    },
+    {
+     "id": 1700100128,
+     "name": "AJ Dybantsa Total Points & Rebounds",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_points_rebounds",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078376,
+     "updatedAt": "2026-12-09T15:21:05.168Z",
+     "totalFilled": 0,
+     "categoryName": "Pts + Reb",
+     "totalQuantity": 12,
+     "marketContracts": [
+      {
+       "id": 1700100128,
+       "name": "Fixed total 25.5",
+       "type": "total",
+       "status": "active",
+       "strike": 25.5,
+       "subType": "",
+       "favorite": false,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 25.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 25.5,
+          "marketId": 1700100128,
+          "quantity": 1,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:23.707Z",
+          "contractId": "61f62439cf4560c9da606daaeca05290",
+          "displayName": "under 25.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "25.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 25.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 25.5,
+          "marketId": 1700100128,
+          "quantity": 1,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:05:23.707Z",
+          "contractId": "f5826ff4df51aa093c5e8f270a08fe34",
+          "displayName": "over 25.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "25.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+    },
+    {
+     "id": 1700100133,
+     "name": "AJ Dybantsa Total Rebounds",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_rebounds",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078376,
+     "updatedAt": "2026-12-09T15:21:05.168Z",
+     "totalFilled": 0,
+     "categoryName": "Rebounds",
+     "totalQuantity": 12,
+     "marketContracts": [
+      {
+       "id": 1700100133,
+       "name": "Fixed total 7.5",
+       "type": "total",
+       "status": "active",
+       "strike": 7.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 7.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 7.5,
+          "marketId": 1700100133,
+          "quantity": 1,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:23.707Z",
+          "contractId": "db2c06b89f2c5e126379ca7cd895e8c9",
+          "displayName": "under 7.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "7.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 7.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 7.5,
+          "marketId": 1700100133,
+          "quantity": 1,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:05:23.762Z",
+          "contractId": "5f2af88ea032a46209edbe434d190445",
+          "displayName": "over 7.5",
+          "displayPrice": "-225",
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "7.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+    },
+    {
+     "id": 1700088030,
+     "name": "Tyrese Haliburton Total Three Pointers Made",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_three_pointers_made",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700079092,
+     "updatedAt": "2026-12-09T15:21:05.168Z",
+     "totalFilled": 0,
+     "categoryName": "Threes",
+     "marketContracts": [
+      {
+       "id": 1700088030,
+       "name": "Fixed total 2.5",
+       "type": "total",
+       "status": "active",
+       "strike": 2.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [],
+        []
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+    },
+    {
+     "id": 1700100122,
+     "name": "Trae Young Total Three Pointers Made",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_three_pointers_made",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700079060,
+     "updatedAt": "2026-12-09T15:21:05.168Z",
+     "totalFilled": 0,
+     "categoryName": "Threes",
+     "marketContracts": [
+      {
+       "id": 1700100122,
+       "name": "Fixed total 2.5",
+       "type": "total",
+       "status": "active",
+       "strike": 2.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [],
+        []
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+    },
+    {
+     "id": 219,
+     "name": "Moneyline",
+     "type": "moneyline",
+     "status": "active",
+     "strike": 0,
+     "subType": "moneyline",
+     "favorite": false,
+     "highRisk": false,
+     "playerId": 0,
+     "updatedAt": "2026-12-09T06:34:57.837Z",
+     "selections": [
+      [
+       {
+        "name": "Washington Wizards",
+        "price": 162,
+        "value": 140.51,
+        "strike": 0,
+        "marketId": 219,
+        "quantity": 227.62,
+        "outcomeId": 4,
+        "updatedAt": "2026-12-09T18:19:51.998Z",
+        "contractId": "4aea3ed0e05ac1e319f0ed92415d277c",
+        "displayName": "Washington Wizards +162",
+        "competitorId": 1700078340,
+        "displayPrice": "+162",
+        "priceFormats": {
+         "cents": 38.17,
+         "decimal": 2.62,
+         "american": 162,
+         "probability": 38.17
+        },
+        "adjustedPrice": 157,
+        "adjustedPriceFormats": {
+         "cents": 38.91,
+         "decimal": 2.57,
+         "american": 157,
+         "probability": 38.91
+        },
+        "priceFormatsAfterFee": {
+         "cents": 38.91,
+         "decimal": 2.57,
+         "american": 157,
+         "probability": 38.91
+        }
+       }
+      ],
+      [
+       {
+        "name": "Indiana Pacers",
+        "price": -178,
+        "value": 67.23,
+        "strike": 0,
+        "marketId": 219,
+        "quantity": 39.43,
+        "outcomeId": 5,
+        "updatedAt": "2026-12-09T18:20:04.324Z",
+        "contractId": "56de3566dfb41d8aae19543b7b2e6b2d",
+        "displayName": "Indiana Pacers -178",
+        "competitorId": 1700078323,
+        "displayPrice": "-178",
+        "priceFormats": {
+         "cents": 64.03,
+         "decimal": 1.5618,
+         "american": -178,
+         "probability": 64.03
+        },
+        "adjustedPrice": -188,
+        "adjustedPriceFormats": {
+         "cents": 65.28,
+         "decimal": 1.5319,
+         "american": -188,
+         "probability": 65.28
+        },
+        "priceFormatsAfterFee": {
+         "cents": 65.28,
+         "decimal": 1.5319,
+         "american": -188,
+         "probability": 65.28
+        }
+       }
+      ]
+     ],
+     "totalFilled": 377.38,
+     "categoryName": "Game Lines",
+     "totalQuantity": 1739.19,
+     "sequenceNumber": 1796840119378273000,
+     "quoteVerifiedAt": "2026-12-09T18:20:06.168Z"
+    }
+   ]
+  },
+  {
+   "eventId": 1704804911,
+   "markets": [
+    {
+     "id": 1700086925,
+     "name": "Karl-Anthony Towns Total Rebounds",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_rebounds",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078776,
+     "updatedAt": "2026-12-09T16:36:57.619Z",
+     "totalFilled": 0,
+     "categoryName": "Rebounds",
+     "totalQuantity": 5,
+     "marketContracts": [
+      {
+       "id": 1700086925,
+       "name": "Fixed total 7.5",
+       "type": "total",
+       "status": "active",
+       "strike": 7.5,
+       "subType": "",
+       "favorite": false,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [],
+        [
+         {
+          "name": "over 7.5",
+          "price": -2400,
+          "value": 120,
+          "strike": 7.5,
+          "marketId": 1700086925,
+          "quantity": 5,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T17:42:36.609Z",
+          "contractId": "4bab10df27abca8b3fa251154bb39b11",
+          "displayName": "over 7.5",
+          "displayPrice": "-2400",
+          "priceFormats": {
+           "cents": 96,
+           "decimal": 1.0417,
+           "american": -2400,
+           "probability": 96
+          },
+          "adjustedPrice": -4800,
+          "displayStrike": "7.5",
+          "adjustedPriceFormats": {
+           "cents": 97.96,
+           "decimal": 1.0208,
+           "american": -4800,
+           "probability": 97.96
+          },
+          "priceFormatsAfterFee": {
+           "cents": 97.96,
+           "decimal": 1.0208,
+           "american": -4800,
+           "probability": 97.96
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+    },
+    {
+     "id": 1700086927,
+     "name": "Jalen Brunson Total Assists",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_assists",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078665,
+     "updatedAt": "2026-12-09T16:36:57.619Z",
+     "totalFilled": 0,
+     "categoryName": "Assists",
+     "marketContracts": [
+      {
+       "id": 1700086927,
+       "name": "Fixed total 3.5",
+       "type": "total",
+       "status": "active",
+       "strike": 3.5,
+       "subType": "",
+       "favorite": false,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "2026-12-09T18:20:49.814Z",
+       "selections": [
+        [],
+        [
+         {
+          "name": "over 3.5",
+          "price": -1550,
+          "value": 116.25,
+          "strike": 3.5,
+          "marketId": 1700086927,
+          "quantity": 7.5,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:13:25.332Z",
+          "contractId": "595b3b9a62c09b4303673833ea1da95a",
+          "displayName": "over 3.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 93.94,
+           "decimal": 1.0645,
+           "american": -1550,
+           "probability": 93.94
+          },
+          "adjustedPrice": -2313,
+          "displayStrike": "3.5",
+          "adjustedPriceFormats": {
+           "cents": 95.86,
+           "decimal": 1.0432,
+           "american": -2313,
+           "probability": 95.86
+          },
+          "priceFormatsAfterFee": {
+           "cents": 95.86,
+           "decimal": 1.0432,
+           "american": -2313,
+           "probability": 95.86
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteSourceAt": "2026-12-09T18:13:26.277Z",
+       "sequenceNumber": 1796840005747829000,
+       "quoteReceivedAt": "2026-12-09T18:20:49.610Z",
+       "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+    },
+    {
+     "id": 1700086929,
+     "name": "Karl-Anthony Towns Total Points",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_points",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078776,
+     "updatedAt": "2026-12-09T16:36:57.619Z",
+     "totalFilled": 0,
+     "categoryName": "Points",
+     "totalQuantity": 91.33,
+     "marketContracts": [
+      {
+       "id": 1700086929,
+       "name": "Fixed total 19.5",
+       "type": "total",
+       "status": "active",
+       "strike": 19.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "2026-12-09T18:21:48.320Z",
+       "selections": [
+        [
+         {
+          "name": "under 19.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 19.5,
+          "marketId": 1700086929,
+          "quantity": 1,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:18.054Z",
+          "contractId": "5ddf5ec53612c0ee1d54c07d57ec9624",
+          "displayName": "under 19.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "19.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 19.5",
+          "price": -136,
+          "value": 12.68,
+          "strike": 19.5,
+          "marketId": 1700086929,
+          "quantity": 9.32,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:09:08.609Z",
+          "contractId": "2a840d0f5bfe75409b9954a4c7f18352",
+          "displayName": "over 19.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 57.63,
+           "decimal": 1.7353,
+           "american": -136,
+           "probability": 57.63
+          },
+          "adjustedPrice": -143,
+          "displayStrike": "19.5",
+          "adjustedPriceFormats": {
+           "cents": 58.85,
+           "decimal": 1.6993,
+           "american": -143,
+           "probability": 58.85
+          },
+          "priceFormatsAfterFee": {
+           "cents": 58.85,
+           "decimal": 1.6993,
+           "american": -143,
+           "probability": 58.85
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteSourceAt": "2026-12-09T18:18:48.424Z",
+       "sequenceNumber": 1796840327890697000,
+       "quoteReceivedAt": "2026-12-09T18:21:48.241Z",
+       "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+    },
+    {
+     "id": 1700087333,
+     "name": "Jalen Brunson Total Points & Rebounds",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_points_rebounds",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078665,
+     "updatedAt": "2026-12-09T16:36:57.619Z",
+     "totalFilled": 0,
+     "categoryName": "Pts + Reb",
+     "totalQuantity": 55.67,
+     "marketContracts": [
+      {
+       "id": 1700087333,
+       "name": "Fixed total 29.5",
+       "type": "total",
+       "status": "active",
+       "strike": 29.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "2026-12-09T18:13:12.011Z",
+       "selections": [
+        [
+         {
+          "name": "under 29.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 29.5,
+          "marketId": 1700087333,
+          "quantity": 1,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:16.042Z",
+          "contractId": "d078444b73cb49888661ba79eaa4d271",
+          "displayName": "under 29.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "29.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 29.5",
+          "price": -182,
+          "value": 101.32,
+          "strike": 29.5,
+          "marketId": 1700087333,
+          "quantity": 55.67,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:00:47.119Z",
+          "contractId": "bb81521d5c7d193e9d087fff8d1354a7",
+          "displayName": "over 29.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 64.54,
+           "decimal": 1.5495,
+           "american": -182,
+           "probability": 64.54
+          },
+          "adjustedPrice": -193,
+          "displayStrike": "29.5",
+          "adjustedPriceFormats": {
+           "cents": 65.87,
+           "decimal": 1.5181,
+           "american": -193,
+           "probability": 65.87
+          },
+          "priceFormatsAfterFee": {
+           "cents": 65.87,
+           "decimal": 1.5181,
+           "american": -193,
+           "probability": 65.87
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteSourceAt": "2026-12-09T18:06:36.865Z",
+       "sequenceNumber": 1796839596484759000,
+       "quoteReceivedAt": "2026-12-09T18:13:11.113Z",
+       "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+    },
+    {
+     "id": 1700087335,
+     "name": "Jalen Brunson Total Rebounds & Assists",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_rebounds_assists",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078665,
+     "updatedAt": "2026-12-09T16:36:57.619Z",
+     "totalFilled": 0,
+     "categoryName": "Reb + Ast",
+     "marketContracts": [
+      {
+       "id": 1700087335,
+       "name": "Fixed total 9.5",
+       "type": "total",
+       "status": "active",
+       "strike": 9.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "2026-12-09T18:20:05.099Z",
+       "selections": [
+        [
+         {
+          "name": "under 9.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 9.5,
+          "marketId": 1700087335,
+          "quantity": 1,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:16.042Z",
+          "contractId": "8a8a371b54d47a86dd66dcd92f39912a",
+          "displayName": "under 9.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "9.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 9.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 9.5,
+          "marketId": 1700087335,
+          "quantity": 1,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:05:16.042Z",
+          "contractId": "fb0321bf486d9d7335b822532ae76335",
+          "displayName": "over 9.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "9.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteSourceAt": "2026-12-09T18:09:18.375Z",
+       "sequenceNumber": 1796839757882173000,
+       "quoteReceivedAt": "2026-12-09T18:20:05.045Z",
+       "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+    },
+    {
+     "id": 1700087337,
+     "name": "Jalen Brunson Total Points, Rebounds & Assists",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_points_rebounds_assists",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078665,
+     "updatedAt": "2026-12-09T16:36:57.619Z",
+     "totalFilled": 0,
+     "categoryName": "Pts + Reb + Ast",
+     "marketContracts": [
+      {
+       "id": 1700087337,
+       "name": "Fixed total 36.5",
+       "type": "total",
+       "status": "active",
+       "strike": 36.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "2026-12-09T18:09:40.960Z",
+       "selections": [
+        [
+         {
+          "name": "under 36.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 36.5,
+          "marketId": 1700087337,
+          "quantity": 1,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:16.042Z",
+          "contractId": "ff6dd1d95fcdf1a064dc9f3c9b87541a",
+          "displayName": "under 36.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "36.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 36.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 36.5,
+          "marketId": 1700087337,
+          "quantity": 1,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:05:16.042Z",
+          "contractId": "380107a19e198cdc9b256da49b89b872",
+          "displayName": "over 36.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "36.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteSourceAt": "2026-12-09T18:06:50.761Z",
+       "sequenceNumber": 1796839610309905000,
+       "quoteReceivedAt": "2026-12-09T18:09:40.848Z",
+       "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+    },
+    {
+     "id": 1700087343,
+     "name": "Jalen Brunson Total Points & Assists",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_points_assists",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078665,
+     "updatedAt": "2026-12-09T16:36:57.619Z",
+     "totalFilled": 0,
+     "categoryName": "Pts + Ast",
+     "marketContracts": [
+      {
+       "id": 1700087343,
+       "name": "Fixed total 33.5",
+       "type": "total",
+       "status": "active",
+       "strike": 33.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "2026-12-09T18:17:38.125Z",
+       "selections": [
+        [
+         {
+          "name": "under 33.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 33.5,
+          "marketId": 1700087343,
+          "quantity": 1,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:18.054Z",
+          "contractId": "9a5efa70a20f350793a84d683133f5f3",
+          "displayName": "under 33.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "33.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 33.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 33.5,
+          "marketId": 1700087343,
+          "quantity": 1,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:05:18.054Z",
+          "contractId": "94fb756bca4737de310c5319596cf5ba",
+          "displayName": "over 33.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "33.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteSourceAt": "2026-12-09T18:06:50.78Z",
+       "sequenceNumber": 1796839610336557000,
+       "quoteReceivedAt": "2026-12-09T18:17:38.061Z",
+       "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+    },
+    {
+     "id": 1700100124,
+     "name": "Karl-Anthony Towns Total Three Pointers Made",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_three_pointers_made",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078776,
+     "updatedAt": "2026-12-09T16:36:57.619Z",
+     "totalFilled": 0,
+     "categoryName": "Threes",
+     "marketContracts": [
+      {
+       "id": 1700100124,
+       "name": "Fixed total 1.5",
+       "type": "total",
+       "status": "active",
+       "strike": 1.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "2026-12-09T18:15:22.355Z",
+       "selections": [
+        [
+         {
+          "name": "under 1.5",
+          "price": -225,
+          "value": 2.25,
+          "strike": 1.5,
+          "marketId": 1700100124,
+          "quantity": 1,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:18.054Z",
+          "contractId": "2a39e77f8c7bfe95408e616e8e023771",
+          "displayName": "under 1.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 69.23,
+           "decimal": 1.4444,
+           "american": -225,
+           "probability": 69.23
+          },
+          "adjustedPrice": -241,
+          "displayStrike": "1.5",
+          "adjustedPriceFormats": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          },
+          "priceFormatsAfterFee": {
+           "cents": 70.67,
+           "decimal": 1.4149,
+           "american": -241,
+           "probability": 70.67
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 1.5",
+          "price": -132,
+          "value": 102.97,
+          "strike": 1.5,
+          "marketId": 1700100124,
+          "quantity": 78.01,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:09:08.61Z",
+          "contractId": "3f5ace59e6da05a64d981d29ad92a35b",
+          "displayName": "over 1.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 56.9,
+           "decimal": 1.7576,
+           "american": -132,
+           "probability": 56.9
+          },
+          "adjustedPrice": -138,
+          "displayStrike": "1.5",
+          "adjustedPriceFormats": {
+           "cents": 57.98,
+           "decimal": 1.7246,
+           "american": -138,
+           "probability": 57.98
+          },
+          "priceFormatsAfterFee": {
+           "cents": 57.98,
+           "decimal": 1.7246,
+           "american": -138,
+           "probability": 57.98
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteSourceAt": "2026-12-09T18:09:09.377Z",
+       "sequenceNumber": 1796839748817347000,
+       "quoteReceivedAt": "2026-12-09T18:15:22.282Z",
+       "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+    },
+    {
+     "id": 1700086870,
+     "name": "Jalen Brunson Total Points",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_points",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078665,
+     "updatedAt": "2026-12-09T16:36:57.619Z",
+     "totalFilled": 0,
+     "categoryName": "Points",
+     "marketContracts": [
+      {
+       "id": 1700086870,
+       "name": "Fixed total 26.5",
+       "type": "total",
+       "status": "active",
+       "strike": 26.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [],
+        []
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+    },
+    {
+     "id": 1700086933,
+     "name": "Jalen Brunson Total Three Pointers Made",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_three_pointers_made",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700078665,
+     "updatedAt": "2026-12-09T16:36:57.619Z",
+     "totalFilled": 0,
+     "categoryName": "Threes",
+     "marketContracts": [
+      {
+       "id": 1700086933,
+       "name": "Fixed total 2.5",
+       "type": "total",
+       "status": "active",
+       "strike": 2.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "2026-12-09T17:54:45.013Z",
+       "selections": [
+        [],
+        []
+       ],
+       "categoryName": "",
+       "quoteSourceAt": "2026-12-09T17:31:29.229Z",
+       "sequenceNumber": 1796837488263082000,
+       "quoteReceivedAt": "2026-12-09T17:54:44.948Z",
+       "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+    },
+    {
+     "id": 219,
+     "name": "Moneyline",
+     "type": "moneyline",
+     "status": "active",
+     "strike": 0,
+     "subType": "moneyline",
+     "favorite": false,
+     "highRisk": false,
+     "playerId": 0,
+     "updatedAt": "2026-12-09T17:55:15.832Z",
+     "selections": [
+      [
+       {
+        "name": "Charlotte Hornets",
+        "price": 210,
+        "value": 0.48,
+        "strike": 0,
+        "marketId": 219,
+        "quantity": 55.71,
+        "outcomeId": 4,
+        "updatedAt": "2026-12-09T17:44:54.191Z",
+        "contractId": "9207b055a9e229b6d7a8b21f01efb9d1",
+        "displayName": "Charlotte Hornets +210",
+        "competitorId": 1700078355,
+        "priceFormats": {
+         "cents": 32.26,
+         "decimal": 3.1,
+         "american": 210,
+         "probability": 32.26
+        },
+        "adjustedPrice": 204,
+        "displayStrike": "",
+        "adjustedPriceFormats": {
+         "cents": 32.89,
+         "decimal": 3.04,
+         "american": 204,
+         "probability": 32.89
+        },
+        "priceFormatsAfterFee": {
+         "cents": 32.89,
+         "decimal": 3.04,
+         "american": 204,
+         "probability": 32.89
+        }
+       }
+      ],
+      [
+       {
+        "name": "New York Knicks",
+        "price": -215,
+        "value": 56.01,
+        "strike": 0,
+        "marketId": 219,
+        "quantity": 100.23,
+        "outcomeId": 5,
+        "updatedAt": "2026-12-09T17:52:09.554Z",
+        "contractId": "18e37649bb60739553a105d48b073f6b",
+        "displayName": "New York Knicks -215",
+        "competitorId": 1700078331,
+        "priceFormats": {
+         "cents": 68.25,
+         "decimal": 1.4651,
+         "american": -215,
+         "probability": 68.25
+        },
+        "adjustedPrice": -229,
+        "displayStrike": "",
+        "adjustedPriceFormats": {
+         "cents": 69.6,
+         "decimal": 1.4367,
+         "american": -229,
+         "probability": 69.6
+        },
+        "priceFormatsAfterFee": {
+         "cents": 69.6,
+         "decimal": 1.4367,
+         "american": -229,
+         "probability": 69.6
+        }
+       }
+      ]
+     ],
+     "totalFilled": 418.27,
+     "categoryName": "Game Lines",
+     "quoteSourceAt": "2026-12-09T17:52:10.341Z",
+     "totalQuantity": 1441,
+     "sequenceNumber": 1796838729918745000,
+     "quoteReceivedAt": "2026-12-09T17:55:15.777Z",
+     "quoteVerifiedAt": "2026-12-09T17:52:10.603Z"
+    }
+   ]
+  },
+  {
+   "eventId": 1700060545,
+   "markets": [
+    {
+     "id": 1700053324,
+     "name": "DeVonta Smith Receiving Yards",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_receiving_yards",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700005994,
+     "updatedAt": "2026-12-09T05:49:08.096Z",
+     "totalFilled": 0,
+     "categoryName": "Rec Yards",
+     "totalQuantity": 1627.31,
+     "marketContracts": [
+      {
+       "id": 1700053324,
+       "name": "Fixed total 49.5",
+       "type": "total",
+       "status": "active",
+       "strike": 49.5,
+       "subType": "",
+       "favorite": false,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 49.5",
+          "price": 142,
+          "value": 2.48,
+          "strike": 49.5,
+          "marketId": 1700053324,
+          "quantity": 3.52,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:04:59.664Z",
+          "contractId": "8f580f1f8d4dd5a44029946355c50c0e",
+          "displayName": "under 49.5",
+          "displayPrice": "+142",
+          "priceFormats": {
+           "cents": 41.32,
+           "decimal": 2.42,
+           "american": 142,
+           "probability": 41.32
+          },
+          "adjustedPrice": 137,
+          "displayStrike": "49.5",
+          "adjustedPriceFormats": {
+           "cents": 42.19,
+           "decimal": 2.37,
+           "american": 137,
+           "probability": 42.19
+          },
+          "priceFormatsAfterFee": {
+           "cents": 42.19,
+           "decimal": 2.37,
+           "american": 137,
+           "probability": 42.19
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 49.5",
+          "price": -270,
+          "value": 9.13,
+          "strike": 49.5,
+          "marketId": 1700053324,
+          "quantity": 3.38,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:02:02.95Z",
+          "contractId": "95d2a362da8af4f5972b9add40cefd07",
+          "displayName": "over 49.5",
+          "displayPrice": "-270",
+          "priceFormats": {
+           "cents": 72.97,
+           "decimal": 1.3704,
+           "american": -270,
+           "probability": 72.97
+          },
+          "adjustedPrice": -292,
+          "displayStrike": "49.5",
+          "adjustedPriceFormats": {
+           "cents": 74.49,
+           "decimal": 1.3425,
+           "american": -292,
+           "probability": 74.49
+          },
+          "priceFormatsAfterFee": {
+           "cents": 74.49,
+           "decimal": 1.3425,
+           "american": -292,
+           "probability": 74.49
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "sequenceNumber": 1796839460133807000,
+       "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+    },
+    {
+     "id": 1700053330,
+     "name": "Saquon Barkley Receiving Yards",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_receiving_yards",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700008155,
+     "updatedAt": "2026-12-09T05:49:08.096Z",
+     "totalFilled": 0,
+     "categoryName": "Rec Yards",
+     "totalQuantity": 830.43,
+     "marketContracts": [
+      {
+       "id": 1700053330,
+       "name": "Fixed total 9.5",
+       "type": "total",
+       "status": "active",
+       "strike": 9.5,
+       "subType": "",
+       "favorite": false,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 9.5",
+          "price": -210,
+          "value": 8.46,
+          "strike": 9.5,
+          "marketId": 1700053330,
+          "quantity": 4.03,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:02:04.096Z",
+          "contractId": "e92e66c7b6377c400e91f9ca7e9a354f",
+          "displayName": "under 9.5",
+          "displayPrice": "-210",
+          "priceFormats": {
+           "cents": 67.74,
+           "decimal": 1.4762,
+           "american": -210,
+           "probability": 67.74
+          },
+          "adjustedPrice": -224,
+          "displayStrike": "9.5",
+          "adjustedPriceFormats": {
+           "cents": 69.14,
+           "decimal": 1.4464,
+           "american": -224,
+           "probability": 69.14
+          },
+          "priceFormatsAfterFee": {
+           "cents": 69.14,
+           "decimal": 1.4464,
+           "american": -224,
+           "probability": 69.14
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 9.5",
+          "price": 101,
+          "value": 2.98,
+          "strike": 9.5,
+          "marketId": 1700053330,
+          "quantity": 3.01,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:02:04.096Z",
+          "contractId": "b0b2b4efcdf43a4702570ca6f5d77366",
+          "displayName": "over 9.5",
+          "displayPrice": "+101",
+          "priceFormats": {
+           "cents": 49.75,
+           "decimal": 2.01,
+           "american": 101,
+           "probability": 49.75
+          },
+          "adjustedPrice": -103,
+          "displayStrike": "9.5",
+          "adjustedPriceFormats": {
+           "cents": 50.74,
+           "decimal": 1.9709,
+           "american": -103,
+           "probability": 50.74
+          },
+          "priceFormatsAfterFee": {
+           "cents": 50.74,
+           "decimal": 1.9709,
+           "american": -103,
+           "probability": 50.74
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+    },
+    {
+     "id": 1700053342,
+     "name": "Saquon Barkley Rushing Yards",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_rushing_yards",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700008155,
+     "updatedAt": "2026-12-09T05:49:08.096Z",
+     "totalFilled": 152.36,
+     "categoryName": "Rush Yards",
+     "totalQuantity": 1260.26,
+     "marketContracts": [
+      {
+       "id": 1700053342,
+       "name": "Fixed total 69.5",
+       "type": "total",
+       "status": "active",
+       "strike": 69.5,
+       "subType": "",
+       "favorite": false,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 69.5",
+          "price": -280,
+          "value": 9.94,
+          "strike": 69.5,
+          "marketId": 1700053342,
+          "quantity": 3.55,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:05:00.252Z",
+          "contractId": "f34864489ae4931bf3a783d5c341354e",
+          "displayName": "under 69.5",
+          "displayPrice": "-280",
+          "priceFormats": {
+           "cents": 73.68,
+           "decimal": 1.3571,
+           "american": -280,
+           "probability": 73.68
+          },
+          "adjustedPrice": -303,
+          "displayStrike": "69.5",
+          "adjustedPriceFormats": {
+           "cents": 75.19,
+           "decimal": 1.33,
+           "american": -303,
+           "probability": 75.19
+          },
+          "priceFormatsAfterFee": {
+           "cents": 75.19,
+           "decimal": 1.33,
+           "american": -303,
+           "probability": 75.19
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 69.5",
+          "price": 142,
+          "value": 4.96,
+          "strike": 69.5,
+          "marketId": 1700053342,
+          "quantity": 7.04,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:05:00.252Z",
+          "contractId": "69576ed5e1e336d9b9d3ff4768e8b7c9",
+          "displayName": "over 69.5",
+          "displayPrice": "+142",
+          "priceFormats": {
+           "cents": 41.32,
+           "decimal": 2.42,
+           "american": 142,
+           "probability": 41.32
+          },
+          "adjustedPrice": 137,
+          "displayStrike": "69.5",
+          "adjustedPriceFormats": {
+           "cents": 42.19,
+           "decimal": 2.37,
+           "american": 137,
+           "probability": 42.19
+          },
+          "priceFormatsAfterFee": {
+           "cents": 42.19,
+           "decimal": 2.37,
+           "american": 137,
+           "probability": 42.19
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+    },
+    {
+     "id": 1700053444,
+     "name": "DeVonta Smith Total Receptions",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_receptions",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700005994,
+     "updatedAt": "2026-12-09T05:49:08.096Z",
+     "totalFilled": 0,
+     "categoryName": "Receptions",
+     "totalQuantity": 1009.98,
+     "marketContracts": [
+      {
+       "id": 1700053444,
+       "name": "Fixed total 2.5",
+       "type": "total",
+       "status": "active",
+       "strike": 2.5,
+       "subType": "",
+       "favorite": false,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 2.5",
+          "price": 225,
+          "value": 33.33,
+          "strike": 2.5,
+          "marketId": 1700053444,
+          "quantity": 75,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T17:43:19.159Z",
+          "contractId": "fa592f2d25873dae7dba8c6dd2f7fd30",
+          "displayName": "under 2.5",
+          "displayPrice": "+225",
+          "priceFormats": {
+           "cents": 30.77,
+           "decimal": 3.25,
+           "american": 225,
+           "probability": 30.77
+          },
+          "adjustedPrice": 219,
+          "displayStrike": "2.5",
+          "adjustedPriceFormats": {
+           "cents": 31.35,
+           "decimal": 3.19,
+           "american": 219,
+           "probability": 31.35
+          },
+          "priceFormatsAfterFee": {
+           "cents": 31.35,
+           "decimal": 3.19,
+           "american": 219,
+           "probability": 31.35
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 2.5",
+          "price": -25000,
+          "value": 1250,
+          "strike": 2.5,
+          "marketId": 1700053444,
+          "quantity": 5,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T06:00:25.294Z",
+          "contractId": "bb221ba9c7217dc6800641c6915638c6",
+          "displayName": "over 2.5",
+          "displayPrice": "-25000",
+          "priceFormats": {
+           "cents": 99.6,
+           "decimal": 1.004,
+           "american": -25000,
+           "probability": 99.6
+          },
+          "adjustedPrice": 0,
+          "displayStrike": "2.5"
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+    },
+    {
+     "id": 1700053463,
+     "name": "Saquon Barkley Total Receptions",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_receptions",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700008155,
+     "updatedAt": "2026-12-09T05:49:08.096Z",
+     "totalFilled": 0,
+     "categoryName": "Receptions",
+     "totalQuantity": 1465,
+     "marketContracts": [
+      {
+       "id": 1700053463,
+       "name": "Fixed total 1.5",
+       "type": "total",
+       "status": "active",
+       "strike": 1.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 1.5",
+          "price": -345,
+          "value": 258.75,
+          "strike": 1.5,
+          "marketId": 1700053463,
+          "quantity": 75,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T17:39:37.874Z",
+          "contractId": "169d1cb856606576e62075d2ab0bb5f3",
+          "displayName": "under 1.5",
+          "displayPrice": "-345",
+          "priceFormats": {
+           "cents": 77.53,
+           "decimal": 1.2899,
+           "american": -345,
+           "probability": 77.53
+          },
+          "adjustedPrice": -379,
+          "displayStrike": "1.5",
+          "adjustedPriceFormats": {
+           "cents": 79.12,
+           "decimal": 1.2639,
+           "american": -379,
+           "probability": 79.12
+          },
+          "priceFormatsAfterFee": {
+           "cents": 79.12,
+           "decimal": 1.2639,
+           "american": -379,
+           "probability": 79.12
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 1.5",
+          "price": -420,
+          "value": 840,
+          "strike": 1.5,
+          "marketId": 1700053463,
+          "quantity": 200,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T16:26:34.233Z",
+          "contractId": "14e8d0c08ce948e267f88140bb4a26eb",
+          "displayName": "over 1.5",
+          "displayPrice": "-420",
+          "priceFormats": {
+           "cents": 80.77,
+           "decimal": 1.2381,
+           "american": -420,
+           "probability": 80.77
+          },
+          "adjustedPrice": -469,
+          "displayStrike": "1.5",
+          "adjustedPriceFormats": {
+           "cents": 82.43,
+           "decimal": 1.2132,
+           "american": -469,
+           "probability": 82.43
+          },
+          "priceFormatsAfterFee": {
+           "cents": 82.43,
+           "decimal": 1.2132,
+           "american": -469,
+           "probability": 82.43
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "sequenceNumber": 1796833594326200000,
+       "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+    },
+    {
+     "id": 1700053562,
+     "name": "Jonathan Taylor Rushing Yards",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_rushing_yards",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700006917,
+     "updatedAt": "2026-12-09T05:34:06.828Z",
+     "totalFilled": 0,
+     "categoryName": "Rush Yards",
+     "totalQuantity": 1579.63,
+     "marketContracts": [
+      {
+       "id": 1700053562,
+       "name": "Fixed total 59.5",
+       "type": "total",
+       "status": "active",
+       "strike": 59.5,
+       "subType": "",
+       "favorite": false,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "2026-12-09T18:21:33.059Z",
+       "selections": [
+        [
+         {
+          "name": "under 59.5",
+          "price": 120,
+          "value": 5.46,
+          "strike": 59.5,
+          "marketId": 1700053562,
+          "quantity": 6.55,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T18:20:38.525Z",
+          "contractId": "2e490d57eed9cb54f6000b2b3ec6e2ca",
+          "displayName": "under 59.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 45.45,
+           "decimal": 2.2,
+           "american": 120,
+           "probability": 45.45
+          },
+          "adjustedPrice": 116,
+          "displayStrike": "59.5",
+          "adjustedPriceFormats": {
+           "cents": 46.3,
+           "decimal": 2.16,
+           "american": 116,
+           "probability": 46.3
+          },
+          "priceFormatsAfterFee": {
+           "cents": 46.3,
+           "decimal": 2.16,
+           "american": 116,
+           "probability": 46.3
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 59.5",
+          "price": -200,
+          "value": 19,
+          "strike": 59.5,
+          "marketId": 1700053562,
+          "quantity": 9.5,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:05:00.917Z",
+          "contractId": "4b0e1ce2b2c9cd8c3e8dcd1d5d3715d8",
+          "displayName": "over 59.5",
+          "competitorId": 0,
+          "priceFormats": {
+           "cents": 66.67,
+           "decimal": 1.5,
+           "american": -200,
+           "probability": 66.67
+          },
+          "adjustedPrice": -213,
+          "displayStrike": "59.5",
+          "adjustedPriceFormats": {
+           "cents": 68.05,
+           "decimal": 1.4695,
+           "american": -213,
+           "probability": 68.05
+          },
+          "priceFormatsAfterFee": {
+           "cents": 68.05,
+           "decimal": 1.4695,
+           "american": -213,
+           "probability": 68.05
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "quoteSourceAt": "2026-12-09T18:20:38.87Z",
+       "sequenceNumber": 1796840438525518000,
+       "quoteReceivedAt": "2026-12-09T18:21:31.992Z",
+       "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+    },
+    {
+     "id": 1700053742,
+     "name": "Jonathan Taylor Receiving Yards",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_receiving_yards",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700006917,
+     "updatedAt": "2026-12-09T05:34:06.828Z",
+     "totalFilled": 0,
+     "categoryName": "Rec Yards",
+     "totalQuantity": 1370.56,
+     "marketContracts": [
+      {
+       "id": 1700053742,
+       "name": "Fixed total 14.5",
+       "type": "total",
+       "status": "active",
+       "strike": 14.5,
+       "subType": "",
+       "favorite": false,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 14.5",
+          "price": -103,
+          "value": 6.34,
+          "strike": 14.5,
+          "marketId": 1700053742,
+          "quantity": 6.16,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T17:14:44.984Z",
+          "contractId": "94385f1ebd2be69b51e02aba4b378c6e",
+          "displayName": "under 14.5",
+          "displayPrice": "-103",
+          "priceFormats": {
+           "cents": 50.74,
+           "decimal": 1.9709,
+           "american": -103,
+           "probability": 50.74
+          },
+          "adjustedPrice": -107,
+          "displayStrike": "14.5",
+          "adjustedPriceFormats": {
+           "cents": 51.69,
+           "decimal": 1.9346,
+           "american": -107,
+           "probability": 51.69
+          },
+          "priceFormatsAfterFee": {
+           "cents": 51.69,
+           "decimal": 1.9346,
+           "american": -107,
+           "probability": 51.69
+          }
+         }
+        ],
+        [
+         {
+          "name": "over 14.5",
+          "price": -184,
+          "value": 3.88,
+          "strike": 14.5,
+          "marketId": 1700053742,
+          "quantity": 2.11,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T18:02:02.95Z",
+          "contractId": "d2fbc79582d526b1d404f6461dbb8681",
+          "displayName": "over 14.5",
+          "displayPrice": "-184",
+          "priceFormats": {
+           "cents": 64.79,
+           "decimal": 1.5435,
+           "american": -184,
+           "probability": 64.79
+          },
+          "adjustedPrice": -195,
+          "displayStrike": "14.5",
+          "adjustedPriceFormats": {
+           "cents": 66.1,
+           "decimal": 1.5128,
+           "american": -195,
+           "probability": 66.1
+          },
+          "priceFormatsAfterFee": {
+           "cents": 66.1,
+           "decimal": 1.5128,
+           "american": -195,
+           "probability": 66.1
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "sequenceNumber": 1796799691817769000,
+       "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+    },
+    {
+     "id": 1700054193,
+     "name": "Jonathan Taylor Total Receptions",
+     "type": "total",
+     "status": "active",
+     "subType": "player_total_receptions",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700006917,
+     "updatedAt": "2026-12-09T05:34:06.828Z",
+     "totalFilled": 26.54,
+     "categoryName": "Receptions",
+     "totalQuantity": 845,
+     "marketContracts": [
+      {
+       "id": 1700054193,
+       "name": "Fixed total 2.5",
+       "type": "total",
+       "status": "active",
+       "strike": 2.5,
+       "subType": "",
+       "favorite": true,
+       "highRisk": true,
+       "playerId": 0,
+       "updatedAt": "1970-01-01T00:00:00Z",
+       "selections": [
+        [
+         {
+          "name": "under 2.5",
+          "price": -25000,
+          "value": 1250,
+          "strike": 2.5,
+          "marketId": 1700054193,
+          "quantity": 5,
+          "outcomeId": 13,
+          "updatedAt": "2026-12-09T14:46:22.111Z",
+          "contractId": "695c0ef476d2b3cdc34a594bf45326ca",
+          "displayName": "under 2.5",
+          "displayPrice": "-25000",
+          "priceFormats": {
+           "cents": 99.6,
+           "decimal": 1.004,
+           "american": -25000,
+           "probability": 99.6
+          },
+          "adjustedPrice": 0,
+          "displayStrike": "2.5"
+         }
+        ],
+        [
+         {
+          "name": "over 2.5",
+          "price": -130,
+          "value": 115,
+          "strike": 2.5,
+          "marketId": 1700054193,
+          "quantity": 100,
+          "outcomeId": 12,
+          "updatedAt": "2026-12-09T17:46:36.704Z",
+          "contractId": "041b35db2fce60242540a6361a6b0d85",
+          "displayName": "over 2.5",
+          "displayPrice": "-130",
+          "priceFormats": {
+           "cents": 56.52,
+           "decimal": 1.7692,
+           "american": -130,
+           "probability": 56.52
+          },
+          "adjustedPrice": -136,
+          "displayStrike": "2.5",
+          "adjustedPriceFormats": {
+           "cents": 57.63,
+           "decimal": 1.7353,
+           "american": -136,
+           "probability": 57.63
+          },
+          "priceFormatsAfterFee": {
+           "cents": 57.63,
+           "decimal": 1.7353,
+           "american": -136,
+           "probability": 57.63
+          }
+         }
+        ]
+       ],
+       "categoryName": "",
+       "sequenceNumber": 1796838396923700000,
+       "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+      }
+     ],
+     "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+    },
+    {
+     "id": 1700008993,
+     "name": "Dallas Goedert To Score First Touchdown",
+     "type": "moneyline",
+     "status": "active",
+     "strike": 0,
+     "subType": "player_to_score_first_touchdown",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700005743,
+     "updatedAt": "2026-12-09T05:49:08.096Z",
+     "selections": [
+      [],
+      []
+     ],
+     "totalFilled": 0,
+     "categoryName": "First TD",
+     "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+    },
+    {
+     "id": 1700009071,
+     "name": "Jonathan Taylor To Score First Touchdown",
+     "type": "moneyline",
+     "status": "active",
+     "strike": 0,
+     "subType": "player_to_score_first_touchdown",
+     "favorite": false,
+     "highRisk": true,
+     "playerId": 1700006917,
+     "updatedAt": "2026-12-08T03:21:08.25Z",
+     "selections": [
+      [
+       {
+        "name": "YES",
+        "price": 325,
+        "value": 15.38,
+        "strike": 0,
+        "marketId": 1700009071,
+        "quantity": 50,
+        "outcomeId": 1,
+        "updatedAt": "2026-12-09T16:28:47.6Z",
+        "contractId": "7c910afb3105f8ed8288725bf7fbc8f7",
+        "displayName": "YES",
+        "displayPrice": "+325",
+        "priceFormats": {
+         "cents": 23.53,
+         "decimal": 4.25,
+         "american": 325,
+         "probability": 23.53
+        },
+        "adjustedPrice": 317,
+        "adjustedPriceFormats": {
+         "cents": 23.98,
+         "decimal": 4.17,
+         "american": 317,
+         "probability": 23.98
+        },
+        "priceFormatsAfterFee": {
+         "cents": 23.98,
+         "decimal": 4.17,
+         "american": 317,
+         "probability": 23.98
+        }
+       }
+      ],
+      [
+       {
+        "name": "NO",
+        "price": -660,
+        "value": 330,
+        "strike": 0,
+        "marketId": 1700009071,
+        "quantity": 50,
+        "outcomeId": 2,
+        "updatedAt": "2026-12-09T16:28:47.6Z",
+        "contractId": "99de59448aff14c36adce5a428e876fd",
+        "displayName": "NO",
+        "displayPrice": "-660",
+        "priceFormats": {
+         "cents": 86.84,
+         "decimal": 1.1515,
+         "american": -660,
+         "probability": 86.84
+        },
+        "adjustedPrice": -778,
+        "adjustedPriceFormats": {
+         "cents": 88.61,
+         "decimal": 1.1285,
+         "american": -778,
+         "probability": 88.61
+        },
+        "priceFormatsAfterFee": {
+         "cents": 88.61,
+         "decimal": 1.1285,
+         "american": -778,
+         "probability": 88.61
+        }
+       }
+      ]
+     ],
+     "totalFilled": 0,
+     "categoryName": "First TD",
+     "totalQuantity": 705,
+     "sequenceNumber": 1796834160432833000,
+     "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+    },
+    {
+     "id": 64,
+     "name": "First Half Moneyline",
+     "type": "moneyline",
+     "status": "active",
+     "strike": 0,
+     "subType": "first_half_moneyline",
+     "favorite": false,
+     "highRisk": false,
+     "playerId": 0,
+     "updatedAt": "2026-12-07T02:41:42.665Z",
+     "selections": [
+      [
+       {
+        "name": "Philadelphia Eagles",
+        "price": -130,
+        "value": 9.1,
+        "strike": 0,
+        "marketId": 64,
+        "quantity": 7,
+        "outcomeId": 4,
+        "updatedAt": "2026-12-09T18:11:04.447Z",
+        "contractId": "a0170ff27e05c8056932ed4281e66ebb",
+        "displayName": "Philadelphia Eagles -130",
+        "competitorId": 1700004939,
+        "displayPrice": "-130",
+        "priceFormats": {
+         "cents": 56.52,
+         "decimal": 1.7692,
+         "american": -130,
+         "probability": 56.52
+        },
+        "adjustedPrice": -136,
+        "adjustedPriceFormats": {
+         "cents": 57.63,
+         "decimal": 1.7353,
+         "american": -136,
+         "probability": 57.63
+        },
+        "priceFormatsAfterFee": {
+         "cents": 57.63,
+         "decimal": 1.7353,
+         "american": -136,
+         "probability": 57.63
+        }
+       }
+      ],
+      [
+       {
+        "name": "Indianapolis Colts",
+        "price": 117,
+        "value": 41.44,
+        "strike": 0,
+        "marketId": 64,
+        "quantity": 48.48,
+        "outcomeId": 5,
+        "updatedAt": "2026-12-09T18:10:59.03Z",
+        "contractId": "db342e6edc40dce913c6dea20f01d528",
+        "displayName": "Indianapolis Colts +117",
+        "competitorId": 1700004960,
+        "displayPrice": "+117",
+        "priceFormats": {
+         "cents": 46.08,
+         "decimal": 2.17,
+         "american": 117,
+         "probability": 46.08
+        },
+        "adjustedPrice": 113,
+        "adjustedPriceFormats": {
+         "cents": 46.95,
+         "decimal": 2.13,
+         "american": 113,
+         "probability": 46.95
+        },
+        "priceFormatsAfterFee": {
+         "cents": 46.95,
+         "decimal": 2.13,
+         "american": 113,
+         "probability": 46.95
+        }
+       }
+      ]
+     ],
+     "totalFilled": 111.85,
+     "categoryName": "First Half",
+     "totalQuantity": 1441.58,
+     "sequenceNumber": 1796837385473593000,
+     "quoteVerifiedAt": "2026-12-09T18:14:36.614Z"
+    }
+   ]
+  }
+ ]
+}
