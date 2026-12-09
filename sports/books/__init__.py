@@ -43,3 +43,8 @@ SOURCES = {
     "unibet_au": {"key_env": None, "verified": True, "consensus": False, "display_only": True},
     "pointsbet_au": {"key_env": None, "verified": True, "consensus": False, "display_only": True},
 }
+# Hard Rock Bet (books/hardrock.py, more-books-1209): listed ONLY with SPORTS_HARDROCK=1, so with the flag off this table
+# (key_state, manifests) is exactly main's. Shown in every row's book list; counted in the board's market chance only with
+# SPORTS_HARDROCK_COUNT=1 (market_view.display_books).
+if __import__("os").environ.get("SPORTS_HARDROCK", "0").strip() == "1":
+    SOURCES["hardrockbet"] = {"key_env": None, "verified": True, "consensus": False}

@@ -732,6 +732,30 @@ html[data-ui-v3] #u-hub .sc-bd-skel .sc-sk.c{width:32px;height:32px;border-radiu
      it was (the extra area lies in the row's own top padding and the gap above the market line). */
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-player{padding-block:12px!important;margin-block:-12px!important}
 }
+/* ------------------------------------------------------------------ ui-1209 (SCOUT_BOARD_1209, default off): quick filters + bump chip
+   The hub draws them only with the flag on and on v3 pages; nothing here applies otherwise. */
+html[data-ui-v3] #u-hub #hub-board-section .h-quick9{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0}
+html[data-ui-v3] #u-hub #hub-board-section .h-quick9[hidden]{display:none}
+html[data-ui-v3] #u-hub #hub-board-section .h-q9{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 10px 0 12px;border:0!important;border-radius:999px!important;cursor:pointer;
+  background:color-mix(in srgb,var(--sc-accent) 9%,var(--sc-s1))!important;color:var(--sc-text)!important;font:500 13px/1 var(--sc-font)!important;
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-accent) 28%,transparent)!important;transition:background var(--sc-fast) var(--sc-ease),box-shadow var(--sc-fast) var(--sc-ease)}
+html[data-ui-v3] #u-hub #hub-board-section .h-q9:hover{background:color-mix(in srgb,var(--sc-accent) 16%,var(--sc-s1))!important}
+html[data-ui-v3] #u-hub #hub-board-section .h-q9 small{min-width:18px;padding:3px 6px;border-radius:999px;background:color-mix(in srgb,var(--sc-accent) 18%,transparent);color:var(--sc-accent);
+  font:600 11.5px/1 var(--sc-font);font-variant-numeric:tabular-nums;text-align:center}
+html[data-ui-v3] #u-hub #hub-board-section .h-q9[data-zero="true"]{opacity:.55}
+html[data-ui-v3] #u-hub #hub-board-section .h-q9[aria-pressed="true"]{background:var(--sc-cta-bg)!important;color:var(--sc-cta-ink)!important;box-shadow:none!important}
+html[data-ui-v3] #u-hub #hub-board-section .h-q9[aria-pressed="true"] b{font:600 11px/1 var(--sc-font);opacity:.75}
+html[data-ui-v3] #u-hub #hub-board-section .h-q9:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px}
+/* bump: the line's move from the app's opening line. Accent ink (a fact about the line), never good / bad colour */
+html[data-ui-v3] #u-hub #hub-table td.h-c-line>b>.h-bump,html[data-ui-v3] #u-hub .h-gen-read>.h-bump{display:inline-flex;align-items:baseline;gap:3px;align-self:center;padding:3px 7px;border-radius:999px;
+  background:color-mix(in srgb,var(--sc-accent) 13%,transparent);color:var(--sc-accent);font:600 11.5px/1 var(--sc-font);letter-spacing:0;font-variant-numeric:tabular-nums;white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-table td.h-c-line>b>.h-bump i,html[data-ui-v3] #u-hub .h-gen-read>.h-bump i{font-style:normal;font-size:9px}
+html[data-ui-v3] #u-hub #hub-table td.h-c-line>b>.h-bump small,html[data-ui-v3] #u-hub .h-gen-read>.h-bump small{color:inherit;opacity:.78;font:500 11px/1 var(--sc-font)}
+@media (max-width:640px){
+  html[data-ui-v3] #u-hub #hub-board-section .h-quick9{order:5;width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+  html[data-ui-v3] #u-hub #hub-board-section .h-quick9::-webkit-scrollbar{display:none}
+  html[data-ui-v3] #u-hub #hub-board-section .h-q9{flex:none;height:34px}
+}
 
 /* ---- ft-1209 (2026-12-09): phone / tablet card footer never overlaps ---- */
 /* Line 4 holds the meta (book · checked N min ago · a sportsbook's Over -108 · Under -122) beside the controls (Compare "5 books",

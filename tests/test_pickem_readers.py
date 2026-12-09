@@ -89,9 +89,9 @@ def test_dabble_is_a_direct_pickem_provider_with_sourced_rules_and_observed_stat
 
 def test_blocked_apps_have_evidence_no_flag_and_no_poller():
     blocked = bp.config()["blocked"]
-    assert set(blocked) == {"betr", "parlayplay", "boom"}
+    assert {"betr", "parlayplay", "boom"} <= set(blocked)                    # dfs-2 (2026-12-09) re-checked them and added more
     for pid, b in blocked.items():
-        assert b["status"] == "blocked" and b["reason"] and b["checked_at"] and b["evidence"] and b["endpoints"], pid
+        assert b["status"] in ("blocked", "defunct", "no_board") and b["reason"] and b["checked_at"] and b["evidence"] and b["endpoints"], pid
         assert pid not in bp.providers() and pid not in bp.POLLERS and not bp.enabled(pid) and "flag" not in b
         assert all(s["url"] for s in b["rules"]["sources"])
     assert any(e["status"] == 401 for e in blocked["betr"]["endpoints"])

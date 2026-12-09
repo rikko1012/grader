@@ -1,0 +1,495 @@
+{
+ "data": [
+  {
+   "object": "prop",
+   "id": "prop_6b19406af10628dff5f6500e1b270e22",
+   "status": "active",
+   "league": "nfl",
+   "type": "receiving_yards",
+   "type_display": "Rec Yds",
+   "entity_name": "Mack Hollins",
+   "entity_id": "623bfde3-1f8d-415a-9f0b-8771e618f85a",
+   "game_id": "61aa2524-9c64-4751-a9ea-1b3f64d3d075",
+   "game_start": 1796951700000,
+   "team_id": "95d557a1-41d1-4d6e-94e5-c1f18716d13d",
+   "line": 26.5,
+   "over_probability": 0.5,
+   "under_probability": 0.5,
+   "pick_config": {
+    "options": [
+     {
+      "direction": "over",
+      "direction_display": "More",
+      "probability": 0.5
+     },
+     {
+      "direction": "under",
+      "direction_display": "Less",
+      "probability": 0.5
+     }
+    ]
+   },
+   "use_team_image": false,
+   "related_props": [
+    {
+     "object": "standalone_prop",
+     "id": "prop_6b1925752e2e5d1cdb7a447ba3261662",
+     "status": "active",
+     "league": "nfl",
+     "type": "longest_reception",
+     "type_display": "Long Rec",
+     "entity_name": "Mack Hollins",
+     "entity_id": "623bfde3-1f8d-415a-9f0b-8771e618f85a",
+     "game_id": "61aa2524-9c64-4751-a9ea-1b3f64d3d075",
+     "game_start": 1796951700000,
+     "team_id": "95d557a1-41d1-4d6e-94e5-c1f18716d13d",
+     "line": 14.5,
+     "over_probability": 0.49,
+     "under_probability": 0.51,
+     "pick_config": {
+      "options": [
+       {
+        "direction": "over",
+        "direction_display": "More",
+        "probability": 0.49
+       },
+       {
+        "direction": "under",
+        "direction_display": "Less",
+        "probability": 0.51
+       }
+      ]
+     },
+     "use_team_image": false
+    }
+   ],
+   "has_more_related": false
+  },
+  {
+   "object": "prop",
+   "id": "prop_6b175b417ceb7e4b85b8528fe992826a",
+   "status": "active",
+   "league": "nfl",
+   "type": "receiving_receptions",
+   "type_display": "Rec",
+   "entity_name": "Justin Jefferson",
+   "entity_id": "630fd975-36c6-40a3-96fa-5a901d2bce81",
+   "game_id": "61aa2524-9c64-4751-a9ea-1b3f64d3d075",
+   "game_start": 1796951700000,
+   "team_id": "182af066-02e9-4bea-a4d5-39ce6098a56a",
+   "line": 6.5,
+   "over_probability": 0.56,
+   "under_probability": 0.44,
+   "pick_config": {
+    "options": [
+     {
+      "direction": "over",
+      "direction_display": "More",
+      "probability": 0.56
+     },
+     {
+      "direction": "under",
+      "direction_display": "Less",
+      "probability": 0.44
+     }
+    ]
+   },
+   "use_team_image": false,
+   "related_props": [
+    {
+     "object": "standalone_prop",
+     "id": "prop_6b1973fa7c012f6390a734a3550729c3",
+     "status": "active",
+     "league": "nfl",
+     "type": "receiving_yards",
+     "type_display": "Rec Yds",
+     "entity_name": "Justin Jefferson",
+     "entity_id": "630fd975-36c6-40a3-96fa-5a901d2bce81",
+     "game_id": "61aa2524-9c64-4751-a9ea-1b3f64d3d075",
+     "game_start": 1796951700000,
+     "team_id": "182af066-02e9-4bea-a4d5-39ce6098a56a",
+     "line": 82.5,
+     "over_probability": 0.5,
+     "under_probability": 0.5,
+     "pick_config": {
+      "options": [
+       {
+        "direction": "over",
+        "direction_display": "More",
+        "probability": 0.5
+       },
+       {
+        "direction": "under",
+        "direction_display": "Less",
+        "probability": 0.5
+       }
+      ]
+     },
+     "use_team_image": false
+    },
+    {
+     "object": "standalone_prop",
+     "id": "prop_6b175b4129029e5bdfbdb6382f754357",
+     "status": "active",
+     "league": "nfl",
+     "type": "anytime_touchdown",
+     "type_display": "Rush + Rec TD",
+     "entity_name": "Justin Jefferson",
+     "entity_id": "630fd975-36c6-40a3-96fa-5a901d2bce81",
+     "game_id": "61aa2524-9c64-4751-a9ea-1b3f64d3d075",
+     "game_start": 1796951700000,
+     "team_id": "182af066-02e9-4bea-a4d5-39ce6098a56a",
+     "line": 0.5,
+     "over_probability": 0.38,
+     "under_probability": 0.62,
+     "pick_config": {
+      "options": [
+       {
+        "direction": "over",
+        "direction_display": "More",
+        "probability": 0.38
+       },
+       {
+        "direction": "under",
+        "direction_display": "Less",
+        "probability": 0.62
+       }
+      ]
+     },
+     "use_team_image": false
+    }
+   ],
+   "has_more_related": true
+  },
+  {
+   "object": "prop",
+   "id": "prop_6b1987e742dc176055c17bf87806d3d0",
+   "status": "active",
+   "league": "nfl",
+   "type": "passing_yards",
+   "type_display": "Pass Yds",
+   "entity_name": "Tommy DeVito",
+   "entity_id": "6eab95e6-f68c-46a7-b33d-73e865133d52",
+   "game_id": "61aa2524-9c64-4751-a9ea-1b3f64d3d075",
+   "game_start": 1796951700000,
+   "team_id": "95d557a1-41d1-4d6e-94e5-c1f18716d13d",
+   "line": 180.5,
+   "over_probability": 0.5,
+   "under_probability": 0.5,
+   "pick_config": {
+    "options": [
+     {
+      "direction": "over",
+      "direction_display": "More",
+      "probability": 0.5
+     },
+     {
+      "direction": "under",
+      "direction_display": "Less",
+      "probability": 0.5
+     }
+    ]
+   },
+   "use_team_image": false,
+   "related_props": [
+    {
+     "object": "standalone_prop",
+     "id": "prop_6b175b41f5d2eb51d809f5f3765d8aba",
+     "status": "active",
+     "league": "nfl",
+     "type": "interceptions",
+     "type_display": "INT",
+     "entity_name": "Tommy DeVito",
+     "entity_id": "6eab95e6-f68c-46a7-b33d-73e865133d52",
+     "game_id": "61aa2524-9c64-4751-a9ea-1b3f64d3d075",
+     "game_start": 1796951700000,
+     "team_id": "95d557a1-41d1-4d6e-94e5-c1f18716d13d",
+     "line": 0.5,
+     "over_probability": 0.56,
+     "under_probability": 0.44,
+     "pick_config": {
+      "options": [
+       {
+        "direction": "over",
+        "direction_display": "More",
+        "probability": 0.56
+       },
+       {
+        "direction": "under",
+        "direction_display": "Less",
+        "probability": 0.44
+       }
+      ]
+     },
+     "use_team_image": false
+    },
+    {
+     "object": "standalone_prop",
+     "id": "prop_6b175b412d97bc949060694de77f75c1",
+     "status": "active",
+     "league": "nfl",
+     "type": "completions",
+     "type_display": "Pass Comp",
+     "entity_name": "Tommy DeVito",
+     "entity_id": "6eab95e6-f68c-46a7-b33d-73e865133d52",
+     "game_id": "61aa2524-9c64-4751-a9ea-1b3f64d3d075",
+     "game_start": 1796951700000,
+     "team_id": "95d557a1-41d1-4d6e-94e5-c1f18716d13d",
+     "line": 18.5,
+     "over_probability": 0.5,
+     "under_probability": 0.5,
+     "pick_config": {
+      "options": [
+       {
+        "direction": "over",
+        "direction_display": "More",
+        "probability": 0.5
+       },
+       {
+        "direction": "under",
+        "direction_display": "Less",
+        "probability": 0.5
+       }
+      ]
+     },
+     "use_team_image": false
+    }
+   ],
+   "has_more_related": true
+  },
+  {
+   "object": "prop",
+   "id": "prop_6b175b416f84e6f8811e0abd389f7387",
+   "status": "active",
+   "league": "nfl",
+   "type": "passing_touchdowns",
+   "type_display": "Pass TDs",
+   "entity_name": "Kirk Cousins",
+   "entity_id": "ebd12655-bee0-4c9d-b097-281a7e6e5608",
+   "game_id": "61aa2524-9c64-4751-a9ea-1b3f64d3d075",
+   "game_start": 1796951700000,
+   "team_id": "182af066-02e9-4bea-a4d5-39ce6098a56a",
+   "line": 1.5,
+   "over_probability": 0.41,
+   "under_probability": 0.59,
+   "pick_config": {
+    "options": [
+     {
+      "direction": "over",
+      "direction_display": "More",
+      "probability": 0.41
+     },
+     {
+      "direction": "under",
+      "direction_display": "Less",
+      "probability": 0.59
+     }
+    ]
+   },
+   "use_team_image": false,
+   "related_props": [
+    {
+     "object": "standalone_prop",
+     "id": "prop_6b175b41a31276345fcb8cee7d8b11c3",
+     "status": "active",
+     "league": "nfl",
+     "type": "interceptions",
+     "type_display": "INT",
+     "entity_name": "Kirk Cousins",
+     "entity_id": "ebd12655-bee0-4c9d-b097-281a7e6e5608",
+     "game_id": "61aa2524-9c64-4751-a9ea-1b3f64d3d075",
+     "game_start": 1796951700000,
+     "team_id": "182af066-02e9-4bea-a4d5-39ce6098a56a",
+     "line": 0.5,
+     "over_probability": 0.49,
+     "under_probability": 0.51,
+     "pick_config": {
+      "options": [
+       {
+        "direction": "over",
+        "direction_display": "More",
+        "probability": 0.49
+       },
+       {
+        "direction": "under",
+        "direction_display": "Less",
+        "probability": 0.51
+       }
+      ]
+     },
+     "use_team_image": false
+    },
+    {
+     "object": "standalone_prop",
+     "id": "prop_6b175b41f380587b0d1dd799ccb16485",
+     "status": "active",
+     "league": "nfl",
+     "type": "passing_yards",
+     "type_display": "Pass Yds",
+     "entity_name": "Kirk Cousins",
+     "entity_id": "ebd12655-bee0-4c9d-b097-281a7e6e5608",
+     "game_id": "61aa2524-9c64-4751-a9ea-1b3f64d3d075",
+     "game_start": 1796951700000,
+     "team_id": "182af066-02e9-4bea-a4d5-39ce6098a56a",
+     "line": 235.5,
+     "over_probability": 0.5,
+     "under_probability": 0.5,
+     "pick_config": {
+      "options": [
+       {
+        "direction": "over",
+        "direction_display": "More",
+        "probability": 0.5
+       },
+       {
+        "direction": "under",
+        "direction_display": "Less",
+        "probability": 0.5
+       }
+      ]
+     },
+     "use_team_image": false
+    }
+   ],
+   "has_more_related": true
+  }
+ ],
+ "included": {
+  "games": [
+   {
+    "id": "61aa2524-9c64-4751-a9ea-1b3f64d3d075",
+    "name": "Minnesota Vikings vs New England Patriots",
+    "league": "nfl",
+    "start_date": 1796951700000,
+    "status": "SCHEDULED",
+    "home": {
+     "league": "nfl",
+     "id": "95d557a1-41d1-4d6e-94e5-c1f18716d13d",
+     "alias": "NE",
+     "points": 0,
+     "record": {
+      "wins": 7,
+      "losses": 5,
+      "ties": 0
+     },
+     "primary_color": "#002244",
+     "icon_url": "https://res.cloudinary.com/splashsports/image/upload/d_static:icons:teams:nfl:default.png,e_trim/f_auto,q_auto,c_limit,w_256/v1789918530/static/icons/teams/nfl/alt/ne.png"
+    },
+    "away": {
+     "league": "nfl",
+     "id": "182af066-02e9-4bea-a4d5-39ce6098a56a",
+     "alias": "MIN",
+     "points": 0,
+     "record": {
+      "wins": 9,
+      "losses": 3,
+      "ties": 0
+     },
+     "primary_color": "#4f2683",
+     "icon_url": "https://res.cloudinary.com/splashsports/image/upload/d_static:icons:teams:nfl:default.png,e_trim/f_auto,q_auto,c_limit,w_256/v1789918535/static/icons/teams/nfl/alt/min.png"
+    },
+    "state": {
+     "type": "football",
+     "sport": "football",
+     "league": "nfl",
+     "quarter": 1,
+     "clock": "00:00",
+     "phase": "pregame"
+    }
+   }
+  ],
+  "teams": [
+   {
+    "id": "95d557a1-41d1-4d6e-94e5-c1f18716d13d",
+    "name": "Patriots",
+    "league": "nfl",
+    "alias": "NE",
+    "market": "New England",
+    "primary_color": "#002244",
+    "icon_url": "https://res.cloudinary.com/splashsports/image/upload/d_static:icons:teams:nfl:default.png,e_trim/f_auto,q_auto,c_limit,w_256/v1789918530/static/icons/teams/nfl/alt/ne.png"
+   },
+   {
+    "id": "182af066-02e9-4bea-a4d5-39ce6098a56a",
+    "name": "Vikings",
+    "league": "nfl",
+    "alias": "MIN",
+    "market": "Minnesota",
+    "primary_color": "#4f2683",
+    "icon_url": "https://res.cloudinary.com/splashsports/image/upload/d_static:icons:teams:nfl:default.png,e_trim/f_auto,q_auto,c_limit,w_256/v1789918535/static/icons/teams/nfl/alt/min.png"
+   }
+  ],
+  "entities": [
+   {
+    "id": "630fd975-36c6-40a3-96fa-5a901d2bce81",
+    "name": "Justin Jefferson",
+    "current_team_id": "182af066-02e9-4bea-a4d5-39ce6098a56a",
+    "league": "nfl",
+    "player_details": {
+     "first_name": "Justin",
+     "last_name": "Jefferson",
+     "abbreviated_name": "J.Jefferson",
+     "status": "ACT",
+     "league": "nfl",
+     "position": "WR",
+     "jersey_number": "18"
+    }
+   },
+   {
+    "id": "ebd12655-bee0-4c9d-b097-281a7e6e5608",
+    "name": "Kirk Cousins",
+    "current_team_id": "182af066-02e9-4bea-a4d5-39ce6098a56a",
+    "league": "nfl",
+    "player_details": {
+     "first_name": "Kirk",
+     "last_name": "Cousins",
+     "abbreviated_name": "K.Cousins",
+     "status": "ACT",
+     "league": "nfl",
+     "position": "QB",
+     "jersey_number": "8"
+    }
+   },
+   {
+    "id": "623bfde3-1f8d-415a-9f0b-8771e618f85a",
+    "name": "Mack Hollins",
+    "current_team_id": "95d557a1-41d1-4d6e-94e5-c1f18716d13d",
+    "league": "nfl",
+    "player_details": {
+     "first_name": "Mack",
+     "last_name": "Hollins",
+     "abbreviated_name": "M.Hollins",
+     "status": "ACT",
+     "league": "nfl",
+     "position": "WR",
+     "jersey_number": "13"
+    }
+   },
+   {
+    "id": "6eab95e6-f68c-46a7-b33d-73e865133d52",
+    "name": "Tommy DeVito",
+    "current_team_id": "95d557a1-41d1-4d6e-94e5-c1f18716d13d",
+    "league": "nfl",
+    "player_details": {
+     "first_name": "Tommy",
+     "last_name": "DeVito",
+     "abbreviated_name": "T.DeVito",
+     "status": "ACT",
+     "league": "nfl",
+     "position": "QB",
+     "jersey_number": "16"
+    }
+   }
+  ],
+  "leagues": [
+   {
+    "id": "nfl",
+    "display_name": "NFL",
+    "icon_url": "https://res.cloudinary.com/splashsports/image/upload/q_auto/f_auto/v1776191519/static/icons/nfl.png"
+   }
+  ]
+ },
+ "total": 4,
+ "offset": 0,
+ "limit": 40,
+ "status": "success"
+}

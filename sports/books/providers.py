@@ -14,6 +14,7 @@ from .oddspapi import OddsPapi
 from .bovada import Bovada
 from .unibet_au import UnibetAU
 from .pointsbet_au import PointsBetAU
+from . import hardrock
 
 # The Odds API is NOT here: it is polled once, by the canonical path sports/books/sources.oddsapi_ingest (credit
 # ledger, resolved events / players -> sc-1 offers "oddsapi:<book>"). theoddsapi.py stays as a parser only.
@@ -23,6 +24,12 @@ BOOKS = ("draftkings", "fanduel", "betmgm", "caesars", "betrivers", "bovada", "u
 ROUTES = {"draftkings": ("oddspapi",), "fanduel": ("fanduel", "oddspapi"), "betmgm": ("oddspapi",),
           "caesars": ("oddspapi",), "betrivers": ("betrivers", "oddspapi"), "bovada": ("bovada",)}
 ROUTES.update(unibet_au=("unibet_au",), pointsbet_au=("pointsbet_au",))
+# Hard Rock Bet (more-books-1209): registered ONLY with SPORTS_HARDROCK=1 (read at import, the worker's start), so with the
+# flag off PROVIDERS / BOOKS / ROUTES - and every health / ops table built from them - are exactly main's.
+if hardrock.enabled():
+    PROVIDERS["hardrockbet"] = hardrock.HardRock()
+    BOOKS += ("hardrockbet",)
+    ROUTES["hardrockbet"] = ("hardrockbet",)
 PROBE_EVERY_H = 6
 BLOCKED = {
     "draftkings": "https://sportsbook-nash.draftkings.com/api/sportscontent/dkusoh/v1/leagues/42648",

@@ -58,7 +58,7 @@ def fixture_books_settle_like_the_app(monkeypatch):
 def live(env, monkeypatch):
     for k in server.DEFAULT_ON:
         monkeypatch.setenv(k, '1')
-    for k in ('SCOUT_BOOK_FANDUEL', 'SCOUT_BOOK_BETRIVERS', 'SCOUT_BOOK_SLEEPER', 'SCOUT_BOOK_DABBLE'):
+    for k in ('SCOUT_BOOK_FANDUEL', 'SCOUT_BOOK_BETRIVERS', 'SCOUT_BOOK_SLEEPER', 'SCOUT_BOOK_DABBLE', 'SCOUT_BOOK_SPLASH', 'SCOUT_DFS_SPLASH', 'SCOUT_BOOK_EPICK', 'SCOUT_DFS_EPICK'):
         monkeypatch.delenv(k, raising=False)
     env.sports.boards.update(boards())
     wb.reset(); we._FAIR.clear(); we._LEGS.clear()

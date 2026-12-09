@@ -318,12 +318,12 @@ def test_build_releases_a_league_before_the_next(season, monkeypatch):
     seen = []
     real = rp.league_block
 
-    def spy(con, lg, now, rows):
+    def spy(con, lg, now, rows, **kw):                  # kw: mv_preview (the NBA admin preview accumulator)
         import gc
         gc.collect()
         seen.append((lg, sum(1 for o in gc.get_objects() if isinstance(o, dict) and "lean_result" in o
                              and "forecast_id" in o)))
-        return real(con, lg, now, rows)
+        return real(con, lg, now, rows, **kw)
     monkeypatch.setattr(rp, "league_block", spy)
     with store.opened(read_only=True) as con:
         rp.build(con, now=NOW)

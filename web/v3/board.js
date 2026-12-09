@@ -64,7 +64,7 @@
   }
   function stakeOf(r, tr) {
     var s = r && r.scout;
-    if (!s || !s.side || r.extra) return null;
+    if (!s || !s.side || (r.extra && !r.extra.graded)) return null;   /* dfs-1: a graded Sleeper / Dabble row carries its stake */
     if (tr && tr.querySelector('.h-scout-nf, .h-one-sided, .h-not-offered')) return null;
     if (leanOnly(r)) return typeof s.units === 'number' && isFinite(s.units) ? String(s.units) : '0';   /* ua-1: its Lean stake */
     return typeof s.units === 'number' && isFinite(s.units) ? String(s.units) : null;

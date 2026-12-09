@@ -383,7 +383,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     # AU reference feeds are deliberately not model inputs. Exclude them in SQL
     # so adding display coverage cannot accumulate unused quotes in this worker.
     for rid, q in _slate_offers(scon, league, (key[0] for key in idmap),
-                                   exclude_platforms=TARGETS + ("unibet_au", "pointsbet_au")):
+                                   exclude_platforms=TARGETS + ("unibet_au", "pointsbet_au", "hardrockbet")):
         if (q.event_id, q.player_id) not in idmap or q.stat not in SPORT_MARKETS[league]:
             continue
         meta = store.row_meta(scon, rid)

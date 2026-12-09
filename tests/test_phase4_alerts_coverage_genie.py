@@ -139,7 +139,10 @@ def test_coverage_off_is_404_and_on_lists_every_source(env, monkeypatch):
     sl = next(r for r in doc['rows'] if r['source'] == 'Sleeper')
     assert sl['state'] == 'off' and sl['flag'] == 'SCOUT_BOOK_SLEEPER'
     assert all(r['state'] in ('ok', 'stale', 'failing', 'backoff', 'refused', 'starting', 'off', 'blocked', 'unknown') for r in doc['rows'])
-    assert {r['source'] for r in doc['rows'] if r['state'] == 'blocked'} == {'Betr Picks', 'ParlayPlay', 'Boom Fantasy'}
+    # every app the config records as blocked / no board / defunct (dfs-2 re-checked Betr, ParlayPlay and Boom and added 12 more)
+    import book_providers as bp
+    blocked = {r['source'] for r in doc['rows'] if r['state'] == 'blocked'}
+    assert blocked == {b['label'] for b in bp.config()['blocked'].values()} and {'Betr Picks', 'ParlayPlay', 'Boom Fantasy'} <= blocked
     st, body = raw(env, 'GET', f'/admin/coverage?token={ADMIN}')
     assert st == 200 and 'Source health' in body and 'Underdog (board)' in body and ADMIN not in body
 
