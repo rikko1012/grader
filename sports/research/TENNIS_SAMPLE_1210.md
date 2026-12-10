@@ -282,3 +282,57 @@ Moves: A+ -> A 4, A- 2, B+ 1, B 1, Lean 5; A -> A- 1, B+ 1, Lean 4; A- -> B+ 1, 
 B -> B+ 1, Lean 4; Lean -> A- 3, B+ 3. 14 sides flip; Over 48 -> 50 of 87. On this afternoon snapshot non-Lean letters
 fall 38 -> 28 (Underdog's reduced multipliers on the favoured side turn more shrunk chances into Lean than the opt bound
 assumed); on the holdout the same rule kept 844-1,106 non-Lean props vs live 827.
+
+## 6. Real-payout letter check of ts-1 (FROZEN 2026-12-10 before any outcome of it was tallied)
+
+Why: section 5's letter checks (B3 / B5) used ASSUMED Underdog break-evens; ts-1 turns on only if its letters pass at the
+REAL payout of the offered side. This section is written and committed before scoring; results go below it, labelled.
+
+**What exists (inventory, read-only, 2026-12-10):**
+- Production: the quote revision history (`quotes.db` + `archive/quotes/*.jsonl.xz` on the sports worker's disk) holds every
+  offer revision with both Underdog multipliers, but **no route exports it**. Of the routes in `sports/web.py`, the admin
+  forecast export `/api/sports/admin/expansion/results` carries no multiplier, line type or offer revision; `line_usual`,
+  `offers/moves`, `admin/picks` and `admin/slips/log` carry no tennis payouts; the esports `/admin/slips.json` /
+  `/admin/slip_batches.json` hold no tennis legs (checked 2026-12-10). The member board serves the current board only.
+  Reading the worker's disk would need a shell - not done (read-only rule).
+- Local: every file under `cs2_scout_ops` (data, logs, exports), the live checkout `C:/Users/tikic/cs2_scout`, the session
+  scratch areas and `Downloads/grader-upgrade`, modified since Nov 17 (scratch: since Nov 29), that holds an offer of the
+  export (raw id or board row id `e-`+sha256(id)[:24]) next to a payout field was found
+  (`cs2_scout_ops/data/tennis_sample_1210/realpay/scan2.py`, `scan3.py`; 414,768 files read). Prices were taken only from
+  board records (`offer.over/under.payout`, `market.line_type`) and quote rows (`sides.*.multiplier`, `variant`) whose
+  `offer_key = digest([sport, platform, offer_id, revision])` equals the representative forecast's - an exact revision join
+  (`extract.py` -> `found.json` sha256 `530616b8d5f8f5932794f84dd9a14db00285b849c9a48e297f16feafc295a267`) - plus
+  snap_1128's forecast-joined rows (train only). Raw Underdog API pulls carry no revision and were not used.
+- Coverage of the frozen population: Underdog props whose representative forecast has both real multipliers
+  (`coverage.py` -> `coverage.json` sha256 `6fd000fd7518d5f97495dd1610cc0b91da5f6b61e2fd34cbce90f5f54300acc4`; no outcome read):
+
+| window | Underdog props | with real multipliers | matches covered / all | live non-Lean covered | covered days (props) |
+|---|---|---|---|---|---|
+| train Nov 18-30 | 1,905 | 383 | 77 / 342 | 212 | Nov 18 43, 19 126, 20 127, 21 39, 22 9, 23 37, 24 2 |
+| holdout Dec 1-9 | 1,484 | 128 | 29 / 261 | 69 | Dec 2 1, 3 39, 4 72, 5 16 |
+
+  Validity (outcome-free): the live letter reproduces from `policy.grade(p, 'underdog', multiplier=real side multiplier)` on
+  383 / 383 train and 128 / 128 holdout covered props. PrizePicks standard (87 holdout props) has a fixed published
+  break-even, so its letters were already at the real payout in section 5. Selection caveat: covered props are only those
+  whose exact forecast revision was on a board snapshot / store copy someone saved (clustered on Dec 3-4), not a random
+  sample.
+
+**Sufficiency rule (set after the outcome-free counts above, before any outcome of this check):** the holdout check is
+scored only if ALL hold on the covered holdout Underdog props: S1 >= 150 covered matches (about half of the holdout's 293;
+the 68-match snap_1128 check had a CI half-width of ~9.5 pts, so ~150 matches are needed to expect ~6 pts); S2 >= 100 live
+non-Lean letters; S3 >= 3 covered days with >= 20 props each (the worst-days clause needs them); S4 live letters reproduce on
+>= 99% of covered props. Train-window rows decide nothing (K = 40 was fit there; snap_1128's post-hoc look is section 5).
+
+**Bar (frozen; all on holdout, Underdog at the REAL multiplier of the offered side; PrizePicks standard at its break-even):**
+- ts-1 letter = `policy.grade(p_ts1, platform, line_type, multiplier=real multiplier of ts-1's side)`; a side the line does not
+  offer keeps the live side (evaluate.shrunk's one-sided rule). Non-Lean = a letter other than Lean.
+- R1 hit rate of ts-1 non-Lean props minus live non-Lean props: point >= 0 and match-grouped bootstrap 95% CI lower bound
+  > -2.0 pts (cluster = event_id, 2,000 resamples, seed 1210).
+- R2 graded count kept: every covered prop has a letter or Lean in both arms.
+- R3 worst days: the 3 covered start dates (UTC) with >= 20 props and the lowest live non-Lean hit rate (ties -> more props);
+  pooled over them, ts-1 minus live non-Lean hit rate (point) >= -(half-width of R1's CI).
+- Reported, not a bar: Over share per stat (live -> ts-1), non-Lean counts, simulated even-money units.
+- Pass = S1-S4 and R1-R3 -> `TENNIS_SAMPLE` default ON with `TENNIS_SAMPLE_FROM_DEFAULT = "2026-12-11T06:00:00Z"`,
+  `TENNIS_SAMPLE=0` byte-identical rollback. Fail, or S1-S4 not met -> ts-1 stays OFF; the forward path is tpay-1 (the real
+  payout saved on every new tennis forecast and returned by the admin export), scored with this same bar once >= 150
+  matches with tpay-1 rows have settled.
