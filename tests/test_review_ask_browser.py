@@ -54,7 +54,7 @@ def overlaps(p):
     """Visible fixed bars / controls at the bottom that the card's box touches (expected: none)."""
     return p.evaluate("""() => {
       const a = document.getElementById('pg-ra').getBoundingClientRect(), out = [];
-      for (const el of document.querySelectorAll('.sc-v3-tabs, .h-tabbar, #u-tray-btn, .u-tray-btn, .h-mobile-slip, .slipbtn, .modes, #scout-bn')) {
+      for (const el of document.querySelectorAll('.sc-v3-tabs, .h-tabbar, #u-tray-btn, .u-tray-btn, .h-mobile-slip, .slipbtn, .modes, #scout-bn, .u-toast.on, .toast.on')) {
         const s = getComputedStyle(el), b = el.getBoundingClientRect();
         if (s.display === 'none' || s.visibility === 'hidden' || !b.width || !b.height || s.position !== 'fixed') continue;
         if (b.left < a.right && b.right > a.left && b.top < a.bottom && b.bottom > a.top) out.push(el.className || el.id);
@@ -136,12 +136,9 @@ def test_leave_a_review_opens_the_form_focused(browser, asked, monkeypatch, size
         shot(p, f"reviews-write-{size['width']}")
         p.keyboard.press("ArrowRight")                           # the focused rating takes the keyboard at once
         assert p.evaluate("!!document.querySelector('#review-form input[name=stars]:checked')")
-        for _ in range(50):                                      # the press is saved with a keepalive request
-            ra = (workspace_api.store().get_state(member(USER))["prefs"] or {}).get("reviewAsk") or {}
-            if ra.get("dismissed_at"):
-                break
-            p.wait_for_timeout(100)
-        assert "slipwon" in ra["asked"] and ra.get("dismissed_at"), ra
+        p.wait_for_timeout(800)                                  # the press is saved with a keepalive request
+        ra = (workspace_api.store().get_state(member(USER))["prefs"] or {}).get("reviewAsk") or {}
+        assert "slipwon" in ra["asked"] and not ra.get("dismissed_at"), ra     # counted as shown, not as "Not now"
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -169,17 +166,21 @@ def test_shareable_link_signed_out_signs_in_back_to_the_form(browser, env, size)
 
 
 @pytest.mark.parametrize("v3", ["1", "0"], ids=["v3", "classic"])
-def test_slip_saved_after_the_card_moved_the_state_revision(browser, asked, monkeypatch, v3):
+@pytest.mark.parametrize("size", [DESK, PHONE], ids=["1440", "390"])
+def test_slip_saved_after_the_card_moved_the_state_revision(browser, asked, monkeypatch, v3, size):
     """The card's "shown" write moves the member's state revision under a page that read it earlier: the next slip save gets 409,
-    merges and lands, and the server-owned prefs.reviewAsk stays."""
+    merges and lands, and the server-owned prefs.reviewAsk stays. The add's toast (with Undo) never ends up under the card."""
     monkeypatch.setenv("SCOUT_UI_V3", v3)
     from tests.test_research_hub_browser import add_first, saved_state
-    c, p = open_app(browser, asked, DESK)
+    c, p = open_app(browser, asked, size)
     try:
         p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
         p.wait_for_selector("#pg-ra:not([hidden])")
         saved_state(p, lambda s: bool((s.get("prefs") or {}).get("reviewAsk")))
         add_first(p)
+        p.wait_for_timeout(1500)                                 # the card places itself again after the press
+        if p.locator("#pg-ra").is_visible():
+            assert not overlaps(p), overlaps(p)
         st = saved_state(p, lambda s: len(((s.get("slip") or {}).get("legs")) or []) == 1)
         assert st["prefs"]["reviewAsk"]["asked"] == ["slipwon"]
         assert not p.errors, p.errors

@@ -11,7 +11,8 @@ The ask offers no incentive of any kind and the reviews page keeps every rule of
 
 How often: once per settled-slip event. Showing it records asked_at (prefs.reviewAsk in workspace member_state, server-side so it
 holds on every device); only a slip whose last settlement was recorded after that can ask again, and never the same slip twice. "Not
-now" (and pressing "Leave a review") start a 30-day quiet period. A member with a review is never asked.
+now" starts a 30-day quiet period ("Leave a review" counts as shown). A member with a review is never asked. Only the newest
+SLIPS_SCAN slips are read, so a win older than those is not seen (the newest settled one is).
 
 Cost (700 members at once): one answer per member, cached in memory and keyed by the store's in-memory member revisions (receipts /
 settlements -> rev, member_state -> state_rev) and reviews' write generation, so a cache hit touches no database. A cold answer reads
@@ -140,7 +141,7 @@ def updated(ra, action, slip_id, now):
         asked.append(slip_id)
     ra["asked"] = asked[-ASKED_KEEP:]
     ra["asked_at"] = _iso(now)
-    if action in ("dismiss", "open"):
+    if action == "dismiss":                 # "Not now"; pressing "Leave a review" counts as shown (the next settled slip may ask)
         ra["dismissed_at"] = _iso(now)
     return ra
 

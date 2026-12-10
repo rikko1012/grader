@@ -201,12 +201,14 @@ def test_not_now_holds_30_days_on_every_device(srv):
     assert ask(srv)["slip_id"] == "s2"                                          # 30 days later the newer win asks once
 
 
-def test_leave_a_review_press_also_starts_the_quiet_period(srv):
+def test_leave_a_review_press_counts_as_shown_not_as_not_now(srv):
     seed("u1", "s1", ["hit", "hit"])
     act(srv, "shown", "s1")
-    act(srv, "open", "s1")
+    assert act(srv, "open", "s1")[0] == 200
+    assert ask(srv) == {"ask": False}                                           # that slip never asks again
+    assert "dismissed_at" not in workspace_api.store().get_state(member("u1"))["prefs"]["reviewAsk"]
     seed("u1", "s2", ["hit", "miss"], settled=datetime.now(timezone.utc) + timedelta(seconds=30))
-    assert ask(srv) == {"ask": False}
+    assert ask(srv)["slip_id"] == "s2"                                          # no quiet period: the next settled slip asks once
 
 
 def test_writes_need_same_origin_paid_member_and_a_known_action(srv):
@@ -279,6 +281,23 @@ def test_a_member_save_after_the_card_gets_a_merge_not_a_loss(srv):
     st.merge_pref(m, "reviewAsk", lambda ra: review_ask.updated(ra, "shown", "s1", time.time()))
     stale = st.put_state(m, r["rev"], {"slip": {"legs": [], "types": {}}})
     assert stale["ok"] is False and stale["state"]["slip"] == {"legs": [{"id": "x"}], "types": {}}
+
+
+def test_cold_read_is_bounded_and_indexed(srv):
+    """The one slips query: the member's newest slips by slips_member (LIMIT SLIPS_SCAN), their legs by receipts_slip, each leg's
+    latest settlement by the primary key. Nothing scans a table (the only SCAN is the <= 20-row subquery itself)."""
+    for i in range(25):
+        seed("u1", f"s{i:02d}", ["hit", "hit"])
+    st = workspace_api.store()
+    with st.reader() as con:
+        plan = [r[3] for r in con.execute("EXPLAIN QUERY PLAN " + review_ask.SLIPS_SQL, (member("u1"), review_ask.SLIPS_SCAN, member("u1")))]
+    text = " | ".join(plan)
+    assert "SEARCH slips USING INDEX slips_member" in text, text
+    assert "SEARCH r USING INDEX receipts_slip" in text, text
+    assert "SEARCH x USING INDEX sqlite_autoindex_settlements_1" in text, text
+    assert [p for p in plan if p.startswith("SCAN")] == ["SCAN s"], text
+    slips, _ = review_ask.read_member(st, member("u1"))
+    assert len(slips) == review_ask.SLIPS_SCAN                                  # bounded: the newest 20 only
 
 
 # ---------------------------------------------------------------- switches

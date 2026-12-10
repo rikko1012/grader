@@ -95,10 +95,15 @@
     if (!card) return;
     var slip = card.getAttribute('data-slip');
     if (action) send(action, slip, action === 'open');
-    remember('d');
+    if (action === 'dismiss') remember('d');                              /* "Not now": 30 quiet days; "Leave a review" = shown */
     card.hidden = true;
     window.removeEventListener('resize', place);
+    window.removeEventListener('hashchange', soon);
+    D.removeEventListener('click', soon, true);
   }
+  /* fixed layers come and go after it shows (a toast with Undo after an add, a sheet, a new view): place it again shortly after */
+  var soonT = [];
+  function soon() { soonT.forEach(clearTimeout); soonT = [setTimeout(place, 350), setTimeout(place, 1200)]; }
 
   function show(d) {
     if (card || !TITLE[d.kind]) return;
@@ -122,7 +127,9 @@
     place();
     setTimeout(place, 400);                                                /* after the entrance animation and late bars */
     window.addEventListener('resize', place, {passive: true});
-    send('shown', d.slip_id);                                              /* once per settled slip: the server records it */
+    window.addEventListener('hashchange', soon);
+    D.addEventListener('click', soon, true);
+    send('shown', d.slip_id);                                             /* once per settled slip: the server records it */
   }
 
   function check() {
