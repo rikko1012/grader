@@ -2496,7 +2496,7 @@ export function mount(C) {
 #u-hub .h-reference-props{margin-top:32px;padding-top:24px;border-top:1px solid var(--u-line)}#u-hub .h-reference-props>p{max-width:760px;font-size:13px;line-height:1.6;color:var(--u-muted)}#u-hub .h-reference-props h3 small{font-size:12px;font-weight:400;color:var(--u-muted)}#u-hub .h-reference-props>label{display:grid;gap:8px;color:var(--u-text);font-size:12px;max-width:420px}#u-hub .h-reference-props input{width:100%;box-sizing:border-box;min-height:44px;padding:10px 12px;background:var(--u-bg);color:var(--u-text);border:1px solid var(--u-line);border-radius:4px}#u-hub .h-reference-props tbody th{text-transform:none;letter-spacing:normal;font-size:13px}
 </style>`);
   /* qa-1210 tools-2 (owner 2026-12-10: "all books are clearly showing"): the Sportsbooks page listed only the DraftKings game lines and
-     DraftKings reference props, so FanDuel, BetRivers, Unibet (AU), Bovada and Hard Rock Bet - on since rel-1209e - appeared nowhere on
+     DraftKings reference props, so FanDuel, BetRivers, Unibet (AU), Bovada (and Hard Rock Bet, off by default since hardrock-1210) appeared nowhere on
      it (their player lines were reachable only from the board's platform toggle). Each enabled sportsbook with open player lines now
      leads the page with its server count per sport (book-lines, the same counts the board's toggle reads); a book counted 0 or not
      counted yet is left off (never an empty tab). Opening one shows the board on that book, exactly as its toggle does. */

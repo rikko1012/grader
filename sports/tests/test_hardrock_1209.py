@@ -1,4 +1,5 @@
-"""more-books-1209: Hard Rock Bet's own public sportsbook API (sports/books/hardrock.py), default OFF.
+"""more-books-1209: Hard Rock Bet's own public sportsbook API (sports/books/hardrock.py), default OFF (again since
+hardrock-1210: books-on-1209 had turned it on, and the API answered the Render service HTTP 403 on every read).
 
 Real answer: fixtures/new_books/hardrock-nfl.json (one NFL game page + the price ladder, read 2026-12-09, markets trimmed).
 Flag off = the provider, book, route and source tables are exactly main's; collecting is SPORTS_HARDROCK=1, counting it in
@@ -190,17 +191,20 @@ def test_flag_off_tables_are_mains_and_flag_on_registers_the_book():
     on = run(SPORTS_HARDROCK="1")
     assert "hardrockbet" in on[0] and on[1][-1] == "hardrockbet" and "hardrockbet" in on[2] and "hardrockbet" in on[3]
     assert on[4] == ["bovada"]                                       # collected and shown, not counted
-    assert run() == on                                               # books-on-1209: unset = ON (owner 2026-12-09)
+    assert run() == off                                              # hardrock-1210: unset = OFF again (HTTP 403 on Render)
+    assert run(SPORTS_HARDROCK="") == off and run(SPORTS_HARDROCK="true") == off
     assert run(SPORTS_HARDROCK="1", SPORTS_HARDROCK_COUNT="1")[4] == ["bovada", "hardrockbet"]
-    assert run(SPORTS_HARDROCK_COUNT="1")[4] == ["bovada", "hardrockbet"]
+    assert run(SPORTS_HARDROCK_COUNT="1") == off[:4] + [["bovada", "hardrockbet"]]      # unset: nothing collected to count
     assert run(SPORTS_HARDROCK="0", SPORTS_HARDROCK_COUNT="1") == off[:4] + [["bovada", "hardrockbet"]]   # no row to count
 
 
-def test_one_reader_of_the_flag_default_on():
+def test_one_reader_of_the_flag_default_off():
+    """hardrock-1210: default OFF again (the books-on-1209 default never collected a line - HTTP 403 to Render); only "1"."""
     from sports.books import hardrock_on
-    assert hardrock_on({}) is True and hardrock_on({"SPORTS_HARDROCK": ""}) is True and hardrock_on({"SPORTS_HARDROCK": "1"})
-    assert hardrock_on({"SPORTS_HARDROCK": "0"}) is False and hardrock_on({"SPORTS_HARDROCK": " 0 "}) is False
-    assert hr.enabled({}) is True and hr.enabled({"SPORTS_HARDROCK": "0"}) is False
+    assert hardrock_on({}) is False and hardrock_on({"SPORTS_HARDROCK": ""}) is False
+    assert hardrock_on({"SPORTS_HARDROCK": "1"}) is True and hardrock_on({"SPORTS_HARDROCK": " 1 "}) is True
+    assert hardrock_on({"SPORTS_HARDROCK": "0"}) is False and hardrock_on({"SPORTS_HARDROCK": "yes"}) is False
+    assert hr.enabled({}) is False and hr.enabled({"SPORTS_HARDROCK": "1"}) is True
     assert hr.HardRock().configured()[0] is hr.enabled()
 
 

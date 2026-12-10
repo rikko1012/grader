@@ -1,7 +1,9 @@
 """Hard Rock Bet - its own public sportsbook API (api.hardrocksportsbook.com), the JSON app.hardrock.bet's pages read.
 No login, key, cookie, location override or browser: a plain GET with the normal honest client (net.py, sports_scout UA)
-answered 200 from a US address on 2026-12-09 (again 22:28Z). Default ON since books-on-1209 (owner 2026-12-09: "Turn on
-all these we are partnered with all DFS & sports books"); SPORTS_HARDROCK=0 is the rollback (no SPORTS_INGEST fallback).
+answered 200 from a US address on 2026-12-09 (again 22:28Z). Default ON in books-on-1209 (owner 2026-12-09: "Turn on
+all these we are partnered with all DFS & sports books"), OFF again since hardrock-1210: from the Render service the same
+request answered HTTP 403 every time (never one line collected; see sports.books.hardrock_on). SPORTS_HARDROCK=1 turns
+this unchanged reader back on (no SPORTS_INGEST fallback); a 403 is recorded as blocked and never worked around.
 Book id "hardrockbet" = The Odds API's key for the same book, so a relay "oddsapi:hardrockbet" is this book.
 
 Endpoints (read from the site's own app bundle, app.hardrock.bet/dist/bundle.*.js, 2026-12-09):
@@ -68,7 +70,7 @@ BAND = (0.35, 0.65)
 
 
 def enabled(env=None):
-    """SPORTS_HARDROCK: default ON (books-on-1209), "0" = off. One reader of the flag: sports.books.hardrock_on."""
+    """SPORTS_HARDROCK: "1" = on; default OFF (hardrock-1210). One reader of the flag: sports.books.hardrock_on."""
     from . import hardrock_on
     return hardrock_on(env)
 

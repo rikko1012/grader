@@ -224,7 +224,7 @@ first and last price per offer) is a decision to make before it is needed.
 | `SPORTS_ODDSPAPI_MONTHLY_REQUESTS` | Sports' share of that account per month | 0 = nothing |
 | `SPORTS_ODDSPAPI_CS2_FLOOR` | Requests always left to CS2 on the account | 50 |
 | `SPORTS_DATA_DIR` | Optional storage folder | `<CS2_DATA_DIR>/sports` |
-| `SPORTS_HARDROCK` | The worker's service: collects Hard Rock Bet (NFL); `0` = off, nothing registered (main's tables) | unset = ON (books-on-1209) |
+| `SPORTS_HARDROCK` | The worker's service: `1` collects Hard Rock Bet (NFL); unset = off, nothing registered (main's tables) | unset = OFF (hardrock-1210: HTTP 403 to Render) |
 | `SPORTS_HARDROCK_STATE` | Hard Rock segment (state) read | `oh` |
 | `SPORTS_HARDROCK_COUNT` | `1` counts Hard Rock in the board's market chance (moves letters: preview first) | unset = shown, not counted |
 
@@ -318,19 +318,32 @@ Rules reviewed: https://www.bovada.lv/help/sports-faq/prop-builder-faq and
 https://www.bovada.lv/help/common-faq/football-betting-rules (full game includes
 overtime). This integration does not invent bet-placement links or same-game payouts.
 
-## Hard Rock Bet (more-books-1209): collected and shown by default since books-on-1209, NOT counted
+## Hard Rock Bet (more-books-1209): OFF by default since hardrock-1210 (its API refuses the Render service)
+
+**hardrock-1210:** books-on-1209 turned the collector on by default, but it never stored a line on Render. The sports
+service's own provider state (`/api/sports/admin/ops` -> `feeds.books_worker.providers.hardrockbet`, read 2026-12-10
+15:10Z): `last_ok_at` null, `failures` 2, last attempt 09:35:19Z, `last_error` "HTTP 403 from
+api.hardrocksportsbook.com", `blocked` true (6 h cooldown). The same requests - same URLs, same query, same
+`sports_scout/0.1` User-Agent - answered 200 from the owner's local machine (a US address) on 2026-12-09 22:28Z
+(Cloudflare-served, CF-Ray `...-ORD`; cs2_scout_ops/logs/books_probe_1209/requests.jsonl). Each league read starts with the
+price ladder, a GET with no query at all; whichever of the two requests was refused, it is byte-for-byte a request that
+answered 200 from the other address, and a moved path or missing parameter answers 404 / 400, not 403. The collector
+keeps only the status line, so no Render response body or headers exist to name the blocking layer: the cause is
+recorded as a refusal by the requester's address (Render's cloud address), inferred, and it is never routed around. `SPORTS_HARDROCK=1` (sports service) plus `SCOUT_BOOK_HARDROCK=1` (esports service) restore the
+books-on-1209 behaviour exactly - including the 403 - until Hard Rock supplies a feed this server may read (a partner
+endpoint + key, or an allowlist of the service's address), which needs its own reader change and a fresh verification.
 
 **Owner decision 2026-12-09 (books-on-1209):** "Turn on all these we are partnered with all DFS & sports books" - the
-owner's partner attestation, which answers the terms-of-service question below. `SPORTS_HARDROCK` is now ON unless set to
-`0` (the rollback: nothing registered, main's tables). `SPORTS_HARDROCK_COUNT` stays OFF: counting Hard Rock in the market
+owner's partner attestation, which answers the terms-of-service question below. `SPORTS_HARDROCK` was then ON unless set
+to `0`; since hardrock-1210 it is OFF unless set to `1` (off: nothing registered, main's tables). `SPORTS_HARDROCK_COUNT` stays OFF: counting Hard Rock in the market
 chance moves letters (its preview numbers are in the books-on-1209 pull request). The terms, for the record: Hard Rock's
 Ohio Terms of Service (effective 2026-10-23, https://www.hardrock.bet/t-cs/ohio, read 2026-12-09) grant a licence "for
 your personal, non-commercial use only" (Section 12) and Section 26 "No commercial resale or duplication".
 
 `hardrock.py` reads Hard Rock Bet's own public sportsbook API (api.hardrocksportsbook.com, the JSON app.hardrock.bet's own
 pages read) with the normal honest client: no login, key, cookie, browser or location override. It answered plain GETs
-from a US address on 2026-12-09 (again at 22:28Z); not yet checked from the Render server - after deploy run
-`books-verify --providers hardrockbet` there (a 403 is recorded as refused and never worked around). The API host's robots.txt could not be
+from a US address on 2026-12-09 (again at 22:28Z); from the Render server it answered HTTP 403 (see hardrock-1210 above;
+a 403 is recorded as refused and never worked around). The API host's robots.txt could not be
 read (redirect loop); hardrock.bet / app.hardrock.bet robots allow the paths used.
 
 - **Requests:** the price ladder (`/sportsbook/v1/api/getRootLadder`, 14 KB) then the NFL competition one game per page
@@ -354,7 +367,7 @@ read (redirect loop); hardrock.bet / app.hardrock.bet robots allow the paths use
 - **Family / settlement:** its own family (`gradecore/book_rules.py`; `oddsapi:hardrockbet` is the same book). Ohio house
   rules (read 2026-12-09): no snap / no court time = cancelled, overtime included, push refunded; football special-teams
   stats are not counted.
-- **What it changes:** with `SPORTS_HARDROCK=0` nothing is registered (PROVIDERS / BOOKS / ROUTES / SOURCES are
+- **What it changes:** with `SPORTS_HARDROCK` unset (or anything but `1`) nothing is registered (PROVIDERS / BOOKS / ROUTES / SOURCES are
   main's). With it on, Hard Rock rows are stored and shown in every row's book list, but NOT counted in the market chance
   until `SPORTS_HARDROCK_COUNT=1`. Its ladder rungs never enter the exact-line book evidence (bd-1204 / ue-1204 read
   standard lines only), and Hard Rock quotes are never settled or used as model inputs (sports/worker.py settles_here,
