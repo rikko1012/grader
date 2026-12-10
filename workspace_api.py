@@ -1675,6 +1675,15 @@ def get_book_board(h, srv, q, member, scratch, name):
     if sport is None or sport not in book_providers.providers()[pid]["sports"]:
         return h.send(404, {"error": "not found"})
     book_providers.start(data_dir())
+    cur = q.get("cursor")
+    if cur is not None:
+        # audit-nbacap-1210: the next page of this book's rows the NBA / NFL board's row cap left out (workspace_books.cut_page)
+        if not isinstance(cur, str) or not cur.isdigit() or len(cur) > 6 or int(cur) > workspace_books.CUT_PAGE * workspace_books.CUT_PAGES_MAX:
+            return h.send(400, {"error": "bad cursor"})
+        if sport not in ("nba", "nfl") or book_providers.providers()[pid].get("source") != "sports_service":
+            return h.send(404, {"error": "not found"})
+        st, body = workspace_books.cut_page(srv, sport, pid, int(cur))
+        return h.send(st, body, "application/json")
     st, body = workspace_books.board(srv, sport, pid)
     return h.send(st, body, "application/json")
 
