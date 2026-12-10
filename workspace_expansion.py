@@ -387,6 +387,11 @@ def shown_name(name):
     return re.sub(r'\s{2,}', ' ', re.sub(r'\s*\((?:19|20)\d\d\)\s*', ' ', t)).strip() or t
 
 
+def rule_name(player):
+    """The name the slip rules and EV keys read: the feed's own (shown_name strips its year tag for display only)."""
+    return player.get('feed_name') or player.get('name') or ''
+
+
 def _record(o, research, forecast=None):
     identity = research['identity']
     games = member_games(research)
@@ -398,14 +403,18 @@ def _record(o, research, forecast=None):
     scope = research['scope']
     context_note = ('Historical soccer results cover regulation time. The app’s full-match settlement rules still apply.'
                     if scope != period else 'Historical results at this line, not a predicted chance.')
+    shown = shown_name(o['player'])
     record = {'sport': o['sport'], 'key': '|'.join([identity['event_id'], identity['player_id'], o['stat'], period, str(o['line'])]),
         'event': {'id': identity['event_id'], 'id_kind': 'canonical', 'label': o['match'],
                   'teams': [v for v in (o.get('team'), o.get('opponent')) if v],
                   'competition': identity['competition'], 'competition_label': expansion_leagues.label(identity['competition']),
                   'best_of': research.get('context', {}).get('best_of'),
                   'start_utc': o['start'], 'lock_utc': o['start'], 'status': 'scheduled'},
-        'player': {'id': identity['player_id'], 'key': identity['player_id'], 'name': shown_name(o['player']),
-                   'team': o.get('team') or '', 'opponent': o.get('opponent') or '', 'role': research.get('role') or o.get('role') or ''},
+        'player': {'id': identity['player_id'], 'key': identity['player_id'], 'name': shown,
+                   'team': o.get('team') or '', 'opponent': o.get('opponent') or '', 'role': research.get('role') or o.get('role') or '',
+                   # rel-1210b review: the feed's own name (year tag kept) only where it differs - the slip rules (Underdog both-sides,
+                   # tennis 'team') and EV keys read it, as before boards-15, so a display tweak never merges two same-named players
+                   **({'feed_name': o['player']} if shown != o['player'] else {})},
         'market': {'stat': o['stat'], 'stat_label': o['label'], 'period': period,
                    'period_label': PERIODS.get(period, period), 'line_type': line_type_of(o)},
         'offer': {'platform': o['platform'], 'platform_label': remote.LABEL.get(o['platform'], o['platform']),
@@ -795,9 +804,9 @@ def check_leg(srv, leg, sport, now):
             '_x': x,
             '_ident': {'nick': r['player']['key'], 'prop': r['market']['stat'], 'scope': r['market']['period'], 'match_slug': r['event']['id'],
                        'match_key': r['event']['id'], 'platform': book, 'line': o['line'], 'side': side},
-            '_rule': {'sport': sport, 'book': book, 'team': f'{sport}:{team}' if team else '', 'nick': r['player']['name'], 'side': side,
+            '_rule': {'sport': sport, 'book': book, 'team': f'{sport}:{team}' if team else '', 'nick': rule_name(r['player']), 'side': side,
                       'event': f"{sport}|{r['event']['id']}"},
-            '_ev': {'name': r['player']['name'], 'sport': sport, 'match': r['event']['id'], 'line': o['line'], 'multiplier': o[side].get('payout'),
+            '_ev': {'name': rule_name(r['player']), 'sport': sport, 'match': r['event']['id'], 'line': o['line'], 'multiplier': o[side].get('payout'),
                     'on_side': side == sc.get('side'), 'p': now_p, 'tag': sc.get('model_version'), 'prop': r['market']['stat'],
                     'scope': r['market']['period']}}
 

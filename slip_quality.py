@@ -246,7 +246,7 @@ def slip_team(rec):
     """The player's team; a tennis player is their own side of the match (the tennis feeds give no team)."""
     p = rec.get("player") or {}
     if rec.get("sport") == "tennis":
-        return p.get("team") or p.get("name") or p.get("key") or ""
+        return p.get("team") or p.get("feed_name") or p.get("name") or p.get("key") or ""
     return p.get("team") or ""
 
 
@@ -340,6 +340,7 @@ def make_leg(rec, table):
     return {"key": leg_key(offer["platform"], offer["offer_id"], side), "sport": rec["sport"], "book": offer["platform"], "row_id": str(offer["offer_id"]),
             "side": side, "line": offer.get("line"), "line_type": m.get("line_type") or "standard", "event": str(rec["event"]["id"]),
             "event_label": rec["event"].get("label") or "", "start": start, "player": rec["player"].get("name") or "", "pkey": rec["player"]["key"],
+            "nick": rec["player"].get("feed_name") or rec["player"].get("name") or "",   # rel-1210b: the rules' name (feed's own)
             "team": slip_team(rec), "stat": m["stat"], "stat_label": m.get("stat_label") or m["stat"], "period": m["period"],
             "period_label": m.get("period_label") or m["period"], "p": p, "p_push": sc.get("p_push") or 0.0, "rank_p": q, "band": band,
             "research": research, "grade": sc.get("grade"), "multiplier": (offer.get(side) or {}).get("payout"), "model_version": sc.get("model_version"),
@@ -383,7 +384,7 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
 
 def _rule_leg(l):
     return {"sport": l["sport"], "book": l["book"], "team": l["team"] if l["sport"] == "cs2" else f"{l['sport']}:{l['team']}",
-            "nick": l["player"], "side": l["side"], "event": f"{l['sport']}|{l['event']}"}
+            "nick": l.get("nick") or l["player"], "side": l["side"], "event": f"{l['sport']}|{l['event']}"}
 
 
 def same_match_allowed(platform):

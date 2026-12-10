@@ -196,3 +196,24 @@ def test_no_side_card_opens_on_the_likelier_side_and_pickem_only_lines_keep_thei
     assert "['over','under'].some(sd=>sportsbookId(b?.[sd]?.book))" in hub and "x.kind!=='sportsbook'" in hub
     player = (ROOT / "web" / "v3" / "player.js").read_text(encoding="utf-8")
     assert "h.closest('.h-best-lines[data-sportsbook]')) h.textContent = 'Best sportsbook price per side';" in player
+
+
+def test_shown_name_is_display_only_the_slip_rules_keep_the_feed_name():
+    """rel-1210b review: shown_name stripped the feed's year tag from record.player.name, and the slip rules read that name (Underdog
+    both-sides check, tennis 'team', check_leg's rule / EV keys), so "Kenta (2004) Miyoshi" and "Kenta Miyoshi" became one player there.
+    The record keeps the feed's own name as feed_name (only when it differs); the rules read it, as on main."""
+    import slip_quality as sq
+    import workspace_expansion as we
+    import workspace_rules as rules
+    a = {"key": "p1", "name": we.shown_name("Kenta (2004) Miyoshi"), "feed_name": "Kenta (2004) Miyoshi", "team": ""}
+    b = {"key": "p2", "name": "Kenta Miyoshi", "team": ""}
+    assert a["name"] == b["name"] == "Kenta Miyoshi"
+    assert we.rule_name(a) == "Kenta (2004) Miyoshi" and we.rule_name(b) == "Kenta Miyoshi"
+    ta, tb = sq.slip_team({"sport": "tennis", "player": a}), sq.slip_team({"sport": "tennis", "player": b})
+    assert ta != tb                                                     # two sides of the match, as on main
+    legs = [{"sport": "tennis", "book": "underdog", "team": t, "player": p["name"], "nick": we.rule_name(p), "side": s, "event": "m1"}
+            for p, t, s in ((a, ta, "over"), (b, tb, "under"))]
+    st = rules.entry_status("underdog", [sq._rule_leg(l) for l in legs])
+    assert not any("both sides" in str(x) for x in st["problems"]), st["problems"]
+    # a leg with no nick (a saved / loose leg) reads its name, as before
+    assert sq._rule_leg({**legs[1], "nick": None})["nick"] == "Kenta Miyoshi"
