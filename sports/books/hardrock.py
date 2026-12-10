@@ -1,7 +1,8 @@
 """Hard Rock Bet - its own public sportsbook API (api.hardrocksportsbook.com), the JSON app.hardrock.bet's pages read.
 No login, key, cookie, location override or browser: a plain GET with the normal honest client (net.py, sports_scout UA)
-answered 200 from a US address on 2026-12-09. Default OFF: collected only with SPORTS_HARDROCK=1 (no SPORTS_INGEST
-fallback). Book id "hardrockbet" = The Odds API's key for the same book, so a relay "oddsapi:hardrockbet" is this book.
+answered 200 from a US address on 2026-12-09 (again 22:28Z). Default ON since books-on-1209 (owner 2026-12-09: "Turn on
+all these we are partnered with all DFS & sports books"); SPORTS_HARDROCK=0 is the rollback (no SPORTS_INGEST fallback).
+Book id "hardrockbet" = The Odds API's key for the same book, so a relay "oddsapi:hardrockbet" is this book.
 
 Endpoints (read from the site's own app bundle, app.hardrock.bet/dist/bundle.*.js, 2026-12-09):
   /java-graphql/operation/GetEvents?compIds=<competition>&segment=<state>&region=us&language=enus&offset=k&limit=1
@@ -67,7 +68,9 @@ BAND = (0.35, 0.65)
 
 
 def enabled(env=None):
-    return ((os.environ if env is None else env).get("SPORTS_HARDROCK") or "0").strip() == "1"
+    """SPORTS_HARDROCK: default ON (books-on-1209), "0" = off. One reader of the flag: sports.books.hardrock_on."""
+    from . import hardrock_on
+    return hardrock_on(env)
 
 
 def state():

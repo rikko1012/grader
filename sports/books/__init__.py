@@ -43,8 +43,18 @@ SOURCES = {
     "unibet_au": {"key_env": None, "verified": True, "consensus": False, "display_only": True},
     "pointsbet_au": {"key_env": None, "verified": True, "consensus": False, "display_only": True},
 }
-# Hard Rock Bet (books/hardrock.py, more-books-1209): listed ONLY with SPORTS_HARDROCK=1, so with the flag off this table
-# (key_state, manifests) is exactly main's. Shown in every row's book list; counted in the board's market chance only with
-# SPORTS_HARDROCK_COUNT=1 (market_view.display_books).
-if __import__("os").environ.get("SPORTS_HARDROCK", "0").strip() == "1":
+
+
+def hardrock_on(env=None):
+    """SPORTS_HARDROCK - collect Hard Rock Bet (books/hardrock.py). Default ON since books-on-1209 (owner 2026-12-09: "Turn
+    on all these we are partnered with all DFS & sports books"); "0" (any value but "1") is the rollback: nothing is
+    registered and every table is exactly main's. The ONE reader of the flag (hardrock.enabled and SOURCES below use it)."""
+    env = __import__("os").environ if env is None else env
+    return (env.get("SPORTS_HARDROCK") or "1").strip() == "1"
+
+
+# Hard Rock Bet (books/hardrock.py, more-books-1209): listed ONLY when hardrock_on() (read at import, the worker's start), so
+# with SPORTS_HARDROCK=0 this table (key_state, manifests) is exactly main's. Shown in every row's book list; counted in the
+# board's market chance only with SPORTS_HARDROCK_COUNT=1 (market_view.display_books; default off - it moves letters).
+if hardrock_on():
     SOURCES["hardrockbet"] = {"key_env": None, "verified": True, "consensus": False}

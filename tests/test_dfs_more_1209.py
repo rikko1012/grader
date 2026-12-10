@@ -89,7 +89,9 @@ def test_each_platform_needs_both_flags_and_the_server_turns_them_on():
 def test_blocked_section_is_rechecked_today_with_exact_reasons():
     b = bp.config()["blocked"]
     assert {"betr", "parlayplay", "boom", "hotstreak", "pick6", "thrive", "fliff", "thrillzz", "rebet", "chalkboard", "ownersbox",
-            "vivid", "jockmkt", "1v1me", "sportsbattle"} == set(b)
+            "vivid", "jockmkt", "1v1me", "sportsbattle",
+            # books-on-1209: the sportsbooks / exchanges tried the same day (tests/test_books_on_1209.py)
+            "thescore", "fanatics", "caesars", "betmgm", "bet365", "betfair", "novig", "prophetx", "sporttrade"} == set(b)
     for pid, x in b.items():
         assert x["label"] and x["status"] in ("blocked", "defunct", "no_board") and x["checked_at"].startswith("2026-12-09"), pid
         assert x["reason"] and x["evidence"] and x["endpoints"] and pid not in bp.providers() and pid not in bp.POLLERS, pid

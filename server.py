@@ -7323,6 +7323,13 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               "SCOUT_RECORD_RELIABILITY", "SCOUT_RECORD_STATUS", "SCOUT_CLOSING_LINES", "SCOUT_ALERT_DEEPLINK",
               # Phase 4, no keys needed (owner: "why do i have to turn them on in render")
               "SCOUT_BOOK_SLEEPER", "SCOUT_BOOK_DABBLE", "SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS", "SCOUT_MARKET_TOOLS",
+              # owner 2026-12-09 "Turn on all these we are partnered with all DFS & sports books" (books-on-1209): every
+              # keyless, unpaid sportsbook whose feed answered a plain honest request that day. DraftKings (ESPN-reported
+              # rows), Unibet AU and Bovada already followed SCOUT_BOOK_FANDUEL (config default_flag) - now their own
+              # default; Hard Rock Bet is new (rows come from the sports service, SPORTS_HARDROCK). Render "0" on one
+              # turns that book off. Not here: SCOUT_BOOK_POINTSBET_AU (its feed answered 403, Cloudflare) and
+              # SCOUT_BOOK_ODDSAPI (paid feed).
+              "SCOUT_BOOK_DRAFTKINGS", "SCOUT_BOOK_UNIBET_AU", "SCOUT_BOOK_BOVADA", "SCOUT_BOOK_HARDROCK",
               "SCOUT_GENIE_PERSONA", "SCOUT_ADMIN_COVERAGE",
               # owner 2026-12-09 "I need more DFS boards" (dfs-1, dfs_platforms.py): Sleeper / Dabble rows graded by the PrizePicks /
               # Underdog rules on their own board tab, never on a slip; a side its own payout prices past 65% is held (cap-3). Render "0" on

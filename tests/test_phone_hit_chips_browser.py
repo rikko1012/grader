@@ -45,7 +45,7 @@ def live(env, monkeypatch):
     """the flags production runs with (server.DEFAULT_ON), the extra books fed from fixtures, never from a network"""
     for k in server.DEFAULT_ON:
         monkeypatch.setenv(k, '1')
-    for k in ('SCOUT_BOOK_FANDUEL', 'SCOUT_BOOK_BETRIVERS', 'SCOUT_BOOK_SPLASH', 'SCOUT_DFS_SPLASH', 'SCOUT_BOOK_EPICK', 'SCOUT_DFS_EPICK'):   # dfs-2 boards read the network
+    for k in ('SCOUT_BOOK_FANDUEL', 'SCOUT_BOOK_BETRIVERS', 'SCOUT_BOOK_DRAFTKINGS', 'SCOUT_BOOK_UNIBET_AU', 'SCOUT_BOOK_BOVADA', 'SCOUT_BOOK_HARDROCK', 'SCOUT_BOOK_SPLASH', 'SCOUT_DFS_SPLASH', 'SCOUT_BOOK_EPICK', 'SCOUT_DFS_EPICK'):   # dfs-2 boards read the network
         monkeypatch.delenv(k, raising=False)
     bp.reset(); wb.reset()
     monkeypatch.setattr(bp, 'start', lambda d: False)

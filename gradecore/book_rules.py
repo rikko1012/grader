@@ -58,7 +58,7 @@ FAMILY = {
     # independence is not established here, so it stays in the shared unlisted family; ESPN is a relay of it.
     "draftkings": UNLISTED,
     # Hard Rock Bet (more-books-1209): read from Hard Rock's own sportsbook API (api.hardrocksportsbook.com,
-    # sports/books/hardrock.py; collector off unless SPORTS_HARDROCK=1). Seminole Hard Rock Digital's in-house platform: no
+    # sports/books/hardrock.py; collector on by default since books-on-1209, SPORTS_HARDROCK=0 = off). Seminole Hard Rock Digital's in-house platform: no
     # other ingested book is served from that API, so it is its own family. "oddsapi:hardrockbet" relays this same book.
     "hardrockbet": "hardrockbet",
 }
