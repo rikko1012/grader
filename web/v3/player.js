@@ -1648,17 +1648,17 @@
     names.forEach(function (k) { rows.forEach(function (f) { if (String(f.label).split(' · ')[0] === k && out.indexOf(f) < 0) out.push(f); }); });
     return out;
   }
-  /* tennis: "Surface and format" only when this match's surface or format is on the card; otherwise the panel is named for what it holds */
-  function g3Title(r, fs) {
-    if (r.sport === 'tennis' && !fs.some(function (f) { return f.k === 'Surface' || f.k === 'Match format'; })) return 'Match averages';
-    return GTITLE[r.sport] || 'Player profile';
-  }
   function prof3Html(r, doc) {
     if (!doc) return '';
     var fs = factsOf(r, doc);
     if (!fs.length) return '';
-    var gt = g3Title(r, fs);
-    return '<section class="v3p-g3" aria-label="' + esc(gt) + '"><h4>' + esc(gt) + '</h4><dl class="v3p-g3__facts">'
+    var title = GTITLE[r.sport] || 'Player profile';
+    if (r.sport === 'tennis') {
+      var hasSurface = fs.some(function (f) { return /surface/i.test(f.k); });
+      var hasFormat = fs.some(function (f) { return /format|best of/i.test(f.k); });
+      title = hasSurface && hasFormat ? 'Surface and format' : hasSurface ? 'Surface and player context' : hasFormat ? 'Format and player context' : 'Player context';
+    }
+    return '<section class="v3p-g3" aria-label="' + esc(title) + '"><h4>' + esc(title) + '</h4><dl class="v3p-g3__facts">'
       + fs.map(function (f) { return '<div><dt>' + esc(f.k) + '</dt><dd><b class="sc-num">' + esc(f.v) + '</b>' + (f.n ? '<small>' + esc(f.n) + '</small>' : '') + '</dd></div>'; }).join('') + '</dl></section>';
   }
   /* NBA / NFL: the stat and the opportunity it came from in the same game (minutes, targets, carries, pass attempts), oldest left.

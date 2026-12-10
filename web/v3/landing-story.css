@@ -542,4 +542,13 @@ button,input,select{font-family:inherit}
 @media(max-width:800px){.plans{margin-top:20px}}
 @media(max-width:600px){.pk{grid-template-columns:minmax(0,1fr)}}
 .pk-c.ft{border-color:var(--sc-accent);background:#0d1622}
+.sport-explorer{margin-top:24px;max-width:560px;text-align:left}
+.sport-explorer .sport-explorer-label{font-size:15px;font-weight:600;margin:0 0 8px;color:#edf3ff}
+.sport-explorer details{border-bottom:1px solid #283443;padding:10px 0}
+.sport-explorer summary{cursor:pointer;font-size:15px;font-weight:600;color:#edf3ff;line-height:1.5}
+.sport-explorer summary span{font-size:12px;font-weight:400;color:#aab8cc;margin-left:8px}
+.sport-explorer summary:focus-visible{outline:2px solid #70b4ff;outline-offset:4px;border-radius:2px}
+.sport-explorer details p{font-size:14px!important;line-height:1.6!important;color:#b7c3d5;margin:8px 0 2px!important}
+.sport-explorer>small{display:block;color:#aab8cc;font-size:11px;line-height:1.5;margin-top:10px}
+@media(max-width:480px){.sport-explorer summary span{display:block;margin-left:17px}.sport-explorer{margin-top:20px}}
 @media(max-width:520px){.pk{gap:10px}.pk-c{padding:14px}.pk-p b{font-size:22px}}

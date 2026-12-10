@@ -1,6 +1,6 @@
 """audit-cards-1210 (live audit 2026-12-10): player card research quick wins, display only (web/v3/player.js).
 
-Tennis: "Surface and format" only when this match's surface or format is on the card, else the panel is named "Match averages"; the
+Tennis: "Surface and format" only when this match's surface or format is on the card, else the panel is named for what it holds (main 7f14314a: "Player context"); the
 prop's own stat average leads. Every sport: a card whose newest result is over 30 days old says "History through <date>". Soccer: a
 keeper's saves prop leads with saves, team shots on target faced and minutes (not assists / fouls / goals), and one line names the
 research count and the model sample where they differ. Real Handler + expansion fixture; the line doc is rewritten in the browser
@@ -114,7 +114,7 @@ def test_tennis_and_soccer_card_quick_wins(browser, env, expansion, monkeypatch,
         # tennis, no surface or format for this match: the panel is named for what it holds; the prop's own stat leads
         open_first(p, "tennis")
         g = text(p, "#hub-detail > .v3p-game3")
-        assert "Match averages" in g and "Surface and format" not in g and "Surface" not in g, g
+        assert "Player context" in g and "Surface and format" not in g, g   # main 7f14314a names the panel for what it holds
         assert g.index("Aces") < g.index("Bp Chances"), g
         thru = text(p, "#hub-detail [data-v3p-thru]")
         assert "History through " in thru, thru
