@@ -12,17 +12,20 @@ The ask offers no incentive of any kind and the reviews page keeps every rule of
 How often: once per settled-slip event. Showing it records asked_at (prefs.reviewAsk in workspace member_state, server-side so it
 holds on every device); only a slip whose last settlement was recorded after that can ask again, and never the same slip twice. "Not
 now" starts a 30-day quiet period ("Leave a review" counts as shown). A member with a review is never asked. Only the newest
-SLIPS_SCAN slips are read, so a win older than those is not seen (the newest settled one is).
+SLIPS_SCAN slips are read (pending ones included), so a win older than those is not seen (the newest settled one is).
 
-Cost (700 members at once): one answer per member, cached in memory and keyed by the store's in-memory member revisions (receipts /
-settlements -> rev, member_state -> state_rev) and reviews' write generation, so a cache hit touches no database. A cold answer reads
-the reviewer ids once per review write (shared by every member), then the member's prefs row and newest SLIPS_SCAN slips with their
-legs' latest settlements (slips_member, receipts_slip and the settlements primary key: bounded, never a scan of all receipts), at most
-COLD_SLOTS at once. Any error, a busy store or a missing session answers {"ask": false}, uncached. Nothing here logs, grades, settles
-or changes a slip.
+Cost (700 members at once): every answer first checks the reviewer ids in memory (read once per review write and shared by every
+member), so a member with a review answers {"ask": false} at once and one member's review never clears anyone else's cached answer.
+Then one answer per member, cached in memory and keyed by the store's in-memory member revisions (receipts / settlements -> rev,
+member_state -> state_rev), so a cache hit touches no database. A cold answer reads the member's prefs row and newest SLIPS_SCAN slips
+with their legs' latest settlements (slips_member, receipts_slip and the settlements primary key: bounded, never a scan of all
+receipts), at most COLD_SLOTS at once. Any error, a busy store or a missing session answers {"ask": false}, uncached. Nothing here
+logs, grades, settles or changes a slip.
 
-Switches (server.DEFAULT_ON turns both on in the running server): SCOUT_REVIEW_ASK != "1" -> no script on any page and the routes are
-the unknown-route answer (main's bytes); SCOUT_REVIEW_ASK_ALL = "0" -> winners only."""
+Switches (server.DEFAULT_ON turns both on in the running server): SCOUT_REVIEW_ASK != "1" -> no script on any member page and the
+routes are the unknown-route answer (member pages and APIs are main's bytes); SCOUT_REVIEW_ASK_ALL = "0" -> winners only. The direct
+link /reviews#write (web/reviews.js opens the form there) does not follow the switch: it is the owner's link to post anywhere, so a
+card rollback never breaks a posted link; /reviews without #write behaves exactly as on main."""
 import json
 import os
 import re
@@ -33,7 +36,7 @@ from datetime import datetime, timezone
 
 PREF_KEY = "reviewAsk"                  # workspace_store.SERVER_PREFS: carried over when a page saves its own prefs
 COOLDOWN_S = 30 * 86400
-SLIPS_SCAN = 20                         # newest non-scratch slips read on a cold answer
+SLIPS_SCAN = 50                         # newest non-scratch slips read on a cold answer (pending ones take room in it too)
 ASKED_KEEP = 20                         # slip ids remembered as already asked
 CACHE_MAX = 8192
 CACHE_TTL = 900
@@ -50,7 +53,7 @@ NO = {"ask": False}
 _CACHE = OrderedDict()                  # member key -> (signature, answer, expires epoch)
 _CACHE_LOCK = threading.Lock()
 _COLD = threading.BoundedSemaphore(COLD_SLOTS)
-_REVIEWERS = {"key": None, "ids": frozenset()}
+_REVIEWERS = {"v": (None, frozenset())}    # (reviews' write generation + path, reviewer ids), swapped as one value
 _REVIEWERS_LOCK = threading.Lock()
 STATS = {"hits": 0, "cold": 0, "busy": 0, "errors": 0}
 
@@ -68,7 +71,7 @@ def reset():
     with _CACHE_LOCK:
         _CACHE.clear()
     with _REVIEWERS_LOCK:
-        _REVIEWERS.update(key=None, ids=frozenset())
+        _REVIEWERS["v"] = (None, frozenset())
     for k in STATS:
         STATS[k] = 0
 
@@ -151,18 +154,21 @@ def reviewed(user):
     """True when this Whop user has a review (published or hidden). The ids are read once per review write, for every member."""
     import reviews
     key = (reviews.GEN[0], str(reviews.db_path()))
-    if _REVIEWERS["key"] != key:
+    have, ids = _REVIEWERS["v"]
+    if have != key:
         with _REVIEWERS_LOCK:
-            if _REVIEWERS["key"] != key:
-                ids = set()
+            have, ids = _REVIEWERS["v"]
+            if have != key:
+                found = set()
                 con = reviews._connect()
                 if con is not None:
                     try:
-                        ids = {r[0] for r in con.execute("SELECT user_id FROM reviews")}
+                        found = {r[0] for r in con.execute("SELECT user_id FROM reviews")}
                     finally:
                         con.close()
-                _REVIEWERS.update(key=key, ids=frozenset(ids))
-    return user in _REVIEWERS["ids"]
+                ids = frozenset(found)
+                _REVIEWERS["v"] = (key, ids)    # one assignment: a reader never sees a new key with the old ids
+    return user in ids
 
 
 SLIPS_SQL = ("SELECT s.slip_id, s.legs, x.result, x.recorded_at FROM "
@@ -205,26 +211,25 @@ def answer(h, store, member, scratch):
         user = _user(h)
         if not user:
             return dict(NO)
+        if reviewed(user):                  # in memory (re-read once per review write, for every member): never asked again
+            return dict(NO)
         st = store()
-        sig = (st.rev(member), st.state_rev(member), reviews.GEN[0], str(reviews.db_path()), ask_all(), str(st.path))
+        sig = (st.rev(member), st.state_rev(member), ask_all(), str(st.path))      # another member's review never clears this
         now = time.time()
         with _CACHE_LOCK:
             hit = _CACHE.get(member)
         if hit is not None and hit[0] == sig and hit[2] > now:
             STATS["hits"] += 1
             return dict(hit[1])
-        if reviewed(user):
-            ans, exp = dict(NO), now + CACHE_TTL
-        else:
-            if not _COLD.acquire(timeout=COLD_WAIT):
-                STATS["busy"] += 1
-                return dict(NO)
-            try:
-                STATS["cold"] += 1
-                slips, ra = read_member(st, member)
-            finally:
-                _COLD.release()
-            ans, exp = decide(slips, ra, now, ask_all())
+        if not _COLD.acquire(timeout=COLD_WAIT):
+            STATS["busy"] += 1
+            return dict(NO)
+        try:
+            STATS["cold"] += 1
+            slips, ra = read_member(st, member)
+        finally:
+            _COLD.release()
+        ans, exp = decide(slips, ra, now, ask_all())
         with _CACHE_LOCK:
             _CACHE[member] = (sig, ans, exp)
             _CACHE.move_to_end(member)

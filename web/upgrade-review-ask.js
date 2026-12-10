@@ -3,7 +3,8 @@
    (server.review_ask_page); off, nothing here exists.
    One small card, fixed to the bottom corner (no layout shift on the board), asked for once the page is idle: the server decides
    (review_ask.py - a paid member with a settled tracked slip and no review; once per settled slip; 30 quiet days after "Not now").
-   The button is a plain link to /reviews#write (the form opens there); no incentive of any kind. A failure leaves the page as it was. */
+   The button is a plain link to /reviews#write (the form opens there); no incentive of any kind. A failure leaves the page as it was.
+   It steps aside while a player card is open (that card has its own bottom dock) and leaves room after the board's last row. */
 (function () {
   'use strict';
   if (window.scoutReviewAsk) return;
@@ -51,6 +52,12 @@
     '--ra-text:var(--sc-text,var(--u-text,#0e1320));--ra-muted:var(--sc-muted,var(--u-muted,#4b566d));--ra-acc:var(--sc-accent,#1f5fd6);',
     '--ra-cta:var(--sc-cta-bg,#1f5fd6);--ra-shadow:0 18px 40px -18px rgba(16,24,48,.35),0 2px 6px rgba(16,24,48,.1)}',
     '@media (prefers-color-scheme:light){html[data-ui-v3]:not([data-theme]) #pg-ra{--ra-shadow:0 18px 40px -18px rgba(16,24,48,.35),0 2px 6px rgba(16,24,48,.1)}}',
+    /* the classic hub keeps its light values inside .scout-hub (the root --u-* stay dark) and the card sits outside it: literal values */
+    'html[data-theme=light]:not([data-ui-v3]) #pg-ra{--ra-bg:#fff;--ra-line:rgba(16,24,48,.12);--ra-text:#0e1320;--ra-muted:#4b566d;',
+    '--ra-acc:#1f5fd6;--ra-cta:#1f5fd6;--ra-cta-ink:#fff}',
+    '#pg-ra.ra-away{display:none!important}',                             /* a player card is open: stepped aside, not closed */
+    /* room after the board's last row while the card shows, so the end of the board scrolls clear of it (nothing above moves) */
+    'html.pg-ra-room #hub-center::after{content:"";display:block;height:var(--pg-ra-room,0px);pointer-events:none}',
     '@media (max-width:640px){#pg-ra{left:12px;right:12px;width:auto;max-width:none;padding:14px 14px 12px;gap:3px 12px}',
     '#pg-ra .ra-mark{width:34px;height:34px}#pg-ra .ra-acts{margin-top:8px}#pg-ra .ra-go{flex:1 1 auto}}',
     '@media (prefers-reduced-motion:no-preference){#pg-ra{animation:pg-ra-in .26s cubic-bezier(.2,.8,.2,1)}}',
@@ -59,17 +66,43 @@
   ].join('');
   var STAR = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4L12 17.2l-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z"/></svg>';
 
+  /* ---- a player card (#hub-card) covers the board and has its own bottom dock (Slip, Previous, Next): while one is open the card
+     steps aside, and an ask that arrives then waits (its "shown" too), so it is never spent unseen. The hub toggles hidden on it. */
+  var pending = null, mo = null;
+  function away() { var h = D.getElementById('hub-card'); return !!(h && !h.hidden); }
+  function watch() {
+    if (mo || !window.MutationObserver) return;
+    mo = new MutationObserver(function (recs) {
+      for (var i = 0; i < recs.length; i++) {
+        if (recs[i].target.id !== 'hub-card') continue;
+        if (pending) { if (!away()) { var d = pending; pending = null; show(d); } }
+        else { place(); setTimeout(place, 400); }
+        return;
+      }
+    });
+    mo.observe(D.body, {attributes: true, attributeFilter: ['hidden'], subtree: true});
+  }
+
   /* ---- placement: above any fixed bar or control at the bottom (phone tab bar, Slip tray, a toast, the update notice) */
   function layerOf(el, vh) {
     for (var n = el; n && n !== D.body && n !== D.documentElement; n = n.parentElement) {
       if (n === card) return null;
-      if (getComputedStyle(n).position !== 'fixed') continue;
+      var pos = getComputedStyle(n).position;
+      if (pos === 'sticky') {                                               /* a bar stuck to the bottom inside a full-screen layer */
+        var rs = n.getBoundingClientRect();
+        if (rs.bottom >= vh - 4 && rs.height < vh * 0.5) return n;
+        continue;
+      }
+      if (pos !== 'fixed') continue;
       return n.getBoundingClientRect().height >= vh * 0.9 ? null : n;       /* a whole-screen layer (the hub) is not a bar */
     }
     return null;
   }
   function place() {
     if (!card || card.hidden) return;
+    var a = away();
+    if (card.classList.contains('ra-away') !== a) card.classList.toggle('ra-away', a);
+    if (a || !card.getClientRects().length) return;                         /* stepped aside: no box to measure */
     var vh = window.innerHeight, base = window.innerWidth <= 640 ? 12 : 24, bottom = base;
     for (var k = 0; k < 6; k++) {
       card.style.bottom = 'calc(' + bottom + 'px + env(safe-area-inset-bottom, 0px))';
@@ -84,11 +117,22 @@
           });
         });
       }
-      if (lift <= 0) return;
+      if (lift <= 0) break;
       var next = Math.ceil(vh - r.bottom + lift);
-      if (next > vh * 0.6) return;                                          /* no room above: it stays (it can be dismissed) */
+      if (next > vh * 0.6) break;                                           /* no room above: it stays (it can be dismissed) */
       bottom = next;
     }
+    room();
+  }
+  /* the board's scroller (#hub-center) gets room after its last row the height of the card's reach, so the last row and
+     Previous / Next scroll clear; only space at the very end, so nothing visible moves */
+  function room() {
+    var sc = D.getElementById('hub-center'), R = D.documentElement;
+    if (!sc) return;
+    var r = card.getBoundingClientRect(), b = sc.getBoundingClientRect(), pad = parseFloat(getComputedStyle(sc).paddingBottom) || 0;
+    var h = Math.max(0, Math.ceil(Math.min(b.bottom, window.innerHeight) - r.top + GAP - pad));
+    R.style.setProperty('--pg-ra-room', h + 'px');
+    if (!R.classList.contains('pg-ra-room')) R.classList.add('pg-ra-room');
   }
 
   function close(action) {
@@ -97,6 +141,9 @@
     if (action) send(action, slip, action === 'open');
     if (action === 'dismiss') remember('d');                              /* "Not now": 30 quiet days; "Leave a review" = shown */
     card.hidden = true;
+    D.documentElement.classList.remove('pg-ra-room');
+    D.documentElement.style.removeProperty('--pg-ra-room');
+    if (mo) { mo.disconnect(); mo = null; }
     window.removeEventListener('resize', place);
     window.removeEventListener('hashchange', soon);
     D.removeEventListener('click', soon, true);
@@ -107,6 +154,7 @@
 
   function show(d) {
     if (card || !TITLE[d.kind]) return;
+    if (away()) { pending = d; watch(); return; }                          /* shown (and recorded) once the player card closes */
     var st = D.createElement('style');
     st.id = 'pg-ra-style';
     st.textContent = CSS;
@@ -124,6 +172,7 @@
     card.querySelector('.ra-no').addEventListener('click', function () { close('dismiss'); });
     card.addEventListener('keydown', function (e) { if (e.key === 'Escape') close('dismiss'); });
     D.body.appendChild(card);
+    watch();
     place();
     setTimeout(place, 400);                                                /* after the entrance animation and late bars */
     window.addEventListener('resize', place, {passive: true});
@@ -133,7 +182,7 @@
   }
 
   function check() {
-    if (card || busy || quiet() || D.hidden) return;
+    if (card || pending || busy || quiet() || D.hidden) return;
     busy = true;
     asked = Date.now();
     fetch(API, {credentials: 'same-origin', cache: 'no-store'}).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
@@ -146,6 +195,6 @@
     var go = function () { (window.requestIdleCallback || function (f) { return setTimeout(f, 1); })(check, {timeout: 4000}); };
     setTimeout(go, 2500);                                                  /* never in the way of the page's own first loads */
   }
-  D.addEventListener('visibilitychange', function () { if (!D.hidden && !card && Date.now() - asked > RECHECK) check(); });
+  D.addEventListener('visibilitychange', function () { if (!D.hidden && !card && !pending && Date.now() - asked > RECHECK) check(); });
   if (D.readyState === 'complete') later(); else window.addEventListener('load', later);
 })();

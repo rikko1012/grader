@@ -276,7 +276,8 @@
 
   /* ra-1210 (owner 2026-12-10, the in-app review request and a link to post anywhere): the write box only appears once
      /api/reviews/me answers, so the browser's own jump to #write finds nothing. This scrolls to it and puts focus on the
-     rating (or, signed out / not a member, on the box's own button). */
+     rating (or, signed out / not a member, on the box's own button). Not behind SCOUT_REVIEW_ASK: a link the owner posted keeps
+     working if the in-app card is switched off, and without #write the page behaves exactly as before. */
   function openWrite() {
     if (!wantsWrite() || !S.me) return;
     var box = $("write");

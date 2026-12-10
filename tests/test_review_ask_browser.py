@@ -32,11 +32,14 @@ def asked(env, monkeypatch):     # noqa: F811
     review_ask.reset()
 
 
-def open_app(browser, env, size, scheme="dark", path="/#/board"):     # noqa: F811
+def open_app(browser, env, size, scheme="dark", path="/#/board", before=None):     # noqa: F811
     c = browser.new_context(viewport=size, color_scheme=scheme)
+    if before:
+        before(c)
     c.route("https://fonts.*/**", lambda r: r.abort())
     c.route("https://a.espncdn.com/**", lambda r: r.abort())
     c.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{USER}", "url": env.url}])
+    c.add_init_script(f"({COVERED})()")
     p = c.new_page()
     p.set_default_timeout(25000)
     p.errors = []
@@ -51,16 +54,37 @@ def luminance(rgb):
 
 
 def overlaps(p):
-    """Visible fixed bars / controls at the bottom that the card's box touches (expected: none)."""
+    """Visible fixed bars / controls at the bottom that the card's box touches, plus any player-card dock or its buttons the card
+    sits on top of (a hit-test, whatever their position: the v3 dock is sticky inside a full-screen layer). Expected: none."""
     return p.evaluate("""() => {
-      const a = document.getElementById('pg-ra').getBoundingClientRect(), out = [];
+      const card = document.getElementById('pg-ra'), a = card.getBoundingClientRect(), out = [];
+      if (!card.getClientRects().length) return out;
       for (const el of document.querySelectorAll('.sc-v3-tabs, .h-tabbar, #u-tray-btn, .u-tray-btn, .h-mobile-slip, .slipbtn, .modes, #scout-bn, .u-toast.on, .toast.on')) {
         const s = getComputedStyle(el), b = el.getBoundingClientRect();
         if (s.display === 'none' || s.visibility === 'hidden' || !b.width || !b.height || s.position !== 'fixed') continue;
         if (b.left < a.right && b.right > a.left && b.top < a.bottom && b.bottom > a.top) out.push(el.className || el.id);
       }
-      return out;
+      return out.concat(window.__raCovered('.v3p-dock, .sc-dock, .v3p-dock button, .sc-dock button'));
     }""")
+
+
+COVERED = """() => {
+  /* the controls matching sel that #pg-ra sits on top of: the topmost element at the middle of their shared box is inside the card */
+  window.__raCovered = (sel) => {
+    const card = document.getElementById('pg-ra'), out = [];
+    if (!card || !card.getClientRects().length) return out;
+    const a = card.getBoundingClientRect();
+    for (const el of document.querySelectorAll(sel)) {
+      const b = el.getBoundingClientRect(), s = getComputedStyle(el);
+      if (!el.getClientRects().length || !b.width || !b.height || s.visibility === 'hidden') continue;
+      const l = Math.max(a.left, b.left), r = Math.min(a.right, b.right, innerWidth), t = Math.max(a.top, b.top), btm = Math.min(a.bottom, b.bottom, innerHeight);
+      if (l >= r || t >= btm) continue;
+      const top = document.elementFromPoint((l + r) / 2, (t + btm) / 2);
+      if (top && card.contains(top)) out.push((el.textContent || el.className || el.tagName).trim().slice(0, 40));
+    }
+    return out;
+  };
+}"""
 
 
 def shot(p, name):
@@ -70,10 +94,10 @@ def shot(p, name):
         p.screenshot(path=str(SHOTS / f"{name}.png"))
 
 
-CASES = [("1", "dark", None), ("1", "light", None), ("1", "dark", "light"), ("0", "dark", None)]
+CASES = [("1", "dark", None), ("1", "light", None), ("1", "dark", "light"), ("0", "dark", None), ("0", "dark", "light")]
 
 
-@pytest.mark.parametrize("v3,scheme,attr", CASES, ids=["v3-dark", "v3-os-light", "v3-theme-light", "classic-dark"])
+@pytest.mark.parametrize("v3,scheme,attr", CASES, ids=["v3-dark", "v3-os-light", "v3-theme-light", "classic-dark", "classic-theme-light"])
 @pytest.mark.parametrize("size", [DESK, PHONE], ids=["1440", "390"])
 def test_card_shows_once_looks_right_and_not_now_hides_it(browser, asked, monkeypatch, size, v3, scheme, attr):
     monkeypatch.setenv("SCOUT_UI_V3", v3)
@@ -96,7 +120,7 @@ def test_card_shows_once_looks_right_and_not_now_hides_it(browser, asked, monkey
         assert p.evaluate("document.documentElement.scrollWidth - innerWidth") <= 1
         bg = p.evaluate("getComputedStyle(document.getElementById('pg-ra')).backgroundColor")
         fg = p.evaluate("getComputedStyle(document.querySelector('#pg-ra h2')).color")
-        light = (scheme == "light" or attr == "light") and v3 == "1"
+        light = (scheme == "light" and v3 == "1") or attr == "light"                  # classic follows only its own Light theme
         assert (luminance(bg) > 0.85) == light, (bg, scheme, attr)                    # the page's own theme surface
         assert abs(luminance(bg) - luminance(fg)) > 0.55, (bg, fg)                     # readable either way
         shot(p, f"card-{'v3' if v3 == '1' else 'classic'}-{scheme}{'-attr' if attr else ''}-{size['width']}")
@@ -183,6 +207,118 @@ def test_slip_saved_after_the_card_moved_the_state_revision(browser, asked, monk
             assert not overlaps(p), overlaps(p)
         st = saved_state(p, lambda s: len(((s.get("slip") or {}).get("legs")) or []) == 1)
         assert st["prefs"]["reviewAsk"]["asked"] == ["slipwon"]
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def open_player(p):
+    p.locator("#hub-rows tr[data-record] .h-player").first.click()
+    p.wait_for_selector("#hub-card:not([hidden]) #hub-detail .h-why", timeout=20000)
+    p.wait_for_function("!document.querySelector('#hub-detail .h-detail-loading')", timeout=20000)
+    p.wait_for_timeout(500)
+
+
+def close_player(p):
+    p.locator("#hub-detail [data-hub=card-close]").first.click()
+    p.wait_for_function("document.getElementById('hub-card').hidden")
+
+
+PLAYER = [("1", DESK), ("1", PHONE), ("0", PHONE)]
+
+
+@pytest.mark.parametrize("v3,size", PLAYER, ids=["v3-1440", "v3-390", "classic-390"])
+def test_open_player_card_keeps_its_dock_free_and_the_card_comes_back(browser, asked, monkeypatch, v3, size):
+    """The card steps aside while a player card is open (its bottom dock - Slip, Previous, Next - is never under it) and comes back,
+    placed clear of the bars, when the player card closes."""
+    monkeypatch.setenv("SCOUT_UI_V3", v3)
+    c, p = open_app(browser, asked, size)
+    try:
+        p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
+        p.wait_for_selector("#pg-ra:not([hidden])")
+        p.wait_for_timeout(500)
+        open_player(p)
+        if v3 == "1":
+            if size is PHONE:                                    # the phone dock shows once the card's own Add scrolled away
+                p.evaluate("(() => { const d = document.getElementById('hub-detail'), a = document.querySelector('#hub-decision'); d.scrollTop = a.offsetTop + a.offsetHeight + 40; })()")
+                p.wait_for_function("document.documentElement.classList.contains('v3p-dock-on')", timeout=5000)
+            dock = p.locator("#hub-detail > .v3p-dock")
+            dock.wait_for(state="visible")
+            b = dock.bounding_box()
+            assert b and b["width"] > 0 and b["height"] > 0 and b["y"] < size["height"]          # the dock is really on screen
+            assert p.locator("#hub-detail > .v3p-dock button").count() > 0
+            assert not p.evaluate("window.__raCovered('#hub-detail .v3p-dock, #hub-detail .v3p-dock button')")
+            shot(p, f"player-dock-{size['width']}")
+        assert not p.locator("#pg-ra").is_visible()              # stepped aside, not closed
+        assert p.locator("#pg-ra").count() == 1 and not p.evaluate("document.getElementById('pg-ra').hidden")
+        close_player(p)
+        p.wait_for_selector("#pg-ra:not([hidden])", state="visible")
+        p.wait_for_timeout(600)
+        assert not overlaps(p), overlaps(p)
+        b = p.locator("#pg-ra").bounding_box()
+        assert b["y"] >= 0 and b["y"] + b["height"] <= size["height"] + 0.5
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [DESK, PHONE], ids=["1440", "390"])
+def test_an_ask_that_arrives_under_an_open_player_card_waits_for_it(browser, asked, monkeypatch, size):
+    """The once-per-slip ask is never spent unseen: answered while a player card is open, the card (and its "shown" write) waits
+    until the player card closes."""
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    held = []
+
+    def hold(route):
+        if route.request.method == "GET":
+            held.append(route)
+        else:
+            route.continue_()
+    c, p = open_app(browser, asked, size, before=lambda ctx: ctx.route("**/api/upgrade/review-ask", hold))
+    try:
+        from tests.test_research_hub_browser import saved_state
+        p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
+        open_player(p)
+        for _ in range(100):
+            if held:
+                break
+            p.wait_for_timeout(200)
+        assert held, "the page never asked"
+        held.pop(0).continue_()
+        p.wait_for_timeout(1500)
+        assert not p.locator("#pg-ra").is_visible()
+        assert not ((p.evaluate("fetch('/api/upgrade/state').then(r => r.json())").get("prefs") or {}).get("reviewAsk"))
+        close_player(p)
+        p.wait_for_selector("#pg-ra:not([hidden])", state="visible")
+        saved_state(p, lambda s: ((s.get("prefs") or {}).get("reviewAsk") or {}).get("asked") == ["slipwon"])
+        assert not overlaps(p), overlaps(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("v3,size", PLAYER, ids=["v3-1440", "v3-390", "classic-390"])
+def test_board_end_scrolls_clear_of_the_card(browser, asked, monkeypatch, v3, size):
+    """Scrolled to the end, the last row's buttons and Previous / Next sit above the card (room after the last row only, while the
+    card shows); "Not now" takes the room away."""
+    monkeypatch.setenv("SCOUT_UI_V3", v3)
+    c, p = open_app(browser, asked, size)
+    try:
+        p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
+        p.wait_for_selector("#pg-ra:not([hidden])")
+        p.wait_for_timeout(600)
+        end = "(() => { const s = document.getElementById('hub-center'); s.scrollTop = s.scrollHeight; return s.scrollHeight; })()"
+        tall = p.evaluate(end)
+        p.wait_for_timeout(400)
+        p.evaluate("(() => { const rows = document.querySelectorAll('#hub-rows tr[data-record]'); rows[rows.length - 1].setAttribute('data-ra-last', ''); })()")
+        sel = "#hub-pagination button, #hub-rows tr[data-ra-last] button, #hub-rows tr[data-ra-last] a"
+        seen = p.evaluate(f"[...document.querySelectorAll('{sel}')].filter(e => e.getClientRects().length && e.getBoundingClientRect().bottom > 0 && e.getBoundingClientRect().top < innerHeight).length")
+        assert seen > 0                                          # the end of the board is on screen
+        assert not p.evaluate(f"window.__raCovered('{sel}')"), p.evaluate(f"window.__raCovered('{sel}')")
+        shot(p, f"board-end-{'v3' if v3 == '1' else 'classic'}-{size['width']}")
+        p.click("#pg-ra .ra-no")
+        p.wait_for_timeout(200)
+        assert p.evaluate("document.getElementById('hub-center').scrollHeight") < tall    # the room went with the card
         assert not p.errors, p.errors
     finally:
         c.close()

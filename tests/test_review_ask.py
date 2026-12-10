@@ -1,6 +1,6 @@
 """ra-1210: the member review request (review_ask.py, /api/upgrade/review-ask, /upgrade/review-ask.js) over real HTTP with
 server.Handler and a temporary data dir. Won / lost / pending / reopened / scratch slips, a member who already wrote a review, the
-30-day quiet period after "Not now", once per settled slip, the switches (off = main's bytes and the unknown-route answers), the
+30-day quiet period after "Not now", once per settled slip, the switches (off = main's member pages and the unknown-route answers; /reviews#write stays), the
 same-origin + paid-member write, a cache hit that touches no database, server-owned prefs surviving a page's own save, and the
 /reviews#write sign-in round trip. No network, no production data."""
 import http.client
@@ -243,6 +243,35 @@ def test_cache_hit_reads_no_database(srv, monkeypatch):
     assert review_ask.STATS["hits"] == 5 and review_ask.STATS["errors"] == 0
 
 
+def test_another_members_review_keeps_this_members_cached_answer(srv, monkeypatch):
+    """A review by member B re-reads the reviewer ids once (in memory for every member) but never clears member A's cached answer:
+    A's next GET is a cache hit with no slips read. Only B, the author, stops being asked."""
+    seed("u1", "s1", ["hit", "hit"])
+    seed("u9", "s9", ["hit", "miss"])
+    first = ask(srv)
+    assert first["ask"] is True and ask(srv, "u9")["ask"] is True
+    cold, hits = review_ask.STATS["cold"], review_ask.STATS["hits"]
+    reviews.upsert("u9", "Sam Kim", {"stars": 4, "body": "Four stars from me, good tool.", "title": ""})
+
+    def boom(*a, **k):
+        raise AssertionError("slips read for a member whose answer was cached")
+    monkeypatch.setattr(review_ask, "read_member", boom)
+    assert ask(srv) == first
+    assert review_ask.STATS["cold"] == cold and review_ask.STATS["hits"] == hits + 1 and review_ask.STATS["errors"] == 0
+    assert ask(srv, "u9") == {"ask": False}                                    # the author: in memory, no slips read either
+    assert review_ask.STATS["cold"] == cold and review_ask.STATS["errors"] == 0
+
+
+def test_an_older_win_behind_many_pending_slips_still_asks(srv):
+    """Pending slips share the newest-slips window: an older won slip behind 20 newer pending ones is still read (SLIPS_SCAN)."""
+    now = datetime.now(timezone.utc)
+    seed("u1", "oldwin", ["hit", "hit"], tracked=now - timedelta(days=3), settled=now - timedelta(days=2))
+    for i in range(20):
+        seed("u1", f"p{i:02d}", ["hit", None], tracked=now - timedelta(hours=20 - i))
+    got = ask(srv)
+    assert got["ask"] is True and got["kind"] == "won" and got["slip_id"] == "oldwin", got
+
+
 def test_any_failure_answers_no_ask_and_is_not_cached(srv, monkeypatch):
     seed("u1", "s1", ["hit", "hit"])
 
@@ -285,8 +314,8 @@ def test_a_member_save_after_the_card_gets_a_merge_not_a_loss(srv):
 
 def test_cold_read_is_bounded_and_indexed(srv):
     """The one slips query: the member's newest slips by slips_member (LIMIT SLIPS_SCAN), their legs by receipts_slip, each leg's
-    latest settlement by the primary key. Nothing scans a table (the only SCAN is the <= 20-row subquery itself)."""
-    for i in range(25):
+    latest settlement by the primary key. Nothing scans a table (the only SCAN is the <= SLIPS_SCAN-row subquery itself)."""
+    for i in range(review_ask.SLIPS_SCAN + 5):
         seed("u1", f"s{i:02d}", ["hit", "hit"])
     st = workspace_api.store()
     with st.reader() as con:
@@ -297,11 +326,11 @@ def test_cold_read_is_bounded_and_indexed(srv):
     assert "SEARCH x USING INDEX sqlite_autoindex_settlements_1" in text, text
     assert [p for p in plan if p.startswith("SCAN")] == ["SCAN s"], text
     slips, _ = review_ask.read_member(st, member("u1"))
-    assert len(slips) == review_ask.SLIPS_SCAN                                  # bounded: the newest 20 only
+    assert len(slips) == review_ask.SLIPS_SCAN                                  # bounded: the newest SLIPS_SCAN only
 
 
 # ---------------------------------------------------------------- switches
-def test_switch_off_is_mains_bytes_and_unknown_routes(srv, monkeypatch):
+def test_switch_off_member_pages_are_mains_bytes_and_unknown_routes(srv, monkeypatch):
     seed("u1", "s1", ["hit", "hit"])
     on_page = req(srv, "GET", "/")[2]
     assert on_page.count(b'<script src="/upgrade/review-ask.js" defer></script>') == 1
@@ -319,6 +348,19 @@ def test_switch_off_is_mains_bytes_and_unknown_routes(srv, monkeypatch):
     assert req(srv, "POST", API, {"action": "dismiss"})[:2] == unknown_post[:2]
     assert req(srv, "GET", "/upgrade/review-ask.js")[0] == req(srv, "GET", "/upgrade/no-such.js")[0]
     assert "reviewAsk" not in (workspace_api.store().get_state(member("u1"))["prefs"] or {})
+
+
+def test_reviews_write_link_does_not_follow_the_switch(srv, monkeypatch):
+    """/reviews and /reviews.js are the same bytes with the card on or off: a /reviews#write link the owner posted keeps opening the
+    form after a card rollback (the browser test checks /reviews without #write keeps main's sign-in link)."""
+    on = {p: req(srv, "GET", p, user=None) for p in ("/reviews", "/reviews.js")}
+    monkeypatch.setenv("SCOUT_REVIEW_ASK", "0")
+    server._RESULTS.clear()
+    for p, (st, _, raw) in on.items():
+        assert st == 200, p
+        off = req(srv, "GET", p, user=None)
+        assert off[0] == 200 and off[2] == raw, p
+    assert b'location.hash === "#write"' in on["/reviews.js"][2]
 
 
 def test_default_on_in_the_running_server():

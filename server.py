@@ -7635,7 +7635,8 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # owner 2026-12-10 "We need more reviews. Prompt everyone who has won a slip with Prop Grader to leave a review with a direct
               # link" (ra-1210, review_ask.py): a one-time card linking to /reviews#write for a paid member with a settled slip and no
               # review. SCOUT_REVIEW_ASK_ALL: members whose settled slips did not win get the same ask in neutral words (no review
-              # gating: FTC 16 CFR 255 / 465); "0" = winners only. Render SCOUT_REVIEW_ASK=0 = no script, no route (main's bytes)
+              # gating: FTC 16 CFR 255 / 465); "0" = winners only. Render SCOUT_REVIEW_ASK=0 = no script, no route (member pages and
+              # APIs are main's bytes); the owner's shareable /reviews#write link keeps opening the form either way
               "SCOUT_REVIEW_ASK", "SCOUT_REVIEW_ASK_ALL")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
