@@ -47,8 +47,10 @@ export function mount(C) {
   /* A6 (audit 2026-11-05): one sort for every sport, from the Sort menu or a column header. Default: Edge where the Edge column
      exists, else start time. The member's choice is remembered on their account (and on this device until it syncs). */
   const HAS_EDGE=!!COLS||P('edge');
-  const SORTS=[...(HAS_EDGE?[['edge','Edge vs break-even']]:[]),...(MX?[['medge','Market edge']]:[]),['chance','Grader chance (model estimate)'],['start','Start time'],['l5','L5 hit rate'],['l10','L10 hit rate'],['l20','L20 hit rate'],
-    ...(COLS?[['h2h','H2H hit rate'],['season','Season hit rate']]:[]),['line','Line'],['player','Player name'],...(P('hit_sort')?[['hit','Hit rate vs break-even']]:[])];
+  /* rel-1210b (QA books-17, owner rule: never "hit rate" on member pages): the window sorts name what they sort on - the share of
+     past results on Grader's side at this line (sortValue below). Keys and order unchanged. */
+  const SORTS=[...(HAS_EDGE?[['edge','Edge vs break-even']]:[]),...(MX?[['medge','Market edge']]:[]),['chance','Grader chance (model estimate)'],['start','Start time'],['l5',"L5 % on Grader's side"],['l10',"L10 % on Grader's side"],['l20',"L20 % on Grader's side"],
+    ...(COLS?[['h2h',"H2H % on Grader's side"],['season',"Season % on Grader's side"]]:[]),['line','Line'],['player','Player name'],...(P('hit_sort')?[['hit','Past results vs break-even']]:[])];
   const SORT_KEYS=SORTS.map(x=>x[0]);
   const DEFAULT_SORT=HAS_EDGE?'edge':'start';
   const ASC_FIRST=new Set(['start','line','player']);
@@ -1056,8 +1058,8 @@ export function mount(C) {
     $('hub-table').tHead.innerHTML=headHtml(H.showEdge);$('hub-table').classList.toggle('h-has-edge',H.showEdge);$('hub-table').classList.toggle('h-has-medge',MXC());
     const cols=9+(H.showEdge?1:0)+(MXC()?1:0), headers=H.sortBy==='start';
     /* the default Edge sort falls back to start time quietly; a sort the member chose says why it fell back */
-    $('hub-sort-note').textContent=H.sortFallback&&H.sortChosen?(H.sort==='hit'?'No line on screen has a hit rate and a published payout, so the board is sorted by start time.':H.sort==='edge'?'No line on screen has an edge, so the board is sorted by start time.':H.sort==='medge'?'No line on screen has a market edge, so the board is sorted by start time.':`No line on screen has ${sortName(H.sort).replace(' hit rate','')} results, so the board is sorted by start time.`)
-      :H.sortBy==='hit'?'Lines whose hit rate is below their break-even are listed last.':'';
+    $('hub-sort-note').textContent=H.sortFallback&&H.sortChosen?(H.sort==='hit'?'No line on screen has past results and a published payout, so the board is sorted by start time.':H.sort==='edge'?'No line on screen has an edge, so the board is sorted by start time.':H.sort==='medge'?'No line on screen has a market edge, so the board is sorted by start time.':`No line on screen has ${sortName(H.sort).replace(' hit rate','')} results, so the board is sorted by start time.`)
+      :H.sortBy==='hit'?'Lines whose past results on Grader’s side are below their break-even are listed last.':'';
     let last=null,nx=null;
     if(NEXT)nx=paintRowsNext(list,cols,headers);
     else{$('hub-rows').innerHTML=page.map(group=>{const r=group[0],g=gameKey(r),head=headers&&g!==last?gameRow(r,list,cols):'';last=g;
