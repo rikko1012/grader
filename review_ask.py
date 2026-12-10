@@ -3,16 +3,14 @@ has won a slip with Prop Grader to leave a review with a direct link. Ship ASAP.
 
 Who is asked: a signed-in PAID member with no review yet (reviews.db, hidden reviews count as written) and at least one fully settled
 tracked slip in workspace.db (slips + receipts + settlements). Scratch / test slips (scratch=1) never count.
-  - a WON slip (every leg settled, no miss, at least one hit; push / void legs allowed) is the owner's trigger: kind "won";
-  - SCOUT_REVIEW_ASK_ALL (default ON, "0" = winners only): a member whose settled slips did not win gets the same one-time ask with
-    neutral words (kind "settled"). Asking only the members expected to be happy would be review gating (FTC Endorsement Guides,
-    16 CFR 255, and the consumer-review rule, 16 CFR 465), so the default asks every member with a settled slip.
+  - only a WON slip asks (every leg settled, no miss, at least one hit; push / void legs allowed): kind "won". Owner 2026-12-10
+    ("Do as I said exactly as I said it"): winners only - a settled slip that did not win never asks.
 The ask offers no incentive of any kind and the reviews page keeps every rule of reviews.py (every review posted, good or bad).
 
-How often: once per settled-slip event. Showing it records asked_at (prefs.reviewAsk in workspace member_state, server-side so it
+How often: once per won-slip event. Showing it records asked_at (prefs.reviewAsk in workspace member_state, server-side so it
 holds on every device); only a slip whose last settlement was recorded after that can ask again, and never the same slip twice. "Not
 now" starts a 30-day quiet period ("Leave a review" counts as shown). A member with a review is never asked. Only the newest
-SLIPS_SCAN slips are read (pending ones included), so a win older than those is not seen (the newest settled one is).
+SLIPS_SCAN slips are read (pending ones included), so a win older than those is not seen (the newest won one is).
 
 Cost (700 members at once): every answer first checks the reviewer ids in memory (read once per review write and shared by every
 member), so a member with a review answers {"ask": false} at once and one member's review never clears anyone else's cached answer.
@@ -22,8 +20,8 @@ with their legs' latest settlements (slips_member, receipts_slip and the settlem
 receipts), at most COLD_SLOTS at once. Any error, a busy store or a missing session answers {"ask": false}, uncached. Nothing here
 logs, grades, settles or changes a slip.
 
-Switches (server.DEFAULT_ON turns both on in the running server): SCOUT_REVIEW_ASK != "1" -> no script on any member page and the
-routes are the unknown-route answer (member pages and APIs are main's bytes); SCOUT_REVIEW_ASK_ALL = "0" -> winners only. The direct
+Switch (server.DEFAULT_ON turns it on in the running server): SCOUT_REVIEW_ASK != "1" -> no script on any member page and the
+routes are the unknown-route answer (member pages and APIs are main's bytes). The direct
 link /reviews#write (web/reviews.js opens the form there) does not follow the switch: it is the owner's link to post anywhere, so a
 card rollback never breaks a posted link; /reviews without #write behaves exactly as on main."""
 import json
@@ -60,10 +58,6 @@ STATS = {"hits": 0, "cold": 0, "busy": 0, "errors": 0}
 
 def on():
     return os.environ.get("SCOUT_REVIEW_ASK", "").strip() == "1"
-
-
-def ask_all():
-    return os.environ.get("SCOUT_REVIEW_ASK_ALL", "").strip().lower() not in ("0", "false", "off", "no")
 
 
 def reset():
@@ -120,7 +114,7 @@ def slips_from_rows(rows):
     return out
 
 
-def decide(slips, ra, now, all_=True):
+def decide(slips, ra, now):
     """-> (answer, expires epoch). ra = prefs.reviewAsk: {asked_at, asked: [slip ids], dismissed_at}."""
     ra = ra if isinstance(ra, dict) else {}
     quiet = _ts(ra.get("dismissed_at"))
@@ -129,7 +123,7 @@ def decide(slips, ra, now, all_=True):
     asked_at = _ts(ra.get("asked_at"))
     asked = {x for x in (ra.get("asked") or []) if isinstance(x, str)}
     fresh = [s for s in slips if s["slip_id"] not in asked and (asked_at is None or s["settled_at"] > asked_at)]
-    pool = [s for s in fresh if s["kind"] == "won"] or ([s for s in fresh if s["kind"] == "settled"] if all_ else [])
+    pool = [s for s in fresh if s["kind"] == "won"]                         # winners only (owner 2026-12-10)
     if not pool:
         return dict(NO), now + CACHE_TTL
     best = max(pool, key=lambda s: s["settled_at"])
@@ -214,7 +208,7 @@ def answer(h, store, member, scratch):
         if reviewed(user):                  # in memory (re-read once per review write, for every member): never asked again
             return dict(NO)
         st = store()
-        sig = (st.rev(member), st.state_rev(member), ask_all(), str(st.path))      # another member's review never clears this
+        sig = (st.rev(member), st.state_rev(member), str(st.path))      # another member's review never clears this
         now = time.time()
         with _CACHE_LOCK:
             hit = _CACHE.get(member)
@@ -229,7 +223,7 @@ def answer(h, store, member, scratch):
             slips, ra = read_member(st, member)
         finally:
             _COLD.release()
-        ans, exp = decide(slips, ra, now, ask_all())
+        ans, exp = decide(slips, ra, now)
         with _CACHE_LOCK:
             _CACHE[member] = (sig, ans, exp)
             _CACHE.move_to_end(member)

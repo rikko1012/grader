@@ -26,7 +26,7 @@ NAMES = {"free_x": "Free Person"}
 @pytest.fixture
 def srv(monkeypatch, tmp_path):
     for k in ("REQUIRE_WHOP", "RENDER", "RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME", "REVIEWS_PAGE", "REVIEWS_WRITE", "REVIEWS_PHOTOS",
-              "SCOUT_UPGRADE", "SCOUT_POTD", "SCOUT_UI_V3", "SPORTS_UI", "SCOUT_REVIEW_ASK_ALL"):
+              "SCOUT_UPGRADE", "SCOUT_POTD", "SCOUT_UI_V3", "SPORTS_UI"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("SCOUT_REVIEW_ASK", "1")
     monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
@@ -132,11 +132,12 @@ def test_decide_once_per_slip_and_quiet_days():
     now = time.time()
     slips = [{"slip_id": "a", "kind": "won", "settled_at": now - 100}, {"slip_id": "b", "kind": "settled", "settled_at": now - 50}]
     assert review_ask.decide(slips, None, now)[0] == {"ask": True, "kind": "won", "slip_id": "a", "href": "/reviews#write"}   # the win leads
-    assert review_ask.decide(slips[1:], None, now, all_=False)[0] == {"ask": False}                  # winners only
+    assert review_ask.decide(slips[1:], None, now)[0] == {"ask": False}                              # winners only: a lost slip never asks
     ra = review_ask.updated(None, "shown", "a", now)
     assert review_ask.decide(slips, ra, now)[0] == {"ask": False}               # both settled before the ask: no second ask
-    later = slips + [{"slip_id": "c", "kind": "settled", "settled_at": now + 10}]
-    assert review_ask.decide(later, ra, now + 20)[0]["slip_id"] == "c"          # a new settled slip asks again
+    assert review_ask.decide(slips + [{"slip_id": "x", "kind": "settled", "settled_at": now + 10}], ra, now + 20)[0] == {"ask": False}
+    later = slips + [{"slip_id": "c", "kind": "won", "settled_at": now + 10}]
+    assert review_ask.decide(later, ra, now + 20)[0]["slip_id"] == "c"          # a new won slip asks again
     ra = review_ask.updated(ra, "dismiss", "c", now)
     late = later + [{"slip_id": "d", "kind": "won", "settled_at": now + 99}]
     ans, exp = review_ask.decide(late, ra, now + 100)
@@ -157,13 +158,12 @@ def test_won_slip_asks_then_shown_never_again(srv):
     assert ask(srv, user="u2") == {"ask": False}                                # another member's slips are never read as yours
 
 
-def test_lost_slip_neutral_ask_and_winners_only_switch(srv, monkeypatch):
+def test_winners_only_a_lost_or_all_push_slip_never_asks(srv):
     seed("u1", "sliplost", ["hit", "miss"])
-    assert ask(srv) == {"ask": True, "kind": "settled", "slip_id": "sliplost", "href": "/reviews#write"}
-    monkeypatch.setenv("SCOUT_REVIEW_ASK_ALL", "0")
-    assert ask(srv) == {"ask": False}                                           # "0" = winners only
-    seed("u1", "slipwon", ["hit", "hit"])
-    assert ask(srv)["kind"] == "won"
+    seed("u1", "slippush", ["push", "void"])
+    assert ask(srv) == {"ask": False}                                           # owner 2026-12-10: winners only
+    seed("u1", "slipwon", ["hit", "hit"], settled=datetime.now(timezone.utc) + timedelta(seconds=30))
+    assert ask(srv) == {"ask": True, "kind": "won", "slip_id": "slipwon", "href": "/reviews#write"}
 
 
 def test_pending_reopened_and_scratch_never_ask(srv):
@@ -207,8 +207,10 @@ def test_leave_a_review_press_counts_as_shown_not_as_not_now(srv):
     assert act(srv, "open", "s1")[0] == 200
     assert ask(srv) == {"ask": False}                                           # that slip never asks again
     assert "dismissed_at" not in workspace_api.store().get_state(member("u1"))["prefs"]["reviewAsk"]
-    seed("u1", "s2", ["hit", "miss"], settled=datetime.now(timezone.utc) + timedelta(seconds=30))
-    assert ask(srv)["slip_id"] == "s2"                                          # no quiet period: the next settled slip asks once
+    seed("u1", "s3", ["hit", "miss"], settled=datetime.now(timezone.utc) + timedelta(seconds=20))
+    assert ask(srv) == {"ask": False}                                           # a lost slip never asks
+    seed("u1", "s2", ["hit", "hit"], settled=datetime.now(timezone.utc) + timedelta(seconds=30))
+    assert ask(srv)["slip_id"] == "s2"                                          # no quiet period: the next won slip asks once
 
 
 def test_writes_need_same_origin_paid_member_and_a_known_action(srv):
@@ -247,7 +249,7 @@ def test_another_members_review_keeps_this_members_cached_answer(srv, monkeypatc
     """A review by member B re-reads the reviewer ids once (in memory for every member) but never clears member A's cached answer:
     A's next GET is a cache hit with no slips read. Only B, the author, stops being asked."""
     seed("u1", "s1", ["hit", "hit"])
-    seed("u9", "s9", ["hit", "miss"])
+    seed("u9", "s9", ["hit", "push"])
     first = ask(srv)
     assert first["ask"] is True and ask(srv, "u9")["ask"] is True
     cold, hits = review_ask.STATS["cold"], review_ask.STATS["hits"]
@@ -366,10 +368,10 @@ def test_reviews_write_link_does_not_follow_the_switch(srv, monkeypatch):
 def test_default_on_in_the_running_server():
     env = {}
     server.apply_default_flags(env)
-    assert env["SCOUT_REVIEW_ASK"] == "1" and env["SCOUT_REVIEW_ASK_ALL"] == "1"
-    env = {"SCOUT_REVIEW_ASK_ALL": "0"}
+    assert env["SCOUT_REVIEW_ASK"] == "1" and "SCOUT_REVIEW_ASK_ALL" not in env
+    env = {"SCOUT_REVIEW_ASK": "0"}
     server.apply_default_flags(env)
-    assert env["SCOUT_REVIEW_ASK_ALL"] == "0"
+    assert env["SCOUT_REVIEW_ASK"] == "0"
 
 
 # ---------------------------------------------------------------- the direct link and the card's words
@@ -383,7 +385,8 @@ def test_card_words_follow_the_member_page_rules():
     import re
     from pathlib import Path
     js = (Path(server.__file__).parent / "web" / "upgrade-review-ask.js").read_text(encoding="utf-8")
-    for want in ("Your slip won", "How is Prop Grader working for you?", "Leave a review", "Not now",
+    assert "How is Prop Grader" not in js                                       # winners only: no other card
+    for want in ("Your slip won", "Leave a review", "Not now",
                  "Tell other members what you think of Prop Grader. Every review is posted, good or bad.", "/reviews#write"):
         assert want in js, want
     member_text = " ".join(re.findall(r"'([^']*)'", js))

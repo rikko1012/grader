@@ -2,7 +2,7 @@
    direct link."). Served at /upgrade/review-ask.js and added to the member pages ONLY while SCOUT_REVIEW_ASK is on
    (server.review_ask_page); off, nothing here exists.
    One small card, fixed to the bottom corner (no layout shift on the board), asked for once the page is idle: the server decides
-   (review_ask.py - a paid member with a settled tracked slip and no review; once per settled slip; 30 quiet days after "Not now").
+   (review_ask.py - a paid member whose tracked slip WON and no review; once per won slip; 30 quiet days after "Not now").
    The button is a plain link to /reviews#write (the form opens there); no incentive of any kind. A failure leaves the page as it was.
    It steps aside while a player card is open (that card has its own bottom dock) and leaves room after the board's last row. */
 (function () {
@@ -11,7 +11,7 @@
   window.scoutReviewAsk = true;
   var D = document, API = '/api/upgrade/review-ask', HREF = '/reviews#write', LS = 'pg_review_ask', QUIET = 30 * 864e5, RECHECK = 20 * 6e4;
   var TEXT = 'Tell other members what you think of Prop Grader. Every review is posted, good or bad.';
-  var TITLE = {won: 'Your slip won', settled: 'How is Prop Grader working for you?'};
+  var TITLE = {won: 'Your slip won'};
   var card = null, asked = 0, busy = false, GAP = 10;
 
   function store(fn) { try { return fn(window.localStorage); } catch (e) { return null; } }
