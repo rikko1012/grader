@@ -344,6 +344,7 @@ export function mount(C) {
   const STRIP = [['l5','L5'],['l10','L10'],['l20','L20'],...(COLS?[['h2h','H2H'],['season','SZN']]:[])];
   const STRIP_TITLE = {l5:'Last 5 results at this line',l10:'Last 10 results at this line',l20:'Last 20 results at this line',h2h:"Past meetings with tonight's opponent, at this line",season:"This season's results, at this line"};
   const currentLines = () => H.records.filter(r=>!C.started(r)&&!unavailableReason(r));
+  const currentExtra = () => (H.extraRecs||[]).filter(r=>!C.started(r)&&!unavailableReason(r));   /* books-3: the open book tab's own lines */
   /* one hit-strip cell: the rate on the cell, the exact counts in its tooltip; a window with fewer games than its size says so there */
   function stripCell(r,w,label) {
     const t=C.tallies(r)[w], side=r.scout.side, opp=r.player.opponent||'this opponent';
@@ -994,7 +995,7 @@ export function mount(C) {
     if(isExtra(H.book)){
       const x=H.extraState,p=EXTRA.find(e=>e.id===H.book),label=esc(p?.label||H.book);
       if(!x||x.book!==H.book||x.state==='loading')return `<b class="h-empty-title">Reading ${label} lines…</b>`;
-      const f=boardFilter(),mine=H.extraRecs.filter(r=>(H.sport==='all'||r.sport===H.sport)&&!C.started(r)&&!unavailableReason(r)),hid=mine.filter(r=>!matches(r,f)).length;
+      const f=boardFilter(),mine=currentExtra().filter(r=>H.sport==='all'||r.sport===H.sport),hid=mine.filter(r=>!matches(r,f)).length;
       if(hid)return `<b class="h-empty-title">${hid.toLocaleString()} ${label} ${hid===1?'line':'lines'} hidden by filters</b><button data-hub="clear-filters">Clear filters</button>`;
       if(x.state!=='ok')return `<b class="h-empty-title">No ${label} lines to show right now</b><button data-hub="book" data-id="all">Show all books</button>`;
       return `<b class="h-empty-title">${label} lists no lines for ${H.sport==='all'?'these games':esc(SPORTS[H.sport]||H.sport)} right now</b><button data-hub="book" data-id="all">Show all books</button>`;
