@@ -321,6 +321,39 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None):
         ev.set()
 
 
+def shared_refresh(key, compute, ttl, after):
+    """ab-warm-1210 (background warm, never a member request): compute this shared answer again once it is `after` s old (before it
+    expires at `ttl`) or when none is kept, and store it exactly as shared(key, compute, ttl) stores it - same key, same ttl, same
+    shorter keep a result may ask for - so the next caller reads the new copy instead of paying the compute. One computation per key:
+    nothing is done while one runs (a caller arriving then waits for this one, as for any leader). A failure stores nothing and is
+    handed to nobody: the kept answer stays (transient failures never change what members see). -> True when an answer was stored."""
+    key = smoke_ns.shared_key(key)
+    with _RG:
+        hit = _RESULTS.get(key)
+        if (hit and time.time() - hit[0] < after) or key in _INFLIGHT:
+            return False
+        ev = _INFLIGHT[key] = threading.Event()
+    stored = False
+    try:
+        out = compute()
+        status, body = out[0], out[1]
+        keep = out[2] if len(out) > 2 and out[2] else ttl
+        if status in (200, 404):
+            cost = _result_size((0, status, body, 0))
+            with _RG:
+                _store_result(key, status, body, ttl, keep, cost=cost)
+                _RESULTS.pop(("!fail", key), None)
+            stored = True
+    except Exception:                                   # noqa: BLE001 - the kept answer stays; the next pass tries again
+        traceback.print_exc()
+    finally:
+        with _RG:
+            _INFLIGHT.pop(key, None)
+        ev.failed = None
+        ev.set()
+    return stored
+
+
 # ---- member responses: gzip + ETag made ONCE per shared body (2026-10-21 QoL item 5). The board, the LoL board, the
 # moneylines and the pages went uncompressed with no-store to every member; now each distinct body is hashed and
 # compressed once (700 members asking for the same body share that work), the compressed copy is kept in the result store
@@ -7423,7 +7456,11 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               "SCOUT_POTD",
               # owner 2026-12-10 "Now improve our SEO for propsgrader.com" (seo-1210, seo.py): canonical brand domain, robots /
               # sitemap / icons, landing JSON-LD, per-sport public pages, X-Robots-Tag. Render "0" restores main's bytes on every route
-              "SCOUT_SEO")
+              "SCOUT_SEO",
+              # ab-warm-1210: the first Auto-build after a deploy took 21-23 s on live; one background thread builds its shared slip table,
+              # CS2 snapshot / pool / EV gate right after boot and the table again before it expires (workspace_api.autobuild_warm_forever).
+              # Same keys and compute: the same slips, sooner. Render "0" = the thread idles (main's cold first build)
+              "SCOUT_AUTOBUILD_WARM")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is
@@ -7491,6 +7528,9 @@ if __name__ == "__main__":
     threading.Thread(target=lol_center_supervise, daemon=True, name="lol-center").start()
     import workspace_alerts
     workspace_alerts.start(sys.modules[__name__])
+    # ab-warm-1210 (SCOUT_AUTOBUILD_WARM): Auto-build's shared slip table / CS2 pool / EV gate built in the background after boot and kept
+    # warm, so the first member's Auto-build is not the one that pays ~20 s. Its own daemon thread: /health never waits for it.
+    threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm").start()
     # potd-1 (SCOUT_POTD): the Pick of the Day pass - chooses, freezes and settles each sport's POTD from the boards' own snapshots,
     # every few minutes, never on a member request (the route reads the frozen store only). Off = the thread idles.
     __import__("potd").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])

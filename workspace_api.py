@@ -299,6 +299,9 @@ def reset():
     _hits_reset()
     _SLIP_POOL.clear()
     _LAST_BANDS.clear()
+    _TABLE_READS.update(failed=(), at=0.0)
+    AUTOBUILD_WARM.update(boot_done=False, boot_s=None, boot_stages=None, refreshes=0, last_refresh_s=None, last_at=None, fail_streak=0,
+                          errors=0, tried_at=0.0)
     _BOOK_LINES_GOOD.clear()
     _LINE_TYPE_CACHE.clear()
     for d in _HITS.values():
@@ -2517,34 +2520,44 @@ def bands_keep_on():
     return os.environ.get("AUTOBUILD_BANDS_KEEP", "1") != "0"
 
 
+SLIP_TABLE_KEY = ("ws_slip_cal",)
+_TABLE_READS = {"failed": (), "at": 0.0}   # the last table build's league reads that raised (ab-warm-1210 retry rhythm; never ranked on)
+
+
+def _slip_table_compute(srv):
+    """(200, the sq-1 band table[, a shorter keep]) - the one build behind _slip_table, also run ahead of expiry by the Auto-build warm."""
+    units = sq.units_from_p1(srv._p1_export() or {})
+    try:
+        units += sq.units_from_lol(_lol_settled(srv))
+    except Exception:                       # no LoL record on this host: LoL legs rank at their published chance
+        pass
+    table = sq.calibration_table(units)
+    bands, missed, failed = {}, False, []
+    for lg in sq.RESEARCH_SPORTS:          # sb-1: NBA / NFL (and soccer / tennis) legs rank by their sport's settled chance band
+        try:
+            mod = _adapter(lg)
+            got = sq.sport_bands_from_results(mod.record(srv, lg) if lg in sq.EXPANSION_SPORTS else mod.results(srv, lg))
+            if got and bands_keep_on():
+                _LAST_BANDS[lg] = got
+        except Exception:                   # the sports Results file is down: that league ranks at the research weight
+            # audit 2026-11-28 (transient-failure rule): a failed read keeps the league's last good bands, and the table is
+            # read again after BANDS_RETRY_S instead of caching the fallback for CAL_TTL (15 min of pre-sb-1 ordering)
+            got = (_LAST_BANDS.get(lg) or []) if bands_keep_on() else []
+            missed = missed or bool(got)        # retry soon only after a blip of a league that had bands; a league that
+                                                # never answered (no record yet) keeps the CAL_TTL rhythm
+            if not got:
+                failed.append(lg)
+        if got:
+            bands[lg] = got
+    table["sport_bands"] = bands
+    _TABLE_READS.update(failed=tuple(failed), at=time.time())
+    return (200, table, BANDS_RETRY_S) if missed and bands_keep_on() else (200, table)
+
+
 def _slip_table(srv):
     """The sq-1 band table, or None when nothing settled can be read (legs then rank at their published chance)."""
-    def compute():
-        units = sq.units_from_p1(srv._p1_export() or {})
-        try:
-            units += sq.units_from_lol(_lol_settled(srv))
-        except Exception:                       # no LoL record on this host: LoL legs rank at their published chance
-            pass
-        table = sq.calibration_table(units)
-        bands, missed = {}, False
-        for lg in sq.RESEARCH_SPORTS:          # sb-1: NBA / NFL (and soccer / tennis) legs rank by their sport's settled chance band
-            try:
-                mod = _adapter(lg)
-                got = sq.sport_bands_from_results(mod.record(srv, lg) if lg in sq.EXPANSION_SPORTS else mod.results(srv, lg))
-                if got and bands_keep_on():
-                    _LAST_BANDS[lg] = got
-            except Exception:                   # the sports Results file is down: that league ranks at the research weight
-                # audit 2026-11-28 (transient-failure rule): a failed read keeps the league's last good bands, and the table is
-                # read again after BANDS_RETRY_S instead of caching the fallback for CAL_TTL (15 min of pre-sb-1 ordering)
-                got = (_LAST_BANDS.get(lg) or []) if bands_keep_on() else []
-                missed = missed or bool(got)        # retry soon only after a blip of a league that had bands; a league that
-                                                    # never answered (no record yet) keeps the CAL_TTL rhythm
-            if got:
-                bands[lg] = got
-        table["sport_bands"] = bands
-        return (200, table, BANDS_RETRY_S) if missed and bands_keep_on() else (200, table)
     try:
-        return srv.shared(("ws_slip_cal",), compute, ttl=CAL_TTL)[1]
+        return srv.shared(SLIP_TABLE_KEY, lambda: _slip_table_compute(srv), ttl=CAL_TTL)[1]
     except Exception:
         return None
 
@@ -3692,3 +3705,98 @@ def card_warm_forever(srv, ready=lambda: True):
         if card_warm_on():
             card_warm_pass(srv)
         time.sleep(CARD_WARM_EVERY_S)
+
+
+# ab-warm-1210 (SCOUT_AUTOBUILD_WARM, server.DEFAULT_ON; Render "0" = off): the first Auto-build after a deploy took 21-23 s on live
+# (smoke_live 2026-12-10 05:30Z / 06:57Z), the next option sets ~0.1 s. Every option set shares the sq-1 band table (ws_slip_cal,
+# CAL_TTL), and its build makes three sequential sports-service reads (Results file, soccer + tennis records, up to CALL_TIMEOUT each)
+# plus the P1 export and LoL record; the CS2 snapshot, its pool, the EV gate and the builder's imports were cold too. One background
+# thread does that same work right after boot (table first; then, once the board has rows, snapshot -> gate -> pool -> one unlogged
+# build of the default option set) and then builds the table again AUTOBUILD_WARM_LEAD_S before it expires, so no member pays it.
+# Same keys, same compute, same TTLs: a member's slips are the ones the cold path would have built. Memory: the one table (already
+# cached for 15 min on every Auto-build) - nothing new is kept. Never a member request; /health and boot never wait for it.
+AUTOBUILD_WARM_DELAY_S = 5          # after the server starts listening
+AUTOBUILD_WARM_EVERY_S = 30         # how often the refresh pass looks at the table's age
+AUTOBUILD_WARM_LEAD_S = 120         # the table is built again this long before it would expire
+AUTOBUILD_WARM_BOARD_WAIT_S = 300   # the boot pass waits at most this long for the first CS2 board rows (none: table only)
+AUTOBUILD_WARM_POLL_S = 5
+AUTOBUILD_WARM = {"boot_done": False, "boot_s": None, "boot_stages": None, "refreshes": 0, "last_refresh_s": None, "last_at": None,
+                  "fail_streak": 0, "errors": 0, "tried_at": 0.0}
+_WARM_OPTS = {"platform": "prizepicks", "type": "power", "slips": "2", "picks": "2", "sports": "cs2"}   # Auto-build's own defaults
+
+
+def autobuild_warm_on():
+    return os.environ.get("SCOUT_AUTOBUILD_WARM") == "1"
+
+
+def autobuild_warm_once(srv, board_wait_s=AUTOBUILD_WARM_BOARD_WAIT_S, sleep=time.sleep):
+    """The boot pass -> {stage: seconds}. Each step is the member path's own shared read (nothing is stored under a new key, nothing
+    is logged): the table, then - once the CS2 board has rows - its snapshot, the EV gate of that snapshot's model tags, the CS2 pool
+    and one unlogged build of the default option set (the builder's imports and EV path)."""
+    st, t_all = {}, time.perf_counter()
+
+    def stage(name, fn):
+        t = time.perf_counter()
+        try:
+            return fn()
+        finally:
+            st[name] = round(st.get(name, 0) + time.perf_counter() - t, 3)
+    table = stage("table", lambda: _slip_table(srv))
+    snap, waited = stage("snapshot", lambda: snapshot(srv)), 0
+    while (snap is None or not snap.get("index")) and waited < board_wait_s:
+        sleep(AUTOBUILD_WARM_POLL_S)                  # the feeds' first read after a restart: nothing to pool yet
+        waited += AUTOBUILD_WARM_POLL_S
+        snap = stage("snapshot", lambda: snapshot(srv))
+    if snap is not None and snap.get("index"):
+        stage("gate", lambda: _gate(srv))             # after the snapshot: its key is the snapshot's model tags
+        stage("pool", lambda: _slip_pool(srv, "cs2", table))
+        o, _why = _gen_opts(_WARM_OPTS, {"cs2": True})
+        if o is not None:
+            stage("build", lambda: _generate(srv, o, log=False))
+    AUTOBUILD_WARM.update(boot_done=True, boot_s=round(time.perf_counter() - t_all, 3), boot_stages=dict(st, board_wait_s=waited),
+                          last_at=round(time.time(), 1))
+    print("autobuild-warm: boot pass " + " ".join(f"{k} {v:.2f}s" for k, v in st.items()) + f" (board wait {waited}s)", flush=True)
+    return st
+
+
+def autobuild_warm_refresh(srv, now=None):
+    """Build the table again AUTOBUILD_WARM_LEAD_S before it expires (srv.shared_refresh: same key / ttl / keep, one build at a time, a
+    failure keeps the current table). While a league's read failed with no kept bands (the table then ranks it at the research weight
+    for CAL_TTL), sooner: BANDS_RETRY_S, doubling per failed build, never past the lead. Never twice within BANDS_RETRY_S. -> stored?"""
+    now = time.time() if now is None else now
+    if now - (AUTOBUILD_WARM.get("tried_at") or 0) < BANDS_RETRY_S:
+        return False
+    after = CAL_TTL - AUTOBUILD_WARM_LEAD_S
+    if _TABLE_READS["failed"]:
+        after = min(after, BANDS_RETRY_S * 2 ** min(AUTOBUILD_WARM["fail_streak"], 8))
+    t = time.perf_counter()
+
+    def compute():
+        AUTOBUILD_WARM["tried_at"] = now
+        return _slip_table_compute(srv)
+    stored = srv.shared_refresh(SLIP_TABLE_KEY, compute, CAL_TTL, after)
+    if stored:
+        AUTOBUILD_WARM["refreshes"] += 1
+        AUTOBUILD_WARM["last_refresh_s"] = round(time.perf_counter() - t, 3)
+        AUTOBUILD_WARM["last_at"] = round(time.time(), 1)
+        AUTOBUILD_WARM["fail_streak"] = AUTOBUILD_WARM["fail_streak"] + 1 if _TABLE_READS["failed"] else 0
+    return stored
+
+
+def autobuild_warm_forever(srv, sleep=time.sleep):
+    """The Auto-build warm thread (server.py __main__): the boot pass once, then the table refresh every AUTOBUILD_WARM_EVERY_S.
+    The flag is read on every pass (Render "0": the thread idles, nothing is read)."""
+    sleep(AUTOBUILD_WARM_DELAY_S)
+    while True:
+        if autobuild_warm_on():
+            try:
+                if not AUTOBUILD_WARM["boot_done"]:
+                    autobuild_warm_once(srv, sleep=sleep)
+                else:
+                    autobuild_warm_refresh(srv)
+            except Exception:                         # noqa: BLE001 - the next pass tries again
+                AUTOBUILD_WARM["errors"] += 1
+                AUTOBUILD_WARM["boot_done"] = True    # a boot pass that raised is not repeated: the refresh keeps the table
+                import traceback
+                traceback.print_exc()
+        sleep(AUTOBUILD_WARM_EVERY_S)
