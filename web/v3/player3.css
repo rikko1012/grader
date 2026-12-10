@@ -6,8 +6,16 @@
 @font-face{font-family:"Manrope";font-style:normal;font-weight:200 800;font-display:swap;src:url(/v3/font/manrope-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3{--c-bg:#0c0e11;--c-raise:#15181d;--c-line:rgba(255,255,255,.09);--c-line2:rgba(255,255,255,.17);--c-text:#f3f5f7;--c-muted:#a3abb6;--c-faint:#7b8490;--c-blue:#4aa8ff;--c-blue-ink:#06121f;--c-over:#3ecf9a;--c-under:#e2a53f;--c-push:#8a93a0;--c-miss:#f0616d;
   --c-head:"Manrope","Inter",system-ui,sans-serif;--c-body:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;--c-gut:16px;
-  background:var(--c-bg);color:var(--c-text);font:400 15px/1.5 var(--c-body);font-feature-settings:normal;letter-spacing:0;padding-bottom:120px}
+  background:var(--c-bg);color:var(--c-text);font:400 15px/1.5 var(--c-body);font-feature-settings:normal;letter-spacing:0;padding-bottom:120px;
+  /* qa-boards-1210 (boards-1): the shared --sc-* ink inside the card reads the card's own tokens, so a card text coloured by --sc-text /
+     --sc-muted / --sc-faint can never take the other theme's ink (1.04:1 on an OS-light device: Back, role, countdown, tile values) */
+  --sc-text:var(--c-text);--sc-muted:var(--c-muted);--sc-faint:var(--c-faint);--sc-text-2:var(--c-muted);--sc-text-3:var(--c-faint)}
 html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3{--c-bg:#f6f7f9;--c-raise:#fff;--c-line:rgba(12,16,22,.1);--c-line2:rgba(12,16,22,.22);--c-text:#11151b;--c-muted:#4d5663;--c-faint:#69727e;--c-blue:#0b6fd6;--c-blue-ink:#fff;--c-over:#0f8f62;--c-under:#a86a08;--c-push:#6f7884;--c-miss:#c9303e}
+/* qa-boards-1210 (boards-1): OS light with no saved theme = the light card, as tokens.css and board.css do for the page around it (the
+   card keyed on data-theme only, so an OS-light device got a dark card under a light board) */
+@media (prefers-color-scheme: light){
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3{--c-bg:#f6f7f9;--c-raise:#fff;--c-line:rgba(12,16,22,.1);--c-line2:rgba(12,16,22,.22);--c-text:#11151b;--c-muted:#4d5663;--c-faint:#69727e;--c-blue:#0b6fd6;--c-blue-ink:#fff;--c-over:#0f8f62;--c-under:#a86a08;--c-push:#6f7884;--c-miss:#c9303e}
+}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(h3,h4,h5,p,ul,ol,dl,dd,dt){margin:0;padding:0}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-num{font-family:var(--c-body);font-variant-numeric:tabular-nums}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :focus-visible{outline:2px solid var(--c-blue);outline-offset:2px}
@@ -27,6 +35,10 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-match .sc-matchup__team--b::befo
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-match .sc-matchup__team::before,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-match .sc-matchup__team--a::after{display:none}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-match .sc-matchup__team--b::before{display:inline;position:static;width:auto;height:auto;background:none}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-match .sc-matchup__clock{order:3;flex-wrap:nowrap;color:var(--c-muted);font-size:14px;gap:6px}
+/* qa-boards-1210 (boards-13): layout 3's one-line matchup takes the clock at its own width (player.css caps the earlier layouts' centred
+   clock at 9.5em: here its nowrap parts ran past that cap and off a 390px screen as "Starts in 17h 56m · Be"); the line wraps the
+   clock under the teams, and on a very narrow card the clock wraps its own parts */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-match .sc-matchup__clock{max-width:100%;flex-wrap:wrap;row-gap:0}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-match .sc-matchup__clock b{font-weight:500;color:var(--c-text)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-match .sc-matchup__clock small{font-size:14px;color:var(--c-muted)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-match .sc-matchup__clock small::before{content:"·";margin-right:6px;color:var(--c-faint)}
@@ -52,7 +64,9 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-line{order:3;dis
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-line>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-line select{width:100%;min-height:46px;padding:0 40px 0 12px;border-radius:10px;border:1px solid var(--c-line2)!important;background-color:var(--c-bg)!important;color:var(--c-text);font:500 15px/1.2 var(--c-body);box-shadow:none}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.v3p-lmeta{order:4;display:flex;justify-content:space-between;gap:8px;margin-top:6px;font:400 13px/1.4 var(--c-body);color:var(--c-faint);padding:0;border:0}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance{order:5;display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"cl cl cl" "b gl sk" "me pick skv" "below below below";gap:0 16px;align-items:end;margin-top:16px;padding:16px 0 0;border:0;border-top:1px solid var(--c-line);background:none;box-shadow:none}
+/* qa-boards-1210 (boards-12): the chance column is at least the chance figure's own width (minmax(0,1fr) let a long Grade value - "Model
+   estimate", "Lean Over" - squeeze it until "54.8%" ran into the Grade label); Grade / Stake wrap their words instead */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance{order:5;display:grid;grid-template-columns:minmax(min-content,1fr) auto auto;grid-template-areas:"cl cl cl" "b gl sk" "me pick skv" "below below below";gap:0 16px;align-items:end;margin-top:16px;padding:16px 0 0;border:0;border-top:1px solid var(--c-line);background:none;box-shadow:none}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance>*{margin:0;padding:0;border:0;background:none;min-width:0}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance>.v3p-cl{grid-area:cl;font:500 13px/1.4 var(--c-body);color:var(--c-blue);display:flex;align-items:center;gap:6px;margin-bottom:4px;text-transform:none;letter-spacing:0}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance>.v3p-cl::before{content:"";width:8px;height:8px;border-radius:2px;background:var(--c-blue)}
@@ -256,6 +270,17 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-art img{position:absolute;inset:
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-dock-add{min-height:44px;padding:0 16px;border:0;border-radius:12px;background:var(--c-blue);color:var(--c-blue-ink);font:600 15px/1.2 var(--c-body);cursor:pointer}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-dock-add.is-on{background:none;color:var(--c-text);box-shadow:inset 0 0 0 1px var(--c-line2)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-dock-add:disabled{background:none;color:var(--c-faint);box-shadow:inset 0 0 0 1px var(--c-line)}
+/* qa-boards-1210 (boards-2): the bar is the card's own raised surface, opaque (it was the page's --sc-s2 at 94% with a blur: a light-grey
+   bar on a dark card on OS light, with the card text behind it showing through), its text the card's ink */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock{background:var(--c-raise);color:var(--c-text);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:0 -1px 0 var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock .sc-dock__ctx b{color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock .sc-dock__ctx small{color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock .v3p-dock-slip{color:var(--c-text);box-shadow:inset 0 0 0 1px var(--c-line2)}
+@media (max-width:1023px){
+  /* the bar takes the bottom navigation's place while it is up: the room kept under the card for that navigation goes with it, so the
+     bar sits on the bottom edge (a sticky bar stops at the scroller's padding: a 120px empty band under it) */
+  html.v3p-dock-on[data-ui-v3] #u-hub #hub-detail.v3p-l3:has(>.v3p-dock){padding-bottom:0}
+}
 /* ---- wider: tiles, three quantities in a row */
 @container v3card (min-width:560px){
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tiles3{grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:20px 16px}
@@ -429,3 +454,13 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.h-player-markets button[aria-pressed
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__bar.is-under i,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__legend i.is-under,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-o3__bar.is-under,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-o3__key .is-under::before{background:var(--c-over);box-shadow:none}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__bar.is-over i,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__legend i.is-over,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-o3__bar.is-over,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-o3__key .is-over::before{background:repeating-linear-gradient(135deg,var(--c-miss) 0 3px,transparent 3px 7px);box-shadow:inset 0 0 0 1.5px var(--c-miss)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__st.is-under{color:var(--c-over)}html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__st.is-over{color:var(--c-miss)}
+/* qa-boards-1210 (boards-1): the hub's own research panels (Evidence, Lines, Stats, Ask, the game tab) were drawn with the dark design's
+   fixed greys (#8797ac / #a9b5c4 / #c9d4e2 / #a9cdff, the map-chance chips' #141a22 fill): 1.4-2.8:1 on the light card. Inside the card
+   they read the card's own ink, in either theme. Low-specificity :where() so every v3 rule that already sets a colour still wins. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :where(p){color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .h-history-note{color:var(--c-faint)!important}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(.h-fx-ul,.h-fx-ol,.h-ask label,.h-ask-out p){color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(.h-why-key,.h-gi-used,.h-insight-stats small,.h-insight-more small){color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(.h-full-research a,.h-insight-more summary){color:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .h-mc-maps li{background:var(--c-raise);border-color:var(--c-line);color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .h-mc-maps li b{color:var(--c-text)}

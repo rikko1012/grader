@@ -1086,12 +1086,16 @@
         } else {
           lab('v3p-cl', 'Chance' + (word ? ' ' + word : ''), b, true);
           lab('v3p-me', fin ? 'Model estimate' : '', b, false);
+          /* qa-boards-1210 (boards-12): the hub's Grade cell on a Dota estimate is the same "Model estimate" words: said once, under
+             the chance; the Grade cell reads — (no letter on an estimate) */
+          var dup = ch.querySelector(':scope > .h-dec-pick');
+          if (dup) dup.classList.toggle('v3p-hide', fin && /^model estimate$/i.test(dup.textContent.trim()));
         }
       }
       lab('v3p-gl', 'Grade', null);
       lab('v3p-sk', '<span>Stake</span><b class="sc-num">' + esc(sv || '—') + '</b>', null);
       if (hubStake) hubStake.classList.add('v3p-sr');
-      if (!ch.querySelector(':scope > .h-dec-pick, :scope > .v3p-lean')) lab('v3p-nog', '—', null); else { var ng = ch.querySelector(':scope > .v3p-nog'); if (ng) ng.remove(); }
+      if (!ch.querySelector(':scope > .h-dec-pick:not(.v3p-hide), :scope > .v3p-lean')) lab('v3p-nog', '—', null); else { var ng = ch.querySelector(':scope > .v3p-nog'); if (ng) ng.remove(); }
       /* layout 3: a line with no chance to show (no forecast, a held one) gets the hub's own words, not a grid of dashes */
       if (L3) { var cb3 = ch.querySelector(':scope > b'); var no3 = !cb3 || !/\d/.test(cb3.textContent || ''), pk3 = ch.querySelector(':scope > .h-dec-pick, :scope > .v3p-lean'); ch.classList.toggle('is-nochance', no3); var hid3 = pk3 && pk3.querySelector('.v3p-hide'), say3 = pk3 ? pk3.textContent.replace(hid3 ? hid3.textContent : '', '').trim() : ''; var me3 = ch.querySelector(':scope > .v3p-me'); ch.classList.toggle('is-void', no3 && !say3 && !(me3 && me3.textContent.trim())); }
     }

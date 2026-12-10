@@ -635,3 +635,16 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__games b{font:600 13px/1.25 v
 html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__games i{font:600 14px/1 var(--sc-font);font-style:normal;color:var(--sc-text);font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion:reduce){html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__chip{transition:none}html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-pool__chip:active{transform:none}}
 @container v3card (min-width:900px){ html[data-ui-v3] #u-hub #hub-detail.v3p-l2>.v3p-pool2{margin:12px 0 0} }
+/* qa-boards-1210 (boards-1): OS light with no saved theme = the same light card rules as data-theme="light" (they keyed on the attribute
+   only, and the dark map-scene rules keyed on its absence, so an OS-light device got dark scenes in a light card) */
+@media (prefers-color-scheme: light){
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail :is(.v3p-avatar,.h-card-head>.u-face){color:#0E1320;background:radial-gradient(110% 100% at 32% 12%,#fff 0%,#dfe6ff 70%)}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail .v3p-sum dd small{color:#5D6880}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail .v3p-map.sc-scene{background:linear-gradient(90deg,#fff 0%,#fff 50%,hsl(var(--h) 45% 94%) 100%)}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail .v3p-map.sc-scene.is-on{background:linear-gradient(90deg,#F4F7FA 0%,#F4F7FA 50%,hsl(var(--h) 45% 91%) 100%)}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail .v3p-map .sc-scene__art>svg>rect:first-of-type{opacity:0}
+  html[data-ui-v3]:not([data-theme]) #u-hub :is(.sc-src,.sc-statgrid__legend,.v3p-lmeta,.v3p-facts small,.v3p-hits small){color:#5D6880!important}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail .v3p-outstats .sc-scene__stat i.sc-v-good{color:#147a4a}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail .v3p-outstats .sc-scene__stat i.sc-v-poor{color:#b3261e}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l2{--v3p-blue:#00799A;--v3p-blue-ink:#FFFFFF}
+}
