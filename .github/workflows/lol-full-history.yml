@@ -178,6 +178,8 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0              # tests/test_expansion_elig_1204_web.py replays main a3c58daf via git show (skips on a shallow clone)
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
