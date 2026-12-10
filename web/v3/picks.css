@@ -334,3 +334,13 @@ html[data-ui-v3]:not([data-theme]) #u-hub #hub-ev-section [data-ev="app"][aria-p
   html[data-ui-v3] #u-hub #hub-picks-section :is(.u-st,.v3c-saw){justify-self:start}
   html[data-ui-v3] #u-hub #hub-picks-section .u-pick>button b{overflow-wrap:anywhere}
 }
+
+/* qa-1210 tools-2: the Sportsbooks page's book list (upgrade-hub.js paintBookStrip) - each book a lit tile on the v3 tokens */
+html[data-ui-v3] #u-hub #hub-books-section .h-books-list button{border:0;border-radius:var(--sc-r-xl);padding:14px 16px;
+  background:radial-gradient(120% 140% at 100% 0%,color-mix(in srgb,var(--sc-accent-fill) 18%,transparent) 0%,transparent 60%),var(--sc-s1);
+  box-shadow:inset 0 0 0 1px var(--sc-edge)}
+html[data-ui-v3] #u-hub #hub-books-section .h-books-list button:is(:hover,:focus-visible){background:radial-gradient(120% 140% at 100% 0%,color-mix(in srgb,var(--sc-accent-fill) 26%,transparent) 0%,transparent 60%),var(--sc-s2);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-accent) 55%,transparent)}
+html[data-ui-v3] #u-hub #hub-books-section .h-books-list b{color:var(--sc-text);font:600 17px/1.2 var(--sc-font);letter-spacing:-.01em}
+html[data-ui-v3] #u-hub #hub-books-section .h-books-list span{color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-books-section .h-books-list small{color:var(--sc-accent)}
