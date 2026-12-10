@@ -249,7 +249,10 @@ def test_frozen_files_untouched():
     # for tennis forecasts made from TENNIS_SAMPLE_FROM on, only with TENNIS_SAMPLE=1 - default OFF) and tags pop_shrink with
     # shrink_version(); flag unset / 0 or a forecast made before FROM -> byte-identical to fcb0fd5e
     # (sports/tests/test_tennis_sample_1210.py; evidence sports/research/TENNIS_SAMPLE_1210.md, frozen e58dbfa1 before scoring).
-    reviewed = {"sports/expansion_forecasts.py": "1e5c4b7ff63dc2cb4b3a6dfa7ee208a07d1ca30f",
+    # f610bf7a (tennis-sample-1210, tpay-1): publish() saves offered_payout (the graded side's real multiplier / line type /
+    # break-even) on new tennis rows - record only: make_forecast and the id unchanged, left out of forecasts.json
+    # (TENNIS_PAYOUT_CAPTURE=0 -> saved payloads byte-identical to 1e5c4b7f; sports/tests/test_tennis_sample_1210.py).
+    reviewed = {"sports/expansion_forecasts.py": "f610bf7a0a468defa8540a1b942ab33ff0a8cd8e",
                 "sports/expansion_elig.py": "a93eb42b79365472e30e9cbd8f8183adba14266e",
                 # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
                 "cs2_scout.py": "c2a4c0a8ec360f8f50e547df2153e595d2c79caf",
