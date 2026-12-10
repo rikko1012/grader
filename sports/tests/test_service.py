@@ -582,6 +582,29 @@ def test_storage_warning_scales_with_capacity_and_preserves_explicit_limits(monk
     assert codes(40000) == {"store_large"}  # an override cannot delay the safety warning
 
 
+def test_store_alert_uses_the_derived_cap_and_ops_largest_file(monkeypatch):
+    """store-cap-1210: on the live 105.6 GB disk with SPORTS_STORE_MAX_MB still at its old small value, the alert reads
+    the same cap the worker pauses at: disk - 2 x the largest file (from the ops walk) - the free floor."""
+    import shutil
+    import types
+    from sports import worker
+    monkeypatch.setenv("SPORTS_STORE_MAX_MB", "4000")
+    monkeypatch.delenv("SPORTS_STORE_CAP_MB", raising=False)
+    monkeypatch.setattr(worker, "DISK_FREE_FLOOR_MB", 5000.0)
+    monkeypatch.setitem(service.ALERT_RULES, "store_warn_mb", None)
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: types.SimpleNamespace(total=105_583e6, used=44_140e6,
+                                                                               free=61_443e6))
+    monkeypatch.setattr(worker, "largest_file", lambda *a, **k: pytest.fail("the ops walk already measured it"))
+
+    def codes(mb):
+        return {a["code"] for a in service.alerts(_ops(feeds={
+            "store_mb": 1, "data_mb": {"canonical": mb}, "platforms": {},
+            "largest_file": {"file": "canonical/canonical.db", "mb": 16_888.0}}))}
+    assert codes(44_094) == set()                     # the live store today: no store_large any more
+    assert codes(0.8 * 66_807 + 1) == {"store_large"}
+    assert codes(66_807) == {"store_full_ingest_paused"}
+
+
 def test_database_warning_recovers_without_erasing_incident_counters(monkeypatch):
     monkeypatch.setattr(service.time, "time", lambda: 1000.0)
     pool = {"waits_timed_out": 2, "queries_interrupted": 3, "last_error_at": 900.0}

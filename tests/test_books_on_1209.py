@@ -4,7 +4,9 @@ Every keyless, unpaid sportsbook provider whose feed answered a plain honest req
 server (server.DEFAULT_ON): DraftKings (ESPN-reported rows), Unibet AU, Bovada (all three already followed SCOUT_BOOK_FANDUEL
 through their config default_flag) and Hard Rock Bet (new). PointsBet AU (its feed answered 403, Cloudflare) and The Odds
 API (paid) stay off. Render "0" on a flag is its rollback; SCOUT_BOOK_HARDROCK=0 gives main's provider list and /me features
-byte for byte. The sportsbooks / exchanges tried and refused the same day are config "blocked" entries with their evidence."""
+byte for byte. The sportsbooks / exchanges tried and refused the same day are config "blocked" entries with their evidence.
+hardrock-1210: SCOUT_BOOK_HARDROCK left DEFAULT_ON (its API answered the sports service 403 on every read; its own tests are
+tests/test_hardrock_off_1210.py); "1" on Render restores it, so the flag-state checks here set it explicitly."""
 import json
 
 import pytest
@@ -12,7 +14,7 @@ import pytest
 import book_providers as bp
 import server
 
-NEW = ("SCOUT_BOOK_DRAFTKINGS", "SCOUT_BOOK_UNIBET_AU", "SCOUT_BOOK_BOVADA", "SCOUT_BOOK_HARDROCK")
+NEW = ("SCOUT_BOOK_DRAFTKINGS", "SCOUT_BOOK_UNIBET_AU", "SCOUT_BOOK_BOVADA")          # hardrock-1210: Hard Rock off again
 MAIN_DEFAULT_ON = tuple(k for k in server.DEFAULT_ON if k not in NEW)
 TRIED = {"thescore", "fanatics", "caesars", "betmgm", "bet365", "betfair", "novig", "prophetx", "sporttrade"}
 
@@ -49,6 +51,7 @@ def _new_env(**over):
 def test_the_keyless_sportsbooks_are_default_on_and_pointsbet_and_paid_feed_are_not():
     assert set(NEW) <= set(server.DEFAULT_ON)
     assert "SCOUT_BOOK_POINTSBET_AU" not in server.DEFAULT_ON and "SCOUT_BOOK_ODDSAPI" not in server.DEFAULT_ON
+    assert "SCOUT_BOOK_HARDROCK" not in server.DEFAULT_ON                               # hardrock-1210
     for pid, flag in (("draftkings", "SCOUT_BOOK_DRAFTKINGS"), ("unibet_au", "SCOUT_BOOK_UNIBET_AU"),
                       ("bovada", "SCOUT_BOOK_BOVADA"), ("hardrockbet", "SCOUT_BOOK_HARDROCK")):
         p = bp.providers()[pid]
@@ -58,7 +61,7 @@ def test_the_keyless_sportsbooks_are_default_on_and_pointsbet_and_paid_feed_are_
 
 
 def test_running_server_turns_them_on_and_render_zero_turns_each_off(monkeypatch):
-    _apply(monkeypatch, _new_env())
+    _apply(monkeypatch, _new_env(SCOUT_BOOK_HARDROCK="1"))                         # Render "1" (books-on-1209's state)
     on = set(bp.enabled_ids())
     assert {"draftkings", "unibet_au", "bovada", "hardrockbet", "fanduel", "betrivers"} <= on
     assert "pointsbet_au" not in on and "oddsapi" not in on

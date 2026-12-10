@@ -1,0 +1,739 @@
+{
+ "N": 6,
+ "a_checks": {
+  "A1_rule_exists": true,
+  "A2_staked_hit_not_worse": false,
+  "A3_kept_beats_capped": false,
+  "A4_units_not_worse": false
+ },
+ "a_fit_units_train": {
+  "10": 322.5,
+  "12": 308.0,
+  "14": 283.0,
+  "16": 235.0,
+  "18": 134.5,
+  "20": 121.5,
+  "5": 379.5,
+  "6": 385.5,
+  "7": 358.5,
+  "8": 370.5,
+  "9": 350.0
+ },
+ "a_hold": {
+  "N": 6,
+  "a_lettered_staked": {
+   "hit": 0.5441,
+   "l": 336,
+   "n": 737,
+   "p": 0,
+   "w": 401
+  },
+  "a_staked": {
+   "hit": 0.5732,
+   "l": 615,
+   "n": 1441,
+   "p": 0,
+   "w": 826
+  },
+  "capped": {
+   "hit": 0.5923,
+   "l": 53,
+   "n": 130,
+   "p": 0,
+   "w": 77
+  },
+  "diff_kept_vs_capped": [
+   -0.0191,
+   -0.1077,
+   0.0799
+  ],
+  "diff_staked_vs_live": [
+   -0.0016,
+   -0.0092,
+   0.006
+  ],
+  "live_lettered": {
+   "hit": 0.5514,
+   "l": 371,
+   "n": 827,
+   "p": 0,
+   "w": 456
+  },
+  "live_staked": {
+   "hit": 0.5748,
+   "l": 668,
+   "n": 1571,
+   "p": 0,
+   "w": 903
+  },
+  "matches": 293,
+  "props": 1571,
+  "units_a": 305.0,
+  "units_diff_ci": [
+   -53.0,
+   -115.0,
+   3.5
+  ],
+  "units_live": 358.0
+ },
+ "a_pass": false,
+ "a_train": {
+  "N": 6,
+  "a_lettered_staked": {
+   "hit": 0.5299,
+   "l": 456,
+   "n": 970,
+   "p": 0,
+   "w": 514
+  },
+  "a_staked": {
+   "hit": 0.5853,
+   "l": 773,
+   "n": 1864,
+   "p": 0,
+   "w": 1091
+  },
+  "capped": {
+   "hit": 0.4522,
+   "l": 63,
+   "n": 115,
+   "p": 0,
+   "w": 52
+  },
+  "diff_kept_vs_capped": [
+   0.1331,
+   0.0375,
+   0.2309
+  ],
+  "diff_staked_vs_live": [
+   0.0077,
+   0.002,
+   0.0137
+  ],
+  "live_lettered": {
+   "hit": 0.5204,
+   "l": 506,
+   "n": 1055,
+   "p": 0,
+   "w": 549
+  },
+  "live_staked": {
+   "hit": 0.5776,
+   "l": 836,
+   "n": 1979,
+   "p": 0,
+   "w": 1143
+  },
+  "matches": 359,
+  "props": 1979,
+  "units_a": 385.5,
+  "units_diff_ci": [
+   6.0,
+   -38.5,
+   50.0
+  ],
+  "units_live": 379.5
+ },
+ "after_hold_end_excluded": 70,
+ "b_checks": {
+  "B1_rule_exists_bracketed": true,
+  "B2_brier_better": true,
+  "B2_logloss_better": true,
+  "B3_lettered_hit_not_worse_opt": true,
+  "B3_lettered_hit_not_worse_pes": true,
+  "B4_all_props_hit_not_worse": true,
+  "B5_letters_kept_opt": true,
+  "B5_letters_kept_pes": true
+ },
+ "b_fit_logloss_train": {
+  "0": 0.70564,
+  "1": 0.70666,
+  "10": 0.67236,
+  "1280": 0.6671,
+  "160": 0.66589,
+  "2": 0.69618,
+  "20": 0.66698,
+  "320": 0.66649,
+  "40": 0.6651,
+  "5": 0.68145,
+  "640": 0.66688,
+  "80": 0.66521
+ },
+ "b_hold": {
+  "all_b": {
+   "hit": 0.6015,
+   "l": 626,
+   "n": 1571,
+   "p": 0,
+   "w": 945
+  },
+  "all_diff_ci": [
+   0.0267,
+   0.0058,
+   0.0471
+  ],
+  "all_live": {
+   "hit": 0.5748,
+   "l": 668,
+   "n": 1571,
+   "p": 0,
+   "w": 903
+  },
+  "b_lettered_opt": {
+   "hit": 0.6094,
+   "l": 432,
+   "n": 1106,
+   "p": 0,
+   "w": 674
+  },
+  "b_lettered_pes": {
+   "hit": 0.6137,
+   "l": 326,
+   "n": 844,
+   "p": 0,
+   "w": 518
+  },
+  "brier_b": 0.23627,
+  "brier_diff_ci": [
+   -0.013,
+   -0.0193,
+   -0.0064
+  ],
+  "brier_live": 0.24923,
+  "finite_props": 1558,
+  "k": 40,
+  "lettered_diff_ci_opt": [
+   0.058,
+   0.0236,
+   0.0928
+  ],
+  "lettered_diff_ci_pes": [
+   0.0624,
+   0.0283,
+   0.0967
+  ],
+  "letters_live": {
+   "A": 130,
+   "A+": 403,
+   "A-": 99,
+   "B": 83,
+   "B+": 112,
+   "Lean": 744
+  },
+  "letters_opt": {
+   "A": 376,
+   "A+": 188,
+   "A-": 231,
+   "B": 162,
+   "B+": 149,
+   "Lean": 465
+  },
+  "letters_pes": {
+   "A": 376,
+   "A+": 188,
+   "A-": 231,
+   "B": 5,
+   "B+": 44,
+   "Lean": 727
+  },
+  "live_lettered": {
+   "hit": 0.5514,
+   "l": 371,
+   "n": 827,
+   "p": 0,
+   "w": 456
+  },
+  "logloss_b": 0.66694,
+  "logloss_diff_ci": [
+   -0.0361,
+   -0.0518,
+   -0.0199
+  ],
+  "logloss_live": 0.70303,
+  "matches": 293,
+  "mean_p_b": 0.6385,
+  "mean_p_live": 0.6638,
+  "model_letter_b": {
+   "hit": 0.6266,
+   "l": 497,
+   "n": 1331,
+   "p": 0,
+   "w": 834
+  },
+  "model_letter_live": {
+   "hit": 0.6021,
+   "l": 522,
+   "n": 1312,
+   "p": 0,
+   "w": 790
+  },
+  "over_share_b": 0.5742,
+  "over_share_live": 0.5283,
+  "per_stat": {
+   "full_game|breakpoints_won": {
+    "b": {
+     "hit": 0.7692,
+     "l": 3,
+     "n": 13,
+     "p": 0,
+     "w": 10
+    },
+    "live": {
+     "hit": 0.7692,
+     "l": 3,
+     "n": 13,
+     "p": 0,
+     "w": 10
+    },
+    "over_share_b": 0.846,
+    "over_share_live": 0.846,
+    "props": 13
+   },
+   "full_game|games_played": {
+    "b": {
+     "hit": 0.4713,
+     "l": 138,
+     "n": 261,
+     "p": 0,
+     "w": 123
+    },
+    "live": {
+     "hit": 0.5172,
+     "l": 126,
+     "n": 261,
+     "p": 0,
+     "w": 135
+    },
+    "over_share_b": 0.479,
+    "over_share_live": 0.487,
+    "props": 261
+   },
+   "full_game|games_won": {
+    "b": {
+     "hit": 0.5185,
+     "l": 13,
+     "n": 27,
+     "p": 0,
+     "w": 14
+    },
+    "live": {
+     "hit": 0.4444,
+     "l": 15,
+     "n": 27,
+     "p": 0,
+     "w": 12
+    },
+    "over_share_b": 0.667,
+    "over_share_live": 0.667,
+    "props": 27
+   },
+   "full_game|sets_played": {
+    "b": {
+     "hit": 0.7093,
+     "l": 66,
+     "n": 227,
+     "p": 0,
+     "w": 161
+    },
+    "live": {
+     "hit": 0.6564,
+     "l": 78,
+     "n": 227,
+     "p": 0,
+     "w": 149
+    },
+    "over_share_b": 0.018,
+    "over_share_live": 0.185,
+    "props": 227
+   },
+   "full_game|sets_won": {
+    "b": {
+     "hit": 0.5458,
+     "l": 109,
+     "n": 240,
+     "p": 0,
+     "w": 131
+    },
+    "live": {
+     "hit": 0.55,
+     "l": 108,
+     "n": 240,
+     "p": 0,
+     "w": 132
+    },
+    "over_share_b": 1.0,
+    "over_share_live": 0.938,
+    "props": 240
+   },
+   "full_game|tie_breakers_played": {
+    "b": {
+     "hit": 0.7029,
+     "l": 52,
+     "n": 175,
+     "p": 0,
+     "w": 123
+    },
+    "live": {
+     "hit": 0.6857,
+     "l": 55,
+     "n": 175,
+     "p": 0,
+     "w": 120
+    },
+    "over_share_b": 0.0,
+    "over_share_live": 0.063,
+    "props": 175
+   },
+   "set1|games_played": {
+    "b": {
+     "hit": 0.6426,
+     "l": 84,
+     "n": 235,
+     "p": 0,
+     "w": 151
+    },
+    "live": {
+     "hit": 0.6085,
+     "l": 92,
+     "n": 235,
+     "p": 0,
+     "w": 143
+    },
+    "over_share_b": 0.528,
+    "over_share_live": 0.553,
+    "props": 235
+   },
+   "set1|games_won": {
+    "b": {
+     "hit": 0.5903,
+     "l": 161,
+     "n": 393,
+     "p": 0,
+     "w": 232
+    },
+    "live": {
+     "hit": 0.514,
+     "l": 191,
+     "n": 393,
+     "p": 0,
+     "w": 202
+    },
+    "over_share_b": 0.967,
+    "over_share_live": 0.677,
+    "props": 393
+   }
+  },
+  "props": 1571,
+  "sides_flipped": 276,
+  "units_b_opt": 503.0,
+  "units_b_pes": 491.5,
+  "units_live": 358.0
+ },
+ "b_pass": true,
+ "b_train": {
+  "all_b": {
+   "hit": 0.6008,
+   "l": 790,
+   "n": 1979,
+   "p": 0,
+   "w": 1189
+  },
+  "all_diff_ci": [
+   0.0232,
+   0.0045,
+   0.0415
+  ],
+  "all_live": {
+   "hit": 0.5776,
+   "l": 836,
+   "n": 1979,
+   "p": 0,
+   "w": 1143
+  },
+  "b_lettered_opt": {
+   "hit": 0.6004,
+   "l": 551,
+   "n": 1379,
+   "p": 0,
+   "w": 828
+  },
+  "b_lettered_pes": {
+   "hit": 0.6057,
+   "l": 412,
+   "n": 1045,
+   "p": 0,
+   "w": 633
+  },
+  "brier_b": 0.23715,
+  "brier_diff_ci": [
+   -0.015,
+   -0.0211,
+   -0.0094
+  ],
+  "brier_live": 0.25212,
+  "finite_props": 1954,
+  "k": 40,
+  "lettered_diff_ci_opt": [
+   0.0801,
+   0.0504,
+   0.1101
+  ],
+  "lettered_diff_ci_pes": [
+   0.0854,
+   0.0573,
+   0.1148
+  ],
+  "letters_live": {
+   "A": 185,
+   "A+": 515,
+   "A-": 127,
+   "B": 110,
+   "B+": 118,
+   "Lean": 924
+  },
+  "letters_opt": {
+   "A": 380,
+   "A+": 260,
+   "A-": 325,
+   "B": 212,
+   "B+": 202,
+   "Lean": 600
+  },
+  "letters_pes": {
+   "A": 380,
+   "A+": 260,
+   "A-": 325,
+   "B": 9,
+   "B+": 71,
+   "Lean": 934
+  },
+  "live_lettered": {
+   "hit": 0.5204,
+   "l": 506,
+   "n": 1055,
+   "p": 0,
+   "w": 549
+  },
+  "logloss_b": 0.66919,
+  "logloss_diff_ci": [
+   -0.04,
+   -0.0558,
+   -0.0257
+  ],
+  "logloss_live": 0.70922,
+  "matches": 359,
+  "mean_p_b": 0.6355,
+  "mean_p_live": 0.6665,
+  "model_letter_b": {
+   "hit": 0.6255,
+   "l": 628,
+   "n": 1677,
+   "p": 0,
+   "w": 1049
+  },
+  "model_letter_live": {
+   "hit": 0.5939,
+   "l": 664,
+   "n": 1635,
+   "p": 0,
+   "w": 971
+  },
+  "over_share_b": 0.5806,
+  "over_share_live": 0.5755,
+  "per_stat": {
+   "full_game|aces": {
+    "b": {
+     "hit": 0.6667,
+     "l": 1,
+     "n": 3,
+     "p": 0,
+     "w": 2
+    },
+    "live": {
+     "hit": 0.6667,
+     "l": 1,
+     "n": 3,
+     "p": 0,
+     "w": 2
+    },
+    "over_share_b": 1.0,
+    "over_share_live": 1.0,
+    "props": 3
+   },
+   "full_game|breakpoints_won": {
+    "b": {
+     "hit": 0.2727,
+     "l": 16,
+     "n": 22,
+     "p": 0,
+     "w": 6
+    },
+    "live": {
+     "hit": 0.2727,
+     "l": 16,
+     "n": 22,
+     "p": 0,
+     "w": 6
+    },
+    "over_share_b": 0.636,
+    "over_share_live": 0.636,
+    "props": 22
+   },
+   "full_game|games_played": {
+    "b": {
+     "hit": 0.5197,
+     "l": 146,
+     "n": 304,
+     "p": 0,
+     "w": 158
+    },
+    "live": {
+     "hit": 0.4803,
+     "l": 158,
+     "n": 304,
+     "p": 0,
+     "w": 146
+    },
+    "over_share_b": 0.49,
+    "over_share_live": 0.576,
+    "props": 304
+   },
+   "full_game|games_won": {
+    "b": {
+     "hit": 0.5625,
+     "l": 7,
+     "n": 16,
+     "p": 0,
+     "w": 9
+    },
+    "live": {
+     "hit": 0.625,
+     "l": 6,
+     "n": 16,
+     "p": 0,
+     "w": 10
+    },
+    "over_share_b": 0.562,
+    "over_share_live": 0.625,
+    "props": 16
+   },
+   "full_game|sets_played": {
+    "b": {
+     "hit": 0.6655,
+     "l": 94,
+     "n": 281,
+     "p": 0,
+     "w": 187
+    },
+    "live": {
+     "hit": 0.6441,
+     "l": 100,
+     "n": 281,
+     "p": 0,
+     "w": 181
+    },
+    "over_share_b": 0.032,
+    "over_share_live": 0.238,
+    "props": 281
+   },
+   "full_game|sets_won": {
+    "b": {
+     "hit": 0.5738,
+     "l": 127,
+     "n": 298,
+     "p": 0,
+     "w": 171
+    },
+    "live": {
+     "hit": 0.5638,
+     "l": 130,
+     "n": 298,
+     "p": 0,
+     "w": 168
+    },
+    "over_share_b": 1.0,
+    "over_share_live": 0.95,
+    "props": 298
+   },
+   "full_game|tie_breakers_played": {
+    "b": {
+     "hit": 0.708,
+     "l": 66,
+     "n": 226,
+     "p": 0,
+     "w": 160
+    },
+    "live": {
+     "hit": 0.6814,
+     "l": 72,
+     "n": 226,
+     "p": 0,
+     "w": 154
+    },
+    "over_share_b": 0.0,
+    "over_share_live": 0.124,
+    "props": 226
+   },
+   "set1|games_played": {
+    "b": {
+     "hit": 0.625,
+     "l": 111,
+     "n": 296,
+     "p": 0,
+     "w": 185
+    },
+    "live": {
+     "hit": 0.6014,
+     "l": 118,
+     "n": 296,
+     "p": 0,
+     "w": 178
+    },
+    "over_share_b": 0.52,
+    "over_share_live": 0.517,
+    "props": 296
+   },
+   "set1|games_won": {
+    "b": {
+     "hit": 0.5835,
+     "l": 222,
+     "n": 533,
+     "p": 0,
+     "w": 311
+    },
+    "live": {
+     "hit": 0.5591,
+     "l": 235,
+     "n": 533,
+     "p": 0,
+     "w": 298
+    },
+    "over_share_b": 0.962,
+    "over_share_live": 0.762,
+    "props": 533
+   }
+  },
+  "props": 1979,
+  "sides_flipped": 294,
+  "units_b_opt": 590.5,
+  "units_b_pes": 578.0,
+  "units_live": 379.5
+ },
+ "dry": false,
+ "excluded": {
+  "member_hidden_variant": 2228,
+  "no_grade": 32,
+  "not_count_v1.1": 849,
+  "not_settled": 2432,
+  "thin_or_capped": 6431
+ },
+ "export_rows": 35216,
+ "hold_matches": 293,
+ "hold_props": 1571,
+ "k": 40,
+ "props": 3620,
+ "quotes": 23244,
+ "rebuilt_finite": 3582,
+ "train_matches": 359,
+ "train_props": 1979
+}

@@ -418,3 +418,23 @@ def test_sport_page_bytes_are_built_once_per_input(site, monkeypatch):
     monkeypatch.setenv("LANDING_PUBLIC_URL", "https://grader.example")
     b = seo.sport_page("cs2", JOIN)
     assert b is not a and b'href="https://grader.example/cs2-props"' in b and len(calls) == 2
+
+
+def test_site_verification_tags_come_only_from_env(site, monkeypatch):
+    monkeypatch.delenv("SCOUT_GSC_VERIFY", raising=False)
+    monkeypatch.delenv("SCOUT_BING_VERIFY", raising=False)
+    base_ = landing_v3.build(site, JOIN, fetch=False)
+    assert b"google-site-verification" not in base_ and b"msvalidate.01" not in base_
+    monkeypatch.setenv("SCOUT_GSC_VERIFY", '<meta name="google-site-verification" content="AbC-123_xyzVERIFY" />')
+    monkeypatch.setenv("SCOUT_BING_VERIFY", "0123456789ABCDEF0123456789ABCDEF")
+    s = landing_v3.build(site, JOIN, fetch=False).decode()
+    head = s.split("</head>")[0]
+    assert '<meta name="google-site-verification" content="AbC-123_xyzVERIFY">' in head
+    assert '<meta name="msvalidate.01" content="0123456789ABCDEF0123456789ABCDEF">' in head
+    monkeypatch.setenv("SCOUT_GSC_VERIFY", '"><script>alert(1)</script>')
+    monkeypatch.delenv("SCOUT_BING_VERIFY")
+    s = landing_v3.build(site, JOIN, fetch=False).decode()
+    assert "google-site-verification" not in s and "<script>alert" not in s
+    monkeypatch.setenv("SCOUT_SEO", "0")
+    monkeypatch.setenv("SCOUT_GSC_VERIFY", "AbC-123_xyzVERIFY")
+    assert b"google-site-verification" not in landing_v3.build(site, JOIN, fetch=False)

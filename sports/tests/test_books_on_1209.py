@@ -5,7 +5,11 @@
    Unibet AU / PointsBet AU / Hard Rock. Pick'em, Kalshi and Polymarket offers settle exactly as before.
 2. Hard Rock collected but NOT counted (SPORTS_HARDROCK on, SPORTS_HARDROCK_COUNT off): the board row's market chance
    (c), every quote's market chance (at) and every quote's signal (x) are identical to the row without any Hard Rock
-   quote - only its own book-list entry is added."""
+   quote - only its own book-list entry is added.
+
+SPORTS_HARDROCK is off by default since hardrock-1210 (its API answers the Render service HTTP 403). The Hard Rock tests here
+put Hard Rock quotes in explicitly - the state SPORTS_HARDROCK=1 collects - so they still describe the books-on-1209
+behaviour that SPORTS_HARDROCK=1 restores; SPORTS_HARDROCK_COUNT stays the separate counting switch."""
 import pytest
 
 from sports import board_view, market_view, settlement, worker

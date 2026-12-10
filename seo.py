@@ -367,11 +367,29 @@ def head_links(page=""):
             '<link rel="manifest" href="/site.webmanifest">')
 
 
+# siteverify-1210: Search Console / Bing Webmaster ownership tags on the landing, from env only (unset = nothing added).
+# The owner pastes the code each site gives (the bare code or the whole <meta> tag) into the Render env of the esports service.
+VERIFY_ENV = (("SCOUT_GSC_VERIFY", "google-site-verification"), ("SCOUT_BING_VERIFY", "msvalidate.01"))
+_VERIFY_TOKEN = re.compile(r"[A-Za-z0-9_\-]{8,128}")
+
+
+def verify_meta():
+    out = ""
+    for env, name in VERIFY_ENV:
+        v = (os.environ.get(env) or "").strip()
+        m = re.search(r"content=[\"']([^\"']+)", v)
+        if m:
+            v = m.group(1).strip()
+        if _VERIFY_TOKEN.fullmatch(v):
+            out += f'<meta name="{name}" content="{v}">'
+    return out
+
+
 def landing_extras(out):
     """The built landing bytes + JSON-LD, the icon links and the footer's sport links (SCOUT_SEO on). Pure text insertion: a page
     without the expected marks is returned with what could be added."""
     page = out.decode("utf-8")
-    extra = head_links(page) + f'<script type="application/ld+json">{ld_json(landing_ld(page))}</script><style>{FOOT_CSS}</style>'
+    extra = verify_meta() + head_links(page) + f'<script type="application/ld+json">{ld_json(landing_ld(page))}</script><style>{FOOT_CSS}</style>'
     i = page.find("</head>")
     if i >= 0:
         page = page[:i] + extra + page[i:]

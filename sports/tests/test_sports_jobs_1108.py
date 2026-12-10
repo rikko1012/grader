@@ -224,6 +224,7 @@ def test_results_public_ties_and_duplicates_keep_the_original_choice(monkeypatch
     monkeypatch.setenv("SPORTS_LATEST_LINE", "0")        # audit_1121 rules off = the ecfa81a build exactly
     monkeypatch.setenv("NBA_MVLEAN1", "0")
     rows = _hand_rows(seed)
+    monkeypatch.setenv("SPORTS_RESULTS_CACHE", "0")      # hand rows through the stream (no store to cache chunks of)
     monkeypatch.setattr(rp, "settlement_chunks", lambda con, lg: iter([[1], [2]] if lg == "nba" else []))
     halves = iter([rows[:70], rows[70:]])
     monkeypatch.setattr(rp, "_rows_from", lambda con, lg, setts: next(halves))
@@ -252,6 +253,7 @@ def test_spill_build_equals_the_list_rules_with_the_audit_1121_rules_on(monkeypa
                 lean="over", lean_result="win", lean_p=0.66, settled_at="2026-11-09T04:00:00Z", error=1.0)
     rows += [dict(base, forecast_id="fc-mv-open", line=19.5, forecast_at="2026-10-31T00:00:00Z"),
              dict(base, forecast_id="fc-mv-now", line=20.5, forecast_at="2026-11-02T00:00:00Z")]
+    monkeypatch.setenv("SPORTS_RESULTS_CACHE", "0")      # hand rows through the stream (no store to cache chunks of)
     monkeypatch.setattr(rp, "settlement_chunks", lambda con, lg: iter([[1], [2]] if lg == "nba" else []))
     halves = iter([rows[:70], rows[70:]])
     monkeypatch.setattr(rp, "_rows_from", lambda con, lg, setts: next(halves))

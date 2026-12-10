@@ -7,7 +7,7 @@ nothing - safe on the live service (Render shell) with every flag off.
 Per file under SPORTS_DATA_DIR: size. Per SQLite file: rows per table and free (reusable) pages. canonical.db: rows per
 (kind, platform/source), rows stored in the last 24 h, bytes per HOT record (records + its indexes, SQLite dbstat) and
 the size of the compaction index (arch* tables, sports/archive.py) when present; archive files are summed apart.
-books.db: quote rows in the last 24 h. Projection: days until SPORTS_STORE_MAX_MB at the last 24 h's write rate
+books.db: quote rows in the last 24 h. Projection: days until the worker's store cap (worker.store_cap_mb) at the last 24 h's write rate
 (canonical + books quote history, the two growing stores), counting freed pages as headroom (SQLite reuses them before
 a file grows).
 """
@@ -54,7 +54,13 @@ def report(data_dir=None, now=None, cap_mb=None):
     data = Path(data_dir or config.DATA_DIR)
     now = now or datetime.now(timezone.utc)
     since = (now - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    cap_mb = float(cap_mb if cap_mb is not None else os.environ.get("SPORTS_STORE_MAX_MB", "1500"))
+    if cap_mb is None:                  # the cap the worker really pauses at (store-cap-1210), not the raw env value
+        try:
+            from .worker import store_cap_mb
+            cap_mb = store_cap_mb(None, data)[0]
+        except Exception:               # noqa: BLE001 - a read-only report never fails on it
+            cap_mb = os.environ.get("SPORTS_STORE_MAX_MB", "1500")
+    cap_mb = float(cap_mb)
     files = {p.relative_to(data).as_posix(): p.stat().st_size for p in sorted(data.rglob("*")) if p.is_file()}
     out = {"data_dir": str(data), "at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "cap_mb": cap_mb,
            "data_mb": round(sum(files.values()) / 1e6, 1),

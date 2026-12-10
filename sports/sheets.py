@@ -311,7 +311,7 @@ class Stages:
     `current` is this run (finished false after a kill), `last_ok` the last run that finished."""
 
     def __init__(self, path):
-        self.path, self.t0, self.steps = path, time.time(), []
+        self.path, self.t0, self.steps, self.notes = path, time.time(), [], {}
         try:
             self.last_ok = json.loads(path.read_text(encoding="utf-8")).get("last_ok")
         except (OSError, ValueError):
@@ -320,7 +320,7 @@ class Stages:
 
     def _save(self, step, finished):
         cur = {"started_at": self.started, "step": step, "finished": finished, "ran_s": round(time.time() - self.t0, 1),
-               "steps": self.steps, "rss_mb": _rss_mb()}
+               "steps": self.steps, "rss_mb": _rss_mb(), **self.notes}
         doc = {"current": cur, "last_ok": cur if finished else self.last_ok}
         try:
             self.path.write_text(json.dumps(doc), encoding="utf-8")
@@ -333,6 +333,10 @@ class Stages:
         out = fn()
         self.steps = self.steps + [[name, round(time.time() - t, 1), _rss_mb()]]
         return out
+
+    def note(self, key, value):
+        """A small fact about this run kept beside its steps (e.g. results_cache: partial / chunks done of total)."""
+        self.notes[key] = value
 
     def done(self):
         self._save(None, True)
@@ -376,6 +380,10 @@ def main(argv=None):
                                   for lg in a.leagues}
             if a.only == "results" or (a.only is None and not a.skip_results):
                 out["results"] = st.run("results", lambda: _public_results(con, force=a.force))
+                if isinstance(out["results"], dict) and out["results"].get("results_cache") is not None:
+                    # rc-1: a partial run (the cache fill ran out of budget, no file written, exit 0) is visible in
+                    # results_stages.json -> admin ops "results_stages"
+                    st.note("results_cache", out["results"]["results_cache"])
     st.done()
     print(json.dumps(out, indent=1, default=str))
     return out
@@ -384,19 +392,26 @@ def main(argv=None):
 def _public_results(con, force=False):
     """Locate a slow background rebuild without changing its budget or scoring.
 
-    The scheduler already kills this isolated job after 900s. Stack-only output
-    every two minutes identifies the actual read/calculation blocking it; it
-    never includes row values, credentials, or a database export.
+    Stack-only output every SPORTS_RESULTS_STACK_DUMP_S seconds identifies the read / calculation blocking a run; it
+    never includes row values, credentials, or a database export. DEFAULT OFF since results-fast-1210: the watchdog
+    thread reads the main thread's frames without the GIL, and the live runs that ended with no timeout and no cap kill
+    ended right after a dump (481.4 s = exit -11 / SIGSEGV, 840.6 s: 4 x 120 s and 7 x 120 s + ~1 s start-up); the
+    stage markers (results_public._timed) and results_stages.json already say where a run is.
     """
     import faulthandler
     from . import results_public
     armed = False
     try:
-        try:
-            faulthandler.dump_traceback_later(120, repeat=True)
-            armed = True
-        except (RuntimeError, ValueError, OSError):
-            pass  # Some embedded/test stderr streams have no file descriptor.
+        every = float(os.environ.get("SPORTS_RESULTS_STACK_DUMP_S", "0") or 0)
+    except ValueError:
+        every = 0.0
+    try:
+        if every > 0:
+            try:
+                faulthandler.dump_traceback_later(every, repeat=True)
+                armed = True
+            except (RuntimeError, ValueError, OSError):
+                pass  # Some embedded/test stderr streams have no file descriptor.
         return results_public.build_if_stale(con, force=force)
     finally:
         if armed:
