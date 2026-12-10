@@ -1096,7 +1096,10 @@ export function mount(C) {
   function extraBanner() {
     const x=H.extraState,p=EXTRA.find(e=>e.id===H.book),label=esc(p?.label||H.book);
     if(!x||x.book!==H.book||x.state==='loading')return `<p class="h-extra-state" role="status">Reading ${label} lines…</p>`;
-    const msg={stale:`${label} lines are older than their freshness limit, so they are hidden until the next good read.`,
+    /* health-1 (qa-1210): a stale book says since when (its newest quote, the server's feed.at), in the board's own 'Book · checked N min
+       ago' words, and what happens next - never an empty tab with no reason */
+    const since=x?.at?checkedAgo(Date.parse(x.at)):'';
+    const msg={stale:`${label}${since?` · ${since}`:''}. Lines older than ${label}'s freshness limit stay off this tab until the next good read.`,
       starting:`${label} lines are being read for the first time. Check again in a minute.`,
       failing:`${label} lines could not be read just now. Grader retries on its own schedule.`,error:`${label} lines could not be loaded. Use Refresh to try again.`,
       backoff:`${label} asked Grader to slow down. Lines return after its retry time.`,empty:`${label} lists no lines for these sports right now.`,
