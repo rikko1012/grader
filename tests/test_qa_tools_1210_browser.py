@@ -1,0 +1,271 @@
+"""qa-1210 tools fixes in a real browser (the real Handler, fixture data only, no network), 1440x900 and 390x844, the v3 interface
+and the classic hub, dark and the OS light theme (no saved choice, html without data-theme - what a member whose phone is in light
+mode gets). QA_SHOTS=<folder> keeps a screenshot of each check.
+  tools-1  Record never asks for a Dota 2 record (404 -> "Record unavailable" for every member) and its menu has no Dota 2.
+  tools-2  Sportsbooks lists every enabled sportsbook with open player lines (FanDuel, BetRivers ...); a book opens the board on it.
+  tools-3  EV with no rateable sportsbook price: the reason once, no permanently disabled "Generate best bet slip".
+  tools-5/11 light theme: empty-state titles and helper text are readable (>= 3:1).
+  tools-9  POTD: an empty sport says when its next pick is chosen.
+  tools-10 the slip count reads "1 slip".
+  tools-15 the Record link writes #/record."""
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+import potd
+import whop_auth
+from tests.test_upgrade_browser import browser, env, no_h_scroll, DESK, PHONE  # noqa: F401 (fixtures)
+from tests.test_hub_shell_browser import market_doc
+from tests.test_ui_v3_picks_browser import CONTRAST_JS
+
+SHOTS = Path(os.environ.get("QA_SHOTS") or "")
+
+
+@pytest.fixture(autouse=True)
+def live_workspace(monkeypatch):
+    """The member pages as live serves them: the workspace routes (#/record, #/books ...) are on (SCOUT_WORKSPACE_V2)."""
+    monkeypatch.setenv("SCOUT_WORKSPACE_V2", "1")
+
+
+def shot(p, name):
+    if SHOTS.parts:
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        p.wait_for_timeout(300)
+        p.screenshot(path=str(SHOTS / f"{name}.png"))
+
+
+def ctx(browser, env, size, scheme="dark", user="member1"):
+    c = browser.new_context(viewport=size, color_scheme=scheme)
+    c.route("https://fonts.*/**", lambda r: r.abort())
+    c.route("https://a.espncdn.com/**", lambda r: r.abort())
+    c.add_cookies([{"name": whop_auth.COOKIE, "value": f"good-{user}", "url": env.url}])
+    return c
+
+
+def opened(c, env, path, failed=None):
+    p = c.new_page()
+    p.set_default_timeout(25000)
+    p.errors = []
+    p.on("pageerror", lambda e: p.errors.append(str(e)))
+    if failed is not None:
+        p.on("response", lambda r: failed.append(f"{r.status} {r.url}") if r.status >= 400 and "/api/upgrade/" in r.url else None)
+    p.goto(env.url + path)
+    return p
+
+
+def readable(p, sel):
+    bad = p.evaluate(CONTRAST_JS, sel)
+    assert not bad, bad
+
+
+@pytest.mark.parametrize("v3", ["1", "0"], ids=["v3", "classic"])
+@pytest.mark.parametrize("size", [DESK, PHONE], ids=["1440", "390"])
+def test_record_never_asks_for_a_dota_record_and_links_as_record(browser, env, monkeypatch, size, v3):
+    monkeypatch.setenv("SCOUT_UI_V3", v3)
+    monkeypatch.setenv("UI_NEXT", "1")
+    monkeypatch.setenv("SCOUT_DOTA_ENABLED", "1")
+    c = ctx(browser, env, size)
+    failed, asked = [], []
+    try:
+        p = opened(c, env, "/#/board", failed)
+        p.on("request", lambda r: asked.append(r.url) if "/api/upgrade/results" in r.url or "/api/upgrade/stated" in r.url else None)
+        p.wait_for_selector('#u-hub [data-hub="section"][data-id="record"]', state="attached")
+        p.evaluate("document.querySelector('#u-hub [data-hub=\"section\"][data-id=\"record\"]').click()")
+        p.wait_for_function("location.hash==='#/record'")                          # tools-15: never #/results
+        p.wait_for_selector("#hub-record-body .h-record-card, #hub-record-body .h-muted", timeout=30000)
+        p.wait_for_timeout(800)
+        body = p.locator("#hub-record-body").inner_text()
+        assert "Dota" not in body and "Record unavailable" not in body.split("CS2")[0], body[:400]
+        assert not any("sport=dota" in u for u in asked), asked
+        assert not any("sport=dota" in u for u in failed), failed
+        assert "dota" not in p.locator("#hub-record-sport option").evaluate_all("os=>os.map(o=>o.value)")
+        no_h_scroll(p)
+        shot(p, f"record-{'v3' if v3 == '1' else 'classic'}-{size['width']}")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+BOOK_LINES = {"as_of": "2026-12-10T04:00:00Z", "books": {"fanduel": {"nba": 1018, "nfl": 322}, "betrivers": {"nba": 625, "nfl": 352},
+                                                         "unibet_au": {"nba": 0, "nfl": 0}, "draftkings": {"nba": 0}}}
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+@pytest.mark.parametrize("v3", ["1", "0"], ids=["v3", "classic"])
+@pytest.mark.parametrize("size", [DESK, PHONE], ids=["1440", "390"])
+def test_sportsbooks_page_lists_every_book_with_lines_and_opens_it(browser, env, monkeypatch, size, v3, scheme):
+    monkeypatch.setenv("SCOUT_UI_V3", v3)
+    monkeypatch.setenv("UI_NEXT", "1")
+    for k in ("SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS", "SCOUT_BOOK_UNIBET_AU", "SCOUT_BOOK_DRAFTKINGS"):
+        monkeypatch.setenv(k, "1")
+    c = ctx(browser, env, size, scheme)
+    boards = []
+    try:
+        c.route("**/api/upgrade/book-lines", lambda r: r.fulfill(json=BOOK_LINES))
+        c.route("**/api/upgrade/book-board?**", lambda r: (boards.append(r.request.url),
+                                                          r.fulfill(json={"records": [], "feed": {"state": "ok", "at": "2026-12-10T04:00:00Z"}}))[1])
+        p = opened(c, env, "/#/books")
+        strip = p.locator("#hub-books-strip:not([hidden])")
+        strip.wait_for(timeout=30000)
+        txt = strip.inner_text()
+        assert "player lines by sportsbook" in txt.lower()                           # (the classic hub sets h2 in capitals)
+        assert "FanDuel" in txt and "1,018 NBA · 322 NFL" in txt and "1,340 player lines" in txt
+        assert "BetRivers" in txt and "625 NBA · 352 NFL" in txt
+        assert "Unibet" not in txt and "DraftKings" not in txt                       # counted 0: no empty book
+        for bad in ("undefined", "NaN", "null", "unconfirmed", "coming soon", "beta"):
+            assert bad not in txt.lower().replace("betrivers", ""), bad
+        readable(p, "#hub-books-strip")
+        no_h_scroll(p)
+        shot(p, f"books-{'v3' if v3 == '1' else 'classic'}-{size['width']}-{scheme}")
+        strip.locator('[data-hub="book-open"][data-id="fanduel"]').click()
+        p.wait_for_function("!document.getElementById('hub-board-section').hidden")
+        p.wait_for_function("document.querySelector('#hub-platform [data-hub=\"book\"][data-id=\"fanduel\"]')?.getAttribute('aria-pressed')==='true'")
+        p.wait_for_function("performance.getEntriesByType('resource').some(e=>e.name.includes('book-board')&&e.name.includes('book=fanduel'))")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def impossible_doc():
+    doc = market_doc(empty=True)
+    for s in ("nba", "nfl"):
+        doc["sports"][s]["sections_possible"] = {"ev": False, "arb": False}
+        doc["sports"][s]["priced_by"] = [{"books": [{"label": "FanDuel"}, {"label": "BetRivers"}]}]
+        doc["sports"][s]["min_books"] = 2
+    return doc
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+@pytest.mark.parametrize("size", [DESK, PHONE], ids=["1440", "390"])
+def test_ev_without_rateable_books_says_why_once_and_has_no_dead_generator(browser, env, monkeypatch, size, scheme):
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    doc = impossible_doc()
+    c = ctx(browser, env, size, scheme)
+    try:
+        c.route("**/api/upgrade/market-tools", lambda r: r.fulfill(json=doc))
+        p = opened(c, env, "/#/ev")
+        p.wait_for_selector("#hub-market-results .h-ev-impossible", timeout=30000)
+        res = p.locator("#hub-market-results")
+        assert res.locator(".h-ev-impossible").count() == 1
+        assert "Sportsbook EV cannot be computed with these books" in res.inner_text()
+        assert p.get_by_role("button", name="Generate best bet slip", exact=True).count() == 0
+        assert p.locator('[aria-label="Sportsbook slip generator"]').count() == 0
+        readable(p, "#hub-market-results")                                         # tools-5: the title was 1.17:1 in light
+        no_h_scroll(p)
+        shot(p, f"ev-impossible-{size['width']}-{scheme}")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [DESK, PHONE], ids=["1440", "390"])
+def test_os_light_theme_empty_states_are_readable(browser, env, monkeypatch, size):
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    monkeypatch.setenv("SCOUT_WORKSPACE_V2", "1")
+    doc = market_doc(empty=True)
+    c = ctx(browser, env, size, "light")
+    try:
+        c.route("**/api/upgrade/market-tools", lambda r: r.fulfill(json=doc))
+        p = opened(c, env, "/#/arb")
+        p.wait_for_selector("#hub-market-results .h-empty-title", timeout=30000)
+        assert p.evaluate("document.documentElement.dataset.theme") is None             # the OS theme, no saved choice
+        assert "No arbitrage right now" in p.locator("#hub-market-results").inner_text()
+        readable(p, "#hub-arb-section")
+        shot(p, f"light-arb-{size['width']}")
+        p.goto(env.url + "/#/picks")
+        p.wait_for_selector("#hub-picks-section:not([hidden]) .h-empty p", timeout=30000)
+        readable(p, "#hub-picks-section")                                          # tools-11: the hint was 1.94:1
+        shot(p, f"light-picks-{size['width']}")
+        p.goto(env.url + "/#/slips?tab=build")
+        p.wait_for_selector("#hub-generate", state="attached")
+        p.evaluate("document.querySelectorAll('#hub-studio-section details').forEach(d=>d.open=true)")
+        readable(p, "#hub-studio-section details")
+        assert "1 slip" in p.locator("#hub-generation-slips option").all_inner_texts()          # tools-10
+        assert "1 slips" not in p.locator("#hub-generation-slips").inner_text()
+        shot(p, f"light-autobuild-{size['width']}")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.fixture
+def potd_next(env, monkeypatch):     # noqa: F811
+    monkeypatch.setenv("SCOUT_POTD", "1")
+    potd.reset()
+    now = datetime.now(timezone.utc)
+    tomorrow = (datetime.fromisoformat(potd.ct_day(now)) + timedelta(days=1)).date()
+    first = datetime(tomorrow.year, tomorrow.month, tomorrow.day, 19, 0, tzinfo=potd._tz()).astimezone(timezone.utc)
+    with potd._LOCK:
+        doc = potd._copy(potd._load())
+        doc["first"]["nba"] = {tomorrow.isoformat(): first.isoformat()}
+        potd._save(doc)
+    yield env, first
+    potd.reset()
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+@pytest.mark.parametrize("v3", ["1", "0"], ids=["v3", "classic"])
+@pytest.mark.parametrize("size", [DESK, PHONE], ids=["1440", "390"])
+def test_potd_empty_sport_says_when_its_pick_is_chosen(browser, potd_next, monkeypatch, size, v3, scheme):
+    env, first = potd_next
+    monkeypatch.setenv("SCOUT_UI_V3", v3)
+    monkeypatch.setenv("UI_NEXT", "1")
+    c = ctx(browser, env, size, scheme)
+    try:
+        p = opened(c, env, "/#/tools?v3=potd")
+        p.wait_for_selector('#potd-section:not([hidden]) [data-potd-sport="nba"]')
+        p.click('#potd-section [data-potd-sport="nba"]')
+        txt = p.locator("#potd-section .pd-empty").inner_text()
+        at = p.evaluate("iso => new Date(iso).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})", (first - timedelta(hours=2)).isoformat())
+        assert "No Pick of the Day for NBA right now." in txt and "The next NBA pick is chosen" in txt and at in txt, txt
+        assert "2 hours before the first match of the day" in txt
+        p.click('#potd-section [data-potd-sport="nfl"]')                           # nothing recorded: the fixed rule
+        assert "Each pick is chosen 2 hours before the first NFL match of the day" in p.locator("#potd-section .pd-empty").inner_text()
+        no_h_scroll(p)
+        shot(p, f"potd-empty-{'v3' if v3 == '1' else 'classic'}-{size['width']}-{scheme}")
+        for part in ("#potd-section .pd-head", "#potd-section .pd-list"):          # tools-9: the eyebrow was 1.81:1 on the OS light theme
+            readable(p, part)
+        tab = p.locator('#potd-section [data-potd-sport="nfl"]')                    # the pressed tab: its ink against its own fill
+        assert tab.evaluate("""b => { const c = document.createElement('canvas').getContext('2d');
+          const rgb = v => { c.fillStyle = '#000'; c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+          const L = a => { const [r, g, b2] = a.map(v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }); return .2126 * r + .7152 * g + .0722 * b2; };
+          const s = getComputedStyle(b), x = L(rgb(s.color)), y = L(rgb(s.backgroundColor));
+          return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); }""") >= 4.5
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("scheme", ["dark", "light"])
+@pytest.mark.parametrize("size", [{"width": 360, "height": 780}, PHONE, DESK], ids=["360", "390", "1440"])
+def test_public_record_header_fits_and_names_the_product(browser, env, monkeypatch, size, scheme):
+    """tools-12: on a phone 'Reviews' sat clipped at the top edge above 'Open Prop Grader' (two links wrapped inside a 56px bar);
+    the wordmark read 'Grader'."""
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    monkeypatch.setenv("SCOUT_PUBLIC_RECORD", "1")
+    c = browser.new_context(viewport=size, color_scheme=scheme)
+    c.route("https://fonts.*/**", lambda r: r.abort())
+    try:
+        p = c.new_page()
+        p.errors = []
+        p.on("pageerror", lambda e: p.errors.append(str(e)))
+        p.goto(env.url + "/record")
+        p.wait_for_selector("main > header a.v3-brand .v3-brand-word", timeout=30000)
+        assert p.locator("main > header .v3-brand-word").inner_text() == "Prop Grader"
+        boxes = p.evaluate("""() => [...document.querySelectorAll('main > header a')].map(a => { const r = a.getBoundingClientRect();
+          return {t: a.textContent.trim(), top: r.top, bottom: r.bottom, left: r.left, right: r.right}; })""")
+        head = p.evaluate("(() => { const r = document.querySelector('main > header').getBoundingClientRect(); return {top: r.top, bottom: r.bottom}; })()")
+        for b in boxes:                                   # every link wholly inside the header and the screen
+            assert b["top"] >= head["top"] - 0.5 and b["bottom"] <= head["bottom"] + 0.5 and b["left"] >= 0 and b["right"] <= size["width"] + 0.5, (b, head)
+        links = [b for b in boxes if b["t"] == "Reviews" or b["t"].startswith("Open Prop Grader")]
+        assert len(links) == 2 and abs(links[0]["top"] - links[1]["top"]) < 12      # the two links share one row
+        no_h_scroll(p)
+        shot(p, f"public-record-{size['width']}-{scheme}")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
