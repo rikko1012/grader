@@ -5166,6 +5166,28 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
 
 
 STATS = {"requests": 0, "ms_total": 0.0, "since": time.time(), "errors_5xx": 0}
+# health-12 (qa-1210): which requests answered 5xx. STATS keeps only the count, so 8 live 5xx after a deploy could not be named. The
+# last RECENT_5XX_MAX: time, method, path WITHOUT the query (admin links carry ?token=), status and the body's short error text (a
+# failure_body reference "ref abc123" points at the server log line). Admin only: /admin/timings "recent_5xx" - never /health.
+RECENT_5XX_MAX = 50
+RECENT_5XX = collections.deque(maxlen=RECENT_5XX_MAX)
+
+
+def note_5xx(method, raw_path, code, data):
+    """Remember one 5xx answer (bounded; never raises)."""
+    try:
+        err = None
+        if isinstance(data, (bytes, bytearray)) and len(data) <= 600:
+            try:
+                d = json.loads(data)
+                err = d.get("error") if isinstance(d, dict) else None
+            except ValueError:
+                err = None
+        RECENT_5XX.append({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "method": method,
+                           "path": urlparse(raw_path or "").path[:200], "status": code,
+                           **({"error": str(err)[:160]} if err else {})})
+    except Exception:                                   # noqa: BLE001 - bookkeeping never breaks a response
+        pass
 LAST_MEMBER = [0.0]     # last member request on /api/* (the board worker steps aside while members are active)
 _BUSY_RE = re.compile(r"cannot connect|connection|timed? ?out|timeout|getaddrinfo|temporar|unreachable|\b50[234]\b", re.I)
 
@@ -5358,6 +5380,7 @@ class Handler(BaseHTTPRequestHandler):
             SEARCH_TIMES.append(round(time.time() - getattr(self, "_t0", time.time()), 3))
         if code >= 500:
             STATS["errors_5xx"] += 1
+            note_5xx(getattr(self, "command", None), self.path, code, data)
         self._sent = True                              # a response has started: a later failure never sends a second one
         try:
             self._write_response(code, data, ctype, headers)
@@ -6527,6 +6550,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "threads": [t.name for t in threading.enumerate()],
                                        "requests": list(REQ_TIMES)[-qint(q, "n", 60, 1):],
                                        "search_wait": list(SEARCH_TIMES)[-qint(q, "s", 1, 1):] if q.get("s") else [],
+                                       "errors_5xx": STATS["errors_5xx"], "recent_5xx": list(RECENT_5XX),     # health-12
                                        "recent": list(cs2_scout.TIMINGS)[-qint(q, "n", 60, 1):]})
             if u.path == "/admin/probe" and self.authed(q.get("token")):
                 # private: raw shape of the backup data sources (keys never included)
