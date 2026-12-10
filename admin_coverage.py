@@ -10,6 +10,7 @@ Also /admin/alerts_dryrun: the exact Whop payloads the next alert tick would sen
 import html
 import json
 import os
+import re
 import statistics
 import time
 from datetime import datetime, timezone
@@ -67,16 +68,38 @@ def _cs2(srv, now):
         n = sum(1 for k in ((snap or {}).get("index") or {}) if k[0] == bk)
         st = {"ok": "ok", "stale": "stale", "failed": "failing"}.get(f.get("state"), f.get("state") or "unknown")
         out.append(_row("CS2", api.LABEL[bk] + " (board)", st, f.get("at"), f.get("error"), now, n))
+    if snap:                                       # audit-refresh-1210: CS2's board is built here, so snapshot = page
+        ats = [f.get("at") for f in feeds.values()]
+        src = min(ats) if ats and all(ats) else None
+        out.insert(0, freshness_row("CS2", src, snap.get("at"), snap.get("at"), now, source_stale_s=STALE_S,
+                                    source_label="pick'em"))
     return out
+
+
+def error_note(error, error_at, ok_at, now=None):
+    """audit-refresh-1210: how an admin row words a source's last error. 'recovered' only when both times are known and
+    a good read is newer than the error (a collector whose last good read is newer than its last error is not an
+    outage); otherwise the error is current. -> (kind, text): kind None (no error) / 'recovered' / 'ongoing' /
+    'time_unknown'. `error` is the text to show (callers pass a summary where the raw error may name a host)."""
+    now = time.time() if now is None else now
+    if not error:
+        return None, None
+    e, ok = _ts(error_at), _ts(ok_at)
+    if e is None:
+        return ("time_unknown" if ok else "ongoing"), f"last error (time not recorded): {error}"
+    if ok is not None and ok > e:
+        return "recovered", (f"recovered: good read {_age(now - ok)} ago ({_iso(ok)}), after an error "
+                             f"{_age(now - e)} ago ({_iso(e)}): {error}")
+    return "ongoing", f"error {_age(now - e)} ago ({_iso(e)}), no good read since: {error}"
 
 
 def _hltv(now):
     import hltv
     s = hltv.status()
     st = "off" if not s.get("configured") else "failing" if s.get("breaker_on") else "ok"
-    last_err = s.get("last_error_s_ago")
+    last_err = s.get("last_error_s_ago")      # hltv.py is a frozen model file: it records no good-connect time, so this
     return _row("CS2", "HLTV database", st, None, (f"last error {last_err}s ago" if last_err is not None else "no recent error")
-                + f"; stored copy: {'yes' if s.get('stored_copy') else 'no'}", now)
+                + f"; stored copy: {'yes' if s.get('stored_copy') else 'no'}", now)   # row cannot prove a recovery
 
 
 def _thunderpick(now):
@@ -92,9 +115,13 @@ def _moneyline(now):
     out = []
     for name, s in (moneyline.status() or {}).items():
         st = "ok" if s.get("ok") else ("failing" if s.get("consecutive_failures") else "stale" if s.get("last_success") else "starting")
+        # audit-refresh-1210: the last attempt is the error's time only while failures are counted (a success resets
+        # them and clears last_error); the row says whether a good read came after it
+        kind, text = error_note(s.get("last_error"), s.get("last_attempt") if s.get("consecutive_failures") else None,
+                                s.get("last_success"), now)
         out.append(_row("Moneylines", str(name), st, s.get("last_success"),
-                        (s.get("last_error") or s.get("note") or None), now, s.get("quotes"),
-                        failures=s.get("consecutive_failures")))
+                        (text or s.get("note") or None), now, s.get("quotes"),
+                        failures=s.get("consecutive_failures"), error_state=kind))
     return out
 
 
@@ -108,7 +135,49 @@ def _lol(srv, now):
         st = {"ok": "ok", "stale": "stale", "failed": "failing"}.get((f or {}).get("state"), (f or {}).get("state") or "unknown")
         out.append(_row("LoL", f"{bk} (board)", st, (f or {}).get("at"), (f or {}).get("error"), now,
                         sum(1 for k in (snap.get("index") or {}) if k[0] == bk)))
+    if out:                                        # audit-refresh-1210: the LoL board is built here, so snapshot = page
+        ats = [(f or {}).get("at") for f in (snap.get("feeds") or {}).values()]
+        src = min(ats) if ats and all(ats) else None
+        out.insert(0, freshness_row("LoL", src, snap.get("at"), snap.get("at"), now, source_stale_s=STALE_S,
+                                    source_label="pick'em"))
     return out or [_row("LoL", "LoL board", "unknown", None, "no feeds listed", now)]
+
+
+PICKEM_SOURCE_STALE_S = 25 * 60        # sports/picks.py STALE_S: a pick'em line older than this is out of every pool
+PAGE_STALE_S = 5 * 60                  # the hub re-checks its copy every BOARD_TTL (20 s) while anyone reads it
+_SEEN = re.compile(rb'"seen_at":\s*"([^"]+)"')      # x["rec"]: the record's compact JSON (workspace_sports.record_of)
+
+
+def _newest_seen(snap, platform):
+    """The newest source read (offer.seen_at) of `platform` among the lines on the hub's copy of the board."""
+    best = None
+    for (p, _rid), x in (snap.get("index") or {}).items():
+        if p != platform:
+            continue
+        m = _SEEN.search(x.get("rec") or b"")
+        t = _ts(m.group(1).decode()) if m else None
+        if t and (best is None or t > best):
+            best = t
+    return best
+
+
+def freshness_row(group, source_at, snapshot_at, page_at, now, source_stale_s=PICKEM_SOURCE_STALE_S,
+                  snapshot_stale_s=STALE_S, page_stale_s=PAGE_STALE_S, source_label="source"):
+    """audit-refresh-1210: one sport's three ages, kept apart - source fetch (newest read of the source carried by the
+    board), snapshot (the board build's own time) and page (when the server last refreshed the copy members are served).
+    The 2026-12-10 audit saw an NBA board 8-11 min old whose PrizePicks / Underdog lines were last read 38 min before,
+    shown as one 'ok, 13 min' row. State: the worst of the three against its own limit; a missing age is never fresh."""
+    ages = {k: (round(now - t, 1) if t else None) for k, t in
+            (("source_age_s", _ts(source_at)), ("snapshot_age_s", _ts(snapshot_at)), ("page_age_s", _ts(page_at)))}
+    limits = {"source_age_s": source_stale_s, "snapshot_age_s": snapshot_stale_s, "page_age_s": page_stale_s}
+    late = [k for k, a in ages.items() if a is None or a > limits[k]]
+    detail = (f"{source_label} fetch {_age(ages['source_age_s'])} · snapshot {_age(ages['snapshot_age_s'])} · "
+              f"page {_age(ages['page_age_s'])}")
+    if late:
+        detail += " · over limit: " + ", ".join(k[:-6].replace("_", " ") for k in late)
+    return {"group": group, "source": "Freshness (source / snapshot / page)", "state": "stale" if late else "ok",
+            "last_good": _iso(_ts(source_at)), "age_s": ages["source_age_s"], "count": None, "detail": detail,
+            **ages, "limits_s": limits}
 
 
 def _sports(srv, lg, now):
@@ -118,9 +187,20 @@ def _sports(srv, lg, now):
     if not snap:
         return [_row(lg.upper(), "Sports service board", "failing", None, "the sports service has not answered", now)]
     out = []
+    newest = {}
     for p, f in (snap.get("feeds") or {}).items():
-        out.append(_row(lg.upper(), workspace_sports.book_label(p) + " (board)", "ok" if f.get("state") == "ok" else f.get("state") or "unknown",
-                        f.get("at") or snap.get("as_of"), None, now, sum(1 for k in (snap.get("index") or {}) if k[0] == p)))
+        # audit-refresh-1210: 'Last good read' is the newest read of this source on the board (offer.seen_at), no longer
+        # the board build's time - a fresh build can carry old pick'em lines. The build's time is the Freshness row's
+        newest[p] = _newest_seen(snap, p)
+        st = "ok" if f.get("state") == "ok" else f.get("state") or "unknown"
+        out.append(_row(lg.upper(), workspace_sports.book_label(p) + " (board)", st,
+                        newest[p] or f.get("at") or snap.get("as_of"), None, now,
+                        sum(1 for k in (snap.get("index") or {}) if k[0] == p), stale_s=PICKEM_SOURCE_STALE_S,
+                        snapshot_at=snap.get("as_of")))
+    got = [t for t in newest.values() if t]
+    # the pick'em source that is furthest behind decides (a missing one leaves the source age unknown, never fresh)
+    src = min(got) if got and len(got) == len(newest) else None
+    out.insert(0, freshness_row(lg.upper(), src, snap.get("as_of"), snap.get("at"), now, source_label="pick'em"))
     quotes, _ = wb.book_quotes(snap)
     by = {}
     for (plat, *_), b, _x in quotes:
