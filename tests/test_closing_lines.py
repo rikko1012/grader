@@ -280,6 +280,7 @@ def test_diagnostics_endpoint_has_clv_only_with_the_flag(site, picks, monkeypatc
     assert on["closing_lines"]["groups"] and on["closing_lines"]["version"] == cl.VERSION
     monkeypatch.delenv(cl.FLAG)
     off = site_get("/admin/diagnostics.json", headers={"X-Admin-Token": "tok123"}).body()
+    assert off.pop("cache_age_s") >= 0 and off.pop("rebuilding") is False     # qa-health-1210 health-9: the copy's age, build state
     assert "closing_lines" not in off and off == {"cohorts": {}, "n": 1, "map1_results": None, "map_chance_check": None,
                                               "letter_containment": {"version": "lc-1"}, "chance_calibration": {"version": "ec-1"},
                                               "dota_release": {"state": "not_run"},

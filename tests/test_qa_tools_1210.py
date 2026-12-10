@@ -69,7 +69,7 @@ def test_hub_strings():
     # tools-15: the Record link writes #/record (the removed Results page's name never shows in the address bar)
     assert "record:'results'" not in hub
     # tools-1: one list of sports without a record, used by the Record list and its menu
-    assert "const NO_RECORD=['soccer','tennis','dota'];" in hub and hub.count(".filter(hasRecord)") == 2
+    assert "const RECORD_SPORTS=['cs2','lol','nba','nfl'];" in hub and hub.count(".filter(hasRecord)") == 2   # rel-1210b: one list with health-4
     # tools-5 / tools-11: no fixed near-white title or fixed grey paragraph ink on the hub's empty states
     css = (WEB / "upgrade-hub.css").read_text(encoding="utf-8")
     assert not re.search(r"\.h-empty-title\{[^}]*color:#e8eef6", css) and ".scout-hub p{color:#a9b5c4}" not in css

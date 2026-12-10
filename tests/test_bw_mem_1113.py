@@ -113,11 +113,14 @@ def test_transport_status_shows_private_reads_fallbacks_and_a_warning(routed, mo
     assert ws.transport_status()["state"] == "ok" and ws.transport_status()["internal_ok"] == 2
 
 
-def test_health_carries_the_sports_transport(env):
+def test_health_carries_the_sports_transport(env, monkeypatch):
     import json
     import urllib.request
+    import server
     import workspace_sports  # noqa: F401 - loaded, as on the live server
-    doc = json.loads(urllib.request.urlopen(env.url + "/health", timeout=30).read())
+    monkeypatch.setattr(server, "ADMIN_TOKEN", "tok-bw")              # health-16: the full document is the admin token's
+    req = urllib.request.Request(env.url + "/health", headers={"X-Admin-Token": "tok-bw"})
+    doc = json.loads(urllib.request.urlopen(req, timeout=30).read())
     assert doc["sports_transport"]["state"] in ("off", "idle", "ok", "warn")
 
 

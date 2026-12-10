@@ -59,6 +59,18 @@ LIVE_1204_TYPICAL_RUN_S = dict(LIVE_1204_RUN_S, **{
     "results-ledger": 1014, "player-context": 53, "history": 64, "model-forward": 353, "model-report": 114,
     "archive": 105})
 LIVE_1204_CADENCE = {"gameday:nba": 300.0, "gameday:nfl": 600.0}
+# rp-1210 (qa-health-1210 health-3): live 2026-12-10 04:29Z (19d3a9cf, uptime 3,562 s, sports admin/ops scheduler.jobs.*.recent_ran_s,
+# cs2_scout_ops/logs/qa_1210/health/sports_ops_3.json) - the LONGEST of each job's three recent runs. results-public ran
+# 840.6 / 900.1 / 900.1 s (killed at its 900 s timeout): modelled as 960 s, a run that finishes once the timeout allows it.
+# results-ledger 1,080 s and archive-verify 1,496 s held both heavy slots 04:11-04:34 while the board builds waited.
+LIVE_1210_RUN_S = {
+    "prebuilt": 350, "ui-snapshots-nba": 100, "ui-snapshots-nfl": 106, "sheets": 166, "results-public": 960,
+    "mapping-audit": 67, "ingest-nba": 95, "ingest-nfl": 103, "books": 188, "ingest-kalshi": 69, "settle": 469,
+    "settle-post": 70, "results-ledger": 1080, "player-context": 51, "games-backfill": 3, "grades-daily": 6,
+    "model-forward": 366, "model-report": 139, "history": 95, "archive": 578, "archive-verify": 1496,
+    "soccer-quotes": 15, "tennis-quotes": 7, "soccer-history": 96, "tennis-history": 76, "soccer-learning": 22,
+    "tennis-learning": 13, "slips-ingest": 1, "picks-ingest": 2, "pregame-news": 5, "picks-settle": 2, "slips-settle": 1,
+}
 FIRST_SETTLE_POST_S = 2400.5          # the first run (no marks) - longer than its timeout
 LEDGER_S = 200                        # results ledger, both leagues (settle_stages 2026-11-07: 263.5 - 64.3 s)
 FIXED_CADENCE = {"gameday:nba": 180.0, "gameday:nfl": 300.0, "kalshi": 3600.0, "books": 60.0}

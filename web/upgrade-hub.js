@@ -1156,7 +1156,10 @@ export function mount(C) {
   function extraUnready() {
     const x=H.extraState,p=EXTRA.find(e=>e.id===H.book),label=esc(p?.label||H.book);
     if(!x||x.book!==H.book||x.state==='loading')return {loading:true,text:`Reading ${label} lines…`};
-    const msg={stale:`${label} lines are older than their freshness limit, so they are hidden until the next good read.`,
+    /* health-1 (qa-1210): a stale book says since when (its newest quote, the server's feed.at), in the board's own 'Book · checked N min
+       ago' words, and what happens next - never an empty tab with no reason */
+    const since=x?.at?checkedAgo(Date.parse(x.at)):'';
+    const msg={stale:`${label}${since?` · ${since}`:''}. Lines older than ${label}'s freshness limit stay off this tab until the next good read.`,
       starting:`${label} lines are being read for the first time. Check again in a minute.`,
       failing:`${label} lines could not be read just now. Grader retries on its own schedule.`,error:`${label} lines could not be loaded. Use Refresh to try again.`,
       backoff:`${label} asked Grader to slow down. Lines return after its retry time.`,empty:`${label} lists no lines for these sports right now.`,
@@ -1183,14 +1186,16 @@ export function mount(C) {
   async function loadExtra() {
     const b=H.book;if(!isExtra(b))return;
     /* a sport the server counted 0 for is skipped; a sport with no count yet is still read (a feed blip never drops the member to All) */
-    const p=EXTRA.find(x=>x.id===b),sports=allowed().filter(s=>p.sports.includes(s)&&H.bookLines?.[b]?.[s]!==0);
+    /* health-6 (qa-1210): only the sport tab on screen (All = every sport this member has). A DraftKings click on the NFL tab read the
+       NBA DraftKings board too (16.5 MB); a sport switch reloads through load() -> loadExtra() */
+    const p=EXTRA.find(x=>x.id===b),sports=visibleSports().filter(s=>p.sports.includes(s)&&H.bookLines?.[b]?.[s]!==0),want=b+'|'+sports.join(',');
     if(!sports.length){H.book='all';H.extraState=null;H.extraRecs=[];paintBoard();return;}   // counted empty here: back to All, never an error
-    if(H.extraState?.book!==b){H.extraState={book:b,state:'loading'};H.extraRecs=[];paintBoard();}
+    if(H.extraState?.book!==b||H.extraState?.want!==want){H.extraState={book:b,want,state:'loading'};H.extraRecs=[];paintBoard();}
     const res=await Promise.allSettled(sports.map(s=>api('book-board?sport='+encodeURIComponent(s)+'&book='+encodeURIComponent(b))));
-    if(H.book!==b)return;
+    if(H.book!==b||H.extraState?.want!==want)return;   // the member moved to another book or sport tab: this read is not what is on screen
     const docs=res.filter(x=>x.status==='fulfilled').map(x=>x.value),states=docs.map(d=>d.feed?.state);
     H.extraRecs=docs.flatMap(d=>Array.isArray(d.records)?d.records:[]);
-    H.extraState={book:b,state:!docs.length?'error':states.includes('ok')?'ok':states.find(x=>x&&x!=='not_offered')||'empty',at:docs.map(d=>d.feed?.at).filter(Boolean).sort().pop()||null,...(docs.some(d=>d.platforms?.[b]?.graded)?{graded:true}:{})};   /* dfs-1 */
+    H.extraState={book:b,want,state:!docs.length?'error':states.includes('ok')?'ok':states.find(x=>x&&x!=='not_offered')||'empty',at:docs.map(d=>d.feed?.at).filter(Boolean).sort().pop()||null,...(docs.some(d=>d.platforms?.[b]?.graded)?{graded:true}:{})};   /* dfs-1 */
     paintBoard();
   }
   /* an extra book's line in the full card (audit 2026-11-05 A2/B4): its own prices and Grader's read at this line, above the research */
@@ -2407,11 +2412,12 @@ export function mount(C) {
     const miss=Number(doc.missing_dates)||0;
     return `<section class="h-record-calendar" aria-label="30-day accuracy calendar"><header><h3>Last 30 days${span?` <small>${esc(span)}</small>`:''}</h3><span>${esc(doc.basis)}</span></header><div class="h-calendar-grid">${out.join('')}</div><p>Accuracy only, not profit. ${miss?`${miss===1?'1 record has':miss+' records have'} no saved date and ${miss===1?'is':'are'} excluded from this calendar.`:'Pushes are listed separately.'}</p></section>`;
   }
-  /* qa-1210 tools-1: the sports the server keeps a record for (workspace_api.get_results: CS2, LoL, NBA, NFL). Soccer and tennis have
-     no pick tracking, and Dota 2 has no letters or results reader yet, so asking for their record was a 404 that every
-     member saw as "Dota 2 - Record unavailable. Retry". Neither the Record list nor its sport menu offers them. */
-  const NO_RECORD=['soccer','tennis','dota'];
-  const hasRecord=s=>!NO_RECORD.includes(s);
+  /* qa-1210 tools-1 + health-4: the sports the server keeps a saved record for (workspace_api.get_results / stated: CS2, LoL, NBA, NFL).
+     Soccer and tennis have no pick tracking, and Dota 2 has no letters or results reader yet, so asking for their record was a 404
+     that every member saw as "Dota 2 - Record unavailable. Retry". One list, used by both the Record body and its sport menu; a new
+     sport stays off until it has a record. */
+  const RECORD_SPORTS=['cs2','lol','nba','nfl'];
+  const hasRecord=s=>RECORD_SPORTS.includes(s);
   async function showRecord() {
     const seq=++H.seq, sport=$('hub-record-sport').value;
     $('hub-record-body').innerHTML='<p class="h-empty">Loading the saved record…</p>';
@@ -2424,7 +2430,7 @@ export function mount(C) {
       const d=res.value,t=d.totals||{},bands=s==='cs2'?d.by_letter:d.groups?.chance;
       return `<article class="h-record-card"><header><h2>${SPORTS[s]}</h2><span>${s==='nba'||s==='nfl'?'Research forecasts':'Saved forecasts'}</span></header><div class="h-score"><div><b>${t.wins??'—'}<em> / </em>${t.losses??'—'}</b><span>Wins / losses · ${t.pushes??'—'} ${t.pushes===1?'push':'pushes'} counted apart</span></div><div><b>${pct(t.observed)}</b><span>Actual hit rate</span></div><div><b>${pct(t.printed)}</b><span>Average stated chance</span></div></div>
         <p>${esc(d.population||d.rule||'')}</p>${d.population?`<details><summary>Counting rule</summary><p>${esc(d.rule)}</p></details>`:''}
-        ${bands?.length?`<div class="h-reliability"><div class="h-rel-head"><span>Tier / sample</span><span>Stated ○ · Actual ●</span></div>${bands.map(b=>`<div class="h-rel-row"><span><b>${esc(b.name)}</b><small>${b.picks??0} picks</small></span><div class="h-rel-scale">${num(b.printed)?`<i class="stated" style="left:${Math.max(0,Math.min(100,b.printed*100))}%"></i>`:''}${num(b.observed)?`<i class="actual" style="left:${Math.max(0,Math.min(100,b.observed*100))}%"></i>`:''}</div><span>${pct(b.printed)} / ${pct(b.observed)}</span></div>`).join('')}<p class="h-axis">0%<span>50%</span>100%</p></div>`:''}
+        ${bands?.length?`<div class="h-reliability"><div class="h-rel-head"><span>Tier / sample</span><span>Stated ○ · Actual ●</span></div>${bands.map(b=>`<div class="h-rel-row"><span><b>${esc(b.name)}</b><small>${b.picks??0} ${(b.picks??0)===1?'pick':'picks'}</small></span><div class="h-rel-scale">${num(b.printed)?`<i class="stated" style="left:${Math.max(0,Math.min(100,b.printed*100))}%"></i>`:''}${num(b.observed)?`<i class="actual" style="left:${Math.max(0,Math.min(100,b.observed*100))}%"></i>`:''}</div><span>${pct(b.printed)} / ${pct(b.observed)}</span></div>`).join('')}<p class="h-axis">0%<span>50%</span>100%</p></div>`:''}
         ${calendarHTML(d.calendar)}<footer>${num(t.wins)&&num(t.losses)?t.wins+t.losses:'—'} decided picks · ${t.matches??'—'} ${esc(t.match_word||'matches')} · Updated ${esc(d.as_of?when(d.as_of):'time unavailable')}${t.ci?` · 95% interval ${pct(t.ci[0])}–${pct(t.ci[1])}`:''}</footer></article>`;
     }).join('');
   }

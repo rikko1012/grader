@@ -13,6 +13,7 @@ GET /api/grade?player=&line=&prop=kills|hs&line_type=standard|goblin|demon[&slug
 One grade runs at a time (keeps requests to BO3.gg polite). Standard library only.
 """
 import collections
+import contextvars
 import copy
 import gzip
 import hashlib
@@ -256,7 +257,7 @@ class SharedWaitTimeout(Exception):
     """shared(..., wait=s): the running computation did not finish within s seconds for this caller (it keeps running)."""
 
 
-def shared(key, compute, ttl=RESULT_TTL, wait=None):
+def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
     """Run compute() once per key: callers arriving while it runs wait for that answer, callers
     within `ttl` seconds after get it instantly. compute() returns (status, body_bytes).
     A failure (compute raised, or a status other than 200 / 404) goes to the callers that waited for it and to callers
@@ -266,27 +267,44 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None):
     raises SharedWaitTimeout; the computation goes on and its answer is kept for the next caller. A member page that gives up
     on a read after 15 s and reads again later otherwise left one parked server thread per abandoned read (a 100 s stall with
     700 members x 4 sports: 10,500 threads). None = wait as before.
+    stale (health-5 qa-1210, opt-in): for this many seconds past `ttl` the last 200 answer is served at once while ONE background
+    computation replaces it (stale-while-revalidate), so no member waits for a rebuild that only refreshes an answer it already has
+    (book-lines: a 0.5 KB answer took 8-12 s whenever its 30 s window ran out). A failed refresh keeps the last answer until the
+    stale window ends (transient-failure rule); after it, callers wait for a computation as before. None = no stale serving.
     A request in the smoke-test namespace gets its own key for a build that appends to a production log (smoke_ns.LOGGED_KEYS)."""
     key = smoke_ns.shared_key(key)
     now = time.time()
+    bg = served = None
     with _RG:
         hit = _RESULTS.get(key)
         if hit and now - hit[0] < ttl:
             return hit[1], hit[2]
-        fail = _RESULTS.get(("!fail", key))            # kept next to the answers (same store, same sweep, same limit)
-        failed = fail[1] if fail and now < fail[3] else None
-        if failed is None:
-            ev = _INFLIGHT.get(key)
-            leader = ev is None
-            if leader:
-                ev = _INFLIGHT[key] = threading.Event()
+        if stale and hit and hit[1] == 200 and len(hit) > 3 and now < hit[3]:
+            served = (hit[1], hit[2])                   # inside the stale window: answer now, refresh behind it (one at a time)
+            fail = _RESULTS.get(("!fail", key))        # a refresh that just failed is not retried for FAIL_KEEP s
+            if key not in _INFLIGHT and not (fail and now < fail[3]):
+                bg = _INFLIGHT[key] = threading.Event()
+        else:
+            fail = _RESULTS.get(("!fail", key))        # kept next to the answers (same store, same sweep, same limit)
+            failed = fail[1] if fail and now < fail[3] else None
+            if failed is None:
+                ev = _INFLIGHT.get(key)
+                leader = ev is None
+                if leader:
+                    ev = _INFLIGHT[key] = threading.Event()
+    if served is not None:
+        if bg is not None:
+            ctx = contextvars.copy_context()           # the request's smoke namespace travels with its refresh
+            threading.Thread(target=ctx.run, args=(_lead_quietly, key, compute, ttl, bg, stale),
+                             name="shared-refresh", daemon=True).start()
+        return served
     if failed is not None:
         return _raise_or_return(failed)
     if not leader:
         if not ev.wait(900 if wait is None else wait):
             if wait is not None:
                 raise SharedWaitTimeout(key)            # this caller gives up; the leader keeps the key and stores its answer
-            return shared(key, compute, ttl)            # still running after 15 min: wait for it again
+            return shared(key, compute, ttl, stale=stale)   # still running after 15 min: wait for it again
         failed = getattr(ev, "failed", None)            # the leader's failure, handed to everyone who waited for it
         if failed is not None:
             return _raise_or_return(failed)
@@ -294,12 +312,19 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None):
             hit = _RESULTS.get(key)
         if hit:
             return hit[1], hit[2]
-        return shared(key, compute, ttl, wait)
+        return shared(key, compute, ttl, wait, stale)
+    return _lead(key, compute, ttl, ev, stale)
+
+
+def _lead(key, compute, ttl, ev, stale=None):
+    """The one computation of `key` (shared's leader, or a stale-while-revalidate refresh): store a 200 / 404 answer for ttl
+    (+ the stale window), hand a failure to the waiters and keep it FAIL_KEEP s, then wake everyone waiting on ev."""
     failed = None
     try:
         out = compute()
         status, body = out[0], out[1]
-        keep = out[2] if len(out) > 2 and out[2] else ttl    # a result may ask to be reused for less time (outage grades)
+        asked = out[2] if len(out) > 2 and out[2] else None
+        keep = asked or ttl + (stale or 0)              # a result may ask to be reused for less time (outage grades): no stale window
         if status in (200, 404):
             cost = _result_size((0, status, body, 0))     # sizing a parsed document must not hold the global cache lock
             with _RG:
@@ -319,6 +344,14 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None):
                 _RESULTS.pop(("!fail", key), None)
         ev.failed = failed
         ev.set()
+
+
+def _lead_quietly(key, compute, ttl, ev, stale):
+    """A background refresh: its failure is logged once and handed to any waiter; the last answer stays for the stale window."""
+    try:
+        _lead(key, compute, ttl, ev, stale)
+    except Exception as e:                              # noqa: BLE001 - never an unhandled thread exception
+        sys.stderr.write(f"  shared refresh {str(key)[:80]}: {type(e).__name__}: {str(e)[:200]}\n")
 
 
 # ---- member responses: gzip + ETag made ONCE per shared body (2026-10-21 QoL item 5). The board, the LoL board, the
@@ -3825,7 +3858,44 @@ def current_feed_row(r):
 
 _SLIP_SETTLED = [0.0]
 _DIAG = {}
-_DIAG_LOCK = threading.Lock()       # one diagnostics rebuild at a time (a second admin tab waits, never builds twice)
+_DIAG_LOCK = threading.Lock()       # guards _DIAG (data, at)
+# health-9 (qa-1210): the build (diagnostics.build_from_log, ~180 s live) runs in ONE background thread, never inside the request: a
+# read of /admin/diagnostics.json answered nothing for 180 s and timed out at the proxy (RUNBOOK known issue since 2026-10-29). An
+# older copy is served at once with its age while the next one builds; the first read waits up to DIAG_FIRST_WAIT_S, then says it
+# is building (202); ?fresh=1 waits for a build that started after it asked (up to DIAG_FRESH_WAIT_S).
+_DIAG_BUILD = {"thread": None, "started": None, "error": None}
+_DIAG_BUILD_LOCK = threading.Lock()
+DIAG_MAX_AGE_S = 600
+DIAG_FIRST_WAIT_S = 20.0
+DIAG_FRESH_WAIT_S = 900.0
+
+
+def _diag_run():
+    import diagnostics
+    try:
+        data = diagnostics.build_from_log(picklog, slip_batches.read())
+        with _DIAG_LOCK:
+            _DIAG.update(data=data, at=time.time())
+        _DIAG_BUILD["error"] = None
+    except Exception as e:                              # noqa: BLE001 - the last good copy stays; the error is named on the route
+        _DIAG_BUILD["error"] = type(e).__name__
+        sys.stderr.write(f"  diagnostics build: {type(e).__name__}: {str(e)[:300]}\n")
+
+
+def diag_build(after=None):
+    """Start the background diagnostics build unless one runs (single flight) -> its thread. after: a running build that started
+    before this time does not count (?fresh=1 wants data read after it asked): a new one starts once that one ends."""
+    while True:
+        with _DIAG_BUILD_LOCK:
+            t = _DIAG_BUILD.get("thread")
+            if t is None or not t.is_alive():
+                t = threading.Thread(target=_diag_run, name="diag-build", daemon=True)
+                _DIAG_BUILD.update(thread=t, started=time.time())
+                t.start()
+                return t
+            if after is None or (_DIAG_BUILD.get("started") or 0) >= after:
+                return t
+        t.join()                                        # an older build: let it finish first (one build at a time, lock not held)
 
 
 def board_gradable(feeds, now_ts=None):
@@ -5103,6 +5173,28 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
 
 
 STATS = {"requests": 0, "ms_total": 0.0, "since": time.time(), "errors_5xx": 0}
+# health-12 (qa-1210): which requests answered 5xx. STATS keeps only the count, so 8 live 5xx after a deploy could not be named. The
+# last RECENT_5XX_MAX: time, method, path WITHOUT the query (admin links carry ?token=), status and the body's short error text (a
+# failure_body reference "ref abc123" points at the server log line). Admin only: /admin/timings "recent_5xx" - never /health.
+RECENT_5XX_MAX = 50
+RECENT_5XX = collections.deque(maxlen=RECENT_5XX_MAX)
+
+
+def note_5xx(method, raw_path, code, data):
+    """Remember one 5xx answer (bounded; never raises)."""
+    try:
+        err = None
+        if isinstance(data, (bytes, bytearray)) and len(data) <= 600:
+            try:
+                d = json.loads(data)
+                err = d.get("error") if isinstance(d, dict) else None
+            except ValueError:
+                err = None
+        RECENT_5XX.append({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "method": method,
+                           "path": urlparse(raw_path or "").path[:200], "status": code,
+                           **({"error": str(err)[:160]} if err else {})})
+    except Exception:                                   # noqa: BLE001 - bookkeeping never breaks a response
+        pass
 LAST_MEMBER = [0.0]     # last member request on /api/* (the board worker steps aside while members are active)
 _BUSY_RE = re.compile(r"cannot connect|connection|timed? ?out|timeout|getaddrinfo|temporar|unreachable|\b50[234]\b", re.I)
 
@@ -5235,6 +5327,11 @@ def dota_estimates_status():
     return dota_estimates.status() if dota_estimates.show_enabled() else None
 
 
+def health_full_public(env=None):
+    """SCOUT_HEALTH_FULL_PUBLIC (default off, health-16 qa-1210): "1" serves the whole /health document without the admin token."""
+    return ((os.environ if env is None else env).get("SCOUT_HEALTH_FULL_PUBLIC") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _health_diagnostics():
     # These diagnostics can wait on SQLite, Postgres or a directory scan.
     # Render liveness must not wait for them. Freshness is explicit in the response.
@@ -5295,6 +5392,7 @@ class Handler(BaseHTTPRequestHandler):
             SEARCH_TIMES.append(round(time.time() - getattr(self, "_t0", time.time()), 3))
         if code >= 500:
             STATS["errors_5xx"] += 1
+            note_5xx(getattr(self, "command", None), self.path, code, data)
         self._sent = True                              # a response has started: a later failure never sends a second one
         try:
             self._write_response(code, data, ctype, headers)
@@ -5500,6 +5598,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(403, {"error": "forbidden"})
                 return storage_ops.handle_get(self, u.path, q)
             if u.path == "/health":
+                if not (health_full_public() or self.authed(q.get("token"))):
+                    # health-16 (qa-1210): anyone may ask whether the service is up and which commit runs (deploy checks: smoke_live,
+                    # verify_workflows); memory, processes, the internal sports host, transport errors and ops states are for the
+                    # admin token only (opsget sends it). SCOUT_HEALTH_FULL_PUBLIC=1 = the whole document for everyone (rollback)
+                    return self.send(200, {"ok": True, "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40],
+                                           "preload": PRELOAD_STATUS, "warm_start": WARM_START})
                 ws_ = sys.modules.get("workspace_sports")      # bandwidth 2026-11-13: private-network sports reads (never imported here)
                 return self.send(200, {**_HEALTH_SNAPSHOT.read(_health_diagnostics), "ok": True,
                                        "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40],
@@ -5785,11 +5889,26 @@ class Handler(BaseHTTPRequestHandler):
                 # bounded pages, never the whole forecast history with inputs in memory (2026-10-21 audit 0)
                 asked = time.time()
                 with _DIAG_LOCK:
-                    stale = not _DIAG.get("at") or time.time() - _DIAG["at"] > 600 or (q.get("fresh") and _DIAG["at"] <= asked)
-                    if stale:
-                        _DIAG.update(data=diagnostics.build_from_log(picklog, slip_batches.read()), at=time.time())
-                extra = {"closing_lines": closing_lines_status()} if os.environ.get("SCOUT_CLOSING_LINES") == "1" else {}
-                return self.send(200, dict(_DIAG["data"], map1_results=map1_results_status(), map_chance_check=map_chance_check_status(),
+                    at = _DIAG.get("at")
+                if q.get("fresh"):
+                    diag_build(after=asked).join(DIAG_FRESH_WAIT_S)
+                elif not at:
+                    diag_build().join(DIAG_FIRST_WAIT_S)
+                elif asked - at > DIAG_MAX_AGE_S:
+                    diag_build()                          # this read gets the older copy with its age; the next one the new copy
+                with _DIAG_LOCK:
+                    data, at = _DIAG.get("data"), _DIAG.get("at")
+                running = bool(_DIAG_BUILD.get("thread") and _DIAG_BUILD["thread"].is_alive())
+                if not at:
+                    since = int(time.time() - (_DIAG_BUILD.get("started") or time.time()))
+                    return self.send(202, {"error": (f"Diagnostics are being built (started {since} s ago). Try again in a few minutes."
+                                                     if running else f"Diagnostics build failed ({_DIAG_BUILD.get('error') or 'unknown'}). Try again."),
+                                           "building": running})
+                extra = {"cache_age_s": round(time.time() - at), "rebuilding": running,
+                         **({"last_build_error": _DIAG_BUILD["error"]} if _DIAG_BUILD.get("error") else {})}
+                if os.environ.get("SCOUT_CLOSING_LINES") == "1":
+                    extra["closing_lines"] = closing_lines_status()
+                return self.send(200, dict(data, map1_results=map1_results_status(), map_chance_check=map_chance_check_status(),
                                            letter_containment=letter_containment.snapshot(), chance_calibration=esports_cal.status(),
                                            dota_release=dota_release_status(), dota_estimates=dota_estimates_status(), **extra))
             if u.path in ("/content-book", "/content-book.md"):
@@ -6475,6 +6594,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "threads": [t.name for t in threading.enumerate()],
                                        "requests": list(REQ_TIMES)[-qint(q, "n", 60, 1):],
                                        "search_wait": list(SEARCH_TIMES)[-qint(q, "s", 1, 1):] if q.get("s") else [],
+                                       "errors_5xx": STATS["errors_5xx"], "recent_5xx": list(RECENT_5XX),     # health-12
                                        "recent": list(cs2_scout.TIMINGS)[-qint(q, "n", 60, 1):]})
             if u.path == "/admin/probe" and self.authed(q.get("token")):
                 # private: raw shape of the backup data sources (keys never included)

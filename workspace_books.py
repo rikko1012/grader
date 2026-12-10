@@ -528,11 +528,13 @@ def build(srv, sport, pid, now=None):
     elif sport in ("nba", "nfl"):
         quotes, props = display_book_quotes(s, pid)
         read = reader(srv, sport, s)
-        newest = None
+        newest = read_at = None
         own = own_records(s, pid) if own_on() else None
         for k, b, x in quotes:
             cov["offers"] += 1
             t = _ts(b.get("seen_at"))
+            if t is not None and t <= now:
+                read_at = t if read_at is None or t > read_at else read_at
             got = _recs_of(s, props, x)
             if t is None or now - t > quote_stale_after(p["feed"], got, now):
                 cov["stale"] += 1
@@ -561,7 +563,9 @@ def build(srv, sport, pid, now=None):
         if not quotes:
             feed_state = "empty"
         elif newest is None:
-            feed_state = "stale"
+            # health-1 (qa-1210): every quote is past its freshness limit. at = the newest quote read (the stale feed's last good read,
+            # as a direct book's 'stale' at is), so the tab says "Book · checked N min ago" instead of an empty tab with no time
+            feed_state, feed_at = "stale", read_at
     else:
         feed_state = "not_offered"
     board_subjects = len({(k, sk) for k, v in subjects(recs).items() for sk in v})

@@ -56,12 +56,15 @@ def build(srv, sport, now=None):
         key = (r['event']['id'], r['player']['id'], r['market']['stat'], wb._per(r['market']['period']))
         index.setdefault(key, []).append(r)
     out, seen, stale, newest, no_price = [], set(), 0, None, 0
+    read_at = None                  # health-1 (qa-1210): the newest quote read at all, so a stale board says since when
     for e in doc.get('events', []):
         start = wb._ts(e.get('start_utc'))
         if start is None or start <= now or not str(e.get('id', '')).startswith('espn:'):
             continue
         for p in e.get('reference_props', []):
             at = wb._ts(p.get('seen_at'))
+            if at is not None and at <= now:
+                read_at = max(read_at or at, at)
             if doc.get('stale') or at is None or not 0 <= now-at <= 5400:
                 stale += 1
                 continue
@@ -113,7 +116,7 @@ def build(srv, sport, now=None):
             newest = max(newest or at, at)
     return 200, {'sport': sport, 'book': 'draftkings', 'label': 'DraftKings', 'kind': 'sportsbook',
                  'records': out, 'feed': {'state': 'ok' if out else 'stale' if stale else 'empty',
-                                        'at': wb._iso(newest), 'stale_after_s': 5400},
+                                        'at': wb._iso(newest if out else read_at if stale else newest), 'stale_after_s': 5400},
                  'coverage': {'matched': len(out), 'stale': stale, 'no_price': no_price},
                  'platforms': {'draftkings': {'label': 'DraftKings', 'short': 'DK', 'slip': False,
                                              'kind': 'sportsbook', 'price_comparable': False}}}

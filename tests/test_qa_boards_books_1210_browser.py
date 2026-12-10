@@ -51,9 +51,9 @@ def test_chosen_book_with_a_stale_feed_says_why_once(browser, env, sleeper, size
         p.wait_for_function("document.querySelectorAll('#hub-rows tr[data-record]').length===0 && !document.getElementById('hub-empty').hidden", timeout=20000)
         assert p.locator('#hub-platform [data-id="sleeper"]').get_attribute('aria-pressed') == 'true'   # never moved off the chosen book
         empty = p.locator('#hub-empty').inner_text()
-        assert 'older than their freshness limit' in empty, empty
+        assert 'freshness limit' in empty and 'until the next good read' in empty, empty   # rel-1210b: health-1's words, said once
         assert 'hidden by' not in empty and 'Clear filters' not in empty, empty
-        assert 'older than their freshness limit' not in p.locator('#hub-health').inner_text()       # said once
+        assert 'freshness limit' not in p.locator('#hub-health').inner_text()                     # said once
         assert not p.errors, p.errors
     finally:
         c.close()

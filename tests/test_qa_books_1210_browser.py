@@ -129,7 +129,7 @@ ROW_TEXT = "[...document.querySelectorAll('#hub-rows tr[data-record]')].map(tr =
 @pytest.mark.parametrize("size", [DESK, PHONE], ids=["1280", "390"])
 def test_book_tab_states_prices_and_labels(browser, env, sleeper_tab, monkeypatch, size):
     """books-3: while a book tab loads its empty state reads 'Reading Sleeper lines…' (never 'N lines hidden by filters' counted from
-    the other books); a feed past its freshness limit reads as no Sleeper lines to show, with no count on the pill.
+    the other books); a feed past its freshness limit says so once on the tab (health-1's words), with no count on the pill.
     books-7: a DFS row prints each side's own number (Sleeper 1.80x / 1.76x). books-10: printed once. books-12: a graded DFS pill is
     not labelled 'view only'; the Market edge column is left off a tab with no market edge."""
     import server
@@ -161,7 +161,7 @@ def test_book_tab_states_prices_and_labels(browser, env, sleeper_tab, monkeypatc
         p.evaluate("document.querySelector('#hub-platform [data-hub=\"book\"][data-id=\"all\"]').click()")
         p.wait_for_timeout(300)
         p.evaluate(f"document.querySelector('{pill}').click()")
-        p.wait_for_function("document.querySelector('#hub-empty') && document.querySelector('#hub-empty').innerText.includes('No Sleeper lines to show right now')", timeout=20000)
+        p.wait_for_function("document.querySelector('#hub-empty') && document.querySelector('#hub-empty').innerText.includes(\"Sleeper's freshness limit\")", timeout=20000)   # rel-1210b: the read's own state, said once (health-1 words)
         assert "hidden by" not in p.locator("#hub-empty").inner_text()
         evidence(p, f"sleeper_tab_stale_{size['width']}")
         assert p.locator(pill + " .h-plays").count() == 0
