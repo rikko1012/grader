@@ -5,6 +5,7 @@ scheme with no saved theme) its tables, headers, back link, date line and stat c
 (contrast ~1.0: "FanDuel 23.5 · 1.82 · 1.93" invisible). Every text on every card tab must read at WCAG AA (4.5, large text 3) in
 light and in dark."""
 import json
+import re
 import os
 from pathlib import Path
 
@@ -115,6 +116,13 @@ def sleeper_tab(monkeypatch):
     bp.reset()
 
 
+def evidence(p, name):
+    if SHOTS.parts:
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        p.wait_for_timeout(250)
+        p.screenshot(path=str(SHOTS / f"{name}.png"))
+
+
 ROW_TEXT = "[...document.querySelectorAll('#hub-rows tr[data-record]')].map(tr => tr.innerText)"
 
 
@@ -135,6 +143,7 @@ def test_book_tab_states_prices_and_labels(browser, env, sleeper_tab, monkeypatc
         p.evaluate(f"document.querySelector('{pill}').click()")
         p.wait_for_function("document.querySelector('#hub-empty') && document.querySelector('#hub-empty').innerText.includes('Reading Sleeper lines')", timeout=20000)
         assert "hidden by" not in p.locator("#hub-empty").inner_text()
+        evidence(p, f"sleeper_tab_reading_{size['width']}")
         for r in held:
             r.continue_()
         p.unroute("**/api/upgrade/book-board*")
@@ -154,8 +163,71 @@ def test_book_tab_states_prices_and_labels(browser, env, sleeper_tab, monkeypatc
         p.evaluate(f"document.querySelector('{pill}').click()")
         p.wait_for_function("document.querySelector('#hub-empty') && document.querySelector('#hub-empty').innerText.includes('No Sleeper lines to show right now')", timeout=20000)
         assert "hidden by" not in p.locator("#hub-empty").inner_text()
+        evidence(p, f"sleeper_tab_stale_{size['width']}")
         assert p.locator(pill + " .h-plays").count() == 0
         no_h_scroll(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [DESK, PHONE], ids=["1280", "390"])
+def test_card_books_rows_banner_and_pill_row(browser, env, sleeper_tab, size):
+    """books-4: the card's Books and lines row for a Sleeper line prints that tab's read and seen time (it read Grader "—", Seen "—").
+    books-9: the Sleeper banner reads one period per sentence, no field names or hedges, the CS2 sentence on a CS2 tab.
+    books-11: on the phone the book row fades on the right while books sit past its edge."""
+    c, p = themed_page(browser, env, size, "dark")
+    try:
+        pill = '#hub-platform [data-hub="book"][data-id="sleeper"]'
+        p.wait_for_function(f"(() => {{ const b = document.querySelector('{pill}'); return b && !b.hidden; }})()", timeout=30000)
+        if size is PHONE:                                              # books-11: the row overflows on a phone: the fade is on
+            more = p.evaluate("(() => { const e = document.querySelector('#hub-platform'); return [e.scrollWidth > e.clientWidth + 4, e.classList.contains('h-more-right')]; })()")
+            assert more[0] == more[1], more
+            if more[0]:
+                p.evaluate("document.querySelector('#hub-platform').scrollLeft = 1e6")
+                p.wait_for_function("!document.querySelector('#hub-platform').classList.contains('h-more-right')", timeout=5000)
+        p.locator("#hub-sports [data-id=cs2]").click()
+        search(p, "vargo")
+        p.wait_for_timeout(300)
+        p.locator("#hub-rows tr[data-record] .h-player").first.click()
+        ready3(p)
+        tabs = p.evaluate("[...document.querySelectorAll('#hub-detail .v3p-tabs3 [data-v3p-tab]')].map(b => b.dataset.v3pTab)")
+        row = None
+        for t in tabs:
+            p.locator(f'#hub-detail .v3p-tabs3 [data-v3p-tab="{t}"]').click()
+            p.wait_for_function(f"document.querySelector('#hub-detail').dataset.v3tab === '{t}'", timeout=20000)
+            p.wait_for_timeout(300)
+            row = p.evaluate("""[...document.querySelectorAll('#hub-detail .h-line-shop tbody tr')].filter(tr => tr.getClientRects().length)
+              .map(tr => [...tr.cells].map(td => td.innerText.trim())).find(c => /Sleeper|^SL/.test(c[0]))""")
+            if row:
+                break
+        assert row, "no Sleeper row in Books and lines"
+        assert row[3] not in ("", "—") and row[4] not in ("", "—"), row          # its read and its seen time
+        evidence(p, f"card_books_lines_{size['width']}")
+        p.locator('#hub-detail [data-hub="card-close"]').first.click()
+        search(p, "")
+        p.evaluate(f"document.querySelector('{pill}').click()")
+        p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].length === 2", timeout=20000)
+        banner = p.locator("#hub-health .h-extra-state").evaluate("d => d.textContent")       # collapsed <details>: its whole text
+        assert ".." not in banner and "does not document" not in banner.lower() and not re.search(r"\b[a-z]+_[a-z_]+\b", banner), banner
+        assert "CS2" in banner, banner
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_tools_empty_title_reads_in_the_light_theme(browser, env, monkeypatch):
+    """books-14: 'No arbitrage right now' took the dark theme's near-white on the light theme's white card; it reads at AA now"""
+    monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    c, p = themed_page(browser, env, DESK, "light")
+    try:
+        p.evaluate("location.hash = '#/arb'")
+        p.wait_for_function("[...document.querySelectorAll('#hub-market-tools .h-empty-title')].some(e => e.getClientRects().length)", timeout=30000)
+        got = p.evaluate(CONTRAST, "#u-hub")
+        titles = [x for x in got if "h-empty-title" in str(x)]
+        assert not titles, titles
+        evidence(p, "tools_arb_empty_light_1280")
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -184,6 +256,7 @@ def test_sportsbook_row_prints_its_prices_once(browser, env, monkeypatch, width)
         got = p.evaluate(PRICE_ONCE)
         text = " ".join(got)
         assert text.count("Over -114") == 1 and text.count("Under -114") == 1, (width, got)
+        evidence(p, f"price_once_{width}")
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -221,6 +294,7 @@ def test_draftkings_reported_odds_are_never_cut_off(browser, env, monkeypatch, w
             cut = p.evaluate("""[...document.querySelectorAll('#hub-rows .h-reported-odds, #hub-rows .h-grade-text.h-reported')]
               .filter(e => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1).map(e => e.textContent)""")
             assert not cut, cut
+            evidence(p, f"dk_reported_{width}")
             no_h_scroll(p)
             assert not p.errors, p.errors
         finally:

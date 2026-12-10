@@ -136,6 +136,12 @@ def test_card_row_carries_the_books_own_read_and_seen_time():
                                                   "hold": {"label": "Research estimate", "short": "Price too old"}}}
     assert wme._fact(held) == {"t": "x", "h": "Price too old"}                       # withheld: no chance leaves the server
     assert wme._fact({"offer": {}, "scout": {}}) == {}
+    cap = {"offer": {"seen_at": "x"}, "scout": {"side": None, "grade": None, "p_side": 0.78, "hold": {"reason": wb.CAP_TEXT, "label": "Research estimate"}}}
+    assert "p" not in wme._fact(cap) and wme._fact(cap)["h"] == "Research estimate"   # cap-3: the chance the tab does not print
+    payout = {"offer": {"seen_at": "x"}, "scout": {"side": "over", "grade": None, "p_side": 0.66, "hold": {"short": "Payout too high"}}}
+    assert "p" not in wme._fact(payout)                                              # dfs-1 payout hold keeps its side, no chance
+    view = {"offer": {"seen_at": "x"}, "scout": {"side": None, "p_side": 0.55, "p_over": 0.55}}
+    assert "p" not in wme._fact(view)                                                # view only: no side, no chance
 
 
 def test_short_codes_match_the_board_pills():

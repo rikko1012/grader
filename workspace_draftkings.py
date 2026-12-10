@@ -69,9 +69,10 @@ def build(srv, sport, now=None):
             bases = index.get(key)
             if not bases or p.get('kind') not in ('line', 'milestone'):
                 continue
-            if not [a for a in (p.get('reported_prices') or []) if _implied(a) is not None]:
-                # QA 2026-12-10 books-5: ESPN's DraftKings NFL player lines came with no odds (all 1,121 rows read "Odds not
-                # supplied"): a reference line with no price is left off, so a sport with none counts 0 and its tab is hidden
+            if not [a for a in list(p.get('reported_prices') or []) + [p.get('price_over'), p.get('price_under')] if _implied(a) is not None]:
+                # QA 2026-12-10 books-5: ESPN's DraftKings NFL player lines come with no odds (live 2026-12-10: 1,808 of 1,808 with
+                # reported_prices [] and no price_over / price_under; NBA's carry them): a reference line with no price is left off,
+                # so a sport with none counts 0 and its tab is hidden
                 no_price += 1
                 continue
             try:

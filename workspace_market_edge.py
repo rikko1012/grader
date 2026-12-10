@@ -281,7 +281,8 @@ def _fact(r):
     p = (shown or s).get("p_side")
     f = {"t": (r.get("offer") or {}).get("seen_at"), "sd": s.get("side"), "g": s.get("grade"),
          "h": ((s.get("hold") or {}).get("short") or (s.get("hold") or {}).get("label")) if s.get("hold") else None,
-         "p": None if s.get("chance_withheld") or not _num_any(p) else round(float(p), 4)}
+         # a held or sideless row (cap-3, dfs-1's payout hold, price age, view only) prints no chance on its tab: none is sent
+         "p": None if s.get("chance_withheld") or s.get("hold") or not s.get("side") or not _num_any(p) else round(float(p), 4)}
     return {k: v for k, v in f.items() if v is not None}
 
 
