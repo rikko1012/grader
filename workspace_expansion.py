@@ -403,7 +403,9 @@ def _record(o, research, forecast=None):
     scope = research['scope']
     context_note = ('Historical soccer results cover regulation time. The app’s full-match settlement rules still apply.'
                     if scope != period else 'Historical results at this line, not a predicted chance.')
-    shown = shown_name(o['player'])
+    # rel-1210b review: soccer / tennis only - Dota's history, card-data and cross-platform joins match on this name (workspace_dota,
+    # dota_history), so a Dota record keeps the feed's name exactly as on main
+    shown = shown_name(o['player']) if o['sport'] in ('soccer', 'tennis') else o['player']
     record = {'sport': o['sport'], 'key': '|'.join([identity['event_id'], identity['player_id'], o['stat'], period, str(o['line'])]),
         'event': {'id': identity['event_id'], 'id_kind': 'canonical', 'label': o['match'],
                   'teams': [v for v in (o.get('team'), o.get('opponent')) if v],

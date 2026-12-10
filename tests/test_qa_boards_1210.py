@@ -217,3 +217,26 @@ def test_shown_name_is_display_only_the_slip_rules_keep_the_feed_name():
     assert not any("both sides" in str(x) for x in st["problems"]), st["problems"]
     # a leg with no nick (a saved / loose leg) reads its name, as before
     assert sq._rule_leg({**legs[1], "nick": None})["nick"] == "Kenta Miyoshi"
+
+
+def test_expansion_record_keeps_the_feed_name_for_the_rules_and_dota_keeps_its_name():
+    """The wiring: _record strips the year tag from the shown name of a soccer / tennis record and keeps feed_name; make_leg's rule
+    name and tennis 'team' read the feed's name. A Dota record (its history / card-data joins match on the name) is never changed."""
+    import slip_quality as sq
+    import workspace_expansion as we
+
+    def offer(sport):
+        return {"sport": sport, "player": "Kenta (2004) Miyoshi", "offer_id": "x1", "stat": "shots", "label": "Shots", "scope": "match",
+                "line": 1.5, "match": "A vs B", "team": "", "opponent": "", "start": "2026-12-11T00:00:00Z", "platform": "underdog",
+                "revision": 1, "observed_at": "2026-12-10T00:00:00Z", "sides": {"over": {"multiplier": None}, "under": {"multiplier": None}}}
+    research = {"identity": {"event_id": "e1", "player_id": "p1", "competition": "c1"}, "scope": "match", "games": []}
+    r = we._record(offer("tennis"), research)
+    assert r["player"]["name"] == "Kenta Miyoshi" and r["player"]["feed_name"] == "Kenta (2004) Miyoshi"
+    r["scout"].update(side="over", p_over=0.6, p_under=0.4, grade="B")
+    leg = sq.make_leg(r, {})
+    assert leg["player"] == "Kenta Miyoshi" and leg["nick"] == "Kenta (2004) Miyoshi" and leg["team"] == "Kenta (2004) Miyoshi"
+    assert sq._rule_leg(leg)["nick"] == "Kenta (2004) Miyoshi"
+    d = we._record(offer("dota"), research)
+    assert d["player"]["name"] == "Kenta (2004) Miyoshi" and "feed_name" not in d["player"]
+    plain = we._record({**offer("soccer"), "player": "Jie Cui"}, research)
+    assert plain["player"]["name"] == "Jie Cui" and "feed_name" not in plain["player"]
