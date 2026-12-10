@@ -131,8 +131,15 @@ def test_saved_batch_with_started_legs_reads_historical(browser, env, monkeypatc
         assert seen == []
         assert p.locator('#hub-generated .h-batch-status [data-hub=fresh-batch]').is_visible()
         assert state(p)["studio"]["slips"] == studio["slips"]                                      # kept, never deleted
+        # audit-ev-1210: the expired batch folds under the generation controls (its status and fresh batch stay out); one tap opens it
+        fold = p.locator('#hub-generated details.h-batch-old')
+        assert fold.count() == 1 and fold.get_attribute('open') is None
+        assert 'Earlier batch' in fold.locator('summary').inner_text() and 'every game has started' in fold.locator('summary').inner_text()
+        assert not p.locator('#hub-generated .h-generated-card').first.is_visible()
         no_h_scroll(p)
         shot(p, f"after-historical-{theme}")
+        fold.locator('summary').click()
+        assert fold.get_attribute('open') is not None and p.locator('#hub-generated .h-generated-card').first.is_visible()
         p.locator('#hub-generated .h-generated-card').first.scroll_into_view_if_needed()
         shot(p, f"after-historical-card-{theme}")
         assert not p.errors, p.errors

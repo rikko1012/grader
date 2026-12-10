@@ -213,7 +213,7 @@ def test_t6_price_check_shows_a_ranked_closest_list_instead_of_only_the_empty_li
         p.unroute("**/api/upgrade/market-tools")
         p.route("**/api/upgrade/market-tools", lambda r: r.fulfill(json=market_doc(empty=True)))
         p.locator('[data-hub="refresh-markets"]').click()
-        p.wait_for_function("document.querySelector('#hub-market-results').innerText.includes('Nothing worth acting on right now')")
+        p.wait_for_function("document.querySelector('#hub-market-results').innerText.includes('No qualifying edge right now')")
         assert p.locator("#hub-market-results .h-pc-near").count() == 0
     finally:
         c.close()

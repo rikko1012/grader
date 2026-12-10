@@ -818,10 +818,12 @@ def _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, 
     if new:                                     # the member's own filters that removed a leg of this platform, named too
         f = opts.get("filtered") or {}
         words = [FILTER_WORDS["side"].get(opts.get("side")) if f.get("side") else None, FILTER_WORDS["market"] if f.get("market") else None,
-                 FILTER_WORDS["awp_hs"] if f.get("awp_hs") else None, FILTER_WORDS["excluded"] if f.get("excluded") else None]
+                 # audit-ev-1210: the AWPer-headshot words only for a CS2 request (an NBA batch once read "... without AWPer headshot lines")
+                 FILTER_WORDS["awp_hs"] if f.get("awp_hs") and "cs2" in (opts.get("sports") or ("cs2",)) else None,
+                 FILTER_WORDS["excluded"] if f.get("excluded") else None]
         rule += "".join(" " + w for w in words if w)
     if len(cands) < size:
-        shortage = f"Only {len(cands)} eligible legs on {label}{rule} right now."
+        shortage = f"Only {len(cands)} eligible {'leg' if len(cands) == 1 else 'legs'} on {label}{rule} right now."
     elif matches < size and not same_match:
         where = f"one sport on {label}" if one_sport else label
         mw = "match" if matches == 1 else "matches"           # T18 (UI sweep 2026-11-12): "1 matches"

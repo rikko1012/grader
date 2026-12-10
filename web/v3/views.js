@@ -317,6 +317,17 @@
       (sub || '') + body + '</section>';
   }
   function emptyP(t) { return '<p class="v3x-empty">' + esc(t) + '</p>'; }
+  /* audit-ev-1210: the hub's one freshness language (prices too old / no qualifying edge right now / no games) for an empty division;
+     a page without the hub's helper keeps the plain sentence */
+  function freshP(kind, o) {
+    var F = window.GraderFresh;
+    return F && F.state ? '<p class="v3x-empty" role="status">' + F.state(kind, o) + '</p>' : emptyP(o.detail || '');
+  }
+  function newestSeen(list, pick) {
+    var best = NaN;
+    list.forEach(function (x) { var v = pick(x), t = typeof v === 'number' ? v : Date.parse(v); if (Number.isFinite(t) && !(t <= best)) best = t; });
+    return best;
+  }
   var OUTAGE = 'Prices could not be refreshed: the price source is not answering. The page tries again every minute.';
   function keptNote(name, readAt, now) {
     return '<p class="v3x-kept" role="note">' + esc(name) + ' could not refresh ' + EN + ' showing the prices read ' + esc(ago(readAt, now) || 'earlier') + '.</p>';
@@ -350,6 +361,12 @@
     var empty = !doc ? 'Loading prices…' : doc.error && !doc.games ? OUTAGE : doc.error && !games.length ? expiredOutage(doc.observed_at, now)
       : doc.pending ? 'Waiting for the first prices.' : term && games.length ? 'No matching games.'
       : upcoming.length && !games.length ? 'The last prices have expired. Waiting for fresh quotes.' : 'No current pre-game prices.';
+    /* the two quiet states speak the shared freshness words: every upcoming game's prices are past the limit (with the newest
+       quote's read time), or no upcoming game at all */
+    var emptyHtml = !doc || doc.error || doc.pending || term ? emptyP(empty)
+      : upcoming.length && !games.length ? freshP('stale', {at: newestSeen(upcoming, function (g) { return g.seen_at; }), source: NAMES[league] + ' prices',
+        detail: 'The last prices for ' + upcoming.length + ' upcoming ' + (upcoming.length === 1 ? 'game have' : 'games have') + ' expired.'})
+      : freshP('no_games', {detail: 'No current pre-game prices. No upcoming ' + NAMES[league] + ' game is listed with prices.'});
     var cap = ST.sport === 'all' && !ST.more[league] ? 3 : Infinity;
     var cards = shown.slice(0, cap).map(function (g) {
       var c = current(g), teams = g.teams || [], exp = Infinity;
@@ -375,7 +392,7 @@
     var nOld = shown.length - shownCur;
     var small = SCOPE[league] + (shownCur ? ' · ' + shownCur : '') + (nOld ? ' · ' + nOld + ' older' : '');
     var sub = expansion && cards ? '<p class="v3x-sub">' + (league === 'soccer' ? SOCCER_NOTE : TENNIS_NOTE) + PRICES_ONLY + '</p>' : '';
-    return {n: shownCur, all: nCur, html: division(NAMES[league], small, kept + (cards ? cards + more : emptyP(empty)), sub)};
+    return {n: shownCur, all: nCur, html: division(NAMES[league], small, kept + (cards ? cards + more : emptyHtml), sub)};
   }
   function cs2Section(term) {
     var d = ML.data;
@@ -395,8 +412,15 @@
       : term ? 'No upcoming match for “' + term + '” ' + EN + ' only started ones.' : 'No upcoming matches right now ' + EN + ' every listed match has started.';
     var kept = ML.err && cards.length ? keptNote('CS2', d.at, mlNow()) : '';
     if (ML.err && !cards.length) empty = expiredOutage(d.at, mlNow());
+    /* shared freshness words: upcoming matches whose Thunderpick prices are past their own limit (tpLive, unchanged), with when the
+       newest of those was read - or no upcoming match at all */
+    var aged = up0.filter(function (m) { var t = m.thunderpick; return t && (t.eligible != null ? t.eligible : t.usable) && !tpLive(t, m) && tpAge(t) != null; });
+    var seen = aged.length ? mlNow() - 1000 * Math.min.apply(null, aged.map(function (m) { return tpAge(m.thunderpick); })) : NaN;
+    var emptyHtml = ML.err || term || (up0.length && !aged.length) ? emptyP(empty)
+      : up0.length ? freshP('stale', {at: seen, source: 'Thunderpick', detail: empty})
+      : freshP('no_games', {detail: empty});
     return {n: cards.length, all: all, html: division('CS2', 'Series winner' + (cards.length ? ' · ' + cards.length : ''), kept +
-      (cards.length ? cards.slice(0, cap).join('') + more : emptyP(empty)) +
+      (cards.length ? cards.slice(0, cap).join('') + more : emptyHtml) +
       '<details class="v3x-det v3x-which" data-k="which"><summary>Which price is shown</summary><div><p><b>Thunderpick first.</b> Bookmaker odds with the margin removed, shown while they are current (retrieved within the last 75 minutes, before the match starts).</p>' +
       '<p><b>Exchanges.</b> Polymarket and Kalshi: each platform’s bid/ask midpoint for the first team, shown to 0.1%, when the quote is open, current and tight. A last trade is never used as a price.</p>' +
       '<p>Expand the Grader pick to see which factors favour each team. The pick carries no stake or recommendation to wager.</p></div></details>')};

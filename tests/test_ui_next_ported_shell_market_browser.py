@@ -157,7 +157,7 @@ def test_market_tools_drop_rows_past_the_servers_age_limits_on_the_new_design(ct
     p.route('**/api/upgrade/market-tools', lambda r: r.fulfill(json=_aged(market_doc(age_built=2000), ev_age=2000, arb_age=2000)))
     p.locator('[data-hub="refresh-markets"]').click()
     p.wait_for_function("!document.querySelector('#hub-market-results').textContent.includes('Prices better than the fair chance')")
-    assert market_rows(p) == 0 and 'Nothing worth acting on right now' in res.inner_text()
+    assert market_rows(p) == 0 and 'Prices too old' in res.inner_text()
     # a fresh pair that ages on screen drops off on the next redraw (the page redraws once a minute), with no new request
     p.unroute('**/api/upgrade/market-tools')
     p.route('**/api/upgrade/market-tools', lambda r: r.fulfill(json=market_doc()))

@@ -964,6 +964,17 @@ export function mount(C) {
   const checkedAgo=t=>{if(!Number.isFinite(t)||t<=0)return '';const m=Math.max(0,Math.floor((Date.now()-t)/60000));
     return m<1?'checked just now':m<60?`checked ${m} min ago`:m<2880?`checked ${Math.floor(m/60)} h ago`:`checked ${Math.floor(m/1440)} days ago`;};
   const FEED_LATE=new Set(['stale','failed']);
+  /* audit-ev-1210: ONE freshness language for the EV, Arbitrage and Moneylines empty states. kind 'stale': the prices passed their age
+     limit (when the source was last read, and that its lines come back at the next good read); 'none': prices are current and
+     nothing qualifies; 'no_games': nothing to price. o: {at: the source's last check (ms), source: what was read, detail (text) or
+     html (already escaped)}. Words only: every price-age rule and threshold stays where it is. */
+  function freshState(kind,o={}){
+    const ago=checkedAgo(o.at),body=o.html!=null?String(o.html):esc(o.detail||''),src=o.source?esc(o.source)+' ':'';
+    if(kind==='stale')return `<b class="h-empty-title">Prices too old</b>${body?body+' ':''}${ago?`Last good read: ${src}${ago}. `:''}Lines come back at the next good read.`;
+    if(kind==='none')return `<b class="h-empty-title">No qualifying edge right now</b>${body?body+' ':''}${ago?`Prices are current: ${src}${ago}.`:'Prices are current.'}`;
+    return `<b class="h-empty-title">No games right now</b>${body||'No upcoming games have prices to check.'}`;
+  }
+  window.GraderFresh={state:freshState,ago:checkedAgo};
   function sourceDelays(sports) {
     const out=[];
     for(const s of sports) {
@@ -2226,14 +2237,24 @@ export function mount(C) {
   }
   /* ui-1209: each sport box shows how many lines that sport has open on PrizePicks and Underdog now (the page's own loaded boards;
      nothing until a board is read). LoL with 0 lines was ticked by default on the live audit day: the count says so before Generate. */
+  /* audit-ev-1210: the live audit saw the Source updates line leave NBA / NFL lines out of slips while these boxes still printed
+     thousands of lines. Each box now counts what THIS request can use - the selected platform's open lines from a feed the server
+     calls current (sourceDelays' own rule) - and the board's research inventory (every open pick'em line) apart, only when it differs. */
   function paintGenCounts(){
+    H.genOpen={};
     if(!U9A())return;
+    const plat=$('hub-generation-book')?.value,pl=C.PLATFORMS[plat]?.label||'';
     document.querySelectorAll('#hub-generation-sports label').forEach(lab=>{
       const x=lab.querySelector('input');if(!x)return;const b=R.boards[x.value];let n=lab.querySelector('.h-gen-n');
       if(!b||!b.at||b.error||!b.recs){if(n)n.remove();return;}
-      const c=[...b.recs.values()].filter(r=>C.PLATFORMS[r.offer?.platform]&&!C.started(r)&&!unavailableReason(r)).length;
+      const late=new Set(Object.entries(b.feeds||{}).filter(([,f])=>f&&FEED_LATE.has(f.state)).map(([k])=>k));
+      const open=[...b.recs.values()].filter(r=>C.PLATFORMS[r.offer?.platform]&&!C.started(r)&&!unavailableReason(r));
+      const c=open.filter(r=>r.offer.platform===plat&&!late.has(plat)).length,inv=open.length;
+      H.genOpen[x.value]=c;
       if(!n){n=document.createElement('small');n.className='h-gen-n';(lab.querySelector('span')||lab).appendChild(n);}
-      const t=`${c.toLocaleString()} ${c===1?'line':'lines'}`;if(n.textContent!==t)n.textContent=t;n.dataset.zero=String(c===0);
+      const t=`${c.toLocaleString()} open on ${pl}`+(inv!==c?` · ${inv.toLocaleString()} on the board`:'');
+      if(n.textContent!==t)n.textContent=t;n.dataset.zero=String(c===0);
+      n.title=inv!==c?`${c.toLocaleString()} ${c===1?'line':'lines'} this request can use now; ${inv.toLocaleString()} open pick'em ${inv===1?'line':'lines'} on the ${SPORTS[x.value]||x.value} board for research.`:'';
     });
   }
   /* the batch's own market filter, by the labels its legs and the loaded boards carry */
@@ -2317,8 +2338,11 @@ export function mount(C) {
     const legState=(l,i)=>{const x=st.slips[i]?.legs[l.id]||st.legs[l.id];if(!x||x.state==='unknown')return '';if(x.state==='unchanged'&&!(H.batchCheck[i]&&!H.batchCheck[i].transport))return '';
       return `<small class="h-leg-state" data-state="${esc(x.state)}">${esc(x.text)}</small>`;};
     const fresh='<button class="h-fresh" data-hub="fresh-batch">Generate a fresh batch</button>';
-    box.innerHTML=`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate slips</h2><p><span class="h-batch-state" data-state="${st.state}">${BATCH_STATE[st.state]}</span> · generated ${genAt} · ${H.batchSaved?'Saved to your account':'Not yet saved across devices'}${b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}${statsText(b)}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header>`
-      +`<div class="h-batch-status" data-state="${st.state}" role="status"><p>${H.genFailed?'<b>The latest Generate did not finish.</b> These are your earlier slips. ':''}${esc(batchWhy(st,b))}${old?` Chances, payouts and expected returns below are the values at generation (${genAt}), not current values.`:''}${b.unreadable?` ${b.unreadable} earlier ${b.unreadable===1?'slip':'slips'} could not be read.`:''}</p>${old?fresh:''}</div>`
+    const fold=st.state==='historical';
+    if(fold&&!box.dataset.oldToggle){box.dataset.oldToggle='1';box.addEventListener('toggle',e=>{if(e.target.classList?.contains('h-batch-old'))H.batchOldOpen=e.target.open;},true);}
+    const statusHtml=`<div class="h-batch-status" data-state="${st.state}" role="status"><p>${H.genFailed?'<b>The latest Generate did not finish.</b> These are your earlier slips. ':''}${esc(batchWhy(st,b))}${old?` Chances, payouts and expected returns below are the values at generation (${genAt}), not current values.`:''}${b.unreadable?` ${b.unreadable} earlier ${b.unreadable===1?'slip':'slips'} could not be read.`:''}</p>${old?fresh:''}</div>`;
+    box.innerHTML=(fold?statusHtml+`<details class="h-batch-old"${H.batchOldOpen?' open':''}><summary><b>Earlier batch</b> · ${slips.length} ${slips.length===1?'slip':'slips'} · generated ${genAt} · every game has started</summary>`:'')+`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate slips</h2><p><span class="h-batch-state" data-state="${st.state}">${BATCH_STATE[st.state]}</span> · generated ${genAt} · ${H.batchSaved?'Saved to your account':'Not yet saved across devices'}${b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}${statsText(b)}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header>`
+      +(fold?'':statusHtml)
       +exposureHtml(b)+eligibilityHtml(b,b.options||{},slips.length<(b.options?.count||0))
       +`<p class="h-batch-note">${b.options?.source==='ev'?'Built from positive-EV book-priced legs using the selected entry rules. The chance beside each leg remains Grader’s published chance, not the book estimate. Every slip is rechecked when opened.':'Ranked by what each chance band has won on settled results. The chance beside a leg is the model’s published chance; all-hit chance multiplies the ranked leg chances across different matches, and a push counts as not winning. Repeated players across slips share risk. Every slip is rechecked when opened.'}</p>${b.pool?.markets?.length?`<details class="h-batch-note"><summary>Available markets used for ranking</summary><p>${b.pool.markets.map(m=>`${esc(SPORTS[m.sport]||m.sport)} · ${esc(m.label)}: ${esc(m.legs)} eligible props`).join(" · ")}</p><p>The highest-ranked eligible combination is selected under your entry rules. A market is not added just to balance the mix.</p></details>`:""}<div class="h-batch-grid">${slips.map((s,i)=>{
       const ss=st.slips[i]||{state:st.state}, closed=ss.state==='historical'||ss.state==='partly_started', recheck=!closed&&ss.state!=='current';
@@ -2333,7 +2357,7 @@ export function mount(C) {
       const repl=T.legs.some(l=>l.book===s.platform), lab=esc(C.PLATFORMS[s.platform].label);
       const useLabel=recheck?(repl?`Recheck and replace the ${lab} entry`:'Recheck and open in My slip'):(repl?`Replace the ${lab} entry in My slip`:'Open in My slip');
       return `<article class="h-generated-card" data-state="${esc(ss.state)}"><header><span>SLIP ${String(i+1).padStart(2,'0')}</span><strong>${lab} · ${esc(typeLabel(s))}</strong><small>${s.legs.length} picks · ${esc([...new Set(s.legs.map(l=>SPORTS[l.sport]))].join(' + '))}${ss.state!==st.state||st.state==='partly_started'?` · <span class="h-slip-state" data-state="${esc(ss.state)}">${BATCH_STATE[ss.state]}</span>`:''}</small></header>${s.why?`<p class="h-batch-why">${esc(s.why)}</p>`:''}${metrics?`<div class="h-batch-range">${metrics}</div>`:''}<ol>${s.legs.map(l=>`<li${['nba','nfl'].includes(l.sport)?' class="h-leg-face"':''}>${legFace(l)}<div><strong>${esc(l.player)}</strong><small>${esc(SPORTS[l.sport])} · ${esc(l.event_label)}${l.start_utc?` · ${esc(when(l.start_utc))}`:''}</small><span>${esc(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineTag(l)}</span>${legRead1209(l,legWh(l))}${legState(l,i)}${l.gen?.record?`<small class="h-batch-record">${esc(l.gen.record)}</small>`:''}<small>${use.get(l.sport+'|'+l.player_key)} of ${slips.length} slips use this player</small></div>${legWh(l)?'':`<b>${pct(l.shown_p)}</b>${old?'<small class="h-gen-at">at generation</small>':''}`}</li>`).join('')}</ol><footer><button data-hub="use-generated" data-id="${i}"${dis}>${useLabel}</button>${R.me.features?.book_links?`<button data-hub="open-generated" data-id="${i}"${dis}>${recheck?'Recheck and open':'Open'} in ${lab}</button>`:""}${why}${closed?fresh:''}<small id="hub-batch-message-${i}" role="status">${esc(H.batchMsg[i]||'')}</small></footer></article>`;
-    }).join('')}</div>`;
+    }).join('')}</div>`+(fold?'</details>':'');
     refocus();
     if(st.recheck_in)H.batchTimer=setTimeout(()=>{if(box.isConnected)paintBatch();},Math.min(st.recheck_in,2147483647));
   }
@@ -2775,6 +2799,7 @@ export function mount(C) {
     /* C7 (2026-11-30): one sport that could not be read is named, never dropped silently */
     const down=sports.filter(s=>!ready.includes(s)),names=a=>a.map(s=>SPORTS[s]||s).join(', ');
     const partial=down.length?`<p class="h-mt-state h-warning" role="status">Prices for ${esc(names(down))} could not be read just now; showing ${esc(names(ready))}. Use Refresh prices to try again.</p>`:'';
+    let agedN=0,agedMin=Infinity;   /* audit-ev-1210: rows the age rules below removed, and the newest of them (for "Prices too old") */
     let ev=[],arb=[],near=[],comparisons=[],pairs=[],model=[],all=0,quotes=0,lines=0,legQ=0,legL=0,legKnown=mode==='arb',altHidden=0;
     /* the server's own age limits, applied again on every draw: a sheet left open never shows a pair or price it would no longer
        build (review 2026-11-05). The tab also reloads the sheet when it comes back into view (see visibilitychange below). */
@@ -2793,6 +2818,8 @@ export function mount(C) {
       if(mode!=='ev')pairs.push(...(x.closest_pairs||[]).filter(r=>mtLegsAge(r)<=evMax&&mtKeep(s,r,true)));
       if(mode!=='arb')model.push(...(x.ev_model||[]).filter(r=>mtBook(r)&&live(r)&&mtKeep(s,r,false)));
       const e=mode==='arb'?[]:(x.ev||[]).filter(r=>mtBook(r)&&live(r)),a=mode==='ev'?[]:(x.arbitrage||[]).filter(liveArb);all+=e.length+a.length;
+      for(const r of mode==='arb'?[]:(x.ev||[]).filter(r=>mtBook(r)&&!live(r))){agedN++;const g=mtAge(r);if(num(g))agedMin=Math.min(agedMin,g);}
+      for(const r of mode==='ev'?[]:(x.arbitrage||[]).filter(r=>!liveArb(r))){agedN++;const g=mtLegsAge(r);if(num(g))agedMin=Math.min(agedMin,g);}
       ev.push(...e.filter(r=>mtKeep(s,r,false)&&num(r.ev)&&r.ev>=Number(f.minEv)));
       arb.push(...a.filter(r=>mtKeep(s,r,true)));
       /* rows the standard-lines default alone hides (they pass every other filter): named in the empty state with the toggle */
@@ -2826,6 +2853,15 @@ export function mount(C) {
       if(met<pairable)return `${met.toLocaleString()} of the ${pairable.toLocaleString()} lines where two compatible books price both sides have both prices checked within ${minsUp(lim)} min; none of those returns more than the total staked at current prices.`;
       return `On the ${pairable.toLocaleString()} lines where two compatible books price both sides, none returns more than the total staked at current prices.`;
     };
+    /* audit-ev-1210: the arbitrage empty state in the shared freshness language - prices too old (the 5-minute pair rule removed
+       every pairing: when the freshest one was read), no qualifying edge (pairs are current, none pays both ways) or no games */
+    const arbState=()=>{
+      const w=bookSports.map(s=>d.sports[s]?.arb_window).filter(Boolean),pairable=w.reduce((n,x)=>n+(x.lines||0),0),met=w.reduce((n,x)=>n+(x.met||0),0);
+      const fresh=w.map(x=>x.freshest_s).filter(num),at=Date.parse(d.as_of);
+      if(!bookSports.length||(!pairable&&!quotes))return freshState('no_games',{detail:'No game has sportsbook prices to pair right now.'});
+      if(pairable&&!met&&fresh.length)return freshState('stale',{at:at-Math.min(...fresh)*1000,source:'the freshest pairing',detail:'No arbitrage right now. '+arbWhy()});
+      return freshState('none',{at,source:'sportsbook prices',detail:'No arbitrage right now. '+arbWhy()});
+    };
     if(one&&!all&&!(d.sports[one]?.sections_possible?.ev||d.sports[one]?.sections_possible?.arb))
       body+=`<p class="h-mt-state h-pc-none">No sportsbook offers ${esc(SPORTS[one])} prices right now, so there is nothing to check here. ${esc(SPORTS[one])} lines are on the Board.</p>`;
     else if(!ev.length&&!arb.length&&!all&&evImpossible&&mode==='ev')body+=evWhy;
@@ -2837,8 +2873,11 @@ export function mount(C) {
     else if(!ev.length&&!arb.length)
       body+=all&&altHidden?`<p class="h-mt-state h-pc-none">${altHidden===1?'One price is':altHidden.toLocaleString()+' prices are'} on a book's alternate line, and standard lines are shown by default. <button type="button" data-hub="market-alt">Include alternate lines</button></p>`
         :all?`<p class="h-mt-state h-pc-none">No prices match these filters. Clear a filter to see all ${all} rows. <button type="button" data-hub="mt-clear">Clear filters</button></p>`
-        :mode==='arb'?`<p class="h-mt-state h-pc-none" role="status"><b class="h-empty-title">No arbitrage right now</b>${esc(arbWhy())}${clock?` Last checked ${esc(clock)}.`:''}</p>`
-        :evImpossible?evWhy:`<p class="h-mt-state h-pc-none">Nothing worth acting on right now. Checked ${quotes.toLocaleString()} prices on ${lines.toLocaleString()} lines${clock?' at '+esc(clock):''}.</p>`;
+        :agedN?`<p class="h-mt-state h-pc-none" role="status">${freshState('stale',{at:Number.isFinite(agedMin)?Date.now()-agedMin*1000:null,source:'sportsbook prices',
+          detail:`${agedN.toLocaleString()} ${mode==='arb'?(agedN===1?'pair':'pairs'):(agedN===1?'price':'prices')} passed the ${minsUp(mode==='arb'?arbMax:evMax)}-minute age limit since this sheet was built.`})}</p>`
+        :mode==='arb'?`<p class="h-mt-state h-pc-none" role="status">${arbState()}</p>`
+        :evImpossible?evWhy:`<p class="h-mt-state h-pc-none" role="status">${quotes?freshState('none',{at:Date.parse(d.as_of),source:'sportsbook prices',detail:`No price pays more than its fair chance. Checked ${quotes.toLocaleString()} prices on ${lines.toLocaleString()} lines.`})
+          :freshState('no_games',{detail:'No game has sportsbook prices to check right now.'})}</p>`;
     if(ev.length){const x=ev[0];
       body+=`<section class="h-pc-section" aria-label="Prices better than the fair chance"><h3>Prices better than the fair chance</h3><p class="h-pc-ask">Which single bets pay more than their real chance is worth? Sportsbook EV: the average result of one straight bet per $100 at the book's price, with the fair chance from other books.</p>${mtStakeBox('Stake for a bet slip')}`
         +`<p class="h-pc-example">${esc(x.book_label)} pays ${esc(x.american)} on ${esc(mtSide(x.side))} ${esc(x.line)}, which needs a ${pct(x.needs)} chance to break even${num(x.p_push)&&x.p_push>0?` (exactly ${esc(x.line)} refunds the stake)`:''}. The fair chance is ${pct(x.p_cal)}, so over many bets like this you would average about +${mtMoney(x.per_100)} per $100.</p>`
@@ -3039,7 +3078,7 @@ export function mount(C) {
   }
   async function paintEv(){
     const box=$('hub-ev-body');if(!box||H.section!=='ev'||!EVB)return;
-    try{(await import('/upgrade/ev.js')).paint(box,{api,esc,when,SPORTS,serverNow:C.serverNow,generateEV,mtOn:MT_ON,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,legWithheld:C.legWithheld,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');C.addLeg(r,side);refreshSlip();C.say('Added to your slip.');}});}
+    try{(await import('/upgrade/ev.js')).paint(box,{api,esc,when,SPORTS,fresh:freshState,serverNow:C.serverNow,generateEV,mtOn:MT_ON,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,legWithheld:C.legWithheld,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');C.addLeg(r,side);refreshSlip();C.say('Added to your slip.');}});}
     catch(e){box.innerHTML=`<p class="h-mt-state">EV could not be loaded. Use Refresh to try again.</p>`;window.scoutBuild?.assetFailed?.();}
   }
   function section(name,navigate=true) {
@@ -3376,7 +3415,10 @@ export function mount(C) {
     const ticked=[...$('hub-generation-sports').querySelectorAll('input:checked')].map(x=>x.value), off=marketList(ticked).filter(m=>H.genMarketsOff.has(m.k)).length;
     const active=(sideText?1:0)+(off?1:0);
     $('hub-generation-filter-count').textContent=active?`${active} active`:'';
-    $('hub-generation-summary').textContent=sports.length?`${n} ${n==1?'slip':'slips'} × ${size} ${size==1?'pick':'picks'} · ${book} · ${sports.join(' + ')}${sideText?' · '+sideText:''}${off?` · ${off} ${off===1?'market':'markets'} left out`:''}`:'Select at least one sport to build your batch.';
+    try{paintGenCounts();}catch(e){/* the sport boxes keep their names */}
+    const known=ticked.filter(s=>typeof H.genOpen?.[s]==='number'),open=known.reduce((a,s)=>a+H.genOpen[s],0);
+    const avail=known.length&&known.length===ticked.length?` · ${open.toLocaleString()} open ${open===1?'line':'lines'} for this request`:'';
+    $('hub-generation-summary').textContent=sports.length?`${n} ${n==1?'slip':'slips'} × ${size} ${size==1?'pick':'picks'} · ${book} · ${sports.join(' + ')}${avail}${sideText?' · '+sideText:''}${off?` · ${off} ${off===1?'market':'markets'} left out`:''}`:'Select at least one sport to build your batch.';
   }
   $('hub-generation-markets-list')?.addEventListener('change',e=>{const x=e.target.closest('input[type=checkbox]');if(!x)return;
     if(x.checked)H.genMarketsOff.delete(x.value);else H.genMarketsOff.add(x.value);generationSummary();});
