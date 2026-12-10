@@ -1,0 +1,457 @@
+"""seo-1210 (owner 2026-12-10: "Now improve our SEO for propsgrader.com"). Search setup for the public pages the esports server
+serves on BOTH https://propsgrader.com (the brand domain) and https://cs2-scout.onrender.com (the Render host: Whop sign-in
+callback and members keep using it, so it is never redirected).
+
+SCOUT_SEO (server.DEFAULT_ON: on for the running server; Render "0" is the rollback). Off = every route and header below is
+exactly as before (the new paths give the unknown-route answer, no X-Robots-Tag is sent, the landing bytes are unchanged).
+
+- canonical base: LANDING_PUBLIC_URL when it is a valid https origin, else https://propsgrader.com (never the Render host and
+  never PUBLIC_URL, which stays the Whop sign-in origin);
+- X-Robots-Tag (one choke point, server.Handler._write_response): a public page (the signed-out landing at '/', the sport pages,
+  /reviews) is indexable on the canonical host only and sends 'noindex' on any other Host; every other answer written through
+  _write_response (member board, app pages, /admin, /api, /auth/me, previews, share links, errors) sends 'noindex' on every
+  host; static files send nothing. Redirects (Handler.redirect, e.g. /auth/login and the Whop callback's 302) do not pass the
+  hook and carry no tag: a 302 is never indexed and robots.txt disallows /auth/, so the callback stays byte-for-byte main's;
+- /robots.txt, /sitemap.xml (the public pages on the canonical host, stable lastmod), /favicon.ico, /apple-touch-icon.png,
+  /icon-192.png, /icon-512.png, /site.webmanifest (the site icon set in web/icons, favicon-1210);
+- the landing gets JSON-LD (Organization, WebSite, SoftwareApplication, FAQPage from its own visible FAQ), icon links and a
+  footer row linking the sport pages - added to the built bytes, the template is untouched;
+- one public page per sport that is on (/cs2-props ... /tennis-props): what Prop Grader shows for that sport's PrizePicks and
+  Underdog props, the markets the member board grades (landing_v3.PRO_SPORTS, the same facts the landing's sports switcher
+  prints) and the player card's extras. No live grade, chance, pick or result: those stay members-only.
+
+Capacity: every body is built once per input key and kept (one bytes object; send_shared keys its ETag and gzip on it), so the
+request path never computes. Display only: nothing here is read by the grader, stakes, forecasts or settlement."""
+import html
+import json
+import os
+import re
+import threading
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import landing_v3
+import plans
+
+ROOT = Path(__file__).resolve().parent
+WEB = ROOT / "web" / "seo"
+BRAND = "https://propsgrader.com"
+# The day the public pages' copy last changed (the sitemap's lastmod): a fixed date, never "now". Bump it with the copy
+# (tests/test_seo_1210.py pins a fingerprint of the sport pages' sources to this date: a copy change without a bump fails).
+CONTENT_DATE = "2026-12-10"
+
+# sport key -> path, in the board's order (landing_v3.SPORTS + the expansion sports). Dota has no public page while its letters
+# are not live.
+SPORT_PATHS = {"cs2": "/cs2-props", "lol": "/lol-props", "nba": "/nba-props", "nfl": "/nfl-props",
+               "soccer": "/soccer-props", "tennis": "/tennis-props"}
+
+# The 1Time Esports accounts the owner's vault names (00-Inbox/1Time Handoff 2026-10-22.md: website, X @1timeesports, TikTok
+# @1timeesportss) and the Whop store the plans are sold on. Prop Grader is "by 1Time Esports" (the landing footer), so they sit on
+# the parent organisation, never as Prop Grader's own profiles.
+PARENT = {"name": "1Time Esports", "url": "https://1timeesports.com",
+          "sameAs": ["https://x.com/1timeesports", "https://www.tiktok.com/@1timeesportss", "https://whop.com/1timeesports/"]}
+
+ICONS = {"/favicon.ico": ("favicon.ico", "image/x-icon"), "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+         "/apple-touch-icon-precomposed.png": ("apple-touch-icon.png", "image/png"),
+         "/icon-192.png": ("icon-192.png", "image/png"), "/icon-512.png": ("icon-512.png", "image/png")}
+TEXT_ROUTES = ("/robots.txt", "/sitemap.xml", "/site.webmanifest")
+
+# Each sport page's own words. Facts only: the markets and card lines come from landing_v3.PRO_SPORTS (read off the member boards);
+# no number, no result, no claim. Wording rules: "model estimate", "letter grade or Lean", none of the landing's banned words.
+COPY = {
+    "cs2": {"title": "CS2 Player Props: Kills and Headshots, Graded · Prop Grader",
+            "desc": "CS2 kills and headshots props from PrizePicks and Underdog, each with a projection, a model estimate and a letter "
+                    "grade or Lean, plus the reason in plain English.",
+            "h1": ("CS2 player props,", "graded at the exact line"), "crumb": "CS2 props", "kicker": "Counter-Strike 2 props",
+            "lead": "Prop Grader reads the CS2 kills and headshots lines PrizePicks and Underdog post and shows the projection, the "
+                    "model estimate at that line and a letter grade or Lean, with the reason behind it.",
+            "mh": "Kills and headshots, map by map",
+            "about": "Kills and headshots lines are graded for Maps 1–2, and for single maps when the apps post them. The CS2 card "
+                     "reads each player’s HLTV history, so the maps in play and the opponent shape the projection you see.",
+            "lines": "A CS2 kills line can sit at one number on PrizePicks and another on Underdog."},
+    "lol": {"title": "LoL Player Props: Kills, Assists and Deaths, Graded · Prop Grader",
+            "desc": "League of Legends kills, assists and deaths props from PrizePicks and Underdog, each with a projection, a model "
+                    "estimate and a letter grade or Lean, plus the reason.",
+            "h1": ("League of Legends props,", "graded at the exact line"), "crumb": "LoL props", "kicker": "League of Legends props",
+            "lead": "Prop Grader reads the pro League of Legends kills, assists and deaths lines PrizePicks and Underdog post and shows "
+                    "the projection, the model estimate at that line and a letter grade or Lean, with the reason behind it.",
+            "mh": "Kills, assists and deaths for pro series",
+            "about": "Pro League of Legends series get kills, assists and deaths lines. The LoL card lays the player’s last 5, 10 "
+                     "and 20 results at the exact line beside the projection and says why the model leans Over or Under.",
+            "lines": "The same LoL player can carry a different kills or assists line on each app."},
+    "nba": {"title": "NBA Player Props: Points, Rebounds, Assists, Graded · Prop Grader",
+            "desc": "NBA points, rebounds, assists and 3-pointers props from PrizePicks and Underdog, each with a projection, a model "
+                    "estimate and a letter grade or Lean, plus the reason.",
+            "h1": ("NBA player props,", "graded at the exact line"), "crumb": "NBA props", "kicker": "NBA props",
+            "lead": "Prop Grader reads the NBA points, rebounds, assists and 3-pointers lines PrizePicks and Underdog post and shows "
+                    "the projection, the model estimate at that line and a letter grade or Lean, with the reason behind it.",
+            "mh": "The main stats on the nightly slate",
+            "about": "Points, rebounds, assists and 3-pointers are graded on the nightly slate. The NBA card adds the matchup, with the "
+                     "opponent’s pace and defense, and the player’s results against that opponent.",
+            "lines": "An NBA points line can sit at one number on PrizePicks and another on Underdog."},
+    "nfl": {"title": "NFL Player Props: Yards and Receptions, Graded · Prop Grader",
+            "desc": "NFL passing, rushing and receiving yards, rush attempts and receptions props from PrizePicks and Underdog, each "
+                    "with a model estimate and a letter grade or Lean.",
+            "h1": ("NFL player props,", "graded at the exact line"), "crumb": "NFL props", "kicker": "NFL props",
+            "lead": "Prop Grader reads the NFL passing, rushing and receiving lines PrizePicks and Underdog post and shows the "
+                    "projection, the model estimate at that line and a letter grade or Lean, with the reason behind it.",
+            "mh": "Passing, rushing and receiving",
+            "about": "Passing yards, rushing yards, rush attempts, receiving yards and receptions are graded each week. The NFL card "
+                     "adds the matchup, with the yards the opponent allows to the position, and puts today’s line beside the "
+                     "player’s usual line.",
+            "lines": "An NFL yardage line can sit at one number on PrizePicks and another on Underdog."},
+    "soccer": {"title": "Soccer Player Props: Shots, Saves and Passes, Graded · Prop Grader",
+               "desc": "Soccer shots, shots on target, saves, passes, crosses, tackles and clearances props from PrizePicks and "
+                       "Underdog, each with a model estimate and a letter grade or Lean.",
+               "h1": ("Soccer player props,", "graded at the exact line"), "crumb": "Soccer props", "kicker": "Soccer props",
+               "lead": "Prop Grader reads the soccer shooting, passing and keeper lines PrizePicks and Underdog post and shows the "
+                       "projection, the model estimate at that line and a letter grade or Lean, with the reason behind it.",
+               "mh": "Shooting, passing and keeper props",
+               "about": "Shots, shots on target, saves, passes attempted, crosses, tackles and clearances are graded across the "
+                        "leagues the apps post. The soccer card adds each team’s shots and xG, for and against.",
+               "lines": "A shots or saves line can differ between PrizePicks and Underdog for the same match."},
+    "tennis": {"title": "Tennis Props: Games, Sets and Tiebreakers, Graded · Prop Grader",
+               "desc": "Tennis games, sets, tiebreakers and break points props from PrizePicks and Underdog, full match and Set 1, "
+                       "each with a model estimate and a letter grade or Lean.",
+               "h1": ("Tennis player props,", "graded at the exact line"), "crumb": "Tennis props", "kicker": "Tennis props",
+               "lead": "Prop Grader reads the tennis games, sets and tiebreaker lines PrizePicks and Underdog post and shows the "
+                       "projection, the model estimate at that line and a letter grade or Lean, with the reason behind it.",
+               "mh": "Match and first-set props",
+               "about": "Games played, games won, sets played, sets won, tiebreakers and break points won are graded for the tour "
+                        "events the apps post, with full match and Set 1 lines.",
+               "lines": "A games line for the same match can sit at different numbers on the two apps."},
+}
+# the short card blurb on the "More sports" cards
+CARD_BLURB = {"cs2": "Kills and headshots, Maps 1–2 and single maps.", "lol": "Kills, assists and deaths for pro series.",
+              "nba": "Points, rebounds, assists and 3-pointers.", "nfl": "Passing, rushing and receiving props.",
+              "soccer": "Shots, saves, passes and more.", "tennis": "Games, sets and tiebreakers."}
+
+_CACHE = {}
+_LOCK = threading.RLock()            # re-entrant: a page build reads the cached template under it
+
+
+def on():
+    return os.environ.get("SCOUT_SEO", "").strip().lower() in ("1", "true", "on", "yes")
+
+
+def base():
+    """The canonical origin: LANDING_PUBLIC_URL (a valid https origin) else the brand domain."""
+    return landing_v3._origin(os.environ.get("LANDING_PUBLIC_URL")) or BRAND
+
+
+def _host(h):
+    h = (h or "").strip().lower().rstrip(".")
+    return h[:-4] if h.endswith(":443") else h
+
+
+def canonical_host(host):
+    """True when the request's Host header is the canonical origin's host (case, a trailing dot and :443 ignored)."""
+    return bool(host) and _host(host) == _host(urlsplit(base()).netloc)
+
+
+def sports():
+    """The sports that have a public page: the ones the landing names (landing_v3.sports_on), in board order."""
+    on_ = set(landing_v3.sports_on())
+    return [s for s in SPORT_PATHS if s in on_ and s in landing_v3.PRO_SPORTS]
+
+
+def sport_for(path):
+    for s in sports():
+        if SPORT_PATHS[s] == path:
+            return s
+    return None
+
+
+def public_paths():
+    """Paths that are public pages by path alone (the landing at '/' is marked by its send site: '/' is also the member board)."""
+    return {SPORT_PATHS[s] for s in sports()} | ({"/reviews"} if _reviews_on() else set())
+
+
+def _reviews_on():
+    try:
+        import reviews
+        return reviews.page_on()
+    except Exception:
+        return False
+
+
+def reviews_page(body):
+    """The /reviews page bytes + a canonical to the brand-domain address (SCOUT_SEO on), so the Render host copy (noindex) and
+    any query variant name one URL. A page without </head> is returned as it is."""
+    def make():
+        i = body.find(b"</head>")
+        if i < 0:
+            return body
+        return body[:i] + f'<link rel="canonical" href="{html.escape(base() + "/reviews")}">'.encode("utf-8") + body[i:]
+    return _cached(("reviews", base(), body), make)
+
+
+def handles(path):
+    return path in ICONS or path in TEXT_ROUTES or sport_for(path) is not None
+
+
+def head_ok(path):
+    """HEAD is answered (as GET without the body) for the public pages and files only; anything else keeps the 501."""
+    return path == "/" or path == "/landing/og.png" or handles(path) or path in public_paths()
+
+
+# ------------------------------------------------------------------------------------------------------------- X-Robots-Tag
+
+STATIC_EXT = (".css", ".js", ".mjs", ".png", ".webp", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".avif", ".woff", ".woff2", ".ttf",
+              ".txt", ".xml", ".webmanifest", ".mp4", ".webm", ".map")
+
+
+# Never a static-file exemption under these prefixes, whatever the extension (a future /admin/x.xml or /api/x.png keeps noindex).
+PRIVATE_PREFIXES = ("/admin", "/api/", "/auth/", "/preview/")
+
+
+def robots_header(path, host, code, landing=False):
+    """The X-Robots-Tag value for one answer, or None for none. landing: the signed-out landing was sent for this request."""
+    public = code < 400 and (landing or path in public_paths())
+    if public:
+        return None if canonical_host(host) else "noindex"
+    if (code < 400 and not path.startswith(PRIVATE_PREFIXES)
+            and (path.endswith(STATIC_EXT) or path in ICONS or path.startswith("/landing/"))):
+        return None
+    return "noindex"
+
+
+# ------------------------------------------------------------------------------------------------------------------ files
+
+def _cached(key, make):
+    hit = _CACHE.get(key)
+    if hit is not None:
+        return hit
+    with _LOCK:
+        hit = _CACHE.get(key)
+        if hit is None:
+            if len(_CACHE) > 64:
+                _CACHE.clear()
+            hit = _CACHE[key] = make()
+    return hit
+
+
+def _mt(f):
+    try:
+        return f.stat().st_mtime
+    except OSError:
+        return None
+
+
+ICON_DIR = ROOT / "web" / "icons"   # favicon-1210 (main): the Prop Grader meter mark; one icon set for the whole site
+
+
+def icon(path):
+    name, ctype = ICONS[path]
+    f = ICON_DIR / name
+    return _cached(("icon", name, _mt(f)), f.read_bytes), ctype
+
+
+def robots_txt():
+    def make():
+        lines = ["User-agent: *", "Allow: /",
+                 # the public reviews page fills its list from /api/reviews?sort=..&page=.. in the browser: crawlers may fetch
+                 # exactly that read (the longer rule wins over Disallow: /api/), never /api/reviews/me or any other /api/ path
+                 "Allow: /api/reviews$", "Allow: /api/reviews?",
+                 # member app, sign-in, admin, API and preview paths (their 200s also say noindex; redirects carry no tag and
+                 # are never indexed). The duplicate landing
+                 # addresses (/lol, /sports, /index.html) are NOT blocked: a crawler has to fetch them to read their noindex and
+                 # canonical (a blocked address can still be indexed as a bare link)
+                 "Disallow: /api/", "Disallow: /admin", "Disallow: /auth/", "Disallow: /preview/", "Disallow: /alerts/",
+                 "Disallow: /content-book", "Disallow: /upgrade/", "Disallow: /sports/", "Disallow: /*?*token=", "",
+                 f"Sitemap: {base()}/sitemap.xml", ""]
+        return "\n".join(lines).encode("utf-8")
+    return _cached(("robots", base()), make)
+
+
+def sitemap_urls():
+    """(path, lastmod, priority) for every public indexable page: the landing, the sport pages that are on, the reviews page."""
+    out = [("/", CONTENT_DATE, "1.0")]
+    out += [(SPORT_PATHS[s], CONTENT_DATE, "0.8") for s in sports()]
+    if _reviews_on():                                # REVIEWS_PAGE off: /reviews is not a page, so it is not listed
+        out.append(("/reviews", CONTENT_DATE, "0.5"))
+    return out
+
+
+def sitemap_xml():
+    def make():
+        b = base()
+        rows = "".join(f"<url><loc>{html.escape(b + p)}</loc><lastmod>{d}</lastmod><priority>{pr}</priority></url>"
+                       for p, d, pr in sitemap_urls())
+        return ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                + rows + "</urlset>\n").encode("utf-8")
+    return _cached(("sitemap", base(), tuple(sports()), _reviews_on()), make)
+
+
+def manifest():
+    def make():
+        return json.dumps({"name": "Prop Grader", "short_name": "Prop Grader", "start_url": "/", "scope": "/",
+                           "display": "browser", "background_color": "#080B13", "theme_color": "#080B13",
+                           "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                                     {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"}]},
+                          separators=(",", ":")).encode("utf-8")
+    return _cached(("manifest",), make)
+
+
+# ---------------------------------------------------------------------------------------------------------------- JSON-LD
+
+def ld_json(obj):
+    """JSON for a <script type="application/ld+json"> body: '<', '>' and '&' escaped so no text closes the element."""
+    s = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    return s.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+
+
+def _text(fragment):
+    return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", fragment))).strip()
+
+
+def faq_pairs(page):
+    """The landing's visible FAQ as (question, answer) text, read from the built page itself (so the JSON-LD always says what
+    the accordion says, whatever variant or plan list built it)."""
+    out = []
+    for m in re.finditer(r'(?s)<button type="button" id="q(\d+)"[^>]*>(.*?)<i[^>]*></i></button>.*?<div class="ap" id="a\1">(.*?)</div>',
+                         page):
+        q, a = _text(m.group(2)), _text(m.group(3))
+        if q and a:
+            out.append((q, a))
+    return out
+
+
+def _org(b):
+    return {"@type": "Organization", "@id": b + "/#organization", "name": "Prop Grader", "url": b + "/",
+            "logo": {"@type": "ImageObject", "url": b + "/icon-512.png", "width": 512, "height": 512},
+            "parentOrganization": {"@type": "Organization", **PARENT}}
+
+
+# a plan's billing period (plans.Plan.period) -> (UN/CEFACT unit code, how many): the price is per that period, as the plan card
+# prints it ("$9.99 a week"); a one-time plan (period None) has no unit price
+PERIOD_UNIT = {"week": ("WEE", 1), "month": ("MON", 1), "3 months": ("MON", 3), "6 months": ("MON", 6), "year": ("ANN", 1)}
+
+
+def _offer(p):
+    price = f"{p.price_cents / 100:.2f}"
+    o = {"@type": "Offer", "name": p.label, "price": price, "priceCurrency": "USD", "url": plans.checkout(p.key)}
+    unit = PERIOD_UNIT.get(p.period)
+    if unit:                                         # a subscription: the price is per billing period, never a one-time price
+        o["priceSpecification"] = {"@type": "UnitPriceSpecification", "price": price, "priceCurrency": "USD",
+                                   "referenceQuantity": {"@type": "QuantitativeValue", "value": unit[1], "unitCode": unit[0]}}
+    return o
+
+
+def landing_ld(page):
+    b = base()
+    m = re.search(r'<meta name="description" content="([^"]*)"', page)
+    desc = html.unescape(m.group(1)) if m else ""
+    app = {"@type": "SoftwareApplication", "@id": b + "/#app", "name": "Prop Grader", "url": b + "/",
+           "applicationCategory": "SportsApplication", "operatingSystem": "Web", "description": desc,
+           "publisher": {"@id": b + "/#organization"}}
+    if '<ul class="pk"' in page:                     # the page prints the plan cards: the same plans and prices as offers
+        app["offers"] = [_offer(p) for p in plans.visible() if not p.trial_days]
+    graph = [_org(b), {"@type": "WebSite", "@id": b + "/#website", "url": b + "/", "name": "Prop Grader", "inLanguage": "en",
+                       "publisher": {"@id": b + "/#organization"}}, app]
+    faq = faq_pairs(page)
+    if faq:
+        graph.append({"@type": "FAQPage", "@id": b + "/#faq", "mainEntity": [
+            {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faq]})
+    return {"@context": "https://schema.org", "@graph": graph}
+
+
+FOOT_CSS = (".foot nav.foot-sp{flex-basis:100%;margin-left:0;display:flex;flex-wrap:wrap;gap:0 20px;font-size:13px}"
+            "@media (max-width:767px){.foot nav.foot-sp{gap:0 16px}}")
+
+
+def foot_links():
+    return "".join(f'<a href="{SPORT_PATHS[s]}">{html.escape(COPY[s]["crumb"])}</a>' for s in sports())
+
+
+def head_links(page=""):
+    """Icon links for a page that has none (the landing templates link the icons themselves since favicon-1210)."""
+    if 'rel="icon"' in page:
+        return ""
+    return ('<link rel="icon" href="/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/apple-touch-icon.png">'
+            '<link rel="manifest" href="/site.webmanifest">')
+
+
+def landing_extras(out):
+    """The built landing bytes + JSON-LD, the icon links and the footer's sport links (SCOUT_SEO on). Pure text insertion: a page
+    without the expected marks is returned with what could be added."""
+    page = out.decode("utf-8")
+    extra = head_links(page) + f'<script type="application/ld+json">{ld_json(landing_ld(page))}</script><style>{FOOT_CSS}</style>'
+    i = page.find("</head>")
+    if i >= 0:
+        page = page[:i] + extra + page[i:]
+    links = foot_links()
+    if links:
+        page = re.sub(r'(<nav aria-label="Footer">.*?</nav>)', lambda m: m.group(1) + f'<nav class="foot-sp" aria-label="Sports">{links}</nav>',
+                      page, count=1, flags=re.S)
+    return page.encode("utf-8")
+
+
+# ------------------------------------------------------------------------------------------------------------ sport pages
+
+def _tpl():
+    t, c = WEB / "sport.html", WEB / "sport.css"
+
+    def make():
+        css = re.sub(r"(?s)/\*.*?\*/", "", c.read_text(encoding="utf-8"))
+        css = re.sub(r"\n\s*", "", css)
+        return t.read_text(encoding="utf-8"), css
+    return _cached(("tpl", _mt(t), _mt(c)), make)
+
+
+def sport_page(sport, join_url):
+    """The public page for one sport (bytes, one object per input key)."""
+    key = ("sport", sport, base(), join_url, tuple(sports()), _mt(WEB / "sport.html"), _mt(WEB / "sport.css"), plans.cache_key())
+    return _cached(key, lambda: _build_sport(sport, join_url))
+
+
+def _glyph(s):
+    return landing_v3.PRO_GLYPH.get(s, "")
+
+
+def _build_sport(s, join_url):
+    tpl, css = _tpl()
+    c, b = COPY[s], base()
+    esc = landing_v3.esc
+    _blurb, markets, adds = landing_v3.PRO_SPORTS[s]
+    long_ = landing_v3.LONG[s] if s in ("cs2", "lol", "nba", "nfl") else landing_v3.LONG[s].lower()   # mid-sentence, as the landing
+    url = b + SPORT_PATHS[s]
+    others = "".join(
+        f'<li><a class="sp-card" data-c="{o}" href="{SPORT_PATHS[o]}"><svg class="gl" viewBox="0 0 24 24" aria-hidden="true">{_glyph(o)}</svg>'
+        f'<span class="sp-t">{esc(landing_v3.LONG[o])} props</span><span class="sp-d">{esc(CARD_BLURB[o])}</span>'
+        f'<svg class="go" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></a></li>'
+        for o in sports() if o != s)
+    ld = {"@context": "https://schema.org", "@graph": [
+        {"@type": "BreadcrumbList", "itemListElement": [
+            {"@type": "ListItem", "position": 1, "name": "Prop Grader", "item": b + "/"},
+            {"@type": "ListItem", "position": 2, "name": c["crumb"], "item": url}]},
+        {"@type": "WebPage", "@id": url + "#page", "url": url, "name": c["title"], "description": c["desc"], "inLanguage": "en",
+         "isPartOf": {"@type": "WebSite", "@id": b + "/#website", "url": b + "/", "name": "Prop Grader"},
+         "about": {"@type": "SoftwareApplication", "@id": b + "/#app", "name": "Prop Grader"}}]}
+    fill = {
+        "TITLE": esc(c["title"]), "DESC": esc(c["desc"]), "URL": esc(url), "BASE": esc(b), "LD": ld_json(ld), "CSS": css, "SP": s,
+        "JOIN_URL": esc(join_url), "CRUMB": esc(c["crumb"]), "GLYPH": _glyph(s), "KICKER": esc(c["kicker"]),
+        "H1_A": esc(c["h1"][0]), "H1_B": esc(c["h1"][1]), "LEAD": esc(c["lead"]), "PRICE_M": esc(landing_v3.PRICE_M),
+        "LONG": esc(long_), "CHIPS": "".join(f"<li>{esc(m)}</li>" for m in markets), "MARKETS_H": esc(c["mh"]),
+        "ABOUT": esc(c["about"]), "CARD": "".join(f"<li>{esc(a)}</li>" for a in adds), "LINES": esc(c["lines"]),
+        "OTHERS": others, "FOOT_SP": foot_links(),
+    }
+    return re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), tpl).encode("utf-8")
+
+
+# ----------------------------------------------------------------------------------------------------------------- routes
+
+def handle_get(h, srv, path):
+    """Answer one of this module's routes (handles(path) is True and on() is True)."""
+    if path in ICONS:
+        body, ctype = icon(path)
+        return h.send(200, body, ctype, {"Cache-Control": "public, max-age=86400"})
+    if path == "/robots.txt":
+        return h.send(200, robots_txt(), "text/plain; charset=utf-8", {"Cache-Control": "public, max-age=3600"})
+    if path == "/sitemap.xml":
+        return h.send(200, sitemap_xml(), "application/xml; charset=utf-8", {"Cache-Control": "public, max-age=3600"})
+    if path == "/site.webmanifest":
+        return h.send(200, manifest(), "application/manifest+json", {"Cache-Control": "public, max-age=86400"})
+    s = sport_for(path)
+    h._seo_index = True
+    return h.send_shared(("seo", "sport", s), 200, sport_page(s, srv.landing_monthly_url()), "text/html; charset=utf-8", keep=600)

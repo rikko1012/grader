@@ -27,7 +27,7 @@ defaults:
 jobs:
   offline-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 30  # 2026-12-03: 18m40s on 8ada5c25, then cancelled at 20 min twice at 91% with no failing test
+    timeout-minutes: 45  # 2026-12-10: run 48476358473 finished every test at ~30 min then was cancelled writing the report; 2026-12-03: 18m40s on 8ada5c25, then cancelled at 20 min twice at 91% with no failing test
     services:
       postgres:
         image: postgres:16

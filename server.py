@@ -57,6 +57,7 @@ import whop_auth
 import plans                    # membership plans shown on the site (display only; access stays whop_auth)
 import reviews                  # member reviews (/reviews): its own SQLite file + photo store; never grades
 import ui_v3                    # v3 interface, SCOUT_UI_V3 / owner preview only (web/UI_V3.md); display only, off = nothing changes
+import seo                      # seo-1210: robots / sitemap / icons / sport pages / X-Robots-Tag (SCOUT_SEO; off = nothing changes)
 import bo3
 import bo3_bridge
 bo3_bridge.install()                                 # br-1205: refused BO3.gg reads -> stored copies (only used on CS2_SOURCE=bo3 rollback)
@@ -4719,6 +4720,12 @@ def build_stamp(body):
         return out
 
 
+SITE_ICONS = {"/favicon.ico": ("favicon.ico", "image/x-icon"), "/favicon-48.png": ("favicon-48.png", "image/png"),
+              "/favicon-96.png": ("favicon-96.png", "image/png"), "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+              "/icon-192.png": ("icon-192.png", "image/png"), "/icon-512.png": ("icon-512.png", "image/png"),
+              "/site.webmanifest": ("site.webmanifest", "application/manifest+json")}
+
+
 def web_file(name):
     """A member page from memory (re-read only when the file changes) - lol.html was read from disk on every request."""
     f = WEB / name
@@ -5322,13 +5329,18 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(smoke_ns.HEADER, "1")
         for k, v in csp_headers():                     # SCOUT_CSP / SCOUT_HSTS switches: off = nothing added here
             self.send_header(k, v)
+        if seo.on() and not any(str(k).lower() == "x-robots-tag" for k in headers):
+            # seo-1210: public pages indexable on the canonical host only; member / app / admin / api answers never (any host)
+            tag = seo.robots_header(urlparse(self.path).path, self.headers.get("Host"), code, getattr(self, "_seo_index", False))
+            if tag:
+                self.send_header("X-Robots-Tag", tag)
         for k, v in headers.items():
             self.send_header(k, v)
         renew, self._renew = getattr(self, "_renew", None), None
         if renew:                                      # Whop just confirmed access: the cookie carries that check (B3)
             self.send_header("Set-Cookie", f"{whop_auth.COOKIE}={renew[0]}; Max-Age={renew[1]}; Path=/; HttpOnly; Secure; SameSite=Lax")
         self.end_headers()
-        if code != 304:
+        if code != 304 and not getattr(self, "_head", False):     # HEAD (seo-1210, public pages only): headers, no body
             self.wfile.write(data)
 
     def send_shared(self, key, status, body, ctype="application/json", headers=None, keep=60):
@@ -5400,6 +5412,17 @@ class Handler(BaseHTTPRequestHandler):
         with smoke_ns.scope(self.smoke_member()):
             return self._do_get()
 
+    def do_HEAD(self):
+        """seo-1210: crawlers and link checkers ask HEAD. With SCOUT_SEO on, the public pages and files answer it as GET without
+        the body; anything else (and everything with the flag off) gets the 501 http.server sends when a handler has no do_HEAD."""
+        if not (seo.on() and seo.head_ok(urlparse(self.path).path)):
+            return self.send_error(501, "Unsupported method (%r)" % self.command)
+        self._head = True
+        try:
+            return self.do_GET()
+        finally:
+            self._head = False
+
     def smoke_member(self):
         """The smoke-test namespace member: the owner's load-test header (admin token) AND a non-empty X-Test-Member.
         A plain load test, a forged X-Test-Member and every member request -> None (unchanged)."""
@@ -5411,11 +5434,17 @@ class Handler(BaseHTTPRequestHandler):
         REQUESTS_SEEN[0] += 1
         self._sess, self._renew = False, None           # per request (a kept-alive connection reuses this handler)
         self._sent = False
+        self._seo_index = False                         # seo-1210: set only where a public page is sent
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         try:
+            if seo.on() and seo.handles(u.path):        # seo-1210: robots / sitemap / icons / manifest / sport pages (off = unknown route)
+                return seo.handle_get(self, sys.modules[__name__], u.path)
             if u.path in LANDING_IMAGES:
                 return self.send(200, web_file(u.path.lstrip("/")), "image/webp", {"Cache-Control": "public, max-age=86400"})
+            if u.path in SITE_ICONS:                        # favicon-1210: the brand mark for browser tabs + search results (public, any host)
+                f, ct = SITE_ICONS[u.path]
+                return self.send(200, web_file("icons/" + f), ct, {"Cache-Control": "public, max-age=604800"})
             if u.path == "/landing/og.png":                 # the link-preview image (original art, no numbers): public, cached like the screenshots
                 return self.send(200, web_file("landing/og.png"), "image/png", {"Cache-Control": "public, max-age=86400"})
             if reviews.handles_get(u.path):                 # public like /record: served before the signed-out landing gate
@@ -5473,6 +5502,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40],
                                        **({"sports_transport": ws_.transport_status()} if ws_ and hasattr(ws_, "transport_status") else {})})
             if u.path in LANDING_PATHS and landing_route(u.path) and self.signed_out():     # signed-out visitors only
+                self._seo_index = u.path == "/"         # seo-1210: the landing at '/' is the public page ('/' signed in = the board)
                 if self._v3_on():
                     return self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", keep=600)
                 return self.send_shared(("page", "landing", ui_next_default()), 200, landing_page(), "text/html; charset=utf-8", keep=600)
@@ -7129,6 +7159,7 @@ class Handler(BaseHTTPRequestHandler):
         """Same failure handling as do_GET (audit 54: an exception here dropped the connection with no response)."""
         self._t0 = time.time()                          # bug sweep 2026-11-06 #26: per request, as do_GET (kept-alive
         self._sent = False                              # handler: server time was measured from the previous request)
+        self._seo_index = False                         # seo-1210: a POST answer is never a public page
         REQUESTS_SEEN[0] += 1
         try:
             with smoke_ns.scope(self.smoke_member()):
@@ -7389,7 +7420,10 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               "SCOUT_TWO_MAP_HISTORY",
               # owner 2026-12-09 "Add a POTD tab to each sport like how we post POTD's on x and TikTok" (potd.py): one frozen Pick of
               # the Day per sport per Central day from saved forecasts; display only. Render "0" = no route, no script, no thread work
-              "SCOUT_POTD")
+              "SCOUT_POTD",
+              # owner 2026-12-10 "Now improve our SEO for propsgrader.com" (seo-1210, seo.py): canonical brand domain, robots /
+              # sitemap / icons, landing JSON-LD, per-sport public pages, X-Robots-Tag. Render "0" restores main's bytes on every route
+              "SCOUT_SEO")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is

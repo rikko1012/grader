@@ -10,7 +10,7 @@ import time
 import pytest
 
 import server
-from tests.test_audit_board_browser import board, sport, flags, initials_fit, FACE, LOGO  # noqa: F401  (flags: autouse, same feature flags)
+from tests.test_audit_board_browser import board, sport, flags, initials_fit, layout_box, FACE, LOGO  # noqa: F401  (flags: autouse, same feature flags)
 from tests.test_audit_esports_1105_browser import setup  # noqa: F401
 from tests.test_hub_shell_browser import market_doc, mt_page
 from tests.test_lol_one_sided_browser import one, hub_lol, harky  # noqa: F401
@@ -296,13 +296,12 @@ def test_nba_nfl_faces_on_rows_card_slip_and_picks_esports_unchanged(ctx, env, s
     else:
         p.wait_for_function("document.querySelector('#hub-rows tr.h-row .u-face').classList.contains('u-face-fb')")   # blocked image -> initials
         assert face.locator('i').text_content() == ''.join(w[0] for w in name.split()[:2]).upper()
-        box = face.bounding_box()
+        box = layout_box(p, '#hub-rows tr.h-row .u-face')
         assert round(box['width']) == round(box['height']) and 24 <= round(box['width']) <= 40, box
     sport(p, 'nfl')
     assert re.match(FACE.replace('(nba|nfl)', 'nfl'), p.locator('#hub-rows .u-face img.u-face-shot').first.get_attribute('src'))
     rows.first.locator('.h-player').click()
-    p.wait_for_selector('#hub-detail .h-card-head .u-face')
-    b = p.locator('#hub-detail .h-card-head .u-face').bounding_box()
+    b = layout_box(p, '#hub-detail .h-card-head .u-face')      # the card repaints when its research read lands: found + measured at once
     assert round(b['width']) == round(b['height']) and b['width'] >= 40, b
     p.keyboard.press('Escape')
     sport(p, 'nba')

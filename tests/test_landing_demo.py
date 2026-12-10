@@ -40,10 +40,10 @@ ROOT = landing_v3.ROOT
 # 2026-12-01 landing-pro: landing-story.html gained the <!--if:PRO--> / <!--if:NOPRO--> blocks of the upgrade pass; with
 # SCOUT_LANDING_PRO=0 its page is the prior one byte for byte (tests/test_landing_pro.py pins that page's hash).
 PINNED = {
-    "web/v3/landing-story.html": "0c414f028f656fa0", "web/v3/landing-story.css": "43e9933eb88c331a",
+    "web/v3/landing-story.html": "3ea807a7e7a662dd", "web/v3/landing-story.css": "43e9933eb88c331a",
     "web/v3/landing-story.js": "ad9c5de4d2e1f07d", "web/v3/landing-hero.css": "7eca23e52fc0fc5b",
     "web/v3/landing-hero.js": "0a5af0dc96e11888", "web/v3/landing-features.css": "2b89da07a8d4d7e9",
-    "web/v3/landing-features.js": "db64d649264cab0b", "web/v3/landing.html": "f956c05c5455aefd",
+    "web/v3/landing-features.js": "db64d649264cab0b", "web/v3/landing.html": "7b830ddec08d2996",
     "web/v3/landing-page.css": "19ce683559008abc", "web/v3/landing-page.js": "62f116f87fbd7bde",
     "web/v3/landing-fallback.json": "e0d34723c2a983e8", "web/landing.html": "54471edaaa9771e4",
 }
@@ -148,7 +148,9 @@ def test_ad_page_shares_no_preview_image(srv, monkeypatch):
     assert "og.png" not in s and "og:image" not in s and "twitter:image" not in s
 
 
-def test_ad_page_has_no_record_only_registry_prices_and_no_network_or_storage(srv, monkeypatch):
+@pytest.mark.parametrize("seo_flag", ["0", "1"])         # SCOUT_SEO: "1" is what ships (server.DEFAULT_ON), "0" the rollback
+def test_ad_page_has_no_record_only_registry_prices_and_no_network_or_storage(srv, monkeypatch, seo_flag):
+    monkeypatch.setenv("SCOUT_SEO", seo_flag)
     s = render(srv, monkeypatch)
     assert hits(s) == [], hits(s)
     # 2026-11-30 (r3): the plan cards are plans.grid_html (prices read from Whop's checkout pages); no other price, no per-month figure
@@ -165,7 +167,11 @@ def test_ad_page_has_no_record_only_registry_prices_and_no_network_or_storage(sr
         assert bad not in js, bad
     assert not re.search(r'<script[^>]+src=', s)                     # everything inline; no third-party script host
     hosts = set(re.findall(r'(?:href|src)="https://([^/"]+)', s))
-    assert hosts <= {"fonts.googleapis.com", "fonts.gstatic.com", "whop.com"}, hosts
+    # SCOUT_SEO on: the page's own canonical names the brand domain (a <link rel="canonical">, never a request the page makes)
+    own = {"propsgrader.com"} if seo_flag == "1" else set()
+    assert hosts <= {"fonts.googleapis.com", "fonts.gstatic.com", "whop.com"} | own, hosts
+    assert re.findall(r'(?:href|src)="https://propsgrader\.com[^"]*"', s) == (['href="https://propsgrader.com/"'] if own else [])
+    assert (s.count('<link rel="canonical" href="https://propsgrader.com/">') == 1) == bool(own)
     assert "discord" not in s.lower()                                 # no Discord claim: not verified for this membership
 
 
