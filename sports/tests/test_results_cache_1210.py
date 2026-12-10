@@ -28,7 +28,7 @@ FILES = ("results_public.json", "mvlean_record_preview.json")
 def _frozen(monkeypatch):
     monkeypatch.setattr(rp, "now_utc", lambda: "2026-11-05T12:00:01Z")
     for k in ("SPORTS_RESULTS_CACHE", "SPORTS_RESULTS_CACHE_BUDGET_S", "SPORTS_LATEST_LINE", "SPORTS_PP_ONESIDED",
-              "SPORTS_PP_ONESIDED_FROM", "NBA_STATS8", "SPORTS_UI_MODELS"):
+              "SPORTS_PP_ONESIDED_FROM", "NBA_STATS8", "SPORTS_UI_MODELS", "NBA_MVLEAN1", "NBA_MVLEAN1_FROM"):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -190,6 +190,26 @@ def test_flags_flipped_between_builds(season, monkeypatch):
     _same(monkeypatch, reads=0)
     monkeypatch.setenv("SPORTS_UI_MODELS", "mi-1,sm-1")   # used after the cache (one pick per prop): nothing re-read
     _same(monkeypatch, reads=0)
+
+
+@pytest.mark.parametrize("flags", [
+    {"NBA_MVLEAN1": "1", "NBA_MVLEAN1_FROM": "2026-10-01T00:00:00Z"},
+    {"NBA_STATS8": "1"},
+    {"SPORTS_PP_ONESIDED": "1", "SPORTS_PP_ONESIDED_FROM": "2026-10-21T00:00:00Z"},
+    {"SPORTS_LATEST_LINE": "1"},
+    {"SPORTS_LATEST_LINE": "0"},
+])
+def test_every_record_flag_flipped_on_a_warm_cache_stays_identical(season, monkeypatch, flags):
+    _same(monkeypatch)
+    for k, v in flags.items():
+        monkeypatch.setenv(k, v)
+    _same(monkeypatch)
+    if "SPORTS_PP_ONESIDED_FROM" in flags:              # the FROM date alone moved
+        monkeypatch.setenv("SPORTS_PP_ONESIDED_FROM", "2026-10-25T00:00:00Z")
+        _same(monkeypatch, reads=6)
+    for k in flags:
+        monkeypatch.delenv(k)
+    _same(monkeypatch)
 
 
 def test_a_fill_stopped_by_its_budget_keeps_the_last_file_and_resumes(season, monkeypatch):
