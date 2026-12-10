@@ -295,8 +295,15 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
     if served is not None:
         if bg is not None:
             ctx = contextvars.copy_context()           # the request's smoke namespace travels with its refresh
-            threading.Thread(target=ctx.run, args=(_lead_quietly, key, compute, ttl, bg, stale),
-                             name="shared-refresh", daemon=True).start()
+            try:
+                threading.Thread(target=ctx.run, args=(_lead_quietly, key, compute, ttl, bg, stale),
+                                 name="shared-refresh", daemon=True).start()
+            except BaseException:                       # rel-1210b review: no thread (e.g. "can't start new thread" under load)
+                with _RG:                               # -> give the key back, or no refresh ever starts and callers past the
+                    if _INFLIGHT.get(key) is bg:        # stale window wait on an event nobody sets; the stale answer stands
+                        _INFLIGHT.pop(key, None)
+                bg.failed = None
+                bg.set()
         return served
     if failed is not None:
         return _raise_or_return(failed)

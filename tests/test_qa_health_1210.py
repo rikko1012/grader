@@ -82,6 +82,30 @@ def test_a_failed_refresh_keeps_the_last_answer_for_the_stale_window(fresh_store
         server.shared(key, compute, ttl=30, stale=270)
 
 
+
+def test_a_refresh_thread_that_cannot_start_gives_the_key_back(fresh_store, monkeypatch):
+    """rel-1210b review: Thread.start() raising (no threads left under load) left the key claimed in _INFLIGHT with an event nobody
+    sets: no later refresh, and callers past the stale window parked. Now the claim is undone and the stale answer still goes out."""
+    real = server.threading.Thread
+
+    class NoStart(real):
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    key = ("qa_swr_nothread",)
+    server.shared(key, lambda: (200, b'{"n":1}'), ttl=30, stale=270)
+    _age(key, 31)
+    monkeypatch.setattr(server.threading, "Thread", NoStart)
+    assert server.shared(key, lambda: (200, b'{"n":2}'), ttl=30, stale=270) == (200, b'{"n":1}')   # the stale answer, no 500
+    assert key not in server._INFLIGHT                                  # the claim was given back
+    monkeypatch.setattr(server.threading, "Thread", real)
+    assert server.shared(key, lambda: (200, b'{"n":3}'), ttl=30, stale=270) == (200, b'{"n":1}')
+    for _ in range(100):                                                # a later caller does start the refresh
+        if key not in server._INFLIGHT and server._RESULTS[key][2] == b'{"n":3}':
+            break
+        time.sleep(0.02)
+    assert server.shared(key, lambda: (200, b'{"n":4}'), ttl=30, stale=270) == (200, b'{"n":3}')
+
 def test_without_stale_nothing_changes(fresh_store):
     n = []
     key = ("qa_plain",)
