@@ -4719,6 +4719,12 @@ def build_stamp(body):
         return out
 
 
+SITE_ICONS = {"/favicon.ico": ("favicon.ico", "image/x-icon"), "/favicon-48.png": ("favicon-48.png", "image/png"),
+              "/favicon-96.png": ("favicon-96.png", "image/png"), "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
+              "/icon-192.png": ("icon-192.png", "image/png"), "/icon-512.png": ("icon-512.png", "image/png"),
+              "/site.webmanifest": ("site.webmanifest", "application/manifest+json")}
+
+
 def web_file(name):
     """A member page from memory (re-read only when the file changes) - lol.html was read from disk on every request."""
     f = WEB / name
@@ -5416,6 +5422,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if u.path in LANDING_IMAGES:
                 return self.send(200, web_file(u.path.lstrip("/")), "image/webp", {"Cache-Control": "public, max-age=86400"})
+            if u.path in SITE_ICONS:                        # favicon-1210: the brand mark for browser tabs + search results (public, any host)
+                f, ct = SITE_ICONS[u.path]
+                return self.send(200, web_file("icons/" + f), ct, {"Cache-Control": "public, max-age=604800"})
             if u.path == "/landing/og.png":                 # the link-preview image (original art, no numbers): public, cached like the screenshots
                 return self.send(200, web_file("landing/og.png"), "image/png", {"Cache-Control": "public, max-age=86400"})
             if reviews.handles_get(u.path):                 # public like /record: served before the signed-out landing gate

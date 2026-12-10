@@ -74,6 +74,7 @@ def test_the_template_without_the_upgrade_blocks_is_the_prior_template():
     s = (ROOT / "web/v3/landing-story.html").read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
     s = re.sub(r"(?s)<!--if:PRO-->.*?<!--/if:PRO-->", "", s)
     s = re.sub(r"(?s)<!--if:NOPRO-->(.*?)<!--/if:NOPRO-->", r"\1", s)
+    s = re.sub(r'<link rel="(?:icon|apple-touch-icon|manifest)"[^>]*>\n', "", s)   # favicon-1210 tags, in every mode
     assert hashlib.sha256(s.encode("utf-8")).hexdigest()[:16] == PRIOR_TEMPLATE
 
 
