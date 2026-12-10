@@ -461,6 +461,16 @@ def _settles_known(platform, league):
     return settlement_confirmed(_base_platform(platform), league)
 
 
+def _uncounted_books():
+    """books-on-1209: books collected and shown but NOT counted (market_view.EXACT_LINE_ONLY minus display_books(): Hard Rock
+    Bet without SPORTS_HARDROCK_COUNT=1). They are never exact-line book evidence either - a one-line Hard Rock market is
+    stored as a standard quote, and bd-1204 / ue-1204 must read it only when it counts (default: exactly as if it were not
+    stored, i.e. main's)."""
+    from . import market_view
+    counted = market_view.display_books()
+    return tuple(p for p in market_view.EXACT_LINE_ONLY if p not in counted)
+
+
 def exact_line_books(target, quotes, now, league=None):
     """-> {"n": families, "p_over", "p_under", "families": {family: p_over}} from qualifying prices at the target's own
     line, or {"excl": reason}: no_exact_line_price / whole_line / exchange_only / one_sided / settlement_unconfirmed /
@@ -475,9 +485,12 @@ def exact_line_books(target, quotes, now, league=None):
     own = family_of(target.get("platform"))
     seen_any, why = False, []
     fam = {}
+    uncounted = _uncounted_books()
     for q in quotes or ():
         if q is target or q.get("record_id") == target.get("record_id") and q.get("record_id"):
             continue
+        if q.get("platform") in uncounted:
+            continue                                    # books-on-1209: collected, not counted - as if not stored
         try:
             if abs(float(q.get("line")) - line) > 1e-9:
                 continue

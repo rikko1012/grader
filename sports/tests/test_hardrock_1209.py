@@ -183,14 +183,25 @@ def test_flag_off_tables_are_mains_and_flag_on_registers_the_book():
         r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=str(ROOT), timeout=120)
         assert r.returncode == 0, r.stderr[-2000:]
         return json.loads(r.stdout.strip().splitlines()[-1])
-    off = run()
+    off = run(SPORTS_HARDROCK="0")                                  # the rollback: main's tables exactly
     assert all("hardrockbet" not in x for x in off)
     assert off[1] == ["draftkings", "fanduel", "betmgm", "caesars", "betrivers", "bovada", "unibet_au", "pointsbet_au"]
     assert off[4] == ["bovada"]
     on = run(SPORTS_HARDROCK="1")
     assert "hardrockbet" in on[0] and on[1][-1] == "hardrockbet" and "hardrockbet" in on[2] and "hardrockbet" in on[3]
     assert on[4] == ["bovada"]                                       # collected and shown, not counted
+    assert run() == on                                               # books-on-1209: unset = ON (owner 2026-12-09)
     assert run(SPORTS_HARDROCK="1", SPORTS_HARDROCK_COUNT="1")[4] == ["bovada", "hardrockbet"]
+    assert run(SPORTS_HARDROCK_COUNT="1")[4] == ["bovada", "hardrockbet"]
+    assert run(SPORTS_HARDROCK="0", SPORTS_HARDROCK_COUNT="1") == off[:4] + [["bovada", "hardrockbet"]]   # no row to count
+
+
+def test_one_reader_of_the_flag_default_on():
+    from sports.books import hardrock_on
+    assert hardrock_on({}) is True and hardrock_on({"SPORTS_HARDROCK": ""}) is True and hardrock_on({"SPORTS_HARDROCK": "1"})
+    assert hardrock_on({"SPORTS_HARDROCK": "0"}) is False and hardrock_on({"SPORTS_HARDROCK": " 0 "}) is False
+    assert hr.enabled({}) is True and hr.enabled({"SPORTS_HARDROCK": "0"}) is False
+    assert hr.HardRock().configured()[0] is hr.enabled()
 
 
 def _book(platform, oid, line=20.5, over=1.80, under=2.05, variant="main"):

@@ -690,6 +690,16 @@ def _moved_offers(con, e, cand, out, raise_errors=False):
     return moved
 
 
+def settles_here(o):
+    """True when settle_league settles this stored offer: a resolved player's pick'em / Kalshi / Polymarket offer. A
+    sportsbook price is a market reference, never a settled offer: every relayed book ("oddsapi:" / "oddspapi:") and every
+    direct book feed (books/bridge.DIRECT - FanDuel, BetRivers, Bovada, Unibet AU, PointsBet AU, Hard Rock Bet).
+    books-on-1209: Bovada was missing from the old hand-written list, so its quotes were settled under "book house rules
+    (unverified)"; reading bridge.DIRECT keeps every direct book (and the next one added there) out."""
+    from .books.bridge import DIRECT
+    return not (o.player_id is None or o.platform.startswith(("oddsapi", "oddspapi")) or o.platform in DIRECT)
+
+
 def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None):
     """Settle the stored offers of this league's started games. Every game started in the last SETTLE_LOOKBACK_DAYS is
     re-read (ESPN corrects box scores). CATCH-UP (fresh 2026-10-24): an older game since SETTLE_FLOOR (or `since`)
@@ -749,10 +759,8 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
                        if any(r.participation == "played" for r in d.values())
                        and not any(r.participation == "played" for r in obs.get(pid, {}).values())}
             sts = []
-            cand = [(rid, o) for rid, o in store.offers(con, event_id=e.event_id, limit=100000)
-                    if not (o.player_id is None or o.platform.startswith(("oddsapi", "oddspapi")) or
-                            o.platform in ("fanduel", "betrivers", "unibet_au", "pointsbet_au", "hardrockbet"))]
-            # book prices (above) are market references, never settled offers
+            cand = [(rid, o) for rid, o in store.offers(con, event_id=e.event_id, limit=100000) if settles_here(o)]
+            # book prices are market references, never settled offers (settles_here)
             skip_moved = current_revision_on()
             moved = _moved_offers(con, e, cand, out, raise_errors=skip_moved)
             for rid, o in cand:

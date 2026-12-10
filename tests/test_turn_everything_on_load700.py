@@ -1,7 +1,7 @@
 """700 members at once with the running server's DEFAULT_ON applied (owner 2026-11-05 "Turn everything on": parity board fixes,
 Kelly % prefs, line history, +EV board, slip header v2) and letter containment left OFF: each member opens /me, the CS2 board, the
 +EV board, a card with its line history (line?book=...), Slip Studio's generate (PrizePicks and Underdog, CS2 and LoL), the slip
-adder, a PrizePicks slip recheck and a dfs-2 board tab (Splash or EPICK, both default ON, fed fixture offers: the poller never runs
+adder, a PrizePicks slip recheck and a dfs-2 / hs-1 board tab (Splash, EPICK or HotStreak, all default ON, fed fixture offers: the poller never runs
 here, so a live-looking feed is put in its state). No 5xx, one shared board build per window, one shared generate build per option set, PrizePicks
 payouts on the verified table, CS2 letters exactly as the grader wrote them. Fixture upstreams only.
 
@@ -27,7 +27,7 @@ from tests.test_workspace_api import env, API, records, pair, idem  # noqa: F401
 from tests.workspace_fixture import leg_of
 from tests.test_dfs_more_1209 import _cs2_offer, _cs2_on
 
-DFS2 = ("splash", "epick")
+DFS2 = ("splash", "epick", "hotstreak")
 
 GEN = [
     "generate?platform=prizepicks&type=power&picks=2&slips=8&sports=cs2",
@@ -49,7 +49,8 @@ def default_on(monkeypatch):
     server.apply_default_flags(env)
     for k, v in env.items():
         monkeypatch.setenv(k, v)
-    for k in ("SCOUT_BOOK_SPLASH", "SCOUT_DFS_SPLASH", "SCOUT_BOOK_EPICK", "SCOUT_DFS_EPICK"):   # dfs-2: production ships these ON
+    for k in ("SCOUT_BOOK_SPLASH", "SCOUT_DFS_SPLASH", "SCOUT_BOOK_EPICK", "SCOUT_DFS_EPICK",   # dfs-2: production ships these ON
+              "SCOUT_BOOK_HOTSTREAK", "SCOUT_DFS_HOTSTREAK"):                                 # hs-1 too
         assert env.get(k) == "1", k
     monkeypatch.delenv("SCOUT_LETTER_CONTAINMENT", raising=False)
     workspace_api.reset(); wb.reset(); we._FAIR.clear(); we._LEGS.clear(); lh.reset()
@@ -60,6 +61,9 @@ def default_on(monkeypatch):
         _cs2_on(monkeypatch, pid)
     bp.state("splash").update(at=now, offers=_cs2_offer("splash", 38.5, 0.52, 0.48, now))
     bp.state("epick").update(at=now, offers=_cs2_offer("epick", 38.5, 1.9, 1.9, now))
+    hs = _cs2_offer("hotstreak", 38.5, None, None, now)                     # HotStreak: its multiplier 1 / p on each side
+    hs[0].update(over=bp.hotstreak_side(0.58, False), under=bp.hotstreak_side(0.58, False))
+    bp.state("hotstreak").update(at=now, offers=hs)
     yield
     bp.reset()
 
@@ -130,10 +134,10 @@ def test_700_members_at_once_with_everything_on(big_queue, env, default_on, monk
         for p in ("me", "board", "pickem-ev", f"line?book=underdog&id={cards[i % len(cards)]}"):
             st, _ = _send(env.port, "GET", API + p, cookie)
             out.append(st)
-        pid = DFS2[i % 2]                                                          # dfs-2 board tab, both platforms
+        pid = DFS2[i % len(DFS2)]                                                  # dfs-2 / hs-1 board tab, every platform
         st, raw = _send(env.port, "GET", API + f"book-board?sport=cs2&book={pid}", cookie)
         out.append(st)
-        if st == 200 and i < 2:
+        if st == 200 and i < len(DFS2):
             xdocs[pid] = json.loads(raw)
         st, raw = _send(env.port, "GET", API + GEN[i % len(GEN)], cookie)
         out.append(st)

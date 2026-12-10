@@ -3,14 +3,17 @@
 Config, rules and payouts: book_providers.json (each rule with its source; what no source states stays unknown).
 Flags: one per provider (SCOUT_BOOK_SLEEPER, SCOUT_BOOK_DABBLE, SCOUT_BOOK_FANDUEL, SCOUT_BOOK_BETRIVERS, SCOUT_BOOK_ODDSAPI); the running
 server turns on the ones that need no key (server.DEFAULT_ON), Render "0" turns one off. Apps that refuse this server, need a login or
-a location check, or have no board that answers without an account (Betr, ParlayPlay, Boom, HotStreak, Pick6, Thrive, Fliff ...) are
+a location check, or have no board that answers without an account (Betr, ParlayPlay, Boom, Pick6, Thrive, Fliff ...) are
 listed under "blocked" in the config with the evidence: no flag, no poller, a "blocked" row on the admin coverage page.
+hs-1 (2026-12-09): HotStreak left "blocked" on the owner's partner attestation; it is a direct board like Splash / EPICK
+(SCOUT_BOOK_HOTSTREAK + SCOUT_DFS_HOTSTREAK, board_only) and the only provider that sends one extra header: its API's client
+version field (feed.version_header / feed.client_version), see poll_hotstreak.
 dfs-2 (2026-12-09): Splash and EPICK are direct pick'em boards like Sleeper / Dabble; each also needs its board flag
 (SCOUT_DFS_SPLASH / SCOUT_DFS_EPICK, config "board_flag"), and stays on its own board tab only ("board_only": never in the +EV,
 arbitrage or market-edge sheets).
 Off, nothing here runs: no thread, no request, no file.
 
-Direct feeds (Sleeper, Dabble, Splash, EPICK) are polled by one daemon thread, never by a member request, so 700 members at once cost nothing
+Direct feeds (Sleeper, Dabble, Splash, EPICK, HotStreak) are polled by one daemon thread, never by a member request, so 700 members at once cost nothing
 upstream. Each poll:
   - rate limit: no poll before poll_s since the last attempt;
   - conditional GET (If-None-Match): an unchanged answer is a 304 and is not parsed again;
@@ -29,6 +32,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import math
 import os
 import random
 import re
@@ -124,11 +128,14 @@ def _retry_after(v):
         return None
 
 
-def http_get(url, etag=None, timeout=12.0, tries=2, opener=None, sleep=time.sleep):
-    """-> (status, body bytes or None for 304, etag). Retries network errors and 5xx only; raises FetchError otherwise."""
+def http_get(url, etag=None, timeout=12.0, tries=2, opener=None, sleep=time.sleep, headers=None):
+    """-> (status, body bytes or None for 304, etag). Retries network errors and 5xx only; raises FetchError otherwise.
+    headers: extra request headers a provider's config names (HotStreak's client version field only); the User-Agent, Accept and
+    Accept-Encoding are always the repo's own and are never replaced."""
     last = None
+    extra = {k: v for k, v in (headers or {}).items() if k.lower() not in ("user-agent", "accept", "accept-encoding", "cookie")}
     for attempt in range(max(1, tries)):
-        headers = {"User-Agent": UA, "Accept": "application/json", "Accept-Encoding": "gzip"}
+        headers = {**extra, "User-Agent": UA, "Accept": "application/json", "Accept-Encoding": "gzip"}
         if etag:
             headers["If-None-Match"] = etag
         req = urllib.request.Request(url, headers=headers)
@@ -968,7 +975,337 @@ def poll_epick(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.
     return st
 
 
-POLLERS = {"sleeper": poll_sleeper, "dabble": poll_dabble, "splash": poll_splash, "epick": poll_epick}
+# -------------------------------------------------------------------------------------------------------- HotStreak
+# hs-1 (owner 2026-12-09, "Turn on all these we are partnered with all DFS & sports books" - the owner's partner attestation):
+# HotStreak's GraphQL board (api3.hotstreak.gg/graphql, plain GETs, honest repo UA, no cookies, no login). Its API answers HTTP 426
+# "You must download the new app update." unless the request names the web client's API version (X-HS3-Version, the value the
+# web app's own bundle sends: HS3_CLIENT_VERSION "8" on 2026-12-09). That one client-version field is sent, from config
+# (feed.client_version / feed.version_header, bumped without code); no other browser header is copied. A 426 is "client version
+# outdated": a long wait (outdated_backoff_s), never a retry loop.
+# Per poll: one games read (every listed game: league, start, its two opponents' team codes), then for each configured league the
+# search pages filtered to that league (the board's own sports only: NCAA shares the Basketball sport, so the league decides).
+# Each search result is one participant (one player in one game) with markets64 = base64(zlib(protobuf snapshot.Markets)): per
+# market (field 1) its id (1), category id (2) and a ladder of probabilities (3), each {line 1, over 2, under 3, suspended 4} -
+# field numbers read from the web app's own decoder. HotStreak shows a side as 1 / p (its "decimal" odds, e.g. 1.65x) or as p
+# itself (its "probability" format, round(100 p)%); a side is not pickable in its app when suspended or when 1 / p < 1. The
+# app's default line is the rung whose over and under are closest (its medianProbability); every other rung is an alternate the
+# member can slide to. Kept per market: that default line, and a compact ladder (array of line / over / under) of the rungs that
+# are not suspended within ladder_keep rungs of it - the board tab shows the rung at the PrizePicks / Underdog line when HotStreak
+# offers it (workspace_books.build via ladder_pick), else the default line.
+
+HOTSTREAK_GAMES_Q = "query games { games { id scheduledAt status league { id name } opponents { id team { abbreviation } } } }"
+HOTSTREAK_SEARCH_Q = ("query search($page: Int, $filters: SearchFilterInput) { search(page: $page, filters: $filters) "
+                      "{ totalCount results { markets64 participant { id opponentId player { id fullName } } } } }")
+
+
+class _PBError(ValueError):
+    pass
+
+
+def _pb_varint(b, i):
+    x = s = 0
+    while True:
+        if i >= len(b) or s > 63:
+            raise _PBError("varint")
+        c = b[i]
+        i += 1
+        x |= (c & 0x7F) << s
+        s += 7
+        if c < 0x80:
+            return x, i
+
+
+def _pb_fields(b):
+    """One protobuf message -> [(field number, wire type, value)]. Only wire types 0 / 1 / 2 / 5; anything else is unreadable."""
+    import struct
+    i, out = 0, []
+    while i < len(b):
+        k, i = _pb_varint(b, i)
+        f, w = k >> 3, k & 7
+        if w == 0:
+            v, i = _pb_varint(b, i)
+        elif w == 1:
+            if i + 8 > len(b):
+                raise _PBError("double")
+            v = struct.unpack("<d", b[i:i + 8])[0]
+            i += 8
+        elif w == 2:
+            n, i = _pb_varint(b, i)
+            if i + n > len(b):
+                raise _PBError("bytes")
+            v = b[i:i + n]
+            i += n
+        elif w == 5:
+            if i + 4 > len(b):
+                raise _PBError("float")
+            v = struct.unpack("<f", b[i:i + 4])[0]
+            i += 4
+        else:
+            raise _PBError(f"wire type {w}")
+        out.append((f, w, v))
+    return out
+
+
+def hotstreak_markets(b64, max_bytes):
+    """markets64 -> [(market id, category id, [(line, over, under, suspended)])]. Raises ValueError on anything unreadable
+    (bad base64, bad zlib, an answer past max_bytes once inflated, a malformed message)."""
+    import base64
+    import binascii
+    import zlib
+    try:
+        raw = base64.b64decode(b64, validate=True)
+        z = zlib.decompressobj()
+        data = z.decompress(raw, max_bytes)
+        if z.unconsumed_tail:
+            raise _PBError("markets past the size cap")
+    except (binascii.Error, zlib.error, TypeError) as e:
+        raise _PBError(type(e).__name__) from e
+    out = []
+    for f, w, v in _pb_fields(data):
+        if f != 1 or w != 2:
+            continue
+        mid, cat, rungs = None, None, []
+        for ff, ww, vv in _pb_fields(v):
+            if ff == 1 and ww == 2:
+                mid = vv.decode("utf-8", "strict")
+            elif ff == 2 and ww == 2:
+                cat = vv.decode("utf-8", "strict")
+            elif ff == 3 and ww == 2:
+                r = {1: None, 2: None, 3: None, 4: 0}
+                for a, wa, x in _pb_fields(vv):
+                    if a in (1, 2, 3) and wa == 1:
+                        r[a] = x
+                    elif a == 4 and wa == 0:
+                        r[4] = x
+                rungs.append((r[1], r[2], r[3], bool(r[4])))
+        out.append((mid, cat, rungs))
+    return out
+
+
+def _gid_num(gid, kind):
+    """'Z2lkOi8vaHMzL0NhdGVnb3J5LzEy' (base64 of 'gid://hs3/Category/12') -> '12'; None unless it is exactly that form."""
+    import base64
+    import binascii
+    try:
+        s = base64.b64decode(str(gid) + "=" * (-len(str(gid)) % 4), validate=True).decode("ascii")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    pre = f"gid://hs3/{kind}/"
+    n = s[len(pre):] if s.startswith(pre) else ""
+    return n if n.isdigit() else None
+
+
+def hotstreak_side(p, suspended):
+    """One side of one rung as the board stores it: HotStreak's per-pick multiplier 1 / p in "payout" (its app's own number).
+    Not offered when the rung is suspended, p is missing / not positive, or 1 / p < 1 (HotStreak disables that button)."""
+    ok = not suspended and isinstance(p, float) and math.isfinite(p) and p > 0 and 1.0 / p >= 1.0
+    return {"offered": ok, "payout": round(1.0 / p, 4) if ok else None, "price": None}
+
+
+def ladder_pick(o, lines):
+    """The rung of a HotStreak offer to show beside a board record: the first of `lines` (the board's standard PrizePicks /
+    Underdog lines of that player and stat, preferred platform first) that the kept ladder lists, else the default line.
+    -> a new offer dict (the shared state offer is never changed) with that rung's line and sides, and "rung": "board" | "main"."""
+    lad = o.get("ladder")
+    rungs = {}
+    if lad is not None:
+        for i in range(0, len(lad) - 2, 3):
+            rungs.setdefault(lad[i], (lad[i + 1], lad[i + 2]))
+    for ln in lines:
+        try:
+            x = float(ln)
+        except (TypeError, ValueError):
+            continue
+        if x in rungs:
+            ov, un = rungs[x]
+            ov = None if math.isnan(ov) else ov
+            un = None if math.isnan(un) else un
+            return dict(o, line=x, over=hotstreak_side(ov, False), under=hotstreak_side(un, False), rung="board")
+    return dict(o, rung="main")
+
+
+def parse_hotstreak(doc, now, stats, sport, opponents, team_codes, ladder_keep=20, max_bytes=2_000_000, seen=None):
+    """One search page -> (offers, skipped counts). Pure: no network, no clock. opponents = {opponent id: {"game", "start",
+    "status", "league", "team", "teams"}} from the games read (only this league's games). seen = participant / category pairs
+    already read this poll."""
+    from array import array
+    offers, skipped = [], {}
+    seen = set() if seen is None else seen
+
+    def skip(why, n=1):
+        skipped[why] = skipped.get(why, 0) + n
+    s = ((doc.get("data") or {}).get("search") if isinstance(doc, dict) and isinstance(doc.get("data"), dict) else None)
+    if not isinstance(s, dict) or not isinstance(s.get("results"), list) or (isinstance(doc, dict) and doc.get("errors")):
+        skip("unreadable page")
+        return offers, skipped
+    smap = stats.get(sport) or {}
+    codes = team_codes.get(sport) or {}
+    for res in s["results"]:
+        try:
+            if not isinstance(res, dict):
+                skip("unreadable result"); continue
+            part = res.get("participant") or {}
+            pl = part.get("player") or {}
+            name = pl.get("fullName")
+            if not isinstance(name, str) or not norm(name):
+                skip("no player name"); continue
+            g = opponents.get(part.get("opponentId"))
+            if g is None:
+                skip("game not listed"); continue
+            if g["status"] != "pregame" or g["start"] is None or g["start"] <= now:
+                skip("not open before the game"); continue
+            b64 = res.get("markets64")
+            if not isinstance(b64, str) or not b64:
+                skip("no markets"); continue
+            try:
+                markets = hotstreak_markets(b64, max_bytes)
+            except (ValueError, UnicodeDecodeError):
+                skip("unreadable markets"); continue
+            team = codes.get(g["team"], g["team"])
+            for mid, cat, rungs in markets:
+                n = _gid_num(cat, "Category")
+                mapped = smap.get(n) if n else None
+                if not mapped:
+                    skip(f"unmapped stat: {sport} {n or '?'}"[:60]); continue
+                key = (part.get("id"), n)
+                if key in seen:
+                    skip("market listed twice"); continue
+                seen.add(key)
+                both = [r for r in rungs if isinstance(r[0], float) and math.isfinite(r[0]) and isinstance(r[1], float) and isinstance(r[2], float)]
+                if not both:
+                    skip("no ladder"); continue
+                # HotStreak's own default line: the rung whose two probabilities are closest (first one on a tie, as its app)
+                main = min(both, key=lambda r: abs(r[1] - r[2]))
+                lad = sorted({r[0]: r for r in rungs if isinstance(r[0], float) and math.isfinite(r[0])}.values(), key=lambda r: r[0])
+                at = next(i for i, r in enumerate(lad) if r[0] == main[0])
+                keep = array("d")
+                for r in lad[max(0, at - ladder_keep):at + ladder_keep + 1]:
+                    if r[3]:
+                        continue                          # a suspended rung cannot be picked in the app: never shown
+                    keep.extend((r[0], r[1] if isinstance(r[1], float) else math.nan, r[2] if isinstance(r[2], float) else math.nan))
+                over, under = hotstreak_side(main[1], main[3]), hotstreak_side(main[2], main[3])
+                if not (over["offered"] or under["offered"] or len(keep)):
+                    skip("every rung suspended"); continue
+                offers.append({"provider": "hotstreak", "book": "hotstreak", "sport": sport, "raw_stat": n, "stat": mapped[0],
+                               "period": mapped[1], "subject_id": str(pl.get("id") or ""), "player": name, "player_norm": norm(name),
+                               "team": team, "team_norm": norm(team), "game_id": str(g["game"]), "line": main[0],
+                               "over": over, "under": under, "source_at": None, "observed_at": now,
+                               "event_teams": sorted({norm(codes.get(t, t)) for t in g["teams"]} - {""}), "event_start": g["start"],
+                               "ladder": keep, "market_id": str(mid or "")})
+        except (TypeError, ValueError, KeyError, AttributeError, StopIteration):
+            skip("unreadable result")
+    return offers, skipped
+
+
+def hotstreak_games(doc, leagues):
+    """The games read -> ({league name: league id}, {opponent id: game facts}) for the configured leagues only. ValueError when
+    the answer is not a games list."""
+    gs = ((doc.get("data") or {}).get("games") if isinstance(doc, dict) and isinstance(doc.get("data"), dict) else None)
+    if not isinstance(gs, list) or (isinstance(doc, dict) and doc.get("errors")):
+        raise ValueError("unreadable games")
+    ids, opp = {}, {}
+    for g in gs:
+        try:
+            lg = (g.get("league") or {})
+            if lg.get("name") not in leagues:
+                continue
+            ids.setdefault(lg["name"], lg.get("id"))
+            ops = [o for o in g.get("opponents") or [] if isinstance(o, dict)]
+            teams = [str((o.get("team") or {}).get("abbreviation") or "") for o in ops]
+            for o, t in zip(ops, teams):
+                if o.get("id"):
+                    opp[o["id"]] = {"game": g.get("id"), "start": _iso_ts(g.get("scheduledAt")), "status": g.get("status"),
+                                    "league": lg["name"], "team": t, "teams": teams}
+        except (TypeError, AttributeError, KeyError):
+            continue
+    return ids, opp
+
+
+def _hs_url(feed, query, variables=None, op=None):
+    import urllib.parse
+    q = {"query": query}
+    if variables is not None:
+        q["variables"] = json.dumps(variables, separators=(",", ":"))
+    if op:
+        q["operationName"] = op
+    return feed["graphql_url"] + "?" + urllib.parse.urlencode(q)
+
+
+def poll_hotstreak(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=time.time):
+    """One scheduled HotStreak poll: the games read, then each configured league's search pages inside poll_budget_s. Returns the
+    provider state. Never raises: a 426 (client version outdated), a refusal, an unreadable answer or any other bad answer is
+    on_failure (backoff; the last good lines stay until stale). Holds only the parsed offers and their compact ladders."""
+    pid = "hotstreak"
+    p = providers()[pid]
+    feed, st = p["feed"], state(pid)
+    now = clock() if now is None else now
+    if not due(st, feed, now):
+        return st
+    st["attempt_at"] = now
+    over_budget = _over_budget(feed, clock)
+    kw = {"timeout": feed["timeout_s"], "tries": feed["tries"], "headers": {feed["version_header"]: str(feed["client_version"])}}
+    offers, skipped, seen = [], {}, set()
+    try:
+        st["requests"] += 1
+        _, raw, _ = fetch(_hs_url(feed, HOTSTREAK_GAMES_Q, op="games"), **kw)
+        doc = _json(raw)
+        del raw
+        league_ids, opponents = hotstreak_games(doc, feed["leagues"])
+        del doc
+        for league, sport in feed["leagues"].items():
+            lid = league_ids.get(league)
+            if not lid:
+                skipped[f"no games listed: {sport}"] = 1
+                continue
+            opp, got = {k: v for k, v in opponents.items() if v["league"] == league}, 0
+            for page in range(1, feed["max_pages_per_league"] + 1):
+                if over_budget():
+                    raise FetchError("time budget")
+                sleep(feed["page_gap_s"])
+                st["requests"] += 1
+                _, raw, _ = fetch(_hs_url(feed, HOTSTREAK_SEARCH_Q, {"page": page, "filters": {"league": lid, "activeMarketsOnly": True}},
+                                          "search"), **kw)
+                doc = _json(raw)
+                del raw
+                o, sk = parse_hotstreak(doc, now, p["stats"], sport, opp, feed.get("team_codes") or {}, feed["ladder_keep"],
+                                        feed["max_markets_bytes"], seen)
+                if sk.get("unreadable page"):
+                    raise FetchError("unreadable answer")   # never a success with no lines: the last good lines stay until stale
+                offers.extend(o)
+                for k, v in sk.items():
+                    skipped[k] = skipped.get(k, 0) + v
+                res = doc["data"]["search"]
+                n, total = len(res.get("results") or []), res.get("totalCount")
+                del doc
+                got += n
+                if not n or not isinstance(total, int) or got >= total:
+                    break
+            else:
+                skipped[f"over the page cap: {sport}"] = 1
+    except FetchError as e:
+        if e.status == 426:
+            # the API wants a newer client version: say so, wait long, never retry in a loop (bump feed.client_version)
+            on_failure(st, feed, now, FetchError("client version outdated (HTTP 426)", 426, e.retry_after))
+            wait = feed.get("outdated_backoff_s", feed["backoff_max_s"])
+            st.update(backoff_until=max(st["backoff_until"], now + wait), next_at=max(st["next_at"], now + wait))
+        else:
+            on_failure(st, feed, now, e)
+        return st
+    except ValueError:
+        on_failure(st, feed, now, FetchError("unreadable answer"))
+        return st
+    except Exception as e:                    # noqa: BLE001 - any other bad answer is a failure with backoff, never a raise
+        on_failure(st, feed, now, FetchError(f"unreadable answer ({type(e).__name__})"))
+        return st
+    if len(offers) > feed["max_offers"]:
+        skipped["over the row cap"] = len(offers) - feed["max_offers"]
+        offers = offers[:feed["max_offers"]]
+    st.update(offers=offers, skipped=skipped, parsed_at=now)
+    on_success(st, feed, now)
+    return st
+
+
+POLLERS = {"sleeper": poll_sleeper, "dabble": poll_dabble, "splash": poll_splash, "epick": poll_epick, "hotstreak": poll_hotstreak}
 
 
 def offers(pid, sport=None, now=None):

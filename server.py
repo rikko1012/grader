@@ -4963,6 +4963,35 @@ def ui_next_default():
     env change applies without a deploy. A member's own choice (/preview/current, /preview/next) still wins over the default either way."""
     return os.environ.get("UI_NEXT", "").strip().lower() in ("1", "true", "on", "yes")
 _UPGRADE_MEMO = {}                                      # (id(page bytes), name, tokens) -> (page bytes, upgraded page)
+POTD_ROUTE = "/upgrade/potd.js"                         # potd-1 (SCOUT_POTD): the Pick of the Day view's script; off = unknown route
+_POTD_MEMO = {}                                         # id(upgraded page) -> (upgraded page, page with the POTD script)
+_POTD_TAG = b'<script src="/upgrade/potd.js" defer></script>'
+
+
+def potd_on():
+    return os.environ.get("SCOUT_POTD", "").strip() == "1"
+
+
+def potd_page(key, body):
+    """potd-1: (key, body) of an upgraded member page with the Pick of the Day script added before </body>, under its own cache key.
+    SCOUT_POTD off = (key, body) exactly as given (same bytes, same key). Memoised per page OBJECT with a single flight, as
+    upgrade_page is (send_shared keys its ETag + gzip by body identity)."""
+    if not potd_on() or not isinstance(body, bytes):
+        return key, body
+    k2 = None if key is None else tuple(key) + ("potd",)
+    hit = _POTD_MEMO.get(id(body))
+    if hit is not None and hit[0] is body:
+        return k2, hit[1]
+    with _UPGRADE_LOCK:
+        hit = _POTD_MEMO.get(id(body))
+        if hit is not None and hit[0] is body:
+            return k2, hit[1]
+        j = body.rfind(b"</body>")
+        out = body[:j] + _POTD_TAG + body[j:] if j >= 0 else body
+        if len(_POTD_MEMO) > 24:
+            _POTD_MEMO.clear()
+        _POTD_MEMO[id(body)] = (body, out)
+        return k2, out
 _UPGRADE_LOCK = threading.Lock()
 UI_TOKENS_ROUTE = "/upgrade/tokens.css"                 # SCOUT_UI_TOKENS=1 only; off = the unknown-route answer
 PICKEM_EV_ROUTE = "/upgrade/ev.js"                      # SCOUT_PICKEM_EV=1 only (the +EV board's page script); off = unknown route
@@ -5493,23 +5522,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_shared(("upgrade", "upgrade-tokens.css"), 200, web_file("upgrade-tokens.css"), "text/css; charset=utf-8", keep=600)
             if u.path == PICKEM_EV_ROUTE and os.environ.get("SCOUT_PICKEM_EV", "").strip() == "1" and self._upgrade_on(q):
                 return self.send_shared(("upgrade", "upgrade-ev.js"), 200, web_file("upgrade-ev.js"), "text/javascript; charset=utf-8", keep=600)
+            if u.path == POTD_ROUTE and potd_on() and self._upgrade_on(q):      # potd-1: off = the unknown-route answer below
+                return self.send_shared(("upgrade", "upgrade-potd.js"), 200, web_file("upgrade-potd.js"), "text/javascript; charset=utf-8", keep=600)
             if u.path.startswith(UPGRADE_API) and self._upgrade_on(q):
                 return self._workspace_api("GET", u.path, q, prefix=UPGRADE_API)
             if u.path in ("/", "/index.html"):
                 if self._sports_on("/sports"):                          # sports nav link: SPORTS_UI only (else unchanged)
                     if self._upgrade_on(q):
-                        return self.send_shared(*self._v3(("page", "index", "sports", "upgrade"), upgrade_page(sports_nav(page()), "cs2"), "cs2"), "text/html; charset=utf-8", keep=600)
+                        return self.send_shared(*self._v3(*potd_page(("page", "index", "sports", "upgrade"), upgrade_page(sports_nav(page()), "cs2")), "cs2"), "text/html; charset=utf-8", keep=600)
                     return self.send_shared(*self._v3(("page", "index", "sports"), sports_nav(page()), "cs2"), "text/html; charset=utf-8", keep=600)
                 if self._upgrade_on(q):
-                    return self.send_shared(*self._v3(("page", "index", "upgrade"), upgrade_page(page(), "cs2"), "cs2"), "text/html; charset=utf-8", keep=600)
+                    return self.send_shared(*self._v3(*potd_page(("page", "index", "upgrade"), upgrade_page(page(), "cs2")), "cs2"), "text/html; charset=utf-8", keep=600)
                 return self.send_shared(*self._v3(("page", "index"), page(), "cs2"), "text/html; charset=utf-8", keep=600)
             if u.path == "/lol" and lol_public():                       # the member LoL page (owner's release switch)
                 if self._sports_on("/sports"):
                     if self._upgrade_on(q):
-                        return self.send_shared(*self._v3(("page", "lol", "sports", "upgrade"), upgrade_page(sports_nav(build_stamp(web_file("lol.html"))), "lol"), "lol"), "text/html; charset=utf-8", keep=600)
+                        return self.send_shared(*self._v3(*potd_page(("page", "lol", "sports", "upgrade"), upgrade_page(sports_nav(build_stamp(web_file("lol.html"))), "lol")), "lol"), "text/html; charset=utf-8", keep=600)
                     return self.send_shared(*self._v3(("page", "lol", "sports"), sports_nav(build_stamp(web_file("lol.html"))), "lol"), "text/html; charset=utf-8", keep=600)
                 if self._upgrade_on(q):
-                    return self.send_shared(*self._v3(("page", "lol", "upgrade"), upgrade_page(build_stamp(web_file("lol.html")), "lol"), "lol"), "text/html; charset=utf-8", keep=600)
+                    return self.send_shared(*self._v3(*potd_page(("page", "lol", "upgrade"), upgrade_page(build_stamp(web_file("lol.html")), "lol")), "lol"), "text/html; charset=utf-8", keep=600)
                 return self.send_shared(*self._v3(("page", "lol"), build_stamp(web_file("lol.html")), "lol"), "text/html; charset=utf-8", keep=600)
             if u.path == "/api/lol/board" and lol_public():
                 if not self.allowed():
@@ -7029,7 +7060,7 @@ class Handler(BaseHTTPRequestHandler):
         if code == 200 and u.path in ("/sports", "/sports/", "/sports/results"):
             body = build_stamp(body)                    # the build id in its head (no commit set = unchanged)
         if code == 200 and u.path in ("/sports", "/sports/", "/sports/results") and self._upgrade_on(q):
-            body = upgrade_page(body, "sports-results" if u.path == "/sports/results" else "sports")
+            body = potd_page(None, upgrade_page(body, "sports-results" if u.path == "/sports/results" else "sports"))[1]
         if code == 200 and u.path in ("/sports", "/sports/", "/sports/results") and isinstance(body, bytes) and self._v3_on():
             body = ui_v3.page(body, "sports-results" if u.path == "/sports/results" else "sports")      # v3: styling only
         return self.send(code, body, ctype, hdrs)
@@ -7345,6 +7376,13 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               "SCOUT_RECORD_RELIABILITY", "SCOUT_RECORD_STATUS", "SCOUT_CLOSING_LINES", "SCOUT_ALERT_DEEPLINK",
               # Phase 4, no keys needed (owner: "why do i have to turn them on in render")
               "SCOUT_BOOK_SLEEPER", "SCOUT_BOOK_DABBLE", "SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS", "SCOUT_MARKET_TOOLS",
+              # owner 2026-12-09 "Turn on all these we are partnered with all DFS & sports books" (books-on-1209): every
+              # keyless, unpaid sportsbook whose feed answered a plain honest request that day. DraftKings (ESPN-reported
+              # rows), Unibet AU and Bovada already followed SCOUT_BOOK_FANDUEL (config default_flag) - now their own
+              # default; Hard Rock Bet is new (rows come from the sports service, SPORTS_HARDROCK). Render "0" on one
+              # turns that book off. Not here: SCOUT_BOOK_POINTSBET_AU (its feed answered 403, Cloudflare) and
+              # SCOUT_BOOK_ODDSAPI (paid feed).
+              "SCOUT_BOOK_DRAFTKINGS", "SCOUT_BOOK_UNIBET_AU", "SCOUT_BOOK_BOVADA", "SCOUT_BOOK_HARDROCK",
               "SCOUT_GENIE_PERSONA", "SCOUT_ADMIN_COVERAGE",
               # owner 2026-12-09 "I need more DFS boards" (dfs-1, dfs_platforms.py): Sleeper / Dabble rows graded by the PrizePicks /
               # Underdog rules on their own board tab, never on a slip; a side its own payout prices past 65% is held (cap-3). Render "0" on
@@ -7353,6 +7391,9 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # owner 2026-12-09 "I need more DFS boards" (dfs-2): the Splash and EPICK boards. Each needs its poller flag AND its
               # board flag; Render "0" on either is the rollback (that platform then does not exist on this server)
               "SCOUT_BOOK_SPLASH", "SCOUT_DFS_SPLASH", "SCOUT_BOOK_EPICK", "SCOUT_DFS_EPICK",
+              # owner 2026-12-09 "Turn on all these we are partnered with all DFS & sports books" (hs-1): the HotStreak board,
+              # the same two flags; Render "0" on either is the rollback
+              "SCOUT_BOOK_HOTSTREAK", "SCOUT_DFS_HOTSTREAK",
               # owner 2026-11-05 "Turn everything on": competitor-spec board fixes, line history, +EV board, slip header v2.
               # SCOUT_PARITY_PREFS = Kelly sizing as a % of bankroll (display only, never a grader stake).
               "SCOUT_PARITY_EDGE", "SCOUT_PARITY_EV_BAND", "SCOUT_PARITY_HIT_SAMPLES", "SCOUT_PARITY_HIT_SORT",
@@ -7368,6 +7409,9 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               "SCOUT_LINE_USUAL",
               # owner 2026-11-30 tm-1: the v3 CS2 card's two-map BO3 history (two_map_history.py; display only, never a grade input)
               "SCOUT_TWO_MAP_HISTORY",
+              # owner 2026-12-09 "Add a POTD tab to each sport like how we post POTD's on x and TikTok" (potd.py): one frozen Pick of
+              # the Day per sport per Central day from saved forecasts; display only. Render "0" = no route, no script, no thread work
+              "SCOUT_POTD",
               # owner 2026-12-10 "Now improve our SEO for propsgrader.com" (seo-1210, seo.py): canonical brand domain, robots /
               # sitemap / icons, landing JSON-LD, per-sport public pages, X-Robots-Tag. Render "0" restores main's bytes on every route
               "SCOUT_SEO")
@@ -7438,6 +7482,9 @@ if __name__ == "__main__":
     threading.Thread(target=lol_center_supervise, daemon=True, name="lol-center").start()
     import workspace_alerts
     workspace_alerts.start(sys.modules[__name__])
+    # potd-1 (SCOUT_POTD): the Pick of the Day pass - chooses, freezes and settles each sport's POTD from the boards' own snapshots,
+    # every few minutes, never on a member request (the route reads the frozen store only). Off = the thread idles.
+    __import__("potd").start(sys.modules[__name__], ready=lambda: WARM_START["finished"])
     # lc-1: the CS2 / LoL letter containment check, its own thread (reads the stored P1 export and the LoL worker's
     # learning.json every 6 h; requests only read the cached state)
     letter_containment.start(sys.modules[__name__], DATA_DIR)

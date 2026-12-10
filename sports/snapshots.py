@@ -566,6 +566,16 @@ def status_label(e, now):
     return STATUS_LABELS.get(st, st.replace("_", " ").capitalize())
 
 
+def book_list_only(o):
+    """books-on-1209 review: a ladder rung of a book counted only at a target's exact line (market_view.EXACT_LINE_ONLY -
+    Hard Rock Bet lists ~14 two-sided lines a market, up to ~60) is read in its row's book list only (market_view.book_list
+    via row_items: its rung nearest the pick'em line, counted only at that exact line with SPORTS_HARDROCK_COUNT=1). It is
+    never a row quote, market-view target, player-file line or card-ladder line: as quotes, every rung got a graded signal
+    and an `at` entry (~5,900 rungs, ~+2 MB on an NFL board on 2026-12-09). A row it alone would open is not created.
+    Bovada's rungs stay quotes exactly as on main; with SPORTS_HARDROCK=0 no such offer exists (board = main's bytes)."""
+    return o.platform in market_view.EXACT_LINE_ONLY and capabilities.variant_of(o) == "ladder_rung"
+
+
 def offer_view(rid, o, meta):
     ok, why = capabilities.gate(o)
     return {"record_id": rid, "platform": o.platform, "offer_id": o.offer_id, "line": o.line,
@@ -1005,6 +1015,9 @@ def build(con, league, now=None, base=None, history=True, results=True):
         if not o.player_id or not o.stat:
             continue
         key = f"{o.event_id}|{o.player_id}|{o.stat}|{o.scope}"
+        if book_list_only(o):
+            row_items[key].append((rid, o, m))          # the row's book list reads it; never a row quote / target
+            continue
         row = markets_rows.get(key)
         if row is None:
             p = players.get(o.player_id)

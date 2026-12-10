@@ -39,16 +39,19 @@ import copy
 import os
 
 VERSION = "dfs-1"
-PLATFORMS = ("sleeper", "dabble", "splash", "epick")
+PLATFORMS = ("sleeper", "dabble", "splash", "epick", "hotstreak")
 # dfs-2 (owner 2026-12-09, "I need more DFS boards"): Splash and EPICK boards. Their SCOUT_DFS_<KEY> is also the provider's
 # board_flag (book_providers.enabled): off, the platform does not exist on this server. The running server turns both of each
 # platform's flags on (server.DEFAULT_ON); Render "0" is the rollback. Graded by the same rules as Sleeper / Dabble below, plus
 # the same 65% price hold (price_held).
-FLAG = {"sleeper": "SCOUT_DFS_SLEEPER", "dabble": "SCOUT_DFS_DABBLE", "splash": "SCOUT_DFS_SPLASH", "epick": "SCOUT_DFS_EPICK"}
+FLAG = {"sleeper": "SCOUT_DFS_SLEEPER", "dabble": "SCOUT_DFS_DABBLE", "splash": "SCOUT_DFS_SPLASH", "epick": "SCOUT_DFS_EPICK",
+        # hs-1 (owner 2026-12-09 "Turn on all these"): HotStreak, the same two-flag rule as Splash / EPICK
+        "hotstreak": "SCOUT_DFS_HOTSTREAK"}
 _ON = ("1", "true", "on", "yes")
 P_MIN, P_MAX = 0.001, 0.999          # chances are shown 0.1% - 99.9%: a read outside that range is never graded
 HOLD_VERSION = "dfs-1-price"
-PRICE_FIELD = {"sleeper": "payout", "dabble": "price"}   # the per-side number book_providers reads for each platform
+PRICE_FIELD = {"sleeper": "payout", "dabble": "price",   # the per-side number book_providers reads for each platform
+               "hotstreak": "payout"}                    # hs-1: HotStreak's multiplier 1 / p (own_implied = p, its published probability)
 
 
 def flag_on(pid):
