@@ -393,6 +393,65 @@ def _recs_of(s, props, x):
     return recs
 
 
+# bt-1210 (QA 2026-12-10 books-2; SCOUT_BOOK_TAB_OWN, default on, "0" = main's tab exactly). A sportsbook tab (FanDuel,
+# BetRivers, Unibet AU, Bovada ...) showed the PrizePicks / Underdog base grade copied onto the book's line, so the tab and the All
+# board disagreed on side, letter and chance for the same book and line, and it showed letters on prices the All board holds as
+# "Price too old" (po-1204). With the flag on a tab row reads the All board's OWN record of that book and line (its side, chance,
+# letter, stake and every hold, exactly as the All board prints it); a quote the board has no record of (the board's row cap left it
+# out) gets the same po-1204 price-age hold at the same limit and text (workspace_sports' constants, one copy). Nothing is graded here.
+OWN_VERSION = "bt-1210"
+PRICE_OLD_SHORT = "Price too old"                 # = workspace_sports.HOLD_SHORT["price_old"]
+
+
+def own_on():
+    import os
+    return os.environ.get("SCOUT_BOOK_TAB_OWN", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def own_records(s, pid):
+    """{(platform, event, player key, stat, scope, line): [index rows]} of this book's own records on the sports board."""
+    out = {}
+    for (plat, _), x in (s.get("index") or {}).items():
+        if plat in PICKEM or not platform_of(pid, plat) or not x.get("rec"):
+            continue
+        line = x.get("l")
+        if line is None:
+            try:
+                line = json.loads(x["rec"])["offer"].get("line")
+            except (KeyError, TypeError, ValueError):
+                continue
+        out.setdefault((plat, x.get("e"), x.get("pkey"), x.get("st"), x.get("scope"), line), []).append(x)
+    return out
+
+
+def use_own(r, xs, variant=None):
+    """bt-1210: the board's own record of this book and line replaces the derived read (scout + market chance), in place. The
+    derived envelope (offer id, extra, slip: False, history) stays, so the card and the not-addable rule are unchanged."""
+    x = next((y for y in xs if y.get("variant") == variant), xs[0])
+    own = json.loads(x["rec"])
+    r["scout"] = copy.deepcopy(own["scout"])
+    r["market_chance"] = own.get("market_chance")
+    r["extra"].update(line_chance=False, own_record=True)
+    return r
+
+
+def price_old(r, seen, now):
+    """bt-1210: po-1204's price-age hold on a derived book row the board has no record of, in place (= workspace_sports
+    price_age_hub + withhold_record: no side, letter, stake or chance; projection kept). -> True when held."""
+    import workspace_sports as ws
+    if not ws.price_age_hub_on() or seen is None or now - seen <= ws.price_max_age_s():
+        return False
+    s_ = r["scout"]
+    for k in ("letter_held", "units_model", "shown", "chance_basis", "offer_fact", "no_stake", "featured", "line_chance"):
+        s_.pop(k, None)
+    s_.update(side=None, p_side=None, p_over=None, p_under=None, p_push=None, grade=None, units=None, stake_reason=None,
+              chance_withheld=True, hold={"label": ws.HOLD_LABEL, "reason": ws.PRICE_AGE_TEXT, "short": PRICE_OLD_SHORT},
+              validation={"kind": "research", "label": ws.HOLD_LABEL, "detail": ws.PRICE_AGE_TEXT},
+              read_rev="x-" + _sha(s_.get("read_rev"), ws.PRICE_AGE_VERSION)[:16])
+    r["extra"]["line_chance"] = False
+    return True
+
+
 def display_book_quotes(s, pid):
     """Include a book's own board quotes, not just its nearest pick'em comparison.
 
@@ -470,6 +529,7 @@ def build(srv, sport, pid, now=None):
         quotes, props = display_book_quotes(s, pid)
         read = reader(srv, sport, s)
         newest = None
+        own = own_records(s, pid) if own_on() else None
         for k, b, x in quotes:
             cov["offers"] += 1
             t = _ts(b.get("seen_at"))
@@ -485,6 +545,12 @@ def build(srv, sport, pid, now=None):
             over = {"offered": _num(b.get("over")) is not None, "payout": _num(b.get("over")), "price": _num(b.get("over"))}
             under = {"offered": _num(b.get("under")) is not None, "payout": _num(b.get("under")), "price": _num(b.get("under"))}
             r = derive(pid, label, kind, sport, got, b.get("line"), over, under, None, t, k, read=read, variant=b.get("variant"))
+            if own is not None:                    # bt-1210: the All board's own read of this book and line, else po-1204's age hold
+                if own.get(k):
+                    use_own(r, own[k], b.get("variant"))
+                    cov["own_record"] = cov.get("own_record", 0) + 1
+                elif price_old(r, t, now):
+                    cov["price_old"] = cov.get("price_old", 0) + 1
             plat = b.get("platform")
             if plat != pid:                        # The Odds API: each book keeps its own name
                 r["offer"]["platform_label"] = (b.get("platform_label") or plat) + " · The Odds API"
@@ -807,7 +873,8 @@ def board(srv, sport, pid):
         return st, body
     import dfs_platforms
     import units_all
-    return srv.shared(("ws_books", sport, pid, units_all.key()) + dfs_platforms.key(pid), compute, ttl=TTL)     # ua-1 / dfs-1 change the copied records
+    # bt-1210 rollback (SCOUT_BOOK_TAB_OWN=0) builds under its own key, so a toggle never serves the other copy
+    return srv.shared(("ws_books", sport, pid, units_all.key()) + (() if own_on() else ("own-off",)) + dfs_platforms.key(pid), compute, ttl=TTL)     # ua-1 / dfs-1 change the copied records
 
 
 def open_lines(srv, sport, pid, now=None):
