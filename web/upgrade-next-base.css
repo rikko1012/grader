@@ -39,7 +39,7 @@ html[data-upgrade].hub-open .h-entry,html[data-upgrade].hub-open #u-tray-btn{dis
 .scout-hub h1,.scout-hub h2,.scout-hub h3{font-family:var(--n-font);letter-spacing:-.025em;font-weight:600;color:var(--n-t1);text-transform:none}
 .scout-hub h1{font-size:29px;line-height:1.25;margin:5px 0 0}
 .scout-hub h2{font-size:18px;margin:0}
-.scout-hub p{color:var(--n-t2)}
+.scout-hub p{color:var(--u-p,var(--n-t2))}
 .h-sidebar{display:flex;flex-direction:column;padding:25px 14px 18px;background:var(--n-s1);border-right:1px solid var(--n-line);overflow:auto}
 .h-brand{display:flex;gap:10px;align-items:center;color:var(--n-t1);text-decoration:none;padding:0 7px 22px}
 .h-brand>span{display:grid;place-items:center;width:34px;height:34px;background:var(--n-inv);border-radius:var(--n-r);color:var(--n-on);font-weight:800}
@@ -757,7 +757,7 @@ html[data-upgrade] .h-entry{position:static;inset:auto;z-index:auto;display:inli
 #u-hub.h-cols .h-countdown{display:inline-block;margin-top:3px;padding:1px 7px;border:1px solid var(--n-line2);border-radius:var(--n-r);font:500 10.5px var(--n-mono);color:var(--n-t2);white-space:nowrap}
 #u-hub.h-cols .h-countdown.soon{border-color:var(--n-warn-line2);color:var(--n-warn-t)}
 #u-hub.h-cols .h-empty{display:grid;gap:8px;justify-items:center;text-align:center}
-#u-hub.h-cols .h-empty-title{font-size:14px;color:var(--n-t1)}
+#u-hub.h-cols .h-empty-title{font-size:14px;color:var(--u-text,var(--n-t1))}
 #u-hub.h-cols .h-empty-reasons{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
 #u-hub.h-cols .h-empty-reasons>span{padding:4px 10px;border:1px solid var(--n-line2);border-radius:var(--n-r);font-size:12px;color:var(--n-t2)}
 @media(min-width:1101px) and (max-width:1400px){
@@ -826,7 +826,7 @@ html[data-ui-tokens] #u-hub.h-board-mode .h-top{position:static;width:auto;heigh
 #u-hub .h-viewmode button{min-height:40px;padding:0 12px;font-size:12px}
 #hub-board-section.h-by-game .h-table-wrap{display:none}
 #u-hub .h-empty{display:grid;gap:10px;justify-items:center;text-align:center}
-#u-hub .h-empty-title{font-size:14px;color:var(--n-t1)}
+#u-hub .h-empty-title{font-size:14px;color:var(--u-text,var(--n-t1))}
 #u-hub .h-empty button{min-height:40px}
 #u-hub .h-empty-acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
 #u-hub .h-pagination button{min-height:40px}

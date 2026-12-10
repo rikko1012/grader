@@ -29,7 +29,12 @@
   function when(s) {
     if (!s) return 'Start not listed';
     var d = new Date(String(s).replace(' ', 'T'));
-    return isNaN(d) ? String(s) : d.toLocaleString([], {weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+    if (isNaN(d)) return String(s);
+    /* qa-1210 tools-15: the app's own time words (upgrade.js when): "6:00 PM", "Tomorrow 6:00 PM", else "Thu, Dec 11, 6:00 PM" -
+       never a leading zero ("06:00 PM") */
+    var t = d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}), key = function (x) { return x.getFullYear() + '-' + x.getMonth() + '-' + x.getDate(); };
+    var now = new Date(), tmr = new Date(now.getTime() + 86400000);
+    return key(d) === key(now) ? t : key(d) === key(tmr) ? 'Tomorrow ' + t : d.toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'}) + ', ' + t;
   }
 
   /* ================================================================ 1. Moneylines */
@@ -57,7 +62,7 @@
   /* ' (09:05)': the local clock time a quote was read, next to its age */
   function clock(t) {
     var d = new Date(t);
-    return isNaN(d) ? '' : ' (' + d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) + ')';
+    return isNaN(d) ? '' : ' (' + d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'}) + ')';
   }
   function cents(x) { return x == null ? EN : (x * 100).toFixed(1) + '¢'; }
   function qty(x) { return x == null ? EN : Math.round(x).toLocaleString(); }

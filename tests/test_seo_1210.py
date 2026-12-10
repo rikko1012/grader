@@ -7,8 +7,9 @@
 - X-Robots-Tag: public pages are indexable on the canonical host only (noindex on the Render host); member board, app, admin,
   api, auth (/auth/me) and preview answers are noindex on every host; static files carry none; a 304 carries the same header;
   redirects (/auth/login, the Whop callback's 302) carry no tag (never indexed; /auth/ is disallowed in robots.txt);
-- HEAD answers the public pages without a body (crawlers); everything else keeps http.server's 501;
-- SCOUT_SEO off: the new paths give the unknown-route answer, no X-Robots-Tag anywhere, HEAD is 501, the landing has none of it;
+- HEAD answers the public pages without a body (crawlers); since qa-1210 tools-14 every page answers HEAD as its GET with no body
+  and the sign-in steps (/auth/...) answer 405;
+- SCOUT_SEO off: the new paths give the unknown-route answer, no X-Robots-Tag anywhere (HEAD included), the landing has none of it;
 - the sport pages: unique title / description / H1, canonical, BreadcrumbList, internal links, the Monthly checkout, no live
   number (no chance, no grade, no pick) and none of the landing's banned words or claims."""
 import html
@@ -117,7 +118,7 @@ def test_flag_off_new_paths_are_the_unknown_route_answer_and_no_header_anywhere(
         assert b"ld+json" not in page and b"foot-sp" not in page          # icon links come from the templates on main (favicon-1210)
         assert b'<link rel="canonical" href="https://cs2-scout.onrender.com/">' in page           # main's rule: PUBLIC_URL
         st, h, body = req(port, "/", method="HEAD")
-        assert st == 501 and "x-robots-tag" not in h
+        assert st == 200 and body == b"" and "x-robots-tag" not in h      # tools-14: HEAD works whatever SCOUT_SEO says
     finally:
         httpd.shutdown()
 
@@ -381,7 +382,7 @@ def test_x_robots_tag_by_host_and_page(live, monkeypatch):
         assert b'data-v3-page="landing"' not in body[:3000] and h.get("x-robots-tag") == "noindex", host
 
 
-def test_head_answers_public_pages_only(live):
+def test_head_answers_every_page_without_a_body(live):
     for p in ("/",) + SPORT_PATHS + ("/robots.txt", "/sitemap.xml", "/favicon.ico", "/reviews", "/landing/og.png"):
         c = http.client.HTTPConnection("127.0.0.1", live, timeout=30)
         c.request("HEAD", p, headers={"Host": BRAND})
@@ -389,8 +390,14 @@ def test_head_answers_public_pages_only(live):
         body = r.read()
         assert r.status == 200 and body == b"" and int(r.getheader("Content-Length")) > 0, p
         c.close()
-    for p in ("/api/board", "/admin/reviews.json", "/auth/login", "/no-such-page-1210"):
-        assert req(live, p, method="HEAD")[0] == 501, p
+    # tools-14: every other page answers HEAD with its GET's status and no body; the sign-in steps answer 405
+    for p in ("/api/board", "/admin/reviews.json", "/no-such-page-1210"):
+        gst = req(live, p)[0]
+        st, h, body = req(live, p, method="HEAD")
+        assert st == gst and st != 501 and body == b"", (p, st, gst)
+    for p in ("/auth/login", "/auth/callback?code=abc&state=x"):
+        st, h, body = req(live, p, method="HEAD")
+        assert st == 405 and body == b"" and h.get("allow") == "GET", p
     # a kept-alive connection still works after a HEAD (no stray body bytes on the wire)
     c = http.client.HTTPConnection("127.0.0.1", live, timeout=30)
     c.request("HEAD", "/cs2-props", headers={"Host": BRAND})

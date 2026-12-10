@@ -12,7 +12,7 @@
 html[data-ui-v3] #u-hub :is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#hub-game-prices,#hub-market-tools),
 html[data-ui-v3] #u-hub .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section):not([hidden])){
   --u-gold:var(--sc-accent);--u-accent:var(--sc-accent);--u-bg:var(--sc-bg);--u-panel:var(--sc-s1);--u-panel2:var(--sc-s2);--u-panel-2:var(--sc-s2);--u-panel3:var(--sc-s3);
-  --u-line:var(--sc-hair);--u-line2:var(--sc-edge);--h-line:var(--sc-hair);--u-text:var(--sc-text);--u-muted:var(--sc-muted);--u-faint:var(--sc-faint);
+  --u-line:var(--sc-hair);--u-line2:var(--sc-edge);--h-line:var(--sc-hair);--u-text:var(--sc-text);--u-muted:var(--sc-muted);--u-p:var(--sc-muted);--u-faint:var(--sc-faint);
   --u-good:var(--sc-good);--u-warn:var(--sc-poor);--u-ink:var(--sc-ink-on-accent);
   color:var(--sc-text);font-family:var(--sc-font)}
 html[data-ui-v3] #u-hub .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section):not([hidden])){
@@ -334,3 +334,13 @@ html[data-ui-v3]:not([data-theme]) #u-hub #hub-ev-section [data-ev="app"][aria-p
   html[data-ui-v3] #u-hub #hub-picks-section :is(.u-st,.v3c-saw){justify-self:start}
   html[data-ui-v3] #u-hub #hub-picks-section .u-pick>button b{overflow-wrap:anywhere}
 }
+
+/* qa-1210 tools-2: the Sportsbooks page's book list (upgrade-hub.js paintBookStrip) - each book a lit tile on the v3 tokens */
+html[data-ui-v3] #u-hub #hub-books-section .h-books-list button{border:0;border-radius:var(--sc-r-xl);padding:14px 16px;
+  background:radial-gradient(120% 140% at 100% 0%,color-mix(in srgb,var(--sc-accent-fill) 18%,transparent) 0%,transparent 60%),var(--sc-s1);
+  box-shadow:inset 0 0 0 1px var(--sc-edge)}
+html[data-ui-v3] #u-hub #hub-books-section .h-books-list button:is(:hover,:focus-visible){background:radial-gradient(120% 140% at 100% 0%,color-mix(in srgb,var(--sc-accent-fill) 26%,transparent) 0%,transparent 60%),var(--sc-s2);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-accent) 55%,transparent)}
+html[data-ui-v3] #u-hub #hub-books-section .h-books-list b{color:var(--sc-text);font:600 17px/1.2 var(--sc-font);letter-spacing:-.01em}
+html[data-ui-v3] #u-hub #hub-books-section .h-books-list span{color:var(--sc-muted)}
+html[data-ui-v3] #u-hub #hub-books-section .h-books-list small{color:var(--sc-accent)}

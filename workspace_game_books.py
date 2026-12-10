@@ -79,11 +79,19 @@ def expansion_games(doc, league, now, book_label):
             continue                                  # one row per book (the first main market listed)
         game['seen_at'] = min(game['seen_at'], market['observed_at'])        # the card is as old as its oldest row
         game['quotes'].append({'source': source, 'kind': 'american', 'prices': [placed[k]['american'] for k in order],
-                               'description': 'American odds · ' + market['jurisdiction'], 'seen_at': market['observed_at']})
+                               'description': 'American odds · ' + place(market.get('jurisdiction')), 'seen_at': market['observed_at']})
     out = sorted(games.values(), key=lambda g: (g['start'], g['label']))
     for g in out:
         g['quotes'].sort(key=lambda q: q['source'])
     return {'league': league, 'observed_at': doc['built_at'], 'games': out}
+
+
+def place(jurisdiction):
+    """qa-1210 tools-15: the jurisdiction as a member reads it. The sports service tags ESPN's DraftKings rows "US (feed does not
+    identify state)" - an internal note, shown verbatim on the Moneylines rows; the member sees "US". A state code ("US-OH") is kept."""
+    j = str(jurisdiction or "").strip()
+    j = j.split("(", 1)[0].strip() if "(" in j else j
+    return j or "US"
 
 
 def shared(srv, league):

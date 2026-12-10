@@ -5340,7 +5340,7 @@ class Handler(BaseHTTPRequestHandler):
         if renew:                                      # Whop just confirmed access: the cookie carries that check (B3)
             self.send_header("Set-Cookie", f"{whop_auth.COOKIE}={renew[0]}; Max-Age={renew[1]}; Path=/; HttpOnly; Secure; SameSite=Lax")
         self.end_headers()
-        if code != 304 and not getattr(self, "_head", False):     # HEAD (seo-1210, public pages only): headers, no body
+        if code != 304 and not getattr(self, "_head", False):   # HEAD (qa-1210 tools-14, every page): the same headers, no body
             self.wfile.write(data)
 
     def send_shared(self, key, status, body, ctype="application/json", headers=None, keep=60):
@@ -5413,12 +5413,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._do_get()
 
     def do_HEAD(self):
-        """seo-1210: crawlers and link checkers ask HEAD. With SCOUT_SEO on, the public pages and files answer it as GET without
-        the body; anything else (and everything with the flag off) gets the 501 http.server sends when a handler has no do_HEAD."""
-        if not (seo.on() and seo.head_ok(urlparse(self.path).path)):
-            return self.send_error(501, "Unsupported method (%r)" % self.command)
+        """qa-1210 tools-14: HEAD answered 501 Not Implemented on every page (uptime monitors and some link unfurlers ask HEAD /). The
+        GET routing answers it - same status, headers and Content-Length, no body (keep-alive stays in step). The sign-in steps
+        (/auth/...) answer 405: a HEAD from a link scanner never starts or completes a Whop sign-in. This replaces seo-1210's narrower
+        rule (public pages only, 501 elsewhere): crawlers still get the public pages, with the GET's X-Robots-Tag."""
         self._head = True
         try:
+            if urlparse(self.path).path.startswith("/auth/"):
+                self._t0 = time.time()
+                return self.send(405, {"error": "method not allowed"}, headers={"Allow": "GET"})
             return self.do_GET()
         finally:
             self._head = False

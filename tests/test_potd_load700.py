@@ -108,3 +108,59 @@ def test_700_members_get_the_page_with_the_potd_script_built_once(big_queue, env
     assert len({h for _, h, _ in res}) == 1
     assert gzip.decompress(res[0][2]).count(b'<script src="/upgrade/potd.js" defer></script>') == 1
     assert sets[0] == 1, sets[0]
+
+
+def test_700_members_get_the_next_pick_time_built_once(big_queue, env, monkeypatch):    # noqa: F811
+    """qa-1210 tools-9: a sport with no pick on screen carries next_pick_at (the first start the background pass recorded for the
+    next open Central day, less 2 h) - read from the store inside the one shared body, never a board scan or a store write per member."""
+    monkeypatch.setenv("SCOUT_UPGRADE", "1")
+    monkeypatch.setenv("SCOUT_POTD", "1")
+    monkeypatch.setattr(whop_auth, "cookie_valid", lambda v: bool(v and v.startswith("good-")))
+    potd.reset()
+    seed()                                                                       # CS2 has today's pick: no next time for it
+    now = datetime.now(timezone.utc)
+    tomorrow = (datetime.fromisoformat(potd.ct_day(now)) + timedelta(days=1)).date()
+    first = datetime(tomorrow.year, tomorrow.month, tomorrow.day, 12, 0, tzinfo=potd._tz()).astimezone(timezone.utc)   # noon CT
+    with potd._LOCK:
+        doc = potd._copy(potd._load())
+        doc["first"]["nba"] = {tomorrow.isoformat(): first.isoformat()}
+        potd._save(doc)
+    builds, writes = [0], [0]
+    lock = threading.Lock()
+    real_body, real_save = potd.body, potd._save
+
+    def counted(*a, **k):
+        with lock:
+            builds[0] += 1
+        return real_body(*a, **k)
+
+    def saved(*a, **k):
+        with lock:
+            writes[0] += 1
+        return real_save(*a, **k)
+    monkeypatch.setattr(potd, "body", counted)
+    monkeypatch.setattr(potd, "_save", saved)
+    server._RESULTS.clear()
+
+    def member(i):
+        c = http.client.HTTPConnection("127.0.0.1", env.port, timeout=120)
+        try:
+            c.request("GET", "/api/upgrade/potd", headers={"Cookie": f"{whop_auth.COOKIE}=good-n{i}", "Accept-Encoding": "gzip"})
+            r = c.getresponse()
+            raw = r.read()
+            return r.status, hashlib.sha256(raw).hexdigest(), raw if i == 0 else None
+        finally:
+            c.close()
+
+    with ThreadPoolExecutor(N) as ex:
+        res = list(ex.map(member, range(N)))
+    assert all(s == 200 for s, _, _ in res), sorted({s for s, _, _ in res})
+    assert len({h for _, h, _ in res}) == 1
+    by = {s["sport"]: s for s in json.loads(gzip.decompress(res[0][2]))["sports"]}
+    assert by["nba"]["today"] is None
+    assert by["nba"]["next_pick_at"] == (first - timedelta(hours=2)).isoformat(timespec="seconds").replace("+00:00", "Z")
+    assert "next_pick_at" not in by["cs2"]                                       # a sport with a pick on screen: none
+    assert "next_pick_at" not in by["nfl"]                                       # no first start recorded: the rule alone
+    assert builds[0] == 1, builds[0]
+    assert writes[0] == 0, writes[0]                                             # members never write the store
+    potd.reset()

@@ -190,11 +190,6 @@ def handles(path):
     return path in ICONS or path in TEXT_ROUTES or sport_for(path) is not None
 
 
-def head_ok(path):
-    """HEAD is answered (as GET without the body) for the public pages and files only; anything else keeps the 501."""
-    return path == "/" or path == "/landing/og.png" or handles(path) or path in public_paths()
-
-
 # ------------------------------------------------------------------------------------------------------------- X-Robots-Tag
 
 STATIC_EXT = (".css", ".js", ".mjs", ".png", ".webp", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".avif", ".woff", ".woff2", ".ttf",

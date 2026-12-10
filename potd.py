@@ -831,8 +831,34 @@ def sport_doc(sport, owner, now=None):
     # already frozen (a first match between 00:00 and 02:00 CT is chosen the evening before), the later one, with this one listed
     main = next((p for p in cur if (_ts(p.get("start_utc")) or now) > now), cur[-1] if cur else None)
     past = [p for p in rows if p is not main and (main is None or p["day"] <= main["day"])][-RECENT_N:][::-1]
-    return {"sport": sport, "label": LABEL[sport], "today": card(main, owner) if main else None,
-            "recent": [card(p, False) for p in past]}
+    out = {"sport": sport, "label": LABEL[sport], "today": card(main, owner) if main else None,
+           "recent": [card(p, False) for p in past]}
+    if main is None:
+        nxt = next_pick_at(sport, now, today, {p["day"] for p in rows})
+        if nxt:
+            out["next_pick_at"] = nxt
+    return out
+
+
+def next_pick_at(sport, now, today, frozen_days):
+    """qa-1210 tools-9: when the next pick is chosen (ISO, UTC) for a sport with nothing on screen - the first start the background
+    pass recorded for the next open Central day (doc["first"], kept by _first_start) less LEAD_S - or None: no start recorded, or
+    that time has passed (the window is open and no line has qualified yet; the page then states the rule alone). Read only: the
+    store is never written from a member request."""
+    with _LOCK:
+        doc = _load()
+        first = dict(doc["first"].get(sport) or {}) if _STORE["loaded"] else {}
+    for day in sorted(first):
+        if day < today or day in frozen_days or _closed(doc, day):
+            continue
+        t = _ts(first[day])
+        if t is None:
+            continue
+        at = t - timedelta(seconds=LEAD_S)
+        if at > now:
+            return at.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        return None                                    # the window for the earliest open day is already open
+    return None
 
 
 def listed(sport):
