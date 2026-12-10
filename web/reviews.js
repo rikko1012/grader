@@ -119,7 +119,8 @@
     box.hidden = false;
     if (!me.signed_in) {
       body.appendChild(el("p", { text: "Grader members: sign in to write a review." }));
-      body.appendChild(el("a", { class: "btn primary", href: me.sign_in, text: "Sign in with Whop" }));
+      /* ra-1210: the direct link (/reviews#write) comes back to the open form after signing in (reviews.safe_next allows the fragment) */
+      body.appendChild(el("a", { class: "btn primary", href: wantsWrite() ? "/auth/login?next=" + encodeURIComponent("/reviews#write") : me.sign_in, text: "Sign in with Whop" }));
       return;
     }
     if (!me.member) {
@@ -270,6 +271,24 @@
     });
   }
 
+  /* ---------------------------------------------------------------- direct link: /reviews#write opens the form */
+  function wantsWrite() { return location.hash === "#write"; }
+
+  /* ra-1210 (owner 2026-12-10, the in-app review request and a link to post anywhere): the write box only appears once
+     /api/reviews/me answers, so the browser's own jump to #write finds nothing. This scrolls to it and puts focus on the
+     rating (or, signed out / not a member, on the box's own button). Not behind SCOUT_REVIEW_ASK: a link the owner posted keeps
+     working if the in-app card is switched off, and without #write the page behaves exactly as before. */
+  function openWrite() {
+    if (!wantsWrite() || !S.me) return;
+    var box = $("write");
+    if (!box || box.hidden) return;
+    var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    box.classList.add("deep");
+    try { box.scrollIntoView({ block: "start", behavior: reduce ? "auto" : "smooth" }); } catch (_) { box.scrollIntoView(); }
+    var target = box.querySelector("input[name=stars]:checked") || box.querySelector("input[name=stars]") || box.querySelector("#write-body a, #write-body button");
+    if (target) { try { target.focus({ preventScroll: true }); } catch (_) { target.focus(); } }
+  }
+
   /* ---------------------------------------------------------------- start */
   function start() {
     document.querySelectorAll("[data-sort]").forEach(function (b) {
@@ -285,7 +304,8 @@
     d.addEventListener("click", function (ev) { if (ev.target === d) closePhoto(); });
     d.addEventListener("close", function () { $("lb-img").removeAttribute("src"); if (S.opener) S.opener.focus(); S.opener = null; });
     load();
-    api("/api/reviews/me").then(function (me) { if (me._status === 200) { S.me = me; writeBox(); } }).catch(function () {});
+    api("/api/reviews/me").then(function (me) { if (me._status === 200) { S.me = me; writeBox(); openWrite(); } }).catch(function () {});
+    window.addEventListener("hashchange", function () { if (S.me && wantsWrite()) { if (!S.me.signed_in) writeBox(); openWrite(); } });   /* a typed review is never redrawn */
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();

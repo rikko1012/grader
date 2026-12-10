@@ -5108,6 +5108,42 @@ def potd_page(key, body):
             _POTD_MEMO.clear()
         _POTD_MEMO[id(body)] = (body, out)
         return k2, out
+
+
+REVIEW_ASK_ROUTE = "/upgrade/review-ask.js"             # ra-1210 (SCOUT_REVIEW_ASK): the member review request card; off = unknown route
+_ASK_MEMO = {}                                          # id(page) -> (page, page with the review-ask script)
+_ASK_TAG = b'<script src="/upgrade/review-ask.js" defer></script>'
+
+
+def review_ask_on():
+    return os.environ.get("SCOUT_REVIEW_ASK", "").strip() == "1"
+
+
+def review_ask_page(key, body):
+    """ra-1210: (key, body) of an upgraded member page with the review-ask script added before </body>, under its own cache key.
+    SCOUT_REVIEW_ASK off = (key, body) exactly as given (same bytes, same key). Memoised per page OBJECT with a single flight, as
+    potd_page is (send_shared keys its ETag + gzip by body identity)."""
+    if not review_ask_on() or not isinstance(body, bytes):
+        return key, body
+    k2 = None if key is None else tuple(key) + ("review_ask",)
+    hit = _ASK_MEMO.get(id(body))
+    if hit is not None and hit[0] is body:
+        return k2, hit[1]
+    with _UPGRADE_LOCK:
+        hit = _ASK_MEMO.get(id(body))
+        if hit is not None and hit[0] is body:
+            return k2, hit[1]
+        j = body.rfind(b"</body>")
+        out = body[:j] + _ASK_TAG + body[j:] if j >= 0 else body
+        if len(_ASK_MEMO) > 24:
+            _ASK_MEMO.clear()
+        _ASK_MEMO[id(body)] = (body, out)
+        return k2, out
+
+
+def member_page(key, body):
+    """The upgraded member page's optional scripts (each off = the bytes as given): the Pick of the Day, then the review request."""
+    return review_ask_page(*potd_page(key, body))
 _UPGRADE_LOCK = threading.Lock()
 UI_TOKENS_ROUTE = "/upgrade/tokens.css"                 # SCOUT_UI_TOKENS=1 only; off = the unknown-route answer
 PICKEM_EV_ROUTE = "/upgrade/ev.js"                      # SCOUT_PICKEM_EV=1 only (the +EV board's page script); off = unknown route
@@ -5683,23 +5719,25 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_shared(("upgrade", "upgrade-ev.js"), 200, web_file("upgrade-ev.js"), "text/javascript; charset=utf-8", keep=600)
             if u.path == POTD_ROUTE and potd_on() and self._upgrade_on(q):      # potd-1: off = the unknown-route answer below
                 return self.send_shared(("upgrade", "upgrade-potd.js"), 200, web_file("upgrade-potd.js"), "text/javascript; charset=utf-8", keep=600)
+            if u.path == REVIEW_ASK_ROUTE and review_ask_on() and self._upgrade_on(q):    # ra-1210: off = the unknown-route answer below
+                return self.send_shared(("upgrade", "upgrade-review-ask.js"), 200, web_file("upgrade-review-ask.js"), "text/javascript; charset=utf-8", keep=600)
             if u.path.startswith(UPGRADE_API) and self._upgrade_on(q):
                 return self._workspace_api("GET", u.path, q, prefix=UPGRADE_API)
             if u.path in ("/", "/index.html"):
                 if self._sports_on("/sports"):                          # sports nav link: SPORTS_UI only (else unchanged)
                     if self._upgrade_on(q):
-                        return self.send_shared(*self._v3(*potd_page(("page", "index", "sports", "upgrade"), upgrade_page(sports_nav(page()), "cs2")), "cs2"), "text/html; charset=utf-8", keep=600)
+                        return self.send_shared(*self._v3(*member_page(("page", "index", "sports", "upgrade"), upgrade_page(sports_nav(page()), "cs2")), "cs2"), "text/html; charset=utf-8", keep=600)
                     return self.send_shared(*self._v3(("page", "index", "sports"), sports_nav(page()), "cs2"), "text/html; charset=utf-8", keep=600)
                 if self._upgrade_on(q):
-                    return self.send_shared(*self._v3(*potd_page(("page", "index", "upgrade"), upgrade_page(page(), "cs2")), "cs2"), "text/html; charset=utf-8", keep=600)
+                    return self.send_shared(*self._v3(*member_page(("page", "index", "upgrade"), upgrade_page(page(), "cs2")), "cs2"), "text/html; charset=utf-8", keep=600)
                 return self.send_shared(*self._v3(("page", "index"), page(), "cs2"), "text/html; charset=utf-8", keep=600)
             if u.path == "/lol" and lol_public():                       # the member LoL page (owner's release switch)
                 if self._sports_on("/sports"):
                     if self._upgrade_on(q):
-                        return self.send_shared(*self._v3(*potd_page(("page", "lol", "sports", "upgrade"), upgrade_page(sports_nav(build_stamp(web_file("lol.html"))), "lol")), "lol"), "text/html; charset=utf-8", keep=600)
+                        return self.send_shared(*self._v3(*member_page(("page", "lol", "sports", "upgrade"), upgrade_page(sports_nav(build_stamp(web_file("lol.html"))), "lol")), "lol"), "text/html; charset=utf-8", keep=600)
                     return self.send_shared(*self._v3(("page", "lol", "sports"), sports_nav(build_stamp(web_file("lol.html"))), "lol"), "text/html; charset=utf-8", keep=600)
                 if self._upgrade_on(q):
-                    return self.send_shared(*self._v3(*potd_page(("page", "lol", "upgrade"), upgrade_page(build_stamp(web_file("lol.html")), "lol")), "lol"), "text/html; charset=utf-8", keep=600)
+                    return self.send_shared(*self._v3(*member_page(("page", "lol", "upgrade"), upgrade_page(build_stamp(web_file("lol.html")), "lol")), "lol"), "text/html; charset=utf-8", keep=600)
                 return self.send_shared(*self._v3(("page", "lol"), build_stamp(web_file("lol.html")), "lol"), "text/html; charset=utf-8", keep=600)
             if u.path == "/api/lol/board" and lol_public():
                 if not self.allowed():
@@ -7235,7 +7273,7 @@ class Handler(BaseHTTPRequestHandler):
         if code == 200 and u.path in ("/sports", "/sports/", "/sports/results"):
             body = build_stamp(body)                    # the build id in its head (no commit set = unchanged)
         if code == 200 and u.path in ("/sports", "/sports/", "/sports/results") and self._upgrade_on(q):
-            body = potd_page(None, upgrade_page(body, "sports-results" if u.path == "/sports/results" else "sports"))[1]
+            body = member_page(None, upgrade_page(body, "sports-results" if u.path == "/sports/results" else "sports"))[1]
         if code == 200 and u.path in ("/sports", "/sports/", "/sports/results") and isinstance(body, bytes) and self._v3_on():
             body = ui_v3.page(body, "sports-results" if u.path == "/sports/results" else "sports")      # v3: styling only
         return self.send(code, body, ctype, hdrs)
@@ -7593,7 +7631,12 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # ab-warm-1210: the first Auto-build after a deploy took 21-23 s on live; one background thread builds its shared slip table,
               # CS2 snapshot / pool / EV gate right after boot and the table again before it expires (workspace_api.autobuild_warm_forever).
               # Same keys and compute: the same slips, sooner. Render "0" = the thread idles (main's cold first build)
-              "SCOUT_AUTOBUILD_WARM")
+              "SCOUT_AUTOBUILD_WARM",
+              # owner 2026-12-10 "We need more reviews. Prompt everyone who has won a slip with Prop Grader to leave a review with a direct
+              # link" (ra-1210, review_ask.py): a one-time card linking to /reviews#write for a paid member whose tracked slip WON and
+              # who has no review (winners only). Render SCOUT_REVIEW_ASK=0 = no script, no route (member pages and APIs are main's
+              # bytes); the owner's shareable /reviews#write link keeps opening the form either way
+              "SCOUT_REVIEW_ASK")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is
