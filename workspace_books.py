@@ -21,6 +21,7 @@ import statistics
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import book_providers as bp
 
@@ -94,12 +95,37 @@ def reset():
     _BY_PROP.clear()
 
 
+# audit-matching-1210: one exact spelling table for NBA / NFL names (sports/player_aliases.json "groups": each group is one
+# verified player, its first spelling the key). Read as a file - this module imports no sports package. A name in no group is
+# itself; the team / match rule below still decides. Never fuzzy: e.g. Dabble's "Alexandre Sarr" is the board's "Alex Sarr",
+# Dabble's "Robert Williams" the board's "Robert Williams III" (both checked on 2026-12-10, see that file's "evidence").
+ALIAS_SPORTS = ("nba", "nfl")
+_ALIAS_FILE = Path(__file__).resolve().parent / "sports" / "player_aliases.json"
+_ALIAS = None
+
+
+def _aliases():
+    global _ALIAS
+    if _ALIAS is None:
+        try:
+            groups = json.loads(_ALIAS_FILE.read_text(encoding="utf-8")).get("groups") or []
+        except (OSError, ValueError):
+            groups = []
+        _ALIAS = {bp.norm(n): bp.norm(g[0]) for g in groups if g for n in g if bp.norm(n)}
+    return _ALIAS
+
+
+def name_key(norm_name, sport):
+    """A normalised player name -> the one key of its verified spelling group (NBA / NFL only); unchanged otherwise."""
+    return _aliases().get(norm_name, norm_name) if sport in ALIAS_SPORTS else norm_name
+
+
 def subjects(recs):
     """(normalised name, stat, period) -> {(event id, team): [records]}"""
     out = {}
     for r in recs:
         try:
-            k = (bp.norm(r["player"]["name"]), r["market"]["stat"], _per(r["market"]["period"]))
+            k = (name_key(bp.norm(r["player"]["name"]), r.get("sport")), r["market"]["stat"], _per(r["market"]["period"]))
             sk = (r["event"]["id"], bp.norm(r["player"].get("team")))
         except (KeyError, TypeError):
             continue
@@ -126,7 +152,7 @@ def match(subj, o, rule=None):
     """-> (records, None) or (None, reason). Exact name; the team decides only between two players of the same name.
     With a provider match rule (book_providers.json "match", Dabble), the offer's team must be the board player's team and its
     fixture the board's match, even when only one board player has the name: a namesake or a later fixture never copies a read."""
-    found = subj.get((o["player_norm"], o["stat"], _per(o["period"])))
+    found = subj.get((name_key(o["player_norm"], o.get("sport")), o["stat"], _per(o["period"])))
     if not found:
         return None, "player not on the board"
     if rule and rule.get("team") == "not listed":

@@ -76,7 +76,7 @@
       "valid_from": "2026-11-29",
       "valid_to": null,
       "switch": "SPORTS_TEAM_ALIAS_LA",
-      "evidence": "Underdog 'LA @ GS' 2026-11-30T01:30Z / ESPN 'LAC @ GS' 2026-11-30T01:30Z; the same Underdog feed lists the Lakers as LAL ('LAL @ MEM' 2026-11-29T21:00Z / ESPN 'LAL @ MEM'). Behind its switch (default off) until the owner releases it."
+      "evidence": "Underdog 'LA @ GS' 2026-11-30T01:30Z / ESPN 'LAC @ GS' 2026-11-30T01:30Z; the same Underdog feed lists the Lakers as LAL ('LAL @ MEM' 2026-11-29T21:00Z / ESPN 'LAL @ MEM'). Behind its switch (default off) until the owner releases it. Re-corroborated 2026-12-10 (audit-matching-1210): Underdog 'HOU @ LA' 2026-12-11T03:30Z = ESPN 'HOU @ LAC' 2026-12-11T03:30Z while the same feed lists 'UTA @ LAL' 2026-12-11T03:00Z = ESPN 'UTAH @ LAL'; with the switch off these were all 138 open NBA offers with no event in the 2026-12-10 mapping audit."
     }
   },
   "nfl": {
