@@ -193,6 +193,6 @@ def test_no_side_card_opens_on_the_likelier_side_and_pickem_only_lines_keep_thei
     hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
     assert "H.histSide=sd==='over'||sd==='under'?sd:hi||(r.offer.over.offered?'over':r.offer.under.offered?'under':'over');" in hub
     assert "(dd.p_under>dd.p_over?'under':'over')" in hub
-    assert "C.PLATFORMS[b?.[sd]?.book]?.kind==='decimal'" in hub
+    assert "['over','under'].some(sd=>sportsbookId(b?.[sd]?.book))" in hub and "x.kind!=='sportsbook'" in hub
     player = (ROOT / "web" / "v3" / "player.js").read_text(encoding="utf-8")
     assert "h.closest('.h-best-lines[data-sportsbook]')) h.textContent = 'Best sportsbook price per side';" in player

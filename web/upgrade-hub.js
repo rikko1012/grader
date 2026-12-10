@@ -341,6 +341,8 @@ export function mount(C) {
   const STRIP = [['l5','L5'],['l10','L10'],['l20','L20'],...(COLS?[['h2h','H2H'],['season','SZN']]:[])];
   const STRIP_TITLE = {l5:'Last 5 results at this line',l10:'Last 10 results at this line',l20:'Last 20 results at this line',h2h:"Past meetings with tonight's opponent, at this line",season:"This season's results, at this line"};
   const currentLines = () => H.records.filter(r=>!C.started(r)&&!unavailableReason(r));
+  /* qa-boards-1210 (boards-3): the open tab's own open lines - an extra book's rows (boardSource), else the board's */
+  const tabLines = () => isExtra(H.book)?boardSource().filter(r=>!C.started(r)&&!unavailableReason(r)):currentLines();
   /* one hit-strip cell: the rate on the cell, the exact counts in its tooltip; a window with fewer games than its size says so there */
   function stripCell(r,w,label) {
     const t=C.tallies(r)[w], side=r.scout.side, opp=r.player.opponent||'this opponent';
@@ -500,6 +502,8 @@ export function mount(C) {
   const nfP=r=>{const f=offFact(r);return f&&num(f.model_p)?f.model_p:disp(r.scout).p_side;};
   const notOffered=r=>!!r&&NOT_OFFERED_SPORTS.includes(r.sport)&&(!r.extra||!!r.extra.graded)&&!C.oneSided(r)&&(r.scout.side==='over'||r.scout.side==='under')&&(!r.offer[r.scout.side]?.offered||!!offFact(r));
   const PICKEM=['prizepicks','underdog'];
+  /* qa-boards-1210 (boards-16): a book id that is a sportsbook (not PrizePicks / Underdog, not an extra pick'em book such as Sleeper) */
+  const sportsbookId=id=>!!id&&![...PICKEM,'sleeper','dabble','splash','epick','betr','parlayplay'].includes(String(id).split(':').pop().toLowerCase())&&!(EXTRA||[]).some(x=>x.id===id&&x.kind!=='sportsbook');
   function offeredAlt(r) {
     if(!notOffered(r))return null;
     const sd=nfSide(r);
@@ -519,9 +523,9 @@ export function mount(C) {
     if(s.hold) return holdChip(s);
     if(s.letter_held&&s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span><small class="h-grade-tag">${esc(num(s.units)?s.units:0)}U</small>`;   /* lc-1: held letter (ua-1: its Lean stake) */
     if(s.line_chance&&s.side) return '<span class="h-grade-text h-line-chance" title="Grader\u2019s chance at this line">Chance at this line</span>';   /* short on the row (follow-up 2026-11-06: was cut off); the card keeps the full sentence */   /* audit 2026-11-05: another book's line, same saved distribution */
-    /* qa-boards-1210 (boards-21): a published "Lean" never prints bare - "Lean Over" / "Lean Under", as web/v3/board.js paintStake writes
+    /* qa-boards-1210 (boards-21): a published "Lean" never prints bare - "Lean Over" / "Lean Under", as the v3 board (board.js paintStake) writes
        it on the PrizePicks / Underdog rows (extra-book rows, e.g. Bovada, are not in its record map: "Over 51.8% Lean") */
-    if(s.grade&&/^lean$/i.test(String(s.grade).trim())&&(s.side==='over'||s.side==='under')) return `<span class="h-grade h-grade-c sc-lean-word">Lean ${sideWord(s.side)}</span>`;
+    if(s.grade&&/^lean$/i.test(String(s.grade).trim())&&(s.side==='over'||s.side==='under')) return `<span class="h-grade h-grade-c sc-lean-word">Lean ${sideWord(s.side)}</span>${s.featured?'<small class="h-grade-tag h-best-prop" title="Grader’s best prop for this player in this game (highest chance among the lettered lines)">Best prop</small>':''}`;
     if(s.grade) return `<span class="h-grade h-grade-${/^A/.test(s.grade)?'a':/^B/.test(s.grade)?'b':'c'}">${esc(s.grade)}</span>${s.featured?'<small class="h-grade-tag h-best-prop" title="Grader’s best prop for this player in this game (highest chance among the lettered lines)">Best prop</small>':''}`;   /* bp-1 (NBA_BEST_PROP): display only */
     if(s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span>`;
     return '';
@@ -994,7 +998,7 @@ export function mount(C) {
       const u=extraUnready();   /* the banner above steps aside while the board is empty: the reason is said once, here */
       if(u)return `<b class="h-empty-title" role="status">${u.text}</b>${u.loading?'':'<button data-hub="refresh">Refresh</button>'}`;
     }
-    const f=boardFilter(), base=isExtra(H.book)?boardSource().filter(r=>!C.started(r)&&!unavailableReason(r)):currentLines();
+    const f=boardFilter(), base=tabLines();
     const hidden=base.filter(r=>(H.sport==='all'||r.sport===H.sport)&&!matches(r,f)).length;
     /* H17: an empty search says it is the search ("15 lines hidden by filters" with only a search typed) */
     const q=NEXT?String(H.q||'').trim():'',only=q&&!activeFilters()&&H.book==='all';
@@ -1887,7 +1891,7 @@ export function mount(C) {
     const edges=[x?.fav,x?.scout].filter(v=>v&&num(v.p));
     const edgeLine=v=>`<li><b class="h-medge${num(v.edge)&&v.edge>0?' positive':''}">${sideWord(v.side)} ${num(v.edge)?ptsText(v.edge)+' pts':'—'}</b> <span>${esc(mxSay(v))}${v===x?.scout?' (Grader’s side)':''}.</span></li>`;
     const why=x?.fav?'':`<p class="h-history-note">${esc(mxWhy(r))}</p>`;
-    return `<section class="h-best-lines"${['over','under'].some(sd=>C.PLATFORMS[b?.[sd]?.book]?.kind==='decimal')?' data-sportsbook="1"':''}><div class="h-sec-head"><h4>Best line per side</h4>${MX?gapChip(r):''}</div>
+    return `<section class="h-best-lines"${['over','under'].some(sd=>sportsbookId(b?.[sd]?.book))?' data-sportsbook="1"':''}><div class="h-sec-head"><h4>Best line per side</h4>${MX?gapChip(r):''}</div>
       <div class="h-scroll-x"><table><thead><tr><th>Side</th><th>Best line</th><th>Price</th><th>Needs</th></tr></thead><tbody>${cell('over')}${cell('under')}</tbody></table></div>
       <p class="h-history-note">Across ${b?.n||1} ${b?.n===1?'book':'books'}: the Over's best line is the lowest, the Under's the highest; at the same line, the payout that needs the lowest chance to break even. Payouts and rules differ by app.</p>
       <div class="h-sec-head"><h4>Market edge</h4><small>books vs break-even</small></div>${edges.length?`<ul class="h-medge-list">${edges.map(edgeLine).join('')}</ul><p class="h-history-note">The books’ number, not Grader’s grade.</p>`:why}</section>`;

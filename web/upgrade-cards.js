@@ -424,7 +424,7 @@ export function panels(X) {
     if (!b || typeof b !== 'object' || (b.dir !== 'above' && b.dir !== 'below')) return null;
     if (!num(b.line) || !num(b.usual) || !num(b.gap) || !num(b.n) || b.n < 3 || !Number.isFinite(line) || Math.abs(b.line - line) > 1e-9) return null;
     if (b.platform && r.offer?.platform && b.platform !== r.offer.platform) return null;
-    const neutral = `Line ${+b.line} is ${Math.abs(b.gap)} ${b.dir} usual ${+b.usual} (avg closing line, last ${b.n})`;
+    const u1 = Math.round(b.usual * 10) / 10, neutral = `Line ${+b.line} is ${Math.round(Math.abs(b.line - u1) * 10) / 10} ${b.dir} usual ${u1} (avg closing line, last ${b.n})`;   /* qa-boards-1210 (boards-17): one decimal, as line_usual.gap_text */
     const given = typeof b.headline === 'string' && b.headline.trim() ? b.headline.trim() : '';
     if (given && LVU_HEDGE.test(given)) return null;     /* a hedged producer headline: nothing (never re-worded into a definite one) */
     const head = given && !LVU_WORDS.test(given) ? given : neutral;

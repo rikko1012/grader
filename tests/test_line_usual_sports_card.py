@@ -28,7 +28,7 @@ def test_card_block_is_the_exact_line_plus_headline():
     assert {k: v for k, v in got.items() if k != "headline"} == BLOCK
     # the wording is the shared core's (line_usual.headline, gender-neutral after the core change): pin the numbers only
     assert got["headline"] == line_usual.headline(BLOCK)
-    assert got["headline"].startswith("Line 26.5 is 5.62 above") and "usual 20.88 (avg closing line, last 4)" in got["headline"]
+    assert got["headline"].startswith("Line 26.5 is 5.6 above") and "usual 20.9 (avg closing line, last 4)" in got["headline"]
 
 
 def test_other_lines_platforms_and_alternates_get_nothing():
@@ -52,7 +52,7 @@ def test_one_sided_standard_line_gets_its_block_and_no_side_is_named():
 def test_hedge_reason_is_dropped_and_the_gap_stays(monkeypatch):
     bad = dict(BLOCK, reasons=[dict(BLOCK["reasons"][0], text="Brunson may sit")])
     got = ws.line_vs_usual(X, _player([dict(ENT, b=bad)]))
-    assert got["reasons"] == [] and got["explained"] is False and got["headline"].startswith("Line 26.5 is 5.62 above")
+    assert got["reasons"] == [] and got["explained"] is False and got["headline"].startswith("Line 26.5 is 5.6 above")
 
 
 def test_flag_off_no_block(monkeypatch):
