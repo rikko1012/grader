@@ -70,6 +70,7 @@ html[data-ui-v3] #u-hub #hub-platform::-webkit-scrollbar{display:none}
 html[data-ui-v3] #u-hub #hub-platform>button{flex:none;display:inline-flex;align-items:center;gap:8px;min-height:36px;height:auto;padding:0 12px!important;border:0!important;border-radius:999px!important;
   background:none!important;color:var(--sc-muted)!important;font:500 13px/1 var(--sc-font)!important;box-shadow:inset 0 0 0 1px var(--sc-edge)!important;cursor:pointer}
 html[data-ui-v3] #u-hub #hub-platform>button[hidden]{display:none!important}
+html[data-ui-v3] #u-hub #hub-platform.h-more-right{-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 36px),transparent)}   /* books-11: more books past the edge */
 html[data-ui-v3] #u-hub #hub-platform>button span,html[data-ui-v3] #u-hub #hub-platform>button small{color:var(--sc-faint)!important;background:none!important;font:500 12px/1 var(--sc-font)!important;padding:0;border:0}
 html[data-ui-v3] #u-hub #hub-platform>button[aria-pressed="true"]{color:var(--sc-text)!important;background:var(--sc-s2)!important;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc-text) 30%,transparent)!important}
 html[data-ui-v3][data-theme="light"] #u-hub #hub-platform>button[aria-pressed="true"]{background:#0E1320!important;color:#fff!important;box-shadow:none!important}
@@ -139,6 +140,9 @@ html[data-ui-v3] #u-hub #hub-health details summary{cursor:pointer;color:var(--s
 html[data-ui-v3] #u-hub #hub-health details p{margin:6px 0 0;padding:0;background:none!important;box-shadow:none}
 html[data-ui-v3] #u-hub #hub-empty{padding:40px 20px!important;border:0!important;border-radius:var(--sc-r-xl)!important;background:var(--sc-s1)!important;box-shadow:var(--sc-ring)!important;
   color:var(--sc-muted)!important;font:400 14px/1.5 var(--sc-font)!important;text-align:center}
+/* QA 2026-12-10 books-14: every other empty-state title (Tools: "No arbitrage right now") took the hub's dark-theme near-white (#e8eef6),
+   invisible on the light theme's white card: the page's own ink in both themes */
+html[data-ui-v3] #u-hub .h-empty-title{color:var(--sc-text)}
 html[data-ui-v3] #u-hub #hub-board-section .h-empty-title{display:block;margin:0 0 10px;color:var(--sc-text)!important;font:600 17px/1.3 var(--sc-font)!important}
 html[data-ui-v3] #u-hub #hub-board-section .h-empty button{min-height:40px;padding:0 18px;border:0!important;border-radius:var(--sc-r-md)!important;background:var(--sc-s2)!important;color:var(--sc-text)!important;
   font:500 14px/1 var(--sc-font)!important;box-shadow:inset 0 0 0 1px var(--sc-edge)!important;cursor:pointer}
@@ -178,6 +182,8 @@ html[data-ui-v3] #u-hub #hub-table td.h-c-line>small.h-book-price-summary{displa
 html[data-ui-v3] #u-hub #hub-table .sc-seen{display:block;margin-top:2px;color:var(--sc-faint);font:400 11.5px/15px var(--sc-font)}
 html[data-ui-v3] #u-hub #hub-table .sc-seen b{font-weight:400;color:var(--sc-muted)}
 html[data-ui-v3] #u-hub #hub-table .sc-seen-px{display:none}
+/* QA 2026-12-10 books-5: DraftKings' reported odds and "Reported odds · side not supplied" wrap instead of cutting off mid-word */
+html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td.h-c-line>small.h-reported-odds,html[data-ui-v3] #u-hub #hub-table .h-scout-grade .h-grade-text.h-reported{display:block;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere}
 html[data-ui-v3] #u-hub #hub-table td.h-c-proj{color:var(--sc-muted)!important;font:500 14px/1 var(--sc-font)!important}
 /* Grader: side + chance (the one strong number), then the letter / Lean wording */
 html[data-ui-v3] #u-hub #hub-table .h-scout{display:grid;gap:5px}
@@ -314,7 +320,7 @@ html[data-ui-v3] #u-hub #hub-table .h-game-head[aria-pressed="true"]{box-shadow:
   html[data-ui-v3] #u-hub #hub-table .h-prop-toggle{display:block!important;text-align:left}
   html[data-ui-v3] #u-hub #hub-table .sc-seen b{display:block}
   html[data-ui-v3] #u-hub #hub-table .sc-seen,html[data-ui-v3] #u-hub #hub-table .sc-seen>*{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  html[data-ui-v3] #u-hub #hub-table .sc-seen>span{display:block}
+  html[data-ui-v3] #u-hub #hub-table .sc-seen>span:not(.sc-seen-px){display:block}   /* QA 2026-12-10 books-10: the prices stay in their own .h-book-price-summary lines here (printed once) */
   html[data-ui-v3] #u-hub #hub-table>thead>tr>th{vertical-align:middle!important}
   html[data-ui-v3] #u-hub #hub-table>thead .h-strip-head{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;text-align:center}
   html[data-ui-v3] #u-hub #hub-table>thead .h-strip-th{font-style:normal}

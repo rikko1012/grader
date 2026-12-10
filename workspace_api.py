@@ -1709,7 +1709,8 @@ def _book_lines(srv, sports):
                     n = g[0] if g and now - g[1] <= BOOK_LINES_KEEP_S else None
                     if n is not None:
                         # qa-boards-1210 (boards-3): this count is the last good one, not today's board (the feed is stale / failing
-                        # now, so the book's tab lists no line). Named, so the hub never shows a count for a tab it cannot fill.
+                        # now, so the book's tab lists no line). Named, so the hub keeps the book's pill (books-3, transient-failure
+                        # rule) but never shows a count for a tab it cannot fill ("BV 609" beside an empty Bovada tab).
                         kept.setdefault(pid, []).append(sport)
                 if n is not None:
                     out.setdefault(pid, {})[sport] = n

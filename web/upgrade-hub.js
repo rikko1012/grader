@@ -35,6 +35,9 @@ export function mount(C) {
      line discrepancy chip on every sport. The server's numbers only (workspace_market_edge.py): the books' chance with their margin
      removed (2+ books with a current price) minus what one pick needs on that app's 2-pick entry. Never Grader's grade. */
   const MX = R.me.features?.market_edge && typeof R.me.features.market_edge === 'object' ? R.me.features.market_edge : null;
+  /* QA 2026-12-10 books-12: the Market edge column (and the Edge cell's "Books —" line) is left off an extra book's tab when no row on
+     it has a market edge (market edge is measured on PrizePicks / Underdog lines), never a column of dashes */
+  const MXC = () => !!MX && !H.mxOff;
   const $ = id => document.getElementById(id);
   const H = {minGrade:'all',sport:'all', book:'all', q:'', side:'all', sort:'start', stat:'all', league:'all', game:'all', onlyDiff:false, watched:false, freshOnly:false, soonOnly:false, movedOnly:false,
     expanded:null, detail:null, detailDoc:null, detailState:'idle', detailSeq:0, histN:10, histSide:'over', dotaAll:false, pickSport:'all', pickStatus:'all',
@@ -267,6 +270,14 @@ export function mount(C) {
     $('hub-platform').querySelectorAll('[data-hub="book"]').forEach(b=>{if(b.dataset.id!=='all'){const st=bookLinesState(b.dataset.id);b.hidden=!(st==='yes'||(st==='unknown'&&b.dataset.id===H.book));}});
     if(H.book!=='all'&&bookLinesState(H.book)==='no'){H.book='all';H.page=0;H.extraState=null;H.extraRecs=[];}
     if(P('plays'))syncPlays();
+    pillsMore();
+  }
+  /* QA 2026-12-10 books-11: the book row scrolls sideways on a phone; while books sit past its right edge it fades there, so the
+     hidden pills read as "more this way" */
+  function pillsMore() {
+    const el=$('hub-platform');if(!el)return;
+    if(!el.dataset.moreWatch){el.dataset.moreWatch='1';el.addEventListener('scroll',pillsMore,{passive:true});addEventListener('resize',pillsMore,{passive:true});}
+    el.classList.toggle('h-more-right',el.scrollWidth>el.clientWidth+4&&el.scrollLeft+el.clientWidth<el.scrollWidth-4);
   }
   /* the counts change slowly; one read per BOOK_LINES_EVERY ms however often the board refreshes (the board polls every 60 s) */
   const BOOK_LINES_EVERY=120000;
@@ -439,8 +450,10 @@ export function mount(C) {
   }
   /* SCOUT_PARITY_PLAYS: how many current lines each app has on this sport tab (extra books: the shared /book-lines count) */
   function playsCount(id) {
-    /* qa-boards-1210 (boards-3): the open extra book, once read, counts the lines its tab lists (its count and its board agree) */
-    if(isExtra(id)&&id===H.book&&H.extraState?.book===id&&H.extraState.state!=='loading')return H.extraRecs.filter(r=>(H.sport==='all'||r.sport===H.sport)&&!C.started(r)&&!unavailableReason(r)).length;
+    /* qa-boards-1210 (boards-3) + books-3: the open extra book, once read, counts the lines its tab lists (its count and its board
+       agree); when its read is not current (stale, failing ...) it prints no number - "BV 609" beside an empty tab read as broken */
+    if(isExtra(id)&&id===H.book&&H.extraState?.book===id&&H.extraState.state!=='loading')return H.extraState.state==='ok'?H.extraRecs.filter(r=>(H.sport==='all'||r.sport===H.sport)&&!C.started(r)&&!unavailableReason(r)).length:null;
+    /* a count the server kept from the last good read (named under "kept": bookCount reads it as unknown) prints no number either */
     if(isExtra(id)){const sp=H.sport==='all'?visibleSports():[H.sport],v=sp.map(s=>bookCount(id,s)).filter(Number.isInteger);return v.length?v.reduce((a,b)=>a+b,0):null;}
     return H.records.filter(r=>r.offer.platform===id&&(H.sport==='all'||r.sport===H.sport)&&!C.started(r)&&!unavailableReason(r)).length;
   }
@@ -805,8 +818,15 @@ export function mount(C) {
     if(!tm)return tm0&&lb&&!lb.includes(nm)&&!/\s(?:·|vs\.?|v|@|at)\s/.test(lb)?`vs ${lb}`:lb;   /* tennis PrizePicks: the label is the opponent alone */
     return !lb||lb===tm||lb.split(/\s+(?:·|vs\.?|v|@|at)\s+/).map(x=>x.trim()).includes(tm)?(lb||tm):`${tm} · ${lb}`;};
   function bookPriceSummary(r,reference=false) {
-    if(['prizepicks','underdog'].includes(r.offer.platform)||r.extra?.kind==='pickem')return '';
-    if(r.extra?.reference_only){if(!reference)return '';const text=reportedOdds(r);return text?`<small title="Reported American odds; side not supplied">Reported ${esc(text)}</small>`:'';}
+    if(['prizepicks','underdog'].includes(r.offer.platform))return '';
+    /* QA 2026-12-10 books-7: a DFS book's row prints each side's own number (the one its 65% hold reads), in that app's own form:
+       Sleeper / HotStreak multiplier 1.82x, Dabble / EPICK price in its own unit (never decimal odds), Splash implied chance 0.1% */
+    if(r.extra?.kind==='pickem'){const x=r.extra;
+      return ['over','under'].filter(sd=>r.offer[sd]?.offered).map(sd=>{const o=r.offer[sd];
+        const t=x.price_chance?(num(o.price)&&o.price>0&&o.price<1?`implied ${(o.price*100).toFixed(1)}%`:''):x.price_comparable===false?(num(o.price)?`${x.price_label||'App price'} ${o.price.toFixed(2)}`:''):num(o.payout)&&o.payout>1?`${o.payout.toFixed(2)}x`:'';
+        return t?`<small class="h-book-price-summary" title="${esc(r.offer.platform_label)}'s own number for this side">${sideWord(sd)} ${esc(t)}</small>`:'';
+      }).join('');}
+    if(r.extra?.reference_only){if(!reference)return '';const text=reportedOdds(r);return text?`<small class="h-reported-odds" title="Reported American odds; side not supplied">Reported ${esc(text)}</small>`:'';}
     return ['over','under'].filter(sd=>r.offer[sd]?.offered&&num(r.offer[sd].price)&&r.offer[sd].price>1).map(sd=>{
       const d=r.offer[sd].price,a=d>=2?Math.round((d-1)*100):-Math.round(100/(d-1));
       return `<small class="h-book-price-summary" title="American odds">${sideWord(sd)} ${a>0?'+':''}${a}</small>`;
@@ -828,7 +848,7 @@ export function mount(C) {
       <td class="h-c-line h-number"><b>${esc(r.offer.line)}${U9B()?bumpHtml(r):''}${kindOf(r)?`<em class="u-lt u-lt-${kindOf(r).toLowerCase()}" title="PrizePicks ${kindOf(r).toLowerCase()} line">${kindOf(r)}</em>`:''}${!kindOf(r)&&r.market.line_type!=='standard'?`<em class="u-lt">${esc(C.lineLabel(r))}</em>`:''}</b><small title="${esc(`${r.offer.platform_label}${kindOf(r)?' '+kindOf(r):''} · Grader last read this line ${r.offer.seen_at||'at an unavailable time'}`)}">${esc(BOOK_SHORT[r.offer.platform]||r.offer.platform_label)} · ${esc(age(r.offer.seen_at).replace(' ago','').replace('Just now','now').replace('Time unavailable','—'))}${r.offer.moved_from!=null&&!U9B()?(NEXT?`<span class="h-was" title="The line moved from ${esc(r.offer.moved_from)} to ${esc(r.offer.line)}">was ${esc(r.offer.moved_from)}</span>`:` · was ${esc(r.offer.moved_from)}`):''}</small>${bookPriceSummary(r,!!r.extra?.reference_only&&(!!r.scout.side||num(r.scout.p_over)&&num(r.scout.p_under)))}${oddsLine(r)}</td>
       <td class="h-c-proj h-number">${num(s.projection)?esc(s.projection.toFixed(1)):num(r.dota_estimate?.projection)?esc(r.dota_estimate.projection.toFixed(1)):'—'}</td>
       <td class="h-c-scout">${scoutCell(r)}</td>
-      <td class="h-c-hits">${stripHtml(r)}</td>${H.showEdge?`<td class="h-c-edge h-number">${edgeCell(r)}${belowChip(r)}${MX?booksLine(r):''}</td>`:''}${MX?`<td class="h-c-medge h-number${mxValue(r)==null?' is-empty':''}">${mxCell(r)}</td>`:''}
+      <td class="h-c-hits">${stripHtml(r)}</td>${H.showEdge?`<td class="h-c-edge h-number">${edgeCell(r)}${belowChip(r)}${MXC()?booksLine(r):''}</td>`:''}${MXC()?`<td class="h-c-medge h-number${mxValue(r)==null?' is-empty':''}">${mxCell(r)}</td>`:''}
       <td class="h-c-compare">${g?linesCell(g):compareCell(r)}</td>
       <td class="h-c-add">${notOffered(r)?(offeredAlt(r)?altBtn(r,'h-add h-add-alt',true):`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(notOfferedWhy(r))}" title="${esc(notOfferedWhy(r))}">Info</button>`):C.oneSided(r)&&!r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(C.oneSidedNote(r))}" title="${esc(C.oneSidedNote(r))}">Info</button>`:r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research for the ${esc(r.offer.platform_label)} line" title="Research for this line. View only: slips are PrizePicks or Underdog entries">Info</button>`:`<button class="h-add${on?' is-on':choose?' selected':''}" data-hub="add" data-id="${k}" aria-label="${add[1]}" ${unavailable?'disabled':''}>${add[0]}</button>`}</td></tr>`;
   }
@@ -924,7 +944,7 @@ export function mount(C) {
     return `<tr><th class="h-c-watch"><span class="u-sr">Watch</span></th><th class="h-c-player" aria-sort="${sortState('player')}">${sortBtn('player','Player')}</th><th class="h-c-market">Market</th><th class="h-c-line" aria-sort="${sortState('line')}">${sortBtn('line','Line')}</th><th class="h-c-proj">Proj.</th><th class="h-c-scout" title="Grader chance (model estimate) and grade" aria-sort="${sortState('chance')}">${sortBtn('chance','Grader')}</th>`
       +`<th class="h-c-hits"><span class="h-strip h-strip-head">${STRIP.map(([w,l])=>`<i class="h-strip-th" title="${esc(STRIP_TITLE[w])}">${sortBtn(w,l)}</i>`).join('')}</span></th>`
       +(showEdge?`<th class="h-c-edge" title="${esc(EDGE_WHY())}" aria-sort="${sortState('edge')}">${sortBtn('edge','Edge',' <small>vs break-even</small>')}</th>`:'')
-      +(MX?`<th class="h-c-medge" title="${esc(MX_WHY())}" aria-sort="${sortState('medge')}">${sortBtn('medge','Market edge',' <small>books vs break-even</small>')}</th>`:'')
+      +(MXC()?`<th class="h-c-medge" title="${esc(MX_WHY())}" aria-sort="${sortState('medge')}">${sortBtn('medge','Market edge',' <small>books vs break-even</small>')}</th>`:'')
       +`<th class="h-c-compare">${NEXT?'Lines':'Compare'}</th>`+'<th class="h-c-add"><span class="u-sr">Add to slip</span></th></tr>';
   }
   /* QoL 4 (section 7, 2026-11-30): source health from the server's own feed state in the cached board body (feeds[p].state / at),
@@ -992,11 +1012,11 @@ export function mount(C) {
      current line exists (with Refresh). Owner rule: a failed, stale or held line is left off, never labelled. When the visible boards
      did not load, it says so (not "No current lines"); when a source is delayed, the source line above names it. */
   function emptyReasons() {
-    /* qa-boards-1210 (boards-3): an extra book's tab is read from its own book board. While that read runs, or when its feed is stale /
-       failing / empty, the banner above says so: the empty board says only that, never "4,101 lines hidden by filters" (those were the
-       other apps' lines, counted against this book's toggle) with a Clear filters that cannot help */
+    /* qa-boards-1210 (boards-3) + books-3: an extra book's tab is read from its own book board and counts only ITS rows. While that read
+       runs, or when its feed is stale / failing / empty, the reason is said once, here (the banner above steps aside while the board is
+       empty), never "4,101 lines hidden by filters" (those were the other apps' lines, counted against this book's toggle) */
     if(isExtra(H.book)){
-      const u=extraUnready();   /* the banner above steps aside while the board is empty: the reason is said once, here */
+      const u=extraUnready();
       if(u)return `<b class="h-empty-title" role="status">${u.text}</b>${u.loading?'':'<button data-hub="refresh">Refresh</button>'}`;
     }
     const f=boardFilter(), base=tabLines();
@@ -1004,6 +1024,8 @@ export function mount(C) {
     /* H17: an empty search says it is the search ("15 lines hidden by filters" with only a search typed) */
     const q=NEXT?String(H.q||'').trim():'',only=q&&!activeFilters()&&H.book==='all';
     if(hidden)return `<b class="h-empty-title">${hidden.toLocaleString()} ${hidden===1?'line':'lines'} hidden by ${only?`your search “${esc(q)}”`:q?'your search and filters':'filters'}</b><button data-hub="clear-filters">${only?'Clear search':'Clear filters'}</button>`;
+    /* books-3: a book read ok with nothing on this tab says so, with the way back to every book */
+    if(isExtra(H.book)){const p=EXTRA.find(e=>e.id===H.book);return `<b class="h-empty-title">${esc(p?.label||H.book)} lists no lines for ${H.sport==='all'?'these games':esc(SPORTS[H.sport]||H.sport)} right now</b><button data-hub="book" data-id="all">Show all books</button>`;}
     const read=visibleSports().filter(s=>R.boards[s]?.at);
     if(read.length&&read.every(s=>R.boards[s].error))return '<b class="h-empty-title">The last refresh did not complete</b><button data-hub="refresh">Try again</button>';
     return '<b class="h-empty-title">No current lines</b><button data-hub="refresh">Refresh</button>';
@@ -1030,8 +1052,9 @@ export function mount(C) {
     H.page=Math.min(H.page,pages-1);
     const page=players.slice(H.page*size,(H.page+1)*size);
     H.showEdge=HAS_EDGE;   /* B5: the same columns on every sport tab; a line with no published per-pick payout shows — */
-    $('hub-table').tHead.innerHTML=headHtml(H.showEdge);$('hub-table').classList.toggle('h-has-edge',H.showEdge);$('hub-table').classList.toggle('h-has-medge',!!MX);
-    const cols=9+(H.showEdge?1:0)+(MX?1:0), headers=H.sortBy==='start';
+    H.mxOff=!!MX&&isExtra(H.book)&&!list.some(r=>mxValue(r)!=null);   /* books-12 */
+    $('hub-table').tHead.innerHTML=headHtml(H.showEdge);$('hub-table').classList.toggle('h-has-edge',H.showEdge);$('hub-table').classList.toggle('h-has-medge',MXC());
+    const cols=9+(H.showEdge?1:0)+(MXC()?1:0), headers=H.sortBy==='start';
     /* the default Edge sort falls back to start time quietly; a sort the member chose says why it fell back */
     $('hub-sort-note').textContent=H.sortFallback&&H.sortChosen?(H.sort==='hit'?'No line on screen has a hit rate and a published payout, so the board is sorted by start time.':H.sort==='edge'?'No line on screen has an edge, so the board is sorted by start time.':H.sort==='medge'?'No line on screen has a market edge, so the board is sorted by start time.':`No line on screen has ${sortName(H.sort).replace(' hit rate','')} results, so the board is sorted by start time.`)
       :H.sortBy==='hit'?'Lines whose hit rate is below their break-even are listed last.':'';
@@ -1144,10 +1167,18 @@ export function mount(C) {
     const x=H.extraState,p=EXTRA.find(e=>e.id===H.book),label=esc(p?.label||H.book),u=extraUnready();
     if(u)return `<p class="h-extra-state${u.loading?'':' h-warning'}" role="status">${u.text}</p>`;
     if(H.book==='draftkings')return `<details class="h-extra-state"><summary>${label} lines${x?.at?` · read ${esc(age(x.at))}`:''} · view only</summary><p>DraftKings player lines via ESPN, with the American odds ESPN reports. The feed does not say which side each price belongs to, so no price is assigned to Over or Under. Research only: slips stay PrizePicks or Underdog entries.</p></details>`;
-    const r=p?.rules||{},src=(r.sources||[]).map(s=>/^https:\/\//.test(s.url)?`<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url.replace(/^https:\/\//,''))}</a>`:esc(s.url)).join(' · ');
+    /* QA 2026-12-10 books-9: the member-facing rule text (book_providers.json rules.member: no field names, repo paths or hedges), one
+       period per sentence, and only a public https source is linked (an internal path is never shown) */
+    const r=p?.rules||{},m=r.member||null,src=(r.sources||[]).filter(s=>/^https:\/\//.test(s.url||'')).map(s=>`<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url.replace(/^https:\/\//,'').replace(/[?#].*$/,''))}</a>`).join(' · ');
+    const dot=s=>esc(String(s).trim().replace(/\.+$/,''))+'.',pick=m?m.pick_price:r.pick_price,pay=m?m.entry_payout:r.entry_payout,flex=m?m.flex:r.flex;
+    const facts=`${pick?`<p>Price: ${dot(pick)}</p>`:''}${pay?`<p>Entry payout: ${dot(pay)}</p>`:''}${flex?`<p>Flex: ${dot(flex)}</p>`:''}${m?.line?`<p>Lines: ${dot(m.line)}</p>`:''}${m?.push?`<p>Push: ${dot(m.push)}</p>`:''}${src?`<p>Rules source: ${src}</p>`:''}`;
+    /* the CS2 sentence only where the tab can show a CS2 or LoL line */
+    const esp=(H.sport==='all'?(p?.sports||[]):[H.sport]).some(s=>s==='cs2'||s==='lol');
     /* dfs-1 (SCOUT_DFS_<PLATFORM>): the platform's rows are graded by the PrizePicks / Underdog rules; slips stay PrizePicks or Underdog */
-    if(x.graded)return `<details class="h-extra-state"><summary>${label} lines · read ${esc(x.at?age(x.at):'time unavailable')}</summary><p>Graded with the same model, letters and stakes as PrizePicks and Underdog. Where ${label} offers the same line, the row shows that line's side, chance, letter and stake. A CS2 line at another number is graded at Grader's chance for that number. A side whose ${label} price implies more than a 65% chance gets no letter or stake, as on sportsbook lines. Slips and Auto-build stay PrizePicks or Underdog entries.</p>${r.pick_price?`<p>Price: ${esc(r.pick_price)}.</p>`:''}${r.entry_payout?`<p>Entry payout: ${esc(r.entry_payout)}.</p>`:''}${src?`<p>Rules source: ${src}</p>`:''}</details>`;
-    return `<details class="h-extra-state"><summary>${label} lines · read ${esc(x.at?age(x.at):'time unavailable')} · view only</summary><p>Where ${label} offers the same line as PrizePicks or Underdog, the row shows Grader's saved side, chance and letter for that line, unchanged. Other lines show the line and price only. Slips stay PrizePicks or Underdog entries.</p>${r.pick_price?`<p>Price: ${esc(r.pick_price)}.</p>`:''}${r.entry_payout?`<p>Entry payout: ${esc(r.entry_payout)}.</p>`:''}${r.flex?`<p>Flex: ${esc(r.flex)}.</p>`:''}${src?`<p>Rules source: ${src}</p>`:''}</details>`;
+    if(x.graded)return `<details class="h-extra-state"><summary>${label} lines · read ${esc(x.at?age(x.at):'time unavailable')}</summary><p>Graded with the same model, letters and stakes as PrizePicks and Underdog. Where ${label} offers the same line, the row shows that line's side, chance, letter and stake.${esp?` A CS2 line at another number is graded at Grader's chance for that number.`:''} A side whose ${label} price implies more than a 65% chance gets no letter or stake, as on sportsbook lines. Slips and Auto-build stay PrizePicks or Underdog entries.</p>${facts}</details>`;
+    if(p?.kind==='pickem')return `<details class="h-extra-state"><summary>${label} lines · read ${esc(x.at?age(x.at):'time unavailable')} · view only</summary><p>Where ${label} offers the same line as PrizePicks or Underdog, the row shows Grader's side, chance and letter for that line. Other lines show the line and price only. Slips stay PrizePicks or Underdog entries.</p>${facts}</details>`;
+    /* books-2 (bt-1210): a sportsbook row is the All board's own read of that book and line, holds included */
+    return `<details class="h-extra-state"><summary>${label} lines · read ${esc(x.at?age(x.at):'time unavailable')} · view only</summary><p>Each row shows Grader's read of that exact ${label} line, the same one the All board shows: its side, chance and letter, or why it has none (for example a price last checked more than 30 minutes ago). Slips stay PrizePicks or Underdog entries.</p>${facts}</details>`;
   }
   async function loadExtra() {
     const b=H.book;if(!isExtra(b))return;
@@ -1857,7 +1888,11 @@ export function mount(C) {
   /* Lines: the card's Compare lines and the old drawer's Books table in one place: every book and line for this prop, its prices,
      the Grader read, when the offer was seen; then the market books and the market chance when the server has them */
   function linesHtml(r) {
-    const doc=H.detailDoc, quotes=C.siblings(r);
+    /* QA 2026-12-10 books-4: one row per book, line and line kind. A card opened from a sportsbook tab listed the tab's copy of a
+       FanDuel line and the board's own FanDuel record of it ("FanDuel 23.5" twice); the line the card is open on wins, then the board's own */
+    const qk=q=>[q.offer.platform,q.offer.line,q.market.line_type==='alternate'?'alt':'std'].join('|'),firstQ=new Map();
+    for(const q of C.siblings(r)){const k=qk(q),o=firstQ.get(k),on=x=>key(x)===H.detail||x===r;if(!o||(on(q)&&!on(o))||(!on(o)&&o.extra&&!q.extra))firstQ.set(k,q);}
+    const doc=H.detailDoc, quotes=C.siblings(r).filter(q=>firstQ.get(qk(q))===q);
     const quoteText=(q,sd)=>{
       const o=q.offer[sd];
       if(!o.offered)return 'Not offered';
@@ -1877,7 +1912,9 @@ export function mount(C) {
     const base=p=>String(p||'').split(':').pop().toLowerCase(), have=new Set([...quotes.map(q=>base(q.offer.platform)),...extra.map(b=>base(b.platform)),...other.map(b=>base(b.platform))]);
     const more=MX?(bestOf(r)?.bk||[]).filter(([,,bk])=>!have.has(base(bk))):[];
     const side=v=>v==null?'Not offered':v||'Listed';
-    const moreRows=more.map(([label,line,,o,u])=>`<tr><td><span>${esc(label)}</span> <b>${esc(line)}</b></td><td>${esc(side(o))}</td><td>${esc(side(u))}</td><td>—</td><td>—</td></tr>`).join('');
+    /* books-4: a Sleeper / Dabble line's read and seen time as its own tab prints them (workspace_market_edge._fact, the row's 6th element) */
+    const factRead=f=>!f?'—':f.h?(f.sd&&f.g?`${f.g} ${sideWord(f.sd)} · ${f.h}`:`No grade: ${f.h}`):!f.sd?'No lean':`${f.g||'Lean'} ${sideWord(f.sd)}${num(f.p)?' '+pct(f.p):''}`;
+    const moreRows=more.map(([label,line,,o,u,f])=>`<tr><td><span>${esc(label)}</span> <b>${esc(line)}</b></td><td>${esc(side(o))}</td><td>${esc(side(u))}</td><td>${esc(factRead(f))}</td><td${f?.t?` title="${esc(f.t)}"`:''}>${f?.t?esc(age(f.t)):'—'}</td></tr>`).join('');
     return `${PX().odds(r,doc,pxCtx(r))}${MX?bestLinesHtml(r):''}<section class="h-line-shop"><div class="h-sec-head"><h4>Books and lines</h4><small>Same event · stat · period</small></div><div class="h-scroll-x"><table><thead><tr><th>Book / line</th><th>Over</th><th>Under</th><th>Grader</th><th>Seen</th></tr></thead><tbody>${quotes.map(q=>`<tr class="${key(q)===H.detail?'is-selected':''}"><td><button data-hub="detail-line" data-id="${esc(key(q))}" aria-pressed="${key(q)===H.detail}"><span>${esc(q.offer.platform_label)}${kindOf(q)?` <small>${esc(kindOf(q))}</small>`:q.market.line_type!=='standard'?` <small>${esc(C.lineLabel(q))}</small>`:''}</span><b>${esc(q.offer.line)}</b></button></td><td>${esc(quoteText(q,'over'))}</td><td>${esc(quoteText(q,'under'))}</td><td>${C.oneSided(q)?esc(C.oneSided(q)):notOffered(q)?`${offFact(q)?.kind==='model_side_not_offered'?'Model '+sideWord(nfSide(q))+' · ':''}${esc(nfText(q))}`:q.scout.hold?esc(holdText(q.scout)):esc(C.verdictText(q))}${num(nfP(q))?` <b>${pct(nfP(q))}</b>`:''}</td><td title="${esc(q.offer.seen_at||'')}">${q.offer.seen_at?esc(age(q.offer.seen_at)):'—'}</td></tr>`).join('')}${moreRows}</tbody></table></div>
       <p class="h-history-note">Choose a line to recount its past results. Each line is its own pick with its own forecast; payouts and availability differ.</p>
       ${extra.length||other.length?`<div class="h-sec-head"><h4>Market books</h4></div><div class="h-scroll-x"><table><thead><tr><th>Book</th><th>Over</th><th>Under</th><th>Its chance</th></tr></thead><tbody>${extra.map(b=>mrow(b,false)).join('')}${other.map(b=>mrow(b,true)).join('')}</tbody></table></div>`:''}${market}</section>`;
@@ -3233,7 +3270,7 @@ export function mount(C) {
     if(!$('hub-extra-style'))document.head.insertAdjacentHTML('beforeend','<style id="hub-extra-style">#u-hub .h-add.h-add-info{font-size:12px;font-weight:500}'
       +'#u-hub .h-extra-detail{padding:12px 16px}#u-hub .h-extra-detail h3{margin:0 0 10px;font-size:15px}#u-hub .h-extra-kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 10px}'
       +'#u-hub .h-extra-kv dt{font-size:11px;color:var(--u-muted)}#u-hub .h-extra-kv dd{margin:2px 0 0}#u-hub .h-extra-state{margin:0 0 10px}#u-hub .h-extra-state summary{min-height:40px;display:flex;align-items:center;cursor:pointer}</style>');
-    $('hub-platform').insertAdjacentHTML('beforeend',EXTRA.map(x=>`<button data-hub="book" data-id="${esc(x.id)}" aria-pressed="false" hidden aria-label="${esc(x.label)} (view only)" title="${esc(x.label)}">${esc(x.short||x.label)}</button>`).join(''));
+    $('hub-platform').insertAdjacentHTML('beforeend',EXTRA.map(x=>`<button data-hub="book" data-id="${esc(x.id)}" aria-pressed="false" hidden aria-label="${esc(x.label)}${x.graded?'':' (view only)'}" title="${esc(x.label)}">${esc(x.short||x.label)}</button>`).join(''));
   }
   installCols();
   /* B7: the sticky toolbar's height, so the table header pins right under it (the toolbar wraps on narrow screens) */

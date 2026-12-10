@@ -464,3 +464,19 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(.h-why-key,.h-gi-used,.h-insight-
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(.h-full-research a,.h-insight-more summary){color:var(--c-blue)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .h-mc-maps li{background:var(--c-raise);border-color:var(--c-line);color:var(--c-muted)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .h-mc-maps li b{color:var(--c-text)}
+/* QA 2026-12-10 books-1 (merged into boards-1 above: one card theme - the card's tokens follow saved light, OS light and dark, the
+   shared --sc-* inks read them, the add bar / faces / scenes / panels take them). In both light paths the remaining hub panels drawn in
+   the dark design's fixed inks (table captions, section notes, plain labels / lists / links, the stat / factor / Dota explainer panels)
+   read the light card's tokens too; dark keeps its own (tests/test_qa_books_1210_browser.py: every card text at AA in all three). */
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 :is(.h-gi-used,.h-gi-ctx caption,.h-sec-head small,.h-why-key span){color:var(--c-muted)!important}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 p:not([class]){color:var(--c-muted)}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 :is(.h-stat-group ul,label:not([class]),li:not([class])){color:var(--c-text)}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 a[href]:not([class]){color:var(--c-blue)}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 :is(.h-fx,.h-stat-group,.h-dota-explain){background:var(--c-raise);border-color:var(--c-line2)}
+@media (prefers-color-scheme: light){
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 :is(.h-gi-used,.h-gi-ctx caption,.h-sec-head small,.h-why-key span){color:var(--c-muted)!important}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 p:not([class]){color:var(--c-muted)}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 :is(.h-stat-group ul,label:not([class]),li:not([class])){color:var(--c-text)}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 a[href]:not([class]){color:var(--c-blue)}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 :is(.h-fx,.h-stat-group,.h-dota-explain){background:var(--c-raise);border-color:var(--c-line2)}
+}
