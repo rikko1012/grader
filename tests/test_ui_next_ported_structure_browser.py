@@ -63,7 +63,7 @@ def test_desktop_first_row_high_on_the_screen_with_ten_rows_and_one_toolbar(ctx,
     assert p.locator('#hub-games, .h-games, .h-tools-menu, .h-classic, .h-nav-mobile, .h-mobile-slip').count() == 0
     assert p.locator('#u-hub [data-hub=close]').locator('visible=true').count() == 1
     nav = [t.strip() for t in p.locator('.h-sidebar nav [data-hub=section]').all_text_contents()]
-    assert [n for n in nav if n not in ('EV', 'Arbitrage', 'Sportsbooks')] == ['Board', 'Slips', 'My picks', 'Record', 'Tools'], nav     # Sportsbooks: main 3ef2fad
+    assert [n for n in nav if n not in ('EV', 'Arbitrage', 'Sportsbooks')] == ['Board', 'Slips', 'My picks', 'Public Record', 'Tools'], nav     # Sportsbooks: main 3ef2fad
     in_sheet(p, '#hub-sort').select_option('start')
     head = p.locator('#hub-rows tr.h-game-row [data-hub=game]').first
     event = head.locator('.h-match').text_content()
@@ -166,7 +166,7 @@ def test_phone_bottom_tab_bar_and_two_line_cards(ctx, env):
     p = board(ctx, env, PHONE)
     is_next(p)
     bar = p.locator('.h-tabbar')
-    assert bar.is_visible() and [t.split('\n')[0].strip().lower() for t in bar.locator('button').all_inner_texts()] == ['board', 'slip', 'my picks', 'record', 'more']
+    assert bar.is_visible() and [t.split('\n')[0].strip().lower() for t in bar.locator('button').all_inner_texts()] == ['board', 'slip', 'my picks', 'public record', 'more']
     assert bar.bounding_box()['y'] + bar.bounding_box()['height'] >= 843
     assert p.locator('.h-sidebar').is_hidden() and p.locator('.h-slip').is_hidden()
     heights = p.evaluate("[...document.querySelectorAll('#hub-rows tr[data-record]')].slice(0,6).map(r=>Math.round(r.getBoundingClientRect().height))")
@@ -275,7 +275,7 @@ def test_record_collapses_empty_days_and_keeps_its_name(ctx, env):
     p.route('**/api/upgrade/results?*', lambda r: r.fulfill(json=doc))
     p.locator('.h-sidebar [data-id=record]').click()
     p.wait_for_selector('.h-record-calendar')
-    assert p.locator('#hub-title').text_content().strip() == 'Record' and p.locator('#hub-title').is_visible()
+    assert p.locator('#hub-title').text_content().strip() == 'Public Record' and p.locator('#hub-title').is_visible()
     grid = p.locator('.h-calendar-grid').first
     assert grid.locator('summary').count() == 1 and grid.locator('.h-cal-gap').count() == 2
     assert 'Results' not in p.locator('.h-sidebar nav').text_content()

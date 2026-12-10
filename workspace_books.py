@@ -1003,7 +1003,7 @@ def line_doc(srv, sport, pid, oid):
     return 200, doc
 
 
-_LINES = {}                                       # (sport, pid) -> (body bytes, feed state, [lock epoch per record]) beside each board build
+_LINES = {}                                       # (sport, pid) -> (body bytes, feed state, [lock epoch per record], feed at) beside each board build
 HEALTHY = ("ok", "empty", "not_offered")          # feed states whose record count is a real answer (0 included)
 
 
@@ -1016,7 +1016,8 @@ def _lock_epoch(r):
 
 
 def _note_lines(sport, pid, body, doc):
-    _LINES[(sport, pid)] = (body, (doc.get("feed") or {}).get("state"), [_lock_epoch(r) for r in doc.get("records") or []])
+    feed = doc.get("feed") or {}
+    _LINES[(sport, pid)] = (body, feed.get("state"), [_lock_epoch(r) for r in doc.get("records") or []], feed.get("at"))
 
 
 def board(srv, sport, pid):
@@ -1050,6 +1051,14 @@ def open_lines(srv, sport, pid, now=None):
     if c[1] not in HEALTHY:
         return None
     return sum(1 for t in c[2] if t is None or t > now)
+
+
+def feed_note(sport, pid):
+    """(feed state, feed at ISO) noted beside the last good build of this book and sport (open_lines makes / reads that build), or
+    (None, None). audit-books-1210: the Sportsbooks page's coverage table says why a book shows nothing (its feed state) and when it
+    was last read (a direct feed's last good read, a sports-service book's newest quote read). No build and no parse here."""
+    c = _LINES.get((sport, pid))
+    return (c[1], c[3]) if c and len(c) > 3 else (None, None)
 
 
 def coverage(srv, sports=("cs2", "lol", "nba", "nfl")):

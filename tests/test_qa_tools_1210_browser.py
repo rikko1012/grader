@@ -2,7 +2,7 @@
 and the classic hub, dark and the OS light theme (no saved choice, html without data-theme - what a member whose phone is in light
 mode gets). QA_SHOTS=<folder> keeps a screenshot of each check.
   tools-1  Record never asks for a Dota 2 record (404 -> "Record unavailable" for every member) and its menu has no Dota 2.
-  tools-2  Sportsbooks lists every enabled sportsbook with open player lines (FanDuel, BetRivers ...); a book opens the board on it.
+  tools-2  Sportsbooks: one coverage table of every enabled book (audit-books-1210); a book with props opens the board on it.
   tools-3  EV with no rateable sportsbook price: the reason once, no permanently disabled "Generate best bet slip".
   tools-5/11 light theme: empty-state titles and helper text are readable (>= 3:1).
   tools-9  POTD: an empty sport says when its next pick is chosen.
@@ -89,34 +89,66 @@ def test_record_never_asks_for_a_dota_record_and_links_as_record(browser, env, m
         c.close()
 
 
+AT = (datetime.now(timezone.utc) - timedelta(minutes=4)).isoformat(timespec="seconds")
 BOOK_LINES = {"as_of": "2026-12-10T04:00:00Z", "books": {"fanduel": {"nba": 1018, "nfl": 322}, "betrivers": {"nba": 625, "nfl": 352},
-                                                         "unibet_au": {"nba": 0, "nfl": 0}, "draftkings": {"nba": 0}}}
+                                                         "unibet_au": {"nba": 0, "nfl": 0}, "draftkings": {"nba": 0}},
+              "feeds": {"fanduel": {"nba": {"state": "ok", "at": AT}, "nfl": {"state": "ok", "at": AT}},
+                        "betrivers": {"nba": {"state": "ok", "at": AT}, "nfl": {"state": "ok", "at": AT}},
+                        "unibet_au": {"nba": {"state": "empty", "at": AT}, "nfl": {"state": "empty", "at": AT}},
+                        "draftkings": {"nba": {"state": "empty", "at": AT}, "nfl": {"state": "stale", "at": AT}}},
+              "about": {"fanduel": {"group": "sportsbook", "priced": ["nba", "nfl"]}, "betrivers": {"group": "sportsbook", "priced": ["nba", "nfl"]},
+                        "unibet_au": {"group": "sportsbook", "priced": []}, "draftkings": {"group": "reference", "priced": []}}}
+BOOKS_ON = ("SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS", "SCOUT_BOOK_UNIBET_AU", "SCOUT_BOOK_DRAFTKINGS")
+
+
+def cov_rows(p):
+    return p.evaluate("""[...document.querySelectorAll('#hub-cov-table tbody[data-cov-group]')].map(tb => [tb.dataset.covGroup,
+      [...tb.querySelectorAll('tr[data-cov]')].filter(tr => !tr.hidden).map(tr => tr.dataset.covId)])""")
 
 
 @pytest.mark.parametrize("scheme", ["dark", "light"])
 @pytest.mark.parametrize("v3", ["1", "0"], ids=["v3", "classic"])
 @pytest.mark.parametrize("size", [DESK, PHONE], ids=["1440", "390"])
-def test_sportsbooks_page_lists_every_book_with_lines_and_opens_it(browser, env, monkeypatch, size, v3, scheme):
+def test_sportsbooks_page_is_one_coverage_table_and_opens_a_book(browser, env, monkeypatch, size, v3, scheme):
+    """audit-books-1210: one searchable coverage table, three kinds kept apart (sportsbook prices / DFS pick'em multipliers /
+    reference feeds); every enabled book has a row (open props, tools, last check), and a book with nothing says why. DraftKings is
+    a reference feed: research only, never EV or Arbitrage. Hard Rock (flag off) never appears. A book with props opens the board."""
     monkeypatch.setenv("SCOUT_UI_V3", v3)
     monkeypatch.setenv("UI_NEXT", "1")
-    for k in ("SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS", "SCOUT_BOOK_UNIBET_AU", "SCOUT_BOOK_DRAFTKINGS"):
+    monkeypatch.setenv("SCOUT_MARKET_TOOLS", "1")
+    monkeypatch.delenv("SCOUT_BOOK_HARDROCK", raising=False)
+    for k in BOOKS_ON:
         monkeypatch.setenv(k, "1")
     c = ctx(browser, env, size, scheme)
-    boards = []
     try:
         c.route("**/api/upgrade/book-lines", lambda r: r.fulfill(json=BOOK_LINES))
-        c.route("**/api/upgrade/book-board?**", lambda r: (boards.append(r.request.url),
-                                                          r.fulfill(json={"records": [], "feed": {"state": "ok", "at": "2026-12-10T04:00:00Z"}}))[1])
+        c.route("**/api/upgrade/book-board?**", lambda r: r.fulfill(json={"records": [], "feed": {"state": "ok", "at": AT}}))
         p = opened(c, env, "/#/books")
         strip = p.locator("#hub-books-strip:not([hidden])")
         strip.wait_for(timeout=30000)
+        p.wait_for_function("document.querySelector('#hub-cov-table tr[data-cov-id=\"fanduel\"] .h-cov-open')", timeout=30000)
+        groups = dict(cov_rows(p))
+        assert {"unibet_au", "fanduel", "betrivers"} <= set(groups["sportsbook"]), groups     # (+ Bovada: on by default, server.DEFAULT_ON)
+        assert groups["reference"] == ["draftkings"] and "prizepicks" in groups["pickem"] and "underdog" in groups["pickem"], groups
+        assert not any("hardrock" in i for g in groups.values() for i in g)
+        row = lambda i: p.locator(f'#hub-cov-table tr[data-cov-id="{i}"]').inner_text()
+        fd = row("fanduel")
+        assert "1,340" in fd and "1,018 NBA · 322 NFL" in fd and "EV · Arbitrage" in fd and "min ago" in fd, fd
+        ub = row("unibet_au")
+        assert "Research only" in ub and "lists no open lines for NBA or NFL right now" in ub, ub
+        dk = row("draftkings")
+        assert "Reference · side not supplied" in dk and "Research only" in dk and "EV" not in dk.replace("never in EV", ""), dk
+        assert "freshness limit" in dk, dk                                    # its NFL feed is stale: the reason, never a bare 0
         txt = strip.inner_text()
-        assert "player lines by sportsbook" in txt.lower()                           # (the classic hub sets h2 in capitals)
-        assert "FanDuel" in txt and "1,018 NBA · 322 NFL" in txt and "1,340 player lines" in txt
-        assert "BetRivers" in txt and "625 NBA · 352 NFL" in txt
-        assert "Unibet" not in txt and "DraftKings" not in txt                       # counted 0: no empty book
-        for bad in ("undefined", "NaN", "null", "unconfirmed", "coming soon", "beta"):
+        for head in ("Sportsbook prices", "DFS pick'em multipliers", "Reference feeds"):
+            assert head.lower() in txt.lower(), head
+        for bad in ("undefined", "NaN", "null", "unconfirmed", "coming soon", "beta", "hit rate"):
             assert bad not in txt.lower().replace("betrivers", ""), bad
+        p.locator("#hub-cov-q").fill("rivers")                                # search: one book left, the count says so
+        assert dict(cov_rows(p)).get("sportsbook") == ["betrivers"] and "1 book match" in p.locator("#hub-cov-count").inner_text()
+        p.locator("#hub-cov-q").fill("reference")
+        assert [g for g, ids in cov_rows(p) if ids] == ["reference"]
+        p.locator("#hub-cov-q").fill("")
         readable(p, "#hub-books-strip")
         no_h_scroll(p)
         shot(p, f"books-{'v3' if v3 == '1' else 'classic'}-{size['width']}-{scheme}")
@@ -129,11 +161,9 @@ def test_sportsbooks_page_lists_every_book_with_lines_and_opens_it(browser, env,
         c.close()
 
 
-
-def test_sportsbooks_page_drops_a_book_whose_count_is_only_kept(browser, env, monkeypatch):  # noqa: F811
-    """rel-1210b review (tools-2 x boards-3): a sportsbook whose feed went stale keeps its last good count under "books" and is named
-    under "kept"; its tile showed "625 NBA · 352 NFL" and opened an empty board. The tiles read the board pill's rule (bookCount): a
-    kept count is unknown, so the book has no tile until a fresh count returns."""
+def test_sportsbooks_page_kept_count_shows_the_reason_not_the_old_number(browser, env, monkeypatch):  # noqa: F811
+    """rel-1210b review (tools-2 x boards-3) + audit-books-1210: a sportsbook whose feed went stale keeps its last good count under
+    "books" and is named under "kept". Its row stays (every book is listed) but prints no count: the reason and the last check only."""
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     monkeypatch.setenv("UI_NEXT", "1")
     for k in ("SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS"):
@@ -142,18 +172,53 @@ def test_sportsbooks_page_drops_a_book_whose_count_is_only_kept(browser, env, mo
     try:
         doc = {**BOOK_LINES, "kept": {"betrivers": ["nba", "nfl"]}}
         c.route("**/api/upgrade/book-lines", lambda r: r.fulfill(json=doc))
-        c.route("**/api/upgrade/book-board?**", lambda r: r.fulfill(json={"records": [], "feed": {"state": "ok", "at": "2026-12-10T04:00:00Z"}}))
+        c.route("**/api/upgrade/book-board?**", lambda r: r.fulfill(json={"records": [], "feed": {"state": "ok", "at": AT}}))
         p = opened(c, env, "/#/books")
-        strip = p.locator("#hub-books-strip:not([hidden])")
-        strip.wait_for(timeout=30000)
-        p.wait_for_timeout(500)
-        txt = strip.inner_text()
-        assert "FanDuel" in txt and "1,018 NBA · 322 NFL" in txt
-        assert "BetRivers" not in txt and "625" not in txt, txt
+        p.wait_for_function("document.querySelector('#hub-cov-table tr[data-cov-id=\"fanduel\"] .h-cov-open')", timeout=30000)
+        br = p.locator('#hub-cov-table tr[data-cov-id="betrivers"]').inner_text()
+        assert "625" not in br and "352" not in br and "freshness limit" in br and "min ago" in br, br
         assert p.locator('[data-hub="book-open"][data-id="betrivers"]').count() == 0
+        assert "1,018 NBA · 322 NFL" in p.locator('#hub-cov-table tr[data-cov-id="fanduel"]').inner_text()
         assert not p.errors, p.errors
     finally:
         c.close()
+
+
+def test_hard_rock_on_is_a_sportsbook_row_off_is_absent(browser, env, monkeypatch):
+    """hardrock-1210: Hard Rock is off by default; off = no row anywhere on the page. Its flag on = a sportsbook row."""
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    monkeypatch.setenv("SCOUT_BOOK_FANDUEL", "1")
+    monkeypatch.setenv("SCOUT_BOOK_HARDROCK", "1")
+    c = ctx(browser, env, DESK)
+    try:
+        doc = {**BOOK_LINES, "books": {**BOOK_LINES["books"], "hardrockbet": {"nfl": 12}},
+               "about": {**BOOK_LINES["about"], "hardrockbet": {"group": "sportsbook", "priced": ["nfl"]}}}
+        c.route("**/api/upgrade/book-lines", lambda r: r.fulfill(json=doc))
+        p = opened(c, env, "/#/books")
+        p.wait_for_function("document.querySelector('#hub-cov-table tr[data-cov-id=\"hardrockbet\"]')", timeout=30000)
+        assert "hardrockbet" in dict(cov_rows(p))["sportsbook"]
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("path", ["/#/results", "/sports#/results", "/#/record"])
+def test_old_results_links_land_on_the_public_record(browser, env, monkeypatch, path):
+    """audit-books-1210: one name, "Public Record" (nav, heading, title); the old #/results deep link still lands on it."""
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    monkeypatch.setenv("UI_NEXT", "1")
+    c = ctx(browser, env, DESK)
+    try:
+        p = opened(c, env, path)
+        p.wait_for_function("!document.getElementById('hub-record-section')?.hidden", timeout=30000)
+        assert p.locator("#hub-title").inner_text() == "Public Record"
+        assert p.locator("#hub-record-section h2").first.inner_text() == "Public Record"
+        nav = p.locator(".sc-v3-bar .sc-nav").inner_text()
+        assert "Public Record" in nav and "Results" not in nav, nav
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
 
 def impossible_doc():
     doc = market_doc(empty=True)

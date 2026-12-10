@@ -56,13 +56,13 @@
   /* Desktop nav (the hub's own NAV order and labels; EV / Arbitrage / Sportsbooks only when the hub has them, i.e. their flag is on).
      key -> [label, hub section id, route]. Routes are the hub's own V2 hashes (upgrade-hub.js route()). */
   var NAV = [['board', 'Board', 'board', '#/board'], ['slips', 'Slips', 'studio', '#/slips'], ['ev', 'EV', 'ev', '#/ev'], ['arb', 'Arbitrage', 'arb', '#/arb'],
-    ['books', 'Sportsbooks', 'books', '#/books'], ['picks', 'My picks', 'picks', '#/picks'], ['record', 'Record', 'record', '#/record'], ['tools', 'Tools', 'tools', '#/tools']];
+    ['books', 'Sportsbooks', 'books', '#/books'], ['picks', 'My picks', 'picks', '#/picks'], ['record', 'Public Record', 'record', '#/record'], ['tools', 'Tools', 'tools', '#/tools']];
   var OPTIONAL = {ev: 1, arb: 1, books: 1};
   /* Phone bottom bar (org 2026-11-20, owner: "fix the organization"): Board · Slips · Edge · My picks · More. Edge opens the last
      edge tool used (EV first) with the Edge strip on top (EV, Arbitrage, Line moves, Lines differ, Sportsbooks, Moneylines), so EV
      and Arbitrage are one tap away and the rest one more. Record moves to More. Without any edge tool (their flags off) the bar is
      the previous one: Board · Slips · My picks · Record · More. */
-  var TABS = [['board', 'Board', 'board'], ['slips', 'Slips', 'slip'], ['edge', 'Edge', 'ev'], ['picks', 'My picks', 'picks'], ['record', 'Record', 'record'], ['more', 'More', 'more']];
+  var TABS = [['board', 'Board', 'board'], ['slips', 'Slips', 'slip'], ['edge', 'Edge', 'ev'], ['picks', 'My picks', 'picks'], ['record', 'Public Record', 'record'], ['more', 'More', 'more']];
   /* Edge: the related price tools, one group everywhere (desktop header cluster, phone Edge tab, the Edge strip, the More group).
      key -> [label, icon]. Order is the strip's and the More group's. */
   var EDGE = [['ev', 'EV', 'ev'], ['arb', 'Arbitrage', 'arb'], ['moves', 'Line moves', 'moves'], ['differ', 'Lines differ', 'differ'], ['books', 'Sportsbooks', 'books'],

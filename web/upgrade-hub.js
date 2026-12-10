@@ -294,7 +294,10 @@ export function mount(C) {
         for(const [pid,v] of Object.entries(d.books))if(v&&typeof v==='object'){next[pid]={...(next[pid]||{})};for(const [s,n] of Object.entries(v))if(Number.isInteger(n)&&n>=0)next[pid][s]=n;}
         H.bookLines=next;
         const kept=new Set(Object.entries(d.kept&&typeof d.kept==='object'?d.kept:{}).flatMap(([pid,v])=>Array.isArray(v)?v.map(s=>pid+'|'+s):[]));
-        H.bookFresh=new Set(Object.entries(d.books).flatMap(([pid,v])=>v&&typeof v==='object'?Object.keys(v).map(s=>pid+'|'+s):[]).filter(k=>!kept.has(k)));}
+        H.bookFresh=new Set(Object.entries(d.books).flatMap(([pid,v])=>v&&typeof v==='object'?Object.keys(v).map(s=>pid+'|'+s):[]).filter(k=>!kept.has(k)));
+        /* audit-books-1210: each book's feed state + last read time per sport and its kind / priced sports (the coverage table) */
+        if(d.feeds&&typeof d.feeds==='object')H.bookFeeds=d.feeds;
+        if(d.about&&typeof d.about==='object')H.bookAbout=d.about;}
     }catch(e){H.bookLinesAt=0;/* keep the last good copy; try again on the next board refresh */}
     if(H.section==='board')paintBoard();else syncBooks();
     if(H.section==='books')paintBookStrip();
@@ -711,7 +714,7 @@ export function mount(C) {
        note where "Research estimate" sits on any other view-only row (owner 2026-11-12: "looks like the other ones") */
     /* owner 2026-11-13: a DraftKings line with Grader's saved grade at the exact same line reads like every other book (below); the
        reported-odds cell is left only for a line with no saved chance */
-    if(r.extra?.reference_only&&!s.side&&!(num(s.p_over)&&num(s.p_under)))return `<div class="h-scout"><div class="h-direction-options" aria-label="Reported odds"><span>Odds <b>${esc(reportedOdds(r)||'not supplied')}</b></span></div><div class="h-scout-grade"><span class="h-grade-text h-reported">Reported odds · side not supplied</span></div></div>`;
+    if(r.extra?.reference_only&&!s.side&&!(num(s.p_over)&&num(s.p_under)))return `<div class="h-scout"><div class="h-direction-options" aria-label="Reported odds"><span>Odds <b>${esc(reportedOdds(r)||'not supplied')}</b></span></div><div class="h-scout-grade"><span class="h-grade-text h-reported">Reference · side not supplied</span></div></div>`;
     if(r.extra&&!s.side&&!(num(s.p_over)&&num(s.p_under)))return '';
     if(C.oneSided(r)) return `<div class="h-scout"><div class="h-direction-options" title="${esc(C.oneSidedNote(r))}"><span class="h-one-sided">${esc(C.oneSided(r))}</span></div></div>`;
     if(s.side&&notOffered(r)){const a=offeredAlt(r),ms=nfSide(r),mdl=offFact(r)?.kind==='model_side_not_offered';return `<div class="h-scout h-scout-nf"${mdl?` aria-label="${esc(offFact(r).label||'')}"`:''}><div class="h-direction ${ms}"><b>${mdl?'Model: ':''}${ms==='over'?'↗ Over':'↘ Under'}</b>${s.chance_withheld?'':`<span>${pct(nfP(r))}</span>`}</div><div class="h-scout-grade">${gradeChip(r)}</div>${a?`<small class="h-alt-note">${esc(altText({side:ms,r:a}))}</small>`:''}</div>`;}
@@ -828,7 +831,7 @@ export function mount(C) {
         const t=x.price_chance?(num(o.price)&&o.price>0&&o.price<1?`implied ${(o.price*100).toFixed(1)}%`:''):x.price_comparable===false?(num(o.price)?`${x.price_label||'App price'} ${o.price.toFixed(2)}`:''):num(o.payout)&&o.payout>1?`${o.payout.toFixed(2)}x`:'';
         return t?`<small class="h-book-price-summary" title="${esc(r.offer.platform_label)}'s own number for this side">${sideWord(sd)} ${esc(t)}</small>`:'';
       }).join('');}
-    if(r.extra?.reference_only){if(!reference)return '';const text=reportedOdds(r);return text?`<small class="h-reported-odds" title="Reported American odds; side not supplied">Reported ${esc(text)}</small>`:'';}
+    if(r.extra?.reference_only){if(!reference)return '';const text=reportedOdds(r);return text?`<small class="h-reported-odds" title="Reference: reported American odds, side not supplied">Reference ${esc(text)}</small>`:'';}
     return ['over','under'].filter(sd=>r.offer[sd]?.offered&&num(r.offer[sd].price)&&r.offer[sd].price>1).map(sd=>{
       const d=r.offer[sd].price,a=d>=2?Math.round((d-1)*100):-Math.round(100/(d-1));
       return `<small class="h-book-price-summary" title="American odds">${sideWord(sd)} ${a>0?'+':''}${a}</small>`;
@@ -1084,7 +1087,7 @@ export function mount(C) {
        the server holds; those rows read Lean Over/Under with the chance, no letter, 0U */
     const heldSports=[...new Set(list.filter(r=>r.scout.letter_held).map(r=>r.sport))];
     // the Sports grades note belongs to the NBA and NFL boards only
-    $('hub-health').innerHTML=(isExtra(H.book)&&!(!list.length&&!H.loading&&extraUnready())?extraBanner():'')+cutNote()+heldSports.map(sp=>`<p class="h-letter-hold" role="status">${esc(SPORTS[sp]||sp.toUpperCase())} letters are held until stated chances match results.</p>`).join('')+(['nba','nfl'].includes(H.sport)&&list.some(r=>r.scout.validation?.kind==='research')?`<details><summary>About ${esc(SPORTS[H.sport])} grades</summary><p>Published letters rank the model’s current picks. ${list.some(r=>r.scout&&'units_model' in r.scout)?'Stakes follow the grade: A 1U · B 0.5U · C 0.5U · Lean 0.5U.'+(H.sport==='nba'?' A side stakes 0U when the market prices it at least as high, or when its grade holds only when pushes are excluded. Whole-number lines show the chance excluding pushes.':''):'Stakes are 0.'} See Record for stated chances and actual results.</p></details>`:'');
+    $('hub-health').innerHTML=(isExtra(H.book)&&!(!list.length&&!H.loading&&extraUnready())?extraBanner():'')+cutNote()+heldSports.map(sp=>`<p class="h-letter-hold" role="status">${esc(SPORTS[sp]||sp.toUpperCase())} letters are held until stated chances match results.</p>`).join('')+(['nba','nfl'].includes(H.sport)&&list.some(r=>r.scout.validation?.kind==='research')?`<details><summary>About ${esc(SPORTS[H.sport])} grades</summary><p>Published letters rank the model’s current picks. ${list.some(r=>r.scout&&'units_model' in r.scout)?'Stakes follow the grade: A 1U · B 0.5U · C 0.5U · Lean 0.5U.'+(H.sport==='nba'?' A side stakes 0U when the market prices it at least as high, or when its grade holds only when pushes are excluded. Whole-number lines show the chance excluding pushes.':''):'Stakes are 0.'} See Public Record for stated chances and actual results.</p></details>`:'');
     /* ST-4 (sweep 2026-11-23): no soccer/tennis coverage status note on the member board (no status labels on member pages);
        the counts stay in the board data (coverage) and the admin ops diagnostics */
     const games=H.view==='games';
@@ -1187,7 +1190,7 @@ export function mount(C) {
   function extraBanner() {
     const x=H.extraState,p=EXTRA.find(e=>e.id===H.book),label=esc(p?.label||H.book),u=extraUnready();
     if(u)return `<p class="h-extra-state${u.loading?'':' h-warning'}" role="status">${u.text}</p>`;
-    if(H.book==='draftkings')return `<details class="h-extra-state"><summary>${label} lines${x?.at?` · read ${esc(age(x.at))}`:''} · view only</summary><p>DraftKings player lines via ESPN, with the American odds ESPN reports. The feed does not say which side each price belongs to, so no price is assigned to Over or Under. Research only: slips stay PrizePicks or Underdog entries.</p></details>`;
+    if(isReference(H.book))return `<details class="h-extra-state"><summary>${label} lines${x?.at?` · read ${esc(age(x.at))}`:''} · reference, side not supplied</summary><p>${label} player lines via ESPN, with the American odds ESPN reports. The feed does not say which side each price belongs to, so no price is assigned to Over or Under. Reference only: never in EV, Arbitrage or a slip; slips stay PrizePicks or Underdog entries.</p></details>`;
     /* QA 2026-12-10 books-9: the member-facing rule text (book_providers.json rules.member: no field names, repo paths or hedges), one
        period per sentence, and only a public https source is linked (an internal path is never shown) */
     const r=p?.rules||{},m=r.member||null,src=(r.sources||[]).filter(s=>/^https:\/\//.test(s.url||'')).map(s=>`<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url.replace(/^https:\/\//,'').replace(/[?#].*$/,''))}</a>`).join(' · ');
@@ -1271,7 +1274,7 @@ export function mount(C) {
   /* an extra book's line in the full card (audit 2026-11-05 A2/B4): its own prices and Grader's read at this line, above the research */
   function extraOffer(r) {
     /* DraftKings: the same block as every other book's line (heading "App · line", read age, key-value list), PR #66's facts unchanged */
-    if(r.extra?.reference_only)return `<section class="h-extra-detail"><div class="h-sec-head"><h4>${esc(r.offer.platform_label||'DraftKings')} · ${esc(r.offer.reference_kind==='milestone'?(r.offer.line+0.5)+'+':r.offer.line)}</h4><small>Read ${esc(r.offer.seen_at?age(r.offer.seen_at):'—')}</small></div><dl class="h-extra-kv"><div><dt>Reported odds</dt><dd>${esc(reportedOdds(r)||'Odds not supplied')} <small>American, via ESPN</small></dd></div><div><dt>Side of these prices</dt><dd>Not supplied by the feed</dd></div>${r.scout.side?`<div><dt>Grader</dt><dd>${esc(sideWord(r.scout.side))} ${pct(disp(r.scout).p_side)}${pushTip(r.scout)?` <small>${esc(pushTip(r.scout))}</small>`:''}${r.scout.grade?' · '+esc(r.scout.grade):''}${r.extra.same_line_as?` <small>same line and saved chance as ${esc(r.extra.same_line_as)}</small>`:''}</dd></div>`:num(r.scout.p_over)&&num(r.scout.p_under)?`<div><dt>Grader</dt><dd>Over ${pct(disp(r.scout).p_over)} · Under ${pct(disp(r.scout).p_under)}${pushTip(r.scout)?` <small>${esc(pushTip(r.scout))}</small>`:''}</dd></div>`:''}${num(r.scout.projection)?`<div><dt>Projection</dt><dd>${esc(r.scout.projection.toFixed(1))}</dd></div>`:''}</dl><p class="h-history-note">Selection sides are not supplied. These prices are not assigned to Over or Under and cannot be added to a slip.</p></section>`;
+    if(r.extra?.reference_only)return `<section class="h-extra-detail"><div class="h-sec-head"><h4>${esc(r.offer.platform_label||'DraftKings')} · ${esc(r.offer.reference_kind==='milestone'?(r.offer.line+0.5)+'+':r.offer.line)}</h4><small>Read ${esc(r.offer.seen_at?age(r.offer.seen_at):'—')}</small></div><dl class="h-extra-kv"><div><dt>Reference odds</dt><dd>${esc(reportedOdds(r)||'Odds not supplied')} <small>American, via ESPN</small></dd></div><div><dt>Side of these prices</dt><dd>Not supplied by the feed</dd></div>${r.scout.side?`<div><dt>Grader</dt><dd>${esc(sideWord(r.scout.side))} ${pct(disp(r.scout).p_side)}${pushTip(r.scout)?` <small>${esc(pushTip(r.scout))}</small>`:''}${r.scout.grade?' · '+esc(r.scout.grade):''}${r.extra.same_line_as?` <small>same line and saved chance as ${esc(r.extra.same_line_as)}</small>`:''}</dd></div>`:num(r.scout.p_over)&&num(r.scout.p_under)?`<div><dt>Grader</dt><dd>Over ${pct(disp(r.scout).p_over)} · Under ${pct(disp(r.scout).p_under)}${pushTip(r.scout)?` <small>${esc(pushTip(r.scout))}</small>`:''}</dd></div>`:''}${num(r.scout.projection)?`<div><dt>Projection</dt><dd>${esc(r.scout.projection.toFixed(1))}</dd></div>`:''}</dl><p class="h-history-note">Selection sides are not supplied. These prices are not assigned to Over or Under and cannot be added to a slip.</p></section>`;
     const o=r.offer,x=r.extra||{},price=sd=>!o[sd]?.offered?'Not offered':x.price_comparable===false?(num(o[sd].price)?esc(x.price_label||'App price')+' '+(x.price_chance?(o[sd].price*100).toFixed(1)+'%':o[sd].price.toFixed(2))+' <small>(not what an entry pays)</small>':'Listed'):num(o[sd].price)?o[sd].price.toFixed(2)+' decimal':num(o[sd].payout)?o[sd].payout.toFixed(2)+'x pick multiplier':'Price unavailable';
     /* Grader's read: the side and its chance, or both chances; nothing saved at this line = no row (no status sentence) */
     const s=r.scout,d=disp(s),both=num(s.p_over)&&num(s.p_under)?`Over ${pct(d.p_over)} · Under ${pct(d.p_under)}`:null;
@@ -2146,7 +2149,7 @@ export function mount(C) {
     box.innerHTML=`<p class="h-pick-summary">Your tracked picks: ${parts.join(' · ')}</p>
       ${open.length?`<section class="h-picks-part"><h3>Pending <span>${open.length} ${open.length===1?'slip':'slips'}</span></h3>${open.map(card).join('')}</section>`:''}
       ${done.length?`<section class="h-picks-part"><h3>Settled <span>${done.length} ${done.length===1?'slip':'slips'}</span></h3>${done.map(card).join('')}</section>`:''}
-      <p class="h-picks-foot"><button class="h-link" data-hub="section" data-id="record">The model's record →</button></p>`;
+      <p class="h-picks-foot"><button class="h-link" data-hub="section" data-id="record">Public Record →</button></p>`;
   }
   /* Slips page: three tabs. My slip (the working draft) is the default; Auto-build holds the generator; Tracked holds past slips */
   function paintStudio() {
@@ -2507,7 +2510,7 @@ export function mount(C) {
     const sports=(sport==='all'?allowed():[sport]).filter(hasRecord);
     const docs=await Promise.allSettled(sports.map(s=>api(s==='cs2'?'stated':'results?sport='+s)));
     if(seq!==H.seq||H.section!=='record') return;
-    $('hub-record-body').innerHTML=(R.me.features?.public_record?'<p><a href="/record" target="_blank" rel="noopener">Open the shareable public record ↗</a></p>':'')+(R.me.features?.reviews?'<p><a href="/reviews" target="_blank" rel="noopener">Member reviews ↗</a></p>':'')+docs.map((res,i)=>{
+    $('hub-record-body').innerHTML=(R.me.features?.public_record?'<p><a href="/record" target="_blank" rel="noopener">Open the shareable page ↗</a></p>':'')+(R.me.features?.reviews?'<p><a href="/reviews" target="_blank" rel="noopener">Member reviews ↗</a></p>':'')+docs.map((res,i)=>{
       const s=sports[i];
       if(res.status!=='fulfilled') return `<article class="h-record-card"><h2>${SPORTS[s]}</h2><p>Record unavailable. <button data-hub="record-retry">Retry</button></p></article>`;
       const d=res.value,t=d.totals||{},bands=s==='cs2'?d.by_letter:d.groups?.chance;
@@ -2564,39 +2567,102 @@ export function mount(C) {
 #u-hub .h-book-match{display:grid;gap:6px;min-width:0;flex:1}#u-hub .h-book-match strong{overflow-wrap:anywhere;font-size:15px}#u-hub .h-book-match strong span{color:var(--u-muted);font-weight:400}#u-hub .h-book-match time,#u-hub .h-book-seen{font-size:12px;color:var(--u-muted)}#u-hub .h-book-seen small{display:block;margin-top:4px}
 #u-hub .h-book-game .h-table-wrap{overflow:auto;margin:0;border-top:1px solid var(--u-line)}#u-hub .h-book-table{width:100%;min-width:510px;border-collapse:collapse;font-variant-numeric:tabular-nums}#u-hub .h-book-table :is(th,td){padding:12px;text-align:left;white-space:nowrap}#u-hub .h-book-table small{display:block;color:var(--u-muted);font-size:11px;margin-top:4px}#u-hub .h-book-table caption{padding:10px 12px;text-align:left;font-size:11px;color:var(--u-muted);white-space:normal}#u-hub .h-book-empty{padding:24px 0}#u-hub .h-book-empty h3{margin:0 0 8px}
 @media(max-width:600px){#u-hub .h-book-controls label{flex:1;min-width:110px}#u-hub .h-book-controls button{flex:1}#u-hub .h-book-game>summary{flex-wrap:wrap;gap:8px}#u-hub .h-book-seen{flex-basis:100%;order:2}#u-hub .h-book-seen small{display:inline;margin-left:8px}#u-hub .h-book-game>summary::after{order:1}#u-hub .h-book-controls select{width:100%}#u-hub .h-book-table{min-width:0;table-layout:fixed}#u-hub .h-book-table :is(th,td){padding:10px 6px;white-space:normal;overflow-wrap:anywhere;font-size:11px}#u-hub .h-book-table th:first-child{width:32%}#u-hub .h-book-table thead th{font-size:9px}#u-hub .h-book-table small{font-size:10px}}
-#u-hub .h-books-strip{margin:0 0 28px}#u-hub .h-books-strip[hidden]{display:none}#u-hub .h-books-list{list-style:none;margin:14px 0 0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px}
-#u-hub .h-books-list button{width:100%;min-height:88px;display:grid;gap:4px;align-content:start;text-align:left;padding:14px 16px;border:1px solid var(--u-line);border-radius:12px;background:linear-gradient(160deg,color-mix(in srgb,var(--u-gold,#77adff) 10%,var(--u-panel,#171b20)),var(--u-panel,#171b20));color:var(--u-text);font:inherit;cursor:pointer;transition:border-color .15s,transform .15s}
-#u-hub .h-books-list button:hover{border-color:var(--u-gold,#77adff);transform:translateY(-1px)}#u-hub .h-books-list button:focus-visible{outline:2px solid var(--u-gold,#77adff);outline-offset:2px}
-#u-hub .h-books-list b{font-size:16px;font-weight:600;color:var(--u-text)}#u-hub .h-books-list span{font-size:13px;color:var(--u-muted);font-variant-numeric:tabular-nums}#u-hub .h-books-list small{font-size:12px;color:var(--u-gold,#77adff);font-weight:600;margin-top:4px}#u-hub .h-books-list small span{color:inherit}
-@media(max-width:600px){#u-hub .h-books-list{grid-template-columns:repeat(2,minmax(0,1fr))}#u-hub .h-books-list button{min-height:80px;padding:12px}}
+#u-hub .h-books-strip{margin:0 0 28px}#u-hub .h-books-strip[hidden]{display:none}#u-hub .h-cov-search{display:grid;gap:6px;max-width:420px;margin:14px 0 6px;font-size:12px;color:var(--u-text)}#u-hub .h-cov-search input{width:100%;box-sizing:border-box;min-height:44px;padding:10px 12px;background:var(--u-bg);color:var(--u-text);border:1px solid var(--u-line);border-radius:4px;font:inherit}#u-hub .h-cov-count{margin:0 0 8px;font-size:12px;color:var(--u-muted)}#u-hub .h-cov-wrap{overflow-x:auto;border:1px solid var(--u-line);border-radius:8px}#u-hub .h-cov-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px}#u-hub .h-cov-table :is(th,td){padding:10px 12px;text-align:left;vertical-align:top;border-top:1px solid var(--u-line);color:var(--u-text)}#u-hub .h-cov-table thead th{border-top:0;font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--u-muted);font-weight:600}#u-hub .h-cov-table td :is(b,small){font-family:inherit;text-transform:none;letter-spacing:normal}#u-hub .h-cov-table td b{color:var(--u-text)}#u-hub .h-cov-table small{display:block;margin-top:3px;font-size:11.5px;color:var(--u-muted);line-height:1.45;white-space:normal}#u-hub .h-cov-table tr[hidden],#u-hub .h-cov-table tbody[hidden]{display:none}#u-hub .h-cov-table .h-cov-group td{background:color-mix(in srgb,var(--u-gold,#77adff) 9%,transparent);padding:12px}#u-hub .h-cov-group b{font-size:13px;font-weight:700}#u-hub .h-cov-group small{display:inline;margin:0 0 0 8px}#u-hub .h-cov-table button.h-cov-open{appearance:none;background:none;border:0;border-radius:0;box-shadow:none;padding:0;margin:0;font:inherit;text-transform:none;letter-spacing:normal;cursor:pointer;color:var(--u-text);display:inline-flex;gap:4px;align-items:center;min-height:32px;width:auto}#u-hub .h-cov-open span{color:var(--u-gold,#77adff)}#u-hub .h-cov-open:hover b{text-decoration:underline}#u-hub .h-cov-open:focus-visible{outline:2px solid var(--u-gold,#77adff);outline-offset:2px}#u-hub .h-cov-table small.h-cov-tag{font-weight:600}#u-hub .h-cov-table small.h-cov-ref{color:var(--u-text)}#u-hub .h-cov-book b{font-size:14px}#u-hub .h-cov-n>b{font-size:14px}#u-hub .h-cov-why{max-width:320px}
+@media(max-width:600px){#u-hub .h-cov-wrap{border:0;overflow:visible}#u-hub .h-cov-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}#u-hub .h-cov-table,#u-hub .h-cov-table tbody,#u-hub .h-cov-table tr,#u-hub .h-cov-table :is(th,td){display:block;width:auto}#u-hub .h-cov-table tr[data-cov]{border:1px solid var(--u-line);border-radius:8px;margin:8px 0;padding:6px 0}#u-hub .h-cov-table tr[data-cov] :is(th,td){border:0;padding:4px 12px;display:grid;grid-template-columns:92px minmax(0,1fr);gap:8px}#u-hub .h-cov-table tr[data-cov] :is(th,td)::before{content:attr(data-label);font-size:11px;color:var(--u-muted);text-transform:uppercase;letter-spacing:.04em;padding-top:2px}#u-hub .h-cov-table tr[data-cov] :is(th,td)>*{grid-column:2}#u-hub .h-cov-table .h-cov-group td{border:0;border-radius:6px;margin-top:14px}#u-hub .h-cov-group small{display:block;margin:4px 0 0}#u-hub .h-cov-why{max-width:none}}
 #u-hub .h-reference-props{margin-top:32px;padding-top:24px;border-top:1px solid var(--u-line)}#u-hub .h-reference-props>p{max-width:760px;font-size:13px;line-height:1.6;color:var(--u-muted)}#u-hub .h-reference-props h3 small{font-size:12px;font-weight:400;color:var(--u-muted)}#u-hub .h-reference-props>label{display:grid;gap:8px;color:var(--u-text);font-size:12px;max-width:420px}#u-hub .h-reference-props input{width:100%;box-sizing:border-box;min-height:44px;padding:10px 12px;background:var(--u-bg);color:var(--u-text);border:1px solid var(--u-line);border-radius:4px}#u-hub .h-reference-props tbody th{text-transform:none;letter-spacing:normal;font-size:13px}
 </style>`);
-  /* qa-1210 tools-2 (owner 2026-12-10: "all books are clearly showing"): the Sportsbooks page listed only the DraftKings game lines and
-     DraftKings reference props, so FanDuel, BetRivers, Unibet (AU), Bovada (and Hard Rock Bet, off by default since hardrock-1210) appeared nowhere on
-     it (their player lines were reachable only from the board's platform toggle). Each enabled sportsbook with open player lines now
-     leads the page with its server count per sport (book-lines, the same counts the board's toggle reads); a book counted 0 or not
-     counted yet is left off (never an empty tab). Opening one shows the board on that book, exactly as its toggle does. */
-  function sportsbookCounts(){
-    /* rel-1210b review: bookCount, the board pill's rule (boards-3) - a count the server only KEPT (stale / failing feed) or no longer
-       sends is unknown, so a stale book shows no tile with its old number over an empty board */
-    return (EXTRA||[]).filter(x=>x.kind==='sportsbook').map(x=>{
-      const by=allowed().filter(s=>x.sports.includes(s)).map(s=>[s,bookCount(x.id,s)]).filter(([,n])=>Number.isInteger(n)&&n>0);
-      return {id:x.id,label:x.label,by,n:by.reduce((a,[,n])=>a+n,0)};
-    }).filter(b=>b.n>0);
+  /* qa-1210 tools-2 (owner 2026-12-10: "all books are clearly showing") + audit-books-1210: the Sportsbooks page leads with ONE
+     searchable coverage table of every book Grader reads for this member's sports (the tiles listed only sportsbooks with lines, so a
+     book with nothing said nothing). Three kinds, kept apart: sportsbook prices (odds a member can bet), DFS pick'em multipliers
+     (PrizePicks, Underdog and the extra pick'em apps) and reference feeds (DraftKings player props via ESPN: no side, so never in EV,
+     Arbitrage or a slip). Per book: its sports, fresh open props (book-lines, the board pill's own rule: a count the server only KEPT is
+     unknown, so it prints no number), the tools that use it (the server's own gates, book-lines "about"), when it was last checked
+     ("checked N min ago") and, when it shows nothing, why (its feed state, in the board tab's own sentences). Rows come from EXTRA (/me:
+     enabled books only), so a book whose flag is off (Hard Rock, SCOUT_BOOK_HARDROCK) never appears. A book with open props opens the
+     board on it, exactly as its toggle does. */
+  const COV_GROUPS=[['sportsbook','Sportsbook prices','Odds you can bet at the book itself.'],
+    ['pickem',"DFS pick'em multipliers","What a pick'em app pays per pick. Slips and Auto-build use PrizePicks and Underdog entries."],
+    ['reference','Reference feeds','Reported odds with no Over or Under side: research only, never in EV, Arbitrage or a slip.']];
+  const covGroup=x=>H.bookAbout?.[x.id]?.group||(x.id==='draftkings'?'reference':x.kind==='pickem'?'pickem':'sportsbook');
+  const isReference=id=>!!EXTRA&&EXTRA.some(x=>x.id===id&&covGroup(x)==='reference');
+  const sportList=ss=>ss.map(s=>SPORTS[s]||s.toUpperCase()).join(', ').replace(/, ([^,]*)$/,' or $1');
+  function covReason(label,states,sportsHere,n){
+    if(states.includes('stale'))return `Lines older than ${label}'s freshness limit stay off the board until the next good read.`;
+    if(states.includes('failing')||states.includes('error'))return `${label} lines could not be read just now. Grader retries on its own schedule.`;
+    if(states.includes('backoff'))return `${label} asked Grader to slow down. Lines return after its retry time.`;
+    if(states.includes('starting'))return `${label} lines are being read for the first time. Check again in a minute.`;
+    if(n===0)return `${label} lists no open lines for ${sportList(sportsHere)} right now.`;
+    return H.bookLinesAt&&H.bookLines?`${label} lines could not be counted just now. Grader retries on its own schedule.`:`Counting ${label} lines…`;
   }
+  function covTools(group,id){
+    if(group==='reference')return {text:'Research only',title:'Reported odds with no side: never in EV, Arbitrage or a slip'};
+    if(id==='prizepicks'||id==='underdog')return {text:['Slip',EVB?'EV':''].filter(Boolean).join(' · ')};
+    const priced=(H.bookAbout?.[id]?.priced||[]).filter(s=>allowed().includes(s)),sup=((EXTRA||[]).find(x=>x.id===id)?.sports||[]).filter(s=>allowed().includes(s));
+    const tools=group==='sportsbook'&&priced.length?[EV_ON?'EV':'',ARB_ON?'Arbitrage':''].filter(Boolean):[];
+    if(!tools.length)return {text:'Research only'};
+    return {text:tools.join(' · ')+(priced.length<sup.length?` (${priced.map(s=>SPORTS[s]||s).join(', ')})`:'')};
+  }
+  function coverageRows(){
+    const sp=allowed(),rows=[];
+    for(const [id,label] of [['prizepicks','PrizePicks'],['underdog','Underdog']]){
+      const by=[],seen=[],states=[];let at=0,read=false;
+      for(const s of sp){const b=R.boards[s];if(!b?.at||b.error||!b.recs)continue;read=true;
+        let n=0,any=false;for(const r of b.recs.values()){if(r.offer.platform!==id)continue;any=true;if(!C.started(r)&&!unavailableReason(r))n++;}
+        if(any)seen.push(s);if(n>0)by.push([s,n]);
+        const t=newestSeen(b,id);if(Number.isFinite(t)&&t>at)at=t;
+        const f=b.feeds?.[id];if(f&&f.state==='stale')states.push('stale');else if(f&&f.state==='failed')states.push('failing');}
+      const n=by.reduce((a,[,k])=>a+k,0);
+      rows.push({id,label,group:'pickem',sports:by.length?by.map(([s])=>s):seen,by,n:read?n:null,at,states,app:true});
+    }
+    for(const x of EXTRA||[]){
+      const here=x.sports.filter(s=>sp.includes(s));if(!here.length)continue;
+      const by=here.map(s=>[s,bookCount(x.id,s)]),f=H.bookFeeds?.[x.id]||{};
+      const known=by.filter(([,v])=>Number.isInteger(v)),pos=known.filter(([,v])=>v>0);
+      const kept=here.some(s=>Number.isInteger(H.bookLines?.[x.id]?.[s])&&!Number.isInteger(bookCount(x.id,s)));
+      const states=[...here.map(s=>f[s]?.state).filter(Boolean),...(kept?['stale']:[])];
+      const at=Math.max(0,...here.map(s=>Date.parse(f[s]?.at)).filter(Number.isFinite));
+      rows.push({id:x.id,label:x.label,group:covGroup(x),sports:here,by:pos,n:known.length?pos.reduce((a,[,v])=>a+v,0):null,at,states,graded:!!x.graded});
+    }
+    return rows;
+  }
+  /* the book-open action's rows: a book with open props right now (the tiles' rule, kept for the button) */
+  const sportsbookCounts=()=>coverageRows().filter(b=>b.n>0);
   function paintBookStrip(){
     const box=$('hub-books-strip');if(!box)return;
-    const books=sportsbookCounts();
-    box.hidden=!books.length;
-    if(!books.length){box.innerHTML='';return;}
-    box.innerHTML=`<div class="h-section-head"><div><span class="h-eyebrow">SPORTSBOOKS / PLAYER LINES</span><h2 id="hub-books-strip-title">Player lines by sportsbook</h2><p>Open a book to see its player lines on the board. Where a book lists the same line as PrizePicks or Underdog, the row shows Grader’s side and chance for it.</p></div></div>
-      <ul class="h-books-list">${books.map(b=>`<li><button type="button" data-hub="book-open" data-id="${esc(b.id)}" aria-label="${esc(`${b.label}: ${plural(b.n,'player line')}. Open on the board`)}"><b>${esc(b.label)}</b><span>${b.by.map(([s,n])=>`${n.toLocaleString()} ${esc(SPORTS[s]||s)}`).join(' · ')}</span><small>${plural(b.n,'player line')} <span aria-hidden="true">→</span></small></button></li>`).join('')}</ul>`;
+    const rows=coverageRows(),q=$('hub-cov-q'),had=!!q&&document.activeElement===q,sel=had?[q.selectionStart,q.selectionEnd]:null;
+    if(q)H.covQ=q.value;
+    box.hidden=!rows.length;
+    if(!rows.length){box.innerHTML='';return;}
+    const row=b=>{
+      const t=covTools(b.group,b.id),checked=checkedAgo(b.at),why=b.n>0?'':b.app&&b.n==null?`Counting ${b.label} lines…`:covReason(b.label,b.states,b.sports,b.n);
+      const name=b.n>0?`<button type="button" class="h-cov-open" data-hub="book-open" data-id="${esc(b.id)}" aria-label="${esc(`${b.label}: ${plural(b.n,'open prop')}. Open on the board`)}"><b>${esc(b.label)}</b> <span aria-hidden="true">→</span></button>`:`<b>${esc(b.label)}</b>`;
+      const tag=b.group==='reference'?'<small class="h-cov-tag h-cov-ref">Reference · side not supplied</small>':b.graded?'<small class="h-cov-tag">Graded</small>':'';
+      const search=[b.label,COV_GROUPS.find(g=>g[0]===b.group)[1],t.text,...b.sports.map(s=>SPORTS[s]||s),b.group==='reference'?'reference':''].join(' ').toLowerCase();
+      return `<tr data-cov="${esc(search)}" data-cov-id="${esc(b.id)}"><td class="h-cov-book" data-label="Book">${name}${tag}</td><td data-label="Sports">${esc(b.sports.map(s=>SPORTS[s]||s).join(' · ')||'—')}</td>`
+        +`<td data-label="Open props" class="h-cov-n">${b.n>0?`<b>${b.n.toLocaleString()}</b>${b.by.length>1?`<small>${b.by.map(([s,n])=>`${n.toLocaleString()} ${esc(SPORTS[s]||s)}`).join(' · ')}</small>`:''}`:b.n===0?'<b>0</b>':'<b>—</b>'}${why?`<small class="h-cov-why">${esc(why)}</small>`:''}</td>`
+        +`<td data-label="Tools"${t.title?` title="${esc(t.title)}"`:''}>${esc(t.text)}</td><td data-label="Last check">${checked?esc(checked.replace(/^c/,'C')):'—'}</td></tr>`;
+    };
+    box.innerHTML=`<div class="h-section-head"><div><span class="h-eyebrow">BOOKS / COVERAGE</span><h2 id="hub-books-strip-title">Every book Grader reads</h2><p>Open props right now for your sports, the tools that use each book and when it was last checked. Open a book to see its props on the board.</p></div></div>
+      <label class="h-cov-search">Find a book, sport or tool <input id="hub-cov-q" type="search" placeholder="Search FanDuel, NBA, EV…" value="${esc(H.covQ||'')}" aria-controls="hub-cov-table"></label><p id="hub-cov-count" class="h-cov-count" role="status"></p>
+      <div class="h-cov-wrap"><table id="hub-cov-table" class="h-cov-table"><thead><tr><th scope="col">Book</th><th scope="col">Sports</th><th scope="col">Open props</th><th scope="col">Tools</th><th scope="col">Last check</th></tr></thead>
+      ${COV_GROUPS.map(([g,title,note])=>{const rs=rows.filter(b=>b.group===g);return rs.length?`<tbody data-cov-group="${g}"><tr class="h-cov-group"><td colspan="5"><b>${esc(title)}</b><small>${esc(note)}</small></td></tr>${rs.map(row).join('')}</tbody>`:'';}).join('')}</table></div>`;
+    covFilter();
+    const nq=$('hub-cov-q');
+    nq.addEventListener('input',()=>{H.covQ=nq.value;covFilter();});
+    if(had){nq.focus({preventScroll:true});try{nq.setSelectionRange(sel[0],sel[1]);}catch(e){}}
+  }
+  function covFilter(){
+    const box=$('hub-books-strip'),term=String(H.covQ||'').trim().toLowerCase();if(!box)return;
+    let n=0;
+    box.querySelectorAll('tr[data-cov]').forEach(tr=>{tr.hidden=!!term&&!tr.dataset.cov.includes(term);if(!tr.hidden)n++;});
+    box.querySelectorAll('tbody[data-cov-group]').forEach(tb=>{tb.hidden=![...tb.querySelectorAll('tr[data-cov]')].some(tr=>!tr.hidden);});
+    const c=$('hub-cov-count');if(c)c.textContent=term?(n?`${plural(n,'book')} match “${H.covQ.trim()}”`:`No book matches “${H.covQ.trim()}”`):plural(n,'book');
   }
   function referenceProps(events){
     const rows=events.flatMap(e=>(e.reference_props||[]).map(p=>({...p,event:e})));
     if(!rows.length)return '';
     const periods={game:'Full game','1h':'First half','2h':'Second half','1q':'First quarter'};
-    return `<section class="h-reference-props"><h3>DraftKings player lines <small>via ESPN</small></h3><p>DraftKings prices reported by ESPN. ESPN does not identify which price belongs to Over or Under, so prices are listed without assigning a side. These remain separate from executable book comparisons.</p><label>Find a player or stat <input type="search" data-gb-search placeholder="Search player, points, yards…" aria-label="Search DraftKings reference props"></label><p data-gb-reference-count role="status">${rows.length} reference lines</p>${events.filter(e=>e.reference_props?.length).map(e=>`<details class="h-book-game"><summary>${esc(e.away)} at ${esc(e.home)} · ${e.reference_props.length} lines</summary><div class="h-table-wrap" tabindex="0" role="region" aria-label="DraftKings reference lines"><table class="h-table h-book-table"><thead><tr><th>Player</th><th>Stat / period</th><th>Threshold</th><th>Reported odds<small>Side not supplied</small></th><th>Last observed</th></tr></thead><tbody>${e.reference_props.map(p=>`<tr data-gb-reference="${esc((p.player+' '+p.label+' '+p.market).toLowerCase())}"><th scope="row">${esc(p.player)}</th><td>${esc(p.label)}<small>${esc(periods[p.period]||p.period)}</small></td><td>${esc(p.kind==='milestone'?(p.line+0.5)+'+':p.line)}</td><td>${(p.reported_prices||[]).length?(p.reported_prices||[]).map(n=>esc(n>0?'+'+n:n)).join(' / '):'&mdash;'}</td><td>${esc(when(p.seen_at))}</td></tr>`).join('')}</tbody></table></div></details>`).join('')}</section>`;
+    return `<section class="h-reference-props"><span class="h-eyebrow">REFERENCE FEED</span><h3>DraftKings player lines <small>via ESPN · reference, side not supplied</small></h3><p>DraftKings prices reported by ESPN. ESPN does not identify which price belongs to Over or Under, so prices are listed without assigning a side. These remain separate from executable book comparisons.</p><label>Find a player or stat <input type="search" data-gb-search placeholder="Search player, points, yards…" aria-label="Search DraftKings reference props"></label><p data-gb-reference-count role="status">${rows.length} reference lines</p>${events.filter(e=>e.reference_props?.length).map(e=>`<details class="h-book-game"><summary>${esc(e.away)} at ${esc(e.home)} · ${e.reference_props.length} lines</summary><div class="h-table-wrap" tabindex="0" role="region" aria-label="DraftKings reference lines"><table class="h-table h-book-table"><thead><tr><th>Player</th><th>Stat / period</th><th>Threshold</th><th>Reported odds<small>Side not supplied</small></th><th>Last observed</th></tr></thead><tbody>${e.reference_props.map(p=>`<tr data-gb-reference="${esc((p.player+' '+p.label+' '+p.market).toLowerCase())}"><th scope="row">${esc(p.player)}</th><td>${esc(p.label)}<small>${esc(periods[p.period]||p.period)}</small></td><td>${esc(p.kind==='milestone'?(p.line+0.5)+'+':p.line)}</td><td>${(p.reported_prices||[]).length?(p.reported_prices||[]).map(n=>esc(n>0?'+'+n:n)).join(' / '):'&mdash;'}</td><td>${esc(when(p.seen_at))}</td></tr>`).join('')}</tbody></table></div></details>`).join('')}</section>`;
   }
   async function gameBooks(box,league,book='draftkings'){
     const request=box._request=(box._request||0)+1;
@@ -3107,7 +3173,7 @@ export function mount(C) {
   const mtSection=()=>H.section==='tools'||(MT_ON&&(H.section==='ev'||H.section==='arb'));
   const BOOKS_ON=allowed().some(s=>['nba','nfl'].includes(s));
   const SECTIONS=['board','studio','record','alerts','picks','tools',...(BOOKS_ON?['books']:[]),...(EV_ON?['ev']:[]),...(ARB_ON?['arb']:[])];
-  const TITLES={books:'Sportsbooks',tools:'Tools',record:'Record',picks:'My picks',alerts:ALERT_WORD,studio:'Slips',ev:'EV',arb:'Arbitrage'};
+  const TITLES={books:'Sportsbooks',tools:'Tools',record:'Public Record',picks:'My picks',alerts:ALERT_WORD,studio:'Slips',ev:'EV',arb:'Arbitrage'};
   async function generateEV(options){
     if(H.generating)throw new Error('A batch is already being checked.');
     H.generating=true;
@@ -3153,7 +3219,9 @@ export function mount(C) {
     $('u-hub').classList.toggle('h-studio-mode',name==='studio');
     $('u-hub').classList.toggle('h-board-mode',name==='board');
     $('hub-title').textContent=TITLES[name]||'Player props';hubTitle();
-    if(name==='board'){paintBoard();edgeIfStale();if(from!=='board'&&H.boardScroll!=null&&center){center.scrollTop=H.boardScroll;H.boardScroll=null;}}else if(name==='studio'){paintStudio();paintBatch();C.loadMine();}else if(name==='record')showRecord();else if(name==='picks'){paintPicks();C.loadMine();}else if(name==='tools'){paintTools();paintMarkets();paintAlerts();}else if(name==='ev'){paintEv();paintMarkets();}else if(name==='arb')paintMarkets();else if(name==='books'){paintBookStrip();loadBookLines();gameBooks($('hub-book-board'),H.gameBookLeague||allowed().find(s=>['nba','nfl'].includes(s)),H.gameBook||'draftkings');}else paintAlerts();
+    if(name==='board'){paintBoard();edgeIfStale();if(from!=='board'&&H.boardScroll!=null&&center){center.scrollTop=H.boardScroll;H.boardScroll=null;}}else if(name==='studio'){paintStudio();paintBatch();C.loadMine();}else if(name==='record')showRecord();else if(name==='picks'){paintPicks();C.loadMine();}else if(name==='tools'){paintTools();paintMarkets();paintAlerts();}else if(name==='ev'){paintEv();paintMarkets();}else if(name==='arb')paintMarkets();else if(name==='books'){paintBookStrip();loadBookLines();
+      /* audit-books-1210: PrizePicks / Underdog rows count every sport's board (the All tab's own reads, kept BOARD_KEEP) */
+      Promise.allSettled(allowed().map(s=>C.loadBoard(s))).then(()=>{if(H.section==='books')paintBookStrip();});gameBooks($('hub-book-board'),H.gameBookLeague||allowed().find(s=>['nba','nfl'].includes(s)),H.gameBook||'draftkings');}else paintAlerts();
   }
   /* old Sports links (site audit 2026-11-06): /sports#/board?lg=nba opened the board on All. A route's sport= wins, then the old
      lg= (nba / nfl), then, for a bare board link on /sports, NBA as the classic sports page opened; else the tab kept */
@@ -3337,7 +3405,7 @@ export function mount(C) {
   const sectionFocus=(action,id)=>document.querySelector(`#u-hub [data-hub="${action}"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});
   const PAGE_BACK=location.pathname==='/sports'?'#/board':location.pathname==='/lol'?'':'#board';
   function openSave(kind) {H.saveKind=kind;$('hub-save-title').textContent=kind==='alert'?(BG?'Alert on these filters':'Live highlight these filters'):'Save this research view';$('hub-save-note').textContent=kind!=='alert'?'Saved to your account.':BG?'Saved to your account. Whop delivers matches when Grader is closed once delivery is on under Alerts; this screen highlights them live.':'Saved to your account. New matches are highlighted while this research screen is open. Nothing is sent when it is closed.';$('hub-save-name').value='';$('hub-save-dialog').showModal();$('hub-save-name').focus();}
-  const NAV=[['board','Board'],['studio','Slips'],...(EV_ON?[['ev','EV']]:[]),...(ARB_ON?[['arb','Arbitrage']]:[]),...(BOOKS_ON?[['books','Sportsbooks']]:[]),['picks','My picks'],['record','Record'],['tools','Tools']];
+  const NAV=[['board','Board'],['studio','Slips'],...(EV_ON?[['ev','EV']]:[]),...(ARB_ON?[['arb','Arbitrage']]:[]),...(BOOKS_ON?[['books','Sportsbooks']]:[]),['picks','My picks'],['record','Public Record'],['tools','Tools']];
   const pickStatus=[['all','All outcomes'],['pending','Pending'],['hit','Won'],['miss','Lost'],['push','Pushed'],['void','Void']];
   document.body.insertAdjacentHTML('beforeend',`<section id="u-hub" class="scout-hub" aria-label="All sports research" hidden>
     <aside class="h-sidebar"><a class="h-brand" href="/"><span>1T</span><b>PROP <em>GRADER</em></b></a><nav aria-label="Research hub">${NAV.map(([id,label])=>`<button data-hub="section" data-id="${id}">${label}${id==='tools'?' <span id="hub-alert-count" aria-label="New filter matches"></span>':''}</button>`).join('')}</nav><div class="h-sidebar-foot"><button data-hub="close">Classic board ↗</button></div></aside>
@@ -3368,11 +3436,11 @@ export function mount(C) {
         <div data-studio-panel="build" role="tabpanel" aria-label="Auto-build" hidden>${generatorHtml()}<section id="hub-generated" aria-label="Generated slips"></section></div>
         <div data-studio-panel="tracked" role="tabpanel" aria-label="Tracked" hidden><section class="h-tracked-slips"><header><div><h2>Tracked slips</h2><p>Exact saved lines, grouped by entry. Each leg keeps its settlement receipt.</p></div><button data-hub="receipts">My picks →</button></header><div id="hub-slip-history"></div></section></div></section>
       <section id="hub-picks-section" hidden><div class="h-section-head"><div><p>Your tracked picks, with the line and chance saved when you tracked. Each settles at that line; pushes are counted apart.</p></div><div class="h-pick-filters" hidden><label>Sport<select id="hub-pick-sport"><option value="all">All sports</option>${allowed().map(s=>`<option value="${s}">${SPORTS[s]}</option>`).join('')}</select></label><label>Status<select id="hub-pick-status">${pickStatus.map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></label></div></div><div id="hub-picks-body"></div></section>
-      <section id="hub-record-section" hidden><div class="h-section-head"><div><h2>The record, in context.</h2><p>Stated chances beside actual outcomes. Different sport cohorts stay separate.</p></div><select id="hub-record-sport" aria-label="Record sport"><option value="all">All sports</option>${allowed().filter(hasRecord).map(s=>`<option value="${s}">${SPORTS[s]}</option>`).join('')}</select></div><div id="hub-record-body"></div></section>
+      <section id="hub-record-section" hidden><div class="h-section-head"><div><h2>Public Record</h2><p>Stated chances beside actual outcomes. Different sport cohorts stay separate.</p></div><select id="hub-record-sport" aria-label="Public Record sport"><option value="all">All sports</option>${allowed().filter(hasRecord).map(s=>`<option value="${s}">${SPORTS[s]}</option>`).join('')}</select></div><div id="hub-record-body"></div></section>
       ${BOOKS_ON?'<section id="hub-books-section" hidden><section id="hub-books-strip" class="h-books-strip" aria-labelledby="hub-books-strip-title" hidden></section><section id="hub-book-board" class="h-market-tools"></section></section>':''}<section id="hub-tools-section" hidden><div class="h-section-head"><div><p>Every research tool outside the board, in one place.</p></div></div><div id="hub-tools-body"></div></section>
       <section id="hub-alerts-section" hidden><div id="hub-alerts-body"></div></section>${EV_ON?'<section id="hub-ev-section" hidden><div id="hub-ev-body"></div><div id="hub-ev-priced"></div></section>':''}${ARB_ON?'<section id="hub-arb-section" hidden><div id="hub-arb-body"></div></section>':''}
     </div><aside class="h-slip" aria-label="Slip"><header><h2>Slip <span id="hub-slip-count">0</span></h2><button data-hub="receipts">My picks →</button></header><p id="hub-save-status" class="h-sync" aria-live="polite"></p><div id="hub-slip-content" tabindex="-1"></div><footer>One entry per platform. Rechecked against current offers before tracking.</footer></aside>
-    <nav class="h-tabbar" aria-label="Sections"><button data-hub="section" data-id="board">Board</button><button id="hub-tab-slip" data-hub="section" data-id="studio">Slip <span id="hub-tab-slip-n" class="h-count-badge">0</span></button><button data-hub="section" data-id="picks">My picks</button><button data-hub="section" data-id="record">Record</button><button id="hub-more-toggle" data-hub="more" aria-expanded="false" aria-controls="hub-more">More <span id="hub-alert-count-m" class="h-count-badge" aria-label="New filter matches"></span></button></nav>
+    <nav class="h-tabbar" aria-label="Sections"><button data-hub="section" data-id="board">Board</button><button id="hub-tab-slip" data-hub="section" data-id="studio">Slip <span id="hub-tab-slip-n" class="h-count-badge">0</span></button><button data-hub="section" data-id="picks">My picks</button><button data-hub="section" data-id="record">Public Record</button><button id="hub-more-toggle" data-hub="more" aria-expanded="false" aria-controls="hub-more">More <span id="hub-alert-count-m" class="h-count-badge" aria-label="New filter matches"></span></button></nav>
     <div id="hub-more" class="h-more-sheet" role="group" aria-label="More" hidden>${BOOKS_ON?'<button data-hub="section" data-id="books">Sportsbooks</button>':''}<button data-hub="view" data-id="games">By game</button><button data-hub="section" data-id="tools">Tools</button><button data-hub="section" data-id="alerts">${ALERT_WORD}</button><button data-hub="studio-open" data-id="build">Auto-build slips</button><button data-hub="studio-open" data-id="tracked">Tracked slips</button><a href="/?view=classic#moneylines">Moneylines ↗</a><a href="/?view=classic#one">Single prop grader ↗</a><a href="/?view=classic#matches">Match research ↗</a><button data-hub="close">Classic board ↗</button></div>
     <aside id="hub-card" class="h-card-panel" role="dialog" aria-modal="false" aria-labelledby="hub-card-title" hidden><div id="hub-detail" class="h-card"></div></aside></section>
     <dialog id="hub-save-dialog" class="h-save u-dialog" aria-labelledby="hub-save-title"><form method="dialog"><h2 id="hub-save-title">Save view</h2><label>Name<input id="hub-save-name" maxlength="48" required autocomplete="off"></label><p id="hub-save-note">Saved to your account.</p><div><button value="cancel" formnovalidate>Cancel</button><button id="hub-save-confirm" value="save">Save</button></div></form></dialog>`);
@@ -3383,7 +3451,7 @@ export function mount(C) {
     if(!$('hub-extra-style'))document.head.insertAdjacentHTML('beforeend','<style id="hub-extra-style">#u-hub .h-add.h-add-info{font-size:12px;font-weight:500}'
       +'#u-hub .h-extra-detail{padding:12px 16px}#u-hub .h-extra-detail h3{margin:0 0 10px;font-size:15px}#u-hub .h-extra-kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:0 0 10px}'
       +'#u-hub .h-extra-kv dt{font-size:11px;color:var(--u-muted)}#u-hub .h-extra-kv dd{margin:2px 0 0}#u-hub .h-extra-state{margin:0 0 10px}#u-hub .h-extra-state summary{min-height:40px;display:flex;align-items:center;cursor:pointer}</style>');
-    $('hub-platform').insertAdjacentHTML('beforeend',EXTRA.map(x=>`<button data-hub="book" data-id="${esc(x.id)}" aria-pressed="false" hidden aria-label="${esc(x.label)}${x.graded?'':' (view only)'}" title="${esc(x.label)}">${esc(x.short||x.label)}</button>`).join(''));
+    $('hub-platform').insertAdjacentHTML('beforeend',EXTRA.map(x=>`<button data-hub="book" data-id="${esc(x.id)}" aria-pressed="false" hidden aria-label="${esc(x.label)}${x.id==='draftkings'?' (reference, side not supplied)':x.graded?'':' (view only)'}" title="${esc(x.label)}${x.id==='draftkings'?' · reference, side not supplied':''}">${esc(x.short||x.label)}</button>`).join(''));
   }
   installCols();
   /* B7: the sticky toolbar's height, so the table header pins right under it (the toolbar wraps on narrow screens) */
@@ -3422,7 +3490,7 @@ export function mount(C) {
      EV and Abritage sections back to the bottom of mobile"): Board / Slip / EV / Arbitrage / My picks / More; Record moves into More */
   if(!NEXT&&(EV_ON||ARB_ON)){const bar=document.querySelector('#u-hub .h-tabbar'),rec=bar.querySelector('[data-hub="section"][data-id="record"]');
     $('hub-tab-slip').insertAdjacentHTML('afterend',(EV_ON?'<button data-hub="section" data-id="ev">EV</button>':'')+(ARB_ON?'<button data-hub="section" data-id="arb">Arbitrage</button>':''));
-    if(rec){rec.remove();$('hub-more').insertAdjacentHTML('afterbegin','<button data-hub="section" data-id="record">Record</button>');}
+    if(rec){rec.remove();$('hub-more').insertAdjacentHTML('afterbegin','<button data-hub="section" data-id="record">Public Record</button>');}
     bar.style.gridTemplateColumns=`repeat(${bar.querySelectorAll(':scope>button').length},minmax(0,1fr))`;bar.classList.add('h-tabbar-wide');}
   if(NEXT){
     /* UI_NEXT shell: By prop / By player, the theme switch, and (preview cookie only) the way back to the current design */
@@ -3430,7 +3498,7 @@ export function mount(C) {
     const light=document.documentElement.dataset.theme==='light',preview=/(?:^|;\s*)scout_design=next(?:;|$)/.test(document.cookie);
     const extra=`<button data-hub="theme" aria-pressed="${light}">${light?'Dark theme':'Light theme'}</button><a class="h-preview-off" href="/preview/current">Previous design</a>`;
     document.querySelector('#u-hub .h-sidebar-foot').insertAdjacentHTML('afterbegin',extra);
-    $('hub-more').insertAdjacentHTML('afterbegin','<button class="h-more-phone" data-hub="section" data-id="record">Record</button>'+(EV_ON?'<button data-hub="section" data-id="ev">EV</button>':'')+(ARB_ON?'<button data-hub="section" data-id="arb">Arbitrage</button>':''));
+    $('hub-more').insertAdjacentHTML('afterbegin','<button class="h-more-phone" data-hub="section" data-id="record">Public Record</button>'+(EV_ON?'<button data-hub="section" data-id="ev">EV</button>':'')+(ARB_ON?'<button data-hub="section" data-id="arb">Arbitrage</button>':''));
     $('hub-more').insertAdjacentHTML('beforeend',extra);
     /* Phone simplification (owner 2026-11-12, "this new ui is super confusing on mobile"): under 600px the toolbar is the sport tabs
        and search + Filters only. The app pills, EV, Views and sort move INTO the Filters sheet (the same elements, so every handler and state is unchanged) and move back above 600px. */

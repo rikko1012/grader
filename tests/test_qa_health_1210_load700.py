@@ -4,6 +4,7 @@ health-5  book-lines past its 30 s window: every member gets the last count at o
           every book board) and ONE background build replaces it
 health-16 the public /health: 700 reads, all 200, up / commit only (no memory, process or ops detail)
 No 5xx. Fixture upstreams only."""
+import gzip
 import http.client
 import json
 import threading
@@ -84,6 +85,11 @@ def test_700_members_get_the_last_book_count_while_one_build_replaces_it(big_que
     codes = [r[0] for r in rows]
     assert codes.count(200) == 700, {c: codes.count(c) for c in set(codes)}
     assert max(r[1] for r in rows) < 3.0, max(r[1] for r in rows)       # nobody waited for the 3 s rebuild
+    # audit-books-1210: every answer carries the Sportsbooks coverage table's keys (feed state + last read, kind + priced sports)
+    for st, _t, body, enc in rows[:50] + rows[-50:]:
+        d = json.loads(gzip.decompress(body) if enc == "gzip" else body)
+        assert d["feeds"]["sleeper"]["cs2"]["state"] == "ok" and d["feeds"]["sleeper"]["cs2"]["at"], d
+        assert d["about"]["sleeper"] == {"group": "pickem", "priced": []}, d
     per_book_sport = {}
     for b in builds:
         per_book_sport[b] = per_book_sport.get(b, 0) + 1

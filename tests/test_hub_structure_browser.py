@@ -49,7 +49,7 @@ def test_desktop_first_row_high_on_the_screen_with_ten_rows_and_one_toolbar(ctx,
     assert p.locator('#u-hub [data-hub=close]').locator('visible=true').count() == 1
     # #63 (3ef2fad0, 2026-11-12) deliberately added a Sportsbooks section for members allowed NBA / NFL (BOOKS_ON in
     # web/upgrade-hub.js); this fixture member has both, so it sits between Slips and My picks. EV / Arbitrage stay off here.
-    assert p.locator('.h-sidebar nav [data-hub=section]').all_inner_texts() == ['Board', 'Slips', 'Sportsbooks', 'My picks', 'Record', 'Tools']
+    assert p.locator('.h-sidebar nav [data-hub=section]').all_inner_texts() == ['Board', 'Slips', 'Sportsbooks', 'My picks', 'Public Record', 'Tools']
     # matchup and countdown live on the game header rows of the start-time sort (the Edge default lists by edge, audit 2026-11-05),
     # and a header click filters to that game
     p.locator('#hub-sort').select_option('start')
@@ -169,7 +169,7 @@ def test_adding_keeps_the_board_width_and_says_on_slip(ctx, env, size):
 def test_phone_bottom_tab_bar_and_two_line_cards(ctx, env):
     p = board(ctx, env, PHONE)
     bar = p.locator('.h-tabbar')
-    assert bar.is_visible() and [t.split('\n')[0].strip() for t in bar.locator('button').all_inner_texts()] == ['Board', 'Slip', 'My picks', 'Record', 'More']
+    assert bar.is_visible() and [t.split('\n')[0].strip() for t in bar.locator('button').all_inner_texts()] == ['Board', 'Slip', 'My picks', 'Public Record', 'More']
     assert bar.bounding_box()['y'] + bar.bounding_box()['height'] >= 843
     assert p.locator('.h-sidebar').is_hidden() and p.locator('.h-slip').is_hidden()
     heights = p.evaluate("[...document.querySelectorAll('#hub-rows tr[data-record]')].slice(0,6).map(r=>Math.round(r.getBoundingClientRect().height))")
@@ -271,7 +271,7 @@ def test_record_collapses_empty_days_and_keeps_its_name(ctx, env):
     p.route('**/api/upgrade/results?*', lambda r: r.fulfill(json=doc))
     p.locator('.h-sidebar [data-id=record]').click()
     p.wait_for_selector('.h-record-calendar')
-    assert p.locator('#hub-title').inner_text() == 'Record'
+    assert p.locator('#hub-title').inner_text() == 'Public Record'
     grid = p.locator('.h-calendar-grid').first
     assert grid.locator('summary').count() == 1 and grid.locator('.h-cal-gap').count() == 2
     assert 'Results' not in p.locator('.h-sidebar nav').inner_text()

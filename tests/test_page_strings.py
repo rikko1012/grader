@@ -124,7 +124,7 @@ def test_no_member_nav_links_to_a_results_page():
     lol = (web / "lol.html").read_text(encoding="utf-8")
     assert not re.search(r"<(a|button)[^>]*>\s*Results\s*<", lol) and "#results" not in lol
     nav = re.search(r"const NAV=\[(.*?)\];", (web / "upgrade-hub.js").read_text(encoding="utf-8")).group(1)
-    assert "Results" not in nav and "'Record'" in nav and "'My picks'" in nav
+    assert "Results" not in nav and "'Public Record'" in nav and "'My picks'" in nav
     landing = (web / "landing.html").read_text(encoding="utf-8")
     assert "/sports/results" not in landing and "#results" not in landing
 
