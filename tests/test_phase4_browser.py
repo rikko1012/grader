@@ -117,7 +117,7 @@ def test_book_toggle_stale_feed_hides_the_book_until_lines_return(ctx, env, slee
     p = page(ctx, env)
     lines_read(p, '/#all-sports')
     assert p.evaluate(SHOWN_BOOKS) == ['all', 'prizepicks', 'underdog']
-    assert 'older than their freshness limit' not in p.locator('#hub-health').inner_text()
+    assert 'freshness limit' not in p.locator('#hub-health').inner_text()          # rel-1210b: health-1's stale words
     sleeper['at'] = time.time()
     server._RESULTS.clear()
     with p.expect_response(lambda r: '/api/upgrade/book-lines' in r.url, timeout=30000):

@@ -190,7 +190,7 @@ def test_book_lines_names_the_counts_it_kept(monkeypatch):
     import workspace_api as wa
 
     class Srv:
-        def shared(self, key, fn, ttl=None):
+        def shared(self, key, fn, ttl=None, stale=None):      # rel-1210b: health-5 reads /book-lines with stale=
             return fn()
     monkeypatch.setattr(bp, "enabled_ids", lambda: ["sleeper"])
     monkeypatch.setattr(wb, "open_lines", lambda srv, sport, pid, now: None)
