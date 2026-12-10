@@ -798,3 +798,39 @@ html[data-ui-v3] #u-hub #hub-table td.h-c-line>b>.h-bump small,html[data-ui-v3] 
   html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record]:has(.sc-seen-px),html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record].h-nohits:has(.sc-seen-px){
     grid-template-areas:"pl pl pl pl sd sd sd sd" "mk mk mk mk mk mk mk mk" "ln ln pj pj pj gr gr gr" "hi hi hi hi hi ed ed ed" "mx mx mx mx mx mx mx mx" "nt nt nt nt nt nt nt nt" "me me me me me me me me" "cp cp cp cp cp mo st ad"!important}
 }
+
+/* Under 300px (a 320 / 360 / 390 / 414px phone at 150% text zoom: 213-276 CSS px) the controls do not fit one line beside the
+   tracks line 1 shares: kept at their own widths ("+52 props", watch, add) they squeezed the name to 24-39px (v3 names matrix), and
+   Compare + "+52 props" + watch + add are wider than a 213px card. There Compare takes its own line, in the first three tracks (part of
+   the name's span, so its width keeps the name at least that wide), and "+N props" the line under it, spanning the flexible track (an
+   item spanning it never sizes a track), at the right beside the watch star and add. */
+@media (max-width:300px){
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record],
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record].sc-foot2,
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]:has(.sc-seen-px),
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record].sc-foot2:has(.sc-seen-px),
+  html[data-ui-v3] #u-hub.h-cols #hub-table>tbody>tr[data-record],
+  html[data-ui-v3] #u-hub.h-cols #hub-table>tbody>tr[data-record].sc-foot2,
+  html[data-ui-v3] #u-hub.h-cols #hub-table>tbody>tr[data-record]:has(.sc-seen-px),
+  html[data-ui-v3] #u-hub.h-cols #hub-table>tbody>tr[data-record].sc-foot2:has(.sc-seen-px),
+  html[data-ui-v3] #u-hub #hub-table.h-has-edge>tbody>tr[data-record],
+  html[data-ui-v3] #u-hub #hub-table.h-has-edge>tbody>tr[data-record].sc-foot2,
+  html[data-ui-v3] #u-hub #hub-table.h-has-edge>tbody>tr[data-record]:has(.sc-seen-px),
+  html[data-ui-v3] #u-hub #hub-table.h-has-edge>tbody>tr[data-record].sc-foot2:has(.sc-seen-px),
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record].h-nohits,
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record].h-nohits.sc-foot2,
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record].h-nohits:has(.sc-seen-px),
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record].h-nohits.sc-foot2:has(.sc-seen-px){
+    grid-template-areas:"pl pl pl pl sd sd sd sd" "mk mk mk mk mk mk mk mk" "ln ln pj pj pj gr gr gr" "hi hi hi hi hi ed ed ed" "nt nt nt nt nt nt nt nt" "me me me me me me me me" "cp cp cp . . . . ." "mo mo mo mo mo mo st ad"!important}
+  html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record],
+  html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record].sc-foot2,
+  html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record]:has(.sc-seen-px),
+  html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record].sc-foot2:has(.sc-seen-px),
+  html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record].h-nohits,
+  html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record].h-nohits.sc-foot2,
+  html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record].h-nohits:has(.sc-seen-px),
+  html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record].h-nohits.sc-foot2:has(.sc-seen-px){
+    grid-template-areas:"pl pl pl pl sd sd sd sd" "mk mk mk mk mk mk mk mk" "ln ln pj pj pj gr gr gr" "hi hi hi hi hi ed ed ed" "mx mx mx mx mx mx mx mx" "nt nt nt nt nt nt nt nt" "me me me me me me me me" "cp cp cp . . . . ." "mo mo mo mo mo mo st ad"!important}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td.h-c-market .h-mcell>.h-prop-toggle{justify-self:end;height:auto!important;min-height:20px;white-space:normal!important;text-align:right}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td.h-c-compare{justify-self:start}
+}

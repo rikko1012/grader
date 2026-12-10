@@ -1,9 +1,9 @@
 """Phone row card footer (web/v3/board.css, line 4 of the card): the meta text (.sc-seen: book, checked N min ago, and a sportsbook's
 "· Over -108 · Under -122" prices in .sc-seen-px) and the controls beside it (Compare chip "5 books", "+52 props", watch star, add)
-never draw on top of each other. Live bug 2026-11-29 (b29c5d69, NBA board at 375px): the price span overflowed its grid area under
+never draw on top of each other, and never squeeze the player name (line 1 shares their tracks) under 44px. Live bug 2026-11-29 (b29c5d69, NBA board at 375px): the price span overflowed its grid area under
 the "5 books" chip.
 
-Every board (CS2, LoL, NBA, NFL, soccer, tennis) at 320 / 360 / 375 / 390 / 414 px, dark and light, against the real Handler with
+Every board (CS2, LoL, NBA, NFL, soccer, tennis) at 320 / 360 / 375 / 390 / 414 px (and 213 / 240px: 320 / 360 at 150% zoom), dark and light, against the real Handler with
 fixture data, one page load per board and theme, every width on it, three passes (see CHECK): the fixture's own footers; the widest
 controls live data has ("5 books", "+52 props", the wider "Side" / "Info" add buttons) with a wide line 3 and a long book name but no
 prices (the one-line footer); the same with a sportsbook's prices on every row. No two footer items' drawn boxes may overlap and none may leave the row.
@@ -14,6 +14,7 @@ from tests.test_upgrade_browser import browser, env, context, no_h_scroll  # noq
 from tests.test_ui_v3_board_browser import open_board, ROW
 
 WIDTHS = (320, 360, 375, 390, 414)
+ZOOM = (213, 240)          # 320 / 360px at 150% text zoom (the v3 names matrix's narrowest CSS viewports)
 PAGES = (("cs2", "/#all-sports"), ("lol", "/lol#all-sports"), ("nba", "/sports#/board"), ("nfl", "/sports#/board"),
          ("soccer", "/#all-sports"), ("tennis", "/#all-sports"))
 
@@ -74,6 +75,9 @@ CHECK = r"""async (mode) => {
       tr.querySelectorAll(sel).forEach(e => { if (shown(e) && getComputedStyle(e).display !== 'contents') items.push([name, [e.getBoundingClientRect()]]); });
     }
     const row = tr.getBoundingClientRect();
+    // the footer's controls share tracks with line 1: they may never squeeze the name (the card's tap target, 44px or more)
+    const name = tr.querySelector('.h-player');
+    if (shown(name) && name.getBoundingClientRect().width < 43.5) bad.push([tr.dataset.record, 'name squeezed', fmt(name.getBoundingClientRect())]);
     for (let i = 0; i < items.length; i++) {
       for (const r of items[i][1]) if (r.right > row.right + 1 || r.left < row.left - 1) bad.push([tr.dataset.record, items[i][0], 'outside row', fmt(r), fmt(row)]);
       for (let j = i + 1; j < items.length; j++)
@@ -115,19 +119,23 @@ def test_phone_row_footer_items_never_overlap(browser, env, monkeypatch, sport, 
         assert p.locator(ROW).count(), f"no {sport} rows"
         # the fixture's own footers at every width, then the wide footer without and with prices
         for mode in ("fixture", "controls", "prices", "fit"):
-            for width in WIDTHS if mode != "fit" else WIDTHS[1:]:
+            for width in (WIDTHS + ZOOM) if mode != "fit" else WIDTHS[1:]:
                 p.set_viewport_size({"width": width, "height": 812})
                 p.wait_for_timeout(150)
                 p.wait_for_function("!document.querySelector('#hub-rows>tr[data-record]:not([data-sc=\"1\"])')")
                 out = p.evaluate(CHECK, mode)
                 assert out["rows"], (mode, width, out)
-                assert not out["bad"], (sport, theme, mode, width, out["bad"])
+                # at 150% zoom line 3 and the edge cell alone are wider than the card (origin/main 7157e405: the add button ends 5px
+                # past a 213px CS2 row); not the footer's doing, so there only overlaps and a squeezed name count
+                bad = [x for x in out["bad"] if width not in ZOOM or x[2] != "outside row"]
+                assert not bad, (sport, theme, mode, width, bad)
                 assert out["withPx"] == (out["rows"] if mode == "prices" else 0) or mode == "fixture", (mode, width, out)
                 if mode == "fit" and width == 360:
                     assert out["two"], out                                  # the fit path ran
-                if mode != "fit":
+                if mode != "fit" and width not in ZOOM:
                     assert not out["two"], (mode, width, out)               # live-sized rows keep the layout CSS gives them
-                no_h_scroll(p)
+                if width not in ZOOM:                                       # at 213 / 240px the app bar's own buttons run off screen
+                    no_h_scroll(p)
         assert not p.errors, p.errors
     finally:
         c.close()
