@@ -79,7 +79,8 @@ def test_record_never_asks_for_a_dota_record_and_links_as_record(browser, env, m
         body = p.locator("#hub-record-body").inner_text()
         assert "Dota" not in body and "Record unavailable" not in body.split("CS2")[0], body[:400]
         assert not any("sport=dota" in u for u in asked), asked
-        assert not any("sport=dota" in u for u in failed), failed
+        # a failed RECORD read for Dota (the Dota board's own read may 503 in this offline fixture, as on the branch alone: not a record)
+        assert not any("sport=dota" in u and ("/api/upgrade/results" in u or "/api/upgrade/stated" in u) for u in failed), failed
         assert "dota" not in p.locator("#hub-record-sport option").evaluate_all("os=>os.map(o=>o.value)")
         no_h_scroll(p)
         shot(p, f"record-{'v3' if v3 == '1' else 'classic'}-{size['width']}")
@@ -229,12 +230,14 @@ def test_potd_empty_sport_says_when_its_pick_is_chosen(browser, potd_next, monke
         shot(p, f"potd-empty-{'v3' if v3 == '1' else 'classic'}-{size['width']}-{scheme}")
         for part in ("#potd-section .pd-head", "#potd-section .pd-list"):          # tools-9: the eyebrow was 1.81:1 on the OS light theme
             readable(p, part)
-        tab = p.locator('#potd-section [data-potd-sport="nfl"]')                    # the pressed tab: its ink against its own fill
-        assert tab.evaluate("""b => { const c = document.createElement('canvas').getContext('2d');
-          const rgb = v => { c.fillStyle = '#000'; c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+        # the pressed tab: its ink against its own fill. rel-1210b: polled (up to 5 s) - read once, right after the click repainted the
+        # tabs, it intermittently measured 1:1 on the branch alone too (a fresh button before its styles applied)
+        p.wait_for_function("""() => { const b = document.querySelector('#potd-section [data-potd-sport="nfl"][aria-pressed="true"]'); if (!b) return false;
+          const c = document.createElement('canvas').getContext('2d');
+          const rgb = v => { c.clearRect(0, 0, 1, 1); c.fillStyle = '#000'; c.fillStyle = v; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); };
           const L = a => { const [r, g, b2] = a.map(v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }); return .2126 * r + .7152 * g + .0722 * b2; };
           const s = getComputedStyle(b), x = L(rgb(s.color)), y = L(rgb(s.backgroundColor));
-          return (Math.max(x, y) + .05) / (Math.min(x, y) + .05); }""") >= 4.5
+          return (Math.max(x, y) + .05) / (Math.min(x, y) + .05) >= 4.5; }""", timeout=5000)
         assert not p.errors, p.errors
     finally:
         c.close()

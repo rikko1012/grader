@@ -10,11 +10,13 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3{--c-bg:#0c0e11;--c-raise:#15181d;--c-
   /* qa-boards-1210 (boards-1): the shared --sc-* ink inside the card reads the card's own tokens, so a card text coloured by --sc-text /
      --sc-muted / --sc-faint can never take the other theme's ink (1.04:1 on an OS-light device: Back, role, countdown, tile values) */
   --sc-text:var(--c-text);--sc-muted:var(--c-muted);--sc-faint:var(--c-faint);--sc-text-2:var(--c-muted);--sc-text-3:var(--c-faint)}
-html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3{--c-bg:#f6f7f9;--c-raise:#fff;--c-line:rgba(12,16,22,.1);--c-line2:rgba(12,16,22,.22);--c-text:#11151b;--c-muted:#4d5663;--c-faint:#69727e;--c-blue:#0b6fd6;--c-blue-ink:#fff;--c-over:#0f8f62;--c-under:#a86a08;--c-push:#6f7884;--c-miss:#c9303e}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3{--c-bg:#f6f7f9;--c-raise:#fff;--c-line:rgba(12,16,22,.1);--c-line2:rgba(12,16,22,.22);--c-text:#11151b;--c-muted:#4d5663;--c-faint:#5b636e;--c-blue:#0b6fd6;--c-blue-ink:#fff;--c-over:#0f8f62;--c-under:#a86a08;--c-push:#6f7884;--c-miss:#c9303e}
+/* rel-1210b: the light card's faint ink is #5b636e (was #69727e: 4.2:1 on the tinted price cells of the Lines tab once the shared --sc-*
+   inks read the card's tokens; now >= 5:1 there) */
 /* qa-boards-1210 (boards-1): OS light with no saved theme = the light card, as tokens.css and board.css do for the page around it (the
    card keyed on data-theme only, so an OS-light device got a dark card under a light board) */
 @media (prefers-color-scheme: light){
-  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3{--c-bg:#f6f7f9;--c-raise:#fff;--c-line:rgba(12,16,22,.1);--c-line2:rgba(12,16,22,.22);--c-text:#11151b;--c-muted:#4d5663;--c-faint:#69727e;--c-blue:#0b6fd6;--c-blue-ink:#fff;--c-over:#0f8f62;--c-under:#a86a08;--c-push:#6f7884;--c-miss:#c9303e}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3{--c-bg:#f6f7f9;--c-raise:#fff;--c-line:rgba(12,16,22,.1);--c-line2:rgba(12,16,22,.22);--c-text:#11151b;--c-muted:#4d5663;--c-faint:#5b636e;--c-blue:#0b6fd6;--c-blue-ink:#fff;--c-over:#0f8f62;--c-under:#a86a08;--c-push:#6f7884;--c-miss:#c9303e}
 }
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(h3,h4,h5,p,ul,ol,dl,dd,dt){margin:0;padding:0}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-num{font-family:var(--c-body);font-variant-numeric:tabular-nums}

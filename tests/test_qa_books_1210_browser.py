@@ -7,6 +7,7 @@ light and in dark."""
 import json
 import re
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -148,13 +149,16 @@ def test_book_tab_states_prices_and_labels(browser, env, sleeper_tab, monkeypatc
             r.continue_()
         p.unroute("**/api/upgrade/book-board*")
         p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].length === 2", timeout=20000)
+        # rel-1210b: on a phone the prices print in the meta line the v3 board adds after the row paints (the hub's own price lines are
+        # hidden there); read once that line is in (read right after the paint it flaked on the branch alone too)
+        p.wait_for_function(f"{ROW_TEXT}.some(t => t.includes('vargo') && t.includes('1.80x'))", timeout=10000)
         rows = p.evaluate(ROW_TEXT)
         v = next(t for t in rows if "vargo" in t)
         assert v.count("1.80x") == 1 and v.count("1.76x") == 1, v                  # each side's own number, printed once
         assert p.locator("#hub-table th.h-c-medge").count() == 0                    # no market edge on this tab: no column of dashes
         assert "Books—" not in v.replace(" ", "").replace("\n", "")
         # the feed goes past its freshness limit: the tab says so and the pill prints no count
-        sleeper_tab["at"] = 0
+        sleeper_tab["at"] = time.time() - 3600                                  # past its freshness limit (0 reads as never read: "starting")
         server._RESULTS.clear()
         import workspace_books as wb
         wb.reset()
