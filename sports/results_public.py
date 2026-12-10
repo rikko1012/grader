@@ -710,7 +710,7 @@ class Grades:
         else:
             g = board_view.research_grade(r["p_over"] if r["lean"] == "over" else r["p_under"], self.league,
                                           r.get("stat"))
-            g = grade_rules.shown_letter(self.league, r, g)  # mvlean-1 (default off) / cf-1: the board's Lean (= recent())
+            g = grade_rules.shown_letter(self.league, r, g)  # mvlean-1 / cf-1: the board's Lean (= recent())
         b = self.g.get(g)
         if b is None:
             return
@@ -794,7 +794,7 @@ def recent(rows, names=None, n=RECENT_N, league=None):
                      **({"grade_why": a_s["why"]} if a_s.get("why") and g == "Lean" else {})}
         else:
             g0 = None if _contained(league, r.get("stat")) else board_view.research_grade(p_side, league, r["stat"])
-            g = grade_rules.shown_letter(league, r, g0)     # mvlean-1 (default off) / cf-1: the board's Lean, as Grades
+            g = grade_rules.shown_letter(league, r, g0)     # mvlean-1 / cf-1: the board's Lean, as Grades
             extra = {"grade_why": grade_rules.shown_why(r)} if g != g0 else {}
         out.append({"forecast_id": r["forecast_id"], "model": r["model"], "event_id": r["event_id"],
                     "player_id": r["player_id"], "player": (names or {}).get(r["player_id"]), "stat": r["stat"],

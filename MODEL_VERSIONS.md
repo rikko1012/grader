@@ -1,5 +1,26 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## mvlean-1 ON by default for NBA (owner 2026-12-09 "real grader updates out"; branch claude/mvlean-on-1209; Sports board letter rule, NO model / artifact / chance change)
+
+- **Rule (unchanged since audit_1121, F03_mvlean1, walk-forward PASSED):** an NBA PrizePicks / Underdog quote with a Grader
+  side and an A-C letter: mv = (+1 Over / -1 Under) x (line - open line of the first sm-1 forecast for the same game,
+  player, stat and platform). mv > 0.75 = shown as "Lean Over/Under" (side kept, model stake 0, tooltip `MV_WHY`).
+  Holdout 2113-1824-47 (53.67%) vs 2218-1961-47 (53.07%), +0.60 pt, game CI [+0.15, +1.07]; keeps ~94% of NBA letters.
+- **Change:** `NBA_MVLEAN1` defaults ON (`sports/grade_rules.py`). `NBA_MVLEAN1_FROM`, when unset or empty, now uses the
+  code default `MVLEAN_FROM_DEFAULT = 2026-12-10T00:00:00Z`; the env value still overrides, and 'never' or an invalid value
+  means never. The forecast time decides, through one test (`mvlean_active`) for the board, the record's Grades table and
+  its recent list.
+- **Record never rewritten:** a forecast saved before FROM keeps its letter on the board and in the Public Record. The
+  NBA record block is identical with the rule on and with `NBA_MVLEAN1=0` for such rows
+  (`sports/tests/test_mvlean_on_1209.py`). sh-2 as-shown rows keep the letter stored when they were shown.
+- **Rollback:** `NBA_MVLEAN1=0` on the sports service. Board files are identical to the rule-off build; the manifest
+  reports `mvlean.on = false, from = null` exactly as before.
+- **Stake:** the model's stake is 0 and the letter is Lean, so on the hub the quote carries the ua-1 Lean stake every Lean
+  carries. Slip pool and tracked picks read the Lean through `grade_marks.json` (`grade_rules.letter_for`).
+- **Preview before the switch:** `GET /api/sports/admin/mvlean_preview` (ADMIN, read-only; branch
+  claude/mvlean-preview-1209) shows what the rule would demote on the current board and on the last 14 days of settled
+  NBA record rows, whatever the flag says.
+
 ## combined-1204 status — containment vs projection (branch claude/combined-1204; NOT deployed)
 
 - **Containment (display / eligibility only, no model tag change):** ue-1204, cw-1204, cw-1204b (NFL / NBA, below) and

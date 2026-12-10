@@ -4,6 +4,7 @@ workspace hub, slip pool, tracked picks) reads the result from the snapshot - no
 
 Rules and their switches (each one line to roll back: set the variable and rebuild the snapshot). Round-2 review
 (fixer, 2026-11-21): only the verified display bug fix defaults ON; every untested rule is shadow (default OFF).
+mvlean-1 (walk-forward passed) defaults ON since mvlean-on-1209.
 
   SPORTS_PP_SIDE_HOLD (default ON; =0 rolls back) - os-2 side hold, a DISPLAY BUG FIX under the owner's 2026-11-06
       one-sided rule (cap-2): a PrizePicks quote whose Grader side PrizePicks does not list gets no side / letter (hold
@@ -19,15 +20,19 @@ Rules and their switches (each one line to roll back: set the variable and rebui
       saved at or after SPORTS_PP_ONESIDED_FROM (ISO UTC; unset / 'never' / invalid = no record drop at all), so the
       record never rewrites what members were shown. The Underdog cap-2 drop is unchanged (main's rule).
 
-  NBA_MVLEAN1 (default OFF; =1 turns it on - owner board preview first, it removes ~6% of NBA letters) + NBA_MVLEAN1_FROM
-      (ISO UTC; unset / 'never' / invalid = the rule never applies, on the board or in the record) - mvlean-1, the
+  NBA_MVLEAN1 (default ON since mvlean-on-1209; =0 rolls back - byte-identical to the board and record before it) +
+      NBA_MVLEAN1_FROM (ISO UTC; unset or empty = the code default MVLEAN_FROM_DEFAULT 2026-12-10T00:00:00Z; 'never' /
+      invalid = the rule never applies, on the board or in the record) - mvlean-1, the
       CONFIRMED audit rule F03_mvlean1 (frozen logs/audit_1121/frozen/nba/F03_mvlean1.py, judged holdout/nba, verified
       verify/nba). For an NBA pick'em quote whose Grader side is known: mv = (+1 Over / -1 Under) x (line - open), where
       open = the line of the FIRST sm-1 forecast saved for the same (event, player, stat, platform). If mv > 0.75 the
-      side is kept and shown as "Lean <side>" (letter Lean, stake 0; the grade tooltip says why). One activation test
-      (mvlean_active: flag on, FROM set, forecast time >= FROM) decides the board, the record's Grades table and its
-      recent list alike, so the board and the Public Record show the same label. Holdout graded 2113-1824-47 (53.67%)
-      vs 2218-1961-47 (53.07%), +0.60 pt, game CI [+0.15, +1.07].
+      side is kept and shown as "Lean <side>" (letter Lean, model stake 0 - on the hub it carries the same stake as
+      every other Lean, the ua-1 Lean floor; the grade tooltip says why). One activation test (mvlean_active: flag on,
+      FROM set, forecast time >= FROM) decides the board, the record's Grades table and its recent list alike, so the
+      board and the Public Record show the same label. Holdout graded 2113-1824-47 (53.67%) vs 2218-1961-47 (53.07%),
+      +0.60 pt, game CI [+0.15, +1.07]. Default ON from mvlean-on-1209 (owner 2026-12-09: "real grader updates out"),
+      after the admin board preview (GET /api/sports/admin/mvlean_preview). The record never rewrites what members were
+      shown: a forecast saved before FROM keeps its letter on the board and in the record.
 
   SPORTS_GP_SIDE_FIX (default OFF; =1 turns it on - not walk-forward passed: (d) holdout 1-2, (b) no NBA holdout rows)
       - sports-gp-1 side choice (model/grade_policy.apply): (b) an offer-forced side the model rates under 50% gets no
@@ -46,6 +51,7 @@ from __future__ import annotations
 import os
 
 MVLEAN_VERSION = "mvlean-1"
+MVLEAN_FROM_DEFAULT = "2026-12-10T00:00:00Z"   # mvlean-on-1209: first forecast time the rule applies (env overrides)
 MV_THRESHOLD = 0.75                       # frozen F03_mvlean1 THRESHOLD
 SIDE_VERSION = "os-2"
 BEST_VERSION = "bp-1"
@@ -100,8 +106,9 @@ def _at_or_after(at, start):
 
 
 def mvlean_on(league=None):
-    """NBA_MVLEAN1 (default OFF). The rule acts only where mvlean_active() also holds (NBA_MVLEAN1_FROM set)."""
-    return (league is None or league == "nba") and _on("NBA_MVLEAN1", "0")
+    """NBA_MVLEAN1 (default ON since mvlean-on-1209; only 0 / false / no / off turn it off). The rule acts only where
+    mvlean_active() also holds (forecast saved at or after mvlean_from())."""
+    return (league is None or league == "nba") and _on("NBA_MVLEAN1", "1")
 
 
 def mvlean_active(league, forecast_at):
@@ -158,8 +165,14 @@ def move_toward(side, line, open_line):
 
 
 def mvlean_from():
-    """The first forecast time mvlean-1 applies (NBA_MVLEAN1_FROM, ISO UTC) normalised, or None (unset / 'never' /
-    invalid: the rule never relabels, on the board or in the record). Set it to the deploy time."""
+    """The first forecast time mvlean-1 applies, normalised, or None (never). None whenever NBA_MVLEAN1 is off (the
+    rollback reports exactly what the board reported before the rule was on: from = null). With the flag on:
+    NBA_MVLEAN1_FROM (ISO UTC) when set; unset or empty = MVLEAN_FROM_DEFAULT; 'never' / invalid = None (never relabels,
+    on the board or in the record)."""
+    if not _on("NBA_MVLEAN1", "1"):
+        return None
+    if not os.environ.get("NBA_MVLEAN1_FROM", "").strip():
+        return MVLEAN_FROM_DEFAULT
     return _from("NBA_MVLEAN1_FROM")
 
 
