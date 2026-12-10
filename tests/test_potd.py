@@ -275,3 +275,188 @@ def test_post_keeps_a_read_with_a_real_long_factor_label_and_the_cards_team_orde
     assert posts.x_len(t) <= posts.X_LIMIT and t.endswith(posts.FOOTER)
     assert "\nRead: Projection 10.9 against the 12 line" in t
     assert "Voca vs Marsborne" in t and "Marsborne vs Voca" not in t
+
+
+# ---------------------------------------------------------------------------------------------------- review fixes (potd-1 r2)
+
+def board_of(*recs):
+    """Index items for choose(): distinct offer ids, the given records in the given order."""
+    out = []
+    for i, r in enumerate(recs):
+        r["offer"]["offer_id"] = f"o{i}"
+        out.append((("prizepicks", f"o{i}"), r))
+    return out
+
+
+def fake_checks(monkeypatch, answers):
+    """verify() answers by offer id ('ok' / 'no' / 'retry'); build_pick returns the chosen offer id. -> list of checked ids."""
+    seen = []
+
+    def verify(srv, sport, r, now, snap=None):
+        oid = r["offer"]["offer_id"]
+        seen.append(oid)
+        return answers.get(oid, "no"), {"_x": {}}, None
+    monkeypatch.setattr(potd, "verify", verify)
+    monkeypatch.setattr(potd, "build_pick", lambda srv, sport, day, r, res, draft, now: {"offer_id": r["offer"]["offer_id"], "day": day})
+    return seen
+
+
+def test_a_check_that_could_not_answer_ends_the_pass_and_never_hands_the_day_to_a_lower_line(monkeypatch):
+    potd.reset()
+    now = datetime.now(timezone.utc)
+    items = board_of(rec(p=0.70), rec(p=0.60))
+    day = day_of(items[0][1])
+    seen = fake_checks(monkeypatch, {"o0": "retry", "o1": "ok"})
+    assert potd.choose(None, "nba", day, now, None, items) is None
+    assert seen == ["o0"]                                   # the 60% line is never checked while the 70% one could not answer
+    fake_checks(monkeypatch, {"o0": "ok", "o1": "ok"})
+    assert potd.choose(None, "nba", day, now, None, items)["offer_id"] == "o0"
+
+
+@pytest.mark.parametrize("probs,want", [
+    ([{"code": "forecast_pending", "retry": True}], "retry"), ([{"code": "retry", "retry": True}], "retry"),
+    ([{"code": "board_failed", "retry": True}], "retry"), ([{"code": "moved", "swap": True}], "retry"), ([{"code": "gone"}], "retry"),
+    ([{"code": "display_mismatch", "swap": True}], "retry"), ([], "retry"),
+    ([{"code": "no_forecast"}], "no"), ([{"code": "forecast_mismatch"}], "no"), ([{"code": "pick_closed"}], "no"), ([{"code": "side"}], "no")])
+def test_failure_kinds(probs, want):
+    assert potd.failure({"ok": False, "problems": probs}) == want
+    assert potd.failure(None) == "retry"
+
+
+def test_the_walk_reaches_past_the_first_eight_and_resumes_across_passes_without_skipping(monkeypatch):
+    potd.reset()
+    now = datetime.now(timezone.utc)
+    items = board_of(*[rec(p=0.80 - i / 100) for i in range(12)])
+    day = day_of(items[0][1])
+    seen = fake_checks(monkeypatch, {"o10": "ok", "o11": "ok"})
+    assert potd.choose(None, "nba", day, now, None, items)["offer_id"] == "o10"
+    assert seen == [f"o{i}" for i in range(11)]
+    potd.reset()
+    monkeypatch.setattr(potd, "CHECK_BUDGET", 4)
+    seen = fake_checks(monkeypatch, {"o10": "ok", "o11": "ok"})
+    got = [potd.choose(None, "nba", day, now + timedelta(minutes=5 * k), None, items) for k in range(3)]
+    assert got == [None, None, {"offer_id": "o10", "day": day}]
+    assert seen == [f"o{i}" for i in range(11)]             # each row checked once, in order, none skipped
+
+
+def test_forecast_id_tie_break_is_numeric_and_applies_to_the_whole_list():
+    assert sorted(["1000", "999", "", "abc", "12"], key=potd.fid_key) == ["12", "999", "1000", "abc", ""]
+    now = datetime.now(timezone.utc)
+    start = iso(now + timedelta(hours=1))
+    items = board_of(*[rec(p=0.70, start=start) for _ in range(20)])
+    snap = {"index": {k: {"fid": str(1000 - i)} for i, (k, _) in enumerate(items)}}   # o19 has the lowest id (981)
+    cands = potd.ranked("nba", items, now, day_of(items[0][1]))
+    order = [r["offer"]["offer_id"] for _, r in potd.in_order(None, "nba", snap, cands)]
+    assert order == [f"o{i}" for i in range(19, -1, -1)]
+
+
+def test_a_tie_whose_forecast_ids_cannot_be_read_ends_the_pass(monkeypatch):
+    potd.reset()
+    now = datetime.now(timezone.utc)
+    start = iso(now + timedelta(hours=1))
+    items = board_of(rec(p=0.70, start=start), rec(p=0.70, start=start), rec(p=0.60))
+    seen = fake_checks(monkeypatch, {"o0": "ok", "o1": "ok", "o2": "ok"})
+    monkeypatch.setattr(potd, "_fid", lambda sport, srv, x: None)       # e.g. CS2 forecast read busy
+    assert potd.choose(None, "nba", day_of(items[0][1]), now, None, items) is None and seen == []
+
+
+def test_rule_text_states_the_95_percent_cut():
+    assert "95%" in potd.RULE and not potd.BANNED.search(potd.RULE)
+
+
+def test_a_failed_store_write_changes_nothing_in_memory(on, monkeypatch):
+    now = datetime.now(timezone.utc)
+    p = {"day": potd.ct_day(now), "sport": "nba", "player": "x", "start_utc": iso(now + timedelta(hours=1))}
+    real = potd._write
+
+    def full(path, raw):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(potd, "_write", full)
+    g = potd.gen()
+    with pytest.raises(OSError):
+        potd.freeze("nba", p)
+    assert potd.picks("nba") == [] and potd.gen() == g
+    monkeypatch.setattr(potd, "_write", real)
+    assert potd.freeze("nba", p) and potd.picks("nba")[0]["player"] == "x"
+    potd.reset()
+    assert potd.picks("nba")[0]["player"] == "x"
+
+
+def test_a_corrupt_store_falls_back_to_the_last_good_copy_and_never_chooses_a_lost_day_again(on):
+    now = datetime.now(timezone.utc)
+    today = potd.ct_day(now)
+    assert potd.freeze("nba", {"day": today, "sport": "nba", "player": "kept", "start_utc": iso(now + timedelta(hours=1))})
+    Path(potd.path()).write_text("{not json", encoding="utf-8")
+    potd.reset()
+    assert potd.picks("nba")[0]["player"] == "kept"                     # the .bak copy
+    assert json.loads(Path(potd.path()).read_text(encoding="utf-8"))["picks"]["nba"][0]["player"] == "kept"
+    Path(potd.path()).write_text("{not json", encoding="utf-8")
+    potd._bak().write_text("also bad", encoding="utf-8")
+    potd.reset()
+    assert potd.picks("nba") == [] and not potd.can_choose(today)
+    assert not potd.freeze("nba", {"day": today, "sport": "nba", "player": "second", "start_utc": iso(now + timedelta(hours=1))})
+    tomorrow = (datetime.fromisoformat(today) + timedelta(days=1)).date().isoformat()
+    assert potd.can_choose(tomorrow)
+    assert any(Path(potd.path()).parent.glob("potd.json.bad-*"))
+
+
+def test_an_unreadable_store_is_not_replaced_and_nothing_is_chosen(on, monkeypatch):
+    now = datetime.now(timezone.utc)
+    assert potd.freeze("nba", {"day": potd.ct_day(now), "sport": "nba", "player": "kept", "start_utc": iso(now + timedelta(hours=1))})
+    potd.reset()
+    real = potd._parse
+
+    def busy(*a, **k):
+        raise PermissionError(13, "busy")
+    monkeypatch.setattr(potd, "_parse", busy)
+    assert potd.picks("nba") == [] and not potd.can_choose(potd.ct_day(now))
+    assert Path(potd.path()).exists() and not any(Path(potd.path()).parent.glob("potd.json*.bad-*"))
+    monkeypatch.setattr(potd, "_parse", real)
+    assert potd.picks("nba")[0]["player"] == "kept"
+
+
+def test_a_late_first_match_shows_the_next_days_pick_once_todays_has_started():
+    potd.reset()
+    now = datetime.now(timezone.utc)
+    today = potd.ct_day(now)
+    tomorrow = (datetime.fromisoformat(today) + timedelta(days=1)).date().isoformat()
+    a = {"day": today, "sport": "nba", "player": "today", "start_utc": iso(now - timedelta(hours=1))}
+    b = {"day": tomorrow, "sport": "nba", "player": "next", "start_utc": iso(now + timedelta(minutes=90))}
+    with potd._LOCK:
+        potd._STORE.update(loaded=True, doc={"v": 1, "picks": {"nba": [a, b]}, "first": {}, "lost": None})
+    d = potd.sport_doc("nba", False, now)
+    assert d["today"]["player"] == "next" and [c["player"] for c in d["recent"]] == ["today"]
+    a["start_utc"] = iso(now + timedelta(minutes=30))                     # today's has not started: today's first
+    d = potd.sport_doc("nba", False, now)
+    assert d["today"]["player"] == "today" and d["recent"] == []
+    potd.reset()
+
+
+def test_dota_is_left_out_while_it_has_no_pick():
+    potd.reset()
+    with potd._LOCK:
+        potd._STORE.update(loaded=True, doc={"v": 1, "picks": {}, "first": {}, "lost": None})
+    doc = json.loads(potd.body(("cs2", "dota", "nba"), False))
+    assert [s["sport"] for s in doc["sports"]] == ["cs2", "nba"]
+    potd.reset()
+
+
+def test_a_cs2_result_the_pick_log_takes_back_is_cleared(on, monkeypatch):
+    monkeypatch.setenv("SCOUT_POTD", "1")
+    soon_board(on, hours=1)
+    now = datetime.now(timezone.utc)
+    potd.tick(server, now)
+    p = potd.picks("cs2")[0]
+    later = potd._ts(p["start_utc"]) + timedelta(hours=3)
+    con = sqlite3.connect(picklog.DB)
+    con.execute("UPDATE picks SET status = 'settled', actual = 41, settled_at = ? WHERE id = ?", (iso(now), p["settle"]["pick_id"]))
+    con.commit()
+    potd.settle(server, "cs2", later)
+    assert potd.picks("cs2")[0]["result"] == "hit"
+    con.execute("UPDATE picks SET status = 'open', actual = NULL, settled_at = NULL WHERE id = ?", (p["settle"]["pick_id"],))
+    con.commit()
+    con.close()
+    potd.settle(server, "cs2", later + timedelta(minutes=5))
+    got = potd.picks("cs2")[0]
+    assert got["result"] is None and got["actual"] is None
+    assert potd.sport_doc("cs2", False, later)["today"]["result"] is None

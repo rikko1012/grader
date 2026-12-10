@@ -63,6 +63,7 @@ def test_potd_view_opens_shows_the_frozen_pick_and_closes(browser, seeded, monke
         # sport tabs switch the view; a sport without a pick says so plainly
         p.click('#potd-section [data-potd-sport="nba"]')
         assert "No Pick of the Day for NBA right now." in p.locator("#potd-section").inner_text()
+        assert p.locator('#potd-section [data-potd-sport="dota"]').count() == 0     # no Dota letters: no Dota tab at all
         # back to the board closes the view; its entry opens it again
         p.goto(seeded.url + "/#/board")
         p.wait_for_function("!document.getElementById('potd-section') || document.getElementById('potd-section').hidden")

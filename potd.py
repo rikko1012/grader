@@ -8,21 +8,28 @@ How a POTD is chosen (a FIXED rule, never hand-picked; RULE below is the member 
      units_all.staked; LoL / NBA / NFL / soccer / tennis: the stake members see, since their model stake is 0 by construction and the
      stake is the letter's - workspace_lol.py, sports-gp-1), a chance under 95% (the slip pool's degenerate guard), and a match that
      starts on that Central day and has not started.
-  2. Highest model estimate on the board's side first; ties -> earliest start, then forecast id.
+  2. Highest model estimate on the board's side first; ties -> earliest start, then forecast id (numerically).
   3. The first candidate in that order that passes the same saved-forecast check a tracked pick passes (workspace_api._check_one: a
      saved forecast of exactly this line and side, its grade = the board's, the line still offered, not started); for CS2 also
-     posts.drafts (the /admin/post_drafts.json rules: the saved letter is the letter its own estimate earns). At most MAX_CHECKS
-     candidates are checked per pass.
+     posts.drafts (the /admin/post_drafts.json rules: the saved letter is the letter its own estimate earns). A candidate whose check
+     could not answer (a retry problem: slots busy, forecast still being written, feed stale) or whose row changed under the check
+     (moved / gone / read changed) ENDS the pass with nothing frozen - a transient failure never hands the day to a lower line; the
+     next pass reads the board again. A lasting "no" moves on to the next candidate and is remembered (per row state, NO_TTL), so a
+     pass checks at most CHECK_BUDGET new candidates and the walk resumes on the next pass without skipping any.
   4. Chosen once: the first background pass at or after 2 h before that sport's first match of that Central day (or the first pass
-     after it at which a line qualifies), then FROZEN for the day in DATA_DIR/potd.json. It never changes as the board moves; a later
-     line move or pull changes nothing on the card (definite facts only: no "line moved" label).
+     after it at which a line qualifies), then FROZEN for the day in DATA_DIR/potd.json (+ potd.json.bak, the last good copy). It
+     never changes as the board moves; a later line move or pull changes nothing on the card (definite facts only: no "line moved"
+     label). The in-memory store changes only after the write succeeds; a store that cannot be read is never replaced blind, and when
+     neither copy parses, the current Central day gets no pick (a day's pick is never chosen twice).
 
 Outcome: the same settlement a tracked pick uses (CS2: the pick log row through slip_batches.leg_result_from_picks; LoL / NBA / NFL /
-soccer / tennis: that adapter's settle(), the reader the receipt settler uses). Shown once final: W / L / Push / Void. No units, no
+soccer / tennis: that adapter's settle(), the reader the receipt settler uses). Shown once final: W / L / Push / Void. A CS2 result
+the pick log takes back (the receipt settler's REOPENED) is cleared here too; the other sports' receipts keep their last result when
+the reader has none (workspace_store._settle_sport), and so does the POTD. No units, no
 returns, no running record or totals (owner removed the member Results page and hypothetical returns).
 
-Dota: no letters until DOTA-REL-1 passes and no saved-forecast check or settlement reader exists for it, so it has no POTD (and no
-placeholder promising one).
+Dota: no letters until DOTA-REL-1 passes and no saved-forecast check or settlement reader exists for it, so it has no POTD and is
+left out of the answer (no tab, no placeholder promising one) while it has no frozen pick.
 
 Performance: one daemon thread (forever) does every read and the freeze, every TICK_S; a request only reads the in-memory store
 through a shared cached body (workspace_api.get_potd). Flag SCOUT_POTD (server.DEFAULT_ON); "0" = no route, no script, no thread work."""
@@ -43,7 +50,9 @@ BOOK = "prizepicks"
 LEAD_S = 2 * 3600                  # chosen 2 h before the sport's first match of the day
 START_GAP_S = 120                  # a line starting within 2 minutes is not chosen (slip_quality.LEAD_S)
 DEGENERATE_P = 0.95                # slip_quality.DEGENERATE_P
-MAX_CHECKS = 8                     # saved-forecast checks per sport per pass
+CHECK_BUDGET = 40                  # NEW saved-forecast checks per sport per pass (a lasting "no" is remembered; the walk resumes)
+NO_TTL = 900                       # a remembered lasting "no" is checked again after this (same row state)
+TRANSIENT = ("moved", "gone", "display_mismatch")    # the row changed between the board read and its check: read the board again
 TICK_S = 300
 FIRST_TICK_S = 90
 RECENT_N = 7
@@ -52,12 +61,14 @@ SETTLE_FOR_S = 4 * 86400           # a final result is re-read this long after t
 BODY_TTL = 60
 CHICAGO = "America/Chicago"
 RULE = ("One pick per sport per day: among the graded PrizePicks lines for that day's matches, the highest model estimate on "
-        "Grader's side with a stake, chosen 2 hours before the sport's first match and fixed for the day.")
+        "Grader's side with a stake (estimates of 95% or more are left out), chosen 2 hours before the sport's first match and "
+        "fixed for the day.")
 BANNED = re.compile(r"hit rate|unconfirmed|not confirmed|unverified|line moved", re.I)
 MODEL_STAKE = ("cs2",)                # sports whose model sets its own stake (the rest stake by the letter)
 
 _LOCK = threading.Lock()
 _STORE = {"loaded": False, "doc": None, "gen": 0}
+_NO = {}                              # (sport, day) -> {row state: expiry} - lasting check failures, bounded to the open days
 STATUS = {"passes": 0, "last_at": None, "errors": 0, "last_error": None, "frozen": 0, "settled": 0, "checks": 0}
 
 
@@ -99,44 +110,96 @@ def path():
 
 
 def _empty():
-    return {"v": 1, "picks": {}, "first": {}}
+    return {"v": 1, "picks": {}, "first": {}, "lost": None}
+
+
+def _bak():
+    return path().with_suffix(".json.bak")
+
+
+def _parse(p):
+    """A store doc from one file -> doc; FileNotFoundError when missing; ValueError when it does not parse as a store."""
+    d = json.loads(p.read_text(encoding="utf-8"))
+    if not isinstance(d, dict) or not isinstance(d.get("picks"), dict):
+        raise ValueError("not a POTD store")
+    return {"v": 1, "picks": {k: v for k, v in d["picks"].items() if k in SPORTS and isinstance(v, list)},
+            "first": d.get("first") if isinstance(d.get("first"), dict) else {}, "lost": d.get("lost")}
 
 
 def _load():
+    """The store. A file that cannot be READ (an I/O error) is not loaded: an empty view is answered and the next call tries again, so
+    nothing is chosen over it. A file that does not PARSE is kept aside and the last good copy (.bak) is used; when neither parses,
+    the current Central day is marked lost (no pick is chosen for it, since one may already have been posted)."""
     if _STORE["loaded"]:
         return _STORE["doc"]
-    doc = _empty()
-    try:
-        d = json.loads(path().read_text(encoding="utf-8"))
-        if isinstance(d, dict) and isinstance(d.get("picks"), dict):
-            doc = {"v": 1, "picks": {k: v for k, v in d["picks"].items() if k in SPORTS and isinstance(v, list)},
-                   "first": d.get("first") if isinstance(d.get("first"), dict) else {}}
-    except FileNotFoundError:
-        pass
-    except Exception:                                  # an unreadable file is kept aside, never overwritten blind
-        traceback.print_exc()
+    p, bad = path(), False
+    for f in (p, _bak()):
         try:
-            p = path()
-            p.replace(p.with_suffix(".bad-%d" % int(time.time())))
+            doc = _parse(f)
+        except FileNotFoundError:
+            continue
+        except ValueError:                             # UnicodeDecodeError / JSONDecodeError included
+            traceback.print_exc()
+            bad = True
+            try:
+                f.replace(f.with_name(f.name + ".bad-%d" % int(time.time())))
+            except OSError:
+                pass
+            continue
         except OSError:
+            traceback.print_exc()
+            return _empty()                            # not loaded: no choice is made over an unread store
+        if f != p:
+            _try_write(p, doc)                         # the last good copy becomes the store file again
+        _STORE.update(loaded=True, doc=doc)
+        return doc
+    doc = _empty()
+    if bad:
+        try:
+            doc["lost"] = ct_day(datetime.now(timezone.utc))
+        except Exception:                              # noqa: BLE001 - no time zone: tick() chooses nothing anyway
             pass
+        _try_write(p, doc)
     _STORE.update(loaded=True, doc=doc)
     return doc
 
 
-def _save(doc):
-    p = path()
+def _write(p, raw):
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(doc, separators=(",", ":"), default=str), encoding="utf-8")
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(raw, encoding="utf-8")
     os.replace(tmp, p)
+
+
+def _try_write(p, doc):
+    try:
+        _write(p, json.dumps(doc, separators=(",", ":"), default=str))
+    except OSError:
+        traceback.print_exc()
+
+
+def _save(doc):
+    """Write doc (the store file, then its .bak copy) and only then make it the in-memory store. A failed write raises and leaves the
+    in-memory store as it was, so nothing unsaved is ever shown or treated as frozen."""
+    raw = json.dumps(doc, separators=(",", ":"), default=str)
+    _write(path(), raw)
+    try:
+        _write(_bak(), raw)
+    except OSError:
+        traceback.print_exc()                          # the main file is written; the copy follows on the next save
+    _STORE["doc"] = doc
     _STORE["gen"] += 1
 
 
+def _copy(doc):
+    return json.loads(json.dumps(doc, default=str))
+
+
 def reset():
-    """Tests: forget the in-memory copy (the file is the truth)."""
+    """Tests: forget the in-memory copy (the file is the truth) and the remembered check answers."""
     with _LOCK:
         _STORE.update(loaded=False, doc=None, gen=_STORE["gen"] + 1)
+        _NO.clear()
 
 
 def gen():
@@ -152,16 +215,29 @@ def _frozen(doc, sport, day):
     return next((p for p in doc["picks"].get(sport) or [] if p.get("day") == day), None)
 
 
-def freeze(sport, pick):
-    """Write one POTD for (sport, day) unless that day already has one (first write wins: the day's pick never changes)."""
+def _closed(doc, day):
+    return bool(doc.get("lost")) and day <= doc["lost"]
+
+
+def can_choose(day):
+    """False while the store is not loaded, or for a day whose pick may have been lost with an unparseable store."""
     with _LOCK:
         doc = _load()
-        if _frozen(doc, sport, pick["day"]):
+        return bool(_STORE["loaded"]) and not _closed(doc, day)
+
+
+def freeze(sport, pick):
+    """Write one POTD for (sport, day) unless that day already has one (first write wins: the day's pick never changes). The pick is
+    in the store only once it is on disk."""
+    with _LOCK:
+        doc = _load()
+        if not _STORE["loaded"] or _frozen(doc, sport, pick["day"]) or _closed(doc, pick["day"]):
             return False
-        rows = (doc["picks"].get(sport) or []) + [pick]
+        new = _copy(doc)
+        rows = (new["picks"].get(sport) or []) + [pick]
         rows.sort(key=lambda p: p["day"])
-        doc["picks"][sport] = rows[-KEEP_N:]
-        _save(doc)
+        new["picks"][sport] = rows[-KEEP_N:]
+        _save(new)
         STATUS["frozen"] += 1
         return True
 
@@ -170,10 +246,11 @@ def _update(sport, day, **fields):
     with _LOCK:
         doc = _load()
         p = _frozen(doc, sport, day)
-        if p is None or all(p.get(k) == v for k, v in fields.items()):
+        if not _STORE["loaded"] or p is None or all(p.get(k) == v for k, v in fields.items()):
             return False
-        p.update(fields)
-        _save(doc)
+        new = _copy(doc)
+        _frozen(new, sport, day).update(fields)
+        _save(new)
         return True
 
 
@@ -181,13 +258,14 @@ def _first_start(sport, day, seen):
     """The earliest start seen for this sport's day (kept, so a started match leaving the board never moves the window later)."""
     with _LOCK:
         doc = _load()
-        f = doc["first"].setdefault(sport, {})
-        old = f.get(day)
-        if seen is not None and (old is None or seen < old):
+        old = (doc["first"].get(sport) or {}).get(day)
+        if _STORE["loaded"] and seen is not None and (old is None or seen < old):
+            new = _copy(doc)
+            f = new["first"].setdefault(sport, {})
             f[day] = seen
             for d in sorted(f)[:-6]:                    # bounded: the last few days only
                 f.pop(d, None)
-            _save(doc)
+            _save(new)
             return seen
         return old
 
@@ -289,20 +367,39 @@ def board(srv, sport):
 
 
 def _fid(sport, srv, x):
-    """The saved forecast id of an index row (the tie-break after start time), or '' when it is not known."""
+    """The saved forecast id of an index row (the tie-break after start time), '' when it has none, or None when it could not be
+    read just now (a CS2 forecast read that is busy or still being written): the tie cannot be ordered on this pass."""
     try:
         if sport == "cs2":
             import workspace_api
-            return str((workspace_api.forecast_for(srv, x) or {}).get("id") or "")
+            fc = workspace_api.forecast_for(srv, x) or {}
+            if fc.get("state") not in ("ok", "none"):
+                return None
+            return str(fc.get("id") or "")
         if sport in ("soccer", "tennis"):
             return str((x.get("forecast") or {}).get("id") or "")
         return str(x.get("fid") or "")
-    except Exception:
-        return ""
+    except Exception:                                  # noqa: BLE001
+        return None
+
+
+def fid_key(f):
+    """Forecast ids in numeric order ('999' before '1000'); a non-numeric id after every numeric one, an unknown id last."""
+    f = str(f or "")
+    return (0, int(f), "") if f.isdigit() else (1, 0, f) if f else (2, 0, "")
+
+
+def _start_of(rec):
+    ev = rec.get("event") or {}
+    return _ts(ev.get("lock_utc")) or _ts(ev.get("start_utc"))
+
+
+def _tie(rec):
+    return (-printed_p(rec), _start_of(rec))
 
 
 def ranked(sport, items, now, day):
-    """Eligible records, best first: highest printed chance, then earliest start (forecast id is applied by choose())."""
+    """Eligible records, best first: highest printed chance, then earliest start (forecast id inside a tie: in_order())."""
     out = []
     for key, rec in items:
         try:
@@ -310,9 +407,30 @@ def ranked(sport, items, now, day):
                 out.append((key, rec))
         except (KeyError, TypeError, AttributeError, ValueError):
             continue
-    out.sort(key=lambda kr: (-printed_p(kr[1]), kr[1]["event"].get("lock_utc") or kr[1]["event"].get("start_utc") or "",
-                             str(kr[1]["offer"].get("offer_id"))))
+    out.sort(key=lambda kr: _tie(kr[1]) + (str(kr[1]["offer"].get("offer_id")),))     # exclusion() guarantees a parsed start
     return out
+
+
+def in_order(srv, sport, snap, cands):
+    """The candidates in the rule's full order: chance, start, then forecast id (numerically) inside an exact (chance, start) tie.
+    Forecast ids are read lazily, for a tie group only when the walk reaches it. A tie whose ids could not be read yields None (the
+    caller ends the pass: the order is not known)."""
+    idx = (snap or {}).get("index") or {}
+    i = 0
+    while i < len(cands):
+        j = i + 1
+        while j < len(cands) and _tie(cands[j][1]) == _tie(cands[i][1]):
+            j += 1
+        group = cands[i:j]
+        if len(group) > 1:
+            ids = [_fid(sport, srv, idx.get(k) or {}) for k, _ in group]
+            if any(f is None for f in ids):
+                yield None
+                return
+            group = [kr for _, _, kr in sorted(((fid_key(f), str(kr[1]["offer"].get("offer_id")), kr) for f, kr in zip(ids, group)),
+                                               key=lambda t: t[:2])]
+        yield from group
+        i = j
 
 
 def leg_of(rec):
@@ -322,27 +440,41 @@ def leg_of(rec):
             "shown_p": raw_p(rec, side), "team": rec["player"].get("team"), "player": rec["player"].get("name"), "event": str(rec["event"]["id"])}
 
 
-def verify(srv, sport, rec, now):
-    """The same saved-forecast check a tracked pick passes -> (ok, check result, CS2 draft or None)."""
+def failure(res):
+    """'retry' when the check could not answer or the row changed between the board read and the check (read the board again next
+    pass), 'no' for a lasting reason (no saved forecast of this exact line, pick closed, side not offered, ...)."""
+    probs = (res or {}).get("problems") or []
+    if not probs or any(p.get("retry") or p.get("code") in TRANSIENT for p in probs):
+        return "retry"
+    return "no"
+
+
+def verify(srv, sport, rec, now, snap=None):
+    """The same saved-forecast check a tracked pick passes -> (state, check result, CS2 draft or None); state is 'ok', 'no' (a lasting
+    reason: the next candidate is checked) or 'retry' (the check could not answer: the pass ends with nothing chosen). CS2 checks
+    against `snap`, the same board the candidates were ranked from."""
     import workspace_api
     if sport == "dota" or (sport != "cs2" and not hasattr(workspace_api._adapter(sport), "check_leg")):
-        return False, None, None
+        return "no", None, None
     leg = leg_of(rec)
-    snap = workspace_api.snapshot(srv) if sport == "cs2" else None
-    if sport == "cs2" and snap is None:
-        return False, None, None
+    if sport == "cs2":
+        snap = snap if snap is not None else workspace_api.snapshot(srv)
+        if snap is None:
+            return "retry", None, None
+    else:
+        snap = None
     STATUS["checks"] += 1
     res = workspace_api._check_one(srv, leg, snap, {}, now, None)
     if not res or not res.get("ok"):
-        return False, res, None
+        return failure(res), res, None
     if sport != "cs2":
-        return True, res, None
+        return "ok", res, None
     import picklog
     d = posts.drafts([res["_x"]], BOOK, picklog.DB, now=now)
     drafts = d.get("drafts") or []
     if len(drafts) != 1 or drafts[0]["side"] != res["_x"].get("side") or float(drafts[0]["line"]) != float(rec["offer"]["line"]):
-        return False, res, None
-    return True, res, drafts[0]
+        return "no", res, None
+    return "ok", res, drafts[0]
 
 
 def settle_ref(sport, rec, res):
@@ -472,22 +604,44 @@ def build_pick(srv, sport, day, rec, res, draft, now):
 
 # ------------------------------------------------------------------------------------------------------------ the pass
 
-def choose(srv, sport, day, now):
-    """The day's POTD for one sport, or None when no line passes (nothing is written here)."""
-    snap, items = board(srv, sport)
+def _row_state(rec):
+    sc, of = rec.get("scout") or {}, rec.get("offer") or {}
+    return (str(of.get("offer_id")), of.get("revision"), of.get("line"), sc.get("side"), sc.get("read_rev"), printed_p(rec), sc.get("grade"))
+
+
+def choose(srv, sport, day, now, snap=None, items=None):
+    """The day's POTD for one sport, or None (nothing is written here). Walks the WHOLE eligible list in the rule's order: the first
+    candidate that passes is the pick; a lasting "no" moves on (and is remembered, so the next pass resumes past it); a check that
+    could not answer ends the pass with None, so a transient failure never makes a lower line the day's pick. At most CHECK_BUDGET
+    new checks per pass: when it runs out, None, and the next pass continues from the remembered answers."""
+    if items is None:
+        snap, items = board(srv, sport)
     cands = ranked(sport, items, now, day)
     if not cands:
         return None
-    top = cands[:MAX_CHECKS * 2]
-    idx = snap["index"] if snap else {}
-    keyed = [(-printed_p(rec), rec["event"].get("lock_utc") or rec["event"].get("start_utc") or "", _fid(sport, srv, idx.get(key) or {}),
-              str(rec["offer"].get("offer_id")), i) for i, (key, rec) in enumerate(top)]
-    keyed.sort()
-    for *_, i in keyed[:MAX_CHECKS]:
-        rec = top[i][1]
-        ok, res, draft = verify(srv, sport, rec, now)
-        if ok:
+    t = now.timestamp()
+    for k in [k for k in _NO if k[0] == sport and k[1] < day]:
+        _NO.pop(k, None)                               # bounded: the open days only
+    no = _NO.setdefault((sport, day), {})
+    budget = CHECK_BUDGET
+    for item in in_order(srv, sport, snap, cands):
+        if item is None:
+            return None                                # a tie's forecast ids could not be read just now
+        rec = item[1]
+        state_key = _row_state(rec)
+        if no.get(state_key, 0) > t:
+            continue                                   # a lasting "no" for exactly this row state, recently
+        if budget <= 0:
+            return None
+        budget -= 1
+        state, res, draft = verify(srv, sport, rec, now, snap)
+        if state == "ok":
             return build_pick(srv, sport, day, rec, res, draft, now)
+        if state == "retry":
+            return None
+        no[state_key] = t + NO_TTL
+        if len(no) > 5000:
+            no.clear()
     return None
 
 
@@ -511,7 +665,9 @@ def tick_sport(srv, sport, now):
         return                                         # no letters / check / settlement reader yet (DOTA-REL-1)
     with _LOCK:
         doc = _load()
-        todo = [d for d in _days(now) if not _frozen(doc, sport, d)]
+        if not _STORE["loaded"]:
+            return                                     # the store could not be read: nothing is chosen or settled over it
+        todo = [d for d in _days(now) if not _frozen(doc, sport, d) and not _closed(doc, d)]
     if todo:
         snap, items = board(srv, sport)
         for day in todo:
@@ -519,7 +675,7 @@ def tick_sport(srv, sport, now):
             first_iso = _first_start(sport, day, first.isoformat() if first else None)
             if not first_iso or now < _ts(first_iso) - timedelta(seconds=LEAD_S):
                 continue
-            pick = choose(srv, sport, day, now)
+            pick = choose(srv, sport, day, now, snap, items)
             if pick:
                 freeze(sport, pick)
     refresh_maps(srv, sport, now)
@@ -559,10 +715,14 @@ def _cs2_results(refs):
     f = slip_batches.leg_result_from_picks(rows)
     out = {}
     for r in refs:
+        row = next((x for x in rows if x["id"] == r.get("pick_id")), None)
+        if row is None:
+            continue                                   # not read: the last result stays
         res = f({"nick": r["nick"], "prop": r["prop"], "scope": r["scope"], "match_slug": r["match_slug"], "line": r["line"], "side": r["side"]})
         if res:
-            row = next((x for x in rows if x["id"] == r.get("pick_id")), None) or {}
             out[r["pick_id"]] = {"result": res, "actual": None if res == "void" else row.get("actual"), "settled_at": row.get("settled_at")}
+        else:                                          # read and not final: open, or a result the pick log took back (REOPENED)
+            out[r["pick_id"]] = {"result": None, "actual": None, "settled_at": None}
     return out
 
 
@@ -659,14 +819,21 @@ def sport_doc(sport, owner, now=None):
         today = ct_day(now)
     except Exception:
         return {"sport": sport, "label": LABEL[sport], "today": None, "recent": []}
-    rows = picks(sport)
-    cur = [p for p in rows if p.get("day") and p["day"] >= today]
-    main = cur[0] if cur else None
-    past = [p for p in rows if p.get("day") and p["day"] < today][-RECENT_N:][::-1]
+    rows = [p for p in picks(sport) if p.get("day")]
+    cur = [p for p in rows if p["day"] >= today]
+    # the pick on screen: the earliest frozen day from today whose match has not started; once it has started and a later day is
+    # already frozen (a first match between 00:00 and 02:00 CT is chosen the evening before), the later one, with this one listed
+    main = next((p for p in cur if (_ts(p.get("start_utc")) or now) > now), cur[-1] if cur else None)
+    past = [p for p in rows if p is not main and (main is None or p["day"] <= main["day"])][-RECENT_N:][::-1]
     return {"sport": sport, "label": LABEL[sport], "today": card(main, owner) if main else None,
             "recent": [card(p, False) for p in past]}
 
 
+def listed(sport):
+    """Dota has no letters (DOTA-REL-1), so no tab at all until a Dota pick exists."""
+    return sport != "dota" or bool(picks("dota"))
+
+
 def body(sports, owner, now=None):
-    return json.dumps({"v": VERSION, "rule": RULE, "sports": [sport_doc(s, owner, now) for s in sports]},
+    return json.dumps({"v": VERSION, "rule": RULE, "sports": [sport_doc(s, owner, now) for s in sports if listed(s)]},
                       separators=(",", ":"), default=str).encode()
