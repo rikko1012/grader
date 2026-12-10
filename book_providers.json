@@ -306,8 +306,8 @@
         "checked_note": "Plain unauthenticated GETs of the GraphQL endpoint, the repo's own User-Agent, no cookies, no login; the only extra header is the client version field above. games and search(page, filters {league, activeMarketsOnly}) answered 200 (Cloudflare edge, no challenge). One search page is 50 participants (about 750 KB: each participant's full ladders for every category), so a poll reads the games list plus about 3 NBA and 8 NFL pages every poll_s and drops each body right after parsing. Never read: me, bets, quote, deposits or any account query. A 403 is recorded as refused (refused_backoff_s) and never worked around."
       },
       "rules": {
-        "pick_price": "per-side probability on each ladder rung (markets64 probabilities: line, over, under, suspended); HotStreak's own multiplier for a side is 1 / that probability (its app shows either form). A suspended rung, or a side whose 1 / probability is under 1, cannot be picked.",
-        "entry_payout": "unknown (how leg multipliers combine is not stated); max 500x, up to 8 legs; Flex 'in development', every pick must hit",
+        "pick_price": "per-side probability on each ladder rung; HotStreak's own multiplier for a side is 1 / that probability (its app shows either form). A suspended rung, or a side whose 1 / probability is under 1, cannot be picked.",
+        "entry_payout": "max 500x, up to 8 legs; every pick must hit",
         "max_legs": 8,
         "push": "unknown (not stated by the source)",
         "flex": "in development (source: every pick must hit)",
