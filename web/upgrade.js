@@ -226,7 +226,7 @@
           props.get(k).push(r);
         });
         props.forEach((l) => l.sort((a, b2) => a.offer.line - b2.offer.line));
-        Object.assign(b, { at: Date.now(), recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, error: false });
+        Object.assign(b, { at: Date.now(), recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false });   /* audit-nbacap-1210: rows the row cap left out, counted */
       } catch (e) { b.error = true; b.at = Date.now() - BOARD_KEEP + 10000; }     /* stale rows stay labelled, never silently current */
       b.busy = null;
       return b;

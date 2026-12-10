@@ -1084,7 +1084,7 @@ export function mount(C) {
        the server holds; those rows read Lean Over/Under with the chance, no letter, 0U */
     const heldSports=[...new Set(list.filter(r=>r.scout.letter_held).map(r=>r.sport))];
     // the Sports grades note belongs to the NBA and NFL boards only
-    $('hub-health').innerHTML=(isExtra(H.book)&&!(!list.length&&!H.loading&&extraUnready())?extraBanner():'')+heldSports.map(sp=>`<p class="h-letter-hold" role="status">${esc(SPORTS[sp]||sp.toUpperCase())} letters are held until stated chances match results.</p>`).join('')+(['nba','nfl'].includes(H.sport)&&list.some(r=>r.scout.validation?.kind==='research')?`<details><summary>About ${esc(SPORTS[H.sport])} grades</summary><p>Published letters rank the model’s current picks. ${list.some(r=>r.scout&&'units_model' in r.scout)?'Stakes follow the grade: A 1U · B 0.5U · C 0.5U · Lean 0.5U.'+(H.sport==='nba'?' A side stakes 0U when the market prices it at least as high, or when its grade holds only when pushes are excluded. Whole-number lines show the chance excluding pushes.':''):'Stakes are 0.'} See Record for stated chances and actual results.</p></details>`:'');
+    $('hub-health').innerHTML=(isExtra(H.book)&&!(!list.length&&!H.loading&&extraUnready())?extraBanner():'')+cutNote()+heldSports.map(sp=>`<p class="h-letter-hold" role="status">${esc(SPORTS[sp]||sp.toUpperCase())} letters are held until stated chances match results.</p>`).join('')+(['nba','nfl'].includes(H.sport)&&list.some(r=>r.scout.validation?.kind==='research')?`<details><summary>About ${esc(SPORTS[H.sport])} grades</summary><p>Published letters rank the model’s current picks. ${list.some(r=>r.scout&&'units_model' in r.scout)?'Stakes follow the grade: A 1U · B 0.5U · C 0.5U · Lean 0.5U.'+(H.sport==='nba'?' A side stakes 0U when the market prices it at least as high, or when its grade holds only when pushes are excluded. Whole-number lines show the chance excluding pushes.':''):'Stakes are 0.'} See Record for stated chances and actual results.</p></details>`:'');
     /* ST-4 (sweep 2026-11-23): no soccer/tennis coverage status note on the member board (no status labels on member pages);
        the counts stay in the board data (coverage) and the admin ops diagnostics */
     const games=H.view==='games';
@@ -1212,9 +1212,61 @@ export function mount(C) {
     const res=await Promise.allSettled(sports.map(s=>api('book-board?sport='+encodeURIComponent(s)+'&book='+encodeURIComponent(b))));
     if(H.book!==b||H.extraState?.want!==want)return;   // the member moved to another book or sport tab: this read is not what is on screen
     const docs=res.filter(x=>x.status==='fulfilled').map(x=>x.value),states=docs.map(d=>d.feed?.state);
-    H.extraRecs=docs.flatMap(d=>Array.isArray(d.records)?d.records:[]);
+    /* audit-nbacap-1210: the NBA / NFL board's row cap leaves some of this book's lines off the main board; the tab says how many
+       of them are loaded and reads more in pages (book-board ?cursor=). A refresh reads again the pages the member already loaded. */
+    const prevCut=H.extraCut?.book===b?H.extraCut:null,cut={book:b,sports:{}},paged=[];
+    for(const [i,x] of res.entries()){
+      const d=x.status==='fulfilled'?x.value:null,sp=sports[i];
+      if(!d?.cut)continue;
+      const c=cut.sports[sp]={base:d.cut.loaded,available:d.cut.available,next:d.cut.next,pages:0};
+      for(let n=0;n<(prevCut?.sports?.[sp]?.pages||0)&&c.next!=null;n++){
+        try{const pg=await api(cutPath(b,sp,c.next));paged.push(...(pg.records||[]));c.available=c.base+(pg.cut?.available_cut||0);c.next=pg.cut?.next??null;c.pages++;}
+        catch(e){break;}
+      }
+    }
+    if(H.book!==b||H.extraState?.want!==want)return;
+    H.extraCut=cut;
+    H.extraRecs=dedupeOffers(docs.flatMap(d=>Array.isArray(d.records)?d.records:[]).concat(paged));
     H.extraState={book:b,want,state:!docs.length?'error':states.includes('ok')?'ok':states.find(x=>x&&x!=='not_offered')||'empty',at:docs.map(d=>d.feed?.at).filter(Boolean).sort().pop()||null,...(docs.some(d=>d.platforms?.[b]?.graded)?{graded:true}:{})};   /* dfs-1 */
     paintBoard();
+  }
+  const cutPath=(b,sp,cur)=>'book-board?sport='+encodeURIComponent(sp)+'&book='+encodeURIComponent(b)+'&cursor='+encodeURIComponent(cur);
+  const dedupeOffers=list=>{const seen=new Set();return list.filter(r=>{const k=r.offer?.platform+'|'+r.offer?.offer_id;if(seen.has(k))return false;seen.add(k);return true;});};
+  /* audit-nbacap-1210: the next page of this book's lines the main board left out, for each sport tab on screen */
+  async function loadExtraMore() {
+    const b=H.book,c=H.extraCut;if(!isExtra(b)||c?.book!==b||H.extraCutBusy)return;
+    const sports=Object.keys(c.sports).filter(sp=>(H.sport==='all'||sp===H.sport)&&c.sports[sp].next!=null);
+    if(!sports.length)return;
+    H.extraCutBusy=true;paintBoard();
+    try{
+      for(const sp of sports){
+        const x=c.sports[sp];
+        try{const pg=await api(cutPath(b,sp,x.next));if(H.book!==b||H.extraCut!==c)return;
+          H.extraRecs=dedupeOffers(H.extraRecs.concat(pg.records||[]));x.available=x.base+(pg.cut?.available_cut||0);x.next=pg.cut?.next??null;x.pages++;}
+        catch(e){/* the lines already loaded stay; the button reads again */}
+      }
+    }finally{H.extraCutBusy=false;paintBoard();}
+  }
+  /* audit-nbacap-1210: a plain count wherever the board's row cap leaves lines out - the main board (All) and a book's own tab */
+  function cutNote() {
+    const n=v=>Number(v).toLocaleString();
+    if(isExtra(H.book)){
+      const c=H.extraCut;if(c?.book!==H.book)return '';
+      const p=EXTRA.find(e=>e.id===H.book),label=esc(p?.label||H.book),parts=[];let more=false;
+      for(const [sp,x] of Object.entries(c.sports)){
+        if(H.sport!=='all'&&sp!==H.sport)continue;
+        const loaded=H.extraRecs.filter(r=>r.sport===sp).length;
+        if(x.available>loaded)parts.push(`${n(loaded)} of ${n(x.available)} ${esc(SPORTS[sp]||sp.toUpperCase())} lines loaded`);
+        more=more||x.next!=null;
+      }
+      if(!parts.length)return '';
+      return `<p class="h-extra-state h-cut-note" role="status">${label}: ${parts.join(' · ')}.${more?` <button type="button" data-hub="extra-more"${H.extraCutBusy?' disabled':''}>${H.extraCutBusy?'Loading…':'Load more lines'}</button>`:''}</p>`;
+    }
+    if(H.book!=='all')return '';
+    const notes=allowed().filter(sp=>(H.sport==='all'||sp===H.sport)&&R.boards[sp]?.omitted?.records>0).map(sp=>{
+      const b=R.boards[sp],loaded=b.recs.size,avail=loaded+b.omitted.records;
+      return `${esc(SPORTS[sp]||sp.toUpperCase())}: ${n(loaded)} of ${n(avail)} lines loaded`;});
+    return notes.length?`<p class="h-extra-state h-cut-note" role="status">${notes.join(' · ')}. Every PrizePicks and Underdog line is here. A sportsbook's own tab loads the rest of its lines.</p>`:'';
   }
   /* an extra book's line in the full card (audit 2026-11-05 A2/B4): its own prices and Grader's read at this line, above the research */
   function extraOffer(r) {
@@ -3196,6 +3248,7 @@ export function mount(C) {
     /* QOL 2026-11-07: Done inside the pop-over hands focus back to the Filters button (it stayed on the hidden Done button) */
     filters(id,el){togglePop('filter');if(el?.closest('.h-pop'))$('hub-filters-toggle').focus({preventScroll:true});}, 'views-menu'(){togglePop('views');}, more(){togglePop('more');},
     book(id){if(!['all','prizepicks','underdog'].includes(id)&&!isExtra(id))return;if(!bookHasLines(id))return;H.book=id;H.page=0;paintBoard();if(isExtra(id))loadExtra();},
+    'extra-more'(){loadExtraMore();},
     /* qa-1210 tools-2: a sportsbook on the Sportsbooks page opens the board on that book (All sports unless it lists one sport only) */
     'book-open'(id){const b=sportsbookCounts().find(x=>x.id===id);if(!b)return;
       const sp=b.by.map(([s])=>s),sport=sp.length===1?sp[0]:(H.sport!=='all'&&sp.includes(H.sport)?H.sport:'all');

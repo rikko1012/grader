@@ -491,7 +491,7 @@ def build(srv, sport, pid, now=None):
     if recs is None:
         return 503, {"error": "board_unavailable"}
     out, cov = [], {"offers": 0, "matched": 0, "same_line": 0, "stale": 0, "reasons": {}}
-    ages = []
+    ages, cut_doc = [], None
 
     def miss(why):
         cov["reasons"][why] = cov["reasons"].get(why, 0) + 1
@@ -544,22 +544,14 @@ def build(srv, sport, pid, now=None):
                 miss("market not on the board")
                 continue
             cov["matched"] += 1
-            over = {"offered": _num(b.get("over")) is not None, "payout": _num(b.get("over")), "price": _num(b.get("over"))}
-            under = {"offered": _num(b.get("under")) is not None, "payout": _num(b.get("under")), "price": _num(b.get("under"))}
-            r = derive(pid, label, kind, sport, got, b.get("line"), over, under, None, t, k, read=read, variant=b.get("variant"))
-            if own is not None:                    # bt-1210: the All board's own read of this book and line, else po-1204's age hold
-                if own.get(k):
-                    use_own(r, own[k], b.get("variant"))
-                    cov["own_record"] = cov.get("own_record", 0) + 1
-                elif price_old(r, t, now):
-                    cov["price_old"] = cov.get("price_old", 0) + 1
-            plat = b.get("platform")
-            if plat != pid:                        # The Odds API: each book keeps its own name
-                r["offer"]["platform_label"] = (b.get("platform_label") or plat) + " · The Odds API"
-            cov["same_line"] += r["extra"]["same_line_as"] is not None
+            r = _quote_row(pid, label, kind, sport, got, k, b, t, now, read, own, cov)
             ages.append(now - t)
             out.append(r)
         feed_at = newest
+        # audit-nbacap-1210: this book's rows the board's row cap left out are paged on this tab (cut_page), counted here
+        n_cut = len(_cut_eligible(s, pid, p, now, {k for k, _, _ in quotes}))
+        if n_cut:
+            cut_doc = {"loaded": len(out), "available": len(out) + n_cut, "next": 0, "page": CUT_PAGE}
         if not quotes:
             feed_state = "empty"
         elif newest is None:
@@ -580,7 +572,140 @@ def build(srv, sport, pid, now=None):
                                  "price_chance": p.get("implied_chance") == "price",
                                  **({"graded": True} if p["source"] == "direct" and _dfs_on(pid) else {})}},
            "records": out if feed_state in ("ok",) or p["source"] != "direct" else [], "coverage": cov}
+    if cut_doc:
+        doc["cut"] = cut_doc
     return 200, doc
+
+
+def _quote_row(pid, label, kind, sport, got, k, b, t, now, read, own, cov):
+    """One sports-service book quote as this tab's row (derive + bt-1210's own record, else po-1204's age hold)."""
+    over = {"offered": _num(b.get("over")) is not None, "payout": _num(b.get("over")), "price": _num(b.get("over"))}
+    under = {"offered": _num(b.get("under")) is not None, "payout": _num(b.get("under")), "price": _num(b.get("under"))}
+    r = derive(pid, label, kind, sport, got, b.get("line"), over, under, None, t, k, read=read, variant=b.get("variant"))
+    if own is not None:                    # bt-1210: the All board's own read of this book and line, else po-1204's age hold
+        if own.get(k):
+            use_own(r, own[k], b.get("variant"))
+            cov["own_record"] = cov.get("own_record", 0) + 1
+        elif price_old(r, t, now):
+            cov["price_old"] = cov.get("price_old", 0) + 1
+    plat = b.get("platform")
+    if plat != pid:                        # The Odds API: each book keeps its own name
+        r["offer"]["platform_label"] = (b.get("platform_label") or plat) + " · The Odds API"
+    cov["same_line"] += r["extra"]["same_line_as"] is not None
+    return r
+
+
+# ------------------------------------------------------------------------------------- rows the board's cap left out
+# audit-nbacap-1210 (live audit 2026-12-10 ~18:30Z: the NBA board held 7,000 rows and left 7,261 book quotes out - BetRivers 403,
+# Bovada 2,554, FanDuel 305, Polymarket 3,331, Unibet 668). The main board stays at MAX_RECORDS (memory, browser payload); a
+# sportsbook's own tab reads that book's left-out rows from the snapshot's compressed copy (workspace_sports._cut_pack), CUT_PAGE
+# rows per read with an offset cursor, each built exactly as a row the board kept (the board's own record of that line, holds
+# included). Only rows this tab would show: the book's quote is fresh, its prop is on the board, and the tab does not already
+# list that line. One shared build per (sport, book, cursor) every TTL s.
+CUT_PAGE = 250
+CUT_PAGES_MAX = 400                                # cursor bound: 100,000 rows, far above any slate
+
+
+def _sports_platforms(s, pid):
+    return [plat for plat in ((s or {}).get("cut") or {}) if platform_of(pid, plat)]
+
+
+def _shown_keys(s, pid):
+    """(platform, event, player key, stat, scope, line) of every line this book's tab lists from the board itself."""
+    quotes, _ = book_quotes(s, pid)
+    keys = {k for k, _, _ in quotes}
+    for (plat, _), x in (s.get("index") or {}).items():
+        if plat not in PICKEM and platform_of(pid, plat):
+            keys.add((plat, x.get("e"), x.get("pkey"), x.get("st"), x.get("scope"), x.get("l")))
+    return keys
+
+
+def _cut_eligible(s, pid, p, now, shown):
+    """[(key, doc, market, quote, view)] of this book's left-out rows its tab would show, most useful first (cheap: no record
+    is built). A stale quote, a prop with no line on the board, or a line the tab already lists is not counted."""
+    import workspace_sports as ws
+    if not s or not s.get("cut"):
+        return []
+    props, out, seen = s.get("props") or {}, [], set(shown)
+    for plat in _sports_platforms(s, pid):
+        rows, view = ws.cut_rows(s, plat)
+        for d, m, q in rows:
+            if q.get("l") is None:
+                continue
+            scope = (m.get("k") or "").rsplit("|", 1)[-1] or "full_game"
+            k = (plat, m.get("e"), ws._norm(m.get("pid")), m.get("st"), scope, q.get("l"))
+            if k in seen or (m.get("e"), k[2], m.get("st"), scope) not in props:
+                continue
+            t = _ts(q.get("t"))
+            ev = (d.get("events") or {}).get(m.get("e")) or {}
+            if t is None or now - t > quote_stale_after(p["feed"], [{"event": {"start_utc": ev.get("start_utc")}}], now):
+                continue
+            seen.add(k)
+            out.append((k, d, m, q, view))
+    return out
+
+
+def cut_page(srv, sport, pid, cursor):
+    """(status, body bytes): CUT_PAGE of this book's left-out rows from offset `cursor` on its tab, with the count."""
+    def compute():
+        p = bp.providers()[pid]
+        if p.get("source") != "sports_service" or sport not in ("nba", "nfl"):
+            return 404, json.dumps({"error": "not found"}).encode()
+        doc = build_cut_page(srv, sport, pid, cursor)
+        if doc is None:
+            return 503, json.dumps({"error": "board_unavailable"}).encode()
+        return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
+    import units_all
+    return srv.shared(("ws_books_cut", sport, pid, cursor, units_all.key()) + (() if own_on() else ("own-off",)), compute, ttl=TTL)
+
+
+def build_cut_page(srv, sport, pid, cursor, now=None, limit=CUT_PAGE):
+    """-> {sport, book, records, cut: {available_cut, next}} or None when the sport's board is unavailable."""
+    import workspace_sports as ws
+    now = time.time() if now is None else now
+    p = bp.providers()[pid]
+    label, kind = p["label"], p["kind"]
+    recs, s = records(srv, sport)
+    if recs is None:
+        return None
+    elig = _cut_eligible(s, pid, p, now, _shown_keys(s, pid))
+    page = elig[cursor:cursor + limit]
+    props, read, cov, out = s.get("props") or {}, reader(srv, sport, s), {"same_line": 0}, []
+    now_dt = datetime.fromtimestamp(now, timezone.utc)
+    for k, d, m, q, view in page:
+        q = ws.price_age_hub(sport, q, now_dt)[0] if ws.price_age_hub_on() else q    # po-1204 at this read's clock
+        rec, x = ws.record_of(sport, d, m, q, view)
+        ws.board_parity.attach(rec)
+        got = _recs_of(s, props, x)
+        if not got:
+            continue
+        o = rec["offer"]
+        b = {"platform": k[0], "line": o["line"], "variant": x.get("variant"), "seen_at": o.get("seen_at"),
+             "over": o.get("over", {}).get("price") if o.get("over", {}).get("offered") else None,
+             "under": o.get("under", {}).get("price") if o.get("under", {}).get("offered") else None}
+        own = {k: [{"variant": x.get("variant"), "rec": json.dumps(rec, default=str, separators=(",", ":")).encode()}]} if own_on() else None
+        out.append(_quote_row(pid, label, kind, sport, got, k, b, _ts(o.get("seen_at")), now, read, own, cov))
+    nxt = cursor + len(page)
+    return {"sport": sport, "book": pid, "label": label, "records": out,
+            "cut": {"cursor": cursor, "available_cut": len(elig), "next": nxt if nxt < len(elig) else None, "page": CUT_PAGE}}
+
+
+def cut_record(srv, sport, pid, oid):
+    """The tab row with this offer id among the book's left-out rows (a card opened from a paged row), or None."""
+    p = bp.providers().get(pid) or {}
+    if p.get("source") != "sports_service" or sport not in ("nba", "nfl") or not str(oid).startswith("x-"):
+        return None
+    recs, s = records(srv, sport)
+    if recs is None or not s.get("cut"):
+        return None
+    elig = _cut_eligible(s, pid, p, time.time(), _shown_keys(s, pid))
+    for n, (k, *_rest) in enumerate(elig):
+        if "x-" + _sha(pid, k)[:24] == oid:
+            doc = build_cut_page(srv, sport, pid, n, limit=1)
+            hit = next((r for r in (doc or {}).get("records") or [] if r["offer"]["offer_id"] == oid), None)
+            if hit is not None:
+                return hit
+    return None
 
 
 def _dfs_on(pid):
@@ -796,7 +921,10 @@ def record_by_id(srv, sport, pid, oid):
     if not c or c[0] is not body:
         doc = json.loads(body)
         c = _BY_ID[(sport, pid)] = (body, {r["offer"]["offer_id"]: r for r in doc.get("records") or []})
-    return 200, c[1].get(oid)
+    hit = c[1].get(oid)
+    if hit is None and sport in ("nba", "nfl"):
+        hit = cut_record(srv, sport, pid, oid)     # audit-nbacap-1210: a row paged in from the cap's left-out rows
+    return 200, hit
 
 
 def line_doc(srv, sport, pid, oid):
