@@ -12,7 +12,7 @@
 html[data-ui-v3] #u-hub :is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#hub-game-prices,#hub-market-tools),
 html[data-ui-v3] #u-hub .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section):not([hidden])){
   --u-gold:var(--sc-accent);--u-accent:var(--sc-accent);--u-bg:var(--sc-bg);--u-panel:var(--sc-s1);--u-panel2:var(--sc-s2);--u-panel-2:var(--sc-s2);--u-panel3:var(--sc-s3);
-  --u-line:var(--sc-hair);--u-line2:var(--sc-edge);--h-line:var(--sc-hair);--u-text:var(--sc-text);--u-muted:var(--sc-muted);--u-faint:var(--sc-faint);
+  --u-line:var(--sc-hair);--u-line2:var(--sc-edge);--h-line:var(--sc-hair);--u-text:var(--sc-text);--u-muted:var(--sc-muted);--u-p:var(--sc-muted);--u-faint:var(--sc-faint);
   --u-good:var(--sc-good);--u-warn:var(--sc-poor);--u-ink:var(--sc-ink-on-accent);
   color:var(--sc-text);font-family:var(--sc-font)}
 html[data-ui-v3] #u-hub .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section):not([hidden])){

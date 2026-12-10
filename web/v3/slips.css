@@ -9,7 +9,7 @@
    so anything not restyled below still follows the v3 theme (light and dark) */
 html[data-ui-v3] #u-hub #hub-studio-section,html[data-ui-v3] #u-hub .h-slip,html[data-ui-v3] #u-hub .h-price-draft,html[data-ui-v3] dialog.u-book-dialog,html[data-ui-v3] .u-toast{
   --u-bg:var(--sc-bg);--u-panel:var(--sc-s1);--u-panel2:var(--sc-s2);--u-panel3:var(--sc-s3);--u-line:var(--sc-hair);--u-line2:var(--sc-edge);
-  --u-text:var(--sc-text);--u-muted:var(--sc-muted);--u-faint:var(--sc-faint);--u-gold:var(--sc-accent-fill);--u-gold2:var(--sc-accent);--u-good:var(--sc-good);--u-bad:var(--sc-poor);
+  --u-text:var(--sc-text);--u-muted:var(--sc-muted);--u-p:var(--sc-muted);--u-faint:var(--sc-faint);--u-gold:var(--sc-accent-fill);--u-gold2:var(--sc-accent);--u-good:var(--sc-good);--u-bad:var(--sc-poor);
   --u-mono:var(--sc-font);font-family:var(--sc-font);color:var(--sc-text);font-variant-numeric:tabular-nums}
 
 /* ------------------------------------------------------------------ page: navy ground, sport-tinted dusk band behind the title */

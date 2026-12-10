@@ -392,7 +392,7 @@ function shortNote(d, sports) {
   return `${g} ${g === 1 ? 'game has' : 'games have'} a leg that beats this ${d.n}-pick entry; ${d.n - g} more eligible ${d.n - g === 1 ? 'leg' : 'legs'} needed, each from a different game.`;
 }
 function generatorHtml() {
-  return `<section class="ev-bar" aria-label="Generate EV slips"><label>Slips<select id="ev-slip-count">${[1,2,4,8,12].map(n=>`<option value="${n}"${n===slipCount?' selected':''}>${n} slips</option>`).join('')}</select></label><label><input type="checkbox" id="ev-no-repeats"${noRepeats?' checked':''}> No repeat props</label><button data-ev="generate"${generating||S.loading||S.error||!S.doc?' disabled':''}>${generating?'Checking slips…':'Generate EV slips'}</button><p>Uses this app, entry size, sport and book settings. Only positive-EV standard lines that meet the entry rules; different players and games in each slip.</p><p role="status">${esc(generateMessage)}</p></section>`;
+  return `<section class="ev-bar" aria-label="Generate EV slips"><label>Slips<select id="ev-slip-count">${[1,2,4,8,12].map(n=>`<option value="${n}"${n===slipCount?' selected':''}>${n===1?'1 slip':n+' slips'}</option>`).join('')}</select></label><label><input type="checkbox" id="ev-no-repeats"${noRepeats?' checked':''}> No repeat props</label><button data-ev="generate"${generating||S.loading||S.error||!S.doc?' disabled':''}>${generating?'Checking slips…':'Generate EV slips'}</button><p>Uses this app, entry size, sport and book settings. Only positive-EV standard lines that meet the entry rules; different players and games in each slip.</p><p role="status">${esc(generateMessage)}</p></section>`;
 }
 function paintBox() {
   const d = S.doc;
@@ -504,7 +504,7 @@ function onClick(e) {
     generating=true;generatedBatch=null;draftMessage='';generateMessage='Reading current offers and entry rules…';render();
     const sports=S.f.sport==='all'?S.doc.sports:[S.f.sport];
     Promise.resolve(C.generateEV({platform:S.doc.app,entryType:S.doc.entry,size:S.doc.n,count:slipCount,
-      sports,noRepeatProps:noRepeats,evQuery:query()})).then(batch=>{generatedBatch=batch;generateMessage=batch.slips.length+' slips generated below.';})
+      sports,noRepeatProps:noRepeats,evQuery:query()})).then(batch=>{generatedBatch=batch;generateMessage=(batch.slips.length===1?'1 slip':batch.slips.length+' slips')+' generated below.';})
       .catch(e=>{generateMessage=e.message||'Could not verify current offers. Try again.';const n=shortNote(S.doc,sports);if(n)generateMessage+=' '+n;})
       .finally(()=>{generating=false;render();});return;
   }

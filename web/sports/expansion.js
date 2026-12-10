@@ -130,7 +130,7 @@
     box.replaceChildren();
     for (const list of [...groups.values()].slice(0,limit)) {
       const r=list[0], article=el('article',undefined,'player odds-card'), intro=el('div',undefined,'intro');
-      intro.append(el('h2',r.match),el('p',r.competition,'context'),el('p',`${names[r.platform]} · ${r.jurisdiction}`,'context'),
+      intro.append(el('h2',r.match),el('p',r.competition,'context'),el('p',`${names[r.platform]} · ${String(r.jurisdiction||'').split('(')[0].trim()||'US'}`,'context'),
         el('p',new Date(r.start).toLocaleString(),'context'));
       const quote=el('div',undefined,'quote'),select=el('select'),detail=el('div');
       select.setAttribute('aria-label',`${r.match}: sportsbook market`);

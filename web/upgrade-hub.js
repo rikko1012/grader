@@ -2293,10 +2293,10 @@ export function mount(C) {
     paintGenMarkets();generationSummary();
   }
   function generatorHtml() {
-    return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks.</p><fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${allowed().filter(s=>s!=='dota').map(s=>`<label><input type="checkbox" value="${s}"${['soccer','tennis'].includes(s)?'':' checked'}><span>${SPORTS[s]}</span></label>`).join('')}</fieldset><div class="h-generator-controls">
+    return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks. Slips are built from PrizePicks and Underdog lines.</p><fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${allowed().filter(s=>s!=='dota').map(s=>`<label><input type="checkbox" value="${s}"${['soccer','tennis'].includes(s)?'':' checked'}><span>${SPORTS[s]}</span></label>`).join('')}</fieldset><div class="h-generator-controls">
       <div class="h-generator-step"><span>01</span><h3>Entry setup</h3></div><label>Platform<select id="hub-generation-book"><option value="prizepicks">PrizePicks</option><option value="underdog">Underdog</option></select></label>
       <label>Entry type<select id="hub-generation-type" aria-describedby="hub-generation-type-help"><option value="power">Power</option><option value="flex">Flex</option></select><small id="hub-generation-type-help">${entryHelp('prizepicks')}</small></label>
-      <label>Number of slips<select id="hub-generation-slips">${[1,2,4,8,12].map(n=>`<option value="${n}" ${n===8?'selected':''}>${n} slips</option>`).join('')}</select></label>
+      <label>Number of slips<select id="hub-generation-slips">${[1,2,4,8,12].map(n=>`<option value="${n}" ${n===8?'selected':''}>${n===1?'1 slip':n+' slips'}</option>`).join('')}</select></label>
       <label>Picks per slip<select id="hub-generation-count">${[2,3,4,5,6].map(n=>`<option value="${n}">${n} picks</option>`).join('')}</select></label>
       <div class="h-generator-step"><span>02</span><h3>Selection rules</h3></div><label>Sport mix<select id="hub-generation-mix"><option value="any">Any mix</option><option value="mixed">Mixed sports</option><option value="single">One sport</option></select></label>
       <label class="h-goblin-rule">Goblins<select id="hub-generation-lines" aria-describedby="hub-generation-lines-help">${LINE_RULES.map(([v,t])=>`<option value="${v}"${v===H.slipLines?' selected':''}>${t}</option>`).join('')}</select><small id="hub-generation-lines-help">Goblins are easier lines that pay less. Grader leaves them out unless you allow them.</small></label>
@@ -2657,6 +2657,7 @@ export function mount(C) {
     return `<section class="h-pc-section" aria-label="Current book comparisons"><h3>Current book comparisons</h3><p>Up to 10 recently checked markets per book. Expand a prop to compare the listed odds.</p>${content}</section>`;
   }
   function marketHTML(){
+    H.evImpossible=false;
     if(H.marketLoading&&!H.marketDoc)return '<p class="h-mt-state" role="status">Checking current prices…</p>';
     if(H.marketError&&!H.marketDoc)return `<p class="h-mt-state h-warning" role="status">${esc(H.marketError)} Use Refresh prices to try again.</p>`;
     if(!H.marketDoc)return '<p class="h-mt-state">Choose Refresh prices to read the latest prices.</p>';
@@ -2707,7 +2708,10 @@ export function mount(C) {
     const bookSports=ready.filter(s=>!['cs2','lol'].includes(s)&&(d.sports[s]?.quotes_checked||0)>0);
     const famText=s=>{const fs=(d.sports[s]?.priced_by||[]).filter(x=>(x.books||[]).length);return fs.length?fs.map(x=>x.books.map(b=>b.label+(owner&&b.arb_leg===false?' ('+MT_CMP_ONLY+')':'')).join(' / ')).join(' and '):'none';};
     const evImpossible=mode!=='arb'&&bookSports.length&&bookSports.every(s=>d.sports[s]?.sections_possible&&!d.sports[s].sections_possible.ev);
-    const evWhy=evImpossible?`<p class="h-mt-state h-pc-none" role="status"><b class="h-empty-title">Sportsbook EV cannot be computed with these books</b>A fair chance for a price needs ${Number(d.sports[bookSports[0]].min_books)||2} other independent books with confirmed settlement rules besides the book being priced. ${bookSports.map(s=>`${esc(SPORTS[s]||s)}: ${esc(famText(s))}`).join('. ')}. Price comparisons below are listed for reference.</p>`:'';
+    /* qa-1210 tools-3: with no sportsbook price that can be rated, the sheet says why once and the sportsbook slip generator is left
+       off (a permanently disabled "Generate best bet slip" read as a broken tool); the book comparisons below stay */
+    H.evImpossible=!!evImpossible&&!ev.length;
+    const evWhy=evImpossible?`<p class="h-mt-state h-pc-none h-ev-impossible" role="status"><b class="h-empty-title">Sportsbook EV cannot be computed with these books</b>A fair chance for a price needs ${Number(d.sports[bookSports[0]].min_books)||2} other independent books with confirmed settlement rules besides the book being priced. ${bookSports.map(s=>`${esc(SPORTS[s]||s)}: ${esc(famText(s))}`).join('. ')}. Price comparisons below are listed for reference.</p>`:'';
     const minsUp=s=>Math.max(1,Math.round((s||0)/60));
     const arbWhy=()=>{
       const w=bookSports.map(s=>d.sports[s]?.arb_window).filter(Boolean),lim=arbMax;
@@ -2850,6 +2854,7 @@ export function mount(C) {
     if(!['ev','arb'].includes(mtMode()))return;
     const arb=mtMode()==='arb', row=box.querySelector('[data-hub="price-draft"]');
     const ready=!!row&&!H.marketLoading&&!H.marketError;
+    if(!arb&&!ready&&H.evImpossible)return;   /* qa-1210 tools-3: nothing here can ever be generated; the sheet says why */
     const control=document.createElement('section');control.className='h-mt-state';
     control.setAttribute('aria-label',arb?'Arbitrage slip generator':'Sportsbook slip generator');
     control.innerHTML=`<h3>${arb?'Arbitrage slip generator':'Sportsbook slip generator'}</h3><button data-hub="price-draft" data-id="${esc(row?.dataset.id||'')}"${ready?'':' disabled'}>${arb?'Generate best paired slips':'Generate best bet slip'}</button>${ready?`<button data-hub="price-draft-copy" data-id="${esc(row.dataset.id)}">${arb?'Copy both bets':'Copy this bet'}</button>`:''}<p>${H.marketLoading?'Checking current prices…':H.marketError?'Refresh prices to restore generation.':ready?(arb?'Creates two separate bets at matched odds. Set total stake below, or use Generate paired slips on any row.':'Creates one straight bet from the best qualifying row below. Each price is checked again before copying.'):(arb?'No qualifying pair matches these filters. Refresh prices to check again. Two fresh, compatible opposing prices are required.':'No positive-EV sportsbook price matches these filters. Current reference prices are listed below when available.')}</p>`;
@@ -2946,7 +2951,7 @@ export function mount(C) {
     if(from==='board'&&name!=='board'&&center)H.boardScroll=center.scrollTop;
     H.section=name;
     const games=name==='board'&&H.view==='games';
-    if(navigate){const hash=(V2?'#/'+(games?'games':({studio:'slips',record:'results'}[name]||name)):'#scout/'+(games?'games':name))+(name==='board'&&!games?'?sport='+H.sport:'');if(location.hash!==hash)history.pushState(null,'',hash);H.routeHash=location.pathname+location.hash;}
+    if(navigate){const hash=(V2?'#/'+(games?'games':({studio:'slips'}[name]||name)):'#scout/'+(games?'games':name))+(name==='board'&&!games?'?sport='+H.sport:'');if(location.hash!==hash)history.pushState(null,'',hash);H.routeHash=location.pathname+location.hash;}
     for(const n of SECTIONS)$('hub-'+n+'-section').hidden=n!==name;
     const here=name==='alerts'?'tools':name;
     document.querySelectorAll('#u-hub .h-sidebar nav [data-hub="section"], #u-hub .h-tabbar [data-hub="section"]').forEach(b=>b.setAttribute('aria-current',b.dataset.id===here?'page':'false'));

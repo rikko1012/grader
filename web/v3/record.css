@@ -127,3 +127,10 @@ html[data-ui-v3][data-v3-page="record"] main>header a.v3-brand .sc-brand__mark{f
   html[data-ui-v3][data-v3-page="record"]:not([data-theme]) nav[aria-label="Record sport"] button[aria-pressed="true"]{background:#0E1320;color:#fff;box-shadow:none}
   html[data-ui-v3][data-v3-page="record"]:not([data-theme]) nav.view button[aria-pressed="true"]{background:var(--sc-s2)}
 }
+
+/* qa-1210 tools-12: on a phone the header's two links wrapped inside the fixed 56px bar, so "Reviews" sat clipped at the top edge
+   above "Open Prop Grader". Below 480px the bar grows: the brand keeps its row and the two links share the next one, never stacked */
+@media (max-width:480px){
+  html[data-ui-v3][data-v3-page="record"] main>header{height:auto;min-height:56px;flex-wrap:wrap;align-items:center;row-gap:6px;padding-top:8px;padding-bottom:8px}
+  html[data-ui-v3][data-v3-page="record"] main>header>span{flex-wrap:nowrap!important;align-items:center;margin-left:auto}
+  html[data-ui-v3][data-v3-page="record"] main>header>span>a{white-space:nowrap}}

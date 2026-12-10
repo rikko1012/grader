@@ -63,6 +63,13 @@
     '#potd-section .pd-grade{flex:none;min-width:64px;height:64px;padding:0 10px;border-radius:14px;display:grid;place-items:center;font:600 30px/1 Outfit,system-ui;',
     'color:#05121A;background:linear-gradient(150deg,color-mix(in srgb,var(--pd-acc) 80%,#fff),var(--pd-acc));box-shadow:0 10px 24px -12px var(--pd-acc)}',
     'html[data-theme=light] #potd-section .pd-grade{color:#fff}',
+    /* qa-1210 tools-9: the OS light theme with no saved choice (html without data-theme, tokens.css) takes the same light accents;
+       they keyed on the attribute only, so the eyebrow read #4CC8F0 on white (1.8:1) */
+    '@media (prefers-color-scheme: light){html:not([data-theme]) #potd-section{--pd-acc:#00799A}html:not([data-theme]) #potd-section[data-sport=nba]{--pd-acc:#B4500F}',
+    'html:not([data-theme]) #potd-section[data-sport=nfl]{--pd-acc:#0F7A3E}html:not([data-theme]) #potd-section[data-sport=soccer]{--pd-acc:#047857}',
+    'html:not([data-theme]) #potd-section[data-sport=tennis]{--pd-acc:#4D7C0F}html:not([data-theme]) #potd-section[data-sport=lol]{--pd-acc:#8A6516}',
+    'html:not([data-theme]) #potd-section[data-sport=dota]{--pd-acc:#B4361F}html:not([data-theme]) #potd-section .pd-grade{color:#fff}}',
+    '#potd-section .pd-empty small{display:block;margin-top:8px;font-size:13px;color:var(--pd-muted)}#potd-section .pd-empty b{color:var(--pd-text);font-weight:600}',
     '#potd-section .pd-pick{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:22px 0 4px}',
     '#potd-section .pd-side{font:600 44px/1 Outfit,system-ui;letter-spacing:-.03em;color:var(--pd-acc)}',
     '#potd-section .pd-line{font:600 44px/1 Outfit,system-ui;letter-spacing:-.03em;font-variant-numeric:tabular-nums}',
@@ -161,6 +168,23 @@
         '<span class="pd-g">' + esc(c.grade || DASH) + '</span><span class="pd-r' + resClass(c.result) + '">' + esc(c.result || DASH) + '</span></li>';
     }).join('') + '</ul>';
   }
+  /* qa-1210 tools-9: an empty sport says when its next pick is chosen (potd.py next_pick_at: 2 h before the first match of the next
+     Central day the board lists for it), so a new tab never reads as unfinished. No time sent (no listed match, or the window is
+     open and no line qualifies yet): the fixed rule alone. */
+  function nextAt(iso) {
+    var d = new Date(iso);
+    if (isNaN(d) || d.getTime() <= Date.now()) return '';
+    var key = function (x) { return x.getFullYear() + '-' + x.getMonth() + '-' + x.getDate(); };
+    var now = new Date(), tmr = new Date(now.getTime() + 86400000);
+    var t = d.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+    return key(d) === key(now) ? 'today at ' + t : key(d) === key(tmr) ? 'tomorrow at ' + t : d.toLocaleDateString([], {weekday: 'short', month: 'short', day: 'numeric'}) + ' at ' + t;
+  }
+  function emptyHtml(s) {
+    var at = s.next_pick_at ? nextAt(s.next_pick_at) : '';
+    return '<div class="pd-empty" role="status">No Pick of the Day for ' + esc(s.label) + ' right now.' +
+      (at ? '<small>The next ' + esc(s.label) + ' pick is chosen <b>' + esc(at) + '</b>, 2 hours before the first match of the day.</small>'
+        : '<small>Each pick is chosen 2 hours before the first ' + esc(s.label) + ' match of the day and fixed for that day.</small>') + '</div>';
+  }
   function current() {
     var d = ST.doc, ss = (d && d.sports) || [];
     if (!ss.length) return null;
@@ -184,7 +208,7 @@
     if (!s) { list.innerHTML = '<div class="pd-empty" role="status">No Pick of the Day right now.</div>'; return; }
     sec.setAttribute('data-sport', s.sport);
     pics(s.sport);
-    list.innerHTML = (s.today ? cardHtml(s, s.today) : '<div class="pd-empty" role="status">No Pick of the Day for ' + esc(s.label) + ' right now.</div>') + recentHtml(s);
+    list.innerHTML = (s.today ? cardHtml(s, s.today) : emptyHtml(s)) + recentHtml(s);
     list.querySelectorAll('img[data-potd-img]').forEach(function (im) {
       if (im.complete && im.naturalWidth) im.classList.add('is-in');
       im.addEventListener('load', function () { im.classList.add('is-in'); });
