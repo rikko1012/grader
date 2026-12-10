@@ -105,6 +105,8 @@ def test_flag_off_new_paths_are_the_unknown_route_answer_and_no_header_anywhere(
         unknown = req(port, "/no-such-page-1210")
         drop = {"date", "x-scout-build"}
         for p in NEW_PATHS:
+            if p in server.SITE_ICONS:                  # favicon-1210 serves the icon set on main whatever SCOUT_SEO says
+                continue
             st, h, body = req(port, p)
             assert (st, body) == (unknown[0], unknown[2]), p
             assert {k: v for k, v in h.items() if k not in drop} == {k: v for k, v in unknown[1].items() if k not in drop}, p
@@ -112,7 +114,7 @@ def test_flag_off_new_paths_are_the_unknown_route_answer_and_no_header_anywhere(
             for host in (BRAND, RENDER):
                 assert "x-robots-tag" not in req(port, p, host)[1], (p, host)
         page = req(port, "/")[2]
-        assert b"ld+json" not in page and b"foot-sp" not in page and b"/favicon.ico" not in page
+        assert b"ld+json" not in page and b"foot-sp" not in page          # icon links come from the templates on main (favicon-1210)
         assert b'<link rel="canonical" href="https://cs2-scout.onrender.com/">' in page           # main's rule: PUBLIC_URL
         st, h, body = req(port, "/", method="HEAD")
         assert st == 501 and "x-robots-tag" not in h
@@ -297,7 +299,7 @@ def test_sitemap_lists_only_public_pages_on_the_brand_domain(live):
 # template and style). A change moves the fingerprint: bump seo.CONTENT_DATE to the day of the change and re-pin both here, so
 # the sport pages' lastmod never goes stale silently. (The landing's and /reviews' entries share the date but are not pinned:
 # the landing template changes with other releases.)
-CONTENT_PIN = ("2026-12-10", "568a6ffeb2699b07")
+CONTENT_PIN = ("2026-12-10", "16bbac70c83e3301")
 
 
 def _sport_sources_fingerprint():

@@ -13,7 +13,7 @@ exactly as before (the new paths give the unknown-route answer, no X-Robots-Tag 
   host; static files send nothing. Redirects (Handler.redirect, e.g. /auth/login and the Whop callback's 302) do not pass the
   hook and carry no tag: a 302 is never indexed and robots.txt disallows /auth/, so the callback stays byte-for-byte main's;
 - /robots.txt, /sitemap.xml (the public pages on the canonical host, stable lastmod), /favicon.ico, /apple-touch-icon.png,
-  /icon-192.png, /icon-512.png, /site.webmanifest (icons drawn from the landing's own "1T" mark: scripts/seo_icons.py);
+  /icon-192.png, /icon-512.png, /site.webmanifest (the site icon set in web/icons, favicon-1210);
 - the landing gets JSON-LD (Organization, WebSite, SoftwareApplication, FAQPage from its own visible FAQ), icon links and a
   footer row linking the sport pages - added to the built bytes, the template is untouched;
 - one public page per sport that is on (/cs2-props ... /tennis-props): what Prop Grader shows for that sport's PrizePicks and
@@ -238,9 +238,12 @@ def _mt(f):
         return None
 
 
+ICON_DIR = ROOT / "web" / "icons"   # favicon-1210 (main): the Prop Grader meter mark; one icon set for the whole site
+
+
 def icon(path):
     name, ctype = ICONS[path]
-    f = WEB / name
+    f = ICON_DIR / name
     return _cached(("icon", name, _mt(f)), f.read_bytes), ctype
 
 
@@ -361,8 +364,11 @@ def foot_links():
     return "".join(f'<a href="{SPORT_PATHS[s]}">{html.escape(COPY[s]["crumb"])}</a>' for s in sports())
 
 
-def head_links():
-    return ('<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48"><link rel="apple-touch-icon" href="/apple-touch-icon.png">'
+def head_links(page=""):
+    """Icon links for a page that has none (the landing templates link the icons themselves since favicon-1210)."""
+    if 'rel="icon"' in page:
+        return ""
+    return ('<link rel="icon" href="/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/apple-touch-icon.png">'
             '<link rel="manifest" href="/site.webmanifest">')
 
 
@@ -370,7 +376,7 @@ def landing_extras(out):
     """The built landing bytes + JSON-LD, the icon links and the footer's sport links (SCOUT_SEO on). Pure text insertion: a page
     without the expected marks is returned with what could be added."""
     page = out.decode("utf-8")
-    extra = head_links() + f'<script type="application/ld+json">{ld_json(landing_ld(page))}</script><style>{FOOT_CSS}</style>'
+    extra = head_links(page) + f'<script type="application/ld+json">{ld_json(landing_ld(page))}</script><style>{FOOT_CSS}</style>'
     i = page.find("</head>")
     if i >= 0:
         page = page[:i] + extra + page[i:]
