@@ -613,13 +613,54 @@ def board_builds():
     """league -> the last finished board build: seconds, per-stage seconds, counts (admin ops only)."""
     from . import snapshots
     out = {}
+    now = time.time()
     for lg in os.environ.get("SPORTS_LEAGUES", "nba nfl").split():
         try:
             m = json.loads((snapshots.snap_root() / lg / "manifest.json").read_text(encoding="utf-8"))
             out[lg] = {k: m.get(k) for k in ("built_at", "build_s", "build_stage_s", "counts")}
+            out[lg]["freshness"] = league_freshness(lg, m, now)
         except (OSError, ValueError):
             out[lg] = None
     return out
+
+
+def _age_s(iso_s, now):
+    try:
+        return round(now - datetime.fromisoformat(str(iso_s).replace("Z", "+00:00")).timestamp(), 1) if iso_s else None
+    except ValueError:
+        return None
+
+
+def league_freshness(lg, manifest, now=None):
+    """audit-refresh-1210 (admin ops only, additive): the three ages of one league's board, kept apart - the audit saw
+    a board snapshot 8-11 min old carrying PrizePicks / Underdog lines last read 38 min before.
+      snapshot: the board build's own data time (manifest as_of, taken when the build began) and its finish (built_at);
+      source:   per market source, the newest stored re-read of any of its offers AS RECORDED BY THAT BUILD
+                (manifest sources.*.last_read_at) - what the snapshot actually carries;
+      collector: the league's pick'em / ESPN collector job (ingest-<lg>) in THIS process - last start / last good exit;
+                None after a restart until its first run (never read as fresh).
+    Page age (the hub's served copy) is the esports admin coverage page's own row."""
+    now = time.time() if now is None else now
+    src = {}
+    for name, s in sorted(((manifest or {}).get("sources") or {}).items()):
+        if isinstance(s, dict) and (s.get("last_read_at") or s.get("offers")):
+            src[name] = {"last_read_at": s.get("last_read_at"), "age_s": _age_s(s.get("last_read_at"), now),
+                         "offers": s.get("offers")}
+    as_of = (manifest or {}).get("as_of")
+    col = None
+    try:
+        from . import scheduler
+        j = scheduler.JOBS.get(f"ingest-{lg}")
+        if j:
+            ok, last = j.get("last_ok_at"), j.get("last_start")
+            col = {"job": f"ingest-{lg}", "last_start_age_s": round(now - last, 1) if last else None,
+                   "last_ok_age_s": round(now - ok, 1) if ok else None, "running": bool(j.get("pid")),
+                   "queued_s": round(now - j["queued_since"], 1) if j.get("queued_since") else None}
+    except Exception:                                   # noqa: BLE001 - ops never fails on it
+        col = None
+    return {"snapshot": {"as_of": as_of, "age_s": _age_s(as_of, now), "built_at": (manifest or {}).get("built_at"),
+                         "built_age_s": _age_s((manifest or {}).get("built_at"), now)},
+            "source": src, "collector": col}
 
 
 def settle_stages(name="settle_stages.json"):

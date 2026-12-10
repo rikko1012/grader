@@ -570,6 +570,22 @@ def verify(db, provider_names=None, leagues=LEAGUES, now=None):
     return out
 
 
+def error_view(last_ok_at, last_error, last_error_at):
+    """audit-refresh-1210 (admin ops only): is a book's last recorded error still current? A successful read never
+    clears last_error (store.note_result keeps it), so on its own it read as an ongoing outage while the book was
+    reading fine. 'recovered' only when both times are known and the last good read is newer than the error
+    (recovered_at = that read); 'ongoing' when the error is the newer one or no read ever succeeded; 'time_unknown'
+    when the error carries no time; None when there is no error."""
+    if not last_error:
+        return {"error_state": None, "recovered_at": None}
+    e, ok = dt(last_error_at), dt(last_ok_at)
+    if e is None:
+        return {"error_state": "time_unknown" if ok else "ongoing", "recovered_at": None}
+    if ok is not None and ok > e:
+        return {"error_state": "recovered", "recovered_at": last_ok_at}
+    return {"error_state": "ongoing", "recovered_at": None}
+
+
 def ops_state(db, now=None, job=None):
     """Admin / ops only (feeds.books_worker on /admin/ops; never a member page): is the books job reading? The lease
     (holder, expiry, whether its holder process is gone), per book its priority tier, last successful read per league,
@@ -592,7 +608,9 @@ def ops_state(db, now=None, job=None):
                                                         for k, v in ok.items()},
                                   "last_attempt_at": last["started_at"] if last else None,
                                   "cooldown_until": st["cooldown_until"], "failures": st["failures"],
-                                  "last_error": st["last_error"], "blocked": bool(st["blocked"])}
+                                  "last_error": st["last_error"], "last_error_at": st.get("last_error_at"),
+                                  **error_view(st["last_ok_at"], st["last_error"], st.get("last_error_at")),
+                                  "blocked": bool(st["blocked"])}
     if job:
         out["job"] = {k: job.get(k) for k in ("cap_mb", "over_cap", "starts", "last_exit", "last_peak_rss_mb",
                                               "peak_rss_mb", "last_ok_at")}
