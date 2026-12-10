@@ -319,8 +319,15 @@ def test_a_check_that_could_not_answer_ends_the_pass_and_never_hands_the_day_to_
     ([{"code": "display_mismatch", "swap": True}], "retry"), ([], "retry"),
     ([{"code": "no_forecast"}], "no"), ([{"code": "forecast_mismatch"}], "no"), ([{"code": "pick_closed"}], "no"), ([{"code": "side"}], "no")])
 def test_failure_kinds(probs, want):
-    assert potd.failure({"ok": False, "problems": probs}) == want
+    assert potd.failure({"ok": False, "problems": probs, "current": None}) == want
     assert potd.failure(None) == "retry"
+
+
+def test_gone_on_a_row_still_on_the_board_is_a_lasting_no():
+    """NBA / NFL: a sports-service refusal without its own code (or "not_pickem") reads as "gone" while the row is still in the
+    snapshot (current is set): that lasts, so the walk moves on rather than stalling the day."""
+    assert potd.failure({"ok": False, "problems": [{"code": "gone"}], "current": {"row_id": "o1"}}) == "no"
+    assert potd.failure({"ok": False, "problems": [{"code": "gone"}], "current": None}) == "retry"
 
 
 def test_the_walk_reaches_past_the_first_eight_and_resumes_across_passes_without_skipping(monkeypatch):
@@ -439,6 +446,62 @@ def test_dota_is_left_out_while_it_has_no_pick():
     doc = json.loads(potd.body(("cs2", "dota", "nba"), False))
     assert [s["sport"] for s in doc["sports"]] == ["cs2", "nba"]
     potd.reset()
+
+
+@pytest.mark.parametrize("sport", ["soccer", "tennis"])
+def test_a_real_expansion_check_of_an_unchanged_row_never_reads_as_a_board_change(monkeypatch, sport):
+    import copy
+    import time
+    import workspace_expansion as wx
+    from tests.test_expansion_main_board import forecast_fixture, source
+    doc = source(sport)
+    offer = doc["offers"][0]
+    research = doc["research"][wx._key(offer)]
+    f = dict(forecast_fixture(offer, research), units=0.0, grade="A", sample=20)
+    rec = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
+    key = (offer["platform"], rec["offer"]["offer_id"])
+    snap = {"index": {key: {"rec": rec, "forecast": f, "offer": offer, "research": research}}, "pending": set(),
+            "feeds": {offer["platform"]: {"state": "ok"}}, "at": time.time()}
+    monkeypatch.setattr(wx, "snapshot", lambda srv, sp: snap)
+    state, res, _ = potd.verify(None, sport, rec, datetime.now(timezone.utc))
+    codes = [p["code"] for p in (res or {}).get("problems") or []]
+    assert state == "ok", codes                              # the fixture row passes every check
+    assert not set(codes) & set(potd.TRANSIENT) and not any(p.get("retry") for p in (res or {}).get("problems") or []), codes
+
+
+@pytest.mark.parametrize("sport", ["lol", "nba"])          # NFL shares NBA's check (workspace_sports.check_leg)
+def test_a_real_check_of_an_unchanged_board_row_never_reads_as_a_board_change(on, monkeypatch, sport):
+    """leg_of() carries exactly what each adapter's check compares (revision, read, shown chance): on a board that did not move, a
+    real check answers ok or a lasting reason - never moved / gone / read changed, which would end every pass."""
+    monkeypatch.setenv("SCOUT_POTD", "1")
+    assert http_get(on, "/api/upgrade/potd")[0] == 200          # one request, so the adapters have the server to read through
+    now = datetime.now(timezone.utc)
+    snap, items = potd.board(server, sport)
+    rows = [r for _, r in items if (r.get("scout") or {}).get("side") in ("over", "under")]
+    assert rows, f"no {sport} PrizePicks rows with a side in the fixture"
+    for r in rows:
+        state, res, _ = potd.verify(server, sport, r, now)
+        codes = [p["code"] for p in (res or {}).get("problems") or []]
+        assert state != "retry", (sport, codes)
+        assert not set(codes) & set(potd.TRANSIENT), (sport, r["offer"]["offer_id"], codes)
+
+
+def test_cs2_a_busy_forecast_read_on_the_top_line_freezes_nothing_then_the_top_line(on, monkeypatch):
+    monkeypatch.setenv("SCOUT_POTD", "1")
+    soon_board(on, hours=1)
+    now = datetime.now(timezone.utc)
+    real = workspace_api.forecast_for
+
+    def busy_top(srv, x):
+        if (x.get("player") or x.get("nick")) == "vargo" and workspace_api._book(x) == "prizepicks":
+            return {"state": "busy"}
+        return real(srv, x)
+    monkeypatch.setattr(workspace_api, "forecast_for", busy_top)
+    potd.tick(server, now)
+    assert potd.picks("cs2") == []                          # never the next line down
+    monkeypatch.setattr(workspace_api, "forecast_for", real)
+    potd.tick(server, datetime.now(timezone.utc))          # the next pass (the board's own clock: a later 'now' reads it as stale)
+    assert potd.picks("cs2")[0]["player"] == "vargo"
 
 
 def test_a_cs2_result_the_pick_log_takes_back_is_cleared(on, monkeypatch):

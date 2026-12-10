@@ -53,6 +53,7 @@ DEGENERATE_P = 0.95                # slip_quality.DEGENERATE_P
 CHECK_BUDGET = 40                  # NEW saved-forecast checks per sport per pass (a lasting "no" is remembered; the walk resumes)
 NO_TTL = 900                       # a remembered lasting "no" is checked again after this (same row state)
 TRANSIENT = ("moved", "gone", "display_mismatch")    # the row changed between the board read and its check: read the board again
+#                                                     ("gone" only when the row left the snapshot: a refusal on a row still there lasts)
 TICK_S = 300
 FIRST_TICK_S = 90
 RECENT_N = 7
@@ -444,8 +445,13 @@ def failure(res):
     """'retry' when the check could not answer or the row changed between the board read and the check (read the board again next
     pass), 'no' for a lasting reason (no saved forecast of this exact line, pick closed, side not offered, ...)."""
     probs = (res or {}).get("problems") or []
-    if not probs or any(p.get("retry") or p.get("code") in TRANSIENT for p in probs):
+    if not probs:
         return "retry"
+    for p in probs:
+        if p.get("retry") or p.get("code") in ("moved", "display_mismatch"):
+            return "retry"
+        if p.get("code") == "gone" and res.get("current") is None:
+            return "retry"                             # the row left the snapshot after the board read
     return "no"
 
 
@@ -620,8 +626,8 @@ def choose(srv, sport, day, now, snap=None, items=None):
     if not cands:
         return None
     t = now.timestamp()
-    for k in [k for k in _NO if k[0] == sport and k[1] < day]:
-        _NO.pop(k, None)                               # bounded: the open days only
+    for k in [k for k in _NO if k[1] < _days(now)[0]]:
+        _NO.pop(k, None)                               # bounded: the open days only (today and tomorrow, Central time)
     no = _NO.setdefault((sport, day), {})
     budget = CHECK_BUDGET
     for item in in_order(srv, sport, snap, cands):
