@@ -384,19 +384,26 @@ def main(argv=None):
 def _public_results(con, force=False):
     """Locate a slow background rebuild without changing its budget or scoring.
 
-    The scheduler already kills this isolated job after 900s. Stack-only output
-    every two minutes identifies the actual read/calculation blocking it; it
-    never includes row values, credentials, or a database export.
+    Stack-only output every SPORTS_RESULTS_STACK_DUMP_S seconds identifies the read / calculation blocking a run; it
+    never includes row values, credentials, or a database export. DEFAULT OFF since results-fast-1210: the watchdog
+    thread reads the main thread's frames without the GIL, and the live runs that ended with no timeout and no cap kill
+    ended right after a dump (481.4 s = exit -11 / SIGSEGV, 840.6 s: 4 x 120 s and 7 x 120 s + ~1 s start-up); the
+    stage markers (results_public._timed) and results_stages.json already say where a run is.
     """
     import faulthandler
     from . import results_public
     armed = False
     try:
-        try:
-            faulthandler.dump_traceback_later(120, repeat=True)
-            armed = True
-        except (RuntimeError, ValueError, OSError):
-            pass  # Some embedded/test stderr streams have no file descriptor.
+        every = float(os.environ.get("SPORTS_RESULTS_STACK_DUMP_S", "0") or 0)
+    except ValueError:
+        every = 0.0
+    try:
+        if every > 0:
+            try:
+                faulthandler.dump_traceback_later(every, repeat=True)
+                armed = True
+            except (RuntimeError, ValueError, OSError):
+                pass  # Some embedded/test stderr streams have no file descriptor.
         return results_public.build_if_stale(con, force=force)
     finally:
         if armed:
