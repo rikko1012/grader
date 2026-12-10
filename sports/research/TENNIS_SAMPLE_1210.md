@@ -105,6 +105,12 @@ Run: `python -m sports.research.tennis_sample_1210 <raw dir> <out.json>` (once, 
 
 ---- FREEZE LINE ----
 
+**Dated note (2026-12-10, after the run):** the frozen script moved from `sports/research/tennis_sample_1210.py` to
+`research/tennis_sample_1210/evaluate.py`, byte-identical (git blob `b065f8b0253d0d63ac95932ac218a71b34cf91b9` at both
+paths), because `gradecore/tests/test_core.py` forbids `gradecore` imports under `sports/` outside the listed boundaries.
+Run it as `python -m research.tennis_sample_1210.evaluate <raw dir> <out.json>`; from the new path it reproduces
+`results.json` byte for byte.
+
 ## 5. Results (run once after the freeze commit e58dbfa1; appended - nothing above the freeze line changed)
 
 Run 2026-12-10 against the saved pages above: `results.json` (sha256
@@ -200,8 +206,8 @@ open counts, thin (n < 5) and component lines, and soccer are unchanged.
 
 Board read once 2026-12-10 15:27:30Z (built 15:25:42Z; `board_tennis.json.gz` sha256
 `f9344bb6f5e5c32d3505498463d6b67ce3e88fb8bf5957553141a818614bb265`), forecasts = the newest export row of each offer key;
-`cs2_scout_ops/data/tennis_sample_1210/preview.py` (sha256 `bf400aafaa6c4aa021f509dd160f9d69a72bc43b5961cea14d591e314b4ddec8`)
--> `preview.json`. Letters graded with each offer's real side multiplier; the 83 live letters on the touched rows
+`cs2_scout_ops/data/tennis_sample_1210/preview.py` (sha256 `b2ee2212e0b22e6310f134354a977e57673ded0606c73208f4e156fad8b0e974`)
+-> `preview.json` (sha256 `46b3cd22701057e23c6dd54d9f7210955cb93d20404e6fd39b31a9ac5aaaf52b`). Letters graded with each offer's real side multiplier; the 83 live letters on the touched rows
 reproduce exactly (83 / 83). 164 offers on the board, 87 with a saved member-line forecast, 83 changed by ts-1
 (count-model finite lines with 5+ matches); 4 held rows unchanged.
 

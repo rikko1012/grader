@@ -99,7 +99,7 @@ def shrink_on():
 
 # ts-1 (tennis-sample-1210): the same pmf (count_k + K * pop_k) / (n + K), SHRINK_POP, for forecasts made from
 # TENNIS_SAMPLE_FROM_DEFAULT on. Pre-registered and scored once on REAL offered lines (sports/research/TENNIS_SAMPLE_1210.md,
-# frozen in e58dbfa1 before scoring; evaluation sports/research/tennis_sample_1210.py): K = 40 chosen on train (matches
+# frozen in e58dbfa1 before scoring; evaluation research/tennis_sample_1210/evaluate.py): K = 40 chosen on train (matches
 # starting Nov 18-30, 1,979 props / 359 matches; log-loss grid 0..1280 bracketed); holdout Dec 1-9 (1,571 props / 293
 # matches): Brier 0.2492 -> 0.2363 (match CI of the difference -0.019..-0.006), log loss 0.7030 -> 0.6669, every graded
 # prop 57.5% -> 60.2% (+2.7 pts, CI +0.6..+4.7), non-Lean letters 55.1% (827) -> 60.9% (1,106; opt Underdog break-even)
