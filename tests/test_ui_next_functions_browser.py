@@ -36,7 +36,7 @@ def live(env, monkeypatch):
     """The live flags, the app links on, vargo's line bumped 37.5 -> 38.5 on both apps, and the card context + veto the worker stores."""
     for k in server.DEFAULT_ON:
         monkeypatch.setenv(k, "1")
-    for k in ("SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS", "SCOUT_BOOK_DRAFTKINGS", "SCOUT_BOOK_UNIBET_AU", "SCOUT_BOOK_BOVADA", "SCOUT_BOOK_HARDROCK", "SCOUT_BOOK_SLEEPER", "SCOUT_BOOK_DABBLE", "SCOUT_BOOK_SPLASH", "SCOUT_DFS_SPLASH", "SCOUT_BOOK_EPICK", "SCOUT_DFS_EPICK"):
+    for k in ("SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS", "SCOUT_BOOK_DRAFTKINGS", "SCOUT_BOOK_UNIBET_AU", "SCOUT_BOOK_BOVADA", "SCOUT_BOOK_HARDROCK", "SCOUT_BOOK_SLEEPER", "SCOUT_BOOK_DABBLE", "SCOUT_BOOK_SPLASH", "SCOUT_DFS_SPLASH", "SCOUT_BOOK_EPICK", "SCOUT_DFS_EPICK", "SCOUT_BOOK_HOTSTREAK", "SCOUT_DFS_HOTSTREAK"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setattr(server, "PP_OPEN_LINK", True)
     monkeypatch.setattr(server, "ud_row_link", lambda rid: pplink.ud_link(rid))      # Underdog's link of that line id (no network)

@@ -1,0 +1,52 @@
+{
+ "data": {
+  "games": [
+   {
+    "id": "Z2lkOi8vaHMzL0dhbWUvNTkzOTQ4",
+    "scheduledAt": "2026-12-14T01:20:00Z",
+    "status": "pregame",
+    "league": {
+     "id": "Z2lkOi8vaHMzL0xlYWd1ZS8y",
+     "name": "NFL"
+    },
+    "opponents": [
+     {
+      "id": "Z2lkOi8vaHMzL09wcG9uZW50LzU5Mzk0Nw",
+      "team": {
+       "abbreviation": "GB"
+      }
+     },
+     {
+      "id": "Z2lkOi8vaHMzL09wcG9uZW50LzU5Mzk0OA",
+      "team": {
+       "abbreviation": "BUF"
+      }
+     }
+    ]
+   },
+   {
+    "id": "Z2lkOi8vaHMzL0dhbWUvNTg5MTAz",
+    "scheduledAt": "2026-12-11T02:00:00Z",
+    "status": "pregame",
+    "league": {
+     "id": "Z2lkOi8vaHMzL0xlYWd1ZS8x",
+     "name": "NBA"
+    },
+    "opponents": [
+     {
+      "id": "Z2lkOi8vaHMzL09wcG9uZW50LzU4OTEwOA",
+      "team": {
+       "abbreviation": "OKC"
+      }
+     },
+     {
+      "id": "Z2lkOi8vaHMzL09wcG9uZW50LzU4OTEwMg",
+      "team": {
+       "abbreviation": "Pho"
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

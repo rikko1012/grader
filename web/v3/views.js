@@ -698,7 +698,7 @@
       return pr;
     };
   }
-  var SHORT = {prizepicks: 'PP', underdog: 'UD', sleeper: 'SL', dabble: 'DB', splash: 'SP', epick: 'EP'};
+  var SHORT = {prizepicks: 'PP', underdog: 'UD', sleeper: 'SL', dabble: 'DB', splash: 'SP', epick: 'EP', hotstreak: 'HS'};
   function fmtLine(x) { return x == null || x === '' ? DASH : String(x); }
   function booksLine(r) {                     /* "Lines: UD 33.5 · PP 34.5": every platform's line(s) for this prop, this row's first */
     var sib = PROPS[propKey(r)] || [], by = {}, order = [];
