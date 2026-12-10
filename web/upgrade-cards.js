@@ -274,7 +274,19 @@ export function panels(X) {
     }
     const stats = (S.stats || []).filter(x => (x.windows || []).length);
     if (stats.length) oh += table(['Per game', ...stats[0].windows.map(w => esc(w.window))], stats.map(x => `<tr><td>${esc(x.label)}</td>${x.windows.map(w => `<td>${n(w.mean, 1)} <small>n=${esc(w.n)}</small></td>`).join('')}</tr>`));
-    if (oh) out.push(sec('sp-usage', `${S.part_label} and role`, oh));
+    /* audit-cards-1210 (NBA): the minutes / role change leads this panel, and the panel is the first context panel (before the
+       splits) whenever it has something to show. Values from the factor engine's own rows, weight 0. */
+    if (r.sport === 'nba') {
+      const ek = k => eng.find(x => x.key === k && num(x.value) && x.status !== 'proxy');
+      const rc = ek('role_change'), sr = ek('starter_rate_l10');
+      const rch = kv([['Minutes change <small>last 3 vs last 10</small>', rc ? `${rc.value > 0 ? '+' : rc.value < 0 ? '−' : ''}${Math.abs(rc.value).toFixed(1)} min` : null],
+        ['Started <small>share of the last 10</small>', sr ? `${(sr.value * 100).toFixed(1)}%` : null]]);
+      if (rch) oh = rch + oh;
+    }
+    if (oh) {
+      const u = sec('sp-usage', `${S.part_label} and role`, oh), at = r.sport === 'nba' ? out.findIndex(h => h.includes('data-fx="sp-splits"')) : -1;
+      if (at >= 0) out.splice(at, 0, u); else out.push(u);
+    }
     if (eng.length) {
       const groups = new Map();eng.forEach(x => {const g = x.group || 'Context';if (!groups.has(g)) groups.set(g, []);groups.get(g).push(x);});
       out.push(sec('sp-engine', `${S.engine.label || 'Matchup and role context'} · ${eng.length} values`, `<div class="h-scroll-x"><table class="h-fx-table"><thead><tr><th>Factor</th><th>Value</th><th>Source</th></tr></thead><tbody>${[...groups].map(([g, xs]) => `<tr class="h-fx-group"><th colspan="3">${esc(g)}</th></tr>` + xs.map(x => `<tr><td>${esc(x.label)}${x.n ? ` <small>n=${esc(x.n)}</small>` : ''}</td><td>${val(x.value)}</td><td><small>${esc(x.source || '')}</small></td></tr>`).join('')).join('')}</tbody></table></div>`
