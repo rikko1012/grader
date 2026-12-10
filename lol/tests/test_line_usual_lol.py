@@ -98,7 +98,7 @@ def test_usual_from_closings_with_format_and_favourite_reasons(db, tmp_path):
     assert b["usual"] == 20.5 and b["n"] == 3 and b["dir"] == "above" and b["gap"] == 4.0
     codes = [r["code"] for r in b["reasons"]]
     assert codes == ["format_longer", "favourite_more"] and b["explained"] is True
-    assert "Team win chance 80% (market) vs a median of 50% in those 3 series" in [r["text"] for r in b["reasons"]]
+    assert "Team win chance 80.0% (market) vs a median of 50.0% in those 3 series" in [r["text"] for r in b["reasons"]]
     assert b["headline"] == "Line 24.5 is 4 above usual 20.5 (avg closing line, last 3)"
     assert "Best of 5 for this match (all 3 maps played); the last 3 usual-line matches were best of 3" in [r["text"] for r in b["reasons"]]
     assert not any(re.search(r"(his|her|tonight)", t) for t in [r["text"] for r in b["reasons"]] + [b["headline"]])

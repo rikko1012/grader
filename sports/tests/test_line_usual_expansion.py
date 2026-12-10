@@ -76,7 +76,7 @@ def test_usual_line_reasons_side_store_and_insert_on_change(tmp_path):
     texts = [r['text'] for r in b['reasons']] + [b['headline']]
     assert 'Opponent ranked 180 (2026-11-24) vs a median rank of 50 for the opponents behind the usual' in texts
     assert 'Last 5 matches average 8.2 (2026-11-16 to 2026-11-20) vs the usual line 5.83' in texts
-    assert b['headline'] == 'Line 9.5 is 3.67 above usual 5.83 (avg closing line, last 3)'
+    assert b['headline'] == 'Line 9.5 is 3.7 above usual 5.8 (avg closing line, last 3)'
     assert 'Best of 5 sets for this match; the last 3 usual-line matches were best of 3' in texts
     assert not any(re.search(r'(his|her|tonight)', t) for t in texts)
     assert not any(X.HEDGE.search(t) for t in texts)
@@ -359,7 +359,7 @@ def test_soccer_block_publish_and_attach_serve_moved_current_lines_only(tmp_path
     assert st['moved'] == 1 and st['published'] == 1 and st['with_usual'] == 2
     assert research.key(flat) not in doc['line_usual']                  # unmoved: never published
     assert b['usual'] == 2.83 and b['dir'] == 'above' and [r['code'] for r in b['reasons']] == ['form_up']
-    assert b['headline'] == 'Line 4.5 is 1.67 above usual 2.83 (avg closing line, last 3)'
+    assert b['headline'] == 'Line 4.5 is 1.7 above usual 2.8 (avg closing line, last 3)'
     assert b['reasons'][0]['text'] == 'Last 5 games average 4.6 (2026-11-16 to 2026-11-20) vs the usual line 2.83'
     monkeypatch.setattr(research, 'saved', lambda sport: {'players': players, 'line_usual': doc['line_usual']})
     served = research.attach('soccer', {'offers': [moved, demon, flat]})

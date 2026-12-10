@@ -246,9 +246,16 @@ def headline(b, unit="", who=""):
     word = "above" if b["dir"] == "above" else "below"
     w = who.strip() if isinstance(who, str) else ""
     w = "" if w.lower() in GENDERED else w
-    u = f"{b['usual']:g}"
-    return (f"Line {b['line']:g} is {abs(b['gap']):g}{(' ' + unit) if unit else ''} {word} {(w + ' ') if w else ''}usual {u} "
+    u, gap = gap_text(b)
+    return (f"Line {b['line']:g} is {gap}{(' ' + unit) if unit else ''} {word} {(w + ' ') if w else ''}usual {u} "
             f"(avg closing line, last {b['n']})")
+
+
+def gap_text(b):
+    """qa-boards-1210 (boards-17): the usual line and the gap as members read them, one decimal at most ("5.71 above usual 17.79" ->
+    "5.7 above usual 17.8"); the gap is taken from the printed usual so the sentence adds up. The block's own numbers are unchanged."""
+    u = round(float(b["usual"]), 1)
+    return f"{u:g}", f"{round(abs(float(b['line']) - u), 1):g}"
 
 
 def side_row(sport, key, event, b, now):

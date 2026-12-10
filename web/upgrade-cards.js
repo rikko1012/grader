@@ -263,7 +263,7 @@ export function panels(X) {
     const vs = games.filter(g => g.pl && num(g.v) && opp && g.o === opp), sm = vs.length ? summary(vs, ln, null) : null, dec = sm ? sm.over + sm.under : 0;
     const mu = (dv.length ? `<p class="h-fx-lab">${esc(opp || 'Opponent')} defense vs position</p><ul class="h-fx-ul">${dv.map(x => `<li>${esc(x.label)}: <b>${x.key === 'dvp' || x.key === 'opp_pos_allowed' ? n(x.value, 2) + '× the league average allowed' : /rank/.test(x.key) ? '#' + n(x.value, 0) : n(x.value, 1) + ' per game'}</b>${x.n ? ` <small>n=${esc(x.n)}</small>` : ''}</li>`).join('')}</ul>` : '')
       + (sm ? `<p class="h-fx-lab">${esc(r.player.name)} vs ${esc(opp)}</p>` + kv([['Games', `${sm.n} <small>${esc(sm.from || '')} – ${esc(sm.to || '')}</small>`], ['Average', `${n(sm.mean, 1)} ${stat.toLowerCase()} · median ${n(sm.median, 1)}`],
-        [`At ${esc(r.offer.line)}`, `Over ${sm.over} · Under ${sm.under}${sm.push ? ` · Push ${sm.push}` : ''}${dec ? ` · Over hit rate ${pc0(sm.over / dec)} <small>(n = ${dec})</small>` : ''}`]]) : '');
+        [`At ${esc(r.offer.line)}`, `Over ${sm.over} · Under ${sm.under}${sm.push ? ` · Push ${sm.push}` : ''}${dec ? ` · Over in ${pct(sm.over / dec)} of ${dec} decided` : ''}`]]) : '');
     if (mu) out.push(sec('sp-matchup', `Matchup · ${r.market.stat_label}`, mu + note('Descriptive: matchup numbers move the Grader projection only after a chronological test.')));
     /* minutes / opportunity trend and the opportunity averages by window */
     const tr = part.slice(0, 20).reverse();

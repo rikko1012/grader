@@ -320,6 +320,9 @@ export function mount(C) {
   /* ---- board rows (2026-11-05 structure review): one compact line per prop. Player, market (+N more props), line with its book and
      seen time, projection, ONE Grader cell, ONE hit strip, compare, add. The matchup and the countdown sit on the game header row. ---- */
   const sideWord = sd => sd==='over'?'Over':'Under';
+  /* qa-boards-1210 (boards-17): a percent the source gives in points (HLTV map chances "86", its veto share "39") prints to 0.1%, as
+     every chance on the site does */
+  const pct1 = v => Number.isFinite(Number(v))&&v!==''&&v!=null?Number(v).toFixed(1):String(v??'');
   const countOf = (t,sd) => sd==='over'?t.over:t.under;
   /* ar-1130 (finding D): on the card a hit count reads out of DECIDED results (pushes apart, never misses), the classic board's
      rule (web/upgrade.js hitCell); a window of pushes only has no rate ('—') */
@@ -515,6 +518,9 @@ export function mount(C) {
     if(s.hold) return holdChip(s);
     if(s.letter_held&&s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span><small class="h-grade-tag">${esc(num(s.units)?s.units:0)}U</small>`;   /* lc-1: held letter (ua-1: its Lean stake) */
     if(s.line_chance&&s.side) return '<span class="h-grade-text h-line-chance" title="Grader\u2019s chance at this line">Chance at this line</span>';   /* short on the row (follow-up 2026-11-06: was cut off); the card keeps the full sentence */   /* audit 2026-11-05: another book's line, same saved distribution */
+    /* qa-boards-1210 (boards-21): a published "Lean" never prints bare - "Lean Over" / "Lean Under", as web/v3/board.js paintStake writes
+       it on the PrizePicks / Underdog rows (extra-book rows, e.g. Bovada, are not in its record map: "Over 51.8% Lean") */
+    if(s.grade&&/^lean$/i.test(String(s.grade).trim())&&(s.side==='over'||s.side==='under')) return `<span class="h-grade h-grade-c sc-lean-word">Lean ${sideWord(s.side)}</span>`;
     if(s.grade) return `<span class="h-grade h-grade-${/^A/.test(s.grade)?'a':/^B/.test(s.grade)?'b':'c'}">${esc(s.grade)}</span>${s.featured?'<small class="h-grade-tag h-best-prop" title="Grader’s best prop for this player in this game (highest chance among the lettered lines)">Best prop</small>':''}`;   /* bp-1 (NBA_BEST_PROP): display only */
     if(s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span>`;
     return '';
@@ -1486,8 +1492,8 @@ export function mount(C) {
   function mapChancesHtml(m) {
     if(!m||!(m.maps||[]).length)return '';
     const lv=m.veto;
-    return `<section class="h-mapchances"><div class="h-sec-head"><h4>HLTV map chances</h4><small>${m.at?`Updated ${esc(when(m.at))}`:''}</small></div><ul class="h-mc-maps">${m.maps.map(x=>`<li>${esc(x.name)} <b>${esc(x.pct)}%</b></li>`).join('')}</ul>
-      ${lv&&(lv.maps||[]).length?`<p class="h-history-note">Likeliest veto${lv.pct!=null?` (${esc(lv.pct)}% of HLTV's simulations)`:''}: ${lv.maps.map(x=>`${esc(x.slot)} ${esc(x.name)}`).join(' · ')}</p>`:''}
+    return `<section class="h-mapchances"><div class="h-sec-head"><h4>HLTV map chances</h4><small>${m.at?`Updated ${esc(when(m.at))}`:''}</small></div><ul class="h-mc-maps">${m.maps.map(x=>`<li>${esc(x.name)} <b>${esc(pct1(x.pct))}%</b></li>`).join('')}</ul>
+      ${lv&&(lv.maps||[]).length?`<p class="h-history-note">Likeliest veto${lv.pct!=null?` (${esc(pct1(lv.pct))}% of HLTV's simulations)`:''}: ${lv.maps.map(x=>`${esc(x.slot)} ${esc(x.name)}`).join(' · ')}</p>`:''}
       ${mapChancesUse(m)}</section>`;
   }
   /* CS2_MAP_WEIGHTED (map_weighted.saved_status, from the saved forecast): "HLTV map chances used" + capture time when they fed

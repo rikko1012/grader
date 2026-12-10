@@ -2576,11 +2576,11 @@ class BoardPass:
                 if wp is not None and len(pw) >= MIN_GAMES:
                     m = median(pw)
                     if wp - m >= WIN_DIFF:
-                        add("favourite_more", f"Team win chance {wp * 100:.0f}% on {day} (moneyline, {prov}) vs {m * 100:.0f}% "
+                        add("favourite_more", f"Team win chance {wp * 100:.1f}% on {day} (moneyline, {prov}) vs {m * 100:.1f}% "
                                               f"median in the {len(pw)} games behind the usual line", "ESPN pickcenter",
                             tonight["observed_at"])
                     elif m - wp >= WIN_DIFF:
-                        add("underdog_more", f"Team win chance {wp * 100:.0f}% on {day} (moneyline, {prov}) vs {m * 100:.0f}% "
+                        add("underdog_more", f"Team win chance {wp * 100:.1f}% on {day} (moneyline, {prov}) vs {m * 100:.1f}% "
                                              f"median in the {len(pw)} games behind the usual line", "ESPN pickcenter",
                             tonight["observed_at"])
         return facts

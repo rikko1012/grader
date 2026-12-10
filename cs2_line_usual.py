@@ -1178,7 +1178,7 @@ def facts(ctx, u):
         if abs(t - m) >= P_TEAM_DIFF:
             team = ctx.get("team") or "Team"
             out.append({"code": "favourite_more" if t > m else "underdog_more",
-                        "text": f"{team} win chance for this match {t * 100:.0f}% vs a median of {m * 100:.0f}% in "
+                        "text": f"{team} win chance for this match {t * 100:.1f}% vs a median of {m * 100:.1f}% in "
                                 f"{len(pts)} of the matches behind the usual line (market price)",
                         "source": "market price", "as_of": ctx.get("p_team_at"), "used": False})
     form = ctx.get("form") or []
