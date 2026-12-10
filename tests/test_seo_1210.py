@@ -267,6 +267,14 @@ def test_sitemap_lists_only_public_pages_on_the_brand_domain(live):
     assert req(live, "/sitemap.xml")[2] == body                # stable: never 'now'
 
 
+
+def test_reviews_page_off_leaves_the_sitemap_and_is_noindex(live, monkeypatch):
+    import reviews
+    monkeypatch.setattr(reviews, "page_on", lambda: False)
+    assert b"/reviews" not in req(live, "/sitemap.xml")[2]
+    assert "/reviews" not in seo.public_paths() and seo.robots_header("/reviews", BRAND, 200) == "noindex"
+
+
 def test_icons_and_manifest(live):
     for p, ctype, magic in (("/favicon.ico", "image/x-icon", b"\x00\x00\x01\x00"), ("/apple-touch-icon.png", "image/png", b"\x89PNG"),
                             ("/icon-192.png", "image/png", b"\x89PNG"), ("/icon-512.png", "image/png", b"\x89PNG")):

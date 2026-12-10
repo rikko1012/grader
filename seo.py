@@ -161,7 +161,15 @@ def sport_for(path):
 
 def public_paths():
     """Paths that are public pages by path alone (the landing at '/' is marked by its send site: '/' is also the member board)."""
-    return {SPORT_PATHS[s] for s in sports()} | {"/reviews"}
+    return {SPORT_PATHS[s] for s in sports()} | ({"/reviews"} if _reviews_on() else set())
+
+
+def _reviews_on():
+    try:
+        import reviews
+        return reviews.page_on()
+    except Exception:
+        return False
 
 
 def handles(path):
@@ -234,7 +242,8 @@ def sitemap_urls():
     """(path, lastmod, priority) for every public indexable page: the landing, the sport pages that are on, the reviews page."""
     out = [("/", CONTENT_DATE, "1.0")]
     out += [(SPORT_PATHS[s], CONTENT_DATE, "0.8") for s in sports()]
-    out.append(("/reviews", CONTENT_DATE, "0.5"))
+    if _reviews_on():                                # REVIEWS_PAGE off: /reviews is not a page, so it is not listed
+        out.append(("/reviews", CONTENT_DATE, "0.5"))
     return out
 
 
@@ -245,7 +254,7 @@ def sitemap_xml():
                        for p, d, pr in sitemap_urls())
         return ('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
                 + rows + "</urlset>\n").encode("utf-8")
-    return _cached(("sitemap", base(), tuple(sports())), make)
+    return _cached(("sitemap", base(), tuple(sports()), _reviews_on()), make)
 
 
 def manifest():
