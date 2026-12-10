@@ -982,8 +982,31 @@ def public_base():
     """The origin the landing's canonical / og:url / og:image / twitter:image name, never the request's Host header (the page is one
     cached body for everyone): LANDING_PUBLIC_URL (the brand's own domain, e.g. https://propsgrader.com - a landing-only setting, so
     Whop sign-in keeps PUBLIC_URL and its registered callback), else PUBLIC_URL. '' when neither is a valid https origin (the
-    absolute-URL tags are then left out)."""
+    absolute-URL tags are then left out). SCOUT_SEO on (seo-1210): LANDING_PUBLIC_URL, else the brand domain (seo.BRAND) - never
+    the Render host, so the canonical is right even before the setting exists."""
+    if _seo_on():
+        import seo
+        return seo.base()
     return _origin(os.environ.get("LANDING_PUBLIC_URL")) or _origin(os.environ.get("PUBLIC_URL"))
+
+
+def _seo_on():
+    try:
+        import seo
+        return seo.on()
+    except Exception:
+        return False
+
+
+def _seo(out):
+    """SCOUT_SEO on: the built page + JSON-LD, icon links and the footer's sport links (seo.landing_extras); off: the same bytes."""
+    if not _seo_on():
+        return out
+    try:
+        import seo
+        return seo.landing_extras(out)
+    except Exception:
+        return out
 
 
 def weekly_url(srv):
@@ -1078,7 +1101,7 @@ def build_ad(srv, join_url, fetch=True):
     for name, on in (("BASE", bool(base)), ("REVIEWS", bool(cards)), ("PLANS", bool(grid))):
         out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)
     out = re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), out)
-    return out.encode("utf-8")
+    return _seo(out.encode("utf-8"))
 
 
 def build(srv, join_url, fetch=True):
@@ -1169,13 +1192,13 @@ def build(srv, join_url, fetch=True):
                      ("PLANS", bool(grid))):
         out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)
     out = re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), out)
-    return out.encode("utf-8")
+    return _seo(out.encode("utf-8"))
 
 
 def page(srv, join_url):
     """The current page bytes (one object per build). Request path: never computes; at most one background rebuild runs."""
     key = (join_url, weekly_url(srv), " ".join(sports_on()), _mt(), os.environ.get("PUBLIC_URL"),
-           os.environ.get("LANDING_PUBLIC_URL"), ad_enabled(), plans.cache_key())
+           os.environ.get("LANDING_PUBLIC_URL"), ad_enabled(), plans.cache_key()) + ((_seo_on(),) if _seo_on() else ())
     pg = _STATE["page"]
     if pg is None or _STATE["key"] != key:
         with _LOCK:
