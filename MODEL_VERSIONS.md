@@ -14,7 +14,9 @@
   letters 55.1% (827) -> 60.9% (1,106) / 61.4% (844) under two ASSUMED Underdog break-even bounds - the frozen bar passed.
   Post-hoc, at REAL Underdog multipliers (snap_1128, Nov 17-28, 315 props / 68 matches): ts-1 letters 44.1% (102) vs live
   52.8% (176), -8.7 pts (CI -18.0..+1.1). Letter selection is not shown at real payouts -> **default OFF** (owner call to
-  turn on). Candidate (a) (stake cap under N matches) FAILED and is not implemented.
+  turn on). Real-payout holdout check (frozen 6b32e669, TENNIS_SAMPLE_1210.md section 6): only 128 holdout Underdog props /
+  29 matches / 2 full days have real multipliers anywhere readable (no route exports prod quotes.db) - below the frozen
+  sufficiency rule (150 matches, 100 live letters, 3 days) -> not scored, **stays OFF**. Candidate (a) (stake cap under N matches) FAILED and is not implemented.
 - **Watch (if turned on):** four stats go (nearly) one-sided on holdout (set-1 games won 97% Over, sets won 100% Over, sets
   played 2% Over, tie-breaks 0% Over); full-match games played fell 51.7% -> 47.1% on holdout. Board preview (15:27Z Dec 10,
   87 graded member lines, real multipliers): A+ 17 -> 4, non-Lean letters 38 -> 28, every prop still a letter or Lean.

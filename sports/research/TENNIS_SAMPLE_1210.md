@@ -336,3 +336,21 @@ non-Lean letters; S3 >= 3 covered days with >= 20 props each (the worst-days cla
   `TENNIS_SAMPLE=0` byte-identical rollback. Fail, or S1-S4 not met -> ts-1 stays OFF; the forward path is tpay-1 (the real
   payout saved on every new tennis forecast and returned by the admin export), scored with this same bar once >= 150
   matches with tpay-1 rows have settled.
+
+### Result of section 6 (appended after the freeze commit 6b32e669; nothing above changed)
+
+Sufficiency on the covered holdout Underdog props: S1 **29** covered matches (< 150) FAIL; S2 **69** live non-Lean letters
+(< 100) FAIL; S3 **2** covered days with >= 20 props (Dec 3, Dec 4; < 3) FAIL; S4 128 / 128 live letters reproduced PASS.
+-> **Data too thin: the holdout real-payout check was not scored** (no holdout outcome of ts-1 at real payouts was tallied).
+**ts-1 stays DEFAULT OFF** (`TENNIS_SAMPLE` unset / 0; `TENNIS_SAMPLE_FROM_DEFAULT` stays "2026-12-11T00:00:00Z"). The only
+real-payout evidence remains section 5's post-hoc train-window look (315 props / 68 matches: ts-1 letters 44.1% vs live
+52.8%, -8.7 pts, CI -18.0..+1.1), which points the wrong way.
+
+Forward path (built in this PR, record only): **tpay-1** - `sports/expansion_forecasts.publish()` saves `offered_payout`
+(`version`, `platform`, `line_type`, `side`, `multiplier`, `multipliers` {over, under}, `break_even`) on every new tennis
+forecast row, and `/api/sports/admin/expansion/results` returns it with `offer_revision`. Not in `make_forecast`'s output or
+the forecast id, not in `forecasts.json` (the board): ids, letters, stakes, sides and the board are byte-identical
+(`sports/tests/test_tennis_sample_1210.py`). Rollback `TENNIS_PAYOUT_CAPTURE=0`. Once deployed and >= 150 holdout-style
+matches with tpay-1 rows have settled, ts-1's letters can be scored with the frozen bar above: re-run ts-1's pmf on each
+saved forecast (the export's `p_side`/`side` plus the finite-score rebuild in `research/tennis_sample_1210/evaluate.py`)
+and grade it at the saved multiplier of its side.
