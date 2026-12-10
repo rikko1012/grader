@@ -35,7 +35,7 @@
       "price_comparable": true,
       "price_note": "Australian prices on Kambi's feed (one family with BetRivers). Settlement read 2026-11-12 from Unibet's Sportsbook Terms and Conditions v2.1a (June 2026): a player who takes no part is void, overtime counts (gradecore/book_rules.py).",
       "feed": {"stale_after_s": 1800, "stale_min_s": 1200, "ladder": [[2,3],[8,5],[24,8],[72,8],[168,720]], "note": "Unibet Australia public Kambi feed; AU prices, not US availability. Collected only by Sports worker."},
-      "rules": {"pick_price": "decimal odds per quoted side", "jurisdiction": "AU", "sources": [{"url": "https://www.unibet.com.au/betting/sports/filter/basketball/nba", "read_at": "2026-11-12"}, {"url": "https://a2s.unicdn.net/polopoly_fs/1.2775969.1780319189!/menu/standard/file/Kambi%20T&C%20v2.1a%20-%20AU.pdf", "read_at": "2026-11-12"}]}
+      "rules": {"member": {"pick_price": "Unibet's decimal price for each side of the line."}, "pick_price": "decimal odds per quoted side", "jurisdiction": "AU", "sources": [{"url": "https://www.unibet.com.au/betting/sports/filter/basketball/nba", "read_at": "2026-11-12"}, {"url": "https://a2s.unicdn.net/polopoly_fs/1.2775969.1780319189!/menu/standard/file/Kambi%20T&C%20v2.1a%20-%20AU.pdf", "read_at": "2026-11-12"}]}
     },
     "pointsbet_au": {
       "label": "PointsBet (AU)", "short": "PA", "kind": "sportsbook",
@@ -45,7 +45,7 @@
       "price_note": "Australian reference prices. Not included in EV or arbitrage until settlement-rule compatibility is verified.",
       "default_off": "Not default-on (owner 2026-12-09 turn-on): its feed refuses this server. 2026-12-09T22:27:53Z GET https://api.au.pointsbet.com/api/mes/v3/events/featured/competition/11444 (NFL) and 22:27:55Z .../7176 (NBA) answered HTTP 403 with a Cloudflare block page (CF-Ray a6777098cc214b16-ORD, a67770a19ad0454f-ORD); the sports collector has been off since 2026-11-12 for the same refusal (SPORTS_POINTSBET_AU). Evidence: cs2_scout_ops/logs/books_probe_1209/requests.jsonl.",
       "feed": {"stale_after_s": 1800, "stale_min_s": 1200, "ladder": [[2,3],[8,5],[24,8],[72,8],[168,720]], "note": "PointsBet Australia public pregame player odds; AU prices, not US availability. Collected only by Sports worker."},
-      "rules": {"pick_price": "decimal odds per quoted side", "jurisdiction": "AU", "sources": [{"url": "https://support.pointsbet.com.au/hc/en-au/articles/15152059329551-PointsBet-Betting-Rules", "read_at": "2026-11-12"}]}
+      "rules": {"member": {"pick_price": "PointsBet's decimal price for each side of the line."}, "pick_price": "decimal odds per quoted side", "jurisdiction": "AU", "sources": [{"url": "https://support.pointsbet.com.au/hc/en-au/articles/15152059329551-PointsBet-Betting-Rules", "read_at": "2026-11-12"}]}
     },
     "sleeper": {
       "label": "Sleeper",
@@ -69,7 +69,7 @@
         "checked_at": "2026-11-05T05:48:00Z",
         "checked_note": "Plain request, honestly identified, answered 200 with ETag and cache-control s-maxage=30; sports[] filter verified (cs + nfl listed; lol and nba listed nothing on 2026-11-05)."
       },
-      "rules": {
+      "rules": {"member": {"pick_price": "Each side of a line carries its own payout multiplier, shown on the row (for example 1.82x).", "entry_payout": "An entry pays the product of its picks' multipliers, entry fee included, up to 100x the entry fee."}, 
         "pick_price": "per-pick payout multiplier published on each line and side (field payout_multiplier)",
         "entry_payout": "product of the entry's pick multipliers, entry fee included; maximum 100x the entry fee",
         "min_picks": 2,
@@ -129,7 +129,7 @@
         "checked_at": "2026-11-05T19:35:00Z",
         "checked_note": "Plain GETs, honestly identified, no login, no cookies sent back: /competitions/active/, /competitions/{id}/sport-fixtures and /sportfixtures/details/{id} answered 200 from the owner's PC (Cloudflare ORD edge). cache-control public, max-age=2, stale-while-revalidate=2, weak ETag; no rate-limit or Retry-After header seen. The fixture list is heavy (NFL 4.2 MB), so it is re-read every fixtures_refresh_s; details (CS2 50 KB, NFL about 400 KB a fixture) every poll_s, conditional on the ETag. Not yet checked from the Render server's address: a 403 there is recorded as refused (backoff refused_backoff_s) and never worked around."
       },
-      "rules": {
+      "rules": {"member": {"pick_price": "Each side carries a Dabble price, shown on the row. It is Dabble's own number, not decimal odds and not what an entry pays.", "entry_payout": "All In entries pay by the number of picks: 2 picks 3x, 3 picks 6x, 4 picks 10x, 5 picks 20x, 6 picks 40x, up to 1,500x for 12 picks; at most $50,000 per lineup.", "flex": "Hedge entries of 3 to 16 picks pay by how many picks lose."}, 
         "pick_price": "per-side decimal price on each line (prices[].price). Dabble does not document its exact meaning; each pair is close to fair (sum of 1/price about 1.0 on 2026-11-05). Not a standalone bet.",
         "entry_payout": "All In (rule 1.14), return per dollar by picks: 2=3X, 3=6X, 4=10X, 5=20X, 6=40X, 7=80X, 8=150X, 9=275X, 10=500X, 11=1000X, 12=1500X; at most $50,000 per lineup (1.18). Boosted / Shielded picks carry their own multipliers and change the slip multiplier.",
         "all_in": {"2": 3, "3": 6, "4": 10, "5": 20, "6": 40, "7": 80, "8": 150, "9": 275, "10": 500, "11": 1000, "12": 1500},
@@ -194,7 +194,7 @@
         "checked_at": "2026-12-09T18:23:51Z",
         "checked_note": "Plain unauthenticated GETs, honestly identified (1TimeScout UA), no cookies: /props-service/api/v1/props?league=nba|nfl answered 200 from api.splashsports.com behind CloudFront, no challenge. The server caps limit at 40; offset paging works. 'total' counts player cards, not lines; has_more_related=true means a card's related props are cut short (counted). settings returns a state code, so the Render server's address may see a different board. A 403 there is recorded as refused (refused_backoff_s) and never worked around."
       },
-      "rules": {
+      "rules": {"member": {"pick_price": "Each side carries Splash's implied chance, shown on the row. Picks above 50% lower the entry multiplier and picks below 50% raise it.", "entry_payout": "A peer-to-peer contest of 2 to 6 picks, up to 250x. A perfect entry wins the full payout; with no perfect entry the most correct picks win."}, 
         "pick_price": "per-side implied probability on each line (pick_config.options[].probability); picks above 50% lower the entry multiplier, below 50% raise it, correlated picks lower it. Not a fixed per-pick payout.",
         "entry_payout": "Peer-to-peer QuickPicks contest, max total multiplier 250x. A perfect entry wins the full displayed payout; with no perfect entry the most correct picks wins and ties split by each entrant's multiplier. Entries are matched with others of the same pick count and fee (group sizes 2-pick 50 ... 6-pick 200).",
         "min_picks": 2,
@@ -245,7 +245,7 @@
         "checked_at": "2026-12-09T18:26:47Z",
         "checked_note": "Plain unauthenticated GET, honestly identified, no extra headers: answered 200 (the logged-out web app at app.epickfantasy.com reads it). One ~10 MB JSON per read (every sport and game line), so it is read every poll_s and dropped right after parsing; only NBA / NFL player totals are kept. A 403 is recorded as refused and never worked around."
       },
-      "rules": {
+      "rules": {"member": {"pick_price": "Each side carries its ProphetX exchange price after the fee, shown on the row.", "entry_payout": "A peer-to-peer exchange: a parlay takes one combined price and every leg must win."}, 
         "pick_price": "ProphetX exchange price per side (the cost of a $1 payout); a fee that varies with the odds is charged at order time",
         "entry_payout": "Not a fixed-multiplier pick'em: a peer-to-peer exchange. A parlay takes one combined price and every leg must win; no cash-out.",
         "push": "unknown (not stated by the source)",
@@ -305,7 +305,7 @@
         "checked_at": "2026-12-09T22:40:00Z",
         "checked_note": "Plain unauthenticated GETs of the GraphQL endpoint, the repo's own User-Agent, no cookies, no login; the only extra header is the client version field above. games and search(page, filters {league, activeMarketsOnly}) answered 200 (Cloudflare edge, no challenge). One search page is 50 participants (about 750 KB: each participant's full ladders for every category), so a poll reads the games list plus about 3 NBA and 8 NFL pages every poll_s and drops each body right after parsing. Never read: me, bets, quote, deposits or any account query. A 403 is recorded as refused (refused_backoff_s) and never worked around."
       },
-      "rules": {
+      "rules": {"member": {"pick_price": "Each side carries HotStreak's multiplier, shown on the row.", "entry_payout": "Up to 8 legs and 500x; every pick must hit.", "line": "HotStreak lists a ladder of lines. The tab shows the rung at the PrizePicks or Underdog line when HotStreak lists it, else HotStreak's default line."}, 
         "pick_price": "per-side probability on each ladder rung; HotStreak's own multiplier for a side is 1 / that probability (its app shows either form). A suspended rung, or a side whose 1 / probability is under 1, cannot be picked.",
         "entry_payout": "max 500x, up to 8 legs; every pick must hit",
         "max_legs": 8,
@@ -336,7 +336,7 @@
       "platforms": ["fanduel"],
       "sports": ["nba", "nfl"],
       "feed": {"stale_after_s": 1800, "stale_min_s": 1200, "ladder": [[2, 3], [8, 5], [24, 8], [72, 8], [168, 720]], "ladder_note": "The sports books worker's own fetch schedule (sports/books/schedule.py LADDERS direct, the SPORTS_BOOKS_LADDER default; 2026-11-06, 24-72 h rung 8 min since the site audit N1): a quote is stale after 2 x the interval for its game's distance from start, at least 20 min, the sports service's own rule. stale_after_s applies when the start is unknown.", "note": "Collected by the sports service's books worker from FanDuel's own public feed (sbapi.oh.sportsbook.fanduel.com, Ohio). This server makes no FanDuel request."},
-      "rules": {
+      "rules": {"member": {"pick_price": "FanDuel's decimal price for each side of the line.", "push": "Whole-number lines are priced only where a push chance is known."}, 
         "pick_price": "decimal price quoted by the book",
         "push": "not used: whole-number lines are priced only where a push chance is known",
         "sources": [{"url": "sports/books/README.md#sources", "read_at": "2026-10-23"}]
@@ -351,7 +351,7 @@
       "platforms": ["betrivers"],
       "sports": ["nba", "nfl"],
       "feed": {"stale_after_s": 1800, "stale_min_s": 1200, "ladder": [[2, 3], [8, 5], [24, 8], [72, 8], [168, 720]], "ladder_note": "The sports books worker's own fetch schedule (sports/books/schedule.py LADDERS direct, the SPORTS_BOOKS_LADDER default; 2026-11-06, 24-72 h rung 8 min since the site audit N1): a quote is stale after 2 x the interval for its game's distance from start, at least 20 min, the sports service's own rule. stale_after_s applies when the start is unknown.", "note": "Collected by the sports service's books worker from the Kambi offering API, operator rsiusoh (Ohio). This server makes no BetRivers request."},
-      "rules": {
+      "rules": {"member": {"pick_price": "BetRivers' decimal price for each side of the line.", "push": "Whole-number lines are priced only where a push chance is known."}, 
         "pick_price": "decimal price quoted by the book",
         "push": "not used: whole-number lines are priced only where a push chance is known",
         "sources": [{"url": "sports/books/README.md#sources", "read_at": "2026-10-23"}]
@@ -362,7 +362,7 @@
       "flag": "SCOUT_BOOK_BOVADA", "default_flag": "SCOUT_BOOK_FANDUEL",
       "source": "sports_service", "platforms": ["bovada"], "sports": ["nba", "nfl"],
       "feed": {"stale_after_s": 900, "note": "Public pregame quotes collected by the sports service every five minutes. Actual observation time governs freshness; member requests never fetch the book."},
-      "rules": {
+      "rules": {"member": {"pick_price": "Bovada's decimal price for each side it offers at that exact line."}, 
         "pick_price": "decimal price per offered side and exact line; no invented opposite side",
         "push": "whole-number lines require a known push chance for EV",
         "sources": [
@@ -378,7 +378,7 @@
       "price_comparable": true,
       "price_note": "Hard Rock Bet's own public API (Ohio). Its player markets list many lines with no main-line marker, so every line is stored as an alternate (ladder rung): shown at its exact line, never relabelled a main line. Settlement read 2026-12-09 from Hard Rock's Ohio house rules: no snap = cancelled, overtime counts, push refunded (gradecore/book_rules.py).",
       "feed": {"stale_after_s": 900, "note": "Collected by the sports service's books worker every five minutes (SPORTS_HARDROCK=1 on scout-sports-api). Lines kept: both sides listed and the pair's own no-vig chance 35-65%. This server makes no Hard Rock request."},
-      "rules": {"pick_price": "decimal price per side from Hard Rock's price ladder (rootIdx)", "push": "refund (house rules: push rules apply)",
+      "rules": {"member": {"pick_price": "Hard Rock Bet's decimal price for each side of the line.", "push": "A push is refunded."}, "pick_price": "decimal price per side from Hard Rock's price ladder (rootIdx)", "push": "refund (house rules: push rules apply)",
                 "sources": [{"url": "https://www.hardrock.bet/oh/house-rules/", "read_at": "2026-12-09"}]}
     },
     "oddsapi": {
@@ -390,7 +390,7 @@
       "platform_prefix": "oddsapi:",
       "sports": ["nba", "nfl"],
       "feed": {"stale_after_s": 1800, "note": "Documented feed polled once, by the sports service (SPORTS_ODDSAPI=1 and ODDS_API_KEY on scout-sports-api; credit ledger enforced there). This server makes no Odds API request."},
-      "rules": {
+      "rules": {"member": {"pick_price": "Each book's decimal price for each side of the line."}, 
         "pick_price": "decimal price per book as returned by /v4/sports/{sport}/events/{id}/odds (oddsFormat=decimal)",
         "push": "not used: whole-number lines are priced only where a push chance is known",
         "sources": [{"url": "https://the-odds-api.com/liveapi/guides/v4/", "read_at": "2026-10-23"}]

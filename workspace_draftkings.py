@@ -55,7 +55,7 @@ def build(srv, sport, now=None):
     for r in recs:
         key = (r['event']['id'], r['player']['id'], r['market']['stat'], wb._per(r['market']['period']))
         index.setdefault(key, []).append(r)
-    out, seen, stale, newest = [], set(), 0, None
+    out, seen, stale, newest, no_price = [], set(), 0, None, 0
     for e in doc.get('events', []):
         start = wb._ts(e.get('start_utc'))
         if start is None or start <= now or not str(e.get('id', '')).startswith('espn:'):
@@ -68,6 +68,11 @@ def build(srv, sport, now=None):
             key = (sport+':'+e['id'], f"{sport}:player:espn:{p.get('player_id')}", p.get('market'), wb._per(p.get('period')))
             bases = index.get(key)
             if not bases or p.get('kind') not in ('line', 'milestone'):
+                continue
+            if not [a for a in (p.get('reported_prices') or []) if _implied(a) is not None]:
+                # QA 2026-12-10 books-5: ESPN's DraftKings NFL player lines came with no odds (all 1,121 rows read "Odds not
+                # supplied"): a reference line with no price is left off, so a sport with none counts 0 and its tab is hidden
+                no_price += 1
                 continue
             try:
                 line = float(p.get('line'))
@@ -108,6 +113,6 @@ def build(srv, sport, now=None):
     return 200, {'sport': sport, 'book': 'draftkings', 'label': 'DraftKings', 'kind': 'sportsbook',
                  'records': out, 'feed': {'state': 'ok' if out else 'stale' if stale else 'empty',
                                         'at': wb._iso(newest), 'stale_after_s': 5400},
-                 'coverage': {'matched': len(out), 'stale': stale},
+                 'coverage': {'matched': len(out), 'stale': stale, 'no_price': no_price},
                  'platforms': {'draftkings': {'label': 'DraftKings', 'short': 'DK', 'slip': False,
                                              'kind': 'sportsbook', 'price_comparable': False}}}

@@ -1693,7 +1693,7 @@ def _book_lines(srv, sports):
     import workspace_books
 
     def compute():
-        out, now = {}, time.time()
+        out, kept, now = {}, {}, time.time()
         for pid in book_providers.enabled_ids():
             for sport in book_providers.providers()[pid]["sports"]:
                 if sport not in sports:
@@ -1707,9 +1707,16 @@ def _book_lines(srv, sports):
                 else:
                     g = _BOOK_LINES_GOOD.get((pid, sport))
                     n = g[0] if g and now - g[1] <= BOOK_LINES_KEEP_S else None
+                    if n is not None:
+                        # QA 2026-12-10 books-3: named, so the hub keeps the book's pill (transient-failure rule) without printing
+                        # a count its tab cannot show right now ("BV 609" beside an empty Bovada tab)
+                        kept.setdefault(pid, []).append(sport)
                 if n is not None:
                     out.setdefault(pid, {})[sport] = n
-        return 200, json.dumps({"as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"), "books": out}, separators=(",", ":")).encode()
+        doc = {"as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"), "books": out}
+        if kept:
+            doc["kept"] = kept
+        return 200, json.dumps(doc, separators=(",", ":")).encode()
     return srv.shared(("ws_book_lines", tuple(sports)), compute, ttl=BOOK_LINES_TTL)
 
 
@@ -1730,7 +1737,11 @@ def get_book_lines(h, srv, q, member, scratch, name):
     except Exception:
         return h.send(503, {"error": "Book lines unavailable"})
     books = {pid: {s: n for s, n in v.items() if s in sports and isinstance(n, int) and n >= 0} for pid, v in (doc.get("books") or {}).items()}
-    return h.send(200, {"as_of": doc.get("as_of"), "books": {pid: v for pid, v in books.items() if v}})
+    out = {"as_of": doc.get("as_of"), "books": {pid: v for pid, v in books.items() if v}}
+    kept = {pid: [s for s in v if s in sports] for pid, v in (doc.get("kept") or {}).items()}
+    if any(kept.values()):
+        out["kept"] = {pid: v for pid, v in kept.items() if v}       # books-3: last good counts standing in (no number printed)
+    return h.send(200, out)
 
 
 def get_game_books(h, srv, q, member, scratch, name):

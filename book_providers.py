@@ -79,8 +79,13 @@ def enabled_ids():
 def public(pid):
     """What a member page may know about a provider: label, kind, sports and rules with sources. Never a feed URL or a key."""
     p = providers()[pid]
-    return {"id": pid, "label": p["label"], "short": p.get("short"), "kind": p["kind"], "sports": list(p["sports"]),
-            "rules": p.get("rules") or {}}
+    out = {"id": pid, "label": p["label"], "short": p.get("short"), "kind": p["kind"], "sports": list(p["sports"]),
+           "rules": p.get("rules") or {}}
+    if p.get("source") == "direct":
+        import dfs_platforms
+        if dfs_platforms.on(pid):
+            out["graded"] = True               # QA 2026-12-10 books-12: a graded DFS tab is never labelled "view only"
+    return out
 
 
 def features():

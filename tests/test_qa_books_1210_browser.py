@@ -98,6 +98,137 @@ def low_cells(p, name):
     return bad
 
 
+@pytest.fixture
+def sleeper_tab(monkeypatch):
+    """the Sleeper tab on CS2 (direct provider, graded with SCOUT_DFS_SLEEPER), on the v3 member board"""
+    import time as _t
+    import book_providers as bp
+    import workspace_books as wb
+    from tests.test_phase4_browser import offer
+    bp.reset(); wb.reset()
+    monkeypatch.setattr(bp, "start", lambda d: False)
+    for k in ("SCOUT_BOOK_SLEEPER", "SCOUT_DFS_SLEEPER", "SCOUT_MARKET_EDGE", "SCOUT_PARITY_PLAYS", "SCOUT_UI_V3"):
+        monkeypatch.setenv(k, "1")
+    st = bp.state("sleeper")
+    st.update(at=_t.time(), offers=[offer("vargo", "Halcyon", 38.5), offer("brandr", "Norrland", 33.5, sid="2")])
+    yield st
+    bp.reset()
+
+
+ROW_TEXT = "[...document.querySelectorAll('#hub-rows tr[data-record]')].map(tr => tr.innerText)"
+
+
+@pytest.mark.parametrize("size", [DESK, PHONE], ids=["1280", "390"])
+def test_book_tab_states_prices_and_labels(browser, env, sleeper_tab, monkeypatch, size):
+    """books-3: while a book tab loads its empty state reads 'Reading Sleeper lines…' (never 'N lines hidden by filters' counted from
+    the other books); a feed past its freshness limit reads as no Sleeper lines to show, with no count on the pill.
+    books-7: a DFS row prints each side's own number (Sleeper 1.80x / 1.76x). books-10: printed once. books-12: a graded DFS pill is
+    not labelled 'view only'; the Market edge column is left off a tab with no market edge."""
+    import server
+    c, p = themed_page(browser, env, size, "dark")
+    held = []
+    try:
+        pill = '#hub-platform [data-hub="book"][data-id="sleeper"]'
+        p.wait_for_function(f"(() => {{ const b = document.querySelector('{pill}'); return b && !b.hidden; }})()", timeout=30000)
+        assert "view only" not in (p.locator(pill).get_attribute("aria-label") or "").lower()
+        p.route("**/api/upgrade/book-board*", lambda route: held.append(route))
+        p.evaluate(f"document.querySelector('{pill}').click()")
+        p.wait_for_function("document.querySelector('#hub-empty') && document.querySelector('#hub-empty').innerText.includes('Reading Sleeper lines')", timeout=20000)
+        assert "hidden by" not in p.locator("#hub-empty").inner_text()
+        for r in held:
+            r.continue_()
+        p.unroute("**/api/upgrade/book-board*")
+        p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].length === 2", timeout=20000)
+        rows = p.evaluate(ROW_TEXT)
+        v = next(t for t in rows if "vargo" in t)
+        assert v.count("1.80x") == 1 and v.count("1.76x") == 1, v                  # each side's own number, printed once
+        assert p.locator("#hub-table th.h-c-medge").count() == 0                    # no market edge on this tab: no column of dashes
+        assert "Books—" not in v.replace(" ", "").replace("\n", "")
+        # the feed goes past its freshness limit: the tab says so and the pill prints no count
+        sleeper_tab["at"] = 0
+        server._RESULTS.clear()
+        import workspace_books as wb
+        wb.reset()
+        p.evaluate("document.querySelector('#hub-platform [data-hub=\"book\"][data-id=\"all\"]').click()")
+        p.wait_for_timeout(300)
+        p.evaluate(f"document.querySelector('{pill}').click()")
+        p.wait_for_function("document.querySelector('#hub-empty') && document.querySelector('#hub-empty').innerText.includes('No Sleeper lines to show right now')", timeout=20000)
+        assert "hidden by" not in p.locator("#hub-empty").inner_text()
+        assert p.locator(pill + " .h-plays").count() == 0
+        no_h_scroll(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+PRICE_ONCE = r"""() => {
+  // a sportsbook row as upgrade-hub.js row() writes it: the meta line's .sc-seen-px and the line cell's two summaries
+  const tr = document.querySelector('#hub-rows>tr[data-record]');
+  const seen = tr.querySelector('.sc-seen'), cell = tr.querySelector('td.h-c-line');
+  seen.querySelectorAll('.sc-seen-px').forEach(x => x.remove()); cell.querySelectorAll('.h-book-price-summary').forEach(x => x.remove());
+  const s = document.createElement('span'); s.className = 'sc-seen-px'; s.textContent = ' · Over -114 · Under -114'; seen.appendChild(s);
+  for (const t of ['Over -114', 'Under -114']) { const m = document.createElement('small'); m.className = 'h-book-price-summary'; m.textContent = t; cell.appendChild(m); }
+  const shown = e => e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
+  return [...cell.querySelectorAll('.sc-seen-px, .h-book-price-summary')].filter(shown).map(e => e.textContent.trim());
+}"""
+
+
+@pytest.mark.parametrize("width", [1440, 1280, 1000, 390])
+def test_sportsbook_row_prints_its_prices_once(browser, env, monkeypatch, width):
+    """books-10: a FanDuel row on desktop printed 'checked 10 h ago · Over -114 · Under -114' and then 'Over -114' / 'Under -114'
+    again; each width now shows the prices once (desktop: their own lines; up to 1100px: the meta line)"""
+    from tests.test_ui_v3_board_browser import open_board
+    c, p = open_board(browser, env, monkeypatch, "/sports#/board", {"width": width, "height": 900 if width > 500 else 844}, "dark")
+    try:
+        p.wait_for_timeout(200)
+        got = p.evaluate(PRICE_ONCE)
+        text = " ".join(got)
+        assert text.count("Over -114") == 1 and text.count("Under -114") == 1, (width, got)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("width", [1440, 1280, 390])
+def test_draftkings_reported_odds_are_never_cut_off(browser, env, monkeypatch, width):
+    """books-5: NBA DraftKings rows read 'Reported -170 / +…' and 'Reported odds · sid…' on desktop: both now wrap, whole."""
+    import json as _j
+    from datetime import datetime, timedelta, timezone
+    import book_providers
+    import workspace_api
+    import workspace_game_books
+    for k in ("SCOUT_WORKSPACE_V2", "SCOUT_BOOK_LINES", "SCOUT_BOOK_DRAFTKINGS", "SCOUT_PARITY_PLAYS", "SCOUT_UI_V3"):
+        monkeypatch.setenv(k, "1")
+    book_providers.reset()
+    now = datetime.now(timezone.utc)
+    doc = {"league": "nba", "events": [{"id": "espn:1", "start_utc": (now + timedelta(hours=3)).isoformat(), "reference_props": [
+        {"player_id": "301", "player": "Karl Anders", "market": "points", "period": "game", "line": 31.5, "kind": "line", "revision_id": 99,
+         "seen_at": now.isoformat(), "reported_prices": [-170, 140]},
+        {"player_id": "302", "player": "Jay Brown", "market": "points", "period": "game", "line": 24.5, "kind": "line", "revision_id": 98,
+         "seen_at": now.isoformat(), "reported_prices": []}]}]}          # no odds: left off (books-5)
+    monkeypatch.setattr(workspace_game_books, "shared", lambda srv, lg: (200, _j.dumps(doc if lg == "nba" else {"league": lg, "events": []}).encode()))
+    workspace_api.reset()
+    try:
+        c, p = themed_page(browser, env, {"width": width, "height": 900 if width > 500 else 844}, "dark")
+        try:
+            pill = '#hub-platform [data-hub="book"][data-id="draftkings"]'
+            p.locator("#hub-sports [data-id=nba]").click()
+            p.wait_for_function(f"(() => {{ const b = document.querySelector('{pill}'); return b && !b.hidden; }})()", timeout=30000)
+            p.evaluate(f"document.querySelector('{pill}').click()")
+            p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].length >= 1", timeout=20000)
+            rows = p.evaluate(ROW_TEXT)
+            assert len(rows) == 1 and "Karl" in rows[0] and "Jay Brown" not in " ".join(rows), rows
+            cut = p.evaluate("""[...document.querySelectorAll('#hub-rows .h-reported-odds, #hub-rows .h-grade-text.h-reported')]
+              .filter(e => e.getClientRects().length && e.scrollWidth > e.clientWidth + 1).map(e => e.textContent)""")
+            assert not cut, cut
+            no_h_scroll(p)
+            assert not p.errors, p.errors
+        finally:
+            c.close()
+    finally:
+        book_providers.reset()
+
+
 @pytest.mark.parametrize("size", [DESK, PHONE], ids=["1280", "390"])
 @pytest.mark.parametrize("mode", ["light", "os-light", "dark"])
 def test_layout3_card_text_reads_at_aa_in_every_theme(browser, env, monkeypatch, size, mode):

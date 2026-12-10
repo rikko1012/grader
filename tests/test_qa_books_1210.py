@@ -121,3 +121,98 @@ def test_rollback_builds_under_its_own_shared_key(monkeypatch):
     monkeypatch.setenv("SCOUT_BOOK_TAB_OWN", "0")
     wb.board(Srv(), "nba", "fanduel")
     assert keys[0] != keys[1] and "own-off" in keys[1] and "own-off" not in keys[0]
+
+
+# ------------------------------------------------------------------------------------------ books-3 / 4 / 5 / 9 / 11 / 12 (QA 2026-12-10)
+
+def test_card_row_carries_the_books_own_read_and_seen_time():
+    """books-4: a Sleeper / Dabble row on the card's Books and lines prints that tab's read and seen time, never a withheld chance"""
+    import workspace_market_edge as wme
+    r = {"offer": {"seen_at": "2026-12-10T01:00:00+00:00"}, "scout": {"side": "over", "p_side": 0.6123456, "grade": "B"}}
+    assert wme._fact(r) == {"t": "2026-12-10T01:00:00+00:00", "sd": "over", "g": "B", "p": 0.6123}
+    r["scout"]["shown"] = {"p_side": 0.58}                                           # pb-2: the printed chance
+    assert wme._fact(r)["p"] == 0.58
+    held = {"offer": {"seen_at": "x"}, "scout": {"side": None, "p_side": 0.61, "chance_withheld": True,
+                                                  "hold": {"label": "Research estimate", "short": "Price too old"}}}
+    assert wme._fact(held) == {"t": "x", "h": "Price too old"}                       # withheld: no chance leaves the server
+    assert wme._fact({"offer": {}, "scout": {}}) == {}
+
+
+def test_short_codes_match_the_board_pills():
+    """books-11: the Compare cell names each book with its pill's code (BV, not BOV); unknown books keep the local map"""
+    import book_providers as bp
+    import workspace_market_edge as wme
+    pv = bp.providers()
+    for pid in ("bovada", "fanduel", "sleeper", "unibet_au"):
+        if pid in pv and pv[pid].get("short"):
+            assert wme._short(pid) == pv[pid]["short"], pid
+    assert wme._short("bovada") == "BV"
+    assert wme._short("oddsapi:fanduel") == pv["fanduel"]["short"]
+    assert wme._short("kalshi") == "Kalshi" and wme._short("polymarket") == "Poly"
+
+
+def test_graded_dfs_book_is_marked_graded(monkeypatch):
+    """books-12: /me marks a graded DFS book (its DFS flag and poller on), so its pill is never labelled 'view only'"""
+    import book_providers as bp
+    import dfs_platforms
+    monkeypatch.setattr(dfs_platforms, "on", lambda pid: pid == "sleeper")
+    assert bp.public("sleeper").get("graded") is True
+    assert "graded" not in bp.public("dabble")
+    assert "graded" not in bp.public("fanduel")                                     # a sportsbook: never this key
+
+
+def test_member_rules_are_plain_member_text():
+    """books-9: the tab banner's rule text is written for members: no field names, file paths, links or 'does not document'"""
+    import re
+    import book_providers as bp
+    seen = 0
+    for pid, p in bp.providers().items():
+        m = (p.get("rules") or {}).get("member")
+        if not m:
+            continue
+        seen += 1
+        for k, t in m.items():
+            assert isinstance(t, str) and t.strip(), (pid, k)
+            assert "does not document" not in t.lower() and not re.search(r"\b[a-z]+_[a-z_]+\b|\.py\b|\.json\b|https?://", t), (pid, k, t)
+    assert seen >= 10
+
+
+def test_book_lines_names_the_counts_it_kept(monkeypatch):
+    """books-3: when a book's board is unreadable the last good count stands (transient-failure rule) and is named under "kept",
+    so the hub keeps the pill but prints no number its tab cannot show"""
+    import book_providers as bp
+    import workspace_api as wa
+
+    class Srv:
+        def shared(self, key, fn, ttl=None):
+            return fn()
+    monkeypatch.setattr(bp, "enabled_ids", lambda: ["sleeper"])
+    monkeypatch.setattr(wb, "open_lines", lambda srv, sport, pid, now: None)
+    monkeypatch.setattr(wa, "_BOOK_LINES_GOOD", {("sleeper", "cs2"): (7, time.time())})
+    st, body = wa._book_lines(Srv(), ("cs2",))
+    doc = json.loads(body)
+    assert doc["books"] == {"sleeper": {"cs2": 7}} and doc["kept"] == {"sleeper": ["cs2"]}, doc
+    monkeypatch.setattr(wb, "open_lines", lambda srv, sport, pid, now: 4)              # a fresh count: nothing kept
+    doc = json.loads(wa._book_lines(Srv(), ("cs2",))[1])
+    assert doc["books"] == {"sleeper": {"cs2": 4}} and "kept" not in doc
+
+
+def test_draftkings_reference_line_without_odds_is_left_off(monkeypatch):
+    """books-5: ESPN's DraftKings NFL lines came with no odds ('Odds not supplied' on every row): such a line is not listed, so a
+    sport with none counts 0 and its pill hides; a line with reported odds is unchanged"""
+    import workspace_draftkings as dk
+    base = {'sport': 'nfl', 'event': {'id': 'nfl:espn:1', 'start_utc': dk.wb._iso(3000)},
+            'player': {'id': 'nfl:player:espn:7', 'key': '7', 'name': 'Example'}, 'market': {'stat': 'pass_yds', 'period': 'full_game'},
+            'offer': {'platform': 'underdog', 'platform_label': 'Underdog', 'line': 220.5, 'offer_id': 'ud'},
+            'scout': {'grade': None, 'side': None, 'projection': 230}, 'history': {}}
+    prop = {'player_id': '7', 'market': 'pass_yds', 'period': 'game', 'kind': 'line', 'line': 220.5, 'revision_id': 1,
+            'seen_at': dk.wb._iso(900), 'reported_prices': []}
+    doc = {'league': 'nfl', 'events': [{'id': 'espn:1', 'start_utc': dk.wb._iso(3000), 'reference_props': [prop]}]}
+    monkeypatch.setattr(dk.wb, 'records', lambda *a: ([base], {}))
+    monkeypatch.setattr(dk.workspace_game_books, 'shared', lambda *a: (200, json.dumps(doc).encode()))
+    st, d = dk.build(None, 'nfl', 1000)
+    assert st == 200 and d['records'] == [] and d['coverage']['no_price'] == 1, d['coverage']
+    prop['reported_prices'] = [None, "n/a"]                                              # nothing readable is no price either
+    assert dk.build(None, 'nfl', 1000)[1]['records'] == []
+    prop['reported_prices'] = [-115]                                                      # one reported price: listed as before
+    assert len(dk.build(None, 'nfl', 1000)[1]['records']) == 1

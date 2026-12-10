@@ -100,7 +100,14 @@ def _started(r, now):
 
 
 def _short(book, label=None):
-    return SHORT.get(book) or (label or book or "")[:4]
+    """QA 2026-12-10 books-11: one short code per book - the board pill's own (book_providers.json "short": BV, UA, HR ...) first,
+    so the Compare cell and the pill never name one book two ways ("BOV" / "BV", "Unib" / "UA"); then this module's map."""
+    import book_providers as bp
+    try:
+        p = bp.providers().get(we.base_book(book) if book else book) or {}
+    except Exception:                                     # noqa: BLE001 - the config unreadable: the local map
+        p = {}
+    return p.get("short") or SHORT.get(book) or (label or book or "")[:4]
 
 
 # ------------------------------------------------------------------------------------------------------------- market edge
@@ -266,6 +273,22 @@ def _extra_records(srv, sport):
     return out
 
 
+def _fact(r):
+    """An extra-book record's read as its own tab prints it: {"t" seen, "sd" side, "p" printed side chance, "g" letter, "h" hold
+    short}; absent keys = nothing to print. The printed chance follows pb-2 (scout.shown) and is never sent when withheld."""
+    s = r.get("scout") or {}
+    shown = s.get("shown") if isinstance(s.get("shown"), dict) else None
+    p = (shown or s).get("p_side")
+    f = {"t": (r.get("offer") or {}).get("seen_at"), "sd": s.get("side"), "g": s.get("grade"),
+         "h": ((s.get("hold") or {}).get("short") or (s.get("hold") or {}).get("label")) if s.get("hold") else None,
+         "p": None if s.get("chance_withheld") or not _num_any(p) else round(float(p), 4)}
+    return {k: v for k, v in f.items() if v is not None}
+
+
+def _num_any(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
 def _better(a, b, side):
     """True when offer a beats b for this side: the easier line first (Over lower, Under higher), then the lower break-even."""
     if a[1] != b[1]:
@@ -318,6 +341,7 @@ def best_lines(srv, sport, recs, s, now):
                 if (book, float(b["line"]) if _num(b.get("line")) else None) in per.get(pk, {}):
                     continue                             # the same book and line as a board row (a FanDuel row): counted once
                 add(pk, offers)
+    facts = {}
     for r, comparable, kind, price_label in _extra_records(srv, sport):
         if _started(r, now):
             continue
@@ -325,6 +349,9 @@ def best_lines(srv, sport, recs, s, now):
         line = o.get("line")
         if not _num(line):
             continue
+        # QA 2026-12-10 books-4: the card's Books and lines row for a Sleeper / Dabble line printed Grader "—" and Seen "—" although
+        # that book's own tab grades the line; its read (as that tab prints it) and seen time ride along as the row's 6th element
+        facts[(prop_key(r), o.get("platform"), float(line))] = _fact(r)
         offers = []
         for side in ("over", "under"):
             v = o.get(side) or {}
@@ -365,6 +392,10 @@ def best_lines(srv, sport, recs, s, now):
             for x in offers:
                 row = rows.setdefault((bk, ln), [x[3], ln, bk, None, None])
                 row[3 if x[0] == "over" else 4] = x[4] or row[3 if x[0] == "over" else 4] or ""
+        for (bk, ln), row in rows.items():
+            f = facts.get((pk, bk, ln))
+            if f:
+                row.append(f)
         ent["bk"] = sorted(rows.values(), key=lambda v: (v[1], v[0]))
         out[pk] = ent
     return out
