@@ -40,6 +40,7 @@ def test_public_results_watchdog_always_cancels(monkeypatch, fails):
     from sports import results_public
     calls = []
     con = object()
+    monkeypatch.setenv('SPORTS_RESULTS_STACK_DUMP_S', '120')   # opt-in since results-fast-1210 (default off)
     monkeypatch.setattr(faulthandler, 'dump_traceback_later', lambda *a, **k: calls.append((a, k)))
     monkeypatch.setattr(faulthandler, 'cancel_dump_traceback_later', lambda: calls.append('cancel'))
     def build(got, force=False):
@@ -61,7 +62,20 @@ def test_public_results_without_stderr_descriptor_still_runs(monkeypatch):
     from sports import results_public
     def unsupported(*a, **k):
         raise OSError('no file descriptor')
+    monkeypatch.setenv('SPORTS_RESULTS_STACK_DUMP_S', '120')
     monkeypatch.setattr(faulthandler, 'dump_traceback_later', unsupported)
+    monkeypatch.setattr(faulthandler, 'cancel_dump_traceback_later', lambda: pytest.fail('not armed'))
+    monkeypatch.setattr(results_public, 'build_if_stale', lambda con, force: {'ok': True})
+    assert sheets._public_results(None) == {'ok': True}
+
+
+def test_public_results_stack_dumps_are_off_by_default(monkeypatch):
+    """results-fast-1210: the live runs that ended without a timeout or a cap kill ended right after a 120 s stack dump
+    (481.4 s exit -11, 840.6 s); the periodic dump is opt-in (SPORTS_RESULTS_STACK_DUMP_S), off by default."""
+    import faulthandler
+    from sports import results_public
+    monkeypatch.delenv('SPORTS_RESULTS_STACK_DUMP_S', raising=False)
+    monkeypatch.setattr(faulthandler, 'dump_traceback_later', lambda *a, **k: pytest.fail('armed by default'))
     monkeypatch.setattr(faulthandler, 'cancel_dump_traceback_later', lambda: pytest.fail('not armed'))
     monkeypatch.setattr(results_public, 'build_if_stale', lambda con, force: {'ok': True})
     assert sheets._public_results(None) == {'ok': True}

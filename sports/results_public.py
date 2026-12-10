@@ -286,13 +286,19 @@ def settlement_chunks(con, league):
     """The CURRENT settlements of this league's events that hold a forecast, a few events at a time (the same stream
     as snapshots.write_results; was: every settlement of the league ever stored, decoded at once - a season of
     ~6,000 sides a day outgrows the sheets job's memory cap)."""
+    for part in event_batches(con, league):
+        yield snapshots._event_settlements(con, part)
+
+
+def event_batches(con, league):
+    """The settled events of this league that hold a forecast, sorted, in passes of RESULTS_EVENTS_PER_PASS - the
+    chunks settlement_chunks reads (shared with sports/results_cache.py, which caches one reduction per chunk)."""
     fc_events = {r[0] for r in con.execute("SELECT DISTINCT event_id FROM records WHERE kind='forecast' AND league = ?",
                                            (league,))}
     st_events = sorted(fc_events & {r[0] for r in con.execute(
         "SELECT DISTINCT event_id FROM records WHERE kind='settlement' AND event_id LIKE ?", (f"{league}:%",))})
     n = snapshots.RESULTS_EVENTS_PER_PASS
-    for i in range(0, len(st_events), n):
-        yield snapshots._event_settlements(con, st_events[i:i + n])
+    return [st_events[i:i + n] for i in range(0, len(st_events), n)]
 
 
 def rows_for(con, league):
@@ -819,6 +825,13 @@ def model_gate(league):
 def build(con, now=None, base=None):
     t0 = time.time()
     now = now or now_utc()
+    from . import results_cache
+    rc_state = {}
+    if results_cache.on():                              # rc-1: per-chunk reductions first, within a time budget
+        fill = results_cache.fill(con)
+        rc_state = {"results_cache": fill.get("results_cache")}     # partial / chunks done of total (admin ops)
+        if not fill["complete"]:                        # cold cache: progress is kept, the last file stays as it is
+            return {"ok": True, "partial": True, "build_s": round(time.time() - t0, 2), "cache": fill, **rc_state}
     leagues = {}
     mvp = None
     for lg in snapshots.LEAGUES:                        # one league at a time: its rows are freed before the next
@@ -842,11 +855,21 @@ def build(con, now=None, base=None):
     size = snapshots._write(path(base), doc)
     write_mv_record_preview(mvp, now, base)             # admin-only file beside it; never in results_public.json
     return {"ok": True, "bytes": size, "build_s": round(time.time() - t0, 2),
-            **{lg: leagues[lg]["gate"]["text"] for lg in leagues}}
+            **{lg: leagues[lg]["gate"]["text"] for lg in leagues}, **rc_state}
 
 
 def _league(con, lg, now, mv_preview=None):
-    """One league's results block (was the body of build's loop, which kept the previous league's rows alive)."""
+    """One league's results block (was the body of build's loop, which kept the previous league's rows alive).
+    rc-1 (sports/results_cache.py, default on): the cached per-chunk reductions replace the season's row stream; the
+    block is built by the same league_block tail (None: the cache is off or unusable -> the full stream, as before)."""
+    from . import results_cache
+    prep = results_cache.prepared(con, lg) if results_cache.on() else None
+    if prep is not None:
+        try:
+            return _timed(lg, 'league', lambda: league_block(con, lg, now, None, mv_preview=mv_preview,
+                                                             prepared=prep))
+        except results_cache.CacheReadError:            # raised while assembling, before any row reaches a table
+            pass
     return _timed(lg, 'league', lambda: league_block(
         con, lg, now, (r for setts in settlement_chunks(con, lg) for r in _rows_from(con, lg, setts)),
         mv_preview=mv_preview))
@@ -939,26 +962,35 @@ _HH_UPSERT = ("INSERT INTO hh VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(k) DO UPDATE 
 _SPILL_BATCH = 2000
 
 
-def league_block(con, lg, now, rows, mv_preview=None):
+def _reps_ids_sql(lg):
+    """rp-2 steps 2-3 (_rep_order) over the rep table: newest first, then a stable sort on (source rank, closeness), ties
+    on the forecast id, then the key's arrival; the first row per (game, player, stat, model) is its representative.
+    SPORTS_LATEST_LINE: only a line that is some book's latest (_current_set) can be the representative."""
+    cur = ("WHERE (k4, ln) IN (SELECT k4, ln FROM (SELECT k4, ln, fa, MAX(fa) OVER (PARTITION BY kp) AS top "
+           "FROM lat) WHERE fa = top)") if grade_rules.latest_line_on(lg) else ""
+    return ("SELECT id FROM (SELECT rowid AS id, r0, r1, fa, fid, k_seq, ROW_NUMBER() OVER "
+            "(PARTITION BY k4 ORDER BY r0, r1, fa DESC, fid, k_seq) AS rn FROM rep " + cur +
+            ") WHERE rn = 1 ORDER BY r0, r1, fa DESC, fid, k_seq")
+
+
+def league_block(con, lg, now, rows, mv_preview=None, prepared=None):
     """The league block of results_public.json from a stream of _rows_from rows (in the order the list build read
     them). Same output as the list build: representative / one_per_prop / summarize / calibration / bands / grades /
     recent / head_to_head over the season's rows. mv_preview (optional grade_rules.RecordPreview, NBA): fed every row
-    the Grades table scores with its letter before mvlean-1 (admin preview only; the block itself is unchanged)."""
+    the Grades table scores with its letter before mvlean-1 (admin preview only; the block itself is unchanged).
+    prepared (rc-1, sports/results_cache.py): instead of `rows`, fn(sp) -> (raw_counts, the representatives in order),
+    having filled the opn / hh tables; everything after the representatives is this same code."""
     from gradecore.calendar import daily_record
 
     from . import spill
     with spill.Spill("results-public") as sp:
         for ddl in _SPILL_SCHEMA:
             sp.execute(ddl)
-        raw = _timed(lg, 'read-and-spill', lambda: _spill_rows(sp, rows))
-        # rp-2 steps 2-3 (_rep_order): newest first, then a stable sort on (source rank, closeness), ties on the forecast
-        # id, then the key's arrival; the first row per (game, player, stat, model) is its representative
-        # SPORTS_LATEST_LINE: only a line that is some book's latest (_current_set) can be the representative
-        cur = ("WHERE (k4, ln) IN (SELECT k4, ln FROM (SELECT k4, ln, fa, MAX(fa) OVER (PARTITION BY kp) AS top "
-               "FROM lat) WHERE fa = top)") if grade_rules.latest_line_on(lg) else ""
-        reps = _ordered(sp, "rep", "SELECT id FROM (SELECT rowid AS id, r0, r1, fa, fid, k_seq, ROW_NUMBER() OVER "
-                                   "(PARTITION BY k4 ORDER BY r0, r1, fa DESC, fid, k_seq) AS rn FROM rep " + cur +
-                                   ") WHERE rn = 1 ORDER BY r0, r1, fa DESC, fid, k_seq")
+        if prepared is not None:
+            raw, reps = _timed(lg, 'cache-assemble', lambda: prepared(sp))
+        else:
+            raw = _timed(lg, 'read-and-spill', lambda: _spill_rows(sp, rows))
+            reps = _ordered(sp, "rep", _reps_ids_sql(lg))
         rank = _model_rank()
         models, research = {}, {}
         batch_opp, batch_own, batch_lines = [], [], []
@@ -1114,14 +1146,19 @@ def _flush_rows(sp, rec, cal):
     cal.clear()
 
 
+# head_to_head_rows' line rule on the hh table: a line that is a Grader model's own representative line, for a market or
+# that Grader model itself (own / lines are filled from the representatives)
+_HH_WHERE = ("h.prefix IN (SELECT k FROM lines) AND (h.mkt = 1 OR EXISTS (SELECT 1 FROM own o WHERE o.k4 = h.k4m "
+             "AND o.line = h.ln))")
+
+
 def _feed_head_to_head(sp, acc):
     """head_to_head(head_to_head_rows(all rows, reps)) from the spill: the newest row per head_to_head key whose line is
     a Grader model's own representative line (a market at that line, or that Grader model itself), grouped per prop key
     in the order the keys first arrived - head_to_head's own grouping order."""
     from . import spill
     q = ("SELECT id FROM (SELECT h.rowid AS id, h.k_seq, MIN(h.k_seq) OVER (PARTITION BY h.prefix) AS first FROM hh h "
-         "WHERE h.prefix IN (SELECT k FROM lines) AND (h.mkt = 1 OR EXISTS (SELECT 1 FROM own o WHERE o.k4 = h.k4m "
-         "AND o.line = h.ln))) ORDER BY first, k_seq")
+         f"WHERE {_HH_WHERE}) ORDER BY first, k_seq")
     cur_key, ms, ev, st = None, {}, None, None
     for prefix, blob in _ordered(sp, "hh", q, "t.prefix, t.blob"):
         if prefix != cur_key:
