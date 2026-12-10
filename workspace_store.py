@@ -446,10 +446,32 @@ class Store:
             keep = {k: (cur[k] if cur else None) for k in ("slip", "prefs", "views", "watch", "studio")}
             for k in keep:
                 if k in patch:
-                    keep[k] = json.dumps(patch[k], separators=(",", ":")) if patch[k] is not None else None
+                    v = _server_prefs(cur["prefs"] if cur else None, patch[k]) if k == "prefs" else patch[k]
+                    keep[k] = json.dumps(v, separators=(",", ":")) if v is not None else None
             con.execute("INSERT INTO member_state(member, rev, updated_at, slip, prefs, views, watch, studio) VALUES(?,?,?,?,?,?,?,?) "
                         "ON CONFLICT(member) DO UPDATE SET rev = excluded.rev, updated_at = excluded.updated_at, slip = excluded.slip, "
                         "prefs = excluded.prefs, views = excluded.views, watch = excluded.watch, studio = excluded.studio", (member, have + 1, iso(), keep["slip"], keep["prefs"], keep["views"], keep["watch"], keep["studio"]))
+            self._op_revs[("state", member)] = have + 1
+            return {"ok": True, "rev": have + 1}
+        return self.submit(op)
+
+    def merge_pref(self, member, key, update):
+        """One server-owned key inside prefs (SERVER_PREFS), written by the server only: update(old value) -> new value, run inside
+        the writer's transaction on the current row, so the member's own prefs are never replaced and no client rev is needed. The
+        state revision moves, so a page holding an older copy merges as it does after another device's save."""
+        def op(con):
+            cur = con.execute("SELECT rev, prefs FROM member_state WHERE member = ?", (member,)).fetchone()
+            have = cur["rev"] if cur else 0
+            try:
+                prefs = json.loads(cur["prefs"]) if cur and cur["prefs"] else {}
+            except ValueError:
+                prefs = {}
+            if not isinstance(prefs, dict):
+                prefs = {}
+            prefs[key] = update(prefs.get(key))
+            con.execute("INSERT INTO member_state(member, rev, updated_at, prefs) VALUES(?,?,?,?) ON CONFLICT(member) DO UPDATE SET "
+                        "rev = excluded.rev, updated_at = excluded.updated_at, prefs = excluded.prefs",
+                        (member, have + 1, iso(), json.dumps(prefs, separators=(",", ":"))))
             self._op_revs[("state", member)] = have + 1
             return {"ok": True, "rev": have + 1}
         return self.submit(op)
@@ -724,6 +746,25 @@ class Store:
             row = con.execute("SELECT v FROM meta WHERE k = 'void_siblings'").fetchone()
             counts = {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in APPEND_ONLY + ("member_state", "pick_watch", "leg_watch")}
         return {"counts": counts, "void_siblings": json.loads(row["v"]) if row else [], "queue": self._q.qsize()}
+
+
+# Keys inside member_state.prefs that only the server writes (Store.merge_pref): a page saving its prefs keeps the stored value whatever
+# it sends (web/workspace.js rebuilds prefs from scratch). ra-1210: review_ask.PREF_KEY.
+SERVER_PREFS = ("reviewAsk",)
+
+
+def _server_prefs(cur_json, new):
+    """The prefs a page sends, with every SERVER_PREFS key as stored (and none the server never wrote)."""
+    try:
+        old = json.loads(cur_json) if cur_json else None
+    except ValueError:
+        old = None
+    kept = {k: old[k] for k in SERVER_PREFS if isinstance(old, dict) and k in old}
+    if not kept and not (isinstance(new, dict) and any(k in new for k in SERVER_PREFS)):
+        return new                                  # nothing server-owned on either side: exactly what the page sent
+    out = {k: v for k, v in new.items() if k not in SERVER_PREFS} if isinstance(new, dict) else {}
+    out.update(kept)
+    return out
 
 
 def _mark(p):

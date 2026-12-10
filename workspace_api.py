@@ -135,7 +135,7 @@ def line_timing():
             "by_history": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9)} for k, v in by_hist.items()},
             "steps": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9), "max": max(v)} for k, v in steps.items()},
             "slowest": sorted(rows, key=lambda r: -r["total_ms"])[:15], "card_warm": dict(CARD_WARM, on=card_warm_on())}
-_HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "generate": {}, "advice": {}, "report": {}}
+_HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "generate": {}, "advice": {}, "report": {}, "review_ask": {}}
 _ST = {"store": None, "test_store": None}
 _ST_LOCK = threading.Lock()
 _SNAP = {"at": 0.0, "body": None, "index": {}, "props": {}, "last": {}, "doc": None, "gen": 0, "feeds": {}}
@@ -306,7 +306,7 @@ def reset():
     _LINE_TYPE_CACHE.clear()
     for d in _HITS.values():
         d.clear()
-    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books"):
+    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books", "review_ask"):
         mod = sys.modules.get(name)
         if mod is not None:
             mod.reset()
@@ -3514,10 +3514,34 @@ def get_potd(h, srv, q, member, scratch, name):
     return h.send_shared(key, st, body, keep=60)
 
 
+def get_review_ask(h, srv, q, member, scratch, name):
+    """ra-1210 (review_ask.py): this member's one-time review request. Private and small: {"ask": false} or {"ask": true, "kind", ...}.
+    A cache hit reads no database; any failure answers {"ask": false}."""
+    import review_ask
+    return h.send(200, review_ask.answer(h, store, member, scratch))
+
+
+def post_review_ask(h, srv, q, member, scratch, name, n):
+    """ra-1210: the member's card action (shown / dismiss / open), saved server-side in prefs.reviewAsk. Same-origin + paid member."""
+    import review_ask
+    body = h.rfile.read(n) if n > 0 else b""            # the body is always read: a kept-alive connection stays in step
+    if n > review_ask.BODY_MAX:
+        return h.send(413, {"error": "request too large"})
+    if _limited(h, srv, "review_ask", member, review_ask.POST_PER_MIN):
+        return None
+    st, out = review_ask.record(h, store, member, scratch, body)
+    return h.send(st, out)
+
+
+REVIEW_ASK = {"GET": get_review_ask, "POST": post_review_ask}   # SCOUT_REVIEW_ASK=1 only: off, "review-ask" is the unknown-route answer
+
+
 def handle(h, srv, method, path, q, n=0, prefix=None):
     """Every workspace API route, under /preview/workspace/api/ or /api/upgrade/. The caller has already passed that prefix's gate."""
     name = path[len(prefix or srv.WORKSPACE_API):]
     fn = (GET if method == "GET" else POST).get(name)
+    if fn is None and name == "review-ask" and os.environ.get("SCOUT_REVIEW_ASK", "").strip() == "1":
+        fn = REVIEW_ASK["GET" if method == "GET" else "POST"]
     if fn is None and name == "genie" and os.environ.get("SCOUT_GENIE") == "1":
         fn = GENIE["GET" if method == "GET" else "POST"]
     if fn is None and method == "GET" and name == "player-maps" and _v3_request(h):
