@@ -253,13 +253,33 @@ def feed_state():
         du = shutil.disk_usage(config.DATA_DIR)
         out["disk"] = {"total_mb": round(du.total / 1e6), "used_mb": round(du.used / 1e6),
                        "used_pct": round(100.0 * du.used / du.total, 1)}
-        areas = {}
+        areas, big = {}, (0, None)
         for f in config.DATA_DIR.iterdir():
-            n = sum(x.stat().st_size for x in f.rglob("*") if x.is_file()) if f.is_dir() else f.stat().st_size
+            if f.is_dir():
+                n = 0
+                for x in f.rglob("*"):
+                    if x.is_file():
+                        sz = x.stat().st_size
+                        n += sz
+                        if sz > big[0]:
+                            big = (sz, x.relative_to(config.DATA_DIR).as_posix())
+            else:
+                n = f.stat().st_size
+                if n > big[0]:
+                    big = (n, f.name)
             key = f.name.split(".")[0] if f.is_file() else f.name
             areas[key] = areas.get(key, 0) + n
         out["data_mb"] = {k: round(v / 1e6, 1) for k, v in sorted(areas.items(), key=lambda kv: -kv[1])}
+        out["largest_file"] = {"file": big[1], "mb": round(big[0] / 1e6, 1)}
     except (OSError, ValueError):
+        pass
+    try:                                                # store-cap-1210: how the ingestion-pause cap is derived
+        from .worker import store_cap_detail
+        lf = out.get("largest_file") or {}
+        d = store_cap_detail(float(os.environ.get("SPORTS_STORE_MAX_MB", "1500")),
+                             largest_mb=lf.get("mb") if lf.get("file") else None)
+        out["store_cap"] = {k: (round(v, 1) if isinstance(v, float) else v) for k, v in d.items()}
+    except Exception:                                   # noqa: BLE001 - ops never fails on it
         pass
     _OPS.update(t=time.time(), v=out)
     return out
@@ -318,7 +338,9 @@ def alerts(o):
     mb = sum(v for v in (feeds.get("data_mb") or {}).values() if isinstance(v, (int, float))) or feeds.get("store_mb")
     try:
         from .worker import store_cap_mb
-        stop_mb = store_cap_mb(float(os.environ.get("SPORTS_STORE_MAX_MB", "1500")))[0]   # read now, as before
+        lf = feeds.get("largest_file") or {}
+        stop_mb = store_cap_mb(float(os.environ.get("SPORTS_STORE_MAX_MB", "1500")), None,   # read now, as before
+                               lf.get("mb") if lf.get("file") else None)[0]   # positional: tests stub it with *a
     except Exception:                                   # noqa: BLE001 - the alert never breaks ops
         stop_mb = float(os.environ.get("SPORTS_STORE_MAX_MB", "1500"))
     warn_mb = 0.8 * stop_mb

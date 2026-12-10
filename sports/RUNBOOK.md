@@ -142,7 +142,7 @@ snapshots + spools over HTTP) - not a shared disk.
 | job children | per-job RSS cap `SPORTS_JOB_<NAME>_CAP_MB` | section 5a | child killed (`killed_over_cap`), retried with backoff, `job_over_cap` page after 2 in a row |
 | job children | per-job timeout | section 5a | child killed (`timeout`) |
 | worker child | address space `SPORTS_WORKER_MAX_VM_MB` | 320 MB | Measured ingest/settlement only; model jobs stay off pending measurement |
-| worker child | entire data directory `SPORTS_STORE_MAX_MB` | 4,000 MB | ingestion pauses itself (`store_full_ingest_paused`) |
+| worker child | entire data directory vs `worker.store_cap_mb` (store-cap-1210: `SPORTS_STORE_CAP_MB` if set, else max(`SPORTS_STORE_MAX_MB`, disk - 2 x largest file - `SPORTS_DISK_FREE_FLOOR_MB`); ops `feeds.store_cap`) | ~66,800 MB on the 105.6 GB disk (2026-12-10) | ingestion pauses itself (`store_full_ingest_paused`); also at < `SPORTS_DISK_FREE_FLOOR_MB` (5,000) free disk |
 | esports gateway (proxy mode only) | in-flight / slot wait / timeout | 16 / 200 ms / 2.5 s | 503 `sports_busy` / `sports_unavailable` |
 | esports gateway (proxy mode only) | circuit breaker | 5 consecutive failures -> 5 s open | immediate 503 |
 
@@ -516,7 +516,7 @@ deploys and health-check failures).
 | scheduler_down | page | the job scheduler thread is not running | restart the service |
 | feed_stale | warn | ingest on and newest sighting older than 45 min (Kalshi 150 min) | check that source; a stale feed is never back-filled from another stat / scope / source |
 | store_large | warn | whole data directory >= 80% of the effective ingestion cap (`store_cap_mb`), or a lower explicit `SPORTS_ALERT_STORE_MB` | inspect growth and archive progress; preserve saved data |
-| store_full_ingest_paused | page | store >= `SPORTS_STORE_MAX_MB` | grow the disk, raise the cap |
+| store_full_ingest_paused | page | store >= the effective cap (`store_cap_mb`, ops `feeds.store_cap`) | archive / compact, grow the disk, or set `SPORTS_STORE_CAP_MB` (keep 2 x the largest file free for a VACUUM) |
 | service_memory_high | warn | RSS > 80% of `SPORTS_SERVICE_MAX_MB` | find the handler holding large answers; the watchdog restarts at 100% |
 | service_shedding | warn | (busy + 5xx) > 1% of requests | `peak_inflight` / `db_pool`: raise threads / pool or fix the slow route |
 | store_slow | warn | pool waits timed out or queries interrupted | the heavy route must answer from a snapshot |
