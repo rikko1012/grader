@@ -245,11 +245,11 @@ def test_frozen_files_untouched():
     # arm behind EXPANSION_ELIG_UNPASSED_THIN (default OFF) - rules with no tested basis; failed tiers still held.
     # a93eb42b (combined-1204 review): elig-1 skips a doubles PASSED tier unless EXPANSION_ELIG_DOUBLES_ZERO=1 (default OFF, 0
     # games by design), and the default-OFF switches are opt-in (a blank value stays OFF).
-    # 4b15e493 (tennis-sample-1210, ts-1): fit() passes `now` to expansion_thin_tennis.shrink_prior (the tp-shrink-1 pmf, K 40,
-    # for tennis forecasts made from TENNIS_SAMPLE_FROM on) and tags pop_shrink with shrink_version(); TENNIS_SAMPLE=0 or a
-    # forecast made before FROM -> byte-identical to fcb0fd5e (sports/tests/test_tennis_sample_1210.py; evidence
-    # sports/research/TENNIS_SAMPLE_1210.md, frozen e58dbfa1 before scoring).
-    reviewed = {"sports/expansion_forecasts.py": "4b15e493c55efe46b80188d95d166a05de1b5d2a",
+    # 1e5c4b7f (tennis-sample-1210, ts-1): fit() passes `now` to expansion_thin_tennis.shrink_prior (the tp-shrink-1 pmf, K 40,
+    # for tennis forecasts made from TENNIS_SAMPLE_FROM on, only with TENNIS_SAMPLE=1 - default OFF) and tags pop_shrink with
+    # shrink_version(); flag unset / 0 or a forecast made before FROM -> byte-identical to fcb0fd5e
+    # (sports/tests/test_tennis_sample_1210.py; evidence sports/research/TENNIS_SAMPLE_1210.md, frozen e58dbfa1 before scoring).
+    reviewed = {"sports/expansion_forecasts.py": "1e5c4b7ff63dc2cb4b3a6dfa7ee208a07d1ca30f",
                 "sports/expansion_elig.py": "a93eb42b79365472e30e9cbd8f8183adba14266e",
                 # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
                 "cs2_scout.py": "c2a4c0a8ec360f8f50e547df2153e595d2c79caf",

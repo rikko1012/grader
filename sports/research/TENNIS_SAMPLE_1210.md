@@ -142,7 +142,7 @@ stake x +/-1), never member profit.
 Checks: A1 pass (N = 6), A2 fail (point -0.2 pts), A3 fail (CI crosses 0; the train gap reversed on holdout), A4 fail
 (-53.0 units). No demonstrated benefit from capping the n = 5 props; not implemented.
 
-### (b) population shrink, k = 40 -> **PASSED every frozen check**
+### (b) population shrink, k = 40 -> **PASSED every frozen check** (letter checks under assumed Underdog payouts - see the post-hoc real-multiplier check below, which does not confirm them)
 
 | | train | holdout |
 |---|---|---|
@@ -192,24 +192,69 @@ Caveats, stated plainly:
 - 293 holdout matches over 9 days; Nov 18-28 (train) had been looked at before; no earlier hit-rate study of Dec 1-9 is
   known to this work.
 
+### Post-hoc check at REAL Underdog multipliers (after the frozen run; train window; labelled post-hoc)
+
+The frozen B3 / B5 letter checks used two ASSUMED Underdog break-even rules (opt / pes) because the export has no per-side
+multipliers. The board preview below (real multipliers) contradicted them: non-Lean letters 38 -> 28 (0.74x), below the
+holdout's pes count (844 vs live 827, 1.02x) - so pes was not a lower bound. The only SETTLED tennis rows that carry both
+Underdog multipliers are snap_1128's (`cs2_scout_ops/data/snap_1128/tennis/rows.jsonl.gz`, board snapshots joined to
+forecasts, Nov 17-28 = train window). `cs2_scout_ops/data/tennis_sample_1210/realmult_check.py` -> `realmult_check.json`:
+the frozen population's Underdog props whose representative forecast has both multipliers - 315 props / 68 matches; live
+letters reproduce from `policy.grade` at the real multiplier 315 / 315.
+
+| (real multipliers) | live | ts-1 (k = 40) | diff (match CI) |
+|---|---|---|---|
+| non-Lean letters | 93-83, 52.8% (176) | 45-57, **44.1% (102)** | **-8.7 pts (-18.0..+1.1)** |
+| every graded prop | 183-132, 58.1% (315) | 184-131, 58.4% (315) | +0.3 pts (-4.0..+5.1) |
+
+At the payouts members get, ts-1's letters did WORSE on this subset (CI just crosses 0; small, train-window, post-hoc).
+A plausible mechanism: Underdog cuts the multiplier on the side the population favours, so ts-1's chance (which moves
+toward that side) clears the break-even less often there and its surviving letters lean toward the side the price
+disfavours. So **B3 (letter selection) is not verified at real payouts**, and the frozen pass does not stand for the
+letters members see. Calibration (B2) and every-prop side selection (B4) are payout-free and stand.
+
+Other review notes (dated 2026-12-10, after the run):
+- One-sided lines: `shrunk()` keeps the live side only when the live chance is under 50%; a one-sided line whose live side
+  is above 50% could flip to an unoffered side in the evaluation. On the 15:27Z board 1 of the 83 touched member lines is
+  one-sided (1.2%); B4's +42 holdout wins all come from the 276 flipped props, so a small share may be unofferable.
+- Member lines: members see PrizePicks standard + Underdog balanced (`workspace_expansion._eligible`). The export cannot tell
+  an Underdog alternate from a balanced line, so the evaluation population may include some Underdog alternates; the board
+  preview is member lines only (all 144 Underdog board offers were `balanced`).
+- Holdout inspection: the elig-1204 round-2 band evidence (`cs2_scout_ops/logs/expansion_elig_1204/r2/band_evidence.json`,
+  pulled 2026-12-04) scored tennis printed-chance bands on real lines through Dec 3, so Dec 1-3 of this holdout had been
+  looked at in aggregate (by chance band, not by either candidate). Section 2's "no earlier hit-rate study of Dec 1-9" is
+  corrected by this note.
+
 ### Decision
 
-(a) is not implemented. (b) ships as **ts-1** behind `TENNIS_SAMPLE` (default ON; `TENNIS_SAMPLE=0` = byte-identical
-rollback) from `TENNIS_SAMPLE_FROM_DEFAULT = "2026-12-11T00:00:00Z"` (env `TENNIS_SAMPLE_FROM` overrides; an
-unparseable or zone-less value falls back to the default): `sports/expansion_thin_tennis.sample_on()` +
-`sports/expansion_forecasts.fit()` take the existing tp-shrink-1 path (SHRINK_POP, K = 40) for forecasts made at or after
-FROM; the forecast records `pop_shrink: {"version": "ts-1", "k": 40}`. Forecasts made before FROM are never re-made or
-rewritten (publish inserts new ids only; `sports/tests/test_tennis_sample_1210.py` pins both). Best-of-5 lines (no pmf),
-open counts, thin (n < 5) and component lines, and soccer are unchanged.
+(a) is not implemented. (b) is implemented as **ts-1** but **DEFAULT OFF** (`TENNIS_SAMPLE=1` turns it on - owner call;
+unset / 0 = byte-identical to the previous release), from `TENNIS_SAMPLE_FROM_DEFAULT = "2026-12-11T00:00:00Z"` (env
+`TENNIS_SAMPLE_FROM` overrides; an unparseable or zone-less value falls back to the default):
+`sports/expansion_thin_tennis.sample_on()` + `sports/expansion_forecasts.fit()` take the existing tp-shrink-1 path
+(SHRINK_POP, K = 40) for forecasts made at or after FROM; the forecast records `pop_shrink: {"version": "ts-1", "k": 40}`.
+Forecasts made before FROM are never re-made or rewritten (publish inserts new ids only;
+`sports/tests/test_tennis_sample_1210.py` pins both). Best-of-5 lines (no pmf), open counts, thin (n < 5) and component
+lines, and soccer are unchanged. Why OFF although the frozen bar passed: the letter part of the bar rested on an
+assumption the real-multiplier check above contradicts, and letters / stakes change only through a tested rule.
+What would decide it: a forward or re-scored test of ts-1 letters at real Underdog multipliers (save the offered side's
+multiplier with each forecast or snapshot, then score ts-1 vs live letters per prop, match-grouped CI). Note for whoever
+turns it on: two real-clock tests (`sports/tests/test_offered_side_e2e_sports.py::test_model_under_on_a_standard_over_only_
+line_is_the_graded_side[tennis]` and `::test_goblin_over_only_keeps_the_feeds_side[tennis]`) fail with TENNIS_SAMPLE=1
+after FROM (their fixture's side follows the tour pmf); CI does not set the flag, so they pass as shipped.
 
 ### Saved before / after preview of the current tennis board
 
 Board read once 2026-12-10 15:27:30Z (built 15:25:42Z; `board_tennis.json.gz` sha256
 `f9344bb6f5e5c32d3505498463d6b67ce3e88fb8bf5957553141a818614bb265`), forecasts = the newest export row of each offer key;
-`cs2_scout_ops/data/tennis_sample_1210/preview.py` (sha256 `b2ee2212e0b22e6310f134354a977e57673ded0606c73208f4e156fad8b0e974`)
--> `preview.json` (sha256 `46b3cd22701057e23c6dd54d9f7210955cb93d20404e6fd39b31a9ac5aaaf52b`). Letters graded with each offer's real side multiplier; the 83 live letters on the touched rows
-reproduce exactly (83 / 83). 164 offers on the board, 87 with a saved member-line forecast, 83 changed by ts-1
-(count-model finite lines with 5+ matches); 4 held rows unchanged.
+`cs2_scout_ops/data/tennis_sample_1210/preview.py` (sha256 `9582360ab4056d4dea02e1f1f8b60213556ed8592dee2d831ec1e46f50d21e53`)
+-> `preview.json` (sha256 `00b2cae9ff3a4c585dd0af89d7bcb7afe9cb23e22c712ba7cd99491630f4c29d`; member lines only:
+PrizePicks standard + Underdog balanced). Letters graded with each offer's real side multiplier; the 83 live letters on the
+touched rows reproduce exactly (83 / 83). 164 offers on the board (Underdog balanced 144, PrizePicks standard 8 / goblin 7 /
+demon 5), 87 with a saved member-line forecast, 83 changed by ts-1 (count-model finite lines with 5+ matches; 1 of them
+one-sided); 4 held rows unchanged. This is what the board WOULD show with `TENNIS_SAMPLE=1`; as shipped (default OFF) the
+board is unchanged. Real-multiplier check: `realmult_check.py` sha256
+`5a2e1f1e6f02614261d34de5dc9f86459efae74fd7f7eda789b75a2c162b53a8` -> `realmult_check.json` sha256
+`8b309b600d11d41096a641223c5043c079495ff5513ad7ce882a2222c0fd6b55`.
 
 | letter / stake | before (live) | after (ts-1) |
 |---|---|---|

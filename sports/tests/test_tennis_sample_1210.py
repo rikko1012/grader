@@ -1,6 +1,6 @@
-"""ts-1 (tennis-sample-1210): tennis finite-score count lines made from TENNIS_SAMPLE_FROM on use the tour-population pmf
-shrink (K = 40, SHRINK_POP); forecasts made before it - and every forecast with TENNIS_SAMPLE=0 - are byte-identical to the
-previous release. Pre-registration + results: sports/research/TENNIS_SAMPLE_1210.md."""
+"""ts-1 (tennis-sample-1210, DEFAULT OFF): with TENNIS_SAMPLE=1, tennis finite-score count lines made from TENNIS_SAMPLE_FROM
+on use the tour-population pmf shrink (K = 40, SHRINK_POP); forecasts made before it - and every forecast with the flag
+unset / 0 - are byte-identical to the previous release. Pre-registration + results: sports/research/TENNIS_SAMPLE_1210.md."""
 import json
 
 import pytest
@@ -22,6 +22,11 @@ def _flags(monkeypatch):
         monkeypatch.delenv(k, raising=False)
 
 
+@pytest.fixture
+def on(monkeypatch):
+    monkeypatch.setenv('TENNIS_SAMPLE', '1')
+
+
 def _line(stat='sets_won', values=(2, 2, 2, 2, 2, 2, 2, 1, 2, 2), line=0.5, scope='full_game', comp='atp'):
     """A player who won at least a set in each of 10 matches: the live Dirichlet prints (10 + 2/3) / 11 = 97.0%."""
     offer, facts = fixture('tennis')
@@ -38,6 +43,13 @@ def _line(stat='sets_won', values=(2, 2, 2, 2, 2, 2, 2, 1, 2, 2), line=0.5, scop
 
 def test_the_from_constant_and_its_override(monkeypatch):
     assert tt.TENNIS_SAMPLE_FROM_DEFAULT == "2026-12-11T00:00:00Z"
+    for v in (None, '', '0', 'off', 'maybe'):                        # default OFF: only an explicit 1 / true / on / yes
+        if v is None:
+            monkeypatch.delenv('TENNIS_SAMPLE', raising=False)
+        else:
+            monkeypatch.setenv('TENNIS_SAMPLE', v)
+        assert not tt.sample_on(AFTER)
+    monkeypatch.setenv('TENNIS_SAMPLE', '1')
     assert not tt.sample_on(BEFORE) and tt.sample_on(AFTER)
     monkeypatch.setenv('TENNIS_SAMPLE_FROM', '2026-12-01T00:00:00Z')
     assert tt.sample_on(BEFORE)
@@ -51,6 +63,7 @@ def test_the_from_constant_and_its_override(monkeypatch):
 
 def test_before_from_the_forecast_is_byte_identical_to_the_rollback(monkeypatch):
     offer, facts = _line()
+    monkeypatch.setenv('TENNIS_SAMPLE', '1')
     on, _ = model.make_forecast(offer, facts, BEFORE)
     monkeypatch.setenv('TENNIS_SAMPLE', '0')
     off, _ = model.make_forecast(offer, facts, BEFORE)
@@ -59,18 +72,19 @@ def test_before_from_the_forecast_is_byte_identical_to_the_rollback(monkeypatch)
     assert on['p_side'] == pytest.approx((10 + 2 / 3) / 11) and on['grade'] == 'A+'
 
 
-def test_rollback_after_from_is_the_previous_release(monkeypatch):
+def test_default_off_and_rollback_after_from_are_the_previous_release(monkeypatch):
     offer, facts = _line()
+    default, _ = model.make_forecast(offer, facts, AFTER)               # flag unset (the shipped default)
     monkeypatch.setenv('TENNIS_SAMPLE', '0')
     off, _ = model.make_forecast(offer, facts, AFTER)
-    monkeypatch.setenv('TENNIS_SAMPLE_FROM', '2027-01-01T00:00:00Z')    # the same release with ts-1 not reached yet
-    monkeypatch.delenv('TENNIS_SAMPLE')
+    monkeypatch.setenv('TENNIS_SAMPLE', '1')
+    monkeypatch.setenv('TENNIS_SAMPLE_FROM', '2027-01-01T00:00:00Z')    # on, but FROM not reached yet
     late, _ = model.make_forecast(offer, facts, AFTER)
-    assert model.encode(off) == model.encode(late)
+    assert model.encode(default) == model.encode(off) == model.encode(late)
     assert off['distribution'] == 'finite-score-dirichlet' and 'pop_shrink' not in off
 
 
-def test_from_on_the_chance_is_shrunk_toward_the_tour_and_the_letter_follows_the_policy():
+def test_from_on_the_chance_is_shrunk_toward_the_tour_and_the_letter_follows_the_policy(on):
     offer, facts = _line()
     old, _ = model.fit(offer, facts, BEFORE)
     f, reason = model.make_forecast(offer, facts, AFTER)
@@ -84,7 +98,7 @@ def test_from_on_the_chance_is_shrunk_toward_the_tour_and_the_letter_follows_the
     assert sum(f['p_' + s] for s in ('over', 'under', 'push')) == pytest.approx(1)
 
 
-def test_every_line_keeps_a_letter_or_lean_and_the_side_can_follow_the_tour():
+def test_every_line_keeps_a_letter_or_lean_and_the_side_can_follow_the_tour(on):
     # 6 of 10 past matches with a tie-break: live says Over 0.5; the men's tour has one in ~33% of matches
     offer, facts = _line('tie_breakers_played', (1, 1, 1, 1, 1, 1, 0, 0, 0, 0))
     old, _ = model.make_forecast(offer, facts, BEFORE)
@@ -93,7 +107,7 @@ def test_every_line_keeps_a_letter_or_lean_and_the_side_can_follow_the_tour():
     assert old['grade'] and f['grade'] in ('A+', 'A', 'A-', 'B+', 'B', policy.LEAN)
 
 
-def test_set1_challenger_and_wta_use_their_tour_pmf_best_of_5_and_open_counts_unchanged():
+def test_set1_challenger_and_wta_use_their_tour_pmf_best_of_5_and_open_counts_unchanged(on):
     offer, facts = _line('games_won', (6, 6, 4, 6, 7, 3, 6, 6), line=4.5, scope='set1', comp='atp_challenger')
     f, _ = model.make_forecast(offer, facts, AFTER)
     assert f['distribution'] == 'finite-score-population-shrink'
@@ -113,7 +127,7 @@ def test_set1_challenger_and_wta_use_their_tour_pmf_best_of_5_and_open_counts_un
     assert after['p_over'] == before['p_over']
 
 
-def test_soccer_is_untouched():
+def test_soccer_is_untouched(on):
     offer, facts = fixture('soccer')
     offer['start'] = facts['event']['start'] = START
     a, _ = model.make_forecast(offer, facts, BEFORE)
@@ -129,7 +143,7 @@ def test_pop_shrink_flag_keeps_its_own_tag_after_from(monkeypatch):
     assert f['pop_shrink'] == g['pop_shrink'] == {'version': 'tp-shrink-1', 'k': 40}
 
 
-def test_saved_rows_made_before_from_never_change(tmp_path, monkeypatch):
+def test_saved_rows_made_before_from_never_change(tmp_path, monkeypatch, on):
     """A forecast saved before FROM stays byte for byte in forecasts.db (and so in the record); the same offer re-published
     after FROM is a NEW row (its own id) carrying ts-1."""
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))

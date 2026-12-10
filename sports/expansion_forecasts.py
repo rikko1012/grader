@@ -504,8 +504,8 @@ def fit(offer, facts, now):
         model = 'thin-history-population-prior-finite'
     elif support is not None and sport == 'tennis' and (shrink := thin_tennis.shrink_prior(
             ident.get('competition'), context.get('best_of'), scope, stat, support, now)) is not None:
-        # tp-shrink-1 (TENNIS_POP_SHRINK=1, default off) / ts-1 (tennis-sample-1210: forecasts made from
-        # TENNIS_SAMPLE_FROM on, rollback TENNIS_SAMPLE=0): K tour pseudo-matches instead of one uniform pseudo-match
+        # tp-shrink-1 (TENNIS_POP_SHRINK=1, default off) / ts-1 (tennis-sample-1210, TENNIS_SAMPLE=1, default off: forecasts
+        # made from TENNIS_SAMPLE_FROM on): K tour pseudo-matches instead of one uniform pseudo-match
         mass = thin_tennis.mass(values, support, shrink[0], shrink[1])
         model = 'finite-score-population-shrink'
     elif support is not None:

@@ -103,10 +103,15 @@ def shrink_on():
 # starting Nov 18-30, 1,979 props / 359 matches; log-loss grid 0..1280 bracketed); holdout Dec 1-9 (1,571 props / 293
 # matches): Brier 0.2492 -> 0.2363 (match CI of the difference -0.019..-0.006), log loss 0.7030 -> 0.6669, every graded
 # prop 57.5% -> 60.2% (+2.7 pts, CI +0.6..+4.7), non-Lean letters 55.1% (827) -> 60.9% (1,106; opt Underdog break-even)
-# / 61.4% (844; pes) - every frozen check passed. Every prop keeps a letter or Lean; letters come from the policy as before.
-# The side follows the population at the line far more often (holdout Over share per stat: sets won 100%, set-1 games
-# won 97%, sets played 2%, tie-breaks 0%). Best of 5: no pmf, unchanged. Forecasts made before FROM are never re-made
-# (publish inserts by id; rows are never rewritten). Rollback TENNIS_SAMPLE=0 (byte-identical to the previous release).
+# / 61.4% (844; pes) under two ASSUMED Underdog break-even bounds - every frozen check passed. BUT the export carries no
+# per-side Underdog multipliers, and a post-hoc check on the only settled rows that have them (snap_1128, Nov 17-28, 315
+# props / 68 matches, live letters reproduced 315 / 315) put ts-1's letters at 45-57 (44.1%, 102) vs live 93-83 (52.8%,
+# 176): -8.7 pts, match CI -18.0..+1.1. The letter-selection part is therefore NOT shown at the payouts members get, so
+# ts-1 is DEFAULT OFF: TENNIS_SAMPLE=1 turns it on (owner call), for forecasts made at or after TENNIS_SAMPLE_FROM
+# (default TENNIS_SAMPLE_FROM_DEFAULT). Every prop keeps a letter or Lean; letters come from the policy as before. The side
+# follows the population at the line far more often (holdout Over share: sets won 100%, set-1 games won 97%, sets played
+# 2%, tie-breaks 0%). Best of 5: no pmf, unchanged. Forecasts made before FROM are never re-made (publish inserts by id;
+# rows are never rewritten). Unset / TENNIS_SAMPLE=0: byte-identical to the previous release.
 SAMPLE_VERSION = 'ts-1'
 TENNIS_SAMPLE_FROM_DEFAULT = "2026-12-11T00:00:00Z"
 
@@ -127,10 +132,10 @@ def sample_from():
 
 
 def sample_on(now):
-    """ts-1 applies to a forecast made at `now`: TENNIS_SAMPLE not switched off (default ON) and now >= sample_from()."""
+    """ts-1 applies to a forecast made at `now`: TENNIS_SAMPLE=1 (default OFF - see above) and now >= sample_from()."""
     import os
     from .contracts import parse_utc
-    if os.environ.get('TENNIS_SAMPLE', '1').strip().lower() in ('0', 'false', 'off', 'no'):
+    if os.environ.get('TENNIS_SAMPLE', '').strip().lower() not in ('1', 'true', 'on', 'yes'):
         return False
     try:
         return now is not None and parse_utc(now) >= sample_from()
