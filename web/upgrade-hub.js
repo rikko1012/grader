@@ -1114,14 +1114,16 @@ export function mount(C) {
   async function loadExtra() {
     const b=H.book;if(!isExtra(b))return;
     /* a sport the server counted 0 for is skipped; a sport with no count yet is still read (a feed blip never drops the member to All) */
-    const p=EXTRA.find(x=>x.id===b),sports=allowed().filter(s=>p.sports.includes(s)&&H.bookLines?.[b]?.[s]!==0);
+    /* health-6 (qa-1210): only the sport tab on screen (All = every sport this member has). A DraftKings click on the NFL tab read the
+       NBA DraftKings board too (16.5 MB); a sport switch reloads through load() -> loadExtra() */
+    const p=EXTRA.find(x=>x.id===b),sports=visibleSports().filter(s=>p.sports.includes(s)&&H.bookLines?.[b]?.[s]!==0),want=b+'|'+sports.join(',');
     if(!sports.length){H.book='all';H.extraState=null;H.extraRecs=[];paintBoard();return;}   // counted empty here: back to All, never an error
-    if(H.extraState?.book!==b){H.extraState={book:b,state:'loading'};H.extraRecs=[];paintBoard();}
+    if(H.extraState?.book!==b||H.extraState?.want!==want){H.extraState={book:b,want,state:'loading'};H.extraRecs=[];paintBoard();}
     const res=await Promise.allSettled(sports.map(s=>api('book-board?sport='+encodeURIComponent(s)+'&book='+encodeURIComponent(b))));
-    if(H.book!==b)return;
+    if(H.book!==b||H.extraState?.want!==want)return;   // the member moved to another book or sport tab: this read is not what is on screen
     const docs=res.filter(x=>x.status==='fulfilled').map(x=>x.value),states=docs.map(d=>d.feed?.state);
     H.extraRecs=docs.flatMap(d=>Array.isArray(d.records)?d.records:[]);
-    H.extraState={book:b,state:!docs.length?'error':states.includes('ok')?'ok':states.find(x=>x&&x!=='not_offered')||'empty',at:docs.map(d=>d.feed?.at).filter(Boolean).sort().pop()||null,...(docs.some(d=>d.platforms?.[b]?.graded)?{graded:true}:{})};   /* dfs-1 */
+    H.extraState={book:b,want,state:!docs.length?'error':states.includes('ok')?'ok':states.find(x=>x&&x!=='not_offered')||'empty',at:docs.map(d=>d.feed?.at).filter(Boolean).sort().pop()||null,...(docs.some(d=>d.platforms?.[b]?.graded)?{graded:true}:{})};   /* dfs-1 */
     paintBoard();
   }
   /* an extra book's line in the full card (audit 2026-11-05 A2/B4): its own prices and Grader's read at this line, above the research */
