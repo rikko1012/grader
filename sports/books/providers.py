@@ -24,9 +24,9 @@ BOOKS = ("draftkings", "fanduel", "betmgm", "caesars", "betrivers", "bovada", "u
 ROUTES = {"draftkings": ("oddspapi",), "fanduel": ("fanduel", "oddspapi"), "betmgm": ("oddspapi",),
           "caesars": ("oddspapi",), "betrivers": ("betrivers", "oddspapi"), "bovada": ("bovada",)}
 ROUTES.update(unibet_au=("unibet_au",), pointsbet_au=("pointsbet_au",))
-# Hard Rock Bet (more-books-1209): registered when SPORTS_HARDROCK is on (default ON since books-on-1209; read at import, the
-# worker's start), so with SPORTS_HARDROCK=0 PROVIDERS / BOOKS / ROUTES - and every health / ops table built from them - are
-# exactly main's.
+# Hard Rock Bet (more-books-1209): registered only with SPORTS_HARDROCK=1 (default OFF since hardrock-1210 - its API refused
+# the Render service with HTTP 403; read at import, the worker's start), so with it unset PROVIDERS / BOOKS / ROUTES - and
+# every health / ops table built from them - are exactly main's and the worker sends Hard Rock no request.
 if hardrock.enabled():
     PROVIDERS["hardrockbet"] = hardrock.HardRock()
     BOOKS += ("hardrockbet",)

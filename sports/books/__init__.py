@@ -46,15 +46,19 @@ SOURCES = {
 
 
 def hardrock_on(env=None):
-    """SPORTS_HARDROCK - collect Hard Rock Bet (books/hardrock.py). Default ON since books-on-1209 (owner 2026-12-09: "Turn
-    on all these we are partnered with all DFS & sports books"); "0" (any value but "1") is the rollback: nothing is
-    registered and every table is exactly main's. The ONE reader of the flag (hardrock.enabled and SOURCES below use it)."""
+    """SPORTS_HARDROCK - collect Hard Rock Bet (books/hardrock.py). Default OFF again since hardrock-1210: the books-on-1209
+    default (owner 2026-12-09: "Turn on all these we are partnered with all DFS & sports books") never collected a line on
+    Render - api.hardrocksportsbook.com answered every read from the service HTTP 403 (ops 2026-12-10: last_ok_at null,
+    failures 2, blocked), while the identical request from the owner's local machine (a US address) answered 200 on 2026-12-09
+    22:28Z. A refusal by the requester's address is never routed around, so the book is off until Hard Rock supplies a feed this
+    server may read. Only "1" turns it on (today's collector, unchanged); unset / anything else = off: nothing is registered
+    and every table is exactly main's. The ONE reader of the flag (hardrock.enabled and SOURCES below use it)."""
     env = __import__("os").environ if env is None else env
-    return (env.get("SPORTS_HARDROCK") or "1").strip() == "1"
+    return (env.get("SPORTS_HARDROCK") or "").strip() == "1"
 
 
 # Hard Rock Bet (books/hardrock.py, more-books-1209): listed ONLY when hardrock_on() (read at import, the worker's start), so
-# with SPORTS_HARDROCK=0 this table (key_state, manifests) is exactly main's. Shown in every row's book list; counted in the
+# with SPORTS_HARDROCK unset (the default since hardrock-1210) this table (key_state, manifests) is exactly main's. Shown in every row's book list; counted in the
 # board's market chance only with SPORTS_HARDROCK_COUNT=1 (market_view.display_books; default off - it moves letters).
 if hardrock_on():
     SOURCES["hardrockbet"] = {"key_env": None, "verified": True, "consensus": False}
