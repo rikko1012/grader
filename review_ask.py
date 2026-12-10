@@ -10,7 +10,7 @@ The ask offers no incentive of any kind and the reviews page keeps every rule of
 How often: once per won-slip event. Showing it records asked_at (prefs.reviewAsk in workspace member_state, server-side so it
 holds on every device); only a slip whose last settlement was recorded after that can ask again, and never the same slip twice. "Not
 now" starts a 30-day quiet period ("Leave a review" counts as shown). A member with a review is never asked. Only the newest
-SLIPS_SCAN slips are read (pending ones included), so a win older than those is not seen (the newest won one is).
+SLIPS_SCAN (2,000) slips are read - a member's whole history, so every previous win counts (owner 2026-12-10).
 
 Cost (700 members at once): every answer first checks the reviewer ids in memory (read once per review write and shared by every
 member), so a member with a review answers {"ask": false} at once and one member's review never clears anyone else's cached answer.
@@ -34,7 +34,8 @@ from datetime import datetime, timezone
 
 PREF_KEY = "reviewAsk"                  # workspace_store.SERVER_PREFS: carried over when a page saves its own prefs
 COOLDOWN_S = 30 * 86400
-SLIPS_SCAN = 50                         # newest non-scratch slips read on a cold answer (pending ones take room in it too)
+SLIPS_SCAN = 2000                       # newest non-scratch slips read on a cold answer: a member's whole slip history (owner 2026-12-10:
+                                        # "make sure it's previous won slips also"); same window as the My Picks record (RECORD_SCAN)
 ASKED_KEEP = 20                         # slip ids remembered as already asked
 CACHE_MAX = 8192
 CACHE_TTL = 900
