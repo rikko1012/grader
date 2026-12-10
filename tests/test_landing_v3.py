@@ -1083,3 +1083,25 @@ def test_round7_frame_count_line_and_how_it_works_fragments(srv, monkeypatch):
     ph = re.search(r'<p class="ph-pr"><b>([\d.]+)%</b><i class="gb (\w+)">([^<]+)</i></p>', s)
     assert f'<i class="gb {ph.group(2)}">{ph.group(3)}</i><b>{ph.group(1)}%</b>' in how          # the phone row's own values
     assert '<span class="bl">00.0%</span>' in how and "every sport on the board." in how
+
+
+def test_site_icons_are_served_on_any_host_and_linked_from_every_landing(srv, monkeypatch):
+    """favicon-1210: Google showed a grey globe for propsgrader.com (/favicon.ico was a 404 JSON). The brand mark (blue square, '1T')
+    is served signed out on any host and every landing template links it."""
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    httpd.daemon_threads = True
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        for path, (_, ct) in server.SITE_ICONS.items():
+            st, h, body = get(httpd.server_address[1], path)
+            assert st == 200 and h["content-type"] == ct and len(body) > 100, path
+            assert "max-age" in h.get("cache-control", ""), path
+        st, h, body = get(httpd.server_address[1], "/favicon.ico")
+        assert body[:4] == b"\x00\x00\x01\x00"                                   # a real ICO, not JSON
+        st, h, body = get(httpd.server_address[1], "/site.webmanifest")
+        assert json.loads(body)["icons"][0]["src"] == "/icon-192.png"
+    finally:
+        httpd.shutdown()
+    for name in ("landing-story.html", "landing.html", "landing-demo.html"):
+        s = (server.WEB / "v3" / name).read_text(encoding="utf-8")
+        assert s.count('rel="icon" href="/favicon.ico"') == 1 and 'rel="apple-touch-icon"' in s, name

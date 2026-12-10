@@ -40,10 +40,10 @@ ROOT = landing_v3.ROOT
 # 2026-12-01 landing-pro: landing-story.html gained the <!--if:PRO--> / <!--if:NOPRO--> blocks of the upgrade pass; with
 # SCOUT_LANDING_PRO=0 its page is the prior one byte for byte (tests/test_landing_pro.py pins that page's hash).
 PINNED = {
-    "web/v3/landing-story.html": "0c414f028f656fa0", "web/v3/landing-story.css": "43e9933eb88c331a",
+    "web/v3/landing-story.html": "3ea807a7e7a662dd", "web/v3/landing-story.css": "43e9933eb88c331a",
     "web/v3/landing-story.js": "ad9c5de4d2e1f07d", "web/v3/landing-hero.css": "7eca23e52fc0fc5b",
     "web/v3/landing-hero.js": "0a5af0dc96e11888", "web/v3/landing-features.css": "2b89da07a8d4d7e9",
-    "web/v3/landing-features.js": "db64d649264cab0b", "web/v3/landing.html": "f956c05c5455aefd",
+    "web/v3/landing-features.js": "db64d649264cab0b", "web/v3/landing.html": "7b830ddec08d2996",
     "web/v3/landing-page.css": "19ce683559008abc", "web/v3/landing-page.js": "62f116f87fbd7bde",
     "web/v3/landing-fallback.json": "e0d34723c2a983e8", "web/landing.html": "54471edaaa9771e4",
 }

@@ -268,6 +268,11 @@ def test_model_forward_writes_identical_forecasts_with_and_without_the_new_index
     # already written, so only its own counters differ (test_ro1 pins forecasts + board with the capture off and on)
     for o in (out_new, out_old):
         o["leagues"]["nba"].pop("shadow_ro1", None)
+        # sd-1209: the sm-2 shadow is change-only too - the second run into the shared shadow.db stores its unchanged
+        # rows once (written -> unchanged); everything else in the shadow summary must still match
+        for k, v in o["leagues"]["nba"].items():
+            if k.startswith("shadow") and isinstance(v, dict):
+                v.pop("written", None), v.pop("unchanged", None)
     lg_new, lg_old = strip(out_new["leagues"]["nba"]), strip(out_old["leagues"]["nba"])
     assert lg_new == lg_old and sum(lg_new["written"].values()) == len(new_rows)
     old.close()

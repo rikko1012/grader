@@ -184,8 +184,62 @@ def db(path=None):
     con.execute("CREATE TABLE IF NOT EXISTS shadow_meta (key TEXT PRIMARY KEY, value TEXT)")
     # per-event progress of settle() (2026-11-08): what the event's scoring read when it last ran in full
     con.execute("CREATE TABLE IF NOT EXISTS shadow_events (event_id TEXT PRIMARY KEY, sig TEXT)")
+    # sd-1209 (storage): the content of the LATEST row per (model, offer revision) - a small table of its own, so the
+    # unchanged check never reads shadow_forecasts (no index on offer_record_id there, and none is added to that file)
+    con.execute("""CREATE TABLE IF NOT EXISTS shadow_last (model_version TEXT NOT NULL, offer_record_id TEXT NOT NULL,
+        content_sha TEXT NOT NULL, shadow_id TEXT NOT NULL, forecast_at TEXT, confirmed_at TEXT,
+        PRIMARY KEY (model_version, offer_record_id))""")
     con.commit()
     return con
+
+
+# ------------------------------------------------------------------------------------------- sd-1209 unchanged rows
+# Every forward run (every 30 min) re-made each shadow forecast and, with forecast_at in shadow_id, stored it again in
+# full (PMF JSON up to 671 values + the inputs-table copy) even when nothing changed. sm-1 itself stores a forecast
+# made again from unchanged inputs ONCE (the canonical store's "unchanged" rule); sd-1209 applies the same rule to
+# the shadows: a row whose stored content (every column except shadow_id and forecast_at, plus its inputs-table row
+# except shadow_id) equals the LATEST row of the same (model_version, offer revision) is not written again - only
+# shadow_last's confirmed_at moves. A -> B -> A is three rows (compared with the latest row only, as the canonical store
+# does). Rows already stored are never touched. The held-out scores (A6 3, A11 5, A12 5: last pre-start row per (game,
+# player, stat, line)) read identical values; gate F's unit is a distinct settled prop (REGISTER 7), so the shadow
+# scorecard counts one row per distinct forecast from shadow_meta 'dedupe_since' on, like sm-1's (rows before it stay
+# one per run). Off: SPORTS_SHADOW_DEDUPE=0 (a row every run, as before).
+def dedupe_on():
+    return os.environ.get("SPORTS_SHADOW_DEDUPE", "1").strip().lower() in _ON
+
+
+def _content_sha(row, inputs):
+    """sha of a shadow row's stored content: every column except shadow_id (0) and forecast_at (10), plus the inputs
+    row except its shadow_id (0)."""
+    body = [list(row[1:10]) + list(row[11:]), [list(x[1:]) for x in inputs]]
+    return hashlib.sha256(json.dumps(body, separators=(",", ":"), default=str).encode("utf-8")).hexdigest()[:32]
+
+
+def put_row(con, row, inputs=()):
+    """Write one shadow_forecasts row (the 24-column tuple every recorder builds, shadow_id first, model_version 2nd,
+    offer_record_id 8th, forecast_at 11th) and its inputs rows [(table, tuple)], unless the latest row of the same
+    (model_version, offer revision) has the same content. -> True when written. The caller commits (one transaction
+    per market, the inputs and shadow_last rows with it). shadow_last is kept current with the switch off too, so
+    switching it back on never compares with a row that is no longer the latest (on A, off B, on A = A stored again)."""
+    on = dedupe_on()
+    sha = _content_sha(row, [t for _, t in inputs])
+    mv, rid, at = row[1], row[7], row[10]
+    if on and rid is not None:
+        last = con.execute("SELECT content_sha FROM shadow_last WHERE model_version = ? AND offer_record_id = ?",
+                           (mv, rid)).fetchone()
+        if last is not None and last[0] == sha:
+            con.execute("UPDATE shadow_last SET confirmed_at = ? WHERE model_version = ? AND offer_record_id = ? "
+                        "AND (confirmed_at IS NULL OR confirmed_at < ?)", (at, mv, rid, at))
+            return False
+    con.execute("INSERT OR IGNORE INTO shadow_forecasts VALUES (" + ",".join("?" * len(row)) + ")", row)
+    for table, vals in inputs:
+        con.execute(f"INSERT OR IGNORE INTO {table} VALUES (" + ",".join("?" * len(vals)) + ")", vals)
+    if rid is not None:
+        con.execute("INSERT OR REPLACE INTO shadow_last (model_version, offer_record_id, content_sha, shadow_id, "
+                    "forecast_at, confirmed_at) VALUES (?,?,?,?,?,?)", (mv, rid, sha, row[0], at, at))
+    if on:
+        con.execute("INSERT OR IGNORE INTO shadow_meta (key, value) VALUES ('dedupe_since', ?)", (at,))
+    return True
 
 
 # ------------------------------------------------------------------------------------------------------ recorder
@@ -196,7 +250,7 @@ class Recorder:
         self.league, self.hcon, self.forecast_at = league, hcon, forecast_at
         self.absences, self.statuses = absences or {}, statuses or {}
         self.art = load(league) if enabled() else None
-        self.written, self.skipped = 0, {}
+        self.written, self.skipped, self.unchanged = 0, {}, 0
         self.context, self.gdb = {}, None
         self.con = db(path) if self.art else None
         if self.con is not None:
@@ -258,14 +312,14 @@ class Recorder:
                 pol = grade_policy.apply(po, pu, sides, "unvalidated")
                 ev = events.get(o.event_id)
                 sid = _sha([VERSION, self.art["sha"], rid, self.forecast_at])[:24]
-                self.con.execute("INSERT OR IGNORE INTO shadow_forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,"
-                                 "?,?,?,?)",
-                                 (sid, VERSION, self.art["sha"], self.league, market, o.event_id, o.player_id, rid,
-                                  o.platform, o.line, self.forecast_at, ev.start_utc if ev else None, mean, po, pu, pp,
-                                  ",".join(sides), pol["chosen_side"], pol.get("chosen_p"), pol["band"],
-                                  json.dumps(vals, default=float), int(lo),
-                                  json.dumps([round(float(x), 12) for x in pmf]), sm1_p))
-                n += 1
+                if put_row(self.con, (sid, VERSION, self.art["sha"], self.league, market, o.event_id, o.player_id, rid,
+                                      o.platform, o.line, self.forecast_at, ev.start_utc if ev else None, mean, po, pu,
+                                      pp, ",".join(sides), pol["chosen_side"], pol.get("chosen_p"), pol["band"],
+                                      json.dumps(vals, default=float), int(lo),
+                                      json.dumps([round(float(x), 12) for x in pmf]), sm1_p)):
+                    n += 1
+                else:
+                    self.unchanged += 1                              # sd-1209: same content as its latest row
             self.con.commit()
             self.written += n
             return n
@@ -280,7 +334,8 @@ class Recorder:
         if self.con is not None:
             self.con.close()
         return {"model_version": VERSION, "artifact": (self.art or {}).get("sha"), "written": self.written,
-                "skipped": self.skipped, "enabled": enabled(), "markets": sorted((self.art or {}).get("markets", {}))}
+                "unchanged": self.unchanged, "skipped": self.skipped, "enabled": enabled(),
+                "markets": sorted((self.art or {}).get("markets", {}))}
 
 
 REPORT_MAX_AGE_H = 24
