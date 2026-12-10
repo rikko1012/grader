@@ -297,7 +297,8 @@ def test_layout3_soccer_and_tennis_profile(browser, env, expansion, monkeypatch,
     p.on("pageerror", lambda e: p.errors.append(str(e)))
     try:
         p.goto(env.url + "/#scout/board?sport=soccer")
-        for sport, words in (("soccer", ("Role and minutes", "Forward", "Minutes")), ("tennis", ("Surface and format", "Surface", "Hard"))):
+        # Tennis fixture has a surface but no format: the heading must not promise absent facts.
+        for sport, words in (("soccer", ("Role and minutes", "Forward", "Minutes")), ("tennis", ("Surface and player context", "Surface", "Hard"))):
             if sport == "tennis":
                 p.locator('#hub-sports [data-id="tennis"]').click()
                 p.wait_for_function("document.querySelector('#hub-rows').textContent.includes('Aces')")
