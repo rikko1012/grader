@@ -27,7 +27,8 @@ REAL_STD_OVER = "16111206"           # pp_nba.json: a real standard line the fee
 @pytest.fixture(autouse=True)
 def _flags(monkeypatch):
     for k in ('SOCCER_HALF_THIN_GUARD', 'TENNIS_HISTORY_DEPTH', 'SOCCER_GA_PRIOR', 'TENNIS_POP_SHRINK',
-              'TENNIS_THIN_LEAN_CAP', 'SOCCER_FM_ZERO_FILL', 'SOCCER_SA_INPUTS', 'TENNIS_UD_CHANCE_LETTER'):
+              'TENNIS_THIN_LEAN_CAP', 'SOCCER_FM_ZERO_FILL', 'SOCCER_SA_INPUTS', 'TENNIS_UD_CHANCE_LETTER',
+              'TENNIS_SAMPLE', 'TENNIS_SAMPLE_FROM'):
         monkeypatch.delenv(k, raising=False)
 
 

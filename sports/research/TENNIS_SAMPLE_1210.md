@@ -232,15 +232,24 @@ unset / 0 = byte-identical to the previous release), from `TENNIS_SAMPLE_FROM_DE
 `TENNIS_SAMPLE_FROM` overrides; an unparseable or zone-less value falls back to the default):
 `sports/expansion_thin_tennis.sample_on()` + `sports/expansion_forecasts.fit()` take the existing tp-shrink-1 path
 (SHRINK_POP, K = 40) for forecasts made at or after FROM; the forecast records `pop_shrink: {"version": "ts-1", "k": 40}`.
-Forecasts made before FROM are never re-made or rewritten (publish inserts new ids only;
-`sports/tests/test_tennis_sample_1210.py` pins both). Best-of-5 lines (no pmf), open counts, thin (n < 5) and component
+Stored rows made before FROM never change (publish inserts new ids only; settled props keep their pre-FROM forecast in
+the record), but publish re-forecasts every open offer on each run, so an offer still open at FROM gets a NEW ts-1 forecast
+(new id) and the board shows ts-1 for it from FROM on (corrected 2026-12-10 - the first wording said pre-FROM forecasts
+are "never re-made"; `sports/tests/test_tennis_sample_1210.py::test_saved_rows_made_before_from_never_change` pins exactly
+this). Best-of-5 lines (no pmf), open counts, thin (n < 5) and component
 lines, and soccer are unchanged. Why OFF although the frozen bar passed: the letter part of the bar rested on an
 assumption the real-multiplier check above contradicts, and letters / stakes change only through a tested rule.
 What would decide it: a forward or re-scored test of ts-1 letters at real Underdog multipliers (save the offered side's
 multiplier with each forecast or snapshot, then score ts-1 vs live letters per prop, match-grouped CI). Note for whoever
-turns it on: two real-clock tests (`sports/tests/test_offered_side_e2e_sports.py::test_model_under_on_a_standard_over_only_
-line_is_the_graded_side[tennis]` and `::test_goblin_over_only_keeps_the_feeds_side[tennis]`) fail with TENNIS_SAMPLE=1
-after FROM (their fixture's side follows the tour pmf); CI does not set the flag, so they pass as shipped.
+turns it on (corrected 2026-12-10 - the first wording named two tests in one file; measured on the pre-fix test files with
+`TENNIS_SAMPLE=1` in the test process): (i) FROM reached by the real clock but after the fixtures' fixed clocks
+(`TENNIS_SAMPLE_FROM=2026-12-10T00:00:00Z`): 17 cases in 2 files fail - `sports/tests/test_offered_side_e2e_sports.py`
+(`test_model_under_on_a_standard_over_only_line_is_the_graded_side[tennis]`, `test_goblin_over_only_keeps_the_feeds_side[tennis]`)
+and `sports/tests/test_wager_list_1203.py` (15 tennis cases of `test_soccer_tennis_full_path`); (ii) FROM also before the
+fixtures' clocks (`TENNIS_SAMPLE_FROM=2020-01-01T00:00:00Z`): 22 cases in 4 files - the above plus
+`test_exp_proj_1121.py` (2 tp-shrink-1 pins) and `test_expansion_elig_1204.py` (3 replay / pinned-id / defaults vs main).
+Those files and `test_audit1128_expmodel.py` now clear `TENNIS_SAMPLE` / `TENNIS_SAMPLE_FROM` with the other tennis flags,
+so they test the shipped default whatever the process env holds (all pass with both settings above).
 
 ### Saved before / after preview of the current tennis board
 

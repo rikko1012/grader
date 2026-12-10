@@ -163,3 +163,83 @@ def test_saved_rows_made_before_from_never_change(tmp_path, monkeypatch, on):
     assert new['pop_shrink']['version'] == 'ts-1' and new['made_at'] == AFTER
     (pub,) = model.attach('tennis', {'offers': [offer]})['forecasts'].values()
     assert pub['id'] == rows[1][0]
+
+
+# ---------------------------------------------------------------------------------------------------------------- tpay-1
+def _publish(tmp_path, monkeypatch, offer, facts, sub, now=BEFORE):
+    """publish() of one offer into its own data dir -> (saved id, saved payload dict, forecasts.json text)."""
+    monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path / sub))
+    monkeypatch.setattr(boards, 'board', lambda req: (200, {'offers': [offer]}))
+    monkeypatch.setattr(research, 'saved', lambda sport: {'players': {research.key(offer): facts}})
+    assert model.publish(offer['sport'], now)['published'] == 1
+    with model.connect(offer['sport']) as c:
+        (rid, payload), = [tuple(r) for r in c.execute('SELECT id, payload FROM forecasts')]
+    return rid, json.loads(payload), (boards.root(offer['sport']) / 'forecasts.json').read_text(encoding='utf-8')
+
+
+def _ud_line():
+    offer, facts = _line()
+    offer.update(variant='balanced', sides={'over': {'multiplier': 0.87}, 'under': {'multiplier': 1.08}})
+    return offer, facts
+
+
+def test_pc1_saves_the_offered_sides_real_payout_and_changes_nothing_else(tmp_path, monkeypatch):
+    """tpay-1: the saved tennis row carries the graded side's real multiplier, both sides' multipliers, the platform's line type
+    and the break-even graded against. make_forecast, the id, every other saved byte and the board publication are those of
+    TENNIS_PAYOUT_CAPTURE=0; the admin export returns the capture with the offer revision."""
+    from sports import expansion_settle as es
+    offer, facts = _ud_line()
+    made, _ = model.make_forecast(offer, facts, BEFORE)
+    assert model.PAYOUT_CAPTURE_KEY not in made                        # never part of make_forecast / the id
+    rid, saved, pub = _publish(tmp_path, monkeypatch, offer, facts, 'on')
+    g = policy.grade(made['p_side'], 'underdog', 'balanced', multiplier=0.87)
+    assert saved[model.PAYOUT_CAPTURE_KEY] == {'version': 'tpay-1', 'platform': 'underdog', 'line_type': 'balanced',
+                                               'side': 'over', 'multiplier': 0.87, 'multipliers': {'over': 0.87, 'under': 1.08},
+                                               'break_even': g.break_even}
+    assert saved['grade'] == g.letter == made['grade'] and rid == made['id']
+    assert g.break_even > policy.grade(made['p_side'], 'underdog', 'balanced', multiplier=1.0).break_even
+    (row,) = es.export('tennis')['rows']
+    assert row['offered_payout'] == saved[model.PAYOUT_CAPTURE_KEY] and row['offer_revision'] == offer['revision']
+    monkeypatch.setenv('TENNIS_PAYOUT_CAPTURE', '0')
+    rid_off, saved_off, pub_off = _publish(tmp_path, monkeypatch, offer, facts, 'off')
+    assert rid_off == rid and model.PAYOUT_CAPTURE_KEY not in saved_off
+    assert model.encode({k: v for k, v in saved.items() if k != model.PAYOUT_CAPTURE_KEY}) == model.encode(saved_off)
+    assert pub == pub_off and 'offered_payout' not in pub                  # the board publication never carries it
+    (row,) = es.export('tennis')['rows']
+    assert 'offered_payout' not in row and 'offer_revision' not in row
+
+
+def test_pc1_a_row_saved_before_pc1_keeps_its_bytes(tmp_path, monkeypatch):
+    offer, facts = _ud_line()
+    monkeypatch.setenv('TENNIS_PAYOUT_CAPTURE', '0')
+    rid, before, _ = _publish(tmp_path, monkeypatch, offer, facts, 'x')
+    monkeypatch.setenv('TENNIS_PAYOUT_CAPTURE', '1')
+    assert model.publish('tennis', '2026-12-10T23:30:00Z')['published'] == 1            # same id: INSERT OR IGNORE
+    with model.connect('tennis') as c:
+        rows = [(r[0], json.loads(r[1])) for r in c.execute('SELECT id, payload FROM forecasts')]
+    assert rows == [(rid, before)]
+
+
+def test_pc1_with_ts1_on_prizepicks_and_a_one_sided_demon(tmp_path, monkeypatch, on):
+    offer, facts = _line()
+    _, saved, _ = _publish(tmp_path, monkeypatch, offer, facts, 'ts1', now=AFTER)
+    assert saved['pop_shrink']['version'] == 'ts-1' and saved[model.PAYOUT_CAPTURE_KEY]['multiplier'] == 1.0
+    offer, facts = _line()
+    offer.update(platform='prizepicks', variant='standard', sides={'over': {'multiplier': None}, 'under': {'multiplier': None}})
+    _, saved, _ = _publish(tmp_path, monkeypatch, offer, facts, 'pp')
+    assert saved[model.PAYOUT_CAPTURE_KEY] == {'version': 'tpay-1', 'platform': 'prizepicks', 'line_type': 'standard',
+                                               'side': 'over', 'multiplier': None, 'multipliers': {'over': None, 'under': None},
+                                               'break_even': policy.grade(.9, 'prizepicks', 'standard').break_even}
+    offer, facts = _line()
+    offer.update(platform='prizepicks', variant='demon', sides={'over': {'multiplier': None}})
+    _, saved, _ = _publish(tmp_path, monkeypatch, offer, facts, 'demon')
+    assert saved['letter_basis'] == 'chance_payout_unknown'
+    assert saved[model.PAYOUT_CAPTURE_KEY] == {'version': 'tpay-1', 'platform': 'prizepicks', 'line_type': 'demon', 'side': 'over',
+                                               'multiplier': None, 'multipliers': {'over': None}, 'break_even': None}
+
+
+def test_pc1_soccer_is_not_captured(tmp_path, monkeypatch):
+    offer, facts = fixture('soccer')
+    offer['start'] = facts['event']['start'] = START
+    _, saved, _ = _publish(tmp_path, monkeypatch, offer, facts, 'soccer')
+    assert model.PAYOUT_CAPTURE_KEY not in saved

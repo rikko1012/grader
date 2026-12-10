@@ -195,6 +195,47 @@ def ud_chance_letter_on():
     return os.environ.get('TENNIS_UD_CHANCE_LETTER', '0') == '1'
 
 
+# tpay-1 (tennis-sample-1210): the offered side's REAL payout saved on each new tennis forecast, so letters can be scored at the
+# payout members get (the admin export carried no per-side multiplier or line type; ts-1's letter check could only bound
+# them). Record only: publish() adds it to the row it saves (make_forecast's output and the forecast id never include it)
+# and leaves it out of the board publication, so ids, letters, stakes, sides and the board are byte-identical; the offer
+# revision (inside the id) already pins these exact prices. A row saved before tpay-1 keeps its bytes (INSERT OR IGNORE by
+# id). Rollback TENNIS_PAYOUT_CAPTURE=0 (no capture: saved payloads exactly as before).
+PAYOUT_CAPTURE_VERSION = 'tpay-1'
+PAYOUT_CAPTURE_KEY = 'offered_payout'
+
+
+def payout_capture_on():
+    import os
+    return os.environ.get('TENNIS_PAYOUT_CAPTURE', '1').strip() != '0'
+
+
+def offered_payout(offer, forecast):
+    """{'version', 'platform', 'line_type', 'side', 'multiplier', 'multipliers', 'break_even'} of the forecast's graded
+    side: the platform's line type (Underdog line_type / PrizePicks odds_type, as the offer row carries it), the side's
+    payout multiplier and both sides' (None = not published, e.g. PrizePicks), and the break-even the policy grades that
+    side against (the same policy.grade inputs make_forecast uses; None = payout unknown)."""
+    sides = offer.get('sides') or {}
+
+    def mult(s):
+        v = (sides.get(s) or {}).get('multiplier')
+        return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    side = forecast['side']
+    variant = offer.get('variant') or 'unknown'
+    be = policy.grade(forecast['p_side'], offer['platform'], variant, multiplier=(sides.get(side) or {}).get('multiplier'))
+    return {'version': PAYOUT_CAPTURE_VERSION, 'platform': offer.get('platform'), 'line_type': variant, 'side': side,
+            'multiplier': mult(side), 'multipliers': {s: mult(s) for s in ('over', 'under') if s in sides},
+            'break_even': be.break_even}
+
+
+def with_payout(offer, forecast):
+    """The forecast publish() saves: tpay-1 adds offered_payout to a new tennis row (flag on); everything else unchanged.
+    make_forecast's output and the forecast id never include it."""
+    if offer.get('sport') != 'tennis' or not payout_capture_on():
+        return forecast
+    return {**forecast, PAYOUT_CAPTURE_KEY: offered_payout(offer, forecast)}
+
+
 HALF_GUARD_VERSION = 'half-thin-guard-1'
 
 
@@ -780,7 +821,8 @@ def publish(sport, now=None, budget_s=8):
             key = offer_key(offer)
             if not full:
                 c.execute('INSERT OR IGNORE INTO forecasts VALUES (?,?,?,?,?,?)',
-                          (forecast['id'],key,ident['competition'],ident['event_id'],offer['start'],encode(forecast)))
+                          (forecast['id'],key,ident['competition'],ident['event_id'],offer['start'],
+                           encode(with_payout(offer, forecast))))     # tpay-1: record only (tennis, TENNIS_PAYOUT_CAPTURE)
             # Reuse the original issuance time; repeated runs never rewrite it.
             got = c.execute('SELECT payload FROM forecasts WHERE id=?',(forecast['id'],)).fetchone()
             if got is None:             # store at its hard stop: a forecast that was never saved is not published
@@ -790,7 +832,7 @@ def publish(sport, now=None, budget_s=8):
             if 'archived' in frozen:    # slimmed rows are of started events only - never on the board
                 counts['archived_conflict'] = counts.get('archived_conflict',0)+1
                 continue
-            current[key] = {k:v for k,v in frozen.items() if k != 'inputs'}
+            current[key] = {k:v for k,v in frozen.items() if k not in ('inputs', PAYOUT_CAPTURE_KEY)}
         c.commit()
     path = boards.root(sport)/'forecasts.json'
     eligible = {offer_key(o) for o in board['offers']}

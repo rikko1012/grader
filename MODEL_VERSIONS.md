@@ -19,7 +19,17 @@
   played 2% Over, tie-breaks 0% Over); full-match games played fell 51.7% -> 47.1% on holdout. Board preview (15:27Z Dec 10,
   87 graded member lines, real multipliers): A+ 17 -> 4, non-Lean letters 38 -> 28, every prop still a letter or Lean.
 - **Switch:** `TENNIS_SAMPLE=1` on the sports worker turns it on; unset / `0` = byte-identical forecasts to the previous
-  release. Forecasts made before FROM are never re-made.
+  release. Stored rows made before FROM never change (settled props keep them), but publish re-forecasts every open
+  offer each run, so offers still open at FROM get a new ts-1 forecast (new id) and the board shows ts-1 for them.
+  With `TENNIS_SAMPLE=1` set in a test process after FROM, tests failed on their old env lists (2 files / 17 cases at a
+  real-clock FROM; 4 files / 22 cases with FROM before the fixtures' clocks - TENNIS_SAMPLE_1210.md); the five expansion
+  test files that clear tennis flags now clear `TENNIS_SAMPLE` / `TENNIS_SAMPLE_FROM` too.
+- **tpay-1 (record only, same branch):** each new tennis forecast saves `offered_payout` (the graded side's real multiplier,
+  both sides' multipliers, the platform's line type, the break-even graded against) on the row publish() saves - never in
+  make_forecast's output or the id, left out of the board publication: ids, letters, stakes, sides and the board are
+  byte-identical. The admin export
+  (`/api/sports/admin/expansion/results`) returns it with `offer_revision`. Purpose: a forward test of ts-1 letters at
+  real payouts. Rollback `TENNIS_PAYOUT_CAPTURE=0`.
 
 ## combined-1204 status — containment vs projection (branch claude/combined-1204; NOT deployed)
 

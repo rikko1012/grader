@@ -18,7 +18,7 @@ from sports.tests.test_expansion_stats_1120 import facts_with
 @pytest.fixture(autouse=True)
 def _flags(monkeypatch):
     for k in ('SOCCER_FM_ZERO_FILL', 'SOCCER_FM_ZERO_SETTLE', 'SOCCER_SA_INPUTS', 'TENNIS_THIN_LEAN_CAP', 'TENNIS_POP_SHRINK', 'SOCCER_GA_PRIOR',
-              'TENNIS_UD_CHANCE_LETTER'):
+              'TENNIS_UD_CHANCE_LETTER', 'TENNIS_SAMPLE', 'TENNIS_SAMPLE_FROM'):
         monkeypatch.delenv(k, raising=False)
 
 

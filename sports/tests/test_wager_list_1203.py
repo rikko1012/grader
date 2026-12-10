@@ -109,7 +109,8 @@ def _exp_body(sport, shape, variant):
 @pytest.mark.parametrize("variant", ["standard", "goblin", "demon"])
 def test_soccer_tennis_full_path(sport, shape, variant, monkeypatch, tmp_path):
     for k in ('SOCCER_HALF_THIN_GUARD', 'TENNIS_HISTORY_DEPTH', 'SOCCER_GA_PRIOR', 'TENNIS_POP_SHRINK',
-              'TENNIS_THIN_LEAN_CAP', 'SOCCER_FM_ZERO_FILL', 'SOCCER_SA_INPUTS', 'TENNIS_UD_CHANCE_LETTER'):
+              'TENNIS_THIN_LEAN_CAP', 'SOCCER_FM_ZERO_FILL', 'SOCCER_SA_INPUTS', 'TENNIS_UD_CHANCE_LETTER',
+              'TENNIS_SAMPLE', 'TENNIS_SAMPLE_FROM'):
         monkeypatch.delenv(k, raising=False)
     want = expected(shape, variant)
     now = utc(datetime.now(timezone.utc).replace(microsecond=0))

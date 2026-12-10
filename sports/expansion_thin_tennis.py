@@ -110,8 +110,10 @@ def shrink_on():
 # ts-1 is DEFAULT OFF: TENNIS_SAMPLE=1 turns it on (owner call), for forecasts made at or after TENNIS_SAMPLE_FROM
 # (default TENNIS_SAMPLE_FROM_DEFAULT). Every prop keeps a letter or Lean; letters come from the policy as before. The side
 # follows the population at the line far more often (holdout Over share: sets won 100%, set-1 games won 97%, sets played
-# 2%, tie-breaks 0%). Best of 5: no pmf, unchanged. Forecasts made before FROM are never re-made (publish inserts by id;
-# rows are never rewritten). Unset / TENNIS_SAMPLE=0: byte-identical to the previous release.
+# 2%, tie-breaks 0%). Best of 5: no pmf, unchanged. Stored rows made before FROM never change (publish inserts by id; rows
+# are never rewritten), so settled props and their record keep their pre-FROM forecast - BUT publish re-forecasts every
+# open offer on each run, so an offer still open at FROM gets a NEW ts-1 forecast (new id) and the board shows ts-1 for
+# it from FROM on. Unset / TENNIS_SAMPLE=0: byte-identical to the previous release.
 SAMPLE_VERSION = 'ts-1'
 TENNIS_SAMPLE_FROM_DEFAULT = "2026-12-11T00:00:00Z"
 
