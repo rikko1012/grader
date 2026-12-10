@@ -173,7 +173,7 @@ def test_fresh_batch_keeps_the_saved_market_filter(browser, env, monkeypatch):
         save_studio(p, studio)
         reopen(p, env)
         assert head_state(p) == "Historical"
-        assert "Markets: Kills" in p.locator('#hub-generated .h-batch-head p').inner_text()
+        assert "Markets: Kills" in p.locator('#hub-generated .h-batch-head p').text_content()   # inside the folded historical batch
         asked = []
         p.on("request", lambda r: asked.append(r.url) if "/api/upgrade/generate?" in r.url else None)
         p.locator('#hub-generated .h-batch-status [data-hub=fresh-batch]').click()

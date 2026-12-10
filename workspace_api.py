@@ -2991,6 +2991,38 @@ def _log_generated(srv, o, slips, now, source, table=None):
         traceback.print_exc()
 
 
+def ev_supported(srv, app, sports, ev_doc, horizon=None):
+    """audit-ev-1210: the slip-pool legs of `app` in `sports` that an EV slip may use right now - the same steps _generate takes for
+    an EV batch with no member filter (open: not starting within LEAD_S; then workspace_price_slips.positive_pool on this EV board).
+    The pool is read through the cache the generator and the background scan keep warm (the table it was built with when it is
+    current, so the read never rebuilds it). Counts only: the legs are not ranked, priced or changed here."""
+    from workspace_price_slips import positive_pool
+    now = datetime.now(timezone.utc)
+    legs = []
+    for sport in sports:
+        snap = _sport_snap(srv, sport)
+        if snap is None:
+            continue
+        hit = _SLIP_POOL.get(sport)
+        table = hit[1] if hit and hit[0] is snap["body"] else _slip_table(srv)
+        got = _slip_pool(srv, sport, table)
+        if got is None:
+            continue
+        for l in got[0]:
+            st = sq._ts(l["start"])
+            if l["book"] == app and st is not None and (st - now).total_seconds() >= sq.LEAD_S:
+                legs.append(l)
+    return positive_pool(legs, ev_doc, horizon=GEN_TTL if horizon is None else horizon)
+
+
+def ev_eligibility(app, rows, supported, size, sports):
+    """The one EV eligibility breakdown (ev_eligibility.breakdown) with the app's verified entry sizes."""
+    import ev_eligibility as ee
+    import workspace_ev as we
+    sizes = sorted({e["n"] for e in we.entries() if e["app"] == app})
+    return ee.breakdown(rows, supported, size, sports, sizes)
+
+
 def _generate(srv, o, ev_doc=None, log=True):
     now = datetime.now(timezone.utc)
     table = _slip_table(srv)
@@ -3033,6 +3065,15 @@ def _generate(srv, o, ev_doc=None, log=True):
     legs = _ranked(legs)
     b = sq.build(legs, dict(o, filtered=filtered))
     mine = [l for l in legs if l["book"] == o["platform"]]
+    ev_scope = None
+    if ev_doc is not None:
+        # audit-ev-1210: an EV batch is explained by the same breakdown the EV rows and ready slips show (priced -> beats the entry
+        # -> can go in a slip -> one per game -> no-repeat allocation), never by a count of a different pool
+        import ev_eligibility as ee
+        rows = [r for r in ev_doc.get("rows") or () if r.get("sport") in o["sports"]]
+        ev_scope = ev_eligibility(o["platform"], rows, mine, o["size"], ())["all"]
+        if b["shortage"]:
+            b["shortage"] = ee.shortage(ev_scope, o["size"], o["count"], o["no_repeat"], rules.LABEL.get(o["platform"], o["platform"])) or b["shortage"]
     markets = {}
     for leg in mine:
         if not sq.line_ok(leg, o.get("lines", "all")):
@@ -3045,6 +3086,7 @@ def _generate(srv, o, ev_doc=None, log=True):
            "pool": {"legs": len(mine), "matches": len({(l["sport"], l["event"]) for l in mine}), "excluded": why, "unavailable": missing, "snapshots": snaps,
                     "stages": _stages(o, stages, filtered_by_book, before_ev, legs, ev_doc is not None),
                     "eligible": _eligible(o, legs), "banded": bool(table and table.get("cells")),
+                    **({"ev": ev_scope} if ev_scope is not None else {}),
                     "markets": sorted(markets.values(), key=lambda x: (x["sport"], -x["legs"], x["stat"]))},
            "slips": [_wire_slip(s, srv, now) for s in b["slips"]], "shortage": b["shortage"], "search": b["search"]}
     if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
@@ -3085,6 +3127,11 @@ def get_ev_slips(h, srv, q, member, scratch, name):
     d = json.loads(body)
     if (d['app'],d['entry'],d['n']) != (o['platform'],o['entry_type'],o['size']):
         return h.send(400, {'error': 'Choose a verified payout and entry size.'})
+    # audit-ev-1210: only a leg with a book price can beat the entry, so an EV batch reads the sports this board prices; a CS2 or
+    # LoL box sent along removed nothing an EV slip could use, yet its AWPer-headshot count reached the shortage line on NBA
+    priced = {r.get('sport') for r in d.get('rows') or () if r.get('basis') == 'market'}
+    if any(s in priced for s in o['sports']):
+        o = dict(o, sports=tuple(s for s in o['sports'] if s in priced))
     key = ('ws_ev_slips', hashlib.sha256(body).hexdigest(), json.dumps(o,sort_keys=True))
     try:
         st, body = srv.shared(key, lambda: _generate(srv,o,d), ttl=GEN_TTL)

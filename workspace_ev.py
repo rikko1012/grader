@@ -345,6 +345,7 @@ def build(srv, p, allowed, now=None):
             memo[key] = ev_board.pickem_break_even(a, e, k, m, config=cfg)
         return memo[key]
     rows, model_rows, hidden, plays = [], [], {}, {a: 0 for a in APPS}
+    stale_newest = None
     for i, leg in enumerate(legs, 1):
         _yield(i)
         if not allowed.get(leg["sport"]):
@@ -376,6 +377,11 @@ def build(srv, p, allowed, now=None):
             continue
         if f["p"] is None:
             hidden[why] = hidden.get(why, 0) + 1
+            if why == "stale":                     # audit-ev-1210: when the newest of these old prices was checked (display only)
+                for d0 in f.get("dropped") or ():
+                    a = d0.get("age_s")
+                    if isinstance(a, (int, float)) and a == a and (stale_newest is None or a < stale_newest):
+                        stale_newest = a
             continue
         ev = None if be is None else fair.leg_ev(f["p"], be)
         if ev is not None and ev > 0:
@@ -395,7 +401,9 @@ def build(srv, p, allowed, now=None):
     src = cfg.get(app) or {}
     ents = entries()
     verified = {e["app"] for e in ents}
-    return {"as_of": wb._iso(now), "app": app, "app_label": APP_LABEL[app], "entry": entry, "n": n,
+    ages = [s["age_s"] for r in rows for s in r["sources"] if isinstance(s.get("age_s"), (int, float))]
+    as_of = wb._iso(now)
+    return {"as_of": as_of, "app": app, "app_label": APP_LABEL[app], "entry": entry, "n": n,
             "apps": [a for a in APPS if a in verified],
             "break_even": None if entry_be is None else round(entry_be, 6),
             "american": None if entry_be is None else round(payouts.american_of(entry_be)),
@@ -414,7 +422,25 @@ def build(srv, p, allowed, now=None):
                                                              "text": ev_board.hidden_banner(hidden)},
             # C17 (2026-11-30): only the sports this board prices (book legs or model-only legs); a member's soccer / tennis
             # access has no leg here and never reaches the Sport filter or the EV slip generator
-            "sports": sorted(s for s, v in allowed.items() if v and s in MARKET_SPORTS + MODEL_SPORTS)}
+            "sports": sorted(s for s, v in allowed.items() if v and s in MARKET_SPORTS + MODEL_SPORTS),
+            # audit-ev-1210: how old the newest book price is (a current one, and among prices left out as too old), seconds at
+            # as_of - the empty states say "checked N min ago" from these; no age limit is read or changed here
+            "freshness": {"newest_age_s": round(min(ages)) if ages else None,
+                          "stale_newest_age_s": None if stale_newest is None else round(stale_newest)},
+            "eligibility": _eligibility(srv, app, n, rows, allowed, as_of)}
+
+
+def _eligibility(srv, app, n, rows, allowed, as_of):
+    """audit-ev-1210: the one EV eligibility breakdown for this board (workspace_api.ev_eligibility), per Sport filter scope, so the
+    rows, the ready slips and Generate show the same counts before anything is generated. None when the slip pool cannot be read
+    (the page then shows the rows only, as before)."""
+    try:
+        import workspace_api as wa
+        sports = [s for s in MARKET_SPORTS if allowed.get(s)]
+        sup = wa.ev_supported(srv, app, sports, {"as_of": as_of, "rows": rows})
+        return wa.ev_eligibility(app, rows, sup, n, sports)
+    except Exception:                              # noqa: BLE001 - the count never breaks the board
+        return None
 
 
 ENTRY_WORD = {"power": "Power", "flex": "Flex", "standard": "Standard"}

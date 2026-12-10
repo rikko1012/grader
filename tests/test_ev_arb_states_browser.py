@@ -292,7 +292,7 @@ def test_expired_pair_is_never_listed_and_a_moved_price_names_the_leg(browser, e
         p.route('**/api/upgrade/market-tools', lambda r: r.fulfill(json=page_doc['d']))
         p.goto(env.url + '/#/arb')
         p.wait_for_selector('#hub-market-filters .h-market-filters')
-        p.wait_for_function("document.querySelector('#hub-market-results')?.innerText.includes('No arbitrage right now')")
+        p.wait_for_function("document.querySelector('#hub-market-results')?.textContent.includes('Prices too old')")
         assert p.locator('#hub-arb-section .h-pc-arb').count() == 0                         # expired: never listed
         shot(p, 'arb-expired-not-listed', size)
         page_doc['d'] = doc
