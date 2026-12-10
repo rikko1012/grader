@@ -8,8 +8,10 @@ exactly as before (the new paths give the unknown-route answer, no X-Robots-Tag 
 - canonical base: LANDING_PUBLIC_URL when it is a valid https origin, else https://propsgrader.com (never the Render host and
   never PUBLIC_URL, which stays the Whop sign-in origin);
 - X-Robots-Tag (one choke point, server.Handler._write_response): a public page (the signed-out landing at '/', the sport pages,
-  /reviews) is indexable on the canonical host only and sends 'noindex' on any other Host; every other answer (member board,
-  app pages, /admin, /api, /auth, previews, share links, errors) sends 'noindex' on every host; static files send nothing;
+  /reviews) is indexable on the canonical host only and sends 'noindex' on any other Host; every other answer written through
+  _write_response (member board, app pages, /admin, /api, /auth/me, previews, share links, errors) sends 'noindex' on every
+  host; static files send nothing. Redirects (Handler.redirect, e.g. /auth/login and the Whop callback's 302) do not pass the
+  hook and carry no tag: a 302 is never indexed and robots.txt disallows /auth/, so the callback stays byte-for-byte main's;
 - /robots.txt, /sitemap.xml (the public pages on the canonical host, stable lastmod), /favicon.ico, /apple-touch-icon.png,
   /icon-192.png, /icon-512.png, /site.webmanifest (icons drawn from the landing's own "1T" mark: scripts/seo_icons.py);
 - the landing gets JSON-LD (Organization, WebSite, SoftwareApplication, FAQPage from its own visible FAQ), icon links and a
@@ -248,7 +250,8 @@ def robots_txt():
                  # the public reviews page fills its list from /api/reviews?sort=..&page=.. in the browser: crawlers may fetch
                  # exactly that read (the longer rule wins over Disallow: /api/), never /api/reviews/me or any other /api/ path
                  "Allow: /api/reviews$", "Allow: /api/reviews?",
-                 # member app, sign-in, admin, API and preview paths (each answer also says noindex). The duplicate landing
+                 # member app, sign-in, admin, API and preview paths (their 200s also say noindex; redirects carry no tag and
+                 # are never indexed). The duplicate landing
                  # addresses (/lol, /sports, /index.html) are NOT blocked: a crawler has to fetch them to read their noindex and
                  # canonical (a blocked address can still be indexed as a bare link)
                  "Disallow: /api/", "Disallow: /admin", "Disallow: /auth/", "Disallow: /preview/", "Disallow: /alerts/",

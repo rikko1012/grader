@@ -5,7 +5,8 @@
   FAQPage = its own visible FAQ), icon links and footer links to the sport pages; /robots.txt, /sitemap.xml, the icons, the
   manifest and one public page per sport that is on;
 - X-Robots-Tag: public pages are indexable on the canonical host only (noindex on the Render host); member board, app, admin,
-  api, auth and preview answers are noindex on every host; static files carry none; a 304 carries the same header;
+  api, auth (/auth/me) and preview answers are noindex on every host; static files carry none; a 304 carries the same header;
+  redirects (/auth/login, the Whop callback's 302) carry no tag (never indexed; /auth/ is disallowed in robots.txt);
 - HEAD answers the public pages without a body (crawlers); everything else keeps http.server's 501;
 - SCOUT_SEO off: the new paths give the unknown-route answer, no X-Robots-Tag anywhere, HEAD is 501, the landing has none of it;
 - the sport pages: unique title / description / H1, canonical, BreadcrumbList, internal links, the Monthly checkout, no live
@@ -292,14 +293,17 @@ def test_sitemap_lists_only_public_pages_on_the_brand_domain(live):
     assert req(live, "/sitemap.xml")[2] == body                # stable: never 'now'
 
 
-# The sport pages' sources as of seo.CONTENT_DATE. A copy, template or style change moves the fingerprint: bump seo.CONTENT_DATE
-# to the day of the change and re-pin both here, so the sitemap's lastmod never goes stale silently.
-CONTENT_PIN = ("2026-12-10", "d2e83431be9a1aa6")
+# The sport pages' sources as of seo.CONTENT_DATE (seo copy, the landing's PRO_SPORTS markets / card lines and sport names, the
+# template and style). A change moves the fingerprint: bump seo.CONTENT_DATE to the day of the change and re-pin both here, so
+# the sport pages' lastmod never goes stale silently. (The landing's and /reviews' entries share the date but are not pinned:
+# the landing template changes with other releases.)
+CONTENT_PIN = ("2026-12-10", "568a6ffeb2699b07")
 
 
 def _sport_sources_fingerprint():
     import hashlib
-    parts = [json.dumps(seo.COPY, sort_keys=True, ensure_ascii=False), json.dumps(seo.CARD_BLURB, sort_keys=True, ensure_ascii=False)]
+    pro = {s: landing_v3.PRO_SPORTS[s] for s in seo.SPORT_PATHS}     # the market chips and card lines the sport pages print
+    parts = [json.dumps(x, sort_keys=True, ensure_ascii=False) for x in (seo.COPY, seo.CARD_BLURB, pro, landing_v3.LONG)]
     parts += [(seo.WEB / n).read_text(encoding="utf-8").replace("\r\n", "\n") for n in ("sport.html", "sport.css")]
     return hashlib.sha256("\x00".join(parts).encode("utf-8")).hexdigest()[:16]
 
