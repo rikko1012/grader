@@ -109,7 +109,8 @@ def test_flag_off_and_unset_are_the_same_server(monkeypatch):
 
 
 def test_landing_and_seo_copy_never_name_hard_rock():
-    for rel in ("web/landing.html", "web/v3/landing-story.js", "seo.py"):
-        p = ROOT / rel
-        if p.exists():
-            assert "hard rock" not in p.read_text(encoding="utf-8").lower(), rel
+    files = sorted(ROOT.glob("web/landing*.*")) + sorted(ROOT.glob("web/v3/landing*.*")) + [ROOT / "seo.py"]
+    files = [p for p in files if p.is_file()]
+    assert ROOT / "seo.py" in files and any(p.name == "landing.html" for p in files)     # the glob still finds the pages
+    for p in files:
+        assert "hard rock" not in p.read_text(encoding="utf-8", errors="replace").lower(), str(p.relative_to(ROOT))
