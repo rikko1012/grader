@@ -1,5 +1,38 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## ts-1 — tennis small-sample chances shrunk to the tour population (branch claude/tennis-sample-1210; PR only, NOT deployed; DEFAULT OFF)
+
+- **What:** tennis finite-score count lines (games / sets won / played, tie-breaks, set-1 games) with 5+ past matches printed
+  the player's own raw frequency (one uniform pseudo-match: 10 of 10 matches with a set won -> 97.0% A+ 3U). ts-1 uses the
+  existing tp-shrink-1 pmf `(count_k + 40 * pop_k) / (n + 40)` (`expansion_thin_tennis.SHRINK_POP`) for forecasts made at or
+  after `TENNIS_SAMPLE_FROM_DEFAULT = "2026-12-11T00:00:00Z"` (env `TENNIS_SAMPLE_FROM` overrides) when `TENNIS_SAMPLE=1`.
+  Letters come from the unchanged policy on the new chance; ua-1 stakes follow the letter. Record tag: forecast
+  `pop_shrink.version = "ts-1"`.
+- **Evidence (pre-registered, frozen e58dbfa1 before scoring; `sports/research/TENNIS_SAMPLE_1210.md`):** real offered
+  lines, one per prop, train Nov 18-30 (1,979 props / 359 matches) fixed K = 40; holdout Dec 1-9 (1,571 / 293):
+  Brier 0.2492 -> 0.2363 (match CI -0.019..-0.006), every graded prop 57.5% -> 60.2% (+2.7, CI +0.6..+4.7), non-Lean
+  letters 55.1% (827) -> 60.9% (1,106) / 61.4% (844) under two ASSUMED Underdog break-even bounds - the frozen bar passed.
+  Post-hoc, at REAL Underdog multipliers (snap_1128, Nov 17-28, 315 props / 68 matches): ts-1 letters 44.1% (102) vs live
+  52.8% (176), -8.7 pts (CI -18.0..+1.1). Letter selection is not shown at real payouts -> **default OFF** (owner call to
+  turn on). Real-payout holdout check (frozen 6b32e669, TENNIS_SAMPLE_1210.md section 6): only 128 holdout Underdog props /
+  29 matches / 2 full days have real multipliers anywhere readable (no route exports prod quotes.db) - below the frozen
+  sufficiency rule (150 matches, 100 live letters, 3 days) -> not scored, **stays OFF**. Candidate (a) (stake cap under N matches) FAILED and is not implemented.
+- **Watch (if turned on):** four stats go (nearly) one-sided on holdout (set-1 games won 97% Over, sets won 100% Over, sets
+  played 2% Over, tie-breaks 0% Over); full-match games played fell 51.7% -> 47.1% on holdout. Board preview (15:27Z Dec 10,
+  87 graded member lines, real multipliers): A+ 17 -> 4, non-Lean letters 38 -> 28, every prop still a letter or Lean.
+- **Switch:** `TENNIS_SAMPLE=1` on the sports worker turns it on; unset / `0` = byte-identical forecasts to the previous
+  release. Stored rows made before FROM never change (settled props keep them), but publish re-forecasts every open
+  offer each run, so offers still open at FROM get a new ts-1 forecast (new id) and the board shows ts-1 for them.
+  With `TENNIS_SAMPLE=1` set in a test process after FROM, tests failed on their old env lists (2 files / 17 cases at a
+  real-clock FROM; 4 files / 22 cases with FROM before the fixtures' clocks - TENNIS_SAMPLE_1210.md); the five expansion
+  test files that clear tennis flags now clear `TENNIS_SAMPLE` / `TENNIS_SAMPLE_FROM` too.
+- **tpay-1 (record only, same branch):** each new tennis forecast saves `offered_payout` (the graded side's real multiplier,
+  both sides' multipliers, the platform's line type, the break-even graded against) on the row publish() saves - never in
+  make_forecast's output or the id, left out of the board publication: ids, letters, stakes, sides and the board are
+  byte-identical. The admin export
+  (`/api/sports/admin/expansion/results`) returns it with `offer_revision`. Purpose: a forward test of ts-1 letters at
+  real payouts. Rollback `TENNIS_PAYOUT_CAPTURE=0`.
+
 ## combined-1204 status — containment vs projection (branch claude/combined-1204; NOT deployed)
 
 - **Containment (display / eligibility only, no model tag change):** ue-1204, cw-1204, cw-1204b (NFL / NBA, below) and

@@ -274,6 +274,10 @@ def export(sport, after=0, limit=EXPORT_MAX):
                    thin=bool(f.get("thin_model")), lean_cap=bool(f.get("lean_cap")),
                    actual=rv.get("actual"), outcome=rv.get("outcome"), known_at=rv.get("known_at"), reviewed=bool(rv),
                    participation=rv.get("participation"), settlement_scope=f.get("settlement_scope"))
+        if "offered_payout" in f:
+            # tpay-1 (tennis-sample-1210): the graded side's real payout / line type saved with the forecast (a forward test
+            # of letters at the payout members get); rows saved before tpay-1 carry neither key
+            row.update(offered_payout=f["offered_payout"], offer_revision=f.get("offer_revision"))
         rows.append(row)
     return {"sport": sport, "rows": rows, "next": got[-1]["rid"] if len(got) == limit else None}
 

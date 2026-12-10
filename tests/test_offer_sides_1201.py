@@ -245,7 +245,14 @@ def test_frozen_files_untouched():
     # arm behind EXPANSION_ELIG_UNPASSED_THIN (default OFF) - rules with no tested basis; failed tiers still held.
     # a93eb42b (combined-1204 review): elig-1 skips a doubles PASSED tier unless EXPANSION_ELIG_DOUBLES_ZERO=1 (default OFF, 0
     # games by design), and the default-OFF switches are opt-in (a blank value stays OFF).
-    reviewed = {"sports/expansion_forecasts.py": "fcb0fd5ed95dbd7b92717cd8f72d0386dce922ca",
+    # 1e5c4b7f (tennis-sample-1210, ts-1): fit() passes `now` to expansion_thin_tennis.shrink_prior (the tp-shrink-1 pmf, K 40,
+    # for tennis forecasts made from TENNIS_SAMPLE_FROM on, only with TENNIS_SAMPLE=1 - default OFF) and tags pop_shrink with
+    # shrink_version(); flag unset / 0 or a forecast made before FROM -> byte-identical to fcb0fd5e
+    # (sports/tests/test_tennis_sample_1210.py; evidence sports/research/TENNIS_SAMPLE_1210.md, frozen e58dbfa1 before scoring).
+    # f610bf7a (tennis-sample-1210, tpay-1): publish() saves offered_payout (the graded side's real multiplier / line type /
+    # break-even) on new tennis rows - record only: make_forecast and the id unchanged, left out of forecasts.json
+    # (TENNIS_PAYOUT_CAPTURE=0 -> saved payloads byte-identical to 1e5c4b7f; sports/tests/test_tennis_sample_1210.py).
+    reviewed = {"sports/expansion_forecasts.py": "f610bf7a0a468defa8540a1b942ab33ff0a8cd8e",
                 "sports/expansion_elig.py": "a93eb42b79365472e30e9cbd8f8183adba14266e",
                 # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
                 "cs2_scout.py": "c2a4c0a8ec360f8f50e547df2153e595d2c79caf",
