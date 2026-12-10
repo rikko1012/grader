@@ -41,10 +41,12 @@ ROOT = landing_v3.ROOT
 # SCOUT_LANDING_PRO=0 its page is the prior one byte for byte (tests/test_landing_pro.py pins that page's hash).
 # 2026-12-10 no-hitrate-1210 (owner rule: never "hit rate" on member pages or the landing): landing-story.js (the
 # history demo's note and the model-view step say "past results") and web/landing.html (hero alt, the rows lead, the card note).
+# 2026-12-10 audit repairs: exact app offer selection and PRO-only sport research disclosures.
+# The separate PRO-disabled template hash remains unchanged in test_landing_pro.py.
 PINNED = {
-    "web/v3/landing-story.html": "3ea807a7e7a662dd", "web/v3/landing-story.css": "43e9933eb88c331a",
+    "web/v3/landing-story.html": "63abe03448313d3f", "web/v3/landing-story.css": "68540e2be99b17f2",
     "web/v3/landing-story.js": "c66a8d06cd207e0d", "web/v3/landing-hero.css": "7eca23e52fc0fc5b",
-    "web/v3/landing-hero.js": "0a5af0dc96e11888", "web/v3/landing-features.css": "2b89da07a8d4d7e9",
+    "web/v3/landing-hero.js": "0190f8b1438ca90b", "web/v3/landing-features.css": "2b89da07a8d4d7e9",
     "web/v3/landing-features.js": "db64d649264cab0b", "web/v3/landing.html": "7b830ddec08d2996",
     "web/v3/landing-page.css": "19ce683559008abc", "web/v3/landing-page.js": "62f116f87fbd7bde",
     "web/v3/landing-fallback.json": "e0d34723c2a983e8", "web/landing.html": "186713915d26fd81",
