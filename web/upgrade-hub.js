@@ -1019,7 +1019,7 @@ export function mount(C) {
        empty), never "4,101 lines hidden by filters" (those were the other apps' lines, counted against this book's toggle) */
     if(isExtra(H.book)){
       const u=extraUnready();
-      if(u)return `<b class="h-empty-title" role="status">${u.text}</b>${u.loading?'':'<button data-hub="refresh">Refresh</button>'}`;
+      if(u)return `<b class="h-empty-title" role="status">${u.text}</b>${u.loading?'':u.none?'<button data-hub="book" data-id="all">Show all books</button>':'<button data-hub="refresh">Refresh</button>'}`;
     }
     const f=boardFilter(), base=tabLines();
     const hidden=base.filter(r=>(H.sport==='all'||r.sport===H.sport)&&!matches(r,f)).length;
@@ -1027,7 +1027,7 @@ export function mount(C) {
     const q=NEXT?String(H.q||'').trim():'',only=q&&!activeFilters()&&H.book==='all';
     if(hidden)return `<b class="h-empty-title">${hidden.toLocaleString()} ${hidden===1?'line':'lines'} hidden by ${only?`your search “${esc(q)}”`:q?'your search and filters':'filters'}</b><button data-hub="clear-filters">${only?'Clear search':'Clear filters'}</button>`;
     /* books-3: a book read ok with nothing on this tab says so, with the way back to every book */
-    if(isExtra(H.book)){const p=EXTRA.find(e=>e.id===H.book);return `<b class="h-empty-title">${esc(p?.label||H.book)} lists no lines for ${H.sport==='all'?'these games':esc(SPORTS[H.sport]||H.sport)} right now</b><button data-hub="book" data-id="all">Show all books</button>`;}
+    if(isExtra(H.book))return `<b class="h-empty-title">${noLinesText()}</b><button data-hub="book" data-id="all">Show all books</button>`;
     const read=visibleSports().filter(s=>R.boards[s]?.at);
     if(read.length&&read.every(s=>R.boards[s].error))return '<b class="h-empty-title">The last refresh did not complete</b><button data-hub="refresh">Try again</button>';
     return '<b class="h-empty-title">No current lines</b><button data-hub="refresh">Refresh</button>';
@@ -1058,7 +1058,7 @@ export function mount(C) {
     $('hub-table').tHead.innerHTML=headHtml(H.showEdge);$('hub-table').classList.toggle('h-has-edge',H.showEdge);$('hub-table').classList.toggle('h-has-medge',MXC());
     const cols=9+(H.showEdge?1:0)+(MXC()?1:0), headers=H.sortBy==='start';
     /* the default Edge sort falls back to start time quietly; a sort the member chose says why it fell back */
-    $('hub-sort-note').textContent=H.sortFallback&&H.sortChosen?(H.sort==='hit'?'No line on screen has past results and a published payout, so the board is sorted by start time.':H.sort==='edge'?'No line on screen has an edge, so the board is sorted by start time.':H.sort==='medge'?'No line on screen has a market edge, so the board is sorted by start time.':`No line on screen has ${sortName(H.sort).replace(' hit rate','')} results, so the board is sorted by start time.`)
+    $('hub-sort-note').textContent=H.sortFallback&&H.sortChosen?(H.sort==='hit'?'No line on screen has past results and a published payout, so the board is sorted by start time.':H.sort==='edge'?'No line on screen has an edge, so the board is sorted by start time.':H.sort==='medge'?'No line on screen has a market edge, so the board is sorted by start time.':`No line on screen has ${({l5:'L5',l10:'L10',l20:'L20',h2h:'H2H',season:'Season'})[H.sort]||sortName(H.sort)} results, so the board is sorted by start time.`)
       :H.sortBy==='hit'?'Lines whose past results on Grader’s side are below their break-even are listed last.':'';
     let last=null,nx=null;
     if(NEXT)nx=paintRowsNext(list,cols,headers);
@@ -1164,9 +1164,14 @@ export function mount(C) {
     const msg={stale:`${label}${since?` · ${since}`:''}. Lines older than ${label}'s freshness limit stay off this tab until the next good read.`,
       starting:`${label} lines are being read for the first time. Check again in a minute.`,
       failing:`${label} lines could not be read just now. Grader retries on its own schedule.`,error:`${label} lines could not be loaded. Use Refresh to try again.`,
-      backoff:`${label} asked Grader to slow down. Lines return after its retry time.`,empty:`${label} lists no lines for these sports right now.`,
-      not_offered:`${label} lists no lines for this sport.`}[x.state];
-    return msg?{loading:false,text:msg}:null;
+      backoff:`${label} asked Grader to slow down. Lines return after its retry time.`,empty:noLinesText(),not_offered:noLinesText()}[x.state];
+    return msg?{loading:false,text:msg,none:x.state==='empty'||x.state==='not_offered'}:null;
+  }
+  /* rel-1210b: the one "no lines" sentence for an extra book's tab - its feed reported none (empty / not offered) or it read ok and
+     nothing is on this tab - with the one way out (every book) */
+  function noLinesText() {
+    const p=EXTRA.find(e=>e.id===H.book);
+    return `${esc(p?.label||H.book)} lists no lines for ${H.sport==='all'?'these games':esc(SPORTS[H.sport]||H.sport)} right now.`;
   }
   function extraBanner() {
     const x=H.extraState,p=EXTRA.find(e=>e.id===H.book),label=esc(p?.label||H.book),u=extraUnready();
