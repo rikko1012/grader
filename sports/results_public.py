@@ -863,7 +863,11 @@ def _league(con, lg, now, mv_preview=None):
     from . import results_cache
     prep = results_cache.prepared(con, lg) if results_cache.on() else None
     if prep is not None:
-        return _timed(lg, 'league', lambda: league_block(con, lg, now, None, mv_preview=mv_preview, prepared=prep))
+        try:
+            return _timed(lg, 'league', lambda: league_block(con, lg, now, None, mv_preview=mv_preview,
+                                                             prepared=prep))
+        except results_cache.CacheReadError:            # raised while assembling, before any row reaches a table
+            pass
     return _timed(lg, 'league', lambda: league_block(
         con, lg, now, (r for setts in settlement_chunks(con, lg) for r in _rows_from(con, lg, setts)),
         mv_preview=mv_preview))

@@ -304,3 +304,15 @@ def test_cache_lives_in_the_data_folder_not_the_spill_folder(season, monkeypatch
     _same(monkeypatch)
     assert rc.path().parent == config.DATA_DIR and rc.path().exists()
     assert not any((config.DATA_DIR / "tmp").glob("results-public-*"))      # per-chunk spills are removed
+
+
+def test_an_unreadable_kept_reduction_falls_back_to_the_stream_and_is_read_again(season, monkeypatch):
+    import sqlite3
+    _same(monkeypatch)
+    c = sqlite3.connect(str(rc.path()))
+    c.execute("UPDATE entry SET data = x'00' WHERE id = (SELECT MIN(id) FROM entry WHERE lg = 'nba')")
+    c.commit()
+    c.close()
+    _same(monkeypatch, reads=3)                         # NBA from the full stream (3 chunk reads), NFL from the cache
+    _same(monkeypatch, reads=1)                         # the dropped chunk is read again, once
+    _same(monkeypatch, reads=0)

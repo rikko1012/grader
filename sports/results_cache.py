@@ -72,6 +72,10 @@ _SCHEMA = (
 )
 
 
+class CacheReadError(Exception):
+    """A kept reduction could not be read back: this league is built from the full stream (results_public._league)."""
+
+
 class NotLocal(Exception):
     """A chunk's rows name a game outside the chunk: its reduction is not its share of the season's tables."""
 
@@ -455,9 +459,14 @@ def assemble(sp, plan):
             if eid < 0:
                 d = _MEM.pop(eid)
             else:
-                if cc is None:
-                    cc = sqlite3.connect(str(path()), timeout=30)
-                d = _unpack(cc.execute("SELECT data FROM entry WHERE id = ?", (eid,)).fetchone()[0])
+                try:
+                    if cc is None:
+                        cc = sqlite3.connect(str(path()), timeout=30)
+                    d = _unpack(cc.execute("SELECT data FROM entry WHERE id = ?", (eid,)).fetchone()[0])
+                except Exception as e:                  # noqa: BLE001 - never a failed build over the cache
+                    _drop(cc, eid)
+                    _log(state="entry_unreadable", entry=eid, why=f"{type(e).__name__}: {str(e)[:120]}")
+                    raise CacheReadError(str(e)) from e
             off = n
             sp.executemany("INSERT INTO crep (r0, r1, fa, fid, kseq, blob) VALUES (?,?,?,?,?,?)",
                            [(r0, r1, fa, fid, ks + off, blob) for r0, r1, fa, fid, ks, blob in d["reps"]])
@@ -474,6 +483,17 @@ def assemble(sp, plan):
     raw = {"forecasts": n, "settled": settled, "leans": leans, "games": len(games),
            "per_game": round(settled / max(1, len(games)), 1)}
     return raw, rp._ordered(sp, "crep", "SELECT id FROM crep ORDER BY r0, r1, fa DESC, fid, kseq")
+
+
+def _drop(cc, eid):
+    """Forget one kept reduction (its chunk is read again by the next fill)."""
+    try:
+        cc = cc or sqlite3.connect(str(path()), timeout=30)
+        cc.execute("DELETE FROM fid WHERE b = ?", (eid,))
+        cc.execute("DELETE FROM entry WHERE id = ?", (eid,))
+        cc.commit()
+    except Exception:                                   # noqa: BLE001 - a broken file: the next open resets it
+        pass
 
 
 def stats():
