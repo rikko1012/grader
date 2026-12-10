@@ -123,7 +123,12 @@ def member_stake_reason(f, saved_games=None, shown=None):
     shown: ua-1's stake for this line (the grade's stake, Lean 0.5U) - the same fact after it, the number is the shown stake."""
     text = _stake_reason_0(f, saved_games)
     if shown is not None and text.startswith('Stake 0U'):
-        return f'Stake {shown:g}U' + text[len('Stake 0U'):]
+        text = f'Stake {shown:g}U' + text[len('Stake 0U'):]
+    if (f.get('grade') == 'Lean' and not f.get('lean_cap') and 'no edge against break-even' in (f.get('grade_reason') or ())
+            and 'payout' not in text):
+        # qa-boards-1210 (boards-6): a high chance that reads Lean (87.5% Lean beside 71.9% A) is the policy's own rule - at this
+        # side's payout the chance does not clear break-even. Said on the row; letter, chance and stake unchanged.
+        text += ' · Lean: no edge at this payout'
     return text
 
 

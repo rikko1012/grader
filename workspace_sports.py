@@ -80,6 +80,8 @@ PBASIS_EXCL, PBASIS_INCL, CHANCE_EXCL_LABEL = "excl_push", "incl_push", "Chance 
 # record["scout"]["no_stake"] (present only when set): "no_edge" (n4s-1, x.pe False) or "push_basis" (pb-1, x.pb) - the
 # one key the stake, the card ("Behind the grade"), the hub sort tier and Auto-build (slip_quality) read
 NO_STAKE_TEXT = {"no_edge": N4_STAKE_TEXT, "push_basis": PB_STAKE_TEXT}
+# qa-boards-1210 (boards-6): cf-1 rows (the stat has no fitted calibration; x.cr) - why the stake is 0, in members' words
+CF1_STAKE_TEXT = "No stake: this stat's chances have no fitted calibration, so no stake is drawn from them."
 HOLD_DETAIL = "{LG} grades are switched off."     # only under the owner's kill switch SPORTS_CONTAIN_<LG>=1 (ct-1b)
 SERVICE_USER = "workspace-reader"       # the hook's member for reads no one member owns: shared boards, settled results
 BOARD_TTL, CHECK_TTL, PLAYER_TTL, RESULTS_TTL = 20, 5, 120, 300
@@ -714,6 +716,13 @@ def record_of(lg, doc, m, q, view):
             # never 'Stakes remain 0' words beside it
             s_.update(units=None, stake_reason=None)
             s_["validation"] = dict(s_["validation"], detail="Grader grade.")
+    elif lean and grade and not one and signal.get("cr") and rec["offer"][lean]["offered"]:
+        # qa-boards-1210 (boards-6): a cf-1 row (the stat's calibration has no fitted parameters - the chance is the raw model
+        # estimate) said only "Stakes remain 0." beside an 84% Lean and led the Edge sort. Stake (0U), letter and chance are
+        # unchanged: the row says why, and scout.uncalibrated sorts it after every staked row (hub noStakeTier), as n4s-1 does.
+        s_ = rec["scout"]
+        s_.update(stake_reason=CF1_STAKE_TEXT, uncalibrated=True)
+        s_["validation"] = dict(s_["validation"], detail="Grader grade. " + CF1_STAKE_TEXT)
     po_held = signal.get("b") == PRICE_AGE_CODE and price_age_hub_on()
     # cw-1204 (Sports' marker x.wh) or po-1204 (combined-1204 merge of main's repairs-main-1204: a quote held for a too-old
     # price - by Sports, or by the hub's own price-age recheck, which stamps no x.wh - prints no chance either). One print

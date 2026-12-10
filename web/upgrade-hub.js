@@ -213,7 +213,8 @@ export function mount(C) {
   }
   /* n4s-1 / pb-1 (workspace_sports record.scout.no_stake, NBA): a side kept at 0U - the market prices it at least as high, or its
      letter reads the chance if no push - sorts after every staked row in the Edge and Grader chance sorts, in either direction */
-  const noStakeTier=r=>r.scout&&r.scout.no_stake?1:0;
+  /* qa-boards-1210 (boards-6): a cf-1 row (scout.uncalibrated: the stat's chance is the raw model estimate, 0U) sorts there too */
+  const noStakeTier=r=>r.scout&&(r.scout.no_stake||r.scout.uncalibrated)?1:0;
   /* pb-2 (Codex decision 2026-12-03 A; workspace_sports scout.shown): an "excl_push" record (NBA whole line) PRINTS its chances
      excluding pushes, with the push chance beside them (title / aria); scout.p_side / p_over / p_under stay the raw chances the
      break-even / EV code reads with the platform's push rule. disp(s) = the chances to print; chanceSpan = one printed chance. */

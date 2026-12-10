@@ -98,3 +98,21 @@ def test_line_vs_usual_sentence_reads_one_decimal_and_adds_up():
     assert lu.headline({"dir": "below", "line": 15.5, "usual": 18.5, "gap": -3, "n": 6}, unit="kills") == "Line 15.5 is 3 kills below usual 18.5 (avg closing line, last 6)"
     core = (ROOT / "line_usual.py").read_bytes()
     assert (ROOT / "sports" / "line_usual.py").read_bytes() == core and (ROOT / "lol" / "line_usual.py").read_bytes() == core
+
+
+def test_tennis_lean_at_a_high_chance_says_why():
+    """boards-6 (tennis): 87.5% Lean 0.5U beside 71.9% A 2U - the policy's Lean at that payout (no edge against break-even) now says
+    so on the row. A capped Lean (lean_cap: its own reason) and a letter read exactly as before."""
+    import workspace_expansion as we
+    f = {"sport": "tennis", "grade": "Lean", "grade_reason": ["no edge against break-even"], "units": 0.0}
+    assert we.member_stake_reason(f, 20, shown=0.5) == "Stake 0.5U · new model · Lean: no edge at this payout"
+    assert we.member_stake_reason(dict(f, grade="A", grade_reason=[]), 20, shown=2) == "Stake 2U · new model"
+    capped = dict(f, lean_cap={"version": "x", "model_letter": "A"})
+    assert "no edge" not in we.member_stake_reason(capped, 20, shown=0.5)
+
+
+def test_cf1_rows_sort_with_the_no_stake_rows():
+    """boards-6 (NFL): a cf-1 row (scout.uncalibrated) sorts after every staked row in the Edge and Grader chance sorts."""
+    hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
+    assert "const noStakeTier=r=>r.scout&&(r.scout.no_stake||r.scout.uncalibrated)?1:0;" in hub
+    assert hub.count("(noStakeTier(a)-noStakeTier(b))") == 2
