@@ -363,6 +363,15 @@ FACE = r'^https://a\.espncdn\.com/i/headshots/(nba|nfl)/players/full/\d+\.png$'
 LOGO = r'^https://a\.espncdn\.com/i/teamlogos/(nba|nfl)/500/[a-z]{2,4}\.png$'
 
 
+def layout_box(p, sel):
+    """The first `sel` element's box, found and measured in one page turn, once it exists and has a layout box. The hub rebuilds the
+    card's HTML when its research read lands (paintDetail) and the rows on a board repaint, so the node Locator.bounding_box() found
+    can be replaced before it is measured and the call returns None (CI 2026-12-09/10: the card face, when the read landed right after
+    the face first showed on a slow runner). Same box as bounding_box() (viewport pixels)."""
+    return p.wait_for_function("""(sel) => { const e = document.querySelector(sel); if (!e || !e.getClientRects().length) return null;
+      const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, width: r.width, height: r.height}; }""", arg=sel).json_value()
+
+
 def initials_fit(p, sel, want):
     """follow-up 2026-11-06: a leg face's initials sit on one line, centred in the circle, never styled as a sport tag"""
     got = p.evaluate("""(sel) => [...document.querySelectorAll(sel)].map(f => { const i = f.querySelector(':scope > i'), a = f.getBoundingClientRect(),
@@ -392,7 +401,7 @@ def test_nba_nfl_faces_on_rows_card_slip_and_picks_esports_unchanged(ctx, env, s
     assert re.match(LOGO, logo.get_attribute('src')) and re.fullmatch(r'[A-Z]{2,4} logo', logo.get_attribute('alt'))
     p.wait_for_function("document.querySelector('#hub-rows .u-face').classList.contains('u-face-fb')")   # blocked image -> initials
     assert face.locator('i').inner_text() == ''.join(w[0] for w in name.split()[:2]).upper()
-    box = face.bounding_box()
+    box = layout_box(p, '#hub-rows .u-face')
     assert round(box['width']) == 32 and round(box['height']) == 32
     if size == DESK:
         h = p.evaluate("[...document.querySelectorAll('#hub-rows tr[data-record]')].map(r => Math.round(r.getBoundingClientRect().height))")
@@ -402,8 +411,7 @@ def test_nba_nfl_faces_on_rows_card_slip_and_picks_esports_unchanged(ctx, env, s
     assert re.match(FACE.replace('(nba|nfl)', 'nfl'), p.locator('#hub-rows .u-face img.u-face-shot').first.get_attribute('src'))
     # the card: 48px
     rows.first.locator('.h-player').click()
-    p.wait_for_selector('#hub-detail .h-card-head .u-face')
-    b = p.locator('#hub-detail .h-card-head .u-face').bounding_box()
+    b = layout_box(p, '#hub-detail .h-card-head .u-face')
     assert round(b['width']) == 48
     shot(p, 'faces-card-nfl')
     p.keyboard.press('Escape')
