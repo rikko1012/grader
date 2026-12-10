@@ -522,4 +522,5 @@ def test_a_cs2_result_the_pick_log_takes_back_is_cleared(on, monkeypatch):
     potd.settle(server, "cs2", later + timedelta(minutes=5))
     got = potd.picks("cs2")[0]
     assert got["result"] is None and got["actual"] is None
-    assert potd.sport_doc("cs2", False, later)["today"]["result"] is None
+    # read the doc on the pick's own Central day: start + 3 h can cross midnight CT (run after ~21:00 CT), when "today" is the next day
+    assert potd.sport_doc("cs2", False, potd._ts(p["start_utc"]))["today"]["result"] is None
