@@ -714,6 +714,8 @@ def test_a_landing_v3_failure_serves_the_previous_v3_page(srv, monkeypatch):
 
 
 def test_seo_tags_use_the_configured_public_url_only(srv, monkeypatch):
+    # SCOUT_SEO off (Render "0", the rollback): main's rule - LANDING_PUBLIC_URL, else PUBLIC_URL, else no absolute-URL tags
+    monkeypatch.setenv("SCOUT_SEO", "0")
     seed(srv, monkeypatch, board())
     monkeypatch.delenv("PUBLIC_URL", raising=False)
     s = build(srv).decode("utf-8")
@@ -723,9 +725,23 @@ def test_seo_tags_use_the_configured_public_url_only(srv, monkeypatch):
     assert '<link rel="canonical" href="https://cs2-scout.onrender.com/">' in s
     monkeypatch.setenv("PUBLIC_URL", "javascript:alert(1)")
     assert "og:image" not in build(srv).decode("utf-8")
+    # SCOUT_SEO on (what ships, server.DEFAULT_ON, seo-1210): the brand domain whatever PUBLIC_URL says (PUBLIC_URL stays the
+    # Whop sign-in origin and never becomes the canonical)
+    monkeypatch.setenv("SCOUT_SEO", "1")
+    for pub in (None, "https://cs2-scout.onrender.com/", "javascript:alert(1)"):
+        if pub is None:
+            monkeypatch.delenv("PUBLIC_URL", raising=False)
+        else:
+            monkeypatch.setenv("PUBLIC_URL", pub)
+        s = build(srv).decode("utf-8")
+        assert '<link rel="canonical" href="https://propsgrader.com/">' in s and 'property="og:title"' in s, pub
+        assert '<meta property="og:image" content="https://propsgrader.com/landing/og.png">' in s and "summary_large_image" in s, pub
+        assert "cs2-scout" not in s.split("</head>")[0] and "javascript:" not in s.split("</head>")[0], pub
 
 
-def test_seo_tags_prefer_the_landing_domain_and_keep_public_url_for_sign_in(srv, monkeypatch):
+@pytest.mark.parametrize("seo_flag", ["0", "1"])
+def test_seo_tags_prefer_the_landing_domain_and_keep_public_url_for_sign_in(srv, monkeypatch, seo_flag):
+    monkeypatch.setenv("SCOUT_SEO", seo_flag)
     seed(srv, monkeypatch, board())
     monkeypatch.setenv("PUBLIC_URL", "https://cs2-scout.onrender.com")
     monkeypatch.setenv("LANDING_PUBLIC_URL", "https://propsgrader.com/")
@@ -736,8 +752,14 @@ def test_seo_tags_prefer_the_landing_domain_and_keep_public_url_for_sign_in(srv,
     monkeypatch.delenv("LANDING_PUBLIC_URL")
     landing_v3.reset()
     a = landing_v3.page(srv, JOIN)
-    monkeypatch.setenv("LANDING_PUBLIC_URL", "https://propsgrader.com")               # a changed setting rebuilds the cached page
-    assert b'href="https://propsgrader.com/"' in landing_v3.page(srv, JOIN) and b'href="https://propsgrader.com/"' not in a
+    # flag off: unset LANDING_PUBLIC_URL falls back to PUBLIC_URL (the Render host); flag on: to the brand domain, so the same
+    # page is built and any other setting rebuilds it
+    other = "https://grader.example" if seo_flag == "1" else "https://propsgrader.com"
+    monkeypatch.setenv("LANDING_PUBLIC_URL", other)                                    # a changed setting rebuilds the cached page
+    b = landing_v3.page(srv, JOIN)
+    assert f'href="{other}/"'.encode() in b and f'href="{other}/"'.encode() not in a
+    assert (b'href="https://cs2-scout.onrender.com/"' in a) == (seo_flag == "0")
+    assert (b'<link rel="canonical" href="https://propsgrader.com/">' in a) == (seo_flag == "1")
 
 
 def test_og_image_is_served_as_png(srv, monkeypatch):

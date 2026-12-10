@@ -148,7 +148,9 @@ def test_ad_page_shares_no_preview_image(srv, monkeypatch):
     assert "og.png" not in s and "og:image" not in s and "twitter:image" not in s
 
 
-def test_ad_page_has_no_record_only_registry_prices_and_no_network_or_storage(srv, monkeypatch):
+@pytest.mark.parametrize("seo_flag", ["0", "1"])         # SCOUT_SEO: "1" is what ships (server.DEFAULT_ON), "0" the rollback
+def test_ad_page_has_no_record_only_registry_prices_and_no_network_or_storage(srv, monkeypatch, seo_flag):
+    monkeypatch.setenv("SCOUT_SEO", seo_flag)
     s = render(srv, monkeypatch)
     assert hits(s) == [], hits(s)
     # 2026-11-30 (r3): the plan cards are plans.grid_html (prices read from Whop's checkout pages); no other price, no per-month figure
@@ -165,7 +167,11 @@ def test_ad_page_has_no_record_only_registry_prices_and_no_network_or_storage(sr
         assert bad not in js, bad
     assert not re.search(r'<script[^>]+src=', s)                     # everything inline; no third-party script host
     hosts = set(re.findall(r'(?:href|src)="https://([^/"]+)', s))
-    assert hosts <= {"fonts.googleapis.com", "fonts.gstatic.com", "whop.com"}, hosts
+    # SCOUT_SEO on: the page's own canonical names the brand domain (a <link rel="canonical">, never a request the page makes)
+    own = {"propsgrader.com"} if seo_flag == "1" else set()
+    assert hosts <= {"fonts.googleapis.com", "fonts.gstatic.com", "whop.com"} | own, hosts
+    assert re.findall(r'(?:href|src)="https://propsgrader\.com[^"]*"', s) == (['href="https://propsgrader.com/"'] if own else [])
+    assert (s.count('<link rel="canonical" href="https://propsgrader.com/">') == 1) == bool(own)
     assert "discord" not in s.lower()                                 # no Discord claim: not verified for this membership
 
 

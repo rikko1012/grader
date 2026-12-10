@@ -157,6 +157,14 @@ def page_on():
     return not _off("REVIEWS_PAGE")
 
 
+def _seo_on():
+    try:
+        import seo
+        return seo.on()
+    except Exception:
+        return False
+
+
 def write_on():
     return page_on() and not _off("REVIEWS_WRITE")
 
@@ -789,6 +797,9 @@ def handle_get(h, srv, path, q):
         return h.send(404, {"error": "not found"})
     if path in ("/reviews", "/reviews.js"):
         name, ctype = ("reviews.html", "text/html; charset=utf-8") if path == "/reviews" else ("reviews.js", "text/javascript; charset=utf-8")
+        if path == "/reviews" and _seo_on():            # seo-1210 (SCOUT_SEO): the page names its canonical address; off = main's bytes
+            import seo
+            return h.send_shared(("reviews_asset", name, "seo", seo.base()), 200, seo.reviews_page(srv.web_file(name)), ctype, keep=600)
         return h.send_shared(("reviews_asset", name), 200, srv.web_file(name), ctype, keep=600)
     if path.startswith("/reviews/p/"):
         m = PHOTO_RE.match(path)

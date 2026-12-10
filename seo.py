@@ -34,7 +34,8 @@ import plans
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web" / "seo"
 BRAND = "https://propsgrader.com"
-# The day the public pages' copy last changed (the sitemap's lastmod): a fixed date, never "now". Bump it with the copy.
+# The day the public pages' copy last changed (the sitemap's lastmod): a fixed date, never "now". Bump it with the copy
+# (tests/test_seo_1210.py pins a fingerprint of the sport pages' sources to this date: a copy change without a bump fails).
 CONTENT_DATE = "2026-12-10"
 
 # sport key -> path, in the board's order (landing_v3.SPORTS + the expansion sports). Dota has no public page while its letters
@@ -172,6 +173,17 @@ def _reviews_on():
         return False
 
 
+def reviews_page(body):
+    """The /reviews page bytes + a canonical to the brand-domain address (SCOUT_SEO on), so the Render host copy (noindex) and
+    any query variant name one URL. A page without </head> is returned as it is."""
+    def make():
+        i = body.find(b"</head>")
+        if i < 0:
+            return body
+        return body[:i] + f'<link rel="canonical" href="{html.escape(base() + "/reviews")}">'.encode("utf-8") + body[i:]
+    return _cached(("reviews", base(), body), make)
+
+
 def handles(path):
     return path in ICONS or path in TEXT_ROUTES or sport_for(path) is not None
 
@@ -187,12 +199,17 @@ STATIC_EXT = (".css", ".js", ".mjs", ".png", ".webp", ".jpg", ".jpeg", ".gif", "
               ".txt", ".xml", ".webmanifest", ".mp4", ".webm", ".map")
 
 
+# Never a static-file exemption under these prefixes, whatever the extension (a future /admin/x.xml or /api/x.png keeps noindex).
+PRIVATE_PREFIXES = ("/admin", "/api/", "/auth/", "/preview/")
+
+
 def robots_header(path, host, code, landing=False):
     """The X-Robots-Tag value for one answer, or None for none. landing: the signed-out landing was sent for this request."""
     public = code < 400 and (landing or path in public_paths())
     if public:
         return None if canonical_host(host) else "noindex"
-    if code < 400 and (path.endswith(STATIC_EXT) or path in ICONS or path.startswith("/landing/")):
+    if (code < 400 and not path.startswith(PRIVATE_PREFIXES)
+            and (path.endswith(STATIC_EXT) or path in ICONS or path.startswith("/landing/"))):
         return None
     return "noindex"
 
@@ -228,11 +245,14 @@ def icon(path):
 def robots_txt():
     def make():
         lines = ["User-agent: *", "Allow: /",
-                 # member app, sign-in, admin, API and preview paths (each answer also says noindex); /lol and /sports are the
-                 # member pages ($ = that exact path: /lol-props stays open)
+                 # the public reviews page fills its list from /api/reviews?sort=..&page=.. in the browser: crawlers may fetch
+                 # exactly that read (the longer rule wins over Disallow: /api/), never /api/reviews/me or any other /api/ path
+                 "Allow: /api/reviews$", "Allow: /api/reviews?",
+                 # member app, sign-in, admin, API and preview paths (each answer also says noindex). The duplicate landing
+                 # addresses (/lol, /sports, /index.html) are NOT blocked: a crawler has to fetch them to read their noindex and
+                 # canonical (a blocked address can still be indexed as a bare link)
                  "Disallow: /api/", "Disallow: /admin", "Disallow: /auth/", "Disallow: /preview/", "Disallow: /alerts/",
-                 "Disallow: /content-book", "Disallow: /upgrade/", "Disallow: /sports/", "Disallow: /sports$", "Disallow: /lol$",
-                 "Disallow: /index.html", "Disallow: /*?*token=", "",
+                 "Disallow: /content-book", "Disallow: /upgrade/", "Disallow: /sports/", "Disallow: /*?*token=", "",
                  f"Sitemap: {base()}/sitemap.xml", ""]
         return "\n".join(lines).encode("utf-8")
     return _cached(("robots", base()), make)
@@ -297,6 +317,21 @@ def _org(b):
             "parentOrganization": {"@type": "Organization", **PARENT}}
 
 
+# a plan's billing period (plans.Plan.period) -> (UN/CEFACT unit code, how many): the price is per that period, as the plan card
+# prints it ("$9.99 a week"); a one-time plan (period None) has no unit price
+PERIOD_UNIT = {"week": ("WEE", 1), "month": ("MON", 1), "3 months": ("MON", 3), "6 months": ("MON", 6), "year": ("ANN", 1)}
+
+
+def _offer(p):
+    price = f"{p.price_cents / 100:.2f}"
+    o = {"@type": "Offer", "name": p.label, "price": price, "priceCurrency": "USD", "url": plans.checkout(p.key)}
+    unit = PERIOD_UNIT.get(p.period)
+    if unit:                                         # a subscription: the price is per billing period, never a one-time price
+        o["priceSpecification"] = {"@type": "UnitPriceSpecification", "price": price, "priceCurrency": "USD",
+                                   "referenceQuantity": {"@type": "QuantitativeValue", "value": unit[1], "unitCode": unit[0]}}
+    return o
+
+
 def landing_ld(page):
     b = base()
     m = re.search(r'<meta name="description" content="([^"]*)"', page)
@@ -305,8 +340,7 @@ def landing_ld(page):
            "applicationCategory": "SportsApplication", "operatingSystem": "Web", "description": desc,
            "publisher": {"@id": b + "/#organization"}}
     if '<ul class="pk"' in page:                     # the page prints the plan cards: the same plans and prices as offers
-        app["offers"] = [{"@type": "Offer", "name": p.label, "price": f"{p.price_cents / 100:.2f}", "priceCurrency": "USD",
-                          "url": plans.checkout(p.key)} for p in plans.visible() if not p.trial_days]
+        app["offers"] = [_offer(p) for p in plans.visible() if not p.trial_days]
     graph = [_org(b), {"@type": "WebSite", "@id": b + "/#website", "url": b + "/", "name": "Prop Grader", "inLanguage": "en",
                        "publisher": {"@id": b + "/#organization"}}, app]
     faq = faq_pairs(page)

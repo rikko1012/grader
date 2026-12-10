@@ -172,6 +172,15 @@ def test_landing_json_ld_is_true_to_the_page(site):
     # offers = the plan cards the page prints, at their printed prices
     printed = re.findall(r'<span class="pk-p"><b>(\$[\d.,]+)</b>', s)
     assert [("$" + o["price"]) for o in app["offers"]] == printed and len(printed) == len(plans.visible())
+    # each subscription is a price per billing period (as the card prints "a week" / "a month" / "a year"), never a one-time price
+    unit = {"week": ("WEE", 1), "month": ("MON", 1), "year": ("ANN", 1)}
+    for o, p in zip(app["offers"], [p for p in plans.visible() if not p.trial_days]):
+        ps = o["priceSpecification"]
+        assert ps["@type"] == "UnitPriceSpecification" and (ps["price"], ps["priceCurrency"]) == (o["price"], "USD"), o
+        assert (ps["referenceQuantity"]["unitCode"], ps["referenceQuantity"]["value"]) == unit[p.period], o
+    assert "priceSpecification" not in seo._offer(plans.get("lifetime"))          # a one-time plan has no per-period price
+    assert seo._offer(plans.get("3months"))["priceSpecification"]["referenceQuantity"] == {
+        "@type": "QuantitativeValue", "value": 3, "unitCode": "MON"}
     # FAQPage = the visible accordion, question for question, word for word
     vis = [(visible(q), visible(a)) for _n, q, a in re.findall(r'(?s)<button type="button" id="q(\d+)"[^>]*>(.*?)<i[^>]*></i></button>.*?<div class="ap" id="a\1">(.*?)</div>', s)]
     faq = [(q["name"], q["acceptedAnswer"]["text"]) for q in g["FAQPage"]["mainEntity"]]
@@ -244,16 +253,32 @@ def test_robots_txt(live):
     assert st == 200 and h["content-type"] == "text/plain; charset=utf-8" and "x-robots-tag" not in h
     assert s.startswith("User-agent: *\n") and "Sitemap: https://propsgrader.com/sitemap.xml" in s
     rules = [ln.split(": ", 1)[1] for ln in s.splitlines() if ln.startswith("Disallow: ")]
-    for need in ("/api/", "/admin", "/auth/", "/preview/", "/lol$", "/sports$", "/sports/"):
+    allows = [ln.split(": ", 1)[1] for ln in s.splitlines() if ln.startswith("Allow: ")]
+    for need in ("/api/", "/admin", "/auth/", "/preview/", "/sports/"):
         assert need in rules, need
     assert "/" not in rules                                    # the Render host stays crawlable, so crawlers read its noindex
+    # the duplicate landing addresses are crawlable, so crawlers read their noindex + canonical (a blocked URL is never read)
+    for dup in ("/lol$", "/sports$", "/index.html", "/lol", "/sports"):
+        assert dup not in rules, dup
 
-    def blocked(path):                                         # Google's matching: prefix, '*' any run, '$' end
-        return any(re.match(re.escape(r).replace(r"\*", ".*").replace(r"\$", "$"), path) for r in rules)
-    for p in ("/",) + SPORT_PATHS + ("/reviews", "/landing/og.png", "/favicon.ico", "/sitemap.xml"):
+    def match(r, path):                                        # Google's matching: prefix, '*' any run, '$' end
+        return re.match(re.escape(r).replace(r"\*", ".*").replace(r"\$", "$"), path)
+
+    def blocked(path):                                         # the longest matching rule wins; a tie goes to Allow
+        d = max((len(r) for r in rules if match(r, path)), default=-1)
+        a = max((len(r) for r in allows if match(r, path)), default=-1)
+        return d > a
+    for p in ("/",) + SPORT_PATHS + ("/reviews", "/landing/og.png", "/favicon.ico", "/sitemap.xml", "/lol", "/sports",
+                                     "/index.html", "/record", "/api/reviews", "/api/reviews?sort=new&page=0",
+                                     "/api/reviews?sort=high&page=3"):
         assert not blocked(p), p
-    for p in ("/api/board", "/admin/reviews", "/auth/login", "/lol", "/sports", "/preview/v3/landing"):
+    for p in ("/api/board", "/api/reviews/me", "/api/reviews/summary", "/api/reviewsx", "/admin/reviews", "/auth/login",
+              "/preview/v3/landing", "/sports/nba/board", "/?share=1&token=abc"):
         assert blocked(p), p
+    # the reviews page's only data read is the allowed one (reviews.js): a renderer sees the list, not an empty shell
+    import reviews  # noqa: F401
+    js = (server.WEB / "reviews.js").read_text(encoding="utf-8")
+    assert '"/api/reviews?sort="' in js and not blocked("/api/reviews?sort=new&page=0")
 
 
 def test_sitemap_lists_only_public_pages_on_the_brand_domain(live):
@@ -266,6 +291,36 @@ def test_sitemap_lists_only_public_pages_on_the_brand_domain(live):
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", seo.CONTENT_DATE)
     assert req(live, "/sitemap.xml")[2] == body                # stable: never 'now'
 
+
+# The sport pages' sources as of seo.CONTENT_DATE. A copy, template or style change moves the fingerprint: bump seo.CONTENT_DATE
+# to the day of the change and re-pin both here, so the sitemap's lastmod never goes stale silently.
+CONTENT_PIN = ("2026-12-10", "d2e83431be9a1aa6")
+
+
+def _sport_sources_fingerprint():
+    import hashlib
+    parts = [json.dumps(seo.COPY, sort_keys=True, ensure_ascii=False), json.dumps(seo.CARD_BLURB, sort_keys=True, ensure_ascii=False)]
+    parts += [(seo.WEB / n).read_text(encoding="utf-8").replace("\r\n", "\n") for n in ("sport.html", "sport.css")]
+    return hashlib.sha256("\x00".join(parts).encode("utf-8")).hexdigest()[:16]
+
+
+def test_sitemap_lastmod_moves_with_the_sport_page_copy():
+    assert (seo.CONTENT_DATE, _sport_sources_fingerprint()) == CONTENT_PIN, (
+        "the sport pages' copy changed: set seo.CONTENT_DATE to today and re-pin CONTENT_PIN")
+
+
+
+def test_reviews_page_names_its_canonical_and_flag_off_is_mains_bytes(live, monkeypatch):
+    raw = server.web_file("reviews.html")
+    for host in (BRAND, RENDER):
+        st, h, body = req(live, "/reviews", host)
+        assert st == 200 and body.count(b'rel="canonical"') == 1, host
+        assert body == raw.replace(b"</head>", b'<link rel="canonical" href="https://propsgrader.com/reviews"></head>', 1), host
+    monkeypatch.setenv("LANDING_PUBLIC_URL", "https://grader.example")
+    assert b'<link rel="canonical" href="https://grader.example/reviews">' in req(live, "/reviews")[2]
+    monkeypatch.setenv("SCOUT_SEO", "0")
+    st, h, body = req(live, "/reviews")
+    assert st == 200 and body == raw and "x-robots-tag" not in h
 
 
 def test_reviews_page_off_leaves_the_sitemap_and_is_noindex(live, monkeypatch):
@@ -303,6 +358,12 @@ def test_x_robots_tag_by_host_and_page(live, monkeypatch):
             assert req(live, p, host)[1].get("x-robots-tag") == "noindex", (p, host)
     for p in ("/landing/og.png", "/robots.txt", "/sitemap.xml", "/favicon.ico"):
         assert "x-robots-tag" not in req(live, p, RENDER)[1], p
+    # a static-looking name never exempts an admin / api / auth / preview answer (prefix first, then the extension)
+    for p in ("/admin/x.xml", "/admin/reviews.json", "/api/x.png", "/api/reviews.txt", "/auth/x.js", "/preview/v3/x.css"):
+        for host in (BRAND, RENDER):
+            assert seo.robots_header(p, host, 200) == "noindex", (p, host)
+    for p in ("/record.js", "/scout-ui.css", "/reviews.js", "/img/p.webp"):
+        assert seo.robots_header(p, BRAND, 200) is None, p
     # a 304 says the same as its 200
     st, h, _b = req(live, "/cs2-props", RENDER)
     st2, h2, _ = req(live, "/cs2-props", RENDER, headers={"If-None-Match": h["etag"]})
