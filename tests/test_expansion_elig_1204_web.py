@@ -223,7 +223,7 @@ def test_member_wording_has_no_status_or_hedge_words():
         'short': 'Projection far above line',
         'reason': "Grader's projection 3.7 is more than twice the line 1.5, so Grader shows no chance on this line"}
     assert not any(h['reason'].endswith('.') for h in holds)      # lane A2's Genie appends the period
-    assert wx.hold_of('zero', {}, 'tennis')['short'] == 'No player matches'
+    assert wx.hold_of('zero', {}, 'tennis')['short'] == 'Model used 0 past matches'
 
 
 # ---------------------------------------------------------------- goldens replay: both web flags OFF = main a3c58daf exactly
@@ -637,7 +637,7 @@ def test_withheld_lean_reads_lean_and_its_hold_never_research_estimate_or_no_gra
     rec = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
     side = rec['scout']['side']
     v = workspace_genie._verdict(rec, side)
-    assert v == f"Lean {side.title()} · No player matches"
+    assert v == f"Lean {side.title()} · Model used 0 past matches"
     assert not any(w in v for w in ('Research estimate', 'validation gate', 'No grade'))
     assert workspace_genie._read(rec, side) == f"Grader's read is {v}."
     from pathlib import Path

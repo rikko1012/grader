@@ -12,6 +12,21 @@ from workspace_expansion import _record
 _SNAP = None
 
 
+def stat_word(stat, period):
+    """qa-boards-1210 (boards-11): the member label of a Dota stat without the period the feed folds into it ('MAPS 1-2 Kills' on
+    'Maps 1-2' reads 'Kills'; the period prints beside it once). Display only: market.stat (the dota_history join key) unchanged."""
+    s, p = str(stat or ''), str(period or '').strip()
+    if p and s.lower().startswith(p.lower() + ' ') and s[len(p) + 1:].strip():
+        return s[len(p) + 1:].strip()
+    return s
+
+
+def period_word(label):
+    """qa-boards-1210 (boards-11): 'MAPS 1-2' (29 PrizePicks rows) reads 'Maps 1-2' as the Underdog rows do. Display only."""
+    t = str(label or '')
+    return t[:1].upper() + t[1:].lower() if t.isupper() and t.split(' ', 1)[0] in ('MAP', 'MAPS', 'GAME', 'GAMES') else t
+
+
 def reset():
     global _SNAP
     _SNAP = None
@@ -52,7 +67,7 @@ def normalize(body, now):
             continue
         at = datetime.fromtimestamp(now, timezone.utc).isoformat()
         offer = dict(sport='dota', platform='prizepicks', event_id='pp-'+str(game['id']),
-                     player_id='pp-'+str(player['id']), stat=row['stat'], label=row['stat'],
+                     player_id='pp-'+str(player['id']), stat=row['stat'], label=stat_word(row['stat'], period),
                      scope=period, variant='standard', line=row['line'], offer_id=row['line_id'],
                      start=row['start_time'].isoformat(), observed_at=at, player=row['player'],
                      team=row['team'], opponent=row['opponent'], match=row['team']+' vs '+row['opponent'],
@@ -63,6 +78,7 @@ def normalize(body, now):
         research = {'identity':dict(event_id=offer['event_id'],player_id=offer['player_id'],competition='dota'),
                     'games':[], 'scope':period}
         rec = _record(offer, research)
+        rec['market']['period_label'] = period_word(rec['market']['period_label'])
         rec['event']['id_kind'] = 'prizepicks'
         rec['scout']['hold'] = {'short':'Line available','reason':'Dota projections are not published yet.'}
         rec['history'] = {k: None for k in ('l5','l10','l20','avg','recent')}
@@ -205,7 +221,7 @@ def ud_normalize(rows, observed):
     records = []
     for row in rows:
         offer = dict(sport='dota', platform='underdog', event_id='ud-'+row['match_id'], player_id='ud-'+row['player_id'],
-                     stat=row['stat'], label=row['stat'], scope=row['period'], variant='balanced', line=row['line'],
+                     stat=row['stat'], label=stat_word(row['stat'], row['period']), scope=row['period'], variant='balanced', line=row['line'],
                      offer_id=row['line_id'], start=row['start'].isoformat(), observed_at=observed, player=row['player'],
                      team=row['team'], opponent=row['opponent'], match=row.get('match') or row['team']+' vs '+row['opponent'],
                      sides=row['sides'])
@@ -213,6 +229,7 @@ def ud_normalize(rows, observed):
         research = {'identity':dict(event_id=offer['event_id'],player_id=offer['player_id'],competition='dota'),
                     'games':[], 'scope':row['period']}
         rec = _record(offer, research)
+        rec['market']['period_label'] = period_word(rec['market']['period_label'])
         rec['event']['id_kind'] = 'underdog'
         rec['scout']['hold'] = dict(HOLD)
         rec['history'] = {k: None for k in ('l5','l10','l20','avg','recent')}

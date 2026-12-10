@@ -348,7 +348,7 @@ def test_panel_on_cs2_tennis_and_lol_doc_shapes(tmp_path):
     assert c_lv["reasons"] == [{"text": FACTS[0]["text"], "source": "NBA injury report", "as_of": "2026-11-29"}, {"text": FACTS[1]["text"], "source": "Box scores", "as_of": "2026-11-28"}]
     for html, lv in ((k_html, k_lv), (r_html, r_lv)):                                                       # never two numbers under one label
         assert "Line vs usual" not in html and lv is None
-    assert t_html.startswith('<section class="h-gi h-gi-lvu-only"') and "above the usual 18.5" in t_html and "prizepicks standard closing lines" in t_html
+    assert t_html.startswith('<section class="h-gi h-gi-lvu-only"') and "above the usual 18.5" in t_html and "PrizePicks standard closing lines" in t_html
     assert l_html.startswith('<section class="h-gi"') and "Line 21.5 is 3 kills above usual 18.5" in l_html and lvu_ok(l_html)
     assert lvu_ok(c_html) and lvu_ok(t_html) and c_lv["asOf"] == t_lv["asOf"] == l_lv["asOf"] == "2026-11-15"
     assert x_lv is None and "Line vs usual" not in x_html

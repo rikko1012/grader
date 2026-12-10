@@ -116,3 +116,83 @@ def test_cf1_rows_sort_with_the_no_stake_rows():
     hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
     assert "const noStakeTier=r=>r.scout&&(r.scout.no_stake||r.scout.uncalibrated)?1:0;" in hub
     assert hub.count("(noStakeTier(a)-noStakeTier(b))") == 2
+
+
+HEADER_JS = r"""
+const fs = require("fs");
+const hub = fs.readFileSync(process.argv[2], "utf8").replace(/\r\n/g, "\n");
+function block(src, start, end) { const i = src.indexOf(start); if (i < 0) throw new Error("no " + start); const j = src.indexOf(end, i); return src.slice(i, j + end.length); }
+const code = block(hub, "  const cardRole = r =>", ";};\n") + block(hub, "  const cardMatch = r =>", ";};\n");
+const F = new Function(code + "\nreturn {cardRole, cardMatch};")();
+const rec = (name, team, opp, label, role) => ({player: {name, team, opponent: opp, role}, event: {label}});
+console.log(JSON.stringify([
+  F.cardMatch(rec("Nathaniel Atkinson", "Melbourne City", "", "Melbourne City · Perth", "")),
+  F.cardMatch(rec("Martin Landaluce", "Martin Landaluce", "", "Pierluigi Basile", "Player")),
+  F.cardMatch(rec("Felipe de Dios", "", "", "Gomez vs de Dios", "")),
+  F.cardMatch(rec("Jalen Hurts", "PHI", "DAL", "DAL at PHI", "QB")),
+  F.cardRole(rec("Martin Landaluce", "", "", "", "Player")), F.cardRole(rec("x", "", "", "", "QB"))]));
+"""
+
+
+@NODE
+def test_card_header_says_each_fact_once(tmp_path):
+    """boards-15: 'Melbourne City · Melbourne City · Perth', 'Martin Landaluce | Player | Martin Landaluce' and a header that began
+    with a bare ' · ' read once each, nothing empty."""
+    js = tmp_path / "hd.js"
+    js.write_text(HEADER_JS, encoding="utf-8")
+    res = subprocess.run(["node", str(js), str(ROOT / "web" / "upgrade-hub.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert res.returncode == 0, res.stderr
+    assert json.loads(res.stdout) == ["Melbourne City · Perth", "vs Pierluigi Basile", "Gomez vs de Dios", "PHI vs DAL", "", "QB"]
+
+
+def test_display_names_and_labels_in_member_words():
+    """boards-10 / 11 / 15 / 22 (display only; keys, ids and joins unchanged)."""
+    import card_grade_inputs as gi
+    import workspace_dota as d
+    import workspace_expansion as we
+    assert gi._basis_label("prizepicks closing lines") == "PrizePicks closing lines"
+    assert gi._basis_label("PrizePicks standard closing lines") == "PrizePicks standard closing lines"
+    assert d.stat_word("MAPS 1-2 Kills", "Maps 1-2") == "Kills" and d.stat_word("MAPS 1-2 Fantasy Points", "MAPS 1-2") == "Fantasy Points"
+    assert d.stat_word("Kills", "Maps 1-2") == "Kills" and d.period_word("MAPS 1-2") == "Maps 1-2" and d.period_word("Maps 1-2") == "Maps 1-2"
+    assert we.shown_name("Kenta (2004) Miyoshi") == "Kenta Miyoshi" and we.shown_name("Jie Cui") == "Jie Cui"
+    assert we.hold_of("zero", {}, "soccer")["short"] == "Model used 0 past games"
+    cards = (ROOT / "web" / "upgrade-cards.js").read_text(encoding="utf-8")
+    assert "<small>version ${esc(model.version)}</small>" not in cards and "`<b>${esc(modelWord(model.name))}</b>`" in cards
+    hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
+    assert "<dd>${esc(PX().modelWord(doc?.forecast?.model_version||s.model_version))}</dd>" in hub
+    assert "c.toLowerCase()!==String(r.sport).toLowerCase()" in hub                      # never the raw competition key 'dota'
+
+
+ODDS_JS = r"""
+const fs = require("fs");
+const src = fs.readFileSync(process.argv[2], "utf8").replace(/\r\n/g, "\n");
+const i = src.indexOf("  function oddsRows(r, doc, ctx) {"), j = src.indexOf("\n  }\n", i);
+const num = v => typeof v === "number" && Number.isFinite(v);
+const oddsRows = new Function("num", src.slice(i, j + 4) + "\nreturn oddsRows;")(num);
+const doc = {books: [{platform: "prizepicks", platform_label: "PrizePicks", line: 17, line_type: "standard", over: {offered: true}, under: {offered: true}, seen_at: "t", row_id: "a"},
+                     {platform: "underdog", platform_label: "Underdog", line: 17.5, over: {offered: true, payout: 1.9}, under: {offered: true, payout: 1.9}, seen_at: "t", row_id: "b"}]};
+const ctx = {platforms: {}, lineKind: () => "Standard", extra: [["Sleeper", 16.5, "sleeper", "1.62x", "1.98x"], ["PrizePicks", 17, "prizepicks", "", ""]]};
+console.log(JSON.stringify(oddsRows({offer: {offer_id: "a"}}, doc, ctx).map(x => x.label + " " + x.line)));
+"""
+
+
+@NODE
+def test_lines_tab_lists_an_app_line_once(tmp_path):
+    """boards-16: '4 lines · 4 pick'em' over 3 shown books - the market list's bare PrizePicks 17 beside the card's own PrizePicks
+    Standard 17 is listed once, so the count matches the rows; a book only the market list has (Sleeper 16.5) stays."""
+    js = tmp_path / "odds.js"
+    js.write_text(ODDS_JS, encoding="utf-8")
+    res = subprocess.run(["node", str(js), str(ROOT / "web" / "upgrade-cards.js")], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert res.returncode == 0, res.stderr
+    assert sorted(json.loads(res.stdout)) == ["PrizePicks 17", "Sleeper 16.5", "Underdog 17.5"]
+
+
+def test_no_side_card_opens_on_the_likelier_side_and_pickem_only_lines_keep_their_title():
+    """boards-14: a 'No clear side' row (Over 45.8% / Under 54.2%) opened on Over; it opens on the higher printed chance.
+    boards-16: 'Best sportsbook price per side' only when a sportsbook (a decimal-priced book) is in the table."""
+    hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
+    assert "H.histSide=sd==='over'||sd==='under'?sd:hi||(r.offer.over.offered?'over':r.offer.under.offered?'under':'over');" in hub
+    assert "(dd.p_under>dd.p_over?'under':'over')" in hub
+    assert "C.PLATFORMS[b?.[sd]?.book]?.kind==='decimal'" in hub
+    player = (ROOT / "web" / "v3" / "player.js").read_text(encoding="utf-8")
+    assert "h.closest('.h-best-lines[data-sportsbook]')) h.textContent = 'Best sportsbook price per side';" in player

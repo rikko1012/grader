@@ -83,7 +83,7 @@ def test_card_text_readable_in_every_theme_state(browser, env, monkeypatch, size
     c, p = scheme_page(browser, env, size, scheme, saved)
     try:
         want_light = (saved or scheme) == "light"
-        low, docked = [], 0
+        low, docked, diag = [], 0, []
         for sport in ("cs2", "nba"):
             open3(p, sport, WANT[sport][0])
             card_bg = parse(p.evaluate("getComputedStyle(document.getElementById('hub-detail')).backgroundColor"))
@@ -98,8 +98,12 @@ def test_card_text_readable_in_every_theme_state(browser, env, monkeypatch, size
                 p.screenshot(path=os.path.join(SHOTS, f"theme-{sport}-{size['width']}-{STATE_IDS[STATES.index(state)]}.png"))
             # boards-2: the phone action bar is opaque and readable once the card's own Add has scrolled away
             if size is PHONE:
+                tab3(p, tabs3(p)[0][0])        # the Overview: long enough to scroll its own Add away (a short last tab is not)
                 p.evaluate("(() => { const d = document.getElementById('hub-detail'); d.scrollTop = d.scrollHeight; })()")
                 p.wait_for_timeout(400)
+                diag.append(p.evaluate("""(() => { const d = document.getElementById('hub-detail'), a = d.querySelector('#hub-decision [data-hub="detail-add"]') || d.querySelector('#hub-decision');
+                  return {sport: '""" + sport + """', top: d.scrollTop, sh: d.scrollHeight, ch: d.clientHeight, add: a ? a.getBoundingClientRect().bottom : null,
+                    on: document.documentElement.classList.contains('v3p-dock-on'), dock: !!d.querySelector(':scope > .v3p-dock'), ov: getComputedStyle(d).overflowY}; })()"""))
                 if p.evaluate("document.documentElement.classList.contains('v3p-dock-on') && !!document.querySelector('#hub-detail > .v3p-dock')"):
                     docked += 1
                     dock = p.evaluate("""(() => { const d = document.querySelector('#hub-detail > .v3p-dock'), cs = getComputedStyle(d), r = d.getBoundingClientRect();
@@ -120,8 +124,8 @@ def test_card_text_readable_in_every_theme_state(browser, env, monkeypatch, size
             with open(os.path.join(SHOTS, f"contrast-{size['width']}-{STATE_IDS[STATES.index(state)]}.json"), "w", encoding="utf-8") as f:
                 json.dump(low, f, indent=1)
         assert not low, low
-        assert docked or size is not PHONE           # the phone bar was really read (the card scrolled past its own Add)
         assert not p.errors, p.errors
+        assert docked or size is not PHONE, diag     # the phone bar was really read (the card scrolled past its own Add)
     finally:
         c.close()
 

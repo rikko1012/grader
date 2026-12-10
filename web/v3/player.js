@@ -385,7 +385,7 @@
     'sco.1': 'Scottish Premiership', 'aus.1': 'A-League Men', 'bra.1': 'Brasileirão', 'ksa.1': 'Saudi Pro League'};
   function compText(r, comp) {
     comp = String(comp || '').trim();
-    if (!comp) return '';
+    if (!comp || comp.toLowerCase() === String(r.sport || '').toLowerCase()) return '';   /* qa-boards-1210 (boards-10): a raw sport key ('dota') is no competition name */
     if (r.sport === 'soccer' && LEAGUE[comp.toLowerCase()]) return LEAGUE[comp.toLowerCase()];
     if (/^(atp|wta|itf)/i.test(comp) && /^[a-z0-9_ ]+$/i.test(comp)) {
       return comp.replace(/_/g, ' ').replace(/^(atp|wta|itf)(?:\s*(\d+))?/i, function (a, t, n) { return t.toUpperCase() + (n ? ' ' + n : ''); })
@@ -1247,7 +1247,8 @@
       });
     }
     var h = body.querySelector('.h-best-lines h4');
-    if (h && h.textContent === 'Best line per side') h.textContent = 'Best sportsbook price per side';
+    /* qa-boards-1210 (boards-16): only when a sportsbook price is in it - a CS2 card with only pick'em apps keeps 'Best line per side' */
+    if (h && h.textContent === 'Best line per side' && h.closest('.h-best-lines[data-sportsbook]')) h.textContent = 'Best sportsbook price per side';
     /* qa 1120: the Books and lines table's Seen column in the same words ("5 min ago"), and "Across 1 books" in the singular */
     body.querySelectorAll('.h-line-shop tbody td:last-child').forEach(function (n) {
       if (n.children.length) return;
