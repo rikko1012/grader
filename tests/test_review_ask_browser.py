@@ -205,6 +205,9 @@ def test_slip_saved_after_the_card_moved_the_state_revision(browser, asked, monk
         p.wait_for_timeout(1500)                                 # the card places itself again after the press
         if p.locator("#pg-ra").is_visible():
             assert not overlaps(p), overlaps(p)
+            slip = "#u-hub .h-slip button, #u-hub .h-slip a, #u-hub .h-slip select"       # Track / Copy at the Slip column's foot
+            assert not p.evaluate(f"window.__raCovered('{slip}')"), p.evaluate(f"window.__raCovered('{slip}')")
+            shot(p, f"slip-leg-{'v3' if v3 == '1' else 'classic'}-{size['width']}")
         st = saved_state(p, lambda s: len(((s.get("slip") or {}).get("legs")) or []) == 1)
         assert st["prefs"]["reviewAsk"]["asked"] == ["slipwon"]
         assert not p.errors, p.errors

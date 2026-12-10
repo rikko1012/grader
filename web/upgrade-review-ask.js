@@ -104,6 +104,7 @@
     if (card.classList.contains('ra-away') !== a) card.classList.toggle('ra-away', a);
     if (a || !card.getClientRects().length) return;                         /* stepped aside: no box to measure */
     var vh = window.innerHeight, base = window.innerWidth <= 640 ? 12 : 24, bottom = base;
+    card.style.right = window.innerWidth > 640 ? sideOf(vh, base) + 'px' : '';   /* a phone keeps the stylesheet's 12px edges */
     for (var k = 0; k < 6; k++) {
       card.style.bottom = 'calc(' + bottom + 'px + env(safe-area-inset-bottom, 0px))';
       var r = card.getBoundingClientRect(), lift = 0;
@@ -123,6 +124,16 @@
       bottom = next;
     }
     room();
+  }
+  /* desktop: the Slip column on the right holds Track / Copy at its foot, so the card sits just left of it (over the board, whose
+     rows scroll clear) when there is room; otherwise the corner */
+  function sideOf(vh, base) {
+    var w = window.innerWidth, s = D.querySelector('#u-hub .h-slip');
+    if (!s || !s.getClientRects().length || getComputedStyle(s).visibility === 'hidden') return base;
+    var r = s.getBoundingClientRect();
+    if (r.left < w / 2 || r.right < w - 4 || r.height < vh * 0.5) return base;            /* not a full-height right column */
+    var right = Math.ceil(w - r.left + base);
+    return w - right - card.offsetWidth >= 200 ? right : base;
   }
   /* the board's scroller (#hub-center) gets room after its last row the height of the card's reach, so the last row and
      Previous / Next scroll clear; only space at the very end, so nothing visible moves */
