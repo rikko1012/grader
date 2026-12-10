@@ -166,7 +166,7 @@ def test_phone_bottom_tab_bar_and_two_line_cards(ctx, env):
     p = board(ctx, env, PHONE)
     is_next(p)
     bar = p.locator('.h-tabbar')
-    assert bar.is_visible() and [t.split('\n')[0].strip().lower() for t in bar.locator('button').all_inner_texts()] == ['board', 'slip', 'my picks', 'record', 'more']
+    assert bar.is_visible() and [t.split('\n')[0].strip().lower() for t in bar.locator('button').all_inner_texts()] == ['board', 'slip', 'my picks', 'public record', 'more']
     assert bar.bounding_box()['y'] + bar.bounding_box()['height'] >= 843
     assert p.locator('.h-sidebar').is_hidden() and p.locator('.h-slip').is_hidden()
     heights = p.evaluate("[...document.querySelectorAll('#hub-rows tr[data-record]')].slice(0,6).map(r=>Math.round(r.getBoundingClientRect().height))")
