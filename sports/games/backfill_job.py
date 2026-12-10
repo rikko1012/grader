@@ -31,6 +31,7 @@ DEFAULT_BUDGET_S = 150
 
 PACK_PER_RUN = 500
 COMPACT_MIN_FREE_MB = 32
+COMPACT_DISK_FLOOR_MB = 5000         # free disk kept beyond the VACUUM's 2x (worker.DISK_FREE_FLOOR_MB default)
 
 
 def compact(db):
@@ -47,6 +48,19 @@ def compact(db):
     free_mb = (list(free.values())[0] * list(size.values())[0]) / 1e6 if free and size else 0
     if free_mb < COMPACT_MIN_FREE_MB:
         return f"skipped: {free_mb:.0f} MB free"
+    # store-cap-1210: a VACUUM needs up to twice the file free on the disk (temp copy + WAL); never start one that could
+    # fill the disk the whole sports service writes to (the rows simply stay where they are until the next run)
+    try:
+        import shutil
+        from pathlib import Path
+        files = [r[2] for r in db.con.execute("PRAGMA database_list").fetchall() if r[1] == "main" and r[2]]
+        if files:
+            size_mb = Path(files[0]).stat().st_size / 1e6
+            disk_free_mb = shutil.disk_usage(str(Path(files[0]).parent)).free / 1e6
+            if disk_free_mb < 2 * size_mb + COMPACT_DISK_FLOOR_MB:
+                return f"skipped: disk free {disk_free_mb:.0f} MB < {2 * size_mb + COMPACT_DISK_FLOOR_MB:.0f} MB"
+    except (OSError, sqlite3.Error) as e:
+        return f"skipped: disk check failed ({type(e).__name__})"
     try:
         db.commit()
         db.execute("VACUUM")

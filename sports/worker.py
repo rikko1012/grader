@@ -19,7 +19,8 @@ Bounds (environment, with defaults): SPORTS_WORKER_CONCURRENCY=2 parallel jobs; 
 SPORTS_JOB_ATTEMPTS=3 with exponential backoff + jitter (net.backoff); SPORTS_WORKER_MAX_MB=768 RSS ceiling (checked
 between loop cycles); SPORTS_WORKER_MAX_VM_MB (default: SPORTS_WORKER_MAX_MB) virtual address-space cap (POSIX RLIMIT_AS;
 reported "unsupported" on Windows) - virtual size runs well above RSS (thread stacks, allocator arenas, mapped
-libraries), so it is sized from VmPeak, never from the RSS budget; SPORTS_STORE_MAX_MB=1500 - ingestion
+libraries), so it is sized from VmPeak, never from the RSS budget; store cap (store_cap_mb: SPORTS_STORE_CAP_MB, else
+the larger of SPORTS_STORE_MAX_MB=1500 and the disk minus rewrite room) - ingestion
 stops writing when everything under SPORTS_DATA_DIR (data_mb: canonical, books, games, cache, ...) reaches it. Per-host
 request pacing is net.py's (ESPN 2/s, Kalshi 1/1.5 s, PrizePicks 1/2 s, Underdog 1/s).
 
@@ -53,6 +54,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutTimeout
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from . import adapters, cache, config, flags, identity, kalshi, lines, net, settlement, store
 from .contracts import now_utc, parse_utc
@@ -74,21 +76,100 @@ def vm_cap_mb(env=None):
 
 
 MAX_VM_MB = vm_cap_mb()
-STORE_MAX_MB = float(os.environ.get("SPORTS_STORE_MAX_MB", "1500"))
+STORE_MAX_MB = float(os.environ.get("SPORTS_STORE_MAX_MB", "1500"))     # raise-only (see store_cap_mb)
 DISK_FREE_FLOOR_MB = float(os.environ.get("SPORTS_DISK_FREE_FLOOR_MB", "5000"))
+REWRITE_FACTOR = 2.0            # SQLite: a VACUUM needs "as much as twice the size of the original database file" free
+_LARGEST = {}                   # data dir -> (monotonic time, largest file MB, its relative path)
+LARGEST_TTL_S = 300.0
 
 
-def store_cap_mb(env_cap=None, base=None):
-    """The data-directory cap ingestion pauses at. 2026-11-05: SPORTS_STORE_MAX_MB (4,000) was sized for the old 5 GB disk;
-    on the 105 GB disk it stopped every NBA/NFL feed for ~14 h with 97 GB free. The cap is therefore at least half the
-    disk the data lives on; the real guard is free space (DISK_FREE_FLOOR_MB). -> (cap_mb, free_mb or None)."""
+def _explicit_cap(env=None):
+    """SPORTS_STORE_CAP_MB: an explicit cap that wins in BOTH directions (unset by default). None when unset / bad."""
+    v = (os.environ if env is None else env).get("SPORTS_STORE_CAP_MB")
+    try:
+        return float(v) if v not in (None, "") else None
+    except ValueError:
+        return None
+
+
+def data_usage(base=None):
+    """ONE walk of the data directory -> (total MB, largest single file MB, its relative path). The largest file is the
+    one a SQLite rewrite (VACUUM) would have to copy; the walk refreshes largest_file's cache as it goes."""
+    root = Path(base or config.DATA_DIR)
+    tot, best, name = 0, 0, None
+    for p in root.rglob("*"):
+        try:
+            if p.is_file():
+                n = p.stat().st_size
+                tot += n
+                if n > best:
+                    best, name = n, p.relative_to(root).as_posix()
+        except OSError:
+            continue
+    _LARGEST[str(root)] = (time.monotonic(), best / 1e6, name)
+    return tot / 1e6, best / 1e6, name
+
+
+def largest_file(base=None, fresh=False):
+    """(MB, relative path) of the largest single file under the data directory. Cached LARGEST_TTL_S per directory
+    (any data_usage walk refreshes it)."""
+    key = str(Path(base or config.DATA_DIR))
+    hit = _LARGEST.get(key)
+    if hit and not fresh and time.monotonic() - hit[0] < LARGEST_TTL_S:
+        return hit[1], hit[2]
+    _, mb, name = data_usage(base)
+    return mb, name
+
+
+def store_cap_detail(env_cap=None, base=None, largest_mb=None, explicit=None):
+    """How the data-directory cap is derived (store-cap-1210). -> dict with cap_mb, free_mb (None when unreadable),
+    rule, and the inputs.
+
+    History: 2026-11-05 SPORTS_STORE_MAX_MB (4,000, sized for the old 5 GB disk) stopped every NBA/NFL feed for ~14 h with
+    97 GB free, so the cap became max(SPORTS_STORE_MAX_MB, half the disk) - a round number, not tied to any rewrite.
+    2026-12-10 the store reached 44.1 GB of that 52.8 GB cap on the 105.6 GB disk. Why not simply the whole disk: a
+    SQLite VACUUM needs up to twice the rewritten file free (temp copy + WAL), and the largest files are canonical.db
+    16.9 GB and model/shadow.db 11.7 GB (RETENTION.md section 9 plans an owner-approved VACUUM of shadow.db; games.db is
+    VACUUMed automatically by games/backfill_job.compact). So the automatic cap keeps that room free:
+
+        auto = disk total - REWRITE_FACTOR x largest file under the data dir - DISK_FREE_FLOOR_MB
+        cap  = SPORTS_STORE_CAP_MB if set (wins both ways)  else  max(SPORTS_STORE_MAX_MB, auto)
+
+    On 2026-12-10 that is 105,583 - 2 x 16,888 - 5,000 = ~66,800 MB. The cap moves down 2 MB for every MB the largest
+    file grows, so the room for its rewrite never disappears. SPORTS_STORE_MAX_MB stays raise-only: the live service
+    still carries the old small value, and letting it lower the cap would pause ingestion on deploy (the Nov 5 outage).
+    Small disks (auto <= 0) keep the configured cap, as before. Independently of the cap, _check_budget pauses at
+    DISK_FREE_FLOOR_MB free disk - the hard guard before the disk fills."""
     import shutil
-    cap = STORE_MAX_MB if env_cap is None else env_cap
+    cap = STORE_MAX_MB if env_cap is None else float(env_cap)
+    explicit = _explicit_cap() if explicit is None else explicit
+    out = {"configured_mb": cap, "explicit_mb": explicit, "free_floor_mb": DISK_FREE_FLOOR_MB,
+           "rewrite_factor": REWRITE_FACTOR}
     try:
         du = shutil.disk_usage(str(base or config.DATA_DIR))
-        return max(cap, 0.5 * du.total / 1e6), du.free / 1e6
     except OSError:
-        return cap, None
+        out.update(cap_mb=explicit if explicit is not None else cap, free_mb=None, rule="no_disk_reading")
+        return out
+    out.update(disk_total_mb=du.total / 1e6, free_mb=du.free / 1e6)
+    if explicit is not None:
+        out.update(cap_mb=explicit, rule="SPORTS_STORE_CAP_MB")
+        return out
+    name = None
+    if largest_mb is None:
+        try:
+            largest_mb, name = largest_file(base)
+        except OSError:
+            largest_mb = 0.0
+    auto = du.total / 1e6 - REWRITE_FACTOR * largest_mb - DISK_FREE_FLOOR_MB
+    out.update(largest_file_mb=largest_mb, largest_file=name, auto_mb=auto)
+    out.update(cap_mb=max(cap, auto), rule="disk_minus_rewrite_room" if auto > cap else "SPORTS_STORE_MAX_MB")
+    return out
+
+
+def store_cap_mb(env_cap=None, base=None, largest_mb=None):
+    """The data-directory cap ingestion pauses at (derivation: store_cap_detail). -> (cap_mb, free_mb or None)."""
+    d = store_cap_detail(env_cap, base, largest_mb)
+    return d["cap_mb"], d["free_mb"]
 SETTLE_LOOKBACK_DAYS = 4                 # box scores re-read for corrections this long after a game
 SETTLE_FLOOR = os.environ.get("SPORTS_SETTLE_FLOOR", "2026-10-20T00:00:00Z")   # catch-up reaches back to here
 SETTLE_CATCHUP_MAX = int(os.environ.get("SPORTS_SETTLE_CATCHUP_MAX", "40"))  # older unsettled games per run
@@ -282,19 +363,12 @@ def bucket(minutes, now=None):
 def data_mb():
     """Every file under SPORTS_DATA_DIR - the disk that fills: canonical.db AND books.db / games.db (written by this
     loop since the books + games sources joined it), cache, forecasts, snapshots, spools. sports/RETENTION.md."""
-    tot = 0
-    for p in config.DATA_DIR.rglob("*"):
-        try:
-            if p.is_file():
-                tot += p.stat().st_size
-        except OSError:
-            continue
-    return tot / 1e6
+    return data_usage()[0]
 
 
 def _check_budget():
-    mb = data_mb()
-    cap, free = store_cap_mb()
+    mb, largest_mb, _ = data_usage()                    # one walk: the total AND the largest file the cap leaves room for
+    cap, free = store_cap_mb(None, None, largest_mb)
     if mb > cap:
         raise BudgetExceeded(f"sports data {mb:.0f} MB > cap {cap:.0f} MB: ingestion paused (canonical.db {store.size_mb():.0f} MB)")
     if free is not None and free < DISK_FREE_FLOOR_MB:

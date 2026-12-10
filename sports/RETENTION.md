@@ -206,3 +206,23 @@ time (test). Nothing stored is deleted or rewritten; held-out readers (last pre-
 values; shadow scorecard rows are one per distinct forecast from shadow_meta `dedupe_since` on. Reclaims 0 bytes now -
 the 11.6 GB stays; compacting old repeats into verified archive files (section 6 rules) + a VACUUM window is a
 separate owner-approved step.
+
+## 10. store-cap-1210: the ingestion-pause cap keeps rewrite room, not half the disk (2026-12-10)
+
+Live (read-only `/api/sports/admin/ops`, 2026-12-10 15:10 UTC): data dir 44,094 MB, disk 105,583 MB total / 44,140 MB
+used; largest areas canonical 16,888 MB, model 14,573 MB (shadow.db 11,705 MB), books 6,558 MB, expansion 2,170 MB,
+games 1,876 MB, archive 1,127 MB. Cap was max(SPORTS_STORE_MAX_MB, half the disk) = 52,792 MB - half was a round
+number from the Nov 5 fix, not tied to any rewrite. What can need extra disk: a SQLite VACUUM needs up to twice the
+file (temp copy + WAL). games/backfill_job.compact VACUUMs games.db automatically (it had no free-disk check; it now
+skips unless 2 x the file + 5,000 MB is free); expansion_store.tidy (2 x + 1 GB) and expansion_archive.reclaim_space
+(3 x) already check; canonical.db / books.db / shadow.db are never VACUUMed by code, but section 9 plans an
+owner-approved shadow.db VACUUM and canonical.db is the obvious next one. So:
+
+    cap = SPORTS_STORE_CAP_MB if set (wins both ways, unset by default)
+          else max(SPORTS_STORE_MAX_MB, disk total - 2 x largest file - SPORTS_DISK_FREE_FLOOR_MB)
+
+= 105,583 - 2 x 16,888 - 5,000 = ~66,800 MB today (+14,000 MB). SPORTS_STORE_MAX_MB stays raise-only: the live env
+still holds the old small value, and a downward override would pause ingestion on deploy. The cap shrinks 2 MB per MB
+the largest file grows. The 5,000 MB free-disk floor still pauses ingestion before the disk fills, whatever the cap.
+Ops shows the derivation under `feeds.store_cap` and the largest file under `feeds.largest_file`; storage_report
+projects days-to-cap against the same cap.
