@@ -1,5 +1,23 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## ts-1 — tennis small-sample chances shrunk to the tour population (branch claude/tennis-sample-1210; PR only, NOT deployed)
+
+- **What:** tennis finite-score count lines (games / sets won / played, tie-breaks, set-1 games) with 5+ past matches printed
+  the player's own raw frequency (one uniform pseudo-match: 10 of 10 matches with a set won -> 97.0% A+ 3U). ts-1 uses the
+  existing tp-shrink-1 pmf `(count_k + 40 * pop_k) / (n + 40)` (`expansion_thin_tennis.SHRINK_POP`) for forecasts made at or
+  after `TENNIS_SAMPLE_FROM_DEFAULT = "2026-12-11T00:00:00Z"` (env `TENNIS_SAMPLE_FROM` overrides). Letters come from the
+  unchanged policy on the new chance; ua-1 stakes follow the letter. Record tag: forecast `pop_shrink.version = "ts-1"`.
+- **Evidence (pre-registered, frozen e58dbfa1 before scoring; `sports/research/TENNIS_SAMPLE_1210.md`):** real offered
+  member lines, one per prop, train Nov 18-30 (1,979 props / 359 matches) fixed K = 40; holdout Dec 1-9 (1,571 / 293):
+  Brier 0.2492 -> 0.2363 (match CI -0.019..-0.006), every graded prop 57.5% -> 60.2% (+2.7, CI +0.6..+4.7), non-Lean
+  letters 55.1% (827) -> 60.9% (1,106) / 61.4% (844) under the two Underdog break-even bounds. Candidate (a) (stake cap
+  under N matches) FAILED and is not implemented.
+- **Watch:** four stats go (nearly) one-sided on holdout (set-1 games won 97% Over, sets won 100% Over, sets played 2% Over,
+  tie-breaks 0% Over); full-match games played fell 51.7% -> 47.1% on holdout. Board preview (15:27Z Dec 10, 87 graded):
+  A+ 17 -> 4, non-Lean letters 38 -> 28, every prop still a letter or Lean.
+- **Rollback:** `TENNIS_SAMPLE=0` (sports worker) - byte-identical forecasts to the previous release. Forecasts made before
+  FROM are never re-made.
+
 ## combined-1204 status — containment vs projection (branch claude/combined-1204; NOT deployed)
 
 - **Containment (display / eligibility only, no model tag change):** ue-1204, cw-1204, cw-1204b (NFL / NBA, below) and

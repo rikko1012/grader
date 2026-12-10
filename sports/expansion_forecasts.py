@@ -503,8 +503,9 @@ def fit(offer, facts, now):
         mass = thin_tennis.mass(values, support, tennis_pop, tennis_thin['k'])
         model = 'thin-history-population-prior-finite'
     elif support is not None and sport == 'tennis' and (shrink := thin_tennis.shrink_prior(
-            ident.get('competition'), context.get('best_of'), scope, stat, support)) is not None:
-        # tp-shrink-1 (TENNIS_POP_SHRINK=1, default off): K tour pseudo-matches instead of one uniform pseudo-match
+            ident.get('competition'), context.get('best_of'), scope, stat, support, now)) is not None:
+        # tp-shrink-1 (TENNIS_POP_SHRINK=1, default off) / ts-1 (tennis-sample-1210: forecasts made from
+        # TENNIS_SAMPLE_FROM on, rollback TENNIS_SAMPLE=0): K tour pseudo-matches instead of one uniform pseudo-match
         mass = thin_tennis.mass(values, support, shrink[0], shrink[1])
         model = 'finite-score-population-shrink'
     elif support is not None:
@@ -594,7 +595,7 @@ def fit(offer, facts, now):
     if any(g.get('deep') or g.get('format_index') for g in games) and tennis_history_depth_on():
         out['history_depth'] = HISTORY_DEPTH_VERSION
     if model == 'finite-score-population-shrink':
-        out['pop_shrink'] = {'version': thin_tennis.SHRINK_VERSION, 'k': thin_tennis.SHRINK_K}
+        out['pop_shrink'] = {'version': thin_tennis.shrink_version(), 'k': thin_tennis.SHRINK_K}
     if thin is not None or tennis_thin is not None:
         out['thin_model'] = thin or tennis_thin
         out['stake_tier'] = out['thin_model']['tier']

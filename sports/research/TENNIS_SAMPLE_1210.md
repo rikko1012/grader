@@ -104,3 +104,121 @@ board is added here.
 Run: `python -m sports.research.tennis_sample_1210 <raw dir> <out.json>` (once, after the freeze commit).
 
 ---- FREEZE LINE ----
+
+## 5. Results (run once after the freeze commit e58dbfa1; appended - nothing above the freeze line changed)
+
+Run 2026-12-10 against the saved pages above: `results.json` (sha256
+`12ac8d41bdba1961f157a8db866f5fef9b94165123409bb927562040ae98c904`), copy in `sports/research/results/tennis_sample_1210.json`.
+3,620 props (3,582 finite rebuilt exactly, 38 open counts); train 1,979 props / 359 matches, holdout 1,571 props / 293
+matches, 70 Dec-10 props excluded. Hit rates are W / (W + L) per prop; no pushes occurred in either window. CIs are
+match-grouped (event_id) 95% bootstrap, 2,000 resamples, seed 1210. Units are simulated even-money units (ua-1 table
+stake x +/-1), never member profit.
+
+### Fitting on train (decides N and k only)
+
+- (a) simulated units of the staked set by N: 5 (live) 379.5, **6 385.5**, 7 358.5, 8 370.5, 9 350.0, 10 322.5, 12 308.0,
+  14 283.0, 16 235.0, 18 134.5, 20 121.5 -> **N = 6** (only n = 5 props lose their stake).
+- (b) train log loss by k: 0 (live) 0.70564, 1 0.70666, 2 0.69618, 5 0.68145, 10 0.67236, 20 0.66698, **40 0.66510**,
+  80 0.66521, 160 0.66589, 320 0.66649, 640 0.66688, 1280 0.66710 -> **k = 40** (bracketed: 20 and 80 both worse; the same
+  K tp-shrink-1 chose on synthetic lines). The curve is flat from 20 to 160 (within 0.001).
+
+### (a) sample stake cap, N = 6 -> **FAILED**
+
+| | train | holdout |
+|---|---|---|
+| live staked (every prop) | 1143-836, 57.8% | 903-668, 57.5% |
+| (a) staked (n >= 6) | 1091-773, 58.5% | 826-615, 57.3% |
+| capped (n = 5) | 52-63, 45.2% | 77-53, 59.2% |
+| staked minus live (CI) | +0.8 pts (+0.2..+1.4) | -0.2 pts (-0.9..+0.6) |
+| kept minus capped (CI) | +13.3 pts (+3.8..+23.1) | -1.9 pts (-10.8..+8.0) |
+| simulated units live -> (a) | 379.5 -> 385.5 | 358.0 -> 305.0 (diff CI -115.0..+3.5) |
+
+Checks: A1 pass (N = 6), A2 fail (point -0.2 pts), A3 fail (CI crosses 0; the train gap reversed on holdout), A4 fail
+(-53.0 units). No demonstrated benefit from capping the n = 5 props; not implemented.
+
+### (b) population shrink, k = 40 -> **PASSED every frozen check**
+
+| | train | holdout |
+|---|---|---|
+| Brier live -> (b) (paired diff CI) | 0.2521 -> 0.2372 (-0.021..-0.009) | 0.2492 -> 0.2363 (**-0.019..-0.006**) |
+| log loss live -> (b) (paired diff CI) | 0.7092 -> 0.6692 (-0.056..-0.026) | 0.7030 -> 0.6669 (**-0.052..-0.020**) |
+| every graded prop: hit live -> (b) | 1143-836 57.8% -> 1189-790 60.1% | 903-668 57.5% -> 945-626 **60.2%** |
+| diff (CI) | +2.3 pts (+0.5..+4.2) | **+2.7 pts (+0.6..+4.7)** |
+| non-Lean letters live | 549-506 52.0% (1,055) | 456-371 55.1% (827) |
+| non-Lean letters (b) opt | 828-551 60.0% (1,379) | 674-432 **60.9% (1,106)** |
+| diff opt (CI) | +8.0 pts (+5.0..+11.0) | **+5.8 pts (+2.4..+9.3)** |
+| non-Lean letters (b) pes | 633-412 60.6% (1,045) | 518-326 **61.4% (844)** |
+| diff pes (CI) | +8.5 pts (+5.7..+11.5) | **+6.2 pts (+2.8..+9.7)** |
+| simulated units live -> (b) opt / pes | 379.5 -> 590.5 / 578.0 | 358.0 -> 503.0 / 491.5 |
+| mean printed chance live -> (b) | 66.7% -> 63.6% | 66.4% -> 63.9% |
+| sides flipped | 294 of 1,979 | 276 of 1,571 |
+| Over share live -> (b) | 57.6% -> 58.1% | 52.8% -> 57.4% |
+
+Holdout letters (props): live A+ 403, A 130, A- 99, B+ 112, B 83, Lean 744; (b) opt A+ 188, A 376, A- 231, B+ 149, B 162,
+Lean 465; (b) pes A+ 188, A 376, A- 231, B+ 44, B 5, Lean 727. Every prop keeps a letter or Lean in every arm (1,571 of
+1,571). Payout-agnostic model letters (letter_for(p) alone): live 790-522 60.2% (1,312) -> (b) 834-497 62.7% (1,331).
+
+Checks (holdout): B1 pass (k = 40, bracketed); B2 pass (Brier CI upper -0.006 < 0; log loss -0.036); B3 pass under opt
+(+5.8, CI lower +2.4) and pes (+6.2, CI lower +2.8); B4 pass (+2.7, CI lower +0.6); B5 pass (opt 1,106 / pes 844 non-Lean
+props vs 100 and one third of live's 827).
+
+Per stat, holdout (hit live -> (b); Over share live -> (b)) - reported, not a bar:
+
+| stat | props | live | (b) | Over share |
+|---|---|---|---|---|
+| set 1 games won | 393 | 51.4% | 59.0% | 67.7% -> 96.7% |
+| set 1 games played | 235 | 60.9% | 64.3% | 55.3% -> 52.8% |
+| games played | 261 | 51.7% | 47.1% | 48.7% -> 47.9% |
+| sets won | 240 | 55.0% | 54.6% | 93.8% -> 100% |
+| sets played | 227 | 65.6% | 70.9% | 18.5% -> 1.8% |
+| tie-breaks played | 175 | 68.6% | 70.3% | 6.3% -> 0% |
+| games won (full) | 27 | 44.4% | 51.9% | 66.7% -> 66.7% |
+| break points won (open count, unchanged) | 13 | 76.9% | 76.9% | 84.6% |
+
+Caveats, stated plainly:
+- The gain is largest where (b) moves the side to the tour's usual result at the line (set-1 games won to Over, sets
+  played / tie-breaks to Under). Four stats become (nearly) one-sided: their props on one day share an outcome driver
+  (an upset- or tie-break-heavy day hits all of them together; under-lean-correlated-risk). Full-match games played is
+  the one stat that went down on holdout (-4.6 pts, 261 props) after going up on train (+3.9).
+- Underdog letters in the evaluation are bounded (opt / pes), not exact: the export has no per-side multipliers. The
+  implementation grades with each offer's real multiplier (policy.grade, unchanged).
+- Prop identity is (event, stat, scope, actual) - see section 2.
+- 293 holdout matches over 9 days; Nov 18-28 (train) had been looked at before; no earlier hit-rate study of Dec 1-9 is
+  known to this work.
+
+### Decision
+
+(a) is not implemented. (b) ships as **ts-1** behind `TENNIS_SAMPLE` (default ON; `TENNIS_SAMPLE=0` = byte-identical
+rollback) from `TENNIS_SAMPLE_FROM_DEFAULT = "2026-12-11T00:00:00Z"` (env `TENNIS_SAMPLE_FROM` overrides; an
+unparseable or zone-less value falls back to the default): `sports/expansion_thin_tennis.sample_on()` +
+`sports/expansion_forecasts.fit()` take the existing tp-shrink-1 path (SHRINK_POP, K = 40) for forecasts made at or after
+FROM; the forecast records `pop_shrink: {"version": "ts-1", "k": 40}`. Forecasts made before FROM are never re-made or
+rewritten (publish inserts new ids only; `sports/tests/test_tennis_sample_1210.py` pins both). Best-of-5 lines (no pmf),
+open counts, thin (n < 5) and component lines, and soccer are unchanged.
+
+### Saved before / after preview of the current tennis board
+
+Board read once 2026-12-10 15:27:30Z (built 15:25:42Z; `board_tennis.json.gz` sha256
+`f9344bb6f5e5c32d3505498463d6b67ce3e88fb8bf5957553141a818614bb265`), forecasts = the newest export row of each offer key;
+`cs2_scout_ops/data/tennis_sample_1210/preview.py` (sha256 `bf400aafaa6c4aa021f509dd160f9d69a72bc43b5961cea14d591e314b4ddec8`)
+-> `preview.json`. Letters graded with each offer's real side multiplier; the 83 live letters on the touched rows
+reproduce exactly (83 / 83). 164 offers on the board, 87 with a saved member-line forecast, 83 changed by ts-1
+(count-model finite lines with 5+ matches); 4 held rows unchanged.
+
+| letter / stake | before (live) | after (ts-1) |
+|---|---|---|
+| A+ 3U | 17 | 4 |
+| A 2U | 9 | 7 |
+| A- 1.5U | 3 | 6 |
+| B+ 1U | 4 | 8 |
+| B 0.5U | 5 | 3 |
+| Lean 0.5U | 45 | 55 |
+| Lean 0U (held) | 4 | 4 |
+| graded (letter or Lean) | 87 | 87 |
+| non-Lean letters | 38 | 28 |
+| total stake shown | 102.5U | 72.0U |
+
+Moves: A+ -> A 4, A- 2, B+ 1, B 1, Lean 5; A -> A- 1, B+ 1, Lean 4; A- -> B+ 1, B 1, Lean 1; B+ -> B 1, Lean 2;
+B -> B+ 1, Lean 4; Lean -> A- 3, B+ 3. 14 sides flip; Over 48 -> 50 of 87. On this afternoon snapshot non-Lean letters
+fall 38 -> 28 (Underdog's reduced multipliers on the favoured side turn more shrunk chances into Lean than the opt bound
+assumed); on the holdout the same rule kept 844-1,106 non-Lean props vs live 827.

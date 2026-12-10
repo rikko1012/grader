@@ -97,11 +97,57 @@ def shrink_on():
     return os.environ.get('TENNIS_POP_SHRINK', '0') == '1'
 
 
-def shrink_prior(competition, best_of, scope, stat, support):
-    """(population pmf aligned to `support`, K) for tp-shrink-1, or None (flag off / no tested pmf for this line)."""
+# ts-1 (tennis-sample-1210): the same pmf (count_k + K * pop_k) / (n + K), SHRINK_POP, for forecasts made from
+# TENNIS_SAMPLE_FROM_DEFAULT on. Pre-registered and scored once on REAL offered lines (sports/research/TENNIS_SAMPLE_1210.md,
+# frozen in e58dbfa1 before scoring; evaluation sports/research/tennis_sample_1210.py): K = 40 chosen on train (matches
+# starting Nov 18-30, 1,979 props / 359 matches; log-loss grid 0..1280 bracketed); holdout Dec 1-9 (1,571 props / 293
+# matches): Brier 0.2492 -> 0.2363 (match CI of the difference -0.019..-0.006), log loss 0.7030 -> 0.6669, every graded
+# prop 57.5% -> 60.2% (+2.7 pts, CI +0.6..+4.7), non-Lean letters 55.1% (827) -> 60.9% (1,106; opt Underdog break-even)
+# / 61.4% (844; pes) - every frozen check passed. Every prop keeps a letter or Lean; letters come from the policy as before.
+# The side follows the population at the line far more often (holdout Over share per stat: sets won 100%, set-1 games
+# won 97%, sets played 2%, tie-breaks 0%). Best of 5: no pmf, unchanged. Forecasts made before FROM are never re-made
+# (publish inserts by id; rows are never rewritten). Rollback TENNIS_SAMPLE=0 (byte-identical to the previous release).
+SAMPLE_VERSION = 'ts-1'
+TENNIS_SAMPLE_FROM_DEFAULT = "2026-12-11T00:00:00Z"
+
+
+def sample_from():
+    """ts-1's start time: TENNIS_SAMPLE_FROM when it parses as a UTC time, else TENNIS_SAMPLE_FROM_DEFAULT."""
+    import os
+    from .contracts import parse_utc
+    v = (os.environ.get('TENNIS_SAMPLE_FROM') or '').strip()
+    if v:
+        try:
+            t = parse_utc(v)
+            if t.tzinfo is not None:
+                return t
+        except (ValueError, TypeError):
+            pass
+    return parse_utc(TENNIS_SAMPLE_FROM_DEFAULT)
+
+
+def sample_on(now):
+    """ts-1 applies to a forecast made at `now`: TENNIS_SAMPLE not switched off (default ON) and now >= sample_from()."""
+    import os
+    from .contracts import parse_utc
+    if os.environ.get('TENNIS_SAMPLE', '1').strip().lower() in ('0', 'false', 'off', 'no'):
+        return False
+    try:
+        return now is not None and parse_utc(now) >= sample_from()
+    except (ValueError, TypeError):
+        return False
+
+
+def shrink_version():
+    """The record tag of a shrunk forecast: tp-shrink-1 while TENNIS_POP_SHRINK=1 (as before), else ts-1."""
+    return SHRINK_VERSION if shrink_on() else SAMPLE_VERSION
+
+
+def shrink_prior(competition, best_of, scope, stat, support, now=None):
+    """(population pmf aligned to `support`, K) for tp-shrink-1 / ts-1, or None (neither applies / no tested pmf)."""
     g = GENDER.get(competition)
     bo = best_of if best_of in (3, 5) else (3 if scope == 'set1' else None)   # set-1 lines often carry no format
-    if not shrink_on() or g is None or bo != 3:
+    if not (shrink_on() or sample_on(now)) or g is None or bo != 3:
         return None
     pop = SHRINK_POP.get(f'{g}|{scope}|{stat}')
     if pop is None or len(pop) != len(support):
