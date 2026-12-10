@@ -5320,6 +5320,11 @@ def dota_estimates_status():
     return dota_estimates.status() if dota_estimates.show_enabled() else None
 
 
+def health_full_public(env=None):
+    """SCOUT_HEALTH_FULL_PUBLIC (default off, health-16 qa-1210): "1" serves the whole /health document without the admin token."""
+    return ((os.environ if env is None else env).get("SCOUT_HEALTH_FULL_PUBLIC") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _health_diagnostics():
     # These diagnostics can wait on SQLite, Postgres or a directory scan.
     # Render liveness must not wait for them. Freshness is explicit in the response.
@@ -5561,6 +5566,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(403, {"error": "forbidden"})
                 return storage_ops.handle_get(self, u.path, q)
             if u.path == "/health":
+                if not (health_full_public() or self.authed(q.get("token"))):
+                    # health-16 (qa-1210): anyone may ask whether the service is up and which commit runs (deploy checks: smoke_live,
+                    # verify_workflows); memory, processes, the internal sports host, transport errors and ops states are for the
+                    # admin token only (opsget sends it). SCOUT_HEALTH_FULL_PUBLIC=1 = the whole document for everyone (rollback)
+                    return self.send(200, {"ok": True, "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40],
+                                           "preload": PRELOAD_STATUS, "warm_start": WARM_START})
                 ws_ = sys.modules.get("workspace_sports")      # bandwidth 2026-11-13: private-network sports reads (never imported here)
                 return self.send(200, {**_HEALTH_SNAPSHOT.read(_health_diagnostics), "ok": True,
                                        "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40],

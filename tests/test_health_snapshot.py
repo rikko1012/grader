@@ -54,8 +54,9 @@ def test_health_route_returns_while_diagnostics_are_blocked(monkeypatch):
     monkeypatch.setattr(server, '_HEALTH_SNAPSHOT', HealthSnapshot())
     monkeypatch.setattr(server, '_health_diagnostics', blocked)
     monkeypatch.setenv('RENDER_GIT_COMMIT', 'a' * 40)
+    monkeypatch.setattr(server, 'ADMIN_TOKEN', 'tok-health')       # health-16: the full document needs the admin token
     try:
-        response = get('/health')
+        response = get('/health', headers={'X-Admin-Token': 'tok-health'})
         assert entered.wait(1)
         assert response.code == 200
         assert response.body()['ok'] is True
